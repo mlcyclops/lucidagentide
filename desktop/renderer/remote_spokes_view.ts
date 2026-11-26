@@ -27,7 +27,7 @@ import {
   closeDeployPanel, closeRemotePanel, onDeployPanelClick, onRemoteChange, onRemoteHubClick, onRemotePanelClick, paintDeployPanel, paintRemotePanel,
   refreshDeployPanel, refreshRemote, refreshRemotePanel, remoteAlertListHtml, remoteCounts, remoteDeployVisible, remoteHubVisible, remoteSnapshot,
 } from "./orbit_remote.ts";
-import { onOrbit, REMOTE_TONE, remoteGlance, type RemoteSpokeView } from "./remote_spokes_model.ts";
+import { onOrbit, REMOTE_TONE, remoteGlance, workloadsDetail, workloadsLabel, type RemoteSpokeView } from "./remote_spokes_model.ts";
 import { adminLauncherHtml } from "./remote_admin_launch.ts";
 
 /** The hub plugin's id (desktop/remote_spokes.ts REMOTE_SPOKES_PLUGIN, engine-side). */
@@ -162,12 +162,15 @@ function paint(): void {
   else if (!box.firstChild) box.innerHTML = `<div class="orbit-ghosts-empty">Pick an agent to see its tasks, parked actions, models and journal.</div>`;
 }
 
-/** One spoke as a row. The node id is NODE_RE-checked by the model; every spoke-written word goes through esc(). */
+/** One spoke as a row. The node id is NODE_RE-checked by the model; every spoke-written word goes through esc().
+ *  ADR-0692: a DGX box's spoke adds its own work as one line, and the tip lists the jobs and paused serves. */
 function rowHtml(s: RemoteSpokeView, now: number): string {
   const on = detail?.kind === "spoke" && detail.node === s.node;
-  return `<button class="rsv-row rs-${REMOTE_TONE[s.state]}${on ? " on" : ""}" data-rs-open="${esc(s.node)}" data-tip="${esc(tipEsc(s.label))} (${esc(tipEsc(s.node))})">
+  const work = s.workloads ? workloadsLabel(s.workloads, now) : "";
+  const tip = s.workloads ? `|${tipEsc([work, ...workloadsDetail(s.workloads)].join("\n"))}` : "";
+  return `<button class="rsv-row rs-${REMOTE_TONE[s.state]}${on ? " on" : ""}" data-rs-open="${esc(s.node)}" data-tip="${esc(tipEsc(s.label))} (${esc(tipEsc(s.node))})${esc(tip)}">
       <i class="orbit-led"></i>
-      <span class="rsv-row-main"><b>${esc(s.label)}</b><small>${esc(remoteGlance(s, now))}</small><small class="rsv-row-model">${esc(s.models.default ?? "model not reported")}</small></span>
+      <span class="rsv-row-main"><b>${esc(s.label)}</b><small>${esc(remoteGlance(s, now))}</small>${work ? `<small class="rsv-row-work">${esc(work)}</small>` : ""}<small class="rsv-row-model">${esc(s.models.default ?? "model not reported")}</small></span>
     </button>`;
 }
 

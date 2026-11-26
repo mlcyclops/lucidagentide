@@ -14,6 +14,9 @@
 // turn a restart interrupted (`RESUME_TEXT`, sent only on the human's click).
 // ADR-0512 adds the hub's optional `deactivated` mark: a spoke its owner took offline on purpose (shipped, lent,
 // unplugged) reads `deactivated`, in a dim tone, with no alert lines, and is never offered as a target.
+// P-SPOKE.WORKLOADS1 (ADR-0692) adds `capabilities.workloads`: what a DGX box's own scheduler is doing (running and
+// staged jobs, model serves paused for a job, its gateway), as the box wrote it in the `tl187-spoke-workloads/1`
+// feed. A spoke with a running job or a paused serve reads `busy`; nothing about it can be driven from the IDE.
 //
 // What a hub may do is what its certificate's scopes allow (add-on ADR-A059): recall reads (status, journal,
 // parked actions), drive starts, follows up, cancels and closes tasks and denies parked actions, approve signs an
@@ -120,6 +123,9 @@ export interface RemoteSpokeView {
   alerts: RemoteAlertView[];
   /** ADR-0512: from the hub; null unless the owner deactivated this spoke (and always null from an older plugin). */
   deactivated: RemoteDeactivatedView | null;
+  /** ADR-0692: the box's own scheduler work from `capabilities.workloads`; null when the spoke sent none, or a feed
+   *  the IDE cannot read (an older spoke, a box that is not a DGX box, a stale or malformed feed). */
+  workloads: RemoteWorkloadsView | null;
   error?: string;
 }
 
@@ -274,8 +280,9 @@ function mapAlerts(v: unknown): RemoteAlertView[] {
 
 /** The spoke's overall state from its reachability and tasks. Closed and stopped tasks hold no lane. ADR-0509: a
  *  spoke the hub reports silent is `silent` whatever it said last. ADR-0512: a deactivated spoke is `deactivated`
- *  whatever else the row says. */
-export function spokeState(reachable: boolean | null, tasks: readonly RemoteTaskView[] | null, silentSince: number | null = null, deactivated = false): RemoteSpokeState {
+ *  whatever else the row says. ADR-0692: a spoke whose box is busy with its own scheduler work (workloadsBusy) is
+ *  `busy` when its tasks would leave it idle; an approval or a failed task still says more. */
+export function spokeState(reachable: boolean | null, tasks: readonly RemoteTaskView[] | null, silentSince: number | null = null, deactivated = false, boxBusy = false): RemoteSpokeState {
   if (deactivated) return "deactivated";
   if (silentSince !== null) return "silent";
   if (reachable === null) return "checking";
@@ -284,7 +291,7 @@ export function spokeState(reachable: boolean | null, tasks: readonly RemoteTask
   if (tasks.some((t) => t.state === "awaiting_approval")) return "approval";
   if (tasks.some((t) => t.state === "working")) return "busy";
   if (tasks.some((t) => t.state === "error")) return "error";
-  return "idle";
+  return boxBusy ? "busy" : "idle";
 }
 
 /** ADR-0512: the hub's `deactivated` mark, or null. The reason is the owner's text, clipped to 200 characters. */
@@ -292,6 +299,113 @@ function mapDeactivated(v: unknown): RemoteDeactivatedView | null {
   const d = record(v);
   const since = count(d?.since);
   return since ? { since, reason: clip(d?.reason, 200) ?? "no reason given" } : null;
+}
+
+// -------------------------------------------------------------------- DGX box workloads (ADR-0692)
+
+/** The feed a DGX box's agent writes and its spoke forwards as `capabilities.workloads` (add-on spoke, DGX
+ *  `dgx/telemetry/agent.py`). Any other schema is not read at all. */
+export const WORKLOADS_SCHEMA = "tl187-spoke-workloads/1";
+/** The box lists at most this many jobs (running first) and serves; `running` and `queued` stay exact. */
+export const WORKLOAD_JOBS_MAX = 20;
+export const WORKLOAD_SERVES_MAX = 16;
+/** A feed older than this reads "as of" its time (the spoke itself drops one older than 120 s). */
+export const WORKLOADS_STALE_MS = 120_000;
+
+/** Closed sets from the feed contract. `queued` is a job staged for later (overnight, a low-traffic window). */
+export const WORKLOAD_JOB_STATES = ["running", "queued"] as const;
+export type RemoteWorkloadJobState = (typeof WORKLOAD_JOB_STATES)[number];
+export const WORKLOAD_TRIGGERS = ["asap", "at", "low_volume"] as const;
+export type RemoteWorkloadTrigger = (typeof WORKLOAD_TRIGGERS)[number];
+export const GATE_MODES = ["serving", "draining", "paused", "resuming", "failed"] as const;
+export type RemoteGateMode = (typeof GATE_MODES)[number];
+
+/** One scheduler job on the box. Times are epoch ms (the feed's UTC ISO strings), null when absent or malformed.
+ *  `gpus`: "all", a count ("2") or GPU ids ("0,1"). */
+export interface RemoteWorkloadJobView {
+  id: string; label: string; state: RemoteWorkloadJobState; trigger: RemoteWorkloadTrigger | null;
+  startAt: number | null; windowEnd: number | null; finishBy: number | null; pausesModel: boolean; gpus: string | null;
+}
+
+/** One model serve on the box; `paused` while a job holds its GPUs. */
+export interface RemoteWorkloadServeView { name: string; kind: string | null; port: number | null; paused: boolean }
+
+/** The box's request gateway, when it has one. */
+export interface RemoteGateView { mode: RemoteGateMode; lastRequestAt: number | null; requestsLastHour: number | null }
+
+export interface RemoteWorkloadsView {
+  source: string | null;
+  /** When the box wrote the feed (epoch ms, the box's clock). */
+  at: number;
+  queued: number;
+  running: number;
+  jobs: RemoteWorkloadJobView[];
+  serves: RemoteWorkloadServeView[];
+  gate: RemoteGateView | null;
+}
+
+/** Control, zero-width and bidirectional-override characters a box could use to make a label read as something
+ *  else; each becomes a space before the text is clipped. */
+const UNPRINTABLE_RE = /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/g;
+const printable = (v: unknown, max: number): string | null => (typeof v === "string" ? clip(v.replace(UNPRINTABLE_RE, " ").replace(/\s+/g, " "), max) : null);
+const WORKLOAD_ID_RE = /^[A-Za-z0-9._:-]{1,64}$/;
+const ISO_UTC_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,9})?)?(Z|[+-]\d{2}:\d{2})$/;
+const GPUS_RE = /^(all|\d{1,3}(,\d{1,3}){0,15})$/;
+
+/** A feed timestamp (a UTC ISO string) as epoch ms, or null. */
+function isoMs(v: unknown): number | null {
+  if (typeof v !== "string" || !ISO_UTC_RE.test(v)) return null;
+  const ms = Date.parse(v);
+  return Number.isFinite(ms) ? ms : null;
+}
+
+function mapWorkloadJob(raw: unknown): RemoteWorkloadJobView | null {
+  const j = record(raw);
+  const state = WORKLOAD_JOB_STATES.find((s) => s === j?.state);
+  if (!j || !state || typeof j.id !== "string" || !WORKLOAD_ID_RE.test(j.id)) return null;
+  return {
+    id: j.id, label: printable(j.label, 80) ?? j.id, state, trigger: WORKLOAD_TRIGGERS.find((t) => t === j.trigger) ?? null,
+    startAt: isoMs(j.startAt), windowEnd: isoMs(j.windowEnd), finishBy: isoMs(j.finishBy), pausesModel: j.pausesModel === true,
+    gpus: typeof j.gpus === "string" && GPUS_RE.test(j.gpus) ? j.gpus : null,
+  };
+}
+
+function mapWorkloadServe(raw: unknown): RemoteWorkloadServeView | null {
+  const s = record(raw);
+  const name = printable(s?.name, 64);
+  if (!s || !name) return null;
+  const port = count(s.port);
+  return { name, kind: printable(s.kind, 24), port: port !== null && port >= 1 && port <= 65_535 ? port : null, paused: s.paused === true };
+}
+
+function mapGate(v: unknown): RemoteGateView | null {
+  const g = record(v);
+  const mode = GATE_MODES.find((m) => m === g?.mode);
+  return mode ? { mode, lastRequestAt: isoMs(g?.lastRequestAt), requestsLastHour: count(g?.requestsLastHour) } : null;
+}
+
+/** ADR-0692: `capabilities.workloads` as the IDE shows it, or null. The whole feed is null unless it names
+ *  WORKLOADS_SCHEMA and carries its time and both counts; a malformed job or serve is dropped on its own, a
+ *  malformed optional fact reads as unknown. Jobs are running first, at most WORKLOAD_JOBS_MAX; serves at most
+ *  WORKLOAD_SERVES_MAX. Unknown fields are never carried, and every word is clipped and shown only as text. */
+export function mapWorkloads(raw: unknown): RemoteWorkloadsView | null {
+  const w = record(raw);
+  const at = count(w?.at), queued = count(w?.queued), running = count(w?.running);
+  if (!w || w.schema !== WORKLOADS_SCHEMA || !at || queued === null || running === null) return null;
+  const jobs = Array.isArray(w.jobs) ? w.jobs.map(mapWorkloadJob).filter((j): j is RemoteWorkloadJobView => j !== null) : [];
+  const serves = Array.isArray(w.serves) ? w.serves.map(mapWorkloadServe).filter((s): s is RemoteWorkloadServeView => s !== null) : [];
+  return {
+    source: printable(w.source, 32), at, queued, running,
+    jobs: [...jobs.filter((j) => j.state === "running"), ...jobs.filter((j) => j.state === "queued")].slice(0, WORKLOAD_JOBS_MAX),
+    serves: serves.slice(0, WORKLOAD_SERVES_MAX),
+    gate: mapGate(w.gate),
+  };
+}
+
+/** ADR-0692: whether the box is busy with its own work: a job running, or a model serve paused for one. A staged
+ *  job alone leaves the box free until it starts. */
+export function workloadsBusy(w: RemoteWorkloadsView | null): boolean {
+  return w !== null && (w.running > 0 || w.serves.some((s) => s.paused));
 }
 
 /** One /host/spokes row as a view. A row whose node id is malformed is dropped (nothing could address it). */
@@ -309,10 +423,12 @@ export function mapSpokeRow(raw: unknown): RemoteSpokeView | null {
   // ADR-0512: likewise optional. A mark without a positive `since` is no mark; a deactivated spoke is never silent.
   const deactivated = mapDeactivated(r.deactivated);
   const silentSince = deactivated ? null : count(r.silentSince) || null;
+  // ADR-0692: likewise optional; only a DGX box's spoke sends it. A deactivated spoke's last feed is stale news.
+  const workloads = deactivated ? null : mapWorkloads(caps?.workloads);
   const view: RemoteSpokeView = {
     node: r.node,
     label: clip(r.label, 64) ?? r.node.slice(0, 12),
-    state: spokeState(reachable, tasks, silentSince, deactivated !== null),
+    state: spokeState(reachable, tasks, silentSince, deactivated !== null, workloadsBusy(workloads)),
     lanes: max !== null && live !== null && free !== null ? { live, max, free } : null,
     tasks: (tasks ?? []).sort((a, b) => b.updatedAt - a.updatedAt),
     tasksRead: tasks !== null,
@@ -330,6 +446,7 @@ export function mapSpokeRow(raw: unknown): RemoteSpokeView | null {
     silentSince,
     alerts: mapAlerts(r.alerts),
     deactivated,
+    workloads,
   };
   const error = clip(r.error, 300);
   if (error) view.error = error;
@@ -477,6 +594,52 @@ export const LANE_LIMIT_LABEL: Readonly<Record<RemoteLaneLimit, string>> = {
 /** ADR-0509: the spoke's lane policy in words: "up to 4 lanes, limited by memory: <the spoke's why>". */
 export function lanePolicyLabel(p: RemoteLanePolicyView): string {
   return `up to ${p.max} ${p.max === 1 ? "agent" : "agents"}, limited by ${LANE_LIMIT_LABEL[p.limitedBy]}${p.why ? `: ${p.why}` : ""}`;
+}
+
+/** ADR-0692: a DGX schedule time in US Eastern (EST or EDT), as the DGX app shows it: "Nov 27, 3:00 AM EST". */
+export function easternLabel(ms: number): string {
+  return new Date(ms).toLocaleString("en-US", {
+    timeZone: "America/New_York", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", hour12: true, timeZoneName: "short",
+  }).replace(/[\u00a0\u202f]/g, " ");
+}
+
+/** ADR-0692: the box's own work in one line, for the orbit card and the Remote spokes row:
+ *  "DGX: 1 running \u00b7 3 staged \u00b7 model paused". A gateway that is not serving says so unless a paused serve
+ *  already does; a feed older than WORKLOADS_STALE_MS says when it was written. */
+export function workloadsLabel(w: RemoteWorkloadsView, now: number): string {
+  const paused = w.serves.filter((s) => s.paused).length;
+  const gate = w.gate && w.gate.mode !== "serving" && !(w.gate.mode === "paused" && paused > 0) ? `gateway ${w.gate.mode}` : "";
+  const parts = [
+    w.running ? `${w.running} running` : "",
+    w.queued ? `${w.queued} staged` : "",
+    paused === 1 ? "model paused" : paused > 1 ? `${paused} models paused` : "",
+    gate,
+  ].filter(Boolean);
+  const asOf = now - w.at > WORKLOADS_STALE_MS ? ` \u00b7 as of ${clockLabel(w.at, now)}` : "";
+  return `DGX: ${parts.length ? parts.join(" \u00b7 ") : "no jobs"}${asOf}`;
+}
+
+const TRIGGER_LABEL: Readonly<Record<RemoteWorkloadTrigger, string>> = { asap: "as soon as possible", at: "at a set time", low_volume: "when traffic is low" };
+
+/** ADR-0692: the box's work line by line, for a tooltip: each listed job (label, running or staged, when it starts
+ *  and must finish, in US Eastern), how many more the box did not list, each paused serve and the gateway. */
+export function workloadsDetail(w: RemoteWorkloadsView): string[] {
+  const lines = w.jobs.map((j) => {
+    const when = j.state === "running"
+      ? "running"
+      : j.startAt !== null ? `staged, starts ${easternLabel(j.startAt)}` : `staged, starts ${j.trigger ? TRIGGER_LABEL[j.trigger] : "when scheduled"}`;
+    const until = j.state === "queued" && j.trigger === "low_volume" && j.windowEnd !== null ? `, window ends ${easternLabel(j.windowEnd)}` : "";
+    const gpus = j.gpus === null ? "" : j.gpus === "all" ? ", all GPUs" : /^\d+$/.test(j.gpus) ? `, ${j.gpus} ${j.gpus === "1" ? "GPU" : "GPUs"}` : `, GPUs ${j.gpus}`;
+    return `${j.label}: ${when}${until}${j.finishBy !== null ? `, finish by ${easternLabel(j.finishBy)}` : ""}${gpus}${j.pausesModel ? ", pauses the model" : ""}`;
+  });
+  const unlisted = w.running + w.queued - w.jobs.length;
+  if (unlisted > 0) lines.push(`${unlisted} more ${unlisted === 1 ? "job" : "jobs"} not listed`);
+  for (const s of w.serves) if (s.paused) lines.push(`${s.name}${s.kind ? ` (${s.kind})` : ""} paused for a job`);
+  if (w.gate) {
+    const reqs = w.gate.requestsLastHour !== null ? `, ${w.gate.requestsLastHour} ${w.gate.requestsLastHour === 1 ? "request" : "requests"} in the last hour` : "";
+    lines.push(`Gateway ${w.gate.mode}${reqs}${w.gate.lastRequestAt !== null ? `, last request ${easternLabel(w.gate.lastRequestAt)}` : ""}`);
+  }
+  return lines;
 }
 
 /** ADR-0509: one line of the IDE's alert list: a spoke that went silent, or an alert its hub kept. `key` is stable

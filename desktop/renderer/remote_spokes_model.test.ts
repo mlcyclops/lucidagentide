@@ -11,17 +11,17 @@ import { describe, expect, test } from "bun:test";
 import {
   ALERTS_MAX, approvalButtons, armClick, ARM_MS, clockLabel, deployChoices, hostLabel, hubActions, lanePolicyLabel, latencyLabel, mapHubSnapshot, mapSpokeRow, mibLabel,
   MODEL_LIST_MAX, modelCount, onOrbit, REMOTE_TONE, remoteGlance, remoteLanes, remoteTotals, RESUME_TEXT, sessionRows, spokeActions, spokeAlerts, spokeState, stateLabel, taskButtons, taskModelChoices,
-  type RecallEntryView, type RemoteApprovalView, type RemoteSpokeView, type RemoteTaskView,
+  easternLabel, mapWorkloads, WORKLOAD_JOBS_MAX, WORKLOAD_SERVES_MAX, workloadsBusy, workloadsDetail, workloadsLabel, type RecallEntryView, type RemoteApprovalView, type RemoteSpokeView, type RemoteTaskView,
 } from "./remote_spokes_model.ts";
 
 const NODE = `n_${"1".repeat(32)}`;
 const HUB = `n_${"f".repeat(32)}`;
 const task = (over: Record<string, unknown> = {}) => ({ id: "t_0123456789abcdef", name: "triage", state: "idle", turns: 3, updatedAt: 100, createdAt: 1, origin: HUB, ...over });
 const caps = { maxLanes: 2, liveLanes: 1, freeLanes: 1, busyTasks: 1, models: { default: "azure-openai/gpt-5.1", signedIn: [], local: [] } };
-/** ADR-0508's, ADR-0509's and ADR-0512's optional fields as an older hub plugin leaves them: every one unknown. */
+/** ADR-0508's, ADR-0509's, ADR-0512's and ADR-0692's optional fields as an older hub plugin leaves them: every one unknown. */
 const UNKNOWN = {
   latencyMs: null, via: null, region: null, classification: null, certExpires: null, engineVersion: null,
-  host: null, lanePolicy: null, lastSeen: null, silentSince: null, alerts: [], deactivated: null,
+  host: null, lanePolicy: null, lastSeen: null, silentSince: null, alerts: [], deactivated: null, workloads: null,
 };
 
 describe("mapSpokeRow: one spoke as the orbit shows it", () => {
@@ -403,6 +403,123 @@ describe("display rules", () => {
     expect(first).toEqual({ act: "arm", armedAt: 1_000 });
     expect(armClick(first.armedAt, 1_000 + ARM_MS)).toEqual({ act: "go", armedAt: null });
     expect(armClick(first.armedAt, 1_001 + ARM_MS)).toEqual({ act: "arm", armedAt: 1_001 + ARM_MS });
+  });
+});
+
+describe("P-SPOKE.WORKLOADS1 (ADR-0692): a DGX box's own scheduler work on its spoke", () => {
+  const AT = Date.UTC(2026, 10, 27, 7, 0);
+  const feed = (over: Record<string, unknown> = {}) => ({
+    schema: "tl187-spoke-workloads/1", source: "dgx-loader", at: AT, queued: 3, running: 1, secret: "never carried",
+    jobs: [
+      { id: "j-3c4d", label: "nightly eval", state: "queued", trigger: "low_volume", startAt: null, windowEnd: "2026-11-27T11:00:00Z", finishBy: null, pausesModel: false, gpus: "2" },
+      { id: "j-1a2b", label: "LoRA tune", state: "running", trigger: "low_volume", startAt: "2026-11-27T03:00:00Z", windowEnd: "2026-11-27T11:00:00Z", finishBy: "2026-11-27T11:00:00Z", pausesModel: true, gpus: "all", cmd: "rm -rf /" },
+      { id: "j-5e6f", label: "batch embed", state: "queued", trigger: "at", startAt: "2026-11-28T02:30:00Z", windowEnd: null, finishBy: null, pausesModel: false, gpus: "0,1" },
+    ],
+    serves: [{ name: "glm-5.3-flash", kind: "vllm", port: 8000, paused: true, pid: 4242 }, { name: "embed", kind: "tei", port: 8081, paused: false }],
+    gate: { mode: "paused", lastRequestAt: "2026-11-27T02:01:00Z", requestsLastHour: 0, token: "x" },
+    ...over,
+  });
+  const row = (workloads: unknown, over: Record<string, unknown> = {}) => mapSpokeRow({ node: NODE, label: "dgx-1", reachable: true, tasks: [], caps: { ...caps, workloads }, ...over })!;
+
+  test("a valid feed maps to typed facts, running jobs first, times as epoch ms, unknown fields dropped", () => {
+    expect(mapWorkloads(feed())).toEqual({
+      source: "dgx-loader", at: AT, queued: 3, running: 1,
+      jobs: [
+        { id: "j-1a2b", label: "LoRA tune", state: "running", trigger: "low_volume", startAt: Date.UTC(2026, 10, 27, 3), windowEnd: Date.UTC(2026, 10, 27, 11), finishBy: Date.UTC(2026, 10, 27, 11), pausesModel: true, gpus: "all" },
+        { id: "j-3c4d", label: "nightly eval", state: "queued", trigger: "low_volume", startAt: null, windowEnd: Date.UTC(2026, 10, 27, 11), finishBy: null, pausesModel: false, gpus: "2" },
+        { id: "j-5e6f", label: "batch embed", state: "queued", trigger: "at", startAt: Date.UTC(2026, 10, 28, 2, 30), windowEnd: null, finishBy: null, pausesModel: false, gpus: "0,1" },
+      ],
+      serves: [{ name: "glm-5.3-flash", kind: "vllm", port: 8000, paused: true }, { name: "embed", kind: "tei", port: 8081, paused: false }],
+      gate: { mode: "paused", lastRequestAt: Date.UTC(2026, 10, 27, 2, 1), requestsLastHour: 0 },
+    });
+    expect(row(feed()).workloads).toEqual(mapWorkloads(feed()));
+  });
+
+  test("no feed, another schema, or a feed without its time and counts is null, never a guess", () => {
+    expect(row(undefined).workloads).toBeNull();
+    expect(mapSpokeRow({ node: NODE, label: "x", reachable: true, tasks: [] })?.workloads).toBeNull();
+    for (const bad of [null, "feed", [], feed({ schema: "tl187-spoke-workloads/2" }), feed({ schema: undefined }), feed({ at: 0 }), feed({ at: "1764200000000" }),
+      feed({ queued: -1 }), feed({ running: 1.5 }), feed({ queued: undefined })]) expect(mapWorkloads(bad)).toBeNull();
+    expect(mapWorkloads(feed({ jobs: "nope", serves: {}, gate: "open" }))).toMatchObject({ jobs: [], serves: [], gate: null });
+  });
+
+  test("box-written words are clipped and stripped of control and bidi characters; malformed entries drop or read unknown", () => {
+    const w = mapWorkloads(feed({
+      source: "S".repeat(100),
+      jobs: [
+        { id: "j-ok", label: `L\u202eabc\u0007${"x".repeat(200)}`, state: "queued", trigger: "nightly", startAt: "tomorrow", windowEnd: "2026-11-27 11:00", finishBy: 5, gpus: "all;rm" },
+        { id: "bad id!", label: "x", state: "queued" },
+        { id: "j-state", label: "x", state: "paused" },
+        { id: "j-nolabel", state: "running", label: "\u200b " },
+      ],
+      serves: [{ name: "", kind: "vllm" }, { name: "s1", kind: "K".repeat(40), port: 70_000 }, { name: "s2", port: "8000", paused: "yes" }],
+      gate: { mode: "sleeping" },
+    }))!;
+    expect(w.source).toHaveLength(32);
+    expect(w.jobs.map((j) => j.id)).toEqual(["j-nolabel", "j-ok"]);
+    expect(w.jobs[0]?.label).toBe("j-nolabel");
+    expect(w.jobs[1]).toMatchObject({ trigger: null, startAt: null, windowEnd: null, finishBy: null, pausesModel: false, gpus: null });
+    expect(w.jobs[1]?.label).toHaveLength(80);
+    expect(w.jobs[1]?.label.startsWith("L abc x")).toBe(true);
+    expect(w.serves).toEqual([{ name: "s1", kind: "K".repeat(24), port: null, paused: false }, { name: "s2", kind: null, port: null, paused: false }]);
+    expect(w.gate).toBeNull();
+    expect(mapWorkloads(feed({ gate: { mode: "draining", lastRequestAt: null, requestsLastHour: -3 } }))?.gate).toEqual({ mode: "draining", lastRequestAt: null, requestsLastHour: null });
+  });
+
+  test("lists are capped (jobs running first), the counts stay exact", () => {
+    const jobs = Array.from({ length: 30 }, (_, i) => ({ id: `j-${i}`, label: `job ${i}`, state: i === 29 ? "running" : "queued" }));
+    const serves = Array.from({ length: 20 }, (_, i) => ({ name: `s${i}` }));
+    const w = mapWorkloads(feed({ jobs, serves, queued: 41, running: 1 }))!;
+    expect(w.jobs).toHaveLength(WORKLOAD_JOBS_MAX);
+    expect(w.jobs[0]?.id).toBe("j-29");
+    expect(w.serves).toHaveLength(WORKLOAD_SERVES_MAX);
+    expect([w.queued, w.running]).toEqual([41, 1]);
+    expect(workloadsDetail(w)).toContain("22 more jobs not listed");
+  });
+
+  test("a running job or a paused serve makes an otherwise idle spoke busy; a staged job alone does not; approval and errors still win", () => {
+    const quiet = feed({ running: 0, jobs: [], serves: [{ name: "glm", paused: false }], gate: null });
+    expect(row(feed()).state).toBe("busy");
+    expect(REMOTE_TONE[row(feed()).state]).toBe("busy");
+    expect(row(feed({ running: 0, jobs: [] })).state).toBe("busy");
+    expect(row(feed({ serves: [] })).state).toBe("busy");
+    expect(row(quiet).state).toBe("idle");
+    expect(row(feed({ ...quiet, queued: 2 })).state).toBe("idle");
+    expect([workloadsBusy(null), workloadsBusy(mapWorkloads(quiet))]).toEqual([false, false]);
+    expect(row(feed(), { tasks: [task({ state: "awaiting_approval", awaiting: "bash" })] }).state).toBe("approval");
+    expect(row(feed(), { tasks: [task({ state: "error" })] }).state).toBe("error");
+    expect(row(feed(), { reachable: false }).state).toBe("offline");
+    // A deactivated spoke's last feed is stale news: no workloads, no busy.
+    const off = row(feed(), { deactivated: { since: 500, reason: "shipped" } });
+    expect([off.state, off.workloads]).toEqual(["deactivated", null]);
+    // The orbit still shows work only: DGX work alone does not put a spoke on the ring.
+    expect(onOrbit(row(feed()))).toBe(false);
+  });
+
+  test("the one-line label: running, staged, paused models, a gateway that is not serving, and a stale feed's time", () => {
+    const w = mapWorkloads(feed())!;
+    expect(workloadsLabel(w, AT)).toBe("DGX: 1 running \u00b7 3 staged \u00b7 model paused");
+    expect(workloadsLabel(mapWorkloads(feed({ running: 0, queued: 0, jobs: [], serves: [], gate: null }))!, AT)).toBe("DGX: no jobs");
+    expect(workloadsLabel(mapWorkloads(feed({ running: 0, queued: 1, serves: [{ name: "a", paused: true }, { name: "b", paused: true }], gate: { mode: "draining" } }))!, AT))
+      .toBe("DGX: 1 staged \u00b7 2 models paused \u00b7 gateway draining");
+    expect(workloadsLabel(mapWorkloads(feed({ serves: [], gate: { mode: "paused" } }))!, AT)).toBe("DGX: 1 running \u00b7 3 staged \u00b7 gateway paused");
+    expect(workloadsLabel(w, AT + 120_000)).not.toContain("as of");
+    expect(workloadsLabel(w, AT + 600_000)).toBe(`DGX: 1 running \u00b7 3 staged \u00b7 model paused \u00b7 as of ${clockLabel(AT, AT + 600_000)}`);
+  });
+
+  test("the detail lines: each job with its Eastern times, unlisted jobs, paused serves and the gateway", () => {
+    expect(easternLabel(Date.UTC(2026, 10, 27, 8))).toBe("Nov 27, 3:00 AM EST");
+    expect(easternLabel(Date.UTC(2026, 6, 4, 16, 5))).toBe("Jul 4, 12:05 PM EDT");
+    expect(workloadsDetail(mapWorkloads(feed())!)).toEqual([
+      "LoRA tune: running, finish by Nov 27, 6:00 AM EST, all GPUs, pauses the model",
+      "nightly eval: staged, starts when traffic is low, window ends Nov 27, 6:00 AM EST, 2 GPUs",
+      "batch embed: staged, starts Nov 27, 9:30 PM EST, GPUs 0,1",
+      "1 more job not listed",
+      "glm-5.3-flash (vllm) paused for a job",
+      "Gateway paused, 0 requests in the last hour, last request Nov 26, 9:01 PM EST",
+    ]);
+    expect(workloadsDetail(mapWorkloads(feed({ running: 0, queued: 1, jobs: [{ id: "j-1", label: "asap job", state: "queued", trigger: "asap", gpus: "1" }], serves: [], gate: null }))!))
+      .toEqual(["asap job: staged, starts as soon as possible, 1 GPU"]);
   });
 });
 
