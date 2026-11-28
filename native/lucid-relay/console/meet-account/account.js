@@ -23,6 +23,12 @@
     }
   }
 
+  function strong(text) {
+    const b = document.createElement("strong");
+    b.textContent = text;
+    return b;
+  }
+
   // One message area (role alert): errors stay until the next action.
   function say(text) {
     const m = $("message");
@@ -162,6 +168,11 @@
   // ---- sign in on the web -----------------------------------------------------------------
   function startSignin() {
     show("signin", "Sign in to Lucid Meet");
+    // The phone this page is open on is the likely target; the person can still choose another.
+    const ua = navigator.userAgent || "";
+    const guess = /Android/i.test(ua) ? "android" : /iPhone|iPod/i.test(ua) ? "iphone" : "";
+    const radio = guess && document.querySelector(`input[name="platform"][value="${guess}"]`);
+    if (radio) radio.checked = true;
     $("signin-username").focus();
     $("signin-form").addEventListener("submit", (ev) => {
       ev.preventDefault();
@@ -203,6 +214,11 @@
     $("code-lede").textContent = `Signed in as ${out.name}. This code sets up Lucid Meet on ${device}. It works once, on one device.`;
     $("code").value = out.code;
     $("code-device").textContent = device;
+    const phone = platform === "iphone" || platform === "android";
+    $("code-step").replaceChildren(...(phone
+      ? ["Under ", strong("Or use an invite"), ", choose ", strong("Paste invite code"), "."]
+      : ["Paste the code into the invite code box under ", strong("Or join with an invite code or file"), "."]));
+    $("code-last").replaceChildren("Choose ", strong(phone ? "Join Lucid Meet" : "Join"), ".");
     $("code-approval").textContent = out.approval === "auto"
       ? "Lucid Meet then sets itself up. No one needs to approve it."
       : "An administrator then approves this device. Until then Lucid Meet shows \"Waiting for an administrator to approve this device\".";

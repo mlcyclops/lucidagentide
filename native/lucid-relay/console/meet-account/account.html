@@ -72,13 +72,13 @@
   <section id="join-done" hidden>
     <p id="done-lede" class="lede"></p>
     <ol class="steps">
-      <li>Install Lucid Meet. Check your invitation email for the download links (Windows and Mac) and for the TestFlight invitation (iPhone).</li>
+      <li>Install Lucid Meet. Check your invitation email for the download links (Windows and Mac), the TestFlight invitation (iPhone) and the Android download.</li>
       <li>Open Lucid Meet and choose <strong>Sign in</strong>.</li>
       <li>Type the organization <code id="done-org"></code>, your username <code id="done-username"></code> and your password.</li>
     </ol>
     <a id="done-open" class="button primary" href="/meet/signin">Open Lucid Meet</a>
     <p class="hint">The button works once Lucid Meet is installed on this device.</p>
-    <p class="hint">Your Lucid Meet has no Sign in button yet? <a href="/meet/signin">Sign in here</a> and paste the code it shows into Lucid Meet (Join with an invite code).</p>
+    <p class="hint">Your Lucid Meet has no Sign in button yet? <a href="/meet/signin">Sign in here</a> and paste the code it shows into Lucid Meet (Paste invite code on a phone, the invite code box on a computer).</p>
   </section>
 
   <!-- Sign in on the web: a code for an app without its own Sign in -->
@@ -96,6 +96,7 @@
         <legend>The code is for</legend>
         <label class="check"><input type="radio" name="platform" value="computer" checked> My computer (Windows or Mac)</label>
         <label class="check"><input type="radio" name="platform" value="iphone"> My iPhone</label>
+        <label class="check"><input type="radio" name="platform" value="android"> My Android phone</label>
       </fieldset>
       <button id="signin-submit" type="submit" class="primary">Sign in</button>
     </form>
@@ -107,9 +108,9 @@
     <textarea id="code" rows="6" readonly spellcheck="false"></textarea>
     <button id="copy" type="button" class="primary">Copy the code</button>
     <ol class="steps">
-      <li>Open Lucid Meet on <span id="code-device">your device</span>.</li>
-      <li>Choose <strong>Join with an invite code</strong>.</li>
-      <li>Paste the code and continue.</li>
+      <li>Copy the code, then open Lucid Meet on <span id="code-device">your device</span>.</li>
+      <li id="code-step">Paste the code into the invite code box under <strong>Or join with an invite code or file</strong>.</li>
+      <li id="code-last">Choose <strong>Join</strong>.</li>
     </ol>
     <p id="code-approval" class="note"></p>
     <p id="code-expires" class="hint"></p>
