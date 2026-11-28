@@ -28819,3 +28819,34 @@ The core tension: anything that changes a world's code inherits renderer privile
 - a real click saves the LUCID relay, and "Relay ready" shows a one-line "TechLead 187 LLC relay" chip, with no self-hosted chip in the dock.
 
 It failed on the old bundle (the button was still `btn-mini ok`). Light and dark themes were checked by screenshot.
+
+## ADR-0701 -- P-REPORTS.FIT1: the Engineering Report is about the repos you pick, over a period, in a panel that fills the window (2026-11-28, Accepted)
+**Context.** A report could open with "Quiet cycle on shipping" or "Nothing recorded", then list many commits and PRs in its annex. Four causes:
+- **The summary read the wrong folder.** It came from `PROGRESS.md` / `DECISIONS.md` under the engine's own folder (`REPO_DIR`), titled "LucidAgentIDE" whatever was ticked. An installed app runs from `resources/repo`, which ships neither file, so the installed summary was always empty.
+- **The parser knew only the old format.** It read `---`-separated bold-title entries and `**shipped:**` exactly. In this repo, 649 of 715 entries are `## <increment> (ADR-N): title` with `- **shipped (date):**`, so "recently shipped" was the last six old-format entries, months old. ADRs whose status sits in the heading (`(2026-11-28, Accepted)`) had none.
+- **The ticked repos only fed the annex.** Their commits and PRs never reached the headline, the scoreboard or the podcast.
+- **"Recent" meant 10 commits.** It was the last 10 commits per branch, a diff over `HEAD~10` and the newest 10 merged PRs, which is a few hours on a busy day.
+
+The panel was `min(1080px, 96vw)` wide and only as tall as its content.
+
+**Decision.**
+- **The summary comes from the ticked repos.** `repoLogsUpdate` (dev.ts) reads each ticked repo's own logs. With none ticked, it reads the current workspace's logs and local history. `mergeUpdates` labels the report with every repo name and tags items by repo when there are several.
+- **Both log formats parse.** `parseProgress` and `parseAdrs` read the old and the current formats. Entries keep their date, and a dated log lists every entry in the period, newest first.
+- **The period is days.** The collector uses `sinceDays` (7, 14 or 30, default 7): `git log --since`, a diff from the last commit before the period, and `gh pr list --search merged:>=<date>` (with `mergedAt`). The change graph uses the same period.
+- **Measured activity leads the report.** `foldActivity` (repo_activity.ts, pure) adds:
+  - each repo's commits, branches, merged and open PRs and diff totals (`EngineeringUpdate.activity`);
+  - merged PRs under Recently shipped, or the period's non-merge commits when PRs are off, minus a PR whose increment or ADR code a log entry already names;
+  - open PRs under Upcoming decisions.
+
+  All commit and PR text passes through `clean()`. The brief leads with "N commits · M PRs merged" and an "Activity in the last N days" section for every role, and the podcast says the same. It calls a period quiet only when nothing was committed.
+- **Audio and exports follow the report.** The podcast audio and the POA&M / STIG exports describe the last generated report (repos, period, role), not the engine folder.
+- **The panel.** It is 94vw x 90vh, each column scrolls on its own, and a "Recent work from the last 7 / 14 / 30 days" picker sits under the repo list.
+- **Fixes on the way.** Repo rows are 7px apart (they touched at 4px), and the annex lines lose their em dashes.
+
+**Consequences.** On this repo, a 7-day Manager report now opens with "198 commits · 48 PRs merged" and "198 commits on 8 branches, 48 pull requests merged, 6 open, +55,486 / -3,680 lines in 338 files", matching its annex. It lists this week's increments instead of v1.8-era entries. The GET path (the goal modal's preview) also reports on the current workspace, not the engine folder.
+
+Tests:
+- **engineering_update.test.ts:** both log formats, heading statuses, period filtering, the installed-app case (no logs, busy git), and every role leading with the activity.
+- **repo_activity.test.ts:** the fold, with PRs, without PRs, with several repos, with untrusted titles, and the PR-vs-log dedupe.
+- **repo_collect.test.ts:** real git history with backdated commits, where 7, 14 and 30 days count exactly the commits, lines and files in them.
+- **`demo_p_reports_fit_1.mjs` (`make demo-P-REPORTS.FIT1`):** wide and narrow. The panel is at least 90% x 85% of the window. A seeded repo added through the panel's own field reports 3 commits for 7 days and 4 for 30, with today's log entry and the period's commits listed and the annex naming the period. auditBoxes passes on the repo picker. It failed on the old bundle (no period picker).

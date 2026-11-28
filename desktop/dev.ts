@@ -17,7 +17,7 @@ import { ndjsonStream } from "./chat_stream.ts";
 import { ENGINE_EXIT_PORT_BUSY } from "./engine_boot.ts"; // P-PORTGUARD.2: the bind-failure exit code main classifies on
 import { discoveryDir, discoveryPath, nonceDir, noncePath, removeDiscovery, resolveNonceGroup, writeDiscovery, writeNonceRecord, type EngineNonceRecord } from "./engine_discovery.ts"; // P-TUI.0 (ADR-0419), ADR-0503
 import { parentAlive, parentWatchConfig } from "./parent_watch.ts"; // P-PORTGUARD.2: never outlive the Electron main
-import { buildEngineeringUpdate, renderEngineeringBrief, buildPodcastScript, renderScript, type PodcastBackend, type BriefRole } from "../harness/brief/engineering_update.ts";
+import { buildEngineeringUpdate, mergeUpdates, renderEngineeringBrief, buildPodcastScript, renderScript, activityTotals, type EngineeringUpdate, type PodcastBackend, type BriefRole } from "../harness/brief/engineering_update.ts";
 import { buildComplianceRows, renderPoamCsv, renderCkl } from "../harness/brief/compliance.ts"; // P-REPORT.6/.8: POA&M + CKL
 import { renderTurnEvalReport, evalMetricsForTurn, type ObservedTool, type ObservedTurn } from "../harness/brief/eval_report.ts"; // P-CHAT.C (ADR-0190): settled-turn Model-Evaluation report
 import { recordEvalMetrics, EVAL_METRICS_LOG_PATH } from "./eval_metrics_log.ts"; // P-EVAL.3 (ADR-0187): persist per-run eval metrics
@@ -31,8 +31,8 @@ import { appendFileSync, copyFileSync } from "node:fs"; // CREATOR-0 (ADR-0281):
 import { execFileSync } from "node:child_process"; // CREATOR-0 (ADR-0283): the fixed-argv GPU query
 import { tmpdir, totalmem, cpus, freemem } from "node:os";
 import { buildChangeGraph, buildSchemaChanges, renderAnnexes } from "../harness/brief/change_graph.ts"; // P-REPORT.8: report annexes
-import { renderRepoActivityAnnex } from "../harness/brief/repo_activity.ts"; // P-REPORT.9: cross-repo activity annex
-import { addReportRepo, collectRepoActivity, ghAvailable, listReportRepos, type RepoSelection } from "./repo_collect.ts"; // P-REPORT.9 (ADR-0162)
+import { foldActivity, renderRepoActivityAnnex } from "../harness/brief/repo_activity.ts"; // P-REPORT.9: cross-repo activity annex
+import { addReportRepo, collectRepoActivity, ghAvailable, listReportRepos, periodStart, reportPeriod, type RepoSelection } from "./repo_collect.ts"; // P-REPORT.9 (ADR-0162)
 import { loadChatBg, saveChatBg, type ChatBg } from "./chat_bg.ts"; // P-APPEAR.1: personalized chat background
 import { ingestCodeGraph, loadCodeGraph } from "./code_graph.ts"; // P-KG-CODE.1: workspace code graph
 import { ingestSymbolGraph, loadSymbolGraph } from "./symbol_graph.ts"; // P-KG-SYM.1: AST symbol graph
@@ -156,7 +156,7 @@ import { providerAuth, typesafeKeySet, vaultRows, type ProviderAuthSnapshot } fr
 import { parseJudgmentReport } from "../harness/judgment/trace_schema.ts"; // P-JEV.2 (ADR-0377): the loopback boundary for judgment traces
 import { openHubWindow } from "./hub_launch.ts"; // P-TUI.2: the Fleet view's Terminal hub button
 import { createLaneWorktree, removeLaneWorktree } from "./lane_worktree.ts"; // P-FLEET.WT1: a lane in its own git worktree
-import { cloneRepo, CLONE_ROOT, hostTokenForUrl, removeRecentWorkspace, setWorkspace, workspaceInfo } from "./workspace.ts";
+import { cloneRepo, CLONE_ROOT, hostTokenForUrl, removeRecentWorkspace, setWorkspace, workspaceInfo, wsName } from "./workspace.ts";
 import { ghToken, githubRepoChoices, localRepoChoices, observeToolCall, peekRepoContext, repoContext, type RepoChoiceSource } from "./repo_probe.ts"; // P-REPO.1 (ADR-0406)
 import { egressAllowAllManaged, egressDecision, egressDecisionDetailed, egressPosture } from "./egress_policy.ts"; // P-PREVIEW.3b + P-NETWL.5; P-ASKLUCID.9: image edits
 import { loadWhitelist, removeEntry, saveWhitelist, setPosture, upsertEntry, type WhitelistEntry } from "./network_whitelist.ts"; // P-NETWL.2/.5: whitelist CRUD + posture
@@ -2512,11 +2512,33 @@ function gitOut(repo: string, args: string[]): string {
     return r.exitCode === 0 ? r.stdout.toString() : "";
   } catch { return ""; }
 }
-function gitChangeInputs(repo: string): { numstat: string; nameStatus: string; range: string } {
-  const cnt = Number(gitOut(repo, ["rev-list", "--count", "HEAD"]).trim());
-  const range = Number.isFinite(cnt) && cnt > 1 ? `HEAD~${Math.min(10, cnt - 1)}..HEAD` : "";
-  const args = range ? [range] : [];
-  return { numstat: gitOut(repo, ["diff", "--numstat", ...args]), nameStatus: gitOut(repo, ["diff", "--name-status", ...args]), range: range ? `the last ${Math.min(10, cnt - 1)} commits` : "the working tree" };
+/** P-REPORTS.FIT1 (ADR-0701): the brief's update from the repos it is about: each one's own PROGRESS.md and
+ *  DECISIONS.md, dated to the period. (It read the engine's own folder, which an installed app ships without
+ *  either file, so the installed brief said nothing shipped while its annex listed every commit.) */
+function repoLogsUpdate(paths: string[], sinceDays: number): EngineeringUpdate {
+  const sinceDate = periodStart(sinceDays);
+  return mergeUpdates(paths.map((repo) => {
+    const rd = (f: string) => { try { return readFileSync(join(repo, f), "utf8"); } catch { return ""; } };
+    return { repo: wsName(repo), u: buildEngineeringUpdate({ label: wsName(repo), progressMd: rd("PROGRESS.md"), decisionsMd: rd("DECISIONS.md"), sinceDate }) };
+  }));
+}
+/** The last generated brief's update + role: the podcast audio and the Security exports describe THAT report. */
+let lastBrief: { u: EngineeringUpdate; role?: BriefRole } | null = null;
+/** A file-name stem from a report label ("01-LucidAgentIDE, tools" -> "01-lucidagentide-tools"). */
+function exportSlug(label: string): string {
+  return label.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60) || "report";
+}
+/** The update for a route that follows a generated brief, or (none generated yet) the current workspace's. */
+function briefUpdateOrWorkspace(): EngineeringUpdate {
+  return lastBrief?.u ?? repoLogsUpdate([currentWorkspace()].filter((p) => p && existsSync(p)), 7);
+}
+
+/** The change graph's input: the diff of the report period (P-REPORTS.FIT1, ADR-0701; it was the last 10
+ *  commits), from the last commit before `since` (or the empty tree when all history is newer) to HEAD. */
+function gitChangeInputs(repo: string, sinceDays: number): { numstat: string; nameStatus: string; range: string } {
+  if (!gitOut(repo, ["rev-parse", "--verify", "-q", "HEAD"]).trim()) return { numstat: "", nameStatus: "", range: "the working tree" };
+  const base = gitOut(repo, ["rev-list", "-1", `--before=${periodStart(sinceDays)}`, "HEAD"]).trim() || "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
+  return { numstat: gitOut(repo, ["diff", "--numstat", base, "HEAD"]), nameStatus: gitOut(repo, ["diff", "--name-status", base, "HEAD"]), range: `the last ${sinceDays} days` };
 }
 
 /** providerAuth() + the last per-provider OAuth failure (oauth_failure.ts) merged onto inactive rows,
@@ -3123,34 +3145,36 @@ return Bun.serve({
       if (p === "/api/brief") {
         // P-REPORT.1 (ADR-0116): `?role=` tailors which sections lead + the framing; `?save=1` persists the
         // brief to the report store (so the Reports panel lists it). The goal-modal preview omits save.
-        // P-REPORT.9 (ADR-0162): a POST body `{ role, save, repos, window }` additionally aggregates recent
-        // commits + PRs across the SELECTED repos (fetched read-only) into a Cross-repo activity annex.
-        const body = req.method === "POST" ? await readBody<{ role?: unknown; save?: unknown; repos?: unknown; window?: unknown }>(req) : {};
+        // P-REPORT.9 (ADR-0162): a POST body `{ role, save, repos, sinceDays }` aggregates commits + PRs across
+        // the SELECTED repos (fetched read-only) into a Cross-repo activity annex.
+        // P-REPORTS.FIT1 (ADR-0701): the whole brief is about the selected repos (no selection: the current
+        // workspace, local history only) over the period (7, 14 or 30 days): their own logs, dated to the
+        // period, plus their measured commits and PRs, so the headline never says "quiet" above a busy annex.
+        const body = req.method === "POST" ? await readBody<{ role?: unknown; save?: unknown; repos?: unknown; sinceDays?: unknown }>(req) : {};
         const roleRaw = url.searchParams.get("role") ?? (body.role != null ? String(body.role) : null);
         const role: BriefRole | undefined = roleRaw === "developer" || roleRaw === "security" || roleRaw === "manager" || roleRaw === "executive" ? roleRaw : undefined;
-        const repo = REPO_DIR;
-        const rd = (f: string) => { try { return existsSync(join(repo, f)) ? readFileSync(join(repo, f), "utf8") : ""; } catch { return ""; } };
-        const u = buildEngineeringUpdate({ label: "LucidAgentIDE", progressMd: rd("PROGRESS.md"), decisionsMd: rd("DECISIONS.md") });
-        const counts = { shipped: u.recentlyShipped.length, loadBearing: u.loadBearingDependencies.length, techDebt: u.techDebt.length, decisions: u.upcomingDecisions.length, risks: u.risks.length };
-        let brief = renderEngineeringBrief(u, role);
-        // P-REPORT.8: technical audiences (developer/security) get the change-annotated dependency graph +
-        // schema-change annexes appended (page-broken in print). Non-technical roles skip them.
-        if (role === "developer" || role === "security") {
-          const gi = gitChangeInputs(repo);
-          brief += "\n\n" + renderAnnexes(buildChangeGraph(gi.numstat, gi.nameStatus, gi.range), buildSchemaChanges(gi.numstat, gi.nameStatus));
-        }
-        // P-REPORT.9: cross-repo activity annex, only when repos were selected (POST). Fetch is read-only;
-        // the annex is appended for ALL roles (it's the whole point of selecting extra repos).
+        const days = reportPeriod(body.sinceDays ?? url.searchParams.get("since"));
         const rawRepos = Array.isArray(body.repos) ? (body.repos as unknown[]) : [];
-        const sel: RepoSelection[] = rawRepos
+        const picked: RepoSelection[] = rawRepos
           .map((r) => (r && typeof r === "object" ? r as Record<string, unknown> : {}))
           .filter((r) => typeof r.path === "string" && r.path)
           .map((r) => ({ path: String(r.path), fetch: r.fetch !== false, prs: r.prs === true }));
-        if (sel.length) {
-          const window = Number(body.window) || 10;
-          const activities = await collectRepoActivity(sel, { fetch: true, prs: false, window });
-          brief += "\n\n" + renderRepoActivityAnnex(activities);
+        const ws = currentWorkspace();
+        const sel: RepoSelection[] = picked.length ? picked : ws && existsSync(ws) ? [{ path: ws, fetch: false, prs: false }] : [];
+        const activities = await collectRepoActivity(sel, { fetch: true, prs: false, sinceDays: days });
+        const u = foldActivity(repoLogsUpdate(sel.map((s) => s.path), days), activities, days);
+        lastBrief = { u, role };
+        const act = activityTotals(u);
+        const counts = { commits: act?.commits ?? 0, "PRs merged": act?.prsMerged ?? 0, shipped: u.recentlyShipped.length, loadBearing: u.loadBearingDependencies.length, techDebt: u.techDebt.length, decisions: u.upcomingDecisions.length, risks: u.risks.length };
+        let brief = renderEngineeringBrief(u, role);
+        // P-REPORT.8: technical audiences (developer/security) get the change-annotated dependency graph +
+        // schema-change annexes of the first selected repo appended (page-broken in print).
+        if ((role === "developer" || role === "security") && sel[0]) {
+          const gi = gitChangeInputs(sel[0].path, days);
+          brief += "\n\n" + renderAnnexes(buildChangeGraph(gi.numstat, gi.nameStatus, gi.range), buildSchemaChanges(gi.numstat, gi.nameStatus));
         }
+        // P-REPORT.9: the cross-repo activity annex, for ALL roles, when repos were selected.
+        if (picked.length) brief += "\n\n" + renderRepoActivityAnnex(activities, { periodDays: days });
         const doSave = url.searchParams.get("save") === "1" || body.save === true;
         const savedRel = doSave ? saveBrief(Date.now().toString(36), role ?? "executive", brief) : null;
         return json({ ok: true, data: { brief, scriptText: renderScript(buildPodcastScript(u, role)), counts, role: role ?? "", savedRel } });
@@ -3165,21 +3189,18 @@ return Bun.serve({
         return json({ ok: r.ok, data: { repos: await listReportRepos(), ghAuth: await ghAvailable(), error: r.error } });
       }
       // P-REPORT.8: STIG Viewer .ckl export of the security control crosswalk (native XML checklist).
+      // P-REPORTS.FIT1 (ADR-0701): both Security exports describe the last generated report's repos.
       if (p === "/api/brief/ckl") {
-        const repo = REPO_DIR;
-        const rd = (f: string) => { try { return existsSync(join(repo, f)) ? readFileSync(join(repo, f), "utf8") : ""; } catch { return ""; } };
-        const u = buildEngineeringUpdate({ label: "LucidAgentIDE", progressMd: rd("PROGRESS.md"), decisionsMd: rd("DECISIONS.md") });
-        const ckl = renderCkl(u, "LucidAgentIDE");
-        return json({ ok: true, data: { ckl, rows: buildComplianceRows(u).length, filename: "lucidagentide-crosswalk.ckl" } });
+        const u = briefUpdateOrWorkspace();
+        const ckl = renderCkl(u, u.label);
+        return json({ ok: true, data: { ckl, rows: buildComplianceRows(u).length, filename: `${exportSlug(u.label)}-crosswalk.ckl` } });
       }
       // P-REPORT.6: POA&M export - the security control crosswalk as an eMASS-aligned POA&M CSV.
       if (p === "/api/brief/poam") {
-        const repo = REPO_DIR;
-        const rd = (f: string) => { try { return existsSync(join(repo, f)) ? readFileSync(join(repo, f), "utf8") : ""; } catch { return ""; } };
-        const u = buildEngineeringUpdate({ label: "LucidAgentIDE", progressMd: rd("PROGRESS.md"), decisionsMd: rd("DECISIONS.md") });
-        const csv = renderPoamCsv(u, "LucidAgentIDE");
+        const u = briefUpdateOrWorkspace();
+        const csv = renderPoamCsv(u, u.label);
         const rows = buildComplianceRows(u).length;
-        return json({ ok: true, data: { csv, rows, filename: "lucidagentide-poam.csv" } });
+        return json({ ok: true, data: { csv, rows, filename: `${exportSlug(u.label)}-poam.csv` } });
       }
       // P-CHAT.C (ADR-0190): generate a Model-Evaluation engineering report for a just-settled chat turn.
       // The renderer POSTs what it OBSERVED that turn (tool calls + per-file diffstats + tokens/cost/
@@ -3743,9 +3764,8 @@ return Bun.serve({
         const lockdownRefusal = voiceLockdownRefusal("tts", provider, voiceSettings());
         if (lockdownRefusal) return json({ ok: false, data: { note: lockdownRefusal, audioB64: null, mime: "audio/wav", turns: 0, blocked: true }, error: lockdownRefusal });
         const pickedVoice = typeof b.voiceId === "string" && b.voiceId ? b.voiceId : "";
-        const repo = REPO_DIR;
-        const rd = (f: string) => { try { return existsSync(join(repo, f)) ? readFileSync(join(repo, f), "utf8") : ""; } catch { return ""; } };
-        const script = buildPodcastScript(buildEngineeringUpdate({ label: "LucidAgentIDE", progressMd: rd("PROGRESS.md"), decisionsMd: rd("DECISIONS.md") }));
+        // P-REPORTS.FIT1 (ADR-0701): the audio narrates the report just generated (its repos, period and role)
+        const script = buildPodcastScript(briefUpdateOrWorkspace(), lastBrief?.role);
         let backend: PodcastBackend;
         if (provider === "dots-tts") {
           // P-VOICE.6: the podcast through the user's own cloned voices. Host = the picked/stored voice;
