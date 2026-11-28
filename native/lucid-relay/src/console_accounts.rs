@@ -1758,8 +1758,9 @@ impl Accounts {
                 return Err(refuse(502, "Your password is right, but Lucid Meet cannot set up a device right now. Try again in a few minutes."));
             }
         };
-        // As the relay writes a waiting enrollment's id: lower-case hex.
-        let serial = u128::from_str_radix(seed.serial.trim(), 16).map(|n| format!("{n:x}")).unwrap_or_default();
+        // As the relay writes a waiting enrollment's id (lower-case hex, no leading zeros). The signer's serials are
+        // 160 bits, so this stays text: a u128 parse refused every one of them and auto approval never matched.
+        let serial = crate::meet::serial(&seed.serial);
         let mode = self.store.edit(|d| {
             if let Some(row) = table_mut(d, "accounts").get_mut(&key).and_then(Value::as_object_mut) {
                 row.insert("failures".into(), Value::from(0));
@@ -2518,6 +2519,10 @@ mod tests {
     use crate::meet_x509::der_to_pem;
 
     const DAY: f64 = 86400.0;
+    /// A seed serial as the signer answers it: 160 bits, upper case, a leading zero.
+    const SIGNER_SERIAL: &str = "0694A469AC01E80EF482B93C975DD7D4CBFB50B1";
+    /// The same serial as the relay lists the waiting enrollment's id.
+    const SEED_ID: &str = "694a469ac01e80ef482b93c975dd7d4cbfb50b1";
 
     // ── Fakes ───────────────────────────────────────────────────────────────────────────────────────────
 
@@ -2604,7 +2609,7 @@ mod tests {
                     let now = crate::codec::now_ms();
                     let spec = MeetSpec { profile: &MeetProfile::SignerClient, serial: &[0x0a, 0x1b], not_before_ms: now - 60_000, not_after_ms: now + 30 * 86_400_000, spki: &csr.spki, ca_der: &f.ca_der };
                     let cert = meet_issue(&spec, &f.ca_key).unwrap();
-                    (200, json!({ "cert_pem": der_to_pem(&cert), "serial": "0A1B" }))
+                    (200, json!({ "cert_pem": der_to_pem(&cert), "serial": SIGNER_SERIAL }))
                 }
                 "/v1/admin/pending" => (200, json!({ "items": f.pending.lock().clone() })),
                 "/v1/admin/devices" => (200, json!({ "devices": f.devices.lock().clone() })),
@@ -2941,9 +2946,9 @@ https://lucidhubmeeting.emertins.com:8443/meet/signin\n";
         assert_eq!(cert.spki, key.spki(), "the seed key is the certificate's");
         assert_eq!(crate::meet_json::b64_strict(doc["ca"].as_str().unwrap()).unwrap(), w.relay.ca_der);
         let seeds = w.a.store.read(|d| Ok(table(d, "signin_seeds").clone())).unwrap();
-        assert_eq!(seeds["a1b"]["username"], "john");
-        assert_eq!(seeds["a1b"]["platform"], "iphone");
-        assert_eq!(seeds["a1b"]["label"], "My phone");
+        assert_eq!(seeds[SEED_ID]["username"], "john");
+        assert_eq!(seeds[SEED_ID]["platform"], "iphone");
+        assert_eq!(seeds[SEED_ID]["label"], "My phone");
         // the relay down: a 502 with the Meet console's sentence, nothing kept
         *w.relay.down.lock() = true;
         let e = signin(&w, "john", "a long sentence I remember").unwrap_err();
@@ -3107,7 +3112,7 @@ https://lucidhubmeeting.emertins.com:8443/meet/signin\n";
         *w.relay.pending.lock() = vec![
             item("enroll", "1", "Enrique.Mertins+AppReview@gmail.com"),
             item("seed", "2", "enrique.mertins+appreview@gmail.com"),
-            item("enroll", "a1b", "john@example.com"),
+            item("enroll", SEED_ID, "john@example.com"),
             item("renew", "3", "someone@example.com"),
             json!({ "kind": "other", "id": "4", "principal": "enrique.mertins+appreview@gmail.com" }),
         ];
@@ -3121,15 +3126,15 @@ https://lucidhubmeeting.emertins.com:8443/meet/signin\n";
         *w.relay.devices.lock() = (0..4).map(|i| json!({ "principal": "john@example.com", "device": i })).chain([json!({ "principal": "john@example.com", "revoked": true }), json!({ "principal": "console@meet.emertins.com" })]).collect();
         assert_eq!(w.a.auto_approve_once().unwrap(), 2);
         let approved = w.relay.approved.lock().clone();
-        assert_eq!(approved[1]["id"], "a1b");
+        assert_eq!(approved[1]["id"], SEED_ID);
         assert_eq!(approved[1]["reason"], ACCOUNT_REASON);
         let audits = w.host.audits.lock().clone();
-        assert!(audits.iter().any(|(actor, action, target, result, d)| actor == ACCOUNT_BY && action == "meet.account.auto-approve" && target == "enroll:a1b" && result == "ok" && d["username"] == "john"));
+        assert!(audits.iter().any(|(actor, action, target, result, d)| actor == ACCOUNT_BY && action == "meet.account.auto-approve" && *target == format!("enroll:{SEED_ID}") && result == "ok" && d["username"] == "john"));
         assert!(audits.iter().any(|(actor, _, target, ..)| actor == AUTO_APPROVE_BY && target == "enroll:1"));
         // five devices: an admin decides
         w.relay.approved.lock().clear();
         w.relay.devices.lock().push(json!({ "email": "JOHN@example.com" }));
-        *w.relay.pending.lock() = vec![item("enroll", "a1b", "john@example.com")];
+        *w.relay.pending.lock() = vec![item("enroll", SEED_ID, "john@example.com")];
         assert_eq!(w.a.auto_approve_once().unwrap(), 0);
         // sign-in seeds are kept 2 days
         *w.clock.lock() += 2.0 * DAY + 1.0;
