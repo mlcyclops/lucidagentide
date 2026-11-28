@@ -4066,7 +4066,9 @@ impl Hub {
         None
     }
 
-    pub fn invite(&self, session: &str, who: &Identity, to: Body, room: Body, host: Body) -> R<Obj> {
+    pub fn invite(&self, session: &str, who: &Identity, to: Body, room: Body, host: Body, video: Body) -> R<Obj> {
+        // NT-1 addendum 2026-11-28: `video` is true only for JSON true
+        let video = video == Some(&Value::Bool(true));
         let list: Vec<Value> = match to {
             Some(Value::String(s)) => vec![Value::from(s.clone())],
             Some(Value::Array(a)) if !a.is_empty() => a.clone(),
@@ -4123,6 +4125,7 @@ impl Hub {
                 ("host", host.clone().map(Value::Object).unwrap_or(Value::Null)),
                 ("kind", Value::from(kind)),
                 ("ring", Value::Bool(ring)),
+                ("video", Value::Bool(video)),
             ]);
             let mut pending: Vec<Obj> = st.invites.get(t).cloned().unwrap_or_default().into_iter().filter(|i| !(pj::text_of(i, "room") == room && pj::text_of(i, "from") == who.principal)).collect();
             pending.push(inv.clone());
