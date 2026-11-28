@@ -840,4 +840,12 @@
 //            backgrounds (ADR-0688); four tray reactions (ADR-0690); richer built-in mini games and Agent runner
 //            (ADR-0691); a preview chip's red x (P-PREVIEW.CHIPX1). PRERELEASE: never marked Latest; the Homebrew
 //            cask and stable installs stay on 2.7.1.
-export const APP_VERSION = "2.7.2-beta.1";
+// v2.7.2-beta.2 = 2.7.2-beta.1 plus (#699..#708): toasts above every modal, a lane's Agent above its approval bar and
+//            no other overlaps (ADR-0693); an Agent Worlds node's chips leave the stage with it (ADR-0694); a clean root
+//            typecheck (ADR-0695); Visualize Motion: Follow system or Always animate (ADR-0696); Visualize prefs and the
+//            first-run toasts kept by the engine across a port-rolled launch (ADR-0697, ADR-0698); Plugins lands on
+//            Premium with the worlds folded to two rows, Meeting Hub $9.99/mo per license with Request a quote and the
+//            Trainer $9.99/mo (ADR-0699); the big LUCID relay button and its TechLead 187 LLC relay label (ADR-0700);
+//            Engineering Reports about the repos you pick over 7/14/30 days, in a panel that fills the window
+//            (ADR-0701). PRERELEASE: never marked Latest; the Homebrew cask and stable installs stay on 2.7.1.
+export const APP_VERSION = "2.7.2-beta.2";

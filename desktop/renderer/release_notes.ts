@@ -49,6 +49,46 @@ export interface ReleaseNotes {
 /** Newest first. Add the new APP_VERSION's entry (or a quiet marker) in the same change as the bump. */
 export const RELEASE_NOTES: readonly ReleaseNotes[] = [
   {
+    version: "2.7.2-beta.2",
+    date: "2026-11-28",
+    title: "Reports that match your week, a one-click relay and smoother Agent Worlds",
+    highlights: [
+      {
+        id: "reports-period",
+        kind: "feature",
+        title: "Engineering Reports that match your week",
+        body: "Pick the repos and the last 7, 14 or 30 days: the report leads with their real commits and merged pull requests, lists what shipped, and opens big enough to read.",
+        image: "assets/whatsnew/v272b2-reports.webp",
+        alt: "An Engineering Report for acme-platform opening with 9 commits and an Activity in the last 7 days section.",
+      },
+      {
+        id: "lucid-relay",
+        kind: "feature",
+        title: "Share through the LUCID relay in one click",
+        body: "Session Share's Use the LUCID relay is now the big button up front. It is TechLead 187 LLC's relay on Google Cloud, and LUCID labels it that way, never as self-hosted.",
+        image: "assets/whatsnew/v272b2-relay.webp",
+        alt: "Session Share's relay setup with the large, glowing Use the LUCID relay button.",
+      },
+      {
+        id: "plugins-premium",
+        kind: "feature",
+        title: "Plugins opens on Premium",
+        body: "The Plugins drawer always lands on Premium. Lucid Agent Worlds show two rows with Show all for the rest, so the LUCID apps are right below them.",
+        image: "assets/whatsnew/v272b2-plugins.webp",
+        alt: "The Plugins drawer on Premium: the last row of worlds, a Show all 40 worlds bar and the Civilian apps below it.",
+      },
+      {
+        id: "always-animate",
+        kind: "world",
+        title: "Agent Worlds can always animate",
+        body: "If your system asks apps to reduce motion, View then Motion then Always animate brings Agent Worlds back to life. Your view, motion and world choices now stay put across restarts.",
+        image: "assets/whatsnew/v272b2-motion.webp",
+        alt: "The Agent Worlds View menu with Motion set to Follow system and the Always animate option beside it.",
+        learnMore: `${DOCS_BASE}/worlds/open-agent-worlds/`,
+      },
+    ],
+  },
+  {
     version: "2.7.2-beta.1",
     date: "2026-11-25",
     title: "Eleven new worlds, and Agent Worlds that keep up with your whole fleet",
