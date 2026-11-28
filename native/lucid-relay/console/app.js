@@ -119,6 +119,7 @@
     "attention.crl-stale": "The revocation list is out of date. Ask the root holder to refresh it.",
     "attention.signer-unhealthy": "The certificate signer is not answering.",
     "attention.signer-expiring": "The signer's certificate ends in <n> days.",
+    "attention.signer-rotation": "Signing certificate rotation: <ready> of <total> devices are ready. It switches when 95% are, or on <deadline> at the latest.",
     "attention.cert-expiring": "<n> certificates end within 7 days.",
     "attention.tls-expiring": "This console's TLS certificate ends in <n> days.",
     "attention.spokes-silent": "<n> spokes have not checked in for a day.",
@@ -1028,7 +1029,7 @@
   const ROLE_WORD = { admin: W["role.names"][0], "user-manager": W["role.names"][1], viewer: W["role.names"][2] };
   // The attention kinds of 7.3, for "Email me about" (account.mail).
   const ATTENTION_KINDS = ["license-none", "license-grace", "license-expired", "license-expiring", "seats-high", "seats-over", "uncounted",
-    "crl-stale", "signer-unhealthy", "signer-expiring", "cert-expiring", "tls-expiring", "spokes-silent", "enrollments-waiting",
+    "crl-stale", "signer-unhealthy", "signer-expiring", "signer-rotation", "cert-expiring", "tls-expiring", "spokes-silent", "enrollments-waiting",
     "approvals-mine", "requests-old", "admins-few", "anchor-single", "admin-suspended", "passkey-waiting", "joiner-waiting",
     "audit-broken", "audit-rotating", "audit-dropped-unexported", "audit-not-exported", "quota-hits", "blocks-active", "support-waiting", "admins-unproven",
     "license-stopped", "license-upgrade-period", "seats-unseated", "seats-protected", "profile-standard", "two-person-off",
@@ -3325,9 +3326,22 @@
   }
   pages.meet_signer = async () => {
     const d = await api("GET", "meet/signer");
-    return [head(PAGE_LABEL.meet.signer), panel("Signer", objPairs(d.signer)), panel("Revocation", objPairs(d.crl)),
+    return [head(PAGE_LABEL.meet.signer), panel("Signer", objPairs(d.signer)), rotationPanel(d.trust), panel("Revocation", objPairs(d.crl)),
       isAdmin() ? crlUploadMeet() : null, panel(null, genericTable("Ledger, newest first", (d.ledger || []).slice(0, 100), MSG.noneYet))];
   };
+  // TB-1 5: the signing certificate rotation: current, previous and next with their expiry, readiness, the earliest
+  // switch and the deadline, and the devices that do not hold the next one yet.
+  function rotationPanel(t) {
+    if (!t) return null;
+    const ends = (c) => (c ? c.serial + ", ends " + c.not_after : MSG.none);
+    const r = t.rotation || {};
+    const rows = [["Current", ends(t.current)], ["Previous", ends(t.previous)], ["Next", ends(t.next)]];
+    if (t.next) {
+      rows.push(["Ready", t.ready + " of " + t.total + " devices hold the next one"], ["Earliest switch", r.earliest || MSG.unknown], ["Deadline", r.deadline || MSG.unknown]);
+    }
+    const notReady = (t.not_ready || []).map((x) => ({ principal: x.principal, label: x.label, "last seen": x.at }));
+    return panel("Signing certificate rotation", pairs(rows), t.next ? genericTable("Devices not ready", notReady, MSG.none) : null);
+  }
   function policyLines(p) {
     return JSON.stringify(p || {}, null, 2).split("\n");
   }

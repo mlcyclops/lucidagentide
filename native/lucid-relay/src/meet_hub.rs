@@ -85,6 +85,9 @@ pub mod ai;
 // WA-1 (web access): verified guests and guest rules, guests inside encryption, captions for others, web sessions.
 #[path = "meet_web_access.rs"]
 pub mod wa;
+// TB-1 (docs/trust/contract.md sections 3 and 5): the trust bundle, held intermediates and rotation readiness.
+#[path = "meet_trust.rs"]
+pub mod trust;
 
 pub const PEER_TIMEOUT: f64 = 40.0;
 pub const SESSION_TIMEOUT: f64 = 40.0;
@@ -540,6 +543,8 @@ pub struct State {
     channel_s: f64,
     /// Wave-3 feature slices: slice name -> its persisted state (state.json key `ext`).
     ext: Obj,
+    /// In memory: when (now, seconds) TB-1 3.3's readiness report last ran.
+    trust_reported: f64,
     /// In memory: unfinished file uploads and where kept files' bytes are.
     files: files::Files,
     /// In memory: room -> its whiteboard, until the room is empty.
@@ -1665,6 +1670,7 @@ impl State {
         self.pa_prune(now);
         self.pc_prune(now);
         self.ai_prune(now);
+        self.trust_prune(now);
     }
 
     /// _wave3_each("may_join"): a slice may refuse a join (before any seat changes). `ext`: the join's body.
@@ -2004,6 +2010,7 @@ impl Hub {
             channel_read: Obj::new(),
             channel_s: channel_days * 86400.0,
             ext: Obj::new(),
+            trust_reported: f64::NEG_INFINITY,
             files: files::Files::new(state_dir.as_ref().map(|d| d.join("files"))),
             boards: HashMap::new(),
             breakouts: IndexMap::new(),

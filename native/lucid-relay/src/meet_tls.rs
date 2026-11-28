@@ -1181,6 +1181,21 @@ pub(crate) mod testpki {
             pem("CERTIFICATE", &self.der)
         }
 
+        /// An intermediate CA under this one, valid from `not_before` to `not_after` (seconds).
+        pub fn sub(&self, cn: &str, not_before: i64, not_after: i64) -> Ca {
+            let key = Key::new();
+            let exts = [
+                ext(&[0x55, 0x1d, 0x13], true, &tlv(0x30, &tlv(0x01, &[0xff]))),
+                ext(&[0x55, 0x1d, 0x0f], true, &tlv(0x03, &[0x01, 0x06])),
+                ext(&[0x55, 0x1d, 0x0e], false, &tlv(0x04, &key.id())),
+                ext(&[0x55, 0x1d, 0x23], false, &tlv(0x30, &tlv(0x80, &self.key.id()))),
+            ]
+            .concat();
+            let tbs = tlv(0x30, &[tlv(0xa0, &int(&[2])), int(&[7]), alg(), name(&self.cn), tlv(0x30, &[time(not_before), time(not_after)].concat()), name(cn), key.spki.clone(), tlv(0xa3, &tlv(0x30, &exts))].concat());
+            let der = self.key.signed(tbs);
+            Ca { key, cn: cn.to_string(), der }
+        }
+
         /// A leaf for `key`: `cn`, an optional email and the SAN URIs given; clientAuth when `client`, else serverAuth
         /// with `cn` as its DNS name.
         pub fn leaf(&self, serial: &[u8], cn: &str, email: Option<&str>, uris: &[&str], key: &Key, client: bool) -> Vec<u8> {
