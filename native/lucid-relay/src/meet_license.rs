@@ -75,6 +75,8 @@ pub static GATE: &[(&str, &str, Class)] = &[
     ("GET", "/healthz", X),
     ("GET", "/v1/admin/console/requests", X),
     ("GET", "/v1/crl", X),
+    // TB-1 3.1 (amended): the trust bundle, license-exempt like the CRL
+    ("GET", "/v1/ca/intermediates", X),
     // MR-1 1.4: the signed relay directory, license-exempt like the CRL
     ("GET", "/v1/relays", X),
     ("GET", "/v1/admin/console/where", X),
@@ -103,6 +105,8 @@ pub static GATE: &[(&str, &str, Class)] = &[
     ("GET", "/v1/admin/devices", S),
     ("GET", "/v1/admin/pending", S),
     ("GET", "/v1/admin/signer", S),
+    // TB-1 3.4: the rotation's readiness
+    ("GET", "/v1/admin/trust", S),
     ("GET", "/v1/admin/organizations", S),
     ("GET", "/v1/version", S),
     ("GET", "/v1/files/get", S),
@@ -199,6 +203,8 @@ pub static GATE: &[(&str, &str, Class)] = &[
     ("POST", "/v1/admin/renewed", S),
     ("POST", "/v1/admin/ca", S),
     ("POST", "/v1/admin/signer", S),
+    // TB-1 3.2: the intermediates a device holds
+    ("POST", "/v1/ca/held", S),
     ("POST", "/v1/update/link", S),
     ("POST", "/v1/admin/release", S),
     ("POST", "/v1/files/start", S),
@@ -1132,6 +1138,7 @@ mod tests {
                 ("GET", "/healthz"),
                 ("GET", "/v1/admin/console/requests"),
                 ("GET", "/v1/crl"),
+                ("GET", "/v1/ca/intermediates"),
                 ("GET", "/v1/relays"),
                 ("GET", "/v1/admin/console/where"),
                 ("GET", "/v1/admin/console/fleet-bootstrap"),
@@ -1211,6 +1218,11 @@ mod tests {
         assert_eq!(refused(g.admits("POST", "/v1/hello", Some(&other))), format!("license-inactive {LICENSE_INACTIVE}"));
         let seed = Identity { principal: "new@x.org".into(), seed: true, ..Default::default() };
         assert_eq!(refused(g.admits("POST", "/v1/enroll", Some(&seed))), format!("license-inactive {LICENSE_INACTIVE}"));
+        // TB-1 3.1 (amended): the trust bundle answers like the CRL in every license state, seeds included; held does not
+        for who in [&other, &seed] {
+            assert_eq!(refused(g.admits("GET", "/v1/ca/intermediates", Some(who))), "ok");
+        }
+        assert_eq!(refused(g.admits("POST", "/v1/ca/held", Some(&other))), format!("license-inactive {LICENSE_INACTIVE}"));
     }
 
     #[test]

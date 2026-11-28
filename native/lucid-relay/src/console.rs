@@ -78,7 +78,7 @@ const SECURITY_HEADERS: [(&str, &str); 9] = [
 ];
 
 /// The 8.1 `attention.<kind>` words the relay itself mails (3.11 `mail.attention`); the page holds the same words.
-pub const ATTENTION_WORDS: [(&str, &str); 48] = [
+pub const ATTENTION_WORDS: [(&str, &str); 49] = [
     ("license-none", "No license is installed for <product>."),
     ("license-grace", "The license ended. Service stops on <date and time> unless a new license is installed."),
     ("license-expired", "The license and its grace days are over."),
@@ -89,6 +89,8 @@ pub const ATTENTION_WORDS: [(&str, &str); 48] = [
     ("crl-stale", "The revocation list is out of date. Ask the root holder to refresh it."),
     ("signer-unhealthy", "The certificate signer is not answering."),
     ("signer-expiring", "The signer's certificate ends in <n> days."),
+    // TB-1 5
+    ("signer-rotation", "Signing certificate rotation: <ready> of <total> devices are ready. It switches when 95% are, or on <deadline> at the latest."),
     ("cert-expiring", "<n> certificates end within 7 days."),
     ("tls-expiring", "This console's TLS certificate ends in <n> days."),
     ("spokes-silent", "<n> spokes have not checked in for a day."),

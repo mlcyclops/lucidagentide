@@ -185,6 +185,16 @@ fn get_route(path: &str) -> Option<Route> {
         },
         // wave3:large-calls
         "/v1/crl" => crl,
+        // TB-1 3.1: the trust bundle (any device certificate, seeds included; every JSON answer is no-store)
+        "/v1/ca/intermediates" => |c: &mut Ctx| {
+            c.who(true)?;
+            Ok(c.relay.hub.trust_intermediates(&c.relay.settings.client_ca))
+        },
+        // TB-1 3.4: the signing certificate rotation and the devices not ready for it
+        "/v1/admin/trust" => |c: &mut Ctx| {
+            let who = c.who(false)?;
+            c.relay.hub.admin_trust(&c.q("session", ""), &who, &c.relay.settings.client_ca)
+        },
         // wave3:guests
         "/v1/lobby" => |c: &mut Ctx| {
             let who = c.who(false)?;
@@ -345,6 +355,11 @@ fn post_route(path: &str) -> Option<Route> {
         "/v1/leave" => leave,
         "/v1/ice" => ice,
         "/v1/hello" => hello,
+        // TB-1 3.2: the intermediates a device holds (any non-seed device certificate)
+        "/v1/ca/held" => |c: &mut Ctx| {
+            let (who, b) = (c.who(false)?, c.body()?);
+            c.relay.hub.trust_held(&who, b.get("held"))
+        },
         "/v1/bye" => bye,
         "/v1/dm" => dm,
         "/v1/dm/read" => dm_read,
@@ -1425,6 +1440,8 @@ fn hello(c: &mut Ctx) -> R<Obj> {
     let active = crate::meet_hub::parse_active(b.get("active"), Some(true))?;
     let resume = b.get("resume").and_then(Value::as_str).unwrap_or("");
     let mut reply = c.relay.hub.hello_resume(&who, &c.address, &client, active, resume)?;
+    // TB-1 3.2: the device is seen (its `held` unchanged), so an app without TB-1 counts as not ready
+    c.relay.hub.trust_seen(&who);
     if let Some(info) = c.relay.outdated(&who, &client) {
         c.relay.note_outdated(&who, &info);
         reply.insert("update_required".into(), Value::Object(info));

@@ -172,6 +172,7 @@
   "attention.crl-stale": "The revocation list is out of date. Ask the root holder to refresh it.",
   "attention.signer-unhealthy": "The certificate signer is not answering.",
   "attention.signer-expiring": "The signer's certificate ends in <n> days.",
+  "attention.signer-rotation": "Signing certificate rotation: <ready> of <total> devices are ready. It switches when 95% are, or on <deadline> at the latest.",
   "attention.cert-expiring": "<n> certificates end within 7 days.",
   "attention.tls-expiring": "This console's TLS certificate ends in <n> days.",
   "attention.spokes-silent": "<n> spokes have not checked in for a day.",
