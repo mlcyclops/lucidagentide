@@ -35,8 +35,9 @@ const RATE_MAX: usize = 30;
 const RATE_WINDOW: f64 = 60.0;
 /// A provider id is answered `ok` without storing again for this long.
 const SEEN_KEEP: f64 = 7.0 * 86400.0;
-/// One API call (connect, send, answer), and the most answer bytes read.
-const API_TIMEOUT: f64 = 20.0;
+/// One API call (connect, send, answer), and the most answer bytes read. voip.ms's API often takes 12 to 20 s
+/// to answer (measured 2026-11-28), and at 20 s some texts failed.
+const API_TIMEOUT: f64 = 45.0;
 const REPLY_MAX: usize = 64 * 1024;
 /// A callback connection's handshake, request and answer each get this long; at most CONNECTIONS_MAX at once.
 const CALLBACK_TIMEOUT: f64 = 10.0;
