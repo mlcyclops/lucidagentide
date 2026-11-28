@@ -33,6 +33,8 @@ type Obj = Map<String, Value>;
 pub type Clock = Arc<dyn Fn() -> f64 + Send + Sync>;
 
 pub const STATE_FILE: &str = "meet-accounts.json";
+/// The relay's last signed relay directory (MR-1), for moving to the node that serves.
+const RELAYS_FILE: &str = "meet-accounts-relays.json";
 /// Sealed values (console_seal): the console's Meet device key (PEM), the App Store Connect key (.p8) and the
 /// download link secret (raw bytes).
 pub const SECRET_DEVICE_KEY: &str = "meet.accounts.relay-key";
@@ -604,10 +606,47 @@ impl RelayTransport for MtlsRelay {
     }
 }
 
-/// RelayClient.admin: the presence session the admin routes need (hello again on 410).
+/// Opens a transport to another node of the relay's cluster, as the signed relay directory names it. Tests put
+/// fakes here.
+pub type NodeOpener = Box<dyn Fn(&crate::meet_relays::Route) -> Box<dyn RelayTransport> + Send + Sync>;
+
+/// RelayClient.admin: the presence session the admin routes need (hello again on 410). MR-1: when the node in use
+/// stops serving (it answers as a standby or fenced node, or does not answer), the console moves to the node the
+/// relay's signed directory names that does serve, and stays there until that one stops serving in turn.
 struct Relay {
-    transport: Box<dyn RelayTransport>,
+    /// The relay console.json names (`relay_name` at `relay_address`).
+    home: Arc<dyn RelayTransport>,
+    home_name: String,
+    open: Option<NodeOpener>,
+    /// The Meet root (DER) the directory must be signed by.
+    root_der: Vec<u8>,
+    /// The last directory that verified, kept on disk so a console started while its relay is down still moves.
+    held_path: PathBuf,
+    held: Mutex<Option<Value>>,
+    /// The node in use: (its TLS name, its transport).
+    using: Mutex<(String, Arc<dyn RelayTransport>)>,
+    /// One move at a time.
+    moving: Mutex<()>,
     session: Mutex<String>,
+}
+
+/// Why an admin call stopped: the node in use does not serve, so another may (the refusal, the active node's id
+/// when the node named it, whether the node answered at all); or a refusal to pass on.
+enum Stop {
+    NotServing(Refusal, Option<String>, bool),
+    Refused(Refusal),
+}
+
+/// The transport's answer, or `Stop::NotServing` for no answer or a standby or fenced node's answer.
+fn answer_of(r: Result<(u16, Value), Refusal>) -> Result<(u16, Value), Stop> {
+    match r {
+        Err(e) => Err(Stop::NotServing(e, None, false)),
+        Ok((503, data)) if matches!(data.get("code").and_then(Value::as_str), Some("standby" | "fenced")) => {
+            let active = data.get("active").and_then(Value::as_str).map(str::to_owned);
+            Err(Stop::NotServing(relay_checked(503, data).err().unwrap_or_else(|| refuse(502, "The relay does not serve.")), active, true))
+        }
+        Ok(answer) => Ok(answer),
+    }
 }
 
 fn relay_checked(status: u16, data: Value) -> Result<Value, Refusal> {
@@ -642,14 +681,34 @@ fn quote(s: &str, safe: &str) -> String {
 }
 
 impl Relay {
-    fn hello(&self, warn: &dyn Fn()) -> Result<String, Refusal> {
+    fn new(home: Box<dyn RelayTransport>, home_name: &str, open: Option<NodeOpener>, root_der: Vec<u8>, held_path: PathBuf) -> Relay {
+        let home: Arc<dyn RelayTransport> = Arc::from(home);
+        let held = std::fs::read(&held_path).ok().and_then(|raw| serde_json::from_slice::<Value>(&raw).ok()).filter(Value::is_object);
+        Relay {
+            using: Mutex::new((home_name.to_owned(), home.clone())),
+            home,
+            home_name: home_name.to_owned(),
+            open,
+            root_der,
+            held_path,
+            held: Mutex::new(held),
+            moving: Mutex::new(()),
+            session: Mutex::new(String::new()),
+        }
+    }
+
+    fn using(&self) -> (String, Arc<dyn RelayTransport>) {
+        self.using.lock().clone()
+    }
+
+    fn hello(&self, t: &dyn RelayTransport, warn: &dyn Fn()) -> Result<String, Stop> {
         let mut session = self.session.lock();
         if session.is_empty() {
-            let (status, data) = self.transport.call("POST", "/v1/hello", Some(&json!({})))?;
-            let data = relay_checked(status, data)?;
+            let (status, data) = answer_of(t.call("POST", "/v1/hello", Some(&json!({}))))?;
+            let data = relay_checked(status, data).map_err(Stop::Refused)?;
             *session = str_or(data.get("session"));
             if session.is_empty() {
-                return Err(refuse(502, "The relay did not open a session."));
+                return Err(Stop::Refused(refuse(502, "The relay did not open a session.")));
             }
             if !truthy(data.get("admin")) {
                 warn();
@@ -658,17 +717,35 @@ impl Relay {
         Ok(session.clone())
     }
 
-    fn admin(&self, method: &str, path: &str, body: Option<Value>, warn: &dyn Fn()) -> Result<Value, Refusal> {
+    /// One admin call on the node in use; when that node does not serve, once more on the node that does.
+    fn admin(&self, method: &str, path: &str, body: Option<Value>, now: i64, warn: &dyn Fn()) -> Result<Value, Refusal> {
+        let (name, t) = self.using();
+        match self.admin_on(&*t, method, path, &body, warn) {
+            Ok(v) => Ok(v),
+            Err(Stop::Refused(e)) => Err(e),
+            Err(Stop::NotServing(first, active, answered)) => {
+                if !self.move_on(&name, active.as_deref(), answered, now) {
+                    return Err(first);
+                }
+                let (_, t) = self.using();
+                self.admin_on(&*t, method, path, &body, warn).map_err(|stop| match stop {
+                    Stop::NotServing(e, ..) | Stop::Refused(e) => e,
+                })
+            }
+        }
+    }
+
+    fn admin_on(&self, t: &dyn RelayTransport, method: &str, path: &str, body: &Option<Value>, warn: &dyn Fn()) -> Result<Value, Stop> {
         for attempt in 0..2 {
-            let session = self.hello(warn)?;
-            let (status, data) = if method == "GET" {
+            let session = self.hello(t, warn)?;
+            let (status, data) = answer_of(if method == "GET" {
                 let sep = if path.contains('?') { '&' } else { '?' };
-                self.transport.call("GET", &format!("{path}{sep}session={}", quote(&session, "/")), None)?
+                t.call("GET", &format!("{path}{sep}session={}", quote(&session, "/")), None)
             } else {
                 let mut b = body.clone().and_then(|b| b.as_object().cloned()).unwrap_or_default();
                 b.insert("session".into(), Value::from(session.clone()));
-                self.transport.call("POST", path, Some(&Value::Object(b)))?
-            };
+                t.call("POST", path, Some(&Value::Object(b)))
+            })?;
             if status == 410 && attempt == 0 {
                 let mut s = self.session.lock();
                 if *s == session {
@@ -676,9 +753,58 @@ impl Relay {
                 }
                 continue;
             }
-            return relay_checked(status, data);
+            return relay_checked(status, data).map_err(Stop::Refused);
         }
-        Err(refuse(502, "The relay keeps ending the console's session."))
+        Err(Stop::Refused(refuse(502, "The relay keeps ending the console's session.")))
+    }
+
+    /// Moves off the node named `from` to one that serves: the active node the refusal named first, then by the
+    /// directory's priority. A node that answered is asked for the directory (a standby serves it); one that did not
+    /// is not waited on again and the held directory is used. True when the node in use serves (another call may
+    /// have moved already).
+    fn move_on(&self, from: &str, active: Option<&str>, answered: bool, now: i64) -> bool {
+        let _one = self.moving.lock();
+        if self.using.lock().0 != from {
+            return true;
+        }
+        let asked = if answered { self.directory(now).ok() } else { None };
+        let wire = asked.or_else(|| self.held.lock().clone().filter(|w| crate::meet_relays::verify(w, &self.root_der, None, now).is_ok()));
+        let mut routes: Vec<_> = wire.map(|w| crate::meet_relays::routes(&w)).unwrap_or_default().into_iter().filter(|r| r.server != from).collect();
+        routes.sort_by_key(|r| (Some(r.id.as_str()) != active, r.priority));
+        for r in routes {
+            let t: Arc<dyn RelayTransport> = if r.server == self.home_name {
+                self.home.clone()
+            } else if let Some(open) = &self.open {
+                Arc::from(open(&r))
+            } else {
+                continue;
+            };
+            let Ok((200, data)) = t.call("POST", "/v1/hello", Some(&json!({}))) else { continue };
+            let session = str_or(data.get("session"));
+            if session.is_empty() {
+                continue;
+            }
+            *self.session.lock() = session;
+            *self.using.lock() = (r.server, t);
+            return true;
+        }
+        false
+    }
+
+    /// The signed relay directory of the node in use, verified against the Meet root and held (memory and disk).
+    /// Err "none" when the node holds none or cannot be asked, else the verify code.
+    fn directory(&self, now: i64) -> Result<Value, &'static str> {
+        let (_, t) = self.using();
+        let (status, answer) = t.call("GET", "/v1/relays", None).map_err(|_| "none")?;
+        let wire = answer.get("directory").filter(|w| status == 200 && w.is_object()).ok_or("none")?;
+        crate::meet_relays::verify(wire, &self.root_der, None, now)?;
+        let mut held = self.held.lock();
+        if held.as_ref() != Some(wire) {
+            *held = Some(wire.clone());
+            // The file only spares a console started while its relay is down; memory holds the directory either way.
+            let _ = crate::store::write_private(&self.held_path, dumps(wire).as_bytes());
+        }
+        Ok(wire.clone())
     }
 }
 
@@ -1077,6 +1203,8 @@ impl Host for ConsoleHost {
 pub struct Parts {
     pub settings: Option<AccountSettings>,
     pub relay: Option<Box<dyn RelayTransport>>,
+    /// The other nodes of the relay's cluster (MR-1), as its signed directory names them.
+    pub open: Option<NodeOpener>,
     pub device_key: Option<Key>,
     pub testflight: Option<TestFlight>,
     pub files_secret: Option<Vec<u8>>,
@@ -1145,7 +1273,12 @@ pub fn attach(console: &Arc<Console>) {
         if let Some(k) = &key_pem {
             parts.device_key = device_key_of(k);
             match relay_tls(&s.relay_cert_pem, k, &s.relay_ca_pem) {
-                Ok(tls) => parts.relay = Some(Box::new(MtlsRelay { tls, address: s.relay_address.clone(), port: s.relay_port, name: s.relay_name.clone() })),
+                Ok(tls) => {
+                    parts.relay = Some(Box::new(MtlsRelay { tls: tls.clone(), address: s.relay_address.clone(), port: s.relay_port, name: s.relay_name.clone() }));
+                    parts.open = Some(Box::new(move |r: &crate::meet_relays::Route| -> Box<dyn RelayTransport> {
+                        Box::new(MtlsRelay { tls: tls.clone(), address: r.address.clone(), port: r.port, name: r.server.clone() })
+                    }));
+                }
                 Err(e) => console.logger.ops("meet.accounts.relay-tls", &Fields::new().with("why", e), Level::Error),
             }
         }
@@ -1173,13 +1306,15 @@ pub fn attach(console: &Arc<Console>) {
 impl Accounts {
     pub fn new(state_dir: &Path, parts: Parts, host: Arc<dyn Host>, clock: Clock, runtime: Option<tokio::runtime::Handle>) -> Accounts {
         let root = parts.settings.as_ref().and_then(|s| Cert::from_pem(&s.relay_ca_pem));
+        let relay_name = parts.settings.as_ref().map(|s| s.relay_name.clone()).unwrap_or_default();
+        let root_der = parts.settings.as_ref().and_then(|s| certs_of(&s.relay_ca_pem)).and_then(|v| v.into_iter().next()).map(|h| h.der).unwrap_or_default();
         Accounts {
             host,
             settings: parts.settings,
             store: Store { path: state_dir.join(STATE_FILE), mu: Mutex::new(()) },
             brand_dir: state_dir.to_path_buf(),
             limits: Limiter::default(),
-            relay: parts.relay.map(|transport| Relay { transport, session: Mutex::new(String::new()) }),
+            relay: parts.relay.map(|home| Relay::new(home, &relay_name, parts.open, root_der, state_dir.join(RELAYS_FILE))),
             device_key: parts.device_key,
             root,
             testflight: parts.testflight,
@@ -1245,16 +1380,21 @@ impl Accounts {
 
     fn relay_admin(&self, method: &str, path: &str, body: Option<Value>) -> Result<Value, Refusal> {
         let relay = self.relay.as_ref().ok_or_else(|| refuse(502, "The console's relay certificate cannot be read."))?;
-        relay.admin(method, path, body, &|| self.warn_not_admin())
+        let before = relay.using().0;
+        let out = relay.admin(method, path, body, self.now() as i64, &|| self.warn_not_admin());
+        let after = relay.using().0;
+        if after != before {
+            self.host.log("meet.accounts.relay-moved", &format!("{before} does not serve; the console now uses {after}"));
+        }
+        out
     }
 
-    /// The relay's signed relay directory for an invite (MR-1 1.4), verified against the Meet root the invite names.
+    /// The relay's signed relay directory for an invite (MR-1 1.4), verified against the Meet root.
     /// None when the relay holds none, cannot be asked or holds one that does not verify: an invite never waits on it.
-    fn relay_directory(&self, root_der: &[u8], now: i64) -> Option<Value> {
-        let (status, answer) = self.relay.as_ref()?.transport.call("GET", "/v1/relays", None).ok()?;
-        let wire = answer.get("directory").filter(|w| status == 200 && w.is_object())?;
-        match crate::meet_relays::verify(wire, root_der, None, now) {
-            Ok(_) => Some(wire.clone()),
+    fn relay_directory(&self, now: i64) -> Option<Value> {
+        match self.relay.as_ref()?.directory(now) {
+            Ok(wire) => Some(wire),
+            Err("none") => None,
             Err(code) => {
                 self.host.log("meet.accounts.directory-refused", &format!("the relay's directory is not put in invites ({code})"));
                 None
@@ -1322,7 +1462,7 @@ impl Accounts {
         if !chain.is_empty() {
             doc["chain"] = Value::Array(chain.iter().map(|c| Value::from(b64(&c.der))).collect());
         }
-        if let Some(wire) = self.relay_directory(&ca.der, now as i64) {
+        if let Some(wire) = self.relay_directory(now as i64) {
             doc["directory"] = wire;
         }
         Ok(Seed { code: encode_code(&doc), expires, serial: str_or(answer.get("serial")) })
@@ -1443,6 +1583,10 @@ impl Accounts {
 
     /// One approval pass; never into a request, never fatal.
     fn pass(&self) {
+        // Hold the relay's directory before it is needed: a console whose relay stops answering moves only with one.
+        if let Some(relay) = self.relay.as_ref().filter(|r| r.held.lock().is_none()) {
+            let _ = relay.directory(self.now() as i64);
+        }
         if let Err(e) = self.auto_approve_once() {
             self.host.log("meet.accounts.auto-approve-failed", &e.message);
         }
@@ -1614,8 +1758,9 @@ impl Accounts {
                 return Err(refuse(502, "Your password is right, but Lucid Meet cannot set up a device right now. Try again in a few minutes."));
             }
         };
-        // As the relay writes a waiting enrollment's id: lower-case hex.
-        let serial = u128::from_str_radix(seed.serial.trim(), 16).map(|n| format!("{n:x}")).unwrap_or_default();
+        // As the relay writes a waiting enrollment's id (lower-case hex, no leading zeros). The signer's serials are
+        // 160 bits, so this stays text: a u128 parse refused every one of them and auto approval never matched.
+        let serial = crate::meet::serial(&seed.serial);
         let mode = self.store.edit(|d| {
             if let Some(row) = table_mut(d, "accounts").get_mut(&key).and_then(Value::as_object_mut) {
                 row.insert("failures".into(), Value::from(0));
@@ -2374,6 +2519,10 @@ mod tests {
     use crate::meet_x509::der_to_pem;
 
     const DAY: f64 = 86400.0;
+    /// A seed serial as the signer answers it: 160 bits, upper case, a leading zero.
+    const SIGNER_SERIAL: &str = "0694A469AC01E80EF482B93C975DD7D4CBFB50B1";
+    /// The same serial as the relay lists the waiting enrollment's id.
+    const SEED_ID: &str = "694a469ac01e80ef482b93c975dd7d4cbfb50b1";
 
     // ── Fakes ───────────────────────────────────────────────────────────────────────────────────────────
 
@@ -2408,8 +2557,20 @@ mod tests {
         approved: Mutex<Vec<Value>>,
         calls: Mutex<Vec<String>>,
         down: Mutex<bool>,
+        /// A standby cluster node: every route but `GET /v1/relays` answers 503 naming this active node.
+        standby: Mutex<Option<&'static str>>,
         /// What `GET /v1/relays` answers: (status, directory wire or null).
         relays: Mutex<(u16, Value)>,
+    }
+
+    impl FakeRelay {
+        fn new(ca_key: Key, ca_der: Vec<u8>, device_spki: Vec<u8>) -> FakeRelay {
+            FakeRelay { ca_key, ca_der, device_spki, pending: Mutex::default(), devices: Mutex::default(), approved: Mutex::default(), calls: Mutex::default(), down: Mutex::new(false), standby: Mutex::new(None), relays: Mutex::new((200, Value::Null)) }
+        }
+
+        fn routes_called(&self) -> Vec<String> {
+            std::mem::take(&mut *self.calls.lock())
+        }
     }
 
     struct Shared(Arc<FakeRelay>);
@@ -2426,6 +2587,9 @@ mod tests {
             if route == "/v1/relays" {
                 let (status, wire) = f.relays.lock().clone();
                 return Ok((status, json!({ "ok": status == 200, "directory": wire })));
+            }
+            if let Some(active) = *f.standby.lock() {
+                return Ok((503, json!({ "ok": false, "code": "standby", "error": crate::meet_cluster::STANDBY_WORDS, "active": active })));
             }
             if route != "/v1/hello" {
                 let session = if method == "GET" { path.split("session=").nth(1).map(str::to_owned) } else { b.get("session").and_then(Value::as_str).map(str::to_owned) };
@@ -2445,7 +2609,7 @@ mod tests {
                     let now = crate::codec::now_ms();
                     let spec = MeetSpec { profile: &MeetProfile::SignerClient, serial: &[0x0a, 0x1b], not_before_ms: now - 60_000, not_after_ms: now + 30 * 86_400_000, spki: &csr.spki, ca_der: &f.ca_der };
                     let cert = meet_issue(&spec, &f.ca_key).unwrap();
-                    (200, json!({ "cert_pem": der_to_pem(&cert), "serial": "0A1B" }))
+                    (200, json!({ "cert_pem": der_to_pem(&cert), "serial": SIGNER_SERIAL }))
                 }
                 "/v1/admin/pending" => (200, json!({ "items": f.pending.lock().clone() })),
                 "/v1/admin/devices" => (200, json!({ "devices": f.devices.lock().clone() })),
@@ -2466,6 +2630,10 @@ mod tests {
         a: Arc<Accounts>,
         host: Arc<Recorder>,
         relay: Arc<FakeRelay>,
+        /// The other node of the relay's cluster.
+        peer: Arc<FakeRelay>,
+        /// The console's Meet device key (PKCS#8).
+        device: Vec<u8>,
         clock: Arc<Mutex<f64>>,
         dir: PathBuf,
     }
@@ -2494,17 +2662,30 @@ mod tests {
         let now_ms = crate::codec::now_ms();
         let ca_der = meet_test_ca(&ca_key, "Lucid Meet CA", None, now_ms - 86_400_000, now_ms + 1825 * 86_400_000);
         let device = Key::generate(Curve::P256).unwrap();
-        let relay = Arc::new(FakeRelay { ca_key, ca_der: ca_der.clone(), device_spki: device.spki(), pending: Mutex::default(), devices: Mutex::default(), approved: Mutex::default(), calls: Mutex::default(), down: Mutex::new(false), relays: Mutex::new((200, Value::Null)) });
+        let peer = Arc::new(FakeRelay::new(Key::from_pkcs8(Curve::P256, ca_key.pkcs8()).unwrap(), ca_der.clone(), device.spki()));
+        let relay = Arc::new(FakeRelay::new(ca_key, ca_der.clone(), device.spki()));
         let host = Arc::new(Recorder { mail_on, ..Recorder::default() });
         let clock = Arc::new(Mutex::new(crate::meet_json::now()));
-        let c2 = clock.clone();
         let mut s = settings(&der_to_pem(&ca_der));
         if !enabled {
             s.account_base.clear();
         }
-        let parts = Parts { settings: Some(s), relay: Some(Box::new(Shared(relay.clone()))), device_key: Some(device), testflight: None, files_secret: Some(vec![7u8; 32]) };
-        let a = Arc::new(Accounts::new(&dir, parts, host.clone(), Arc::new(move || *c2.lock()), None));
-        World { a, host, relay, clock, dir }
+        let device = device.pkcs8().to_vec();
+        let a = accounts_on(&dir, s, &relay, &peer, &device, &host, &clock);
+        World { a, host, relay, peer, device, clock, dir }
+    }
+
+    /// The service on `dir`, its relay `relay` and every other cluster node `peer` (as the console is after a start).
+    fn accounts_on(dir: &Path, s: AccountSettings, relay: &Arc<FakeRelay>, peer: &Arc<FakeRelay>, device: &[u8], host: &Arc<Recorder>, clock: &Arc<Mutex<f64>>) -> Arc<Accounts> {
+        let peer = peer.clone();
+        let open: NodeOpener = Box::new(move |r: &crate::meet_relays::Route| -> Box<dyn RelayTransport> {
+            peer.calls.lock().push(format!("open {}:{} as {}", r.address, r.port, r.server));
+            Box::new(Shared(peer.clone()))
+        });
+        let device_key = Some(Key::from_pkcs8(Curve::P256, device).unwrap());
+        let parts = Parts { settings: Some(s), relay: Some(Box::new(Shared(relay.clone()))), open: Some(open), device_key, testflight: None, files_secret: Some(vec![7u8; 32]) };
+        let c2 = clock.clone();
+        Arc::new(Accounts::new(dir, parts, host.clone(), Arc::new(move || *c2.lock()), None))
     }
 
     fn world(name: &str) -> World {
@@ -2765,9 +2946,9 @@ https://lucidhubmeeting.emertins.com:8443/meet/signin\n";
         assert_eq!(cert.spki, key.spki(), "the seed key is the certificate's");
         assert_eq!(crate::meet_json::b64_strict(doc["ca"].as_str().unwrap()).unwrap(), w.relay.ca_der);
         let seeds = w.a.store.read(|d| Ok(table(d, "signin_seeds").clone())).unwrap();
-        assert_eq!(seeds["a1b"]["username"], "john");
-        assert_eq!(seeds["a1b"]["platform"], "iphone");
-        assert_eq!(seeds["a1b"]["label"], "My phone");
+        assert_eq!(seeds[SEED_ID]["username"], "john");
+        assert_eq!(seeds[SEED_ID]["platform"], "iphone");
+        assert_eq!(seeds[SEED_ID]["label"], "My phone");
         // the relay down: a 502 with the Meet console's sentence, nothing kept
         *w.relay.down.lock() = true;
         let e = signin(&w, "john", "a long sentence I remember").unwrap_err();
@@ -2851,6 +3032,60 @@ https://lucidhubmeeting.emertins.com:8443/meet/signin\n";
         assert!(code_doc(&w).get("directory").is_none());
     }
 
+    /// MR-1: the console's relay (lab) and the peer (azure) as one cluster; a standby node sends the console on.
+    #[test]
+    fn signin_follows_the_cluster_to_the_node_that_serves() {
+        let w = with_account("acct-cluster");
+        let t = crate::meet_json::now() as i64;
+        let z = |s: i64| iso_utc(s).replace("+00:00", "Z");
+        let directory = json!({
+            "v": 1, "typ": "lucid-meet-relay-directory", "cluster": "emertins-meet", "version": 1,
+            "issued": z(t - 60), "expires": z(t + 365 * 86_400),
+            "nodes": [
+                {"id": "lab", "server": "meet.emertins.com", "port": 443, "address": "lucidhubmeeting.emertins.com", "region": "home", "priority": 10},
+                {"id": "azure", "server": "meet-azure.emertins.com", "port": 443, "region": "azure-eastus2", "priority": 20}
+            ]
+        });
+        let sig = w.relay.ca_key.sign(&crate::meet_relays::signed_bytes(&directory).unwrap()).unwrap();
+        let wire = json!({ "directory": directory, "sig": crate::meet_json::b64(&sig) });
+        *w.relay.relays.lock() = (200, wire.clone());
+        *w.peer.relays.lock() = (200, wire.clone());
+        let ok = |w: &World| signin(w, "john", "a long sentence I remember").unwrap();
+
+        // the lab is a standby: the console asks it for the directory and moves to azure by the directory's name
+        w.relay.routes_called();
+        *w.relay.standby.lock() = Some("azure");
+        assert!(ok(&w)["code"].as_str().unwrap().starts_with("LMJ1:"));
+        assert_eq!(w.relay.routes_called(), ["POST /v1/admin/invite", "GET /v1/relays"]);
+        assert_eq!(w.peer.routes_called(), ["open meet-azure.emertins.com:443 as meet-azure.emertins.com", "POST /v1/hello", "POST /v1/admin/invite", "GET /v1/relays"]);
+        // and stays there
+        ok(&w);
+        assert!(w.relay.routes_called().is_empty());
+        assert_eq!(w.peer.routes_called(), ["POST /v1/admin/invite", "GET /v1/relays"]);
+
+        // the lab takes over again: azure's standby answer sends the console back to its own relay address
+        *w.relay.standby.lock() = None;
+        *w.peer.standby.lock() = Some("lab");
+        ok(&w);
+        assert_eq!(w.peer.routes_called(), ["POST /v1/admin/invite", "GET /v1/relays"]);
+        assert_eq!(w.relay.routes_called(), ["POST /v1/hello", "POST /v1/admin/invite", "GET /v1/relays"]);
+
+        // a console started while the lab does not answer moves with the directory it held, without waiting on the
+        // lab for it
+        *w.peer.standby.lock() = None;
+        *w.relay.down.lock() = true;
+        let s = settings(&der_to_pem(&w.relay.ca_der));
+        let w = World { a: accounts_on(&w.dir, s, &w.relay, &w.peer, &w.device, &w.host, &w.clock), ..w };
+        ok(&w);
+        assert_eq!(w.relay.routes_called(), ["POST /v1/hello"]);
+        assert_eq!(w.peer.routes_called(), ["open meet-azure.emertins.com:443 as meet-azure.emertins.com", "POST /v1/hello", "POST /v1/admin/invite", "GET /v1/relays"]);
+
+        // no node serves: the sentence people saw before
+        *w.peer.standby.lock() = Some("lab");
+        let e = signin(&w, "john", "a long sentence I remember").unwrap_err();
+        assert_eq!((e.status, e.message.as_str()), (502, "Your password is right, but Lucid Meet cannot set up a device right now. Try again in a few minutes."));
+    }
+
     #[test]
     fn the_rate_limit_counts_per_address() {
         let w = with_account("acct-rate");
@@ -2877,7 +3112,7 @@ https://lucidhubmeeting.emertins.com:8443/meet/signin\n";
         *w.relay.pending.lock() = vec![
             item("enroll", "1", "Enrique.Mertins+AppReview@gmail.com"),
             item("seed", "2", "enrique.mertins+appreview@gmail.com"),
-            item("enroll", "a1b", "john@example.com"),
+            item("enroll", SEED_ID, "john@example.com"),
             item("renew", "3", "someone@example.com"),
             json!({ "kind": "other", "id": "4", "principal": "enrique.mertins+appreview@gmail.com" }),
         ];
@@ -2891,15 +3126,15 @@ https://lucidhubmeeting.emertins.com:8443/meet/signin\n";
         *w.relay.devices.lock() = (0..4).map(|i| json!({ "principal": "john@example.com", "device": i })).chain([json!({ "principal": "john@example.com", "revoked": true }), json!({ "principal": "console@meet.emertins.com" })]).collect();
         assert_eq!(w.a.auto_approve_once().unwrap(), 2);
         let approved = w.relay.approved.lock().clone();
-        assert_eq!(approved[1]["id"], "a1b");
+        assert_eq!(approved[1]["id"], SEED_ID);
         assert_eq!(approved[1]["reason"], ACCOUNT_REASON);
         let audits = w.host.audits.lock().clone();
-        assert!(audits.iter().any(|(actor, action, target, result, d)| actor == ACCOUNT_BY && action == "meet.account.auto-approve" && target == "enroll:a1b" && result == "ok" && d["username"] == "john"));
+        assert!(audits.iter().any(|(actor, action, target, result, d)| actor == ACCOUNT_BY && action == "meet.account.auto-approve" && *target == format!("enroll:{SEED_ID}") && result == "ok" && d["username"] == "john"));
         assert!(audits.iter().any(|(actor, _, target, ..)| actor == AUTO_APPROVE_BY && target == "enroll:1"));
         // five devices: an admin decides
         w.relay.approved.lock().clear();
         w.relay.devices.lock().push(json!({ "email": "JOHN@example.com" }));
-        *w.relay.pending.lock() = vec![item("enroll", "a1b", "john@example.com")];
+        *w.relay.pending.lock() = vec![item("enroll", SEED_ID, "john@example.com")];
         assert_eq!(w.a.auto_approve_once().unwrap(), 0);
         // sign-in seeds are kept 2 days
         *w.clock.lock() += 2.0 * DAY + 1.0;
