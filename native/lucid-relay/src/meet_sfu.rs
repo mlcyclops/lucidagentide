@@ -940,6 +940,39 @@ mod tests {
     }
 
     #[test]
+    fn member_rows_carry_the_presented_chain_when_bounded() {
+        let h = Hub::new(None, &[], 168.0, 30.0, 365.0, None, Arc::new(LinkStats::new()));
+        let inter = crate::meet::chain_pem_of([&b"intermediate-b"[..]]);
+        assert!(inter.starts_with("-----BEGIN CERTIFICATE-----") && inter.ends_with("-----END CERTIFICATE-----\n"));
+        let two = crate::meet::chain_pem_of([&b"one"[..], &b"two"[..]]);
+        assert_eq!(two.matches("-----BEGIN CERTIFICATE-----").count(), 2);
+        assert_eq!(two, crate::meet::chain_pem_of([&b"one"[..]]) + &crate::meet::chain_pem_of([&b"two"[..]]));
+        // over the bound: five certificates, or more than 16 KiB, give no chain
+        assert_eq!(crate::meet::chain_pem_of([&b"x"[..]; 5]), "");
+        assert_eq!(crate::meet::chain_pem_of([&b"x"[..]; 4]).matches("BEGIN").count(), 4);
+        let big = vec![7u8; 13 * 1024];
+        assert_eq!(crate::meet::chain_pem_of([&big[..]]), "");
+        assert_eq!(crate::meet::chain_pem_of(std::iter::empty::<&[u8]>()), "");
+
+        let ann = Identity { chain_pem: inter.clone(), ..seat("ann@x", "aaaaaaaaaaaaaaaa") };
+        let ben = seat("ben@x", "bbbbbbbbbbbbbbbb");
+        let a = h.join("r", &ann, "", false, None).unwrap();
+        let ap = a["peer"].as_str().unwrap().to_string();
+        assert_eq!(a["you"]["chain"], Value::from(inter.clone()));
+        let b = h.join("r", &ben, "", false, None).unwrap();
+        assert!(b["you"].get("chain").is_none() && b["you"]["cert"] == Value::from(ben.cert_pem.clone()));
+        let members = b["members"].as_array().unwrap();
+        let row = members.iter().find(|m| m["peer"] == Value::from(ap.clone())).unwrap();
+        assert_eq!(row["chain"], Value::from(inter.clone()));
+        let joins = events_of(&h, &ap, "join");
+        assert!(joins[0].get("chain").is_none() && joins[0]["cert"] == Value::from(ben.cert_pem.clone()));
+        let cy = Identity { chain_pem: inter.clone(), ..seat("cy@x", "cccccccccccccccc") };
+        h.join("r", &cy, "", false, None).unwrap();
+        let joins = events_of(&h, &ap, "join");
+        assert_eq!(joins[1]["chain"], Value::from(inter));
+    }
+
+    #[test]
     fn a_stays_identity_format_is_fixed_at_its_first_token() {
         let h = Hub::new(None, &[], 168.0, 30.0, 365.0, None, Arc::new(LinkStats::new()));
         h.st.lock().sfu.cfg = Some(Arc::new(Cfg { url: "ws://127.0.0.1:9".into(), host: "127.0.0.1".into(), port: 9, tls: false, key: "k".into(), secret: b"s".to_vec(), threshold: 9, max: 100 }));
