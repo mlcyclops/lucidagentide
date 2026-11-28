@@ -374,6 +374,9 @@ pub struct Peer {
     /// The seat's client certificate PEM, the leaf as presented in its mTLS handshake ("" for a web guest). Live only:
     /// never in state.json.
     cert: String,
+    /// The certificates the seat presented after its leaf in that handshake, concatenated PEM (Identity::chain_pem; ""
+    /// when none or for a web guest). Live only.
+    chain: String,
     /// Its join said `e2ee: true` (it can encrypt frames itself).
     e2ee: bool,
     /// Large calls (contract E2EE-1): its ephemeral public key for this stay and the signature over it, base64, opaque
@@ -804,13 +807,17 @@ impl State {
     }
 
     /// _member: a room seat as join answers (`you`, `members`) and `join` events name it: `person` plus `cert`, its
-    /// client certificate PEM as presented in its mTLS handshake (absent for a seat without one: a web guest). Clients
+    /// client certificate PEM as presented in its mTLS handshake (absent for a seat without one: a web guest), and
+    /// `chain`, the certificates it presented after that leaf (absent when none or over the bound). Clients
     /// check it against their own CA before trusting a signed DTLS fingerprint (mesh) or ephemeral key (large call). A
     /// large call's rows add `epk` and `sig` (null until published).
     fn member(&self, p: &Peer) -> Obj {
         let mut out = self.person(p);
         if !p.cert.is_empty() {
             out.insert("cert".into(), Value::from(p.cert.clone()));
+            if !p.chain.is_empty() {
+                out.insert("chain".into(), Value::from(p.chain.clone()));
+            }
         }
         self.sfu_member(p, &mut out);
         self.wa_member(p, &mut out); // WA-1: a guest's key, bundle, verification, admission, rules
@@ -2423,6 +2430,7 @@ impl Hub {
             tally: CallTally::new(),
             react_at: 0.0,
             cert: if who.guest { String::new() } else { who.cert_pem.clone() },
+            chain: if who.guest || who.cert_pem.is_empty() { String::new() } else { who.chain_pem.clone() },
             e2ee: ext.get("e2ee") == Some(&Value::Bool(true)),
             epk: String::new(),
             epk_sig: String::new(),

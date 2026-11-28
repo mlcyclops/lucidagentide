@@ -768,6 +768,9 @@ pub struct Identity {
     pub seed: bool,
     pub seed_token: String,
     pub cert_pem: String,
+    /// The certificates the client presented after its leaf in its mTLS handshake, as concatenated PEM in presented
+    /// order (chain_pem_of: at most CHAIN_CERTS_MAX and CHAIN_PEM_MAX, else ""). Live only.
+    pub chain_pem: String,
     /// A web guest (wave 3): `guest-<16 hex>@guest.invalid`, never in the directory or presence.
     pub guest: bool,
     /// A bridge connector (SAN URI urn:lucid-meet:connector): the /v1/bridge/c/* routes only, no session; never a
@@ -824,6 +827,26 @@ impl Identity {
     pub fn own_device(&self) -> bool {
         !self.device.is_empty() && !self.device.starts_with(LEGACY_PREFIX)
     }
+}
+
+/// The most certificates after the leaf a member row's `chain` carries, and its most bytes.
+pub const CHAIN_CERTS_MAX: usize = 4;
+pub const CHAIN_PEM_MAX: usize = 16 * 1024;
+
+/// The PEM of the certificates a client presented after its leaf, concatenated in presented order; "" when none,
+/// more than CHAIN_CERTS_MAX or longer than CHAIN_PEM_MAX.
+pub fn chain_pem_of<'a>(certs: impl IntoIterator<Item = &'a [u8]>) -> String {
+    let mut out = String::new();
+    for (i, der) in certs.into_iter().enumerate() {
+        if i >= CHAIN_CERTS_MAX {
+            return String::new();
+        }
+        out.push_str(&der_to_pem(der));
+        if out.len() > CHAIN_PEM_MAX {
+            return String::new();
+        }
+    }
+    out
 }
 
 fn is_device_id(s: &str) -> bool {
@@ -1791,9 +1814,10 @@ fn serve_conn(relay: Arc<Relay>, mut tcp: TcpStream, peer: SocketAddr) {
         }
     }
     let der = conn.peer_certificates().and_then(|c| c.first()).map(|c| c.to_vec());
+    let chain = conn.peer_certificates().map(|c| chain_pem_of(c.iter().skip(1).map(|d| d.as_ref()))).unwrap_or_default();
     let mut reader = BufReader::new(Tls::new(conn, tcp));
     loop {
-        match one_request(&relay, &mut reader, &address, der.as_deref()) {
+        match one_request(&relay, &mut reader, &address, der.as_deref(), &chain) {
             Ok(true) => continue,
             Ok(false) => break,
             Err(e) => {
@@ -1953,7 +1977,7 @@ impl Head {
 }
 
 /// One request and its answer; Ok(false) when the connection closes after it.
-fn one_request(relay: &Arc<Relay>, reader: &mut BufReader<Tls>, address: &str, der: Option<&[u8]>) -> std::io::Result<bool> {
+fn one_request(relay: &Arc<Relay>, reader: &mut BufReader<Tls>, address: &str, der: Option<&[u8]>, chain: &str) -> std::io::Result<bool> {
     let Some(head) = read_head(reader)? else { return Ok(false) };
     if head.method != "GET" && head.method != "POST" {
         send_error(reader.get_mut(), 501, &format!("Unsupported method ({:?})", head.method))?;
@@ -1964,6 +1988,7 @@ fn one_request(relay: &Arc<Relay>, reader: &mut BufReader<Tls>, address: &str, d
         relay,
         address: address.to_string(),
         der,
+        chain,
         path: path.clone(),
         query: parse_query(&query),
         content_length: head.header("content-length"),
@@ -2192,6 +2217,8 @@ pub struct Ctx<'a> {
     pub relay: &'a Arc<Relay>,
     pub address: String,
     pub der: Option<&'a [u8]>,
+    /// The PEM of the certificates presented after the leaf in the handshake (chain_pem_of), "" when none.
+    pub chain: &'a str,
     pub path: String,
     pub query: Vec<(String, String)>,
     pub content_length: Option<String>,
@@ -2215,6 +2242,7 @@ impl<'a> Ctx<'a> {
             relay,
             address: address.to_string(),
             der: None,
+            chain: "",
             path,
             query: parse_query(query),
             content_length: head.header("content-length"),
@@ -2253,6 +2281,7 @@ impl Ctx<'_> {
         }
         if let Some(der) = self.der {
             who.cert_pem = der_to_pem(der);
+            who.chain_pem = self.chain.to_string();
         }
         Ok(who)
     }
