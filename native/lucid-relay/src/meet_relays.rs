@@ -168,6 +168,36 @@ pub fn signed_bytes(directory: &Value) -> Result<Vec<u8>, String> {
     Ok(lp(&[SIG_LABEL.as_bytes(), &canonical_json(directory)?]))
 }
 
+/// One node as a client reaches it (1.1): its TLS name, the address to connect to (the name when the directory gives
+/// none), the port and the priority.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Route {
+    pub id: String,
+    pub server: String,
+    pub address: String,
+    pub port: u16,
+    pub priority: u64,
+}
+
+/// The nodes of a wire `verify` accepted, in the signed order.
+pub fn routes(wire: &Value) -> Vec<Route> {
+    let nodes = wire.get("directory").and_then(|d| d.get("nodes")).and_then(Value::as_array);
+    nodes
+        .into_iter()
+        .flatten()
+        .filter_map(|n| {
+            let server = n.get("server")?.as_str()?.to_owned();
+            Some(Route {
+                id: n.get("id")?.as_str()?.to_owned(),
+                address: n.get("address").and_then(Value::as_str).map_or_else(|| server.clone(), str::to_owned),
+                port: u16::try_from(n.get("port")?.as_u64()?).ok()?,
+                priority: n.get("priority")?.as_u64()?,
+                server,
+            })
+        })
+        .collect()
+}
+
 struct Shaped {
     d: Directory,
     issued: i64,
