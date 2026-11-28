@@ -82,6 +82,8 @@ const MEET_DEVICE_DAYS: i64 = 30;
 const MEET_KINDS: [&str; 3] = ["enroll", "seed", "renew"];
 const DOWNLOAD_PLATFORMS: [(&str, &str); 2] = [("windows", "Windows"), ("macos", "Mac")];
 const DOWNLOAD_DAYS: i64 = 7;
+/// Where an invite email sends Android phones (the APK is not in the relay's release manifest).
+const ANDROID_DOWNLOAD: &str = "https://lucidmeetinghub.com/#download";
 /// Downloads per link (meet_downloads.CAP).
 const DOWNLOAD_CAP: u32 = 3;
 const MAIL_WIDTH: usize = 76;
@@ -976,7 +978,7 @@ pub struct DownloadLink {
 fn signin_steps(base: &str, org: &str) -> Vec<String> {
     let mut lines = wrap(&format!("Open Lucid Meet, choose Sign in, enter organization {org}, your username and password."));
     lines.push(String::new());
-    lines.extend(wrap("If your Lucid Meet has no Sign in button yet: sign in at the address below and paste the code it shows into Lucid Meet (Join with an invite code)."));
+    lines.extend(wrap("If your Lucid Meet has no Sign in button yet: sign in at the address below and paste the code it shows into Lucid Meet (Paste invite code on a phone, the invite code box on a computer)."));
     lines.extend([String::new(), format!("{base}/meet/signin")]);
     lines
 }
@@ -1005,6 +1007,8 @@ pub fn account_invite_text(name: &str, link: &str, expires: f64, links: &[Downlo
     } else {
         lines.extend(wrap("Install Lucid Meet from TestFlight. If you do not have the TestFlight invitation from Apple yet, reply to this email."));
     }
+    lines.extend([String::new(), String::new(), "YOUR ANDROID PHONE".into(), String::new()]);
+    lines.extend(wrap(&format!("Download Lucid Meet for Android from {ANDROID_DOWNLOAD} on your phone, open the file and allow the install.")));
     lines.extend([String::new(), String::new(), "SIGN IN".into(), String::new()]);
     lines.extend(signin_steps(base, org));
     lines.push(String::new());
@@ -2792,7 +2796,8 @@ for this, reply to this email.\n\n\n\
 Open Lucid Meet, choose Sign in, enter organization\n\
 lucidhubmeeting.emertins.com:8443, your username and password.\n\n\
 If your Lucid Meet has no Sign in button yet: sign in at the address below\n\
-and paste the code it shows into Lucid Meet (Join with an invite code).\n\n\
+and paste the code it shows into Lucid Meet (Paste invite code on a phone,\n\
+the invite code box on a computer).\n\n\
 https://lucidhubmeeting.emertins.com:8443/meet/signin\n";
         assert_eq!(text, want);
     }
