@@ -1583,6 +1583,10 @@ impl Accounts {
 
     /// One approval pass; never into a request, never fatal.
     fn pass(&self) {
+        // Hold the relay's directory before it is needed: a console whose relay stops answering moves only with one.
+        if let Some(relay) = self.relay.as_ref().filter(|r| r.held.lock().is_none()) {
+            let _ = relay.directory(self.now() as i64);
+        }
         if let Err(e) = self.auto_approve_once() {
             self.host.log("meet.accounts.auto-approve-failed", &e.message);
         }
