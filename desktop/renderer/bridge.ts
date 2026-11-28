@@ -947,11 +947,11 @@ export interface LucidBridge {
   securityDismissAll(): Promise<{ dismissed: number } | null>;
   /** P-SECACK.1 (ADR-0170): mark DB-backed security rows reviewed (GUI ack ledger; releases nothing). */
   securityAck(input: { ids?: string[]; findings?: boolean }): Promise<{ acked: number; findingsSeen: number | null } | null>;
-  /** P-BRIEF.3 (ADR-0072) / P-REPORT.1 (ADR-0116): the Engineering Update from the repo's own logs,
-   *  optionally tailored to a role and persisted (save) so the Reports panel lists it.
-   *  P-REPORT.9 (ADR-0162): pass `repos` to also aggregate recent commits + PRs across the selected repos
-   *  (fetched read-only) into a Cross-repo activity annex; that path POSTs. `window` = commits per branch. */
-  engineeringBrief(role?: string, save?: boolean, repos?: ReportRepoSelection[], window?: number): Promise<{ brief: string; scriptText: string; counts: Record<string, number>; role: string; savedRel: string | null } | null>;
+  /** P-BRIEF.3 (ADR-0072) / P-REPORT.1 (ADR-0116): the Engineering Update, optionally tailored to a role and
+   *  persisted (save) so the Reports panel lists it. P-REPORT.9 (ADR-0162): `repos` adds a Cross-repo activity
+   *  annex (fetched read-only); that path POSTs. P-REPORTS.FIT1 (ADR-0701): the brief is about the selected
+   *  repos (none: the current workspace) over `sinceDays`, 7, 14 or 30 days. */
+  engineeringBrief(role?: string, save?: boolean, repos?: ReportRepoSelection[], sinceDays?: number): Promise<{ brief: string; scriptText: string; counts: Record<string, number>; role: string; savedRel: string | null } | null>;
   /** P-REPORT.9: the candidate repos for a report (workspace ∪ recents ∪ report-only tracked) + gh-auth state. */
   reportRepos(): Promise<{ repos: ReportRepo[]; ghAuth: boolean } | null>;
   /** P-REPORT.9: add a report-target repo by local path or clone URL (does NOT change the active workspace). */
@@ -2100,8 +2100,8 @@ export const bridge: LucidBridge = {
   securityDismiss: (id) => post("/api/security/dismiss", { id }),
   securityDismissAll: () => post("/api/security/dismiss-all", {}),
   securityAck: (input) => post("/api/security/ack", input),
-  engineeringBrief: (role, save, repos, window) => (repos && repos.length
-    ? post("/api/brief", { role, save, repos, window }) // P-REPORT.9: multi-repo path POSTs the selection
+  engineeringBrief: (role, save, repos, sinceDays) => ((repos && repos.length) || sinceDays
+    ? post("/api/brief", { role, save, repos: repos ?? [], sinceDays }) // P-REPORT.9 / P-REPORTS.FIT1: selection + period
     : getData(`/api/brief${role || save ? "?" : ""}${role ? `role=${encodeURIComponent(role)}` : ""}${save ? `${role ? "&" : ""}save=1` : ""}`)),
   reportRepos: () => getData("/api/report/repos"),
   addReportRepo: (input) => post("/api/report/repos/add", input),

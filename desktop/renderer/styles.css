@@ -2457,9 +2457,9 @@ body.resizing .sidebar,body.resizing .inspector{transition:none}
 .rp-repos-count{font-size:11px;color:var(--txt-3)}
 .rp-repos:not(.collapsed) .rp-repos-count{display:none} /* the count is a collapsed-state summary */
 .rp-repos.collapsed{gap:0}
-.rp-repos.collapsed .rp-repo-list,.rp-repos.collapsed .rp-repo-add,.rp-repos.collapsed .rp-repo-fetch{display:none}
+.rp-repos.collapsed .rp-repo-list,.rp-repos.collapsed .rp-repo-add,.rp-repos.collapsed .rp-repo-fetch,.rp-repos.collapsed .rp-period{display:none}
 .rp-repos.collapsed .rp-repos-hint{display:none} /* keep the collapsed header to one tidy line */
-.rp-repo-list{display:flex;flex-direction:column;gap:4px;max-height:168px;overflow:auto}
+.rp-repo-list{display:flex;flex-direction:column;gap:7px;max-height:34vh;overflow:auto} /* P-REPORTS.FIT1: rows one even gap apart; the taller panel shows more */
 .rp-repo{display:flex;align-items:center;gap:8px;padding:5px 8px;border:1px solid var(--line);border-radius:8px;background:var(--bg);transition:border-color .12s,background .12s}
 .rp-repo.on{border-color:var(--accent-2);background:color-mix(in srgb,var(--accent-2) 8%,var(--bg))}
 .rp-repo-main{display:flex;align-items:center;gap:8px;flex:1;min-width:0;cursor:pointer}
@@ -2498,8 +2498,8 @@ body.resizing .sidebar,body.resizing .inspector{transition:none}
 .bg-thumb.empty{background:var(--bg-2)}
 .bg-controls{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
 /* P-REPORT.1 (ADR-0116): the Engineering Reports panel - generate (left) + past-reports list (right). */
-/* Bigger popup (more room = larger, more legible text throughout). */
-.reports-modal{width:min(1080px,96vw);max-height:92vh;overflow:hidden;display:flex;flex-direction:column}
+/* P-REPORTS.FIT1 (ADR-0701): the panel fills most of the LUCID window at a fixed size; each column scrolls on its own. */
+.reports-modal{width:94vw;max-width:none;height:90vh;max-height:90vh;overflow:hidden;display:flex;flex-direction:column;box-sizing:border-box}
 /* P-REPORT.5 / readability pass: lighter + larger text across the whole panel (scoped to Reports only).
    The secondary text read too dim and small on the dark background — every tier is lifted up + enlarged. */
 .reports-modal>.goal-modal-sub{font-size:14.5px;line-height:1.55;color:var(--txt)}
@@ -2528,13 +2528,16 @@ body.resizing .sidebar,body.resizing .inspector{transition:none}
 .reports-modal .rp-badge{font-size:10.5px}
 .reports-modal .rp-tab{font-size:12px;color:var(--txt-2)}
 .reports-modal .rp-past-h .gs-sum{font-size:12px;color:var(--txt-2)}
-.reports-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:14px;margin-top:10px;min-height:0;overflow:hidden}
+.reports-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:14px;margin-top:10px;flex:1;min-height:0;overflow:hidden}
 @media (max-width:720px){.reports-grid{grid-template-columns:1fr}}
-.rp-gen{display:flex;flex-direction:column;gap:8px;min-width:0;overflow:auto;max-height:72vh;padding-right:2px}
-.rp-past{display:flex;flex-direction:column;gap:8px;min-width:0;border-left:1px solid var(--line);padding-left:14px}
+.rp-gen{display:flex;flex-direction:column;gap:8px;min-width:0;min-height:0;overflow:auto;padding-right:2px}
+.rp-past{display:flex;flex-direction:column;gap:8px;min-width:0;min-height:0;border-left:1px solid var(--line);padding-left:14px}
+/* P-REPORTS.FIT1: the report period picker under the repo list */
+.rp-period{display:flex;align-items:center;gap:10px;margin-top:6px}
+.rp-period .rp-repo-sort{margin-left:0}
 .rp-past-h{display:flex;align-items:center;gap:7px;font-size:12px;color:var(--txt-2)}
 .rp-past-h .gs-sum{margin-left:auto;font-size:11px;color:var(--txt-4)}
-.rp-list{display:flex;flex-direction:column;gap:4px;overflow:auto;max-height:66vh}
+.rp-list{display:flex;flex-direction:column;gap:4px;overflow:auto;flex:1;min-height:0}
 /* Loading skeleton for the saved-report list — shown while bridge.reports() reads (and after Generate),
    so a multi-second load / tab switch reads as "loading", not "nothing happened". */
 .rp-skels{display:flex;flex-direction:column;gap:4px}

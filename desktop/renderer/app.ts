@@ -17057,7 +17057,7 @@ function openReportsPanel(): void {
   const rOpt = (r: string, label: string) => `<option value="${r}"${r === curRole ? " selected" : ""}>${label}</option>`;
   const ov = el(`<div class="goal-scrim"><div class="goal-modal reports-modal">
     <div class="goal-modal-h"><span class="goal-h-title">${icon("report", 15)} Engineering Reports</span><button type="button" class="btn-mini" id="rpClose">Close</button></div>
-    <div class="goal-modal-sub">Generate a role-tailored engineering brief from the app's DECISIONS + PROGRESS logs, with optional podcast audio. Every past loop After-Action Report and saved brief is listed on the right.</div>
+    <div class="goal-modal-sub">Generate a role-tailored engineering brief of the repos you tick: their commits, pull requests and DECISIONS + PROGRESS logs over the period you pick, with optional podcast audio. Every past loop After-Action Report and saved brief is listed on the right.</div>
     <div class="reports-grid">
       <div class="rp-gen">
         <div class="goal-row"><label class="goal-lbl" for="rpRole">Report for</label>
@@ -17083,6 +17083,7 @@ function openReportsPanel(): void {
             <button type="button" class="btn-mini" id="rpRepoAddBtn">${icon("plus", 12)} Add</button>
           </div>
           <label class="rp-repo-fetch"><input type="checkbox" id="rpFetch" checked /> <span>Fetch latest from remotes first <span class="goal-opt">(read-only · never modifies your working tree)</span></span></label>
+          <div class="rp-period"><label class="goal-lbl" for="rpSince">Recent work from</label><select id="rpSince" class="rp-repo-sort" data-tip="Report period|Commits, merged pull requests, line totals and log entries from this many days back."><option value="7" selected>the last 7 days</option><option value="14">the last 14 days</option><option value="30">the last 30 days</option></select></div>
         </div>
         <div class="rp-nb-tip">${icon("info", 11)}<span>Want a free, natural-sounding two-host podcast? Generate the report, then <a href="https://notebooklm.google.com" target="_blank" rel="noopener" id="rpNotebook">open NotebookLM ↗</a> and paste it in for an Audio Overview.</span></div>
         <button type="button" class="btn-mini ok rp-generate" id="rpGenerate">${icon("bolt", 15)} Generate report</button>
@@ -17336,7 +17337,8 @@ function openReportsPanel(): void {
     const prev = btn.innerHTML; btn.disabled = true;
     btn.textContent = repos.length ? `Fetching ${repos.length} repo${repos.length === 1 ? "" : "s"}…` : "Generating…";
     try {
-      const data = await bridge.engineeringBrief(role, true, repos.length ? repos : undefined).catch(() => null); // save=1 → lands in the list
+      const sinceDays = Number(($("#rpSince", ov) as HTMLSelectElement | null)?.value) || 7; // P-REPORTS.FIT1 (ADR-0701)
+      const data = await bridge.engineeringBrief(role, true, repos, sinceDays).catch(() => null); // save=1 → lands in the list
       if (!data) { showToast({ tone: "warn", title: "Could not generate", desc: "The local engine didn't return a brief.", timeout: 2600 }); return; }
       out.hidden = false;
       const counts = `<div class="goal-eu-counts">${Object.entries(data.counts).map(([k, v]) => `<b>${v}</b> ${k}`).join(" · ")}</div>`;
