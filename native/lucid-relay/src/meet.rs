@@ -834,12 +834,16 @@ pub const CHAIN_CERTS_MAX: usize = 4;
 pub const CHAIN_PEM_MAX: usize = 16 * 1024;
 
 /// The PEM of the certificates a client presented after its leaf, concatenated in presented order; "" when none,
-/// more than CHAIN_CERTS_MAX or longer than CHAIN_PEM_MAX.
+/// more than CHAIN_CERTS_MAX or longer than CHAIN_PEM_MAX. A self-issued certificate (a root some TLS stacks send
+/// along) is left out: no member trusts another member's root.
 pub fn chain_pem_of<'a>(certs: impl IntoIterator<Item = &'a [u8]>) -> String {
     let mut out = String::new();
     for (i, der) in certs.into_iter().enumerate() {
         if i >= CHAIN_CERTS_MAX {
             return String::new();
+        }
+        if crate::meet_x509::Cert::from_der(der).is_some_and(|c| c.subject == c.issuer) {
+            continue;
         }
         out.push_str(&der_to_pem(der));
         if out.len() > CHAIN_PEM_MAX {
