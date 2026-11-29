@@ -1127,6 +1127,7 @@ impl State {
             ("id", Value::from(id.clone())),
             ("room", Value::from(room)),
             ("ring_ms_left", Value::from(ring_left(inv, now))),
+            ("video", Value::Bool(inv.get("video") == Some(&Value::Bool(true)))),
         ]);
         if kind == "live" {
             inner.insert("others".into(), Value::from(others));
@@ -3113,10 +3114,10 @@ mod tests {
         let person = pj::b64_strict(answer["key"].as_str().unwrap()).unwrap();
         let (pad_key, _) = register(&h, &pad_, &"ab".repeat(32), None, false);
         let room = dm_room("ann@x", "ben@x");
-        let got = h.invite(&sa, &ann, Some(&json!("ben@x")), Some(&json!(room)), None).unwrap();
+        let got = h.invite(&sa, &ann, Some(&json!("ben@x")), Some(&json!(room)), None, None).unwrap();
         let inv = &invites(&got)[0];
-        assert_eq!(inv.as_object().unwrap().keys().collect::<Vec<_>>(), ["id", "from", "from_name", "to", "room", "ts", "host", "kind", "ring", "ring_ms_left"]);
-        assert_eq!((&inv["kind"], &inv["ring"], &inv["ring_ms_left"]), (&json!("call"), &json!(true), &json!(45000)));
+        assert_eq!(inv.as_object().unwrap().keys().collect::<Vec<_>>(), ["id", "from", "from_name", "to", "room", "ts", "host", "kind", "ring", "video", "ring_ms_left"]);
+        assert_eq!((&inv["kind"], &inv["ring"], &inv["ring_ms_left"], &inv["video"]), (&json!("call"), &json!(true), &json!(45000), &json!(false)));
         let id = inv["id"].as_str().unwrap().to_string();
         let mut jobs = sent(&mut rx);
         assert_eq!(jobs.len(), 2);
@@ -3141,7 +3142,7 @@ mod tests {
         assert_eq!(inner_of(&h, a, &pad_key)["k"], json!("call"));
         // someone else seated: a live invitation, with how many are there
         h.join("ops", &cy, "", false, None).unwrap();
-        let got = h.invite(&sa, &ann, Some(&json!("ben@x")), Some(&json!("ops")), None).unwrap();
+        let got = h.invite(&sa, &ann, Some(&json!("ben@x")), Some(&json!("ops")), None, None).unwrap();
         assert_eq!(invites(&got)[0]["kind"], json!("live"));
         let jobs = sent(&mut rx);
         let v = jobs.iter().find(|j| j.voip).unwrap();
@@ -3151,9 +3152,36 @@ mod tests {
         assert_eq!(payload_of(a)["aps"]["alert"]["body"], json!("Invitation to join a call"));
         // a person Ben set to off cannot ring him by inviting him to another room; it still answers ring: true
         level(&h, "dm:ann@x", json!("off"), "all");
-        let got = h.invite(&sa, &ann, Some(&json!("ben@x")), Some(&json!("elsewhere")), None).unwrap();
+        let got = h.invite(&sa, &ann, Some(&json!("ben@x")), Some(&json!("elsewhere")), None, None).unwrap();
         assert_eq!(invites(&got)[0]["ring"], json!(true));
         assert!(sent(&mut rx).is_empty());
+    }
+
+    /// NT-1 addendum 2026-11-28: `video` (true only for JSON true) rides the invite into the answer, the invitee's
+    /// event, the pending listing and the ringing call push; absent means false.
+    #[test]
+    fn invite_video_reaches_the_event_and_the_call_push() {
+        let (h, mut rx) = hub_on();
+        let (ann, ben, bp) = (who("ann@x", "aaaaaaaaaaaaaaaa"), who("ben@x", IPHONE), who("ben@x", "eeeeeeeeeeeeeeee"));
+        let sa = session(&h, &ann);
+        let sb = session(&h, &ben);
+        h.bye(&sb, &ben).unwrap();
+        let sp = session(&h, &bp);
+        let (key, _) = register(&h, &ben, TOKEN, Some(VOIP), true);
+        // three rooms: within the ring bucket, so each one rings
+        for (n, (sent_video, want)) in [(Some(json!(true)), true), (None, false), (Some(json!("true")), false)].into_iter().enumerate() {
+            let room = format!("r{n}");
+            let got = h.invite(&sa, &ann, Some(&json!("ben@x")), Some(&json!(room)), None, sent_video.as_ref()).unwrap();
+            assert_eq!(invites(&got)[0]["video"], json!(want));
+            let ev = events_of(&h, &sp, &bp, "invite");
+            assert_eq!(ev.last().unwrap()["video"], json!(want));
+            let pending = h.st.lock().invites["ben@x"].clone();
+            assert_eq!(pending.iter().find(|i| i["room"] == json!(room)).unwrap()["video"], json!(want));
+            let jobs = sent(&mut rx);
+            let v = jobs.iter().find(|j| j.voip).unwrap();
+            let inner = inner_of(&h, v, &key);
+            assert_eq!((&inner["room"], &inner["video"]), (&json!(room), &json!(want)));
+        }
     }
 
     /// MV-1: a 0.96.3 app registers `{token, env}`: a legacy row that gets the PB-1 payload for messages and calls
@@ -3180,7 +3208,7 @@ mod tests {
         assert_eq!(payload_of(&jobs[0]), json!({"aps": {"alert": {"title": "Lucid Meet", "body": "New message"}, "badge": 1, "sound": "default", "thread-id": tid}, "c": tid}));
         assert_eq!((header(&jobs[0], "apns-collapse-id"), jobs[0].voip, jobs[0].token.as_str()), (Some(tid), false, TOKEN));
         let room = dm_room("ann@x", "ben@x");
-        h.invite(&sa, &ann, Some(&json!("ben@x")), Some(&json!(room)), None).unwrap();
+        h.invite(&sa, &ann, Some(&json!("ben@x")), Some(&json!(room)), None, None).unwrap();
         let jobs = sent(&mut rx);
         assert_eq!(jobs.len(), 1);
         let p = payload_of(&jobs[0]);
@@ -3211,7 +3239,7 @@ mod tests {
         let client = |v: &str| row(json!({"app": "hub", "version": v, "platform": "windows"}));
         let so = h.hello_active(&old, "", &client("0.96.3"), true).unwrap()["session"].as_str().unwrap().to_string();
         let sn = h.hello_active(&new, "", &client("0.97.0"), true).unwrap()["session"].as_str().unwrap().to_string();
-        let ring = |room: &str| invites(&h.invite(&sa, &ann, Some(&json!("ben@x")), Some(&json!(room)), None).unwrap())[0]["ring"].as_bool().unwrap();
+        let ring = |room: &str| invites(&h.invite(&sa, &ann, Some(&json!("ben@x")), Some(&json!(room)), None, None).unwrap())[0]["ring"].as_bool().unwrap();
         assert!(ring("r1") && ring("r2") && ring("r3") && !ring("r4"));
         assert_eq!((events_of(&h, &so, &old, "invite").len(), events_of(&h, &sn, &new, "invite").len()), (3, 4));
         let listed = |v: &str, w: &Identity| invites(&h.hello_active(w, "", &client(v), true).unwrap()).len();
@@ -3231,7 +3259,7 @@ mod tests {
         let sd = session(&h, &desk);
         register(&h, &ben, TOKEN, Some(VOIP), true);
         let ring = |room: &str| {
-            let got = h.invite(&sa, &ann, Some(&json!("ben@x")), Some(&json!(room)), None).unwrap();
+            let got = h.invite(&sa, &ann, Some(&json!("ben@x")), Some(&json!(room)), None, None).unwrap();
             invites(&got)[0]["ring"].as_bool().unwrap()
         };
         assert!(ring("r1") && ring("r2") && ring("r3"));
@@ -3270,7 +3298,7 @@ mod tests {
         let sd = session(&h, &desk);
         let (key, answer) = register(&h, &ben, TOKEN, None, false);
         let person = pj::b64_strict(answer["key"].as_str().unwrap()).unwrap();
-        let invite = |room: &str| invites(&h.invite(&sa, &ann, Some(&json!("ben@x")), Some(&json!(room)), None).unwrap())[0]["id"].as_str().unwrap().to_string();
+        let invite = |room: &str| invites(&h.invite(&sa, &ann, Some(&json!("ben@x")), Some(&json!(room)), None, None).unwrap())[0]["id"].as_str().unwrap().to_string();
         // the iPhone is live (its session polls), so only the settle events matter here
         h.inbox(&sb, &ben, 0, 0.0).unwrap();
         let one = invite("r1");
@@ -3902,7 +3930,7 @@ mod tests {
         // a call rings on the voip channel with the one FCM token, whatever push.voip says
         h.st.lock().pu.voip = false;
         let room = dm_room("ann@x", "ben@x");
-        let got = h.invite(&sa, &ann, Some(&json!("ben@x")), Some(&json!(room)), None).unwrap();
+        let got = h.invite(&sa, &ann, Some(&json!("ben@x")), Some(&json!(room)), None, None).unwrap();
         let id = invites(&got)[0]["id"].as_str().unwrap().to_string();
         let jobs = fcm_sent(&mut frx);
         assert_eq!(jobs.len(), 1);

@@ -1578,7 +1578,7 @@ fn react(c: &mut Ctx) -> R<Obj> {
 
 fn invite(c: &mut Ctx) -> R<Obj> {
     let (who, b, session) = session_gate(c)?;
-    c.relay.hub.invite(&session, &who, b.get("to"), b.get("room"), b.get("host"))
+    c.relay.hub.invite(&session, &who, b.get("to"), b.get("room"), b.get("host"), b.get("video"))
 }
 
 // ── POST: certificates ───────────────────────────────────────────────────────────────────────────────────────
