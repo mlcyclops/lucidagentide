@@ -490,6 +490,11 @@ impl RelayRecord {
     }
 }
 
+/// DOD-1 8: a Meeting Hub relay's reported revocation state (`fresh`, `stale` or `none`), None when it reports none.
+fn revocation_of(rec: &RelayRecord) -> Option<&'static str> {
+    ["fresh", "stale", "none"].into_iter().find(|s| rec.report.get("revocation").and_then(Value::as_str) == Some(*s))
+}
+
 /// One enrollment code's record (3.1); the secret is sealed apart as `fleet-code-<id>`.
 #[derive(Clone, Debug)]
 pub struct Enrollment {
@@ -1774,6 +1779,7 @@ impl Fleet {
             "id": rec.id, "name": rec.name, "site": rec.site, "product": product_str(rec.product), "state": rec.state.as_str(),
             "connected": connected, "lastContactAt": rec.last_contact_at, "version": clean(&rec.version), "os": clean(&rec.os),
             "fips": rec.fips, "profile": clean(&rec.profile),
+            "revocation": revocation_of(rec), "government": rec.report_bool("government"),
             "license": {
                 "state": lic.get("state").and_then(Value::as_str).map(clean), "daysLeft": lic.get("daysLeft").and_then(Value::as_i64),
                 "users": seats.as_ref().and_then(|s| s.get("total")).and_then(Value::as_u64), "used": seats.as_ref().and_then(|s| s.get("seated")).and_then(Value::as_u64),
@@ -3215,8 +3221,8 @@ impl Fleet {
     /// `license` is not the exact 5.6 shape (3.4.1) is refused whole with `fleet-op`: nothing of it is taken.
     fn take_report(rec: &mut RelayRecord, body: &Value) -> Result<(), ApiError> {
         // AC-2b-D 9.3: `meetRoots`, `meetCrl` and `meetPki` (Meeting Hub relays). MR-1 4: `cluster` (object, or null
-        // outside a cluster).
-        const KEYS: [&str; 26] = ["version", "fips", "profile", "os", "localConsole", "scopes", "scopeGeneration", "scopeRequest", "readOnly", "confirm", "bootstrap", "policySeq", "rosterSeq", "trustSeq", "pins", "certNotAfter", "held", "unattested", "license", "waiting", "anchors", "trustTimeAhead", "meetRoots", "meetCrl", "meetPki", "cluster"];
+        // outside a cluster). DOD-1 8, 10 and 12a: `revocation`, `government` and `signerPolicy` (Meeting Hub relays).
+        const KEYS: [&str; 29] = ["signerPolicy", "version", "fips", "profile", "os", "localConsole", "scopes", "scopeGeneration", "scopeRequest", "readOnly", "confirm", "bootstrap", "policySeq", "rosterSeq", "trustSeq", "pins", "certNotAfter", "held", "unattested", "license", "waiting", "anchors", "trustTimeAhead", "meetRoots", "meetCrl", "meetPki", "cluster", "revocation", "government"];
         let Some(o) = body.as_object() else { return Err(ApiError::of("fleet-op")) };
         let license = match o.get("license") {
             Some(v) => Some(license_report(v).ok_or_else(|| ApiError::of("fleet-op"))?),
@@ -3917,6 +3923,14 @@ impl Fleet {
         out
     }
 
+    /// DOD-1 12a: the signer policies live Meeting Hub relays report (untrusted: the caller verifies them) and the
+    /// console's own Meet CA certificate, when it holds one, as a root to verify them with.
+    pub fn signer_policies(&self) -> (Vec<Map<String, Value>>, Option<Vec<u8>>) {
+        let policies = self.registry.lock().relays.values().filter(|r| r.state.live() && r.product == Product::Meet).filter_map(|r| r.report.get("signerPolicy").and_then(Value::as_object).cloned()).collect();
+        let ca = self.meet.lock().as_ref().filter(|m| m.state() == crate::meet_ca::CaState::Ok).map(|m| m.ca_der().to_vec());
+        (policies, ca)
+    }
+
     /// The `fleet` object of GET overview (5.3) and its KPIs (8.1).
     pub fn overview(&self, c: &Console, t: i64) -> Value {
         let recs: Vec<RelayRecord> = self.registry.lock().relays.values().filter(|r| r.state.live()).cloned().collect();
@@ -3943,8 +3957,11 @@ impl Fleet {
         let pairs = vec![("relays".to_owned(), "all".to_owned()), ("names".to_owned(), "people_online,calls_active,messages".to_owned()), ("range".to_owned(), "24h".to_owned()), ("aggregate".to_owned(), "1".to_owned())];
         let series = if reg.is_empty() { Value::Null } else { self.metrics.query(&pairs, &reg, t).unwrap_or(Value::Null) };
         let spark = |name: &str| series.get("series").and_then(Value::as_array).and_then(|l| l.iter().find(|s| s["name"] == name)).map(|s| s["points"].clone()).unwrap_or(json!([]));
-        let _ = c;
+        // DOD-1 1: the header's government badge: a Meeting Hub relay reports its root-signed signer policy says
+        // government, or the console's own Meet session read it from the relay's hello
+        let government = recs.iter().any(|r| r.product == Product::Meet && r.report_bool("government")) || c.accounts.get().is_some_and(|a| a.government());
         json!({
+            "government": government,
             "relays": { "total": recs.len(), "ok": ok, "warn": warn, "bad": bad, "silent": silent, "unconfirmed": unconfirmed },
             "people": { "online": people as i64 }, "calls": { "active": calls as i64 },
             "kpis": {
@@ -5691,19 +5708,22 @@ pub const BROWSER_PER_ADDRESS: usize = 16;
 pub const BROWSER_BODY_MAX: usize = crate::fleet_people::CHECK_BODY_MAX;
 const HEAD_MAX: usize = 64 * 1024;
 
-/// TLS for the console's browser port (no client certificate; AC-1's console port).
-pub fn browser_tls(cert_pem: &str, key_pem: &str) -> Result<Arc<rustls::ServerConfig>, String> {
+/// TLS for the console's browser port (AC-1's console port): with `card`, a client certificate asked for while smart
+/// card sign-in is set and never required (DOD-1 12a item 6, `console_smartcard::verifier`); else none.
+pub fn browser_tls(cert_pem: &str, key_pem: &str, card: Option<Arc<dyn rustls::server::danger::ClientCertVerifier>>) -> Result<Arc<rustls::ServerConfig>, String> {
     let certs = rustls_pemfile::certs(&mut cert_pem.as_bytes()).collect::<Result<Vec<_>, _>>().map_err(|e| format!("the TLS certificate does not read: {e}"))?;
     if certs.is_empty() {
         return Err("the TLS certificate does not read: no CERTIFICATE block".into());
     }
     let key = rustls_pemfile::private_key(&mut key_pem.as_bytes()).map_err(|e| format!("the TLS key does not read: {e}"))?.ok_or("the TLS key does not read: no private key block")?;
-    let mut cfg = rustls::ServerConfig::builder_with_provider(Arc::new(crate::server::provider()))
+    let b = rustls::ServerConfig::builder_with_provider(Arc::new(crate::server::provider()))
         .with_protocol_versions(&[&rustls::version::TLS13, &rustls::version::TLS12])
-        .map_err(|e| e.to_string())?
-        .with_no_client_auth()
-        .with_single_cert(certs, key)
-        .map_err(|e| format!("the TLS certificate and key do not fit: {e}"))?;
+        .map_err(|e| e.to_string())?;
+    let b = match card {
+        Some(v) => b.with_client_cert_verifier(v),
+        None => b.with_no_client_auth(),
+    };
+    let mut cfg = b.with_single_cert(certs, key).map_err(|e| format!("the TLS certificate and key do not fit: {e}"))?;
     cfg.alpn_protocols = vec![b"http/1.1".to_vec()];
     Ok(Arc::new(cfg))
 }
@@ -5811,8 +5831,8 @@ impl BrowserPort {
     }
 
     /// One request: Ok(false) when the connection closes after it. `public_only`: the peer was let in only as the Meet
-    /// account proxy, so only the public account paths answer.
-    fn one<S: std::io::Read + std::io::Write>(&self, reader: &mut std::io::BufReader<S>, peer: std::net::IpAddr, public_only: bool) -> std::io::Result<bool> {
+    /// account proxy, so only the public account paths answer. `card`: the connection's TLS client certificate chain.
+    fn one<S: std::io::Read + std::io::Write>(&self, reader: &mut std::io::BufReader<S>, peer: std::net::IpAddr, public_only: bool, card: &[Vec<u8>]) -> std::io::Result<bool> {
         use std::io::Read;
         let Some(head) = read_head(reader)? else { return Ok(false) };
         let length = head.header("content-length").and_then(|l| l.trim().parse::<usize>().ok()).unwrap_or(0);
@@ -5878,6 +5898,7 @@ impl BrowserPort {
                 body: &body,
                 dialed: &dialed,
                 host_ok,
+                card,
             };
             self.console.http(&request, t)
         } else {
@@ -5888,16 +5909,16 @@ impl BrowserPort {
         Ok(!close)
     }
 
-    fn serve<S: std::io::Read + std::io::Write>(&self, stream: S, peer: std::net::IpAddr, public_only: bool) {
+    fn serve<S: std::io::Read + std::io::Write>(&self, stream: S, peer: std::net::IpAddr, public_only: bool, card: &[Vec<u8>]) {
         let mut reader = std::io::BufReader::new(stream);
-        while let Ok(true) = self.one(&mut reader, peer, public_only) {}
+        while let Ok(true) = self.one(&mut reader, peer, public_only, card) {}
     }
 }
 
 /// Start the browser port on its own threads: the source list first (when the console terminates TLS itself; a
 /// front's requests are judged by the console from X-Forwarded-For), then a slot, then the TLS handshake.
 pub fn serve_browser(console: Arc<Console>, cfg: &ServeConfig) -> Result<(), String> {
-    let tls = cfg.tls.as_ref().map(|(c, k)| browser_tls(c, k)).transpose()?;
+    let tls = cfg.tls.as_ref().map(|(c, k)| browser_tls(c, k, Some(crate::console_smartcard::verifier(&console)))).transpose()?;
     let listener = std::net::TcpListener::bind((cfg.host.as_str(), cfg.port)).map_err(|e| format!("cannot listen on {}:{}: {e}", cfg.host, cfg.port))?;
     let port = Arc::new(BrowserPort { console: console.clone(), public: cfg.public.clone(), public_host: cfg.public_host.clone(), public_port: cfg.public_port, behind_front: tls.is_none(), open: Mutex::new(HashMap::new()) });
     let fronts = cfg.trusted_fronts.clone();
@@ -5938,7 +5959,9 @@ pub fn serve_browser(console: Arc<Console>, cfg: &ServeConfig) -> Result<(), Str
                                 })();
                                 if handshaken.is_ok() {
                                     let _ = stream.sock.set_read_timeout(Some(std::time::Duration::from_secs(30)));
-                                    port.serve(&mut stream, ip, public_only);
+                                    // DOD-1 12a item 6: a smart card's certificate chain, judged at card sign-in.
+                                    let card: Vec<Vec<u8>> = stream.conn.peer_certificates().map(|c| c.iter().take(crate::console_smartcard::CHAIN_MAX).map(|d| d.to_vec()).collect()).unwrap_or_default();
+                                    port.serve(&mut stream, ip, public_only, &card);
                                     stream.conn.send_close_notify();
                                     let _ = std::io::Write::flush(&mut stream);
                                 }
@@ -5946,7 +5969,7 @@ pub fn serve_browser(console: Arc<Console>, cfg: &ServeConfig) -> Result<(), Str
                         }
                         None => {
                             let _ = tcp.set_read_timeout(Some(std::time::Duration::from_secs(30)));
-                            port.serve(&tcp, ip, public_only);
+                            port.serve(&tcp, ip, public_only, &[]);
                         }
                     }
                     port.give(&key);
@@ -8246,6 +8269,7 @@ mod tests {
             body: &text,
             dialed: &dialed,
             host_ok: true,
+            card: &[],
         };
         let reply = c.http(&r, crate::codec::now_ms());
         let v = crate::codec::parse_json(&String::from_utf8_lossy(&reply.body)).unwrap_or(Value::Null);
@@ -8574,7 +8598,7 @@ mod tests {
         let rc = Console::open(cfg, Arc::new(crate::log::Logger::new("test")), Arc::new(crate::console::LineRing::default())).unwrap();
         let dialed = Dialed { host: "relay.example.org".into(), hostname: "relay.example.org".into(), port: 443 };
         for p in ["fleet/relays", "fleet/enroll", "setup", "settings/exports"] {
-            let r = ConsoleRequest { method: "GET", pathname: &format!("/console/api/{p}"), query: "", cookie: "", origin: Some("https://relay.example.org"), marker: Some("1"), activity: false, content_type: "application/json", user_agent: "", peer: "10.0.0.7".parse().unwrap(), forwarded: &[], body: "", dialed: &dialed, host_ok: true };
+            let r = ConsoleRequest { method: "GET", pathname: &format!("/console/api/{p}"), query: "", cookie: "", origin: Some("https://relay.example.org"), marker: Some("1"), activity: false, content_type: "application/json", user_agent: "", peer: "10.0.0.7".parse().unwrap(), forwarded: &[], body: "", dialed: &dialed, host_ok: true, card: &[] };
             assert_eq!(rc.http(&r, crate::codec::now_ms()).status, 404, "{p}");
         }
     }
@@ -8609,7 +8633,7 @@ mod tests {
             let mut input = head.into_bytes();
             input.extend_from_slice(body);
             let mut reader = std::io::BufReader::new(Pipe { input: std::io::Cursor::new(input), output: Vec::new() });
-            let _ = port.one(&mut reader, "10.0.0.7".parse().unwrap(), false);
+            let _ = port.one(&mut reader, "10.0.0.7".parse().unwrap(), false, &[]);
             String::from_utf8_lossy(&reader.get_ref().output).lines().next().unwrap_or("").to_owned()
         };
         // AC-1 3.5: `settings/mds` takes up to 16 MiB (the shipped blob is about 10.6 MB); the console answers it itself
@@ -9767,5 +9791,17 @@ mod tests {
         assert_eq!(h.f.api.pinned(&org).1, seq);
         // the console trusts only its own Meet CA: without one nothing is published
         assert_eq!(h.f.api_publish_signed(&org, &sha, &signed, &sp, now * 1000).unwrap_err(), api_ui::NO_CA);
+    }
+
+    /// DOD-1 8 and 10: a government relay's `revocation` and `government` are taken from its report and shown
+    /// only as their known values.
+    #[test]
+    fn government_relays_report_revocation_and_government() {
+        let mut rec = RelayRecord::from_value(&json!({ "id": "r_00000000000000aa", "name": "meet", "product": "meet", "state": "active", "serials": [], "enrolledAt": 1 })).unwrap();
+        assert_eq!((revocation_of(&rec), rec.report_bool("government")), (None, false));
+        Fleet::take_report(&mut rec, &json!({ "revocation": "stale", "government": true })).unwrap();
+        assert_eq!((revocation_of(&rec), rec.report_bool("government")), (Some("stale"), true));
+        Fleet::take_report(&mut rec, &json!({ "revocation": "unknown" })).unwrap();
+        assert_eq!(revocation_of(&rec), None);
     }
 }

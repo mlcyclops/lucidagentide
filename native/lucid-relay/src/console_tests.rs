@@ -248,10 +248,12 @@ struct Call<'a> {
     peer: &'a str,
     forwarded: Vec<String>,
     host: &'a str,
+    /// The connection's TLS client certificate chain (DOD-1 12a item 6).
+    card: Vec<Vec<u8>>,
 }
 
 fn call<'a>(method: &'a str, path: &'a str, body: Value, cookie: &str) -> Call<'a> {
-    Call { method, path, body, cookie: cookie.to_owned(), origin: Some(ORIGIN), marker: Some("1"), activity: true, content_type: "application/json", peer: "192.0.2.7", forwarded: Vec::new(), host: HOST }
+    Call { method, path, body, cookie: cookie.to_owned(), origin: Some(ORIGIN), marker: Some("1"), activity: true, content_type: "application/json", peer: "192.0.2.7", forwarded: Vec::new(), host: HOST, card: Vec::new() }
 }
 
 fn get<'a>(path: &'a str, cookie: &str) -> Call<'a> {
@@ -277,6 +279,7 @@ fn send(c: &Console, k: Call, t: i64) -> ConsoleReply {
         body: &body,
         dialed: &d,
         host_ok: true,
+        card: &k.card,
     };
     c.http(&r, t)
 }
@@ -1796,7 +1799,7 @@ fn under_high_an_admin_steps_up_only_with_an_attested_key() {
 // ── Roles (4.1) ─────────────────────────────────────────────────────────────────────────────────────────────
 
 /// Every core route with the role of its 4.2 to 4.7 row.
-const CORE_ROLES: [(&str, &str, Role); 71] = [
+const CORE_ROLES: [(&str, &str, Role); 73] = [
     ("GET", "me", Role::None),
     ("GET", "banner", Role::None),
     ("POST", "join", Role::None),
@@ -1810,6 +1813,7 @@ const CORE_ROLES: [(&str, &str, Role); 71] = [
     ("POST", "login/set-password", Role::None),
     ("POST", "login/totp", Role::None),
     ("POST", "login/finish", Role::None),
+    ("POST", "login/smartcard", Role::None),
     ("POST", "recover/begin", Role::None),
     ("POST", "recover/finish", Role::None),
     ("POST", "logout", Role::Any),
@@ -1823,6 +1827,7 @@ const CORE_ROLES: [(&str, &str, Role); 71] = [
     ("POST", "settings/sign-in", Role::Admin),
     ("POST", "settings/banner", Role::Admin),
     ("POST", "settings/aaguids", Role::Admin),
+    ("POST", "settings/smartcard", Role::Admin),
     ("POST", "settings/mds", Role::Admin),
     ("POST", "settings/email", Role::Admin),
     ("POST", "settings/email/test", Role::Admin),
@@ -2816,7 +2821,7 @@ fn recovery_links_follow_their_kind_and_mail_rules() {
 
 #[test]
 fn session_lifetimes_follow_the_profile_and_the_banner_is_accepted_once() {
-    // High: 15 minutes idle and 12 hours, fixed.
+    // High: 10 minutes idle (DOD-1 12a item 3) and 12 hours, fixed.
     let h = build_high("sessions-high");
     let c = &h.c;
     let mut a = Authenticator::new(5);
@@ -2824,12 +2829,15 @@ fn session_lifetimes_follow_the_profile_and_the_banner_is_accepted_once() {
     add_break_glass(c, &Authenticator::new(40), BG, BG_PASSWORD);
     let path = "/console/api/settings/sign-in";
     let body = |idle: i64, max: i64| json!({ "requirePassword": false, "idleMinutes": idle, "maxHours": max, "reason": "Sessions" });
-    for (i, (idle, max)) in [(30, 12), (15, 24), (10, 12)].into_iter().enumerate() {
+    for (i, (idle, max)) in [(30, 12), (10, 24), (15, 12)].into_iter().enumerate() {
         let r = post_su(c, &sid, &mut a, path, "settings.sign-in", "-", body(idle, max), T0 + 1 + i as i64);
         assert_eq!((r.status, code(&r).as_str()), (409, "profile-high"), "{idle} {max}");
     }
     let me = json_of(&send(c, get("/console/api/me", &sid), T0 + 5));
-    assert_eq!(me["idle"], json!({ "minutes": 15, "maxHours": 12 }));
+    assert_eq!(me["idle"], json!({ "minutes": 10, "maxHours": 12 }));
+    assert_eq!(send(c, get("/console/api/overview", &sid), T0 + 5 + 10 * MIN + 1).status, 401, "idle past 10 minutes");
+    let ended = last_entry(c, "session.expired");
+    assert_eq!((ended["target"].as_str(), ended["detail"]["why"].as_str()), (Some(ALICE), Some("idle")));
     // Standard: 5 to 60 minutes and 1 to 24 hours.
     let b = build("sessions-standard");
     let c = &b.c;
@@ -2862,6 +2870,49 @@ fn session_lifetimes_follow_the_profile_and_the_banner_is_accepted_once() {
     let hash = sid_hash(&cookie(&r));
     assert_eq!(c.inner.lock().sessions[&hash].banner_at, Some(t + 4));
     assert_eq!(last_entry(c, "signin.ok")["detail"]["banner"], true);
+}
+
+/// DOD-1 12a items 1, 3 and 5: a government signer policy's banner comes before every sign-in (none: no sign-in),
+/// `I agree` is audited, sessions end after 10 idle minutes, and failures, sign-outs and idle ends are audited.
+#[test]
+fn government_banner_idle_and_signin_audit() {
+    use crate::meet_org_policy::{SignerTerms, NO_BANNER};
+    let b = build("government-12a");
+    let c = &b.c;
+    let mut a = Authenticator::new(5);
+    let sid = enrol_first(c, &mut a, T0);
+    // a failed passkey step is audited with its method
+    let r = send_from(c, "/console/api/login/finish", json!({ "ceremony": "ce_0000000000000000", "credential": {} }), "", "192.0.2.9", T0 + 1);
+    assert_ne!(r.status, 200);
+    let fail = last_entry(c, "signin.fail");
+    assert_eq!((fail["detail"]["method"].as_str(), fail["ip"].as_str()), (Some("passkey"), Some("192.0.2.9")));
+    // sign-out is audited
+    assert_eq!(send(c, call("POST", "/console/api/logout", json!({}), &sid), T0 + 2).status, 200);
+    assert_eq!(last_entry(c, "signout")["actor"], ALICE);
+    // government with no banner: no sign-in at all
+    crate::console_auth::test_government(Some(SignerTerms { government: true, ..SignerTerms::default() }));
+    let r = send(c, get("/console/api/banner", ""), T0 + 3);
+    assert_eq!((r.status, code(&r).as_str(), json_of(&r)["error"].as_str()), (403, "government-banner", Some(NO_BANNER)));
+    let r = send(c, call("POST", "/console/api/login/begin", json!({ "banner": true }), ""), T0 + 4);
+    assert_eq!((r.status, code(&r).as_str()), (403, "government-banner"));
+    // the root-signed banner: shown, needed, agreed to and audited
+    let notice = "You are accessing a U.S. Government information system.\nUse implies consent.";
+    crate::console_auth::test_government(Some(SignerTerms { government: true, banner: notice.into(), ..SignerTerms::default() }));
+    let page = json_of(&send(c, get("/console/api/banner", ""), T0 + 5));
+    assert_eq!((page["banner"].as_str(), page["government"].as_bool()), (Some(notice), Some(true)));
+    let r = send(c, call("POST", "/console/api/login/begin", json!({}), ""), T0 + 6);
+    assert_eq!((r.status, code(&r).as_str()), (400, "banner-needed"));
+    let r = sign_in_with(c, &mut a, "192.0.2.7", json!({ "banner": true }), T0 + 7);
+    assert_eq!(r.status, 200, "{}", text_of(&r));
+    let consent = last_entry(c, "consent.ok");
+    assert_eq!(consent["detail"]["banner_sha256"], crate::codec::sha256_hex(notice.as_bytes()));
+    assert_eq!(last_entry(c, "signin.ok")["detail"]["banner"], true);
+    // 10 idle minutes end the session (a Standard console otherwise allows 15), audited
+    let sid = cookie(&r);
+    assert_eq!(json_of(&send(c, get("/console/api/me", &sid), T0 + 8))["idle"]["minutes"], 10);
+    assert_eq!(send(c, get("/console/api/overview", &sid), T0 + 8 + 10 * MIN + 1).status, 401);
+    assert_eq!(last_entry(c, "session.expired")["detail"]["why"], "idle");
+    crate::console_auth::test_government(None);
 }
 
 // ── Email and sealed secrets (3.11) ─────────────────────────────────────────────────────────────────────────
@@ -3683,12 +3734,15 @@ fn refusals_from_outside_add_one_entry_a_minute_in_all() {
         k.peer = &peer2;
         assert_eq!(send(c, k, t + i64::from(i % 50_000)).status, 403);
     }
-    assert_eq!(entries(c).len(), before);
+    // DOD-1 12a item 5: the first failed sign-ins of the minute get `signin.fail` entries, the rest only count.
+    let fails: Vec<Map<String, Value>> = entries(c).into_iter().skip(before).collect();
+    assert_eq!(fails.len() as u64, crate::console_audit::SIGNIN_ENTRIES_PER_MINUTE);
+    assert!(fails.iter().all(|e| e["action"] == "signin.fail" && e["detail"]["method"] == "passkey"));
     // The minute is over: one global summary, its sources counted, no address in it.
     let mut k = get("/console/api/me", "");
     k.peer = "203.0.113.200";
     send(c, k, t + MIN);
-    let added: Vec<Map<String, Value>> = entries(c).into_iter().skip(before).collect();
+    let added: Vec<Map<String, Value>> = entries(c).into_iter().skip(before + fails.len()).collect();
     assert_eq!(added.len(), 1);
     assert_eq!((added[0]["actor"].as_str(), added[0]["action"].as_str()), (Some("relay"), Some("refusals.summary")));
     assert_eq!(added[0]["detail"]["count"], 20_000);
@@ -4508,3 +4562,7 @@ fn api_access_and_destination_routes_keep_their_roles_step_ups_and_actions() {
     // the existing exports read stays an admin's
     assert_eq!(crate::console_fleet::fleet_route("GET", "settings/exports").unwrap().0.role, Role::Admin);
 }
+
+// DOD-1 12a item 6: smart card sign-in end to end, with these helpers.
+#[path = "console_smartcard_tests.rs"]
+mod smartcard;

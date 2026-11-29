@@ -242,6 +242,8 @@ pub struct Settings {
     /// signer client pair are managed through the Admin Console under `state_dir/pki/` (written by `--pki console`;
     /// never under High, 8.7).
     pub fleet_pki: bool,
+    /// DOD-1 section 1: the government profile (must equal the root-signed signer policy's `government`).
+    pub government: bool,
     pub license: String,
     pub files_power: Obj,
     pub min_client: Obj,
@@ -358,14 +360,14 @@ pub struct FcmSettings {
     pub credentials_file: String,
 }
 
-const SETTINGS_FIELDS: [&str; 75] = [
+const SETTINGS_FIELDS: [&str; 76] = [
     "guest_verify_url", "guest_rules", "gov_baseline", "gov_domains", "captioner_principal", "web_port", "web_public", "web_cert", "web_key", "web_sso_url", "web_orgs",
     "host", "port", "cert", "key", "client_ca", "crl", "turn_secret_file", "turn_host", "turn_host_public", "turn_ttl", "stun_urls", "state_dir", "admins", "history_hours", "mail_days", "channel_days", "signer_url", "signer_cert",
     "signer_key", "signer_ca", "files_secret_file", "files_base", "console_sources", "files_power", "min_client", "version_exempt", "recording_enabled", "organizations", "file_max_mb", "files_quota_gb", "guest_port",
     "guest_public", "guest_cert", "guest_key", "sfu_url", "sfu_api_key", "sfu_secret_file", "sfu_threshold", "sfu_max", "phone",
     "bridge_policies", "chat_e2ee", "chat_history_share", "attendance", "attendance_days", "emoji_max", "push", "enclave", "enclave_networks", "legal_holds", "notify_previews",
     "console_port", "console_public", "console_cert", "console_key", "console_first_admin", "console_profile", "license",
-    "with_console", "fleet_proxy", "fleet_pki", "license_edition", "api_listen", "cluster",
+    "with_console", "fleet_proxy", "fleet_pki", "license_edition", "api_listen", "cluster", "government",
 ];
 
 /// ORG_FIELD_MAX: characters of an organization id or label.
@@ -418,6 +420,7 @@ impl Default for Settings {
             with_console: String::new(),
             fleet_proxy: String::new(),
             fleet_pki: false,
+            government: false,
             license: String::new(),
             files_power: Obj::new(),
             min_client: Obj::new(),
@@ -686,6 +689,11 @@ impl Settings {
             None | Some(Value::Null) => {}
             Some(Value::Bool(b)) => s.fleet_pki = *b,
             Some(_) => return Err("relay settings: fleet_pki must be true or false".into()),
+        }
+        match raw.get("government") {
+            None | Some(Value::Null) => {}
+            Some(Value::Bool(b)) => s.government = *b,
+            Some(_) => return Err("relay settings: government must be true or false".into()),
         }
         match raw.get("files_power") {
             None | Some(Value::Null) => {}
@@ -1689,6 +1697,13 @@ impl crate::fleet_agent::MeetHooks for MeetFleet {
         self.relay.upgrade().map(|r| r.meet_pki_report()).unwrap_or(Value::Null)
     }
 
+    fn health_facts(&self) -> serde_json::Map<String, Value> {
+        let Some(r) = self.relay.upgrade() else { return serde_json::Map::new() };
+        let mut m: serde_json::Map<String, Value> = r.hub.pc_health_fields().into_iter().map(|(k, v)| (k.to_owned(), v)).collect();
+        m.insert("signerPolicy".into(), r.hub.pc_signer_policy_value());
+        m
+    }
+
     fn adopt_crl(&self, pem: &str) -> Result<(), String> {
         let r = self.relay.upgrade().ok_or("stopping")?;
         r.adopt_root_crl(pem.as_bytes()).map(|_| ())
@@ -2003,6 +2018,8 @@ pub fn deploy_start(s: &Settings, lock: &Path) -> Result<bool, crate::server::St
 
 fn serve(settings: Settings) -> ! {
     let audit_by_deploy = deploy_start(&settings, Path::new(crate::server::MEET_PROFILE_LOCK)).unwrap_or_else(|r| r.exit());
+    // DOD-1 8, 10: a government relay starts only as a FIPS build and with a CRL source
+    crate::meet_tls::government_start(&settings, cfg!(feature = "fips")).unwrap_or_else(|e| die(&e));
     let secret = match std::fs::read(&settings.turn_secret_file) {
         Ok(b) => {
             let t = String::from_utf8_lossy(&b).trim_matches(|c: char| c.is_ascii_whitespace()).as_bytes().to_vec();
@@ -2037,8 +2054,11 @@ fn serve(settings: Settings) -> ! {
     hub.pc_configure(&settings);
     hub.wave3_configure(&settings).unwrap_or_else(|e| die(&e));
     hub.push_configure(&settings);
-    // API-1 3.3: every Meet TLS config reads the live api map store for the certificate grace
-    crate::meet_tls::set_grace_source(hub.api_grace_source());
+    // API-1 3.3: every Meet TLS config reads the live api map store for the certificate grace; DOD-1 8: none in the
+    // government profile (grace 0: an expired certificate is refused)
+    if !settings.government {
+        crate::meet_tls::set_grace_source(hub.api_grace_source());
+    }
     let tls = tls_config(&settings).unwrap_or_else(|e| die(&e));
     let listener = TcpListener::bind((settings.host.as_str(), settings.port)).unwrap_or_else(|e| die(&format!("cannot listen on {}:{}: {e}", settings.host, settings.port)));
     let console = Console::new(&settings, links).unwrap_or_else(|e| die(&e));
@@ -2382,7 +2402,12 @@ fn one_request(relay: &Arc<Relay>, reader: &mut BufReader<Tls>, address: &str, d
         web: None,
         preset: None,
     };
-    let answer = crate::meet_routes::dispatch(&mut ctx, &head.method);
+    // DOD-1 1: a relay whose `government` differs from its signer policy's serves nothing but /healthz until fixed
+    let answer = if path != "/healthz" && relay.hub.pc_government_mismatch() {
+        Some((503, crate::meet_json::obj([("error", Value::from(crate::meet_tls::GOV_MISMATCH_WORDS))])))
+    } else {
+        crate::meet_routes::dispatch(&mut ctx, &head.method)
+    };
     let raw = ctx.raw.take();
     let (body_read, closing) = (ctx.body_read, ctx.close);
     let close = drain_unread(reader, &head, body_read) || head.close || closing;

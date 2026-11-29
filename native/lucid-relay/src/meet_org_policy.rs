@@ -138,15 +138,22 @@ pub const PASSWORD_BASELINE: i64 = 8;
 pub const RELAY_GATES: &[&str] = &[];
 const IDENTITY_KEYS: &[&str] = &[
     "v", "min_password_length", "require_phishing_resistant", "session_max_minutes", "idle_max_minutes", "signin_max_days",
-    "passwordless_unlock", "providers", "imported",
+    "passwordless_unlock", "providers", "imported", "upn_map",
 ];
 const UNLOCK_KEYS: &[&str] = &["required", "enforce_at", "kinds", "exceptions"];
 const EXCEPTION_KEYS: &[&str] = &["id", "device", "until"];
-const IR_PROVIDER_KEYS: &[&str] = &["id", "iss", "phr_values"];
+const IR_PROVIDER_KEYS: &[&str] = &["id", "iss", "phr_values", "kind", "label", "anchors", "policies", "ocsp", "map"];
+/// DOD-1 5: the keys only a smart card (`piv`) provider entry carries, in the order their absence or misuse is named.
+const PIV_ONLY_KEYS: &[&str] = &["label", "anchors", "policies", "ocsp", "map"];
+const PIV_REQUIRED: &[&str] = &["kind", "anchors", "policies", "ocsp", "map"];
+const PIV_ANCHORS_MAX: usize = 8;
+const PIV_ANCHOR_LEN: usize = 16384;
+const PIV_POLICIES_MAX: usize = 16;
+const UPN_MAP_MAX: usize = 1000;
 const IMPORTED_KEYS: &[&str] = &["provider", "read_at", "proposal_sha256"];
 const IDENTITY_PROVIDER_KEYS: &[&str] = &["org", "id", "kind", "cloud", "iss", "sso_serial", "allowed_domains"];
 const IDENTITY_PROVIDER_REQUIRED: &[&str] = &["org", "id", "kind", "iss", "sso_serial", "allowed_domains"];
-const PROVIDER_KINDS: &[&str] = &["entra", "logingov", "okta", "google", "keycloak", "authentik", "jumpcloud", "ping", "saml"];
+const PROVIDER_KINDS: &[&str] = &["entra", "logingov", "okta", "google", "keycloak", "authentik", "jumpcloud", "ping", "saml", "piv"];
 const REGISTRY_MAX: usize = 64;
 const IR_PROVIDERS_MAX: usize = 8;
 /// Revision 5: at most 4 `phr_values` per provider.
@@ -488,11 +495,20 @@ pub struct SignerTerms {
     pub sso_services: Vec<(String, Vec<String>, Vec<String>)>,
     /// Serials of the SSO services listed with `guest_verify: true` (WA-1 section 2.6).
     pub guest_verifiers: Vec<String>,
-    /// The signer policy's version (1, 2 or 3); ID-1 needs 3.
+    /// The signer policy's version (1 to 4); ID-1 needs 3.
     pub version: i64,
     /// Version 3: the root-signed provider registry (1.5).
     pub identity_providers: Vec<IdentityProvider>,
+    /// Version 4 (DOD-1 1): the deployment is in the government profile.
+    pub government: bool,
+    /// Version 4 (DOD-1 12a): the notice and consent banner shown before every sign-in ("" when none).
+    pub banner: String,
 }
+
+/// DOD-1 12a: the longest notice and consent banner, in characters.
+pub const BANNER_MAX: usize = 4000;
+/// DOD-1 12a: a government deployment whose signer policy carries no banner refuses sign-in with these words.
+pub const NO_BANNER: &str = "government profile: the organization has not set its notice and consent banner";
 
 /// One root-signed registry entry (signer policy v3 `identity_providers`); the relay checks `allowed_domains` but
 /// does not keep it (the signer and the SSO service apply it). `cloud` (an entra entry's, "" otherwise) is kept for
@@ -534,15 +550,37 @@ impl SignerTerms {
 /// terms. Err (a ValueError) when a version 2 field is wrong.
 pub fn signer_terms(policy: &Obj) -> Result<SignerTerms, String> {
     let serial = pj::s(policy, "intermediate_serial").to_lowercase();
-    if py_eq(policy.get("v"), 1) {
-        return Ok(SignerTerms { intermediate_serial: serial, version: 1, ..SignerTerms::default() });
-    }
-    let version = if py_eq(policy.get("v"), 2) {
+    let version = if policy.get("v").is_some_and(Value::is_boolean) {
+        return Err("the signer policy is not version 1, 2, 3 or 4".into());
+    } else if py_eq(policy.get("v"), 1) {
+        1
+    } else if py_eq(policy.get("v"), 2) {
         2
     } else if py_eq(policy.get("v"), 3) {
         3
+    } else if py_eq(policy.get("v"), 4) {
+        4
     } else {
-        return Err("the signer policy is not version 1, 2 or 3".into());
+        return Err("the signer policy is not version 1, 2, 3 or 4".into());
+    };
+    // DOD-1 1 and 12a: version 4 adds `government` (absent: false) and `banner` (absent: "")
+    for key in ["government", "banner"] {
+        if version < 4 && policy.contains_key(key) {
+            return Err(format!("{key} needs signer policy version 4"));
+        }
+    }
+    if version == 1 {
+        return Ok(SignerTerms { intermediate_serial: serial, version: 1, ..SignerTerms::default() });
+    }
+    let government = match policy.get("government") {
+        None => false,
+        Some(Value::Bool(b)) => *b,
+        Some(_) => return Err("government must be true or false".into()),
+    };
+    let banner = match policy.get("banner") {
+        None => String::new(),
+        Some(Value::String(b)) if (1..=BANNER_MAX).contains(&b.chars().count()) && b.split('\n').all(pj::printable) => b.clone(),
+        Some(_) => return Err("banner must be 1 to 4000 characters of text".into()),
     };
     if version == 2 && policy.contains_key("identity_providers") {
         return Err("identity_providers needs signer policy version 3".into());
@@ -643,7 +681,14 @@ pub fn signer_terms(policy: &Obj) -> Result<SignerTerms, String> {
     }
     let enclave = policy.get("enclave") == Some(&Value::Bool(true));
     let identity_providers = registry_of(policy.get("identity_providers"), &org_domains, &service_orgs)?;
-    Ok(SignerTerms { org_domains, org_admins, intermediate_serial: serial, enclave, sso_services, guest_verifiers, version, identity_providers })
+    Ok(SignerTerms { org_domains, org_admins, intermediate_serial: serial, enclave, sso_services, guest_verifiers, version, identity_providers, government, banner })
+}
+
+/// DOD-1 1: whether a root-signed signer policy (shape only; the caller checks the root's signature) puts the
+/// deployment in the government profile. False for anything that is not a well-formed version 4 policy with
+/// `government: true`.
+pub fn signer_policy_government(policy: &Value) -> bool {
+    policy.as_object().and_then(|o| signer_terms(o).ok()).is_some_and(|t| t.government)
 }
 
 /// Signer policy v3 `identity_providers` (1.5): a canonical array sorted by `(org, id)`, unique by `(org, id)` and
@@ -760,6 +805,7 @@ pub fn kind_name(kind: &str) -> &'static str {
         "jumpcloud" => "JumpCloud",
         "ping" => "Ping Identity",
         "saml" => "SAML",
+        "piv" => "smart card",
         _ => "your identity provider",
     }
 }
@@ -834,20 +880,74 @@ fn exception_device_ok(s: &str) -> bool {
 /// `(id, iss, phr_values)` of an IR-1 provider entry.
 pub type IrProvider = (String, String, Vec<String>);
 
-/// `_check_rule_providers`: the shape of IR-1 `providers` (sorted by id, unique by id and iss).
-fn check_rule_providers(v: &Value) -> Result<Vec<IrProvider>, PolicyError> {
+/// A dotted OID as a smart card provider's `policies` names it: `^[0-2](\.(0|[1-9][0-9]*))+$`.
+fn dotted_oid_ok(s: &str) -> bool {
+    let mut parts = s.split('.');
+    matches!(parts.next(), Some("0" | "1" | "2"))
+        && s.contains('.')
+        && parts.all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()) && (p == "0" || !p.starts_with('0')))
+}
+
+/// DOD-1 5: the smart card fields of a `piv` provider entry at `at`; Ok is its `map` ("email" or "upn").
+fn check_piv_entry(o: &Obj, at: &str) -> Result<String, PolicyError> {
+    if let Some(k) = PIV_REQUIRED.iter().find(|k| !o.contains_key(**k)) {
+        return Err(invalid(&path(at, k)));
+    }
+    if o.contains_key("phr_values") {
+        return Err(invalid(&path(at, "phr_values")));
+    }
+    if let Some(l) = o.get("label") {
+        id_text(l, &path(at, "label"), 1, 64)?;
+    }
+    let anchors_at = path(at, "anchors");
+    let anchors = o["anchors"].as_array().filter(|a| (1..=PIV_ANCHORS_MAX).contains(&a.len())).ok_or_else(|| invalid(&anchors_at))?;
+    if !anchors.iter().all(|a| a.as_str().is_some_and(|s| (1..=PIV_ANCHOR_LEN).contains(&s.chars().count()) && s.starts_with("-----BEGIN CERTIFICATE-----"))) {
+        return Err(invalid(&anchors_at));
+    }
+    let policies_at = path(at, "policies");
+    let policies = id_strings(&o["policies"], &policies_at, PIV_POLICIES_MAX, 3, 128)?;
+    if policies.is_empty() || !policies.iter().all(|p| dotted_oid_ok(p)) {
+        return Err(invalid(&policies_at));
+    }
+    if !matches!(o["ocsp"].as_str(), Some("required" | "best_effort")) {
+        return Err(invalid(&path(at, "ocsp")));
+    }
+    match o["map"].as_str() {
+        Some(m @ ("email" | "upn")) => Ok(m.to_string()),
+        _ => Err(invalid(&path(at, "map"))),
+    }
+}
+
+/// The IR-1 `providers` and, for each, its smart card `map` (None: not a `piv` entry).
+type RuleProviders = (Vec<IrProvider>, Vec<Option<String>>);
+
+/// `_check_rule_providers`: the shape of IR-1 `providers` (sorted by id, unique by id and iss), with the DOD-1 5
+/// smart card (`piv`) entries.
+fn check_rule_providers(v: &Value) -> Result<RuleProviders, PolicyError> {
     let list = id_list(v, "providers", IR_PROVIDERS_MAX)?;
     let mut out: Vec<IrProvider> = Vec::with_capacity(list.len());
+    let mut maps: Vec<Option<String>> = Vec::with_capacity(list.len());
     for (i, p) in list.iter().enumerate() {
         let at = format!("providers[{i}]");
         let o = rule_obj(p, IR_PROVIDER_KEYS, &["id", "iss"], &at)?;
         let id = o["id"].as_str().filter(|s| name_ok(s)).ok_or_else(|| invalid(&path(&at, "id")))?;
         let iss = id_text(&o["iss"], &path(&at, "iss"), 1, 1024)?;
+        let map = match o.get("kind") {
+            None => {
+                if let Some(k) = PIV_ONLY_KEYS.iter().find(|k| o.contains_key(**k)) {
+                    return Err(invalid(&path(&at, k)));
+                }
+                None
+            }
+            Some(Value::String(k)) if k == "piv" => Some(check_piv_entry(o, &at)?),
+            Some(_) => return Err(invalid(&path(&at, "kind"))),
+        };
         let phr = match o.get("phr_values") {
             None => Vec::new(),
             Some(v) => id_strings(v, &path(&at, "phr_values"), PHR_MAX, 3, PHR_LEN)?,
         };
         out.push((id.to_string(), iss.to_string(), phr));
+        maps.push(map);
     }
     let mut isses: Vec<&str> = out.iter().map(|p| p.1.as_str()).collect();
     isses.sort_unstable();
@@ -855,7 +955,20 @@ fn check_rule_providers(v: &Value) -> Result<Vec<IrProvider>, PolicyError> {
     if out.windows(2).any(|w| w[0].0.as_bytes() >= w[1].0.as_bytes()) || isses.len() != out.len() {
         return Err(invalid("providers"));
     }
-    Ok(out)
+    Ok((out, maps))
+}
+
+/// DOD-1 5: `upn_map`, 1 to 1000 card UPNs (printable, 3 to 256 characters, with "@") to Meet principals.
+fn check_upn_map(v: &Value) -> Result<(), PolicyError> {
+    let m = v.as_object().filter(|m| (1..=UPN_MAP_MAX).contains(&m.len())).ok_or_else(|| invalid("upn_map"))?;
+    let ok = m.iter().all(|(upn, principal)| {
+        (3..=256).contains(&upn.chars().count()) && pj::printable(upn) && upn.contains('@') && split_value(principal).is_ok()
+    });
+    if ok {
+        Ok(())
+    } else {
+        Err(invalid("upn_map"))
+    }
 }
 
 /// `meet_org_policy.check_identity`: the IR-1 object of an org policy (3.1) against the root-signed registry and the
@@ -871,11 +984,12 @@ pub fn check_identity(
     gates: Option<&[&str]>,
     stored: Option<&[IrProvider]>,
 ) -> Result<(), PolicyError> {
-    let (o, listed, require_phr) = identity_parts(identity, PASSWORD_BASELINE, label, issued, gates)?;
+    let (o, listed, piv_maps, require_phr) = identity_parts(identity, PASSWORD_BASELINE, label, issued, gates)?;
     let registry = terms.providers_of(org);
     let by_id = |id: &String| registry.iter().find(|e| e.id == *id).copied();
-    for (id, iss, _) in listed.iter().flatten() {
-        if by_id(id).is_none_or(|e| e.iss != *iss) {
+    for ((id, iss, _), map) in listed.iter().flatten().zip(&piv_maps) {
+        // DOD-1 5: a smart card rule entry names a `piv` registry entry, any other entry a non-`piv` one
+        if by_id(id).is_none_or(|e| e.iss != *iss || (e.kind == "piv") != map.is_some()) {
             return Err(PolicyError::Refused(format!("that identity provider is not registered for {label} by the root; nothing was signed")));
         }
     }
@@ -894,7 +1008,8 @@ pub fn check_identity(
     let kinds: Vec<&str> = eff.iter().map(|(id, iss, _)| by_id(id).filter(|e| e.iss == *iss).map(|e| e.kind.as_str()).unwrap_or_default()).collect();
     if require_phr {
         for ((id, _, phr), kind) in eff.iter().zip(&kinds) {
-            if phr.is_empty() || !phr_allowed(kind, phr, Some(gates)) {
+            // a smart card sign-in is phishing-resistant by itself (DOD-1 5)
+            if *kind != "piv" && (phr.is_empty() || !phr_allowed(kind, phr, Some(gates))) {
                 let name = if kind.is_empty() || kind_name(kind) == "your identity provider" { id.as_str() } else { kind_name(kind) };
                 return Err(phr_unproven(name));
             }
@@ -913,8 +1028,8 @@ pub fn identity_shape(identity: &Value, baseline: i64, issued: i64) -> Result<()
     identity_parts(identity, baseline, "this organization", issued, None).map(|_| ())
 }
 
-/// The IR-1 object, its listed providers and `require_phishing_resistant`.
-type IdentityParts<'a> = (&'a Obj, Option<Vec<IrProvider>>, bool);
+/// The IR-1 object, its listed providers, each listed provider's smart card `map` and `require_phishing_resistant`.
+type IdentityParts<'a> = (&'a Obj, Option<Vec<IrProvider>>, Vec<Option<String>>, bool);
 
 /// The registry-free part of `check_identity`.
 fn identity_parts<'a>(identity: &'a Value, baseline: i64, label: &str, issued: i64, gates: Option<&[&str]>) -> Result<IdentityParts<'a>, PolicyError> {
@@ -941,14 +1056,24 @@ fn identity_parts<'a>(identity: &'a Value, baseline: i64, label: &str, issued: i
     if let Some(u) = o.get("passwordless_unlock") {
         check_unlock(u, issued, label, gates)?;
     }
-    let listed = match o.get("providers") {
-        None => None,
-        Some(v) => Some(check_rule_providers(v)?),
+    let (listed, maps) = match o.get("providers") {
+        None => (None, Vec::new()),
+        Some(v) => {
+            let (l, m) = check_rule_providers(v)?;
+            (Some(l), m)
+        }
     };
+    // DOD-1 5: `upn_map` exactly when a smart card provider maps by UPN
+    let upn = maps.iter().any(|m| m.as_deref() == Some("upn"));
+    match o.get("upn_map") {
+        Some(v) if upn => check_upn_map(v)?,
+        None if !upn => {}
+        _ => return Err(invalid("upn_map")),
+    }
     if let Some(v) = o.get("imported") {
         check_imported(v)?;
     }
-    Ok((o, listed, require_phr))
+    Ok((o, listed, maps, require_phr))
 }
 
 /// `_check_unlock`: IR-1 `passwordless_unlock`. Without `gates` (a device or the relay checking a policy the
@@ -2972,13 +3097,23 @@ fn dumps_sorted_obj(o: &Obj, skip: &str, out: &mut String) {
     out.push('}');
 }
 
-/// meet_pki.verify_policy: `policy_sig` is the root's ECDSA P-256 SHA-256 signature (base64 DER) over the
+/// meet_pki.verify_policy: `policy_sig` is the root's ECDSA signature (base64 DER; P-256 SHA-256, P-384 SHA-384) over the
 /// policy's compact sorted JSON without `policy_sig`.
 pub fn verify_signer_policy(root: &Cert, policy: &Obj) -> bool {
     let Some(sig) = pj::b64_strict(&pj::s(policy, "policy_sig")) else { return false };
+    ecdsa_sha256_verified(&root.spki, signer_policy_body(policy).as_bytes(), &sig)
+}
+
+/// The terms of a signer policy one of `roots` signed, or None (unsigned, signed by another key, or malformed).
+pub fn verified_terms(policy: &Obj, roots: &[Cert]) -> Option<SignerTerms> {
+    roots.iter().any(|r| verify_signer_policy(r, policy)).then(|| signer_terms(policy).ok()).flatten()
+}
+
+/// The bytes the root signs for a signer policy: its compact sorted JSON without `policy_sig`.
+pub fn signer_policy_body(policy: &Obj) -> String {
     let mut body = String::new();
     dumps_sorted_obj(policy, "policy_sig", &mut body);
-    ecdsa_sha256_verified(&root.spki, body.as_bytes(), &sig)
+    body
 }
 
 /// A verified signed policy.
@@ -4197,5 +4332,147 @@ mod tests {
             assert_eq!(storage_gate(Some(&with_storage), &mins(early)).unwrap_err(), STORAGE_TOO_SOON);
         }
         assert_eq!(storage_gate(Some(&json!({"seq": 1})), &Obj::new()), Ok(()));
+    }
+
+    #[test]
+    fn signer_policy_version_4_carries_government() {
+        let terms = |v: Value| signer_terms(v.as_object().unwrap()).map(|t| (t.version, t.government));
+        assert_eq!(terms(json!({"v": 4, "government": true})), Ok((4, true)));
+        assert_eq!(terms(json!({"v": 4, "government": false})), Ok((4, false)));
+        assert_eq!(terms(json!({"v": 4})), Ok((4, false)));
+        assert_eq!(terms(json!({"v": 3})), Ok((3, false)));
+        assert_eq!(terms(json!({"v": 5})).unwrap_err(), "the signer policy is not version 1, 2, 3 or 4");
+        for v in [1, 2, 3] {
+            assert_eq!(terms(json!({"v": v, "government": false})).unwrap_err(), "government needs signer policy version 4");
+        }
+        assert_eq!(terms(json!({"v": 4, "government": null})).unwrap_err(), "government must be true or false");
+        assert_eq!(terms(json!({"v": 4, "government": 1})).unwrap_err(), "government must be true or false");
+        assert!(signer_policy_government(&json!({"v": 4, "government": true})));
+        assert!(!signer_policy_government(&json!({"v": 4, "government": false})));
+        assert!(!signer_policy_government(&json!({"v": 3, "government": true})), "a malformed policy is not government");
+        assert!(!signer_policy_government(&json!("v4")));
+        // DOD-1 12a: `banner`
+        let banner = |v: Value| signer_terms(v.as_object().unwrap()).map(|t| t.banner);
+        assert_eq!(banner(json!({"v": 4, "government": true})), Ok(String::new()));
+        assert_eq!(banner(json!({"v": 4, "banner": "Notice.\nConsent."})), Ok("Notice.\nConsent.".into()));
+        assert_eq!(banner(json!({"v": 4, "banner": "x".repeat(BANNER_MAX)})).map(|b| b.len()), Ok(BANNER_MAX));
+        for v in [1, 3] {
+            assert_eq!(banner(json!({"v": v, "banner": "Notice."})).unwrap_err(), "banner needs signer policy version 4");
+        }
+        for bad in [json!(""), json!("x".repeat(BANNER_MAX + 1)), json!("tab\there"), json!("cr\r\n"), json!(null), json!(7)] {
+            assert_eq!(banner(json!({"v": 4, "banner": bad})).unwrap_err(), "banner must be 1 to 4000 characters of text");
+        }
+    }
+
+    /// DOD-1 6: a government P-384 root signs its signer policy with SHA-384, and the relay verifies it.
+    #[test]
+    fn a_p384_root_signs_a_version_4_policy() {
+        use crate::fleet_x509::{meet_test_ca_with, Curve, Key, DAY_MS};
+        let t = 1_800_000_000_000;
+        let root_key = Key::generate(Curve::P384).unwrap();
+        let root = Cert::from_der(&meet_test_ca_with(&root_key, "Lucid Meet CA", Some(1), t - DAY_MS, t + 400 * DAY_MS, &[])).unwrap();
+        let mut policy = json!({"v": 4, "government": true, "intermediate_serial": "1a"}).as_object().unwrap().clone();
+        let sig = root_key.sign(signer_policy_body(&policy).as_bytes()).unwrap();
+        policy.insert("policy_sig".into(), json!(pj::b64(&sig)));
+        assert!(verify_signer_policy(&root, &policy));
+        assert!(signer_policy_government(&Value::Object(policy.clone())));
+        policy.insert("government".into(), json!(false));
+        assert!(!verify_signer_policy(&root, &policy));
+    }
+
+    /// The shared DOD-1 signer policy vectors (`tests/dod_profile_v1.json`, copied byte for byte from the Meeting
+    /// Hub's tests/vectors/): the root's signature (hash by its curve), the shape words and `government`.
+    #[test]
+    fn the_dod_signer_policy_vectors() {
+        let path = format!("{}/tests/dod_profile_v1.json", env!("CARGO_MANIFEST_DIR"));
+        let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e} (copy it from the Meeting Hub repository's tests/vectors/)"));
+        let doc: Value = serde_json::from_str(&text).unwrap();
+        let mut seen = 0;
+        for c in doc["cases"].as_array().unwrap().iter().filter(|c| c["kind"] == "signer_policy") {
+            let name = c["name"].as_str().unwrap();
+            let root = Cert::from_pem(c["root_pem"].as_str().unwrap()).unwrap();
+            let policy = c["policy"].as_object().unwrap();
+            let signed = verify_signer_policy(&root, policy);
+            assert_eq!(signed, c["signature_ok"].as_bool().unwrap(), "{name}");
+            let terms = signer_terms(policy);
+            assert_eq!(terms.as_ref().err().map(String::as_str), c["error"].as_str(), "{name}");
+            if let Some(g) = c["government"].as_bool() {
+                assert_eq!(terms.as_ref().unwrap().government, g, "{name}");
+            }
+            assert_eq!(signed && terms.is_ok(), c["valid"].as_bool().unwrap(), "{name}");
+            assert_eq!(signer_policy_government(&c["policy"]), c["error"].is_null() && c["government"] == true, "{name}");
+            seen += 1;
+        }
+        assert!(seen >= 10);
+    }
+
+    fn piv_terms() -> SignerTerms {
+        registry_terms(&json!([{"id": "cac", "kind": "piv", "iss": "piv:dod"}, {"id": "okta", "kind": "okta", "iss": "https://acme.okta.com"}]))
+    }
+
+    fn piv_check(identity: Value) -> String {
+        check_identity(&identity, &piv_terms(), ORG, "Acme", 1_763_164_800, Some(&[]), None).err().map(|e| e.to_string()).unwrap_or_else(|| "ok".into())
+    }
+
+    #[test]
+    fn smart_card_providers_and_the_upn_map() {
+        let anchor = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n";
+        let card = |extra: Value| {
+            let mut p = json!({"id": "cac", "iss": "piv:dod", "kind": "piv", "anchors": [anchor], "policies": ["2.16.840.1.101.2.1.11.42"], "ocsp": "required", "map": "email"});
+            for (k, v) in extra.as_object().unwrap() {
+                if v.is_null() {
+                    p.as_object_mut().unwrap().remove(k);
+                } else {
+                    p[k] = v.clone();
+                }
+            }
+            p
+        };
+        let rules = |p: Value| json!({"v": 2, "require_phishing_resistant": true, "providers": [p]});
+        assert_eq!(piv_check(rules(card(json!({})))), "ok", "a smart card is phishing-resistant without phr_values");
+        assert_eq!(piv_check(rules(card(json!({"label": "Sign in with your smart card (CAC/PIV)"})))), "ok");
+        let bad = |field: &str| format!("the identity rules are not valid: providers[0].{field}");
+        assert_eq!(piv_check(rules(card(json!({"kind": "oidc"})))), bad("kind"));
+        assert_eq!(piv_check(rules(card(json!({"anchors": null})))), bad("anchors"));
+        assert_eq!(piv_check(rules(card(json!({"anchors": []})))), bad("anchors"));
+        assert_eq!(piv_check(rules(card(json!({"anchors": ["not a certificate"]})))), bad("anchors"));
+        assert_eq!(piv_check(rules(card(json!({"policies": ["2.16.840.01"]})))), bad("policies"));
+        assert_eq!(piv_check(rules(card(json!({"policies": ["2.5", "2.16.840.1"]})))), bad("policies"), "sorted");
+        assert_eq!(piv_check(rules(card(json!({"policies": []})))), bad("policies"));
+        assert_eq!(piv_check(rules(card(json!({"ocsp": "never"})))), bad("ocsp"));
+        assert_eq!(piv_check(rules(card(json!({"map": "cn"})))), bad("map"));
+        assert_eq!(piv_check(rules(card(json!({"label": ""})))), bad("label"));
+        assert_eq!(piv_check(rules(card(json!({"phr_values": ["acr:x"]})))), bad("phr_values"));
+        // a non-piv entry may not carry the smart card fields
+        assert_eq!(piv_check(json!({"v": 2, "providers": [{"id": "okta", "iss": "https://acme.okta.com", "ocsp": "required"}]})), bad("ocsp"));
+        // the kinds must agree with the registry
+        let unregistered = "that identity provider is not registered for Acme by the root; nothing was signed";
+        assert_eq!(piv_check(json!({"v": 2, "providers": [{"id": "cac", "iss": "piv:dod"}]})), unregistered);
+        assert_eq!(piv_check(rules(card(json!({"id": "okta", "iss": "https://acme.okta.com"})))), unregistered);
+        // upn_map exactly with a map "upn" provider
+        let upn = |m: Value| {
+            let mut r = rules(card(json!({"map": "upn"})));
+            if !m.is_null() {
+                r["upn_map"] = m;
+            }
+            r
+        };
+        assert_eq!(piv_check(upn(json!({"1234567890@mil": "pat@acme.com"}))), "ok");
+        assert_eq!(piv_check(upn(Value::Null)), "the identity rules are not valid: upn_map");
+        assert_eq!(piv_check(upn(json!({}))), "the identity rules are not valid: upn_map");
+        assert_eq!(piv_check(upn(json!({"1234567890": "pat@acme.com"}))), "the identity rules are not valid: upn_map");
+        assert_eq!(piv_check(upn(json!({"1234567890@mil": "not a principal"}))), "the identity rules are not valid: upn_map");
+        let mut stray = rules(card(json!({})));
+        stray["upn_map"] = json!({"1234567890@mil": "pat@acme.com"});
+        assert_eq!(piv_check(stray), "the identity rules are not valid: upn_map");
+    }
+
+    #[test]
+    fn the_registry_accepts_a_piv_kind() {
+        let policy = json!({"v": 3, "org_domains": {"acme": ["acme.com"]}, "sso_services": [{"serial": "1a", "orgs": ["acme"], "domains": ["acme.com"]}],
+            "identity_providers": [{"org": "acme", "id": "cac", "kind": "piv", "iss": "piv:dod", "sso_serial": "1a", "allowed_domains": ["acme.com"]}]});
+        let t = signer_terms(policy.as_object().unwrap()).unwrap();
+        assert_eq!(t.provider("acme", "cac").map(|p| p.kind.as_str()), Some("piv"));
+        assert_eq!(kind_name("piv"), "smart card");
     }
 }

@@ -3246,7 +3246,7 @@ mod tests {
                 .iter()
                 .map(|p| op::IdentityProvider { org: p[0].as_str().unwrap().into(), id: p[1].as_str().unwrap().into(), ..Default::default() })
                 .collect();
-            let terms = op::SignerTerms { org_domains: Default::default(), org_admins: Default::default(), intermediate_serial: String::new(), enclave: false, sso_services: Vec::new(), version: 3, identity_providers: providers, guest_verifiers: Vec::new() };
+            let terms = op::SignerTerms { org_domains: Default::default(), org_admins: Default::default(), intermediate_serial: String::new(), enclave: false, sso_services: Vec::new(), version: 3, identity_providers: providers, guest_verifiers: Vec::new(), government: false, banner: String::new() };
             let got = code(check_providers(&c["map"], &terms));
             assert_eq!(got, c["expect"].as_str().unwrap(), "providers/{}", c["name"]);
             codes.insert(got.to_string());

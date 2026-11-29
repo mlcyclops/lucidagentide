@@ -51,6 +51,14 @@
    "High security",
    "Standard security"
   ],
+  "government.chip": "Government",
+  "government.chip.help": "The signer policy signed by your Lucid Meet root puts this deployment in the government profile: smart card or organization sign-in only, revocation checked on every call, FIPS builds.",
+  "relay.revocation": "Revocation list",
+  "relay.revocation.states": [
+   "Current",
+   "Out of date",
+   "None"
+  ],
   "role.names": [
    "Admin",
    "User manager",
@@ -1159,6 +1167,24 @@
    "status": 400,
    "words": [
     "Accept the notice before you sign in."
+   ]
+  },
+  "government-banner": {
+   "status": 403,
+   "words": [
+    "government profile: the organization has not set its notice and consent banner"
+   ]
+  },
+  "smartcard-refused": {
+   "status": 403,
+   "words": [
+    "Your card could not be accepted."
+   ]
+  },
+  "government-password": {
+   "status": 403,
+   "words": [
+    "government profile: sign in with your smart card or a FIPS-certified security key"
    ]
   },
   "password-length": {

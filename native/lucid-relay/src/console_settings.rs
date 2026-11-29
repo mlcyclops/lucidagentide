@@ -22,7 +22,10 @@ pub const BANNER_MAX: usize = 2000;
 pub const AAGUIDS_MAX: usize = 50;
 pub const LINKS_MAX: usize = 4;
 /// High: fixed at the 800-63B-4 AAL3 values (3.4).
-pub const HIGH_IDLE_MINUTES: i64 = 15;
+/// DOD-1 12a item 3: the High profile's (and a government console's) admin idle limit is 10 minutes.
+pub const HIGH_IDLE_MINUTES: i64 = 10;
+/// A Standard console's idle limit until its admins choose another.
+pub const DEFAULT_IDLE_MINUTES: i64 = 15;
 pub const HIGH_MAX_HOURS: i64 = 12;
 pub const IDLE_MINUTES: std::ops::RangeInclusive<i64> = 5..=60;
 pub const MAX_HOURS: std::ops::RangeInclusive<i64> = 1..=24;
@@ -154,6 +157,8 @@ pub struct Settings {
     /// The Meet password-account service (`console_accounts::AccountSettings::to_value`, no secret), null when it
     /// was never imported.
     pub meet_accounts: Value,
+    /// DOD-1 12a item 6: smart card sign-in (`console_smartcard::check_setting`), None when off.
+    pub smartcard: Option<Value>,
 }
 
 /// One setup step's state (AC-2a 12.3).
@@ -269,7 +274,7 @@ impl Default for Settings {
             government: false,
             two_person: false,
             require_password: false,
-            idle_minutes: HIGH_IDLE_MINUTES,
+            idle_minutes: DEFAULT_IDLE_MINUTES,
             max_hours: HIGH_MAX_HOURS,
             banner: None,
             aaguids: Vec::new(),
@@ -280,6 +285,7 @@ impl Default for Settings {
             siem: Value::Null,
             metrics_sources: None,
             meet_accounts: Value::Null,
+            smartcard: None,
         }
     }
 }
@@ -391,6 +397,10 @@ impl Settings {
         if !self.meet_accounts.is_null() {
             v["meetAccounts"] = self.meet_accounts.clone();
         }
+        // Only when set, so every other book keeps its exact shape.
+        if let Some(sc) = &self.smartcard {
+            v["smartcard"] = sc.clone();
+        }
         v
     }
 
@@ -454,6 +464,9 @@ impl Settings {
         if let Some(x) = o.get("meetAccounts") {
             x.as_object()?;
             s.meet_accounts = x.clone();
+        }
+        if let Some(x) = o.get("smartcard") {
+            s.smartcard = Some(crate::console_smartcard::check_setting(x).ok()?);
         }
         Some(s)
     }
@@ -580,6 +593,7 @@ impl Console {
             "signIn": { "requirePassword": s.require_password, "idleMinutes": s.idle_minutes_now(), "maxHours": s.max_hours_now() },
             "banner": s.banner, "aaguids": s.aaguids.iter().map(|(a, d)| json!({ "aaguid": a, "description": d })).collect::<Vec<_>>(),
             "mds": mds, "email": email, "licenseRequestTo": s.license_request_to(), "breakGlass": break_glass, "seal": seal,
+            "smartcard": s.smartcard,
         }))
     }
 

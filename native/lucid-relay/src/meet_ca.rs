@@ -284,7 +284,6 @@ const OID_KU: &[u8] = &[0x55, 0x1d, 0x0f];
 const OID_SAN: &[u8] = &[0x55, 0x1d, 0x11];
 const OID_SKI: &[u8] = &[0x55, 0x1d, 0x0e];
 const OID_AKI: &[u8] = &[0x55, 0x1d, 0x23];
-const OID_ECDSA_SHA256: &[u8] = &[0x2a, 0x86, 0x48, 0xce, 0x3d, 0x04, 0x03, 0x02];
 
 /// The SAN URI of an org's audit checkpoint certificate.
 pub fn checkpoint_uri(org: &str) -> String {
@@ -310,6 +309,7 @@ fn checkpoint_tbs(ca_der: &[u8], org: &str, serial: &[u8], not_before_ms: i64, n
     let ca = Cert::from_der(ca_der).ok_or("the CA certificate does not read")?;
     let aki = x509::authority_key_id(&ca).ok_or("the CA key is not an EC key")?;
     let ski = x509::key_id(spki).ok_or("the checkpoint key is not an EC key")?;
+    let curve = x509::spki_curve(&ca.spki).ok_or("the CA key is not a P-256 or P-384 key")?;
     let exts = [
         ext_of(OID_BC, true, seq_of(&[])),
         ext_of(OID_KU, true, x509::der(0x03, &[7, 0x80])),
@@ -320,7 +320,7 @@ fn checkpoint_tbs(ca_der: &[u8], org: &str, serial: &[u8], not_before_ms: i64, n
     Ok(seq_of(&[
         x509::der(0xa0, &x509::der(0x02, &[2])),
         x509::integer(serial),
-        seq_of(&[x509::der(0x06, OID_ECDSA_SHA256)]),
+        x509::alg_for(curve),
         ca.subject.clone(),
         seq_of(&[x509::time(not_before_ms), x509::time(not_after_ms)]),
         x509::name(&[(x509::OID_CN, CHECKPOINT_CN), (x509::OID_O, org)]),
@@ -591,15 +591,15 @@ pub struct Removed {
 
 // ── Import checks (8.2) ─────────────────────────────────────────────────────────────────────────────────────
 
-/// Self-signed, CA true with keyCertSign and cRLSign, pathLen 0, 1 or absent, P-256, valid for at least 120 more
-/// days.
+/// Self-signed, CA true with keyCertSign and cRLSign, pathLen 0, 1 or absent, P-256 or P-384 (DOD-1 6), valid for at
+/// least 120 more days.
 fn ca_usable(ca_der: &[u8], ca: &Cert, t: i64) -> bool {
     let Some(u) = x509::usage(ca_der) else { return false };
     ca.issued_by(ca)
         && u.ca
         && u.key_usage.unwrap_or(0) & 0x06 == 0x06
         && matches!(u.path_len, None | Some(0) | Some(1))
-        && x509::is_p256_spki(&ca.spki)
+        && x509::spki_curve(&ca.spki).is_some()
         && ca.not_after * 1000 - t >= CA_MIN_LEFT_MS
 }
 
@@ -608,10 +608,10 @@ fn same_key(a: &[u8], b: &[u8]) -> bool {
     matches!((x509::key_id(a), x509::key_id(b)), (Some(x), Some(y)) if x == y)
 }
 
-/// An unencrypted PKCS#8 or SEC1 `EC PRIVATE KEY` PEM as a P-256 key.
+/// An unencrypted PKCS#8 or SEC1 `EC PRIVATE KEY` PEM as a P-256 or P-384 key.
 fn import_key(pem: &str) -> Option<Key> {
     let der = pem_blocks(pem.as_bytes(), "PRIVATE KEY").into_iter().chain(pem_blocks(pem.as_bytes(), "EC PRIVATE KEY")).next()?.1;
-    Key::from_private_der(Curve::P256, &der).ok()
+    Key::from_private_der(Curve::P256, &der).or_else(|_| Key::from_private_der(Curve::P384, &der)).ok()
 }
 
 /// An `https://` URL with a host (and digits for a port).
@@ -690,8 +690,8 @@ fn ca_key_of(vault: &dyn Vault, ca_der: &[u8]) -> Option<Key> {
     if !vault.usable() {
         return None;
     }
-    let key = Key::from_pkcs8(Curve::P256, &vault.get(KEY_NAME)?).ok()?;
     let ca = Cert::from_der(ca_der)?;
+    let key = Key::from_pkcs8(x509::spki_curve(&ca.spki)?, &vault.get(KEY_NAME)?).ok()?;
     same_key(&key.spki(), &ca.spki).then_some(key)
 }
 
@@ -1242,7 +1242,7 @@ impl MeetCa {
         let serial = x509::new_serial().map_err(|_| ApiError::of("write-failed"))?;
         let tbs = checkpoint_tbs(&self.ca_der, org, &serial, not_before, not_after, &req.spki).map_err(|_| ApiError::of("invalid"))?;
         let signature = key.sign(&tbs).map_err(|_| ApiError::of("write-failed"))?;
-        let der = x509::signed_p256(&tbs, &signature);
+        let der = x509::signed_by(key.curve(), &tbs, &signature);
         checkpoint_check(&der, org, &self.ca_der, not_before).map_err(|_| ApiError::of("invalid"))?;
         let serial = x509::serial_of_bytes(&serial);
         let names = vec![checkpoint_uri(org)];
@@ -1746,7 +1746,9 @@ mod tests {
         assert_eq!(code(&std_ctx(), req(&ca_der, String::new())), Some("meet-ca-key"));
         let p384 = Key::generate(Curve::P384).unwrap();
         let mgmt = x509::issue(&x509::Spec { profile: x509::Profile::Ca { host: "console.acme.example".into() }, serial: &[1], not_before_ms: T - DAY_MS, not_after_ms: T + 1825 * DAY_MS, spki: &p384.spki(), issuer: None }, &p384).unwrap();
-        assert_eq!(code(&std_ctx(), req(&mgmt, key_pem(p384.pkcs8()))), Some("meet-ca-key"));
+        // DOD-1 6: a P-384 CA (a government CA) is accepted with its key, and refused with another
+        assert_eq!(code(&std_ctx(), req(&mgmt, key_pem(p384.pkcs8()))), None);
+        assert_eq!(code(&std_ctx(), req(&mgmt, key_pem(Key::generate(Curve::P384).unwrap().pkcs8()))), Some("meet-ca-key"));
         // The certificate server address.
         for (url, want) in [("http://meet-ca.acme.example", Some("meet-ca-signer")), ("https://", Some("meet-ca-signer")), ("https://a b", Some("meet-ca-signer")), ("https://meet-ca.acme.example:x", Some("meet-ca-signer")), ("https://meet-ca.acme.example:8443/v1", None), ("https://[2001:db8::13]", None), ("", None)] {
             assert_eq!(code(&std_ctx(), ImportReq { signer_url: Some(url.into()), ..good() }), want, "{url}");

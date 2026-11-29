@@ -26,6 +26,9 @@ pub const HEAD_FILE: &str = "console-audit-head.json";
 pub const EXPORT_MAX: u64 = 100_000;
 /// Own refusal entries per person per minute; past it, the person's summary.
 pub const PERSON_REFUSALS_PER_MINUTE: u64 = 60;
+/// DOD-1 12a items 1 and 5: `signin.fail` and `consent.ok` entries (no session yet) per minute in all; past it a
+/// failed step is counted only as its refusal and an agreement as code `consent.ok`, both in the global summary.
+pub const SIGNIN_ENTRIES_PER_MINUTE: u64 = 60;
 const MAX_SAFE: u64 = (1 << 53) - 1;
 const ZERO: &str = "0000000000000000000000000000000000000000000000000000000000000000";
 /// The keys of an entry, in the order it is written.
@@ -239,6 +242,8 @@ pub struct Audit {
     persons: HashMap<String, (i64, u64)>,
     person_pending: HashMap<String, Pending>,
     global: Option<Pending>,
+    /// (minute, sign-in entries written in it)
+    signin: (i64, u64),
 }
 
 fn seg_name(n: u32) -> String {
@@ -303,6 +308,7 @@ impl Audit {
             persons: HashMap::new(),
             person_pending: HashMap::new(),
             global: None,
+            signin: (0, 0),
         };
         let head = read_text(&dir.join(HEAD_FILE)).and_then(|s| parse_json(&s)).and_then(|v| v.as_object().cloned());
         let mut head_seq = 0;
@@ -507,6 +513,24 @@ impl Audit {
                 RefusalEntry::Summary
             }
         }
+    }
+
+    /// Whether a sign-in entry (`signin.fail`, `consent.ok`) gets its own line this minute (SIGNIN_ENTRIES_PER_MINUTE).
+    /// Past the limit an agreement is counted into the global summary as code `consent.ok` (`consent`); a failed step
+    /// already is, as the refusal its route answered.
+    pub fn signin_entry(&mut self, consent: bool, source: &str, t: i64) -> RefusalEntry {
+        let minute = t.div_euclid(60_000);
+        if self.signin.0 != minute {
+            self.signin = (minute, 0);
+        }
+        if self.signin.1 < SIGNIN_ENTRIES_PER_MINUTE {
+            self.signin.1 += 1;
+            return RefusalEntry::Own;
+        }
+        if consent {
+            self.refusal(None, false, "consent.ok", source, t);
+        }
+        RefusalEntry::Summary
     }
 
     /// The summaries of minutes that have ended, appended. The entries written.

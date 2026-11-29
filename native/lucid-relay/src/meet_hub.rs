@@ -2305,12 +2305,17 @@ impl Hub {
         }
     }
 
-    /// MR-1 2.4: `/healthz`, with the node's role, epoch and id when it is in a cluster.
+    /// MR-1 2.4: `/healthz`, with the node's role, epoch and id when it is in a cluster; DOD-1 8, 10: `government`,
+    /// `revocation` (`fresh`, `stale`, `none`) and `fips` (runtime).
     pub fn health(&self) -> Obj {
-        match self.cluster() {
+        let mut out = match self.cluster() {
             Some(c) => c.health(),
             None => obj([("ok", Value::Bool(true))]),
+        };
+        for (k, v) in self.pc_health_fields() {
+            out.insert(k.into(), v);
         }
+        out
     }
 
     /// Background upkeep: the NT-1 ring timer and delayed pushes every NT_TICK s (at most 1 s late), reap every

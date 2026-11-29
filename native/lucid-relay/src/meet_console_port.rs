@@ -351,6 +351,7 @@ fn one(port: &Port, reader: &mut BufReader<Tls>, address: &str) -> std::io::Resu
         body: &body,
         dialed: &dialed,
         host_ok,
+        card: &[],
     };
     let t = (pj::now() * 1000.0) as i64;
     let reply = (port.handler)(&request, t);

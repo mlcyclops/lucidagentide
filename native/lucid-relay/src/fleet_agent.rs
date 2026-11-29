@@ -2645,6 +2645,29 @@ pub trait MeetHooks: Send + Sync {
     fn cluster(&self) -> Value {
         Value::Null
     }
+    /// DOD-1 8 and 10: `hello` and `state` `government` (bool) and `revocation` (`fresh`, `stale` or `none`).
+    fn health_facts(&self) -> Map<String, Value> {
+        Map::new()
+    }
+}
+
+/// The DOD-1 facts of `health_facts` this channel carries: only a government relay sends them (older consoles
+/// refuse unknown keys, and only the government profile has them), `government: true`, `revocation` as one of
+/// its three words and `signerPolicy`, the root-signed signer policy object the console verifies itself (12a: its
+/// banner).
+fn dod_facts(facts: &Map<String, Value>) -> Map<String, Value> {
+    let mut out = Map::new();
+    if facts.get("government") != Some(&Value::Bool(true)) {
+        return out;
+    }
+    out.insert("government".into(), Value::Bool(true));
+    if let Some(r) = facts.get("revocation").filter(|v| matches!(v.as_str(), Some("fresh" | "stale" | "none"))) {
+        out.insert("revocation".into(), r.clone());
+    }
+    if let Some(p) = facts.get("signerPolicy").filter(|v| v.is_object()) {
+        out.insert("signerPolicy".into(), p.clone());
+    }
+    out
 }
 
 /// What the agent asks of a relay of either product for the API ops (API-1d 2.4: the API methods of `MeetHooks`
@@ -3910,6 +3933,7 @@ impl Agent {
             m.insert("meetRoots".into(), json!(h.meet_roots()));
             m.insert("meetCrl".into(), h.meet_crl());
             m.insert("meetPki".into(), h.meet_pki());
+            m.extend(dod_facts(&h.health_facts()));
             // MR-1 2.4: only a cluster node names its cluster (older consoles refuse unknown keys)
             let cluster = h.cluster();
             if !cluster.is_null() {
@@ -4079,7 +4103,7 @@ impl Agent {
         // facts it carried (a change is sent again with the last body)
         let mut meet_renewing: Option<(u32, MeetRequests)> = None;
         let mut last_state: Option<Map<String, Value>> = None;
-        let mut meet_sent: Option<(Value, Value, Value)> = self.meet().map(|h| (h.meet_crl(), h.meet_pki(), h.cluster()));
+        let mut meet_sent: Option<(Value, Value, Value, Map<String, Value>)> = self.meet().map(|h| (h.meet_crl(), h.meet_pki(), h.cluster(), dod_facts(&h.health_facts())));
         // API-1 12.2: shipping this relay's own audit chains (`api-audit`), once the console asked `api-heads` and its
         // catch-up went quiet; batches are read from disk off this task and sent one at a time
         let mut ship = Ship::default();
@@ -4179,9 +4203,10 @@ impl Agent {
                 _ = minute.tick() => {
                     self.check_clock();
                     self.persist_clock(link.relay_id());
-                    // 9.3: `state` carries `meetCrl` and `meetPki` on change (MR-1 2.4: and a cluster node's `cluster`)
+                    // 9.3: `state` carries `meetCrl` and `meetPki` on change (MR-1 2.4: and a cluster node's `cluster`;
+                    // DOD-1 8 and 10: and `government` and `revocation`)
                     if let (Some(h), Some(body)) = (self.meet(), last_state.as_ref()) {
-                        let now = (h.meet_crl(), h.meet_pki(), h.cluster());
+                        let now = (h.meet_crl(), h.meet_pki(), h.cluster(), dod_facts(&h.health_facts()));
                         if meet_sent.as_ref() != Some(&now) {
                             let mut b = body.clone();
                             b.insert("meetCrl".into(), now.0.clone());
@@ -4189,6 +4214,7 @@ impl Agent {
                             if !now.2.is_null() {
                                 b.insert("cluster".into(), now.2.clone());
                             }
+                            b.extend(now.3.clone());
                             meet_sent = Some(now);
                             let text = w::evt_text("state", Value::Object(b));
                             if text.len() <= w::TO_CONSOLE_MAX && !tx.text(text).await {
@@ -4223,12 +4249,13 @@ impl Agent {
                     if op == "state" {
                         if let (Some(h), Some(o)) = (self.meet(), body.as_object_mut()) {
                             last_state = Some(o.clone());
-                            let now = (h.meet_crl(), h.meet_pki(), h.cluster());
+                            let now = (h.meet_crl(), h.meet_pki(), h.cluster(), dod_facts(&h.health_facts()));
                             o.insert("meetCrl".into(), now.0.clone());
                             o.insert("meetPki".into(), now.1.clone());
                             if !now.2.is_null() {
                                 o.insert("cluster".into(), now.2.clone());
                             }
+                            o.extend(now.3.clone());
                             meet_sent = Some(now);
                         }
                     }
@@ -5623,6 +5650,22 @@ mod tests {
         assert_eq!(dep["offeredAccepted"], json!([]));
         // a plain enroll refuses a deploy preview before anything else (H2)
         assert!(words_are(&deploy_decide(&DeployLocal { flag: None, ..local_of(Product::Spokes, false, None) }, &p, &|_, _| false).unwrap_err(), "cli.deploy-needs-deploy"));
+    }
+
+    /// DOD-1 8 and 10: only a government relay names `government` and `revocation`, and the wire allows both in
+    /// `hello` and `state`.
+    #[test]
+    fn government_relays_report_revocation() {
+        let facts = |v: Value| dod_facts(v.as_object().unwrap());
+        assert_eq!(Value::Object(facts(json!({"government": true, "revocation": "stale", "fips": true}))), json!({"government": true, "revocation": "stale"}));
+        assert_eq!(Value::Object(facts(json!({"government": true, "revocation": "maybe", "signerPolicy": "x"}))), json!({"government": true}));
+        assert_eq!(Value::Object(facts(json!({"government": true, "signerPolicy": {"v": 4}}))), json!({"government": true, "signerPolicy": {"v": 4}}));
+        assert!(facts(json!({"government": false, "revocation": "none"})).is_empty());
+        assert!(facts(json!({})).is_empty());
+        for op in ["hello", "state"] {
+            let opt = w::op_spec(op).unwrap().opt;
+            assert!(opt.contains(&"government") && opt.contains(&"revocation") && opt.contains(&"signerPolicy"), "{op}");
+        }
     }
 
     #[test]
