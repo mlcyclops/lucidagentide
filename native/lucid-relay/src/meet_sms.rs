@@ -130,6 +130,32 @@ impl Cfg {
             _ => Err("the answer is not a JSON object".into()),
         }
     }
+
+    /// Phone failover (relay.json `phone.routes`): each number's voip.ms routing becomes this node's (`getDIDsInfo`,
+    /// then `setDIDRouting` only where it differs). Ok: what changed (`<number> <old> to <new>`); Err: the first call
+    /// that failed or that voip.ms refused (nothing after it is tried).
+    pub(super) fn route_numbers(&self, routes: &[(String, String)]) -> Result<Vec<String>, String> {
+        let mut changed = Vec::new();
+        for (number, routing) in routes {
+            let did = provider_number(number);
+            let info = self.call("getDIDsInfo", &[("did", did.clone())])?;
+            let status = pj::text_of(&info, "status");
+            if status != "success" {
+                return Err(format!("getDIDsInfo {number}: {status}"));
+            }
+            let current = info.get("dids").and_then(Value::as_array).and_then(|a| a.first()).and_then(Value::as_object).map(|d| pj::text_of(d, "routing")).unwrap_or_default();
+            if current == *routing {
+                continue;
+            }
+            let set = self.call("setDIDRouting", &[("did", did), ("routing", routing.clone())])?;
+            let status = pj::text_of(&set, "status");
+            if status != "success" {
+                return Err(format!("setDIDRouting {number}: {status}"));
+            }
+            changed.push(format!("{number} {} to {routing}", if current.is_empty() { "-" } else { &current }));
+        }
+        Ok(changed)
+    }
 }
 
 /// In memory: the settings and each person's recent outbound texts (monotonic times, for the rate).
@@ -296,6 +322,11 @@ fn parse(v: &Value) -> Result<Cfg, String> {
 }
 
 impl State {
+    /// The voip.ms API settings (`phone.sms`), for the phone routes.
+    pub(super) fn sms_api(&self) -> Option<Arc<Cfg>> {
+        self.sms.cfg.clone()
+    }
+
     /// relay.json `phone.sms`, once at start (from phone_configure; None turns texting off).
     pub(super) fn sms_configure(&mut self, v: Option<&Value>) -> Result<(), String> {
         self.sms.cfg = match v {
@@ -841,6 +872,26 @@ mod tests {
         let mut phone = json!({"webhook_listen": "127.0.0.1:8447", "webhook_from": ["127.0.0.1/32"], "lines": {LINE: "ann@x"}});
         phone["sms"] = with_provider("telnyx");
         assert_eq!(h.st.lock().phone_configure(&m::Settings { phone, ..m::Settings::default() }).err().unwrap(), PROVIDER);
+    }
+
+    #[test]
+    fn phone_routes_change_only_what_differs() {
+        let routes = |r: &str| vec![(LINE.to_string(), r.to_string())];
+        // voip.ms says the number already routes here: one read, no change
+        let fake = Fake::new(r#"{"status":"success","dids":[{"did":"9415550100","routing":"sip:88104"}]}"#);
+        let api = parse(&sms_settings(&fake.url)).unwrap();
+        assert_eq!(api.route_numbers(&routes("sip:88104")).unwrap(), Vec::<String>::new());
+        assert_eq!(fake.forms.lock().len(), 1);
+        assert_eq!(fake.last()["method"], json!("getDIDsInfo"));
+        assert_eq!(fake.last()["did"], json!("9415550100"));
+        // routed elsewhere: setDIDRouting with this node's routing
+        assert_eq!(api.route_numbers(&routes("sip:88111")).unwrap(), vec![format!("{LINE} sip:88104 to sip:88111")]);
+        let set = fake.last();
+        assert_eq!((&set["method"], &set["did"], &set["routing"]), (&json!("setDIDRouting"), &json!("9415550100"), &json!("sip:88111")));
+        // voip.ms refuses: the error names the call and its status
+        let refused = Fake::new(r#"{"status":"invalid_did"}"#);
+        let api = parse(&sms_settings(&refused.url)).unwrap();
+        assert_eq!(api.route_numbers(&routes("sip:88111")).err().unwrap(), format!("getDIDsInfo {LINE}: invalid_did"));
     }
 
     fn with_provider(provider: &str) -> Value {
