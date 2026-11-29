@@ -68,9 +68,10 @@ pub(super) const REPLAYED: &str = "this webhook was already received";
 const NO_LENGTH: &str = "the webhook needs a Content-Length";
 const BAD_EVENT: &str = "the webhook body must be a JSON object with its event id";
 // relay.json `phone` (section 2)
-const SHAPE: &str = "relay settings: phone must be {webhook_listen, webhook_from, lines, outbound_trunk, conference, sms}";
+const SHAPE: &str = "relay settings: phone must be {webhook_listen, webhook_from, lines, outbound_trunk, conference, sms, routes}";
 // `sms` (revision 2, section 10.1) is checked by meet_sms
-const FIELDS: [&str; 6] = ["webhook_listen", "webhook_from", "lines", "outbound_trunk", "conference", "sms"];
+const FIELDS: [&str; 7] = ["webhook_listen", "webhook_from", "lines", "outbound_trunk", "conference", "sms", "routes"];
+const ROUTES: &str = "relay settings: phone.routes must map E.164 numbers to this node's voip.ms routing (like \"sip:88104\"), and needs phone.sms";
 const LISTEN: &str = "relay settings: phone.webhook_listen must be host:port (where the media server's webhooks arrive)";
 const FROM: &str = "relay settings: phone.webhook_from must list the media servers' address ranges (CIDR)";
 const LINES: &str = "relay settings: phone.lines must map phone numbers (E.164, like +19415550100) to people's email addresses";
@@ -92,6 +93,9 @@ pub struct Cfg {
     /// The conference numbers and their LiveKit inbound trunk ("" = no conference number).
     numbers: Vec<String>,
     trunk: String,
+    /// (number, voip.ms routing) the node that serves people points voip.ms at (failover: calls follow the active
+    /// node to its own media server); empty: the routing is left alone.
+    routes: Vec<(String, String)>,
 }
 
 impl Cfg {
@@ -290,7 +294,24 @@ fn parse(v: &Value) -> Result<Cfg, String> {
         }
         Some(_) => return Err(CONFERENCE.into()),
     };
-    Ok(Cfg { host, port, from, lines, outbound, numbers, trunk })
+    let mut routes: Vec<(String, String)> = Vec::new();
+    match o.get("routes") {
+        None | Some(Value::Null) => {}
+        Some(Value::Object(map)) if o.get("sms").is_some_and(|s| !s.is_null()) => {
+            for (number, routing) in map {
+                let routing = routing.as_str().map(str::trim).unwrap_or_default();
+                let ok = routing.split_once(':').is_some_and(|(kind, id)| {
+                    !kind.is_empty() && kind.bytes().all(|c| c.is_ascii_lowercase()) && !id.is_empty() && id.bytes().all(|c| c.is_ascii_alphanumeric() || b"._@-".contains(&c))
+                });
+                if !e164(number) || !ok {
+                    return Err(ROUTES.into());
+                }
+                routes.push((number.clone(), routing.to_string()));
+            }
+        }
+        Some(_) => return Err(ROUTES.into()),
+    }
+    Ok(Cfg { host, port, from, lines, outbound, numbers, trunk, routes })
 }
 
 /// The id of a dispatch rule LiveKit answered (protojson's proto name or its camel case).
@@ -408,7 +429,15 @@ impl State {
             }
         }
         let yes = |b: bool| if b { "yes" } else { "no" };
-        log_info(&format!("phone configured webhook={}:{} lines={} outbound={} conference={}", cfg.host, cfg.port, cfg.lines.len(), yes(!cfg.outbound.is_empty()), yes(cfg.conference())));
+        log_info(&format!(
+            "phone configured webhook={}:{} lines={} outbound={} conference={} routes={}",
+            cfg.host,
+            cfg.port,
+            cfg.lines.len(),
+            yes(!cfg.outbound.is_empty()),
+            yes(cfg.conference()),
+            cfg.routes.len()
+        ));
         if cfg.conference() {
             let owned = self.ph.owned.clone();
             sfu::spawn("phone-rules", move || sweep_rules(&sfu, &owned));
@@ -983,11 +1012,50 @@ struct Port {
     refusals: RefusalLog,
 }
 
+/// Seconds between tries while voip.ms does not take the routes, and between looks while this node does not serve.
+const ROUTES_RETRY_S: u64 = 60;
+const ROUTES_WAIT_S: u64 = 5;
+
+/// Failover (`phone.routes`): calls follow the node that serves people. Once this node serves (a promotion or a
+/// handover restarts it, and it may start fenced and unfence a moment later), voip.ms's routing of each number is
+/// pointed at this node's media server, tried each minute until voip.ms takes it, once per start. A standby never
+/// changes the routing.
+fn spawn_routes(cfg: &Cfg, hub: Arc<Hub>) -> Result<(), String> {
+    if cfg.routes.is_empty() {
+        return Ok(());
+    }
+    let Some(api) = hub.st.lock().sms_api() else { return Err(ROUTES.into()) };
+    let routes = cfg.routes.clone();
+    std::thread::Builder::new()
+        .name("relay-phone-routes".into())
+        .spawn(move || loop {
+            if !hub.serving() {
+                std::thread::sleep(std::time::Duration::from_secs(ROUTES_WAIT_S));
+                continue;
+            }
+            match api.route_numbers(&routes) {
+                Ok(changed) if changed.is_empty() => {
+                    log_info(&format!("phone routes already here numbers={}", routes.len()));
+                    return;
+                }
+                Ok(changed) => {
+                    log_info(&format!("phone routes moved here: {}", changed.join(", ")));
+                    return;
+                }
+                Err(e) => log_warn(&format!("phone routes not set: {e} (again in {ROUTES_RETRY_S} s)")),
+            }
+            std::thread::sleep(std::time::Duration::from_secs(ROUTES_RETRY_S));
+        })
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
 /// The webhook listener on `webhook_listen`, on its own thread (nothing without `phone`): the relay's own server
 /// certificate, no client certificate, connections from `webhook_from` only (any other is closed at accept), and
 /// `POST /v1/sfu/webhook` only (404 for anything else).
 pub fn start(settings: &Settings, hub: Arc<Hub>) -> Result<(), String> {
     let Some(cfg) = hub.st.lock().ph.cfg.clone() else { return Ok(()) };
+    spawn_routes(&cfg, hub.clone())?;
     let tls = crate::meet_tls::webhook_tls_config(settings)?;
     let listener = TcpListener::bind((cfg.host.as_str(), cfg.port)).map_err(|e| format!("cannot listen on {}:{} (phone.webhook_listen): {e}", cfg.host, cfg.port))?;
     let port = Arc::new(Port { hub, tls, from: cfg.from.clone(), open: AtomicUsize::new(0), refusals: RefusalLog::new() });
@@ -1196,6 +1264,18 @@ mod tests {
         assert_eq!(with("conference", json!({"numbers": []})), CONFERENCE);
         assert_eq!(with("conference", json!({"numbers": [], "trunk": "ST_c"})), NUMBERS);
         assert_eq!(with("conference", json!({"numbers": ["+19415550199"], "trunk": ""})), TRUNK);
+        // routes: E.164 numbers to a voip.ms routing, and only with phone.sms (its API changes them)
+        assert_eq!(with("routes", json!({LINE: "sip:88104"})), ROUTES);
+        let with_sms = |routes: Value| {
+            let mut s = settings(true);
+            s["sms"] = json!({});
+            s["routes"] = routes;
+            parse(&s).map(|c| c.routes)
+        };
+        assert_eq!(with_sms(json!({LINE: " grp:152212 ", "+19415550199": "sip:88104"})).unwrap(), vec![(LINE.to_string(), "grp:152212".to_string()), ("+19415550199".to_string(), "sip:88104".to_string())]);
+        for bad in [json!({"9415550100": "sip:1"}), json!({LINE: "88104"}), json!({LINE: "SIP:1"}), json!({LINE: "sip:"}), json!({LINE: "sip:1 2"}), json!({LINE: 7}), json!(["sip:1"])] {
+            assert_eq!(with_sms(bad.clone()).err().unwrap_or_default(), ROUTES, "{bad}");
+        }
         assert_eq!(with("extra", json!(1)), SHAPE);
         assert_eq!(parse(&json!("on")).err().unwrap(), SHAPE);
         for good in ["+1941555", "+194155501001234"] {
