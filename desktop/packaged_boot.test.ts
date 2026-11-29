@@ -104,6 +104,7 @@ function buildFilteredInstall(): string {
   // Repo sources, the way extraResources ships them (the subset the engine needs to boot).
   cpSync(join(REPO, "package.json"), join(sim, "package.json"));
   copyDesktopSources(join(REPO, "desktop"), join(sim, "desktop")); // desktop/**/*.ts + renderer/** + package.json
+  if (filter.includes("skills/**/*")) cpSync(join(REPO, "skills"), join(sim, "skills"), { recursive: true });
   for (const top of ["harness", "tools"]) cpSync(join(REPO, top), join(sim, top), { recursive: true });
   if (existsSync(join(REPO, "bin"))) cpSync(join(REPO, "bin"), join(sim, "bin"), { recursive: true });
 
@@ -131,6 +132,20 @@ function buildFilteredInstall(): string {
 }
 
 const SIM = buildFilteredInstall();
+test("comparison-shopping skills and every resource survive the packaged layout on default and mac builds", () => {
+  const root = "skills/builtin/comparison-shopping";
+  for (const name of ["comparison-report", "cross-retailer-compare", "amazon-cart-recovery", "price-watch-schedule"]) {
+    expect(existsSync(join(SIM, root, name, name, "SKILL.md"))).toBe(true);
+    expect(existsSync(join(SIM, root, name, name, "references"))).toBe(true);
+  }
+  for (const file of ["generate-report.mjs", "lint-report.mjs", "check-links.mjs", "open-report.mjs", "run-script.sh"]) expect(existsSync(join(SIM, root, "comparison-report", "comparison-report", "scripts", file))).toBe(true);
+  expect(existsSync(join(SIM, root, "comparison-report", "comparison-report", "assets", "report-template.html"))).toBe(true);
+  expect(existsSync(join(SIM, root, "comparison-report", "comparison-report", "references", "example-data.json"))).toBe(true);
+  expect(existsSync(join(SIM, root, "SOURCES.md"))).toBe(true);
+  const pkg = JSON.parse(readFileSync(join(REPO, "desktop", "package.json"), "utf8"));
+  expect(repoFilter()).toContain("skills/**/*");
+  expect(pkg.build.mac.extraResources.some((r: ResourceEntry) => r.to === "repo/skills" && r.filter?.includes("**/*"))).toBe(true);
+});
 afterAll(() => { try { rmSync(SIM, { recursive: true, force: true }); } catch { /* temp dir; best-effort */ } });
 
 // The booted engine gets a data root of its own and no inherited LUCID_* variable, as on a clean CI runner. Run from

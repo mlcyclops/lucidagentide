@@ -29,6 +29,7 @@ import { pathWithin } from "./path_guard.ts";
 import { recordBlock } from "./security_log.ts";
 import { recordScanVerdict, type ScanVerdict, scanVerdicts } from "./skills_scan_log.ts";
 import { REGISTRY_MARKER, rootRemovable, rootTrust, type SkillRoot, skillKey } from "./skills_gov.ts";
+import { builtinSkillsDir, SHOPPING_SKILLS, shoppingSkillsDir, shoppingSkillSettings } from "./shopping_skills.ts";
 
 // The directory row for a DISCOVERED (on-disk) skill. Bundled skills are composed in the renderer and
 // carry the same shape minus the disk fields. `source` keeps omp's raw "provider:level" for reference.
@@ -47,6 +48,7 @@ export interface SkillInfo {
  *  `.omp/skills` (where imports land); user = the per-user skill dirs; agents = a `.agents/skills`
  *  tree; everything else (a third-party CLI provider) = plugin. PURE given the three anchor dirs. */
 function classifyRoot(baseDir: string, workspace: string, home: string): SkillRoot {
+  if (pathWithin(builtinSkillsDir(), baseDir)) return "builtin";
   if (pathWithin(join(workspace, ".omp", "skills"), baseDir)) return "project";
   if (pathWithin(join(home, ".omp", "agent", "skills"), baseDir) || pathWithin(join(home, ".omp", "skills"), baseDir)) return "user";
   if (resolve(baseDir).replace(/\\/g, "/").includes("/.agents/skills/")) return "agents";
@@ -80,11 +82,22 @@ function removableRootDir(root: SkillRoot, workspace: string, home: string): str
  *  bricked v1.10.2 - the packaging filter stripped the .md prompt files that package imports at
  *  module load, so dev.ts died at BOOT and the engine never bound its port. An optional feature
  *  dependency must degrade the feature, never kill the engine. */
-async function discoverRaw(workspace: string): Promise<OmpSkill[]> {
+type DirectorySkill = OmpSkill & { nativeInvocation?: string };
+async function discoverRaw(workspace: string): Promise<DirectorySkill[]> {
   try {
     const { discoverSkills } = await import("@oh-my-pi/pi-coding-agent");
-    const r = await discoverSkills(workspace);
-    return (r?.skills ?? []).filter((s) => s && !s.hide && s.name);
+    const enabled = await shoppingSkillSettings(workspace);
+    const builtinRoots = SHOPPING_SKILLS.map(name => join(shoppingSkillsDir(), name));
+    const management = { ...enabled, customDirectories: [...(enabled.customDirectories ?? []).filter(p => !builtinRoots.includes(p)), ...builtinRoots] };
+    const runtime = await discoverSkills(workspace, undefined, enabled);
+    const directory = await discoverSkills(workspace, undefined, management);
+    // Collisions are resolved independently in each discovery: disabling a built-in can promote the
+    // user's alias to a bare name. Match by resource path, never reconstruct a launch from its display id.
+    const nativeNames = new Map(runtime.skills.map(s => [resolve(s.filePath), s.name]));
+    return directory.skills.filter(s => s && !s.hide && s.name).map(s => {
+      const name = nativeNames.get(resolve(s.filePath));
+      return { ...s, ...(name ? { nativeInvocation: `/skill:${name}` } : {}) };
+    });
   } catch {
     return [];
   }
@@ -107,7 +120,7 @@ export async function listSkills(workspace: string = currentWorkspace()): Promis
       source: String(s.source ?? ""),
       root,
       trust: rootTrust(root, scanned?.trust),
-      invocation: `/skill:${s.name}`,
+      invocation: s.nativeInvocation ?? `/skill:${s.name}`,
       removable: rootRemovable(root),
       scanned,
     };
@@ -178,6 +191,7 @@ function provenanceFor(root: SkillRoot, name: string, baseDir: string): string |
       return `from registry ${ref}${ver}${key}${at}`;
     } catch { return "from the enterprise skills registry"; }
   }
+  if (root === "builtin") return "Original first-party LUCID comparison-shopping skills v1.0.0, BUSL-1.1. Upstream unavailable; see skills/builtin/comparison-shopping/SOURCES.md.";
   if (root !== "agents") return undefined;
   const sources = pathWithin(resolve(baseDir, ".."), join(resolve(baseDir, ".."), "SOURCES.md"));
   if (!sources) return undefined;

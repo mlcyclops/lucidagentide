@@ -8,7 +8,7 @@
 // agent turn. Same renderer in Electron (real omp ACP via window.lucid) and in
 // the browser dev server (simulated). Pure DOM, no framework.
 
-import { bridge, type AccountsSnapshot, type ArchivePolicyView, type AgentRunReply, type KgDeviceStatus, type McpCatalogTool, type ChatEvent, type CollabShareStatus, type ConfigOption, type EvalReportTurn, type GoalDial, type LaneEvent, type LaneView, type MemorySnapshot, type OmpCommand, type ProviderAuth, type RestoredTurn, type SecuritySnapshot, type SessionInfo, type SessionList, type SessionSearch, type SkillInspectView, type SkillView, type UserRole, type WorkspaceInfo, type WhisperStatusView, type WhisperTierView } from "./bridge.ts";
+import { bridge, saveNativeSkillOverrides, type AccountsSnapshot, type ArchivePolicyView, type AgentRunReply, type KgDeviceStatus, type McpCatalogTool, type ChatEvent, type CollabShareStatus, type ConfigOption, type EvalReportTurn, type GoalDial, type LaneEvent, type LaneView, type MemorySnapshot, type OmpCommand, type ProviderAuth, type RestoredTurn, type SecuritySnapshot, type SessionInfo, type SessionList, type SessionSearch, type SkillInspectView, type SkillView, type UserRole, type WorkspaceInfo, type WhisperStatusView, type WhisperTierView } from "./bridge.ts";
 import type { TurnStatus } from "./chat_events.ts";
 import { currentSwitchPreflight, liveBadge, planSessionSwitch, spokeNameFor, switchOutcome, switchSheetCopy } from "./session_switch.ts"; // P-SWITCH.1 (ADR-0403), P-SWITCH.2 (ADR-0404)
 import { markTerms } from "./session_search.ts"; // P-SESS-SEARCH.1 (ADR-0515)
@@ -160,7 +160,7 @@ import { hideRemoteView, initRemoteView, isRemoteViewOpen, REMOTE_SPOKES_PLUGIN,
 import { launchRemoteAdmin } from "./remote_admin_launch.ts"; // P-RS-WINDOW.1 (ADR-0543)
 import { mountAgentsRail, type AgentsRail } from "./agents_rail.ts"; // P-RAIL.AGENTS1: the rail's Agents view
 import { BUDDY_SETTINGS_KEY, mountAgentBuddies, readBuddySettings, saveBuddySettings, type AgentBuddies } from "./agent_buddy.ts"; // P-BUDDY.1 (ADR-0667): floating Agent buddies
-import type { BuddyIdea } from "./bridge.ts";
+import type { BuddyIdea } from "../agent_buddy_service.ts";
 import { mountSpinupWalkers, type SpinupWalkers } from "./agent_spinup.ts"; // P-SPINUP.1 (ADR-0668): a walking mini Lucid while an agent starts
 import { AGENTS_KEY, baseName, displayNames, laneFolderIds, loadDoc as loadAgentsDoc, purposeOf } from "./agents_store.ts"; // P-RAIL.AGENTS1c: an added Agent's purpose answers the workspace setup question
 import { toggleArt as agentsToggleArt } from "./agents_rail_art.ts"; // P-RAIL.AGENTS1: the rail header toggle's mini Lucid
@@ -187,7 +187,7 @@ import { renderSandboxSection } from "./sandbox_panel.ts"; // P-SANDBOX.5 (ADR-0
 import { installVaultEnvPanel, offerVaultEnvImport, VAULT_ENV_SEC, vaultEnvBodyHtml } from "./vault_env_panel.ts"; // P-VAULT-ENV.1 (ADR-0477)
 import { parseSettingsCat, parseSettingsLayout, resolveSettingsTarget, searchSettings, sectionsOf, SETTINGS_CAT_KEY, SETTINGS_CATEGORIES, SETTINGS_LAYOUT_KEY, settingsCategory, type SettingsCatId, type SettingsLayout, type SettingsSecId } from "./settings_nav.ts"; // P-SETUX.1 (ADR-0615)
 import { catalogEntryIsOfficial, configuredFor, MCP_CATEGORY_LABEL, MCP_COMMUNITY_CATALOG, MCP_OAUTH_HINT, normalizeOrgCatalog, type McpCatalogEntry } from "./mcp_catalog.ts"; // P-SETUX.1 (ADR-0616): Quick connect
-import { bumpSkillUsage, bundledSkillsByUsage, installedSkills, isSkillEnabled, setSkillEnabled, taskProforma } from "./skills.ts"; // ADR-0460: flavor-gated built-ins
+import { bumpSkillUsage, bundledSkillsByUsage, installedSkills, isSkillEnabled, setSkillEnabled, syncNativeSkillOverrides, taskProforma } from "./skills.ts"; // ADR-0460: flavor-gated built-ins
 import { renderSkillInspect, renderSkillsDirectory, renderStudioCandidate, skillsDirSig, type SkillDirRow } from "./skills_dir.ts"; // P-SKILL.4 (ADR-0097) / P-SKILL.5 (ADR-0101)
 import { skillKey, type SkillRoot, trustEnableable } from "../skills_gov.ts"; // P-SKILL.4 (ADR-0097)
 import { CHECKER_TOKENS_PER_ITER, MAKER_TOKENS_PER_ITER, estimateGoalCost, estimateGoalTokens, formatTokens, formatUSD } from "../loop_estimate.ts";
@@ -2636,6 +2636,7 @@ async function send(): Promise<void> {
   const atts = state.attachments.slice();
   const images = promptImageBlocks(atts);
   if (!text && images.length === 0 && fileCount === 0) return;
+  try { await syncNativeSkillOverrides(saveNativeSkillOverrides); } catch (e) { showToast({ tone: "warn", title: "Skills settings not saved", desc: String(e), timeout: 4000 }); return; }
   if (composerTray?.pending()) { showToast({ tone: "warn", title: "Files are still being scanned", desc: "Send again in a moment: a file goes with a prompt only after LUCID has copied and scanned it.", timeout: 4000 }); return; }
   if (recoveryChecking) { showToast({ tone: "warn", title: "Checking connection", desc: "Wait for the status check, or reconnect before sending.", timeout: 4000 }); return; }
   // P-FLEET.L8: a lane runs its OWN omp child, so the master composer's "/" expansion is meaningless to it
@@ -9771,7 +9772,13 @@ async function onSkillAction(e: Event): Promise<void> {
   const act = t.dataset.skillAct;
   if (act === "toggle") {
     const key = t.dataset.skillKey!; const trust = (t.dataset.skillTrust ?? "untrusted") as TrustLabel;
-    const next = setSkillEnabled(key, trust, !isSkillEnabled(key, trust));
+    const previous = isSkillEnabled(key, trust);
+    const next = setSkillEnabled(key, trust, !previous);
+    try { await syncNativeSkillOverrides(saveNativeSkillOverrides); } catch (e) {
+      setSkillEnabled(key, trust, previous);
+      showToast({ tone: "warn", title: "Skill setting not saved", desc: String(e), timeout: 4000 });
+      return;
+    }
     // Disabling the ACTIVE bundled skill must also clear it so it stops steering the agent.
     if (!next && state.activeSkill && skillKey("bundled", state.activeSkill.command) === key) await clearBundledSkill();
     await renderSkills();
@@ -14429,7 +14436,7 @@ function memoryHtml(d: MemorySnapshot | null): string {
 // P-LOC.2 (ADR-0031): AI-authored code body - a summary card + a per-model table + a per-repo/
 // identity breakdown. Lines are counted at the security gate from omp's own applied diff (ADR-0031),
 // so this is honest "the AI wrote these lines" attribution, distinct from git's total repo churn.
-function aiLocBody(a: import("./bridge.ts").AiLocSummary): string {
+function aiLocBody(a: import("../../tools/memory_data.ts").AiLocSummary): string {
   const t = a.totals;
   const idLine = a.identities.length === 1
     ? `attributed to <b>${esc(a.identities[0]!)}</b>`
@@ -15262,6 +15269,7 @@ function openRagPersonaDropdown(anchor: HTMLElement): void {
 // guidance delivered in the user turn) and PROJECT (omp-discovered, invoked via /skill:<name>). The picker
 // opens from the composer "+" menu (Skills) and the command palette; the left rail holds the directory.
 async function loadSkills(): Promise<void> {
+  await syncNativeSkillOverrides(saveNativeSkillOverrides);
   state.skills = (await bridge.skills()) ?? [];
   updateSkillButton();
 }
@@ -15275,8 +15283,13 @@ function updateSkillButton(): void {
 }
 /** Project (omp-native) skill: prepend /skill:<name> to the composer (omp expands it server-side). */
 function useSkill(name: string): void {
+  const skill = state.skills.find(s => s.name === name);
+  if (!skill || !isSkillEnabled(skillKey(skill.root, skill.name), skill.trust)) {
+    showToast({ tone: "warn", title: "Skill is disabled", desc: "Enable it in the Skills directory before using it.", timeout: 3000 });
+    return;
+  }
   const ta = $("#input") as HTMLTextAreaElement;
-  ta.value = `/skill:${name} ${ta.value}`.trimEnd() + " ";
+  ta.value = `${skill.invocation} ${ta.value}`.trimEnd() + " ";
   autosize(ta); setSendEnabled(); ta.focus();
   void bridge.skillActivated(name, name, "project"); // P-IDE.3 telemetry (metadata only)
   showToast({ title: `Skill: ${name}`, desc: "Added to your message - type your request and send.", actions: [{ label: "OK" }], timeout: 2400 });
@@ -15361,9 +15374,13 @@ function insertTaskProforma(): void {
   autosize(ta); setSendEnabled(); ta.focus();
   void bridge.skillActivated("task", "/task", "task"); // P-IDE.3 telemetry (metadata only)
 }
+/** Invocation surfaces share the active view; the management directory deliberately keeps disabled rows. */
+function enabledNativeSkills(): SkillView[] {
+  return state.skills.filter(s => isSkillEnabled(skillKey(s.root, s.name), s.trust));
+}
 /** Project-skill rows for the picker (extracted so the list can re-render in place after an import). */
 function projSkillRows(): string {
-  return state.skills.map((s) =>
+  return enabledNativeSkills().map((s) =>
     `<div class="cfg-opt" data-skill="${esc(s.name)}" data-tip="${esc(s.description || s.name)}|${esc(s.source)}" data-tip-side="left"><span class="tick">${icon("bolt", 13)}</span><span class="nm">${esc(s.name)}</span><span class="id">${esc((s.description || "").slice(0, 42))}</span></div>`).join("")
     || `<div class="empty">No project skills yet. Drop <code>.md</code> skills below.</div>`;
 }
@@ -17585,7 +17602,7 @@ function slashSource(): SlashItem[] {
   for (const s of bundledSkillsByUsage(!!state.buildInfo?.creatorBuild)) out.push({ label: s.name, hint: s.description, kind: "bundled", activate: s.command, uses: uses[s.command] ?? 0 });
   // P-SKILL.4: a disabled or flagged project skill is never offered in the picker (same decision the
   // delivery path uses). A user can still type /skill:<name> raw (omp resolves it), but LUCID won't suggest it.
-  for (const s of state.skills) { if (!isSkillEnabled(skillKey(s.root, s.name), s.trust)) continue; out.push({ label: `/skill:${s.name}`, hint: s.description || s.source, kind: "project", complete: `/skill:${s.name} `, uses: 0 }); }
+  for (const s of state.skills) { if (!isSkillEnabled(skillKey(s.root, s.name), s.trust)) continue; out.push({ label: s.invocation, hint: s.description || s.source, kind: "project", complete: `${s.invocation} `, uses: 0 }); }
   // P-CMD.1: the user's own saved commands. Ranked above omp commands (uses:100) so they surface first.
   for (const c of state.userCommands) out.push({ label: `/${c.name}`, hint: c.description || (c.mode === "skill" ? "your skill" : "your command"), kind: "command", complete: `/${c.name} `, uses: 100 });
   for (const c of state.commands) out.push({ label: `/${c.name}`, hint: c.description ?? "", kind: "command", complete: `/${c.name} `, uses: 0 });
@@ -17697,7 +17714,7 @@ function openSkillDropdown(anchor: HTMLElement): void {
   const html =
     `<div class="cfg-sec"><div class="cfg-lbl">Built-in skills</div><div class="cfg-list">${taskRow}${bundledRows}</div></div>` +
     clearSec +
-    `<div class="cfg-sec"><div class="cfg-lbl">Project skills <span class="cur">${state.skills.length ? `${state.skills.length} · /skill:` : "none"}</span></div>
+    `<div class="cfg-sec"><div class="cfg-lbl">Project skills <span class="cur">${enabledNativeSkills().length} · /skill:</span></div>
       <div class="cfg-list" id="projSkillList">${projSkillRows()}</div>
       <label class="skill-drop" id="skillDrop" data-tip="Drop .md skill files - each is scanned at the security gate before import"><input type="file" id="skillDropInput" accept=".md,text/markdown" multiple hidden>${icon("download", 13)} <span>Drop <code>.md</code> skills here - scanned at the gate</span></label>
     </div>`;
@@ -21328,7 +21345,7 @@ const palette = createPalette(() => {
   // P-IDE.2: bundled skills + /task proforma, then project (omp-native) skills.
   acts.push({ id: "task", title: "/task - delegate to subagents", icon: "bolt", hint: "proforma", run: () => insertTaskProforma() });
   for (const s of installedSkills(!!state.buildInfo?.creatorBuild)) acts.push({ id: "bskill:" + s.command, title: `Skill: ${s.name}`, icon: "bolt", hint: s.command === state.activeSkill?.command ? "active" : s.description.slice(0, 24), run: () => void activateBundledSkill(s.command) });
-  for (const s of state.skills) acts.push({ id: "skill:" + s.name, title: `Project skill: ${s.name}`, icon: "bolt", hint: (s.description ?? "").slice(0, 26), run: () => useSkill(s.name) });
+  for (const s of enabledNativeSkills()) acts.push({ id: "skill:" + s.name, title: `Project skill: ${s.name}`, icon: "bolt", hint: (s.description ?? "").slice(0, 26), run: () => useSkill(s.name) });
   return acts;
 });
 

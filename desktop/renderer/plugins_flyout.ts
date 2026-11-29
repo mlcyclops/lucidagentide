@@ -227,12 +227,13 @@ export function govPanelHtml(signedIn: boolean, status: GovAccessStatus, formOpe
 /** P-WORLDS.STORE1: the Sponsor picker's live count. */
 export function pickCountLabel(n: number): string { return `${n} of ${SPONSOR_PICKS} picked`; }
 
-/** P-WORLDS.STORE1: Sponsor's Buy opens this first. Every world is a toggle tile (poster thumbnail and name); a world
+/** P-WORLDS.STORE1: Sponsor's Buy opens this first. Every available world is a toggle tile (poster thumbnail and name); a world
  *  already owned is shown disabled as Owned. Continue enables at exactly SPONSOR_PICKS picks. The pick state lives
  *  in the tiles' aria-pressed, so the controller reads what the user sees. */
 export function sponsorPickerSheetHtml(worlds: readonly PremiumPlugin[], owned: ReadonlySet<string>): string {
-  const open = worlds.filter((w) => !owned.has(w.id)).length;
-  const tiles = worlds.map((w) => {
+  const available = worlds.filter((w) => isWorldPlugin(w) && w.sale === "buy" && w.available);
+  const open = available.filter((w) => !owned.has(w.id)).length;
+  const tiles = available.map((w) => {
     const have = owned.has(w.id);
     return `<button type="button" class="plg-pick" data-plg-pick="${esc(w.id)}" aria-pressed="false"${have ? " disabled" : ""} data-tip="${esc(tipEsc(w.name))}">`
       + `<img class="plg-pick-img" src="${MEDIA_DIR}/${esc(w.id)}-poster.webp" width="720" height="405" alt="" loading="lazy" decoding="async">`

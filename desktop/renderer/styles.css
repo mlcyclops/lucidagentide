@@ -1899,7 +1899,7 @@ body.resizing .sidebar,body.resizing .inspector{transition:none}
 .skdir-trust.untrusted{background:var(--bg-3);color:var(--txt-3)}
 .skdir-trust.suspicious{background:var(--amber-dim);color:var(--amber)}
 .skdir-trust.quarantined{background:var(--red-dim);color:var(--red)}
-.skdir-acts{display:flex;align-items:center;gap:4px;flex-shrink:0}
+.skdir-acts{display:flex;align-items:center;gap:6px;flex-shrink:0}
 .skdir-btn{display:grid;place-items:center;width:26px;height:26px;border:1px solid var(--line);border-radius:var(--r-sm);background:var(--bg-2);color:var(--txt-2);cursor:pointer;transition:all var(--t) var(--ease)}
 .skdir-btn:hover{background:var(--bg-3);color:var(--txt);border-color:var(--line-strong)}
 .skdir-btn.danger:hover{color:var(--red);border-color:var(--red)}

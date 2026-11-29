@@ -144,13 +144,7 @@ import type { PerCallModelSetting, PerCallModelView } from "../per_call_model.ts
 export interface ResultWindowView { setting: ResultWindowSetting; model: string; contextTokens: number | null; window: ResultWindow | null }
 import type { AskExtrasView, AskReplyView, AskTurnView } from "./ask_lucid_panel.ts"; // P-ASKLUCID.1 (ADR-0581): types only
 import { pathFileName, type ImageModelsView } from "./ask_image_card.ts"; // P-ASKLUCID.9 (ADR-0600): pure
-/** P-BUDDY.1 (ADR-0667): the floating Agent buddy. `main` rides the main composer, `lane` a Fleet lane card. */
-export type BuddySurface = "main" | "lane";
-/** One recommendation: a one-line `title` (<= 80 chars) and a `prompt` (<= 600 chars) a parallel agent could run. */
-export interface BuddyIdea { id: string; title: string; prompt: string }
-/** POST /api/buddy/suggest's answer. `doing` (<= 140 chars) says what the agent is doing now; at most 3 `ideas`.
- *  `withheld` = the agent's recent work failed the security scan, so no model was called. */
-export interface BuddyReply { ok: boolean; error?: string; model?: string; doing: string; ideas: BuddyIdea[]; withheld: boolean }
+import type { BuddyReply, BuddySurface } from "../agent_buddy_service.ts";
 /** P-ASKLUCID.9 (ADR-0600): POST /api/image/edit's answer. `path` is the saved file under ~/.omp/ask-lucid/images. */
 export type ImageEditView = { ok: true; path: string; mimeType: string; model: string; provider: string } | { ok: false; error: string };
 import type { NativePickResult } from "../native_dialog.ts"; // P-FS.2 (ADR-0265): backend-opened OS folder dialog
@@ -230,16 +224,7 @@ export interface MemorySnapshot {
   aiLoc: AiLocSummary | null; // P-LOC.2 (ADR-0031): AI-authored lines per model/repo/identity
 }
 
-// P-LOC.2 (ADR-0031): AI-LOC attribution roll-up surfaced in the Memory tab.
-export interface AiLocModel { model: string; added: number; removed: number; edits: number }
-export interface AiLocRow { model: string; repo: string; identity: string; identitySource: string; edits: number; added: number; removed: number }
-export interface AiLocSummary {
-  totals: { added: number; removed: number; edits: number; models: number; repos: number };
-  byModel: AiLocModel[];
-  rows: AiLocRow[];
-  identities: string[];
-  generatedAt: string;
-}
+import type { AiLocSummary } from "../../tools/memory_data.ts";
 
 // P10.3: a live rate-limit reading probed from an API-key provider's response headers.
 export interface ProbedLimit { provider: string; label: string; used: number; remaining: number; limit: number; resetsAt: number | null }
@@ -1874,6 +1859,13 @@ function readToken(): string {
 const TOKEN = readToken();
 export const authHeaders = (extra?: Record<string, string>): Record<string, string> =>
   ({ ...(TOKEN ? { "x-lucid-token": TOKEN } : {}), ...extra });
+
+/** Persist native skill governance; unlike fail-soft reads, a failed save must block the caller. */
+export async function saveNativeSkillOverrides(overrides: Record<string, boolean>): Promise<void> {
+  const response = await fetch("/api/skills", { method: "POST", headers: authHeaders({ "content-type": "application/json" }), body: JSON.stringify({ overrides }) });
+  const result = await response.json() as { ok?: boolean; error?: string } | null;
+  if (!response.ok || !result?.ok) throw new Error(result?.error || "Could not save native skill settings");
+}
 
 async function getData(path: string): Promise<any> {
   try { return (await (await fetch(path, { cache: "no-store", headers: authHeaders() })).json())?.data ?? null; } catch { return null; }

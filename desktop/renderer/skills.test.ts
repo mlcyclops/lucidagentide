@@ -9,7 +9,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { bundledSkillsByUsage, INSTALLED_SKILLS, installedSkills, isSkillEnabled, setSkillEnabled } from "./skills.ts";
+import { bundledSkillsByUsage, INSTALLED_SKILLS, installedSkills, isSkillEnabled, setSkillEnabled, syncNativeSkillOverrides } from "./skills.ts";
 import { skillKey } from "../skills_gov.ts";
 import { BUILD_FLAVORS } from "../build_flavor.ts";
 
@@ -58,6 +58,20 @@ describe("setSkillEnabled — persist + fail-closed on flagged", () => {
     expect(isSkillEnabled(key, "quarantined")).toBe(false);
     expect(store.has("lucid.skill-enabled")).toBe(false); // nothing written
   });
+});
+
+test("native overrides sync to the engine and failed saves remain retryable", async () => {
+  const calls: Record<string, boolean>[] = [];
+  setSkillEnabled("builtin:comparison-report", "trusted", false);
+  await expect(syncNativeSkillOverrides(async overrides => { calls.push(overrides); throw new Error("disk full"); })).rejects.toThrow("disk full");
+  const save = async (overrides: Record<string, boolean>) => { calls.push(overrides); };
+  await syncNativeSkillOverrides(save);
+  expect(calls).toEqual([{"builtin:comparison-report":false}, {"builtin:comparison-report":false}]);
+  await syncNativeSkillOverrides(save);
+  expect(calls).toHaveLength(2);
+  setSkillEnabled("builtin:comparison-report", "trusted", true);
+  await syncNativeSkillOverrides(save);
+  expect(calls.at(-1)).toEqual({});
 });
 
 describe("bundledSkillsByUsage: a disabled built-in never surfaces", () => {

@@ -13,7 +13,7 @@
 //       being hunted for inside the Memory panel.
 
 import { aiLocHasData } from "../ailoc_view.ts";
-import type { AiLocSummary } from "../renderer/bridge.ts";
+import type { AiLocSummary } from "../../tools/memory_data.ts";
 
 const fail = (msg: string): never => { console.error(`FAIL: ${msg}`); process.exit(1); };
 const ok = (msg: string): void => console.log(`   ${msg} ✓`);
