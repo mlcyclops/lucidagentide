@@ -28902,3 +28902,19 @@ Tests:
   - the packaged-layout test and the scanner test over the vendored files;
   - an overlay test that the user's own `customDirectories` survive and a disabled skill lands in `ignoredSkills`;
   - `demo_p_skill_shop1.mjs` against a QA engine: the Skills directory lists four Built-in skills with their files, and `/skill:comparison-report` builds and lint-checks a report from the shipped template, with the exec prompts shown.
+
+## ADR-0703 -- P-WORLDS.3: complete the interrupted state worlds and publish honest next-release previews (2026-11-28, Accepted)
+
+**Context.** The interrupted build left ten partial state directories, several with their base world's manifest ID. The owner requested completion, next-release Plugins cards, current and coming screenshots on the website and README, beta.2 download pointers, Comparison Shopping, and a portable Windows development kit.
+
+**Decision.**
+- Complete New York, Pennsylvania, Illinois, Ohio, Georgia, North Carolina, Michigan, New Jersey, Virginia and Washington as separate API v2 world packages. Reuse the existing world host and signed package builder. Keep stable `world-<state>` IDs and remove obsolete fork files.
+- Show all ten as Coming next release, never purchasable or Sponsor-selectable before release. The existing forty released worlds remain available. Package QA and screenshot capture do not themselves publish or price a world.
+- Reuse the real-UI package harness for import, scene drawing, throws, storms, options, samples and filmed previews. The new drawer proof checks actual served bytes, hit targets and spacing in narrow/wide and light/dark layouts.
+- Link the published v2.7.2-beta.2 prerelease and its real assets separately from stable downloads. Label screenshots by the release they depict. Upcoming screenshots come from the working scenes or generated report, not mockups.
+- The source package named in ADR-0702 is unavailable on this workstation and was not found in the recorded remote. Implement the four skills as original first-party BUSL-1.1 source at `skills/builtin/comparison-shopping`, not a fabricated MIT vendor copy. Its provenance file records this deviation. ADR-0702's MIT re-vendoring and byte-identity requirements do not apply to this original implementation.
+- Retain native omp custom-directory discovery, packaging, fail-closed Unicode scanning and existing trust governance. Load effective settings through omp's read-only settings API, preserving supported provider arrays. Each built-in has an independent source root containing its matching inner skill folder. Disabling it omits that root, never a raw name in `ignoredSkills`; same-name user skills remain available. Management discovery includes all roots, while launchers use enabled native invocation names mapped by source path. Native collision handling may retain a namespaced plugin copy; preserve that behavior rather than inventing a selective plugin-ignore mechanism.
+- The original Amazon skill guides approved browser research and owner-authorized cart recovery. It does not claim the unavailable upstream relay or checkout-preview helpers. Orders, payment changes, sign-in and CAPTCHA solving remain forbidden. Price watches alert only. Report examples explicitly use illustrative, non-live data.
+- The Windows transfer kit remains outside the repositories at `D:\LUCID-AGENT-DEPENDANCIES`. Installer digests and recovery instructions accompany it. Credentials and publisher private keys are transferred separately, not bundled.
+
+**Consequences.** Next-release previews remain honest while signed packages and native skill integration can be exercised before a release cut. The beta.2 installer does not contain these new features. Website deployment and source commits are separate from publishing a new desktop release.

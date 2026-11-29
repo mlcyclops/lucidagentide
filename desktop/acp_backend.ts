@@ -65,7 +65,7 @@ import { observeToolCall } from "./repo_probe.ts"; // P-REPO.1 (ADR-0406): which
 import { userTurnedSandboxOff } from "./sandbox_control.ts"; // P-SANDBOX.12 (ADR-0390)
 import { loadGrants, managedPolicyFolderPlan, saveGrants, setPending, type GrantMode } from "./sandbox_grants.ts"; // P-SANDBOX.8: user-approved directory grants
 import { caps } from "../harness/runs/profiles.ts";
-import { recommendCheckerModel, resolveCheckerModel, resolveGovernedModel, withSeenModels, type ModelOption } from "./checker_model.ts";
+import { recommendCheckerModel, resolveCheckerModel, resolveGovernedModel, withSeenModels, type ModelOption, type ModelResolution } from "./checker_model.ts";
 import { enclaveHostSet, enclaveProviderSet, isAsksageRouted, isLockdownRoutable, lockdownEgressExempt, LOCKDOWN_SWITCH_FAILED_ERROR } from "./lockdown_route.ts"; // CUI lockdown: AskSage + DGX enclave routes
 import { resolveStartupModel } from "./startup_model.ts"; // P-MODEL.1 (ADR-0250): fresh-session picker default
 import { isLocalModel, providerAllowedOnPlatform, providerPrefixOf } from "./renderer/model_families.ts"; // P-MODEL.6: platform-bound providers
@@ -104,6 +104,7 @@ import type { SecretRequestView } from "./secret_intake_view.ts"; // P-SECRET-IN
 import { gateDenyReason } from "./gate_audit.ts";
 import { type ElicitationAnswer, type ExecChoice, type ExecClass, EXEC_TOOLS, askToolName, classifyCommand, classifyEval, elicitationAnswer, elicitationOptions, execCommand, execStore, execVerdict, recordExec } from "./exec_policy.ts";
 import { toolFailureCommand, toolFailureDetail, toolFailureReason } from "./tool_failure.ts";
+import { writeShoppingSkillsOverlay } from "./shopping_skills.ts";
 
 // P-EGRESS.1 (ADR-0062): the network-reaching tools omp is told to PROMPT for (acp_config.yml). When omp
 // requests permission for one of these, the desktop shows the per-website approval dialog instead of
@@ -275,7 +276,7 @@ const ACP_CONFIG = repoAsset("harness", "omp", "acp_config.yml");
  *  omp deep-merges later files over earlier ones. If the overlay cannot be written, refuse to spawn: with a
  *  saved TYPESAFE_API_KEY, omp's default `auto` would route judgments to api.typesafe.ai, which under
  *  lockdown is CUI backflow, so "could not pin" must never degrade to "unpinned". */
-function ompConfigArgs(): string[] {
+async function ompConfigArgs(workspace: string = currentWorkspace()): Promise<string[]> {
   const args = existsSync(ACP_CONFIG) ? ["--config", ACP_CONFIG] : [];
   const overlay = judgmentOverlayFile();
   const plan = judgePlan();
@@ -298,7 +299,7 @@ function ompConfigArgs(): string[] {
   // global config.yml cannot reopen what lockdown or org policy closed. A write failure throws, like the others.
   const perCallFile = perCallModelOverlayFile();
   writePerCallModelOverlay(perCallFile, perCallModelView().effective);
-  return [...args, "--config", overlay, "--config", roles, "--config", windowFile, "--config", perCallFile];
+  return [...args, "--config", overlay, "--config", roles, "--config", windowFile, "--config", perCallFile, "--config", await writeShoppingSkillsOverlay(workspace)];
 }
 
 /** P-MODEL.11 (ADR-0602): the stored per-call model choice under the LIVE lock and managed model policy. One
@@ -432,7 +433,7 @@ async function ompProbeAsync(candidate: string): Promise<boolean | "timeout"> {
  *  agent-builder / slash-command / fleet_status - a lane has no canvas, and a lane calling fleet_status
  *  would recurse). ONE source of truth for the gate path lives in this file, so a lane can never spawn
  *  ungated by path drift. */
-export function fleetLaneArgv(): { cmd: string; args: string[] } {
+export async function fleetLaneArgv(workspace: string = currentWorkspace()): Promise<{ cmd: string; args: string[] }> {
   // P-GATE-PATH.1 (ADR-0356): no gate on disk means no gated lane. REFUSE, never spawn ungated:
   // FleetLaneManager.spawn turns this into a named refusal on the lane card.
   if (!GATE) throw new Error(gateRefusal());
@@ -441,7 +442,7 @@ export function fleetLaneArgv(): { cmd: string; args: string[] } {
   const artifactToolArgs = existsSync(ARTIFACT_TOOLS_EXT) ? ["-e", ARTIFACT_TOOLS_EXT] : []; // P-CAP.1a (ADR-0589)
   const ownArgs = [...(existsSync(CHECKIN_EXT) ? ["-e", CHECKIN_EXT] : []), ...(existsSync(COMMIT_GATE_EXT) ? ["-e", COMMIT_GATE_EXT] : [])]; // P-OWN.1
   const redactArgs = existsSync(VAULT_REDACT_EXT) ? ["-e", VAULT_REDACT_EXT] : []; // last: see VAULT_REDACT_EXT
-  const argv = [ompBin(), "acp", "-e", GATE, ...mcpGateArgs, "-e", ASKSAGE, "-e", AZURE_ENTRA, ...artifactToolArgs, ...interjectArgs, ...ownArgs, ...STREAM_BEAT_ARGS, ...redactArgs, ...ompConfigArgs(), "--append-system-prompt", `${DELEGATION_POLICY}\n\n${BUILD_POLICY}`];
+  const argv = [ompBin(), "acp", "-e", GATE, ...mcpGateArgs, "-e", ASKSAGE, "-e", AZURE_ENTRA, ...artifactToolArgs, ...interjectArgs, ...ownArgs, ...STREAM_BEAT_ARGS, ...redactArgs, ...(await ompConfigArgs(workspace)), "--append-system-prompt", `${DELEGATION_POLICY}\n\n${BUILD_POLICY}`];
   return { cmd: argv[0]!, args: argv.slice(1) };
 }
 
@@ -1147,7 +1148,7 @@ class Backend {
         // user sees the refusal in chat and `this.starting` is cleared for a retry after a repair.
         if (!GATE) throw new Error(gateRefusal());
         // P-BOOTPERF.1 (ADR-pending): probe omp off the event loop; the engine keeps serving meanwhile.
-        const ompArgv = [await ompBinAsync(), "acp", "-e", GATE, ...mcpGateArgs, "-e", ASKSAGE, "-e", AZURE_ENTRA, ...previewArgs, ...codegraphArgs, ...knowledgeArgs, ...artifactToolArgs, ...agentBuilderArgs, ...slashCmdArgs, ...fleetArgs, ...sandboxGrantArgs, ...interjectArgs, ...ownArgs, ...browserArgs, ...secretArgs, ...designArgs, ...driftArgs, ...openfilmArgs, ...img2threejsArgs, ...toolMetaArgs, ...judgmentArgs, ...STREAM_BEAT_ARGS, ...redactArgs, ...ompConfigArgs(), "--append-system-prompt", appendedPolicy];
+        const ompArgv = [await ompBinAsync(), "acp", "-e", GATE, ...mcpGateArgs, "-e", ASKSAGE, "-e", AZURE_ENTRA, ...previewArgs, ...codegraphArgs, ...knowledgeArgs, ...artifactToolArgs, ...agentBuilderArgs, ...slashCmdArgs, ...fleetArgs, ...sandboxGrantArgs, ...interjectArgs, ...ownArgs, ...browserArgs, ...secretArgs, ...designArgs, ...driftArgs, ...openfilmArgs, ...img2threejsArgs, ...toolMetaArgs, ...judgmentArgs, ...STREAM_BEAT_ARGS, ...redactArgs, ...(await ompConfigArgs()), "--append-system-prompt", appendedPolicy];
         const spawnPlan = await this.resolveSandboxPlan(ompArgv);
         // P-INTERJECT.1: the master session drains operator notes addressed to "master".
         // P-SANDBOX.16 (ADR-0397): a git the host never put on PATH (MinGit, scoop, GitHub Desktop's copy)
@@ -2585,7 +2586,7 @@ class Backend {
    *  (the scheduled-automation path calls it too). A denied model is swapped for a permitted one;
    *  `{ ok:false }` ⇒ the caller must REFUSE, never route denied. Unlocked + unmanaged ⇒ the desired model
    *  passes through unchanged. */
-  resolveAgentRunModel(desired: string): { ok: boolean; model?: string; error?: string } {
+  resolveAgentRunModel(desired: string): ModelResolution {
     return resolveGovernedModel(this.asksageLocked(), managedConfig().config?.models, desired || "haiku", this.modelOptionValues(), this.enclaveProviders());
   }
 
@@ -2593,7 +2594,7 @@ class Backend {
    *  (undefined = omp's default) exactly as before. Lock on: ALWAYS an explicit allowed model (the caller's,
    *  else the active one, clamped like a turn: AskSage or a user-lock enclave provider), or `{ ok:false }`.
    *  PUBLIC so a route can report the refusal before spending a request (dev.ts /api/explain). */
-  completionModel(requested: string | undefined): { ok: boolean; model?: string; error?: string } {
+  completionModel(requested: string | undefined): ModelResolution {
     if (!this.asksageLocked()) return { ok: true, model: requested };
     return resolveGovernedModel(true, managedConfig().config?.models, requested || this.activeModel(), this.modelOptionValues(), this.enclaveProviders());
   }
@@ -3086,7 +3087,7 @@ class Backend {
           if (!GATE) { console.error(`[acp:util] ${gateRefusal()}`); return null; }
           // Security review residual: the util child inherits the engine env (global provider keys, credential
           // env) and runs real tools, so it gets the same fail-closed redaction hook as master and lanes, last.
-          const acp = spawned = new ACPClient(ompBin(), ["acp", "-e", GATE, "-e", ASKSAGE, "-e", AZURE_ENTRA, ...(existsSync(PREVIEW_EXT) ? ["-e", PREVIEW_EXT] : []), ...(existsSync(VAULT_REDACT_EXT) ? ["-e", VAULT_REDACT_EXT] : []), ...ompConfigArgs()], currentWorkspace(), vaultRedactEnv({}));
+          const acp = spawned = new ACPClient(ompBin(), ["acp", "-e", GATE, "-e", ASKSAGE, "-e", AZURE_ENTRA, ...(existsSync(PREVIEW_EXT) ? ["-e", PREVIEW_EXT] : []), ...(existsSync(VAULT_REDACT_EXT) ? ["-e", VAULT_REDACT_EXT] : []), ...(await ompConfigArgs())], currentWorkspace(), vaultRedactEnv({}));
           // A util completion is TEXT-ONLY: collect assistant text into the active sink, ignore everything
           // else (no tool calls, no permissions, no gate-block surfacing — that's the chat connection's job).
           acp.onNotify = (method: string, params: any) => {

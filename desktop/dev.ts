@@ -201,7 +201,7 @@ import { parseQuestion, sanitizeHistory } from "./ask_lucid.ts"; // P-ASKLUCID.1
 import { answerAskLucid, NOTHING_SEEN } from "./ask_lucid_service.ts"; // P-ASKLUCID.1 (ADR-0581)
 import { parseBuddyRequest, suggestForBuddy } from "./agent_buddy_service.ts"; // P-BUDDY.1 (ADR-0667)
 import { recommendBuddyModel } from "./checker_model.ts"; // P-BUDDY.1: the buddy's mid-tier model
-import type { BuddyReply } from "./renderer/bridge.ts"; // P-BUDDY.1: types only
+import type { BuddyReply } from "./agent_buddy_service.ts"; // P-BUDDY.1: shared API contract
 import { ATTACH_DISABLED, attachmentsPromptBlock, describeStaged, parseAttachmentIds, removeStagedAttachment, stageAttachment, sweepAttachments, withAttachmentBlock, withAttachmentReference, type AttachDeps } from "./attachments.ts"; // P-ATTACH.1 (ADR-0598)
 import { managedAttachmentPolicy } from "./managed_config.ts"; // P-ATTACH.1 (ADR-0598)
 import { scanAndDecideLarge } from "../harness/security/large_scan.ts"; // P-ATTACH.1: a whole file's text, chunked
@@ -483,6 +483,7 @@ import { asksageConfig, listDatasets, listPersonas, monthlyTokens, scanPersona, 
 import { NetProbe } from "./net_probe.ts"; // P-NETSTAT.1 (ADR-0423): the status-bar network indicator's probe
 import { probeTargetFor } from "./renderer/net_status.ts"; // P-NETSTAT.1: fixed model -> provider-host table (pure)
 import { inspectSkill, listSkills, removeSkill, rescanSkill } from "./skills_data.ts"
+import { builtinSkillOverrides, normalizeBuiltinSkillOverrides, setBuiltinSkillOverrides } from "./shopping_skills.ts";
 import { intelNews } from "./intel_news.ts"; // P-TRIV.3 (ADR-0176): the executive Trivia Wire's news feed
 import { seedTrivia } from "./trivia_seed.ts"; // P-TRIV.4 (ADR-0191): AI re-seed the Trivia Wire (scanned, tool-free)
 import { detectElectronApp, electronLaunchPlan } from "./preview_electron.ts"; // P-PREVIEW.7 (ADR-0179)
@@ -5982,6 +5983,15 @@ return Bun.serve({
           },
         );
         return json({ ok: true, data });
+      }
+      if (p === "/api/skills" && req.method === "POST") {
+        const b = await readBody<{ overrides?: unknown }>(req);
+        const overrides = normalizeBuiltinSkillOverrides(b.overrides);
+        if (JSON.stringify(overrides) === JSON.stringify(builtinSkillOverrides())) return json({ ok: true, data: { changed: false } });
+        if (backend.turnStatus()?.running) return Response.json({ ok: false, error: "Stop the active turn before changing native skills." }, { status: 409 });
+        const changed = setBuiltinSkillOverrides(overrides);
+        if (changed) backend.restart(); // next master/util spawn reloads native discovery
+        return json({ ok: true, data: { changed } });
       }
       if (p === "/api/skills") return json({ ok: true, data: await listSkills() });
       // P-SKILL.1 (ADR-0045): gated drop-import. Each dropped .md is scanned fail-closed; clean ones

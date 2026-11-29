@@ -15,6 +15,7 @@ import {
 import type { Entitlement, GovAccessStatus } from "../../harness/market/entitlement.ts";
 
 const NOW = "2026-10-31T12:00:00.000Z";
+const COMING_WORLDS = ["world-new-york", "world-pennsylvania", "world-illinois", "world-ohio", "world-georgia", "world-north-carolina", "world-michigan", "world-new-jersey", "world-virginia", "world-washington"];
 const facts = (over: Partial<CardFacts> = {}): CardFacts =>
   ({ signedIn: true, entitlement: null, gov: "none", installedVersion: null, busy: false, nowIso: NOW, ...over });
 const owned = (over: Partial<Entitlement> = {}): Entitlement => ({ packId: "x", state: "active", method: "card", ...over });
@@ -83,6 +84,17 @@ const CONTRACT: Record<string, { section: "civilian" | "government"; lookupKey: 
   "world-florida": { section: "civilian", lookupKey: "PLG-WORLD-FLORIDA-OTF" },
   "world-texas": { section: "civilian", lookupKey: "PLG-WORLD-TEXAS-OTF" },
   "world-california": { section: "civilian", lookupKey: "PLG-WORLD-CALIFORNIA-OTF" },
+  // P-WORLDS.3 (ADR-0703): ten more state worlds, New York to Washington.
+  "world-new-york": { section: "civilian", lookupKey: "PLG-WORLD-NEWYORK-OTF" },
+  "world-pennsylvania": { section: "civilian", lookupKey: "PLG-WORLD-PENNSYLVANIA-OTF" },
+  "world-illinois": { section: "civilian", lookupKey: "PLG-WORLD-ILLINOIS-OTF" },
+  "world-ohio": { section: "civilian", lookupKey: "PLG-WORLD-OHIO-OTF" },
+  "world-georgia": { section: "civilian", lookupKey: "PLG-WORLD-GEORGIA-OTF" },
+  "world-north-carolina": { section: "civilian", lookupKey: "PLG-WORLD-NORTHCAROLINA-OTF" },
+  "world-michigan": { section: "civilian", lookupKey: "PLG-WORLD-MICHIGAN-OTF" },
+  "world-new-jersey": { section: "civilian", lookupKey: "PLG-WORLD-NEWJERSEY-OTF" },
+  "world-virginia": { section: "civilian", lookupKey: "PLG-WORLD-VIRGINIA-OTF" },
+  "world-washington": { section: "civilian", lookupKey: "PLG-WORLD-WASHINGTON-OTF" },
   // P-WORLDS.STORE1: the two Lucid Agent World Packs, the backend's bundle catalog ids and Stripe lookup keys.
   "bundle-sponsor": { section: "civilian", lookupKey: "BND-WORLDS-SPONSOR-OTF" },
   "bundle-patron": { section: "civilian", lookupKey: "BND-WORLDS-PATRON-OTF" },
@@ -146,16 +158,19 @@ describe("decideCardAction", () => {
       "agentictrade187", "bundle-patron", "bundle-sponsor", "myhome", "pathfinder", "quantum-cloak", "world-baseball", "world-basketball",
       "world-boot-camp", "world-bowling", "world-california", "world-chef-showdown", "world-christmas", "world-circus", "world-construction",
       "world-cyber-ops", "world-dog-show", "world-esports", "world-extreme-sports", "world-farm", "world-field-exercise", "world-figure-skating",
-      "world-flight-deck", "world-flight-line", "world-florida", "world-football", "world-golf", "world-grand-prix", "world-hockey",
-      "world-horse-racing", "world-hospital", "world-magic-show", "world-orbital-ops", "world-sea-rescue", "world-soccer",
+      "world-flight-deck", "world-flight-line", "world-florida", "world-football", "world-golf", "world-grand-prix",
+      "world-hockey", "world-horse-racing", "world-hospital", "world-magic-show", "world-orbital-ops", "world-sea-rescue", "world-soccer",
       "world-special-operations", "world-st-patricks", "world-summer-games", "world-swim-dive", "world-talent-show", "world-tennis", "world-texas",
       "world-university", "world-valentines", "world-wave-riders", "world-winter-games",
     ]);
-    expect(unavailable.map((p) => p.id).sort()).toEqual(["homeschooltutor", "lucid-meeting-hub", "rapid-survey", "remote-spokes", "tactical-genai-trainer"]);
+    expect(unavailable.map((p) => p.id).sort()).toEqual(["homeschooltutor", "lucid-meeting-hub", "rapid-survey", "remote-spokes", "tactical-genai-trainer", ...COMING_WORLDS].sort());
   });
 
   test("an unavailable plugin is Coming soon whatever the facts: never Buy, Request access, Install or Update", () => {
-    for (const p of unavailable) for (const f of everyFacts()) expect(decideCardAction(p, f)).toEqual({ kind: "coming-soon" });
+    for (const p of unavailable) for (const f of everyFacts()) {
+      expect(decideCardAction(p, f)).toEqual({ kind: "coming-soon" });
+      expect(decideCardAction(p, { ...f, sponsor: owned({ packId: SPONSOR_PACK_ID, creditsRemaining: 6, creditsUntil: "2029-11-01T00:00:00.000Z" }) })).toEqual({ kind: "coming-soon" });
+    }
     expect(cardActionLabel({ kind: "coming-soon" })).toBe("Coming soon");
   });
 
@@ -230,19 +245,24 @@ describe("Lucid Agent Worlds (ADR-0648)", () => {
     expect(priceLabel(sold.find((p) => p.id === "pathfinder")!)).toBe("One-time $29.99");
   });
 
-  test("the forty worlds are civilian, on sale, grouped under Lucid Agent Worlds, with world-<key> ids", () => {
+  test("fifty civilian world cards include forty released and ten coming next release", () => {
+    expect(worlds.filter((p) => p.available)).toHaveLength(40);
+    expect(worlds.filter((p) => !p.available)).toHaveLength(10);
     expect(worlds.map((p) => p.id).sort()).toEqual([
       "world-baseball", "world-basketball", "world-boot-camp", "world-bowling", "world-california", "world-chef-showdown", "world-christmas",
       "world-circus", "world-construction", "world-cyber-ops", "world-dog-show", "world-esports", "world-extreme-sports", "world-farm",
-      "world-field-exercise", "world-figure-skating", "world-flight-deck", "world-flight-line", "world-florida", "world-football", "world-golf",
-      "world-grand-prix", "world-hockey", "world-horse-racing", "world-hospital", "world-magic-show", "world-orbital-ops", "world-sea-rescue",
-      "world-soccer", "world-special-operations", "world-st-patricks", "world-summer-games", "world-swim-dive", "world-talent-show", "world-tennis",
-      "world-texas", "world-university", "world-valentines", "world-wave-riders", "world-winter-games",
+      "world-field-exercise", "world-figure-skating", "world-flight-deck", "world-flight-line", "world-florida", "world-football", "world-georgia",
+      "world-golf", "world-grand-prix", "world-hockey", "world-horse-racing", "world-hospital", "world-illinois", "world-magic-show",
+      "world-michigan", "world-new-jersey", "world-new-york", "world-north-carolina", "world-ohio", "world-orbital-ops", "world-pennsylvania",
+      "world-sea-rescue", "world-soccer", "world-special-operations", "world-st-patricks", "world-summer-games", "world-swim-dive",
+      "world-talent-show", "world-tennis", "world-texas", "world-university", "world-valentines", "world-virginia", "world-washington",
+      "world-wave-riders", "world-winter-games",
     ]);
     for (const p of worlds) {
       expect(p.group).toBe(WORLDS_GROUP);
       expect(p.section).toBe("civilian");
-      expect(p.available).toBe(true);
+      expect(p.available).toBe(!COMING_WORLDS.includes(p.id));
+      if (COMING_WORLDS.includes(p.id)) expect(p.kicker).toBe("Coming next release");
       expect(p.id).toMatch(/^world-[a-z0-9-]+$/);
       expect(p.lookupKey).toMatch(/^PLG-WORLD-[A-Z]+-OTF$/);
     }

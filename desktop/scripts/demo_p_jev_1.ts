@@ -70,17 +70,17 @@ try {
 
   // (4) the argv + overlay bytes follow the LIVE lock state.
   setAsksage({ only: true });
-  const lockedArgs = fleetLaneArgv().args;
+  const lockedArgs = (await fleetLaneArgv()).args;
   const overlay = judgmentOverlayFile();
   const cfgIdx = lockedArgs.reduce<number[]>((acc, a, i) => (a === "--config" ? [...acc, i] : acc), []);
   check("argv carries the LUCID overlay as the LAST --config (deep-merges over the isolation overlay)", cfgIdx.length >= 1 && lockedArgs[cfgIdx[cfgIdx.length - 1]! + 1] === overlay);
   const lockedOverlay = readFileSync(overlay, "utf8");
   check("lockdown ON + typesafe saved -> the judge role never names Jev", !lockedOverlay.includes("typesafe/jev-latest") && lockedOverlay.includes("modelRoles:") && !lockedOverlay.includes("judgmentProvider"));
   setAsksage({ only: false });
-  fleetLaneArgv();
+  await fleetLaneArgv();
   check("lockdown OFF -> the judge role is Jev first again", readFileSync(overlay, "utf8").includes('judge: "typesafe/jev-latest"'));
   setJudgmentProvider("none");
-  fleetLaneArgv();
+  await fleetLaneArgv();
   const noneOverlay = readFileSync(overlay, "utf8");
   check("none -> a judge selector nothing matches and an empty fallback chain (omp's @tiny default cannot pick a local model)", noneOverlay.includes('judge: "lucid-none/none"') && noneOverlay.includes("judge: []"));
   check("overlay lives beside the settings file (isolation seam covers it)", overlay.startsWith(dir));

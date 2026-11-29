@@ -23,7 +23,8 @@ import { esc } from "./format.ts";
 import { icon } from "./icons.ts";
 import { baseTier, pollDelay, type PerfTier } from "./perf_tier.ts";
 import { nodeOnStage } from "./preview_curtain.ts"; // P-PREVIEW.CHIPOFF1: one off-stage rule for buddies and chips
-import type { BuddyIdea, BuddyReply, BuddySurface, FleetStatusView } from "./bridge.ts";
+import type { BuddyIdea, BuddyReply, BuddySurface } from "../agent_buddy_service.ts";
+import type { FleetStatusView } from "./bridge.ts";
 import { setTip, type ToastOpts } from "./ui.ts";
 import { tipValue } from "./tip_text.ts";
 

@@ -15,7 +15,7 @@
 // Ids are stable forever (AGENTS.md invariant 9) and double as the entitlement id (PLUGINS-CONTRACT).
 
 import { decidePackAction, isEntitled, type Entitlement, type GovAccessStatus } from "../../harness/market/entitlement.ts";
-import type { PluginGate } from "./bridge.ts";
+import type { PluginGate } from "../../harness/plugins/package.ts";
 
 export type PluginTier = "premium" | "free";
 export type PluginSection = "civilian" | "government";
@@ -143,7 +143,7 @@ export const PREMIUM_PLUGINS: PremiumPlugin[] = [
     id: PATRON_PACK_ID, name: "Patron Class", section: "civilian", group: WORLD_PACKS_GROUP, sale: "buy", lookupKey: "BND-WORLDS-PATRON-OTF", available: true, price: "$99.99",
     kicker: "Lucid Agent World Pack",
     pitch: "Every Lucid Agent World live today, plus every world released in the next 3 years, yours to keep forever. Over 100 worlds are on the roadmap, and 3 years of updates bring improved graphics, mini games and Deluxe upgrades.",
-    lucid: "Every world card turns to Install the moment the pack is yours, and each new world unlocks on its own as it is released. Worlds open in the Visualize view.",
+    lucid: "Every released world card turns to Install the moment the pack is yours, and each new world unlocks on its own as it is released. Worlds open in the Visualize view.",
     media: { loop: true, poster: "webp", glyph: "star", tone: "amber" },
   },
   {
@@ -437,6 +437,76 @@ export const PREMIUM_PLUGINS: PremiumPlugin[] = [
     pitch: "The Golden State on set: founders, surfers, stunt performers and vintners, with The Big One and a premiere on every commit.",
     lucid: "Your main agent is the film director, every fleet lane a Californian at work, and subagents run on as camera crew and production assistants. Pick the region, hoodies and light in the world's options.",
     media: { loop: true, poster: "webp", glyph: "record", tone: "cyan" },
+  },
+  {
+    id: "world-new-york", name: "New York", section: "civilian", group: WORLDS_GROUP, sale: "buy", lookupKey: "PLG-WORLD-NEWYORK-OTF", available: false, price: WORLD_PRICE,
+    kicker: "Coming next release",
+    pitch: "A brownstone avenue, harbor pier or upstate fall lake: cab drivers, food-cart vendors, stage performers and traders, with a Snow Day and a ticker-tape parade on every commit.",
+    lucid: "Your main agent is the brownstone mayor, every fleet lane a New Yorker at work, and subagents arrive as bike messengers and city pigeons. Toss pizza, bagels and pretzels, or play Crosstown Cab.",
+    media: { loop: true, poster: "webp", glyph: "layout", tone: "amber" },
+  },
+  {
+    id: "world-pennsylvania", name: "Pennsylvania", section: "civilian", group: WORLDS_GROUP, sale: "buy", lookupKey: "PLG-WORLD-PENNSYLVANIA-OTF", available: false, price: WORLD_PRICE,
+    kicker: "Coming next release",
+    pitch: "Steel rivers, farmland and a colonial square: steelworkers, farmers, griddle cooks and colonial guides, with an Ice Storm and a groundhog bell on every commit.",
+    lucid: "Your main agent is the riverside foreman, every fleet lane a Keystone State local, and subagents arrive as mill apprentices and groundhogs. Toss pretzels, cheesesteaks and whoopie pies, or play Keystone Griddle.",
+    media: { loop: true, poster: "webp", glyph: "toolbox", tone: "blue" },
+  },
+  {
+    id: "world-ohio", name: "Ohio", section: "civilian", group: WORLDS_GROUP, sale: "buy", lookupKey: "PLG-WORLD-OHIO-OTF", available: false, price: WORLD_PRICE,
+    kicker: "Coming next release",
+    pitch: "A Lake Erie boardwalk, factory riverfront or covered-bridge farm: coaster engineers, guitarists, tire workers and walleye fishers, with a Lake Erie Squall and a coaster-loop commit.",
+    lucid: "Your main agent is the bicycle-workshop inventor, every fleet lane an Ohioan at work, and subagents arrive as workshop apprentices and buckeye mascots. Toss buckeye candy, chili spaghetti and corn dogs; a biplane flyover celebrates each commit.",
+    media: { loop: true, poster: "webp", glyph: "gauge", tone: "amber" },
+  },
+  {
+    id: "world-georgia", name: "Georgia", section: "civilian", group: WORLDS_GROUP, sale: "buy", lookupKey: "PLG-WORLD-GEORGIA-OTF", available: false, price: WORLD_PRICE,
+    kicker: "Coming next release",
+    pitch: "A mossy historic square, peach orchard or downtown skyline: growers, film-set grips, peanut farmers and city coders, with a Pollen Cloud and a glowing peach drop on every commit.",
+    lucid: "Your main agent is the sweet-tea porch host, every fleet lane a Georgian at work, and subagents arrive as orchard pickers and peach-colored songbirds. Toss peaches, boiled peanuts and pecan pie under sunny or firefly skies.",
+    media: { loop: true, poster: "webp", glyph: "star", tone: "amber" },
+  },
+  {
+    id: "world-north-carolina", name: "North Carolina", section: "civilian", group: WORLDS_GROUP, sale: "buy", lookupKey: "PLG-WORLD-NORTHCAROLINA-OTF", available: false, price: WORLD_PRICE,
+    kicker: "Coming next release",
+    pitch: "Barrier-island dunes, a Blue Ridge overlook or a research park: glider pilots, pitmasters, lab scientists and banjo pickers, with a Tropical Storm and a first-flight launch on every commit.",
+    lucid: "Your main agent is the lighthouse keeper, every fleet lane a North Carolinian at work, and subagents arrive as lab interns and wild ponies. Toss hush puppies, sweet tea and pulled-pork sandwiches, and choose summer daylight or a starry night.",
+    media: { loop: true, poster: "webp", glyph: "spark", tone: "cyan" },
+  },
+  {
+    id: "world-new-jersey", name: "New Jersey", section: "civilian", group: WORLDS_GROUP, sale: "buy", lookupKey: "PLG-WORLD-NEWJERSEY-OTF", available: false, price: WORLD_PRICE,
+    kicker: "Coming next release",
+    pitch: "The Shore boardwalk, a farm diner or the Pine Barrens: diner cooks, boardwalk attendants, garden farmers and lab researchers, with a Boardwalk Squall and pier fireworks on every commit.",
+    lucid: "Your main agent is the shore diner boss, every fleet lane a Garden State local, and subagents arrive as waitstaff and seagulls. Toss pork-roll sandwiches, saltwater taffy and Jersey tomatoes as the Ferris wheel lights up.",
+    media: { loop: true, poster: "webp", glyph: "loop", tone: "cyan" },
+  },
+  {
+    id: "world-virginia", name: "Virginia", section: "civilian", group: WORLDS_GROUP, sale: "buy", lookupKey: "PLG-WORLD-VIRGINIA-OTF", available: false, price: WORLD_PRICE,
+    kicker: "Coming next release",
+    pitch: "A colonial capital, Chesapeake docks or a Blue Ridge overlook: trade reenactors, watermen, horse-country riders and apple growers, with a Thunderhead and a fife-and-drum parade on every commit.",
+    lucid: "Your main agent is the statesperson at the brick hall, every fleet lane a Virginian at work, and subagents arrive as fife-and-drum apprentices and blue crabs. Customize coats, waistcoats and bunting, and toss apples, ham biscuits and peanut pie.",
+    media: { loop: true, poster: "webp", glyph: "layout", tone: "blue" },
+  },
+  {
+    id: "world-illinois", name: "Illinois", section: "civilian", group: WORLDS_GROUP, sale: "buy", lookupKey: "PLG-WORLD-ILLINOIS-OTF", available: false, price: WORLD_PRICE,
+    kicker: "Coming next release",
+    pitch: "Lakefront towers, river drawbridges and prairie cornfields: ironworkers, train operators, deep-dish chefs and farmers, with a Polar Vortex and a drawbridge parade on every commit.",
+    lucid: "Your main agent is the architect, every fleet lane an Illinoisan at work, and subagents arrive as apprentices, city squirrels and burrowing owls. Customize work jackets and scarves, and toss deep-dish slices, hot dogs and popcorn.",
+    media: { loop: true, poster: "webp", glyph: "toolbox", tone: "blue" },
+  },
+  {
+    id: "world-michigan", name: "Michigan", section: "civilian", group: WORLDS_GROUP, sale: "buy", lookupKey: "PLG-WORLD-MICHIGAN-OTF", available: false, price: WORLD_PRICE,
+    kicker: "Coming next release",
+    pitch: "An auto plant, Great Lakes shoreline or north-woods island: autoworkers, cherry farmers, freighter deckhands and fudge makers, with a Lake-Effect Whiteout and a new car on every commit.",
+    lucid: "Your main agent is the auto foreman, every fleet lane a Michigander at work, and subagents arrive as plant apprentices, moose calves and loons. Pick the car paint and work shirts, and toss cherry pie, fudge and chili dogs.",
+    media: { loop: true, poster: "webp", glyph: "gauge", tone: "blue" },
+  },
+  {
+    id: "world-washington", name: "Washington", section: "civilian", group: WORLDS_GROUP, sale: "buy", lookupKey: "PLG-WORLD-WASHINGTON-OTF", available: false, price: WORLD_PRICE,
+    kicker: "Coming next release",
+    pitch: "A rainy waterfront market, evergreen forest or sunny orchard: baristas, apple pickers, salmon fishers and cloud engineers, with an Atmospheric River and an orca breach on every commit.",
+    lucid: "Your main agent is the ferry captain, every fleet lane a Northwest local, and subagents arrive as fishmonger apprentices and orca calves. Customize flannel and ferry colors, toss apples, coffee and salmon, or play Salmon Run.",
+    media: { loop: true, poster: "webp", glyph: "refresh", tone: "green" },
   },
   {
     id: "leaps", name: "LEAPS", section: "civilian", sale: "link",
