@@ -30,8 +30,10 @@ const UNKNOWN: &str = "unknown path";
 /// POST /v1/chat/keys's limit: a web session's JSON body is read once, for its checks.
 const BODY_MAX: usize = 1024 * 1024;
 /// WA-1 section 7.4: the routes a web port session runs (`/w/v1/<path>` -> `/v1/<path>`), exact paths.
-const WEB_GET: [&str; 17] = [
+const WEB_GET: [&str; 18] = [
     "/v1/whoami", "/v1/inbox", "/v1/events", "/v1/dm/history", "/v1/channels", "/v1/channels/history", "/v1/room/captions", "/v1/files/get", "/v1/files/list", "/v1/chat/devices", "/v1/chat/keys", "/v1/chat/log", "/v1/crl",
+    // TB-1 3.1 (a web session does not report held intermediates: 3.2 as amended)
+    "/v1/ca/intermediates",
     "/v1/org/policy", "/v1/lobby", "/v1/lobby/wait", "/v1/emoji/file",
 ];
 const WEB_POST: [&str; 31] = [

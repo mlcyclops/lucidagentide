@@ -134,19 +134,19 @@ pub(crate) const CAPTIONER_URI: &str = "urn:lucid-meet:captioner";
 pub(crate) const WEB_URI: &str = "urn:lucid-meet:device-kind:web";
 const KIND_URIS: [(&str, &str); 7] = [("connector", m::CONNECTOR_URI), ("app", APP_URI), ("archive", ARCHIVE_URI), ("sso", SSO_URI), ("console", m::CONSOLE_URI), ("captioner", CAPTIONER_URI), ("web", WEB_URI)];
 /// WA-1 section 5.3: what a captioner certificate may use (anything else: 403 the words).
-const CAPTIONER_GET: [&str; 3] = ["/v1/inbox", "/v1/events", "/v1/crl"];
+const CAPTIONER_GET: [&str; 4] = ["/v1/inbox", "/v1/events", "/v1/crl", "/v1/ca/intermediates"];
 const CAPTIONER_POST: [&str; 9] = ["/v1/hello", "/v1/join", "/v1/leave", "/v1/signal", "/v1/sfu/token", "/v1/e2ee", "/v1/e2ee/keys", "/v1/e2ee/roster", "/v1/captions"];
 pub(crate) const CAPTIONER_ONLY: &str = "captioner certificates may only caption calls";
 const WEB_CERT: &str = "this certificate is for Lucid Meet on the web";
 /// Service principals are `<name>@apps.<domain>`.
 const APPS_PREFIX: &str = "apps.";
-const APP_GET: [&str; 14] = ["/v1/whoami", "/v1/crl", "/v1/org/policy", "/v1/chat/devices", "/v1/chat/keys", "/v1/chat/log", "/v1/channels/history", "/v1/dm/history", "/v1/files/get", "/v1/files/list", "/v1/apps/c/events", "/v1/org/ai", "/v1/ai/allowed", "/v1/ai/history"];
+const APP_GET: [&str; 15] = ["/v1/whoami", "/v1/crl", "/v1/ca/intermediates", "/v1/org/policy", "/v1/chat/devices", "/v1/chat/keys", "/v1/chat/log", "/v1/channels/history", "/v1/dm/history", "/v1/files/get", "/v1/files/list", "/v1/apps/c/events", "/v1/org/ai", "/v1/ai/allowed", "/v1/ai/history"];
 const APP_POST: [&str; 15] = [
     "/v1/chat/devices", "/v1/chat/keys", "/v1/chat/log", "/v1/dm", "/v1/channels/post", "/v1/chat/edit", "/v1/chat/delete", "/v1/chat/event", "/v1/files/start", "/v1/files/chunk", "/v1/files/finish", "/v1/files/delete", "/v1/apps/c/hello",
     "/v1/apps/c/ack", "/v1/apps/c/renew",
 ];
 const ARCHIVE_POST: [&str; 5] = ["/v1/chat/devices", "/v1/chat/log", "/v1/apps/c/hello", "/v1/apps/c/ack", "/v1/apps/c/renew"];
-const SSO_GET: [&str; 1] = ["/v1/crl"];
+const SSO_GET: [&str; 2] = ["/v1/crl", "/v1/ca/intermediates"];
 const SSO_POST: [&str; 13] = [
     "/v1/sso/c/hello", "/v1/sso/c/sign", "/v1/sso/c/revoke", "/v1/sso/c/org-member", "/v1/sso/c/pending-add", "/v1/sso/c/propose", "/v1/sso/c/suspend", "/v1/sso/c/unsuspend",
     "/v1/sso/c/status", "/v1/sso/c/ai-groups", "/v1/sso/c/api-check", "/v1/sso/c/persons", "/v1/sso/c/directory-status",

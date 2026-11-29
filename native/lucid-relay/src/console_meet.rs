@@ -748,8 +748,10 @@ impl MeetSection {
 
     fn signer(&self, relay: &Relay, call: &SectionCall) -> Result<Value, ApiError> {
         filters(call.query, &[])?;
-        Self::who(relay, &call.caller.email)?;
+        let who = Self::who(relay, &call.caller.email)?;
         let detail = crate::meet_console::Console::signer_detail(relay);
+        // TB-1 5: the rotation (current, previous, next, readiness, the not-ready devices), from the status just read
+        let trust = relay.hub.admin_trust("", &who, &relay.settings.client_ca).map(Value::Object).unwrap_or(Value::Null);
         let fields = ["healthy", "error", "root_mode", "not_after", "days_left", "intermediate_serial", "previous_serial", "previous_not_after", "root_not_after", "root_crl_days_left", "pending_key", "ledger_seq", "ledger_head", "policy"];
         let signer: Obj = fields.iter().filter_map(|k| detail.get(*k).map(|v| (k.to_string(), v.clone()))).collect();
         let next_update = detail.get("crls").and_then(Value::as_array).and_then(|a| a.iter().filter_map(|c| c.get("next_update").cloned()).filter(|v| !v.is_null()).min_by(|a, b| pj::py_str(a).cmp(&pj::py_str(b))));
@@ -757,6 +759,7 @@ impl MeetSection {
             "ok": true, "signer": signer,
             "crl": {"root_days_left": detail.get("root_crl_days_left").cloned().unwrap_or(Value::Null), "next_update": next_update},
             "ledger": detail.get("ledger").cloned().unwrap_or(json!([])),
+            "trust": trust,
         }))
     }
 
@@ -1296,6 +1299,15 @@ impl ProductSection for MeetSection {
         }
         if let Some(n) = pj::as_int(headline.get("days_left")).filter(|d| *d <= 30) {
             out.push(item("signer-expiring", "warn", json!({"n": n.max(0)}), "#/meet/signer"));
+        }
+        // TB-1 5: a staged signing certificate the devices are not ready for (warn; bad within 7 days of the deadline)
+        if let Some(status) = relay.hub.signer.as_ref().and_then(|s| s.snapshot()).filter(|s| s.get("rotation").is_some_and(Value::is_object)) {
+            let entries = crate::meet_hub::trust::intermediates(Some(&status), b"");
+            let view = relay.hub.trust_view(&entries, status.get("rotation"), pj::now());
+            let count = |k: &str| pj::as_int(view.get(k)).unwrap_or(0).max(0) as usize;
+            if let Some((severity, args)) = crate::meet_hub::trust::rotation_attention(&view["rotation"], count("ready"), count("total"), t.div_euclid(1000)) {
+                out.push(item("signer-rotation", severity, args, "#/meet/signer"));
+            }
         }
         // 2.4: the license gate, the upgrade period, trusted time and seats (with their banners)
         if let Ok(gate) = Self::gate(&relay) {

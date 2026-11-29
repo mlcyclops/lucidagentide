@@ -119,6 +119,7 @@
     "attention.crl-stale": "The revocation list is out of date. Ask the root holder to refresh it.",
     "attention.signer-unhealthy": "The certificate signer is not answering.",
     "attention.signer-expiring": "The signer's certificate ends in <n> days.",
+    "attention.signer-rotation": "Signing certificate rotation: <ready> of <total> devices are ready. It switches when 95% are, or on <deadline> at the latest.",
     "attention.cert-expiring": "<n> certificates end within 7 days.",
     "attention.tls-expiring": "This console's TLS certificate ends in <n> days.",
     "attention.spokes-silent": "<n> spokes have not checked in for a day.",
@@ -2003,7 +2004,7 @@
       ["relay-license-stopped", "A relay stopped for want of a license", "fleet"]]],
     ["Certificates and revocation", [
       ["crl-stale", "A revocation list is out of date"], ["signer-unhealthy", "The certificate signer is not answering"],
-      ["signer-expiring", "The signer's certificate ends soon"], ["cert-expiring", "Certificates end within 7 days"],
+      ["signer-expiring", "The signer's certificate ends soon"], ["signer-rotation", "Devices are not ready for the next signing certificate"], ["cert-expiring", "Certificates end within 7 days"],
       ["tls-expiring", "The console's TLS certificate ends soon"], ["mds-old", "The security key metadata is old"],
       ["aaguids-relaxed", "Approved key models have no FIPS certificate"], ["key-unattested", "Admins have no approved security key"]]],
     ["People and sign-in", [
@@ -4616,9 +4617,22 @@
   pages.meet_signer = async () => {
     const d = await api("GET", "meet/signer");
     const s = d.signer || {};
-    return [head(PAGE_LABEL.meet.signer), panel("Signer", Object.keys(s).length ? objPairs(s) : emptyLine(MSG.notSet)), panel("Revocation", objPairs(d.crl)),
+    return [head(PAGE_LABEL.meet.signer), panel("Signer", Object.keys(s).length ? objPairs(s) : emptyLine(MSG.notSet)), rotationPanel(d.trust), panel("Revocation", objPairs(d.crl)),
       isAdmin() ? crlUploadMeet() : null, panel(null, genericTable("Ledger, newest first", (d.ledger || []).slice(0, 100), MSG.noneYet))];
   };
+  // TB-1 5: the signing certificate rotation: current, previous and next with their expiry, readiness, the earliest
+  // switch and the deadline, and the devices that do not hold the next one yet.
+  function rotationPanel(t) {
+    if (!t) return null;
+    const ends = (c) => (c ? c.serial + ", ends " + c.not_after : MSG.none);
+    const r = t.rotation || {};
+    const rows = [["Current", ends(t.current)], ["Previous", ends(t.previous)], ["Next", ends(t.next)]];
+    if (t.next) {
+      rows.push(["Ready", t.ready + " of " + t.total + " devices hold the next one"], ["Earliest switch", r.earliest || MSG.unknown], ["Deadline", r.deadline || MSG.unknown]);
+    }
+    const notReady = (t.not_ready || []).map((x) => ({ principal: x.principal, label: x.label, "last seen": x.at }));
+    return panel("Signing certificate rotation", pairs(rows), t.next ? genericTable("Devices not ready", notReady, MSG.none) : null);
+  }
   function policyLines(p) {
     return JSON.stringify(p || {}, null, 2).split("\n");
   }

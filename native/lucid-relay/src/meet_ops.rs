@@ -482,6 +482,8 @@ impl Relay {
                 relay.adopt_pending();
                 relay.prune_pki();
                 relay.pc_upkeep();
+                // TB-1 3.3: the hourly readiness report to the signer (the active node only)
+                relay.hub.trust_upkeep(pj::now());
                 // API-1 revision 8 4.6: a presence writer whose registration ran out (no map or journal entry tells
                 // the relay) stops counting; the first tick runs at start, after the hub's state is loaded. A standby
                 // or fenced node changes nothing (it takes no presence write either).
@@ -730,7 +732,8 @@ impl Relay {
         }
         let Some(signer) = self.hub.signer.clone() else { return Err(E::Unavailable(NO_SIGNER.into())) };
         let mut payload = Obj::new();
-        for k in ["intermediate_pem", "policy", "ledger_baseline"] {
+        // TB-1 2.1: `stage` stores the certificate as the next intermediate instead of switching
+        for k in ["intermediate_pem", "policy", "ledger_baseline", "stage"] {
             if let Some(v) = body.get(k).filter(|v| !v.is_null()) {
                 payload.insert(k.into(), v.clone());
             }
