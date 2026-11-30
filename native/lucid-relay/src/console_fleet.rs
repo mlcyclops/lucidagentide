@@ -4293,6 +4293,8 @@ impl Fleet {
             None
         } else if editions.contains(&Edition::Standard) {
             Some(Edition::Standard)
+        } else if editions.iter().all(|e| *e == Edition::Nonprofit) {
+            Some(Edition::Nonprofit)
         } else {
             Some(Edition::Enterprise)
         }

@@ -339,15 +339,18 @@ fn sig_e(message: impl Into<String>) -> ApiMapError {
 pub enum Edition {
     Standard,
     Enterprise,
+    /// Gets exactly what Enterprise gets (`enterprise_class`).
+    Nonprofit,
 }
 
 impl Edition {
-    /// "standard" is Standard and "enterprise" Enterprise; anything else, and no license edition, is unknown (None):
-    /// no api map is accepted or served under an unknown edition (13).
+    /// "standard" is Standard, "enterprise" Enterprise and "nonprofit" Nonprofit; anything else, and no license
+    /// edition, is unknown (None): no api map is accepted or served under an unknown edition (13).
     pub fn of(edition: Option<&str>) -> Option<Edition> {
         match edition {
             Some("standard") => Some(Edition::Standard),
             Some("enterprise") => Some(Edition::Enterprise),
+            Some("nonprofit") => Some(Edition::Nonprofit),
             _ => None,
         }
     }
@@ -356,7 +359,13 @@ impl Edition {
         match self {
             Edition::Standard => "standard",
             Edition::Enterprise => "enterprise",
+            Edition::Nonprofit => "nonprofit",
         }
+    }
+
+    /// True for every edition that gets the enterprise features (Enterprise and Nonprofit).
+    pub fn enterprise_class(self) -> bool {
+        crate::license::is_enterprise_class(self.as_str())
     }
 }
 
@@ -3276,6 +3285,9 @@ mod tests {
         assert!(s.get("acme", "").is_none() && s.clients("acme").is_empty() && s.relay_origins("acme").is_none() && s.grace_hours("acme", "app", NOW).is_none(), "the org serves nothing");
         assert_eq!(s.head("acme").0, 1, "the map is kept");
         assert_eq!(crate::api_issue::closed(&s, "acme", NOW), Some("map-edition"));
+        assert_eq!(s.revalidate(Some(Edition::Nonprofit)), ["acme"], "nonprofit restores an Enterprise-only map");
+        assert!(!s.is_set_aside("acme"));
+        assert_eq!(s.revalidate(Some(Edition::Standard)), ["acme"]);
         assert_eq!(s.revalidate(Some(Edition::Enterprise)), ["acme"]);
         assert!(!s.is_set_aside("acme"));
         assert_eq!(crate::api_issue::closed(&s, "acme", NOW), None, "restored");

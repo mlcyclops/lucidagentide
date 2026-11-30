@@ -826,6 +826,7 @@ mod tests {
         assert_eq!(archive_view(None, &p, None, None, None)["size"], json!("big"));
         p["archive_reviewers"] = json!(["a", "b", "c"]);
         assert_eq!(archive_view(Some("enterprise"), &p, None, None, None)["lacks"], Value::Null);
+        assert_eq!(archive_view(Some("nonprofit"), &p, None, None, None), archive_view(Some("enterprise"), &p, None, None, None), "nonprofit is a big organization");
         let small = archive_view(Some("standard"), &p, Some("https://a:1"), Some(&json!({"status": "No offline copy", "mode": "code", "gen": 2})), Some(2));
         assert_eq!(small["state"], json!(NO_OFFLINE_COPY));
         assert_eq!(small["recovery_code"], json!("confirmed"));

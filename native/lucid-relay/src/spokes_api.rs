@@ -652,7 +652,7 @@ impl SpokesApi {
         if let Some(code) = crate::api_issue::closed(store, &org, now) {
             return no(code);
         }
-        if q.edition != Some("enterprise") {
+        if !q.edition.is_some_and(crate::license::is_enterprise_class) {
             return no("license");
         }
         let Some(c) = find_client(store, &org, &id) else { return no("suspended") };

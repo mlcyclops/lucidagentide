@@ -535,8 +535,8 @@ fn push_settings(raw: &Obj, s: &mut Settings) -> Result<(), String> {
     // AI-1 1.5: the organization size while no license is installed
     match raw.get("license_edition") {
         None => {}
-        Some(Value::String(e)) if ["", "standard", "enterprise"].contains(&e.as_str()) => s.license_edition = e.clone(),
-        Some(_) => return Err("license_edition must be \"standard\", \"enterprise\" or \"\"".into()),
+        Some(Value::String(e)) if ["", "standard", "enterprise", "nonprofit"].contains(&e.as_str()) => s.license_edition = e.clone(),
+        Some(_) => return Err("license_edition must be \"standard\", \"enterprise\", \"nonprofit\" or \"\"".into()),
     }
     if let Some(v) = raw.get("push") {
         let Value::Object(o) = v else { return Err(SHAPE.into()) };
