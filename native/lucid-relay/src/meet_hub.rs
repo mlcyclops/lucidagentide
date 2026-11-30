@@ -1,8 +1,9 @@
 // Phase C (ADR-0540): the Meet relay's state (meet_relay.Hub): rooms, peers and seats, presence sessions and their
 // inboxes, room history with rseq and catch-up, direct messages, reactions, invitations, devices, the certificate
-// mailboxes (renewals, enrollments, seed requests) and the admin queue, behind ONE lock and one condition variable as
-// in the Python. The persistent parts are kept as the JSON values state.json holds, in the order Python's dicts keep
-// them, so state.json moves between the two implementations.
+// mailboxes (renewals, enrollments, seed requests) and the admin queue, behind ONE lock as in the Python. Room event and
+// inbox polls wait on their own queue's condition variable (Peer::bell, Session::bell), the other waits on the hub's
+// shared one, so an event wakes only the polls it is for. The persistent parts are kept as the JSON values state.json
+// holds, in the order Python's dicts keep them, so state.json moves between the two implementations.
 
 use crate::meet::{self as m, bad, forbidden, kv, kv_of, log_info, log_warn, Identity, E, R};
 use crate::meet_console::LinkStats;
@@ -124,6 +125,9 @@ const CALL_REACT_EVERY: f64 = 0.5;
 const STAGE_ACTIONS: [&str; 13] = ["present", "stop", "request", "cancel", "grant", "deny", "hand", "make_host", "mute", "remove", "react", "spotlight", "cohost"];
 const NOT_HOST: &str = "only the host can do that";
 const SAVE_EVERY: f64 = 2.0;
+/// A `last_seen` stamp alone (no other change to the directory entry) makes the state dirty at most this often per
+/// person and device (seconds); the live stamp stays exact.
+const SEEN_SAVE_EVERY: f64 = 60.0;
 /// NT-1: the ring timer and the delayed pushes run this often (seconds).
 const NT_TICK: f64 = 1.0;
 const REAP_EVERY: f64 = 5.0;
@@ -358,6 +362,9 @@ pub struct Peer {
     pub last_seen: f64,
     seq: i64,
     events: VecDeque<Obj>,
+    /// Rung (under the hub's lock) when `events` grows or the peer goes: its own `/v1/events` polls wait on it, so an
+    /// event wakes only them.
+    bell: Arc<Condvar>,
     pub joined: f64,
     pub recording: bool,
     recording_paused: bool,
@@ -414,6 +421,8 @@ pub struct Session {
     pub last_seen: f64,
     seq: i64,
     events: VecDeque<Obj>,
+    /// Rung (under the hub's lock) when `events` grows or the session ends: its own inbox polls wait on it.
+    bell: Arc<Condvar>,
     pub address: String,
     pub client: Obj,
     waiters: i64,
@@ -435,7 +444,9 @@ fn hears_invite(client: &Obj, inv: &Obj) -> bool {
     inv.get("ring") != Some(&Value::Bool(false)) || !pre_nt1(client)
 }
 
-fn push(seq: &mut i64, events: &mut VecDeque<Obj>, event: &Obj) {
+/// One event onto a peer's or session's queue; `bell` is that queue's own (Peer::bell, Session::bell), rung here with
+/// the lock held, so a poll that scanned the queue and then waited cannot miss it.
+fn push(seq: &mut i64, events: &mut VecDeque<Obj>, bell: &Condvar, event: &Obj) {
     *seq += 1;
     let mut e = event.clone();
     e.insert("seq".into(), Value::from(*seq));
@@ -443,6 +454,7 @@ fn push(seq: &mut i64, events: &mut VecDeque<Obj>, event: &Obj) {
     while events.len() > QUEUE_KEEP {
         events.pop_front();
     }
+    bell.notify_all();
 }
 
 fn seq_of(e: &Obj) -> i64 {
@@ -517,6 +529,13 @@ pub struct State {
     stays: HashMap<String, Stay>,
     gone: HashMap<String, GoneQueue>,
     pub dirty: bool,
+    /// In memory: principal -> (device, "" for the entry itself) -> the directory `last_seen` that last made the state
+    /// dirty (`stamp_seen`).
+    seen_saved: HashMap<String, HashMap<String, f64>>,
+    /// A live `last_seen` stamp is newer than state.json (`close` writes it).
+    seen_lag: bool,
+    /// Info lines of the request in progress, written once it released the lock (`info`); None: written at once.
+    logs: Option<Vec<String>>,
     last_prune: f64,
     /// PR-1 1.4: when (wall seconds) the reaper last looked for an away (mobile) that ran out.
     mobile_checked: f64,
@@ -765,6 +784,22 @@ fn by_device(rows: &Obj) -> Obj {
     out
 }
 
+/// Whether two directory entries (or two of their device rows) hold the same apart from their `last_seen` stamps.
+fn same_but_seen(a: &Obj, b: &Obj) -> bool {
+    let rest = |o: &Obj| o.keys().filter(|k| k.as_str() != "last_seen").count();
+    rest(a) == rest(b)
+        && a.iter().filter(|(k, _)| k.as_str() != "last_seen").all(|(k, x)| match (k.as_str(), x, b.get(k)) {
+            ("devices", Value::Object(x), Some(Value::Object(y))) => {
+                x.len() == y.len()
+                    && x.iter().all(|(d, r)| match (r, y.get(d)) {
+                        (Value::Object(r), Some(Value::Object(s))) => same_but_seen(r, s),
+                        (r, s) => s == Some(r),
+                    })
+            }
+            (_, x, y) => y == Some(x),
+        })
+}
+
 fn lines_of(v: Option<&Value>) -> Lines {
     let mut out = Lines::new();
     if let Some(Value::Object(o)) = v {
@@ -785,10 +820,39 @@ fn only_objects(v: Option<&Value>) -> Obj {
     as_obj(v).map(|o| o.iter().filter(|(_, v)| v.is_object()).map(|(k, v)| (k.clone(), v.clone())).collect()).unwrap_or_default()
 }
 
+/// Each principal's peers and sessions, in the hub's order, gathered in one pass for an answer that describes many
+/// people (a hello's `online` and `people`): per person lookups then cost their own rows, not a scan of everyone's.
+struct PeopleIndex<'a> {
+    peers: HashMap<&'a str, Vec<&'a Peer>>,
+    sessions: HashMap<&'a str, Vec<&'a Session>>,
+}
+
+impl<'a> PeopleIndex<'a> {
+    fn new(st: &'a State) -> PeopleIndex<'a> {
+        let mut peers: HashMap<&'a str, Vec<&'a Peer>> = HashMap::new();
+        for p in st.peers.values() {
+            peers.entry(p.who.principal.as_str()).or_default().push(p);
+        }
+        let mut sessions: HashMap<&'a str, Vec<&'a Session>> = HashMap::new();
+        for s in st.sessions.values() {
+            sessions.entry(s.who.principal.as_str()).or_default().push(s);
+        }
+        PeopleIndex { peers, sessions }
+    }
+
+    fn peers(&self, principal: &str) -> std::iter::Copied<std::slice::Iter<'_, &'a Peer>> {
+        self.peers.get(principal).map(Vec::as_slice).unwrap_or_default().iter().copied()
+    }
+
+    fn sessions(&self, principal: &str) -> std::iter::Copied<std::slice::Iter<'_, &'a Session>> {
+        self.sessions.get(principal).map(Vec::as_slice).unwrap_or_default().iter().copied()
+    }
+}
+
 impl State {
     fn push_peer(&mut self, id: &str, event: &Obj) {
         if let Some(p) = self.peers.get_mut(id) {
-            push(&mut p.seq, &mut p.events, event);
+            push(&mut p.seq, &mut p.events, &p.bell, event);
         }
     }
 
@@ -799,7 +863,7 @@ impl State {
                 if p.admission_pending && !control {
                     continue;
                 }
-                push(&mut p.seq, &mut p.events, event);
+                push(&mut p.seq, &mut p.events, &p.bell, event);
             }
         }
     }
@@ -807,7 +871,7 @@ impl State {
     fn tell(&mut self, principals: &[String], event: &Obj, skip: Option<&str>) {
         for s in self.sessions.values_mut() {
             if Some(s.session_id.as_str()) != skip && principals.contains(&s.who.principal) {
-                push(&mut s.seq, &mut s.events, event);
+                push(&mut s.seq, &mut s.events, &s.bell, event);
             }
         }
     }
@@ -820,7 +884,7 @@ impl State {
     fn tell_device(&mut self, principal: &str, device: &str, event: &Obj) {
         for s in self.sessions.values_mut() {
             if s.who.principal == principal && s.who.device == device {
-                push(&mut s.seq, &mut s.events, event);
+                push(&mut s.seq, &mut s.events, &s.bell, event);
             }
         }
     }
@@ -925,7 +989,7 @@ impl State {
         let state = self.pstate_at(principal, now);
         let event = self.presence_event(principal, &name, &state);
         for s in self.sessions.values_mut() {
-            push(&mut s.seq, &mut s.events, &event);
+            push(&mut s.seq, &mut s.events, &s.bell, &event);
         }
         self.pr_note(principal, &state.5, now as f64 / 1000.0);
     }
@@ -1111,8 +1175,9 @@ impl State {
         if !devices.is_empty() {
             entry.insert("devices".into(), Value::Object(devices));
         }
+        let changed = self.directory.get(&who.principal).and_then(Value::as_object).is_none_or(|old| !same_but_seen(old, &entry));
         self.directory.insert(who.principal.clone(), Value::Object(entry));
-        self.dirty = true;
+        self.stamp_seen(&who.principal, &["", who.device.as_str()], now, changed);
     }
 
     fn touch_device(&mut self, who: &Identity) {
@@ -1121,21 +1186,45 @@ impl State {
         }
         let slot = self.directory.get_mut(&who.principal).and_then(Value::as_object_mut).and_then(|e| e.get_mut("devices")).and_then(Value::as_object_mut).and_then(|d| d.get_mut(&who.device)).and_then(Value::as_object_mut);
         if let Some(d) = slot {
-            d.insert("last_seen".into(), f(pj::now()));
-            self.dirty = true;
+            let now = pj::now();
+            d.insert("last_seen".into(), f(now));
+            self.stamp_seen(&who.principal, &[who.device.as_str()], now, false);
         }
+    }
+
+    /// New directory `last_seen` stamps (`devices`: "" for the entry's own, else device ids) at `now`: the state is
+    /// dirty when the entry `changed` otherwise too, or when a stamp that last made it dirty is SEEN_SAVE_EVERY old.
+    /// Else only the live value moved (every hello and join would rewrite state.json for it); state.json catches up
+    /// with the next save, `close` at the latest.
+    fn stamp_seen(&mut self, principal: &str, devices: &[&str], now: f64, changed: bool) {
+        let saved = self.seen_saved.get(principal);
+        let due = changed || devices.iter().any(|d| saved.and_then(|s| s.get(*d)).is_none_or(|at| now - *at >= SEEN_SAVE_EVERY));
+        if !due {
+            self.seen_lag = true;
+            return;
+        }
+        let saved = self.seen_saved.entry(principal.to_string()).or_default();
+        for d in devices {
+            saved.insert(d.to_string(), now);
+        }
+        self.dirty = true;
     }
 
     /// _devices: one entry per live device of this person, sorted by label then id.
     fn devices(&self, principal: &str) -> Vec<(String, String, String)> {
+        Self::devices_from(self.peers.values().filter(|p| p.who.principal == principal), self.sessions.values().filter(|s| s.who.principal == principal))
+    }
+
+    /// `devices` from the person's own peers and sessions, in the hub's order (a scan, or a PeopleIndex).
+    fn devices_from<'p>(peers: impl Iterator<Item = &'p Peer>, sessions: impl Iterator<Item = &'p Session>) -> Vec<(String, String, String)> {
         let mut found: IndexMap<String, (String, String, String)> = IndexMap::new();
-        for p in self.peers.values() {
-            if p.who.principal == principal && !p.who.device.is_empty() {
+        for p in peers {
+            if !p.who.device.is_empty() {
                 found.entry(p.who.device.clone()).or_insert((p.who.device.clone(), p.who.device_label.clone(), p.room.clone()));
             }
         }
-        for s in self.sessions.values() {
-            if s.who.principal == principal && !s.who.device.is_empty() {
+        for s in sessions {
+            if !s.who.device.is_empty() {
                 found.entry(s.who.device.clone()).or_insert((s.who.device.clone(), s.who.device_label.clone(), String::new()));
             }
         }
@@ -1173,10 +1262,15 @@ impl State {
 
     /// `presence_of` at `now` (wall seconds).
     fn presence_of_at(&self, principal: &str, now: f64) -> (&'static str, bool) {
-        if self.peers.values().any(|p| p.who.principal == principal) {
+        self.presence_from(principal, now, self.peers.values().filter(|p| p.who.principal == principal), self.sessions.values().filter(|s| s.who.principal == principal))
+    }
+
+    /// `presence_of_at` from the person's own peers and sessions (a scan, or a PeopleIndex).
+    fn presence_from<'p>(&self, principal: &str, now: f64, mut peers: impl Iterator<Item = &'p Peer>, sessions: impl Iterator<Item = &'p Session>) -> (&'static str, bool) {
+        if peers.next().is_some() {
             return ("available", false);
         }
-        let mut live = self.sessions.values().filter(|s| s.who.principal == principal).peekable();
+        let mut live = sessions.peekable();
         if live.peek().is_some() {
             return if live.any(|s| s.active) { ("available", false) } else { ("away", false) };
         }
@@ -1247,7 +1341,7 @@ impl State {
         }
         let event = self.presence_event(&who.principal, &who.name, &after);
         for s in self.sessions.values_mut() {
-            push(&mut s.seq, &mut s.events, &event);
+            push(&mut s.seq, &mut s.events, &s.bell, &event);
         }
         self.pr_note(&who.principal, &after.5, pj::now());
     }
@@ -1302,6 +1396,11 @@ impl State {
 
     /// _online: people online by principal; the console server, web guests and bridge connectors are not people.
     pub fn online(&self) -> IndexMap<String, Obj> {
+        self.online_in(&PeopleIndex::new(self))
+    }
+
+    /// `online` with each person's peers and sessions from `ix` (one pass over them, not one per person).
+    fn online_in(&self, ix: &PeopleIndex<'_>) -> IndexMap<String, Obj> {
         let mut out: IndexMap<String, Obj> = IndexMap::new();
         let mut add = |who: &Identity, since: f64, room: &str| {
             if who.is_console() || who.guest || who.connector || who.is_service() {
@@ -1326,13 +1425,13 @@ impl State {
         let now = wall_ms();
         let busy = self.pr_meeting_people(now);
         for (principal, e) in out.iter_mut() {
-            e.insert("devices".into(), Self::devices_value(&self.devices(principal)));
+            e.insert("devices".into(), Self::devices_value(&Self::devices_from(ix.peers(principal), ix.sessions(principal))));
             e.insert("org".into(), self.org(principal));
             e.insert("status".into(), self.status_of(principal));
-            let (presence, mobile) = self.presence_of(principal);
+            let (presence, mobile) = self.presence_from(principal, pj::now(), ix.peers(principal), ix.sessions(principal));
             e.insert("presence".into(), Value::from(presence));
             e.insert("mobile".into(), Value::Bool(mobile));
-            self.pr_view(principal, now, busy.contains(principal)).insert_into(e);
+            self.pr_view_from(principal, now, busy.contains(principal), ix.peers(principal), ix.sessions(principal)).insert_into(e);
         }
         out
     }
@@ -1447,6 +1546,8 @@ impl State {
         if peer.polls > 0 {
             self.gone.insert(id.to_string(), GoneQueue { events: peer.events.clone(), waiters: peer.polls });
         }
+        // its polls answer from `gone` now
+        peer.bell.notify_all();
         let now = pj::now();
         self.broadcast(&peer.room, &obj([("type", Value::from("leave")), ("peer", Value::from(id)), ("why", Value::from(why))]), None);
         let mut line = obj([
@@ -1467,13 +1568,13 @@ impl State {
         if announce {
             self.announce(&peer.who, &before);
         }
-        log_info(&format!("leave room={} principal={} peer={id} why={why}", peer.room, peer.who.principal));
+        self.info(format!("leave room={} principal={} peer={id} why={why}", peer.room, peer.who.principal));
         let c = |k: &str| {
             let v = pj::s(&peer.client, k);
             if v.is_empty() { "-".to_string() } else { v }
         };
         let (app, version, platform) = (c("app"), c("version"), c("platform"));
-        log_info(&format!(
+        self.info(format!(
             "call_summary room={} principal={} peer={id} app={app} version={version} platform={platform} why={why} {}",
             peer.room,
             peer.who.principal,
@@ -1487,7 +1588,7 @@ impl State {
             self.wave3_room_empty(&peer.room);
             if let Some(stay) = self.stays.remove(&peer.room) {
                 if stay.late_history {
-                    log_info(&format!("options room={} late_history=off why=empty", peer.room));
+                    self.info(format!("options room={} late_history=off why=empty", peer.room));
                 }
             }
         }
@@ -1500,11 +1601,22 @@ impl State {
         if s.waiters > 0 {
             self.gone.insert(id.to_string(), GoneQueue { events: s.events.clone(), waiters: s.waiters });
         }
+        // its polls answer from `gone` now
+        s.bell.notify_all();
         self.touch_device(&s.who);
         if announce {
             self.announce(&s.who, &before);
         }
-        log_info(&format!("bye principal={} session={id} why={why}", s.who.principal));
+        self.info(format!("bye principal={} session={id} why={why}", s.who.principal));
+    }
+
+    /// An info line: kept for after the lock when the request collects them (`logs`, Hub::write_logs), else written
+    /// now. Writing to stderr under the hub's lock would hold every other request behind it.
+    fn info(&mut self, line: String) {
+        match &mut self.logs {
+            Some(lines) => lines.push(line),
+            None => log_info(&line),
+        }
     }
 
     /// _session: the caller's live presence session.
@@ -1636,8 +1748,16 @@ impl State {
         self.dirty = true;
     }
 
+    /// state.json's text.
+    #[cfg(test)]
     fn snapshot(&self) -> String {
-        let v = Value::Object(obj([
+        pj::dumps(&self.snapshot_value())
+    }
+
+    /// state.json as a value: the part of a save that needs the lock (`Hub::save_synced` makes the text after
+    /// releasing it).
+    fn snapshot_value(&self) -> Value {
+        Value::Object(obj([
             ("v", Value::from(2)),
             ("directory", Value::Object(self.directory.clone())),
             ("dms", lines_value(&self.dms)),
@@ -1664,8 +1784,7 @@ impl State {
             ("attendance", Value::Object(self.attendance.clone())),
             ("push_tokens", Value::Object(self.push_tokens.clone())),
             ("ext", Value::Object(self.pr_ext())),
-        ]));
-        pj::dumps(&v)
+        ]))
     }
 
     fn drop_matching(&mut self, wanted: &HashSet<String>) -> i64 {
@@ -2045,6 +2164,9 @@ impl Hub {
             stays: HashMap::new(),
             gone: HashMap::new(),
             dirty: false,
+            seen_saved: HashMap::new(),
+            seen_lag: false,
+            logs: None,
             last_prune: pj::mono(),
             mobile_checked: pj::now(),
             history_s: history_hours * 3600.0,
@@ -2096,8 +2218,30 @@ impl Hub {
         hub
     }
 
+    /// The waits on the shared condition (the lobby, the guest port, the bridge outbox) look again. Room event and
+    /// inbox polls wait on their own queue's bell instead (`push`, `drop_peer`, `end_session`), so a change wakes only
+    /// the polls it concerns, not every poll in the relay.
     fn wake(&self) {
         self.cond.notify_all();
+    }
+
+    /// Starts collecting the request's info lines (State::info) while it holds the lock; `write_logs` writes them.
+    fn hold_logs(st: &mut State) {
+        // keeps any lines a request that panicked under the lock left behind
+        if st.logs.is_none() {
+            st.logs = Some(Vec::new());
+        }
+    }
+
+    /// The lines `hold_logs` collected, taken before the lock is released and written after.
+    fn take_logs(st: &mut State) -> Vec<String> {
+        st.logs.take().unwrap_or_default()
+    }
+
+    fn write_logs(lines: Vec<String>) {
+        for line in lines {
+            log_info(&line);
+        }
     }
 
     fn path(&self) -> Option<PathBuf> {
@@ -2235,11 +2379,15 @@ impl Hub {
         if self.cluster().is_some_and(|c| !c.saves_allowed()) {
             return Ok(());
         }
-        let data = {
+        let value = {
             let mut st = self.st.lock();
             st.dirty = false;
-            st.snapshot()
+            st.seen_lag = false;
+            st.snapshot_value()
         };
+        // the text is made after the lock is released: requests wait for the copy only, not for the formatting
+        let data = pj::dumps(&value);
+        drop(value);
         let mut tmp = path.as_os_str().to_owned();
         tmp.push(".tmp");
         let tmp = PathBuf::from(tmp);
@@ -2360,7 +2508,11 @@ impl Hub {
     /// Stop the upkeep and write any unsaved state.
     pub fn close(&self) {
         self.stop.store(true, Ordering::Relaxed);
-        if self.st.lock().dirty {
+        let unsaved = {
+            let st = self.st.lock();
+            st.dirty || st.seen_lag
+        };
+        if unsaved {
             self.save();
         }
     }
@@ -2419,9 +2571,12 @@ impl Hub {
         }
         let empty = Obj::new();
         let mut st = self.st.lock();
+        Self::hold_logs(&mut st);
         let r = self.join_held(&mut st, room, who, address, late_history, ext.unwrap_or(&empty));
+        let lines = Self::take_logs(&mut st);
         drop(st);
         self.wake();
+        Self::write_logs(lines);
         r
     }
 
@@ -2430,7 +2585,7 @@ impl Hub {
     fn join_held(&self, st: &mut State, room: &str, who: &Identity, address: &str, late_history: bool, ext: &Obj) -> R<Obj> {
         let client = m::client(ext.get("client"));
         let (mut out, peer_id) = self.join_locked(st, room, who, address, late_history, &client, ext)?;
-        log_info(&format!(
+        st.info(format!(
             "join room={room} principal={} peer={peer_id} device={} device_label={} app={} version={} platform={}",
             who.principal,
             kv(&who.device),
@@ -2487,6 +2642,7 @@ impl Hub {
             last_seen: pj::mono(),
             seq: 0,
             events: VecDeque::new(),
+            bell: Default::default(),
             joined: pj::now(),
             recording: false,
             recording_paused: false,
@@ -2533,7 +2689,7 @@ impl Hub {
             st.stays.insert(room.to_string(), Stay::new(now, IndexMap::new(), late_history));
             st.wave3_stay_created(room, who, ext);
             if late_history {
-                log_info(&format!("options room={room} principal={} late_history=on why=created", who.principal));
+                st.info(format!("options room={room} principal={} late_history=on why=created", who.principal));
             }
         }
         let stay = st.stays.get_mut(room).expect("the stay");
@@ -2635,11 +2791,11 @@ impl Hub {
             }
         }
         st.owned(peer_id, who)?;
-        let lapsed = {
+        let (lapsed, bell) = {
             let p = st.peers.get_mut(peer_id).expect("owned");
             p.last_seen = pj::mono();
             p.polls += 1;
-            std::mem::replace(&mut p.lapsed, false)
+            (std::mem::replace(&mut p.lapsed, false), p.bell.clone())
         };
         if lapsed {
             st.set_weak(peer_id, "polls");
@@ -2658,7 +2814,8 @@ impl Hub {
             if left <= 0.0 {
                 break Vec::new();
             }
-            self.cond.wait_for(&mut st, Duration::from_secs_f64(left));
+            // the peer's own bell: rung with the lock held, so nothing lands between the look above and this wait
+            bell.wait_for(&mut st, Duration::from_secs_f64(left));
         };
         if let Some(p) = st.peers.get_mut(peer_id) {
             p.polls -= 1;
@@ -2881,9 +3038,9 @@ impl Hub {
             Conv::Dm(other) => {
                 for s in st.sessions.values_mut() {
                     if s.who.principal == who.principal {
-                        push(&mut s.seq, &mut s.events, &with(event, obj([("with", Value::from(other.clone()))])));
+                        push(&mut s.seq, &mut s.events, &s.bell, &with(event, obj([("with", Value::from(other.clone()))])));
                     } else if s.who.principal == *other {
-                        push(&mut s.seq, &mut s.events, &with(event, obj([("with", Value::from(who.principal.clone()))])));
+                        push(&mut s.seq, &mut s.events, &s.bell, &with(event, obj([("with", Value::from(who.principal.clone()))])));
                     }
                 }
                 st.pc_tell_archives(&who.principal, other, event);
@@ -3406,9 +3563,12 @@ impl Hub {
     pub fn leave(&self, peer_id: &str, who: &Identity) -> R<()> {
         let mut st = self.st.lock();
         st.owned(peer_id, who)?;
+        Self::hold_logs(&mut st);
         st.drop_peer(peer_id, "left", true, true, "");
+        let lines = Self::take_logs(&mut st);
         drop(st);
         self.wake();
+        Self::write_logs(lines);
         Ok(())
     }
 
@@ -3667,6 +3827,7 @@ impl Hub {
         }
         let client = m::client(Some(&Value::Object(client.clone())));
         let mut st = self.st.lock();
+        Self::hold_logs(&mut st);
         let r = (|| -> R<(Obj, String)> {
             st.check_copy(who, address, resume)?;
             let resumed = st.proven_session(who, resume);
@@ -3685,6 +3846,7 @@ impl Hub {
                 last_seen: pj::mono(),
                 seq: 0,
                 events: VecDeque::new(),
+                bell: Default::default(),
                 address: address.to_string(),
                 client: client.clone(),
                 waiters: 0,
@@ -3699,7 +3861,9 @@ impl Hub {
             }
             st.announce(who, &before);
             let now = pj::now();
-            let online = st.online();
+            // one pass over the peers and sessions for every person below
+            let ix = PeopleIndex::new(&st);
+            let online = st.online_in(&ix);
             // API-1 revision 8 1.4: each entry's availability, activity and out of office
             let now_ms = wall_ms();
             let busy = st.pr_meeting_people(now_ms);
@@ -3712,7 +3876,7 @@ impl Hub {
                     let e = e.as_object().cloned().unwrap_or_default();
                     let on = online.get(p);
                     let name = pj::s(&e, "name");
-                    let (presence, mobile) = st.presence_of(p);
+                    let (presence, mobile) = st.presence_from(p, pj::now(), ix.peers(p), ix.sessions(p));
                     let mut entry = obj([
                         ("principal", Value::from(p.clone())),
                         ("name", Value::from(if name.is_empty() { p.clone() } else { name })),
@@ -3724,7 +3888,7 @@ impl Hub {
                         ("presence", Value::from(presence)),
                         ("mobile", Value::Bool(mobile)),
                     ]);
-                    st.pr_view(p, now_ms, busy.contains(p.as_str())).insert_into(&mut entry);
+                    st.pr_view_from(p, now_ms, busy.contains(p.as_str()), ix.peers(p), ix.sessions(p)).insert_into(&mut entry);
                     // meet_contact.rs: the viewer's own organization's people, when it turned contact cards on
                     if let Some(card) = st.contact_card(&who.principal, p) {
                         entry.insert("card".into(), card);
@@ -3767,8 +3931,10 @@ impl Hub {
             }
             Ok((reply, sid))
         })();
+        let lines = Self::take_logs(&mut st);
         drop(st);
         self.wake();
+        Self::write_logs(lines);
         let (reply, sid) = r?;
         log_info(&format!(
             "hello principal={} session={sid} device={} device_label={} app={} version={} platform={}",
@@ -3786,11 +3952,12 @@ impl Hub {
         let deadline = pj::mono() + wait.max(0.0);
         let mut st = self.st.lock();
         st.session(session, who)?;
-        {
+        let bell = {
             let s = st.sessions.get_mut(session).expect("session");
             s.last_seen = pj::mono();
             s.waiters += 1;
-        }
+            s.bell.clone()
+        };
         // NT-1 section 3.6: live for push while the latest poll started less than 15 s ago
         st.nt_polled(session);
         let pending = |q: &VecDeque<Obj>| -> Vec<Value> { q.iter().filter(|e| seq_of(e) > after).map(|e| Value::Object(e.clone())).collect() };
@@ -3806,7 +3973,8 @@ impl Hub {
             if left <= 0.0 {
                 break Vec::new();
             }
-            self.cond.wait_for(&mut st, Duration::from_secs_f64(left));
+            // the session's own bell: rung with the lock held, so nothing lands between the look above and this wait
+            bell.wait_for(&mut st, Duration::from_secs_f64(left));
         };
         if let Some(s) = st.sessions.get_mut(session) {
             s.waiters -= 1;
@@ -3822,9 +3990,12 @@ impl Hub {
     pub fn bye(&self, session: &str, who: &Identity) -> R<Obj> {
         let mut st = self.st.lock();
         st.session(session, who)?;
+        Self::hold_logs(&mut st);
         st.end_session(session, "bye", true);
+        let lines = Self::take_logs(&mut st);
         drop(st);
         self.wake();
+        Self::write_logs(lines);
         Ok(obj([("ok", Value::Bool(true))]))
     }
 
@@ -4231,7 +4402,7 @@ impl Hub {
             let shown = with(&inv, obj([("ring_ms_left", Value::from((push::RING_SECONDS * 1000.0) as i64))]));
             let event = with(&shown, obj([("type", Value::from("invite"))]));
             for s in st.sessions.values_mut().filter(|s| s.who.principal == *t && hears_invite(&s.client, &inv)) {
-                push(&mut s.seq, &mut s.events, &event);
+                push(&mut s.seq, &mut s.events, &s.bell, &event);
             }
             if ring {
                 st.nt_call(&inv, others);
@@ -5707,6 +5878,12 @@ impl State {
     /// r8 1.3, told whether a Lucid meeting occurrence holds the person at `now` (callers showing many people find
     /// those once, `pr_meeting_people`).
     fn pr_view(&self, principal: &str, now: i64, in_meeting: bool) -> PrView {
+        let peers = self.peers.values().filter(|p| p.who.principal == principal);
+        self.pr_view_from(principal, now, in_meeting, peers, self.sessions.values().filter(|s| s.who.principal == principal))
+    }
+
+    /// `pr_view` from the person's own peers and sessions (a scan, or a PeopleIndex).
+    fn pr_view_from<'p>(&self, principal: &str, now: i64, in_meeting: bool, peers: impl Iterator<Item = &'p Peer> + Clone, sessions: impl Iterator<Item = &'p Session>) -> PrView {
         let mut best: Option<(&'static str, &'static str)> = None;
         let mut offer = |pair: (&'static str, &'static str)| {
             if best.is_none_or(|b| presence_rank(pair.0, pair.1) > presence_rank(b.0, b.1)) {
@@ -5714,13 +5891,13 @@ impl State {
             }
         };
         // PR-1: available, away, or no candidate when offline
-        match self.presence_of_at(principal, now as f64 / 1000.0).0 {
+        match self.presence_from(principal, now as f64 / 1000.0, peers.clone(), sessions).0 {
             "available" => offer(("available", "available")),
             "away" => offer(("away", "away")),
             _ => {}
         }
         // 1.2 item 3: a room
-        for p in self.peers.values().filter(|p| p.who.principal == principal) {
+        for p in peers {
             offer(self.pr_room(p));
         }
         // 1.2 item 4: a `busy` block or a Lucid meeting occurrence in progress
@@ -6974,5 +7151,316 @@ mod tests {
         assert_eq!(api_write(&h, "c_2", CY, "clear", json!({"session": "s1"})).unwrap(), json!({"cleared": false}));
         assert_eq!(api_write(&h, "c_1", CY, "clear", json!({"session": "s1"})).unwrap(), json!({"cleared": true}));
         assert_eq!(shown(&h, CY), ("available", "available"));
+    }
+
+    // ── lock time: own bells, the text of a save, last_seen stamps, the people index ─────────────────────────────
+
+    /// A thread polling `session`'s inbox from `after` (up to 20 s): its answer and how long it took.
+    fn inbox_poll(h: &Arc<Hub>, session: &str, who: &Identity, after: i64) -> std::thread::JoinHandle<(Obj, f64)> {
+        let (h, session, who) = (h.clone(), session.to_string(), who.clone());
+        std::thread::spawn(move || {
+            let t = pj::mono();
+            let got = h.inbox(&session, &who, after, 20.0).unwrap();
+            (got, pj::mono() - t)
+        })
+    }
+
+    /// A thread polling `peer`'s room events from `after` (up to POLL_WAIT): its answer and how long it took.
+    fn events_poll(h: &Arc<Hub>, peer: &str, who: &Identity, after: i64) -> std::thread::JoinHandle<(Obj, f64)> {
+        let (h, peer, who) = (h.clone(), peer.to_string(), who.clone());
+        std::thread::spawn(move || {
+            let t = pj::mono();
+            let got = h.events(&peer, &who, after).unwrap();
+            (got, pj::mono() - t)
+        })
+    }
+
+    /// Until `waiting` says the poll counted itself: it holds the lock from then until its wait releases it, so once the
+    /// lock is ours again the poll is parked.
+    fn parked(h: &Hub, waiting: impl Fn(&State) -> bool) {
+        while !waiting(&*h.st.lock()) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    /// Inbox polls wait on their own session's bell: a direct message wakes its receiver's poll at once with that event,
+    /// another person's events leave it waiting, and ending the session ends its poll at once.
+    #[test]
+    fn an_inbox_poll_wakes_for_its_own_session_only() {
+        let h = Arc::new(hub());
+        let (ann, ben, cy) = (who("ann@x", "aaaaaaaaaaaaaaaa"), who("ben@x", "bbbbbbbbbbbbbbbb"), who("cy@x", "cccccccccccccccc"));
+        let sa = sid(&h.hello(&ann, "", &Obj::new()).unwrap());
+        let sb = sid(&h.hello(&ben, "", &Obj::new()).unwrap());
+        let sc = sid(&h.hello(&cy, "", &Obj::new()).unwrap());
+        let after = h.st.lock().sessions[&sa].seq;
+        let waiting = inbox_poll(&h, &sa, &ann, after);
+        parked(&h, |st| st.sessions[&sa].waiters == 1);
+        {
+            let st = h.st.lock();
+            // nothing waits on the shared condition or on the other sessions' bells
+            assert_eq!(h.cond.notify_all(), 0);
+            assert_eq!(st.sessions[&sb].bell.notify_all(), 0);
+            assert_eq!(st.sessions[&sc].bell.notify_all(), 0);
+        }
+        // ben typing to cy is not ann's: her poll keeps waiting
+        h.typing(&ben, "dm", None, Some(sb.clone()), Some("cy@x".into()), None).unwrap();
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(!waiting.is_finished());
+        // ben typing to ann answers it at once, with that event only
+        h.typing(&ben, "dm", None, Some(sb.clone()), Some("ann@x".into()), None).unwrap();
+        let (got, took) = waiting.join().unwrap();
+        assert!(took < 5.0, "{took}");
+        let events = got["events"].as_array().unwrap();
+        assert_eq!(events.len(), 1);
+        assert_eq!((&events[0]["type"], &events[0]["with"]), (&json!("typing"), &json!("ben@x")));
+        // the session ends while its poll waits: the poll returns at once, empty
+        let after = h.st.lock().sessions[&sc].seq;
+        let ending = inbox_poll(&h, &sc, &cy, after);
+        parked(&h, |st| st.sessions[&sc].waiters == 1);
+        h.bye(&sc, &cy).unwrap();
+        let (got, took) = ending.join().unwrap();
+        assert!(took < 5.0, "{took}");
+        assert_eq!(got["events"], json!([]));
+        assert!(h.st.lock().gone.is_empty());
+    }
+
+    /// Room event polls wait on their own peer's bell: a signal to the peer wakes its poll at once, another room's
+    /// events leave it waiting, and the peer leaving ends its poll at once.
+    #[test]
+    fn a_room_poll_wakes_for_its_own_peer_only() {
+        let h = Arc::new(hub());
+        let (ann, ben, cy, dee) = (who("ann@x", "aaaaaaaaaaaaaaaa"), who("ben@x", "bbbbbbbbbbbbbbbb"), who("cy@x", "cccccccccccccccc"), who("dee@x", "eeeeeeeeeeeeeeee"));
+        let a = peer_of(&h.join("ops", &ann, "", false, None).unwrap());
+        let b = peer_of(&h.join("ops", &ben, "", false, None).unwrap());
+        let c = peer_of(&h.join("lab", &cy, "", false, None).unwrap());
+        let d = peer_of(&h.join("lab", &dee, "", false, None).unwrap());
+        let after = h.st.lock().peers[&a].seq;
+        let waiting = events_poll(&h, &a, &ann, after);
+        parked(&h, |st| st.peers[&a].polls == 1);
+        assert_eq!(h.st.lock().peers[&b].bell.notify_all(), 0);
+        // a signal in another room leaves ann's poll waiting
+        h.signal(&c, &cy, &d, json!({"kind": "offer"})).unwrap();
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(!waiting.is_finished());
+        // ben's signal to ann answers it at once, with that event only
+        h.signal(&b, &ben, &a, json!({"kind": "offer"})).unwrap();
+        let (got, took) = waiting.join().unwrap();
+        assert!(took < 5.0, "{took}");
+        let events = got["events"].as_array().unwrap();
+        assert_eq!(events.len(), 1);
+        assert_eq!((&events[0]["type"], &events[0]["from"]), (&json!("signal"), &json!(b)));
+        // the peer leaves while its poll waits: the poll returns at once, empty
+        let after = h.st.lock().peers[&b].seq;
+        let leaving = events_poll(&h, &b, &ben, after);
+        parked(&h, |st| st.peers[&b].polls == 1);
+        h.leave(&b, &ben).unwrap();
+        let (got, took) = leaving.join().unwrap();
+        assert!(took < 5.0, "{took}");
+        assert_eq!(got["events"], json!([]));
+    }
+
+    /// The serialization before the save made its text outside the lock: the whole text under the lock.
+    fn snapshot_before_split(st: &State) -> String {
+        let v = Value::Object(obj([
+            ("v", Value::from(2)),
+            ("directory", Value::Object(st.directory.clone())),
+            ("dms", lines_value(&st.dms)),
+            ("read", Value::Object(st.read.clone())),
+            ("invites", lines_value(&st.invites)),
+            ("rooms", lines_value(&st.rooms)),
+            ("left", Value::Object(st.left.clone())),
+            ("renewals", Value::Object(st.renewals.clone())),
+            ("renewed", Value::Object(st.renewed.clone())),
+            ("enrollments", Value::Object(st.enrollments.clone())),
+            ("consumed_seeds", Value::Object(st.consumed_seeds.clone())),
+            ("seed_requests", Value::Object(st.seed_requests.clone())),
+            ("seeded", Value::Object(st.seeded.clone())),
+            ("denied", Value::Object(st.denied.clone())),
+            ("organizations", Value::Object(st.org_edits.clone())),
+            ("status", Value::Object(st.statuses.clone())),
+            ("receipts", Value::Object(st.receipts.clone())),
+            ("meetings", Value::Object(st.meetings.clone())),
+            ("channels", Value::Object(st.channels.clone())),
+            ("channel_messages", lines_value(&st.channel_msgs)),
+            ("channel_read", Value::Object(st.channel_read.clone())),
+            ("prefs", Value::Object(st.prefs.clone())),
+            ("emoji", Value::Object(st.emoji.clone())),
+            ("attendance", Value::Object(st.attendance.clone())),
+            ("push_tokens", Value::Object(st.push_tokens.clone())),
+            ("ext", Value::Object(st.pr_ext())),
+        ]));
+        pj::dumps(&v)
+    }
+
+    /// A save makes state.json's text after releasing the lock: byte for byte what the serialization under the lock
+    /// made, for a state with people, a call's log, a departure and a status.
+    #[test]
+    fn a_save_writes_what_the_serialization_under_the_lock_made() {
+        let dir = std::env::temp_dir().join(format!("meet-save-{}", pj::token_hex(4)));
+        std::fs::create_dir_all(&dir).unwrap();
+        let h = Hub::new(Some(dir.clone()), &["ann@x".to_string()], 168.0, 30.0, 365.0, None, Arc::new(LinkStats::new()));
+        let (ann, ben) = (who("ann@x", "aaaaaaaaaaaaaaaa"), who("ben@x", "bbbbbbbbbbbbbbbb"));
+        h.hello(&ann, "", &Obj::new()).unwrap();
+        let sb = sid(&h.hello(&ben, "", &Obj::new()).unwrap());
+        h.set_status(&sb, &ben, Some(&json!("busy")), Some(&json!("Quarterly review")), None).unwrap();
+        let a = peer_of(&h.join("ops", &ann, "", false, None).unwrap());
+        h.join("ops", &ben, "", false, None).unwrap();
+        h.leave(&a, &ann).unwrap();
+        h.save_synced().unwrap();
+        let written = std::fs::read_to_string(dir.join(STATE_FILE)).unwrap();
+        assert_eq!(written, snapshot_before_split(&h.st.lock()));
+        assert_eq!(written, h.st.lock().snapshot());
+        let v: Value = serde_json::from_str(&written).unwrap();
+        assert_eq!(v["status"]["ben@x"]["state"], json!("busy"));
+        assert!(v["rooms"]["ops"].as_array().unwrap().len() >= 3);
+        assert!(v["left"]["ann@x"]["ops"].is_number());
+        assert_eq!(v["directory"].as_object().unwrap().len(), 2);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A hello or join that only moves `last_seen` leaves the state clean until SEEN_SAVE_EVERY passed since the stamp
+    /// that last dirtied it; the live stamp moves every time, any other change to the entry dirties at once, and
+    /// `close` writes a stamp that waited.
+    #[test]
+    fn a_last_seen_stamp_alone_waits_but_stays_live() {
+        let dir = std::env::temp_dir().join(format!("meet-seen-{}", pj::token_hex(4)));
+        std::fs::create_dir_all(&dir).unwrap();
+        let h = Hub::new(Some(dir.clone()), &[], 1e9, 1e9, 1e9, None, Arc::new(LinkStats::new()));
+        let ann = who("ann@x", "aaaaaaaaaaaaaaaa");
+        let device = "aaaaaaaaaaaaaaaa";
+        let stamps = |st: &State| {
+            let e = st.directory["ann@x"].as_object().unwrap();
+            (pj::num(e, "last_seen"), pj::num(e["devices"][device].as_object().unwrap(), "last_seen"))
+        };
+        h.st.lock().seen(&ann);
+        assert!(h.st.lock().dirty, "a new entry");
+        h.save_synced().unwrap();
+        std::thread::sleep(Duration::from_millis(20));
+        let mut st = h.st.lock();
+        let first = stamps(&st);
+        st.seen(&ann);
+        let second = stamps(&st);
+        assert!(second.0 > first.0 && second.1 > first.1, "the live stamps move");
+        assert!(!st.dirty && st.seen_lag, "a stamp alone waits");
+        std::thread::sleep(Duration::from_millis(20));
+        st.touch_device(&ann);
+        assert!(stamps(&st).1 > second.1);
+        assert!(!st.dirty);
+        // a new label is a change
+        let relabeled = Identity { device_label: "Laptop".into(), ..ann.clone() };
+        st.seen(&relabeled);
+        assert!(st.dirty, "a new label");
+        st.dirty = false;
+        // the stamp that last dirtied it is SEEN_SAVE_EVERY old
+        st.seen_saved.get_mut("ann@x").unwrap().insert(String::new(), pj::now() - SEEN_SAVE_EVERY);
+        st.seen(&relabeled);
+        assert!(st.dirty, "a stale stamp");
+        st.dirty = false;
+        st.seen(&relabeled);
+        assert!(!st.dirty && st.seen_lag);
+        let live = st.directory["ann@x"]["last_seen"].clone();
+        drop(st);
+        h.close();
+        let saved: Value = serde_json::from_str(&std::fs::read_to_string(dir.join(STATE_FILE)).unwrap()).unwrap();
+        assert_eq!(saved["directory"]["ann@x"]["last_seen"], live);
+        assert_eq!(saved["directory"]["ann@x"]["devices"][device]["label"], json!("Laptop"));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// `online` as it was before the PeopleIndex: each person's devices, presence and view from a scan of every peer
+    /// and session.
+    fn online_by_scan(st: &State) -> IndexMap<String, Obj> {
+        let mut out: IndexMap<String, Obj> = IndexMap::new();
+        let mut add = |who: &Identity, since: f64, room: &str| {
+            if who.is_console() || who.guest || who.connector || who.is_service() {
+                return;
+            }
+            match out.get_mut(&who.principal) {
+                None => {
+                    out.insert(who.principal.clone(), obj([("principal", Value::from(who.principal.clone())), ("name", Value::from(who.name.clone())), ("since", f(since)), ("room", Value::from(room))]));
+                }
+                Some(e) => {
+                    let cur = pj::num(e, "since");
+                    e.insert("since".into(), f(cur.min(since)));
+                }
+            }
+        };
+        for p in st.peers.values() {
+            add(&p.who, p.joined, &p.room);
+        }
+        for s in st.sessions.values() {
+            add(&s.who, s.since, "");
+        }
+        let now = wall_ms();
+        let busy = st.pr_meeting_people(now);
+        for (principal, e) in out.iter_mut() {
+            e.insert("devices".into(), State::devices_value(&st.devices(principal)));
+            e.insert("org".into(), st.org(principal));
+            e.insert("status".into(), st.status_of(principal));
+            let (presence, mobile) = st.presence_of(principal);
+            e.insert("presence".into(), Value::from(presence));
+            e.insert("mobile".into(), Value::Bool(mobile));
+            st.pr_view(principal, now, busy.contains(principal)).insert_into(e);
+        }
+        out
+    }
+
+    /// The hello's `online` and `people` read each person through the PeopleIndex: the same answers as a scan of every
+    /// peer and session, for people in a call on two devices, presenting, away, with a status, or offline.
+    #[test]
+    fn hello_people_and_online_read_the_same_through_the_index() {
+        let h = hub();
+        let labeled = |p: &str, device: &str, label: &str| Identity { device_label: label.into(), ..who(p, device) };
+        let (ann_pc, ann_phone) = (labeled("ann@x", "aaaaaaaaaaaaaaaa", "PC"), labeled("ann@x", "dddddddddddddddd", "phone"));
+        let (ben, cy, dee) = (labeled("ben@x", "bbbbbbbbbbbbbbbb", "Laptop"), labeled("cy@x", "cccccccccccccccc", "Desk"), who("dee@x", "eeeeeeeeeeeeeeee"));
+        // cy hosts ops and presents there without a presence session
+        let c = peer_of(&h.join("ops", &cy, "", false, None).unwrap());
+        act(&h, &c, &cy, "present", None).unwrap();
+        // ann: in ops from her PC, her phone open in the background
+        h.hello(&ann_pc, "", &Obj::new()).unwrap();
+        h.hello_active(&ann_phone, "", &Obj::new(), false).unwrap();
+        h.join("ops", &ann_pc, "", false, None).unwrap();
+        // ben: only an inactive session, and a status
+        let sb = sid(&h.hello_active(&ben, "", &Obj::new(), false).unwrap());
+        h.set_status(&sb, &ben, Some(&json!("busy")), Some(&json!("Review")), None).unwrap();
+        // dee: known, offline
+        h.st.lock().seen(&dee);
+        h.st.lock().organizations = json!({"cy@x": {"id": "o", "label": "O"}}).as_object().unwrap().clone();
+        let hello = h.hello(&who("fay@x", "ffffffffffffffff"), "", &Obj::new()).unwrap();
+        let st = h.st.lock();
+        let scanned = online_by_scan(&st);
+        assert_eq!(hello["online"], Value::Array(scanned.values().cloned().map(Value::Object).collect()));
+        assert_eq!(
+            scanned["ann@x"]["devices"],
+            json!([{"device": "aaaaaaaaaaaaaaaa", "label": "PC", "room": "ops"}, {"device": "dddddddddddddddd", "label": "phone", "room": ""}])
+        );
+        let now_ms = wall_ms();
+        let busy = st.pr_meeting_people(now_ms);
+        let people = hello["people"].as_array().unwrap();
+        assert_eq!(people.iter().map(|e| e["principal"].as_str().unwrap()).collect::<Vec<_>>(), ["ann@x", "ben@x", "cy@x", "dee@x"]);
+        for e in people {
+            let p = e["principal"].as_str().unwrap();
+            let (presence, mobile) = st.presence_of(p);
+            assert_eq!((&e["presence"], &e["mobile"]), (&json!(presence), &json!(mobile)), "{p}");
+            let mut view = Obj::new();
+            st.pr_view(p, now_ms, busy.contains(p)).insert_into(&mut view);
+            for k in ["availability", "activity", "out_of_office"] {
+                assert_eq!(e[k], view[k], "{p} {k}");
+            }
+            let devices = if e["online"] == json!(true) { State::devices_value(&st.devices(p)) } else { json!([]) };
+            assert_eq!(e["devices"], devices, "{p}");
+        }
+        let person = |p: &str| people.iter().find(|e| e["principal"] == json!(p)).unwrap();
+        assert_eq!((&person("ann@x")["presence"], &person("ann@x")["activity"]), (&json!("available"), &json!("in_call")));
+        assert_eq!((&person("ben@x")["presence"], &person("ben@x")["availability"]), (&json!("away"), &json!("busy")));
+        assert_eq!(person("cy@x")["activity"], json!("presenting"));
+        assert_eq!((&person("dee@x")["presence"], &person("dee@x")["online"]), (&json!("offline"), &json!(false)));
+        // and person by person, against the scan
+        let ix = PeopleIndex::new(&st);
+        for p in st.directory.keys().map(String::as_str).chain(["nobody@x"]) {
+            assert_eq!(State::devices_from(ix.peers(p), ix.sessions(p)), st.devices(p), "{p}");
+            assert_eq!(st.presence_from(p, pj::now(), ix.peers(p), ix.sessions(p)), st.presence_of(p), "{p}");
+            assert_eq!(st.pr_view_from(p, now_ms, busy.contains(p), ix.peers(p), ix.sessions(p)), st.pr_view(p, now_ms, busy.contains(p)), "{p}");
+        }
     }
 }

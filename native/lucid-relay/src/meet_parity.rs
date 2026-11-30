@@ -687,7 +687,7 @@ impl State {
 
     fn pa_tell_all(&mut self, event: &Obj) {
         for s in self.sessions.values_mut() {
-            push(&mut s.seq, &mut s.events, event);
+            push(&mut s.seq, &mut s.events, &s.bell, event);
         }
     }
 

@@ -1764,7 +1764,7 @@ impl State {
         for (id, who) in archives {
             if !pair.contains(&who.principal) && self.pc_archive_reads(&who, &pair) {
                 if let Some(s) = self.sessions.get_mut(&id) {
-                    push(&mut s.seq, &mut s.events, &told);
+                    push(&mut s.seq, &mut s.events, &s.bell, &told);
                 }
             }
         }
@@ -3055,6 +3055,7 @@ impl Hub {
             last_seen: pj::mono(),
             seq: 0,
             events: VecDeque::new(),
+            bell: Default::default(),
             address: address.to_string(),
             client: obj([("app", Value::from("service"))]),
             waiters: 0,

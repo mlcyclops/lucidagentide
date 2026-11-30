@@ -729,7 +729,7 @@ impl State {
         let shown = with(&inv, obj([("ring_ms_left", Value::from((push::RING_SECONDS * 1000.0) as i64))]));
         let event = with(&shown, obj([("type", Value::from("invite"))]));
         for s in self.sessions.values_mut().filter(|s| capable.contains(&s.session_id)) {
-            push(&mut s.seq, &mut s.events, &event);
+            push(&mut s.seq, &mut s.events, &s.bell, &event);
         }
         self.nt_call(&inv, 0);
         log_info(&format!("phone ring room={room} principal={owner} sessions={} push={}", capable.len(), if rows { "yes" } else { "no" }));

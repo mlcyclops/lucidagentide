@@ -217,7 +217,7 @@ impl State {
         for (id, who) in archives {
             if self.pc_archive_reads(&who, &[principal.to_string()]) {
                 if let Some(s) = self.sessions.get_mut(&id) {
-                    push(&mut s.seq, &mut s.events, &told);
+                    push(&mut s.seq, &mut s.events, &s.bell, &told);
                 }
             }
         }

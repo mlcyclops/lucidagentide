@@ -463,7 +463,7 @@ impl State {
                 for s in self.sessions.values_mut() {
                     if s.who.principal == a || s.who.principal == b {
                         let other = if s.who.principal == a { &b } else { &a };
-                        push(&mut s.seq, &mut s.events, &with(event, obj([("with", Value::from(other.clone()))])));
+                        push(&mut s.seq, &mut s.events, &s.bell, &with(event, obj([("with", Value::from(other.clone()))])));
                     }
                 }
             }
