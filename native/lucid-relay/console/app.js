@@ -3851,8 +3851,12 @@
     }
   }
   const productOf = (features) => (Array.isArray(features) && features.includes("meet") ? W["nav.meet"] : W["nav.spokes"]);
+  // The nonprofit edition gets exactly what the enterprise edition gets (license::is_enterprise_class).
+  const enterpriseClass = (edition) => edition === "enterprise" || edition === "nonprofit";
+  const EDITION_LABELS = { standard: "Standard", enterprise: "Enterprise", nonprofit: "Nonprofit" };
+  const editionLabel = (edition) => EDITION_LABELS[edition] || edition;
   function licenseLine(tpl, l, prodName) {
-    return fill(tpl, { product: prodName, edition: l.edition, users: l.users, relays: l.relays, date: daySec(l.exp), id: l.id });
+    return fill(tpl, { product: prodName, edition: editionLabel(l.edition), users: l.users, relays: l.relays, date: daySec(l.exp), id: l.id });
   }
   async function readFileInto(input, area) {
     const f = input.files && input.files[0];
@@ -3881,7 +3885,7 @@
     kids.push(serviceBanner(d));
     if (l) {
       kids.push(panel(null, pairs([
-        ["Organization", l.org], ["Product", l.product === "meet" ? W["nav.meet"] : W["nav.spokes"]], ["Edition", l.edition],
+        ["Organization", l.org], ["Product", l.product === "meet" ? W["nav.meet"] : W["nav.spokes"]], ["Edition", editionLabel(l.edition)],
         ["Users", l.used + " of " + l.users], ["Relays", l.relays], ["State", stateWord(l.state)], ["Days left", l.daysLeft],
         ["Ends", daySec(l.exp)], ["Grace days", l.graceDays], [W["dialog.id"], code(l.id)], ["Development license", l.dev ? MSG.yes : undefined],
       ])));
@@ -3955,7 +3959,7 @@
     }
     confirmDialog({
       dlg: "license", vals: { org: p.org }, name: p.org, id: p.id, two,
-      params: [["Organization", p.org], ["Product", prodName], ["Edition", p.edition], ["Users", p.users], ["Relays", p.relays], ["Ends", daySec(p.exp)], [W["dialog.id"], code(p.id)]],
+      params: [["Organization", p.org], ["Product", prodName], ["Edition", editionLabel(p.edition)], ["Users", p.users], ["Relays", p.relays], ["Ends", daySec(p.exp)], [W["dialog.id"], code(p.id)]],
       body: () => [cur ? licenseLine(D.license.body[0], cur, PRODUCT_NAME[product()]) : null, licenseLine(D.license.body[1], p, prodName),
         svc && svc.state === "stopped" ? D.license.body[3] : null,
         p.graceDays > 2 ? fill(D.license.body[4], { n: p.graceDays }) : null,
@@ -7483,7 +7487,7 @@
       const lid = uid("lic");
       const library = (opts.library || []).filter((l) => l.product === p);
       lic = el("select", { id: lid, "aria-describedby": lid + "-n" }, el("option", { value: "" }, FW["deploy.license-none"]),
-        library.map((l) => el("option", { value: l.id }, clean([l.id, l.edition, l.users != null ? l.users + " users" : "", dayAny(l.exp)].filter(Boolean).join(", ")))));
+        library.map((l) => el("option", { value: l.id }, clean([l.id, editionLabel(l.edition), l.users != null ? l.users + " users" : "", dayAny(l.exp)].filter(Boolean).join(", ")))));
       lic.value = f.license || "";
       lic.addEventListener("change", () => {
         f.license = lic.value;
@@ -8415,10 +8419,10 @@
     const kids = [dataTable({
       caption: FMSG.library, rows: lib, empty: MSG.noneYet, name: (l) => l.id,
       cols: [{ key: "id", label: W["dialog.id"], cell: (l) => code(l.id) }, { key: "product", label: FMSG.cols.product, cell: (l) => productWord(l.product) },
-        { key: "edition", label: "Edition" }, { key: "users", label: "Users" }, { key: "relays", label: FMSG.cols.count },
+        { key: "edition", label: "Edition", cell: (l) => editionLabel(l.edition) }, { key: "users", label: "Users" }, { key: "relays", label: FMSG.cols.count },
         { key: "exp", label: FMSG.cols.ends, cell: (l) => dayAny(l.exp) }, { key: "root", label: "Root", cell: (l) => code(l.root || "") }],
       actions: (l) => (admin ? [{ label: MSG.remove, run: () => confirmDialog({
-        spec: MSG.removeLicense, vals: { id: l.id }, name: [productWord(l.product), l.edition].filter(Boolean).join(", "), id: l.id, danger: true, plain: true,
+        spec: MSG.removeLicense, vals: { id: l.id }, name: [productWord(l.product), editionLabel(l.edition)].filter(Boolean).join(", "), id: l.id, danger: true, plain: true,
         run: () => post("fleet/licenses/library", { remove: l.id }, { action: "fleet.license.library", target: l.id }),
       }) }] : []),
     })];
@@ -8432,7 +8436,7 @@
           return;
         }
         confirmDialog({
-          spec: fspec("library-add"), vals: { id: p.id, product: productOf(p.features), edition: p.edition, users: p.users, date: daySec(p.exp) }, name: p.org, id: p.id,
+          spec: fspec("library-add"), vals: { id: p.id, product: productOf(p.features), edition: editionLabel(p.edition), users: p.users, date: daySec(p.exp) }, name: p.org, id: p.id,
           run: () => post("fleet/licenses/library", { license: text }, { action: "fleet.license.library", target: p.id || "-" }),
         });
       }, "primary"));
@@ -8714,7 +8718,7 @@
     const stopped = ["off", "expired", "set-aside"].includes(state);
     const lim = o.limits || {};
     const kids = [head(FW["api.title"], pick), banner(stopped ? "bad" : "info", stopped ? MSG.sev.bad : MSG.sev.info, FW["api.state-" + state] || stateWord(state))];
-    if (o.edition && o.edition !== "enterprise") kids.push(banner("warn", MSG.sev.warn, FW["api.edition"]));
+    if (o.edition && !enterpriseClass(o.edition)) kids.push(banner("warn", MSG.sev.warn, FW["api.edition"]));
     kids.push(panel(null, el("p", { class: "id-line" }, el("span", { class: "id-label" }, FW["api.org"]), " ", code(o.org)),
       map ? el("p", null, fill(FW["api.map"], { seq: map.seq, issued: whenSec(map.issued), expires: whenSec(map.expires) })) : null,
       el("p", { class: "note" }, fill(FW["api.limits"], { clients: lim.clients, destinations: lim.destinations, tokens: lim.scrape_tokens }))));
@@ -9297,7 +9301,7 @@
         { key: "agent", label: FW["api.col-agent"], cell: (h) => (h.agent ? code(h.agent) : "") }],
     }))];
   }
-  const enterpriseOnly = (o, list) => !!o.edition && o.edition !== "enterprise" && !list.length;
+  const enterpriseOnly = (o, list) => !!o.edition && !enterpriseClass(o.edition) && !list.length;
   // 14.1: each delegated client's people (GET settings/api/delegations) and each content client's approvals (GET
   // settings/api/approvals, metadata only); a failed read shows its words in place of the list.
   async function apiPeopleOf(o, view) {

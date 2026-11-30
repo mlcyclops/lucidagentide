@@ -218,7 +218,7 @@ pub(crate) type GatewayAnswer = Result<Value, (bool, String)>;
 /// A map with `mcp_servers` or `mcp_cleared` is staged only with the Enterprise edition, Hub and iPhone minimums at
 /// `AI_MCP_CLIENTS` or later, and every enrolled gateway reading both keys.
 pub(crate) fn readers_first(edition: Option<&str>, minimums: &Obj, gateways: &[(String, GatewayAnswer)]) -> Result<(), String> {
-    if edition != Some("enterprise") {
+    if !edition.is_some_and(crate::license::is_enterprise_class) {
         return Err(EDITION.into());
     }
     let ready = mcp::AI_MCP_CLIENTS.iter().all(|(app, least)| minimums.get(*app).is_some_and(|v| m::version_key(&pj::py_str(v)) >= m::version_key(least)));
@@ -1154,6 +1154,9 @@ mod tests {
         assert_eq!(readers_first(Some("enterprise"), &ready, &gw(Ok(json!({"reads": ["mcp_servers"]})))), Err(gw_old.clone()));
         assert_eq!(readers_first(Some("enterprise"), &ready, &gw(Err((true, "not found".into())))), Err(gw_old));
         assert!(readers_first(Some("enterprise"), &ready, &gw(Err((false, "no route".into())))).unwrap_err().contains("did not answer"));
+        assert_eq!(readers_first(Some("nonprofit"), &old, &gw(Ok(reads.clone()))), Err(TOO_SOON.to_owned()), "nonprofit passes the edition check");
+        assert_eq!(readers_first(Some("nonprofit"), &ready, &gw(Ok(reads.clone()))), Ok(()));
+        assert_eq!(readers_first(Some("pro"), &ready, &gw(Ok(reads.clone()))), Err(EDITION.to_owned()), "an unknown edition is refused");
         assert_eq!(readers_first(Some("enterprise"), &ready, &gw(Ok(reads))), Ok(()));
         assert!(TOO_SOON.contains(mcp::AI_MCP_CLIENTS[0].1) && mcp::AI_MCP_CLIENTS.iter().all(|(_, v)| *v == mcp::AI_MCP_CLIENTS[0].1));
     }

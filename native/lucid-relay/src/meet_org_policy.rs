@@ -4078,6 +4078,7 @@ mod tests {
         assert!(local_mcp_gate(Some(&full), &mins(json!({}))).is_ok());
         assert_eq!(ai_edition_gate(good.as_object().unwrap(), Some("standard")).unwrap_err(), AI_LOCAL_MCP_STANDARD);
         assert!(ai_edition_gate(good.as_object().unwrap(), Some("enterprise")).is_ok());
+        assert_eq!(ai_edition_gate(good.as_object().unwrap(), Some("nonprofit")).map_err(|e| e.to_string()), ai_edition_gate(good.as_object().unwrap(), Some("enterprise")).map_err(|e| e.to_string()));
     }
 
     #[test]

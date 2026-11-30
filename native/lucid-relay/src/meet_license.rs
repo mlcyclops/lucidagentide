@@ -1397,7 +1397,7 @@ mod tests {
         assert_eq!(g.last_license(), None, "lastLicense null: any fitting license is a first license");
         install(&g, &d, &token(&v, "Meeting Hub, root A"));
         let last = g.last_license().unwrap();
-        assert_eq!((last.product.as_str(), last.root.as_str(), last.id.as_str(), last.edition.as_str(), last.users, last.relays, last.exp), ("meet", "m_ce517b0ccdc38867dd717e1eb95fb88e", "l_00000000000000b1", "enterprise", 500, 2, 1831449600));
+        assert_eq!((last.product.as_str(), last.root.as_str(), last.id.as_str(), last.edition.as_str(), last.users, last.relays, last.exp), ("meet", "m_0b36afdc12a02427184728dfbca5402a", "l_00000000000000b1", "enterprise", 500, 2, 1831449600));
         // removed: stopped, lastLicense kept
         std::fs::remove_file(d.join(LICENSE_FILE)).unwrap();
         g.check(true);

@@ -423,7 +423,7 @@ pub fn effective(org: &str, d: &Value, active: &[TightenEntry], edition: Option<
                 _ => None,
             }
         }
-        Some(Edition::Enterprise) => None,
+        Some(Edition::Enterprise | Edition::Nonprofit) => None,
     };
     let settings = d.get("settings");
     let preset = crate::api_export_wire::preset(text(d, "preset"));

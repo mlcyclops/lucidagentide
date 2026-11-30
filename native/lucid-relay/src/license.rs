@@ -28,7 +28,23 @@ const SPOKES_FEATURES: [&str; 2] = ["relay", "spokes"];
 const MEET_FEATURES: [&str; 1] = ["meet"];
 /// What a Meeting Hub license gets on a Meet relay whose `client_ca` holds no self-signed certificate (AC-1 2.4).
 pub const NO_MEET_ROOT: &str = "this relay's client_ca has no root certificate";
-const EDITIONS: [&str; 2] = ["standard", "enterprise"];
+const EDITIONS: [&str; 3] = ["standard", "enterprise", "nonprofit"];
+
+/// The nonprofit edition gets exactly what the enterprise edition gets: every gate that admits "enterprise" asks
+/// this instead.
+pub fn is_enterprise_class(edition: &str) -> bool {
+    matches!(edition, "enterprise" | "nonprofit")
+}
+
+/// How an edition is shown to people ("Standard", "Enterprise", "Nonprofit"); unknown editions are shown as given.
+pub fn edition_label(edition: &str) -> &str {
+    match edition {
+        "standard" => "Standard",
+        "enterprise" => "Enterprise",
+        "nonprofit" => "Nonprofit",
+        other => other,
+    }
+}
 const DEFAULT_GRACE_DAYS: i64 = 14;
 const MAX_GRACE_DAYS: i64 = 30;
 /// R42-2: the most grace the relay grants, whatever the token says: effective grace = min(graceDays, 2).
@@ -981,6 +997,61 @@ mod tests {
         assert_eq!(err(verify_meet_license(&token(&set("iat", json!(now + 3600))), &roots, &keys, now)), "license is not valid yet");
     }
 
+    /// A nonprofit license is minted like any other (edition "nonprofit", signed here by a test development key),
+    /// verifies on both products with Enterprise's limits (more than 20 users, more than one relay) and passes every
+    /// edition gate Enterprise passes; an unknown edition is still refused.
+    #[test]
+    fn nonprofit_license_gets_what_enterprise_gets() {
+        use crate::api_map::Edition;
+        use crate::codec::{b64u, stringify};
+        use aws_lc_rs::signature::{Ed25519KeyPair, KeyPair};
+        let pair = Ed25519KeyPair::from_seed_unchecked(&[7u8; 32]).unwrap();
+        let mut spki = vec![0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x03, 0x21, 0x00];
+        spki.extend_from_slice(pair.public_key().as_ref());
+        let Some(PublicKey::Ed25519(dev)) = parse_spki(&spki) else { panic!("the test key is Ed25519") };
+        let keys = LicenseKeys { publisher: None, dev: Some(dev) };
+        let now = 1_800_000_000;
+        let (org_root, meet_root) = (format!("n_{}", "1".repeat(32)), format!("m_{}", "a".repeat(32)));
+        let mint = |edition: &str, meet: bool| {
+            let (root, features) = if meet { (meet_root.as_str(), json!(["meet"])) } else { (org_root.as_str(), json!(["relay", "spokes"])) };
+            let p = json!({
+                "v": 2, "typ": LICENSE_TYP, "id": "l_00000000000000c1", "org": "Helping Hands", "edition": edition, "users": 500, "relays": 3,
+                "root": root, "features": features, "iat": now - 60, "exp": now + 30 * DAY_SEC,
+            });
+            let body = stringify(&p);
+            format!("{}.{}", b64u(body.as_bytes()), b64u(pair.sign(body.as_bytes()).as_ref()))
+        };
+        for edition in ["enterprise", "nonprofit"] {
+            let spokes = verify_license(&mint(edition, false), &org_root, &keys, now).unwrap_or_else(|e| panic!("{edition} spokes: {e}"));
+            let meet = verify_meet_license(&mint(edition, true), &[meet_root.as_str()], &keys, now).unwrap_or_else(|e| panic!("{edition} meet: {e}"));
+            for l in [&spokes.license, &meet.license] {
+                assert_eq!((l.edition.as_str(), l.users, l.relays), (edition, 500, 3));
+            }
+        }
+        let refused = |edition: &str| verify_license(&mint(edition, false), &org_root, &keys, now).err().unwrap_or_default();
+        assert_eq!(refused("standard"), "malformed license: a Standard license allows 1 to 20 users; more users need an Enterprise license");
+        for unknown in ["pro", "Nonprofit", "non-profit", ""] {
+            assert_eq!(refused(unknown), "malformed license: edition must be standard or enterprise or nonprofit", "{unknown:?}");
+        }
+        // Every edition gate, each asked with enterprise and with nonprofit: the same answer.
+        for (edition, enterprise_class) in [("enterprise", true), ("nonprofit", true), ("standard", false), ("pro", false)] {
+            assert_eq!(is_enterprise_class(edition), enterprise_class, "{edition}");
+            assert_eq!(Edition::of(Some(edition)).is_some_and(Edition::enterprise_class), enterprise_class, "{edition}");
+        }
+        assert_eq!(Edition::of(Some("nonprofit")).map(Edition::as_str), Some("nonprofit"));
+        assert_eq!(Edition::of(Some("pro")), None, "an unknown edition is not treated as Enterprise");
+        assert_eq!([edition_label("standard"), edition_label("enterprise"), edition_label("nonprofit")], ["Standard", "Enterprise", "Nonprofit"]);
+        let gates = |e: &str| {
+            let ed = Edition::of(Some(e));
+            let dest = json!({"id": "d_1", "name": "Splunk", "kind": "splunk_hec", "signals": ["audit", "events"], "ceiling": "confidential", "identities": "pseudonymized"});
+            let export = crate::api_export::effective("acme", &dest, &[], ed, 1).map(|d| (d.refused, d.identities, d.signals));
+            // the MCP readers gate (console_meet's private console_ai_mcp) has its nonprofit case in readers_first_refusals
+            (export, crate::console_api_ui::limits(ed))
+        };
+        assert_eq!(gates("nonprofit"), gates("enterprise"));
+        assert_ne!(gates("standard"), gates("enterprise"), "the gates do tell the editions apart");
+    }
+
     /// AC-1 I1: the license product vectors the add-on writes (remote-spoke/scripts/license-products-vectors.ts, which
     /// also writes this crate's copy) get the same verdicts here: Remote Spokes, and a Meet relay whose client_ca holds
     /// zero, one and two self-signed roots.
@@ -1056,7 +1127,7 @@ mod tests {
             assert_eq!(both(&dev_only), c["developmentOnly"], "development key alone: {}", c["name"]);
         }
         assert_eq!(seen, ["valid", "grace", "expired", "none"].into_iter().collect::<std::collections::BTreeSet<&str>>(), "the vectors hold every standing the gate reads");
-        // R4-H1, the other direction: every publisher Standard and Enterprise license of both products is refused by
+        // R4-H1, the other direction: every publisher Standard, Enterprise and Nonprofit license of both products is refused by
         // the development key alone, and (when the publisher signed the vectors) accepted by a production build.
         let pubs = v["publisherCases"].as_array().unwrap();
         let mut kinds = std::collections::BTreeSet::new();
@@ -1072,7 +1143,7 @@ mod tests {
                 assert!(ok.is_ok_and(|ok| !ok.dev), "production build accepts publisher case {}", c["name"]);
             }
         }
-        assert_eq!(kinds.len(), 4, "a publisher Standard and Enterprise license of both products");
+        assert_eq!(kinds.len(), 6, "a publisher Standard, Enterprise and Nonprofit license of both products");
     }
 
     /// R4-H1: `dev-license` with the release profile does not compile (the compile_error! guard). Runs `cargo check`

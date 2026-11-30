@@ -528,7 +528,7 @@ impl FleetDesk {
             local: None,
             store: &store,
             owner_active: &owner_active,
-            licensed: self.licensed(now) && edition == Some(crate::api_map::Edition::Enterprise),
+            licensed: self.licensed(now) && edition.is_some_and(crate::api_map::Edition::enterprise_class),
             audit: &*audit,
             state: &self.fleet.api_state,
             data: &data,
