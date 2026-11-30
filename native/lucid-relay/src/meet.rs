@@ -319,6 +319,9 @@ pub struct Settings {
     pub sfu_url: String,
     pub sfu_api_key: String,
     pub sfu_secret_file: String,
+    /// Optional PEM file of 1 to 8 CA certificates that may sign the media server's certificate ("" = none): trusted
+    /// besides the public roots, or alone in the government profile (checked at start, handed to apps in grants).
+    pub sfu_ca: String,
     pub sfu_threshold: Value,
     pub sfu_max: Value,
     /// PH-1 (docs/phone/contract.md section 2): phone numbers through LiveKit SIP, `{webhook_listen, webhook_from,
@@ -410,11 +413,11 @@ pub struct FcmSettings {
     pub credentials_file: String,
 }
 
-const SETTINGS_FIELDS: [&str; 76] = [
+const SETTINGS_FIELDS: [&str; 77] = [
     "guest_verify_url", "guest_rules", "gov_baseline", "gov_domains", "captioner_principal", "web_port", "web_public", "web_cert", "web_key", "web_sso_url", "web_orgs",
     "host", "port", "cert", "key", "client_ca", "crl", "turn_secret_file", "turn_host", "turn_host_public", "turn_ttl", "stun_urls", "state_dir", "admins", "history_hours", "mail_days", "channel_days", "signer_url", "signer_cert",
     "signer_key", "signer_ca", "files_secret_file", "files_base", "console_sources", "files_power", "min_client", "version_exempt", "recording_enabled", "organizations", "file_max_mb", "files_quota_gb", "guest_port",
-    "guest_public", "guest_cert", "guest_key", "sfu_url", "sfu_api_key", "sfu_secret_file", "sfu_threshold", "sfu_max", "phone",
+    "guest_public", "guest_cert", "guest_key", "sfu_url", "sfu_api_key", "sfu_secret_file", "sfu_ca", "sfu_threshold", "sfu_max", "phone",
     "bridge_policies", "chat_e2ee", "chat_history_share", "attendance", "attendance_days", "emoji_max", "push", "enclave", "enclave_networks", "legal_holds", "notify_previews",
     "console_port", "console_public", "console_cert", "console_key", "console_first_admin", "console_profile", "license",
     "with_console", "fleet_proxy", "fleet_pki", "license_edition", "api_listen", "cluster", "government",
@@ -486,6 +489,7 @@ impl Default for Settings {
             sfu_url: String::new(),
             sfu_api_key: String::new(),
             sfu_secret_file: String::new(),
+            sfu_ca: String::new(),
             sfu_threshold: Value::from(9),
             sfu_max: Value::from(100),
             phone: Value::Null,
@@ -763,6 +767,7 @@ impl Settings {
         text("sfu_url", &mut s.sfu_url)?;
         text("sfu_api_key", &mut s.sfu_api_key)?;
         text("sfu_secret_file", &mut s.sfu_secret_file)?;
+        text("sfu_ca", &mut s.sfu_ca)?;
         for (k, slot) in [("guest_port", &mut s.guest_port), ("sfu_threshold", &mut s.sfu_threshold), ("sfu_max", &mut s.sfu_max), ("phone", &mut s.phone), ("chat_e2ee", &mut s.chat_e2ee), ("chat_history_share", &mut s.chat_history_share)] {
             if let Some(v) = raw.get(k) {
                 *slot = v.clone();

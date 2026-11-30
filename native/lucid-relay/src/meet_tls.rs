@@ -1057,6 +1057,49 @@ pub fn client_config(ca_file: Option<&str>, client: Option<(&str, &str)>) -> Res
     Ok(Arc::new(cfg))
 }
 
+/// Most certificates relay.json `sfu_ca` may hold.
+pub const SFU_CA_MAX: usize = 8;
+/// Large calls refuse with this in the government profile when relay.json has `sfu_url` (wss) but no `sfu_ca`.
+pub const GOV_NO_SFU_CA: &str = "government profile: large calls need relay.json sfu_ca (the CA that signs the media server's certificate); public roots are not trusted";
+
+/// relay.json `sfu_ca` checked at start: the PEM text of 1 to SFU_CA_MAX CA certificates (roots or intermediates),
+/// with their DER; Err says why in words for the operator.
+pub fn sfu_ca_read(path: &str) -> Result<(String, Vec<Vec<u8>>), String> {
+    let data = std::fs::read(path).map_err(|e| format!("relay settings: sfu_ca {path} does not read: {e}"))?;
+    let blocks = pem_blocks(&data, "CERTIFICATE");
+    if blocks.is_empty() || blocks.len() > SFU_CA_MAX {
+        return Err(format!("relay settings: sfu_ca {path} must be a PEM file of 1 to {SFU_CA_MAX} CA certificates (it holds {})", blocks.len()));
+    }
+    let mut ders = Vec::with_capacity(blocks.len());
+    for (i, (_, der)) in blocks.into_iter().enumerate() {
+        match Cert::from_der(&der) {
+            Some(c) if c.ca => ders.push(der),
+            Some(_) => return Err(format!("relay settings: sfu_ca {path} certificate {} is not a CA certificate", i + 1)),
+            None => return Err(format!("relay settings: sfu_ca {path} certificate {} does not read", i + 1)),
+        }
+    }
+    let text = String::from_utf8(data).map_err(|_| format!("relay settings: sfu_ca {path} must be PEM text"))?;
+    Ok((text, ders))
+}
+
+/// The TLS client for the media server: its certificate chains to the public roots or to `extra` (relay.json
+/// `sfu_ca` DER), or to `extra` alone when `extra_only` (the government profile). Normal hostname checks.
+pub fn sfu_client_config(extra: &[Vec<u8>], extra_only: bool) -> Result<Arc<ClientConfig>, String> {
+    let mut roots = RootCertStore::empty();
+    if !extra_only {
+        roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+    }
+    for der in extra {
+        roots.add(CertificateDer::from(der.clone())).map_err(|e| format!("relay settings: sfu_ca does not read: {e}"))?;
+    }
+    if roots.is_empty() {
+        return Err(GOV_NO_SFU_CA.into());
+    }
+    let provider = Arc::new(crate::server::provider());
+    let cfg = ClientConfig::builder_with_provider(provider).with_safe_default_protocol_versions().map_err(|e| e.to_string())?.with_root_certificates(roots).with_no_client_auth();
+    Ok(Arc::new(cfg))
+}
+
 // ── SignerClient ─────────────────────────────────────────────────────────────────────────────────────────────
 
 /// How a signer call failed: unreachable or unable to sign (the caller falls back to the PC path), or a refusal
@@ -1511,6 +1554,94 @@ mod tests {
 
     fn answer_capped(raw: &str, cap: usize) -> Result<Response, Result<String, String>> {
         exchange(Canned(std::io::Cursor::new(raw.as_bytes().to_vec())), "relay.test", 443, "GET", "/", &[], None, cap)
+    }
+
+    /// An in-memory handshake of `client` with a media server for `host` presenting `chain` (leaf first).
+    fn sfu_handshake(client: &Arc<ClientConfig>, host: &str, chain: &[Vec<u8>], key: &Key) -> Result<(), String> {
+        let certs: Vec<CertificateDer<'static>> = chain.iter().map(|d| CertificateDer::from(d.clone())).collect();
+        let key = PrivateKeyDer::Pkcs8(rustls::pki_types::PrivatePkcs8KeyDer::from(key.pkcs8.clone()));
+        let server_cfg = ServerConfig::builder_with_provider(Arc::new(crate::server::provider())).with_safe_default_protocol_versions().unwrap().with_no_client_auth().with_single_cert(certs, key).unwrap();
+        let name = rustls::pki_types::ServerName::try_from(host.to_string()).unwrap();
+        let mut c = rustls::ClientConnection::new(client.clone(), name).unwrap();
+        let mut s = rustls::ServerConnection::new(Arc::new(server_cfg)).unwrap();
+        for _ in 0..20 {
+            let mut buf = Vec::new();
+            c.write_tls(&mut buf).unwrap();
+            if !buf.is_empty() {
+                s.read_tls(&mut buf.as_slice()).unwrap();
+                s.process_new_packets().map_err(|e| e.to_string())?;
+            }
+            let mut buf = Vec::new();
+            s.write_tls(&mut buf).unwrap();
+            if !buf.is_empty() {
+                c.read_tls(&mut buf.as_slice()).unwrap();
+                c.process_new_packets().map_err(|e| e.to_string())?;
+            }
+            if !c.is_handshaking() && !s.is_handshaking() {
+                return Ok(());
+            }
+        }
+        Err("no handshake".into())
+    }
+
+    #[test]
+    fn sfu_ca_is_checked_at_start() {
+        let d = dir("sfu-ca");
+        let root = Ca::new("Acme Internal Root");
+        let inter = root.sub("Acme Media CA", now() - DAY, now() + 30 * DAY);
+        let write = |name: &str, text: &str| {
+            let p = d.join(name);
+            std::fs::write(&p, text).unwrap();
+            p.to_string_lossy().into_owned()
+        };
+        let both = format!("{}{}", root.pem(), inter.pem());
+        let (text, ders) = sfu_ca_read(&write("ok.pem", &both)).unwrap();
+        assert_eq!((text, ders.len()), (both, 2));
+        let leaf = pem("CERTIFICATE", &root.leaf(&[3], "sfu.acme.test", None, &[], &Key::new(), false));
+        assert!(sfu_ca_read(&write("leaf.pem", &leaf)).unwrap_err().contains("certificate 1 is not a CA certificate"));
+        assert!(sfu_ca_read(&write("empty.pem", "nothing here")).unwrap_err().contains("1 to 8 CA certificates (it holds 0)"));
+        assert!(sfu_ca_read(&write("nine.pem", &root.pem().repeat(9))).unwrap_err().contains("(it holds 9)"));
+        assert!(sfu_ca_read(&write("junk.pem", &pem("CERTIFICATE", b"junk"))).unwrap_err().contains("certificate 1 does not read"));
+        assert!(sfu_ca_read(&d.join("missing.pem").to_string_lossy()).unwrap_err().contains("does not read"));
+    }
+
+    #[test]
+    fn the_media_server_may_chain_to_sfu_ca_and_public_roots() {
+        let root = Ca::new("Acme Internal Root");
+        let inter = root.sub("Acme Media CA", now() - DAY, now() + 30 * DAY);
+        let key = Key::new();
+        let leaf = inter.leaf(&[5], "sfu.acme.test", None, &[], &key, false);
+        let chain = [leaf, inter.der.clone()];
+        let public = webpki_roots::TLS_SERVER_ROOTS.len();
+        // no sfu_ca: today's rule (public roots only), the private server is refused
+        let today = sfu_client_config(&[], false).unwrap();
+        assert!(sfu_handshake(&today, "sfu.acme.test", &chain, &key).is_err());
+        // sfu_ca: the private server is accepted, public roots kept
+        let extra = sfu_client_config(&[root.der.clone()], false).unwrap();
+        sfu_handshake(&extra, "sfu.acme.test", &chain, &key).unwrap();
+        assert!(sfu_handshake(&extra, "other.acme.test", &chain, &key).is_err(), "hostname checked");
+        let roots = |extra: &[Vec<u8>], only: bool| {
+            let mut r = RootCertStore::empty();
+            if !only {
+                r.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+            }
+            for d in extra {
+                r.add(CertificateDer::from(d.clone())).unwrap();
+            }
+            r.len()
+        };
+        assert_eq!(roots(&[root.der.clone()], false), public + 1);
+        // an intermediate alone is enough (the server sends only its leaf)
+        let by_inter = sfu_client_config(&[inter.der.clone()], false).unwrap();
+        sfu_handshake(&by_inter, "sfu.acme.test", &chain[..1], &key).unwrap();
+        // the government profile: sfu_ca only; a server of another CA is refused, nothing at all refuses large calls
+        let gov = sfu_client_config(&[root.der.clone()], true).unwrap();
+        sfu_handshake(&gov, "sfu.acme.test", &chain, &key).unwrap();
+        let other = Ca::new("Someone Else");
+        let okey = Key::new();
+        assert!(sfu_handshake(&gov, "sfu.acme.test", &[other.leaf(&[6], "sfu.acme.test", None, &[], &okey, false)], &okey).is_err());
+        assert_eq!(roots(&[root.der.clone()], true), 1);
+        assert_eq!(sfu_client_config(&[], true).err().as_deref(), Some(GOV_NO_SFU_CA));
     }
 
     /// Contract r6 7.2.3 (the service hub's relays): with a cap, reading stops at cap + 1 bytes whatever the framing.

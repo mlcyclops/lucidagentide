@@ -80,9 +80,29 @@ pub(super) struct Cfg {
     secret: Vec<u8>,
     threshold: usize,
     max: usize,
+    /// relay.json `sfu_ca` as PEM text ("" = none), handed to apps in every grant as `ca`.
+    ca: String,
+    /// The government profile: only `sfu_ca` is trusted (grants say `ca_only: true`).
+    ca_only: bool,
+    /// The TLS client for a wss media server (built at start); Err refuses large calls with its words.
+    tls_client: Result<Arc<rustls::ClientConfig>, String>,
 }
 
 impl Cfg {
+    /// Unit tests: a media server nobody listens on (key `k`, secret `s`).
+    #[cfg(test)]
+    pub(super) fn test_plain() -> Cfg {
+        Cfg { url: "ws://127.0.0.1:9".into(), host: "127.0.0.1".into(), port: 9, tls: false, key: "k".into(), secret: b"s".to_vec(), threshold: 9, max: 100, ca: String::new(), ca_only: false, tls_client: Err("ws".into()) }
+    }
+
+    /// Why large calls refuse now (a government relay with a wss media server and no `sfu_ca`), None when they may run.
+    fn refused(&self) -> Option<&str> {
+        match &self.tls_client {
+            Err(why) if self.tls => Some(why),
+            _ => None,
+        }
+    }
+
     /// PH-1: the API key LiveKit names as a webhook's `iss`, and the secret it signs webhooks with.
     pub(super) fn api_key(&self) -> &str {
         &self.key
@@ -178,8 +198,8 @@ fn twirp(cfg: &Cfg, service: &str, body: &Obj, grants: Obj) -> (Option<u16>, Opt
     let headers = [("Authorization", format!("Bearer {token}")), ("Content-Type", "application/json".to_string())];
     let data = pj::dumps(&Value::Object(body.clone()));
     let sent = if cfg.tls {
-        match meet_tls::client_config(None, None) {
-            Ok(tls) => meet_tls::https_request(&tls, &cfg.host, cfg.port, CALL_TIMEOUT, "POST", &path, &headers, Some(data.as_bytes()), &|_: &[u8]| Ok(())),
+        match &cfg.tls_client {
+            Ok(tls) => meet_tls::https_request(tls, &cfg.host, cfg.port, CALL_TIMEOUT, "POST", &path, &headers, Some(data.as_bytes()), &|_: &[u8]| Ok(())),
             Err(_) => Err(Err("SSLError".to_string())),
         }
     } else {
@@ -319,6 +339,17 @@ impl State {
         let most = pj::as_int(Some(&s.sfu_max)).filter(|n| (2..=MAX_LIMIT).contains(n)).ok_or_else(|| format!("relay settings: sfu_max must be a whole number from 2 to {MAX_LIMIT}"))?;
         let threshold = pj::as_int(Some(&s.sfu_threshold)).filter(|n| (2..=most).contains(n)).ok_or_else(|| "relay settings: sfu_threshold must be a whole number from 2 to sfu_max".to_string())?;
         let tls = scheme == "wss";
+        // relay.json `sfu_ca`: extra roots besides the public ones, the only ones in the government profile (fail
+        // closed: no `sfu_ca` there refuses large calls with GOV_NO_SFU_CA)
+        let (ca, extra) = if s.sfu_ca.trim().is_empty() { (String::new(), Vec::new()) } else { meet_tls::sfu_ca_read(s.sfu_ca.trim())? };
+        let ca_only = s.government;
+        let tls_client = if tls { meet_tls::sfu_client_config(&extra, ca_only) } else { Err("ws".into()) };
+        if let (true, Err(why)) = (tls, &tls_client) {
+            if why.as_str() != meet_tls::GOV_NO_SFU_CA {
+                return Err(why.clone());
+            }
+            log_info(&format!("sfu refused={why}"));
+        }
         let cfg = Cfg {
             url: url.trim_end_matches('/').to_string(),
             host,
@@ -328,8 +359,11 @@ impl State {
             secret: secret.as_bytes().to_vec(),
             threshold: threshold as usize,
             max: most as usize,
+            ca,
+            ca_only,
+            tls_client,
         };
-        log_info(&format!("sfu configured url={} threshold={threshold} max={most}", cfg.url));
+        log_info(&format!("sfu configured url={} threshold={threshold} max={most} sfu_ca={} ca_only={ca_only}", cfg.url, extra.len()));
         self.sfu.cfg = Some(Arc::new(cfg));
         Ok(())
     }
@@ -384,6 +418,10 @@ impl State {
             return decided;
         }
         let sfu = if self.stays.contains_key(room) { self.sfu.media.get(room) == Some(&"sfu") } else { !self.sfu_why(room, large).is_empty() };
+        // the government profile without `sfu_ca`: no media server it may trust
+        if let Some(why) = self.sfu.cfg.as_ref().and_then(|c| c.refused()).filter(|_| sfu) {
+            return Err(E::Unavailable(why.to_string()));
+        }
         if sfu && who.guest {
             // WA-1 4.3: a guest with its key, an admission and rules allowing large calls
             let ok = self.guests.rec.get(&guests::guest_id(&who.principal)).is_some_and(|r| !r.key.is_empty() && !r.admission.is_null() && r.rules.as_ref().and_then(|x| x.get("large_calls")).and_then(Value::as_str) != Some("refuse"));
@@ -420,6 +458,9 @@ impl State {
     /// _sfu_grant with the stay's identity format: the stay's first grant fixes it; 403 for a guest in a "legacy"
     /// stay, 409 for a seat without `peer_identity` in a "peer" one; the answer says `identity`.
     fn sfu_media_grant(&mut self, peer_id: &str) -> R<Obj> {
+        if let Some(why) = self.sfu.cfg.as_ref().and_then(|c| c.refused()) {
+            return Err(E::Unavailable(why.to_string()));
+        }
         let room = self.peers[peer_id].room.clone();
         let format = match self.sfu.format.get(&room) {
             Some(f) => *f,
@@ -609,7 +650,7 @@ impl State {
     /// Unit tests of other slices: a media server nobody listens on (key `k`, secret `s`).
     #[cfg(test)]
     pub(super) fn sfu_test_server(&mut self) {
-        self.sfu.cfg = Some(Arc::new(Cfg { url: "ws://127.0.0.1:9".into(), host: "127.0.0.1".into(), port: 9, tls: false, key: "k".into(), secret: b"s".to_vec(), threshold: 9, max: 100 }));
+        self.sfu.cfg = Some(Arc::new(Cfg::test_plain()));
     }
 
     /// _sfu_caption_check: in a large call every caption line is the sender's ciphertext (contract E2EE-2 section 5):
@@ -677,7 +718,15 @@ impl State {
             ("jti", Value::from(pj::token_hex(8))),
             ("video", Value::Object(video)),
         ]);
-        obj([("url", Value::from(cfg.url.clone())), ("token", Value::from(jwt(&claims, &cfg.secret))), ("expires", Value::from(expires))])
+        let mut grant = obj([("url", Value::from(cfg.url.clone())), ("token", Value::from(jwt(&claims, &cfg.secret))), ("expires", Value::from(expires))]);
+        // relay.json `sfu_ca`: the roots the apps add for the media server (only them in the government profile)
+        if !cfg.ca.is_empty() {
+            grant.insert("ca".into(), Value::from(cfg.ca.clone()));
+            if cfg.ca_only {
+                grant.insert("ca_only".into(), Value::Bool(true));
+            }
+        }
+        grant
     }
 }
 
@@ -975,7 +1024,7 @@ mod tests {
     #[test]
     fn a_stays_identity_format_is_fixed_at_its_first_token() {
         let h = Hub::new(None, &[], 168.0, 30.0, 365.0, None, Arc::new(LinkStats::new()));
-        h.st.lock().sfu.cfg = Some(Arc::new(Cfg { url: "ws://127.0.0.1:9".into(), host: "127.0.0.1".into(), port: 9, tls: false, key: "k".into(), secret: b"s".to_vec(), threshold: 9, max: 100 }));
+        h.st.lock().sfu.cfg = Some(Arc::new(Cfg::test_plain()));
         let (ann, ben, cy) = (seat("ann@x", "aaaaaaaaaaaaaaaa"), seat("ben@x", "bbbbbbbbbbbbbbbb"), seat("cy@x", "cccccccccccccccc"));
         let new = body(serde_json::json!({"large": true, "e2ee": true, "caps": ["peer_identity"]}));
         let old = body(serde_json::json!({"e2ee": true}));
@@ -1005,10 +1054,36 @@ mod tests {
     }
 
     #[test]
+    fn grants_carry_the_media_servers_ca_only_when_set() {
+        let new = body(serde_json::json!({"large": true, "e2ee": true, "caps": ["peer_identity"]}));
+        let ann = seat("ann@x", "aaaaaaaaaaaaaaaa");
+        let pem = "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n";
+        for (cfg, ca, ca_only) in [
+            (Cfg::test_plain(), None, None),
+            (Cfg { ca: pem.into(), ..Cfg::test_plain() }, Some(pem), None),
+            (Cfg { ca: pem.into(), ca_only: true, ..Cfg::test_plain() }, Some(pem), Some(true)),
+        ] {
+            let h = Hub::new(None, &[], 168.0, 30.0, 365.0, None, Arc::new(LinkStats::new()));
+            h.st.lock().sfu.cfg = Some(Arc::new(cfg));
+            let a = h.join("big", &ann, "", false, Some(&new)).unwrap();
+            let ap = a["peer"].as_str().unwrap().to_string();
+            let token = h.sfu_token(&ap, &ann).unwrap();
+            for grant in [&a["sfu"], &Value::Object(token)] {
+                assert_eq!(grant.get("ca").and_then(Value::as_str), ca);
+                assert_eq!(grant.get("ca_only").and_then(Value::as_bool), ca_only);
+            }
+        }
+        // the government profile with a wss media server and no `sfu_ca`: large calls refuse
+        let h = Hub::new(None, &[], 168.0, 30.0, 365.0, None, Arc::new(LinkStats::new()));
+        h.st.lock().sfu.cfg = Some(Arc::new(Cfg { tls: true, ca_only: true, tls_client: meet_tls::sfu_client_config(&[], true), ..Cfg::test_plain() }));
+        assert_eq!(refusal(h.join("big", &ann, "", false, Some(&new))), meet_tls::GOV_NO_SFU_CA);
+    }
+
+    #[test]
     fn large_calls_carry_certs_sender_keys_rosters_and_sealed_captions() {
         let h = Hub::new(None, &[], 168.0, 30.0, 365.0, None, Arc::new(LinkStats::new()));
         // a media server nobody listens on: leaving seats are removed from it on their own threads
-        h.st.lock().sfu.cfg = Some(Arc::new(Cfg { url: "ws://127.0.0.1:9".into(), host: "127.0.0.1".into(), port: 9, tls: false, key: "k".into(), secret: b"s".to_vec(), threshold: 9, max: 100 }));
+        h.st.lock().sfu.cfg = Some(Arc::new(Cfg::test_plain()));
         let (ann, ben, cy) = (seat("ann@x", "aaaaaaaaaaaaaaaa"), seat("ben@x", "bbbbbbbbbbbbbbbb"), seat("cy@x", "cccccccccccccccc"));
         let large = body(serde_json::json!({"large": true}));
         let e2ee = body(serde_json::json!({"large": true, "e2ee": true}));
