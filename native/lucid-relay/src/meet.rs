@@ -49,6 +49,56 @@ pub const UNGATED_APPS: [&str; 2] = ["bot", "console"];
 pub const VERSION_EXEMPT: [&str; 2] = ["console@meet.emertins.com", "testbot@emertins.com"];
 pub const SERVER_VERSION: &str = "LucidMeetRelay/5";
 const IDLE_TIMEOUT: f64 = POLL_WAIT + 35.0;
+/// Pending connections the Meet listener queues. Every app request opens a fresh mutual-TLS connection, so bursts are
+/// normal; std's 128 overflowed (4714 listen overflows at 1000 simulated people on 8 vCPUs). The kernel caps it at
+/// net.core.somaxconn (4096 on current Linux).
+const LISTEN_BACKLOG: i32 = 4096;
+
+/// The Meet listener: as `TcpListener::bind` (SO_REUSEADDR on Unix, first resolved address), with `LISTEN_BACKLOG`.
+fn meet_listener(host: &str, port: u16) -> std::io::Result<TcpListener> {
+    use std::net::ToSocketAddrs;
+    let addr = (host, port)
+        .to_socket_addrs()?
+        .next()
+        .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::AddrNotAvailable, "the host resolves to no address"))?;
+    let socket = socket2::Socket::new(socket2::Domain::for_address(addr), socket2::Type::STREAM, Some(socket2::Protocol::TCP))?;
+    #[cfg(unix)]
+    socket.set_reuse_address(true)?;
+    socket.bind(&addr.into())?;
+    socket.listen(LISTEN_BACKLOG)?;
+    Ok(socket.into())
+}
+
+/// Raise the open-file soft limit to the hard limit; `(before, now)`. Each open connection is a descriptor and every
+/// person keeps an inbox long-poll open (two in a call): systemd's default soft limit of 1024 capped a relay near 500 to
+/// 1000 people. macOS refuses an unlimited soft limit, so there it settles for 65536.
+#[cfg(unix)]
+fn raise_open_files() -> Option<(u64, u64)> {
+    let mut lim = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+    // SAFETY: getrlimit and setrlimit only read and write the struct passed by pointer.
+    unsafe {
+        if libc::getrlimit(libc::RLIMIT_NOFILE, &mut lim) != 0 {
+            return None;
+        }
+        let before = lim.rlim_cur as u64;
+        if lim.rlim_cur >= lim.rlim_max {
+            return Some((before, before));
+        }
+        for want in [lim.rlim_max, lim.rlim_max.min(65536)] {
+            let next = libc::rlimit { rlim_cur: want, rlim_max: lim.rlim_max };
+            if libc::setrlimit(libc::RLIMIT_NOFILE, &next) == 0 {
+                return Some((before, want as u64));
+            }
+        }
+        Some((before, before))
+    }
+}
+
+#[cfg(not(unix))]
+fn raise_open_files() -> Option<(u64, u64)> {
+    None
+}
+
 const LINK_REPORTS_FILE: &str = "link-reports.log";
 const LINK_REPORTS_BYTES: u64 = 5 * 1024 * 1024;
 const LINK_REPORTS_KEEP: u32 = 4;
@@ -2040,7 +2090,12 @@ fn serve(settings: Settings) -> ! {
     // API-1 3.3: every Meet TLS config reads the live api map store for the certificate grace
     crate::meet_tls::set_grace_source(hub.api_grace_source());
     let tls = tls_config(&settings).unwrap_or_else(|e| die(&e));
-    let listener = TcpListener::bind((settings.host.as_str(), settings.port)).unwrap_or_else(|e| die(&format!("cannot listen on {}:{}: {e}", settings.host, settings.port)));
+    if let Some((before, now)) = raise_open_files() {
+        if now != before {
+            log_info(&format!("open files: limit raised from {before} to {now}"));
+        }
+    }
+    let listener = meet_listener(&settings.host, settings.port).unwrap_or_else(|e| die(&format!("cannot listen on {}:{}: {e}", settings.host, settings.port)));
     let console = Console::new(&settings, links).unwrap_or_else(|e| die(&e));
     let ring = console.ring.clone();
     let relay = Arc::new(Relay {
@@ -2129,8 +2184,22 @@ fn serve(settings: Settings) -> ! {
     std::thread::Builder::new()
         .name("relay-accept".into())
         .spawn(move || {
+            let mut last_refusal_log = 0.0;
             for conn in listener.incoming() {
-                let Ok(tcp) = conn else { continue };
+                let tcp = match conn {
+                    Ok(tcp) => tcp,
+                    Err(e) => {
+                        // Out of descriptors (EMFILE) or memory: retrying at once spins a core and accepts nothing.
+                        // Wait a little so open connections can finish, and say so once a minute.
+                        let now = pj::mono();
+                        if now - last_refusal_log >= 60.0 {
+                            last_refusal_log = now;
+                            log_warn(&format!("cannot accept connections: {e}"));
+                        }
+                        std::thread::sleep(std::time::Duration::from_millis(20));
+                        continue;
+                    }
+                };
                 let Ok(peer) = tcp.peer_addr() else { continue };
                 let r = accepting.clone();
                 let _ = std::thread::Builder::new().name("relay-conn".into()).spawn(move || {

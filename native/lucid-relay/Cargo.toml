@@ -54,10 +54,14 @@ hyper = { version = "1", features = ["server", "client", "http1", "http2"] }
 hyper-rustls = { version = "0.27", default-features = false, features = ["http1", "aws-lc-rs", "webpki-roots", "tls12", "logging"] }
 hyper-util = { version = "0.1", features = ["tokio", "client-legacy", "http1"] }
 indexmap = "2"
+# The Meet listener: raise the open-file soft limit to the hard limit at start (one descriptor per long-poll; systemd's
+# default soft limit of 1024 capped a relay near 500 to 1000 people) and listen with a 4096 backlog (socket2).
+libc = "0.2"
 parking_lot = "0.12"
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12", "logging"] }
 rustls-pemfile = "2"
 serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
+socket2 = "0.6"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "signal", "time", "io-util", "sync"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs", "tls12", "logging"] }
 tokio-tungstenite = { version = "0.26", default-features = false, features = ["handshake"] }
