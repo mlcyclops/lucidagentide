@@ -131,6 +131,20 @@ const SEEN_SAVE_EVERY: f64 = 60.0;
 /// NT-1: the ring timer and the delayed pushes run this often (seconds).
 const NT_TICK: f64 = 1.0;
 const REAP_EVERY: f64 = 5.0;
+/// How often the upkeep hands freed heap back to the system (`release_free_memory`).
+const TRIM_EVERY: f64 = 30.0;
+
+/// Hand freed heap back to the system. glibc keeps a burst's high-water mark as resident memory: 2000 apps saying
+/// hello at once (as after a relay restart) left the relay at about 3.8 GB resident for the rest of a load test. Other
+/// allocators and platforms: nothing to do.
+fn release_free_memory() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    // SAFETY: malloc_trim only walks the allocator's own free lists; it takes no pointers from us.
+    unsafe {
+        libc::malloc_trim(0);
+    }
+}
+
 const PRUNE_EVERY: f64 = 3600.0;
 const STATE_FILE: &str = "state.json";
 const CONFLICT_WINDOW: f64 = 25.0;
@@ -2509,10 +2523,15 @@ impl Hub {
         let _ = std::thread::Builder::new().name("relay-upkeep".into()).spawn(move || {
             let mut last_reap = pj::mono();
             let mut last_save = pj::mono();
+            let mut last_trim = pj::mono();
             loop {
                 std::thread::sleep(Duration::from_secs_f64(NT_TICK));
                 if hub.stop.load(Ordering::Relaxed) {
                     return;
+                }
+                if pj::mono() - last_trim >= TRIM_EVERY {
+                    last_trim = pj::mono();
+                    release_free_memory();
                 }
                 let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     let serving = hub.serving();
