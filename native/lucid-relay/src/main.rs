@@ -142,6 +142,7 @@ mod console_meet;
 mod console_password;
 mod console_seal;
 mod console_settings;
+mod console_smartcard;
 mod console_source;
 mod console_spokes;
 mod console_webauthn;

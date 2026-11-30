@@ -582,6 +582,7 @@ pub fn serial_of_bytes(raw: &[u8]) -> String {
 const OID_ECDSA_SHA256: &[u8] = &[0x2a, 0x86, 0x48, 0xce, 0x3d, 0x04, 0x03, 0x02];
 const OID_EXT_REQ: &[u8] = &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x09, 0x0e];
 const OID_CRL_NUMBER: &[u8] = &[0x55, 0x1d, 0x14];
+const OID_CERT_POLICIES: &[u8] = &[0x55, 0x1d, 0x20];
 /// The SAN URI of a relay signer client certificate (`meet_pki.RELAY_URI`).
 pub const MEET_RELAY_URI: &str = "urn:lucid-meet:relay";
 /// A relay signer client certificate's common name (`meet_pki.issue_relay_client`).
@@ -590,6 +591,54 @@ const MEET_RELAY_O: &str = "Lucid";
 
 fn alg_ecdsa_sha256() -> Vec<u8> {
     seq(&[oid(OID_ECDSA_SHA256)])
+}
+
+/// DOD-1 section 6: the words for a key that is not on P-256 or P-384.
+pub const ONLY_P256_P384: &str = "only P-256 and P-384 keys can be certified";
+
+/// The curve of an EC SubjectPublicKeyInfo whose point is on P-256 or P-384 (FIPS 186-5), else None (RSA, other
+/// curves, a bad point).
+pub fn spki_curve(spki: &[u8]) -> Option<Curve> {
+    let (c, p) = spki_point(spki)?;
+    let (curve, alg, len): (Curve, &'static sig::EcdsaVerificationAlgorithm, usize) = if c == OID_P256 {
+        (Curve::P256, &sig::ECDSA_P256_SHA256_ASN1, 65)
+    } else if c == OID_P384 {
+        (Curve::P384, &sig::ECDSA_P384_SHA384_ASN1, 97)
+    } else {
+        return None;
+    };
+    (p.len() == len && p[0] == 4 && sig::ParsedPublicKey::new(alg, p).is_ok()).then_some(curve)
+}
+
+/// The signature AlgorithmIdentifier a CA on `curve` signs with: the hash follows the curve (DOD-1 section 6).
+pub fn alg_for(curve: Curve) -> Vec<u8> {
+    match curve {
+        Curve::P256 => alg_ecdsa_sha256(),
+        Curve::P384 => alg_ecdsa_sha384(),
+    }
+}
+
+/// A certificate or revocation list around its signed part and the signature of a CA key on `curve`.
+pub fn signed_by(curve: Curve, body: &[u8], signature: &[u8]) -> Vec<u8> {
+    seq(&[body.to_vec(), alg_for(curve), bit_string(signature, 0)])
+}
+
+/// The leaf policy a CA's subjects carry (DOD-1 section 7): a government CA's leaves `gov`, a standard CA's `std`,
+/// none under a CA that asserts no Lucid Meet policy (older CAs).
+fn leaf_policy(ca: &Cert, std: &'static str, gov: &'static str) -> Option<&'static str> {
+    if ca.has_policy(crate::meet_x509::LUCID_MEET_CP_GOV) {
+        Some(gov)
+    } else if ca.has_policy(crate::meet_x509::LUCID_MEET_CP) {
+        Some(std)
+    } else {
+        None
+    }
+}
+
+/// A certificatePolicies extension asserting the dotted `policies` (no qualifiers).
+pub fn policies_extension(policies: &[&str]) -> Result<Vec<u8>, String> {
+    let infos = policies.iter().map(|p| crate::meet_x509::oid_body(p).map(|b| seq(&[der(0x06, &b)])).ok_or("not a policy OID")).collect::<Result<Vec<_>, _>>()?;
+    Ok(extension(OID_CERT_POLICIES, false, seq(&infos)))
 }
 
 /// A certificate, revocation list or request around its signed part and its ecdsa-with-SHA256 signature.
@@ -735,6 +784,7 @@ pub fn meet_tbs(spec: &MeetSpec) -> Result<Vec<u8>, String> {
     let ca = Cert::from_der(spec.ca_der).ok_or("the CA certificate does not read")?;
     let aki = authority_key_id(&ca).ok_or("the CA key is not an EC key")?;
     let ski = key_id(spec.spki).ok_or("the relay key is not an EC key")?;
+    let ca_curve = spki_curve(&ca.spki).ok_or("the CA key is not a P-256 or P-384 key")?;
     let (subject, purpose, san) = match spec.profile {
         MeetProfile::Server { names } => {
             let cn = names.first().ok_or("a server certificate needs a name")?;
@@ -742,7 +792,7 @@ pub fn meet_tbs(spec: &MeetSpec) -> Result<Vec<u8>, String> {
         }
         MeetProfile::SignerClient => (name(&[(OID_CN, MEET_RELAY_CN), (OID_O, MEET_RELAY_O)]), OID_CLIENT_AUTH, vec![der(0x86, MEET_RELAY_URI.as_bytes())]),
     };
-    let exts = [
+    let mut exts = vec![
         extension(OID_BC, true, seq(&[])),
         extension(OID_KU, true, bit_string(&[0x80], 7)),
         extension(OID_EKU, false, seq(&[oid(purpose)])),
@@ -750,10 +800,14 @@ pub fn meet_tbs(spec: &MeetSpec) -> Result<Vec<u8>, String> {
         extension(OID_SKI, false, der(0x04, &ski)),
         extension(OID_AKI, false, seq(&[der(0x80, &aki)])),
     ];
+    // DOD-1 section 7: relay certificates are service certificates
+    if let Some(p) = leaf_policy(&ca, crate::meet_x509::STD_SERVICE, crate::meet_x509::GOV_SERVICE) {
+        exts.push(policies_extension(&[p])?);
+    }
     Ok(seq(&[
         der(0xa0, &der(0x02, &[2])),
         integer(spec.serial),
-        alg_ecdsa_sha256(),
+        alg_for(ca_curve),
         ca.subject.clone(),
         seq(&[time(spec.not_before_ms), time(spec.not_after_ms)]),
         subject,
@@ -762,17 +816,18 @@ pub fn meet_tbs(spec: &MeetSpec) -> Result<Vec<u8>, String> {
     ]))
 }
 
-/// Write, sign with the organization CA's P-256 key and read back: the certificate is used only when
-/// `meet_check` accepts what was written.
+/// Write, sign with the organization CA's key (P-256 with SHA-256, P-384 with SHA-384) and read back: the
+/// certificate is used only when `meet_check` accepts what was written. The relay key must be P-256 or P-384.
 pub fn meet_issue(spec: &MeetSpec, ca_key: &Key) -> Result<Vec<u8>, String> {
-    if ca_key.curve() != Curve::P256 {
-        return Err("the Meeting Hub CA key is P-256".into());
+    if spki_curve(spec.spki).is_none() {
+        return Err(ONLY_P256_P384.into());
     }
-    if !is_p256_spki(spec.spki) {
-        return Err("the relay key is not a P-256 key".into());
+    let ca = Cert::from_der(spec.ca_der).ok_or("the CA certificate does not read")?;
+    if spki_point(&ca_key.spki()).map(|p| p.1.to_vec()) != spki_point(&ca.spki).map(|p| p.1.to_vec()) {
+        return Err("that key is not the CA's".into());
     }
     let t = meet_tbs(spec)?;
-    let cert = signed_p256(&t, &ca_key.sign(&t)?);
+    let cert = signed_by(ca_key.curve(), &t, &ca_key.sign(&t)?);
     meet_check(&cert, spec.profile, spec.ca_der, spec.not_before_ms)?;
     Ok(cert)
 }
@@ -924,7 +979,8 @@ pub fn read_request(der_bytes: &[u8]) -> Option<Request> {
 pub fn crl_tbs(ca_der: &[u8], this_update_ms: i64, next_update_ms: i64, number: &[u8], entries: &[(Vec<u8>, i64)]) -> Result<Vec<u8>, String> {
     let ca = Cert::from_der(ca_der).ok_or("the CA certificate does not read")?;
     let aki = authority_key_id(&ca).ok_or("the CA key is not an EC key")?;
-    let mut parts = vec![der(0x02, &[1]), alg_ecdsa_sha256(), ca.subject, time(this_update_ms), time(next_update_ms)];
+    let curve = spki_curve(&ca.spki).ok_or("the CA key is not a P-256 or P-384 key")?;
+    let mut parts = vec![der(0x02, &[1]), alg_for(curve), ca.subject, time(this_update_ms), time(next_update_ms)];
     if !entries.is_empty() {
         parts.push(seq(&entries.iter().map(|(s, at)| seq(&[integer(s), time(*at)])).collect::<Vec<_>>()));
     }
@@ -935,15 +991,12 @@ pub fn crl_tbs(ca_der: &[u8], this_update_ms: i64, next_update_ms: i64, number: 
 /// Write, sign with the CA key and read back the CA's revocation list: used only when it reads back through
 /// `meet_x509::Crl` and `read_crl` with its signature, issuer, dates, entries and number.
 pub fn sign_crl(ca_der: &[u8], ca_key: &Key, this_update_ms: i64, next_update_ms: i64, number: &[u8], entries: &[(Vec<u8>, i64)]) -> Result<Vec<u8>, String> {
-    if ca_key.curve() != Curve::P256 {
-        return Err("the Meeting Hub CA key is P-256".into());
-    }
     let ca = Cert::from_der(ca_der).ok_or("the CA certificate does not read")?;
     if spki_point(&ca_key.spki()).map(|p| p.1.to_vec()) != spki_point(&ca.spki).map(|p| p.1.to_vec()) {
         return Err("that key is not the CA's".into());
     }
     let t = crl_tbs(ca_der, this_update_ms, next_update_ms, number, entries)?;
-    let crl = signed_p256(&t, &ca_key.sign(&t)?);
+    let crl = signed_by(ca_key.curve(), &t, &ca_key.sign(&t)?);
     let back = crate::meet_x509::Crl::from_der(&crl).filter(|c| c.signature_valid(&ca.spki) && c.issuer == ca.subject);
     let ok = match (back, read_crl(&crl)) {
         (Some(c), Some(r)) => {
@@ -1052,15 +1105,24 @@ pub fn crl_pem(der_bytes: &[u8]) -> String {
 /// with `path_len` when given, keyCertSign and cRLSign, subjectKeyIdentifier.
 #[cfg(test)]
 pub(crate) fn meet_test_ca(key: &Key, cn: &str, path_len: Option<u8>, not_before_ms: i64, not_after_ms: i64) -> Vec<u8> {
+    meet_test_ca_with(key, cn, path_len, not_before_ms, not_after_ms, &[])
+}
+
+/// `meet_test_ca` on the key's curve (P-384 signs with SHA-384) asserting the dotted certificate `policies` (DOD-1 7).
+#[cfg(test)]
+pub(crate) fn meet_test_ca_with(key: &Key, cn: &str, path_len: Option<u8>, not_before_ms: i64, not_after_ms: i64, policies: &[&str]) -> Vec<u8> {
     let ski = key_id(&key.spki()).expect("an EC key");
     let subject = name(&[(OID_CN, cn), (OID_O, "Acme")]);
     let mut bc = vec![der(0x01, &[0xff])];
     if let Some(p) = path_len {
         bc.push(der(0x02, &[p]));
     }
-    let exts = [extension(OID_BC, true, seq(&bc)), extension(OID_KU, true, bit_string(&[0x06], 1)), extension(OID_SKI, false, der(0x04, &ski))];
-    let tbs = seq(&[der(0xa0, &der(0x02, &[2])), integer(&[0x11]), alg_ecdsa_sha256(), subject.clone(), seq(&[time(not_before_ms), time(not_after_ms)]), subject, key.spki(), der(0xa3, &seq(&exts))]);
-    signed_p256(&tbs, &key.sign(&tbs).expect("a signature"))
+    let mut exts = vec![extension(OID_BC, true, seq(&bc)), extension(OID_KU, true, bit_string(&[0x06], 1)), extension(OID_SKI, false, der(0x04, &ski))];
+    if !policies.is_empty() {
+        exts.push(policies_extension(policies).expect("policy OIDs"));
+    }
+    let tbs = seq(&[der(0xa0, &der(0x02, &[2])), integer(&[0x11]), alg_for(key.curve()), subject.clone(), seq(&[time(not_before_ms), time(not_after_ms)]), subject, key.spki(), der(0xa3, &seq(&exts))]);
+    signed_by(key.curve(), &tbs, &key.sign(&tbs).expect("a signature"))
 }
 
 #[cfg(test)]
@@ -1222,6 +1284,41 @@ pub(crate) mod tests {
         let empty = sign_crl(&ca, &ca_key, t, t + DAY_MS, &[1], &[]).unwrap();
         assert!(read_crl(&empty).unwrap().entries.is_empty());
         assert!(sign_crl(&ca, &Key::generate(Curve::P256).unwrap(), t, t + DAY_MS, &[1], &[]).is_err());
+    }
+
+    /// DOD-1 6 and 7: relay certificates carry the service policy of their CA's assurance and are signed with the
+    /// hash of the CA's curve; only P-256 and P-384 keys are certified.
+    #[test]
+    fn meet_certificates_carry_policies_and_hash_by_curve() {
+        use crate::meet_x509::{cert_policy_oids, GOV_SERVICE, LUCID_MEET_CP, LUCID_MEET_CP_GOV, STD_SERVICE};
+        let t = 1_800_000_000_000;
+        let names = vec!["meet.acme.example".to_owned()];
+        let profile = MeetProfile::Server { names };
+        for (ca_curve, cp, want, alg) in [
+            (Curve::P256, Some(LUCID_MEET_CP), vec![STD_SERVICE.to_owned()], OID_ECDSA_SHA256),
+            (Curve::P384, Some(LUCID_MEET_CP_GOV), vec![GOV_SERVICE.to_owned()], OID_ECDSA_SHA384),
+            (Curve::P256, None, Vec::new(), OID_ECDSA_SHA256),
+        ] {
+            let ca_key = Key::generate(ca_curve).unwrap();
+            let ca = meet_test_ca_with(&ca_key, "Acme Meeting Hub CA", Some(0), t - DAY_MS, t + 400 * DAY_MS, cp.as_slice());
+            assert_eq!(cert_policy_oids(&ca), cp.iter().map(|p| p.to_string()).collect::<Vec<_>>());
+            for leaf_curve in [Curve::P256, Curve::P384] {
+                let leaf = Key::generate(leaf_curve).unwrap().spki();
+                let spec = MeetSpec { profile: &profile, serial: &[0x42], not_before_ms: t, not_after_ms: t + DAY_MS, spki: &leaf, ca_der: &ca };
+                let cert = meet_issue(&spec, &ca_key).unwrap();
+                assert_eq!(cert_policy_oids(&cert), want);
+                assert_eq!(signed_parts(&cert).unwrap().1, alg);
+            }
+            let crl = sign_crl(&ca, &ca_key, t, t + DAY_MS, &[1], &[]).unwrap();
+            assert_eq!(signed_parts(&crl).unwrap().1, alg);
+        }
+        // RSA keys are refused with the contract's words
+        let ca_key = Key::generate(Curve::P256).unwrap();
+        let ca = meet_test_ca(&ca_key, "Acme Meeting Hub CA", Some(0), t - DAY_MS, t + 400 * DAY_MS);
+        let rsa = RsaKey::generate_3072().unwrap().spki();
+        let spec = MeetSpec { profile: &profile, serial: &[0x42], not_before_ms: t, not_after_ms: t + DAY_MS, spki: &rsa, ca_der: &ca };
+        assert_eq!(meet_issue(&spec, &ca_key).unwrap_err(), ONLY_P256_P384);
+        assert_eq!(spki_curve(&rsa), None);
     }
 
     #[test]

@@ -25,6 +25,97 @@ const OID_RSA_SHA256: &[u8] = &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 
 const OID_RSA_SHA384: &[u8] = &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x0c];
 const OID_RSA_SHA512: &[u8] = &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x0d];
 
+const OID_CERT_POLICIES: &[u8] = &[0x55, 0x1d, 0x20];
+
+// DOD-1 section 7: the Lucid Meet certificate policy arc (a UUID OID, X.667) and its policies, dotted.
+pub const LUCID_MEET_ARC: &str = "2.25.88988884075912005141779171553634365228";
+pub const LUCID_MEET_CP: &str = "2.25.88988884075912005141779171553634365228.1";
+pub const LUCID_MEET_CP_GOV: &str = "2.25.88988884075912005141779171553634365228.2";
+pub const STD_DEVICE: &str = "2.25.88988884075912005141779171553634365228.1.1";
+pub const STD_SERVICE: &str = "2.25.88988884075912005141779171553634365228.1.2";
+pub const STD_SEED: &str = "2.25.88988884075912005141779171553634365228.1.3";
+pub const GOV_DEVICE: &str = "2.25.88988884075912005141779171553634365228.2.1";
+pub const GOV_SERVICE: &str = "2.25.88988884075912005141779171553634365228.2.2";
+
+/// An OBJECT IDENTIFIER's contents as dotted text (arcs of any size, as UUID OIDs need), or None when malformed.
+pub fn oid_text(body: &[u8]) -> Option<String> {
+    let mut arcs: Vec<u128> = Vec::new();
+    let mut n: u128 = 0;
+    let mut open = false;
+    for &b in body {
+        if !open && b == 0x80 {
+            return None;
+        }
+        n = n.checked_mul(128)? | u128::from(b & 0x7f);
+        open = b & 0x80 != 0;
+        if !open {
+            arcs.push(n);
+            n = 0;
+        }
+    }
+    if open || arcs.is_empty() {
+        return None;
+    }
+    let first = arcs[0];
+    let (a, b) = if first < 40 { (0, first) } else if first < 80 { (1, first - 40) } else { (2, first - 80) };
+    let mut out = format!("{a}.{b}");
+    for x in &arcs[1..] {
+        out.push('.');
+        out.push_str(&x.to_string());
+    }
+    Some(out)
+}
+
+/// A dotted OID as OBJECT IDENTIFIER contents, or None when it is not one.
+pub fn oid_body(dotted: &str) -> Option<Vec<u8>> {
+    let arcs: Vec<u128> = dotted.split('.').map(|p| if p.is_empty() || (p.len() > 1 && p.starts_with('0')) { None } else { p.parse().ok() }).collect::<Option<_>>()?;
+    if arcs.len() < 2 || arcs[0] > 2 || (arcs[0] < 2 && arcs[1] >= 40) {
+        return None;
+    }
+    let mut out = Vec::new();
+    let first = arcs[0].checked_mul(40)?.checked_add(arcs[1])?;
+    for mut x in std::iter::once(first).chain(arcs[2..].iter().copied()) {
+        let mut chunk = vec![(x & 0x7f) as u8];
+        x >>= 7;
+        while x > 0 {
+            chunk.push((x & 0x7f) as u8 | 0x80);
+            x >>= 7;
+        }
+        chunk.reverse();
+        out.extend(chunk);
+    }
+    Some(out)
+}
+
+/// The policy identifiers of a certificatePolicies extension value, dotted.
+fn parse_policies(ext_value: &[u8]) -> Option<Vec<String>> {
+    let (seq, _) = item(ext_value)?;
+    items(seq.value)?
+        .into_iter()
+        .map(|info| {
+            let f = items(info.value)?;
+            let o = f.first().filter(|o| o.tag == 0x06)?;
+            oid_text(o.value)
+        })
+        .collect()
+}
+
+/// The certificatePolicies OIDs (dotted) of a certificate DER; empty without the extension or when it does not read.
+pub fn cert_policy_oids(der: &[u8]) -> Vec<String> {
+    Cert::from_der(der).map(|c| c.policies).unwrap_or_default()
+}
+
+/// DOD-1 2: the card a government device certificate was enrolled with: the SHA-256 (64 lower-case hex) its SAN URI
+/// `urn:lucid-meet:card:<hex>` names, or None.
+pub fn card_sha256(cert: &Cert) -> Option<String> {
+    cert.names
+        .uris
+        .iter()
+        .filter_map(|u| u.strip_prefix("urn:lucid-meet:card:"))
+        .find(|h| h.len() == 64 && h.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)))
+        .map(str::to_owned)
+}
+
 /// One TLV with its full encoding.
 struct Item<'a> {
     tag: u8,
@@ -180,9 +271,8 @@ impl Signed {
         let Some((kind, param, key)) = spki_parts(spki) else { return false };
         let alg: &'static dyn sig::VerificationAlgorithm = if kind == OID_EC_KEY {
             match (param.as_slice(), self.alg.as_slice()) {
+                // DOD-1 6: the hash follows the signing key's curve
                 (OID_P256, OID_ECDSA_SHA256) => &sig::ECDSA_P256_SHA256_ASN1,
-                (OID_P256, OID_ECDSA_SHA384) => &sig::ECDSA_P256_SHA384_ASN1,
-                (OID_P384, OID_ECDSA_SHA256) => &sig::ECDSA_P384_SHA256_ASN1,
                 (OID_P384, OID_ECDSA_SHA384) => &sig::ECDSA_P384_SHA384_ASN1,
                 _ => return false,
             }
@@ -202,8 +292,9 @@ impl Signed {
     }
 }
 
-/// True when the EC key in `spki` (DER) made `sig` (DER ECDSA) over `data` with SHA-256
-/// (`public_key().verify(sig, data, ec.ECDSA(hashes.SHA256()))`).
+/// True when the EC key in `spki` (DER) made `sig` (DER ECDSA) over `data` with the hash of its curve (DOD-1 6): a
+/// P-256 key with SHA-256 (`public_key().verify(sig, data, ec.ECDSA(hashes.SHA256()))`), a P-384 key (a government
+/// root) with SHA-384.
 pub fn ecdsa_sha256_verified(spki: &[u8], data: &[u8], sig: &[u8]) -> bool {
     use aws_lc_rs::signature::{self as s, UnparsedPublicKey};
     let Some((kind, param, key)) = spki_parts(spki) else { return false };
@@ -212,7 +303,7 @@ pub fn ecdsa_sha256_verified(spki: &[u8], data: &[u8], sig: &[u8]) -> bool {
     }
     let alg: &'static s::EcdsaVerificationAlgorithm = match param.as_slice() {
         OID_P256 => &s::ECDSA_P256_SHA256_ASN1,
-        OID_P384 => &s::ECDSA_P384_SHA256_ASN1,
+        OID_P384 => &s::ECDSA_P384_SHA384_ASN1,
         _ => return false,
     };
     UnparsedPublicKey::new(alg, &key).verify(data, sig).is_ok()
@@ -236,10 +327,17 @@ pub struct Cert {
     pub path_len: Option<i64>,
     /// KeyUsage `keyCertSign` (None without the extension).
     pub key_cert_sign: Option<bool>,
+    /// certificatePolicies policy identifiers, dotted (DOD-1 section 7; empty without the extension).
+    pub policies: Vec<String>,
     pub signed: Signed,
 }
 
 impl Cert {
+    /// Whether the certificate asserts the policy `oid` (dotted).
+    pub fn has_policy(&self, oid: &str) -> bool {
+        self.policies.iter().any(|p| p == oid)
+    }
+
     pub fn from_der(der: &[u8]) -> Option<Cert> {
         let (signed, tbs) = signed(der)?;
         let mut parts = items(tbs.value)?.into_iter().peekable();
@@ -258,6 +356,7 @@ impl Cert {
         let mut names = Names::default();
         parse_name(subject.value, &mut names.subject)?;
         let (mut ski, mut aki, mut ca, mut path_len, mut key_cert_sign) = (None, None, false, None, None);
+        let mut policies = Vec::new();
         for rest in parts {
             if rest.tag != 0xa3 {
                 continue;
@@ -282,6 +381,8 @@ impl Cert {
                 } else if oid == OID_KU {
                     let (bits, _) = item(value)?;
                     key_cert_sign = Some(bits.value.get(1).is_some_and(|b| b & 0x04 != 0));
+                } else if oid == OID_CERT_POLICIES {
+                    policies = parse_policies(value)?;
                 }
             }
         }
@@ -298,6 +399,7 @@ impl Cert {
             ca,
             path_len,
             key_cert_sign,
+            policies,
             signed,
         })
     }
@@ -529,5 +631,86 @@ mod tests {
         assert_eq!(int_hex(&[0x00, 0x1a, 0x2b]), "1a2b");
         assert_eq!(int_hex(&[0x00]), "0");
         assert!(der_to_pem(b"abc").starts_with("-----BEGIN CERTIFICATE-----\nYWJj\n-----END"));
+    }
+
+    /// DOD-1 7: the UUID arc round-trips (its second arc needs 128 bits) and malformed OIDs are refused.
+    #[test]
+    fn policy_oids_round_trip() {
+        for o in [LUCID_MEET_CP, LUCID_MEET_CP_GOV, STD_DEVICE, STD_SERVICE, STD_SEED, GOV_DEVICE, GOV_SERVICE, "2.16.840.1.101.2.1.11.42", "1.2.840.10045.4.3.3"] {
+            assert_eq!(oid_text(&oid_body(o).unwrap()).as_deref(), Some(o));
+        }
+        assert_eq!(oid_body("1.2.840.10045.4.3.3").unwrap(), OID_ECDSA_SHA384);
+        for bad in ["", "3.1", "1.40", "1", "1..2", "1.02"] {
+            assert!(oid_body(bad).is_none(), "{bad}");
+        }
+        assert!(oid_text(&[0x2a, 0x86]).is_none() && oid_text(&[0x2a, 0x80, 0x01]).is_none());
+    }
+
+    /// DOD-1 6 and 7: a P-384 root (SHA-384) certifies directly; its policies read back; a root without the
+    /// extension has none; ECDSA over data verifies by the key's curve.
+    #[test]
+    fn p384_roots_verify_and_policies_read() {
+        use crate::fleet_x509::{meet_issue, meet_test_ca_with, Curve, Key, MeetProfile, MeetSpec, DAY_MS};
+        let t = 1_800_000_000_000;
+        let root_key = Key::generate(Curve::P384).unwrap();
+        let root_der = meet_test_ca_with(&root_key, "Lucid Meet CA", Some(1), t - DAY_MS, t + 400 * DAY_MS, &[LUCID_MEET_CP_GOV]);
+        let root = Cert::from_der(&root_der).unwrap();
+        assert_eq!(root.policies, vec![LUCID_MEET_CP_GOV.to_owned()]);
+        assert_eq!(cert_policy_oids(&root_der), root.policies);
+        assert!(root.has_policy(LUCID_MEET_CP_GOV) && !root.has_policy(GOV_DEVICE));
+        let leaf_key = Key::generate(Curve::P256).unwrap();
+        let profile = MeetProfile::SignerClient;
+        let leaf_der = meet_issue(&MeetSpec { profile: &profile, serial: &[7], not_before_ms: t, not_after_ms: t + DAY_MS, spki: &leaf_key.spki(), ca_der: &root_der }, &root_key).unwrap();
+        let leaf = Cert::from_der(&leaf_der).unwrap();
+        assert!(leaf.verify_chain(&[], &root, t / 1000 + 60));
+        assert_eq!(leaf.policies, vec![GOV_SERVICE.to_owned()]);
+        let plain = meet_test_ca_with(&Key::generate(Curve::P256).unwrap(), "Old CA", Some(0), t - DAY_MS, t + DAY_MS, &[]);
+        assert!(cert_policy_oids(&plain).is_empty());
+        assert!(cert_policy_oids(b"not a certificate").is_empty());
+        let data = b"signed bytes";
+        assert!(ecdsa_sha256_verified(&root.spki, data, &root_key.sign(data).unwrap()));
+        assert!(ecdsa_sha256_verified(&leaf_key.spki(), data, &leaf_key.sign(data).unwrap()));
+        assert!(!ecdsa_sha256_verified(&root.spki, b"other bytes", &root_key.sign(data).unwrap()));
+    }
+
+    /// The shared DOD-1 vectors (`tests/vectors/dod_profile_v1.json` of the Meeting Hub, copied byte for byte):
+    /// policy OIDs, card hashes, chains with the hash of each signer's curve, and the certifiable key curves.
+    #[test]
+    fn the_dod_profile_vectors() {
+        let path = format!("{}/tests/dod_profile_v1.json", env!("CARGO_MANIFEST_DIR"));
+        let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e} (copy it from the Meeting Hub repository's tests/vectors/)"));
+        let doc: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(doc["now"], "2026-11-28T12:00:00Z");
+        let now = 1_795_867_200;
+        let s = |v: &serde_json::Value| v.as_str().unwrap().to_owned();
+        let mut seen = 0;
+        for c in doc["cases"].as_array().unwrap() {
+            let name = s(&c["name"]);
+            match c["kind"].as_str().unwrap() {
+                "cert" => {
+                    let cert = Cert::from_pem(&s(&c["pem"])).unwrap();
+                    let want: Vec<String> = c["policy_oids"].as_array().unwrap().iter().map(s).collect();
+                    assert_eq!(cert.policies, want, "{name}");
+                    assert_eq!(card_sha256(&cert), c["card_sha256"].as_str().map(str::to_owned), "{name}");
+                    assert_eq!(cert.has_policy(GOV_DEVICE), c["is_government_device"].as_bool().unwrap(), "{name}");
+                }
+                "chain" => {
+                    let root = Cert::from_pem(&s(&c["root_pem"])).unwrap();
+                    let inter = Cert::from_pem(&s(&c["chain_pem"])).unwrap();
+                    let leaf = Cert::from_pem(&s(&c["leaf_pem"])).unwrap();
+                    assert_eq!(leaf.verify_chain(&[inter], &root, now), c["valid"].as_bool().unwrap(), "{name}");
+                }
+                "leaf_key" => {
+                    let spki = pem_blocks(s(&c["public_key_pem"]).as_bytes(), "PUBLIC KEY").into_iter().next().unwrap().1;
+                    assert_eq!(crate::fleet_x509::spki_curve(&spki).is_some(), c["accepted"].as_bool().unwrap(), "{name}");
+                    if !c["error"].is_null() {
+                        assert_eq!(c["error"], crate::fleet_x509::ONLY_P256_P384, "{name}");
+                    }
+                }
+                _ => continue,
+            }
+            seen += 1;
+        }
+        assert!(seen >= 30, "the vectors hold the cert, chain and key cases");
     }
 }

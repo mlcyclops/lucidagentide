@@ -669,12 +669,14 @@ impl State {
         out
     }
 
-    /// _wa_revoked: on the deny list, or on a CRL of its issuer that the relay holds.
+    /// _wa_revoked: on the deny list, or on a CRL of its issuer that the relay holds; DOD-1 8: in the government
+    /// profile also when the relay holds no current CRL from its issuer.
     fn wa_revoked(&mut self, cert: &Cert) -> bool {
         if self.denied.contains_key(&m::serial(&cert.serial)) {
             return true;
         }
-        self.wa_crls().iter().any(|c| c.issuer == cert.issuer && c.serials.contains(&cert.serial))
+        let government = self.pc.government;
+        crate::meet_tls::revoked_by(&self.wa_crls(), cert, government, pj::now() as i64)
     }
 
     /// _wa_chain_ok: chains to the Meet CA root, directly or through an intermediate (presented or the signer's), none

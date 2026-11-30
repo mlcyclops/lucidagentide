@@ -1,0 +1,1226 @@
+{
+ "v": 1,
+ "now": "2026-11-28T12:00:00Z",
+ "cases": [
+  {
+   "kind": "signer_policy",
+   "name": "v4 government true",
+   "root_pem": "-----BEGIN CERTIFICATE-----\nMIIBhDCCASugAwIBAgICEAAwCgYIKoZIzj0EAwIwKDEWMBQGA1UEAwwNTHVjaWQg\nTWVldCBDQTEOMAwGA1UECgwFTHVjaWQwHhcNMjYwMTAxMDAwMDAwWhcNMzEwMTAx\nMDAwMDAwWjAoMRYwFAYDVQQDDA1MdWNpZCBNZWV0IENBMQ4wDAYDVQQKDAVMdWNp\nZDBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABFztVvRGh4/VHWAblj+0HNUjvZrV\n7B522J+4Ylj6YTd487g5KC+2zeQBEd27JiQZe/HGXFiE5DcvVogg0y1rzoyjRTBD\nMBIGA1UdEwEB/wQIMAYBAf8CAQEwDgYDVR0PAQH/BAQDAgGGMB0GA1UdDgQWBBTl\nVeCbSaGUm2G/Nxwb2ORTVF20azAKBggqhkjOPQQDAgNHADBEAiB6hMh5axvGiePE\nl+BZHRFLgWOVWI/FXYdzDgv4kYAwxAIgO90SP708BevPsX3KnPDiyd41/uTY/1pI\n+5fgHJtwUz4=\n-----END CERTIFICATE-----\n",
+   "policy": {
+    "v": 4,
+    "admins": [
+     "ann@acme.com"
+    ],
+    "max_devices": 5,
+    "auto_renew": true,
+    "issued": "2026-11-27T12:00:00+00:00",
+    "intermediate_serial": "2611",
+    "org_domains": {
+     "acme": [
+      "acme.com"
+     ]
+    },
+    "org_admins": {
+     "acme": [
+      "ann@acme.com"
+     ]
+    },
+    "sso_services": [
+     {
+      "serial": "ab12",
+      "orgs": [
+       "acme"
+      ],
+      "domains": [
+       "acme.com"
+      ]
+     }
+    ],
+    "sso": {},
+    "enclave": false,
+    "identity_providers": [
+     {
+      "org": "acme",
+      "id": "entra",
+      "kind": "entra",
+      "cloud": "usgov-dod",
+      "iss": "https://login.microsoftonline.us/9f3c2a1e-0000-4000-8000-00000000acme/v2.0",
+      "sso_serial": "ab12",
+      "allowed_domains": [
+       "acme.com"
+      ]
+     }
+    ],
+    "government": true,
+    "policy_sig": "MEUCIQDTDTlpR5tQGeHYMq7wr0VcRqNXgC5gPV9TC3F8wNvTGQIgbnKcHc+/6Z7v4SGC88qbKeAxf470RW6viUqgCHDbrzg="
+   },
+   "signature_ok": true,
+   "error": null,
+   "government": true,
+   "valid": true
+  },
+  {
+   "kind": "signer_policy",
+   "name": "v4 government false",
+   "root_pem": "-----BEGIN CERTIFICATE-----\nMIIBhDCCASugAwIBAgICEAAwCgYIKoZIzj0EAwIwKDEWMBQGA1UEAwwNTHVjaWQg\nTWVldCBDQTEOMAwGA1UECgwFTHVjaWQwHhcNMjYwMTAxMDAwMDAwWhcNMzEwMTAx\nMDAwMDAwWjAoMRYwFAYDVQQDDA1MdWNpZCBNZWV0IENBMQ4wDAYDVQQKDAVMdWNp\nZDBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABFztVvRGh4/VHWAblj+0HNUjvZrV\n7B522J+4Ylj6YTd487g5KC+2zeQBEd27JiQZe/HGXFiE5DcvVogg0y1rzoyjRTBD\nMBIGA1UdEwEB/wQIMAYBAf8CAQEwDgYDVR0PAQH/BAQDAgGGMB0GA1UdDgQWBBTl\nVeCbSaGUm2G/Nxwb2ORTVF20azAKBggqhkjOPQQDAgNHADBEAiB6hMh5axvGiePE\nl+BZHRFLgWOVWI/FXYdzDgv4kYAwxAIgO90SP708BevPsX3KnPDiyd41/uTY/1pI\n+5fgHJtwUz4=\n-----END CERTIFICATE-----\n",
+   "policy": {
+    "v": 4,
+    "admins": [
+     "ann@acme.com"
+    ],
+    "max_devices": 5,
+    "auto_renew": true,
+    "issued": "2026-11-27T12:00:00+00:00",
+    "intermediate_serial": "2611",
+    "org_domains": {
+     "acme": [
+      "acme.com"
+     ]
+    },
+    "org_admins": {
+     "acme": [
+      "ann@acme.com"
+     ]
+    },
+    "sso_services": [
+     {
+      "serial": "ab12",
+      "orgs": [
+       "acme"
+      ],
+      "domains": [
+       "acme.com"
+      ]
+     }
+    ],
+    "sso": {},
+    "enclave": false,
+    "identity_providers": [
+     {
+      "org": "acme",
+      "id": "entra",
+      "kind": "entra",
+      "cloud": "usgov-dod",
+      "iss": "https://login.microsoftonline.us/9f3c2a1e-0000-4000-8000-00000000acme/v2.0",
+      "sso_serial": "ab12",
+      "allowed_domains": [
+       "acme.com"
+      ]
+     }
+    ],
+    "government": false,
+    "policy_sig": "MEQCIH3E3+ydekwp2QkOtgXlCqzPbyAtpWUwNwXLZOp2tD1TAiB9xPQWIUG3zlIwQHf4SuyPaiROkV42cU6kiq4i0yqFKw=="
+   },
+   "signature_ok": true,
+   "error": null,
+   "government": false,
+   "valid": true
+  },
+  {
+   "kind": "signer_policy",
+   "name": "v4 without government is not government",
+   "root_pem": "-----BEGIN CERTIFICATE-----\nMIIBhDCCASugAwIBAgICEAAwCgYIKoZIzj0EAwIwKDEWMBQGA1UEAwwNTHVjaWQg\nTWVldCBDQTEOMAwGA1UECgwFTHVjaWQwHhcNMjYwMTAxMDAwMDAwWhcNMzEwMTAx\nMDAwMDAwWjAoMRYwFAYDVQQDDA1MdWNpZCBNZWV0IENBMQ4wDAYDVQQKDAVMdWNp\nZDBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABFztVvRGh4/VHWAblj+0HNUjvZrV\n7B522J+4Ylj6YTd487g5KC+2zeQBEd27JiQZe/HGXFiE5DcvVogg0y1rzoyjRTBD\nMBIGA1UdEwEB/wQIMAYBAf8CAQEwDgYDVR0PAQH/BAQDAgGGMB0GA1UdDgQWBBTl\nVeCbSaGUm2G/Nxwb2ORTVF20azAKBggqhkjOPQQDAgNHADBEAiB6hMh5axvGiePE\nl+BZHRFLgWOVWI/FXYdzDgv4kYAwxAIgO90SP708BevPsX3KnPDiyd41/uTY/1pI\n+5fgHJtwUz4=\n-----END CERTIFICATE-----\n",
+   "policy": {
+    "v": 4,
+    "admins": [
+     "ann@acme.com"
+    ],
+    "max_devices": 5,
+    "auto_renew": true,
+    "issued": "2026-11-27T12:00:00+00:00",
+    "intermediate_serial": "2611",
+    "org_domains": {
+     "acme": [
+      "acme.com"
+     ]
+    },
+    "org_admins": {
+     "acme": [
+      "ann@acme.com"
+     ]
+    },
+    "sso_services": [
+     {
+      "serial": "ab12",
+      "orgs": [
+       "acme"
+      ],
+      "domains": [
+       "acme.com"
+      ]
+     }
+    ],
+    "sso": {},
+    "enclave": false,
+    "identity_providers": [
+     {
+      "org": "acme",
+      "id": "entra",
+      "kind": "entra",
+      "cloud": "usgov-dod",
+      "iss": "https://login.microsoftonline.us/9f3c2a1e-0000-4000-8000-00000000acme/v2.0",
+      "sso_serial": "ab12",
+      "allowed_domains": [
+       "acme.com"
+      ]
+     }
+    ],
+    "policy_sig": "MEUCIQDnT0PJkKHfrFt0B/qEAAjwxFIGYhe4CpK4fSD2hRj55wIgMNOC4eZVvBkzuwYXVx7VtbG9h97lwXGk6iaioL2kRNs="
+   },
+   "signature_ok": true,
+   "error": null,
+   "government": false,
+   "valid": true
+  },
+  {
+   "kind": "signer_policy",
+   "name": "v3 unchanged is not government",
+   "root_pem": "-----BEGIN CERTIFICATE-----\nMIIBhDCCASugAwIBAgICEAAwCgYIKoZIzj0EAwIwKDEWMBQGA1UEAwwNTHVjaWQg\nTWVldCBDQTEOMAwGA1UECgwFTHVjaWQwHhcNMjYwMTAxMDAwMDAwWhcNMzEwMTAx\nMDAwMDAwWjAoMRYwFAYDVQQDDA1MdWNpZCBNZWV0IENBMQ4wDAYDVQQKDAVMdWNp\nZDBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABFztVvRGh4/VHWAblj+0HNUjvZrV\n7B522J+4Ylj6YTd487g5KC+2zeQBEd27JiQZe/HGXFiE5DcvVogg0y1rzoyjRTBD\nMBIGA1UdEwEB/wQIMAYBAf8CAQEwDgYDVR0PAQH/BAQDAgGGMB0GA1UdDgQWBBTl\nVeCbSaGUm2G/Nxwb2ORTVF20azAKBggqhkjOPQQDAgNHADBEAiB6hMh5axvGiePE\nl+BZHRFLgWOVWI/FXYdzDgv4kYAwxAIgO90SP708BevPsX3KnPDiyd41/uTY/1pI\n+5fgHJtwUz4=\n-----END CERTIFICATE-----\n",
+   "policy": {
+    "v": 3,
+    "admins": [
+     "ann@acme.com"
+    ],
+    "max_devices": 5,
+    "auto_renew": true,
+    "issued": "2026-11-27T12:00:00+00:00",
+    "intermediate_serial": "2611",
+    "org_domains": {
+     "acme": [
+      "acme.com"
+     ]
+    },
+    "org_admins": {
+     "acme": [
+      "ann@acme.com"
+     ]
+    },
+    "sso_services": [
+     {
+      "serial": "ab12",
+      "orgs": [
+       "acme"
+      ],
+      "domains": [
+       "acme.com"
+      ]
+     }
+    ],
+    "sso": {},
+    "enclave": false,
+    "identity_providers": [
+     {
+      "org": "acme",
+      "id": "entra",
+      "kind": "entra",
+      "cloud": "usgov-dod",
+      "iss": "https://login.microsoftonline.us/9f3c2a1e-0000-4000-8000-00000000acme/v2.0",
+      "sso_serial": "ab12",
+      "allowed_domains": [
+       "acme.com"
+      ]
+     }
+    ],
+    "policy_sig": "MEYCIQDhoMYc+lOLJ5dqHIk+Jd0l4X/FgidCX+kRX5QZ/Ckn/AIhAIFwyECY3fJuo7JC5d1nUq8RJCg8vNX9+Jn9uSdlETa+"
+   },
+   "signature_ok": true,
+   "error": null,
+   "government": false,
+   "valid": true
+  },
+  {
+   "kind": "signer_policy",
+   "name": "v1 is not government",
+   "root_pem": "-----BEGIN CERTIFICATE-----\nMIIBhDCCASugAwIBAgICEAAwCgYIKoZIzj0EAwIwKDEWMBQGA1UEAwwNTHVjaWQg\nTWVldCBDQTEOMAwGA1UECgwFTHVjaWQwHhcNMjYwMTAxMDAwMDAwWhcNMzEwMTAx\nMDAwMDAwWjAoMRYwFAYDVQQDDA1MdWNpZCBNZWV0IENBMQ4wDAYDVQQKDAVMdWNp\nZDBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABFztVvRGh4/VHWAblj+0HNUjvZrV\n7B522J+4Ylj6YTd487g5KC+2zeQBEd27JiQZe/HGXFiE5DcvVogg0y1rzoyjRTBD\nMBIGA1UdEwEB/wQIMAYBAf8CAQEwDgYDVR0PAQH/BAQDAgGGMB0GA1UdDgQWBBTl\nVeCbSaGUm2G/Nxwb2ORTVF20azAKBggqhkjOPQQDAgNHADBEAiB6hMh5axvGiePE\nl+BZHRFLgWOVWI/FXYdzDgv4kYAwxAIgO90SP708BevPsX3KnPDiyd41/uTY/1pI\n+5fgHJtwUz4=\n-----END CERTIFICATE-----\n",
+   "policy": {
+    "v": 1,
+    "admins": [
+     "ann@acme.com"
+    ],
+    "max_devices": 5,
+    "auto_renew": true,
+    "issued": "2026-11-27T12:00:00+00:00",
+    "intermediate_serial": "2611",
+    "policy_sig": "MEQCIAsqpzJippiwwIQ6z1rwLBnw3107TG+/JmXE9tYFtjvwAiAxRjaU/m6mSvu1UmFtK8mQF12Ax41nBlBst6WKi0dhug=="
+   },
+   "signature_ok": true,
+   "error": null,
+   "government": false,
+   "valid": true
+  },
+  {
+   "kind": "signer_policy",
+   "name": "v4 government true signed by a P-384 root with SHA-384",
+   "root_pem": "-----BEGIN CERTIFICATE-----\nMIIB2DCCAV6gAwIBAgICEAEwCgYIKoZIzj0EAwMwMzEhMB8GA1UEAwwYTHVjaWQg\nTWVldCBHb3Zlcm5tZW50IENBMQ4wDAYDVQQKDAVMdWNpZDAeFw0yNjAxMDEwMDAw\nMDBaFw0zMTAxMDEwMDAwMDBaMDMxITAfBgNVBAMMGEx1Y2lkIE1lZXQgR292ZXJu\nbWVudCBDQTEOMAwGA1UECgwFTHVjaWQwdjAQBgcqhkjOPQIBBgUrgQQAIgNiAAQK\n+RGbY7U2Mmk7wPUaSih/+vewxnex17FynrSy3Ysg2u3MDloWyeOxwAAIPi9xeHZe\niMKeFUEEKljIk0JQCX4D83C+KVMIaHGIgFvI12yzOags3NrmGrhFaAtktffzq9qj\nRTBDMBIGA1UdEwEB/wQIMAYBAf8CAQEwDgYDVR0PAQH/BAQDAgGGMB0GA1UdDgQW\nBBTmzV/bVpPvJl5/QjLtAeqIRin7DTAKBggqhkjOPQQDAwNoADBlAjBVTS04OBip\nZy5pO0m7eR3cyt30xq8nK8mjrJNgNOsdnI6axYwnpDifytg/Iy5KYs0CMQCAhF6h\nw/AXU5HyCCwHj6vf5AWQD6L0p1TGO6sg+SzdVjMoh4XvjbRkmY0arTgw5oo=\n-----END CERTIFICATE-----\n",
+   "policy": {
+    "v": 4,
+    "admins": [
+     "ann@acme.com"
+    ],
+    "max_devices": 5,
+    "auto_renew": true,
+    "issued": "2026-11-27T12:00:00+00:00",
+    "intermediate_serial": "2611",
+    "org_domains": {
+     "acme": [
+      "acme.com"
+     ]
+    },
+    "org_admins": {
+     "acme": [
+      "ann@acme.com"
+     ]
+    },
+    "sso_services": [
+     {
+      "serial": "ab12",
+      "orgs": [
+       "acme"
+      ],
+      "domains": [
+       "acme.com"
+      ]
+     }
+    ],
+    "sso": {},
+    "enclave": false,
+    "identity_providers": [
+     {
+      "org": "acme",
+      "id": "entra",
+      "kind": "entra",
+      "cloud": "usgov-dod",
+      "iss": "https://login.microsoftonline.us/9f3c2a1e-0000-4000-8000-00000000acme/v2.0",
+      "sso_serial": "ab12",
+      "allowed_domains": [
+       "acme.com"
+      ]
+     }
+    ],
+    "government": true,
+    "policy_sig": "MGYCMQCTZ9iGEoGMkvCRO4yox8zSZf8Sg7HwGOYBOW0WuW7rWDBUc/NQBC5uVwIwlqhqt14CMQCeJFEZWAggYLYWRkk7bvYeKV+NFevKtzgv0qbUm14ILMsfDe9LeXYLHemrNVMoj+M="
+   },
+   "signature_ok": true,
+   "error": null,
+   "government": true,
+   "valid": true
+  },
+  {
+   "kind": "signer_policy",
+   "name": "v4 government switched off after signing",
+   "root_pem": "-----BEGIN CERTIFICATE-----\nMIIBhDCCASugAwIBAgICEAAwCgYIKoZIzj0EAwIwKDEWMBQGA1UEAwwNTHVjaWQg\nTWVldCBDQTEOMAwGA1UECgwFTHVjaWQwHhcNMjYwMTAxMDAwMDAwWhcNMzEwMTAx\nMDAwMDAwWjAoMRYwFAYDVQQDDA1MdWNpZCBNZWV0IENBMQ4wDAYDVQQKDAVMdWNp\nZDBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABFztVvRGh4/VHWAblj+0HNUjvZrV\n7B522J+4Ylj6YTd487g5KC+2zeQBEd27JiQZe/HGXFiE5DcvVogg0y1rzoyjRTBD\nMBIGA1UdEwEB/wQIMAYBAf8CAQEwDgYDVR0PAQH/BAQDAgGGMB0GA1UdDgQWBBTl\nVeCbSaGUm2G/Nxwb2ORTVF20azAKBggqhkjOPQQDAgNHADBEAiB6hMh5axvGiePE\nl+BZHRFLgWOVWI/FXYdzDgv4kYAwxAIgO90SP708BevPsX3KnPDiyd41/uTY/1pI\n+5fgHJtwUz4=\n-----END CERTIFICATE-----\n",
+   "policy": {
+    "v": 4,
+    "admins": [
+     "ann@acme.com"
+    ],
+    "max_devices": 5,
+    "auto_renew": true,
+    "issued": "2026-11-27T12:00:00+00:00",
+    "intermediate_serial": "2611",
+    "org_domains": {
+     "acme": [
+      "acme.com"
+     ]
+    },
+    "org_admins": {
+     "acme": [
+      "ann@acme.com"
+     ]
+    },
+    "sso_services": [
+     {
+      "serial": "ab12",
+      "orgs": [
+       "acme"
+      ],
+      "domains": [
+       "acme.com"
+      ]
+     }
+    ],
+    "sso": {},
+    "enclave": false,
+    "identity_providers": [
+     {
+      "org": "acme",
+      "id": "entra",
+      "kind": "entra",
+      "cloud": "usgov-dod",
+      "iss": "https://login.microsoftonline.us/9f3c2a1e-0000-4000-8000-00000000acme/v2.0",
+      "sso_serial": "ab12",
+      "allowed_domains": [
+       "acme.com"
+      ]
+     }
+    ],
+    "government": false,
+    "policy_sig": "MEUCIQDTDTlpR5tQGeHYMq7wr0VcRqNXgC5gPV9TC3F8wNvTGQIgbnKcHc+/6Z7v4SGC88qbKeAxf470RW6viUqgCHDbrzg="
+   },
+   "signature_ok": false,
+   "error": null,
+   "government": false,
+   "valid": false
+  },
+  {
+   "kind": "signer_policy",
+   "name": "v4 government true signed by another root",
+   "root_pem": "-----BEGIN CERTIFICATE-----\nMIIB2DCCAV6gAwIBAgICEAEwCgYIKoZIzj0EAwMwMzEhMB8GA1UEAwwYTHVjaWQg\nTWVldCBHb3Zlcm5tZW50IENBMQ4wDAYDVQQKDAVMdWNpZDAeFw0yNjAxMDEwMDAw\nMDBaFw0zMTAxMDEwMDAwMDBaMDMxITAfBgNVBAMMGEx1Y2lkIE1lZXQgR292ZXJu\nbWVudCBDQTEOMAwGA1UECgwFTHVjaWQwdjAQBgcqhkjOPQIBBgUrgQQAIgNiAAQK\n+RGbY7U2Mmk7wPUaSih/+vewxnex17FynrSy3Ysg2u3MDloWyeOxwAAIPi9xeHZe\niMKeFUEEKljIk0JQCX4D83C+KVMIaHGIgFvI12yzOags3NrmGrhFaAtktffzq9qj\nRTBDMBIGA1UdEwEB/wQIMAYBAf8CAQEwDgYDVR0PAQH/BAQDAgGGMB0GA1UdDgQW\nBBTmzV/bVpPvJl5/QjLtAeqIRin7DTAKBggqhkjOPQQDAwNoADBlAjBVTS04OBip\nZy5pO0m7eR3cyt30xq8nK8mjrJNgNOsdnI6axYwnpDifytg/Iy5KYs0CMQCAhF6h\nw/AXU5HyCCwHj6vf5AWQD6L0p1TGO6sg+SzdVjMoh4XvjbRkmY0arTgw5oo=\n-----END CERTIFICATE-----\n",
+   "policy": {
+    "v": 4,
+    "admins": [
+     "ann@acme.com"
+    ],
+    "max_devices": 5,
+    "auto_renew": true,
+    "issued": "2026-11-27T12:00:00+00:00",
+    "intermediate_serial": "2611",
+    "org_domains": {
+     "acme": [
+      "acme.com"
+     ]
+    },
+    "org_admins": {
+     "acme": [
+      "ann@acme.com"
+     ]
+    },
+    "sso_services": [
+     {
+      "serial": "ab12",
+      "orgs": [
+       "acme"
+      ],
+      "domains": [
+       "acme.com"
+      ]
+     }
+    ],
+    "sso": {},
+    "enclave": false,
+    "identity_providers": [
+     {
+      "org": "acme",
+      "id": "entra",
+      "kind": "entra",
+      "cloud": "usgov-dod",
+      "iss": "https://login.microsoftonline.us/9f3c2a1e-0000-4000-8000-00000000acme/v2.0",
+      "sso_serial": "ab12",
+      "allowed_domains": [
+       "acme.com"
+      ]
+     }
+    ],
+    "government": true,
+    "policy_sig": "MGQCMCJiEUrqFyoT5Hh8BSRaJK04bYhjZ/39BYz+aNcyYRNDI74ocYVlUoK58VZByGizjgIwMky4KrobISC5vvsBhOamfJYB433aGCv0LSDafnhECGIOgXuzCcs3oLS5mioVQ/E6"
+   },
+   "signature_ok": false,
+   "error": null,
+   "government": true,
+   "valid": false
+  },
+  {
+   "kind": "signer_policy",
+   "name": "v4 government as a string",
+   "root_pem": "-----BEGIN CERTIFICATE-----\nMIIBhDCCASugAwIBAgICEAAwCgYIKoZIzj0EAwIwKDEWMBQGA1UEAwwNTHVjaWQg\nTWVldCBDQTEOMAwGA1UECgwFTHVjaWQwHhcNMjYwMTAxMDAwMDAwWhcNMzEwMTAx\nMDAwMDAwWjAoMRYwFAYDVQQDDA1MdWNpZCBNZWV0IENBMQ4wDAYDVQQKDAVMdWNp\nZDBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABFztVvRGh4/VHWAblj+0HNUjvZrV\n7B522J+4Ylj6YTd487g5KC+2zeQBEd27JiQZe/HGXFiE5DcvVogg0y1rzoyjRTBD\nMBIGA1UdEwEB/wQIMAYBAf8CAQEwDgYDVR0PAQH/BAQDAgGGMB0GA1UdDgQWBBTl\nVeCbSaGUm2G/Nxwb2ORTVF20azAKBggqhkjOPQQDAgNHADBEAiB6hMh5axvGiePE\nl+BZHRFLgWOVWI/FXYdzDgv4kYAwxAIgO90SP708BevPsX3KnPDiyd41/uTY/1pI\n+5fgHJtwUz4=\n-----END CERTIFICATE-----\n",
+   "policy": {
+    "v": 4,
+    "admins": [
+     "ann@acme.com"
+    ],
+    "max_devices": 5,
+    "auto_renew": true,
+    "issued": "2026-11-27T12:00:00+00:00",
+    "intermediate_serial": "2611",
+    "org_domains": {
+     "acme": [
+      "acme.com"
+     ]
+    },
+    "org_admins": {
+     "acme": [
+      "ann@acme.com"
+     ]
+    },
+    "sso_services": [
+     {
+      "serial": "ab12",
+      "orgs": [
+       "acme"
+      ],
+      "domains": [
+       "acme.com"
+      ]
+     }
+    ],
+    "sso": {},
+    "enclave": false,
+    "identity_providers": [
+     {
+      "org": "acme",
+      "id": "entra",
+      "kind": "entra",
+      "cloud": "usgov-dod",
+      "iss": "https://login.microsoftonline.us/9f3c2a1e-0000-4000-8000-00000000acme/v2.0",
+      "sso_serial": "ab12",
+      "allowed_domains": [
+       "acme.com"
+      ]
+     }
+    ],
+    "government": "yes",
+    "policy_sig": "MEYCIQDQUzeBrw2pmPxerUhKyRn5FxkW0tCB1j5qs8D0/AtBZAIhALmODCHzmsDrObm+BWvkC79Q7uhX/4++xCOpviIlraHu"
+   },
+   "signature_ok": true,
+   "error": "government must be true or false",
+   "government": null,
+   "valid": false
+  },
+  {
+   "kind": "signer_policy",
+   "name": "v4 government null",
+   "root_pem": "-----BEGIN CERTIFICATE-----\nMIIBhDCCASugAwIBAgICEAAwCgYIKoZIzj0EAwIwKDEWMBQGA1UEAwwNTHVjaWQg\nTWVldCBDQTEOMAwGA1UECgwFTHVjaWQwHhcNMjYwMTAxMDAwMDAwWhcNMzEwMTAx\nMDAwMDAwWjAoMRYwFAYDVQQDDA1MdWNpZCBNZWV0IENBMQ4wDAYDVQQKDAVMdWNp\nZDBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABFztVvRGh4/VHWAblj+0HNUjvZrV\n7B522J+4Ylj6YTd487g5KC+2zeQBEd27JiQZe/HGXFiE5DcvVogg0y1rzoyjRTBD\nMBIGA1UdEwEB/wQIMAYBAf8CAQEwDgYDVR0PAQH/BAQDAgGGMB0GA1UdDgQWBBTl\nVeCbSaGUm2G/Nxwb2ORTVF20azAKBggqhkjOPQQDAgNHADBEAiB6hMh5axvGiePE\nl+BZHRFLgWOVWI/FXYdzDgv4kYAwxAIgO90SP708BevPsX3KnPDiyd41/uTY/1pI\n+5fgHJtwUz4=\n-----END CERTIFICATE-----\n",
+   "policy": {
+    "v": 4,
+    "admins": [
+     "ann@acme.com"
+    ],
+    "max_devices": 5,
+    "auto_renew": true,
+    "issued": "2026-11-27T12:00:00+00:00",
+    "intermediate_serial": "2611",
+    "org_domains": {
+     "acme": [
+      "acme.com"
+     ]
+    },
+    "org_admins": {
+     "acme": [
+      "ann@acme.com"
+     ]
+    },
+    "sso_services": [
+     {
+      "serial": "ab12",
+      "orgs": [
+       "acme"
+      ],
+      "domains": [
+       "acme.com"
+      ]
+     }
+    ],
+    "sso": {},
+    "enclave": false,
+    "identity_providers": [
+     {
+      "org": "acme",
+      "id": "entra",
+      "kind": "entra",
+      "cloud": "usgov-dod",
+      "iss": "https://login.microsoftonline.us/9f3c2a1e-0000-4000-8000-00000000acme/v2.0",
+      "sso_serial": "ab12",
+      "allowed_domains": [
+       "acme.com"
+      ]
+     }
+    ],
+    "government": null,
+    "policy_sig": "MEUCIDeF50EaTCRDAgreIvscls3j81buZauaMvCLFRC0pq2QAiEAh/u9dT5yVqkkccfGmv7Z+dEDK8fjQGJZV2ejbtQOm8c="
+   },
+   "signature_ok": true,
+   "error": "government must be true or false",
+   "government": null,
+   "valid": false
+  },
+  {
+   "kind": "signer_policy",
+   "name": "v4 government as a number",
+   "root_pem": "-----BEGIN CERTIFICATE-----\nMIIBhDCCASugAwIBAgICEAAwCgYIKoZIzj0EAwIwKDEWMBQGA1UEAwwNTHVjaWQg\nTWVldCBDQTEOMAwGA1UECgwFTHVjaWQwHhcNMjYwMTAxMDAwMDAwWhcNMzEwMTAx\nMDAwMDAwWjAoMRYwFAYDVQQDDA1MdWNpZCBNZWV0IENBMQ4wDAYDVQQKDAVMdWNp\nZDBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABFztVvRGh4/VHWAblj+0HNUjvZrV\n7B522J+4Ylj6YTd487g5KC+2zeQBEd27JiQZe/HGXFiE5DcvVogg0y1rzoyjRTBD\nMBIGA1UdEwEB/wQIMAYBAf8CAQEwDgYDVR0PAQH/BAQDAgGGMB0GA1UdDgQWBBTl\nVeCbSaGUm2G/Nxwb2ORTVF20azAKBggqhkjOPQQDAgNHADBEAiB6hMh5axvGiePE\nl+BZHRFLgWOVWI/FXYdzDgv4kYAwxAIgO90SP708BevPsX3KnPDiyd41/uTY/1pI\n+5fgHJtwUz4=\n-----END CERTIFICATE-----\n",
+   "policy": {
+    "v": 4,
+    "admins": [
+     "ann@acme.com"
+    ],
+    "max_devices": 5,
+    "auto_renew": true,
+    "issued": "2026-11-27T12:00:00+00:00",
+    "intermediate_serial": "2611",
+    "org_domains": {
+     "acme": [
+      "acme.com"
+     ]
+    },
+    "org_admins": {
+     "acme": [
+      "ann@acme.com"
+     ]
+    },
+    "sso_services": [
+     {
+      "serial": "ab12",
+      "orgs": [
+       "acme"
+      ],
+      "domains": [
+       "acme.com"
+      ]
+     }
+    ],
+    "sso": {},
+    "enclave": false,
+    "identity_providers": [
+     {
+      "org": "acme",
+      "id": "entra",
+      "kind": "entra",
+      "cloud": "usgov-dod",
+      "iss": "https://login.microsoftonline.us/9f3c2a1e-0000-4000-8000-00000000acme/v2.0",
+      "sso_serial": "ab12",
+      "allowed_domains": [
+       "acme.com"
+      ]
+     }
+    ],
+    "government": 1,
+    "policy_sig": "MEUCIBvQ6+KfCbouVrrdMl0+1CbTcVRG8LXcihOaC4WcxKIWAiEA1LBONsCdiy6Ucisbex6KRC0UkGWQ3R2ZWzNU7G/z3iw="
+   },
+   "signature_ok": true,
+   "error": "government must be true or false",
+   "government": null,
+   "valid": false
+  },
+  {
+   "kind": "signer_policy",
+   "name": "government in v3",
+   "root_pem": "-----BEGIN CERTIFICATE-----\nMIIBhDCCASugAwIBAgICEAAwCgYIKoZIzj0EAwIwKDEWMBQGA1UEAwwNTHVjaWQg\nTWVldCBDQTEOMAwGA1UECgwFTHVjaWQwHhcNMjYwMTAxMDAwMDAwWhcNMzEwMTAx\nMDAwMDAwWjAoMRYwFAYDVQQDDA1MdWNpZCBNZWV0IENBMQ4wDAYDVQQKDAVMdWNp\nZDBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABFztVvRGh4/VHWAblj+0HNUjvZrV\n7B522J+4Ylj6YTd487g5KC+2zeQBEd27JiQZe/HGXFiE5DcvVogg0y1rzoyjRTBD\nMBIGA1UdEwEB/wQIMAYBAf8CAQEwDgYDVR0PAQH/BAQDAgGGMB0GA1UdDgQWBBTl\nVeCbSaGUm2G/Nxwb2ORTVF20azAKBggqhkjOPQQDAgNHADBEAiB6hMh5axvGiePE\nl+BZHRFLgWOVWI/FXYdzDgv4kYAwxAIgO90SP708BevPsX3KnPDiyd41/uTY/1pI\n+5fgHJtwUz4=\n-----END CERTIFICATE-----\n",
+   "policy": {
+    "v": 3,
+    "admins": [
+     "ann@acme.com"
+    ],
+    "max_devices": 5,
+    "auto_renew": true,
+    "issued": "2026-11-27T12:00:00+00:00",
+    "intermediate_serial": "2611",
+    "org_domains": {
+     "acme": [
+      "acme.com"
+     ]
+    },
+    "org_admins": {
+     "acme": [
+      "ann@acme.com"
+     ]
+    },
+    "sso_services": [
+     {
+      "serial": "ab12",
+      "orgs": [
+       "acme"
+      ],
+      "domains": [
+       "acme.com"
+      ]
+     }
+    ],
+    "sso": {},
+    "enclave": false,
+    "identity_providers": [
+     {
+      "org": "acme",
+      "id": "entra",
+      "kind": "entra",
+      "cloud": "usgov-dod",
+      "iss": "https://login.microsoftonline.us/9f3c2a1e-0000-4000-8000-00000000acme/v2.0",
+      "sso_serial": "ab12",
+      "allowed_domains": [
+       "acme.com"
+      ]
+     }
+    ],
+    "government": true,
+    "policy_sig": "MEUCIQCAnHC205IWDpgDBhkTkbbYBgB8FNCV6OtsHM30Zj9cnQIgY4gY+GGjP/X19vwC0XkWiOMAEU51i279oCVZoanrDbU="
+   },
+   "signature_ok": true,
+   "error": "government needs signer policy version 4",
+   "government": null,
+   "valid": false
+  },
+  {
+   "kind": "signer_policy",
+   "name": "government false in v3",
+   "root_pem": "-----BEGIN CERTIFICATE-----\nMIIBhDCCASugAwIBAgICEAAwCgYIKoZIzj0EAwIwKDEWMBQGA1UEAwwNTHVjaWQg\nTWVldCBDQTEOMAwGA1UECgwFTHVjaWQwHhcNMjYwMTAxMDAwMDAwWhcNMzEwMTAx\nMDAwMDAwWjAoMRYwFAYDVQQDDA1MdWNpZCBNZWV0IENBMQ4wDAYDVQQKDAVMdWNp\nZDBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABFztVvRGh4/VHWAblj+0HNUjvZrV\n7B522J+4Ylj6YTd487g5KC+2zeQBEd27JiQZe/HGXFiE5DcvVogg0y1rzoyjRTBD\nMBIGA1UdEwEB/wQIMAYBAf8CAQEwDgYDVR0PAQH/BAQDAgGGMB0GA1UdDgQWBBTl\nVeCbSaGUm2G/Nxwb2ORTVF20azAKBggqhkjOPQQDAgNHADBEAiB6hMh5axvGiePE\nl+BZHRFLgWOVWI/FXYdzDgv4kYAwxAIgO90SP708BevPsX3KnPDiyd41/uTY/1pI\n+5fgHJtwUz4=\n-----END CERTIFICATE-----\n",
+   "policy": {
+    "v": 3,
+    "admins": [
+     "ann@acme.com"
+    ],
+    "max_devices": 5,
+    "auto_renew": true,
+    "issued": "2026-11-27T12:00:00+00:00",
+    "intermediate_serial": "2611",
+    "org_domains": {
+     "acme": [
+      "acme.com"
+     ]
+    },
+    "org_admins": {
+     "acme": [
+      "ann@acme.com"
+     ]
+    },
+    "sso_services": [
+     {
+      "serial": "ab12",
+      "orgs": [
+       "acme"
+      ],
+      "domains": [
+       "acme.com"
+      ]
+     }
+    ],
+    "sso": {},
+    "enclave": false,
+    "identity_providers": [
+     {
+      "org": "acme",
+      "id": "entra",
+      "kind": "entra",
+      "cloud": "usgov-dod",
+      "iss": "https://login.microsoftonline.us/9f3c2a1e-0000-4000-8000-00000000acme/v2.0",
+      "sso_serial": "ab12",
+      "allowed_domains": [
+       "acme.com"
+      ]
+     }
+    ],
+    "government": false,
+    "policy_sig": "MEQCIBjJuq50vR8iXIWA1DDrz/fA4k/K62q1XvHjV0SjvwKmAiBcDz6EOWR8/ZHbrlyvTeLNx67VNgWtwUo1CY/l3kdFgQ=="
+   },
+   "signature_ok": true,
+   "error": "government needs signer policy version 4",
+   "government": null,
+   "valid": false
+  },
+  {
+   "kind": "signer_policy",
+   "name": "government in v1",
+   "root_pem": "-----BEGIN CERTIFICATE-----\nMIIBhDCCASugAwIBAgICEAAwCgYIKoZIzj0EAwIwKDEWMBQGA1UEAwwNTHVjaWQg\nTWVldCBDQTEOMAwGA1UECgwFTHVjaWQwHhcNMjYwMTAxMDAwMDAwWhcNMzEwMTAx\nMDAwMDAwWjAoMRYwFAYDVQQDDA1MdWNpZCBNZWV0IENBMQ4wDAYDVQQKDAVMdWNp\nZDBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABFztVvRGh4/VHWAblj+0HNUjvZrV\n7B522J+4Ylj6YTd487g5KC+2zeQBEd27JiQZe/HGXFiE5DcvVogg0y1rzoyjRTBD\nMBIGA1UdEwEB/wQIMAYBAf8CAQEwDgYDVR0PAQH/BAQDAgGGMB0GA1UdDgQWBBTl\nVeCbSaGUm2G/Nxwb2ORTVF20azAKBggqhkjOPQQDAgNHADBEAiB6hMh5axvGiePE\nl+BZHRFLgWOVWI/FXYdzDgv4kYAwxAIgO90SP708BevPsX3KnPDiyd41/uTY/1pI\n+5fgHJtwUz4=\n-----END CERTIFICATE-----\n",
+   "policy": {
+    "v": 1,
+    "admins": [
+     "ann@acme.com"
+    ],
+    "max_devices": 5,
+    "auto_renew": true,
+    "issued": "2026-11-27T12:00:00+00:00",
+    "intermediate_serial": "2611",
+    "government": true,
+    "policy_sig": "MEUCIHnl91Z2TqEl73/acsB+EVUKpPRedNEPe7uxdBmmCfULAiEA6jv9tiARpJQlR2lIsdGZqdQkHXTFKZvI8ZTWKAGWhiM="
+   },
+   "signature_ok": true,
+   "error": "government needs signer policy version 4",
+   "government": null,
+   "valid": false
+  },
+  {
+   "kind": "signer_policy",
+   "name": "version 5",
+   "root_pem": "-----BEGIN CERTIFICATE-----\nMIIBhDCCASugAwIBAgICEAAwCgYIKoZIzj0EAwIwKDEWMBQGA1UEAwwNTHVjaWQg\nTWVldCBDQTEOMAwGA1UECgwFTHVjaWQwHhcNMjYwMTAxMDAwMDAwWhcNMzEwMTAx\nMDAwMDAwWjAoMRYwFAYDVQQDDA1MdWNpZCBNZWV0IENBMQ4wDAYDVQQKDAVMdWNp\nZDBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABFztVvRGh4/VHWAblj+0HNUjvZrV\n7B522J+4Ylj6YTd487g5KC+2zeQBEd27JiQZe/HGXFiE5DcvVogg0y1rzoyjRTBD\nMBIGA1UdEwEB/wQIMAYBAf8CAQEwDgYDVR0PAQH/BAQDAgGGMB0GA1UdDgQWBBTl\nVeCbSaGUm2G/Nxwb2ORTVF20azAKBggqhkjOPQQDAgNHADBEAiB6hMh5axvGiePE\nl+BZHRFLgWOVWI/FXYdzDgv4kYAwxAIgO90SP708BevPsX3KnPDiyd41/uTY/1pI\n+5fgHJtwUz4=\n-----END CERTIFICATE-----\n",
+   "policy": {
+    "v": 5,
+    "admins": [
+     "ann@acme.com"
+    ],
+    "max_devices": 5,
+    "auto_renew": true,
+    "issued": "2026-11-27T12:00:00+00:00",
+    "intermediate_serial": "2611",
+    "org_domains": {
+     "acme": [
+      "acme.com"
+     ]
+    },
+    "org_admins": {
+     "acme": [
+      "ann@acme.com"
+     ]
+    },
+    "sso_services": [
+     {
+      "serial": "ab12",
+      "orgs": [
+       "acme"
+      ],
+      "domains": [
+       "acme.com"
+      ]
+     }
+    ],
+    "sso": {},
+    "enclave": false,
+    "identity_providers": [
+     {
+      "org": "acme",
+      "id": "entra",
+      "kind": "entra",
+      "cloud": "usgov-dod",
+      "iss": "https://login.microsoftonline.us/9f3c2a1e-0000-4000-8000-00000000acme/v2.0",
+      "sso_serial": "ab12",
+      "allowed_domains": [
+       "acme.com"
+      ]
+     }
+    ],
+    "government": true,
+    "policy_sig": "MEQCIFVYyWv7m+I+kd12XqZRLBc5rJFU/yE+bDVc/QF7KNKiAiA76dvgbPc2kKc6zP3plg/ZB2xCRC4O5qj4Bh69yDN6+g=="
+   },
+   "signature_ok": true,
+   "error": "the signer policy is not version 1, 2, 3 or 4",
+   "government": null,
+   "valid": false
+  },
+  {
+   "kind": "signer_policy",
+   "name": "version as a string",
+   "root_pem": "-----BEGIN CERTIFICATE-----\nMIIBhDCCASugAwIBAgICEAAwCgYIKoZIzj0EAwIwKDEWMBQGA1UEAwwNTHVjaWQg\nTWVldCBDQTEOMAwGA1UECgwFTHVjaWQwHhcNMjYwMTAxMDAwMDAwWhcNMzEwMTAx\nMDAwMDAwWjAoMRYwFAYDVQQDDA1MdWNpZCBNZWV0IENBMQ4wDAYDVQQKDAVMdWNp\nZDBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABFztVvRGh4/VHWAblj+0HNUjvZrV\n7B522J+4Ylj6YTd487g5KC+2zeQBEd27JiQZe/HGXFiE5DcvVogg0y1rzoyjRTBD\nMBIGA1UdEwEB/wQIMAYBAf8CAQEwDgYDVR0PAQH/BAQDAgGGMB0GA1UdDgQWBBTl\nVeCbSaGUm2G/Nxwb2ORTVF20azAKBggqhkjOPQQDAgNHADBEAiB6hMh5axvGiePE\nl+BZHRFLgWOVWI/FXYdzDgv4kYAwxAIgO90SP708BevPsX3KnPDiyd41/uTY/1pI\n+5fgHJtwUz4=\n-----END CERTIFICATE-----\n",
+   "policy": {
+    "v": "4",
+    "admins": [
+     "ann@acme.com"
+    ],
+    "max_devices": 5,
+    "auto_renew": true,
+    "issued": "2026-11-27T12:00:00+00:00",
+    "intermediate_serial": "2611",
+    "org_domains": {
+     "acme": [
+      "acme.com"
+     ]
+    },
+    "org_admins": {
+     "acme": [
+      "ann@acme.com"
+     ]
+    },
+    "sso_services": [
+     {
+      "serial": "ab12",
+      "orgs": [
+       "acme"
+      ],
+      "domains": [
+       "acme.com"
+      ]
+     }
+    ],
+    "sso": {},
+    "enclave": false,
+    "identity_providers": [
+     {
+      "org": "acme",
+      "id": "entra",
+      "kind": "entra",
+      "cloud": "usgov-dod",
+      "iss": "https://login.microsoftonline.us/9f3c2a1e-0000-4000-8000-00000000acme/v2.0",
+      "sso_serial": "ab12",
+      "allowed_domains": [
+       "acme.com"
+      ]
+     }
+    ],
+    "government": true,
+    "policy_sig": "MEUCIGxFxnMNh4d0so1Nf/VmSdWFlmrthnWsyjRmdP1q7qk9AiEAgA/H+NGznyEIRZGTH8WsMhi+jHu5DlLOSPEzd4TbSOc="
+   },
+   "signature_ok": true,
+   "error": "the signer policy is not version 1, 2, 3 or 4",
+   "government": null,
+   "valid": false
+  },
+  {
+   "kind": "signer_policy",
+   "name": "version as a boolean",
+   "root_pem": "-----BEGIN CERTIFICATE-----\nMIIBhDCCASugAwIBAgICEAAwCgYIKoZIzj0EAwIwKDEWMBQGA1UEAwwNTHVjaWQg\nTWVldCBDQTEOMAwGA1UECgwFTHVjaWQwHhcNMjYwMTAxMDAwMDAwWhcNMzEwMTAx\nMDAwMDAwWjAoMRYwFAYDVQQDDA1MdWNpZCBNZWV0IENBMQ4wDAYDVQQKDAVMdWNp\nZDBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABFztVvRGh4/VHWAblj+0HNUjvZrV\n7B522J+4Ylj6YTd487g5KC+2zeQBEd27JiQZe/HGXFiE5DcvVogg0y1rzoyjRTBD\nMBIGA1UdEwEB/wQIMAYBAf8CAQEwDgYDVR0PAQH/BAQDAgGGMB0GA1UdDgQWBBTl\nVeCbSaGUm2G/Nxwb2ORTVF20azAKBggqhkjOPQQDAgNHADBEAiB6hMh5axvGiePE\nl+BZHRFLgWOVWI/FXYdzDgv4kYAwxAIgO90SP708BevPsX3KnPDiyd41/uTY/1pI\n+5fgHJtwUz4=\n-----END CERTIFICATE-----\n",
+   "policy": {
+    "v": true,
+    "admins": [
+     "ann@acme.com"
+    ],
+    "max_devices": 5,
+    "auto_renew": true,
+    "issued": "2026-11-27T12:00:00+00:00",
+    "intermediate_serial": "2611",
+    "org_domains": {
+     "acme": [
+      "acme.com"
+     ]
+    },
+    "org_admins": {
+     "acme": [
+      "ann@acme.com"
+     ]
+    },
+    "sso_services": [
+     {
+      "serial": "ab12",
+      "orgs": [
+       "acme"
+      ],
+      "domains": [
+       "acme.com"
+      ]
+     }
+    ],
+    "sso": {},
+    "enclave": false,
+    "identity_providers": [
+     {
+      "org": "acme",
+      "id": "entra",
+      "kind": "entra",
+      "cloud": "usgov-dod",
+      "iss": "https://login.microsoftonline.us/9f3c2a1e-0000-4000-8000-00000000acme/v2.0",
+      "sso_serial": "ab12",
+      "allowed_domains": [
+       "acme.com"
+      ]
+     }
+    ],
+    "government": true,
+    "policy_sig": "MEYCIQCKH/xA0aTduKxRSGlcW/cZf2xCVonb2rQ3hXqL8nv5hgIhAO9yrZ8bey9ulKyI2pHQlD2GMeWZr20uJ3sx402ESCiw"
+   },
+   "signature_ok": true,
+   "error": "the signer policy is not version 1, 2, 3 or 4",
+   "government": null,
+   "valid": false
+  },
+  {
+   "kind": "cert",
+   "name": "standard device certificate",
+   "pem": "-----BEGIN CERTIFICATE-----\nMIICUzCCAfigAwIBAgICWgEwCgYIKoZIzj0EAwIwODEmMCQGA1UEAwwdTHVjaWQg\nTWVldCBTaWduaW5nIENBIDIwMjYtMTExDjAMBgNVBAoMBUx1Y2lkMB4XDTI2MTEy\nODAzMzAwMFoXDTI2MTIyODAzMzAwMFowQzETMBEGA1UEAwwKQW5uIEFyY2hlcjEb\nMBkGCSqGSIb3DQEJARYMYW5uQGFjbWUuY29tMQ8wDQYDVQQLDAZMYXB0b3AwWTAT\nBgcqhkjOPQIBBggqhkjOPQMBBwNCAATpA/0IaOMEa47m/3HdiDoi6eRb4TWyy9zj\nf25fpbocPB5xlTkmcAkq73jpEpr5FgzApT5ivrFvNTtsq0va43V4o4HmMIHjMAwG\nA1UdEwEB/wQCMAAwDgYDVR0PAQH/BAQDAgOIMB0GA1UdJQQWMBQGCCsGAQUFBwMC\nBggrBgEFBQcDATA/BgNVHREEODA2gQxhbm5AYWNtZS5jb22GJnVybjpsdWNpZC1t\nZWV0OmRldmljZToxNzIzOWI2ZTI1MDExMDMzMCMGA1UdIAQcMBowGAYWaYGF8tGu\ny5CajOmXqpnzluWs3iwBATAdBgNVHQ4EFgQUTS6kYMC2m9QQqNs+XrS9ekn2Owgw\nHwYDVR0jBBgwFoAUuQUVxPWYuk+j630Wm/vG3avMVlQwCgYIKoZIzj0EAwIDSQAw\nRgIhAJY4KLLJxxjHesnmBO2PC9UtQxbpmlxjJs6ENPQhfUMZAiEAn0LW23Sc/Q0o\nlzrPjSnxrQibiwwqafJlR9uvXSOOdfg=\n-----END CERTIFICATE-----\n",
+   "policy_oids": [
+    "2.25.88988884075912005141779171553634365228.1.1"
+   ],
+   "card_sha256": null,
+   "is_government_device": false
+  },
+  {
+   "kind": "cert",
+   "name": "government device certificate with a card",
+   "pem": "-----BEGIN CERTIFICATE-----\nMIIC2DCCAl6gAwIBAgICawEwCgYIKoZIzj0EAwMwQzExMC8GA1UEAwwoTHVjaWQg\nTWVldCBHb3Zlcm5tZW50IFNpZ25pbmcgQ0EgMjAyNi0xMTEOMAwGA1UECgwFTHVj\naWQwHhcNMjYxMTI4MDMzMDAwWhcNMjYxMjI4MDMzMDAwWjBDMRMwEQYDVQQDDApC\nZW4gQXJjaGVyMRswGQYJKoZIhvcNAQkBFgxiZW5AYWNtZS5jb20xDzANBgNVBAsM\nBkxhcHRvcDBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABNfd8JBTNgnTp511nCvE\nmHyKehTbZR0jB/1nxk9PIvPE9fgiXz1nns0eKhk/0wu3+ZHOXdFKvtTTc9GAgq3S\nCbWjggFAMIIBPDAMBgNVHRMBAf8EAjAAMA4GA1UdDwEB/wQEAwIDiDAdBgNVHSUE\nFjAUBggrBgEFBQcDAgYIKwYBBQUHAwEwgZcGA1UdEQSBjzCBjIEMYmVuQGFjbWUu\nY29thiZ1cm46bHVjaWQtbWVldDpkZXZpY2U6MDMwZDc1NjI4NmU1OWYyMoZUdXJu\nOmx1Y2lkLW1lZXQ6Y2FyZDozYjMxY2ExN2U2NGY4MTJjMjNjZmNhOWYxMGUwMzRm\nNjk5MDZmYmEyZTQ0ZTViYjhiMzk3NTM0OWMwNzg1OTM3MCMGA1UdIAQcMBowGAYW\naYGF8tGuy5CajOmXqpnzluWs3iwCATAdBgNVHQ4EFgQUskFxo4mlwDZ3RyLYnuTt\nbHP0IQMwHwYDVR0jBBgwFoAU+PjigiGfjYU3X9AgLJVCh+DcB1EwCgYIKoZIzj0E\nAwMDaAAwZQIxAMvXNL+U0bDO5qMvnlFrgOQ9s9Nsq0KVxmEGYtcMWcqIhZdFTSVF\nzFMnK+AO55AMWgIwYbLsymlwnkskjpfbkIPTZWp96DhegUNAkmcj7U9DMZJzxIn8\nuWKBnm6LNTUCyU4U\n-----END CERTIFICATE-----\n",
+   "policy_oids": [
+    "2.25.88988884075912005141779171553634365228.2.1"
+   ],
+   "card_sha256": "3b31ca17e64f812c23cfca9f10e034f69906fba2e44e5bb8b3975349c0785937",
+   "is_government_device": true
+  },
+  {
+   "kind": "cert",
+   "name": "government device certificate without a card",
+   "pem": "-----BEGIN CERTIFICATE-----\nMIICfTCCAgOgAwIBAgICawIwCgYIKoZIzj0EAwMwQzExMC8GA1UEAwwoTHVjaWQg\nTWVldCBHb3Zlcm5tZW50IFNpZ25pbmcgQ0EgMjAyNi0xMTEOMAwGA1UECgwFTHVj\naWQwHhcNMjYxMTI4MDMzMDAwWhcNMjYxMjI4MDMzMDAwWjBDMRMwEQYDVQQDDApD\nYXQgQXJjaGVyMRswGQYJKoZIhvcNAQkBFgxjYXRAYWNtZS5jb20xDzANBgNVBAsM\nBkxhcHRvcDBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABEcbWUNgIaWjFt/txlav\nSmP1JF2hN2/Wk5EExmXxDgjQkeNmXrahIaWjJ6yXTnyY/Sf9TKKtHhBVR+oIA3y3\nNu+jgeYwgeMwDAYDVR0TAQH/BAIwADAOBgNVHQ8BAf8EBAMCA4gwHQYDVR0lBBYw\nFAYIKwYBBQUHAwIGCCsGAQUFBwMBMD8GA1UdEQQ4MDaBDGNhdEBhY21lLmNvbYYm\ndXJuOmx1Y2lkLW1lZXQ6ZGV2aWNlOjQ4NzM1YzRmYWU0MmQxNTAwIwYDVR0gBBww\nGjAYBhZpgYXy0a7LkJqM6ZeqmfOW5azeLAIBMB0GA1UdDgQWBBTjCKjEm9puWtvy\ny1zy+Q8vnzWG6TAfBgNVHSMEGDAWgBT4+OKCIZ+NhTdf0CAslUKH4NwHUTAKBggq\nhkjOPQQDAwNoADBlAjAnV8TGWY+uOr4T38Ti2NViwvnfQoHW6lj+6U9AC0Ki1gup\nIz5KJMRMR++nEKu2LpwCMQDSXyxR9CN9LUrllTeiwAHBJjGjD2mnf0nVwJxZu7Mk\nPKyDUnPeuOMynIvwDZIYaKM=\n-----END CERTIFICATE-----\n",
+   "policy_oids": [
+    "2.25.88988884075912005141779171553634365228.2.1"
+   ],
+   "card_sha256": null,
+   "is_government_device": true
+  },
+  {
+   "kind": "cert",
+   "name": "device certificate without policies",
+   "pem": "-----BEGIN CERTIFICATE-----\nMIICLTCCAdOgAwIBAgICWgIwCgYIKoZIzj0EAwIwODEmMCQGA1UEAwwdTHVjaWQg\nTWVldCBTaWduaW5nIENBIDIwMjYtMTExDjAMBgNVBAoMBUx1Y2lkMB4XDTI2MTEy\nODAzMzAwMFoXDTI2MTIyODAzMzAwMFowQzETMBEGA1UEAwwKRGFuIEFyY2hlcjEb\nMBkGCSqGSIb3DQEJARYMZGFuQGFjbWUuY29tMQ8wDQYDVQQLDAZMYXB0b3AwWTAT\nBgcqhkjOPQIBBggqhkjOPQMBBwNCAAQjKuyvsv2T3WE8Gq5hAJiyAmD1mR0JAmwv\nVmoMSWIZ9l5PfyzuLlQ1aW0fEv8xFQymH9zr45aghqnLO/i5wo9co4HBMIG+MAwG\nA1UdEwEB/wQCMAAwDgYDVR0PAQH/BAQDAgOIMB0GA1UdJQQWMBQGCCsGAQUFBwMC\nBggrBgEFBQcDATA/BgNVHREEODA2gQxkYW5AYWNtZS5jb22GJnVybjpsdWNpZC1t\nZWV0OmRldmljZTpiMTI1OTU2N2I4YTI3Y2QwMB0GA1UdDgQWBBTiXi27S+CX79Pe\n/To0sYzCik/TtjAfBgNVHSMEGDAWgBS5BRXE9Zi6T6PrfRab+8bdq8xWVDAKBggq\nhkjOPQQDAgNIADBFAiEAz+0vLgohT/PSezheVGVHvUV3ApToYNdQtbTwy1yGELQC\nIG82mRU4lCdhmx032XGgmgBkr0sXjOA3rxka5354MbS2\n-----END CERTIFICATE-----\n",
+   "policy_oids": [],
+   "card_sha256": null,
+   "is_government_device": false
+  },
+  {
+   "kind": "cert",
+   "name": "standard device certificate with a card",
+   "pem": "-----BEGIN CERTIFICATE-----\nMIICrTCCAlOgAwIBAgICWgMwCgYIKoZIzj0EAwIwODEmMCQGA1UEAwwdTHVjaWQg\nTWVldCBTaWduaW5nIENBIDIwMjYtMTExDjAMBgNVBAoMBUx1Y2lkMB4XDTI2MTEy\nODAzMzAwMFoXDTI2MTIyODAzMzAwMFowQzETMBEGA1UEAwwKRXZlIEFyY2hlcjEb\nMBkGCSqGSIb3DQEJARYMZXZlQGFjbWUuY29tMQ8wDQYDVQQLDAZMYXB0b3AwWTAT\nBgcqhkjOPQIBBggqhkjOPQMBBwNCAAQ4amjRjvqyT6/fZhztJgKBd6M+jRNeG8VI\nwKUjLowMCZXdY8/zmmCWZjCyXJr3DB3NN9xUcOqn7Y3n/5AXZ3S9o4IBQDCCATww\nDAYDVR0TAQH/BAIwADAOBgNVHQ8BAf8EBAMCA4gwHQYDVR0lBBYwFAYIKwYBBQUH\nAwIGCCsGAQUFBwMBMIGXBgNVHREEgY8wgYyBDGV2ZUBhY21lLmNvbYYmdXJuOmx1\nY2lkLW1lZXQ6ZGV2aWNlOmI5YmFlNjU4ZDk2NTc5ODWGVHVybjpsdWNpZC1tZWV0\nOmNhcmQ6M2IzMWNhMTdlNjRmODEyYzIzY2ZjYTlmMTBlMDM0ZjY5OTA2ZmJhMmU0\nNGU1YmI4YjM5NzUzNDljMDc4NTkzNzAjBgNVHSAEHDAaMBgGFmmBhfLRrsuQmozp\nl6qZ85blrN4sAQEwHQYDVR0OBBYEFPTGmb4XeffPkpxvy+g0sOR4N9vCMB8GA1Ud\nIwQYMBaAFLkFFcT1mLpPo+t9Fpv7xt2rzFZUMAoGCCqGSM49BAMCA0gAMEUCIF7n\ntMy7ijIcUli8k5z9DNmwqGU2YNoFESx1G1mOMJz9AiEA5eir42pevalziPVtlQpW\ndqgwdPArdqfG2pLN0n1Ey+c=\n-----END CERTIFICATE-----\n",
+   "policy_oids": [
+    "2.25.88988884075912005141779171553634365228.1.1"
+   ],
+   "card_sha256": "3b31ca17e64f812c23cfca9f10e034f69906fba2e44e5bb8b3975349c0785937",
+   "is_government_device": false
+  },
+  {
+   "kind": "cert",
+   "name": "seed certificate",
+   "pem": "-----BEGIN CERTIFICATE-----\nMIICNjCCAd2gAwIBAgICWgQwCgYIKoZIzj0EAwIwODEmMCQGA1UEAwwdTHVjaWQg\nTWVldCBTaWduaW5nIENBIDIwMjYtMTExDjAMBgNVBAoMBUx1Y2lkMB4XDTI2MTEy\nODAzMzAwMFoXDTI2MTIyODAzMzAwMFowMjETMBEGA1UEAwwKRmF5IEFyY2hlcjEb\nMBkGCSqGSIb3DQEJARYMZmF5QGFjbWUuY29tMFkwEwYHKoZIzj0CAQYIKoZIzj0D\nAQcDQgAEvC+HG5gPhf0uglNlKVNOg9gDpMKmsYLfhqt2jw+9jYRnAHvV/vePApgc\nn75cl/1B0hImyoGgdIRCwtKlCxXYMKOB3DCB2TAMBgNVHRMBAf8EAjAAMA4GA1Ud\nDwEB/wQEAwIDiDATBgNVHSUEDDAKBggrBgEFBQcDAjA/BgNVHREEODA2gQxmYXlA\nYWNtZS5jb22GJnVybjpsdWNpZC1tZWV0OmVucm9sbDo1ZWVkNWVlZDVlZWQ1ZWVk\nMCMGA1UdIAQcMBowGAYWaYGF8tGuy5CajOmXqpnzluWs3iwBAzAdBgNVHQ4EFgQU\npvG6tIfVGeLzSHvI/hveldOCpVUwHwYDVR0jBBgwFoAUuQUVxPWYuk+j630Wm/vG\n3avMVlQwCgYIKoZIzj0EAwIDRwAwRAIgFyyxa8xq8dfpg4sYpAJ7/CfHtNvCM5Y+\nK5bt/h21CCICIGk2d7ZaU7kkZaXfFpaqHS1BUN4t18s0pSBxURQfsMBa\n-----END CERTIFICATE-----\n",
+   "policy_oids": [
+    "2.25.88988884075912005141779171553634365228.1.3"
+   ],
+   "card_sha256": null,
+   "is_government_device": false
+  },
+  {
+   "kind": "cert",
+   "name": "standard service certificate",
+   "pem": "-----BEGIN CERTIFICATE-----\nMIIB9zCCAZ6gAwIBAgICWgUwCgYIKoZIzj0EAwIwODEmMCQGA1UEAwwdTHVjaWQg\nTWVldCBTaWduaW5nIENBIDIwMjYtMTExDjAMBgNVBAoMBUx1Y2lkMB4XDTI2MTEy\nODAzMzAwMFoXDTI2MTIyODAzMzAwMFowGTEXMBUGA1UEAwwOcmVsYXkuYWNtZS5j\nb20wWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAATAMd19uXh4AuDu+zd9TO/js+22\nD7fnL7HFFlqXHIB3TFFqLHxqJ3wCg6Z7Go/XuWItXK3vUes7cf9057iucSazo4G2\nMIGzMAwGA1UdEwEB/wQCMAAwDgYDVR0PAQH/BAQDAgOIMBMGA1UdJQQMMAoGCCsG\nAQUFBwMBMBkGA1UdEQQSMBCCDnJlbGF5LmFjbWUuY29tMCMGA1UdIAQcMBowGAYW\naYGF8tGuy5CajOmXqpnzluWs3iwBAjAdBgNVHQ4EFgQU3Z58HnZ051JEdtXqPYF2\nVA4xxI4wHwYDVR0jBBgwFoAUuQUVxPWYuk+j630Wm/vG3avMVlQwCgYIKoZIzj0E\nAwIDRwAwRAIgKXhU8K3tgaGPWI7yTBKdIz0AodqHzLsrYmaolFSUn3sCIDE48L/F\nkCfVVlJhIoUe6WJ7BPf/fP3FgJvERdHpl/Tb\n-----END CERTIFICATE-----\n",
+   "policy_oids": [
+    "2.25.88988884075912005141779171553634365228.1.2"
+   ],
+   "card_sha256": null,
+   "is_government_device": false
+  },
+  {
+   "kind": "cert",
+   "name": "government service certificate",
+   "pem": "-----BEGIN CERTIFICATE-----\nMIICSDCCAc6gAwIBAgICawMwCgYIKoZIzj0EAwMwQzExMC8GA1UEAwwoTHVjaWQg\nTWVldCBHb3Zlcm5tZW50IFNpZ25pbmcgQ0EgMjAyNi0xMTEOMAwGA1UECgwFTHVj\naWQwHhcNMjYxMTI4MDMzMDAwWhcNMjYxMjI4MDMzMDAwWjAdMRswGQYDVQQDDBJy\nZWxheS5nb3YuYWNtZS5jb20wdjAQBgcqhkjOPQIBBgUrgQQAIgNiAATZn/Wk8/+G\nOL8kMJ2wMQM92u75VCkulrBGAgfe/uZsnlbo7Q6CcwqQpjD/wZSCAO/7+YuxrBzT\n1VCoBUUsUwsmDTesjEzryZyKh+Pf6jx7DzuJJcbA1/+NQilkcXNuQtCjgbowgbcw\nDAYDVR0TAQH/BAIwADAOBgNVHQ8BAf8EBAMCA4gwEwYDVR0lBAwwCgYIKwYBBQUH\nAwEwHQYDVR0RBBYwFIIScmVsYXkuZ292LmFjbWUuY29tMCMGA1UdIAQcMBowGAYW\naYGF8tGuy5CajOmXqpnzluWs3iwCAjAdBgNVHQ4EFgQUTBf9LDLkqaH4YR2oL8pS\nCdDog3IwHwYDVR0jBBgwFoAU+PjigiGfjYU3X9AgLJVCh+DcB1EwCgYIKoZIzj0E\nAwMDaAAwZQIwfh/F9a9zYaYMyc5x39oka6UhcgxPeo5tO1aFFprTDr2mDbQGI85E\n3DoO/aEnA3MTAjEAyHkBDrkdmUTJ4+a9prWTFXIcdYrlk51td6z/6WwU0PaHQf+m\nAguxRa+fWqh2iRRN\n-----END CERTIFICATE-----\n",
+   "policy_oids": [
+    "2.25.88988884075912005141779171553634365228.2.2"
+   ],
+   "card_sha256": null,
+   "is_government_device": false
+  },
+  {
+   "kind": "cert",
+   "name": "standard intermediate",
+   "pem": "-----BEGIN CERTIFICATE-----\nMIIB2zCCAYKgAwIBAgICJhEwCgYIKoZIzj0EAwIwKDEWMBQGA1UEAwwNTHVjaWQg\nTWVldCBDQTEOMAwGA1UECgwFTHVjaWQwHhcNMjYxMTI4MDMwMDAwWhcNMjcwMjI2\nMDMwMDAwWjA4MSYwJAYDVQQDDB1MdWNpZCBNZWV0IFNpZ25pbmcgQ0EgMjAyNi0x\nMTEOMAwGA1UECgwFTHVjaWQwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAAQqy5IL\nR5HbgYss7/j/jiB5xtSv4VSVGiQtBjj+VnIzqA6O/nPAThzdtz9gB4hDSfj10pYv\ni/Zhh7szcWfUiP6Wo4GLMIGIMBIGA1UdEwEB/wQIMAYBAf8CAQAwDgYDVR0PAQH/\nBAQDAgGGMCIGA1UdIAQbMBkwFwYVaYGF8tGuy5CajOmXqpnzluWs3iwBMB0GA1Ud\nDgQWBBS5BRXE9Zi6T6PrfRab+8bdq8xWVDAfBgNVHSMEGDAWgBTlVeCbSaGUm2G/\nNxwb2ORTVF20azAKBggqhkjOPQQDAgNHADBEAiAHmLBBJv8TiJezIiYvPEWAPe1n\nJ6zAFgDQZ+1FhhnuRQIgDoZXMxejrI+9Mid4f38qUNKYW8F4opXkcnSwnohlVWI=\n-----END CERTIFICATE-----\n",
+   "policy_oids": [
+    "2.25.88988884075912005141779171553634365228.1"
+   ],
+   "card_sha256": null,
+   "is_government_device": false
+  },
+  {
+   "kind": "cert",
+   "name": "government intermediate",
+   "pem": "-----BEGIN CERTIFICATE-----\nMIICLzCCAbWgAwIBAgICNhEwCgYIKoZIzj0EAwMwMzEhMB8GA1UEAwwYTHVjaWQg\nTWVldCBHb3Zlcm5tZW50IENBMQ4wDAYDVQQKDAVMdWNpZDAeFw0yNjExMjgwMzAw\nMDBaFw0yNzAyMjYwMzAwMDBaMEMxMTAvBgNVBAMMKEx1Y2lkIE1lZXQgR292ZXJu\nbWVudCBTaWduaW5nIENBIDIwMjYtMTExDjAMBgNVBAoMBUx1Y2lkMHYwEAYHKoZI\nzj0CAQYFK4EEACIDYgAEJpzzbDfoPBfSRdCX0xJm2nIr6mE5aWk6PFL4QgxNC3pe\nvNEAxsVdiWW/e4emaTKI7X8ljFLwxQOdbdsNYgFfdqeZ/Rk9WtLj/pJ15tqdo3Yc\nz9Cbp1SBQKcYd6X1MCu0o4GLMIGIMBIGA1UdEwEB/wQIMAYBAf8CAQAwDgYDVR0P\nAQH/BAQDAgGGMCIGA1UdIAQbMBkwFwYVaYGF8tGuy5CajOmXqpnzluWs3iwCMB0G\nA1UdDgQWBBT4+OKCIZ+NhTdf0CAslUKH4NwHUTAfBgNVHSMEGDAWgBTmzV/bVpPv\nJl5/QjLtAeqIRin7DTAKBggqhkjOPQQDAwNoADBlAjEA+BJtFjRVgk5a0ih2YNRs\nRV3pnJuDt61x0e9zj8tYasF4zSrXvax/Cs9jZddHaJ1bAjAif8tA1gqm85r0uDwT\n+BSmf5ITd9tr/YdHpxzsQ92Xo+0xJy3+V+rM+/rGzhC6GhI=\n-----END CERTIFICATE-----\n",
+   "policy_oids": [
+    "2.25.88988884075912005141779171553634365228.2"
+   ],
+   "card_sha256": null,
+   "is_government_device": false
+  },
+  {
+   "kind": "cert",
+   "name": "root without policies",
+   "pem": "-----BEGIN CERTIFICATE-----\nMIIB2DCCAV6gAwIBAgICEAEwCgYIKoZIzj0EAwMwMzEhMB8GA1UEAwwYTHVjaWQg\nTWVldCBHb3Zlcm5tZW50IENBMQ4wDAYDVQQKDAVMdWNpZDAeFw0yNjAxMDEwMDAw\nMDBaFw0zMTAxMDEwMDAwMDBaMDMxITAfBgNVBAMMGEx1Y2lkIE1lZXQgR292ZXJu\nbWVudCBDQTEOMAwGA1UECgwFTHVjaWQwdjAQBgcqhkjOPQIBBgUrgQQAIgNiAAQK\n+RGbY7U2Mmk7wPUaSih/+vewxnex17FynrSy3Ysg2u3MDloWyeOxwAAIPi9xeHZe\niMKeFUEEKljIk0JQCX4D83C+KVMIaHGIgFvI12yzOags3NrmGrhFaAtktffzq9qj\nRTBDMBIGA1UdEwEB/wQIMAYBAf8CAQEwDgYDVR0PAQH/BAQDAgGGMB0GA1UdDgQW\nBBTmzV/bVpPvJl5/QjLtAeqIRin7DTAKBggqhkjOPQQDAwNoADBlAjBVTS04OBip\nZy5pO0m7eR3cyt30xq8nK8mjrJNgNOsdnI6axYwnpDifytg/Iy5KYs0CMQCAhF6h\nw/AXU5HyCCwHj6vf5AWQD6L0p1TGO6sg+SzdVjMoh4XvjbRkmY0arTgw5oo=\n-----END CERTIFICATE-----\n",
+   "policy_oids": [],
+   "card_sha256": null,
+   "is_government_device": false
+  },
+  {
+   "kind": "cert",
+   "name": "government device with a CPS qualifier",
+   "pem": "-----BEGIN CERTIFICATE-----\nMIICpzCCAi6gAwIBAgICawQwCgYIKoZIzj0EAwMwQzExMC8GA1UEAwwoTHVjaWQg\nTWVldCBHb3Zlcm5tZW50IFNpZ25pbmcgQ0EgMjAyNi0xMTEOMAwGA1UECgwFTHVj\naWQwHhcNMjYxMTI4MDMzMDAwWhcNMjYxMjI4MDMzMDAwWjBDMRMwEQYDVQQDDApH\ndXMgQXJjaGVyMRswGQYJKoZIhvcNAQkBFgxndXNAYWNtZS5jb20xDzANBgNVBAsM\nBkxhcHRvcDBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABOQYY7lWzmylh3mafgSY\nLqKInSS93JlLmUF16lq+R6wYH8bVzBoFyTFDCT/y38zIP7K7PZw1nYKglY/hm4Vt\nDmWjggEQMIIBDDAMBgNVHRMBAf8EAjAAMA4GA1UdDwEB/wQEAwIDiDAdBgNVHSUE\nFjAUBggrBgEFBQcDAgYIKwYBBQUHAwEwPwYDVR0RBDgwNoEMZ3VzQGFjbWUuY29t\nhiZ1cm46bHVjaWQtbWVldDpkZXZpY2U6NjIxMjhiZTQyOTA3YzA4NjBMBgNVHSAE\nRTBDMEEGFmmBhfLRrsuQmozpl6qZ85blrN4sAgEwJzAlBggrBgEFBQcCARYZaHR0\ncHM6Ly9tZWV0LmFjbWUuY29tL2NwczAdBgNVHQ4EFgQUB7K9CRShUQ/bAp5ChWos\nfZMwnEgwHwYDVR0jBBgwFoAU+PjigiGfjYU3X9AgLJVCh+DcB1EwCgYIKoZIzj0E\nAwMDZwAwZAIweZNBqHsKKXyIQEtjtoOfQtHjXVZy84TVcQYlDfWXI3Q4VdPxC53+\nTGuxWOrD8XI1AjAJUErpfgieBLvhpj/imdmdhyUOIz3zMk1R2GwBmdKVAUUk62Cm\nK9tizv/IjboSzGI=\n-----END CERTIFICATE-----\n",
+   "policy_oids": [
+    "2.25.88988884075912005141779171553634365228.2.1"
+   ],
+   "card_sha256": null,
+   "is_government_device": true
+  },
+  {
+   "kind": "cert",
+   "name": "anyPolicy and GOV_DEVICE",
+   "pem": "-----BEGIN CERTIFICATE-----\nMIIChDCCAgugAwIBAgICawUwCgYIKoZIzj0EAwMwQzExMC8GA1UEAwwoTHVjaWQg\nTWVldCBHb3Zlcm5tZW50IFNpZ25pbmcgQ0EgMjAyNi0xMTEOMAwGA1UECgwFTHVj\naWQwHhcNMjYxMTI4MDMzMDAwWhcNMjYxMjI4MDMzMDAwWjBDMRMwEQYDVQQDDApI\nYWwgQXJjaGVyMRswGQYJKoZIhvcNAQkBFgxoYWxAYWNtZS5jb20xDzANBgNVBAsM\nBkxhcHRvcDBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABDnKFdlzqzQi0EzQvgGj\nabviJuZA1RCMbS9PXiQwk2X92fNZK6lRuZtUJEU2rdMawYnhKAIQoaPPJXn1JK2X\nxf6jge4wgeswDAYDVR0TAQH/BAIwADAOBgNVHQ8BAf8EBAMCA4gwHQYDVR0lBBYw\nFAYIKwYBBQUHAwIGCCsGAQUFBwMBMD8GA1UdEQQ4MDaBDGhhbEBhY21lLmNvbYYm\ndXJuOmx1Y2lkLW1lZXQ6ZGV2aWNlOjI2MDcyOGM5N2U2M2U1OTIwKwYDVR0gBCQw\nIjAGBgRVHSAAMBgGFmmBhfLRrsuQmozpl6qZ85blrN4sAgEwHQYDVR0OBBYEFItE\n7kdsLMMvU3NDrBCERXjd8hE9MB8GA1UdIwQYMBaAFPj44oIhn42FN1/QICyVQofg\n3AdRMAoGCCqGSM49BAMDA2cAMGQCMD2pjTey6o+Xds/0b5nE+iLoE+ZDA7EjKjmH\nTtjiR2XiN6XsWQ+m6EUMDKSomgqNGgIwKbG9uFyM5esuaiuuAnLXxtEjlbuKhcgu\nTw7rKhwUbEZUh5pwaoieq63YjiopgESX\n-----END CERTIFICATE-----\n",
+   "policy_oids": [
+    "2.5.29.32.0",
+    "2.25.88988884075912005141779171553634365228.2.1"
+   ],
+   "card_sha256": null,
+   "is_government_device": true
+  },
+  {
+   "kind": "cert",
+   "name": "anyPolicy alone is not government",
+   "pem": "-----BEGIN CERTIFICATE-----\nMIICazCCAfGgAwIBAgICawYwCgYIKoZIzj0EAwMwQzExMC8GA1UEAwwoTHVjaWQg\nTWVldCBHb3Zlcm5tZW50IFNpZ25pbmcgQ0EgMjAyNi0xMTEOMAwGA1UECgwFTHVj\naWQwHhcNMjYxMTI4MDMzMDAwWhcNMjYxMjI4MDMzMDAwWjBDMRMwEQYDVQQDDApJ\nZGEgQXJjaGVyMRswGQYJKoZIhvcNAQkBFgxpZGFAYWNtZS5jb20xDzANBgNVBAsM\nBkxhcHRvcDBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABF+WmTZaM3Db75rL5LXz\nneLbaPZhrbI5WANvjCcsjVBq4HjebdNd9rclV1lgxayIEyZ3kwdA+FOW6ePUjKoC\npsmjgdQwgdEwDAYDVR0TAQH/BAIwADAOBgNVHQ8BAf8EBAMCA4gwHQYDVR0lBBYw\nFAYIKwYBBQUHAwIGCCsGAQUFBwMBMD8GA1UdEQQ4MDaBDGlkYUBhY21lLmNvbYYm\ndXJuOmx1Y2lkLW1lZXQ6ZGV2aWNlOjQ4ZmMyNjMwOTY2ZDRkMGIwEQYDVR0gBAow\nCDAGBgRVHSAAMB0GA1UdDgQWBBS1XOTdV0b7qjP85/1A/7+rOqtpCTAfBgNVHSME\nGDAWgBT4+OKCIZ+NhTdf0CAslUKH4NwHUTAKBggqhkjOPQQDAwNoADBlAjEAprqu\nRgfPHBPTssBqxgUcXePuwA1bPQrhOsic6M5S06oq0QfAYNVpCV8FGPVQTJYQAjB/\n/XMNvteVUS/xXTBosq3ygIbp5SF9GIXlWXEx1JTzgw7OAVo/nTrJ2a37LBp01U4=\n-----END CERTIFICATE-----\n",
+   "policy_oids": [
+    "2.5.29.32.0"
+   ],
+   "card_sha256": null,
+   "is_government_device": false
+  },
+  {
+   "kind": "cert",
+   "name": "a child arc of GOV_DEVICE is not government",
+   "pem": "-----BEGIN CERTIFICATE-----\nMIICfTCCAgSgAwIBAgICawcwCgYIKoZIzj0EAwMwQzExMC8GA1UEAwwoTHVjaWQg\nTWVldCBHb3Zlcm5tZW50IFNpZ25pbmcgQ0EgMjAyNi0xMTEOMAwGA1UECgwFTHVj\naWQwHhcNMjYxMTI4MDMzMDAwWhcNMjYxMjI4MDMzMDAwWjBDMRMwEQYDVQQDDApK\nYXkgQXJjaGVyMRswGQYJKoZIhvcNAQkBFgxqYXlAYWNtZS5jb20xDzANBgNVBAsM\nBkxhcHRvcDBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABJdBbydH4ZpHxkIWbvyY\nxL6XIz1FvVyDHLLqDzyzulF5d7NW2zVR1NOT03/AE64H9Vwhqf+u2ibNqrOv59KQ\n7z6jgecwgeQwDAYDVR0TAQH/BAIwADAOBgNVHQ8BAf8EBAMCA4gwHQYDVR0lBBYw\nFAYIKwYBBQUHAwIGCCsGAQUFBwMBMD8GA1UdEQQ4MDaBDGpheUBhY21lLmNvbYYm\ndXJuOmx1Y2lkLW1lZXQ6ZGV2aWNlOjBjOWFiOGM1NWQ2NzhlYTUwJAYDVR0gBB0w\nGzAZBhdpgYXy0a7LkJqM6ZeqmfOW5azeLAIBATAdBgNVHQ4EFgQU7fTGGoD3F76H\nNWWU9Bgm5sXOJPwwHwYDVR0jBBgwFoAU+PjigiGfjYU3X9AgLJVCh+DcB1EwCgYI\nKoZIzj0EAwMDZwAwZAIwbUbM8KnD3sm16JSC8DG9X5URNemE2HzELQOwM/t/L5FY\nepbUNujSmBofg+w1dLBkAjBnlHifuCKerRL0OLatXPPlv0BGiPKPckQTyBiqu8r9\nv5OJntiIZGNq3WIHsgKtGZk=\n-----END CERTIFICATE-----\n",
+   "policy_oids": [
+    "2.25.88988884075912005141779171553634365228.2.1.1"
+   ],
+   "card_sha256": null,
+   "is_government_device": false
+  },
+  {
+   "kind": "cert",
+   "name": "the government CP on a device is not GOV_DEVICE",
+   "pem": "-----BEGIN CERTIFICATE-----\nMIICfTCCAgKgAwIBAgICawgwCgYIKoZIzj0EAwMwQzExMC8GA1UEAwwoTHVjaWQg\nTWVldCBHb3Zlcm5tZW50IFNpZ25pbmcgQ0EgMjAyNi0xMTEOMAwGA1UECgwFTHVj\naWQwHhcNMjYxMTI4MDMzMDAwWhcNMjYxMjI4MDMzMDAwWjBDMRMwEQYDVQQDDApL\nYWkgQXJjaGVyMRswGQYJKoZIhvcNAQkBFgxrYWlAYWNtZS5jb20xDzANBgNVBAsM\nBkxhcHRvcDBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABJ3o7bVQ6OFzxTqcUuMN\nD6YE9Tp6lw7lsxmN7GI99YAJA2WVgnRQNfmf+I1YWaxkl5bxLUDXxW5iHDf1t3Cy\njdCjgeUwgeIwDAYDVR0TAQH/BAIwADAOBgNVHQ8BAf8EBAMCA4gwHQYDVR0lBBYw\nFAYIKwYBBQUHAwIGCCsGAQUFBwMBMD8GA1UdEQQ4MDaBDGthaUBhY21lLmNvbYYm\ndXJuOmx1Y2lkLW1lZXQ6ZGV2aWNlOjk0YzhmMzkwZDdjYjg2ZWIwIgYDVR0gBBsw\nGTAXBhVpgYXy0a7LkJqM6ZeqmfOW5azeLAIwHQYDVR0OBBYEFN2shQvpor6ih8kc\nYWsJysHJw59VMB8GA1UdIwQYMBaAFPj44oIhn42FN1/QICyVQofg3AdRMAoGCCqG\nSM49BAMDA2kAMGYCMQD5F9c/otuFUfiPsBgHJwAxEe7vhC5dLOokaMe5sAQ0P3U9\nWYEd/PrK687Q8AkJkfQCMQDhpO48itiTOF7W7MTpXUoWsGVtvY3ZymZp5jjIIiZC\n/tr8Z2FuIRcILN6pVBI+0wY=\n-----END CERTIFICATE-----\n",
+   "policy_oids": [
+    "2.25.88988884075912005141779171553634365228.2"
+   ],
+   "card_sha256": null,
+   "is_government_device": false
+  },
+  {
+   "kind": "cert",
+   "name": "card SAN URI too short",
+   "pem": "-----BEGIN CERTIFICATE-----\nMIIC1zCCAl2gAwIBAgICawkwCgYIKoZIzj0EAwMwQzExMC8GA1UEAwwoTHVjaWQg\nTWVldCBHb3Zlcm5tZW50IFNpZ25pbmcgQ0EgMjAyNi0xMTEOMAwGA1UECgwFTHVj\naWQwHhcNMjYxMTI4MDMzMDAwWhcNMjYxMjI4MDMzMDAwWjBDMRMwEQYDVQQDDApM\nZWUgQXJjaGVyMRswGQYJKoZIhvcNAQkBFgxsZWVAYWNtZS5jb20xDzANBgNVBAsM\nBkxhcHRvcDBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABMZ4nnrLGnd1yqmo9Ywd\nT8znMEEEuCm10GVN4YHC6YJ0xanSz+EUjJjD57FaF0XFYdrTRPIxLKuFBKvUaslS\nORujggE/MIIBOzAMBgNVHRMBAf8EAjAAMA4GA1UdDwEB/wQEAwIDiDAdBgNVHSUE\nFjAUBggrBgEFBQcDAgYIKwYBBQUHAwEwgZYGA1UdEQSBjjCBi4EMbGVlQGFjbWUu\nY29thiZ1cm46bHVjaWQtbWVldDpkZXZpY2U6ZTdkYTgyNGE3NGY2M2RjYYZTdXJu\nOmx1Y2lkLW1lZXQ6Y2FyZDozYjMxY2ExN2U2NGY4MTJjMjNjZmNhOWYxMGUwMzRm\nNjk5MDZmYmEyZTQ0ZTViYjhiMzk3NTM0OWMwNzg1OTMwIwYDVR0gBBwwGjAYBhZp\ngYXy0a7LkJqM6ZeqmfOW5azeLAIBMB0GA1UdDgQWBBR5YGnrtK6HwVmbWSs5UIFr\n0+fy0DAfBgNVHSMEGDAWgBT4+OKCIZ+NhTdf0CAslUKH4NwHUTAKBggqhkjOPQQD\nAwNoADBlAjEAvWqkw6fHfVvjK/P75cICsi8aGgRbxtaWbWBCl9YE1cPp0F5lWBN1\nEPtwKD3LvHIxAjBkv6ZiKYfsNujGnjT9T82CLx3cBOzmaSDrRDGTDLQ1W6DgSQPt\nx9LKI06FaNjNlcw=\n-----END CERTIFICATE-----\n",
+   "policy_oids": [
+    "2.25.88988884075912005141779171553634365228.2.1"
+   ],
+   "card_sha256": null,
+   "is_government_device": true
+  },
+  {
+   "kind": "cert",
+   "name": "card SAN URI in upper case",
+   "pem": "-----BEGIN CERTIFICATE-----\nMIIC2DCCAl6gAwIBAgICawowCgYIKoZIzj0EAwMwQzExMC8GA1UEAwwoTHVjaWQg\nTWVldCBHb3Zlcm5tZW50IFNpZ25pbmcgQ0EgMjAyNi0xMTEOMAwGA1UECgwFTHVj\naWQwHhcNMjYxMTI4MDMzMDAwWhcNMjYxMjI4MDMzMDAwWjBDMRMwEQYDVQQDDApN\nYXggQXJjaGVyMRswGQYJKoZIhvcNAQkBFgxtYXhAYWNtZS5jb20xDzANBgNVBAsM\nBkxhcHRvcDBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABKqvSGjnLigkHD3assmN\nRu4iWXkHysOBABsWACI9t9GEnCs5JIvgTTe2SX+Jo7jAUx5QctBwI5cvwT2btzf3\naXCjggFAMIIBPDAMBgNVHRMBAf8EAjAAMA4GA1UdDwEB/wQEAwIDiDAdBgNVHSUE\nFjAUBggrBgEFBQcDAgYIKwYBBQUHAwEwgZcGA1UdEQSBjzCBjIEMbWF4QGFjbWUu\nY29thiZ1cm46bHVjaWQtbWVldDpkZXZpY2U6YTFhNTkzNmQzYjBmOGE2OYZUdXJu\nOmx1Y2lkLW1lZXQ6Y2FyZDozQjMxQ0ExN0U2NEY4MTJDMjNDRkNBOUYxMEUwMzRG\nNjk5MDZGQkEyRTQ0RTVCQjhCMzk3NTM0OUMwNzg1OTM3MCMGA1UdIAQcMBowGAYW\naYGF8tGuy5CajOmXqpnzluWs3iwCATAdBgNVHQ4EFgQUhu3CXyRdR8aqFBn/XhXQ\nfCtCqH0wHwYDVR0jBBgwFoAU+PjigiGfjYU3X9AgLJVCh+DcB1EwCgYIKoZIzj0E\nAwMDaAAwZQIxAOJrlrgEBNaSv3Q109cEZVU7cBVt6JW0Vckks0dHCgi0vmqd7uYO\nI257S50r5mzhegIwV6usJjzUmCL9hDlc9b0FL+a5fQ2Br2pjJVMgpCHQQ3DXWtH6\nJL13HIOteSmQDBi6\n-----END CERTIFICATE-----\n",
+   "policy_oids": [
+    "2.25.88988884075912005141779171553634365228.2.1"
+   ],
+   "card_sha256": null,
+   "is_government_device": true
+  },
+  {
+   "kind": "chain",
+   "name": "P-256 chain with SHA-256",
+   "root_pem": "-----BEGIN CERTIFICATE-----\nMIIBhDCCASugAwIBAgICEAAwCgYIKoZIzj0EAwIwKDEWMBQGA1UEAwwNTHVjaWQg\nTWVldCBDQTEOMAwGA1UECgwFTHVjaWQwHhcNMjYwMTAxMDAwMDAwWhcNMzEwMTAx\nMDAwMDAwWjAoMRYwFAYDVQQDDA1MdWNpZCBNZWV0IENBMQ4wDAYDVQQKDAVMdWNp\nZDBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABFztVvRGh4/VHWAblj+0HNUjvZrV\n7B522J+4Ylj6YTd487g5KC+2zeQBEd27JiQZe/HGXFiE5DcvVogg0y1rzoyjRTBD\nMBIGA1UdEwEB/wQIMAYBAf8CAQEwDgYDVR0PAQH/BAQDAgGGMB0GA1UdDgQWBBTl\nVeCbSaGUm2G/Nxwb2ORTVF20azAKBggqhkjOPQQDAgNHADBEAiB6hMh5axvGiePE\nl+BZHRFLgWOVWI/FXYdzDgv4kYAwxAIgO90SP708BevPsX3KnPDiyd41/uTY/1pI\n+5fgHJtwUz4=\n-----END CERTIFICATE-----\n",
+   "chain_pem": "-----BEGIN CERTIFICATE-----\nMIIB2zCCAYKgAwIBAgICJhEwCgYIKoZIzj0EAwIwKDEWMBQGA1UEAwwNTHVjaWQg\nTWVldCBDQTEOMAwGA1UECgwFTHVjaWQwHhcNMjYxMTI4MDMwMDAwWhcNMjcwMjI2\nMDMwMDAwWjA4MSYwJAYDVQQDDB1MdWNpZCBNZWV0IFNpZ25pbmcgQ0EgMjAyNi0x\nMTEOMAwGA1UECgwFTHVjaWQwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAAQqy5IL\nR5HbgYss7/j/jiB5xtSv4VSVGiQtBjj+VnIzqA6O/nPAThzdtz9gB4hDSfj10pYv\ni/Zhh7szcWfUiP6Wo4GLMIGIMBIGA1UdEwEB/wQIMAYBAf8CAQAwDgYDVR0PAQH/\nBAQDAgGGMCIGA1UdIAQbMBkwFwYVaYGF8tGuy5CajOmXqpnzluWs3iwBMB0GA1Ud\nDgQWBBS5BRXE9Zi6T6PrfRab+8bdq8xWVDAfBgNVHSMEGDAWgBTlVeCbSaGUm2G/\nNxwb2ORTVF20azAKBggqhkjOPQQDAgNHADBEAiAHmLBBJv8TiJezIiYvPEWAPe1n\nJ6zAFgDQZ+1FhhnuRQIgDoZXMxejrI+9Mid4f38qUNKYW8F4opXkcnSwnohlVWI=\n-----END CERTIFICATE-----\n",
+   "leaf_pem": "-----BEGIN CERTIFICATE-----\nMIICUzCCAfigAwIBAgICWgEwCgYIKoZIzj0EAwIwODEmMCQGA1UEAwwdTHVjaWQg\nTWVldCBTaWduaW5nIENBIDIwMjYtMTExDjAMBgNVBAoMBUx1Y2lkMB4XDTI2MTEy\nODAzMzAwMFoXDTI2MTIyODAzMzAwMFowQzETMBEGA1UEAwwKQW5uIEFyY2hlcjEb\nMBkGCSqGSIb3DQEJARYMYW5uQGFjbWUuY29tMQ8wDQYDVQQLDAZMYXB0b3AwWTAT\nBgcqhkjOPQIBBggqhkjOPQMBBwNCAATpA/0IaOMEa47m/3HdiDoi6eRb4TWyy9zj\nf25fpbocPB5xlTkmcAkq73jpEpr5FgzApT5ivrFvNTtsq0va43V4o4HmMIHjMAwG\nA1UdEwEB/wQCMAAwDgYDVR0PAQH/BAQDAgOIMB0GA1UdJQQWMBQGCCsGAQUFBwMC\nBggrBgEFBQcDATA/BgNVHREEODA2gQxhbm5AYWNtZS5jb22GJnVybjpsdWNpZC1t\nZWV0OmRldmljZToxNzIzOWI2ZTI1MDExMDMzMCMGA1UdIAQcMBowGAYWaYGF8tGu\ny5CajOmXqpnzluWs3iwBATAdBgNVHQ4EFgQUTS6kYMC2m9QQqNs+XrS9ekn2Owgw\nHwYDVR0jBBgwFoAUuQUVxPWYuk+j630Wm/vG3avMVlQwCgYIKoZIzj0EAwIDSQAw\nRgIhAJY4KLLJxxjHesnmBO2PC9UtQxbpmlxjJs6ENPQhfUMZAiEAn0LW23Sc/Q0o\nlzrPjSnxrQibiwwqafJlR9uvXSOOdfg=\n-----END CERTIFICATE-----\n",
+   "signature_hashes": [
+    "sha256",
+    "sha256",
+    "sha256"
+   ],
+   "valid": true
+  },
+  {
+   "kind": "chain",
+   "name": "P-384 chain with SHA-384, P-384 leaf",
+   "root_pem": "-----BEGIN CERTIFICATE-----\nMIIB2DCCAV6gAwIBAgICEAEwCgYIKoZIzj0EAwMwMzEhMB8GA1UEAwwYTHVjaWQg\nTWVldCBHb3Zlcm5tZW50IENBMQ4wDAYDVQQKDAVMdWNpZDAeFw0yNjAxMDEwMDAw\nMDBaFw0zMTAxMDEwMDAwMDBaMDMxITAfBgNVBAMMGEx1Y2lkIE1lZXQgR292ZXJu\nbWVudCBDQTEOMAwGA1UECgwFTHVjaWQwdjAQBgcqhkjOPQIBBgUrgQQAIgNiAAQK\n+RGbY7U2Mmk7wPUaSih/+vewxnex17FynrSy3Ysg2u3MDloWyeOxwAAIPi9xeHZe\niMKeFUEEKljIk0JQCX4D83C+KVMIaHGIgFvI12yzOags3NrmGrhFaAtktffzq9qj\nRTBDMBIGA1UdEwEB/wQIMAYBAf8CAQEwDgYDVR0PAQH/BAQDAgGGMB0GA1UdDgQW\nBBTmzV/bVpPvJl5/QjLtAeqIRin7DTAKBggqhkjOPQQDAwNoADBlAjBVTS04OBip\nZy5pO0m7eR3cyt30xq8nK8mjrJNgNOsdnI6axYwnpDifytg/Iy5KYs0CMQCAhF6h\nw/AXU5HyCCwHj6vf5AWQD6L0p1TGO6sg+SzdVjMoh4XvjbRkmY0arTgw5oo=\n-----END CERTIFICATE-----\n",
+   "chain_pem": "-----BEGIN CERTIFICATE-----\nMIICLzCCAbWgAwIBAgICNhEwCgYIKoZIzj0EAwMwMzEhMB8GA1UEAwwYTHVjaWQg\nTWVldCBHb3Zlcm5tZW50IENBMQ4wDAYDVQQKDAVMdWNpZDAeFw0yNjExMjgwMzAw\nMDBaFw0yNzAyMjYwMzAwMDBaMEMxMTAvBgNVBAMMKEx1Y2lkIE1lZXQgR292ZXJu\nbWVudCBTaWduaW5nIENBIDIwMjYtMTExDjAMBgNVBAoMBUx1Y2lkMHYwEAYHKoZI\nzj0CAQYFK4EEACIDYgAEJpzzbDfoPBfSRdCX0xJm2nIr6mE5aWk6PFL4QgxNC3pe\nvNEAxsVdiWW/e4emaTKI7X8ljFLwxQOdbdsNYgFfdqeZ/Rk9WtLj/pJ15tqdo3Yc\nz9Cbp1SBQKcYd6X1MCu0o4GLMIGIMBIGA1UdEwEB/wQIMAYBAf8CAQAwDgYDVR0P\nAQH/BAQDAgGGMCIGA1UdIAQbMBkwFwYVaYGF8tGuy5CajOmXqpnzluWs3iwCMB0G\nA1UdDgQWBBT4+OKCIZ+NhTdf0CAslUKH4NwHUTAfBgNVHSMEGDAWgBTmzV/bVpPv\nJl5/QjLtAeqIRin7DTAKBggqhkjOPQQDAwNoADBlAjEA+BJtFjRVgk5a0ih2YNRs\nRV3pnJuDt61x0e9zj8tYasF4zSrXvax/Cs9jZddHaJ1bAjAif8tA1gqm85r0uDwT\n+BSmf5ITd9tr/YdHpxzsQ92Xo+0xJy3+V+rM+/rGzhC6GhI=\n-----END CERTIFICATE-----\n",
+   "leaf_pem": "-----BEGIN CERTIFICATE-----\nMIICmjCCAiCgAwIBAgICawswCgYIKoZIzj0EAwMwQzExMC8GA1UEAwwoTHVjaWQg\nTWVldCBHb3Zlcm5tZW50IFNpZ25pbmcgQ0EgMjAyNi0xMTEOMAwGA1UECgwFTHVj\naWQwHhcNMjYxMTI4MDMzMDAwWhcNMjYxMjI4MDMzMDAwWjBDMRMwEQYDVQQDDApO\nZWQgQXJjaGVyMRswGQYJKoZIhvcNAQkBFgxuZWRAYWNtZS5jb20xDzANBgNVBAsM\nBkxhcHRvcDB2MBAGByqGSM49AgEGBSuBBAAiA2IABP3ZomvZefq6YKFRdk0ms+P7\nl+ypx5v+8pDNN4S0i6YujNdDrB3ZtkfjWLlpqW8M1AtTSZM6Q8NQgbsb6jkURs4W\nBoxWKaTQMachi+LkbqTX+fnb7zc3cd84rb8F49hRbaOB5jCB4zAMBgNVHRMBAf8E\nAjAAMA4GA1UdDwEB/wQEAwIDiDAdBgNVHSUEFjAUBggrBgEFBQcDAgYIKwYBBQUH\nAwEwPwYDVR0RBDgwNoEMbmVkQGFjbWUuY29thiZ1cm46bHVjaWQtbWVldDpkZXZp\nY2U6N2M5NWIxYjI4NDg4MWI1NDAjBgNVHSAEHDAaMBgGFmmBhfLRrsuQmozpl6qZ\n85blrN4sAgEwHQYDVR0OBBYEFMhJvoyl6d3hRGyKCQohCTrk1Q6SMB8GA1UdIwQY\nMBaAFPj44oIhn42FN1/QICyVQofg3AdRMAoGCCqGSM49BAMDA2gAMGUCMD/BrlD1\n/hr9pP0hVJWqdd8lgdGZiWizMPznm7+jbFlh5W9DYJEhPGaLdcEJMvsiGgIxAInH\nbEjET9/OFlSZQTZ/WEQ7Jnr1b8/pSWXFpWqrEm43sqTrK71Ulte77TR+aynvUA==\n-----END CERTIFICATE-----\n",
+   "signature_hashes": [
+    "sha384",
+    "sha384",
+    "sha384"
+   ],
+   "valid": true
+  },
+  {
+   "kind": "chain",
+   "name": "P-384 chain with SHA-384, P-256 leaf",
+   "root_pem": "-----BEGIN CERTIFICATE-----\nMIIB2DCCAV6gAwIBAgICEAEwCgYIKoZIzj0EAwMwMzEhMB8GA1UEAwwYTHVjaWQg\nTWVldCBHb3Zlcm5tZW50IENBMQ4wDAYDVQQKDAVMdWNpZDAeFw0yNjAxMDEwMDAw\nMDBaFw0zMTAxMDEwMDAwMDBaMDMxITAfBgNVBAMMGEx1Y2lkIE1lZXQgR292ZXJu\nbWVudCBDQTEOMAwGA1UECgwFTHVjaWQwdjAQBgcqhkjOPQIBBgUrgQQAIgNiAAQK\n+RGbY7U2Mmk7wPUaSih/+vewxnex17FynrSy3Ysg2u3MDloWyeOxwAAIPi9xeHZe\niMKeFUEEKljIk0JQCX4D83C+KVMIaHGIgFvI12yzOags3NrmGrhFaAtktffzq9qj\nRTBDMBIGA1UdEwEB/wQIMAYBAf8CAQEwDgYDVR0PAQH/BAQDAgGGMB0GA1UdDgQW\nBBTmzV/bVpPvJl5/QjLtAeqIRin7DTAKBggqhkjOPQQDAwNoADBlAjBVTS04OBip\nZy5pO0m7eR3cyt30xq8nK8mjrJNgNOsdnI6axYwnpDifytg/Iy5KYs0CMQCAhF6h\nw/AXU5HyCCwHj6vf5AWQD6L0p1TGO6sg+SzdVjMoh4XvjbRkmY0arTgw5oo=\n-----END CERTIFICATE-----\n",
+   "chain_pem": "-----BEGIN CERTIFICATE-----\nMIICLzCCAbWgAwIBAgICNhEwCgYIKoZIzj0EAwMwMzEhMB8GA1UEAwwYTHVjaWQg\nTWVldCBHb3Zlcm5tZW50IENBMQ4wDAYDVQQKDAVMdWNpZDAeFw0yNjExMjgwMzAw\nMDBaFw0yNzAyMjYwMzAwMDBaMEMxMTAvBgNVBAMMKEx1Y2lkIE1lZXQgR292ZXJu\nbWVudCBTaWduaW5nIENBIDIwMjYtMTExDjAMBgNVBAoMBUx1Y2lkMHYwEAYHKoZI\nzj0CAQYFK4EEACIDYgAEJpzzbDfoPBfSRdCX0xJm2nIr6mE5aWk6PFL4QgxNC3pe\nvNEAxsVdiWW/e4emaTKI7X8ljFLwxQOdbdsNYgFfdqeZ/Rk9WtLj/pJ15tqdo3Yc\nz9Cbp1SBQKcYd6X1MCu0o4GLMIGIMBIGA1UdEwEB/wQIMAYBAf8CAQAwDgYDVR0P\nAQH/BAQDAgGGMCIGA1UdIAQbMBkwFwYVaYGF8tGuy5CajOmXqpnzluWs3iwCMB0G\nA1UdDgQWBBT4+OKCIZ+NhTdf0CAslUKH4NwHUTAfBgNVHSMEGDAWgBTmzV/bVpPv\nJl5/QjLtAeqIRin7DTAKBggqhkjOPQQDAwNoADBlAjEA+BJtFjRVgk5a0ih2YNRs\nRV3pnJuDt61x0e9zj8tYasF4zSrXvax/Cs9jZddHaJ1bAjAif8tA1gqm85r0uDwT\n+BSmf5ITd9tr/YdHpxzsQ92Xo+0xJy3+V+rM+/rGzhC6GhI=\n-----END CERTIFICATE-----\n",
+   "leaf_pem": "-----BEGIN CERTIFICATE-----\nMIIC2DCCAl6gAwIBAgICawEwCgYIKoZIzj0EAwMwQzExMC8GA1UEAwwoTHVjaWQg\nTWVldCBHb3Zlcm5tZW50IFNpZ25pbmcgQ0EgMjAyNi0xMTEOMAwGA1UECgwFTHVj\naWQwHhcNMjYxMTI4MDMzMDAwWhcNMjYxMjI4MDMzMDAwWjBDMRMwEQYDVQQDDApC\nZW4gQXJjaGVyMRswGQYJKoZIhvcNAQkBFgxiZW5AYWNtZS5jb20xDzANBgNVBAsM\nBkxhcHRvcDBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABNfd8JBTNgnTp511nCvE\nmHyKehTbZR0jB/1nxk9PIvPE9fgiXz1nns0eKhk/0wu3+ZHOXdFKvtTTc9GAgq3S\nCbWjggFAMIIBPDAMBgNVHRMBAf8EAjAAMA4GA1UdDwEB/wQEAwIDiDAdBgNVHSUE\nFjAUBggrBgEFBQcDAgYIKwYBBQUHAwEwgZcGA1UdEQSBjzCBjIEMYmVuQGFjbWUu\nY29thiZ1cm46bHVjaWQtbWVldDpkZXZpY2U6MDMwZDc1NjI4NmU1OWYyMoZUdXJu\nOmx1Y2lkLW1lZXQ6Y2FyZDozYjMxY2ExN2U2NGY4MTJjMjNjZmNhOWYxMGUwMzRm\nNjk5MDZmYmEyZTQ0ZTViYjhiMzk3NTM0OWMwNzg1OTM3MCMGA1UdIAQcMBowGAYW\naYGF8tGuy5CajOmXqpnzluWs3iwCATAdBgNVHQ4EFgQUskFxo4mlwDZ3RyLYnuTt\nbHP0IQMwHwYDVR0jBBgwFoAU+PjigiGfjYU3X9AgLJVCh+DcB1EwCgYIKoZIzj0E\nAwMDaAAwZQIxAMvXNL+U0bDO5qMvnlFrgOQ9s9Nsq0KVxmEGYtcMWcqIhZdFTSVF\nzFMnK+AO55AMWgIwYbLsymlwnkskjpfbkIPTZWp96DhegUNAkmcj7U9DMZJzxIn8\nuWKBnm6LNTUCyU4U\n-----END CERTIFICATE-----\n",
+   "signature_hashes": [
+    "sha384",
+    "sha384",
+    "sha384"
+   ],
+   "valid": true
+  },
+  {
+   "kind": "chain",
+   "name": "P-384 root over a P-256 intermediate",
+   "root_pem": "-----BEGIN CERTIFICATE-----\nMIIB2DCCAV6gAwIBAgICEAEwCgYIKoZIzj0EAwMwMzEhMB8GA1UEAwwYTHVjaWQg\nTWVldCBHb3Zlcm5tZW50IENBMQ4wDAYDVQQKDAVMdWNpZDAeFw0yNjAxMDEwMDAw\nMDBaFw0zMTAxMDEwMDAwMDBaMDMxITAfBgNVBAMMGEx1Y2lkIE1lZXQgR292ZXJu\nbWVudCBDQTEOMAwGA1UECgwFTHVjaWQwdjAQBgcqhkjOPQIBBgUrgQQAIgNiAAQK\n+RGbY7U2Mmk7wPUaSih/+vewxnex17FynrSy3Ysg2u3MDloWyeOxwAAIPi9xeHZe\niMKeFUEEKljIk0JQCX4D83C+KVMIaHGIgFvI12yzOags3NrmGrhFaAtktffzq9qj\nRTBDMBIGA1UdEwEB/wQIMAYBAf8CAQEwDgYDVR0PAQH/BAQDAgGGMB0GA1UdDgQW\nBBTmzV/bVpPvJl5/QjLtAeqIRin7DTAKBggqhkjOPQQDAwNoADBlAjBVTS04OBip\nZy5pO0m7eR3cyt30xq8nK8mjrJNgNOsdnI6axYwnpDifytg/Iy5KYs0CMQCAhF6h\nw/AXU5HyCCwHj6vf5AWQD6L0p1TGO6sg+SzdVjMoh4XvjbRkmY0arTgw5oo=\n-----END CERTIFICATE-----\n",
+   "chain_pem": "-----BEGIN CERTIFICATE-----\nMIICEzCCAZmgAwIBAgICNhIwCgYIKoZIzj0EAwMwMzEhMB8GA1UEAwwYTHVjaWQg\nTWVldCBHb3Zlcm5tZW50IENBMQ4wDAYDVQQKDAVMdWNpZDAeFw0yNjExMjgwMzAw\nMDBaFw0yNzAyMjYwMzAwMDBaMEQxMjAwBgNVBAMMKUx1Y2lkIE1lZXQgR292ZXJu\nbWVudCBTaWduaW5nIENBIDIwMjYtMTFiMQ4wDAYDVQQKDAVMdWNpZDBZMBMGByqG\nSM49AgEGCCqGSM49AwEHA0IABJiaMgK+hKbTbzeCCbJ2+Aigc0UwtiozgnleNpq4\ngMkSBoXz+UANTMLvULpR6Rjrnjgh0LYFHoF8EqckV1ThscSjgYswgYgwEgYDVR0T\nAQH/BAgwBgEB/wIBADAOBgNVHQ8BAf8EBAMCAYYwIgYDVR0gBBswGTAXBhVpgYXy\n0a7LkJqM6ZeqmfOW5azeLAIwHQYDVR0OBBYEFDOKTsXTKBHhHY7U5q0vxc1ELrtD\nMB8GA1UdIwQYMBaAFObNX9tWk+8mXn9CMu0B6ohGKfsNMAoGCCqGSM49BAMDA2gA\nMGUCMBEXKVyL84dg2e91p1znZ2HSh0WvImwbW/xYt8IrB3V+mbwKblvKYoUeheEA\nxEcCeAIxAIJnfiTkVRt43lH0EPhlLWDDTnL8cP5PxHkZ2wVE8Esj63O3wSjx2HqG\nCm10iAjZ2g==\n-----END CERTIFICATE-----\n",
+   "leaf_pem": "-----BEGIN CERTIFICATE-----\nMIICXjCCAgSgAwIBAgICbAEwCgYIKoZIzj0EAwIwRDEyMDAGA1UEAwwpTHVjaWQg\nTWVldCBHb3Zlcm5tZW50IFNpZ25pbmcgQ0EgMjAyNi0xMWIxDjAMBgNVBAoMBUx1\nY2lkMB4XDTI2MTEyODAzMzAwMFoXDTI2MTIyODAzMzAwMFowQzETMBEGA1UEAwwK\nT2xpIEFyY2hlcjEbMBkGCSqGSIb3DQEJARYMb2xpQGFjbWUuY29tMQ8wDQYDVQQL\nDAZMYXB0b3AwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAATecGD0bhibJhF/iWhY\nncVrAHBA9Y72KXWirhaTJLIIaZd+/uEv4A++kGfYLf5hJ3lN5pPtoylKcBvPtjf8\nHc8Co4HmMIHjMAwGA1UdEwEB/wQCMAAwDgYDVR0PAQH/BAQDAgOIMB0GA1UdJQQW\nMBQGCCsGAQUFBwMCBggrBgEFBQcDATA/BgNVHREEODA2gQxvbGlAYWNtZS5jb22G\nJnVybjpsdWNpZC1tZWV0OmRldmljZTo3MzYyOTY3ZWU1YWZiNDcwMCMGA1UdIAQc\nMBowGAYWaYGF8tGuy5CajOmXqpnzluWs3iwCATAdBgNVHQ4EFgQU8hQcoAESphpH\nTvFYm+/eOGn7BUQwHwYDVR0jBBgwFoAUM4pOxdMoEeEdjtTmrS/FzUQuu0MwCgYI\nKoZIzj0EAwIDSAAwRQIhAICAz6zOyY7Wx7Vj1hiT/e67dxol30ZKqq+uenQFeMi7\nAiBbYjDMsdf57rlO3tt0iZiwiu/WFlu2ymf3DqMpb/X/aw==\n-----END CERTIFICATE-----\n",
+   "signature_hashes": [
+    "sha256",
+    "sha384",
+    "sha384"
+   ],
+   "valid": true
+  },
+  {
+   "kind": "chain",
+   "name": "P-256 root over a P-384 intermediate",
+   "root_pem": "-----BEGIN CERTIFICATE-----\nMIIBhDCCASugAwIBAgICEAAwCgYIKoZIzj0EAwIwKDEWMBQGA1UEAwwNTHVjaWQg\nTWVldCBDQTEOMAwGA1UECgwFTHVjaWQwHhcNMjYwMTAxMDAwMDAwWhcNMzEwMTAx\nMDAwMDAwWjAoMRYwFAYDVQQDDA1MdWNpZCBNZWV0IENBMQ4wDAYDVQQKDAVMdWNp\nZDBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABFztVvRGh4/VHWAblj+0HNUjvZrV\n7B522J+4Ylj6YTd487g5KC+2zeQBEd27JiQZe/HGXFiE5DcvVogg0y1rzoyjRTBD\nMBIGA1UdEwEB/wQIMAYBAf8CAQEwDgYDVR0PAQH/BAQDAgGGMB0GA1UdDgQWBBTl\nVeCbSaGUm2G/Nxwb2ORTVF20azAKBggqhkjOPQQDAgNHADBEAiB6hMh5axvGiePE\nl+BZHRFLgWOVWI/FXYdzDgv4kYAwxAIgO90SP708BevPsX3KnPDiyd41/uTY/1pI\n+5fgHJtwUz4=\n-----END CERTIFICATE-----\n",
+   "chain_pem": "-----BEGIN CERTIFICATE-----\nMIIB+TCCAaCgAwIBAgICJhIwCgYIKoZIzj0EAwIwKDEWMBQGA1UEAwwNTHVjaWQg\nTWVldCBDQTEOMAwGA1UECgwFTHVjaWQwHhcNMjYxMTI4MDMwMDAwWhcNMjcwMjI2\nMDMwMDAwWjA5MScwJQYDVQQDDB5MdWNpZCBNZWV0IFNpZ25pbmcgQ0EgMjAyNi0x\nMWIxDjAMBgNVBAoMBUx1Y2lkMHYwEAYHKoZIzj0CAQYFK4EEACIDYgAEU97jI5cC\nrV9/NstwH1GN/ZD3BJog4sZxU838+rnX4SrDWOZApWp9ZG6GFfdWZzZvXcLmS904\nKFW9+Mvo6YBd+RQozYxz58NkkNYZ+FuJJj6h1eGSleUmyHQsXtsDU9KBo4GLMIGI\nMBIGA1UdEwEB/wQIMAYBAf8CAQAwDgYDVR0PAQH/BAQDAgGGMCIGA1UdIAQbMBkw\nFwYVaYGF8tGuy5CajOmXqpnzluWs3iwBMB0GA1UdDgQWBBRrP+q2JpQc/jY+L/32\nEzkQY2mBXjAfBgNVHSMEGDAWgBTlVeCbSaGUm2G/Nxwb2ORTVF20azAKBggqhkjO\nPQQDAgNHADBEAiBUjKpHIKDXZi3+ZDS2P21eGZp/YFZJf6osaSJcxGyX2wIgbfID\ntu165yz+3Hl5PoTDZQe0KwggW+GY/fTUXOHrS1Y=\n-----END CERTIFICATE-----\n",
+   "leaf_pem": "-----BEGIN CERTIFICATE-----\nMIICdDCCAfmgAwIBAgICWwEwCgYIKoZIzj0EAwMwOTEnMCUGA1UEAwweTHVjaWQg\nTWVldCBTaWduaW5nIENBIDIwMjYtMTFiMQ4wDAYDVQQKDAVMdWNpZDAeFw0yNjEx\nMjgwMzMwMDBaFw0yNjEyMjgwMzMwMDBaMEMxEzARBgNVBAMMClBhdCBBcmNoZXIx\nGzAZBgkqhkiG9w0BCQEWDHBhdEBhY21lLmNvbTEPMA0GA1UECwwGTGFwdG9wMFkw\nEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEVCn+OwwWpdkQqPdAvDblZV3T0uiSeR/X\nvRAmv6XOjpmBXa+G8MknJ21HWMOjfHUKzv9ztFZZCtrRhArrfXqUKqOB5jCB4zAM\nBgNVHRMBAf8EAjAAMA4GA1UdDwEB/wQEAwIDiDAdBgNVHSUEFjAUBggrBgEFBQcD\nAgYIKwYBBQUHAwEwPwYDVR0RBDgwNoEMcGF0QGFjbWUuY29thiZ1cm46bHVjaWQt\nbWVldDpkZXZpY2U6YjFjYmZmMjA5MjgwMjFmMjAjBgNVHSAEHDAaMBgGFmmBhfLR\nrsuQmozpl6qZ85blrN4sAQEwHQYDVR0OBBYEFNebxQsMQCraYH2aCTbAvEJIjbBa\nMB8GA1UdIwQYMBaAFGs/6rYmlBz+Nj4v/fYTORBjaYFeMAoGCCqGSM49BAMDA2kA\nMGYCMQCXj/VoriL/qkK6nv33D7QMl/a1wmg0PsxDjQOreBkk6a+/GIE93DGCXsLJ\nO/cngjkCMQDkgrtBm1jEd2CNMJWIPDPP6yHFf37D+qb9cIRno2OPkDXvkNeclNaD\ntoZN5lL7C0Y=\n-----END CERTIFICATE-----\n",
+   "signature_hashes": [
+    "sha384",
+    "sha256",
+    "sha256"
+   ],
+   "valid": true
+  },
+  {
+   "kind": "chain",
+   "name": "P-384 chain, leaf signature altered",
+   "root_pem": "-----BEGIN CERTIFICATE-----\nMIIB2DCCAV6gAwIBAgICEAEwCgYIKoZIzj0EAwMwMzEhMB8GA1UEAwwYTHVjaWQg\nTWVldCBHb3Zlcm5tZW50IENBMQ4wDAYDVQQKDAVMdWNpZDAeFw0yNjAxMDEwMDAw\nMDBaFw0zMTAxMDEwMDAwMDBaMDMxITAfBgNVBAMMGEx1Y2lkIE1lZXQgR292ZXJu\nbWVudCBDQTEOMAwGA1UECgwFTHVjaWQwdjAQBgcqhkjOPQIBBgUrgQQAIgNiAAQK\n+RGbY7U2Mmk7wPUaSih/+vewxnex17FynrSy3Ysg2u3MDloWyeOxwAAIPi9xeHZe\niMKeFUEEKljIk0JQCX4D83C+KVMIaHGIgFvI12yzOags3NrmGrhFaAtktffzq9qj\nRTBDMBIGA1UdEwEB/wQIMAYBAf8CAQEwDgYDVR0PAQH/BAQDAgGGMB0GA1UdDgQW\nBBTmzV/bVpPvJl5/QjLtAeqIRin7DTAKBggqhkjOPQQDAwNoADBlAjBVTS04OBip\nZy5pO0m7eR3cyt30xq8nK8mjrJNgNOsdnI6axYwnpDifytg/Iy5KYs0CMQCAhF6h\nw/AXU5HyCCwHj6vf5AWQD6L0p1TGO6sg+SzdVjMoh4XvjbRkmY0arTgw5oo=\n-----END CERTIFICATE-----\n",
+   "chain_pem": "-----BEGIN CERTIFICATE-----\nMIICLzCCAbWgAwIBAgICNhEwCgYIKoZIzj0EAwMwMzEhMB8GA1UEAwwYTHVjaWQg\nTWVldCBHb3Zlcm5tZW50IENBMQ4wDAYDVQQKDAVMdWNpZDAeFw0yNjExMjgwMzAw\nMDBaFw0yNzAyMjYwMzAwMDBaMEMxMTAvBgNVBAMMKEx1Y2lkIE1lZXQgR292ZXJu\nbWVudCBTaWduaW5nIENBIDIwMjYtMTExDjAMBgNVBAoMBUx1Y2lkMHYwEAYHKoZI\nzj0CAQYFK4EEACIDYgAEJpzzbDfoPBfSRdCX0xJm2nIr6mE5aWk6PFL4QgxNC3pe\nvNEAxsVdiWW/e4emaTKI7X8ljFLwxQOdbdsNYgFfdqeZ/Rk9WtLj/pJ15tqdo3Yc\nz9Cbp1SBQKcYd6X1MCu0o4GLMIGIMBIGA1UdEwEB/wQIMAYBAf8CAQAwDgYDVR0P\nAQH/BAQDAgGGMCIGA1UdIAQbMBkwFwYVaYGF8tGuy5CajOmXqpnzluWs3iwCMB0G\nA1UdDgQWBBT4+OKCIZ+NhTdf0CAslUKH4NwHUTAfBgNVHSMEGDAWgBTmzV/bVpPv\nJl5/QjLtAeqIRin7DTAKBggqhkjOPQQDAwNoADBlAjEA+BJtFjRVgk5a0ih2YNRs\nRV3pnJuDt61x0e9zj8tYasF4zSrXvax/Cs9jZddHaJ1bAjAif8tA1gqm85r0uDwT\n+BSmf5ITd9tr/YdHpxzsQ92Xo+0xJy3+V+rM+/rGzhC6GhI=\n-----END CERTIFICATE-----\n",
+   "leaf_pem": "-----BEGIN CERTIFICATE-----\nMIICmjCCAiCgAwIBAgICawswCgYIKoZIzj0EAwMwQzExMC8GA1UEAwwoTHVjaWQg\nTWVldCBHb3Zlcm5tZW50IFNpZ25pbmcgQ0EgMjAyNi0xMTEOMAwGA1UECgwFTHVj\naWQwHhcNMjYxMTI4MDMzMDAwWhcNMjYxMjI4MDMzMDAwWjBDMRMwEQYDVQQDDApO\nZWQgQXJjaGVyMRswGQYJKoZIhvcNAQkBFgxuZWRAYWNtZS5jb20xDzANBgNVBAsM\nBkxhcHRvcDB2MBAGByqGSM49AgEGBSuBBAAiA2IABP3ZomvZefq6YKFRdk0ms+P7\nl+ypx5v+8pDNN4S0i6YujNdDrB3ZtkfjWLlpqW8M1AtTSZM6Q8NQgbsb6jkURs4W\nBoxWKaTQMachi+LkbqTX+fnb7zc3cd84rb8F49hRbaOB5jCB4zAMBgNVHRMBAf8E\nAjAAMA4GA1UdDwEB/wQEAwIDiDAdBgNVHSUEFjAUBggrBgEFBQcDAgYIKwYBBQUH\nAwEwPwYDVR0RBDgwNoEMbmVkQGFjbWUuY29thiZ1cm46bHVjaWQtbWVldDpkZXZp\nY2U6N2M5NWIxYjI4NDg4MWI1NDAjBgNVHSAEHDAaMBgGFmmBhfLRrsuQmozpl6qZ\n85blrN4sAgEwHQYDVR0OBBYEFMhJvoyl6d3hRGyKCQohCTrk1Q6SMB8GA1UdIwQY\nMBaAFPj44oIhn42FN1/QICyVQofg3AdRMAoGCCqGSM49BAMDA2gAMGUCMD/BrlD1\n/hr9pP0hVJWqdd8lgdGZiWizMPznm7+jbFlh5W9DYJEhPGaLdcEJMvsiGgIxAInH\nbEjET9/OFlSZQTZ/WEQ7Jnr1b8/pSWXFpWqrEm43sqTrK71Ulte77TR+aynvUQ==\n-----END CERTIFICATE-----\n",
+   "signature_hashes": [
+    "sha384",
+    "sha384",
+    "sha384"
+   ],
+   "valid": false
+  },
+  {
+   "kind": "chain",
+   "name": "P-384 intermediate from another root of the same name",
+   "root_pem": "-----BEGIN CERTIFICATE-----\nMIIB2DCCAV6gAwIBAgICEAEwCgYIKoZIzj0EAwMwMzEhMB8GA1UEAwwYTHVjaWQg\nTWVldCBHb3Zlcm5tZW50IENBMQ4wDAYDVQQKDAVMdWNpZDAeFw0yNjAxMDEwMDAw\nMDBaFw0zMTAxMDEwMDAwMDBaMDMxITAfBgNVBAMMGEx1Y2lkIE1lZXQgR292ZXJu\nbWVudCBDQTEOMAwGA1UECgwFTHVjaWQwdjAQBgcqhkjOPQIBBgUrgQQAIgNiAAQK\n+RGbY7U2Mmk7wPUaSih/+vewxnex17FynrSy3Ysg2u3MDloWyeOxwAAIPi9xeHZe\niMKeFUEEKljIk0JQCX4D83C+KVMIaHGIgFvI12yzOags3NrmGrhFaAtktffzq9qj\nRTBDMBIGA1UdEwEB/wQIMAYBAf8CAQEwDgYDVR0PAQH/BAQDAgGGMB0GA1UdDgQW\nBBTmzV/bVpPvJl5/QjLtAeqIRin7DTAKBggqhkjOPQQDAwNoADBlAjBVTS04OBip\nZy5pO0m7eR3cyt30xq8nK8mjrJNgNOsdnI6axYwnpDifytg/Iy5KYs0CMQCAhF6h\nw/AXU5HyCCwHj6vf5AWQD6L0p1TGO6sg+SzdVjMoh4XvjbRkmY0arTgw5oo=\n-----END CERTIFICATE-----\n",
+   "chain_pem": "-----BEGIN CERTIFICATE-----\nMIICLjCCAbWgAwIBAgICNhEwCgYIKoZIzj0EAwMwMzEhMB8GA1UEAwwYTHVjaWQg\nTWVldCBHb3Zlcm5tZW50IENBMQ4wDAYDVQQKDAVMdWNpZDAeFw0yNjExMjgwMzAw\nMDBaFw0yNzAyMjYwMzAwMDBaMEMxMTAvBgNVBAMMKEx1Y2lkIE1lZXQgR292ZXJu\nbWVudCBTaWduaW5nIENBIDIwMjYtMTExDjAMBgNVBAoMBUx1Y2lkMHYwEAYHKoZI\nzj0CAQYFK4EEACIDYgAEBMA4CM7ZHh3BAhe2dDE7hedpgDiVpUkQIcHdmFlRmeWd\nLh3C+Liq6mPPiJRNj59dX+MlRc55gM/dMNPsyXENxxXIUzvwQ127x+VTQ9I469uv\n3lGKZgZnyjoa43wxFNuUo4GLMIGIMBIGA1UdEwEB/wQIMAYBAf8CAQAwDgYDVR0P\nAQH/BAQDAgGGMCIGA1UdIAQbMBkwFwYVaYGF8tGuy5CajOmXqpnzluWs3iwCMB0G\nA1UdDgQWBBTuG8DqBZ8ACuh654899BthU11BhDAfBgNVHSMEGDAWgBTvZmRlKR0X\nNGYS7BaAqSXva7Yz9zAKBggqhkjOPQQDAwNnADBkAjBRD5mKXh9qHsz8t8IenH1i\n+fxpgMZVlzmjqQFUlPS4ZUVHVRZP87gmK5gK5GYAPkwCMAYmWGsPyvApl0ii+Ymi\nQNFswgf8HuR+vCP5dKBuZHV5Mf0ze/NixxH0XOVPG9sXuQ==\n-----END CERTIFICATE-----\n",
+   "leaf_pem": "-----BEGIN CERTIFICATE-----\nMIIChDCCAgmgAwIBAgICewEwCgYIKoZIzj0EAwMwQzExMC8GA1UEAwwoTHVjaWQg\nTWVldCBHb3Zlcm5tZW50IFNpZ25pbmcgQ0EgMjAyNi0xMTEOMAwGA1UECgwFTHVj\naWQwHhcNMjYxMTI4MDMzMDAwWhcNMjYxMjI4MDMzMDAwWjBHMRUwEwYDVQQDDAxR\ndWlubiBBcmNoZXIxHTAbBgkqhkiG9w0BCQEWDnF1aW5uQGFjbWUuY29tMQ8wDQYD\nVQQLDAZMYXB0b3AwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAATsfeoWMO6B+m6J\n70NIB0aHviCMxdigu5GN7y25czyTN/Q+VwYxdscEgBaJm5Xiqh1ikYhZb3OAV8Ss\nRpNSXw36o4HoMIHlMAwGA1UdEwEB/wQCMAAwDgYDVR0PAQH/BAQDAgOIMB0GA1Ud\nJQQWMBQGCCsGAQUFBwMCBggrBgEFBQcDATBBBgNVHREEOjA4gQ5xdWlubkBhY21l\nLmNvbYYmdXJuOmx1Y2lkLW1lZXQ6ZGV2aWNlOmRmNWFjNjhiMmIyOGE0YTcwIwYD\nVR0gBBwwGjAYBhZpgYXy0a7LkJqM6ZeqmfOW5azeLAIBMB0GA1UdDgQWBBRMP5Ar\nxjY53l+Fn5E3m6nc2U1gWjAfBgNVHSMEGDAWgBTuG8DqBZ8ACuh654899BthU11B\nhDAKBggqhkjOPQQDAwNpADBmAjEAgMPPqMKPM6x7jER0tpdWnnUEOJcBoNxVoC9o\nWHvr8qNkf9R86GbcHFJ4ymSDhR/BAjEAl0vjDhNIlnwSki05K9OfWTFlpbGAubrg\nFD6v0WW8a20ivWhXLC8baVXlUa83SaPu\n-----END CERTIFICATE-----\n",
+   "signature_hashes": [
+    "sha384",
+    "sha384",
+    "sha384"
+   ],
+   "valid": false
+  },
+  {
+   "kind": "chain",
+   "name": "P-384 leaf with the P-256 chain",
+   "root_pem": "-----BEGIN CERTIFICATE-----\nMIIBhDCCASugAwIBAgICEAAwCgYIKoZIzj0EAwIwKDEWMBQGA1UEAwwNTHVjaWQg\nTWVldCBDQTEOMAwGA1UECgwFTHVjaWQwHhcNMjYwMTAxMDAwMDAwWhcNMzEwMTAx\nMDAwMDAwWjAoMRYwFAYDVQQDDA1MdWNpZCBNZWV0IENBMQ4wDAYDVQQKDAVMdWNp\nZDBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABFztVvRGh4/VHWAblj+0HNUjvZrV\n7B522J+4Ylj6YTd487g5KC+2zeQBEd27JiQZe/HGXFiE5DcvVogg0y1rzoyjRTBD\nMBIGA1UdEwEB/wQIMAYBAf8CAQEwDgYDVR0PAQH/BAQDAgGGMB0GA1UdDgQWBBTl\nVeCbSaGUm2G/Nxwb2ORTVF20azAKBggqhkjOPQQDAgNHADBEAiB6hMh5axvGiePE\nl+BZHRFLgWOVWI/FXYdzDgv4kYAwxAIgO90SP708BevPsX3KnPDiyd41/uTY/1pI\n+5fgHJtwUz4=\n-----END CERTIFICATE-----\n",
+   "chain_pem": "-----BEGIN CERTIFICATE-----\nMIIB2zCCAYKgAwIBAgICJhEwCgYIKoZIzj0EAwIwKDEWMBQGA1UEAwwNTHVjaWQg\nTWVldCBDQTEOMAwGA1UECgwFTHVjaWQwHhcNMjYxMTI4MDMwMDAwWhcNMjcwMjI2\nMDMwMDAwWjA4MSYwJAYDVQQDDB1MdWNpZCBNZWV0IFNpZ25pbmcgQ0EgMjAyNi0x\nMTEOMAwGA1UECgwFTHVjaWQwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAAQqy5IL\nR5HbgYss7/j/jiB5xtSv4VSVGiQtBjj+VnIzqA6O/nPAThzdtz9gB4hDSfj10pYv\ni/Zhh7szcWfUiP6Wo4GLMIGIMBIGA1UdEwEB/wQIMAYBAf8CAQAwDgYDVR0PAQH/\nBAQDAgGGMCIGA1UdIAQbMBkwFwYVaYGF8tGuy5CajOmXqpnzluWs3iwBMB0GA1Ud\nDgQWBBS5BRXE9Zi6T6PrfRab+8bdq8xWVDAfBgNVHSMEGDAWgBTlVeCbSaGUm2G/\nNxwb2ORTVF20azAKBggqhkjOPQQDAgNHADBEAiAHmLBBJv8TiJezIiYvPEWAPe1n\nJ6zAFgDQZ+1FhhnuRQIgDoZXMxejrI+9Mid4f38qUNKYW8F4opXkcnSwnohlVWI=\n-----END CERTIFICATE-----\n",
+   "leaf_pem": "-----BEGIN CERTIFICATE-----\nMIICmjCCAiCgAwIBAgICawswCgYIKoZIzj0EAwMwQzExMC8GA1UEAwwoTHVjaWQg\nTWVldCBHb3Zlcm5tZW50IFNpZ25pbmcgQ0EgMjAyNi0xMTEOMAwGA1UECgwFTHVj\naWQwHhcNMjYxMTI4MDMzMDAwWhcNMjYxMjI4MDMzMDAwWjBDMRMwEQYDVQQDDApO\nZWQgQXJjaGVyMRswGQYJKoZIhvcNAQkBFgxuZWRAYWNtZS5jb20xDzANBgNVBAsM\nBkxhcHRvcDB2MBAGByqGSM49AgEGBSuBBAAiA2IABP3ZomvZefq6YKFRdk0ms+P7\nl+ypx5v+8pDNN4S0i6YujNdDrB3ZtkfjWLlpqW8M1AtTSZM6Q8NQgbsb6jkURs4W\nBoxWKaTQMachi+LkbqTX+fnb7zc3cd84rb8F49hRbaOB5jCB4zAMBgNVHRMBAf8E\nAjAAMA4GA1UdDwEB/wQEAwIDiDAdBgNVHSUEFjAUBggrBgEFBQcDAgYIKwYBBQUH\nAwEwPwYDVR0RBDgwNoEMbmVkQGFjbWUuY29thiZ1cm46bHVjaWQtbWVldDpkZXZp\nY2U6N2M5NWIxYjI4NDg4MWI1NDAjBgNVHSAEHDAaMBgGFmmBhfLRrsuQmozpl6qZ\n85blrN4sAgEwHQYDVR0OBBYEFMhJvoyl6d3hRGyKCQohCTrk1Q6SMB8GA1UdIwQY\nMBaAFPj44oIhn42FN1/QICyVQofg3AdRMAoGCCqGSM49BAMDA2gAMGUCMD/BrlD1\n/hr9pP0hVJWqdd8lgdGZiWizMPznm7+jbFlh5W9DYJEhPGaLdcEJMvsiGgIxAInH\nbEjET9/OFlSZQTZ/WEQ7Jnr1b8/pSWXFpWqrEm43sqTrK71Ulte77TR+aynvUA==\n-----END CERTIFICATE-----\n",
+   "signature_hashes": [
+    "sha384",
+    "sha256",
+    "sha256"
+   ],
+   "valid": false
+  },
+  {
+   "kind": "leaf_key",
+   "name": "P-256 key accepted",
+   "key": "P-256",
+   "public_key_pem": "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAETC5rxGIsIMrnucOWGhfCiFRkbdIL\nsD1aAuVeAUCOsDsu4cGpxqzX6nQAESFslQsXYkcI0pM8AIh7xZw1gsmG8Q==\n-----END PUBLIC KEY-----\n",
+   "csr_pem": "-----BEGIN CERTIFICATE REQUEST-----\nMIIBTzCB9wIBADBDMRMwEQYDVQQDDApLaW0gQXJjaGVyMRswGQYJKoZIhvcNAQkB\nFgxraW1AYWNtZS5jb20xDzANBgNVBAsMBkxhcHRvcDBZMBMGByqGSM49AgEGCCqG\nSM49AwEHA0IABEwua8RiLCDK57nDlhoXwohUZG3SC7A9WgLlXgFAjrA7LuHBqcas\n1+p0ABEhbJULF2JHCNKTPACIe8WcNYLJhvGgUjBQBgkqhkiG9w0BCQ4xQzBBMD8G\nA1UdEQQ4MDaBDGtpbUBhY21lLmNvbYYmdXJuOmx1Y2lkLW1lZXQ6ZGV2aWNlOmQy\nNTk0OWVmOWU3NjJmZTcwCgYIKoZIzj0EAwIDRwAwRAIgFeL2QEfL6KBe4BhTMnbL\nNTH/1L9tOmsuKWpfwkrODyMCIBT+YDPO6QUAxpCThycsCQD49u2q+f0RfRB1qDg9\nq2w6\n-----END CERTIFICATE REQUEST-----\n",
+   "accepted": true,
+   "error": null
+  },
+  {
+   "kind": "leaf_key",
+   "name": "P-384 key accepted",
+   "key": "P-384",
+   "public_key_pem": "-----BEGIN PUBLIC KEY-----\nMHYwEAYHKoZIzj0CAQYFK4EEACIDYgAE6ma8EVmsP0cMklPj1fQSZNhiJzkmPWzl\niLwvKVOSheEfTOd+qYvWmACV9vmEIT+q2kTPO4UXPOsxkIZoigPBco7YnRlxcECo\nR1fnX84keUHKBJ/KNJjnbHtGo9/wHXvM\n-----END PUBLIC KEY-----\n",
+   "csr_pem": "-----BEGIN CERTIFICATE REQUEST-----\nMIIBjTCCARQCAQAwQzETMBEGA1UEAwwKS2ltIEFyY2hlcjEbMBkGCSqGSIb3DQEJ\nARYMa2ltQGFjbWUuY29tMQ8wDQYDVQQLDAZMYXB0b3AwdjAQBgcqhkjOPQIBBgUr\ngQQAIgNiAATqZrwRWaw/RwySU+PV9BJk2GInOSY9bOWIvC8pU5KF4R9M536pi9aY\nAJX2+YQhP6raRM87hRc86zGQhmiKA8FyjtidGXFwQKhHV+dfziR5QcoEn8o0mOds\ne0aj3/Ade8ygUjBQBgkqhkiG9w0BCQ4xQzBBMD8GA1UdEQQ4MDaBDGtpbUBhY21l\nLmNvbYYmdXJuOmx1Y2lkLW1lZXQ6ZGV2aWNlOmQyNTk0OWVmOWU3NjJmZTcwCgYI\nKoZIzj0EAwMDZwAwZAIwYSbGl5Ul5Rj6jb3ZpUVlWf4nDH5G69TAtGagDoJHkFYI\nhD6LiNa3xWyk7PSSxKFIAjA21UPiLa13ybpJDczwzagwSVpzJtCo8X6nSP+fqPYx\nciJaJkZOI097/7iozPDEoPE=\n-----END CERTIFICATE REQUEST-----\n",
+   "accepted": true,
+   "error": null
+  },
+  {
+   "kind": "leaf_key",
+   "name": "P-521 key refused",
+   "key": "P-521",
+   "public_key_pem": "-----BEGIN PUBLIC KEY-----\nMIGbMBAGByqGSM49AgEGBSuBBAAjA4GGAAQAhHsZGrcjyh/JfvlBAnQ4+hhLHIPg\nJz/hidxPqcya01NLj6ZEVhKarjesL1NecRnEGObwWo6L7SDUBzSksHuHKPgBBFoN\njBrBeLobubARAvbq2oUkzapYCIfamzzTgSzhJbaRHcZbhHzg5Uuyi7lpONKQvJgt\njen7ZFXcrckPPI0917Q=\n-----END PUBLIC KEY-----\n",
+   "csr_pem": "-----BEGIN CERTIFICATE REQUEST-----\nMIIB2DCCAToCAQAwQzETMBEGA1UEAwwKS2ltIEFyY2hlcjEbMBkGCSqGSIb3DQEJ\nARYMa2ltQGFjbWUuY29tMQ8wDQYDVQQLDAZMYXB0b3AwgZswEAYHKoZIzj0CAQYF\nK4EEACMDgYYABACEexkatyPKH8l++UECdDj6GEscg+AnP+GJ3E+pzJrTU0uPpkRW\nEpquN6wvU15xGcQY5vBajovtINQHNKSwe4co+AEEWg2MGsF4uhu5sBEC9urahSTN\nqlgIh9qbPNOBLOEltpEdxluEfODlS7KLuWk40pC8mC2N6ftkVdytyQ88jT3XtKBS\nMFAGCSqGSIb3DQEJDjFDMEEwPwYDVR0RBDgwNoEMa2ltQGFjbWUuY29thiZ1cm46\nbHVjaWQtbWVldDpkZXZpY2U6ZDI1OTQ5ZWY5ZTc2MmZlNzAKBggqhkjOPQQDBAOB\niwAwgYcCQQoTT4ZkBDZPFUEVEfD1bB+4/In1Ym0OxKDMcll7NiPmNZYx87i2ktdz\nMTj1aaL6Fo6nCwQcEwsjila8O+m2ZnXYAkIBehr5/x2kNC1DmH11HUEbX5F4XMNk\nFBdJxtjqhyk1jXpECbRpF2qjbv6XxX6+lX6oPv4CzaCJteTE3buW7P02IMs=\n-----END CERTIFICATE REQUEST-----\n",
+   "accepted": false,
+   "error": "only P-256 and P-384 keys can be certified"
+  },
+  {
+   "kind": "leaf_key",
+   "name": "secp256k1 key refused",
+   "key": "secp256k1",
+   "public_key_pem": "-----BEGIN PUBLIC KEY-----\nMFYwEAYHKoZIzj0CAQYFK4EEAAoDQgAE3T62eenkTplcCDAsrXfIUXnjD3DM3w3g\nhNhZgJKJ+IuwNcXWzrChViFKGjiLQefDl9Une79JO6R+IpzIDJsRsQ==\n-----END PUBLIC KEY-----\n",
+   "csr_pem": "-----BEGIN CERTIFICATE REQUEST-----\nMIIBTjCB9AIBADBDMRMwEQYDVQQDDApLaW0gQXJjaGVyMRswGQYJKoZIhvcNAQkB\nFgxraW1AYWNtZS5jb20xDzANBgNVBAsMBkxhcHRvcDBWMBAGByqGSM49AgEGBSuB\nBAAKA0IABN0+tnnp5E6ZXAgwLK13yFF54w9wzN8N4ITYWYCSifiLsDXF1s6woVYh\nSho4i0Hnw5fVJ3u/STukfiKcyAybEbGgUjBQBgkqhkiG9w0BCQ4xQzBBMD8GA1Ud\nEQQ4MDaBDGtpbUBhY21lLmNvbYYmdXJuOmx1Y2lkLW1lZXQ6ZGV2aWNlOmQyNTk0\nOWVmOWU3NjJmZTcwCgYIKoZIzj0EAwIDSQAwRgIhAJTgauSSMgt0L/8P3Csw4JbV\niaGyJHqPpqkG21pH5Ps+AiEA/3QNdsNFRYW2Lf0M5zH57z5bb9YvtO5o+LgqahxQ\nSII=\n-----END CERTIFICATE REQUEST-----\n",
+   "accepted": false,
+   "error": "only P-256 and P-384 keys can be certified"
+  },
+  {
+   "kind": "leaf_key",
+   "name": "RSA-2048 key refused",
+   "key": "RSA-2048",
+   "public_key_pem": "-----BEGIN PUBLIC KEY-----\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAqHtv/1AyaV6kBV7ASBYB\nevyuZzgENzeohpEbreqYbi8qMfxH5UDcdXPkjW5VO02JPl1j5XX1rzC4LCKNOuxQ\nKUou3lPw43TGB+fIeh/rZ2dcqngHT5Hl0qLBGuNnCd2fmXA8kyvKxSw3Q/ALlOo9\nkL9W9HNBkuBgyGDzvqfgWunZ6CRH6DU77JdwIfTDV4O9wSOQBV8hid4qqw/wOYir\n/G4kkBYAMzJenHHPdd/h7aN/wCVnkCXbcPujBxqX79NbJi2T6RJJsApphJak6iT9\nct23ioMyQiRJoJHqMtZsUPY//q0d3az49JWoYBQf5+qbu9SQWIZHIdc+Fmpzk8K0\nvwIDAQAB\n-----END PUBLIC KEY-----\n",
+   "csr_pem": "-----BEGIN CERTIFICATE REQUEST-----\nMIIC2jCCAcICAQAwQzETMBEGA1UEAwwKS2ltIEFyY2hlcjEbMBkGCSqGSIb3DQEJ\nARYMa2ltQGFjbWUuY29tMQ8wDQYDVQQLDAZMYXB0b3AwggEiMA0GCSqGSIb3DQEB\nAQUAA4IBDwAwggEKAoIBAQCoe2//UDJpXqQFXsBIFgF6/K5nOAQ3N6iGkRut6phu\nLyox/EflQNx1c+SNblU7TYk+XWPldfWvMLgsIo067FApSi7eU/DjdMYH58h6H+tn\nZ1yqeAdPkeXSosEa42cJ3Z+ZcDyTK8rFLDdD8AuU6j2Qv1b0c0GS4GDIYPO+p+Ba\n6dnoJEfoNTvsl3Ah9MNXg73BI5AFXyGJ3iqrD/A5iKv8biSQFgAzMl6ccc913+Ht\no3/AJWeQJdtw+6MHGpfv01smLZPpEkmwCmmElqTqJP1y3beKgzJCJEmgkeoy1mxQ\n9j/+rR3drPj0lahgFB/n6pu71JBYhkch1z4WanOTwrS/AgMBAAGgUjBQBgkqhkiG\n9w0BCQ4xQzBBMD8GA1UdEQQ4MDaBDGtpbUBhY21lLmNvbYYmdXJuOmx1Y2lkLW1l\nZXQ6ZGV2aWNlOmQyNTk0OWVmOWU3NjJmZTcwDQYJKoZIhvcNAQELBQADggEBAKLX\nwcsetjgg8BV+X+H1GA3iOaf3g5hsJhFFdW16iTpaqG57jVgilvStor9UnN92VFX3\n/nR5cYwxAIHTqTR4Cru6L3Th3uQMmvo1Uz0I1dyASxsO0KGLcjSUNaL9RH3lD0C1\n23EKPTphcYUrcDiAxw2spxos1rxq9I07lI2Wu/YZuVH9y2hphaGDiCqkGpnTGp+o\nqNEoDOrmmW0B/B7gvUr8/xxs27XZWazW4sKp8Uhedj/pbmJpRUTF1ha9bdIGure9\nHRtTIlLPPgXhU5tkPeH6OPjYiHwAlssVX/B+ypzNkw1phugfIjHF9iWpBbfV83P2\nhvikXdqVX2IGtJbuzhU=\n-----END CERTIFICATE REQUEST-----\n",
+   "accepted": false,
+   "error": "only P-256 and P-384 keys can be certified"
+  }
+ ]
+}

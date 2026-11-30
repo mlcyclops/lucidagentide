@@ -28,6 +28,10 @@
     "nav.admins.pages": ["People", "Sessions", "Audit log", "Settings", "Your account"],
     "profile.chip": "High security",
     "profile.chip.standard": "Standard security",
+    "government.chip": "Government",
+    "government.chip.help": "The signer policy signed by your Lucid Meet root puts this deployment in the government profile: smart card or organization sign-in only, revocation checked on every call, FIPS builds.",
+    "relay.revocation": "Revocation list",
+    "relay.revocation.states": ["Current", "Out of date", "None"],
     "role.names": ["Admin", "User manager", "Viewer"],
     "nav.locked": "License needed",
     "search.placeholder": "Search people, devices, hubs and spokes",
@@ -42,6 +46,7 @@
     "signin.email": "Email",
     "signin.email-hint": "Leave it empty to use a passkey this device keeps.",
     "signin.password": "Sign in with a password",
+    "signin.smartcard": "Sign in with your smart card",
     "signin.password.field": "Password",
     "signin.password.button": "Continue",
     "signin.key-next": "Now confirm with your passkey or security key.",
@@ -2359,6 +2364,8 @@
   async function stepup(action, target, params) {
     const b = await api("POST", "stepup/begin", { action, target: target == null || target === "" ? "-" : String(target), params });
     const pk = b.publicKey || {};
+    // DOD-1 12a item 6: a session a smart card started confirms with the card this connection presents.
+    if (b.card) return { ceremony: b.ceremony, card: true };
     if (b.totp && !(pk.allowCredentials || []).length) return { ceremony: b.ceremony, totp: await askCode() };
     const cred = await passkeyGet(pk);
     return { ceremony: b.ceremony, credential: credJSON(cred) };
@@ -2537,6 +2544,13 @@
     const prof = $("hdr-profile");
     prof.textContent = info ? (profile() === "standard" ? W["profile.chip.standard"] : W["profile.chip"]) : "";
     prof.hidden = !info;
+    // DOD-1 1: the government badge, from the root-signed signer policy the fleet overview reports
+    const gov = $("hdr-government");
+    const isGov = signed && !!(S.overview && S.overview.fleet && S.overview.fleet.government === true);
+    gov.textContent = isGov ? W["government.chip"] : "";
+    if (isGov) gov.setAttribute("title", W["government.chip.help"]);
+    else gov.removeAttribute("title");
+    gov.hidden = !isGov;
     // A fleet console has no cross-relay search (5.3); each relay's search is a proxied people read.
     $("hdr-search").hidden = !signed || isFleet;
     $("search").setAttribute("placeholder", product() === "spokes" ? W["search.placeholder.spokes"] : W["search.placeholder"]);
@@ -3278,6 +3292,11 @@
         const b = await api("GET", "banner", null, { noRedirect: true, activity: false });
         text = b && b.banner ? String(b.banner) : null;
       } catch (e) {
+        // DOD-1 12a: a government deployment without its notice and consent banner signs nobody in
+        if (e && e.code === "government-banner") {
+          if (gen === S.gen) showGate(gateTitle(W["signin.title"]), el("p", { role: "alert" }, clean(e.message || "")));
+          return;
+        }
         text = null;
       }
     }
@@ -3298,6 +3317,8 @@
     const step = el("div", { class: "steps", id: "signin-step" });
     const kids = [gateTitle(W["signin.title"]), email.box,
       el("div", null, btn(W["signin.button"], () => keySignIn(email.input.value.trim(), step), "primary"))];
+    // DOD-1 12a item 6: the card this connection presented (the browser asked for it when the page opened).
+    if (S.me && S.me.smartcard) kids.push(el("div", null, btn(W["signin.smartcard"], () => cardSignIn(), "primary")));
     let pw = null;
     // Enter in the email field signs in with the password when one is typed, else with a passkey.
     onEnter(email.input, () => (pw && pw.input.value ? passwordSignIn(email.input.value.trim(), pw.input.value, step) : keySignIn(email.input.value.trim(), step)));
@@ -3315,6 +3336,15 @@
   function stepFocus(step) {
     const f = step.querySelector("input");
     if (f) f.focus();
+  }
+  async function cardSignIn() {
+    clearMessages();
+    try {
+      await api("POST", "login/smartcard", { banner: S.bannerOk }, { noRedirect: true });
+      await signedIn();
+    } catch (e) {
+      fail(e);
+    }
   }
   async function keySignIn(email, step) {
     clearMessages();
@@ -3621,7 +3651,7 @@
     if ($("nav-sheet").open) $("nav-sheet").close();
     for (const id of ["confirm-title", "confirm-name", "confirm-id", "confirm-body", "confirm-second", "confirm-fields", "confirm-params",
       "confirm-error", "confirm-go", "code-error", "nav", "nav-sheet-nav", "banner", "view", "status", "alert", "idle-warn",
-      "search-results", "hdr-host", "hdr-product", "hdr-count", "hdr-profile", "account-email", "account-menu", "hdr-approvals-n"]) $(id).replaceChildren();
+      "search-results", "hdr-host", "hdr-product", "hdr-count", "hdr-profile", "hdr-government", "account-email", "account-menu", "hdr-approvals-n"]) $(id).replaceChildren();
     // Fleet values (AC-2a): the relay list, the code screen and the relay link go too.
     S.px = null;
     S.relays = null;
@@ -3634,7 +3664,8 @@
     $("idle-warn").hidden = true;
     $("account-btn").removeAttribute("aria-label");
     $("hdr-approvals").removeAttribute("aria-label");
-    for (const id of ["hdr-search", "account-wrap", "hdr-approvals", "menu-btn", "nav", "hdr-product", "hdr-count", "hdr-profile"]) $(id).hidden = true;
+    for (const id of ["hdr-search", "account-wrap", "hdr-approvals", "menu-btn", "nav", "hdr-product", "hdr-count", "hdr-profile", "hdr-government"]) $(id).hidden = true;
+    $("hdr-government").removeAttribute("title");
     $("shell").classList.add("bare");
     document.title = MSG.plainTitle;
     if (S.me) S.me.user = null;
@@ -7189,6 +7220,9 @@
       [FMSG.cols.state, el("span", null, relayStateWord(d.state), " ", relayChips(d))],
       [FMSG.cols.health, toneChip(healthWord(d.health), healthTone(d.health))], [FMSG.cols.version, d.version || ""], ["OS", d.os || ""],
       ["FIPS mode", yesNo(d.fips)], [W["settings.profile"], d.profile ? FMSG.profileWords[d.profile] || d.profile : ""],
+      // DOD-1 8: a government relay reports whether it holds a current revocation list
+      [W["relay.revocation"], d.revocation ? toneChip(W["relay.revocation.states"][["fresh", "stale", "none"].indexOf(d.revocation)], d.revocation === "fresh" ? "ok" : "bad") : undefined],
+      [W["government.chip"], d.government ? yesNo(true) : undefined],
       [FMSG.cols.license, licenseCell(d)], [FMSG.cols.contact, when(d.lastContactAt)], [FMSG.certEnds, d.certNotAfter ? when(d.certNotAfter) : MSG.unknown],
       ...clusterPairs(d.cluster),
       nodes ? [FMSG.nodes, [nodes.hubsOnline + " of " + nodes.hubs + " hubs online", nodes.spokesOnline + " of " + nodes.spokes + " spokes online", nodes.spokesSilent + " silent"].join(", ")] : [FMSG.nodes, undefined],

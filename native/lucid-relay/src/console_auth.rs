@@ -175,7 +175,18 @@ fn wait_refusal(secs: i64) -> ApiError {
 thread_local! {
     /// Account lookups `login/begin` made (R3-L1: exactly one per request with an email).
     pub static ACCOUNT_LOOKUPS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    /// `government_terms` in tests: Some(answer) replaces the read.
+    static GOVERNMENT_TEST: std::cell::RefCell<Option<Option<crate::meet_org_policy::SignerTerms>>> = const { std::cell::RefCell::new(None) };
 }
+
+/// Tests: what `government_terms` answers on this thread (Some(terms) for a government deployment); None reads again.
+#[cfg(test)]
+pub(crate) fn test_government(terms: Option<crate::meet_org_policy::SignerTerms>) {
+    GOVERNMENT_TEST.with(|g| *g.borrow_mut() = terms.map(Some));
+}
+
+/// DOD-1 12a: how long a government read is kept.
+const GOVERNMENT_READ_MS: i64 = 60_000;
 
 // ── The book ──────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -1507,6 +1518,8 @@ impl Inner {
                 p.active()
                     && if s.method == "totp" {
                         p.has_totp() && p.has_password()
+                    } else if s.method == crate::console_smartcard::METHOD {
+                        book.settings.smartcard.is_some()
                     } else {
                         p.passkeys.iter().any(|k| k.id == s.method && k.works())
                     }
@@ -1808,7 +1821,7 @@ impl Console {
         Ok((hash, i))
     }
 
-    fn signin_limit(&self, inner: &mut Inner, source: &str, t: i64) -> Result<(), ApiError> {
+    pub(crate) fn signin_limit(&self, inner: &mut Inner, source: &str, t: i64) -> Result<(), ApiError> {
         inner.limits.hit(Limit::SigninBegin, source, t).map_err(|o| {
             if o.first {
                 self.logger.security("console.rate-limited", &Fields::new().with("limit", Limit::SigninBegin.name()).with("source", source), Level::Warn);
@@ -2245,6 +2258,100 @@ impl Console {
         }
     }
 
+    // ── Government profile, consent banner and sign-in audit (DOD-1 1 and 12a) ─────────────────────────────
+
+    /// The terms of a government signer policy signed by a Meet root the console holds (its Meet session's root or
+    /// its own Meet CA), from the policy the Meet session read or one a Meeting Hub relay reports; None when no such
+    /// policy says government. Read at most once a minute.
+    pub(crate) fn government_terms(&self, t: i64) -> Option<crate::meet_org_policy::SignerTerms> {
+        #[cfg(test)]
+        if let Some(terms) = GOVERNMENT_TEST.with(|g| g.borrow().clone()) {
+            return terms.filter(|t| t.government);
+        }
+        if let Some((at, terms)) = self.government.lock().as_ref() {
+            if (0..GOVERNMENT_READ_MS).contains(&(t - at)) {
+                return terms.clone();
+            }
+        }
+        let (mut policies, mut roots) = (Vec::new(), Vec::new());
+        if let Some(a) = self.accounts.get() {
+            let (p, r) = a.held_signer_policy();
+            policies.extend(p);
+            roots.extend(r);
+        }
+        if let Some(f) = self.fleet() {
+            let (ps, ca) = f.signer_policies();
+            policies.extend(ps);
+            roots.extend(ca.and_then(|d| crate::meet_x509::Cert::from_der(&d)));
+        }
+        let terms = policies.iter().filter_map(|p| crate::meet_org_policy::verified_terms(p, &roots)).find(|t| t.government);
+        *self.government.lock() = Some((t, terms.clone()));
+        terms
+    }
+
+    pub(crate) fn government(&self, t: i64) -> bool {
+        self.government_terms(t).is_some()
+    }
+
+    /// The idle limit the page counts down, in minutes.
+    pub(crate) fn idle_minutes(&self, s: &Settings, t: i64) -> i64 {
+        Self::idle_limit_ms(s, self.government(t)) / 60_000
+    }
+
+    /// The idle limit of a session (12a item 3): 10 minutes in the government profile, else the settings' (High: 10).
+    fn idle_limit_ms(s: &Settings, government: bool) -> i64 {
+        if government {
+            s.idle_ms().min(crate::console_settings::HIGH_IDLE_MINUTES * 60_000)
+        } else {
+            s.idle_ms()
+        }
+    }
+
+    /// The notice a sign-in shows first: a government signer policy's banner (none: `government-banner`), else the
+    /// console's own setting.
+    pub(crate) fn signin_banner(&self, t: i64) -> Result<Option<String>, ApiError> {
+        match self.government_terms(t) {
+            Some(terms) if terms.banner.is_empty() => Err(ApiError::of("government-banner")),
+            Some(terms) => Ok(Some(terms.banner)),
+            None => Ok(self.inner.lock().book.settings.banner.clone()),
+        }
+    }
+
+    /// 12a item 1: a sign-in starts only after `I agree` to the notice (`banner-needed`), audited `consent.ok`; in
+    /// the government profile with no banner, never (`government-banner`). Called once per sign-in.
+    pub(crate) fn consent_check(&self, accepted: bool, ip: &str, t: i64) -> Result<(), ApiError> {
+        let Some(banner) = self.signin_banner(t)? else { return Ok(()) };
+        if !accepted {
+            return Err(ApiError::of("banner-needed"));
+        }
+        self.audit_consent(&banner, ip, t);
+        Ok(())
+    }
+
+    /// `consent.ok`: someone chose `I agree` to `banner` before signing in.
+    fn audit_consent(&self, banner: &str, ip: &str, t: i64) {
+        if self.audit.lock().signin_entry(true, ip, t) != crate::console_audit::RefusalEntry::Own {
+            return;
+        }
+        let mut r = Record::new("anonymous", "consent.ok", "ok");
+        r.ip = Some(ip.to_owned());
+        r.detail = json!({ "banner_sha256": crate::codec::sha256_hex(banner.as_bytes()), "government": self.government(t) });
+        self.record(r, t);
+    }
+
+    /// 12a item 5: a failed sign-in step, audited `signin.fail` with its method and the logged reason's code (at most
+    /// SIGNIN_ENTRIES_PER_MINUTE a minute with `consent.ok`; past it the route's refusal summary counts it).
+    pub(crate) fn audit_signin_failed(&self, method: &str, email: Option<&str>, ip: &str, why: &str, t: i64) {
+        if self.audit.lock().signin_entry(false, ip, t) != crate::console_audit::RefusalEntry::Own {
+            return;
+        }
+        let mut r = Record::new(email.unwrap_or("anonymous"), "signin.fail", "refused");
+        r.ip = Some(ip.to_owned());
+        r.target = email.map(str::to_owned);
+        r.detail = json!({ "method": method, "why": why });
+        self.record(r, t);
+    }
+
     // ── Sign-in (3.3) ───────────────────────────────────────────────────────────────────────────────────────
 
     /// The one refusal sentence, the real reason logged; a failed attempt counts toward `lock` (the email as typed, or
@@ -2282,9 +2389,11 @@ impl Console {
         let typed = str_of(body.get("email")).map(js_trim).filter(|e| !e.is_empty()).map(Lockout::key).unwrap_or_default();
         let banner = body.get("banner").and_then(Value::as_bool).unwrap_or(false);
         let decoy_key = if typed.is_empty() { Vec::new() } else { self.seal_get(DECOY_SECRET).unwrap_or_default() };
+        // DOD-1 12a: a government signer policy's banner (none: no sign-in), else the console's own
+        let notice = self.signin_banner(t)?;
         let mut inner = self.inner.lock();
         self.signin_limit(&mut inner, source, t)?;
-        if inner.book.settings.banner.is_some() && !banner {
+        if notice.is_some() && !banner {
             return Err(ApiError::of("banner-needed"));
         }
         if let Some(e) = self.locked_out(&inner, &typed, t) {
@@ -2309,7 +2418,12 @@ impl Console {
         c.banner = banner;
         let id = inner.ceremony(c, t)?;
         let public_key = assertion_options(&challenge, &self.rp(origin), &allow, CEREMONY_MS);
-        Ok(Out::ok(json!({ "ok": true, "ceremony": id, "publicKey": public_key, "password": inner.book.settings.password_field() })))
+        let password = inner.book.settings.password_field();
+        drop(inner);
+        if let Some(text) = &notice {
+            self.audit_consent(text, source, t);
+        }
+        Ok(Out::ok(json!({ "ok": true, "ceremony": id, "publicKey": public_key, "password": password })))
     }
 
     /// POST login/password {ceremony, password}: Standard, the first factor (then `next`: the account's second factor);
@@ -2317,6 +2431,10 @@ impl Console {
     /// restricted setup session for an account with no password (R3-M1). Exactly one PBKDF2 per call: the account's
     /// hash or the fixed dummy one, so every answer takes the same time.
     pub(crate) fn login_password(&self, source: &str, ip: &str, agent: &str, body: &Value, origin: &str, t: i64) -> Result<Out, ApiError> {
+        // DOD-1 12a item 6: a government console takes a smart card or a FIPS-certified security key, never a password.
+        if self.government(t) {
+            return Err(ApiError::of("government-password"));
+        }
         let password = str_of(body.get("password")).unwrap_or("");
         let id = str_of(body.get("ceremony")).unwrap_or("").to_owned();
         let mut inner = self.inner.lock();
@@ -2375,6 +2493,9 @@ impl Console {
     /// POST login/set-password {ceremony, password}: the restricted setup session's only call (R3-M1); the normal
     /// session starts when the password is set.
     pub(crate) fn login_set_password(&self, source: &str, ip: &str, agent: &str, body: &Value, origin: &str, t: i64) -> Result<Out, ApiError> {
+        if self.government(t) {
+            return Err(ApiError::of("government-password"));
+        }
         let password = str_of(body.get("password")).unwrap_or("");
         let id = str_of(body.get("ceremony")).unwrap_or("").to_owned();
         let (c, high) = {
@@ -2406,6 +2527,9 @@ impl Console {
 
     /// POST login/totp {ceremony, code}: Standard, the second factor after the password.
     pub(crate) fn login_totp(&self, source: &str, ip: &str, agent: &str, body: &Value, origin: &str, t: i64) -> Result<Out, ApiError> {
+        if self.government(t) {
+            return Err(ApiError::of("government-password"));
+        }
         let code = str_of(body.get("code")).unwrap_or("");
         let id = str_of(body.get("ceremony")).unwrap_or("").to_owned();
         let (c, secret_name, last, anchor) = {
@@ -2517,7 +2641,8 @@ impl Console {
             let inner = self.inner.lock();
             (inner.book.settings.clone(), inner.book.people.get(&email).is_some_and(|p| p.break_glass))
         };
-        if c.stage == Stage::Begin && (s.require_password || break_glass) {
+        // DOD-1 12a item 6: no password step in the government profile (the security key alone, as a smart card).
+        if c.stage == Stage::Begin && (s.require_password || break_glass) && !self.government(t) {
             if !s.high() {
                 // Standard: the password comes first; the break-glass account signs in with its password and app.
                 let mut inner = self.inner.lock();
@@ -2536,7 +2661,7 @@ impl Console {
     /// Every factor verified: the anchor words, `waiting` or `suspended` only now (C2), then the session, `signin.ok`,
     /// and for the break-glass account the mail to every active admin.
     #[allow(clippy::too_many_arguments)]
-    fn finish_signin(&self, email: &str, method: &str, methods: Vec<String>, banner: bool, origin: &str, (ip, agent): (&str, &str), t: i64) -> Result<Out, ApiError> {
+    pub(crate) fn finish_signin(&self, email: &str, method: &str, methods: Vec<String>, banner: bool, origin: &str, (ip, agent): (&str, &str), t: i64) -> Result<Out, ApiError> {
         let (p, s) = {
             let inner = self.inner.lock();
             (inner.book.people.get(email).cloned().ok_or_else(|| self.signin_refused_quiet(ip, "the account is gone"))?, inner.book.settings.clone())
@@ -2544,6 +2669,9 @@ impl Console {
         let (anchor, webauthn, latched, waiting_key) = if method == "totp" {
             let m = p.totp.as_ref();
             (m.map(|m| m.anchor.clone()).unwrap_or_default(), false, m.is_none_or(|m| m.revoked_at.is_some()) || p.password.as_ref().is_some_and(|m| m.revoked_at.is_some()), false)
+        } else if method == crate::console_smartcard::METHOD {
+            // DOD-1 12a item 6: the card was checked (revocation included) just now; the account's own anchor.
+            (p.anchor.clone(), true, false, false)
         } else {
             let k = p.passkeys.iter().find(|k| k.id == method);
             (k.map(|k| k.anchor.clone()).unwrap_or_default(), true, k.is_none_or(|k| k.revoked_at.is_some()) || (methods.iter().any(|m| m == "password") && p.password.as_ref().is_some_and(|m| m.revoked_at.is_some())), k.is_some_and(|k| k.state == KeyState::Waiting))
@@ -2568,7 +2696,7 @@ impl Console {
             self.suspend_not_relay_admin(email, t);
             return Err(ApiError::of("suspended"));
         }
-        let banner_at = (s.banner.is_some() && banner).then_some(t);
+        let banner_at = (banner && self.signin_banner(t).ok().flatten().is_some()).then_some(t);
         let cookie = {
             let mut inner = self.inner.lock();
             if let Some(p) = inner.book.people.get_mut(email) {
@@ -2605,7 +2733,8 @@ impl Console {
     #[allow(clippy::too_many_arguments)]
     fn session_rights(&self, email: &str, p: &Person, method: &str, anchor: &str, webauthn: bool, s: &Settings, t: i64) -> Result<(Rights, Option<&'static str>), ApiError> {
         let list = s.aaguid_list();
-        let attested = webauthn && p.passkeys.iter().find(|k| k.id == method).is_some_and(|k| self.attested_now(k, &list));
+        // DOD-1 12a item 6: a smart card is a phishing-resistant hardware method, as an attested security key is.
+        let attested = method == crate::console_smartcard::METHOD || (webauthn && p.passkeys.iter().find(|k| k.id == method).is_some_and(|k| self.attested_now(k, &list)));
         let mut device_ok = true;
         if p.role == PersonRole::Admin {
             match self.admin_rule(email, if p.break_glass { OPERATOR_ANCHOR } else { anchor }) {
@@ -2623,20 +2752,36 @@ impl Console {
     /// The signed-in caller of a session (its hex SHA-256), the session checked and (with `activity`) touched;
     /// Ok(None) when there is none. Ends a session presented at another origin (`origin-session`).
     pub(crate) fn who_of(&self, hash: &str, origin: &str, activity: bool, t: i64) -> Result<Option<Who>, ApiError> {
+        let government = self.government(t);
         let (email, method, anchor, webauthn, p, s) = {
             let mut inner = self.inner.lock();
-            let (idle, max) = (inner.book.settings.idle_ms(), inner.book.settings.max_ms());
+            let idle = Self::idle_limit_ms(&inner.book.settings, government);
+            let max = inner.book.settings.max_ms();
             let Some(sess) = inner.sessions.get(hash) else { return Ok(None) };
             if sess.origin != origin {
                 inner.sessions.remove(hash);
                 return Err(ApiError::of("origin-session"));
             }
             if t - sess.last > idle || t - sess.created > max {
+                // DOD-1 12a item 5: an idle (or too old) session's end is audited
+                let (email, why) = (sess.email.clone(), if t - sess.last > idle { "idle" } else { "lifetime" });
                 inner.sessions.remove(hash);
+                drop(inner);
+                let mut r = Record::new("relay", "session.expired", "ok");
+                r.target = Some(email);
+                r.detail = json!({ "why": why });
+                self.record(r, t);
                 return Ok(None);
             }
             let (email, method, anchor, webauthn) = (sess.email.clone(), sess.method.clone(), sess.anchor.clone(), sess.webauthn);
-            let alive = inner.book.people.get(&email).filter(|p| p.active()).filter(|p| if method == "totp" { p.has_totp() && p.has_password() } else { p.passkeys.iter().any(|k| k.id == method && k.works()) }).cloned();
+            let card_on = inner.book.settings.smartcard.is_some();
+            let alive = inner
+                .book
+                .people
+                .get(&email)
+                .filter(|p| p.active())
+                .filter(|p| if method == "totp" { p.has_totp() && p.has_password() } else if method == crate::console_smartcard::METHOD { card_on } else { p.passkeys.iter().any(|k| k.id == method && k.works()) })
+                .cloned();
             let Some(p) = alive else {
                 inner.sessions.remove(hash);
                 return Ok(None);
@@ -2724,9 +2869,15 @@ impl Console {
     }
 
     /// POST logout {}.
-    pub(crate) fn logout(&self, who: &Who, ip: &str) -> Out {
+    pub(crate) fn logout(&self, who: &Who, ip: &str, t: i64) -> Out {
         self.inner.lock().sessions.remove(&who.sid);
         self.logger.security("console.signout", &Fields::new().with("email", &who.email).with("ip", ip), Level::Info);
+        // DOD-1 12a item 5
+        let mut r = Record::new(&who.email, "signout", "ok");
+        r.role = Some(who.role.as_str().to_owned());
+        r.ip = Some(ip.to_owned());
+        r.target = Some(who.email.clone());
+        self.record(r, t);
         let mut out = Out::ok(json!({ "ok": true }));
         out.cookie = Some(self.clear_cookie());
         out
@@ -2786,7 +2937,10 @@ impl Console {
         }
         sess.stepups.push_back(StepCeremony { id: id.clone(), nonce, binding: challenge, action: action.to_owned(), expires: t + STEPUP_MS, enrollment });
         let public_key = assertion_options(&challenge, &self.rp(origin), &allow, STEPUP_MS);
-        Ok(Out::ok(json!({ "ok": true, "ceremony": id, "publicKey": public_key, "totp": totp, "enrollment": enrollment })))
+        drop(inner);
+        // DOD-1 12a item 6: a session a smart card started confirms with the same card (`{ceremony, card: true}`).
+        let card = !enrollment && self.card_stepup_offered(&who.sid);
+        Ok(Out::ok(json!({ "ok": true, "ceremony": id, "publicKey": public_key, "totp": totp, "enrollment": enrollment, "card": card })))
     }
 
     /// Check a step-up for `action`, `target` and `params` (the body as received, without `stepup`): the method that
@@ -2810,7 +2964,8 @@ impl Console {
             }
         };
         let by_code = st.contains_key("totp");
-        if !(exact_keys(st, &["ceremony", "credential"], &["ceremony", "credential"]) || exact_keys(st, &["ceremony", "totp"], &["ceremony", "totp"])) {
+        let by_card = exact_keys(st, &["ceremony", "card"], &["ceremony", "card"]) && st.get("card") == Some(&Value::Bool(true));
+        if !(exact_keys(st, &["ceremony", "credential"], &["ceremony", "credential"]) || exact_keys(st, &["ceremony", "totp"], &["ceremony", "totp"]) || by_card) {
             return Err(failed("malformed", by_code));
         }
         let (c, sid_sha256, p, s) = {
@@ -2833,6 +2988,13 @@ impl Console {
         }
         if c.enrollment && !matches!(action, "passkeys.add" | "account.security-key") {
             return Err(failed("an enrollment step-up confirms only adding a method", by_code));
+        }
+        if by_card {
+            // DOD-1 12a item 6: this request's card, checked again in full, is the caller's.
+            if c.enrollment {
+                return Err(failed("an enrollment step-up is a security key's", false));
+            }
+            return self.card_stepup(who, t).map_err(|why| failed(&why, false));
         }
         if by_code {
             let usable = p.totp.as_ref().filter(|m| m.works() && !s.high() && !c.enrollment);

@@ -99,6 +99,62 @@ pub fn active_crl(s: &Settings) -> Option<PathBuf> {
     crl_path(s).filter(|p| p.exists())
 }
 
+// ── DOD-1: the government profile (sections 1, 7, 8, 10) ─────────────────────────────────────────────────────
+
+pub const GOV_NO_CRL: &str = "government profile: no revocation list";
+pub const GOV_NOT_GOV_DEVICE: &str = "this device certificate is not a government one";
+/// The log event and the refusal while relay.json `government` differs from the signer policy the relay holds.
+pub const GOV_MISMATCH: &str = "government.mismatch";
+pub const GOV_MISMATCH_WORDS: &str = "government.mismatch: this relay's government setting differs from its signer policy; it serves nothing until fixed";
+
+/// The start checks of a government relay: a `fips` build (`fips_build`) and a CRL source. Nothing for others.
+pub fn government_start(s: &Settings, fips_build: bool) -> Result<(), String> {
+    crate::server::government_fips(s.government, fips_build)?;
+    if s.government && active_crl(s).is_none() {
+        return Err(GOV_NO_CRL.into());
+    }
+    Ok(())
+}
+
+/// Section 1: whether relay.json `government` differs from the signer policy held (none held: no mismatch yet).
+pub fn government_mismatch(setting: bool, signer_policy: Option<&Obj>) -> bool {
+    signer_policy.is_some_and(|p| crate::meet_org_policy::signer_policy_government(&serde_json::Value::Object(p.clone())) != setting)
+}
+
+/// Section 7: a government relay refuses a device certificate (a device SAN URI) without `GOV_DEVICE`.
+pub fn gov_device_ok(cert: &Cert) -> bool {
+    !cert.names.uris.iter().any(|u| u.starts_with(crate::meet::DEVICE_URI_PREFIX)) || cert.policies.iter().any(|p| p == crate::meet_x509::GOV_DEVICE)
+}
+
+/// Section 8: whether a list is current at `now`.
+fn crl_current(c: &Crl, now: i64) -> bool {
+    c.this_update <= now && c.next_update.is_none_or(|n| n > now)
+}
+
+/// Section 8: `fresh` (every list in the CRL file in force is current), `stale` (one is not) or `none` (no file, or
+/// no list in it); `path` is the candidate `crl_path`, judged only when it exists.
+pub fn revocation_state(path: Option<&Path>, now: i64) -> &'static str {
+    let crls = path.filter(|p| p.exists()).map(|p| crls_in(&read_bytes(p))).unwrap_or_default();
+    if crls.is_empty() {
+        "none"
+    } else if crls.iter().all(|c| crl_current(c, now)) {
+        "fresh"
+    } else {
+        "stale"
+    }
+}
+
+/// Web access revocation: listed on a CRL of its issuer, or (government) no current CRL from its issuer held.
+pub fn revoked_by(crls: &[Crl], cert: &Cert, government: bool, now: i64) -> bool {
+    let of_issuer = || crls.iter().filter(|c| c.issuer == cert.issuer);
+    of_issuer().any(|c| c.serials.contains(&cert.serial)) || (government && !of_issuer().any(|c| crl_current(c, now)))
+}
+
+/// API-1 3.3 grace, none in the government profile (grace 0).
+fn grace_for(government: bool, source: Option<&GraceSource>) -> Grace {
+    Grace(source.filter(|_| !government).cloned())
+}
+
 // ── AC-2b-D 8.5: root CRLs from the Admin Console (order; current, pending and future lists) ─────────────────
 
 /// The CRL number of a list (RFC 5280 5.2.3; big-endian, no leading zero bytes), None when it carries none.
@@ -478,6 +534,8 @@ struct MeetVerifier {
     /// A CRL file is in force (the revocation checks run).
     revoke: bool,
     grace: Grace,
+    /// DOD-1 7: a government relay (device certificates need `GOV_DEVICE`).
+    government: bool,
 }
 
 impl MeetVerifier {
@@ -567,6 +625,10 @@ impl ClientCertVerifier for MeetVerifier {
             }
             Err(e) => return Err(e),
         };
+        if self.government && !Cert::from_der(end_entity).is_some_and(|c| gov_device_ok(&c)) {
+            log_info(&format!("refused: {GOV_NOT_GOV_DEVICE}"));
+            return Err(rustls::Error::InvalidCertificate(CertificateError::ApplicationVerificationFailure));
+        }
         if self.revoke {
             self.revocation(end_entity, intermediates, now.as_secs() as i64).map_err(rustls::Error::InvalidCertificate)?;
         }
@@ -619,7 +681,7 @@ pub fn api_cert_revocation_checked(s: &Settings, leaf: &[u8], intermediates: &[C
     let Ok(inner) = WebPkiClientVerifier::builder_with_provider(Arc::new(store), Arc::new(crate::server::provider())).build() else { return false };
     let roots: Vec<Cert> = pem_blocks(&read_bytes(Path::new(&s.client_ca)), "CERTIFICATE").iter().filter_map(|(_, der)| Cert::from_der(der)).collect();
     let chain = bundle_checks_chain(&crl, Path::new(&s.client_ca));
-    let v = MeetVerifier { inner, roots, crls, chain, revoke: true, grace: Grace(None) };
+    let v = MeetVerifier { inner, roots, crls, chain, revoke: true, grace: Grace(None), government: false };
     v.revocation(leaf, intermediates, now).is_ok()
 }
 
@@ -628,6 +690,10 @@ pub fn api_cert_revocation_checked(s: &Settings, leaf: &[u8], intermediates: &[C
 fn meet_server_config(s: &Settings, provider: Arc<rustls::crypto::CryptoProvider>, inner: Arc<dyn ClientCertVerifier>, handshake_revocation: bool) -> Result<Arc<ServerConfig>, String> {
     let certs = load_certs(&s.cert, "certificate")?;
     let key = load_key(&s.key)?;
+    // DOD-1 8: a government relay never serves people without a revocation list
+    if s.government && active_crl(s).is_none() {
+        return Err(GOV_NO_CRL.into());
+    }
     let (crls, chain, revoke) = match active_crl(s).filter(|_| handshake_revocation) {
         None => (Vec::new(), false, false),
         Some(crl) => {
@@ -642,7 +708,7 @@ fn meet_server_config(s: &Settings, provider: Arc<rustls::crypto::CryptoProvider
     let ca_data = std::fs::read(&s.client_ca).map_err(|e| format!("cannot read the CA file {}: {e}", s.client_ca))?;
     let roots: Vec<Cert> = pem_blocks(&ca_data, "CERTIFICATE").iter().filter_map(|(_, der)| Cert::from_der(der)).collect();
     // API-1 3.3: without a CRL file and a grace source this is the plain webpki verifier, as before
-    let verifier: Arc<dyn ClientCertVerifier> = Arc::new(MeetVerifier { inner, roots, crls, chain, revoke, grace: Grace(GRACE.get().cloned()) });
+    let verifier: Arc<dyn ClientCertVerifier> = Arc::new(MeetVerifier { inner, roots, crls, chain, revoke, grace: grace_for(s.government, GRACE.get()), government: s.government });
     let cfg = ServerConfig::builder_with_provider(provider)
         .with_protocol_versions(&[&rustls::version::TLS13, &rustls::version::TLS12])
         .map_err(|e| e.to_string())?
@@ -1497,7 +1563,7 @@ mod tests {
         assert!(WebPkiClientVerifier::builder_with_provider(roots.clone(), provider.clone()).with_crls(crls).build().is_ok());
         // the relay's verifier: listed is revoked, the clean list passes
         let inner = WebPkiClientVerifier::builder_with_provider(roots, provider).build().unwrap();
-        let verifier = |der: &[u8]| MeetVerifier { inner: inner.clone(), roots: vec![root.clone()], crls: vec![Crl::from_der(der).unwrap()], chain: false, revoke: true, grace: Grace(None) };
+        let verifier = |der: &[u8]| MeetVerifier { inner: inner.clone(), roots: vec![root.clone()], crls: vec![Crl::from_der(der).unwrap()], chain: false, revoke: true, grace: Grace(None), government: false };
         assert_eq!(verifier(&listed).revocation(&leaf, &[], t), Err(CertificateError::Revoked));
         assert_eq!(verifier(&clean).revocation(&leaf, &[], t), Ok(()));
         // a list whose thisUpdate has not passed does not count yet (check_one's zero tolerance)
@@ -1512,7 +1578,104 @@ mod tests {
         let inner = WebPkiClientVerifier::builder_with_provider(Arc::new(roots), Arc::new(crate::server::provider())).build().unwrap();
         let grace = hours.map(|h| -> GraceSource { Arc::new(move |g: &GraceSubject, _now: i64| g.not_after + h * 3600) });
         let crls: Vec<Crl> = crl.iter().filter_map(|d| Crl::from_der(d)).collect();
-        MeetVerifier { inner, roots: vec![Cert::from_der(&ca.der).unwrap()], revoke: !crls.is_empty(), crls, chain: false, grace: Grace(grace) }
+        MeetVerifier { inner, roots: vec![Cert::from_der(&ca.der).unwrap()], revoke: !crls.is_empty(), crls, chain: false, grace: Grace(grace), government: false }
+    }
+
+    // ── DOD-1: the government profile ──
+
+    fn gov_settings(tag: &str, crl: Option<&str>) -> Settings {
+        let d = dir(tag);
+        Settings { government: true, state_dir: d.to_string_lossy().into(), crl: crl.map(str::to_string).unwrap_or_default(), ..Settings::default() }
+    }
+
+    #[test]
+    fn dod1_a_government_relay_does_not_start_without_a_crl_or_a_fips_build() {
+        let none = gov_settings("dod1-start-none", None);
+        assert_eq!(government_start(&none, true), Err(GOV_NO_CRL.to_string()));
+        assert_eq!(government_start(&none, false), Err(crate::server::GOV_NOT_FIPS.to_string()));
+        let ca = Ca::new("Lucid Meet CA");
+        let t = now();
+        let path = dir("dod1-start-crl").join("crl.pem");
+        std::fs::write(&path, ca.crl_pem(t - 300, t + DAY, &[], None)).unwrap();
+        let held = gov_settings("dod1-start-held", Some(&path.to_string_lossy()));
+        assert_eq!(government_start(&held, true), Ok(()));
+        // a relay outside the profile is unchanged: no CRL and no fips build still start
+        let plain = Settings { government: false, ..none };
+        assert_eq!(government_start(&plain, false), Ok(()));
+    }
+
+    #[test]
+    fn dod1_grace_is_zero_in_the_government_profile() {
+        let source: GraceSource = Arc::new(|g: &GraceSubject, _| g.not_after + 24 * HOUR);
+        assert!(grace_for(true, Some(&source)).0.is_none());
+        assert!(grace_for(false, Some(&source)).0.is_some(), "others keep their grace");
+        let ca = Ca::new("Lucid Meet CA");
+        let t = now();
+        let leaf = ca.leaf_valid(&[0x81], "Ann", Some("ann@x.org"), &[], &Key::new(), true, t - 10 * HOUR, t - 2 * HOUR);
+        let mut v = grace_verifier(&ca, None, Some(24));
+        assert_eq!(verify(&v, &leaf, &[]), Ok(()));
+        v.grace = grace_for(true, v.grace.0.as_ref());
+        assert!(expired(&verify(&v, &leaf, &[])));
+    }
+
+    #[test]
+    fn dod1_a_government_relay_refuses_a_device_certificate_without_gov_device() {
+        let ca = Ca::new("Lucid Meet CA");
+        let leaf = ca.leaf(&[0x82], "Ann", Some("ann@x.org"), &["urn:lucid-meet:device:0123456789abcdef"], &Key::new(), true);
+        let mut v = grace_verifier(&ca, None, None);
+        assert_eq!(verify(&v, &leaf, &[]), Ok(()), "outside the profile: no policy needed");
+        v.government = true;
+        assert_eq!(verify(&v, &leaf, &[]), Err(rustls::Error::InvalidCertificate(CertificateError::ApplicationVerificationFailure)));
+        let mut cert = Cert::from_der(&leaf).unwrap();
+        assert!(!gov_device_ok(&cert));
+        cert.policies = vec![crate::meet_x509::STD_DEVICE.into()];
+        assert!(!gov_device_ok(&cert));
+        cert.policies.push(crate::meet_x509::GOV_DEVICE.into());
+        assert!(gov_device_ok(&cert));
+        // not a device certificate (no device URI): not this rule's
+        let person = Cert::from_der(&ca.leaf(&[0x83], "Ann", Some("ann@x.org"), &[], &Key::new(), true)).unwrap();
+        assert!(gov_device_ok(&person));
+    }
+
+    #[test]
+    fn dod1_revocation_state_and_web_access_freshness() {
+        let ca = Ca::new("Lucid Meet CA");
+        let t = now();
+        let d = dir("dod1-revocation");
+        let (fresh, stale, missing) = (d.join("fresh.pem"), d.join("stale.pem"), d.join("missing.pem"));
+        std::fs::write(&fresh, ca.crl_pem(t - 300, t + DAY, &[], None)).unwrap();
+        std::fs::write(&stale, ca.crl_pem(t - 10 * DAY, t - DAY, &[], None)).unwrap();
+        assert_eq!(revocation_state(Some(fresh.as_path()), t), "fresh");
+        assert_eq!(revocation_state(Some(stale.as_path()), t), "stale");
+        assert_eq!(revocation_state(Some(missing.as_path()), t), "none");
+        assert_eq!(revocation_state(None, t), "none");
+        let cert = Cert::from_der(&ca.leaf(&[0x84], "Ann", Some("ann@x.org"), &[], &Key::new(), true)).unwrap();
+        let current = vec![Crl::from_der(&ca.crl(t - 300, t + DAY, &[], None)).unwrap()];
+        let old = vec![Crl::from_der(&ca.crl(t - 10 * DAY, t - DAY, &[], None)).unwrap()];
+        let listed = vec![Crl::from_der(&ca.crl(t - 300, t + DAY, &[&[0x84]], None)).unwrap()];
+        // government: refused without a fresh list from the issuer
+        assert!(revoked_by(&[], &cert, true, t));
+        assert!(revoked_by(&old, &cert, true, t));
+        assert!(!revoked_by(&current, &cert, true, t));
+        assert!(revoked_by(&listed, &cert, true, t));
+        // others unchanged: no list or an old one is not revoked
+        assert!(!revoked_by(&[], &cert, false, t));
+        assert!(!revoked_by(&old, &cert, false, t));
+        assert!(revoked_by(&listed, &cert, false, t));
+    }
+
+    #[test]
+    fn dod1_a_relay_whose_setting_differs_from_its_signer_policy_is_a_mismatch() {
+        let v3: Obj = serde_json::from_value(serde_json::json!({"v": 3})).unwrap();
+        let v4_gov: Obj = serde_json::from_value(serde_json::json!({"v": 4, "government": true})).unwrap();
+        let v4_std: Obj = serde_json::from_value(serde_json::json!({"v": 4, "government": false})).unwrap();
+        assert!(government_mismatch(true, Some(&v3)));
+        assert!(government_mismatch(true, Some(&v4_std)));
+        assert!(government_mismatch(false, Some(&v4_gov)));
+        assert!(!government_mismatch(true, Some(&v4_gov)));
+        assert!(!government_mismatch(false, Some(&v3)));
+        assert!(!government_mismatch(false, Some(&v4_std)));
+        assert!(!government_mismatch(true, None), "no signer policy held yet");
     }
 
     fn verify(v: &MeetVerifier, leaf: &[u8], inters: &[&[u8]]) -> Result<(), rustls::Error> {

@@ -468,12 +468,16 @@ pub fn code_words(code: &str) -> Option<(u16, &'static str)> {
         "signin-refused" => (403, crate::console_auth::SIGNIN_REFUSED),
         "signin-wait" => (429, "Too many tries. Try again in 10 minutes."),
         "banner-needed" => (400, "Accept the notice before you sign in."),
+        "government-banner" => (403, crate::meet_org_policy::NO_BANNER),
         "password-length" => (400, "A password here needs 15 to 128 characters."),
         "password-weak" => (400, "Choose a different password: this one is too common or easy to guess."),
         "password-wrong" => (403, "Your current password is not right. Nothing was changed."),
         "totp-wrong" => (403, "That code did not work. Use the newest code from your authenticator app."),
         "profile-high" => (409, "The High security profile does not allow this."),
         "profile-government" => (409, crate::console_settings::PROFILE_GOVERNMENT),
+        // DOD-1 12a item 6
+        "smartcard-refused" => (403, "Your card could not be accepted."),
+        "government-password" => (403, "government profile: sign in with your smart card or a FIPS-certified security key"),
         // AC-2b-D 13.3
         "deploy-product" => (400, "Choose Meeting Hub or Remote Spokes."),
         "deploy-env" => (400, "Choose where the relay runs."),
@@ -614,8 +618,8 @@ pub fn code_words(code: &str) -> Option<(u16, &'static str)> {
 }
 
 /// Every code of the refusal table (AC-1 8.3 and AC-2a 13.3), for codes that arrive as text (a relay's answer).
-const CODES: [&str; 145] = [
-    "signin-first", "signin-refused", "signin-wait", "banner-needed", "password-length", "password-weak", "password-wrong", "totp-wrong", "profile-high", "not-manageable",
+const CODES: [&str; 148] = [
+    "signin-first", "signin-refused", "signin-wait", "banner-needed", "government-banner", "password-length", "password-weak", "password-wrong", "totp-wrong", "profile-high", "not-manageable",
     "invite-role", "last-method", "seat-protected", "not-over", "mail-off", "mail-secret-high", "mail-failed", "mds-refused", "break-glass-needed", "seal-provider-needed",
     "bad-mailbox", "clock-disagree", "license-inactive", "no-seat", "waiting", "suspended", "anchor-revoked", "role", "stepup-needed", "stepup-expired",
     "stepup-failed", "not-eligible", "no-approver", "gone", "approval-exists", "request-exists", "exists", "not-waiting", "not-relay-admin", "not-device-anchored",
@@ -627,6 +631,8 @@ const CODES: [&str; 145] = [
     "fleet-webauthn", "fleet-second", "fleet-op", "fleet-bootstrap", "fleet-roster-duplicate", "endorse-refused", "fleet-not-bootstrapping", "recovery-refused", "trust-time-refused", "fleet-scope-needs-people",
     "relay-offline", "relay-timeout", "relay-busy", "relay-unconfirmed", "csv-invalid", "csv-limit", "csv-changed", "request-limit", "token-limit", "siem-failed",
     "siem-ca-needed", "fips-needed", "rate-limited", "csv-email", "csv-role", "csv-relay", "scope", "profile-government",
+    // DOD-1 12a item 6
+    "smartcard-refused", "government-password",
     // AC-2b-D 13.3
     "deploy-product", "deploy-env", "deploy-host", "deploy-host-taken", "deploy-clients", "deploy-high", "deploy-unavailable", "deploy-rate", "deploy-busy", "deploy-ca-needed",
     "deploy-license-product", "deploy-license-root", "deploy-csr", "meet-cert-wait", "fleet-ca-held", "meet-ca-high", "meet-ca-high-relay", "meet-ca-confirm", "meet-ca-seal", "meet-ca-exists",
@@ -940,6 +946,8 @@ pub struct Console {
     fleet: OnceLock<Arc<crate::console_fleet::Fleet>>,
     /// The Meet password-account service (fleet console only).
     pub(crate) accounts: OnceLock<Arc<crate::console_accounts::Accounts>>,
+    /// DOD-1 1 and 12a: the government signer terms last read (when, terms), kept a minute (`government_terms`).
+    pub(crate) government: Mutex<Option<(i64, Option<crate::meet_org_policy::SignerTerms>)>>,
     /// R42-3: `license-reminders.json`, read at the first check (None until then).
     reminders: Mutex<Option<crate::license_reminders::Book>>,
 }
@@ -1135,6 +1143,7 @@ impl Console {
             headless,
             fleet: OnceLock::new(),
             accounts: OnceLock::new(),
+            government: Mutex::new(None),
             reminders: Mutex::new(None),
         });
         c.open_secrets(t);
@@ -1667,6 +1676,8 @@ pub struct ConsoleRequest<'a> {
     pub dialed: &'a Dialed,
     /// The relay's TLS certificate names the host dialed.
     pub host_ok: bool,
+    /// DOD-1 12a item 6: the TLS client certificate chain of the connection (DER, the card first); empty without one.
+    pub card: &'a [Vec<u8>],
 }
 
 /// A finished console answer, every header included.
@@ -1772,7 +1783,7 @@ const fn get(path: &'static str, role: Role) -> RouteSpec {
 }
 
 /// The core's routes (4.2 to 4.7). Product routes come from the product section; a route in neither is never served.
-pub static CORE_ROUTES: [RouteSpec; 71] = [
+pub static CORE_ROUTES: [RouteSpec; 73] = [
     get("me", Role::None),
     get("banner", Role::None),
     route("POST", "join", Role::None, "", "-", false, false, &["token"]),
@@ -1786,6 +1797,7 @@ pub static CORE_ROUTES: [RouteSpec; 71] = [
     route("POST", "login/set-password", Role::None, "", "-", false, false, &["ceremony", "password"]),
     route("POST", "login/totp", Role::None, "", "-", false, false, &["ceremony", "code"]),
     route("POST", "login/finish", Role::None, "", "-", false, false, &["ceremony", "credential"]),
+    route("POST", "login/smartcard", Role::None, "", "-", false, false, &["banner"]),
     route("POST", "recover/begin", Role::None, "", "-", false, false, &["email"]),
     route("POST", "recover/finish", Role::None, "", "-", false, false, &["token", "password"]),
     route("POST", "logout", Role::Any, "", "-", false, false, &[]),
@@ -1799,6 +1811,7 @@ pub static CORE_ROUTES: [RouteSpec; 71] = [
     route("POST", "settings/sign-in", Role::Admin, "settings.sign-in", "-", true, false, &["requirePassword", "idleMinutes", "maxHours", "reason"]),
     route("POST", "settings/banner", Role::Admin, "settings.banner", "-", true, false, &["text"]),
     route("POST", "settings/aaguids", Role::Admin, "settings.aaguids", "-", true, false, &["aaguids", "reason"]),
+    route("POST", "settings/smartcard", Role::Admin, "settings.smartcard", "-", true, false, &["smartcard", "reason"]),
     RouteSpec { method: "POST", path: "settings/mds", role: Role::Admin, action: "settings.mds", target: "-", stepup: true, need: Need::Any, security: false, keys: &["blob"], body_max: MDS_BODY_MAX },
     route("POST", "settings/email", Role::Admin, "settings.email", "-", true, false, &["mode", "from", "smtp", "graph", "reason"]),
     route("POST", "settings/email/test", Role::Admin, "settings.email-test", "-", false, false, &[]),
@@ -1920,6 +1933,8 @@ impl Console {
     /// One request under /console: the page and its files, or the API under /console/api/.
     pub fn http(&self, r: &ConsoleRequest, t: i64) -> ConsoleReply {
         EXTRA.with(|x| x.borrow_mut().take());
+        // DOD-1 12a item 6: a card step-up checks this request's card.
+        let _card = crate::console_smartcard::CardScope::enter(r.card);
         if !r.host_ok {
             return closing(fail(&ApiError::of("host")));
         }
@@ -2250,7 +2265,7 @@ impl Console {
             }
             _ => {
                 let dialed = Dialed { host: String::new(), hostname: String::new(), port: 443 };
-                let r = ConsoleRequest { method, pathname: "", query, cookie: "", origin: None, marker: None, activity: false, content_type: "application/json", user_agent: "", peer: IpAddr::from([127, 0, 0, 1]), forwarded: &[], body: "", dialed: &dialed, host_ok: true };
+                let r = ConsoleRequest { method, pathname: "", query, cookie: "", origin: None, marker: None, activity: false, content_type: "application/json", user_agent: "", peer: IpAddr::from([127, 0, 0, 1]), forwarded: &[], body: "", dialed: &dialed, host_ok: true, card: &[] };
                 let step = StepOk::default();
                 let empty = Value::Object(Map::new());
                 let params = if post { body } else { &empty };
@@ -2302,12 +2317,21 @@ fn with_target((out, detail): (Out, Value), target: Option<String>) -> Done {
 }
 
 impl Console {
+    /// A sign-in step's answer, its refusal audited `signin.fail` with `method` (DOD-1 12a item 5).
+    fn signin_step(&self, method: &str, c: &Ctx, r: Result<Out, ApiError>) -> Result<Done, ApiError> {
+        if let Err(e) = &r {
+            self.audit_signin_failed(method, None, c.ip, e.code, c.t);
+        }
+        r.map(Done::plain)
+    }
+
     fn core(&self, spec: &RouteSpec, c: &Ctx) -> Result<Done, ApiError> {
         let t = c.t;
         let ua = c.r.user_agent;
         match (spec.method, spec.path) {
             ("GET", "me") => Ok(Done::plain(self.me(c.who, t))),
-            ("GET", "banner") => Ok(Done::plain(Out::ok(json!({ "ok": true, "banner": self.inner.lock().book.settings.banner })))),
+            // DOD-1 12a: in the government profile, the root-signed signer policy's banner
+            ("GET", "banner") => self.signin_banner(t).map(|b| Done::plain(Out::ok(json!({ "ok": true, "banner": b, "government": self.government(t) })))),
             ("POST", "join") => self.join(c.source, c.body, t).map(Done::plain),
             ("POST", "register/begin") => self.register_begin(c.source, c.body, c.origin, t).map(Done::plain),
             ("POST", "register/finish") => self.register_finish(c.source, c.ip, ua, c.body, c.origin, t).map(Done::plain),
@@ -2315,13 +2339,16 @@ impl Console {
             ("POST", "join/totp/begin") => self.join_totp_begin(c.source, c.body, t).map(Done::plain),
             ("POST", "join/totp/finish") => self.join_totp_finish(c.source, c.ip, ua, c.body, c.origin, t).map(Done::plain),
             ("POST", "login/begin") => self.login_begin(c.source, c.body, c.origin, t).map(Done::plain),
-            ("POST", "login/password") => self.login_password(c.source, c.ip, ua, c.body, c.origin, t).map(Done::plain),
-            ("POST", "login/set-password") => self.login_set_password(c.source, c.ip, ua, c.body, c.origin, t).map(Done::plain),
-            ("POST", "login/totp") => self.login_totp(c.source, c.ip, ua, c.body, c.origin, t).map(Done::plain),
-            ("POST", "login/finish") => self.login_finish(c.source, c.ip, ua, c.body, c.origin, t).map(Done::plain),
+            // DOD-1 12a item 5: every failed sign-in step is audited with its method
+            ("POST", "login/password") => self.signin_step("password", c, self.login_password(c.source, c.ip, ua, c.body, c.origin, t)),
+            ("POST", "login/set-password") => self.signin_step("set-password", c, self.login_set_password(c.source, c.ip, ua, c.body, c.origin, t)),
+            ("POST", "login/totp") => self.signin_step("totp", c, self.login_totp(c.source, c.ip, ua, c.body, c.origin, t)),
+            ("POST", "login/finish") => self.signin_step("passkey", c, self.login_finish(c.source, c.ip, ua, c.body, c.origin, t)),
+            // DOD-1 12a item 6: audited inside (method `smartcard`)
+            ("POST", "login/smartcard") => self.login_smartcard(c.r.card, c.source, c.ip, ua, c.body, c.origin, t).map(Done::plain),
             ("POST", "recover/begin") => self.recover_begin(c.source, c.body, t).map(Done::plain),
             ("POST", "recover/finish") => self.recover_finish(c.source, c.ip, c.body, t).map(Done::plain),
-            ("POST", "logout") => Ok(Done::plain(self.logout(c.who()?, c.ip))),
+            ("POST", "logout") => Ok(Done::plain(self.logout(c.who()?, c.ip, t))),
             ("GET", "overview") => Ok(Done::plain(self.overview(c.who()?, t))),
             ("GET", "search") => self.search(c.who()?, c.q("q").unwrap_or(""), t).map(Done::plain),
             ("POST", "stepup/begin") => self.stepup_begin(c.who()?, c.body, c.origin, t).map(Done::plain),
@@ -2332,6 +2359,7 @@ impl Console {
             ("POST", "settings/sign-in") => self.settings_sign_in(c.who()?, c.params, t),
             ("POST", "settings/banner") => self.settings_banner(c.params),
             ("POST", "settings/aaguids") => self.settings_aaguids(c.who()?, c.params, t),
+            ("POST", "settings/smartcard") => self.settings_smartcard(c.who()?, c.params, t),
             ("POST", "settings/mds") => self.settings_mds(c.params, t),
             ("POST", "settings/email") => self.settings_email(c.who()?, c.params, t),
             ("POST", "settings/email/test") => self.settings_email_test(c.who()?, t),
@@ -2438,9 +2466,11 @@ impl Console {
         Out::ok(json!({
             "ok": true, "user": user, "origin": self.origin(), "product": self.product_word(), "profile": s.profile.as_str(),
             "relay": { "host": self.cfg.host, "version": env!("CARGO_PKG_VERSION") },
-            "sections": sections, "idle": { "minutes": s.idle_minutes_now(), "maxHours": s.max_hours_now() },
+            "sections": sections, "idle": { "minutes": self.idle_minutes(&s, t), "maxHours": s.max_hours_now() }, "government": self.government(t),
             "pages": pages, "locked": locked, "securityActions": security,
             "license": { "state": lic.state.as_str(), "problem": lic.problem }, "bootstrap": bootstrap,
+            // DOD-1 12a item 6: the sign-in page offers the smart card button.
+            "smartcard": s.smartcard.is_some(),
         }))
     }
 

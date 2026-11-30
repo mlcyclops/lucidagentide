@@ -669,6 +669,12 @@ pub struct Pc {
     ca_file: String,
     /// Where the root's CRL is.
     pub(crate) crl_files: Vec<PathBuf>,
+    /// DOD-1 1: relay.json `government`.
+    pub(crate) government: bool,
+    /// DOD-1 8: the CRL file new connections check when it exists (`crl_path`), for `revocation`.
+    crl_in_force: Option<PathBuf>,
+    /// DOD-1 1: `government.mismatch` is logged (once per change).
+    mismatch_logged: bool,
     minimums: Option<Minimums>,
     store: Option<op::Store>,
     /// AI-1 2: the org AI maps (rebuilt from `ext["ai"]["maps"]` like the policy store).
@@ -702,6 +708,9 @@ impl Pc {
             license_edition: String::new(),
             ca_file: String::new(),
             crl_files: Vec::new(),
+            government: false,
+            crl_in_force: None,
+            mismatch_logged: false,
             minimums: None,
             store: None,
             ai_maps: None,
@@ -732,10 +741,47 @@ impl Hub {
         st.pc.ca_file = s.client_ca.clone();
         let root_part = crl_parts(s).map(|(root, _)| root);
         st.pc.crl_files = [(!s.crl.is_empty()).then(|| PathBuf::from(&s.crl)), root_part, crl_path(s)].into_iter().flatten().collect();
+        st.pc.government = s.government;
+        st.pc.crl_in_force = crl_path(s);
         st.pc.store = None;
         st.pc.ai_maps = None;
         st.pc.maps = None;
         st.pc.signer = self.signer.clone();
+    }
+
+    /// DOD-1 1: relay.json `government` differs from the signer policy held; `government.mismatch` is logged when
+    /// it starts (and the end when it is fixed).
+    pub fn pc_government_mismatch(&self) -> bool {
+        let mut st = self.st.lock();
+        let policy = st.pc_signer_policy();
+        let mismatch = crate::meet_tls::government_mismatch(st.pc.government, policy.as_ref());
+        if mismatch != st.pc.mismatch_logged {
+            st.pc.mismatch_logged = mismatch;
+            if mismatch {
+                log_warn(&format!("{}: relay.json government={} differs from the signer policy; refusing to serve until fixed", crate::meet_tls::GOV_MISMATCH, st.pc.government));
+            } else {
+                log_warn(&format!("{}: fixed, serving again", crate::meet_tls::GOV_MISMATCH));
+            }
+        }
+        mismatch
+    }
+
+    /// DOD-1 12a: the root-signed signer policy this relay holds (null without one), for the console's banner.
+    pub fn pc_signer_policy_value(&self) -> Value {
+        self.st.lock().pc_part().get("signer_policy").cloned().unwrap_or(Value::Null)
+    }
+
+    /// DOD-1 8, 10: the `/healthz` (and console) `revocation` (`fresh`, `stale`, `none`) and `fips` (runtime).
+    pub fn pc_health_fields(&self) -> [(&'static str, Value); 3] {
+        let (path, government) = {
+            let st = self.st.lock();
+            (st.pc.crl_in_force.clone(), st.pc.government)
+        };
+        [
+            ("government", Value::Bool(government)),
+            ("revocation", Value::from(crate::meet_tls::revocation_state(path.as_deref(), pj::now() as i64))),
+            ("fips", Value::Bool(crate::server::fips_mode())),
+        ]
     }
 
     /// AI-1 1.5: the organization size: the installed license's `edition`, else relay.json `license_edition`; None
@@ -3834,5 +3880,45 @@ mod tests {
         assert!(hub.pc_holds_commit_api(prepare("h_0000000000000001")).unwrap().1);
         assert!(std::fs::read_to_string(dir.join(STATE_FILE)).unwrap().contains("h_0000000000000001"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn dod1_hub(government: bool, crl: &str) -> Hub {
+        let hub = Hub::new(None, &[], 168.0, 30.0, 365.0, None, std::sync::Arc::new(crate::meet_console::LinkStats::new()));
+        let dir = crate::meet_tls::testpki::dir("dod1-hub");
+        hub.pc_configure(&m::Settings { government, crl: crl.into(), state_dir: dir.to_string_lossy().into(), ..m::Settings::default() });
+        hub
+    }
+
+    /// DOD-1 1: a relay whose `government` differs from the signer policy it holds refuses to serve until fixed.
+    #[test]
+    fn dod1_a_government_mismatch_refuses_to_serve_until_fixed() {
+        let hub = dod1_hub(true, "");
+        assert!(!hub.pc_government_mismatch(), "no signer policy held yet");
+        hub.st.lock().pc_part().insert("signer_policy".into(), json!({"v": 3}));
+        assert!(hub.pc_government_mismatch());
+        hub.st.lock().pc_part().insert("signer_policy".into(), json!({"v": 4, "government": true}));
+        assert!(!hub.pc_government_mismatch(), "fixed");
+        // a relay outside the profile with a version 3 policy is unchanged
+        let plain = dod1_hub(false, "");
+        plain.st.lock().pc_part().insert("signer_policy".into(), json!({"v": 3}));
+        assert!(!plain.pc_government_mismatch());
+        plain.st.lock().pc_part().insert("signer_policy".into(), json!({"v": 4, "government": true}));
+        assert!(plain.pc_government_mismatch());
+    }
+
+    /// DOD-1 8, 10: `/healthz` reports `government`, `revocation` and `fips`.
+    #[test]
+    fn dod1_healthz_reports_revocation_and_fips() {
+        let none = dod1_hub(false, "").health();
+        assert_eq!(Value::Object(none), json!({"ok": true, "government": false, "revocation": "none", "fips": cfg!(feature = "fips")}));
+        let ca = crate::meet_tls::testpki::Ca::new("Lucid Meet CA");
+        let t = pj::now() as i64;
+        let d = crate::meet_tls::testpki::dir("dod1-healthz");
+        let (fresh, stale) = (d.join("fresh.pem"), d.join("stale.pem"));
+        std::fs::write(&fresh, ca.crl_pem(t - 300, t + 86_400, &[], None)).unwrap();
+        std::fs::write(&stale, ca.crl_pem(t - 864_000, t - 86_400, &[], None)).unwrap();
+        assert_eq!(dod1_hub(true, &fresh.to_string_lossy()).health()["revocation"], "fresh");
+        assert_eq!(dod1_hub(true, &stale.to_string_lossy()).health()["government"], true);
+        assert_eq!(dod1_hub(true, &stale.to_string_lossy()).health()["revocation"], "stale");
     }
 }

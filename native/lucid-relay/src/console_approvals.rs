@@ -112,6 +112,7 @@ fn summary(action: &str, target: &str, params: &Value) -> String {
         "settings.two-person" => "Stop requiring a second admin".to_owned(),
         "settings.sign-in" => "Change sign-in settings".to_owned(),
         "settings.aaguids" => "Change the approved security keys".to_owned(),
+        "settings.smartcard" => "Change smart card sign-in".to_owned(),
         "settings.email" => "Turn email off".to_owned(),
         "license.install" => format!("Install the license {target}"),
         "spokes.block" | "meet.block" => format!("Block {target} on this relay for {} hours", params.get("hours").and_then(Value::as_i64).unwrap_or(0)),
@@ -261,6 +262,7 @@ impl Console {
             "settings.two-person" => self.run_two_person(params),
             "settings.sign-in" => self.run_sign_in(params),
             "settings.aaguids" => self.run_aaguids(params),
+            "settings.smartcard" => self.run_smartcard(params),
             "settings.email" => {
                 self.set_mail(crate::console_mail::MailConfig::off(), t)?;
                 Ok(json!({ "ok": true }))

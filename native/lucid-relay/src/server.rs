@@ -301,6 +301,7 @@ async fn handle(relay: Arc<Relay>, req: hyper::Request<Incoming>, peer: SocketAd
             body: &text,
             dialed: &dialed,
             host_ok,
+            card: &[],
         };
         return console_response(console.http(&r, t));
     }
@@ -365,6 +366,21 @@ pub fn fips_check() -> Result<(), String> {
 #[cfg(not(feature = "fips"))]
 pub fn fips_check() -> Result<(), String> {
     Ok(())
+}
+
+pub const GOV_NOT_FIPS: &str = "government profile: this relay is not a FIPS build";
+
+/// DOD-1 10: the government profile requires a `fips` build (`fips_build`: `cfg!(feature = "fips")`).
+pub fn government_fips(government: bool, fips_build: bool) -> Result<(), String> {
+    if government && !fips_build {
+        return Err(GOV_NOT_FIPS.into());
+    }
+    Ok(())
+}
+
+/// DOD-1 10: whether AWS-LC runs its FIPS module now (the `/healthz` and console `fips`).
+pub fn fips_mode() -> bool {
+    aws_lc_rs::try_fips_mode().is_ok()
 }
 
 /// What one listener allows: connections served at once (one more is dropped unread), and how long a TLS handshake
@@ -924,6 +940,14 @@ mod tests {
     fn a_fips_build_runs_in_fips_mode() {
         // Without the feature there is nothing to check; with it, this test runs on the FIPS module in FIPS mode.
         assert_eq!(fips_check(), Ok(()));
+    }
+
+    #[test]
+    fn dod1_the_government_profile_requires_a_fips_build() {
+        assert_eq!(government_fips(true, false), Err(GOV_NOT_FIPS.to_string()));
+        assert_eq!(government_fips(true, true), Ok(()));
+        assert_eq!(government_fips(false, false), Ok(()), "others unchanged");
+        assert_eq!(fips_mode(), cfg!(feature = "fips"), "the runtime report follows the build");
     }
 
     use crate::log::Logger;

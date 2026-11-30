@@ -52,6 +52,8 @@ const ACCOUNT_BY: &str = "account-signin";
 const ACCOUNT_REASON: &str = "approved by the console: password sign-in";
 const ACCOUNT_LABEL_MAX: usize = 64;
 const ACCOUNT_OFF: &str = "Password sign-in is off: import it with lucid-relay console meet-accounts import.";
+/// DOD-1 2 (the signer's words): no password sign-in, invites or seeds in the government profile.
+pub const GOVERNMENT_REFUSED: &str = "government profile: enroll with your smart card or your organization's sign-in";
 const ACCOUNT_INVITE_SUBJECT: &str = "You're invited to Lucid Meet";
 const ACCOUNT_RESET_SUBJECT: &str = "Lucid Meet: set a new password";
 const AUTO_APPROVE_MAX: usize = 5;
@@ -630,6 +632,8 @@ struct Relay {
     /// One move at a time.
     moving: Mutex<()>,
     session: Mutex<String>,
+    /// The root-signed signer policy the relay's last `hello` carried (DOD-1 1), unchecked; Null before one.
+    signer_policy: Mutex<Value>,
 }
 
 /// Why an admin call stopped: the node in use does not serve, so another may (the refusal, the active node's id
@@ -696,6 +700,7 @@ impl Relay {
             held: Mutex::new(held),
             moving: Mutex::new(()),
             session: Mutex::new(String::new()),
+            signer_policy: Mutex::new(Value::Null),
         }
     }
 
@@ -708,6 +713,7 @@ impl Relay {
         if session.is_empty() {
             let (status, data) = answer_of(t.call("POST", "/v1/hello", Some(&json!({}))))?;
             let data = relay_checked(status, data).map_err(Stop::Refused)?;
+            *self.signer_policy.lock() = data.get("signer_policy").cloned().unwrap_or(Value::Null);
             *session = str_or(data.get("session"));
             if session.is_empty() {
                 return Err(Stop::Refused(refuse(502, "The relay did not open a session.")));
@@ -1382,6 +1388,32 @@ impl Accounts {
         self.settings.as_ref().map(AccountSettings::console_email).unwrap_or_default()
     }
 
+    /// DOD-1 1: the signer policy of the relay's last `hello`, signed by the console's Meet root, says government
+    /// (false before the console opened a relay session; the signer refuses seeds itself in that profile).
+    pub fn government(&self) -> bool {
+        self.signer_terms().is_some_and(|t| t.government)
+    }
+
+    /// The terms of the signer policy of the relay's last `hello`, when the console's Meet root signed it.
+    pub fn signer_terms(&self) -> Option<crate::meet_org_policy::SignerTerms> {
+        let (policy, root) = self.held_signer_policy();
+        crate::meet_org_policy::verified_terms(&policy?, &[root?])
+    }
+
+    /// The signer policy of the relay's last `hello` (unchecked) and the console's Meet root.
+    pub fn held_signer_policy(&self) -> (Option<Obj>, Option<Cert>) {
+        let policy = self.relay.as_ref().and_then(|r| r.signer_policy.lock().as_object().cloned());
+        (policy, self.root.clone())
+    }
+
+    /// DOD-1 2: a government deployment has no password accounts, invites or seeds.
+    fn refuse_government(&self) -> Result<(), Refusal> {
+        if self.government() {
+            return Err(refuse(403, GOVERNMENT_REFUSED));
+        }
+        Ok(())
+    }
+
     fn relay_admin(&self, method: &str, path: &str, body: Option<Value>) -> Result<Value, Refusal> {
         let relay = self.relay.as_ref().ok_or_else(|| refuse(502, "The console's relay certificate cannot be read."))?;
         let before = relay.using().0;
@@ -1444,6 +1476,7 @@ impl Accounts {
     /// One seed through the relay and the certificate server, as a v3 invite (origin issuer).
     fn seed(&self, name: &str, email: &str, days: i64) -> Result<Seed, Refusal> {
         let s = self.settings.as_ref().ok_or_else(|| refuse(409, ACCOUNT_OFF))?;
+        self.refuse_government()?;
         let device = self.device_key()?;
         let seed_key = Key::generate(Curve::P256).map_err(|e| refuse(502, e))?;
         let csr = seed_csr(&seed_key, name, email).map_err(|e| refuse(502, e))?;
@@ -1713,6 +1746,7 @@ impl Accounts {
     /// 15 minutes (423).
     pub fn signin(self: &Arc<Self>, b: &Obj, address: &str) -> Result<Value, Refusal> {
         self.limits.hit(address, self.now())?;
+        self.refuse_government()?;
         let platform = str_or(b.get("platform")).trim().to_lowercase();
         let word = match platform.as_str() {
             "computer" => "Computer",
@@ -2057,6 +2091,7 @@ impl Accounts {
         if !self.enabled() {
             return Err(refuse(409, ACCOUNT_OFF));
         }
+        self.refuse_government()?;
         let (name, email) = check_person(b.get("name"), b.get("email"))?;
         if email == self.console_email() {
             return Err(refuse(400, "That address is the console itself."));
@@ -2565,11 +2600,13 @@ mod tests {
         standby: Mutex<Option<&'static str>>,
         /// What `GET /v1/relays` answers: (status, directory wire or null).
         relays: Mutex<(u16, Value)>,
+        /// The signer policy `POST /v1/hello` carries (null: none).
+        signer_policy: Mutex<Value>,
     }
 
     impl FakeRelay {
         fn new(ca_key: Key, ca_der: Vec<u8>, device_spki: Vec<u8>) -> FakeRelay {
-            FakeRelay { ca_key, ca_der, device_spki, pending: Mutex::default(), devices: Mutex::default(), approved: Mutex::default(), calls: Mutex::default(), down: Mutex::new(false), standby: Mutex::new(None), relays: Mutex::new((200, Value::Null)) }
+            FakeRelay { ca_key, ca_der, device_spki, pending: Mutex::default(), devices: Mutex::default(), approved: Mutex::default(), calls: Mutex::default(), down: Mutex::new(false), standby: Mutex::new(None), relays: Mutex::new((200, Value::Null)), signer_policy: Mutex::new(Value::Null) }
         }
 
         fn routes_called(&self) -> Vec<String> {
@@ -2600,7 +2637,7 @@ mod tests {
                 assert_eq!(session.as_deref(), Some("s1"), "every admin call carries the session");
             }
             Ok(match route {
-                "/v1/hello" => (200, json!({ "session": "s1", "admin": true })),
+                "/v1/hello" => (200, json!({ "session": "s1", "admin": true, "signer_policy": f.signer_policy.lock().clone() })),
                 "/v1/admin/invite" => {
                     let csr_pem = b["seed_csr_pem"].as_str().unwrap();
                     let csr_der = crate::der::pem_blocks(csr_pem, "CERTIFICATE REQUEST").remove(0);
@@ -2905,6 +2942,40 @@ https://lucidhubmeeting.emertins.com:8443/meet/signin\n";
         let out = invite(&w, "John Lopez", "john@example.com");
         join(&w, &token_of(&out), "john", "a long sentence I remember").unwrap();
         w
+    }
+
+    /// DOD-1 2: once the relay's hello carries a root-signed government signer policy, password sign-in, invites and
+    /// seeds are refused with the signer's words; a policy signed by another key changes nothing.
+    #[test]
+    fn a_government_relay_refuses_passwords_invites_and_seeds() {
+        let w = with_account("acct-government");
+        let signed = |key: &Key, government: bool| {
+            let mut p = obj(json!({ "v": 4, "government": government, "intermediate_serial": "1a" }));
+            let body = crate::meet_org_policy::signer_policy_body(&p);
+            p.insert("policy_sig".into(), json!(crate::meet_json::b64(&key.sign(body.as_bytes()).unwrap())));
+            Value::Object(p)
+        };
+        let fresh = |w: &World| accounts_on(&w.dir, settings(&der_to_pem(&w.relay.ca_der)), &w.relay, &w.peer, &w.device, &w.host, &w.clock);
+        // signed by another key: not government
+        *w.relay.signer_policy.lock() = signed(&Key::generate(Curve::P256).unwrap(), true);
+        let w = World { a: fresh(&w), ..w };
+        assert!(signin(&w, "john", "a long sentence I remember").is_ok());
+        assert!(!w.a.government());
+        // government false: not government
+        *w.relay.signer_policy.lock() = signed(&w.relay.ca_key, false);
+        let w = World { a: fresh(&w), ..w };
+        assert!(signin(&w, "john", "a long sentence I remember").is_ok());
+        assert!(!w.a.government());
+        // the root says government
+        *w.relay.signer_policy.lock() = signed(&w.relay.ca_key, true);
+        let w = World { a: fresh(&w), ..w };
+        assert!(!w.a.government(), "nothing is known before a session");
+        let _ = signin(&w, "john", "a long sentence I remember");
+        assert!(w.a.government());
+        let gov = refuse(403, GOVERNMENT_REFUSED);
+        assert_eq!(signin(&w, "john", "a long sentence I remember").unwrap_err(), gov);
+        assert_eq!(w.a.invite(&obj(json!({ "name": "Ann Lee", "email": "ann@example.com" })), "admin@emertins.com").unwrap_err(), gov);
+        assert_eq!(w.a.seed("Ann Lee", "ann@example.com", 7).err().unwrap(), gov);
     }
 
     #[test]
