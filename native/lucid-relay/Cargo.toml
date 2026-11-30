@@ -74,3 +74,10 @@ opt-level = 3
 lto = true
 codegen-units = 1
 strip = true
+
+# Lab relays run the dev-license feature, which refuses builds without debug assertions (license.rs). This profile is
+# release-optimized with debug assertions kept on, so lab relays are not the ~3.5x slower unoptimized dev build:
+#   cargo build --profile lab --locked --features dev-license   (binary in target/lab/)
+[profile.lab]
+inherits = "release"
+debug-assertions = true
