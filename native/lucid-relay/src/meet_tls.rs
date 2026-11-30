@@ -116,6 +116,60 @@ pub fn government_start(s: &Settings, fips_build: bool) -> Result<(), String> {
     Ok(())
 }
 
+/// The security event, audit action and attention kind of a government relay refused for a media server without
+/// relay.json `sfu_ca`.
+pub const SFU_CA_MISSING: &str = "sfu.ca-missing";
+pub const SFU_CA_MISSING_KIND: &str = "sfu-ca-missing";
+/// The relay's own record `{at, config}` of its last `sfu.ca-missing` refusal (0600), read by `sfu_ca_attention`.
+pub const SFU_CA_REFUSED_FILE: &str = "sfu-ca-refused.json";
+
+/// What the admin reads when a government relay refuses to start for a media server without `sfu_ca`.
+pub fn sfu_ca_missing_words(config: &str) -> String {
+    format!(
+        "sfu.ca-missing: this relay will not start. The government profile is on (relay.json government) and the media server (sfu_url) has no organization roots, so its certificate cannot be trusted (public roots are not trusted in this profile). Fix it in {config}: set sfu_ca to a PEM file of the CA certificates that sign the media server's certificate, or rerun install-livekit.sh with SFU_CA=<file>, or remove sfu_url to run without large calls. Then start the relay again."
+    )
+}
+
+/// DOD-1, at every start before any port opens: a government relay with a media server (`sfu_url`) needs `sfu_ca`.
+/// Refused: `sfu.ca-missing` in the security log (error) and the relay's own audit chain, the refusal in
+/// `<state>/sfu-ca-refused.json` (the attention item `sfu-ca-missing` at the next start that passes), and exit 78.
+/// `config` is relay.json's path, `t` in ms.
+pub fn sfu_ca_start(s: &Settings, config: &str, logger: &crate::log::Logger, t: i64) -> Result<(), crate::server::StartRefused> {
+    if !s.government || s.sfu_url.trim().is_empty() || !s.sfu_ca.trim().is_empty() {
+        return Ok(());
+    }
+    let fields = crate::log::Fields::new().with("config", config);
+    logger.security(SFU_CA_MISSING, &fields, crate::log::Level::Error);
+    if !s.state_dir.is_empty() {
+        let dir = Path::new(&s.state_dir);
+        let (mut audit, _) = crate::console_audit::Audit::open(dir, t);
+        let mut r = crate::console_audit::Record::new("relay", SFU_CA_MISSING, "refused");
+        r.detail = serde_json::json!({ "config": config });
+        if let Err(e) = audit.append(t, &r) {
+            logger.ops("audit.append-failed", &crate::log::Fields::new().with("why", e), crate::log::Level::Error);
+        }
+        let record = serde_json::json!({ "at": t, "config": config }).to_string();
+        if let Err(e) = crate::store::write_private(&dir.join(SFU_CA_REFUSED_FILE), record.as_bytes()) {
+            logger.ops(SFU_CA_MISSING, &crate::log::Fields::new().with("why", e.to_string()), crate::log::Level::Error);
+        }
+    }
+    Err(crate::server::StartRefused::config(sfu_ca_missing_words(config)))
+}
+
+/// The attention item `sfu-ca-missing` (`{date (ms), config}`), raised at every start that passes after a refusal
+/// until dismissed; None without a refusal on record.
+pub fn sfu_ca_attention(state_dir: &Path) -> Option<serde_json::Value> {
+    let v: serde_json::Value = serde_json::from_slice(&std::fs::read(state_dir.join(SFU_CA_REFUSED_FILE)).ok()?).ok()?;
+    let at = v.get("at").and_then(serde_json::Value::as_i64)?;
+    let config = v.get("config").and_then(serde_json::Value::as_str).unwrap_or_default();
+    Some(serde_json::json!({ "kind": SFU_CA_MISSING_KIND, "severity": "bad", "args": { "date": at, "config": config }, "go": "#/overview" }))
+}
+
+/// Dismissing `sfu-ca-missing` deletes the record; false when there was none.
+pub fn dismiss_sfu_ca_refused(state_dir: &Path) -> bool {
+    std::fs::remove_file(state_dir.join(SFU_CA_REFUSED_FILE)).is_ok()
+}
+
 /// Section 1: whether relay.json `government` differs from the signer policy held (none held: no mismatch yet).
 pub fn government_mismatch(setting: bool, signer_policy: Option<&Obj>) -> bool {
     signer_policy.is_some_and(|p| crate::meet_org_policy::signer_policy_government(&serde_json::Value::Object(p.clone())) != setting)
@@ -1059,8 +1113,9 @@ pub fn client_config(ca_file: Option<&str>, client: Option<(&str, &str)>) -> Res
 
 /// Most certificates relay.json `sfu_ca` may hold.
 pub const SFU_CA_MAX: usize = 8;
-/// Large calls refuse with this in the government profile when relay.json has `sfu_url` (wss) but no `sfu_ca`.
-pub const GOV_NO_SFU_CA: &str = "government profile: large calls need relay.json sfu_ca (the CA that signs the media server's certificate); public roots are not trusted";
+/// `sfu_client_config` with no root at all (the government profile without `sfu_ca`; `sfu_ca_start` refuses that
+/// start first, so this only backs it up).
+pub const GOV_NO_SFU_CA: &str = "relay settings: the government profile trusts only sfu_ca, and sfu_ca is not set";
 
 /// relay.json `sfu_ca` checked at start: the PEM text of 1 to SFU_CA_MAX CA certificates (roots or intermediates),
 /// with their DER; Err says why in words for the operator.
@@ -1634,7 +1689,7 @@ mod tests {
         // an intermediate alone is enough (the server sends only its leaf)
         let by_inter = sfu_client_config(&[inter.der.clone()], false).unwrap();
         sfu_handshake(&by_inter, "sfu.acme.test", &chain[..1], &key).unwrap();
-        // the government profile: sfu_ca only; a server of another CA is refused, nothing at all refuses large calls
+        // the government profile: sfu_ca only; a server of another CA is refused; no root at all is a settings error
         let gov = sfu_client_config(&[root.der.clone()], true).unwrap();
         sfu_handshake(&gov, "sfu.acme.test", &chain, &key).unwrap();
         let other = Ca::new("Someone Else");
@@ -1733,6 +1788,30 @@ mod tests {
         // a relay outside the profile is unchanged: no CRL and no fips build still start
         let plain = Settings { government: false, ..none };
         assert_eq!(government_start(&plain, false), Ok(()));
+    }
+
+    #[test]
+    fn dod1_a_government_relay_with_a_media_server_does_not_start_without_sfu_ca() {
+        let logger = crate::log::Logger::capture("relay", Box::new(|_, _| {}));
+        let config = "/etc/lucid-meet/relay.json";
+        let t = now() * 1000;
+        let gov = Settings { sfu_url: "wss://sfu.acme.test:7443".into(), ..gov_settings("dod1-sfu-ca", None) };
+        let state = PathBuf::from(&gov.state_dir);
+        let refused = sfu_ca_start(&gov, config, &logger, t).unwrap_err();
+        assert_eq!(refused.status, crate::server::EXIT_CONFIG);
+        assert_eq!(refused.words, sfu_ca_missing_words(config));
+        for words in ["government profile is on", "no organization roots", "set sfu_ca", "SFU_CA=<file>", "remove sfu_url", config] {
+            assert!(refused.words.contains(words), "{words}");
+        }
+        // recorded for the attention item at the next start that passes, until dismissed
+        let item = sfu_ca_attention(&state).unwrap();
+        assert_eq!((item["kind"].as_str(), &item["args"]["date"], item["args"]["config"].as_str()), (Some(SFU_CA_MISSING_KIND), &serde_json::json!(t), Some(config)));
+        assert!(dismiss_sfu_ca_refused(&state) && sfu_ca_attention(&state).is_none());
+        // passes: with sfu_ca, without a media server, outside the government profile
+        assert!(sfu_ca_start(&Settings { sfu_ca: "/etc/lucid-meet/sfu-ca.pem".into(), ..gov.clone() }, config, &logger, t).is_ok());
+        assert!(sfu_ca_start(&Settings { sfu_url: String::new(), ..gov.clone() }, config, &logger, t).is_ok());
+        assert!(sfu_ca_start(&Settings { government: false, ..gov.clone() }, config, &logger, t).is_ok());
+        assert!(sfu_ca_attention(&state).is_none(), "a start that passes writes no refusal");
     }
 
     #[test]

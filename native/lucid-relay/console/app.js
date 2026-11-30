@@ -1571,6 +1571,7 @@
     "meet-ca.crl-number-ceiling": "That revocation list's number is too high to follow, so this console did not sign a newer one. Decide which signer stays.",
     "deploy.remove-signer-note": "This relay can still reach the certificate server at <url> until its certificate there ends (<date>), because that server is not marked as checking revocation. Remove the host's address from the server's allowed relays now.",
     "attention.profile-lock-refused": "<relay> refused to start on <date> because its configuration said <configured> while the host is locked to the High profile.",
+    "attention.sfu-ca-missing": "<relay> refused to start on <date> because its government profile is on and its media server has no organization roots. In <config>, set sfu_ca to the CA certificates that sign the media server's certificate (or remove sfu_url), then start it again.",
     "meet-ca.crl-not-pushed": "<relay> trusts this CA but does not take revocation lists from this console (<why>).",
     "meet-ca.crl-fixed": "its crl setting names a fixed file",
     "meet-ca.crl-none": "it checks no revocation list yet; turning one on would change who it accepts",

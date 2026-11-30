@@ -84,23 +84,15 @@ pub(super) struct Cfg {
     ca: String,
     /// The government profile: only `sfu_ca` is trusted (grants say `ca_only: true`).
     ca_only: bool,
-    /// The TLS client for a wss media server (built at start); Err refuses large calls with its words.
-    tls_client: Result<Arc<rustls::ClientConfig>, String>,
+    /// The TLS client for a wss media server (built at start; None for ws://).
+    tls_client: Option<Arc<rustls::ClientConfig>>,
 }
 
 impl Cfg {
     /// Unit tests: a media server nobody listens on (key `k`, secret `s`).
     #[cfg(test)]
     pub(super) fn test_plain() -> Cfg {
-        Cfg { url: "ws://127.0.0.1:9".into(), host: "127.0.0.1".into(), port: 9, tls: false, key: "k".into(), secret: b"s".to_vec(), threshold: 9, max: 100, ca: String::new(), ca_only: false, tls_client: Err("ws".into()) }
-    }
-
-    /// Why large calls refuse now (a government relay with a wss media server and no `sfu_ca`), None when they may run.
-    fn refused(&self) -> Option<&str> {
-        match &self.tls_client {
-            Err(why) if self.tls => Some(why),
-            _ => None,
-        }
+        Cfg { url: "ws://127.0.0.1:9".into(), host: "127.0.0.1".into(), port: 9, tls: false, key: "k".into(), secret: b"s".to_vec(), threshold: 9, max: 100, ca: String::new(), ca_only: false, tls_client: None }
     }
 
     /// PH-1: the API key LiveKit names as a webhook's `iss`, and the secret it signs webhooks with.
@@ -199,8 +191,8 @@ fn twirp(cfg: &Cfg, service: &str, body: &Obj, grants: Obj) -> (Option<u16>, Opt
     let data = pj::dumps(&Value::Object(body.clone()));
     let sent = if cfg.tls {
         match &cfg.tls_client {
-            Ok(tls) => meet_tls::https_request(tls, &cfg.host, cfg.port, CALL_TIMEOUT, "POST", &path, &headers, Some(data.as_bytes()), &|_: &[u8]| Ok(())),
-            Err(_) => Err(Err("SSLError".to_string())),
+            Some(tls) => meet_tls::https_request(tls, &cfg.host, cfg.port, CALL_TIMEOUT, "POST", &path, &headers, Some(data.as_bytes()), &|_: &[u8]| Ok(())),
+            None => Err(Err("SSLError".to_string())),
         }
     } else {
         meet_tls::http_request(&cfg.host, cfg.port, CALL_TIMEOUT, "POST", &path, &headers, Some(data.as_bytes()))
@@ -339,17 +331,11 @@ impl State {
         let most = pj::as_int(Some(&s.sfu_max)).filter(|n| (2..=MAX_LIMIT).contains(n)).ok_or_else(|| format!("relay settings: sfu_max must be a whole number from 2 to {MAX_LIMIT}"))?;
         let threshold = pj::as_int(Some(&s.sfu_threshold)).filter(|n| (2..=most).contains(n)).ok_or_else(|| "relay settings: sfu_threshold must be a whole number from 2 to sfu_max".to_string())?;
         let tls = scheme == "wss";
-        // relay.json `sfu_ca`: extra roots besides the public ones, the only ones in the government profile (fail
-        // closed: no `sfu_ca` there refuses large calls with GOV_NO_SFU_CA)
+        // relay.json `sfu_ca`: extra roots besides the public ones, the only ones in the government profile (a
+        // government relay without it never gets here: `meet_tls::sfu_ca_start` refused the start)
         let (ca, extra) = if s.sfu_ca.trim().is_empty() { (String::new(), Vec::new()) } else { meet_tls::sfu_ca_read(s.sfu_ca.trim())? };
         let ca_only = s.government;
-        let tls_client = if tls { meet_tls::sfu_client_config(&extra, ca_only) } else { Err("ws".into()) };
-        if let (true, Err(why)) = (tls, &tls_client) {
-            if why.as_str() != meet_tls::GOV_NO_SFU_CA {
-                return Err(why.clone());
-            }
-            log_info(&format!("sfu refused={why}"));
-        }
+        let tls_client = if tls { Some(meet_tls::sfu_client_config(&extra, ca_only)?) } else { None };
         let cfg = Cfg {
             url: url.trim_end_matches('/').to_string(),
             host,
@@ -418,10 +404,6 @@ impl State {
             return decided;
         }
         let sfu = if self.stays.contains_key(room) { self.sfu.media.get(room) == Some(&"sfu") } else { !self.sfu_why(room, large).is_empty() };
-        // the government profile without `sfu_ca`: no media server it may trust
-        if let Some(why) = self.sfu.cfg.as_ref().and_then(|c| c.refused()).filter(|_| sfu) {
-            return Err(E::Unavailable(why.to_string()));
-        }
         if sfu && who.guest {
             // WA-1 4.3: a guest with its key, an admission and rules allowing large calls
             let ok = self.guests.rec.get(&guests::guest_id(&who.principal)).is_some_and(|r| !r.key.is_empty() && !r.admission.is_null() && r.rules.as_ref().and_then(|x| x.get("large_calls")).and_then(Value::as_str) != Some("refuse"));
@@ -458,9 +440,6 @@ impl State {
     /// _sfu_grant with the stay's identity format: the stay's first grant fixes it; 403 for a guest in a "legacy"
     /// stay, 409 for a seat without `peer_identity` in a "peer" one; the answer says `identity`.
     fn sfu_media_grant(&mut self, peer_id: &str) -> R<Obj> {
-        if let Some(why) = self.sfu.cfg.as_ref().and_then(|c| c.refused()) {
-            return Err(E::Unavailable(why.to_string()));
-        }
         let room = self.peers[peer_id].room.clone();
         let format = match self.sfu.format.get(&room) {
             Some(f) => *f,
@@ -1073,10 +1052,7 @@ mod tests {
                 assert_eq!(grant.get("ca_only").and_then(Value::as_bool), ca_only);
             }
         }
-        // the government profile with a wss media server and no `sfu_ca`: large calls refuse
-        let h = Hub::new(None, &[], 168.0, 30.0, 365.0, None, Arc::new(LinkStats::new()));
-        h.st.lock().sfu.cfg = Some(Arc::new(Cfg { tls: true, ca_only: true, tls_client: meet_tls::sfu_client_config(&[], true), ..Cfg::test_plain() }));
-        assert_eq!(refusal(h.join("big", &ann, "", false, Some(&new))), meet_tls::GOV_NO_SFU_CA);
+        // (the government profile without `sfu_ca` never starts: meet_tls `sfu_ca_start`)
     }
 
     #[test]

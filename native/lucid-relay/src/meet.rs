@@ -1439,7 +1439,7 @@ pub fn main(argv: &[String]) -> ! {
     let config = config.unwrap_or_else(|| usage("the following arguments are required: --config"));
     VERBOSE.store(verbose, Ordering::Relaxed);
     let settings = Settings::load(&config).unwrap_or_else(|e| die(&e));
-    serve(settings)
+    serve(settings, &config)
 }
 
 /// `--config <relay.json>` (or `--config=`) out of `args`, and the rest in order.
@@ -2014,7 +2014,8 @@ impl Relay {
 
 impl Relay {
     /// AC-2b-D attention items on the relay's own console (and so in its `attention` frame): `profile-lock-refused`
-    /// (6.4) until dismissed, and `fleet-ca-held` `{origin}` (8.7) while the console holds this High relay's CA.
+    /// (6.4) and `sfu-ca-missing` (DOD-1: a government relay refused for a media server without `sfu_ca`) until
+    /// dismissed, and `fleet-ca-held` `{origin}` (8.7) while the console holds this High relay's CA.
     pub fn deploy_attention(&self) -> Vec<Value> {
         let mut out = Vec::new();
         if self.settings.state_dir.is_empty() {
@@ -2022,6 +2023,7 @@ impl Relay {
         }
         let dir = PathBuf::from(&self.settings.state_dir);
         out.extend(crate::server::profile_lock_attention(&dir));
+        out.extend(crate::meet_tls::sfu_ca_attention(&dir));
         let fleet = MEET_FLEETS.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|(d, _)| *d == dir).map(|(_, f)| f.clone());
         if let Some(f) = fleet.filter(|f| f.ca_held.load(Ordering::SeqCst)) {
             let origin = f.origin.lock().clone();
@@ -2071,10 +2073,12 @@ pub fn deploy_start(s: &Settings, lock: &Path) -> Result<bool, crate::server::St
     Ok(!ac1_before && crate::meet_license::has_ac1_state(&dir))
 }
 
-fn serve(settings: Settings) -> ! {
+fn serve(settings: Settings, config: &str) -> ! {
     let audit_by_deploy = deploy_start(&settings, Path::new(crate::server::MEET_PROFILE_LOCK)).unwrap_or_else(|r| r.exit());
     // DOD-1 8, 10: a government relay starts only as a FIPS build and with a CRL source
     crate::meet_tls::government_start(&settings, cfg!(feature = "fips")).unwrap_or_else(|e| die(&e));
+    // and with a media server only when relay.json sfu_ca names the roots that sign its certificate (exit 78)
+    crate::meet_tls::sfu_ca_start(&settings, config, &crate::console_meet::logger(), crate::codec::now_ms()).unwrap_or_else(|r| r.exit());
     let secret = match std::fs::read(&settings.turn_secret_file) {
         Ok(b) => {
             let t = String::from_utf8_lossy(&b).trim_matches(|c: char| c.is_ascii_whitespace()).as_bytes().to_vec();

@@ -4019,8 +4019,8 @@ pub const DEPLOY_ENVS_NEXT: [&str; 4] = ["azure", "aws", "gcp", "windows"];
 /// AC-2b-D 3.4 `deploy.clients` when none are given, and the most allowed.
 pub const CLIENTS_DEFAULT: [&str; 2] = ["0.0.0.0/0", "::/0"];
 pub const CLIENTS_MAX: usize = 16;
-/// AC-2b-D 6.4: the relay attention kinds a relay may push besides AC-1's.
-pub const RELAY_DEPLOY_KINDS: [&str; 1] = ["profile-lock-refused"];
+/// AC-2b-D 6.4 (and DOD-1 `sfu-ca-missing`): the relay attention kinds a relay may push besides AC-1's.
+pub const RELAY_DEPLOY_KINDS: [&str; 2] = ["profile-lock-refused", "sfu-ca-missing"];
 const DAY_MS: i64 = 86_400_000;
 /// AC-2b-D 10: `relay-meet-cert-expiring` at 14 days left, `relay-signer-cert-expiring` at 3, `meet-ca-expiring` 365
 /// days before the CA ends.
