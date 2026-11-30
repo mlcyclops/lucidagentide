@@ -11,7 +11,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { resolve, join } from "node:path";
 import { auditBoxes, MIN_GAP } from "./demo_p_spacing_1.mjs";
 
-const STATES = ["New York", "Pennsylvania", "Illinois", "Ohio", "Georgia", "North Carolina", "Michigan", "New Jersey", "Virginia", "Washington"];
+export const STATES_3 = ["New York", "Pennsylvania", "Illinois", "Ohio", "Georgia", "North Carolina", "Michigan", "New Jersey", "Virginia", "Washington"];
 const RETIRED = "All 50 current Agent Worlds, unlocked instantly";
 const SIZES = [{ name: "wide", width: 1600, height: 1000 }, { name: "narrow", width: 1100, height: 800 }];
 const GATES = "#roleGateSkip, #emailGateSkip, #govGate [data-gov=no], #provChoice [data-prov=later], .coach-card [data-coach-skip]";
@@ -19,7 +19,9 @@ const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 const assert = (ok, message) => { if (!ok) throw new Error(message); };
 const idFor = (name) => `world-${name.toLowerCase().replaceAll(" ", "-")}`;
 
-export async function verifyWorlds3(page, base, outputDir) {
+/** Proves `states` are Coming next release cards among `total` world cards. P-WORLDS.4 reuses it for its ten. */
+export async function verifyComingWorlds(page, base, outputDir, { states = STATES_3, total = 60 } = {}) {
+  const STATES = states;
   await mkdir(outputDir, { recursive: true });
   const results = [];
   const errors = [];
@@ -116,7 +118,7 @@ export async function verifyWorlds3(page, base, outputDir) {
       await click("[data-plg-worlds-more]");
       await until(() => page.$eval("[data-plg-worlds-more]", (e) => e.getAttribute("aria-expanded") === "true"), "Show all did not expand");
       const expanded = await page.$eval("#plgWorldsGrid", (grid) => ({ total: grid.children.length, shown: [...grid.children].filter((e) => e.getClientRects().length > 0).length }));
-      assert(expanded.total === 50 && expanded.shown === 50, `${label}: Show all expected 50 visible worlds, got ${JSON.stringify(expanded)}`);
+      assert(expanded.total === total && expanded.shown === total, `${label}: Show all expected ${total} visible worlds, got ${JSON.stringify(expanded)}`);
       assert(!await page.evaluate((text) => document.querySelector(".plg-drawer")?.textContent.includes(text), RETIRED), `${label}: retired Patron claim still visible`);
       for (const state of STATES) {
         const selector = `[data-plg-card="${idFor(state)}"]`;
@@ -172,7 +174,7 @@ async function main() {
   const browser = await puppeteer.connect({ ...(endpoint ? { browserWSEndpoint: endpoint } : { browserURL }), defaultViewport: null, protocolTimeout: 120000 });
   const page = await browser.newPage();
   try {
-    console.log(JSON.stringify(await verifyWorlds3(page, base, resolve(process.env.LUCID_DEMO_OUTPUT_DIR || "out/demo-p-worlds-3")), null, 2));
+    console.log(JSON.stringify(await verifyComingWorlds(page, base, resolve(process.env.LUCID_DEMO_OUTPUT_DIR || "out/demo-p-worlds-3")), null, 2));
   } finally { await page.close(); await browser.disconnect(); }
 }
 if (process.argv[1]?.endsWith("demo_p_worlds_3.mjs")) main().catch((error) => { console.error(error.stack); process.exitCode = 1; });

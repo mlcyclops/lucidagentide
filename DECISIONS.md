@@ -28918,3 +28918,16 @@ Tests:
 - The Windows transfer kit remains outside the repositories at `D:\LUCID-AGENT-DEPENDANCIES`. Installer digests and recovery instructions accompany it. Credentials and publisher private keys are transferred separately, not bundled.
 
 **Consequences.** Next-release previews remain honest while signed packages and native skill integration can be exercised before a release cut. The beta.2 installer does not contain these new features. Website deployment and source commits are separate from publishing a new desktop release.
+
+## ADR-0704 -- P-WORLDS.4: the next ten state worlds by population (2026-11-29, Accepted)
+
+**Context.** State worlds are built in population order. California, Texas and Florida shipped; ADR-0703 previewed ranks 4 to 13 (New York to Washington). The owner asked for the next ten. The Census Bureau Vintage 2025 state totals (`NST-EST2025-ALLDATA.csv`, July 1, 2025, the 50 states without DC or Puerto Rico) rank them: 14 Arizona, 15 Tennessee, 16 Massachusetts, 17 Indiana, 18 Missouri, 19 Maryland, 20 Colorado, 21 Wisconsin, 22 Minnesota, 23 South Carolina. Vintage 2025 swaps Missouri and Maryland, and Colorado and Wisconsin, relative to Vintage 2024; the set of ten is the same.
+
+**Decision.**
+- Build Arizona, Tennessee, Massachusetts, Indiana, Missouri, Maryland, Colorado, Wisconsin, Minnesota and South Carolina as separate API v2 world sources in the private add-on repository, each forked from a P-WORLDS.3 state world and rewritten end to end: cast, regions, sky, ambient air, throws, storm, commit set piece, options, build sites and a self-contained playable sample game. Stable `world-<state>` IDs and `PLG-WORLD-<STATE>-OTF` lookup keys.
+- Themes stay distinct from neighbors already in the catalog (Maryland is not Virginia's Chesapeake watermen; South Carolina is not Georgia's square or North Carolina's barrier island). No real company marks, team names or living people; no alcohol or tobacco props; cultural traditions (for example sweetgrass basket weaving) are portrayed with care.
+- Show all ten in Plugins as Coming next release among sixty world cards, never purchasable or Sponsor-selectable, with their own loop and poster. The forty released worlds are unchanged.
+- Package QA reuses the P-WORLDS.2 real-UI harness. On a machine without the TechLead 187 publisher key, packages are signed with a throwaway dev key and imported into a QA engine whose worktree trusts that key; that proves the scenes, never the release signature. Release packages are rebuilt and signed with the real publisher key at the release cut.
+- `demo_p_worlds_3.mjs` exports `verifyComingWorlds(page, base, out, { states, total })`; `demo_p_worlds_4.mjs` runs it over the ten new states.
+
+**Consequences.** Twenty state worlds now wait on the next release cut, which must sign and upload twenty packages, create twenty Stripe products and flip `available`. The next population batch (ranks 24 onward: Alabama, Louisiana, Kentucky, ...) follows the same path.

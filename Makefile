@@ -1962,6 +1962,11 @@ demo-P-WORLDS.3: ## P-WORLDS.3 (ADR-0703): ten Coming next release cards, real s
 	$(BUN) test $(TEST_IGNORES) desktop/renderer/plugin_catalog.test.ts desktop/renderer/plugins_flyout.test.ts harness/adr_numbering.test.ts
 	node desktop/scripts/demo_p_worlds_3.mjs
 
+.PHONY: demo-P-WORLDS.4
+demo-P-WORLDS.4: ## P-WORLDS.4 (ADR-0704): the next ten state worlds by population (Arizona to South Carolina) as Coming next release cards among sixty, real served bytes, hit targets and spacing. Requires LUCID_DEMO_ISOLATED=1, LUCID_DEMO_BROWSER_URL and LUCID_DEMO_URL for an isolated QA engine. Package QA: demo-P-WORLDS.2 with LUCID_DEMO_WORLDS listing the ten signed packages.
+	$(BUN) test $(TEST_IGNORES) desktop/renderer/plugin_catalog.test.ts desktop/renderer/plugins_flyout.test.ts harness/adr_numbering.test.ts
+	node desktop/scripts/demo_p_worlds_4.mjs
+
 .PHONY: demo-P-WORLDS.HEAL1
 demo-P-WORLDS.HEAL1: ## P-WORLDS.HEAL1 (ADR-0662): purchased worlds and store plugins survive upgrades and glitches: an install ledger outside plugins/ plus a signed backup per package; at engine start (and GET /api/plugins/health, POST /api/plugins/restore) a missing or damaged install is moved to plugins-quarantine and reinstalled from its backup through every install gate (a tampered backup is refused); what is still missing reinstalls from the store when the account owns it, else the user is told how to restore it
 	$(BUN) test $(TEST_IGNORES) desktop/plugins/restore.test.ts desktop/plugins/install.test.ts desktop/plugins/runtime.test.ts desktop/renderer/plugin_restore.test.ts desktop/renderer/plugins_flyout.test.ts desktop/renderer/viz_worlds.test.ts
