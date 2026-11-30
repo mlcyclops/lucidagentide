@@ -686,8 +686,9 @@ impl State {
     // ── custom emoji ──
 
     fn pa_tell_all(&mut self, event: &Obj) {
+        let mut one = None;
         for s in self.sessions.values_mut() {
-            push(&mut s.seq, &mut s.events, &s.bell, event);
+            push(&mut s.seq, &mut s.events, &s.bell, shared(&mut one, event));
         }
     }
 
@@ -1116,7 +1117,7 @@ mod tests {
     }
 
     fn inbox(h: &Hub, s: &str) -> Vec<Obj> {
-        h.st.lock().sessions[s].events.iter().cloned().collect()
+        h.st.lock().sessions[s].events.iter().map(Queued::answer).collect()
     }
 
     fn peer_of(joined: &Obj) -> String {
@@ -1212,7 +1213,7 @@ mod tests {
         assert_eq!(error(act(&h, &b, &ben, "cohost", None, Some(true))), "say whom to cohost (target)");
         let made = act(&h, &b, &ben, "cohost", Some(&c), Some(true)).unwrap();
         assert_eq!(made["stage"]["cohosts"], json!(["cy@x"]));
-        let heard = h.st.lock().peers[&d].events.back().cloned().unwrap();
+        let heard = h.st.lock().peers[&d].events.back().map(Queued::answer).unwrap();
         assert_eq!((&heard["type"], &heard["why"], &heard["by"]), (&json!("stage"), &json!("cohost"), &json!("ben@x")));
         // a co-organizer has every host power but make_host and cohost
         let lit = act(&h, &c, &cy, "spotlight", Some(&d), None).unwrap();
@@ -1327,7 +1328,7 @@ mod tests {
         let b = peer_of(&h.join(&room, &ben, "", false, None).unwrap());
         let c = peer_of(&h.join(&room, &cy, "", false, None).unwrap());
         assert!(h.st.lock().pa_hosts(&room, &c));
-        let heard = h.st.lock().peers[&b].events.back().cloned().unwrap();
+        let heard = h.st.lock().peers[&b].events.back().map(Queued::answer).unwrap();
         assert_eq!((&heard["type"], &heard["why"], &heard["by"]), (&json!("stage"), &json!("cohost"), &json!("cy@x")));
         let seen = h.attendance(&sc, &cy, &room).unwrap();
         assert_eq!((&seen["sessions"][0]["meeting_id"], &seen["sessions"][0]["title"]), (&json!(room), &json!("Plan")));

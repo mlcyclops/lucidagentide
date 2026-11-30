@@ -812,7 +812,7 @@ mod tests {
     }
 
     fn inbox(h: &Hub, sid: &str, kind: &str) -> Vec<Obj> {
-        h.st.lock().sessions[sid].events.iter().filter(|e| pj::text_of(e, "type") == kind).cloned().collect()
+        h.st.lock().sessions[sid].events.iter().filter(|e| pj::text_of(&e.event, "type") == kind).map(Queued::answer).collect()
     }
 
     fn query(pairs: &[(&str, &str)]) -> Vec<(String, String)> {

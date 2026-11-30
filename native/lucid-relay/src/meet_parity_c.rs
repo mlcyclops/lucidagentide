@@ -1760,7 +1760,7 @@ impl State {
         }
         let mut pair = vec![a.to_string(), b.to_string()];
         pair.sort();
-        let told = with(event, obj([("pair", string_list(&pair))]));
+        let told = Arc::new(with(event, obj([("pair", string_list(&pair))])));
         for (id, who) in archives {
             if !pair.contains(&who.principal) && self.pc_archive_reads(&who, &pair) {
                 if let Some(s) = self.sessions.get_mut(&id) {
@@ -3101,7 +3101,7 @@ impl Hub {
         st.session(session, who)?;
         let s = st.sessions.get_mut(session).expect("session");
         s.last_seen = pj::mono();
-        while s.events.front().map(|e| seq_of(e) <= mark).unwrap_or(false) {
+        while s.events.front().map(|e| e.seq <= mark).unwrap_or(false) {
             s.events.pop_front();
         }
         Ok(obj([("ok", Value::Bool(true))]))

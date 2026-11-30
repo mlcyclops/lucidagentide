@@ -460,10 +460,12 @@ impl State {
             _ => {
                 let pair: Vec<String> = meta.get("pair").and_then(Value::as_array).into_iter().flatten().map(pj::py_str).collect();
                 let (a, b) = (pair.first().cloned().unwrap_or_default(), pair.get(1).cloned().unwrap_or_default());
+                // one copy for each side: `with` names the other person
+                let (mut to_a, mut to_b): (Option<Arc<Obj>>, Option<Arc<Obj>>) = (None, None);
                 for s in self.sessions.values_mut() {
                     if s.who.principal == a || s.who.principal == b {
-                        let other = if s.who.principal == a { &b } else { &a };
-                        push(&mut s.seq, &mut s.events, &s.bell, &with(event, obj([("with", Value::from(other.clone()))])));
+                        let (one, other) = if s.who.principal == a { (&mut to_a, &b) } else { (&mut to_b, &a) };
+                        push(&mut s.seq, &mut s.events, &s.bell, one.get_or_insert_with(|| Arc::new(with(event, obj([("with", Value::from(other.clone()))])))));
                     }
                 }
             }

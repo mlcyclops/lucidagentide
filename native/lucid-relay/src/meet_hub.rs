@@ -361,7 +361,7 @@ pub struct Peer {
     pub who: Identity,
     pub last_seen: f64,
     seq: i64,
-    events: VecDeque<Obj>,
+    events: VecDeque<Queued>,
     /// Rung (under the hub's lock) when `events` grows or the peer goes: its own `/v1/events` polls wait on it, so an
     /// event wakes only them.
     bell: Arc<Condvar>,
@@ -420,7 +420,7 @@ pub struct Session {
     pub since: f64,
     pub last_seen: f64,
     seq: i64,
-    events: VecDeque<Obj>,
+    events: VecDeque<Queued>,
     /// Rung (under the hub's lock) when `events` grows or the session ends: its own inbox polls wait on it.
     bell: Arc<Condvar>,
     pub address: String,
@@ -444,13 +444,45 @@ fn hears_invite(client: &Obj, inv: &Obj) -> bool {
     inv.get("ring") != Some(&Value::Bool(false)) || !pre_nt1(client)
 }
 
+/// One event on a peer's or session's queue: the event as built, once for all of its recipients, and this queue's
+/// `seq` for it, which only a poll's answer writes into the event (`answer`).
+#[derive(Clone)]
+struct Queued {
+    seq: i64,
+    event: Arc<Obj>,
+}
+
+impl Queued {
+    /// The event as a poll answers it: `seq` set as `Obj::insert` sets it, in the place of a `seq` the event has
+    /// (`org_policy`), else last.
+    fn answer(&self) -> Obj {
+        let mut e = Obj::clone(&self.event);
+        e.insert("seq".into(), Value::from(self.seq));
+        e
+    }
+}
+
+/// The events of a queue after `after`. A queue's seqs only rise, so they are its tail. The entries are shared: the
+/// poll builds its answer from them (`answers`) once it let go of the lock.
+fn queued_after(events: &VecDeque<Queued>, after: i64) -> Vec<Queued> {
+    events.range(events.partition_point(|q| q.seq <= after)..).cloned().collect()
+}
+
+/// A poll's `events`.
+fn answers(found: &[Queued]) -> Value {
+    Value::Array(found.iter().map(|q| Value::Object(q.answer())).collect())
+}
+
+/// The event a fan-out shares among its recipients, made at its first one (a fan-out to nobody copies nothing).
+fn shared<'a>(slot: &'a mut Option<Arc<Obj>>, event: &Obj) -> &'a Arc<Obj> {
+    slot.get_or_insert_with(|| Arc::new(event.clone()))
+}
+
 /// One event onto a peer's or session's queue; `bell` is that queue's own (Peer::bell, Session::bell), rung here with
 /// the lock held, so a poll that scanned the queue and then waited cannot miss it.
-fn push(seq: &mut i64, events: &mut VecDeque<Obj>, bell: &Condvar, event: &Obj) {
+fn push(seq: &mut i64, events: &mut VecDeque<Queued>, bell: &Condvar, event: &Arc<Obj>) {
     *seq += 1;
-    let mut e = event.clone();
-    e.insert("seq".into(), Value::from(*seq));
-    events.push_back(e);
+    events.push_back(Queued { seq: *seq, event: Arc::clone(event) });
     while events.len() > QUEUE_KEEP {
         events.pop_front();
     }
@@ -489,7 +521,7 @@ struct Moved {
 
 /// The final queue of a peer or session removed while a poll waited on it.
 struct GoneQueue {
-    events: VecDeque<Obj>,
+    events: VecDeque<Queued>,
     waiters: i64,
 }
 
@@ -850,28 +882,31 @@ impl<'a> PeopleIndex<'a> {
 }
 
 impl State {
-    fn push_peer(&mut self, id: &str, event: &Obj) {
+    /// One event to one seat: an `Obj` the caller built for it, or an `Arc` it shares among several seats.
+    fn push_peer(&mut self, id: &str, event: impl Into<Arc<Obj>>) {
         if let Some(p) = self.peers.get_mut(id) {
-            push(&mut p.seq, &mut p.events, &p.bell, event);
+            push(&mut p.seq, &mut p.events, &p.bell, &event.into());
         }
     }
 
     fn broadcast(&mut self, room: &str, event: &Obj, skip: Option<&str>) {
         let control = matches!(event.get("type").and_then(Value::as_str), Some("recording" | "recording_request" | "recording_consent" | "moved"));
+        let mut one = None;
         for p in self.peers.values_mut() {
             if p.room == room && Some(p.peer_id.as_str()) != skip {
                 if p.admission_pending && !control {
                     continue;
                 }
-                push(&mut p.seq, &mut p.events, &p.bell, event);
+                push(&mut p.seq, &mut p.events, &p.bell, shared(&mut one, event));
             }
         }
     }
 
     fn tell(&mut self, principals: &[String], event: &Obj, skip: Option<&str>) {
+        let mut one = None;
         for s in self.sessions.values_mut() {
             if Some(s.session_id.as_str()) != skip && principals.contains(&s.who.principal) {
-                push(&mut s.seq, &mut s.events, &s.bell, event);
+                push(&mut s.seq, &mut s.events, &s.bell, shared(&mut one, event));
             }
         }
     }
@@ -882,9 +917,10 @@ impl State {
     }
 
     fn tell_device(&mut self, principal: &str, device: &str, event: &Obj) {
+        let mut one = None;
         for s in self.sessions.values_mut() {
             if s.who.principal == principal && s.who.device == device {
-                push(&mut s.seq, &mut s.events, &s.bell, event);
+                push(&mut s.seq, &mut s.events, &s.bell, shared(&mut one, event));
             }
         }
     }
@@ -987,7 +1023,7 @@ impl State {
             None => principal.to_string(),
         };
         let state = self.pstate_at(principal, now);
-        let event = self.presence_event(principal, &name, &state);
+        let event = Arc::new(self.presence_event(principal, &name, &state));
         for s in self.sessions.values_mut() {
             push(&mut s.seq, &mut s.events, &s.bell, &event);
         }
@@ -1339,7 +1375,7 @@ impl State {
                 self.dirty = true;
             }
         }
-        let event = self.presence_event(&who.principal, &who.name, &after);
+        let event = Arc::new(self.presence_event(&who.principal, &who.name, &after));
         for s in self.sessions.values_mut() {
             push(&mut s.seq, &mut s.events, &s.bell, &event);
         }
@@ -1485,7 +1521,7 @@ impl State {
             let person = self.member_of(&id);
             let members: Vec<Value> = self.members(room).into_iter().filter(|m| m.get("peer").and_then(Value::as_str) != Some(id.as_str())).collect();
             let stage = self.stage_view_ext(room);
-            self.push_peer(&id, &obj([("type", Value::from("recording_admitted")), ("members", Value::Array(members)), ("stage", stage)]));
+            self.push_peer(&id, obj([("type", Value::from("recording_admitted")), ("members", Value::Array(members)), ("stage", stage)]));
             self.broadcast(room, &with(&obj([("type", Value::from("join"))]), person.clone()), Some(&id));
             if organizer || cohost {
                 let by = pj::text_of(&person, "principal");
@@ -1544,7 +1580,7 @@ impl State {
         }
         let Some(mut peer) = self.peers.shift_remove(id) else { return };
         if peer.polls > 0 {
-            self.gone.insert(id.to_string(), GoneQueue { events: peer.events.clone(), waiters: peer.polls });
+            self.gone.insert(id.to_string(), GoneQueue { events: std::mem::take(&mut peer.events), waiters: peer.polls });
         }
         // its polls answer from `gone` now
         peer.bell.notify_all();
@@ -1597,9 +1633,9 @@ impl State {
     fn end_session(&mut self, id: &str, why: &str, announce: bool) {
         let Some(s) = self.sessions.get(id) else { return };
         let before = self.pstate(&s.who.principal.clone());
-        let Some(s) = self.sessions.shift_remove(id) else { return };
+        let Some(mut s) = self.sessions.shift_remove(id) else { return };
         if s.waiters > 0 {
-            self.gone.insert(id.to_string(), GoneQueue { events: s.events.clone(), waiters: s.waiters });
+            self.gone.insert(id.to_string(), GoneQueue { events: std::mem::take(&mut s.events), waiters: s.waiters });
         }
         // its polls answer from `gone` now
         s.bell.notify_all();
@@ -2621,8 +2657,8 @@ impl Hub {
         for old in mine {
             let device = st.peers[&old].who.device.clone();
             if device != who.device {
-                st.push_peer(&old, &obj([("type", Value::from("moved")), ("room", Value::from(room)), ("to_device", Value::from(who.device.clone())), ("to_label", Value::from(who.device_label.clone()))]));
-                let event = st.peers[&old].events.back().cloned().unwrap_or_default();
+                st.push_peer(&old, obj([("type", Value::from("moved")), ("room", Value::from(room)), ("to_device", Value::from(who.device.clone())), ("to_label", Value::from(who.device_label.clone()))]));
+                let event = st.peers[&old].events.back().map(Queued::answer).unwrap_or_default();
                 st.moved.insert(old.clone(), Moved { principal: who.principal.clone(), event, at: pj::mono() });
                 st.drop_peer(&old, "moved", false, false, "");
             } else {
@@ -2801,11 +2837,10 @@ impl Hub {
             st.set_weak(peer_id, "polls");
             self.wake();
         }
-        let pending = |q: &VecDeque<Obj>| -> Vec<Value> { q.iter().filter(|e| seq_of(e) > after).map(|e| Value::Object(e.clone())).collect() };
         let out = loop {
             let found = match st.peers.get(peer_id) {
-                Some(p) => pending(&p.events),
-                None => break st.gone.get(peer_id).map(|g| pending(&g.events)).unwrap_or_default(),
+                Some(p) => queued_after(&p.events, after),
+                None => break st.gone.get(peer_id).map(|g| queued_after(&g.events, after)).unwrap_or_default(),
             };
             if !found.is_empty() {
                 break found;
@@ -2826,7 +2861,8 @@ impl Hub {
                 st.gone.remove(peer_id);
             }
         }
-        Ok(obj([("events", Value::Array(out))]))
+        drop(st);
+        Ok(obj([("events", answers(&out))]))
     }
 
     pub fn signal(&self, peer_id: &str, who: &Identity, to: &str, data: Value) -> R<()> {
@@ -2839,8 +2875,8 @@ impl Hub {
         if st.peers[peer_id].admission_pending || st.peers[to].admission_pending {
             return forbidden("recording consent is required before joining media");
         }
-        st.push_peer(to, &obj([("type", Value::from("signal")), ("from", Value::from(peer_id)), ("data", data.clone())]));
         let state = data.as_object().filter(|d| d.get("kind").and_then(Value::as_str) == Some("state")).cloned();
+        st.push_peer(to, obj([("type", Value::from("signal")), ("from", Value::from(peer_id)), ("data", data)]));
         if let Some(d) = &state {
             let p = st.peers.get_mut(peer_id).expect("owned");
             let now = pj::mono();
@@ -3036,11 +3072,13 @@ impl Hub {
                 st.tell(&members, &with(event, obj([("channel", Value::from(cid.clone()))])), None);
             }
             Conv::Dm(other) => {
+                // one copy for each side: `with` names the other person
+                let (mut mine, mut theirs): (Option<Arc<Obj>>, Option<Arc<Obj>>) = (None, None);
                 for s in st.sessions.values_mut() {
                     if s.who.principal == who.principal {
-                        push(&mut s.seq, &mut s.events, &s.bell, &with(event, obj([("with", Value::from(other.clone()))])));
+                        push(&mut s.seq, &mut s.events, &s.bell, mine.get_or_insert_with(|| Arc::new(with(event, obj([("with", Value::from(other.clone()))])))));
                     } else if s.who.principal == *other {
-                        push(&mut s.seq, &mut s.events, &s.bell, &with(event, obj([("with", Value::from(who.principal.clone()))])));
+                        push(&mut s.seq, &mut s.events, &s.bell, theirs.get_or_insert_with(|| Arc::new(with(event, obj([("with", Value::from(who.principal.clone()))])))));
                     }
                 }
                 st.pc_tell_archives(&who.principal, other, event);
@@ -3324,11 +3362,11 @@ impl Hub {
                     }
                     changed = false;
                     let kind = if action == "mute" { "host_mute" } else { "removed" };
-                    st.push_peer(&target, &obj([("type", Value::from(kind)), ("by", Value::from(who.principal.clone())), ("name", Value::from(who.name.clone()))]));
+                    st.push_peer(&target, obj([("type", Value::from(kind)), ("by", Value::from(who.principal.clone())), ("name", Value::from(who.name.clone()))]));
                     if action == "remove" {
                         // its next poll still hears `removed` after the seat is gone
                         let t = &st.peers[target.as_str()];
-                        let moved = Moved { principal: t.who.principal.clone(), event: t.events.back().cloned().unwrap_or_default(), at: pj::mono() };
+                        let moved = Moved { principal: t.who.principal.clone(), event: t.events.back().map(Queued::answer).unwrap_or_default(), at: pj::mono() };
                         st.moved.insert(target.clone(), moved);
                         st.drop_peer(&target, "removed", true, true, &who.principal);
                     }
@@ -3960,11 +3998,10 @@ impl Hub {
         };
         // NT-1 section 3.6: live for push while the latest poll started less than 15 s ago
         st.nt_polled(session);
-        let pending = |q: &VecDeque<Obj>| -> Vec<Value> { q.iter().filter(|e| seq_of(e) > after).map(|e| Value::Object(e.clone())).collect() };
         let out = loop {
             let found = match st.sessions.get(session) {
-                Some(s) => pending(&s.events),
-                None => break st.gone.get(session).map(|g| pending(&g.events)).unwrap_or_default(),
+                Some(s) => queued_after(&s.events, after),
+                None => break st.gone.get(session).map(|g| queued_after(&g.events, after)).unwrap_or_default(),
             };
             if !found.is_empty() {
                 break found;
@@ -3984,7 +4021,8 @@ impl Hub {
                 st.gone.remove(session);
             }
         }
-        Ok(obj([("events", Value::Array(out))]))
+        drop(st);
+        Ok(obj([("events", answers(&out))]))
     }
 
     pub fn bye(&self, session: &str, who: &Identity) -> R<Obj> {
@@ -4400,7 +4438,7 @@ impl Hub {
             pending.push(inv.clone());
             st.invites.insert(t.clone(), pending);
             let shown = with(&inv, obj([("ring_ms_left", Value::from((push::RING_SECONDS * 1000.0) as i64))]));
-            let event = with(&shown, obj([("type", Value::from("invite"))]));
+            let event = Arc::new(with(&shown, obj([("type", Value::from("invite"))])));
             for s in st.sessions.values_mut().filter(|s| s.who.principal == *t && hears_invite(&s.client, &inv)) {
                 push(&mut s.seq, &mut s.events, &s.bell, &event);
             }
@@ -6356,6 +6394,111 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    // ── shared queued events ────────────────────────────────────────────────────────────────────────────────
+
+    /// A queue as it was before events were shared: each recipient's own copy, its `seq` written in at push.
+    fn old_push(seq: &mut i64, events: &mut VecDeque<Obj>, event: &Obj) {
+        *seq += 1;
+        let mut e = event.clone();
+        e.insert("seq".into(), Value::from(*seq));
+        events.push_back(e);
+        while events.len() > QUEUE_KEEP {
+            events.pop_front();
+        }
+    }
+
+    /// A poll's answer text as it was built from such a queue.
+    fn old_answer(events: &VecDeque<Obj>, after: i64) -> String {
+        let found: Vec<Value> = events.iter().filter(|e| seq_of(e) > after).map(|e| Value::Object(e.clone())).collect();
+        serde_json::to_string(&obj([("events", Value::Array(found))])).unwrap()
+    }
+
+    /// Nested values, numbers, null, text past ASCII, and an event with a `seq` of its own (as `org_policy`).
+    fn mixed_events() -> Vec<Obj> {
+        [
+            json!({"type": "presence", "principal": "ann@x", "name": "Ann", "online": true, "devices": [{"device": "d1", "label": "PC"}], "status": null}),
+            json!({"type": "org_policy", "org": "o", "seq": 7, "hash": "h"}),
+            json!({"type": "channel_message", "message": {"id": "m1", "text": "hi \u{e9}", "reactions": {"+1": ["ben@x"]}, "ts": 1.5}}),
+            json!({"type": "crl"}),
+        ]
+        .iter()
+        .map(|v| v.as_object().unwrap().clone())
+        .collect()
+    }
+
+    /// Whether position `i` from the back of every queue holds one shared event, held by those queues alone.
+    fn one_shared(queues: &[&VecDeque<Queued>], i: usize) -> bool {
+        let at: Vec<&Queued> = queues.iter().map(|q| &q[q.len() - 1 - i]).collect();
+        at.iter().all(|q| Arc::ptr_eq(&q.event, &at[0].event)) && Arc::strong_count(&at[0].event) == queues.len()
+    }
+
+    #[test]
+    fn a_fan_out_to_sessions_shares_one_event_and_inbox_answers_as_before() {
+        let h = hub();
+        let people: Vec<Identity> = (0..5).map(|i| who(&format!("p{i}@x"), &format!("{i:016}"))).collect();
+        let sessions: Vec<String> = people.iter().map(|w| sid(&h.hello(w, "198.51.100.1", &Obj::new()).unwrap())).collect();
+        let principals: Vec<String> = people.iter().map(|w| w.principal.clone()).collect();
+        let events = mixed_events();
+        let mut st = h.st.lock();
+        // each session's queue the old way, from its seq now (the hellos' presence events gave each its own)
+        let after: Vec<i64> = sessions.iter().map(|s| st.sessions[s].seq).collect();
+        let mut old: Vec<(i64, VecDeque<Obj>)> = after.iter().map(|a| (*a, VecDeque::new())).collect();
+        for i in 0..QUEUE_KEEP + 3 {
+            let e = &events[i % events.len()];
+            st.tell(&principals, e, None);
+            for (seq, q) in old.iter_mut() {
+                old_push(seq, q, e);
+            }
+        }
+        let queues: Vec<&VecDeque<Queued>> = sessions.iter().map(|s| &st.sessions[s].events).collect();
+        assert!(queues.iter().all(|q| q.len() == QUEUE_KEEP));
+        assert!((0..QUEUE_KEEP).all(|i| one_shared(&queues, i)));
+        drop(st);
+        for (i, s) in sessions.iter().enumerate() {
+            for from in [after[i], after[i] + QUEUE_KEEP as i64, after[i] + QUEUE_KEEP as i64 + 3] {
+                let got = serde_json::to_string(&h.inbox(s, &people[i], from, 0.0).unwrap()).unwrap();
+                assert_eq!(got, old_answer(&old[i].1, from), "session {i} after {from}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_broadcast_shares_one_event_and_room_polls_answer_as_before() {
+        let h = hub();
+        let people: Vec<Identity> = (0..3).map(|i| who(&format!("p{i}@x"), &format!("{i:016}"))).collect();
+        let peers: Vec<String> = people.iter().map(|w| peer_of(&h.join("ops", w, "", false, None).unwrap())).collect();
+        let events = mixed_events();
+        let mut st = h.st.lock();
+        // the joins gave each seat its own seq
+        let after: Vec<i64> = peers.iter().map(|p| st.peers[p].seq).collect();
+        let mut old: Vec<(i64, VecDeque<Obj>)> = after.iter().map(|a| (*a, VecDeque::new())).collect();
+        for e in &events {
+            st.broadcast("ops", e, None);
+            for (seq, q) in old.iter_mut() {
+                old_push(seq, q, e);
+            }
+        }
+        let queues: Vec<&VecDeque<Queued>> = peers.iter().map(|p| &st.peers[p].events).collect();
+        assert!((0..events.len()).all(|i| one_shared(&queues, i)));
+        drop(st);
+        for (i, p) in peers.iter().enumerate() {
+            let got = serde_json::to_string(&h.events(p, &people[i], after[i]).unwrap()).unwrap();
+            assert_eq!(got, old_answer(&old[i].1, after[i]), "seat {i}");
+        }
+    }
+
+    #[test]
+    fn a_direct_message_event_is_one_copy_per_side() {
+        let h = hub();
+        let (ann, ann2, ben) = (who("p0@x", "0000000000000000"), who("p0@x", "0000000000000001"), who("p1@x", "1111111111111111"));
+        let sessions: Vec<String> = [&ann, &ann2, &ben].iter().map(|w| sid(&h.hello(w, "198.51.100.1", &Obj::new()).unwrap())).collect();
+        let mut st = h.st.lock();
+        Hub::tell_conversation(&mut st, &ann, &Conv::Dm(ben.principal.clone()), &obj([("type", Value::from("read"))]));
+        let last: Vec<&Queued> = sessions.iter().map(|s| st.sessions[s].events.back().unwrap()).collect();
+        assert!(Arc::ptr_eq(&last[0].event, &last[1].event) && !Arc::ptr_eq(&last[0].event, &last[2].event));
+        assert_eq!((&last[0].event["with"], &last[2].event["with"]), (&json!("p1@x"), &json!("p0@x")));
+    }
+
     // ── recording consent ───────────────────────────────────────────────────────────────────────────────────
 
     fn refusal<T>(r: R<T>) -> String {
@@ -6370,7 +6513,7 @@ mod tests {
     }
 
     fn queue(h: &Hub, peer: &str) -> Vec<Obj> {
-        h.st.lock().peers[peer].events.iter().cloned().collect()
+        h.st.lock().peers[peer].events.iter().map(Queued::answer).collect()
     }
 
     fn types(h: &Hub, peer: &str) -> Vec<String> {
@@ -6651,7 +6794,7 @@ mod tests {
     const COPY: &str = "409 this device's certificate is already signed in from another computer";
 
     fn conflicts(h: &Hub) -> usize {
-        h.st.lock().sessions.values().flat_map(|s| s.events.iter()).filter(|e| pj::text_of(e, "type") == "device_conflict").count()
+        h.st.lock().sessions.values().flat_map(|s| s.events.iter()).filter(|e| pj::text_of(&e.event, "type") == "device_conflict").count()
     }
 
     fn sid(o: &Obj) -> String {
@@ -6755,7 +6898,7 @@ mod tests {
     }
 
     fn presence_events(h: &Hub, session: &str) -> Vec<Obj> {
-        h.st.lock().sessions[session].events.iter().filter(|e| pj::text_of(e, "type") == "presence").cloned().collect()
+        h.st.lock().sessions[session].events.iter().filter(|e| pj::text_of(&e.event, "type") == "presence").map(Queued::answer).collect()
     }
 
     /// A scheduled meeting (times in seconds) as `meetings` keeps it; `attendees` are (principal, response).

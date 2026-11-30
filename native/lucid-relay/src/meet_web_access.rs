@@ -808,7 +808,7 @@ impl State {
             return;
         }
         let event = obj([("type", Value::from("guest_admit_request")), ("target", Value::from(id)), ("guest", Value::Object(self.guests_entry(id))), ("stay", Value::from(self.wa_stay_id(&room)))]);
-        self.push_peer(&host, &event);
+        self.push_peer(&host, event);
     }
 
     /// _wa_member: a guest's member row adds its key, chat bundle, verification, admission and rules.
@@ -891,11 +891,14 @@ impl State {
             }
             let seated = self.peers.contains_key(&guest);
             let ids: Vec<(String, bool)> = self.peers.values().filter(|p| p.room == room && !p.admission_pending).map(|p| (p.peer_id.clone(), p.who.guest)).collect();
+            // the other seats share one `guest_rules`
+            let mut for_others: Option<Arc<Obj>> = None;
             for (p, is_guest) in ids {
                 if seated && p == guest {
-                    self.push_peer(&p, &obj([("type", Value::from("rules")), ("rules", Value::Object(Self::wa_guest_view(&rules, &host_org)))]));
+                    self.push_peer(&p, obj([("type", Value::from("rules")), ("rules", Value::Object(Self::wa_guest_view(&rules, &host_org)))]));
                 } else if !is_guest && seated {
-                    self.push_peer(&p, &obj([("type", Value::from("guest_rules")), ("peer", Value::from(guest.clone())), ("rules", Value::Object(rules.clone()))]));
+                    let event = for_others.get_or_insert_with(|| Arc::new(obj([("type", Value::from("guest_rules")), ("peer", Value::from(guest.clone())), ("rules", Value::Object(rules.clone()))])));
+                    self.push_peer(&p, Arc::clone(event));
                 }
             }
             if seated {
@@ -1079,7 +1082,7 @@ impl State {
             for (captioner, on) in [(before, false), (after, true)] {
                 let c = pj::str_or(Some(&captioner));
                 if self.peers.get(&c).is_some_and(|s| s.room == room) {
-                    self.push_peer(&c, &obj([("type", Value::from("caption_assign")), ("peer", Value::from(target.clone())), ("on", Value::Bool(on))]));
+                    self.push_peer(&c, obj([("type", Value::from("caption_assign")), ("peer", Value::from(target.clone())), ("on", Value::Bool(on))]));
                 }
             }
         }

@@ -654,10 +654,10 @@ impl State {
     fn phone_switch(&mut self, room: &str, lk_room: &str) {
         let Some(callers) = self.ph.stays.get(room).map(PhoneStay::callers_view) else { return };
         self.sfu_phone_switch(room, lk_room);
-        let event = obj([("type", Value::from("phone_switch")), ("room", Value::from(room)), ("callers", callers)]);
+        let event = Arc::new(obj([("type", Value::from("phone_switch")), ("room", Value::from(room)), ("callers", callers)]));
         let seats: Vec<String> = self.peers.values().filter(|p| p.room == room).map(|p| p.peer_id.clone()).collect();
         for id in &seats {
-            self.push_peer(id, &event);
+            self.push_peer(id, Arc::clone(&event));
         }
         log_info(&format!("phone switch room={room} sfu_room={lk_room} seats={}", seats.len()));
     }
@@ -727,7 +727,7 @@ impl State {
             return;
         }
         let shown = with(&inv, obj([("ring_ms_left", Value::from((push::RING_SECONDS * 1000.0) as i64))]));
-        let event = with(&shown, obj([("type", Value::from("invite"))]));
+        let event = Arc::new(with(&shown, obj([("type", Value::from("invite"))])));
         for s in self.sessions.values_mut().filter(|s| capable.contains(&s.session_id)) {
             push(&mut s.seq, &mut s.events, &s.bell, &event);
         }
@@ -762,14 +762,14 @@ impl State {
         let seats: Vec<String> = self.peers.values().filter(|p| p.room == room).map(|p| p.peer_id.clone()).collect();
         if !seats.is_empty() {
             self.phone_tell(room);
-            let ended = obj([("type", Value::from("ended")), ("room", Value::from(room)), ("why", Value::from("phone_hangup"))]);
+            let ended = Arc::new(obj([("type", Value::from("ended")), ("room", Value::from(room)), ("why", Value::from("phone_hangup"))]));
             for id in &seats {
-                self.push_peer(id, &ended);
+                self.push_peer(id, Arc::clone(&ended));
             }
             for id in &seats {
                 // its next poll still hears `ended` after the seat is gone (like a host's `removed`)
                 if let Some(p) = self.peers.get(id.as_str()) {
-                    let moved = super::Moved { principal: p.who.principal.clone(), event: p.events.back().cloned().unwrap_or_default(), at: pj::mono() };
+                    let moved = super::Moved { principal: p.who.principal.clone(), event: p.events.back().map(Queued::answer).unwrap_or_default(), at: pj::mono() };
                     self.moved.insert(id.clone(), moved);
                 }
                 self.drop_peer(id, "phone_hangup", true, true, "");
@@ -1230,7 +1230,7 @@ mod tests {
     }
 
     fn inbox(h: &Hub, sid: &str, kind: &str) -> Vec<Obj> {
-        h.st.lock().sessions[sid].events.iter().filter(|e| pj::text_of(e, "type") == kind).cloned().collect()
+        h.st.lock().sessions[sid].events.iter().filter(|e| pj::text_of(&e.event, "type") == kind).map(Queued::answer).collect()
     }
 
     fn caps(list: Value) -> Obj {
@@ -1377,9 +1377,9 @@ mod tests {
         h.phone_webhook(&event("participant_left", &lk_room, &identity, LINE)).unwrap();
         let st = h.st.lock();
         assert!(!st.peers.contains_key(&peer) && !st.ph.stays.contains_key(&room) && !st.stays.contains_key(&room));
-        let kinds: Vec<String> = st.gone[&peer].events.iter().map(|e| pj::text_of(e, "type")).collect();
+        let kinds: Vec<String> = st.gone[&peer].events.iter().map(|e| pj::text_of(&e.event, "type")).collect();
         assert!(kinds.ends_with(&["phone".to_string(), "ended".to_string()]), "{kinds:?}");
-        let ended = st.gone[&peer].events.back().unwrap();
+        let ended = st.gone[&peer].events.back().unwrap().answer();
         assert_eq!((&ended["room"], &ended["why"]), (&json!(room), &json!("phone_hangup")));
         drop(st);
         // a ph- room after its call ended
@@ -1482,7 +1482,7 @@ mod tests {
         let lk_room = h.st.lock().ph.stays[&room].lk_room.clone();
         // section 11.3: a dial-in caller switches it; the seat hears `phone_switch` and stays seated
         h.phone_webhook(&event("participant_joined", &lk_room, "sip_pin", "+19415550199")).unwrap();
-        let switched = |h: &Hub, peer: &str| -> Vec<Obj> { h.st.lock().peers[peer].events.iter().filter(|e| pj::text_of(e, "type") == "phone_switch").cloned().collect() };
+        let switched = |h: &Hub, peer: &str| -> Vec<Obj> { h.st.lock().peers[peer].events.iter().filter(|e| pj::text_of(&e.event, "type") == "phone_switch").map(Queued::answer).collect() };
         let heard = switched(&h, &peer);
         assert_eq!(heard.len(), 1);
         assert_eq!((&heard[0]["room"], &heard[0]["callers"][0]["identity"]), (&json!(room), &json!("sip_pin")));
@@ -1547,7 +1547,7 @@ mod tests {
         for joined in [&a, &w] {
             let peer = joined["peer"].as_str().unwrap();
             let st = h.st.lock();
-            assert!(st.peers[peer].events.iter().any(|e| pj::text_of(e, "type") == "phone_switch"), "{peer}");
+            assert!(st.peers[peer].events.iter().any(|e| pj::text_of(&e.event, "type") == "phone_switch"), "{peer}");
         }
         assert_eq!(refusal(h.join(&room, &web, "", false, Some(&caps(json!([]))))), NEEDS_UPDATE);
         let w = h.join(&room, &web, "", false, Some(&caps(json!(["phone"])))).unwrap();

@@ -827,7 +827,7 @@ impl Hub {
                 if *target == peer_id || !st.peers.get(*target).is_some_and(|seat| seat.room == room && !seat.admission_pending) {
                     continue;
                 }
-                st.push_peer(target, &obj([("type", Value::from("e2ee_key")), ("from", Value::from(peer_id)), ("epoch", Value::from(epoch)), ("blob", Value::from(*blob))]));
+                st.push_peer(target, obj([("type", Value::from("e2ee_key")), ("from", Value::from(peer_id)), ("epoch", Value::from(epoch)), ("blob", Value::from(*blob))]));
                 delivered += 1;
             }
             Ok((room, wraps.len(), delivered))
@@ -936,7 +936,7 @@ mod tests {
     }
 
     fn events_of(h: &Hub, peer: &str, kind: &str) -> Vec<Obj> {
-        h.st.lock().peers[peer].events.iter().filter(|e| pj::text_of(e, "type") == kind).cloned().collect()
+        h.st.lock().peers[peer].events.iter().filter(|e| pj::text_of(&e.event, "type") == kind).map(Queued::answer).collect()
     }
 
     #[test]

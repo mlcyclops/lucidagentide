@@ -213,7 +213,7 @@ impl State {
     fn ai_tell(&mut self, principal: &str, event: &Obj, skip: Option<&str>) {
         self.tell(&[principal.to_string()], event, skip);
         let archives: Vec<(String, Identity)> = self.sessions.values().filter(|s| s.who.kind == "archive").map(|s| (s.session_id.clone(), s.who.clone())).collect();
-        let told = with(event, obj([("principal", Value::from(principal))]));
+        let told = Arc::new(with(event, obj([("principal", Value::from(principal))])));
         for (id, who) in archives {
             if self.pc_archive_reads(&who, &[principal.to_string()]) {
                 if let Some(s) = self.sessions.get_mut(&id) {

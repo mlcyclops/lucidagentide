@@ -451,10 +451,13 @@ impl State {
         let here = self.peers.values().any(|p| p.room == room && !p.admission_pending && p.who.principal == by);
         let public_by = if here { by } else { "" };
         let ids: Vec<String> = self.peers.values().filter(|p| p.room == room && !p.admission_pending).map(|p| p.peer_id.clone()).collect();
+        // one copy for the seats that see the list, one for the others
+        let (mut for_hosts, mut for_others): (Option<Arc<Obj>>, Option<Arc<Obj>>) = (None, None);
         for id in ids {
             let host = self.guests_sees_lobby(&id);
-            let event = obj([("type", Value::from("stage")), ("room", Value::from(room)), ("stage", if host { full.clone() } else { plain.clone() }), ("why", Value::from("lobby")), ("by", Value::from(if host { by } else { public_by }))]);
-            self.push_peer(&id, &event);
+            let one = if host { &mut for_hosts } else { &mut for_others };
+            let event = one.get_or_insert_with(|| Arc::new(obj([("type", Value::from("stage")), ("room", Value::from(room)), ("stage", if host { full.clone() } else { plain.clone() }), ("why", Value::from("lobby")), ("by", Value::from(if host { by } else { public_by }))])));
+            self.push_peer(&id, Arc::clone(event));
         }
     }
 
@@ -593,9 +596,9 @@ impl State {
         let Some(r) = self.guests.rec.get(id) else { return };
         if r.state == "in" && self.peers.contains_key(&r.peer) {
             let peer = r.peer.clone();
-            self.push_peer(&peer, &obj([("type", Value::from("removed")), ("by", Value::from("")), ("name", Value::from("")), ("why", Value::from(why))]));
+            self.push_peer(&peer, obj([("type", Value::from("removed")), ("by", Value::from("")), ("name", Value::from("")), ("why", Value::from(why))]));
             let p = &self.peers[peer.as_str()];
-            let moved = Moved { principal: p.who.principal.clone(), event: p.events.back().cloned().unwrap_or_default(), at: pj::mono() };
+            let moved = Moved { principal: p.who.principal.clone(), event: p.events.back().map(Queued::answer).unwrap_or_default(), at: pj::mono() };
             self.moved.insert(peer.clone(), moved);
             self.drop_peer(&peer, why, true, true, "");
         }
@@ -1271,11 +1274,10 @@ impl Hub {
             r.poll
         };
         self.wake();
-        let pending = |q: &VecDeque<Obj>| -> Vec<Value> { q.iter().filter(|e| seq_of(e) > after).map(|e| Value::Object(e.clone())).collect() };
         let out = loop {
             let found = match st.peers.get(&peer_id) {
-                Some(p) => pending(&p.events),
-                None => st.gone.get(&peer_id).map(|g| pending(&g.events)).unwrap_or_default(),
+                Some(p) => queued_after(&p.events, after),
+                None => st.gone.get(&peer_id).map(|g| queued_after(&g.events, after)).unwrap_or_default(),
             };
             if !found.is_empty() {
                 break found;
@@ -1295,7 +1297,8 @@ impl Hub {
                 st.gone.remove(&peer_id);
             }
         }
-        Ok(obj([("events", Value::Array(out))]))
+        drop(st);
+        Ok(obj([("events", answers(&out))]))
     }
 
     /// `(who, link expiry)` when a seated guest's TURN credentials are due for renewal (issued ICE_RENEW ago), stamping

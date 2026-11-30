@@ -1170,8 +1170,9 @@ impl State {
                 continue; // a guest outside encryption never sees principals
             }
             let seats: Vec<String> = self.peers.values().filter(|p| p.who.principal == principal).map(|p| p.peer_id.clone()).collect();
+            let event = Arc::new(obj([("type", Value::from("chat_keys")), ("wraps", Value::Array(wraps))]));
             for p in seats {
-                self.push_peer(&p, &obj([("type", Value::from("chat_keys")), ("wraps", Value::Array(wraps.clone()))]));
+                self.push_peer(&p, Arc::clone(&event));
             }
         }
         seq
