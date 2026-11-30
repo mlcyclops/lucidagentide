@@ -163,6 +163,11 @@ fn get_route(path: &str) -> Option<Route> {
             let who = c.who(false)?;
             c.relay.hub.admin_organizations(&c.q("session", ""), &who)
         },
+        // contact cards (meet_contact.rs): people's titles and departments
+        "/v1/admin/profiles" => |c: &mut Ctx| {
+            let who = c.who(false)?;
+            c.relay.hub.admin_profiles(&c.q("session", ""), &who)
+        },
         "/v1/version" => |c: &mut Ctx| {
             let who = c.who(false)?;
             c.relay.version(&c.q("session", ""), &who)
@@ -370,6 +375,15 @@ fn post_route(path: &str) -> Option<Route> {
         "/v1/admin/organizations" => |c: &mut Ctx| {
             let (who, b) = (c.who(false)?, c.body()?);
             c.relay.hub.admin_set_organization(&pj::s(&b, "session"), &who, b.get("principal"), b.get("id"), b.get("label"), b.get("remove"))
+        },
+        // contact cards (meet_contact.rs): an organization's switch and a person's title and department
+        "/v1/admin/organizations/settings" => |c: &mut Ctx| {
+            let (who, b) = (c.who(false)?, c.body()?);
+            c.relay.hub.admin_org_settings(&pj::s(&b, "session"), &who, b.get("org"), b.get("contact_card"))
+        },
+        "/v1/admin/profile" => |c: &mut Ctx| {
+            let (who, b) = (c.who(false)?, c.body()?);
+            c.relay.hub.admin_set_profile(&pj::s(&b, "session"), &who, b.get("principal"), b.get("title"), b.get("department"), b.get("remove"))
         },
         "/v1/relays" => relays_post,
         "/v1/caption" => caption,
@@ -884,6 +898,11 @@ fn post_route(path: &str) -> Option<Route> {
         "/v1/sso/c/status" => |c: &mut Ctx| {
             let (who, b) = (c.who(false)?, c.body_max(pc::STATUS_BODY_MAX)?);
             c.relay.hub.pc_sso_status(&who, &b)
+        },
+        // contact cards (meet_contact.rs): titles and departments from the organization's identity provider
+        "/v1/sso/c/profiles" => |c: &mut Ctx| {
+            let (who, b) = (c.who(false)?, c.body_max(crate::meet_hub::contact::BODY_MAX)?);
+            c.relay.hub.sso_profiles(&who, b.get("org"), b.get("people"))
         },
         "/v1/org/proposals/dismiss" => |c: &mut Ctx| {
             let (who, b) = (c.who(false)?, c.body()?);

@@ -792,7 +792,15 @@ impl State {
 
     /// _bridge_orgs: the relay's organizations and `_none`.
     fn bridge_orgs(&self) -> Vec<Value> {
-        let mut out = Hub::org_list(self).get("organizations").and_then(Value::as_array).cloned().unwrap_or_default();
+        // {id, label} only (the list's `contact_card` is not the bridges' business)
+        let mut out: Vec<Value> = Hub::org_list(self)
+            .get("organizations")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_object)
+            .map(|o| Value::Object(obj([("id", o.get("id").cloned().unwrap_or(Value::Null)), ("label", o.get("label").cloned().unwrap_or(Value::Null))])))
+            .collect();
         out.push(Value::Object(obj([("id", Value::from(NONE)), ("label", Value::from(NONE_LABEL))])));
         out
     }

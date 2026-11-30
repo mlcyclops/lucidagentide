@@ -91,6 +91,9 @@ pub mod compliance;
 // TB-1 (docs/trust/contract.md sections 3 and 5): the trust bundle, held intermediates and rotation readiness.
 #[path = "meet_trust.rs"]
 pub mod trust;
+// Contact cards: people's titles and departments (identity provider or admin) and each organization's switch.
+#[path = "meet_contact.rs"]
+pub mod contact;
 
 pub const PEER_TIMEOUT: f64 = 40.0;
 pub const SESSION_TIMEOUT: f64 = 40.0;
@@ -3722,24 +3725,29 @@ impl Hub {
                         ("mobile", Value::Bool(mobile)),
                     ]);
                     st.pr_view(p, now_ms, busy.contains(p.as_str())).insert_into(&mut entry);
+                    // meet_contact.rs: the viewer's own organization's people, when it turned contact cards on
+                    if let Some(card) = st.contact_card(&who.principal, p) {
+                        entry.insert("card".into(), card);
+                    }
                     Value::Object(entry)
                 })
                 .collect();
             let invites: Vec<Value> = st.invites.get(&who.principal).map(|l| l.iter().filter(|i| pj::num(i, "ts") > now - INVITE_TTL && hears_invite(&client, i)).map(|i| Value::Object(i.clone())).collect()).unwrap_or_default();
             let renewed = st.renewed.get(&m::key(&who.principal, &who.device)).cloned().unwrap_or(Value::Null);
             let admin = st.admins.contains(&who.principal);
+            let mut you = obj([
+                ("principal", Value::from(who.principal.clone())),
+                ("name", Value::from(who.name.clone())),
+                ("device", Value::from(who.device.clone())),
+                ("device_label", Value::from(who.device_label.clone())),
+                ("seed", Value::Bool(who.seed)),
+            ]);
+            if let Some(card) = st.contact_card(&who.principal, &who.principal) {
+                you.insert("card".into(), card);
+            }
             let mut reply = obj([
                 ("session", Value::from(sid.clone())),
-                (
-                    "you",
-                    Value::Object(obj([
-                        ("principal", Value::from(who.principal.clone())),
-                        ("name", Value::from(who.name.clone())),
-                        ("device", Value::from(who.device.clone())),
-                        ("device_label", Value::from(who.device_label.clone())),
-                        ("seed", Value::Bool(who.seed)),
-                    ])),
-                ),
+                ("you", Value::Object(you)),
                 ("admin", Value::Bool(admin)),
                 ("alerts", Value::Array(if admin { st.alerts.iter().cloned().map(Value::Object).collect() } else { Vec::new() })),
                 ("online", Value::Array(online.into_values().map(Value::Object).collect())),
@@ -4062,7 +4070,8 @@ impl Hub {
         Ok(obj([("ok", Value::Bool(true)), ("status", value.unwrap_or(Value::Null))]))
     }
 
-    /// _org_list: `{members: [{id, label, principal, name}], organizations: [{id, label}]}`.
+    /// _org_list: `{members: [{id, label, principal, name}], organizations: [{id, label, contact_card}]}` (the reference
+    /// relay has no `contact_card`).
     fn org_list(st: &State) -> Obj {
         let mut principals: Vec<&String> = st.organizations.keys().chain(st.org_edits.keys()).collect();
         principals.sort();
@@ -4079,11 +4088,18 @@ impl Hub {
             members.push(Value::Object(with(&org, obj([("principal", Value::from(principal.clone())), ("name", Value::from(if name.is_empty() { principal.clone() } else { name }))]))));
         }
         known.sort();
-        let organizations: Vec<Value> = known.into_iter().map(|(id, label)| Value::Object(obj([("id", Value::from(id)), ("label", Value::from(label))]))).collect();
+        let organizations: Vec<Value> = known
+            .into_iter()
+            .map(|(id, label)| {
+                let card = st.contact_card_on(&id);
+                Value::Object(obj([("id", Value::from(id)), ("label", Value::from(label)), ("contact_card", Value::Bool(card))]))
+            })
+            .collect();
         obj([("members", Value::Array(members)), ("organizations", Value::Array(organizations))])
     }
 
-    /// admin_organizations: `{members: [{id, label, principal, name}], organizations: [{id, label}]}`.
+    /// admin_organizations: `{members: [{id, label, principal, name}], organizations: [{id, label, contact_card}]}`
+    /// (`contact_card`: the organization's contact cards are on, meet_contact.rs).
     pub fn admin_organizations(&self, session: &str, who: &Identity) -> R<Obj> {
         let st = self.st.lock();
         st.check_admin(session, who)?;

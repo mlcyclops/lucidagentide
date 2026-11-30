@@ -453,6 +453,10 @@ pub const FLEET_SCOPES: &[ScopeRow] = &[
     row("POST", "meet/release", Health::Write, CONFIG),
     row("POST", "meet/files/start", Health::Write, CONFIG),
     row("POST", "meet/organizations", Health::Write, CONFIG_PEOPLE),
+    // contact cards (meet_contact.rs): an organization's switch is configuration about people, like its membership;
+    // a person's title and department is about people
+    row("POST", "meet/organizations/settings", Health::Write, CONFIG_PEOPLE),
+    row("POST", "meet/profile", Health::Write, PEOPLE),
     row("GET", "meet/bridge", Health::Refused, CONFIG_PEOPLE),
     row("GET", "meet/holds", Health::Refused, CONFIG_PEOPLE),
     row("GET", "meet/bridge/audit", Health::Refused, LOGS),
@@ -478,6 +482,9 @@ pub const FLEET_SCOPES: &[ScopeRow] = &[
 /// The TH-1 rows above, which the AC-2a step-up vector's 5.4 table does not list yet.
 #[cfg(test)]
 const TH1_ROWS: [(&str, &str); 4] = [("GET", "meet/brand"), ("POST", "meet/brand"), ("POST", "meet/brand/logo"), ("POST", "meet/brand/reset")];
+/// The contact card rows above (meet_contact.rs), which the AC-2a step-up vector's 5.4 table does not list yet.
+#[cfg(test)]
+const CONTACT_ROWS: [(&str, &str, &[&str]); 2] = [("POST", "meet/organizations/settings", CONFIG_PEOPLE), ("POST", "meet/profile", PEOPLE)];
 
 pub fn scope_row(method: &str, path: &str) -> Option<&'static ScopeRow> {
     FLEET_SCOPES.iter().find(|r| r.method == method && r.path == path)
@@ -1941,11 +1948,16 @@ pub(crate) mod tests {
         // The 5.4 table: the relay's own copy equals the vector's, row for row, plus the TH-1 brand rows (which take
         // the `config` scope like every other Meeting Hub setting).
         let rows = v["routes"].as_array().unwrap();
-        assert_eq!(rows.len() + TH1_ROWS.len(), FLEET_SCOPES.len());
+        assert_eq!(rows.len() + TH1_ROWS.len() + CONTACT_ROWS.len(), FLEET_SCOPES.len());
         for (m, p) in TH1_ROWS {
             let row = scope_row(m, p).unwrap_or_else(|| panic!("{m} {p} missing"));
             assert_eq!(row.scopes, CONFIG, "{m} {p}");
             assert!(rows.iter().all(|r| r["method"] != m || r["path"] != p), "{m} {p} is in the vector now: drop it from TH1_ROWS");
+        }
+        for (m, p, scopes) in CONTACT_ROWS {
+            let row = scope_row(m, p).unwrap_or_else(|| panic!("{m} {p} missing"));
+            assert_eq!((row.scopes, row.health), (scopes, Health::Write), "{m} {p}");
+            assert!(rows.iter().all(|r| r["method"] != m || r["path"] != p), "{m} {p} is in the vector now: drop it from CONTACT_ROWS");
         }
         for r in rows {
             let row = scope_row(r["method"].as_str().unwrap(), r["path"].as_str().unwrap()).unwrap_or_else(|| panic!("{} missing", r["route"]));

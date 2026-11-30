@@ -110,6 +110,8 @@ pub static GATE: &[(&str, &str, Class)] = &[
     // TB-1 3.4: the rotation's readiness
     ("GET", "/v1/admin/trust", S),
     ("GET", "/v1/admin/organizations", S),
+    // contact cards (meet_contact.rs)
+    ("GET", "/v1/admin/profiles", S),
     ("GET", "/v1/version", S),
     ("GET", "/v1/files/get", S),
     ("GET", "/v1/files/list", S),
@@ -146,6 +148,10 @@ pub static GATE: &[(&str, &str, Class)] = &[
     ("POST", "/v1/admin/seeded", S),
     ("POST", "/v1/admin/invite", S),
     ("POST", "/v1/admin/organizations", S),
+    // contact cards (meet_contact.rs)
+    ("POST", "/v1/admin/organizations/settings", S),
+    ("POST", "/v1/admin/profile", S),
+    ("POST", "/v1/sso/c/profiles", S),
     ("POST", "/v1/relays", S),
     ("POST", "/v1/devices/add", S),
     ("POST", "/v1/sso/answer", S),

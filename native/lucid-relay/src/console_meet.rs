@@ -56,7 +56,7 @@ const PEOPLE_STATES: [&str; 6] = ["online", "joined", "waiting", "approved", "in
 /// The 4.9 routes, each with its role (L1). GETs check the license themselves: the section reads in every state but
 /// none; CRL uploads, blocks, unblocks and hold placement are security actions that work in every state (2.4); bridge
 /// changes check the product themselves (turning a bridge off works in every state).
-pub static ROUTES: [RouteSpec; 59] = [
+pub static ROUTES: [RouteSpec; 61] = [
     // TH-1 6: the organization's brand for the guest portal and the web sign-in (meet_brand.rs); setting it needs the
     // product license, going back to the standard theme works in every state. The logo comes as JSON {type, data
     // (base64), remove}: console POSTs are JSON.
@@ -86,6 +86,9 @@ pub static ROUTES: [RouteSpec; 59] = [
     RouteSpec { method: "GET", path: "meet/enrollments", role: Role::Admin, action: "", target: "-", stepup: false, need: Need::Any, security: false, keys: &[], body_max: 0 },
     RouteSpec { method: "GET", path: "meet/organizations", role: Role::Admin, action: "", target: "-", stepup: false, need: Need::Any, security: false, keys: &[], body_max: 0 },
     RouteSpec { method: "POST", path: "meet/organizations", role: Role::Admin, action: "meet.org.set", target: "principal", stepup: true, need: Need::Product, security: false, keys: &["principal", "id", "label", "remove", "reason"], body_max: 8192 },
+    // contact cards (meet_contact.rs): an organization's switch, and a person's title and department (source admin)
+    RouteSpec { method: "POST", path: "meet/organizations/settings", role: Role::Admin, action: "meet.org.settings", target: "org", stepup: true, need: Need::Product, security: false, keys: &["org", "contact_card", "reason"], body_max: 4096 },
+    RouteSpec { method: "POST", path: "meet/profile", role: Role::Admin, action: "meet.profile.set", target: "principal", stepup: true, need: Need::Product, security: false, keys: &["principal", "title", "department", "remove"], body_max: 4096 },
     RouteSpec { method: "GET", path: "meet/signer", role: Role::Admin, action: "", target: "-", stepup: false, need: Need::Any, security: false, keys: &[], body_max: 0 },
     RouteSpec { method: "POST", path: "meet/crl", role: Role::Admin, action: "meet.crl", target: "-", stepup: true, need: Need::Any, security: true, keys: &["crl_pem"], body_max: m::BODY_MAX },
     RouteSpec { method: "POST", path: "meet/block", role: Role::Admin, action: "meet.block", target: "principal+device", stepup: true, need: Need::Any, security: true, keys: &["principal", "device", "hours", "reason"], body_max: 4096 },
@@ -611,6 +614,8 @@ impl MeetSection {
         let devices = relay.hub.admin_devices("", &who).map_err(from_hub)?;
         let orgs = relay.hub.admin_organizations("", &who).map_err(from_hub)?;
         let pending = relay.hub.admin_pending("", &who).map_err(from_hub)?;
+        // contact cards (meet_contact.rs): {title?, department?, source: "idp" | "admin", at} per person
+        let profiles = relay.hub.admin_profiles("", &who).map_err(from_hub)?.get("profiles").and_then(Value::as_object).cloned().unwrap_or_default();
         let directory = relay.hub.st.lock().directory.clone();
         let blocks = self.blocks.lock();
         let mut people: indexmap::IndexMap<String, Obj> = indexmap::IndexMap::new();
@@ -676,8 +681,10 @@ impl MeetSection {
             .filter(|p| f.get("org").map(|o| p.get("org").and_then(|x| x.get("id")).and_then(Value::as_str) == Some(o.as_str())).unwrap_or(true))
             .filter(|p| f.get("state").map(|s| pj::text_of(p, "state") == *s).unwrap_or(true))
             .map(|mut p| {
-                let seated = gate.is_seated(&pj::s(&p, "principal"));
+                let principal = pj::s(&p, "principal");
+                let seated = gate.is_seated(&principal);
                 p.insert("seated".into(), Value::Bool(seated));
+                p.insert("profile".into(), profiles.get(&principal).cloned().unwrap_or(Value::Null));
                 Value::Object(p)
             })
             .collect();
@@ -741,7 +748,8 @@ impl MeetSection {
                 })
             });
             let count = members.iter().filter(|m| m.get("id").and_then(Value::as_str) == Some(id.as_str())).count();
-            rows.push(json!({"id": id, "label": pj::s(o, "label"), "members": count, "bridgesOn": on, "orgAdmins": admins, "policy": policy}));
+            let card = o.get("contact_card") == Some(&Value::Bool(true));
+            rows.push(json!({"id": id, "label": pj::s(o, "label"), "members": count, "bridgesOn": on, "orgAdmins": admins, "policy": policy, "contactCard": card}));
         }
         Ok(json!({"ok": true, "organizations": rows}))
     }
@@ -893,6 +901,34 @@ impl MeetSection {
         }
         let answer = self.run("meet.org.set", &params, &call.caller.email, true, call.t)?;
         Ok(SectionAnswer::Done { answer, target: principal, detail: json!({"remove": false, "path": "single"}) })
+    }
+
+    /// POST meet/organizations/settings {org, contact_card, reason}: an organization's contact cards on or off
+    /// (meet_contact.rs), on one admin's word.
+    fn org_settings(relay: &Relay, call: &SectionCall) -> Result<SectionAnswer, ApiError> {
+        let b = call.body;
+        reason_of(b.get("reason")).map_err(invalid)?;
+        let org = pj::str_or(b.get("org")).trim().to_string();
+        let on = b.get("contact_card").and_then(Value::as_bool).ok_or_else(|| invalid("contact_card is true or false."))?;
+        let who = Self::who(relay, &call.caller.email)?;
+        relay.hub.admin_org_settings("", &who, b.get("org"), b.get("contact_card")).map_err(from_hub)?;
+        Ok(SectionAnswer::Done { answer: json!({"ok": true, "contact_card": on}), target: org, detail: json!({"contact_card": on}) })
+    }
+
+    /// POST meet/profile {principal, title?, department?, remove?}: a person's title and department (source admin; ""
+    /// clears a field, an absent one is left as it is) or the whole profile out, on one admin's word. The identity
+    /// provider's next value for the person replaces the admin's (meet_contact.rs).
+    fn profile_set(relay: &Relay, call: &SectionCall) -> Result<SectionAnswer, ApiError> {
+        let b = call.body;
+        let principal = m::principal(b.get("principal"));
+        if !principal.contains('@') {
+            return Err(invalid("name the person (their email)"));
+        }
+        let remove = b.get("remove") == Some(&Value::Bool(true));
+        let who = Self::who(relay, &call.caller.email)?;
+        let out = relay.hub.admin_set_profile("", &who, b.get("principal"), b.get("title"), b.get("department"), b.get("remove")).map_err(from_hub)?;
+        let profile = out.get("profile").cloned().unwrap_or(Value::Null);
+        Ok(SectionAnswer::Done { answer: json!({"ok": true, "profile": profile}), target: principal, detail: json!({"remove": remove}) })
     }
 
     fn block(&self, relay: &Relay, call: &SectionCall) -> Result<SectionAnswer, ApiError> {
@@ -1467,6 +1503,8 @@ impl ProductSection for MeetSection {
                 read(Ok(Self::servers(&relay)))
             }
             ("POST", "meet/organizations") => self.org_set(&relay, call),
+            ("POST", "meet/organizations/settings") => Self::org_settings(&relay, call),
+            ("POST", "meet/profile") => Self::profile_set(&relay, call),
             ("POST", "meet/crl") => {
                 let answer = self.run("meet.crl", call.body, &call.caller.email, true, call.t)?;
                 let sha = crate::codec::sha256_hex(pj::str_or(call.body.get("crl_pem")).as_bytes());

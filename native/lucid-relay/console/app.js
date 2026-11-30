@@ -336,6 +336,9 @@
     "cancel-request": { title: "Cancel the request to <summary>?", body: ["Asked by <email>. The signing side will no longer see it."], button: ["Cancel request"] },
     "org-set": { title: "Put <name> in <org>?", body: ["<org>'s signed policy applies to them from their next connection."], button: ["Put in <org>", "Ask for approval"] },
     "org-move": { title: "Take <name> out of <org>?", body: ["<org>'s policy stops applying to them."], button: ["Ask for approval"], single: "Take out" },
+    "profile-set": { title: "Change the title and department of <name>?", body: ["People in <name>'s organization see them on the contact card when it is on. A value from the identity provider replaces yours at its next sync."], button: ["Save"] },
+    "contact-card-on": { title: "Turn on contact cards for <org>?", body: ["People in <org> see each other's email, organization, title, department and Lucid phone number when they click a person."], button: ["Turn on"] },
+    "contact-card-off": { title: "Turn off contact cards for <org>?", body: ["People in <org> no longer see each other's contact cards. Names, emails and organizations stay visible."], button: ["Turn off"] },
     "bridge-off": { title: "Turn off bridges for <org>?", body: ["Messages stop flowing to and from <platform list> now."], button: ["Turn off"] },
     "bridge-change": { title: "Change bridges for <org>?", body: ["<diff>."], button: ["Ask for approval"], single: "Change bridges" },
     "hold-place": { title: "Place a legal hold on <n> people or conversations?", body: ["Their messages and files are kept past retention until the hold is released."], button: ["Place hold", "Ask for approval"] },
@@ -4258,8 +4261,10 @@
       side.replaceChildren(el("section", { class: "panel side", "aria-labelledby": "person-h" },
         el("h3", { id: "person-h", tabindex: "-1" }, u(nameOf(p))),
         el("p", { class: "id-line" }, el("span", { class: "id-label" }, W["dialog.id"]), code(p.principal)),
+        profilePairs(p.profile),
         el("div", { class: "page-head" },
           canWrite() ? btn("Put in an organization", () => orgSet(p, orgList)) : null,
+          canWrite() ? btn("Change title and department", () => profileSet(p)) : null,
           canWrite() && p.org ? btn(fillText("Take out of <org>", { org: p.org.label || p.org.id }), () => orgRemove(p)) : null),
         dataTable({
           caption: "Devices", rows: devs, empty: MSG.noneYet, name: (dv) => dv.label || dv.device,
@@ -4298,6 +4303,7 @@
         name: nameOf,
         cols: [{ key: "name", label: "Name", cell: (p) => u(nameOf(p)), sort: nameOf }, { key: "principal", label: "Email" },
           { key: "org", label: "Organization", cell: (p) => u(p.org ? p.org.label || p.org.id : ""), sort: (p) => (p.org ? p.org.label : null) },
+          { key: "title", label: "Title", cell: (p) => u(p.profile && p.profile.title ? p.profile.title : ""), sort: (p) => (p.profile ? p.profile.title || null : null) },
           { key: "devices", label: "Devices", cell: (p) => String((p.devices || []).length), sort: (p) => (p.devices || []).length },
           { key: "state", label: "State", cell: (p) => stChip((PERSON_STATES.find((s) => s[0] === p.state) || [0, p.state])[1], p.state === "online" ? "ok" : p.state === "waiting" ? "warn" : "none") },
           { key: "lastSeen", label: "Last seen", cell: (p) => when(lastSeenOf(p)), sort: lastSeenOf }],
@@ -4323,6 +4329,23 @@
         const label = o ? o.label || v.id : v.label || v.id;
         return post("meet/organizations", { principal: p.principal, id: v.id, label, reason: v.reason }, { action: "meet.org.set", target: p.principal });
       },
+    });
+  }
+  // Contact cards (meet_contact.rs): a person's title and department, from the identity provider or an admin.
+  const PROFILE_SOURCE = { idp: "From the identity provider", admin: "Set by an admin" };
+  function profilePairs(pr) {
+    return pairs([["Title", pr && pr.title ? clean(pr.title) : MSG.none], ["Department", pr && pr.department ? clean(pr.department) : MSG.none],
+      ["Source", pr ? PROFILE_SOURCE[pr.source] || clean(pr.source) : MSG.none]]);
+  }
+  function profileSet(p) {
+    const name = p.name || p.principal;
+    const pr = p.profile || {};
+    confirmDialog({
+      dlg: "profile-set", vals: { name }, name, id: p.principal,
+      params: pr.source === "idp" ? [["Source", PROFILE_SOURCE.idp]] : [],
+      fields: [{ kind: "text", key: "title", label: "Title", maxlength: "128", value: pr.title || "", note: "Leave empty to clear it." },
+        { kind: "text", key: "department", label: "Department", maxlength: "128", value: pr.department || "", note: "Leave empty to clear it." }],
+      run: (v) => post("meet/profile", { principal: p.principal, title: v.title, department: v.department }, { action: "meet.profile.set", target: p.principal }),
     });
   }
   function orgRemove(p) {
@@ -4554,9 +4577,20 @@
         { key: "bridgesOn", label: "Bridges", cell: (o) => onOff(o.bridgesOn) }, { key: "orgAdmins", label: "Org admins" },
         { key: "policy", label: "Policy", cell: (o) => (o.policy ? "Version " + o.policy.seq + ", " + clean(o.policy.issued) : MSG.no), sortable: false },
         { key: "watch", label: "Apple Watch", cell: (o) => (o.policy && o.policy.watch === "allow" ? "Allowed" : "Off"), sortable: false },
-        { key: "lowering", label: "Pending lowering", cell: (o) => (o.policy && o.policy.pending_lowering ? u(clean(o.policy.pending_lowering.effective_at) + ": " + clean(o.policy.pending_lowering.reason)) : ""), sortable: false }],
+        { key: "lowering", label: "Pending lowering", cell: (o) => (o.policy && o.policy.pending_lowering ? u(clean(o.policy.pending_lowering.effective_at) + ": " + clean(o.policy.pending_lowering.reason)) : ""), sortable: false },
+        { key: "contactCard", label: "Contact cards", cell: (o) => onOff(o.contactCard) }],
+      actions: (o) => (canWrite() ? [{ label: o.contactCard ? "Turn off contact cards" : "Turn on contact cards", run: () => contactCardSet(o) }] : []),
     }))];
   };
+  // Contact cards (meet_contact.rs): off by default; on, people of the organization see each other's card.
+  function contactCardSet(o) {
+    const org = o.label || o.id;
+    const on = !o.contactCard;
+    confirmDialog({
+      dlg: on ? "contact-card-on" : "contact-card-off", vals: { org }, name: org, id: o.id, danger: !on, fields: [{ kind: "reason" }],
+      run: (v) => post("meet/organizations/settings", { org: o.id, contact_card: on, reason: v.reason }, { action: "meet.org.settings", target: o.id }),
+    });
+  }
   // ---- Relay answers as words: field names as labels, times formatted, lists and objects as text, never JSON ----
   const FIELD_WORDS = {
     version: "Version", started: "Started", uptime_s: "Up for", window_s: "Time window", window_ends: "Window ends", window_estimate: "Window is an estimate",

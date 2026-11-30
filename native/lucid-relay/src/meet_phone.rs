@@ -856,6 +856,13 @@ impl State {
         self.ph.cfg.as_ref()?.line_of(principal).map(str::to_string)
     }
 
+    /// Tests of other hub modules (meet_contact.rs): only `principal` holds the line `number`, nothing else set up.
+    #[cfg(test)]
+    pub(super) fn phone_test_line(&mut self, number: &str, principal: &str) {
+        let cfg = Cfg { host: String::new(), port: 0, from: Vec::new(), lines: vec![(number.to_string(), principal.to_string())], outbound: String::new(), numbers: Vec::new(), trunk: String::new(), routes: Vec::new() };
+        self.ph.cfg = Some(Arc::new(cfg));
+    }
+
     /// Who holds the line `number` (revision 2: texts to it go to their thread).
     pub(super) fn phone_owner_of(&self, number: &str) -> Option<String> {
         self.ph.cfg.as_ref()?.owner_of(number).map(str::to_string)
