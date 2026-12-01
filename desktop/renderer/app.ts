@@ -181,7 +181,8 @@ import { ASKSAGE_FAMILY_ORDER, capabilityTier, familyOf, filterModels, groupByFa
 import { FAVS_KEY, offeredModels, parseFavs, starredOf, toggleFav } from "./model_favorites.ts"; // P-FAV.1 (ADR-0165) + P-REMOTE.11b (ADR-0238)
 import { enclaveProviderSet, isLockdownRoutable, LOCKDOWN_DETAIL, LOCKDOWN_LABEL, lockdownToggleDecision } from "../lockdown_route.ts"; // CUI lockdown: the ONE routing predicate the server clamp also uses
 import { CONFIG_WARM_POLL_MS, warmStep } from "./config_warm.ts"; // P-IDE.1d: model-picker cold-start warm-poll (per-cycle retry budget)
-import { DICTATION_DEFAULTS, dictationTick, downmixMono, encodeWavPcm16, mergeTranscript, newDictation, pushWave, resampleLinear, sttFailureMessage, waveClock, waveHeight, WHISPER_SAMPLE_RATE, type DictationState } from "./dictation.ts"; // P-STT.3/.4: fluid live dictation + visible mic feedback
+import { DICTATION_DEFAULTS, dictationTick, mergeTranscript, newDictation, pushWave, sttFailureMessage, waveClock, waveHeight, type DictationState } from "./dictation.ts"; // P-STT.3/.4: fluid live dictation + visible mic feedback
+import { clipToWav16kMono } from "./audio_clip.ts";
 import { buildHubSections, configuredProviderCount, credentialedProviderIds, HUB_NON_MODEL_EXCLUDE, providerConfigured, type HubSection } from "./provider_hub.ts"; // P-PROV.2: Provider Hub grouping + gate
 import { LOCAL_MODEL_PRESETS } from "./local_presets.ts"; // P-LOCAL.4: one-click local-model presets in the hub
 import { renderSandboxSection } from "./sandbox_panel.ts"; // P-SANDBOX.5 (ADR-0169)
@@ -7799,8 +7800,9 @@ let setCat: SettingsCatId = parseSettingsCat(readSetPref(SETTINGS_CAT_KEY)) ?? "
 let setLayout: SettingsLayout = parseSettingsLayout(readSetPref(SETTINGS_LAYOUT_KEY));
 let setOpener: HTMLElement | null = null; // focus goes back here on close
 let setRailBefore: HTMLElement | null = null; // the rail button that was lit before Settings took it
-/** A child overlay Settings can open (or one opened over it) owns Esc while it is up. */
-const SET_CHILD_OVERLAYS = ".popover, .modal-ov, .fb, .ctx-menu, .palette.show, .coach-card, .figma-scrim, .mkt-scrim, .goal-scrim";
+/** A child overlay Settings can open (or one opened over it) owns Esc while it is up. A popover counts only while shown:
+ *  the agents rail and the Agent buddy keep theirs in the DOM between openings (P-WORLDS.TALK1 found every Esc lost). */
+const SET_CHILD_OVERLAYS = ".popover.show, .modal-ov, .fb, .ctx-menu, .palette.show, .coach-card, .figma-scrim, .mkt-scrim, .goal-scrim";
 
 /** Open Settings on a category (the remembered one when none is named). */
 function openSettings(cat: SettingsCatId = setCat): void {
@@ -16052,22 +16054,6 @@ function blobToBase64(blob: Blob): Promise<string> {
     r.readAsDataURL(blob);
   });
 }
-/** whisper.cpp's /inference (and OpenAI-compatible STT) decode WAV/PCM, not the WebM/Opus that MediaRecorder
- *  produces - a raw upload 400s and the mic looks "heard you, but nothing transcribed". Decode the clip with
- *  the Web Audio API (Chromium decodes its own WebM/Opus), downmix to mono, resample to 16 kHz, and re-encode
- *  as 16-bit PCM WAV. Returns null when the clip can't be decoded, so the caller falls back to the raw blob. */
-async function blobToWav16kMono(blob: Blob): Promise<Blob | null> {
-  try {
-    const bytes = await blob.arrayBuffer();
-    // A fresh OfflineAudioContext per clip just decodes (no playback) and avoids the live-AudioContext cap.
-    const decoded = await new OfflineAudioContext(1, 1, 48000).decodeAudioData(bytes);
-    const channels: Float32Array[] = [];
-    for (let c = 0; c < decoded.numberOfChannels; c++) channels.push(decoded.getChannelData(c));
-    const pcm = resampleLinear(downmixMono(channels), decoded.sampleRate, WHISPER_SAMPLE_RATE);
-    if (pcm.length === 0) return null;
-    return new Blob([encodeWavPcm16(pcm, WHISPER_SAMPLE_RATE)], { type: "audio/wav" });
-  } catch { return null; }
-}
 /** RMS level (0..~1) of the current mic frame - drives voice-activity detection. */
 function micRms(sess: DictationSession): number {
   sess.analyser.getFloatTimeDomainData(sess.data);
@@ -16176,7 +16162,7 @@ function startUtterance(sess: DictationSession): void {
     // whisper.cpp / OpenAI-compatible STT decode WAV, not MediaRecorder's WebM/Opus - transcode first, else
     // the server 400s the raw clip and the mic looks "heard, but nothing transcribed". Fall back to the raw
     // blob only if decoding fails (keeps the ElevenLabs cloud path, which accepts WebM, working).
-    const wav = (await blobToWav16kMono(blob)) ?? blob;
+    const wav = (await clipToWav16kMono(blob)) ?? blob;
     sess.pending++; // P-VOICE.3: conversation mode must not send the turn until this lands
     const r = await bridge.transcribe(await blobToBase64(wav), wav.type).catch(() => null);
     sess.pending--;
@@ -20103,6 +20089,7 @@ function wire(): void {
     },
     attachBuddies: (stage, src) => agentBuddies?.attachWorlds(stage, src) ?? (() => {}), // P-BUDDY.1 (ADR-0667)
     attachSpinup: (stage, src) => spinup?.attachWorlds(stage, src) ?? (() => {}), // P-SPINUP.1 (ADR-0668)
+    openVoiceSettings: () => openSettingsTo("voice"), // P-WORLDS.TALK1 (ADR-0708): Talk's Set up voices (Settings sits above Visualize)
   });
   $("#ctViz")?.addEventListener("click", () => toggleViz());
   // P-WORLDS.KG1 (ADR-0705): the Knowledge World grows whichever graph the Knowledge panel shows.

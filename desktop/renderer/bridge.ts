@@ -145,6 +145,7 @@ export interface ResultWindowView { setting: ResultWindowSetting; model: string;
 import type { AskExtrasView, AskReplyView, AskTurnView } from "./ask_lucid_panel.ts"; // P-ASKLUCID.1 (ADR-0581): types only
 import { pathFileName, type ImageModelsView } from "./ask_image_card.ts"; // P-ASKLUCID.9 (ADR-0600): pure
 import type { BuddyReply, BuddySurface } from "../agent_buddy_service.ts";
+import type { TalkReply, TalkRequest } from "../agent_talk_service.ts"; // P-WORLDS.TALK1 (ADR-0708)
 /** P-ASKLUCID.9 (ADR-0600): POST /api/image/edit's answer. `path` is the saved file under ~/.omp/ask-lucid/images. */
 export type ImageEditView = { ok: true; path: string; mimeType: string; model: string; provider: string } | { ok: false; error: string };
 import type { NativePickResult } from "../native_dialog.ts"; // P-FS.2 (ADR-0265): backend-opened OS folder dialog
@@ -977,6 +978,9 @@ export interface LucidBridge {
   askLucidWarm(): Promise<unknown>;
   /** P-BUDDY.1 (ADR-0667): a buddy's short read of what its agent is doing, with up to 3 next-step ideas. Null = no answer. */
   buddySuggest(req: { surface: BuddySurface; laneId?: string; purpose?: "app" | "docs" | "analysis" | "other" | null }): Promise<BuddyReply | null>;
+  /** P-WORLDS.TALK1 (ADR-0708): ask the agent the user clicked in Agent World about its work. An unreachable engine
+   *  comes back as a refusal (`ok: false`), never null. */
+  agentTalk(req: TalkRequest): Promise<TalkReply>;
   /** P-ASKLUCID.9 (ADR-0600): the image models the engine's keys make usable, best first (or why none may be). */
   imageModels(): Promise<ImageModelsView | null>;
   /** P-ASKLUCID.9: edit one image the user attached, after they confirmed the card. Null = no answer. */
@@ -2117,6 +2121,7 @@ export const bridge: LucidBridge = {
   askLucid: (text, history, extras, onPhase) => (onPhase ? askLucidStream({ text, history, ...(extras ?? {}) }, onPhase) : post("/api/ask-lucid", { text, history, ...(extras ?? {}) })), // P-ASKLUCID.1 (ADR-0581)
   askLucidWarm: () => post("/api/ask-lucid/warm", {}), // P-ASKLUCID.SPEED1
   buddySuggest: (req) => post("/api/buddy/suggest", req), // P-BUDDY.1 (ADR-0667)
+  agentTalk: async (req) => ((await post("/api/agent-talk", req)) as TalkReply | null) ?? { ok: false, error: "The engine did not answer. Try again in a moment.", actions: [], actionsDropped: 0, withheld: false }, // P-WORLDS.TALK1 (ADR-0708)
   imageModels: () => getData("/api/image/models"), // P-ASKLUCID.9 (ADR-0600)
   imageEdit: (req) => post("/api/image/edit", req), // P-ASKLUCID.9
   saveEditedImageAs: async (path) => {

@@ -202,6 +202,7 @@ import { answerAskLucid, NOTHING_SEEN } from "./ask_lucid_service.ts"; // P-ASKL
 import { parseBuddyRequest, suggestForBuddy } from "./agent_buddy_service.ts"; // P-BUDDY.1 (ADR-0667)
 import { recommendBuddyModel } from "./checker_model.ts"; // P-BUDDY.1: the buddy's mid-tier model
 import type { BuddyReply } from "./agent_buddy_service.ts"; // P-BUDDY.1: shared API contract
+import { answerAgentTalk, parseTalkRequest } from "./agent_talk_service.ts"; // P-WORLDS.TALK1 (ADR-0708)
 import { ATTACH_DISABLED, attachmentsPromptBlock, describeStaged, parseAttachmentIds, removeStagedAttachment, stageAttachment, sweepAttachments, withAttachmentBlock, withAttachmentReference, type AttachDeps } from "./attachments.ts"; // P-ATTACH.1 (ADR-0598)
 import { managedAttachmentPolicy } from "./managed_config.ts"; // P-ATTACH.1 (ADR-0598)
 import { scanAndDecideLarge } from "../harness/security/large_scan.ts"; // P-ATTACH.1: a whole file's text, chunked
@@ -487,7 +488,7 @@ import { builtinSkillOverrides, normalizeBuiltinSkillOverrides, setBuiltinSkillO
 import { intelNews } from "./intel_news.ts"; // P-TRIV.3 (ADR-0176): the executive Trivia Wire's news feed
 import { seedTrivia } from "./trivia_seed.ts"; // P-TRIV.4 (ADR-0191): AI re-seed the Trivia Wire (scanned, tool-free)
 import { detectElectronApp, electronLaunchPlan } from "./preview_electron.ts"; // P-PREVIEW.7 (ADR-0179)
-import { listSubagentRuns, subagentPulse } from "./subagent_activity.ts"; // P-TASK.5 (ADR-0180): live delegation-card activity; P-LIVENESS.1 pulse read
+import { listSubagentRuns, readSubagentResult, subagentPulse } from "./subagent_activity.ts"; // P-TASK.5 (ADR-0180): live delegation-card activity; P-LIVENESS.1 pulse read; P-WORLDS.TALK1 run reports
 import { listProcesses } from "./leftover_reaper.ts"; // P-LIVENESS.1 (ADR-0418): one process-table look per pulse sample
 import { PULSE_SAMPLE_MS } from "./call_pulse.ts"; // P-LIVENESS.1
 import { emitSecurityEvent } from "./audit_export.ts"; // P-PREVIEW.7: audit the user-initiated external launch
@@ -6848,6 +6849,28 @@ return Bun.serve({
           buddyCache.set(key, hit);
         }
         const reply = await hit.reply;
+        return json({ ok: reply.ok, data: reply, ...(reply.error ? { error: reply.error } : {}) });
+      }
+      // P-WORLDS.TALK1 (ADR-0708): talk with the agent the user clicked in Agent World. UI token only (never AGENT_ROUTES):
+      // an agent must not be able to hold a conversation with itself through it. Reads only: the agent's own work
+      // and its subagents', scanned and fenced (agent_talk_service.ts). A proposed prompt_lane runs only on the user's Send.
+      if (p === "/api/agent-talk" && req.method === "POST") {
+        const parsed = parseTalkRequest(await readBody<unknown>(req));
+        if (!parsed.ok) return json({ ok: false, error: parsed.error, data: { ok: false, error: parsed.error, actions: [], actionsDropped: 0, withheld: false } });
+        const talkSession = (id: string) => sessionPathById(id === "main" ? backend.currentSessionId() : fleet.laneSessionId(id));
+        const modelInfo = backend.checkerModelInfo();
+        const reply = await answerAgentTalk(parsed.req, {
+          fleetStatus: () => fleet.status(),
+          laneTranscript: (laneId) => fleet.laneTranscript(laneId),
+          subagentRuns: (laneId) => { try { return listSubagentRuns(talkSession(laneId)); } catch { return []; } },
+          subagentResult: (laneId, runName) => { try { return readSubagentResult(talkSession(laneId), runName, 4000); } catch { return null; } },
+          currentSessionId: () => backend.currentSessionId(),
+          sessionTail: (id) => sessionMessages(id, 12),
+          scan: async (text) => { const d = await scanAndDecide(agentScanner(), text); return { block: d.block, reason: d.reason }; },
+          pinModel: () => backend.completionModel(modelInfo.newest || undefined),
+          complete: (system, user, model) => backend.complete(system, user, { model, fallbackModel: modelInfo.recommended || undefined, idleMs: 45_000, noMcp: true }), // P-ASKLUCID.SPEED1: text only
+          now: () => Date.now(),
+        });
         return json({ ok: reply.ok, data: reply, ...(reply.error ? { error: reply.error } : {}) });
       }
       // P-AOS.1 (ADR-0452): the standing fleet goal. UI token only (never AGENT_ROUTES): criteria are verified

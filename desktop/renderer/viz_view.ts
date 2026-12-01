@@ -95,6 +95,13 @@
 // While no Fleet dock polls (fleet_grid drains the queue then), the panel runs its open lane's next staged prompt.
 // The panel is user-sized: drag its outer edge, bottom edge or corner grip (pointer capture), or the grip's arrow
 // keys; double-click or Home goes back to the natural size; clamped to the stage, persisted (viz_panel_size).
+//
+// P-WORLDS.TALK1 (ADR-0708): the node panel has two tabs, Talk and Direct (the lane composer above). Talk (viz_talk.ts)
+// is a conversation with the figure about its own work, answered in first person and in simple words by
+// /api/agent-talk, spoken with the figure's voice (pinned, or picked to match its cast), with a mic for the question
+// and redirect cards that send through the panel's own prompt path (promptLane; a subagent's goes to its parent). A
+// world opens the panel on Talk, the built-in styles on Direct, until the user picks a tab (prefs.panelMode). The hover
+// card says a figure can be talked to and names its voice, or says voices are off.
 
 import { $, el } from "./dom.ts";
 import { esc } from "./format.ts";
@@ -147,6 +154,7 @@ import { BUILTIN_OPTIONS, builtinLook, builtinTheme, scaleParticles, type Builti
 import { rowUpdate, type WorldUpdates } from "./world_updates.ts"; // P-WORLDS.UPDATE1 (ADR-0685)
 import { HAIR_STYLES, HAIR_SWATCHES, SKIN_NAMES, SKIN_RAMP, skinTone, UNDERTONES, type HairStyle, type Presentation, type Undertone } from "./viz_cast.ts"; // P-WORLDS.CAST2 (ADR-0650)
 import { loadCastPrefs, pinOf, PRESENTATIONS, saveCastPrefs, withFleet, withPin, type CastPin, type CastPrefs, type FleetCast } from "./viz_cast_prefs.ts";
+import { mountTalk, type TalkFigure, type TalkView } from "./viz_talk.ts"; // P-WORLDS.TALK1 (ADR-0708): the panel's Talk mode
 
 export interface VizDeps {
   fleetStatus: LucidBridge["fleetStatus"];
@@ -202,6 +210,8 @@ export interface VizDeps {
   attachBuddies: (stage: HTMLElement, src: WorldBuddySource) => () => void;
   /** P-SPINUP.1 (ADR-0668): a walking mini Lucid over each lane node still starting (agent_spinup.attachWorlds); returns the detach. */
   attachSpinup: (stage: HTMLElement, src: WorldSpinupSource) => () => void;
+  /** P-WORLDS.TALK1 (ADR-0708): Settings > Voice (it opens above this view), from Talk's Set up voices. */
+  openVoiceSettings: () => void;
 }
 
 const POLL_MS = 2500; // the orbit's fleet cadence
@@ -280,6 +290,8 @@ const LANE_RUNS_MAX = 4;
  *  its transcript pane shows; a different one empties the pane first). */
 interface Panel { id: string; raf: number; logSig: string; headSig: string; note: string; box: NodeBox | null; side: PanelSide | null; flipTimer: number }
 let panel: Panel | null = null;
+/** P-WORLDS.TALK1 (ADR-0708): the panel's Talk pane (viz_talk), built with the view. */
+let talk: TalkView | null = null;
 /** P-VIZ.LANE1 (ADR-0683): what the panel holds for one lane: the lane_view log the Fleet card's renderer draws
  *  (folded from the same events the model takes), the images pasted for its next prompt, its staged prompts as last
  *  polled (or as this panel changed them since), and the stage request in flight. */
@@ -310,13 +322,15 @@ let ledgerView: LedgerView | null = null;
 let mainFolder: string | null = null;
 
 /** `reactions` (P-VIZ.TRAY2, ADR-0690): the throw tray's reactions group is folded out. `motion` (P-VIZ.MOTION1,
- *  ADR-0696): "system" follows the OS reduced-motion setting, "always" animates this view whatever it says. */
-interface Prefs { view: VizViewMode; layout: VizLayout; style: VizStyle; reactions: boolean; motion: "system" | "always" }
+ *  ADR-0696): "system" follows the OS reduced-motion setting, "always" animates this view whatever it says.
+ *  `panelMode` (P-WORLDS.TALK1, ADR-0708): the node panel's tab as the user last picked it; unset, a world opens on
+ *  Talk and the built-in styles on Direct. */
+interface Prefs { view: VizViewMode; layout: VizLayout; style: VizStyle; reactions: boolean; motion: "system" | "always"; panelMode?: "talk" | "direct" }
 function loadPrefs(): Prefs {
   try {
     const p = JSON.parse(uiPrefs.getItem(PREFS_KEY) ?? "{}") as Partial<Prefs>;
     // P-WORLDS.1: a saved world style stays saved; until it loads (or if it is gone) the scene draws anime.
-    return { view: p.view === "2d" ? "2d" : "3d", layout: p.layout === "constellation" ? "constellation" : "orbit", style: parseStyle(p.style), reactions: parseReactionsOpen(p.reactions), motion: p.motion === "always" ? "always" : "system" };
+    return { view: p.view === "2d" ? "2d" : "3d", layout: p.layout === "constellation" ? "constellation" : "orbit", style: parseStyle(p.style), reactions: parseReactionsOpen(p.reactions), motion: p.motion === "always" ? "always" : "system", ...(p.panelMode === "talk" || p.panelMode === "direct" ? { panelMode: p.panelMode } : {}) };
   } catch { return { view: "3d", layout: "orbit", style: "anime", reactions: false, motion: "system" }; }
 }
 let prefs: Prefs = loadPrefs();
@@ -877,6 +891,7 @@ export function openViz(opts: { onClose?: () => void } = {}): void {
   onCloseCb = opts.onClose ?? null;
   if (!view) view = buildView();
   if (!view.isConnected) document.body.appendChild(view);
+  talk?.prime(); // P-WORLDS.TALK1: the hover card names each figure's voice
   view.hidden = false;
   view.classList.remove("open");
   requestAnimationFrame(() => view?.classList.add("open"));
@@ -945,6 +960,8 @@ export function openViz(opts: { onClose?: () => void } = {}): void {
     // P-VIZ.APPROVE1 (ADR-0655): the open asks with their badges, the strip and the pop-out, the Fly to approvals
     // setting, the flights it started and the node a flight is framing now. Read-only.
     approvals: () => (asks ? { ...asks.probe(), flyToApprovals: flyAsks, flights, flying: scene?.flying() ?? null } : null),
+    // P-WORLDS.TALK1 (ADR-0708): the panel's tab and the open conversation (turns, voice, speaking, listening). Read-only.
+    talk: () => ({ mode: panel ? panelMode() : null, ...(talk?.probe() ?? {}) }),
     // P-VIZ.TRAY2 (ADR-0690): the tray's reactions group (open, the kinds it offers, those cooling down, the saved
     // pref), the last tray reaction each figure started (node id -> { kind, startedAt } on performance.now's clock,
     // kept after it ends) and the one each is playing now (node id -> kind). Read-only.
@@ -1102,6 +1119,11 @@ function buildView(): HTMLElement {
             <button type="button" class="viz-panel-btn" data-viz-panel-close aria-label="Close this panel" data-tip="${tipAttr("Close (Esc)", "The agent keeps working.")}">${icon("close", 12)}</button>
           </div>
           <div class="viz-panel-st" data-viz-panel-st></div>
+          <div class="viz-panel-tabs viz-seg" role="tablist" aria-label="Panel mode">
+            <button type="button" role="tab" data-viz-panel-tab="talk" data-tip="${tipAttr("Talk", "Ask this agent about its work. It explains in simple words, out loud when a voice is set up.")}">${icon("chat", 12)} Talk</button>
+            <button type="button" role="tab" data-viz-panel-tab="direct" data-tip="${tipAttr("Direct", "This agent's own output and a prompt box that sends it work.")}">${icon("terminal", 12)} Direct</button>
+          </div>
+          <div class="viz-talk" data-viz-talk role="tabpanel" aria-label="Talk"></div>
           ${laneOutHtml()}
           <div class="viz-panel-acts" data-viz-panel-acts></div>
           <div class="fleet-queue" data-fleet-queue data-viz-panel-queue hidden></div>
@@ -1179,6 +1201,7 @@ function buildView(): HTMLElement {
     open: prefs.reactions,
     onToggle(open) { prefs.reactions = open; savePrefs(); },
   });
+  talk = mountTalk($("[data-viz-talk]", v) as HTMLElement, { figure: talkFigure, redirect: redirectFromTalk, openVoiceSettings: () => deps?.openVoiceSettings() });
   return v;
 }
 
@@ -1202,6 +1225,8 @@ function onViewClick(ev: Event): void {
   if (t.closest("[data-viz-player-save]")) { const r = recordings.find((x) => x.id === playingId); if (r) saveRec(r); return; }
   if (t.closest("[data-viz-panel-close]")) { closePanel(); return; }
   if (t.closest("[data-viz-panel-expand]")) { expandPanel(); return; }
+  const tab = t.closest<HTMLElement>("[data-viz-panel-tab]");
+  if (tab) { prefs.panelMode = tab.dataset.vizPanelTab === "talk" ? "talk" : "direct"; savePrefs(); applyPanelMode(true); return; } // P-WORLDS.TALK1
   if (panel && t.closest("[data-viz-panel]") && onPanelLaneClick(ev, t)) return; // P-VIZ.LANE1 (ADR-0683)
   const act = t.closest("[data-viz-act]") as HTMLElement | null;
   if (act) { void runAction(act.dataset.vizNode ?? "", act.dataset.vizAct as VizAsk, act); return; }
@@ -1889,7 +1914,9 @@ function paintTip(hit: SceneHit, x: number, y: number): void {
     title = `${a.name} \u2192 ${b.name}`;
     lines = [a.kind === "subagent" ? `${a.status === "active" ? "live" : a.status}, ${a.tools} tool${a.tools === 1 ? "" : "s"}` : isTapped(a, now) ? fmtRate(a.rate) : a.status === "active" ? "working, token stream not tapped" : "no flow"];
   }
-  tip.innerHTML = `<b>${esc(title)}</b>${lines.map((l) => `<span>${esc(l)}</span>`).join("")}`;
+  // P-WORLDS.TALK1 (ADR-0708): a figure's card says it can be talked to, and with which voice
+  const talkLine = hit.kind === "node" ? (talk?.tipLine(hit.id) ?? "") : "";
+  tip.innerHTML = `<b>${esc(title)}</b>${lines.map((l) => `<span>${esc(l)}</span>`).join("")}${talkLine}`;
   tip.hidden = false;
   placeIn(tip, x + 14, y + 14);
 }
@@ -1943,12 +1970,12 @@ function openPanel(id: string): void {
     if (!laneLogs.get(id)?.seeded) void loadTranscript(id);
   }
   followPanel();
-  const input = panelEl("[data-viz-panel-input]") as HTMLTextAreaElement;
-  (input.disabled ? panelEl("[data-viz-panel-close]") : input).focus({ preventScroll: true });
+  applyPanelMode(true); // P-WORLDS.TALK1 (ADR-0708): Talk or Direct, focused
 }
 
 function closePanel(): void {
   closeLook(); // P-WORLDS.CAST2: the look menu belongs to the panel
+  talk?.close(); // P-WORLDS.TALK1: its audio, mic and voice menu too
   if (!panel || !view) { panel = null; return; }
   cancelAnimationFrame(panel.raf);
   window.clearTimeout(panel.flipTimer);
@@ -2372,9 +2399,6 @@ async function sendFromPanel(images = true): Promise<void> {
   const lg = laneLog(id);
   const pics = images ? lg.attached.slice() : [];
   if (!text && !pics.length) return;
-  if (lg.staging) { setPanelNote("Still staging your last prompt. It stays in the box until the engine confirms it."); return; }
-  const key = stageKeyFor(lg.stageKey, stageSignature(text, pics, []));
-  lg.stageKey = key;
   // What went leaves the composer; text typed or images pasted meanwhile stay (and another agent's box is not touched).
   const clearSent = (): void => {
     lg.attached = lg.attached.filter((im) => !pics.includes(im));
@@ -2382,33 +2406,47 @@ async function sendFromPanel(images = true): Promise<void> {
     if (input.value.trim() === text) { input.value = ""; input.style.height = ""; }
     paintPanelAttach();
   };
+  const note = await promptLane(n, text, pics, { onSent: clearSent, fromBox: true });
+  if (panel?.id === id) setPanelNote(note);
+}
+
+/** Send `text` (and `pics`) to lane node `n` the Fleet card's way (P-VIZ.LANE1, ADR-0683): staged while it is busy,
+ *  else prompted. Resolves to the status line once staged or sent. `onSent` runs when the prompt has left (the box
+ *  clears what went); `fromBox` says the draft is still in the panel's box when it did not go. P-WORLDS.TALK1 (ADR-0708):
+ *  Talk's redirect cards send through here too. */
+async function promptLane(n: VizNode, text: string, pics: LaneImage[], o: { onSent?: () => void; fromBox?: boolean } = {}): Promise<string> {
+  const d = deps;
+  if (!d) return "Not sent: Visualize is closed.";
+  const id = n.id;
+  const lg = laneLog(id);
+  if (lg.staging) return o.fromBox ? "Still staging your last prompt. It stays in the box until the engine confirms it." : `Not sent: still staging the last prompt for ${n.name}. Try again in a moment.`;
+  const key = stageKeyFor(lg.stageKey, stageSignature(text, pics, []));
+  lg.stageKey = key;
   if (panelStages(n)) {
     lg.staging = true;
-    setPanelNote(`Staging for ${n.name}\u2026`);
+    if (panel?.id === id) setPanelNote(`Staging for ${n.name}\u2026`);
     paintPanel();
     const r = await d.fleetQueueAdd(id, text, pics, undefined, key.id).catch(() => null);
     lg.staging = false;
     if (panel?.id === id) panel.headSig = "";
     if (!r?.ok) {
       // Not a lane error: only this request failed. The draft stays and the next press reuses this stage id.
-      if (panel?.id === id) setPanelNote(r?.reason ? `Not staged: ${r.reason}. Your prompt is still in the box.` : "Not staged: the engine did not answer in time. Your prompt is still in the box; press Stage again and it is staged once.");
       paintPanel();
-      return;
+      const why = r?.reason ? `Not staged: ${r.reason}.` : "Not staged: the engine did not answer in time.";
+      return o.fromBox ? (r?.reason ? `${why} Your prompt is still in the box.` : `${why} Your prompt is still in the box; press Stage again and it is staged once.`) : why;
     }
     lg.stageKey = null;
     if (!r.duplicate) { lg.queued = [...lg.queued, stagedChip(text, pics.length, 0)]; lg.queuedAt = Date.now(); }
-    clearSent();
-    if (panel?.id === id) setPanelNote(`Staged: it runs when ${n.name} finishes this turn${r.queued ? ` (${r.queued} waiting)` : ""}.`);
+    o.onSent?.();
     paintPanel();
-    return;
+    return `Staged: it runs when ${n.name} finishes this turn${r.queued ? ` (${r.queued} waiting)` : ""}.`;
   }
-  clearSent();
+  o.onSent?.();
   const turnId = nextId(lg, "t");
   lg.turns.push({ id: turnId, role: "user", text, tools: [], ...(pics.length ? { images: pics.map((im) => `data:${im.mimeType};base64,${im.data}`) } : {}) });
   lg.streaming = true;
   sending.add(id);
-  panel.headSig = ""; // the box turns into Stage
-  setPanelNote(`Sent to ${n.name}.`);
+  if (panel?.id === id) panel.headSig = ""; // the box turns into Stage
   paintPanel();
   // The lane's own events reach the panel through its watch (the panel's lane is watched first, and the model keeps
   // one stream per lane, so a Fleet card following the same turn never makes it count twice); this stream reports a
@@ -2431,6 +2469,57 @@ async function sendFromPanel(images = true): Promise<void> {
     .catch((err: unknown) => fail(err instanceof Error ? err.message : "the engine did not answer"))
     .finally(() => { lg.streaming = false; sending.delete(id); if (panel?.id === id) { panel.headSig = ""; paintPanel(); } });
   void pollFleet();
+  return `Sent to ${n.name}.`;
+}
+
+/** P-WORLDS.TALK1 (ADR-0708): a Talk card's prompt, sent where the card says: an agent's own lane, a subagent's parent
+ *  (subagents take no prompts), Main through the composer's send path. Demo figures are simulated, so nothing goes. */
+async function redirectFromTalk(fig: TalkFigure, text: string): Promise<string> {
+  if (!deps || !model) return "Not sent: Visualize is closed.";
+  if (fig.demo) return "DEMO: prompts are not sent to simulated agents.";
+  const n = model.nodes.get(fig.kind === "subagent" ? (fig.parentId ?? "") : fig.id);
+  if (!n) return "Not sent: that agent has left.";
+  if (n.kind === "hub") return deps.sendMain(text) ?? "Sent to Main from the main composer.";
+  if (n.goneAt !== null || n.laneStatus === "stopped") return `Not sent: ${n.name} has ended. Respawn it from the Fleet panel first.`;
+  return promptLane(n, text, []);
+}
+
+/** P-WORLDS.TALK1: what the Talk pane knows about a figure (its name, family, whether it has ended, its cast). */
+function talkFigure(id: string): TalkFigure | null {
+  const n = model?.nodes.get(id);
+  if (!n || !model) return null;
+  const parent = n.parent ? model.nodes.get(n.parent) : undefined;
+  const d = describeNode(n, Date.now(), n.kind === "subagent" ? undefined : teamOf(model, id));
+  return {
+    id, kind: n.kind, name: n.kind === "hub" ? "Main" : n.name,
+    parentId: n.parent, parentName: parent ? (parent.kind === "hub" ? "Main" : parent.name) : null, parentKind: parent?.kind ?? null,
+    runName: n.runName, ended: n.goneAt !== null || n.laneStatus === "stopped" || n.status === "ended" || n.status === "killed",
+    demo: !!demo, sample: [d.title, ...d.lines, n.assignment ?? ""].filter(Boolean).join(". ").slice(0, 1500),
+    presentation: scene?.castOf(id)?.presentation ?? null,
+  };
+}
+
+/** P-WORLDS.TALK1: the panel's tab: the user's last pick, else Talk in a world and Direct in the built-in styles. */
+function panelMode(): "talk" | "direct" {
+  return prefs.panelMode ?? (curWorld ? "talk" : "direct");
+}
+
+/** Show the panel's tab (Talk or Direct) and move the focus into it. */
+function applyPanelMode(focus: boolean): void {
+  if (!view || !panel) return;
+  const mode = panelMode();
+  const box = panelEl("[data-viz-panel]");
+  box.classList.toggle("talk", mode === "talk");
+  for (const b of box.querySelectorAll<HTMLElement>("[data-viz-panel-tab]")) {
+    const on = b.dataset.vizPanelTab === mode;
+    b.classList.toggle("on", on);
+    b.setAttribute("aria-selected", String(on));
+    b.tabIndex = on ? 0 : -1;
+  }
+  if (mode === "talk") talk?.open(panel.id); else talk?.close();
+  if (!focus) return;
+  if (mode === "talk") (box.querySelector("[data-viz-talk-input]") as HTMLElement | null)?.focus({ preventScroll: true });
+  else { const input = panelEl("[data-viz-panel-input]") as HTMLTextAreaElement; (input.disabled ? panelEl("[data-viz-panel-close]") : input).focus({ preventScroll: true }); }
 }
 
 async function runAction(id: string, ask: VizAsk, btnEl: HTMLElement): Promise<void> {
@@ -2469,6 +2558,8 @@ function onKey(e: KeyboardEvent): void {
   if (e.key !== "Escape" || !view || view.hidden) return;
   const active = document.activeElement;
   if (active && active !== document.body && !view.contains(active)) return; // a layer above us owns this Esc
+  // P-WORLDS.TALK1 (ADR-0708): Settings opened above this view (Talk's Set up voices) owns Esc even with focus on body
+  if (document.body.classList.contains("set-open")) return;
   e.preventDefault(); e.stopPropagation();
   // P-PREVIEW.CHIP1: the Preview panel over this view goes first (with focus inside it, its own Esc closes it, since
   // the panel is the layer above us), then a preview chip's hover card; the next Esc is ours again.
@@ -2477,6 +2568,7 @@ function onKey(e: KeyboardEvent): void {
   if (ledgerView?.ownsFocus()) { ledgerView.collapse(); return; } // P-VIZ.6: Esc inside the ledger folds it back
   if (asks?.escape()) return; // P-VIZ.APPROVE1 (ADR-0655): the approval pop-out, then a strip holding focus
   if (lookPop) { closeLook(); return; } // P-WORLDS.CAST2 (ADR-0650)
+  if (talk?.escape()) return; // P-WORLDS.TALK1 (ADR-0708): the voice menu, then a recording in progress
   if (artifactPopupState().open) { closeArtifactPopup(); return; } // P-WORLDS.BUILD1 (ADR-0653)
   if (viewPop) { viewPop.close(); viewPop = null; return; }
   if (worldsPop) { worldsPop.close(); worldsPop = null; return; }

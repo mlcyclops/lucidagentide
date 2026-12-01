@@ -23,6 +23,8 @@ export interface CatalogVoice {
   /** Coarse grouping shown next to the name (e.g. "neutral", "american female"). */
   category?: string;
   description?: string;
+  /** Perceived voice gender, used only to auto-match a Visualize figure's look (P-WORLDS.TALK1). Unset = neutral/unknown. */
+  gender?: "female" | "male";
 }
 
 /** Non-secret, user-facing description of an engine — drives the composer picker's provider rows. */
@@ -81,38 +83,40 @@ export const TTS_PROVIDERS: readonly TtsProviderInfo[] = [
 
 /** OpenAI's fixed `/v1/audio/speech` voice set (2026). `marin` and `cedar` are the newest + most natural;
  *  the rest are the original ten. All work with `gpt-4o-mini-tts` / `tts-1` / `tts-1-hd`. */
+// OpenAI publishes no voice gender: `gender` is the commonly perceived one, used only to auto-match a Visualize
+// figure's voice to its look. Alloy is left unset (neutral).
 export const OPENAI_VOICES: readonly CatalogVoice[] = [
-  { voiceId: "marin", name: "Marin", category: "natural", description: "Newest — warm, conversational, most human" },
-  { voiceId: "cedar", name: "Cedar", category: "natural", description: "Newest — calm, grounded, measured" },
-  { voiceId: "alloy", name: "Alloy", category: "neutral", description: "Balanced and even — the default" },
-  { voiceId: "ash", name: "Ash", category: "neutral", description: "Dry and matter-of-fact" },
-  { voiceId: "ballad", name: "Ballad", category: "expressive", description: "Lyrical, gentle delivery" },
-  { voiceId: "coral", name: "Coral", category: "expressive", description: "Bright and upbeat" },
-  { voiceId: "echo", name: "Echo", category: "neutral", description: "Soft-spoken, unhurried" },
-  { voiceId: "fable", name: "Fable", category: "expressive", description: "Storytelling cadence" },
-  { voiceId: "nova", name: "Nova", category: "neutral", description: "Clear and energetic" },
-  { voiceId: "onyx", name: "Onyx", category: "deep", description: "Deep and authoritative" },
-  { voiceId: "sage", name: "Sage", category: "neutral", description: "Steady and reassuring" },
-  { voiceId: "shimmer", name: "Shimmer", category: "expressive", description: "Light and airy" },
-  { voiceId: "verse", name: "Verse", category: "expressive", description: "Animated, wide range" },
+  { voiceId: "marin", name: "Marin", category: "natural", description: "Newest: warm, conversational, most human", gender: "female" },
+  { voiceId: "cedar", name: "Cedar", category: "natural", description: "Newest: calm, grounded, measured", gender: "male" },
+  { voiceId: "alloy", name: "Alloy", category: "neutral", description: "Balanced and even, the default" },
+  { voiceId: "ash", name: "Ash", category: "neutral", description: "Dry and matter-of-fact", gender: "male" },
+  { voiceId: "ballad", name: "Ballad", category: "expressive", description: "Lyrical, gentle delivery", gender: "male" },
+  { voiceId: "coral", name: "Coral", category: "expressive", description: "Bright and upbeat", gender: "female" },
+  { voiceId: "echo", name: "Echo", category: "neutral", description: "Soft-spoken, unhurried", gender: "male" },
+  { voiceId: "fable", name: "Fable", category: "expressive", description: "Storytelling cadence", gender: "male" },
+  { voiceId: "nova", name: "Nova", category: "neutral", description: "Clear and energetic", gender: "female" },
+  { voiceId: "onyx", name: "Onyx", category: "deep", description: "Deep and authoritative", gender: "male" },
+  { voiceId: "sage", name: "Sage", category: "neutral", description: "Steady and reassuring", gender: "female" },
+  { voiceId: "shimmer", name: "Shimmer", category: "expressive", description: "Light and airy", gender: "female" },
+  { voiceId: "verse", name: "Verse", category: "expressive", description: "Animated, wide range", gender: "male" },
 ] as const;
 
 /** Kokoro-82M's bundled voice packs, as served by the self-hosted OpenAI-compatible server (LUCID_TTS_URL).
  *  The id prefix encodes accent + gender: `a`=American, `b`=British; `f`=female, `m`=male. */
 export const KOKORO_VOICES: readonly CatalogVoice[] = [
-  { voiceId: "af_heart", name: "Heart", category: "american female", description: "Warm — the Kokoro default" },
-  { voiceId: "af_bella", name: "Bella", category: "american female", description: "Bright and articulate" },
-  { voiceId: "af_nicole", name: "Nicole", category: "american female", description: "Soft, close-mic" },
-  { voiceId: "af_aoede", name: "Aoede", category: "american female", description: "Even, newsreader-like" },
-  { voiceId: "af_kore", name: "Kore", category: "american female", description: "Crisp and quick" },
-  { voiceId: "af_sarah", name: "Sarah", category: "american female", description: "Conversational" },
-  { voiceId: "am_michael", name: "Michael", category: "american male", description: "Neutral and clear" },
-  { voiceId: "am_onyx", name: "Onyx", category: "american male", description: "Deep — the briefing co-host" },
-  { voiceId: "am_fenrir", name: "Fenrir", category: "american male", description: "Gravelly, weighty" },
-  { voiceId: "am_puck", name: "Puck", category: "american male", description: "Playful, quick" },
-  { voiceId: "bf_emma", name: "Emma", category: "british female", description: "Received-pronunciation, poised" },
-  { voiceId: "bm_george", name: "George", category: "british male", description: "Measured, documentary" },
-  { voiceId: "bm_fable", name: "Fable", category: "british male", description: "Storytelling cadence" },
+  { voiceId: "af_heart", name: "Heart", category: "american female", description: "Warm, the Kokoro default", gender: "female" },
+  { voiceId: "af_bella", name: "Bella", category: "american female", description: "Bright and articulate", gender: "female" },
+  { voiceId: "af_nicole", name: "Nicole", category: "american female", description: "Soft, close-mic", gender: "female" },
+  { voiceId: "af_aoede", name: "Aoede", category: "american female", description: "Even, newsreader-like", gender: "female" },
+  { voiceId: "af_kore", name: "Kore", category: "american female", description: "Crisp and quick", gender: "female" },
+  { voiceId: "af_sarah", name: "Sarah", category: "american female", description: "Conversational", gender: "female" },
+  { voiceId: "am_michael", name: "Michael", category: "american male", description: "Neutral and clear", gender: "male" },
+  { voiceId: "am_onyx", name: "Onyx", category: "american male", description: "Deep, the briefing co-host", gender: "male" },
+  { voiceId: "am_fenrir", name: "Fenrir", category: "american male", description: "Gravelly, weighty", gender: "male" },
+  { voiceId: "am_puck", name: "Puck", category: "american male", description: "Playful, quick", gender: "male" },
+  { voiceId: "bf_emma", name: "Emma", category: "british female", description: "Received-pronunciation, poised", gender: "female" },
+  { voiceId: "bm_george", name: "George", category: "british male", description: "Measured, documentary", gender: "male" },
+  { voiceId: "bm_fable", name: "Fable", category: "british male", description: "Storytelling cadence", gender: "male" },
 ] as const;
 
 /** What an engine needs to know about the environment to say whether it can actually speak right now. */
