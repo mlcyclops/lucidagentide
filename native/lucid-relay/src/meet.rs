@@ -2628,6 +2628,7 @@ fn one_request(relay: &Arc<Relay>, reader: &mut BufReader<Tls>, address: &str, d
         let keep = match raw {
             Raw::File(file) => send_file(reader.get_mut(), file, &path, der),
             Raw::Bytes(headers, body) => send_bytes(reader.get_mut(), &headers, &body, &path, der),
+            Raw::Held(headers, body, _permit) => send_bytes(reader.get_mut(), &headers, &body, &path, der),
         };
         log_debug(&format!("{address} \"{requestline}\" {status} -"));
         return Ok(keep && !close);
@@ -2751,6 +2752,8 @@ const FILE_SEND: usize = 64 * 1024;
 pub enum Raw {
     File(RawFile),
     Bytes(Vec<(&'static str, String)>, Vec<u8>),
+    /// SC-1a: bytes sent while holding room among the hello answers being written (dropped once they are).
+    Held(Vec<(&'static str, String)>, Vec<u8>, crate::meet_hub::HelloPermit),
 }
 
 /// The part of an open file a raw answer sends (`GET /v1/files/get`).

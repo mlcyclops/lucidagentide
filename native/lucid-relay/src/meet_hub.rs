@@ -102,7 +102,7 @@ pub mod photos;
 // peers and sessions, and hello's shared people list.
 #[path = "meet_fanout.rs"]
 mod fanout;
-pub use fanout::Hello;
+pub use fanout::{hello_permit, Hello, HelloPermit};
 // SC-1a: state.json as a snapshot plus a journal of what changed since (incremental, crash-safe saves).
 #[path = "meet_journal.rs"]
 pub mod journal;
@@ -3991,13 +3991,16 @@ impl Hub {
     /// `hello_open` as a value.
     #[cfg(test)]
     pub fn hello_resume(&self, who: &Identity, address: &str, client: &Obj, active: bool, resume: &str) -> R<Obj> {
-        self.hello_open(who, address, client, active, resume).map(|h| h.value())
+        self.hello_open(who, address, client, active, resume, "").map(|h| h.value())
     }
 
     /// hello with CD-1's `resume`: the session id this device held before; a live one of this principal and device is
     /// exempt from copy detection, is replaced, and its peers move to the new session. SC-1a: the answer's `people`
-    /// and `online` come from the shared snapshot (meet_fanout.rs) and are written as text when it is sent.
-    pub fn hello_open(&self, who: &Identity, address: &str, client: &Obj, active: bool, resume: &str) -> R<Hello> {
+    /// and `online` come from the shared snapshot (meet_fanout.rs) and are written as text when it is sent;
+    /// `people_since` (a `people_version` this device holds, "" for none) answers only the people and online rows
+    /// that changed since, with `people_delta: true`; a version of another relay process or organization, or one
+    /// ahead of this relay, gets the whole lists. Every answer carries `people_version`.
+    pub fn hello_open(&self, who: &Identity, address: &str, client: &Obj, active: bool, resume: &str, people_since: &str) -> R<Hello> {
         if who.seed {
             return forbidden(m::FINISH_SETUP);
         }
@@ -4078,7 +4081,14 @@ impl Hub {
             }
             // meet_contact.rs: the viewer's organization decides whose cards it sees
             let org = st.org(&who.principal).get("id").and_then(Value::as_str).unwrap_or_default().to_string();
-            let lists = snap.filter(|_| reply.contains_key("people")).map(|s| (s, who.principal.clone(), org, now));
+            let lists = snap.filter(|_| reply.contains_key("people")).map(|s| {
+                let since = st.people.since(&s, &org, people_since);
+                reply.insert("people_version".into(), Value::from(st.people.version_for(&s, &org)));
+                if since.is_some() {
+                    reply.insert("people_delta".into(), Value::Bool(true));
+                }
+                (s, who.principal.clone(), org, now, since)
+            });
             Ok((Hello::new(reply, lists), sid))
         })();
         let lines = Self::take_logs(&mut st);
@@ -4139,6 +4149,9 @@ impl Hub {
         let every = st.presence_every();
         if let Some(s) = st.sessions.get_mut(session) {
             s.waiters -= 1;
+            // SC-1a: alive until SESSION_TIMEOUT after this answer, not after the poll began: a poll held its full
+            // wait and answered late on a busy relay must not end the session before the device can ask again
+            s.last_seen = pj::mono();
             // the client holds what it asked to follow: the presence ranges up to `after` keep the log no longer
             s.acked(after);
             if !out.is_empty() {

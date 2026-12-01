@@ -30,8 +30,11 @@ const PRESENCE_EVERY_MAX: f64 = 5.0;
 const LOG_MAX: usize = 200_000;
 /// A session's cursor when it hears no presence.
 pub(super) const NEVER: u64 = u64::MAX;
-/// How long (seconds) one people snapshot serves the hellos after it.
-pub(super) const PEOPLE_FRESH: f64 = 2.0;
+/// How long (seconds) one full build of hello's people lists serves (patched with every person the presence log
+/// names meanwhile); a full build also catches what changes with time alone (a status `until`).
+pub(super) const PEOPLE_FRESH: f64 = 30.0;
+/// SC-1a: hello answers being written may take at most this many bytes of text at once; more wait for their turn.
+pub const HELLO_BYTES_MAX: usize = 512 << 20;
 
 // ── the presence log ─────────────────────────────────────────────────────────────────────────────────────────
 
@@ -285,94 +288,225 @@ impl State {
         self.people.gen += 1;
     }
 
-    /// The people lists of a hello now: the snapshot while it is fresh, else a new one.
+    /// The people lists of a hello now. While no change the log does not carry happened and the last full build is
+    /// younger than PEOPLE_FRESH, the last snapshot with every person the presence log named since patched in (the
+    /// lists are those of this moment); else a full build. An entry keeps its version while its text stays the same,
+    /// so a hello with `people_since` gets only what changed.
     pub(super) fn people_snapshot(&mut self) -> Arc<PeopleSnap> {
         let now = pj::mono();
-        if let Some(s) = self.people.snap.as_ref().filter(|s| s.gen == self.people.gen && now - s.built < self.people.fresh()) {
-            return Arc::clone(s);
+        let end = self.plog.end();
+        let prev = self.people.snap.clone();
+        if let Some(s) = prev.as_ref().filter(|s| s.gen == self.people.gen && now - s.built < self.people.fresh() && s.log_at >= self.plog.first) {
+            if s.log_at == end {
+                return Arc::clone(s);
+            }
+            let mut changed: Vec<String> = (s.log_at..end).filter_map(|n| self.plog.get(n)).filter_map(|e| e.get("principal").and_then(Value::as_str).map(str::to_string)).collect();
+            changed.sort();
+            changed.dedup();
+            let snap = Arc::new(self.patch_people(s, &changed));
+            self.people.snap = Some(Arc::clone(&snap));
+            return snap;
         }
-        let snap = Arc::new(self.build_people(now));
+        let snap = Arc::new(self.build_people(now, prev.as_deref()));
         self.people.snap = Some(Arc::clone(&snap));
         snap
     }
 
-    fn build_people(&self, built: f64) -> PeopleSnap {
-        let ix = PeopleIndex::new(self);
-        let online = self.online_in(&ix);
+    /// `p`'s row of hello's `online` (None: not online), as `online_in` makes it, from the per-person index.
+    fn online_row(&self, p: &str, now_ms: i64, busy: &HashSet<String>) -> Option<Obj> {
+        let mut row: Option<Obj> = None;
+        let seats = self.peers_of(p).map(|x| (&x.who, x.joined, x.room.as_str())).chain(self.sessions_of(p).map(|s| (&s.who, s.since, "")));
+        for (who, since, room) in seats {
+            if who.is_console() || who.guest || who.connector || who.is_service() {
+                continue;
+            }
+            match &mut row {
+                None => row = Some(obj([("principal", Value::from(p)), ("name", Value::from(who.name.clone())), ("since", f(since)), ("room", Value::from(room))])),
+                Some(e) => {
+                    let cur = pj::num(e, "since");
+                    e.insert("since".into(), f(cur.min(since)));
+                }
+            }
+        }
+        let mut e = row?;
+        e.insert("devices".into(), Self::devices_value(&Self::devices_from(self.peers_of(p), self.sessions_of(p))));
+        e.insert("org".into(), self.org(p));
+        e.insert("status".into(), self.status_of(p));
+        let (presence, mobile) = self.presence_from(p, pj::now(), self.peers_of(p), self.sessions_of(p));
+        e.insert("presence".into(), Value::from(presence));
+        e.insert("mobile".into(), Value::Bool(mobile));
+        self.pr_view_from(p, now_ms, busy.contains(p), self.peers_of(p), self.sessions_of(p)).insert_into(&mut e);
+        Some(e)
+    }
+
+    /// `p`'s entry of hello's `people` (None: not in the directory), with `ver` for now.
+    fn people_entry(&self, p: &str, on: Option<&Obj>, now_ms: i64, busy: &HashSet<String>, ver: u64) -> Option<Entry> {
+        let e = self.directory.get(p)?.as_object();
+        let name = e.map(|e| pj::s(e, "name")).filter(|n| !n.is_empty()).unwrap_or_else(|| p.to_string());
+        let mut head = String::from("{\"principal\": ");
+        pj::string_text(p, true, &mut head);
+        head.push_str(", \"name\": ");
+        pj::string_text(&name, true, &mut head);
+        head.push_str(", \"last_seen\": ");
+        let seen = on.is_none().then(|| pj::dumps(e.and_then(|e| e.get("last_seen")).unwrap_or(&Value::from(0))));
+        let (presence, mobile) = self.presence_from(p, pj::now(), self.peers_of(p), self.sessions_of(p));
+        let mut rest = obj([
+            ("online", Value::Bool(on.is_some())),
+            ("devices", on.and_then(|o| o.get("devices").cloned()).unwrap_or(Value::Array(Vec::new()))),
+            ("org", self.org(p)),
+            ("status", self.status_of(p)),
+            ("presence", Value::from(presence)),
+            ("mobile", Value::Bool(mobile)),
+        ]);
+        self.pr_view_from(p, now_ms, busy.contains(p), self.peers_of(p), self.sessions_of(p)).insert_into(&mut rest);
+        let text = pj::dumps(&Value::Object(rest));
+        let body = format!(", {}", &text[1..text.len() - 1]);
+        // meet_contact.rs: a card shows to viewers of the person's own organization, when it turned cards on
+        let (card_org, card) = match self.contact_card(p, p) {
+            Some(card) => {
+                let mut t = String::from(", \"card\": ");
+                pj::dumps_into(&card, &mut t);
+                (self.org(p).get("id").and_then(Value::as_str).unwrap_or_default().to_string(), t)
+            }
+            None => (String::new(), String::new()),
+        };
+        // meet_photos.rs: only when the person has a photo
+        let tail = match self.photo_of(p) {
+            Some(sha) => {
+                let mut t = String::from(", \"photo\": ");
+                pj::string_text(sha, true, &mut t);
+                t.push('}');
+                t
+            }
+            None => "}".to_string(),
+        };
+        Some(Entry { ver, head, seen, body, card_org, card, tail })
+    }
+
+    /// The next version (entries that changed take it).
+    fn next_ver(&mut self) -> u64 {
+        self.people.ver += 1;
+        self.people.ver
+    }
+
+    /// `entry` with the version of `old` when its text is the same, else a new one.
+    fn keep_ver(&mut self, mut entry: Entry, old: Option<&Arc<Entry>>) -> Arc<Entry> {
+        entry.ver = match old {
+            Some(o) if o.same(&entry) => o.ver,
+            _ => self.next_ver(),
+        };
+        Arc::new(entry)
+    }
+
+    fn keep_row_ver(&mut self, text: String, old: Option<&Arc<Row>>) -> Arc<Row> {
+        let ver = match old {
+            Some(o) if o.text == text => o.ver,
+            _ => self.next_ver(),
+        };
+        Arc::new(Row { ver, text })
+    }
+
+    fn build_people(&mut self, built: f64, prev: Option<&PeopleSnap>) -> PeopleSnap {
         let now_ms = wall_ms();
         let busy = self.pr_meeting_people(now_ms);
-        let mut keys: Vec<&String> = self.directory.keys().collect();
-        keys.sort();
-        let mut people = Vec::with_capacity(keys.len());
-        let mut bytes = 2;
-        for p in keys {
-            let e = self.directory.get(p).and_then(Value::as_object);
-            let name = e.map(|e| pj::s(e, "name")).filter(|n| !n.is_empty()).unwrap_or_else(|| p.clone());
-            let on = online.get(p);
-            let mut head = String::from("{\"principal\": ");
-            pj::string_text(p, true, &mut head);
-            head.push_str(", \"name\": ");
-            pj::string_text(&name, true, &mut head);
-            head.push_str(", \"last_seen\": ");
-            let seen = on.is_none().then(|| pj::dumps(e.and_then(|e| e.get("last_seen")).unwrap_or(&Value::from(0))));
-            let (presence, mobile) = self.presence_from(p, pj::now(), ix.peers(p), ix.sessions(p));
-            let mut rest = obj([
-                ("online", Value::Bool(on.is_some())),
-                ("devices", on.and_then(|o| o.get("devices").cloned()).unwrap_or(Value::Array(Vec::new()))),
-                ("org", self.org(p)),
-                ("status", self.status_of(p)),
-                ("presence", Value::from(presence)),
-                ("mobile", Value::Bool(mobile)),
-            ]);
-            self.pr_view_from(p, now_ms, busy.contains(p.as_str()), ix.peers(p), ix.sessions(p)).insert_into(&mut rest);
-            let text = pj::dumps(&Value::Object(rest));
-            let body = format!(", {}", &text[1..text.len() - 1]);
-            // meet_contact.rs: a card shows to viewers of the person's own organization, when it turned cards on
-            let (card_org, card) = match self.contact_card(p, p) {
-                Some(card) => {
-                    let mut t = String::from(", \"card\": ");
-                    pj::dumps_into(&card, &mut t);
-                    (self.org(p).get("id").and_then(Value::as_str).unwrap_or_default().to_string(), t)
-                }
-                None => (String::new(), String::new()),
-            };
-            // meet_photos.rs: only when the person has a photo
-            let tail = match self.photo_of(p) {
-                Some(sha) => {
-                    let mut t = String::from(", \"photo\": ");
-                    pj::string_text(sha, true, &mut t);
-                    t.push('}');
-                    t
-                }
-                None => "}".to_string(),
-            };
-            bytes += head.len() + seen.as_ref().map_or(24, String::len) + body.len() + card.len() + tail.len() + 2;
-            people.push(Entry { principal: p.clone(), head, seen, body, card_org, card, tail });
+        // `online` in the hub's order: each person where their first seat or session is
+        let mut order: Vec<String> = Vec::new();
+        let mut seen = HashSet::new();
+        for p in self.peers.values().map(|x| &x.who.principal).chain(self.sessions.values().map(|s| &s.who.principal)) {
+            if seen.insert(p.as_str()) {
+                order.push(p.clone());
+            }
         }
-        let online = pj::dumps(&Value::Array(online.into_values().map(Value::Object).collect()));
-        PeopleSnap { built, gen: self.people.gen, log_at: self.plog.end(), people, online, bytes }
+        let rows: Vec<(String, Obj)> = order.into_iter().filter_map(|p| self.online_row(&p, now_ms, &busy).map(|r| (p, r))).collect();
+        let mut online = IndexMap::new();
+        for (p, row) in &rows {
+            let r = self.keep_row_ver(pj::dumps(&Value::Object(row.clone())), prev.and_then(|s| s.online.get(p)));
+            online.insert(p.clone(), r);
+        }
+        let rows: HashMap<String, Obj> = rows.into_iter().collect();
+        let keys: Vec<String> = self.directory.keys().cloned().collect();
+        let mut people = std::collections::BTreeMap::new();
+        for p in keys {
+            if let Some(entry) = self.people_entry(&p, rows.get(&p), now_ms, &busy, 0) {
+                let kept = self.keep_ver(entry, prev.and_then(|s| s.people.get(&p)));
+                people.insert(p, kept);
+            }
+        }
+        PeopleSnap { built, gen: self.people.gen, log_at: self.plog.end(), people, online, ver: self.people.ver }
+    }
+
+    /// `prev` with the entries and online rows of `changed` made again.
+    fn patch_people(&mut self, prev: &PeopleSnap, changed: &[String]) -> PeopleSnap {
+        let now_ms = wall_ms();
+        let busy = self.pr_meeting_people(now_ms);
+        let (mut people, mut online) = (prev.people.clone(), prev.online.clone());
+        for p in changed {
+            let row = self.online_row(p, now_ms, &busy);
+            match &row {
+                Some(r) => {
+                    let kept = self.keep_row_ver(pj::dumps(&Value::Object(r.clone())), online.get(p));
+                    // a row already there keeps its place (insert replaces in place), a new one goes last
+                    online.insert(p.clone(), kept);
+                }
+                None => {
+                    online.shift_remove(p);
+                }
+            }
+            match self.people_entry(p, row.as_ref(), now_ms, &busy, 0) {
+                Some(entry) => {
+                    let kept = self.keep_ver(entry, people.get(p));
+                    people.insert(p.clone(), kept);
+                }
+                None => {
+                    people.remove(p);
+                }
+            }
+        }
+        PeopleSnap { built: prev.built, gen: prev.gen, log_at: self.plog.end(), people, online, ver: self.people.ver }
     }
 }
 
-/// hello's people lists, shared by the hellos of PEOPLE_FRESH seconds.
-#[derive(Default)]
+/// hello's people lists: the last snapshot, the version counter and this process's id in `people_version`.
 pub(super) struct PeopleCache {
     snap: Option<Arc<PeopleSnap>>,
     gen: u64,
-    /// How long a snapshot serves (None: PEOPLE_FRESH; unit tests make one per hello unless they set it).
+    ver: u64,
+    boot: String,
+    /// How long a full build serves (None: PEOPLE_FRESH; unit tests build per hello unless they set it).
     pub(super) fresh: Option<f64>,
+}
+
+impl Default for PeopleCache {
+    fn default() -> PeopleCache {
+        PeopleCache { snap: None, gen: 0, ver: 0, boot: pj::token_hex(4), fresh: None }
+    }
 }
 
 impl PeopleCache {
     fn fresh(&self) -> f64 {
         self.fresh.unwrap_or(if cfg!(test) { 0.0 } else { PEOPLE_FRESH })
     }
+
+    /// `people_version` for a viewer of organization `org`: this process, the version, the organization.
+    pub(super) fn version_for(&self, snap: &PeopleSnap, org: &str) -> String {
+        format!("{}.{}.{}", self.boot, snap.ver, &crate::codec::sha256_hex(org.as_bytes())[..8])
+    }
+
+    /// The version a `people_since` names, when it is this process's and organization's and not ahead.
+    pub(super) fn since(&self, snap: &PeopleSnap, org: &str, people_since: &str) -> Option<u64> {
+        let mine = self.version_for(snap, org);
+        let (boot, rest) = people_since.split_once('.')?;
+        let (n, tag) = rest.split_once('.')?;
+        let n: u64 = n.parse().ok()?;
+        (boot == self.boot && mine.ends_with(&format!(".{tag}")) && n <= snap.ver).then_some(n)
+    }
 }
 
 /// One person of hello's `people` as text: `head` then the `last_seen` (None: online, the hello's time), `body`,
-/// the contact card for viewers of `card_org`, and `tail` (the photo and the closing brace).
+/// the contact card for viewers of `card_org`, and `tail` (the photo and the closing brace); `ver`: when it last
+/// changed.
 struct Entry {
-    principal: String,
+    ver: u64,
     head: String,
     seen: Option<String>,
     body: String,
@@ -381,14 +515,27 @@ struct Entry {
     tail: String,
 }
 
+impl Entry {
+    fn same(&self, o: &Entry) -> bool {
+        (&self.head, &self.seen, &self.body, &self.card_org, &self.card, &self.tail) == (&o.head, &o.seen, &o.body, &o.card_org, &o.card, &o.tail)
+    }
+}
+
+/// One row of hello's `online` as text and when it last changed.
+struct Row {
+    ver: u64,
+    text: String,
+}
+
 pub struct PeopleSnap {
     built: f64,
     gen: u64,
     /// The presence log's end when it was made: a session opened with it hears every change after.
     log_at: u64,
-    people: Vec<Entry>,
-    online: String,
-    bytes: usize,
+    people: std::collections::BTreeMap<String, Arc<Entry>>,
+    /// principal -> its row, in the hub's order.
+    online: IndexMap<String, Arc<Row>>,
+    ver: u64,
 }
 
 impl PeopleSnap {
@@ -396,12 +543,13 @@ impl PeopleSnap {
         self.log_at
     }
 
-    /// `people` as `viewer` (of organization `org`, "" for none) sees it at `now` (wall seconds): everyone but them.
-    fn people_text(&self, viewer: &str, org: &str, now: f64) -> String {
+    /// `people` as `viewer` (of organization `org`, "" for none) sees it at `now` (wall seconds): everyone but them,
+    /// or only who changed after `since`.
+    fn people_text(&self, viewer: &str, org: &str, now: f64, since: Option<u64>) -> String {
         let now_text = pj::dumps(&f(now));
-        let mut out = String::with_capacity(self.bytes);
+        let mut out = String::with_capacity(if since.is_some() { 1024 } else { self.people.len() * 400 });
         out.push('[');
-        for e in self.people.iter().filter(|e| e.principal != viewer) {
+        for (_, e) in self.people.iter().filter(|(p, e)| p.as_str() != viewer && since.is_none_or(|s| e.ver > s)) {
             if out.len() > 1 {
                 out.push_str(", ");
             }
@@ -416,6 +564,43 @@ impl PeopleSnap {
         out.push(']');
         out
     }
+
+    /// `online`, or only the rows that changed after `since`.
+    fn online_text(&self, since: Option<u64>) -> String {
+        let mut out = String::from("[");
+        for r in self.online.values().filter(|r| since.is_none_or(|s| r.ver > s)) {
+            if out.len() > 1 {
+                out.push_str(", ");
+            }
+            out.push_str(&r.text);
+        }
+        out.push(']');
+        out
+    }
+}
+
+static HELLO_INFLIGHT: Mutex<usize> = Mutex::new(0);
+static HELLO_FREED: Condvar = Condvar::new();
+
+/// Room for one hello answer of `bytes` among those being written (HELLO_BYTES_MAX in all, one at least); freed when
+/// dropped, once the answer is on its way. A full answer at 10,000 people is about 6 MB, and the relay holds it twice
+/// while TLS writes it, so a sign-in burst would otherwise hold gigabytes.
+pub struct HelloPermit(usize);
+
+pub fn hello_permit(bytes: usize) -> HelloPermit {
+    let mut n = HELLO_INFLIGHT.lock();
+    while *n > 0 && *n + bytes > HELLO_BYTES_MAX {
+        HELLO_FREED.wait_for(&mut n, Duration::from_secs(1));
+    }
+    *n += bytes;
+    HelloPermit(bytes)
+}
+
+impl Drop for HelloPermit {
+    fn drop(&mut self) {
+        *HELLO_INFLIGHT.lock() -= self.0;
+        HELLO_FREED.notify_all();
+    }
 }
 
 /// A hello's answer: its fields, with `online` and `people` written from the shared snapshot when it is sent.
@@ -429,11 +614,20 @@ struct HelloLists {
     viewer: String,
     org: String,
     now: f64,
+    since: Option<u64>,
 }
 
 impl Hello {
-    pub(super) fn new(reply: Obj, snap: Option<(Arc<PeopleSnap>, String, String, f64)>) -> Hello {
-        Hello { reply, lists: snap.map(|(snap, viewer, org, now)| HelloLists { snap, viewer, org, now }) }
+    pub(super) fn new(reply: Obj, snap: Option<(Arc<PeopleSnap>, String, String, f64, Option<u64>)>) -> Hello {
+        Hello { reply, lists: snap.map(|(snap, viewer, org, now, since)| HelloLists { snap, viewer, org, now, since }) }
+    }
+
+    /// The bytes the answer's text will take, about (for the relay's bound on answers being written).
+    pub fn size_hint(&self) -> usize {
+        self.lists.as_ref().map_or(4096, |l| match l.since {
+            Some(s) => 4096 + 400 * l.snap.people.values().filter(|e| e.ver > s).count(),
+            None => 4096 + 400 * (l.snap.people.len() + l.snap.online.len()),
+        })
     }
 
     /// The answer's JSON text (json.dumps form).
@@ -441,9 +635,10 @@ impl Hello {
         let mut out = String::new();
         match &self.lists {
             Some(l) => {
-                let people = l.snap.people_text(&l.viewer, &l.org, l.now);
-                out.reserve(people.len() + l.snap.online.len() + 4096);
-                pj::dumps_with_raw(&self.reply, &[("online", &l.snap.online), ("people", &people)], &mut out);
+                let people = l.snap.people_text(&l.viewer, &l.org, l.now, l.since);
+                let online = l.snap.online_text(l.since);
+                out.reserve(people.len() + online.len() + 4096);
+                pj::dumps_with_raw(&self.reply, &[("online", &online), ("people", &people)], &mut out);
             }
             None => pj::dumps_with_raw(&self.reply, &[], &mut out),
         }
@@ -565,22 +760,77 @@ mod tests {
         h.set_status(&sc, &cy, Some(&json!("busy")), Some(&json!("Focus")), None).unwrap();
         let hello = h.hello(&ben, "", &Obj::new()).unwrap();
         let entry = |hello: &Obj, p: &str| hello["people"].as_array().unwrap().iter().find(|e| e["principal"] == json!(p)).cloned().unwrap();
-        assert_eq!(entry(&hello, "cy@x")["status"], Value::Null, "the shared snapshot is from before the status");
+        assert_eq!(entry(&hello, "cy@x")["status"]["state"], json!("busy"), "the shared lists are patched with the status");
         let sb = sid(&hello);
         let heard = {
             let st = h.st.lock();
             st.sessions[&sb].heard(&st.plog)
         };
-        let last_cy = heard.iter().filter(|e| e["type"] == json!("presence") && e["principal"] == json!("cy@x")).last().unwrap();
-        assert_eq!(last_cy["status"]["state"], json!("busy"), "the session hears the change after the snapshot");
+        assert!(heard.iter().all(|e| e["principal"] != json!("cy@x")), "the lists already hold cy's change: no event repeats it");
         // a rename: no event carries it, so the next hello's lists are made again
         h.hello(&Identity { name: "Cy Renamed".into(), ..cy.clone() }, "", &Obj::new()).unwrap();
         let again = h.hello(&who("dee@x", "dddddddddddddddd"), "", &Obj::new()).unwrap();
         assert_eq!(entry(&again, "cy@x")["name"], json!("Cy Renamed"));
         assert_eq!(entry(&again, "cy@x")["status"]["state"], json!("busy"));
         // the answer's text is what dumps writes for its value
-        let text = h.hello_open(&who("eve@x", "eeeeeeeeeeeeeeee"), "", &Obj::new(), true, "").unwrap().text();
+        let text = h.hello_open(&who("eve@x", "eeeeeeeeeeeeeeee"), "", &Obj::new(), true, "", "").unwrap().text();
         assert_eq!(text, pj::dumps(&serde_json::from_str::<Value>(&text).unwrap()));
+    }
+
+    /// The shared lists are those of this moment (patched with every person the log named), and `people_since`
+    /// answers only who changed since that version; a version of another process or organization gets everything.
+    #[test]
+    fn people_since_answers_only_what_changed() {
+        let h = hub();
+        h.st.lock().people.fresh = Some(60.0);
+        let (ann, ben, cy) = (who("ann@x", "aaaaaaaaaaaaaaaa"), who("ben@x", "bbbbbbbbbbbbbbbb"), who("cy@x", "cccccccccccccccc"));
+        h.hello(&ann, "", &Obj::new()).unwrap();
+        let sb = sid(&h.hello(&ben, "", &Obj::new()).unwrap());
+        h.set_status(&sb, &ben, Some(&json!("busy")), Some(&json!("In a review")), None).unwrap();
+        // the conformance case: a hello right after sees ben online with his status (no stale shared list)
+        let first = h.hello(&ann, "", &Obj::new()).unwrap();
+        let row = |hello: &Obj, list: &str, p: &str| hello[list].as_array().unwrap().iter().find(|e| e["principal"] == json!(p)).cloned();
+        assert_eq!(row(&first, "online", "ben@x").unwrap()["status"]["state"], json!("busy"));
+        assert_eq!(row(&first, "people", "ben@x").unwrap()["status"]["state"], json!("busy"));
+        assert!(first.get("people_delta").is_none());
+        let version = first["people_version"].as_str().unwrap().to_string();
+        // cy signs in: a delta from that version names cy only
+        h.hello(&cy, "", &Obj::new()).unwrap();
+        let delta = h.hello_open(&ann, "", &Obj::new(), true, "", &version).unwrap().value();
+        assert_eq!(delta["people_delta"], json!(true));
+        let names = |hello: &Obj, list: &str| hello[list].as_array().unwrap().iter().map(|e| e["principal"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+        assert_eq!(names(&delta, "people"), ["cy@x"]);
+        assert!(names(&delta, "online").contains(&"cy@x".to_string()) && !names(&delta, "online").contains(&"ben@x".to_string()));
+        assert_ne!(delta["people_version"], json!(version));
+        // ben goes: his entry changes (offline) and his online row is no longer there
+        h.bye(&sb, &ben).unwrap();
+        let gone = h.hello_open(&ann, "", &Obj::new(), true, "", delta["people_version"].as_str().unwrap()).unwrap().value();
+        assert_eq!(names(&gone, "people"), ["ben@x"]);
+        assert_eq!(row(&gone, "people", "ben@x").unwrap()["online"], json!(false));
+        assert!(!names(&gone, "online").contains(&"ben@x".to_string()));
+        // another process's or organization's version, or one ahead: the whole lists
+        for other in ["ffffffff.1.00000000", "junk", &format!("{}.999999.{}", version.split('.').next().unwrap(), version.rsplit('.').next().unwrap())] {
+            let full = h.hello_open(&ann, "", &Obj::new(), true, "", other).unwrap().value();
+            assert!(full.get("people_delta").is_none(), "{other}");
+            assert_eq!(names(&full, "people"), ["ben@x", "cy@x"], "{other}");
+        }
+    }
+
+    /// The bytes of hello answers being written are bounded: a permit waits while others hold the room.
+    #[test]
+    fn hello_answers_being_written_share_a_bounded_room() {
+        let big = hello_permit(HELLO_BYTES_MAX - 10);
+        let waiter = std::thread::spawn(|| {
+            let t = pj::mono();
+            drop(hello_permit(100));
+            pj::mono() - t
+        });
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(!waiter.is_finished(), "no room while the first holds it");
+        drop(big);
+        assert!(waiter.join().unwrap() >= 0.25);
+        // one answer larger than the whole room still goes, alone
+        drop(hello_permit(HELLO_BYTES_MAX * 2));
     }
 
     /// A service session sees nobody: it hears no presence and keeps no log entry alive.

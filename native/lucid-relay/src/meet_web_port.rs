@@ -378,7 +378,7 @@ fn one(port: &Port, reader: &mut BufReader<Tls>, address: &str) -> std::io::Resu
     if let Some(raw) = raw {
         let keep = match raw {
             Raw::File(file) => m::send_file(reader.get_mut(), file, &inner, None),
-            Raw::Bytes(headers, body) => m::send_bytes(reader.get_mut(), &headers, &body, &inner, None),
+            Raw::Bytes(headers, body) | Raw::Held(headers, body, _) => m::send_bytes(reader.get_mut(), &headers, &body, &inner, None),
         };
         return Ok(keep && !close);
     }

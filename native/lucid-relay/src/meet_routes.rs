@@ -1512,7 +1512,8 @@ fn hello(c: &mut Ctx) -> R<Obj> {
     let client = m::client(b.get("client"));
     let active = crate::meet_hub::parse_active(b.get("active"), Some(true))?;
     let resume = b.get("resume").and_then(Value::as_str).unwrap_or("");
-    let mut hello = c.relay.hub.hello_open(&who, &c.address, &client, active, resume)?;
+    let people_since = b.get("people_since").and_then(Value::as_str).unwrap_or("");
+    let mut hello = c.relay.hub.hello_open(&who, &c.address, &client, active, resume, people_since)?;
     let reply = &mut hello.reply;
     // TB-1 3.2: the device is seen (its `held` unchanged), so an app without TB-1 counts as not ready
     c.relay.hub.trust_seen(&who);
@@ -1535,10 +1536,12 @@ fn hello(c: &mut Ctx) -> R<Obj> {
         // the web port writes its answers itself (with its own headers)
         return Ok(hello.value());
     }
-    // SC-1a: the people lists are written as text from the shared snapshot, never copied into values
+    // SC-1a: the people lists are written as text from the shared snapshot, never copied into values, and only as
+    // many answers' bytes at once as HELLO_BYTES_MAX allows (the permit goes once the answer is written)
+    let permit = crate::meet_hub::hello_permit(hello.size_hint());
     let body = hello.text().into_bytes();
     let headers = vec![("Content-Type", "application/json".to_string()), ("Cache-Control", "no-store".to_string()), ("Content-Length", body.len().to_string())];
-    c.raw = Some(m::Raw::Bytes(headers, body));
+    c.raw = Some(m::Raw::Held(headers, body, permit));
     Ok(Obj::new())
 }
 
