@@ -423,7 +423,7 @@ impl Req<'_> {
         let settings = &self.port.settings;
         let ttl = (settings.turn_ttl as f64).min(expires - pj::now()).clamp(60.0, guests::ICE_MAX) as i64;
         let s = Settings { turn_ttl: ttl, ..settings.clone() };
-        m::turn_credentials(&s, &self.port.secret, who, self.address)
+        m::turn_credentials(&s, &self.port.secret, who, self.address, &self.port.hub.turn_hosts())
     }
 }
 

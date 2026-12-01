@@ -1136,7 +1136,7 @@ fn join(c: &mut Ctx) -> R<Obj> {
     let room = m::room_name(b.get("room"))?;
     let late = m::flag(b.get("late_history"), "late_history")?;
     let mut joined = c.relay.hub.join(&room, &who, &c.address, late, Some(&b))?;
-    joined.insert("ice".into(), Value::Object(m::turn_credentials(&c.relay.settings, &c.relay.turn_secret, &who, &c.address)));
+    joined.insert("ice".into(), Value::Object(m::turn_credentials(&c.relay.settings, &c.relay.turn_secret, &who, &c.address, &c.relay.hub.turn_hosts())));
     Ok(joined)
 }
 
@@ -1487,7 +1487,7 @@ fn leave(c: &mut Ctx) -> R<Obj> {
 fn ice(c: &mut Ctx) -> R<Obj> {
     let (who, _, peer) = peer_gate(c)?;
     c.relay.hub.owned(&peer, &who)?;
-    Ok(m::turn_credentials(&c.relay.settings, &c.relay.turn_secret, &who, &c.address))
+    Ok(m::turn_credentials(&c.relay.settings, &c.relay.turn_secret, &who, &c.address, &c.relay.hub.turn_hosts()))
 }
 
 fn recording(c: &mut Ctx) -> R<Obj> {

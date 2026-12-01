@@ -420,7 +420,10 @@ impl State {
             return self.sms_configure(None);
         }
         let cfg = parse(&s.phone)?;
-        let Some(sfu) = self.sfu_cfg() else { return Err(NEEDS_SFU.into()) };
+        // the media server's keys (SC-1b: its nodes may join only after the start)
+        if self.sfu_base().is_none() {
+            return Err(NEEDS_SFU.into());
+        }
         // revision 2 (section 10.1): texts from the same lines
         self.sms_configure(s.phone.get("sms"))?;
         for (number, principal) in &cfg.lines {
@@ -438,7 +441,7 @@ impl State {
             yes(cfg.conference()),
             cfg.routes.len()
         ));
-        if cfg.conference() {
+        if let Some(sfu) = self.sfu_cfg().filter(|_| cfg.conference()) {
             let owned = self.ph.owned.clone();
             sfu::spawn("phone-rules", move || sweep_rules(&sfu, &owned));
         }
@@ -1142,7 +1145,7 @@ fn error(message: &str) -> Obj {
 
 /// The token check of one webhook (in the contract's order after the size): Err (status, why).
 fn check(port: &Port, head: &Head, body: &[u8]) -> Result<(), (u16, &'static str)> {
-    let Some(sfu) = port.hub.st.lock().sfu_cfg() else { return refused(NOT_SIGNED) };
+    let Some(sfu) = port.hub.st.lock().sfu_base() else { return refused(NOT_SIGNED) };
     let auth = head.header("authorization").unwrap_or_default();
     let token = auth.strip_prefix("Bearer ").unwrap_or(&auth).trim();
     verify(token, body, sfu.api_key(), sfu.secret(), pj::now())

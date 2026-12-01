@@ -55,6 +55,9 @@ mod breakout;
 mod control;
 #[path = "meet_sfu.rs"]
 mod sfu;
+// SC-1b: the region pools of media and TURN nodes and their lifecycle (the nodes port)
+#[path = "meet_nodes.rs"]
+pub mod nodes;
 pub use sfu::{E2EE_BODY_MAX, E2EE_ROSTER_BODY_MAX};
 // PH-1 (docs/phone/contract.md): phone numbers for people and a conference number, through LiveKit SIP.
 #[path = "meet_phone.rs"]
@@ -629,6 +632,8 @@ pub struct State {
     control: HashMap<String, control::Session>,
     /// The media server (large calls) and each stay's media mode.
     sfu: sfu::Sfu,
+    /// SC-1b: the media and TURN nodes of the region pools (persisted: state_dir/nodes.json).
+    nodes: nodes::Nodes,
     /// In memory: the lobby, web guests and the guest port's rate limits.
     guests: guests::Guests,
     /// In memory: the bridges' relay.json policies, connector rate limits and the audit without a state folder
@@ -2247,6 +2252,7 @@ impl Hub {
             breakouts: IndexMap::new(),
             control: HashMap::new(),
             sfu: sfu::Sfu::default(),
+            nodes: nodes::Nodes::new(state_dir.as_deref()),
             guests: guests::Guests::new(state_dir.clone()),
             bridge: bridge::Bridge::new(state_dir.clone()),
             ce: ce::Ce::default(),
