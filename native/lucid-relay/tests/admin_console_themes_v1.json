@@ -243,8 +243,8 @@
     "tokens": {
       "--accent": "#a324b4",
       "--accent-2": "#a828ba",
-      "--accent-blue": "#0f7d92",
-      "--accent-blue-rgb": "15, 125, 146",
+      "--accent-blue": "#0d7a8f",
+      "--accent-blue-rgb": "13, 122, 143",
       "--accent-green": "#1c7f45",
       "--accent-purple": "#6d28d9",
       "--accent-red": "#c02626",
@@ -1025,8 +1025,8 @@
     "tokens": {
       "--accent": "#7a45c8",
       "--accent-2": "#7a46cc",
-      "--accent-blue": "#12806f",
-      "--accent-blue-rgb": "18, 128, 111",
+      "--accent-blue": "#107a6a",
+      "--accent-blue-rgb": "16, 122, 106",
       "--accent-green": "#1c7f45",
       "--accent-purple": "#6d28d9",
       "--accent-red": "#c02626",
