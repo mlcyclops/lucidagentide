@@ -8,8 +8,9 @@
 // - `GET /v1/admin/merge/directory?org=&provider=&page=` (an org admin's device, the console's in practice):
 //   `{page: {page, sig, cert_pem, chain_pem}}`, 404 when none. The console verifies D itself.
 // - `POST /v1/admin/merge/request {org, provider, snapshot, rows, requested_at}`: at most 500 rows, queued in
-//   `merge-requests/<org>.jsonl` (fsynced) and handed to the SSO service in its next `/v1/sso/c/hello` answer
-//   (`merges`), each once.
+//   `merge-requests/<org>.jsonl` (fsynced), deduplicated by digest, and handed to the SSO service in its
+//   `/v1/sso/c/hello` answer (`merges: [{request, request_sha256}]`), again every `RESEND_S` until a verified result
+//   with that digest is stored.
 // - `POST /v1/sso/c/merge-result {result, sig}` (body at most 128 KiB): R, verified with the posting service's key,
 //   kept in `merge-results/<org>.json`; `GET /v1/admin/merge/results?org=` answers them.
 
@@ -31,6 +32,8 @@ pub const REQUEST_BODY_MAX: usize = 1024 * 1024;
 pub const ROWS_MAX: usize = 500;
 /// 5.2: a snapshot is kept this long.
 pub const KEEP_S: i64 = 7 * 86400;
+/// A queued request without a stored result goes to the SSO service again after this long.
+pub const RESEND_S: i64 = 600;
 /// Results one org file keeps (the newest).
 const RESULTS_MAX: usize = 200;
 /// Requests one org queue holds.
@@ -207,7 +210,9 @@ pub fn post_request(relay: &Relay, who: &Identity, b: &Obj) -> R<Obj> {
     let _one = FILES.lock();
     let path = queue_file(&dir, &org);
     let mut queue = read_queue(&path);
-    if !queue.iter().any(|q| q.get("request_sha256").and_then(Value::as_str) == Some(sha.as_str())) {
+    let digest = |q: &Value| q.get("request_sha256").and_then(Value::as_str) == Some(sha.as_str());
+    let answered = read_json(&results_file(&dir, &org)).and_then(|v| v.as_array().cloned()).unwrap_or_default().iter().any(|r| r["result"]["request_sha256"].as_str() == Some(sha.as_str()));
+    if !answered && !queue.iter().any(digest) {
         if queue.len() >= QUEUE_MAX {
             return Err(E::Conflict(QUEUE_FULL.into()));
         }
@@ -218,29 +223,57 @@ pub fn post_request(relay: &Relay, who: &Identity, b: &Obj) -> R<Obj> {
     Ok(obj([("ok", Value::Bool(true)), ("request_sha256", Value::from(sha))]))
 }
 
-/// The hello answer's `merges`: the queued requests of providers the registry names this SSO service for, each
-/// handed once (removed from the queue after it is read).
+/// The queued requests of `org` due to go (again) to the SSO service at `now`: `{request, request_sha256}` of each
+/// whose provider `registered` accepts and that was never handed or handed at least `RESEND_S` ago. A request stays
+/// queued until a verified result with its digest is stored (`settle`), so a lost hello answer or a service restart
+/// only delays it; the service processes each digest once.
+pub fn take_due(dir: &Path, org: &str, now: i64, registered: impl Fn(&str) -> bool) -> R<Vec<Value>> {
+    let path = queue_file(dir, org);
+    let mut queue = read_queue(&path);
+    let mut out = Vec::new();
+    for q in queue.iter_mut() {
+        let provider = q["request"]["provider"].as_str().unwrap_or_default().to_string();
+        let due = q.get("handed_at").and_then(Value::as_i64).is_none_or(|at| now - at >= RESEND_S);
+        if !due || !registered(&provider) {
+            continue;
+        }
+        out.push(Value::Object(obj([("request", q["request"].clone()), ("request_sha256", q["request_sha256"].clone())])));
+        if let Some(o) = q.as_object_mut() {
+            o.insert("handed_at".into(), Value::from(now));
+        }
+    }
+    if !out.is_empty() {
+        write_queue(&path, &queue)?;
+    }
+    Ok(out)
+}
+
+/// Drop the queued request of `org` whose digest is `sha` (its result is stored).
+pub fn settle(dir: &Path, org: &str, sha: &str) -> R<()> {
+    let path = queue_file(dir, org);
+    let queue = read_queue(&path);
+    let rest: Vec<Value> = queue.iter().filter(|q| q.get("request_sha256").and_then(Value::as_str) != Some(sha)).cloned().collect();
+    if rest.len() != queue.len() {
+        write_queue(&path, &rest)?;
+    }
+    Ok(())
+}
+
+/// The hello answer's `merges`: `[{request, request_sha256}]`, the due queued requests of providers the registry
+/// names this SSO service for (`take_due`).
 pub fn hand_requests(relay: &Relay, who: &Identity) -> Value {
     let Ok(dir) = dir_of(relay) else { return Value::Array(Vec::new()) };
+    let now = pj::now() as i64;
     let mut out = Vec::new();
     let _one = FILES.lock();
     for org in &who.orgs {
         if !crate::api_audit::org_ok(org) {
             continue;
         }
-        let path = queue_file(&dir, org);
-        let queue = read_queue(&path);
-        if queue.is_empty() {
-            continue;
+        match take_due(&dir, org, now, |provider| relay.hub.pc_check_registered(who, org, provider, REGISTERED).is_ok()) {
+            Ok(due) => out.extend(due),
+            Err(e) => log_info(&format!("merge_requests org={org} not handed: {}", e.message())),
         }
-        let (mine, rest): (Vec<Value>, Vec<Value>) = queue.into_iter().partition(|q| {
-            let provider = q["request"]["provider"].as_str().unwrap_or_default();
-            relay.hub.pc_check_registered(who, org, provider, REGISTERED).is_ok()
-        });
-        if mine.is_empty() || write_queue(&path, &rest).is_err() {
-            continue;
-        }
-        out.extend(mine.into_iter().map(|q| q["request"].clone()));
     }
     Value::Array(out)
 }
@@ -272,6 +305,8 @@ pub fn post_result(relay: &Relay, who: &Identity, b: &Obj) -> R<Obj> {
     let over = kept.len().saturating_sub(RESULTS_MAX);
     kept.drain(..over);
     write_json(&path, &Value::Array(kept))?;
+    // the request is answered: it leaves the queue only now that its verified result is stored
+    settle(&dir, &org, &field(&result, "request_sha256"))?;
     log_info(&format!("merge_result org={org} provider={provider} request={}", field(&result, "request_sha256")));
     Ok(obj([("ok", Value::Bool(true))]))
 }
@@ -312,6 +347,28 @@ mod tests {
         assert!(load_page(&dir, "acme", "authentik", 2, 101).is_none(), "the new snapshot drops the old pages");
         assert!(!keep_page(&dir, &page(&a, 10, 1), "s4", "c", "", 102).unwrap(), "an older snapshot is not kept");
         assert!(load_page(&dir, "acme", "authentik", 1, 101 + KEEP_S).is_none(), "kept 7 days");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 5.6: a queued request goes to the SSO service as `{request, request_sha256}`, again after RESEND_S while no
+    /// result is stored, only for registered providers, and leaves the queue once its result is stored.
+    #[test]
+    fn a_merge_request_stays_queued_until_its_result_is_stored() {
+        let dir = temp();
+        let request = json!({"org": "acme", "provider": "authentik", "snapshot": "0".repeat(32), "requested_at": 5,
+            "rows": [{"principal": "a@acme.com", "sub": "s", "match": "email"}]});
+        let sha = request_sha256(request.as_object().unwrap()).unwrap();
+        write_queue(&queue_file(&dir, "acme"), &[json!({"request": request.clone(), "request_sha256": sha.clone(), "by": "ann@acme.com"})]).unwrap();
+        let want = vec![json!({"request": request.clone(), "request_sha256": sha.clone()})];
+        assert!(take_due(&dir, "acme", 100, |p| p == "okta").unwrap().is_empty(), "not this service's provider");
+        assert_eq!(take_due(&dir, "acme", 100, |p| p == "authentik").unwrap(), want);
+        assert!(take_due(&dir, "acme", 101, |_| true).unwrap().is_empty(), "handed, waiting for its result");
+        assert_eq!(take_due(&dir, "acme", 100 + RESEND_S, |_| true).unwrap(), want, "no result: handed again");
+        settle(&dir, "acme", &"f".repeat(64)).unwrap();
+        assert_eq!(read_queue(&queue_file(&dir, "acme")).len(), 1, "another digest leaves it queued");
+        settle(&dir, "acme", &sha).unwrap();
+        assert!(read_queue(&queue_file(&dir, "acme")).is_empty());
+        assert!(take_due(&dir, "acme", 100 + 2 * RESEND_S, |_| true).unwrap().is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

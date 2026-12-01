@@ -764,7 +764,7 @@
    ]
   },
   {
-   "name": "explicit_held_then_settled",
+   "name": "explicit_link_with_the_console_approval_only_refused",
    "rust": false,
    "steps": [
     {
@@ -776,6 +776,57 @@
     },
     {
      "approval": "console",
+     "at": 60,
+     "do": "merge",
+     "expect": {
+      "refused": "Connecting an administrator's account needs a second administrator."
+     },
+     "how": "admin",
+     "idp_email": "carol.diaz@acme.com",
+     "match": "explicit",
+     "principal": "carol",
+     "sub": "c"
+    }
+   ]
+  },
+  {
+   "name": "explicit_link_without_an_approval_waits",
+   "rust": false,
+   "steps": [
+    {
+     "at": 0,
+     "do": "cutover",
+     "expect": {
+      "state": "signed"
+     }
+    },
+    {
+     "at": 60,
+     "do": "merge",
+     "expect": {
+      "state": "waiting"
+     },
+     "how": "admin",
+     "idp_email": "carol.diaz@acme.com",
+     "match": "explicit",
+     "principal": "carol",
+     "sub": "c"
+    }
+   ]
+  },
+  {
+   "name": "explicit_held_then_settled",
+   "rust": false,
+   "steps": [
+    {
+     "at": 0,
+     "do": "cutover",
+     "expect": {
+      "state": "signed"
+     }
+    },
+    {
+     "approval": "ann",
      "at": 60,
      "do": "merge",
      "expect": {
@@ -839,7 +890,7 @@
      }
     },
     {
-     "approval": "console",
+     "approval": "ann",
      "at": 60,
      "do": "merge",
      "expect": {
@@ -889,7 +940,7 @@
      }
     },
     {
-     "approval": "console",
+     "approval": "ann",
      "at": 60,
      "do": "merge",
      "expect": {
@@ -925,7 +976,7 @@
      }
     },
     {
-     "approval": "console",
+     "approval": "ann",
      "at": 60,
      "do": "merge",
      "expect": {
@@ -961,7 +1012,7 @@
      }
     },
     {
-     "approval": "console",
+     "approval": "ann",
      "at": 60,
      "do": "merge",
      "expect": {
@@ -998,7 +1049,7 @@
      }
     },
     {
-     "approval": "console",
+     "approval": "ann",
      "at": 60,
      "do": "merge",
      "expect": {
@@ -1034,7 +1085,7 @@
      }
     },
     {
-     "approval": "console",
+     "approval": "ann",
      "at": 60,
      "do": "merge",
      "expect": {
@@ -1072,7 +1123,7 @@
      }
     },
     {
-     "approval": "console",
+     "approval": "ann",
      "at": 60,
      "do": "merge",
      "expect": {
@@ -1108,7 +1159,7 @@
      }
     },
     {
-     "approval": "console",
+     "approval": "ann",
      "at": 60,
      "do": "merge",
      "expect": {
@@ -1144,7 +1195,7 @@
      }
     },
     {
-     "approval": "console",
+     "approval": "ann",
      "at": 60,
      "do": "merge",
      "expect": {
@@ -1182,7 +1233,7 @@
      }
     },
     {
-     "approval": "console",
+     "approval": "ann",
      "at": 60,
      "do": "merge",
      "expect": {
@@ -1218,7 +1269,7 @@
      }
     },
     {
-     "approval": "console",
+     "approval": "ann",
      "at": 60,
      "do": "merge",
      "expect": {
@@ -1281,7 +1332,7 @@
      }
     },
     {
-     "approval": "console",
+     "approval": "ann",
      "at": 60,
      "do": "merge",
      "expect": {

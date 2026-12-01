@@ -1211,8 +1211,6 @@ pub trait Host: Send + Sync {
     fn meet_root(&self) -> Option<(Vec<u8>, Option<String>)>;
     /// The public URL of the org's SSO service for a provider (Settings, API), for the connect page (IC-1 4.6).
     fn sso_url(&self, org: &str, provider: &str) -> Option<String>;
-    /// The console runs the High profile (IC-1 5.4, D5: an explicit link then needs a second administrator).
-    fn profile_high(&self) -> bool;
 }
 
 struct ConsoleHost(Weak<Console>);
@@ -1248,10 +1246,6 @@ impl Host for ConsoleHost {
 
     fn sso_url(&self, org: &str, provider: &str) -> Option<String> {
         self.0.upgrade()?.fleet()?.api.sso_url(org, provider)
-    }
-
-    fn profile_high(&self) -> bool {
-        self.0.upgrade().is_some_and(|c| c.profile_high())
     }
 }
 
@@ -2975,9 +2969,10 @@ impl Accounts {
     }
 
     /// IC-1 5.4 `POST meet/accounts/merge/link {org, provider, snapshot, username, sub}` (step-up): one account to one
-    /// IdP account of the snapshot. Differing emails are an explicit link: under Standard the console approves it and
-    /// the signer holds it 24 hours (D5); under High, and for an administrator, it goes without the console's approval
-    /// and waits for a second administrator.
+    /// IdP account of the snapshot. Differing emails are an explicit link: no signed org profile says Standard,
+    /// Managed or High, so every explicit link goes without the console's approval and waits for a second
+    /// administrator in every profile (fail closed); the signer's 24-hour hold and the person's stop still apply. An
+    /// administrator's same-email link waits for a second administrator too (3.5 step 7).
     pub fn merge_link(&self, b: &Obj) -> Result<(Value, String, Value), Refusal> {
         let x = self.merge_ctx(b)?;
         let dir = self.directory(&x)?;
@@ -2998,13 +2993,13 @@ impl Accounts {
             return Err(refuse(409, words(ic::OTHER_LUCID_PERSON)));
         }
         let explicit = user.email != person.email;
-        let second = self.privileged(&x.org, x.policy.as_ref()).contains(&person.email) || (explicit && self.host.profile_high());
+        let second = explicit || self.privileged(&x.org, x.policy.as_ref()).contains(&person.email);
         let mut row = json!({ "principal": person.email, "sub": sub, "match": if explicit { "explicit" } else { "email" } });
         if !second {
             row["approval"] = self.merge_approval(&person.email, &x.iss, &sub)?;
         }
         let requests = self.merge_send(&x, &dir.snapshot, vec![row])?;
-        let answer = json!({ "ok": true, "match": if explicit { "explicit" } else { "email" }, "second_admin": second, "held": explicit && !second, "requests": requests });
+        let answer = json!({ "ok": true, "match": if explicit { "explicit" } else { "email" }, "second_admin": second, "held": explicit, "requests": requests });
         let detail = json!({ "org": x.org, "provider": x.provider, "match": if explicit { "explicit" } else { "email" }, "second_admin": second, "requests": requests });
         Ok((answer, username, detail))
     }
@@ -3492,9 +3487,8 @@ mod tests {
         mails: Mutex<Vec<(String, String, String)>>,
         logs: Mutex<Vec<(String, String)>>,
         mail_on: bool,
-        /// IC-1: the SSO service URLs Settings, API names, and the High profile.
+        /// IC-1: the SSO service URLs Settings, API names.
         sso_urls: Mutex<HashMap<(String, String), String>>,
-        high: Mutex<bool>,
     }
 
     impl Host for Recorder {
@@ -3516,9 +3510,6 @@ mod tests {
         }
         fn sso_url(&self, org: &str, provider: &str) -> Option<String> {
             self.sso_urls.lock().get(&(org.to_owned(), provider.to_owned())).cloned()
-        }
-        fn profile_high(&self) -> bool {
-            *self.high.lock()
         }
     }
 
@@ -4609,8 +4600,8 @@ https://lucidhubmeeting.emertins.com:8443/meet/signin\n";
     }
 
     /// IC-1 5.3 to 5.6: the preview from a signed snapshot, the approval of the ready rows (the console's approval
-    /// per row, administrators without one), an explicit link held in Standard and sent for a second administrator
-    /// under High, and the results that mark accounts merged and delete their hashes at once (D7).
+    /// per row, administrators without one), explicit links always sent for a second administrator (and held), and the
+    /// results that mark accounts merged and delete their hashes at once (D7).
     #[test]
     fn bulk_merge_previews_approves_links_and_takes_results() {
         let x = ic_world("ic-bulk", &TEST_GATES);
@@ -4647,15 +4638,22 @@ https://lucidhubmeeting.emertins.com:8443/meet/signin\n";
         let sig = crate::meet_json::b64_strict(approval["proof"].as_str().unwrap()).unwrap();
         assert!(verify_p256(&x.w.relay.device_spki, &proof_bytes("approve", &subject, approval["ts"].as_i64().unwrap()), &sig));
         assert!(rows[1].get("approval").is_none(), "an administrator waits for a second administrator");
-        // an explicit link: Standard approves it (the signer holds it 24 hours); High leaves it to a second admin
-        let link = obj(json!({ "org": "acme", "provider": "authentik", "snapshot": SNAPSHOT, "username": "carol", "sub": "s-carol" }));
-        let (out, _, _) = x.w.a.merge_link(&link).unwrap();
-        assert_eq!((out["match"].as_str(), out["held"].as_bool()), (Some("explicit"), Some(true)));
-        assert!(x.w.relay.requests.lock()[1]["rows"][0]["approval"].is_object());
-        *x.w.host.high.lock() = true;
-        let (out, _, _) = x.w.a.merge_link(&link).unwrap();
-        assert_eq!((out["second_admin"].as_bool(), out["held"].as_bool()), (Some(true), Some(false)));
-        assert!(x.w.relay.requests.lock()[2]["rows"][0].get("approval").is_none());
+        // an explicit link never carries the console's approval, in any profile: a second administrator approves it
+        // and the signer still holds it 24 hours with the person's stop
+        let link = |username: &str, sub: &str| obj(json!({ "org": "acme", "provider": "authentik", "snapshot": SNAPSHOT, "username": username, "sub": sub }));
+        let (out, _, detail) = x.w.a.merge_link(&link("carol", "s-carol")).unwrap();
+        assert_eq!((out["match"].as_str(), out["second_admin"].as_bool(), out["held"].as_bool()), (Some("explicit"), Some(true), Some(true)));
+        assert_eq!(detail["second_admin"], true);
+        let sent = x.w.relay.requests.lock()[1]["rows"][0].clone();
+        assert_eq!(sent["match"], "explicit");
+        assert!(sent.get("approval").is_none(), "the console never approves an explicit link on its own");
+        // a same-email link of an ordinary person carries the console's approval; an administrator's does not
+        let (out, _, _) = x.w.a.merge_link(&link("alice", "s-alice")).unwrap();
+        assert_eq!((out["match"].as_str(), out["second_admin"].as_bool(), out["held"].as_bool()), (Some("email"), Some(false), Some(false)));
+        assert!(x.w.relay.requests.lock()[2]["rows"][0]["approval"].is_object());
+        let (out, _, _) = x.w.a.merge_link(&link("root", "s-root")).unwrap();
+        assert_eq!((out["match"].as_str(), out["second_admin"].as_bool()), (Some("email"), Some(true)));
+        assert!(x.w.relay.requests.lock()[3]["rows"][0].get("approval").is_none());
         // results: a bound row marks the account merged and deletes its hash at once; a forged result is not used
         let mut forged = result_wire(&x, json!([{ "principal": "carol@acme.com", "sub": "s-carol", "state": "bound" }]));
         forged["result"]["results"][0]["sub"] = json!("s-other");

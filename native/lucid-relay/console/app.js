@@ -1961,9 +1961,9 @@
         linkField: "<idp> account (email or name)",
         linkNone: "No <idp> account of the directory list matches.",
         linkMany: "More than one <idp> account matches. Type the whole email.",
-        linkDlg: { title: "Connect <name> to <idp>?", body: ["The emails differ. Lucid keeps <principal> as this person's Lucid address. Connect <idp name> (<idp email>) from <idp>?"], button: ["Connect"] },
+        linkDlg: { title: "Connect <name> to <idp>?", body: ["The emails differ. Lucid keeps <principal> as this person's Lucid address. Connect <idp name> (<idp email>) from <idp>? A second administrator must approve it on their Meeting Hub."], button: ["Connect"] },
         linkSame: { title: "Connect <name> to <idp>?", body: ["Connect <idp name> (<idp email>) from <idp>?"], button: ["Connect"] },
-        linkHeld: "Sent. The connection takes effect in 24 hours unless <name> or an administrator stops it.",
+        linkHeld: "Sent. A second administrator approves this connection on their Meeting Hub. It then takes effect in 24 hours unless <name> or an administrator stops it.",
         linkSecond: "Sent. A second administrator approves this connection on their Meeting Hub.",
         linkSent: "Sent. Results show here when <idp> has checked it.",
         results: "Check results",
@@ -4663,8 +4663,8 @@
       },
     });
   }
-  // 5.4: search the snapshot, then the dialog with the contract's words; step-up; Standard holds it 24 hours, High
-  // and administrators wait for a second administrator.
+  // 5.4: search the snapshot, then the dialog with the contract's words; step-up. An explicit link always waits for a
+  // second administrator and is then held 24 hours; an administrator's same-email link waits for a second one too.
   function mergeLink(c, p, v, r, out) {
     const idp = v.idp;
     const name = r.name || r.username;
