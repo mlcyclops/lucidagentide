@@ -34,7 +34,7 @@ const SIGNED_MAX: usize = 64 * 1024; // the whole signed object
 pub const RELAY_MAX: usize = 64; // org policies one relay holds
 const RETENTION_KINDS: &[&str] = &["dm", "group", "channel", "files", "canvas", "ai", "call"];
 /// SC-1c wire contract section 2: what own-network chat does (absent means `sync`).
-const OWN_NETWORK_CHAT_VALUES: &[&str] = &["sync", "calls_only", "off"];
+pub const OWN_NETWORK_CHAT_VALUES: &[&str] = &["sync", "calls_only", "off"];
 pub const OWN_NETWORK_CHAT_SHAPE: &str = "own_network_chat must be sync, calls_only or off";
 const RETENTION_MAX: i64 = 3650;
 const APP_TYPES: &[&str] = &["bot", "webhook", "workflows", "ai", "api"];

@@ -106,6 +106,9 @@ pub mod ownnet_rec;
 pub mod ownnet_calls;
 #[path = "meet_ownnet_time.rs"]
 pub mod ownnet_time;
+// SC-1c 8.10: what the Admin Console's Own network page reads from those stores.
+#[path = "meet_ownnet_console.rs"]
+pub mod ownnet_console;
 
 pub const PEER_TIMEOUT: f64 = 40.0;
 pub const SESSION_TIMEOUT: f64 = 40.0;

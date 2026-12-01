@@ -1639,6 +1639,10 @@ pub fn wrap_signed_bytes(cid: &str, from_p: &str, from_d: &str, epoch: i64, to_p
     Ok(b.0)
 }
 
+/// The cids whose wraps name the covering policies: `dm:`, `ai:` and (SC-1c 9.2) `rec:` call records.
+const POLS_KINDS: [&str; 3] = ["dm", "ai", "rec"];
+const NO_POLS: &str = "only a direct message, call record or AI history wrap names policies";
+
 fn check_pols_list(cid: &str, pols: Option<Vec<String>>) -> CeResult<Option<Vec<String>>> {
     let kind = cid_kind(cid)?;
     let Some(pols) = pols else {
@@ -1647,8 +1651,8 @@ fn check_pols_list(cid: &str, pols: Option<Vec<String>>) -> CeResult<Option<Vec<
         }
         return Ok(None);
     };
-    if kind != "dm" && kind != "ai" {
-        return encoding("only a direct message or AI history wrap names policies");
+    if !POLS_KINDS.contains(&kind) {
+        return encoding(NO_POLS);
     }
     for h in &pols {
         check_policy_hash(h)?;
@@ -1676,8 +1680,8 @@ pub fn check_pols(cid: &str, pols: Option<&Value>) -> CeResult<Option<Vec<String
         }
         Some(_) => {
             let kind = cid_kind(cid)?;
-            if kind != "dm" && kind != "ai" {
-                return encoding("only a direct message or AI history wrap names policies");
+            if !POLS_KINDS.contains(&kind) {
+                return encoding(NO_POLS);
             }
             return encoding("pols is a list");
         }
@@ -1691,11 +1695,11 @@ pub fn check_pols(cid: &str, pols: Option<&Value>) -> CeResult<Option<Vec<String
 #[allow(clippy::too_many_arguments)]
 pub fn make_wrap(device_key: &DeviceKey, cid: &str, from_p: &str, from_d: &str, serial: &str, epoch: i64, key: &[u8], to: &VerifiedBundle, members: &[u8], head: Head, ts: i64, esk: Option<&DckKey>, nonce: Option<[u8; 12]>, pols: Option<&[String]>) -> CeResult<Value> {
     let kind = cid_kind(cid)?;
-    let pols = if kind == "dm" || kind == "ai" {
+    let pols = if POLS_KINDS.contains(&kind) {
         let set: BTreeSet<String> = pols.unwrap_or_default().iter().cloned().collect();
         check_pols_list(cid, Some(set.into_iter().collect()))?
     } else if pols.is_some_and(|p| !p.is_empty()) {
-        return encoding("only a direct message or AI history wrap names policies");
+        return encoding(NO_POLS);
     } else {
         None
     };
@@ -3306,6 +3310,20 @@ mod tests {
         assert_eq!(pad(&[1; 256]).unwrap().len(), 1024);
         assert_eq!(unpad(&pad(b"abc").unwrap()).unwrap(), b"abc");
         assert_eq!(pad(&vec![0; PAYLOAD_MAX + 1]).unwrap_err().code, "padding");
+    }
+
+    /// SC-1c 9.2: `rec:` wraps carry `pols` as `dm:` and `ai:` wraps do; a channel wrap never names policies.
+    #[test]
+    fn call_record_wraps_name_policies_and_channel_wraps_do_not() {
+        let (a, b) = ("a".repeat(64), "b".repeat(64));
+        let rec = format!("rec:{}", "c".repeat(32));
+        assert!(cid_kind(&rec).is_ok());
+        assert_eq!(check_pols(&rec, Some(&json!([a, b]))).unwrap(), Some(vec![a.clone(), b.clone()]));
+        assert_eq!(check_pols(&rec, None).unwrap(), None);
+        assert_eq!(check_pols(&rec, Some(&json!([b, a]))).unwrap_err().code, "encoding");
+        let refused = check_pols("ch:ops", Some(&json!([a]))).unwrap_err();
+        assert_eq!((refused.code, refused.message.as_str()), ("encoding", NO_POLS));
+        assert_eq!(check_pols("ch:ops", Some(&json!("x"))).unwrap_err().message, NO_POLS);
     }
 
     #[test]

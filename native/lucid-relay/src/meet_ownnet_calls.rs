@@ -29,6 +29,8 @@ const EXT: &str = "ownnet_calls";
 const BRIDGE_MAX: usize = 50;
 const BRIDGE_KINDS: [&str; 6] = ["caption", "chat", "hand", "floor", "rooms", "stage"];
 const SITE_MAX: usize = 40;
+/// 8.10: bridged stages and floor grants kept per call (the oldest go first).
+const FACTS_MAX: usize = 64;
 
 /// In memory: kept hosts, the calls' bridge filters (rebuilt from the persisted ids) and the last link fields.
 #[derive(Default)]
@@ -127,6 +129,20 @@ fn bridged_shape(ev: &Value, call: &str) -> Result<(), &'static str> {
         return Err("a rooms body must name its side room");
     }
     Ok(())
+}
+
+/// 8.10, section 14 amendment 3: what the relay can read of a call held on the own network, from bridged events it
+/// accepted: a `stage` body (`stages`: `{stage, reason, room, at}`) and a floor grant (`grants`: `{grant, by, room,
+/// at}`, the host's decision). The relay cannot read the anchor's `log` records, so these are its only plaintext.
+pub(super) fn kept_fact(ev: &Value, at: i64) -> Option<(&'static str, Obj)> {
+    let body = ev.get("body")?.as_object()?;
+    let origin = ev.get("origin").and_then(|o| o.get("room")).cloned().unwrap_or(Value::Null);
+    let text = |k: &str| Value::from(body.get(k).and_then(Value::as_str).unwrap_or(""));
+    match ev.get("kind").and_then(Value::as_str)? {
+        "stage" if body.get("stage").is_some_and(Value::is_string) => Some(("stages", obj([("stage", text("stage")), ("reason", text("reason")), ("room", origin.clone()), ("at", Value::from(at))]))),
+        "floor" if body.get("grant").is_some_and(Value::is_string) => Some(("grants", obj([("grant", text("grant")), ("by", text("by")), ("room", origin.clone()), ("at", Value::from(at))]))),
+        _ => None,
+    }
 }
 
 fn notice(call: &str, code: &str, for_: &str, args: Obj) -> Obj {
@@ -612,6 +628,16 @@ impl Hub {
             accepted.push(id);
             if let Some(event) = ev.as_object() {
                 st.broadcast(&room, event, None);
+            }
+            // 8.10: the stages the call reached and the host's floor grants, for the Own network page
+            if let Some(kept) = kept_fact(ev, wall_ms()) {
+                if let Some(rec) = st.onc_call_mut(&call) {
+                    let list = list_mut(rec, kept.0);
+                    list.push(Value::Object(kept.1));
+                    if list.len() > FACTS_MAX {
+                        list.remove(0);
+                    }
+                }
             }
             if ev.get("kind").and_then(Value::as_str) == Some("rooms") {
                 let mut entry = ev.get("body").and_then(Value::as_object).cloned().unwrap_or_default();
