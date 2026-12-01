@@ -24,6 +24,7 @@
     <label class="vh" for="search">Search</label>
     <input id="search" type="search" autocomplete="off" spellcheck="false" maxlength="100" aria-controls="search-results" aria-describedby="search-hint">
     <span class="vh" id="search-hint">Press slash to search from anywhere.</span>
+    <span class="vh" id="search-count" role="status"></span>
     <div class="search-results" id="search-results" hidden></div>
   </div>
   <div class="tools">
@@ -67,6 +68,7 @@
   <p class="second" id="confirm-second" hidden></p>
   <div id="confirm-fields"></div>
   <dl class="pairs params" id="confirm-params" hidden></dl>
+  <p class="dlg-wait" id="confirm-wait" role="status"></p>
   <p class="dlg-error" id="confirm-error" role="alert"></p>
   <div class="dlg-actions">
     <button type="button" data-act="dlg-cancel">Cancel</button>
@@ -77,7 +79,7 @@
 <dialog class="code" id="code-dlg" aria-labelledby="code-title" aria-describedby="code-body">
   <h2 id="code-title" tabindex="-1"></h2>
   <p id="code-body"></p>
-  <div class="field"><label for="code-input" id="code-label"></label><input id="code-input" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" spellcheck="false"></div>
+  <div class="field"><label for="code-input" id="code-label"></label><input id="code-input" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" spellcheck="false" aria-describedby="code-error"></div>
   <p class="dlg-error" id="code-error" role="alert"></p>
   <div class="dlg-actions">
     <button type="button" data-act="code-cancel">Cancel</button>

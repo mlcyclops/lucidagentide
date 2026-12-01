@@ -66,13 +66,7 @@ pub const NO_CLASS: &str = "this content is too sensitive for every model this r
 pub const NO_POLICY_CARD: &str = "no model this request may use is allowed by the organization's AI settings";
 pub const DOWN: &str = "every model this request may use is down; try again soon";
 
-fn hex_ok(s: &str, n: usize) -> bool {
-    s.len() == n && s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-}
-
-fn printable(s: &str, max: usize) -> bool {
-    !s.is_empty() && s.len() <= max && s.bytes().all(|b| (0x20..=0x7e).contains(&b))
-}
+use crate::codec::{lower_hex_ok, printable_ascii};
 
 /// 6.1: at most 256 KiB, canonical JSON (PC-1 rules: sorted keys, no floats, no null, no spaces).
 pub fn parse_body(raw: &[u8]) -> Result<Value, Refusal> {
@@ -134,7 +128,7 @@ fn common(o: &serde_json::Map<String, Value>) -> Result<(String, String, Vec<Str
         return Err(bad("v must be 1"));
     }
     let activity = o.get("activity").and_then(Value::as_str).filter(|a| admit::ACTIVITIES.contains(a)).ok_or_else(|| bad("activity must be search, catch_up, notes, summary, brief or assist"))?;
-    let policy = o.get("policy").and_then(Value::as_str).filter(|p| hex_ok(p, 64)).ok_or_else(|| bad("policy must be the policy hash"))?;
+    let policy = o.get("policy").and_then(Value::as_str).filter(|p| lower_hex_ok(p, 64)).ok_or_else(|| bad("policy must be the policy hash"))?;
     let tiers: Vec<String> = o.get("tiers").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default();
     let shape_ok = matches!(tiers.iter().map(String::as_str).collect::<Vec<_>>().as_slice(), ["org"] | ["frontier"] | ["org", "frontier"]);
     if !shape_ok || o.get("tiers").and_then(Value::as_array).map(Vec::len) != Some(tiers.len()) {
@@ -148,7 +142,7 @@ pub fn parse_ask(v: &Value) -> Result<Ask, Refusal> {
     let o = v.as_object().ok_or_else(|| bad("the body must be an object"))?;
     only_keys(o, &ASK_KEYS, "an ask")?;
     let (activity, policy, tiers) = common(o)?;
-    let rid = o.get("rid").and_then(Value::as_str).filter(|r| hex_ok(r, 32)).ok_or_else(|| bad("rid must be 32 hex"))?;
+    let rid = o.get("rid").and_then(Value::as_str).filter(|r| lower_hex_ok(r, 32)).ok_or_else(|| bad("rid must be 32 hex"))?;
     let question = o.get("question").and_then(Value::as_str).unwrap_or_default();
     let qn = question.chars().count();
     if qn == 0 || qn > QUESTION_MAX {
@@ -181,17 +175,17 @@ pub fn parse_ask(v: &Value) -> Result<Ask, Refusal> {
             return Err(bad("a snippet is either cid and mid (chat) or meeting, at_ms and chat_cid (meeting)"));
         }
         if chat {
-            let cid = st("cid").filter(|c| printable(c, 256)).ok_or_else(|| bad("cid must name a conversation"))?;
-            if !st("mid").is_some_and(|m| hex_ok(m, 32)) {
+            let cid = st("cid").filter(|c| printable_ascii(c, 256)).ok_or_else(|| bad("cid must name a conversation"))?;
+            if !st("mid").is_some_and(|m| lower_hex_ok(m, 32)) {
                 return Err(bad("mid must be 32 hex"));
             }
             snip.cid = Some(cid.to_string());
         } else {
-            if !st("meeting").is_some_and(|m| printable(m, 128)) || so.get("at_ms").and_then(Value::as_i64).is_none() {
+            if !st("meeting").is_some_and(|m| printable_ascii(m, 128)) || so.get("at_ms").and_then(Value::as_i64).is_none() {
                 return Err(bad("a meeting snippet needs meeting and at_ms"));
             }
             if let Some(c) = so.get("chat_cid") {
-                snip.chat_cid = Some(c.as_str().filter(|c| printable(c, 256)).ok_or_else(|| bad("chat_cid must name the meeting's chat"))?.to_string());
+                snip.chat_cid = Some(c.as_str().filter(|c| printable_ascii(c, 256)).ok_or_else(|| bad("chat_cid must name the meeting's chat"))?.to_string());
             }
             snip.meeting = true;
         }
@@ -204,7 +198,7 @@ pub fn parse_ask(v: &Value) -> Result<Ask, Refusal> {
         };
         snip.declared = match so.get("class") {
             None => String::new(),
-            Some(c) => c.as_str().filter(|c| printable(c, 32)).ok_or_else(|| bad("class must be a class label"))?.to_string(),
+            Some(c) => c.as_str().filter(|c| printable_ascii(c, 32)).ok_or_else(|| bad("class must be a class label"))?.to_string(),
         };
         snippets.push(snip);
     }
@@ -224,7 +218,7 @@ pub fn parse_estimate(v: &Value) -> Result<Estimate, Refusal> {
     only_keys(o, &ESTIMATE_KEYS, "an estimate")?;
     let (activity, policy, tiers) = common(o)?;
     let tokens_in = o.get("tokens_in").and_then(Value::as_u64).filter(|n| (1..=10_000_000).contains(n)).ok_or_else(|| bad("tokens_in must be a positive integer"))?;
-    let class = o.get("class").and_then(Value::as_str).filter(|c| printable(c, 32)).ok_or_else(|| bad("class must be a class label"))?;
+    let class = o.get("class").and_then(Value::as_str).filter(|c| printable_ascii(c, 32)).ok_or_else(|| bad("class must be a class label"))?;
     Ok(Estimate { activity, tokens_in, class: class.to_string(), policy, tiers })
 }
 

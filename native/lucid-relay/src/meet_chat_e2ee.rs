@@ -391,6 +391,7 @@ fn bundle_of(v: Option<&Value>, who: &Identity, now: f64) -> R<Obj> {
     Ok(b.clone())
 }
 
+/// The `pj` clock in milliseconds, so this module follows the same clock as the rest of the `pj` code.
 fn now_ms() -> i64 {
     (pj::now() * 1000.0) as i64
 }

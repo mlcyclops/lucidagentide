@@ -11,7 +11,8 @@
 use crate::api_cjournal::ConsoleEntry;
 use crate::api_map;
 use crate::console::ApiError;
-use crate::console_api_ui::{by_id, find, find_mut, invalid, list_mut, not_found, s, strs, tighten, Draft, Tighten, NO_CLIENT, TWO_A2A_AGENT, TWO_A2A_CLIENT, TWO_A2A_PRIVATE, TWO_WELL_KNOWN};
+use crate::codec::strs;
+use crate::console_api_ui::{by_id, find, find_mut, invalid, list_mut, not_found, s, tighten, Draft, Tighten, NO_CLIENT, TWO_A2A_AGENT, TWO_A2A_CLIENT, TWO_A2A_PRIVATE, TWO_WELL_KNOWN};
 use serde_json::{json, Map, Value};
 
 // ── words (7.14, 7.1.3, 2.2) ────────────────────────────────────────────────────────────────────────────────────

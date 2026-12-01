@@ -88,9 +88,7 @@ pub fn verify(cert_der: &[u8], signed: &[u8], sig: &[u8]) -> bool {
     UnparsedPublicKey::new(&ECDSA_P256_SHA256_FIXED, point).verify(signed, sig).is_ok()
 }
 
-fn now_ms() -> i64 {
-    crate::codec::now_ms()
-}
+use crate::codec::now_ms;
 
 // ── the record ──────────────────────────────────────────────────────────────────────────────────────────────────
 

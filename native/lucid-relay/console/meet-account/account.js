@@ -36,6 +36,22 @@
     m.hidden = !text;
   }
 
+  // A field the page refuses: marked invalid and tied to the message (which says why), with focus on it, until the
+  // person changes it (WCAG 3.3.1). Returns the error for busy() to show.
+  function refuse(input, text) {
+    const ids = (input.getAttribute("aria-describedby") || "").split(" ").filter(Boolean);
+    if (!ids.includes("message")) input.setAttribute("aria-describedby", ids.concat("message").join(" "));
+    input.setAttribute("aria-invalid", "true");
+    input.addEventListener("input", () => {
+      input.removeAttribute("aria-invalid");
+      const left = (input.getAttribute("aria-describedby") || "").split(" ").filter((x) => x && x !== "message");
+      if (left.length) input.setAttribute("aria-describedby", left.join(" "));
+      else input.removeAttribute("aria-describedby");
+    }, { once: true });
+    input.focus();
+    return new Error(text);
+  }
+
   async function post(path, body) {
     let resp;
     try {
@@ -134,18 +150,11 @@
         const username = user.value.trim().toLowerCase();
         const password = $("join-password").value;
         if (!USERNAME.test(username)) {
-          user.focus();
-          throw new Error("Choose a username of 3 to 32 lower-case letters, digits, dots, dashes or underscores, starting with a letter or a digit.");
+          throw refuse(user, "Choose a username of 3 to 32 lower-case letters, digits, dots, dashes or underscores, starting with a letter or a digit.");
         }
         const problem = passwordProblem(password, username, info.email);
-        if (problem) {
-          $("join-password").focus();
-          throw new Error(problem);
-        }
-        if (password !== $("join-confirm").value) {
-          $("join-confirm").focus();
-          throw new Error("The two passwords are not the same.");
-        }
+        if (problem) throw refuse($("join-password"), problem);
+        if (password !== $("join-confirm").value) throw refuse($("join-confirm"), "The two passwords are not the same.");
         const out = await post("/meet/api/join", { token, username, password });
         $("join-password").value = "";
         $("join-confirm").value = "";
@@ -193,6 +202,9 @@
       try {
         await navigator.clipboard.writeText(code.value);
         $("copy").textContent = "Copied";
+        // The button's words change for the eye; the status line says it for a screen reader (WCAG 4.1.3).
+        $("copied").textContent = "";
+        $("copied").textContent = "The code is copied.";
         setTimeout(() => { $("copy").textContent = "Copy the code"; }, 2000);
       } catch (e) {
         code.focus();
@@ -202,6 +214,7 @@
     });
     $("again").addEventListener("click", () => {
       $("code").value = "";
+      $("copied").textContent = "";
       say("");
       show("signin", "Sign in to Lucid Meet");
       $("signin-password").focus();
@@ -261,7 +274,8 @@
       // the pi mark stays until the logo has loaded, and for good if it does not
       const img = document.createElement("img");
       img.className = "mark";
-      img.alt = name;
+      // The organization's name is the text right beside the logo, so the logo itself is not read twice (WCAG 1.1.1).
+      img.alt = "";
       img.addEventListener("load", () => {
         img.id = "topMark";
         $("topMark").replaceWith(img);

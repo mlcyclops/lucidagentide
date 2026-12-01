@@ -83,9 +83,7 @@ fn slug_ok(s: &str, max: usize) -> bool {
     !s.is_empty() && s.len() <= max && s.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
 
-fn printable_ascii(s: &str, max: usize) -> bool {
-    !s.is_empty() && s.len() <= max && s.bytes().all(|b| (0x20..=0x7e).contains(&b))
-}
+use crate::codec::printable_ascii;
 
 fn sha_digest_ok(s: &str) -> bool {
     s.strip_prefix("sha256:").is_some_and(|h| h.len() == 64 && h.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)))
@@ -105,6 +103,7 @@ fn date(v: Option<&Value>) -> Option<i64> {
     crate::meet_json::from_iso(t).map(|x| x as i64)
 }
 
+/// `o[key]` as an unsigned integer in `low..=high` (negative numbers never pass; `ai_mcp` and `api_map` keep signed variants).
 fn int_in(o: &Obj, key: &str, low: u64, high: u64) -> Option<u64> {
     o.get(key).and_then(Value::as_u64).filter(|n| (low..=high).contains(n))
 }

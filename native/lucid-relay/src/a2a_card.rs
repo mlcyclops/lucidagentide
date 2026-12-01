@@ -38,7 +38,8 @@ pub fn jwks_url(issuer: &str) -> String {
     format!("{issuer}/a2a/jwks.json")
 }
 
-/// `scheme://authority` of a URL.
+/// `scheme://authority` of a URL, None without a scheme or authority (`ai_gateway_backend::origin` falls back to the input;
+/// `connector_a2a_wire::origin_of` normalizes https origins).
 fn origin_of(url: &str) -> Option<&str> {
     let start = url.find("://")? + 3;
     let end = url[start..].find('/').map_or(url.len(), |i| start + i);

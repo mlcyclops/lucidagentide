@@ -52,6 +52,7 @@ pub const NOT_TIGHTENING: &str = "only tightening entries are applied from the j
 
 // ── small checks ─────────────────────────────────────────────────────────────────────────────────────────────
 
+/// A JSON integer (no floats) in `low..=high`; `api_map::int_in` also accepts integral floats and returns a refusal.
 fn int_in(v: Option<&Value>, low: i64, high: i64) -> Option<i64> {
     v.and_then(Value::as_i64).filter(|n| (low..=high).contains(n))
 }
@@ -87,7 +88,7 @@ fn tool_name_ok(v: Option<&Value>) -> bool {
     ascii(v, 128, false)
 }
 
-/// `low` to `high` distinct strings, each passing `ok`.
+/// `low` to `high` distinct strings, each passing `ok`, returned in order (`api_cjournal::distinct` only answers yes or no).
 fn distinct(v: Option<&Value>, low: usize, high: usize, ok: impl Fn(&Value) -> bool) -> Option<Vec<String>> {
     let a = v?.as_array().filter(|a| (low..=high).contains(&a.len()))?;
     let out: Vec<String> = a.iter().filter(|x| ok(x)).filter_map(Value::as_str).map(str::to_string).collect();

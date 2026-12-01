@@ -50,7 +50,7 @@ impl Photos {
 
 /// 64 lower-case hex digits.
 fn hex64(s: &str) -> bool {
-    s.len() == 64 && s.bytes().all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
+    crate::codec::lower_hex_ok(s, 64)
 }
 
 /// Contract A's check of a photo's bytes, its first refusal in words: size, type, readability, shape, then sides.

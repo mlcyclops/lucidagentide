@@ -180,6 +180,7 @@ fn strings(v: Option<&Value>) -> Option<Vec<String>> {
     v?.as_array()?.iter().map(|s| s.as_str().map(str::to_owned)).collect()
 }
 
+/// No string appears twice (no length bounds or per-item check, unlike the JSON validators in `ai_mcp` and `api_cjournal`).
 fn distinct(list: &[String]) -> bool {
     list.iter().collect::<HashSet<_>>().len() == list.len()
 }

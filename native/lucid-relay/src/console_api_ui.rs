@@ -12,7 +12,7 @@
 
 use crate::api_cjournal::ConsoleEntry;
 use crate::api_map::{self, TightenEntry, CEILINGS, GRACE_KINDS, GRACE_MAX_HOURS, IDENTITIES};
-use crate::codec::{b64u, sha256_hex};
+use crate::codec::{b64u, sha256_hex, strs};
 use crate::console::ApiError;
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -139,10 +139,6 @@ pub(crate) fn not_found(words: &str) -> ApiError {
 
 pub(crate) fn s<'a>(v: &'a Value, k: &str) -> &'a str {
     v.get(k).and_then(Value::as_str).unwrap_or_default()
-}
-
-pub(crate) fn strs(v: Option<&Value>) -> Vec<String> {
-    v.and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect()
 }
 
 pub(crate) fn list_mut<'a>(map: &'a mut Value, k: &str) -> &'a mut Vec<Value> {

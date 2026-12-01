@@ -38,7 +38,7 @@ const WEB_GET: [&str; 19] = [
     // profile photos (meet_photos.rs): members' web client shows them
     "/v1/people/photo",
 ];
-const WEB_POST: [&str; 32] = [
+const WEB_POST: [&str; 34] = [
     "/v1/hello", "/v1/bye", "/v1/status", "/v1/dm", "/v1/dm/read", "/v1/react", "/v1/typing", "/v1/chat", "/v1/chat/edit", "/v1/chat/delete", "/v1/chat/event", "/v1/chat/devices", "/v1/chat/keys",
     "/v1/channels/post", "/v1/channels/read", "/v1/files/start", "/v1/files/chunk", "/v1/files/finish", "/v1/join", "/v1/leave", "/v1/signal", "/v1/ice", "/v1/stage", "/v1/sfu/token", "/v1/e2ee", "/v1/e2ee/keys",
     "/v1/e2ee/roster", "/v1/lobby/leave",
@@ -48,6 +48,9 @@ const WEB_POST: [&str; 32] = [
     "/v1/phone/call", "/v1/invite/settle",
     // profile photos (meet_photos.rs): a member sets or removes their own photo
     "/v1/profile/photo",
+    // NT-1 3.5 the Hub's Lucid ring (the caller's `/v1/leave` from an empty room cancels it), and PR-1 1.1 the
+    // automatic Away (whether the person is using this browser; never a manual status)
+    "/v1/invite", "/v1/activity",
 ];
 /// ...and the stage actions it may take (`lobby_*` only while its seat is the host).
 const WEB_STAGE: [&str; 7] = ["hand", "react", "mute", "present", "stop", "request", "cancel"];
@@ -383,5 +386,60 @@ fn one(port: &Port, reader: &mut BufReader<Tls>, address: &str) -> std::io::Resu
         Ok(()) => Ok(!close),
         Err(e) if is_client_gone(&e) => Ok(false),
         Err(e) => Err(e),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::meet::Identity;
+    use crate::meet_console::LinkStats;
+    use crate::meet_hub::Hub;
+    use serde_json::json;
+
+    fn who(p: &str, device: &str) -> Identity {
+        Identity { principal: p.into(), name: p.to_uppercase(), device: device.into(), kind: "person".into(), ..Default::default() }
+    }
+
+    fn settled(h: &Hub, sid: &str, w: &Identity) -> Vec<Value> {
+        h.inbox(sid, w, 0, 0.0).unwrap()["events"].as_array().unwrap().iter().filter(|e| e["type"] == json!("invite_settled")).cloned().collect()
+    }
+
+    #[test]
+    fn the_web_port_takes_the_hub_ring_and_activity_routes_only() {
+        for route in ["/v1/invite", "/v1/activity", "/v1/invite/settle", "/v1/leave"] {
+            assert!(WEB_POST.contains(&route), "{route}");
+        }
+        // the ring's cancel is the caller's leave; nothing else of the Hub's ring is a web route
+        for route in ["/v1/meetings", "/v1/sms", "/v1/push/register", "/v1/link"] {
+            assert!(!WEB_POST.contains(&route) && !WEB_GET.contains(&route), "{route}");
+        }
+        for route in ["/v1/invite", "/v1/invite/settle"] {
+            assert_eq!(crate::meet_license::class_in(crate::meet_license::GATE, "POST", route), crate::meet_license::class_in(crate::meet_license::GATE, "POST", "/v1/phone/call"));
+        }
+    }
+
+    #[test]
+    fn a_web_caller_hears_the_decline_and_its_activity_moves_presence() {
+        let h = Hub::new(None, &[], 168.0, 30.0, 365.0, None, Arc::new(LinkStats::new()));
+        let (ann, ben) = (who("ann@x", "aaaaaaaaaaaaaaaa"), who("ben@x", "bbbbbbbbbbbbbbbb"));
+        let sa = h.hello(&ann, "", &Obj::new()).unwrap()["session"].as_str().unwrap().to_string();
+        let sb = h.hello(&ben, "", &Obj::new()).unwrap()["session"].as_str().unwrap().to_string();
+        let answer = h.invite(&sa, &ann, Some(&json!(["ben@x"])), Some(&json!("r1")), None, None).unwrap();
+        let id = answer["invites"][0]["id"].as_str().unwrap().to_string();
+        let got = h.inbox(&sb, &ben, 0, 0.0).unwrap();
+        assert!(got["events"].as_array().unwrap().iter().any(|e| e["type"] == json!("invite") && e["id"] == json!(id) && e["from"] == json!("ann@x")));
+        h.invite_settle(&sb, &ben, Some(&json!(id)), Some(&json!("declined"))).unwrap();
+        let told = settled(&h, &sa, &ann);
+        assert_eq!((&told[0]["id"], &told[0]["how"]), (&json!(id), &json!("declined")));
+        // the caller's leave from the empty room cancels its ring
+        let peer = h.join("r2", &ann, "", false, None).unwrap()["peer"].as_str().unwrap().to_string();
+        let two = h.invite(&sa, &ann, Some(&json!("ben@x")), Some(&json!("r2")), None, None).unwrap()["invites"][0]["id"].as_str().unwrap().to_string();
+        h.leave(&peer, &ann).unwrap();
+        let told = settled(&h, &sa, &ann);
+        assert_eq!((&told.last().unwrap()["id"], &told.last().unwrap()["how"]), (&json!(two), &json!("cancelled")));
+        // automatic Away, and back
+        assert_eq!(h.activity(&sa, &ann, Some(&json!(false))).unwrap()["presence"], json!("away"));
+        assert_eq!(h.activity(&sa, &ann, Some(&json!(true))).unwrap()["presence"], json!("available"));
     }
 }

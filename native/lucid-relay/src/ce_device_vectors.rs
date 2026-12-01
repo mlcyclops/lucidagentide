@@ -68,6 +68,7 @@ fn now_s() -> i64 {
     n(data(), "now_s")
 }
 
+/// The vector file's fixed clock (not the wall clock of `codec::now_ms`).
 fn now_ms() -> i64 {
     n(data(), "now_ms")
 }

@@ -69,7 +69,7 @@ pub fn principal_ok(p: &str) -> bool {
     (3..=320).contains(&p.len()) && parts.len() == 2 && parts.iter().all(|x| !x.is_empty()) && !p.chars().any(|c| c.is_whitespace() || c.is_control())
 }
 
-/// Printable text of 1 to `max` characters.
+/// Printable text of 1 to `max` characters: Unicode allowed, no control characters, not blank (`codec::printable_ascii` is the ASCII byte rule).
 pub(crate) fn printable(s: &str, max: usize) -> bool {
     let n = s.chars().count();
     (1..=max).contains(&n) && !s.chars().any(char::is_control) && !s.trim().is_empty()

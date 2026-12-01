@@ -45,9 +45,7 @@ pub fn map_of(pair: &Pair) -> Value {
     pair.wires.get("map").and_then(|w| w.get("map")).cloned().unwrap_or(Value::Null)
 }
 
-fn strs(v: Option<&Value>) -> Vec<String> {
-    v.and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect()
-}
+use crate::codec::strs;
 
 // ── one server after the journal ────────────────────────────────────────────────────────────────────────────
 

@@ -412,6 +412,11 @@
     passkeyClosed: "The passkey prompt closed before it finished. Nothing was changed.",
     codeClosed: "Nothing was changed.",
     codeNeeded: "Enter the 6 digits.",
+    // A step-up prompt says why it comes (7.5): the browser's own passkey prompt names no change.
+    stepupWhy: "This change needs a fresh check that it is you.",
+    stepupKey: "Your browser now asks for your passkey or security key.",
+    csvChecked: "<ok> of <n> rows can be imported.",
+    searchFound: "<n> results. Press Down arrow or Tab to go to them.",
     noPasskeys: "This browser does not support passkeys. Use a current browser.",
     noAnswer: "The relay did not answer. Check your connection and try again.",
     httpError: "The relay answered with an error (<status>).",
@@ -1587,6 +1592,25 @@
     "meet-ca.max-lifetime": "Longest lifetime of any certificate this CA has issued (days)",
     "attention.signer-crl-stale": "The certificate server at <url> still holds revocation list <number>, older than this console's. Relays it refuses are not refused there yet.",
     "deploy.docker-turn-note": "On Docker this installer writes no host firewall, so calls between two people who both need TURN do not work until you open UDP 49160 to 49260 toward this host's own address in your firewall.",
+    // Deploy page guidance that is the console's own (not in the fleet words vector).
+    "deploy.need-guide": "The full steps, in order, are in the relay install guide (docs/relay-install.md in the Meeting Hub release). Read it first if this is your first relay.",
+    "deploy.need-files-meet": "Plus room for the files people share: 20 GB by default (files_quota_gb in the relay's settings)",
+    "deploy.need-license-meet": "A Meeting Hub license from TECHLEAD 187 LLC. The license names your organization CA id, so set up the CA first (under License), then ask for the license.",
+    "deploy.need-license-link": "Ask for a license through the contact page of techlead187.com.",
+    "deploy.installed-meet": "For a relay set up by hand with install.sh from the Meeting Hub release. To update such a relay later, put the new files in its install folder and run install.sh again; it keeps the relay's settings and certificates.",
+    "deploy.changes-h": "What the script changes",
+    "deploy.changes-packages": "Installs these packages: ca-certificates, curl, nftables, coturn and openssl (and qemu-guest-agent on a virtual machine).",
+    "deploy.changes-user": "Adds a system user named lucid-meet that cannot sign in. The relay runs as this user.",
+    "deploy.changes-folders": "Makes the folders /opt/lucid-meet (the program), /etc/lucid-meet (settings) and /var/lib/lucid-meet (data and keys).",
+    "deploy.changes-firewall": "Adds its own firewall table, lucid_relay, that lets in only the relay's ports and drops other incoming traffic.",
+    "deploy.changes-ssh": "SSH stays open (from the addresses you allowed, if you set any), so you do not lose your way in to the host.",
+    "deploy.next-h": "What to set up next",
+    "deploy.next-intro": "The script installs the relay only. Set these up next, as the relay install guide shows:",
+    "deploy.next-sfu": "Calls of 9 or more people: the media server, with install-livekit.sh.",
+    "deploy.next-signer": "If a certificate server gives your people's devices their certificates: add this relay's address to its allowed relays (RELAY_IPS), then run install-signer.sh again.",
+    "deploy.next-files": "Downloads of the Hub apps for your people: the download server, with install-files.sh and install-gate.sh.",
+    "deploy.next-bot": "Optional, a test bot that joins rooms: install-bot.sh.",
+    "deploy.next-captioner": "Optional, live captions: install-captioner.sh.",
   };
 
   // ---- Fleet confirmation dialogs (AC-2a 13.2, exact; the vector's "dialogs", keyed by its kebab-case action). ----
@@ -2369,8 +2393,22 @@
     // DOD-1 12a item 6: a session a smart card started confirms with the card this connection presents.
     if (b.card) return { ceremony: b.ceremony, card: true };
     if (b.totp && !(pk.allowCredentials || []).length) return { ceremony: b.ceremony, totp: await askCode() };
-    const cred = await passkeyGet(pk);
+    const cred = await stepupKey(pk);
     return { ceremony: b.ceremony, credential: credJSON(cred) };
+  }
+  // The passkey or security key of a step-up, after the page said why the browser asks (7.5): in the open
+  // confirmation dialog, else in the page's status line. The words go when the prompt does.
+  async function stepupKey(pk) {
+    const words = MSG.stepupWhy + " " + MSG.stepupKey;
+    const inDialog = $("confirm").open;
+    if (inDialog) $("confirm-wait").textContent = words;
+    else say(words);
+    try {
+      return await passkeyGet(pk);
+    } finally {
+      $("confirm-wait").textContent = "";
+      if (!inDialog && $("status").textContent === words) $("status").textContent = "";
+    }
   }
   async function post(path, body, bind, opts) {
     if (!bind) return api("POST", path, body, opts);
@@ -2386,7 +2424,7 @@
   async function fleetStepup(bind, relays, kind) {
     const target = bind.target == null || bind.target === "" ? "-" : String(bind.target);
     const b = await api("POST", "fleet/stepup/begin", { action: bind.action, target, params: bind.params || {}, relays, kind: kind || "stepup" }, { direct: true });
-    const cred = await passkeyGet(b.publicKey || {});
+    const cred = await stepupKey(b.publicKey || {});
     return { ceremony: b.ceremony, credential: credJSON(cred) };
   }
   // A fleet write: the fleet step-up over the named relays, then the console's own route with "stepup".
@@ -2549,7 +2587,8 @@
     // DOD-1 1: the government badge, from the root-signed signer policy the fleet overview reports
     const gov = $("hdr-government");
     const isGov = signed && !!(S.overview && S.overview.fleet && S.overview.fleet.government === true);
-    gov.textContent = isGov ? W["government.chip"] : "";
+    // The help is in the hover title and, for screen readers, in the chip's own text (a title alone is not read out).
+    gov.replaceChildren(...(isGov ? [W["government.chip"], el("span", { class: "vh" }, ". " + W["government.chip.help"])] : []));
     if (isGov) gov.setAttribute("title", W["government.chip.help"]);
     else gov.removeAttribute("title");
     gov.hidden = !isGov;
@@ -2923,7 +2962,10 @@
     function syncChips() {
       for (const b of chipBtns) b.setAttribute("aria-pressed", b.getAttribute("data-v") === st.chip ? "true" : "false");
     }
-    if (filterKids.length) root.append(filterFold(filterKids));
+    // A filter change says how many rows remain (WCAG 4.1.3); the line stays in the page so it is announced.
+    const live = el("p", { class: "vh", role: "status" });
+    let drawn = false;
+    if (filterKids.length) root.append(filterFold(filterKids), live);
     root.append(out);
     const active = () => !!(st.q || st.chip || st.sel || st.more.some(Boolean));
     function rows() {
@@ -2966,6 +3008,7 @@
           draw();
           if (input) input.focus();
         }, "link")));
+        if (drawn && !focusSort) live.textContent = W["empty.filtered"];
         return;
       }
       const vis = list.slice(0, st.shown);
@@ -3018,6 +3061,7 @@
         }, "more", { "data-more": "1" }));
       }
       out.replaceChildren(...kids);
+      if (drawn && !focusSort) live.textContent = fillText(MSG.showing, { n: vis.length, total });
       if (focusSort === "@more") {
         const m = out.querySelector('[data-more="1"]');
         const line = out.querySelector(".countline");
@@ -3029,6 +3073,7 @@
       }
     }
     draw();
+    drawn = true;
     return root;
   }
 
@@ -3090,6 +3135,7 @@
     const plist = (o.params || []).concat(reaches && reaches.length ? [[FMSG.cols.count, reaches.join(", ")]] : []);
     for (const [k, v] of plist) params.append(el("dt", null, k), el("dd", null, v instanceof Node ? v : u(v == null ? "" : v)));
     params.hidden = !plist.length;
+    $("confirm-wait").textContent = "";
     $("confirm-error").textContent = "";
     refresh();
     const opener = o.opener || document.activeElement;
@@ -3103,7 +3149,7 @@
   function field(f, getters, changed) {
     const id = uid("fld");
     if (f.kind === "reason") {
-      const ta = el("textarea", { id, maxlength: "500", required: true, "aria-describedby": id + "-n" });
+      const ta = el("textarea", { id, maxlength: "500", required: true, "aria-describedby": id + "-n", "data-key": f.key || "reason" });
       const n = el("span", { class: "count-note", id: id + "-n" }, fillText(MSG.reasonCount, { n: 0 }));
       ta.addEventListener("input", () => {
         n.textContent = fillText(MSG.reasonCount, { n: [...ta.value].length });
@@ -3155,7 +3201,9 @@
       if (f.kind === "reason") {
         const len = [...(vals[f.key || "reason"] || "")].length;
         if (len < 1 || len > 500) {
-          err.textContent = MSG.reasonNeeded;
+          const ta = $("confirm-fields").querySelector('textarea[data-key="' + (f.key || "reason") + '"]');
+          if (ta) invalid(ta, MSG.reasonNeeded);
+          else err.textContent = MSG.reasonNeeded;
           return;
         }
       }
@@ -3170,6 +3218,10 @@
     s.busy = true;
     err.textContent = "";
     const buttons = [...$("confirm").querySelectorAll(".dlg-actions button")];
+    // A disabled button loses focus (WCAG 2.4.3): the heading holds it while the change runs, and the button gets it
+    // back if the dialog stays open.
+    const held = buttons.includes(document.activeElement);
+    if (held) $("confirm-title").focus();
     for (const b of buttons) b.disabled = true;
     try {
       const r = await s.o.run(vals);
@@ -3190,6 +3242,7 @@
     } finally {
       s.busy = false;
       for (const b of buttons) b.disabled = false;
+      if (held && $("confirm").open) $("confirm-go").focus();
     }
   }
   function afterAction(r, done, raw) {
@@ -3216,21 +3269,25 @@
   function askCode() {
     const d = $("code-dlg");
     $("code-title").textContent = MSG.confirm;
-    $("code-body").textContent = W["stepup.totp"];
+    $("code-body").textContent = MSG.stepupWhy + " " + W["stepup.totp"];
     $("code-label").textContent = W["stepup.totp.field"];
     $("code-go").textContent = MSG.confirm;
     $("code-error").textContent = "";
     $("code-input").value = "";
+    $("code-input").removeAttribute("aria-invalid");
+    const opener = document.activeElement;
     d.showModal();
     $("code-input").focus();
     return new Promise((resolve, reject) => {
-      S.code = { resolve, reject, value: null };
+      S.code = { resolve, reject, value: null, opener };
     });
   }
   function codeGo() {
     const v = $("code-input").value.trim();
     if (!/^[0-9]{6}$/.test(v)) {
       $("code-error").textContent = MSG.codeNeeded;
+      $("code-input").setAttribute("aria-invalid", "true");
+      $("code-input").focus();
       return;
     }
     if (S.code) S.code.value = v;
@@ -3240,9 +3297,22 @@
     const c = S.code;
     S.code = null;
     $("code-input").value = "";
+    $("code-input").removeAttribute("aria-invalid");
     if (!c) return;
+    // Focus goes back where it was before the code was asked (the confirmation's heading while its change runs).
+    if (c.opener && c.opener.focus && document.contains(c.opener)) c.opener.focus();
+    else if ($("confirm").open) $("confirm-title").focus();
     if (c.value) c.resolve(c.value);
     else c.reject(new Error(MSG.codeClosed));
+  }
+  // A result put in the page after an action (a link or a secret shown once, a check, a preview): focus moves to its
+  // panel heading, else to the result itself, so a screen reader reads it and Tab goes on from there (WCAG 2.4.3,
+  // 4.1.3). Only an h3: the h4 row titles of a table's phone cards are hidden on a wide screen.
+  function reveal(node) {
+    const t = node.querySelector("h3") || node;
+    t.setAttribute("tabindex", "-1");
+    t.focus();
+    return node;
   }
   function linkPanel(link, expires, mailedTo) {
     return panel(MSG.shownOnce, el("p", null, MSG.linkOnce), mailedTo ? el("p", null, fill(MSG.linkMailed, { email: mailedTo })) : null,
@@ -3652,8 +3722,8 @@
     if ($("code-dlg").open) $("code-dlg").close();
     if ($("nav-sheet").open) $("nav-sheet").close();
     for (const id of ["confirm-title", "confirm-name", "confirm-id", "confirm-body", "confirm-second", "confirm-fields", "confirm-params",
-      "confirm-error", "confirm-go", "code-error", "nav", "nav-sheet-nav", "banner", "view", "status", "alert", "idle-warn",
-      "search-results", "hdr-host", "hdr-product", "hdr-count", "hdr-profile", "hdr-government", "account-email", "account-menu", "hdr-approvals-n"]) $(id).replaceChildren();
+      "confirm-wait", "confirm-error", "confirm-go", "code-error", "nav", "nav-sheet-nav", "banner", "view", "status", "alert", "idle-warn",
+      "search-results", "search-count", "hdr-host", "hdr-product", "hdr-count", "hdr-profile", "hdr-government", "account-email", "account-menu", "hdr-approvals-n"]) $(id).replaceChildren();
     // Fleet values (AC-2a): the relay list, the code screen and the relay link go too.
     S.px = null;
     S.relays = null;
@@ -3744,10 +3814,34 @@
       kids = [head(routeTitle(r)), pageError(e)];
     }
     if (gen !== S.gen) return;
+    const keep = focusKey();
     $("banner").replaceChildren(...bannerNodes());
     $("view").replaceChildren(...[].concat(kids).flat().filter(Boolean));
+    // WCAG 2.4.2: the tab and the window list name the page as well as the console.
+    document.title = routeTitle(r) + " | " + fillText(W["title.document"], { host: S.me && S.me.relay ? S.me.relay.host : location.host });
     if (ctx.sub && $("sec-" + ctx.sub)) $("sec-" + ctx.sub).focus();
     else if (o.focus) {
+      const h = $("page-title");
+      if (h) h.focus();
+    } else if (keep) refocus(keep);
+  }
+  // A page drawn again after an action (render keepMessages, a refresh) would drop the focused control with the old
+  // page (WCAG 2.4.3). focusKey notes it by tag, name and words and its place among its twins; refocus finds it in the
+  // new page, else the page title takes focus.
+  function focusKey() {
+    const a = document.activeElement;
+    if (!a || !a.tagName || !$("view").contains(a)) return null;
+    const sig = (e) => e.tagName + "|" + (e.getAttribute("aria-label") || "") + "|" + e.textContent;
+    const s = sig(a);
+    const twins = [...$("view").querySelectorAll(a.tagName.toLowerCase())].filter((e) => sig(e) === s);
+    return { el: a, tag: a.tagName.toLowerCase(), sig: s, at: twins.indexOf(a), sigOf: sig };
+  }
+  function refocus(k) {
+    if (document.contains(k.el)) return;
+    const twins = [...$("view").querySelectorAll(k.tag)].filter((e) => k.sigOf(e) === k.sig);
+    const t = twins[Math.min(k.at, twins.length - 1)];
+    if (t && !t.disabled) t.focus();
+    else {
       const h = $("page-title");
       if (h) h.focus();
     }
@@ -4245,6 +4339,8 @@
             el("ul", { class: "loglines", "aria-label": PAGE_LABEL[product()].logs }, d.lines.map((l) => el("li", null,
               u([l.ts ? when(l.ts) : "", l.level, l.cat, l.event, detail(l)].join("  "))))))
           : emptyLine(W["empty.logs"]));
+        // The lines are too many for a live region; the status line says what Show found (WCAG 4.1.3).
+        say(d.lines && d.lines.length ? fillText(MSG.showing, { n: d.lines.length, total: d.total }) : W["empty.logs"]);
       } catch (e) {
         fail(e);
       }
@@ -5279,7 +5375,8 @@
     const q = aiQ(d.org);
     const [c, g, a] = await Promise.all([api("GET", "meet/ai/cards" + q).catch((e) => ({ cards: [], errors: [{ gateway: "", error: e.message }] })),
       api("GET", "meet/ai/usage" + q).catch(() => ({})), api("GET", "meet/ai/archive" + q).catch((e) => ({ error: e.message }))]);
-    const orgPick = (d.orgs || []).length > 1 ? el("nav", { class: "chips" }, d.orgs.map((o) => el("a", { href: "#/meet/ai?org=" + encodeURIComponent(o.id) }, u(o.label || o.id)))) : null;
+    const orgPick = (d.orgs || []).length > 1 ? el("nav", { class: "chips", "aria-label": FW["api.org"] }, d.orgs.map((o) => el("a", {
+      href: "#/meet/ai?org=" + encodeURIComponent(o.id), "aria-current": o.id === d.org ? "page" : null }, u(o.label || o.id)))) : null;
     const ai = d.ai || {};
     const kids = [head(PAGE_LABEL.meet.ai, orgPick)];
     if (d.lacks) kids.push(banner("warn", MSG.sev.warn, u(d.lacks)));
@@ -5429,7 +5526,9 @@
     // Under the minimums, whether one or two admins are needed (7.4); with two-person control off, always one.
     const update = () => {
       const second = releaseNeedsSecond(manifest().minimum, mins, history);
-      who.textContent = second ? (twoOn() ? W["dialog.second"] : W["dialog.single"]) : MSG.sole;
+      // A live region: written only when its words change, so typing does not repeat them (WCAG 4.1.3).
+      const line = second ? (twoOn() ? W["dialog.second"] : W["dialog.single"]) : MSG.sole;
+      if (who.textContent !== line) who.textContent = line;
     };
     box.addEventListener("input", update);
     update();
@@ -5468,6 +5567,9 @@
     logoUpload: "Upload the logo", logoRemove: "Remove the logo",
     reset: "Reset to the Lucid theme", preview: "Preview of the guest setup card",
     previewJoin: "Join", previewPowered: "Powered by Lucid Meet", previewHelp: "Help",
+    // The preview in words (WCAG 1.1.1): what the canvas draws, one line.
+    previewText: "The card shows <logo>, the name <name>, a Join button in <accent> (<mode>), and the welcome text: <welcome>.",
+    previewLogo: "the logo you picked", previewMark: "the Lucid mark", previewNoName: "(none yet)", previewNoWelcome: "none",
     textOn: "Button text in <color>: <ratio>:1, and 4.5:1 is needed.", onDark: "The color on the dark background: <ratio>:1, and 3:1 is needed.",
     white: "white", dark: "near-black", passes: "Readable", fails: "Too faint",
     nameNeeded: "The name is 1 to 60 characters.", faint: "Choose a color with more contrast: both lines above must pass.",
@@ -5608,17 +5710,25 @@
     f.welcome.value = (b && b.welcome) || "";
     f.support.value = (b && b.support) || "";
     const contrastLine = el("p", { id: ids.accent + "-c", class: "note", role: "status" });
-    const canvas = el("canvas", { class: "brand-preview", width: "420", height: "300", role: "img", "aria-label": BRW.preview });
+    const canvasNote = el("p", { id: ids.accent + "-p", class: "note" });
+    const canvas = el("canvas", { class: "brand-preview", width: "420", height: "300", role: "img", "aria-label": BRW.preview, "aria-describedby": ids.accent + "-p" });
     let bitmap = null;
     let picked = null;
     const values = () => ({ name: f.name.value.trim(), accent: f.accent.value.toLowerCase(), mode: f.mode.value, welcome: f.welcome.value.trim(), support: f.support.value.trim() });
     const modeWord = (m) => (BRW.modes.find(([v]) => v === m) || ["", m])[1];
+    let lineFor = null;
     function update() {
       const v = values();
       const c = HEX6.test(v.accent) ? accentCheck(v.accent) : null;
+      drawBrandPreview(canvas, Object.assign({}, v, { on: c ? c.on : "#ffffff" }), bitmap);
+      canvasNote.textContent = fillText(BRW.previewText, { logo: bitmap ? BRW.previewLogo : BRW.previewMark, name: v.name || BRW.previewNoName,
+        accent: v.accent, mode: modeWord(v.mode), welcome: v.welcome || BRW.previewNoWelcome });
+      // The contrast line is a live region: it changes (and is read out) only when the accent does, not on every
+      // keystroke in the other fields (WCAG 4.1.3).
+      if (lineFor === v.accent) return;
+      lineFor = v.accent;
       contrastLine.replaceChildren(...(c ? [fill(BRW.textOn, { color: c.on === "#ffffff" ? BRW.white : BRW.dark, ratio: ratioText(c.best) }), " ",
         fill(BRW.onDark, { ratio: ratioText(c.dark) }), " ", stChip(c.ok ? BRW.passes : BRW.fails, c.ok ? "ok" : "bad")] : []));
-      drawBrandPreview(canvas, Object.assign(v, { on: c ? c.on : "#ffffff" }), bitmap);
     }
     for (const x of [f.name, f.accent, f.mode, f.welcome, f.support]) {
       x.addEventListener("input", update);
@@ -5675,7 +5785,7 @@
         field(ids.mode, BRW.mode, f.mode),
         field(ids.welcome, BRW.welcome, f.welcome),
         field(ids.support, BRW.support, f.support),
-        sub(BRW.preview, canvas),
+        sub(BRW.preview, canvas, canvasNote),
         save));
       kids.push(panel(BRW.logo, el("p", { class: "note" }, logoNow), field(ids.logo, BRW.logoPick, f.logo), el("div", { class: "page-head" }, upload, removeLogo)));
     }
@@ -5753,22 +5863,37 @@
     const filesText = !files ? undefined : files.configured === false ? "Not set up." + (files.hint ? " " + clean(files.hint) : "")
       : stateWord(files.state) + (files.window_ends ? ", until " + whenAny(files.window_ends) : "") + (files.error ? ". " + clean(files.error) : "");
     const person = (r) => r.name || r.principal || (r.person != null ? "Person " + r.person : "");
-    const roomList = rooms.map((r) => clean(r.room) + " (" + ((r.participants || []).length) + ")");
+    // A call is named by its people, never by its room ID (owner rule): "Ann, Bob and Cy", at most 4 names.
+    const peopleText = (names) => {
+      const shown = names.slice(0, 4);
+      const more = names.length - shown.length;
+      if (more > 0) return shown.join(", ") + fillText(", and <n> more", { n: more });
+      return shown.length > 1 ? shown.slice(0, -1).join(", ") + " and " + shown[shown.length - 1] : shown.join("");
+    };
+    const callPeople = new Map(rooms.map((x) => [x.room, (x.participants || []).map((p) => clean(person(p))).filter(Boolean)]));
+    // A person in no live call says so (muted), never an empty cell.
+    const notInCall = "Not in a call";
+    const callOf = (r) => peopleText(callPeople.get(r.room) || []) || notInCall;
+    const callCell = (r) => {
+      const t = callOf(r);
+      return t === notInCall ? el("span", { class: "note" }, notInCall) : t;
+    };
+    const callList = rooms.map((x) => peopleText(callPeople.get(x.room)) || fillText("<n> people", { n: (x.participants || []).length }));
     const summary = pairs([
       ["Relay version", relay.version || MSG.unknown], ["Up for", typeof relay.uptime_s === "number" ? span(relay.uptime_s) : undefined],
       ["People online", s.people_online != null ? String(s.people_online) : String(online.length)],
       ["Devices online", s.devices_online != null ? String(s.devices_online) : undefined],
       ["People in calls", s.participants != null ? String(s.participants) : undefined],
-      ["Rooms with calls", listText(roomList, 20)],
+      ["Calls now", callList.length ? callList.slice(0, 20).join("; ") + (callList.length > 20 ? fillText("; and <n> more", { n: callList.length - 20 }) : "") : MSG.none],
       ["Online now", !Array.isArray(s.online) ? undefined : listText(online.map((p) => clean(p.name || p.principal || "")), 20)],
       ["Signer", signerText], ["Download server", filesText],
       ["Release", rel && rel.version ? rel.version + (rel.published ? ", published " + whenAny(rel.published) : "") : MSG.none],
     ]);
     const caption = typeof links.window_s === "number" ? fillText("Call links in the last <time>", { time: span(links.window_s) }) : "Call links";
     return [head(PAGE_LABEL.meet.calls), panel("Summary", summary), panel(null, dataTable({
-      caption, rows, empty: MSG.noneYet, name: (r) => person(r) + " " + (r.room || ""),
-      text: (r) => [r.room, person(r), r.level, r.path].join(" "),
-      cols: [{ key: "room", label: "Room" }, { key: "name", label: "Person", cell: (r) => u(person(r)), sort: person },
+      caption, rows, empty: MSG.noneYet, name: person,
+      text: (r) => [callOf(r), person(r), r.level, r.path].join(" "),
+      cols: [{ key: "name", label: "Person", cell: (r) => u(person(r)), sort: person }, { key: "call", label: "Call", cell: callCell, sort: callOf },
         { key: "level", label: "Quality", cell: (r) => stateWord(r.level) }, { key: "reason", label: "Why", cell: (r) => stateWord(r.reason) },
         { key: "rtt_ms", label: "Round trip (ms)", cell: (r) => oneDecimal(r.rtt_ms) }, { key: "loss_pct", label: "Loss (%)", cell: (r) => oneDecimal(r.loss_pct) },
         { key: "out_kbps", label: "Sending (kbps)", cell: (r) => oneDecimal(r.out_kbps) },
@@ -5881,13 +6006,16 @@
     const mine = a.requested_by === myEmail();
     const waiting = a.state === "waiting";
     const aboutMe = a.target === myEmail();
+    // Each button's name starts with its words and names the change, so a list of buttons read out of context still
+    // says which card it acts on (WCAG 2.4.6, 2.5.3): "Approve: Remove photo for ann@acme.com".
+    const named = (label) => ({ "aria-label": label + ": " + summaryOf(a) });
     const actions = el("div", { class: "row-actions" },
-      waiting && !mine && !aboutMe ? btn(MSG.approve, () => approve(a), "primary") : null,
-      waiting && !mine && !aboutMe ? btn(MSG.refuse, () => refuse(a), "danger") : null,
+      waiting && !mine && !aboutMe ? btn(MSG.approve, () => approve(a), "primary", named(MSG.approve)) : null,
+      waiting && !mine && !aboutMe ? btn(MSG.refuse, () => refuse(a), "danger", named(MSG.refuse)) : null,
       waiting && mine ? btn(MSG.cancelApproval.button[0], () => confirmDialog({
         spec: MSG.cancelApproval, vals: { summary: summaryOf(a) }, name: a.target, id: a.id, danger: true, plain: true,
         run: () => api("POST", "approvals/cancel", { id: a.id }),
-      })) : null);
+      }), null, named(MSG.cancelApproval.button[0])) : null);
     const link = mine && a.result && typeof a.result === "object" && a.result.link ? a.result.link : null;
     return el("section", { class: "panel approval", "aria-label": summaryOf(a) },
       el("h3", null, u(summaryOf(a))),
@@ -6007,7 +6135,10 @@
   };
   function showLink(r, email) {
     render({ keepMessages: true }).then(() => {
-      if (r && r.link) $("view").prepend(linkPanel(r.link, r.expires, r.mailed ? email : null));
+      if (!r || !r.link) return;
+      const p = linkPanel(r.link, r.expires, r.mailed ? email : null);
+      $("view").prepend(p);
+      reveal(p);
     });
   }
   function roleDialog(p, role) {
@@ -6235,7 +6366,7 @@
             p = null;
           }
           if (!p || p.no == null) {
-            fail(fillText(R["mds-refused"], { reason: MSG.unreadable }));
+            invalid(blob.area, fillText(R["mds-refused"], { reason: MSG.unreadable }));
             return;
           }
           confirmDialog({
@@ -6437,7 +6568,13 @@
   function settingsLinks(d, title) {
     const rows = (d.links || []).map((l) => ({ label: l.label, url: l.url }));
     const box = el("div");
-    function draw() {
+    let labels = [], urls = [];
+    // at: the row whose Label field takes focus after Add or Remove (the pressed button goes with the redraw), or -1
+    // for the Add button when no row is left (WCAG 2.4.3).
+    function draw(at) {
+      labels = [];
+      urls = [];
+      const add = rows.length < 4 ? btn(MSG.add, () => { rows.push({ label: "", url: "" }); draw(rows.length - 1); }) : null;
       box.replaceChildren(...rows.map((r, i) => {
         const lid = uid("ln"), uidd = uid("ln");
         const li = el("input", { id: lid, type: "text", maxlength: "60", autocomplete: "off" });
@@ -6446,14 +6583,21 @@
         ui.value = r.url || "";
         li.addEventListener("input", () => { r.label = li.value; });
         ui.addEventListener("input", () => { r.url = ui.value; });
+        labels.push(li);
+        urls.push(ui);
         return el("div", { class: "filters" }, el("label", { for: lid }, "Label", li), el("label", { for: uidd }, "Address", ui),
-          btn(MSG.remove, () => { rows.splice(i, 1); draw(); }, null, { "aria-label": MSG.remove + " " + (i + 1) }));
-      }), rows.length < 4 ? btn(MSG.add, () => { rows.push({ label: "", url: "" }); draw(); }) : null);
+          btn(MSG.remove, () => { rows.splice(i, 1); draw(Math.min(i, rows.length - 1)); }, null, { "aria-label": MSG.remove + " " + (i + 1) }));
+      }), add);
+      if (at == null) return;
+      const target = at >= 0 ? labels[at] : add;
+      if (target) target.focus();
     }
     draw();
     const save = btn(MSG.save, async () => {
-      const links = rows.map((r) => ({ label: r.label.trim(), url: r.url.trim() })).filter((r) => r.label || r.url);
-      for (const l of links) {
+      const links = [];
+      for (const [i, r] of rows.entries()) {
+        const l = { label: r.label.trim(), url: r.url.trim() };
+        if (!l.label && !l.url) continue;
         let ok = false;
         try {
           const x = new URL(l.url);
@@ -6462,9 +6606,10 @@
           ok = false;
         }
         if (!ok) {
-          fail(R["bad-url"]);
+          invalid(urls[i], R["bad-url"]);
           return;
         }
+        links.push(l);
       }
       try {
         await post("settings/links", { links }, { action: "settings.links", target: "-" });
@@ -7435,18 +7580,23 @@
   }
   // The prerequisites of a card (3.3), by word id.
   function deployNeeds(st, opts, env) {
-    if (env === "installed") return [FW["deploy.env-installed-help"]];
     const p = st.product;
+    if (env === "installed") return [FW["deploy.env-installed-help"], p === "meet" ? FW["deploy.installed-meet"] : null].filter(Boolean);
     const arch = (opts.binary && opts.binary.arch) || (opts.console && opts.console.arch) || "";
     const out = [];
+    if (p === "meet") out.push(FW["deploy.need-guide"]);
     if (env === "proxmox") out.push(FW["deploy.need-proxmox"]);
     if (env === "docker") out.push(FW["deploy.need-docker"]);
     if (env !== "docker") out.push(fillText(FW["deploy.need-os"], { arch }));
-    out.push(FW["deploy.need-size-" + p], FW["deploy.need-dns-" + p], FW["deploy.need-ports-" + p], fillText(FW["deploy.need-console"], consoleHostPort(opts.fleetUrl)));
+    out.push(FW["deploy.need-size-" + p]);
+    if (p === "meet") out.push(FW["deploy.need-files-meet"]);
+    out.push(FW["deploy.need-dns-" + p], FW["deploy.need-ports-" + p], fillText(FW["deploy.need-console"], consoleHostPort(opts.fleetUrl)));
     if (p === "meet") {
       const own = !caUsable(opts) || st.f.pki === "own";
       out.push(own ? FW["deploy.need-tls-meet-own"] : FW["deploy.need-tls-meet"]);
       if (!own && opts.meetCa.signerUrl) out.push(fillText(FW["deploy.need-signer"], { url: opts.meetCa.signerUrl }));
+      // The console never links outside its own pages (console_assets no_outside_url): named in words.
+      out.push([FW["deploy.need-license-meet"], " ", FW["deploy.need-license-link"]]);
     } else {
       out.push(FW["deploy.need-tls-spokes"]);
       if (deployHigh(opts) || !opts.spokesRoot) out.push(FW["deploy.need-root-spokes"]);
@@ -7640,11 +7790,16 @@
         },
       });
     }, "primary");
-    return [section("deploy-details-h", FW["deploy.details-h"], ...kids),
+    // What the Linux script does to the host, shown before the admin makes the code (Proxmox runs the same script in its VM).
+    const changes = p === "meet" && (env === "linux" || env === "proxmox")
+      ? section("deploy-changes-h", FW["deploy.changes-h"], el("ul", { class: "plain" },
+        ["packages", "user", "folders", "firewall", "ssh"].map((k) => el("li", null, FW["deploy.changes-" + k]))))
+      : null;
+    return [section("deploy-details-h", FW["deploy.details-h"], ...kids), changes,
       el("div", { class: "wizard-actions" }, btn(FW["setup.back"], () => {
         st.step = 2;
         redrawDeploy();
-      }), make, cancelDeploy(st))];
+      }), make, cancelDeploy(st))].filter(Boolean);
   }
   // The answer of the mint (3.4): the code block (once, Copy, expiry), the Install block (3.5), the anchor note, and
   // Continue. The code and the command are never on one line, and the command never contains the code (A1-M1).
@@ -7753,6 +7908,9 @@
           anchored ? null : el("p", { class: "note" }, FW["deploy.anchor-none"]),
           stopped ? el("p", null, toneChip(FW["relay.license-stopped"], "bad"), " ", el("a", { href: "#/license?relay=" + encodeURIComponent(rel.id) }, FMSG.deploy.installLicense))
             : el("p", null, toneChip(FW["deploy.service-on"], "ok")));
+        // The pieces the script does not install (the relay install guide's later steps).
+        if ((rel.product || st.product) === "meet") kids.push(el("p", null, el("span", { class: "card-line" }, FW["deploy.next-h"])), el("p", null, FW["deploy.next-intro"]),
+          el("ul", { class: "plain" }, ["sfu", "signer", "files", "bot", "captioner"].map((k) => el("li", null, FW["deploy.next-" + k]))));
       } else kids.push(el("p", null, relayStateWord(rel.state)));
       box.replaceChildren(...kids.filter(Boolean));
     };
@@ -7818,7 +7976,8 @@
   }
   const timeLabel = (range) => (t) => new Date(t).toLocaleString(undefined, range === "1h" || range === "24h" ? { hour: "2-digit", minute: "2-digit" } : { month: "short", day: "numeric", hour: "2-digit" });
   function chartBox(titleKey, ...nodes) {
-    return el("section", null, el("h4", null, FW[titleKey]), ...nodes);
+    // An h3: the chart grid sits right under the page's h2 (WCAG 1.3.1, no skipped level).
+    return el("section", null, el("h3", null, FW[titleKey]), ...nodes);
   }
   // A box with two charts names each one above it (L-8), so the second is not a chart without a title.
   const subChart = (title, chart) => el("div", null, el("p", { class: "chart-heat-label" }, title), chart);
@@ -8169,12 +8328,14 @@
     const check = btn(FW["people.import-check"], async () => {
       const csv = area.value;
       if (new TextEncoder().encode(csv).length > 262144) {
-        fail(FR["csv-limit"]);
+        invalid(area, FR["csv-limit"]);
         return;
       }
       try {
         const r = await api("POST", "fleet/people/import/check", { csv }, { direct: true });
         result.replaceChildren(csvResult(r));
+        const rows = r.rows || [];
+        say(fillText(MSG.csvChecked, { ok: rows.filter((x) => (x.result || x.status || (x.problem ? "" : "ok")) === "ok").length, n: rows.length }));
       } catch (e) {
         fail(e);
       }
@@ -8321,7 +8482,7 @@
       const text = file.got.text;
       const der = /PRIVATE KEY/.test(text) ? null : pemDer(text, "PUBLIC KEY");
       if (!der || !p256Spki(der)) {
-        fail(FR["spokes-root-key"]);
+        invalid(file.input, FR["spokes-root-key"]);
         return;
       }
       const id = await spkiId("n_", der);
@@ -8359,18 +8520,16 @@
       const der = pemDer(caPem, "CERTIFICATE");
       const spki = der ? certSpki(der) : null;
       if (!spki || !p256Spki(spki) || !/-----BEGIN (?:EC )?PRIVATE KEY-----/.test(keyPem)) {
-        fail(FR["meet-ca-key"]);
+        invalid(!spki || !p256Spki(spki) ? crt.input : key.input, FR["meet-ca-key"]);
         return;
       }
       const url = signer.input.value.trim();
       if (url && !/^https:\/\/[A-Za-z0-9.-]+(?::[0-9]{1,5})?(?:\/[^\s]*)?$/.test(url)) {
-        fail(FR["meet-ca-signer"]);
-        signer.input.focus();
+        invalid(signer.input, FR["meet-ca-signer"]);
         return;
       }
       if (!noHigh.checked) {
-        fail(FR["meet-ca-confirm"]);
-        noHigh.focus();
+        invalid(noHigh, FR["meet-ca-confirm"]);
         return;
       }
       const id = await spkiId("m_", spki);
@@ -8404,6 +8563,7 @@
         btn(FMSG.deploy.dismiss, async () => {
           try {
             await api("POST", "fleet/meet-ca/dismiss-diverged", {}, { direct: true });
+            say(MSG.done);
             render({ keepMessages: true });
           } catch (e) {
             fail(e);
@@ -8617,7 +8777,9 @@
       // The token is shown once, here, and never again (10.1).
       done: (r) => render({ keepMessages: true }).then(() => {
         const box = $("token-once");
-        if (box && r && r.token) box.replaceChildren(panel(null, el("p", null, FW["exports.token-once"]), el("code", { class: "code-once" }, clean(r.token)), copyButton(r.token)));
+        if (!box || !r || !r.token) return;
+        box.replaceChildren(panel(null, el("p", null, FW["exports.token-once"]), el("code", { class: "code-once" }, clean(r.token)), copyButton(r.token)));
+        reveal(box);
       }),
     }), "primary");
     tokenBox.append(el("div", { id: "token-once" }), dataTable({
@@ -10247,6 +10409,7 @@
     box.replaceChildren(panel(FW["exports.fo-csr"], el("p", null, FW["exports.fo-csr-shown"]),
       el("p", { class: "id-line" }, el("span", { class: "id-label" }, FMSG.cols.relay), " ", u(relayName(relay))),
       el("pre", null, el("code", null, cleanLines(csr))), copyButton(csr), " ", btn(FW["exports.fo-download"], () => saveText(file, csr))));
+    reveal(box);
   }
   // Revision 4 7.4, 13.2: the org's webhook keys for v2a signing: a new one is made and sealed here and staged; a drop
   // applies at once (webhook_key_drop).
@@ -10746,6 +10909,7 @@
             fail(e);
           }
         }, "primary")));
+        reveal(out);
       } catch (e) {
         fail(e);
       }
@@ -10842,6 +11006,7 @@
     if (q.length < 2) {
       box.hidden = true;
       box.replaceChildren();
+      $("search-count").textContent = "";
       return;
     }
     try {
@@ -10853,6 +11018,8 @@
           el("span", { class: "detail" }, u([stateWord(h.kind), h.detail].filter(Boolean).join(", ")))))))
         : el("p", null, fill(W["search.none"], { q })));
       box.hidden = false;
+      // The list opens without moving focus, so the count is said (WCAG 4.1.3); Down arrow or Tab moves into it.
+      $("search-count").textContent = hits.length ? fillText(MSG.searchFound, { n: hits.length }) : fillText(W["search.none"], { q: clean(q) });
     } catch (e) {
       if (e.status !== 401) fail(e);
     }
@@ -10971,6 +11138,14 @@
         && $("confirm-fields").querySelectorAll("input, select, textarea").length === 1) {
         ev.preventDefault();
         dialogGo();
+        return;
+      }
+      if (ev.key === "ArrowDown" && t.id === "search" && !$("search-results").hidden) {
+        const first = $("search-results").querySelector("a");
+        if (first) {
+          ev.preventDefault();
+          first.focus();
+        }
         return;
       }
       if (ev.key === "Escape" && !$("search-results").hidden) {

@@ -454,12 +454,12 @@ pub(crate) fn app_of_types(policy: &Obj, who: &Identity, types: &[&str]) -> bool
 
 /// CE_HASH_RE: 64 lower-case hex.
 fn hex64(s: &str) -> bool {
-    s.len() == 64 && s.bytes().all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
+    crate::codec::lower_hex_ok(s, 64)
 }
 
 /// FILES_ID_RE: 32 lower-case hex.
 fn hex32(s: &str) -> bool {
-    s.len() == 32 && s.bytes().all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
+    crate::codec::lower_hex_ok(s, 32)
 }
 
 fn strings(v: Option<&Value>) -> Vec<String> {

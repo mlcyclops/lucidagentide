@@ -698,6 +698,15 @@ EOF
 			else
 				say "Done. Relay https://$d_host on TCP 443; TURN $d_turn on UDP and TCP 3478, TCP 5349 and UDP 49160 to 49260."
 			fi
+			local quota
+			quota=$(sed -n 's/.*"files_quota_gb"[[:space:]]*:[[:space:]]*\([0-9.]*\).*/\1/p' "$P$ETC/relay.json" 2>/dev/null | head -n 1) || quota=""
+			say "Room for the files people share: ${quota:-20} GB (files_quota_gb in $ETC/relay.json; 20 GB when not set)."
+			say "What to set up next (this script installs the relay only; the relay install guide, docs/relay-install.md, has each step):"
+			say "  Calls of 9 or more people: the media server, with install-livekit.sh."
+			say "  If a certificate server gives your people's devices their certificates: add this relay's address to its allowed relays (RELAY_IPS), then run install-signer.sh again."
+			say "  Downloads of the Hub apps for your people: the download server, with install-files.sh and install-gate.sh."
+			say "  Optional, a test bot that joins rooms: install-bot.sh."
+			say "  Optional, live captions: install-captioner.sh."
 			return 0
 		fi
 		if systemctl is-failed --quiet "$UNIT" 2>/dev/null && [ "$n" -gt 5 ]; then break; fi
