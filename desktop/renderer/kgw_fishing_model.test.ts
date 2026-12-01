@@ -8,7 +8,9 @@ import { describe, expect, test } from "bun:test";
 import {
   cast, CAST_MAX, CAST_MIN, cut, hook, LINE_MAX, newFishing, parseCatchLog, pickSpecies, PREDATOR, predatorChance, recordCatch, reelIn,
   speciesById, SPECIES, step, strike, STYLES, type FishState, type Rand,
+  BARE, BITE_WINDOW, castDistance, lostLure, MONSTER_CHANCE, MONSTERS, WAIT_MAX, WAIT_MIN, weighFish, type FishTackle,
 } from "./kgw_fishing_model.ts";
+import { DEFAULT_TACKLE, lureMods, NEUTRAL_LURE, rodMods, STARTER_ROD, tackleFor, type LureKind, type RodBuild } from "./kgw_tackle.ts";
 
 const DT = 0.05;
 const fixed = (x: number): Rand => () => x;
@@ -247,5 +249,210 @@ describe("the catch log", () => {
     expect(recordCatch(log, { species: "nope", lb: 1 }, 400)).toBe(log);
     expect(recordCatch(log, { species: "walleye", lb: Number.NaN }, 400)).toBe(log);
     expect(parseCatchLog(JSON.parse(JSON.stringify(log)))).toEqual(log);
+  });
+
+  test("P-WORLDS.KG10: a monster up to 10000 lb is kept and recorded", () => {
+    const nessie = { count: 1, best: 4500, first: 10 };
+    expect(parseCatchLog({ "loch-ness": nessie, "king-gator": { count: 1, best: 12000, first: 0 } })).toEqual({ "loch-ness": nessie });
+    expect(recordCatch({}, { species: "tiger-shark", lb: 900 }, 5)).toEqual({ "tiger-shark": { count: 1, best: 900, first: 5 } });
+    expect(recordCatch({}, { species: "tiger-shark", lb: 10001 }, 5)).toEqual({});
+  });
+});
+
+// ------------------------------------------------------------------------------------------------ P-WORLDS.KG10 (ADR-0715): the tackle
+
+const LIGHT_ROD: RodBuild = { blank: "fiberglass", lengthM: 2.1, power: "light", action: "moderate", handle: "foam", reel: "spinning", color: 0x334455, wrap: 0xaa2222 };
+const tackleOf = (lure: LureKind | null, rod: RodBuild | null = null): FishTackle => ({
+  lure,
+  mods: lure ? lureMods({ kind: lure, body: 0xc0c6cc, accent: 0, pattern: "solid", size: "medium", hooks: "single", finish: "matte" }, 0.5) : NEUTRAL_LURE,
+  rod: rod ? rodMods(rod) : BARE.rod,
+});
+const sweep = (n: number, f: (x: number) => void): void => {
+  for (let i = 0; i < n; i++) f((i + 0.5) / n);
+};
+
+describe("KG10 monsters", () => {
+  test("every style has its monsters: valid, flagged, findable, never in SPECIES", () => {
+    expect(MONSTERS.florida.map((f) => f.id)).toEqual(["king-gator"]);
+    expect(MONSTERS.island.map((f) => f.id)).toEqual(["goliath-grouper", "tiger-shark"]);
+    expect(MONSTERS.ozarks.map((f) => f.id)).toEqual(["loch-ness"]);
+    for (const style of STYLES) {
+      for (const f of SPECIES[style]) {
+        expect(f.monster).toBeUndefined();
+        expect(f.lengthM[0]).toBeGreaterThan(0);
+        expect(f.lengthM[1]).toBeGreaterThan(f.lengthM[0]);
+        expect(f.family.length).toBeGreaterThan(2);
+      }
+      for (const f of MONSTERS[style]) {
+        expect(f.monster).toBe(true);
+        expect(SPECIES[style]).not.toContain(f);
+        expect(speciesById(f.id)).toBe(f);
+        expect(f.max).toBeGreaterThan(f.min);
+        expect(f.lengthM[1]).toBeGreaterThan(f.lengthM[0]);
+        expect(f.note.length).toBeGreaterThan(10);
+        expect(`${f.name} ${f.note}`).not.toMatch(/[\u2013\u2014]/);
+      }
+    }
+    expect(speciesById("loch-ness")?.family).toBe("nessie");
+    expect(speciesById("king-gator")?.name).toBe("Old Bonesnap");
+  });
+
+  test("lostLure: a cut, a snap or a predator takes the lure; a miss or slack line does not", () => {
+    expect(lostLure("cut")).toBe(true);
+    expect(lostLure("snap")).toBe(true);
+    expect(lostLure("taken")).toBe(true);
+    expect(lostLure("missed")).toBe(false);
+    expect(lostLure("slack")).toBe(false);
+    expect(lostLure(null)).toBe(false);
+  });
+});
+
+describe("KG10 tackle in the trip", () => {
+  test("BARE leaves the cast distance, the wait and the bite window as before", () => {
+    const plain = cast(newFishing("ozarks"), 0.7, fixed(0.3));
+    const bare = cast(newFishing("ozarks"), 0.7, fixed(0.3), { tackle: BARE, night: true });
+    for (const s of [plain, bare]) {
+      expect(s.cast).toBe(castDistance(0.7));
+      expect(s.wait).toBe(WAIT_MIN + 0.3 * (WAIT_MAX - WAIT_MIN));
+      expect(s.biteWindow).toBe(BITE_WINDOW);
+      expect(s.tackle).toEqual(BARE);
+    }
+    expect(plain.nibbleAt).toBe(bare.nibbleAt);
+    expect(newFishing("island").tackle).toBe(BARE);
+  });
+
+  test("the tackle is kept on the state; the rod scales the cast, the lure the wait and the window", () => {
+    const tk = tackleOf("fly", { ...LIGHT_ROD, lengthM: 3.6, action: "fast" });
+    const s = cast(newFishing("ozarks"), 1, fixed(0.5), { tackle: tk });
+    expect(s.tackle).toBe(tk);
+    expect(s.cast).toBeCloseTo(Math.min(LINE_MAX - 2, CAST_MAX * tk.rod.castK), 6);
+    expect(s.cast).toBeGreaterThan(CAST_MAX);
+    expect(s.biteWindow).toBeCloseTo(BITE_WINDOW * tk.mods.biteWindowK, 6);
+    // the next cast without a tackle keeps it
+    expect(cast(reelIn(s), 1, fixed(0.5)).tackle).toBe(tk);
+    // a glow finish shortens the wait at night only
+    const glow: FishTackle = { ...BARE, lure: "spoon", mods: { ...NEUTRAL_LURE, glow: true } };
+    const day = cast(newFishing("florida"), 0.5, fixed(0.5), { tackle: glow });
+    const night = cast(newFishing("florida"), 0.5, fixed(0.5), { tackle: glow, night: true });
+    expect(night.wait).toBeCloseTo(day.wait * 0.85, 6);
+  });
+
+  test("a lure shifts the bites toward the species it likes", () => {
+    const liked = new Set(["rainbow-trout", "brown-trout", "goggle-eye"]);
+    let bare = 0, fly = 0;
+    sweep(2000, (x) => {
+      if (liked.has(pickSpecies("ozarks", fixed(x), 0.5).id)) bare++;
+      if (liked.has(pickSpecies("ozarks", fixed(x), 0.5, tackleOf("fly")).id)) fly++;
+    });
+    // about half the bites without a lure, about three in four with the fly
+    expect(fly).toBeGreaterThan(bare * 1.3);
+    // a bare hook picks exactly as before
+    sweep(500, (x) => expect(pickSpecies("island", fixed(x), 0.8, BARE)).toBe(pickSpecies("island", fixed(x), 0.8)));
+    // no normal lure ever picks a monster
+    for (const kind of ["spinner", "crankbait", "spoon", "jig", "popper", "soft-worm", "fly"] as const) {
+      sweep(300, (x) => expect(pickSpecies("florida", fixed(x), 1, tackleOf(kind)).monster).toBeUndefined());
+    }
+  });
+
+  test("the Leviathan lure picks a monster at MONSTER_CHANCE", () => {
+    for (const style of STYLES) {
+      let monsters = 0;
+      const seen = new Set<string>();
+      sweep(1000, (x) => {
+        const f = pickSpecies(style, fixed(x), 0.5, tackleOf("leviathan"));
+        if (f.monster) { monsters++; seen.add(f.id); }
+      });
+      expect(monsters / 1000).toBeCloseTo(MONSTER_CHANCE, 2);
+      expect(seen.size).toBe(MONSTERS[style].length);
+    }
+    const rand = seeded(11);
+    let n = 0;
+    for (let i = 0; i < 3000; i++) if (pickSpecies("island", rand, 0.5, tackleOf("leviathan")).monster) n++;
+    expect(n / 3000).toBeGreaterThan(MONSTER_CHANCE - 0.04);
+    expect(n / 3000).toBeLessThan(MONSTER_CHANCE + 0.04);
+  });
+
+  test("a positive size bias weighs heavier fish", () => {
+    const f = speciesById("largemouth-bass")!;
+    expect(weighFish(f, fixed(0.5), 0.3)).toBeGreaterThan(weighFish(f, fixed(0.5)));
+    expect(weighFish(f, fixed(0.5), -0.25)).toBeLessThan(weighFish(f, fixed(0.5)));
+    expect(weighFish(f, fixed(0.5), 99)).toBeLessThanOrEqual(f.max);
+  });
+
+  test("a monster never draws a predator", () => {
+    const r = fixed(0);
+    const gator = speciesById("king-gator")!;
+    const s = hook(cast(newFishing("florida"), 1, r, { tackle: tackleOf("leviathan") }), gator, 800, r);
+    expect(s.predatorAt).toBeNull();
+    // the same roll on a normal fish brings one
+    expect(hook(cast(newFishing("florida"), 1, r), speciesById("largemouth-bass")!, 8, r).predatorAt).not.toBeNull();
+    let x = s, warned = false;
+    for (let i = 0; i < 400 && x.phase === "hooked"; i++) {
+      x = step(x, DT, careful(x), r);
+      if (x.ev.includes("warn")) warned = true;
+    }
+    expect(warned).toBe(false);
+  });
+
+  test("a monster on a light rod: overpowered once, and reeling straight through snaps the line", () => {
+    const r = fixed(0.5);
+    const tk = tackleOf("leviathan", LIGHT_ROD);
+    const hooked = hook(cast(newFishing("florida"), 0.5, r, { tackle: tk }), speciesById("king-gator")!, 800, r);
+    expect(hooked.ev).toEqual(["hook", "overpowered"]);
+    let s = hooked, over = 0;
+    for (let i = 0; i < 6000 && s.phase === "hooked"; i++) {
+      s = step(s, DT, true, r);
+      if (s.ev.includes("overpowered")) over++;
+    }
+    expect(over).toBe(0);
+    expect(s.phase).toBe("lost");
+    expect(s.loss).toBe("snap");
+    expect(lostLure(s.loss)).toBe(true);
+    // a bare rod never warns
+    expect(hook(cast(newFishing("florida"), 0.5, r), speciesById("largemouth-bass")!, 8, r).ev).toEqual(["hook"]);
+  });
+
+  test("the rod's maxLb limits monsters only: the starter rod on a 600 lb Moon Marlin is not overpowered", () => {
+    const r = fixed(0.5);
+    const tk = tackleFor(DEFAULT_TACKLE);
+    expect(tk.rod.maxLb).toBeLessThan(600);
+    const s = hook(cast(newFishing("island"), 1, r, { tackle: tk }), speciesById("moon-marlin")!, 600, r);
+    expect(s.ev).toEqual(["hook"]);
+    let x = s;
+    for (let i = 0; i < 6000 && x.phase === "hooked"; i++) {
+      x = step(x, DT, careful(x), r);
+      expect(x.ev).not.toContain("overpowered");
+    }
+  });
+
+  test("a patient angler lands every monster on a strong rod; the starter rod loses them all", () => {
+    const STRONG: RodBuild = { blank: "graphite", lengthM: 2.4, power: "x-heavy", action: "moderate", handle: "wrap", reel: "big-game", color: 0x23252a, wrap: 0xd4a83a };
+    const runs = (style: (typeof STYLES)[number], id: string, rod: RodBuild, seed: number): { landed: number[]; lost: number } => {
+      const rand = seeded(seed);
+      const m = speciesById(id)!;
+      const tackle = tackleOf("leviathan", rod);
+      const landed: number[] = [];
+      let lost = 0;
+      for (let n = 0; n < 8; n++) {
+        let s = hook(cast(newFishing(style), 0.3 + 0.6 * rand(), rand, { tackle }), m, weighFish(m, rand), rand);
+        // reel while the line is under 0.62, for at most ten minutes
+        for (let i = 0; i < 12000 && s.phase === "hooked"; i++) s = step(s, DT, s.tension < 0.62, rand);
+        if (s.phase === "landed") landed.push(s.fightT);
+        else if (s.phase === "lost") lost++;
+      }
+      return { landed, lost };
+    };
+    const where = [["florida", "king-gator"], ["island", "goliath-grouper"], ["island", "tiger-shark"], ["ozarks", "loch-ness"]] as const;
+    where.forEach(([style, id], k) => {
+      const strong = runs(style, id, STRONG, 100 + k);
+      expect(strong.landed.length).toBeGreaterThanOrEqual(6);
+      const times = [...strong.landed, ...Array.from({ length: 8 - strong.landed.length }, () => Infinity)].sort((a, b) => a - b);
+      const median = (times[3]! + times[4]!) / 2;
+      expect(median).toBeGreaterThanOrEqual(45);
+      expect(median).toBeLessThanOrEqual(180);
+      const weak = runs(style, id, STARTER_ROD.build, 200 + k);
+      expect(weak.landed.length).toBe(0);
+      expect(weak.lost).toBe(8);
+    });
   });
 });

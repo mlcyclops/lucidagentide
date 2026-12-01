@@ -7,6 +7,8 @@
 // vendor for and has not brought in yet (kept in localStorage under EXPORTS_KEY with its request time).
 // - Forge: a world dialog (the frame dialog's shell) lists the chest's finds with thumbs and rarity; pick exactly
 //   FORGE_INPUTS, see the rarity they make (kgw_forge.ts forgeRarity), Forge hands the ids to the view (deps.forge).
+// - Forge lures (P-WORLDS.KG10, ADR-0715): the bench's card closes and deps.lures() opens the lure workshop
+//   (kgw_lure_bench.ts), so the two never stack.
 // - Chat history: pick ChatGPT, Claude, Gemini or Grok (each with its typical wait), then either the walkthrough (the
 //   vendor's steps one at a time with Open the page and Copy link, then "I asked for it" records the request time) or
 //   a Fleet agent (desktop only: it drives LUCID's agent browser to the vendor's data page and presses the export
@@ -47,6 +49,8 @@ export interface KgwBenchDeps {
   forge(ids: string[]): { id: string; item: string; label: string; rarity: KgwRarity } | { error: string };
   /** A forge landed: the view shows the found card and plays the anvil. */
   onForged(id: string): void;
+  /** Open the lure workshop (kgw_lure_bench.ts); the bench's card closes first so the two never stack. */
+  lures(): void;
   /** An import finished: the view rings the wall bell and offers showVisualize. While the bench is open on the import
    *  step it offers the same choice itself (probe().step === "imported"), so the popup may be skipped then. */
   onIngestDone(job: KgwIngestDone): void;
@@ -309,6 +313,7 @@ export function createBench(deps: KgwBenchDeps): KgwBench {
       chips: due.map((r) => ({ id: `have:${r.vendor}`, label: `My ${guideOf(r.vendor).label} file arrived` })),
       actions: [
         { id: "forge", label: "Forge something", primary: true },
+        { id: "lures", label: "Forge lures" },
         { id: "chats", label: "Bring in my chat history" },
         { id: "close", label: "Close" },
       ],
@@ -856,6 +861,7 @@ export function createBench(deps: KgwBenchDeps): KgwBench {
     switch (stepId) {
       case "menu": {
         if (actionId === "forge") { startForge(); return; }
+        if (actionId === "lures") { close(); deps.lures(); return; }
         if (actionId === "chats") { showVendors(); return; }
         const v = actionId.startsWith("chip:have:") ? actionId.slice("chip:have:".length) : "";
         if (isVendor(v)) { vendor = v; showHave(); }

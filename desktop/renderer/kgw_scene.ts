@@ -23,6 +23,10 @@
 // path over the colliders' corners), and focusStation() frames one. The yard, the grass and the ground roots between
 // trees keep off the wing.
 //
+// P-WORLDS.KG10 (ADR-0715): the rod rack is one more station; setRack() stands the user's rods (kgw_tackle_meshes
+// rodGeometry) in its slots with the cabin's vertex-color material, and setTackle() hands the fishing rod and lure to
+// the fishing graphics.
+//
 // Resource contract (Visualize's, ADR-0522): a DPR-capped canvas sized by a ResizeObserver, a frame loop that parks
 // while the page is hidden, and destroy() frees every geometry, material, texture, render target and the context.
 
@@ -37,7 +41,9 @@ import { BUMP_GLSL, NOISE3_GLSL, NOISE_GLSL } from "./kgw_noise.ts";
 import { createLakeWater } from "./kgw_water.ts";
 import { createFlora } from "./kgw_flora.ts";
 import type { PerfTier } from "./perf_tier.ts";
-import { buildCabin, CABIN_WING_X } from "./kgw_cabin.ts";
+import { buildCabin, CABIN_WING_X, type KgwCabinBuilt } from "./kgw_cabin.ts";
+import { RACK_MAX, type LureBuild, type RodBuild } from "./kgw_tackle.ts"; // P-WORLDS.KG10 (ADR-0715)
+import { RACK_LEAN, rackSlot, rodGeometry } from "./kgw_tackle_meshes.ts";
 import { buildGators } from "./kgw_gators.ts";
 import { nearestStation, type KgwStationId } from "./kgw_interact.ts";
 import {
@@ -149,6 +155,11 @@ export interface KgwSceneHandle {
   /** P-WORLDS.KG7: the fishing graphics (line, bobber, ripples, predators) and the rod in the avatar's hands. */
   fishGfx(): KgwFishingGfx;
   setRod(on: boolean): void;
+  /** P-WORLDS.KG10 (ADR-0715): the rods standing in the cabin's rack (the starter first), up to RACK_MAX in the slots;
+   *  redrawn only when the list changes, and again on a cabin rebuild. */
+  setRack(rods: RodBuild[]): void;
+  /** P-WORLDS.KG10: the rod's look and the lure at the line end while fishing (forwards to the fishing graphics). */
+  setTackle(rod: RodBuild | null, lure: LureBuild | null): void;
   /** Read-only, for the demo probe: screen points of leaves, eggs, the chest, the avatar, placed items. */
   probe(): KgwProbe;
   resize(): void;
@@ -176,6 +187,9 @@ export interface KgwProbe {
   wingDoor: KgwFloorPoint;
   /** The station the avatar stands at. */
   near: KgwStationId | null;
+  /** P-WORLDS.KG10: the rods setRack() was given (up to RACK_MAX) and the rod meshes standing in the rack now (attached
+   *  to the cabin's rack and visible up the whole parent chain). */
+  rack: { rods: number; meshes: number };
   /** P-WORLDS.KG3: how many times the wall bell was rung. */
   bell: number;
   /** P-WORLDS.KG7: the avatar outside (where, doing what) or null, and the fire pit's state. */
@@ -850,9 +864,42 @@ void main() {
   })();
 
   // ---- the cabin, the gators, the avatar
-  let cabin: KgwCabin = buildCabin(kit, { style: save.style, tier: init.tier });
+  let cabin: KgwCabinBuilt = buildCabin(kit, { style: save.style, tier: init.tier });
   cabin.setHue(save.hue);
   scene.add(cabin.group);
+  // P-WORLDS.KG10 (ADR-0715): the rods standing in the cabin's rack (setRack), drawn with the cabin's material; the
+  // geometries are the scene's (freed on a redraw), the material the cabin's. A rod taller than the wing roof allows
+  // there stands scaled down to fit.
+  let rackRods: RodBuild[] = [];
+  let rackKey = "";
+  const rackGeos: THREE.BufferGeometry[] = [];
+  const rackMeshes: THREE.Mesh[] = [];
+  const clearRack = (): void => {
+    for (const m of rackMeshes) m.removeFromParent();
+    rackMeshes.length = 0;
+    for (const g of rackGeos) g.dispose();
+    rackGeos.length = 0;
+  };
+  const drawRack = (): void => {
+    clearRack();
+    const r = cabin.rack;
+    rackRods.forEach((b, i) => {
+      const g = rodGeometry(b, init.tier);
+      rackGeos.push(g);
+      const m = r.mesh(g);
+      const s = rackSlot(i);
+      m.name = `kgw-rack-rod-${i}`;
+      m.position.set(s.x, s.y, s.z);
+      // spun half round on its own axis so the reel (rod-local -z) faces the room, then leaning back into its notch
+      m.rotation.set(-RACK_LEAN, Math.PI, 0);
+      // scaled down (never below 0.4) when its tip would pass the wing roof or the wall behind the rack
+      const len = Math.max(0.1, b.lengthM);
+      const fit = Math.min((r.headroom - s.y) / (len * Math.cos(RACK_LEAN)), (s.z - r.back) / (len * Math.max(1e-3, Math.sin(RACK_LEAN))));
+      m.scale.setScalar(Math.min(1, Math.max(0.4, fit)));
+      r.group.add(m);
+      rackMeshes.push(m);
+    });
+  };
   // the stations' stand spots (cabin-local x/z) for nearestStation, remade when the cabin is rebuilt
   let spots: { id: KgwStationId; x: number; z: number }[] = [];
   let spotsFor: KgwCabin | null = null;
@@ -2087,9 +2134,11 @@ void main() {
         scene.remove(cabin.group);
         for (const p of placedObjs.values()) p.part.dispose();
         placedObjs.clear();
+        clearRack(); // P-WORLDS.KG10: the rods go back into the new cabin's rack below
         cabin.dispose();
         cabin = buildCabin(kit, { style: next.style, tier: init.tier });
         scene.add(cabin.group);
+        drawRack();
         cabin.setCutaway(mode === "cabin");
         focused = null;
         // P-WORLDS.KG7: the fire pit's stones and benches follow the style; a lit fire stays lit
@@ -2249,6 +2298,15 @@ void main() {
     fireLit: () => firePit.lit,
     fishGfx: () => fishGfx,
     setRod(on) { rodOn = on; if (!on) fishGfx.setRod(null); },
+    setRack(rods) { // P-WORLDS.KG10
+      const list = rods.slice(0, RACK_MAX);
+      const key = JSON.stringify(list);
+      if (key === rackKey) return;
+      rackKey = key;
+      rackRods = list.map((b) => ({ ...b }));
+      drawRack();
+    },
+    setTackle(rod, lure) { fishGfx.setTackle(rod, lure); }, // P-WORLDS.KG10
     goOut(at) {
       if (!at) {
         if (!outdoor) return;
@@ -2330,6 +2388,14 @@ void main() {
         // the doorway: its main-room side, the threshold or its wing side, whichever a click there walks to
         wingDoor: [-0.6, 0, 0.6].map((dx) => floorAt(cabin.wingDoor.x + dx, cabin.wingDoor.z)).find((f) => f.clear) ?? floorAt(cabin.wingDoor.x, cabin.wingDoor.z),
         near,
+        rack: {
+          rods: rackRods.length,
+          meshes: rackMeshes.filter((m) => {
+            let o: THREE.Object3D | null = m;
+            while (o) { if (!o.visible) return false; if (o === scene) return true; o = o.parent; }
+            return false;
+          }).length,
+        },
         bell: cabin.rings(),
         outdoor: outdoor ? { x: outdoor.x, y: outdoor.y, z: outdoor.z, act: outdoor.act } : null,
         fire: (() => { const f = firePit.probe(); return { lit: f.lit, heat: f.heat, crackle: f.crackle }; })(),
@@ -2366,6 +2432,7 @@ void main() {
       for (const p of placedObjs.values()) p.part.dispose();
       placedObjs.clear();
       if (avatar) { avatar.dispose(); avatar = null; }
+      clearRack(); // P-WORLDS.KG10
       cabin.dispose();
       gators?.dispose();
       grass?.dispose();

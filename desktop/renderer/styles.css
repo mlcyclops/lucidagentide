@@ -10211,3 +10211,250 @@ textarea.kgw-draft-in{resize:vertical;min-height:56px}
   .kgw-fish,.kgw-fish-card,.kgw-fish-book{animation:none}
   .kgw-fish-strike.go,.kgw-fish-alert.near .kgw-fish-cutbig{animation:none;box-shadow:0 0 0 3px rgb(var(--amber-rgb) / .45)}
 }
+
+/* P-WORLDS.KG10 (ADR-0715): the lure workshop */
+/* P-WORLDS.KG10 (ADR-0715): the workbench's lure workshop (kgw_lure_bench.ts) on the frame dialog's shell (.kgw-frame,
+   which also hides the guide card while it shows). A step row under the header, the lure box's cards and the kind tiles
+   in auto-fill grids, the heat bar with its glowing center, sweeping marker and strike sparks, and the paint, rig and
+   name steps beside a large preview. Every label is one line and ellipsizes (AGENTS.md 11). */
+.kgw-frame.kgw-lure{width:min(780px,calc(100% - 48px));height:min(640px,calc(100% - 48px))}
+.kgw-lure-ic{flex:none;display:grid;place-items:center;color:var(--amber)}
+.kgw-lure-steps{flex:none;display:flex;gap:4px;margin:0;padding:8px 14px;list-style:none;border-bottom:1px solid var(--line);overflow-x:auto}
+.kgw-lure-steps li{flex:1 1 0;min-width:52px;padding:3px 8px;border-radius:999px;font-size:11px;font-weight:600;text-align:center;color:var(--txt-3);
+  background:var(--bg-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.kgw-lure-steps li.done{color:var(--txt-2);background:rgb(var(--amber-rgb) / .1)}
+.kgw-lure-steps li.on{color:#1c140c;background:var(--amber)}
+.kgw-lure-body{gap:10px;overflow:hidden}
+.kgw-lure-sub{display:block;font-size:11px;font-weight:600;color:var(--txt-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.kgw-lure-line{margin:0;font-size:11.5px;color:var(--txt-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* previews: lureSvg side views */
+.kgw-lure-pic{flex:none;display:grid;place-items:center;width:72px;height:48px;border-radius:8px;background:rgb(0 0 0 / .18);border:1px solid var(--line-soft);overflow:hidden}
+.kgw-lure-pic svg{display:block;width:100%;height:100%}
+.kgw-lure-pic.big{width:100%;max-width:260px;height:auto;aspect-ratio:16 / 10;justify-self:center;align-self:start;border-radius:12px;
+  background:radial-gradient(circle at 50% 40%,rgb(var(--amber-rgb) / .12),rgb(0 0 0 / .22))}
+.kgw-lure-q{font-size:18px;font-weight:700;letter-spacing:.1em;color:var(--txt-3)}
+/* the lure box */
+.kgw-lure-grid{flex:1 1 auto;min-height:0;overflow:auto;display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));align-content:start;gap:10px;
+  padding-right:2px;scrollbar-gutter:stable}
+.kgw-lure-card{display:grid;grid-template-columns:72px minmax(0,1fr);grid-template-areas:"pic text" "acts acts";align-items:start;gap:8px 12px;min-width:0;
+  padding:10px;border-radius:12px;background:var(--bg-2);border:1px solid var(--line-soft)}
+.kgw-lure-card.on{border-color:rgb(var(--amber-rgb) / .6);background:rgb(var(--amber-rgb) / .08)}
+.kgw-lure-card>.kgw-lure-pic{grid-area:pic}
+.kgw-lure-card-t{grid-area:text;min-width:0;display:flex;flex-direction:column;gap:4px}
+.kgw-lure-card-t>b{font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.kgw-lure-card-s{display:flex;align-items:center;gap:8px;min-width:0;font-size:11px;color:var(--txt-3)}
+.kgw-lure-card-s>span{flex:0 1 auto;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.kgw-lure-card-s>span:nth-child(2){flex:none;font-variant-numeric:tabular-nums}
+.kgw-lure-badge{flex:none;padding:0 6px;border-radius:999px;font-size:10px;line-height:16px;color:#1c140c;background:var(--amber)}
+.kgw-lure-card-acts{grid-area:acts;display:flex;flex-wrap:wrap;align-items:center;gap:6px;min-width:0}
+.kgw-lure-card-acts .btn-mini{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+.kgw-lure-ask{flex:none;font-size:11.5px;font-weight:600;color:var(--txt-2);white-space:nowrap}
+.kgw-lure-in{padding:4px 8px}
+/* the old notes */
+.kgw-lure-notes{flex:none;max-height:34%;overflow:auto;padding:8px 10px;border-radius:10px;border:1px solid rgb(var(--amber-rgb) / .25);background:rgb(var(--amber-rgb) / .05)}
+.kgw-lure-notes-h{display:flex;align-items:baseline;gap:10px;min-width:0}
+.kgw-lure-notes-h b{flex:none;font-size:12.5px;white-space:nowrap}
+.kgw-lure-notes-h span{flex:1 1 auto;min-width:0;font-size:11px;color:var(--txt-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.kgw-lure-notes-s{margin:4px 0 0;font-size:11.5px;color:var(--amber-txt,var(--amber))}
+.kgw-lure-notes ul{margin:6px 0 0;padding:0;list-style:none;display:flex;flex-direction:column;gap:6px}
+.kgw-lure-note b{display:block;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.kgw-lure-note p{margin:2px 0 0;font-size:11.5px;line-height:1.45;color:var(--txt-2);font-style:italic}
+.kgw-lure-note.missing b{font-weight:500;color:var(--txt-3)}
+/* the kinds */
+.kgw-lure-tile{display:grid;grid-template-columns:72px minmax(0,1fr);grid-template-areas:"pic t" "pic blurb" "likes likes";align-items:start;gap:6px 12px;
+  width:100%;min-width:0;padding:10px;border-radius:12px;border:1px solid var(--line-soft);background:var(--bg-2);color:var(--txt);font:inherit;text-align:left;cursor:pointer}
+.kgw-lure-tile:hover{border-color:var(--line-strong)}
+.kgw-lure-tile.on{border-color:var(--amber);background:rgb(var(--amber-rgb) / .1)}
+.kgw-lure-tile:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.kgw-lure-tile>.kgw-lure-pic{grid-area:pic}
+.kgw-lure-tile-t{grid-area:t;display:flex;align-items:baseline;gap:8px;min-width:0}
+.kgw-lure-tile-t b{flex:0 1 auto;min-width:0;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.kgw-lure-depth{flex:none;font-size:10.5px;color:var(--txt-3);white-space:nowrap}
+.kgw-lure-blurb{grid-area:blurb;min-width:0;font-size:11.5px;line-height:1.4;color:var(--txt-2);display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;
+  overflow:hidden}
+.kgw-lure-likes{grid-area:likes;min-width:0;font-size:11px;color:var(--txt-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.kgw-lure-tile.locked{cursor:default;opacity:.7;border-style:dashed}
+.kgw-lure-tile.locked .kgw-lure-likes{grid-area:blurb}
+.kgw-lure-tile.secret{border-color:rgb(140 200 255 / .55);box-shadow:0 0 16px rgb(120 190 255 / .25) inset}
+/* heat and hammer */
+.kgw-lure-forge{flex:1 1 auto;min-height:0;overflow:auto;display:flex;flex-direction:column;gap:12px;padding:4px 2px}
+.kgw-lure-forge .kgw-lure-pic.big{align-self:center;max-width:220px}
+.kgw-lure-forge.lev .kgw-lure-pic.big{box-shadow:0 0 24px rgb(120 190 255 / .35)}
+.kgw-lure-bar{position:relative;flex:none;height:26px;margin:8px 6px;border-radius:999px;border:1px solid var(--line-strong);
+  background:linear-gradient(90deg,#2b140a,#9a3412 30%,#f59e0b 50%,#9a3412 70%,#2b140a)}
+.kgw-lure-zone{position:absolute;top:-4px;bottom:-4px;border-radius:999px;border:2px solid rgb(255 236 170 / .9);
+  box-shadow:0 0 14px 4px rgb(251 191 36 / .5);animation:kgw-lure-glow 1.1s ease-in-out infinite alternate;pointer-events:none}
+@keyframes kgw-lure-glow{from{box-shadow:0 0 8px 2px rgb(251 191 36 / .35)}to{box-shadow:0 0 18px 6px rgb(251 191 36 / .65)}}
+.kgw-lure-marker{position:absolute;top:-7px;bottom:-7px;width:4px;margin-left:-2px;border-radius:2px;background:#fff;box-shadow:0 0 8px #fff;pointer-events:none}
+.kgw-lure-tick{position:absolute;top:3px;bottom:3px;width:2px;margin-left:-1px;border-radius:1px;background:rgb(255 255 255 / .55);pointer-events:none}
+.kgw-lure-spark{position:absolute;top:50%;width:12px;height:12px;margin:-6px 0 0 -6px;border-radius:50%;background:#fff7c2;box-shadow:0 0 12px 5px #fbbf24;
+  pointer-events:none;opacity:0;animation:kgw-lure-spark 600ms ease-out}
+.kgw-lure-spark.perfect{box-shadow:0 0 16px 8px #fde68a}
+.kgw-lure-spark.off{background:#fca5a5;box-shadow:0 0 8px 3px #b45309}
+@keyframes kgw-lure-spark{0%{transform:scale(.4);opacity:1}55%{transform:scale(2.6);opacity:.85}100%{transform:scale(3.4);opacity:0}}
+.kgw-lure-hits{flex:none;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.kgw-lure-hit{display:flex;align-items:baseline;justify-content:space-between;gap:6px;min-width:0;padding:5px 10px;border-radius:8px;border:1px solid var(--line);
+  background:var(--bg-2);font-size:11.5px;color:var(--txt-3)}
+.kgw-lure-hit b{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.kgw-lure-hit span{flex:none;font-variant-numeric:tabular-nums;white-space:nowrap}
+.kgw-lure-hit.perfect,.kgw-lure-hit.great{color:var(--amber-txt,var(--amber));border-color:rgb(var(--amber-rgb) / .5);background:rgb(var(--amber-rgb) / .1)}
+.kgw-lure-hit.good{color:var(--txt)}
+.kgw-lure-strike-row{flex:none;display:flex;align-items:center;gap:12px;min-width:0}
+.kgw-lure-strike{display:inline-flex;align-items:center;gap:6px;padding:6px 18px;font-size:13px;white-space:nowrap}
+.kgw-lure-read{flex:1 1 auto;min-width:0;font-size:12.5px;font-weight:600;color:var(--txt-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* paint, rig, name: options beside a large preview */
+.kgw-lure-split{flex:1 1 auto;min-height:0;overflow:auto;display:grid;grid-template-columns:minmax(0,240px) minmax(0,1fr);align-content:start;gap:16px}
+.kgw-lure-opts{display:flex;flex-direction:column;gap:12px;min-width:0}
+.kgw-lure-group{display:flex;flex-direction:column;gap:6px;min-width:0}
+.kgw-lure-row{display:flex;flex-wrap:wrap;gap:6px;min-width:0}
+.kgw-lure-sw{flex:none;width:24px;height:24px;padding:0;border-radius:50%;border:2px solid rgb(0 0 0 / .25);background:var(--sw);cursor:pointer}
+.kgw-lure-sw[aria-checked="true"]{box-shadow:0 0 0 1px var(--bg-1),0 0 0 3px var(--amber)}
+.kgw-lure-sw:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+.kgw-lure-opt{min-width:0;max-width:100%;padding:4px 12px;border-radius:999px;border:1px solid var(--line);background:var(--bg-2);color:var(--txt-2);
+  font:inherit;font-size:12px;cursor:pointer}
+.kgw-lure-opt span{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.kgw-lure-opt:hover{border-color:var(--line-strong);color:var(--txt)}
+.kgw-lure-opt[aria-checked="true"]{border-color:rgb(var(--amber-rgb) / .6);color:var(--amber-txt,var(--amber));background:rgb(var(--amber-rgb) / .12)}
+.kgw-lure-opt:focus-visible,.kgw-lure-rig:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.kgw-lure-opts .kgw-lure-row:has(.kgw-lure-rig){flex-direction:column;flex-wrap:nowrap}
+.kgw-lure-rig{display:flex;align-items:baseline;gap:10px;width:100%;min-width:0;padding:7px 10px;border-radius:10px;border:1px solid var(--line);
+  background:var(--bg-2);color:var(--txt);font:inherit;text-align:left;cursor:pointer}
+.kgw-lure-rig b{flex:none;width:72px;font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.kgw-lure-rig span{flex:1 1 auto;min-width:0;font-size:11.5px;color:var(--txt-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.kgw-lure-rig:hover{border-color:var(--line-strong)}
+.kgw-lure-rig[aria-checked="true"]{border-color:rgb(var(--amber-rgb) / .6);background:rgb(var(--amber-rgb) / .1)}
+.kgw-lure-namerow{display:flex;align-items:center;gap:8px;min-width:0}
+.kgw-lure-namerow .kgw-frame-in{flex:1 1 auto;min-width:0}
+.kgw-lure-namerow .btn-mini{flex:none;display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+/* done */
+.kgw-lure-done{flex:1 1 auto;min-height:0;overflow:auto;display:flex;flex-direction:column;align-items:center;gap:10px;padding-top:6px;text-align:center}
+.kgw-lure-done-t{max-width:100%;font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.kgw-lure-done.lev .kgw-lure-pic.big{box-shadow:0 0 28px rgb(120 190 255 / .45)}
+.kgw-lure-done.lev .kgw-lure-done-t{color:rgb(170 215 255)}
+.kgw-lure-clue{align-self:stretch;max-width:520px;margin:0 auto;padding:10px 12px;border-radius:10px;text-align:left;
+  border:1px solid rgb(var(--amber-rgb) / .4);background:rgb(var(--amber-rgb) / .08)}
+.kgw-lure-clue b{display:block;margin-top:4px;font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.kgw-lure-clue p{margin:2px 0 0;font-size:11.5px;line-height:1.45;color:var(--txt-2);font-style:italic}
+@media (max-width:640px){.kgw-lure-split{grid-template-columns:minmax(0,1fr)}}
+@media (prefers-reduced-motion:reduce){
+  .kgw-lure-zone{animation:none}
+  .kgw-lure-spark{animation:none;opacity:.85}
+}
+
+/* P-WORLDS.KG10 (ADR-0715): the rod maker and the rod rack */
+/* P-WORLDS.KG10 (ADR-0715): the crafting table's rod dialog (kgw_rod_craft.ts) and the cabin's rod rack (kgw_rack.ts),
+   both on the frame dialog's shell (.kgw-frame*). Labels stay on one line and ellipsize (invariant 11). */
+.kgw-frame.kgw-rodcraft{width:min(880px,calc(100% - 48px));height:min(680px,calc(100% - 48px))}
+.kgw-frame.kgw-rodcraft [hidden],.kgw-frame.kgw-rack [hidden]{display:none}
+.kgw-rodcraft-ic,.kgw-rack-ic{flex:none;display:grid;place-items:center;width:22px;height:22px;border-radius:6px;color:var(--amber);background:rgb(var(--amber-rgb) / .14)}
+.kgw-rodcraft-body{overflow:auto}
+.kgw-rodcraft-cols{display:grid;grid-template-columns:minmax(280px,1fr) minmax(280px,1fr);gap:14px 18px;align-items:start}
+@media (max-width:720px){.kgw-rodcraft-cols{grid-template-columns:minmax(0,1fr)}}
+.kgw-rodcraft-picks,.kgw-rodcraft-side{display:flex;flex-direction:column;gap:12px;min-width:0}
+.kgw-rodcraft-group{display:flex;flex-direction:column;gap:6px;min-width:0}
+.kgw-rodcraft-seg{display:flex;flex-wrap:wrap;gap:6px}
+.kgw-rodcraft-seg .btn-mini{display:inline-flex;align-items:center;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.kgw-rodcraft-seg .btn-mini span{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.kgw-rodcraft-seg .btn-mini[aria-checked="true"]{border-color:rgb(var(--amber-rgb) / .6);color:var(--amber-txt,var(--amber));background:rgb(var(--amber-rgb) / .12)}
+.kgw-rodcraft-seg .btn-mini:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.kgw-rodcraft-len{display:flex;align-items:baseline;gap:8px;min-width:0}
+.kgw-rodcraft-len>.kgw-frame-sub{flex:none}
+.kgw-rodcraft-len-v{flex:1 1 auto;min-width:0;font-size:12px;font-weight:600;color:var(--txt);font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.kgw-rodcraft-range{width:100%;accent-color:var(--amber)}
+.kgw-rodcraft-sws{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.kgw-rodcraft-sw{flex:none;width:22px;height:22px;padding:0;border-radius:50%;border:2px solid rgb(0 0 0 / .25);background:var(--sw);cursor:pointer}
+.kgw-rodcraft-sw[aria-checked="true"]{box-shadow:0 0 0 1px var(--bg-1),0 0 0 3px var(--amber)}
+.kgw-rodcraft-sw:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+.kgw-rodcraft-preview{display:grid;place-items:center;height:72px;padding:6px 10px;border-radius:8px;border:1px solid var(--line);background:var(--bg-2);overflow:hidden}
+.kgw-rodcraft-preview svg{display:block;width:100%;height:100%}
+.kgw-rodcraft-preview.big{height:110px;width:min(520px,100%)}
+.kgw-rodcraft-stats{display:flex;flex-direction:column;gap:6px}
+.kgw-rodcraft-stat{display:grid;grid-template-columns:minmax(0,9.5em) minmax(60px,1fr) minmax(0,13em);align-items:center;gap:8px;font-size:12px}
+.kgw-rodcraft-stat-l{min-width:0;font-weight:600;color:var(--txt-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.kgw-rodcraft-stat-v{min-width:0;color:var(--txt);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.kgw-rodcraft-bar{position:relative;display:block;height:8px;border-radius:999px;background:var(--bg-3);border:1px solid var(--line);overflow:hidden}
+.kgw-rodcraft-bar i{position:absolute;left:0;top:0;bottom:0;border-radius:999px;background:var(--amber);transition:width .2s ease}
+.kgw-rodcraft-stat.monster .kgw-rodcraft-bar i{background:var(--accent)}
+.kgw-rodcraft-stat.monster .kgw-rodcraft-stat-v{font-weight:700;color:var(--amber-txt,var(--amber))}
+.kgw-rodcraft-notes{margin:0;padding:0 0 0 16px;display:block;font-size:11.5px;line-height:1.5;color:var(--txt-3)}
+.kgw-rodcraft-notes li{display:list-item}
+.kgw-rodcraft-notes b{color:var(--txt-2);font-weight:600}
+.kgw-frame-field.kgw-rodcraft-name{max-width:none}
+.kgw-rodcraft-namerow{display:flex;align-items:center;gap:8px;min-width:0}
+.kgw-rodcraft-namerow .kgw-frame-in{flex:1 1 auto;min-width:0}
+.kgw-rodcraft-namerow .btn-mini{flex:none;display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+.kgw-rodcraft-done{flex:1 1 auto;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;text-align:center}
+.kgw-rodcraft-done-t{display:block;margin:0;max-width:520px;font-size:15px;line-height:1.5;color:var(--txt)}
+.kgw-rodcraft-done .kgw-frame-hint{max-width:520px}
+@media (prefers-reduced-motion:reduce){.kgw-rodcraft-bar i{transition:none}}
+
+/* the rod rack: one row per rod */
+.kgw-frame.kgw-rack{width:min(720px,calc(100% - 48px));height:min(620px,calc(100% - 48px))}
+.kgw-rack-body{gap:10px;overflow:auto}
+.kgw-rack-list{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:6px}
+.kgw-rack-row{display:grid;grid-template-columns:110px minmax(0,1fr) auto;grid-template-areas:"pic main acts";align-items:center;gap:10px;
+  padding:6px 10px;border-radius:8px;border:1px solid var(--line);background:var(--bg-2)}
+.kgw-rack-row.on{border-color:rgb(var(--amber-rgb) / .55);background:rgb(var(--amber-rgb) / .08)}
+.kgw-rack-pic{grid-area:pic;display:block;height:30px;overflow:hidden}
+.kgw-rack-pic svg{display:block;width:100%;height:100%}
+.kgw-rack-main{grid-area:main;display:flex;flex-direction:column;gap:2px;min-width:0}
+.kgw-rack-name{display:block;min-width:0;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.kgw-rack-sub{display:block;min-width:0;font-size:11px;color:var(--txt-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.kgw-rack-acts{grid-area:acts;display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:6px;min-width:0;max-width:100%}
+.kgw-rack-acts .btn-mini{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+.kgw-rack-badge{flex:none;display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:600;white-space:nowrap;
+  color:var(--amber-txt,var(--amber));background:rgb(var(--amber-rgb) / .14)}
+.kgw-rack-ask{flex:0 1 auto;min-width:0;max-width:240px;font-size:12px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+@media (max-width:560px){
+  .kgw-rack-row{grid-template-columns:90px minmax(0,1fr);grid-template-areas:"pic main" "acts acts"}
+}
+
+/* P-WORLDS.KG10 (ADR-0715): the fishing tackle row, lure picker, monster card and catch book monsters */
+/* P-WORLDS.KG10 (ADR-0715): the fishing HUD's tackle row, lure picker, monster catch card and the catch book's Monsters
+   section (kgw_fishing.ts). Labels stay on one line with an ellipsis (invariant 11). */
+/* the tackle row: the rod's name, the lure picture, its name and how many are left, and Change */
+.kgw-fish-tackle{display:flex;align-items:center;gap:8px;min-width:0;padding:4px 6px 4px 8px;border-radius:10px;
+  background:var(--bg-2);border:1px solid var(--line)}
+.kgw-fish-tackle-info{flex:1 1 auto;min-width:0;display:flex;align-items:center;gap:6px}
+.kgw-fish-tackle-rod{flex:0 1 auto;min-width:0;max-width:40%;font-size:11px;font-weight:600;color:var(--txt-3);
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.kgw-fish-tackle-rod::after{content:"";display:inline-block;width:1px;height:10px;margin-left:6px;vertical-align:-1px;background:var(--line-strong)}
+.kgw-fish-tackle-pic{flex:none;display:grid;place-items:center;width:34px;height:20px;border-radius:6px;background:var(--bg-1)}
+.kgw-fish-tackle-pic svg{display:block;width:32px;height:18px}
+.kgw-fish-tackle-pic.bare{background:radial-gradient(circle at 50% 50%,var(--txt-3) 0 2px,transparent 2.5px),var(--bg-1)}
+.kgw-fish-tackle-lure{flex:0 1 auto;min-width:0;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.kgw-fish-tackle-n{flex:none;font-size:11px;font-variant-numeric:tabular-nums;color:var(--amber-txt,var(--amber));white-space:nowrap}
+.kgw-fish-tackle-btn{flex:none;display:inline-flex;align-items:center;max-width:110px;white-space:nowrap}
+.kgw-fish-tackle-btn span{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.kgw-fish-tackle-btn[aria-expanded="true"]{border-color:var(--accent);background:rgb(var(--amber-rgb) / .1)}
+.kgw-fish-tackle-btn:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+/* the line under the cue when a lost line took the lure */
+.kgw-fish-tackle-lost{display:block;margin:-4px 0 0;font-size:11.5px;color:var(--amber-txt,var(--amber));
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.kgw-fish-tackle-lost[hidden]{display:none}
+/* the lure picker: a short list of lures with some left, the equipped one marked */
+.kgw-fish-pick{display:flex;flex-direction:column;gap:4px;max-height:180px;overflow:auto;padding:6px;border-radius:10px;
+  background:var(--bg-2);border:1px solid var(--line-strong)}
+.kgw-fish-pick[hidden]{display:none}
+.kgw-fish-pick-item{display:flex;align-items:center;gap:8px;min-width:0;width:100%;padding:4px 8px;border-radius:8px;
+  border:1px solid transparent;background:transparent;color:var(--txt);font:inherit;font-size:12px;text-align:left;cursor:pointer}
+.kgw-fish-pick-item:hover{background:var(--bg-1);border-color:var(--line)}
+.kgw-fish-pick-item.on{border-color:rgb(var(--amber-rgb) / .6);background:rgb(var(--amber-rgb) / .1)}
+.kgw-fish-pick-item:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.kgw-fish-pick-name{flex:1 1 auto;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.kgw-fish-pick-line{display:block;margin:2px 4px 0;font-size:11px;color:var(--txt-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* a monster's catch card: deeper glow, the name big */
+.kgw-fish-card.monster{border-color:rgb(var(--amber-rgb) / .9);
+  background:radial-gradient(circle at 20% 0%,rgb(var(--amber-rgb) / .16),transparent 60%),color-mix(in srgb,var(--bg-1) 94%,transparent);
+  box-shadow:0 18px 48px rgb(0 0 0 / .5),0 0 40px rgb(var(--amber-rgb) / .4)}
+.kgw-fish-card.monster .kgw-fish-k{color:var(--amber-txt,var(--amber))}
+.kgw-fish-card.monster .kgw-fish-name{font-size:22px;line-height:1.2}
+.kgw-fish-card.monster .kgw-fish-pic{width:110px;height:76px}
+.kgw-fish-card.monster .kgw-fish-svg{width:92px;height:46px}
+/* the catch book's Monsters section: a heading row across the grid, then the place's monsters */
+.kgw-fish-monsters{grid-column:1/-1;display:flex;flex-direction:column;gap:2px;min-width:0;margin-top:6px;padding-top:8px;border-top:1px solid var(--line)}
+.kgw-fish-monsters-h{display:block;font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--amber-txt,var(--amber))}
+.kgw-fish-monsters-line{display:block;margin:0;font-size:11px;color:var(--txt-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.kgw-fish-entry.kgw-fish-monster{border-color:rgb(var(--amber-rgb) / .35)}
+.kgw-fish-entry.kgw-fish-monster.unknown .kgw-fish-pic{background:radial-gradient(circle at 50% 50%,rgb(0 0 0 / .35),transparent 70%),var(--bg-1)}
+.kgw-fish-tackle button:disabled{opacity:.55;cursor:default}

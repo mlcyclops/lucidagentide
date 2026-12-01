@@ -2022,6 +2022,12 @@ demo-P-WORLDS.KG8: ## P-WORLDS.KG8 (ADR-0714): the workbench forges three finds 
 	node --check desktop/scripts/demo_p_worlds_kg8.mjs
 	@if [ "$$LUCID_DEMO_ISOLATED" = "1" ] && { [ -n "$$LUCID_DEMO_CDP_URL" ] || [ -n "$$LUCID_DEMO_BROWSER_URL" ]; } && [ -n "$$LUCID_DEMO_URL" ]; then node desktop/scripts/demo_p_worlds_kg8.mjs; else echo "demo-P-WORLDS.KG8: set LUCID_DEMO_ISOLATED=1, LUCID_DEMO_BROWSER_URL (or LUCID_DEMO_CDP_URL) and LUCID_DEMO_URL to run the real-UI proof"; fi
 
+.PHONY: demo-P-WORLDS.KG10
+demo-P-WORLDS.KG10: ## P-WORLDS.KG10 (ADR-0715): lures forged, painted and named at the workbench (heat and hammer, an auto name you can change), packs lost with the line, lure kinds that catch different fish, rods crafted at the crafting table and kept in the cabin's rod rack, detailed 3D fish, and five old notes that unlock the Leviathan lure for the monsters (a giant alligator, a Goliath grouper, a tiger shark, the Loch Ness Monster). QA engine: bun desktop/scripts/fleet_demo/start_qa_fleet.mjs 7881; then node desktop/scripts/demo_p_worlds_kg10.mjs
+	$(BUN) test $(TEST_IGNORES) desktop/renderer/kgw_tackle.test.ts desktop/renderer/kgw_fishing_model.test.ts desktop/renderer/kgw_fish_meshes.test.ts desktop/renderer/kgw_tackle_meshes.test.ts desktop/renderer/kgw_interact.test.ts harness/adr_numbering.test.ts
+	node --check desktop/scripts/demo_p_worlds_kg10.mjs
+	@if [ "$$LUCID_DEMO_ISOLATED" = "1" ] && { [ -n "$$LUCID_DEMO_CDP_URL" ] || [ -n "$$LUCID_DEMO_BROWSER_URL" ]; } && [ -n "$$LUCID_DEMO_URL" ]; then node desktop/scripts/demo_p_worlds_kg10.mjs; else echo "demo-P-WORLDS.KG10: set LUCID_DEMO_ISOLATED=1, LUCID_DEMO_BROWSER_URL (or LUCID_DEMO_CDP_URL) and LUCID_DEMO_URL to run the real-UI proof"; fi
+
 .PHONY: demo-P-WORLDS.HEAL1
 demo-P-WORLDS.HEAL1: ## P-WORLDS.HEAL1 (ADR-0662): purchased worlds and store plugins survive upgrades and glitches: an install ledger outside plugins/ plus a signed backup per package; at engine start (and GET /api/plugins/health, POST /api/plugins/restore) a missing or damaged install is moved to plugins-quarantine and reinstalled from its backup through every install gate (a tampered backup is refused); what is still missing reinstalls from the store when the account owns it, else the user is told how to restore it
 	$(BUN) test $(TEST_IGNORES) desktop/plugins/restore.test.ts desktop/plugins/install.test.ts desktop/plugins/runtime.test.ts desktop/renderer/plugin_restore.test.ts desktop/renderer/plugins_flyout.test.ts desktop/renderer/viz_worlds.test.ts

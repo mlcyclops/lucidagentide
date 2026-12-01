@@ -11,6 +11,9 @@
 // attachments table's reason), capped (40 files, 25 MB together), staged one by one (bridge.attachmentStage, scanned
 // fail-closed by the engine) and only then drafted. Every async step checks a generation so a closed or restarted
 // flow drops late answers; a commit that landed is reported even when the guide was closed meanwhile.
+//
+// P-WORLDS.KG10 (ADR-0715): the goal step also offers "Craft a fishing pole", which closes the flow (and its guide
+// card) and hands over to the rod dialog (kgw_rod_craft.ts) through deps.rods.
 
 import { ATTACH_LIMITS, attachExt, attachRefusal, type StageResult } from "../attach_kinds.ts";
 import type { KgDraft, KgwCommitView, KgwTarget } from "../kgw_draft.ts";
@@ -28,6 +31,8 @@ export interface KgwCraftDeps {
   onCommitted(r: { kgId: string; kgName: string; pageIds: string[]; links: number; quarantined: string[] }): void;
   /** The guide's name, for "Ask <name> to change the draft" (default "Mini Lucid"). */
   avatarName?: () => string;
+  /** "Craft a fishing pole": the flow has closed; the view opens the rod dialog (kgw_rod_craft.ts). */
+  rods(): void;
 }
 
 export interface KgwCraftProbe {
@@ -138,6 +143,7 @@ export function createCraft(deps: KgwCraftDeps): KgwCraft {
         { id: "folder", label: "Read a folder" },
         { id: "idea", label: "Just my idea" },
         { id: "graph", label: target ? "Change graph" : "Pick a graph" },
+        { id: "rods", label: "Craft a fishing pole" },
       ],
     });
   }
@@ -387,6 +393,7 @@ export function createCraft(deps: KgwCraftDeps): KgwCraft {
       if (typeof values.goal === "string") goal = values.goal;
       if (typeof values.auto === "boolean") auto = values.auto;
       if (actionId === "graph") { pending = null; showTarget(); return; }
+      if (actionId === "rods") { close(); deps.rods(); return; }
       if (actionId === "files" || actionId === "folder" || actionId === "idea") void begin(actionId);
       return;
     }

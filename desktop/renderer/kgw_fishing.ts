@@ -10,19 +10,32 @@
 // weight, rarity, a fun note, New! for a first catch, Keep fishing); the Catch book (a side panel at the right) shows
 // every fish of this place: caught ones with their count and best weight, the others as a silhouette and "?".
 //
+// P-WORLDS.KG10 (ADR-0715) adds the tackle. A row under the header shows the equipped rod (changed at the cabin's rod
+// rack) and the equipped lure (its picture, name and how many are left, or "Bare hook"), with Change opening a small
+// picker of the lures that still have a pack (not while the bobber is out or a fish is on). Every cast fishes with
+// tackleFor(save) and tells the three.js half which rod and lure to draw. When the line is cut, snaps or a predator
+// takes the fish, the lure goes with it (loseLure, saved through setTackle) and a second line says how many are left.
+// A fish too heavy for the rod warns once. A monster (hooked only with the Leviathan lure) gets its own catch card;
+// landing at night finds the dock carving clue and landing a legendary finds the book scrap clue. The catch book gains
+// a Monsters section.
+//
 // The rules live in kgw_fishing_model.ts; this module owns the state, steps it in tick(dt), plays the sounds
 // (kgw_sound.ts) and drives the three.js half (kgw_fishing_gfx.ts) when one is given. Keys while open (a window
 // listener in the capture phase, ignored while typing): Space (cast, strike, reel; it also closes the catch card) and C
-// (cut the line); Esc goes through the world's handler, which calls escape(): the book, then the card, then fishing.
+// (cut the line); Esc goes through the world's handler, which calls escape(): the lure picker, the book, then the card,
+// then fishing.
 
 import { esc } from "./format.ts";
 import { icon } from "./icons.ts";
 import type { KgwFishingGfx } from "./kgw_fishing_gfx.ts";
 import {
-  cast, castDistance, CHARGE_T, cut, CUT_WINDOW, newFishing, PREDATOR_NAME, reelIn, SAFE_HI, SAFE_LO, size01, SLACK_WARN, SPECIES, step, strike,
+  cast, castDistance, CHARGE_T, cut, CUT_WINDOW, lostLure, MONSTERS, newFishing, PREDATOR_NAME, reelIn, SAFE_HI, SAFE_LO, size01, SLACK_WARN, SPECIES,
+  step, strike,
   type CatchLog, type FishCatch, type FishPhase, type FishSpecies, type FishState, type FishStyle, type PredatorKind, type PredatorPhase,
 } from "./kgw_fishing_model.ts";
 import { playCast, playChime, playPlop, playPredator, playReel, playSnap, playSplash } from "./kgw_sound.ts";
+import { equipLure, equippedLure, equippedRod, loseLure, tackleFor, type ClueId, type TackleSave } from "./kgw_tackle.ts";
+import { lureSvg } from "./kgw_tackle_meshes.ts";
 
 export interface KgwFishingDeps {
   stage: HTMLElement;
@@ -34,6 +47,14 @@ export interface KgwFishingDeps {
   onCatch(c: FishCatch): void;
   /** Fishing closed (its X, Esc, or close()). */
   onClose(): void;
+  /** The tackle as saved (lures, packs, rods, what is equipped). */
+  tackle(): TackleSave;
+  /** The tackle changed here (a lure equipped or lost): the owner saves it. */
+  setTackle(s: TackleSave): void;
+  /** A Leviathan clue was found while fishing (the owner calls findClue and tells the player). */
+  onClue(id: ClueId): void;
+  /** Night in the world (glow lures bite sooner; a night catch shows the dock carving). */
+  night(): boolean;
 }
 
 export interface KgwFishingProbe {
@@ -47,6 +68,12 @@ export interface KgwFishingProbe {
   charging: boolean;
   card: boolean;
   book: boolean;
+  /** The equipped lure with packs left, null for a bare hook. */
+  lure: { id: string; count: number } | null;
+  /** The equipped rod's id. */
+  rod: string;
+  /** The lure picker is open. */
+  picker: boolean;
 }
 
 export interface KgwFishing {
@@ -54,7 +81,7 @@ export interface KgwFishing {
   open(): void;
   close(): void;
   isOpen(): boolean;
-  /** Esc: closes the catch book, else the catch card, else fishing (true); false when fishing is closed. */
+  /** Esc: closes the lure picker, else the catch book, else the catch card, else fishing (true); false when fishing is closed. */
   escape(): boolean;
   /** Step the trip (call every frame while open, with seconds since the last frame). */
   tick(dt: number): void;
@@ -99,6 +126,10 @@ interface Ui {
   cutBtn: HTMLButtonElement;
   bookCount: HTMLElement;
   bookBtn: HTMLButtonElement;
+  tackleRow: HTMLElement;
+  changeBtn: HTMLButtonElement;
+  pick: HTMLElement;
+  lureNote: HTMLElement;
 }
 
 export function createFishing(d: KgwFishingDeps): KgwFishing {
@@ -114,6 +145,12 @@ export function createFishing(d: KgwFishingDeps): KgwFishing {
   let note: { text: string; tone: Tone } | null = null;
   let noteT = 0;
   let returnTo: HTMLElement | null = null;
+  /** The lost lure line (under the cue), shown until the next cast. */
+  let lureNote: string | null = null;
+  /** This trip's loss was already charged a lure (one per loss). */
+  let lossDone = false;
+  /** What the tackle row shows now (rebuilt only when this changes). */
+  let tackleKey = "";
   const rand = Math.random;
 
   const reeling = (): boolean => reelKey || reelPointer;
@@ -138,7 +175,13 @@ export function createFishing(d: KgwFishingDeps): KgwFishing {
         <button type="button" class="btn-mini kgw-fish-bookbtn" data-fish-book aria-expanded="false" title="Catch book"><span>Catch book</span><b data-fish-count>0/${total}</b></button>
         <button type="button" class="viz-panel-btn" data-fish-close aria-label="Stop fishing" title="Stop fishing (Esc)">${icon("close", 12)}</button>
       </header>
+      <div class="kgw-fish-tackle" data-fish-tackle>
+        <div class="kgw-fish-tackle-info" data-fish-tackle-info></div>
+        <button type="button" class="btn-mini kgw-fish-tackle-btn" data-fish-change aria-expanded="false" title="Change your lure"><span>Change</span></button>
+      </div>
+      <div class="kgw-fish-pick" data-fish-pick role="group" aria-label="Your lures" hidden></div>
       <p class="kgw-fish-cue" data-fish-cue aria-live="polite"></p>
+      <p class="kgw-fish-tackle-lost" data-fish-lure-note hidden></p>
       <div class="kgw-fish-alert" data-fish-alert role="alert" hidden>
         <p class="kgw-fish-alert-t" data-fish-alert-text></p>
         <div class="kgw-fish-alert-row">
@@ -194,6 +237,7 @@ export function createFishing(d: KgwFishingDeps): KgwFishing {
       alert: q("[data-fish-alert]"), alertText: q("[data-fish-alert-text]"), alertTime: q("[data-fish-alert-time]"),
       castBtn: q("[data-fish-cast]"), strikeBtn: q("[data-fish-strike]"), reelBtn: q("[data-fish-reel]"), inBtn: q("[data-fish-in]"),
       cutBtn: q(".kgw-fish-acts [data-fish-cut]"), bookCount: q("[data-fish-count]"), bookBtn: q(".kgw-fish-h [data-fish-book]"),
+      tackleRow: q("[data-fish-tackle-info]"), changeBtn: q("[data-fish-change]"), pick: q("[data-fish-pick]"), lureNote: q("[data-fish-lure-note]"),
     };
   }
 
@@ -230,6 +274,8 @@ export function createFishing(d: KgwFishingDeps): KgwFishing {
         if (p?.phase === "near") return { text: `The ${predName()} wants your fish! Cut the line, or reel it in fast!`, tone: "bad" };
         if (p?.phase === "warn") return { text: "Uh oh. Something big is moving in the water...", tone: "warn" };
         if (s.tension >= SAFE_HI) return { text: "Too tight! Let go of Reel!", tone: "bad" };
+        // a warning said during the fight (the fish is too strong for the rod) shows for a moment
+        if (note && noteT < 3) return note;
         if (s.slack >= SLACK_WARN) return { text: "Keep reeling, the line is going slack!", tone: "warn" };
         if (s.burst) return { text: "It's pulling hard! Ease off when the line turns red.", tone: "warn" };
         return { text: "Fish on! Hold Reel (or Space) to bring it in.", tone: "go" };
@@ -237,9 +283,98 @@ export function createFishing(d: KgwFishingDeps): KgwFishing {
     }
   }
 
+  // ---------------------------------------------------------------------------------------------- the tackle
+
+  /** The line is in and nothing is on it: the lure can be changed. */
+  const canChange = (): boolean => charging === null && (s.phase === "idle" || s.phase === "landed" || s.phase === "lost");
+
+  /** Tell the three.js half which rod and lure to draw. */
+  function drawTackle(t: TackleSave): void {
+    d.gfx?.setTackle(equippedRod(t).build, equippedLure(t)?.design.build ?? null);
+  }
+
+  /** The tackle row: the rod's name and the lure (picture, name, how many left) or a bare hook. */
+  function renderTackle(u: Ui): void {
+    const t = d.tackle();
+    const rod = equippedRod(t);
+    const lure = equippedLure(t);
+    const key = `${rod.id}|${rod.name}|${lure ? `${lure.design.id}|${lure.design.name}|${lure.count}` : "-"}`;
+    if (key === tackleKey) return;
+    tackleKey = key;
+    drawTackle(t);
+    const lureHtml = lure
+      ? `<span class="kgw-fish-tackle-pic" aria-hidden="true">${lureSvg(lure.design.build)}</span>
+        <b class="kgw-fish-tackle-lure" title="${esc(lure.design.name)}">${esc(lure.design.name)}</b>
+        <span class="kgw-fish-tackle-n">${esc(`x${lure.count} left`)}</span>`
+      : `<span class="kgw-fish-tackle-pic bare" aria-hidden="true"></span>
+        <b class="kgw-fish-tackle-lure" title="Bare hook">Bare hook</b>`;
+    u.tackleRow.innerHTML = `
+      <span class="kgw-fish-tackle-rod" title="${esc(`${rod.name}. Change rods at the rod rack in the cabin.`)}">${esc(rod.name)}</span>
+      ${lureHtml}`;
+    if (!u.pick.hidden) renderPicker(u);
+  }
+
+  /** The picker: every lure with some left; the equipped one is marked. */
+  function renderPicker(u: Ui): void {
+    const t = d.tackle();
+    const cur = equippedLure(t)?.design.id ?? null;
+    const list = t.lures.filter((l) => (t.packs[l.id] ?? 0) > 0);
+    u.pick.innerHTML = `${list.length ? list.map((l) => {
+      const n = t.packs[l.id] ?? 0;
+      const on = l.id === cur;
+      return `<button type="button" class="kgw-fish-pick-item${on ? " on" : ""}" data-fish-pick-id="${esc(l.id)}" aria-pressed="${on}" title="${esc(l.name)}">
+        <span class="kgw-fish-tackle-pic" aria-hidden="true">${lureSvg(l.build)}</span>
+        <span class="kgw-fish-pick-name">${esc(l.name)}</span>
+        <span class="kgw-fish-tackle-n">${esc(`x${n}`)}</span>
+      </button>`;
+    }).join("") : `<p class="kgw-fish-pick-line" title="No lures left">No lures left. You fish with a bare hook.</p>`}
+      <p class="kgw-fish-pick-line" title="Make lures at the workbench, change rods at the rack.">Make lures at the workbench, change rods at the rack.</p>`;
+  }
+
+  function setPicker(on: boolean): void {
+    const u = ui;
+    if (!u || u.pick.hidden === !on) return;
+    if (on && !canChange()) return;
+    if (on) renderPicker(u);
+    const had = u.pick.contains(document.activeElement);
+    u.pick.hidden = !on;
+    u.changeBtn.setAttribute("aria-expanded", String(on));
+    if (on) u.pick.querySelector<HTMLElement>(".kgw-fish-pick-item.on, .kgw-fish-pick-item")?.focus({ preventScroll: true });
+    else if (had) u.changeBtn.focus({ preventScroll: true });
+  }
+
+  function pickLure(id: string): void {
+    if (!canChange()) return;
+    const next = equipLure(d.tackle(), id);
+    d.setTackle(next);
+    setPicker(false);
+    if (ui) renderTackle(ui);
+  }
+
+  /** A loss that takes the lure (cut, snap, taken): one from the pack, saved, and told under the cue. */
+  function chargeLoss(): void {
+    if (lossDone || s.phase !== "lost" || !lostLure(s.loss)) return;
+    lossDone = true;
+    const t = d.tackle();
+    const had = equippedLure(t);
+    if (!had || had.count <= 0) return;
+    const r = loseLure(t);
+    d.setTackle(r.save);
+    if (ui) renderTackle(ui);
+    const name = (r.lost ?? had.design).name;
+    lureNote = r.left > 0 ? `The line took your ${name}. ${r.left} left.` : `That was your last ${name}. Forge more at the workbench.`;
+  }
+
   function render(): void {
     const u = ui;
     if (!u) return;
+    renderTackle(u);
+    const change = canChange();
+    if (u.changeBtn.disabled === change) u.changeBtn.disabled = !change;
+    if (!change && !u.pick.hidden) setPicker(false);
+    show(u.lureNote, lureNote !== null);
+    text(u.lureNote, lureNote ?? "");
+    if (lureNote !== null && u.lureNote.title !== lureNote) u.lureNote.title = lureNote;
     const c = cue();
     text(u.cue, c.text);
     if (u.panel.dataset.tone !== c.tone) u.panel.dataset.tone = c.tone;
@@ -281,7 +416,8 @@ export function createFishing(d: KgwFishingDeps): KgwFishing {
     }
     const log = d.log();
     const caught = SPECIES[s.style].filter((f) => log[f.id]).length;
-    text(u.bookCount, `${caught}/${SPECIES[s.style].length}`);
+    const monsters = MONSTERS[s.style].filter((f) => log[f.id]).length;
+    text(u.bookCount, `${caught}/${SPECIES[s.style].length}${monsters ? ` +${monsters}` : ""}`);
   }
 
   // ---------------------------------------------------------------------------------------------- the card and the book
@@ -291,13 +427,15 @@ export function createFishing(d: KgwFishingDeps): KgwFishing {
     if (!u) return;
     const e = d.log()[f.id];
     const best = e && !isNew ? `Your best: ${lbText(Math.max(e.best, lb))}. Caught ${e.count} ${e.count === 1 ? "time" : "times"}.` : "";
+    // a monster's card: its own title, the name big, a Monster tag (kgw_fishing_hud.css)
+    const monster = f.monster === true;
     u.card.innerHTML = `
-      <span class="kgw-fish-pic ${f.rarity}" style="color:${hex(f.color)}">${fishSvg("kgw-fish-svg")}</span>
+      <span class="kgw-fish-pic ${monster ? "legendary" : f.rarity}" style="color:${hex(f.color)}">${fishSvg("kgw-fish-svg")}</span>
       <div class="kgw-fish-card-t">
-        <span class="kgw-fish-k">You caught</span>
+        <span class="kgw-fish-k">${monster ? "Legend of the deep!" : "You caught"}</span>
         <b class="kgw-fish-name" title="${esc(f.name)}">${esc(f.name)}</b>
         <div class="kgw-fish-tags">
-          <span class="kgw-rar ${f.rarity}">${esc(RARITY_LABEL[f.rarity])}</span>
+          <span class="kgw-rar ${monster ? "legendary" : f.rarity}">${monster ? "Monster" : esc(RARITY_LABEL[f.rarity])}</span>
           ${isNew ? `<span class="kgw-fish-new">New!</span>` : ""}
           <b class="kgw-fish-lb">${esc(lbText(lb))}</b>
         </div>
@@ -308,7 +446,8 @@ export function createFishing(d: KgwFishingDeps): KgwFishing {
           <button type="button" class="btn-mini" data-fish-book><span>Catch book</span></button>
         </div>
       </div>`;
-    u.card.classList.toggle("legendary", f.rarity === "legendary");
+    u.card.classList.toggle("legendary", f.rarity === "legendary" && !monster);
+    u.card.classList.toggle("monster", monster);
     u.card.hidden = false;
     u.card.querySelector<HTMLElement>("[data-fish-keep]")?.focus({ preventScroll: true });
   }
@@ -328,28 +467,42 @@ export function createFishing(d: KgwFishingDeps): KgwFishing {
     const log = d.log();
     const list = SPECIES[s.style];
     const caught = list.filter((f) => log[f.id]).length;
+    const monsterLine = d.tackle().secret ? "The Leviathan lure can wake it." : "Old anglers whisper of a lure that wakes the deep.";
     u.book.innerHTML = `
       <header class="kgw-fish-book-h">
         <b class="kgw-fish-book-title" title="Catch book">Catch book</b>
         <span class="kgw-fish-book-sum" title="${esc(PLACE[s.style])}">${esc(`${PLACE[s.style]}: ${caught} of ${list.length} found`)}</span>
         <button type="button" class="viz-panel-btn" data-fish-book-close aria-label="Close the catch book" title="Close (Esc)">${icon("close", 12)}</button>
       </header>
-      <div class="kgw-fish-grid">${list.map((f) => {
-        const e = log[f.id];
-        if (!e) {
-          return `<div class="kgw-fish-entry unknown" aria-label="Not caught yet">
-            <span class="kgw-fish-pic dark">${fishSvg("kgw-fish-svg")}<b class="kgw-fish-q" aria-hidden="true">?</b></span>
-            <b class="kgw-fish-en">?</b>
-            <span class="kgw-rar ${f.rarity}">${esc(RARITY_LABEL[f.rarity])}</span>
-          </div>`;
-        }
-        return `<div class="kgw-fish-entry">
-          <span class="kgw-fish-pic ${f.rarity}" style="color:${hex(f.color)}">${fishSvg("kgw-fish-svg")}</span>
-          <b class="kgw-fish-en" title="${esc(f.name)}">${esc(f.name)}</b>
-          <span class="kgw-fish-es" title="${esc(`Caught ${e.count}, best ${lbText(e.best)}`)}">${esc(`Caught ${e.count}, best ${lbText(e.best)}`)}</span>
-          <span class="kgw-rar ${f.rarity}">${esc(RARITY_LABEL[f.rarity])}</span>
-        </div>`;
-      }).join("")}</div>`;
+      <div class="kgw-fish-grid">${list.map((f) => bookEntry(f, log, false)).join("")}
+        <div class="kgw-fish-monsters">
+          <b class="kgw-fish-monsters-h" title="Monsters">Monsters</b>
+          <p class="kgw-fish-monsters-line" title="${esc(monsterLine)}">${esc(monsterLine)}</p>
+        </div>
+        ${MONSTERS[s.style].map((f) => bookEntry(f, log, true)).join("")}
+      </div>`;
+  }
+
+  /** One catch book entry: a caught fish with its count and best weight, or a dark silhouette and "?". */
+  function bookEntry(f: FishSpecies, log: CatchLog, monster: boolean): string {
+    const e = log[f.id];
+    const rarity = monster ? "legendary" : f.rarity;
+    const tag = `<span class="kgw-rar ${rarity}">${monster ? "Monster" : esc(RARITY_LABEL[f.rarity])}</span>`;
+    const cls = `kgw-fish-entry${monster ? " kgw-fish-monster" : ""}`;
+    if (!e) {
+      return `<div class="${cls} unknown" aria-label="Not caught yet">
+        <span class="kgw-fish-pic dark">${fishSvg("kgw-fish-svg")}<b class="kgw-fish-q" aria-hidden="true">?</b></span>
+        <b class="kgw-fish-en">?</b>
+        ${tag}
+      </div>`;
+    }
+    const sum = `Caught ${e.count}, best ${lbText(e.best)}`;
+    return `<div class="${cls}">
+      <span class="kgw-fish-pic ${rarity}" style="color:${hex(f.color)}">${fishSvg("kgw-fish-svg")}</span>
+      <b class="kgw-fish-en" title="${esc(f.name)}">${esc(f.name)}</b>
+      <span class="kgw-fish-es" title="${esc(sum)}">${esc(sum)}</span>
+      ${tag}
+    </div>`;
   }
 
   function setBook(on: boolean): void {
@@ -368,6 +521,7 @@ export function createFishing(d: KgwFishingDeps): KgwFishing {
   function startCharge(by: "key" | "pointer"): void {
     if (charging || !(s.phase === "idle" || s.phase === "landed" || s.phase === "lost")) return;
     hideCard();
+    setPicker(false);
     charging = by;
     charge = 0;
   }
@@ -379,10 +533,14 @@ export function createFishing(d: KgwFishingDeps): KgwFishing {
   }
 
   function throwAt(c: number): void {
-    const next = cast(s, c, rand);
+    const t = d.tackle();
+    drawTackle(t);
+    const next = cast(s, c, rand, { tackle: tackleFor(t), night: d.night() });
     if (!next.ev.includes("cast")) return;
     s = next;
     note = null;
+    lureNote = null;
+    lossDone = false;
     playCast();
     const ms = 500 + 40 * s.cast;
     flight = ms / 1000;
@@ -437,10 +595,12 @@ export function createFishing(d: KgwFishingDeps): KgwFishing {
           g?.reset();
           say(`The ${PREDATOR_NAME[kind ?? "alligator"]} took your fish! Next time, cut the line in time.`, "bad");
           break;
+        case "overpowered": say(`This fish is too strong for your ${equippedRod(d.tackle()).name}!`, "warn"); break;
         case "land": land(); break;
         default: break;
       }
     }
+    chargeLoss();
     // a predator that is done with this fish turns away
     if (g && kind && s.predator?.phase === "leave" && s.predator.t === 0) g.predator(kind, "leave", g.bobberAt());
   }
@@ -452,13 +612,21 @@ export function createFishing(d: KgwFishingDeps): KgwFishing {
     playSplash(Math.min(2, 0.8 + f.fight));
     if (g) {
       g.splash(g.bobberAt(), 1);
-      g.lift(f.color, size01(f, s.lb));
+      g.lift(f.id, f.color, size01(f, s.lb), s.lb);
       g.reset();
     }
     const isNew = !d.log()[f.id];
     d.onCatch({ species: f.id, lb: s.lb });
-    if (isNew || f.rarity === "rare" || f.rarity === "legendary") playChime();
-    note = { text: isNew ? `A new fish for your catch book: ${f.name}!` : `Nice catch: a ${lbText(s.lb)} ${f.name}!`, tone: "good" };
+    if (f.monster) {
+      // a legend: a second splash and a double chime
+      playChime();
+      window.setTimeout(() => { playSplash(2); playChime(); }, 420);
+    } else if (isNew || f.rarity === "rare" || f.rarity === "legendary") playChime();
+    if (d.night()) d.onClue("dock-carving");
+    if (f.rarity === "legendary" && !f.monster) d.onClue("book-scrap");
+    const said = f.monster ? `You landed ${f.name}! ${lbText(s.lb)}!`
+      : isNew ? `A new fish for your catch book: ${f.name}!` : `Nice catch: a ${lbText(s.lb)} ${f.name}!`;
+    note = { text: said, tone: "good" };
     showCard(f, s.lb, isNew);
     if (ui && !ui.book.hidden) renderBook();
   }
@@ -525,6 +693,9 @@ export function createFishing(d: KgwFishingDeps): KgwFishing {
       // Enter on a focused button (a click with no pointer): Cast throws at a medium power, Strike strikes
       const kb = e.detail === 0;
       if (t.closest("[data-fish-close]")) { close(); return; }
+      const item = t.closest<HTMLElement>("[data-fish-pick-id]");
+      if (item) { pickLure(item.dataset.fishPickId ?? ""); return; }
+      if (t.closest("[data-fish-change]")) { setPicker(u.pick.hidden === true); return; }
       if (t.closest("[data-fish-book-close]")) { setBook(false); return; }
       if (t.closest("[data-fish-book]")) { setBook(u.book.hidden === true); return; }
       if (t.closest("[data-fish-keep]")) { hideCard(); return; }
@@ -548,6 +719,9 @@ export function createFishing(d: KgwFishingDeps): KgwFishing {
     reelKey = reelPointer = false;
     flight = 0;
     note = null;
+    lureNote = null;
+    lossDone = false;
+    tackleKey = "";
     const a = document.activeElement;
     returnTo = a instanceof HTMLElement ? a : null;
     ui = build();
@@ -597,7 +771,7 @@ export function createFishing(d: KgwFishingDeps): KgwFishing {
       else if (s.phase === "bite") g.bobber("bite");
       else if (s.phase === "hooked") {
         g.bobber("hooked");
-        g.fish(s.cast > 0 ? s.dist / s.cast : 0, s.tension);
+        g.fish(s.cast > 0 ? s.dist / s.cast : 0, s.tension, s.species?.id ?? "");
         const p = s.predator;
         if (p && (p.phase === "warn" || p.phase === "near")) g.predator(p.kind, "approach", g.bobberAt());
       }
@@ -616,6 +790,7 @@ export function createFishing(d: KgwFishingDeps): KgwFishing {
     escape() {
       const u = ui;
       if (!u) return false;
+      if (!u.pick.hidden) { setPicker(false); return true; }
       if (!u.book.hidden) { setBook(false); return true; }
       if (!u.card.hidden) { hideCard(); return true; }
       close();
@@ -624,6 +799,8 @@ export function createFishing(d: KgwFishingDeps): KgwFishing {
     tick,
     probe() {
       const p = s.predator;
+      const t = d.tackle();
+      const lure = equippedLure(t);
       return {
         open: ui !== null,
         phase: ui ? s.phase : null,
@@ -635,6 +812,9 @@ export function createFishing(d: KgwFishingDeps): KgwFishing {
         charging: charging !== null,
         card: !!ui && !ui.card.hidden,
         book: !!ui && !ui.book.hidden,
+        lure: lure ? { id: lure.design.id, count: lure.count } : null,
+        rod: equippedRod(t).id,
+        picker: !!ui && !ui.pick.hidden,
       };
     },
   };

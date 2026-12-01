@@ -53,6 +53,11 @@ import { LOAD_START, nextLoad, type KgwLoadState } from "./kgw_load.ts";
 // P-WORLDS.KG4 (ADR-0710): the crafting table turns documents and ideas into new branches through a reviewed draft
 import { createCraft, type KgwCraft } from "./kgw_craft.ts";
 import { kbToGraphData } from "./kb_graph_data.ts";
+// P-WORLDS.KG10 (ADR-0715): lures forged at the workbench, rods crafted at the crafting table, the rod rack, the old notes
+import { CLUES, DEFAULT_TACKLE, equippedLure, equippedRod, findClue, parseTackle, SECRET_UNLOCKED_TEXT, STARTER_ROD, TACKLE_KEY, type ClueId, type TackleSave } from "./kgw_tackle.ts";
+import { createLureBench, type KgwLureBench } from "./kgw_lure_bench.ts";
+import { createRodCraft, type KgwRodCraft } from "./kgw_rod_craft.ts";
+import { createRack, type KgwRack } from "./kgw_rack.ts";
 
 export interface KgwDeps {
   /** The app-wide Performance mode (the Knowledge graph's chip cycles the same one). */
@@ -109,6 +114,21 @@ const FISH_KEY = "lucid.kgw.fish.v1";
 let bench: KgwBench | null = null;
 let load: KgwLoadState = LOAD_START;
 let loadTimer = 0;
+/** P-WORLDS.KG10 (ADR-0715): the tackle (lure designs and packs, rods, the equipped pair, the old notes found), the lure
+ *  workshop at the workbench, the rod maker at the crafting table, the rod rack, and the bell rings that wake a note. */
+let tackle: TackleSave = DEFAULT_TACKLE;
+let lureBench: KgwLureBench | null = null;
+let rodCraft: KgwRodCraft | null = null;
+let rack: KgwRack | null = null;
+let bellRings: number[] = [];
+let fireTimer = 0;
+/** The bell rung this many times within BELL_ECHO_MS wakes the bell's note. */
+const BELL_ECHO_N = 3;
+const BELL_ECHO_MS = 4000;
+/** Seconds by the lit fire before its story is told. */
+const FIRE_STORY_MS = 12000;
+/** The dock's carving shows once this many fish are in the catch log. */
+const DOCK_CARVING_CATCHES = 5;
 const LOAD_POLL_MS = 5000;
 const worldHost = createWorldHost();
 const receipts = engineReceipts(bridge, typeof localStorage === "undefined" ? undefined : localStorage);
@@ -263,6 +283,7 @@ function buildView(): HTMLElement {
   craft = createCraft({
     guide, stage: v.querySelector<HTMLElement>("[data-kgw-stage]")!, avatarName: () => currentAvatar().label,
     onCommitted: (r) => { void crafted(r); },
+    rods: () => { closeGuide(); focusTackle("craft"); rodCraft?.open(); }, // P-WORLDS.KG10
   });
   // P-WORLDS.KG5 (ADR-0711): pictures for the frames, opened or painted, cropped to each frame's own size
   frames = createFrames({
@@ -302,8 +323,64 @@ function buildView(): HTMLElement {
       if (bench?.probe().step !== "imported") showVisualize(stage, job, (engine) => deps?.openGraph(job.kgId, engine));
     },
     openGraph: (kgId, engine) => deps?.openGraph(kgId, engine),
+    lures: () => { closeGuide(); focusTackle("bench"); lureBench?.open(); }, // P-WORLDS.KG10
   });
+  // P-WORLDS.KG10 (ADR-0715): the lure workshop, the rod maker and the rod rack share the tackle save
+  lureBench = createLureBench({
+    stage, tackle: () => tackle, setTackle, now: () => Date.now(),
+    onForged: () => playForge(),
+    onClue: (id) => clue(id),
+  });
+  rodCraft = createRodCraft({ stage, tackle: () => tackle, setTackle, now: () => Date.now(), onCrafted: () => playForge() });
+  rack = createRack({ stage, tackle: () => tackle, setTackle, craft: () => { rack?.close(); focusTackle("craft"); rodCraft?.open(); } });
   return v;
+}
+
+// ------------------------------------------------------------------------------------------------ tackle (KG10)
+
+/** Frame a station for a tackle dialog; tickFrames lets the camera go home once no tackle dialog is open (they have no
+ *  close callback of their own). */
+let tackleFocused = false;
+function focusTackle(id: KgwStationId): void {
+  scene?.focusStation(id);
+  tackleFocused = true;
+}
+
+/** Keep the tackle, save it, and show it: the rods in the rack, the equipped rod and lure on the dock. */
+function setTackle(t: TackleSave): void {
+  tackle = t;
+  uiPrefs.setItem(TACKLE_KEY, JSON.stringify(t));
+  applyTackle();
+}
+
+function applyTackle(): void {
+  if (!scene) return;
+  scene.setRack([STARTER_ROD, ...tackle.rods].map((r) => r.build));
+  scene.setTackle(equippedRod(tackle).build, equippedLure(tackle)?.design.build ?? null);
+}
+
+/** An old note was earned: keep it and read it out (the last of the five unlocks the Leviathan lure). */
+function clue(id: ClueId): void {
+  const r = findClue(tackle, id);
+  if (!r.fresh) return;
+  setTackle(r.save);
+  const def = CLUES.find((c) => c.id === id);
+  if (!def || !guide) return;
+  playChime();
+  const found = r.save.clues.length;
+  guide.show("An old note", [{
+    id: `clue-${id}`,
+    text: `${def.title}: ${def.text}`,
+    note: r.unlocked ? SECRET_UNLOCKED_TEXT : `${found} of ${CLUES.length} old notes found. The workbench keeps them in the lure box.`,
+    actions: [{ id: "ok", label: "Keep it", primary: true }],
+  }], () => closeGuide());
+}
+
+/** The bell rung three times quickly wakes its note. */
+function bellRung(): void {
+  const now = Date.now();
+  bellRings = [...bellRings.filter((t) => now - t < BELL_ECHO_MS), now];
+  if (bellRings.length >= BELL_ECHO_N) { bellRings = []; window.setTimeout(() => { if (opened) clue("bell-echo"); }, 900); }
 }
 
 function paintCensus(): void {
@@ -433,6 +510,11 @@ function tickFrames(): void {
   tickedAt = now;
   frames.tick(scene?.mode() === "cabin" ? "cabin" : "grove");
   if (fishing?.isOpen()) fishing.tick(dt); // P-WORLDS.KG7: the fight runs on the view's clock
+  if (tackleFocused && !lureBench?.isOpen() && !rodCraft?.isOpen() && !rack?.isOpen()) { // P-WORLDS.KG10: a tackle dialog closed
+    tackleFocused = false;
+    if (!guide?.isOpen()) scene?.focusStation(null);
+    paintPrompt();
+  }
   framesRaf = window.requestAnimationFrame(tickFrames);
 }
 
@@ -440,7 +522,8 @@ function tickFrames(): void {
 function paintPrompt(): void {
   const p = $v("[data-kgw-prompt]");
   if (!p) return;
-  const def = near && scene?.mode() === "cabin" && !scene.placing() && !guide?.isOpen() ? stationDef(near) : null;
+  const dialog = !!(lureBench?.isOpen() || rodCraft?.isOpen() || rack?.isOpen()); // P-WORLDS.KG10
+  const def = near && scene?.mode() === "cabin" && !scene.placing() && !guide?.isOpen() && !dialog ? stationDef(near) : null;
   p.hidden = !def;
   p.innerHTML = def ? `<kbd>E</kbd><span>${esc(def.verb)}</span>` : "";
 }
@@ -451,7 +534,8 @@ function useStation(id: KgwStationId, walk: boolean): void {
   if (walk) scene.walkTo(id);
   openLeaf(null);
   hideFound();
-  if (id === "bell") { scene.ringBell(); playBell(); return; }
+  if (id === "bell") { scene.ringBell(); playBell(); bellRung(); return; } // KG10: three quick rings wake a note
+  if (id === "rack" && rack) { if (chestOpen) openChest(false); closeGuide(); focusTackle(id); rack.open(); paintPrompt(); return; } // P-WORLDS.KG10
   if (id === "craft" && craft) { if (chestOpen) openChest(false); scene.focusStation(id); craft.open(); paintPrompt(); return; } // P-WORLDS.KG4
   if ((id.startsWith("frame-") || id === "digital") && frames) { if (chestOpen) openChest(false); closeGuide(); scene.focusStation(id); frames.open(id); paintPrompt(); return; } // P-WORLDS.KG5
   if (id === "bench" && bench) { if (chestOpen) openChest(false); scene.focusStation(id); bench.open(); paintPrompt(); } // P-WORLDS.KG8
@@ -467,7 +551,7 @@ function goOutside(spot: KgwOutdoorSpot): void {
   const at = scene.spot(spot);
   scene.goOut({ ...at, act: spot === "fire" ? "meditate" : "supervise" });
   outside = spot;
-  if (spot === "fire") { showFireCard(); return; }
+  if (spot === "fire") { showFireCard(); fireStory(); return; }
   // the dock: the rod comes out and the fishing panel opens
   const stage = $v<HTMLElement>("[data-kgw-stage]");
   if (!stage) return;
@@ -476,9 +560,24 @@ function goOutside(spot: KgwOutdoorSpot): void {
     log: () => parseCatchLog(uiPrefs.getItem(FISH_KEY)),
     onCatch: (c) => uiPrefs.setItem(FISH_KEY, JSON.stringify(recordCatch(parseCatchLog(uiPrefs.getItem(FISH_KEY)), c, Date.now()))),
     onClose: () => { scene?.setRod(false); comeInside(); },
+    // P-WORLDS.KG10: the tackle on the line and the notes found on the dock (the carving shows after a few catches)
+    tackle: () => tackle, setTackle, night: () => true,
+    onClue: (id) => {
+      if (id === "dock-carving" && Object.values(parseCatchLog(uiPrefs.getItem(FISH_KEY))).reduce((n, e) => n + e.count, 0) < DOCK_CARVING_CATCHES) return;
+      clue(id);
+    },
   });
+  applyTackle();
   scene.setRod(true);
   fishing.open();
+}
+
+/** P-WORLDS.KG10: sitting by the lit fire for a while, the old angler's story comes back (one of the five notes). */
+function fireStory(): void {
+  window.clearTimeout(fireTimer);
+  fireTimer = 0;
+  if (outside !== "fire" || !scene?.fireLit()) return;
+  fireTimer = window.setTimeout(() => { fireTimer = 0; if (opened && outside === "fire" && scene?.fireLit()) clue("fire-story"); }, FIRE_STORY_MS);
 }
 
 function showFireCard(): void {
@@ -493,7 +592,7 @@ function showFireCard(): void {
       { id: "stand", label: "Stand up" },
     ],
   }], (_stepId, actionId) => {
-    if (actionId === "light" || actionId === "out") { scene?.fire(actionId === "light"); showFireCard(); return; }
+    if (actionId === "light" || actionId === "out") { scene?.fire(actionId === "light"); fireStory(); showFireCard(); return; }
     if (actionId === "music") { music?.open(); return; }
     comeInside();
   });
@@ -794,6 +893,7 @@ function onKey(e: KeyboardEvent): void {
     e.preventDefault(); e.stopPropagation();
     if (frames?.escape()) return; // P-WORLDS.KG5: the frame dialog
     if (music?.escape()) return; // P-WORLDS.KG7: the music dialog (the music keeps playing)
+    if (lureBench?.escape() || rodCraft?.escape() || rack?.escape()) return; // P-WORLDS.KG10: a step back, then the dialog
     if (fishing?.escape()) return; // P-WORLDS.KG7: the catch book, the catch card, then fishing itself
     if (bench?.escape()) return; // P-WORLDS.KG8: the forge dialog closes back to the bench's menu
     if (craft?.escape()) return; // P-WORLDS.KG4: the draft popup closes back to the guide's step
@@ -806,7 +906,7 @@ function onKey(e: KeyboardEvent): void {
     closeKgw();
     return;
   }
-  if (frames?.isOpen() || music?.isOpen() || fishing?.isOpen() || bench?.probe().forge.open) return; // KG5, KG7, KG8: a dialog has the keys
+  if (frames?.isOpen() || music?.isOpen() || fishing?.isOpen() || bench?.probe().forge.open || lureBench?.isOpen() || rodCraft?.isOpen() || rack?.isOpen()) return; // KG5, KG7, KG8, KG10: a dialog has the keys
   if (scene?.placing() && (k === "q" || k === "e")) { e.preventDefault(); scene.turnPlace(k === "q" ? -1 : 1); return; }
   if (k === "e" && near && scene?.mode() === "cabin" && !guide?.isOpen() && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); useStation(near, false); return; } // P-WORLDS.KG3
   if (scene?.mode() === "cabin" && WALK_KEYS[k] && !e.ctrlKey && !e.metaKey && !e.altKey) {
@@ -872,6 +972,7 @@ function mount(): void {
   if (forest) scene.setWorld(forest, eggs);
   scene.setAvatar(makeAvatar(tier));
   for (const id of FRAME_IDS) applyFrame(id); // P-WORLDS.KG5: the pictures hung before
+  applyTackle(); // P-WORLDS.KG10: the rods in the rack
   if (!framesRaf) framesRaf = window.requestAnimationFrame(tickFrames);
   paintCensus();
 }
@@ -923,6 +1024,7 @@ export function openKgw(): void {
   const src = $v("[data-kgw-source]");
   if (src) src.textContent = source;
   save = parseSave(uiPrefs.getItem(SAVE_KEY));
+  tackle = parseTackle(uiPrefs.getItem(TACKLE_KEY)); // P-WORLDS.KG10
   window.addEventListener("keydown", onKey, true);
   window.addEventListener("keyup", onKey, true);
   window.addEventListener("blur", onBlur);
@@ -965,6 +1067,13 @@ export function openKgw(): void {
     outside: () => outside,
     bench: () => bench?.probe() ?? null,
     load: () => load.level,
+    // P-WORLDS.KG10 (ADR-0715): the tackle save, the lure workshop, the rod maker and the rack
+    tackle: () => tackle,
+    lures: () => lureBench?.probe() ?? null,
+    rodCraft: () => rodCraft?.probe() ?? null,
+    rack: () => rack?.probe() ?? null,
+    // the sample grove only: find every old note at once, so a demo reaches the Leviathan lure without hours of play
+    findAllNotes: () => { for (const c of CLUES) tackle = findClue(tackle, c.id).save; setTackle(tackle); return tackle.secret; },
     // P-WORLDS.KG5 (ADR-0711): the frame dialog (open frame, tab, busy, hover buttons) and the saved pictures
     frameUi: () => ({ ...(frames?.probe() ?? { open: null, buttons: [], tab: null, busy: false }), saved: save.frames, digitalSec: save.digitalSec }),
     graph: () => ({ source, nodes: graph?.nodes.length ?? 0, edges: graph?.edges.length ?? 0 }),
@@ -980,6 +1089,8 @@ export function closeKgw(): void {
   frames?.close(); if (framesRaf) window.cancelAnimationFrame(framesRaf); framesRaf = 0; // P-WORLDS.KG5
   music?.close(); music?.stop(); fishing?.close(); fishing = null; outside = null; tickedAt = 0; // P-WORLDS.KG7
   bench?.close(); bench?.detach(); window.clearInterval(loadTimer); loadTimer = 0; load = LOAD_START; notice = null; // P-WORLDS.KG8 (an import keeps running)
+  lureBench?.close(); rodCraft?.close(); rack?.close(); window.clearTimeout(fireTimer); fireTimer = 0; bellRings = []; // P-WORLDS.KG10
+  uiPrefs.setItem(TACKLE_KEY, JSON.stringify(tackle));
   window.clearTimeout(saveTimer);
   uiPrefs.setItem(SAVE_KEY, JSON.stringify(save));
   window.removeEventListener("keydown", onKey, true);

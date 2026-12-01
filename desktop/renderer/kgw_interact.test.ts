@@ -6,7 +6,7 @@
 import { describe, expect, test } from "bun:test";
 import { KGW_STATIONS, nearestStation, stationDef, stationPrompt, type KgwStationId } from "./kgw_interact.ts";
 
-const ALL: KgwStationId[] = ["craft", "bench", "bell", "frame-1", "frame-2", "frame-3", "digital"];
+const ALL: KgwStationId[] = ["craft", "bench", "bell", "frame-1", "frame-2", "frame-3", "digital", "rack"];
 
 describe("nearestStation", () => {
   test("picks the nearest spot within its radius", () => {
@@ -52,6 +52,8 @@ describe("stationDef", () => {
   test("known ids resolve, unknown ones are null", () => {
     expect(stationDef("craft")?.label).toBe("Crafting table");
     expect(stationDef("digital")?.verb).toBe("Set up the slideshow");
+    expect(stationDef("rack")?.label).toBe("Rod rack");
+    expect(stationDef("rack")?.radius).toBe(stationDef("bench")?.radius);
     expect(stationDef("nope")).toBeNull();
     expect(stationDef("")).toBeNull();
   });

@@ -5,7 +5,7 @@
 // no three). The cabin's workshop stations (the crafting table, the workbench, the bell and the wall frames), which one
 // the avatar stands at, and the one-line prompt the world shows for it.
 
-export type KgwStationId = "craft" | "bench" | "bell" | "frame-1" | "frame-2" | "frame-3" | "digital";
+export type KgwStationId = "craft" | "bench" | "bell" | "frame-1" | "frame-2" | "frame-3" | "digital" | "rack";
 
 export interface KgwStationDef { id: KgwStationId; label: string; verb: string; radius: number; blurb: string }
 
@@ -21,6 +21,8 @@ export const KGW_STATIONS: readonly KgwStationDef[] = [
   { id: "frame-2", label: "Picture frame", verb: "Hang a picture", radius: WALL_R, blurb: "An empty frame waiting for a picture." },
   { id: "frame-3", label: "Picture frame", verb: "Hang a picture", radius: WALL_R, blurb: "An empty frame waiting for a picture." },
   { id: "digital", label: "Digital frame", verb: "Set up the slideshow", radius: WALL_R, blurb: "A frame that shows your pictures one after another." },
+  // P-WORLDS.KG10 (ADR-0715): the floor-standing rod rack in the workshop wing
+  { id: "rack", label: "Rod rack", verb: "Look at your rods", radius: TABLE_R, blurb: "The rods you made, standing ready." },
 ];
 
 const BY_ID = new Map<string, KgwStationDef>(KGW_STATIONS.map((d) => [d.id, d]));

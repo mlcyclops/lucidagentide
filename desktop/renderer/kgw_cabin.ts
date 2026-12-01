@@ -29,6 +29,11 @@
 // pale oak and rattan. The island parts merge into the same buckets; it adds two draw calls (the door's glass and
 // the string lights' bulbs).
 //
+// desktop/renderer/kgw_cabin.ts - P-WORLDS.KG10 (ADR-0715): a floor-standing rod rack (kgw_tackle_meshes.rackGeometry)
+// on the wing's front wall between its window and the right corner, facing the room; a station like the tables.
+// Its mount (rack-local, rackSlot() coordinates) is returned so the scene can stand the user's rods in it with the
+// cabin's own vertex-color material. The crate that stood in that corner now sits low under the right wall's window.
+//
 // Ported (MIT, license texts in THIRD-PARTY-NOTICES.md):
 // - wood() from glsl-studies construction/lib/04_tongue_and_groove_boards.glsl, Copyright (c) 2026 Gökay Aydoğan, MIT.
 // - wave() and the zinc spangle from glsl-studies construction/lib/06_lapped_corrugated_sheet.glsl, Copyright (c) 2026
@@ -41,6 +46,7 @@ import * as THREE from "three";
 import { BUMP_GLSL, NOISE3_GLSL, NOISE_GLSL } from "./kgw_noise.ts";
 import type { KgwStationId } from "./kgw_interact.ts";
 import type { KgwBox, KgwCabin, KgwCabinOptions, KgwCabinStyle, KgwSurfaceKind } from "./kgw_parts.ts";
+import { rackGeometry } from "./kgw_tackle_meshes.ts";
 import type { WorldKit } from "./viz_world_api.ts";
 
 /** The interior floor height above the ground (the piers or the stone footing). */
@@ -111,6 +117,11 @@ const BENCH_X = 5.7; // the workbench (2.0 x 0.7) against the wing's back wall
 const BENCH_Y = F + 0.86;
 const BELL_Z = -0.35; // on the wing's right wall
 const BELL_Y = F + 1.98; // the hanging point
+// P-WORLDS.KG10: the rod rack stands on the wing's front wall this far in from the right corner, right of the window
+// (u = -z on the right wall puts that wall's window at z +1.3); the crate sits low under that window, before the bell
+const RACK_X1 = 0.1;
+const CRATE_X = WX1 - 0.27;
+const CRATE_Z = 0.95;
 const WLAMP_X = 4.2; // the wall lantern on the wing's back wall, left of the pegboard (a frame hangs right of it)
 const WLAMP_Y = F + 1.78;
 const WLAMP_Z = -IZ + 0.3;
@@ -864,7 +875,21 @@ function starShape(ro: number, ri: number, n: number): THREE.Shape {
   return s;
 }
 
-export function buildCabin(kit: WorldKit, o: KgwCabinOptions): KgwCabin {
+/** P-WORLDS.KG10 (ADR-0715): the rod rack's mount. `group` is rack-local (rackSlot() coordinates, y 0 at the floor);
+ *  `headroom` is the rack-local height a rod may reach under the wing roof and `back` the rack-local z of the wall
+ *  behind it (a rod leaning back keeps its tip in front of that); `mesh()` wraps a vertex-colored geometry (position,
+ *  normal, color) in the cabin's material, picking as the "rack" station. The caller owns the geometry. */
+export interface KgwCabinRack {
+  readonly group: THREE.Group;
+  readonly headroom: number;
+  readonly back: number;
+  mesh(g: THREE.BufferGeometry): THREE.Mesh;
+}
+
+/** The cabin as buildCabin makes it: the shared KgwCabin plus the rod rack's mount (KG10). */
+export type KgwCabinBuilt = KgwCabin & { readonly rack: KgwCabinRack };
+
+export function buildCabin(kit: WorldKit, o: KgwCabinOptions): KgwCabinBuilt {
   const florida = o.style === "florida";
   const island = o.style === "island";
   const framed = florida || island; // sawn-lumber shells with painted trim (the Ozarks cabin is logs)
@@ -2134,6 +2159,12 @@ export function buildCabin(kit: WorldKit, o: KgwCabinOptions): KgwCabin {
   const WIN0 = -NIN; // how far a wall's inner surface stands into the room (the Ozarks logs bulge)
   const LOOM_GAIN = 1.7; // the threads glow past white so the bloom picks them up
   const loomMat = basic({ color: new THREE.Color("#7fd8ff").multiplyScalar(LOOM_GAIN), vertexColors: true });
+  // P-WORLDS.KG10 (ADR-0715): the rod rack's mount, its footprint, headroom and wall (set in the wing's build below)
+  const rackMount = new THREE.Group();
+  rackMount.name = "kgw-rack";
+  let rackFoot: KgwBox = { minX: WX1, maxX: WX1, minZ: IZ, maxZ: IZ };
+  let rackHead = 0;
+  let rackBack = 0;
   const bellPivot = new THREE.Group();
   bellPivot.name = "kgw-bell-pivot";
   const clapPivot = new THREE.Group();
@@ -2289,9 +2320,40 @@ export function buildCabin(kit: WorldKit, o: KgwCabinOptions): KgwCabin {
     pickBox(craftG, 1.24, 0.68, 0.12, 0, 0.34, lzl);
     surface("table", 1.2, 0.34, group, CRAFT_X, CRAFT_Y, CRAFT_Z + 0.2); // the edge in front of the loom
 
-    // ── a crate of odds and ends in the front right corner ──
-    put(rbox(0.5, 0.42, 0.45, 0.02, WX1 - 0.55, F + 0.21, 1.95), P.wood);
-    for (const y of [0.1, 0.32]) put(box(0.52, 0.05, 0.47, WX1 - 0.55, F + y, 1.95), P.woodDark);
+    // ── P-WORLDS.KG10 (ADR-0715): the rod rack on the wing's front wall, right of its window, facing the room ──
+    // Turned half round: a rack-local point (lx, ly, lz) lands at world (x0 - lx, ly, z0 - lz), so its width runs
+    // along the wall from the right corner toward the window and its back (-z) is to the wall (world +z). Its
+    // footprint comes from the geometry.
+    {
+      const rg = rackGeometry(o.tier);
+      geos.push(rg);
+      rg.computeBoundingBox();
+      const bb = rg.boundingBox ?? new THREE.Box3(new THREE.Vector3(-0.65, 0, -0.225), new THREE.Vector3(0.65, 1.6, 0.225));
+      rg.setAttribute("aSurf", new THREE.BufferAttribute(new Float32Array(rg.getAttribute("position").count).fill(K_WOOD + 0.25), 1));
+      // the rods lean back (RACK_LEAN) past the rack's top bar, so the rack stands a hand off the wall
+      const wallZ = IZ - WIN0 - 0.03, gap = 0.12;
+      const x0 = WX1 - WIN0 - RACK_X1 + bb.min.x, z0 = wallZ - gap + bb.min.z;
+      const xA = x0 - bb.max.x, xB = x0 - bb.min.x, frontZ = z0 - bb.max.z;
+      const lift = Math.max(0, -bb.min.y), h = bb.max.y + lift;
+      const fx = (xA + xB) / 2, fz = (frontZ + wallZ) / 2, fy = F + Math.min(1.0, h * 0.55); // the focal point
+      const rackG = station("rack", fx, fy, fz, fx, frontZ - 0.45, 0);
+      rackBack = bb.min.z - gap + 0.02;
+      rackMount.position.set(x0 - fx, F + lift - fy, z0 - fz);
+      rackMount.rotation.y = Math.PI;
+      rackG.add(rackMount);
+      const rm = new THREE.Mesh(rg, vcMat);
+      rm.name = "kgw-rack-frame";
+      rackMount.add(rm);
+      kit.outline(rm, INK);
+      pickBox(rackG, xB - xA, h, wallZ - frontZ, 0, F + h / 2 - fy, 0);
+      rackFoot = { minX: xA - 0.04, maxX: Math.min(WX1, xB + 0.04), minZ: frontZ - 0.04, maxZ: IZ };
+      // the wing roof's underside at the wall (it slopes down from the ridge at z 0 to the front wall's top)
+      rackHead = WRY - ((WRY - WTW) * wallZ) / HZ - 0.1 - (F + lift);
+    }
+
+    // ── a crate of odds and ends under the right wall's window ──
+    put(rbox(0.5, 0.42, 0.45, 0.02, CRATE_X - WIN0, F + 0.21, CRATE_Z), P.wood);
+    for (const y of [0.1, 0.32]) put(box(0.52, 0.05, 0.47, CRATE_X - WIN0, F + y, CRATE_Z), P.woodDark);
 
     // ── the brass bell on a bracket, the wing's right wall ──
     const wx = WX1 - WIN0, hx = wx - 0.3;
@@ -2453,7 +2515,8 @@ export function buildCabin(kit: WorldKit, o: KgwCabinOptions): KgwCabin {
     { minX: IX, maxX: HX, minZ: WDOOR_Z + DOOR_W / 2, maxZ: IZ }, // and in front of it
     { minX: BENCH_X - 1.05, maxX: BENCH_X + 1.05, minZ: -IZ, maxZ: -IZ + 0.04 + 0.7 + 0.2 }, // workbench, vise handle included
     { minX: CRAFT_X - 0.75, maxX: CRAFT_X + 0.75, minZ: CRAFT_Z - 0.45, maxZ: CRAFT_Z + 0.45 }, // crafting table
-    { minX: WX1 - 0.82, maxX: WX1, minZ: 1.7, maxZ: 2.2 }, // crate
+    { minX: CRATE_X - WIN0 - 0.27, maxX: WX1, minZ: CRATE_Z - 0.25, maxZ: CRATE_Z + 0.25 }, // crate, under the right window
+    rackFoot, // P-WORLDS.KG10: the rod rack
     { minX: 2.15, maxX: IX, minZ: -IZ, maxZ: -0.8 }, // bed
     { minX: 1.7, maxX: 2.7, minZ: 0.38, maxZ: 2.22 }, // table and both chairs
     { minX: -2.85, maxX: -0.28, minZ: -IZ, maxZ: -1.38 }, // stove or fireplace hearth, with the woodpile
@@ -2484,6 +2547,17 @@ export function buildCabin(kit: WorldKit, o: KgwCabinOptions): KgwCabin {
     chest,
     stations,
     frames,
+    rack: {
+      group: rackMount,
+      headroom: rackHead,
+      back: rackBack,
+      mesh(g: THREE.BufferGeometry): THREE.Mesh {
+        if (!g.hasAttribute("aSurf")) g.setAttribute("aSurf", new THREE.BufferAttribute(new Float32Array(g.getAttribute("position").count).fill(K_PLAIN), 1));
+        const m = new THREE.Mesh(g, vcMat);
+        m.userData.kgwStation = "rack" satisfies KgwStationId;
+        return m;
+      },
+    },
     ringBell(): void {
       bellT = 0;
       bellRings++;

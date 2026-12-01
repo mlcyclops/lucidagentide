@@ -13,10 +13,25 @@
 // vertices. With `motion` false nothing animates: the bobber rests, a cast lands at once, no ripples or droplets spawn,
 // a predator stands at its spot and a leaving or striking one is gone. The minimal tier keeps fewer ripples, fewer
 // droplets and coarser meshes.
+//
+// P-WORLDS.KG10 (ADR-0715): the tackle and the detailed fish. `setTackle` swaps the plain blank for the crafted rod
+// (`rodGeometry`, drawn at its own length from the hands along the hands-to-tip direction, reel side down, stretched
+// to the dipping tip so the line still leaves the bent tip) and hangs the equipped lure (`lureGeometry`) 0.25 m under
+// the bobber while the line is out, or on a short taut line under the tip when it is in. Geometry is cached per build
+// JSON; a changed build disposes the old one. The catch is the species' own mesh (`fishGeometry`, cached per species,
+// vertex colors), scaled by `fishLengthM` but at most 0.9 m on the line, head up, hung on a short line under the tip
+// and flopping in bursts (tail beats about the head, a curl and a twist), bigger fish harder. A monster is not lifted:
+// it surfaces broadside beside the dock for LIFT_T + 2 s at its full length (at most 4 m), rising and rolling with a
+// big splash, and sinks again (the Loch Ness Monster raises its neck). While a hooked fish is within 35% of the way
+// in, its darkened mesh swims just under the surface toward the rod with a slow tail sway. With `motion` false the
+// catch hangs still, a monster rests surfaced, and the lure hangs straight.
 
 import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
-import type { FishStyle, PredatorKind } from "./kgw_fishing_model.ts";
+import { fishGeometry, fishLengthM } from "./kgw_fish_meshes.ts";
+import { speciesById, type FishStyle, type PredatorKind } from "./kgw_fishing_model.ts";
+import type { LureBuild, RodBuild } from "./kgw_tackle.ts";
+import { lureGeometry, rodGeometry } from "./kgw_tackle_meshes.ts";
 import type { PerfTier } from "./perf_tier.ts";
 
 export type FishingBobber = "idle" | "nibble" | "bite" | "hooked";
@@ -39,14 +54,19 @@ export interface KgwFishingGfx {
   /** Throw the bobber from the tip to `to` (on the water), landing after `ms` with a plop ripple. */
   cast(to: THREE.Vector3, ms: number): void;
   bobber(state: FishingBobber): void;
-  /** The hooked fish: 1 out where the bobber landed, 0 at the rod; `tension` 0..1 straightens the line. */
-  fish(distance01: number, tension?: number): void;
+  /** The hooked fish: 1 out where the bobber landed, 0 at the rod; `tension` 0..1 straightens the line. With
+   *  `speciesId` its mesh shows just under the surface once it is within 35% of the way in. */
+  fish(distance01: number, tension?: number, speciesId?: string): void;
   splash(at: THREE.Vector3, size?: number): void;
   /** A predator: call "approach" every frame with the fish's spot (it swims in from open water and stops short of
    *  it), then "strike" (it lunges and takes the fish) or "leave" (it turns away and sinks out of sight). */
   predator(kind: PredatorKind, phase: FishingPredatorPhase, at: THREE.Vector3): void;
-  /** The catch comes up out of the water and swings under the rod tip for a few seconds. */
-  lift(color: number, size01: number): void;
+  /** The catch (species mesh, `lb` sets its length) comes up out of the water and flops under the rod tip for a few
+   *  seconds; `color` tints its glow, `size01` (0..1 within its species) livens the flop. A monster surfaces
+   *  beside the dock instead. */
+  lift(speciesId: string, color: number, size01: number, lb: number): void;
+  /** The rod's look (`null`: the plain blank) and the lure at the line end (`null`: none shown). */
+  setTackle(rod: RodBuild | null, lure: LureBuild | null): void;
   /** Where the bobber (or the hooked fish) is now; read only. */
   bobberAt(): THREE.Vector3;
   /** Take the cast in (no line, no bobber). `all` also drops the predator, the lifted fish and every ripple. */
@@ -66,6 +86,18 @@ const SPEED: Readonly<Record<PredatorKind, number>> = { alligator: 1.5, otter: 2
 /** How far short of the fish a predator waits (m). */
 const STOP_SHORT = 1.3;
 const LIFT_T = 3.2;
+/** A monster's time beside the dock (s). */
+const MONSTER_T = LIFT_T + 2;
+/** The longest catch shown on the line and the longest monster (m). */
+const LIFT_MAX_M = 0.9;
+const MONSTER_MAX_M = 4;
+/** How far under the bobber the lure hangs, and under the rod tip when the line is in (m). */
+const LURE_DROP = 0.25;
+const LURE_DANGLE = 0.35;
+/** The hooked fish shows under the surface inside this fraction of the way in. */
+const SWIM_NEAR = 0.35;
+/** How deep a surfaced monster's middle rides, as a fraction of its length (the rest of the back shows). */
+const MONSTER_RIDE: Readonly<Record<string, number>> = { "king-gator": 0.02, "goliath-grouper": 0.07, "tiger-shark": 0.05, "loch-ness": 0.06 };
 
 const RIPPLE_VS = /* glsl */`
 varying vec2 vUv; varying float vK;
@@ -125,6 +157,19 @@ function stream(seed: number): () => number {
 }
 
 const ease = (x: number): number => (x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x));
+const clamp01 = (x: number): number => (x > 0 ? (x < 1 ? x : 1) : 0);
+
+/** A typical weight for a species (the geometric middle of its range), for a hooked fish not yet weighed. */
+function typicalLb(id: string): number {
+  const f = speciesById(id);
+  return f ? Math.sqrt(Math.max(0.05, f.min) * Math.max(0.05, f.max)) : 2;
+}
+
+/** The fish's length in meters at `lb`, capped; a bad value falls back to a small fish. */
+function lengthOf(id: string, lb: number, cap: number): number {
+  const m = fishLengthM(id, Number.isFinite(lb) && lb > 0 ? lb : typicalLb(id));
+  return Math.min(cap, Number.isFinite(m) && m > 0.05 ? m : 0.35);
+}
 
 /** A part for a merged predator: position, normal and one vertex color, never indexed, no uvs. */
 function part(g: THREE.BufferGeometry, color: number): THREE.BufferGeometry {
@@ -216,8 +261,21 @@ export function createFishingGfx(scene: THREE.Scene, o: KgwFishingGfxOptions): K
   const rod = new THREE.Mesh(keepG(new THREE.CylinderGeometry(0.005, 0.016, 1, low ? 5 : 8, 1).translate(0, 0.5, 0)), rodMat);
   const reelMat = keepM(new THREE.MeshLambertMaterial({ color: 0x8c96a0, emissive: 0x101418 }));
   const reel = new THREE.Mesh(keepG(new THREE.CylinderGeometry(0.035, 0.035, 0.03, low ? 8 : 14).rotateZ(Math.PI / 2)), reelMat);
-  rodGroup.add(rod, reel);
+  // KG10: the crafted rod (its own blank, handle, reel, guides and wraps) replaces both when `setTackle` gives one
+  const emptyGeo = keepG(new THREE.BufferGeometry());
+  const craftedMat = keepM(new THREE.MeshLambertMaterial({ vertexColors: true, emissive: 0x060403 }));
+  const crafted = new THREE.Mesh<THREE.BufferGeometry, THREE.MeshLambertMaterial>(emptyGeo, craftedMat);
+  crafted.visible = false;
+  rodGroup.add(rod, reel, crafted);
   group.add(rodGroup);
+  let rodKey = "", rodGeo: THREE.BufferGeometry | null = null, rodLen = 2;
+
+  // ---- KG10: the lure, hanging from its line eye (vertex colors; the finish sets the glow)
+  const lureMat = keepM(new THREE.MeshLambertMaterial({ vertexColors: true }));
+  const lure = new THREE.Mesh<THREE.BufferGeometry, THREE.MeshLambertMaterial>(emptyGeo, lureMat);
+  lure.visible = false;
+  group.add(lure);
+  let lureKey = "", lureGeo: THREE.BufferGeometry | null = null;
 
   // ---- the line: two crossed ribbons along a quadratic sag
   const lineVerts = (LINE_SEG + 1) * 4;
@@ -306,23 +364,44 @@ export function createFishingGfx(scene: THREE.Scene, o: KgwFishingGfxOptions): K
   group.add(drops);
   const dropList: Drop[] = [];
 
-  // ---- the lifted catch: a body and a tail, tinted per species
-  const liftMat = keepM(new THREE.MeshLambertMaterial({ color: 0x8899aa }));
-  const liftGeo = keepG((() => {
-    const body = new THREE.SphereGeometry(1, ws, hs).scale(0.055, 0.25, 0.11);
-    // the tail fin widens away from the body (the head is up, on the line)
-    const tail = new THREE.ConeGeometry(0.09, 0.14, 3).scale(0.25, 1, 1).translate(0, -0.29, 0);
-    const m = mergeGeometries([body.toNonIndexed(), tail.toNonIndexed()], false);
-    body.dispose();
-    tail.dispose();
-    if (!m) throw new Error("kgw_fishing_gfx: the catch's geometry did not merge");
-    return m;
-  })());
-  const liftFish = new THREE.Mesh(liftGeo, liftMat);
-  liftFish.visible = false;
-  group.add(liftFish);
+  // ---- KG10: the fish meshes, one geometry per species (built on first use; model +z is the head, +y the back)
+  const fishGeos = new Map<string, THREE.BufferGeometry>();
+  const fishGeo = (id: string): THREE.BufferGeometry => {
+    const hit = fishGeos.get(id);
+    if (hit) return hit;
+    const g = fishGeometry(id, o.tier);
+    fishGeos.set(id, g);
+    return g;
+  };
+  const catchMat = keepM(new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }));
+
+  // the lifted catch: the pivot is its head on the line (spin and swing); the wag group turns the head up and flops
+  // the tail about the head; the mesh hangs below it and twists about its own length
+  const liftPivot = new THREE.Group();
+  const liftWag = new THREE.Group();
+  const liftFish = new THREE.Mesh<THREE.BufferGeometry, THREE.MeshLambertMaterial>(emptyGeo, catchMat);
+  liftWag.add(liftFish);
+  liftPivot.add(liftWag);
+  liftPivot.visible = false;
+  group.add(liftPivot);
   let liftT = -1;
-  let liftScale = 1;
+  let liftLen = 0.3;
+  let flopK = 1;
+
+  // a monster: surfaces broadside beside the dock (yaw, then pitch, then roll about its length)
+  const monster = new THREE.Mesh<THREE.BufferGeometry, THREE.MeshLambertMaterial>(emptyGeo, catchMat);
+  monster.rotation.order = "YXZ";
+  monster.visible = false;
+  group.add(monster);
+  let monT = -1, monLen = 1, monId = "", monYaw = 0, monSank = false;
+  const monAt = new THREE.Vector3();
+
+  // the hooked fish near the rod: its mesh just under the surface, darkened by the water
+  const swimMat = keepM(new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide, color: 0x4a5866, transparent: true, opacity: 0.8 }));
+  const swim = new THREE.Mesh<THREE.BufferGeometry, THREE.MeshLambertMaterial>(emptyGeo, swimMat);
+  swim.visible = false;
+  group.add(swim);
+  let hookedId: string | null = null, swimId = "", swimLen = 0.3;
 
   // ---- state
   const tip = new THREE.Vector3(0, 1, 0);
@@ -343,6 +422,7 @@ export function createFishingGfx(scene: THREE.Scene, o: KgwFishingGfxOptions): K
 
   const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _ctl = new THREE.Vector3();
   const _t = new THREE.Vector3(), _s1 = new THREE.Vector3(), _s2 = new THREE.Vector3(), _q = new THREE.Quaternion();
+  const _rx = new THREE.Vector3(), _rz = new THREE.Vector3(), _rm = new THREE.Matrix4();
   const pts: THREE.Vector3[] = Array.from({ length: LINE_SEG + 1 }, () => new THREE.Vector3());
 
   /** The water point under the rod tip, a little out along the heading (where a reeled fish arrives). */
@@ -573,13 +653,30 @@ export function createFishingGfx(scene: THREE.Scene, o: KgwFishingGfxOptions): K
   // ---- per frame
   function layoutRod(): void {
     const k = out && bobState === "hooked" ? tension : out ? 0.08 : 0;
-    bentTip.copy(tip).addScaledVector(heading, 0.08 * k).addScaledVector(UP, -0.16 * k);
+    // a longer crafted rod dips further at its tip
+    const reach = rodGeo && butt ? rodLen / 2 : 1;
+    bentTip.copy(tip).addScaledVector(heading, 0.08 * k * reach).addScaledVector(UP, -0.16 * k * reach);
     if (!butt) { rodGroup.visible = false; return; }
     rodGroup.visible = rodOn;
     _a.subVectors(bentTip, butt);
     const len = _a.length();
     if (len < 1e-3) { rodGroup.visible = false; return; }
-    _q.setFromUnitVectors(UP, _a.multiplyScalar(1 / len));
+    _a.multiplyScalar(1 / len);
+    rod.visible = reel.visible = !rodGeo;
+    crafted.visible = !!rodGeo;
+    if (rodGeo) {
+      // local +y along the blank, local -z (the reel and guides) toward the water, stretched to the dipped tip
+      _rz.copy(UP).addScaledVector(_a, -_a.dot(UP));
+      if (_rz.lengthSq() < 1e-6) _rz.copy(heading).multiplyScalar(-1);
+      _rz.normalize();
+      _rx.crossVectors(_a, _rz);
+      _rm.makeBasis(_rx, _a, _rz);
+      crafted.position.copy(butt);
+      crafted.quaternion.setFromRotationMatrix(_rm);
+      crafted.scale.set(1, len / rodLen, 1);
+      return;
+    }
+    _q.setFromUnitVectors(UP, _a);
     rod.position.copy(butt);
     rod.quaternion.copy(_q);
     rod.scale.set(1, len, 1);
@@ -640,14 +737,18 @@ export function createFishingGfx(scene: THREE.Scene, o: KgwFishingGfxOptions): K
   }
 
   function layoutLine(): void {
-    const show = rodOn && (out || flying);
-    line.visible = show;
-    if (!show) return;
+    // out: tip to bobber; in: a short taut drop to the lifted catch's head or the dangling lure
+    const cast = rodOn && (out || flying);
+    const drop = rodOn && !cast && (liftPivot.visible || lure.visible);
+    line.visible = cast || drop;
+    if (!line.visible) return;
     _a.copy(bentTip);
-    _b.copy(bobAt);
-    if (bobState === "hooked" && !flying) _b.y = water - 0.02;
+    if (cast) {
+      _b.copy(bobAt);
+      if (bobState === "hooked" && !flying) _b.y = water - 0.02;
+    } else _b.copy(liftPivot.visible ? liftPivot.position : lure.position);
     const span = Math.hypot(_b.x - _a.x, _b.z - _a.z);
-    const taut = flying ? 0.85 : bobState === "hooked" ? Math.max(0, Math.min(1, tension)) : bobState === "bite" ? 0.7 : 0.15;
+    const taut = drop ? 1 : flying ? 0.85 : bobState === "hooked" ? Math.max(0, Math.min(1, tension)) : bobState === "bite" ? 0.7 : 0.15;
     const sag = span * (0.03 + 0.18 * (1 - taut)) + (flying ? 0 : 0.15 * (1 - taut));
     _ctl.addVectors(_a, _b).multiplyScalar(0.5);
     _ctl.y = Math.min(_a.y, _b.y) + (Math.max(_a.y, _b.y) - Math.min(_a.y, _b.y)) * 0.35 - sag;
@@ -733,17 +834,81 @@ export function createFishingGfx(scene: THREE.Scene, o: KgwFishingGfxOptions): K
   function updateLift(h: number, motion: boolean): void {
     if (liftT < 0) return;
     liftT += h;
-    if (liftT > LIFT_T || !rodOn) { liftT = -1; liftFish.visible = false; return; }
-    // up out of the water in the first 0.4 s, then swinging under the tip
+    if (liftT > LIFT_T || !rodOn) { liftT = -1; liftPivot.visible = false; return; }
+    // up out of the water in the first 0.4 s (head first, the body still in the water), then swinging under the tip
     const u = motion ? Math.min(1, liftT / 0.4) : 1;
-    const hang = 0.32 * liftScale;
-    const near = nearPoint(_a);
-    _b.copy(bentTip).addScaledVector(UP, -0.45 - hang);
-    liftFish.position.lerpVectors(near, _b, ease(u));
-    const sw = motion ? Math.sin(liftT * 3.2) * 0.35 * Math.max(0.2, 1 - liftT / LIFT_T) : 0;
-    liftFish.rotation.set(0, motion ? liftT * 1.4 : 0.6, sw);
-    liftFish.scale.setScalar(liftScale);
-    liftFish.visible = true;
+    const L = liftLen;
+    nearPoint(_a).addScaledVector(UP, L * 0.5);
+    _b.copy(bentTip).addScaledVector(UP, -0.45);
+    liftPivot.position.lerpVectors(_a, _b, ease(u));
+    const decay = Math.max(0.25, 1 - liftT / LIFT_T);
+    liftPivot.rotation.set(0, motion ? liftT * 1.4 : 0.6, motion ? Math.sin(liftT * 3.2) * 0.3 * decay : 0);
+    // the flop: bursts of quick tail beats about the head, the body curling and twisting with them
+    const beat = liftT * (11 - 1.5 * (flopK - 1));
+    const amp = motion ? flopK * decay * (0.5 + 0.5 * Math.sin(liftT * 2.3) ** 2) : 0;
+    liftWag.rotation.set(-Math.PI / 2 + Math.abs(Math.sin(beat * 0.5)) * 0.24 * amp, Math.sin(beat) * 0.45 * amp, 0);
+    liftFish.position.set(0, 0, -0.5 * L);
+    liftFish.rotation.set(0, 0, Math.sin(beat * 0.5 + 1) * 0.35 * amp);
+    liftFish.scale.setScalar(L);
+    liftPivot.visible = true;
+  }
+
+  function updateMonster(h: number, motion: boolean): void {
+    if (monT < 0) return;
+    monT += h;
+    if (monT > MONSTER_T || !rodOn) { monT = -1; monster.visible = false; return; }
+    // up from the deep in the first second rolling upright, resting at the surface, then under again in the last 1.2 s
+    const L = monLen;
+    const rise = motion ? ease(monT / 1) : 1;
+    const sink = motion ? ease((monT - (MONSTER_T - 1.2)) / 1.2) : 0;
+    if (motion && sink > 0 && !monSank) { monSank = true; splash(monster.position, 1.6); }
+    const top = water - (MONSTER_RIDE[monId] ?? 0.06) * L;
+    const deep = water - 0.35 * L - 0.4;
+    const drift = motion ? monT * 0.22 : 0;
+    monster.position.set(
+      monAt.x + Math.sin(monYaw) * drift,
+      top - (top - deep) * Math.min(1, 1 - rise + sink) + (motion ? Math.sin(monT * 1.6) * 0.012 * L : 0),
+      monAt.z + Math.cos(monYaw) * drift,
+    );
+    const neck = monId === "loch-ness" ? -0.5 * rise * (1 - sink) : 0;
+    monster.rotation.set(neck - 0.3 * (1 - rise) + 0.3 * sink, monYaw, 1.1 * (1 - rise) + (motion ? Math.sin(monT * 1.3) * 0.2 : 0));
+    monster.scale.setScalar(L);
+    monster.visible = true;
+  }
+
+  function layoutLure(motion: boolean): void {
+    // hidden with no lure, no rod, or in the lifted catch's mouth
+    lure.visible = !!lureGeo && rodOn && (out || flying || !liftPivot.visible);
+    if (!lure.visible) return;
+    const tt = motion ? clock : 0;
+    if (out && !flying && bobState === "hooked") {
+      // in the fish's mouth, trailing away from the rod just under the surface
+      lure.position.set(bobAt.x, water - 0.06, bobAt.z);
+      lure.rotation.set(0, Math.atan2(bobAt.x - tip.x, bobAt.z - tip.z), 0);
+      return;
+    }
+    // hanging from its eye (local +z turned straight down), turning slowly about the line
+    if (out || flying) lure.position.copy(bobAt).addScaledVector(UP, -LURE_DROP);
+    else lure.position.copy(bentTip).addScaledVector(UP, -LURE_DANGLE).addScaledVector(heading, Math.sin(tt * 1.6) * 0.03);
+    lure.rotation.set(Math.PI / 2 + Math.sin(tt * 1.6) * 0.08, 0, tt * 0.7);
+  }
+
+  function updateSwim(motion: boolean): void {
+    const id = hookedId;
+    swim.visible = !!id && rodOn && out && !flying && bobState === "hooked" && fishK < SWIM_NEAR;
+    if (!id || !swim.visible) return;
+    if (id !== swimId) {
+      swim.geometry = fishGeo(id);
+      swimLen = lengthOf(id, typicalLb(id), speciesById(id)?.monster === true ? MONSTER_MAX_M : 2);
+      swimId = id;
+    }
+    // fades in over the first tenth of the way inside SWIM_NEAR; the head at the line, pointing at the rod
+    swimMat.opacity = 0.8 * clamp01((SWIM_NEAR - fishK) / 0.1);
+    const L = swimLen;
+    const yaw = Math.atan2(tip.x - bobAt.x, tip.z - bobAt.z);
+    swim.position.set(bobAt.x - Math.sin(yaw) * 0.5 * L, water - 0.05 - 0.14 * L, bobAt.z - Math.cos(yaw) * 0.5 * L);
+    swim.rotation.set(0, yaw + (motion ? Math.sin(clock * 3.4) * 0.2 : 0), motion ? Math.sin(clock * 1.9) * 0.08 : 0);
+    swim.scale.setScalar(L);
   }
 
   return {
@@ -756,6 +921,9 @@ export function createFishingGfx(scene: THREE.Scene, o: KgwFishingGfxOptions): K
         butt = (butt ?? new THREE.Vector3()).copy(b);
         const hx = t.x - b.x, hz = t.z - b.z, l = Math.hypot(hx, hz);
         if (l > 1e-3) heading.set(hx / l, 0, hz / l);
+        // a crafted rod reaches its own length along the hands-to-tip direction
+        const span = t.distanceTo(b);
+        if (rodGeo && span > 1e-3) tip.sub(b).multiplyScalar(rodLen / span).add(b);
       } else butt = null;
     },
     target(distance, v = new THREE.Vector3()) {
@@ -781,17 +949,60 @@ export function createFishingGfx(scene: THREE.Scene, o: KgwFishingGfxOptions): K
       rippleT = 0;
       if (state === "nibble" || state === "bite") ripple(castTo.x, castTo.z, state === "bite" ? 0.7 : 0.4, 1.2, state === "bite" ? 1 : 0.6);
     },
-    fish(distance01, t = 0.5) {
-      fishK = Math.max(0, Math.min(1, Number.isFinite(distance01) ? distance01 : 0));
+    fish(distance01, t = 0.5, speciesId) {
+      fishK = clamp01(Number.isFinite(distance01) ? distance01 : 0);
       tension = Math.max(0, Math.min(1.2, Number.isFinite(t) ? t : 0.5));
+      if (speciesId !== undefined) hookedId = speciesId || null;
     },
     splash,
     predator,
-    lift(color, size01) {
-      liftMat.color.setHex(color);
-      liftMat.emissive.setHex(color).multiplyScalar(0.22);
-      liftScale = 0.7 + 0.9 * Math.max(0, Math.min(1, size01));
+    lift(speciesId, color, size01, lb) {
+      const geo = fishGeo(speciesId);
+      catchMat.emissive.setHex(color).multiplyScalar(0.08);
+      if (speciesId && speciesById(speciesId)?.monster === true) {
+        // too big for any line: it surfaces broadside beside the dock, a little out from the rod
+        liftT = -1;
+        liftPivot.visible = false;
+        monster.geometry = geo;
+        monId = speciesId;
+        monLen = lengthOf(speciesId, lb, MONSTER_MAX_M);
+        _rx.crossVectors(heading, UP).normalize();
+        nearPoint(monAt).addScaledVector(heading, 0.6 + 0.3 * monLen).addScaledVector(_rx, 0.25 * monLen);
+        monYaw = Math.atan2(_rx.x, _rx.z);
+        monT = 0;
+        monSank = false;
+        splash(monAt, 2.5);
+        return;
+      }
+      monT = -1;
+      monster.visible = false;
+      liftFish.geometry = geo;
+      const full = lengthOf(speciesId, lb, Infinity);
+      liftLen = Math.min(LIFT_MAX_M, full);
+      // a fish too long for the line flops harder, and so does a big one of its kind
+      flopK = 1 + 0.8 * clamp01((full - LIFT_MAX_M) / 1.2) + 0.3 * clamp01(Number.isFinite(size01) ? size01 : 0.5);
       liftT = 0;
+    },
+    setTackle(r, l) {
+      const rk = r ? JSON.stringify(r) : "";
+      if (rk !== rodKey) {
+        rodKey = rk;
+        rodGeo?.dispose();
+        rodGeo = r ? rodGeometry(r, o.tier) : null;
+        crafted.geometry = rodGeo ?? emptyGeo;
+        rodLen = r && Number.isFinite(r.lengthM) && r.lengthM > 0.5 ? r.lengthM : 2;
+      }
+      const lk = l ? JSON.stringify(l) : "";
+      if (lk !== lureKey) {
+        lureKey = lk;
+        lureGeo?.dispose();
+        lureGeo = l ? lureGeometry(l, o.tier) : null;
+        lure.geometry = lureGeo ?? emptyGeo;
+        // glow and the Leviathan's moonstone light up in the dark; metal catches a little light
+        const e = lureMat.emissive.setHex(0x000000);
+        if (l && (l.finish === "glow" || l.kind === "leviathan")) e.setHex(l.accent).multiplyScalar(0.55);
+        else if (l?.finish === "metal") e.setHex(l.body).multiplyScalar(0.12);
+      }
     },
     bobberAt: () => bobAt,
     reset(all = false) {
@@ -802,10 +1013,14 @@ export function createFishingGfx(scene: THREE.Scene, o: KgwFishingGfxOptions): K
       bobState = "idle";
       tension = 0.3;
       fishK = 1;
+      hookedId = null;
+      swim.visible = false;
       if (all) {
         hidePredator();
         liftT = -1;
-        liftFish.visible = false;
+        liftPivot.visible = false;
+        monT = -1;
+        monster.visible = false;
         ripples.length = 0;
         dropList.length = 0;
         drops.visible = false;
@@ -819,16 +1034,25 @@ export function createFishingGfx(scene: THREE.Scene, o: KgwFishingGfxOptions): K
       if (out) layoutBobber(h, motion);
       bob.visible = out && rodOn;
       bob.position.copy(bobAt);
+      updateLift(h, motion);
+      updateMonster(h, motion);
+      layoutLure(motion);
+      updateSwim(motion);
       layoutLine();
       updatePredator(h, motion);
       updateRipples(h, motion);
       updateDrops(h, motion);
-      updateLift(h, motion);
     },
     dispose() {
       scene.remove(group);
       for (const g of geos) g.dispose();
       for (const m of mats) m.dispose();
+      for (const g of fishGeos.values()) g.dispose();
+      fishGeos.clear();
+      rodGeo?.dispose();
+      lureGeo?.dispose();
+      rodGeo = lureGeo = null;
+      rodKey = lureKey = "";
       for (const l of looks.values()) {
         for (const g of l.geos) g.dispose();
         for (const m of l.mats) m.dispose();
