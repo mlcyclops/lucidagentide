@@ -98,6 +98,14 @@ pub mod contact;
 // Profile photos (contract A): people's pictures, kept in state_dir/photos, named in hello and the `person` event.
 #[path = "meet_photos.rs"]
 pub mod photos;
+// SC-1c (docs/capacity/contract-sc1c-wire.md): own-network uploads and call records, own-network calls on the relay
+// side, and relay time checkpoints.
+#[path = "meet_ownnet_rec.rs"]
+pub mod ownnet_rec;
+#[path = "meet_ownnet_calls.rs"]
+pub mod ownnet_calls;
+#[path = "meet_ownnet_time.rs"]
+pub mod ownnet_time;
 
 pub const PEER_TIMEOUT: f64 = 40.0;
 pub const SESSION_TIMEOUT: f64 = 40.0;
@@ -679,6 +687,10 @@ pub struct State {
     /// In memory: where profile photos live (state_dir/photos), or the photos without a state folder (persisted
     /// state: ext["photos"]).
     photos: photos::Photos,
+    /// In memory: SC-1c 6's checkpoint signer and the checkpoints minted since start.
+    ont: ownnet_time::Ont,
+    /// In memory: SC-1c 10's kept hosts, bridge filters and link fields (persisted state: ext["ownnet_calls"]).
+    onc: ownnet_calls::Onc,
 }
 
 /// _empty_stage. `spotlight`: the peer everyone sees large ("" for none); `cohosts`: the co-organizers' principals.
@@ -691,6 +703,8 @@ fn empty_stage() -> Obj {
         ("hands", Value::Array(Vec::new())),
         ("spotlight", Value::from("")),
         ("cohosts", Value::Array(Vec::new())),
+        // SC-1c 10.9: the peer acting for a host cut off the relay (null when none)
+        ("acting_host", Value::Null),
     ])
 }
 
@@ -1063,7 +1077,10 @@ impl State {
 
     /// _stage_view: a copy of the room's stage as clients see it (an empty one when it has none).
     fn stage_view(&self, room: &str) -> Value {
-        Value::Object(self.stages.get(room).cloned().unwrap_or_else(empty_stage))
+        let mut view = self.stages.get(room).cloned().unwrap_or_else(empty_stage);
+        // SC-1c 10.2: the host's principal, also while the host is cut off and kept
+        view.insert("host_principal".into(), Value::from(self.onc_host_principal(room, &view)));
+        Value::Object(view)
     }
 
     /// _stage_view_ext: `stage_view` plus the wave-3 parts, each added by its slice only while it is active in this
@@ -1083,6 +1100,7 @@ impl State {
     /// _stage_event.
     fn stage_event(&mut self, room: &str, why: &str, by: &str, skip: Option<&str>) {
         self.pa_attend_roles(room);
+        self.onc_note_host(room);
         let event = obj([("type", Value::from("stage")), ("room", Value::from(room)), ("stage", self.stage_view_ext(room)), ("why", Value::from(why)), ("by", Value::from(by))]);
         self.broadcast(room, &event, skip);
         // API-1 revision 8 1.2 item 3: the presenter changed (joins and leaves are announced by their own route)
@@ -1116,8 +1134,20 @@ impl State {
     fn stage_drop(&mut self, peer: &Peer, why: &str, takeover: bool, by: &str) {
         let me = peer.peer_id.as_str();
         let next = self.next_host(&peer.room);
+        // SC-1c 10.2, 10.9: a host cut off (no leave) is kept by principal and an acting host stands in
+        let was_host = self.stage_host(&peer.room).as_deref() == Some(me);
+        let keep = was_host && !takeover && ownnet_calls::cut_why(why) && self.stages.contains_key(&peer.room);
+        let acting_was = self.stages.get(&peer.room).and_then(|s| s.get("acting_host")).cloned().unwrap_or(Value::Null);
+        let acting = if keep || !acting_was.is_null() { self.onc_acting(&peer.room) } else { Value::Null };
+        if keep {
+            self.onc.kept.insert(peer.room.clone(), peer.who.principal.clone());
+        }
         let Some(stage) = self.stages.get_mut(&peer.room) else { return };
         let mut changed = false;
+        if (keep || !acting_was.is_null()) && acting_was != acting {
+            stage.insert("acting_host".into(), acting);
+            changed = true;
+        }
         for key in ["presenter", "grant"] {
             if stage.get(key).map(|v| v.is_object() && entry_peer(v) == me).unwrap_or(false) {
                 stage.insert(key.into(), Value::Null);
@@ -1133,7 +1163,7 @@ impl State {
             }
         }
         if stage.get("host").and_then(Value::as_str) == Some(me) {
-            stage.insert("host".into(), if takeover { Value::Null } else { next });
+            stage.insert("host".into(), if takeover || keep { Value::Null } else { next });
             changed = true;
         }
         if stage.get("spotlight").and_then(Value::as_str) == Some(me) {
@@ -1530,8 +1560,12 @@ impl State {
             }
             let Some(p) = self.peers.get_mut(&id) else { continue };
             p.admission_pending = false;
+            self.onc_admitted(&id);
             let host_here = self.stage_host(room).map(|h| self.peers.contains_key(&h)).unwrap_or(false);
-            if !host_here {
+            // SC-1c 10.2: a kept host's role waits for its principal
+            if self.onc.kept.contains_key(room) {
+                self.onc_rejoined(room, &id);
+            } else if !host_here {
                 // only waiting joiners were left
                 self.stage_mut(room).insert("host".into(), Value::from(id.clone()));
             }
@@ -1869,6 +1903,7 @@ impl State {
         self.sfu_left(peer, why);
         self.guests_left(peer, why);
         self.wa_left(peer, why);
+        self.onc_left(peer, why);
     }
 
     /// _wave3_room_empty: the last one left a room.
@@ -1880,6 +1915,7 @@ impl State {
         self.phone_room_empty(room);
         self.guests_room_empty(room);
         self.wa_room_empty(room);
+        self.onc_room_empty(room);
     }
 
     /// _wave3_prune: the periodic prune (and the one at load), before the relay's own retention.
@@ -1899,6 +1935,8 @@ impl State {
         self.ai_prune(now);
         self.trust_prune(now);
         self.photos_prune(now);
+        self.onr_prune(now);
+        self.onc_prune(now);
     }
 
     /// _wave3_each("may_join"): a slice may refuse a join (before any seat changes). `ext`: the join's body.
@@ -1914,6 +1952,7 @@ impl State {
     fn wave3_stay_created(&mut self, room: &str, who: &Identity, ext: &Obj) {
         self.sfu_stay_created(room, who, ext);
         self.ce_stay_created(room);
+        self.onc_stay_created(room, ext);
     }
 
     /// _wave3_cap: the room's people cap.
@@ -1944,6 +1983,8 @@ impl Hub {
         st.bridge_configure(s)?;
         st.pa_configure(s);
         st.ce_configure(s)?;
+        st.onr_configure(s)?;
+        st.ont_configure(s)?;
         st.wa_configure(s)
     }
 
@@ -1959,6 +2000,14 @@ impl Hub {
             st.guests_sweep();
         }
         st.wa_tick(pj::now());
+        // SC-1c 10.2: the media server's health, on its own thread
+        if let Some(cfg) = st.sfu_health_due(pj::now()) {
+            let hub = self.clone();
+            sfu::spawn("sfu-health", move || hub.sfu_health_run(cfg));
+        }
+        let now_ms = wall_ms();
+        st.onr_tick(now_ms);
+        st.ont_tick(now_ms);
         drop(st);
         self.wake();
     }
@@ -2268,6 +2317,8 @@ impl Hub {
             ph: phone::Phone::default(),
             sms: sms::Sms::default(),
             photos: photos::Photos::new(state_dir.as_deref()),
+            ont: Default::default(),
+            onc: Default::default(),
         };
         let hub = Hub { st: Mutex::new(st), cond: Condvar::new(), signer, links, state_dir, save_lock: Mutex::new(()), stop: AtomicBool::new(false), console_hooks: Mutex::new(None), denied_until: Mutex::new(HashMap::new()), gate: Mutex::new(None), cluster: std::sync::OnceLock::new() };
         if hub.state_dir.is_some() {
@@ -2524,6 +2575,8 @@ impl Hub {
         for (k, v) in self.pc_health_fields() {
             out.insert(k.into(), v);
         }
+        // SC-1c 10.2
+        out.insert("sfu".into(), Value::from(self.st.lock().sfu_health()));
         out
     }
 
@@ -2652,7 +2705,10 @@ impl Hub {
     /// slices add to the answer.
     fn join_held(&self, st: &mut State, room: &str, who: &Identity, address: &str, late_history: bool, ext: &Obj) -> R<Obj> {
         let client = m::client(ext.get("client"));
+        // SC-1c 10.2, 10.8: `call_id` and `merge` are checked, and a large call refused while the media server is down
+        let merge = self.onc_may_join(st, room, ext)?;
         let (mut out, peer_id) = self.join_locked(st, room, who, address, late_history, &client, ext)?;
+        self.onc_joined(st, room, &peer_id, merge.as_ref(), &mut out);
         st.info(format!(
             "join room={room} principal={} peer={peer_id} device={} device_label={} app={} version={} platform={}",
             who.principal,
@@ -2769,8 +2825,16 @@ impl Hub {
         st.seen(who);
         st.stage_mut(room);
         let host_here = st.stage_host(room).map(|h| st.peers.contains_key(&h)).unwrap_or(false);
-        if !pending && (was_host || !host_here) {
-            st.stage_mut(room).insert("host".into(), Value::from(peer_id.clone()));
+        // SC-1c 10.2, 10.9: while a cut host is kept only its principal takes the role back (the acting host clears);
+        // anyone else may change who acts
+        let mut acting_moved = false;
+        if !pending {
+            if st.onc.kept.contains_key(room) {
+                acting_moved = st.onc_rejoined(room, &peer_id);
+            } else if was_host || !host_here {
+                st.stage_mut(room).insert("host".into(), Value::from(peer_id.clone()));
+            }
+            st.onc_admitted(&peer_id);
         }
         // the organizer of the scheduled meeting in this room takes the host role
         let organizer = st.organizer_host(room, &peer_id);
@@ -2786,7 +2850,7 @@ impl Hub {
                 st.stage_event(room, "organizer", &who.principal, Some(&peer_id));
             } else if cohost {
                 st.stage_event(room, "cohost", &who.principal, Some(&peer_id));
-            } else if took_over && stage_before.as_ref().map(|b| *b != st.stage_view(room)).unwrap_or(false) {
+            } else if acting_moved || (took_over && stage_before.as_ref().map(|b| *b != st.stage_view(room)).unwrap_or(false)) {
                 st.stage_event(room, "join", &who.principal, Some(&peer_id));
             }
         }
@@ -2927,9 +2991,12 @@ impl Hub {
 
     pub fn link(&self, peer_id: &str, who: &Identity, data: &Obj, weak: Option<bool>) -> R<()> {
         let rtt = data.get("relay_rtt_ms");
+        // SC-1c 10.11: the own-network fields
+        ownnet_calls::link_fields(data)?;
         let mut st = self.st.lock();
         st.owned(peer_id, who)?;
         let room = st.peers[peer_id].room.clone();
+        st.onc_link(&room, &who.principal, data);
         st.report_weak(peer_id, weak);
         {
             let p = st.peers.get_mut(peer_id).expect("owned");
@@ -3237,6 +3304,8 @@ impl Hub {
     /// count as host in every room. Answers `{ok, stage}` (`sent` too for `react`).
     pub fn stage(&self, peer_id: &str, who: &Identity, action: Body, target: Body, up: Body, emoji: Body) -> R<Obj> {
         let action = match action {
+            // SC-1c 10.13: the own-network host routes
+            Some(Value::String(a)) if ownnet_calls::OWN_ACTIONS.contains(&a.as_str()) => return bad(ownnet_calls::OWN_ONLY),
             Some(Value::String(a)) if STAGE_ACTIONS.contains(&a.as_str()) => a.clone(),
             _ => return bad(format!("action must be one of {}", STAGE_ACTIONS.join(", "))),
         };
@@ -3266,7 +3335,9 @@ impl Hub {
             }
             // the host (and relay admins) alone name hosts and co-organizers; co-organizers have every other power
             let chief = st.stage_host(&room).as_deref() == Some(me.as_str()) || st.admins.contains(&who.principal);
-            let host = chief || st.pa_hosts(&room, &me);
+            // SC-1c 10.9: the acting host has every host power but `make_host` and `cohost`
+            let acting = st.stages.get(&room).and_then(|s| s.get("acting_host")).and_then(Value::as_str) == Some(me.as_str());
+            let host = chief || acting || st.pa_hosts(&room, &me);
             let mut other: Option<String> = None;
             if let Some(t) = target.filter(|t| !t.is_null() && t.as_str() != Some("")) {
                 let id = pj::py_str(t);
@@ -6655,7 +6726,7 @@ mod tests {
         let cy = who("cy@x", "cccccccccccccccc");
         let joined = h.join("ops", &cy, "", false, None).unwrap();
         let c = peer_of(&joined);
-        assert_eq!(keys(&joined), ["peer", "you", "members", "chat", "missed", "recording", "recording_notices", "admission_pending", "rseq", "options", "stage", "chat_stay", "chat_e2ee", "stay"]);
+        assert_eq!(keys(&joined), ["peer", "you", "members", "chat", "missed", "recording", "recording_notices", "admission_pending", "rseq", "options", "stage", "call", "chat_stay", "chat_e2ee", "stay"]);
         assert_eq!((&joined["members"], &joined["chat"], &joined["missed"], &joined["stage"]), (&json!([]), &json!([]), &json!({}), &Value::Null));
         assert_eq!((&joined["recording"], &joined["admission_pending"]), (&json!([a]), &json!(true)));
         assert_eq!(joined["recording_notices"][0]["on"], json!(true));
@@ -6759,7 +6830,7 @@ mod tests {
         let c = peer_of(&h.join("ops", &cy, "", false, None).unwrap());
         let a = peer_of(&h.join("ops", &ann, "", false, None).unwrap());
         let stage = act(&h, &b, &ben, "present", None).unwrap();
-        assert_eq!(keys(stage["stage"].as_object().unwrap()), ["host", "presenter", "grant", "requests", "hands", "spotlight", "cohosts"]);
+        assert_eq!(keys(stage["stage"].as_object().unwrap()), ["host", "presenter", "grant", "requests", "hands", "spotlight", "cohosts", "acting_host", "host_principal"]);
         assert_eq!(refusal(act(&h, &c, &cy, "present", None)), "409 BEN@X is presenting. Ask to present.");
         act(&h, &c, &cy, "request", None).unwrap();
         let granted = act(&h, &b, &ben, "grant", Some(&c)).unwrap();

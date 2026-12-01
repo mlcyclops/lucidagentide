@@ -120,6 +120,35 @@ pub(super) struct Sfu {
     /// time of the next check against seats, and whether one runs now
     next_sync: f64,
     syncing: bool,
+    /// SC-1c 10.2: the health check's next time (wall seconds), whether one runs now, the failures in a row and
+    /// whether the media server counts as down (three failures; one success clears it).
+    health_next: f64,
+    health_running: bool,
+    health_fails: u32,
+    health_down: bool,
+}
+
+/// SC-1c 10.2: the media server is checked this often (seconds); this many failures in a row make it `down`.
+const HEALTH_EVERY: f64 = 10.0;
+const HEALTH_FAILS: u32 = 3;
+
+/// SC-1c 10.2 (its own thread): a token can be issued and the LiveKit HTTP port answers (any HTTP status).
+fn healthy(cfg: &Cfg) -> bool {
+    let now = pj::now() as i64;
+    let claims = obj([("iss", Value::from(cfg.key.clone())), ("sub", Value::from("lucid-meet-relay")), ("nbf", Value::from(now - 10)), ("exp", Value::from(now + ADMIN_TTL))]);
+    if jwt(&claims, &cfg.secret).is_empty() {
+        return false;
+    }
+    let headers: [(&str, String); 0] = [];
+    let answered = if cfg.tls {
+        match &cfg.tls_client {
+            Some(tls) => meet_tls::https_request(tls, &cfg.host, cfg.port, CALL_TIMEOUT, "GET", "/", &headers, None, &|_: &[u8]| Ok(())),
+            None => return false,
+        }
+    } else {
+        meet_tls::http_request(&cfg.host, cfg.port, CALL_TIMEOUT, "GET", "/", &headers, None)
+    };
+    answered.is_ok()
 }
 
 /// The media server's room of one stay: `<relay room>.s<12 hex>` (SFU_ROOM_RE, full match).
@@ -609,6 +638,65 @@ impl State {
         Some(cfg)
     }
 
+    /// SC-1c 10.2: a health check is due (every HEALTH_EVERY, one at a time): the media server to check.
+    pub(super) fn sfu_health_due(&mut self, now: f64) -> Option<Arc<Cfg>> {
+        let cfg = self.sfu.cfg.clone()?;
+        if self.sfu.health_running || now < self.sfu.health_next {
+            return None;
+        }
+        self.sfu.health_next = now + HEALTH_EVERY;
+        self.sfu.health_running = true;
+        Some(cfg)
+    }
+
+    /// One check's result; true when it just made the media server `down`.
+    pub(super) fn sfu_health_note(&mut self, ok: bool) -> bool {
+        self.sfu.health_running = false;
+        if ok {
+            if self.sfu.health_down {
+                log_info("sfu health=ok");
+            }
+            self.sfu.health_fails = 0;
+            self.sfu.health_down = false;
+            return false;
+        }
+        self.sfu.health_fails += 1;
+        if !self.sfu.health_down && self.sfu.health_fails >= HEALTH_FAILS {
+            self.sfu.health_down = true;
+            log_warn(&format!("sfu health=down fails={}", self.sfu.health_fails));
+            return true;
+        }
+        false
+    }
+
+    /// SC-1c 10.2: `ok`, `down` or `none` (no media server).
+    pub(super) fn sfu_health(&self) -> &'static str {
+        match (&self.sfu.cfg, self.sfu.health_down) {
+            (None, _) => "none",
+            (Some(_), true) => "down",
+            (Some(_), false) => "ok",
+        }
+    }
+
+    /// The join would sit in a large call: the stay's mode, or the mode it would start.
+    pub(super) fn sfu_large_join(&self, room: &str, ext: &Obj) -> bool {
+        if self.stays.contains_key(room) {
+            self.sfu.media.get(room) == Some(&"sfu")
+        } else {
+            !self.sfu_why(room, ext.get("large") == Some(&Value::Bool(true))).is_empty()
+        }
+    }
+
+    /// The rooms whose stay runs on the media server.
+    pub(super) fn sfu_large_rooms(&self) -> Vec<String> {
+        self.sfu.media.iter().filter(|(_, m)| **m == "sfu").map(|(r, _)| r.clone()).collect()
+    }
+
+    #[cfg(test)]
+    pub(super) fn sfu_test_down(&mut self) {
+        self.sfu.health_down = true;
+    }
+
     fn sfu_seats(&self, room: &str) -> HashSet<String> {
         self.peers.values().filter(|p| p.room == room && !p.admission_pending).map(|p| identity(p, self.sfu_legacy(room))).collect()
     }
@@ -710,6 +798,16 @@ impl State {
 }
 
 impl Hub {
+    /// SC-1c 10.2 (its own thread, never under the lock): one health check; a media server that just went down moves
+    /// the members of its large calls to the fallback (`call_move`).
+    pub(super) fn sfu_health_run(&self, cfg: Arc<Cfg>) {
+        let ok = healthy(&cfg);
+        let down_now = self.st.lock().sfu_health_note(ok);
+        if down_now {
+            self.onc_sfu_down();
+        }
+    }
+
     /// _sfu_sync (its own thread): delete LiveKit rooms of stays this relay does not know (it restarted, or a delete was
     /// missed) and remove participants that are not a current seat of their stay.
     pub(super) fn sfu_sync(&self, cfg: Arc<Cfg>) {

@@ -15,6 +15,8 @@ type Route = fn(&mut Ctx) -> R<Obj>;
 /// the bytes that carry them are bounded by the worst JSON escaping: 12 bytes (a `\uXXXX\uXXXX` surrogate pair) per
 /// character, 243,000 bytes with the keys and the case, rounded up.
 const SUPPORT_TICKET_BODY_MAX: usize = 256 * 1024;
+/// SC-1c 8.1: `OWNNET_BODY_MAX`, an upload of own-network items.
+const OWNNET_BODY_MAX: usize = 16 * 1024 * 1024;
 
 fn get_route(path: &str) -> Option<Route> {
     let route: Route = match path {
@@ -110,6 +112,13 @@ fn get_route(path: &str) -> Option<Route> {
         },
         "/v1/room/history" => room_history,
         "/v1/room/captions" => room_captions,
+        // SC-1c 9.5: a call's record (`rec:` rows) for its participants and their archives
+        "/v1/calls/record" => |c: &mut Ctx| {
+            let who = c.who(false)?;
+            let session = c.q("session", "");
+            c.gate(&who, None, "", &session)?;
+            c.relay.hub.onr_calls_record(&who, &session, &c.q("call", ""), &c.q("after", "0"), &c.q("limit", "500"))
+        },
         // parity wave A
         "/v1/prefs" => |c: &mut Ctx| {
             let who = c.who(false)?;
@@ -361,6 +370,16 @@ fn post_route(path: &str) -> Option<Route> {
         "/v1/signal" => signal,
         "/v1/link" => link,
         "/v1/chat" => chat,
+        // SC-1c 8.1: what devices held while the relay was unreachable (16 MiB)
+        "/v1/chat/ownnet/upload" => |c: &mut Ctx| {
+            let (who, b, session) = session_gate_max(c, OWNNET_BODY_MAX)?;
+            c.relay.hub.onr_upload(&who, &session, &b)
+        },
+        // SC-1c 10.10: a bridge member's events from a side room into the main room
+        "/v1/ownnet/bridge" => |c: &mut Ctx| {
+            let (who, b, _) = peer_gate(c)?;
+            c.relay.hub.onc_bridge(&who, &b)
+        },
         "/v1/chat/edit" => |c: &mut Ctx| chat_change(c, false),
         "/v1/chat/delete" => |c: &mut Ctx| chat_change(c, true),
         "/v1/typing" => typing,
@@ -613,6 +632,10 @@ fn post_route(path: &str) -> Option<Route> {
         // wave3:files
         "/v1/files/start" => |c: &mut Ctx| {
             let (who, b) = conversation_gate(c)?;
+            // SC-1c 8.4: a stream of an uploaded own-network item
+            if b.contains_key("ownnet") {
+                return c.relay.hub.files_start_ownnet(&who, opt(&b, "session"), b.get("size"), b.get("e2ee"), b.get("ownnet"));
+            }
             c.relay.hub.files_start(&who, &pj::s(&b, "scope"), b.get("name"), b.get("size"), b.get("type"), opt(&b, "peer"), opt(&b, "session"), opt(&b, "with"), opt(&b, "channel"), b.get("e2ee"), b.get("clip"))
         },
         "/v1/files/chunk" => files_chunk,
@@ -1096,7 +1119,14 @@ fn inbox(c: &mut Ctx) -> R<Obj> {
     let after = m::py_int(&c.q("after", "0"))?;
     // NT-1 section 3.6: `wait` 1 to 25 seconds (the iPhone polls with 10)
     let wait = push::inbox_wait(&c.q("wait", "25"))?;
-    c.relay.hub.inbox(&session, &who, after, wait)
+    // SC-1c 6.2: `cpt`, the `t` of the newest checkpoint the device holds (0: none)
+    let cpt = c.q("cpt", "");
+    let cpt = if cpt.is_empty() { None } else { Some(m::py_int(&cpt)?) };
+    let mut answer = c.relay.hub.inbox(&session, &who, after, wait)?;
+    if let Some(cp) = cpt.and_then(|t| c.relay.hub.ont_checkpoint(Some(t))) {
+        answer.insert("checkpoint".into(), cp);
+    }
+    Ok(answer)
 }
 
 fn dm_history(c: &mut Ctx) -> R<Obj> {
@@ -1167,7 +1197,7 @@ fn link(c: &mut Ctx) -> R<Obj> {
         return m::bad("stats must be an object or null");
     }
     let get = |k: &str| b.get(k).cloned().unwrap_or(Value::Null);
-    let data = obj([
+    let mut data = obj([
         ("level", get("level")),
         ("reason", get("reason")),
         ("stats", stats),
@@ -1176,6 +1206,12 @@ fn link(c: &mut Ctx) -> R<Obj> {
         ("path", get("path")),
         ("proto", get("proto")),
     ]);
+    // SC-1c 10.11: the optional own-network fields, checked by the hub
+    for k in crate::meet_hub::ownnet_calls::LINK_FIELDS {
+        if let Some(v) = b.get(k) {
+            data.insert(k.to_string(), v.clone());
+        }
+    }
     let weak = m::weak(b.get("weak"))?;
     c.relay.hub.link(&peer, &who, &data, weak)?;
     Ok(obj([("ok", Value::Bool(true))]))
@@ -1530,6 +1566,10 @@ fn hello(c: &mut Ctx) -> R<Obj> {
     reply.insert("node".into(), s.cluster.as_ref().map_or(Value::Null, |k| Value::from(k.node.clone())));
     let version = (!s.state_dir.is_empty()).then(|| crate::meet_relays::version(std::path::Path::new(&s.state_dir))).flatten();
     reply.insert("directory_version".into(), version.map_or(Value::Null, Value::from));
+    // SC-1c 6.2: the relay's current time checkpoint (none while this relay cannot sign one)
+    if let Some(cp) = c.relay.hub.ont_checkpoint(None) {
+        reply.insert("checkpoint".into(), cp);
+    }
     Ok(reply)
 }
 

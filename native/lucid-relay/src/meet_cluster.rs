@@ -919,6 +919,29 @@ fn read_pulled(dir: &Path) -> Option<Pulled> {
 }
 
 /// Moved-aside state folders older than 30 days go (2.5).
+/// SC-1c 10.2: the call routes whose 503 names the call's fallback.
+const CALL_ROUTES: [&str; 5] = ["/v1/join", "/v1/events", "/v1/signal", "/v1/link", "/v1/stage"];
+
+/// SC-1c 10.2: the fallback of a call owned by `owner` under the directory held in `state_dir`: the owner node's
+/// `fallback` when the directory gives one, else the next node after the owner in MR-1 order (priority, then id),
+/// wrapping to the first; "" without a directory, an owner it lists, or another node.
+pub fn fallback_of(state_dir: &Path, owner: &str) -> String {
+    let held = crate::meet_relays::get(state_dir);
+    let Some(wire) = held.get("directory").filter(|w| w.is_object()) else { return String::new() };
+    let nodes = wire.get("directory").and_then(|d| d.get("nodes")).and_then(Value::as_array);
+    let named = nodes.into_iter().flatten().find(|n| n.get("id").and_then(Value::as_str) == Some(owner)).and_then(|n| n.get("fallback")).and_then(Value::as_str);
+    if let Some(f) = named.filter(|f| !f.is_empty()) {
+        return f.to_string();
+    }
+    let mut routes = crate::meet_relays::routes(wire);
+    routes.sort_by(|a, b| (a.priority, a.id.as_bytes()).cmp(&(b.priority, b.id.as_bytes())));
+    let Some(at) = routes.iter().position(|r| r.id == owner) else { return String::new() };
+    if routes.len() < 2 {
+        return String::new();
+    }
+    routes[(at + 1) % routes.len()].id.clone()
+}
+
 fn prune_aside(dir: &Path) {
     let Ok(rd) = std::fs::read_dir(dir) else { return };
     for e in rd.flatten() {
@@ -1066,14 +1089,32 @@ impl Cluster {
         matches!((method, path), ("GET", "/healthz") | ("GET", "/v1/relays") | ("GET", "/v1/crl"))
     }
 
-    fn refused_body(&self) -> Obj {
+    /// SC-1c 10.2: the call's fallback node seen from this node (`fallback_of` on the held directory).
+    pub fn fallback(&self) -> String {
+        fallback_of(&self.dir, &self.cfg.node)
+    }
+
+    /// SC-1c 10.2: wall ms until which this node owns its calls: its last successful witness renewal plus `lease_s`
+    /// (0 while it holds no renewal).
+    pub fn lease_until_ms(&self) -> i64 {
+        let Some(last) = self.lease.lock().last_renew else { return 0 };
+        let left = last + self.cfg.lease_s as f64 - self.now();
+        crate::codec::now_ms() as i64 + (left * 1000.0) as i64
+    }
+
+    fn refused_body(&self, path: &str) -> Obj {
         let (code, words) = self.not_serving();
         // a fenced node names the peer only once it has seen it active
         let active = match self.role() {
             Role::Fenced if self.now() - self.peer_seen.lock().0 > 3.0 * self.tick_s() => Value::Null,
             _ => Value::from(self.cfg.peer.node.clone()),
         };
-        obj([("ok", Value::Bool(false)), ("code", Value::from(code)), ("error", Value::from(words)), ("active", active)])
+        let mut out = obj([("ok", Value::Bool(false)), ("code", Value::from(code)), ("error", Value::from(words)), ("active", active)]);
+        // SC-1c 10.2: the call routes name the call's fallback
+        if CALL_ROUTES.contains(&path) {
+            out.insert("fallback".into(), Value::from(self.fallback()));
+        }
+        out
     }
 
     /// 2.4: the 503 a client route gets while this node does not serve people.
@@ -1081,7 +1122,7 @@ impl Cluster {
         if self.serving() || Cluster::exempt(method, path) {
             return None;
         }
-        Some((503, self.refused_body()))
+        Some((503, self.refused_body(path)))
     }
 
     /// 2.4: one client request: Err the 503 while this node does not serve people; a write (POST) is counted until
@@ -1094,7 +1135,7 @@ impl Cluster {
         let mut r = self.repl.lock();
         if !up || r.handover != Handover::Idle {
             drop(r);
-            return Err((503, self.refused_body()));
+            return Err((503, self.refused_body(path)));
         }
         if method == "GET" {
             return Ok(None);
@@ -1214,7 +1255,7 @@ impl Cluster {
         match path {
             "/v1/cluster/replica" => {
                 if self.role() != Role::Active || self.in_transit() {
-                    return Some(Answer::Json(503, self.refused_body()));
+                    return Some(Answer::Json(503, self.refused_body(path)));
                 }
                 let have = q("have").parse::<u64>().unwrap_or(0);
                 let wait = q("wait").parse::<u64>().unwrap_or(0).min(WAIT_MAX);
@@ -2376,7 +2417,12 @@ mod tests {
                 None => assert!(exempt, "{method} {path} was served"),
                 Some((status, body)) => {
                     assert!(!exempt, "{method} {path} was refused");
-                    assert_eq!((status, Value::Object(body)), (503, want.clone()), "{method} {path}");
+                    // SC-1c 10.2: the call routes also name the call's fallback ("" without a directory)
+                    let mut want = want.clone();
+                    if matches!(*path, "/v1/join" | "/v1/events" | "/v1/signal" | "/v1/link" | "/v1/stage") {
+                        want["fallback"] = json!("");
+                    }
+                    assert_eq!((status, Value::Object(body)), (503, want), "{method} {path}");
                 }
             }
             assert!(p.azure.admit(method, path).is_err() != exempt, "{method} {path}");

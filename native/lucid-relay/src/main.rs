@@ -92,6 +92,8 @@ mod ce_device_files;
 mod ce_device_log;
 #[cfg(test)]
 mod ce_device_vectors;
+#[cfg(test)]
+mod meet_ownnet_vectors;
 mod codec;
 mod collab;
 mod collab_auth;
@@ -186,6 +188,7 @@ mod meet_hub;
 mod meet_json;
 mod meet_license;
 mod meet_ops;
+mod meet_ownnet;
 mod meet_seats;
 mod meet_support;
 mod meet_time;
