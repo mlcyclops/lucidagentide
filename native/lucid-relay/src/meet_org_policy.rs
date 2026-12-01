@@ -41,11 +41,17 @@ const APPS_PREFIX: &str = "apps.";
 const TOP_KEYS: &[&str] = &[
     "v", "org", "label", "domains", "seq", "issued", "expires", "admins", "archive", "archive_reviewers", "apps",
     "workflows", "external_archives", "external_apps", "retention", "identity", "notify", "video", "ai", "storage", "sharing",
-    "lan_scope", "watch", "guests", "web_devices",
+    "lan_scope", "watch", "guests", "web_devices", "gifs",
 ];
 /// AW-1 section 2.1: `watch` is `allow` or `refuse` (absent means refuse).
 const WATCH_VALUES: &[&str] = &["allow", "refuse"];
 pub const WATCH_SHAPE: &str = "watch must be allow or refuse";
+/// GF-1 sections 2 and 6 (docs/gifs/contract.md in MeetingHubaddon): `gifs` is `{"giphy": "on" | "off"}`, with
+/// `rating` and an org GIPHY `key` only when on.
+const GIFS_KEYS: &[&str] = &["giphy", "rating", "key"];
+const GIFS_RATINGS: &[&str] = &["g", "pg", "pg-13", "r"];
+const GIFS_KEY_MAX: usize = 64;
+pub const GIFS_SHAPE: &str = "gifs must be {\"giphy\": \"on\" or \"off\"}, with a rating of g, pg, pg-13 or r and a GIPHY key only when on";
 /// BG-1 section 2.1: the camera background of the people the policy covers.
 const VIDEO_KEYS: &[&str] = &["background", "team_image", "change"];
 const VIDEO_BACKGROUNDS: &[&str] = &["none", "blur", "team"];
@@ -1235,6 +1241,27 @@ fn check_guests(v: &Value) -> Res<()> {
     Ok(())
 }
 
+/// GF-1 section 6: `giphy` on or off; `rating` (g, pg, pg-13, r) and `key` (1 to 64 ASCII letters and digits) only when on.
+fn gifs_ok(v: &Value) -> bool {
+    let Some(g) = v.as_object() else { return false };
+    if !g.keys().all(|k| GIFS_KEYS.contains(&k.as_str())) {
+        return false;
+    }
+    let on = match g.get("giphy").and_then(Value::as_str) {
+        Some("on") => true,
+        Some("off") => false,
+        _ => return false,
+    };
+    if !on && g.len() > 1 {
+        return false;
+    }
+    let rating_ok = g.get("rating").is_none_or(|r| r.as_str().is_some_and(|r| GIFS_RATINGS.contains(&r)));
+    let key_ok = g.get("key").is_none_or(|k| {
+        k.as_str().is_some_and(|k| !k.is_empty() && k.len() <= GIFS_KEY_MAX && k.bytes().all(|b| b.is_ascii_alphanumeric()))
+    });
+    rating_ok && key_ok
+}
+
 fn check_web_devices(v: &Value) -> Res<()> {
     let w = keys(v, WEB_DEVICES_KEYS, &[], "web_devices")?;
     if w.get("allow").is_some_and(|a| !a.is_boolean()) {
@@ -1426,6 +1453,11 @@ pub fn check_policy(policy: &Value, terms: &SignerTerms) -> Result<(), PolicyErr
     if let Some(w) = p.get("watch") {
         if !w.as_str().is_some_and(|w| WATCH_VALUES.contains(&w)) {
             return Err(bad(WATCH_SHAPE));
+        }
+    }
+    if let Some(g) = p.get("gifs") {
+        if !gifs_ok(g) {
+            return Err(bad(GIFS_SHAPE));
         }
     }
     if let Some(a) = p.get("ai") {
@@ -2791,15 +2823,17 @@ pub const WATCH_TOO_SOON: &str = "Apple Watch can be set by policy once every Hu
 pub const WA_TOO_SOON: &str = "Guest and web rules can be set by policy once every Hub and iPhone runs 0.98.3 or later";
 /// The WA-1 release of the Hub and the iPhone (reads `guests` and `web_devices`).
 const WA_CLIENTS: [(&str, &str); 2] = [("hub", "0.98.3"), ("ios", "0.98.3")];
-/// NT-1 section 3.9, BG-1 section 2.2, LS-1 section 2, AW-1 section 2.2 and WA-1 sections 3.5 and 7.1: each gated key, the Hub and
-/// iPhone releases that first read it (older devices refuse unknown keys), and the refusal.
-const CLIENT_GATES: [(&str, [(&str, &str); 2], &str); 6] = [
+pub const GIFS_TOO_SOON: &str = "GIPHY can be set by policy once every Hub and iPhone runs 0.99.9 or later";
+/// NT-1 section 3.9, BG-1 section 2.2, LS-1 section 2, AW-1 section 2.2, WA-1 sections 3.5 and 7.1 and GF-1 section 3: each gated
+/// key, the Hub and iPhone releases that first read it (older devices refuse unknown keys), and the refusal.
+const CLIENT_GATES: [(&str, [(&str, &str); 2], &str); 7] = [
     ("notify", [("hub", "0.97.0"), ("ios", "0.97.0")], NOTIFY_TOO_SOON),
     ("video", [("hub", "0.98.0"), ("ios", "0.98.0")], VIDEO_TOO_SOON),
     ("lan_scope", [("hub", "0.98.0"), ("ios", "0.98.0")], LAN_SCOPE_TOO_SOON),
     ("watch", [("hub", "0.98.1"), ("ios", "0.98.1")], WATCH_TOO_SOON),
     ("guests", WA_CLIENTS, WA_TOO_SOON),
     ("web_devices", WA_CLIENTS, WA_TOO_SOON),
+    ("gifs", [("hub", "0.99.9"), ("ios", "0.99.9")], GIFS_TOO_SOON),
 ];
 
 /// client_gate: a policy with a key in CLIENT_GATES is signed only once the relay's minimums (`min_client` and the
@@ -3819,6 +3853,43 @@ mod tests {
             for early in [json!({}), json!({"hub": "0.98.1"}), json!({"ios": "0.98.1"}), json!({"hub": "0.98.0", "ios": "0.98.1"}), json!({"hub": "0.98.1", "ios": "0.98.0"})] {
                 assert_eq!(client_gate(Some(&gated), &mins(early)).unwrap_err(), WATCH_TOO_SOON);
             }
+        }
+        // GF-1 sections 2, 3 and 6: gifs
+        for ok in [
+            json!({"giphy": "off"}),
+            json!({"giphy": "on"}),
+            json!({"giphy": "on", "rating": "pg-13"}),
+            json!({"giphy": "on", "rating": "r", "key": "AbC123xyz"}),
+            json!({"giphy": "on", "key": "k".repeat(64)}),
+        ] {
+            assert_eq!(check(json!({ "gifs": ok })), "");
+        }
+        for wrong in [
+            json!("on"),
+            json!({}),
+            json!({"giphy": "yes"}),
+            json!({"giphy": true}),
+            json!({"rating": "g"}),
+            json!({"giphy": "off", "rating": "g"}),
+            json!({"giphy": "off", "key": "abc"}),
+            json!({"giphy": "on", "rating": "PG"}),
+            json!({"giphy": "on", "rating": "nc-17"}),
+            json!({"giphy": "on", "key": ""}),
+            json!({"giphy": "on", "key": "k".repeat(65)}),
+            json!({"giphy": "on", "key": "abc-123"}),
+            json!({"giphy": "on", "key": 7}),
+            json!({"giphy": "on", "other": 1}),
+        ] {
+            assert_eq!(check(json!({ "gifs": wrong })), GIFS_SHAPE);
+        }
+        let mut g = base.clone();
+        g.insert("gifs".into(), json!({"giphy": "on", "rating": "g"}));
+        let gated = Value::Object(g);
+        for good in [json!({"hub": "0.99.9", "ios": "0.99.9"}), json!({"hub": "1.0.0", "ios": "1.2.0"})] {
+            assert_eq!(client_gate(Some(&gated), &mins(good)), Ok(()));
+        }
+        for early in [json!({}), json!({"hub": "0.99.9"}), json!({"hub": "0.99.8", "ios": "0.99.9"}), json!({"hub": "0.99.9", "ios": "0.99.8"})] {
+            assert_eq!(client_gate(Some(&gated), &mins(early)).unwrap_err(), GIFS_TOO_SOON);
         }
         // LS-1 section 2: lan_scope
         let scope = json!({"networks": ["10.0.0.0/8", "192.168.1.0/24", "100.64.0.0/10"], "ttl": 4, "anchors": ["192.168.1.10"]});
