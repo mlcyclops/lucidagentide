@@ -240,7 +240,9 @@ fn le24(b: &[u8], i: usize) -> Option<u32> {
     Some(u32::from(*b.get(i)?) | u32::from(*b.get(i + 1)?) << 8 | u32::from(*b.get(i + 2)?) << 16)
 }
 
-fn jpeg_size(b: &[u8]) -> Option<(u32, u32)> {
+/// A JPEG's (width, height) from its first frame header (SOF0 to SOF15), the bytes after the SOI marker read marker by
+/// marker; None when no frame header comes before the image data. Profile photos (meet_photos.rs) use it too.
+pub(crate) fn jpeg_size(b: &[u8]) -> Option<(u32, u32)> {
     let mut i = 2;
     loop {
         if *b.get(i)? != 0xff {

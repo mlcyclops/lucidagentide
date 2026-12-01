@@ -342,6 +342,7 @@
     "org-set": { title: "Put <name> in <org>?", body: ["<org>'s signed policy applies to them from their next connection."], button: ["Put in <org>", "Ask for approval"] },
     "org-move": { title: "Take <name> out of <org>?", body: ["<org>'s policy stops applying to them."], button: ["Ask for approval"], single: "Take out" },
     "profile-set": { title: "Change the title and department of <name>?", body: ["People in <name>'s organization see them on the contact card when it is on. A value from the identity provider replaces yours at its next sync."], button: ["Save"] },
+    "photo-remove": { title: "Remove the profile photo of <name>?", body: ["Their initials show instead in every Lucid app. They can choose a new photo in their own app."], button: ["Remove photo"] },
     "contact-card-on": { title: "Turn on contact cards for <org>?", body: ["People in <org> see each other's email, organization, title, department and Lucid phone number when they click a person."], button: ["Turn on"] },
     "contact-card-off": { title: "Turn off contact cards for <org>?", body: ["People in <org> no longer see each other's contact cards. Names, emails and organizations stay visible."], button: ["Turn off"] },
     "bridge-off": { title: "Turn off bridges for <org>?", body: ["Messages stop flowing to and from <platform list> now."], button: ["Turn off"] },
@@ -4298,9 +4299,11 @@
         el("h3", { id: "person-h", tabindex: "-1" }, u(nameOf(p))),
         el("p", { class: "id-line" }, el("span", { class: "id-label" }, W["dialog.id"]), code(p.principal)),
         profilePairs(p.profile),
+        pairs([["Photo", p.photo ? "Chosen by them" : MSG.none]]),
         el("div", { class: "page-head" },
           canWrite() ? btn("Put in an organization", () => orgSet(p, orgList)) : null,
           canWrite() ? btn("Change title and department", () => profileSet(p)) : null,
+          canWrite() && p.photo ? btn("Remove photo", () => photoRemove(p)) : null,
           canWrite() && p.org ? btn(fillText("Take out of <org>", { org: p.org.label || p.org.id }), () => orgRemove(p)) : null),
         dataTable({
           caption: "Devices", rows: devs, empty: MSG.noneYet, name: (dv) => dv.label || dv.device,
@@ -4382,6 +4385,14 @@
       fields: [{ kind: "text", key: "title", label: "Title", maxlength: "128", value: pr.title || "", note: "Leave empty to clear it." },
         { kind: "text", key: "department", label: "Department", maxlength: "128", value: pr.department || "", note: "Leave empty to clear it." }],
       run: (v) => post("meet/profile", { principal: p.principal, title: v.title, department: v.department }, { action: "meet.profile.set", target: p.principal }),
+    });
+  }
+  // Profile photos (meet_photos.rs): people choose their own in their apps; an admin can take one away.
+  function photoRemove(p) {
+    const name = p.name || p.principal;
+    confirmDialog({
+      dlg: "photo-remove", vals: { name }, name, id: p.principal, danger: true,
+      run: () => post("meet/profile/photo", { principal: p.principal, remove: true }, { action: "meet.profile.photo.remove", target: p.principal }),
     });
   }
   function orgRemove(p) {

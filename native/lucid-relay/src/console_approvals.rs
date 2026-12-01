@@ -121,6 +121,7 @@ fn summary(action: &str, target: &str, params: &Value) -> String {
         "meet.org.settings" if params.get("contact_card") == Some(&Value::Bool(true)) => format!("Turn on contact cards for {target}"),
         "meet.org.settings" => format!("Turn off contact cards for {target}"),
         "meet.profile.set" => format!("Change the title and department of {target}"),
+        "meet.profile.photo.remove" => format!("Remove the profile photo of {target}"),
         "meet.bridge.set" => format!("Change bridges for {target}"),
         "meet.holds.place" => "Place a legal hold".to_owned(),
         "meet.holds.release" => format!("Release the hold {target}"),

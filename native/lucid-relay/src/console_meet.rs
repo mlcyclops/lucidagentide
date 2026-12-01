@@ -56,7 +56,7 @@ const PEOPLE_STATES: [&str; 6] = ["online", "joined", "waiting", "approved", "in
 /// The 4.9 routes, each with its role (L1). GETs check the license themselves: the section reads in every state but
 /// none; CRL uploads, blocks, unblocks and hold placement are security actions that work in every state (2.4); bridge
 /// changes check the product themselves (turning a bridge off works in every state).
-pub static ROUTES: [RouteSpec; 61] = [
+pub static ROUTES: [RouteSpec; 62] = [
     // TH-1 6: the organization's brand for the guest portal and the web sign-in (meet_brand.rs); setting it needs the
     // product license, going back to the standard theme works in every state. The logo comes as JSON {type, data
     // (base64), remove}: console POSTs are JSON.
@@ -89,6 +89,9 @@ pub static ROUTES: [RouteSpec; 61] = [
     // contact cards (meet_contact.rs): an organization's switch, and a person's title and department (source admin)
     RouteSpec { method: "POST", path: "meet/organizations/settings", role: Role::Admin, action: "meet.org.settings", target: "org", stepup: true, need: Need::Product, security: false, keys: &["org", "contact_card", "reason"], body_max: 4096 },
     RouteSpec { method: "POST", path: "meet/profile", role: Role::Admin, action: "meet.profile.set", target: "principal", stepup: true, need: Need::Product, security: false, keys: &["principal", "title", "department", "remove"], body_max: 4096 },
+    // profile photos (meet_photos.rs): an admin takes a person's photo away (people set their own from their apps);
+    // taking something away works in every license state, like going back to the standard theme
+    RouteSpec { method: "POST", path: "meet/profile/photo", role: Role::Admin, action: "meet.profile.photo.remove", target: "principal", stepup: true, need: Need::Any, security: false, keys: &["principal", "remove"], body_max: 4096 },
     RouteSpec { method: "GET", path: "meet/signer", role: Role::Admin, action: "", target: "-", stepup: false, need: Need::Any, security: false, keys: &[], body_max: 0 },
     RouteSpec { method: "POST", path: "meet/crl", role: Role::Admin, action: "meet.crl", target: "-", stepup: true, need: Need::Any, security: true, keys: &["crl_pem"], body_max: m::BODY_MAX },
     RouteSpec { method: "POST", path: "meet/block", role: Role::Admin, action: "meet.block", target: "principal+device", stepup: true, need: Need::Any, security: true, keys: &["principal", "device", "hours", "reason"], body_max: 4096 },
@@ -616,6 +619,8 @@ impl MeetSection {
         let pending = relay.hub.admin_pending("", &who).map_err(from_hub)?;
         // contact cards (meet_contact.rs): {title?, department?, source: "idp" | "admin", at} per person
         let profiles = relay.hub.admin_profiles("", &who).map_err(from_hub)?.get("profiles").and_then(Value::as_object).cloned().unwrap_or_default();
+        // profile photos (meet_photos.rs): the sha256 of each person's current photo
+        let photos = relay.hub.admin_photos("", &who).map_err(from_hub)?;
         let directory = relay.hub.st.lock().directory.clone();
         let blocks = self.blocks.lock();
         let mut people: indexmap::IndexMap<String, Obj> = indexmap::IndexMap::new();
@@ -685,6 +690,7 @@ impl MeetSection {
                 let seated = gate.is_seated(&principal);
                 p.insert("seated".into(), Value::Bool(seated));
                 p.insert("profile".into(), profiles.get(&principal).cloned().unwrap_or(Value::Null));
+                p.insert("photo".into(), photos.get(&principal).cloned().unwrap_or(Value::Null));
                 Value::Object(p)
             })
             .collect();
@@ -929,6 +935,20 @@ impl MeetSection {
         let out = relay.hub.admin_set_profile("", &who, b.get("principal"), b.get("title"), b.get("department"), b.get("remove")).map_err(from_hub)?;
         let profile = out.get("profile").cloned().unwrap_or(Value::Null);
         Ok(SectionAnswer::Done { answer: json!({"ok": true, "profile": profile}), target: principal, detail: json!({"remove": remove}) })
+    }
+
+    /// POST meet/profile/photo {principal, remove: true}: a person's profile photo taken away on one admin's word
+    /// (meet_photos.rs); every app that could see the person hears it. People set their own photos from their apps.
+    fn profile_photo_remove(relay: &Relay, call: &SectionCall) -> Result<SectionAnswer, ApiError> {
+        let b = call.body;
+        let principal = m::principal(b.get("principal"));
+        if !principal.contains('@') {
+            return Err(invalid("name the person (their email)"));
+        }
+        let who = Self::who(relay, &call.caller.email)?;
+        let out = relay.hub.admin_remove_photo("", &who, b.get("principal"), b.get("remove")).map_err(from_hub)?;
+        let removed = out.get("removed") == Some(&Value::Bool(true));
+        Ok(SectionAnswer::Done { answer: json!({"ok": true, "photo": null, "removed": removed}), target: principal, detail: json!({"removed": removed}) })
     }
 
     fn block(&self, relay: &Relay, call: &SectionCall) -> Result<SectionAnswer, ApiError> {
@@ -1505,6 +1525,7 @@ impl ProductSection for MeetSection {
             ("POST", "meet/organizations") => self.org_set(&relay, call),
             ("POST", "meet/organizations/settings") => Self::org_settings(&relay, call),
             ("POST", "meet/profile") => Self::profile_set(&relay, call),
+            ("POST", "meet/profile/photo") => Self::profile_photo_remove(&relay, call),
             ("POST", "meet/crl") => {
                 let answer = self.run("meet.crl", call.body, &call.caller.email, true, call.t)?;
                 let sha = crate::codec::sha256_hex(pj::str_or(call.body.get("crl_pem")).as_bytes());

@@ -41,7 +41,8 @@ pub const TOP_FILES: [&str; 9] = ["state.json", "meet-seats.json", "push.secret"
 const MIRRORED_TOP: [&str; 2] = [crate::meet_brand::RELAY_FILES.doc, crate::meet_brand::RELAY_FILES.logo];
 /// The largest brand file a standby takes (the logo is at most 256 KiB, the document far less).
 const BRAND_MAX: u64 = crate::meet_brand::LOGO_MAX as u64;
-pub const SET_DIRS: [&str; 2] = ["files", "emoji"];
+/// The folders of the replica set: kept files, custom emoji images and profile photos (meet_photos.rs).
+pub const SET_DIRS: [&str; 3] = ["files", "emoji", "photos"];
 const RELAYS_FILE: &str = "relays.json";
 /// 2.3: the longest replica long-poll; a quiet relay answers this often.
 pub const WAIT_MAX: u64 = 25;
@@ -528,7 +529,7 @@ struct Entry {
     size: u64,
 }
 
-/// A file name the relay writes under `files/` or `emoji/` (never a temporary or partial one).
+/// A file name the relay writes under `files/`, `emoji/` or `photos/` (never a temporary or partial one).
 fn name_ok(name: &str) -> bool {
     !name.is_empty() && name.len() <= 128 && !name.starts_with('.') && !name.ends_with(".tmp") && !name.ends_with(".part") && name.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'_' | b'-'))
 }
@@ -1236,7 +1237,7 @@ impl Cluster {
     // ── the standby: pulling (2.3) ──
 
     /// One pull: ask with the generation this node has, then (under the transition lock, so no role change moves the
-    /// tree away meanwhile) copy every file whose hash differs, delete what is gone under `files/` and `emoji/`, and
+    /// tree away meanwhile) copy every file whose hash differs, delete what is gone under the SET_DIRS folders, and
     /// record `cluster-replica.json`, which only a complete pull writes.
     pub fn pull_once(&self, peer: &dyn Peer, wait: u64) -> Result<PullOutcome, String> {
         const BUSY: &str = "a role change is under way; nothing was copied";
@@ -2269,19 +2270,23 @@ mod tests {
         put(a, "files/fedcba9876543210fedcba9876543210", "file two");
         put(a, "files/fedcba9876543210fedcba9876543211.part", "uploading");
         put(a, "emoji/abc", "emoji");
+        let photo = format!("photos/{}.jpg", "ab".repeat(32));
+        put(a, &photo, "a profile photo");
         put(a, "releases.json", "{\"version\": \"0.99.0\"}");
         put(a, "release-history.json", "[]");
         put(a, "license.lic", "lab license");
         put(b, "meet-time.json", "azure time");
         put(b, "relays.json", "azure directory");
         put(b, "emoji/old", "gone on the active");
+        put(b, "photos/old.jpg", "a removed photo");
         let g0 = p.lab.scan();
         assert!(g0 > 1_700_000_000_000, "generations start at the clock");
         assert_eq!(p.lab.scan(), g0, "nothing changed");
         let peer = local(&p);
         let out = p.azure.pull_once(&peer, 0).unwrap();
-        assert_eq!(out, PullOutcome::Applied { generation: g0, fetched: 7, deleted: 1 });
-        for f in ["state.json", "push.secret", "files/0123456789abcdef0123456789abcdef", "files/fedcba9876543210fedcba9876543210", "emoji/abc", "releases.json", "release-history.json"] {
+        assert_eq!(out, PullOutcome::Applied { generation: g0, fetched: 8, deleted: 2 });
+        assert_eq!(read(b, "photos/old.jpg"), None);
+        for f in ["state.json", "push.secret", "files/0123456789abcdef0123456789abcdef", "files/fedcba9876543210fedcba9876543210", "emoji/abc", photo.as_str(), "releases.json", "release-history.json"] {
             assert_eq!(read(b, f), read(a, f), "{f}");
         }
         // per node: never copied, never deleted; no temporary file stays

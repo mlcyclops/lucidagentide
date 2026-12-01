@@ -1196,7 +1196,8 @@ impl State {
     }
 
     /// Settle invite `id` of `to` (`how`: answered, declined, missed or cancelled; `device`: the session's for answered
-    /// and declined, "" when the relay settled it): every session of `to` hears `invite_settled`. An answered ring is
+    /// and declined, "" when the relay settled it): every session of `to` and of the caller (`from`) hears
+    /// `invite_settled`. An answered ring is
     /// refunded; missed and cancelled queue the `missed` push after the answer grace.
     pub(super) fn nt_settle(&mut self, to: &str, id: &str, how: &str, device: &str, now: f64) {
         let Some(inv) = self.invites.get_mut(to).and_then(|l| l.iter_mut().find(|i| pj::text_of(i, "id") == id)) else { return };
@@ -1209,7 +1210,12 @@ impl State {
         }
         self.dirty = true;
         let event = obj([("type", Value::from("invite_settled")), ("id", Value::from(id)), ("room", Value::from(room)), ("how", Value::from(how)), ("device", Value::from(device))]);
-        self.tell(&[to.to_string()], &event, None);
+        // the caller hears it too (the same event), so a ring nobody answered ends on the caller's side as well
+        let mut told = vec![to.to_string()];
+        if !from.is_empty() && from != to {
+            told.push(from.clone());
+        }
+        self.tell(&told, &event, None);
         match how {
             "answered" => self.nt_refund(&from, to, id),
             "missed" | "cancelled" => self.pu.missed.push((now + ANSWER_GRACE, to.to_string(), id.to_string())),
@@ -3364,6 +3370,50 @@ mod tests {
         assert_eq!(hello["settled"][0].as_object().unwrap().keys().collect::<Vec<_>>(), ["id", "room", "how", "ts"]);
         assert!(hello["invites"].as_array().unwrap().iter().all(|i| i.get("settled").is_some()));
         assert!(h.join("r1", &desk, "", false, None).is_ok());
+    }
+
+    #[test]
+    fn the_caller_hears_every_settle_of_its_ring_too() {
+        let (h, _rx) = hub_on();
+        let (ann, ann_phone, ben, cy) = (who("ann@x", "aaaaaaaaaaaaaaaa"), who("ann@x", "bbbbbbbbbbbbbbbb"), who("ben@x", "dddddddddddddddd"), who("cy@x", "cccccccccccccccc"));
+        let sa = session(&h, &ann);
+        let sp = session(&h, &ann_phone);
+        let sb = session(&h, &ben);
+        let sc = session(&h, &cy);
+        let invite = |room: &str| invites(&h.invite(&sa, &ann, Some(&json!("ben@x")), Some(&json!(room)), None, None).unwrap())[0]["id"].as_str().unwrap().to_string();
+        // declined by ben: both of ann's sessions hear the same event ben's does
+        let one = invite("r1");
+        h.invite_settle(&sb, &ben, Some(&json!(one)), Some(&json!("declined"))).unwrap();
+        // each queue numbers its own events: compare all but `seq`
+        let unnumbered = |l: Vec<Value>| -> Vec<Value> {
+            l.into_iter()
+                .map(|mut e| {
+                    e.as_object_mut().unwrap().shift_remove("seq");
+                    e
+                })
+                .collect()
+        };
+        let theirs = unnumbered(events_of(&h, &sb, &ben, "invite_settled"));
+        assert_eq!(theirs.len(), 1);
+        for (sid, w) in [(&sa, &ann), (&sp, &ann_phone)] {
+            let told = events_of(&h, sid, w, "invite_settled");
+            assert_eq!(unnumbered(told.clone()), theirs, "{}", w.device);
+            assert_eq!((&told[0]["id"], &told[0]["how"], &told[0]["room"]), (&json!(one), &json!("declined"), &json!("r1")));
+        }
+        // nobody answers for 45 s: missed, to the caller as well
+        let two = invite("r2");
+        skew(&h, 46.0);
+        h.push_tick();
+        let told = events_of(&h, &sa, &ann, "invite_settled");
+        assert_eq!((told.len(), &told[1]["id"], &told[1]["how"], &told[1]["device"]), (2, &json!(two), &json!("missed"), &json!("")));
+        assert_eq!(events_of(&h, &sb, &ben, "invite_settled").len(), 2);
+        // ben answers by joining: answered, to the caller as well
+        let three = invite("r3");
+        h.join("r3", &ben, "", false, None).unwrap();
+        let told = events_of(&h, &sa, &ann, "invite_settled");
+        assert_eq!((&told[2]["id"], &told[2]["how"]), (&json!(three), &json!("answered")));
+        // nobody else hears it
+        assert!(events_of(&h, &sc, &cy, "invite_settled").is_empty());
     }
 
     #[test]

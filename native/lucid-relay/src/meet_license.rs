@@ -112,6 +112,8 @@ pub static GATE: &[(&str, &str, Class)] = &[
     ("GET", "/v1/admin/organizations", S),
     // contact cards (meet_contact.rs)
     ("GET", "/v1/admin/profiles", S),
+    // profile photos (meet_photos.rs)
+    ("GET", "/v1/people/photo", S),
     ("GET", "/v1/version", S),
     ("GET", "/v1/files/get", S),
     ("GET", "/v1/files/list", S),
@@ -152,6 +154,9 @@ pub static GATE: &[(&str, &str, Class)] = &[
     ("POST", "/v1/admin/organizations/settings", S),
     ("POST", "/v1/admin/profile", S),
     ("POST", "/v1/sso/c/profiles", S),
+    // profile photos (meet_photos.rs): a person's own, and an admin taking one away
+    ("POST", "/v1/profile/photo", S),
+    ("POST", "/v1/admin/profile/photo", S),
     ("POST", "/v1/relays", S),
     ("POST", "/v1/devices/add", S),
     ("POST", "/v1/sso/answer", S),

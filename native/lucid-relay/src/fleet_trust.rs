@@ -457,6 +457,8 @@ pub const FLEET_SCOPES: &[ScopeRow] = &[
     // a person's title and department is about people
     row("POST", "meet/organizations/settings", Health::Write, CONFIG_PEOPLE),
     row("POST", "meet/profile", Health::Write, PEOPLE),
+    // profile photos (meet_photos.rs): taking a person's photo away is about people
+    row("POST", "meet/profile/photo", Health::Write, PEOPLE),
     row("GET", "meet/bridge", Health::Refused, CONFIG_PEOPLE),
     row("GET", "meet/holds", Health::Refused, CONFIG_PEOPLE),
     row("GET", "meet/bridge/audit", Health::Refused, LOGS),
@@ -482,9 +484,10 @@ pub const FLEET_SCOPES: &[ScopeRow] = &[
 /// The TH-1 rows above, which the AC-2a step-up vector's 5.4 table does not list yet.
 #[cfg(test)]
 const TH1_ROWS: [(&str, &str); 4] = [("GET", "meet/brand"), ("POST", "meet/brand"), ("POST", "meet/brand/logo"), ("POST", "meet/brand/reset")];
-/// The contact card rows above (meet_contact.rs), which the AC-2a step-up vector's 5.4 table does not list yet.
+/// The contact card and profile photo rows above (meet_contact.rs, meet_photos.rs), which the AC-2a step-up vector's
+/// 5.4 table does not list yet.
 #[cfg(test)]
-const CONTACT_ROWS: [(&str, &str, &[&str]); 2] = [("POST", "meet/organizations/settings", CONFIG_PEOPLE), ("POST", "meet/profile", PEOPLE)];
+const CONTACT_ROWS: [(&str, &str, &[&str]); 3] = [("POST", "meet/organizations/settings", CONFIG_PEOPLE), ("POST", "meet/profile", PEOPLE), ("POST", "meet/profile/photo", PEOPLE)];
 
 pub fn scope_row(method: &str, path: &str) -> Option<&'static ScopeRow> {
     FLEET_SCOPES.iter().find(|r| r.method == method && r.path == path)

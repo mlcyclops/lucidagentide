@@ -2,7 +2,7 @@
 // caller, body and gate in the order the Python handler does, so the same request gets the same first refusal.
 
 use crate::meet::{self as m, run, Ctx, R, CAPTIONS_LIMIT_MAX};
-use crate::meet_hub::{ai, bridge, ce, files, parity, pc, push, E2EE_BODY_MAX, E2EE_ROSTER_BODY_MAX};
+use crate::meet_hub::{ai, bridge, ce, files, parity, pc, photos, push, E2EE_BODY_MAX, E2EE_ROSTER_BODY_MAX};
 use crate::meet_json::{self as pj, obj, Obj};
 use crate::meet_tls::{crl_path, read_bytes};
 use crate::meet_x509::pem_blocks;
@@ -167,6 +167,14 @@ fn get_route(path: &str) -> Option<Route> {
         "/v1/admin/profiles" => |c: &mut Ctx| {
             let who = c.who(false)?;
             c.relay.hub.admin_profiles(&c.q("session", ""), &who)
+        },
+        // profile photos (meet_photos.rs): a person's current photo by its digest, for any device of the relay
+        "/v1/people/photo" => |c: &mut Ctx| {
+            let who = c.who(false)?;
+            c.gate(&who, None, "", "")?;
+            let (headers, body) = c.relay.hub.people_photo(&c.q("sha256", ""))?;
+            c.raw = Some(m::Raw::Bytes(headers, body));
+            Ok(Obj::new())
         },
         "/v1/version" => |c: &mut Ctx| {
             let who = c.who(false)?;
@@ -384,6 +392,15 @@ fn post_route(path: &str) -> Option<Route> {
         "/v1/admin/profile" => |c: &mut Ctx| {
             let (who, b) = (c.who(false)?, c.body()?);
             c.relay.hub.admin_set_profile(&pj::s(&b, "session"), &who, b.get("principal"), b.get("title"), b.get("department"), b.get("remove"))
+        },
+        // profile photos (meet_photos.rs): the caller's own, and an admin taking one away
+        "/v1/profile/photo" => |c: &mut Ctx| {
+            let (who, b, session) = session_gate_max(c, photos::BODY_MAX)?;
+            c.relay.hub.profile_photo(&session, &who, b.get("jpeg"), b.get("remove"))
+        },
+        "/v1/admin/profile/photo" => |c: &mut Ctx| {
+            let (who, b) = (c.who(false)?, c.body()?);
+            c.relay.hub.admin_remove_photo(&pj::s(&b, "session"), &who, b.get("principal"), b.get("remove"))
         },
         "/v1/relays" => relays_post,
         "/v1/caption" => caption,

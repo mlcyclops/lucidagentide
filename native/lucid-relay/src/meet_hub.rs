@@ -95,6 +95,9 @@ pub mod trust;
 // Contact cards: people's titles and departments (identity provider or admin) and each organization's switch.
 #[path = "meet_contact.rs"]
 pub mod contact;
+// Profile photos (contract A): people's pictures, kept in state_dir/photos, named in hello and the `person` event.
+#[path = "meet_photos.rs"]
+pub mod photos;
 
 pub const PEER_TIMEOUT: f64 = 40.0;
 pub const SESSION_TIMEOUT: f64 = 40.0;
@@ -673,6 +676,9 @@ pub struct State {
     ph: phone::Phone,
     /// In memory: PH-1 revision 2's texting settings and outbound rate book (persisted state: ext["sms"]).
     sms: sms::Sms,
+    /// In memory: where profile photos live (state_dir/photos), or the photos without a state folder (persisted
+    /// state: ext["photos"]).
+    photos: photos::Photos,
 }
 
 /// _empty_stage. `spotlight`: the peer everyone sees large ("" for none); `cohosts`: the co-organizers' principals.
@@ -1892,6 +1898,7 @@ impl State {
         self.pc_prune(now);
         self.ai_prune(now);
         self.trust_prune(now);
+        self.photos_prune(now);
     }
 
     /// _wave3_each("may_join"): a slice may refuse a join (before any seat changes). `ext`: the join's body.
@@ -2260,6 +2267,7 @@ impl Hub {
             pr_writes: HashMap::new(),
             ph: phone::Phone::default(),
             sms: sms::Sms::default(),
+            photos: photos::Photos::new(state_dir.as_deref()),
         };
         let hub = Hub { st: Mutex::new(st), cond: Condvar::new(), signer, links, state_dir, save_lock: Mutex::new(()), stop: AtomicBool::new(false), console_hooks: Mutex::new(None), denied_until: Mutex::new(HashMap::new()), gate: Mutex::new(None), cluster: std::sync::OnceLock::new() };
         if hub.state_dir.is_some() {
@@ -3955,6 +3963,10 @@ impl Hub {
                     if let Some(card) = st.contact_card(&who.principal, p) {
                         entry.insert("card".into(), card);
                     }
+                    // meet_photos.rs: only when the person has a photo
+                    if let Some(sha) = st.photo_of(p) {
+                        entry.insert("photo".into(), Value::from(sha));
+                    }
                     Value::Object(entry)
                 })
                 .collect();
@@ -3970,6 +3982,9 @@ impl Hub {
             ]);
             if let Some(card) = st.contact_card(&who.principal, &who.principal) {
                 you.insert("card".into(), card);
+            }
+            if let Some(sha) = st.photo_of(&who.principal) {
+                you.insert("photo".into(), Value::from(sha));
             }
             let mut reply = obj([
                 ("session", Value::from(sid.clone())),

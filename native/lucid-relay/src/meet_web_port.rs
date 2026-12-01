@@ -30,13 +30,15 @@ const UNKNOWN: &str = "unknown path";
 /// POST /v1/chat/keys's limit: a web session's JSON body is read once, for its checks.
 const BODY_MAX: usize = 1024 * 1024;
 /// WA-1 section 7.4: the routes a web port session runs (`/w/v1/<path>` -> `/v1/<path>`), exact paths.
-const WEB_GET: [&str; 18] = [
+const WEB_GET: [&str; 19] = [
     "/v1/whoami", "/v1/inbox", "/v1/events", "/v1/dm/history", "/v1/channels", "/v1/channels/history", "/v1/room/captions", "/v1/files/get", "/v1/files/list", "/v1/chat/devices", "/v1/chat/keys", "/v1/chat/log", "/v1/crl",
     // TB-1 3.1 (a web session does not report held intermediates: 3.2 as amended)
     "/v1/ca/intermediates",
     "/v1/org/policy", "/v1/lobby", "/v1/lobby/wait", "/v1/emoji/file",
+    // profile photos (meet_photos.rs): members' web client shows them
+    "/v1/people/photo",
 ];
-const WEB_POST: [&str; 31] = [
+const WEB_POST: [&str; 32] = [
     "/v1/hello", "/v1/bye", "/v1/status", "/v1/dm", "/v1/dm/read", "/v1/react", "/v1/typing", "/v1/chat", "/v1/chat/edit", "/v1/chat/delete", "/v1/chat/event", "/v1/chat/devices", "/v1/chat/keys",
     "/v1/channels/post", "/v1/channels/read", "/v1/files/start", "/v1/files/chunk", "/v1/files/finish", "/v1/join", "/v1/leave", "/v1/signal", "/v1/ice", "/v1/stage", "/v1/sfu/token", "/v1/e2ee", "/v1/e2ee/keys",
     "/v1/e2ee/roster", "/v1/lobby/leave",
@@ -44,6 +46,8 @@ const WEB_POST: [&str; 31] = [
     "/v1/recording/consent",
     // PH-1 revision 3 (section 11.4): the web dialer, and declining an incoming phone call
     "/v1/phone/call", "/v1/invite/settle",
+    // profile photos (meet_photos.rs): a member sets or removes their own photo
+    "/v1/profile/photo",
 ];
 /// ...and the stage actions it may take (`lobby_*` only while its seat is the host).
 const WEB_STAGE: [&str; 7] = ["hand", "react", "mute", "present", "stop", "request", "cancel"];
