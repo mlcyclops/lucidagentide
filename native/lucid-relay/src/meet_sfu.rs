@@ -618,7 +618,8 @@ impl State {
         self.sfu.media.insert(room.to_string(), media);
         if media == "sfu" {
             // PH-1: a personal phone call's stay is the LiveKit room its caller is already in
-            let lk_room = self.phone_lk_room(room).unwrap_or_else(|| format!("{room}.s{}", pj::token_hex(6)));
+            // SC-1b: the 12 hex start with this relay's tag (its rooms on a region cluster shared under MR-2)
+            let lk_room = self.phone_lk_room(room).unwrap_or_else(|| format!("{room}.s{}{}", self.nodes.tag, pj::token_hex(3)));
             self.sfu.rooms.insert(room.to_string(), lk_room.clone());
             self.sfu.presenter.insert(room.to_string(), String::new());
             // SC-1b: the region's media node this stay is handed (sfu_why found one)
@@ -973,6 +974,10 @@ impl Hub {
             if !(stay_room(&name) || phone_room) || active.iter().any(|(_, lk)| *lk == name) {
                 continue;
             }
+            // SC-1b: a stay room another relay named (its tag) is never this relay's to delete
+            if stay_room(&name) && !name[name.len() - 12..].starts_with(self.st.lock().nodes.tag.as_str()) {
+                continue;
+            }
             if self.st.lock().sfu.rooms.values().any(|lk| *lk == name) {
                 continue;
             }
@@ -982,9 +987,14 @@ impl Hub {
             delete_room(cfg, &name, "unknown");
             deleted += 1;
         }
+        // SC-1b: in a region whose node was lost (or drained), a room its cluster cannot answer for lived on that node
+        let mut unanswered: Vec<(String, String)> = Vec::new();
         for (room, lk_room) in &active {
             let (status, answer) = call(cfg, "ListParticipants", &obj([("room", Value::from(lk_room.clone()))]), admin_video(lk_room));
             if status != Some(200) {
+                if moving && status.is_some() && self.st.lock().sfu.seen.contains(lk_room) {
+                    unanswered.push((room.clone(), lk_room.clone()));
+                }
                 continue;
             }
             // identity -> a SIP participant (LiveKit `kind` SIP, as its name or its number 3)
@@ -1011,6 +1021,11 @@ impl Hub {
             for who in extra {
                 remove_now(cfg, lk_room, &who, "not_a_seat");
                 removed += 1;
+            }
+        }
+        for (room, lk) in unanswered {
+            if self.sfu_move(&room, &lk) {
+                moved += 1;
             }
         }
         (removed, deleted, moved)
@@ -1280,16 +1295,21 @@ mod tests {
         assert!(!h.st.lock().sfu.format.contains_key("old"));
     }
 
-    /// A LiveKit RoomService on 127.0.0.1: ListRooms answers the names in `rooms`, every other method `{}`; each
-    /// method called is counted in `calls`.
+    /// A LiveKit RoomService on 127.0.0.1: ListRooms answers the names in `rooms`, ListParticipants on a room of
+    /// `broken` answers 503 (its node is gone), every other method `{}`; each call is logged in `calls` as
+    /// `<method> <room>`.
     fn fake_livekit(rooms: Arc<Mutex<Vec<String>>>, calls: Arc<Mutex<Vec<String>>>) -> u16 {
+        fake_livekit_with(rooms, calls, Arc::new(Mutex::new(Vec::new())))
+    }
+
+    fn fake_livekit_with(rooms: Arc<Mutex<Vec<String>>>, calls: Arc<Mutex<Vec<String>>>, broken: Arc<Mutex<Vec<String>>>) -> u16 {
         use std::io::{Read, Write};
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         std::thread::spawn(move || {
             for conn in listener.incoming() {
                 let Ok(mut s) = conn else { continue };
-                let (rooms, calls) = (rooms.clone(), calls.clone());
+                let (rooms, calls, broken) = (rooms.clone(), calls.clone(), broken.clone());
                 std::thread::spawn(move || {
                     let mut buf = Vec::new();
                     let mut chunk = [0u8; 4096];
@@ -1313,9 +1333,17 @@ mod tests {
                         buf.extend_from_slice(&chunk[..n]);
                     }
                     let method = head.split_whitespace().nth(1).unwrap_or_default().rsplit('/').next().unwrap_or_default().to_string();
-                    calls.lock().push(method.clone());
-                    let body = if method == "ListRooms" { serde_json::json!({"rooms": rooms.lock().iter().map(|n| serde_json::json!({"name": n})).collect::<Vec<_>>()}).to_string() } else { "{}".to_string() };
-                    let _ = s.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes());
+                    let asked: Value = serde_json::from_slice(&buf[head_end..]).unwrap_or(Value::Null);
+                    let room = asked.get("room").and_then(Value::as_str).unwrap_or_default().to_string();
+                    calls.lock().push(format!("{method} {room}"));
+                    let (status, body) = if method == "ListRooms" {
+                        ("200 OK", serde_json::json!({"rooms": rooms.lock().iter().map(|n| serde_json::json!({"name": n})).collect::<Vec<_>>()}).to_string())
+                    } else if method == "ListParticipants" && broken.lock().contains(&room) {
+                        ("503 Service Unavailable", "{\"code\": \"unavailable\"}".to_string())
+                    } else {
+                        ("200 OK", "{}".to_string())
+                    };
+                    let _ = s.write_all(format!("HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes());
                 });
             }
         });
@@ -1403,7 +1431,75 @@ mod tests {
         let again = h.join("big", &ann, "", false, Some(&large)).unwrap();
         assert_eq!(again["sfu"]["node"]["id"], "nd-a");
         assert_ne!(h.st.lock().sfu.rooms["big"], lk);
-        assert!(calls.lock().iter().any(|m| m == "ListRooms"));
+        assert!(calls.lock().iter().any(|m| m.starts_with("ListRooms")));
+    }
+
+    /// A placed stay on a node whose agent went silent (a crashed host): its cluster cannot answer for the room, and
+    /// the call moves like a drain; while every node reports, an unanswered room moves nothing.
+    #[test]
+    fn calls_on_a_lost_node_move() {
+        let (rooms, calls, broken) = (Arc::new(Mutex::new(Vec::new())), Arc::new(Mutex::new(Vec::new())), Arc::new(Mutex::new(Vec::new())));
+        let (pa, pb) = (fake_livekit_with(rooms.clone(), calls.clone(), broken.clone()), fake_livekit_with(rooms.clone(), calls.clone(), broken.clone()));
+        let h = Hub::new(None, &[], 168.0, 30.0, 365.0, None, Arc::new(LinkStats::new()));
+        {
+            let mut st = h.st.lock();
+            st.sfu.cfg = Some(Arc::new(Cfg { url: String::new(), host: String::new(), ..Cfg::test_plain() }));
+            st.nodes.test_media("nd-a", "default", &format!("ws://127.0.0.1:{pa}"), 500.0);
+            st.nodes.test_media("nd-b", "default", &format!("ws://127.0.0.1:{pb}"), 10.0);
+        }
+        let large = body(serde_json::json!({"large": true, "e2ee": true, "caps": ["peer_identity"]}));
+        let ann = seat("ann@x", "aaaaaaaaaaaaaaaa");
+        let a = h.join("big", &ann, "", false, Some(&large)).unwrap();
+        assert_eq!(a["sfu"]["node"]["id"], "nd-b");
+        let lk = h.st.lock().sfu.rooms["big"].clone();
+        rooms.lock().push(lk.clone());
+        let plan = h.st.lock().sfu_tick(pj::now()).unwrap();
+        h.sfu_sync(plan);
+        // the room's node stops answering for it, but every agent still reports: nothing moves
+        broken.lock().push(lk.clone());
+        h.st.lock().sfu_hold_sync(0.0);
+        let plan = h.st.lock().sfu_tick(pj::now()).unwrap();
+        assert!(plan.iter().all(|(_, moving)| !moving));
+        h.sfu_sync(plan);
+        assert_eq!(h.st.lock().peers.values().filter(|p| p.room == "big").count(), 1);
+        // nd-b's agent goes silent (its host crashed; LiveKit still lists the room): the call moves
+        h.st.lock().nodes.nodes.get_mut("nd-b").unwrap().health.as_mut().unwrap().at -= nodes::HEALTH_STALE + 1.0;
+        h.st.lock().sfu_hold_sync(0.0);
+        let plan = h.st.lock().sfu_tick(pj::now()).unwrap();
+        assert_eq!(plan.iter().map(|(c, m)| (c.node_id().to_string(), *m)).collect::<Vec<_>>(), [("nd-a".to_string(), true)]);
+        h.sfu_sync(plan);
+        assert_eq!(h.st.lock().peers.values().filter(|p| p.room == "big").count(), 0, "every seat dropped");
+        let again = h.join("big", &ann, "", false, Some(&large)).unwrap();
+        assert_eq!(again["sfu"]["node"]["id"], "nd-a", "the rejoin lands on a reporting node");
+    }
+
+    /// SC-1b, MR-2: a relay names its stay rooms with its tag and deletes only unknown rooms that carry it.
+    #[test]
+    fn a_relay_deletes_only_its_own_unknown_rooms() {
+        let (rooms, calls) = (Arc::new(Mutex::new(Vec::new())), Arc::new(Mutex::new(Vec::new())));
+        let port = fake_livekit(rooms.clone(), calls.clone());
+        let h = Hub::new(None, &[], 168.0, 30.0, 365.0, None, Arc::new(LinkStats::new()));
+        h.st.lock().sfu.cfg = Some(Arc::new(Cfg { url: format!("ws://127.0.0.1:{port}"), port, ..Cfg::test_plain() }));
+        let tag = h.st.lock().nodes.tag.clone();
+        assert!(tag.len() == 6 && tag.bytes().all(|c| c.is_ascii_hexdigit()));
+        let ann = seat("ann@x", "aaaaaaaaaaaaaaaa");
+        h.join("big", &ann, "", false, Some(&body(serde_json::json!({"large": true, "e2ee": true, "caps": ["peer_identity"]})))).unwrap();
+        let lk = h.st.lock().sfu.rooms["big"].clone();
+        assert!(stay_room(&lk) && lk[lk.len() - 12..].starts_with(&tag), "{lk}");
+        let other_tag = if tag == "000000" { "111111" } else { "000000" };
+        let (mine, theirs) = (format!("old.s{tag}abcdef"), format!("old.s{other_tag}abcdef"));
+        rooms.lock().extend([lk.clone(), mine.clone(), theirs.clone()]);
+        let plan = h.st.lock().sfu_tick(pj::now()).unwrap();
+        h.sfu_sync(plan);
+        let log = calls.lock().clone();
+        assert!(log.contains(&format!("DeleteRoom {mine}")), "{log:?}");
+        assert!(!log.iter().any(|c| c.contains(&theirs) && c.starts_with("DeleteRoom")), "another relay's room stays: {log:?}");
+        assert!(!log.contains(&format!("DeleteRoom {lk}")));
+        // the tag is kept across restarts
+        let d = crate::meet_tls::testpki::dir("tag");
+        let first = Hub::new(Some(d.clone()), &[], 168.0, 30.0, 365.0, None, Arc::new(LinkStats::new())).st.lock().nodes.tag.clone();
+        let second = Hub::new(Some(d), &[], 168.0, 30.0, 365.0, None, Arc::new(LinkStats::new())).st.lock().nodes.tag.clone();
+        assert_eq!(first, second);
     }
 
     #[test]

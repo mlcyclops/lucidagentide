@@ -317,6 +317,9 @@ fn redis_of(region: &str, v: &Value) -> Result<Obj, String> {
 /// The node registry (child of the hub's state: one lock).
 pub struct Nodes {
     file: Option<PathBuf>,
+    /// This relay's tag (6 hex, made once and kept in nodes.json): the first characters of the random part of every
+    /// LiveKit room it names, so relays sharing a region's cluster (MR-2) each delete only rooms of their own.
+    pub tag: String,
     /// relay.json `region` ("default" when not set): the region this relay places calls in.
     pub region: String,
     /// region -> the Redis a media node of that region joins (with its password).
@@ -337,6 +340,7 @@ impl Nodes {
         let file = state_dir.map(|d| d.join(FILE));
         let mut n = Nodes {
             file,
+            tag: String::new(),
             region: "default".into(),
             pools: HashMap::new(),
             drain_max: DRAIN_MAX_DEFAULT,
@@ -349,6 +353,10 @@ impl Nodes {
             nodes: IndexMap::new(),
         };
         n.load();
+        if n.tag.is_empty() {
+            n.tag = pj::token_hex(3);
+            n.save();
+        }
         n
     }
 
@@ -366,6 +374,10 @@ impl Nodes {
             log_warn(&format!("{} is not the node registry; starting without nodes", path.display()));
             return;
         };
+        let tag = pj::text_of(&o, "relay_tag");
+        if tag.len() == 6 && tag.bytes().all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c)) {
+            self.tag = tag;
+        }
         for (k, v) in o.get("codes").and_then(Value::as_object).into_iter().flatten() {
             if let Some(c) = Code::from_value(v) {
                 self.codes.insert(k.clone(), c);
@@ -382,6 +394,7 @@ impl Nodes {
         let Some(path) = &self.file else { return };
         let body = Value::Object(obj([
             ("v", Value::from(1)),
+            ("relay_tag", Value::from(self.tag.clone())),
             ("codes", Value::Object(self.codes.iter().map(|(k, c)| (k.clone(), c.to_value())).collect())),
             ("nodes", Value::Array(self.nodes.values().map(Node::to_value).collect())),
         ]));
@@ -471,11 +484,14 @@ impl Nodes {
         self.nodes.get(id)
     }
 
-    /// 2.2: `region` has a media node whose drain ran out (`drain_max_s`) or whose LiveKit stopped: the media sync
-    /// moves the calls whose room that cluster closed.
+    /// 2.2: `region` has a media node whose drain ran out (`drain_max_s`) or whose LiveKit stopped, or a serving one
+    /// that went silent (its agent unheard for HEALTH_STALE after it had reported: the host is lost): the media sync
+    /// moves the calls whose room that cluster closed or cannot answer for.
     pub fn moving(&self, region: &str, now: f64) -> bool {
         self.nodes.values().any(|n| {
-            n.region == region && n.role == "media" && n.state == NodeState::Draining && (now >= n.drain_since + self.drain_max || n.health.as_ref().is_some_and(|h| h.livekit == "stopped"))
+            let drained = n.state == NodeState::Draining && (now >= n.drain_since + self.drain_max || n.health.as_ref().is_some_and(|h| h.livekit == "stopped"));
+            let lost = n.state == NodeState::Serving && n.health.as_ref().is_some_and(|h| now - h.at > HEALTH_STALE);
+            n.region == region && n.role == "media" && (drained || lost)
         })
     }
 

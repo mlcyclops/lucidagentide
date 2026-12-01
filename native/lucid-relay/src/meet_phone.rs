@@ -488,7 +488,13 @@ impl State {
     }
 
     /// The SFU sync may delete this `lucid-phone_*` room: phone is on, no phone stay holds it, and it is ROOM_GRACE old.
+    /// SC-1b: a dial-in or outbound room this relay named carries its tag; another relay's is never its to delete.
     pub(super) fn phone_room_unheld(&self, lk_room: &str, created: f64) -> bool {
+        let rest = lk_room.strip_prefix(LK_PREFIX).unwrap_or(lk_room);
+        let named = rest.strip_prefix("dialin_").or_else(|| rest.strip_prefix("out_"));
+        if named.is_some_and(|r| !r.starts_with(self.nodes.tag.as_str())) {
+            return false;
+        }
         self.ph.cfg.is_some() && !self.ph.stays.values().any(|s| s.lk_room == lk_room) && pj::now() - created >= ROOM_GRACE
     }
 
@@ -532,7 +538,8 @@ impl State {
         }
         let pin = as_obj(self.meetings.get(room)).map(|m| pj::text_of(m, "phone_pin")).unwrap_or_default();
         let cell = Arc::new(Mutex::new(Rule::default()));
-        let lk_room = format!("{LK_PREFIX}dialin_{}", pj::token_hex(6));
+        // SC-1b: the relay's tag first, so a relay sharing the region's cluster never takes it for its own
+        let lk_room = format!("{LK_PREFIX}dialin_{}{}", self.nodes.tag, pj::token_hex(3));
         self.ph.stays.insert(room.to_string(), PhoneStay { kind: MEETING, lk_room: lk_room.clone(), owner: String::new(), callers: Vec::new(), rule: Some(cell.clone()), switched: false });
         log_info(&format!("phone armed room={room} dialin_room={lk_room}"));
         let (Some(cfg), Some(sfu)) = (self.ph.cfg.clone(), self.sfu_cfg()) else { return };
@@ -935,7 +942,7 @@ impl Hub {
                 while st.ph.stays.contains_key(&room) || st.stays.contains_key(&room) || st.rooms.contains_key(&room) {
                     room = new_room();
                 }
-                let lk_room = format!("{LK_PREFIX}out_{}", pj::token_hex(6));
+                let lk_room = format!("{LK_PREFIX}out_{}{}", st.nodes.tag, pj::token_hex(3));
                 st.ph.stays.insert(room.clone(), PhoneStay { kind: PERSONAL, lk_room, owner: who.principal.clone(), callers: Vec::new(), rule: None, switched: true });
                 (room, true)
             }
