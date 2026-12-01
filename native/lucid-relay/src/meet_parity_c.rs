@@ -1810,7 +1810,7 @@ impl State {
         for (id, who) in archives {
             if !pair.contains(&who.principal) && self.pc_archive_reads(&who, &pair) {
                 if let Some(s) = self.sessions.get_mut(&id) {
-                    push(&mut s.seq, &mut s.events, &s.bell, &told);
+                    s.put(&self.plog, &told);
                 }
             }
         }
@@ -3090,25 +3090,14 @@ impl Hub {
         }
         let org = who.orgs.first().cloned().unwrap_or_default();
         let mut st = self.st.lock();
-        let old: Vec<String> = st.sessions.values().filter(|s| s.who.principal == who.principal && s.who.device == who.device).map(|s| s.session_id.clone()).collect();
+        let old: Vec<String> = st.sessions_of(&who.principal).filter(|s| s.who.device == who.device).map(|s| s.session_id.clone()).collect();
         for id in old {
             st.end_session(&id, "replaced", false);
         }
-        let session = Session {
-            session_id: pj::token_urlsafe(12),
-            who: who.clone(),
-            since: pj::now(),
-            last_seen: pj::mono(),
-            seq: 0,
-            events: VecDeque::new(),
-            bell: Default::default(),
-            address: address.to_string(),
-            client: obj([("app", Value::from("service"))]),
-            waiters: 0,
-            active: true,
-        };
+        // a service hears no presence (SC-1a, meet_fanout.rs)
+        let session = Session::open(who, address, obj([("app", Value::from("service"))]), true, 0);
         let sid = session.session_id.clone();
-        st.sessions.insert(sid.clone(), session);
+        st.add_session(session);
         let hello = st.pc_hello();
         let reply = obj([
             ("principal", Value::from(who.principal.clone())),
@@ -3573,6 +3562,8 @@ impl Hub {
             let entry = if *on { Value::Object(obj([("id", Value::from(org.clone())), ("label", Value::from(label))])) } else { Value::Null };
             st.org_edits.insert(principal.clone(), entry);
             st.dirty = true;
+            // SC-1a: no presence event carries this change; hello's shared people lists are made again
+            st.people_changed();
         }
         log_info(&format!("sso_org_member principal={principal} org={org} on={}", if *on { "True" } else { "False" }));
         Ok(obj([("ok", Value::Bool(true))]))

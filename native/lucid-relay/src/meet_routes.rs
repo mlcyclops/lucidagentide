@@ -1512,11 +1512,12 @@ fn hello(c: &mut Ctx) -> R<Obj> {
     let client = m::client(b.get("client"));
     let active = crate::meet_hub::parse_active(b.get("active"), Some(true))?;
     let resume = b.get("resume").and_then(Value::as_str).unwrap_or("");
-    let mut reply = c.relay.hub.hello_resume(&who, &c.address, &client, active, resume)?;
+    let mut hello = c.relay.hub.hello_open(&who, &c.address, &client, active, resume)?;
+    let reply = &mut hello.reply;
     // TB-1 3.2: the device is seen (its `held` unchanged), so an app without TB-1 counts as not ready
     c.relay.hub.trust_seen(&who);
     // PH-1 section 5.3: the hello's `caps` (unknown ones ignored) and the caller's phone line
-    c.relay.hub.phone_hello(&who, b.get("caps"), &mut reply);
+    c.relay.hub.phone_hello(&who, b.get("caps"), reply);
     if let Some(info) = c.relay.outdated(&who, &client) {
         c.relay.note_outdated(&who, &info);
         reply.insert("update_required".into(), Value::Object(info));
@@ -1530,7 +1531,15 @@ fn hello(c: &mut Ctx) -> R<Obj> {
     reply.insert("node".into(), s.cluster.as_ref().map_or(Value::Null, |k| Value::from(k.node.clone())));
     let version = (!s.state_dir.is_empty()).then(|| crate::meet_relays::version(std::path::Path::new(&s.state_dir))).flatten();
     reply.insert("directory_version".into(), version.map_or(Value::Null, Value::from));
-    Ok(reply)
+    if c.web.is_some() {
+        // the web port writes its answers itself (with its own headers)
+        return Ok(hello.value());
+    }
+    // SC-1a: the people lists are written as text from the shared snapshot, never copied into values
+    let body = hello.text().into_bytes();
+    let headers = vec![("Content-Type", "application/json".to_string()), ("Cache-Control", "no-store".to_string()), ("Content-Length", body.len().to_string())];
+    c.raw = Some(m::Raw::Bytes(headers, body));
+    Ok(Obj::new())
 }
 
 /// MR-1 1.4: `POST /v1/relays` from an admin device: the wire `{directory, sig}` (plus the admin's `session`, when it

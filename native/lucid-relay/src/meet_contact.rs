@@ -57,6 +57,8 @@ impl State {
     }
 
     fn contact_mut(&mut self) -> &mut Obj {
+        // SC-1a: cards are in hello's shared people lists, and no event carries them
+        self.people_changed();
         let part = obj_mut(&mut self.ext, EXT);
         if !part.contains_key("v") {
             part.insert("v".into(), Value::from(1));

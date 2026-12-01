@@ -118,6 +118,29 @@ pub fn dumps(v: &Value) -> String {
     out
 }
 
+/// `dumps(v)` appended to `out`.
+pub fn dumps_into(v: &Value, out: &mut String) {
+    write_value(v, ", ", ": ", out);
+}
+
+/// `dumps` of an object some of whose values are text already written (SC-1a: hello's shared people lists): the
+/// value of a key `raw` names is its text there, every other value is written as `dumps` writes it.
+pub fn dumps_with_raw(o: &Obj, raw: &[(&str, &str)], out: &mut String) {
+    out.push('{');
+    for (i, (k, item)) in o.iter().enumerate() {
+        if i > 0 {
+            out.push_str(", ");
+        }
+        string_text(k, true, out);
+        out.push_str(": ");
+        match raw.iter().find(|(name, _)| *name == k.as_str()) {
+            Some((_, text)) => out.push_str(text),
+            None => write_value(item, ", ", ": ", out),
+        }
+    }
+    out.push('}');
+}
+
 /// json.dumps(v, separators=(",", ":")).
 pub fn dumps_compact(v: &Value) -> String {
     let mut out = String::new();

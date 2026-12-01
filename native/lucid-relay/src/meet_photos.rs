@@ -162,10 +162,8 @@ impl State {
             obj_mut(self.photos_ext_mut(), "unused").insert(old, f(now));
         }
         self.dirty = true;
-        let event = Arc::new(obj([("type", Value::from("person")), ("principal", Value::from(principal)), ("photo", sha.map_or(Value::Null, Value::from))]));
-        for s in self.sessions.values_mut() {
-            push(&mut s.seq, &mut s.events, &s.bell, &event);
-        }
+        // SC-1a: through the presence log, so a hello's people list from before it still meets it (meet_fanout.rs)
+        self.tell_people(Arc::new(obj([("type", Value::from("person")), ("principal", Value::from(principal)), ("photo", sha.map_or(Value::Null, Value::from))])));
         true
     }
 

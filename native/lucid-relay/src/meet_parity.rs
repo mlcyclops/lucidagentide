@@ -688,7 +688,7 @@ impl State {
     fn pa_tell_all(&mut self, event: &Obj) {
         let mut one = None;
         for s in self.sessions.values_mut() {
-            push(&mut s.seq, &mut s.events, &s.bell, shared(&mut one, event));
+            s.put(&self.plog, shared(&mut one, event));
         }
     }
 
@@ -1117,7 +1117,8 @@ mod tests {
     }
 
     fn inbox(h: &Hub, s: &str) -> Vec<Obj> {
-        h.st.lock().sessions[s].events.iter().map(Queued::answer).collect()
+        let st = h.st.lock();
+        st.sessions[s].heard(&st.plog)
     }
 
     fn peer_of(joined: &Obj) -> String {

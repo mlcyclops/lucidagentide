@@ -2873,11 +2873,8 @@ fn cli_run(argv: &[String], ask: &mut dyn FnMut(&str) -> String) -> Result<Strin
         }
         other => other,
     };
-    let directory: Obj = std::fs::read(Path::new(&s.state_dir).join("state.json"))
-        .ok()
-        .and_then(|raw| serde_json::from_slice::<Value>(&raw).ok())
-        .and_then(|v| v.get("directory").and_then(Value::as_object).cloned())
-        .unwrap_or_default();
+    // state.json with its SC-1a journal (a relay that stopped without a clean close leaves segments after it)
+    let directory: Obj = crate::meet_hub::journal::read_state(Path::new(&s.state_dir)).and_then(|v| v.get("directory").and_then(Value::as_object).cloned()).unwrap_or_default();
     let admins = s.admins.clone();
     crate::console_auth::run_offline(Path::new(&s.state_dir), cmd, &host, &|email: &str, anchor: &str| admin_ok(&admins, &directory, email, anchor))
 }
