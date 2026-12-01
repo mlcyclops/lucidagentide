@@ -7278,6 +7278,28 @@
    "sig": "MEUCICHjRmcZuzmI1ld49+N8ZJ9DTO0VhcM0LJ1ck0FIZrDhAiEAlUJbOtgcVNUCeTSk5rwFs6SZgN+036hAzYAQaEt96Ig="
   }
  ],
+ "registry": [
+  {
+   "allowed_domains": [
+    "acme.com"
+   ],
+   "id": "authentik",
+   "iss": "https://auth.acme.com/application/o/lucid/",
+   "kind": "authentik",
+   "org": "acme",
+   "sso_serial": "26b26345fe77957dd7b1c0e30ef6c77"
+  },
+  {
+   "allowed_domains": [
+    "acme.com"
+   ],
+   "id": "okta",
+   "iss": "https://acme.okta.com/oauth2/default",
+   "kind": "okta",
+   "org": "acme",
+   "sso_serial": "26b26345fe77957dd7b1c0e30ef6c77"
+  }
+ ],
  "results": [
   {
    "bytes_hex": "0000001a6c756369642d6d6565742d6d657267652d726573756c742d7631000002027b226f7267223a2261636d65222c2270726f7669646572223a2261757468656e74696b222c22726571756573745f736861323536223a2237653765376537653765376537653765376537653765376537653765376537653765376537653765376537653765376537653765376537653765376537653765222c22726573756c7473223a5b7b227072696e636970616c223a2270303030314061636d652e636f6d222c227374617465223a22626f756e64222c22737562223a2230303030303030312d303030302d343030302d383030302d303030303030303030303031222c22776f726473223a22227d2c7b227072696e636970616c223a226361726f6c4061636d652e636f6d222c227374617465223a2268656c64222c22737562223a2237623565346331302d616633642d346539632d393034312d336334643565366637303831222c22776f726473223a22227d2c7b227072696e636970616c223a2270303030324061636d652e636f6d222c227374617465223a2272656675736564222c22737562223a2230303030303030322d303030302d343030302d383030302d303030303030303030303032222c22776f726473223a2241757468656e74696b20646964206e6f7420636f6e6669726d2074686973206163636f756e74277320656d61696c2e2041736b20796f75722061646d696e6973747261746f722e227d5d7d",
@@ -7310,6 +7332,145 @@
    "sig": "MEQCICIgldOC7nCTtZ60wAmtJfIualPqb76YHQPehhycXTudAiAGDCF4izL7qwlh516VGyu5cE7rOl4PQjiYoju9QVSEHA=="
   }
  ],
+ "root_pem": "-----BEGIN CERTIFICATE-----\nMIIBhDCCASugAwIBAgICHBowCgYIKoZIzj0EAwIwKDEWMBQGA1UEAwwNTHVjaWQg\nTWVldCBDQTEOMAwGA1UECgwFTHVjaWQwHhcNMjUxMjAxMjM1NTAwWhcNMzAxMjAx\nMDAwMDAwWjAoMRYwFAYDVQQDDA1MdWNpZCBNZWV0IENBMQ4wDAYDVQQKDAVMdWNp\nZDBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABJtroF3xHt0IJhqA43xM+jGXu97V\nwG1OHXAlgW3xCyrjoS6cFam1IJ8cPfhR4uSgBBAjQAjcpzNVtfq0mJs4+/+jRTBD\nMBIGA1UdEwEB/wQIMAYBAf8CAQEwDgYDVR0PAQH/BAQDAgGGMB0GA1UdDgQWBBTg\n9KaMvb68Bf3JJbf5suV9+p1fpDAKBggqhkjOPQQDAgNHADBEAiA65dGXEnRnyAxz\nYZSTgh5iTh3ly/yu86p/JjBdGnNnTgIgIx4fqaiZrcSI1r0R18Uoh0X7AH1UBYtG\no9pWcXSulY8=\n-----END CERTIFICATE-----\n",
  "sso_cert_pem": "-----BEGIN CERTIFICATE-----\nMIICIzCCAcmgAwIBAgIQAmsmNF/neVfdexwOMO9sdzAKBggqhkjOPQQDAjAoMRYw\nFAYDVQQDDA1MdWNpZCBNZWV0IENBMQ4wDAYDVQQKDAVMdWNpZDAeFw0yNTEyMDEy\nMzU1MDBaFw0yNjAzMDIwMDAwMDBaMCkxFzAVBgNVBAMMDkx1Y2lkIE1lZXQgU1NP\nMQ4wDAYDVQQKDAVMdWNpZDBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABIMs3anb\nahXPtLd9RXfqmLQZ9dyrKYhXuLTMKKv7rUQvT/3R9khHzbNkd8hvXk1BWJNG1chB\nRZNo477+ET9ZImyjgdMwgdAwDAYDVR0TAQH/BAIwADAOBgNVHQ8BAf8EBAMCA4gw\nEwYDVR0lBAwwCgYIKwYBBQUHAwIwNgYDVR0RBC8wLYYSdXJuOmx1Y2lkLW1lZXQ6\nc3Nvhhd1cm46bHVjaWQtbWVldDpvcmc6YWNtZTAdBgNVHQ4EFgQUs0dREbQppUu/\nR4lJsUjgBc4pjcIwHwYDVR0jBBgwFoAU4PSmjL2+vAX9ySW3+bLlffqdX6QwIwYD\nVR0gBBwwGjAYBhZpgYXy0a7LkJqM6ZeqmfOW5azeLAECMAoGCCqGSM49BAMCA0gA\nMEUCIQCBzWonuv9oEzZ1fh2HgNaau5nAdtYk8CxRIfiEnYriYgIgA9Y3bds1RoH7\ndikpOSwT0GrMQkiZ8TcbZ/O/u9lh3NY=\n-----END CERTIFICATE-----\n",
- "v": 1
+ "v": 1,
+ "wire": {
+  "directory_get": {
+   "page": {
+    "cert_pem": "-----BEGIN CERTIFICATE-----\nMIICIzCCAcmgAwIBAgIQAmsmNF/neVfdexwOMO9sdzAKBggqhkjOPQQDAjAoMRYw\nFAYDVQQDDA1MdWNpZCBNZWV0IENBMQ4wDAYDVQQKDAVMdWNpZDAeFw0yNTEyMDEy\nMzU1MDBaFw0yNjAzMDIwMDAwMDBaMCkxFzAVBgNVBAMMDkx1Y2lkIE1lZXQgU1NP\nMQ4wDAYDVQQKDAVMdWNpZDBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABIMs3anb\nahXPtLd9RXfqmLQZ9dyrKYhXuLTMKKv7rUQvT/3R9khHzbNkd8hvXk1BWJNG1chB\nRZNo477+ET9ZImyjgdMwgdAwDAYDVR0TAQH/BAIwADAOBgNVHQ8BAf8EBAMCA4gw\nEwYDVR0lBAwwCgYIKwYBBQUHAwIwNgYDVR0RBC8wLYYSdXJuOmx1Y2lkLW1lZXQ6\nc3Nvhhd1cm46bHVjaWQtbWVldDpvcmc6YWNtZTAdBgNVHQ4EFgQUs0dREbQppUu/\nR4lJsUjgBc4pjcIwHwYDVR0jBBgwFoAU4PSmjL2+vAX9ySW3+bLlffqdX6QwIwYD\nVR0gBBwwGjAYBhZpgYXy0a7LkJqM6ZeqmfOW5azeLAECMAoGCCqGSM49BAMCA0gA\nMEUCIQCBzWonuv9oEzZ1fh2HgNaau5nAdtYk8CxRIfiEnYriYgIgA9Y3bds1RoH7\ndikpOSwT0GrMQkiZ8TcbZ/O/u9lh3NY=\n-----END CERTIFICATE-----\n",
+    "chain_pem": "",
+    "page": {
+     "org": "acme",
+     "page": 1,
+     "pages": 1,
+     "provider": "authentik",
+     "read_at": 1764633600,
+     "snapshot": "5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a",
+     "users": [
+      {
+       "active": true,
+       "email": "p0001@acme.com",
+       "email_verified": true,
+       "name": "Person 1",
+       "sub": "00000001-0000-4000-8000-000000000001"
+      },
+      {
+       "active": true,
+       "email": "p0002@acme.com",
+       "email_verified": true,
+       "name": "Person 2",
+       "sub": "00000002-0000-4000-8000-000000000002"
+      }
+     ],
+     "v": 1,
+     "verified_domains": [
+      "acme.com"
+     ]
+    },
+    "sig": "MEQCIA1YIPDpsGA9UPnv3eRyQGFlSxm0adTTX/rt6wHiZ4dWAiBoo18okK3AHRj5/lLuz7/4JeYr7uO00Fgq+lDLrdXrWA=="
+   }
+  },
+  "directory_post": {
+   "page": {
+    "org": "acme",
+    "page": 1,
+    "pages": 1,
+    "provider": "authentik",
+    "read_at": 1764633600,
+    "snapshot": "5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a",
+    "users": [
+     {
+      "active": true,
+      "email": "p0001@acme.com",
+      "email_verified": true,
+      "name": "Person 1",
+      "sub": "00000001-0000-4000-8000-000000000001"
+     },
+     {
+      "active": true,
+      "email": "p0002@acme.com",
+      "email_verified": true,
+      "name": "Person 2",
+      "sub": "00000002-0000-4000-8000-000000000002"
+     }
+    ],
+    "v": 1,
+    "verified_domains": [
+     "acme.com"
+    ]
+   },
+   "sig": "MEQCIA1YIPDpsGA9UPnv3eRyQGFlSxm0adTTX/rt6wHiZ4dWAiBoo18okK3AHRj5/lLuz7/4JeYr7uO00Fgq+lDLrdXrWA=="
+  },
+  "hello_merges": [
+   {
+    "request": {
+     "org": "acme",
+     "provider": "authentik",
+     "requested_at": 1764633660,
+     "rows": [
+      {
+       "match": "email",
+       "principal": "p0001@acme.com",
+       "sub": "00000001-0000-4000-8000-000000000001"
+      }
+     ],
+     "snapshot": "5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a"
+    },
+    "request_sha256": "434fa7b40314925d133443977d821747191c10f7b10d5a1b3b5075ae11268c72"
+   }
+  ],
+  "request": {
+   "org": "acme",
+   "provider": "authentik",
+   "requested_at": 1764633660,
+   "rows": [
+    {
+     "match": "email",
+     "principal": "p0001@acme.com",
+     "sub": "00000001-0000-4000-8000-000000000001"
+    }
+   ],
+   "snapshot": "5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a"
+  },
+  "request_sha256": "434fa7b40314925d133443977d821747191c10f7b10d5a1b3b5075ae11268c72",
+  "result_post": {
+   "result": {
+    "org": "acme",
+    "provider": "authentik",
+    "request_sha256": "434fa7b40314925d133443977d821747191c10f7b10d5a1b3b5075ae11268c72",
+    "results": [
+     {
+      "principal": "p0001@acme.com",
+      "state": "bound",
+      "sub": "00000001-0000-4000-8000-000000000001",
+      "words": ""
+     }
+    ]
+   },
+   "sig": "MEUCIQDo+i7scSAzpiuKTAOnEErv6xEoBPqyQKAdQWWwC++kJQIgeOIhX1bjCcndFw9ZuyGG1gwJuLyriE8csIiyhYxDgr0="
+  },
+  "results_get": {
+   "results": [
+    {
+     "cert_pem": "-----BEGIN CERTIFICATE-----\nMIICIzCCAcmgAwIBAgIQAmsmNF/neVfdexwOMO9sdzAKBggqhkjOPQQDAjAoMRYw\nFAYDVQQDDA1MdWNpZCBNZWV0IENBMQ4wDAYDVQQKDAVMdWNpZDAeFw0yNTEyMDEy\nMzU1MDBaFw0yNjAzMDIwMDAwMDBaMCkxFzAVBgNVBAMMDkx1Y2lkIE1lZXQgU1NP\nMQ4wDAYDVQQKDAVMdWNpZDBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABIMs3anb\nahXPtLd9RXfqmLQZ9dyrKYhXuLTMKKv7rUQvT/3R9khHzbNkd8hvXk1BWJNG1chB\nRZNo477+ET9ZImyjgdMwgdAwDAYDVR0TAQH/BAIwADAOBgNVHQ8BAf8EBAMCA4gw\nEwYDVR0lBAwwCgYIKwYBBQUHAwIwNgYDVR0RBC8wLYYSdXJuOmx1Y2lkLW1lZXQ6\nc3Nvhhd1cm46bHVjaWQtbWVldDpvcmc6YWNtZTAdBgNVHQ4EFgQUs0dREbQppUu/\nR4lJsUjgBc4pjcIwHwYDVR0jBBgwFoAU4PSmjL2+vAX9ySW3+bLlffqdX6QwIwYD\nVR0gBBwwGjAYBhZpgYXy0a7LkJqM6ZeqmfOW5azeLAECMAoGCCqGSM49BAMCA0gA\nMEUCIQCBzWonuv9oEzZ1fh2HgNaau5nAdtYk8CxRIfiEnYriYgIgA9Y3bds1RoH7\ndikpOSwT0GrMQkiZ8TcbZ/O/u9lh3NY=\n-----END CERTIFICATE-----\n",
+     "chain_pem": "",
+     "result": {
+      "org": "acme",
+      "provider": "authentik",
+      "request_sha256": "434fa7b40314925d133443977d821747191c10f7b10d5a1b3b5075ae11268c72",
+      "results": [
+       {
+        "principal": "p0001@acme.com",
+        "state": "bound",
+        "sub": "00000001-0000-4000-8000-000000000001",
+        "words": ""
+       }
+      ]
+     },
+     "sig": "MEUCIQDo+i7scSAzpiuKTAOnEErv6xEoBPqyQKAdQWWwC++kJQIgeOIhX1bjCcndFw9ZuyGG1gwJuLyriE8csIiyhYxDgr0="
+    }
+   ]
+  }
+ }
 }

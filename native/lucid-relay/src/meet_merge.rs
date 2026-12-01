@@ -294,29 +294,40 @@ pub fn post_result(relay: &Relay, who: &Identity, b: &Obj) -> R<Obj> {
     }
     let dir = dir_of(relay)?;
     let _one = FILES.lock();
-    let path = results_file(&dir, &org);
-    let mut kept: Vec<Value> = read_json(&path).and_then(|v| v.as_array().cloned()).unwrap_or_default();
-    kept.push(Value::Object(obj([
-        ("result", result.clone()),
-        ("sig", Value::from(pj::text_of(b, "sig"))),
-        ("cert_pem", Value::from(who.cert_pem.clone())),
-        ("chain_pem", Value::from(relay.pc_chain_pem(who))),
-    ])));
-    let over = kept.len().saturating_sub(RESULTS_MAX);
-    kept.drain(..over);
-    write_json(&path, &Value::Array(kept))?;
-    // the request is answered: it leaves the queue only now that its verified result is stored
-    settle(&dir, &org, &field(&result, "request_sha256"))?;
+    keep_result(&dir, &result, &pj::text_of(b, "sig"), &who.cert_pem, &relay.pc_chain_pem(who))?;
     log_info(&format!("merge_result org={org} provider={provider} request={}", field(&result, "request_sha256")));
     Ok(obj([("ok", Value::Bool(true))]))
+}
+
+/// Keep one verified result `{result, sig, cert_pem, chain_pem}` (a repeat of a stored one, the SSO service posting
+/// its stored result again, is kept once); its request leaves the queue only now.
+pub fn keep_result(dir: &Path, result: &Value, sig: &str, cert_pem: &str, chain_pem: &str) -> R<()> {
+    let org = field(result, "org");
+    let path = results_file(dir, &org);
+    let mut kept: Vec<Value> = read_json(&path).and_then(|v| v.as_array().cloned()).unwrap_or_default();
+    let row = Value::Object(obj([("result", result.clone()), ("sig", Value::from(sig)), ("cert_pem", Value::from(cert_pem)), ("chain_pem", Value::from(chain_pem))]));
+    if !kept.contains(&row) {
+        kept.push(row);
+        let over = kept.len().saturating_sub(RESULTS_MAX);
+        kept.drain(..over);
+        write_json(&path, &Value::Array(kept))?;
+    }
+    settle(dir, &org, &field(result, "request_sha256"))
+}
+
+/// The kept results of `org`, oldest first.
+pub fn load_results(dir: &Path, org: &str) -> Value {
+    if !crate::api_audit::org_ok(org) {
+        return Value::Array(Vec::new());
+    }
+    read_json(&results_file(dir, org)).filter(Value::is_array).unwrap_or(Value::Array(Vec::new()))
 }
 
 /// `GET /v1/admin/merge/results?org=`: `{results: [{result, sig, cert_pem, chain_pem}]}` for an org admin's device.
 pub fn get_results(relay: &Relay, session: &str, who: &Identity, org: &str) -> R<Obj> {
     relay.hub.pc_check_org_admin(session, who, org)?;
     let dir = dir_of(relay)?;
-    let kept = if crate::api_audit::org_ok(org) { read_json(&results_file(&dir, org)).filter(Value::is_array).unwrap_or(Value::Array(Vec::new())) } else { Value::Array(Vec::new()) };
-    Ok(obj([("results", kept)]))
+    Ok(obj([("results", load_results(&dir, org))]))
 }
 
 #[cfg(test)]
@@ -369,6 +380,39 @@ mod tests {
         settle(&dir, "acme", &sha).unwrap();
         assert!(read_queue(&queue_file(&dir, "acme")).is_empty());
         assert!(take_due(&dir, "acme", 100 + 2 * RESEND_S, |_| true).unwrap().is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 5.2 and 5.6 on the wire, shared with the Python relay (`merge_directory_v1.json` `wire`): the request digest,
+    /// the hello's `merges`, and the relay's answers to the console built from the service's posts.
+    #[test]
+    fn the_merge_wire_vectors_match_the_python_relay() {
+        let doc: Value = serde_json::from_str(include_str!("../tests/merge_directory_v1.json")).unwrap();
+        let (w, cert) = (&doc["wire"], doc["sso_cert_pem"].as_str().unwrap());
+        let request = w["request"].as_object().unwrap();
+        assert!(check_request(request).is_ok());
+        assert_eq!(Value::from(request_sha256(request).unwrap()), w["request_sha256"]);
+        let dir = temp();
+        let org = field(&w["request"], "org");
+        write_queue(&queue_file(&dir, &org), &[json!({"request": w["request"].clone(), "request_sha256": w["request_sha256"].clone(), "by": "ann@acme.com"})]).unwrap();
+        assert_eq!(Value::Array(take_due(&dir, &org, 100, |_| true).unwrap()), w["hello_merges"]);
+        // the directory page: checked, verified with the posting service's certificate, answered with it
+        let post = &w["directory_post"];
+        op::check_directory_page(&post["page"]).unwrap();
+        assert!(signed_by(cert, Some(&post["sig"]), &op::merge_directory_bytes(&post["page"]).unwrap()));
+        assert!(keep_page(&dir, &post["page"], post["sig"].as_str().unwrap(), cert, "", 100).unwrap());
+        let n = post["page"]["page"].as_i64().unwrap();
+        let got = load_page(&dir, &field(&post["page"], "org"), &field(&post["page"], "provider"), n, 100).unwrap();
+        assert_eq!(json!({"page": got}), w["directory_get"]);
+        // the result: verified, kept once (a repost of the same signed result), and it settles the queued request
+        let post = &w["result_post"];
+        op::check_merge_result(&post["result"]).unwrap();
+        assert!(signed_by(cert, Some(&post["sig"]), &op::merge_result_bytes(&post["result"]).unwrap()));
+        for _ in 0..2 {
+            keep_result(&dir, &post["result"], post["sig"].as_str().unwrap(), cert, "").unwrap();
+        }
+        assert_eq!(json!({"results": load_results(&dir, &org)}), w["results_get"]);
+        assert!(read_queue(&queue_file(&dir, &org)).is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
