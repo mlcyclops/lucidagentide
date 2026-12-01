@@ -993,9 +993,10 @@ impl Hub {
         st.nodes.turn_hosts(pj::now(), &st.denied)
     }
 
-    /// 3.1: the capacity rows of the nodes.
-    pub fn capacity_nodes(&self) -> Vec<Value> {
-        self.st.lock().nodes.capacity_rows(pj::now())
+    /// 3.1: this relay's region and the capacity rows of its pools' nodes.
+    pub fn capacity_region_nodes(&self) -> (String, Vec<Value>) {
+        let st = self.st.lock();
+        (st.nodes.region.clone(), st.nodes.capacity_rows(pj::now()))
     }
 }
 
@@ -1411,7 +1412,12 @@ mod tests {
         assert_eq!(refusal(l.hub.nodes_health(&c1, &Obj::new())), NODE_REMOVED);
         assert!(l.hub.is_denied(&c1.serial));
         assert_eq!(refusal(l.hub.nodes_drain(&m1, "admin@x")), NODE_REMOVED);
-        assert!(l.hub.capacity_nodes().iter().all(|r| r["id"] != Value::from(m1.clone())));
+        let (region, rows) = l.hub.capacity_region_nodes();
+        assert_eq!(region, "us-east");
+        assert!(rows.iter().all(|r| r["id"] != Value::from(m1.clone())));
+        // the rows read as the console reads a relay's `capacity` event
+        let event = json!({"v": 1, "ts": 1, "nodes": rows});
+        assert_eq!(crate::fleet_metrics::capacity_rows(&event).map(|r| r.len()), Some(rows.len()));
     }
 
     #[test]

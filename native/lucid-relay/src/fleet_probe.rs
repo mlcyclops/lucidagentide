@@ -15,7 +15,7 @@ use crate::fleet_metrics::{Kind, KEYS};
 use crate::license::Product;
 use parking_lot::Mutex;
 use serde_json::{Map, Number, Value};
-use std::collections::HashSet;
+use std::collections::{HashSet, VecDeque};
 use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
 use std::sync::LazyLock;
 use std::time::Instant;
@@ -70,6 +70,9 @@ pub struct Counters {
     mgmt_not_after: AtomicI64,
     busy_spokes: Mutex<HashSet<String>>,
     pings: Mutex<Vec<f64>>,
+    /// SC-1 3.1: the sign-ins of the last WINDOW, and the main port's request times (ms) of the last WINDOW.
+    signins: Mutex<VecDeque<Instant>>,
+    requests: Mutex<VecDeque<(Instant, f32)>>,
     /// Since start, never reset (for tests: other tests add to the same process-wide counters).
     #[cfg(test)]
     messages_all: AtomicU64,
@@ -91,7 +94,22 @@ impl Default for Counters {
             mgmt_not_after: AtomicI64::new(UNSET),
             busy_spokes: Mutex::new(HashSet::new()),
             pings: Mutex::new(Vec::new()),
+            signins: Mutex::new(VecDeque::new()),
+            requests: Mutex::new(VecDeque::new()),
         }
+    }
+}
+
+/// SC-1 3.1: `signin_rate` counts the sign-ins of this last stretch (a rate per minute), `req_p95_ms` the requests.
+const WINDOW: std::time::Duration = std::time::Duration::from_secs(60);
+/// The most sign-ins and request times one window keeps (beyond, the oldest go first).
+const SIGNINS_MAX: usize = 200_000;
+const REQUESTS_MAX: usize = 20_000;
+
+/// Drop what is older than WINDOW at `now`.
+fn trim<T>(q: &mut VecDeque<T>, now: Instant, at: impl Fn(&T) -> Instant) {
+    while q.front().is_some_and(|x| now.duration_since(at(x)) > WINDOW) {
+        q.pop_front();
     }
 }
 
@@ -151,6 +169,50 @@ impl Counters {
     pub fn conn_open(&self) -> ConnGuard<'_> {
         self.conn_open.fetch_add(1, Ordering::Relaxed);
         ConnGuard { counters: self }
+    }
+
+    /// SC-1 3.1 `signin_rate`: one sign-in (a Meeting Hub `hello`).
+    pub fn signin(&self) {
+        let now = Instant::now();
+        let mut q = self.signins.lock();
+        trim(&mut q, now, |t| *t);
+        if q.len() == SIGNINS_MAX {
+            q.pop_front();
+        }
+        q.push_back(now);
+    }
+
+    /// SC-1 3.1 `req_p95_ms`: one answered request and how long it took (ms).
+    pub fn request_ms(&self, ms: f64) {
+        let now = Instant::now();
+        let mut q = self.requests.lock();
+        trim(&mut q, now, |(t, _)| *t);
+        if q.len() == REQUESTS_MAX {
+            q.pop_front();
+        }
+        q.push_back((now, ms as f32));
+    }
+
+    /// The sign-ins of the last minute.
+    pub fn signin_rate(&self) -> u64 {
+        let mut q = self.signins.lock();
+        trim(&mut q, Instant::now(), |t| *t);
+        q.len() as u64
+    }
+
+    /// The 95th percentile of the last minute's request times (ms), None without a request.
+    pub fn req_p95_ms(&self) -> Option<f64> {
+        let mut v: Vec<f32> = {
+            let mut q = self.requests.lock();
+            trim(&mut q, Instant::now(), |(t, _)| *t);
+            q.iter().map(|(_, ms)| *ms).collect()
+        };
+        if v.is_empty() {
+            return None;
+        }
+        v.sort_by(f32::total_cmp);
+        let i = ((v.len() as f64 * 0.95).ceil() as usize).clamp(1, v.len()) - 1;
+        Some(round2(v[i] as f64))
     }
 
     /// `quota_hits`: one AC-1 quota refusal (an event of `QUOTA_EVENTS`).
@@ -306,6 +368,49 @@ pub fn peek(product: Product) -> Peek {
     let mut totals = PUSHED.lock().totals.clone();
     add_interval(&mut totals, &m);
     Peek { ts: now, m, totals }
+}
+
+/// SC-1 3.1: the product's region and its pools' node rows (a Meeting Hub relay's media and TURN nodes).
+pub type NodesSource = Box<dyn Fn() -> (String, Vec<Value>) + Send + Sync>;
+static NODES: LazyLock<Mutex<Option<NodesSource>>> = LazyLock::new(|| Mutex::new(None));
+
+/// The node rows' source, registered once at relay start (a relay without one reports no capacity).
+pub fn set_nodes_source(f: NodesSource) {
+    *NODES.lock() = Some(f);
+}
+
+/// SC-1 3.1: this relay's capacity now, `{"v": 1, "ts", "nodes"}`: first the relay itself as a node (`conn_open`,
+/// `signin_rate` per minute, `req_p95_ms`, `cpu_pct` and its `load`), then its pools' nodes; None without a source.
+pub fn capacity(product: Product, relay_id: &str) -> Option<Value> {
+    let (region, rows) = {
+        let source = NODES.lock();
+        source.as_ref()?()
+    };
+    let p = peek(product);
+    let get = |k: &str| p.m.get(k).and_then(Value::as_f64);
+    let c = counters();
+    let (signins, p95) = (c.signin_rate() as f64, c.req_p95_ms());
+    let (cpu, people) = (get("cpu_host"), get("people_online"));
+    let load = crate::fleet_metrics::relay_load(cpu, people, p95);
+    let opt = |x: Option<f64>| x.map_or(Value::Null, number);
+    let mut relay = Map::new();
+    relay.insert("id".into(), Value::from(relay_id));
+    relay.insert("role".into(), Value::from("relay"));
+    relay.insert("region".into(), Value::from(region));
+    relay.insert("state".into(), Value::from("serving"));
+    relay.insert("conn_open".into(), opt(get("conn_open")));
+    relay.insert("signin_rate".into(), number(signins));
+    relay.insert("req_p95_ms".into(), opt(p95));
+    relay.insert("cpu_pct".into(), opt(cpu));
+    relay.insert("load".into(), number(round2(load)));
+    let mut nodes = Vec::with_capacity(rows.len() + 1);
+    nodes.push(Value::Object(relay));
+    nodes.extend(rows);
+    let mut out = Map::new();
+    out.insert("v".into(), Value::from(1));
+    out.insert("ts".into(), Value::from(p.ts));
+    out.insert("nodes".into(), Value::Array(nodes));
+    Some(Value::Object(out))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -757,6 +862,32 @@ mod tests {
         // The first reading after start has no interval: CPU and network are null, memory is there.
         let first = os_values(None, &b);
         assert!(first.cpu_process.is_none() && first.cpu_host.is_none() && first.net_in.is_none());
+    }
+
+    /// SC-1 3.1: `signin_rate` counts the last minute's sign-ins, `req_p95_ms` is the 95th percentile of its request
+    /// times; older entries drop out.
+    #[test]
+    fn signins_and_request_p95_cover_the_last_minute() {
+        let c = Counters::default();
+        assert_eq!((c.signin_rate(), c.req_p95_ms()), (0, None));
+        for _ in 0..3 {
+            c.signin();
+        }
+        for ms in 1..=100 {
+            c.request_ms(ms as f64);
+        }
+        assert_eq!(c.signin_rate(), 3);
+        assert_eq!(c.req_p95_ms(), Some(95.0));
+        c.request_ms(1.5);
+        assert_eq!(c.req_p95_ms(), Some(95.0));
+        // an hour-old entry is outside the window
+        let old = Instant::now().checked_sub(std::time::Duration::from_secs(3600));
+        if let Some(old) = old {
+            c.signins.lock().push_front(old);
+            c.requests.lock().push_front((old, 5000.0));
+            assert_eq!(c.signin_rate(), 3);
+            assert_eq!(c.req_p95_ms(), Some(95.0));
+        }
     }
 
     #[test]

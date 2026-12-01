@@ -49,6 +49,8 @@ pub const UNGATED_APPS: [&str; 2] = ["bot", "console"];
 pub const VERSION_EXEMPT: [&str; 2] = ["console@meet.emertins.com", "testbot@emertins.com"];
 pub const SERVER_VERSION: &str = "LucidMeetRelay/5";
 const IDLE_TIMEOUT: f64 = POLL_WAIT + 35.0;
+/// The routes that wait up to POLL_WAIT by design (left out of SC-1 3.1 `req_p95_ms`).
+const LONG_POLLS: [&str; 3] = ["/v1/inbox", "/v1/events", "/v1/lobby/wait"];
 /// Pending connections the Meet listener queues. Every app request opens a fresh mutual-TLS connection, so bursts are
 /// normal; std's 128 overflowed (4714 listen overflows at 1000 simulated people on 8 vCPUs). The kernel caps it at
 /// net.core.somaxconn (4096 on current Linux).
@@ -1558,6 +1560,9 @@ fn fleet_start(relay: &Arc<Relay>) -> Result<Option<crate::server::FleetOpened>,
     crate::meet_console::start_sampler(Arc::downgrade(relay))?;
     let weak = Arc::downgrade(relay);
     crate::fleet_probe::set_product_source(Box::new(move |_| weak.upgrade().map(|r| crate::meet_console::fleet_metrics(&r)).unwrap_or_default()));
+    // SC-1 3.1: the region and its media and TURN nodes for the per-node capacity
+    let weak = Arc::downgrade(relay);
+    crate::fleet_probe::set_nodes_source(Box::new(move || weak.upgrade().map(|r| r.hub.capacity_region_nodes()).unwrap_or_default()));
     let Some(dir) = dir else { return Ok(None) };
     let logger = crate::console_meet::logger();
     // AC-2b-D 9.3, 8.7: the Meeting Hub fields and frames of the link (meetRoots, meetCrl, meetPki, meet-crl,
@@ -2521,12 +2526,17 @@ fn one_request(relay: &Arc<Relay>, reader: &mut BufReader<Tls>, address: &str, d
         web: None,
         preset: None,
     };
+    let started = std::time::Instant::now();
     // DOD-1 1: a relay whose `government` differs from its signer policy's serves nothing but /healthz until fixed
     let answer = if path != "/healthz" && relay.hub.pc_government_mismatch() {
         Some((503, crate::meet_json::obj([("error", Value::from(crate::meet_tls::GOV_MISMATCH_WORDS))])))
     } else {
         crate::meet_routes::dispatch(&mut ctx, &head.method)
     };
+    // SC-1 3.1 `req_p95_ms`: how long requests take, long polls (which wait by design) left out
+    if !LONG_POLLS.contains(&path.as_str()) {
+        crate::fleet_probe::counters().request_ms(started.elapsed().as_secs_f64() * 1000.0);
+    }
     let raw = ctx.raw.take();
     let (body_read, closing) = (ctx.body_read, ctx.close);
     let close = drain_unread(reader, &head, body_read) || head.close || closing;

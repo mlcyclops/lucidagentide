@@ -4199,6 +4199,13 @@ impl Agent {
                     if text.len() <= w::TO_CONSOLE_MAX && !tx.text(text).await {
                         break;
                     }
+                    // SC-1 3.1: a Meeting Hub relay's per-node capacity
+                    if let Some(capacity) = crate::fleet_probe::capacity(self.product, &link.relay_id()) {
+                        let text = w::evt_text("capacity", capacity);
+                        if text.len() <= w::TO_CONSOLE_MAX && !tx.text(text).await {
+                            break;
+                        }
+                    }
                 }
                 _ = minute.tick() => {
                     self.check_clock();

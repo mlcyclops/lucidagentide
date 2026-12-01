@@ -1513,6 +1513,8 @@ fn hello(c: &mut Ctx) -> R<Obj> {
     let active = crate::meet_hub::parse_active(b.get("active"), Some(true))?;
     let resume = b.get("resume").and_then(Value::as_str).unwrap_or("");
     let mut reply = c.relay.hub.hello_resume(&who, &c.address, &client, active, resume)?;
+    // SC-1 3.1 `signin_rate`
+    crate::fleet_probe::counters().signin();
     // TB-1 3.2: the device is seen (its `held` unchanged), so an app without TB-1 counts as not ready
     c.relay.hub.trust_seen(&who);
     // PH-1 section 5.3: the hello's `caps` (unknown ones ignored) and the caller's phone line
