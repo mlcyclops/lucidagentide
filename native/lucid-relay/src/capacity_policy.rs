@@ -437,6 +437,48 @@ pub(crate) mod tests {
         r.map(|_| "ok".to_string()).unwrap_or_else(|e| e.to_string())
     }
 
+    /// The shared vectors (tests/org_capacity_v1.json, copied byte for byte from the Meeting Hub repository's
+    /// tests/vectors/, made by make_org_capacity_v1.py with the Python signing helpers): every case kept by this
+    /// relay's store with its license and held policy gives the Python verdict.
+    #[test]
+    fn the_shared_capacity_vectors_give_the_expected_verdicts() {
+        let path = format!("{}/tests/org_capacity_v1.json", env!("CARGO_MANIFEST_DIR"));
+        let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e} (copy it from the Meeting Hub repository's tests/vectors/)"));
+        let doc: Value = serde_json::from_str(&text).unwrap();
+        let root = Cert::from_pem(doc["root_pem"].as_str().unwrap()).unwrap();
+        let crl = Crl::from_pem(doc["root_crl_pem"].as_str().unwrap().as_bytes()).unwrap();
+        let now = doc["now"].as_f64().unwrap();
+        let cases = doc["cases"].as_array().unwrap();
+        let mut names = Vec::new();
+        for case in cases {
+            let name = case["name"].as_str().unwrap();
+            names.push(name);
+            let sp = case["signer_policy"].as_object().unwrap();
+            assert!(op::verify_signer_policy(&root, sp), "{name}");
+            let mut store = Store::default();
+            if !case["held"].is_null() {
+                store.held = Some(verify(&case["held"], &root, sp, Some(&crl), "", now).unwrap_or_else(|e| panic!("{name}: held: {e}")));
+            }
+            let license = &case["license"];
+            let lic = Some((license["relays"].as_i64().unwrap(), license["edition"].as_str()));
+            let verdict = match store.accept(&case["signed"], &root, sp, Some(&crl), "", now, lic) {
+                Ok((v, _)) if Some(v.hash.as_str()) == case["policy_sha256"].as_str() => "ok".to_string(),
+                Ok(_) => "hash differs".to_string(),
+                Err(e) => e.to_string(),
+            };
+            assert_eq!(verdict, case["expect"].as_str().unwrap(), "{name}");
+        }
+        for want in ["root_signed", "intermediate_signed", "wrong_signer", "tampered_field", "relays_over_license", "auto_on_standard", "expired", "older_issued", "newer_issued"] {
+            assert!(names.contains(&want), "the vectors lack {want}");
+        }
+        // the intermediate case is signed by the signer's intermediate, the root case by the root
+        let signer_of = |n: &str| {
+            let c = cases.iter().find(|c| c["name"] == n).unwrap();
+            verify(&c["signed"], &root, c["signer_policy"].as_object().unwrap(), Some(&crl), "", now).unwrap().signer
+        };
+        assert_eq!((signer_of("root_signed"), signer_of("intermediate_signed")), ("root".to_string(), "2001".to_string()));
+    }
+
     #[test]
     fn the_example_policy_reads_and_verifies() {
         let now = pj::now() as i64;
