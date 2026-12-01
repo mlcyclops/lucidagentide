@@ -7,12 +7,21 @@
 // mutual TLS checks a device (chain to the org CA, a current CRL, kind person, the principal's domain in the
 // policy), that the certificate's principal is `from`, the device's ECDSA signature and the time, then answers it
 // through the same handler as the direct route and posts the sealed answer (aad lp("lucid-meet-ai-seal-resp-v1",
-// request nonce)). A request that does not decrypt gets no answer; any later failure a sealed 403 `policy`.
+// request nonce)). A request that does not decrypt is dropped at once (`{"id", "drop": true}`); any later failure
+// is a sealed 403 `policy`.
+//
+// Security review of R6.5: the time is at most 10 minutes old and 2 minutes ahead; each accepted ephemeral key is
+// remembered (SHA-256 of its SubjectPublicKeyInfo, until `ts` + 10 minutes, in `<state_dir>/sealed-seen.json`
+// written before the request is handled) so no sealed request runs twice (F1); seal.key is owner-only (0600 on unix,
+// on Windows inheritance removed and only the gateway's account and Administrators granted) and refused at start
+// when others can read it (F2); every answer's plaintext is padded (1024 bytes for a refusal, a multiple of 4096
+// for a 200) so its size tells nothing (F3); at most 4 sealed requests per person and 64 in all run at once (F4);
+// the relay's `from` is logged only when it has a principal's shape (F8).
 
 use crate::ai_gateway::{self as gateway, Gateway};
 use crate::ai_gateway_ask::{self as ask, Refusal};
 use crate::ai_gateway_policy::Pair;
-use crate::codec::{lower_hex_ok, now_ms};
+use crate::codec::{lower_hex_ok, now_ms, sha256_hex};
 use crate::meet::{log_info, log_warn, Identity};
 use crate::meet_json::{b64, b64_strict};
 use crate::meet_org_policy::{canonical_json, lp};
@@ -22,10 +31,14 @@ use aws_lc_rs::agreement::{self, PrivateKey, UnparsedPublicKey, ECDH_P384};
 use aws_lc_rs::encoding::{AsDer, Pkcs8V1Der};
 use aws_lc_rs::error::Unspecified;
 use aws_lc_rs::hkdf::{KeyType, Salt, HKDF_SHA384};
+use parking_lot::Mutex;
 use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 pub const SEAL_INFO: &str = "lucid-meet-ai-seal-v1";
 pub const REQ_AAD: &str = "lucid-meet-ai-seal-req-v1";
@@ -33,8 +46,20 @@ pub const RESP_AAD: &str = "lucid-meet-ai-seal-resp-v1";
 pub const SIG_DOMAIN: &str = "lucid-meet-ai-sealsig-v1";
 /// The seal key's file in the state folder (PKCS #8 PEM, owner-only).
 pub const KEY_FILE: &str = "seal.key";
-/// `|ts - now|` may be at most this.
+/// A sealed request's `ts` may be at most this old.
 pub const SKEW_MS: i64 = 10 * 60 * 1000;
+/// ... and at most this far ahead of the gateway's clock.
+pub const AHEAD_MS: i64 = 2 * 60 * 1000;
+/// The replay guard's file in the state folder.
+pub const SEEN_FILE: &str = "sealed-seen.json";
+/// The replay guard holds at most this many ephemeral keys (each for at most 12 minutes).
+pub const SEEN_MAX: usize = 20_000;
+/// Sealed requests at once: per person, and in all.
+pub const PER_PERSON: usize = 4;
+pub const IN_FLIGHT: usize = 64;
+/// The plaintext of a refusal is exactly this long; of a 200, a multiple of `PAD_OK`.
+pub const PAD_REFUSAL: usize = 1024;
+pub const PAD_OK: usize = 4096;
 /// The relay holds a `next` poll at most 25 s.
 const WAIT_S: u32 = 25;
 const BACKOFF_MIN: Duration = Duration::from_secs(1);
@@ -50,7 +75,10 @@ pub const UNREADABLE: &str = "the sealed request does not read";
 pub const BAD_CHAIN: &str = "the sealed request's device certificate is not valid for this organization";
 pub const NOT_FROM: &str = "the sealed request's certificate is not its sender's";
 pub const BAD_SIG: &str = "the sealed request's signature does not verify";
-pub const STALE: &str = "the sealed request's time is more than 10 minutes from the gateway's";
+pub const STALE: &str = "the sealed request's time is more than 10 minutes old or more than 2 minutes ahead of the gateway's";
+pub const REPLAYED_SEAL: &str = "that sealed request was already used";
+pub const SEEN_FULL: &str = "the gateway is answering too many sealed requests to remember them all; try again soon";
+pub const SEEN_UNKEPT: &str = "the gateway could not keep a record of this sealed request; try again soon";
 
 // ── keys ─────────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -141,6 +169,109 @@ fn pem(label: &str, der: &[u8]) -> String {
     format!("-----BEGIN {label}-----\n{}\n-----END {label}-----\n", lines.join("\n"))
 }
 
+// ── the key at rest (F2) ─────────────────────────────────────────────────────────────────────────────────────
+
+/// The account running the gateway, lower case (`whoami`).
+#[cfg(windows)]
+fn whoami() -> Option<String> {
+    let out = std::process::Command::new("whoami").stdin(std::process::Stdio::null()).output().ok()?;
+    out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim().to_ascii_lowercase()).filter(|w| !w.is_empty())
+}
+
+/// The principals `icacls` lists for one file, lower case.
+#[cfg(windows)]
+fn icacls_principals(text: &str, path: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for line in text.lines() {
+        let line = line.strip_prefix(path).unwrap_or(line).trim();
+        if let Some((who, _)) = line.split_once(":(") {
+            out.push(who.trim().to_ascii_lowercase());
+        }
+    }
+    out
+}
+
+/// Windows: inheritance removed, full control for the gateway's account and Administrators only.
+#[cfg(windows)]
+fn restrict(path: &Path) -> Result<(), String> {
+    let me = whoami().ok_or("the gateway's account could not be read")?;
+    let out = std::process::Command::new("icacls")
+        .arg(path)
+        .arg("/inheritance:r")
+        .arg("/grant:r")
+        .arg(format!("{me}:(F)"))
+        .arg("*S-1-5-32-544:(F)")
+        .stdin(std::process::Stdio::null())
+        .output()
+        .map_err(|e| e.to_string())?;
+    if !out.status.success() {
+        return Err("its access could not be limited to the gateway's account and Administrators".into());
+    }
+    Ok(())
+}
+
+/// Err (the reason) when anyone but the gateway's account may read the file: on unix, another owner or any group
+/// or other bit; on Windows, any entry but the gateway's account and Administrators.
+fn owner_only(path: &Path) -> Result<(), &'static str> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let m = std::fs::metadata(path).map_err(|_| "unreadable")?;
+        // SAFETY: geteuid has no preconditions and cannot fail.
+        if m.uid() != unsafe { libc::geteuid() } {
+            return Err("another account owns it");
+        }
+        if m.mode() & 0o077 != 0 {
+            return Err("its group or others may read it");
+        }
+    }
+    #[cfg(windows)]
+    {
+        let me = whoami().ok_or("the gateway's account could not be read")?;
+        let out = std::process::Command::new("icacls").arg(path).stdin(std::process::Stdio::null()).output().map_err(|_| "its access could not be read")?;
+        let names = icacls_principals(&String::from_utf8_lossy(&out.stdout), &path.display().to_string());
+        let allowed = |n: &str| n == me || n == "builtin\\administrators" || n == "*s-1-5-32-544";
+        if names.is_empty() || !names.iter().all(|n| allowed(n)) {
+            return Err("accounts other than the gateway's and Administrators may read it");
+        }
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = path;
+    }
+    Ok(())
+}
+
+/// Write the key atomically: a new temporary file in the same folder, made owner-only before any byte of the key
+/// is written (0600 on unix; the Windows access of `restrict`), fsynced, renamed over `path`, the folder fsynced.
+fn write_key(path: &Path, data: &[u8]) -> Result<(), String> {
+    let dir = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    let tmp = dir.join(format!("{}{KEY_FILE}-{}-{}", crate::connector_seal::TMP_PREFIX, std::process::id(), crate::meet_json::token_hex(6)));
+    let written = (|| -> Result<(), String> {
+        let mut o = std::fs::OpenOptions::new();
+        o.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            o.mode(0o600);
+        }
+        let mut f = o.open(&tmp).map_err(|e| e.to_string())?;
+        #[cfg(windows)]
+        restrict(&tmp)?;
+        f.write_all(data).and_then(|_| f.sync_all()).map_err(|e| e.to_string())
+    })();
+    if let Err(e) = written {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e);
+    }
+    if let Err(e) = std::fs::rename(&tmp, path) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e.to_string());
+    }
+    crate::connector_seal::sync_dir(dir).map_err(|e| e.to_string())
+}
+
 impl SealKey {
     fn of(key: PrivateKey) -> Result<SealKey, String> {
         let public = key.compute_public_key().map_err(|_| "the seal key has no public key")?;
@@ -160,14 +291,20 @@ impl SealKey {
         state_dir.join(KEY_FILE)
     }
 
-    /// The key in `<state_dir>/seal.key`; None when there is none.
+    /// The key in `<state_dir>/seal.key`; None when there is none. A key file anyone but the gateway's account (and
+    /// Administrators on Windows) may read is refused (F2).
     pub fn load(state_dir: &Path) -> Result<Option<SealKey>, String> {
         let path = SealKey::path(state_dir);
-        let data = match std::fs::read(&path) {
-            Ok(d) => d,
+        match std::fs::symlink_metadata(&path) {
+            Ok(m) if !m.is_file() => return Err(format!("the seal key {} is not a regular file", path.display())),
+            Ok(_) => {}
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             Err(e) => return Err(format!("cannot read the seal key {}: {e}", path.display())),
-        };
+        }
+        if let Err(why) = owner_only(&path) {
+            return Err(format!("the seal key {} is refused: {why}; limit it to the gateway's account (and Administrators on Windows) or make a new one", path.display()));
+        }
+        let data = std::fs::read(&path).map_err(|e| format!("cannot read the seal key {}: {e}", path.display()))?;
         let der = crate::meet_x509::pem_blocks(&data, "PRIVATE KEY").into_iter().next().map(|(_, d)| d).ok_or_else(|| format!("the seal key {} holds no key", path.display()))?;
         let key = PrivateKey::from_private_key_der(&ECDH_P384, &der).map_err(|_| format!("the seal key {} is not a P-384 key", path.display()))?;
         SealKey::of(key).map(Some)
@@ -182,7 +319,7 @@ impl SealKey {
         let der: Pkcs8V1Der = key.as_der().map_err(|_| "cannot encode the seal key")?;
         let pkcs8: &[u8] = (*der).as_ref();
         let path = SealKey::path(state_dir);
-        crate::connector_seal::write_private(&path, pem("PRIVATE KEY", pkcs8).as_bytes()).map_err(|e| format!("cannot keep the seal key {}: {e}", path.display()))?;
+        write_key(&path, pem("PRIVATE KEY", pkcs8).as_bytes()).map_err(|e| format!("cannot keep the seal key {}: {e}", path.display()))?;
         let made = SealKey::of(key)?;
         log_info(&format!("ai_seal_key_made seal_sha256={}", crate::codec::sha256_hex(&made.spki)));
         Ok(made)
@@ -277,38 +414,144 @@ pub fn check_inner(gw: &Gateway, inner: &Inner, from: &str, eph_spki: &[u8], now
     Ok((who, body))
 }
 
-/// `|ts - now| <= 10 minutes`.
+/// `ts` at most 10 minutes old and at most 2 minutes ahead (F1).
 pub fn ts_fresh(ts: i64, now_ms: i64) -> bool {
-    ts.abs_diff(now_ms) <= SKEW_MS as u64
+    now_ms.saturating_sub(ts) <= SKEW_MS && ts.saturating_sub(now_ms) <= AHEAD_MS
 }
 
-/// The sealed answer's plaintext: canonical JSON `{"status", "body"}`; a body that cannot be canonical or is larger
-/// than 6.1 allows answers the 500 of 6.7, as the direct route does.
+/// The relay's `from` has a principal's shape (lower case `local@domain.tld`, at most 254 characters of
+/// `a-z 0-9 . _ % + -`); only then is it used or logged (F8).
+pub fn principal_ok(p: &str) -> bool {
+    let Some((local, domain)) = p.split_once('@') else { return false };
+    p.len() <= 254 && !local.is_empty() && domain.contains('.') && !domain.contains('@') && !domain.starts_with('.') && !domain.ends_with('.') && p.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"._%+-@".contains(&b))
+}
+
+/// The plaintext `{"body", "pad", "status"}` with `pad` spaces to `target` bytes; None when it is already longer.
+fn padded(status: u16, body: &Value, target: impl Fn(usize) -> usize) -> Option<Vec<u8>> {
+    let bare = canonical_json(&json!({"status": status, "body": body, "pad": ""})).ok()?;
+    let want = target(bare.len());
+    let n = want.checked_sub(bare.len())?;
+    let out = canonical_json(&json!({"status": status, "body": body, "pad": " ".repeat(n)})).ok()?;
+    (out.len() == want).then_some(out)
+}
+
+/// The sealed answer's plaintext (F3): canonical JSON `{"status", "body", "pad"}`, exactly 1024 bytes for a refusal
+/// and a multiple of 4096 bytes for a 200, so the relay cannot tell answers apart by size. A body that cannot be
+/// canonical, a 200 larger than 6.1 allows, or a refusal that does not fit answers the 500 of 6.7, as the direct
+/// route does.
 pub fn answer_plain(status: u16, body: &Value) -> Vec<u8> {
-    match canonical_json(&json!({"status": status, "body": body})) {
-        Ok(b) if b.len() <= ask::BODY_OUT_MAX => b,
-        _ => canonical_json(&json!({"status": 500, "body": Refusal::failed().body()})).unwrap_or_default(),
+    let made = if status == 200 {
+        padded(status, body, |n| n.div_ceil(PAD_OK) * PAD_OK).filter(|b| b.len() <= ask::BODY_OUT_MAX.div_ceil(PAD_OK) * PAD_OK)
+    } else {
+        padded(status, body, |_| PAD_REFUSAL)
+    };
+    made.or_else(|| padded(500, &Refusal::failed().body(), |_| PAD_REFUSAL)).unwrap_or_default()
+}
+
+/// F1: the ephemeral keys of accepted sealed requests (SHA-256 hex of the SubjectPublicKeyInfo, kept until `ts` +
+/// 10 minutes), written to `<state_dir>/sealed-seen.json` before a request is handled so a restart keeps them.
+pub struct Seen {
+    path: PathBuf,
+    m: Mutex<HashMap<String, i64>>,
+}
+
+impl Seen {
+    /// The guard from its file (none yet: empty); a file that does not read stops the gateway.
+    pub fn open(state_dir: &Path) -> Result<Seen, String> {
+        let path = state_dir.join(SEEN_FILE);
+        let m = match std::fs::read(&path) {
+            Ok(d) => serde_json::from_slice::<HashMap<String, i64>>(&d).map_err(|_| format!("{} does not read; the sealed path keeps no replay guard without it", path.display()))?,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => HashMap::new(),
+            Err(e) => return Err(format!("cannot read {}: {e}", path.display())),
+        };
+        Ok(Seen { path, m: Mutex::new(m) })
+    }
+
+    /// Take this ephemeral key once: Err when it was taken before, when the guard is full, or when it cannot be
+    /// written (fail closed: the request is not handled).
+    pub fn take(&self, eph_spki: &[u8], ts: i64, now_ms: i64) -> Result<(), &'static str> {
+        let key = sha256_hex(eph_spki);
+        let mut m = self.m.lock();
+        m.retain(|_, until| *until >= now_ms);
+        if m.contains_key(&key) {
+            return Err(REPLAYED_SEAL);
+        }
+        if m.len() >= SEEN_MAX {
+            return Err(SEEN_FULL);
+        }
+        m.insert(key.clone(), ts + SKEW_MS);
+        let data = serde_json::to_vec(&*m).unwrap_or_default();
+        if let Err(e) = crate::connector_seal::write_private(&self.path, &data) {
+            m.remove(&key);
+            log_warn(&format!("ai_sealed_seen_unsaved error={e}"));
+            return Err(SEEN_UNKEPT);
+        }
+        Ok(())
     }
 }
 
-/// One relay item `{"id", "from", "device", "eph", "nonce", "ct"}`: the answer to post `{"id", "nonce", "ct"}`, or
-/// None when the item does not read or does not decrypt (the relay then times the device out).
-pub async fn answer_item(gw: &Gateway, key: &SealKey, item: &Value, now_ms: i64) -> Option<Value> {
+/// The gateway's sealed path: its seal key, the replay guard, and the limits on sealed requests at once (F4).
+pub struct SealedPath {
+    pub key: Arc<SealKey>,
+    seen: Seen,
+    total: Arc<Semaphore>,
+    people: Mutex<HashMap<String, Arc<Semaphore>>>,
+}
+
+/// The two places a sealed request holds while it runs.
+pub struct Permits {
+    _person: OwnedSemaphorePermit,
+    _total: OwnedSemaphorePermit,
+}
+
+impl SealedPath {
+    pub fn open(state_dir: &Path, key: Arc<SealKey>) -> Result<SealedPath, String> {
+        Ok(SealedPath { key, seen: Seen::open(state_dir)?, total: Arc::new(Semaphore::new(IN_FLIGHT)), people: Mutex::new(HashMap::new()) })
+    }
+
+    /// Wait for a place: first one of the person's 4 (so one person waiting never holds a place of the 64), then
+    /// one of the 64.
+    pub async fn admit(&self, from: &str) -> Option<Permits> {
+        let person = self.people.lock().entry(from.to_string()).or_insert_with(|| Arc::new(Semaphore::new(PER_PERSON))).clone();
+        let p = person.acquire_owned().await.ok()?;
+        let t = self.total.clone().acquire_owned().await.ok()?;
+        Some(Permits { _person: p, _total: t })
+    }
+
+    /// Forget the people with nothing running or waiting.
+    pub fn forget_idle(&self) {
+        self.people.lock().retain(|_, s| Arc::strong_count(s) > 1);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn people(&self) -> usize {
+        self.people.lock().len()
+    }
+}
+
+/// One relay item `{"id", "from", "device", "eph", "nonce", "ct"}`: the answer to post, `{"id", "nonce", "ct"}`, or
+/// `{"id", "drop": true}` when it does not read or decrypt (F5: the relay ends the device's wait at once); None only
+/// for an item without a usable `id`.
+pub async fn answer_item(gw: &Gateway, path: &SealedPath, item: &Value, now_ms: i64) -> Option<Value> {
     let id = item["id"].as_str().filter(|i| lower_hex_ok(i, 32))?;
     let opened = (|| {
-        let from = item["from"].as_str()?;
+        let from = item["from"].as_str().filter(|f| principal_ok(f))?;
         let eph = item["eph"].as_str().and_then(b64_strict).filter(|e| p384_point(e).is_some())?;
         let nonce: [u8; 12] = item["nonce"].as_str().and_then(b64_strict)?.try_into().ok()?;
         let ct = item["ct"].as_str().and_then(b64_strict)?;
-        let (k_req, k_resp) = key.keys(&eph, &gw.me.0)?;
+        let (k_req, k_resp) = path.key.keys(&eph, &gw.me.0)?;
         let plain = aes_open(&k_req, &nonce, &lp(&[REQ_AAD.as_bytes(), from.as_bytes()]), &ct)?;
         Some((from, eph, nonce, k_resp, plain))
     })();
     let Some((from, eph, nonce, k_resp, plain)) = opened else {
         log_warn(&format!("ai_sealed_unopened id={id}"));
-        return None;
+        return Some(json!({"id": id, "drop": true}));
     };
-    let checked = parse_inner(&plain).and_then(|inner| check_inner(gw, &inner, from, &eph, now_ms).map(|(who, body)| (who, inner.path, body)));
+    let checked = parse_inner(&plain).and_then(|inner| {
+        let (who, body) = check_inner(gw, &inner, from, &eph, now_ms)?;
+        path.seen.take(&eph, inner.ts, now_ms)?;
+        Ok((who, inner.path, body))
+    });
     let (status, body) = match checked {
         Ok((who, path, body)) => gw.handle_as(&who, &path, &body).await,
         Err(why) => {
@@ -323,9 +566,9 @@ pub async fn answer_item(gw: &Gateway, key: &SealKey, item: &Value, now_ms: i64)
     Some(json!({"id": id, "nonce": b64(&nonce2), "ct": b64(&ct2)}))
 }
 
-/// The sealed path's loop (only with a seal key): poll the relay, answer each item on a task of its own, back off
-/// from 1 s to 60 s while the relay fails.
-pub async fn run(gw: Arc<Gateway>, key: Arc<SealKey>) {
+/// The sealed path's loop (only with a seal key): poll the relay, answer each item on a task of its own once it has
+/// a place (F4), back off from 1 s to 60 s while the relay fails.
+pub async fn run(gw: Arc<Gateway>, path: Arc<SealedPath>) {
     let mut backoff = BACKOFF_MIN;
     loop {
         let relay = gw.relay.clone();
@@ -341,9 +584,15 @@ pub async fn run(gw: Arc<Gateway>, key: Arc<SealKey>) {
         };
         backoff = BACKOFF_MIN;
         for item in items {
-            let (gw, key) = (gw.clone(), key.clone());
+            let (gw, path) = (gw.clone(), path.clone());
             tokio::spawn(async move {
-                let Some(answer) = answer_item(&gw, &key, &item, now_ms()).await else { return };
+                // a `from` without a principal's shape is dropped by answer_item; it waits under no person
+                let from = item["from"].as_str().filter(|f| principal_ok(f)).unwrap_or_default().to_string();
+                let permits = path.admit(&from).await;
+                let answer = answer_item(&gw, &path, &item, now_ms()).await;
+                drop(permits);
+                path.forget_idle();
+                let Some(answer) = answer else { return };
                 let id = answer["id"].as_str().unwrap_or_default().to_string();
                 let relay = gw.relay.clone();
                 match tokio::task::spawn_blocking(move || relay.sealed_answer(&answer)).await {
@@ -465,7 +714,10 @@ mod tests {
         let aad2 = lp(&[RESP_AAD.as_bytes(), &nonce]);
         assert_eq!(aad2, hex(&a["aad_hex"]));
         let plain: Value = serde_json::from_slice(&hex(&a["plain_hex"])).unwrap();
-        assert_eq!(answer_plain(plain["status"].as_u64().unwrap() as u16, &plain["body"]), hex(&a["plain_hex"]));
+        // the vector's answer predates `pad` (devices ignore it); the gateway's own is the same answer padded
+        assert_eq!(canonical_json(&plain).unwrap(), hex(&a["plain_hex"]));
+        let ours: Value = serde_json::from_slice(&answer_plain(200, &plain["body"])).unwrap();
+        assert_eq!((&ours["status"], &ours["body"]), (&plain["status"], &plain["body"]));
         let nonce2: [u8; 12] = b(&a["nonce_b64"]).try_into().unwrap();
         assert_eq!(aes_seal(&k_resp, &nonce2, &aad2, &hex(&a["plain_hex"])).unwrap(), b(&a["ct_b64"]));
         assert_eq!(aes_open(&k_resp, &nonce2, &aad2, &b(&a["ct_b64"])).unwrap(), hex(&a["plain_hex"]));
@@ -490,7 +742,9 @@ mod tests {
         let skew = v["refusals"][1]["skew_ms"].as_i64().unwrap();
         let ts = r["ts"].as_i64().unwrap();
         assert!(!ts_fresh(ts, ts + skew) && !ts_fresh(ts, ts - skew));
-        assert!(ts_fresh(ts, ts + skew - 1) && ts_fresh(ts, ts - (skew - 1)));
+        // at most 10 minutes old, at most 2 minutes ahead
+        assert!(ts_fresh(ts, ts + SKEW_MS) && ts_fresh(ts, ts - AHEAD_MS) && ts_fresh(ts, ts));
+        assert!(!ts_fresh(ts, ts - AHEAD_MS - 1) && !ts_fresh(ts, ts - (skew - 1)));
     }
 
     #[test]
@@ -555,5 +809,136 @@ mod tests {
         // a file that is not a key is an error, never replaced
         std::fs::write(SealKey::path(&d), b"junk").unwrap();
         assert!(SealKey::make_or_load(&d).is_err());
+    }
+
+    /// F2 on unix: a key file its group or others may read is refused at start.
+    #[cfg(unix)]
+    #[test]
+    fn a_seal_key_others_can_read_is_refused() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = crate::meet_tls::testpki::dir("ai-seal-key-open");
+        let made = SealKey::make_or_load(&d).unwrap();
+        for mode in [0o640, 0o604, 0o644] {
+            std::fs::set_permissions(SealKey::path(&d), std::fs::Permissions::from_mode(mode)).unwrap();
+            let e = SealKey::load(&d).err().unwrap();
+            assert!(e.contains("its group or others may read it"), "{mode:o}: {e}");
+        }
+        std::fs::set_permissions(SealKey::path(&d), std::fs::Permissions::from_mode(0o600)).unwrap();
+        assert_eq!(SealKey::load(&d).unwrap().unwrap().seal_value(), made.seal_value());
+    }
+
+    /// F2 on Windows: inheritance is removed and only this account and Administrators are granted; one more entry
+    /// (here Users) makes the key refused.
+    #[cfg(windows)]
+    #[test]
+    fn a_seal_key_others_can_read_is_refused() {
+        let d = crate::meet_tls::testpki::dir("ai-seal-key-open");
+        let made = SealKey::make_or_load(&d).unwrap();
+        let path = SealKey::path(&d);
+        let out = std::process::Command::new("icacls").arg(&path).output().unwrap();
+        let names = icacls_principals(&String::from_utf8_lossy(&out.stdout), &path.display().to_string());
+        let me = whoami().unwrap();
+        assert!(names.iter().any(|n| *n == me), "{names:?}");
+        assert!(names.iter().all(|n| *n == me || n == "builtin\\administrators" || n == "*s-1-5-32-544"), "{names:?}");
+        assert_eq!(SealKey::load(&d).unwrap().unwrap().seal_value(), made.seal_value());
+        assert!(std::process::Command::new("icacls").arg(&path).arg("/grant").arg("*S-1-5-32-545:(R)").output().unwrap().status.success());
+        let e = SealKey::load(&d).err().unwrap();
+        assert!(e.contains("accounts other than the gateway's and Administrators may read it"), "{e}");
+    }
+
+    /// F3: a refusal's plaintext is exactly 1024 bytes, a 200's a multiple of 4096; both still read as the answer.
+    #[test]
+    fn answers_are_padded_to_fixed_sizes() {
+        for (status, body) in [(403, Refusal::new(403, "policy", STALE).body()), (409, Refusal::new(409, "conflict", "x").body()), (500, Refusal::failed().body())] {
+            let p = answer_plain(status, &body);
+            assert_eq!(p.len(), PAD_REFUSAL, "{status}");
+            let v: Value = serde_json::from_slice(&p).unwrap();
+            assert_eq!((v["status"].as_u64(), &v["body"]), (Some(u64::from(status)), &body));
+            assert_eq!(canonical_json(&v).unwrap(), p, "the padded answer is canonical JSON");
+        }
+        for n in [1, 4000, 5000, 60_000] {
+            let body = json!({"v": 1, "text": "x".repeat(n)});
+            let p = answer_plain(200, &body);
+            assert_eq!(p.len() % PAD_OK, 0, "{n}");
+            assert!(p.len() >= n && p.len() < n + 2 * PAD_OK);
+            assert_eq!(serde_json::from_slice::<Value>(&p).unwrap()["body"], body);
+        }
+        // a refusal too big for 1024 bytes, or a 200 past 6.1's limit, is the padded 500
+        let failed: Value = serde_json::from_slice(&answer_plain(403, &json!({"error": "x".repeat(2000), "code": "policy"}))).unwrap();
+        assert_eq!(failed["status"], 500);
+        let p = answer_plain(200, &json!({"text": "x".repeat(ask::BODY_OUT_MAX + 5000)}));
+        assert_eq!((p.len(), serde_json::from_slice::<Value>(&p).unwrap()["status"].as_u64()), (PAD_REFUSAL, Some(500)));
+    }
+
+    /// F1: an ephemeral key is taken once, kept on disk for a restart, and forgotten after `ts` + 10 minutes.
+    #[test]
+    fn the_replay_guard_takes_each_key_once_and_survives_a_restart() {
+        let d = crate::meet_tls::testpki::dir("ai-seal-seen");
+        let now = 1_796_000_000_000;
+        let seen = Seen::open(&d).unwrap();
+        assert_eq!(seen.take(b"eph-1", now, now), Ok(()));
+        assert_eq!(seen.take(b"eph-1", now, now + 1000), Err(REPLAYED_SEAL));
+        assert_eq!(seen.take(b"eph-2", now, now), Ok(()));
+        let file: Value = serde_json::from_slice(&std::fs::read(d.join(SEEN_FILE)).unwrap()).unwrap();
+        assert_eq!(file[sha256_hex(b"eph-1")].as_i64(), Some(now + SKEW_MS), "kept by hash until ts + 10 minutes");
+        assert!(!String::from_utf8_lossy(&std::fs::read(d.join(SEEN_FILE)).unwrap()).contains("eph-1"));
+        let again = Seen::open(&d).unwrap();
+        assert_eq!(again.take(b"eph-1", now, now + 60_000), Err(REPLAYED_SEAL));
+        // after ts + 10 minutes the key is forgotten (a request that old is refused as stale anyway)
+        assert_eq!(again.take(b"eph-1", now + SKEW_MS + 1, now + SKEW_MS + 1), Ok(()));
+        // a guard that cannot be written (a folder where its file goes) refuses and keeps nothing
+        let blocked = d.join("blocked");
+        std::fs::create_dir_all(blocked.join(SEEN_FILE)).unwrap();
+        let unkept = Seen { path: blocked.join(SEEN_FILE), m: Mutex::new(HashMap::new()) };
+        assert_eq!(unkept.take(b"eph-3", now, now), Err(SEEN_UNKEPT));
+        assert!(unkept.m.lock().is_empty());
+        // a full guard refuses
+        let full = Seen { path: d.join("full.json"), m: Mutex::new((0..SEEN_MAX).map(|i| (format!("{i}"), now + SKEW_MS)).collect()) };
+        assert_eq!(full.take(b"eph-4", now, now), Err(SEEN_FULL));
+        // a file that does not read stops the gateway
+        let bad = d.join("bad");
+        std::fs::create_dir_all(&bad).unwrap();
+        std::fs::write(bad.join(SEEN_FILE), b"junk").unwrap();
+        assert!(Seen::open(&bad).is_err());
+    }
+
+    /// F4: a person runs at most 4 sealed requests at once and everyone together 64; the rest wait.
+    #[tokio::test]
+    async fn sealed_requests_wait_for_a_place() {
+        let d = crate::meet_tls::testpki::dir("ai-seal-places");
+        let key = Arc::new(SealKey::make_or_load(&d).unwrap());
+        let path = SealedPath::open(&d, key).unwrap();
+        let soon = Duration::from_millis(100);
+        let mut ann = Vec::new();
+        for _ in 0..PER_PERSON {
+            ann.push(path.admit("ann@acme.example").await.unwrap());
+        }
+        assert!(tokio::time::timeout(soon, path.admit("ann@acme.example")).await.is_err(), "a fifth for Ann waits");
+        let bob = path.admit("bob@acme.example").await.unwrap();
+        drop(ann.pop());
+        assert!(tokio::time::timeout(soon, path.admit("ann@acme.example")).await.is_ok(), "a place came free");
+        drop((ann, bob));
+        path.forget_idle();
+        assert_eq!(path.people(), 0);
+        // 64 in all, over many people
+        let mut all = Vec::new();
+        for i in 0..IN_FLIGHT {
+            all.push(path.admit(&format!("p{}@acme.example", i / PER_PERSON)).await.unwrap());
+        }
+        assert!(tokio::time::timeout(soon, path.admit("carol@acme.example")).await.is_err(), "the 65th waits");
+        all.pop();
+        assert!(tokio::time::timeout(soon, path.admit("carol@acme.example")).await.is_ok());
+    }
+
+    /// F8: only a principal-shaped `from` is used or logged.
+    #[test]
+    fn only_principal_shaped_senders_are_taken() {
+        for good in ["ann@acme.example", "a.b+c_d-e%f@sub.acme.example", "x1@a.b"] {
+            assert!(principal_ok(good), "{good}");
+        }
+        let long = format!("{}@acme.example", "a".repeat(250));
+        for bad in ["", "ann", "@acme.example", "ann@acme", "ann@acme.example\nai_sealed id=x", "Ann@acme.example", "ann@@acme.example", "ann@.acme.example", "ann@acme.example.", "ann bob@acme.example", long.as_str()] {
+            assert!(!principal_ok(bad), "{bad:?}");
+        }
     }
 }

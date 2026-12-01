@@ -1639,9 +1639,10 @@ fn serve_cli(cfg: Config) -> ! {
         // R6.5: the sealed relay path, only with a seal key (`lucid-relay ai seal-key`)
         match gw.seal_key.clone() {
             Some(key) => {
+                let path = seal::SealedPath::open(&gw.cfg.state_dir, key).unwrap_or_else(|e| die(&e));
                 log_info("ai_sealed_path on");
                 gw.check_seal();
-                tokio::spawn(seal::run(gw.clone(), key));
+                tokio::spawn(seal::run(gw.clone(), Arc::new(path)));
             }
             None => log_info("ai_sealed_path off: no seal key (lucid-relay ai seal-key)"),
         }
@@ -2022,24 +2023,45 @@ mod tests {
 
         // ── the sealed path ──
         let key = Arc::new(seal::SealKey::make_or_load(&state).unwrap());
+        let sp = Arc::new(seal::SealedPath::open(&state, key.clone()).unwrap());
+        let b64_len = |v: &Value| crate::meet_json::b64_strict(v.as_str().unwrap()).unwrap().len();
         let gwp = "ai@apps.acme.example";
         let ann = "ann@acme.example";
         let sealed = |from: &str, aad: &str, id: u32, signer: &Key, chain: &[u8], body: Value, ts: i64| {
             seal::testseal::seal(key.spki(), gwp, from, aad, &rid(id), |eph| signed_inner(signer, &[chain], "/v1/ai/task", &body, ts, eph))
         };
-        // a phone's notes: answered through the same handler, sealed to the device
-        let s = sealed(ann, ann, 100, &dk, dev_der.as_slice(), task_body(&rid(11), "phone", &["frontier"], "[00:01] Ann Lee: hi"), now_ms());
-        let answer = seal::answer_item(&gw, &key, &s.item, now_ms()).await.unwrap();
+        // a phone's notes: answered through the same handler, sealed to the device, padded to a multiple of 4096
+        let notes = sealed(ann, ann, 100, &dk, dev_der.as_slice(), task_body(&rid(11), "phone", &["frontier"], "[00:01] Ann Lee: hi"), now_ms());
+        let answer = seal::answer_item(&gw, &sp, &notes.item, now_ms()).await.unwrap();
         assert_eq!(answer.as_object().unwrap().keys().collect::<Vec<_>>(), ["id", "nonce", "ct"]);
-        let opened = seal::testseal::open_answer(&s, &answer);
+        let opened = seal::testseal::open_answer(&notes, &answer);
         assert_eq!((opened["status"].as_u64(), opened["body"]["text"].as_str(), opened["body"]["rid"].as_str()), (Some(200), Some("Ann Lee picked the north lot [s1]."), Some(rid(11).as_str())));
-        // the same rid again, sealed: the direct route's replay rule
+        assert_eq!(b64_len(&answer["ct"]) - 16, 4096, "a short 200 is padded to 4096 bytes");
+        // F1: the same sealed request again (same ephemeral key) is refused before it runs, and after a restart too
+        let again = seal::testseal::open_answer(&notes, &seal::answer_item(&gw, &sp, &notes.item, now_ms()).await.unwrap());
+        assert_eq!((again["status"].as_u64(), again["body"]["error"].as_str()), (Some(403), Some(seal::REPLAYED_SEAL)));
+        let restarted = seal::SealedPath::open(&state, key.clone()).unwrap();
+        let after = seal::answer_item(&gw, &restarted, &notes.item, now_ms()).await.unwrap();
+        assert_eq!(seal::testseal::open_answer(&notes, &after)["body"]["error"].as_str(), Some(seal::REPLAYED_SEAL));
+        assert_eq!(b64_len(&after["ct"]) - 16, 1024, "every refusal is 1024 bytes");
+        // ... the estimate as well
+        let est = json!({"v": 1, "activity": "notes", "tokens_in": 500, "class": "internal", "policy": "01".repeat(32), "tiers": ["frontier"], "device": "phone"});
+        let sealed_est = seal::testseal::seal(key.spki(), gwp, ann, ann, &rid(109), |eph| signed_inner(&dk, &[dev_der.as_slice()], "/v1/ai/estimate", &est, now_ms(), eph));
+        let first = seal::testseal::open_answer(&sealed_est, &seal::answer_item(&gw, &sp, &sealed_est.item, now_ms()).await.unwrap());
+        assert_eq!((first["status"].as_u64(), first["body"]["card_id"].as_str()), (Some(200), Some("claude")));
+        let second = seal::testseal::open_answer(&sealed_est, &seal::answer_item(&gw, &sp, &sealed_est.item, now_ms()).await.unwrap());
+        assert_eq!(second["body"]["error"].as_str(), Some(seal::REPLAYED_SEAL));
+        // the same rid again under a new ephemeral key: the direct route's replay rule
         let s = sealed(ann, ann, 101, &dk, dev_der.as_slice(), task_body(&rid(11), "phone", &["frontier"], "hi"), now_ms());
-        let opened = seal::testseal::open_answer(&s, &seal::answer_item(&gw, &key, &s.item, now_ms()).await.unwrap());
+        let opened = seal::testseal::open_answer(&s, &seal::answer_item(&gw, &sp, &s.item, now_ms()).await.unwrap());
         assert_eq!((opened["status"].as_u64(), opened["body"]["code"].as_str()), (Some(409), Some("conflict")));
-        // a relay that lies about `from` cannot open the request: no answer
+        // F5: a relay that lies about `from` cannot open the request: it is dropped at once
         let s = sealed("bob@acme.example", ann, 102, &dk, dev_der.as_slice(), task_body(&rid(12), "phone", &["frontier"], "hi"), now_ms());
-        assert!(seal::answer_item(&gw, &key, &s.item, now_ms()).await.is_none());
+        assert_eq!(seal::answer_item(&gw, &sp, &s.item, now_ms()).await, Some(json!({"id": rid(102), "drop": true})));
+        // F8: a `from` without a principal's shape is dropped unread
+        let mut odd = s.item.clone();
+        odd["from"] = json!("ann@acme.example\nai_sealed id=forged");
+        assert_eq!(seal::answer_item(&gw, &sp, &odd, now_ms()).await, Some(json!({"id": rid(102), "drop": true})));
         // every failure after opening is a sealed 403 policy
         let refused = |s: &seal::testseal::Sealed, a: &Value| {
             let o = seal::testseal::open_answer(s, a);
@@ -2048,32 +2070,36 @@ mod tests {
         };
         let bob = "bob@acme.example";
         let s = sealed(bob, bob, 103, &dk, dev_der.as_slice(), task_body(&rid(13), "phone", &["frontier"], "hi"), now_ms());
-        assert_eq!(refused(&s, &seal::answer_item(&gw, &key, &s.item, now_ms()).await.unwrap()), seal::NOT_FROM);
+        assert_eq!(refused(&s, &seal::answer_item(&gw, &sp, &s.item, now_ms()).await.unwrap()), seal::NOT_FROM);
         let s = sealed(ann, ann, 104, &dk, dev_der.as_slice(), task_body(&rid(14), "phone", &["frontier"], "hi"), now_ms() - seal::SKEW_MS - 1);
-        assert_eq!(refused(&s, &seal::answer_item(&gw, &key, &s.item, now_ms()).await.unwrap()), seal::STALE);
+        assert_eq!(refused(&s, &seal::answer_item(&gw, &sp, &s.item, now_ms()).await.unwrap()), seal::STALE);
+        let s = sealed(ann, ann, 110, &dk, dev_der.as_slice(), task_body(&rid(20), "phone", &["frontier"], "hi"), now_ms() + seal::AHEAD_MS + 60_000);
+        assert_eq!(refused(&s, &seal::answer_item(&gw, &sp, &s.item, now_ms()).await.unwrap()), seal::STALE, "more than 2 minutes ahead");
         let s = sealed(ann, ann, 105, &rk, revoked_der.as_slice(), task_body(&rid(15), "phone", &["frontier"], "hi"), now_ms());
-        assert_eq!(refused(&s, &seal::answer_item(&gw, &key, &s.item, now_ms()).await.unwrap()), seal::BAD_CHAIN);
+        assert_eq!(refused(&s, &seal::answer_item(&gw, &sp, &s.item, now_ms()).await.unwrap()), seal::BAD_CHAIN);
         let s = sealed(ann, ann, 106, &rk, dev_der.as_slice(), task_body(&rid(16), "phone", &["frontier"], "hi"), now_ms());
-        assert_eq!(refused(&s, &seal::answer_item(&gw, &key, &s.item, now_ms()).await.unwrap()), seal::BAD_SIG);
+        assert_eq!(refused(&s, &seal::answer_item(&gw, &sp, &s.item, now_ms()).await.unwrap()), seal::BAD_SIG);
         let other_ca = Ca::new("Other CA");
         let stranger = other_ca.leaf(&[0x11], "Ann Lee", Some("ann@acme.example"), &["urn:lucid-meet:device:0123456789abcdef"], &dk, true);
         let s = sealed(ann, ann, 107, &dk, stranger.as_slice(), task_body(&rid(17), "phone", &["frontier"], "hi"), now_ms());
-        assert_eq!(refused(&s, &seal::answer_item(&gw, &key, &s.item, now_ms()).await.unwrap()), seal::BAD_CHAIN);
+        assert_eq!(refused(&s, &seal::answer_item(&gw, &sp, &s.item, now_ms()).await.unwrap()), seal::BAD_CHAIN);
 
         // the relay loop: polls, answers, posts the sealed answer
-        tokio::spawn(seal::run(gw.clone(), key.clone()));
+        tokio::spawn(seal::run(gw.clone(), sp.clone()));
         let s = sealed(ann, ann, 108, &dk, dev_der.as_slice(), task_body(&rid(18), "phone", &["frontier"], "hi"), now_ms());
-        relay.queue.lock().push(s.item.clone());
-        let mut posted = None;
+        let lie = sealed("bob@acme.example", ann, 111, &dk, dev_der.as_slice(), task_body(&rid(21), "phone", &["frontier"], "hi"), now_ms());
+        relay.queue.lock().extend([s.item.clone(), lie.item.clone()]);
+        let posted_for = |item: &Value| relay.answers.lock().iter().find(|a| a["id"] == item["id"]).cloned();
         for _ in 0..200 {
-            posted = relay.answers.lock().iter().find(|a| a["id"] == s.item["id"]).cloned();
-            if posted.is_some() {
+            if posted_for(&s.item).is_some() && posted_for(&lie.item).is_some() {
                 break;
             }
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
-        let opened = seal::testseal::open_answer(&s, &posted.expect("the loop posted the sealed answer"));
+        let opened = seal::testseal::open_answer(&s, &posted_for(&s.item).expect("the loop posted the sealed answer"));
         assert_eq!(opened["status"].as_u64(), Some(200), "{opened}");
+        assert_eq!(posted_for(&lie.item), Some(json!({"id": rid(111), "drop": true})), "the loop posts the drop");
+        assert_eq!(sp.people(), 0, "nobody is left waiting");
 
         // an empty order (transcription only) refuses every tier, under the window's both pairs
         policy["seq"] = json!(2);
