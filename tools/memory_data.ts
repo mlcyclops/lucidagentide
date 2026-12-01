@@ -304,9 +304,12 @@ async function discoverWorkspaces(root?: string, cap = 500): Promise<string[]> {
 export async function activityKey(ws: string, monthStart: Date): Promise<string | null> {
   let gitDir = join(ws, ".git");
   try {
-    const s = await stat(gitDir);
-    if (s.isFile()) {
-      const m = /^gitdir:\s*(.+)\s*$/m.exec(await readFile(gitDir, "utf8"));
+    // Read `.git` directly instead of stat-then-read (no window for it to change between the two calls). A
+    // normal repo's `.git` is a directory, which readFile rejects; an unreadable or missing one then fails the
+    // reflog stat below, exactly as before.
+    const text = await readFile(gitDir, "utf8").catch(() => null);
+    if (text !== null) {
+      const m = /^gitdir:\s*(.+)\s*$/m.exec(text);
       if (!m) return null;
       gitDir = m[1]!.trim();
       if (!/^([A-Za-z]:[\\/]|[\\/])/.test(gitDir)) gitDir = join(ws, gitDir);
