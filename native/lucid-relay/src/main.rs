@@ -85,6 +85,9 @@ mod api_sso_status;
 mod api_subject;
 mod api_token;
 mod api_webhook;
+mod capacity_azure;
+mod capacity_controller;
+mod capacity_policy;
 mod ce_device;
 #[cfg(test)]
 mod ce_device_docs;

@@ -669,8 +669,9 @@ const NODE_CODE: &str = "lj1-0123456789abcdef0123456789abcdef";
 const RELAY_NODES: &str = "https://relay.example.org:8445";
 
 /// A stub host for the node roles: `curl` answers the nodes port's join with `answer.json` (status in `status`, 200
-/// without), a pinned LiveKit is already installed, and a TLS pair and a CA file lie in the stub folder. None (with a
-/// note) without jq or openssl.
+/// without), its nonce with `nonce.json` (status in `nonce-status`) and the Azure IMDS attested document with
+/// `attested.json`, and keeps each body it sent to the nodes port in `sent-join` and `sent-nonce`; a pinned LiveKit is
+/// already installed, and a TLS pair and a CA file lie in the stub folder. None (with a note) without jq or openssl.
 fn node_host() -> Option<Host> {
     let h = Host::new(true)?;
     if which("jq").is_none() || which("openssl").is_none() {
@@ -680,7 +681,7 @@ fn node_host() -> Option<Host> {
     let curl = h.stubs.join("curl");
     std::fs::write(
         &curl,
-        "#!/bin/bash\necho \"curl $*\" >>\"$STUB_LOG\"\nout=\"\"; url=\"\"\nwhile [ $# -gt 0 ]; do case \"$1\" in -o) out=$2; shift ;; https://*|http://*) url=$1 ;; esac; shift; done\ncase \"$url\" in\n*/v1/nodes/join) cp \"$STUB_DIR/answer.json\" \"$out\"; cat \"$STUB_DIR/status\" 2>/dev/null || printf 200 ;;\n*) exit 7 ;;\nesac\n",
+        "#!/bin/bash\necho \"curl $*\" >>\"$STUB_LOG\"\nout=\"\"; url=\"\"; data=\"\"\nwhile [ $# -gt 0 ]; do case \"$1\" in -o) out=$2; shift ;; --data-binary) data=$2; shift ;; https://*|http://*) url=$1 ;; esac; shift; done\ncase \"$url\" in\n*/v1/nodes/join|*/v1/nodes/nonce) case \"$data\" in @-) ;; @*) cp \"${data#@}\" \"$STUB_DIR/sent-$(basename \"$url\")\" ;; esac ;;\nesac\ncase \"$url\" in\n*/v1/nodes/join) cp \"$STUB_DIR/answer.json\" \"$out\"; cat \"$STUB_DIR/status\" 2>/dev/null || printf 200 ;;\n*/v1/nodes/nonce) cp \"$STUB_DIR/nonce.json\" \"$out\"; cat \"$STUB_DIR/nonce-status\" 2>/dev/null || printf 200 ;;\nhttp://169.254.169.254/metadata/attested/document*) cp \"$STUB_DIR/attested.json\" \"$out\"; printf 200 ;;\n*) exit 7 ;;\nesac\n",
     )
     .unwrap();
     chmod_x(&curl);
@@ -777,6 +778,80 @@ fn meet_linux_media_node_joins_its_region_and_runs_livekit_with_the_agent() {
     assert_eq!(rc, 0, "{out}");
     assert!(log.contains("systemctl disable --now lucid-node-agent.timer") && log.contains("systemctl disable --now livekit.service"), "{log}");
     assert!(!h.has("/etc/livekit/livekit.yaml") && !h.has("/opt/lucid-node/lucid-node-agent"));
+}
+
+#[test]
+fn meet_linux_media_node_joins_by_azure_attestation() {
+    let Some(h) = node_host() else { return };
+    node_answer(&h, "media");
+    // the region's managed Redis takes TLS only (SC-1d P26)
+    let mut answer: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(h.dir.join("answer.json")).unwrap()).unwrap();
+    answer["media"]["redis"] = serde_json::json!({"address": "lucid-us-east.redis.cache.windows.net:6380", "password": "pw1", "tls": true});
+    std::fs::write(h.dir.join("answer.json"), answer.to_string()).unwrap();
+    std::fs::write(h.dir.join("nonce.json"), r#"{"ok": true, "nonce": "0123456789", "expires": 1764547500}"#).unwrap();
+    std::fs::write(h.dir.join("attested.json"), r#"{"encoding": "pkcs7", "signature": "MIAGCSqGSIb3DQEHAqCAMIAC+/9="}"#).unwrap();
+    let (tls_crt, tls_key, ca) = (h.dir.join("tls.crt").display().to_string(), h.dir.join("tls.key").display().to_string(), h.dir.join("ca.crt").display().to_string());
+    let base = ["--role", "media", "--region", "us-east", "--host", "media1.example.org", "--external-ip", "198.51.100.9/10.1.0.4", "--tls-cert", &tls_crt, "--tls-key", &tls_key];
+    let mut args: Vec<&str> = base.to_vec();
+    args.extend(["--attest", "azure", "--relay", RELAY_NODES, "--ca", &ca]);
+    let (rc, out, log) = h.run(&empty_header(), MEET_LINUX, &args);
+    assert_eq!(rc, 0, "{out}\n{log}");
+    assert!(out.contains("Node nd-0a1b2c3d4e5f joined region us-east as a media node"), "{out}");
+    let cacert = format!("--cacert {}/etc/lucid-node/ca.crt", h.root.display());
+    let nonce_call = log.lines().find(|l| l.contains("/v1/nodes/nonce")).unwrap();
+    assert!(nonce_call.contains(&cacert) && nonce_call.contains("--proto =https"), "{nonce_call}");
+    let imds = log.lines().find(|l| l.contains("169.254.169.254")).unwrap();
+    assert!(imds.contains("-H Metadata: true") && imds.contains("/metadata/attested/document?api-version=2020-09-01&nonce=0123456789"), "{imds}");
+    let order: Vec<usize> = ["/v1/nodes/nonce", "169.254.169.254", "/v1/nodes/join"].iter().map(|u| log.find(u).unwrap()).collect();
+    assert!(order[0] < order[1] && order[1] < order[2], "{log}");
+    // the nonce is bound to the SubjectPublicKeyInfo of the key in the CSR
+    let asked: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(h.dir.join("sent-nonce")).unwrap()).unwrap();
+    let key = h.root.join("etc/lucid-node/node.key").display().to_string();
+    let spki = Command::new(&h.bash).args(["-c", &format!("openssl pkey -in '{key}' -pubout -outform DER | sha256sum")]).output().unwrap();
+    let spki = String::from_utf8_lossy(&spki.stdout).split_whitespace().next().unwrap().to_owned();
+    assert_eq!(asked, serde_json::json!({"role": "media", "region": "us-east", "spki_sha256": spki}));
+    let sent: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(h.dir.join("sent-join")).unwrap()).unwrap();
+    assert_eq!(sent["attestation"], serde_json::json!({"provider": "azure", "nonce": "0123456789", "document": "MIAGCSqGSIb3DQEHAqCAMIAC+/9="}));
+    assert_eq!((sent["role"].as_str(), sent["region"].as_str(), sent["address"].as_str()), (Some("media"), Some("us-east"), Some("wss://media1.example.org:7443")));
+    assert!(sent["csr_pem"].as_str().unwrap().starts_with("-----BEGIN CERTIFICATE REQUEST-----") && sent.get("code").is_none(), "{sent}");
+    // then exactly as after a code join
+    let yaml = h.file("/etc/livekit/livekit.yaml");
+    for l in ["  address: lucid-us-east.redis.cache.windows.net:6380\n", "  use_tls: true\n", "  node_ip: 198.51.100.9\n"] {
+        assert!(yaml.contains(l), "{l}: {yaml}");
+    }
+    let node: serde_json::Value = serde_json::from_str(&h.file("/etc/lucid-node/node.json")).unwrap();
+    assert_eq!(node, serde_json::json!({"relay": RELAY_NODES, "role": "media", "region": "us-east", "node": "nd-0a1b2c3d4e5f", "service": "livekit", "control": "systemd"}));
+    assert!(log.contains("systemctl enable livekit caddy lucid-node-agent.timer"), "{log}");
+
+    // refusals: --join with --attest, an unknown provider, no relay, a refused nonce; redis and relay take no --attest
+    let mut both: Vec<&str> = base.to_vec();
+    both.extend(["--attest", "azure", "--join", NODE_CODE, "--relay", RELAY_NODES, "--ca", &ca]);
+    let (rc, out, log) = h.run(&empty_header(), MEET_LINUX, &both);
+    assert_eq!(rc, 1);
+    assert!(out.contains("Pass --join or --attest, not both"), "{out}");
+    assert!(!log.contains("apt-get"));
+    let mut other: Vec<&str> = base.to_vec();
+    other.extend(["--attest", "gcp", "--relay", RELAY_NODES, "--ca", &ca]);
+    let (rc, out, _) = h.run(&empty_header(), MEET_LINUX, &other);
+    assert_eq!(rc, 1);
+    assert!(out.contains("Unknown --attest provider gcp: this installer attests Azure scale set instances only (--attest azure)."), "{out}");
+    let mut alone: Vec<&str> = base.to_vec();
+    alone.extend(["--attest", "azure"]);
+    let (rc, out, log) = h.run(&empty_header(), MEET_LINUX, &alone);
+    assert_eq!(rc, 1);
+    assert!(out.contains("With --attest azure, also pass --relay"), "{out}");
+    assert!(!log.contains("/v1/nodes/"), "{log}");
+    std::fs::write(h.dir.join("nonce.json"), r#"{"error": "this scale set is not in the capacity policy"}"#).unwrap();
+    std::fs::write(h.dir.join("nonce-status"), "403").unwrap();
+    let (rc, out, log) = h.run(&empty_header(), MEET_LINUX, &args);
+    assert_eq!(rc, 1);
+    assert!(out.contains("The relay gave this node no join nonce (HTTP 403): this scale set is not in the capacity policy. Nothing was started."), "{out}");
+    assert!(!log.contains("169.254.169.254") && !log.contains("/v1/nodes/join") && !log.contains("systemctl enable"), "{log}");
+    for bad in [["--role", "redis", "--region", "us-east", "--attest", "azure"], ["--role", "relay", "--region", "us-east", "--attest", "azure"]] {
+        let (rc, out, _) = h.run(&empty_header(), MEET_LINUX, &bad);
+        assert_eq!(rc, 1);
+        assert!(out.starts_with("Usage: install (the default) or uninstall [--purge]."), "{out}");
+    }
 }
 
 #[test]

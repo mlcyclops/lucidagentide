@@ -832,6 +832,15 @@ fn post_route(path: &str) -> Option<Route> {
             let (who, b) = (c.who(false)?, c.body_max(pc::MAP_BODY_MAX)?);
             c.relay.sd_sign_storage(&pj::s(&b, "session"), &who, b.get("map"), b.get("proof"), b.get("ts"))
         },
+        // SC-1d (SC-1 2.4): the capacity policy (a relay admin uploads; an org admin's device signs through the signer)
+        "/v1/org/capacity" => |c: &mut Ctx| {
+            let (who, b) = (c.who(false)?, c.body_max(pc::MAP_BODY_MAX)?);
+            c.relay.hub.cp_upload(&pj::s(&b, "session"), &who, b.get("signed"))
+        },
+        "/v1/org/capacity/sign" => |c: &mut Ctx| {
+            let (who, b) = (c.who(false)?, c.body_max(pc::MAP_BODY_MAX)?);
+            c.relay.cp_sign(&pj::s(&b, "session"), &who, b.get("policy"), b.get("proof"), b.get("ts"))
+        },
         "/v1/apps/icon" => |c: &mut Ctx| {
             let (who, b) = (c.who(false)?, c.body_max(pc::ICON_MAX * 2)?);
             c.relay.hub.pc_icon_put(&pj::s(&b, "session"), &who, b.get("png"))

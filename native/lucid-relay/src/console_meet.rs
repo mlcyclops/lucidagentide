@@ -6,6 +6,7 @@
 // (`["meet"]`, the `m_` root of a self-signed `client_ca` certificate), the hooks that latch passkey anchors and
 // observe `meet.*` requests, the 4.10 routes of the main port and the offline `meet console` commands.
 
+use crate::capacity_controller::{self as cc, Controller};
 use crate::console::{AdminRule, ApiError, Approved, Console, ConsoleConfig, Filter, LicenseCandidate, LicenseRecord, LicenseState, LicenseView, Need, ProductSection, Role, RouteSpec, SectionAnswer, SectionCall, ServiceView};
 use crate::console_ai as ai;
 use crate::console_limits::Limit;
@@ -56,7 +57,13 @@ const PEOPLE_STATES: [&str; 6] = ["online", "joined", "waiting", "approved", "in
 /// The 4.9 routes, each with its role (L1). GETs check the license themselves: the section reads in every state but
 /// none; CRL uploads, blocks, unblocks and hold placement are security actions that work in every state (2.4); bridge
 /// changes check the product themselves (turning a bridge off works in every state).
-pub static ROUTES: [RouteSpec; 66] = [
+pub static ROUTES: [RouteSpec; 69] = [
+    // SC-1d (contract SC-1 2.4, 3, 7): the Capacity page (pools, nodes, the controller's decisions and recommendations,
+    // the capacity policy); a signed policy is stored after a step-up (refused above the license's relays), and an
+    // admin resumes automatic mode after the provider refused access (P4)
+    RouteSpec { method: "GET", path: "meet/capacity", role: Role::Admin, action: "", target: "-", stepup: false, need: Need::Any, security: false, keys: &[], body_max: 0 },
+    RouteSpec { method: "POST", path: "meet/capacity/policy", role: Role::Admin, action: "meet.capacity.policy", target: "-", stepup: true, need: Need::Product, security: false, keys: &["signed", "reason"], body_max: 80 * 1024 },
+    RouteSpec { method: "POST", path: "meet/capacity/resume", role: Role::Admin, action: "meet.capacity.resume", target: "region", stepup: true, need: Need::Product, security: false, keys: &["region", "reason"], body_max: 1024 },
     // SC-1b (contract SC-1 2.2, 2.3, 7): the region pools' media and TURN nodes; Add capacity makes a join code (shown
     // once, with its file for an air-gapped site), drain and remove act on one node, each after the admin's step-up
     RouteSpec { method: "GET", path: "meet/nodes", role: Role::Admin, action: "", target: "-", stepup: false, need: Need::Any, security: false, keys: &[], body_max: 0 },
@@ -157,7 +164,7 @@ pub fn services_summary(servers: Option<&Value>, push: Option<&Value>) -> Value 
 }
 
 const SECURITY_ACTIONS: [&str; 8] = ["meet.block", "meet.unblock", "meet.crl", "meet.revoke", "meet.holds.place", "meet.ai.hold", "meet.ai.mcp.server.off", "meet.ai.mcp.off"];
-const PAGES: [&str; 18] = ["people", "seats", "enrollments", "organizations", "signer", "bridges", "holds", "releases", "push", "identity", "calls", "servers", "license", "logs", "requests", "ai", "support", "branding"];
+const PAGES: [&str; 19] = ["people", "seats", "enrollments", "organizations", "signer", "bridges", "holds", "releases", "push", "identity", "calls", "servers", "license", "logs", "requests", "ai", "support", "branding", "capacity"];
 const LOCKED_PAGES: [&str; 6] = ["security", "seats", "license", "logs", "requests", "support"];
 
 // ── refusals ─────────────────────────────────────────────────────────────────────────────────────────────────
@@ -492,16 +499,45 @@ pub fn parse_unblock(body: &Value) -> Result<(String, String, String), String> {
 
 // ── the section ──────────────────────────────────────────────────────────────────────────────────────────────
 
+/// SC-1d: the controller's decisions in the org's audit log (the console's, actor `relay`).
+struct ConsoleAudit(Option<Arc<Console>>);
+
+impl cc::Audit for ConsoleAudit {
+    fn audit(&self, action: &str, target: &str, detail: Value) {
+        if let Some(c) = &self.0 {
+            c.audit_relay(action, target, detail);
+        }
+    }
+}
+
+/// SC-1d: the controller drains and removes through the SC-1b paths of this relay's hub.
+struct HubFleet<'a>(&'a Relay);
+
+/// Who the controller's drains and removals are by in the relay's log.
+const CONTROLLER_BY: &str = "capacity-controller";
+
+impl cc::Fleet for HubFleet<'_> {
+    fn drain(&self, node: &str, max_s: f64) -> Result<(), String> {
+        self.0.hub.nodes_drain_for(node, CONTROLLER_BY, max_s).map(|_| ()).map_err(|e| e.message())
+    }
+
+    fn remove(&self, node: &str) -> Result<(), String> {
+        self.0.hub.nodes_remove(node, CONTROLLER_BY).map(|_| ()).map_err(|e| e.message())
+    }
+}
+
 /// The Meeting Hub product section (I9). It holds the relay weakly: the relay holds the console.
 pub struct MeetSection {
     relay: Weak<Relay>,
     blocks: Mutex<MeetBlocks>,
     started: i64,
+    /// SC-1d: the capacity controller (loaded from the state folder at its first use).
+    capacity: Mutex<Option<Controller>>,
 }
 
 impl MeetSection {
     pub fn new(relay: Weak<Relay>, blocks: MeetBlocks, t: i64) -> MeetSection {
-        MeetSection { relay, blocks: Mutex::new(blocks), started: t }
+        MeetSection { relay, blocks: Mutex::new(blocks), started: t, capacity: Mutex::new(None) }
     }
 
     /// The relay's service gate (license, upgrade period, trusted time, seats).
@@ -936,6 +972,93 @@ impl MeetSection {
         let answer = if call.spec.path == "meet/nodes/drain" { relay.hub.nodes_drain(&node, &who.principal) } else { relay.hub.nodes_remove(&node, &who.principal) }.map_err(from_hub)?;
         let state = answer.get("state").cloned().unwrap_or(Value::Null);
         Ok(SectionAnswer::Done { answer: Value::Object(answer), target: node, detail: json!({"state": state}) })
+    }
+
+    // ── SC-1d: capacity (contract SC-1 2.4, 3, 7) ──
+
+    /// The capacity controller, loaded from the state folder at its first use.
+    fn controller<'a>(&'a self, relay: &Relay) -> parking_lot::MappedMutexGuard<'a, Controller> {
+        parking_lot::MutexGuard::map(self.capacity.lock(), |c| c.get_or_insert_with(|| Controller::new((!relay.settings.state_dir.is_empty()).then(|| Path::new(&relay.settings.state_dir)))))
+    }
+
+    /// The controller's rows: the pools' nodes and this relay itself (3.1; other relays' rows arrive with MR-2b).
+    fn capacity_rows(relay: &Relay) -> Vec<cc::Row> {
+        let mut rows = relay.hub.nodes_controller_rows();
+        if let Some(me) = crate::fleet_probe::capacity(Product::Meet, "relay").and_then(|c| c["nodes"].get(0).cloned()) {
+            rows.push(cc::Row {
+                id: "relay".into(),
+                role: "relay".into(),
+                region: pj::str_or(me.get("region")),
+                state: "serving".into(),
+                load: me.get("load").and_then(Value::as_f64),
+                rooms: None,
+                instance: String::new(),
+                stopped: false,
+            });
+        }
+        rows
+    }
+
+    /// The console's minute: one controller tick on the node that may write (MR-1 2.4). The controller's lock is held
+    /// through the tick (its provider calls are bounded by their 20 s timeout); the hub's is not.
+    fn capacity_tick(&self, relay: &Relay) {
+        if cluster_write_guard(relay, "capacity").is_err() {
+            return;
+        }
+        let (_, policy) = relay.hub.cp_policy();
+        let license_relays = relay.hub.cp_license().map(|l| l.0).unwrap_or(0);
+        let rows = Self::capacity_rows(relay);
+        let input = cc::Input { policy: policy.as_ref(), rows: &rows, license_relays, now: pj::now() };
+        let audit = ConsoleAudit(request_book(relay));
+        let fleet = HubFleet(relay);
+        let arm = relay.hub.nodes_azure();
+        let mut c = self.controller(relay);
+        match (arm.as_deref(), policy.as_ref()) {
+            (Some(arm), Some(p)) => c.tick(&input, &fleet, Some(&crate::capacity_azure::Adapter { arm, policy: p }), &audit),
+            _ => c.tick(&input, &fleet, None, &audit),
+        }
+    }
+
+    /// GET meet/capacity: the pools, nodes and codes, the policy, the license's relays, the controller's decisions,
+    /// recommendations and alerts.
+    fn capacity_view(&self, relay: &Relay) -> Value {
+        let mut out = relay.hub.nodes_view();
+        let (held, current) = relay.hub.cp_policy();
+        let rows = Self::capacity_rows(relay);
+        let view = self.controller(relay).view(current.as_ref(), &rows, pj::now());
+        if let Value::Object(v) = view {
+            out.extend(v);
+        }
+        out.insert("relay".into(), Value::from(relay.settings.nodes_public.trim().trim_end_matches('/').to_string()));
+        out.insert("policy".into(), held.as_ref().map_or(Value::Null, crate::capacity_policy::view));
+        out.insert("policy_in_force".into(), Value::Bool(current.is_some()));
+        let licensed = relay.hub.cp_license().ok();
+        out.insert("license".into(), json!({"relays": licensed.as_ref().map(|l| l.0), "edition": licensed.map(|l| l.1), "relays_max_policy": held.map(|h| h.policy.relay_max())}));
+        Value::Object(out)
+    }
+
+    /// POST meet/capacity/policy {signed, reason}: a signed capacity policy, kept after the step-up (refused above the
+    /// license's relays, 6); audited with its org, issued time and hash.
+    fn capacity_policy_set(relay: &Relay, call: &SectionCall) -> Result<SectionAnswer, ApiError> {
+        reason_of(call.body.get("reason")).map_err(invalid)?;
+        cluster_write_guard(relay, call.spec.path)?;
+        let out = relay.hub.cp_take(call.body.get("signed")).map_err(from_hub)?;
+        let detail = json!({"org": out.get("org"), "issued": out.get("issued"), "hash": out.get("hash")});
+        let mut answer = out;
+        answer.remove("signed");
+        answer.insert("ok".into(), Value::Bool(true));
+        Ok(SectionAnswer::Done { answer: Value::Object(answer), target: "-".into(), detail })
+    }
+
+    /// POST meet/capacity/resume {region, reason}: automatic mode again in a region the provider had refused (P4).
+    fn capacity_resume(&self, relay: &Relay, call: &SectionCall) -> Result<SectionAnswer, ApiError> {
+        reason_of(call.body.get("reason")).map_err(invalid)?;
+        let region = pj::str_or(call.body.get("region")).trim().to_string();
+        let audit = ConsoleAudit(request_book(relay));
+        if !self.controller(relay).resume(&region, &call.caller.email, &audit, pj::now()) {
+            return Err(stale("automatic capacity is not stopped in that region"));
+        }
+        Ok(SectionAnswer::Done { answer: json!({"ok": true, "region": region}), target: region, detail: json!({}) })
     }
 
     /// POST meet/organizations/settings {org, contact_card, reason}: an organization's contact cards on or off
@@ -1413,6 +1536,12 @@ impl ProductSection for MeetSection {
         if tickets > 0 {
             out.push(item("support-waiting", "warn", json!({"n": tickets}), "#/meet/support"));
         }
+        // SC-1d (3.2, P4): the controller's recommendations (mailed by default, `mail`) and stopped automatic regions
+        for (kind, args) in self.controller(&relay).attention() {
+            let mut a = item(kind, if kind == "capacity-denied" { "bad" } else { "warn" }, args, "#/meet/capacity");
+            a["mail"] = Value::Bool(true);
+            out.push(a);
+        }
         out
     }
 
@@ -1561,6 +1690,13 @@ impl ProductSection for MeetSection {
                 read(Ok(Value::Object(relay.hub.nodes_view())))
             }
             ("POST", "meet/nodes/code" | "meet/nodes/drain" | "meet/nodes/remove") => Self::nodes_write(&relay, call),
+            ("GET", "meet/capacity") => {
+                filters(call.query, &[])?;
+                Self::who(&relay, &call.caller.email)?;
+                read(Ok(self.capacity_view(&relay)))
+            }
+            ("POST", "meet/capacity/policy") => Self::capacity_policy_set(&relay, call),
+            ("POST", "meet/capacity/resume") => self.capacity_resume(&relay, call),
             ("POST", "meet/crl") => {
                 let answer = self.run("meet.crl", call.body, &call.caller.email, true, call.t)?;
                 let sha = crate::codec::sha256_hex(pj::str_or(call.body.get("crl_pem")).as_bytes());
@@ -1698,9 +1834,13 @@ impl ProductSection for MeetSection {
         }
     }
 
-    /// The console's minute: the MCP journal resent to every gateway that has not acknowledged it (r6 8.2).
+    /// The console's minute: the MCP journal resent to every gateway that has not acknowledged it (r6 8.2), and the
+    /// capacity controller's tick (SC-1d).
     fn tick(&self, _t: i64) {
         self.ai_mcp_tick();
+        if let Ok(relay) = self.relay() {
+            self.capacity_tick(&relay);
+        }
     }
 }
 
@@ -3376,6 +3516,51 @@ mod tests {
         assert_eq!(drain.code, "not-found");
         // only the relay's admins
         assert!(call(&section, "GET", "meet/nodes", "", Value::Null, "bob@x.org", true, LicenseState::Valid, T0).is_err());
+    }
+
+    /// SC-1d: the Capacity page reads for an admin; the controller's minute turns the held policy into a decision that
+    /// is audited, shown and mailed; a policy needs the license and the step-up; resume needs a stopped region.
+    #[test]
+    fn capacity_routes_show_the_controller_and_need_the_step_up() {
+        use crate::capacity_policy::tests as cp;
+        let (relay, section) = fixture(&["ann@x.org"]);
+        for (p, action) in [("meet/capacity/policy", "meet.capacity.policy"), ("meet/capacity/resume", "meet.capacity.resume")] {
+            let s = spec("POST", p);
+            assert!(s.stepup && s.role == Role::Admin && s.action == action, "{p}");
+        }
+        assert!(PAGES.contains(&"capacity"));
+        let read = |section: &MeetSection| match call(section, "GET", "meet/capacity", "", Value::Null, "ann@x.org", true, LicenseState::Valid, T0).unwrap() {
+            SectionAnswer::Read(v) => v,
+            _ => panic!("a read"),
+        };
+        let empty = read(&section);
+        assert_eq!((empty["policy"].clone(), empty["decisions"].as_array().map(Vec::len), empty["region"].as_str()), (Value::Null, Some(0), Some("default")));
+        // a held policy (us-east automatic, eu-onprem manual): with no Azure identity on this relay the controller
+        // only recommends, and the empty media pools are below their minimums
+        let now = pj::now() as i64;
+        let r = cp::root();
+        let v = crate::capacity_policy::verify(&cp::signed(&r, &cp::example(now)), &r.cert, &r.signer_policy, None, "", now as f64).unwrap();
+        relay.hub.st.lock().cp_test_hold(v);
+        section.tick(T0);
+        let view = read(&section);
+        assert_eq!(view["policy"]["org"], "acme");
+        let recs = view["recommendations"].as_array().unwrap();
+        assert!(recs.iter().any(|r| r["region"] == "us-east" && r["role"] == "media" && r["action"] == "add" && r["count"] == 2), "{recs:?}");
+        assert!(view["decisions"].as_array().unwrap().iter().all(|d| d["action"] == "recommend"));
+        let east = view["regions"].as_array().unwrap().iter().find(|g| g["region"] == "us-east").cloned().unwrap();
+        assert_eq!((east["mode"].as_str(), east["pools"][1]["role"].as_str(), east["pools"][1]["min"].as_u64()), (Some("auto"), Some("media"), Some(2)));
+        assert!(view["decisions"].as_array().unwrap().iter().any(|d| d["region"] == "us-east" && d["role"] == "media" && d["signals"]["recommendation"].is_string()));
+        // the recommendations are attention items the console mails by default
+        let items = section.attention(true, T0);
+        let item = items.iter().find(|a| a["kind"] == "capacity-recommend" && a["args"]["region"] == "us-east" && a["args"]["pool"] == "media").cloned().unwrap();
+        assert_eq!((item["mail"].as_bool(), item["go"].as_str()), (Some(true), Some("#/meet/capacity")));
+        assert_eq!(crate::console::attention_words("capacity-recommend", &item["args"]).unwrap(), "us-east media pool at 0 percent for 0 min: add 2 media nodes.");
+        // a policy needs a license; resume needs a stopped region
+        let refused = call(&section, "POST", "meet/capacity/policy", "", json!({"signed": cp::signed(&r, &cp::example(now)), "reason": "x"}), "ann@x.org", true, LicenseState::Valid, T0).err().unwrap();
+        assert!(refused.message.contains(crate::meet_hub::pc::CP_NO_LICENSE), "{}", refused.message);
+        let resume = call(&section, "POST", "meet/capacity/resume", "", json!({"region": "us-east", "reason": "fixed"}), "ann@x.org", true, LicenseState::Valid, T0).err().unwrap();
+        assert_eq!(resume.code, "stale");
+        assert!(call(&section, "GET", "meet/capacity", "", Value::Null, "bob@x.org", true, LicenseState::Valid, T0).is_err());
     }
 
     #[test]

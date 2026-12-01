@@ -1467,6 +1467,11 @@ pub(crate) mod testpki {
             pem("PRIVATE KEY", &self.pkcs8)
         }
 
+        /// An ECDSA P-256 SHA-256 signature (DER) of `data` with this key.
+        pub fn sign(&self, data: &[u8]) -> Vec<u8> {
+            self.pair.sign(&SystemRandom::new(), data).unwrap().as_ref().to_vec()
+        }
+
         /// A PKCS #10 certificate request for this key with the common name `cn` and no attributes.
         pub fn csr(&self, cn: &str) -> Vec<u8> {
             self.signed(tlv(0x30, &[int(&[0]), name(cn), self.spki.clone(), tlv(0xa0, &[])].concat()))

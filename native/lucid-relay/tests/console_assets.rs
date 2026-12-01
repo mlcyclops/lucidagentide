@@ -780,6 +780,14 @@ fn settings_ai_renders_the_contract_words_and_approve_only_after_a_pass() {
 }
 
 #[test]
+fn capacity_page_renders_the_pools_and_a_join_code_is_shown_once() {
+    // SC-1d in the DOM double, from the contract's GET meet/capacity shape: the region's pools, mode and provider, the
+    // stopped alert with Resume, a recommendation's words, the decisions table, Drain and Remove by node state, and Add
+    // capacity posting meet/nodes/code, then showing the code, the install command and the join file once.
+    run_harness("capacity", "");
+}
+
+#[test]
 fn settings_api_and_exports_render_and_a_secret_is_shown_once() {
     // API-1 7.3 (API-1a6) in the DOM double, from the spec's answer shapes of GET settings/api and GET settings/exports:
     // the API access page (org chips, state, staged changes with the signing state, clients, scrape tokens, grace,
@@ -2769,11 +2777,163 @@ async function apiR6Main(v) {
   console.log("api-r6: tabs, partner card check and hand-off, agent and service hub clients, agents, cards, card keys, well-known, tasks and Remote Spokes ok");
 }
 
+// ---- SC-1d: Meeting Hub > Capacity on the relay console ----
+async function capacityMain() {
+  const host = { host: "relay.acme.example", version: "0.99.0", uptimeSeconds: 100, fips: false };
+  const me = {
+    ok: true, product: "meet", profile: "standard", origin: "https://relay.acme.example", relay: host,
+    sections: ["overview", "meet", "approvals", "admins"], idle: { minutes: 15, maxHours: 12 },
+    user: { email: "ann@acme.example", role: "admin", rights: "admin", rightsWhy: null, state: "active", breakGlass: false,
+      methods: { webauthn: [], password: false, totp: true }, mustSetPassword: false, sessions: 1, mail: [] },
+  };
+  const scaleSet = (n) => "/subscriptions/0000/resourceGroups/rg-meet/providers/Microsoft.Compute/virtualMachineScaleSets/" + n;
+  const node = (id, role, state, extra) => Object.assign({ id, role, region: "us-east", address: "wss://" + id + ".acme.example:7443", state, load: 0.4, rooms: 3,
+    participants: 40, allocations: null, instance: "", seen_s: 4, joined: 1764540000.0 }, extra || {});
+  const recWords = "eu-onprem media pool at 82 percent for 15 min: add 1 media node";
+  const capacity = {
+    ok: true, region: "us-east", relay: "https://relay.acme.example:8445", media_regions: ["us-east"], drain_max_s: 14400,
+    license: { relays: 4, relays_max_policy: 7 },
+    policy: { org: "acme", issued: 1764547200, expires: 1796083200, signer: "root",
+      regions: { "us-east": { relay: { min: 2, max: 4 }, media: { min: 2, max: 12 }, turn: { min: 1, max: 4 }, mode: "auto",
+        provider: { kind: "azure", subscription: "sub-guid-0001", location: "eastus", scale_sets: { media: scaleSet("vmss-media"), turn: scaleSet("vmss-turn") } } } } },
+    regions: [{ region: "us-east", mode: "auto", stopped: null, pools: [
+      { role: "relay", min: 2, max: 4, nodes: 1, load: 0.21, demand: 0.21, cooldown_until: null },
+      { role: "media", min: 2, max: 12, nodes: 3, load: 0.55, demand: 1.65, cooldown_until: 1764550000 },
+      { role: "turn", min: 1, max: 4, nodes: 1, load: 0.1, demand: 0.1, cooldown_until: null }] }],
+    nodes: [node("nd-serving0001", "media", "serving"), node("nd-draining001", "media", "draining"),
+      node("nd-joining0001", "turn", "joining", { rooms: null, allocations: 12, load: 0.05 })],
+    codes: [{ role: "media", region: "us-east", expires: 1764600000, by: "ann@acme.example" }],
+    decisions: [{ at: 1764549000, region: "us-east", role: "media", action: "scale-out", mode: "auto", from: 3, to: 4, node: null,
+      reason: "demand above the capacity of all nodes but one for 5 min", signals: { avg: 0.82, max: 0.91, demand: 2.46, nodes: 3 } }],
+    recommendations: [{ at: 1764549000, region: "eu-onprem", role: "media", action: "add", count: 1, node: null, words: recWords }],
+    alerts: [{ region: "us-east", at: 1764549000, why: "Azure refused access (403 AuthorizationFailed)" }],
+  };
+  const joinFile = { v: 1, relay: "https://relay.acme.example:8445", role: "media", region: "eu-onprem", code: "4938170265", expires: 1764600000 };
+  const answers = {
+    "GET me": me, "GET settings": { ok: true, twoPerson: "off", profile: "standard", links: [] }, "GET banner": { ok: true, banner: null },
+    "GET overview": { ok: true, product: "meet", relay: host, cards: [], attention: [], approvals: { waiting: 0, mine: 0 }, requests: { waiting: 0 }, links: [], banners: [] },
+    "GET meet/capacity": capacity,
+    "POST stepup/begin": { ok: true, ceremony: "c1", totp: true, publicKey: {} },
+    "POST meet/nodes/code": { ok: true, code: "4938170265", role: "media", region: "eu-onprem", expires: 1764600000, file: joinFile },
+  };
+  const confirmCode = async () => {
+    for (let i = 0; i < 4; i++) await settle();
+    if (!doc.getElementById("code-dlg").open) fail("no step-up code asked");
+    doc.getElementById("code-input").value = "123456";
+    doc.getElementById("code-go").click();
+    for (let i = 0; i < 8; i++) await settle();
+  };
+  const title = () => doc.getElementById("confirm-title").textContent;
+  const reason = (text) => {
+    const ta = doc.getElementById("confirm-fields").querySelector("textarea");
+    if (!ta) fail("the dialog asks no reason");
+    ta.value = text;
+  };
+  const posted = (route) => {
+    const c = calls.filter((x) => x.route === route).pop();
+    if (!c) fail("nothing was posted to " + route);
+    if (!c.body.stepup) fail(route + " was posted without a step-up");
+    const b = Object.assign({}, c.body);
+    delete b.stepup;
+    return b;
+  };
+  const same = (route, want) => {
+    const got = posted(route);
+    if (JSON.stringify(got) !== JSON.stringify(want)) fail("the " + route + " body:\n" + JSON.stringify(got) + "\nwant\n" + JSON.stringify(want));
+  };
+  const bound = (action, target) => {
+    const c = calls.filter((x) => x.route === "POST stepup/begin").pop();
+    if (!c || c.body.action !== action || c.body.target !== target) fail("the step-up binds " + JSON.stringify(c && c.body) + ", not " + action + " on " + target);
+  };
+  const rowButtons = (has) => {
+    const tr = doc.querySelectorAll("tr").find((x) => x.textContent.includes(has));
+    if (!tr) fail("no table row shows " + has);
+    return tr.querySelectorAll("td.actions button[role=\"menuitem\"]").map((b) => b.textContent);
+  };
+  const rowAction = (has, label) => {
+    const tr = doc.querySelectorAll("tr").find((x) => x.textContent.includes(has));
+    const b = tr && tr.querySelectorAll("td.actions button[role=\"menuitem\"]").find((x) => x.textContent === label);
+    if (!b) fail("no row with " + has + " offers " + label);
+    return b;
+  };
+  boot(answers, { hash: "#/meet/capacity" });
+  for (let i = 0; i < 4; i++) await settle();
+  const text = view();
+  inOrder(text, ["Capacity", "Relays licensed: 4", "Region us-east", "Automatic capacity in us-east stopped: Azure refused access (403 AuthorizationFailed). Fix the identity's access, then resume it on the Capacity page.",
+    "Resume", "Automatic", "Azure", "sub-guid-0001", "eastus", "vmss-media", "vmss-turn", "Pools in us-east", "Relay", "21%", "Media", "55%", "TURN", "10%",
+    "Recommendations", recWords, "Add capacity", "Capacity policy", "acme", "Upload signed policy", "Last decisions", "Scale out", "82%", "91%", "2.5",
+    "Nodes", "nd-serving0001", "Serving", "nd-draining001", "Draining", "nd-joining0001", "Joining", "12 allocations"], "the Capacity page");
+  if (text.includes("\u2014") || text.includes("\u2013")) fail("a long dash on the Capacity page");
+  const captions = doc.querySelectorAll("caption").map((c) => c.textContent);
+  for (const c of ["Pools in us-east", "Last decisions", "Nodes"]) if (!captions.some((x) => x.includes(c))) fail("no table caption " + c + ": " + captions.join(" | "));
+  // Drain for joining or serving nodes, Remove for draining or joining ones
+  const want = { "nd-serving0001": "Drain", "nd-draining001": "Remove", "nd-joining0001": "Drain,Remove" };
+  for (const [id, labels] of Object.entries(want)) {
+    const got = rowButtons(id).join(",");
+    if (got !== labels) fail(id + " offers " + got + ", not " + labels);
+  }
+
+  // Resume: the region and a reason, step-up bound to meet.capacity.resume on the region
+  find("button", "Resume").click();
+  await settle();
+  if (title() !== "Resume automatic capacity in us-east?") fail("the resume dialog title: " + title());
+  reason("identity fixed");
+  doc.getElementById("confirm-go").click();
+  await confirmCode();
+  same("POST meet/capacity/resume", { region: "us-east", reason: "identity fixed" });
+  bound("meet.capacity.resume", "us-east");
+
+  // Drain a serving node
+  rowAction("nd-serving0001", "Drain").click();
+  await settle();
+  if (title() !== "Drain the Media node nd-serving0001?") fail("the drain dialog title: " + title());
+  reason("patching");
+  doc.getElementById("confirm-go").click();
+  await confirmCode();
+  same("POST meet/nodes/drain", { node: "nd-serving0001", reason: "patching" });
+  bound("meet.nodes.drain", "nd-serving0001");
+
+  // Remove a draining node
+  rowAction("nd-draining001", "Remove").click();
+  await settle();
+  reason("retired");
+  doc.getElementById("confirm-go").click();
+  await confirmCode();
+  same("POST meet/nodes/remove", { node: "nd-draining001", reason: "retired" });
+  bound("meet.nodes.remove", "nd-draining001");
+
+  // Add capacity from the recommendation: prefilled with its role and region (not in the list, so typed), then the code once
+  const add = doc.querySelectorAll("button").find((b) => b.getAttribute("aria-label") === "Add capacity: " + recWords);
+  if (!add) fail("the recommendation offers no Add capacity");
+  add.click();
+  await settle();
+  if (title() !== "Make a join code for a Media node in eu-onprem?") fail("the join code dialog title: " + title());
+  if (!doc.getElementById("confirm-body").textContent.includes("relay installer and the signed directory")) fail("the dialog does not say how relays are added");
+  reason("event next week");
+  doc.getElementById("confirm-go").click();
+  await confirmCode();
+  for (let i = 0; i < 4; i++) await settle();
+  same("POST meet/nodes/code", { role: "media", region: "eu-onprem", reason: "event next week" });
+  bound("meet.nodes.code", "eu-onprem");
+  const shown = view();
+  inOrder(shown, ["Shown once", "never shown again", "4938170265", "Copy the join code",
+    "meet-linux.sh --role media --region eu-onprem --join 4938170265 --relay https://relay.acme.example:8445 --ca ca.crt --host <host name> --external-ip <address> --tls-cert <file> --tls-key <file>",
+    "Copy the command", "Join file for air-gapped sites", "Copy the join file"], "the join code panel");
+  const area = doc.querySelectorAll("textarea").find((t) => t.hasAttribute("readonly"));
+  if (!area || JSON.stringify(JSON.parse(area.value)) !== JSON.stringify(joinFile)) fail("the join file is not in a read-only text area: " + (area && area.value));
+  // leaving the page drops the code
+  await go("#/overview");
+  await go("#/meet/capacity");
+  if (snapshot().includes("4938170265")) fail("the join code stays in the DOM after leaving the page");
+  console.log("capacity: Meeting Hub > Capacity ok");
+}
+
 if (mode === "dom") main().then(() => process.exit(0), (e) => fail(e && e.stack ? e.stack : String(e)));
 else if (mode === "api") apiMain(JSON.parse(fs.readFileSync(extra, "utf8"))).then(() => process.exit(0), (e) => fail(e && e.stack ? e.stack : String(e)));
 else if (mode === "api-r4") apiR4Main(JSON.parse(fs.readFileSync(extra, "utf8"))).then(() => process.exit(0), (e) => fail(e && e.stack ? e.stack : String(e)));
 else if (mode === "api-r5") apiR5Main(JSON.parse(fs.readFileSync(extra, "utf8"))).then(() => process.exit(0), (e) => fail(e && e.stack ? e.stack : String(e)));
 else if (mode === "api-r6") apiR6Main(JSON.parse(fs.readFileSync(extra, "utf8"))).then(() => process.exit(0), (e) => fail(e && e.stack ? e.stack : String(e)));
+else if (mode === "capacity") capacityMain().then(() => process.exit(0), (e) => fail(e && e.stack ? e.stack : String(e)));
 else if (mode === "ai") aiMain().then(() => process.exit(0), (e) => fail(e && e.stack ? e.stack : String(e)));
 else if (mode === "fleet") fleetMain(JSON.parse(fs.readFileSync(extra, "utf8"))).then(() => process.exit(0), (e) => fail(e && e.stack ? e.stack : String(e)));
 else fail("unknown mode " + mode);
