@@ -12,6 +12,12 @@
 // from an installed Lucid Agent World, or the mini Lucid) walks the room by keyboard or click; found items stand
 // where the user sets them.
 //
+// P-WORLDS.KG2 (ADR-0706): the environment is MeshStandardMaterial with procedural detail (kgw_noise): a forest floor,
+// weathered dock and stones, kgw_flora's bark, leaf clusters and grass, kgw_water's lake, the cabin's wood, stone and
+// tin, all lit by the moon and a prefiltered night-sky environment; a night sky with a Milky Way and a moon with maria;
+// drifting lake mist; and a final grade (lift/gain values from gremlin-church src/engine/Pipeline.js,
+// https://github.com/Token-Gremlin/gremlin-church, Copyright (c) 2026 Token Gremlin, MIT). The figures stay cel-shaded.
+//
 // Resource contract (Visualize's, ADR-0522): a DPR-capped canvas sized by a ResizeObserver, a frame loop that parks
 // while the page is hidden, and destroy() frees every geometry, material, texture, render target and the context.
 
@@ -21,7 +27,10 @@ import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
-import { Reflector } from "three/examples/jsm/objects/Reflector.js";
+import { ShaderPass } from "three/examples/jsm/postprocessing/ShaderPass.js";
+import { BUMP_GLSL, NOISE3_GLSL, NOISE_GLSL } from "./kgw_noise.ts";
+import { createLakeWater } from "./kgw_water.ts";
+import { createFlora } from "./kgw_flora.ts";
 import type { PerfTier } from "./perf_tier.ts";
 import { buildCabin } from "./kgw_cabin.ts";
 import { buildGators } from "./kgw_gators.ts";
@@ -82,6 +91,8 @@ export interface KgwSceneHandle {
   setChestOpen(open: boolean): void;
   /** A small PNG of an item (cached), or null when it cannot be drawn. */
   thumbnail(item: string): string | null;
+  /** Demo only (?kgwDemo=1): put the camera at `pos` looking at `target`, for scripted stills. */
+  shot(pos: Vec3, target: Vec3): void;
   /** Read-only, for the demo probe: screen points of leaves, eggs, the chest, the avatar, placed items. */
   probe(): KgwProbe;
   resize(): void;
@@ -116,19 +127,22 @@ interface TierOpts { pixelRatio: number; antialias: boolean; bloom: boolean; ref
 function tierOpts(tier: PerfTier): TierOpts {
   switch (tier) {
     case "minimal": return { pixelRatio: 1, antialias: false, bloom: false, reflector: 0, tubular: 6, radial: 4, fireflies: 80, foliage: 1, fps: 30, extras: false };
-    case "reduced": return { pixelRatio: 1, antialias: false, bloom: true, reflector: 0.35, tubular: 8, radial: 5, fireflies: 180, foliage: 2, fps: 45, extras: false };
-    case "full": return { pixelRatio: 1.5, antialias: true, bloom: true, reflector: 0.5, tubular: 12, radial: 6, fireflies: 380, foliage: 3, fps: 60, extras: true };
-    default: return { pixelRatio: 2, antialias: true, bloom: true, reflector: 0.75, tubular: 16, radial: 8, fireflies: 650, foliage: 4, fps: 60, extras: true };
+    case "reduced": return { pixelRatio: 1, antialias: false, bloom: true, reflector: 0.35, tubular: 8, radial: 6, fireflies: 180, foliage: 2, fps: 45, extras: false };
+    case "full": return { pixelRatio: 1.5, antialias: true, bloom: true, reflector: 0.5, tubular: 14, radial: 8, fireflies: 380, foliage: 3, fps: 60, extras: true };
+    default: return { pixelRatio: 2, antialias: true, bloom: true, reflector: 0.75, tubular: 18, radial: 10, fireflies: 650, foliage: 4, fps: 60, extras: true };
   }
 }
 
 // ------------------------------------------------------------------------------------------------ geometry helpers
 
-/** A tube along `curve` whose radius runs from r0 to r1 (three's TubeGeometry has one radius). uv.x runs 0..1 along. */
-function taperTube(curve: THREE.Curve<THREE.Vector3>, tubular: number, radial: number, r0: number, r1: number): THREE.BufferGeometry {
+/** A tube along `curve` whose radius runs from r0 to r1 (three's TubeGeometry has one radius). uv.x runs 0..1 along.
+ *  `bark`: uv in metres instead (x along, y around the circumference), so the bark keeps one scale on every limb, and
+ *  aRoot (1 at the ground, 0 from 3 m up) for the damp, mossy base. */
+function taperTube(curve: THREE.Curve<THREE.Vector3>, tubular: number, radial: number, r0: number, r1: number, bark = false): THREE.BufferGeometry {
   const frames = curve.computeFrenetFrames(tubular, false);
-  const pos: number[] = [], nor: number[] = [], uv: number[] = [], idx: number[] = [];
+  const pos: number[] = [], nor: number[] = [], uv: number[] = [], idx: number[] = [], root: number[] = [];
   const p = new THREE.Vector3(), n = new THREE.Vector3();
+  const len = bark ? curve.getLength() : 1;
   for (let i = 0; i <= tubular; i++) {
     const u = i / tubular;
     curve.getPointAt(u, p);
@@ -140,7 +154,8 @@ function taperTube(curve: THREE.Curve<THREE.Vector3>, tubular: number, radial: n
       n.set(c * N.x + s * B.x, c * N.y + s * B.y, c * N.z + s * B.z).normalize();
       pos.push(p.x + r * n.x, p.y + r * n.y, p.z + r * n.z);
       nor.push(n.x, n.y, n.z);
-      uv.push(u, j / radial);
+      uv.push(u * len, bark ? (j / radial) * TAU * Math.max(r, 0.05) : j / radial);
+      if (bark) root.push(Math.min(1, Math.max(0, 1 - (p.y + r * n.y) / 3)));
     }
   }
   for (let i = 0; i < tubular; i++) for (let j = 0; j < radial; j++) {
@@ -151,6 +166,7 @@ function taperTube(curve: THREE.Curve<THREE.Vector3>, tubular: number, radial: n
   g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
   g.setAttribute("normal", new THREE.Float32BufferAttribute(nor, 3));
   g.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2));
+  if (bark) g.setAttribute("aRoot", new THREE.Float32BufferAttribute(root, 1));
   g.setIndex(idx);
   return g;
 }
@@ -262,52 +278,234 @@ void main() {
 const SKY_VS = /* glsl */`
 varying vec3 vDir;
 void main() { vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`;
+/** The night: a deep gradient with a moonlit horizon band and low mist, two layers of round twinkling stars with a
+ *  color per star, a faint Milky Way, and the moon: a disc with dark maria, a tight glow and a soft corona ring. */
 const SKY_FS = /* glsl */`
 uniform vec3 moonDir;
+uniform float time;
+uniform float stars;
 varying vec3 vDir;
-float hash(vec3 p) { p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
+${NOISE_GLSL}
+${NOISE3_GLSL}
+float hash3(vec3 p) { p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
+// one star per lit cell, a gaussian dot off the cell's center (so the lattice never shows), twinkling
+vec3 starLayer(vec3 d, float scale, float density, float seed) {
+  vec3 g = d * scale + seed;
+  vec3 cell = floor(g);
+  float s = hash3(cell);
+  if (s < density) return vec3(0.0);
+  vec3 off = vec3(hash3(cell + 1.3), hash3(cell + 2.7), hash3(cell + 4.1)) * 0.6 + 0.2;
+  vec3 q = fract(g) - off;
+  float r2 = dot(q, q);
+  float b = exp(-r2 * 90.0) * (0.35 + 0.65 * hash3(cell + 9.2));
+  float tw = 0.75 + 0.25 * sin(time * (1.3 + 2.0 * hash3(cell + 5.5)) + s * 40.0);
+  float temp = hash3(cell + 3.3);
+  vec3 tint = temp < 0.2 ? vec3(1.0, 0.82, 0.68) : temp < 0.55 ? vec3(1.0, 0.97, 0.92) : vec3(0.78, 0.86, 1.0);
+  return tint * b * tw;
+}
 void main() {
   vec3 d = normalize(vDir);
   float h = clamp(d.y, -1.0, 1.0);
-  vec3 zenith = vec3(0.004, 0.008, 0.026), horizon = vec3(0.03, 0.048, 0.1), below = vec3(0.012, 0.02, 0.04);
-  vec3 c = h > 0.0 ? mix(horizon, zenith, pow(h, 0.55)) : mix(horizon, below, min(1.0, -h * 4.0));
-  vec3 g = d * 420.0;
-  vec3 cell = floor(g);
-  float s = hash(cell);
-  float dot3 = 1.0 - smoothstep(0.08, 0.32, length(fract(g) - 0.5)); // a round point, not the whole cell
-  float star = step(0.993, s) * dot3 * smoothstep(0.0, 0.25, h) * (0.5 + 0.5 * hash(cell + 7.0));
-  c += vec3(0.8, 0.85, 1.0) * star * 1.4;
-  float m = dot(d, normalize(moonDir));
-  c += vec3(0.85, 0.9, 1.0) * smoothstep(0.9993, 0.99965, m) * 1.7;
-  c += vec3(0.25, 0.32, 0.5) * pow(max(0.0, m), 400.0) * 0.6;
-  c += vec3(0.08, 0.1, 0.18) * pow(max(0.0, m), 24.0) * 0.2;
+  vec3 zenith = vec3(0.003, 0.006, 0.02), mid = vec3(0.012, 0.022, 0.055), horizon = vec3(0.045, 0.066, 0.12), below = vec3(0.012, 0.02, 0.04);
+  vec3 c = h > 0.0 ? mix(mix(horizon, mid, smoothstep(0.0, 0.18, h)), zenith, smoothstep(0.12, 0.85, h)) : mix(horizon, below, min(1.0, -h * 4.0));
+  vec3 md = normalize(moonDir);
+  float m = dot(d, md);
+  // the moonlit side of the sky is a touch lighter all the way down to the horizon
+  c += vec3(0.02, 0.03, 0.055) * pow(max(0.0, m), 3.0) * (1.0 - smoothstep(0.0, 0.7, h));
+  // Milky Way: a soft band of dust and haze across a tilted great circle
+  vec3 axis = normalize(vec3(0.35, 0.55, 0.76));
+  float band = exp(-pow(dot(d, axis) * 3.2, 2.0));
+  float dust = kgwSnoise3(d * 3.0) * 0.5 + 0.5;
+  float lanes = smoothstep(0.35, 0.75, kgwSnoise3(d * 7.0 + 3.0) * 0.5 + 0.5);
+  float sky = smoothstep(0.02, 0.3, h);
+  c += vec3(0.05, 0.055, 0.075) * band * dust * (1.0 - 0.6 * lanes) * sky * stars;
+  // stars: fine and sparse bright ones, thinning toward the hazy horizon
+  vec3 st = starLayer(d, 260.0, 0.985, 0.0) * 1.1 + starLayer(d, 120.0, 0.994, 11.0) * 2.4 + starLayer(d, 520.0, 0.975 - band * 0.03, 23.0) * 0.6;
+  c += st * sky * stars * (1.0 - smoothstep(0.9985, 0.9995, m));
+  // the moon: a lit disc with maria and a soft limb, a tight glow and a faint corona ring
+  float disc = smoothstep(0.99955, 0.99968, m);
+  vec3 side = normalize(cross(md, vec3(0.0, 1.0, 0.0)));
+  vec3 up = cross(side, md);
+  vec2 mp = vec2(dot(d, side), dot(d, up)) * 40.0;
+  float maria = smoothstep(0.45, 0.75, kgwFbm(mp * 3.0 + 4.0, 4));
+  float limb = 1.0 - pow(1.0 - clamp((m - 0.99955) / 0.00013, 0.0, 1.0), 2.0);
+  c += vec3(0.95, 0.96, 1.0) * disc * (1.25 - 0.55 * maria) * (0.7 + 0.3 * limb) * 1.05;
+  float ang = acos(clamp(m, -1.0, 1.0));
+  c += vec3(0.3, 0.38, 0.6) * exp(-ang * 70.0) * 0.22;
+  c += vec3(0.12, 0.15, 0.24) * exp(-ang * 10.0) * 0.16;
+  float ring = exp(-pow((ang - 0.085) * 60.0, 2.0));
+  c += vec3(0.07, 0.08, 0.11) * ring * 0.6;
+  // low mist sitting on the horizon
+  c = mix(c, vec3(0.05, 0.07, 0.11), (1.0 - smoothstep(-0.02, 0.08, h)) * 0.6);
   gl_FragColor = vec4(c, 1.0);
 }`;
 
-const WATER_FS = /* glsl */`
-uniform vec3 color; uniform sampler2D tDiffuse; uniform float time;
-varying vec4 vUv; varying vec3 vPos;
-#include <logdepthbuf_pars_fragment>
+// ------------------------------------------------------------------------------------------------ the forest floor
+
+const MAX_CROWNS = 9;
+
+/** The ground: MeshStandardMaterial with a procedural albedo, bump and roughness in world x/z. Moss and grass in the
+ *  open, leaf litter and dark roots under each crown (setTrees), a wet, glossy mud bank at the lake's edge, a trodden
+ *  path from the porch steps to the dock, and trampled earth around the cabin. */
+function groundMaterial(tier: PerfTier): { material: THREE.MeshStandardMaterial; setTrees(trees: readonly { base: Vec3; crown: number }[]): void } {
+  const oct = tier === "minimal" ? 2 : tier === "reduced" ? 3 : 5;
+  const crowns = { value: Array.from({ length: MAX_CROWNS }, () => new THREE.Vector4(0, 0, 0, 0)) };
+  const material = new THREE.MeshStandardMaterial({ color: "#ffffff", roughness: 0.95, metalness: 0 });
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.kgwCrowns = crowns;
+    shader.uniforms.kgwLake = { value: new THREE.Vector4(LAKE.cx, LAKE.cz, LAKE.rx, LAKE.rz) };
+    shader.vertexShader = shader.vertexShader
+      .replace("#include <common>", "#include <common>\nvarying vec3 vKgwWorld;")
+      .replace("#include <begin_vertex>", "#include <begin_vertex>\nvKgwWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;");
+    shader.fragmentShader = shader.fragmentShader
+      .replace("#include <common>", `#include <common>
+varying vec3 vKgwWorld;
+uniform vec4 kgwCrowns[${MAX_CROWNS}];
+uniform vec4 kgwLake;
+${NOISE_GLSL}
+${BUMP_GLSL}
+float kgwFloor(vec2 p, out vec3 albedo, out float rough) {
+  float lod = clamp(1.0 - length(fwidth(p)) * 2.0, 0.0, 1.0);
+  float big = kgwFbm(p * 0.045, 3);
+  float mid = kgwFbm(p * 0.35 + 3.0, ${oct});
+  float fine = kgwNoise(p * 4.0) * lod;
+  // under the crowns: shade, litter and the roots' hummocks
+  float canopy = 0.0;
+  for (int i = 0; i < ${MAX_CROWNS}; i++) {
+    vec4 t = kgwCrowns[i];
+    if (t.w < 0.5) continue;
+    float d = length(p - t.xy) / max(t.z, 1.0);
+    canopy = max(canopy, 1.0 - smoothstep(0.35, 1.15, d));
+  }
+  vec2 le = (p - kgwLake.xy) / kgwLake.zw;
+  float lakeR = length(le);
+  float bank = 1.0 - smoothstep(1.0, 1.1, lakeR);
+  float damp = 1.0 - smoothstep(1.0, 1.35, lakeR);
+  // the path: porch steps (0, 5.2) to the dock (0, lake front)
+  float pz = clamp((p.y - 5.0) / max(kgwLake.y - kgwLake.w - 5.0, 1.0), 0.0, 1.0);
+  float px = abs(p.x - sin(p.y * 0.55) * 0.35);
+  float path = (1.0 - smoothstep(0.55, 1.1, px + (kgwNoise(p * 2.3) - 0.5) * 0.4)) * step(4.8, p.y) * step(p.y, kgwLake.y - kgwLake.w + 0.4);
+  float yard = 1.0 - smoothstep(4.2, 6.5, length(vec2(p.x * 0.75, p.y - 0.5)));
+  vec3 moss = mix(vec3(0.035, 0.075, 0.025), vec3(0.075, 0.13, 0.035), mid);
+  vec3 grass = mix(vec3(0.06, 0.1, 0.025), vec3(0.11, 0.15, 0.04), fine);
+  vec3 dirt = mix(vec3(0.1, 0.07, 0.045), vec3(0.15, 0.11, 0.07), mid);
+  vec3 litter = mix(vec3(0.13, 0.075, 0.035), vec3(0.2, 0.12, 0.05), kgwNoise(p * 6.0 + 2.0));
+  vec3 mud = vec3(0.05, 0.04, 0.03);
+  vec3 c = mix(moss, grass, smoothstep(0.45, 0.7, big));
+  c = mix(c, dirt, smoothstep(0.6, 0.8, mid) * 0.5);
+  // fallen leaves: Worley flecks, dense under the crowns
+  vec2 w = kgwWorley(p * 3.1);
+  float leaf = (1.0 - smoothstep(0.1, 0.3, w.x)) * step(0.45 - canopy * 0.4, w.y);
+  c = mix(c, litter, leaf * (0.25 + 0.6 * canopy) * lod);
+  c *= 1.0 - canopy * 0.35;
+  c = mix(c, dirt * 1.1, yard * 0.55);
+  c = mix(c, dirt * 0.95, path * 0.85);
+  c = mix(c, mud, damp * 0.75);
+  albedo = c * (0.85 + 0.3 * fine);
+  rough = mix(0.97, 0.38, bank) * (1.0 - leaf * 0.05);
+  // height: hummocks, root ridges under the crowns, a trodden groove on the path
+  return big * 0.6 + mid * 0.35 + fine * 0.08 + canopy * kgwRidged(p * 0.9, 2) * 0.25 - path * 0.15;
+}`)
+      .replace("#include <map_fragment>", `#include <map_fragment>
+vec3 kgwAlb; float kgwRough;
+float kgwH = kgwFloor(vKgwWorld.xz, kgwAlb, kgwRough);
+diffuseColor.rgb = kgwAlb;`)
+      .replace("#include <roughnessmap_fragment>", "#include <roughnessmap_fragment>\nroughnessFactor = kgwRough;")
+      .replace("#include <normal_fragment_maps>", "#include <normal_fragment_maps>\nnormal = kgwBump(-vViewPosition, normal, kgwH, 0.6);");
+  };
+  material.customProgramCacheKey = () => `kgw-ground-${oct}`;
+  return {
+    material,
+    setTrees(trees) {
+      crowns.value.forEach((v, i) => {
+        const t = trees[i];
+        if (t) v.set(t.base[0], t.base[2], t.crown, 1); else v.set(0, 0, 0, 0);
+      });
+    },
+  };
+}
+
+/** Weathered detail for the props outside the cabin (the dock's planks and posts, the stepping stones, the lily pads):
+ *  MeshStandardMaterial with a world-space procedural albedo, bump and roughness. Wood runs its grain along world x
+ *  (the dock's boards lie across the walk) and varies per board; stone is lichen-spotted; pads are waxy and veined. */
+function detailMaterial(color: string, kind: "wood" | "stone" | "pad", tier: PerfTier): THREE.MeshStandardMaterial {
+  const material = new THREE.MeshStandardMaterial({ color, roughness: kind === "pad" ? 0.42 : 0.88, metalness: 0 });
+  if (tier === "minimal") return material;
+  material.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace("#include <common>", "#include <common>\nvarying vec3 vKgwWorld;")
+      .replace("#include <begin_vertex>", "#include <begin_vertex>\nvKgwWorld = (modelMatrix * instanceMatrixOrIdentity() * vec4(transformed, 1.0)).xyz;")
+      .replace("void main() {", `mat4 instanceMatrixOrIdentity() {
+#ifdef USE_INSTANCING
+  return instanceMatrix;
+#else
+  return mat4(1.0);
+#endif
+}
+void main() {`);
+    const body = kind === "wood" ? `
+  float board = floor(p.z / 0.34);
+  float grain = kgwNoise(vec2(p.x * 1.4, p.z * 26.0 + board * 7.0)) * 0.6 + kgwNoise(vec2(p.x * 6.0, p.z * 80.0)) * 0.4;
+  float rings = sin((p.z * 40.0 + kgwNoise(vec2(p.x * 0.8, board)) * 6.0) * 3.1) * 0.5 + 0.5;
+  float seam = smoothstep(0.0, 0.02, abs(fract(p.z / 0.34) - 0.5) - 0.47);
+  tint = (0.75 + 0.25 * kgwHash12(vec2(board, 3.0))) * (0.82 + 0.25 * grain) * (0.9 + 0.1 * rings);
+  tint *= 1.0 - seam * 0.6;
+  rough = 0.82 + 0.1 * grain;
+  h = grain * 0.5 + rings * 0.15 - seam;` : kind === "stone" ? `
+  vec2 w = kgwWorley(p.xz * 6.0);
+  float n = kgwFbm(p.xz * 9.0, 3);
+  float lichen = smoothstep(0.55, 0.75, kgwNoise(p.xz * 4.0 + 5.0));
+  tint = 0.8 + 0.3 * n;
+  tint = mix(tint, 1.35, lichen * 0.35);
+  rough = 0.9;
+  h = n * 0.6 - w.x * 0.2;` : `
+  vec2 q = p.xz * 3.0;
+  float veins = abs(sin(atan(fract(q.y) - 0.5, fract(q.x) - 0.5) * 9.0));
+  tint = 0.85 + 0.2 * kgwNoise(p.xz * 5.0) - 0.08 * smoothstep(0.9, 1.0, veins);
+  rough = 0.85;
+  h = 0.0; // the vein pattern jumps at cell edges; as a bump it threw the normals into pale glints`;
+    shader.fragmentShader = shader.fragmentShader
+      .replace("#include <common>", `#include <common>
+varying vec3 vKgwWorld;
+${NOISE_GLSL}
+${BUMP_GLSL}
+float kgwDetail(vec3 p, out float tint, out float rough) {
+  float h = 0.0;${body}
+  return h;
+}`)
+      .replace("#include <map_fragment>", `#include <map_fragment>
+float kgwTint, kgwRough;
+float kgwH = kgwDetail(vKgwWorld, kgwTint, kgwRough);
+diffuseColor.rgb *= kgwTint;`)
+      .replace("#include <roughnessmap_fragment>", "#include <roughnessmap_fragment>\nroughnessFactor = kgwRough;")
+      .replace("#include <normal_fragment_maps>", "#include <normal_fragment_maps>\nnormal = kgwBump(-vViewPosition, normal, kgwH, 0.02);");
+  };
+  material.customProgramCacheKey = () => `kgw-detail-${kind}`;
+  return material;
+}
+
+/** The final grade, on display-referred color after the tone mapping: a cool lift in the shadows and a warm gain in
+ *  the lights (as gremlin-church's Pipeline composite), a little saturation, a soft vignette and fine film grain. */
+const GRADE_SHADER = {
+  name: "KgwGrade",
+  uniforms: { tDiffuse: { value: null }, time: { value: 0 }, grain: { value: 0.018 } },
+  vertexShader: /* glsl */`varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+  fragmentShader: /* glsl */`
+uniform sampler2D tDiffuse; uniform float time; uniform float grain;
+varying vec2 vUv;
 void main() {
-  #include <logdepthbuf_fragment>
-  vec2 w = vec2(sin(vPos.x * 1.7 + time * 0.6) + sin(vPos.z * 2.3 - time * 0.45), cos(vPos.z * 1.5 + time * 0.5) + sin(vPos.x * 0.8 - time * 0.35)) * 0.006;
-  vec4 r = texture2DProj(tDiffuse, vec4(vUv.xy + w * vUv.w, vUv.zw));
-  vec3 c = color + r.rgb * 0.5;
-  gl_FragColor = vec4(c, 1.0);
-  #include <tonemapping_fragment>
-  #include <colorspace_fragment>
-}`;
-const WATER_VS = /* glsl */`
-uniform mat4 textureMatrix;
-varying vec4 vUv; varying vec3 vPos;
-#include <common>
-#include <logdepthbuf_pars_vertex>
-void main() {
-  vUv = textureMatrix * vec4(position, 1.0);
-  vPos = (modelMatrix * vec4(position, 1.0)).xyz;
-  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-  #include <logdepthbuf_vertex>
-}`;
+  vec3 c = texture2D(tDiffuse, vUv).rgb;
+  vec3 lift = vec3(0.008, 0.009, 0.018), gain = vec3(1.0, 0.985, 0.95);
+  c = c * (gain - lift) + lift;
+  float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
+  c = mix(vec3(l), c, 1.08);
+  vec2 q = vUv - 0.5;
+  c *= mix(1.0, smoothstep(0.95, 0.25, length(q * vec2(1.1, 1.0))), 0.42);
+  float n = fract(sin(dot(vUv * 1000.0 + time * 7.31, vec2(12.9898, 78.233))) * 43758.5453) - 0.5;
+  c += n * grain;
+  gl_FragColor = vec4(clamp(c, 0.0, 1.0), 1.0);
+}`,
+};
 
 // ------------------------------------------------------------------------------------------------ the scene
 
@@ -354,7 +552,8 @@ export function mountKgwScene(host: HTMLElement, init: KgwSceneInit, ev: KgwScen
   const keepM = <M extends THREE.Material>(m: M): M => { mats.add(m); return m; };
 
   // ---- light
-  scene.add(new THREE.HemisphereLight("#5a74b8", "#14261a", 1.0));
+  // the toon figures and props read this; the standard materials also get the sky's environment, so keep it low
+  scene.add(new THREE.HemisphereLight("#5a74b8", "#14261a", 0.6));
   const moon = new THREE.DirectionalLight("#b8c8ff", 1.3);
   // low over the grove behind the cabin, so it hangs in the home view and its glint lands on the lake
   const moonDir = new THREE.Vector3(-0.4, 0.3, -0.87).normalize();
@@ -362,60 +561,83 @@ export function mountKgwScene(host: HTMLElement, init: KgwSceneInit, ev: KgwScen
   scene.add(moon);
 
   // ---- sky
-  const sky = new THREE.Mesh(keepG(new THREE.SphereGeometry(SKY_R, 32, 16)), keepM(new THREE.ShaderMaterial({
-    vertexShader: SKY_VS, fragmentShader: SKY_FS, side: THREE.BackSide, depthWrite: false, fog: false, uniforms: { moonDir: { value: moonDir } },
-  })));
+  const skyMat = keepM(new THREE.ShaderMaterial({
+    vertexShader: SKY_VS, fragmentShader: SKY_FS, side: THREE.BackSide, depthWrite: false, fog: false,
+    uniforms: { moonDir: { value: moonDir }, time: { value: 0 }, stars: { value: 1 } },
+  }));
+  const sky = new THREE.Mesh(keepG(new THREE.SphereGeometry(SKY_R, 48, 24)), skyMat);
   sky.renderOrder = -10;
   scene.add(sky);
+  // The environment the standard materials reflect: the night sky alone (moon glow, horizon band), prefiltered once.
+  // The tin roof, wet mud, glossy leaves and the cabin's glass catch it; stars stay out (they would sparkle as noise).
+  const envScene = new THREE.Scene();
+  const envSkyMat = skyMat.clone();
+  envSkyMat.uniforms.stars!.value = 0;
+  envScene.add(new THREE.Mesh(sky.geometry, envSkyMat));
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  const envRT = pmrem.fromScene(envScene, 0.02, 1, 1000);
+  pmrem.dispose();
+  envSkyMat.dispose();
+  scene.environment = envRT.texture;
+  scene.environmentIntensity = 0.38;
 
-  // ---- ground with the lake cut out, a muddy shore, the water
-  const groundTex = kit.canvasTexture(256, 256, (c) => {
-    const rnd = kit.random(7);
-    c.fillStyle = "#16301e"; c.fillRect(0, 0, 256, 256);
-    for (let i = 0; i < 900; i++) {
-      const t = rnd();
-      c.fillStyle = t < 0.4 ? "#1d3a23" : t < 0.7 ? "#122818" : t < 0.9 ? "#243f26" : "#2b2a1c";
-      const s = 2 + rnd() * 9;
-      c.beginPath(); c.ellipse(rnd() * 256, rnd() * 256, s, s * (0.4 + rnd() * 0.6), rnd() * 3, 0, TAU); c.fill();
-    }
-  });
-  groundTex.wrapS = groundTex.wrapT = THREE.RepeatWrapping;
-  groundTex.repeat.set(1 / 9, 1 / 9);
-  texs.add(groundTex);
+  // ---- the ground with the lake cut out: a procedural forest floor (moss, grass, leaf litter under the crowns, wet mud
+  // and a dark bank at the waterline, a trodden path from the porch to the dock)
   const groundShape = new THREE.Shape();
   groundShape.absarc(0, 0, 170, 0, TAU, false);
   const hole = new THREE.Path();
   hole.absellipse(LAKE.cx, -LAKE.cz, LAKE.rx, LAKE.rz, 0, TAU, true, 0);
   groundShape.holes.push(hole);
-  const ground = new THREE.Mesh(keepG(new THREE.ShapeGeometry(groundShape, 48).rotateX(-Math.PI / 2)), keepM(new THREE.MeshLambertMaterial({ map: groundTex, color: "#9fb8a0" })));
+  const groundMat = groundMaterial(init.tier);
+  const ground = new THREE.Mesh(keepG(new THREE.ShapeGeometry(groundShape, 64).rotateX(-Math.PI / 2)), keepM(groundMat.material));
   scene.add(ground);
-  const shore = new THREE.Mesh(keepG(new THREE.RingGeometry(0.985, 1.09, 96, 1).scale(LAKE.rx, LAKE.rz, 1).rotateX(-Math.PI / 2)), keepM(new THREE.MeshLambertMaterial({ color: "#3a3224" })));
-  shore.position.set(LAKE.cx, 0.012, LAKE.cz);
-  scene.add(shore);
-  const waterGeo = keepG(new THREE.CircleGeometry(1, 96).scale(LAKE.rx * 1.01, LAKE.rz * 1.01, 1));
-  let water: THREE.Mesh;
-  let waterTime: { value: number } | null = null;
-  if (o.reflector > 0) {
-    const w = Math.max(256, Math.round(host.clientWidth * renderer.getPixelRatio() * o.reflector));
-    const h = Math.max(256, Math.round(host.clientHeight * renderer.getPixelRatio() * o.reflector));
-    const r = new Reflector(waterGeo, {
-      color: new THREE.Color("#030914"), textureWidth: w, textureHeight: h, clipBias: 0.003, multisample: o.antialias ? 4 : 0,
-      shader: { name: "KgwWater", uniforms: { color: { value: null }, tDiffuse: { value: null }, textureMatrix: { value: null }, time: { value: 0 } }, vertexShader: WATER_VS, fragmentShader: WATER_FS },
-    });
-    waterTime = (r.material as THREE.ShaderMaterial).uniforms.time!;
-    water = r;
-  } else {
-    water = new THREE.Mesh(waterGeo, keepM(new THREE.MeshLambertMaterial({ color: "#071426", emissive: "#050d1c" })));
+  const lake = createLakeWater({
+    lake: LAKE, waterY: WATER_Y, tier: init.tier, reflector: o.reflector,
+    width: Math.max(1, host.clientWidth) * renderer.getPixelRatio(), height: Math.max(1, host.clientHeight) * renderer.getPixelRatio(),
+    moonDir, moonColor: new THREE.Color("#b8c8ff"), skyHorizon: new THREE.Color(0.045, 0.066, 0.12), skyZenith: new THREE.Color(0.003, 0.006, 0.02),
+  });
+  scene.add(lake.mesh);
+
+  // ---- mist: two thin drifting layers low over the lake and its banks, moonlit, thinning with height and toward the
+  // trees (full tier and up; a soft, cheap stand-in for volumetric fog)
+  const mistMat = keepM(new THREE.ShaderMaterial({
+    transparent: true, depthWrite: false, side: THREE.DoubleSide, fog: false,
+    uniforms: { time: { value: 0 }, lake: { value: new THREE.Vector4(LAKE.cx, LAKE.cz, LAKE.rx, LAKE.rz) }, color: { value: new THREE.Color("#7f93bd") }, strength: { value: 0.16 } },
+    vertexShader: /* glsl */`varying vec3 vW; varying float vDepth;
+void main() { vec4 w = modelMatrix * vec4(position, 1.0); vW = w.xyz; vec4 mv = viewMatrix * w; vDepth = -mv.z; gl_Position = projectionMatrix * mv; }`,
+    fragmentShader: /* glsl */`uniform float time; uniform vec4 lake; uniform vec3 color; uniform float strength;
+varying vec3 vW; varying float vDepth;
+${NOISE_GLSL}
+void main() {
+  vec2 p = vW.xz;
+  float n = kgwFbm(p * 0.07 + vec2(time * 0.012, time * 0.004), 4);
+  float n2 = kgwFbm(p * 0.19 - vec2(time * 0.02, -time * 0.011) + 7.0, 3);
+  float wisps = smoothstep(0.38, 0.78, n * 0.7 + n2 * 0.45);
+  float r = length((p - lake.xy) / lake.zw);
+  float over = 1.0 - smoothstep(0.75, 1.65, r);
+  float near = smoothstep(2.0, 9.0, vDepth) * (1.0 - smoothstep(90.0, 160.0, vDepth));
+  float a = wisps * over * near * strength;
+  if (a < 0.003) discard;
+  gl_FragColor = vec4(color * 0.5, a);
+}`,
+  }));
+  const mist = new THREE.Group();
+  if (o.extras) {
+    const mistG = keepG(new THREE.PlaneGeometry(LAKE.rx * 3.6, LAKE.rz * 3.6, 1, 1).rotateX(-Math.PI / 2));
+    for (const [y, dx] of [[0.28, 0], [0.75, 13]] as const) {
+      const m = new THREE.Mesh(mistG, mistMat);
+      m.position.set(LAKE.cx + dx * 0.1, y, LAKE.cz);
+      m.renderOrder = 5;
+      mist.add(m);
+    }
   }
-  water.rotation.x = -Math.PI / 2;
-  water.position.set(LAKE.cx, WATER_Y, LAKE.cz);
-  scene.add(water);
+  scene.add(mist);
 
   // ---- the shore's furniture: a dock with a lantern, stepping stones from the porch, lily pads, cattails, a treeline
   const decor = new THREE.Group();
   scene.add(decor);
-  const plank = keepM(kit.toon({ color: "#6b5238" }, false));
-  const dark = keepM(kit.toon({ color: "#3b2d20" }, false));
+  const plank = keepM(detailMaterial("#7a6047", "wood", init.tier));
+  const dark = keepM(detailMaterial("#3f3125", "wood", init.tier));
   {
     const z0 = LAKE.cz - LAKE.rz - 1.4, z1 = LAKE.cz - LAKE.rz + 3.4;
     const parts: THREE.BufferGeometry[] = [];
@@ -442,12 +664,12 @@ export function mountKgwScene(host: HTMLElement, init: KgwSceneInit, ev: KgwScen
     for (let z = 5.6; z < z0; z += 0.9) stones.push(new THREE.CylinderGeometry(0.32 + rnd() * 0.12, 0.36, 0.08, 8).translate((rnd() - 0.5) * 0.5, 0.03, z));
     const stoneG = kit.merge(stones);
     stones.forEach((g) => g.dispose());
-    if (stoneG) decor.add(new THREE.Mesh(keepG(stoneG), keepM(kit.toon({ color: "#5d6169" }, false))));
+    if (stoneG) decor.add(new THREE.Mesh(keepG(stoneG), keepM(detailMaterial("#45484c", "stone", init.tier))));
   }
   {
     const rnd = kit.random(23);
     const pad = keepG(new THREE.CircleGeometry(0.42, 10, 0.3, TAU - 0.3).rotateX(-Math.PI / 2));
-    const pads = new THREE.InstancedMesh(pad, keepM(kit.toon({ color: "#2f6b3c" }, false)), 46);
+    const pads = new THREE.InstancedMesh(pad, keepM(detailMaterial("#1e4426", "pad", init.tier)), 46);
     const m = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), p = new THREE.Vector3();
     for (let i = 0; i < 46; i++) {
       const a = rnd() * TAU, r = 0.72 + rnd() * 0.24;
@@ -468,15 +690,29 @@ export function mountKgwScene(host: HTMLElement, init: KgwSceneInit, ev: KgwScen
       tails.setMatrixAt(i, m.compose(p, q, s.set(k, k, k)));
     }
     decor.add(tails);
-    const cone = keepG(new THREE.ConeGeometry(1, 1, 6).translate(0, 0.5, 0));
-    const line = new THREE.InstancedMesh(cone, keepM(new THREE.MeshBasicMaterial({ color: "#07110d" })), 240);
-    for (let i = 0; i < 240; i++) {
-      const a = (i / 240) * TAU + rnd() * 0.02, r = 105 + rnd() * 35;
-      p.set(Math.sin(a) * r, -0.5, Math.cos(a) * r);
-      const h = 10 + rnd() * 16;
-      line.setMatrixAt(i, m.compose(p, q.identity(), s.set(3 + rnd() * 3, h, 3 + rnd() * 3)));
+    // The far treeline: loblolly pines (stacked, ragged tiers on a bare trunk) and live oaks (lumpy round crowns),
+    // two rings deep, dark and moon-rimmed through the fog, so the horizon reads as a forest, not a saw blade.
+    const pineParts: THREE.BufferGeometry[] = [new THREE.CylinderGeometry(0.06, 0.09, 0.55, 5).translate(0, 0.27, 0)];
+    for (let k = 0; k < 4; k++) pineParts.push(new THREE.ConeGeometry(0.42 - k * 0.08, 0.34, 7).translate(0, 0.5 + k * 0.15, 0).rotateY(k * 0.7));
+    const pineG = keepG(kit.merge(pineParts)!);
+    pineParts.forEach((g) => g.dispose());
+    const oakParts: THREE.BufferGeometry[] = [new THREE.CylinderGeometry(0.05, 0.08, 0.4, 5).translate(0, 0.2, 0)];
+    for (let k = 0; k < 5; k++) oakParts.push(new THREE.IcosahedronGeometry(0.22 + (k % 2) * 0.06, 1).scale(1.3, 0.8, 1.3).translate(Math.sin(k * 1.9) * 0.22, 0.5 + (k % 3) * 0.08, Math.cos(k * 1.9) * 0.2));
+    const oakG = keepG(kit.merge(oakParts)!);
+    oakParts.forEach((g) => g.dispose());
+    const lineMat = keepM(new THREE.MeshLambertMaterial({ color: "#0e1a13" }));
+    const pines = new THREE.InstancedMesh(pineG, lineMat, 260), oaks = new THREE.InstancedMesh(oakG, lineMat, 160);
+    let pi = 0, oi = 0;
+    for (let i = 0; i < 420; i++) {
+      const a = (i / 420) * TAU + rnd() * 0.03, r = (i % 2 ? 98 : 118) + rnd() * 22;
+      p.set(Math.sin(a) * r, -0.3, Math.cos(a) * r);
+      q.setFromAxisAngle(UP, rnd() * TAU);
+      const h = 14 + rnd() * 18;
+      if (rnd() < 0.62 && pi < 260) pines.setMatrixAt(pi++, m.compose(p, q, s.set(h * 0.55, h, h * 0.55)));
+      else if (oi < 160) oaks.setMatrixAt(oi++, m.compose(p, q, s.set(h * 0.9, h * 0.75, h * 0.9)));
     }
-    decor.add(line);
+    pines.count = pi; oaks.count = oi;
+    decor.add(pines, oaks);
   }
 
   // ---- fireflies: over the near shore, around the porch and through the grove, low and slow
@@ -523,6 +759,40 @@ export function mountKgwScene(host: HTMLElement, init: KgwSceneInit, ev: KgwScen
   syncGators();
   fireflies.pts.visible = save.fireflies;
 
+  // ---- flora: the bark, the banyan leaf clusters and the grass share one wind clock and the moon/cabin lights
+  const warmPos = new THREE.Vector3(0, 1.6, 0.6), warmColor = new THREE.Color("#ffa055");
+  let flora = createFlora({ tier: init.tier, style: save.style, hue: save.hue });
+  flora.setLights(moonDir, warmPos, warmColor);
+  let grass: THREE.InstancedMesh | null = null;
+  const grassCount = init.tier === "minimal" ? 0 : init.tier === "reduced" ? 900 : init.tier === "full" ? 2400 : 4200;
+  /** Tufts of grass and fern over the banks, the yard and the grove's edge: never in the lake, on the path or under
+   *  the cabin; thickest near the water. */
+  function buildGrass(): void {
+    if (grass) { scene.remove(grass); grass.dispose(); grass = null; }
+    if (!grassCount) return;
+    const rnd = kit.random(61);
+    const mesh = new THREE.InstancedMesh(flora.grassGeometry, flora.grass, grassCount);
+    const m = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), p = new THREE.Vector3();
+    let n = 0;
+    for (let tries = 0; tries < grassCount * 6 && n < grassCount; tries++) {
+      const a = rnd() * TAU, r = Math.sqrt(rnd()) * 42;
+      const x = Math.sin(a) * r, z = LAKE.cz * 0.4 + Math.cos(a) * r;
+      const lq = Math.hypot((x - LAKE.cx) / LAKE.rx, (z - LAKE.cz) / LAKE.rz);
+      if (lq < 1.03) continue; // the lake
+      if (Math.abs(x) < 4.1 && z > -3.3 && z < 5.6) continue; // the cabin, its porch and steps
+      if (Math.abs(x) < 1.2 && z > 5 && z < LAKE.cz - LAKE.rz + 0.5) continue; // the path to the dock
+      if (lq > 1.6 && rnd() < 0.55) continue; // thinner away from the water
+      p.set(x, 0, z);
+      q.setFromAxisAngle(UP, rnd() * TAU);
+      const k = (0.7 + rnd() * 0.8) * (lq < 1.3 ? 1.35 : 1);
+      mesh.setMatrixAt(n++, m.compose(p, q, s.set(k, k * (0.8 + rnd() * 0.5), k)));
+    }
+    mesh.count = n;
+    grass = mesh;
+    scene.add(mesh);
+  }
+  buildGrass();
+
   let avatar: KgwFigure | null = null;
   const av = { x: 0, z: 0, yaw: 0, tx: 0, tz: 0, walking: false, keyX: 0, keyZ: 0, moving: false };
   const placeAvatar = (): void => {
@@ -550,7 +820,6 @@ export function mountKgwScene(host: HTMLElement, init: KgwSceneInit, ev: KgwScen
   let hints: THREE.Points | null = null;
   const veinMats: THREE.ShaderMaterial[] = [];
   let leafMat: THREE.ShaderMaterial | null = null;
-  let foliageMat: THREE.MeshToonMaterial | null = null;
   let hiVeins: THREE.Mesh | null = null;
   /** The leaf hiVeins was built for. */
   let hiFor: string | null = null;
@@ -587,15 +856,14 @@ export function mountKgwScene(host: HTMLElement, init: KgwSceneInit, ev: KgwScen
     for (const g of groveGeos) g.dispose();
     for (const m of groveMats) m.dispose();
     groveGeos.length = 0; groveMats.length = 0; veinMats.length = 0;
-    leafMesh = pickMesh = null; halos = hints = null; leafMat = null; foliageMat = null; hiVeins = null; hiFor = null;
+    leafMesh = pickMesh = null; halos = hints = null; leafMat = null; hiVeins = null; hiFor = null;
     leafIds = [];
   };
 
   function buildGrove(f: KgwForest): void {
     clearGrove();
-    const bark = kit.toon({ color: "#56493d" }, false);
-    const barkDeep = kit.toon({ color: "#3e342b" }, false);
-    groveMats.push(bark, barkDeep);
+    // the flora's materials live with the scene (they are shared and rebuilt only with the cabin style), not the grove
+    const bark = flora.bark, barkDeep = flora.bark;
     const T = o.tubular, R = o.radial;
     const limbR = (load: number): number => Math.min(0.62, 0.07 + 0.075 * Math.sqrt(load));
     const veinParts: THREE.BufferGeometry[] = [];
@@ -615,26 +883,44 @@ export function mountKgwScene(host: HTMLElement, init: KgwSceneInit, ev: KgwScen
           new THREE.Vector3(base.x + Math.sin(a + 1.1) * ringR * 0.55, top.y * 0.72, base.z + Math.cos(a + 1.1) * ringR * 0.55),
           new THREE.Vector3(top.x + Math.sin(a + 1.6) * ringR * 0.35, top.y + 0.2, top.z + Math.cos(a + 1.6) * ringR * 0.35),
         ];
-        parts.push(taperTube(new THREE.CatmullRomCurve3(pts), T + 4, R + 1, 0.42 + ringR * 0.18, 0.28 + ringR * 0.08));
+        parts.push(taperTube(new THREE.CatmullRomCurve3(pts), T + 4, R + 1, 0.42 + ringR * 0.18, 0.28 + ringR * 0.08, true));
         // the buttress root this strand grew from, snaking out over the ground
         const out = new THREE.Vector3(Math.sin(a), 0, Math.cos(a));
         const rootPts = [pts[0]!.clone().setY(0.25), pts[0]!.clone().addScaledVector(out, 1.4).setY(0.18), pts[0]!.clone().addScaledVector(out, 2.8 + hash01(`${t.root}r${s}`, 2) * 1.6).setY(-0.15)];
-        parts.push(taperTube(new THREE.CatmullRomCurve3(rootPts), Math.max(4, T - 4), R, 0.3, 0.06));
+        parts.push(taperTube(new THREE.CatmullRomCurve3(rootPts), Math.max(4, T - 4), R, 0.3, 0.06, true));
       }
       for (const l of f.limbs) {
         if (l.tree !== t.index) continue;
         const a = v3(l.from), b = v3(l.to);
         const curve = limbCurve(a, b, 0.1);
         const r0 = limbR(l.load), r1 = Math.max(0.05, limbR(l.load) * 0.55);
-        parts.push(taperTube(curve, T, R, r0, r1));
-        veinParts.push(veinTube(curve, T, R, r0 * 1.12 + 0.012, r1 * 1.12 + 0.012, hash01(l.child, 9)));
+        parts.push(taperTube(curve, T, R, r0, r1, true));
+        // the vein: a thin luminous strand running along the limb's back (an enveloping sheath read as a neon band)
+        const back = new THREE.CatmullRomCurve3(curve.points.map((pt, i, arr) => {
+          const u = i / Math.max(1, arr.length - 1);
+          return pt.clone().add(new THREE.Vector3(0, (r0 + (r1 - r0) * u) * 0.92, 0));
+        }), false, "centripetal");
+        veinParts.push(veinTube(back, T, 4, 0.03 + r0 * 0.06, 0.022, hash01(l.child, 9)));
       }
       for (const r of f.roots) {
         if (f.leaves.get(r.leaf)?.tree !== t.index) continue;
+        // a banyan's aerial root: a thin, slightly wandering cord from the limb that thickens into a pillar where it
+        // has rooted, then splays into a few short feet
         const a = v3(r.from), b = v3(r.to);
-        const mid = a.clone().lerp(b, 0.5);
-        mid.x += (hash01(r.leaf, 4) - 0.5) * 0.4;
-        parts.push(taperTube(new THREE.CatmullRomCurve3([a, mid, b]), Math.max(4, T - 2), Math.max(3, R - 2), 0.05, 0.09));
+        const pts: THREE.Vector3[] = [];
+        for (let i = 0; i <= 5; i++) {
+          const u = i / 5;
+          const w = Math.sin(u * Math.PI) * 0.35;
+          pts.push(a.clone().lerp(b, u).add(new THREE.Vector3((hash01(r.leaf, 20 + i) - 0.5) * w, 0, (hash01(r.leaf, 30 + i) - 0.5) * w)));
+        }
+        const rootR = 0.07 + hash01(r.leaf, 5) * 0.06;
+        parts.push(taperTube(new THREE.CatmullRomCurve3(pts), Math.max(6, T), Math.max(4, R - 2), 0.035, rootR, true));
+        if (o.extras) for (let k = 0; k < 3; k++) {
+          const ang = hash01(r.leaf, 40 + k) * TAU;
+          const foot = b.clone().setY(0.35);
+          const tip = b.clone().add(new THREE.Vector3(Math.sin(ang) * 0.55, -0.12, Math.cos(ang) * 0.55));
+          parts.push(taperTube(new THREE.CatmullRomCurve3([foot, foot.clone().lerp(tip, 0.5).setY(0.12), tip]), 4, Math.max(3, R - 3), rootR * 0.8, 0.02, true));
+        }
       }
       const merged = kit.merge(parts);
       parts.forEach((g) => g.dispose());
@@ -656,7 +942,7 @@ export function mountKgwScene(host: HTMLElement, init: KgwSceneInit, ev: KgwScen
         const m = a.clone().lerp(b, 0.5);
         m.y -= a.distanceTo(b) * 0.22;
         const curve = new THREE.CatmullRomCurve3([a, a.clone().lerp(m, 0.5).setY(m.y * 0.4 + a.y * 0.6), m, b.clone().lerp(m, 0.5).setY(m.y * 0.4 + b.y * 0.6), b]);
-        vineParts.push(taperTube(curve, T, Math.max(3, R - 2), 0.035, 0.035));
+        vineParts.push(taperTube(curve, T, Math.max(3, R - 2), 0.035, 0.035, true));
         veinParts.push(veinTube(curve, T, Math.max(3, R - 2), 0.06, 0.06, hash01(v.a + v.b, 9)));
         continue;
       }
@@ -682,7 +968,7 @@ export function mountKgwScene(host: HTMLElement, init: KgwSceneInit, ev: KgwScen
       }
       const curve = new THREE.CatmullRomCurve3(pts);
       const r = Math.min(0.32, 0.1 + 0.04 * count);
-      vineParts.push(taperTube(curve, T * 3, R, r, r));
+      vineParts.push(taperTube(curve, T * 3, R, r, r, true));
       // the veins run along the root's back, one thin strand per shared edge, side by side
       for (let i = 0; i < Math.min(count, 4); i++) {
         const off = (i - (Math.min(count, 4) - 1) / 2) * 0.07;
@@ -697,31 +983,40 @@ export function mountKgwScene(host: HTMLElement, init: KgwSceneInit, ev: KgwScen
     veinParts.forEach((g) => g.dispose());
     if (veinsG) {
       groveGeos.push(veinsG);
-      const vm = new THREE.Mesh(veinsG, veinMaterial(0.07, 1.25));
+      const vm = new THREE.Mesh(veinsG, veinMaterial(0.16, 1.9));
       vm.renderOrder = 2;
       grove.add(vm);
     }
 
-    // Foliage: small dark tufts along the limbs (never on the leaves), so the crowns read as banyans while every
-    // glowing leaf stays in the open at a limb's tip.
+    // Foliage: banyan leaf clusters (alpha cards that sway, back-lit by the moon and warmed toward the cabin) along the
+    // limbs and over each trunk's crown, never on a node leaf, so every glowing leaf stays in the open at a limb's tip.
     const all = [...f.leaves.values()];
-    const perLimb = o.foliage;
-    const clusterG = new THREE.IcosahedronGeometry(1, init.tier === "minimal" ? 0 : 1);
-    groveGeos.push(clusterG);
-    foliageMat = kit.toon({ color: "#1d3a2a", emissive: new THREE.Color(save.hue).multiplyScalar(0.03) }, false);
-    groveMats.push(foliageMat);
-    const foliage = new THREE.InstancedMesh(clusterG, foliageMat, Math.max(1, f.limbs.length * perLimb));
+    const perLimb = o.foliage + 2;
+    const crownCards = init.tier === "minimal" ? 6 : 16;
+    const foliage = new THREE.InstancedMesh(flora.leafGeometry, flora.leaves, Math.max(1, f.limbs.length * perLimb + f.trees.length * crownCards));
     const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), p = new THREE.Vector3(), e = new THREE.Euler();
     let fi = 0;
     for (const l of f.limbs) {
       if (l.from === f.trees[l.tree]!.top) continue; // the crown root's own limb is the trunk's top
+      const dx = l.to[0] - l.from[0], dz = l.to[2] - l.from[2];
+      const yaw = Math.atan2(dx, dz);
       for (let k = 0; k < perLimb; k++) {
-        const u = 0.25 + hash01(l.child, 50 + k) * 0.45;
-        const a = hash01(l.child, 60 + k) * TAU, r = 0.25 + hash01(l.child, 65 + k) * 0.35;
-        p.set(l.from[0] + (l.to[0] - l.from[0]) * u + Math.sin(a) * r, l.from[1] + (l.to[1] - l.from[1]) * u + 0.15 + hash01(l.child, 70 + k) * 0.35, l.from[2] + (l.to[2] - l.from[2]) * u + Math.cos(a) * r);
-        const sc = 0.32 + hash01(l.child, 80 + k) * 0.38;
-        q.setFromEuler(e.set(hash01(l.child, 90 + k) * 3, hash01(l.child, 95 + k) * 3, 0));
-        foliage.setMatrixAt(fi++, m4.compose(p, q, s.set(sc * 1.4, sc * 0.6, sc * 1.4)));
+        const u = 0.2 + hash01(l.child, 50 + k) * 0.55;
+        const a = hash01(l.child, 60 + k) * TAU, r = 0.1 + hash01(l.child, 65 + k) * 0.25;
+        p.set(l.from[0] + dx * u + Math.sin(a) * r, l.from[1] + (l.to[1] - l.from[1]) * u + 0.05, l.from[2] + dz * u + Math.cos(a) * r);
+        const sc = 0.75 + hash01(l.child, 80 + k) * 0.6;
+        // the cluster leans out along its limb, a little to either side
+        q.setFromEuler(e.set(0.35 + hash01(l.child, 90 + k) * 0.5, yaw + (hash01(l.child, 95 + k) - 0.5) * 1.6, (hash01(l.child, 97 + k) - 0.5) * 0.6, "YXZ"));
+        foliage.setMatrixAt(fi++, m4.compose(p, q, s.set(sc, sc, sc)));
+      }
+    }
+    for (const t of f.trees) {
+      for (let k = 0; k < crownCards; k++) {
+        const a = (k / crownCards) * TAU + hash01(t.root, 130 + k), r = t.crown * (0.15 + hash01(t.root, 140 + k) * 0.35);
+        p.set(t.top[0] + Math.sin(a) * r, t.top[1] + 0.4 + hash01(t.root, 150 + k) * 1.2, t.top[2] + Math.cos(a) * r);
+        const sc = 1.1 + hash01(t.root, 160 + k) * 0.8;
+        q.setFromEuler(e.set(0.25 + hash01(t.root, 170 + k) * 0.4, a, 0, "YXZ"));
+        foliage.setMatrixAt(fi++, m4.compose(p, q, s.set(sc, sc, sc)));
       }
     }
     foliage.count = fi;
@@ -730,7 +1025,7 @@ export function mountKgwScene(host: HTMLElement, init: KgwSceneInit, ev: KgwScen
     if (save.style === "florida" && init.tier !== "minimal") {
       const beardG = new THREE.ConeGeometry(0.11, 1, 5, 1, true).rotateX(Math.PI).translate(0, -0.5, 0);
       groveGeos.push(beardG);
-      const mossMat = kit.toon({ color: "#6f7d68", side: THREE.DoubleSide }, false);
+      const mossMat = new THREE.MeshStandardMaterial({ color: "#5d6a58", roughness: 1, side: THREE.DoubleSide });
       groveMats.push(mossMat);
       const moss = new THREE.InstancedMesh(beardG, mossMat, Math.max(1, f.limbs.length));
       let mi = 0;
@@ -830,7 +1125,7 @@ export function mountKgwScene(host: HTMLElement, init: KgwSceneInit, ev: KgwScen
     lc.needsUpdate = true;
     hc.needsUpdate = true;
     for (const m of veinMats) (m.uniforms.color!.value as THREE.Color).set(save.hue).multiplyScalar(1.2);
-    foliageMat?.emissive.set(save.hue).multiplyScalar(0.03);
+    flora.setHue(save.hue);
   }
 
   /** Twinkles over the leaves that still hide something (when hints are on). */
@@ -1154,12 +1449,16 @@ export function mountKgwScene(host: HTMLElement, init: KgwSceneInit, ev: KgwScen
   // ---- post
   let composer: EffectComposer | null = null;
   let bloom: UnrealBloomPass | null = null;
+  let grade: ShaderPass | null = null;
   if (o.bloom) {
     composer = new EffectComposer(renderer);
     composer.addPass(new RenderPass(scene, camera));
     bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.6, 0.5, 0.86);
     composer.addPass(bloom);
     composer.addPass(new OutputPass());
+    grade = new ShaderPass(GRADE_SHADER);
+    grade.uniforms.grain!.value = o.extras ? 0.018 : 0;
+    composer.addPass(grade);
   }
 
   // ---- size
@@ -1260,7 +1559,10 @@ export function mountKgwScene(host: HTMLElement, init: KgwSceneInit, ev: KgwScen
     if (halos) (halos.material as THREE.ShaderMaterial).uniforms.time!.value = anim;
     if (hints) (hints.material as THREE.ShaderMaterial).uniforms.time!.value = t;
     fireflies.mat.uniforms.time!.value = anim;
-    if (waterTime) waterTime.value = anim;
+    skyMat.uniforms.time!.value = anim;
+    mistMat.uniforms.time!.value = anim;
+    if (grade) grade.uniforms.time!.value = t;
+    lake.update(t, motion);
     for (const r of revealed.values()) {
       r.group.position.set(r.base.x, r.base.y + Math.sin(t * 1.4 + r.spin) * 0.12, r.base.z);
       r.group.rotation.y = r.spin + anim * 0.5;
@@ -1270,6 +1572,7 @@ export function mountKgwScene(host: HTMLElement, init: KgwSceneInit, ev: KgwScen
     if (carry) carry.part.update(t, dt, motion);
     cabin.update(t, dt, motion);
     gators?.update(t, dt, motion);
+    flora.update(t, motion);
     avatar?.update(t, dt, motion);
     flight?.(dt);
     if (composer) composer.render(dt); else renderer.render(scene, camera);
@@ -1344,6 +1647,7 @@ export function mountKgwScene(host: HTMLElement, init: KgwSceneInit, ev: KgwScen
   const handle: KgwSceneHandle = {
     setWorld(f, list) {
       forest = f;
+      groundMat.setTrees(f.trees);
       eggs = [...list];
       buildGrove(f);
     },
@@ -1358,14 +1662,20 @@ export function mountKgwScene(host: HTMLElement, init: KgwSceneInit, ev: KgwScen
         cabin = buildCabin(kit, { style: next.style, tier: init.tier });
         scene.add(cabin.group);
         cabin.setCutaway(mode === "cabin");
+        // the flora's bark, leaves and grass follow the style (Florida mossier and greener, Ozarks browner)
+        const old = flora;
+        flora = createFlora({ tier: init.tier, style: next.style, hue: next.hue });
+        flora.setLights(moonDir, warmPos, warmColor);
+        buildGrass();
+        if (forest) buildGrove(forest);
+        old.dispose();
         placeAvatar();
       }
       if (prev.gators !== next.gators) syncGators();
       fireflies.pts.visible = next.fireflies;
       if (hints) hints.visible = next.hints;
       if (prev.flow !== next.flow) for (const m of veinMats) m.uniforms.speed!.value = FLOW_SPEED[next.flow];
-      if (prev.style !== next.style && forest) buildGrove(forest);
-      else if (prev.hue !== next.hue || prev.byKind !== next.byKind) recolor();
+      if (prev.style === next.style && (prev.hue !== next.hue || prev.byKind !== next.byKind)) recolor();
       for (const id of [...revealed.keys()]) if (Object.prototype.hasOwnProperty.call(next.owned, id)) dropRevealed(id);
       if (Object.keys(prev.owned).length !== Object.keys(next.owned).length) buildHints();
       syncPlaced();
@@ -1435,6 +1745,13 @@ export function mountKgwScene(host: HTMLElement, init: KgwSceneInit, ev: KgwScen
     setWalk(fx, fz) { walkFx = fx; walkFz = fz; },
     setChestOpen(open) { cabin.setChestOpen(open); },
     thumbnail,
+    shot(pos, target) {
+      fly.on = false;
+      controls.enabled = true;
+      camera.position.set(pos[0], pos[1], pos[2]);
+      controls.target.set(target[0], target[1], target[2]);
+      controls.update();
+    },
     probe() {
       const r = canvas.getBoundingClientRect();
       const inView = (p: { x: number; y: number; on: boolean }): boolean => p.on && p.x >= r.left && p.x <= r.right && p.y >= r.top && p.y <= r.bottom;
@@ -1483,12 +1800,16 @@ export function mountKgwScene(host: HTMLElement, init: KgwSceneInit, ev: KgwScen
       if (avatar) { avatar.dispose(); avatar = null; }
       cabin.dispose();
       gators?.dispose();
-      if (water instanceof Reflector) water.dispose();
+      grass?.dispose();
+      flora.dispose();
+      lake.dispose();
       for (const g of geos) g.dispose();
       for (const m of mats) m.dispose();
       for (const t of texs) t.dispose();
       for (const obj of [decor]) obj.traverse((x) => { if (x instanceof THREE.InstancedMesh) x.dispose(); });
       if (studio) studio.rt.dispose();
+      envRT.dispose();
+      grade?.dispose();
       bloom?.dispose();
       composer?.dispose();
       renderer.dispose();

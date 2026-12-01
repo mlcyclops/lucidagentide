@@ -7,8 +7,22 @@
 // and the porch dressing differ. Static parts are vertex-colored and merged per (parent, material), so the cabin is
 // a few dozen draw calls; the cut-away parts (roof, front wall, porch roof) are their own groups, so setCutaway is a
 // visibility flip.
+//
+// desktop/renderer/kgw_cabin.ts - P-WORLDS.KG2 (ADR-0706): the shell and the furniture draw with one
+// MeshStandardMaterial whose vertex color is the base tint; a per-vertex `aSurf` (the surface kind, plus a quarter
+// step per grain axis) picks procedural object-space detail: boards, logs, stone, corrugated tin, cedar shakes,
+// fabric and metal. Windows glow from inside, flames flicker per instance, and a warm bounce lifts the interior.
+//
+// Ported (MIT, license texts in THIRD-PARTY-NOTICES.md):
+// - wood() from glsl-studies construction/lib/04_tongue_and_groove_boards.glsl, Copyright (c) 2026 Gökay Aydoğan, MIT.
+// - wave() and the zinc spangle from glsl-studies construction/lib/06_lapped_corrugated_sheet.glsl, Copyright (c) 2026
+//   Gökay Aydoğan, MIT.
+// - the lit-room window gradient from threejs-sims-house-builder components/room-organizer/three/night-glow.ts,
+//   Copyright (c) 2026 Bassem Chagra, MIT.
+// - the flame and halo shaders from gremlin-church src/fx/Flames.js, Copyright (c) 2026 Token Gremlin, MIT.
 
 import * as THREE from "three";
+import { BUMP_GLSL, NOISE3_GLSL, NOISE_GLSL } from "./kgw_noise.ts";
 import type { KgwBox, KgwCabin, KgwCabinOptions, KgwSurfaceKind } from "./kgw_parts.ts";
 import type { WorldKit } from "./viz_world_api.ts";
 
@@ -90,7 +104,473 @@ const BOOKS = [0x8c2f2a, 0x2f4f6e, 0x4f6b35, 0x7a5a2a, 0x5a3a5e, 0xb98a3a, 0x2e2
 const CHEST_WOOD = 0x8a5230;
 const CHEST_CARVE = 0xb07a48;
 
-type Put = (g: THREE.BufferGeometry, c: THREE.ColorRepresentation) => void;
+// Surface kinds carried by `aSurf` (integer part; + 0.25 * grain axis, 0 x, 1 y, 2 z).
+const K_PLAIN = 0;
+const K_WOOD = 1;
+const K_LOG = 2;
+const K_STONE = 3;
+const K_TIN = 4;
+const K_SHAKE = 5;
+const K_FABRIC = 6;
+const K_METAL = 7;
+const K_PAINT = 8; // painted boards, weathered outside
+
+const EAVE_MAIN = ROOF_TOP - ROOF_L * Math.sin(ROOF_A);
+const EAVE_PORCH = PR_Y0 - PR_L * Math.sin(PR_A);
+
+/** Palette hex -> surface kind, shared by both styles (a style's own palette is set over it). */
+const COMMON_KINDS: readonly (readonly [number, number])[] = [
+  [IRON, K_METAL], [BRASS, K_METAL], [0x222226, K_METAL], [0x3a3a40, K_METAL], [0x55555c, K_METAL], [0x1c1c20, K_METAL],
+  ...STONES.map((s) => [s, K_STONE] as const), [MORTAR, K_STONE], [0xa85a40, K_STONE], [0xcfc3ad, K_STONE], [0x9a4b38, K_STONE],
+  [0x9a5a45, K_STONE], [0x6f6a63, K_STONE], [0x8a847b, K_STONE], [0x958e84, K_STONE], [0x1c1612, K_STONE], [0x2a221c, K_STONE],
+  [0x151210, K_STONE], [CHEST_WOOD, K_WOOD], [CHEST_CARVE, K_WOOD], [0x5a3a24, K_LOG], [0x4a2f1e, K_LOG],
+  ...BOOKS.map((b) => [b, K_FABRIC] as const), [0xe9e1cd, K_FABRIC], [0xf3eee2, K_FABRIC], [0xd8bd7a, K_FABRIC],
+  [0xd8c27a, K_FABRIC], [0xe9dcc0, K_FABRIC], [0xc9b48a, K_FABRIC], [0x8fb07a, K_FABRIC],
+];
+
+function styleKinds(florida: boolean, P: Palette): (readonly [number, number])[] {
+  return florida
+    ? [[P.wall, K_PAINT], [P.batten, K_PAINT], [P.trim, K_PAINT], [P.lining, K_WOOD], [P.floor, K_WOOD], [P.wood, K_WOOD],
+      [P.woodDark, K_WOOD], [P.woodLight, K_WOOD], [P.porch, K_WOOD], [P.door, K_PAINT], [P.roof, K_TIN], [P.roofDark, K_TIN],
+      [P.curtain, K_FABRIC], [P.curtainDark, K_FABRIC], [P.cabinet, K_PAINT], [P.seat, K_FABRIC], [P.cushion, K_FABRIC],
+      [0x9ccfd3, K_PAINT]]
+    : [[P.wall, K_LOG], [P.batten, K_PLAIN], [P.trim, K_WOOD], [P.lining, K_LOG], [P.floor, K_WOOD], [P.wood, K_WOOD],
+      [P.woodDark, K_WOOD], [P.woodLight, K_WOOD], [P.porch, K_WOOD], [P.door, K_WOOD], [P.roof, K_SHAKE], [P.roofDark, K_SHAKE],
+      [P.curtain, K_FABRIC], [P.curtainDark, K_FABRIC], [P.cabinet, K_WOOD], [P.seat, K_FABRIC], [P.cushion, K_FABRIC],
+      [0x7a5a3a, K_WOOD], [0x5e4430, K_WOOD], [0x8a6a4a, K_WOOD]];
+}
+
+const f4 = (v: number): string => v.toFixed(4);
+
+/** Program defines: tier 0 minimal, 1 reduced, 2 full and up; detail 0 keeps only the interior warmth. */
+function surfDefines(tier: number, detail: boolean): string {
+  return `
+#define KGW_TIER ${tier}
+#define KGW_DETAIL ${detail ? 1 : 0}
+#if KGW_TIER >= 2
+#define KGW_OCT 4
+#elif KGW_TIER == 1
+#define KGW_OCT 2
+#else
+#define KGW_OCT 1
+#endif
+#define KGW_IX ${f4(IX)}
+#define KGW_IZ ${f4(IZ)}
+#define KGW_HZ ${f4(HZ)}
+#define KGW_F ${f4(F)}
+#define KGW_WT ${f4(WT)}
+#define KGW_EAVE_MAIN ${f4(EAVE_MAIN)}
+#define KGW_EAVE_PORCH ${f4(EAVE_PORCH)}
+`;
+}
+
+const SURF_VERT_PARS = /* glsl */ `
+attribute float aSurf;
+uniform mat4 uKgwCabinInv;
+varying vec3 vKgwObj;
+varying vec3 vKgwObjN;
+varying vec3 vKgwCab;
+varying vec3 vKgwCabN;
+varying vec2 vKgwUv;
+varying float vKgwSurf;
+`;
+
+const SURF_VERT_MAIN = /* glsl */ `
+#include <begin_vertex>
+vKgwObj = transformed;
+vKgwObjN = objectNormal;
+vKgwUv = uv;
+vKgwSurf = aSurf;
+mat4 kgwToCab = uKgwCabinInv * modelMatrix;
+vKgwCab = (kgwToCab * vec4(transformed, 1.0)).xyz;
+vKgwCabN = mat3(kgwToCab) * objectNormal;
+`;
+
+const SURF_FRAG_PARS = /* glsl */ `
+uniform float uKgwWarm;
+uniform vec3 uKgwFire;
+varying vec3 vKgwObj;
+varying vec3 vKgwObjN;
+varying vec3 vKgwCab;
+varying vec3 vKgwCabN;
+varying vec2 vKgwUv;
+varying float vKgwSurf;
+${NOISE_GLSL}
+${NOISE3_GLSL}
+${BUMP_GLSL}
+float kgwComp(vec3 v, int i) { return i == 0 ? v.x : (i == 1 ? v.y : v.z); }
+int kgwDom(vec3 n) { vec3 a = abs(n); return (a.x > a.y && a.x > a.z) ? 0 : (a.y > a.z ? 1 : 2); }
+vec2 kgwProj(vec3 p, int d) { return d == 0 ? p.zy : (d == 1 ? p.xz : p.xy); }
+float kgwGrainN(vec2 p) { return 0.58 * kgwNoise(p) + 0.29 * kgwNoise(p * 2.13 + 7.0) + 0.13 * kgwNoise(p * 4.43 - 3.0); }
+
+void kgwKindRM(int kind, vec3 col, inout float rough, inout float metal) {
+  if (kind == 1) rough = 0.65;
+  else if (kind == 2) rough = 0.84;
+  else if (kind == 3) rough = 0.9;
+  else if (kind == 4) { rough = 0.35; metal = 0.75; }
+  else if (kind == 5) rough = 0.9;
+  else if (kind == 6) rough = 0.96;
+  else if (kind == 7) { float b = smoothstep(0.12, 0.3, max(col.r, max(col.g, col.b))); rough = mix(0.6, 0.32, b); metal = mix(0.75, 0.95, b); }
+  else if (kind == 8) rough = 0.72;
+  else rough = 0.78;
+}
+
+#if KGW_TIER > 0
+// Ported from glsl-studies construction/lib/04_tongue_and_groove_boards.glsl wood(), Copyright (c) 2026 Gökay Aydoğan,
+// MIT. g.x follows the fibres; one distorted log volume is sampled on every cut. Pores and rays are dropped (they read
+// as noise at cabin scale); the fine fibre and curl terms stay for tier full and up.
+vec3 kgwWood(vec3 g, float endGrain, vec3 lightWood, vec3 lateWood, float seed, float px, out float relief) {
+  g += vec3(0.71 * seed, 0.23 * seed, 0.09 * seed);
+  vec2 branch = vec2((g.x - 0.95 - seed * 0.15) * 0.70, (g.y - 0.18) * 1.9);
+  float knot = exp(-2.5 * dot(branch, branch));
+  float sweep = 0.11 * sin(g.x * 0.87 + seed) + 0.049 * g.x + 0.084 * knot * sin(g.y * 4.1);
+  g.z += 0.26 * knot + 0.049 * g.x + 0.035 * sin(g.x * 2.3 + g.y);
+  vec2 section = vec2(g.y + sweep, g.z + 0.86 + 0.065 * sin(g.x * 0.85)) * vec2(1.0, 0.85);
+  float radius = length(section);
+  float variation = kgwGrainN(vec2(g.x * 0.48, radius * 2.6) + seed);
+  float cycle = radius * 15.3 + 0.59 * sin(radius * 9.0) + 0.67 * variation;
+#if KGW_TIER >= 2
+  cycle += 0.17 * kgwNoise(vec2(radius * 32.0, g.x * 0.9));
+#endif
+  float growth = fract(cycle);
+  float late = smoothstep(0.58, 0.91, growth) * (1.0 - smoothstep(0.91, 1.0, growth));
+  float resolve = 1.0 - smoothstep(0.018, 0.065, px);
+  float figure = kgwGrainN(vec2(g.x * 0.81, radius * 21.7));
+  vec3 c = mix(lightWood, lateWood, 0.115 + 0.31 * figure + (0.12 + 0.10 * endGrain) * late * resolve);
+  float fine = 0.0;
+#if KGW_TIER >= 2
+  fine = kgwGrainN(vec2(g.x * 4.2 + seed, radius * 121.0 + variation * 4.0)) * resolve;
+  float curling = kgwNoise(vec2(g.x * 1.7, radius * 37.0)) + kgwNoise(vec2(g.x * 2.9, radius * 71.0));
+  c *= 0.81 + 0.17 * variation + 0.10 * figure + 0.11 * fine + 0.045 * (curling - 1.0);
+#else
+  c *= 0.86 + 0.17 * variation + 0.10 * figure;
+#endif
+  c *= 1.0 - 0.13 * knot * smoothstep(0.40, 0.85, kgwNoise(vec2(g.x * 12.0, radius * 24.0)));
+  c *= 1.0 - endGrain * (0.065 + 0.08 * late);
+  relief = 0.055 * late * resolve + 0.08 * fine;
+  return c;
+}
+
+// Boards along the grain axis g: seams across, staggered butt joints along, and (painted) weathered paint over
+// silvered wood outside the walls.
+void kgwBoards(vec3 p, vec3 n, int g, float px, float inside, bool painted, inout vec3 col, inout float h, inout float rough) {
+  int d = kgwDom(n);
+  float endG = d == g ? 1.0 : 0.0;
+  int o = d != g ? 3 - g - d : (g == 0 ? 1 : 0);
+  int t = 3 - g - o;
+  float W = painted ? 0.18 : 0.2;
+  float along = kgwComp(p, g), across = kgwComp(p, o);
+  float bi = floor(across / W), fa = across / W - bi;
+  float jo = kgwHash12(vec2(bi, 3.1));
+  float seg = floor(along / 1.7 + jo);
+  float seed = kgwHash12(vec2(bi, seg) + 0.5) * 9.0;
+  float rel;
+  vec3 base = col;
+  vec3 wood = kgwWood(vec3(along, (fa - 0.5) * W, kgwComp(p, t)) * 4.0, endG, base * 1.2, base * vec3(0.5, 0.43, 0.38), seed, px * 4.0, rel);
+  wood *= 0.9 + 0.2 * kgwHash12(vec2(seed, 1.7));
+  float vis = (1.0 - endG) * (1.0 - smoothstep(0.008, 0.03, px));
+  float eA = min(fa, 1.0 - fa) * W;
+  float eL = (0.5 - abs(fract(along / 1.7 + jo) - 0.5)) * 1.7;
+  float seam = vis * max(1.0 - smoothstep(0.0, 0.005 + px, eA), 1.0 - smoothstep(0.0, 0.004 + px, eL));
+  if (painted) {
+    float w = kgwFbm(vec2(along * 2.2, across * 9.0) + seed, KGW_OCT);
+    float brush = kgwFbm(vec2(along * 3.0, across * 60.0), KGW_OCT) * (1.0 - smoothstep(0.004, 0.02, px));
+    float out_ = 1.0 - inside;
+    float expo = out_ * (0.25 + 0.35 * (1.0 - smoothstep(KGW_F + 0.2, KGW_F + 1.2, p.y))) + 0.2 * (1.0 - smoothstep(0.0, 0.03, eA)) * (1.0 - 0.7 * inside);
+    float peel = smoothstep(0.66, 0.74, w + expo * 0.4);
+    vec3 paint = base * (0.94 + 0.1 * brush);
+    vec3 silver = mix(vec3(dot(wood, vec3(0.3, 0.55, 0.15))), wood, 0.35) * vec3(0.95, 0.96, 1.0);
+    col = mix(paint, silver, peel);
+    h = rel * 0.0012 * peel + (1.0 - peel) * (0.0005 + 0.0003 * brush) - seam * 0.004;
+    rough = mix(0.68, 0.86, peel);
+  } else {
+    col = wood;
+    h = rel * 0.0015 - seam * 0.004;
+    rough = 0.6 + 0.15 * endG + 0.1 * rel;
+  }
+  col *= 1.0 - 0.45 * seam;
+}
+
+// Round logs along g: growth rings, sapwood and a checked crack on the end grain (cylinder cap uvs are centered at
+// 0.5), draw-knife streaks, bark remnants and long checks on the side, continuous around the log (3D noise on the
+// circumference, no atan seam).
+void kgwLogs(vec3 p, vec3 n, vec2 uv, int g, float px, float inside, inout vec3 col, inout float h, inout float rough) {
+  int d = kgwDom(n);
+  vec3 base = col;
+  if (d == g) {
+    vec2 q = uv - 0.5;
+    float r = length(q) * 2.0, a = atan(q.y, q.x);
+    float seed = kgwHash12(floor(kgwProj(p, d) * 3.0));
+    float wob = 0.3 * kgwNoise(vec2(a * 2.0 + seed * 7.0, r * 3.0));
+    float ring = fract(r * 7.0 + wob);
+    float lateR = smoothstep(0.55, 0.88, ring) * (1.0 - smoothstep(0.88, 1.0, ring)) * (1.0 - smoothstep(0.004, 0.012, px));
+    vec3 c = mix(base * vec3(0.95, 0.78, 0.66), base * vec3(1.45, 1.32, 1.12), smoothstep(0.3, 0.75, r));
+    c *= 1.0 - 0.3 * lateR;
+    float ca = abs(fract(a * 0.15915 + seed) - 0.5) * 6.2832 * r * 0.1;
+    float crack = (1.0 - smoothstep(0.0, 0.003 + px, ca)) * smoothstep(0.12, 0.35, r) * (1.0 - smoothstep(0.85, 0.9, r));
+    c = mix(c, base * 0.5, smoothstep(0.86, 0.94, r));
+    col = c * (1.0 - 0.6 * crack);
+    h = -lateR * 0.0006 - crack * 0.004;
+    rough = 0.88;
+    return;
+  }
+  int o1 = g == 0 ? 1 : 0;
+  int o2 = g == 2 ? 1 : 2;
+  float along = kgwComp(p, g);
+  vec3 cp = vec3(along, kgwComp(n, o1) * 0.14, kgwComp(n, o2) * 0.14);
+  float fade = 1.0 - smoothstep(0.004, 0.02, px);
+  float streak = 0.5 + 0.5 * kgwSnoise3(cp * vec3(1.6, 42.0, 42.0));
+#if KGW_TIER >= 2
+  streak = streak * 0.7 + 0.3 * (0.5 + 0.5 * kgwSnoise3(cp * vec3(5.0, 110.0, 110.0)));
+#endif
+  streak = mix(0.5, streak, fade);
+  float facet = 0.5 + 0.5 * kgwSnoise3(cp * vec3(0.9, 11.0, 11.0) + 4.0);
+  float bark = smoothstep(0.55, 0.75, 0.5 + 0.5 * kgwSnoise3(cp * vec3(0.7, 6.0, 6.0) + 9.0));
+  float cn = kgwSnoise3(cp * vec3(0.5, 8.0, 8.0) + 17.0);
+  float crack = (1.0 - smoothstep(0.0, 0.025 + px * 16.0, abs(cn))) * smoothstep(0.45, 0.7, kgwNoise(vec2(along * 0.8, 5.0))) * fade;
+  vec3 c = base * (0.8 + 0.28 * streak + 0.12 * facet);
+  c = mix(c, base * vec3(0.5, 0.46, 0.44), bark * 0.75);
+  float silver = (1.0 - inside) * 0.3 * smoothstep(0.3, 0.8, facet);
+  c = mix(c, vec3(dot(c, vec3(0.33))) * vec3(0.92, 0.95, 1.0), silver);
+  c *= 0.78 + 0.22 * smoothstep(-0.9, 0.3, n.y);
+  col = c * (1.0 - 0.55 * crack);
+  h = 0.0014 * streak + 0.002 * facet + 0.0012 * bark - 0.004 * crack;
+  rough = 0.82 + 0.08 * bark;
+}
+
+// Fieldstone and brick: Worley chisel pits with a per-cell tone, mottling, specks, lichen outside.
+void kgwStone(vec3 p, vec3 n, float px, float inside, inout vec3 col, inout float h, inout float rough) {
+  vec2 q = kgwProj(p, kgwDom(n));
+  vec2 w = kgwWorley(q * 7.0);
+  float mott = kgwFbm(q * 3.0, KGW_OCT);
+  float fine = 1.0 - smoothstep(0.002, 0.01, px);
+  float speck = kgwHash12(floor(q * 260.0)) - 0.5;
+  vec3 c = col * (0.82 + 0.34 * mott) * (0.93 + 0.14 * w.y) * (1.0 + 0.14 * speck * fine);
+  float lichen = (1.0 - inside) * smoothstep(0.62, 0.76, kgwFbm(q * 2.2 + 11.0, KGW_OCT)) * 0.45;
+  col = mix(c, vec3(0.2, 0.24, 0.13), lichen);
+  h = -w.x * w.x * 0.005 + mott * 0.003;
+  rough = 0.88 + 0.08 * lichen;
+}
+
+// Corrugated galvanized tin, troughs running down the slope. The profile is glsl-studies
+// 06_lapped_corrugated_sheet.glsl wave() and its zinc crystal spangle (Copyright (c) 2026 Gökay Aydoğan, MIT), scaled
+// to a 76 mm pitch; rust streaks run up from the eaves.
+void kgwTin(vec3 p, vec3 n, float px, inout vec3 col, inout float h, inout float rough, inout float metal) {
+  float P = 0.076;
+  float cv = 1.0 - smoothstep(P * 0.15, P * 0.4, px);
+  float wv = cos(6.2832 * p.x / P);
+  h = 0.008 * wv * cv;
+  vec2 uv = vec2(p.x, p.z + p.y * 0.32);
+  float sw = 1.0 - smoothstep(0.005, 0.02, px);
+  float zinc = 0.52 * kgwWorley(uv * 60.0).y + 0.48 * kgwGrainN(uv * 8.0);
+#if KGW_TIER >= 2
+  zinc = 0.52 * kgwWorley(uv * 60.0).y + 0.27 * kgwWorley(uv * 120.0).y + 0.21 * kgwGrainN(uv * 8.0);
+#endif
+  float ox = kgwGrainN(uv * 3.7);
+  float eave = p.z > KGW_HZ + 0.36 ? KGW_EAVE_PORCH : KGW_EAVE_MAIN;
+  float rust = (1.0 - smoothstep(0.0, 0.9, max(p.y - eave, 0.0)))
+    * smoothstep(0.42, 0.72, kgwFbm(vec2(p.x * 16.0, p.y * 1.4 + abs(p.z) * 0.8), KGW_OCT))
+    * (0.6 + 0.4 * (0.5 - 0.5 * wv));
+  vec3 c = col * (0.86 + 0.18 * mix(0.5, zinc, sw)) * (0.9 + 0.15 * ox);
+  col = mix(c, vec3(0.30, 0.12, 0.045), rust * 0.85);
+  // weathered, not polished: a broad soft sheen under the moon, never a hot bloom spot
+  rough = mix(0.5 + 0.15 * ox, 0.88, rust);
+  metal = mix(0.6, 0.2, rust);
+  h += rust * 0.0006 * kgwNoise(uv * 90.0) * sw;
+}
+
+// Split cedar shakes: grain grooves down the slope, silvered, moss outside; the reduced tier draws whole courses,
+// so it cuts staggered keyways into them.
+void kgwShake(vec3 p, float px, float inside, inout vec3 col, inout float h, inout float rough) {
+  float sd = abs(p.z);
+  float fine = 1.0 - smoothstep(0.003, 0.015, px);
+  float grain = kgwFbm(vec2(p.x * 45.0, sd * 2.5), KGW_OCT);
+  float groove = smoothstep(0.55, 0.9, kgwNoise(vec2(p.x * 140.0, sd * 1.5))) * fine;
+  float tone = 1.0, gap = 0.0;
+#if KGW_TIER <= 1
+  float course = floor(sd / 0.22);
+  float xo = p.x + kgwHash12(vec2(course, 4.0)) * 0.3;
+  float ci = floor(xo / 0.24), fx = fract(xo / 0.24);
+  gap = 1.0 - smoothstep(0.0, 0.01 + px, min(fx, 1.0 - fx) * 0.24);
+  tone = 0.85 + 0.3 * kgwHash12(vec2(ci, course));
+#endif
+  vec3 c = col * tone * (0.85 + 0.3 * grain) * (1.0 - 0.18 * groove);
+  float moss = (1.0 - inside) * smoothstep(0.6, 0.78, kgwFbm(vec2(p.x, sd) * 1.6 + 5.0, KGW_OCT)) * 0.45;
+  c = mix(c, vec3(dot(c, vec3(0.33))) * vec3(0.93, 0.96, 1.0), 0.22);
+  c = mix(c, vec3(0.06, 0.09, 0.035), moss);
+  col = c * (1.0 - 0.6 * gap);
+  h = grain * 0.0016 * fine - groove * 0.0012 - gap * 0.004;
+  rough = 0.9;
+}
+
+void kgwFabric(vec3 p, vec3 n, float px, inout vec3 col, inout float h, inout float rough) {
+  vec2 q = kgwProj(p, kgwDom(n));
+  float fv = 1.0 - smoothstep(0.0015, 0.006, px);
+  float weave = sin(q.x * 900.0) * sin(q.y * 900.0) * 0.5 + 0.5;
+  float mott = kgwFbm(q * 9.0, KGW_OCT);
+  col *= (0.9 + 0.18 * mott) * (1.0 - 0.12 * weave * fv);
+  h = weave * 0.0004 * fv + mott * 0.0012;
+  rough = 0.96;
+}
+
+// Cast iron (dark: hammered, rusty outside) or brass (bright and warm: tarnished).
+void kgwMetal(vec3 p, vec3 n, float px, float inside, inout vec3 col, inout float h, inout float rough, inout float metal) {
+  vec2 q = kgwProj(p, kgwDom(n));
+  float b = smoothstep(0.12, 0.3, max(col.r, max(col.g, col.b)));
+  float fine = 1.0 - smoothstep(0.002, 0.01, px);
+  float ham = kgwFbm(q * 30.0, KGW_OCT);
+  float pat = kgwFbm(q * 7.0 + 2.0, KGW_OCT);
+  float rust = (1.0 - b) * smoothstep(0.58, 0.75, pat) * (0.25 + 0.75 * (1.0 - inside));
+  col *= mix(0.85 + 0.3 * ham, 0.9 + 0.15 * ham, b) * (1.0 - 0.25 * b * smoothstep(0.4, 0.8, pat));
+  col = mix(col, vec3(0.16, 0.06, 0.025), rust * 0.7);
+  rough = mix(mix(0.5 + 0.2 * pat, 0.3 + 0.12 * pat, b), 0.85, rust);
+  metal = mix(mix(0.75, 0.95, b), 0.25, rust);
+  h = ham * 0.0008 * fine;
+}
+
+void kgwPlain(vec3 p, vec3 n, inout vec3 col, inout float h) {
+  float m = kgwFbm(kgwProj(p, kgwDom(n)) * 4.0, KGW_OCT);
+  col *= 0.93 + 0.13 * m;
+  h = m * 0.0008;
+}
+#endif
+
+void kgwSurface(int kind, int axis, vec3 p, vec3 n, vec2 uv, float px, float inside, inout vec3 col, inout float h, inout float rough, inout float metal) {
+  kgwKindRM(kind, col, rough, metal);
+#if KGW_TIER == 0
+  int d = kgwDom(n);
+  float gN;
+  if (kind == 1 || kind == 2 || kind == 8) {
+    int o = d != axis ? 3 - axis - d : (axis == 0 ? 1 : 0);
+    gN = kgwNoise(vec2(kgwComp(p, axis) * 2.0, kgwComp(p, o) * 40.0));
+  } else gN = kgwNoise(kgwProj(p, d) * 6.0);
+  col *= 0.92 + 0.16 * gN;
+#else
+  if (kind == 1 || kind == 8) kgwBoards(p, n, axis, px, inside, kind == 8, col, h, rough);
+  else if (kind == 2) kgwLogs(p, n, uv, axis, px, inside, col, h, rough);
+  else if (kind == 3) kgwStone(p, n, px, inside, col, h, rough);
+  else if (kind == 4) kgwTin(p, n, px, col, h, rough, metal);
+  else if (kind == 5) kgwShake(p, px, inside, col, h, rough);
+  else if (kind == 6) kgwFabric(p, n, px, col, h, rough);
+  else if (kind == 7) kgwMetal(p, n, px, inside, col, h, rough, metal);
+  else kgwPlain(p, n, col, h);
+#endif
+}
+`;
+
+const SURF_FRAG_COLOR = /* glsl */ `
+#include <color_fragment>
+float kgwH = 0.0, kgwRough = roughness, kgwMetal = metalness;
+vec3 kgwA = abs(vKgwCab);
+float kgwInside = (1.0 - smoothstep(KGW_IX - 0.05, KGW_IX + 0.12, kgwA.x))
+  * (1.0 - smoothstep(KGW_IZ - 0.05, KGW_IZ + 0.12, kgwA.z))
+  * smoothstep(KGW_F - 0.15, KGW_F - 0.02, vKgwCab.y)
+  * (vKgwCab.y > KGW_WT ? step(normalize(vKgwCabN).y, 0.0) : 1.0);
+#if KGW_DETAIL
+{
+  int kgwKind = int(floor(vKgwSurf + 0.01));
+  int kgwAxis = int(floor(fract(vKgwSurf + 0.01) * 4.0));
+  vec3 kgwCol = diffuseColor.rgb;
+  kgwSurface(kgwKind, kgwAxis, vKgwObj, normalize(vKgwObjN), vKgwUv, length(fwidth(vKgwObj)), kgwInside, kgwCol, kgwH, kgwRough, kgwMetal);
+  diffuseColor.rgb = kgwCol;
+}
+#endif
+`;
+
+const SURF_FRAG_BUMP = /* glsl */ `
+#include <normal_fragment_maps>
+#if KGW_DETAIL && KGW_TIER > 0
+normal = kgwBump(-vViewPosition, normal, kgwH, 1.0);
+#endif
+`;
+
+// The interior bounce: a warm fill that faces the hearth and falls off from it, only inside the walls; and a soft
+// knee on the direct light inside, so the faces right next to the fire and the lamp do not blow out to white.
+const SURF_FRAG_LIGHT = /* glsl */ `
+#include <lights_fragment_end>
+{
+  vec3 kgwToF = uKgwFire - vKgwCab;
+  float kgwD2 = max(dot(kgwToF, kgwToF), 1e-4);
+  float kgwFace = 0.4 + 0.6 * max(dot(normalize(vKgwCabN), kgwToF * inversesqrt(kgwD2)), 0.0);
+  vec3 kgwBounce = vec3(1.0, 0.58, 0.3) * (0.05 + 0.22 / (1.0 + 0.12 * kgwD2)) * kgwFace * uKgwWarm * kgwInside;
+  reflectedLight.indirectDiffuse += kgwBounce * material.diffuseColor;
+  float kgwKnee = mix(8.0, 0.7, kgwInside);
+  float kgwM = max(reflectedLight.directDiffuse.r, max(reflectedLight.directDiffuse.g, reflectedLight.directDiffuse.b));
+  if (kgwM > kgwKnee) { float e = kgwM - kgwKnee; reflectedLight.directDiffuse *= (kgwKnee + e / (1.0 + e)) / kgwM; }
+  float kgwS = max(reflectedLight.directSpecular.r, max(reflectedLight.directSpecular.g, reflectedLight.directSpecular.b));
+  float kgwKs = kgwKnee + 0.5;
+  if (kgwS > kgwKs) { float e = kgwS - kgwKs; reflectedLight.directSpecular *= (kgwKs + e / (1.0 + e)) / kgwS; }
+}
+`;
+
+// Lit from inside (threejs-sims-house-builder night-glow.ts roomLightTexture(), Copyright (c) 2026 Bassem Chagra,
+// MIT): brighter toward the ceiling, curtains drawn in at the sides; procedural on the pane's uvs instead of a canvas.
+const WINDOW_GLSL = /* glsl */ `
+#include <color_fragment>
+{
+  float kgwRoom = mix(0.62, 1.0, smoothstep(0.0, 1.0, vKgwWin.y));
+  float kgwE = min(vKgwWin.x, 1.0 - vKgwWin.x);
+  float kgwCur = kgwE < 0.16 ? mix(0.5, 0.12, kgwE / 0.16) : mix(0.12, 0.0, clamp((kgwE - 0.16) / 0.14, 0.0, 1.0));
+  vec2 kgwD = vKgwWin - vec2(0.5, 0.62);
+  diffuseColor.rgb *= kgwRoom * (1.0 - kgwCur) * (1.0 + 0.12 * exp(-dot(kgwD, kgwD) * 8.0));
+}
+`;
+
+// Flames (gremlin-church src/fx/Flames.js FLAME_VERT/FLAME_FRAG, Copyright (c) 2026 Token Gremlin, MIT): per-flame
+// height flicker and a sway that grows up the flame, a warm core to an orange tip, a blue base. aFlame is
+// (height 0..1, phase, base y, flame height).
+const FLAME_VERT = /* glsl */ `
+#include <begin_vertex>
+{
+  float kgwPh = aFlame.y;
+  float kgwFl = 1.0 + 0.14 * sin(uKgwTime * 11.0 + kgwPh) + 0.08 * sin(uKgwTime * 23.0 + kgwPh * 1.7);
+  transformed.y = aFlame.z + (transformed.y - aFlame.z) * kgwFl;
+  float kgwSw = 0.067 * aFlame.w * aFlame.x * aFlame.x;
+  transformed.x += sin(uKgwTime * 3.1 + kgwPh) * kgwSw;
+  transformed.z += cos(uKgwTime * 2.7 + kgwPh) * kgwSw;
+  vKgwFH = aFlame.x;
+  vKgwFG = kgwFl;
+}
+`;
+
+const FLAME_FRAG = /* glsl */ `
+#include <color_fragment>
+{
+  vec3 kgwC = mix(vec3(1.0, 0.92, 0.7), vec3(1.0, 0.45, 0.08), smoothstep(0.2, 1.0, vKgwFH));
+  kgwC = mix(kgwC, vec3(0.3, 0.4, 1.0), smoothstep(0.18, 0.0, vKgwFH) * 0.5);
+  diffuseColor.rgb = kgwC * uKgwFlameI * vKgwFG * (1.0 - 0.55 * smoothstep(0.6, 1.0, vKgwFH));
+}
+`;
+
+// The soft additive halo (Flames.js HALO_VERT/HALO_FRAG): a camera-facing quad per light, breathing with the flame.
+const HALO_VERT = /* glsl */ `
+attribute vec3 aCenter;
+uniform float uKgwTime;
+varying vec2 vKgwUv;
+varying float vKgwF;
+void main() {
+  vKgwUv = uv;
+  float ph = fract(sin(dot(aCenter.xz, vec2(12.9898, 78.233))) * 43758.5453) * 6.2831;
+  vKgwF = 0.85 + 0.15 * sin(uKgwTime * 9.0 + ph);
+  vec4 mv = modelViewMatrix * vec4(aCenter, 1.0);
+  mv.xy += position.xy * (0.9 + 0.1 * vKgwF);
+  gl_Position = projectionMatrix * mv;
+}
+`;
+
+const HALO_FRAG = /* glsl */ `
+uniform float uKgwHaloI;
+uniform vec3 uKgwHaloC;
+varying vec2 vKgwUv;
+varying float vKgwF;
+void main() {
+  float d = length(vKgwUv - 0.5) * 2.0;
+  float g = exp(-d * d * 5.0) * (1.0 - smoothstep(0.7, 1.0, d));
+  gl_FragColor = vec4(uKgwHaloC * g * uKgwHaloI * vKgwF, 1.0);
+}
+`;
+
+type Put = (g: THREE.BufferGeometry, c: THREE.ColorRepresentation, k?: number) => void;
 interface Hole { u0: number; u1: number; y0: number; y1: number }
 interface Wall { m: THREE.Matrix4; parent: THREE.Object3D; yaw: number; side: boolean; front: boolean; holes: Hole[]; put: Put; glow: Put }
 interface Bucket { parent: THREE.Object3D; mat: THREE.Material; ink: number; geos: THREE.BufferGeometry[] }
@@ -270,13 +750,108 @@ export function buildCabin(kit: WorldKit, o: KgwCabinOptions): KgwCabin {
   const texs: THREE.Texture[] = [];
   const buckets: Bucket[] = [];
 
-  const toon = (p: Parameters<WorldKit["toon"]>[0]): THREE.MeshToonMaterial => { const m = kit.toon(p, false); mats.push(m); return m; };
   const basic = (p: THREE.MeshBasicMaterialParameters): THREE.MeshBasicMaterial => { const m = new THREE.MeshBasicMaterial({ toneMapped: false, ...p }); mats.push(m); return m; };
 
-  const vcMat = toon({ color: 0xffffff });
-  vcMat.vertexColors = true;
-  const tinMat = florida ? toon({ color: P.roof, emissive: 0x1b2633, emissiveIntensity: 0.6 }) : null;
-  const windowMat = basic({ color: hdr(1.3, 0.86, 0.45) });
+  // ── surface materials ──────────────────────────────────────────────────────
+  const tierN = minimal ? 0 : lo ? 1 : 2;
+  // Shared uniform objects: the programs pick these very objects up, so update() works before the first compile.
+  const U = {
+    uKgwWarm: { value: 1 },
+    uKgwFire: { value: new THREE.Vector3() },
+    uKgwCabinInv: { value: new THREE.Matrix4() },
+  };
+  /** A MeshStandardMaterial with the cabin's surface chunks; `detail` false keeps only the interior warmth (mapped parts). */
+  const std = (p: THREE.MeshStandardMaterialParameters, detail: boolean): THREE.MeshStandardMaterial => {
+    const m = new THREE.MeshStandardMaterial(p);
+    const key = `kgw-cabin-${detail ? "surf" : "warm"}-${tierN}`;
+    m.onBeforeCompile = (shader) => {
+      Object.assign(shader.uniforms, U);
+      shader.vertexShader = shader.vertexShader
+        .replace("#include <common>", `#include <common>\n${SURF_VERT_PARS}`)
+        .replace("#include <begin_vertex>", SURF_VERT_MAIN);
+      shader.fragmentShader = shader.fragmentShader
+        .replace("#include <common>", `#include <common>\n${surfDefines(tierN, detail)}\n${SURF_FRAG_PARS}`)
+        .replace("#include <color_fragment>", SURF_FRAG_COLOR)
+        .replace("#include <roughnessmap_fragment>", "#include <roughnessmap_fragment>\nroughnessFactor = kgwRough;")
+        .replace("#include <metalnessmap_fragment>", "#include <metalnessmap_fragment>\nmetalnessFactor = kgwMetal;")
+        .replace("#include <normal_fragment_maps>", SURF_FRAG_BUMP)
+        .replace("#include <lights_fragment_end>", SURF_FRAG_LIGHT);
+    };
+    m.customProgramCacheKey = () => key;
+    mats.push(m);
+    return m;
+  };
+
+  const vcMat = std({ vertexColors: true, roughness: 0.8, metalness: 0 }, true);
+  const windowMat = basic({ color: hdr(1.4, 0.92, 0.46) });
+  windowMat.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace("#include <common>", "#include <common>\nvarying vec2 vKgwWin;")
+      .replace("#include <begin_vertex>", "#include <begin_vertex>\nvKgwWin = uv;");
+    shader.fragmentShader = shader.fragmentShader
+      .replace("#include <common>", "#include <common>\nvarying vec2 vKgwWin;")
+      .replace("#include <color_fragment>", WINDOW_GLSL);
+  };
+  windowMat.customProgramCacheKey = () => "kgw-cabin-window";
+  const flameU = { uKgwTime: { value: 0 }, uKgwFlameI: { value: 1.5 } };
+  const flameMat = basic({ color: 0xffffff, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending });
+  flameMat.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, flameU);
+    shader.vertexShader = shader.vertexShader
+      .replace("#include <common>", "#include <common>\nattribute vec4 aFlame;\nuniform float uKgwTime;\nvarying float vKgwFH;\nvarying float vKgwFG;")
+      .replace("#include <begin_vertex>", FLAME_VERT);
+    shader.fragmentShader = shader.fragmentShader
+      .replace("#include <common>", "#include <common>\nuniform float uKgwFlameI;\nvarying float vKgwFH;\nvarying float vKgwFG;")
+      .replace("#include <color_fragment>", FLAME_FRAG);
+  };
+  flameMat.customProgramCacheKey = () => "kgw-cabin-flame";
+  const haloI = { value: 0.35 };
+  const haloMat = new THREE.ShaderMaterial({
+    uniforms: { uKgwTime: flameU.uKgwTime, uKgwHaloI: haloI, uKgwHaloC: { value: new THREE.Color(1.0, 0.62, 0.25) } },
+    vertexShader: HALO_VERT,
+    fragmentShader: HALO_FRAG,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+  });
+  mats.push(haloMat);
+  const halos: { x: number; y: number; z: number; s: number }[] = [];
+  /** A flame cone standing on y0, tagged for the flicker (aFlame: height 0..1, phase, base y, flame height). */
+  const flameCone = (r: number, h: number, x: number, y0: number, z: number, seg: number, k: number): THREE.BufferGeometry => {
+    const g = new THREE.ConeGeometry(r, h, seg);
+    g.translate(x, y0 + h / 2, z);
+    const pos = g.getAttribute("position");
+    const a = new Float32Array(pos.count * 4);
+    const s = Math.sin(x * 12.9898 + z * 78.233 + k * 3.7) * 43758.5453;
+    const ph = (s - Math.floor(s)) * Math.PI * 2;
+    for (let i = 0; i < pos.count; i++) {
+      a[i * 4] = Math.min(1, Math.max(0, (pos.getY(i) - y0) / h));
+      a[i * 4 + 1] = ph;
+      a[i * 4 + 2] = y0;
+      a[i * 4 + 3] = h;
+    }
+    g.setAttribute("aFlame", new THREE.BufferAttribute(a, 4));
+    return g;
+  };
+
+  // Palette key -> surface kind (exact hex first, else the nearest palette color, for the shaded parts).
+  const kindHex = new Map<number, number>([...COMMON_KINDS, ...styleKinds(florida, P)]);
+  const kindNear = [...kindHex].map(([hex, k]) => ({ c: new THREE.Color(hex), k }));
+  // Florida's walls, battens and lining are vertical boards whatever the slab's shape.
+  const vertical = new Set<number>(florida ? [P.wall, P.batten, P.lining] : []);
+  const kindOf = (c: THREE.ColorRepresentation): number => {
+    if (typeof c === "number") {
+      const k = kindHex.get(c);
+      if (k !== undefined) return k;
+    }
+    _c.set(c);
+    let best = K_PLAIN, bd = 0.012;
+    for (const e of kindNear) {
+      const d = (e.c.r - _c.r) ** 2 + (e.c.g - _c.g) ** 2 + (e.c.b - _c.b) ** 2;
+      if (d < bd) { bd = d; best = e.k; }
+    }
+    return best;
+  };
   const bulbMat = basic({ color: hdr(1.7, 1.2, 0.62) });
   const fireMat = basic({ color: 0xffffff, vertexColors: true });
   const glassMat = basic({ color: 0xfff2d6, transparent: true, opacity: 0.28, depthWrite: false });
@@ -287,23 +862,22 @@ export function buildCabin(kit: WorldKit, o: KgwCabinOptions): KgwCabin {
   const surfMat = new THREE.MeshBasicMaterial({ visible: false });
   mats.push(surfMat);
 
-  let floorMat: THREE.MeshToonMaterial | null = null;
-  let quiltMat: THREE.MeshToonMaterial;
+  let floorMat: THREE.MeshStandardMaterial | null = null;
+  let quiltMat: THREE.MeshStandardMaterial;
   if (minimal) {
-    quiltMat = toon({ color: florida ? 0xc0604a : 0xa63a2e });
+    quiltMat = std({ color: florida ? 0xc0604a : 0xa63a2e, roughness: 0.95 }, false);
   } else {
     const pt = plankTexture(kit, florida ? 11 : 12, P.plank[0], P.plank[1], P.plank[2]);
     const qt = quiltTexture(kit, florida ? 21 : 22, P.quilt);
     texs.push(pt, qt);
-    floorMat = toon({ color: 0xffffff, map: pt });
-    quiltMat = toon({ color: 0xffffff, map: qt });
+    floorMat = std({ map: pt, roughness: 0.62 }, false);
+    quiltMat = std({ map: qt, roughness: 0.95 }, false);
   }
   const rt = rugTexture(kit, P.rug);
   texs.push(rt);
-  const rugMat = toon({ color: 0xffffff, map: rt });
+  const rugMat = std({ map: rt, roughness: 0.97 }, false);
 
   const FLAME_OUT = hdr(2.2, 0.75, 0.18);
-  const FLAME_CORE = hdr(2.6, 1.8, 0.6);
   const EMBER = hdr(1.1, 0.3, 0.06);
 
   // ── groups ─────────────────────────────────────────────────────────────────
@@ -323,10 +897,26 @@ export function buildCabin(kit: WorldKit, o: KgwCabinOptions): KgwCabin {
     if (!b) { b = { parent, mat, ink, geos: [] }; buckets.push(b); }
     return b;
   }
-  /** Every part is painted (white when its material ignores vertex colors) so each bucket merges cleanly. */
+  /** Every part is painted (white when its material ignores vertex colors) and given its `aSurf` (the kind `k`, else
+   *  inferred from the palette color, plus a quarter per grain axis: the part's longest extent) so each bucket merges
+   *  cleanly. */
   function putter(parent: THREE.Object3D, mat: THREE.Material, ink: number, xf?: THREE.Matrix4): Put {
     const b = bucket(parent, mat, ink);
-    return (g, c) => { if (xf) g.applyMatrix4(xf); b.geos.push(paint(g, c)); };
+    return (g, c, k) => {
+      if (xf) g.applyMatrix4(xf);
+      const kind = k ?? kindOf(c);
+      let axis = 1;
+      if (!(k === undefined && typeof c === "number" && vertical.has(c))) {
+        g.computeBoundingBox();
+        const bb = g.boundingBox;
+        if (bb) {
+          const ex = bb.max.x - bb.min.x, ey = bb.max.y - bb.min.y, ez = bb.max.z - bb.min.z;
+          axis = ex >= ey && ex >= ez ? 0 : ey >= ez ? 1 : 2;
+        }
+      }
+      g.setAttribute("aSurf", new THREE.BufferAttribute(new Float32Array(g.getAttribute("position").count).fill(kind + axis * 0.25), 1));
+      b.geos.push(paint(g, c));
+    };
   }
   function flush(): void {
     for (const b of buckets) {
@@ -405,7 +995,7 @@ export function buildCabin(kit: WorldKit, o: KgwCabinOptions): KgwCabin {
           const g = alongX
             ? (lo ? box(sw, sh, depth, cx, cy, n) : at(kit.roundedBox(sw, sh, depth, 1, sr), cx, cy, n))
             : (lo ? box(depth, sh, sw, n, cy, cx) : at(kit.roundedBox(depth, sh, sw, 1, sr), n, cy, cx));
-          p(g, c);
+          p(g, c, K_STONE);
           a += w;
         }
         y += h;
@@ -453,7 +1043,7 @@ export function buildCabin(kit: WorldKit, o: KgwCabinOptions): KgwCabin {
   const logPiece = (p: Put, a: number, b: number, yc: number): void => {
     if (b - a < 0.05) return;
     const r = LOG_R * (0.95 + rnd() * 0.07);
-    p(cyl(r, r, b - a, (a + b) / 2, yc, 0.12, 0, 0, Math.PI / 2), shade(P.wall, rnd, 0.07));
+    p(cyl(r, r, b - a, (a + b) / 2, yc, 0.12, 0, 0, Math.PI / 2), shade(P.wall, rnd, 0.07), K_LOG);
   };
 
   for (const w of walls) {
@@ -560,13 +1150,13 @@ export function buildCabin(kit: WorldKit, o: KgwCabinOptions): KgwCabin {
     if (florida) {
       d(box(dw, dh, 0.045, dw / 2, dh / 2, 0), P.door);
       const groove = new THREE.Color(P.door).offsetHSL(0, 0, -0.08);
-      for (let i = 1; i < 5; i++) d(box(0.012, dh - 0.04, 0.004, (i * dw) / 5, dh / 2, 0.024), groove);
+      for (let i = 1; i < 5; i++) d(box(0.012, dh - 0.04, 0.004, (i * dw) / 5, dh / 2, 0.024), groove, K_PAINT);
       for (const y of [0.25, dh / 2, dh - 0.25]) d(box(dw - 0.08, 0.12, 0.025, dw / 2, y, -0.035), P.door);
       d(box(0.1, 0.95, 0.025, dw / 2, dh * 0.37, -0.035, 0, 0, -0.72), P.door);
       d(box(0.1, 0.95, 0.025, dw / 2, dh * 0.63, -0.035, 0, 0, -0.72), P.door);
     } else {
       const pw = dw / 5;
-      for (let i = 0; i < 5; i++) d(box(pw - 0.008, dh, 0.05, (i + 0.5) * pw, dh / 2, 0), shade(P.door, rnd, 0.06));
+      for (let i = 0; i < 5; i++) d(box(pw - 0.008, dh, 0.05, (i + 0.5) * pw, dh / 2, 0), shade(P.door, rnd, 0.06), K_WOOD);
       for (const y of [0.3, dh - 0.3]) d(box(0.62, 0.05, 0.012, 0.31, y, 0.031), IRON);
       for (const y of [0.3, dh - 0.3]) d(box(dw - 0.06, 0.12, 0.025, dw / 2, y, -0.037), P.door);
       d(at(new THREE.TorusGeometry(0.045, 0.008, 4, 10), dw - 0.1, 1.0, 0.04), IRON);
@@ -613,7 +1203,7 @@ export function buildCabin(kit: WorldKit, o: KgwCabinOptions): KgwCabin {
         for (let b = -1; b < 6; b++) {
           const x0 = Math.max(-2.0, -2.0 + b * 0.24 + (row % 2) * 0.12), x1 = Math.min(-0.6, x0 + 0.225);
           if (x1 - x0 < 0.04) continue;
-          put(box(x1 - x0, 0.09, 0.02, (x0 + x1) / 2, y, -IZ + 0.025), shade(0xa85a40, rnd, 0.1));
+          put(box(x1 - x0, 0.09, 0.02, (x0 + x1) / 2, y, -IZ + 0.025), shade(0xa85a40, rnd, 0.1), K_STONE);
         }
       }
     }
@@ -622,6 +1212,7 @@ export function buildCabin(kit: WorldKit, o: KgwCabinOptions): KgwCabin {
     put(rbox(0.78, 0.04, 0.63, 0.01, FIRE_X, F + 0.74, sz), 0x222226);
     put(rbox(0.38, 0.28, 0.03, 0.01, FIRE_X, F + 0.46, -1.565), 0x3a3a40);
     firePut(at(new THREE.PlaneGeometry(0.24, 0.12), FIRE_X, F + 0.48, -1.548), FLAME_OUT);
+    halos.push({ x: FIRE_X, y: F + 0.48, z: -1.47, s: 0.75 });
     firePut(at(new THREE.PlaneGeometry(0.3, 0.018), FIRE_X, F + 0.29, -1.548), EMBER); // draft slot
     for (const bx of [-0.06, 0.06]) put(box(0.012, 0.13, 0.01, FIRE_X + bx, F + 0.48, -1.544), IRON);
     put(box(0.05, 0.02, 0.03, FIRE_X + 0.15, F + 0.46, -1.54), BRASS);
@@ -676,24 +1267,25 @@ export function buildCabin(kit: WorldKit, o: KgwCabinOptions): KgwCabin {
     put(cyl(0.055, 0.055, 0.55, FIRE_X, F + 0.15, -2.07, 0, -0.25, Math.PI / 2), 0x5a3a24);
     firePut(box(0.6, 0.03, 0.3, FIRE_X, F + 0.095, -2.15), EMBER);
     // hearth slabs
-    for (const hx of [-0.67, 0, 0.67]) put(rbox(0.66, 0.08, 0.55, 0.02, FIRE_X + hx, F + 0.04, -1.675), shade(0x9c958a, rnd, 0.1));
+    for (const hx of [-0.67, 0, 0.67]) put(rbox(0.66, 0.08, 0.55, 0.02, FIRE_X + hx, F + 0.04, -1.675), shade(0x9c958a, rnd, 0.1), K_STONE);
     // mantle beam
     put(rbox(2.0, 0.12, 0.32, 0.02, FIRE_X, F + 1.36, -1.9), P.wood);
     surface("mantle", 1.85, 0.26, group, FIRE_X, F + 1.42, -1.9);
     candle(-2.15, F + 1.42, -1.9);
     candle(-0.45, F + 1.42, -1.9);
-    // flames: one merged mesh so update() can lick it with a scale
+    // flames: one merged mesh so update() can lick it with a scale; each tongue flickers on its own phase in the shader
     const fg: THREE.BufferGeometry[] = [
-      paint(at(new THREE.ConeGeometry(0.13, 0.42, 8), 0, 0.21, 0), FLAME_OUT),
-      paint(at(new THREE.ConeGeometry(0.08, 0.3, 8), -0.14, 0.15, 0.03), FLAME_OUT),
-      paint(at(new THREE.ConeGeometry(0.08, 0.28, 8), 0.14, 0.14, -0.02), FLAME_OUT),
-      paint(at(new THREE.ConeGeometry(0.07, 0.26, 8), 0, 0.13, 0.07), FLAME_CORE),
+      flameCone(0.13, 0.42, 0, 0, 0, 8, 0),
+      flameCone(0.08, 0.3, -0.14, 0, 0.03, 8, 1),
+      flameCone(0.08, 0.28, 0.14, 0, -0.02, 8, 2),
+      flameCone(0.07, 0.26, 0, 0, 0.07, 8, 3),
     ];
     const fm = kit.merge(fg);
     for (const g of fg) g.dispose();
+    halos.push({ x: FIRE_X, y: F + 0.36, z: -1.98, s: 1.1 });
     if (fm) {
       geos.push(fm);
-      flame = new THREE.Mesh(fm, fireMat);
+      flame = new THREE.Mesh(fm, flameMat);
       flame.name = "kgw-cabin-flame";
       flame.position.set(FIRE_X, F + 0.16, -2.15);
       group.add(flame);
@@ -718,7 +1310,7 @@ export function buildCabin(kit: WorldKit, o: KgwCabinOptions): KgwCabin {
   for (let row = 0; row < 3; row++) {
     for (let i = 0; i < 3 - row; i++) {
       const x = -2.72 + 0.16 * i + 0.08 * row, y = F + 0.075 + row * 0.13;
-      put(cyl(0.072, 0.072, 0.42, x, y, -2.23, Math.PI / 2), shade(0x5a3a24, rnd, 0.1));
+      put(cyl(0.072, 0.072, 0.42, x, y, -2.23, Math.PI / 2), shade(0x5a3a24, rnd, 0.1), K_LOG);
     }
   }
 
@@ -726,6 +1318,7 @@ export function buildCabin(kit: WorldKit, o: KgwCabinOptions): KgwCabin {
   fireLight.name = "kgw-cabin-firelight";
   fireLight.position.set(FIRE_X, fireY, fireZ);
   group.add(fireLight);
+  U.uKgwFire.value.set(FIRE_X, fireY, fireZ);
 
   // ── bed, back-right corner, headboard on the back wall ─────────────────────
   {
@@ -783,7 +1376,8 @@ export function buildCabin(kit: WorldKit, o: KgwCabinOptions): KgwCabin {
     put(sph(0.06, lx, ty + 0.07, lz, 0.8), 0xc78a3a);
     put(cyl(0.025, 0.03, 0.03, lx, ty + 0.125, lz), BRASS);
     putter(group, glassMat, 0)(cyl(0.03, 0.04, 0.16, lx, ty + 0.22, lz), 0xffffff);
-    firePut(cone(0.014, 0.05, lx, ty + 0.17, lz, 6), hdr(2.4, 1.7, 0.7));
+    putter(group, flameMat, 0)(flameCone(0.014, 0.05, lx, ty + 0.145, lz, 6, 9), 0xffffff, K_PLAIN);
+    halos.push({ x: lx, y: ty + 0.19, z: lz, s: 0.34 });
   }
   let lampLight: THREE.PointLight | null = null;
   if (!lo) {
@@ -838,7 +1432,7 @@ export function buildCabin(kit: WorldKit, o: KgwCabinOptions): KgwCabin {
         if (rnd() > fill) { zz += th + 0.03; continue; }
         const h = 0.2 + rnd() * 0.14, d = 0.22 + rnd() * 0.08;
         const bc = BOOKS[Math.floor(rnd() * BOOKS.length)] ?? 0x8c2f2a;
-        put(box(d, h, th - 0.004, x1 - 0.02 - d / 2, base + h / 2, zz + th / 2), shade(bc, rnd, 0.08));
+        put(box(d, h, th - 0.004, x1 - 0.02 - d / 2, base + h / 2, zz + th / 2), shade(bc, rnd, 0.08), K_FABRIC);
         if (!lo) put(box(0.004, 0.02, th - 0.008, x1 - 0.019, base + h * 0.8, zz + th / 2), 0xd9b45a);
         zz += th;
       }
@@ -855,7 +1449,7 @@ export function buildCabin(kit: WorldKit, o: KgwCabinOptions): KgwCabin {
     const dz = (z1 - z0 - 0.08) / 3;
     for (let i = 0; i < 3; i++) {
       const z = z0 + 0.04 + (i + 0.5) * dz;
-      put(box(0.02, 0.44, dz - 0.04, -2.795, F + 0.33, z), new THREE.Color(P.cabinet).offsetHSL(0, 0, 0.04));
+      put(box(0.02, 0.44, dz - 0.04, -2.795, F + 0.33, z), new THREE.Color(P.cabinet).offsetHSL(0, 0, 0.04), kindOf(P.cabinet));
       put(sph(0.018, -2.778, F + 0.46, z + dz * 0.3), BRASS);
     }
     put(box(0.03, 0.18, z1 - z0, -IX + 0.015, top + 0.09, cz), P.cabinet);
@@ -900,31 +1494,31 @@ export function buildCabin(kit: WorldKit, o: KgwCabinOptions): KgwCabin {
   // ── underpinning, porch, steps ─────────────────────────────────────────────
   const POST_X = [-3.42, -1.0, 1.0, 3.42];
   if (florida) {
-    for (const x of [-3.3, -1.1, 1.1, 3.3]) for (const z of [-2.5, 0, 2.5, 4.35]) put(box(0.26, F - 0.2, 0.26, x, (F - 0.2) / 2, z), shade(0x9a5a45, rnd, 0.08));
+    for (const x of [-3.3, -1.1, 1.1, 3.3]) for (const z of [-2.5, 0, 2.5, 4.35]) put(box(0.26, F - 0.2, 0.26, x, (F - 0.2) / 2, z), shade(0x9a5a45, rnd, 0.08), K_STONE);
     put(box(2 * HX, 0.16, 4.5 - HZ, 0, F - 0.13, (HZ + 4.5) / 2), P.woodDark);
   } else {
     stoneBox(put, -3.58, 3.58, 0, F - 0.14, -2.78, 2.78, PX | NX | PZ | NZ);
     for (const x of [-3.38, -1.0, 1.0, 3.38]) {
-      put(rbox(0.36, F - 0.24, 0.36, 0.04, x, (F - 0.24) / 2, 4.38), shade(0x8a847b, rnd, 0.1));
-      put(rbox(0.4, 0.06, 0.4, 0.02, x, F - 0.21, 4.38), shade(0x9c958a, rnd, 0.1));
+      put(rbox(0.36, F - 0.24, 0.36, 0.04, x, (F - 0.24) / 2, 4.38), shade(0x8a847b, rnd, 0.1), K_STONE);
+      put(rbox(0.4, 0.06, 0.4, 0.02, x, F - 0.21, 4.38), shade(0x9c958a, rnd, 0.1), K_STONE);
     }
     put(cyl(0.09, 0.09, 2 * HX, 0, F - 0.13, 4.38, 0, 0, Math.PI / 2), P.wall);
     put(box(2 * HX, 0.12, 4.38 - HZ, 0, F - 0.11, (HZ + 4.38) / 2), P.woodDark);
   }
   const boardW = (4.5 - HZ) / 8;
-  for (let i = 0; i < 8; i++) put(box(2 * HX, 0.05, boardW - 0.006, 0, F - 0.025, HZ + (i + 0.5) * boardW), shade(P.porch, rnd, 0.05));
+  for (let i = 0; i < 8; i++) put(box(2 * HX, 0.05, boardW - 0.006, 0, F - 0.025, HZ + (i + 0.5) * boardW), shade(P.porch, rnd, 0.05), K_WOOD);
   const stepD = 0.7 / 3;
   for (let i = 0; i < 3; i++) {
     const top = (F * (3 - i)) / 4, zc = 4.5 + (i + 0.5) * stepD;
-    if (florida) put(box(1.6, top, stepD, 0, top / 2, zc), shade(P.porch, rnd, 0.04));
-    else put(rbox(1.6 + (rnd() - 0.5) * 0.1, top, stepD + 0.02, 0.03, (rnd() - 0.5) * 0.05, top / 2, zc), shade(0x958e84, rnd, 0.12));
+    if (florida) put(box(1.6, top, stepD, 0, top / 2, zc), shade(P.porch, rnd, 0.04), K_WOOD);
+    else put(rbox(1.6 + (rnd() - 0.5) * 0.1, top, stepD + 0.02, 0.03, (rnd() - 0.5) * 0.05, top / 2, zc), shade(0x958e84, rnd, 0.12), K_STONE);
   }
   if (florida) for (const sx of [-0.83, 0.83]) put(box(0.05, 0.18, 0.9, sx, F / 2 - 0.02, 4.85, Math.atan2(F, 0.7)), P.porch);
 
   // posts
   for (const x of POST_X) {
     if (florida) put(box(0.12, POST_TOP - F, 0.12, x, (F + POST_TOP) / 2, POST_Z), P.trim);
-    else put(cyl(0.085, 0.09, POST_TOP - F + 0.02, x, (F + POST_TOP) / 2, POST_Z), shade(P.wall, rnd, 0.06));
+    else put(cyl(0.085, 0.09, POST_TOP - F + 0.02, x, (F + POST_TOP) / 2, POST_Z), shade(P.wall, rnd, 0.06), K_LOG);
   }
 
   if (florida) { // screens with kick plates
@@ -963,7 +1557,7 @@ export function buildCabin(kit: WorldKit, o: KgwCabinOptions): KgwCabin {
         g.rotateX(0.55 + rnd() * 0.5);
         g.rotateY((i / n) * Math.PI * 2 + rnd() * 0.3);
         g.translate(x, F + 0.22, z);
-        put(g, shade(0x4f8a3e, rnd, 0.1));
+        put(g, shade(0x4f8a3e, rnd, 0.1), K_PLAIN);
       }
       put(sph(0.1, x, F + 0.27, z, 0.7), 0x4f8a3e);
     };
@@ -983,7 +1577,7 @@ export function buildCabin(kit: WorldKit, o: KgwCabinOptions): KgwCabin {
       if (alongX) g.rotateZ(Math.PI / 2);
       else g.rotateX(Math.PI / 2);
       g.translate(alongX ? (a + b) / 2 : fixed, y, alongX ? fixed : (a + b) / 2);
-      put(g, shade(0x8a6a4a, rnd, 0.08));
+      put(g, shade(0x8a6a4a, rnd, 0.08), K_LOG);
     };
     for (const y of [F + 0.38, F + 0.75]) {
       rail(-3.42, -1.0, POST_Z, true, y);
@@ -1005,7 +1599,7 @@ export function buildCabin(kit: WorldKit, o: KgwCabinOptions): KgwCabin {
     if (!lo) { // firewood stacked against the front wall, right of the door
       for (let row = 0; row < 3; row++) {
         for (let i = 0; i < 3 - row; i++) {
-          put(cyl(0.07, 0.07, 1.4, 2.3, F + 0.07 + row * 0.12, 2.86 + i * 0.14 + row * 0.07, 0, 0, Math.PI / 2), shade(0x5a3a24, rnd, 0.12));
+          put(cyl(0.07, 0.07, 1.4, 2.3, F + 0.07 + row * 0.12, 2.86 + i * 0.14 + row * 0.07, 0, 0, Math.PI / 2), shade(0x5a3a24, rnd, 0.12), K_LOG);
         }
       }
     }
@@ -1023,11 +1617,10 @@ export function buildCabin(kit: WorldKit, o: KgwCabinOptions): KgwCabin {
   };
   const roofSkin = (parent: THREE.Object3D, sl: Slope, L: number, hx: number, th: number): void => {
     const p = putter(parent, vcMat, INK);
-    if (florida && tinMat) {
-      const t = putter(parent, tinMat, INK);
-      t(onSlope(new THREE.BoxGeometry(2 * hx, th, L), 0, L / 2, -th / 2, sl), 0xffffff);
+    if (florida) {
+      p(onSlope(new THREE.BoxGeometry(2 * hx, th, L), 0, L / 2, -th / 2, sl), P.roof, K_TIN);
       const step = lo ? 0.9 : 0.45;
-      for (let u = -hx + 0.2; u < hx - 0.1; u += step) t(onSlope(new THREE.BoxGeometry(0.035, 0.05, L), u, L / 2, 0.02, sl), 0xffffff);
+      for (let u = -hx + 0.2; u < hx - 0.1; u += step) p(onSlope(new THREE.BoxGeometry(0.035, 0.05, L), u, L / 2, 0.02, sl), P.roof, K_TIN);
     } else {
       p(onSlope(new THREE.BoxGeometry(2 * hx, th, L), 0, L / 2, -th / 2, sl), P.roofDark);
       // cedar shakes, eave course first; each course tilted so its butt stands proud of the one below
@@ -1041,7 +1634,7 @@ export function buildCabin(kit: WorldKit, o: KgwCabinOptions): KgwCabin {
         let u = -hx - rnd() * 0.15;
         while (u < hx) {
           const w = Math.min(0.18 + rnd() * 0.14, hx - u);
-          if (w > 0.04) p(onSlope(new THREE.BoxGeometry(w - 0.015, 0.035, 0.38), u + w / 2, sc - 0.19, 0.03, sl, 0.1), shade(rnd() < 0.5 ? P.roof : P.roofDark, rnd, 0.08));
+          if (w > 0.04) p(onSlope(new THREE.BoxGeometry(w - 0.015, 0.035, 0.38), u + w / 2, sc - 0.19, 0.03, sl, 0.1), shade(rnd() < 0.5 ? P.roof : P.roofDark, rnd, 0.08), K_SHAKE);
           u += w;
         }
       }
@@ -1054,7 +1647,7 @@ export function buildCabin(kit: WorldKit, o: KgwCabinOptions): KgwCabin {
     for (const side of [-1, 1]) rput(onSlope(new THREE.BoxGeometry(0.07, 0.2, ROOF_L + 0.02), side * (ROOF_HX + 0.035), ROOF_L / 2, -0.06, sl), trimC);
     rput(onSlope(new THREE.BoxGeometry(2 * ROOF_HX + 0.14, 0.18, 0.05), 0, ROOF_L - 0.025, -0.07, sl), trimC);
   }
-  if (florida && tinMat) putter(roof, tinMat, INK)(box(2 * ROOF_HX + 0.04, 0.05, 0.36, 0, ROOF_TOP + 0.01, 0), 0xffffff);
+  if (florida) rput(box(2 * ROOF_HX + 0.04, 0.05, 0.36, 0, ROOF_TOP + 0.01, 0), P.roofDark, K_TIN);
   else rput(box(2 * ROOF_HX + 0.04, 0.1, 0.24, 0, ROOF_TOP + 0.03, 0), P.woodDark);
   // gables
   {
@@ -1150,6 +1743,33 @@ export function buildCabin(kit: WorldKit, o: KgwCabinOptions): KgwCabin {
   }
 
   flush();
+  if (!minimal && halos.length) { // one additive, camera-facing quad per flame, a single draw
+    const n = halos.length;
+    const pos = new Float32Array(n * 12), cen = new Float32Array(n * 12), uvs = new Float32Array(n * 8);
+    const idx: number[] = [];
+    halos.forEach((hl, i) => {
+      for (let c = 0; c < 4; c++) {
+        const sx = c & 1 ? 0.5 : -0.5, sy = c & 2 ? 0.5 : -0.5, v = i * 4 + c;
+        pos[v * 3] = sx * hl.s; pos[v * 3 + 1] = sy * hl.s;
+        cen[v * 3] = hl.x; cen[v * 3 + 1] = hl.y; cen[v * 3 + 2] = hl.z;
+        uvs[v * 2] = sx + 0.5; uvs[v * 2 + 1] = sy + 0.5;
+      }
+      const b = i * 4;
+      idx.push(b, b + 1, b + 2, b + 2, b + 1, b + 3);
+    });
+    const hg = new THREE.BufferGeometry();
+    hg.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+    hg.setAttribute("aCenter", new THREE.BufferAttribute(cen, 3));
+    hg.setAttribute("uv", new THREE.BufferAttribute(uvs, 2));
+    hg.setIndex(idx);
+    geos.push(hg);
+    const hm = new THREE.Mesh(hg, haloMat);
+    hm.name = "kgw-cabin-halo";
+    hm.frustumCulled = false; // the quads are placed in the shader
+    hm.renderOrder = 2;
+    hm.matrixAutoUpdate = false;
+    group.add(hm);
+  }
   chest.traverse((c) => { if ((c as THREE.Mesh).isMesh) c.userData.kgwChest = true; });
 
   // ── footprints ─────────────────────────────────────────────────────────────
@@ -1197,6 +1817,11 @@ export function buildCabin(kit: WorldKit, o: KgwCabinOptions): KgwCabin {
       const f = 0.86 + 0.1 * n1 + 0.05 * n2;
       fireLight.intensity = FIRE_I * f;
       fireMat.color.setScalar(0.8 + 0.3 * f);
+      U.uKgwWarm.value = f;
+      U.uKgwCabinInv.value.copy(group.matrixWorld).invert();
+      if (motion) flameU.uKgwTime.value = tSec;
+      flameU.uKgwFlameI.value = 1.5 * f;
+      haloI.value = 0.35 * f;
       if (flame) {
         flame.scale.set(1 + 0.06 * n2, 0.85 + 0.25 * (0.5 + 0.5 * n1), 1 + 0.06 * n2);
         flame.rotation.y = 0.15 * n2;

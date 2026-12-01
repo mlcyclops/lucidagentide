@@ -25,7 +25,8 @@ import { auditBoxes, MIN_GAP } from "./demo_p_spacing_1.mjs";
 
 const SIZES = [{ name: "wide", width: 1600, height: 1000 }, { name: "narrow", width: 1100, height: 800 }];
 const GATES = "#roleGateSkip, #emailGateSkip, #govGate [data-gov=no], #provChoice [data-prov=later], .coach-card [data-coach-skip]";
-const MARKERS = ["kgwView", "lucid.kgw.v1", "Chest of Wonders", "kgw-canvas"];
+// P-WORLDS.KG1 markers, then P-WORLDS.KG2's (the noise library, the grade pass, the lake, the bark and the cabin kinds)
+const MARKERS = ["kgwView", "lucid.kgw.v1", "Chest of Wonders", "kgw-canvas", "kgwSrd", "KgwGrade", "kgw-lake-water", "kgw-bark-", "kgwKindRM"];
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 const assert = (ok, message) => { if (!ok) throw new Error(message); };
 
@@ -51,6 +52,9 @@ export async function verifyKnowledgeWorld(page, base, outputDir, worldIds) {
   const errors = [];
   const onError = (e) => errors.push(e.message);
   page.on("pageerror", onError);
+  // a procedural material that fails to compile only logs (three draws nothing for it): that is a failure too
+  const onConsole = (m) => { if (m.type() === "error" && /WebGLProgram|Shader Error|THREE\./.test(m.text())) errors.push(m.text().slice(0, 600)); };
+  page.on("console", onConsole);
   const cdp = await page.target().createCDPSession();
   const results = [];
   let label = "startup";
@@ -243,6 +247,7 @@ export async function verifyKnowledgeWorld(page, base, outputDir, worldIds) {
     throw new Error(`${label}: ${error.message}. Evidence: ${outputDir}`, { cause: error });
   } finally {
     page.off("pageerror", onError);
+    page.off("console", onConsole);
     await cdp.send("Emulation.clearDeviceMetricsOverride").catch(() => {});
     await cdp.detach().catch(() => {});
   }

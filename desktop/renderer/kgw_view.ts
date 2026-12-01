@@ -701,6 +701,7 @@ export function openKgw(): void {
     save: () => save,
     eggs: () => eggs.map((e) => ({ id: e.id, leaf: e.leaf, item: e.item, rarity: e.rarity, why: e.why })),
     avatars: () => roster().map((a) => a.id),
+    shot: (pos: [number, number, number], target: [number, number, number]) => scene?.shot(pos, target),
   };
 }
 
