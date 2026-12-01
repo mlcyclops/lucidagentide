@@ -1962,6 +1962,12 @@ demo-P-WORLDS.3: ## P-WORLDS.3 (ADR-0703): ten Coming next release cards, real s
 	$(BUN) test $(TEST_IGNORES) desktop/renderer/plugin_catalog.test.ts desktop/renderer/plugins_flyout.test.ts harness/adr_numbering.test.ts
 	node desktop/scripts/demo_p_worlds_3.mjs
 
+.PHONY: demo-P-WORLDS.KG1
+demo-P-WORLDS.KG1: ## P-WORLDS.KG1 (ADR-0705): the Knowledge World: the knowledge graph as glowing banyan trees around the agent's cabin by a lake (gators, fireflies, a Reflector lake), treasures on hubs and loners collected into the Chest of Wonders and placed in the cabin, avatars from installed Agent Worlds. Real-UI proof (QA engine: bun desktop/scripts/fleet_demo/start_qa_fleet.mjs 7871): LUCID_DEMO_ISOLATED=1 LUCID_DEMO_BROWSER_URL=http://127.0.0.1:<cdp> LUCID_DEMO_URL=http://127.0.0.1:7871/ [LUCID_DEMO_WORLDS=<zip>;<zip>] node desktop/scripts/demo_p_worlds_kg1.mjs
+	$(BUN) test $(TEST_IGNORES) desktop/renderer/kgw_model.test.ts desktop/renderer/ui_prefs_store.test.ts harness/adr_numbering.test.ts
+	node --check desktop/scripts/demo_p_worlds_kg1.mjs
+	@if [ "$$LUCID_DEMO_ISOLATED" = "1" ] && { [ -n "$$LUCID_DEMO_CDP_URL" ] || [ -n "$$LUCID_DEMO_BROWSER_URL" ]; } && [ -n "$$LUCID_DEMO_URL" ]; then node desktop/scripts/demo_p_worlds_kg1.mjs; else echo "demo-P-WORLDS.KG1: set LUCID_DEMO_ISOLATED=1, LUCID_DEMO_BROWSER_URL (or LUCID_DEMO_CDP_URL) and LUCID_DEMO_URL to run the real-UI proof"; fi
+
 .PHONY: demo-P-WORLDS.HEAL1
 demo-P-WORLDS.HEAL1: ## P-WORLDS.HEAL1 (ADR-0662): purchased worlds and store plugins survive upgrades and glitches: an install ledger outside plugins/ plus a signed backup per package; at engine start (and GET /api/plugins/health, POST /api/plugins/restore) a missing or damaged install is moved to plugins-quarantine and reinstalled from its backup through every install gate (a tampered backup is refused); what is still missing reinstalls from the store when the account owns it, else the user is told how to restore it
 	$(BUN) test $(TEST_IGNORES) desktop/plugins/restore.test.ts desktop/plugins/install.test.ts desktop/plugins/runtime.test.ts desktop/renderer/plugin_restore.test.ts desktop/renderer/plugins_flyout.test.ts desktop/renderer/viz_worlds.test.ts

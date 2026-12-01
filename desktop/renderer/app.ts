@@ -92,6 +92,7 @@ import { qrSvg } from "../collab/qr.ts"; // P-REMOTE.4a (ADR-0226/0227): scannab
 import { addEdgeOptimistic, applyForget, chainPairs, matchNodes, removeEdgeOptimistic, resolveRelationLabel } from "./kg_ops.ts";
 import { baseTier, capGraph, graphOpts, pollDelay, watchPerfTier } from "./perf_tier.ts";
 import { vizBus } from "./viz_bus.ts"; // P-VIZ.1 (ADR-0622): the Visualize tap
+import { initKgw, openKgw } from "./kgw_view.ts"; // P-WORLDS.KG1 (ADR-0705): the Knowledge World
 import { initViz, isOpen as vizIsOpen, openVizAgent, openVizWorld, paintVizPreview, setPendingWorldRestores, setVizPreviewCover, toggleViz } from "./viz_view.ts"; // P-VIZ.1 (ADR-0622): the Visualize overlay; P-WORLDS.1 (ADR-0648); P-WORLDS.HEAL1; P-PREVIEW.CHIP1
 import { kgDataMenuHtml, kgPickerHtml, kgPickerRowsHtml, kgViewActive, kgViewLabel, kgViewsMenuHtml, type KgListItem } from "./kg_header.ts"; // P-KGUI.1/.2 (ADR-0184/0185) + P-KGPACK.2 (ADR-0205)
 import { slowPhaseLabel, slowToastCopy, snapshotPhaseLabel, STARTING_AGENT_PHASE } from "./stall_notice.ts"; // P-STALL.1/P-STALL.2 (ADR-0186/0263)
@@ -687,6 +688,7 @@ function buildShell(): void {
             <div class="seg kg-lens" data-kg-engine data-tip="Graph view|Flat: the force-directed map. Orbit: a 3D view where height is the dependency layer; select a node to see what it depends on (upstream) and what depends on it (downstream).">
               <button class="on" data-engine="flat">Flat</button><button data-engine="orbit">Orbit</button>
             </div>
+            <button class="btn-mini" id="kgWorld" data-tip="Knowledge World|Walk into your graph: it grows as glowing banyan trees around your agent's cabin by the lake. Review leaves to find hidden treasures and set them in the cabin.">${icon("grove", 13)} World</button>
             <button class="btn-mini" id="kgPerf" data-tip="Performance mode|Auto adapts rendering to battery + CPU: on battery the graph goes calm (no particle flow, shorter settle, capped nodes); LOW battery pauses the visualization entirely - the agent still uses your knowledge. Click to cycle auto → full → reduced → minimal.">${icon("gauge", 13)} Auto</button>
             <button class="btn-mini" id="kgViews" data-tip="Graph views & tools · dropdown|Opens a menu with three options: Relate nodes (author your own relationships), Code graph (this workspace as a file/symbol graph), and Compiled KB (the knowledge base as a page graph). The label shows the graph you're viewing.">${icon("graph", 13)} <span id="kgViewsLbl">Personal</span> <span class="kgv-caret">▾</span></button>
             <button class="btn-mini btn-icon" id="kgCodeUpdate" data-tip="Re-sync the code graph|Re-ingest the workspace to pick up new files + import changes since the last build." hidden>${icon("refresh", 14)}</button>
@@ -20103,6 +20105,13 @@ function wire(): void {
     attachSpinup: (stage, src) => spinup?.attachWorlds(stage, src) ?? (() => {}), // P-SPINUP.1 (ADR-0668)
   });
   $("#ctViz")?.addEventListener("click", () => toggleViz());
+  // P-WORLDS.KG1 (ADR-0705): the Knowledge World grows whichever graph the Knowledge panel shows.
+  initKgw({
+    perf: perfWatch,
+    graph: () => ({ data: kgData, source: kbGraphMode ? "compiled knowledge base" : kgCodeMode ? "code graph" : "personal graph" }),
+    openStore: () => openPluginsDrawer("premium"),
+  });
+  $("#kgWorld")?.addEventListener("click", () => openKgw());
 
   // settings page actions (delegated)
   initSettingsChrome(); // P-SETUX.1 (ADR-0615): close, layout, nav, search, scrim, Esc, focus trap

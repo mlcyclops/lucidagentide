@@ -1,0 +1,726 @@
+// Copyright (c) 2026 TechLead 187 LLC
+// SPDX-License-Identifier: BUSL-1.1
+
+// desktop/renderer/kgw_view.ts - P-WORLDS.KG1 (ADR-0705): the Knowledge World overlay, opened from the Knowledge
+// graph's World button.
+//
+// The graph the Knowledge panel shows grows as banyan trees around the agent's cabin (kgw_scene). Grove: orbit the
+// trees, click a leaf to review it (name, kind, trust, connections and its facts, all as escaped text); a leaf that
+// hides a treasure shows it between the limbs, and a click collects it into the Chest of Wonders. Cabin: the roof
+// cuts away and the user's avatar walks the room (WASD, arrows or a click on the floor); items come out of the chest
+// and stand wherever the user sets them. The avatar is the mini Lucid or any lead, crew, sidekick or helper of an
+// installed Lucid Agent World (each world's own figure and moves, built through the same WorldDefinition.createFigure
+// Visualize uses); the treasures are built-in props (kgw_props) plus the throwables of installed worlds. Options,
+// finds and placements persist as one engine-kept preference (kgw_model.SAVE_KEY).
+
+import type { PersonalGraphData } from "./bridge.ts";
+import { bridge } from "./bridge.ts";
+import { esc } from "./format.ts";
+import { icon } from "./icons.ts";
+import { kindLabel } from "./graph.ts";
+import { getMarketProvider } from "./market_gate.ts";
+import type { PerfTier, PerfTierWatcher } from "./perf_tier.ts";
+import { popover, showToast } from "./ui.ts";
+import { tipValue } from "./tip_text.ts";
+import { uiPrefs } from "./ui_prefs.ts";
+import { createAnimeFigure } from "./viz_anime.ts";
+import { CastBook, castGroupOf, HAIR_STYLES, HAIR_SWATCHES, hairStylesFor, nodeSeed, SKIN_NAMES, SKIN_RAMP, skinTone, worldSeed } from "./viz_cast.ts";
+import { loadCastPrefs, PRESENTATIONS, type CastPin } from "./viz_cast_prefs.ts";
+import { lookFor } from "./viz_mini_look.ts";
+import { castRowHead, chipRow, repaintKeepingFocus, swatchGrid } from "./viz_view.ts";
+import type { WorldDefinition } from "./viz_world_api.ts";
+import { createWorldHost } from "./viz_world_kit.ts";
+import { engineReceipts, loadOptions, loadWorlds, worldUsable, type WorldEntry } from "./viz_worlds.ts";
+import {
+  avatarRoster, collect, DEFAULT_SAVE, demoGraph, eggsFor, growForest, HUES, inChest, parseSave, place, SAVE_KEY,
+  type KgwAvatar, type KgwEgg, type KgwForest, type KgwPoolItem, type KgwSave,
+} from "./kgw_model.ts";
+import type { KgwPart, KgwRarity } from "./kgw_parts.ts";
+import { buildProp, KGW_PROPS } from "./kgw_props.ts";
+import { mountKgwScene, type KgwFigure, type KgwItemSource, type KgwSceneHandle } from "./kgw_scene.ts";
+
+export interface KgwDeps {
+  /** The app-wide Performance mode (the Knowledge graph's chip cycles the same one). */
+  perf: PerfTierWatcher;
+  /** The graph the Knowledge panel shows now (personal, compiled KB or code), and what to call it. */
+  graph(): { data: PersonalGraphData | null; source: string };
+  /** The Plugins drawer on its premium store ("Get more worlds"). */
+  openStore(): void;
+}
+
+const AV_ID = "kgw-avatar";
+const RARITY_LABEL: Record<KgwRarity, string> = { common: "Common", uncommon: "Uncommon", rare: "Rare", legendary: "Legendary" };
+const WORLD_RARITY: readonly KgwRarity[] = ["uncommon", "rare", "rare"];
+const tipAttr = (title: string, desc: string): string => esc(tipValue(title, desc));
+
+let deps: KgwDeps | null = null;
+let view: HTMLElement | null = null;
+let scene: KgwSceneHandle | null = null;
+let opened = false;
+let opener: HTMLElement | null = null;
+let save: KgwSave = DEFAULT_SAVE;
+let worlds: WorldEntry[] = [];
+let forest: KgwForest | null = null;
+let eggs: KgwEgg[] = [];
+let graph: PersonalGraphData | null = null;
+let source = "";
+let demo = false;
+let selected: string | null = null;
+let chestOpen = false;
+let chestFilter: "all" | "chest" | "cabin" = "all";
+type Pop = { node: HTMLElement; close: () => void; reposition: () => void };
+let avatarPop: Pop | null = null;
+let viewPop: Pop | null = null;
+let saveTimer = 0;
+let thumbJob = 0;
+const keys = new Set<string>();
+const worldHost = createWorldHost();
+const receipts = engineReceipts(bridge, typeof localStorage === "undefined" ? undefined : localStorage);
+
+const $v = <T extends HTMLElement = HTMLElement>(sel: string): T | null => view?.querySelector<T>(sel) ?? null;
+
+export function initKgw(d: KgwDeps): void {
+  deps = d;
+  d.perf.onChange(() => { if (opened) remount(); });
+}
+
+export const kgwIsOpen = (): boolean => opened;
+
+// ------------------------------------------------------------------------------------------------ items
+
+const PROPS = new Map(KGW_PROPS.map((p) => [p.id, p]));
+const usable = (): (WorldEntry & { def: WorldDefinition })[] => worlds.filter(worldUsable);
+
+interface ItemInfo { label: string; blurb: string; rarity: KgwRarity; from: string }
+
+/** What a saved item is: a built-in prop, a throwable of an installed world, or one whose world is gone. */
+function itemInfo(item: string): ItemInfo {
+  if (item.startsWith("p:")) {
+    const p = PROPS.get(item.slice(2));
+    return p ? { label: p.label, blurb: p.blurb, rarity: p.rarity, from: "Grove find" } : { label: "Lost treasure", blurb: "This keepsake came from a newer LUCID.", rarity: "common", from: "Unknown" };
+  }
+  const [, key = "", kind = ""] = item.split(":");
+  const w = usable().find((e) => e.key === key);
+  const i = w ? w.def.throws.findIndex((t) => t.kind === kind) : -1;
+  if (w && i >= 0) return { label: w.def.throws[i]!.label, blurb: w.def.throws[i]!.tip, rarity: WORLD_RARITY[i] ?? "rare", from: `From ${w.label}` };
+  return { label: "Sealed keepsake", blurb: "It belongs to an Agent World that is not installed here. Install it again to see it.", rarity: "rare", from: key };
+}
+
+/** Builds an item's model: a built-in prop, or an installed world's throwable posed mid flight. */
+function itemSource(tier: PerfTier): KgwItemSource {
+  return {
+    build(item) {
+      if (item.startsWith("p:")) return buildProp(worldHost.kit, item.slice(2), { tier });
+      const [, key = "", kind = ""] = item.split(":");
+      const w = usable().find((e) => e.key === key);
+      if (!w || !w.def.throws.some((t) => t.kind === kind)) return buildProp(worldHost.kit, "ornate-egg", { tier }) ?? buildProp(worldHost.kit, KGW_PROPS[0]!.id, { tier });
+      try {
+        const proj = w.def.createProjectile(kind, false);
+        proj.update(0.5, 0);
+        const group = new worldHost.THREE.Group();
+        group.add(proj.object);
+        const part: KgwPart = { group, update() { /* a world's projectile only animates in flight */ }, dispose() { proj.dispose(); } };
+        return part;
+      } catch {
+        return null; // a world module that throws draws nothing here; the chest still lists the item
+      }
+    },
+  };
+}
+
+function pools(): { builtin: KgwPoolItem[]; world: KgwPoolItem[] } {
+  return {
+    builtin: KGW_PROPS.map((p) => ({ id: `p:${p.id}`, rarity: p.rarity })),
+    world: usable().flatMap((w) => w.def.throws.map((t, i) => ({ id: `w:${w.key}:${t.kind}`, rarity: WORLD_RARITY[i] ?? "rare" }))),
+  };
+}
+
+// ------------------------------------------------------------------------------------------------ avatar
+
+function roster(): KgwAvatar[] {
+  return avatarRoster(usable().map((w) => ({ key: w.key, label: w.label })));
+}
+
+const currentAvatar = (): KgwAvatar => roster().find((a) => a.id === save.avatar) ?? roster()[0]!;
+
+/** True when the current avatar is drawn from the user's cast (a world's human role), so its look is configurable. */
+function avatarIsHuman(): boolean {
+  const a = currentAvatar();
+  const w = a.world ? usable().find((e) => e.key === a.world) : null;
+  return !!w && castGroupOf(w.def.castRoles, a.role) === "human";
+}
+
+function makeAvatar(tier: PerfTier): KgwFigure | null {
+  const a = currentAvatar();
+  const detail = tier === "minimal" ? "minimal" : tier === "reduced" ? "reduced" : "full";
+  const look = lookFor(save.hue);
+  const seed = nodeSeed(AV_ID);
+  const lucid = (): KgwFigure => createAnimeFigure({ look, detail, flat: false, seed });
+  const w = a.world ? usable().find((e) => e.key === a.world) : null;
+  if (!w) return lucid();
+  const book = new CastBook();
+  book.setPrefs({ fleet: loadCastPrefs(uiPrefs).fleet, pinned: { [AV_ID]: save.look } });
+  const appearance = book.appearanceFor(AV_ID, castGroupOf(w.def.castRoles, a.role));
+  try {
+    return w.def.createFigure({
+      role: a.role, parentRole: a.parentRole, look, detail, tier, flat: false, seed: worldSeed(seed), brand: null,
+      options: loadOptions(uiPrefs, w.def), ...(appearance ? { appearance } : {}),
+    });
+  } catch {
+    showToast({ tone: "warn", title: `${a.label} could not walk in`, desc: "That world's figure failed to build here, so the mini Lucid is home instead.", timeout: 4200 });
+    return lucid();
+  }
+}
+
+// ------------------------------------------------------------------------------------------------ save
+
+function setSave(next: KgwSave): void {
+  if (next === save) return;
+  save = next;
+  scene?.setSave(next);
+  window.clearTimeout(saveTimer);
+  saveTimer = window.setTimeout(() => { uiPrefs.setItem(SAVE_KEY, JSON.stringify(save)); }, 250);
+  paintCensus();
+  if (chestOpen) paintChest();
+}
+
+// ------------------------------------------------------------------------------------------------ chrome
+
+function buildView(): HTMLElement {
+  const v = document.createElement("div");
+  v.id = "kgwView";
+  v.className = "viz-view kgw-view";
+  v.setAttribute("role", "dialog");
+  v.setAttribute("aria-modal", "true");
+  v.setAttribute("aria-label", "Knowledge World: your knowledge graph as a grove around your agent's cabin");
+  v.hidden = true;
+  v.innerHTML = `
+    <header class="orbit-head viz-head kgw-head">
+      <div class="orbit-title">${icon("grove", 17)}<b>Knowledge World</b><span class="orbit-sub" data-kgw-source></span><span class="viz-demo" data-kgw-demo hidden>DEMO</span></div>
+      <div class="viz-census" data-kgw-census aria-live="polite"></div>
+      <span class="orbit-headgap"></span>
+      <div class="viz-seg" role="group" aria-label="Where">
+        <button type="button" data-kgw-mode="grove" data-tip="${tipAttr("Grove", "Orbit your knowledge grove. Click a glowing leaf to review it; some hide a treasure between the limbs.")}">${icon("grove", 14)}<span>Grove</span></button>
+        <button type="button" data-kgw-mode="cabin" data-tip="${tipAttr("Cabin", "Step inside and walk around (WASD, arrows, or click the floor). Set your finds anywhere, or keep them in the Chest of Wonders.")}">${icon("cabin", 14)}<span>Cabin</span></button>
+      </div>
+      <button type="button" class="btn-mini orbit-btn kgw-av-btn" data-kgw-avatar aria-haspopup="true" data-tip="${tipAttr("Avatar", "Who walks your cabin: the mini Lucid, or any figure from your installed Agent Worlds.")}">${icon("user", 13)}<span data-kgw-avatar-label>Mini Lucid</span></button>
+      <button type="button" class="btn-mini orbit-btn" data-kgw-chest aria-haspopup="true" data-tip="${tipAttr("Chest of Wonders", "Everything you found in your grove. Set any of it in the cabin, or keep it here.")}">${icon("chest", 13)}<span>Chest</span><b class="orbit-ghost-n" data-kgw-chest-n hidden></b></button>
+      <button type="button" class="btn-mini orbit-btn" data-kgw-viewmenu aria-haspopup="true">${icon("gauge", 13)}<span>View</span></button>
+      <button type="button" class="btn-mini orbit-btn orbit-x" data-kgw-close aria-label="Close Knowledge World" data-tip="${tipAttr("Close (Esc)", "Back to the Knowledge graph.")}">${icon("close", 13)}</button>
+    </header>
+    <div class="viz-stage kgw-stage" data-kgw-stage>
+      <div class="viz-state" data-kgw-loading><span class="viz-spin" aria-hidden="true"></span><p>Growing your grove</p></div>
+      <div class="viz-state viz-error" data-kgw-error hidden role="alert"><p data-kgw-error-msg></p><button type="button" class="btn-mini" data-kgw-retry>Try again</button></div>
+      <p class="viz-caption kgw-caption" data-kgw-empty hidden></p>
+      <div class="kgw-tip" data-kgw-tip hidden role="status"></div>
+      <section class="kgw-leaf" data-kgw-leaf hidden aria-label="Leaf"></section>
+      <section class="kgw-found" data-kgw-found hidden role="status" aria-live="polite"></section>
+      <aside class="kgw-chest" data-kgw-chestpanel hidden aria-label="Chest of Wonders"></aside>
+      <p class="kgw-hint" data-kgw-hint></p>
+    </div>`;
+  v.addEventListener("click", onClick);
+  return v;
+}
+
+function paintCensus(): void {
+  const c = $v("[data-kgw-census]");
+  if (!c) return;
+  const found = eggs.filter((e) => Object.prototype.hasOwnProperty.call(save.owned, e.id)).length;
+  const leaves = forest?.leaves.size ?? 0;
+  c.innerHTML = forest
+    ? `<span class="viz-chip">${leaves} ${leaves === 1 ? "leaf" : "leaves"}</span><span class="viz-chip">${forest.trees.length} ${forest.trees.length === 1 ? "tree" : "trees"}</span><span class="viz-chip${found ? " hot" : ""}" data-tip="${tipAttr("Treasures", "Found in this grove, of all it hides. Leaves with many connections and leaves with few are the likely hiding places.")}">${found} of ${eggs.length} treasures</span>`
+    : "";
+  const n = $v("[data-kgw-chest-n]");
+  const k = Object.keys(save.owned).length;
+  if (n) { n.hidden = !k; n.textContent = String(k); }
+  const lbl = $v("[data-kgw-avatar-label]");
+  if (lbl) { lbl.textContent = currentAvatar().label; lbl.title = currentAvatar().label; }
+  for (const b of view?.querySelectorAll<HTMLElement>("[data-kgw-mode]") ?? []) {
+    const on = b.dataset.kgwMode === (scene?.mode() ?? "grove");
+    b.classList.toggle("on", on);
+    b.setAttribute("aria-pressed", String(on));
+  }
+  paintHint();
+}
+
+function paintHint(): void {
+  const h = $v("[data-kgw-hint]");
+  if (!h) return;
+  const carrying = scene?.placing();
+  h.textContent = carrying
+    ? `Click a floor, table, shelf, mantle, sill or the counter to set ${itemInfo(save.owned[carrying]?.item ?? "").label}. Q and E turn it. Esc puts it back.`
+    : scene?.mode() === "cabin"
+      ? "WASD, the arrow keys or a click on the floor walks you around. Click the chest to open it, or an item to move it."
+      : "Drag to orbit, scroll to zoom. Click a glowing leaf to review it; gold twinkles mark leaves that hide a treasure.";
+}
+
+// ------------------------------------------------------------------------------------------------ the leaf card
+
+function openLeaf(id: string | null): void {
+  selected = id;
+  const card = $v("[data-kgw-leaf]");
+  if (!card) return;
+  if (!id || !forest) { card.hidden = true; card.innerHTML = ""; return; }
+  const l = forest.leaves.get(id);
+  if (!l) { card.hidden = true; return; }
+  const facts = (graph?.facts ?? []).filter((f) => f.entity_id === id).slice(0, 3);
+  const egg = eggs.find((e) => e.leaf === id);
+  const have = egg && Object.prototype.hasOwnProperty.call(save.owned, egg.id);
+  const names = new Map([...forest.leaves.values()].map((x) => [x.id, x.name]));
+  const near = (graph?.edges ?? []).filter((e) => e.from === id || e.to === id).slice(0, 4).map((e) => names.get(e.from === id ? e.to : e.from) ?? "");
+  const treasure = !egg ? "" : have
+    ? `<p class="kgw-leaf-egg done">${icon("check", 12)} You found the ${esc(itemInfo(egg.item).label)} here.</p>`
+    : `<div class="kgw-leaf-egg"><p>Something glints between the limbs: ${egg.rarity === "uncommon" ? "an" : "a"} ${esc(RARITY_LABEL[egg.rarity].toLowerCase())} treasure.</p><button type="button" class="btn-mini ok" data-kgw-collect="${esc(egg.id)}">${icon("sparkle", 12)} Collect</button></div>`;
+  card.innerHTML = `
+    <div class="kgw-leaf-h">
+      <i class="kgw-dot" aria-hidden="true"></i>
+      <div class="kgw-leaf-id"><b title="${esc(l.name)}">${esc(l.name)}</b><span>${esc(kindLabel(l.kind))}</span></div>
+      <button type="button" class="viz-panel-btn" data-kgw-leaf-close aria-label="Close this card" data-tip="${tipAttr("Close (Esc)", "Back to the whole grove.")}">${icon("close", 12)}</button>
+    </div>
+    <div class="kgw-leaf-meta"><span class="pill ${esc(l.trust)}">${esc(l.trust)}</span><span class="viz-chip">${l.degree} ${l.degree === 1 ? "connection" : "connections"}</span></div>
+    ${facts.length ? `<ul class="kgw-facts">${facts.map((f) => `<li title="${esc(f.statement)}">${esc(f.statement)}</li>`).join("")}</ul>` : ""}
+    ${near.length ? `<p class="kgw-near">Connected to ${near.map((n) => `<b>${esc(n)}</b>`).join(", ")}${l.degree > near.length ? ` and ${l.degree - near.length} more` : ""}.</p>` : ""}
+    ${treasure}`;
+  card.hidden = false;
+}
+
+// ------------------------------------------------------------------------------------------------ found
+
+function showFound(eggId: string): void {
+  const box = $v("[data-kgw-found]");
+  const own = save.owned[eggId];
+  if (!box || !own) return;
+  const info = itemInfo(own.item);
+  const thumb = scene?.thumbnail(own.item) ?? null;
+  box.innerHTML = `
+    ${thumb ? `<img class="kgw-thumb" alt="" src="${esc(thumb)}">` : `<span class="kgw-thumb kgw-thumb-none">${icon("chest", 22)}</span>`}
+    <div class="kgw-found-t">
+      <span class="kgw-found-k">You found</span>
+      <b title="${esc(info.label)}">${esc(info.label)}</b>
+      <span class="kgw-rar ${info.rarity}">${RARITY_LABEL[info.rarity]}</span>
+      <p>${esc(info.blurb)}</p>
+      <div class="kgw-found-acts">
+        <button type="button" class="btn-mini ok" data-kgw-place="${esc(eggId)}">${icon("cabin", 12)} Set it in the cabin</button>
+        <button type="button" class="btn-mini" data-kgw-found-close>Keep it in the chest</button>
+      </div>
+    </div>`;
+  box.hidden = false;
+}
+
+function hideFound(): void {
+  const box = $v("[data-kgw-found]");
+  if (box) { box.hidden = true; box.innerHTML = ""; }
+}
+
+function collectEgg(eggId: string): void {
+  const egg = eggs.find((e) => e.id === eggId);
+  if (!egg || !scene || Object.prototype.hasOwnProperty.call(save.owned, eggId)) return;
+  scene.collectEgg(eggId, () => {
+    setSave(collect(save, egg, Date.now()));
+    showFound(eggId);
+    if (selected) openLeaf(selected);
+  });
+}
+
+// ------------------------------------------------------------------------------------------------ the chest
+
+function openChest(open: boolean): void {
+  chestOpen = open;
+  const p = $v("[data-kgw-chestpanel]");
+  if (!p) return;
+  p.hidden = !open;
+  scene?.setChestOpen(open && scene.mode() === "cabin");
+  $v("[data-kgw-chest]")?.setAttribute("aria-expanded", String(open));
+  if (open) paintChest(); else { p.innerHTML = ""; window.cancelAnimationFrame(thumbJob); }
+}
+
+function paintChest(): void {
+  const p = $v("[data-kgw-chestpanel]");
+  if (!p) return;
+  const ids = Object.keys(save.owned).sort((a, b) => save.owned[b]!.at - save.owned[a]!.at);
+  const rows = ids.filter((id) => chestFilter === "all" || (chestFilter === "chest" ? !save.owned[id]!.place : !!save.owned[id]!.place));
+  const left = eggs.filter((e) => !Object.prototype.hasOwnProperty.call(save.owned, e.id)).length;
+  const card = (id: string): string => {
+    const o = save.owned[id]!;
+    const info = itemInfo(o.item);
+    return `<div class="kgw-card" data-kgw-card="${esc(id)}">
+      <span class="kgw-thumb" data-kgw-thumb="${esc(o.item)}">${icon("chest", 18)}</span>
+      <div class="kgw-card-t"><b title="${esc(info.label)}">${esc(info.label)}</b><span class="kgw-card-s"><span class="kgw-rar ${info.rarity}">${RARITY_LABEL[info.rarity]}</span><span title="${esc(info.from)}">${esc(info.from)}</span></span></div>
+      ${o.place
+        ? `<span class="kgw-card-acts"><button type="button" class="btn-mini" data-kgw-place="${esc(id)}" data-tip="${tipAttr("Move", "Pick it up and set it somewhere else in the cabin.")}">Move</button><button type="button" class="btn-mini" data-kgw-stow="${esc(id)}" data-tip="${tipAttr("Put away", "Back into the Chest of Wonders.")}">Put away</button></span>`
+        : `<span class="kgw-card-acts"><button type="button" class="btn-mini ok" data-kgw-place="${esc(id)}" data-tip="${tipAttr("Set in the cabin", "Carry it into the cabin and click where it goes.")}">Set in cabin</button></span>`}
+    </div>`;
+  };
+  p.innerHTML = `
+    <div class="kgw-chest-h"><b>${icon("chest", 15)} Chest of Wonders</b><button type="button" class="viz-panel-btn" data-kgw-chest-close aria-label="Close the chest" data-tip="${tipAttr("Close (Esc)", "Your finds stay where they are.")}">${icon("close", 12)}</button></div>
+    <p class="kgw-chest-sum">${ids.length ? `${ids.length} ${ids.length === 1 ? "treasure" : "treasures"} found, ${inChest(save).length} in the chest.` : "Nothing yet."} ${left ? `${left} still hide in this grove: leaves with many connections, and leaves with few.` : forest && eggs.length ? "You found everything this grove hides. It grows more as your graph grows." : ""}</p>
+    ${chipRow("Show", "kgw-filter", `data-kgw-filter`, [{ value: "all", label: "All" }, { value: "chest", label: "In the chest" }, { value: "cabin", label: "In the cabin" }], chestFilter, "viz-seg")}
+    <div class="kgw-grid">${rows.map(card).join("") || `<p class="kgw-chest-empty">${chestFilter === "cabin" ? "Nothing set in the cabin yet." : "Review the glowing leaves of your grove to find treasures."}</p>`}</div>`;
+  // thumbnails a few per frame, so a full chest opens at once and fills in
+  window.cancelAnimationFrame(thumbJob);
+  const pending = [...p.querySelectorAll<HTMLElement>("[data-kgw-thumb]")];
+  const step = (): void => {
+    for (let i = 0; i < 6 && pending.length; i++) {
+      const slot = pending.shift()!;
+      const url = scene?.thumbnail(slot.dataset.kgwThumb!) ?? null;
+      if (url) { const img = document.createElement("img"); img.alt = ""; img.src = url; slot.replaceChildren(img); }
+    }
+    if (pending.length) thumbJob = window.requestAnimationFrame(step);
+  };
+  thumbJob = window.requestAnimationFrame(step);
+}
+
+function beginPlace(id: string): void {
+  const own = save.owned[id];
+  if (!own || !scene) return;
+  hideFound();
+  openLeaf(null);
+  openChest(false);
+  scene.beginPlace(id, own.item);
+  paintCensus();
+}
+
+// ------------------------------------------------------------------------------------------------ menus
+
+function openAvatarMenu(anchor: HTMLElement): void {
+  if (avatarPop) { avatarPop.close(); avatarPop = null; return; }
+  const p = popover(anchor, `<div class="viz-vmenu kgw-avmenu" data-kgw-avroot></div>`, () => { avatarPop = null; });
+  avatarPop = p;
+  paintAvatarMenu();
+  p.node.addEventListener("click", (e) => {
+    const t = e.target as HTMLElement;
+    const pick = t.closest<HTMLElement>("[data-kgw-av]");
+    if (pick) { setAvatar(pick.dataset.kgwAv!); return; }
+    const lk = t.closest<HTMLElement>("[data-kgw-look]");
+    if (lk) { setLook(lk.dataset.kgwLook!, lk.dataset.value!); return; }
+    if (t.closest("[data-kgw-store]")) { closeKgw(); deps?.openStore(); }
+  });
+  p.reposition();
+}
+
+function paintAvatarMenu(): void {
+  const root = avatarPop?.node.querySelector<HTMLElement>("[data-kgw-avroot]");
+  if (!root) return;
+  const list = roster();
+  const cur = currentAvatar().id;
+  const row = (a: KgwAvatar): string => `<button type="button" class="kgw-av-row${a.id === cur ? " on" : ""}" data-kgw-av="${esc(a.id)}" data-k="av:${esc(a.id)}" aria-pressed="${a.id === cur}"><span title="${esc(a.label)}">${esc(a.label)}</span>${a.id === cur ? icon("check", 12) : ""}</button>`;
+  const groups = new Map<string, KgwAvatar[]>();
+  for (const a of list) { const k = a.world ?? ""; groups.set(k, [...(groups.get(k) ?? []), a]); }
+  const worldLabel = (k: string): string => usable().find((w) => w.key === k)?.label ?? k;
+  const look = avatarIsHuman() ? lookHtml() : `<p class="viz-cast-note">${cur === "lucid" ? "The mini Lucid keeps its own look." : "This figure is a creature of its world, so it keeps the world's own look."}</p>`;
+  repaintKeepingFocus(root, `
+    <div class="viz-vmenu-h">Walk as</div>
+    <div class="kgw-av-list">${(groups.get("") ?? []).map(row).join("")}
+      ${[...groups.entries()].filter(([k]) => k).map(([k, as]) => `<div class="kgw-av-group" title="${esc(worldLabel(k))}">${esc(worldLabel(k))}</div>${as.map(row).join("")}`).join("")}
+    </div>
+    ${usable().length ? "" : `<p class="viz-cast-note">Install Lucid Agent Worlds to walk as their leads, crews, sidekicks and helpers, and to find their treasures in your grove.</p>`}
+    <button type="button" class="btn-mini orbit-btn" data-kgw-store>${icon("plugins", 12)} Get more worlds</button>
+    <div class="viz-vmenu-h">Look</div>
+    ${look}`);
+}
+
+function lookHtml(): string {
+  const pin: CastPin = save.look;
+  const skin = pin.skin ?? null;
+  const pres = pin.presentation ?? null;
+  const hairs = pres ? hairStylesFor(pres) : HAIR_STYLES.map((h) => h.id);
+  const skinItems = SKIN_RAMP.map((_, i) => ({ value: String(i), label: SKIN_NAMES[i]!, color: skinTone(i, pin.undertone ?? "neutral") }));
+  return `<div class="viz-cast kgw-look">
+    ${castRowHead("Presentation", PRESENTATIONS.find((p) => p.id === pres)?.label ?? "Balanced")}
+    ${chipRow("Presentation", "kgw-pres", `data-kgw-look="presentation"`, PRESENTATIONS.map((p) => ({ value: p.id, label: p.label })), pres, "viz-seg")}
+    ${castRowHead("Skin", skin === null ? "Balanced" : SKIN_NAMES[skin]!)}
+    ${swatchGrid("Skin shade", "kgw-skin", `data-kgw-look="skin"`, skinItems, skin === null ? null : String(skin), 10)}
+    ${castRowHead("Hair color", HAIR_SWATCHES.find((s) => s.value === pin.hairColor)?.label ?? "Balanced")}
+    ${swatchGrid("Hair color", "kgw-hc", `data-kgw-look="hairColor"`, HAIR_SWATCHES.map((s) => ({ value: s.value, label: s.label, color: s.value })), pin.hairColor ?? null, 8)}
+    ${castRowHead("Hair style", HAIR_STYLES.find((h) => h.id === pin.hair)?.label ?? "Balanced")}
+    ${chipRow("Hair style", "kgw-hair", `data-kgw-look="hair"`, HAIR_STYLES.filter((h) => hairs.includes(h.id)).map((h) => ({ value: h.id, label: h.label })), pin.hair ?? null, "viz-chips")}
+    <div class="viz-vmenu-row"><button type="button" class="btn-mini orbit-btn" data-kgw-look="reset" data-value="" data-k="kgw-look-reset"${Object.keys(pin).length ? "" : " disabled"}>Reset to balanced</button></div>
+  </div>`;
+}
+
+function setAvatar(id: string): void {
+  if (id === save.avatar) return;
+  setSave({ ...save, avatar: id });
+  scene?.setAvatar(makeAvatar(tierNow()));
+  paintAvatarMenu();
+}
+
+function setLook(field: string, value: string): void {
+  const pin: { -readonly [K in keyof CastPin]: CastPin[K] } = { ...save.look };
+  if (field === "reset") { setSave({ ...save, look: {} }); }
+  else {
+    if (field === "presentation" && (value === "feminine" || value === "masculine" || value === "neutral")) pin.presentation = value;
+    if (field === "skin" && /^\d$/.test(value)) pin.skin = Number(value);
+    if (field === "hairColor" && /^#[0-9a-f]{6}$/i.test(value)) pin.hairColor = value.toLowerCase();
+    if (field === "hair" && HAIR_STYLES.some((h) => h.id === value)) pin.hair = value as CastPin["hair"];
+    setSave({ ...save, look: pin });
+  }
+  scene?.setAvatar(makeAvatar(tierNow()));
+  paintAvatarMenu();
+}
+
+function openViewMenu(anchor: HTMLElement): void {
+  if (viewPop) { viewPop.close(); viewPop = null; return; }
+  const p = popover(anchor, `<div class="viz-vmenu kgw-vmenu" data-kgw-vroot></div>`, () => { viewPop = null; });
+  viewPop = p;
+  paintViewMenu();
+  p.node.addEventListener("click", (e) => {
+    const b = (e.target as HTMLElement).closest<HTMLElement>("[data-kgw-opt]");
+    if (!b || b.tagName === "INPUT") return;
+    const k = b.dataset.kgwOpt!, v = b.dataset.value!;
+    if (k === "hue") setSave({ ...save, hue: v });
+    if (k === "style" && (v === "florida" || v === "ozarks")) setSave({ ...save, style: v });
+    if (k === "flow" && (v === "gentle" || v === "lively" || v === "still")) setSave({ ...save, flow: v });
+    paintViewMenu();
+  });
+  p.node.addEventListener("input", (e) => {
+    const t = e.target as HTMLInputElement;
+    if (t.matches("input[type=color][data-kgw-opt=hue]") && /^#[0-9a-f]{6}$/i.test(t.value)) setSave({ ...save, hue: t.value.toLowerCase() });
+  });
+  p.node.addEventListener("change", (e) => {
+    const t = e.target as HTMLInputElement;
+    if (t.type !== "checkbox") return;
+    const k = t.dataset.kgwOpt;
+    if (k === "byKind" || k === "fireflies" || k === "gators" || k === "hints") setSave({ ...save, [k]: t.checked });
+  });
+  p.reposition();
+}
+
+function paintViewMenu(): void {
+  const root = viewPop?.node.querySelector<HTMLElement>("[data-kgw-vroot]");
+  if (!root) return;
+  const hue = HUES.find((h) => h.value === save.hue);
+  const check = (k: keyof KgwSave, label: string, tip: string): string =>
+    `<label class="viz-wopt" data-tip="${tipAttr(label, tip)}"><span>${esc(label)}</span><input type="checkbox" data-kgw-opt="${k}" data-k="opt-${k}"${save[k] ? " checked" : ""}></label>`;
+  repaintKeepingFocus(root, `
+    <div class="viz-vmenu-h">Leaf glow</div>
+    <div class="viz-wopt-sw">
+      ${castRowHead("Color", hue?.label ?? "Custom", `<input type="color" class="kgw-hue-in" data-kgw-opt="hue" data-k="opt-hue-in" value="${esc(save.hue)}" aria-label="Custom leaf color" data-tip="${tipAttr("Custom color", "Any color for the leaves and veins.")}">`)}
+      ${swatchGrid("Leaf glow", "kgw-hue", `data-kgw-opt="hue"`, HUES.map((h) => ({ value: h.value, label: h.label, color: h.value })), hue?.value ?? null, HUES.length)}
+    </div>
+    ${check("byKind", "Tint leaves by kind", "Each kind of knowledge (decisions, tools, people...) glows a slightly different shade of your color.")}
+    <div class="viz-vmenu-h">Veins</div>
+    ${chipRow("Vein flow", "kgw-flow", `data-kgw-opt="flow"`, [{ value: "gentle", label: "Gentle" }, { value: "lively", label: "Lively" }, { value: "still", label: "Still" }], save.flow, "viz-seg")}
+    <div class="viz-vmenu-h">Cabin</div>
+    ${chipRow("Cabin", "kgw-style", `data-kgw-opt="style"`, [{ value: "florida", label: "Florida cracker" }, { value: "ozarks", label: "Ozarks log" }], save.style, "viz-seg")}
+    <div class="viz-vmenu-h">Night</div>
+    ${check("fireflies", "Fireflies", "Lightning bugs over the shore, mirrored in the lake.")}
+    ${check("gators", "Alligators", "A few gators wading the lake, and one sunning on the far bank.")}
+    ${check("hints", "Treasure twinkles", "A faint gold twinkle over leaves that still hide something.")}`);
+}
+
+// ------------------------------------------------------------------------------------------------ events
+
+function onClick(e: MouseEvent): void {
+  const t = e.target as HTMLElement;
+  const q = <T extends HTMLElement = HTMLElement>(sel: string): T | null => t.closest<T>(sel);
+  if (q("[data-kgw-close]")) { closeKgw(); return; }
+  const m = q("[data-kgw-mode]");
+  if (m) { setMode(m.dataset.kgwMode === "cabin" ? "cabin" : "grove"); return; }
+  const av = q("[data-kgw-avatar]");
+  if (av) { openAvatarMenu(av); return; }
+  if (q("[data-kgw-chest]")) { openChest(!chestOpen); return; }
+  if (q("[data-kgw-chest-close]")) { openChest(false); return; }
+  const vm = q("[data-kgw-viewmenu]");
+  if (vm) { openViewMenu(vm); return; }
+  if (q("[data-kgw-leaf-close]")) { openLeaf(null); scene?.focusLeaf(null); return; }
+  const c = q("[data-kgw-collect]");
+  if (c) { collectEgg(c.dataset.kgwCollect!); return; }
+  const pl = q("[data-kgw-place]");
+  if (pl) { beginPlace(pl.dataset.kgwPlace!); return; }
+  const st = q("[data-kgw-stow]");
+  if (st) { setSave(place(save, st.dataset.kgwStow!, null)); return; }
+  if (q("[data-kgw-found-close]")) { hideFound(); return; }
+  const f = q("[data-kgw-filter]");
+  if (f) { chestFilter = f.dataset.value === "chest" ? "chest" : f.dataset.value === "cabin" ? "cabin" : "all"; paintChest(); return; }
+  if (q("[data-kgw-retry]")) remount();
+}
+
+function setMode(mode: "grove" | "cabin"): void {
+  if (!scene || scene.mode() === mode) return;
+  openLeaf(null);
+  hideFound();
+  scene.setMode(mode);
+  if (chestOpen) scene.setChestOpen(mode === "cabin");
+  paintCensus();
+}
+
+const WALK_KEYS: Record<string, [number, number]> = {
+  w: [1, 0], arrowup: [1, 0], s: [-1, 0], arrowdown: [-1, 0], a: [0, -1], arrowleft: [0, -1], d: [0, 1], arrowright: [0, 1],
+};
+
+function syncWalk(): void {
+  let fx = 0, fz = 0;
+  for (const k of keys) { const v = WALK_KEYS[k]; if (v) { fx += v[0]; fz += v[1]; } }
+  scene?.setWalk(Math.max(-1, Math.min(1, fx)), Math.max(-1, Math.min(1, fz)));
+}
+
+function typing(t: EventTarget | null): boolean {
+  return t instanceof HTMLElement && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
+}
+
+function onKey(e: KeyboardEvent): void {
+  if (!opened || typing(e.target)) return;
+  const k = e.key.toLowerCase();
+  if (e.type === "keyup") { if (keys.delete(k)) syncWalk(); return; }
+  if (k === "escape") {
+    if (avatarPop || viewPop) return; // the popover closes itself
+    e.preventDefault(); e.stopPropagation();
+    if (scene?.placing()) { scene.cancelPlace(); paintCensus(); return; }
+    if (!$v("[data-kgw-found]")?.hidden) { hideFound(); return; }
+    if (chestOpen) { openChest(false); return; }
+    if (selected) { openLeaf(null); scene?.focusLeaf(null); return; }
+    closeKgw();
+    return;
+  }
+  if (scene?.placing() && (k === "q" || k === "e")) { e.preventDefault(); scene.turnPlace(k === "q" ? -1 : 1); return; }
+  if (scene?.mode() === "cabin" && WALK_KEYS[k] && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    e.preventDefault();
+    if (!keys.has(k)) { keys.add(k); syncWalk(); }
+  }
+}
+
+function onBlur(): void { keys.clear(); syncWalk(); }
+
+// ------------------------------------------------------------------------------------------------ mount
+
+function tierNow(): PerfTier {
+  return deps?.perf.tier({ animate: true }) ?? "full";
+}
+
+function showState(which: "loading" | "error" | "none", msg = ""): void {
+  const l = $v("[data-kgw-loading]"), er = $v("[data-kgw-error]");
+  if (l) l.hidden = which !== "loading";
+  if (er) er.hidden = which !== "error";
+  const m = $v("[data-kgw-error-msg]");
+  if (m) m.textContent = msg;
+}
+
+function grow(): void {
+  const { builtin, world } = pools();
+  forest = graph ? growForest(graph) : null;
+  eggs = forest ? eggsFor(forest, builtin, world) : [];
+  const empty = $v("[data-kgw-empty]");
+  if (empty) {
+    empty.hidden = !!forest && forest.leaves.size > 0;
+    empty.textContent = graph ? "Your knowledge graph has no nodes yet. As it learns, trees grow here." : "Open your knowledge graph first (unlock it if it asks), then come back: its nodes grow here as a grove.";
+  }
+}
+
+function mount(): void {
+  if (!view || !deps) return;
+  const stage = $v("[data-kgw-stage]")!;
+  const tier = tierNow();
+  showState("loading");
+  try {
+    scene = mountKgwScene(stage, {
+      tier, motion: !matchMedia("(prefers-reduced-motion: reduce)").matches, kit: worldHost.kit, items: itemSource(tier), save,
+    }, {
+      onFirstFrame: () => showState("none"),
+      onLeaf: (id) => { openLeaf(id); scene?.focusLeaf(id); },
+      onEgg: (id) => collectEgg(id),
+      onChest: () => openChest(!chestOpen),
+      onItem: (uid) => beginPlace(uid),
+      onPlaced: (uid, at) => { setSave(place(save, uid, at)); paintCensus(); },
+      onHover: (id, x, y) => paintTip(id, x, y),
+      onLost: () => { scene?.destroy(); scene = null; showState("error", "The 3D view stopped: the graphics driver reset it."); },
+    });
+  } catch (err) {
+    scene = null;
+    showState("error", `The 3D view could not start: ${err instanceof Error ? err.message : String(err)}`);
+    return;
+  }
+  if (forest) scene.setWorld(forest, eggs);
+  scene.setAvatar(makeAvatar(tier));
+  paintCensus();
+}
+
+function remount(): void {
+  scene?.destroy();
+  scene = null;
+  openLeaf(null);
+  hideFound();
+  mount();
+}
+
+function paintTip(id: string | null, x: number, y: number): void {
+  const tip = $v("[data-kgw-tip]");
+  const stage = $v("[data-kgw-stage]");
+  if (!tip || !stage) return;
+  const l = id ? forest?.leaves.get(id) : null;
+  if (!l) { tip.hidden = true; return; }
+  const r = stage.getBoundingClientRect();
+  tip.textContent = l.name;
+  tip.hidden = false;
+  tip.style.left = `${Math.round(x - r.left + 14)}px`;
+  tip.style.top = `${Math.round(y - r.top + 14)}px`;
+}
+
+async function refreshWorlds(): Promise<void> {
+  worlds = await loadWorlds({
+    list: () => bridge.worldsList(), importModule: (url) => import(/* @vite-ignore */ url), host: worldHost,
+    provider: getMarketProvider(), receipts, now: Date.now, previous: worlds,
+  });
+}
+
+/** Open the Knowledge World on the graph the Knowledge panel shows (?kgwDemo=1: a sample grove). */
+export function openKgw(): void {
+  if (!deps || opened) return;
+  opened = true;
+  opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  if (!view) view = buildView();
+  if (!view.isConnected) document.body.appendChild(view);
+  view.hidden = false;
+  view.classList.remove("open");
+  requestAnimationFrame(() => view?.classList.add("open"));
+  demo = new URLSearchParams(location.search).get("kgwDemo") === "1";
+  const g = demo ? { data: demoGraph(140), source: "sample grove" } : deps.graph();
+  graph = g.data;
+  source = g.source;
+  ($v("[data-kgw-demo]") as HTMLElement).hidden = !demo;
+  const src = $v("[data-kgw-source]");
+  if (src) src.textContent = source;
+  save = parseSave(uiPrefs.getItem(SAVE_KEY));
+  window.addEventListener("keydown", onKey, true);
+  window.addEventListener("keyup", onKey, true);
+  window.addEventListener("blur", onBlur);
+  grow();
+  mount();
+  $v<HTMLButtonElement>("[data-kgw-close]")?.focus({ preventScroll: true });
+  // Installed worlds load in the background: then the avatars, their treasures and the right avatar figure arrive.
+  void refreshWorlds().then(() => {
+    if (!opened) return;
+    grow();
+    if (forest) scene?.setWorld(forest, eggs);
+    scene?.setAvatar(makeAvatar(tierNow()));
+    paintCensus();
+    paintAvatarMenu();
+  });
+  if (demo) (window as unknown as { __kgwProbe?: unknown }).__kgwProbe = {
+    scene: () => scene?.probe() ?? null,
+    save: () => save,
+    eggs: () => eggs.map((e) => ({ id: e.id, leaf: e.leaf, item: e.item, rarity: e.rarity, why: e.why })),
+    avatars: () => roster().map((a) => a.id),
+  };
+}
+
+export function closeKgw(): void {
+  if (!view || !opened) return;
+  avatarPop?.close(); avatarPop = null;
+  viewPop?.close(); viewPop = null;
+  openChest(false);
+  window.clearTimeout(saveTimer);
+  uiPrefs.setItem(SAVE_KEY, JSON.stringify(save));
+  window.removeEventListener("keydown", onKey, true);
+  window.removeEventListener("keyup", onKey, true);
+  window.removeEventListener("blur", onBlur);
+  keys.clear();
+  scene?.destroy(); scene = null;
+  forest = null; eggs = []; graph = null; selected = null;
+  opened = false;
+  view.classList.remove("open");
+  const v = view;
+  window.setTimeout(() => { if (!opened) v.hidden = true; }, 200);
+  const back = opener; opener = null;
+  if (back?.isConnected) back.focus();
+}

@@ -615,24 +615,24 @@ function balancedCols(n: number): number {
 
 /** A ramp of named swatch buttons (one pressed, or none). `attrs` marks each button for the click router, which
  *  reads the button's data-value; `k` keys them so a repaint keeps keyboard focus. */
-function swatchGrid(label: string, k: string, attrs: string, items: readonly { value: string; label: string; color: string }[], current: string | null, cols: number): string {
+export function swatchGrid(label: string, k: string, attrs: string, items: readonly { value: string; label: string; color: string }[], current: string | null, cols: number): string {
   return `<div class="viz-swatches" role="group" aria-label="${esc(label)}" style="--cols:${cols}">${items.map((s) =>
     `<button type="button" class="viz-swatch" ${attrs} data-value="${esc(s.value)}" data-k="${esc(`${k}:${s.value}`)}" aria-pressed="${s.value === current}" aria-label="${esc(s.label)}" data-tip="${tipAttr(s.label, label)}" style="--sw:${esc(s.color)}"></button>`).join("")}</div>`;
 }
 
 /** A row of text chips (one pressed, or none), the same contract as swatchGrid. */
-function chipRow(label: string, k: string, attrs: string, items: readonly { value: string; label: string }[], current: string | null, cls: "viz-seg" | "viz-chips"): string {
+export function chipRow(label: string, k: string, attrs: string, items: readonly { value: string; label: string }[], current: string | null, cls: "viz-seg" | "viz-chips"): string {
   return `<div class="${cls}" role="group" aria-label="${esc(label)}">${items.map((c) =>
     `<button type="button" class="${cls === "viz-seg" ? "" : "viz-chip"}${c.value === current ? " on" : ""}" ${attrs} data-value="${esc(c.value)}" data-k="${esc(`${k}:${c.value}`)}" aria-pressed="${c.value === current}">${esc(c.label)}</button>`).join("")}</div>`;
 }
 
 /** A one-line label with the current value at its end (and an optional control after it). */
-function castRowHead(label: string, value: string, extra = ""): string {
+export function castRowHead(label: string, value: string, extra = ""): string {
   return `<div class="viz-wopt"><span title="${esc(label)}">${esc(label)}</span><span class="viz-cast-val"><b title="${esc(value)}">${esc(value)}</b>${extra}</span></div>`;
 }
 
 /** Replace a section's markup; the focused control (by data-k) keeps focus. */
-function repaintKeepingFocus(root: HTMLElement, html: string): void {
+export function repaintKeepingFocus(root: HTMLElement, html: string): void {
   const a = document.activeElement instanceof HTMLElement && root.contains(document.activeElement) ? document.activeElement.dataset.k : undefined;
   root.innerHTML = html;
   if (a) root.querySelector<HTMLElement>(`[data-k="${CSS.escape(a)}"]`)?.focus({ preventScroll: true });
