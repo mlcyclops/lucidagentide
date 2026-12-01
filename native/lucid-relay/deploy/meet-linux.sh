@@ -290,7 +290,7 @@ EOF
 	# and run the node agent, which reports health with the node certificate and drains LiveKit when the relay says.
 	# redis: Redis with Sentinel for a region's on-premises LiveKit cluster (three hosts: one, then two with
 	# --replica-of). None of them writes a firewall: the words say which ports to open.
-	local NODE_ETC=/etc/lucid-node NODE_OPT=/opt/lucid-node AGENT=lucid-node-agent
+	local NODE_ETC=/etc/lucid-node NODE_OPT=/opt/lucid-node AGENT=lucid-node-agent node_service="" node_control=systemd
 	local LIVEKIT_VERSION=1.13.11
 	local LIVEKIT_SHA256_AMD64=1e9ee90ca301e1842b2887fc77cb122759756a9c8aeb4334ee91de3325ec43fb
 	local LIVEKIT_SHA256_ARM64=2af6ce091d6b3c79d1677f8ff1bbb91a8007f40b2325c059b52d38383c0830b6
@@ -331,6 +331,18 @@ mkdir -p "$run"
 relay=$(jq -r .relay "$etc/node.json")
 role=$(jq -r .role "$etc/node.json")
 service=$(jq -r .service "$etc/node.json")
+control=$(jq -r '.control // "systemd"' "$etc/node.json")
+# The service: a systemd unit, or (meet-docker.sh) a container whose init passes signals on.
+running() {
+	if [ "$control" = docker ]; then [ "$(docker inspect -f '{{.State.Running}}' "$service" 2>/dev/null)" = true ]; else systemctl is-active --quiet "$service"; fi
+}
+stop_signal() {
+	if [ "$control" = docker ]; then docker kill --signal=SIGTERM "$service" >/dev/null || true; else systemctl kill --signal=SIGTERM "$service" || true; fi
+}
+stop_all() {
+	if [ "$control" = docker ]; then docker stop "$service" >/dev/null || true; else systemctl disable --now "$service" || true; fi
+	systemctl disable --now lucid-node-agent.timer || true
+}
 tls=(--cert "$etc/node.crt" --key "$etc/node.key" --cacert "$etc/ca.crt")
 now=$(date +%s)
 # cpu_pct: the host's busy share since the last report
@@ -355,7 +367,7 @@ if [ "$role" = media ]; then
 	m=$(curl -fsS --max-time 5 http://127.0.0.1:6789/metrics 2>/dev/null || true)
 	rooms=$(awk '$1 ~ /^livekit_room_total([{]|$)/ { s += $2 } END { printf "%.0f", s + 0 }' <<<"$m")
 	people=$(awk '$1 ~ /^livekit_participant_total([{]|$)/ { s += $2 } END { printf "%.0f", s + 0 }' <<<"$m")
-	if systemctl is-active --quiet "$service"; then
+	if running; then
 		lk=serving
 		if [ -f "$run/drain-sent" ]; then lk=draining; fi
 	else
@@ -368,15 +380,15 @@ else
 fi
 answer=$(curl -sS --max-time 10 "${tls[@]}" -H 'Content-Type: application/json' --data-binary "$body" "$relay/v1/nodes/health" || true)
 if [ "$(jq -r '.error // empty' <<<"$answer" 2>/dev/null)" = "this node was removed" ]; then
-	systemctl disable --now "$service" lucid-node-agent.timer || true
+	stop_all
 	exit 0
 fi
 if [ "$role" = media ] && [ "$(jq -r '.drain // false' <<<"$answer" 2>/dev/null)" = true ] && [ ! -f "$run/drain-sent" ]; then
-	systemctl kill --signal=SIGTERM "$service" || true
+	stop_signal
 	touch "$run/drain-sent"
 fi
 if [ "$role" = media ] && [ "$(jq -r '.stop // false' <<<"$answer" 2>/dev/null)" = true ] && [ ! -f "$run/stop-sent" ]; then
-	systemctl kill --signal=SIGTERM "$service" || true
+	stop_signal
 	touch "$run/stop-sent"
 fi
 if [ "$(jq -r '.renew // false' <<<"$answer" 2>/dev/null)" = true ]; then
@@ -455,7 +467,8 @@ EOF
 		fi
 		jq -r '.cert_pem + .chain_pem' "$LUCID_TMP/answer.json" | put "$NODE_ETC/node.crt" 0644 root:root
 		jq -n --arg relay "$relay_url" --arg role "$role" --arg region "$region" --arg node "$(jq -r .node "$LUCID_TMP/answer.json")" \
-			--arg service "$( [ "$role" = media ] && printf livekit || printf coturn)" '{relay: $relay, role: $role, region: $region, node: $node, service: $service}' |
+			--arg service "$node_service" --arg control "$node_control" \
+			'{relay: $relay, role: $role, region: $region, node: $node, service: $service, control: $control}' |
 			put "$NODE_ETC/node.json" 0644 root:root
 		say "Node $(jq -r .node "$LUCID_TMP/answer.json") joined region $region as a $role node; it serves once its first health report reaches the relay."
 	}
@@ -464,6 +477,7 @@ EOF
 		local -a sentinels=()
 		[ -n "$host" ] && [ -f "$tls_cert" ] && [ -f "$tls_key" ] || die "$W_NODE_TLS"
 		node_apt ca-certificates curl jq openssl caddy
+		node_service=livekit
 		node_join
 		key=$(jq -r '.media.api_key // empty' "$LUCID_TMP/answer.json")
 		secret=$(jq -r '.media.api_secret // empty' "$LUCID_TMP/answer.json")
@@ -578,6 +592,7 @@ EOF
 		local secret
 		[ -n "$host" ] && [ -f "$tls_cert" ] && [ -f "$tls_key" ] || die "$W_NODE_TLS"
 		node_apt ca-certificates curl jq openssl coturn
+		node_service=coturn
 		node_join
 		secret=$(jq -r '.turn.secret // empty' "$LUCID_TMP/answer.json")
 		yaml_ok "$secret" || die "The relay's answer does not read. Nothing was started."

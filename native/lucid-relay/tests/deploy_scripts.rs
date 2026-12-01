@@ -728,7 +728,7 @@ fn meet_linux_media_node_joins_its_region_and_runs_livekit_with_the_agent() {
     assert!(h.file("/etc/systemd/system/livekit.service").contains("Restart=on-failure"));
     assert!(h.file("/etc/caddy/Caddyfile").contains("media1.example.org:7443 {"));
     let node: serde_json::Value = serde_json::from_str(&h.file("/etc/lucid-node/node.json")).unwrap();
-    assert_eq!(node, serde_json::json!({"relay": RELAY_NODES, "role": "media", "region": "us-east", "node": "nd-0a1b2c3d4e5f", "service": "livekit"}));
+    assert_eq!(node, serde_json::json!({"relay": RELAY_NODES, "role": "media", "region": "us-east", "node": "nd-0a1b2c3d4e5f", "service": "livekit", "control": "systemd"}));
     assert!(h.file("/etc/lucid-node/node.crt").contains("NODE") && h.has("/etc/lucid-node/node.key"));
     let agent = h.file("/opt/lucid-node/lucid-node-agent");
     assert!(agent.contains("/v1/nodes/health") && agent.contains("systemctl kill --signal=SIGTERM") && agent.contains("/v1/nodes/renew"));
@@ -819,6 +819,75 @@ fn meet_linux_turn_and_redis_nodes() {
     let (rc, out, _) = h.run(&empty_header(), MEET_LINUX, &["--role", "redis", "--region", "us-east", "--external-ip", "10.0.0.5", "--password-file", &h.dir.join("short.pw").display().to_string()]);
     assert_eq!(rc, 1);
     assert!(out.contains("Pass --password-file <file> with the region's Redis password"), "{out}");
+}
+
+/// The node agent's text between `<<'AGENT_EOF'` and its end line.
+fn agent_text(body: &str) -> &str {
+    let start = body.find("<<'AGENT_EOF'\n").unwrap() + "<<'AGENT_EOF'\n".len();
+    let len = body[start..].find("\nAGENT_EOF\n").unwrap();
+    &body[start..start + len]
+}
+
+#[test]
+fn the_node_agent_is_the_same_in_both_installers() {
+    assert_eq!(agent_text(MEET_LINUX), agent_text(MEET_DOCKER));
+    for l in ["docker kill --signal=SIGTERM", "systemctl kill --signal=SIGTERM", "/v1/nodes/health", "/v1/nodes/renew", "this node was removed"] {
+        assert!(agent_text(MEET_LINUX).contains(l), "{l}");
+    }
+    for image in ["livekit/livekit-server:v1.13.11@sha256:", "caddy:2.10.2@sha256:", "coturn/coturn:4.7.0@sha256:", "redis:8.0.2@sha256:"] {
+        let i = MEET_DOCKER.find(image).unwrap_or_else(|| panic!("{image}"));
+        let digest: String = MEET_DOCKER[i + image.len()..].chars().take_while(|c| c.is_ascii_hexdigit()).collect();
+        assert_eq!(digest.len(), 64, "{image} pinned by digest");
+    }
+}
+
+#[test]
+fn docker_media_turn_and_redis_nodes_run_pinned_images_with_the_host_agent() {
+    let Some(h) = node_host() else { return };
+    node_answer(&h, "media");
+    let (tls_crt, tls_key, ca, pw) = (h.dir.join("tls.crt").display().to_string(), h.dir.join("tls.key").display().to_string(), h.dir.join("ca.crt").display().to_string(), h.dir.join("redis.pw").display().to_string());
+    let (rc, out, log) = h.run(&empty_header(), MEET_DOCKER, &["--role", "media", "--region", "us-east", "--host", "media1.example.org", "--tls-cert", &tls_crt, "--tls-key", &tls_key, "--join", NODE_CODE, "--relay", RELAY_NODES, "--ca", &ca]);
+    assert_eq!(rc, 0, "{out}\n{log}");
+    assert!(out.contains("Done. Media node wss://media1.example.org:7443 in region us-east."), "{out}");
+    let d = "/opt/lucid-relay-docker/node/media";
+    let compose = h.file(&format!("{d}/compose.yaml"));
+    assert!(compose.contains("image: livekit/livekit-server:v1.13.11@sha256:") && compose.contains("container_name: lucid-node-livekit") && compose.contains("network_mode: host") && compose.contains("init: true") && compose.contains("restart: on-failure"), "{compose}");
+    assert!(compose.contains("image: caddy:2.10.2@sha256:"), "{compose}");
+    let yaml = h.file(&format!("{d}/livekit.yaml"));
+    assert!(yaml.contains("  address: 10.0.0.5:6379\n") && yaml.contains("  key1: secret1\n") && yaml.contains("  sort_by: rooms\n"), "{yaml}");
+    let node: serde_json::Value = serde_json::from_str(&h.file("/etc/lucid-node/node.json")).unwrap();
+    assert_eq!((node["service"].as_str(), node["control"].as_str()), (Some("lucid-node-livekit"), Some("docker")));
+    assert!(log.contains("docker compose -p lucid-node-media -f") && log.contains(" up -d"), "{log}");
+    assert!(log.contains("systemctl enable --now lucid-node-agent.timer"), "{log}");
+    assert_eq!(h.file("/opt/lucid-node/lucid-node-agent"), format!("{}\n", agent_text(MEET_LINUX)));
+    assert!(!log.contains(NODE_CODE));
+
+    node_answer(&h, "turn");
+    let (rc, out, log) = h.run(&empty_header(), MEET_DOCKER, &["--role", "turn", "--region", "us-east", "--host", "turn1.example.org", "--tls-cert", &tls_crt, "--tls-key", &tls_key, "--join", NODE_CODE, "--relay", RELAY_NODES, "--ca", &ca]);
+    assert_eq!(rc, 0, "{out}\n{log}");
+    let turn = h.file("/opt/lucid-relay-docker/node/turn/turnserver.conf");
+    assert!(turn.contains("static-auth-secret=0123456789abcdef\n") && turn.contains("realm=turn1.example.org\n") && turn.contains("denied-peer-ip=203.0.113.5\n") && turn.contains("denied-peer-ip=10.0.0.0-10.255.255.255\n"), "{turn}");
+    assert!(h.file("/opt/lucid-relay-docker/node/turn/compose.yaml").contains("image: coturn/coturn:4.7.0@sha256:"));
+
+    let (rc, out, log) = h.run(&empty_header(), MEET_DOCKER, &["--role", "redis", "--region", "us-east", "--external-ip", "10.0.0.6", "--replica-of", "10.0.0.5", "--password-file", &pw]);
+    assert_eq!(rc, 0, "{out}\n{log}");
+    let r = "/opt/lucid-relay-docker/node/redis";
+    assert!(h.file(&format!("{r}/redis.conf")).contains("replicaof 10.0.0.5 6379\n"));
+    assert!(h.file(&format!("{r}/sentinel/sentinel.conf")).contains("sentinel monitor lucid-us-east 10.0.0.5 6379 2\n"));
+    let compose = h.file(&format!("{r}/compose.yaml"));
+    assert!(compose.contains("image: redis:8.0.2@sha256:") && compose.contains("\"--sentinel\""), "{compose}");
+
+    // refusals and uninstall
+    let (rc, out, _) = h.run(&empty_header(), MEET_DOCKER, &["--role", "media", "--region", "us-east"]);
+    assert_eq!(rc, 1);
+    assert!(out.contains("Pass --join with the join code or the join file"), "{out}");
+    let (rc, out, _) = h.run(&empty_header(), MEET_DOCKER, &["--role", "relay", "--region", "us-east"]);
+    assert_eq!(rc, 1);
+    assert!(out.starts_with("Usage: install (the default) or uninstall [--purge]."), "{out}");
+    let (rc, out, log) = h.run(&empty_header(), MEET_DOCKER, &["--role", "media", "uninstall"]);
+    assert_eq!(rc, 0, "{out}");
+    assert!(log.contains("docker compose -p lucid-node-media") && log.contains(" down"), "{log}");
+    assert!(!h.has("/opt/lucid-node/lucid-node-agent"));
 }
 
 #[test]

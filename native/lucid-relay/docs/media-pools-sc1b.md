@@ -129,7 +129,21 @@ meet-linux.sh --role turn --region us-east --host turn2.example.org \
    certificate server revokes its certificate (`revoke_node`) and the relay refuses its serial from then on. Then
    `meet-linux.sh --role media uninstall` on the host.
 
-### 3.5 Signals (3.1)
+### 3.5 Docker hosts, lost nodes and shared clusters
+
+- `meet-docker.sh` takes the same roles and options. Each service runs in a container of a pinned image on the
+  host's network (LiveKit `livekit/livekit-server:v1.13.11`, Caddy 2.10.2, coturn 4.7.0, Redis 8.0.2, each by
+  digest) under `/opt/lucid-relay-docker/node/<role>`, and the same node agent runs on the host (systemd timer); it
+  signals the container (`docker kill --signal=SIGTERM`) where the Linux install signals the unit. The host needs
+  jq, openssl and curl.
+- A serving media node whose agent goes silent for 60 s (a crashed host) is no longer handed out, and its region's
+  media sync moves every call whose room its cluster closed or cannot answer for (ListParticipants fails), as a
+  drain does.
+- Each relay keeps a 6-hex tag in `nodes.json`; the LiveKit rooms it names (stay rooms `<room>.s<tag><6 hex>`,
+  dial-in and outbound phone rooms) carry it, and its sync deletes only unknown rooms with its own tag, so relays
+  sharing a region's cluster (MR-2) never delete each other's rooms.
+
+### 3.6 Signals (3.1)
 
 `GET /api/orgs/{org}/v1/capacity` lists, per relay, `nodes`: the relay itself (`conn_open`, `signin_rate` per
 minute, `req_p95_ms`, `cpu_pct`, `load`) and each media node (`rooms`, `participants`, `egress_mbps`, `cpu_pct`,
@@ -138,10 +152,11 @@ minute, `req_p95_ms`, `cpu_pct`, `load`) and each media node (`rooms`, `particip
 1 s; a media node's highest of CPU and participants against 1000; a TURN node's highest of CPU and relayed Mbit/s
 against 1000. The same rows reach the Admin Console with each metrics snapshot (fleet event `capacity`).
 
-## 4. What the certificate server must do
+## 4. The certificate server's operations
 
 The relay asks the organization's certificate server (`relay/meet_signer.py` in the MeetingHubaddon repository) over
-its existing mutual TLS client:
+its existing mutual TLS client (the relay's certificate-server client certificate authorizes the call; the signer
+keeps each join code's SHA-256 in its ledger, so a code makes one certificate):
 
 - `sign_node {csr_pem, node, role, region, code_sha256, renew_of}`: a client-auth certificate for the CSR's key with
   the three SAN URIs above, issued by the organization CA; `renew_of` names the serial a renewal replaces (null for a
@@ -149,5 +164,3 @@ its existing mutual TLS client:
   `client_ca` before it keeps anything.
 - `revoke_node {node, serial}`: the serial on the organization CRL. Answer `{ok: true}` (with `crl_pem` when it has a
   new list).
-
-Until the certificate server has these operations a join answers its refusal (and no node serves).
