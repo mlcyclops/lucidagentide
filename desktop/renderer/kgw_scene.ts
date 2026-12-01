@@ -18,6 +18,11 @@
 // drifting lake mist; and a final grade (lift/gain values from gremlin-church src/engine/Pipeline.js,
 // https://github.com/Token-Gremlin/gremlin-church, Copyright (c) 2026 Token Gremlin, MIT). The figures stay cel-shaded.
 //
+// P-WORLDS.KG3 (ADR-0709): the cabin's workshop stations. A click on one reports it, the avatar's nearest stand spot is
+// reported when it changes, walkTo() routes the avatar around the furniture and through the wing's doorway (shortest
+// path over the colliders' corners), and focusStation() frames one. The yard, the grass and the ground roots between
+// trees keep off the wing.
+//
 // Resource contract (Visualize's, ADR-0522): a DPR-capped canvas sized by a ResizeObserver, a frame loop that parks
 // while the page is hidden, and destroy() frees every geometry, material, texture, render target and the context.
 
@@ -32,8 +37,9 @@ import { BUMP_GLSL, NOISE3_GLSL, NOISE_GLSL } from "./kgw_noise.ts";
 import { createLakeWater } from "./kgw_water.ts";
 import { createFlora } from "./kgw_flora.ts";
 import type { PerfTier } from "./perf_tier.ts";
-import { buildCabin } from "./kgw_cabin.ts";
+import { buildCabin, CABIN_WING_X } from "./kgw_cabin.ts";
 import { buildGators } from "./kgw_gators.ts";
+import { nearestStation, type KgwStationId } from "./kgw_interact.ts";
 import {
   BODY_R, canPlace, hash01, LAKE, resolveBody, stepToward, type KgwEgg, type KgwFlow, type KgwForest, type KgwPlace, type KgwSave, type Vec3,
 } from "./kgw_model.ts";
@@ -65,6 +71,10 @@ export interface KgwSceneEvents {
   onPlaced(uid: string, at: KgwPlace): void;
   /** The cursor is over a leaf (its id and screen point) or nothing. */
   onHover(id: string | null, x: number, y: number): void;
+  /** A station in the cabin or its workshop wing was clicked (Cabin mode; before the floor walk). */
+  onStation(id: KgwStationId): void;
+  /** The avatar came to a station's stand spot or left it (fires only on a change). */
+  onNear(id: KgwStationId | null): void;
   /** The context was lost: the view shows its error state. */
   onLost(): void;
 }
@@ -89,15 +99,36 @@ export interface KgwSceneHandle {
   /** The avatar's walk keys (forward, right in camera space, -1..1). */
   setWalk(fx: number, fz: number): void;
   setChestOpen(open: boolean): void;
+  /** The avatar walks (around the furniture, through the wing's doorway) to a station's stand spot and turns to it. */
+  walkTo(id: KgwStationId): void;
+  ringBell(): void;
+  /** The station the avatar stands at, or null. */
+  near(): KgwStationId | null;
+  /** A short camera move that frames a station (Cabin mode); null goes back to the cabin view. */
+  focusStation(id: KgwStationId | null): void;
   /** A small PNG of an item (cached), or null when it cannot be drawn. */
   thumbnail(item: string): string | null;
   /** Demo only (?kgwDemo=1): put the camera at `pos` looking at `target`, for scripted stills. */
   shot(pos: Vec3, target: Vec3): void;
+  /** P-WORLDS.KG4 (ADR-0710): new leaves (node ids just committed) grow in with a spark burst while the camera flies out
+   *  to frame them in the grove. Ids not drawn are skipped. */
+  celebrate(ids: readonly string[]): void;
+  /** P-WORLDS.KG5 (ADR-0711): the pictures a frame shows (asset URLs); the digital frame cycles them every `intervalSec`
+   *  with a short fade. An empty list puts the blank canvas back. */
+  setFrame(id: KgwStationId, urls: readonly string[], intervalSec: number): void;
+  /** P-WORLDS.KG5: a station's focal point in CSS px from the canvas's top-left, or null when it is not in the Cabin's
+   *  view or something opaque hides it (that check re-runs at most every 250 ms; cheap enough to call per frame). */
+  stationPoint(id: KgwStationId): { x: number; y: number } | null;
+  /** P-WORLDS.KG5: the cabin's frames, each with the aspect and pixel size a picture for it is made at. */
+  frameSlots(): { id: KgwStationId; aspect: number; px: { w: number; h: number } }[];
   /** Read-only, for the demo probe: screen points of leaves, eggs, the chest, the avatar, placed items. */
   probe(): KgwProbe;
   resize(): void;
   destroy(): void;
 }
+
+/** A cabin floor point on screen; `clear` when a click there walks the avatar to it. */
+export interface KgwFloorPoint { x: number; y: number; on: boolean; clear: boolean }
 
 export interface KgwProbe {
   mode: KgwMode;
@@ -109,8 +140,22 @@ export interface KgwProbe {
   leaves: { id: string; x: number; y: number; on: boolean }[];
   eggs: { id: string; revealed: boolean; x: number; y: number; on: boolean }[];
   chest: { x: number; y: number; on: boolean } | null;
+  /** The stations' screen points (their focal points: a table's top, a frame's middle, the bell). `clear`: a click there
+   *  picks the station. `approach`: the floor 1.2 m back from its stand spot, where a wall station is in view; `stand`:
+   *  the stand spot itself. A floor point's `clear`: a click there walks to it. */
+  stations: { id: KgwStationId; x: number; y: number; on: boolean; clear: boolean; approach: KgwFloorPoint; stand: KgwFloorPoint }[];
+  /** The floor just inside the workshop wing's doorway (a walk there brings the wing into view). */
+  wingDoor: KgwFloorPoint;
+  /** The station the avatar stands at. */
+  near: KgwStationId | null;
+  /** P-WORLDS.KG3: how many times the wall bell was rung. */
+  bell: number;
+  /** P-WORLDS.KG4: leaves growing in after a crafting commit now, and every leaf celebrate() was given so far. */
+  sprout: { growing: number; total: number };
+  /** P-WORLDS.KG5: each frame's pictures as the scene shows them (the picture on screen now for the digital frame). */
+  frameArt: { id: KgwStationId; pictures: number; showing: number; loaded: boolean }[];
   /** A clear spot on the cabin floor (no furniture, no placed item), on screen. */
-  floorSpot: { x: number; y: number; on: boolean } | null;
+  floorSpot: KgwFloorPoint | null;
   avatar: { x: number; z: number; moving: boolean } | null;
   placed: { uid: string; x: number; y: number; z: number }[];
   quality: { tier: PerfTier; reflector: boolean; bloom: boolean; pixelRatio: number };
@@ -121,6 +166,13 @@ const TAU = Math.PI * 2;
 const SKY_R = 420;
 const FLOW_SPEED: Record<KgwFlow, number> = { gentle: 0.9, lively: 2.2, still: 0 };
 const UP = new THREE.Vector3(0, 1, 0);
+/** An ellipse (world x/z) around the house: the cabin and its chimney, the workshop wing out to its eaves, the porch
+ *  and steps; it covers their corners with a margin for a root's sway. */
+const HOUSE = { cx: (CABIN_WING_X + 0.35 - 3.9) / 2, cz: 1.05, rx: 9.4, rz: 6.8 };
+/** < 1 inside HOUSE, 1 on its edge. */
+function houseQ(x: number, z: number): number {
+  return Math.hypot((x - HOUSE.cx) / HOUSE.rx, (z - HOUSE.cz) / HOUSE.rz);
+}
 
 interface TierOpts { pixelRatio: number; antialias: boolean; bloom: boolean; reflector: number; tubular: number; radial: number; fireflies: number; foliage: number; fps: number; extras: boolean }
 
@@ -386,6 +438,7 @@ float kgwFloor(vec2 p, out vec3 albedo, out float rough) {
   float px = abs(p.x - sin(p.y * 0.55) * 0.35);
   float path = (1.0 - smoothstep(0.55, 1.1, px + (kgwNoise(p * 2.3) - 0.5) * 0.4)) * step(4.8, p.y) * step(p.y, kgwLake.y - kgwLake.w + 0.4);
   float yard = 1.0 - smoothstep(4.2, 6.5, length(vec2(p.x * 0.75, p.y - 0.5)));
+  yard = max(yard, 1.0 - smoothstep(2.6, 4.6, length(vec2((p.x - ${(CABIN_WING_X - 2.3).toFixed(2)}) * 0.9, p.y * 0.85)))); // the workshop wing
   vec3 moss = mix(vec3(0.035, 0.075, 0.025), vec3(0.075, 0.13, 0.035), mid);
   vec3 grass = mix(vec3(0.06, 0.1, 0.025), vec3(0.11, 0.15, 0.04), fine);
   vec3 dirt = mix(vec3(0.1, 0.07, 0.045), vec3(0.15, 0.11, 0.07), mid);
@@ -750,7 +803,13 @@ void main() {
 
   // ---- the cabin, the gators, the avatar
   let cabin: KgwCabin = buildCabin(kit, { style: save.style, tier: init.tier });
+  cabin.setHue(save.hue);
   scene.add(cabin.group);
+  // the stations' stand spots (cabin-local x/z) for nearestStation, remade when the cabin is rebuilt
+  let spots: { id: KgwStationId; x: number; z: number }[] = [];
+  let spotsFor: KgwCabin | null = null;
+  const avAt = { x: 0, z: 0 };
+  let near: KgwStationId | null = null;
   let gators: KgwPart | null = null;
   const syncGators = (): void => {
     if (save.gators && !gators) { gators = buildGators(kit, { tier: init.tier, count: 4, lake: LAKE, waterY: WATER_Y, seed: 5 }); scene.add(gators.group); }
@@ -780,6 +839,7 @@ void main() {
       const lq = Math.hypot((x - LAKE.cx) / LAKE.rx, (z - LAKE.cz) / LAKE.rz);
       if (lq < 1.03) continue; // the lake
       if (Math.abs(x) < 4.1 && z > -3.3 && z < 5.6) continue; // the cabin, its porch and steps
+      if (x > 0 && x < CABIN_WING_X + 0.6 && z > -3.4 && z < 3.4) continue; // the workshop wing and its eaves
       if (Math.abs(x) < 1.2 && z > 5 && z < LAKE.cz - LAKE.rz + 0.5) continue; // the path to the dock
       if (lq > 1.6 && rnd() < 0.55) continue; // thinner away from the water
       p.set(x, 0, z);
@@ -794,7 +854,11 @@ void main() {
   buildGrass();
 
   let avatar: KgwFigure | null = null;
-  const av = { x: 0, z: 0, yaw: 0, tx: 0, tz: 0, walking: false, keyX: 0, keyZ: 0, moving: false };
+  // face: the yaw to turn to once the walk ends (a station's), else null
+  const av = { x: 0, z: 0, yaw: 0, tx: 0, tz: 0, walking: false, keyX: 0, keyZ: 0, moving: false, face: null as number | null };
+  // the waypoints after the current target (x, z pairs), from routeTo; `routeAt` is the next one's index
+  const route: number[] = [];
+  let routeAt = 0;
   const placeAvatar = (): void => {
     if (!avatar) return;
     avatar.group.position.set(av.x, cabin.floorY, av.z);
@@ -803,8 +867,68 @@ void main() {
   const avatarHome = (): void => {
     const p = mode === "cabin" ? cabin.doorInside : cabin.porchSpot;
     av.x = av.tx = p.x; av.z = av.tz = p.z; av.yaw = mode === "cabin" ? Math.PI : 0; av.walking = false;
+    av.face = null; route.length = 0; routeAt = 0;
     placeAvatar();
   };
+
+  /** Walk to (x, z) in the cabin by the shortest clear path: a visibility graph over the corners of the colliders
+   *  (grown by the body's radius), so the avatar goes around the furniture and through the wing's doorway. Straight
+   *  when no path is clear (the old behavior: resolveBody slides along what is in the way). */
+  function routeTo(x: number, z: number): void {
+    const R = BODY_R, boxes = cabin.colliders, bounds = cabin.bounds;
+    [x, z] = resolveBody(x, z, R, bounds, boxes);
+    const e = R - 0.02; // a segment is blocked when it enters a box grown by a little less than the radius
+    const clear = (ax: number, az: number, bx: number, bz: number): boolean => {
+      const dx = bx - ax, dz = bz - az;
+      for (const b of boxes) {
+        // Liang-Barsky: clip the segment to the open box; any length left inside blocks it
+        let t0 = 0, t1 = 1, out = false;
+        for (const [p, d, lo, hi] of [[ax, dx, b.minX - e, b.maxX + e], [az, dz, b.minZ - e, b.maxZ + e]] as const) {
+          if (Math.abs(d) < 1e-9) { if (p <= lo || p >= hi) { out = true; break; } continue; }
+          let ta = (lo - p) / d, tb = (hi - p) / d;
+          if (ta > tb) [ta, tb] = [tb, ta];
+          t0 = Math.max(t0, ta); t1 = Math.min(t1, tb);
+          if (t1 - t0 <= 1e-6) { out = true; break; }
+        }
+        if (!out) return false;
+      }
+      return true;
+    };
+    const inside = (px: number, pz: number): boolean => boxes.some((b) => px > b.minX - e && px < b.maxX + e && pz > b.minZ - e && pz < b.maxZ + e);
+    // nodes: the start, every grown corner that is in bounds and free, the goal
+    const nx: number[] = [av.x], nz: number[] = [av.z];
+    const g = R + 0.04;
+    for (const b of boxes) {
+      for (const cx of [b.minX - g, b.maxX + g]) for (const cz of [b.minZ - g, b.maxZ + g]) {
+        if (cx < bounds.minX || cx > bounds.maxX || cz < bounds.minZ || cz > bounds.maxZ || inside(cx, cz)) continue;
+        nx.push(cx); nz.push(cz);
+      }
+    }
+    nx.push(x); nz.push(z);
+    const n = nx.length, goal = n - 1;
+    const dist = new Array<number>(n).fill(Infinity), prev = new Array<number>(n).fill(-1), done = new Array<boolean>(n).fill(false);
+    dist[0] = 0;
+    for (;;) {
+      let u = -1;
+      for (let i = 0; i < n; i++) if (!done[i] && dist[i]! < Infinity && (u < 0 || dist[i]! < dist[u]!)) u = i;
+      if (u < 0 || u === goal) break;
+      done[u] = true;
+      const ux = nx[u]!, uz = nz[u]!;
+      for (let v = 0; v < n; v++) {
+        if (done[v]) continue;
+        const d = dist[u]! + Math.hypot(nx[v]! - ux, nz[v]! - uz);
+        if (d < dist[v]! && clear(ux, uz, nx[v]!, nz[v]!)) { dist[v] = d; prev[v] = u; }
+      }
+    }
+    route.length = 0; routeAt = 0;
+    if (prev[goal]! < 0) { av.tx = x; av.tz = z; av.walking = true; return; }
+    const chain: number[] = [];
+    for (let v = goal; v > 0; v = prev[v]!) chain.push(v);
+    chain.reverse();
+    for (const v of chain) route.push(nx[v]!, nz[v]!);
+    av.tx = route[0]!; av.tz = route[1]!; routeAt = 2;
+    av.walking = true;
+  }
 
   // ---- the grove (rebuilt by setWorld)
   const grove = new THREE.Group();
@@ -958,12 +1082,20 @@ void main() {
       const a = A.clone().addScaledVector(dir, 1.2).setY(0.12), b = B.clone().addScaledVector(dir, -1.2).setY(0.12);
       const side = new THREE.Vector3(-dir.z, 0, dir.x);
       const pts: THREE.Vector3[] = [];
-      const steps = 6;
+      // A root whose line would cross the house bends around it, on more points.
+      let crosses = false;
+      for (let k = 0; k <= 24 && !crosses; k++) crosses = houseQ(a.x + (b.x - a.x) * (k / 24), a.z + (b.z - a.z) * (k / 24)) < 1.15;
+      const steps = crosses ? 16 : 6;
       for (let i = 0; i <= steps; i++) {
         const u = i / steps;
         const p = a.clone().lerp(b, u);
         p.addScaledVector(side, Math.sin(u * Math.PI * 2 + ta) * 1.1);
         p.y = 0.08 + Math.sin(u * Math.PI * 5 + tb) * 0.1 + (i % 3 === 1 ? 0.22 : 0);
+        const q = houseQ(p.x, p.z);
+        if (q < 1) {
+          if (q < 1e-3) p.addScaledVector(side, HOUSE.rz);
+          else { p.x = HOUSE.cx + (p.x - HOUSE.cx) / q; p.z = HOUSE.cz + (p.z - HOUSE.cz) / q; }
+        }
         pts.push(p);
       }
       const curve = new THREE.CatmullRomCurve3(pts);
@@ -1288,9 +1420,12 @@ void main() {
   // ---- mode
   let mode: KgwMode = "grove";
   const CABIN_OFF = new THREE.Vector3(0, 5.2, 6.4);
+  /** The station the camera frames (focusStation); the camera stops following the avatar meanwhile. */
+  let focused: KgwStationId | null = null;
   function setModeNow(next: KgwMode): void {
     if (next === mode) return;
     mode = next;
+    focused = null;
     cabin.setCutaway(next === "cabin");
     if (next === "cabin") {
       selected = null; highlight(null);
@@ -1374,6 +1509,20 @@ void main() {
     return { point: cabin.group.worldToLocal(hit.point.clone()), kind: hit.object.userData.kgwSurface as KgwSurfaceKind };
   };
 
+  /** The first chest, placed item or station under the ray in the cabin, unless something drawn and opaque (a wall, a
+   *  piece of furniture) comes first: a frame on the far side of the wall between the rooms is not clicked through it. */
+  const pickTagged = (): THREE.Object3D | null => {
+    for (const h of ray.intersectObject(cabin.group, true)) {
+      const u = h.object.userData;
+      if (u.kgwChest || typeof u.kgwOwned === "string" || typeof u.kgwStation === "string") return h.object;
+      const m = (h.object as THREE.Mesh).material;
+      if (!m || Array.isArray(m) || !m.visible || m.transparent) continue;
+      let shown = true;
+      for (let p: THREE.Object3D | null = h.object; p && shown; p = p.parent) shown = p.visible; // the cutaway hides whole groups
+      if (shown) return null;
+    }
+    return null;
+  };
   let down: { x: number; y: number } | null = null;
   const onDown = (e: PointerEvent): void => { down = { x: e.clientX, y: e.clientY }; };
   const onUp = (e: PointerEvent): void => {
@@ -1394,13 +1543,12 @@ void main() {
       ev.onLeaf(leaf);
       return;
     }
-    const hits = ray.intersectObject(cabin.group, true);
-    for (const h of hits) {
-      if (h.object.userData.kgwChest) { ev.onChest(); return; }
-      if (typeof h.object.userData.kgwOwned === "string") { ev.onItem(h.object.userData.kgwOwned); return; }
-    }
+    const tag = pickTagged()?.userData;
+    if (tag?.kgwChest) { ev.onChest(); return; }
+    if (typeof tag?.kgwOwned === "string") { ev.onItem(tag.kgwOwned); return; }
+    if (typeof tag?.kgwStation === "string") { ev.onStation(tag.kgwStation as KgwStationId); return; }
     const s = pickSurface();
-    if (s && s.kind === "floor") { av.tx = s.point.x; av.tz = s.point.z; av.walking = true; }
+    if (s && s.kind === "floor") { av.face = null; focused = null; routeTo(s.point.x, s.point.z); }
   };
   let hoverAt = { x: 0, y: 0, dirty: false };
   const onMove = (e: PointerEvent): void => { hoverAt = { x: e.clientX, y: e.clientY, dirty: true }; };
@@ -1434,9 +1582,7 @@ void main() {
       return;
     }
     if (mode !== "grove") {
-      const hits = ray.intersectObject(cabin.group, true);
-      const over = hits.find((h) => h.object.userData.kgwChest || typeof h.object.userData.kgwOwned === "string");
-      canvas.style.cursor = over ? "pointer" : "default";
+      canvas.style.cursor = pickTagged() ? "pointer" : "default";
       return;
     }
     const egg = pickEgg();
@@ -1496,6 +1642,7 @@ void main() {
       const dx = camFwd.x * walkFx + camRight.x * walkFz, dz = camFwd.z * walkFx + camRight.z * walkFz;
       const len = Math.hypot(dx, dz) || 1;
       av.tx = av.x + (dx / len) * 0.5; av.tz = av.z + (dz / len) * 0.5; av.walking = true;
+      av.face = null; route.length = 0; routeAt = 0; focused = null;
     }
     if (av.walking) {
       const s = stepToward(av.x, av.z, av.tx, av.tz, 1.6, dt);
@@ -1503,7 +1650,18 @@ void main() {
       moving = Math.hypot(x - av.x, z - av.z) > 1e-4;
       av.x = x; av.z = z;
       if (s.heading !== null && moving) av.yaw = turn(av.yaw, s.heading, dt * 8);
-      if (s.arrived || !moving) av.walking = false;
+      if (s.arrived && routeAt + 1 < route.length) { // on to the next waypoint
+        av.tx = route[routeAt]!; av.tz = route[routeAt + 1]!; routeAt += 2;
+        moving = true;
+      } else if (s.arrived || !moving) {
+        av.walking = false;
+        route.length = 0; routeAt = 0;
+        if (!s.arrived) av.face = null; // stuck short of the spot: do not turn to a station it did not reach
+      }
+    }
+    if (!av.walking && av.face !== null) { // turn to the station
+      av.yaw = turn(av.yaw, av.face, dt * 8);
+      if (Math.abs(((av.face - av.yaw + Math.PI) % TAU + TAU) % TAU - Math.PI) < 1e-3) av.face = null;
     }
     if (moving !== av.moving) {
       av.moving = moving;
@@ -1538,8 +1696,13 @@ void main() {
       if (fly.t >= 1) { fly.on = false; controls.enabled = true; }
     }
     stepAvatar(dt);
-    if (mode === "cabin" && avatar && !fly.on) {
-      // the camera keeps the avatar in view without taking the user's angle away
+    if (spotsFor !== cabin) { spotsFor = cabin; spots = cabin.stations.map((s) => ({ id: s.id, x: s.stand.x, z: s.stand.z })); }
+    avAt.x = av.x; avAt.z = av.z;
+    const nowNear = mode === "cabin" ? nearestStation(avAt, spots) : null;
+    if (nowNear !== near) { near = nowNear; ev.onNear(nowNear); }
+    if (mode === "cabin" && avatar && !fly.on && !focused) {
+      // the camera keeps the avatar in view without taking the user's angle away (sideways into the wing too), unless
+      // it frames a station
       tmpV.set(av.x, cabin.floorY + 0.7, av.z);
       const dx = tmpV.x - controls.target.x, dz = tmpV.z - controls.target.z;
       controls.target.x += dx * Math.min(1, dt * 4);
@@ -1575,11 +1738,166 @@ void main() {
     flora.update(t, motion);
     avatar?.update(t, dt, motion);
     flight?.(dt);
+    stepBloom(dt); // P-WORLDS.KG4
+    stepFrames(dt); // P-WORLDS.KG5
     if (composer) composer.render(dt); else renderer.render(scene, camera);
     frames++;
     if (frames === 2) { canvas.style.opacity = "1"; ev.onFirstFrame(); }
   }
   raf = requestAnimationFrame(frame);
+
+  // ---- P-WORLDS.KG4 (ADR-0710): crafted ideas grow in
+  // Each new leaf scales up from nothing with a small overshoot, staggered, while sparks burst from it (one additive
+  // Points draw, positions computed in the vertex shader from a start, a velocity and a delay, so nothing is allocated
+  // per frame); the camera flies out to frame them. With motion off they simply appear and nothing bursts.
+  const BLOOM_DUR = 3.4;
+  let sprout: { idx: number[]; pos: THREE.Vector3[]; rot: THREE.Quaternion[]; scl: THREE.Vector3[]; t: number; burst: THREE.Points | null } | null = null;
+  let bloomTotal = 0;
+  const bloomM = new THREE.Matrix4();
+  const bloomS = new THREE.Vector3();
+  function endBloom(): void {
+    const s = sprout;
+    if (!s) return;
+    if (leafMesh) {
+      s.idx.forEach((i, k) => leafMesh!.setMatrixAt(i, bloomM.compose(s.pos[k]!, s.rot[k]!, s.scl[k]!)));
+      leafMesh.instanceMatrix.needsUpdate = true;
+    }
+    if (s.burst) { scene.remove(s.burst); s.burst.geometry.dispose(); (s.burst.material as THREE.Material).dispose(); }
+    sprout = null;
+    highlight(selected);
+  }
+  function celebrateNow(ids: readonly string[]): void {
+    if (!forest || !leafMesh) return;
+    const idx = ids.map((id) => leafIds.indexOf(id)).filter((i) => i >= 0).slice(0, 48);
+    if (!idx.length) return;
+    endBloom();
+    setModeNow("grove");
+    bloomTotal += idx.length;
+    const pos: THREE.Vector3[] = [], rot: THREE.Quaternion[] = [], scl: THREE.Vector3[] = [];
+    for (const i of idx) {
+      leafMesh.getMatrixAt(i, bloomM);
+      const p = new THREE.Vector3(), q = new THREE.Quaternion(), s = new THREE.Vector3();
+      bloomM.decompose(p, q, s);
+      pos.push(p); rot.push(q); scl.push(s);
+    }
+    // the new leaves glow as hovered while they grow
+    const st = leafMesh.geometry.getAttribute("aState") as THREE.InstancedBufferAttribute;
+    for (const i of idx) st.setX(i, 1);
+    st.needsUpdate = true;
+    let burst: THREE.Points | null = null;
+    if (motion) {
+      const per = init.tier === "minimal" ? 10 : 26;
+      const n = idx.length * per;
+      const start = new Float32Array(n * 3), vel = new Float32Array(n * 3), delay = new Float32Array(n);
+      for (let k = 0; k < idx.length; k++) {
+        const p = pos[k]!;
+        for (let j = 0; j < per; j++) {
+          const o = k * per + j;
+          start.set([p.x, p.y, p.z], o * 3);
+          const a = hash01(`${k}`, j * 3) * TAU, up = 0.4 + hash01(`${k}`, j * 3 + 1) * 1.6, sp = 1.2 + hash01(`${k}`, j * 3 + 2) * 2.2;
+          vel.set([Math.cos(a) * sp, up * 1.6, Math.sin(a) * sp], o * 3);
+          delay[o] = k * 0.18;
+        }
+      }
+      const g = new THREE.BufferGeometry();
+      g.setAttribute("position", new THREE.BufferAttribute(start, 3));
+      g.setAttribute("aVel", new THREE.BufferAttribute(vel, 3));
+      g.setAttribute("aDelay", new THREE.BufferAttribute(delay, 1));
+      const m = new THREE.ShaderMaterial({
+        transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+        uniforms: { t: { value: 0 }, scale: { value: renderer.domElement.height * 0.6 }, color: { value: new THREE.Color(save.hue).lerp(new THREE.Color("#ffd76a"), 0.45) } },
+        vertexShader: `attribute vec3 aVel; attribute float aDelay; uniform float t; uniform float scale; varying float vA;
+          void main() { float tt = max(0.0, t - aDelay); vec3 p = position + aVel * tt - vec3(0.0, 1.8 * tt * tt, 0.0);
+            vA = clamp(1.0 - tt / 1.5, 0.0, 1.0) * step(aDelay, t); vec4 mv = modelViewMatrix * vec4(p, 1.0);
+            gl_PointSize = scale * 0.16 * (0.5 + 0.5 * vA) / -mv.z; gl_Position = projectionMatrix * mv; }`,
+        fragmentShader: `uniform vec3 color; varying float vA;
+          void main() { float r = length(gl_PointCoord - 0.5); float a = smoothstep(0.5, 0.0, r) * vA; gl_FragColor = vec4(color * a * 2.2, a); }`,
+      });
+      burst = new THREE.Points(g, m);
+      burst.frustumCulled = false;
+      scene.add(burst);
+    }
+    sprout = { idx, pos, rot, scl, t: 0, burst };
+    // fly out to frame the new leaves (and the limbs and vines that reach them)
+    const c = new THREE.Vector3();
+    for (const p of pos) c.add(p);
+    c.divideScalar(pos.length);
+    let spread = 2;
+    for (const p of pos) spread = Math.max(spread, p.distanceTo(c));
+    const out = new THREE.Vector3(c.x, 0, c.z);
+    if (out.lengthSq() < 1e-3) out.set(0, 0, 1);
+    out.normalize();
+    // far and high enough to show the whole canopy around them, even for a small new tree
+    flyTo(c.clone().addScaledVector(out, 12 + spread * 1.8).add(new THREE.Vector3(0, 4.5 + spread * 0.6, 0)), c, 1.8);
+    if (!motion) endBloom();
+  }
+  function stepBloom(dt: number): void {
+    const s = sprout;
+    if (!s || !leafMesh) return;
+    s.t += dt;
+    for (let k = 0; k < s.idx.length; k++) {
+      const u = Math.min(1, Math.max(0, (s.t - 0.4 - k * 0.18) / 1.1));
+      const back = 1 + 2.4 * Math.pow(u - 1, 3) + 1.4 * Math.pow(u - 1, 2); // ease out with a little overshoot
+      leafMesh.setMatrixAt(s.idx[k]!, bloomM.compose(s.pos[k]!, s.rot[k]!, bloomS.copy(s.scl[k]!).multiplyScalar(Math.max(0.001, back))));
+    }
+    leafMesh.instanceMatrix.needsUpdate = true;
+    if (s.burst) (s.burst.material as THREE.ShaderMaterial).uniforms.t!.value = s.t;
+    if (s.t > BLOOM_DUR + s.idx.length * 0.18) endBloom();
+  }
+
+  // ---- P-WORLDS.KG5 (ADR-0711): pictures in the frames
+  // Each frame's plane takes its picture as the material map (unlit, slightly dimmed so it sits in the room's light).
+  // The digital frame cycles its playlist: fade out, swap, fade in. Textures load once per URL and are freed when the
+  // list changes or the scene goes; a cabin rebuild (a style change) gets the maps back.
+  const frameState = new Map<KgwStationId, { urls: string[]; tex: (THREE.Texture | null)[]; i: number; t: number; interval: number; fade: number; swapped: boolean }>();
+  const texLoader = new THREE.TextureLoader();
+  let framesFor: KgwCabin | null = null;
+  const FRAME_LIT = 0.86;
+  const FRAME_BLANK = new THREE.Color(0xe8dfcc).multiplyScalar(0.5);
+  function frameMat(id: KgwStationId): THREE.MeshBasicMaterial | null {
+    const f = cabin.frames.find((x) => x.id === id);
+    return f ? (f.plane.material as THREE.MeshBasicMaterial) : null;
+  }
+  function showFrame(id: KgwStationId): void {
+    const s = frameState.get(id), m = frameMat(id);
+    if (!m) return;
+    const tex = s ? s.tex[s.i] ?? null : null;
+    m.map = tex;
+    if (tex) m.color.setScalar(FRAME_LIT * (s ? 1 - s.fade : 1));
+    else m.color.copy(FRAME_BLANK);
+    m.needsUpdate = true;
+  }
+  function setFrameNow(id: KgwStationId, urls: readonly string[], interval: number): void {
+    const old = frameState.get(id);
+    if (old) for (const t of old.tex) t?.dispose();
+    if (!urls.length) { frameState.delete(id); showFrame(id); return; }
+    const s = { urls: [...urls], tex: urls.map(() => null as THREE.Texture | null), i: 0, t: 0, interval: Math.max(4, interval), fade: 0, swapped: false };
+    frameState.set(id, s);
+    urls.forEach((u, k) => texLoader.load(u, (tex) => {
+      if (frameState.get(id) !== s) { tex.dispose(); return; }
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.anisotropy = Math.min(4, renderer.capabilities.getMaxAnisotropy());
+      s.tex[k] = tex;
+      if (k === s.i) showFrame(id);
+    }));
+    showFrame(id);
+  }
+  function stepFrames(dt: number): void {
+    if (framesFor !== cabin) { framesFor = cabin; for (const id of frameState.keys()) showFrame(id); }
+    const s = frameState.get("digital");
+    if (!s || s.urls.length < 2) return;
+    s.t += dt;
+    if (s.t < s.interval) return;
+    const k = s.t - s.interval; // 0.4 s fading out, the swap, 0.4 s fading in
+    if (!motion) { s.i = (s.i + 1) % s.urls.length; s.t = 0; s.fade = 0; }
+    else if (k < 0.4) s.fade = k / 0.4;
+    else {
+      if (!s.swapped) { s.i = (s.i + 1) % s.urls.length; s.swapped = true; }
+      s.fade = Math.max(0, 1 - (k - 0.4) / 0.4);
+      if (k >= 0.8) { s.t = 0; s.fade = 0; s.swapped = false; }
+    }
+    showFrame("digital");
+  }
 
   // ---- a treasure flying home
   let flight: ((dt: number) => void) | null = null;
@@ -1638,6 +1956,8 @@ void main() {
     return url;
   }
 
+  /** stationPoint's occlusion answers, per station, with when they were taken. */
+  const pointSeen = new Map<KgwStationId, { at: number; clear: boolean }>();
   const project = (p: THREE.Vector3): { x: number; y: number; on: boolean } => {
     const r = canvas.getBoundingClientRect();
     tmpV.copy(p).project(camera);
@@ -1662,6 +1982,7 @@ void main() {
         cabin = buildCabin(kit, { style: next.style, tier: init.tier });
         scene.add(cabin.group);
         cabin.setCutaway(mode === "cabin");
+        focused = null;
         // the flora's bark, leaves and grass follow the style (Florida mossier and greener, Ozarks browner)
         const old = flora;
         flora = createFlora({ tier: init.tier, style: next.style, hue: next.hue });
@@ -1676,6 +1997,7 @@ void main() {
       if (hints) hints.visible = next.hints;
       if (prev.flow !== next.flow) for (const m of veinMats) m.uniforms.speed!.value = FLOW_SPEED[next.flow];
       if (prev.style === next.style && (prev.hue !== next.hue || prev.byKind !== next.byKind)) recolor();
+      if (prev.style !== next.style || prev.hue !== next.hue) cabin.setHue(next.hue);
       for (const id of [...revealed.keys()]) if (Object.prototype.hasOwnProperty.call(next.owned, id)) dropRevealed(id);
       if (Object.keys(prev.owned).length !== Object.keys(next.owned).length) buildHints();
       syncPlaced();
@@ -1744,7 +2066,49 @@ void main() {
     },
     setWalk(fx, fz) { walkFx = fx; walkFz = fz; },
     setChestOpen(open) { cabin.setChestOpen(open); },
+    walkTo(id) {
+      const st = cabin.stations.find((s) => s.id === id);
+      if (!st || carry) return;
+      if (mode !== "cabin") setModeNow("cabin");
+      routeTo(st.stand.x, st.stand.z);
+      av.face = st.face;
+    },
+    ringBell() { cabin.ringBell(); },
+    near: () => near,
+    focusStation(id) {
+      if (mode !== "cabin") return;
+      const st = id ? cabin.stations.find((s) => s.id === id) : undefined;
+      if (!st) {
+        focused = null;
+        const t = new THREE.Vector3(av.x, cabin.floorY + 0.7, av.z - 0.8);
+        flyTo(t.clone().add(CABIN_OFF), t, 0.9);
+        return;
+      }
+      focused = st.id;
+      // from behind the stand spot and above, so the avatar at work and the station are both in the frame
+      const target = st.obj.getWorldPosition(new THREE.Vector3());
+      const back = new THREE.Vector3(-Math.sin(st.face), 0, -Math.cos(st.face));
+      flyTo(target.clone().addScaledVector(back, 2.8).add(new THREE.Vector3(0, 1.4, 0)), target, 0.9);
+    },
     thumbnail,
+    celebrate: celebrateNow, // P-WORLDS.KG4
+    setFrame: setFrameNow, // P-WORLDS.KG5
+    stationPoint(id) {
+      if (mode !== "cabin") return null;
+      const s = cabin.stations.find((x) => x.id === id);
+      if (!s) return null;
+      s.obj.getWorldPosition(tmpV).project(camera);
+      if (tmpV.z >= 1 || Math.abs(tmpV.x) >= 1 || Math.abs(tmpV.y) >= 1) return null;
+      const x = ((tmpV.x + 1) / 2) * canvas.clientWidth, y = ((1 - tmpV.y) / 2) * canvas.clientHeight;
+      const now = performance.now(), seen = pointSeen.get(id);
+      if (!seen || now - seen.at > 250) {
+        ndc.set(tmpV.x, tmpV.y);
+        ray.setFromCamera(ndc, camera);
+        pointSeen.set(id, { at: now, clear: pickTagged()?.userData.kgwStation === id });
+      }
+      return pointSeen.get(id)!.clear ? { x, y } : null;
+    },
+    frameSlots: () => cabin.frames.map((f) => ({ id: f.id, aspect: f.aspect, px: f.px })),
     shot(pos, target) {
       fly.on = false;
       controls.enabled = true;
@@ -1760,24 +2124,51 @@ void main() {
       cabin.chest.getWorldPosition(chestP);
       chestP.y += 0.3;
       const cp = project(chestP);
-      // the clear floor point nearest the room's center, on a 0.4 grid
+      // a cabin floor point on screen; clear when a click there really walks to it (the same picks a click runs: no
+      // station, chest or item under it, and the floor pick lands within 0.35 m, not on a table top or past a wall)
+      const floorAt = (x: number, z: number): KgwFloorPoint => {
+        const w = cabin.group.localToWorld(new THREE.Vector3(x, cabin.floorY, z)), p = project(w), n = w.project(camera);
+        const on = inView(p);
+        if (!on || mode !== "cabin") return { ...p, on, clear: false };
+        ndc.set(n.x, n.y);
+        ray.setFromCamera(ndc, camera);
+        const s = pickTagged() ? null : pickSurface();
+        return { ...p, on, clear: !!s && s.kind === "floor" && Math.hypot(s.point.x - x, s.point.z - z) < 0.35 };
+      };
+      // the clear floor point nearest the main room's center, on a 0.4 grid
       const taken = [...placedObjs.values()].map((p) => p.at);
-      let spot: { x: number; y: number; on: boolean } | null = null, best = Infinity;
+      const cells: { x: number; z: number; d: number }[] = [];
       for (let x = cabin.bounds.minX + 0.4; x < cabin.bounds.maxX; x += 0.4) for (let z = cabin.bounds.minZ + 0.4; z < cabin.bounds.maxZ; z += 0.4) {
-        if (!canPlace({ x, y: cabin.floorY, z, s: "floor" }, taken, cabin.colliders, 0.6) || Math.hypot(x - av.x, z - av.z) < 0.8) continue;
-        const d = Math.hypot(x, z);
-        if (d < best) { best = d; spot = project(cabin.group.localToWorld(new THREE.Vector3(x, cabin.floorY, z))); }
+        if (canPlace({ x, y: cabin.floorY, z, s: "floor" }, taken, cabin.colliders, 0.6) && Math.hypot(x - av.x, z - av.z) >= 0.8) cells.push({ x, z, d: Math.hypot(x, z) });
       }
+      cells.sort((a, b) => a.d - b.d);
+      let spot: KgwFloorPoint | null = null;
+      for (const c of cells) { const f = floorAt(c.x, c.z); if (f.clear) { spot = f; break; } }
       return {
         mode, frames, hovered, selected,
         leaves,
-        floorSpot: spot && { ...spot, on: inView(spot) },
+        floorSpot: spot,
         eggs: eggs.map((e) => {
           const rv = revealed.get(e.id);
           const p = project(rv ? rv.group.position : v3(e.pos));
           return { id: e.id, revealed: !!rv, x: p.x, y: p.y, on: inView(p) };
         }),
         chest: { x: cp.x, y: cp.y, on: inView(cp) },
+        // clear: a click there picks this very station (the same pick a click runs; nothing opaque in front of it)
+        stations: cabin.stations.map((s) => {
+          const w = s.obj.getWorldPosition(new THREE.Vector3()), p = project(w), n = w.clone().project(camera);
+          ndc.set(n.x, n.y);
+          ray.setFromCamera(ndc, camera);
+          const clear = mode === "cabin" && pickTagged()?.userData.kgwStation === s.id;
+          const [ax, az] = resolveBody(s.stand.x - Math.sin(s.face) * 1.2, s.stand.z - Math.cos(s.face) * 1.2, BODY_R, cabin.bounds, cabin.colliders);
+          return { id: s.id, x: p.x, y: p.y, on: inView(p), clear, approach: floorAt(ax, az), stand: floorAt(s.stand.x, s.stand.z) };
+        }),
+        // the doorway: its main-room side, the threshold or its wing side, whichever a click there walks to
+        wingDoor: [-0.6, 0, 0.6].map((dx) => floorAt(cabin.wingDoor.x + dx, cabin.wingDoor.z)).find((f) => f.clear) ?? floorAt(cabin.wingDoor.x, cabin.wingDoor.z),
+        near,
+        bell: cabin.rings(),
+        sprout: { growing: sprout ? sprout.idx.length : 0, total: bloomTotal },
+        frameArt: cabin.frames.map((f) => { const s = frameState.get(f.id); return { id: f.id, pictures: s?.urls.length ?? 0, showing: s?.i ?? -1, loaded: !!s && !!s.tex[s.i] }; }),
         avatar: avatar ? { x: av.x, z: av.z, moving: av.moving } : null,
         placed: [...placedObjs.entries()].map(([uid, p]) => ({ uid, x: p.at.x, y: p.at.y, z: p.at.z })),
         quality: { tier: init.tier, reflector: o.reflector > 0, bloom: !!composer, pixelRatio: renderer.getPixelRatio() },
@@ -1794,6 +2185,9 @@ void main() {
       canvas.removeEventListener("webglcontextlost", onLost);
       controls.dispose();
       cancelPlaceNow();
+      endBloom(); // P-WORLDS.KG4
+      for (const s of frameState.values()) for (const t of s.tex) t?.dispose(); // P-WORLDS.KG5
+      frameState.clear();
       clearGrove();
       for (const p of placedObjs.values()) p.part.dispose();
       placedObjs.clear();

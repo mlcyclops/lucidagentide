@@ -146,6 +146,11 @@ import type { AskExtrasView, AskReplyView, AskTurnView } from "./ask_lucid_panel
 import { pathFileName, type ImageModelsView } from "./ask_image_card.ts"; // P-ASKLUCID.9 (ADR-0600): pure
 import type { BuddyReply, BuddySurface } from "../agent_buddy_service.ts";
 import type { TalkReply, TalkRequest } from "../agent_talk_service.ts"; // P-WORLDS.TALK1 (ADR-0708)
+import type { KgDraft, KgwCommitView, KgwReply, KgwTargets } from "../kgw_draft.ts"; // KG4 (ADR-0710): types only
+import type { KgwAsset, KgwAssetKind } from "../kgw_assets.ts"; // KG5/KG7: types only
+import type { SystemLevel } from "../system_profile.ts"; // KG5: types only
+/** KG5: GET /api/kgw/system, the /api/system verdict without the process list. */
+export interface KgwSystemView { level: SystemLevel; cpuBusyPct: number | null; memFreeMB: number }
 /** P-ASKLUCID.9 (ADR-0600): POST /api/image/edit's answer. `path` is the saved file under ~/.omp/ask-lucid/images. */
 export type ImageEditView = { ok: true; path: string; mimeType: string; model: string; provider: string } | { ok: false; error: string };
 import type { NativePickResult } from "../native_dialog.ts"; // P-FS.2 (ADR-0265): backend-opened OS folder dialog
@@ -734,7 +739,7 @@ export interface GraphFact { id: string; entity_id: string; statement: string; s
 export interface PersonalGraphData { nodes: GraphNode[]; edges: GraphEdge[]; facts: GraphFact[] }
 /** P-KG-CODE.1: the workspace code graph (file → import edges) + ingest status. Nodes/edges reuse the graph shapes. */
 export interface CodeGraphView { level: "file" | "symbol"; ingested: boolean; root: string; fileCount: number; symbolCount: number; edgeCount: number; updatedAt: number; nodes: GraphNode[]; edges: GraphEdge[] }
-export interface PersonalImportResult { ok: boolean; error?: string; vendor?: "openai" | "anthropic" | "gemini"; conversations?: number; messages?: number; learned?: number; blocked?: number; skipped?: number; extractor?: "heuristic" | "model"; cancelled?: boolean }
+export interface PersonalImportResult { ok: boolean; error?: string; vendor?: "openai" | "anthropic" | "gemini" | "grok"; conversations?: number; messages?: number; learned?: number; blocked?: number; skipped?: number; extractor?: "heuristic" | "model"; cancelled?: boolean }
 // P-KG-INGEST.1 (ADR-0076): the background import job - start returns a jobId; status is polled for a live countdown.
 /** Options for the native folder dialog (P-KG-INGEST.5, ADR-0264). */
 export interface PickFolderOpts { title?: string; defaultPath?: string; buttonLabel?: string }
@@ -746,7 +751,7 @@ export interface PersonalImportJob {
   cancelRequestedAt?: number; // P-KG-INGEST.5: Stop pressed, run unwinding
   result?: PersonalImportResult; error?: string;
 }
-export interface PersonalImportEstimate { ok: boolean; error?: string; vendor?: "openai" | "anthropic" | "gemini"; conversations?: number; userMessages?: number; userChars?: number }
+export interface PersonalImportEstimate { ok: boolean; error?: string; vendor?: "openai" | "anthropic" | "gemini" | "grok"; conversations?: number; userMessages?: number; userChars?: number }
 // P-IDE.5 (ADR-0036): gated read/write for the in-app editor.
 export interface EditorReadResult { ok: boolean; error?: string; path?: string; content?: string; mtime?: number; sha256?: string }
 export interface EditorSaveResult { ok: boolean; error?: string; blocked?: boolean; conflict?: boolean; reason?: string; path?: string; mtime?: number; sha256?: string; currentSha?: string }
@@ -1360,6 +1365,26 @@ export interface LucidBridge {
   kbPackImport(input: { path: string }): Promise<KbPackImportView | null>;
   // P-KGMARKET.4 (ADR-0206): download a signed .lkgpack.zip URL and install it through the gate (read-only).
   kbPackInstallFromUrl(url: string): Promise<KbPackImportView | null>;
+  // KG4 (ADR-0710): the crafting table. targets = every KG with its page count (null = not known) and the active id;
+  // draft = new idea pages for the goal (typed, plus staged attachment ids), nothing stored; refine = the draft
+  // reshaped by the user's instruction; commit = the clean pages stored untrusted (slug -> page_id). A missing kgId
+  // means the active KG; a read-only KG is refused. A refusal carries the engine's reason.
+  kgwTargets(): Promise<KgwTargets | null>;
+  kgwDraft(input: { kgId?: string; goal: string; attachments?: string[] }): Promise<KgwReply<KgDraft>>;
+  kgwRefine(input: { kgId?: string; draft: KgDraft; instruction: string }): Promise<KgwReply<KgDraft>>;
+  kgwCommit(input: { kgId?: string; draft: KgDraft }): Promise<KgwReply<KgwCommitView>>;
+  // KG5/KG7: the Knowledge World's images and music. Upload sends the raw file bytes (typed by the engine from the
+  // bytes alone); assets lists them newest first ([] when the engine does not answer); assetUrl is an <img>/<audio>
+  // src carrying the UI token; music composes a track with ElevenLabs and stores it. A refusal carries the reason.
+  kgwAssetUpload(file: Blob, kind: KgwAssetKind, name: string, origin?: "upload" | "painted"): Promise<KgwReply<KgwAsset>>;
+  kgwAssets(kind?: KgwAssetKind): Promise<KgwAsset[]>;
+  kgwAssetUrl(id: string): string;
+  kgwAssetRemove(id: string): Promise<KgwReply<{ removed: boolean }>>;
+  kgwMusic(input: { prompt: string; seconds: number; instrumental: boolean }): Promise<KgwReply<KgwAsset>>;
+  // KG8: a chat export (.zip or .json) uploaded from the browser build; the reply is the saved path for kbIngestBatch.
+  kgwChatFile(file: Blob, name: string): Promise<KgwReply<{ path: string }>>;
+  // KG5: the /api/system load verdict alone, for cheap polling. Null when the engine does not answer.
+  kgwSystem(): Promise<KgwSystemView | null>;
   // P-PLUGINS.2 (ADR-0462): install (every gate fail-closed), run, stop and remove `.lplugin` plugins.
   pluginsList(): Promise<PluginsListView | null>;
   pluginsInstallFromUrl(url: string, expectId: string): Promise<PluginInstallView | null>;
@@ -1876,6 +1901,30 @@ async function getData(path: string): Promise<any> {
 }
 async function post(path: string, body: unknown): Promise<any> {
   try { return (await (await fetch(path, { method: "POST", headers: authHeaders({ "content-type": "application/json" }), body: JSON.stringify(body) })).json())?.data ?? null; } catch { return null; }
+}
+/** KG4 (ADR-0710): a POST whose refusal reason must reach the user (post() keeps only `data`): the data on
+ *  `{ ok: true, data }`, else the engine's `error`, else a generic "no answer". */
+async function postReply<T>(path: string, body: unknown): Promise<KgwReply<T>> {
+  const noAnswer: KgwReply<T> = { ok: false, error: "The engine did not answer. Try again in a moment." };
+  try {
+    const r = await (await fetch(path, { method: "POST", headers: authHeaders({ "content-type": "application/json" }), body: JSON.stringify(body) })).json() as { ok?: unknown; data?: unknown; error?: unknown } | null;
+    if (r?.ok === true && r.data != null) return { ok: true, data: r.data as T };
+    return typeof r?.error === "string" && r.error ? { ok: false, error: r.error } : noAnswer;
+  } catch { return noAnswer; }
+}
+/** KG5/KG8: a raw-bytes POST (the /api/worlds/import convention: a JSON content type, because the origin guard admits
+ *  only that on a POST, and the route reads the body as bytes), answered like postReply. */
+async function postBytesReply<T>(path: string, body: Blob, headers: Record<string, string>): Promise<KgwReply<T>> {
+  const noAnswer: KgwReply<T> = { ok: false, error: "The engine did not answer. Try again in a moment." };
+  try {
+    const r = await (await fetch(path, { method: "POST", headers: authHeaders({ "content-type": "application/json", ...headers }), body })).json() as { ok?: unknown; data?: unknown; error?: unknown } | null;
+    if (r?.ok === true && r.data != null) return { ok: true, data: r.data as T };
+    return typeof r?.error === "string" && r.error ? { ok: false, error: r.error } : noAnswer;
+  } catch { return noAnswer; }
+}
+/** KG5/KG7: unwrap `{ asset }` from an asset route's reply. */
+function assetOf(r: KgwReply<{ asset: KgwAsset }>): KgwReply<KgwAsset> {
+  return r.ok ? { ok: true, data: r.data.asset } : r;
 }
 /** P-WORLDS.UPDATE1: `{ announced: string[] }` from /api/worlds/update-notices, or null when the engine did not answer. */
 function announcedOf(d: unknown): string[] | null {
@@ -2402,6 +2451,20 @@ export const bridge: LucidBridge = {
   kbPackExport: (input) => post("/api/kb/pack/export", input),
   kbPackImport: (input) => post("/api/kb/pack/import", input),
   kbPackInstallFromUrl: (url) => post("/api/kb/pack/install-from-url", { url }),
+  kgwTargets: () => getData("/api/kgw/targets"), // KG4 (ADR-0710)
+  kgwDraft: (input) => postReply<KgDraft>("/api/kgw/draft", input),
+  kgwRefine: (input) => postReply<KgDraft>("/api/kgw/draft/refine", input),
+  kgwCommit: (input) => postReply<KgwCommitView>("/api/kgw/draft/commit", input),
+  kgwAssetUpload: async (file, kind, name, origin) => assetOf(await postBytesReply<{ asset: KgwAsset }>("/api/kgw/asset", file, { "x-kgw-kind": kind, "x-lucid-filename": encodeURIComponent(name), ...(origin ? { "x-kgw-origin": origin } : {}) })), // KG5/KG7
+  kgwAssets: async (kind) => {
+    const d: unknown = await getData(`/api/kgw/assets${kind ? `?kind=${encodeURIComponent(kind)}` : ""}`);
+    return d && typeof d === "object" && "assets" in d && Array.isArray(d.assets) ? (d.assets as KgwAsset[]) : [];
+  },
+  kgwAssetUrl: (id) => `/api/kgw/asset?id=${encodeURIComponent(id)}${TOKEN ? `&t=${encodeURIComponent(TOKEN)}` : ""}`,
+  kgwAssetRemove: (id) => postReply<{ removed: boolean }>("/api/kgw/asset/remove", { id }),
+  kgwMusic: async (input) => assetOf(await postReply<{ asset: KgwAsset }>("/api/kgw/music", input)), // KG7
+  kgwChatFile: (file, name) => postBytesReply<{ path: string }>("/api/kgw/chat-file", file, { "x-lucid-filename": encodeURIComponent(name) }), // KG8
+  kgwSystem: () => getData("/api/kgw/system"), // KG5
   pluginsList: () => getData("/api/plugins"),
   pluginsInstallFromUrl: (url, expectId) => post("/api/plugins/install-from-url", { url, expectId }),
   pluginsInspectFile: (path) => post("/api/plugins/inspect-file", { path }),

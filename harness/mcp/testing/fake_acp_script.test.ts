@@ -258,7 +258,19 @@ describe("shipped fleet demo scripts", () => {
       expect(typeof actions[0]!.params?.text).toBe("string");
       expect(fenced(text, "lucid-next")).toHaveLength(3);
     },
+    // P-WORLDS.KG4: the crafting table's draft and refine (desktop/kgw_draft.ts parseDraft reads both)
+    "kgw-draft": (text) => craftShape(text, 5, 3),
+    "kgw-refine": (text) => craftShape(text, 6, 1),
   };
+  function craftShape(text: string, pages: number, questions: number): void {
+    const d = JSON.parse(text.trim()) as { pages: { kind: string; slug: string; title: string; body_md: string }[]; links: { from: string; to: string }[]; questions: string[] };
+    expect(d.pages).toHaveLength(pages);
+    const slugs = new Set(d.pages.map((p) => p.slug));
+    expect(slugs.size).toBe(pages);
+    for (const p of d.pages) { expect(["summary", "concept", "entity"]).toContain(p.kind); expect(p.slug).toMatch(/^[a-z0-9]+(-[a-z0-9]+)*$/); }
+    for (const l of d.links) { expect(slugs.has(l.from)).toBe(true); expect(slugs.has(l.to)).toBe(true); }
+    expect(d.questions).toHaveLength(questions);
+  }
   for (const { file, script } of all.filter((s) => s.script.side)) {
     test(`${file}: a side answer, quick and parseable`, async () => {
       const h = harness(true);

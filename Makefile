@@ -1986,6 +1986,24 @@ demo-P-WORLDS.TALK1: ## P-WORLDS.TALK1 (ADR-0708): click an Agent World figure a
 	node --check desktop/scripts/demo_p_worlds_talk1.mjs
 	@if [ "$$LUCID_DEMO_ISOLATED" = "1" ] && { [ -n "$$LUCID_DEMO_CDP_URL" ] || [ -n "$$LUCID_DEMO_BROWSER_URL" ]; } && [ -n "$$LUCID_DEMO_URL" ] && [ -n "$$LUCID_DEMO_WORLDS" ]; then node desktop/scripts/demo_p_worlds_talk1.mjs; else echo "demo-P-WORLDS.TALK1: set LUCID_DEMO_ISOLATED=1, LUCID_DEMO_BROWSER_URL (or LUCID_DEMO_CDP_URL), LUCID_DEMO_URL and LUCID_DEMO_WORLDS to run the real-UI proof"; fi
 
+.PHONY: demo-P-WORLDS.KG3
+demo-P-WORLDS.KG3: ## P-WORLDS.KG3 (ADR-0709): the Knowledge World cabin's workshop wing: a crafting table, a workbench, a bell and four frames the avatar walks to (a click or E), Mini Lucid's one-step-at-a-time guide, WebAudio bell. Real-UI proof (QA engine: bun desktop/scripts/fleet_demo/start_qa_fleet.mjs 7881): LUCID_DEMO_ISOLATED=1 LUCID_DEMO_BROWSER_URL=http://127.0.0.1:<cdp> LUCID_DEMO_URL=http://127.0.0.1:7881/ node desktop/scripts/demo_p_worlds_kg3.mjs
+	$(BUN) test $(TEST_IGNORES) desktop/renderer/kgw_interact.test.ts desktop/renderer/kgw_model.test.ts harness/adr_numbering.test.ts
+	node --check desktop/scripts/demo_p_worlds_kg3.mjs
+	@if [ "$$LUCID_DEMO_ISOLATED" = "1" ] && { [ -n "$$LUCID_DEMO_CDP_URL" ] || [ -n "$$LUCID_DEMO_BROWSER_URL" ]; } && [ -n "$$LUCID_DEMO_URL" ]; then node desktop/scripts/demo_p_worlds_kg3.mjs; else echo "demo-P-WORLDS.KG3: set LUCID_DEMO_ISOLATED=1, LUCID_DEMO_BROWSER_URL (or LUCID_DEMO_CDP_URL) and LUCID_DEMO_URL to run the real-UI proof"; fi
+
+.PHONY: demo-P-WORLDS.KG4
+demo-P-WORLDS.KG4: ## P-WORLDS.KG4 (ADR-0710): crafting at the crafting table: a goal plus documents, a folder or just the idea becomes a reviewed draft (follow-up questions, a flat-graph draft window to inspect, add, delete, search and connect), added to a named knowledge graph (pre-checked auto-add), then the new leaves grow in, the camera flies to them and a reward lands in the chest. Same QA setup as KG3: node desktop/scripts/demo_p_worlds_kg4.mjs
+	$(BUN) test $(TEST_IGNORES) desktop/kgw_draft.test.ts desktop/renderer/kgw_draft_edit.test.ts desktop/renderer/kgw_model.test.ts harness/mcp/testing/fake_acp_script.test.ts harness/adr_numbering.test.ts
+	node --check desktop/scripts/demo_p_worlds_kg4.mjs
+	@if [ "$$LUCID_DEMO_ISOLATED" = "1" ] && { [ -n "$$LUCID_DEMO_CDP_URL" ] || [ -n "$$LUCID_DEMO_BROWSER_URL" ]; } && [ -n "$$LUCID_DEMO_URL" ]; then node desktop/scripts/demo_p_worlds_kg4.mjs; else echo "demo-P-WORLDS.KG4: set LUCID_DEMO_ISOLATED=1, LUCID_DEMO_BROWSER_URL (or LUCID_DEMO_CDP_URL) and LUCID_DEMO_URL to run the real-UI proof"; fi
+
+.PHONY: demo-P-WORLDS.KG5
+demo-P-WORLDS.KG5: ## P-WORLDS.KG5 (ADR-0711): pictures in the cabin's frames (open and crop, or paint, at the frame's own size), a digital frame's slideshow, and the world asset store (magic-byte typed, capped, served under a no-script CSP) with the music, chat-file and system routes and the Grok export adapter for KG7/KG8. Same QA setup as KG3: node desktop/scripts/demo_p_worlds_kg5.mjs
+	$(BUN) test $(TEST_IGNORES) desktop/kgw_assets.test.ts desktop/renderer/kgw_image_fit.test.ts desktop/renderer/kgw_model.test.ts desktop/renderer/kgw_exports.test.ts desktop/export_loader.test.ts desktop/lockdown_route.test.ts harness/personal/import_adapters.test.ts harness/voice/elevenlabs.test.ts harness/adr_numbering.test.ts
+	node --check desktop/scripts/demo_p_worlds_kg5.mjs
+	@if [ "$$LUCID_DEMO_ISOLATED" = "1" ] && { [ -n "$$LUCID_DEMO_CDP_URL" ] || [ -n "$$LUCID_DEMO_BROWSER_URL" ]; } && [ -n "$$LUCID_DEMO_URL" ]; then node desktop/scripts/demo_p_worlds_kg5.mjs; else echo "demo-P-WORLDS.KG5: set LUCID_DEMO_ISOLATED=1, LUCID_DEMO_BROWSER_URL (or LUCID_DEMO_CDP_URL) and LUCID_DEMO_URL to run the real-UI proof"; fi
+
 .PHONY: demo-P-WORLDS.HEAL1
 demo-P-WORLDS.HEAL1: ## P-WORLDS.HEAL1 (ADR-0662): purchased worlds and store plugins survive upgrades and glitches: an install ledger outside plugins/ plus a signed backup per package; at engine start (and GET /api/plugins/health, POST /api/plugins/restore) a missing or damaged install is moved to plugins-quarantine and reinstalled from its backup through every install gate (a tampered backup is refused); what is still missing reinstalls from the store when the account owns it, else the user is told how to restore it
 	$(BUN) test $(TEST_IGNORES) desktop/plugins/restore.test.ts desktop/plugins/install.test.ts desktop/plugins/runtime.test.ts desktop/renderer/plugin_restore.test.ts desktop/renderer/plugins_flyout.test.ts desktop/renderer/viz_worlds.test.ts

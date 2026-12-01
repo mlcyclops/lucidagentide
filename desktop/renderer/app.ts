@@ -86,6 +86,7 @@ import { toolfailGroupHtml, type ToolFailEntry } from "./toolfail_group.ts"; // 
 import { APP_VERSION } from "../version.ts";
 import { renderMarkdown } from "./markdown.ts";
 import { type GraphHandle, type GraphHooks, type GraphPerfOpts, KIND_COLOR, kindColor, kindLabel, mountGraph } from "./graph.ts";
+import { kbToGraphData } from "./kb_graph_data.ts"; // P-KB.2b, shared with the Knowledge World's crafting draft (P-WORLDS.KG4)
 import { mountOrbitGraph, type OrbitView } from "./graph_orbit.ts"; // P-KG-ORBIT.1 (ADR-0470): the Orbit engine
 import { rankNodes, type RankedNode } from "./kg_search.ts"; // P-KG-ORBIT.1: ranked "Find a node" results
 import { qrSvg } from "../collab/qr.ts"; // P-REMOTE.4a (ADR-0226/0227): scannable QR of the invite link
@@ -10305,7 +10306,7 @@ async function kgImportHistory(): Promise<void> {
   const totalFacts = status?.counts ? status.counts.work + status.counts.personal + status.counts.cui : 0;
   const aiDefault = totalFacts === 0 ? true : kgImportAiOn;
   const { tokens, secs, overCap } = estimateAiImport(est);
-  const vendorName = est.vendor === "openai" ? "ChatGPT" : est.vendor === "anthropic" ? "Claude" : "Gemini";
+  const vendorName = est.vendor === "openai" ? "ChatGPT" : est.vendor === "anthropic" ? "Claude" : est.vendor === "grok" ? "Grok" : "Gemini";
   const aiLine = `AI: ~${fmtNum(tokens)} tokens · ${fmtDur(secs)}${overCap ? ` (first ${AI_IMPORT_CAP} of ${fmtNum(est.userMessages ?? 0)} msgs)` : ""} · Quick: free + instant, lower quality. Estimate is approximate.`;
   const aiBtn = { label: `AI extraction (${fmtDur(secs)})`, run: () => void runPersonalImport(folder, true) };
   const quickBtn = { label: "Quick (free)", run: () => void runPersonalImport(folder, false) };
@@ -13161,16 +13162,7 @@ function syncKgSideOpen(): void {
 // Mirrors the code-graph path (renderCodeGraph): fetch pages+links (bridge.kbGraph), map into
 // PersonalGraphData, and mount into #kgCanvas via the shared mountGraph. A node click shows that page's
 // body as DATA (escaped, never executed - invariant #5). Reuses the handle + layout cache + center button;
-// mutually exclusive with the personal + code graphs (the guards mirror kgCodeMode).
-function kbToGraphData(g: KbGraphView): PersonalGraphData {
-  const degree = new Map<string, number>();
-  for (const l of g.links) { degree.set(l.from_page_id, (degree.get(l.from_page_id) ?? 0) + 1); degree.set(l.to_page_id, (degree.get(l.to_page_id) ?? 0) + 1); }
-  return {
-    nodes: g.pages.map((p) => ({ id: p.page_id, name: p.title || p.slug, kind: p.kind, trust: p.trust_label, count: degree.get(p.page_id) ?? 0 })),
-    edges: g.links.map((l) => ({ from: l.from_page_id, to: l.to_page_id, relation: l.relation })),
-    facts: [],
-  };
-}
+// mutually exclusive with the personal + code graphs (the guards mirror kgCodeMode). kbToGraphData: kb_graph_data.ts.
 function updateKbButton(active: boolean): void {
   kbGraphMode = active;
   updateKgViewsLabel(); // P-KGUI.1: the consolidated views button shows the active graph

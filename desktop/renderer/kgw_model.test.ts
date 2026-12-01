@@ -6,7 +6,7 @@
 
 import { describe, expect, test } from "bun:test";
 import {
-  avatarRoster, canPlace, collect, DEFAULT_SAVE, demoGraph, eggId, eggsFor, growForest, inChest, LAKE_ARC, OWNED_MAX, parseSave, place,
+  avatarRoster, canPlace, collect, DEFAULT_SAVE, demoGraph, eggId, eggsFor, grant, growForest, hang, inChest, LAKE_ARC, OWNED_MAX, parseSave, place,
   resolveBody, type KgwPoolItem,
 } from "./kgw_model.ts";
 
@@ -99,6 +99,28 @@ describe("the save", () => {
     expect(collect(s1, egg, 2)).toBe(s1);
     expect(inChest(s1)).toEqual([egg.id]);
     expect(inChest(place(s1, egg.id, { x: 0, y: 0.6, z: 0, r: 0, s: "floor" }))).toEqual([]);
+  });
+
+  test("a reward is granted once per key, into the chest, under a valid saved id", () => {
+    const a = grant(DEFAULT_SAVE, "craft:kg1:pageA", "p:geode", 7);
+    expect(inChest(a.save)).toEqual([a.id]);
+    expect(a.save.owned[a.id]).toEqual({ item: "p:geode", at: 7, place: null });
+    expect(grant(a.save, "craft:kg1:pageA", "p:hourglass", 9).save).toBe(a.save); // the same craft never pays twice
+    expect(parseSave(JSON.stringify(a.save))).toEqual(a.save); // the id passes the save's own check
+  });
+
+  test("frames keep only known frames and image asset ids; a picture frame holds one, the digital frame a playlist", () => {
+    const a = "0123456789abcdef01234567.png", b = "abcdefabcdefabcdefabcdef.jpg", song = "0123456789abcdef01234567.mp3";
+    let s = hang(DEFAULT_SAVE, "frame-1", [a, b]);
+    expect(s.frames["frame-1"]).toEqual([a]);
+    s = hang(s, "digital", [b, a, b, song, "../etc/passwd", "javascript:1"]);
+    expect(s.frames.digital).toEqual([b, a]);
+    expect(hang(s, "bell", [a])).toBe(s); // not a frame
+    expect(hang(s, "frame-1", []).frames["frame-1"]).toBeUndefined(); // taken down
+    const back = parseSave(JSON.stringify({ ...s, digitalSec: 30, frames: { ...s.frames, chest: [a], "frame-2": "nope" } }));
+    expect(back.frames).toEqual(s.frames);
+    expect(back.digitalSec).toBe(30);
+    expect(parseSave(JSON.stringify({ digitalSec: 7 })).digitalSec).toBe(DEFAULT_SAVE.digitalSec); // not an offered pace
   });
 
   test("keeps at most OWNED_MAX finds, the newest", () => {

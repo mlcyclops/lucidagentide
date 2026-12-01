@@ -431,7 +431,19 @@ export interface KgwSave {
   readonly look: Readonly<CastPin>;
   /** Found treasures by egg id. */
   readonly owned: Readonly<Record<string, KgwOwned>>;
+  /** P-WORLDS.KG5 (ADR-0711): the pictures hung in the cabin's frames, by frame id (asset ids; a picture frame holds
+   *  one, the digital frame a playlist of up to FRAME_PLAYLIST_MAX). */
+  readonly frames: Readonly<Record<string, readonly string[]>>;
+  /** The digital frame's seconds per picture (one of FRAME_SECONDS). */
+  readonly digitalSec: number;
 }
+
+/** P-WORLDS.KG5: the frames a save may hang pictures in, how many the digital frame cycles, its paces. */
+export const FRAME_IDS: readonly string[] = ["frame-1", "frame-2", "frame-3", "digital"];
+export const FRAME_PLAYLIST_MAX = 40;
+export const FRAME_SECONDS: readonly number[] = [8, 15, 30, 60];
+/** An asset id as the engine's store mints them (desktop/kgw_assets.ts), images only. */
+const IMAGE_ASSET_RE = /^[a-f0-9]{24}\.(png|jpg|webp|gif)$/;
 
 export const HUES: readonly { readonly value: string; readonly label: string }[] = Object.freeze([
   { value: "#29d8ff", label: "Neon blue" },
@@ -444,7 +456,7 @@ export const HUES: readonly { readonly value: string; readonly label: string }[]
 
 export const DEFAULT_SAVE: KgwSave = Object.freeze({
   v: 1, hue: HUES[0]!.value, byKind: false, style: "florida", flow: "gentle", fireflies: true, gators: true, hints: true,
-  avatar: "lucid", look: Object.freeze({}), owned: Object.freeze({}),
+  avatar: "lucid", look: Object.freeze({}), owned: Object.freeze({}), frames: Object.freeze({}), digitalSec: 15,
 });
 
 const HEX_RE = /^#[0-9a-f]{6}$/;
@@ -496,7 +508,31 @@ export function parseSave(raw: string | null | undefined): KgwSave {
     avatar: typeof o.avatar === "string" && AVATAR_RE.test(o.avatar) ? o.avatar : d.avatar,
     look: parseLook(o.look),
     owned: trimOwned(owned),
+    frames: parseFrames(o.frames),
+    digitalSec: typeof o.digitalSec === "number" && FRAME_SECONDS.includes(o.digitalSec) ? o.digitalSec : d.digitalSec,
   };
+}
+
+/** Known frames only, image asset ids only, no repeats; a picture frame keeps its first picture. */
+function parseFrames(v: unknown): Record<string, readonly string[]> {
+  const out: Record<string, readonly string[]> = {};
+  if (!v || typeof v !== "object" || Array.isArray(v)) return out;
+  for (const id of FRAME_IDS) {
+    const list = (v as Record<string, unknown>)[id];
+    if (!Array.isArray(list)) continue;
+    const ok = [...new Set(list.filter((x): x is string => typeof x === "string" && IMAGE_ASSET_RE.test(x)))].slice(0, id === "digital" ? FRAME_PLAYLIST_MAX : 1);
+    if (ok.length) out[id] = ok;
+  }
+  return out;
+}
+
+/** Hang pictures in a frame (an empty list takes them down); ids are filtered the way parseSave filters them. */
+export function hang(s: KgwSave, frame: string, assetIds: readonly string[]): KgwSave {
+  if (!FRAME_IDS.includes(frame)) return s;
+  const next = { ...s.frames };
+  const ok = parseFrames({ [frame]: assetIds })[frame];
+  if (ok) next[frame] = ok; else delete next[frame];
+  return { ...s, frames: next };
 }
 
 /** The newest OWNED_MAX finds (a placed item is kept before a chest one of the same age). */
@@ -511,6 +547,14 @@ function trimOwned(owned: Record<string, KgwOwned>): Record<string, KgwOwned> {
 export function collect(s: KgwSave, egg: KgwEgg, now: number): KgwSave {
   if (Object.prototype.hasOwnProperty.call(s.owned, egg.id)) return s;
   return { ...s, owned: trimOwned({ ...s.owned, [egg.id]: { item: egg.item, at: now, place: null } }) };
+}
+
+/** P-WORLDS.KG4 (ADR-0710): a reward lands in the chest (a crafting commit, a forged piece): its id is the egg id of
+ *  `key`, so the same reward is never granted twice. */
+export function grant(s: KgwSave, key: string, item: string, now: number): { save: KgwSave; id: string } {
+  const id = eggId(key);
+  if (Object.prototype.hasOwnProperty.call(s.owned, id)) return { save: s, id };
+  return { save: { ...s, owned: trimOwned({ ...s.owned, [id]: { item, at: now, place: null } }) }, id };
 }
 
 /** Set a found item in the cabin, or back in the chest (null). */

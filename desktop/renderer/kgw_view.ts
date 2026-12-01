@@ -32,12 +32,21 @@ import type { WorldDefinition } from "./viz_world_api.ts";
 import { createWorldHost } from "./viz_world_kit.ts";
 import { engineReceipts, loadOptions, loadWorlds, worldUsable, type WorldEntry } from "./viz_worlds.ts";
 import {
-  avatarRoster, collect, DEFAULT_SAVE, demoGraph, eggsFor, growForest, HUES, inChest, parseSave, place, SAVE_KEY,
+  avatarRoster, collect, DEFAULT_SAVE, demoGraph, eggsFor, FRAME_IDS, grant, growForest, hang, HUES, inChest, parseSave, place, SAVE_KEY,
   type KgwAvatar, type KgwEgg, type KgwForest, type KgwPoolItem, type KgwSave,
 } from "./kgw_model.ts";
 import type { KgwPart, KgwRarity } from "./kgw_parts.ts";
 import { buildProp, KGW_PROPS } from "./kgw_props.ts";
 import { mountKgwScene, type KgwFigure, type KgwItemSource, type KgwSceneHandle } from "./kgw_scene.ts";
+// P-WORLDS.KG3 (ADR-0709): the workshop wing's stations, the Mini Lucid guide, its voice and the world's sounds
+import { mountGuide, type KgwGuideHandle, type KgwGuideStep } from "./kgw_guide.ts";
+import { stationDef, type KgwStationId } from "./kgw_interact.ts";
+import { closeSound, playBell, playChime } from "./kgw_sound.ts";
+import { createKgwVoice } from "./kgw_voice.ts";
+import { createFrames, type KgwFrames } from "./kgw_frames.ts"; // P-WORLDS.KG5 (ADR-0711)
+// P-WORLDS.KG4 (ADR-0710): the crafting table turns documents and ideas into new branches through a reviewed draft
+import { createCraft, type KgwCraft } from "./kgw_craft.ts";
+import { kbToGraphData } from "./kb_graph_data.ts";
 
 export interface KgwDeps {
   /** The app-wide Performance mode (the Knowledge graph's chip cycles the same one). */
@@ -74,6 +83,14 @@ let viewPop: Pop | null = null;
 let saveTimer = 0;
 let thumbJob = 0;
 const keys = new Set<string>();
+/** P-WORLDS.KG3: the guide card, the station the avatar stands at, and the guide's voice. */
+let guide: KgwGuideHandle | null = null;
+let near: KgwStationId | null = null;
+const voice = createKgwVoice();
+/** P-WORLDS.KG4: the crafting flow (built with the view, it drives the guide and the draft popup). */
+let craft: KgwCraft | null = null;
+let frames: KgwFrames | null = null; // P-WORLDS.KG5
+let framesRaf = 0;
 const worldHost = createWorldHost();
 const receipts = engineReceipts(bridge, typeof localStorage === "undefined" ? undefined : localStorage);
 
@@ -216,9 +233,29 @@ function buildView(): HTMLElement {
       <section class="kgw-leaf" data-kgw-leaf hidden aria-label="Leaf"></section>
       <section class="kgw-found" data-kgw-found hidden role="status" aria-live="polite"></section>
       <aside class="kgw-chest" data-kgw-chestpanel hidden aria-label="Chest of Wonders"></aside>
+      <p class="kgw-prompt" data-kgw-prompt hidden role="status"></p>
       <p class="kgw-hint" data-kgw-hint></p>
     </div>`;
   v.addEventListener("click", onClick);
+  guide = mountGuide(v.querySelector<HTMLElement>("[data-kgw-stage]")!, {
+    name: () => currentAvatar().label, speak: (t) => voice.say(t, save.look.presentation ?? null),
+    onClose: () => { voice.stop(); scene?.focusStation(null); paintPrompt(); },
+  });
+  craft = createCraft({
+    guide, stage: v.querySelector<HTMLElement>("[data-kgw-stage]")!, avatarName: () => currentAvatar().label,
+    onCommitted: (r) => { void crafted(r); },
+  });
+  // P-WORLDS.KG5 (ADR-0711): pictures for the frames, opened or painted, cropped to each frame's own size
+  frames = createFrames({
+    stage: v.querySelector<HTMLElement>("[data-kgw-stage]")!,
+    slots: () => scene?.frameSlots() ?? [],
+    screenPoint: (id) => scene?.stationPoint(id) ?? null,
+    pictures: (id) => save.frames[id] ?? [],
+    setPictures: (id, ids) => { setSave(hang(save, id, ids)); applyFrame(id); },
+    interval: () => save.digitalSec,
+    setInterval: (sec) => { setSave({ ...save, digitalSec: sec }); applyFrame("digital"); },
+    onClose: () => { scene?.focusStation(null); paintPrompt(); },
+  });
   return v;
 }
 
@@ -320,6 +357,93 @@ function collectEgg(eggId: string): void {
     showFound(eggId);
     if (selected) openLeaf(selected);
   });
+}
+
+// ------------------------------------------------------------------------------------------------ stations
+
+/** P-WORLDS.KG3 (ADR-0709): what a station is for, told by the guide one step at a time. The crafting table runs its own
+ *  flow (kgw_craft, P-WORLDS.KG4), the frames theirs (kgw_frames, P-WORLDS.KG5); the bell rings. */
+const STATION_GUIDES: Partial<Record<KgwStationId, { title: string; steps: KgwGuideStep[] }>> = {
+  bench: { title: "Workbench", steps: [
+    { id: "what", text: "This is the workbench. Here you forge new things from what you collect around the world, and bring in your chat history from ChatGPT, Claude, Gemini or Grok.", actions: [{ id: "next", label: "Chat history?", primary: true }] },
+    { id: "chats", text: "Your past conversations hold a lot of what you know. I can walk you through downloading them, one step at a time, and map them into a knowledge graph while you keep exploring.", actions: [{ id: "done", label: "Got it", primary: true }] },
+  ] },
+};
+
+/** P-WORLDS.KG5: show a frame's saved pictures in the scene (asset URLs; the scene loads and cycles them). */
+function applyFrame(id: string): void {
+  if (!scene || !FRAME_IDS.includes(id)) return;
+  scene.setFrame(id as KgwStationId, (save.frames[id] ?? []).map((a) => bridge.kgwAssetUrl(a)), save.digitalSec);
+}
+
+/** P-WORLDS.KG5: the frames' hover buttons follow the camera while the world is open. */
+function tickFrames(): void {
+  framesRaf = 0;
+  if (!opened || !frames) return;
+  frames.tick(scene?.mode() === "cabin" ? "cabin" : "grove");
+  framesRaf = window.requestAnimationFrame(tickFrames);
+}
+
+/** The prompt over the stage while the avatar stands at a station: the key and what it does. */
+function paintPrompt(): void {
+  const p = $v("[data-kgw-prompt]");
+  if (!p) return;
+  const def = near && scene?.mode() === "cabin" && !scene.placing() && !guide?.isOpen() ? stationDef(near) : null;
+  p.hidden = !def;
+  p.innerHTML = def ? `<kbd>E</kbd><span>${esc(def.verb)}</span>` : "";
+}
+
+/** Use a station: a click walks the avatar there first; E is pressed standing at it. */
+function useStation(id: KgwStationId, walk: boolean): void {
+  if (!scene || scene.mode() !== "cabin") return;
+  if (walk) scene.walkTo(id);
+  openLeaf(null);
+  hideFound();
+  if (id === "bell") { scene.ringBell(); playBell(); return; }
+  if (id === "craft" && craft) { if (chestOpen) openChest(false); scene.focusStation(id); craft.open(); paintPrompt(); return; } // P-WORLDS.KG4
+  if ((id.startsWith("frame-") || id === "digital") && frames) { if (chestOpen) openChest(false); closeGuide(); scene.focusStation(id); frames.open(id); paintPrompt(); return; } // P-WORLDS.KG5
+  const g = STATION_GUIDES[id];
+  if (!g || !guide) return;
+  if (chestOpen) openChest(false);
+  scene.focusStation(id);
+  guide.show(g.title, g.steps, (stepId, actionId) => {
+    if (actionId === "next") { const i = g.steps.findIndex((s) => s.id === stepId); const nextStep = g.steps[i + 1]; if (nextStep) guide?.step(nextStep.id); return; }
+    closeGuide();
+  });
+  paintPrompt();
+}
+
+/** P-WORLDS.KG4 (ADR-0710): a crafting commit landed. The world now shows the graph the ideas joined (the header names
+ *  it), the new pages grow in with a burst while the camera flies to them, and the crafter earns a find for the chest. */
+async function crafted(r: { kgId: string; kgName: string; pageIds: string[]; links: number; quarantined: string[] }): Promise<void> {
+  const g = await bridge.kbGraph(r.kgId).catch(() => null);
+  if (!opened) return;
+  if (g) {
+    graph = kbToGraphData(g);
+    source = r.kgName;
+    const src = $v("[data-kgw-source]");
+    if (src) src.textContent = source;
+  }
+  grow();
+  if (forest) scene?.setWorld(forest, eggs);
+  scene?.celebrate(r.pageIds);
+  // the reward: a find the crafter does not own yet, the rarer the more ideas were added
+  const have = new Set(Object.values(save.owned).map((o) => o.item));
+  const want: KgwRarity[] = r.pageIds.length >= 8 ? ["legendary", "rare"] : r.pageIds.length >= 3 ? ["rare", "uncommon"] : ["uncommon", "rare"];
+  const pool = KGW_PROPS.filter((p) => want.includes(p.rarity) && !have.has(`p:${p.id}`));
+  const pick = (pool.length ? pool : KGW_PROPS)[[...r.pageIds.join("|")].reduce((h, ch) => (h * 31 + ch.charCodeAt(0)) >>> 0, 7) % (pool.length || KGW_PROPS.length)];
+  if (pick) {
+    const g = grant(save, `craft:${r.kgId}:${r.pageIds.join(",")}`, `p:${pick.id}`, Date.now());
+    setSave(g.save);
+    playChime();
+    window.setTimeout(() => { if (opened) showFound(g.id); }, 2600); // after the camera has reached the new branches
+  }
+  paintCensus();
+}
+
+/** Close the guide card (its onClose stops the voice, eases the camera back and repaints the prompt). */
+function closeGuide(): void {
+  if (guide?.isOpen()) guide.close();
 }
 
 // ------------------------------------------------------------------------------------------------ the chest
@@ -540,6 +664,7 @@ function setMode(mode: "grove" | "cabin"): void {
   if (!scene || scene.mode() === mode) return;
   openLeaf(null);
   hideFound();
+  closeGuide(); // P-WORLDS.KG3: the guide belongs to the cabin's stations
   scene.setMode(mode);
   if (chestOpen) scene.setChestOpen(mode === "cabin");
   paintCensus();
@@ -565,7 +690,12 @@ function onKey(e: KeyboardEvent): void {
   if (e.type === "keyup") { if (keys.delete(k)) syncWalk(); return; }
   if (k === "escape") {
     if (avatarPop || viewPop) return; // the popover closes itself
+    // P-WORLDS.KG3: the guide card closes itself when it has focus; otherwise Esc closes it before anything else
+    if (e.target instanceof Element && e.target.closest(".kgw-guide")) return;
     e.preventDefault(); e.stopPropagation();
+    if (frames?.escape()) return; // P-WORLDS.KG5: the frame dialog
+    if (craft?.escape()) return; // P-WORLDS.KG4: the draft popup closes back to the guide's step
+    if (guide?.isOpen()) { closeGuide(); return; }
     if (scene?.placing()) { scene.cancelPlace(); paintCensus(); return; }
     if (!$v("[data-kgw-found]")?.hidden) { hideFound(); return; }
     if (chestOpen) { openChest(false); return; }
@@ -573,7 +703,9 @@ function onKey(e: KeyboardEvent): void {
     closeKgw();
     return;
   }
+  if (frames?.isOpen()) return; // P-WORLDS.KG5: painting or cropping; the avatar stays put
   if (scene?.placing() && (k === "q" || k === "e")) { e.preventDefault(); scene.turnPlace(k === "q" ? -1 : 1); return; }
+  if (k === "e" && near && scene?.mode() === "cabin" && !guide?.isOpen() && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); useStation(near, false); return; } // P-WORLDS.KG3
   if (scene?.mode() === "cabin" && WALK_KEYS[k] && !e.ctrlKey && !e.metaKey && !e.altKey) {
     e.preventDefault();
     if (!keys.has(k)) { keys.add(k); syncWalk(); }
@@ -623,6 +755,8 @@ function mount(): void {
       onItem: (uid) => beginPlace(uid),
       onPlaced: (uid, at) => { setSave(place(save, uid, at)); paintCensus(); },
       onHover: (id, x, y) => paintTip(id, x, y),
+      onStation: (id) => useStation(id, true),
+      onNear: (id) => { near = id; paintPrompt(); },
       onLost: () => { scene?.destroy(); scene = null; showState("error", "The 3D view stopped: the graphics driver reset it."); },
     });
   } catch (err) {
@@ -632,6 +766,8 @@ function mount(): void {
   }
   if (forest) scene.setWorld(forest, eggs);
   scene.setAvatar(makeAvatar(tier));
+  for (const id of FRAME_IDS) applyFrame(id); // P-WORLDS.KG5: the pictures hung before
+  if (!framesRaf) framesRaf = window.requestAnimationFrame(tickFrames);
   paintCensus();
 }
 
@@ -702,6 +838,13 @@ export function openKgw(): void {
     eggs: () => eggs.map((e) => ({ id: e.id, leaf: e.leaf, item: e.item, rarity: e.rarity, why: e.why })),
     avatars: () => roster().map((a) => a.id),
     shot: (pos: [number, number, number], target: [number, number, number]) => scene?.shot(pos, target),
+    // P-WORLDS.KG3 (ADR-0709): the guide card's state (open, its step) and the station prompt shown
+    guide: () => ({ open: !!guide?.isOpen(), step: guide?.current() ?? null, prompt: $v("[data-kgw-prompt]")?.hidden === false ? ($v("[data-kgw-prompt]")?.textContent ?? "") : null }),
+    // P-WORLDS.KG4 (ADR-0710): the crafting flow (its step, target graph, auto-commit, draft counts, popup) and the graph
+    craft: () => craft?.probe() ?? null,
+    // P-WORLDS.KG5 (ADR-0711): the frame dialog (open frame, tab, busy, hover buttons) and the saved pictures
+    frameUi: () => ({ ...(frames?.probe() ?? { open: null, buttons: [], tab: null, busy: false }), saved: save.frames, digitalSec: save.digitalSec }),
+    graph: () => ({ source, nodes: graph?.nodes.length ?? 0, edges: graph?.edges.length ?? 0 }),
   };
 }
 
@@ -710,6 +853,8 @@ export function closeKgw(): void {
   avatarPop?.close(); avatarPop = null;
   viewPop?.close(); viewPop = null;
   openChest(false);
+  craft?.close(); closeGuide(); near = null; closeSound(); // P-WORLDS.KG3, KG4
+  frames?.close(); if (framesRaf) window.cancelAnimationFrame(framesRaf); framesRaf = 0; // P-WORLDS.KG5
   window.clearTimeout(saveTimer);
   uiPrefs.setItem(SAVE_KEY, JSON.stringify(save));
   window.removeEventListener("keydown", onKey, true);

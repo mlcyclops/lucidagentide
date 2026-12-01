@@ -11,6 +11,7 @@
 // door and porch face +Z, toward the lake.
 
 import type * as THREE from "three";
+import type { KgwStationId } from "./kgw_interact.ts";
 import type { PerfTier } from "./perf_tier.ts";
 
 /** Something the scene adds once, ticks every frame and disposes with itself. Every geometry, material and texture
@@ -34,9 +35,10 @@ export interface KgwCabin extends KgwPart {
   readonly style: KgwCabinStyle;
   /** The interior floor height above the ground (the cabin stands on piers or a stone footing). */
   readonly floorY: number;
-  /** The walkable interior rectangle (inside the walls, a body's radius in). */
+  /** The walkable rectangle around the main room and the workshop wing (inside their walls, a body's radius in). */
   readonly bounds: KgwBox;
-  /** Furniture footprints the avatar walks around (beds, tables, the stove, the chest...). */
+  /** Furniture footprints the avatar walks around (beds, tables, the stove, the chest...) and the wall between the main
+   *  room and the workshop wing, so the only way between them is the doorway. */
   readonly colliders: readonly KgwBox[];
   /** Invisible horizontal placement planes (MeshBasicMaterial({ visible: false }) so they still raycast), each with
    *  `userData.kgwSurface: KgwSurfaceKind`. Their world y is the height an item rests at. */
@@ -44,6 +46,9 @@ export interface KgwCabin extends KgwPart {
   /** Just inside the door and on the porch at the top of the steps (cabin-local, y at the floor). */
   readonly doorInside: THREE.Vector3;
   readonly porchSpot: THREE.Vector3;
+  /** P-WORLDS.KG3: the threshold of the workshop wing's doorway, seen through the opening from both rooms (cabin-local,
+   *  y at the floor). */
+  readonly wingDoor: THREE.Vector3;
   /** The Chest of Wonders (pickable: every mesh under it carries `userData.kgwChest = true`). */
   readonly chest: THREE.Object3D;
   /** Hide the roof, the front wall and the porch roof so a camera above the front sees into the room (the "doll
@@ -53,6 +58,18 @@ export interface KgwCabin extends KgwPart {
   setChestOpen(open: boolean): void;
   /** 0..1, how full the chest is: a warm glow through the keyhole and the lid seam. */
   setChestGlow(level: number): void;
+  /** Interactable stations: every mesh under `obj` carries userData.kgwStation = id; `stand` is where the avatar stands to
+   *  use it (cabin-local, y at the floor) and `face` the yaw it faces there. */
+  readonly stations: readonly { id: KgwStationId; obj: THREE.Object3D; stand: THREE.Vector3; face: number }[];
+  /** The wall frames (frame-1..3 and the digital frame): the picture plane mesh, its aspect (w/h) and the pixel size a
+   *  picture for it is made at. KG5 sets their textures; empty now (a soft canvas-colored backing). */
+  readonly frames: readonly { id: KgwStationId; plane: THREE.Mesh; aspect: number; px: { w: number; h: number } }[];
+  /** The wall bell swings and its clapper rings (animated in update(); ~1.6 s, damped). */
+  ringBell(): void;
+  /** How many times the bell has been rung since the cabin was built (the demo probe reads it). */
+  rings(): number;
+  /** The idea loom's glowing threads take the user's hue (a CSS color). */
+  setHue(hue: string): void;
 }
 
 export interface KgwCabinOptions { style: KgwCabinStyle; tier: PerfTier }

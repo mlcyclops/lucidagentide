@@ -13,6 +13,14 @@
 // step per grain axis) picks procedural object-space detail: boards, logs, stone, corrugated tin, cedar shakes,
 // fabric and metal. Windows glow from inside, flames flicker per instance, and a warm bounce lifts the interior.
 //
+// desktop/renderer/kgw_cabin.ts - P-WORLDS.KG3 (ADR-0709): a workshop wing on the +x side, through a doorway in the
+// right wall between the bed and the table: the crafting table with its glowing idea loom, the workbench (anvil, vise,
+// pegboard), a brass bell on a wall bracket, and the empty wall frames (three pictures and a digital one: one over the
+// chest, where the main room has free wall, one beside the pegboard, two on the wing's left wall). Its static parts
+// merge into the same buckets as the main room's; each station is a group whose meshes carry userData.kgwStation (the
+// tables pick through invisible boxes, so they add no draw calls). The wing's front wall and roof cut away with the
+// main room's.
+//
 // Ported (MIT, license texts in THIRD-PARTY-NOTICES.md):
 // - wood() from glsl-studies construction/lib/04_tongue_and_groove_boards.glsl, Copyright (c) 2026 Gökay Aydoğan, MIT.
 // - wave() and the zinc spangle from glsl-studies construction/lib/06_lapped_corrugated_sheet.glsl, Copyright (c) 2026
@@ -23,6 +31,7 @@
 
 import * as THREE from "three";
 import { BUMP_GLSL, NOISE3_GLSL, NOISE_GLSL } from "./kgw_noise.ts";
+import type { KgwStationId } from "./kgw_interact.ts";
 import type { KgwBox, KgwCabin, KgwCabinOptions, KgwSurfaceKind } from "./kgw_parts.ts";
 import type { WorldKit } from "./viz_world_api.ts";
 
@@ -71,6 +80,34 @@ const ROCKER_Z = -0.6;
 const ROCKER_YAW = Math.atan2(0.9, -1.0); // faces the fire
 const PX = 1, NX = 2, PZ = 4, NZ = 8; // stone faces
 
+// The workshop wing: 4.4 x 5.0 inside, from the main room's right wall (its outer face) out along +x, the same depth
+// and floor; its walls stop lower and its roof pitches flatter, so where they meet its roof tucks under the main
+// roof's overhang.
+const WX1 = HX + 4.4; // the wing's inner right wall face
+const WHX = WX1 + 0.2; // its outer right wall face
+/** The wing's outer +x wall face (cabin-local): the ground keeps grass and roots off up to about here. */
+export const CABIN_WING_X = WHX;
+const WCX = (HX + WX1) / 2; // the wing's middle (inside)
+const WTW = WT - 0.25; // the wing's wall top
+const WRY = WTW + 1.45; // its ridge
+const WROOF_A = Math.atan2(WRY - WTW, HZ);
+const WROOF_L = (HZ + 0.35) / Math.cos(WROOF_A);
+const WROOF_TOP = WRY + ROOF_TH / Math.cos(WROOF_A);
+const WROOF_X0 = HX; // the wing roof runs from the main wall (under the main eave) out to a 0.35 overhang
+const WROOF_X1 = WHX + 0.35;
+const WDOOR_Z = -0.25; // the doorway's middle in the right wall, between the bed (z < -0.8) and the table (z > 0.38)
+const CRAFT_X = 5.9; // the crafting table (1.4 x 0.8), loom on its back half
+const CRAFT_Z = 0.75;
+const CRAFT_Y = F + 0.8;
+const BENCH_X = 5.7; // the workbench (2.0 x 0.7) against the wing's back wall
+const BENCH_Y = F + 0.86;
+const BELL_Z = -0.35; // on the wing's right wall
+const BELL_Y = F + 1.98; // the hanging point
+const WLAMP_X = 4.2; // the wall lantern on the wing's back wall, left of the pegboard (a frame hangs right of it)
+const WLAMP_Y = F + 1.78;
+const WLAMP_Z = -IZ + 0.3;
+const CANVAS = new THREE.Color(0xe8dfcc).multiplyScalar(0.5); // an empty frame's soft canvas, unlit
+
 interface Palette {
   wall: number; batten: number; trim: number; lining: number; floor: number;
   wood: number; woodDark: number; woodLight: number; porch: number; door: number;
@@ -117,6 +154,7 @@ const K_PAINT = 8; // painted boards, weathered outside
 
 const EAVE_MAIN = ROOF_TOP - ROOF_L * Math.sin(ROOF_A);
 const EAVE_PORCH = PR_Y0 - PR_L * Math.sin(PR_A);
+const EAVE_WING = WROOF_TOP - WROOF_L * Math.sin(WROOF_A);
 
 /** Palette hex -> surface kind, shared by both styles (a style's own palette is set over it). */
 const COMMON_KINDS: readonly (readonly [number, number])[] = [
@@ -161,6 +199,11 @@ function surfDefines(tier: number, detail: boolean): string {
 #define KGW_WT ${f4(WT)}
 #define KGW_EAVE_MAIN ${f4(EAVE_MAIN)}
 #define KGW_EAVE_PORCH ${f4(EAVE_PORCH)}
+#define KGW_HX ${f4(HX)}
+#define KGW_WX1 ${f4(WX1)}
+#define KGW_WTW ${f4(WTW)}
+#define KGW_EAVE_WING ${f4(EAVE_WING)}
+#define KGW_WLAMP vec3(${f4(WLAMP_X)}, ${f4(WLAMP_Y)}, ${f4(WLAMP_Z)})
 `;
 }
 
@@ -367,7 +410,7 @@ void kgwTin(vec3 p, vec3 n, float px, inout vec3 col, inout float h, inout float
   zinc = 0.52 * kgwWorley(uv * 60.0).y + 0.27 * kgwWorley(uv * 120.0).y + 0.21 * kgwGrainN(uv * 8.0);
 #endif
   float ox = kgwGrainN(uv * 3.7);
-  float eave = p.z > KGW_HZ + 0.36 ? KGW_EAVE_PORCH : KGW_EAVE_MAIN;
+  float eave = p.z > KGW_HZ + 0.36 ? KGW_EAVE_PORCH : (p.x > KGW_HX + 0.36 ? KGW_EAVE_WING : KGW_EAVE_MAIN);
   float rust = (1.0 - smoothstep(0.0, 0.9, max(p.y - eave, 0.0)))
     * smoothstep(0.42, 0.72, kgwFbm(vec2(p.x * 16.0, p.y * 1.4 + abs(p.z) * 0.8), KGW_OCT))
     * (0.6 + 0.4 * (0.5 - 0.5 * wv));
@@ -466,6 +509,13 @@ float kgwInside = (1.0 - smoothstep(KGW_IX - 0.05, KGW_IX + 0.12, kgwA.x))
   * (1.0 - smoothstep(KGW_IZ - 0.05, KGW_IZ + 0.12, kgwA.z))
   * smoothstep(KGW_F - 0.15, KGW_F - 0.02, vKgwCab.y)
   * (vKgwCab.y > KGW_WT ? step(normalize(vKgwCabN).y, 0.0) : 1.0);
+// the workshop wing, from the main room's right wall out to its own
+float kgwWing = smoothstep(KGW_HX - 0.12, KGW_HX + 0.05, vKgwCab.x)
+  * (1.0 - smoothstep(KGW_WX1 - 0.05, KGW_WX1 + 0.12, vKgwCab.x))
+  * (1.0 - smoothstep(KGW_IZ - 0.05, KGW_IZ + 0.12, kgwA.z))
+  * smoothstep(KGW_F - 0.15, KGW_F - 0.02, vKgwCab.y)
+  * (vKgwCab.y > KGW_WTW ? step(normalize(vKgwCabN).y, 0.0) : 1.0);
+kgwInside = max(kgwInside, kgwWing);
 #if KGW_DETAIL
 {
   int kgwKind = int(floor(vKgwSurf + 0.01));
@@ -493,6 +543,11 @@ const SURF_FRAG_LIGHT = /* glsl */ `
   float kgwD2 = max(dot(kgwToF, kgwToF), 1e-4);
   float kgwFace = 0.4 + 0.6 * max(dot(normalize(vKgwCabN), kgwToF * inversesqrt(kgwD2)), 0.0);
   vec3 kgwBounce = vec3(1.0, 0.58, 0.3) * (0.05 + 0.22 / (1.0 + 0.12 * kgwD2)) * kgwFace * uKgwWarm * kgwInside;
+  // the wing's wall lantern has no light of its own (the tier's light budget stays the main room's): a fill instead
+  vec3 kgwToL = KGW_WLAMP - vKgwCab;
+  float kgwL2 = max(dot(kgwToL, kgwToL), 1e-4);
+  float kgwLF = 0.4 + 0.6 * max(dot(normalize(vKgwCabN), kgwToL * inversesqrt(kgwL2)), 0.0);
+  kgwBounce += vec3(1.0, 0.68, 0.38) * (0.04 + 0.24 / (1.0 + 0.3 * kgwL2)) * kgwLF * uKgwWarm * kgwWing;
   reflectedLight.indirectDiffuse += kgwBounce * material.diffuseColor;
   float kgwKnee = mix(8.0, 0.7, kgwInside);
   float kgwM = max(reflectedLight.directDiffuse.r, max(reflectedLight.directDiffuse.g, reflectedLight.directDiffuse.b));
@@ -1033,10 +1088,12 @@ export function buildCabin(kit: WorldKit, o: KgwCabinOptions): KgwCabin {
   const winHole = (uc: number): Hole => ({ u0: uc - WIN_W / 2, u1: uc + WIN_W / 2, y0: WIN_Y0, y1: WIN_Y1 });
   // Wall-local frame: u along the wall, n outward from the inner face. Front u = x, back u = -x, right u = -z, left u = z.
   const frontWall = mkWall(front, 0, IZ, 0, false, true, [{ u0: -DOOR_W / 2, u1: DOOR_W / 2, y0: F - 0.3, y1: F + DOOR_H }, winHole(-2.05), winHole(2.05)]);
+  // The right wall opens into the workshop wing (u = -z there).
+  const wingDoor: Hole = { u0: -WDOOR_Z - DOOR_W / 2, u1: -WDOOR_Z + DOOR_W / 2, y0: F - 0.3, y1: F + DOOR_H };
   const walls: Wall[] = [
     frontWall,
     mkWall(group, 0, -IZ, Math.PI, false, false, []),
-    mkWall(group, IX, 0, Math.PI / 2, true, false, [winHole(0.1)]),
+    mkWall(group, IX, 0, Math.PI / 2, true, false, [wingDoor]),
     mkWall(group, -IX, 0, -Math.PI / 2, true, false, [winHole(1.3)]),
   ];
 
@@ -1046,26 +1103,31 @@ export function buildCabin(kit: WorldKit, o: KgwCabinOptions): KgwCabin {
     p(cyl(r, r, b - a, (a + b) / 2, yc, 0.12, 0, 0, Math.PI / 2), shade(P.wall, rnd, 0.07), K_LOG);
   };
 
-  for (const w of walls) {
-    const uo = w.side ? IZ : HX, ui = w.side ? IZ : IX;
+  /** A wall's skins between the inner (ui0..ui1) and outer (uo0..uo1) ends, up to `top`; Ozarks logs run la..lb. */
+  function shell(w: Wall, ui0: number, ui1: number, uo0: number, uo1: number, top: number, la: number, lb: number): void {
     if (florida) {
-      slab(w.put, P.lining, -ui, ui, F, WT, 0, 0.04, w.holes);
-      slab(w.put, P.wall, -uo, uo, F - 0.18, WT, 0.04, 0.2, w.holes);
+      slab(w.put, P.lining, ui0, ui1, F, top, 0, 0.04, w.holes);
+      slab(w.put, P.wall, uo0, uo1, F - 0.18, top, 0.04, 0.2, w.holes);
       const step = lo ? 0.72 : 0.36;
-      for (let u = -uo + 0.2; u < uo - 0.12; u += step) slab(w.put, P.batten, u - 0.025, u + 0.025, F - 0.18, WT - 0.16, 0.2, NOUT, w.holes);
-      slab(w.put, P.trim, -uo, uo, WT - 0.16, WT, 0.2, NOUT + 0.01, []);
+      for (let u = uo0 + 0.2; u < uo1 - 0.12; u += step) slab(w.put, P.batten, u - 0.025, u + 0.025, F - 0.18, top - 0.16, 0.2, NOUT, w.holes);
+      slab(w.put, P.trim, uo0, uo1, top - 0.16, top, 0.2, NOUT + 0.01, []);
     } else {
-      slab(w.put, P.batten, -uo, uo, F - 0.15, WT, 0.04, 0.2, w.holes); // chinking behind the logs
-      const ul = w.side ? 2.95 : 3.75; // log ends cross past the corners, side courses offset half a log
+      slab(w.put, P.batten, uo0, uo1, F - 0.15, top, 0.04, 0.2, w.holes); // chinking behind the logs
       for (let k = 0; ; k++) {
         const yc = F + (w.side ? 0.135 : 0) + k * 0.27;
-        if (yc > WT) break;
-        let a = -ul;
+        if (yc > top) break;
+        let a = la;
         const cut = w.holes.filter((h) => yc + LOG_R > h.y0 && yc - LOG_R < h.y1).sort((h1, h2) => h1.u0 - h2.u0);
         for (const h of cut) { logPiece(w.put, a, h.u0, yc); a = h.u1; }
-        logPiece(w.put, a, ul, yc);
+        logPiece(w.put, a, lb, yc);
       }
     }
+  }
+
+  for (const w of walls) {
+    const uo = w.side ? IZ : HX, ui = w.side ? IZ : IX;
+    const ul = w.side ? 2.95 : 3.75; // log ends cross past the corners, side courses offset half a log
+    shell(w, -ui, ui, -uo, uo, WT, -ul, ul);
   }
 
   if (florida) { // corner boards
@@ -1128,22 +1190,30 @@ export function buildCabin(kit: WorldKit, o: KgwCabinOptions): KgwCabin {
 
   windowAt(frontWall, -2.05);
   windowAt(frontWall, 2.05);
-  windowAt(walls[2]!, 0.1);
   windowAt(walls[3]!, 1.3);
+
+  /** Jambs, head and threshold through the wall around a doorway at u = uc; Florida cases it outside (and inside). */
+  function doorway(w: Wall, uc: number, inside: boolean): void {
+    const hw = DOOR_W / 2;
+    const nd = NOUT - NIN + 0.04, nm = (NOUT + NIN) / 2, jc = florida ? P.trim : P.woodDark;
+    w.put(box(0.07, DOOR_H + 0.08, nd, uc - hw - 0.035, F + (DOOR_H + 0.08) / 2, nm), jc);
+    w.put(box(0.07, DOOR_H + 0.08, nd, uc + hw + 0.035, F + (DOOR_H + 0.08) / 2, nm), jc);
+    w.put(box(DOOR_W + 0.14, 0.08, nd, uc, F + DOOR_H + 0.04, nm), jc);
+    w.put(box(DOOR_W, 0.03, nd, uc, F + 0.015, nm), P.woodDark);
+    if (!florida) return;
+    const faces: readonly (readonly [number, number])[] = inside ? [[NOUT, 1], [NIN, -1]] : [[NOUT, 1]];
+    for (const [n, s] of faces) {
+      w.put(box(0.12, DOOR_H + 0.16, 0.03, uc - hw - 0.1, F + (DOOR_H + 0.16) / 2, n + s * 0.015), P.trim);
+      w.put(box(0.12, DOOR_H + 0.16, 0.03, uc + hw + 0.1, F + (DOOR_H + 0.16) / 2, n + s * 0.015), P.trim);
+      w.put(box(DOOR_W + 0.36, 0.14, 0.035, uc, F + DOOR_H + 0.13, n + s * 0.017), P.trim);
+    }
+  }
+  doorway(walls[2]!, -WDOOR_Z, true);
 
   // ── door (open, swung in against the inner front wall) ─────────────────────
   {
     const w = frontWall, hw = DOOR_W / 2;
-    const nd = NOUT - NIN + 0.04, nm = (NOUT + NIN) / 2, jc = florida ? P.trim : P.woodDark;
-    w.put(box(0.07, DOOR_H + 0.08, nd, -hw - 0.035, F + (DOOR_H + 0.08) / 2, nm), jc);
-    w.put(box(0.07, DOOR_H + 0.08, nd, hw + 0.035, F + (DOOR_H + 0.08) / 2, nm), jc);
-    w.put(box(DOOR_W + 0.14, 0.08, nd, 0, F + DOOR_H + 0.04, nm), jc);
-    w.put(box(DOOR_W, 0.03, nd, 0, F + 0.015, nm), P.woodDark);
-    if (florida) {
-      w.put(box(0.12, DOOR_H + 0.16, 0.03, -hw - 0.1, F + (DOOR_H + 0.16) / 2, NOUT + 0.015), P.trim);
-      w.put(box(0.12, DOOR_H + 0.16, 0.03, hw + 0.1, F + (DOOR_H + 0.16) / 2, NOUT + 0.015), P.trim);
-      w.put(box(DOOR_W + 0.36, 0.14, 0.035, 0, F + DOOR_H + 0.13, NOUT + 0.017), P.trim);
-    }
+    doorway(w, 0, false);
     const dm = new THREE.Matrix4().multiplyMatrices(w.m, xform(-hw + 0.03, F + 0.015, NIN + 0.03, 1.66));
     const d = putter(front, vcMat, INK, dm);
     const dw = DOOR_W - 0.06, dh = DOOR_H - 0.03;
@@ -1497,7 +1567,7 @@ export function buildCabin(kit: WorldKit, o: KgwCabinOptions): KgwCabin {
     for (const x of [-3.3, -1.1, 1.1, 3.3]) for (const z of [-2.5, 0, 2.5, 4.35]) put(box(0.26, F - 0.2, 0.26, x, (F - 0.2) / 2, z), shade(0x9a5a45, rnd, 0.08), K_STONE);
     put(box(2 * HX, 0.16, 4.5 - HZ, 0, F - 0.13, (HZ + 4.5) / 2), P.woodDark);
   } else {
-    stoneBox(put, -3.58, 3.58, 0, F - 0.14, -2.78, 2.78, PX | NX | PZ | NZ);
+    stoneBox(put, -3.58, 3.58, 0, F - 0.14, -2.78, 2.78, NX | PZ | NZ); // the wing's footing covers +x
     for (const x of [-3.38, -1.0, 1.0, 3.38]) {
       put(rbox(0.36, F - 0.24, 0.36, 0.04, x, (F - 0.24) / 2, 4.38), shade(0x8a847b, rnd, 0.1), K_STONE);
       put(rbox(0.4, 0.06, 0.4, 0.02, x, F - 0.21, 4.38), shade(0x9c958a, rnd, 0.1), K_STONE);
@@ -1615,8 +1685,9 @@ export function buildCabin(kit: WorldKit, o: KgwCabinOptions): KgwCabin {
     const sa = Math.sin(sl.a), ca = Math.cos(sl.a);
     return at(g, u, sl.yr - s * sa + h * ca, sl.zr + sl.dir * (s * ca + h * sa), sl.dir * (sl.a - tilt));
   };
-  const roofSkin = (parent: THREE.Object3D, sl: Slope, L: number, hx: number, th: number): void => {
-    const p = putter(parent, vcMat, INK);
+  /** A roof slope's skin, 2 hx wide around x = cx: tin with ribs (Florida) or cedar shakes (Ozarks). */
+  const roofSkin = (parent: THREE.Object3D, sl: Slope, L: number, hx: number, th: number, cx = 0): void => {
+    const p = putter(parent, vcMat, INK, cx ? xform(cx, 0, 0) : undefined);
     if (florida) {
       p(onSlope(new THREE.BoxGeometry(2 * hx, th, L), 0, L / 2, -th / 2, sl), P.roof, K_TIN);
       const step = lo ? 0.9 : 0.45;
@@ -1681,6 +1752,248 @@ export function buildCabin(kit: WorldKit, o: KgwCabinOptions): KgwCabin {
       pput(cyl(0.09, 0.09, 2 * PR_HX - 0.1, 0, POST_TOP + 0.07, POST_Z, 0, 0, Math.PI / 2), P.wall);
     }
     pput(onSlope(new THREE.BoxGeometry(2 * PR_HX + 0.1, 0.16, 0.05), 0, PR_L - 0.025, -0.06, sl), trimC);
+  }
+
+  // ── the workshop wing (its front wall and roof cut away) ───────────────────
+  const stations: { id: KgwStationId; obj: THREE.Object3D; stand: THREE.Vector3; face: number }[] = [];
+  const frames: { id: KgwStationId; plane: THREE.Mesh; aspect: number; px: { w: number; h: number } }[] = [];
+  /** A station's group at its focal point; the avatar uses it standing at (sx, sz), turned to `face`. */
+  const station = (id: KgwStationId, x: number, y: number, z: number, sx: number, sz: number, face: number): THREE.Group => {
+    const g = new THREE.Group();
+    g.name = `kgw-station-${id}`;
+    g.position.set(x, y, z);
+    group.add(g);
+    stations.push({ id, obj: g, stand: new THREE.Vector3(sx, F, sz), face });
+    return g;
+  };
+  const pickGeo = new THREE.BoxGeometry(1, 1, 1);
+  geos.push(pickGeo);
+  /** An invisible box (station-local) that takes the clicks for a table whose parts stay merged with the room's; a
+   *  little larger than the parts and their ink, so a ray meets it first (the scene stops at the first opaque hit). */
+  const pickBox = (parent: THREE.Object3D, w: number, h: number, d: number, x: number, y: number, z: number): void => {
+    const m = new THREE.Mesh(pickGeo, surfMat);
+    m.scale.set(w + 0.08, h + 0.08, d + 0.08);
+    m.position.set(x, y, z);
+    parent.add(m);
+  };
+  const WIN0 = -NIN; // how far a wall's inner surface stands into the room (the Ozarks logs bulge)
+  const LOOM_GAIN = 1.7; // the threads glow past white so the bloom picks them up
+  const loomMat = basic({ color: new THREE.Color("#7fd8ff").multiplyScalar(LOOM_GAIN), vertexColors: true });
+  const bellPivot = new THREE.Group();
+  bellPivot.name = "kgw-bell-pivot";
+  const clapPivot = new THREE.Group();
+  clapPivot.name = "kgw-bell-clapper";
+  {
+    // floor and footing
+    put(box(WHX - HX, 0.2, 2 * HZ, (HX + WHX) / 2, F - 0.1, 0), P.floor);
+    if (floorMat) {
+      const g = at(new THREE.PlaneGeometry(WX1 - HX, 2 * IZ), WCX, F + 0.004, 0, -Math.PI / 2);
+      // the plank texture spans the main room's 2 IX: scale u so the boards keep their length
+      const uv = g.getAttribute("uv");
+      for (let i = 0; i < uv.count; i++) uv.setX(i, uv.getX(i) * ((WX1 - HX) / (2 * IX)));
+      putter(group, floorMat, 0)(g, 0xffffff);
+    }
+    surface("floor", WX1 - HX, 2 * IZ, group, WCX, F, 0);
+    if (hi) rug(0.75, 0.42, CRAFT_X, 1.75);
+    if (florida) {
+      for (const x of [WCX + 0.1, WHX - 0.2]) for (const z of [-2.5, 0, 2.5]) put(box(0.26, F - 0.2, 0.26, x, (F - 0.2) / 2, z), shade(0x9a5a45, rnd, 0.08), K_STONE);
+    } else {
+      stoneBox(put, 3.58, WHX + 0.08, 0, F - 0.14, -2.78, 2.78, PX | PZ | NZ);
+    }
+
+    // walls: the front one cuts away; Ozarks log ends run on from the main walls' and cross past the far corners
+    const wf = mkWall(front, 0, IZ, 0, false, true, [winHole(WCX)]);
+    const wb = mkWall(group, 0, -IZ, Math.PI, false, false, []);
+    const wr = mkWall(group, WX1, 0, Math.PI / 2, true, false, [winHole(-1.3)]);
+    shell(wf, HX, WX1, HX, WHX, WTW, HX + 0.25, WHX + 0.25);
+    shell(wb, -WX1, -HX, -WHX, -HX, WTW, -WHX - 0.25, -HX - 0.25);
+    shell(wr, -IZ, IZ, -IZ, IZ, WTW, -2.95, 2.95);
+    windowAt(wf, WCX);
+    windowAt(wr, -1.3);
+    if (florida) for (const sz of [-1, 1]) (sz > 0 ? fput : put)(box(0.17, WTW - F + 0.18, 0.17, WHX - 0.06, (WTW + F - 0.18) / 2, sz * (HZ - 0.06)), P.trim);
+
+    // roof: a flatter gable along x, its inner end under the main roof's overhang; the front slope starts past the
+    // porch roof's end (which runs on 0.12 beyond the main wall), and a filler closes the wall up to the main eave there
+    for (const dir of [1, -1]) {
+      const x0 = dir > 0 ? PR_HX + 0.02 : WROOF_X0, whx = (WROOF_X1 - x0) / 2, wcx = (x0 + WROOF_X1) / 2;
+      const sl: Slope = { zr: 0, yr: WROOF_TOP, a: WROOF_A, dir };
+      roofSkin(roof, sl, WROOF_L, whx, ROOF_TH, wcx);
+      rput(onSlope(new THREE.BoxGeometry(0.07, 0.2, WROOF_L + 0.02), WROOF_X1 + 0.035, WROOF_L / 2, -0.06, sl), trimC);
+      rput(onSlope(new THREE.BoxGeometry(2 * whx + 0.07, 0.18, 0.05), wcx + 0.035, WROOF_L - 0.025, -0.07, sl), trimC);
+    }
+    fput(box(PR_HX + 0.02 - HX, WT - WTW, 0.2, (HX + PR_HX + 0.02) / 2, (WT + WTW) / 2, IZ + 0.1), florida ? P.wall : 0x7a5a3a);
+    const rhx = (WROOF_X1 - WROOF_X0) / 2, rcx = (WROOF_X0 + WROOF_X1) / 2;
+    if (florida) rput(box(2 * rhx + 0.04, 0.05, 0.36, rcx, WROOF_TOP + 0.01, 0), P.roofDark, K_TIN);
+    else rput(box(2 * rhx + 0.04, 0.1, 0.24, rcx, WROOF_TOP + 0.03, 0), P.woodDark);
+    {
+      const tri = new THREE.Shape();
+      tri.moveTo(-HZ, WTW);
+      tri.lineTo(HZ, WTW);
+      tri.lineTo(0, WRY);
+      tri.closePath();
+      const g = new THREE.ExtrudeGeometry(tri, { depth: 0.2, bevelEnabled: false });
+      g.rotateY(-Math.PI / 2);
+      g.translate(WHX, 0, 0);
+      rput(g, florida ? P.wall : 0x7a5a3a);
+      for (let z = -HZ + 0.2; z < HZ - 0.15; z += lo ? 0.72 : 0.36) {
+        const h = WRY - (Math.abs(z) * (WRY - WTW)) / HZ - WTW - 0.06;
+        if (h < 0.1) continue;
+        rput(box(0.025, h, 0.05, WHX + 0.0125, WTW + h / 2, z), florida ? P.batten : 0x5e4430);
+      }
+    }
+
+    // ── the workbench against the back wall: a thick top, a bench vise, an anvil, a pegboard of tools ──
+    const bz0 = -IZ + WIN0 + 0.02, bz1 = bz0 + 0.7, bzc = (bz0 + bz1) / 2, bx0 = BENCH_X - 1.0, bx1 = BENCH_X + 1.0;
+    const legH = BENCH_Y - 0.1 - F;
+    const strips = lo ? 1 : 5, sd = 0.7 / strips;
+    for (let i = 0; i < strips; i++) put(box(2.0, 0.1, sd - 0.004, BENCH_X, BENCH_Y - 0.05, bz0 + (i + 0.5) * sd), shade(P.woodLight, rnd, 0.06), K_WOOD);
+    for (const lx of [bx0 + 0.1, bx1 - 0.1]) for (const lz of [bz0 + 0.1, bz1 - 0.1]) put(box(0.11, legH, 0.11, lx, F + legH / 2, lz), P.wood);
+    put(box(1.8, 0.1, 0.03, BENCH_X, BENCH_Y - 0.15, bz1 - 0.07), P.wood); // apron
+    put(box(1.8, 0.04, 0.56, BENCH_X, F + 0.2, bzc), P.wood); // the shelf below
+    if (!lo) {
+      put(rbox(0.45, 0.22, 0.38, 0.015, BENCH_X - 0.45, F + 0.33, bzc), P.woodDark); // a box of offcuts
+      for (let i = 0; i < 3; i++) put(box(0.75, 0.04, 0.12, BENCH_X + 0.4, F + 0.24 + i * 0.045, bzc - 0.1 + i * 0.07), shade(P.woodLight, rnd, 0.08), K_WOOD);
+    }
+    const vx = bx0 + 0.25; // the vise, on the top at the front left corner
+    put(box(0.16, 0.04, 0.16, vx, BENCH_Y + 0.02, bz1 - 0.1), IRON);
+    put(box(0.1, 0.09, 0.22, vx, BENCH_Y + 0.085, bz1 - 0.08), 0x3a3a40);
+    for (const jz of [bz1 - 0.17, bz1 + 0.01]) put(box(0.17, 0.07, 0.03, vx, BENCH_Y + 0.15, jz), IRON);
+    put(cyl(0.012, 0.012, 0.18, vx, BENCH_Y + 0.08, bz1 + 0.08, Math.PI / 2), IRON);
+    put(cyl(0.008, 0.008, 0.2, vx, BENCH_Y + 0.08, bz1 + 0.16, 0, 0, Math.PI / 2), IRON);
+    for (const s of [-1, 1]) put(sph(0.016, vx + s * 0.1, BENCH_Y + 0.08, bz1 + 0.16), IRON);
+    const ax = bx1 - 0.3, az = bzc; // the anvil, at the right end
+    put(box(0.2, 0.06, 0.14, ax, BENCH_Y + 0.03, az), IRON);
+    put(box(0.1, 0.07, 0.08, ax, BENCH_Y + 0.095, az), IRON);
+    put(box(0.28, 0.06, 0.12, ax, BENCH_Y + 0.16, az), 0x55555c);
+    put(at(new THREE.ConeGeometry(0.05, 0.14, SEG), ax - 0.21, BENCH_Y + 0.165, az, 0, 0, Math.PI / 2), 0x55555c); // the horn
+    // the pegboard and its tools
+    const pz = -IZ + WIN0 + 0.012, py = F + 1.55, tz = pz + 0.03;
+    put(box(1.6, 0.8, 0.024, BENCH_X, py, pz), P.woodLight);
+    if (hi) for (let i = 0; i < 15; i++) for (let j = 0; j < 7; j++) put(box(0.014, 0.014, 0.004, BENCH_X - 0.7 + i * 0.1, py - 0.3 + j * 0.1, pz + 0.013), P.woodDark);
+    const peg = (x: number, y: number): void => put(cyl(0.008, 0.008, 0.06, x, y, pz + 0.04, Math.PI / 2, 0, 0, 6), P.woodDark);
+    peg(BENCH_X - 0.6, py + 0.2);
+    put(box(0.03, 0.3, 0.025, BENCH_X - 0.6, py - 0.02, tz), P.wood); // hammer
+    put(box(0.13, 0.045, 0.04, BENCH_X - 0.6, py + 0.15, tz), IRON);
+    peg(BENCH_X - 0.15, py + 0.27);
+    put(box(0.42, 0.11, 0.006, BENCH_X - 0.2, py + 0.18, tz), 0x55555c); // saw
+    put(box(0.1, 0.12, 0.022, BENCH_X + 0.06, py + 0.2, tz), P.wood);
+    peg(BENCH_X + 0.62, py + 0.16);
+    put(at(new THREE.TorusGeometry(0.1, 0.022, 5, lo ? 10 : 16), BENCH_X + 0.62, py + 0.05, tz), 0xd8c27a); // a coil of rope
+    if (!lo) {
+      peg(BENCH_X + 0.3, py + 0.12);
+      put(box(0.026, 0.26, 0.01, BENCH_X + 0.3, py - 0.04, tz), 0x55555c); // wrench
+      put(at(new THREE.TorusGeometry(0.03, 0.01, 4, 10), BENCH_X + 0.3, py + 0.1, tz), 0x55555c);
+      for (const [x, c] of [[BENCH_X - 0.25, P.cushion], [BENCH_X - 0.12, P.curtain]] as const) { // screwdrivers
+        peg(x, py - 0.08);
+        put(cyl(0.016, 0.016, 0.1, x, py - 0.15, tz), c);
+        put(cyl(0.005, 0.005, 0.12, x, py - 0.26, tz), IRON);
+      }
+    }
+    const benchG = station("bench", BENCH_X, BENCH_Y, bzc, BENCH_X, -1.2, Math.PI);
+    pickBox(benchG, 2.0, BENCH_Y - F, 0.7, 0, -(BENCH_Y - F) / 2, 0);
+    pickBox(benchG, 0.42, 0.22, 0.16, ax - 0.07 - BENCH_X, 0.11, az - bzc); // the anvil, horn to heel
+    pickBox(benchG, 0.22, 0.2, 0.42, vx - BENCH_X, 0.1, bz1 + 0.04 - bzc);
+    surface("bench", ax - 0.35 - (bx0 + 0.4), 0.5, group, (ax - 0.35 + bx0 + 0.4) / 2, BENCH_Y, bzc);
+
+    // ── the crafting table and its idea loom: threads and a few glowing nodes in the user's hue ──
+    const tx0 = CRAFT_X - 0.7, tx1 = CRAFT_X + 0.7;
+    put(rbox(1.4, 0.07, 0.8, 0.015, CRAFT_X, CRAFT_Y - 0.035, CRAFT_Z), P.woodLight);
+    const tLeg = CRAFT_Y - 0.07 - F;
+    for (const lx of [tx0 + 0.1, tx1 - 0.1]) for (const lz of [-0.32, 0.32]) put(box(0.09, tLeg, 0.09, lx, F + tLeg / 2, CRAFT_Z + lz), P.wood);
+    for (const lz of [-0.32, 0.32]) put(box(1.12, 0.09, 0.03, CRAFT_X, CRAFT_Y - 0.115, CRAFT_Z + lz), P.wood);
+    for (const lx of [tx0 + 0.1, tx1 - 0.1]) put(box(0.03, 0.09, 0.55, lx, CRAFT_Y - 0.115, CRAFT_Z), P.wood);
+    put(box(1.12, 0.05, 0.05, CRAFT_X, F + 0.15, CRAFT_Z), P.wood);
+    const lz = CRAFT_Z - 0.22; // the loom stands across the table's back half
+    for (const s of [-1, 1]) {
+      put(box(0.05, 0.66, 0.05, CRAFT_X + s * 0.58, CRAFT_Y + 0.33, lz), P.wood);
+      put(box(0.06, 0.04, 0.24, CRAFT_X + s * 0.58, CRAFT_Y + 0.02, lz), P.woodDark);
+    }
+    for (const y of [0.08, 0.64]) put(cyl(0.025, 0.025, 1.24, CRAFT_X, CRAFT_Y + y, lz, 0, 0, Math.PI / 2), P.woodDark);
+    if (!lo) for (const [sx, sz, c] of [[0.64, -0.05, 0xc0584a], [-0.64, -0.08, 0x3f6e8c], [0.64, 0.06, 0xd9a441]] as const) {
+      put(cyl(0.032, 0.032, 0.07, CRAFT_X + sx, CRAFT_Y + 0.035, CRAFT_Z + sz), c, K_FABRIC); // spools of yarn
+    }
+    const craftG = station("craft", CRAFT_X, CRAFT_Y, CRAFT_Z, CRAFT_X, CRAFT_Z + 0.95, Math.PI);
+    const loom = putter(craftG, loomMat, 0);
+    const lzl = lz - CRAFT_Z, warps = lo ? 7 : 13;
+    for (let i = 0; i < warps; i++) loom(box(0.006, 0.54, 0.006, -0.5 + i / (warps - 1), 0.36, lzl), 0x8c8c8c, K_PLAIN);
+    for (let j = 0; j < (lo ? 2 : 4); j++) loom(box(1.02, 0.007, 0.008, 0, 0.13 + j * 0.035, lzl), 0xb4b4b4, K_PLAIN);
+    const nodes: readonly (readonly [number, number])[] = [[-0.32, 0.46], [-0.05, 0.3], [0.24, 0.5], [0.38, 0.24], [-0.36, 0.22], [0.08, 0.56]];
+    const links: readonly (readonly [number, number])[] = [[0, 1], [1, 2], [1, 3], [4, 1], [2, 5], [0, 5]];
+    for (const [a, b] of links) {
+      const pa = nodes[a], pb = nodes[b];
+      if (!pa || !pb) continue;
+      const dx = pb[0] - pa[0], dy = pb[1] - pa[1];
+      loom(at(new THREE.CylinderGeometry(0.005, 0.005, Math.hypot(dx, dy), 4), (pa[0] + pb[0]) / 2, (pa[1] + pb[1]) / 2, lzl + 0.008, 0, 0, Math.atan2(dy, dx) - Math.PI / 2), 0xd2d2d2, K_PLAIN);
+    }
+    for (const [x, y] of nodes) loom(sph(0.024, x, y, lzl + 0.01), 0xffffff, K_PLAIN);
+    pickBox(craftG, 1.4, CRAFT_Y - F, 0.8, 0, -(CRAFT_Y - F) / 2, 0);
+    pickBox(craftG, 1.24, 0.68, 0.12, 0, 0.34, lzl);
+    surface("table", 1.2, 0.34, group, CRAFT_X, CRAFT_Y, CRAFT_Z + 0.2); // the edge in front of the loom
+
+    // ── a crate of odds and ends in the front right corner ──
+    put(rbox(0.5, 0.42, 0.45, 0.02, WX1 - 0.55, F + 0.21, 1.95), P.wood);
+    for (const y of [0.1, 0.32]) put(box(0.52, 0.05, 0.47, WX1 - 0.55, F + y, 1.95), P.woodDark);
+
+    // ── the brass bell on a bracket, the wing's right wall ──
+    const wx = WX1 - WIN0, hx = wx - 0.3;
+    put(box(0.03, 0.26, 0.1, wx - 0.015, BELL_Y - 0.05, BELL_Z), IRON);
+    put(box(0.34, 0.03, 0.03, wx - 0.17, BELL_Y + 0.03, BELL_Z), IRON);
+    put(box(0.02, 0.26, 0.02, wx - 0.1, BELL_Y - 0.065, BELL_Z, 0, 0, 0.87), IRON); // the brace
+    put(sph(0.02, wx - 0.33, BELL_Y + 0.03, BELL_Z), IRON);
+    const bellG = station("bell", hx, BELL_Y - 0.17, BELL_Z, WX1 - 0.65, BELL_Z, Math.PI / 2);
+    bellPivot.position.set(0, 0.17, 0);
+    bellG.add(bellPivot);
+    clapPivot.position.set(0, -0.08, 0);
+    bellPivot.add(clapPivot);
+    const bp = putter(bellPivot, vcMat, INK), cp = putter(clapPivot, vcMat, INK);
+    bp(box(0.03, 0.05, 0.05, 0, -0.01, 0), IRON); // the shackle
+    bp(cyl(0.02, 0.026, 0.04, 0, -0.035, 0), BRASS);
+    // the bell's wall, inner surface down to the lip then the outer back up (LatheGeometry faces out on an upward run)
+    const prof: readonly (readonly [number, number])[] = [[0, -0.08], [0.055, -0.085], [0.072, -0.12], [0.083, -0.2], [0.11, -0.282],
+      [0.128, -0.3], [0.137, -0.29], [0.118, -0.262], [0.095, -0.2], [0.085, -0.12], [0.075, -0.075], [0.05, -0.05], [0, -0.05]];
+    bp(new THREE.LatheGeometry(prof.map(([r, y]) => new THREE.Vector2(r, y)), lo ? 10 : 18), BRASS, K_METAL);
+    cp(cyl(0.006, 0.006, 0.16, 0, -0.08, 0, 0, 0, 0, 6), IRON);
+    cp(sph(0.026, 0, -0.17, 0), IRON);
+    cp(box(0.014, 0.16, 0.014, 0, -0.27, 0), 0xe9dcc0); // the lanyard
+    cp(sph(0.018, 0, -0.35, 0), 0xe9dcc0);
+
+    // ── the frames: one over the chest, two on the wall the wing shares with the main room, one on its right wall ──
+    const frame = (id: KgwStationId, x: number, y: number, z: number, yaw: number, w: number, h: number, px: { w: number; h: number }, mc: number, sx: number, sz: number): void => {
+      const digital = id === "digital";
+      const g = station(id, x, y, z, sx, sz, Math.atan2(-Math.sin(yaw), -Math.cos(yaw)));
+      g.rotation.y = yaw;
+      const fp = putter(group, vcMat, INK, xform(x, y, z, yaw));
+      const mw = digital ? 0.028 : 0.05, md = digital ? 0.024 : 0.04;
+      fp(box(w + 2 * mw, mw, md, 0, h / 2 + mw / 2, md / 2), mc);
+      fp(box(w + 2 * mw, mw, md, 0, -h / 2 - mw / 2, md / 2), mc);
+      fp(box(mw, h, md, -w / 2 - mw / 2, 0, md / 2), mc);
+      fp(box(mw, h, md, w / 2 + mw / 2, 0, md / 2), mc);
+      fp(box(w, h, 0.01, 0, 0, 0.005), digital ? 0x1c1c20 : P.woodDark); // the backing
+      const pg = new THREE.PlaneGeometry(w, h);
+      geos.push(pg);
+      const plane = new THREE.Mesh(pg, new THREE.MeshBasicMaterial({ color: CANVAS }));
+      mats.push(plane.material);
+      plane.name = `kgw-frame-${id}`;
+      plane.position.z = digital ? 0.014 : 0.02;
+      g.add(plane);
+      frames.push({ id, plane, aspect: w / h, px });
+    };
+    frame("frame-1", CHEST_X, F + 1.62, -IZ + WIN0, 0, 0.6, 0.45, { w: 1024, h: 768 }, P.woodDark, CHEST_X, -1.2);
+    // on the wing's back wall right of the pegboard, facing the room (the follow camera sees the side walls edge-on)
+    frame("frame-2", 7.2, F + 1.55, -IZ + WIN0, 0, 0.45, 0.6, { w: 768, h: 1024 }, BRASS, 7.2, -1.75);
+    frame("frame-3", IX + NOUT, F + 1.45, 1.45, Math.PI / 2, 0.8, 0.45, { w: 1280, h: 720 }, P.wood, HX + 0.7, 1.45);
+    frame("digital", IX + NOUT, F + 1.45, -1.7, Math.PI / 2, 0.64, 0.4, { w: 1280, h: 800 }, 0x1c1c20, HX + 0.7, -1.7);
+
+    // ── a lantern on the back wall, left of the pegboard (a fill in the shader, no light of its own) ──
+    const lx = WLAMP_X, ly = WLAMP_Y, lzw = WLAMP_Z, wz = -IZ + WIN0;
+    put(box(0.1, 0.16, 0.02, lx, ly + 0.3, wz + 0.01), IRON);
+    put(box(0.03, 0.03, lzw - wz, lx, ly + 0.3, (wz + lzw) / 2), IRON);
+    put(cyl(0.004, 0.004, 0.1, lx, ly + 0.24, lzw, 0, 0, 0, 4), IRON);
+    put(cone(0.075, 0.07, lx, ly + 0.13, lzw), IRON);
+    put(cyl(0.06, 0.065, 0.025, lx, ly - 0.06, lzw), IRON);
+    if (!lo) for (const cx of [-0.045, 0.045]) for (const cz of [-0.045, 0.045]) put(box(0.01, 0.15, 0.01, lx + cx, ly + 0.02, lzw + cz), IRON);
+    putter(group, bulbMat, 0)(cyl(0.042, 0.042, 0.13, lx, ly + 0.02, lzw), 0xffffff);
+    halos.push({ x: lx, y: ly + 0.02, z: lzw, s: 0.42 });
   }
 
   // ── the Chest of Wonders, back wall right of the hearth ────────────────────
@@ -1771,10 +2084,17 @@ export function buildCabin(kit: WorldKit, o: KgwCabinOptions): KgwCabin {
     group.add(hm);
   }
   chest.traverse((c) => { if ((c as THREE.Mesh).isMesh) c.userData.kgwChest = true; });
+  for (const s of stations) s.obj.traverse((c) => { if ((c as THREE.Mesh).isMesh) c.userData.kgwStation = s.id; });
 
   // ── footprints ─────────────────────────────────────────────────────────────
-  const bounds: KgwBox = { minX: -IX + 0.25, maxX: IX - 0.25, minZ: -IZ + 0.25, maxZ: IZ - 0.25 };
+  // Both rooms share their depth, so one rectangle bounds them; the wall between is two colliders around the doorway.
+  const bounds: KgwBox = { minX: -IX + 0.25, maxX: WX1 - 0.25, minZ: -IZ + 0.25, maxZ: IZ - 0.25 };
   const colliders: KgwBox[] = [
+    { minX: IX, maxX: HX, minZ: -IZ, maxZ: WDOOR_Z - DOOR_W / 2 }, // the wall to the wing, behind the doorway
+    { minX: IX, maxX: HX, minZ: WDOOR_Z + DOOR_W / 2, maxZ: IZ }, // and in front of it
+    { minX: BENCH_X - 1.05, maxX: BENCH_X + 1.05, minZ: -IZ, maxZ: -IZ + 0.04 + 0.7 + 0.2 }, // workbench, vise handle included
+    { minX: CRAFT_X - 0.75, maxX: CRAFT_X + 0.75, minZ: CRAFT_Z - 0.45, maxZ: CRAFT_Z + 0.45 }, // crafting table
+    { minX: WX1 - 0.82, maxX: WX1, minZ: 1.7, maxZ: 2.2 }, // crate
     { minX: 2.15, maxX: IX, minZ: -IZ, maxZ: -0.8 }, // bed
     { minX: 1.7, maxX: 2.7, minZ: 0.38, maxZ: 2.22 }, // table and both chairs
     { minX: -2.85, maxX: -0.28, minZ: -IZ, maxZ: -1.38 }, // stove or fireplace hearth, with the woodpile
@@ -1788,6 +2108,9 @@ export function buildCabin(kit: WorldKit, o: KgwCabinOptions): KgwCabin {
   let openTarget = 0;
   let openT = 0;
   let glow = 0;
+  let bellT = -1; // seconds since the bell was rung, -1 at rest
+  let bellRings = 0; // P-WORLDS.KG3: how many times it was rung (the probe's proof; works with motion off too)
+  const BELL_DUR = 1.6;
 
   return {
     group,
@@ -1797,8 +2120,19 @@ export function buildCabin(kit: WorldKit, o: KgwCabinOptions): KgwCabin {
     colliders,
     surfaces,
     doorInside: new THREE.Vector3(0, F, 2.0),
+    wingDoor: new THREE.Vector3((IX + HX) / 2, F, WDOOR_Z),
     porchSpot: new THREE.Vector3(0, F, 4.2),
     chest,
+    stations,
+    frames,
+    ringBell(): void {
+      bellT = 0;
+      bellRings++;
+    },
+    rings: () => bellRings,
+    setHue(hue: string): void {
+      loomMat.color.set(hue).multiplyScalar(LOOM_GAIN);
+    },
     setCutaway(on: boolean): void {
       front.visible = !on;
       roof.visible = !on;
@@ -1835,6 +2169,19 @@ export function buildCabin(kit: WorldKit, o: KgwCabinOptions): KgwCabin {
         lid.rotation.x = -CHEST_OPEN * kit.ease.inOut(openT);
       }
       if (glow > 0 && motion) chestGlowMat.color.copy(GLOW_DARK).lerp(GLOW_HOT, glow * (0.92 + 0.08 * Math.sin(tSec * 2.2)));
+      if (bellT >= 0) {
+        bellT += Math.max(0, dt);
+        if (!motion || bellT >= BELL_DUR) {
+          bellT = -1;
+          bellPivot.rotation.x = 0;
+          clapPivot.rotation.x = 0;
+        } else {
+          // a damped swing along the wall; the clapper lags it, so it strikes the lip on each turn
+          const k = Math.exp(-bellT * 2.6), ph = bellT * Math.PI * 2 * 1.7;
+          bellPivot.rotation.x = 0.3 * k * Math.sin(ph);
+          clapPivot.rotation.x = 0.42 * k * Math.sin(ph - 1.2);
+        }
+      }
     },
     dispose(): void {
       for (const g of geos) g.dispose();

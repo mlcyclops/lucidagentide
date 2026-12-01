@@ -19,8 +19,13 @@
 //     `{ header:"Gemini Apps", title:"Prompted …", time }`. Only the user's prompts are in the
 //     log (no assistant turns) — which is exactly what we distil from anyway. We bundle them
 //     into one synthetic conversation.
+//   - xAI Grok ("Download account data" at accounts.x.ai/data, a .zip): xAI publishes no spec; the
+//     observed shape is one entry named `prod-grok-backend.json` (nested under varying folders) holding
+//     an OBJECT `{ conversations:[{ conversation:{id,title,create_time}, responses:[{ response:{ _id,
+//     sender, message, model, create_time } }] }], projects, tasks, media_posts }`. `sender` is the only
+//     authority on authorship (`model` is filled on human turns too).
 
-export type ImportVendor = "openai" | "anthropic" | "gemini";
+export type ImportVendor = "openai" | "anthropic" | "gemini" | "grok";
 export interface ImportedMessage { role: "user" | "assistant"; text: string }
 export interface ImportedConversation { title: string; messages: ImportedMessage[] }
 export interface ParsedExport { vendor: ImportVendor; conversations: ImportedConversation[] }
@@ -100,6 +105,79 @@ function parseGemini(data: any[]): ImportedConversation[] {
   return messages.length ? [{ title: "Gemini activity", messages }] : [];
 }
 
+// xAI Grok (`prod-grok-backend.json`). Timestamps arrive as Mongo extended JSON
+// (`{ $date: { $numberLong: "<ms>" } }`), `{ $date: "<iso>" }`, a plain ISO string, or a number.
+/** Read one property of an unknown value (undefined when it is not an object or lacks the key). */
+function field(v: unknown, key: string): unknown {
+  return v && typeof v === "object" && key in v ? (v as Record<string, unknown>)[key] : undefined;
+}
+
+/** Exported for tests: a Grok timestamp in epoch ms, 0 when unreadable. */
+export function grokTimeMs(v: unknown): number {
+  if (typeof v === "number") return Number.isFinite(v) ? v : 0;
+  if (typeof v === "string") {
+    const t = v.trim();
+    if (/^\d+$/.test(t)) return Number(t);
+    const n = Date.parse(t);
+    return Number.isFinite(n) ? n : 0;
+  }
+  const d = field(v, "$date");
+  if (d !== undefined) return grokTimeMs(d);
+  const nl = field(v, "$numberLong");
+  if (nl !== undefined) return grokTimeMs(String(nl));
+  return 0;
+}
+
+/** Exported for tests: drop Grok's `<grok:render ...>...</grok:render>` UI cards (citations, image
+ *  cards) and unwrap `<xaiArtifact ...>body</xaiArtifact>` to its body. */
+export function cleanGrokText(s: string): string {
+  return s
+    .replace(/<grok:render\b[^>]*\/>/gi, "")
+    .replace(/<grok:render\b[^>]*>[\s\S]*?<\/grok:render>/gi, "")
+    .replace(/<xaiArtifact\b[^>]*>([\s\S]*?)<\/xaiArtifact>/gi, "$1")
+    .replace(/<\/?xaiArtifact\b[^>]*>/gi, "")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
+function grokRole(sender: unknown): "user" | "assistant" | null {
+  const s = str(sender).toLowerCase();
+  return s === "human" || s === "user" ? "user" : s === "assistant" ? "assistant" : null;
+}
+
+function parseGrok(data: unknown): ImportedConversation[] {
+  const list = field(data, "conversations");
+  if (!Array.isArray(list)) return [];
+  const convos: ImportedConversation[] = [];
+  for (const c of list) {
+    const responses = field(c, "responses");
+    if (!Array.isArray(responses)) continue;
+    const msgs: { t: number; role: "user" | "assistant"; id: string; text: string }[] = [];
+    for (const r of responses) {
+      const m = field(r, "response") ?? r;
+      const role = grokRole(field(m, "sender")); // sender is the ONLY authority (model is set on human turns too)
+      if (!role) continue;
+      const text = clipMsg(cleanGrokText(str(field(m, "message"))));
+      if (!text) continue;
+      msgs.push({ t: grokTimeMs(field(m, "create_time")), role, id: str(field(m, "_id")) || str(field(m, "id")), text });
+    }
+    // Time first, then the human turn before the reply it prompted (same-ms ties happen), then id.
+    msgs.sort((a, b) => a.t - b.t || (a.role === b.role ? 0 : a.role === "user" ? -1 : 1) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+    if (!msgs.length) continue;
+    const title = str(field(field(c, "conversation"), "title")).trim() || "Untitled";
+    convos.push({ title, messages: msgs.map((x) => ({ role: x.role, text: x.text })) });
+  }
+  return convos;
+}
+
+function looksLikeGrok(data: unknown): boolean {
+  if (!data || typeof data !== "object" || Array.isArray(data)) return false;
+  const list = field(data, "conversations");
+  if (!Array.isArray(list)) return false;
+  if (!list.length) return "projects" in data || "tasks" in data || "media_posts" in data;
+  return list.slice(0, 25).some((c) => Array.isArray(field(c, "responses")));
+}
+
 // ── modern (sharded) ChatGPT export ─────────────────────────────────────────
 // Since ~2025 OpenAI splits a large account's history across `conversations.json` AND/OR
 // `conversations-000.json`, `conversations-001.json`, … (no single combined file). Each shard
@@ -124,6 +202,7 @@ export function mergeConversationShards(shards: unknown[]): unknown[] {
 
 /** Sniff the vendor from the export's shape. null = unrecognized. */
 export function detectVendor(data: unknown): ImportVendor | null {
+  if (looksLikeGrok(data)) return "grok"; // the only vendor whose root is an object, not an array
   if (!Array.isArray(data)) return null;
   for (const item of data.slice(0, 25)) {
     if (!item || typeof item !== "object") continue;
@@ -138,7 +217,11 @@ export function detectVendor(data: unknown): ImportVendor | null {
  *  THROWS with a user-facing message when the shape is unrecognized. */
 export function parseExport(data: unknown, vendorHint?: ImportVendor): ParsedExport {
   const vendor = vendorHint ?? detectVendor(data);
-  if (!vendor) throw new Error("Unrecognized export — point to the conversations.json (ChatGPT / Claude) or MyActivity.json (Gemini Takeout) from a data export.");
+  if (!vendor) throw new Error("Unrecognized export - point to the conversations.json (ChatGPT / Claude), MyActivity.json (Gemini Takeout) or prod-grok-backend.json (Grok) from a data export.");
+  if (vendor === "grok") {
+    if (!looksLikeGrok(data)) throw new Error("A Grok export root must be an object with a conversations list.");
+    return { vendor, conversations: parseGrok(data) };
+  }
   if (!Array.isArray(data)) throw new Error("Export root must be a JSON array.");
   const conversations = vendor === "openai" ? parseOpenAI(data) : vendor === "anthropic" ? parseAnthropic(data) : parseGemini(data);
   return { vendor, conversations };
