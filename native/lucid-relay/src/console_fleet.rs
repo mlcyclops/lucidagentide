@@ -1704,7 +1704,9 @@ impl Fleet {
             (_, p) if p == "fleet/people" || p.starts_with("fleet/people/") => self.people_route(c, spec, r),
             (_, p) if p == "meet/accounts" || p.starts_with("meet/accounts/") => {
                 let accounts = c.accounts().ok_or_else(|| ApiError::of("not-found"))?;
-                accounts.admin_route(spec, r.params, &r.who()?.email, t)
+                // a read's parameters are its query (IC-1 5.3 preview and 5.6 results)
+                let query = (r.method == "GET").then(|| Value::Object(crate::console::query_pairs(r.query).into_iter().map(|(k, v)| (k, Value::from(v))).collect()));
+                accounts.admin_route(spec, query.as_ref().unwrap_or(r.params), &r.who()?.email, t)
             }
             ("GET", "settings/exports") => Ok(Done::plain(c.exports_view()?)),
             ("POST", "settings/exports/token") => c.exports_token(r.who()?, r.params, t),

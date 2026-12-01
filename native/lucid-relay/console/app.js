@@ -1943,6 +1943,40 @@
         failed: "TestFlight could not add <email> (<message>). Add them to TestFlight yourself.",
       },
       expires: "The link works once, until <time>.",
+      // IC-1 (identity cutover): sections 5.3 to 5.5, 6.2 to 6.4 and 7.1 to 7.2 of the contract
+      ic: {
+        title: "Moving <org> to its sign-in",
+        signHere: "Start, change or cancel the move on a Meeting Hub: Lucid Meet, Admin, Organization, Move <org> to <idp> sign-in. This console does not sign the organization's policy.",
+        connectTab: "Connect to <idp>",
+        merged: "Connected <date>",
+        merging: "Connecting",
+        approve: "Approve <n> connections",
+        reviewCsv: "Download the review list (CSV)",
+        sections: { ready: "Ready to connect", connected: "Already connected", review: "Needs review", admins: "Administrators", idp_only: "<idp> accounts without a Lucid account" },
+        cols: { idp: "<idp> account", reason: "Status" },
+        approveDlg: { title: "Approve <n> connections to <idp>?", body: ["Each person's Lucid account is connected to the <idp> account with the same verified email. Administrators wait for a second administrator."], button: ["Approve"] },
+        approved: "Sent <rows> connections and <admins> for a second administrator. Results show here when <idp> has checked them.",
+        link: "Connect to an <idp> account",
+        linkPick: { title: "Connect <name> to an <idp> account?", body: ["Search the <idp> directory by email or name."], button: ["Next"] },
+        linkField: "<idp> account (email or name)",
+        linkNone: "No <idp> account of the directory list matches.",
+        linkMany: "More than one <idp> account matches. Type the whole email.",
+        linkDlg: { title: "Connect <name> to <idp>?", body: ["The emails differ. Lucid keeps <principal> as this person's Lucid address. Connect <idp name> (<idp email>) from <idp>?"], button: ["Connect"] },
+        linkSame: { title: "Connect <name> to <idp>?", body: ["Connect <idp name> (<idp email>) from <idp>?"], button: ["Connect"] },
+        linkHeld: "Sent. The connection takes effect in 24 hours unless <name> or an administrator stops it.",
+        linkSecond: "Sent. A second administrator approves this connection on their Meeting Hub.",
+        linkSent: "Sent. Results show here when <idp> has checked it.",
+        results: "Check results",
+        resultsNone: "No results yet.",
+        unmerged: "Not connected",
+        exportFor: "Export for <idp>",
+        export: "Export",
+        exportFormat: "Format",
+        exportWhich: "Accounts",
+        exportUnmerged: "Not connected yet",
+        exportAll: "All",
+        exportDlg: { title: "Export the accounts of <org>?", body: ["The file holds only emails, names and usernames, never passwords."], button: ["Export"] },
+      },
     },
   };
 
@@ -2394,8 +2428,8 @@
     const st = await fleetStepup(Object.assign({ params: body }, bind), relays, kind);
     return api("POST", path, Object.assign({}, body, { stepup: st }), { direct: true });
   }
-  async function download(path, body, bind, fallbackName) {
-    const r = await post(path, body, bind, { raw: true });
+  async function download(path, body, bind, fallbackName, opts) {
+    const r = await post(path, body, bind, Object.assign({ raw: true }, opts || {}));
     const blob = await r.blob();
     const cd = r.headers.get("Content-Disposition") || "";
     const m = /filename="([^"]+)"/.exec(cd);
@@ -4463,13 +4497,15 @@
           await accountsRefresh(null);
         }));
     }
-    const stateOf = (x) => (!x.locked ? MA.active : x.locked_until ? fillText(MA.lockedUntil, { time: whenAny(x.locked_until) }) : MA.locked);
+    const stateOf = (x) => (x.merged ? fillText(MA.ic.merged, { date: dayAny(x.merged) }) : x.merging ? MA.ic.merging
+      : !x.locked ? MA.active : x.locked_until ? fillText(MA.lockedUntil, { time: whenAny(x.locked_until) }) : MA.locked);
     return section("meet-accounts-h", MA.title,
       el("p", null, fill(MA.howSignIn, { org: code(d.org) })),
       pairs([[MA.signIn, onOff(true)], [MA.org, code(d.org)], [MA.relay, relay.configured ? relay.name : MA.relayNone],
         [MA.testflight, onOff(d.testflight && d.testflight.on)], [MA.always, always.length ? always.join(", ") : undefined],
         [MA.approval, admin ? undefined : modeWord(d.approval)]]),
       brandingLink(),
+      (d.cutovers || []).map((c) => cutoverCard(c, d)),
       approval,
       admin ? el("div", { class: "page-head" }, btn(MA.inviteBtn, inviteAccount, "primary")) : null,
       el("div", { id: "meet-accounts-out" }),
@@ -4534,6 +4570,163 @@
         copyButton(body, MA.copyDraft)] : null,
       tf ? el("p", null, fill(tf, { email: r.email, message: r.testflight.message || "" })) : null,
       r.expires ? el("p", null, fill(MA.expires, { time: whenAny(r.expires) })) : null)];
+  }
+
+  // ---- IC-1: moving an organization from password accounts to its identity provider ----
+  // The console shows the move the org policy carries (the policy is signed on a Hub, never here), previews and
+  // approves bulk connections from the signed directory list, makes explicit links and exports the accounts.
+  function cutoverCard(c, d) {
+    const admin = isAdmin();
+    const out = el("div", { id: "meet-cutover-out-" + c.org });
+    const names = (c.providers || []).map((p) => p.name).join(" or ");
+    const kids = [
+      el("h4", null, fillText(MA.ic.title, { org: c.label })),
+      el("p", null, c.line),
+      c.key_ok ? null : el("p", { class: "dlg-error", role: "alert" }, c.key_words),
+      el("p", { class: "note" }, fillText(MA.ic.signHere, { org: c.label, idp: names })),
+    ];
+    if (admin) {
+      kids.push(el("div", { class: "page-head" },
+        (c.providers || []).map((p) => btn(fillText(MA.ic.connectTab, { idp: p.name }), () => mergePreview(c, p, out))),
+        btn(MA.ic.results, () => mergeResults(c, out)),
+        btn(MA.ic.export, () => exportAccounts(c, d, null))));
+    }
+    if (c.ended && (c.unmerged || []).length) {
+      const rows = (d.accounts || []).filter((x) => c.unmerged.includes(x.username));
+      const first = (c.providers || [])[0];
+      kids.push(dataTable({
+        caption: MA.ic.unmerged, rows, empty: MSG.noneYet, name: accountName, text: (x) => [x.name, x.username, x.email].join(" "),
+        cols: [{ key: "name", label: MA.cols.name, cell: (x) => u(x.name || ""), sort: accountName }, { key: "username", label: MA.cols.username, cell: (x) => code(x.username) }, { key: "email", label: MA.cols.email }],
+        actions: admin && first ? (x) => [
+          { label: fillText(MA.ic.link, { idp: first.name }), run: () => mergePreview(c, first, out, x.username) },
+          { label: fillText(MA.ic.exportFor, { idp: first.name }), run: () => exportAccounts(c, d, first) },
+          { label: MA.remove, run: () => removeAccount(x) }] : null,
+      }));
+    }
+    kids.push(out);
+    return el("div", { class: "subpanel" }, ...kids);
+  }
+  const previewQuery = (c, p) => `meet/accounts/merge/preview?org=${encodeURIComponent(c.org)}&provider=${encodeURIComponent(p.id)}`;
+  // 5.3: the five sections, the header, Approve and the review list; an explicit link from a review row (5.4).
+  async function mergePreview(c, p, out, linkUser) {
+    let v;
+    try {
+      v = await api("GET", previewQuery(c, p), null, { direct: true });
+    } catch (e) {
+      out.replaceChildren(el("p", { class: "dlg-error", role: "alert" }, clean(e && e.message ? e.message : String(e))));
+      return;
+    }
+    const idp = v.idp;
+    const idpCol = { key: "idp_email", label: fillText(MA.ic.cols.idp, { idp }), cell: (r) => u(r.idp_email ? (r.idp_name ? r.idp_name + " (" + r.idp_email + ")" : r.idp_email) : "") };
+    const table = (key, rows, actions) => dataTable({
+      caption: fillText(MA.ic.sections[key], { idp }), rows: rows || [], empty: MSG.noneYet, name: (r) => r.name || r.email || r.idp_email,
+      text: (r) => [r.name, r.email, r.idp_email, r.words].join(" "),
+      cols: [{ key: "name", label: MA.cols.name, cell: (r) => u(r.name || "") }, { key: "email", label: MA.cols.email }, idpCol, { key: "words", label: MA.ic.cols.reason }],
+      actions,
+    });
+    const link = (r) => [{ label: fillText(MA.ic.link, { idp }), run: () => mergeLink(c, p, v, r, out) }];
+    const csv = () => {
+      const cell = (s) => {
+        const t = /^[=+\-@\t\r]/.test(String(s)) ? "'" + s : String(s);
+        return /[",\r\n]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t;
+      };
+      const lines = [["username", "email", "name", "idp_email", "status"].join(",")].concat((v.review || []).map((r) => [r.username, r.email, r.name, r.idp_email, r.words].map(cell).join(",")));
+      const url = URL.createObjectURL(new Blob([lines.join("\r\n") + "\r\n"], { type: "text/csv" }));
+      const a = el("a", { href: url, download: `lucid-review-${c.org}-${p.id}.csv`, hidden: true });
+      document.body.append(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 10000);
+    };
+    const n = (v.ready || []).length;
+    out.replaceChildren(el("div", { class: "subpanel" },
+      el("h4", { id: "meet-merge-h", tabindex: "-1" }, fillText(MA.ic.connectTab, { idp })),
+      el("p", null, v.head),
+      el("div", { class: "page-head" },
+        n + (v.admins || []).length ? btn(v.approve, () => mergeApprove(c, p, v, out), "primary") : null,
+        btn(MA.ic.reviewCsv, csv)),
+      table("ready", v.ready), table("admins", v.admins), table("review", v.review, link), table("connected", v.connected), table("idp_only", v.idp_only)));
+    $("meet-merge-h").focus();
+    if (linkUser) {
+      const r = (v.review || []).concat(v.ready || []).find((x) => x.username === linkUser);
+      if (r) mergeLink(c, p, v, r, out);
+    }
+  }
+  function mergeApprove(c, p, v, out) {
+    const n = (v.ready || []).length;
+    confirmDialog({
+      spec: MA.ic.approveDlg, vals: { n: n.toLocaleString("en-US"), idp: v.idp }, name: fillText(MA.ic.connectTab, { idp: v.idp }), id: p.id, plain: true,
+      run: () => post("meet/accounts/merge/approve", { org: c.org, provider: p.id, snapshot: v.snapshot, count: n }, { action: "meet.account.merge.approve", target: p.id }, { direct: true }),
+      done: (r) => {
+        if (!r) return;
+        out.replaceChildren(el("p", { role: "status" }, fillText(MA.ic.approved, { rows: (r.rows || 0).toLocaleString("en-US"), admins: (r.admins || 0).toLocaleString("en-US"), idp: v.idp })));
+      },
+    });
+  }
+  // 5.4: search the snapshot, then the dialog with the contract's words; step-up; Standard holds it 24 hours, High
+  // and administrators wait for a second administrator.
+  function mergeLink(c, p, v, r, out) {
+    const idp = v.idp;
+    const name = r.name || r.username;
+    confirmDialog({
+      spec: MA.ic.linkPick, vals: { name, idp }, name, id: r.username, plain: true,
+      fields: [{ kind: "text", key: "q", label: fillText(MA.ic.linkField, { idp }), maxlength: "254", required: true }],
+      check: (f) => {
+        const hits = pick(f.q);
+        return !hits.length ? fillText(MA.ic.linkNone, { idp }) : hits.length > 1 ? MA.ic.linkMany : "";
+      },
+      run: async (f) => ({ user: pick(f.q)[0] }),
+      done: (res) => {
+        if (!res || !res.user) return;
+        const user = res.user;
+        const same = user.email === r.email;
+        // after the first dialog's close event, so the second keeps its own state
+        setTimeout(() => confirmDialog({
+          spec: same ? MA.ic.linkSame : MA.ic.linkDlg, vals: { name, idp, principal: r.email, "idp name": user.name || user.email, "idp email": user.email }, name, id: r.username, plain: true,
+          run: () => post("meet/accounts/merge/link", { org: c.org, provider: p.id, snapshot: v.snapshot, username: r.username, sub: user.sub }, { action: "meet.account.merge.link", target: r.username }, { direct: true }),
+          done: (x) => {
+            if (!x) return;
+            const words = x.held ? MA.ic.linkHeld : x.second_admin ? MA.ic.linkSecond : MA.ic.linkSent;
+            out.replaceChildren(el("p", { role: "status" }, fillText(words, { name, idp })));
+          },
+        }), 0);
+      },
+    });
+    function pick(q) {
+      const t = String(q || "").trim().toLowerCase();
+      if (!t) return [];
+      const users = v.users || [];
+      const exact = users.filter((x) => x.email === t);
+      return exact.length ? exact : users.filter((x) => x.email.includes(t) || String(x.name || "").toLowerCase().includes(t));
+    }
+  }
+  async function mergeResults(c, out) {
+    let r;
+    try {
+      r = await api("GET", `meet/accounts/merge/results?org=${encodeURIComponent(c.org)}`, null, { direct: true });
+    } catch (e) {
+      out.replaceChildren(el("p", { class: "dlg-error", role: "alert" }, clean(e && e.message ? e.message : String(e))));
+      return;
+    }
+    out.replaceChildren(dataTable({
+      caption: MA.ic.results, rows: r.results || [], empty: MA.ic.resultsNone, name: (x) => x.principal, text: (x) => [x.principal, x.state, x.words].join(" "),
+      cols: [{ key: "principal", label: MA.cols.email }, { key: "state", label: MA.cols.state, cell: (x) => stateWord(x.state) }, { key: "words", label: MA.ic.cols.reason }],
+    }));
+  }
+  // 7.1, 7.2: a format of the list (labeled "Not yet checked with <idp>" until its gate is verified), unmerged or all.
+  function exportAccounts(c, d, provider) {
+    const formats = d.exportFormats || [];
+    const kind = provider ? provider.name : "";
+    const preferred = formats.find((f) => kind && f.label.includes(kind)) || formats[0];
+    confirmDialog({
+      spec: MA.ic.exportDlg, vals: { org: c.label }, name: c.label, id: c.org, plain: true,
+      fields: [
+        { kind: "select", key: "format", label: MA.ic.exportFormat, value: preferred ? preferred.format : null,
+          options: formats.map((f) => [f.format, f.format + (f.label ? " (" + f.label + ")" : "")]), note: preferred && preferred.note ? preferred.note : null },
+        { kind: "select", key: "which", label: MA.ic.exportWhich, value: "unmerged", options: [["unmerged", MA.ic.exportUnmerged], ["all", MA.ic.exportAll]] },
+      ],
+      run: (f) => download("meet/accounts/export", { format: f.format, which: f.which, org: c.org }, { action: "meet.account.export", target: f.format }, "lucid-accounts.txt", { direct: true }),
+    });
   }
 
   // Seats (R4-2, 7.4): admins and user managers.

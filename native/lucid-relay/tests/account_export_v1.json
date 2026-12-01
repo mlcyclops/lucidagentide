@@ -1,0 +1,47 @@
+{
+  "v": 1,
+  "about": "IC-1 7.1 and 7.2 (MeetingHubaddon docs/identity/contract-ic1.md): every export format of the Rust Admin Console for a fixed account set, with formula-injection cells and non-ASCII names. Rust console only (console_cutover.rs account_export_vectors). Accounts are sorted by email; given is the first word of the name and family the rest; CSV is UTF-8, CRLF, RFC 4180 quoting, a leading ' before =, +, -, @, tab or carriage return; JSON and YAML strings are escaped as json.dumps writes them (ensure_ascii).",
+  "org": "acme",
+  "exported_at": 1764633600,
+  "accounts": [
+    { "username": "zoe", "email": "zoe@acme.com", "name": "Zoë O'Brien, Jr.", "merged": true },
+    { "username": "eve", "email": "eve@acme.com", "name": "=Eve Mallory", "merged": false },
+    { "username": "ana", "email": "ana@acme.com", "name": "Ana María de la Cruz", "merged": false },
+    { "username": "mel", "email": "mel@acme.com", "name": "@Mel \"Q\" Day", "merged": false },
+    { "username": "bo", "email": "bo@acme.com", "name": "Bo", "merged": false }
+  ],
+  "formats": {
+    "entra-csv": {
+      "file": "lucid-accounts-acme-2025-12-02-entra-csv.csv",
+      "text": "version:v1.0\r\nName [displayName] Required,User name [userPrincipalName] Required,Initial password [passwordProfile] Required,Block sign in (Yes/No) [accountEnabled] Required,First name [givenName],Last name [surname]\r\nAna María de la Cruz,ana@acme.com,,No,Ana,María de la Cruz\r\nBo,bo@acme.com,,No,Bo,\r\n'=Eve Mallory,eve@acme.com,,No,'=Eve,Mallory\r\n\"'@Mel \"\"Q\"\" Day\",mel@acme.com,,No,'@Mel,\"\"\"Q\"\" Day\"\r\n\"Zoë O'Brien, Jr.\",zoe@acme.com,,No,Zoë,\"O'Brien, Jr.\"\r\n"
+    },
+    "okta-csv": {
+      "file": "lucid-accounts-acme-2025-12-02-okta-csv.csv",
+      "text": "login,firstName,lastName,email\r\nana@acme.com,Ana,María de la Cruz,ana@acme.com\r\nbo@acme.com,Bo,,bo@acme.com\r\neve@acme.com,'=Eve,Mallory,eve@acme.com\r\nmel@acme.com,'@Mel,\"\"\"Q\"\" Day\",mel@acme.com\r\nzoe@acme.com,Zoë,\"O'Brien, Jr.\",zoe@acme.com\r\n"
+    },
+    "google-csv": {
+      "file": "lucid-accounts-acme-2025-12-02-google-csv.csv",
+      "text": "First Name [Required],Last Name [Required],Email Address [Required],Password [Required],Org Unit Path [Required]\r\nAna,María de la Cruz,ana@acme.com,,/\r\nBo,,bo@acme.com,,/\r\n'=Eve,Mallory,eve@acme.com,,/\r\n'@Mel,\"\"\"Q\"\" Day\",mel@acme.com,,/\r\nZoë,\"O'Brien, Jr.\",zoe@acme.com,,/\r\n"
+    },
+    "jumpcloud-csv": {
+      "file": "lucid-accounts-acme-2025-12-02-jumpcloud-csv.csv",
+      "text": "username,email,firstname,lastname\r\nana,ana@acme.com,Ana,María de la Cruz\r\nbo,bo@acme.com,Bo,\r\neve,eve@acme.com,'=Eve,Mallory\r\nmel,mel@acme.com,'@Mel,\"\"\"Q\"\" Day\"\r\nzoe,zoe@acme.com,Zoë,\"O'Brien, Jr.\"\r\n"
+    },
+    "authentik-yaml": {
+      "file": "lucid-accounts-acme-2025-12-02-authentik-yaml.yaml",
+      "text": "version: 1\nentries:\n- model: authentik_core.user\n  identifiers:\n    username: \"ana\"\n  attrs:\n    name: \"Ana Mar\\u00eda de la Cruz\"\n    email: \"ana@acme.com\"\n    is_active: true\n- model: authentik_core.user\n  identifiers:\n    username: \"bo\"\n  attrs:\n    name: \"Bo\"\n    email: \"bo@acme.com\"\n    is_active: true\n- model: authentik_core.user\n  identifiers:\n    username: \"eve\"\n  attrs:\n    name: \"=Eve Mallory\"\n    email: \"eve@acme.com\"\n    is_active: true\n- model: authentik_core.user\n  identifiers:\n    username: \"mel\"\n  attrs:\n    name: \"@Mel \\\"Q\\\" Day\"\n    email: \"mel@acme.com\"\n    is_active: true\n- model: authentik_core.user\n  identifiers:\n    username: \"zoe\"\n  attrs:\n    name: \"Zo\\u00eb O'Brien, Jr.\"\n    email: \"zoe@acme.com\"\n    is_active: true\n"
+    },
+    "authentik-json": {
+      "file": "lucid-accounts-acme-2025-12-02-authentik-json.json",
+      "text": "[{\"username\": \"ana\", \"name\": \"Ana Mar\\u00eda de la Cruz\", \"email\": \"ana@acme.com\", \"is_active\": true}, {\"username\": \"bo\", \"name\": \"Bo\", \"email\": \"bo@acme.com\", \"is_active\": true}, {\"username\": \"eve\", \"name\": \"=Eve Mallory\", \"email\": \"eve@acme.com\", \"is_active\": true}, {\"username\": \"mel\", \"name\": \"@Mel \\\"Q\\\" Day\", \"email\": \"mel@acme.com\", \"is_active\": true}, {\"username\": \"zoe\", \"name\": \"Zo\\u00eb O'Brien, Jr.\", \"email\": \"zoe@acme.com\", \"is_active\": true}]\n"
+    },
+    "keycloak-json": {
+      "file": "lucid-accounts-acme-2025-12-02-keycloak-json.json",
+      "text": "{\"ifResourceExists\": \"SKIP\", \"users\": [{\"username\": \"ana\", \"email\": \"ana@acme.com\", \"firstName\": \"Ana\", \"lastName\": \"Mar\\u00eda de la Cruz\", \"enabled\": true, \"emailVerified\": false}, {\"username\": \"bo\", \"email\": \"bo@acme.com\", \"firstName\": \"Bo\", \"lastName\": \"\", \"enabled\": true, \"emailVerified\": false}, {\"username\": \"eve\", \"email\": \"eve@acme.com\", \"firstName\": \"=Eve\", \"lastName\": \"Mallory\", \"enabled\": true, \"emailVerified\": false}, {\"username\": \"mel\", \"email\": \"mel@acme.com\", \"firstName\": \"@Mel\", \"lastName\": \"\\\"Q\\\" Day\", \"enabled\": true, \"emailVerified\": false}, {\"username\": \"zoe\", \"email\": \"zoe@acme.com\", \"firstName\": \"Zo\\u00eb\", \"lastName\": \"O'Brien, Jr.\", \"enabled\": true, \"emailVerified\": false}]}\n"
+    },
+    "lucid-json": {
+      "file": "lucid-accounts-acme-2025-12-02-lucid-json.json",
+      "text": "{\"v\": 1, \"typ\": \"lucid-accounts-v1\", \"org\": \"acme\", \"exported_at\": 1764633600, \"accounts\": [{\"email\": \"ana@acme.com\", \"name\": \"Ana Mar\\u00eda de la Cruz\", \"given\": \"Ana\", \"family\": \"Mar\\u00eda de la Cruz\", \"username\": \"ana\", \"merged\": false}, {\"email\": \"bo@acme.com\", \"name\": \"Bo\", \"given\": \"Bo\", \"family\": \"\", \"username\": \"bo\", \"merged\": false}, {\"email\": \"eve@acme.com\", \"name\": \"=Eve Mallory\", \"given\": \"=Eve\", \"family\": \"Mallory\", \"username\": \"eve\", \"merged\": false}, {\"email\": \"mel@acme.com\", \"name\": \"@Mel \\\"Q\\\" Day\", \"given\": \"@Mel\", \"family\": \"\\\"Q\\\" Day\", \"username\": \"mel\", \"merged\": false}, {\"email\": \"zoe@acme.com\", \"name\": \"Zo\\u00eb O'Brien, Jr.\", \"given\": \"Zo\\u00eb\", \"family\": \"O'Brien, Jr.\", \"username\": \"zoe\", \"merged\": true}]}\n"
+    }
+  }
+}

@@ -6,8 +6,16 @@
 //! accounts under `/console/api/meet/accounts`. State is `meet-accounts.json` (the old state's account keys), the
 //! settings live in console.json (`settings.meetAccounts`) and the device key, the App Store Connect key and the
 //! download link secret are sealed. `lucid-relay console meet-accounts import` moves everything from the Meet console.
+//!
+//! IC-1a (MeetingHubaddon docs/identity/contract-ic1.md; byte layouts and checks in `console_cutover`): the console
+//! reads each org's `identity_cutover` from the org policy it pinned (6.7), issues password proofs for self-merges
+//! (`/meet/api/merge/proof`, 4.3) behind the merge release gates, serves the connect page (`/meet/connect`, 4.6),
+//! refuses invites from the cutover's start and passwords after its end (6.3, 6.4), deletes a merged person's hash at
+//! once and the unmerged ones 30 days after the end (D7, D8), sends the signer its signed, grow-only account set
+//! (8.2), previews and sends bulk and explicit merges (5.3 to 5.6) and exports the accounts for the IdP (7.1, 7.2).
+//! It signs no org policy.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::net::IpAddr;
 use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
@@ -26,7 +34,9 @@ use crate::console::{ApiError, Console, ConsoleReply, Done, Need, Out, Role, Rou
 use crate::fleet_x509::{der, Curve, Key};
 use crate::log::{Fields, Level};
 use crate::meet_json::{dumps, dumps_compact, iso_date, iso_utc, printable, squash, str_or, truthy};
-use crate::meet_x509::Cert;
+use crate::console_cutover as ic;
+use crate::meet_org_policy::day_words;
+use crate::meet_x509::{Cert, Crl};
 
 type Obj = Map<String, Value>;
 /// Unix seconds as a float (Python's time.time()); tests pass a fixed one.
@@ -115,14 +125,20 @@ const JSON_TYPE: &str = "application/json; charset=utf-8";
 const HTML: &[u8] = include_bytes!("../console/meet-account/account.html");
 const JS: &[u8] = include_bytes!("../console/meet-account/account.js");
 const CSS: &[u8] = include_bytes!("../console/meet-account/account.css");
-/// Exactly these paths, no query string; one page for both, account.js reads the mode from the path.
-const PAGES: [(&str, &[u8], &str); 4] = [
+/// Exactly these paths, no query string; one page for all three, account.js reads the mode from the path.
+const PAGES: [(&str, &[u8], &str); 5] = [
     ("/meet/join", HTML, "text/html; charset=utf-8"),
     ("/meet/signin", HTML, "text/html; charset=utf-8"),
+    (CONNECT_PAGE, HTML, "text/html; charset=utf-8"),
     ("/meet/static/account.js", JS, "text/javascript; charset=utf-8"),
     ("/meet/static/account.css", CSS, "text/css; charset=utf-8"),
 ];
-const PUBLIC_ROUTES: [&str; 3] = ["/meet/api/join/info", "/meet/api/join", "/meet/api/signin"];
+/// IC-1 4.6: the web page that connects a password account to the organization's identity provider.
+const CONNECT_PAGE: &str = "/meet/connect";
+/// IC-1 4.3: the password proof; 4.6: what the connect and sign-in pages read of an open cutover.
+const MERGE_PROOF: &str = "/meet/api/merge/proof";
+const CONNECT_INFO: &str = "/meet/api/connect/info";
+const PUBLIC_ROUTES: [&str; 5] = ["/meet/api/join/info", "/meet/api/join", "/meet/api/signin", MERGE_PROOF, CONNECT_INFO];
 
 const fn admin_post(path: &'static str, action: &'static str, target: &'static str, keys: &'static [&'static str]) -> RouteSpec {
     RouteSpec { method: "POST", path, role: Role::Admin, action, target, stepup: false, need: Need::Any, security: false, keys, body_max: crate::console::BODY_MAX }
@@ -135,7 +151,14 @@ const BRAND_LOGO: &str = "/meet/brand/logo";
 /// The admin routes (after /console/api/), fleet console only; admins as the Meet console asked, no step-up. The TH-1
 /// brand rows (the console's own copy for the account pages; the Branding page then sends the same change to each
 /// Meeting Hub relay through the proxy) take a step-up like the relays' own `meet/brand` rows.
-pub static ROUTES: [RouteSpec; 10] = [
+/// IC-1 5.3 to 5.6 and 7.1: the bulk merge and the export. The export takes a step-up, so it is a POST (the console
+/// reads a step-up only from a POST body and audits only POSTs).
+pub static ROUTES: [RouteSpec; 15] = [
+    RouteSpec { method: "GET", path: "meet/accounts/merge/preview", role: Role::Admin, action: "", target: "-", stepup: false, need: Need::Any, security: false, keys: &[], body_max: 0 },
+    RouteSpec { method: "POST", path: "meet/accounts/merge/approve", role: Role::Admin, action: "meet.account.merge.approve", target: "provider", stepup: true, need: Need::Any, security: false, keys: &["org", "provider", "snapshot", "count"], body_max: 4096 },
+    RouteSpec { method: "POST", path: "meet/accounts/merge/link", role: Role::Admin, action: "meet.account.merge.link", target: "username", stepup: true, need: Need::Any, security: false, keys: &["org", "provider", "snapshot", "username", "sub"], body_max: 4096 },
+    RouteSpec { method: "GET", path: "meet/accounts/merge/results", role: Role::Admin, action: "", target: "-", stepup: false, need: Need::Any, security: false, keys: &[], body_max: 0 },
+    RouteSpec { method: "POST", path: "meet/accounts/export", role: Role::Admin, action: "meet.account.export", target: "format", stepup: true, need: Need::Any, security: false, keys: &["format", "which", "org"], body_max: 1024 },
     RouteSpec { method: "GET", path: "meet/accounts/brand", role: Role::Admin, action: "", target: "-", stepup: false, need: Need::Any, security: false, keys: &[], body_max: 0 },
     RouteSpec { method: "POST", path: "meet/accounts/brand", role: Role::Admin, action: "meet.brand.set", target: "-", stepup: true, need: Need::Any, security: false, keys: &crate::meet_brand::FIELD_KEYS, body_max: 4096 },
     RouteSpec { method: "POST", path: "meet/accounts/brand/logo", role: Role::Admin, action: "meet.brand.logo", target: "-", stepup: true, need: Need::Any, security: false, keys: &crate::meet_brand::LOGO_KEYS, body_max: crate::meet_brand::LOGO_BODY_MAX },
@@ -158,10 +181,17 @@ pub struct Refusal {
     pub message: String,
     pub retry_after: Option<i64>,
     pub state: bool,
+    /// IC-1 4.3, 6.3, 6.4: the answer carries `use_sso: true` (the clients then offer "Sign in with <org>").
+    pub use_sso: bool,
 }
 
 fn refuse(status: u16, message: impl Into<String>) -> Refusal {
-    Refusal { status, message: message.into(), retry_after: None, state: false }
+    Refusal { status, message: message.into(), retry_after: None, state: false, use_sso: false }
+}
+
+/// A refusal whose clients switch to "Sign in with <org>".
+fn refuse_sso(status: u16, message: impl Into<String>) -> Refusal {
+    Refusal { use_sso: true, ..refuse(status, message) }
 }
 
 fn state_failed(why: impl Into<String>) -> Refusal {
@@ -175,7 +205,7 @@ impl Refusal {
             return ApiError::of("write-failed");
         }
         let code = match self.status {
-            400 => "invalid",
+            400 | 403 => "invalid",
             404 => "not-found",
             409 => "exists",
             429 => "rate",
@@ -1176,6 +1206,13 @@ pub trait Host: Send + Sync {
     fn mail_on(&self) -> bool;
     fn send_mail(&self, kind: &str, to: &str, subject: &str, body: &str) -> Result<(), String>;
     fn log(&self, event: &str, why: &str);
+    /// The org Meet CA the fleet console holds (DER) and its newest CRL (PEM), when it holds one (IC-1 6.7: policies
+    /// an intermediate signed need the root's CRL).
+    fn meet_root(&self) -> Option<(Vec<u8>, Option<String>)>;
+    /// The public URL of the org's SSO service for a provider (Settings, API), for the connect page (IC-1 4.6).
+    fn sso_url(&self, org: &str, provider: &str) -> Option<String>;
+    /// The console runs the High profile (IC-1 5.4, D5: an explicit link then needs a second administrator).
+    fn profile_high(&self) -> bool;
 }
 
 struct ConsoleHost(Weak<Console>);
@@ -1204,6 +1241,18 @@ impl Host for ConsoleHost {
             c.logger.ops(event, &Fields::new().with("why", why), Level::Warn);
         }
     }
+
+    fn meet_root(&self) -> Option<(Vec<u8>, Option<String>)> {
+        self.0.upgrade()?.fleet()?.meet_root()
+    }
+
+    fn sso_url(&self, org: &str, provider: &str) -> Option<String> {
+        self.0.upgrade()?.fleet()?.api.sso_url(org, provider)
+    }
+
+    fn profile_high(&self) -> bool {
+        self.0.upgrade().is_some_and(|c| c.profile_high())
+    }
 }
 
 // ── The service ─────────────────────────────────────────────────────────────────────────────────────────────
@@ -1218,6 +1267,8 @@ pub struct Parts {
     pub device_key: Option<Key>,
     pub testflight: Option<TestFlight>,
     pub files_secret: Option<Vec<u8>>,
+    /// The release gates held `verified` (IC-1 11); None: this build's (`meet_org_policy::RELAY_GATES`).
+    pub gates: Option<Vec<String>>,
 }
 
 /// One waiting request the relay lists.
@@ -1266,6 +1317,24 @@ pub struct Accounts {
     approve_mu: Mutex<()>,
     clock: Clock,
     runtime: Option<tokio::runtime::Handle>,
+    /// IC-1 11: the release gates held verified.
+    gates: Vec<String>,
+    /// IC-1 6.7: when the relay was last asked for each org's policy.
+    policy_asked: Mutex<HashMap<String, f64>>,
+    /// IC-1 8.2: the orgs whose full account set the signer took since the console started.
+    sets_sent: Mutex<HashSet<String>>,
+}
+
+/// An org's open or ended cutover as the console acts on it (IC-1 6).
+struct OrgCut {
+    org: String,
+    /// `<org>`: the policy's label.
+    label: String,
+    cut: ic::Cutover,
+    /// `<idp>`: the names of the cutover's providers.
+    idp: String,
+    /// ID-1 3.8: a lowering is pending (D8 keeps the hashes then).
+    lowering: bool,
 }
 
 /// The fleet console's service: settings from console.json, secrets unsealed, the approval loop started when
@@ -1306,6 +1375,8 @@ pub fn attach(console: &Arc<Console>) {
     if let Some(s) = &a.settings {
         if s.enabled() || !s.auto_approve.is_empty() {
             a.start_loop();
+            // IC-1 8.2: the full account set of every org the console administers, soon after every start
+            a.after(Duration::from_secs(1));
             let f = Fields::new().with("base", s.account_base.as_str()).with("autoApprove", s.auto_approve.len());
             console.logger.ops("meet.accounts.on", &f, Level::Info);
         }
@@ -1332,6 +1403,9 @@ impl Accounts {
             approve_mu: Mutex::new(()),
             clock,
             runtime,
+            gates: parts.gates.unwrap_or_else(|| crate::meet_org_policy::RELAY_GATES.iter().map(|g| (*g).to_owned()).collect()),
+            policy_asked: Mutex::new(HashMap::new()),
+            sets_sent: Mutex::new(HashSet::new()),
         }
     }
 
@@ -1602,6 +1676,11 @@ impl Accounts {
             } else {
                 continue;
             };
+            // IC-1 6.5: the signer refuses a password-born renewal of a merged person, and every one after the end,
+            // whatever approves it; the device continues through the identity provider instead
+            if item.kind == "renew" && self.renewal_refused(&item.principal) {
+                continue;
+            }
             let target = format!("{}:{}", item.kind, item.id);
             if let Err(e) = self.approve(&item, reason) {
                 self.host.audit(Entry { actor: by, action: "meet.account.auto-approve", target: &target, result: "failed", ip: None, detail: json!({ "principal": item.principal, "username": username, "error": e.message }) });
@@ -1627,6 +1706,7 @@ impl Accounts {
         if let Err(e) = self.auto_approve_once() {
             self.host.log("meet.accounts.auto-approve-failed", &e.message);
         }
+        self.cutover_pass();
     }
 
     fn after(self: &Arc<Self>, delay: Duration) {
@@ -1693,14 +1773,16 @@ impl Accounts {
     }
 
     /// Accept an invite: a new account with the chosen username and password, or, for a reset, the account's new
-    /// password (the username stays). The invite is used up only when this succeeds.
+    /// password (the username stays). The invite is used up only when this succeeds. IC-1 8.2: a new account of an
+    /// org is ready only once the signer took the org's account set; until then the invite stays, the account row is
+    /// kept (`set_pending`) and the same link finishes it. IC-1 6.4: refused after the org's cutover ended.
     pub fn join(&self, b: &Obj, address: &str) -> Result<Value, Refusal> {
         self.limits.hit(address, self.now())?;
         let (username, email) = self.store.read(|d| {
             let (_, row) = self.invite_row(d, b.get("token"))?;
             let email = str_or(row.get("email"));
             let owner = account_named(d, &email);
-            if !owner.is_empty() && !truthy(row.get("reset")) {
+            if !owner.is_empty() && !truthy(row.get("reset")) && !set_pending(d, &owner) {
                 return Err(refuse(409, "You have an account already. Sign in, or ask your administrator to reset your password."));
             }
             let username = if owner.is_empty() { check_username(b.get("username"))? } else { owner.clone() };
@@ -1709,34 +1791,61 @@ impl Accounts {
             }
             Ok((username, email))
         })?;
+        if let Some(c) = self.cutover_of(&email).filter(|c| c.cut.ended(self.now() as i64)) {
+            self.host.audit(Entry { actor: &username, action: "meet.account.join", target: &email, result: "refused", ip: Some(address), detail: json!({ "error": "cutover ended" }) });
+            return Err(ended(&c));
+        }
         let password = check_password(b.get("password"), &username, &email)?;
         let pw = hash_password(&password)?;
         let now = self.now();
-        let (out, email, reset) = self.store.edit(|d| {
+        let needs_set = !self.org_of(&email).is_empty();
+        let lowered = self.cutover_of(&email).is_none();
+        let (out, email, reset, invite) = self.store.edit(|d| {
             let (h, row) = self.invite_row(d, b.get("token"))?;
-            take(table_mut(d, "account_invites"), &h);
             let email = str_or(row.get("email"));
             let owner = account_named(d, &email);
             let reset = truthy(row.get("reset"));
+            let pending = set_pending(d, &owner);
+            // a new account (or one the signer has not taken yet) keeps its invite until the account set is taken
+            let keep = needs_set && !reset && (owner.is_empty() || pending);
+            if !keep {
+                take(table_mut(d, "account_invites"), &h);
+            }
             let accounts = table_mut(d, "accounts");
-            if !owner.is_empty() && reset && owner == username {
+            if !owner.is_empty() && owner == username && (reset || pending) {
                 if let Some(a) = accounts.get_mut(&owner).and_then(Value::as_object_mut) {
                     a.insert("pw".into(), Value::from(pw.as_str()));
                     a.insert("failures".into(), Value::from(0));
                     a.insert("locked_until".into(), Value::from(0));
+                    // IC-1 6.6: after a lowering removed the cutover, a merged account's reset gives it a password again
+                    if lowered {
+                        a.retain(|k, _| k != "merged" && k != "pw_deleted");
+                    }
                 }
             } else if !owner.is_empty() || accounts.contains_key(&username) {
                 return Err(refuse(409, "That username is taken. Choose another one."));
             } else {
                 let by = if truthy(row.get("by")) { str_or(row.get("by")) } else { String::new() };
-                accounts.insert(
-                    username.clone(),
-                    json!({ "username": username, "email": row.get("email"), "name": row.get("name"), "pw": pw, "created": now, "by": by, "last_signin": 0, "failures": 0, "locked_until": 0 }),
-                );
+                let mut acct = json!({ "username": username, "email": row.get("email"), "name": row.get("name"), "pw": pw, "created": now, "by": by, "last_signin": 0, "failures": 0, "locked_until": 0 });
+                if keep {
+                    acct["set_pending"] = Value::Bool(true);
+                }
+                accounts.insert(username.clone(), acct);
             }
             let acct = accounts.get(&username).cloned().unwrap_or(Value::Null);
-            Ok((json!({ "ok": true, "username": username, "name": acct.get("name"), "email": acct.get("email"), "org": self.org() }), email, reset))
+            Ok((json!({ "ok": true, "username": username, "name": acct.get("name"), "email": acct.get("email"), "org": self.org() }), email, reset, keep.then_some(h)))
         })?;
+        // IC-1 8.2: "Your account is ready" waits for the signer to take the org's account set
+        if let Some(h) = invite {
+            if let Err(e) = self.send_account_set(&self.org_of(&email)) {
+                self.host.audit(Entry { actor: &username, action: "meet.account.join", target: &email, result: "failed", ip: Some(address), detail: json!({ "reset": reset, "error": "account set", "why": e.message }) });
+                return Err(refuse(503, ic::SET_UNREACHABLE));
+            }
+            self.store.edit(|d| {
+                take(table_mut(d, "account_invites"), &h);
+                Ok(())
+            })?;
+        }
         self.host.audit(Entry { actor: &username, action: "meet.account.join", target: &email, result: "ok", ip: Some(address), detail: json!({ "reset": reset }) });
         Ok(out)
     }
@@ -1758,34 +1867,28 @@ impl Accounts {
         if label.chars().count() > ACCOUNT_LABEL_MAX || !printable(&label) {
             return Err(refuse(400, format!("The device name can have {ACCOUNT_LABEL_MAX} characters at most.")));
         }
-        let who: String = str_or(b.get("username")).trim().to_lowercase().chars().take(254).collect();
         let now = self.now();
-        let (key, acct) = self.store.read(|d| {
-            let key = if who.is_empty() {
-                String::new()
-            } else if who.contains('@') {
-                account_named(d, &who)
-            } else if table(d, "accounts").get(&who).is_some_and(Value::is_object) {
-                who.clone()
-            } else {
-                String::new()
-            };
-            let acct = (!key.is_empty()).then(|| table(d, "accounts").get(&key).cloned()).flatten();
-            Ok((key, acct))
-        })?;
+        let (key, acct) = self.lookup(b.get("username"))?;
         let email = acct.as_ref().map(|a| str_or(a.get("email"))).unwrap_or_default();
-        if let Some(a) = &acct {
-            let until = num(a.get("locked_until"));
-            if until > now {
-                let wait = (until - now) as i64 + 1;
-                self.host.audit(Entry { actor: &key, action: "meet.account.signin", target: &email, result: "refused", ip: Some(address), detail: json!({ "error": "locked", "platform": platform }) });
-                return Err(Refusal { retry_after: Some(wait), ..refuse(423, format!("Too many wrong passwords: this account is locked for {} minutes. Try again later.", (wait + 59) / 60)) });
-            }
+        let detail = json!({ "platform": platform });
+        if let Some(r) = self.locked(&key, &email, acct.as_ref(), "meet.account.signin", &detail, address) {
+            return Err(r);
+        }
+        // IC-1 6.4: after the end every hash is unusable (an unknown username hears the console's own org)
+        let org = if acct.is_some() { self.org_of(&email) } else { self.home_org() };
+        if let Some(c) = self.cutover_in(&org).filter(|c| c.cut.ended(now as i64)) {
+            self.host.audit(Entry { actor: &key, action: "meet.account.signin", target: &email, result: "refused", ip: Some(address), detail: json!({ "error": "cutover ended", "platform": platform }) });
+            return Err(ended(&c));
+        }
+        // IC-1 6.3, D7: a merged person signs in with the organization (the hash is gone)
+        if acct.as_ref().is_some_and(merged) {
+            self.host.audit(Entry { actor: &key, action: "meet.account.signin", target: &email, result: "refused", ip: Some(address), detail: json!({ "error": "merged", "platform": platform }) });
+            return Err(refuse_sso(409, ic::fill(ic::SIGNIN_MERGED, &[("<org>", &self.label_of(&org))])));
         }
         let stored = acct.as_ref().and_then(|a| a.get("pw")).and_then(Value::as_str).map(str::to_owned);
         let good = verify_password(b.get("password"), stored.as_deref());
         let Some(acct) = acct.filter(|_| good) else {
-            self.signin_failed(&key, &platform, address)?;
+            self.password_failed(&key, "meet.account.signin", &detail, address)?;
             return Err(refuse(401, SIGNIN_WRONG));
         };
         let name = str_or(acct.get("name"));
@@ -1819,11 +1922,42 @@ impl Accounts {
         Ok(json!({ "ok": true, "code": seed.code, "name": acct.get("name"), "email": acct.get("email"), "approval": mode, "expires": seed.expires }))
     }
 
-    /// A wrong password counts against the account (`ACCOUNT_FAILURES` lock it for `ACCOUNT_LOCK` seconds); an
-    /// unknown username is audited without what was typed.
-    fn signin_failed(&self, key: &str, platform: &str, address: &str) -> Result<(), Refusal> {
+    /// The account a username or email names: (its username, its row); ("", None) for none.
+    fn lookup(&self, typed: Option<&Value>) -> Result<(String, Option<Value>), Refusal> {
+        let who: String = str_or(typed).trim().to_lowercase().chars().take(254).collect();
+        self.store.read(|d| {
+            let key = if who.is_empty() {
+                String::new()
+            } else if who.contains('@') {
+                account_named(d, &who)
+            } else if table(d, "accounts").get(&who).is_some_and(Value::is_object) {
+                who.clone()
+            } else {
+                String::new()
+            };
+            let acct = (!key.is_empty()).then(|| table(d, "accounts").get(&key).cloned()).flatten();
+            Ok((key, acct))
+        })
+    }
+
+    /// The 423 of a locked account, audited under `action` with `detail`.
+    fn locked(&self, key: &str, email: &str, acct: Option<&Value>, action: &'static str, detail: &Value, address: &str) -> Option<Refusal> {
+        let until = num(acct?.get("locked_until"));
+        let now = self.now();
+        if until <= now {
+            return None;
+        }
+        let wait = (until - now) as i64 + 1;
+        self.host.audit(Entry { actor: key, action, target: email, result: "refused", ip: Some(address), detail: with_error("locked", detail) });
+        Some(Refusal { retry_after: Some(wait), ..refuse(423, format!("Too many wrong passwords: this account is locked for {} minutes. Try again later.", (wait + 59) / 60)) })
+    }
+
+    /// A wrong password counts against the account (`ACCOUNT_FAILURES` lock it for `ACCOUNT_LOCK` seconds), whether
+    /// it came to sign in or for a merge proof (IC-1 4.3: the same limiter, counter, lock and words); an unknown
+    /// username is audited without what was typed.
+    fn password_failed(&self, key: &str, action: &'static str, detail: &Value, address: &str) -> Result<(), Refusal> {
         if key.is_empty() {
-            self.host.audit(Entry { actor: "", action: "meet.account.signin", target: "", result: "refused", ip: Some(address), detail: json!({ "error": "unknown username or email", "platform": platform }) });
+            self.host.audit(Entry { actor: "", action, target: "", result: "refused", ip: Some(address), detail: with_error("unknown username or email", detail) });
             return Ok(());
         }
         let now = self.now();
@@ -1841,7 +1975,7 @@ impl Accounts {
         })?;
         if let Some((email, locked)) = noted {
             let error = if locked { "wrong password, locked" } else { "wrong password" };
-            self.host.audit(Entry { actor: key, action: "meet.account.signin", target: &email, result: "refused", ip: Some(address), detail: json!({ "error": error, "platform": platform }) });
+            self.host.audit(Entry { actor: key, action, target: &email, result: "refused", ip: Some(address), detail: with_error(error, detail) });
         }
         Ok(())
     }
@@ -1872,8 +2006,20 @@ impl Accounts {
         if (page.is_none() && route.is_none()) || !query.is_empty() || !fragment.is_empty() {
             return unknown();
         }
-        if let Some(&(_, bytes, ctype)) = page {
-            return Some(public_reply(200, ctype, bytes.to_vec(), "no-cache", None));
+        if let Some(&(p, bytes, ctype)) = page {
+            let mut reply = public_reply(200, ctype, bytes.to_vec(), "no-cache", None);
+            // IC-1 4.6: the connect page also reaches the SSO services of the open cutovers (connect-src only)
+            if p == CONNECT_PAGE {
+                let origins: BTreeSet<String> = self.connect_providers().iter().filter_map(|x| x.get("sso").and_then(Value::as_str).map(str::to_owned)).collect();
+                if !origins.is_empty() {
+                    let extra: Vec<&str> = origins.iter().map(String::as_str).collect();
+                    let csp = CSP.replace("connect-src 'self'", &format!("connect-src 'self' {}", extra.join(" ")));
+                    for h in reply.headers.iter_mut().filter(|h| h.0 == "Content-Security-Policy") {
+                        h.1 = csp.clone();
+                    }
+                }
+            }
+            return Some(reply);
         }
         Some(self.public_post(path, r))
     }
@@ -1890,6 +2036,8 @@ impl Accounts {
         let result = match path {
             "/meet/api/join/info" => self.join_info(&body, &address),
             "/meet/api/join" => self.join(&body, &address),
+            MERGE_PROOF => self.merge_proof(&body, &address),
+            CONNECT_INFO => self.connect_info(&address),
             _ => self.signin(&body, &address),
         };
         match result {
@@ -1920,6 +2068,11 @@ impl Accounts {
             "meet/accounts/remove" => self.remove(&b).map(done),
             "meet/accounts/approval" => self.set_approval(&b).map(done),
             "meet/accounts/unlock" => self.unlock(&b).map(done),
+            "meet/accounts/merge/preview" => self.merge_preview(&b).map(|v| Done::plain(Out::ok(v))),
+            "meet/accounts/merge/approve" => self.merge_approve(&b).map(done),
+            "meet/accounts/merge/link" => self.merge_link(&b).map(done),
+            "meet/accounts/merge/results" => self.merge_results(&str_or(b.get("org"))).map(|v| Done::plain(Out::ok(v))),
+            "meet/accounts/export" => self.export(&b),
             _ => Err(refuse(404, "There is no such page.")),
         }
         .map_err(Refusal::api)
@@ -1988,7 +2141,7 @@ impl Accounts {
                 .filter(|(_, a)| a.is_object())
                 .map(|(u, a)| {
                     let until = num(a.get("locked_until"));
-                    json!({ "username": u, "name": a.get("name").cloned().unwrap_or_else(|| Value::from("")), "email": a.get("email").cloned().unwrap_or_else(|| Value::from("")), "created": a.get("created").cloned().unwrap_or(Value::from(0)), "by": a.get("by").cloned().unwrap_or_else(|| Value::from("")), "last_signin": a.get("last_signin").cloned().unwrap_or(Value::from(0)), "locked": until > now, "locked_until": if truthy(a.get("locked_until")) { a.get("locked_until").cloned().unwrap_or(Value::from(0)) } else { Value::from(0) } })
+                    json!({ "username": u, "name": a.get("name").cloned().unwrap_or_else(|| Value::from("")), "email": a.get("email").cloned().unwrap_or_else(|| Value::from("")), "created": a.get("created").cloned().unwrap_or(Value::from(0)), "by": a.get("by").cloned().unwrap_or_else(|| Value::from("")), "last_signin": a.get("last_signin").cloned().unwrap_or(Value::from(0)), "locked": until > now, "locked_until": if truthy(a.get("locked_until")) { a.get("locked_until").cloned().unwrap_or(Value::from(0)) } else { Value::from(0) }, "merged": a.get("merged").and_then(|m| m.get("at")).cloned().unwrap_or(Value::Null), "merging": a.get("merging").is_some_and(Value::is_object) })
                 })
                 .collect();
             let invites: Vec<Value> = table(d, "account_invites")
@@ -2007,6 +2160,7 @@ impl Accounts {
             "approval": mode, "accounts": accounts, "invites": invites,
             "relay": { "configured": self.relay.is_some() && self.device_key.is_some() && self.root.is_some(), "name": s.relay_name },
             "testflight": { "on": self.testflight.is_some() }, "autoApprove": s.auto_approve,
+            "cutovers": self.cutover_views(), "exportFormats": ic::export_formats(&|g| self.gate_on(g)),
         }))
     }
 
@@ -2096,6 +2250,10 @@ impl Accounts {
         if email == self.console_email() {
             return Err(refuse(400, "That address is the console itself."));
         }
+        // IC-1 6.3: from the start of the org's cutover new people are added at the identity provider
+        if let Some(c) = self.cutover_of(&email).filter(|c| c.cut.started(self.now() as i64)) {
+            return Err(refuse(403, ic::fill(ic::INVITE_REFUSED, &[("<org>", &c.label), ("<idp>", &c.idp)])));
+        }
         let (token, expires) = self.store.edit(|d| {
             let owner = account_named(d, &email);
             if !owner.is_empty() {
@@ -2184,6 +2342,766 @@ impl Accounts {
     }
 }
 
+// ── IC-1a: the identity cutover (console_cutover) ───────────────────────────────────────────────────────────
+
+/// IC-1 6.7: the relay is asked for an org's policy at most this often; the pinned policy answers in between.
+const POLICY_EVERY: f64 = 60.0;
+const NO_TERMS: &str = "The console has not read the signer policy yet. Try again in a minute.";
+const SET_TOO_BIG: &str = "More than 20,000 accounts belong to this organization, more than one account set can list.";
+const EXPORT_TOO_BIG: &str = "More than 20,000 accounts would be exported. Export the accounts that are not connected.";
+const NO_PROVIDER: &str = "Choose one of the organization's identity providers.";
+const NO_ORG: &str = "Choose the organization.";
+const NO_DIRECTORY_USER: &str = "Choose an account of the directory list.";
+
+/// The account row is connected to the organization's sign-in (IC-1 4.3, 5.6).
+fn merged(a: &Value) -> bool {
+    a.get("merged").is_some_and(Value::is_object)
+}
+
+/// The account `username` waits for the signer to take its org's account set (IC-1 8.2).
+fn set_pending(d: &Obj, username: &str) -> bool {
+    !username.is_empty() && table(d, "accounts").get(username).is_some_and(|a| truthy(a.get("set_pending")))
+}
+
+/// An audit detail with `error` first, then `detail`'s fields.
+fn with_error(error: &str, detail: &Value) -> Value {
+    let mut o = Obj::new();
+    o.insert("error".into(), Value::from(error));
+    o.extend(detail.as_object().cloned().unwrap_or_default());
+    Value::Object(o)
+}
+
+/// IC-1 6.4: "Password sign-in ended on <date>. Sign in with <org>." with `use_sso`.
+fn ended(c: &OrgCut) -> Refusal {
+    refuse_sso(403, ic::fill(ic::ENDED, &[("<date>", &day_words(c.cut.end)), ("<org>", &c.label)]))
+}
+
+/// The org the root assigned an email's domain to ("" when none).
+fn org_in(terms: &crate::meet_org_policy::SignerTerms, email: &str) -> String {
+    email.rsplit_once('@').map(|(_, d)| terms.org_of(&d.to_lowercase())).unwrap_or_default()
+}
+
+/// `https://host[:port]` of an https URL, for a CSP source; None for anything else.
+fn origin_of(url: &str) -> Option<String> {
+    let rest = url.strip_prefix("https://")?;
+    let host = rest.split(['/', '?', '#']).next()?.to_lowercase();
+    (!host.is_empty() && host.bytes().all(|b| b.is_ascii_alphanumeric() || b".-:[]".contains(&b))).then(|| format!("https://{host}"))
+}
+
+/// What a bulk merge route works on: the org, its registry entry, the cutover naming it.
+struct MergeCtx {
+    org: String,
+    provider: String,
+    iss: String,
+    terms: crate::meet_org_policy::SignerTerms,
+    policy: Option<Obj>,
+    c: OrgCut,
+}
+
+impl Accounts {
+    fn gate_on(&self, id: &str) -> bool {
+        self.gates.iter().any(|g| g == id)
+    }
+
+    /// IC-1 11 and 3.5 step 1: G-IC-MERGE and G-IC-MERGE-<kind> verified, else `FEATURE_DISABLED`.
+    fn merge_gated(&self, org: &str, provider: &str) -> Result<(), Refusal> {
+        let kind = self.signer_terms().and_then(|t| t.provider(org, provider).map(|e| e.kind.clone())).unwrap_or_default();
+        if kind.is_empty() || !self.gate_on(ic::GATE_MERGE) || !self.gate_on(&format!("{}-{kind}", ic::GATE_MERGE)) {
+            return Err(refuse(403, ic::FEATURE_DISABLED));
+        }
+        Ok(())
+    }
+
+    /// A session with the relay, so its signer policy is known (nothing is sent while one is open).
+    fn hello_now(&self) {
+        if let Some(r) = &self.relay {
+            let (_, t) = r.using();
+            let _ = r.hello(&*t, &|| self.warn_not_admin());
+        }
+    }
+
+    /// The root's CRL, when the fleet console holds this root and the CRL is the root's (an intermediate's policy
+    /// needs it).
+    fn root_crl(&self) -> Option<Crl> {
+        let root = self.root.as_ref()?;
+        let (der, crl) = self.host.meet_root()?;
+        let held = Cert::from_der(&der)?;
+        let crl = Crl::from_pem(crl?.as_bytes())?;
+        (held.spki == root.spki && held.subject == root.subject && crl.issuer == root.subject && crl.signature_valid(&root.spki)).then_some(crl)
+    }
+
+    /// The org the root assigned an email's domain to ("" when none, or before the signer policy is known).
+    fn org_of(&self, email: &str) -> String {
+        self.signer_terms().map(|t| org_in(&t, email)).unwrap_or_default()
+    }
+
+    /// The orgs the console's Meet device administers: every org for a signer-policy admin, else those whose
+    /// `org_admins` list it.
+    fn console_orgs(&self) -> Vec<String> {
+        let Some(terms) = self.signer_terms() else { return Vec::new() };
+        let me = self.console_email();
+        let signer_admin = self.held_signer_policy().0.and_then(|p| p.get("admins").and_then(Value::as_array).map(|a| a.iter().any(|x| x.as_str() == Some(me.as_str())))).unwrap_or(false);
+        let mut orgs: Vec<String> = terms.org_domains.keys().filter(|o| signer_admin || terms.org_admins.get(o.as_str()).is_some_and(|a| a.contains(&me))).cloned().collect();
+        orgs.sort();
+        orgs
+    }
+
+    /// The one org the console administers, or "" (an unknown username then hears no org's cutover).
+    fn home_org(&self) -> String {
+        let mut orgs = self.console_orgs();
+        if orgs.len() == 1 { orgs.remove(0) } else { String::new() }
+    }
+
+    /// IC-1 6.7: the relay's policy of `org`, verified under the pinned Meet root, pinned when its `seq` is not below
+    /// the pin. No policy at the relay leaves the pin as it is.
+    fn refresh_policy(&self, org: &str, now: f64) -> Result<(), String> {
+        let answer = match self.relay_admin("GET", &format!("/v1/org/policy?org={}", quote(org, "")), None) {
+            Ok(a) => a,
+            Err(e) if e.status == 404 => return Ok(()),
+            Err(e) => return Err(e.message),
+        };
+        let root = self.root.as_ref().ok_or("the Meet root cannot be read")?;
+        let signer = answer.get("signer_policy").and_then(Value::as_object).ok_or("the relay sent no signer policy")?;
+        let crl = self.root_crl();
+        let v = crate::meet_org_policy::verify(answer.get("signed").unwrap_or(&Value::Null), root, signer, crl.as_ref(), "", now).map_err(|e| format!("the policy of {org} does not verify: {e:?}"))?;
+        if v.org != org {
+            return Err(format!("the relay sent the policy of {} for {org}", v.org));
+        }
+        let lowering = answer.get("pending_lowering").is_some_and(Value::is_object);
+        let same = self.store.read(|d| Ok(table(d, "policy_pin").get(org).is_some_and(|p| p.get("hash").and_then(Value::as_str) == Some(v.hash.as_str()) && truthy(p.get("lowering")) == lowering)));
+        if same.map_err(|e| e.message)? {
+            return Ok(());
+        }
+        self.store
+            .edit(|d| {
+                let pins = table_mut(d, "policy_pin");
+                if pins.get(org).and_then(|p| p.get("seq")).and_then(Value::as_i64).is_some_and(|s| s > v.seq) {
+                    return Ok(());
+                }
+                pins.insert(org.to_owned(), json!({ "seq": v.seq, "hash": v.hash, "policy": v.policy, "lowering": lowering }));
+                Ok(())
+            })
+            .map_err(|e| e.message)
+    }
+
+    /// IC-1 6.7: the org's pinned policy (asking the relay when due) and whether a lowering is pending. The console
+    /// never acts on a policy older than its pin; when the relay cannot answer, the pin stands.
+    fn org_policy(&self, org: &str) -> Option<(Obj, bool)> {
+        if org.is_empty() {
+            return None;
+        }
+        let now = self.now();
+        let due = {
+            let mut asked = self.policy_asked.lock();
+            let due = asked.get(org).is_none_or(|t| now - t >= POLICY_EVERY || now < *t);
+            if due {
+                asked.insert(org.to_owned(), now);
+            }
+            due
+        };
+        if due && self.relay.is_some() {
+            if let Err(why) = self.refresh_policy(org, now) {
+                self.host.log("meet.accounts.policy-refused", &why);
+            }
+        }
+        let pin = self.store.read(|d| Ok(table(d, "policy_pin").get(org).cloned())).ok().flatten()?;
+        Some((pin.get("policy")?.as_object()?.clone(), truthy(pin.get("lowering"))))
+    }
+
+    fn cutover_in(&self, org: &str) -> Option<OrgCut> {
+        let (policy, lowering) = self.org_policy(org)?;
+        let cut = ic::Cutover::of(&policy)?;
+        let label = policy.get("label").and_then(Value::as_str).filter(|l| !l.is_empty()).unwrap_or(org).to_owned();
+        let idp = cut.idp_words(self.signer_terms().as_ref(), org);
+        Some(OrgCut { org: org.to_owned(), label, cut, idp, lowering })
+    }
+
+    fn cutover_of(&self, email: &str) -> Option<OrgCut> {
+        self.cutover_in(&self.org_of(email))
+    }
+
+    /// `<org>` without a cutover: the pinned policy's label, else the org's id, else what people type.
+    fn label_of(&self, org: &str) -> String {
+        let pinned = self.store.read(|d| Ok(table(d, "policy_pin").get(org).and_then(|p| p.get("policy")).and_then(|p| p.get("label")).and_then(Value::as_str).map(str::to_owned))).ok().flatten();
+        pinned.filter(|l| !l.is_empty()).unwrap_or_else(|| if org.is_empty() { self.org() } else { org.to_owned() })
+    }
+
+    /// The console's own Meet device certificate as `identity_cutover.password_console` names a console; None when
+    /// the certificate does not read or is not the sealed key's.
+    fn own_key(&self) -> Option<ic::ConsoleKey> {
+        let cert = Cert::from_pem(&self.settings.as_ref()?.relay_cert_pem)?;
+        if self.device_key.as_ref()?.spki() != cert.spki {
+            return None;
+        }
+        Some(ic::ConsoleKey::of_cert(&cert, &self.console_email()))
+    }
+
+    /// IC-1 6.5: the signer refuses this principal's password-born renewals (merged, or the cutover ended).
+    fn renewal_refused(&self, principal: &str) -> bool {
+        if self.cutover_of(principal).is_some_and(|c| c.cut.ended(self.now() as i64)) {
+            return true;
+        }
+        self.store.read(|d| Ok(table(d, "accounts").get(&account_named(d, principal)).is_some_and(merged))).unwrap_or(false)
+    }
+
+    /// IC-1 8.2: the org's full account set (every account row's email in the org, locked and merged ones too),
+    /// signed with the console's Meet device key, to the signer through the relay. Its version is above every one the
+    /// console sent, and never below the clock, so a lost state file still sends a higher one.
+    fn send_account_set(&self, org: &str) -> Result<u64, Refusal> {
+        let terms = self.signer_terms().ok_or_else(|| refuse(503, NO_TERMS))?;
+        if org.is_empty() {
+            return Err(refuse(400, NO_ORG));
+        }
+        let key = self.device_key()?;
+        let cert_pem = self.settings.as_ref().map(|s| s.relay_cert_pem.clone()).unwrap_or_default();
+        let now = self.now() as i64;
+        let (principals, last) = self.store.read(|d| {
+            let principals: BTreeSet<String> = table(d, "accounts").values().filter_map(|a| a.get("email").and_then(Value::as_str)).map(str::to_lowercase).filter(|e| org_in(&terms, e) == org).collect();
+            Ok((principals, table(d, "account_sets").get(org).and_then(|s| s.get("version")).and_then(Value::as_u64).unwrap_or(0)))
+        })?;
+        if principals.len() > ic::ACCOUNTS_MAX {
+            return Err(refuse(409, SET_TOO_BIG));
+        }
+        let version = (last + 1).max(u64::try_from(now).unwrap_or(0));
+        let set = ic::account_set(org, version, now, &principals);
+        let bytes = ic::account_set_bytes(&set).ok_or_else(|| refuse(502, "The account set cannot be encoded."))?;
+        let sig = key.sign(&bytes).map_err(|e| refuse(502, e))?;
+        self.relay_admin("POST", "/v1/admin/account-set", Some(json!({ "set": set, "sig": crate::meet_json::b64(&sig), "cert_pem": cert_pem })))?;
+        self.store.edit(|d| {
+            table_mut(d, "account_sets").insert(org.to_owned(), json!({ "version": version, "count": principals.len(), "at": now }));
+            for a in table_mut(d, "accounts").values_mut().filter_map(Value::as_object_mut) {
+                if a.get("email").and_then(Value::as_str).is_some_and(|e| principals.contains(&e.to_lowercase())) {
+                    a.retain(|k, _| k != "set_pending");
+                }
+            }
+            Ok(())
+        })?;
+        self.sets_sent.lock().insert(org.to_owned());
+        Ok(version)
+    }
+
+    /// On every approval pass: IC-1 8.2, the full account set of each org the console administers once per start
+    /// (an empty one included) and again for accounts the signer has not taken; 5.6, merge results while connections
+    /// wait; D8, the unmerged hashes of an ended cutover deleted 30 days after its end unless a lowering is pending.
+    fn cutover_pass(&self) {
+        if self.relay.is_none() || self.device_key.is_none() {
+            return;
+        }
+        if self.signer_terms().is_none() {
+            self.hello_now();
+        }
+        let Some(terms) = self.signer_terms() else { return };
+        let (pending, merging): (BTreeSet<String>, BTreeSet<String>) = self
+            .store
+            .read(|d| {
+                let (mut pending, mut merging) = (BTreeSet::new(), BTreeSet::new());
+                for a in table(d, "accounts").values() {
+                    let org = a.get("email").and_then(Value::as_str).map(|e| org_in(&terms, e)).unwrap_or_default();
+                    if org.is_empty() {
+                        continue;
+                    }
+                    if truthy(a.get("set_pending")) {
+                        pending.insert(org.clone());
+                    }
+                    if a.get("merging").is_some_and(Value::is_object) {
+                        merging.insert(org);
+                    }
+                }
+                Ok((pending, merging))
+            })
+            .unwrap_or_default();
+        let sent = self.sets_sent.lock().clone();
+        let due: BTreeSet<String> = self.console_orgs().into_iter().filter(|o| !sent.contains(o)).chain(pending).collect();
+        for org in due {
+            if let Err(e) = self.send_account_set(&org) {
+                self.host.log("meet.accounts.account-set-failed", &format!("{org}: {}", e.message));
+            }
+        }
+        for org in merging {
+            if let Err(e) = self.merge_results(&org) {
+                self.host.log("meet.accounts.merge-results-failed", &format!("{org}: {}", e.message));
+            }
+        }
+        let now = self.now() as i64;
+        let pinned: Vec<String> = self.store.read(|d| Ok(table(d, "policy_pin").keys().cloned().collect())).unwrap_or_default();
+        for org in pinned {
+            let Some(c) = self.cutover_in(&org) else { continue };
+            if c.cut.ended(now) && now >= c.cut.end + ic::HASH_KEEP_AFTER_END && !c.lowering {
+                self.delete_hashes(&c, &terms);
+            }
+        }
+    }
+
+    /// D8: every remaining password hash of the org deleted (`pw_deleted` keeps when); audited with the count only.
+    fn delete_hashes(&self, c: &OrgCut, terms: &crate::meet_org_policy::SignerTerms) {
+        let now = self.now();
+        let deleted = self.store.edit(|d| {
+            let mut n = 0usize;
+            for a in table_mut(d, "accounts").values_mut().filter_map(Value::as_object_mut) {
+                let mine = a.get("email").and_then(Value::as_str).is_some_and(|e| org_in(terms, e) == c.org);
+                if mine && a.contains_key("pw") {
+                    a.retain(|k, _| k != "pw");
+                    a.insert("pw_deleted".into(), Value::from(now));
+                    n += 1;
+                }
+            }
+            Ok(n)
+        });
+        match deleted {
+            Ok(0) => {}
+            Ok(n) => self.host.audit(Entry { actor: "console", action: "meet.account.hash.delete", target: &c.org, result: "ok", ip: None, detail: json!({ "count": n, "end": c.cut.end }) }),
+            Err(e) => self.host.log("meet.accounts.state", &e.message),
+        }
+    }
+
+    /// IC-1 4.3 `POST /meet/api/merge/proof {username, password, ticket}`: the ticket checked, the console's own key
+    /// checked against the one the org approved, the password checked exactly as `signin` checks it, then a
+    /// 120-second password proof bound to the ticket, signed with the console's Meet device key. Audited without the
+    /// password or the proof's signature.
+    pub fn merge_proof(&self, b: &Obj, address: &str) -> Result<Value, Refusal> {
+        self.limits.hit(address, self.now())?;
+        self.refuse_government()?;
+        if self.signer_terms().is_none() {
+            self.hello_now();
+        }
+        let now = self.now() as i64;
+        let stale = || refuse(400, ic::TICKET_STALE);
+        let terms = self.signer_terms().ok_or_else(stale)?;
+        let root = self.root.as_ref().ok_or_else(stale)?;
+        let crl = self.root_crl();
+        let ticket = ic::verify_ticket(b.get("ticket").unwrap_or(&Value::Null), &ic::Trust { root, crl: crl.as_ref(), now }, &terms).ok_or_else(stale)?;
+        self.merge_gated(&ticket.org, &ticket.provider)?;
+        let cut = self.cutover_in(&ticket.org);
+        let label = cut.as_ref().map(|c| c.label.clone()).unwrap_or_else(|| self.label_of(&ticket.org));
+        let console = self.own_key();
+        if let Some(c) = &cut {
+            if console.as_ref() != Some(&c.cut.console) {
+                self.host.log("meet.accounts.key-not-approved", &format!("the console's Meet device key is not the password_console of {}", c.org));
+                return Err(refuse(503, ic::fill(ic::KEY_NOT_APPROVED, &[("<org>", &label)])));
+            }
+        }
+        let (key, acct) = self.lookup(b.get("username"))?;
+        let email = acct.as_ref().map(|a| str_or(a.get("email"))).unwrap_or_default();
+        let detail = json!({ "provider": ticket.provider, "ticket_sha256": ticket.sha256 });
+        if let Some(r) = self.locked(&key, &email, acct.as_ref(), "meet.account.merge.proof", &detail, address) {
+            return Err(r);
+        }
+        let stored = acct.as_ref().and_then(|a| a.get("pw")).and_then(Value::as_str).map(str::to_owned);
+        let good = verify_password(b.get("password"), stored.as_deref());
+        let Some(acct) = acct.filter(|_| good) else {
+            self.password_failed(&key, "meet.account.merge.proof", &detail, address)?;
+            return Err(refuse(401, SIGNIN_WRONG));
+        };
+        let refused = |why: &str, r: Refusal| {
+            self.host.audit(Entry { actor: &key, action: "meet.account.merge.proof", target: &email, result: "refused", ip: Some(address), detail: with_error(why, &detail) });
+            r
+        };
+        if email.to_lowercase() != ticket.principal {
+            return Err(refused("another person", refuse(403, ic::fill(ic::OTHER_PERSON, &[("<org>", &label)]))));
+        }
+        if merged(&acct) {
+            return Err(refused("merged", refuse_sso(409, ic::fill(ic::PROOF_MERGED, &[("<org>", &label)]))));
+        }
+        let kind = terms.provider(&ticket.org, &ticket.provider).map(|e| e.kind.clone()).unwrap_or_default();
+        let Some(c) = cut.filter(|c| c.cut.names(&ticket.provider)) else {
+            return Err(refused("no cutover", refuse(403, ic::fill(ic::NOT_MOVING, &[("<org>", &label), ("<idp>", crate::meet_org_policy::kind_name(&kind))]))));
+        };
+        if c.cut.ended(now) {
+            return Err(refused("cutover ended", ended(&c)));
+        }
+        let console = console.ok_or_else(|| refuse(503, ic::fill(ic::KEY_NOT_APPROVED, &[("<org>", &label)])))?;
+        let proof = ic::proof_for(&ticket, &console, now);
+        if !proof.as_object().is_some_and(|p| ic::proof_times_ok(p, &ticket.ticket, now)) {
+            return Err(refused("proof times", stale()));
+        }
+        let bytes = ic::password_proof_bytes(&proof).ok_or_else(stale)?;
+        let sig = self.device_key()?.sign(&bytes).map_err(|e| refuse(502, e))?;
+        self.store.edit(|d| {
+            if let Some(row) = table_mut(d, "accounts").get_mut(&key).and_then(Value::as_object_mut) {
+                row.insert("failures".into(), Value::from(0));
+                row.insert("locked_until".into(), Value::from(0));
+                row.insert("merging".into(), json!({ "provider": ticket.provider, "ticket_sha256": ticket.sha256, "at": now }));
+            }
+            Ok(())
+        })?;
+        self.host.audit(Entry { actor: &key, action: "meet.account.merge.proof", target: &email, result: "ok", ip: Some(address), detail: json!({ "username": key, "provider": ticket.provider, "ticket_sha256": ticket.sha256 }) });
+        let cert_pem = self.settings.as_ref().map(|s| s.relay_cert_pem.clone()).unwrap_or_default();
+        // `password_proof_sha256` spares the web page a CE-1 encoder for its submit proof (S); the SSO service and the
+        // signer compute it again from P
+        Ok(json!({ "ok": true, "password_proof": { "proof": proof, "sig": crate::meet_json::b64(&sig), "cert_pem": cert_pem }, "password_proof_sha256": sha256_hex(&bytes) }))
+    }
+
+    /// IC-1 4.6: the providers people can connect to now: every open cutover of an org the console administers, each
+    /// provider with the origin of its SSO service.
+    fn connect_providers(&self) -> Vec<Value> {
+        let now = self.now() as i64;
+        let terms = self.signer_terms();
+        let mut out = Vec::new();
+        for org in self.console_orgs() {
+            let Some(c) = self.cutover_in(&org).filter(|c| c.cut.started(now) && !c.cut.ended(now)) else { continue };
+            for id in &c.cut.providers {
+                let kind = terms.as_ref().and_then(|t| t.provider(&org, id)).map(|e| e.kind.clone()).unwrap_or_default();
+                let Some(url) = self.host.sso_url(&org, id) else { continue };
+                let Some(sso) = origin_of(&url) else { continue };
+                let base = url.trim_end_matches('/');
+                out.push(json!({ "org": org, "label": c.label, "provider": id, "name": crate::meet_org_policy::kind_name(&kind), "sso": sso, "sso_url": base, "end": c.cut.end, "end_words": day_words(c.cut.end) }));
+            }
+        }
+        out
+    }
+
+    /// `POST /meet/api/connect/info {}`: what the connect page and the sign-in page's "Connect your <org> account"
+    /// link read: the open cutovers' providers, or the 6.4 words once a cutover ended.
+    pub fn connect_info(&self, address: &str) -> Result<Value, Refusal> {
+        self.limits.hit(address, self.now())?;
+        let providers = self.connect_providers();
+        if providers.is_empty() {
+            let now = self.now() as i64;
+            if let Some(c) = self.console_orgs().iter().filter_map(|o| self.cutover_in(o)).find(|c| c.cut.ended(now)) {
+                return Err(ended(&c));
+            }
+            return Ok(json!({ "ok": true, "open": false }));
+        }
+        Ok(json!({ "ok": true, "open": true, "providers": providers }))
+    }
+
+    /// IC-1 6.3, 6.4 and 6.2: each cutover of an org the console administers, for the accounts page.
+    fn cutover_views(&self) -> Vec<Value> {
+        let Some(terms) = self.signer_terms() else { return Vec::new() };
+        let now = self.now() as i64;
+        let key = self.own_key();
+        let mut out = Vec::new();
+        for org in self.console_orgs() {
+            let Some(c) = self.cutover_in(&org) else { continue };
+            let people = self.org_people(&org, &terms);
+            let connected = people.iter().filter(|p| p.merged.is_some()).count();
+            let unmerged: Vec<&str> = people.iter().filter(|p| p.merged.is_none()).map(|p| p.username.as_str()).collect();
+            let date = day_words(c.cut.end);
+            let line = if c.cut.ended(now) {
+                ic::fill(ic::ENDED_LINE, &[("<n>", &ic::count_words(unmerged.len())), ("<idp>", &c.idp)])
+            } else {
+                ic::fill(ic::WINDOW_LINE, &[("<connected>", &ic::count_words(connected)), ("<total>", &ic::count_words(people.len())), ("<left>", &ic::count_words(unmerged.len())), ("<date>", &date)])
+            };
+            let key_ok = key.as_ref() == Some(&c.cut.console);
+            let providers: Vec<Value> = c
+                .cut
+                .providers
+                .iter()
+                .map(|id| {
+                    let kind = terms.provider(&org, id).map(|e| e.kind.as_str()).unwrap_or("");
+                    json!({ "id": id, "name": crate::meet_org_policy::kind_name(kind), "gate": self.merge_gated(&org, id).is_ok() })
+                })
+                .collect();
+            out.push(json!({
+                "org": org, "label": c.label, "providers": providers, "start": c.cut.start, "end": c.cut.end, "end_words": date,
+                "ended": c.cut.ended(now), "line": line, "connected": connected, "total": people.len(),
+                "unmerged": if c.cut.ended(now) { unmerged } else { Vec::new() },
+                "key_ok": key_ok, "key_words": if key_ok { String::new() } else { ic::fill(ic::KEY_NOT_YET, &[("<org>", &c.label)]) },
+                "lowering": c.lowering,
+            }));
+        }
+        out
+    }
+
+    /// The password accounts of `org` as the preview and the export see them.
+    fn org_people(&self, org: &str, terms: &crate::meet_org_policy::SignerTerms) -> Vec<ic::Person> {
+        self.store
+            .read(|d| {
+                Ok(table(d, "accounts")
+                    .iter()
+                    .filter_map(|(u, a)| {
+                        let email = a.get("email")?.as_str()?.to_lowercase();
+                        (org_in(terms, &email) == org).then(|| ic::Person {
+                            username: u.clone(),
+                            name: str_or(a.get("name")),
+                            merged: a.get("merged").filter(|m| m.is_object()).map(|m| (str_or(m.get("provider")), str_or(m.get("sub")), num(m.get("at")) as i64)),
+                            email,
+                        })
+                    })
+                    .collect())
+            })
+            .unwrap_or_default()
+    }
+
+    /// 3.5 step 7: the principals of `org` that need a second administrator (signer-policy admins, `org_admins`, the
+    /// org policy's `admins` and `archive_reviewers`).
+    fn privileged(&self, org: &str, policy: Option<&Obj>) -> BTreeSet<String> {
+        let mut out = BTreeSet::new();
+        let mut add = |list: Option<&Value>| {
+            for x in list.and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str) {
+                out.insert(x.to_lowercase());
+            }
+        };
+        add(self.held_signer_policy().0.as_ref().and_then(|p| p.get("admins")));
+        if let Some(p) = policy {
+            add(p.get("admins"));
+            add(p.get("archive_reviewers"));
+        }
+        if let Some(l) = self.signer_terms().and_then(|t| t.org_admins.get(org).cloned()) {
+            out.extend(l.into_iter().map(|x| x.to_lowercase()));
+        }
+        out
+    }
+
+    /// A bulk merge route's org (the console's own when one), provider and cutover; the merge gates first.
+    fn merge_ctx(&self, b: &Obj) -> Result<MergeCtx, Refusal> {
+        if self.signer_terms().is_none() {
+            self.hello_now();
+        }
+        let terms = self.signer_terms().ok_or_else(|| refuse(503, NO_TERMS))?;
+        let org = match str_or(b.get("org")).trim().to_lowercase() {
+            o if o.is_empty() => self.home_org(),
+            o => o,
+        };
+        if org.is_empty() {
+            return Err(refuse(400, NO_ORG));
+        }
+        let provider = str_or(b.get("provider")).trim().to_lowercase();
+        let iss = terms.provider(&org, &provider).map(|e| e.iss.clone()).ok_or_else(|| refuse(400, NO_PROVIDER))?;
+        self.merge_gated(&org, &provider)?;
+        let policy = self.org_policy(&org).map(|p| p.0);
+        let c = self.cutover_in(&org).filter(|c| c.cut.names(&provider)).ok_or_else(|| {
+            let kind = terms.provider(&org, &provider).map(|e| e.kind.as_str()).unwrap_or("");
+            refuse(403, ic::fill(ic::NOT_MOVING, &[("<org>", &self.label_of(&org)), ("<idp>", crate::meet_org_policy::kind_name(kind))]))
+        })?;
+        Ok(MergeCtx { org, provider, iss, terms, policy, c })
+    }
+
+    fn idp_of(&self, x: &MergeCtx) -> &'static str {
+        crate::meet_org_policy::kind_name(x.terms.provider(&x.org, &x.provider).map(|e| e.kind.as_str()).unwrap_or(""))
+    }
+
+    /// 5.2: every page of the newest snapshot the relay keeps, each checked (signature, chain, registry serial).
+    fn directory(&self, x: &MergeCtx) -> Result<ic::Directory, Refusal> {
+        let none = || refuse(404, ic::fill(ic::NO_DIRECTORY, &[("<idp>", self.idp_of(x))]));
+        let root = self.root.as_ref().ok_or_else(|| refuse(502, "The Meet root cannot be read."))?;
+        let get = |page: i64| -> Result<Value, Refusal> {
+            let path = format!("/v1/admin/merge/directory?org={}&provider={}&page={page}", quote(&x.org, ""), quote(&x.provider, ""));
+            match self.relay_admin("GET", &path, None) {
+                Ok(a) => a.get("page").filter(|p| p.is_object()).cloned().ok_or_else(none),
+                Err(e) if e.status == 404 => Err(none()),
+                Err(e) => Err(e),
+            }
+        };
+        let first = get(1)?;
+        let pages = first.get("page").and_then(|p| p.get("pages")).and_then(Value::as_i64).filter(|n| (1..=crate::meet_org_policy::DIRECTORY_PAGES_MAX).contains(n)).ok_or_else(none)?;
+        let mut wires = vec![first];
+        for n in 2..=pages {
+            wires.push(get(n)?);
+        }
+        let crl = self.root_crl();
+        let trust = ic::Trust { root, crl: crl.as_ref(), now: self.now() as i64 };
+        ic::directory_of(&wires, &trust, &x.terms, &x.org, &x.provider).ok_or_else(|| {
+            self.host.log("meet.accounts.directory-refused", &format!("a directory page of {} {} did not verify; it was not used", x.org, x.provider));
+            none()
+        })
+    }
+
+    fn preview_of(&self, x: &MergeCtx, dir: &ic::Directory) -> ic::Preview {
+        let admins = self.privileged(&x.org, x.policy.as_ref());
+        ic::preview(&self.org_people(&x.org, &x.terms), dir, &x.provider, self.idp_of(x), &x.c.label, &|e| admins.contains(e))
+    }
+
+    /// IC-1 5.3 `GET meet/accounts/merge/preview?provider=&org=`: the sections, the header and the button words.
+    pub fn merge_preview(&self, b: &Obj) -> Result<Value, Refusal> {
+        let x = self.merge_ctx(b)?;
+        let dir = self.directory(&x)?;
+        let mut v = self.preview_of(&x, &dir).value(&dir.snapshot);
+        v["ok"] = Value::Bool(true);
+        v["org"] = Value::from(x.org.as_str());
+        v["label"] = Value::from(x.c.label.as_str());
+        v["provider"] = Value::from(x.provider.as_str());
+        v["idp"] = Value::from(self.idp_of(&x));
+        v["read_at"] = Value::from(dir.read_at);
+        v["ended"] = Value::Bool(x.c.cut.ended(self.now() as i64));
+        // 5.4: the snapshot an explicit link searches by email or name
+        v["users"] = Value::Array(dir.users.iter().map(|u| json!({ "sub": u.sub, "email": u.email, "name": u.name, "active": u.active, "email_verified": u.email_verified })).collect());
+        Ok(v)
+    }
+
+    /// 5.5: the console's approval of one row (`approve` proof over `approve_subject("sso_bind", principal,
+    /// SHA-256(lp(iss, sub)), "approve")`), as the signer's `_approval` checks it with `item_id` the principal.
+    fn merge_approval(&self, principal: &str, iss: &str, sub: &str) -> Result<Value, Refusal> {
+        let subject = approve_subject("sso_bind", principal, &ic::pair_sha256(iss, sub), "approve");
+        let (proof, ts) = make_proof(self.device_key()?, "approve", &subject, self.now() as i64)?;
+        let cert_pem = self.settings.as_ref().map(|s| s.relay_cert_pem.clone()).unwrap_or_default();
+        Ok(json!({ "id": principal, "cert_pem": cert_pem, "proof": proof, "ts": ts }))
+    }
+
+    /// 5.6: the rows to the relay in requests of at most 500, each account marked `merging`; the request hashes.
+    fn merge_send(&self, x: &MergeCtx, snapshot: &str, rows: Vec<Value>) -> Result<Vec<String>, Refusal> {
+        let mut out = Vec::new();
+        for chunk in rows.chunks(ic::REQUEST_ROWS_MAX) {
+            let now = self.now() as i64;
+            let request = json!({ "org": x.org, "provider": x.provider, "snapshot": snapshot, "rows": chunk, "requested_at": now });
+            let local = crate::meet_org_policy::canonical_json(&request).map(|j| sha256_hex(&j)).map_err(|e| refuse(502, e))?;
+            let answer = self.relay_admin("POST", "/v1/admin/merge/request", Some(request))?;
+            let sha = answer.get("request_sha256").and_then(Value::as_str).map(str::to_owned).unwrap_or(local);
+            let principals: BTreeSet<String> = chunk.iter().filter_map(|r| r.get("principal").and_then(Value::as_str).map(str::to_owned)).collect();
+            self.store.edit(|d| {
+                for a in table_mut(d, "accounts").values_mut().filter_map(Value::as_object_mut) {
+                    if a.get("email").and_then(Value::as_str).is_some_and(|e| principals.contains(&e.to_lowercase())) {
+                        a.insert("merging".into(), json!({ "provider": x.provider, "request_sha256": sha, "at": now }));
+                    }
+                }
+                Ok(())
+            })?;
+            out.push(sha);
+        }
+        Ok(out)
+    }
+
+    /// IC-1 5.5 `POST meet/accounts/merge/approve {org, provider, snapshot, count}` (step-up): the ready rows of the
+    /// reviewed snapshot, each with the console's approval, and the administrators' rows without one (the SSO service
+    /// makes them asks for a second administrator). Nothing is sent when the list changed since the review.
+    pub fn merge_approve(&self, b: &Obj) -> Result<(Value, String, Value), Refusal> {
+        let x = self.merge_ctx(b)?;
+        let dir = self.directory(&x)?;
+        let p = self.preview_of(&x, &dir);
+        if str_or(b.get("snapshot")) != dir.snapshot || b.get("count").and_then(Value::as_u64) != Some(p.ready.len() as u64) {
+            return Err(refuse(409, ic::PREVIEW_CHANGED));
+        }
+        let mut rows = Vec::new();
+        for r in &p.ready {
+            rows.push(json!({ "principal": r.email, "sub": r.sub, "match": "email", "approval": self.merge_approval(&r.email, &x.iss, &r.sub)? }));
+        }
+        for r in &p.admins {
+            rows.push(json!({ "principal": r.email, "sub": r.sub, "match": "email" }));
+        }
+        let requests = if rows.is_empty() { Vec::new() } else { self.merge_send(&x, &dir.snapshot, rows)? };
+        let answer = json!({ "ok": true, "org": x.org, "provider": x.provider, "rows": p.ready.len(), "admins": p.admins.len(), "requests": requests });
+        let detail = json!({ "org": x.org, "rows": p.ready.len(), "admins": p.admins.len(), "requests": requests });
+        Ok((answer, x.provider.clone(), detail))
+    }
+
+    /// IC-1 5.4 `POST meet/accounts/merge/link {org, provider, snapshot, username, sub}` (step-up): one account to one
+    /// IdP account of the snapshot. Differing emails are an explicit link: under Standard the console approves it and
+    /// the signer holds it 24 hours (D5); under High, and for an administrator, it goes without the console's approval
+    /// and waits for a second administrator.
+    pub fn merge_link(&self, b: &Obj) -> Result<(Value, String, Value), Refusal> {
+        let x = self.merge_ctx(b)?;
+        let dir = self.directory(&x)?;
+        if str_or(b.get("snapshot")) != dir.snapshot {
+            return Err(refuse(409, ic::PREVIEW_CHANGED));
+        }
+        let username = str_or(b.get("username")).trim().to_lowercase();
+        let people = self.org_people(&x.org, &x.terms);
+        let person = people.iter().find(|p| p.username == username && p.merged.is_none()).ok_or_else(|| refuse(404, "No such account."))?;
+        let sub = str_or(b.get("sub"));
+        let user = dir.users.iter().find(|u| u.sub == sub).ok_or_else(|| refuse(404, NO_DIRECTORY_USER))?;
+        let idp = self.idp_of(&x);
+        let words = |t: &str| ic::fill(t, &[("<idp>", idp), ("<org>", &x.c.label)]);
+        if !user.active {
+            return Err(refuse(409, words(ic::TURNED_OFF)));
+        }
+        if people.iter().any(|p| p.username != username && p.merged.as_ref().is_some_and(|m| m.0 == x.provider && m.1 == sub)) {
+            return Err(refuse(409, words(ic::OTHER_LUCID_PERSON)));
+        }
+        let explicit = user.email != person.email;
+        let second = self.privileged(&x.org, x.policy.as_ref()).contains(&person.email) || (explicit && self.host.profile_high());
+        let mut row = json!({ "principal": person.email, "sub": sub, "match": if explicit { "explicit" } else { "email" } });
+        if !second {
+            row["approval"] = self.merge_approval(&person.email, &x.iss, &sub)?;
+        }
+        let requests = self.merge_send(&x, &dir.snapshot, vec![row])?;
+        let answer = json!({ "ok": true, "match": if explicit { "explicit" } else { "email" }, "second_admin": second, "held": explicit && !second, "requests": requests });
+        let detail = json!({ "org": x.org, "provider": x.provider, "match": if explicit { "explicit" } else { "email" }, "second_admin": second, "requests": requests });
+        Ok((answer, username, detail))
+    }
+
+    /// IC-1 5.6 `GET meet/accounts/merge/results?org=` (and the approval pass while connections wait): the signed
+    /// results the relay keeps, each verified; a `bound` row marks its account `merged` and deletes its password hash
+    /// at once (D7); a refused row ends its `merging`.
+    pub fn merge_results(&self, org: &str) -> Result<Value, Refusal> {
+        let org = if org.trim().is_empty() { self.home_org() } else { org.trim().to_lowercase() };
+        if org.is_empty() {
+            return Err(refuse(400, NO_ORG));
+        }
+        if self.signer_terms().is_none() {
+            self.hello_now();
+        }
+        let terms = self.signer_terms().ok_or_else(|| refuse(503, NO_TERMS))?;
+        let root = self.root.as_ref().ok_or_else(|| refuse(502, "The Meet root cannot be read."))?;
+        let answer = self.relay_admin("GET", &format!("/v1/admin/merge/results?org={}", quote(&org, "")), None)?;
+        let crl = self.root_crl();
+        let now = self.now() as i64;
+        let trust = ic::Trust { root, crl: crl.as_ref(), now };
+        let mut rows = Vec::new();
+        let mut last: HashMap<String, (String, String, String, String)> = HashMap::new();
+        for wire in answer.get("results").and_then(Value::as_array).into_iter().flatten() {
+            let Some(r) = ic::verify_result(wire, &trust, &terms, &org) else {
+                self.host.log("meet.accounts.merge-result-refused", &format!("a merge result of {org} did not verify; it was not used"));
+                continue;
+            };
+            for row in &r.rows {
+                last.insert(row.principal.clone(), (row.state.clone(), r.provider.clone(), row.sub.clone(), r.request_sha256.clone()));
+                rows.push(json!({ "request_sha256": r.request_sha256, "provider": r.provider, "principal": row.principal, "sub": row.sub, "state": row.state, "words": row.words, "until": row.until }));
+            }
+        }
+        let newly = self.store.edit(|d| {
+            let mut newly = Vec::new();
+            for a in table_mut(d, "accounts").values_mut().filter_map(Value::as_object_mut) {
+                let email = a.get("email").and_then(Value::as_str).unwrap_or("").to_lowercase();
+                let Some((state, provider, sub, sha)) = last.get(&email) else { continue };
+                match state.as_str() {
+                    "bound" => {
+                        if !a.contains_key("merged") {
+                            a.insert("merged".into(), json!({ "provider": provider, "sub": sub, "at": now, "how": "admin", "request_sha256": sha }));
+                            newly.push(email.clone());
+                        }
+                        a.retain(|k, _| k != "pw" && k != "merging");
+                    }
+                    "refused" if a.get("merging").and_then(|m| m.get("request_sha256")).and_then(Value::as_str) == Some(sha.as_str()) => {
+                        a.retain(|k, _| k != "merging");
+                    }
+                    _ => {}
+                }
+            }
+            Ok(newly)
+        })?;
+        for email in &newly {
+            self.host.audit(Entry { actor: "console", action: "meet.account.merged", target: email, result: "ok", ip: None, detail: json!({ "org": org, "how": "admin" }) });
+        }
+        Ok(json!({ "ok": true, "org": org, "results": rows, "merged": newly }))
+    }
+
+    /// IC-1 7.1 `POST meet/accounts/export {format, which, org}` (step-up): the org's accounts in one 7.2 format, only
+    /// email, names and username; audited with the format, `which` and the row count, never the content.
+    pub fn export(&self, b: &Obj) -> Result<Done, Refusal> {
+        let format = str_or(b.get("format")).trim().to_lowercase();
+        if !ic::EXPORT_FORMATS.iter().any(|f| f.0 == format) {
+            return Err(refuse(400, ic::NO_SUCH_FORMAT));
+        }
+        let which = match str_or(b.get("which")).trim().to_lowercase() {
+            w if w.is_empty() => "unmerged".to_owned(),
+            w => w,
+        };
+        if which != "unmerged" && which != "all" {
+            return Err(refuse(400, ic::NO_SUCH_WHICH));
+        }
+        if self.signer_terms().is_none() {
+            self.hello_now();
+        }
+        let terms = self.signer_terms().ok_or_else(|| refuse(503, NO_TERMS))?;
+        let org = match str_or(b.get("org")).trim().to_lowercase() {
+            o if o.is_empty() => self.home_org(),
+            o => o,
+        };
+        if org.is_empty() {
+            return Err(refuse(400, NO_ORG));
+        }
+        let people: Vec<(ic::Person, bool)> = self.org_people(&org, &terms).into_iter().map(|p| { let m = p.merged.is_some(); (p, m) }).filter(|(_, m)| which == "all" || !m).collect();
+        if people.len() > ic::ACCOUNTS_MAX {
+            return Err(refuse(409, EXPORT_TOO_BIG));
+        }
+        let now = self.now() as i64;
+        let (bytes, ctype, ext) = ic::export(&format, &org, &people, now).ok_or_else(|| refuse(400, ic::NO_SUCH_FORMAT))?;
+        let name = ic::export_name(&org, &format, ext, now);
+        let out = Out { status: 200, body: Value::Null, cookie: None, file: Some((bytes, ctype, format!("attachment; filename=\"{name}\""))) };
+        Ok(Done::ok(out, Some(format.clone()), json!({ "org": org, "format": format, "which": which, "rows": people.len() })))
+    }
+}
+
 // ── Public answers ──────────────────────────────────────────────────────────────────────────────────────────
 
 fn public_reply(status: u16, content_type: &'static str, body: Vec<u8>, cache: &str, extra: Option<(&'static str, String)>) -> ConsoleReply {
@@ -2210,6 +3128,9 @@ fn public_error(e: &Refusal) -> ConsoleReply {
         return public_json(500, &json!({ "error": "Lucid Meet sign-in is not available right now." }), None);
     }
     let mut payload = json!({ "error": e.message });
+    if e.use_sso {
+        payload["use_sso"] = Value::Bool(true);
+    }
     let mut extra = None;
     if e.status == 423 || e.status == 429 {
         let wait = e.retry_after.unwrap_or(ACCOUNT_WINDOW as i64);
@@ -2569,7 +3490,11 @@ mod tests {
     struct Recorder {
         audits: Mutex<Vec<(String, String, String, String, Value)>>,
         mails: Mutex<Vec<(String, String, String)>>,
+        logs: Mutex<Vec<(String, String)>>,
         mail_on: bool,
+        /// IC-1: the SSO service URLs Settings, API names, and the High profile.
+        sso_urls: Mutex<HashMap<(String, String), String>>,
+        high: Mutex<bool>,
     }
 
     impl Host for Recorder {
@@ -2583,7 +3508,18 @@ mod tests {
             self.mails.lock().push((to.to_owned(), subject.to_owned(), body.to_owned()));
             Ok(())
         }
-        fn log(&self, _event: &str, _why: &str) {}
+        fn log(&self, event: &str, why: &str) {
+            self.logs.lock().push((event.to_owned(), why.to_owned()));
+        }
+        fn meet_root(&self) -> Option<(Vec<u8>, Option<String>)> {
+            None
+        }
+        fn sso_url(&self, org: &str, provider: &str) -> Option<String> {
+            self.sso_urls.lock().get(&(org.to_owned(), provider.to_owned())).cloned()
+        }
+        fn profile_high(&self) -> bool {
+            *self.high.lock()
+        }
     }
 
     /// The Meet relay's admin routes: a CA that signs seeds, waiting requests and devices to list, approvals noted.
@@ -2602,11 +3538,35 @@ mod tests {
         relays: Mutex<(u16, Value)>,
         /// The signer policy `POST /v1/hello` carries (null: none).
         signer_policy: Mutex<Value>,
+        /// IC-1 8.2: the account sets taken (and whether the signer cannot be reached).
+        sets: Mutex<Vec<Value>>,
+        sets_down: Mutex<bool>,
+        /// IC-1 5.2, 5.6: the directory pages served, the merge requests taken, the results served.
+        directory: Mutex<Vec<Value>>,
+        requests: Mutex<Vec<Value>>,
+        results: Mutex<Vec<Value>>,
     }
 
     impl FakeRelay {
         fn new(ca_key: Key, ca_der: Vec<u8>, device_spki: Vec<u8>) -> FakeRelay {
-            FakeRelay { ca_key, ca_der, device_spki, pending: Mutex::default(), devices: Mutex::default(), approved: Mutex::default(), calls: Mutex::default(), down: Mutex::new(false), standby: Mutex::new(None), relays: Mutex::new((200, Value::Null)), signer_policy: Mutex::new(Value::Null) }
+            FakeRelay {
+                ca_key,
+                ca_der,
+                device_spki,
+                pending: Mutex::default(),
+                devices: Mutex::default(),
+                approved: Mutex::default(),
+                calls: Mutex::default(),
+                down: Mutex::new(false),
+                standby: Mutex::new(None),
+                relays: Mutex::new((200, Value::Null)),
+                signer_policy: Mutex::new(Value::Null),
+                sets: Mutex::default(),
+                sets_down: Mutex::new(false),
+                directory: Mutex::default(),
+                requests: Mutex::default(),
+                results: Mutex::default(),
+            }
         }
 
         fn routes_called(&self) -> Vec<String> {
@@ -2662,6 +3622,27 @@ mod tests {
                     (200, json!({ "state": "approved" }))
                 }
                 "/v1/version" => (200, json!({ "files": { "windows": { "name": "LucidMeetingHub-0.98.7.msi" }, "macos": { "name": "LucidMeetingHub-0.98.7.dmg" } } })),
+                "/v1/admin/account-set" => {
+                    if *f.sets_down.lock() {
+                        return Ok((503, json!({ "error": "the signer cannot be reached" })));
+                    }
+                    let sig = crate::meet_json::b64_strict(b["sig"].as_str().unwrap()).unwrap();
+                    assert!(verify_p256(&f.device_spki, &ic::account_set_bytes(&b["set"]).unwrap(), &sig), "the set is the console's");
+                    f.sets.lock().push(b["set"].clone());
+                    (200, json!({ "ok": true, "version": b["set"]["version"] }))
+                }
+                "/v1/admin/merge/directory" => {
+                    let page: usize = path.split("page=").nth(1).and_then(|p| p.split('&').next()).and_then(|p| p.parse().ok()).unwrap_or(0);
+                    match f.directory.lock().get(page.wrapping_sub(1)) {
+                        Some(wire) => (200, json!({ "page": wire })),
+                        None => (404, json!({ "error": "no directory" })),
+                    }
+                }
+                "/v1/admin/merge/request" => {
+                    f.requests.lock().push(b.clone());
+                    (200, json!({ "ok": true }))
+                }
+                "/v1/admin/merge/results" => (200, json!({ "results": f.results.lock().clone() })),
                 _ => (404, json!({ "error": "unknown" })),
             })
         }
@@ -2718,13 +3699,21 @@ mod tests {
 
     /// The service on `dir`, its relay `relay` and every other cluster node `peer` (as the console is after a start).
     fn accounts_on(dir: &Path, s: AccountSettings, relay: &Arc<FakeRelay>, peer: &Arc<FakeRelay>, device: &[u8], host: &Arc<Recorder>, clock: &Arc<Mutex<f64>>) -> Arc<Accounts> {
+        accounts_gated(dir, s, relay, peer, device, host, clock, &TEST_GATES)
+    }
+
+    /// IC-1 11: the merge gates this test build holds verified.
+    const TEST_GATES: [&str; 2] = ["G-IC-MERGE", "G-IC-MERGE-authentik"];
+
+    #[allow(clippy::too_many_arguments)]
+    fn accounts_gated(dir: &Path, s: AccountSettings, relay: &Arc<FakeRelay>, peer: &Arc<FakeRelay>, device: &[u8], host: &Arc<Recorder>, clock: &Arc<Mutex<f64>>, gates: &[&str]) -> Arc<Accounts> {
         let peer = peer.clone();
         let open: NodeOpener = Box::new(move |r: &crate::meet_relays::Route| -> Box<dyn RelayTransport> {
             peer.calls.lock().push(format!("open {}:{} as {}", r.address, r.port, r.server));
             Box::new(Shared(peer.clone()))
         });
         let device_key = Some(Key::from_pkcs8(Curve::P256, device).unwrap());
-        let parts = Parts { settings: Some(s), relay: Some(Box::new(Shared(relay.clone()))), open: Some(open), device_key, testflight: None, files_secret: Some(vec![7u8; 32]) };
+        let parts = Parts { settings: Some(s), relay: Some(Box::new(Shared(relay.clone()))), open: Some(open), device_key, testflight: None, files_secret: Some(vec![7u8; 32]), gates: Some(gates.iter().map(|g| (*g).to_owned()).collect()) };
         let c2 = clock.clone();
         Arc::new(Accounts::new(dir, parts, host.clone(), Arc::new(move || *c2.lock()), None))
     }
@@ -3372,6 +4361,367 @@ https://lucidhubmeeting.emertins.com:8443/meet/signin\n";
         assert_eq!((out["mail"].as_str(), out["emailed"].as_bool()), (Some("unset"), Some(false)));
         assert_eq!(out["email_draft"]["subject"], ACCOUNT_INVITE_SUBJECT);
         assert!(w.host.mails.lock().is_empty());
+    }
+
+    // ── IC-1a: the identity cutover ─────────────────────────────────────────────────────────────────────
+
+    const ISS: &str = "https://lab.authentik.example/application/o/lucid/";
+    const CONSOLE_DEVICE: &str = "urn:lucid-meet:device:4b1e00000000c0de";
+    const PASSWORD: &str = "a long sentence I remember";
+    const SNAPSHOT: &str = "0123456789abcdef0123456789abcdef";
+
+    /// A console on a Meet root that also issued its device certificate and the org's SSO service, the relay's signer
+    /// policy naming org acme (acme.com), the console as its org admin and Authentik as its registered provider.
+    struct Ic {
+        w: World,
+        sso: Key,
+        sso_pem: String,
+        /// The console certificate's SPKI SHA-256.
+        spki: String,
+    }
+
+    fn signer_policy_v3(root: &Key) -> Value {
+        let mut p = obj(json!({
+            "v": 3, "intermediate_serial": "1a",
+            "org_domains": { "acme": ["acme.com"] },
+            "org_admins": { "acme": ["console@meet.emertins.com", "root@acme.com"] },
+            "sso_services": [{ "serial": "5a01", "orgs": ["acme"], "domains": ["acme.com"] }],
+            "identity_providers": [{ "org": "acme", "id": "authentik", "kind": "authentik", "iss": ISS, "sso_serial": "5a01", "allowed_domains": ["acme.com"] }],
+        }));
+        let body = crate::meet_org_policy::signer_policy_body(&p);
+        p.insert("policy_sig".into(), json!(crate::meet_json::b64(&root.sign(body.as_bytes()).unwrap())));
+        Value::Object(p)
+    }
+
+    fn ic_world(name: &str, gates: &[&str]) -> Ic {
+        use crate::meet_tls::testpki;
+        let dir = crate::fleet_ca::tests_dir(name);
+        let ca = testpki::Ca::new("Lucid Meet CA");
+        let device = testpki::Key::new();
+        let console_der = ca.leaf(&[0x0c, 0x01], "console", Some("console@meet.emertins.com"), &[CONSOLE_DEVICE], &device, true);
+        let sso = testpki::Key::new();
+        let sso_der = ca.leaf(&[0x5a, 0x01], "sso", None, &["urn:lucid-meet:sso", "urn:lucid-meet:org:acme"], &sso, true);
+        let relay = Arc::new(FakeRelay::new(Key::from_pkcs8(Curve::P256, &ca.key.pkcs8).unwrap(), ca.der.clone(), device.spki.clone()));
+        let peer = Arc::new(FakeRelay::new(Key::from_pkcs8(Curve::P256, &ca.key.pkcs8).unwrap(), ca.der.clone(), device.spki.clone()));
+        *relay.signer_policy.lock() = signer_policy_v3(&relay.ca_key);
+        let host = Arc::new(Recorder { mail_on: true, ..Recorder::default() });
+        host.sso_urls.lock().insert(("acme".into(), "authentik".into()), "https://sso.acme.com/".into());
+        let clock = Arc::new(Mutex::new(crate::meet_json::now()));
+        let mut s = settings(&der_to_pem(&ca.der));
+        s.relay_cert_pem = der_to_pem(&console_der);
+        let a = accounts_gated(&dir, s, &relay, &peer, &device.pkcs8, &host, &clock, gates);
+        a.hello_now();
+        let w = World { a, host, relay, peer, device: device.pkcs8.clone(), clock, dir };
+        Ic { w, sso: Key::from_pkcs8(Curve::P256, &sso.pkcs8).unwrap(), sso_pem: der_to_pem(&sso_der), spki: sha256_hex(&device.spki) }
+    }
+
+    fn now_of(w: &World) -> i64 {
+        *w.clock.lock() as i64
+    }
+
+    /// The org policy the console pinned (6.7), with a cutover naming Authentik and the console's key.
+    fn pin(x: &Ic, start: i64, end: i64, spki: &str) {
+        let policy = json!({ "v": 1, "org": "acme", "label": "Acme", "seq": 5, "identity_cutover": {
+            "v": 1, "providers": ["authentik"], "start": start, "end": end,
+            "password_console": { "principal": "console@meet.emertins.com", "device": CONSOLE_DEVICE, "spki_sha256": spki } } });
+        x.w.a.store.edit(|d| {
+            table_mut(d, "policy_pin").insert("acme".into(), json!({ "seq": 5, "hash": "h5", "policy": policy, "lowering": false }));
+            Ok(())
+        }).unwrap();
+    }
+
+    fn person(x: &Ic, name: &str, email: &str, username: &str) {
+        let out = invite(&x.w, name, email);
+        join(&x.w, &token_of(&out), username, PASSWORD).unwrap();
+    }
+
+    fn ticket(x: &Ic, principal: &str, sub: &str, issued: i64, life: i64) -> Value {
+        let t = json!({ "v": 1, "req": "r1", "org": "acme", "provider": "authentik", "iss": ISS, "sub": sub, "principal": principal, "idp_email": principal, "nonce": "0123456789abcdef0123456789abcdef", "issued_at": issued, "expires_at": issued + life });
+        let sig = x.sso.sign(&ic::merge_ticket_bytes(&t).unwrap()).unwrap();
+        json!({ "ticket": t, "sig": crate::meet_json::b64(&sig), "chain": x.sso_pem })
+    }
+
+    fn proof(x: &Ic, username: &str, password: &str, ticket: Value, n: u32) -> Result<Value, Refusal> {
+        x.w.a.merge_proof(&obj(json!({ "username": username, "password": password, "ticket": ticket })), &format!("203.0.113.{n}"))
+    }
+
+    /// IC-1 8.2: a new account of the org waits for the signer to take the org's account set; without the signer
+    /// the join answers 503 and keeps the account and its link, and the same link finishes it.
+    #[test]
+    fn a_join_sends_the_account_set_before_the_account_is_ready() {
+        let x = ic_world("ic-set", &TEST_GATES);
+        person(&x, "Alice Doe", "alice@acme.com", "alice");
+        let sets = x.w.relay.sets.lock().clone();
+        assert_eq!(sets.len(), 1);
+        assert_eq!(sets[0]["org"], "acme");
+        assert_eq!(sets[0]["typ"], ic::ACCOUNT_SET_TYP);
+        assert_eq!(sets[0]["principals"], json!(["alice@acme.com"]));
+        let first = sets[0]["version"].as_u64().unwrap();
+        // the signer cannot be reached: 503, the row kept, the link still works
+        *x.w.relay.sets_down.lock() = true;
+        let out = invite(&x.w, "Bob Ray", "bob@acme.com");
+        let e = join(&x.w, &token_of(&out), "bob", PASSWORD).unwrap_err();
+        assert_eq!((e.status, e.message.as_str()), (503, ic::SET_UNREACHABLE));
+        assert!(x.w.a.store.read(|d| Ok(set_pending(d, "bob"))).unwrap());
+        *x.w.relay.sets_down.lock() = false;
+        assert_eq!(join(&x.w, &token_of(&out), "bob", PASSWORD).unwrap()["username"], "bob");
+        assert!(!x.w.a.store.read(|d| Ok(set_pending(d, "bob"))).unwrap());
+        assert_eq!(join(&x.w, &token_of(&out), "bob", PASSWORD).unwrap_err().status, 404, "used up once the set was taken");
+        let sets = x.w.relay.sets.lock().clone();
+        assert_eq!(sets.last().unwrap()["principals"], json!(["alice@acme.com", "bob@acme.com"]));
+        assert!(sets.last().unwrap()["version"].as_u64().unwrap() > first);
+        // an address outside every org sends no set
+        let before = x.w.relay.sets.lock().len();
+        person(&x, "Rev Iewer", "reviewer@example.net", "reviewer");
+        assert_eq!(x.w.relay.sets.lock().len(), before);
+        // the pass sends the full set of each administered org once per start (an empty org would send an empty set)
+        let fresh = accounts_gated(&x.w.dir, x.w.a.settings.clone().unwrap(), &x.w.relay, &x.w.peer, &x.w.device, &x.w.host, &x.w.clock, &TEST_GATES);
+        fresh.cutover_pass();
+        fresh.cutover_pass();
+        let sets = x.w.relay.sets.lock().clone();
+        assert_eq!(sets.len(), before + 1, "once per start");
+        assert_eq!(sets.last().unwrap()["principals"], json!(["alice@acme.com", "bob@acme.com"]));
+    }
+
+    /// IC-1 4.3: the password proof, every refusal in the contract's order with its words.
+    #[test]
+    fn the_merge_proof_checks_ticket_key_password_person_and_cutover() {
+        let x = ic_world("ic-proof", &TEST_GATES);
+        person(&x, "Alice Doe", "alice@acme.com", "alice");
+        let now = now_of(&x.w);
+        // no cutover yet: the password is checked, then 403
+        let e = proof(&x, "alice", PASSWORD, ticket(&x, "alice@acme.com", "s-alice", now, 300), 1).unwrap_err();
+        assert_eq!((e.status, e.message.as_str()), (403, "acme is not moving to Authentik sign-in right now."), "no policy pinned: the org's id names it");
+        // the pinned policy answers between the relay's answers (it holds none here)
+        pin(&x, now - 86400, now + 29 * 86400, &x.spki);
+        let ok = proof(&x, "alice", PASSWORD, ticket(&x, "alice@acme.com", "s-alice", now, 300), 3).unwrap();
+        let p = &ok["password_proof"];
+        let bytes = ic::password_proof_bytes(&p["proof"]).unwrap();
+        let sig = crate::meet_json::b64_strict(p["sig"].as_str().unwrap()).unwrap();
+        assert!(verify_p256(&x.w.relay.device_spki, &bytes, &sig), "signed with the console's Meet device key");
+        assert_eq!(p["proof"]["console_device"], CONSOLE_DEVICE);
+        assert_eq!(p["proof"]["console_spki_sha256"], json!(x.spki));
+        assert_eq!(p["proof"]["principal"], "alice@acme.com");
+        assert_eq!(p["proof"]["expires_at"].as_i64().unwrap() - p["proof"]["issued_at"].as_i64().unwrap(), 120);
+        let t = ticket(&x, "alice@acme.com", "s-alice", now, 300);
+        assert_eq!(p["proof"]["ticket_sha256"], json!(sha256_hex(&ic::merge_ticket_bytes(&t["ticket"]).unwrap())));
+        assert!(x.w.a.store.read(|d| Ok(table(d, "accounts")["alice"]["merging"]["provider"] == "authentik")).unwrap());
+        // a ticket that is not valid any more: 400 before the password is looked at
+        for bad in [ticket(&x, "alice@acme.com", "s-alice", now, 301), ticket(&x, "alice@acme.com", "s-alice", now - 400, 300), json!({ "ticket": {}, "sig": "", "chain": "" })] {
+            let e = proof(&x, "alice", "wrong wrong wrong", bad, 4).unwrap_err();
+            assert_eq!((e.status, e.message.as_str()), (400, ic::TICKET_STALE));
+        }
+        // the wrong password: the sign-in's 401, counted toward the same lock
+        for n in 0..4 {
+            assert_eq!(proof(&x, "alice", "not the password at all", ticket(&x, "alice@acme.com", "s-alice", now, 300), 10 + n).unwrap_err(), refuse(401, SIGNIN_WRONG));
+        }
+        assert_eq!(signin(&x.w, "alice", "not the password either").unwrap_err().status, 401);
+        let locked = proof(&x, "alice", PASSWORD, ticket(&x, "alice@acme.com", "s-alice", now, 300), 20).unwrap_err();
+        assert_eq!(locked.status, 423);
+        x.w.a.unlock(&obj(json!({ "username": "alice" }))).unwrap();
+        // another person's IdP sign-in: only after a good password
+        let e = proof(&x, "alice", PASSWORD, ticket(&x, "bob@acme.com", "s-bob", now, 300), 21).unwrap_err();
+        assert_eq!((e.status, e.message.as_str()), (403, "This sign-in is for another person than this Lucid account. Sign in with your own Acme account."));
+        // the console's key is not the one the org approved (a reinstalled console before the new policy)
+        pin(&x, now - 86400, now + 29 * 86400, &"0".repeat(64));
+        let e = proof(&x, "alice", PASSWORD, ticket(&x, "alice@acme.com", "s-alice", now, 300), 22).unwrap_err();
+        assert_eq!((e.status, e.message.as_str()), (503, "The account console's key is not the one Acme approved. Ask your administrator."));
+        // after the end: 403 with use_sso
+        pin(&x, now - 30 * 86400, now - 1, &x.spki);
+        let e = proof(&x, "alice", PASSWORD, ticket(&x, "alice@acme.com", "s-alice", now, 300), 23).unwrap_err();
+        assert_eq!(e.status, 403);
+        assert!(e.use_sso);
+        assert_eq!(e.message, format!("Password sign-in ended on {}. Sign in with Acme.", day_words(now - 1)));
+        assert_eq!(answer(&public_error(&e))["use_sso"], true);
+        // nothing secret in the state file or the audit
+        let state = std::fs::read_to_string(x.w.dir.join(STATE_FILE)).unwrap();
+        let audits = format!("{:?}", *x.w.host.audits.lock());
+        let logs = format!("{:?}", *x.w.host.logs.lock());
+        for secret in [PASSWORD, p["sig"].as_str().unwrap()] {
+            assert!(!state.contains(secret) && !audits.contains(secret) && !logs.contains(secret), "{secret}");
+        }
+        assert!(x.w.host.audits.lock().iter().any(|a| a.1 == "meet.account.merge.proof" && a.3 == "ok" && a.4["ticket_sha256"].is_string()));
+    }
+
+    #[test]
+    fn the_merge_proof_stays_behind_its_release_gates() {
+        let x = ic_world("ic-gate", &[]);
+        person(&x, "Alice Doe", "alice@acme.com", "alice");
+        let now = now_of(&x.w);
+        pin(&x, now - 86400, now + 29 * 86400, &x.spki);
+        let e = proof(&x, "alice", PASSWORD, ticket(&x, "alice@acme.com", "s-alice", now, 300), 1).unwrap_err();
+        assert_eq!((e.status, e.message.as_str()), (403, ic::FEATURE_DISABLED));
+        let only_merge = ic_world("ic-gate-kind", &["G-IC-MERGE"]);
+        person(&only_merge, "Alice Doe", "alice@acme.com", "alice");
+        pin(&only_merge, now - 86400, now + 29 * 86400, &only_merge.spki);
+        assert_eq!(proof(&only_merge, "alice", PASSWORD, ticket(&only_merge, "alice@acme.com", "s-alice", now, 300), 1).unwrap_err().message, ic::FEATURE_DISABLED);
+    }
+
+    /// IC-1 6.3 and 6.4: invites refused from the start, password sign-in and invite acceptance after the end, a
+    /// merged person's sign-in at once; D8 deletes the unmerged hashes 30 days after the end.
+    #[test]
+    fn the_cutover_window_closes_passwords() {
+        let x = ic_world("ic-window", &TEST_GATES);
+        person(&x, "Alice Doe", "alice@acme.com", "alice");
+        let later = invite(&x.w, "Dave Kim", "dave@acme.com");
+        let now = now_of(&x.w);
+        pin(&x, now - 86400, now + 29 * 86400, &x.spki);
+        let e = x.w.a.invite(&obj(json!({ "name": "Erin Fox", "email": "erin@acme.com" })), "admin@emertins.com").unwrap_err();
+        assert_eq!((e.status, e.message.as_str()), (403, "Acme is moving to Authentik sign-in. Add new people in Authentik; they join with Acme sign-in."));
+        assert!(signin(&x.w, "alice", PASSWORD).is_ok(), "during the window passwords still work");
+        // the end
+        pin(&x, now - 30 * 86400, now - 60, &x.spki);
+        let ended_words = format!("Password sign-in ended on {}. Sign in with Acme.", day_words(now - 60));
+        let e = signin(&x.w, "alice", PASSWORD).unwrap_err();
+        assert_eq!((e.status, e.message.as_str(), e.use_sso), (403, ended_words.as_str(), true));
+        let e = signin(&x.w, "nobody", "anything at all here").unwrap_err();
+        assert_eq!(e.message, ended_words, "an unknown username hears the console's org");
+        let e = join(&x.w, &token_of(&later), "dave", PASSWORD).unwrap_err();
+        assert_eq!((e.status, e.message.as_str()), (403, ended_words.as_str()));
+        // D8: 30 days after the end the hashes go; a pending lowering keeps them
+        *x.w.clock.lock() += 31.0 * DAY;
+        x.w.a.store.edit(|d| {
+            table_mut(d, "policy_pin")["acme"]["lowering"] = json!(true);
+            Ok(())
+        }).unwrap();
+        x.w.a.cutover_pass();
+        assert!(x.w.a.store.read(|d| Ok(table(d, "accounts")["alice"].get("pw").is_some())).unwrap());
+        x.w.a.store.edit(|d| {
+            table_mut(d, "policy_pin")["acme"]["lowering"] = json!(false);
+            Ok(())
+        }).unwrap();
+        x.w.a.cutover_pass();
+        let row = x.w.a.store.read(|d| Ok(table(d, "accounts")["alice"].clone())).unwrap();
+        assert!(row.get("pw").is_none() && row["pw_deleted"].is_number());
+        assert!(x.w.host.audits.lock().iter().any(|a| a.1 == "meet.account.hash.delete" && a.4["count"] == 1));
+    }
+
+    fn directory_wire(x: &Ic, users: Value) -> Value {
+        let page = json!({ "v": 1, "org": "acme", "provider": "authentik", "snapshot": SNAPSHOT, "read_at": now_of(&x.w), "page": 1, "pages": 1, "verified_domains": ["acme.com"], "users": users });
+        let sig = x.sso.sign(&crate::meet_org_policy::merge_directory_bytes(&page).unwrap()).unwrap();
+        json!({ "page": page, "sig": crate::meet_json::b64(&sig), "cert_pem": x.sso_pem, "chain_pem": "" })
+    }
+
+    fn result_wire(x: &Ic, rows: Value) -> Value {
+        let result = json!({ "org": "acme", "provider": "authentik", "request_sha256": "ab".repeat(32), "results": rows });
+        let sig = x.sso.sign(&crate::meet_org_policy::merge_result_bytes(&result).unwrap()).unwrap();
+        json!({ "result": result, "sig": crate::meet_json::b64(&sig), "cert_pem": x.sso_pem })
+    }
+
+    /// IC-1 5.3 to 5.6: the preview from a signed snapshot, the approval of the ready rows (the console's approval
+    /// per row, administrators without one), an explicit link held in Standard and sent for a second administrator
+    /// under High, and the results that mark accounts merged and delete their hashes at once (D7).
+    #[test]
+    fn bulk_merge_previews_approves_links_and_takes_results() {
+        let x = ic_world("ic-bulk", &TEST_GATES);
+        person(&x, "Alice Doe", "alice@acme.com", "alice");
+        person(&x, "Root Admin", "root@acme.com", "root");
+        person(&x, "Carol Diaz", "carol@acme.com", "carol");
+        let now = now_of(&x.w);
+        pin(&x, now - 86400, now + 29 * 86400, &x.spki);
+        let user = |sub: &str, email: &str| json!({ "sub": sub, "email": email, "email_verified": true, "name": email.split('@').next().unwrap(), "active": true });
+        *x.w.relay.directory.lock() = vec![directory_wire(&x, json!([user("s-alice", "alice@acme.com"), user("s-carol", "carol.diaz@acme.com"), user("s-frank", "frank@acme.com"), user("s-root", "root@acme.com")]))];
+        let q = obj(json!({ "org": "acme", "provider": "authentik" }));
+        let v = x.w.a.merge_preview(&q).unwrap();
+        assert_eq!(v["head"], "1 ready, 1 need review, 1 administrators. Nothing changes until you approve.");
+        assert_eq!(v["ready"][0]["email"], "alice@acme.com");
+        assert_eq!(v["admins"][0]["email"], "root@acme.com");
+        assert_eq!(v["review"][0]["words"], "No Authentik account has this email");
+        // carol's IdP account carries another email than her Lucid address, so it has no Lucid account by email either
+        let idp_only: Vec<&str> = v["idp_only"].as_array().unwrap().iter().filter_map(|r| r["idp_email"].as_str()).collect();
+        assert_eq!(idp_only, ["carol.diaz@acme.com", "frank@acme.com"]);
+        // a count that is not the reviewed one sends nothing
+        let stale = obj(json!({ "org": "acme", "provider": "authentik", "snapshot": SNAPSHOT, "count": 2 }));
+        assert_eq!(x.w.a.merge_approve(&stale).unwrap_err().message, ic::PREVIEW_CHANGED);
+        assert!(x.w.relay.requests.lock().is_empty());
+        let (out, target, detail) = x.w.a.merge_approve(&obj(json!({ "org": "acme", "provider": "authentik", "snapshot": SNAPSHOT, "count": 1 }))).unwrap();
+        assert_eq!((out["rows"].as_u64(), out["admins"].as_u64(), target.as_str()), (Some(1), Some(1), "authentik"));
+        assert_eq!(detail["requests"].as_array().unwrap().len(), 1);
+        let req = x.w.relay.requests.lock()[0].clone();
+        assert_eq!((req["org"].as_str(), req["snapshot"].as_str()), (Some("acme"), Some(SNAPSHOT)));
+        let rows = req["rows"].as_array().unwrap();
+        assert_eq!(rows.len(), 2);
+        let approval = &rows[0]["approval"];
+        assert_eq!((rows[0]["principal"].as_str(), rows[0]["match"].as_str(), approval["id"].as_str()), (Some("alice@acme.com"), Some("email"), Some("alice@acme.com")));
+        let subject = approve_subject("sso_bind", "alice@acme.com", &ic::pair_sha256(ISS, "s-alice"), "approve");
+        let sig = crate::meet_json::b64_strict(approval["proof"].as_str().unwrap()).unwrap();
+        assert!(verify_p256(&x.w.relay.device_spki, &proof_bytes("approve", &subject, approval["ts"].as_i64().unwrap()), &sig));
+        assert!(rows[1].get("approval").is_none(), "an administrator waits for a second administrator");
+        // an explicit link: Standard approves it (the signer holds it 24 hours); High leaves it to a second admin
+        let link = obj(json!({ "org": "acme", "provider": "authentik", "snapshot": SNAPSHOT, "username": "carol", "sub": "s-carol" }));
+        let (out, _, _) = x.w.a.merge_link(&link).unwrap();
+        assert_eq!((out["match"].as_str(), out["held"].as_bool()), (Some("explicit"), Some(true)));
+        assert!(x.w.relay.requests.lock()[1]["rows"][0]["approval"].is_object());
+        *x.w.host.high.lock() = true;
+        let (out, _, _) = x.w.a.merge_link(&link).unwrap();
+        assert_eq!((out["second_admin"].as_bool(), out["held"].as_bool()), (Some(true), Some(false)));
+        assert!(x.w.relay.requests.lock()[2]["rows"][0].get("approval").is_none());
+        // results: a bound row marks the account merged and deletes its hash at once; a forged result is not used
+        let mut forged = result_wire(&x, json!([{ "principal": "carol@acme.com", "sub": "s-carol", "state": "bound" }]));
+        forged["result"]["results"][0]["sub"] = json!("s-other");
+        *x.w.relay.results.lock() = vec![result_wire(&x, json!([{ "principal": "alice@acme.com", "sub": "s-alice", "state": "bound" }, { "principal": "root@acme.com", "sub": "s-root", "state": "waiting" }])), forged];
+        let r = x.w.a.merge_results("acme").unwrap();
+        assert_eq!(r["merged"], json!(["alice@acme.com"]));
+        let rows = x.w.a.store.read(|d| Ok(table(d, "accounts").clone())).unwrap();
+        assert!(rows["alice"].get("pw").is_none() && rows["alice"]["merged"]["sub"] == "s-alice");
+        assert!(rows["carol"].get("pw").is_some(), "the forged result changed nothing");
+        let e = signin(&x.w, "alice", PASSWORD).unwrap_err();
+        assert_eq!((e.status, e.message.as_str(), e.use_sso), (409, "This account is connected to Acme sign-in. Sign in with Acme.", true));
+        // the preview now shows alice as connected
+        let v = x.w.a.merge_preview(&q).unwrap();
+        assert_eq!(v["connected"][0]["email"], "alice@acme.com");
+        // the page's card
+        let card = &x.w.a.view().unwrap()["cutovers"][0];
+        assert_eq!(card["line"], format!("Connected: 1 of 3. 2 not connected. Password sign-in ends on {}.", day_words(now + 29 * 86400)));
+        assert_eq!(card["key_ok"], true);
+    }
+
+    /// IC-1 7.1: the export is the org's accounts only, unmerged by default, as a file named by the contract.
+    #[test]
+    fn the_export_writes_only_names_emails_and_usernames() {
+        let x = ic_world("ic-export", &TEST_GATES);
+        person(&x, "Alice Doe", "alice@acme.com", "alice");
+        person(&x, "=Eve Mallory", "eve@acme.com", "eve");
+        person(&x, "Rev Iewer", "reviewer@example.net", "reviewer");
+        x.w.a.store.edit(|d| {
+            table_mut(d, "accounts")["alice"]["merged"] = json!({ "provider": "authentik", "sub": "s-alice", "at": 1 });
+            Ok(())
+        }).unwrap();
+        let done = x.w.a.export(&obj(json!({ "format": "okta-csv", "org": "acme" }))).unwrap();
+        let (bytes, ctype, disposition) = done.out.file.unwrap();
+        assert_eq!(ctype, "text/csv; charset=utf-8");
+        assert_eq!(disposition, format!("attachment; filename=\"lucid-accounts-acme-{}-okta-csv.csv\"", iso_date(now_of(&x.w))));
+        assert_eq!(String::from_utf8(bytes).unwrap(), "login,firstName,lastName,email\r\neve@acme.com,'=Eve,Mallory,eve@acme.com\r\n");
+        assert_eq!(done.detail, json!({ "org": "acme", "format": "okta-csv", "which": "unmerged", "rows": 1 }));
+        let all = x.w.a.export(&obj(json!({ "format": "lucid-json", "which": "all", "org": "acme" }))).unwrap();
+        let text = String::from_utf8(all.out.file.unwrap().0).unwrap();
+        assert!(text.contains("\"merged\": true") && text.contains("eve@acme.com") && !text.contains("reviewer@example.net"));
+        assert!(!text.contains("pbkdf2"));
+        assert_eq!(x.w.a.export(&obj(json!({ "format": "xlsx", "org": "acme" }))).err().unwrap().message, ic::NO_SUCH_FORMAT);
+        assert_eq!(x.w.a.export(&obj(json!({ "format": "okta-csv", "which": "some", "org": "acme" }))).err().unwrap().message, ic::NO_SUCH_WHICH);
+    }
+
+    /// IC-1 4.6: the connect page is the account page, its CSP reaching the SSO service of an open cutover; the info
+    /// route names the providers, and the 6.4 words once the cutover ended.
+    #[test]
+    fn the_connect_page_reaches_the_sso_service() {
+        let x = ic_world("ic-connect", &TEST_GATES);
+        let a = &x.w.a;
+        assert_eq!(answer(&call(a, "POST", CONNECT_INFO, None, b"{}").unwrap()), json!({ "ok": true, "open": false }));
+        let page = call(a, "GET", CONNECT_PAGE, None, b"").unwrap();
+        assert_eq!((page.status, page.body.as_slice()), (200, HTML));
+        assert!(page.headers.contains(&("Content-Security-Policy", CSP.into())), "no open cutover: the page's own CSP");
+        let now = now_of(&x.w);
+        pin(&x, now - 86400, now + 29 * 86400, &x.spki);
+        let info = answer(&call(a, "POST", CONNECT_INFO, None, b"{}").unwrap());
+        assert_eq!(info["open"], true);
+        assert_eq!(info["providers"][0], json!({ "org": "acme", "label": "Acme", "provider": "authentik", "name": "Authentik", "sso": "https://sso.acme.com", "sso_url": "https://sso.acme.com", "end": now + 29 * 86400, "end_words": day_words(now + 29 * 86400) }));
+        let page = call(a, "GET", CONNECT_PAGE, None, b"").unwrap();
+        let csp = page.headers.iter().find(|h| h.0 == "Content-Security-Policy").unwrap().1.clone();
+        assert!(csp.contains("connect-src 'self' https://sso.acme.com;") && csp.contains("form-action 'self'"), "{csp}");
+        pin(&x, now - 30 * 86400, now - 60, &x.spki);
+        let r = call(a, "POST", CONNECT_INFO, None, b"{}").unwrap();
+        assert_eq!((r.status, answer(&r)["use_sso"].as_bool()), (403, Some(true)));
     }
 
     // ── TestFlight ──────────────────────────────────────────────────────────────────────────────────────

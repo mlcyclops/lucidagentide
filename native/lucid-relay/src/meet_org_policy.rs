@@ -45,7 +45,7 @@ const APPS_PREFIX: &str = "apps.";
 const TOP_KEYS: &[&str] = &[
     "v", "org", "label", "domains", "seq", "issued", "expires", "admins", "archive", "archive_reviewers", "apps",
     "workflows", "external_archives", "external_apps", "retention", "identity", "notify", "video", "ai", "storage", "sharing",
-    "lan_scope", "watch", "guests", "web_devices",
+    "lan_scope", "watch", "guests", "web_devices", "identity_cutover",
 ];
 /// AW-1 section 2.1: `watch` is `allow` or `refuse` (absent means refuse).
 const WATCH_VALUES: &[&str] = &["allow", "refuse"];
@@ -1278,6 +1278,274 @@ pub fn identity_stronger_or_equal(
     Ok(())
 }
 
+// ---- IC-1 identity cutover (docs/identity/contract-ic1.md 6.1, 6.2) --------------------------------------------
+
+const CUTOVER_KEYS: &[&str] = &["v", "providers", "start", "end", "password_console"];
+const CONSOLE_KEYS: &[&str] = &["principal", "device", "spki_sha256"];
+const CUTOVER_PROVIDERS_MAX: usize = 8;
+const CUTOVER_DAYS: (i64, i64) = (7, 90);
+const CUTOVER_SIGNIN: &str = "A cutover needs a sign-in interval (signin_max_days); nothing was signed.";
+#[cfg_attr(not(test), allow(dead_code))]
+pub const CUTOVER_START: &str = "a cutover starts when the first policy that carries it is issued; nothing was signed";
+#[cfg_attr(not(test), allow(dead_code))]
+pub const CUTOVER_END_MOVED: &str = "a cutover's end may move to at least one day after this policy and at most 90 days after its start; nothing was signed";
+/// `urn:lucid-meet:device:<16 hex>` (DEVICE_URI_RE).
+const DEVICE_URI_PREFIX: &str = "urn:lucid-meet:device:";
+pub const DIRECTORY_SHAPE: &str = "a directory page is {v, org, provider, snapshot, read_at, page, pages, verified_domains, users}";
+pub const DIRECTORY_USER_SHAPE: &str = "a directory user is {sub, email, email_verified, name, active}";
+pub const DIRECTORY_TOO_MANY: &str = "a directory page holds at most 500 users";
+pub const DIRECTORY_PAGES: &str = "a directory snapshot has 1 to 40 pages";
+pub const DIRECTORY_ORDER: &str = "the users of a directory page must be sorted by sub, each once";
+pub const DIRECTORY_OUTSIDE: &str = "a directory user is outside the verified domains";
+pub const RESULT_SHAPE: &str = "a merge result is {org, provider, request_sha256, results: [{principal, sub, state, words}]}";
+const RESULT_KEYS: &[&str] = &["org", "provider", "request_sha256", "results"];
+const RESULT_ROW_KEYS: &[&str] = &["principal", "sub", "state", "words"];
+const RESULT_STATES: &[&str] = &["bound", "waiting", "held", "refused"];
+pub const REQUEST_ROWS_MAX: usize = 500;
+/// SSO_SUB_MAX: the longest IdP subject.
+const SUB_MAX: usize = 255;
+const DIRECTORY_NAME_MAX: usize = 256;
+
+fn cut_bad(field: &str) -> PolicyError {
+    PolicyError::Refused(format!("the cutover is not valid: {field}"))
+}
+
+/// `_ic_int`: a JSON integer (never a boolean or a float) from 0 to 2^53 - 1.
+fn ic_int(v: &Value) -> Option<i64> {
+    match v {
+        Value::Number(n) if n.is_i64() || n.is_u64() => n.as_i64().filter(|x| (0..=MAX_INT).contains(x)),
+        _ => None,
+    }
+}
+
+/// `_ic_text`: 1 to `most` printable characters.
+fn ic_text(v: &Value, most: usize) -> bool {
+    v.as_str().is_some_and(|s| !s.is_empty() && s.chars().count() <= most && pj::printable(s))
+}
+
+fn ic_email(v: &Value) -> bool {
+    split_value(v).is_ok()
+}
+
+/// Exactly these keys.
+fn exact_keys<'a>(v: &'a Value, keys: &[&str]) -> Option<&'a Obj> {
+    v.as_object().filter(|o| o.len() == keys.len() && keys.iter().all(|k| o.contains_key(*k)))
+}
+
+fn one(v: Option<&Value>) -> bool {
+    matches!(v, Some(Value::Number(_))) && py_eq(v, 1)
+}
+
+fn device_uri_ok(s: &str) -> bool {
+    s.strip_prefix(DEVICE_URI_PREFIX).is_some_and(|h| hex_ok(h, 16, 16))
+}
+
+const MONTHS: [&str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+
+/// A UTC day in words ("December 31, 2026"), the `<date>` of the IC-1 sentences.
+#[cfg_attr(not(test), allow(dead_code))]
+pub fn day_words(t: i64) -> String {
+    // civil from days (Howard Hinnant's algorithm)
+    let z = t.div_euclid(86400) + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    format!("{} {day}, {year}", MONTHS[(month - 1) as usize])
+}
+
+/// `check_cutover` (6.1), as the relay can check it: the shape, the providers against the org's registry, the
+/// window and the console's principal under the policy's domains. The live certificate behind
+/// `password_console` and the first-policy `start` are signer state (the relay checks `start <= issued`).
+pub fn check_cutover(cut: &Value, policy: &Obj, terms: &SignerTerms, domains: &[&str], issued: i64) -> Result<(), PolicyError> {
+    let label = policy.get("label").and_then(Value::as_str).filter(|l| !l.is_empty()).unwrap_or("this organization");
+    let Some(c) = cut.as_object() else { return Err(cut_bad("identity_cutover")) };
+    let mut extra: Vec<&str> = c.keys().map(String::as_str).filter(|k| !CUTOVER_KEYS.contains(k)).collect();
+    extra.sort_unstable();
+    if let Some(first) = extra.first() {
+        return Err(cut_bad(first));
+    }
+    if let Some(missing) = CUTOVER_KEYS.iter().find(|k| !c.contains_key(**k)) {
+        return Err(cut_bad(missing));
+    }
+    if !one(c.get("v")) {
+        return Err(cut_bad("v"));
+    }
+    let ids: Vec<&str> = match c["providers"].as_array() {
+        Some(a) if (1..=CUTOVER_PROVIDERS_MAX).contains(&a.len()) && a.iter().all(|p| p.as_str().is_some_and(slug_ok)) => a.iter().filter_map(Value::as_str).collect(),
+        _ => return Err(cut_bad("providers")),
+    };
+    if ids.windows(2).any(|w| w[0] >= w[1]) {
+        return Err(cut_bad("providers"));
+    }
+    let org = policy.get("org").and_then(Value::as_str).unwrap_or_default();
+    let registry = terms.providers_of(org);
+    if ids.iter().any(|id| registry.iter().find(|e| e.id == *id).is_none_or(|e| e.kind == "piv")) {
+        return Err(PolicyError::Refused(format!("that identity provider is not registered for {label} by the root; nothing was signed")));
+    }
+    let start = ic_int(&c["start"]).filter(|s| *s >= 1 && *s <= issued).ok_or_else(|| cut_bad("start"))?;
+    let span = ic_int(&c["end"]).map(|e| e - start);
+    if span.is_none_or(|s| s % 86400 != 0 || !(CUTOVER_DAYS.0 * 86400..=CUTOVER_DAYS.1 * 86400).contains(&s)) {
+        return Err(cut_bad("end"));
+    }
+    let Some(console) = exact_keys(&c["password_console"], CONSOLE_KEYS) else { return Err(cut_bad("password_console")) };
+    if split_value(&console["principal"]).map_or(true, |(_, d)| !domains.contains(&d)) {
+        return Err(cut_bad("password_console.principal"));
+    }
+    if !console["device"].as_str().is_some_and(device_uri_ok) {
+        return Err(cut_bad("password_console.device"));
+    }
+    if !console["spki_sha256"].as_str().is_some_and(|s| hex_ok(s, 64, 64)) {
+        return Err(cut_bad("password_console.spki_sha256"));
+    }
+    let identity = policy.get("identity").and_then(Value::as_object);
+    if !identity.is_some_and(|i| i.contains_key("signin_max_days")) {
+        return Err(refused(CUTOVER_SIGNIN));
+    }
+    Ok(())
+}
+
+/// The 6.2 sentence for an ended cutover changed by normal signing.
+#[cfg_attr(not(test), allow(dead_code))]
+pub fn cutover_ended_words(label: &str, end: i64) -> String {
+    format!("Password sign-in for {label} ended on {}; reopening it needs the two-administrator lowering; nothing was signed", day_words(end))
+}
+
+/// 6.2 `cutover_stronger_or_equal(old, new, now)`: Ok when normal signing may replace `old` with `new` at `now`;
+/// `issued` is the new policy's. Err carries the refusal words. A lowering (ID-1 3.8) skips this rule (3.10).
+#[cfg_attr(not(test), allow(dead_code))]
+pub fn cutover_stronger_or_equal(old: Option<&Obj>, new: Option<&Obj>, now: i64, issued: i64, label: &str) -> Result<(), String> {
+    let label = if label.is_empty() { "this organization" } else { label };
+    let Some(old) = old else {
+        if new.is_some_and(|n| int_field(n, "start") != Some(issued)) {
+            return Err(CUTOVER_START.into());
+        }
+        return Ok(());
+    };
+    let end = int_field(old, "end").unwrap_or(0);
+    let start = int_field(old, "start").unwrap_or(0);
+    if now < end {
+        let Some(new) = new else { return Ok(()) };
+        if int_field(new, "start") != Some(start) {
+            return Err(CUTOVER_START.into());
+        }
+        let new_end = int_field(new, "end").unwrap_or(0);
+        if new_end != end && !(new_end >= issued + 86400 && new_end <= start + 90 * 86400) {
+            return Err(CUTOVER_END_MOVED.into());
+        }
+        return Ok(());
+    }
+    let ended = cutover_ended_words(label, end);
+    let Some(new) = new else { return Err(ended) };
+    let strip = |o: &Obj| o.iter().filter(|(k, _)| k.as_str() != "password_console").map(|(k, v)| (k.clone(), v.clone())).collect::<Obj>();
+    if strip(new) == strip(old) {
+        Ok(())
+    } else {
+        Err(ended)
+    }
+}
+
+/// 5.2 D: `lp("lucid-meet-merge-directory-v1", canonical_json(page))`.
+pub fn merge_directory_bytes(page: &Value) -> Res<Vec<u8>> {
+    Ok(lp(&[b"lucid-meet-merge-directory-v1", &canonical_json(page)?]))
+}
+
+/// 5.6 R: `lp("lucid-meet-merge-result-v1", canonical_json({org, provider, request_sha256, results}))`.
+pub fn merge_result_bytes(result: &Value) -> Res<Vec<u8>> {
+    Ok(lp(&[b"lucid-meet-merge-result-v1", &canonical_json(result)?]))
+}
+
+/// 5.7 (revision 3) `held_sig` bytes: `lp("lucid-meet-merge-hold-v1", id, org, provider, stop_principal, subject,
+/// idp_email, u64(until), u64(held_seq))`.
+#[allow(clippy::too_many_arguments)]
+pub fn merge_hold_bytes(id: &str, org: &str, provider: &str, stop_principal: &str, subject: &str, idp_email: &str, until: u64, held_seq: u64) -> Vec<u8> {
+    let (until, seq) = (until.to_be_bytes(), held_seq.to_be_bytes());
+    lp(&[b"lucid-meet-merge-hold-v1", id.as_bytes(), org.as_bytes(), provider.as_bytes(), stop_principal.as_bytes(), subject.as_bytes(), idp_email.as_bytes(), &until, &seq])
+}
+
+/// 5.2 page rules of D: `{v: 1, org, provider, snapshot (32 hex), read_at, page, pages, verified_domains, users}`,
+/// users sorted by `sub`, unique, at most 500, only at `verified_domains`; at most 40 pages.
+pub const DIRECTORY_USERS_MAX: usize = 500;
+pub const DIRECTORY_PAGES_MAX: i64 = 40;
+const PAGE_KEYS: &[&str] = &["v", "org", "provider", "snapshot", "read_at", "page", "pages", "verified_domains", "users"];
+const USER_KEYS: &[&str] = &["sub", "email", "email_verified", "name", "active"];
+
+/// `check_merge_directory`: Err with the Python words.
+pub fn check_directory_page(page: &Value) -> Result<(), String> {
+    let Some(p) = exact_keys(page, PAGE_KEYS) else { return Err(DIRECTORY_SHAPE.into()) };
+    let shape = one(p.get("v"))
+        && p["org"].as_str().is_some_and(slug_ok)
+        && p["provider"].as_str().is_some_and(slug_ok)
+        && p["snapshot"].as_str().is_some_and(|s| hex_ok(s, 32, 32))
+        && ic_int(&p["read_at"]).is_some()
+        && p["users"].is_array()
+        && p["verified_domains"].is_array();
+    if !shape {
+        return Err(DIRECTORY_SHAPE.into());
+    }
+    let pages = ic_int(&p["pages"]).filter(|n| (1..=DIRECTORY_PAGES_MAX).contains(n));
+    if pages.is_none_or(|t| ic_int(&p["page"]).is_none_or(|n| !(1..=t).contains(&n))) {
+        return Err(DIRECTORY_PAGES.into());
+    }
+    let raw = p["verified_domains"].as_array().map(Vec::as_slice).unwrap_or_default();
+    let domains: Vec<&str> = raw.iter().filter_map(Value::as_str).collect();
+    if !(1..=DOMAINS_MAX).contains(&raw.len()) || domains.len() != raw.len() || !domains.iter().all(|d| is_domain(d)) || domains.windows(2).any(|w| w[0] >= w[1]) {
+        return Err(DIRECTORY_SHAPE.into());
+    }
+    let users = p["users"].as_array().map(Vec::as_slice).unwrap_or_default();
+    if users.len() > DIRECTORY_USERS_MAX {
+        return Err(DIRECTORY_TOO_MANY.into());
+    }
+    for u in users {
+        let fine = exact_keys(u, USER_KEYS).is_some_and(|u| {
+            ic_text(&u["sub"], SUB_MAX)
+                && ic_email(&u["email"])
+                && u["email_verified"].is_boolean()
+                && u["active"].is_boolean()
+                && u["name"].as_str().is_some_and(|n| n.chars().count() <= DIRECTORY_NAME_MAX && (n.is_empty() || pj::printable(n)))
+        });
+        if !fine {
+            return Err(DIRECTORY_USER_SHAPE.into());
+        }
+    }
+    let subs: Vec<&str> = users.iter().filter_map(|u| u["sub"].as_str()).collect();
+    if subs.windows(2).any(|w| w[0] >= w[1]) {
+        return Err(DIRECTORY_ORDER.into());
+    }
+    if users.iter().any(|u| !domains.contains(&u["email"].as_str().and_then(|e| e.rsplit_once('@')).map_or("", |(_, d)| d))) {
+        return Err(DIRECTORY_OUTSIDE.into());
+    }
+    Ok(())
+}
+
+/// `check_merge_result`: the results R of one request (5.6); Err with `RESULT_SHAPE`.
+pub fn check_merge_result(result: &Value) -> Result<(), String> {
+    let Some(r) = exact_keys(result, RESULT_KEYS) else { return Err(RESULT_SHAPE.into()) };
+    let head = r["org"].as_str().is_some_and(slug_ok)
+        && r["provider"].as_str().is_some_and(slug_ok)
+        && r["request_sha256"].as_str().is_some_and(|s| hex_ok(s, 64, 64))
+        && r["results"].as_array().is_some_and(|a| a.len() <= REQUEST_ROWS_MAX);
+    if !head {
+        return Err(RESULT_SHAPE.into());
+    }
+    for row in r["results"].as_array().into_iter().flatten() {
+        let fine = exact_keys(row, RESULT_ROW_KEYS).is_some_and(|o| {
+            ic_email(&o["principal"])
+                && ic_text(&o["sub"], SUB_MAX)
+                && o["state"].as_str().is_some_and(|s| RESULT_STATES.contains(&s))
+                && o["words"].as_str().is_some_and(|w| w.chars().count() <= crate::meet::REASON_MAX)
+        });
+        if !fine {
+            return Err(RESULT_SHAPE.into());
+        }
+    }
+    Ok(())
+}
+
 // ---- the org policy -------------------------------------------------------------------------------------------
 
 fn covered(principal: &Value, domains: &[&str], what: &str) -> Res<()> {
@@ -1522,6 +1790,9 @@ pub fn check_policy(policy: &Value, terms: &SignerTerms) -> Result<(), PolicyErr
             return Err(refused("identity rules need the root's signer policy version 3; nothing was signed"));
         }
         check_identity(identity, terms, org, p["label"].as_str().unwrap_or(org), issued, None, None)?;
+    }
+    if let Some(cut) = p.get("identity_cutover") {
+        check_cutover(cut, p, terms, &domains, issued)?;
     }
     if let Some(g) = p.get("guests") {
         check_guests(g)?;
@@ -3735,6 +4006,102 @@ mod tests {
             assert_eq!(r.is_ok(), case["expect"].as_bool().unwrap(), "{}", case["name"]);
             assert_eq!(r.err().unwrap_or(""), case["reason"].as_str().unwrap_or(""), "{}", case["name"]);
         }
+    }
+
+    // IC-1 shared vectors (copied byte for byte from the Meeting Hub's tests/vectors/)
+    const CUTOVER: &str = include_str!("../tests/identity_cutover_v1.json");
+    const DIRECTORY: &str = include_str!("../tests/merge_directory_v1.json");
+    const MERGE_HOLD: &str = include_str!("../tests/merge_hold_v1.json");
+
+    fn rust_case(case: &Value) -> bool {
+        case.get("rust").and_then(Value::as_bool) != Some(false)
+    }
+
+    #[test]
+    fn the_cutover_vectors_give_the_expected_words() {
+        let doc: Value = serde_json::from_str(CUTOVER).unwrap();
+        let mut ran = 0;
+        for case in doc["cases"].as_array().unwrap().iter().filter(|c| rust_case(c)) {
+            let p = case["policy"].as_object().unwrap();
+            let terms = registry_terms(&case["context"]["registry"]);
+            let domains: Vec<&str> = p["domains"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
+            let verdict = match check_cutover(&p["identity_cutover"], p, &terms, &domains, p["issued"].as_i64().unwrap()) {
+                Ok(()) => "ok".to_string(),
+                Err(e) => e.to_string(),
+            };
+            assert_eq!(verdict, case["expect"].as_str().unwrap(), "{}", case["name"]);
+            ran += 1;
+        }
+        for case in doc["stronger"].as_array().unwrap().iter().filter(|c| rust_case(c)) {
+            let r = cutover_stronger_or_equal(case["old"].as_object(), case["new"].as_object(), case["now"].as_f64().unwrap().floor() as i64, case["issued"].as_i64().unwrap(), case["label"].as_str().unwrap_or(""));
+            assert_eq!(r.err().unwrap_or_else(|| "ok".into()), case["expect"].as_str().unwrap(), "{}", case["name"]);
+            ran += 1;
+        }
+        assert!(ran > 0);
+    }
+
+    #[test]
+    fn the_directory_and_result_vectors_hold() {
+        let doc: Value = serde_json::from_str(DIRECTORY).unwrap();
+        for case in doc["pages"].as_array().unwrap() {
+            if let Some(h) = case["bytes_hex"].as_str() {
+                assert_eq!(crate::codec::hex(&merge_directory_bytes(&case["page"]).unwrap()), h, "{}", case["name"]);
+            }
+            let verdict = check_directory_page(&case["page"]).err().unwrap_or_else(|| "ok".into());
+            assert_eq!(verdict, case["expect"].as_str().unwrap(), "{}", case["name"]);
+        }
+        for case in doc["results"].as_array().unwrap() {
+            assert_eq!(crate::codec::hex(&merge_result_bytes(&case["result"]).unwrap()), case["bytes_hex"].as_str().unwrap(), "{}", case["name"]);
+        }
+    }
+
+    #[test]
+    fn the_hold_bytes_vectors_hold() {
+        let doc: Value = serde_json::from_str(MERGE_HOLD).unwrap();
+        let cases = doc["bytes"].as_array().unwrap();
+        assert!(!cases.is_empty());
+        for case in cases {
+            let f = &case["fields"];
+            let s = |k: &str| f[k].as_str().unwrap();
+            let got = merge_hold_bytes(s("id"), s("org"), s("provider"), s("stop_principal"), s("subject"), s("idp_email"), f["until"].as_u64().unwrap(), f["held_seq"].as_u64().unwrap());
+            assert_eq!(crate::codec::hex(&got), case["bytes_hex"].as_str().unwrap(), "{}", case["name"]);
+        }
+    }
+
+    #[test]
+    fn a_cutover_day_reads_in_words() {
+        assert_eq!(day_words(0), "January 1, 1970");
+        assert_eq!(day_words(1_767_225_600), "January 1, 2026");
+        assert_eq!(day_words(1_764_633_600 - 1), "December 1, 2025");
+    }
+
+    #[test]
+    fn an_ended_cutover_takes_only_a_console_key_change() {
+        let old = json!({"v": 1, "providers": ["authentik"], "start": 1000, "end": 1000 + 7 * 86400,
+            "password_console": {"principal": "c@acme.com", "device": "urn:lucid-meet:device:a", "spki_sha256": "00"}});
+        let o = old.as_object().unwrap();
+        let after = 1000 + 8 * 86400;
+        let mut rotated = old.clone();
+        rotated["password_console"]["spki_sha256"] = json!("11");
+        assert_eq!(cutover_stronger_or_equal(Some(o), Some(o), after, after, "Acme"), Ok(()));
+        assert_eq!(cutover_stronger_or_equal(Some(o), rotated.as_object(), after, after, "Acme"), Ok(()));
+        let ended = cutover_ended_words("Acme", 1000 + 7 * 86400);
+        assert_eq!(cutover_stronger_or_equal(Some(o), None, after, after, "Acme"), Err(ended.clone()));
+        let mut longer = old.clone();
+        longer["end"] = json!(1000 + 30 * 86400);
+        assert_eq!(cutover_stronger_or_equal(Some(o), longer.as_object(), after, after, "Acme"), Err(ended));
+        // open: a cancel and an end inside the bounds are fine, a moved start is not
+        assert_eq!(cutover_stronger_or_equal(Some(o), None, 2000, 2000, "Acme"), Ok(()));
+        assert_eq!(cutover_stronger_or_equal(Some(o), longer.as_object(), 2000, 2000, "Acme"), Ok(()));
+        let mut far = old.clone();
+        far["end"] = json!(1000 + 91 * 86400);
+        assert_eq!(cutover_stronger_or_equal(Some(o), far.as_object(), 2000, 2000, "Acme"), Err(CUTOVER_END_MOVED.into()));
+        let mut moved = old.clone();
+        moved["start"] = json!(1001);
+        assert_eq!(cutover_stronger_or_equal(Some(o), moved.as_object(), 2000, 2000, "Acme"), Err(CUTOVER_START.into()));
+        // none before: the new cutover starts at this policy's issued
+        assert_eq!(cutover_stronger_or_equal(None, Some(o), 1000, 1000, "Acme"), Ok(()));
+        assert_eq!(cutover_stronger_or_equal(None, Some(o), 1500, 1500, "Acme"), Err(CUTOVER_START.into()));
     }
 
     #[test]

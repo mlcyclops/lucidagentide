@@ -1388,6 +1388,39 @@ impl Relay {
         Ok(answer)
     }
 
+    /// IC-1 3.8 `POST /v1/admin/unbind {session, unbind}`: an org admin's person device forwards the two-admin unbind
+    /// to the signer's `sso_unbind` with its own certificate; what the signer revoked is applied at once (sessions
+    /// closed, devices told `crl`).
+    pub fn ic_unbind(&self, session: &str, who: &Identity, body: &Obj) -> R<Obj> {
+        let unbind = body.get("unbind").and_then(Value::as_object).cloned().ok_or_else(|| E::Bad("unbind must be an object".into()))?;
+        self.hub.pc_check_org_admin(session, who, &pj::text_of(&unbind, "org"))?;
+        if who.cert_pem.is_empty() || who.kind != "person" {
+            return m::forbidden("disconnect from one of your devices");
+        }
+        let request = obj([("unbind", Value::Object(unbind.clone())), ("cert_pem", Value::from(who.cert_pem.clone()))]);
+        let answer = self.pc_call("sso_unbind", &request)?;
+        let principal = m::principal(unbind.get("principal"));
+        let serials = self.pc_revoked(&answer, &principal);
+        log_info(&format!("sso_unbind org={} principal={principal} by={} certificates={}", pj::text_of(&unbind, "org"), who.principal, serials.len()));
+        Ok(answer)
+    }
+
+    /// IC-1 8.2 `POST /v1/admin/account-set {session, set, sig, cert_pem}`: an org admin's device (the console's)
+    /// forwards the signed account set to the signer's `account_set`; `cert_pem` must be the caller's own.
+    pub fn ic_account_set(&self, session: &str, who: &Identity, body: &Obj) -> R<Obj> {
+        let set = body.get("set").and_then(Value::as_object).cloned().ok_or_else(|| E::Bad("set must be an object".into()))?;
+        let org = pj::text_of(&set, "org");
+        self.hub.pc_check_org_admin(session, who, &org)?;
+        let bare = |s: &str| s.split_whitespace().collect::<String>();
+        if who.cert_pem.is_empty() || bare(&pj::s(body, "cert_pem")) != bare(&who.cert_pem) {
+            return m::forbidden(pc::NOT_YOURS);
+        }
+        let request = obj([("set", Value::Object(set)), ("sig", Value::from(pj::s(body, "sig"))), ("cert_pem", Value::from(who.cert_pem.clone()))]);
+        let answer = self.pc_call("account_set", &request)?;
+        log_info(&format!("account_set org={org} version={} by={}", m::kv_of(answer.get("version")), who.principal));
+        Ok(answer)
+    }
+
     /// `id_chain_pem`: the signer's intermediate (PEM) that issued the caller's certificate; "" when the root issued
     /// it directly.
     pub fn pc_chain_pem(&self, who: &Identity) -> String {

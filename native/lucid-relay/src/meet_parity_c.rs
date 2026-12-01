@@ -111,7 +111,8 @@ pub(crate) const EVENTS_WAIT: f64 = 30.0;
 const POLS_MAX: usize = 64;
 const SSO_ASK_KINDS: [&str; 3] = ["sso", "sso_bind", "sso_revoke"];
 const SSO_ASKS_MAX: usize = 100;
-pub(crate) const SSO_OPS: [&str; 3] = ["sign_sso_enrollment", "sso_bind", "sso_log"];
+/// IC-1 5.7: `merge_stop` carries a person's or an admin's stop of a held merge to the signer.
+pub(crate) const SSO_OPS: [&str; 4] = ["sign_sso_enrollment", "sso_bind", "sso_log", "merge_stop"];
 /// An approval proof's window.
 const SSO_APPROVAL_TTL: f64 = 300.0;
 const SSO_ADDS_MAX: usize = 1000;
@@ -147,9 +148,10 @@ const APP_POST: [&str; 15] = [
 ];
 const ARCHIVE_POST: [&str; 5] = ["/v1/chat/devices", "/v1/chat/log", "/v1/apps/c/hello", "/v1/apps/c/ack", "/v1/apps/c/renew"];
 const SSO_GET: [&str; 2] = ["/v1/crl", "/v1/ca/intermediates"];
-const SSO_POST: [&str; 14] = [
+const SSO_POST: [&str; 16] = [
     "/v1/sso/c/hello", "/v1/sso/c/sign", "/v1/sso/c/revoke", "/v1/sso/c/org-member", "/v1/sso/c/pending-add", "/v1/sso/c/propose", "/v1/sso/c/suspend", "/v1/sso/c/unsuspend",
     "/v1/sso/c/status", "/v1/sso/c/ai-groups", "/v1/sso/c/api-check", "/v1/sso/c/persons", "/v1/sso/c/directory-status", "/v1/sso/c/profiles",
+    "/v1/sso/c/merge-directory", "/v1/sso/c/merge-result",
 ];
 
 // ── ID-1 (docs/identity/contract.md sections 1.5, 2.11, 3.5, 3.6, 3.8 and 8) ────────────────────────────────
@@ -556,7 +558,14 @@ fn asks_of(v: Option<&Value>) -> R<Vec<Obj>> {
         for b in &buttons {
             shown.push(Value::from(short(Some(b), "ask buttons", 40, true)?));
         }
-        out.push(obj([
+        let source = short(ask.get("source"), "ask source", 16, true)?;
+        let provider = short(ask.get("provider"), "ask provider", 64, true)?;
+        let mut row = obj([("source", Value::from(source)), ("provider", Value::from(provider))]);
+        // IC-1 5.7: a held merge ask's hold, kept as sent (`held_sig` is verified in hello before it grants anything)
+        if let Some(h) = ask.get("held").filter(|h| !h.is_null()) {
+            row.insert("held".into(), Value::Object(held_of(h)?));
+        }
+        out.push(with(&row, obj([
             ("id", Value::from(id)),
             ("kind", Value::from(kind)),
             ("subject", Value::from(subject)),
@@ -567,10 +576,70 @@ fn asks_of(v: Option<&Value>) -> R<Vec<Obj>> {
             ("idp", Value::from(idp)),
             ("prompt", Value::from(prompt)),
             ("buttons", Value::Array(shown)),
-        ]));
+        ])));
     }
     Ok(out)
 }
+
+/// IC-1 5.7: a held merge ask's `held {until, idp_email, stop_principal, held_seq, held_sig}`, checked for shape.
+fn held_of(v: &Value) -> R<Obj> {
+    let Some(h) = v.as_object() else { return bad("ask held must be an object") };
+    let time = |k: &str| match h.get(k) {
+        Some(Value::Number(n)) if n.as_i64().is_some_and(|t| (0..=MAX_TIME).contains(&t)) => Ok(n.as_i64().unwrap_or(0)),
+        _ => bad(format!("ask held.{k} must be a whole number")),
+    };
+    let until = time("until")?;
+    let held_seq = time("held_seq")?;
+    let idp_email = short(h.get("idp_email"), "ask held.idp_email", 254, false)?;
+    let stop_principal = short(h.get("stop_principal"), "ask held.stop_principal", 254, false)?;
+    let held_sig = short(h.get("held_sig"), "ask held.held_sig", 256, false)?;
+    Ok(obj([
+        ("until", Value::from(until)),
+        ("idp_email", Value::from(idp_email)),
+        ("stop_principal", Value::from(stop_principal)),
+        ("held_seq", Value::from(held_seq)),
+        ("held_sig", Value::from(held_sig)),
+    ]))
+}
+
+/// IC-1 5.7 (revision 3): the principal a held merge ask may be stopped by, when the ask is a held `sso_bind` merge
+/// ask of a provider registered for its org whose registry `sso_serial` is `serial` (the posting connection's) and
+/// whose `held_sig` verifies with `cert_pem` (that connection's certificate) over `merge_hold_bytes`. None keeps
+/// the ask admin-only.
+pub(crate) fn held_stop_principal(ask: &Obj, cert_pem: &str, serial: &str, terms: &op::SignerTerms) -> Option<String> {
+    if pj::text_of(ask, "kind") != "sso_bind" || pj::text_of(ask, "source") != "merge" {
+        return None;
+    }
+    let h = ask.get("held")?.as_object()?;
+    let (org, provider, subject, id) = (pj::text_of(ask, "org"), pj::text_of(ask, "provider"), pj::text_of(ask, "subject"), pj::text_of(ask, "id"));
+    let entry = terms.provider(&org, &provider)?;
+    if org.is_empty() || serial.is_empty() || m::serial(&entry.sso_serial) != m::serial(serial) || !hex64(&subject) {
+        return None;
+    }
+    let stop = h.get("stop_principal")?.as_str()?;
+    let (idp_email, sig) = (h.get("idp_email")?.as_str()?, h.get("held_sig")?);
+    let (until, seq) = (h.get("until")?.as_u64()?, h.get("held_seq")?.as_u64()?);
+    let data = op::merge_hold_bytes(&id, &org, &provider, stop, &subject, idp_email, until, seq);
+    let person = stop.trim().to_lowercase();
+    if person.is_empty() || person != pj::text_of(ask, "principal") || !id_signed(cert_pem, Some(sig), &data) {
+        return None;
+    }
+    Some(person)
+}
+
+/// What a person who sees a held ask only as its `stop_principal` receives: no approving admin, no prompt (5.7).
+fn stop_view(ask: &Obj, serial: &str) -> Obj {
+    let held = ask.get("held").and_then(Value::as_object);
+    let pick = |k: &str| held.and_then(|h| h.get(k)).cloned().unwrap_or(Value::Null);
+    let mut out: Obj = ["id", "kind", "source", "org", "provider", "principal", "subject", "idp", "label"].iter().map(|k| (k.to_string(), ask.get(*k).cloned().unwrap_or(Value::Null))).collect();
+    out.insert("held".into(), Value::Object(obj([("until", pick("until")), ("idp_email", pick("idp_email")), ("stop_principal", pick("stop_principal")), ("held_seq", pick("held_seq"))])));
+    out.insert("buttons".into(), Value::Array(vec![Value::from("This wasn't me")]));
+    out.insert("service".into(), Value::from(serial));
+    out
+}
+
+/// 5.7: the words for a person who may only stop a held ask.
+pub(crate) const STOP_ONLY: &str = "You can only stop this connection.";
 
 /// A value with every object's keys sorted, for `json.dumps(..., sort_keys=True)`.
 fn sorted_keys(v: &Value) -> Value {
@@ -655,7 +724,8 @@ impl ApiHold {
 struct SsoOut {
     /// ask id -> ({cert_pem, kind, id, proof, ts}, when).
     approvals: IndexMap<String, (Obj, f64)>,
-    stops: Vec<String>,
+    /// A bare ask id, or `{id, cert_pem, proof, ts}` for a held merge ask (IC-1 5.7).
+    stops: Vec<Value>,
 }
 
 /// In memory: this wave's relay.json settings, the verified org policy store (rebuilt from `ext["pc"]` after a start
@@ -2198,8 +2268,14 @@ impl State {
         }
     }
 
-    /// _pc_ask_visible: signer policy admins and the ask's org's `org_admins` see it.
+    /// _pc_ask_visible: signer policy admins and the ask's org's `org_admins` see it; IC-1 5.7: so does the held
+    /// principal of a held merge ask whose `held_sig` hello verified (`stop_principal`).
     fn pc_ask_visible(&mut self, principal: &str, ask: &Obj) -> bool {
+        self.pc_ask_admin(principal, ask) || (!principal.is_empty() && pj::text_of(ask, "stop_principal") == principal)
+    }
+
+    /// Whether `principal` sees the ask as an administrator (not only as its `stop_principal`).
+    fn pc_ask_admin(&mut self, principal: &str, ask: &Obj) -> bool {
         let admins = self.pc_signer_policy().map(|sp| strings(sp.get("admins"))).unwrap_or_default();
         let terms = self.pc_terms();
         admins.iter().any(|a| a == principal) || terms.org_admins.get(&pj::text_of(ask, "org")).map(|l| l.iter().any(|a| a == principal)).unwrap_or(false)
@@ -3418,6 +3494,13 @@ impl Hub {
             let org = st.pc_ask_org(ask, &who.orgs);
             ask.insert("org".into(), Value::from(org));
         }
+        // IC-1 5.7: a held merge ask the posting service signed for a provider the registry names it for
+        let terms = st.pc_terms();
+        for ask in checked.iter_mut() {
+            if let Some(person) = held_stop_principal(ask, &who.cert_pem, &who.serial, &terms) {
+                ask.insert("stop_principal".into(), Value::from(person));
+            }
+        }
         let before = st.pc_map("sso").get(&who.serial).and_then(Value::as_object).cloned().unwrap_or_default();
         let old: Vec<Value> = before.get("asks").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_object).map(|a| a.get("id").cloned().unwrap_or(Value::Null)).collect();
         let row = obj([("orgs", string_list(&who.orgs)), ("asks", Value::Array(checked.iter().cloned().map(Value::Object).collect())), ("ts", Value::from(pj::now() as i64))]);
@@ -3456,7 +3539,7 @@ impl Hub {
             ("signer_policy", signer_policy),
             ("min_client", Value::Object(min_client)),
             ("approvals", Value::Object(approvals)),
-            ("stops", string_list(&out.stops)),
+            ("stops", Value::Array(out.stops)),
             ("org_policies", Value::Array(org_policies)),
             ("root_crl_pem", Value::from(root_crl_pem)),
             ("imports", Value::Array(imports)),
@@ -3478,8 +3561,15 @@ impl Hub {
         for (serial, row) in rows {
             for a in row.get("asks").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_object) {
                 let answered = st.pc.sso_answered.contains_key(&(serial.clone(), pj::text_of(a, "id")));
-                if !answered && st.pc_ask_visible(&who.principal, a) {
-                    asks.push(Value::Object(with(a, obj([("service", Value::from(serial.clone()))]))));
+                if answered {
+                    continue;
+                }
+                if st.pc_ask_admin(&who.principal, a) {
+                    let mut shown = a.clone();
+                    shown.remove("stop_principal");
+                    asks.push(Value::Object(with(&shown, obj([("service", Value::from(serial.clone()))]))));
+                } else if st.pc_ask_visible(&who.principal, a) {
+                    asks.push(Value::Object(stop_view(a, &serial)));
                 }
             }
         }
@@ -3499,7 +3589,15 @@ impl Hub {
         st.session(session, who)?;
         if answer == "done" {
             let all: Vec<Obj> = st.pc_list("adds").iter().filter_map(Value::as_object).cloned().collect();
-            let Some(add) = all.into_iter().find(|a| pj::text_of(a, "id") == ask_id) else { return Err(E::NotFound(NO_ASK.into())) };
+            let Some(add) = all.into_iter().find(|a| pj::text_of(a, "id") == ask_id) else {
+                // IC-1 5.7: `done` on a held ask the caller sees only as its stop_principal
+                let rows: Vec<Value> = st.pc_map("sso").values().cloned().collect();
+                let held = rows.iter().flat_map(|r| r.get("asks").and_then(Value::as_array).cloned().unwrap_or_default()).filter_map(|a| a.as_object().cloned()).any(|a| pj::text_of(&a, "id") == ask_id && pj::text_of(&a, "stop_principal") == who.principal);
+                if held {
+                    return forbidden(STOP_ONLY);
+                }
+                return Err(E::NotFound(NO_ASK.into()));
+            };
             if !st.pc_add_visible(&who.principal, &add) {
                 return Err(E::NotFound(NO_ASK.into()));
             }
@@ -3522,8 +3620,29 @@ impl Hub {
         let Some((serial, ask)) = found.filter(|(serial, _)| !st.pc.sso_answered.contains_key(&(serial.clone(), ask_id.clone()))) else {
             return Err(E::NotFound(NO_ASK.into()));
         };
+        let admin = st.pc_ask_admin(&who.principal, &ask);
+        if !admin && answer != "stop" {
+            return forbidden(STOP_ONLY);
+        }
+        let held = !pj::text_of(&ask, "stop_principal").is_empty();
         let out = st.pc.sso_out.entry(serial.clone()).or_default();
         match answer.as_str() {
+            // IC-1 5.7: the stop of a held merge ask carries the device proof of the session's own certificate
+            "stop" if held => {
+                if !pj::truthy(proof) || !pj::truthy(ts) {
+                    return bad("stop needs your device's proof");
+                }
+                if who.cert_pem.is_empty() || who.kind != "person" {
+                    return forbidden("stop from one of your devices");
+                }
+                out.stops.retain(|s| s.get("id").and_then(Value::as_str) != Some(ask_id.as_str()));
+                out.stops.push(Value::Object(obj([
+                    ("id", Value::from(ask_id.clone())),
+                    ("cert_pem", Value::from(who.cert_pem.clone())),
+                    ("proof", Value::from(pj::py_str(proof.unwrap_or(&Value::Null)))),
+                    ("ts", proof_ts(ts)),
+                ])));
+            }
             "approve" => {
                 if !pj::truthy(proof) {
                     return bad("approve needs your device's proof");
@@ -3541,8 +3660,9 @@ impl Hub {
                 out.approvals.insert(ask_id.clone(), (row, pj::now()));
             }
             "stop" => {
-                if !out.stops.contains(&ask_id) {
-                    out.stops.push(ask_id.clone());
+                let bare = Value::from(ask_id.clone());
+                if !out.stops.contains(&bare) {
+                    out.stops.push(bare);
                 }
             }
             _ => return bad("answer must be approve, stop or done"),
@@ -3880,6 +4000,39 @@ mod tests {
         assert!(hub.pc_holds_commit_api(prepare("h_0000000000000001")).unwrap().1);
         assert!(std::fs::read_to_string(dir.join(STATE_FILE)).unwrap().contains("h_0000000000000001"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// IC-1 5.7 (R1-H5): the held principal sees its own held ask (without the admin's prompt), may only stop it,
+    /// and its stop reaches the service as `{id, cert_pem, proof, ts}`; another person never sees it.
+    #[test]
+    fn ic1_a_victim_sees_and_only_stops_its_held_ask() {
+        let hub = Hub::new(None, &[], 168.0, 30.0, 365.0, None, std::sync::Arc::new(crate::meet_console::LinkStats::new()));
+        let person = |p: &str, d: &str| Identity { principal: p.into(), name: p.into(), device: d.into(), kind: "person".into(), cert_pem: format!("PEM {p}"), ..Default::default() };
+        let (carol, dan) = (person("carol@acme.example", "cccccccccccccccc"), person("dan@acme.example", "dddddddddddddddd"));
+        let carol_s = hub.hello(&carol, "", &Obj::new()).unwrap()["session"].as_str().unwrap().to_string();
+        let dan_s = hub.hello(&dan, "", &Obj::new()).unwrap()["session"].as_str().unwrap().to_string();
+        // as hello keeps a held ask whose held_sig verified
+        let ask = json!({"id": "held-7", "kind": "sso_bind", "source": "merge", "org": "acme", "provider": "authentik", "principal": "carol@acme.example",
+            "subject": "a".repeat(64), "prompt": "ann@acme.example asked", "held": {"until": 99, "idp_email": "carol.d@acme.example", "stop_principal": "carol@acme.example", "held_seq": 7, "held_sig": "c2ln"},
+            "stop_principal": "carol@acme.example"});
+        hub.st.lock().pc_map("sso").insert("01".into(), json!({"orgs": ["acme"], "asks": [ask], "ts": 1}));
+        let seen = hub.pc_sso_asks(&carol_s, &carol).unwrap();
+        let mine = seen["asks"].as_array().unwrap();
+        assert_eq!(mine.len(), 1);
+        assert!(mine[0].get("prompt").is_none() && mine[0]["held"].get("held_sig").is_none() && mine[0].get("stop_principal").is_none());
+        assert_eq!(mine[0]["buttons"], json!(["This wasn't me"]));
+        assert!(hub.pc_sso_asks(&dan_s, &dan).unwrap()["asks"].as_array().unwrap().is_empty(), "another person never sees it");
+        let (id, proof, ts) = (json!("held-7"), json!("cHJvb2Y="), json!(1000));
+        for answer in ["approve", "done"] {
+            let a = json!(answer);
+            assert!(matches!(hub.pc_sso_answer(&carol_s, &carol, Some(&id), Some(&a), Some(&proof), Some(&ts), None), Err(E::Forbidden(m)) if m == STOP_ONLY), "{answer}");
+        }
+        let stop = json!("stop");
+        assert!(matches!(hub.pc_sso_answer(&dan_s, &dan, Some(&id), Some(&stop), Some(&proof), Some(&ts), None), Err(E::NotFound(_))));
+        assert!(matches!(hub.pc_sso_answer(&carol_s, &carol, Some(&id), Some(&stop), None, None, None), Err(E::Bad(_))), "a stop needs the device proof");
+        hub.pc_sso_answer(&carol_s, &carol, Some(&id), Some(&stop), Some(&proof), Some(&ts), None).unwrap();
+        let stops = hub.st.lock().pc.sso_out.get("01").map(|o| o.stops.clone()).unwrap();
+        assert_eq!(stops, vec![json!({"id": "held-7", "cert_pem": "PEM carol@acme.example", "proof": "cHJvb2Y=", "ts": 1000})]);
     }
 
     fn dod1_hub(government: bool, crl: &str) -> Hub {
