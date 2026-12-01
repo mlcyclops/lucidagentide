@@ -57,6 +57,11 @@ not removed (state, `load`, rooms or allocations, cloud instance) and this relay
 - Every decision (`capacity.scale-out`, `scale-in`, `remove`, `recommend`, `denied`, `resume`, `failed`) goes to the
   console's audit log (actor `relay`, target `<region>/<role>`) with the signals behind it: average, highest and summed
   load and the node counts. The last 50 show on the Capacity page; the record is `state_dir/capacity-controller.json`.
+- The tick runs on its own thread, started by the console's minute (never two at once), with a 2 min budget for
+  provider calls on top of each call's 20 s timeout. The Capacity page and Overview read what the last tick published
+  (`as_of`), so they never wait on Azure; Resume and a new policy start a tick at once.
+- The Lucid Admin Console (fleet) shows the same page under Meeting Hub, Capacity (scope `config`), and takes the
+  `capacity-recommend` and `capacity-denied` items a relay pushes, mailed by default there too.
 
 ## 3. relay.json `azure` (P4)
 

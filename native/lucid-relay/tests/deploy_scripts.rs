@@ -966,6 +966,80 @@ fn docker_media_turn_and_redis_nodes_run_pinned_images_with_the_host_agent() {
 }
 
 #[test]
+fn docker_media_node_joins_by_azure_attestation() {
+    let Some(h) = node_host() else { return };
+    node_answer(&h, "media");
+    // the region's managed Redis takes TLS only (SC-1d P26)
+    let mut answer: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(h.dir.join("answer.json")).unwrap()).unwrap();
+    answer["media"]["redis"] = serde_json::json!({"address": "lucid-us-east.redis.cache.windows.net:6380", "password": "pw1", "tls": true});
+    std::fs::write(h.dir.join("answer.json"), answer.to_string()).unwrap();
+    std::fs::write(h.dir.join("nonce.json"), r#"{"ok": true, "nonce": "0123456789", "expires": 1764547500}"#).unwrap();
+    std::fs::write(h.dir.join("attested.json"), r#"{"encoding": "pkcs7", "signature": "MIAGCSqGSIb3DQEHAqCAMIAC+/9="}"#).unwrap();
+    let (tls_crt, tls_key, ca) = (h.dir.join("tls.crt").display().to_string(), h.dir.join("tls.key").display().to_string(), h.dir.join("ca.crt").display().to_string());
+    let base = ["--role", "media", "--region", "us-east", "--host", "media1.example.org", "--external-ip", "198.51.100.9/10.1.0.4", "--tls-cert", &tls_crt, "--tls-key", &tls_key];
+    let mut args: Vec<&str> = base.to_vec();
+    args.extend(["--attest", "azure", "--relay", RELAY_NODES, "--ca", &ca]);
+    let (rc, out, log) = h.run(&empty_header(), MEET_DOCKER, &args);
+    assert_eq!(rc, 0, "{out}\n{log}");
+    assert!(out.contains("Node nd-0a1b2c3d4e5f joined region us-east as a media node"), "{out}");
+    let cacert = format!("--cacert {}/etc/lucid-node/ca.crt", h.root.display());
+    let nonce_call = log.lines().find(|l| l.contains("/v1/nodes/nonce")).unwrap();
+    assert!(nonce_call.contains(&cacert) && nonce_call.contains("--proto =https"), "{nonce_call}");
+    let imds = log.lines().find(|l| l.contains("169.254.169.254")).unwrap();
+    assert!(imds.contains("-H Metadata: true") && imds.contains("/metadata/attested/document?api-version=2020-09-01&nonce=0123456789"), "{imds}");
+    let order: Vec<usize> = ["/v1/nodes/nonce", "169.254.169.254", "/v1/nodes/join", "docker compose -p lucid-node-media"].iter().map(|u| log.find(u).unwrap()).collect();
+    assert!(order[0] < order[1] && order[1] < order[2] && order[2] < order[3], "{log}");
+    // the nonce is bound to the SubjectPublicKeyInfo of the key in the CSR
+    let asked: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(h.dir.join("sent-nonce")).unwrap()).unwrap();
+    let key = h.root.join("etc/lucid-node/node.key").display().to_string();
+    let spki = Command::new(&h.bash).args(["-c", &format!("openssl pkey -in '{key}' -pubout -outform DER | sha256sum")]).output().unwrap();
+    let spki = String::from_utf8_lossy(&spki.stdout).split_whitespace().next().unwrap().to_owned();
+    assert_eq!(asked, serde_json::json!({"role": "media", "region": "us-east", "spki_sha256": spki}));
+    let sent: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(h.dir.join("sent-join")).unwrap()).unwrap();
+    assert_eq!(sent["attestation"], serde_json::json!({"provider": "azure", "nonce": "0123456789", "document": "MIAGCSqGSIb3DQEHAqCAMIAC+/9="}));
+    assert_eq!((sent["role"].as_str(), sent["region"].as_str(), sent["address"].as_str()), (Some("media"), Some("us-east"), Some("wss://media1.example.org:7443")));
+    assert!(sent["csr_pem"].as_str().unwrap().starts_with("-----BEGIN CERTIFICATE REQUEST-----") && sent.get("code").is_none(), "{sent}");
+    // then exactly as after a code join
+    let yaml = h.file("/opt/lucid-relay-docker/node/media/livekit.yaml");
+    for l in ["  address: lucid-us-east.redis.cache.windows.net:6380\n", "  use_tls: true\n", "  node_ip: 198.51.100.9\n"] {
+        assert!(yaml.contains(l), "{l}: {yaml}");
+    }
+    let node: serde_json::Value = serde_json::from_str(&h.file("/etc/lucid-node/node.json")).unwrap();
+    assert_eq!(node, serde_json::json!({"relay": RELAY_NODES, "role": "media", "region": "us-east", "node": "nd-0a1b2c3d4e5f", "service": "lucid-node-livekit", "control": "docker"}));
+    assert!(log.contains("systemctl enable --now lucid-node-agent.timer"), "{log}");
+
+    // refusals: --join with --attest, an unknown provider, no relay, a refused nonce; redis and relay take no --attest
+    let mut both: Vec<&str> = base.to_vec();
+    both.extend(["--attest", "azure", "--join", NODE_CODE, "--relay", RELAY_NODES, "--ca", &ca]);
+    let (rc, out, log) = h.run(&empty_header(), MEET_DOCKER, &both);
+    assert_eq!(rc, 1);
+    assert!(out.contains("Pass --join or --attest, not both"), "{out}");
+    assert!(!log.contains("/v1/nodes/") && !log.contains("docker compose -p"), "{log}");
+    let mut other: Vec<&str> = base.to_vec();
+    other.extend(["--attest", "gcp", "--relay", RELAY_NODES, "--ca", &ca]);
+    let (rc, out, _) = h.run(&empty_header(), MEET_DOCKER, &other);
+    assert_eq!(rc, 1);
+    assert!(out.contains("Unknown --attest provider gcp: this installer attests Azure scale set instances only (--attest azure)."), "{out}");
+    let mut alone: Vec<&str> = base.to_vec();
+    alone.extend(["--attest", "azure"]);
+    let (rc, out, log) = h.run(&empty_header(), MEET_DOCKER, &alone);
+    assert_eq!(rc, 1);
+    assert!(out.contains("With --attest azure, also pass --relay"), "{out}");
+    assert!(!log.contains("/v1/nodes/"), "{log}");
+    std::fs::write(h.dir.join("nonce.json"), r#"{"error": "this scale set is not in the capacity policy"}"#).unwrap();
+    std::fs::write(h.dir.join("nonce-status"), "403").unwrap();
+    let (rc, out, log) = h.run(&empty_header(), MEET_DOCKER, &args);
+    assert_eq!(rc, 1);
+    assert!(out.contains("The relay gave this node no join nonce (HTTP 403): this scale set is not in the capacity policy. Nothing was started."), "{out}");
+    assert!(!log.contains("169.254.169.254") && !log.contains("/v1/nodes/join") && !log.contains("docker compose -p") && !log.contains("systemctl enable"), "{log}");
+    for bad in [["--role", "redis", "--region", "us-east", "--attest", "azure"], ["--role", "relay", "--region", "us-east", "--attest", "azure"]] {
+        let (rc, out, _) = h.run(&empty_header(), MEET_DOCKER, &bad);
+        assert_eq!(rc, 1);
+        assert!(out.starts_with("Usage: install (the default) or uninstall [--purge]."), "{out}");
+    }
+}
+
+#[test]
 fn docker_install_marker_only_in_the_enroll_image() {
     let Some(h) = Host::new(true) else { return };
     let body = MEET_DOCKER.replace("@DEBIAN_DIGEST@", &format!("sha256:{}", "0".repeat(64)));

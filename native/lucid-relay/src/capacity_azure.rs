@@ -287,14 +287,21 @@ impl VmLookup for Arm {
     }
 }
 
-/// The `azure` adapter (3.3): the policy's scale set of each region and pool.
+/// The `azure` adapter (3.3): the policy's scale set of each region and pool. With a `deadline`, a call past it is
+/// not made (the controller's tick has its own time budget; the pool tries again at its next tick).
 pub struct Adapter<'a> {
     pub arm: &'a Arm,
     pub policy: &'a Policy,
+    pub deadline: Option<std::time::Instant>,
 }
+
+pub const OUT_OF_TIME: &str = "the controller's tick ran out of time; it tries again at the next one";
 
 impl Adapter<'_> {
     fn scale_set(&self, region: &str, role: &str) -> Result<&str, ProviderError> {
+        if self.deadline.is_some_and(|d| std::time::Instant::now() >= d) {
+            return Err(ProviderError::Failed(OUT_OF_TIME.into()));
+        }
         self.policy.regions.get(region).and_then(|r| r.scale_set(role)).ok_or_else(|| ProviderError::Failed(format!("the policy names no {role} scale set in {region}")))
     }
 }
@@ -681,7 +688,7 @@ pub(crate) mod tests {
         fake.answers.lock().extend([token_answer(), (200, json!({})), (202, Value::Null)]);
         let arm = arm(fake.clone());
         let policy = crate::capacity_policy::check(&crate::capacity_policy::tests::example(1_800_000_000)).unwrap();
-        let a = Adapter { arm: &arm, policy: &policy };
+        let a = Adapter { arm: &arm, policy: &policy, deadline: None };
         a.set_desired_count("us-east", "media", 5).unwrap();
         let set = scale_set("lucid-media-us-east");
         a.delete_instance("us-east", "media", &format!("{set}/virtualMachines/3")).unwrap();
@@ -698,6 +705,9 @@ pub(crate) mod tests {
         // an instance of another scale set is refused before any call
         assert!(matches!(a.delete_instance("us-east", "media", &format!("{}/virtualMachines/3", scale_set("other"))), Err(ProviderError::Failed(_))));
         assert!(matches!(a.set_desired_count("eu-onprem", "media", 2), Err(ProviderError::Failed(_))), "a manual region names no scale set");
+        // past the tick's deadline no call goes out
+        let late = Adapter { arm: &arm, policy: &policy, deadline: Some(std::time::Instant::now()) };
+        assert_eq!(late.set_desired_count("us-east", "media", 6), Err(ProviderError::Failed(OUT_OF_TIME.into())));
         assert_eq!(fake.requests.lock().len(), 3);
     }
 

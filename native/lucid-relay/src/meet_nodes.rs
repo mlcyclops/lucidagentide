@@ -1213,6 +1213,12 @@ impl Hub {
         self.st.lock().nodes.azure.clone()
     }
 
+    /// Unit tests: the controller's adapter goes through this ARM client.
+    #[cfg(test)]
+    pub(crate) fn nodes_test_azure(&self, arm: Arc<crate::capacity_azure::Arm>) {
+        self.st.lock().nodes.azure = Some(arm);
+    }
+
     /// SC-1d (3.1): the controller's rows: every node that is not removed, with its load, rooms (or allocations) and
     /// cloud instance.
     pub fn nodes_controller_rows(&self) -> Vec<crate::capacity_controller::Row> {

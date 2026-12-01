@@ -1732,7 +1732,7 @@
     { id: "nav.overview", route: "overview", pages: [] },
     { id: "nav.people", route: "people", pages: [] },
     { id: "nav.spokes", route: "spokes", pages: [["relays", "Relays"], ["hubs", "Hubs"], ["spokes", "Spokes"], ["seats", "Seats"], ["revocation", "Relays and revocation"], ["blocks", "Blocks"], ["logs", "Logs"]] },
-    { id: "nav.meet", route: "meet", pages: [["relays", "Relays"], ["people", "People and devices"], ["seats", "Seats"], ["calls", "Calls"], ["approvals", "Waiting approvals"], ["organizations", "Organizations"], ["bridges", "Bridges"], ["holds", "Legal holds"], ["release", "Release"], ["signer", "Signer and servers"], ["push", "Push"], ["logs", "Logs"]] },
+    { id: "nav.meet", route: "meet", pages: [["relays", "Relays"], ["people", "People and devices"], ["seats", "Seats"], ["calls", "Calls"], ["approvals", "Waiting approvals"], ["organizations", "Organizations"], ["bridges", "Bridges"], ["holds", "Legal holds"], ["release", "Release"], ["signer", "Signer and servers"], ["push", "Push"], ["capacity", "Capacity"], ["logs", "Logs"]] },
     { id: "nav.relays", route: "relays", pages: [["list", "Relays"], ["locations", "Locations"], ["health", "Health"], ["add", "Deploy a relay"]] },
     { id: "nav.license", route: "license", pages: [] },
     { id: "nav.sign-in", route: "sign-in", pages: [] },
@@ -1751,7 +1751,7 @@
   const PAGE_SCOPE = {
     spokes: { hubs: "people", spokes: "people", seats: "people", revocation: "read-health", blocks: "people", logs: "read-logs" },
     meet: { people: "people", seats: "people", calls: "people", approvals: "people", organizations: "people", bridges: "people", holds: "people",
-      release: "read-health", signer: "read-health", push: "people", logs: "read-logs" },
+      release: "read-health", signer: "read-health", push: "people", capacity: "config", logs: "read-logs" },
     security: { requests: "people" },
   };
   const SCOPES = ["read-health", "read-logs", "people", "config", "license"];
@@ -7180,7 +7180,8 @@
     const map = {
       spokes: { hubs: pages.spokes_hubs, spokes: pages.spokes_spokes, seats: pages.spokes_seats, revocation: pages.spokes_relays, blocks, logs: pages.logs },
       meet: { people: pages.meet_people, seats: pages.meet_seats, calls: pages.meet_calls, approvals: pages.meet_enrollments, organizations: pages.meet_organizations,
-        bridges: pages.meet_bridges, holds: pages.meet_holds, release: pages.meet_releases, signer, push: pages.meet_push, logs: pages.logs },
+        bridges: pages.meet_bridges, holds: pages.meet_holds, release: pages.meet_releases, signer, push: pages.meet_push, capacity: pages.meet_capacity,
+        logs: pages.logs },
       security: { requests: pages.requests },
       license: { relay: pages.license },
     };
