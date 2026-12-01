@@ -3695,9 +3695,9 @@
   {
    "expect": "ok",
    "min_client": {
-    "android": "0.99.8",
-    "hub": "0.99.8",
-    "ios": "0.99.8"
+    "android": "0.99.7.1",
+    "hub": "0.99.7.1",
+    "ios": "0.99.7.1"
    },
    "name": "r6_phone_order_with_r6_clients",
    "policy": {
@@ -3824,8 +3824,8 @@
   {
    "expect": "ok",
    "min_client": {
-    "hub": "0.99.8",
-    "ios": "0.99.8"
+    "hub": "0.99.7.1",
+    "ios": "0.99.7.1"
    },
    "name": "r6_phone_order_without_android_entry",
    "policy": {
@@ -3950,11 +3950,11 @@
    }
   },
   {
-   "expect": "These AI rules need every Meeting Hub, iPhone and Android app at 0.99.8 or later. Raise the relay's minimum app versions first.",
+   "expect": "These AI rules need every Meeting Hub, iPhone and Android app at 0.99.7.1 or later. Raise the relay's minimum app versions first.",
    "min_client": {
     "android": "0.99.7",
-    "hub": "0.99.8",
-    "ios": "0.99.8"
+    "hub": "0.99.7.1",
+    "ios": "0.99.7.1"
    },
    "name": "r6_phone_order_old_android",
    "policy": {
@@ -4079,11 +4079,11 @@
    }
   },
   {
-   "expect": "These AI rules need every Meeting Hub, iPhone and Android app at 0.99.8 or later. Raise the relay's minimum app versions first.",
+   "expect": "These AI rules need every Meeting Hub, iPhone and Android app at 0.99.7.1 or later. Raise the relay's minimum app versions first.",
    "min_client": {
-    "android": "0.99.8",
+    "android": "0.99.7.1",
     "hub": "0.99.7",
-    "ios": "0.99.8"
+    "ios": "0.99.7.1"
    },
    "name": "r6_phone_order_old_hub",
    "policy": {
@@ -4208,10 +4208,10 @@
    }
   },
   {
-   "expect": "These AI rules need every Meeting Hub, iPhone and Android app at 0.99.8 or later. Raise the relay's minimum app versions first.",
+   "expect": "These AI rules need every Meeting Hub, iPhone and Android app at 0.99.7.1 or later. Raise the relay's minimum app versions first.",
    "min_client": {
-    "android": "0.99.8",
-    "hub": "0.99.8",
+    "android": "0.99.7.1",
+    "hub": "0.99.7.1",
     "ios": "0.99.0"
    },
    "name": "r6_speech_old_ios",
@@ -4336,7 +4336,7 @@
    }
   },
   {
-   "expect": "These AI rules need every Meeting Hub, iPhone and Android app at 0.99.8 or later. Raise the relay's minimum app versions first.",
+   "expect": "These AI rules need every Meeting Hub, iPhone and Android app at 0.99.7.1 or later. Raise the relay's minimum app versions first.",
    "min_client": {
     "hub": "0.98.0",
     "ios": "0.98.0"
@@ -4445,9 +4445,9 @@
   {
    "expect": "ok",
    "min_client": {
-    "android": "0.99.8",
-    "hub": "0.99.8",
-    "ios": "0.99.8"
+    "android": "0.99.7.1",
+    "hub": "0.99.7.1",
+    "ios": "0.99.7.1"
    },
    "name": "r6_empty_order_r6_clients",
    "policy": {
@@ -5366,7 +5366,7 @@
       "ann@acme.com"
      ]
     },
-    "sig": "MEQCIBUNrGRGxYkc+KZsA213eVGiXwUvo+1m7E5nTva3+yl+AiAhFIahopaRpkcpKMbIwzRp3B+ACfCTt49RPB4zyyhV/w=="
+    "sig": "MEUCIHNvlA9XkCCrB2/zMmibvpfIrWbp2BtBZGCuWYgnl4htAiEAzJkLbP+kheT60VtUeRFSW7oX6SWhivgfP6kZmuCPu+o="
    }
   },
   {
@@ -5515,7 +5515,7 @@
       "ann@acme.com"
      ]
     },
-    "sig": "MEYCIQCsQ5Ya5Cfs3JLmiRM/8SwYO11X8Q8jwYaNVQtjznqguwIhAL+2+SJ8RxJjDQHmAlEu6m59Rrmv68pUYjtIHelwVIKy"
+    "sig": "MEYCIQDV2Zki6GNbBJekTJJJQK2HBQQ0oWDnxRRRGFP59l4YfwIhAI1Q3eWl1tytaBv0ZA2XTZGL72Krc6ime3p+Q3IDcTeB"
    }
   },
   {
@@ -5664,7 +5664,7 @@
       "ann@acme.com"
      ]
     },
-    "sig": "MEQCID4vG4Vb+1fCxw6VrmqtrYABcE1m+USplZHgkejGYXVkAiAc6eB7Wbb7K+lzopDvxwfm0Zt4o8H1Wv/PuAFvY0R/gg=="
+    "sig": "MEUCIFOXJUgii8gzjIP+mhlON0OSHIAUVCvaSayaiAwMVL6rAiEAwnzy1yBziMbXhLtJQpYw1qqxtCgpeE2KYpj4J0kk3II="
    }
   },
   {
@@ -5813,7 +5813,7 @@
       "ann@acme.com"
      ]
     },
-    "sig": "MEYCIQDS9NejMLjfeZpKfyYk69eI8mk7Pr1LObZuK0WCeQnO0gIhANNhCC6hOQSahRaug6wkbOaQP6KWiRWHBmnZKKt6mM3n"
+    "sig": "MEUCIDNzOd7z2n9DzRXpRmDpBu2OFIdT7Q60MKJoTOIIKg2zAiEAuy5aIRHHfkIVIk3F2gAd67qzD04zJa8/VbyKEB2n4C0="
    }
   },
   {
@@ -5962,7 +5962,7 @@
       "ann@acme.com"
      ]
     },
-    "sig": "MEUCIEIwNS9YIllNB4IwuoyHLaDrr3pK5ELOM9LKIIb9DOV1AiEAyvGaYRGR95Lh4egYIb6o7cqRDXvi10T+TXtVWnHUN8Q="
+    "sig": "MEQCIG0s984afDpD/v06jBS8Qckk+xv4jWrHinvKBUYTc85GAiA8FIpOBJMo3ILM0L2ACBHwLt+I5xMg2FKwXALmhoNhzQ=="
    }
   },
   {
@@ -6111,7 +6111,7 @@
       "ann@acme.com"
      ]
     },
-    "sig": "MEUCIDW5zML2OWvegZ0+b2onPe5OunWS1Ndfq7xtc5aCAy3MAiEAr8ie3GLuKvA8V6sbC1pyPFe5OP+29gF5y8vpUTntsxQ="
+    "sig": "MEUCIQDOCN848Vcr2LZw/qGNs7zc6tOnTjXA6VjZTuAZqqRIyAIgMOxufW7QvLQYexYbSbNPACIOaRrI6a3XNS96EjO1LZ4="
    }
   },
   {
@@ -10259,7 +10259,7 @@
       "ann@acme.com"
      ]
     },
-    "sig": "MEYCIQDjJVrc1OPQFKYcMUg/8YCYaE/PiTaCO67DWncAADXOmgIhAM0sqzJrT+JdIgES1o+iEde2xmwsNB88cChDKVYMWZh8"
+    "sig": "MEYCIQDqOVVW6L7F7LOWq2HR/7Qh2OWX/OheihAvxkvbiC0qrgIhAJM8mf73iOWFoLfMzJ/QluDAoajxwsD2Wd7waAie4Oym"
    }
   },
   {
@@ -10409,7 +10409,7 @@
       "bob@beta.com"
      ]
     },
-    "sig": "MEUCIQDqhaykMCtJhs8blGv7gHntHM7AXtn1Tcro28i1OliLwAIgWJ2Kk/47ph0gM1WRCmuKdE2TJj91MgUwb10Knw7rlXc="
+    "sig": "MEYCIQCiCtPmZGePH+Ucgbxm/XiCsO8rm5/2ttp6ez0RwxmhoQIhAKCL4B05pzV6hTwoTGn9Et8H2Zq+GZoi5AHaLPJ/Pczm"
    }
   },
   {
@@ -10559,7 +10559,7 @@
       "ann@acme.com"
      ]
     },
-    "sig": "MEQCIAv4u9Ho+jSmbC0uHvxus7jJ4cr3Mqm283A8FmDebp/HAiBIDCWM2TIFV51wyRF9pprPlna2eGNWBPuf2K6x9dzoiA=="
+    "sig": "MEQCIB/wq9Q7lYyzQ3paBWTs6t2TTKeiq6y9AR98+xc2U/jnAiBlQHUaREsWBk4rtzTTMMYgXulkzn8DNbn8tU591PBZEw=="
    }
   },
   {
@@ -10700,7 +10700,7 @@
       "ann@acme.com"
      ]
     },
-    "sig": "MEQCIGKzE9iLVVshp8n6uD0pewf1bVspIC96xf3+qUQJtYCMAiB77NiBoEo1dkvnFr9tJX3lO97cLKNKJ/TDfUBJR3euFw=="
+    "sig": "MEUCIDYtSgu857xlpb3ca1+dvlY7n+kvlBWrmNU5k/CshhTdAiEA8zfFdQIx/UfxL29As8rMdQwgjs6GpqLIWa8mQcrT5zY="
    }
   },
   {
@@ -10826,7 +10826,7 @@
       "ann@acme.com"
      ]
     },
-    "sig": "MEUCIC+dlJ4vKrXYsjNUcLa7LpyeGHXw6KjCr6CpOjSguQyDAiEAsd25E7mUea30P8LcttZB4yZvzbOKsoRSvzagSdnrq4o="
+    "sig": "MEUCIAbmULSOuB43Cws1VI8FcOh+k2mA0fgeDLt+8mehaIDBAiEA2MovQ97yw2/NvL9JWYcwv7LJVJQ+T2f5EuIfFKpWclQ="
    }
   },
   {
@@ -10975,7 +10975,7 @@
       "ann@acme.com"
      ]
     },
-    "sig": "MEQCIAiD4GxV4cGwBA4Z+K+VxYF6VaZp1vXqCl5eRD7tFC4uAiB0wfBKGE+4cRLFIKxiA/xR/re0reD2mv57YMkK0NVlbQ=="
+    "sig": "MEYCIQDaykrQS5xiIqi8JdBEsiu3b+MOW2xBjYcNex4iB4rejAIhANChDlCiQK4uilrjVdMtwCEPlt/Lp+0I+tIQhoUP+b4D"
    }
   },
   {
@@ -11138,7 +11138,7 @@
       "ann@acme.com"
      ]
     },
-    "sig": "MEQCIC4rHnsentlhavALXxn15r941pyknegojiIcAR2xs8gkAiBXQCXAitYH6d9PCicv2oWXf+J+Ks2Y96UV7eOXpOkq6g=="
+    "sig": "MEUCIQCjH7R9V2IXaI++jRLTKeDY/z4Kd5eu7vBWziD7J+vLsAIgH0U5vO2MmawcH3WZoJgkNT/yhDGW9wbzQqjNYnhfUys="
    }
   },
   {
@@ -11301,7 +11301,7 @@
       "ann@acme.com"
      ]
     },
-    "sig": "MEUCIHfanc8eVkSBuH12MMJ14A6OSkZpxcwoweHplUZOygcxAiEA68wciJ19yxqGfoY1krGjm5TZdwg88ZDChYshKGyB62o="
+    "sig": "MEUCIQDFNt6HpPEVZOV3l1o7foB4ozqNvu4UN7otp1NKwrlpCQIgaAgLxhg2VWOI2lS0x3sXvrrHhwly/SOHQj/N920K5gQ="
    }
   },
   {
@@ -11450,7 +11450,7 @@
       "ann@acme.com"
      ]
     },
-    "sig": "MEQCIHViKcvhIeBPVHdgWOuDIFqb3+EMMAKlBuoI1V+5czWKAiBo3j2TOhOtvWRSa3Mq4FXoGnndKv6DjK+O0MpzSrb36A=="
+    "sig": "MEYCIQCtLrrwPdvYJE98WTTt8OuDGBdm51mSOX7Zksy+l69UJAIhANX6xO1MXB554zazo1JFD8psy8EXFZv3d1wxlQBnkH4/"
    }
   },
   {
@@ -11600,7 +11600,7 @@
       "ann@acme.com"
      ]
     },
-    "sig": "MEUCIE4+L2k/ZtZhnZxl4MhuKbrqsBTl68pk8Qd/zD2vIra9AiEAgSBwOo5GTAayGZuda3fySscX6KOo3uCxThvGHPF+hv0="
+    "sig": "MEUCIAvNDyzEp9kPZlkUtJVCtsUXIvl24Hgu8/2balRwfwPPAiEAqdCT6iIdJtybsIiy4fWpFyvaa6JkH35WEeK9+0oFyIY="
    }
   },
   {
@@ -11750,7 +11750,7 @@
       "ann@acme.com"
      ]
     },
-    "sig": "MEUCIQDmG16gER/r22D0NvrURtuw7QvcUHea56zEBwAmZ5bKPAIgYHlIEYkKFb34mXqIvi5RGxJWAJBaUX4H3F2d0vizpXQ="
+    "sig": "MEQCIBeWore/T+u7lRAhEx4q/OGZJrkcXifnfQAy0TtQ7xPOAiAey7JLnbv3xOkT21yKfvAgIOWPnvMHCye9Qc58LkG87w=="
    }
   },
   {
@@ -11900,7 +11900,7 @@
       "ann@acme.com"
      ]
     },
-    "sig": "MEUCIH9/f5RNZ/9Io6rt26j8FQT28CRw90tmrwZc43j/iLnJAiEA1nVuXeIJtncJUSSg1k+guRnZwOliVc/dKlm4f0Bh+ro="
+    "sig": "MEYCIQDzUFtMJUeI68uAx4nLBIu8TnlofCDb1lTwZvJNSjEMowIhAJyERwhwA0BPBKlGMYK14V854eNIb9XV+DdA2oeTL2Ig"
    }
   },
   {
@@ -12050,7 +12050,7 @@
       "ann@acme.com"
      ]
     },
-    "sig": "MEYCIQDrrTSWaXq7uBKXAZNOQSXESSvNjhK7LpBzjhTJAsV+cQIhAPfqYJl9LvsHo5aRQY8ZqVeKxJGvt7XeAYUd5QmZTGR7"
+    "sig": "MEYCIQDVcZ3PI1nfSw8tsr6+YcxUMcet5ypwl4QzDZIHtU3k2wIhAP2zQvDUSSIG0V2si42k+FYCfTIhpyrHea7mClTpg2oZ"
    }
   },
   {
@@ -12200,7 +12200,7 @@
       "ann@acme.com"
      ]
     },
-    "sig": "MEUCIQCODQHIXJS7P9Efjyxpc6wxdmlTO1tDWiQX9P3aJ1HJMAIgB18ZLC4CuxlzujVSHxX8f8BE76AzFyqplUozGlDZfrg="
+    "sig": "MEUCIARCu79rXSOxBF7mpC7JToFF1zYxgZKdRj5jXQiGzYoVAiEA6+YHpNG1a5LSYVy3On913PGtnsOGTeYV3V2qTvTw6PM="
    }
   },
   {
@@ -12350,7 +12350,7 @@
       "ann@acme.com"
      ]
     },
-    "sig": "MEYCIQDEl2r4DtWTdBSY3hZctMq02ypUJKPlAaf95GGZq9BZ4gIhAMD4aEcDWDrVwrAeKkvOyqx3d+kRZWmNvAwUYVwMGRYX"
+    "sig": "MEUCIQC9D/7bVwqrgljkpwcyHsCDjboVR4dfHnC1L4K19bQEHgIgYcojPnjUaqYX54sP31/RMKkhJTFSvrk9QKH0hydnUwA="
    }
   },
   {
@@ -12500,7 +12500,7 @@
       "ann@acme.com"
      ]
     },
-    "sig": "MEUCIBF4MSZ44aTnF9UqOzIk5xsCQvm2I+Oi40yyavfWAQ7fAiEA6a9D5mLiPIuaJdIZDnav50rsQC8+1HsfRQRum/w1eeM="
+    "sig": "MEUCIQD04elgGKMzLeDHjMAfhSdxD27Sl/b1XdFQk6CndTIxfwIgc7PJy8T1wnWJXEr1foOUD/gOcISVaGifuyncvOn6700="
    }
   },
   {
@@ -12650,7 +12650,7 @@
       "ann@acme.com"
      ]
     },
-    "sig": "MEUCID5MShTsoAB21kphT5nTbU7xK8midmcuqUN9obt4nc+SAiEA8HaLI3McVsvjxM0jkh5kotlYJa+y65hOQS7Zs5qMkBY="
+    "sig": "MEQCIEDYM2nhAUCYUHvHXjK8SDgECjh9KlbLwMDFT8lPNaN6AiB4MGkexg921DzR/vja086il7OKlCjEmd5EofUangkKJw=="
    }
   },
   {
@@ -12779,7 +12779,7 @@
       "ann@acme.com"
      ]
     },
-    "sig": "MEYCIQDg1K+PIyXwlh7Xd1/NuLYZGJFhuwYwaRQZXjLG5l4gOgIhAJ7GgG2d+Bs2zmyX5fSNN/N7wkkySVhuDsuv95AGyJnA"
+    "sig": "MEUCIQCKyQb/sY6xiACi+Qvaf2Hiab2wAL7xnppKaZfwTpSuvwIgW78rH47A3IHaY/rF47d8u1U9IyQwd2P3kUldFHCLFhY="
    }
   },
   {
@@ -12906,7 +12906,7 @@
       "ann@acme.com"
      ]
     },
-    "sig": "MEYCIQDrheBtCONzU0cPrGMS9Z//jO2fZMnHglkznt0LSRSnhwIhAOpBEfJqvZP8QHPXpjV9PB4mQe1ps4Zb45caRFLGg7N9"
+    "sig": "MEQCIH9mS5osw18azvsuUHLq5XFRW1r3Bq1NsvX/NqbJyFdGAiAXdR7eZJNp1hTX4P0euF6eZcr6uxGGsxwr0V3oRUThUA=="
    }
   }
  ],
@@ -26900,7 +26900,7 @@
   }
  ],
  "recovery_code": [],
- "root_pem": "-----BEGIN CERTIFICATE-----\nMIIBhTCCASugAwIBAgICEAAwCgYIKoZIzj0EAwIwKDEWMBQGA1UEAwwNTHVjaWQg\nTWVldCBDQTEOMAwGA1UECgwFTHVjaWQwHhcNMjUxMTA2MjEyMDAwWhcNMzExMTA1\nMjEyMDAwWjAoMRYwFAYDVQQDDA1MdWNpZCBNZWV0IENBMQ4wDAYDVQQKDAVMdWNp\nZDBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABJJAOf/+iEjtrHPuRRNuLtMF2oXt\n94bFJtFbm3nTp0i1dgkdzuXkyj2vZ9g9/O1eggElWy7S8XHDH0Mbrv++nSGjRTBD\nMBIGA1UdEwEB/wQIMAYBAf8CAQEwDgYDVR0PAQH/BAQDAgGGMB0GA1UdDgQWBBQm\nbVM55VOZUMWiC3V4fyKLqII+BDAKBggqhkjOPQQDAgNIADBFAiEAwZqAZuQa/XJn\n0IfF2vkS/k9tSr66l5a+foAVJCxDsG4CIDoO2iTwywp1jl7Uci3ra0QqMGHl+Inp\n8o+TE9c2k6VF\n-----END CERTIFICATE-----\n",
+ "root_pem": "-----BEGIN CERTIFICATE-----\nMIIBhjCCASugAwIBAgICEAAwCgYIKoZIzj0EAwIwKDEWMBQGA1UEAwwNTHVjaWQg\nTWVldCBDQTEOMAwGA1UECgwFTHVjaWQwHhcNMjUxMTA2MjEyMDAwWhcNMzExMTA1\nMjEyMDAwWjAoMRYwFAYDVQQDDA1MdWNpZCBNZWV0IENBMQ4wDAYDVQQKDAVMdWNp\nZDBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABDjLDOKBjdmNCBjBifzd5DbbeGkI\nfaIlN9GEW++VCykUhyrKo+0gR1784WVtQP6qMg1/qdypT5Q4N2zdvqYqy02jRTBD\nMBIGA1UdEwEB/wQIMAYBAf8CAQEwDgYDVR0PAQH/BAQDAgGGMB0GA1UdDgQWBBTy\nHojwegvuCnWhamPIlMSJz+lJjTAKBggqhkjOPQQDAgNJADBGAiEAoGlB8oEp7mRv\nzVm2AkxyTDd7uXHn8E8j1i01XmsICJgCIQDTrENXUFoiYGKnq6kTTHEe2x1bxQL+\nTyEFWAR3Fkr9SQ==\n-----END CERTIFICATE-----\n",
  "signer_policy": {
   "admins": [
    "ann@acme.com"
@@ -26923,7 +26923,7 @@
     "beta.com"
    ]
   },
-  "policy_sig": "MEUCIBr06Jqa5EuYsR37NWK5LoQthln1OAmrthC2T5Oisr51AiEArmBr7a8wSH5ZGkv9GJg7X4IwJNF3b0d3zr6RYwwNTbo=",
+  "policy_sig": "MEUCIQCiPek7ZN2Uq7lMNPM+HuBbRH6y9aGmqduiAtG9LyrUUAIgdeimP/34xhcQLa4JboXCPJou2HExBXhPkTbPmB1RBr4=",
   "sso": {},
   "sso_services": [
    {

@@ -33,7 +33,7 @@
      "seq": 7,
      "v": 1
     },
-    "sig": "MEUCIQDxIAvbmdkPe0rxH56pCq1k+R+GZLru9zl/zoCbXSnZswIgUlkSJwMoFo6AymdO7Fnb+p2D3R9nDHaCnzoISgZO3yk="
+    "sig": "MEYCIQCnpcMZGtE3njywbPLvC+kl8EwFVityBP2wnvEfCwEX1wIhAIeJC5jkLwpQ7oTphFtn5P35bS9q3xCTtyrmcHNBFZJK"
    },
    "signer_policy": {
     "admins": [
@@ -57,7 +57,7 @@
       "beta.com"
      ]
     },
-    "policy_sig": "MEUCIQDLHCMxQW2PObuXNIFvmOw1CgrKsTAzaJSlS7kcf38uewIgGgZXm0BeD0xKBISnoIWnjFRbEwYmTUfDfyUUhhJlwgs=",
+    "policy_sig": "MEYCIQDXyfD9tmFqTkg1kK1rpp8Ixwcx2WQ0jTSjgNIrdbNpxAIhAPCObYW8JrnW/hmSnU1dyUNtGkPFbH5tQveyq+UrniT0",
     "sso": {},
     "sso_services": [],
     "v": 2
@@ -69,7 +69,7 @@
    "policy_hash": "9141dea19197c5baa91799515a61e8cd83cfbb54c25fcae3c1a8142373322a01",
    "signed": {
     "chain": [
-     "-----BEGIN CERTIFICATE-----\nMIIBlTCCATqgAwIBAgICIAEwCgYIKoZIzj0EAwIwKDEWMBQGA1UEAwwNTHVjaWQg\nTWVldCBDQTEOMAwGA1UECgwFTHVjaWQwHhcNMjYxMTA1MjEyMDAwWhcNMjcwMjA0\nMjEyMDAwWjA1MSMwIQYDVQQDDBpMdWNpZCBNZWV0IFNpZ25pbmcgQ0EgODE5MzEO\nMAwGA1UECgwFTHVjaWQwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAATycS2UIHur\nzWJfkgEtgCJhErqnBzVggqiDiaaHv+gp2Ha5nMeFj45ZMaSeaC7am8DJpZ0FAUh5\nbC3TZi/zNkD7o0cwRTASBgNVHRMBAf8ECDAGAQH/AgEAMA4GA1UdDwEB/wQEAwIB\nhjAfBgNVHSMEGDAWgBSm2Q4GbqCagmlXS6AAvcWcbyKJkzAKBggqhkjOPQQDAgNJ\nADBGAiEArFhW1wJDOobbFr85cioZHCYqTRJwqm1OCpolumeLd4ACIQCPCwo65bGO\nR0qA+zOkBVWm9xho68tj69U29NDkTu3s4w==\n-----END CERTIFICATE-----\n"
+     "-----BEGIN CERTIFICATE-----\nMIIBlTCCATqgAwIBAgICIAEwCgYIKoZIzj0EAwIwKDEWMBQGA1UEAwwNTHVjaWQg\nTWVldCBDQTEOMAwGA1UECgwFTHVjaWQwHhcNMjYxMTA1MjEyMDAwWhcNMjcwMjA0\nMjEyMDAwWjA1MSMwIQYDVQQDDBpMdWNpZCBNZWV0IFNpZ25pbmcgQ0EgODE5MzEO\nMAwGA1UECgwFTHVjaWQwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAAR2Q0P4uEaT\nDatBVkKhgC8EPd1IJPqvYpl6uKx7T9L/xVUMt+c6239p3KVcGDKWZQxcpbG2o8Mk\nDK3Zo0OuIrVdo0cwRTASBgNVHRMBAf8ECDAGAQH/AgEAMA4GA1UdDwEB/wQEAwIB\nhjAfBgNVHSMEGDAWgBTdEsmN9a8zY0Y/FKW2+T423JHprzAKBggqhkjOPQQDAgNJ\nADBGAiEAyUb4hq74flQ2R0dZ48+4IXpow9w0JYG/7LuuQWjxQ4cCIQDJTU3UzE2f\nBaQZTGd6sUoWtMlT6zXZ9YJ9OrZvCdRXWQ==\n-----END CERTIFICATE-----\n"
     ],
     "policy": {
      "admins": [
@@ -98,7 +98,7 @@
      "seq": 7,
      "v": 1
     },
-    "sig": "MEYCIQD0tAXXf2WdPIqXSvHxkvemtV3D2HwQ0C2UIqZGfkpnlwIhANwQhuYeLStzBH63y4wNzVJQJ7ITi4Qz3WS8VKGhdudJ"
+    "sig": "MEUCIQDpFDnYMgQ3ETmoopN4Mkq6msKqYOiIRj4sQixW8jU0nAIgEW6tHdNCpVTmqyVR2s2U/Y6XBXOFT8Zof4cIa4EWGLA="
    },
    "signer_policy": {
     "admins": [
@@ -123,7 +123,7 @@
       "beta.com"
      ]
     },
-    "policy_sig": "MEUCIE9OLnrDaAtcfRfgJQwvk01QgmEsi0C2aZIc6JNEZUFgAiEAi/S5B/0ESMY1wiAxzuYsJIZjmDi2zf3dYz6xD6nn8ck=",
+    "policy_sig": "MEQCIDW+pwuGoTg0OunXRx6hWR8MtSjIg6T1fIVcxX36EXXJAiAi3GaGQd+ci2jknwuZVt2MrMdyv7GigMxOqvBK5uk7LQ==",
     "sso": {},
     "sso_services": [],
     "v": 2
@@ -134,7 +134,7 @@
    "name": "person_certificate_signed",
    "signed": {
     "chain": [
-     "-----BEGIN CERTIFICATE-----\nMIIBnjCCAUOgAwIBAgICMAAwCgYIKoZIzj0EAwIwKDEWMBQGA1UEAwwNTHVjaWQg\nTWVldCBDQTEOMAwGA1UECgwFTHVjaWQwHhcNMjYxMTA1MjEyMDAwWhcNMjYxMjA2\nMjEyMDAwWjATMREwDwYDVQQDDAhBbm4gQWJsZTBZMBMGByqGSM49AgEGCCqGSM49\nAwEHA0IABMFBejrQ9A9mWv+m9jjcgAJa1wNgQElqU/mY8GIFcM0vk3STKM4i4ik8\nEbpG/+oZ3QVI4erHK231ON3xaUIfStGjcjBwMAwGA1UdEwEB/wQCMAAwPwYDVR0R\nBDgwNoEMYW5uQGFjbWUuY29thiZ1cm46bHVjaWQtbWVldDpkZXZpY2U6YTFhMWEx\nYTFhMWExYTFhMTAfBgNVHSMEGDAWgBSm2Q4GbqCagmlXS6AAvcWcbyKJkzAKBggq\nhkjOPQQDAgNJADBGAiEAj3Rq2FvkyVmdSiaA7sgTdZNneprbzSWUqMHI/vb2UNwC\nIQCXa3Ut/heYBTDVHVr5iczEAG7IWJc87mnWeX2ytJsEXw==\n-----END CERTIFICATE-----\n"
+     "-----BEGIN CERTIFICATE-----\nMIIBnDCCAUOgAwIBAgICMAAwCgYIKoZIzj0EAwIwKDEWMBQGA1UEAwwNTHVjaWQg\nTWVldCBDQTEOMAwGA1UECgwFTHVjaWQwHhcNMjYxMTA1MjEyMDAwWhcNMjYxMjA2\nMjEyMDAwWjATMREwDwYDVQQDDAhBbm4gQWJsZTBZMBMGByqGSM49AgEGCCqGSM49\nAwEHA0IABGYXdlM1JkNEjZ+SJIByrMqdds7um4A4BlKdsHxOiF+J/cWrhP0hNiHj\n0DlxWQeteBStisPUVz4dzp+w0Y5a86ajcjBwMAwGA1UdEwEB/wQCMAAwPwYDVR0R\nBDgwNoEMYW5uQGFjbWUuY29thiZ1cm46bHVjaWQtbWVldDpkZXZpY2U6YTFhMWEx\nYTFhMWExYTFhMTAfBgNVHSMEGDAWgBTdEsmN9a8zY0Y/FKW2+T423JHprzAKBggq\nhkjOPQQDAgNHADBEAiBbtxRurIRr3dbrgxIoLsvvlVzehQYGIovAO8IBhTW21gIg\nS8zrAzLnYbF1hhzHjq2J2ZhNBj1G0X9zuvCliEkHlSw=\n-----END CERTIFICATE-----\n"
     ],
     "policy": {
      "admins": [
@@ -163,7 +163,7 @@
      "seq": 7,
      "v": 1
     },
-    "sig": "MEYCIQD590CqBZ1jpuoFs3Rbg5+QXhFVRwvxozOyJ5tQm5RagAIhAOg3CvT35jM1gRRNSBV0Agx3wYgxqCVCqnXYYj2Sflqm"
+    "sig": "MEYCIQCShHZ5BOXi7+fpqa7rKtNhVlMm9jgADZfrRFQJ8pSiawIhAJ6kWOm+KepOcZswNkrg6FYbZJID5cTKlVZP8WeRof5F"
    },
    "signer_policy": {
     "admins": [
@@ -188,7 +188,7 @@
       "beta.com"
      ]
     },
-    "policy_sig": "MEQCIHgfUeykrNjUE+3fr5mMeiwb24t0bVXOS8a1wlee+InsAiBF7MgfUs+TuFDBEGxcxqyfdIAuh2aj84lbyZ0Rbfd22g==",
+    "policy_sig": "MEQCIHx0nDoOKT/CKLgt++t3YUUKifaUzWAHanOpxEPFZQHdAiAQdGCMkdF1APOqp3dzpIYOxqL4fX1AcINiIZnbsSAdyw==",
     "sso": {},
     "sso_services": [],
     "v": 2
@@ -199,7 +199,7 @@
    "name": "expired_intermediate",
    "signed": {
     "chain": [
-     "-----BEGIN CERTIFICATE-----\nMIIBlDCCATqgAwIBAgICIAIwCgYIKoZIzj0EAwIwKDEWMBQGA1UEAwwNTHVjaWQg\nTWVldCBDQTEOMAwGA1UECgwFTHVjaWQwHhcNMjYwNzI5MjEyMDAwWhcNMjYxMDI3\nMjEyMDAwWjA1MSMwIQYDVQQDDBpMdWNpZCBNZWV0IFNpZ25pbmcgQ0EgODE5NDEO\nMAwGA1UECgwFTHVjaWQwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAAR0BhnAkMfa\nYxK/rHWb14H0v/LSgbScv1t2GfMTnUyM0aCjMHY/Zw115lgZ665u30JT8g6B4PvC\nCjiU0g4Bp9TWo0cwRTASBgNVHRMBAf8ECDAGAQH/AgEAMA4GA1UdDwEB/wQEAwIB\nhjAfBgNVHSMEGDAWgBSm2Q4GbqCagmlXS6AAvcWcbyKJkzAKBggqhkjOPQQDAgNI\nADBFAiAfcbdzkqNKA8g6NX07Ydhumjm4bOGVF0fLoqyjYiH/UwIhAPgKYP2VaHY8\nTiUVs0TYRV8Yve4CqFidZYcGNCIGX67Z\n-----END CERTIFICATE-----\n"
+     "-----BEGIN CERTIFICATE-----\nMIIBlDCCATqgAwIBAgICIAIwCgYIKoZIzj0EAwIwKDEWMBQGA1UEAwwNTHVjaWQg\nTWVldCBDQTEOMAwGA1UECgwFTHVjaWQwHhcNMjYwNzI5MjEyMDAwWhcNMjYxMDI3\nMjEyMDAwWjA1MSMwIQYDVQQDDBpMdWNpZCBNZWV0IFNpZ25pbmcgQ0EgODE5NDEO\nMAwGA1UECgwFTHVjaWQwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAAT6M2Jaft0c\nz8V7e69cdfCWZ5HY+MflfjDdd1Q9QXLeDV/iWwWXFDl3rVdtZWzWzGhaV+0E/fLX\n2umNYxyQ5+UMo0cwRTASBgNVHRMBAf8ECDAGAQH/AgEAMA4GA1UdDwEB/wQEAwIB\nhjAfBgNVHSMEGDAWgBTdEsmN9a8zY0Y/FKW2+T423JHprzAKBggqhkjOPQQDAgNI\nADBFAiEArJJmhrfaavOxAC7w33HCU4aIIgLyLRW2KRlJZZD+tZACIGmKpV7bCjKq\nGCRBuKeJVyXy2vVWBusOOwMWvLP7Qo4a\n-----END CERTIFICATE-----\n"
     ],
     "policy": {
      "admins": [
@@ -228,7 +228,7 @@
      "seq": 7,
      "v": 1
     },
-    "sig": "MEUCIFh99KhcU1m6HzMDuuU3LSx+ClNXg5RVaiqp0IutDvOuAiEAy2YtP/RuAFNYhIBYUC6KY1uzuFJ0Qlq2btNXzs+JjpQ="
+    "sig": "MEUCIBA+rBvN1rw8ZmePCtdB+Qi95nDYiSz20Dj88ouPRDieAiEAiDy2QvrOahXRX5IiK4lEAffz1MooIeY4ApukTT02+b4="
    },
    "signer_policy": {
     "admins": [
@@ -253,7 +253,7 @@
       "beta.com"
      ]
     },
-    "policy_sig": "MEUCIBoUsdoYfThRPUFtemjzuBpZ+YuobGMNqP2FIuGzIYvAAiEAk3GK5++YnZ419UetGeKvNCDuKSA3RMbq0xULCYuxnXc=",
+    "policy_sig": "MEUCIA7Vy7EZyiAizxzYaACG1onODYVC1uakNOsXCEWBvvQFAiEAj1DfW6jfCHjmJvvzqzlVAGGy06wDeE5huZTSpNz4Qqk=",
     "sso": {},
     "sso_services": [],
     "v": 2
@@ -264,7 +264,7 @@
    "name": "revoked_intermediate",
    "signed": {
     "chain": [
-     "-----BEGIN CERTIFICATE-----\nMIIBlDCCATqgAwIBAgICIAMwCgYIKoZIzj0EAwIwKDEWMBQGA1UEAwwNTHVjaWQg\nTWVldCBDQTEOMAwGA1UECgwFTHVjaWQwHhcNMjYxMTA1MjEyMDAwWhcNMjcwMjA0\nMjEyMDAwWjA1MSMwIQYDVQQDDBpMdWNpZCBNZWV0IFNpZ25pbmcgQ0EgODE5NTEO\nMAwGA1UECgwFTHVjaWQwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAAR31nCBr8bD\nmYVkJ5vLiWi8VyCnbWaADVQtQqQEAmJZSsH1vaIb/q5e2kQAZAi7F6s9Y/L2GkWz\nZh9GAaOF53o5o0cwRTASBgNVHRMBAf8ECDAGAQH/AgEAMA4GA1UdDwEB/wQEAwIB\nhjAfBgNVHSMEGDAWgBSm2Q4GbqCagmlXS6AAvcWcbyKJkzAKBggqhkjOPQQDAgNI\nADBFAiB40QIKeeszSAlcTuTnCLbzsI2nRZ2zv/U0i29BhN6/RwIhAIUuoxspSD9o\nLPngqb44ErPZ7FSK0koqWG7HwwBGQkRQ\n-----END CERTIFICATE-----\n"
+     "-----BEGIN CERTIFICATE-----\nMIIBlDCCATqgAwIBAgICIAMwCgYIKoZIzj0EAwIwKDEWMBQGA1UEAwwNTHVjaWQg\nTWVldCBDQTEOMAwGA1UECgwFTHVjaWQwHhcNMjYxMTA1MjEyMDAwWhcNMjcwMjA0\nMjEyMDAwWjA1MSMwIQYDVQQDDBpMdWNpZCBNZWV0IFNpZ25pbmcgQ0EgODE5NTEO\nMAwGA1UECgwFTHVjaWQwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAAQPuq34BlGk\ntyNCw3g94bbTDXARbAhgpZnOAEpRYs0pWUGLTwNX/z7oKC/kBmy7bpMW9w9uwXOe\nxDBr3IMDv91fo0cwRTASBgNVHRMBAf8ECDAGAQH/AgEAMA4GA1UdDwEB/wQEAwIB\nhjAfBgNVHSMEGDAWgBTdEsmN9a8zY0Y/FKW2+T423JHprzAKBggqhkjOPQQDAgNI\nADBFAiEA1GbdcuU6/+jEm6fArkJF3RIXvuaJPPD+P3lfo8c3tEgCIDoGN3huo/Rc\nQOfeWQMzVIaJi3KOlHGuxaZmgs8RN+Ux\n-----END CERTIFICATE-----\n"
     ],
     "policy": {
      "admins": [
@@ -293,7 +293,7 @@
      "seq": 7,
      "v": 1
     },
-    "sig": "MEYCIQC2NGbJNwrdzDuSfh8GvP9tFSpBDgNVrjkLYVH1TDi/0wIhAPVqmv0krM5IaXGpXZF3efnPZfDv1nmSytAbV0rOpB94"
+    "sig": "MEQCIHxWeQlcFwcbnrW7Vb3mtai5iHKTCbfNsEL8Kuj7ZrbWAiBAG/LXBm2EDVBjj3lFxzVK3twaaxXXBZttdcPUvLE3xA=="
    },
    "signer_policy": {
     "admins": [
@@ -318,7 +318,7 @@
       "beta.com"
      ]
     },
-    "policy_sig": "MEQCID4xenmxhdYr4uzk1wtbcXoOP67/kLDYrY9UQTU0cTwzAiBVdy3qS8iTeLqjgYAX8Mc+7O6GpH+bIFfU1FBa7SbRqQ==",
+    "policy_sig": "MEUCIAEMXtVyPnziUDWe6ClF5YvR6MHHcYifiRK86ii1fIdEAiEA62D86WsnLUVGX0Wy+EM620J7kJzZSH94WyQj+nl09RA=",
     "sso": {},
     "sso_services": [],
     "v": 2
@@ -357,7 +357,7 @@
      "seq": 7,
      "v": 1
     },
-    "sig": "MEUCIHFUu/jwcKhqph8vBW/ISREL2anHZjWdGrPwyDzy9t++AiEA2GKqolznVfJqApMAn0UccYM/W87Vm5P3erMHwKFVMlw="
+    "sig": "MEUCIQCrBHACJffDjkDF8mUWzicbsC8IIe85I9badj9k9gCI6QIgLsSE9hX0UgxBkov0bL9pX4Jm4FJUFSK+8ygiXARBVHE="
    },
    "signer_policy": {
     "admins": [
@@ -381,7 +381,7 @@
       "beta.com"
      ]
     },
-    "policy_sig": "MEUCIGUF/B43XRy5yi4tYM83bhthqTeU6onvzdFc0MyfCahfAiEAyuhTadj4WyMWoVCCdGaELnd0Pz+3vm590236xg/5PkI=",
+    "policy_sig": "MEYCIQC0cDfYiLFB93qIbetrHIwLKOAjhkVuno5YoAFH+tcRnAIhAJ1oz9UATPnEwUhGvM3lbsRhi9aAMf25O4f0oincCxXz",
     "sso": {},
     "sso_services": [],
     "v": 2
@@ -420,7 +420,7 @@
      "seq": 7,
      "v": 1
     },
-    "sig": "MEYCIQCtnq5v7YFoJaKtJmkWQn4GPdR79QYaBBt0eG+wGLAebQIhAM3wki8/4bvDRn0PX6bh41RYZ6xkjxQ2XC3aKoIYERWq"
+    "sig": "MEQCICPKdJfUEFDGUjEkuYyDtHcYa1P9dR4wItY7WvqDa1MXAiBTPUhBQh11uQoq2U7ClOX1lEcag8Dtj2aFGg7yvH8W4A=="
    },
    "signer_policy": {
     "admins": [
@@ -444,7 +444,7 @@
       "beta.com"
      ]
     },
-    "policy_sig": "MEUCIQCVn3nZw4deUNER91NqggZqyzbutObZg2pLdHSs6UMhTQIgMiIkYXtYth6mmySQDtiWde+8oCmKggvmKiwjTMJpvKE=",
+    "policy_sig": "MEUCIGkyRkHrSAFLef6qqPZntBWgX8c/dOOpng/cuATjJJw6AiEA57VtZjmS9RQoJoUP5tjqIq7zrIrOE6OBDHVeaQ1YxoM=",
     "sso": {},
     "sso_services": [],
     "v": 2
@@ -493,7 +493,7 @@
      "seq": 7,
      "v": 1
     },
-    "sig": "MEQCIATSGuCHKuNuZlzXepmPNz0zvFxQ1tM6dUHrQ6HiOPq9AiByegzs1toi1fslAyb93OnEtvQZCI6vppvHIl67jhgPgA=="
+    "sig": "MEUCIHAFdME0v7M+/4ke+EJZV7dO9lP2DgDtR02QN4thmldmAiEAhIR42u/7yI+MqJb2N7I8KWVKhck2Eq4wnoaXxn2zqpI="
    },
    "signer_policy": {
     "admins": [
@@ -517,7 +517,7 @@
       "beta.com"
      ]
     },
-    "policy_sig": "MEUCIHFyxxNiabq4HhBX2M4EZ8/hUCR4mLwWiqLZ+Wz0v0rOAiEAiON/pFuWWuD5U2JELrPcpoETnsn3eFgEbzjsP8Qo308=",
+    "policy_sig": "MEUCIQD17Bsn8EHZHP68ZdRjUtg4g231kZ1r8zZDDpOtMnmnkgIgIfWNyIJ5pBJt3exzCduLSASnYT2QHOWF5lz0h62sjDc=",
     "sso": {},
     "sso_services": [],
     "v": 2
@@ -561,7 +561,7 @@
      "seq": 7,
      "v": 1
     },
-    "sig": "MEUCIQDNUYEeGCICFw5jCvW+pdv4MPDfrElQb3O33rZHnc1XbwIgO1Ajs3IRGNVn9gYy+w/SgAepj7QeO0NQrp0tMXJ3AZ8="
+    "sig": "MEUCIQDwEpU/nE65r6xNh4ZkNPpbgSTPR3E979U3Qky/paCkrgIgXLoULdoQK/MB/qhAXJnZdYHCie36/PlJmNtrG29U+mI="
    },
    "signer_policy": {
     "admins": [
@@ -585,7 +585,7 @@
       "beta.com"
      ]
     },
-    "policy_sig": "MEUCIBwoejwKQ8LjTNCbcKAad6vE+D/J9LPt5zi+ZPV7mBSPAiEAjNwsB/nRs1CrK0zdh21qKiaKJzJSB4dhjD5bP9uqNUU=",
+    "policy_sig": "MEUCIQDFs8rHJ1FWpzlgzVyXzk9rJZAeJOyrEPXI74iuYeQXcwIgDL56ke9tiErx45GFpm/41T+yhyl3NtExZtt7V0Ic8+8=",
     "sso": {},
     "sso_services": [],
     "v": 2
@@ -631,7 +631,7 @@
      "seq": 7,
      "v": 1
     },
-    "sig": "MEUCIQCTyJW+ND17UihhZf5vu8MQWxn34lvNGxZSW19ADIZLqQIgPSD7mU1jgqf680NlzuXEZBFi11jDLEOX5UaaBf6b46k="
+    "sig": "MEYCIQCdQuGShfY+RHY8qRVcvP4G12wbJTrLdZa65Wm4z2WUvwIhAJNUv24w9jUCegS/C3tx2ls/8AcaN+CJkzG8PlQ0Sfk3"
    },
    "signer_policy": {
     "admins": [
@@ -655,7 +655,7 @@
       "beta.com"
      ]
     },
-    "policy_sig": "MEUCIQCbFJocX2YNAMaRWa23/BijXBcDYOzeZJUMTR/jY+fr6AIgLbimK+SFAnxyr1egwSguzcqcPKhZb0hKIbx891jEu7Y=",
+    "policy_sig": "MEYCIQCEuBox2KnPUaMfQfySkvmn/OUGxhvQvc6Q3NnTnRlfJwIhANcwzFSl8CE4tLCqbzU6gNdf7kP/UMXk/au/j/elMOml",
     "sso": {},
     "sso_services": [],
     "v": 2
@@ -699,7 +699,7 @@
       "team_image": "abababababababababababababababababababababababababababababababab"
      }
     },
-    "sig": "MEQCIAMu9u9W0jjuGwqMjg8BhOVrua3RE69GYP686B/uLNAAAiAQQURBe1se2OwNeSsrnNFtfReunmjx3Y5taAOU5FbX1g=="
+    "sig": "MEUCIQDLfxVlYC+SrXTY7OzDnTRSf45K1Dj8cjQ+0U/Vq1gcJgIgRZ+4ddz88iltbZfm4YKtoK4D3pNID+Qqas+w+/VWpPE="
    },
    "signer_policy": {
     "admins": [
@@ -723,7 +723,7 @@
       "beta.com"
      ]
     },
-    "policy_sig": "MEQCIHkpaLSiNaDQ/v3wv4cvIEBS+4fRvpA4wNKhNTuGwRnGAiAFwNLh59gytFmYdTjec/C07BuOs56NKvsMoB5bckhAqg==",
+    "policy_sig": "MEQCIEj5p7NNxiAMSbT+xxkYDrS8pvs8niUwHFIB0jJ7njIzAiBy/XfuyFqU9Usb4KvFTfbz8CyD56IasVj8QjIN4h1Daw==",
     "sso": {},
     "sso_services": [],
     "v": 2
@@ -766,7 +766,7 @@
       "team_image": "abababababababababababababababababababababababababababababababab"
      }
     },
-    "sig": "MEQCIFLqb9izO9cDvngSDOtNmEp3Vw3ykscONfn1758cvt+FAiBK8uCAszkYLsuq0rivjetazNsj7i2BP4rxn21eRVqLAg=="
+    "sig": "MEUCIQDUTPPlTePHrBZM6j4pbgZ1nv8fnuoz3RPgobtk4k177gIgd52VjTdW1onz1UiMHntBHuykYQCNs5B33u306rVye+c="
    },
    "signer_policy": {
     "admins": [
@@ -790,7 +790,7 @@
       "beta.com"
      ]
     },
-    "policy_sig": "MEYCIQDdPGpX1xBbpdUA7s10gVHU0mvmepi7FuFEE1pDWTTVHQIhAPfxwoGR4PiYDtFB86W6PZbn5OraXgqJRe92J36PJFWd",
+    "policy_sig": "MEUCIQCjT1tpDr7H8ipAZPBZymrWdt3EDPRyKWwiTwGnx9ygqgIgMYsT4eL8lLMuCcmmGDT5LFzgB1k0ahYVfi1ImMwmkRk=",
     "sso": {},
     "sso_services": [],
     "v": 2
@@ -833,7 +833,7 @@
       "change": "allow"
      }
     },
-    "sig": "MEUCIQDMWXr6pUUQYxfNdZVJFx1b4s+L41LgM3+yyWoSCydh8AIgJmP/eaRW/NnAeOozxLnvKiusOzi/4PTK4DyW7ODd36Q="
+    "sig": "MEUCIFi5EMP29DythD3jKAWLTtZzlXakP6woona22k+BTpM/AiEA3J1AflnC1YZHytgEJO0xqMS9T3Pb57e5upL8KF71XkE="
    },
    "signer_policy": {
     "admins": [
@@ -857,7 +857,7 @@
       "beta.com"
      ]
     },
-    "policy_sig": "MEYCIQCc+Xq2gf6u8q80f1haKF7cjkXs92I6kgQ52l+/jw0bdgIhAM4zvats0yWXbNbycUdVlSEBMFjGV3LzjK+tIZXsd6OX",
+    "policy_sig": "MEUCIGaaC6oCy7E8IyubXhbL7nkddmOWzVwbPzFaay5Mg+lGAiEAm8Zj9AJ83l1w3hYkdlmAOQZzrU+8SWklYzb9EgEh+Cw=",
     "sso": {},
     "sso_services": [],
     "v": 2
@@ -899,7 +899,7 @@
       "color": "red"
      }
     },
-    "sig": "MEUCIQCbtGMoW4fpfCEwxk2j7ynzc9+Q9o8bQ1qbdaLUncWx0AIgQsO6ByYQdcfgJJ2ir8/sbPouoiSY+vMKtk0kPvPoaYc="
+    "sig": "MEUCIBDH9W5Sbu2b0Ge26ymFEa8wBoiJAksGNVFR9tAY8kbaAiEA3t+3KxsdJJpqA4qaabWDFMAbVciKBK1nH9XCpztIXFs="
    },
    "signer_policy": {
     "admins": [
@@ -923,7 +923,7 @@
       "beta.com"
      ]
     },
-    "policy_sig": "MEQCIClxndLT1gxkpgleTzHcK7KZp4vqbADFzb2C9xh+2etLAiAutahtJKoZ7HH/x0gxFq5dsu8u2TVzWaCPrsx6aiROpA==",
+    "policy_sig": "MEQCIAlCEVEZWmTQ1ffl64yD9t7jqeRKNtTYhYRoLkMA+vkYAiBmg8YHv/BewZtfc04RFRVNgvdKt4amaKVLWs+cChdwag==",
     "sso": {},
     "sso_services": [],
     "v": 2
@@ -964,7 +964,7 @@
       "background": "image"
      }
     },
-    "sig": "MEUCIHUAH1EUolLBMPxMbKYQRZiPZ9Z+W2uOXL9CCrVmJswHAiEAsBdWMMuFsXuhZ49EaC8nwZivyd6Rz2gsTycOFjraWVg="
+    "sig": "MEUCIQC4SDK8O7IqcIfKdvijWuzBrquAhl6we0XPPbhRsPlA0QIgFQgYtVmwZWb6GYM5HnB09S4gpTKRMPQza+pxWHQPZKs="
    },
    "signer_policy": {
     "admins": [
@@ -988,7 +988,7 @@
       "beta.com"
      ]
     },
-    "policy_sig": "MEUCIHDaCf+tcD0TE2TNoeOstdzH1Lsv90WM9IexPh99fXW4AiEAtT4o2aWO6QyiYTvNDPxLmSvpRvo0lxXO6p0T/v/3GPY=",
+    "policy_sig": "MEUCIDAPoJX5luPyKGPiG9B4WjZaYfVkjVE9C/kgeNCN6eLnAiEA6CIUAdMxXqIO+Vve9/o9QDGnNbfnQTENmH1lKU4cBcw=",
     "sso": {},
     "sso_services": [],
     "v": 2
@@ -1030,7 +1030,7 @@
       "team_image": "ABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABAB"
      }
     },
-    "sig": "MEYCIQD6W2ILemGBVoWjGK34xmEvQctYIZkM40kQk3SH7UXtWgIhAPsGGaH27uUQoZ3TM57Gf/Rx40wKh/sg/w4KnSJxHXs/"
+    "sig": "MEUCIQCCJEJksLtSFLHVlsVvUk6K8US/x0onZBFsRxPbg3z0ZwIgcdB7hC/902Ofrlius0E3ljm+t1rnd8PCfvyjOxLfGaw="
    },
    "signer_policy": {
     "admins": [
@@ -1054,7 +1054,7 @@
       "beta.com"
      ]
     },
-    "policy_sig": "MEUCIBj+IxF7qZRp3RJQ/GXZs7BY2bPW6cT/vujBW8Jh1XH9AiEA3IfHqSinU+z4yL4Gywff+08rpP4mZl4qFnjdAR4LWAg=",
+    "policy_sig": "MEUCIGyj1mORe2xD5p1BszMZKN03PZTL8nOifIccQdN81VQqAiEA9bQwxj8L7nNJ3bLy0mys23cVY+Bw+hLla9abBi7pHX8=",
     "sso": {},
     "sso_services": [],
     "v": 2
@@ -1095,7 +1095,7 @@
       "background": "team"
      }
     },
-    "sig": "MEUCIQCB/KUqbO2bXvb6B1mm4bFmO3O83K2ZIm4w/Klo0FoYwQIgEz/qQYFLWcEktzyM5Nsw8VKGr4jk0erE+YyTOI177rI="
+    "sig": "MEUCIQCq9c5Gd2XK6EYSBuCFyWDLv81MIXlABgwfViV7fxwxgAIgcq0XgBMYFiTKZtTHK7/z699vt+rhWmph9L9WO5SNXrA="
    },
    "signer_policy": {
     "admins": [
@@ -1119,7 +1119,7 @@
       "beta.com"
      ]
     },
-    "policy_sig": "MEUCIAv+egdSalKZzYB8PaZ4lEk5QuocnxM9X2HJ/0PxPeziAiEA/R7INND0cDcdxEAgX8/o7t00kdX+FssSDcsVVT05Z1c=",
+    "policy_sig": "MEYCIQCbYtU5NGQFQ3LyHKRB8uHOWMNFU/W5hA2Gx/NELypSJQIhAKRLh7/a3tZmoPx4e0ptLG1Wg4t+QXAWKkw8mUz4j1We",
     "sso": {},
     "sso_services": [],
     "v": 2
@@ -1161,7 +1161,7 @@
       "change": "never"
      }
     },
-    "sig": "MEUCIGBhgSYzv42sanFn7bfOvPJH0/cF/DDota1iHF9WaAvNAiEA8E7w0FdtY4evH36poo8Zi6F+X4nmm3RYZGEuIgjnCCA="
+    "sig": "MEQCIGN2tsfd1UJPvqHfrmU8ZupaipOLtbt+7alc0EOqBs2QAiBsjtg99GiUpnuU9jsOiJfP+ALo0yN94SVt7yFbhsY8fQ=="
    },
    "signer_policy": {
     "admins": [
@@ -1185,7 +1185,7 @@
       "beta.com"
      ]
     },
-    "policy_sig": "MEUCIEaj+R2M+pAZ/Bqs4FCcVu5v9Ht0ABqNJ9a4q2m9oTPnAiEA3KW9oEnWkE+niq7eos8JKSCqYwcPZCQhigb90qnHUIo=",
+    "policy_sig": "MEQCIDTGO1MW8lwoJ5Xgs0cG2dRFRq1LyLDlrlSYJIKpthb/AiB4+UZB3VEsGqMQR4ttW/KtqCiSG4rh/4InKKuGv5w/wg==",
     "sso": {},
     "sso_services": [],
     "v": 2
@@ -1225,7 +1225,7 @@
      "v": 1,
      "watch": "allow"
     },
-    "sig": "MEUCIQDPEIfURIO6vtpI1UGSmhfM3f1hWxc4aJKGz05mYGGWxQIgOQ5rGUFmhDTeTTnCbk8pMA1+tIYK3pY2My51EyJZv7g="
+    "sig": "MEUCIQDKropqCOTrBZnb8u2EZk0Q7XzK4S89gfA4BDLGS1rITQIgN1BgOdkWhMQuCKYmiDLi6Cg6HV4rnplRMh+jTpacFy8="
    },
    "signer_policy": {
     "admins": [
@@ -1249,7 +1249,7 @@
       "beta.com"
      ]
     },
-    "policy_sig": "MEUCIG8rvq5YSFJQQrVw+B+ClpeayPoINNnV5X0WFM6kV3/QAiEA/jdXrRohkzW/wjftZdTN8gNImTYn0MsJsQg+7LjQqok=",
+    "policy_sig": "MEQCIAXJm/vMm2+g91PfvpND6jRh1k7saBb+wa0GTn0Q/2ybAiAuKamrNxEyd5wET22axSJYKADuYgbBerdEoZsZtJtubQ==",
     "sso": {},
     "sso_services": [],
     "v": 2
@@ -1289,7 +1289,7 @@
      "v": 1,
      "watch": "refuse"
     },
-    "sig": "MEUCIDJmdKNuDVNoF2NM9QPbiW8QXTSgVAxAaur9HTrHjnfCAiEAjZJDUyi55ok8Vmc87/r4yiQfCp9Ew6TdkvwprSbhy1g="
+    "sig": "MEUCIAVdsb92zUUYKaG+TGft+Me/K50mknLtHyGCzznbgIu2AiEA/2pMQ7/Ul11xkPICgPolePILQf+XsQtJkUQVnRLHBXU="
    },
    "signer_policy": {
     "admins": [
@@ -1313,7 +1313,7 @@
       "beta.com"
      ]
     },
-    "policy_sig": "MEUCIFIp4x+9SMe4qWFZE2upxTcMaubSVg9aDit7fql2hgBhAiEA5mpuNq9642RX9tgndOm1lCuedrVb7Us3R28ODLPWqw4=",
+    "policy_sig": "MEUCIHjFvXw+jB1Oq5sRhbCKyOrdEtD0TuJisyCYZMMjVMHMAiEA4y9C/9O4LL4VyDRqcekIgUE6CRA/ncacqvoMf2MsM4w=",
     "sso": {},
     "sso_services": [],
     "v": 2
@@ -1352,7 +1352,7 @@
      "v": 1,
      "watch": "on"
     },
-    "sig": "MEQCIF6NRjkz0n5dGQPoB79ja0FPS0OYrksSRiM72quqNkvhAiBQGuxXZNJqseYLJtmEKvEegO8+U7vU8KhXpy/8vEq9yQ=="
+    "sig": "MEQCIGHmg19MmD4vY6BI6jsBm4/3/1IMVhv08gAY7YbaXb6eAiBtZOiUMtJzRtNEW4uFhhkkFKtlQtLxpO00867uvOv4mw=="
    },
    "signer_policy": {
     "admins": [
@@ -1376,7 +1376,7 @@
       "beta.com"
      ]
     },
-    "policy_sig": "MEUCIQDConLShowArSj00kXOtbIxRxsxkuIinx7SoljKfUEyBAIgZXkbOnNdkhsSqtnF+0FOK6StvD9q3JFkqRMbwKhuDn8=",
+    "policy_sig": "MEYCIQC0GsVeh4Iz0lQXhB50FhQiQobxujWlIHjX9xV2WpJZfAIhAMTGfSs16NE1UkL8qfy7NoP6h19rvofnwQmfA3V39O/L",
     "sso": {},
     "sso_services": [],
     "v": 2
@@ -1415,7 +1415,7 @@
      "v": 1,
      "watch": true
     },
-    "sig": "MEUCIQD0JEeT/lmRjzeApOF1mH8wZeWpJ5jekNJkrgBIlkiD7gIgJ8OBb6ZEvPWmtQVn3H2zS889MGiQj1CPlqMk+DlcNug="
+    "sig": "MEUCIFL3gOeaxVynDbRpnl2wnplaSbCpt+zjMqvmsRhvkTXrAiEAxnyLoMSQO4jpRg2JCIMZziPGGrbqKngun8XMPEOB8fY="
    },
    "signer_policy": {
     "admins": [
@@ -1439,7 +1439,7 @@
       "beta.com"
      ]
     },
-    "policy_sig": "MEYCIQCPep5WQdGhX2k5nTzInpMZkYPWoF+4og2hNHtfVhny0wIhAJGcApz/Oy1s/Ko+TOEMEj9LExVioNZHLLKKcy1Cca+J",
+    "policy_sig": "MEUCIHyuw5BnufRSkR6DT1rHs61lXJfdbVC1mHZkP8Dx/dzDAiEA7XcrchVCefj40hSKI0saVhlEBlPm6adIjR66BAXd/Sk=",
     "sso": {},
     "sso_services": [],
     "v": 2
@@ -1480,7 +1480,7 @@
       "app": "allow"
      }
     },
-    "sig": "MEUCIE7U3vZKRe+9WjPbVm/KJQwFtaH6nqK10Je2OL1dFNLrAiEA3E0lhV5SIcdPmksECx4x1ckYaOzBKYn+1UVRIgRl9Jc="
+    "sig": "MEYCIQCTqtv8Xrk0pGfcouDWwVRTG7pXNZxbWSliHY3wjPp1YwIhANc8UbJ62vAS5gpnopnRXP5pB/AgP4bF2RnFiZFzbJb1"
    },
    "signer_policy": {
     "admins": [
@@ -1504,7 +1504,534 @@
       "beta.com"
      ]
     },
-    "policy_sig": "MEYCIQDND0twNIYo1yOY7B4zmmM/Vwt+S+2wcl5oF5A97ydmGgIhANo78ScqKFeVMs4TBGQ1w2m2x0a87UVl1MKHms6omy0W",
+    "policy_sig": "MEQCIAx3pJcWAVEaEEI0W30aXILdH7bN0HSoV9x7nm9iepXeAiBcs9pJtqZO1889z4GH7VuhwobHAK29Eez4y+XzfXLwAw==",
+    "sso": {},
+    "sso_services": [],
+    "v": 2
+   }
+  },
+  {
+   "expect": "ok",
+   "name": "gifs_on",
+   "policy_hash": "87d35f2f908a9e1a2a7646dd15732586828ca0a99334a5efefd8fa49978a34b8",
+   "signed": {
+    "chain": [],
+    "policy": {
+     "admins": [
+      "it@acme.com"
+     ],
+     "archive": {
+      "device": "e5e5e5e5e5e5e5e5",
+      "host": "archive.acme.internal",
+      "principal": "archive@apps.acme.com",
+      "since": 1794000000
+     },
+     "domains": [
+      "acme.com"
+     ],
+     "expires": 1796592000,
+     "gifs": {
+      "giphy": "on"
+     },
+     "issued": 1794000000,
+     "label": "Acme",
+     "org": "acme",
+     "retention": {
+      "canvas": 0,
+      "channel": 730,
+      "dm": 365,
+      "files": 365,
+      "group": 365
+     },
+     "seq": 7,
+     "v": 1
+    },
+    "sig": "MEYCIQDQtvgiRAYFIQncjHfE/8cZCJLRlu25/ZUpxDjgko5z3gIhAMzxbNDiXBlDcOODNtBHZznW8wE4SKmhHowwcx3BU3F8"
+   },
+   "signer_policy": {
+    "admins": [
+     "ann@acme.com"
+    ],
+    "auto_enroll_device_origin": true,
+    "auto_renew": true,
+    "enclave": false,
+    "issued": "2026-11-05T21:20:00+00:00",
+    "max_devices": 5,
+    "org_admins": {
+     "acme": [
+      "ann@acme.com"
+     ]
+    },
+    "org_domains": {
+     "acme": [
+      "acme.com"
+     ],
+     "beta": [
+      "beta.com"
+     ]
+    },
+    "policy_sig": "MEQCIFw7jnalXx/FobXnvH7LsYLjtUI3f/UuWyCT0pL6yfssAiBDiHbWdOW8Qp1Wegtov/rJsqxLd8O7OBPLlxfNziudmA==",
+    "sso": {},
+    "sso_services": [],
+    "v": 2
+   }
+  },
+  {
+   "expect": "ok",
+   "name": "gifs_on_rating_key",
+   "policy_hash": "3d950200e0249adc8b3d923aeea00e07f97be8dbab4295361fea0923b52bd445",
+   "signed": {
+    "chain": [],
+    "policy": {
+     "admins": [
+      "it@acme.com"
+     ],
+     "archive": {
+      "device": "e5e5e5e5e5e5e5e5",
+      "host": "archive.acme.internal",
+      "principal": "archive@apps.acme.com",
+      "since": 1794000000
+     },
+     "domains": [
+      "acme.com"
+     ],
+     "expires": 1796592000,
+     "gifs": {
+      "giphy": "on",
+      "key": "Abc123",
+      "rating": "pg-13"
+     },
+     "issued": 1794000000,
+     "label": "Acme",
+     "org": "acme",
+     "retention": {
+      "canvas": 0,
+      "channel": 730,
+      "dm": 365,
+      "files": 365,
+      "group": 365
+     },
+     "seq": 7,
+     "v": 1
+    },
+    "sig": "MEUCIQCfU9ng+zazhJgVFP2cSrQItsAQ4vkxyZTY3fnku/SpegIgQ2yLuNP2IGKk+wBPgB1FVFLTmB+pxR4Z0JUUmGiaV0Y="
+   },
+   "signer_policy": {
+    "admins": [
+     "ann@acme.com"
+    ],
+    "auto_enroll_device_origin": true,
+    "auto_renew": true,
+    "enclave": false,
+    "issued": "2026-11-05T21:20:00+00:00",
+    "max_devices": 5,
+    "org_admins": {
+     "acme": [
+      "ann@acme.com"
+     ]
+    },
+    "org_domains": {
+     "acme": [
+      "acme.com"
+     ],
+     "beta": [
+      "beta.com"
+     ]
+    },
+    "policy_sig": "MEQCIEao8qZNQxXcgTnRzYMkSymQgw/2eMMBcf9uzj8xYj5MAiB5gHpZTBmBN1kTRmTsdhN5o7/upcDy/bfhWo/9SLgnGQ==",
+    "sso": {},
+    "sso_services": [],
+    "v": 2
+   }
+  },
+  {
+   "expect": "ok",
+   "name": "gifs_off",
+   "policy_hash": "c6e081dace559f969b0d25fe92bb3e8832874c9818acf62456c47046fef2be86",
+   "signed": {
+    "chain": [],
+    "policy": {
+     "admins": [
+      "it@acme.com"
+     ],
+     "archive": {
+      "device": "e5e5e5e5e5e5e5e5",
+      "host": "archive.acme.internal",
+      "principal": "archive@apps.acme.com",
+      "since": 1794000000
+     },
+     "domains": [
+      "acme.com"
+     ],
+     "expires": 1796592000,
+     "gifs": {
+      "giphy": "off"
+     },
+     "issued": 1794000000,
+     "label": "Acme",
+     "org": "acme",
+     "retention": {
+      "canvas": 0,
+      "channel": 730,
+      "dm": 365,
+      "files": 365,
+      "group": 365
+     },
+     "seq": 7,
+     "v": 1
+    },
+    "sig": "MEUCIHlUZ4FE11ZGhmCEDhVvhSIMdkKomP/W90EadHJmGYs7AiEA0qdY6dZCK3mcx9/6oGCy3ZQ+jU7gTZCc4MKyXqFqN4c="
+   },
+   "signer_policy": {
+    "admins": [
+     "ann@acme.com"
+    ],
+    "auto_enroll_device_origin": true,
+    "auto_renew": true,
+    "enclave": false,
+    "issued": "2026-11-05T21:20:00+00:00",
+    "max_devices": 5,
+    "org_admins": {
+     "acme": [
+      "ann@acme.com"
+     ]
+    },
+    "org_domains": {
+     "acme": [
+      "acme.com"
+     ],
+     "beta": [
+      "beta.com"
+     ]
+    },
+    "policy_sig": "MEQCIFvOzY/N4dLzf5XmmbtqT0kOdon24bMd5ftwzHXq3eWMAiArXsRpmJSaai8vjCCJq3zuhaRn+Br8fWBy/zm2YtYTsw==",
+    "sso": {},
+    "sso_services": [],
+    "v": 2
+   }
+  },
+  {
+   "expect": "gifs must be {\"giphy\": \"on\" or \"off\"}, with a rating of g, pg, pg-13 or r and a GIPHY key only when on",
+   "name": "gifs_off_with_rating",
+   "signed": {
+    "chain": [],
+    "policy": {
+     "admins": [
+      "it@acme.com"
+     ],
+     "archive": {
+      "device": "e5e5e5e5e5e5e5e5",
+      "host": "archive.acme.internal",
+      "principal": "archive@apps.acme.com",
+      "since": 1794000000
+     },
+     "domains": [
+      "acme.com"
+     ],
+     "expires": 1796592000,
+     "gifs": {
+      "giphy": "off",
+      "rating": "g"
+     },
+     "issued": 1794000000,
+     "label": "Acme",
+     "org": "acme",
+     "retention": {
+      "canvas": 0,
+      "channel": 730,
+      "dm": 365,
+      "files": 365,
+      "group": 365
+     },
+     "seq": 7,
+     "v": 1
+    },
+    "sig": "MEUCIGyRtLda+0wIZt1+KCcDT01+l+gyhOkHTvaEKYM9A0r0AiEA3M3Qt+yM85+jBE0IvDuL1qnZy5djUWzRgkRouNp7ncI="
+   },
+   "signer_policy": {
+    "admins": [
+     "ann@acme.com"
+    ],
+    "auto_enroll_device_origin": true,
+    "auto_renew": true,
+    "enclave": false,
+    "issued": "2026-11-05T21:20:00+00:00",
+    "max_devices": 5,
+    "org_admins": {
+     "acme": [
+      "ann@acme.com"
+     ]
+    },
+    "org_domains": {
+     "acme": [
+      "acme.com"
+     ],
+     "beta": [
+      "beta.com"
+     ]
+    },
+    "policy_sig": "MEUCIEwf0wbSGjviFgQEsN6eiemNN+nKxaDlHAw/zJLprv5GAiEAgv1VdNTwSRfx/FKEytme7VOdgKaZGYKA6VKWywKNFhA=",
+    "sso": {},
+    "sso_services": [],
+    "v": 2
+   }
+  },
+  {
+   "expect": "gifs must be {\"giphy\": \"on\" or \"off\"}, with a rating of g, pg, pg-13 or r and a GIPHY key only when on",
+   "name": "gifs_bad_rating",
+   "signed": {
+    "chain": [],
+    "policy": {
+     "admins": [
+      "it@acme.com"
+     ],
+     "archive": {
+      "device": "e5e5e5e5e5e5e5e5",
+      "host": "archive.acme.internal",
+      "principal": "archive@apps.acme.com",
+      "since": 1794000000
+     },
+     "domains": [
+      "acme.com"
+     ],
+     "expires": 1796592000,
+     "gifs": {
+      "giphy": "on",
+      "rating": "PG"
+     },
+     "issued": 1794000000,
+     "label": "Acme",
+     "org": "acme",
+     "retention": {
+      "canvas": 0,
+      "channel": 730,
+      "dm": 365,
+      "files": 365,
+      "group": 365
+     },
+     "seq": 7,
+     "v": 1
+    },
+    "sig": "MEUCIQCbEmRgRgVI4wvoHalWq2GxpMaqTShOk+FuYPHJm2dhTAIgIJhKV0OMEsjZ4jmfxfqg/sQLJqhr4+ZxRS8TmyUAawI="
+   },
+   "signer_policy": {
+    "admins": [
+     "ann@acme.com"
+    ],
+    "auto_enroll_device_origin": true,
+    "auto_renew": true,
+    "enclave": false,
+    "issued": "2026-11-05T21:20:00+00:00",
+    "max_devices": 5,
+    "org_admins": {
+     "acme": [
+      "ann@acme.com"
+     ]
+    },
+    "org_domains": {
+     "acme": [
+      "acme.com"
+     ],
+     "beta": [
+      "beta.com"
+     ]
+    },
+    "policy_sig": "MEUCIQDamGBtNrLh7yvG3sm4cK7UhjxZaVOESZpQVkPJy+8tIwIgUL1aYMFfK/l5jZkXWwlSEOhOo3Z6hPoGAAT/2aN90Ng=",
+    "sso": {},
+    "sso_services": [],
+    "v": 2
+   }
+  },
+  {
+   "expect": "gifs must be {\"giphy\": \"on\" or \"off\"}, with a rating of g, pg, pg-13 or r and a GIPHY key only when on",
+   "name": "gifs_bad_key",
+   "signed": {
+    "chain": [],
+    "policy": {
+     "admins": [
+      "it@acme.com"
+     ],
+     "archive": {
+      "device": "e5e5e5e5e5e5e5e5",
+      "host": "archive.acme.internal",
+      "principal": "archive@apps.acme.com",
+      "since": 1794000000
+     },
+     "domains": [
+      "acme.com"
+     ],
+     "expires": 1796592000,
+     "gifs": {
+      "giphy": "on",
+      "key": "a-b"
+     },
+     "issued": 1794000000,
+     "label": "Acme",
+     "org": "acme",
+     "retention": {
+      "canvas": 0,
+      "channel": 730,
+      "dm": 365,
+      "files": 365,
+      "group": 365
+     },
+     "seq": 7,
+     "v": 1
+    },
+    "sig": "MEUCIQCdFR7EZE8jneeUySYEkkxhfQdIY5oJEi2qdqPiLFZIcQIgSe2kzzaId+TSuzG295eaMM898M3OOfHPmyacPrqF+v0="
+   },
+   "signer_policy": {
+    "admins": [
+     "ann@acme.com"
+    ],
+    "auto_enroll_device_origin": true,
+    "auto_renew": true,
+    "enclave": false,
+    "issued": "2026-11-05T21:20:00+00:00",
+    "max_devices": 5,
+    "org_admins": {
+     "acme": [
+      "ann@acme.com"
+     ]
+    },
+    "org_domains": {
+     "acme": [
+      "acme.com"
+     ],
+     "beta": [
+      "beta.com"
+     ]
+    },
+    "policy_sig": "MEYCIQC2IDepyCjT2/m/6UILCAsYJR62deKfvOFLOutit4PJuwIhAMGoU4M8hISLwAKXpDLyzdRNjuVQ4AsQQUnitdzuxYRQ",
+    "sso": {},
+    "sso_services": [],
+    "v": 2
+   }
+  },
+  {
+   "expect": "gifs must be {\"giphy\": \"on\" or \"off\"}, with a rating of g, pg, pg-13 or r and a GIPHY key only when on",
+   "name": "gifs_unknown_field",
+   "signed": {
+    "chain": [],
+    "policy": {
+     "admins": [
+      "it@acme.com"
+     ],
+     "archive": {
+      "device": "e5e5e5e5e5e5e5e5",
+      "host": "archive.acme.internal",
+      "principal": "archive@apps.acme.com",
+      "since": 1794000000
+     },
+     "domains": [
+      "acme.com"
+     ],
+     "expires": 1796592000,
+     "gifs": {
+      "giphy": "on",
+      "limit": 5
+     },
+     "issued": 1794000000,
+     "label": "Acme",
+     "org": "acme",
+     "retention": {
+      "canvas": 0,
+      "channel": 730,
+      "dm": 365,
+      "files": 365,
+      "group": 365
+     },
+     "seq": 7,
+     "v": 1
+    },
+    "sig": "MEQCIHjMqsoccXBpqvu2L1VaLM9J6MhEFR4HB7oBE3uusd5mAiA9caJaHAQtGFHm6A3vBfSJqj2dPTkPrmE6Tj1+M7tEfg=="
+   },
+   "signer_policy": {
+    "admins": [
+     "ann@acme.com"
+    ],
+    "auto_enroll_device_origin": true,
+    "auto_renew": true,
+    "enclave": false,
+    "issued": "2026-11-05T21:20:00+00:00",
+    "max_devices": 5,
+    "org_admins": {
+     "acme": [
+      "ann@acme.com"
+     ]
+    },
+    "org_domains": {
+     "acme": [
+      "acme.com"
+     ],
+     "beta": [
+      "beta.com"
+     ]
+    },
+    "policy_sig": "MEUCIQCq83BYVJp+nP+KKrbwVi0mpXehpFLCHDh0fT8E8W6eowIgQOy78gu4Vg/G7avWf7g+AuMavpbeWrJUGw6PbpVqxYs=",
+    "sso": {},
+    "sso_services": [],
+    "v": 2
+   }
+  },
+  {
+   "expect": "gifs must be {\"giphy\": \"on\" or \"off\"}, with a rating of g, pg, pg-13 or r and a GIPHY key only when on",
+   "name": "gifs_string",
+   "signed": {
+    "chain": [],
+    "policy": {
+     "admins": [
+      "it@acme.com"
+     ],
+     "archive": {
+      "device": "e5e5e5e5e5e5e5e5",
+      "host": "archive.acme.internal",
+      "principal": "archive@apps.acme.com",
+      "since": 1794000000
+     },
+     "domains": [
+      "acme.com"
+     ],
+     "expires": 1796592000,
+     "gifs": "on",
+     "issued": 1794000000,
+     "label": "Acme",
+     "org": "acme",
+     "retention": {
+      "canvas": 0,
+      "channel": 730,
+      "dm": 365,
+      "files": 365,
+      "group": 365
+     },
+     "seq": 7,
+     "v": 1
+    },
+    "sig": "MEUCIQD6a7MopGu9hXSd8ASh3g0hGhWokMwLAThrXuU9RXJnjQIgRBaJoDKr7/bXBPvCAmKtwx+tD1UFjJQvkBpsF7YEPhI="
+   },
+   "signer_policy": {
+    "admins": [
+     "ann@acme.com"
+    ],
+    "auto_enroll_device_origin": true,
+    "auto_renew": true,
+    "enclave": false,
+    "issued": "2026-11-05T21:20:00+00:00",
+    "max_devices": 5,
+    "org_admins": {
+     "acme": [
+      "ann@acme.com"
+     ]
+    },
+    "org_domains": {
+     "acme": [
+      "acme.com"
+     ],
+     "beta": [
+      "beta.com"
+     ]
+    },
+    "policy_sig": "MEQCIGK01NZHrpHYCDRJX4MhjEhxurritbiWvUzIGZMvZ3Q4AiBRwr6FzCAc/QoSVpn57p1WJSdYuafYjSekS5G+Wlij/w==",
     "sso": {},
     "sso_services": [],
     "v": 2
@@ -1512,7 +2039,7 @@
   }
  ],
  "now": 1794000300,
- "root_crl_pem": "-----BEGIN X509 CRL-----\nMIHGMG4CAQEwCgYIKoZIzj0EAwIwKDEWMBQGA1UEAwwNTHVjaWQgTWVldCBDQTEO\nMAwGA1UECgwFTHVjaWQXDTI2MTEwNjIxMTkwMFoXDTI3MDMwNjIxMjAwMFowFTAT\nAgIgAxcNMjYxMTA2MjExOTAwWjAKBggqhkjOPQQDAgNIADBFAiEA/kn2p90wtOnT\n3rIsw8OZE7T6VL1c0hFa34g0xGNLsfICIE2zmPgNugcQ7zXStonkCpkA7yzvfB11\nEAPnxr1ANCbF\n-----END X509 CRL-----\n",
- "root_pem": "-----BEGIN CERTIFICATE-----\nMIIBhDCCASugAwIBAgICEAAwCgYIKoZIzj0EAwIwKDEWMBQGA1UEAwwNTHVjaWQg\nTWVldCBDQTEOMAwGA1UECgwFTHVjaWQwHhcNMjUxMTA2MjEyMDAwWhcNMzExMTA1\nMjEyMDAwWjAoMRYwFAYDVQQDDA1MdWNpZCBNZWV0IENBMQ4wDAYDVQQKDAVMdWNp\nZDBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABI2YQ/j7z8HG9V6r7uaXxBE/qQCg\nnZr2eWFeSvteQz82hFASijsJh9cg/KfnUfVHEjcuVIDFuELfWtRNXK7FhtGjRTBD\nMBIGA1UdEwEB/wQIMAYBAf8CAQEwDgYDVR0PAQH/BAQDAgGGMB0GA1UdDgQWBBSm\n2Q4GbqCagmlXS6AAvcWcbyKJkzAKBggqhkjOPQQDAgNHADBEAiA+u8zwZkq61aCu\n9T5W0gJIVSbaxIkSZwXWpumJG/JbQAIgGbuOSuKeOmTLjVH05XJfzicxWG7Mb+qM\ncbVlwVMh1hg=\n-----END CERTIFICATE-----\n",
+ "root_crl_pem": "-----BEGIN X509 CRL-----\nMIHGMG4CAQEwCgYIKoZIzj0EAwIwKDEWMBQGA1UEAwwNTHVjaWQgTWVldCBDQTEO\nMAwGA1UECgwFTHVjaWQXDTI2MTEwNjIxMTkwMFoXDTI3MDMwNjIxMjAwMFowFTAT\nAgIgAxcNMjYxMTA2MjExOTAwWjAKBggqhkjOPQQDAgNIADBFAiEA57AdAzRxPYjI\nhz9Qf5trQadB8GNFoJ3YDsnpiR7BQNwCIA3DXky4RhOvB+U55m6vKl9JHenuiFk/\nyghuGzH0JcY/\n-----END X509 CRL-----\n",
+ "root_pem": "-----BEGIN CERTIFICATE-----\nMIIBhjCCASugAwIBAgICEAAwCgYIKoZIzj0EAwIwKDEWMBQGA1UEAwwNTHVjaWQg\nTWVldCBDQTEOMAwGA1UECgwFTHVjaWQwHhcNMjUxMTA2MjEyMDAwWhcNMzExMTA1\nMjEyMDAwWjAoMRYwFAYDVQQDDA1MdWNpZCBNZWV0IENBMQ4wDAYDVQQKDAVMdWNp\nZDBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABFfmOqNhxX2YC2UM4Ydpf0ocM3mJ\njuQsWoiS2btFYptDmd4urPSm7r/SezAP06q/4s45+5BByGihpRJ4tVOI6OijRTBD\nMBIGA1UdEwEB/wQIMAYBAf8CAQEwDgYDVR0PAQH/BAQDAgGGMB0GA1UdDgQWBBTd\nEsmN9a8zY0Y/FKW2+T423JHprzAKBggqhkjOPQQDAgNJADBGAiEAwxIJlp7nTS+f\nNaMDZZGRJc2Hvrvbs/wSBXu+Fu86QVECIQCfLmsmOefw0TD/m1yFo051KFfVCaCN\n+0E1JR0dGSnNsg==\n-----END CERTIFICATE-----\n",
  "v": 1
 }
