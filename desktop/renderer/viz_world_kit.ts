@@ -35,6 +35,17 @@ function toonGrad(steps: 2 | 3): THREE.DataTexture {
   return tex;
 }
 
+/** P-WORLDS.POLISH1 (ADR-0707): the rim every world toon material adds (rgb linear, a strength), one uniform shared by
+ *  all of them so the scene sets it once per world (setWorldRim) and every figure follows. */
+const WORLD_RIM = { value: new THREE.Vector4(0.62, 0.72, 1, 0.22) };
+
+/** The rim for the drawn world: under a light sky a faint warm-white edge (the figures are already bright), under a
+ *  dark sky a cooler, stronger one that lifts the silhouette off the night. */
+export function setWorldRim(lightSky: boolean): void {
+  if (lightSky) WORLD_RIM.value.set(1, 0.97, 0.9, 0.12);
+  else WORLD_RIM.value.set(0.62, 0.72, 1, 0.24);
+}
+
 /** viz_anime.inkMat: the back faces pushed out along the normals by `width` (object space), shared per width. */
 const INKS = new Map<number, THREE.MeshBasicMaterial>();
 function ink(width: number): THREE.MeshBasicMaterial {
@@ -88,7 +99,23 @@ const kit: WorldKit = {
     if (p.transparent !== undefined) params.transparent = p.transparent;
     if (p.opacity !== undefined) params.opacity = p.opacity;
     if (p.side !== undefined) params.side = p.side;
-    return new THREE.MeshToonMaterial(params);
+    const m = new THREE.MeshToonMaterial(params);
+    // P-WORLDS.POLISH1 (ADR-0707): a crisp anime rim, a thin band of the sky's light on every silhouette edge, so a
+    // cast reads against any sky without a heavier outline. The 2D map (flat) keeps the plain two-step look.
+    if (!flat) {
+      m.onBeforeCompile = (s) => {
+        s.uniforms.uWorldRim = WORLD_RIM;
+        s.fragmentShader = s.fragmentShader
+          .replace("#include <common>", "#include <common>\nuniform vec4 uWorldRim;")
+          .replace("#include <opaque_fragment>", `{
+  float kRim = 1.0 - clamp(dot(normalize(normal), normalize(vViewPosition)), 0.0, 1.0);
+  outgoingLight += uWorldRim.rgb * uWorldRim.a * smoothstep(0.58, 0.7, kRim) * diffuseColor.a;
+}
+#include <opaque_fragment>`);
+      };
+      m.customProgramCacheKey = () => "world-toon-rim";
+    }
+    return m;
   },
   ink,
   outline(mesh, width) {

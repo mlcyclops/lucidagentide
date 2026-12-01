@@ -66,12 +66,15 @@ export async function verifyKnowledgeWorld(page, base, outputDir, worldIds) {
     }
   };
   const probe = (key) => page.evaluate((k) => { const p = window.__kgwProbe; return p ? p[k]() : null; }, key);
-  // A control's center must reach the control. An app notification (a toast) over it is dismissed the way a user
-  // would, through its own close button, which must itself be reachable; anything else covering it fails.
+  // A control's center must reach the control. A control in a scrolling list is first scrolled to, as a user would
+  // (the avatar menu lists four rows per installed world, so with many worlds its last rows start below the fold).
+  // An app notification (a toast) over it is dismissed the way a user would, through its own close button, which
+  // must itself be reachable; anything else covering it fails.
   const center = async (selector) => {
     await page.waitForSelector(selector, { visible: true, timeout: 10000 });
     for (let attempt = 0; ; attempt++) {
       const hit = await page.$eval(selector, (e) => {
+        e.scrollIntoView({ block: "nearest", inline: "nearest" });
         const r = e.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
         const top = document.elementFromPoint(x, y);
         const close = top?.closest("#toasts .toast")?.querySelector('.h button[aria-label="dismiss"]');
