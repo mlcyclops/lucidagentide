@@ -271,6 +271,10 @@ pub static GATE: &[(&str, &str, Class)] = &[
     ("POST", "/v1/sso/c/persons", S),
     ("POST", "/v1/sso/c/directory-status", S),
     ("POST", "/v1/ai/audit", S),
+    // AI-1 revision 6 R6.5: the sealed path (a person's device asks, the org's `ai` app takes and answers)
+    ("POST", "/v1/ai/sealed", S),
+    ("GET", "/v1/ai/sealed/next", S),
+    ("POST", "/v1/ai/sealed/answer", S),
     ("POST", "/v1/ai/history", S),
     ("POST", "/v1/ai/history/delete", S),
     ("POST", "/v1/org/storage", S),

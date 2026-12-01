@@ -1980,9 +1980,24 @@
     page: "AI",
     // ends with the scheme so the asset test reads it as words, not a link
     url: "Address with its port; it must start with https://",
-    presets: { device: "This computer only", "org-first": "Org servers first", "device-org-frontier": "This computer, then org servers, then frontier", advanced: "Advanced" },
+    // R6.7: where AI runs, for computers (`order`) and phones (`phone_order`)
+    presets: { "device-org-frontier": "This device first, then org servers, then frontier", device: "This device only", "org-first": "Org servers first",
+      online: "Online only: org servers, then frontier", org: "Org servers only", none: "Transcription only (no AI)", advanced: "Advanced" },
+    phones: "Phones", same: "Same as computers", access: "Frontier access",
+    accessWords: { none: "None", org: "Org frontier (the gateways' frontier cards)", personal: "People's own accounts", either: "Org frontier or people's own accounts" },
+    needsFrontier: "Choices with frontier need frontier access other than None.",
+    speech: "Speech", speechOnline: "Speech may use online services (phone speech servers, ElevenLabs voices)",
+    speechOn: "Phones that can't recognize a language themselves send that audio to Apple or Google, and read-aloud voices send caption text to ElevenLabs. Ask each provider whether your organization can turn on privacy controls (for example, no data retention) for its account.",
+    speechOff: "Phones that can't recognize a language themselves show no captions for that person (the Lucid Captioner can caption them instead), ElevenLabs voices are off, and Meeting Hub's cloud transcription is off.",
+    speechGov: "Turn this on only if your environment allows these services.",
+    speechOnWord: "On: ", speechOffWord: "Off: ",
+    speechModel: "Speech model on computers",
+    speechModels: [["", "Automatic"], ["tiny", "Tiny"], ["base", "Base"], ["small", "Small"], ["medium", "Medium"], ["large-v3", "Large v3"], ["large-v3-turbo", "Large v3 Turbo"]],
+    seal: "Seal key", sealSet: "Set the seal key", sealNone: "Not set (phones cannot reach this gateway)",
+    sealHelp: "The seal value that lucid-relay ai seal-key prints on the gateway. Phones reach the gateway through the relay only with it.",
+    sealBad: "The seal key must be the base64 of a P-384 public key (160 characters, from lucid-relay ai seal-key).",
     who: "Who may use AI", groups: "Groups (immutable ID-1 group ids, one per line)", people: "People (one email per line, for organizations without single sign-on or as well)",
-    routing: "Routing", preset: "Route order", advancedAi: "Advanced: the ai key (every field of the policy's ai settings)", advancedMap: "Advanced: the AI map's channel_classes and excluded_channels",
+    routing: "Routing", preset: "Where AI runs", advancedAi: "Advanced: the ai key (every field of the policy's ai settings)", advancedMap: "Advanced: the AI map's channel_classes and excluded_channels",
     review: "Review changes", save: "Save", staged: "Staged change", noStage: "Nothing is staged.",
     signing: { map: "Waiting for <principal> to sign the AI map from their device.", policy: "Waiting for <principal> to sign the policy that names the AI map." },
     gateways: "AI gateways", enroll: "Enroll a gateway", remove: "Remove", consoleSpki: "This console's key for the gateway's admin_spki",
@@ -3090,9 +3105,12 @@
     fieldsBox.replaceChildren();
     // A field with `when` shows only while when(values) holds (the Invite dialog's fields follow its Kind, D-12).
     const shown = [];
+    // A field whose box has `sync` follows the other fields' values (disabled choices, live notes).
+    const synced = [];
     for (const f of o.fields || []) {
       const box = field(f, getters, () => refresh());
       if (f.when) shown.push([f, box]);
+      if (box.sync) synced.push(box);
       fieldsBox.append(box);
     }
     const goBtn = $("confirm-go");
@@ -3100,6 +3118,7 @@
     function refresh() {
       const cur = values();
       for (const [f, box] of shown) box.hidden = !f.when(cur);
+      for (const box of synced) box.sync(cur);
       const spec = o.specFor ? o.specFor(cur) : o.spec || D[o.dlgFor ? o.dlgFor(cur) : o.dlg];
       const v = o.vals2 ? Object.assign({}, vals, o.vals2(cur)) : vals;
       $("confirm-title").replaceChildren(fill(spec.title, v));
@@ -3158,11 +3177,42 @@
       return el("div", { class: "field" }, el("label", { for: id }, f.label || MSG.reason), ta, n);
     }
     if (f.kind === "select") {
-      const s = el("select", { id }, f.options.map(([v, w]) => el("option", { value: v }, clean(w))));
+      // An option [value, words, why] with why(values) giving a reason is disabled while it does, the reason shown
+      // next to the field and tied to it with aria-describedby.
+      const opts = f.options.map(([v, w, why]) => ({ o: el("option", { value: v }, clean(w)), why }));
+      const gated = opts.filter((x) => x.why);
+      const nid = f.note || gated.length ? id + "-n" : null;
+      const s = el("select", { id, "aria-describedby": nid }, opts.map((x) => x.o));
       if (f.value != null) s.value = f.value;
       s.addEventListener("change", changed);
       getters[f.key] = () => s.value;
-      return el("div", { class: "field" }, el("label", { for: id }, f.label), s, f.note ? el("span", { class: "count-note" }, f.note) : null);
+      const note = nid ? el("span", { class: "count-note", id: nid }, f.note || "") : null;
+      const box = el("div", { class: "field" }, el("label", { for: id }, f.label), s, note);
+      if (gated.length) {
+        box.sync = (cur) => {
+          const why = [];
+          for (const x of gated) {
+            const r = x.why(cur);
+            x.o.disabled = !!r;
+            if (r) x.o.setAttribute("disabled", "");
+            else x.o.removeAttribute("disabled");
+            if (r && !why.includes(r)) why.push(r);
+          }
+          note.textContent = [f.note || ""].concat(why).filter(Boolean).join(" ");
+        };
+      }
+      return box;
+    }
+    if (f.kind === "switch") {
+      // An on/off setting (role switch) whose notes(values) are shown under it and tied to it with aria-describedby.
+      const nid = id + "-n";
+      const c = el("input", { id, type: "checkbox", role: "switch", checked: f.value ? true : null, "aria-describedby": nid });
+      c.addEventListener("change", changed);
+      getters[f.key] = () => !!c.checked;
+      const notes = el("div", { class: "count-note", id: nid });
+      const box = el("div", { class: "field" }, el("label", { class: "inline", for: id }, c, clean(f.label)), notes);
+      box.sync = (cur) => notes.replaceChildren(...(f.notes ? f.notes(cur) : []).map((t) => el("p", null, t)));
+      return box;
     }
     if (f.kind === "checks") {
       // A pick of several from a list (f.options [value, words]); the value is the list of picked values.
@@ -3185,12 +3235,12 @@
     }
     const inp = el(f.kind === "textarea" ? "textarea" : "input", {
       id, type: f.kind === "textarea" ? null : f.type || "text", min: f.min, max: f.max, maxlength: f.maxlength, inputmode: f.inputmode,
-      autocomplete: "off", spellcheck: "false", required: f.required ? true : null,
+      autocomplete: "off", spellcheck: "false", required: f.required ? true : null, "aria-describedby": f.note ? id + "-n" : null,
     });
     if (f.value != null) inp.value = String(f.value);
     inp.addEventListener("input", changed);
     getters[f.key] = () => (f.type === "number" ? Number(inp.value) : inp.value.trim());
-    return el("div", { class: "field" }, el("label", { for: id }, f.label), inp, f.note ? el("span", { class: "count-note" }, f.note) : null);
+    return el("div", { class: "field" }, el("label", { for: id }, f.label), inp, f.note ? el("span", { class: "count-note", id: id + "-n" }, f.note) : null);
   }
   async function dialogGo() {
     const s = S.dlg;
@@ -4996,24 +5046,61 @@
       return null;
     }
   }
+  // DOD-1 1: the government profile, from the root-signed signer policy the fleet overview reports (as the header badge)
+  const aiGovernment = () => !!(S.overview && S.overview.fleet && S.overview.fleet.government === true);
+  // R6.3: online speech is on unless the policy says false; unset is off only in the government profile
+  const aiSpeechOnline = (ai, gov) => {
+    const set = (ai.speech || {})["online"];
+    return typeof set === "boolean" ? set : !gov;
+  };
+  // R6.7: both sides of the online speech switch, always, and the government profile's addition
+  const aiSpeechNotes = (gov) => [AIW.speechOnWord + AIW.speechOn, AIW.speechOffWord + AIW.speechOff].concat(gov ? [AIW.speechGov] : []);
   function aiSettings(d) {
     const ai = d.ai || {};
     const map = d.map || {};
-    const presetOptions = (d.presets || []).map((p) => [p.id, AIW.presets[p.id] || p.label]).concat([["advanced", AIW.presets.advanced]]);
+    const gov = aiGovernment();
+    const presets = d.presets || [];
+    const needs = (p) => (p.order || []).includes("frontier");
+    // a choice with frontier is disabled while frontier access is None, with the reason (R6.7)
+    const gate = (p) => (needs(p) ? (cur) => (cur.access === "none" ? AIW.needsFrontier : "") : null);
+    const presetOptions = presets.map((p) => [p.id, AIW.presets[p.id] || p.label, gate(p)]).concat([["advanced", AIW.presets.advanced]]);
+    const phoneOptions = [["same", AIW.same]].concat(presets.map((p) => [p.id, AIW.presets[p.id] || p.label, gate(p)]));
+    const phoneNow = Array.isArray(ai.phone_order) ? (presets.find((p) => (p.order || []).join() === ai.phone_order.join()) || {}).id || "same" : "same";
+    const accessNow = (ai.frontier || {}).access || "none";
+    const accessOptions = ["none", "org"].concat(["personal", "either"].includes(accessNow) ? [accessNow] : []).map((a) => [a, AIW.accessWords[a]]);
+    const simple = (cur) => cur.preset !== "advanced";
     confirmDialog({
       spec: AIW.dlg.save, vals: { org: d.org }, name: d.org, id: d.org,
       fields: [
         { kind: "textarea", key: "groups", label: AIW.groups, value: ((ai.who || {}).groups || []).join("\n") },
         { kind: "textarea", key: "people", label: AIW.people, value: (map.who_principals || []).join("\n") },
+        { kind: "select", key: "access", label: AIW.access, options: accessOptions, value: accessNow, when: simple },
         { kind: "select", key: "preset", label: AIW.preset, options: presetOptions, value: d.preset || d.default },
+        { kind: "select", key: "phones", label: AIW.phones, options: phoneOptions, value: phoneNow, when: simple },
+        { kind: "switch", key: "online", label: AIW.speechOnline, value: aiSpeechOnline(ai, gov), notes: () => aiSpeechNotes(gov), when: simple },
+        { kind: "select", key: "model", label: AIW.speechModel, options: AIW.speechModels, value: (ai.speech || {}).computer_model || "", when: simple },
         { kind: "textarea", key: "ai", label: AIW.advancedAi, value: JSON.stringify(Object.assign({}, ai.v ? ai : {}), null, 2) },
         { kind: "textarea", key: "map", label: AIW.advancedMap, value: JSON.stringify({ channel_classes: map.channel_classes || {}, excluded_channels: map.excluded_channels || [] }, null, 2) },
       ],
       specFor: () => Object.assign({}, AIW.dlg.save, { button: [AIW.review] }),
-      check: (v) => (v.preset === "advanced" && (!aiJSON(v.ai || "{}") || !aiJSON(v.map || "{}")) ? MSG.unreadable : ""),
+      check: (v) => {
+        if (v.preset === "advanced") return !aiJSON(v.ai || "{}") || !aiJSON(v.map || "{}") ? MSG.unreadable : "";
+        const picked = [v.preset, v.phones].map((id) => presets.find((p) => p.id === id)).filter(Boolean);
+        return v.access === "none" && picked.some(needs) ? AIW.needsFrontier : "";
+      },
       run: (v) => {
         const fields = v.preset === "advanced" ? aiJSON(v.ai || "{}") || {} : {};
         delete fields.map_sha256;
+        if (v.preset === "advanced") {
+          // the console writes `online` explicitly on every save (R6.7)
+          if (typeof (fields.speech || {}).online !== "boolean") fields.speech = Object.assign({}, fields.speech || ai.speech || {}, { online: aiSpeechOnline(ai, gov) });
+        } else {
+          const phone = presets.find((p) => p.id === v.phones);
+          // null: "Same as computers", the relay drops phone_order
+          fields.phone_order = phone ? phone.order : null;
+          fields.speech = Object.assign({ online: !!v.online }, v.model ? { computer_model: v.model } : {});
+          fields.frontier = Object.assign({}, ai.frontier || {}, { access: v.access });
+        }
         fields.who = Object.assign({}, fields.who || ai.who || {}, { groups: lines(v.groups) });
         const mapFields = Object.assign(v.preset === "advanced" ? aiJSON(v.map || "{}") || {} : {}, { who_principals: lines(v.people) });
         return post("meet/ai/stage", { org: d.org, preset: v.preset, ai: fields, map: mapFields }, { action: "meet.ai.stage", target: d.org });
@@ -5029,14 +5116,33 @@
       run: (v) => post("meet/ai/save", { org: d.org, stage: s.id, reason: v.reason }, { action: "meet.ai.save", target: d.org }),
     });
   }
-  function aiEnroll(d) {
+  // R6.2: a seal key's shape: padded standard base64 of a P-384 SubjectPublicKeyInfo (120 bytes, an uncompressed
+  // point); the relay checks the point itself.
+  const P384_SPKI_PREFIX = "3076301006072a8648ce3d020106052b8104002203620004";
+  function aiSealShape(s) {
+    if (!/^[A-Za-z0-9+/]{160}$/.test(s)) return false;
+    let bin = "";
+    try {
+      bin = atob(s);
+    } catch (e) {
+      return false;
+    }
+    const hex = [...bin.slice(0, 24)].map((c) => c.charCodeAt(0).toString(16).padStart(2, "0")).join("");
+    return bin.length === 120 && hex === P384_SPKI_PREFIX;
+  }
+  // Enroll a gateway, or (with `g`) give an enrolled one its seal key.
+  function aiEnroll(d, g) {
+    const at = g || {};
     confirmDialog({
       spec: AIW.dlg.enroll, vals: { org: d.org }, name: d.org, id: d.org,
-      fields: [{ key: "url", label: AIW.url }, { key: "principal", label: "Principal (ai@apps.<domain>)" }, { key: "device", label: "Device (16 hex)" },
-        { key: "spki", label: "SPKI SHA-256 (64 hex)" }, { key: "region", label: "Region (optional)" }, { kind: "reason" }],
+      fields: [{ key: "url", label: AIW.url, value: at.url }, { key: "principal", label: "Principal (ai@apps.<domain>)", value: at.principal },
+        { key: "device", label: "Device (16 hex)", value: at.device }, { key: "spki", label: "SPKI SHA-256 (64 hex)", value: at.spki },
+        { key: "region", label: "Region (optional)", value: at.region }, { key: "seal", label: AIW.seal, value: at.seal, note: AIW.sealHelp }, { kind: "reason" }],
+      check: (v) => (v.seal && !aiSealShape(v.seal) ? AIW.sealBad : ""),
       run: (v) => {
         const body = { org: d.org, url: v.url, principal: v.principal, device: v.device, spki: v.spki, reason: v.reason };
         if (v.region) body.region = v.region;
+        if (v.seal) body.seal = v.seal;
         return post("meet/ai/gateways", body, { action: "meet.ai.gateway", target: d.org });
       },
     });
@@ -5382,14 +5488,22 @@
     if (d.lacks) kids.push(banner("warn", MSG.sev.warn, u(d.lacks)));
     for (const s of d.saving || []) kids.push(banner("info", MSG.sev.info, fill(AIW.signing[s.step] || AIW.signing.map, { principal: s.principal })));
     kids.push(panel(AIW.who, pairs([[AIW.groups, ((ai.who || {}).groups || []).join(", ")], [AIW.people, ((d.map || {}).who_principals || []).join(", ")]])));
-    kids.push(panel(AIW.routing, pairs([[AIW.preset, AIW.presets[d.preset] || AIW.presets.advanced], ["order", (ai.order || []).join(", ")], ["frontier.access", (ai.frontier || {}).access || ""]]),
+    const phoneChoice = Array.isArray(ai.phone_order) ? (d.presets || []).find((p) => (p.order || []).join() === ai.phone_order.join()) : null;
+    const phonesWords = !Array.isArray(ai.phone_order) ? AIW.same : phoneChoice ? AIW.presets[phoneChoice.id] || phoneChoice.label : ai.phone_order.join(", ");
+    const gov = aiGovernment();
+    const online = aiSpeechOnline(ai, gov);
+    const modelWords = (AIW.speechModels.find(([m]) => m === ((ai.speech || {}).computer_model || "")) || AIW.speechModels[0])[1];
+    kids.push(panel(AIW.routing, pairs([[AIW.preset, AIW.presets[d.preset] || AIW.presets.advanced], ["order", (ai.order || []).join(", ")], [AIW.phones, phonesWords],
+      ["frontier.access", (ai.frontier || {}).access || ""], [AIW.speechOnline, online ? AIW.speechOnWord + AIW.speechOn : AIW.speechOffWord + AIW.speechOff],
+      [AIW.speechModel, modelWords]]), gov ? el("p", { class: "empty" }, AIW.speechGov) : null,
       isAdmin() ? btn(AIW.review, () => aiSettings(d), "primary") : null));
     kids.push(panel(AIW.staged, d.staged ? [lineDiff(ai, d.staged.ai), isAdmin() ? btn(AIW.save, () => aiSave(d), "primary") : null] : emptyLine(AIW.noStage)));
     kids.push(panel(AIW.gateways, dataTable({
       caption: AIW.gateways, rows: d.gateways || [], empty: MSG.noneYet, text: (r) => [r.url, r.principal].join(" "), name: (r) => r.url,
       cols: [{ key: "url", label: "URL", cell: (r) => u(r.url) }, { key: "principal", label: "Principal", cell: (r) => u(r.principal) }, { key: "device", label: "Device", cell: (r) => code(r.device) },
-        { key: "spki", label: "SPKI", cell: (r) => code(r.spki) }, { key: "region", label: "Region", cell: (r) => u(r.region || "") }],
-      actions: (r) => (isAdmin() ? [{
+        { key: "spki", label: "SPKI", cell: (r) => code(r.spki) }, { key: "region", label: "Region", cell: (r) => u(r.region || "") },
+        { key: "seal", label: AIW.seal, cell: (r) => (r.seal ? code(r.seal.slice(0, 16) + "...") : u(AIW.sealNone)) }],
+      actions: (r) => (isAdmin() ? [{ label: AIW.sealSet, run: () => aiEnroll(d, r) }, {
         label: AIW.remove, run: () => confirmDialog({
           spec: AIW.dlg.enroll, vals: { org: d.org }, name: r.url, id: r.device, danger: true, fields: [{ kind: "reason" }],
           specFor: () => Object.assign({}, AIW.dlg.enroll, { button: [AIW.remove] }),

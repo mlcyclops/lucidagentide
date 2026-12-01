@@ -140,10 +140,14 @@ pub(crate) const CAPTIONER_ONLY: &str = "captioner certificates may only caption
 const WEB_CERT: &str = "this certificate is for Lucid Meet on the web";
 /// Service principals are `<name>@apps.<domain>`.
 const APPS_PREFIX: &str = "apps.";
-const APP_GET: [&str; 15] = ["/v1/whoami", "/v1/crl", "/v1/ca/intermediates", "/v1/org/policy", "/v1/chat/devices", "/v1/chat/keys", "/v1/chat/log", "/v1/channels/history", "/v1/dm/history", "/v1/files/get", "/v1/files/list", "/v1/apps/c/events", "/v1/org/ai", "/v1/ai/allowed", "/v1/ai/history"];
-const APP_POST: [&str; 15] = [
+/// AI-1 revision 6 R6.5: an `ai` app also takes sealed requests (`/v1/ai/sealed/next`) and answers them.
+const APP_GET: [&str; 16] = [
+    "/v1/whoami", "/v1/crl", "/v1/ca/intermediates", "/v1/org/policy", "/v1/chat/devices", "/v1/chat/keys", "/v1/chat/log", "/v1/channels/history", "/v1/dm/history", "/v1/files/get", "/v1/files/list", "/v1/apps/c/events", "/v1/org/ai",
+    "/v1/ai/allowed", "/v1/ai/history", "/v1/ai/sealed/next",
+];
+const APP_POST: [&str; 16] = [
     "/v1/chat/devices", "/v1/chat/keys", "/v1/chat/log", "/v1/dm", "/v1/channels/post", "/v1/chat/edit", "/v1/chat/delete", "/v1/chat/event", "/v1/files/start", "/v1/files/chunk", "/v1/files/finish", "/v1/files/delete", "/v1/apps/c/hello",
-    "/v1/apps/c/ack", "/v1/apps/c/renew",
+    "/v1/apps/c/ack", "/v1/apps/c/renew", "/v1/ai/sealed/answer",
 ];
 const ARCHIVE_POST: [&str; 5] = ["/v1/chat/devices", "/v1/chat/log", "/v1/apps/c/hello", "/v1/apps/c/ack", "/v1/apps/c/renew"];
 const SSO_GET: [&str; 2] = ["/v1/crl", "/v1/ca/intermediates"];
@@ -3688,6 +3692,11 @@ mod tests {
         assert_eq!(service_confined("connector", "POST", "/v1/bridge/c/hello"), "");
         assert_eq!(service_confined("person", "POST", "/v1/anything"), "");
         assert_eq!(service_confined("app", "PUT", "/v1/whoami"), APP_ROUTES_ONLY);
+        // AI-1 revision 6 R6.5: the gateway takes and answers sealed requests; only a person's device asks
+        assert_eq!(service_confined("app", "GET", "/v1/ai/sealed/next"), "");
+        assert_eq!(service_confined("app", "POST", "/v1/ai/sealed/answer"), "");
+        assert_eq!(service_confined("app", "POST", "/v1/ai/sealed"), APP_ROUTES_ONLY);
+        assert_eq!(service_confined("archive", "POST", "/v1/ai/sealed/answer"), APP_ROUTES_ONLY);
     }
 
     #[test]

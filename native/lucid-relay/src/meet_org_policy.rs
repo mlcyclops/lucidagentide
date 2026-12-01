@@ -1611,8 +1611,18 @@ pub fn watch(policy: Option<&Obj>) -> &'static str {
 const AI_KEYS: &[&str] = &[
     "v", "enabled", "who", "order", "classes", "cui_classes", "default_class", "frontier_classes",
     "redact_for_frontier", "frontier", "models", "device_models", "embedding", "deadlines_ms", "budgets", "org_index",
-    "map_sha256", "local_mcp",
+    "map_sha256", "local_mcp", "phone_order", "speech",
 ];
+/// R6.1: the fields of `ai.speech` and the Hub speech model sizes `computer_model` may name.
+const AI_SPEECH_KEYS: &[&str] = &["online", "computer_model"];
+pub const AI_SPEECH_MODELS: &[&str] = &["tiny", "base", "small", "medium", "large-v3", "large-v3-turbo"];
+pub const AI_ORDER: &str = "ai.order must list device, org or frontier, each once";
+pub const AI_PHONE_ORDER: &str = "ai.phone_order must list device, org or frontier, each once";
+pub const AI_SPEECH: &str =
+    "ai.speech must have online (true or false) and computer_model (tiny, base, small, medium, large-v3 or large-v3-turbo)";
+/// R6.1: the release of the Hub, the iPhone and Android that knows `phone_order`, `speech` and an empty `order`.
+const AI_CLIENTS_R6: [(&str, &str); 3] = [("hub", "0.99.8"), ("ios", "0.99.8"), ("android", "0.99.8")];
+pub const AI_R6_TOO_SOON: &str = "These AI rules need every Meeting Hub, iPhone and Android app at 0.99.8 or later. Raise the relay's minimum app versions first.";
 /// API-1c 10.6: the fields of `ai.local_mcp` and the Hub-local MCP tools it may name.
 const AI_LOCAL_MCP_KEYS: &[&str] = &["enabled", "classes", "tools", "send"];
 pub const LOCAL_MCP_TOOLS: &[&str] =
@@ -1700,8 +1710,21 @@ pub fn check_ai(ai: &Value, terms: &SignerTerms) -> Result<(), PolicyError> {
     let w = ai_obj(a.get("who"), &["groups"], &["groups"], WHO)?;
     let group_ok = |x: &Value| ascii_text(x, AI_TEXT_MAX) && !x.as_str().is_some_and(|s| s.starts_with("name:"));
     ai_strs(w.get("groups"), 0, AI_LIST_MAX, group_ok).ok_or_else(|| bad(WHO))?;
-    let order = ai_strs(a.get("order"), 1, 3, |x| x.as_str().is_some_and(|s| AI_ROUTES.contains(&s)))
-        .ok_or_else(|| bad("ai.order must list device, org or frontier, each once"))?;
+    let route = |x: &Value| x.as_str().is_some_and(|s| AI_ROUTES.contains(&s));
+    // R6.1: an empty order is transcription only; `phone_order` (absent = `order`) is the phones' own order
+    let order = ai_strs(a.get("order"), 0, 3, route).ok_or_else(|| bad(AI_ORDER))?;
+    let phone_order = match a.get("phone_order") {
+        None => Vec::new(),
+        v => ai_strs(v, 0, 3, route).ok_or_else(|| bad(AI_PHONE_ORDER))?,
+    };
+    if let Some(sv) = a.get("speech") {
+        let s = ai_obj(Some(sv), AI_SPEECH_KEYS, &[], AI_SPEECH)?;
+        let online_ok = s.get("online").map_or(true, Value::is_boolean);
+        let model_ok = s.get("computer_model").map_or(true, |m| m.as_str().is_some_and(|m| AI_SPEECH_MODELS.contains(&m)));
+        if !online_ok || !model_ok {
+            return Err(bad(AI_SPEECH));
+        }
+    }
     let classes = ai_strs(a.get("classes"), 1, AI_CLASSES_MAX, |x| ai_label(x).is_some())
         .ok_or_else(|| bad("ai.classes must be 1 to 8 distinct labels"))?;
     let of_classes = |key: &str, words: &str| -> Result<Vec<&str>, PolicyError> {
@@ -1800,8 +1823,8 @@ pub fn check_ai(ai: &Value, terms: &SignerTerms) -> Result<(), PolicyError> {
     if let Some(lm) = a.get("local_mcp") {
         check_local_mcp(lm, &classes, &cui)?;
     }
-    // cross-field rules
-    let frontier_in_order = order.contains(&"frontier");
+    // cross-field rules (R6.1: over `order` or `phone_order`)
+    let frontier_in_order = order.contains(&"frontier") || phone_order.contains(&"frontier");
     if frontier_in_order != (access != "none") {
         return Err(bad(AI_FRONTIER_DISAGREE));
     }
@@ -1876,7 +1899,19 @@ pub fn ai_gate(policy: Option<&Value>, minimums: &Obj) -> Result<(), String> {
     if wants && !version_ready(&AI_CLIENTS, minimums) {
         return Err(AI_TOO_SOON.into());
     }
+    if p.and_then(|p| p.get("ai")).and_then(Value::as_object).is_some_and(ai_uses_r6) {
+        // R6.1: Android only where the minimums already name it
+        let clients: Vec<(&str, &str)> = AI_CLIENTS_R6.iter().copied().filter(|(app, _)| *app != "android" || minimums.contains_key("android")).collect();
+        if !version_ready(&clients, minimums) {
+            return Err(AI_R6_TOO_SOON.into());
+        }
+    }
     Ok(())
+}
+
+/// R6.1: the `ai` key uses a revision 6 feature (`phone_order` or `speech` present, or `order` empty).
+pub fn ai_uses_r6(ai: &Obj) -> bool {
+    ai.contains_key("phone_order") || ai.contains_key("speech") || ai.get("order").and_then(Value::as_array).is_some_and(Vec::is_empty)
 }
 
 /// ai_edition_gate (1.5): with `ai.enabled` true, a big organization (`enterprise`) needs the archive and at least 3
@@ -1909,7 +1944,7 @@ const AI_MAP_LABEL: &str = "lucid-meet-org-ai-v1";
 const AI_MAP_MAX: usize = 256 * 1024;
 const AI_MAP_KEYS: &[&str] = &["v", "org", "seq", "issued", "gateways", "channel_classes", "excluded_channels", "who_principals", "mcp_servers", "mcp_cleared"];
 const AI_MAP_REQUIRED: &[&str] = &["v", "org", "seq", "issued"];
-const AI_GATEWAY_KEYS: &[&str] = &["url", "principal", "device", "spki", "region"];
+const AI_GATEWAY_KEYS: &[&str] = &["url", "principal", "device", "spki", "region", "seal"];
 const AI_GATEWAY_REQUIRED: &[&str] = &["url", "principal", "device", "spki"];
 const AI_GATEWAYS_MAX: usize = 8;
 const AI_URL_MAX: usize = 256;
@@ -1926,6 +1961,7 @@ const AI_MAP_PRINCIPAL: &str = "a gateway principal must be <name>@apps.<one of 
 const AI_MAP_DEVICE: &str = "a gateway must be an ai app of the policy, with its device";
 const AI_MAP_SPKI: &str = "a gateway spki must be 64 lower-case hex digits";
 const AI_MAP_REGION: &str = "a gateway region must be 1 to 32 of a-z, 0-9 and -";
+pub const AI_MAP_SEAL: &str = "ai map gateways[].seal must be a P-384 public key";
 const AI_MAP_NEEDS_GATEWAY: &str = "the AI map needs a gateway for the org route";
 const AI_MAP_CLASSES: &str = "channel_classes must map ch: cids to the policy's classes";
 const AI_MAP_EXCLUDED: &str = "excluded_channels must list ch: cids";
@@ -1980,12 +2016,31 @@ fn gateway_domain(v: &Value) -> &str {
     }
 }
 
-/// `ai_needs_gateway`: the policy's `ai` routes to the org (`org` in `order`) or the org frontier (`access` org or
-/// either).
+/// `ai_needs_gateway`: the policy's `ai` routes to the org (`org` in `order` or `phone_order`, R6.1) or the org
+/// frontier (`access` org or either).
 pub fn ai_needs_gateway(policy: &Obj) -> bool {
     let Some(ai) = policy.get("ai").and_then(Value::as_object) else { return false };
     let access = ai.get("frontier").and_then(|f| f.get("access")).and_then(Value::as_str);
-    ai.get("order").and_then(Value::as_array).is_some_and(|o| o.iter().any(|x| x.as_str() == Some("org"))) || matches!(access, Some("org" | "either"))
+    let has_org = |k: &str| ai.get(k).and_then(Value::as_array).is_some_and(|o| o.iter().any(|x| x.as_str() == Some("org")));
+    has_org("order") || has_org("phone_order") || matches!(access, Some("org" | "either"))
+}
+
+/// R6.2: a gateway `seal` is standard padded base64 of a P-384 SubjectPublicKeyInfo DER (120 bytes) whose point is on
+/// the curve (an ECDH agreement with a fresh key on AWS-LC accepts it).
+pub fn seal_key_ok(v: &Value) -> bool {
+    /// SEQUENCE { SEQUENCE { id-ecPublicKey, secp384r1 }, BIT STRING (98 bytes, no unused bits) }
+    const P384_SPKI_PREFIX: [u8; 23] = [
+        0x30, 0x76, 0x30, 0x10, 0x06, 0x07, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01, 0x06, 0x05, 0x2b, 0x81, 0x04, 0x00, 0x22,
+        0x03, 0x62, 0x00,
+    ];
+    use aws_lc_rs::agreement::{agree_ephemeral, EphemeralPrivateKey, UnparsedPublicKey, ECDH_P384};
+    let Some(der) = v.as_str().and_then(crate::meet_json::b64_strict) else { return false };
+    if der.len() != 120 || der[..23] != P384_SPKI_PREFIX || der[23] != 0x04 {
+        return false;
+    }
+    let rng = aws_lc_rs::rand::SystemRandom::new();
+    let Ok(mine) = EphemeralPrivateKey::generate(&ECDH_P384, &rng) else { return false };
+    agree_ephemeral(mine, &UnparsedPublicKey::new(&ECDH_P384, &der[23..]), (), |_| Ok(())).is_ok()
 }
 
 /// Contract AI-1 2: the AI map's field rules (Bad). With the org's `policy` also: the same org, each gateway an `ai`
@@ -2024,6 +2079,9 @@ pub fn check_ai_map(ai_map: &Value, policy: Option<&Obj>) -> Result<(), PolicyEr
         }
         if g.get("region").is_some_and(|r| ai_label(r).is_none()) {
             return Err(bad(AI_MAP_REGION));
+        }
+        if g.get("seal").is_some_and(|s| !seal_key_ok(s)) {
+            return Err(bad(AI_MAP_SEAL));
         }
     }
     let urls: Vec<&Value> = gateways.iter().map(|g| &g["url"]).collect();
@@ -4157,6 +4215,154 @@ mod tests {
         }
         assert!(seen > 50, "only {seen} cases");
         assert!(doc["ai_max_bytes"].as_u64().unwrap() < 32 * 1024);
+    }
+
+    /// R6.1: `order` 0 to 3, `phone_order`, `speech`, the cross rules over either order, the gateway need and the
+    /// revision 6 client gate.
+    #[test]
+    fn where_ai_runs_follows_r6() {
+        let doc: Value = serde_json::from_str(AI_VECTORS).unwrap();
+        let terms = SignerTerms { enclave: false, ..signer_terms(doc["signer_policy"].as_object().unwrap()).unwrap() };
+        let full = doc["policies"].as_array().unwrap().iter().find(|c| c["name"] == "full").unwrap()["policy"].clone();
+        let with = |edit: &dyn Fn(&mut Value)| {
+            let mut p = full.clone();
+            edit(&mut p["ai"]);
+            p
+        };
+        let no_frontier = |ai: &mut Value| {
+            ai["frontier"] = json!({"access": "none"});
+            ai.as_object_mut().unwrap().remove("redact_for_frontier");
+        };
+        let check = |p: &Value| verdict(check_policy(p, &terms));
+        // the full policy (no revision 6 field) is unchanged
+        assert_eq!(check(&full), "ok");
+        // order: empty is transcription only; duplicates, unknown routes and more than 3 are refused
+        let empty = with(&|ai| {
+            no_frontier(ai);
+            ai["order"] = json!([]);
+        });
+        assert_eq!(check(&empty), "ok");
+        for order in [json!(["device", "device"]), json!(["cloud"]), json!(["device", "org", "frontier", "device"]), json!("device"), json!([1])] {
+            assert_eq!(check(&with(&|ai| ai["order"] = order.clone())), AI_ORDER);
+        }
+        // phone_order: optional, 0 to 3 distinct routes, its own words
+        for phone in [json!([]), json!(["org"]), json!(["device", "org", "frontier"])] {
+            assert_eq!(check(&with(&|ai| ai["phone_order"] = phone.clone())), "ok", "{phone}");
+        }
+        for phone in [json!(["org", "org"]), json!(["personal"]), json!(["device", "org", "frontier", "org"]), json!({})] {
+            assert_eq!(check(&with(&|ai| ai["phone_order"] = phone.clone())), AI_PHONE_ORDER, "{phone}");
+        }
+        // a null anywhere is refused before any field rule (canonical JSON has no null)
+        assert_eq!(check(&with(&|ai| ai["phone_order"] = json!(null))),
+                   "only objects, arrays, strings, integers and booleans (no null)");
+        // speech: only online (boolean) and computer_model (one of six sizes), both optional
+        for speech in [json!({}), json!({"online": false}), json!({"online": true, "computer_model": "large-v3-turbo"}), json!({"computer_model": "tiny"})] {
+            assert_eq!(check(&with(&|ai| ai["speech"] = speech.clone())), "ok", "{speech}");
+        }
+        for speech in [
+            json!(true),
+            json!({"online": "yes"}),
+            json!({"online": 1}),
+            json!({"computer_model": "large"}),
+            json!({"computer_model": "faster-whisper:small"}),
+            json!({"online": true, "voices": false}),
+        ] {
+            assert_eq!(check(&with(&|ai| ai["speech"] = speech.clone())), AI_SPEECH, "{speech}");
+        }
+        // frontier in phone_order only agrees with frontier access; frontier in neither order disagrees with it
+        let phone_frontier = with(&|ai| {
+            ai["order"] = json!(["device", "org"]);
+            ai["phone_order"] = json!(["org", "frontier"]);
+        });
+        assert_eq!(check(&phone_frontier), "ok");
+        assert_eq!(check(&with(&|ai| ai["order"] = json!(["device", "org"]))), AI_FRONTIER_DISAGREE);
+        assert_eq!(check(&with(&|ai| ai["phone_order"] = json!(["device"]))), "ok");
+        let phone_only_no_access = with(&|ai| {
+            no_frontier(ai);
+            ai["order"] = json!(["device"]);
+            ai["phone_order"] = json!(["frontier"]);
+        });
+        assert_eq!(check(&phone_only_no_access), AI_FRONTIER_DISAGREE);
+        // the enclave rule applies to phone_order
+        let enclave = SignerTerms { enclave: true, ..terms.clone() };
+        assert_eq!(verdict(check_policy(&phone_frontier, &enclave)), AI_ENCLAVE);
+        // the AI map needs a gateway when phone_order has org
+        let phones_org = with(&|ai| {
+            no_frontier(ai);
+            ai["order"] = json!(["device"]);
+            ai["phone_order"] = json!(["org"]);
+        });
+        assert_eq!(check(&phones_org), "ok");
+        assert!(ai_needs_gateway(phones_org.as_object().unwrap()));
+        let device_only = with(&|ai| {
+            no_frontier(ai);
+            ai["order"] = json!(["device"]);
+            ai["phone_order"] = json!(["device"]);
+        });
+        assert!(!ai_needs_gateway(device_only.as_object().unwrap()));
+        // the client gate: any revision 6 feature needs 0.99.8 (Android only where the minimums name it)
+        let mins = |v: Value| v.as_object().unwrap().clone();
+        let r6_policies = [empty.clone(), phones_org.clone(), with(&|ai| ai["speech"] = json!({"online": true}))];
+        for p in &r6_policies {
+            assert!(ai_uses_r6(p["ai"].as_object().unwrap()));
+            assert_eq!(ai_gate(Some(p), &mins(json!({"hub": "0.99.8", "ios": "0.99.8"}))), Ok(()));
+            assert_eq!(ai_gate(Some(p), &mins(json!({"hub": "0.99.8", "ios": "0.99.8", "android": "0.99.8"}))), Ok(()));
+            for early in [
+                json!({"hub": "0.99.7", "ios": "0.99.8"}),
+                json!({"hub": "0.99.8", "ios": "0.99.7"}),
+                json!({"hub": "0.99.8", "ios": "0.99.8", "android": "0.99.0"}),
+            ] {
+                assert_eq!(ai_gate(Some(p), &mins(early)).unwrap_err(), AI_R6_TOO_SOON);
+            }
+            // the AI-1a gate still speaks first (also when no iPhone minimum is set)
+            assert_eq!(ai_gate(Some(p), &mins(json!({"hub": "0.97.0", "ios": "0.99.8"}))).unwrap_err(), AI_TOO_SOON);
+            assert_eq!(ai_gate(Some(p), &mins(json!({"hub": "0.99.8"}))).unwrap_err(), AI_TOO_SOON);
+        }
+        // an older policy keeps the AI-1a gate only
+        assert!(!ai_uses_r6(full["ai"].as_object().unwrap()));
+        assert_eq!(ai_gate(Some(&full), &mins(json!({"hub": "0.98.0", "ios": "0.98.0", "android": "0.90.0"}))), Ok(()));
+    }
+
+    /// R6.2: `gateways[].seal` is optional, and when present a P-384 SubjectPublicKeyInfo in padded standard base64.
+    #[test]
+    fn a_gateway_seal_key_must_be_p384() {
+        use aws_lc_rs::agreement::{EphemeralPrivateKey, ECDH_P256, ECDH_P384};
+        let rng = aws_lc_rs::rand::SystemRandom::new();
+        let point = |alg: &'static aws_lc_rs::agreement::Algorithm| EphemeralPrivateKey::generate(alg, &rng).unwrap().compute_public_key().unwrap().as_ref().to_vec();
+        let mut spki = hex_bytes("3076301006072a8648ce3d020106052b81040022036200");
+        spki.extend(point(&ECDH_P384));
+        assert_eq!(spki.len(), 120);
+        let good = crate::meet_json::b64(&spki);
+        let mut p256 = hex_bytes("3059301306072a8648ce3d020106082a8648ce3d030107034200");
+        p256.extend(point(&ECDH_P256));
+        // a point off the curve: the right shape with y changed
+        let mut off = spki.clone();
+        off[119] ^= 1;
+        let map = |seal: Option<Value>| {
+            let mut g = json!({"url": "https://ai.acme.com:8443", "principal": "ai@apps.acme.com", "device": "a1a1a1a1a1a1a1a1", "spki": "ab".repeat(32)});
+            if let Some(s) = seal {
+                g["seal"] = s;
+            }
+            json!({"v": 1, "org": "acme", "seq": 1, "issued": 1, "gateways": [g]})
+        };
+        assert_eq!(verdict(check_ai_map(&map(None), None)), "ok");
+        assert_eq!(verdict(check_ai_map(&map(Some(json!(&good))), None)), "ok");
+        for seal in [
+            json!(&good[4..]),
+            json!(format!("{}=", &good[..good.len() - 1])),
+            json!(good.replace('+', "-").replace('/', "_") + "!"),
+            json!(crate::meet_json::b64(&p256)),
+            json!(crate::meet_json::b64(&off)),
+            json!(crate::meet_json::b64(&spki[..119])),
+            json!(""),
+            json!(7),
+        ] {
+            assert_eq!(verdict(check_ai_map(&map(Some(seal.clone())), None)), AI_MAP_SEAL, "{seal}");
+        }
+    }
+
+    fn hex_bytes(h: &str) -> Vec<u8> {
+        (0..h.len()).step_by(2).map(|i| u8::from_str_radix(&h[i..i + 2], 16).unwrap()).collect()
     }
 
     #[test]

@@ -286,6 +286,8 @@ fn get_route(path: &str) -> Option<Route> {
             let who = c.who(false)?;
             c.relay.hub.ai_allowed(&who, &c.q("principal", ""), c.q("groups", "") == "1")
         },
+        // AI-1 revision 6 R6.5: the gateway takes sealed requests (ai_sealed_relay.rs)
+        "/v1/ai/sealed/next" => crate::ai_sealed_relay::next,
         "/v1/ai/history" => |c: &mut Ctx| {
             let who = c.who(false)?;
             let limit = ai::HISTORY_LIMIT.to_string();
@@ -815,6 +817,9 @@ fn post_route(path: &str) -> Option<Route> {
             let (who, b) = (c.who(false)?, c.body()?);
             c.relay.hub.ai_audit_post(&who, &b)
         },
+        // AI-1 revision 6 R6.5: a device's sealed request, held until the gateway answers it (ai_sealed_relay.rs)
+        "/v1/ai/sealed" => crate::ai_sealed_relay::ask,
+        "/v1/ai/sealed/answer" => crate::ai_sealed_relay::answer,
         "/v1/ai/history" => |c: &mut Ctx| {
             let (who, b) = (c.who(false)?, c.body_max(ce::BODY_MAX)?);
             c.relay.hub.ai_history_post(&pj::s(&b, "session"), &who, b.get("id"), b.get("enc"))

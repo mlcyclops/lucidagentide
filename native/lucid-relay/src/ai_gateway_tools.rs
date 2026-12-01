@@ -229,7 +229,7 @@ mod tests {
     use crate::ai_gateway_cards::testcards::*;
 
     fn conv_parts() -> (Prompt, Vec<ToolDef>, Vec<Turn>) {
-        let p = Prompt { system: "sys".into(), user: "question".into(), max_output: 256 };
+        let p = Prompt { system: "sys".into(), user: "question".into(), max_output: 256, json: false };
         let tools = vec![ToolDef { name: "t1_search".into(), description: "Jira: search".into(), schema: json!({"type": "object"}) }];
         let turns = vec![
             Turn::Assistant { text: String::new(), calls: vec![ToolCall { id: "c1".into(), name: "t1_search".into(), args: "{\"q\":\"tampa\"}".into() }] },

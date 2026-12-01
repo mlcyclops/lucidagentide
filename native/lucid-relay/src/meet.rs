@@ -218,6 +218,8 @@ pub enum E {
     Busy(String, u64),
     /// A refusal with a status and a contract `code` (API-1): `{"ok": false, "code", "error"}`.
     Coded(u16, &'static str, String),
+    /// A refusal with a status and its exact JSON body, sent unchanged (AI-1 revision 6 R6.5's sealed path answers).
+    Body(u16, Obj),
     /// The client went away while its body was read: nobody to answer.
     ClientGone,
     /// Anything else: 500 (logged).
@@ -229,6 +231,7 @@ impl E {
         match self {
             E::Forbidden(m) | E::Conflict(m) | E::NotFound(m) | E::Unavailable(m) | E::Gone(m) | E::Bad(m) | E::Internal(m) | E::Status(_, m, _) | E::Held(m, _) | E::ConflictInfo(m, _) | E::Busy(m, _) | E::Coded(_, _, m) => m.clone(),
             E::Update(info) => update_message(info),
+            E::Body(_, body) => pj::s(body, "error"),
             E::ClientGone => String::new(),
         }
     }
@@ -2334,6 +2337,7 @@ pub(crate) fn reason_phrase(status: u16) -> &'static str {
         501 => "Not Implemented",
         502 => "Bad Gateway",
         503 => "Service Unavailable",
+        504 => "Gateway Timeout",
         505 => "HTTP Version Not Supported",
         507 => "Insufficient Storage",
         _ => "",
@@ -2848,6 +2852,27 @@ impl Ctx<'_> {
         }
         Ok(())
     }
+
+    /// AI-1 revision 6 R6.5: whether the caller closed its connection while its request is held open. A nonblocking
+    /// look at the socket that consumes nothing: the end of the stream or a hard error is gone; nothing to read, or
+    /// any data (under TLS a record, perhaps the close alert, or a next request) is alive. The socket is blocking
+    /// again afterwards.
+    pub(crate) fn caller_gone(&self) -> bool {
+        if !self.reader.buffer().is_empty() {
+            return false;
+        }
+        let sock = &self.reader.get_ref().sock;
+        if sock.set_nonblocking(true).is_err() {
+            return false;
+        }
+        let mut one = [0u8; 1];
+        let gone = match sock.peek(&mut one) {
+            Ok(n) => n == 0,
+            Err(e) => !matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::Interrupted),
+        };
+        let _ = sock.set_nonblocking(false);
+        gone
+    }
 }
 
 /// json.JSONDecodeError's text for the common cases (`Expecting value: line 1 column 1 (char 0)`).
@@ -2912,6 +2937,7 @@ pub fn run(ctx: &mut Ctx, result: std::thread::Result<R<Obj>>) -> Option<(u16, O
         }
         Err(E::NotFound(m)) => (404, err(m)),
         Err(E::Coded(status, code, m)) => (status, obj([("ok", Value::Bool(false)), ("code", Value::from(code)), ("error", Value::from(m))])),
+        Err(E::Body(status, body)) => (status, body),
         Err(E::Unavailable(m)) => (501, err(m)),
         Err(E::Gone(m)) => (410, err(m)),
         Err(E::Bad(m)) => (400, err(m)),
@@ -2945,6 +2971,27 @@ mod tests {
         assert_eq!(fleet_start_checks(&s).err().as_deref(), Some(crate::server::CLI_WITH_CONSOLE_HIGH));
         let (config, rest) = split_config(&["https://c.example".to_string(), "--config".into(), "relay.json".into(), "--yes".into()]);
         assert_eq!((config.as_deref(), rest), (Some("relay.json"), vec!["https://c.example".to_string(), "--yes".to_string()]));
+    }
+
+    /// AI-1 revision 6 R6.5: a refusal with its exact body goes out unchanged, with its status, and the connection
+    /// stays open; its message is the body's `error`.
+    #[test]
+    fn a_body_refusal_is_sent_unchanged() {
+        let relay = test_relay(Settings { state_dir: String::new(), ..Settings::default() });
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let tcp = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let conn = rustls::ServerConnection::new(relay.tls.read().clone()).unwrap();
+        let mut reader = BufReader::new(Tls::new(conn, tcp));
+        let head = Head { requestline: "POST /v1/ai/sealed HTTP/1.1".into(), method: "POST".into(), target: "/v1/ai/sealed".into(), close: false, headers: Vec::new() };
+        let who = Identity { principal: "ann@x.org".into(), device: "0123456789abcdef".into(), kind: "person".into(), ..Default::default() };
+        let mut c = Ctx::web(&relay, &mut reader, &head, "198.51.100.1", "/v1/ai/sealed".into(), "", who, Some(Obj::new()));
+        let body = json!({"error": "too many AI requests in flight", "code": "deadline", "retry_after_ms": 2000}).as_object().cloned().unwrap();
+        assert_eq!(E::Body(429, body.clone()).message(), "too many AI requests in flight");
+        assert_eq!(run(&mut c, Ok(Err(E::Body(429, body.clone())))), Some((429, body)));
+        assert!(!c.close);
+        // a connection that is open with nothing to read is not gone, and stays usable
+        assert!(!c.caller_gone());
+        assert_eq!(reason_phrase(504), "Gateway Timeout");
     }
 
     #[test]

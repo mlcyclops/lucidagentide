@@ -1630,9 +1630,12 @@ async function aiMain() {
       methods: { webauthn: [], password: false, totp: false }, mustSetPassword: false, sessions: 1, mail: [] },
   };
   const presets = [
-    { id: "device", label: "This computer only", order: ["device"], access: "none" },
+    { id: "device-org-frontier", label: "This device first, then org servers, then frontier", order: ["device", "org", "frontier"], access: "org" },
+    { id: "device", label: "This device only", order: ["device"], access: "none" },
     { id: "org-first", label: "Org servers first", order: ["org", "device", "frontier"], access: "org" },
-    { id: "device-org-frontier", label: "This computer, then org servers, then frontier", order: ["device", "org", "frontier"], access: "org" },
+    { id: "online", label: "Online only: org servers, then frontier", order: ["org", "frontier"], access: "org" },
+    { id: "org", label: "Org servers only", order: ["org"], access: "none" },
+    { id: "none", label: "Transcription only (no AI)", order: [], access: "none" },
   ];
   const card = (id, approvable) => ({ gateway: "https://ai.acme.example:8443", card_id: id, tier: "org", model: "llama-3.3-70b", precision: { weights: "fp8-e4m3" }, hardware: { gpu: "H100" },
     throughput: {}, quality: {}, status: "pending", retire_after: "2027-06-01", bench: null, approvable });
@@ -1666,7 +1669,7 @@ async function aiMain() {
   boot(base, { hash: "#/meet/ai" });
   for (let i = 0; i < 4; i++) await settle();
   const text = view();
-  for (const w of ["Who may use AI", "This computer only", "Waiting for ", "Run benchmark", "Place a legal hold", "Add an archive",
+  for (const w of ["Who may use AI", "Where AI runs", "This device only", "Phones", "Same as computers", "Speech model on computers", "Automatic", "Waiting for ", "Run benchmark", "Place a legal hold", "Add an archive",
     "No archive. AI history stays on each person's devices; a legal hold cannot retrieve it.", "AI spend has reached 80% of this month's budget.", "bob@acme.example",
     "Personal access (people's own accounts)", "anthropic: key 1, OAuth 2", "anthropic: business 2, not business 0, unknown 1", "160 / 26",
     "AI history records that could not be saved", "encoding 1", "d".repeat(32)]) {
@@ -1690,10 +1693,27 @@ async function aiMain() {
   // the presets in the Review dialog carry the contract's labels
   find("button", "Review changes").click();
   await settle();
-  const options = doc.querySelectorAll("option").map((o) => o.textContent);
-  for (const w of ["This computer only", "Org servers first", "This computer, then org servers, then frontier", "Advanced"]) {
-    if (!options.includes(w)) fail("the route order choices lack " + w + ": " + options.join(" | "));
+  const optionEls = doc.querySelectorAll("option");
+  const options = optionEls.map((o) => o.textContent);
+  for (const w of ["This device first, then org servers, then frontier", "This device only", "Org servers first", "Online only: org servers, then frontier",
+    "Org servers only", "Transcription only (no AI)", "Advanced", "Same as computers", "Automatic", "Tiny", "Base", "Small", "Medium", "Large v3", "Large v3 Turbo"]) {
+    if (!options.includes(w)) fail("the Where AI runs, Phones and speech model choices lack " + w + ": " + options.join(" | "));
   }
+  // R6.7: with frontier access None, every choice that needs frontier is disabled (computers and phones), the others not
+  const frontierChoices = ["This device first, then org servers, then frontier", "Org servers first", "Online only: org servers, then frontier"];
+  for (const o of optionEls) {
+    const off = o.hasAttribute("disabled");
+    if (frontierChoices.includes(o.textContent) !== off) fail("the choice " + o.textContent + (off ? " is disabled" : " is not disabled") + " while frontier access is None");
+  }
+  const dlgText = doc.getElementById("confirm-fields").textContent;
+  for (const w of ["Choices with frontier need frontier access other than None.", "Speech may use online services (phone speech servers, ElevenLabs voices)",
+    "Phones that can't recognize a language themselves send that audio to Apple or Google, and read-aloud voices send caption text to ElevenLabs. Ask each provider whether your organization can turn on privacy controls (for example, no data retention) for its account.",
+    "Phones that can't recognize a language themselves show no captions for that person (the Lucid Captioner can caption them instead), ElevenLabs voices are off, and Meeting Hub's cloud transcription is off."]) {
+    if (!dlgText.includes(w)) fail("the AI settings dialog lacks " + JSON.stringify(w) + ":\n" + dlgText);
+  }
+  // the switch is a labeled role=switch whose warnings are tied to it, on by default outside the government profile
+  const sw = doc.querySelectorAll('input[role="switch"]');
+  if (sw.length !== 1 || !sw[0].getAttribute("aria-describedby") || !sw[0].hasAttribute("checked")) fail("the online speech switch is missing, untied to its warnings, or off by default");
   // a big organization: offline copy, shares and the Recoverable state
   const big = Object.assign({}, base, { "GET meet/ai/archive": { ok: true, size: "big", lacks: "A big organization's AI needs the organization archive with at least 3 archive reviewers.", archive: "https://archive.acme.example:9443",
     offline_copy: { enabled: true, schedule: "daily" }, shares: [{ reviewer: "rev@acme.example", device: "0123456789abcdef" }], reviewers: [], state: "Recoverable", note: "" } });

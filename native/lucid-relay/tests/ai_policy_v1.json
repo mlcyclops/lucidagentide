@@ -247,7 +247,7 @@
    "tier": "org"
   }
  ],
- "ai_max_bytes": 25886,
+ "ai_max_bytes": 25988,
  "allowed": [
   {
    "expect": {
@@ -3691,6 +3691,989 @@
     "seq": 7,
     "v": 1
    }
+  },
+  {
+   "expect": "ok",
+   "min_client": {
+    "android": "0.99.8",
+    "hub": "0.99.8",
+    "ios": "0.99.8"
+   },
+   "name": "r6_phone_order_with_r6_clients",
+   "policy": {
+    "admins": [
+     "it@acme.com"
+    ],
+    "ai": {
+     "budgets": {
+      "frontier_usd_month": 2000,
+      "frontier_usd_user_day": 5
+     },
+     "classes": [
+      "public",
+      "internal",
+      "confidential",
+      "cui"
+     ],
+     "cui_classes": [
+      "cui"
+     ],
+     "deadlines_ms": {
+      "catch_up": 60000,
+      "search": 20000
+     },
+     "default_class": "internal",
+     "device_models": {
+      "allow_digests": [
+       "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      ]
+     },
+     "embedding": {
+      "digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "dims": 768,
+      "model": "nomic-embed-text-v1.5"
+     },
+     "enabled": true,
+     "frontier": {
+      "access": "either",
+      "personal": {
+       "api_keys": true,
+       "classes": [
+        "public",
+        "internal"
+       ],
+       "oauth": true,
+       "plans": "business",
+       "providers": [
+        "anthropic",
+        "openai"
+       ]
+      }
+     },
+     "frontier_classes": [
+      "public",
+      "internal"
+     ],
+     "map_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+     "models": {
+      "allowed": [],
+      "asksageOnly": false,
+      "denied": [],
+      "lock": false
+     },
+     "order": [
+      "device",
+      "org",
+      "frontier"
+     ],
+     "org_index": false,
+     "phone_order": [
+      "org",
+      "frontier"
+     ],
+     "redact_for_frontier": [
+      "internal"
+     ],
+     "v": 1,
+     "who": {
+      "groups": [
+       "8f2c41d7-e1"
+      ]
+     }
+    },
+    "apps": [
+     {
+      "device": "a1a1a1a1a1a1a1a1",
+      "host": "ai.acme.com",
+      "name": "AI gateway",
+      "principal": "ai@apps.acme.com",
+      "scope": "all",
+      "type": "ai"
+     }
+    ],
+    "archive": {
+     "device": "e5e5e5e5e5e5e5e5",
+     "host": "archive.acme.internal",
+     "principal": "archive@apps.acme.com",
+     "since": 1794000000
+    },
+    "archive_reviewers": [
+     "rae@acme.com",
+     "rob@acme.com",
+     "rio@acme.com"
+    ],
+    "domains": [
+     "acme.com"
+    ],
+    "expires": 1796592000,
+    "issued": 1794000000,
+    "label": "Acme",
+    "org": "acme",
+    "retention": {
+     "ai": 365,
+     "canvas": 0,
+     "channel": 730,
+     "dm": 365,
+     "files": 365,
+     "group": 365
+    },
+    "seq": 7,
+    "v": 1
+   }
+  },
+  {
+   "expect": "ok",
+   "min_client": {
+    "hub": "0.99.8",
+    "ios": "0.99.8"
+   },
+   "name": "r6_phone_order_without_android_entry",
+   "policy": {
+    "admins": [
+     "it@acme.com"
+    ],
+    "ai": {
+     "budgets": {
+      "frontier_usd_month": 2000,
+      "frontier_usd_user_day": 5
+     },
+     "classes": [
+      "public",
+      "internal",
+      "confidential",
+      "cui"
+     ],
+     "cui_classes": [
+      "cui"
+     ],
+     "deadlines_ms": {
+      "catch_up": 60000,
+      "search": 20000
+     },
+     "default_class": "internal",
+     "device_models": {
+      "allow_digests": [
+       "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      ]
+     },
+     "embedding": {
+      "digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "dims": 768,
+      "model": "nomic-embed-text-v1.5"
+     },
+     "enabled": true,
+     "frontier": {
+      "access": "either",
+      "personal": {
+       "api_keys": true,
+       "classes": [
+        "public",
+        "internal"
+       ],
+       "oauth": true,
+       "plans": "business",
+       "providers": [
+        "anthropic",
+        "openai"
+       ]
+      }
+     },
+     "frontier_classes": [
+      "public",
+      "internal"
+     ],
+     "map_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+     "models": {
+      "allowed": [],
+      "asksageOnly": false,
+      "denied": [],
+      "lock": false
+     },
+     "order": [
+      "device",
+      "org",
+      "frontier"
+     ],
+     "org_index": false,
+     "phone_order": [
+      "org",
+      "frontier"
+     ],
+     "redact_for_frontier": [
+      "internal"
+     ],
+     "v": 1,
+     "who": {
+      "groups": [
+       "8f2c41d7-e1"
+      ]
+     }
+    },
+    "apps": [
+     {
+      "device": "a1a1a1a1a1a1a1a1",
+      "host": "ai.acme.com",
+      "name": "AI gateway",
+      "principal": "ai@apps.acme.com",
+      "scope": "all",
+      "type": "ai"
+     }
+    ],
+    "archive": {
+     "device": "e5e5e5e5e5e5e5e5",
+     "host": "archive.acme.internal",
+     "principal": "archive@apps.acme.com",
+     "since": 1794000000
+    },
+    "archive_reviewers": [
+     "rae@acme.com",
+     "rob@acme.com",
+     "rio@acme.com"
+    ],
+    "domains": [
+     "acme.com"
+    ],
+    "expires": 1796592000,
+    "issued": 1794000000,
+    "label": "Acme",
+    "org": "acme",
+    "retention": {
+     "ai": 365,
+     "canvas": 0,
+     "channel": 730,
+     "dm": 365,
+     "files": 365,
+     "group": 365
+    },
+    "seq": 7,
+    "v": 1
+   }
+  },
+  {
+   "expect": "These AI rules need every Meeting Hub, iPhone and Android app at 0.99.8 or later. Raise the relay's minimum app versions first.",
+   "min_client": {
+    "android": "0.99.7",
+    "hub": "0.99.8",
+    "ios": "0.99.8"
+   },
+   "name": "r6_phone_order_old_android",
+   "policy": {
+    "admins": [
+     "it@acme.com"
+    ],
+    "ai": {
+     "budgets": {
+      "frontier_usd_month": 2000,
+      "frontier_usd_user_day": 5
+     },
+     "classes": [
+      "public",
+      "internal",
+      "confidential",
+      "cui"
+     ],
+     "cui_classes": [
+      "cui"
+     ],
+     "deadlines_ms": {
+      "catch_up": 60000,
+      "search": 20000
+     },
+     "default_class": "internal",
+     "device_models": {
+      "allow_digests": [
+       "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      ]
+     },
+     "embedding": {
+      "digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "dims": 768,
+      "model": "nomic-embed-text-v1.5"
+     },
+     "enabled": true,
+     "frontier": {
+      "access": "either",
+      "personal": {
+       "api_keys": true,
+       "classes": [
+        "public",
+        "internal"
+       ],
+       "oauth": true,
+       "plans": "business",
+       "providers": [
+        "anthropic",
+        "openai"
+       ]
+      }
+     },
+     "frontier_classes": [
+      "public",
+      "internal"
+     ],
+     "map_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+     "models": {
+      "allowed": [],
+      "asksageOnly": false,
+      "denied": [],
+      "lock": false
+     },
+     "order": [
+      "device",
+      "org",
+      "frontier"
+     ],
+     "org_index": false,
+     "phone_order": [
+      "org",
+      "frontier"
+     ],
+     "redact_for_frontier": [
+      "internal"
+     ],
+     "v": 1,
+     "who": {
+      "groups": [
+       "8f2c41d7-e1"
+      ]
+     }
+    },
+    "apps": [
+     {
+      "device": "a1a1a1a1a1a1a1a1",
+      "host": "ai.acme.com",
+      "name": "AI gateway",
+      "principal": "ai@apps.acme.com",
+      "scope": "all",
+      "type": "ai"
+     }
+    ],
+    "archive": {
+     "device": "e5e5e5e5e5e5e5e5",
+     "host": "archive.acme.internal",
+     "principal": "archive@apps.acme.com",
+     "since": 1794000000
+    },
+    "archive_reviewers": [
+     "rae@acme.com",
+     "rob@acme.com",
+     "rio@acme.com"
+    ],
+    "domains": [
+     "acme.com"
+    ],
+    "expires": 1796592000,
+    "issued": 1794000000,
+    "label": "Acme",
+    "org": "acme",
+    "retention": {
+     "ai": 365,
+     "canvas": 0,
+     "channel": 730,
+     "dm": 365,
+     "files": 365,
+     "group": 365
+    },
+    "seq": 7,
+    "v": 1
+   }
+  },
+  {
+   "expect": "These AI rules need every Meeting Hub, iPhone and Android app at 0.99.8 or later. Raise the relay's minimum app versions first.",
+   "min_client": {
+    "android": "0.99.8",
+    "hub": "0.99.7",
+    "ios": "0.99.8"
+   },
+   "name": "r6_phone_order_old_hub",
+   "policy": {
+    "admins": [
+     "it@acme.com"
+    ],
+    "ai": {
+     "budgets": {
+      "frontier_usd_month": 2000,
+      "frontier_usd_user_day": 5
+     },
+     "classes": [
+      "public",
+      "internal",
+      "confidential",
+      "cui"
+     ],
+     "cui_classes": [
+      "cui"
+     ],
+     "deadlines_ms": {
+      "catch_up": 60000,
+      "search": 20000
+     },
+     "default_class": "internal",
+     "device_models": {
+      "allow_digests": [
+       "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      ]
+     },
+     "embedding": {
+      "digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "dims": 768,
+      "model": "nomic-embed-text-v1.5"
+     },
+     "enabled": true,
+     "frontier": {
+      "access": "either",
+      "personal": {
+       "api_keys": true,
+       "classes": [
+        "public",
+        "internal"
+       ],
+       "oauth": true,
+       "plans": "business",
+       "providers": [
+        "anthropic",
+        "openai"
+       ]
+      }
+     },
+     "frontier_classes": [
+      "public",
+      "internal"
+     ],
+     "map_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+     "models": {
+      "allowed": [],
+      "asksageOnly": false,
+      "denied": [],
+      "lock": false
+     },
+     "order": [
+      "device",
+      "org",
+      "frontier"
+     ],
+     "org_index": false,
+     "phone_order": [
+      "org",
+      "frontier"
+     ],
+     "redact_for_frontier": [
+      "internal"
+     ],
+     "v": 1,
+     "who": {
+      "groups": [
+       "8f2c41d7-e1"
+      ]
+     }
+    },
+    "apps": [
+     {
+      "device": "a1a1a1a1a1a1a1a1",
+      "host": "ai.acme.com",
+      "name": "AI gateway",
+      "principal": "ai@apps.acme.com",
+      "scope": "all",
+      "type": "ai"
+     }
+    ],
+    "archive": {
+     "device": "e5e5e5e5e5e5e5e5",
+     "host": "archive.acme.internal",
+     "principal": "archive@apps.acme.com",
+     "since": 1794000000
+    },
+    "archive_reviewers": [
+     "rae@acme.com",
+     "rob@acme.com",
+     "rio@acme.com"
+    ],
+    "domains": [
+     "acme.com"
+    ],
+    "expires": 1796592000,
+    "issued": 1794000000,
+    "label": "Acme",
+    "org": "acme",
+    "retention": {
+     "ai": 365,
+     "canvas": 0,
+     "channel": 730,
+     "dm": 365,
+     "files": 365,
+     "group": 365
+    },
+    "seq": 7,
+    "v": 1
+   }
+  },
+  {
+   "expect": "These AI rules need every Meeting Hub, iPhone and Android app at 0.99.8 or later. Raise the relay's minimum app versions first.",
+   "min_client": {
+    "android": "0.99.8",
+    "hub": "0.99.8",
+    "ios": "0.99.0"
+   },
+   "name": "r6_speech_old_ios",
+   "policy": {
+    "admins": [
+     "it@acme.com"
+    ],
+    "ai": {
+     "budgets": {
+      "frontier_usd_month": 2000,
+      "frontier_usd_user_day": 5
+     },
+     "classes": [
+      "public",
+      "internal",
+      "confidential",
+      "cui"
+     ],
+     "cui_classes": [
+      "cui"
+     ],
+     "deadlines_ms": {
+      "catch_up": 60000,
+      "search": 20000
+     },
+     "default_class": "internal",
+     "device_models": {
+      "allow_digests": [
+       "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      ]
+     },
+     "embedding": {
+      "digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "dims": 768,
+      "model": "nomic-embed-text-v1.5"
+     },
+     "enabled": true,
+     "frontier": {
+      "access": "either",
+      "personal": {
+       "api_keys": true,
+       "classes": [
+        "public",
+        "internal"
+       ],
+       "oauth": true,
+       "plans": "business",
+       "providers": [
+        "anthropic",
+        "openai"
+       ]
+      }
+     },
+     "frontier_classes": [
+      "public",
+      "internal"
+     ],
+     "map_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+     "models": {
+      "allowed": [],
+      "asksageOnly": false,
+      "denied": [],
+      "lock": false
+     },
+     "order": [
+      "device",
+      "org",
+      "frontier"
+     ],
+     "org_index": false,
+     "redact_for_frontier": [
+      "internal"
+     ],
+     "speech": {
+      "online": false
+     },
+     "v": 1,
+     "who": {
+      "groups": [
+       "8f2c41d7-e1"
+      ]
+     }
+    },
+    "apps": [
+     {
+      "device": "a1a1a1a1a1a1a1a1",
+      "host": "ai.acme.com",
+      "name": "AI gateway",
+      "principal": "ai@apps.acme.com",
+      "scope": "all",
+      "type": "ai"
+     }
+    ],
+    "archive": {
+     "device": "e5e5e5e5e5e5e5e5",
+     "host": "archive.acme.internal",
+     "principal": "archive@apps.acme.com",
+     "since": 1794000000
+    },
+    "archive_reviewers": [
+     "rae@acme.com",
+     "rob@acme.com",
+     "rio@acme.com"
+    ],
+    "domains": [
+     "acme.com"
+    ],
+    "expires": 1796592000,
+    "issued": 1794000000,
+    "label": "Acme",
+    "org": "acme",
+    "retention": {
+     "ai": 365,
+     "canvas": 0,
+     "channel": 730,
+     "dm": 365,
+     "files": 365,
+     "group": 365
+    },
+    "seq": 7,
+    "v": 1
+   }
+  },
+  {
+   "expect": "These AI rules need every Meeting Hub, iPhone and Android app at 0.99.8 or later. Raise the relay's minimum app versions first.",
+   "min_client": {
+    "hub": "0.98.0",
+    "ios": "0.98.0"
+   },
+   "name": "r6_empty_order_old_clients",
+   "policy": {
+    "admins": [
+     "it@acme.com"
+    ],
+    "ai": {
+     "budgets": {
+      "frontier_usd_month": 2000,
+      "frontier_usd_user_day": 5
+     },
+     "classes": [
+      "public",
+      "internal",
+      "confidential",
+      "cui"
+     ],
+     "cui_classes": [
+      "cui"
+     ],
+     "deadlines_ms": {
+      "catch_up": 60000,
+      "search": 20000
+     },
+     "default_class": "internal",
+     "device_models": {
+      "allow_digests": [
+       "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      ]
+     },
+     "embedding": {
+      "digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "dims": 768,
+      "model": "nomic-embed-text-v1.5"
+     },
+     "enabled": true,
+     "frontier": {
+      "access": "none"
+     },
+     "frontier_classes": [
+      "public",
+      "internal"
+     ],
+     "map_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+     "models": {
+      "allowed": [],
+      "asksageOnly": false,
+      "denied": [],
+      "lock": false
+     },
+     "order": [],
+     "org_index": false,
+     "redact_for_frontier": [
+      "internal"
+     ],
+     "v": 1,
+     "who": {
+      "groups": [
+       "8f2c41d7-e1"
+      ]
+     }
+    },
+    "apps": [
+     {
+      "device": "a1a1a1a1a1a1a1a1",
+      "host": "ai.acme.com",
+      "name": "AI gateway",
+      "principal": "ai@apps.acme.com",
+      "scope": "all",
+      "type": "ai"
+     }
+    ],
+    "archive": {
+     "device": "e5e5e5e5e5e5e5e5",
+     "host": "archive.acme.internal",
+     "principal": "archive@apps.acme.com",
+     "since": 1794000000
+    },
+    "archive_reviewers": [
+     "rae@acme.com",
+     "rob@acme.com",
+     "rio@acme.com"
+    ],
+    "domains": [
+     "acme.com"
+    ],
+    "expires": 1796592000,
+    "issued": 1794000000,
+    "label": "Acme",
+    "org": "acme",
+    "retention": {
+     "ai": 365,
+     "canvas": 0,
+     "channel": 730,
+     "dm": 365,
+     "files": 365,
+     "group": 365
+    },
+    "seq": 7,
+    "v": 1
+   }
+  },
+  {
+   "expect": "ok",
+   "min_client": {
+    "android": "0.99.8",
+    "hub": "0.99.8",
+    "ios": "0.99.8"
+   },
+   "name": "r6_empty_order_r6_clients",
+   "policy": {
+    "admins": [
+     "it@acme.com"
+    ],
+    "ai": {
+     "budgets": {
+      "frontier_usd_month": 2000,
+      "frontier_usd_user_day": 5
+     },
+     "classes": [
+      "public",
+      "internal",
+      "confidential",
+      "cui"
+     ],
+     "cui_classes": [
+      "cui"
+     ],
+     "deadlines_ms": {
+      "catch_up": 60000,
+      "search": 20000
+     },
+     "default_class": "internal",
+     "device_models": {
+      "allow_digests": [
+       "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      ]
+     },
+     "embedding": {
+      "digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "dims": 768,
+      "model": "nomic-embed-text-v1.5"
+     },
+     "enabled": true,
+     "frontier": {
+      "access": "none"
+     },
+     "frontier_classes": [
+      "public",
+      "internal"
+     ],
+     "map_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+     "models": {
+      "allowed": [],
+      "asksageOnly": false,
+      "denied": [],
+      "lock": false
+     },
+     "order": [],
+     "org_index": false,
+     "redact_for_frontier": [
+      "internal"
+     ],
+     "v": 1,
+     "who": {
+      "groups": [
+       "8f2c41d7-e1"
+      ]
+     }
+    },
+    "apps": [
+     {
+      "device": "a1a1a1a1a1a1a1a1",
+      "host": "ai.acme.com",
+      "name": "AI gateway",
+      "principal": "ai@apps.acme.com",
+      "scope": "all",
+      "type": "ai"
+     }
+    ],
+    "archive": {
+     "device": "e5e5e5e5e5e5e5e5",
+     "host": "archive.acme.internal",
+     "principal": "archive@apps.acme.com",
+     "since": 1794000000
+    },
+    "archive_reviewers": [
+     "rae@acme.com",
+     "rob@acme.com",
+     "rio@acme.com"
+    ],
+    "domains": [
+     "acme.com"
+    ],
+    "expires": 1796592000,
+    "issued": 1794000000,
+    "label": "Acme",
+    "org": "acme",
+    "retention": {
+     "ai": 365,
+     "canvas": 0,
+     "channel": 730,
+     "dm": 365,
+     "files": 365,
+     "group": 365
+    },
+    "seq": 7,
+    "v": 1
+   }
+  },
+  {
+   "expect": "ok",
+   "min_client": {
+    "android": "0.90.0",
+    "hub": "0.98.0",
+    "ios": "0.98.0"
+   },
+   "name": "r5_policy_old_clients_unchanged",
+   "policy": {
+    "admins": [
+     "it@acme.com"
+    ],
+    "ai": {
+     "budgets": {
+      "frontier_usd_month": 2000,
+      "frontier_usd_user_day": 5
+     },
+     "classes": [
+      "public",
+      "internal",
+      "confidential",
+      "cui"
+     ],
+     "cui_classes": [
+      "cui"
+     ],
+     "deadlines_ms": {
+      "catch_up": 60000,
+      "search": 20000
+     },
+     "default_class": "internal",
+     "device_models": {
+      "allow_digests": [
+       "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      ]
+     },
+     "embedding": {
+      "digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "dims": 768,
+      "model": "nomic-embed-text-v1.5"
+     },
+     "enabled": true,
+     "frontier": {
+      "access": "either",
+      "personal": {
+       "api_keys": true,
+       "classes": [
+        "public",
+        "internal"
+       ],
+       "oauth": true,
+       "plans": "business",
+       "providers": [
+        "anthropic",
+        "openai"
+       ]
+      }
+     },
+     "frontier_classes": [
+      "public",
+      "internal"
+     ],
+     "map_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+     "models": {
+      "allowed": [],
+      "asksageOnly": false,
+      "denied": [],
+      "lock": false
+     },
+     "order": [
+      "device",
+      "org",
+      "frontier"
+     ],
+     "org_index": false,
+     "redact_for_frontier": [
+      "internal"
+     ],
+     "v": 1,
+     "who": {
+      "groups": [
+       "8f2c41d7-e1"
+      ]
+     }
+    },
+    "apps": [
+     {
+      "device": "a1a1a1a1a1a1a1a1",
+      "host": "ai.acme.com",
+      "name": "AI gateway",
+      "principal": "ai@apps.acme.com",
+      "scope": "all",
+      "type": "ai"
+     }
+    ],
+    "archive": {
+     "device": "e5e5e5e5e5e5e5e5",
+     "host": "archive.acme.internal",
+     "principal": "archive@apps.acme.com",
+     "since": 1794000000
+    },
+    "archive_reviewers": [
+     "rae@acme.com",
+     "rob@acme.com",
+     "rio@acme.com"
+    ],
+    "domains": [
+     "acme.com"
+    ],
+    "expires": 1796592000,
+    "issued": 1794000000,
+    "label": "Acme",
+    "org": "acme",
+    "retention": {
+     "ai": 365,
+     "canvas": 0,
+     "channel": 730,
+     "dm": 365,
+     "files": 365,
+     "group": 365
+    },
+    "seq": 7,
+    "v": 1
+   }
   }
  ],
  "local_mcp_gates": [
@@ -4383,7 +5366,7 @@
       "ann@acme.com"
      ]
     },
-    "sig": "MEUCIFj2pptyUPIx6TKKSAFdNmyK0i4qEISJTESQhUa9NMCIAiEAgh7wqyzbPJrv76kEWSdULbOjz49uxfr5HV5IJUwZ6sE="
+    "sig": "MEQCIBUNrGRGxYkc+KZsA213eVGiXwUvo+1m7E5nTva3+yl+AiAhFIahopaRpkcpKMbIwzRp3B+ACfCTt49RPB4zyyhV/w=="
    }
   },
   {
@@ -4532,7 +5515,7 @@
       "ann@acme.com"
      ]
     },
-    "sig": "MEQCIHVjrpy4pywg5iVpV/mvPWhpv8Vko//tv5iqwF6zrdzwAiAd7jO6sVhrUoDxsDAZ7rBdfBidVdI34Z63p5goLyJWiQ=="
+    "sig": "MEYCIQCsQ5Ya5Cfs3JLmiRM/8SwYO11X8Q8jwYaNVQtjznqguwIhAL+2+SJ8RxJjDQHmAlEu6m59Rrmv68pUYjtIHelwVIKy"
    }
   },
   {
@@ -4681,7 +5664,7 @@
       "ann@acme.com"
      ]
     },
-    "sig": "MEUCIQCa8Y85R0xp0nmzcVlqrd5PLIVPuddIlxnwoW+oMFcJNwIgcm4VJuyi1X+NVSE6Fh1/O6BczUsNDKKFm5MdaQ4/jwY="
+    "sig": "MEQCID4vG4Vb+1fCxw6VrmqtrYABcE1m+USplZHgkejGYXVkAiAc6eB7Wbb7K+lzopDvxwfm0Zt4o8H1Wv/PuAFvY0R/gg=="
    }
   },
   {
@@ -4830,7 +5813,7 @@
       "ann@acme.com"
      ]
     },
-    "sig": "MEUCIQCbpxnp5zCQo3X2f9u5z9kRdGLpQQE06VYETI+Yay3yeQIgT6awZ8HOPIxigBfjuGXihwKUcplG1g87RY45jOSLVH0="
+    "sig": "MEYCIQDS9NejMLjfeZpKfyYk69eI8mk7Pr1LObZuK0WCeQnO0gIhANNhCC6hOQSahRaug6wkbOaQP6KWiRWHBmnZKKt6mM3n"
    }
   },
   {
@@ -4979,7 +5962,7 @@
       "ann@acme.com"
      ]
     },
-    "sig": "MEUCIExDHv2dvyP/S1d0IakgGb5kdk+CbAPkOfcUBKYAfMqEAiEAlUZlAKQ7nhysFWDow4F/PgxZv9vSfrl7OpGXWJUATmo="
+    "sig": "MEUCIEIwNS9YIllNB4IwuoyHLaDrr3pK5ELOM9LKIIb9DOV1AiEAyvGaYRGR95Lh4egYIb6o7cqRDXvi10T+TXtVWnHUN8Q="
    }
   },
   {
@@ -5128,7 +6111,7 @@
       "ann@acme.com"
      ]
     },
-    "sig": "MEUCIB09LKuoFNz1EZRD5FibIsIqoQNmh/+1RUODUJYo/dSCAiEAydT4d0d/UjnXYrsgOM1BSLRK7yAc9ZOVFE2N/j16Pak="
+    "sig": "MEUCIDW5zML2OWvegZ0+b2onPe5OunWS1Ndfq7xtc5aCAy3MAiEAr8ie3GLuKvA8V6sbC1pyPFe5OP+29gF5y8vpUTntsxQ="
    }
   },
   {
@@ -9276,7 +10259,7 @@
       "ann@acme.com"
      ]
     },
-    "sig": "MEYCIQDKWsej0ZlMogxObKpDEXok2vEqCP8CykC9ph9UqIewcQIhAObauuGbUso2I7uxL+Y0RnGHfTQbmW7GhaGuFeGvssXZ"
+    "sig": "MEYCIQDjJVrc1OPQFKYcMUg/8YCYaE/PiTaCO67DWncAADXOmgIhAM0sqzJrT+JdIgES1o+iEde2xmwsNB88cChDKVYMWZh8"
    }
   },
   {
@@ -9426,7 +10409,7 @@
       "bob@beta.com"
      ]
     },
-    "sig": "MEUCIQD/t2w5/5HEKgszm3KeG1f0OfF9wEr52VdDfqNRBNCpgQIgElleDKHjLKx8c79dagj5HnBXSu5KSkJzbMXedlXx2ac="
+    "sig": "MEUCIQDqhaykMCtJhs8blGv7gHntHM7AXtn1Tcro28i1OliLwAIgWJ2Kk/47ph0gM1WRCmuKdE2TJj91MgUwb10Knw7rlXc="
    }
   },
   {
@@ -9576,7 +10559,7 @@
       "ann@acme.com"
      ]
     },
-    "sig": "MEUCIGm8tipt4PKDoulc5TGdd9Npbyc2BitjOvtc1S5Dz2shAiEAnMJ28DjKRAF0C8hNvxdwrliDr5LObqttIOxt+gkguWI="
+    "sig": "MEQCIAv4u9Ho+jSmbC0uHvxus7jJ4cr3Mqm283A8FmDebp/HAiBIDCWM2TIFV51wyRF9pprPlna2eGNWBPuf2K6x9dzoiA=="
    }
   },
   {
@@ -9717,7 +10700,7 @@
       "ann@acme.com"
      ]
     },
-    "sig": "MEUCIDR0hqBtLEnfm9GsYCTqZPPD/n3sOW0kYbPPCnhCy7B4AiEAksIPHBxc0njKOLk6ZDMrWpS0h+sGUtSMaoEAWFvurkA="
+    "sig": "MEQCIGKzE9iLVVshp8n6uD0pewf1bVspIC96xf3+qUQJtYCMAiB77NiBoEo1dkvnFr9tJX3lO97cLKNKJ/TDfUBJR3euFw=="
    }
   },
   {
@@ -9843,7 +10826,7 @@
       "ann@acme.com"
      ]
     },
-    "sig": "MEQCIHapfHGn1i2JvYeMWhPFiAg/nHt7xepeTZBXsqIKuUUDAiAFLW1rxh8dBYvaYmuup2WFWbkCtnbO4PXUnEwhgi9b2w=="
+    "sig": "MEUCIC+dlJ4vKrXYsjNUcLa7LpyeGHXw6KjCr6CpOjSguQyDAiEAsd25E7mUea30P8LcttZB4yZvzbOKsoRSvzagSdnrq4o="
    }
   },
   {
@@ -9992,7 +10975,7 @@
       "ann@acme.com"
      ]
     },
-    "sig": "MEYCIQCgzx70Jo1D9gHG7yZp7yjOQJTqg7h2B6RBWr3fFn1QegIhAOlOwte/yF/d2pm045bKyPQ3dlZuI6y0tzbj2qERHdA+"
+    "sig": "MEQCIAiD4GxV4cGwBA4Z+K+VxYF6VaZp1vXqCl5eRD7tFC4uAiB0wfBKGE+4cRLFIKxiA/xR/re0reD2mv57YMkK0NVlbQ=="
    }
   },
   {
@@ -10155,7 +11138,7 @@
       "ann@acme.com"
      ]
     },
-    "sig": "MEUCIQDB8e/FDXFgQXzb7p/4eUcBxDxe1AB7fQv5Ez72T3/CYAIgGqRsZYu63n2B2jOaiOrMUTvyQppwc9MaOWJi56IrsA4="
+    "sig": "MEQCIC4rHnsentlhavALXxn15r941pyknegojiIcAR2xs8gkAiBXQCXAitYH6d9PCicv2oWXf+J+Ks2Y96UV7eOXpOkq6g=="
    }
   },
   {
@@ -10318,7 +11301,7 @@
       "ann@acme.com"
      ]
     },
-    "sig": "MEUCIEThTfHWGnHwp6XCYe5QhiDrm87Npa0rcTVA4l3hQTTFAiEAyEFwhgyAQgoFN9bLpxDW49Rk07lmKGlSHQJmnaSTd3w="
+    "sig": "MEUCIHfanc8eVkSBuH12MMJ14A6OSkZpxcwoweHplUZOygcxAiEA68wciJ19yxqGfoY1krGjm5TZdwg88ZDChYshKGyB62o="
    }
   },
   {
@@ -10467,7 +11450,1463 @@
       "ann@acme.com"
      ]
     },
-    "sig": "MEQCIDLun7LYijJBq2jaxd9vvCr+ZhjDPcuK9ckjkPlGU39TAiAFEfy6vLiQ6+vJUADsTzch2PgNb64RQZ8/7kFSvAQh+w=="
+    "sig": "MEQCIHViKcvhIeBPVHdgWOuDIFqb3+EMMAKlBuoI1V+5czWKAiBo3j2TOhOtvWRSa3Mq4FXoGnndKv6DjK+O0MpzSrb36A=="
+   }
+  },
+  {
+   "expect": "ok",
+   "name": "seal_p384",
+   "pinned_seq": 0,
+   "policy": {
+    "admins": [
+     "it@acme.com"
+    ],
+    "ai": {
+     "budgets": {
+      "frontier_usd_month": 2000,
+      "frontier_usd_user_day": 5
+     },
+     "classes": [
+      "public",
+      "internal",
+      "confidential",
+      "cui"
+     ],
+     "cui_classes": [
+      "cui"
+     ],
+     "deadlines_ms": {
+      "catch_up": 60000,
+      "search": 20000
+     },
+     "default_class": "internal",
+     "device_models": {
+      "allow_digests": [
+       "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      ]
+     },
+     "embedding": {
+      "digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "dims": 768,
+      "model": "nomic-embed-text-v1.5"
+     },
+     "enabled": true,
+     "frontier": {
+      "access": "either",
+      "personal": {
+       "api_keys": true,
+       "classes": [
+        "public",
+        "internal"
+       ],
+       "oauth": true,
+       "plans": "business",
+       "providers": [
+        "anthropic",
+        "openai"
+       ]
+      }
+     },
+     "frontier_classes": [
+      "public",
+      "internal"
+     ],
+     "map_sha256": "3b70ca0aab2c5314ee86cf41ebe14f2d6fde3706dc60ac962edaf80a10215df2",
+     "models": {
+      "allowed": [],
+      "asksageOnly": false,
+      "denied": [],
+      "lock": false
+     },
+     "order": [
+      "device",
+      "org",
+      "frontier"
+     ],
+     "org_index": false,
+     "redact_for_frontier": [
+      "internal"
+     ],
+     "v": 1,
+     "who": {
+      "groups": [
+       "8f2c41d7-e1"
+      ]
+     }
+    },
+    "apps": [
+     {
+      "device": "a1a1a1a1a1a1a1a1",
+      "host": "ai.acme.com",
+      "name": "AI gateway",
+      "principal": "ai@apps.acme.com",
+      "scope": "all",
+      "type": "ai"
+     }
+    ],
+    "archive": {
+     "device": "e5e5e5e5e5e5e5e5",
+     "host": "archive.acme.internal",
+     "principal": "archive@apps.acme.com",
+     "since": 1794000000
+    },
+    "archive_reviewers": [
+     "rae@acme.com",
+     "rob@acme.com",
+     "rio@acme.com"
+    ],
+    "domains": [
+     "acme.com"
+    ],
+    "expires": 1796592000,
+    "issued": 1794000000,
+    "label": "Acme",
+    "org": "acme",
+    "retention": {
+     "ai": 365,
+     "canvas": 0,
+     "channel": 730,
+     "dm": 365,
+     "files": 365,
+     "group": 365
+    },
+    "seq": 7,
+    "v": 1
+   },
+   "signed": {
+    "chain": [],
+    "map": {
+     "channel_classes": {
+      "ch:c-4b1d000000000001": "confidential"
+     },
+     "excluded_channels": [
+      "ch:c-9e07000000000002"
+     ],
+     "gateways": [
+      {
+       "device": "a1a1a1a1a1a1a1a1",
+       "principal": "ai@apps.acme.com",
+       "region": "us-east",
+       "seal": "MHYwEAYHKoZIzj0CAQYFK4EEACIDYgAEs74P4eNfDfPOXVR8XgYSom8XaNkDC2AGrEsTPg4Xr8lxetJzEWhGXpQDIs1U6PmNicpi8iFW7t/BMofoZXYBg4BoKGmhMrdqUB/vVobclHbLOBTsAPm6qOs1tOg26lsG",
+       "spki": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+       "url": "https://ai.acme.com:8443"
+      }
+     ],
+     "issued": 1794000000,
+     "org": "acme",
+     "seq": 3,
+     "v": 1,
+     "who_principals": [
+      "ann@acme.com"
+     ]
+    },
+    "sig": "MEUCIE4+L2k/ZtZhnZxl4MhuKbrqsBTl68pk8Qd/zD2vIra9AiEAgSBwOo5GTAayGZuda3fySscX6KOo3uCxThvGHPF+hv0="
+   }
+  },
+  {
+   "expect": "ai map gateways[].seal must be a P-384 public key",
+   "name": "seal_p256",
+   "pinned_seq": 0,
+   "policy": {
+    "admins": [
+     "it@acme.com"
+    ],
+    "ai": {
+     "budgets": {
+      "frontier_usd_month": 2000,
+      "frontier_usd_user_day": 5
+     },
+     "classes": [
+      "public",
+      "internal",
+      "confidential",
+      "cui"
+     ],
+     "cui_classes": [
+      "cui"
+     ],
+     "deadlines_ms": {
+      "catch_up": 60000,
+      "search": 20000
+     },
+     "default_class": "internal",
+     "device_models": {
+      "allow_digests": [
+       "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      ]
+     },
+     "embedding": {
+      "digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "dims": 768,
+      "model": "nomic-embed-text-v1.5"
+     },
+     "enabled": true,
+     "frontier": {
+      "access": "either",
+      "personal": {
+       "api_keys": true,
+       "classes": [
+        "public",
+        "internal"
+       ],
+       "oauth": true,
+       "plans": "business",
+       "providers": [
+        "anthropic",
+        "openai"
+       ]
+      }
+     },
+     "frontier_classes": [
+      "public",
+      "internal"
+     ],
+     "map_sha256": "8823603dc20c412311dddb41b904fa4cfa83206cdac02477c23725467f8ba63f",
+     "models": {
+      "allowed": [],
+      "asksageOnly": false,
+      "denied": [],
+      "lock": false
+     },
+     "order": [
+      "device",
+      "org",
+      "frontier"
+     ],
+     "org_index": false,
+     "redact_for_frontier": [
+      "internal"
+     ],
+     "v": 1,
+     "who": {
+      "groups": [
+       "8f2c41d7-e1"
+      ]
+     }
+    },
+    "apps": [
+     {
+      "device": "a1a1a1a1a1a1a1a1",
+      "host": "ai.acme.com",
+      "name": "AI gateway",
+      "principal": "ai@apps.acme.com",
+      "scope": "all",
+      "type": "ai"
+     }
+    ],
+    "archive": {
+     "device": "e5e5e5e5e5e5e5e5",
+     "host": "archive.acme.internal",
+     "principal": "archive@apps.acme.com",
+     "since": 1794000000
+    },
+    "archive_reviewers": [
+     "rae@acme.com",
+     "rob@acme.com",
+     "rio@acme.com"
+    ],
+    "domains": [
+     "acme.com"
+    ],
+    "expires": 1796592000,
+    "issued": 1794000000,
+    "label": "Acme",
+    "org": "acme",
+    "retention": {
+     "ai": 365,
+     "canvas": 0,
+     "channel": 730,
+     "dm": 365,
+     "files": 365,
+     "group": 365
+    },
+    "seq": 7,
+    "v": 1
+   },
+   "signed": {
+    "chain": [],
+    "map": {
+     "channel_classes": {
+      "ch:c-4b1d000000000001": "confidential"
+     },
+     "excluded_channels": [
+      "ch:c-9e07000000000002"
+     ],
+     "gateways": [
+      {
+       "device": "a1a1a1a1a1a1a1a1",
+       "principal": "ai@apps.acme.com",
+       "region": "us-east",
+       "seal": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEDEa0LfZJP1ahn67wGjl/S5fpUqFK/xkGZj2t5R4PBS/cnQ0izy8C1yHCLKMY40IVMhh0aAAtk8SXfT38vSmh5A==",
+       "spki": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+       "url": "https://ai.acme.com:8443"
+      }
+     ],
+     "issued": 1794000000,
+     "org": "acme",
+     "seq": 3,
+     "v": 1,
+     "who_principals": [
+      "ann@acme.com"
+     ]
+    },
+    "sig": "MEUCIQDmG16gER/r22D0NvrURtuw7QvcUHea56zEBwAmZ5bKPAIgYHlIEYkKFb34mXqIvi5RGxJWAJBaUX4H3F2d0vizpXQ="
+   }
+  },
+  {
+   "expect": "ai map gateways[].seal must be a P-384 public key",
+   "name": "seal_extra_char",
+   "pinned_seq": 0,
+   "policy": {
+    "admins": [
+     "it@acme.com"
+    ],
+    "ai": {
+     "budgets": {
+      "frontier_usd_month": 2000,
+      "frontier_usd_user_day": 5
+     },
+     "classes": [
+      "public",
+      "internal",
+      "confidential",
+      "cui"
+     ],
+     "cui_classes": [
+      "cui"
+     ],
+     "deadlines_ms": {
+      "catch_up": 60000,
+      "search": 20000
+     },
+     "default_class": "internal",
+     "device_models": {
+      "allow_digests": [
+       "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      ]
+     },
+     "embedding": {
+      "digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "dims": 768,
+      "model": "nomic-embed-text-v1.5"
+     },
+     "enabled": true,
+     "frontier": {
+      "access": "either",
+      "personal": {
+       "api_keys": true,
+       "classes": [
+        "public",
+        "internal"
+       ],
+       "oauth": true,
+       "plans": "business",
+       "providers": [
+        "anthropic",
+        "openai"
+       ]
+      }
+     },
+     "frontier_classes": [
+      "public",
+      "internal"
+     ],
+     "map_sha256": "94b77c358f4d48c1ff6ce938ef9ce34dc22f4a24c14125f9d8c946667d047cb2",
+     "models": {
+      "allowed": [],
+      "asksageOnly": false,
+      "denied": [],
+      "lock": false
+     },
+     "order": [
+      "device",
+      "org",
+      "frontier"
+     ],
+     "org_index": false,
+     "redact_for_frontier": [
+      "internal"
+     ],
+     "v": 1,
+     "who": {
+      "groups": [
+       "8f2c41d7-e1"
+      ]
+     }
+    },
+    "apps": [
+     {
+      "device": "a1a1a1a1a1a1a1a1",
+      "host": "ai.acme.com",
+      "name": "AI gateway",
+      "principal": "ai@apps.acme.com",
+      "scope": "all",
+      "type": "ai"
+     }
+    ],
+    "archive": {
+     "device": "e5e5e5e5e5e5e5e5",
+     "host": "archive.acme.internal",
+     "principal": "archive@apps.acme.com",
+     "since": 1794000000
+    },
+    "archive_reviewers": [
+     "rae@acme.com",
+     "rob@acme.com",
+     "rio@acme.com"
+    ],
+    "domains": [
+     "acme.com"
+    ],
+    "expires": 1796592000,
+    "issued": 1794000000,
+    "label": "Acme",
+    "org": "acme",
+    "retention": {
+     "ai": 365,
+     "canvas": 0,
+     "channel": 730,
+     "dm": 365,
+     "files": 365,
+     "group": 365
+    },
+    "seq": 7,
+    "v": 1
+   },
+   "signed": {
+    "chain": [],
+    "map": {
+     "channel_classes": {
+      "ch:c-4b1d000000000001": "confidential"
+     },
+     "excluded_channels": [
+      "ch:c-9e07000000000002"
+     ],
+     "gateways": [
+      {
+       "device": "a1a1a1a1a1a1a1a1",
+       "principal": "ai@apps.acme.com",
+       "region": "us-east",
+       "seal": "MHYwEAYHKoZIzj0CAQYFK4EEACIDYgAEs74P4eNfDfPOXVR8XgYSom8XaNkDC2AGrEsTPg4Xr8lxetJzEWhGXpQDIs1U6PmNicpi8iFW7t/BMofoZXYBg4BoKGmhMrdqUB/vVobclHbLOBTsAPm6qOs1tOg26lsGA",
+       "spki": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+       "url": "https://ai.acme.com:8443"
+      }
+     ],
+     "issued": 1794000000,
+     "org": "acme",
+     "seq": 3,
+     "v": 1,
+     "who_principals": [
+      "ann@acme.com"
+     ]
+    },
+    "sig": "MEUCIH9/f5RNZ/9Io6rt26j8FQT28CRw90tmrwZc43j/iLnJAiEA1nVuXeIJtncJUSSg1k+guRnZwOliVc/dKlm4f0Bh+ro="
+   }
+  },
+  {
+   "expect": "ai map gateways[].seal must be a P-384 public key",
+   "name": "seal_cut",
+   "pinned_seq": 0,
+   "policy": {
+    "admins": [
+     "it@acme.com"
+    ],
+    "ai": {
+     "budgets": {
+      "frontier_usd_month": 2000,
+      "frontier_usd_user_day": 5
+     },
+     "classes": [
+      "public",
+      "internal",
+      "confidential",
+      "cui"
+     ],
+     "cui_classes": [
+      "cui"
+     ],
+     "deadlines_ms": {
+      "catch_up": 60000,
+      "search": 20000
+     },
+     "default_class": "internal",
+     "device_models": {
+      "allow_digests": [
+       "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      ]
+     },
+     "embedding": {
+      "digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "dims": 768,
+      "model": "nomic-embed-text-v1.5"
+     },
+     "enabled": true,
+     "frontier": {
+      "access": "either",
+      "personal": {
+       "api_keys": true,
+       "classes": [
+        "public",
+        "internal"
+       ],
+       "oauth": true,
+       "plans": "business",
+       "providers": [
+        "anthropic",
+        "openai"
+       ]
+      }
+     },
+     "frontier_classes": [
+      "public",
+      "internal"
+     ],
+     "map_sha256": "c40aa657a0a11899b314b440cd9899109c9fd2cfb0cc9efb5836dd891e8c29bd",
+     "models": {
+      "allowed": [],
+      "asksageOnly": false,
+      "denied": [],
+      "lock": false
+     },
+     "order": [
+      "device",
+      "org",
+      "frontier"
+     ],
+     "org_index": false,
+     "redact_for_frontier": [
+      "internal"
+     ],
+     "v": 1,
+     "who": {
+      "groups": [
+       "8f2c41d7-e1"
+      ]
+     }
+    },
+    "apps": [
+     {
+      "device": "a1a1a1a1a1a1a1a1",
+      "host": "ai.acme.com",
+      "name": "AI gateway",
+      "principal": "ai@apps.acme.com",
+      "scope": "all",
+      "type": "ai"
+     }
+    ],
+    "archive": {
+     "device": "e5e5e5e5e5e5e5e5",
+     "host": "archive.acme.internal",
+     "principal": "archive@apps.acme.com",
+     "since": 1794000000
+    },
+    "archive_reviewers": [
+     "rae@acme.com",
+     "rob@acme.com",
+     "rio@acme.com"
+    ],
+    "domains": [
+     "acme.com"
+    ],
+    "expires": 1796592000,
+    "issued": 1794000000,
+    "label": "Acme",
+    "org": "acme",
+    "retention": {
+     "ai": 365,
+     "canvas": 0,
+     "channel": 730,
+     "dm": 365,
+     "files": 365,
+     "group": 365
+    },
+    "seq": 7,
+    "v": 1
+   },
+   "signed": {
+    "chain": [],
+    "map": {
+     "channel_classes": {
+      "ch:c-4b1d000000000001": "confidential"
+     },
+     "excluded_channels": [
+      "ch:c-9e07000000000002"
+     ],
+     "gateways": [
+      {
+       "device": "a1a1a1a1a1a1a1a1",
+       "principal": "ai@apps.acme.com",
+       "region": "us-east",
+       "seal": "MHYwEAYHKoZIzj0CAQYFK4EEACIDYgAEs74P4eNfDfPOXVR8XgYSom8XaNkDC2AGrEsTPg4Xr8lxetJzEWhGXpQDIs1U6PmNicpi8iFW7t/BMofoZXYBg4BoKGmhMrdqUB/vVobclHbLOBTsAPm6qOs1tOg2",
+       "spki": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+       "url": "https://ai.acme.com:8443"
+      }
+     ],
+     "issued": 1794000000,
+     "org": "acme",
+     "seq": 3,
+     "v": 1,
+     "who_principals": [
+      "ann@acme.com"
+     ]
+    },
+    "sig": "MEYCIQDrrTSWaXq7uBKXAZNOQSXESSvNjhK7LpBzjhTJAsV+cQIhAPfqYJl9LvsHo5aRQY8ZqVeKxJGvt7XeAYUd5QmZTGR7"
+   }
+  },
+  {
+   "expect": "ai map gateways[].seal must be a P-384 public key",
+   "name": "seal_not_base64",
+   "pinned_seq": 0,
+   "policy": {
+    "admins": [
+     "it@acme.com"
+    ],
+    "ai": {
+     "budgets": {
+      "frontier_usd_month": 2000,
+      "frontier_usd_user_day": 5
+     },
+     "classes": [
+      "public",
+      "internal",
+      "confidential",
+      "cui"
+     ],
+     "cui_classes": [
+      "cui"
+     ],
+     "deadlines_ms": {
+      "catch_up": 60000,
+      "search": 20000
+     },
+     "default_class": "internal",
+     "device_models": {
+      "allow_digests": [
+       "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      ]
+     },
+     "embedding": {
+      "digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "dims": 768,
+      "model": "nomic-embed-text-v1.5"
+     },
+     "enabled": true,
+     "frontier": {
+      "access": "either",
+      "personal": {
+       "api_keys": true,
+       "classes": [
+        "public",
+        "internal"
+       ],
+       "oauth": true,
+       "plans": "business",
+       "providers": [
+        "anthropic",
+        "openai"
+       ]
+      }
+     },
+     "frontier_classes": [
+      "public",
+      "internal"
+     ],
+     "map_sha256": "60512594c62526c6ad9a45292a9bf41c47aeac80b36f2dd3f0cba21ab5181d1e",
+     "models": {
+      "allowed": [],
+      "asksageOnly": false,
+      "denied": [],
+      "lock": false
+     },
+     "order": [
+      "device",
+      "org",
+      "frontier"
+     ],
+     "org_index": false,
+     "redact_for_frontier": [
+      "internal"
+     ],
+     "v": 1,
+     "who": {
+      "groups": [
+       "8f2c41d7-e1"
+      ]
+     }
+    },
+    "apps": [
+     {
+      "device": "a1a1a1a1a1a1a1a1",
+      "host": "ai.acme.com",
+      "name": "AI gateway",
+      "principal": "ai@apps.acme.com",
+      "scope": "all",
+      "type": "ai"
+     }
+    ],
+    "archive": {
+     "device": "e5e5e5e5e5e5e5e5",
+     "host": "archive.acme.internal",
+     "principal": "archive@apps.acme.com",
+     "since": 1794000000
+    },
+    "archive_reviewers": [
+     "rae@acme.com",
+     "rob@acme.com",
+     "rio@acme.com"
+    ],
+    "domains": [
+     "acme.com"
+    ],
+    "expires": 1796592000,
+    "issued": 1794000000,
+    "label": "Acme",
+    "org": "acme",
+    "retention": {
+     "ai": 365,
+     "canvas": 0,
+     "channel": 730,
+     "dm": 365,
+     "files": 365,
+     "group": 365
+    },
+    "seq": 7,
+    "v": 1
+   },
+   "signed": {
+    "chain": [],
+    "map": {
+     "channel_classes": {
+      "ch:c-4b1d000000000001": "confidential"
+     },
+     "excluded_channels": [
+      "ch:c-9e07000000000002"
+     ],
+     "gateways": [
+      {
+       "device": "a1a1a1a1a1a1a1a1",
+       "principal": "ai@apps.acme.com",
+       "region": "us-east",
+       "seal": "not base64!",
+       "spki": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+       "url": "https://ai.acme.com:8443"
+      }
+     ],
+     "issued": 1794000000,
+     "org": "acme",
+     "seq": 3,
+     "v": 1,
+     "who_principals": [
+      "ann@acme.com"
+     ]
+    },
+    "sig": "MEUCIQCODQHIXJS7P9Efjyxpc6wxdmlTO1tDWiQX9P3aJ1HJMAIgB18ZLC4CuxlzujVSHxX8f8BE76AzFyqplUozGlDZfrg="
+   }
+  },
+  {
+   "expect": "ai map gateways[].seal must be a P-384 public key",
+   "name": "seal_120_bytes_not_a_key",
+   "pinned_seq": 0,
+   "policy": {
+    "admins": [
+     "it@acme.com"
+    ],
+    "ai": {
+     "budgets": {
+      "frontier_usd_month": 2000,
+      "frontier_usd_user_day": 5
+     },
+     "classes": [
+      "public",
+      "internal",
+      "confidential",
+      "cui"
+     ],
+     "cui_classes": [
+      "cui"
+     ],
+     "deadlines_ms": {
+      "catch_up": 60000,
+      "search": 20000
+     },
+     "default_class": "internal",
+     "device_models": {
+      "allow_digests": [
+       "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      ]
+     },
+     "embedding": {
+      "digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "dims": 768,
+      "model": "nomic-embed-text-v1.5"
+     },
+     "enabled": true,
+     "frontier": {
+      "access": "either",
+      "personal": {
+       "api_keys": true,
+       "classes": [
+        "public",
+        "internal"
+       ],
+       "oauth": true,
+       "plans": "business",
+       "providers": [
+        "anthropic",
+        "openai"
+       ]
+      }
+     },
+     "frontier_classes": [
+      "public",
+      "internal"
+     ],
+     "map_sha256": "903bf233ae2d0c61442903420fab290159089bf076469d0e54469884e06fdbeb",
+     "models": {
+      "allowed": [],
+      "asksageOnly": false,
+      "denied": [],
+      "lock": false
+     },
+     "order": [
+      "device",
+      "org",
+      "frontier"
+     ],
+     "org_index": false,
+     "redact_for_frontier": [
+      "internal"
+     ],
+     "v": 1,
+     "who": {
+      "groups": [
+       "8f2c41d7-e1"
+      ]
+     }
+    },
+    "apps": [
+     {
+      "device": "a1a1a1a1a1a1a1a1",
+      "host": "ai.acme.com",
+      "name": "AI gateway",
+      "principal": "ai@apps.acme.com",
+      "scope": "all",
+      "type": "ai"
+     }
+    ],
+    "archive": {
+     "device": "e5e5e5e5e5e5e5e5",
+     "host": "archive.acme.internal",
+     "principal": "archive@apps.acme.com",
+     "since": 1794000000
+    },
+    "archive_reviewers": [
+     "rae@acme.com",
+     "rob@acme.com",
+     "rio@acme.com"
+    ],
+    "domains": [
+     "acme.com"
+    ],
+    "expires": 1796592000,
+    "issued": 1794000000,
+    "label": "Acme",
+    "org": "acme",
+    "retention": {
+     "ai": 365,
+     "canvas": 0,
+     "channel": 730,
+     "dm": 365,
+     "files": 365,
+     "group": 365
+    },
+    "seq": 7,
+    "v": 1
+   },
+   "signed": {
+    "chain": [],
+    "map": {
+     "channel_classes": {
+      "ch:c-4b1d000000000001": "confidential"
+     },
+     "excluded_channels": [
+      "ch:c-9e07000000000002"
+     ],
+     "gateways": [
+      {
+       "device": "a1a1a1a1a1a1a1a1",
+       "principal": "ai@apps.acme.com",
+       "region": "us-east",
+       "seal": "MAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+       "spki": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+       "url": "https://ai.acme.com:8443"
+      }
+     ],
+     "issued": 1794000000,
+     "org": "acme",
+     "seq": 3,
+     "v": 1,
+     "who_principals": [
+      "ann@acme.com"
+     ]
+    },
+    "sig": "MEYCIQDEl2r4DtWTdBSY3hZctMq02ypUJKPlAaf95GGZq9BZ4gIhAMD4aEcDWDrVwrAeKkvOyqx3d+kRZWmNvAwUYVwMGRYX"
+   }
+  },
+  {
+   "expect": "ai map gateways[].seal must be a P-384 public key",
+   "name": "seal_url_safe_char",
+   "pinned_seq": 0,
+   "policy": {
+    "admins": [
+     "it@acme.com"
+    ],
+    "ai": {
+     "budgets": {
+      "frontier_usd_month": 2000,
+      "frontier_usd_user_day": 5
+     },
+     "classes": [
+      "public",
+      "internal",
+      "confidential",
+      "cui"
+     ],
+     "cui_classes": [
+      "cui"
+     ],
+     "deadlines_ms": {
+      "catch_up": 60000,
+      "search": 20000
+     },
+     "default_class": "internal",
+     "device_models": {
+      "allow_digests": [
+       "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      ]
+     },
+     "embedding": {
+      "digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "dims": 768,
+      "model": "nomic-embed-text-v1.5"
+     },
+     "enabled": true,
+     "frontier": {
+      "access": "either",
+      "personal": {
+       "api_keys": true,
+       "classes": [
+        "public",
+        "internal"
+       ],
+       "oauth": true,
+       "plans": "business",
+       "providers": [
+        "anthropic",
+        "openai"
+       ]
+      }
+     },
+     "frontier_classes": [
+      "public",
+      "internal"
+     ],
+     "map_sha256": "2f66f80862541258034b0ddb1a98ca4a93d23e97f9cb23d40579d4d593182cb0",
+     "models": {
+      "allowed": [],
+      "asksageOnly": false,
+      "denied": [],
+      "lock": false
+     },
+     "order": [
+      "device",
+      "org",
+      "frontier"
+     ],
+     "org_index": false,
+     "redact_for_frontier": [
+      "internal"
+     ],
+     "v": 1,
+     "who": {
+      "groups": [
+       "8f2c41d7-e1"
+      ]
+     }
+    },
+    "apps": [
+     {
+      "device": "a1a1a1a1a1a1a1a1",
+      "host": "ai.acme.com",
+      "name": "AI gateway",
+      "principal": "ai@apps.acme.com",
+      "scope": "all",
+      "type": "ai"
+     }
+    ],
+    "archive": {
+     "device": "e5e5e5e5e5e5e5e5",
+     "host": "archive.acme.internal",
+     "principal": "archive@apps.acme.com",
+     "since": 1794000000
+    },
+    "archive_reviewers": [
+     "rae@acme.com",
+     "rob@acme.com",
+     "rio@acme.com"
+    ],
+    "domains": [
+     "acme.com"
+    ],
+    "expires": 1796592000,
+    "issued": 1794000000,
+    "label": "Acme",
+    "org": "acme",
+    "retention": {
+     "ai": 365,
+     "canvas": 0,
+     "channel": 730,
+     "dm": 365,
+     "files": 365,
+     "group": 365
+    },
+    "seq": 7,
+    "v": 1
+   },
+   "signed": {
+    "chain": [],
+    "map": {
+     "channel_classes": {
+      "ch:c-4b1d000000000001": "confidential"
+     },
+     "excluded_channels": [
+      "ch:c-9e07000000000002"
+     ],
+     "gateways": [
+      {
+       "device": "a1a1a1a1a1a1a1a1",
+       "principal": "ai@apps.acme.com",
+       "region": "us-east",
+       "seal": "-HYwEAYHKoZIzj0CAQYFK4EEACIDYgAEs74P4eNfDfPOXVR8XgYSom8XaNkDC2AGrEsTPg4Xr8lxetJzEWhGXpQDIs1U6PmNicpi8iFW7t/BMofoZXYBg4BoKGmhMrdqUB/vVobclHbLOBTsAPm6qOs1tOg26lsG",
+       "spki": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+       "url": "https://ai.acme.com:8443"
+      }
+     ],
+     "issued": 1794000000,
+     "org": "acme",
+     "seq": 3,
+     "v": 1,
+     "who_principals": [
+      "ann@acme.com"
+     ]
+    },
+    "sig": "MEUCIBF4MSZ44aTnF9UqOzIk5xsCQvm2I+Oi40yyavfWAQ7fAiEA6a9D5mLiPIuaJdIZDnav50rsQC8+1HsfRQRum/w1eeM="
+   }
+  },
+  {
+   "expect": "ai map gateways[].seal must be a P-384 public key",
+   "name": "seal_number",
+   "pinned_seq": 0,
+   "policy": {
+    "admins": [
+     "it@acme.com"
+    ],
+    "ai": {
+     "budgets": {
+      "frontier_usd_month": 2000,
+      "frontier_usd_user_day": 5
+     },
+     "classes": [
+      "public",
+      "internal",
+      "confidential",
+      "cui"
+     ],
+     "cui_classes": [
+      "cui"
+     ],
+     "deadlines_ms": {
+      "catch_up": 60000,
+      "search": 20000
+     },
+     "default_class": "internal",
+     "device_models": {
+      "allow_digests": [
+       "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      ]
+     },
+     "embedding": {
+      "digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "dims": 768,
+      "model": "nomic-embed-text-v1.5"
+     },
+     "enabled": true,
+     "frontier": {
+      "access": "either",
+      "personal": {
+       "api_keys": true,
+       "classes": [
+        "public",
+        "internal"
+       ],
+       "oauth": true,
+       "plans": "business",
+       "providers": [
+        "anthropic",
+        "openai"
+       ]
+      }
+     },
+     "frontier_classes": [
+      "public",
+      "internal"
+     ],
+     "map_sha256": "4ccabe2429ac1aa59c9536e28da7b283f9eee1c230c606e956a68ac2793e28dd",
+     "models": {
+      "allowed": [],
+      "asksageOnly": false,
+      "denied": [],
+      "lock": false
+     },
+     "order": [
+      "device",
+      "org",
+      "frontier"
+     ],
+     "org_index": false,
+     "redact_for_frontier": [
+      "internal"
+     ],
+     "v": 1,
+     "who": {
+      "groups": [
+       "8f2c41d7-e1"
+      ]
+     }
+    },
+    "apps": [
+     {
+      "device": "a1a1a1a1a1a1a1a1",
+      "host": "ai.acme.com",
+      "name": "AI gateway",
+      "principal": "ai@apps.acme.com",
+      "scope": "all",
+      "type": "ai"
+     }
+    ],
+    "archive": {
+     "device": "e5e5e5e5e5e5e5e5",
+     "host": "archive.acme.internal",
+     "principal": "archive@apps.acme.com",
+     "since": 1794000000
+    },
+    "archive_reviewers": [
+     "rae@acme.com",
+     "rob@acme.com",
+     "rio@acme.com"
+    ],
+    "domains": [
+     "acme.com"
+    ],
+    "expires": 1796592000,
+    "issued": 1794000000,
+    "label": "Acme",
+    "org": "acme",
+    "retention": {
+     "ai": 365,
+     "canvas": 0,
+     "channel": 730,
+     "dm": 365,
+     "files": 365,
+     "group": 365
+    },
+    "seq": 7,
+    "v": 1
+   },
+   "signed": {
+    "chain": [],
+    "map": {
+     "channel_classes": {
+      "ch:c-4b1d000000000001": "confidential"
+     },
+     "excluded_channels": [
+      "ch:c-9e07000000000002"
+     ],
+     "gateways": [
+      {
+       "device": "a1a1a1a1a1a1a1a1",
+       "principal": "ai@apps.acme.com",
+       "region": "us-east",
+       "seal": 120,
+       "spki": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+       "url": "https://ai.acme.com:8443"
+      }
+     ],
+     "issued": 1794000000,
+     "org": "acme",
+     "seq": 3,
+     "v": 1,
+     "who_principals": [
+      "ann@acme.com"
+     ]
+    },
+    "sig": "MEUCID5MShTsoAB21kphT5nTbU7xK8midmcuqUN9obt4nc+SAiEA8HaLI3McVsvjxM0jkh5kotlYJa+y65hOQS7Zs5qMkBY="
+   }
+  },
+  {
+   "expect": "the AI map needs a gateway for the org route",
+   "name": "no_gateway_with_org_in_phone_order",
+   "pinned_seq": 0,
+   "policy": {
+    "admins": [
+     "it@acme.com"
+    ],
+    "ai": {
+     "budgets": {
+      "frontier_usd_month": 2000,
+      "frontier_usd_user_day": 5
+     },
+     "classes": [
+      "public",
+      "internal",
+      "confidential",
+      "cui"
+     ],
+     "cui_classes": [
+      "cui"
+     ],
+     "deadlines_ms": {
+      "catch_up": 60000,
+      "search": 20000
+     },
+     "default_class": "internal",
+     "device_models": {
+      "allow_digests": [
+       "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      ]
+     },
+     "embedding": {
+      "digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "dims": 768,
+      "model": "nomic-embed-text-v1.5"
+     },
+     "enabled": true,
+     "frontier": {
+      "access": "none"
+     },
+     "frontier_classes": [
+      "public",
+      "internal"
+     ],
+     "map_sha256": "9b79bea3845f49a24ea651851cf40b8d2839a26f3cd4940caf02481f6f5aac92",
+     "models": {
+      "allowed": [],
+      "asksageOnly": false,
+      "denied": [],
+      "lock": false
+     },
+     "order": [
+      "device"
+     ],
+     "org_index": false,
+     "phone_order": [
+      "org"
+     ],
+     "redact_for_frontier": [
+      "internal"
+     ],
+     "v": 1,
+     "who": {
+      "groups": [
+       "8f2c41d7-e1"
+      ]
+     }
+    },
+    "apps": [
+     {
+      "device": "a1a1a1a1a1a1a1a1",
+      "host": "ai.acme.com",
+      "name": "AI gateway",
+      "principal": "ai@apps.acme.com",
+      "scope": "all",
+      "type": "ai"
+     }
+    ],
+    "archive": {
+     "device": "e5e5e5e5e5e5e5e5",
+     "host": "archive.acme.internal",
+     "principal": "archive@apps.acme.com",
+     "since": 1794000000
+    },
+    "archive_reviewers": [
+     "rae@acme.com",
+     "rob@acme.com",
+     "rio@acme.com"
+    ],
+    "domains": [
+     "acme.com"
+    ],
+    "expires": 1796592000,
+    "issued": 1794000000,
+    "label": "Acme",
+    "org": "acme",
+    "retention": {
+     "ai": 365,
+     "canvas": 0,
+     "channel": 730,
+     "dm": 365,
+     "files": 365,
+     "group": 365
+    },
+    "seq": 7,
+    "v": 1
+   },
+   "signed": {
+    "chain": [],
+    "map": {
+     "channel_classes": {
+      "ch:c-4b1d000000000001": "confidential"
+     },
+     "excluded_channels": [
+      "ch:c-9e07000000000002"
+     ],
+     "gateways": [],
+     "issued": 1794000000,
+     "org": "acme",
+     "seq": 3,
+     "v": 1,
+     "who_principals": [
+      "ann@acme.com"
+     ]
+    },
+    "sig": "MEYCIQDg1K+PIyXwlh7Xd1/NuLYZGJFhuwYwaRQZXjLG5l4gOgIhAJ7GgG2d+Bs2zmyX5fSNN/N7wkkySVhuDsuv95AGyJnA"
+   }
+  },
+  {
+   "expect": "ok",
+   "name": "no_gateway_empty_orders",
+   "pinned_seq": 0,
+   "policy": {
+    "admins": [
+     "it@acme.com"
+    ],
+    "ai": {
+     "budgets": {
+      "frontier_usd_month": 2000,
+      "frontier_usd_user_day": 5
+     },
+     "classes": [
+      "public",
+      "internal",
+      "confidential",
+      "cui"
+     ],
+     "cui_classes": [
+      "cui"
+     ],
+     "deadlines_ms": {
+      "catch_up": 60000,
+      "search": 20000
+     },
+     "default_class": "internal",
+     "device_models": {
+      "allow_digests": [
+       "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      ]
+     },
+     "embedding": {
+      "digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "dims": 768,
+      "model": "nomic-embed-text-v1.5"
+     },
+     "enabled": true,
+     "frontier": {
+      "access": "none"
+     },
+     "frontier_classes": [
+      "public",
+      "internal"
+     ],
+     "map_sha256": "9b79bea3845f49a24ea651851cf40b8d2839a26f3cd4940caf02481f6f5aac92",
+     "models": {
+      "allowed": [],
+      "asksageOnly": false,
+      "denied": [],
+      "lock": false
+     },
+     "order": [],
+     "org_index": false,
+     "phone_order": [
+      "device"
+     ],
+     "redact_for_frontier": [
+      "internal"
+     ],
+     "v": 1,
+     "who": {
+      "groups": [
+       "8f2c41d7-e1"
+      ]
+     }
+    },
+    "apps": [
+     {
+      "device": "a1a1a1a1a1a1a1a1",
+      "host": "ai.acme.com",
+      "name": "AI gateway",
+      "principal": "ai@apps.acme.com",
+      "scope": "all",
+      "type": "ai"
+     }
+    ],
+    "archive": {
+     "device": "e5e5e5e5e5e5e5e5",
+     "host": "archive.acme.internal",
+     "principal": "archive@apps.acme.com",
+     "since": 1794000000
+    },
+    "archive_reviewers": [
+     "rae@acme.com",
+     "rob@acme.com",
+     "rio@acme.com"
+    ],
+    "domains": [
+     "acme.com"
+    ],
+    "expires": 1796592000,
+    "issued": 1794000000,
+    "label": "Acme",
+    "org": "acme",
+    "retention": {
+     "ai": 365,
+     "canvas": 0,
+     "channel": 730,
+     "dm": 365,
+     "files": 365,
+     "group": 365
+    },
+    "seq": 7,
+    "v": 1
+   },
+   "signed": {
+    "chain": [],
+    "map": {
+     "channel_classes": {
+      "ch:c-4b1d000000000001": "confidential"
+     },
+     "excluded_channels": [
+      "ch:c-9e07000000000002"
+     ],
+     "gateways": [],
+     "issued": 1794000000,
+     "org": "acme",
+     "seq": 3,
+     "v": 1,
+     "who_principals": [
+      "ann@acme.com"
+     ]
+    },
+    "sig": "MEYCIQDrheBtCONzU0cPrGMS9Z//jO2fZMnHglkznt0LSRSnhwIhAOpBEfJqvZP8QHPXpjV9PB4mQe1ps4Zb45caRFLGg7N9"
    }
   }
  ],
@@ -10937,6 +13376,11 @@
       "frontier"
      ],
      "org_index": true,
+     "phone_order": [
+      "frontier",
+      "org",
+      "device"
+     ],
      "redact_for_frontier": [
       "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
       "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
@@ -10947,6 +13391,10 @@
       "gggggggggggggggggggggggggggggggg",
       "hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh"
      ],
+     "speech": {
+      "computer_model": "large-v3-turbo",
+      "online": false
+     },
      "v": 1,
      "who": {
       "groups": [
@@ -12717,8 +15165,112 @@
   },
   {
    "enclave": false,
-   "expect": "ai.order must list device, org or frontier, each once",
+   "expect": "ok",
    "name": "order_empty",
+   "policy": {
+    "admins": [
+     "it@acme.com"
+    ],
+    "ai": {
+     "budgets": {
+      "frontier_usd_month": 2000,
+      "frontier_usd_user_day": 5
+     },
+     "classes": [
+      "public",
+      "internal",
+      "confidential",
+      "cui"
+     ],
+     "cui_classes": [
+      "cui"
+     ],
+     "deadlines_ms": {
+      "catch_up": 60000,
+      "search": 20000
+     },
+     "default_class": "internal",
+     "device_models": {
+      "allow_digests": [
+       "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      ]
+     },
+     "embedding": {
+      "digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "dims": 768,
+      "model": "nomic-embed-text-v1.5"
+     },
+     "enabled": true,
+     "frontier": {
+      "access": "none"
+     },
+     "frontier_classes": [
+      "public",
+      "internal"
+     ],
+     "map_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+     "models": {
+      "allowed": [],
+      "asksageOnly": false,
+      "denied": [],
+      "lock": false
+     },
+     "order": [],
+     "org_index": false,
+     "redact_for_frontier": [
+      "internal"
+     ],
+     "v": 1,
+     "who": {
+      "groups": [
+       "8f2c41d7-e1"
+      ]
+     }
+    },
+    "apps": [
+     {
+      "device": "a1a1a1a1a1a1a1a1",
+      "host": "ai.acme.com",
+      "name": "AI gateway",
+      "principal": "ai@apps.acme.com",
+      "scope": "all",
+      "type": "ai"
+     }
+    ],
+    "archive": {
+     "device": "e5e5e5e5e5e5e5e5",
+     "host": "archive.acme.internal",
+     "principal": "archive@apps.acme.com",
+     "since": 1794000000
+    },
+    "archive_reviewers": [
+     "rae@acme.com",
+     "rob@acme.com",
+     "rio@acme.com"
+    ],
+    "domains": [
+     "acme.com"
+    ],
+    "expires": 1796592000,
+    "issued": 1794000000,
+    "label": "Acme",
+    "org": "acme",
+    "retention": {
+     "ai": 365,
+     "canvas": 0,
+     "channel": 730,
+     "dm": 365,
+     "files": 365,
+     "group": 365
+    },
+    "seq": 7,
+    "v": 1
+   }
+  },
+  {
+   "enclave": false,
+   "expect": "ai.order and ai.frontier.access disagree about frontier.",
+   "name": "order_empty_with_frontier_access",
    "policy": {
     "admins": [
      "it@acme.com"
@@ -12785,6 +15337,2550 @@
      "redact_for_frontier": [
       "internal"
      ],
+     "v": 1,
+     "who": {
+      "groups": [
+       "8f2c41d7-e1"
+      ]
+     }
+    },
+    "apps": [
+     {
+      "device": "a1a1a1a1a1a1a1a1",
+      "host": "ai.acme.com",
+      "name": "AI gateway",
+      "principal": "ai@apps.acme.com",
+      "scope": "all",
+      "type": "ai"
+     }
+    ],
+    "archive": {
+     "device": "e5e5e5e5e5e5e5e5",
+     "host": "archive.acme.internal",
+     "principal": "archive@apps.acme.com",
+     "since": 1794000000
+    },
+    "archive_reviewers": [
+     "rae@acme.com",
+     "rob@acme.com",
+     "rio@acme.com"
+    ],
+    "domains": [
+     "acme.com"
+    ],
+    "expires": 1796592000,
+    "issued": 1794000000,
+    "label": "Acme",
+    "org": "acme",
+    "retention": {
+     "ai": 365,
+     "canvas": 0,
+     "channel": 730,
+     "dm": 365,
+     "files": 365,
+     "group": 365
+    },
+    "seq": 7,
+    "v": 1
+   }
+  },
+  {
+   "enclave": false,
+   "expect": "ai.order must list device, org or frontier, each once",
+   "name": "order_four",
+   "policy": {
+    "admins": [
+     "it@acme.com"
+    ],
+    "ai": {
+     "budgets": {
+      "frontier_usd_month": 2000,
+      "frontier_usd_user_day": 5
+     },
+     "classes": [
+      "public",
+      "internal",
+      "confidential",
+      "cui"
+     ],
+     "cui_classes": [
+      "cui"
+     ],
+     "deadlines_ms": {
+      "catch_up": 60000,
+      "search": 20000
+     },
+     "default_class": "internal",
+     "device_models": {
+      "allow_digests": [
+       "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      ]
+     },
+     "embedding": {
+      "digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "dims": 768,
+      "model": "nomic-embed-text-v1.5"
+     },
+     "enabled": true,
+     "frontier": {
+      "access": "either",
+      "personal": {
+       "api_keys": true,
+       "classes": [
+        "public",
+        "internal"
+       ],
+       "oauth": true,
+       "plans": "business",
+       "providers": [
+        "anthropic",
+        "openai"
+       ]
+      }
+     },
+     "frontier_classes": [
+      "public",
+      "internal"
+     ],
+     "map_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+     "models": {
+      "allowed": [],
+      "asksageOnly": false,
+      "denied": [],
+      "lock": false
+     },
+     "order": [
+      "device",
+      "org",
+      "frontier",
+      "device"
+     ],
+     "org_index": false,
+     "redact_for_frontier": [
+      "internal"
+     ],
+     "v": 1,
+     "who": {
+      "groups": [
+       "8f2c41d7-e1"
+      ]
+     }
+    },
+    "apps": [
+     {
+      "device": "a1a1a1a1a1a1a1a1",
+      "host": "ai.acme.com",
+      "name": "AI gateway",
+      "principal": "ai@apps.acme.com",
+      "scope": "all",
+      "type": "ai"
+     }
+    ],
+    "archive": {
+     "device": "e5e5e5e5e5e5e5e5",
+     "host": "archive.acme.internal",
+     "principal": "archive@apps.acme.com",
+     "since": 1794000000
+    },
+    "archive_reviewers": [
+     "rae@acme.com",
+     "rob@acme.com",
+     "rio@acme.com"
+    ],
+    "domains": [
+     "acme.com"
+    ],
+    "expires": 1796592000,
+    "issued": 1794000000,
+    "label": "Acme",
+    "org": "acme",
+    "retention": {
+     "ai": 365,
+     "canvas": 0,
+     "channel": 730,
+     "dm": 365,
+     "files": 365,
+     "group": 365
+    },
+    "seq": 7,
+    "v": 1
+   }
+  },
+  {
+   "enclave": false,
+   "expect": "ai.order must list device, org or frontier, each once",
+   "name": "order_not_text",
+   "policy": {
+    "admins": [
+     "it@acme.com"
+    ],
+    "ai": {
+     "budgets": {
+      "frontier_usd_month": 2000,
+      "frontier_usd_user_day": 5
+     },
+     "classes": [
+      "public",
+      "internal",
+      "confidential",
+      "cui"
+     ],
+     "cui_classes": [
+      "cui"
+     ],
+     "deadlines_ms": {
+      "catch_up": 60000,
+      "search": 20000
+     },
+     "default_class": "internal",
+     "device_models": {
+      "allow_digests": [
+       "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      ]
+     },
+     "embedding": {
+      "digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "dims": 768,
+      "model": "nomic-embed-text-v1.5"
+     },
+     "enabled": true,
+     "frontier": {
+      "access": "either",
+      "personal": {
+       "api_keys": true,
+       "classes": [
+        "public",
+        "internal"
+       ],
+       "oauth": true,
+       "plans": "business",
+       "providers": [
+        "anthropic",
+        "openai"
+       ]
+      }
+     },
+     "frontier_classes": [
+      "public",
+      "internal"
+     ],
+     "map_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+     "models": {
+      "allowed": [],
+      "asksageOnly": false,
+      "denied": [],
+      "lock": false
+     },
+     "order": [
+      1
+     ],
+     "org_index": false,
+     "redact_for_frontier": [
+      "internal"
+     ],
+     "v": 1,
+     "who": {
+      "groups": [
+       "8f2c41d7-e1"
+      ]
+     }
+    },
+    "apps": [
+     {
+      "device": "a1a1a1a1a1a1a1a1",
+      "host": "ai.acme.com",
+      "name": "AI gateway",
+      "principal": "ai@apps.acme.com",
+      "scope": "all",
+      "type": "ai"
+     }
+    ],
+    "archive": {
+     "device": "e5e5e5e5e5e5e5e5",
+     "host": "archive.acme.internal",
+     "principal": "archive@apps.acme.com",
+     "since": 1794000000
+    },
+    "archive_reviewers": [
+     "rae@acme.com",
+     "rob@acme.com",
+     "rio@acme.com"
+    ],
+    "domains": [
+     "acme.com"
+    ],
+    "expires": 1796592000,
+    "issued": 1794000000,
+    "label": "Acme",
+    "org": "acme",
+    "retention": {
+     "ai": 365,
+     "canvas": 0,
+     "channel": 730,
+     "dm": 365,
+     "files": 365,
+     "group": 365
+    },
+    "seq": 7,
+    "v": 1
+   }
+  },
+  {
+   "enclave": false,
+   "expect": "ai.order must list device, org or frontier, each once",
+   "name": "order_missing",
+   "policy": {
+    "admins": [
+     "it@acme.com"
+    ],
+    "ai": {
+     "budgets": {
+      "frontier_usd_month": 2000,
+      "frontier_usd_user_day": 5
+     },
+     "classes": [
+      "public",
+      "internal",
+      "confidential",
+      "cui"
+     ],
+     "cui_classes": [
+      "cui"
+     ],
+     "deadlines_ms": {
+      "catch_up": 60000,
+      "search": 20000
+     },
+     "default_class": "internal",
+     "device_models": {
+      "allow_digests": [
+       "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      ]
+     },
+     "embedding": {
+      "digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "dims": 768,
+      "model": "nomic-embed-text-v1.5"
+     },
+     "enabled": true,
+     "frontier": {
+      "access": "either",
+      "personal": {
+       "api_keys": true,
+       "classes": [
+        "public",
+        "internal"
+       ],
+       "oauth": true,
+       "plans": "business",
+       "providers": [
+        "anthropic",
+        "openai"
+       ]
+      }
+     },
+     "frontier_classes": [
+      "public",
+      "internal"
+     ],
+     "map_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+     "models": {
+      "allowed": [],
+      "asksageOnly": false,
+      "denied": [],
+      "lock": false
+     },
+     "org_index": false,
+     "redact_for_frontier": [
+      "internal"
+     ],
+     "v": 1,
+     "who": {
+      "groups": [
+       "8f2c41d7-e1"
+      ]
+     }
+    },
+    "apps": [
+     {
+      "device": "a1a1a1a1a1a1a1a1",
+      "host": "ai.acme.com",
+      "name": "AI gateway",
+      "principal": "ai@apps.acme.com",
+      "scope": "all",
+      "type": "ai"
+     }
+    ],
+    "archive": {
+     "device": "e5e5e5e5e5e5e5e5",
+     "host": "archive.acme.internal",
+     "principal": "archive@apps.acme.com",
+     "since": 1794000000
+    },
+    "archive_reviewers": [
+     "rae@acme.com",
+     "rob@acme.com",
+     "rio@acme.com"
+    ],
+    "domains": [
+     "acme.com"
+    ],
+    "expires": 1796592000,
+    "issued": 1794000000,
+    "label": "Acme",
+    "org": "acme",
+    "retention": {
+     "ai": 365,
+     "canvas": 0,
+     "channel": 730,
+     "dm": 365,
+     "files": 365,
+     "group": 365
+    },
+    "seq": 7,
+    "v": 1
+   }
+  },
+  {
+   "enclave": false,
+   "expect": "ok",
+   "name": "phone_order_org_frontier",
+   "policy": {
+    "admins": [
+     "it@acme.com"
+    ],
+    "ai": {
+     "budgets": {
+      "frontier_usd_month": 2000,
+      "frontier_usd_user_day": 5
+     },
+     "classes": [
+      "public",
+      "internal",
+      "confidential",
+      "cui"
+     ],
+     "cui_classes": [
+      "cui"
+     ],
+     "deadlines_ms": {
+      "catch_up": 60000,
+      "search": 20000
+     },
+     "default_class": "internal",
+     "device_models": {
+      "allow_digests": [
+       "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      ]
+     },
+     "embedding": {
+      "digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "dims": 768,
+      "model": "nomic-embed-text-v1.5"
+     },
+     "enabled": true,
+     "frontier": {
+      "access": "either",
+      "personal": {
+       "api_keys": true,
+       "classes": [
+        "public",
+        "internal"
+       ],
+       "oauth": true,
+       "plans": "business",
+       "providers": [
+        "anthropic",
+        "openai"
+       ]
+      }
+     },
+     "frontier_classes": [
+      "public",
+      "internal"
+     ],
+     "map_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+     "models": {
+      "allowed": [],
+      "asksageOnly": false,
+      "denied": [],
+      "lock": false
+     },
+     "order": [
+      "device",
+      "org",
+      "frontier"
+     ],
+     "org_index": false,
+     "phone_order": [
+      "org",
+      "frontier"
+     ],
+     "redact_for_frontier": [
+      "internal"
+     ],
+     "v": 1,
+     "who": {
+      "groups": [
+       "8f2c41d7-e1"
+      ]
+     }
+    },
+    "apps": [
+     {
+      "device": "a1a1a1a1a1a1a1a1",
+      "host": "ai.acme.com",
+      "name": "AI gateway",
+      "principal": "ai@apps.acme.com",
+      "scope": "all",
+      "type": "ai"
+     }
+    ],
+    "archive": {
+     "device": "e5e5e5e5e5e5e5e5",
+     "host": "archive.acme.internal",
+     "principal": "archive@apps.acme.com",
+     "since": 1794000000
+    },
+    "archive_reviewers": [
+     "rae@acme.com",
+     "rob@acme.com",
+     "rio@acme.com"
+    ],
+    "domains": [
+     "acme.com"
+    ],
+    "expires": 1796592000,
+    "issued": 1794000000,
+    "label": "Acme",
+    "org": "acme",
+    "retention": {
+     "ai": 365,
+     "canvas": 0,
+     "channel": 730,
+     "dm": 365,
+     "files": 365,
+     "group": 365
+    },
+    "seq": 7,
+    "v": 1
+   }
+  },
+  {
+   "enclave": false,
+   "expect": "ok",
+   "name": "phone_order_empty",
+   "policy": {
+    "admins": [
+     "it@acme.com"
+    ],
+    "ai": {
+     "budgets": {
+      "frontier_usd_month": 2000,
+      "frontier_usd_user_day": 5
+     },
+     "classes": [
+      "public",
+      "internal",
+      "confidential",
+      "cui"
+     ],
+     "cui_classes": [
+      "cui"
+     ],
+     "deadlines_ms": {
+      "catch_up": 60000,
+      "search": 20000
+     },
+     "default_class": "internal",
+     "device_models": {
+      "allow_digests": [
+       "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      ]
+     },
+     "embedding": {
+      "digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "dims": 768,
+      "model": "nomic-embed-text-v1.5"
+     },
+     "enabled": true,
+     "frontier": {
+      "access": "either",
+      "personal": {
+       "api_keys": true,
+       "classes": [
+        "public",
+        "internal"
+       ],
+       "oauth": true,
+       "plans": "business",
+       "providers": [
+        "anthropic",
+        "openai"
+       ]
+      }
+     },
+     "frontier_classes": [
+      "public",
+      "internal"
+     ],
+     "map_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+     "models": {
+      "allowed": [],
+      "asksageOnly": false,
+      "denied": [],
+      "lock": false
+     },
+     "order": [
+      "device",
+      "org",
+      "frontier"
+     ],
+     "org_index": false,
+     "phone_order": [],
+     "redact_for_frontier": [
+      "internal"
+     ],
+     "v": 1,
+     "who": {
+      "groups": [
+       "8f2c41d7-e1"
+      ]
+     }
+    },
+    "apps": [
+     {
+      "device": "a1a1a1a1a1a1a1a1",
+      "host": "ai.acme.com",
+      "name": "AI gateway",
+      "principal": "ai@apps.acme.com",
+      "scope": "all",
+      "type": "ai"
+     }
+    ],
+    "archive": {
+     "device": "e5e5e5e5e5e5e5e5",
+     "host": "archive.acme.internal",
+     "principal": "archive@apps.acme.com",
+     "since": 1794000000
+    },
+    "archive_reviewers": [
+     "rae@acme.com",
+     "rob@acme.com",
+     "rio@acme.com"
+    ],
+    "domains": [
+     "acme.com"
+    ],
+    "expires": 1796592000,
+    "issued": 1794000000,
+    "label": "Acme",
+    "org": "acme",
+    "retention": {
+     "ai": 365,
+     "canvas": 0,
+     "channel": 730,
+     "dm": 365,
+     "files": 365,
+     "group": 365
+    },
+    "seq": 7,
+    "v": 1
+   }
+  },
+  {
+   "enclave": false,
+   "expect": "ai.phone_order must list device, org or frontier, each once",
+   "name": "phone_order_twice",
+   "policy": {
+    "admins": [
+     "it@acme.com"
+    ],
+    "ai": {
+     "budgets": {
+      "frontier_usd_month": 2000,
+      "frontier_usd_user_day": 5
+     },
+     "classes": [
+      "public",
+      "internal",
+      "confidential",
+      "cui"
+     ],
+     "cui_classes": [
+      "cui"
+     ],
+     "deadlines_ms": {
+      "catch_up": 60000,
+      "search": 20000
+     },
+     "default_class": "internal",
+     "device_models": {
+      "allow_digests": [
+       "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      ]
+     },
+     "embedding": {
+      "digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "dims": 768,
+      "model": "nomic-embed-text-v1.5"
+     },
+     "enabled": true,
+     "frontier": {
+      "access": "either",
+      "personal": {
+       "api_keys": true,
+       "classes": [
+        "public",
+        "internal"
+       ],
+       "oauth": true,
+       "plans": "business",
+       "providers": [
+        "anthropic",
+        "openai"
+       ]
+      }
+     },
+     "frontier_classes": [
+      "public",
+      "internal"
+     ],
+     "map_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+     "models": {
+      "allowed": [],
+      "asksageOnly": false,
+      "denied": [],
+      "lock": false
+     },
+     "order": [
+      "device",
+      "org",
+      "frontier"
+     ],
+     "org_index": false,
+     "phone_order": [
+      "org",
+      "org"
+     ],
+     "redact_for_frontier": [
+      "internal"
+     ],
+     "v": 1,
+     "who": {
+      "groups": [
+       "8f2c41d7-e1"
+      ]
+     }
+    },
+    "apps": [
+     {
+      "device": "a1a1a1a1a1a1a1a1",
+      "host": "ai.acme.com",
+      "name": "AI gateway",
+      "principal": "ai@apps.acme.com",
+      "scope": "all",
+      "type": "ai"
+     }
+    ],
+    "archive": {
+     "device": "e5e5e5e5e5e5e5e5",
+     "host": "archive.acme.internal",
+     "principal": "archive@apps.acme.com",
+     "since": 1794000000
+    },
+    "archive_reviewers": [
+     "rae@acme.com",
+     "rob@acme.com",
+     "rio@acme.com"
+    ],
+    "domains": [
+     "acme.com"
+    ],
+    "expires": 1796592000,
+    "issued": 1794000000,
+    "label": "Acme",
+    "org": "acme",
+    "retention": {
+     "ai": 365,
+     "canvas": 0,
+     "channel": 730,
+     "dm": 365,
+     "files": 365,
+     "group": 365
+    },
+    "seq": 7,
+    "v": 1
+   }
+  },
+  {
+   "enclave": false,
+   "expect": "ai.phone_order must list device, org or frontier, each once",
+   "name": "phone_order_unknown",
+   "policy": {
+    "admins": [
+     "it@acme.com"
+    ],
+    "ai": {
+     "budgets": {
+      "frontier_usd_month": 2000,
+      "frontier_usd_user_day": 5
+     },
+     "classes": [
+      "public",
+      "internal",
+      "confidential",
+      "cui"
+     ],
+     "cui_classes": [
+      "cui"
+     ],
+     "deadlines_ms": {
+      "catch_up": 60000,
+      "search": 20000
+     },
+     "default_class": "internal",
+     "device_models": {
+      "allow_digests": [
+       "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      ]
+     },
+     "embedding": {
+      "digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "dims": 768,
+      "model": "nomic-embed-text-v1.5"
+     },
+     "enabled": true,
+     "frontier": {
+      "access": "either",
+      "personal": {
+       "api_keys": true,
+       "classes": [
+        "public",
+        "internal"
+       ],
+       "oauth": true,
+       "plans": "business",
+       "providers": [
+        "anthropic",
+        "openai"
+       ]
+      }
+     },
+     "frontier_classes": [
+      "public",
+      "internal"
+     ],
+     "map_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+     "models": {
+      "allowed": [],
+      "asksageOnly": false,
+      "denied": [],
+      "lock": false
+     },
+     "order": [
+      "device",
+      "org",
+      "frontier"
+     ],
+     "org_index": false,
+     "phone_order": [
+      "cloud"
+     ],
+     "redact_for_frontier": [
+      "internal"
+     ],
+     "v": 1,
+     "who": {
+      "groups": [
+       "8f2c41d7-e1"
+      ]
+     }
+    },
+    "apps": [
+     {
+      "device": "a1a1a1a1a1a1a1a1",
+      "host": "ai.acme.com",
+      "name": "AI gateway",
+      "principal": "ai@apps.acme.com",
+      "scope": "all",
+      "type": "ai"
+     }
+    ],
+    "archive": {
+     "device": "e5e5e5e5e5e5e5e5",
+     "host": "archive.acme.internal",
+     "principal": "archive@apps.acme.com",
+     "since": 1794000000
+    },
+    "archive_reviewers": [
+     "rae@acme.com",
+     "rob@acme.com",
+     "rio@acme.com"
+    ],
+    "domains": [
+     "acme.com"
+    ],
+    "expires": 1796592000,
+    "issued": 1794000000,
+    "label": "Acme",
+    "org": "acme",
+    "retention": {
+     "ai": 365,
+     "canvas": 0,
+     "channel": 730,
+     "dm": 365,
+     "files": 365,
+     "group": 365
+    },
+    "seq": 7,
+    "v": 1
+   }
+  },
+  {
+   "enclave": false,
+   "expect": "ai.phone_order must list device, org or frontier, each once",
+   "name": "phone_order_not_list",
+   "policy": {
+    "admins": [
+     "it@acme.com"
+    ],
+    "ai": {
+     "budgets": {
+      "frontier_usd_month": 2000,
+      "frontier_usd_user_day": 5
+     },
+     "classes": [
+      "public",
+      "internal",
+      "confidential",
+      "cui"
+     ],
+     "cui_classes": [
+      "cui"
+     ],
+     "deadlines_ms": {
+      "catch_up": 60000,
+      "search": 20000
+     },
+     "default_class": "internal",
+     "device_models": {
+      "allow_digests": [
+       "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      ]
+     },
+     "embedding": {
+      "digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "dims": 768,
+      "model": "nomic-embed-text-v1.5"
+     },
+     "enabled": true,
+     "frontier": {
+      "access": "either",
+      "personal": {
+       "api_keys": true,
+       "classes": [
+        "public",
+        "internal"
+       ],
+       "oauth": true,
+       "plans": "business",
+       "providers": [
+        "anthropic",
+        "openai"
+       ]
+      }
+     },
+     "frontier_classes": [
+      "public",
+      "internal"
+     ],
+     "map_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+     "models": {
+      "allowed": [],
+      "asksageOnly": false,
+      "denied": [],
+      "lock": false
+     },
+     "order": [
+      "device",
+      "org",
+      "frontier"
+     ],
+     "org_index": false,
+     "phone_order": "org",
+     "redact_for_frontier": [
+      "internal"
+     ],
+     "v": 1,
+     "who": {
+      "groups": [
+       "8f2c41d7-e1"
+      ]
+     }
+    },
+    "apps": [
+     {
+      "device": "a1a1a1a1a1a1a1a1",
+      "host": "ai.acme.com",
+      "name": "AI gateway",
+      "principal": "ai@apps.acme.com",
+      "scope": "all",
+      "type": "ai"
+     }
+    ],
+    "archive": {
+     "device": "e5e5e5e5e5e5e5e5",
+     "host": "archive.acme.internal",
+     "principal": "archive@apps.acme.com",
+     "since": 1794000000
+    },
+    "archive_reviewers": [
+     "rae@acme.com",
+     "rob@acme.com",
+     "rio@acme.com"
+    ],
+    "domains": [
+     "acme.com"
+    ],
+    "expires": 1796592000,
+    "issued": 1794000000,
+    "label": "Acme",
+    "org": "acme",
+    "retention": {
+     "ai": 365,
+     "canvas": 0,
+     "channel": 730,
+     "dm": 365,
+     "files": 365,
+     "group": 365
+    },
+    "seq": 7,
+    "v": 1
+   }
+  },
+  {
+   "enclave": false,
+   "expect": "ai.phone_order must list device, org or frontier, each once",
+   "name": "phone_order_four",
+   "policy": {
+    "admins": [
+     "it@acme.com"
+    ],
+    "ai": {
+     "budgets": {
+      "frontier_usd_month": 2000,
+      "frontier_usd_user_day": 5
+     },
+     "classes": [
+      "public",
+      "internal",
+      "confidential",
+      "cui"
+     ],
+     "cui_classes": [
+      "cui"
+     ],
+     "deadlines_ms": {
+      "catch_up": 60000,
+      "search": 20000
+     },
+     "default_class": "internal",
+     "device_models": {
+      "allow_digests": [
+       "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      ]
+     },
+     "embedding": {
+      "digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "dims": 768,
+      "model": "nomic-embed-text-v1.5"
+     },
+     "enabled": true,
+     "frontier": {
+      "access": "either",
+      "personal": {
+       "api_keys": true,
+       "classes": [
+        "public",
+        "internal"
+       ],
+       "oauth": true,
+       "plans": "business",
+       "providers": [
+        "anthropic",
+        "openai"
+       ]
+      }
+     },
+     "frontier_classes": [
+      "public",
+      "internal"
+     ],
+     "map_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+     "models": {
+      "allowed": [],
+      "asksageOnly": false,
+      "denied": [],
+      "lock": false
+     },
+     "order": [
+      "device",
+      "org",
+      "frontier"
+     ],
+     "org_index": false,
+     "phone_order": [
+      "org",
+      "device",
+      "frontier",
+      "org"
+     ],
+     "redact_for_frontier": [
+      "internal"
+     ],
+     "v": 1,
+     "who": {
+      "groups": [
+       "8f2c41d7-e1"
+      ]
+     }
+    },
+    "apps": [
+     {
+      "device": "a1a1a1a1a1a1a1a1",
+      "host": "ai.acme.com",
+      "name": "AI gateway",
+      "principal": "ai@apps.acme.com",
+      "scope": "all",
+      "type": "ai"
+     }
+    ],
+    "archive": {
+     "device": "e5e5e5e5e5e5e5e5",
+     "host": "archive.acme.internal",
+     "principal": "archive@apps.acme.com",
+     "since": 1794000000
+    },
+    "archive_reviewers": [
+     "rae@acme.com",
+     "rob@acme.com",
+     "rio@acme.com"
+    ],
+    "domains": [
+     "acme.com"
+    ],
+    "expires": 1796592000,
+    "issued": 1794000000,
+    "label": "Acme",
+    "org": "acme",
+    "retention": {
+     "ai": 365,
+     "canvas": 0,
+     "channel": 730,
+     "dm": 365,
+     "files": 365,
+     "group": 365
+    },
+    "seq": 7,
+    "v": 1
+   }
+  },
+  {
+   "enclave": false,
+   "expect": "ok",
+   "name": "frontier_only_in_phone_order",
+   "policy": {
+    "admins": [
+     "it@acme.com"
+    ],
+    "ai": {
+     "budgets": {
+      "frontier_usd_month": 2000,
+      "frontier_usd_user_day": 5
+     },
+     "classes": [
+      "public",
+      "internal",
+      "confidential",
+      "cui"
+     ],
+     "cui_classes": [
+      "cui"
+     ],
+     "deadlines_ms": {
+      "catch_up": 60000,
+      "search": 20000
+     },
+     "default_class": "internal",
+     "device_models": {
+      "allow_digests": [
+       "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      ]
+     },
+     "embedding": {
+      "digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "dims": 768,
+      "model": "nomic-embed-text-v1.5"
+     },
+     "enabled": true,
+     "frontier": {
+      "access": "either",
+      "personal": {
+       "api_keys": true,
+       "classes": [
+        "public",
+        "internal"
+       ],
+       "oauth": true,
+       "plans": "business",
+       "providers": [
+        "anthropic",
+        "openai"
+       ]
+      }
+     },
+     "frontier_classes": [
+      "public",
+      "internal"
+     ],
+     "map_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+     "models": {
+      "allowed": [],
+      "asksageOnly": false,
+      "denied": [],
+      "lock": false
+     },
+     "order": [
+      "device",
+      "org"
+     ],
+     "org_index": false,
+     "phone_order": [
+      "org",
+      "frontier"
+     ],
+     "redact_for_frontier": [
+      "internal"
+     ],
+     "v": 1,
+     "who": {
+      "groups": [
+       "8f2c41d7-e1"
+      ]
+     }
+    },
+    "apps": [
+     {
+      "device": "a1a1a1a1a1a1a1a1",
+      "host": "ai.acme.com",
+      "name": "AI gateway",
+      "principal": "ai@apps.acme.com",
+      "scope": "all",
+      "type": "ai"
+     }
+    ],
+    "archive": {
+     "device": "e5e5e5e5e5e5e5e5",
+     "host": "archive.acme.internal",
+     "principal": "archive@apps.acme.com",
+     "since": 1794000000
+    },
+    "archive_reviewers": [
+     "rae@acme.com",
+     "rob@acme.com",
+     "rio@acme.com"
+    ],
+    "domains": [
+     "acme.com"
+    ],
+    "expires": 1796592000,
+    "issued": 1794000000,
+    "label": "Acme",
+    "org": "acme",
+    "retention": {
+     "ai": 365,
+     "canvas": 0,
+     "channel": 730,
+     "dm": 365,
+     "files": 365,
+     "group": 365
+    },
+    "seq": 7,
+    "v": 1
+   }
+  },
+  {
+   "enclave": false,
+   "expect": "ai.order and ai.frontier.access disagree about frontier.",
+   "name": "phone_frontier_access_none",
+   "policy": {
+    "admins": [
+     "it@acme.com"
+    ],
+    "ai": {
+     "budgets": {
+      "frontier_usd_month": 2000,
+      "frontier_usd_user_day": 5
+     },
+     "classes": [
+      "public",
+      "internal",
+      "confidential",
+      "cui"
+     ],
+     "cui_classes": [
+      "cui"
+     ],
+     "deadlines_ms": {
+      "catch_up": 60000,
+      "search": 20000
+     },
+     "default_class": "internal",
+     "device_models": {
+      "allow_digests": [
+       "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      ]
+     },
+     "embedding": {
+      "digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "dims": 768,
+      "model": "nomic-embed-text-v1.5"
+     },
+     "enabled": true,
+     "frontier": {
+      "access": "none"
+     },
+     "frontier_classes": [
+      "public",
+      "internal"
+     ],
+     "map_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+     "models": {
+      "allowed": [],
+      "asksageOnly": false,
+      "denied": [],
+      "lock": false
+     },
+     "order": [
+      "device"
+     ],
+     "org_index": false,
+     "phone_order": [
+      "frontier"
+     ],
+     "redact_for_frontier": [
+      "internal"
+     ],
+     "v": 1,
+     "who": {
+      "groups": [
+       "8f2c41d7-e1"
+      ]
+     }
+    },
+    "apps": [
+     {
+      "device": "a1a1a1a1a1a1a1a1",
+      "host": "ai.acme.com",
+      "name": "AI gateway",
+      "principal": "ai@apps.acme.com",
+      "scope": "all",
+      "type": "ai"
+     }
+    ],
+    "archive": {
+     "device": "e5e5e5e5e5e5e5e5",
+     "host": "archive.acme.internal",
+     "principal": "archive@apps.acme.com",
+     "since": 1794000000
+    },
+    "archive_reviewers": [
+     "rae@acme.com",
+     "rob@acme.com",
+     "rio@acme.com"
+    ],
+    "domains": [
+     "acme.com"
+    ],
+    "expires": 1796592000,
+    "issued": 1794000000,
+    "label": "Acme",
+    "org": "acme",
+    "retention": {
+     "ai": 365,
+     "canvas": 0,
+     "channel": 730,
+     "dm": 365,
+     "files": 365,
+     "group": 365
+    },
+    "seq": 7,
+    "v": 1
+   }
+  },
+  {
+   "enclave": true,
+   "expect": "An enclave org cannot use frontier models except through AskSage.",
+   "name": "enclave_frontier_in_phone_order",
+   "policy": {
+    "admins": [
+     "it@acme.com"
+    ],
+    "ai": {
+     "budgets": {
+      "frontier_usd_month": 2000,
+      "frontier_usd_user_day": 5
+     },
+     "classes": [
+      "public",
+      "internal",
+      "confidential",
+      "cui"
+     ],
+     "cui_classes": [
+      "cui"
+     ],
+     "deadlines_ms": {
+      "catch_up": 60000,
+      "search": 20000
+     },
+     "default_class": "internal",
+     "device_models": {
+      "allow_digests": [
+       "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      ]
+     },
+     "embedding": {
+      "digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "dims": 768,
+      "model": "nomic-embed-text-v1.5"
+     },
+     "enabled": true,
+     "frontier": {
+      "access": "org"
+     },
+     "frontier_classes": [
+      "public",
+      "internal"
+     ],
+     "map_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+     "models": {
+      "allowed": [],
+      "asksageOnly": false,
+      "denied": [],
+      "lock": false
+     },
+     "order": [
+      "device"
+     ],
+     "org_index": false,
+     "phone_order": [
+      "org",
+      "frontier"
+     ],
+     "redact_for_frontier": [
+      "internal"
+     ],
+     "v": 1,
+     "who": {
+      "groups": [
+       "8f2c41d7-e1"
+      ]
+     }
+    },
+    "apps": [
+     {
+      "device": "a1a1a1a1a1a1a1a1",
+      "host": "ai.acme.com",
+      "name": "AI gateway",
+      "principal": "ai@apps.acme.com",
+      "scope": "all",
+      "type": "ai"
+     }
+    ],
+    "archive": {
+     "device": "e5e5e5e5e5e5e5e5",
+     "host": "archive.acme.internal",
+     "principal": "archive@apps.acme.com",
+     "since": 1794000000
+    },
+    "archive_reviewers": [
+     "rae@acme.com",
+     "rob@acme.com",
+     "rio@acme.com"
+    ],
+    "domains": [
+     "acme.com"
+    ],
+    "expires": 1796592000,
+    "issued": 1794000000,
+    "label": "Acme",
+    "org": "acme",
+    "retention": {
+     "ai": 365,
+     "canvas": 0,
+     "channel": 730,
+     "dm": 365,
+     "files": 365,
+     "group": 365
+    },
+    "seq": 7,
+    "v": 1
+   }
+  },
+  {
+   "enclave": true,
+   "expect": "ok",
+   "name": "enclave_phone_order_org",
+   "policy": {
+    "admins": [
+     "it@acme.com"
+    ],
+    "ai": {
+     "budgets": {
+      "frontier_usd_month": 2000,
+      "frontier_usd_user_day": 5
+     },
+     "classes": [
+      "public",
+      "internal",
+      "confidential",
+      "cui"
+     ],
+     "cui_classes": [
+      "cui"
+     ],
+     "deadlines_ms": {
+      "catch_up": 60000,
+      "search": 20000
+     },
+     "default_class": "internal",
+     "device_models": {
+      "allow_digests": [
+       "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      ]
+     },
+     "embedding": {
+      "digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "dims": 768,
+      "model": "nomic-embed-text-v1.5"
+     },
+     "enabled": true,
+     "frontier": {
+      "access": "none"
+     },
+     "frontier_classes": [
+      "public",
+      "internal"
+     ],
+     "map_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+     "models": {
+      "allowed": [],
+      "asksageOnly": false,
+      "denied": [],
+      "lock": false
+     },
+     "order": [
+      "device"
+     ],
+     "org_index": false,
+     "phone_order": [
+      "org"
+     ],
+     "redact_for_frontier": [
+      "internal"
+     ],
+     "v": 1,
+     "who": {
+      "groups": [
+       "8f2c41d7-e1"
+      ]
+     }
+    },
+    "apps": [
+     {
+      "device": "a1a1a1a1a1a1a1a1",
+      "host": "ai.acme.com",
+      "name": "AI gateway",
+      "principal": "ai@apps.acme.com",
+      "scope": "all",
+      "type": "ai"
+     }
+    ],
+    "archive": {
+     "device": "e5e5e5e5e5e5e5e5",
+     "host": "archive.acme.internal",
+     "principal": "archive@apps.acme.com",
+     "since": 1794000000
+    },
+    "archive_reviewers": [
+     "rae@acme.com",
+     "rob@acme.com",
+     "rio@acme.com"
+    ],
+    "domains": [
+     "acme.com"
+    ],
+    "expires": 1796592000,
+    "issued": 1794000000,
+    "label": "Acme",
+    "org": "acme",
+    "retention": {
+     "ai": 365,
+     "canvas": 0,
+     "channel": 730,
+     "dm": 365,
+     "files": 365,
+     "group": 365
+    },
+    "seq": 7,
+    "v": 1
+   }
+  },
+  {
+   "enclave": false,
+   "expect": "ok",
+   "name": "speech_empty",
+   "policy": {
+    "admins": [
+     "it@acme.com"
+    ],
+    "ai": {
+     "budgets": {
+      "frontier_usd_month": 2000,
+      "frontier_usd_user_day": 5
+     },
+     "classes": [
+      "public",
+      "internal",
+      "confidential",
+      "cui"
+     ],
+     "cui_classes": [
+      "cui"
+     ],
+     "deadlines_ms": {
+      "catch_up": 60000,
+      "search": 20000
+     },
+     "default_class": "internal",
+     "device_models": {
+      "allow_digests": [
+       "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      ]
+     },
+     "embedding": {
+      "digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "dims": 768,
+      "model": "nomic-embed-text-v1.5"
+     },
+     "enabled": true,
+     "frontier": {
+      "access": "either",
+      "personal": {
+       "api_keys": true,
+       "classes": [
+        "public",
+        "internal"
+       ],
+       "oauth": true,
+       "plans": "business",
+       "providers": [
+        "anthropic",
+        "openai"
+       ]
+      }
+     },
+     "frontier_classes": [
+      "public",
+      "internal"
+     ],
+     "map_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+     "models": {
+      "allowed": [],
+      "asksageOnly": false,
+      "denied": [],
+      "lock": false
+     },
+     "order": [
+      "device",
+      "org",
+      "frontier"
+     ],
+     "org_index": false,
+     "redact_for_frontier": [
+      "internal"
+     ],
+     "speech": {},
+     "v": 1,
+     "who": {
+      "groups": [
+       "8f2c41d7-e1"
+      ]
+     }
+    },
+    "apps": [
+     {
+      "device": "a1a1a1a1a1a1a1a1",
+      "host": "ai.acme.com",
+      "name": "AI gateway",
+      "principal": "ai@apps.acme.com",
+      "scope": "all",
+      "type": "ai"
+     }
+    ],
+    "archive": {
+     "device": "e5e5e5e5e5e5e5e5",
+     "host": "archive.acme.internal",
+     "principal": "archive@apps.acme.com",
+     "since": 1794000000
+    },
+    "archive_reviewers": [
+     "rae@acme.com",
+     "rob@acme.com",
+     "rio@acme.com"
+    ],
+    "domains": [
+     "acme.com"
+    ],
+    "expires": 1796592000,
+    "issued": 1794000000,
+    "label": "Acme",
+    "org": "acme",
+    "retention": {
+     "ai": 365,
+     "canvas": 0,
+     "channel": 730,
+     "dm": 365,
+     "files": 365,
+     "group": 365
+    },
+    "seq": 7,
+    "v": 1
+   }
+  },
+  {
+   "enclave": false,
+   "expect": "ok",
+   "name": "speech_online_false",
+   "policy": {
+    "admins": [
+     "it@acme.com"
+    ],
+    "ai": {
+     "budgets": {
+      "frontier_usd_month": 2000,
+      "frontier_usd_user_day": 5
+     },
+     "classes": [
+      "public",
+      "internal",
+      "confidential",
+      "cui"
+     ],
+     "cui_classes": [
+      "cui"
+     ],
+     "deadlines_ms": {
+      "catch_up": 60000,
+      "search": 20000
+     },
+     "default_class": "internal",
+     "device_models": {
+      "allow_digests": [
+       "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      ]
+     },
+     "embedding": {
+      "digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "dims": 768,
+      "model": "nomic-embed-text-v1.5"
+     },
+     "enabled": true,
+     "frontier": {
+      "access": "either",
+      "personal": {
+       "api_keys": true,
+       "classes": [
+        "public",
+        "internal"
+       ],
+       "oauth": true,
+       "plans": "business",
+       "providers": [
+        "anthropic",
+        "openai"
+       ]
+      }
+     },
+     "frontier_classes": [
+      "public",
+      "internal"
+     ],
+     "map_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+     "models": {
+      "allowed": [],
+      "asksageOnly": false,
+      "denied": [],
+      "lock": false
+     },
+     "order": [
+      "device",
+      "org",
+      "frontier"
+     ],
+     "org_index": false,
+     "redact_for_frontier": [
+      "internal"
+     ],
+     "speech": {
+      "online": false
+     },
+     "v": 1,
+     "who": {
+      "groups": [
+       "8f2c41d7-e1"
+      ]
+     }
+    },
+    "apps": [
+     {
+      "device": "a1a1a1a1a1a1a1a1",
+      "host": "ai.acme.com",
+      "name": "AI gateway",
+      "principal": "ai@apps.acme.com",
+      "scope": "all",
+      "type": "ai"
+     }
+    ],
+    "archive": {
+     "device": "e5e5e5e5e5e5e5e5",
+     "host": "archive.acme.internal",
+     "principal": "archive@apps.acme.com",
+     "since": 1794000000
+    },
+    "archive_reviewers": [
+     "rae@acme.com",
+     "rob@acme.com",
+     "rio@acme.com"
+    ],
+    "domains": [
+     "acme.com"
+    ],
+    "expires": 1796592000,
+    "issued": 1794000000,
+    "label": "Acme",
+    "org": "acme",
+    "retention": {
+     "ai": 365,
+     "canvas": 0,
+     "channel": 730,
+     "dm": 365,
+     "files": 365,
+     "group": 365
+    },
+    "seq": 7,
+    "v": 1
+   }
+  },
+  {
+   "enclave": false,
+   "expect": "ok",
+   "name": "speech_full",
+   "policy": {
+    "admins": [
+     "it@acme.com"
+    ],
+    "ai": {
+     "budgets": {
+      "frontier_usd_month": 2000,
+      "frontier_usd_user_day": 5
+     },
+     "classes": [
+      "public",
+      "internal",
+      "confidential",
+      "cui"
+     ],
+     "cui_classes": [
+      "cui"
+     ],
+     "deadlines_ms": {
+      "catch_up": 60000,
+      "search": 20000
+     },
+     "default_class": "internal",
+     "device_models": {
+      "allow_digests": [
+       "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      ]
+     },
+     "embedding": {
+      "digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "dims": 768,
+      "model": "nomic-embed-text-v1.5"
+     },
+     "enabled": true,
+     "frontier": {
+      "access": "either",
+      "personal": {
+       "api_keys": true,
+       "classes": [
+        "public",
+        "internal"
+       ],
+       "oauth": true,
+       "plans": "business",
+       "providers": [
+        "anthropic",
+        "openai"
+       ]
+      }
+     },
+     "frontier_classes": [
+      "public",
+      "internal"
+     ],
+     "map_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+     "models": {
+      "allowed": [],
+      "asksageOnly": false,
+      "denied": [],
+      "lock": false
+     },
+     "order": [
+      "device",
+      "org",
+      "frontier"
+     ],
+     "org_index": false,
+     "redact_for_frontier": [
+      "internal"
+     ],
+     "speech": {
+      "computer_model": "large-v3-turbo",
+      "online": true
+     },
+     "v": 1,
+     "who": {
+      "groups": [
+       "8f2c41d7-e1"
+      ]
+     }
+    },
+    "apps": [
+     {
+      "device": "a1a1a1a1a1a1a1a1",
+      "host": "ai.acme.com",
+      "name": "AI gateway",
+      "principal": "ai@apps.acme.com",
+      "scope": "all",
+      "type": "ai"
+     }
+    ],
+    "archive": {
+     "device": "e5e5e5e5e5e5e5e5",
+     "host": "archive.acme.internal",
+     "principal": "archive@apps.acme.com",
+     "since": 1794000000
+    },
+    "archive_reviewers": [
+     "rae@acme.com",
+     "rob@acme.com",
+     "rio@acme.com"
+    ],
+    "domains": [
+     "acme.com"
+    ],
+    "expires": 1796592000,
+    "issued": 1794000000,
+    "label": "Acme",
+    "org": "acme",
+    "retention": {
+     "ai": 365,
+     "canvas": 0,
+     "channel": 730,
+     "dm": 365,
+     "files": 365,
+     "group": 365
+    },
+    "seq": 7,
+    "v": 1
+   }
+  },
+  {
+   "enclave": false,
+   "expect": "ai.speech must have online (true or false) and computer_model (tiny, base, small, medium, large-v3 or large-v3-turbo)",
+   "name": "speech_not_object",
+   "policy": {
+    "admins": [
+     "it@acme.com"
+    ],
+    "ai": {
+     "budgets": {
+      "frontier_usd_month": 2000,
+      "frontier_usd_user_day": 5
+     },
+     "classes": [
+      "public",
+      "internal",
+      "confidential",
+      "cui"
+     ],
+     "cui_classes": [
+      "cui"
+     ],
+     "deadlines_ms": {
+      "catch_up": 60000,
+      "search": 20000
+     },
+     "default_class": "internal",
+     "device_models": {
+      "allow_digests": [
+       "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      ]
+     },
+     "embedding": {
+      "digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "dims": 768,
+      "model": "nomic-embed-text-v1.5"
+     },
+     "enabled": true,
+     "frontier": {
+      "access": "either",
+      "personal": {
+       "api_keys": true,
+       "classes": [
+        "public",
+        "internal"
+       ],
+       "oauth": true,
+       "plans": "business",
+       "providers": [
+        "anthropic",
+        "openai"
+       ]
+      }
+     },
+     "frontier_classes": [
+      "public",
+      "internal"
+     ],
+     "map_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+     "models": {
+      "allowed": [],
+      "asksageOnly": false,
+      "denied": [],
+      "lock": false
+     },
+     "order": [
+      "device",
+      "org",
+      "frontier"
+     ],
+     "org_index": false,
+     "redact_for_frontier": [
+      "internal"
+     ],
+     "speech": true,
+     "v": 1,
+     "who": {
+      "groups": [
+       "8f2c41d7-e1"
+      ]
+     }
+    },
+    "apps": [
+     {
+      "device": "a1a1a1a1a1a1a1a1",
+      "host": "ai.acme.com",
+      "name": "AI gateway",
+      "principal": "ai@apps.acme.com",
+      "scope": "all",
+      "type": "ai"
+     }
+    ],
+    "archive": {
+     "device": "e5e5e5e5e5e5e5e5",
+     "host": "archive.acme.internal",
+     "principal": "archive@apps.acme.com",
+     "since": 1794000000
+    },
+    "archive_reviewers": [
+     "rae@acme.com",
+     "rob@acme.com",
+     "rio@acme.com"
+    ],
+    "domains": [
+     "acme.com"
+    ],
+    "expires": 1796592000,
+    "issued": 1794000000,
+    "label": "Acme",
+    "org": "acme",
+    "retention": {
+     "ai": 365,
+     "canvas": 0,
+     "channel": 730,
+     "dm": 365,
+     "files": 365,
+     "group": 365
+    },
+    "seq": 7,
+    "v": 1
+   }
+  },
+  {
+   "enclave": false,
+   "expect": "ai.speech must have online (true or false) and computer_model (tiny, base, small, medium, large-v3 or large-v3-turbo)",
+   "name": "speech_online_text",
+   "policy": {
+    "admins": [
+     "it@acme.com"
+    ],
+    "ai": {
+     "budgets": {
+      "frontier_usd_month": 2000,
+      "frontier_usd_user_day": 5
+     },
+     "classes": [
+      "public",
+      "internal",
+      "confidential",
+      "cui"
+     ],
+     "cui_classes": [
+      "cui"
+     ],
+     "deadlines_ms": {
+      "catch_up": 60000,
+      "search": 20000
+     },
+     "default_class": "internal",
+     "device_models": {
+      "allow_digests": [
+       "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      ]
+     },
+     "embedding": {
+      "digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "dims": 768,
+      "model": "nomic-embed-text-v1.5"
+     },
+     "enabled": true,
+     "frontier": {
+      "access": "either",
+      "personal": {
+       "api_keys": true,
+       "classes": [
+        "public",
+        "internal"
+       ],
+       "oauth": true,
+       "plans": "business",
+       "providers": [
+        "anthropic",
+        "openai"
+       ]
+      }
+     },
+     "frontier_classes": [
+      "public",
+      "internal"
+     ],
+     "map_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+     "models": {
+      "allowed": [],
+      "asksageOnly": false,
+      "denied": [],
+      "lock": false
+     },
+     "order": [
+      "device",
+      "org",
+      "frontier"
+     ],
+     "org_index": false,
+     "redact_for_frontier": [
+      "internal"
+     ],
+     "speech": {
+      "online": "yes"
+     },
+     "v": 1,
+     "who": {
+      "groups": [
+       "8f2c41d7-e1"
+      ]
+     }
+    },
+    "apps": [
+     {
+      "device": "a1a1a1a1a1a1a1a1",
+      "host": "ai.acme.com",
+      "name": "AI gateway",
+      "principal": "ai@apps.acme.com",
+      "scope": "all",
+      "type": "ai"
+     }
+    ],
+    "archive": {
+     "device": "e5e5e5e5e5e5e5e5",
+     "host": "archive.acme.internal",
+     "principal": "archive@apps.acme.com",
+     "since": 1794000000
+    },
+    "archive_reviewers": [
+     "rae@acme.com",
+     "rob@acme.com",
+     "rio@acme.com"
+    ],
+    "domains": [
+     "acme.com"
+    ],
+    "expires": 1796592000,
+    "issued": 1794000000,
+    "label": "Acme",
+    "org": "acme",
+    "retention": {
+     "ai": 365,
+     "canvas": 0,
+     "channel": 730,
+     "dm": 365,
+     "files": 365,
+     "group": 365
+    },
+    "seq": 7,
+    "v": 1
+   }
+  },
+  {
+   "enclave": false,
+   "expect": "ai.speech must have online (true or false) and computer_model (tiny, base, small, medium, large-v3 or large-v3-turbo)",
+   "name": "speech_model_unknown",
+   "policy": {
+    "admins": [
+     "it@acme.com"
+    ],
+    "ai": {
+     "budgets": {
+      "frontier_usd_month": 2000,
+      "frontier_usd_user_day": 5
+     },
+     "classes": [
+      "public",
+      "internal",
+      "confidential",
+      "cui"
+     ],
+     "cui_classes": [
+      "cui"
+     ],
+     "deadlines_ms": {
+      "catch_up": 60000,
+      "search": 20000
+     },
+     "default_class": "internal",
+     "device_models": {
+      "allow_digests": [
+       "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      ]
+     },
+     "embedding": {
+      "digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "dims": 768,
+      "model": "nomic-embed-text-v1.5"
+     },
+     "enabled": true,
+     "frontier": {
+      "access": "either",
+      "personal": {
+       "api_keys": true,
+       "classes": [
+        "public",
+        "internal"
+       ],
+       "oauth": true,
+       "plans": "business",
+       "providers": [
+        "anthropic",
+        "openai"
+       ]
+      }
+     },
+     "frontier_classes": [
+      "public",
+      "internal"
+     ],
+     "map_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+     "models": {
+      "allowed": [],
+      "asksageOnly": false,
+      "denied": [],
+      "lock": false
+     },
+     "order": [
+      "device",
+      "org",
+      "frontier"
+     ],
+     "org_index": false,
+     "redact_for_frontier": [
+      "internal"
+     ],
+     "speech": {
+      "computer_model": "large-v2"
+     },
+     "v": 1,
+     "who": {
+      "groups": [
+       "8f2c41d7-e1"
+      ]
+     }
+    },
+    "apps": [
+     {
+      "device": "a1a1a1a1a1a1a1a1",
+      "host": "ai.acme.com",
+      "name": "AI gateway",
+      "principal": "ai@apps.acme.com",
+      "scope": "all",
+      "type": "ai"
+     }
+    ],
+    "archive": {
+     "device": "e5e5e5e5e5e5e5e5",
+     "host": "archive.acme.internal",
+     "principal": "archive@apps.acme.com",
+     "since": 1794000000
+    },
+    "archive_reviewers": [
+     "rae@acme.com",
+     "rob@acme.com",
+     "rio@acme.com"
+    ],
+    "domains": [
+     "acme.com"
+    ],
+    "expires": 1796592000,
+    "issued": 1794000000,
+    "label": "Acme",
+    "org": "acme",
+    "retention": {
+     "ai": 365,
+     "canvas": 0,
+     "channel": 730,
+     "dm": 365,
+     "files": 365,
+     "group": 365
+    },
+    "seq": 7,
+    "v": 1
+   }
+  },
+  {
+   "enclave": false,
+   "expect": "ai.speech must have online (true or false) and computer_model (tiny, base, small, medium, large-v3 or large-v3-turbo)",
+   "name": "speech_model_prefixed",
+   "policy": {
+    "admins": [
+     "it@acme.com"
+    ],
+    "ai": {
+     "budgets": {
+      "frontier_usd_month": 2000,
+      "frontier_usd_user_day": 5
+     },
+     "classes": [
+      "public",
+      "internal",
+      "confidential",
+      "cui"
+     ],
+     "cui_classes": [
+      "cui"
+     ],
+     "deadlines_ms": {
+      "catch_up": 60000,
+      "search": 20000
+     },
+     "default_class": "internal",
+     "device_models": {
+      "allow_digests": [
+       "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      ]
+     },
+     "embedding": {
+      "digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "dims": 768,
+      "model": "nomic-embed-text-v1.5"
+     },
+     "enabled": true,
+     "frontier": {
+      "access": "either",
+      "personal": {
+       "api_keys": true,
+       "classes": [
+        "public",
+        "internal"
+       ],
+       "oauth": true,
+       "plans": "business",
+       "providers": [
+        "anthropic",
+        "openai"
+       ]
+      }
+     },
+     "frontier_classes": [
+      "public",
+      "internal"
+     ],
+     "map_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+     "models": {
+      "allowed": [],
+      "asksageOnly": false,
+      "denied": [],
+      "lock": false
+     },
+     "order": [
+      "device",
+      "org",
+      "frontier"
+     ],
+     "org_index": false,
+     "redact_for_frontier": [
+      "internal"
+     ],
+     "speech": {
+      "computer_model": "faster-whisper:small"
+     },
+     "v": 1,
+     "who": {
+      "groups": [
+       "8f2c41d7-e1"
+      ]
+     }
+    },
+    "apps": [
+     {
+      "device": "a1a1a1a1a1a1a1a1",
+      "host": "ai.acme.com",
+      "name": "AI gateway",
+      "principal": "ai@apps.acme.com",
+      "scope": "all",
+      "type": "ai"
+     }
+    ],
+    "archive": {
+     "device": "e5e5e5e5e5e5e5e5",
+     "host": "archive.acme.internal",
+     "principal": "archive@apps.acme.com",
+     "since": 1794000000
+    },
+    "archive_reviewers": [
+     "rae@acme.com",
+     "rob@acme.com",
+     "rio@acme.com"
+    ],
+    "domains": [
+     "acme.com"
+    ],
+    "expires": 1796592000,
+    "issued": 1794000000,
+    "label": "Acme",
+    "org": "acme",
+    "retention": {
+     "ai": 365,
+     "canvas": 0,
+     "channel": 730,
+     "dm": 365,
+     "files": 365,
+     "group": 365
+    },
+    "seq": 7,
+    "v": 1
+   }
+  },
+  {
+   "enclave": false,
+   "expect": "ai.speech must have online (true or false) and computer_model (tiny, base, small, medium, large-v3 or large-v3-turbo)",
+   "name": "speech_unknown_field",
+   "policy": {
+    "admins": [
+     "it@acme.com"
+    ],
+    "ai": {
+     "budgets": {
+      "frontier_usd_month": 2000,
+      "frontier_usd_user_day": 5
+     },
+     "classes": [
+      "public",
+      "internal",
+      "confidential",
+      "cui"
+     ],
+     "cui_classes": [
+      "cui"
+     ],
+     "deadlines_ms": {
+      "catch_up": 60000,
+      "search": 20000
+     },
+     "default_class": "internal",
+     "device_models": {
+      "allow_digests": [
+       "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      ]
+     },
+     "embedding": {
+      "digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "dims": 768,
+      "model": "nomic-embed-text-v1.5"
+     },
+     "enabled": true,
+     "frontier": {
+      "access": "either",
+      "personal": {
+       "api_keys": true,
+       "classes": [
+        "public",
+        "internal"
+       ],
+       "oauth": true,
+       "plans": "business",
+       "providers": [
+        "anthropic",
+        "openai"
+       ]
+      }
+     },
+     "frontier_classes": [
+      "public",
+      "internal"
+     ],
+     "map_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+     "models": {
+      "allowed": [],
+      "asksageOnly": false,
+      "denied": [],
+      "lock": false
+     },
+     "order": [
+      "device",
+      "org",
+      "frontier"
+     ],
+     "org_index": false,
+     "redact_for_frontier": [
+      "internal"
+     ],
+     "speech": {
+      "online": true,
+      "provider": "apple"
+     },
      "v": 1,
      "who": {
       "groups": [
@@ -21804,7 +26900,7 @@
   }
  ],
  "recovery_code": [],
- "root_pem": "-----BEGIN CERTIFICATE-----\nMIIBhTCCASugAwIBAgICEAAwCgYIKoZIzj0EAwIwKDEWMBQGA1UEAwwNTHVjaWQg\nTWVldCBDQTEOMAwGA1UECgwFTHVjaWQwHhcNMjUxMTA2MjEyMDAwWhcNMzExMTA1\nMjEyMDAwWjAoMRYwFAYDVQQDDA1MdWNpZCBNZWV0IENBMQ4wDAYDVQQKDAVMdWNp\nZDBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABLWl9+eDylzK//nfm71VKBuxClTp\nq7k+mwtLi1WCgUu2tbp5p05MUoPy5lYLvz4Xqe6kKpN6ys5tEwHReQxVJJ2jRTBD\nMBIGA1UdEwEB/wQIMAYBAf8CAQEwDgYDVR0PAQH/BAQDAgGGMB0GA1UdDgQWBBSF\n2UNLQnYxp+S7vwCef73GnDz6fzAKBggqhkjOPQQDAgNIADBFAiBDKVqR/kA1I2RI\nvR8qVuBdOV7V64qNm+q8lR7+vNemVAIhAMG6I6ItAOWQDpAW2L3tLQgna2rHf+Fx\nOYuG7QcHUOxr\n-----END CERTIFICATE-----\n",
+ "root_pem": "-----BEGIN CERTIFICATE-----\nMIIBhTCCASugAwIBAgICEAAwCgYIKoZIzj0EAwIwKDEWMBQGA1UEAwwNTHVjaWQg\nTWVldCBDQTEOMAwGA1UECgwFTHVjaWQwHhcNMjUxMTA2MjEyMDAwWhcNMzExMTA1\nMjEyMDAwWjAoMRYwFAYDVQQDDA1MdWNpZCBNZWV0IENBMQ4wDAYDVQQKDAVMdWNp\nZDBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABJJAOf/+iEjtrHPuRRNuLtMF2oXt\n94bFJtFbm3nTp0i1dgkdzuXkyj2vZ9g9/O1eggElWy7S8XHDH0Mbrv++nSGjRTBD\nMBIGA1UdEwEB/wQIMAYBAf8CAQEwDgYDVR0PAQH/BAQDAgGGMB0GA1UdDgQWBBQm\nbVM55VOZUMWiC3V4fyKLqII+BDAKBggqhkjOPQQDAgNIADBFAiEAwZqAZuQa/XJn\n0IfF2vkS/k9tSr66l5a+foAVJCxDsG4CIDoO2iTwywp1jl7Uci3ra0QqMGHl+Inp\n8o+TE9c2k6VF\n-----END CERTIFICATE-----\n",
  "signer_policy": {
   "admins": [
    "ann@acme.com"
@@ -21827,7 +26923,7 @@
     "beta.com"
    ]
   },
-  "policy_sig": "MEYCIQDe2D2rtToVfk1IGVwm4ufZxED37Iv8+tosp+c7DT36qAIhALmqanj+ipvqPDjd2ySMOKQ++a/qp2n4hKcTegYybp7a",
+  "policy_sig": "MEUCIBr06Jqa5EuYsR37NWK5LoQthln1OAmrthC2T5Oisr51AiEArmBr7a8wSH5ZGkv9GJg7X4IwJNF3b0d3zr6RYwwNTbo=",
   "sso": {},
   "sso_services": [
    {

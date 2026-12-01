@@ -55,12 +55,15 @@ impl Credential {
     }
 }
 
-/// One call: the system turn, the user turn and the output cap.
+/// One call: the system turn, the user turn and the output cap. `json` asks the backend for JSON output where its
+/// API has a JSON mode (AI-1 R6.4: the OpenAI-compatible `response_format`; Anthropic and Bedrock have none, so the
+/// task's instructions alone ask for JSON there).
 #[derive(Clone, Debug)]
 pub struct Prompt {
     pub system: String,
     pub user: String,
     pub max_output: u64,
+    pub json: bool,
 }
 
 /// What came back; usage when the backend reported it.
@@ -154,6 +157,9 @@ fn bedrock_region(card: &Card, cred: &Credential) -> String {
 fn chat_body(model: &str, p: &Prompt, max_key: &str) -> Vec<u8> {
     let mut v = json!({"model": model, "messages": [{"role": "system", "content": p.system}, {"role": "user", "content": p.user}], "temperature": 0, "stream": false});
     v[max_key] = json!(p.max_output);
+    if p.json {
+        v["response_format"] = json!({"type": "json_object"});
+    }
     v.to_string().into_bytes()
 }
 
@@ -380,7 +386,22 @@ mod tests {
     use crate::ai_gateway_cards::{check_card, testcards::*};
 
     fn prompt() -> Prompt {
-        Prompt { system: "sys".into(), user: "question".into(), max_output: 512 }
+        Prompt { system: "sys".into(), user: "question".into(), max_output: 512, json: false }
+    }
+
+    /// AI-1 R6.4: `json` asks the OpenAI-compatible APIs for JSON output; Anthropic has no JSON mode.
+    #[test]
+    fn json_mode_is_asked_where_the_api_has_it() {
+        let want = Prompt { json: true, ..prompt() };
+        let cred = Credential { api_key: "k".into(), ..Credential::default() };
+        let l = check_card(&org_card("l", "https://vllm.acme.example:8000/v1", &["internal"])).unwrap();
+        let body: Value = serde_json::from_slice(&build(&l, &Credential::default(), &want, 0).unwrap().body).unwrap();
+        assert_eq!(body["response_format"], json!({"type": "json_object"}));
+        let plain: Value = serde_json::from_slice(&build(&l, &Credential::default(), &prompt(), 0).unwrap().body).unwrap();
+        assert!(plain.get("response_format").is_none());
+        let a = check_card(&frontier_card("a", "anthropic", "https://api.anthropic.com/", &["public"])).unwrap();
+        let body: Value = serde_json::from_slice(&build(&a, &cred, &want, 0).unwrap().body).unwrap();
+        assert!(body.get("response_format").is_none());
     }
 
     /// The AWS SigV4 test suite's `get-vanilla` case.

@@ -22,7 +22,10 @@ pub const WHO_TTL_MS: i64 = 5 * 60 * 1000;
 #[derive(Clone, Debug, Default)]
 pub struct Ai {
     pub enabled: bool,
+    /// Computers' route order (R6.1: may be empty, transcription only).
     pub order: Vec<String>,
+    /// R6.1: the iPhone and Android route order; None means `order`.
+    pub phone_order: Option<Vec<String>>,
     pub classes: Vec<String>,
     pub cui_classes: Vec<String>,
     pub default_class: String,
@@ -50,6 +53,7 @@ impl Ai {
         Ok(Ai {
             enabled: ai.get("enabled").and_then(Value::as_bool).unwrap_or(false),
             order: strings(ai.get("order")),
+            phone_order: ai.get("phone_order").map(|v| strings(Some(v))),
             classes: strings(ai.get("classes")),
             cui_classes: strings(ai.get("cui_classes")),
             default_class: ai.get("default_class").and_then(Value::as_str).unwrap_or_default().to_string(),
@@ -72,6 +76,14 @@ impl Ai {
         self.classes.iter().position(|c| c == class)
     }
 
+    /// R6.3: the route order for a kind of device: `phone_order` (else `order`) for a phone, `order` for a computer.
+    pub fn order_for(&self, device: &str) -> &[String] {
+        match (device, &self.phone_order) {
+            ("phone", Some(p)) => p,
+            _ => &self.order,
+        }
+    }
+
     pub fn deadline(&self, key: &str) -> u64 {
         if key == "search" {
             self.deadline_search
@@ -88,6 +100,8 @@ pub struct GatewayEntry {
     pub principal: String,
     pub device: String,
     pub spki: String,
+    /// R6.2: base64 SubjectPublicKeyInfo DER of the gateway's seal key ("" when the map gives none).
+    pub seal: String,
 }
 
 /// What the gateway reads from the AI map (checked by `check_ai_map` against its policy).
@@ -106,7 +120,7 @@ impl AiMap {
         AiMap {
             org: s(map, "org"),
             seq: map.get("seq").and_then(Value::as_i64).unwrap_or(0),
-            gateways: map.get("gateways").and_then(Value::as_array).into_iter().flatten().map(|g| GatewayEntry { url: s(g, "url"), principal: s(g, "principal"), device: s(g, "device"), spki: s(g, "spki") }).collect(),
+            gateways: map.get("gateways").and_then(Value::as_array).into_iter().flatten().map(|g| GatewayEntry { url: s(g, "url"), principal: s(g, "principal"), device: s(g, "device"), spki: s(g, "spki"), seal: s(g, "seal") }).collect(),
             channel_classes: map.get("channel_classes").and_then(Value::as_object).map(|o| o.iter().filter_map(|(k, v)| v.as_str().map(|c| (k.clone(), c.to_string()))).collect()).unwrap_or_default(),
             excluded: strings(map.get("excluded_channels")).into_iter().collect(),
         }
@@ -149,7 +163,12 @@ impl Pair {
 
     /// Whether this gateway (principal and device) is one of the map's gateways.
     pub fn lists_gateway(&self, principal: &str, device: &str) -> bool {
-        self.map.gateways.iter().any(|g| g.principal == principal && g.device == device)
+        self.gateway(principal, device).is_some()
+    }
+
+    /// This gateway's entry in the map.
+    pub fn gateway(&self, principal: &str, device: &str) -> Option<&GatewayEntry> {
+        self.map.gateways.iter().find(|g| g.principal == principal && g.device == device)
     }
 }
 
@@ -353,6 +372,22 @@ mod tests {
         assert!(p.map.excluded.contains("ch:x"));
         assert!(p.covers("ann@acme.example") && !p.covers("eve@other.example"));
         assert!(p.lists_gateway("ai@apps.acme.example", "00112233445566ff"));
+        assert_eq!((p.ai.phone_order.as_ref(), p.ai.order_for("phone"), p.ai.order_for("computer")), (None, &p.ai.order[..], &p.ai.order[..]));
+    }
+
+    /// R6.1 and R6.3: phones use `phone_order` when the policy has one (empty is a real choice), computers `order`.
+    #[test]
+    fn phones_use_phone_order_and_computers_order() {
+        let mut pol = policy(3, &["device", "org"], "none", &[], &[]);
+        pol["ai"]["phone_order"] = json!(["org"]);
+        let p = pair(&"01".repeat(32), pol.clone(), map(1, &[], &[]));
+        assert_eq!(p.ai.order_for("phone"), ["org"]);
+        assert_eq!(p.ai.order_for("computer"), ["device", "org"]);
+        pol["ai"]["phone_order"] = json!([]);
+        pol["ai"]["order"] = json!([]);
+        let empty = pair(&"01".repeat(32), pol, map(1, &[], &[]));
+        assert!(empty.ai.order_for("phone").is_empty() && empty.ai.order_for("computer").is_empty());
+        assert_eq!(empty.ai.phone_order, Some(Vec::new()));
     }
 
     /// 6.2: inside the window both hashes are taken and every request is checked under both pairs; after it only the

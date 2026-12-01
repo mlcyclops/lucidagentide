@@ -91,7 +91,7 @@ struct Rate {
 
 async fn measure(b: &Backends, card: &Card, cred: &Credential, tokens: u64) -> Result<Rate, String> {
     let user = format!("Reply with the word ok, then keep writing about the weather.\n{}", filler(tokens));
-    let first = Prompt { system: "You are a benchmark.".into(), user: user.clone(), max_output: 1 };
+    let first = Prompt { system: "You are a benchmark.".into(), user: user.clone(), max_output: 1, json: false };
     let t = Instant::now();
     let pre = b.complete(card, cred, &first, CALL_TIMEOUT).await?;
     let pre_ms = t.elapsed().as_millis().max(1) as u64;
@@ -110,7 +110,7 @@ pub async fn quality(b: &Backends, card: &Card, cred: &Credential, items: &[Item
     for chunk in items.chunks(parallel.max(1)) {
         let calls = chunk.iter().map(|it| {
             let snippets: Vec<(String, String, bool, String)> = it.snippets.iter().map(|s| (s.id.clone(), s.from.clone(), s.meeting, s.text.clone())).collect();
-            let p = Prompt { system: SYSTEM.into(), user: user_prompt(&it.question, &snippets, &crate::meet_json::token_hex(4)), max_output: 256 };
+            let p = Prompt { system: SYSTEM.into(), user: user_prompt(&it.question, &snippets, &crate::meet_json::token_hex(4)), max_output: 256, json: false };
             async move { b.complete(card, cred, &p, CALL_TIMEOUT).await }
         });
         for (it, r) in chunk.iter().zip(futures_util::future::join_all(calls).await) {
@@ -175,7 +175,7 @@ pub async fn run(b: &Backends, card: &Card, cred: &Credential, files: &[PathBuf]
     if card.org() && card.slots > 1 {
         let started = Instant::now();
         let calls = (0..card.slots).map(|_| {
-            let p = Prompt { system: "You are a benchmark.".into(), user: format!("Write about the weather.\n{}", filler(2048)), max_output: 256 };
+            let p = Prompt { system: "You are a benchmark.".into(), user: format!("Write about the weather.\n{}", filler(2048)), max_output: 256, json: false };
             async move { b.complete(card, cred, &p, CALL_TIMEOUT).await }
         });
         let done = futures_util::future::join_all(calls).await;

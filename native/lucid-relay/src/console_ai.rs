@@ -44,13 +44,19 @@ pub struct Preset {
     pub access: &'static str,
 }
 
-/// The three presets of section 9. The contract names `access` only for "This computer only"; the other two use
-/// `org` (the gateway's frontier cards, no personal accounts), the safest access that still serves `frontier`.
-pub const PRESETS: [Preset; 3] = [
-    Preset { id: "device", label: "This computer only", order: &["device"], access: "none" },
+/// The six "Where AI runs" choices of R6.7, for computers (`order`) and phones (`phone_order`). A choice sets only the
+/// order; `access` is the frontier access it needs at least (`none` without frontier, else `org`): a choice with
+/// frontier is offered only while frontier access is not None.
+pub const PRESETS: [Preset; 6] = [
+    Preset { id: "device-org-frontier", label: "This device first, then org servers, then frontier", order: &["device", "org", "frontier"], access: "org" },
+    Preset { id: "device", label: "This device only", order: &["device"], access: "none" },
     Preset { id: "org-first", label: "Org servers first", order: &["org", "device", "frontier"], access: "org" },
-    Preset { id: "device-org-frontier", label: "This computer, then org servers, then frontier", order: &["device", "org", "frontier"], access: "org" },
+    Preset { id: "online", label: "Online only: org servers, then frontier", order: &["org", "frontier"], access: "org" },
+    Preset { id: "org", label: "Org servers only", order: &["org"], access: "none" },
+    Preset { id: "none", label: "Transcription only (no AI)", order: &[], access: "none" },
 ];
+/// The Phones choice that omits `phone_order` (phones follow `order`).
+pub const SAME_AS_COMPUTERS: &str = "Same as computers";
 pub const DEFAULT_PRESET: &str = "device-org-frontier";
 pub const ADVANCED_ID: &str = "advanced";
 
@@ -58,18 +64,25 @@ pub fn preset(id: &str) -> Option<&'static Preset> {
     PRESETS.iter().find(|p| p.id == id)
 }
 
-/// The preset an `ai` key matches, else "advanced".
+/// The choice an `ai` key's `order` matches, else "advanced" (frontier access is its own setting since R6.7).
 pub fn preset_of(ai: &Value) -> &'static str {
     let order: Vec<&str> = ai.get("order").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
-    let access = ai.get("frontier").and_then(|f| f.get("access")).and_then(Value::as_str).unwrap_or("");
-    PRESETS.iter().find(|p| p.order == order.as_slice() && p.access == access).map_or(ADVANCED_ID, |p| p.id)
+    PRESETS.iter().find(|p| p.order == order.as_slice()).map_or(ADVANCED_ID, |p| p.id)
 }
 
-/// Every key of the `ai` object (1.2), with `local_mcp` (API-1c 10.6, the Settings > AI Local MCP card).
-pub const AI_KEYS: [&str; 18] = [
+/// Every key of the `ai` object (1.2), with `local_mcp` (API-1c 10.6, the Settings > AI Local MCP card) and R6.1's
+/// `phone_order` and `speech`.
+pub const AI_KEYS: [&str; 20] = [
     "v", "enabled", "who", "order", "classes", "cui_classes", "default_class", "frontier_classes", "redact_for_frontier", "frontier", "models",
-    "device_models", "embedding", "deadlines_ms", "budgets", "org_index", "map_sha256", "local_mcp",
+    "device_models", "embedding", "deadlines_ms", "budgets", "org_index", "map_sha256", "local_mcp", "phone_order", "speech",
 ];
+/// R6.7: the words next to the online speech switch, both sides always, and the government profile's addition.
+pub const SPEECH_ONLINE_LABEL: &str = "Speech may use online services (phone speech servers, ElevenLabs voices)";
+pub const SPEECH_ON: &str = "Phones that can't recognize a language themselves send that audio to Apple or Google, and read-aloud voices send caption text to ElevenLabs. Ask each provider whether your organization can turn on privacy controls (for example, no data retention) for its account.";
+pub const SPEECH_OFF: &str = "Phones that can't recognize a language themselves show no captions for that person (the Lucid Captioner can caption them instead), ElevenLabs voices are off, and Meeting Hub's cloud transcription is off.";
+pub const SPEECH_GOVERNMENT: &str = "Turn this on only if your environment allows these services.";
+/// The console's refusal of a gateway seal key (R6.2's words).
+pub const SEAL_BAD: &str = "ai map gateways[].seal must be a P-384 public key";
 /// Every key a console draft may give of the AI map (2); `v`, `org`, `seq` and `issued` are the console's.
 pub const MAP_DRAFT_KEYS: [&str; 4] = ["gateways", "channel_classes", "excluded_channels", "who_principals"];
 /// The optional AI map keys of r6 8.1, carried only when present (a map without them is byte-identical to before).
@@ -103,16 +116,25 @@ pub fn ai_of(current: Option<&Value>, draft: &Value) -> Result<Value, ApiError> 
             if !AI_KEYS.contains(&k.as_str()) || k == "map_sha256" {
                 return Err(ApiError::with("unknown-field", format!("Unknown field: ai.{}.", crate::console_spokes::clean(k))));
             }
+            if k == "phone_order" && v.is_null() {
+                // "Same as computers": phones follow `order`
+                o.remove(k);
+                continue;
+            }
             o.insert(k.clone(), v.clone());
         }
     }
     let id = draft.get("preset").and_then(Value::as_str).unwrap_or(ADVANCED_ID);
     if id != ADVANCED_ID {
-        let p = preset(id).ok_or_else(|| invalid("preset is device, org-first, device-org-frontier or advanced."))?;
+        let p = preset(id).ok_or_else(|| invalid("preset is device-org-frontier, device, org-first, online, org, none or advanced."))?;
         o.insert("order".into(), json!(p.order));
-        let frontier = o.entry("frontier").or_insert_with(|| json!({}));
-        if let Some(f) = frontier.as_object_mut() {
-            f.insert("access".into(), Value::from(p.access));
+        // with frontier in neither order, None is the only frontier access 1.2 takes
+        let has_frontier = |k: &str| o.get(k).and_then(Value::as_array).is_some_and(|a| a.iter().any(|x| x.as_str() == Some("frontier")));
+        if !has_frontier("order") && !has_frontier("phone_order") {
+            let frontier = o.entry("frontier").or_insert_with(|| json!({}));
+            if let Some(f) = frontier.as_object_mut() {
+                f.insert("access".into(), Value::from("none"));
+            }
         }
     }
     let access = o.get("frontier").and_then(|f| f.get("access")).and_then(Value::as_str).unwrap_or("").to_owned();
@@ -319,6 +341,14 @@ pub fn gateway_of(body: &Value) -> Result<Value, ApiError> {
             return Err(invalid("region is 1 to 32 of a-z, 0-9 and -."));
         }
         g["region"] = Value::from(region);
+    }
+    // R6.2: the seal key (`lucid-relay ai seal-key`), which phones need to reach the gateway through the relay
+    let seal = Value::from(s("seal"));
+    if seal.as_str() != Some("") {
+        if !crate::meet_org_policy::seal_key_ok(&seal) {
+            return Err(invalid(SEAL_BAD));
+        }
+        g["seal"] = seal;
     }
     Ok(g)
 }
@@ -645,10 +675,14 @@ mod tests {
 
     #[test]
     fn presets_give_the_exact_order_and_access() {
-        let want: [(&str, &str, Vec<&str>, &str); 3] = [
-            ("device", "This computer only", vec!["device"], "none"),
+        // R6.7: the six choices; from default_ai (access org) a choice without frontier sets access None
+        let want: [(&str, &str, Vec<&str>, &str); 6] = [
+            ("device-org-frontier", "This device first, then org servers, then frontier", vec!["device", "org", "frontier"], "org"),
+            ("device", "This device only", vec!["device"], "none"),
             ("org-first", "Org servers first", vec!["org", "device", "frontier"], "org"),
-            ("device-org-frontier", "This computer, then org servers, then frontier", vec!["device", "org", "frontier"], "org"),
+            ("online", "Online only: org servers, then frontier", vec!["org", "frontier"], "org"),
+            ("org", "Org servers only", vec!["org"], "none"),
+            ("none", "Transcription only (no AI)", vec![], "none"),
         ];
         for (id, label, order, access) in want {
             assert_eq!(preset(id).unwrap().label, label);
@@ -851,6 +885,66 @@ mod tests {
         let p = PendingCode { org: "acme".into(), gen: 1, groups, ask: (1, 7), shown: true };
         assert!(p.confirm("efgh", "4567").is_ok());
         assert_eq!(p.confirm("EFGH", "ABCD").unwrap_err().message, CODE_WRONG);
+    }
+
+    /// R6.7: Phones (`phone_order`, null = same as computers), Speech written in full, frontier only in phone_order
+    /// keeps the frontier access, and a policy built this way passes the relay's own check.
+    #[test]
+    fn phones_and_speech_are_saved() {
+        let current = json!({"v": 1, "order": ["device"], "phone_order": ["org"], "frontier": {"access": "org"}, "speech": {"online": true, "computer_model": "small"}});
+        // Same as computers drops phone_order; the whole speech object is replaced (Automatic omits computer_model)
+        let ai = ai_of(Some(&current), &json!({"preset": "none", "ai": {"phone_order": null, "speech": {"online": false}}})).unwrap();
+        assert!(ai.get("phone_order").is_none());
+        assert_eq!(ai["order"], json!([]));
+        assert_eq!(ai["speech"], json!({"online": false}));
+        assert_eq!(ai["frontier"]["access"], json!("none"));
+        // frontier only on phones keeps org frontier access
+        let phones = ai_of(Some(&current), &json!({"preset": "device", "ai": {"phone_order": ["org", "frontier"], "frontier": {"access": "org"}, "speech": {"online": true, "computer_model": "large-v3-turbo"}}})).unwrap();
+        assert_eq!(phones["phone_order"], json!(["org", "frontier"]));
+        assert_eq!(phones["frontier"]["access"], json!("org"));
+        assert_eq!(phones["speech"], json!({"online": true, "computer_model": "large-v3-turbo"}));
+        assert_eq!(preset_of(&phones), "device");
+        // the result passes 1.2 as revised by R6.1
+        let mut full = default_ai();
+        for (k, v) in phones.as_object().unwrap() {
+            full[k] = v.clone();
+        }
+        full["map_sha256"] = json!("c".repeat(64));
+        let terms = crate::meet_org_policy::SignerTerms::default();
+        assert_eq!(crate::meet_org_policy::check_ai(&full, &terms).map_err(|e| e.to_string()), Ok(()));
+        assert_eq!(ai_of(None, &json!({"ai": {"speech_x": {}}})).unwrap_err().code, "unknown-field");
+    }
+
+    /// The console page carries R6.7's speech words and every choice label verbatim.
+    #[test]
+    fn the_page_has_the_r6_words() {
+        let page = include_str!("../console/app.js");
+        for w in [SPEECH_ONLINE_LABEL, SPEECH_ON, SPEECH_OFF, SPEECH_GOVERNMENT, SAME_AS_COMPUTERS].into_iter().chain(PRESETS.iter().map(|p| p.label)) {
+            assert!(page.contains(w), "app.js lacks {w}");
+        }
+    }
+
+    #[test]
+    fn a_gateway_seal_key_is_checked() {
+        use aws_lc_rs::agreement::{EphemeralPrivateKey, ECDH_P384};
+        let key = EphemeralPrivateKey::generate(&ECDH_P384, &aws_lc_rs::rand::SystemRandom::new()).unwrap();
+        let mut der = vec![0x30, 0x76, 0x30, 0x10, 0x06, 0x07, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01, 0x06, 0x05, 0x2b, 0x81, 0x04, 0x00, 0x22, 0x03, 0x62, 0x00];
+        der.extend_from_slice(key.compute_public_key().unwrap().as_ref());
+        let seal = crate::meet_json::b64(&der);
+        let base = json!({"url": "https://ai.acme.example:8443", "principal": "ai@apps.acme.example", "device": "0123456789abcdef", "spki": "a".repeat(64)});
+        let with = |s: &str| {
+            let mut b = base.clone();
+            b["seal"] = json!(s);
+            gateway_of(&b)
+        };
+        assert!(gateway_of(&base).unwrap().get("seal").is_none());
+        assert_eq!(with("").unwrap().get("seal"), None);
+        assert_eq!(with(&seal).unwrap()["seal"], json!(&seal));
+        let short = crate::meet_json::b64(&der[..100]);
+        for bad in [&seal[4..], "not base64!", short.as_str()] {
+            let e = with(bad).unwrap_err();
+            assert_eq!((e.code, e.message.as_str()), ("invalid", SEAL_BAD), "{bad}");
+        }
     }
 
     #[test]
