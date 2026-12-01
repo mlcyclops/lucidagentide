@@ -41,11 +41,22 @@ import { buildCabin, CABIN_WING_X } from "./kgw_cabin.ts";
 import { buildGators } from "./kgw_gators.ts";
 import { nearestStation, type KgwStationId } from "./kgw_interact.ts";
 import {
-  BODY_R, canPlace, hash01, LAKE, resolveBody, stepToward, type KgwEgg, type KgwFlow, type KgwForest, type KgwPlace, type KgwSave, type Vec3,
+  BODY_R, canPlace, hash01, ISLAND, islandShore, LAKE, resolveBody, stepToward, type KgwEgg, type KgwFlow, type KgwForest, type KgwPlace, type KgwSave, type Vec3,
 } from "./kgw_model.ts";
-import type { KgwCabin, KgwPart, KgwSurfaceKind } from "./kgw_parts.ts";
+import type { KgwCabin, KgwCabinStyle, KgwPart, KgwSurfaceKind } from "./kgw_parts.ts";
+import type { KgwLoadLevel } from "./kgw_load.ts";
+import { createFirePit, type KgwFirePit } from "./kgw_firepit.ts"; // P-WORLDS.KG7 (ADR-0713)
+import { createFishingGfx, type KgwFishingGfx } from "./kgw_fishing_gfx.ts";
+import { createIsland, type KgwIsland } from "./kgw_island.ts"; // P-WORLDS.KG6 (ADR-0712)
+import { buildPalms, type KgwPalms } from "./kgw_palms.ts";
 import type { WorldFigure, WorldKit } from "./viz_world_api.ts";
 import type { MiniActivity } from "./viz_mini_look.ts";
+
+/** P-WORLDS.KG7: the Grove's spots outside the cabin. */
+export type KgwOutdoorSpot = "fire" | "fish";
+
+/** The flora (bark, leaf cards, grass) a cabin style grows: the island's tropical green is Florida's. */
+const floraStyle = (s: KgwCabinStyle): "florida" | "ozarks" => (s === "ozarks" ? "ozarks" : "florida");
 
 /** The surface a borrowed figure needs here: a world figure or the built-in anime one (same shape). */
 export type KgwFigure = Pick<WorldFigure, "group" | "setActivity" | "setIntensity" | "setState" | "update" | "dispose"> & {
@@ -75,6 +86,8 @@ export interface KgwSceneEvents {
   onStation(id: KgwStationId): void;
   /** The avatar came to a station's stand spot or left it (fires only on a change). */
   onNear(id: KgwStationId | null): void;
+  /** P-WORLDS.KG7 (ADR-0713): the fire pit or the dock was clicked in the Grove. */
+  onOutdoor(spot: KgwOutdoorSpot): void;
   /** The context was lost: the view shows its error state. */
   onLost(): void;
 }
@@ -121,6 +134,21 @@ export interface KgwSceneHandle {
   stationPoint(id: KgwStationId): { x: number; y: number } | null;
   /** P-WORLDS.KG5: the cabin's frames, each with the aspect and pixel size a picture for it is made at. */
   frameSlots(): { id: KgwStationId; aspect: number; px: { w: number; h: number } }[];
+  /** P-WORLDS.KG8 (ADR-0714): draw lighter while the machine is busy (kgw_load.ts): 1 drops bloom, caps 30 fps and a
+   *  pixel ratio of 1; 2 also renders at 0.75 and caps 20 fps. 0 puts the tier's own settings back. */
+  setLoad(level: KgwLoadLevel): void;
+  /** P-WORLDS.KG7 (ADR-0713): the avatar goes outside (the Grove) to a spot, facing `yaw`, doing `act` (meditate reads
+   *  as sitting by the fire), the camera flying to frame it when `camera` is given; null brings it home to the porch. */
+  goOut(at: { pos: Vec3; yaw: number; act: MiniActivity; camera?: { from: Vec3; to: Vec3 } } | null): void;
+  /** P-WORLDS.KG7: where the avatar goes for a spot: the fire pit's lake-side seat facing the flames, or the end of
+   *  the dock facing the water; with a camera that frames it from behind. */
+  spot(which: KgwOutdoorSpot): { pos: Vec3; yaw: number; camera: { from: Vec3; to: Vec3 } };
+  /** P-WORLDS.KG7: light the fire pit or put it out. */
+  fire(on: boolean): void;
+  fireLit(): boolean;
+  /** P-WORLDS.KG7: the fishing graphics (line, bobber, ripples, predators) and the rod in the avatar's hands. */
+  fishGfx(): KgwFishingGfx;
+  setRod(on: boolean): void;
   /** Read-only, for the demo probe: screen points of leaves, eggs, the chest, the avatar, placed items. */
   probe(): KgwProbe;
   resize(): void;
@@ -150,6 +178,13 @@ export interface KgwProbe {
   near: KgwStationId | null;
   /** P-WORLDS.KG3: how many times the wall bell was rung. */
   bell: number;
+  /** P-WORLDS.KG7: the avatar outside (where, doing what) or null, and the fire pit's state. */
+  outdoor: { x: number; y: number; z: number; act: MiniActivity } | null;
+  fire: { lit: boolean; heat: number; crackle: boolean };
+  /** P-WORLDS.KG6: the scene was built as the island (sea, pier, palms) rather than the lake. */
+  island: boolean;
+  /** The fire pit's and the dock's end's screen points (Grove clicks there go outside). */
+  spots: { fire: { x: number; y: number; on: boolean }; fish: { x: number; y: number; on: boolean } };
   /** P-WORLDS.KG4: leaves growing in after a crafting commit now, and every leaf celebrate() was given so far. */
   sprout: { growing: number; total: number };
   /** P-WORLDS.KG5: each frame's pictures as the scene shows them (the picture on screen now for the digital frame). */
@@ -169,6 +204,9 @@ const UP = new THREE.Vector3(0, 1, 0);
 /** An ellipse (world x/z) around the house: the cabin and its chimney, the workshop wing out to its eaves, the porch
  *  and steps; it covers their corners with a margin for a root's sway. */
 const HOUSE = { cx: (CABIN_WING_X + 0.35 - 3.9) / 2, cz: 1.05, rx: 9.4, rz: 6.8 };
+/** P-WORLDS.KG7 (ADR-0713): the fire pit in the front yard, left of the path to the dock, clear of the house and trees. */
+const FIRE_AT = new THREE.Vector3(-5.6, 0, 8.4);
+const FIRE_CLEAR = 2.8;
 /** < 1 inside HOUSE, 1 on its edge. */
 function houseQ(x: number, z: number): number {
   return Math.hypot((x - HOUSE.cx) / HOUSE.rx, (z - HOUSE.cz) / HOUSE.rz);
@@ -636,20 +674,30 @@ export function mountKgwScene(host: HTMLElement, init: KgwSceneInit, ev: KgwScen
 
   // ---- the ground with the lake cut out: a procedural forest floor (moss, grass, leaf litter under the crowns, wet mud
   // and a dark bank at the waterline, a trodden path from the porch to the dock)
-  const groundShape = new THREE.Shape();
-  groundShape.absarc(0, 0, 170, 0, TAU, false);
-  const hole = new THREE.Path();
-  hole.absellipse(LAKE.cx, -LAKE.cz, LAKE.rx, LAKE.rz, 0, TAU, true, 0);
-  groundShape.holes.push(hole);
-  const groundMat = groundMaterial(init.tier);
-  const ground = new THREE.Mesh(keepG(new THREE.ShapeGeometry(groundShape, 64).rotateX(-Math.PI / 2)), keepM(groundMat.material));
-  scene.add(ground);
-  const lake = createLakeWater({
-    lake: LAKE, waterY: WATER_Y, tier: init.tier, reflector: o.reflector,
-    width: Math.max(1, host.clientWidth) * renderer.getPixelRatio(), height: Math.max(1, host.clientHeight) * renderer.getPixelRatio(),
-    moonDir, moonColor: new THREE.Color("#b8c8ff"), skyHorizon: new THREE.Color(0.045, 0.066, 0.12), skyZenith: new THREE.Color(0.003, 0.006, 0.02),
-  });
-  scene.add(lake.mesh);
+  // P-WORLDS.KG6 (ADR-0712): the Island style has its own ground, sea, pier and mountains instead (kgw_island.ts); a
+  // change to or from it remounts the scene, so this branch is fixed for the scene's life
+  const islandStyle = save.style === "island";
+  let groundMat: ReturnType<typeof groundMaterial> | null = null;
+  let lake: ReturnType<typeof createLakeWater> | null = null;
+  let island: KgwIsland | null = null;
+  if (!islandStyle) {
+    const groundShape = new THREE.Shape();
+    groundShape.absarc(0, 0, 170, 0, TAU, false);
+    const hole = new THREE.Path();
+    hole.absellipse(LAKE.cx, -LAKE.cz, LAKE.rx, LAKE.rz, 0, TAU, true, 0);
+    groundShape.holes.push(hole);
+    groundMat = groundMaterial(init.tier);
+    scene.add(new THREE.Mesh(keepG(new THREE.ShapeGeometry(groundShape, 64).rotateX(-Math.PI / 2)), keepM(groundMat.material)));
+    lake = createLakeWater({
+      lake: LAKE, waterY: WATER_Y, tier: init.tier, reflector: o.reflector,
+      width: Math.max(1, host.clientWidth) * renderer.getPixelRatio(), height: Math.max(1, host.clientHeight) * renderer.getPixelRatio(),
+      moonDir, moonColor: new THREE.Color("#b8c8ff"), skyHorizon: new THREE.Color(0.045, 0.066, 0.12), skyZenith: new THREE.Color(0.003, 0.006, 0.02),
+    });
+    scene.add(lake.mesh);
+  } else {
+    island = createIsland({ tier: init.tier, motion, moonDir, moonColor: new THREE.Color("#b8c8ff"), fogColor: new THREE.Color(FOG_COLOR) });
+    scene.add(island.group);
+  }
 
   // ---- mist: two thin drifting layers low over the lake and its banks, moonlit, thinning with height and toward the
   // trees (full tier and up; a soft, cheap stand-in for volumetric fog)
@@ -684,11 +732,11 @@ void main() {
       mist.add(m);
     }
   }
-  scene.add(mist);
+  if (!islandStyle) scene.add(mist); // KG6: the island has the sea, not the lake's mist
 
   // ---- the shore's furniture: a dock with a lantern, stepping stones from the porch, lily pads, cattails, a treeline
   const decor = new THREE.Group();
-  scene.add(decor);
+  if (!islandStyle) scene.add(decor); // KG6: the island brings its own pier, rocks and jungle
   const plank = keepM(detailMaterial("#7a6047", "wood", init.tier));
   const dark = keepM(detailMaterial("#3f3125", "wood", init.tier));
   {
@@ -697,7 +745,7 @@ void main() {
     for (let z = z0; z < z1; z += 0.34) parts.push(new THREE.BoxGeometry(1.7, 0.07, 0.3).translate(0, 0.32, z + 0.15));
     const dockG = kit.merge(parts);
     parts.forEach((g) => g.dispose());
-    if (dockG) decor.add(new THREE.Mesh(keepG(dockG), plank));
+    if (dockG) { const dock = new THREE.Mesh(keepG(dockG), plank); dock.userData.kgwOutdoor = "fish"; decor.add(dock); } // KG7: a click fishes
     const posts: THREE.BufferGeometry[] = [];
     for (const z of [z0 + 0.3, (z0 + z1) / 2, z1 - 0.2]) for (const x of [-0.8, 0.8]) posts.push(new THREE.CylinderGeometry(0.08, 0.09, 1.1, 6).translate(x, -0.1, z));
     posts.push(new THREE.CylinderGeometry(0.05, 0.05, 1.5, 6).translate(0.8, 1.05, z1 - 0.2));
@@ -812,7 +860,7 @@ void main() {
   let near: KgwStationId | null = null;
   let gators: KgwPart | null = null;
   const syncGators = (): void => {
-    if (save.gators && !gators) { gators = buildGators(kit, { tier: init.tier, count: 4, lake: LAKE, waterY: WATER_Y, seed: 5 }); scene.add(gators.group); }
+    if (save.gators && !gators && !islandStyle) { gators = buildGators(kit, { tier: init.tier, count: 4, lake: LAKE, waterY: WATER_Y, seed: 5 }); scene.add(gators.group); }
     if (!save.gators && gators) { scene.remove(gators.group); gators.dispose(); gators = null; }
   };
   syncGators();
@@ -820,7 +868,7 @@ void main() {
 
   // ---- flora: the bark, the banyan leaf clusters and the grass share one wind clock and the moon/cabin lights
   const warmPos = new THREE.Vector3(0, 1.6, 0.6), warmColor = new THREE.Color("#ffa055");
-  let flora = createFlora({ tier: init.tier, style: save.style, hue: save.hue });
+  let flora = createFlora({ tier: init.tier, style: floraStyle(save.style), hue: save.hue });
   flora.setLights(moonDir, warmPos, warmColor);
   let grass: THREE.InstancedMesh | null = null;
   const grassCount = init.tier === "minimal" ? 0 : init.tier === "reduced" ? 900 : init.tier === "full" ? 2400 : 4200;
@@ -841,6 +889,8 @@ void main() {
       if (Math.abs(x) < 4.1 && z > -3.3 && z < 5.6) continue; // the cabin, its porch and steps
       if (x > 0 && x < CABIN_WING_X + 0.6 && z > -3.4 && z < 3.4) continue; // the workshop wing and its eaves
       if (Math.abs(x) < 1.2 && z > 5 && z < LAKE.cz - LAKE.rz + 0.5) continue; // the path to the dock
+      if (Math.hypot(x - FIRE_AT.x, z - FIRE_AT.z) < FIRE_CLEAR) continue; // the fire pit's clearing (KG7)
+      if (islandStyle && islandShore(x, z) < ISLAND.beachWidth + 5) continue; // KG6: no tufts on the sand (it fades to grass past the beach) or in the sea
       if (lq > 1.6 && rnd() < 0.55) continue; // thinner away from the water
       p.set(x, 0, z);
       q.setFromAxisAngle(UP, rnd() * TAU);
@@ -853,14 +903,36 @@ void main() {
   }
   buildGrass();
 
+  // ---- P-WORLDS.KG7 (ADR-0713): the fire pit in the yard (rebuilt with the cabin style); its meshes pick as the
+  // "fire" spot, the dock's as "fish"
+  let firePit: KgwFirePit = createFirePit({ tier: init.tier, style: save.style });
+  const placeFirePit = (): void => {
+    firePit.group.position.copy(FIRE_AT);
+    firePit.group.traverse((x) => { x.userData.kgwOutdoor = "fire"; });
+    scene.add(firePit.group);
+  };
+  placeFirePit();
+  // the fishing line, bobber, ripples and predators (KG7); the rod follows the avatar's hands while fishing
+  const fishGfx: KgwFishingGfx = createFishingGfx(scene, { tier: init.tier, style: save.style, water: islandStyle ? ISLAND.seaY : WATER_Y });
+  let rodOn = false;
+  const rodButt = new THREE.Vector3(), rodTip = new THREE.Vector3();
+
   let avatar: KgwFigure | null = null;
   // face: the yaw to turn to once the walk ends (a station's), else null
   const av = { x: 0, z: 0, yaw: 0, tx: 0, tz: 0, walking: false, keyX: 0, keyZ: 0, moving: false, face: null as number | null };
   // the waypoints after the current target (x, z pairs), from routeTo; `routeAt` is the next one's index
   const route: number[] = [];
   let routeAt = 0;
+  // P-WORLDS.KG7 (ADR-0713): the avatar outside the cabin, at a seat by the fire pit or the end of the dock (the
+  // Grove only); null: home on the porch
+  let outdoor: { x: number; y: number; z: number; yaw: number; act: MiniActivity } | null = null;
   const placeAvatar = (): void => {
     if (!avatar) return;
+    if (outdoor) {
+      avatar.group.position.set(outdoor.x, outdoor.y, outdoor.z);
+      avatar.group.rotation.y = outdoor.yaw;
+      return;
+    }
     avatar.group.position.set(av.x, cabin.floorY, av.z);
     avatar.group.rotation.y = av.yaw;
   };
@@ -972,9 +1044,11 @@ void main() {
     return m;
   };
 
+  let palms: KgwPalms | null = null; // P-WORLDS.KG6: the island's palms, rebuilt with the grove
   const clearGrove = (): void => {
     for (const r of revealed.values()) { r.part.dispose(); }
     revealed.clear();
+    palms?.dispose(); palms = null; // KG6 (the vein material it was given is the grove's and goes below)
     grove.traverse((x) => { if (x instanceof THREE.InstancedMesh) x.dispose(); }); // frees their instance buffers
     grove.clear();
     for (const g of groveGeos) g.dispose();
@@ -993,7 +1067,14 @@ void main() {
     const veinParts: THREE.BufferGeometry[] = [];
     const vineParts: THREE.BufferGeometry[] = [];
     let seedN = 0;
-    for (const t of f.trees) {
+    // P-WORLDS.KG6 (ADR-0712): on the island the palms (trunks, fronds, coconuts, glowing lianas) replace every banyan
+    // part below (bark, limbs, veins, vines, ground and prop roots, leaf cards, moss); the glowing leaves stay shared
+    const banyan: Pick<KgwForest, "trees" | "limbs" | "veins" | "roots"> = islandStyle ? { trees: [], limbs: [], veins: [], roots: [] } : f;
+    if (islandStyle) {
+      palms = buildPalms(f, { tier: init.tier, tubular: T, radial: R, veinMaterial: veinMaterial(0.16, 1.9), hue: save.hue });
+      grove.add(palms.group);
+    }
+    for (const t of banyan.trees) {
       const parts: THREE.BufferGeometry[] = [];
       const base = v3(t.base), top = v3(t.top);
       // A banyan trunk is many fused roots: strands from a ring on the ground twisting up to the crown.
@@ -1013,7 +1094,7 @@ void main() {
         const rootPts = [pts[0]!.clone().setY(0.25), pts[0]!.clone().addScaledVector(out, 1.4).setY(0.18), pts[0]!.clone().addScaledVector(out, 2.8 + hash01(`${t.root}r${s}`, 2) * 1.6).setY(-0.15)];
         parts.push(taperTube(new THREE.CatmullRomCurve3(rootPts), Math.max(4, T - 4), R, 0.3, 0.06, true));
       }
-      for (const l of f.limbs) {
+      for (const l of banyan.limbs) {
         if (l.tree !== t.index) continue;
         const a = v3(l.from), b = v3(l.to);
         const curve = limbCurve(a, b, 0.1);
@@ -1026,7 +1107,7 @@ void main() {
         }), false, "centripetal");
         veinParts.push(veinTube(back, T, 4, 0.03 + r0 * 0.06, 0.022, hash01(l.child, 9)));
       }
-      for (const r of f.roots) {
+      for (const r of banyan.roots) {
         if (f.leaves.get(r.leaf)?.tree !== t.index) continue;
         // a banyan's aerial root: a thin, slightly wandering cord from the limb that thickens into a pillar where it
         // has rooted, then splays into a few short feet
@@ -1058,7 +1139,7 @@ void main() {
     }
     // Veins between leaves that are not parent and child: vines within a tree, ground roots between trees.
     const pairs = new Map<string, number>();
-    for (const v of f.veins) {
+    for (const v of banyan.veins) {
       if (v.kind === "limb") continue;
       const la = f.leaves.get(v.a)!, lb = f.leaves.get(v.b)!;
       if (v.kind === "vine") {
@@ -1125,10 +1206,10 @@ void main() {
     const all = [...f.leaves.values()];
     const perLimb = o.foliage + 2;
     const crownCards = init.tier === "minimal" ? 6 : 16;
-    const foliage = new THREE.InstancedMesh(flora.leafGeometry, flora.leaves, Math.max(1, f.limbs.length * perLimb + f.trees.length * crownCards));
+    const foliage = new THREE.InstancedMesh(flora.leafGeometry, flora.leaves, Math.max(1, banyan.limbs.length * perLimb + banyan.trees.length * crownCards));
     const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), p = new THREE.Vector3(), e = new THREE.Euler();
     let fi = 0;
-    for (const l of f.limbs) {
+    for (const l of banyan.limbs) {
       if (l.from === f.trees[l.tree]!.top) continue; // the crown root's own limb is the trunk's top
       const dx = l.to[0] - l.from[0], dz = l.to[2] - l.from[2];
       const yaw = Math.atan2(dx, dz);
@@ -1142,7 +1223,7 @@ void main() {
         foliage.setMatrixAt(fi++, m4.compose(p, q, s.set(sc, sc, sc)));
       }
     }
-    for (const t of f.trees) {
+    for (const t of banyan.trees) {
       for (let k = 0; k < crownCards; k++) {
         const a = (k / crownCards) * TAU + hash01(t.root, 130 + k), r = t.crown * (0.15 + hash01(t.root, 140 + k) * 0.35);
         p.set(t.top[0] + Math.sin(a) * r, t.top[1] + 0.4 + hash01(t.root, 150 + k) * 1.2, t.top[2] + Math.cos(a) * r);
@@ -1426,6 +1507,7 @@ void main() {
     if (next === mode) return;
     mode = next;
     focused = null;
+    outdoor = null; // P-WORLDS.KG7: a mode change brings the avatar home
     cabin.setCutaway(next === "cabin");
     if (next === "cabin") {
       selected = null; highlight(null);
@@ -1502,6 +1584,14 @@ void main() {
     for (const hit of ray.intersectObjects([...revealed.values()].map((r) => r.group), true)) if (typeof hit.object.userData.kgwEgg === "string") return hit.object.userData.kgwEgg;
     return null;
   };
+  /** P-WORLDS.KG7: the fire pit or the dock under the ray (the Grove's two spots outside the cabin). */
+  const pickOutdoor = (): KgwOutdoorSpot | null => {
+    for (const h of ray.intersectObjects([firePit.group, island ? island.group : decor], true)) {
+      const s = h.object.userData.kgwOutdoor;
+      if (s === "fire" || s === "fish") return s;
+    }
+    return null;
+  };
   const pickSurface = (): { point: THREE.Vector3; kind: KgwSurfaceKind } | null => {
     // the front sills hide with the front wall in the Cabin's cutaway, so nothing may be set on them
     const hit = ray.intersectObjects(cabin.surfaces.filter((s) => !s.userData.kgwCutaway), false)[0];
@@ -1540,6 +1630,7 @@ void main() {
       const egg = pickEgg();
       if (egg) { ev.onEgg(egg); return; }
       const leaf = pickLeaf();
+      if (!leaf) { const spot = pickOutdoor(); if (spot) { ev.onOutdoor(spot); return; } } // KG7
       ev.onLeaf(leaf);
       return;
     }
@@ -1587,7 +1678,7 @@ void main() {
     }
     const egg = pickEgg();
     const leaf = egg ? null : pickLeaf();
-    canvas.style.cursor = egg || leaf ? "pointer" : "grab";
+    canvas.style.cursor = egg || leaf || pickOutdoor() ? "pointer" : "grab";
     if (leaf !== hovered) { hovered = leaf; highlight(selected); }
     ev.onHover(leaf, hoverAt.x, hoverAt.y);
   };
@@ -1626,7 +1717,9 @@ void main() {
 
   // ---- the loop
   let raf = 0, last = performance.now(), acc = 0, frames = 0, lost = false;
-  const frameMs = 1000 / o.fps;
+  let frameMs = 1000 / o.fps; // P-WORLDS.KG8: setLoad lowers the cap while the machine is busy
+  let loadLevel: KgwLoadLevel = 0;
+  const basePixelRatio = renderer.getPixelRatio();
   const t0 = performance.now();
   const tmpV = new THREE.Vector3();
   const flyEase = (t: number): number => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
@@ -1635,6 +1728,7 @@ void main() {
 
   function stepAvatar(dt: number): void {
     if (!avatar) return;
+    if (outdoor) { placeAvatar(); return; } // P-WORLDS.KG7: sitting by the fire or fishing; no walking
     let moving = false;
     if (mode === "cabin" && !carry && (walkFx || walkFz)) {
       camera.getWorldDirection(camFwd).setY(0).normalize();
@@ -1681,11 +1775,11 @@ void main() {
     raf = requestAnimationFrame(frame);
     if (lost || document.hidden) { last = now; return; }
     acc += now - last;
-    const dtMs = now - last;
     last = now;
     if (acc < frameMs - 1) return;
+    // the time since the last frame drawn (a capped tier skips display frames; animation keeps real time)
+    const dt = Math.min(0.1, acc / 1000);
     acc = 0;
-    const dt = Math.min(0.1, dtMs / 1000);
     const t = (now - t0) / 1000;
     const anim = motion ? t : 0;
     if (fly.on) {
@@ -1725,7 +1819,9 @@ void main() {
     skyMat.uniforms.time!.value = anim;
     mistMat.uniforms.time!.value = anim;
     if (grade) grade.uniforms.time!.value = t;
-    lake.update(t, motion);
+    lake?.update(t, motion);
+    island?.update(t, dt, motion); // KG6
+    palms?.update(t, motion);
     for (const r of revealed.values()) {
       r.group.position.set(r.base.x, r.base.y + Math.sin(t * 1.4 + r.spin) * 0.12, r.base.z);
       r.group.rotation.y = r.spin + anim * 0.5;
@@ -1734,6 +1830,16 @@ void main() {
     for (const p of placedObjs.values()) p.part.update(t, dt, motion);
     if (carry) carry.part.update(t, dt, motion);
     cabin.update(t, dt, motion);
+    firePit.update(t, dt, motion); // P-WORLDS.KG7
+    if (rodOn && outdoor) {
+      // the hands a little in front of the chest; the tip 1.6 m out over the water and 1.2 m up
+      const fx = Math.sin(outdoor.yaw), fz = Math.cos(outdoor.yaw);
+      rodButt.set(outdoor.x + fx * 0.25, outdoor.y + 1.0, outdoor.z + fz * 0.25);
+      rodTip.set(rodButt.x + fx * 1.6, rodButt.y + 1.2, rodButt.z + fz * 1.6);
+      fishGfx.setRod(rodTip, rodButt);
+    }
+    fishGfx.update(t, dt, motion);
+    if (firePit.lit) firePit.setCrackleVolume(Math.max(0, Math.min(1, 1.25 - camera.position.distanceTo(FIRE_AT) / 26)));
     gators?.update(t, dt, motion);
     flora.update(t, motion);
     avatar?.update(t, dt, motion);
@@ -1960,14 +2066,17 @@ void main() {
   const pointSeen = new Map<KgwStationId, { at: number; clear: boolean }>();
   const project = (p: THREE.Vector3): { x: number; y: number; on: boolean } => {
     const r = canvas.getBoundingClientRect();
+    // in front of the camera, measured in its own space (a point behind it can project inside the screen)
+    const ahead = tmpV.copy(p).applyMatrix4(camera.matrixWorldInverse).z < -camera.near;
     tmpV.copy(p).project(camera);
-    return { x: r.left + ((tmpV.x + 1) / 2) * r.width, y: r.top + ((1 - tmpV.y) / 2) * r.height, on: tmpV.z < 1 && Math.abs(tmpV.x) < 1 && Math.abs(tmpV.y) < 1 };
+    return { x: r.left + ((tmpV.x + 1) / 2) * r.width, y: r.top + ((1 - tmpV.y) / 2) * r.height, on: ahead && tmpV.z < 1 && Math.abs(tmpV.x) < 1 && Math.abs(tmpV.y) < 1 };
   };
 
   const handle: KgwSceneHandle = {
     setWorld(f, list) {
       forest = f;
-      groundMat.setTrees(f.trees);
+      groundMat?.setTrees(f.trees);
+      island?.setTrees(f.trees); // KG6
       eggs = [...list];
       buildGrove(f);
     },
@@ -1983,9 +2092,16 @@ void main() {
         scene.add(cabin.group);
         cabin.setCutaway(mode === "cabin");
         focused = null;
+        // P-WORLDS.KG7: the fire pit's stones and benches follow the style; a lit fire stays lit
+        const wasLit = firePit.lit;
+        scene.remove(firePit.group);
+        firePit.dispose();
+        firePit = createFirePit({ tier: init.tier, style: next.style });
+        placeFirePit();
+        if (wasLit) firePit.light(true);
         // the flora's bark, leaves and grass follow the style (Florida mossier and greener, Ozarks browner)
         const old = flora;
-        flora = createFlora({ tier: init.tier, style: next.style, hue: next.hue });
+        flora = createFlora({ tier: init.tier, style: floraStyle(next.style), hue: next.hue });
         flora.setLights(moonDir, warmPos, warmColor);
         buildGrass();
         if (forest) buildGrove(forest);
@@ -2109,6 +2225,54 @@ void main() {
       return pointSeen.get(id)!.clear ? { x, y } : null;
     },
     frameSlots: () => cabin.frames.map((f) => ({ id: f.id, aspect: f.aspect, px: f.px })),
+    spot(which) {
+      if (which === "fire") {
+        const seat = firePit.seats.reduce((a, b) => (b.z > a.z ? b : a), firePit.seats[0] ?? new THREE.Vector3(0, 0.45, 1.6));
+        const w = seat.clone().add(FIRE_AT);
+        const back = new THREE.Vector3(seat.x, 0, seat.z).normalize(), side = new THREE.Vector3(back.z, 0, -back.x);
+        // seated on the bench top; the camera three-quarter behind and to the side, so the flames are not hidden behind
+        // the sitter and the lit cabin is in the frame
+        const mid = w.clone().lerp(FIRE_AT, 0.45);
+        return {
+          pos: [w.x, Math.max(0, seat.y - 0.08), w.z], yaw: Math.atan2(-seat.x, -seat.z),
+          camera: { from: [w.x + back.x * 2.6 + side.x * 3.0, 2.3, w.z + back.z * 2.6 + side.z * 3.0], to: [mid.x, 0.75, mid.z] },
+        };
+      }
+      if (islandStyle) { // KG6: the end of the pier into the bay
+        const p = ISLAND.pier, z = p.z1 - 0.45, y = p.y + 0.03;
+        return { pos: [p.x + 0.3, y, z], yaw: 0, camera: { from: [p.x - 1.6, y + 2.3, z - 3.6], to: [p.x + 0.6, ISLAND.seaY, z + 4] } };
+      }
+      const z = LAKE.cz - LAKE.rz + 3.05; // the dock's far end (its planks run to cz - rz + 3.4)
+      return { pos: [0.3, 0.355, z], yaw: 0, camera: { from: [-1.6, 2.6, z - 3.6], to: [0.6, 0.2, z + 4] } };
+    },
+    fire(on) { firePit.light(on); },
+    fireLit: () => firePit.lit,
+    fishGfx: () => fishGfx,
+    setRod(on) { rodOn = on; if (!on) fishGfx.setRod(null); },
+    goOut(at) {
+      if (!at) {
+        if (!outdoor) return;
+        outdoor = null;
+        avatarHome();
+        avatar?.setState("idle"); avatar?.setActivity("scan"); avatar?.setIntensity(0.25);
+        av.moving = false;
+        if (mode === "grove") flyTo(HOME_POS, HOME_TARGET, 1.3); // back to the grove's view from the fire or the dock
+        return;
+      }
+      if (mode !== "grove") setModeNow("grove");
+      outdoor = { x: at.pos[0], y: at.pos[1], z: at.pos[2], yaw: at.yaw, act: at.act };
+      avatar?.setState("working"); avatar?.setActivity(at.act); avatar?.setIntensity(0.3);
+      placeAvatar();
+      if (at.camera) flyTo(v3(at.camera.from), v3(at.camera.to), 1.4);
+    },
+    setLoad(level) {
+      if (level === loadLevel) return;
+      loadLevel = level;
+      frameMs = 1000 / (level === 0 ? o.fps : Math.min(o.fps, level === 1 ? 30 : 20));
+      if (bloom) bloom.enabled = level === 0;
+      renderer.setPixelRatio(level === 0 ? basePixelRatio : Math.min(basePixelRatio, level === 1 ? 1 : 0.75));
+      resize();
+    },
     shot(pos, target) {
       fly.on = false;
       controls.enabled = true;
@@ -2167,6 +2331,14 @@ void main() {
         wingDoor: [-0.6, 0, 0.6].map((dx) => floorAt(cabin.wingDoor.x + dx, cabin.wingDoor.z)).find((f) => f.clear) ?? floorAt(cabin.wingDoor.x, cabin.wingDoor.z),
         near,
         bell: cabin.rings(),
+        outdoor: outdoor ? { x: outdoor.x, y: outdoor.y, z: outdoor.z, act: outdoor.act } : null,
+        fire: (() => { const f = firePit.probe(); return { lit: f.lit, heat: f.heat, crackle: f.crackle }; })(),
+        island: islandStyle,
+        spots: (() => {
+          const at = (w: THREE.Vector3): { x: number; y: number; on: boolean } => { const p = project(w); return { ...p, on: inView(p) }; };
+          const fishAt = islandStyle ? new THREE.Vector3(ISLAND.pier.x, ISLAND.pier.y + 0.03, ISLAND.pier.z1 - 1.2) : new THREE.Vector3(0, 0.36, LAKE.cz - LAKE.rz + 2.6);
+          return { fire: at(FIRE_AT.clone().setY(0.35)), fish: at(fishAt) };
+        })(),
         sprout: { growing: sprout ? sprout.idx.length : 0, total: bloomTotal },
         frameArt: cabin.frames.map((f) => { const s = frameState.get(f.id); return { id: f.id, pictures: s?.urls.length ?? 0, showing: s?.i ?? -1, loaded: !!s && !!s.tex[s.i] }; }),
         avatar: avatar ? { x: av.x, z: av.z, moving: av.moving } : null,
@@ -2186,6 +2358,8 @@ void main() {
       controls.dispose();
       cancelPlaceNow();
       endBloom(); // P-WORLDS.KG4
+      firePit.dispose(); // P-WORLDS.KG7 (its crackle's audio context closes with it)
+      fishGfx.dispose();
       for (const s of frameState.values()) for (const t of s.tex) t?.dispose(); // P-WORLDS.KG5
       frameState.clear();
       clearGrove();
@@ -2196,7 +2370,8 @@ void main() {
       gators?.dispose();
       grass?.dispose();
       flora.dispose();
-      lake.dispose();
+      lake?.dispose();
+      island?.dispose(); // KG6
       for (const g of geos) g.dispose();
       for (const m of mats) m.dispose();
       for (const t of texs) t.dispose();

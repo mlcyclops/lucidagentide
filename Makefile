@@ -2004,6 +2004,24 @@ demo-P-WORLDS.KG5: ## P-WORLDS.KG5 (ADR-0711): pictures in the cabin's frames (o
 	node --check desktop/scripts/demo_p_worlds_kg5.mjs
 	@if [ "$$LUCID_DEMO_ISOLATED" = "1" ] && { [ -n "$$LUCID_DEMO_CDP_URL" ] || [ -n "$$LUCID_DEMO_BROWSER_URL" ]; } && [ -n "$$LUCID_DEMO_URL" ]; then node desktop/scripts/demo_p_worlds_kg5.mjs; else echo "demo-P-WORLDS.KG5: set LUCID_DEMO_ISOLATED=1, LUCID_DEMO_BROWSER_URL (or LUCID_DEMO_CDP_URL) and LUCID_DEMO_URL to run the real-UI proof"; fi
 
+.PHONY: demo-P-WORLDS.KG6
+demo-P-WORLDS.KG6: ## P-WORLDS.KG6 (ADR-0712): the Knowledge World's Island style: a raised beach house on a crescent island around a moonlit bay, a pier, a jungle wall and volcanic mountains, the knowledge trees as palm groves linked by glowing lianas. Same QA setup as KG3: node desktop/scripts/demo_p_worlds_kg6.mjs
+	$(BUN) test $(TEST_IGNORES) desktop/renderer/kgw_model.test.ts harness/adr_numbering.test.ts
+	node --check desktop/scripts/demo_p_worlds_kg6.mjs
+	@if [ "$$LUCID_DEMO_ISOLATED" = "1" ] && { [ -n "$$LUCID_DEMO_CDP_URL" ] || [ -n "$$LUCID_DEMO_BROWSER_URL" ]; } && [ -n "$$LUCID_DEMO_URL" ]; then node desktop/scripts/demo_p_worlds_kg6.mjs; else echo "demo-P-WORLDS.KG6: set LUCID_DEMO_ISOLATED=1, LUCID_DEMO_BROWSER_URL (or LUCID_DEMO_CDP_URL) and LUCID_DEMO_URL to run the real-UI proof"; fi
+
+.PHONY: demo-P-WORLDS.KG7
+demo-P-WORLDS.KG7: ## P-WORLDS.KG7 (ADR-0713): fishing off the dock or pier (cast, strike, reel by the line, cut it when a predator comes; a catch book per place), a fire pit to light and sit by, and music (a playlist from files or a folder, or ElevenLabs Compose with your key). QA engine WITHOUT cloud voice keys (Compose must refuse): env -u ELEVENLABS_API_KEY -u OPENAI_API_KEY bun desktop/scripts/fleet_demo/start_qa_fleet.mjs 7881; then node desktop/scripts/demo_p_worlds_kg7.mjs
+	$(BUN) test $(TEST_IGNORES) desktop/renderer/kgw_fishing_model.test.ts harness/adr_numbering.test.ts
+	node --check desktop/scripts/demo_p_worlds_kg7.mjs
+	@if [ "$$LUCID_DEMO_ISOLATED" = "1" ] && { [ -n "$$LUCID_DEMO_CDP_URL" ] || [ -n "$$LUCID_DEMO_BROWSER_URL" ]; } && [ -n "$$LUCID_DEMO_URL" ]; then node desktop/scripts/demo_p_worlds_kg7.mjs; else echo "demo-P-WORLDS.KG7: set LUCID_DEMO_ISOLATED=1, LUCID_DEMO_BROWSER_URL (or LUCID_DEMO_CDP_URL) and LUCID_DEMO_URL to run the real-UI proof"; fi
+
+.PHONY: demo-P-WORLDS.KG8
+demo-P-WORLDS.KG8: ## P-WORLDS.KG8 (ADR-0714): the workbench forges three finds into one and brings ChatGPT, Claude, Gemini or Grok history in (a step-by-step walkthrough with copyable links or, in the desktop app, a Fleet agent in the agent browser; reminders until imported), a progress pill while the user plays, a lighter world while the machine is busy, the bell and See it flat / in orbit at the end. Same QA setup as KG7 (run demo_p_worlds_kg4 first for three chest finds): node desktop/scripts/demo_p_worlds_kg8.mjs
+	$(BUN) test $(TEST_IGNORES) desktop/renderer/kgw_forge.test.ts desktop/renderer/kgw_load.test.ts desktop/renderer/kgw_exports.test.ts harness/mcp/testing/fake_acp_script.test.ts harness/adr_numbering.test.ts
+	node --check desktop/scripts/demo_p_worlds_kg8.mjs
+	@if [ "$$LUCID_DEMO_ISOLATED" = "1" ] && { [ -n "$$LUCID_DEMO_CDP_URL" ] || [ -n "$$LUCID_DEMO_BROWSER_URL" ]; } && [ -n "$$LUCID_DEMO_URL" ]; then node desktop/scripts/demo_p_worlds_kg8.mjs; else echo "demo-P-WORLDS.KG8: set LUCID_DEMO_ISOLATED=1, LUCID_DEMO_BROWSER_URL (or LUCID_DEMO_CDP_URL) and LUCID_DEMO_URL to run the real-UI proof"; fi
+
 .PHONY: demo-P-WORLDS.HEAL1
 demo-P-WORLDS.HEAL1: ## P-WORLDS.HEAL1 (ADR-0662): purchased worlds and store plugins survive upgrades and glitches: an install ledger outside plugins/ plus a signed backup per package; at engine start (and GET /api/plugins/health, POST /api/plugins/restore) a missing or damaged install is moved to plugins-quarantine and reinstalled from its backup through every install gate (a tampered backup is refused); what is still missing reinstalls from the store when the account owns it, else the user is told how to restore it
 	$(BUN) test $(TEST_IGNORES) desktop/plugins/restore.test.ts desktop/plugins/install.test.ts desktop/plugins/runtime.test.ts desktop/renderer/plugin_restore.test.ts desktop/renderer/plugins_flyout.test.ts desktop/renderer/viz_worlds.test.ts

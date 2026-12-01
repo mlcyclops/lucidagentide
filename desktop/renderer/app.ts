@@ -93,7 +93,7 @@ import { qrSvg } from "../collab/qr.ts"; // P-REMOTE.4a (ADR-0226/0227): scannab
 import { addEdgeOptimistic, applyForget, chainPairs, matchNodes, removeEdgeOptimistic, resolveRelationLabel } from "./kg_ops.ts";
 import { baseTier, capGraph, graphOpts, pollDelay, watchPerfTier } from "./perf_tier.ts";
 import { vizBus } from "./viz_bus.ts"; // P-VIZ.1 (ADR-0622): the Visualize tap
-import { initKgw, openKgw } from "./kgw_view.ts"; // P-WORLDS.KG1 (ADR-0705): the Knowledge World
+import { closeKgw, initKgw, openKgw } from "./kgw_view.ts"; // P-WORLDS.KG1 (ADR-0705): the Knowledge World
 import { initViz, isOpen as vizIsOpen, openVizAgent, openVizWorld, paintVizPreview, setPendingWorldRestores, setVizPreviewCover, toggleViz } from "./viz_view.ts"; // P-VIZ.1 (ADR-0622): the Visualize overlay; P-WORLDS.1 (ADR-0648); P-WORLDS.HEAL1; P-PREVIEW.CHIP1
 import { kgDataMenuHtml, kgPickerHtml, kgPickerRowsHtml, kgViewActive, kgViewLabel, kgViewsMenuHtml, type KgListItem } from "./kg_header.ts"; // P-KGUI.1/.2 (ADR-0184/0185) + P-KGPACK.2 (ADR-0205)
 import { slowPhaseLabel, slowToastCopy, snapshotPhaseLabel, STARTING_AGENT_PHASE } from "./stall_notice.ts"; // P-STALL.1/P-STALL.2 (ADR-0186/0263)
@@ -20089,6 +20089,20 @@ function wire(): void {
     perf: perfWatch,
     graph: () => ({ data: kgData, source: kbGraphMode ? "compiled knowledge base" : kgCodeMode ? "code graph" : "personal graph" }),
     openStore: () => openPluginsDrawer("premium"),
+    // P-WORLDS.KG8 (ADR-0714): "See it flat / in orbit" after a chat-history import: the world closes and the
+    // Knowledge panel shows that graph in the chosen engine.
+    openGraph: (kgId, engine) => {
+      closeKgw();
+      if (engine !== kgEngine) {
+        kgEngine = engine;
+        try { localStorage.setItem("lucid.kgEngine", engine); } catch { /* the choice still applies for this session */ }
+        $$("[data-kg-engine] button").forEach((b) => b.classList.toggle("on", (b as HTMLElement).dataset.engine === kgEngine));
+      }
+      void (async () => {
+        if (!(kbGraphMode && activeKbId === kgId)) await pickKg(kgId); // re-picking the shown graph would leave it
+        openKnowledge();
+      })();
+    },
   });
   $("#kgWorld")?.addEventListener("click", () => openKgw());
 

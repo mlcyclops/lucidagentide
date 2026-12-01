@@ -21,6 +21,14 @@
 // tables pick through invisible boxes, so they add no draw calls). The wing's front wall and roof cut away with the
 // main room's.
 //
+// desktop/renderer/kgw_cabin.ts - P-WORLDS.KG6 (ADR-0712): a third style, the Island beach house, on the same plan:
+// weathered round pilings with a white lattice skirt, seafoam clapboard (a lap at the foot of every board) with
+// crisp white trim, louvered turquoise shutters, a coral cottage door with a glazed upper half, a painted
+// standing-seam roof (its own surface kind: pans, oil-canning and salt bloom), white porch railings, string lights,
+// a hammock, two Adirondack chairs, a surfboard by the door and shells on the sill; inside, whitewashed shiplap,
+// pale oak and rattan. The island parts merge into the same buckets; it adds two draw calls (the door's glass and
+// the string lights' bulbs).
+//
 // Ported (MIT, license texts in THIRD-PARTY-NOTICES.md):
 // - wood() from glsl-studies construction/lib/04_tongue_and_groove_boards.glsl, Copyright (c) 2026 Gökay Aydoğan, MIT.
 // - wave() and the zinc spangle from glsl-studies construction/lib/06_lapped_corrugated_sheet.glsl, Copyright (c) 2026
@@ -32,7 +40,7 @@
 import * as THREE from "three";
 import { BUMP_GLSL, NOISE3_GLSL, NOISE_GLSL } from "./kgw_noise.ts";
 import type { KgwStationId } from "./kgw_interact.ts";
-import type { KgwBox, KgwCabin, KgwCabinOptions, KgwSurfaceKind } from "./kgw_parts.ts";
+import type { KgwBox, KgwCabin, KgwCabinOptions, KgwCabinStyle, KgwSurfaceKind } from "./kgw_parts.ts";
 import type { WorldKit } from "./viz_world_api.ts";
 
 /** The interior floor height above the ground (the piers or the stone footing). */
@@ -133,6 +141,30 @@ const OZARKS: Palette = {
   rug: ["#8c3b30", "#d8c7a0", "#4c6a7c", "#a58a4a", "#5f7a45", "#b5623f"],
 };
 
+// The beach house: seafoam clapboard (batten is the lap at each board's foot), white trim, whitewashed shiplap
+// inside, pale oak, a coral door, a painted standing-seam roof, rattan seats.
+const ISLAND: Palette = {
+  wall: 0xa6d6c6, batten: 0x93c7b6, trim: 0xf6f3ea, lining: 0xebe7dc, floor: 0xcdb08a,
+  wood: 0xb08a62, woodDark: 0x7e6248, woodLight: 0xdcc6a0, porch: 0xaab4b4, door: 0xee8a72,
+  roof: 0xcfd8dc, roofDark: 0xb7c3c9, curtain: 0xf2efe6, curtainDark: 0xdcd6c8, cabinet: 0xe6efe9,
+  seat: 0xc9a46a, cushion: 0x4fb3b6, plank: [36, 30, 67],
+  quilt: ["#f4ede0", "#7fc6c4", "#ee8a72", "#f2d48a", "#5f9fc0", "#d9ece6"],
+  rug: ["#d9c7a2", "#f1ead9", "#6fb3c0", "#c9b089", "#ee9a82", "#e9dfc7"],
+};
+const SHUTTER = 0x48aab0; // louvered shutters and one Adirondack chair
+const SHUTTER_DARK = 0x1f4a4f; // the shadow behind louvers
+const ADIRONDACK = 0xf2d48a;
+const RATTAN_DARK = 0xa77d48;
+const PILING = 0x8c8478;
+const LATTICE_BACK = 0x101416; // the dark crawl space behind the lattice
+const SURF = 0x6cc3d2;
+const SHELL = 0xf1d6c2;
+const SHELL_IN = 0xe8998a;
+const STARFISH = 0xe07a50;
+const TILE_W = 0xe9f0ee;
+const TILE_B = 0x5d9fc2;
+const ROPE = 0xd8c27a;
+
 const IRON = 0x2c2c31;
 const BRASS = 0xc9a24a;
 const STONES = [0x9c958a, 0x857f76, 0xaaa294, 0x7b746c, 0x9b8a72];
@@ -151,12 +183,13 @@ const K_SHAKE = 5;
 const K_FABRIC = 6;
 const K_METAL = 7;
 const K_PAINT = 8; // painted boards, weathered outside
+const K_SEAM = 9; // painted standing-seam metal (the island roof)
 
 const EAVE_MAIN = ROOF_TOP - ROOF_L * Math.sin(ROOF_A);
 const EAVE_PORCH = PR_Y0 - PR_L * Math.sin(PR_A);
 const EAVE_WING = WROOF_TOP - WROOF_L * Math.sin(WROOF_A);
 
-/** Palette hex -> surface kind, shared by both styles (a style's own palette is set over it). */
+/** Palette hex -> surface kind, shared by every style (a style's own palette is set over it). */
 const COMMON_KINDS: readonly (readonly [number, number])[] = [
   [IRON, K_METAL], [BRASS, K_METAL], [0x222226, K_METAL], [0x3a3a40, K_METAL], [0x55555c, K_METAL], [0x1c1c20, K_METAL],
   ...STONES.map((s) => [s, K_STONE] as const), [MORTAR, K_STONE], [0xa85a40, K_STONE], [0xcfc3ad, K_STONE], [0x9a4b38, K_STONE],
@@ -166,8 +199,16 @@ const COMMON_KINDS: readonly (readonly [number, number])[] = [
   [0xd8c27a, K_FABRIC], [0xe9dcc0, K_FABRIC], [0xc9b48a, K_FABRIC], [0x8fb07a, K_FABRIC],
 ];
 
-function styleKinds(florida: boolean, P: Palette): (readonly [number, number])[] {
-  return florida
+function styleKinds(style: KgwCabinStyle, P: Palette): (readonly [number, number])[] {
+  if (style === "island") {
+    return [[P.wall, K_PAINT], [P.batten, K_PAINT], [P.trim, K_PAINT], [P.lining, K_PAINT], [P.floor, K_WOOD], [P.wood, K_WOOD],
+      [P.woodDark, K_WOOD], [P.woodLight, K_WOOD], [P.porch, K_PAINT], [P.door, K_PAINT], [P.roof, K_SEAM], [P.roofDark, K_SEAM],
+      [P.curtain, K_FABRIC], [P.curtainDark, K_FABRIC], [P.cabinet, K_PAINT], [P.seat, K_FABRIC], [P.cushion, K_FABRIC],
+      [0x9ccfd3, K_PAINT], [SHUTTER, K_PAINT], [SHUTTER_DARK, K_PAINT], [ADIRONDACK, K_PAINT], [RATTAN_DARK, K_FABRIC],
+      [PILING, K_LOG], [LATTICE_BACK, K_PLAIN], [SURF, K_PLAIN], [SHELL, K_PLAIN], [SHELL_IN, K_PLAIN], [STARFISH, K_PLAIN],
+      [TILE_W, K_PLAIN], [TILE_B, K_PLAIN]];
+  }
+  return style === "florida"
     ? [[P.wall, K_PAINT], [P.batten, K_PAINT], [P.trim, K_PAINT], [P.lining, K_WOOD], [P.floor, K_WOOD], [P.wood, K_WOOD],
       [P.woodDark, K_WOOD], [P.woodLight, K_WOOD], [P.porch, K_WOOD], [P.door, K_PAINT], [P.roof, K_TIN], [P.roofDark, K_TIN],
       [P.curtain, K_FABRIC], [P.curtainDark, K_FABRIC], [P.cabinet, K_PAINT], [P.seat, K_FABRIC], [P.cushion, K_FABRIC],
@@ -255,6 +296,7 @@ void kgwKindRM(int kind, vec3 col, inout float rough, inout float metal) {
   else if (kind == 6) rough = 0.96;
   else if (kind == 7) { float b = smoothstep(0.12, 0.3, max(col.r, max(col.g, col.b))); rough = mix(0.6, 0.32, b); metal = mix(0.75, 0.95, b); }
   else if (kind == 8) rough = 0.72;
+  else if (kind == 9) { rough = 0.48; metal = 0.35; }
   else rough = 0.78;
 }
 
@@ -471,6 +513,25 @@ void kgwMetal(vec3 p, vec3 n, float px, float inside, inout vec3 col, inout floa
   h = ham * 0.0008 * fine;
 }
 
+// Painted standing-seam metal: flat pans 0.45 wide across x between raised seams (the seams are geometry, on the
+// same lines), a tone per pan, a soft oil-canning ripple, faint streaks down the slope and a chalky salt bloom
+// rising from the eaves instead of rust.
+void kgwSeam(vec3 p, float px, inout vec3 col, inout float h, inout float rough, inout float metal) {
+  float pan = floor(p.x / 0.45), fx = fract(p.x / 0.45);
+  float down = abs(p.z);
+  float fine = 1.0 - smoothstep(0.004, 0.02, px);
+  float can = sin(fx * 3.1416) * (kgwNoise(vec2(pan * 3.7, down * 1.3)) - 0.5);
+  float streak = kgwFbm(vec2(p.x * 26.0, down * 0.7), KGW_OCT);
+  float eave = p.z > KGW_HZ + 0.36 ? KGW_EAVE_PORCH : (p.x > KGW_HX + 0.36 ? KGW_EAVE_WING : KGW_EAVE_MAIN);
+  float salt = (1.0 - smoothstep(0.0, 1.3, max(p.y - eave, 0.0)))
+    * smoothstep(0.42, 0.74, kgwFbm(vec2(p.x * 7.0, p.y * 2.4 + down), KGW_OCT));
+  vec3 c = col * (0.93 + 0.1 * kgwHash12(vec2(pan, 7.3))) * (0.93 + 0.12 * mix(0.5, streak, fine));
+  col = mix(c, vec3(0.86, 0.88, 0.86), salt * 0.45);
+  h = 0.004 * can + 0.0004 * streak * fine;
+  rough = mix(0.4 + 0.12 * streak, 0.8, salt);
+  metal = mix(0.35, 0.08, salt);
+}
+
 void kgwPlain(vec3 p, vec3 n, inout vec3 col, inout float h) {
   float m = kgwFbm(kgwProj(p, kgwDom(n)) * 4.0, KGW_OCT);
   col *= 0.93 + 0.13 * m;
@@ -496,6 +557,7 @@ void kgwSurface(int kind, int axis, vec3 p, vec3 n, vec2 uv, float px, float ins
   else if (kind == 5) kgwShake(p, px, inside, col, h, rough);
   else if (kind == 6) kgwFabric(p, n, px, col, h, rough);
   else if (kind == 7) kgwMetal(p, n, px, inside, col, h, rough, metal);
+  else if (kind == 9) kgwSeam(p, px, col, h, rough, metal);
   else kgwPlain(p, n, col, h);
 #endif
 }
@@ -675,6 +737,21 @@ function footprint(x: number, z: number, yaw: number, hx: number, hz: number): K
   return { minX: x - ex, maxX: x + ex, minZ: z - ez, maxZ: z + ez };
 }
 
+const _d = new THREE.Vector3();
+const _up = new THREE.Vector3(0, 1, 0);
+
+/** An open thin cylinder from a to b (ropes, wires). */
+function rod(ax: number, ay: number, az: number, bx: number, by: number, bz: number, r: number, seg: number): THREE.BufferGeometry {
+  _d.set(bx - ax, by - ay, bz - az);
+  const len = Math.max(_d.length(), 1e-5);
+  const g = new THREE.CylinderGeometry(r, r, len, seg, 1, true);
+  _q.setFromUnitVectors(_up, _d.multiplyScalar(1 / len));
+  _p.set((ax + bx) / 2, (ay + by) / 2, (az + bz) / 2);
+  _m.compose(_p, _q, _s);
+  g.applyMatrix4(_m);
+  return g;
+}
+
 function plankTexture(kit: WorldKit, seed: number, hue: number, sat: number, light: number): THREE.CanvasTexture {
   return kit.canvasTexture(1024, 768, (ctx) => {
     const r = kit.random(seed);
@@ -789,16 +866,18 @@ function starShape(ro: number, ri: number, n: number): THREE.Shape {
 
 export function buildCabin(kit: WorldKit, o: KgwCabinOptions): KgwCabin {
   const florida = o.style === "florida";
-  const P = florida ? FLORIDA : OZARKS;
+  const island = o.style === "island";
+  const framed = florida || island; // sawn-lumber shells with painted trim (the Ozarks cabin is logs)
+  const P = florida ? FLORIDA : island ? ISLAND : OZARKS;
   const tier = o.tier;
   const minimal = tier === "minimal";
   const lo = minimal || tier === "reduced";
   const hi = tier === "ultra" || tier === "cinematic";
   const SEG = lo ? 6 : hi ? 14 : 10;
   const RSEG = lo ? 1 : 2;
-  const NIN = florida ? 0 : -0.04; // wall-local depth of the inner and outer skins (logs bulge past the plan)
-  const NOUT = florida ? 0.225 : 0.27;
-  const rnd = kit.random(florida ? 0x0f10a1 : 0x02a4c5);
+  const NIN = framed ? 0 : -0.04; // wall-local depth of the inner and outer skins (logs bulge past the plan)
+  const NOUT = framed ? 0.225 : 0.27;
+  const rnd = kit.random(florida ? 0x0f10a1 : island ? 0x15a4d0 : 0x02a4c5);
 
   const geos: THREE.BufferGeometry[] = [];
   const mats: THREE.Material[] = [];
@@ -890,10 +969,12 @@ export function buildCabin(kit: WorldKit, o: KgwCabinOptions): KgwCabin {
   };
 
   // Palette key -> surface kind (exact hex first, else the nearest palette color, for the shaded parts).
-  const kindHex = new Map<number, number>([...COMMON_KINDS, ...styleKinds(florida, P)]);
+  const kindHex = new Map<number, number>([...COMMON_KINDS, ...styleKinds(o.style, P)]);
   const kindNear = [...kindHex].map(([hex, k]) => ({ c: new THREE.Color(hex), k }));
-  // Florida's walls, battens and lining are vertical boards whatever the slab's shape.
+  // Florida's walls, battens and lining are vertical boards whatever the slab's shape; the island's clapboard, laps
+  // and shiplap run level, along the slab's longer horizontal side.
   const vertical = new Set<number>(florida ? [P.wall, P.batten, P.lining] : []);
+  const level = new Set<number>(island ? [P.wall, P.batten, P.lining] : []);
   const kindOf = (c: THREE.ColorRepresentation): number => {
     if (typeof c === "number") {
       const k = kindHex.get(c);
@@ -920,10 +1001,10 @@ export function buildCabin(kit: WorldKit, o: KgwCabinOptions): KgwCabin {
   let floorMat: THREE.MeshStandardMaterial | null = null;
   let quiltMat: THREE.MeshStandardMaterial;
   if (minimal) {
-    quiltMat = std({ color: florida ? 0xc0604a : 0xa63a2e, roughness: 0.95 }, false);
+    quiltMat = std({ color: florida ? 0xc0604a : island ? 0x5fb3b6 : 0xa63a2e, roughness: 0.95 }, false);
   } else {
-    const pt = plankTexture(kit, florida ? 11 : 12, P.plank[0], P.plank[1], P.plank[2]);
-    const qt = quiltTexture(kit, florida ? 21 : 22, P.quilt);
+    const pt = plankTexture(kit, florida ? 11 : island ? 13 : 12, P.plank[0], P.plank[1], P.plank[2]);
+    const qt = quiltTexture(kit, florida ? 21 : island ? 23 : 22, P.quilt);
     texs.push(pt, qt);
     floorMat = std({ map: pt, roughness: 0.62 }, false);
     quiltMat = std({ map: qt, roughness: 0.95 }, false);
@@ -961,12 +1042,13 @@ export function buildCabin(kit: WorldKit, o: KgwCabinOptions): KgwCabin {
       if (xf) g.applyMatrix4(xf);
       const kind = k ?? kindOf(c);
       let axis = 1;
-      if (!(k === undefined && typeof c === "number" && vertical.has(c))) {
+      const tone = k === undefined && typeof c === "number" ? c : -1;
+      if (!vertical.has(tone)) {
         g.computeBoundingBox();
         const bb = g.boundingBox;
         if (bb) {
           const ex = bb.max.x - bb.min.x, ey = bb.max.y - bb.min.y, ez = bb.max.z - bb.min.z;
-          axis = ex >= ey && ex >= ez ? 0 : ey >= ez ? 1 : 2;
+          axis = level.has(tone) ? (ex >= ez ? 0 : 2) : ex >= ey && ex >= ez ? 0 : ey >= ez ? 1 : 2;
         }
       }
       g.setAttribute("aSurf", new THREE.BufferAttribute(new Float32Array(g.getAttribute("position").count).fill(kind + axis * 0.25), 1));
@@ -1105,7 +1187,14 @@ export function buildCabin(kit: WorldKit, o: KgwCabinOptions): KgwCabin {
 
   /** A wall's skins between the inner (ui0..ui1) and outer (uo0..uo1) ends, up to `top`; Ozarks logs run la..lb. */
   function shell(w: Wall, ui0: number, ui1: number, uo0: number, uo1: number, top: number, la: number, lb: number): void {
-    if (florida) {
+    if (island) {
+      slab(w.put, P.lining, ui0, ui1, F, top, 0, 0.04, w.holes);
+      slab(w.put, P.wall, uo0, uo1, F - 0.18, top, 0.04, 0.2, w.holes);
+      // clapboard: a lap at each course's foot, on the shader's 0.18 board lines (every other one when lo)
+      const step = lo ? 0.36 : 0.18;
+      for (let y = Math.ceil((F - 0.17) / step) * step; y < top - 0.19; y += step) slab(w.put, P.batten, uo0, uo1, y, y + 0.03, 0.2, NOUT - 0.003, w.holes);
+      slab(w.put, P.trim, uo0, uo1, top - 0.16, top, 0.2, NOUT + 0.01, []);
+    } else if (florida) {
       slab(w.put, P.lining, ui0, ui1, F, top, 0, 0.04, w.holes);
       slab(w.put, P.wall, uo0, uo1, F - 0.18, top, 0.04, 0.2, w.holes);
       const step = lo ? 0.72 : 0.36;
@@ -1130,7 +1219,7 @@ export function buildCabin(kit: WorldKit, o: KgwCabinOptions): KgwCabin {
     shell(w, -ui, ui, -uo, uo, WT, -ul, ul);
   }
 
-  if (florida) { // corner boards
+  if (framed) { // corner boards
     for (const sx of [-1, 1]) {
       for (const sz of [-1, 1]) {
         const p = sz > 0 ? fput : put;
@@ -1158,7 +1247,7 @@ export function buildCabin(kit: WorldKit, o: KgwCabinOptions): KgwCabin {
   function windowAt(w: Wall, uc: number): void {
     const u0 = uc - WIN_W / 2, u1 = uc + WIN_W / 2, ym = (SILL_Y + WIN_Y1) / 2, ph = WIN_Y1 - SILL_Y;
     const nd = NOUT - NIN + 0.02, nm = (NOUT + NIN) / 2;
-    const jc = florida ? P.trim : P.woodDark;
+    const jc = framed ? P.trim : P.woodDark;
     w.put(box(0.05, ph + 0.04, nd, u0 + 0.025, ym, nm), jc);
     w.put(box(0.05, ph + 0.04, nd, u1 - 0.025, ym, nm), jc);
     w.put(box(WIN_W, 0.05, nd, uc, WIN_Y1 - 0.025, nm), jc);
@@ -1167,14 +1256,33 @@ export function buildCabin(kit: WorldKit, o: KgwCabinOptions): KgwCabin {
     w.put(box(WIN_W + 0.08, 0.08, 0.025, uc, SILL_Y - 0.08, NIN - 0.0125), jc);
     // The pane faces out only: lit from outside, see-through from inside.
     w.glow(at(new THREE.PlaneGeometry(WIN_W - 0.06, ph - 0.03), uc, ym, 0.12), 0xffffff);
-    const mc = florida ? P.trim : P.wood;
+    const mc = framed ? P.trim : P.wood;
     w.put(box(0.035, ph, 0.05, uc, ym, 0.12), mc);
     w.put(box(WIN_W - 0.06, 0.035, 0.05, uc, ym, 0.12), mc);
-    if (florida) {
+    if (framed) {
       w.put(box(0.1, ph + 0.16, 0.03, u0 - 0.05, ym + 0.02, NOUT + 0.015), P.trim);
       w.put(box(0.1, ph + 0.16, 0.03, u1 + 0.05, ym + 0.02, NOUT + 0.015), P.trim);
       w.put(box(WIN_W + 0.32, 0.13, 0.035, uc, WIN_Y1 + 0.08, NOUT + 0.017), P.trim);
-      if (hi) {
+      if (island) {
+        w.put(box(WIN_W + 0.4, 0.035, 0.07, uc, WIN_Y1 + 0.163, NOUT + 0.035), P.trim); // drip cap over the head
+        // louvered shutters on every tier: a dark back, stiles and rails, slats tilted to shed the rain
+        const sh = ph + 0.1, n0 = NOUT + 0.03, n1 = n0 + 0.012, nl = lo ? 6 : 12;
+        const yb = ym - sh / 2 + 0.05, inner = sh - 0.1;
+        for (const s of [-1, 1]) {
+          const su = s < 0 ? u0 - 0.27 : u1 + 0.27;
+          w.put(box(0.3, sh, 0.012, su, ym, n0), SHUTTER_DARK);
+          for (const e of [-1, 1]) {
+            w.put(box(0.045, sh, 0.035, su + e * 0.1275, ym, n1), SHUTTER);
+            w.put(box(0.21, 0.05, 0.035, su, ym + e * (sh / 2 - 0.025), n1), SHUTTER);
+          }
+          if (!lo) w.put(box(0.21, 0.04, 0.035, su, ym, n1), SHUTTER);
+          for (let i = 0; i < nl; i++) {
+            const y = yb + (i + 0.5) * (inner / nl);
+            if (!lo && Math.abs(y - ym) < 0.03) continue;
+            w.put(box(0.21, 0.012, 0.04, su, y, n1, 0.6), SHUTTER);
+          }
+        }
+      } else if (hi) {
         for (const s of [-1, 1]) {
           const su = s < 0 ? u0 - 0.27 : u1 + 0.27;
           w.put(box(0.32, ph + 0.1, 0.03, su, ym, NOUT + 0.04), P.door);
@@ -1192,15 +1300,37 @@ export function buildCabin(kit: WorldKit, o: KgwCabinOptions): KgwCabin {
   windowAt(frontWall, 2.05);
   windowAt(walls[3]!, 1.3);
 
-  /** Jambs, head and threshold through the wall around a doorway at u = uc; Florida cases it outside (and inside). */
+  /** A conch shell lying on y at x/z: a faceted spire turned by yaw and a pink flared lip. */
+  const conch = (p: Put, x: number, y: number, z: number, yaw: number, s: number): void => {
+    const g = new THREE.ConeGeometry(0.045 * s, 0.14 * s, lo ? 5 : 7);
+    g.rotateZ(-Math.PI / 2); // the spire's tip along +x
+    g.translate(0.03 * s, 0.036 * s, 0);
+    g.rotateY(yaw);
+    g.translate(x, y, z);
+    p(g, SHELL);
+    const l = new THREE.SphereGeometry(0.05 * s, lo ? 6 : 9, lo ? 4 : 6);
+    l.scale(1.1, 0.72, 0.9);
+    l.translate(-0.045 * s, 0.034 * s, 0.012 * s);
+    l.rotateY(yaw);
+    l.translate(x, y, z);
+    p(l, SHELL_IN);
+  };
+  if (island) { // shells and a starfish on the front windows' outer sills, past the glass
+    conch(frontWall.put, -2.3, SILL_Y, 0.215, 0.5, 1);
+    const star = new THREE.ExtrudeGeometry(starShape(0.06, 0.022, 5), { depth: 0.012, bevelEnabled: false, curveSegments: 1 });
+    frontWall.put(at(star, -1.82, SILL_Y, 0.215, -Math.PI / 2, 0, 0.7), STARFISH);
+    conch(frontWall.put, 2.28, SILL_Y, 0.215, 2.7, 0.85);
+  }
+
+  /** Jambs, head and threshold through the wall around a doorway at u = uc; framed styles case it outside (and inside). */
   function doorway(w: Wall, uc: number, inside: boolean): void {
     const hw = DOOR_W / 2;
-    const nd = NOUT - NIN + 0.04, nm = (NOUT + NIN) / 2, jc = florida ? P.trim : P.woodDark;
+    const nd = NOUT - NIN + 0.04, nm = (NOUT + NIN) / 2, jc = framed ? P.trim : P.woodDark;
     w.put(box(0.07, DOOR_H + 0.08, nd, uc - hw - 0.035, F + (DOOR_H + 0.08) / 2, nm), jc);
     w.put(box(0.07, DOOR_H + 0.08, nd, uc + hw + 0.035, F + (DOOR_H + 0.08) / 2, nm), jc);
     w.put(box(DOOR_W + 0.14, 0.08, nd, uc, F + DOOR_H + 0.04, nm), jc);
     w.put(box(DOOR_W, 0.03, nd, uc, F + 0.015, nm), P.woodDark);
-    if (!florida) return;
+    if (!framed) return;
     const faces: readonly (readonly [number, number])[] = inside ? [[NOUT, 1], [NIN, -1]] : [[NOUT, 1]];
     for (const [n, s] of faces) {
       w.put(box(0.12, DOOR_H + 0.16, 0.03, uc - hw - 0.1, F + (DOOR_H + 0.16) / 2, n + s * 0.015), P.trim);
@@ -1224,6 +1354,17 @@ export function buildCabin(kit: WorldKit, o: KgwCabinOptions): KgwCabin {
       for (const y of [0.25, dh / 2, dh - 0.25]) d(box(dw - 0.08, 0.12, 0.025, dw / 2, y, -0.035), P.door);
       d(box(0.1, 0.95, 0.025, dw / 2, dh * 0.37, -0.035, 0, 0, -0.72), P.door);
       d(box(0.1, 0.95, 0.025, dw / 2, dh * 0.63, -0.035, 0, 0, -0.72), P.door);
+    } else if (island) { // a cottage door: stiles and rails, a louvered lower panel, six lights above
+      const st = 0.11, iw = dw - 2 * st, lt = 0.2, lb = 0.88, gt = dh - 0.11, gb = 1.02;
+      for (const x of [st / 2, dw - st / 2]) d(box(st, dh, 0.045, x, dh / 2, 0), P.door);
+      d(box(iw, lt, 0.045, dw / 2, lt / 2, 0), P.door);
+      d(box(iw, gb - lb, 0.045, dw / 2, (lb + gb) / 2, 0), P.door);
+      d(box(iw, dh - gt, 0.045, dw / 2, (gt + dh) / 2, 0), P.door);
+      const nl = lo ? 6 : 10;
+      for (let i = 0; i < nl; i++) d(box(iw, 0.012, 0.045, dw / 2, lt + (i + 0.5) * ((lb - lt) / nl), 0, 0.65), P.door);
+      putter(front, glassMat, 0, dm)(box(iw, gt - gb, 0.006, dw / 2, (gb + gt) / 2, 0), 0xffffff);
+      d(box(0.025, gt - gb, 0.03, dw / 2, (gb + gt) / 2, 0), P.trim);
+      for (const k of [1, 2]) d(box(iw, 0.025, 0.03, dw / 2, gb + (k * (gt - gb)) / 3, 0), P.trim);
     } else {
       const pw = dw / 5;
       for (let i = 0; i < 5; i++) d(box(pw - 0.008, dh, 0.05, (i + 0.5) * pw, dh / 2, 0), shade(P.door, rnd, 0.06), K_WOOD);
@@ -1251,7 +1392,7 @@ export function buildCabin(kit: WorldKit, o: KgwCabinOptions): KgwCabin {
 
   surface("floor", 2 * IX, 2 * IZ, group, 0, F, 0);
 
-  // ── hearth: stove (florida) or stone fireplace (ozarks), back wall left of center ──
+  // ── hearth: stove (florida, island) or stone fireplace (ozarks), back wall left of center ──
   let flame: THREE.Mesh | null = null;
   const firePut = putter(group, fireMat, 0);
   const candle = (x: number, y: number, z: number): void => {
@@ -1261,11 +1402,21 @@ export function buildCabin(kit: WorldKit, o: KgwCabinOptions): KgwCabin {
     put(cyl(0.018, 0.018, 0.12, x, y + 0.2, z), 0xf1e6c8);
   };
   let fireY: number, fireZ: number;
-  if (florida) {
+  if (framed) {
     const sz = -1.85;
-    put(rbox(1.8, 0.04, 1.1, 0.01, FIRE_X, F + 0.02, -1.95), 0x9a4b38); // hearth pad
-    // brick heat shield on the back wall
-    if (lo) put(box(1.4, 1.3, 0.03, FIRE_X, F + 0.69, -IZ + 0.015), 0xa85a40);
+    put(rbox(1.8, 0.04, 1.1, 0.01, FIRE_X, F + 0.02, -1.95), island ? 0xcfc3ad : 0x9a4b38); // hearth pad
+    // a heat shield on the back wall: glazed tiles, white and sea blue (island), or brick
+    if (island) {
+      put(box(1.4, 1.3, 0.02, FIRE_X, F + 0.69, -IZ + 0.01), lo ? TILE_W : 0xcfd6d4, K_PLAIN);
+      if (!lo) {
+        for (let row = 0; row < 7; row++) {
+          for (let col = 0; col < 7; col++) {
+            const blue = (row + col) % 2 === 0 && row % 3 !== 1;
+            put(box(0.188, 0.174, 0.012, FIRE_X - 0.6 + col * 0.2, F + 0.133 + row * 0.186, -IZ + 0.026), blue ? TILE_B : TILE_W, K_PLAIN);
+          }
+        }
+      }
+    } else if (lo) put(box(1.4, 1.3, 0.03, FIRE_X, F + 0.69, -IZ + 0.015), 0xa85a40);
     else {
       put(box(1.4, 1.3, 0.02, FIRE_X, F + 0.69, -IZ + 0.01), 0xcfc3ad);
       for (let row = 0; row < 12; row++) {
@@ -1393,15 +1544,16 @@ export function buildCabin(kit: WorldKit, o: KgwCabinOptions): KgwCabin {
   // ── bed, back-right corner, headboard on the back wall ─────────────────────
   {
     const x0 = 2.2, x1 = 3.25, z0 = -IZ, z1 = -0.85, cx = (x0 + x1) / 2;
+    const bd = island ? P.trim : P.woodDark, bw = island ? P.cabinet : P.wood; // the island bed is painted white
     for (const [px, pz, ph] of [[x0 + 0.04, z0 + 0.05, 1.0], [x1 - 0.04, z0 + 0.05, 1.0], [x0 + 0.04, z1 - 0.04, 0.66], [x1 - 0.04, z1 - 0.04, 0.66]] as const) {
-      put(cyl(0.035, 0.035, ph, px, F + ph / 2, pz), P.woodDark);
-      put(sph(0.045, px, F + ph + 0.02, pz), P.woodDark);
+      put(cyl(0.035, 0.035, ph, px, F + ph / 2, pz), bd);
+      put(sph(0.045, px, F + ph + 0.02, pz), bd);
     }
-    put(rbox(x1 - x0 - 0.08, 0.46, 0.04, 0.015, cx, F + 0.7, z0 + 0.05), P.wood);
-    put(box(x1 - x0, 0.06, 0.06, cx, F + 0.95, z0 + 0.05), P.woodDark);
-    put(rbox(x1 - x0 - 0.08, 0.26, 0.04, 0.015, cx, F + 0.46, z1 - 0.04), P.wood);
-    put(box(0.05, 0.12, z1 - z0 - 0.1, x0 + 0.04, F + 0.24, (z0 + z1) / 2), P.woodDark);
-    put(box(0.05, 0.12, z1 - z0 - 0.1, x1 - 0.04, F + 0.24, (z0 + z1) / 2), P.woodDark);
+    put(rbox(x1 - x0 - 0.08, 0.46, 0.04, 0.015, cx, F + 0.7, z0 + 0.05), bw);
+    put(box(x1 - x0, 0.06, 0.06, cx, F + 0.95, z0 + 0.05), bd);
+    put(rbox(x1 - x0 - 0.08, 0.26, 0.04, 0.015, cx, F + 0.46, z1 - 0.04), bw);
+    put(box(0.05, 0.12, z1 - z0 - 0.1, x0 + 0.04, F + 0.24, (z0 + z1) / 2), bd);
+    put(box(0.05, 0.12, z1 - z0 - 0.1, x1 - 0.04, F + 0.24, (z0 + z1) / 2), bd);
     put(rbox(0.9, 0.16, 1.48, 0.05, cx, F + 0.32, -1.655), 0xe9e1cd);
     put(rbox(0.68, 0.11, 0.3, 0.05, cx, F + 0.455, -2.23), 0xf3eee2);
     put(box(0.94, 0.06, 0.16, cx, F + 0.43, -2.06), 0xf3eee2); // sheet turned down
@@ -1423,7 +1575,7 @@ export function buildCabin(kit: WorldKit, o: KgwCabinOptions): KgwCabin {
     for (const lx of [-0.41, 0.41]) for (const lz of [-0.31, 0.31]) put(box(0.06, 0.47, 0.06, TABLE_X + lx, F + 0.235, TABLE_Z + lz), P.wood);
     for (const lz of [-0.31, 0.31]) put(box(0.82, 0.08, 0.03, TABLE_X, F + 0.43, TABLE_Z + lz), P.wood);
     for (const lx of [-0.41, 0.41]) put(box(0.03, 0.08, 0.6, TABLE_X + lx, F + 0.43, TABLE_Z), P.wood);
-    if (!lo) put(box(0.3, 0.006, 0.72, TABLE_X - 0.15, TABLE_Y + 0.003, TABLE_Z), florida ? 0xe9dcc0 : 0xc9b48a); // runner
+    if (!lo) put(box(0.3, 0.006, 0.72, TABLE_X - 0.15, TABLE_Y + 0.003, TABLE_Z), framed ? 0xe9dcc0 : 0xc9b48a); // runner
     surface("table", 0.85, 0.65, group, TABLE_X, TABLE_Y, TABLE_Z);
 
     const ladderChair = (m: THREE.Matrix4): void => {
@@ -1462,21 +1614,24 @@ export function buildCabin(kit: WorldKit, o: KgwCabinOptions): KgwCabin {
   function rockingChair(m: THREE.Matrix4, cushion: number | null): void {
     const p = putter(group, vcMat, INK, m);
     const R = 1.0, tube = 0.02, t = 0.2;
+    // the island's rocker is rattan: a woven frame and a woven back panel
+    const wd = island ? RATTAN_DARK : P.woodDark, wm = island ? P.seat : P.wood;
     for (const sx of [-0.21, 0.21]) {
       const g = new THREE.TorusGeometry(R, tube, lo ? 4 : 6, lo ? 6 : 12, 0.78);
       g.rotateZ(-Math.PI / 2 - 0.39);
       g.rotateY(Math.PI / 2);
       g.translate(sx, R + tube, 0.02);
-      p(g, P.woodDark);
-      p(box(0.035, 0.3, 0.035, sx, 0.2, 0.17), P.wood);
-      p(box(0.035, 0.3, 0.035, sx, 0.2, -0.15), P.wood);
-      p(box(0.04, 0.68, 0.04, sx, 0.35 + 0.34 * Math.cos(t), -0.16 - 0.34 * Math.sin(t), -t), P.wood);
-      p(box(0.06, 0.03, 0.44, sx * 1.12, 0.56, 0.02), P.wood);
-      p(box(0.03, 0.2, 0.03, sx * 1.12, 0.46, 0.2), P.wood);
+      p(g, wd);
+      p(box(0.035, 0.3, 0.035, sx, 0.2, 0.17), wm);
+      p(box(0.035, 0.3, 0.035, sx, 0.2, -0.15), wm);
+      p(box(0.04, 0.68, 0.04, sx, 0.35 + 0.34 * Math.cos(t), -0.16 - 0.34 * Math.sin(t), -t), wm);
+      p(box(0.06, 0.03, 0.44, sx * 1.12, 0.56, 0.02), wm);
+      p(box(0.03, 0.2, 0.03, sx * 1.12, 0.46, 0.2), wm);
     }
-    p(rbox(0.46, 0.04, 0.42, 0.012, 0, 0.36, 0.01), P.wood);
-    for (const s of [0.22, 0.36, 0.5]) p(box(0.38, 0.05, 0.02, 0, 0.36 + s * Math.cos(t), -0.16 - s * Math.sin(t), -t), P.woodLight);
-    p(rbox(0.48, 0.08, 0.035, 0.012, 0, 0.36 + 0.64 * Math.cos(t), -0.16 - 0.64 * Math.sin(t), -t), P.wood);
+    p(rbox(0.46, 0.04, 0.42, 0.012, 0, 0.36, 0.01), wm);
+    if (island) p(box(0.38, 0.4, 0.02, 0, 0.36 + 0.36 * Math.cos(t), -0.16 - 0.36 * Math.sin(t), -t), P.seat);
+    else for (const s of [0.22, 0.36, 0.5]) p(box(0.38, 0.05, 0.02, 0, 0.36 + s * Math.cos(t), -0.16 - s * Math.sin(t), -t), P.woodLight);
+    p(rbox(0.48, 0.08, 0.035, 0.012, 0, 0.36 + 0.64 * Math.cos(t), -0.16 - 0.64 * Math.sin(t), -t), wm);
     if (cushion !== null) p(rbox(0.4, 0.05, 0.36, 0.02, 0, 0.405, 0.02), cushion);
   }
   rockingChair(xform(ROCKER_X, F, ROCKER_Z, ROCKER_YAW), lo ? null : P.cushion);
@@ -1554,7 +1709,7 @@ export function buildCabin(kit: WorldKit, o: KgwCabinOptions): KgwCabin {
     for (const pz of [-1.0, -0.55, -0.1]) put(cyl(0.012, 0.012, 0.1, -IX + 0.07, F + 1.55, pz, 0, 0, Math.PI / 2, 6), P.woodDark);
     put(cyl(0.17, 0.17, 0.015, -IX + 0.09, F + 1.45, -0.55, 0, 0, Math.PI / 2), 0xd8bd7a);
     put(cyl(0.085, 0.095, 0.09, -IX + 0.13, F + 1.45, -0.55, 0, 0, Math.PI / 2), 0xd8bd7a);
-    put(box(0.02, 0.45, 0.08, -IX + 0.09, F + 1.32, -1.0), florida ? 0xc0584a : 0x3f6e8c);
+    put(box(0.02, 0.45, 0.08, -IX + 0.09, F + 1.32, -1.0), florida ? 0xc0584a : island ? P.cushion : 0x3f6e8c);
   }
   if (hi) { // broom by the door
     put(cyl(0.012, 0.012, 1.1, -0.9, F + 0.62, 2.38, 0.08), P.woodLight);
@@ -1566,6 +1721,45 @@ export function buildCabin(kit: WorldKit, o: KgwCabinOptions): KgwCabin {
   if (florida) {
     for (const x of [-3.3, -1.1, 1.1, 3.3]) for (const z of [-2.5, 0, 2.5, 4.35]) put(box(0.26, F - 0.2, 0.26, x, (F - 0.2) / 2, z), shade(0x9a5a45, rnd, 0.08), K_STONE);
     put(box(2 * HX, 0.16, 4.5 - HZ, 0, F - 0.13, (HZ + 4.5) / 2), P.woodDark);
+  } else if (island) {
+    // weathered round pilings under the house, the wing and the porch, standing proud of a white lattice skirt that
+    // closes the dark crawl space between them
+    const top = F - 0.2, ix = HX - 0.09, iz = HZ - 0.09, wx = WHX - 0.09, pz = 4.5 - 0.09;
+    const piles: readonly (readonly [number, number])[] = [
+      [-ix, -iz], [-1.1, -iz], [1.1, -iz], [HX, -iz], [5.8, -iz], [wx, -iz], [-ix, 0], [-ix, iz], [-ix, pz],
+      [-1.0, pz], [1.0, pz], [ix, pz], [HX, iz], [5.8, iz], [wx, iz], [wx, 0],
+    ];
+    for (const [x, z] of piles) put(cyl(0.1, 0.115, top + 0.08, x, (top - 0.08) / 2, z), shade(PILING, rnd, 0.08), K_LOG);
+    const ly0 = 0.045, ly1 = top - 0.045, lh = ly1 - ly0, sp = minimal ? 0.3 : lo ? 0.2 : 0.14;
+    /** A skirt run from a to b along x (or z) on the line `fixed`, `out` the outward sign: a dark backing, white
+     *  rails, and diagonal slats both ways, clipped to the panel. */
+    const skirt = (a: number, b: number, fixed: number, alongX: boolean, out: number): void => {
+      const len = b - a, mid = (a + b) / 2;
+      const rail = (y: number, h: number, depth: number, off: number, c: number): void =>
+        put(alongX ? box(len, h, depth, mid, y, fixed + out * off) : box(depth, h, len, fixed + out * off, y, mid), c, c === LATTICE_BACK ? K_PLAIN : K_PAINT);
+      rail(top / 2, top, 0.02, -0.05, LATTICE_BACK);
+      rail(ly0 / 2, ly0, 0.035, 0.008, P.trim);
+      rail((ly1 + top) / 2, top - ly1, 0.035, 0.008, P.trim);
+      for (const dir of [1, -1]) {
+        const c0 = dir > 0 ? -lh : 0; // slats on s - t = c (rising) or s + t = c (falling)
+        for (let c = c0 + sp / 2; c < c0 + len + lh; c += sp) {
+          const t0 = dir > 0 ? Math.max(0, -c) : Math.max(0, c - len);
+          const t1 = dir > 0 ? Math.min(lh, len - c) : Math.min(lh, c);
+          if (t1 - t0 < 0.03) continue;
+          const tm = (t0 + t1) / 2, s = a + (dir > 0 ? c + tm : c - tm), y = ly0 + tm, L = (t1 - t0) * Math.SQRT2;
+          const n = fixed + out * (dir > 0 ? 0 : -0.014);
+          put(alongX ? box(L, 0.035, 0.012, s, y, n, 0, 0, (dir * Math.PI) / 4) : box(0.012, 0.035, L, n, y, s, (-dir * Math.PI) / 4), P.trim);
+        }
+      }
+    };
+    skirt(-HX, WHX, -HZ + 0.07, true, -1); // the back, house and wing
+    skirt(-HZ, 4.5, -HX + 0.07, false, -1); // the left end, house and porch
+    skirt(-HX, -0.8, 4.43, true, 1); // the porch front, either side of the steps
+    skirt(0.8, HX, 4.43, true, 1);
+    skirt(HZ, 4.5, HX - 0.07, false, 1); // the porch's right end
+    skirt(HX, WHX, HZ - 0.07, true, 1); // the wing's front
+    skirt(-HZ, HZ, WHX - 0.07, false, 1); // the wing's right end
+    put(box(2 * HX, 0.16, 4.5 - HZ, 0, F - 0.13, (HZ + 4.5) / 2), P.trim); // the porch's white rim
   } else {
     stoneBox(put, -3.58, 3.58, 0, F - 0.14, -2.78, 2.78, NX | PZ | NZ); // the wing's footing covers +x
     for (const x of [-3.38, -1.0, 1.0, 3.38]) {
@@ -1576,20 +1770,51 @@ export function buildCabin(kit: WorldKit, o: KgwCabinOptions): KgwCabin {
     put(box(2 * HX, 0.12, 4.38 - HZ, 0, F - 0.11, (HZ + 4.38) / 2), P.woodDark);
   }
   const boardW = (4.5 - HZ) / 8;
-  for (let i = 0; i < 8; i++) put(box(2 * HX, 0.05, boardW - 0.006, 0, F - 0.025, HZ + (i + 0.5) * boardW), shade(P.porch, rnd, 0.05), K_WOOD);
+  const porchK = island ? K_PAINT : K_WOOD; // the island's porch is painted
+  for (let i = 0; i < 8; i++) put(box(2 * HX, 0.05, boardW - 0.006, 0, F - 0.025, HZ + (i + 0.5) * boardW), shade(P.porch, rnd, 0.05), porchK);
   const stepD = 0.7 / 3;
   for (let i = 0; i < 3; i++) {
     const top = (F * (3 - i)) / 4, zc = 4.5 + (i + 0.5) * stepD;
-    if (florida) put(box(1.6, top, stepD, 0, top / 2, zc), shade(P.porch, rnd, 0.04), K_WOOD);
+    if (framed) put(box(1.6, top, stepD, 0, top / 2, zc), shade(P.porch, rnd, 0.04), porchK);
     else put(rbox(1.6 + (rnd() - 0.5) * 0.1, top, stepD + 0.02, 0.03, (rnd() - 0.5) * 0.05, top / 2, zc), shade(0x958e84, rnd, 0.12), K_STONE);
   }
-  if (florida) for (const sx of [-0.83, 0.83]) put(box(0.05, 0.18, 0.9, sx, F / 2 - 0.02, 4.85, Math.atan2(F, 0.7)), P.porch);
+  if (framed) for (const sx of [-0.83, 0.83]) put(box(0.05, 0.18, 0.9, sx, F / 2 - 0.02, 4.85, Math.atan2(F, 0.7)), island ? P.trim : P.porch);
 
   // posts
   for (const x of POST_X) {
-    if (florida) put(box(0.12, POST_TOP - F, 0.12, x, (F + POST_TOP) / 2, POST_Z), P.trim);
+    if (framed) put(box(0.12, POST_TOP - F, 0.12, x, (F + POST_TOP) / 2, POST_Z), P.trim);
     else put(cyl(0.085, 0.09, POST_TOP - F + 0.02, x, (F + POST_TOP) / 2, POST_Z), shade(P.wall, rnd, 0.06), K_LOG);
+    if (island && !minimal) { // a plinth and a capital
+      put(box(0.17, 0.14, 0.17, x, F + 0.07, POST_Z), P.trim);
+      put(box(0.17, 0.06, 0.17, x, POST_TOP - 0.05, POST_Z), P.trim);
+    }
   }
+
+  /** A potted fern on the porch floor at x/z. */
+  const fern = (x: number, z: number): void => {
+    put(cyl(0.14, 0.1, 0.22, x, F + 0.11, z), 0xb5653d);
+    put(cyl(0.155, 0.155, 0.035, x, F + 0.21, z), 0xc0714a);
+    put(cyl(0.125, 0.125, 0.01, x, F + 0.225, z), 0x3b2a1e);
+    const n = lo ? 6 : 11;
+    for (let i = 0; i < n; i++) {
+      const g = new THREE.ConeGeometry(0.055, 0.5, 4);
+      g.scale(1, 1, 0.35);
+      g.translate(0, 0.25, 0);
+      g.rotateX(0.55 + rnd() * 0.5);
+      g.rotateY((i / n) * Math.PI * 2 + rnd() * 0.3);
+      g.translate(x, F + 0.22, z);
+      put(g, shade(0x4f8a3e, rnd, 0.1), K_PLAIN);
+    }
+    put(sph(0.1, x, F + 0.27, z, 0.7), 0x4f8a3e);
+  };
+  /** The porch light: a wall sconce on the front wall at x, y. */
+  const porchLight = (plx: number, ply: number): void => {
+    const plz = IZ + NOUT;
+    fput(box(0.12, 0.2, 0.025, plx, ply, plz + 0.0125), P.trim);
+    fput(cyl(0.012, 0.012, 0.1, plx, ply, plz + 0.07, Math.PI / 2, 0, 0, 6), IRON);
+    fput(cone(0.09, 0.07, plx, ply + 0.1, plz + 0.13), IRON);
+    putter(front, bulbMat, 0)(sph(0.06, plx, ply + 0.02, plz + 0.13), 0xffffff);
+  };
 
   if (florida) { // screens with kick plates
     const sput = putter(group, screenMat, 0);
@@ -1615,31 +1840,129 @@ export function buildCabin(kit: WorldKit, o: KgwCabinOptions): KgwCabin {
     rockingChair(xform(-2.35, F, 3.55, 0.3), lo ? null : P.cushion);
     rockingChair(xform(2.35, F, 3.55, -0.3), lo ? null : 0x8fb07a);
 
-    const fern = (x: number, z: number): void => {
-      put(cyl(0.14, 0.1, 0.22, x, F + 0.11, z), 0xb5653d);
-      put(cyl(0.155, 0.155, 0.035, x, F + 0.21, z), 0xc0714a);
-      put(cyl(0.125, 0.125, 0.01, x, F + 0.225, z), 0x3b2a1e);
-      const n = lo ? 6 : 11;
-      for (let i = 0; i < n; i++) {
-        const g = new THREE.ConeGeometry(0.055, 0.5, 4);
-        g.scale(1, 1, 0.35);
-        g.translate(0, 0.25, 0);
-        g.rotateX(0.55 + rnd() * 0.5);
-        g.rotateY((i / n) * Math.PI * 2 + rnd() * 0.3);
-        g.translate(x, F + 0.22, z);
-        put(g, shade(0x4f8a3e, rnd, 0.1), K_PLAIN);
-      }
-      put(sph(0.1, x, F + 0.27, z, 0.7), 0x4f8a3e);
-    };
     fern(-1.4, 4.15);
     fern(1.4, 4.15);
+    porchLight(0.85, F + 1.72); // by the door
+  } else if (island) {
+    // white railings: a cap, top and bottom rails, square balusters
+    const railing = (a: number, b: number, fixed: number, alongX: boolean): void => {
+      const len = b - a - 0.12, mid = (a + b) / 2;
+      const part = (y: number, w: number, h: number, d: number, along: number): void =>
+        put(alongX ? box(w, h, d, along, y, fixed) : box(d, h, w, fixed, y, along), P.trim);
+      part(F + 0.915, len, 0.035, 0.13, mid);
+      part(F + 0.86, len, 0.07, 0.06, mid);
+      part(F + 0.1, len, 0.06, 0.07, mid);
+      const n = Math.max(2, Math.round(len / (lo ? 0.24 : 0.12)));
+      for (let i = 0; i < n; i++) part(F + 0.475, 0.04, 0.7, 0.04, a + 0.06 + ((i + 0.5) * len) / n);
+    };
+    railing(-3.42, -1.0, POST_Z, true);
+    railing(1.0, 3.42, POST_Z, true);
+    railing(HZ + 0.02, POST_Z, -3.42, false);
+    railing(HZ + 0.02, POST_Z, 3.42, false);
 
-    // porch light by the door, on the front wall
-    const plx = 0.85, ply = F + 1.72, plz = IZ + NOUT;
-    fput(box(0.12, 0.2, 0.025, plx, ply, plz + 0.0125), P.trim);
-    fput(cyl(0.012, 0.012, 0.1, plx, ply, plz + 0.07, Math.PI / 2, 0, 0, 6), IRON);
-    fput(cone(0.09, 0.07, plx, ply + 0.1, plz + 0.13), IRON);
-    putter(front, bulbMat, 0)(sph(0.06, plx, ply + 0.02, plz + 0.13), 0xffffff);
+    porchLight(0, F + DOOR_H + 0.3); // over the door
+    fern(-3.05, 3.0);
+
+    /** An Adirondack chair at m (front +z): sloped seat slats on two stringers, a fanned slat back, wide arms. */
+    const adirondack = (m: THREE.Matrix4, c: number): void => {
+      const p = putter(group, vcMat, INK, m);
+      const seatA = -0.32, ta = 0.35, ca = Math.cos(ta), sa = Math.sin(ta);
+      for (const sx of [-1, 1]) {
+        p(box(0.05, 0.1, 0.84, sx * 0.25, 0.22, -0.07, seatA), c); // a stringer, its back end on the floor
+        p(box(0.05, 0.6, 0.07, sx * 0.3, 0.3, 0.24), c); // the front leg, up to the arm
+        p(box(0.05, 0.36, 0.05, sx * 0.3, 0.42, -0.26), c); // the arm's back support
+        p(box(0.14, 0.025, 0.7, sx * 0.32, 0.61, 0), c); // the arm
+      }
+      for (let i = 0; i < 5; i++) p(box(0.52, 0.022, 0.08, 0, 0.385 - i * 0.033, 0.25 - i * 0.1, seatA), c);
+      for (let i = -2; i <= 2; i++) {
+        const len = 0.82 - 0.05 * Math.abs(i) - 0.04 * i * i;
+        p(box(0.085, len, 0.02, i * 0.1, 0.25 + (len / 2) * ca, -0.2 - (len / 2) * sa, -ta), c);
+      }
+      p(box(0.54, 0.05, 0.025, 0, 0.25 + 0.42 * ca, -0.22 - 0.42 * sa, -ta), c); // the back's crossbar
+    };
+    adirondack(xform(1.6, F, 3.7, 0.22), SHUTTER);
+    adirondack(xform(2.8, F, 3.72, -0.22), ADIRONDACK);
+    { // a little round side table between them, a conch on it
+      const tx = 2.2, tz = 4.12;
+      put(cyl(0.17, 0.17, 0.03, tx, F + 0.47, tz), P.trim);
+      put(cyl(0.025, 0.025, 0.42, tx, F + 0.245, tz), P.trim);
+      put(cyl(0.12, 0.13, 0.03, tx, F + 0.015, tz), P.trim);
+      if (!lo) conch(put, tx - 0.03, F + 0.485, tz, 1.2, 0.9);
+    }
+
+    // a striped hammock across the porch's left bay, from a hook beside the door to the corner post
+    {
+      const ax = -0.9, az = IZ + NOUT + 0.03, bx = -3.36, bz = POST_Z - 0.06, hy = F + 1.5;
+      const dx = bx - ax, dz = bz - az, half = Math.hypot(dx, dz) / 2;
+      const hp = putter(front, vcMat, INK, xform((ax + bx) / 2, 0, (az + bz) / 2, Math.atan2(-dz, dx)));
+      const sp = half - 0.55, sy = hy - 0.45, W = 0.58, sag = 0.42;
+      for (const e of [-1, 1]) {
+        hp(sph(0.03, e * half, hy, 0), IRON);
+        hp(box(0.04, 0.035, W + 0.06, e * sp, sy, 0), P.woodLight); // the spreader bar
+        for (const z of lo ? [0] : [-W / 2 + 0.02, -W / 6, W / 6, W / 2 - 0.02]) hp(rod(e * half, hy, 0, e * sp, sy + 0.01, z, 0.006, 3), ROPE, K_FABRIC);
+      }
+      // the bed: one strip per stripe, sagging along and dished across
+      const stripes = [0xf3eee2, P.door, ADIRONDACK, SHUTTER, 0xf3eee2, P.door, ADIRONDACK];
+      const sw = W / stripes.length, nu = lo ? 8 : 16, lf = 2 * sp;
+      stripes.forEach((c, k) => {
+        const g = new THREE.BoxGeometry(lf, 0.012, sw, nu, 1, 1);
+        g.translate(0, sy - 0.01, -W / 2 + (k + 0.5) * sw);
+        const pos = g.getAttribute("position");
+        for (let i = 0; i < pos.count; i++) {
+          const u = (2 * pos.getX(i)) / lf, v = (2 * pos.getZ(i)) / W, bow = 1 - u * u;
+          pos.setY(i, pos.getY(i) - sag * bow - 0.07 * (1 - v * v) * bow);
+        }
+        g.computeVertexNormals();
+        hp(g, c, K_FABRIC);
+      });
+      if (!lo) { // a pillow at the wall end
+        const px = -sp + 0.32, u = px / sp;
+        hp(rbox(0.26, 0.08, 0.36, 0.03, px, sy - 0.01 - (sag + 0.07) * (1 - u * u) + 0.05, 0), P.cushion);
+      }
+    }
+
+    // string lights: sagging wires from post top to post top across the front, and back to the wall at each end
+    {
+      const yT = POST_TOP - 0.02, yW = POST_TOP + 0.24, wz = IZ + NOUT + 0.04;
+      const spans: readonly (readonly [number, number, number, number, number, number])[] = [
+        [-3.42, yT, POST_Z, -1.0, yT, POST_Z], [-1.0, yT, POST_Z, 1.0, yT, POST_Z], [1.0, yT, POST_Z, 3.42, yT, POST_Z],
+        [-3.36, yW, wz, -3.42, yT, POST_Z - 0.06], [3.36, yW, wz, 3.42, yT, POST_Z - 0.06],
+      ];
+      const bulb = putter(group, bulbMat, 0);
+      const segs = lo ? 4 : 8;
+      for (const [x0, y0, z0, x1, y1, z1] of spans) {
+        const len = Math.hypot(x1 - x0, z1 - z0), sag = 0.075 * len;
+        const pt = (t: number): readonly [number, number, number] =>
+          [x0 + (x1 - x0) * t, y0 + (y1 - y0) * t - 4 * sag * t * (1 - t), z0 + (z1 - z0) * t];
+        for (let i = 0; i < segs; i++) {
+          const [ax, ay, az] = pt(i / segs);
+          const [bx, by, bz] = pt((i + 1) / segs);
+          put(rod(ax, ay, az, bx, by, bz, 0.006, 3), IRON);
+        }
+        const nb = Math.max(2, Math.round(len / 0.32));
+        for (let i = 0; i < nb; i++) {
+          const [x, y, z] = pt((i + 0.5) / nb);
+          if (!lo) put(cyl(0.012, 0.012, 0.03, x, y - 0.02, z, 0, 0, 0, 6), IRON);
+          bulb(sph(0.032, x, y - 0.06, z, 1.25), 0xffffff);
+          if (!lo) halos.push({ x, y: y - 0.06, z, s: 0.2 });
+        }
+      }
+    }
+
+    // a surfboard leaning on the front wall right of the door: a flattened ellipsoid, the nose pinched
+    {
+      const g = new THREE.SphereGeometry(1, lo ? 10 : 16, lo ? 8 : 12);
+      const pos = g.getAttribute("position");
+      for (let i = 0; i < pos.count; i++) {
+        const t = pos.getY(i), nose = Math.max(0, t), tail = Math.max(0, -t);
+        pos.setXYZ(i, pos.getX(i) * 0.26 * (1 - 0.5 * nose * nose) * (1 - 0.15 * tail * tail), t * 1.02, pos.getZ(i) * 0.035);
+      }
+      g.computeVertexNormals();
+      const a = 0.13, bx = 0.89, zb = IZ + NOUT + 0.05 + 2.04 * Math.sin(a);
+      const cy = F + 1.02 * Math.cos(a), cz = zb - 1.02 * Math.sin(a);
+      fput(at(g, bx, cy, cz, -a), SURF);
+      fput(box(0.014, 1.2, 0.004, bx, cy + 0.031 * Math.sin(a), cz + 0.031 * Math.cos(a), -a), P.trim, K_PLAIN); // the stringer
+    }
   } else { // split rails
     const rail = (a: number, b: number, fixed: number, alongX: boolean, y: number): void => {
       const g = new THREE.CylinderGeometry(0.06, 0.06, b - a + 0.1, 3);
@@ -1685,10 +2008,18 @@ export function buildCabin(kit: WorldKit, o: KgwCabinOptions): KgwCabin {
     const sa = Math.sin(sl.a), ca = Math.cos(sl.a);
     return at(g, u, sl.yr - s * sa + h * ca, sl.zr + sl.dir * (s * ca + h * sa), sl.dir * (sl.a - tilt));
   };
-  /** A roof slope's skin, 2 hx wide around x = cx: tin with ribs (Florida) or cedar shakes (Ozarks). */
+  /** A roof slope's skin, 2 hx wide around x = cx: tin with ribs (Florida), painted standing seam (island) or cedar
+   *  shakes (Ozarks). */
   const roofSkin = (parent: THREE.Object3D, sl: Slope, L: number, hx: number, th: number, cx = 0): void => {
     const p = putter(parent, vcMat, INK, cx ? xform(cx, 0, 0) : undefined);
-    if (florida) {
+    if (island) {
+      p(onSlope(new THREE.BoxGeometry(2 * hx, th, L), 0, L / 2, -th / 2, sl), P.roof, K_SEAM);
+      // the seams stand on the shader's pan lines (every 0.45 in cabin x), so the wing's and the porch's line up
+      const step = lo ? 0.9 : 0.45;
+      for (let x = Math.ceil((cx - hx + 0.1) / step) * step; x < cx + hx - 0.08; x += step) {
+        p(onSlope(new THREE.BoxGeometry(0.024, 0.045, L), x - cx, L / 2, 0.0225, sl), P.roof, K_SEAM);
+      }
+    } else if (florida) {
       p(onSlope(new THREE.BoxGeometry(2 * hx, th, L), 0, L / 2, -th / 2, sl), P.roof, K_TIN);
       const step = lo ? 0.9 : 0.45;
       for (let u = -hx + 0.2; u < hx - 0.1; u += step) p(onSlope(new THREE.BoxGeometry(0.035, 0.05, L), u, L / 2, 0.02, sl), P.roof, K_TIN);
@@ -1711,15 +2042,35 @@ export function buildCabin(kit: WorldKit, o: KgwCabinOptions): KgwCabin {
       }
     }
   };
-  const trimC = florida ? P.trim : P.woodDark;
+  const trimC = framed ? P.trim : P.woodDark;
   for (const dir of [1, -1]) {
     const sl: Slope = { zr: 0, yr: ROOF_TOP, a: ROOF_A, dir };
     roofSkin(roof, sl, ROOF_L, ROOF_HX, ROOF_TH);
     for (const side of [-1, 1]) rput(onSlope(new THREE.BoxGeometry(0.07, 0.2, ROOF_L + 0.02), side * (ROOF_HX + 0.035), ROOF_L / 2, -0.06, sl), trimC);
     rput(onSlope(new THREE.BoxGeometry(2 * ROOF_HX + 0.14, 0.18, 0.05), 0, ROOF_L - 0.025, -0.07, sl), trimC);
   }
-  if (florida) rput(box(2 * ROOF_HX + 0.04, 0.05, 0.36, 0, ROOF_TOP + 0.01, 0), P.roofDark, K_TIN);
+  if (island) rput(box(2 * ROOF_HX + 0.04, 0.06, 0.3, 0, ROOF_TOP + 0.02, 0), P.roofDark, K_SEAM);
+  else if (florida) rput(box(2 * ROOF_HX + 0.04, 0.05, 0.36, 0, ROOF_TOP + 0.01, 0), P.roofDark, K_TIN);
   else rput(box(2 * ROOF_HX + 0.04, 0.1, 0.24, 0, ROOF_TOP + 0.03, 0), P.woodDark);
+  /** The island's gable end with its outer face at x (eaves at wt, apex at ry): clapboard laps on the shader's board
+   *  lines, and when `vy` is set a louvered vent centered there (the laps stop short of it). */
+  const gableEnd = (x: number, wt: number, ry: number, vy: number | null): void => {
+    const s = Math.sign(x), step = lo ? 0.36 : 0.18;
+    for (let y = Math.ceil((wt + 0.01) / step) * step; y < ry - 0.15; y += step) {
+      const hz = (HZ * (ry - y - 0.03)) / (ry - wt) - 0.05, yy = y + 0.015;
+      if (hz < 0.1) continue;
+      if (vy === null || Math.abs(yy - vy) > 0.24) rput(box(0.022, 0.03, 2 * hz, x + s * 0.011, yy, 0), P.batten);
+      else if (hz > 0.4) for (const e of [-1, 1]) rput(box(0.022, 0.03, hz - 0.29, x + s * 0.011, yy, (e * (hz + 0.29)) / 2), P.batten);
+    }
+    if (vy === null) return;
+    const xo = x + s * 0.02;
+    rput(box(0.012, 0.38, 0.44, x + s * 0.006, vy, 0), SHUTTER_DARK);
+    for (const e of [-1, 1]) {
+      rput(box(0.04, 0.05, 0.54, xo, vy + e * 0.215, 0), P.trim);
+      rput(box(0.04, 0.38, 0.05, xo, vy, e * 0.245), P.trim);
+    }
+    for (let i = 0; i < 5; i++) rput(box(0.035, 0.012, 0.44, xo, vy - 0.14 + i * 0.07, 0, 0, 0, -s * 0.6), P.trim);
+  };
   // gables
   {
     const tri = new THREE.Shape();
@@ -1727,12 +2078,16 @@ export function buildCabin(kit: WorldKit, o: KgwCabinOptions): KgwCabin {
     tri.lineTo(HZ, WT);
     tri.lineTo(0, RY);
     tri.closePath();
-    const gc = florida ? P.wall : 0x7a5a3a, bc = florida ? P.batten : 0x5e4430;
+    const gc = framed ? P.wall : 0x7a5a3a, bc = florida ? P.batten : 0x5e4430;
     for (const side of [-1, 1]) {
       const g = new THREE.ExtrudeGeometry(tri, { depth: 0.2, bevelEnabled: false });
       g.rotateY(-Math.PI / 2);
       g.translate(side > 0 ? HX : -IX, 0, 0);
       rput(g, gc);
+      if (island) { // the vent on the open left gable; the wing's roof meets the right one
+        gableEnd(side * HX, WT, RY, side < 0 ? RY - 0.8 : null);
+        continue;
+      }
       for (let z = -HZ + 0.2; z < HZ - 0.15; z += lo ? 0.72 : 0.36) {
         const h = RY - (Math.abs(z) * (RY - WT)) / HZ - WT - 0.06;
         if (h < 0.1) continue;
@@ -1745,7 +2100,7 @@ export function buildCabin(kit: WorldKit, o: KgwCabinOptions): KgwCabin {
   {
     const sl: Slope = { zr: HZ, yr: PR_Y0, a: PR_A, dir: 1 };
     roofSkin(porchRoof, sl, PR_L, PR_HX, PR_TH);
-    if (florida) {
+    if (framed) {
       pput(onSlope(new THREE.BoxGeometry(2 * PR_HX - 0.1, 0.02, PR_L - 0.12), 0, PR_L / 2, -PR_TH - 0.012, sl), 0x9ccfd3); // haint-blue ceiling
       pput(box(2 * PR_HX - 0.2, 0.14, 0.14, 0, POST_TOP + 0.07, POST_Z), P.trim);
     } else {
@@ -1797,7 +2152,7 @@ export function buildCabin(kit: WorldKit, o: KgwCabinOptions): KgwCabin {
     if (hi) rug(0.75, 0.42, CRAFT_X, 1.75);
     if (florida) {
       for (const x of [WCX + 0.1, WHX - 0.2]) for (const z of [-2.5, 0, 2.5]) put(box(0.26, F - 0.2, 0.26, x, (F - 0.2) / 2, z), shade(0x9a5a45, rnd, 0.08), K_STONE);
-    } else {
+    } else if (!island) { // (the island's pilings and lattice already run under the wing)
       stoneBox(put, 3.58, WHX + 0.08, 0, F - 0.14, -2.78, 2.78, PX | PZ | NZ);
     }
 
@@ -1810,7 +2165,7 @@ export function buildCabin(kit: WorldKit, o: KgwCabinOptions): KgwCabin {
     shell(wr, -IZ, IZ, -IZ, IZ, WTW, -2.95, 2.95);
     windowAt(wf, WCX);
     windowAt(wr, -1.3);
-    if (florida) for (const sz of [-1, 1]) (sz > 0 ? fput : put)(box(0.17, WTW - F + 0.18, 0.17, WHX - 0.06, (WTW + F - 0.18) / 2, sz * (HZ - 0.06)), P.trim);
+    if (framed) for (const sz of [-1, 1]) (sz > 0 ? fput : put)(box(0.17, WTW - F + 0.18, 0.17, WHX - 0.06, (WTW + F - 0.18) / 2, sz * (HZ - 0.06)), P.trim);
 
     // roof: a flatter gable along x, its inner end under the main roof's overhang; the front slope starts past the
     // porch roof's end (which runs on 0.12 beyond the main wall), and a filler closes the wall up to the main eave there
@@ -1821,9 +2176,10 @@ export function buildCabin(kit: WorldKit, o: KgwCabinOptions): KgwCabin {
       rput(onSlope(new THREE.BoxGeometry(0.07, 0.2, WROOF_L + 0.02), WROOF_X1 + 0.035, WROOF_L / 2, -0.06, sl), trimC);
       rput(onSlope(new THREE.BoxGeometry(2 * whx + 0.07, 0.18, 0.05), wcx + 0.035, WROOF_L - 0.025, -0.07, sl), trimC);
     }
-    fput(box(PR_HX + 0.02 - HX, WT - WTW, 0.2, (HX + PR_HX + 0.02) / 2, (WT + WTW) / 2, IZ + 0.1), florida ? P.wall : 0x7a5a3a);
+    fput(box(PR_HX + 0.02 - HX, WT - WTW, 0.2, (HX + PR_HX + 0.02) / 2, (WT + WTW) / 2, IZ + 0.1), framed ? P.wall : 0x7a5a3a);
     const rhx = (WROOF_X1 - WROOF_X0) / 2, rcx = (WROOF_X0 + WROOF_X1) / 2;
-    if (florida) rput(box(2 * rhx + 0.04, 0.05, 0.36, rcx, WROOF_TOP + 0.01, 0), P.roofDark, K_TIN);
+    if (island) rput(box(2 * rhx + 0.04, 0.06, 0.3, rcx, WROOF_TOP + 0.02, 0), P.roofDark, K_SEAM);
+    else if (florida) rput(box(2 * rhx + 0.04, 0.05, 0.36, rcx, WROOF_TOP + 0.01, 0), P.roofDark, K_TIN);
     else rput(box(2 * rhx + 0.04, 0.1, 0.24, rcx, WROOF_TOP + 0.03, 0), P.woodDark);
     {
       const tri = new THREE.Shape();
@@ -1834,11 +2190,14 @@ export function buildCabin(kit: WorldKit, o: KgwCabinOptions): KgwCabin {
       const g = new THREE.ExtrudeGeometry(tri, { depth: 0.2, bevelEnabled: false });
       g.rotateY(-Math.PI / 2);
       g.translate(WHX, 0, 0);
-      rput(g, florida ? P.wall : 0x7a5a3a);
-      for (let z = -HZ + 0.2; z < HZ - 0.15; z += lo ? 0.72 : 0.36) {
-        const h = WRY - (Math.abs(z) * (WRY - WTW)) / HZ - WTW - 0.06;
-        if (h < 0.1) continue;
-        rput(box(0.025, h, 0.05, WHX + 0.0125, WTW + h / 2, z), florida ? P.batten : 0x5e4430);
+      rput(g, framed ? P.wall : 0x7a5a3a);
+      if (island) gableEnd(WHX, WTW, WRY, WRY - 0.6);
+      else {
+        for (let z = -HZ + 0.2; z < HZ - 0.15; z += lo ? 0.72 : 0.36) {
+          const h = WRY - (Math.abs(z) * (WRY - WTW)) / HZ - WTW - 0.06;
+          if (h < 0.1) continue;
+          rput(box(0.025, h, 0.05, WHX + 0.0125, WTW + h / 2, z), florida ? P.batten : 0x5e4430);
+        }
       }
     }
 

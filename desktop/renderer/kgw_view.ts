@@ -32,18 +32,24 @@ import type { WorldDefinition } from "./viz_world_api.ts";
 import { createWorldHost } from "./viz_world_kit.ts";
 import { engineReceipts, loadOptions, loadWorlds, worldUsable, type WorldEntry } from "./viz_worlds.ts";
 import {
-  avatarRoster, collect, DEFAULT_SAVE, demoGraph, eggsFor, FRAME_IDS, grant, growForest, hang, HUES, inChest, parseSave, place, SAVE_KEY,
+  avatarRoster, collect, DEFAULT_SAVE, demoGraph, eggsFor, FRAME_IDS, grant, growForest, hang, HUES, inChest, palmForest, parseSave, place, SAVE_KEY,
   type KgwAvatar, type KgwEgg, type KgwForest, type KgwPoolItem, type KgwSave,
 } from "./kgw_model.ts";
 import type { KgwPart, KgwRarity } from "./kgw_parts.ts";
 import { buildProp, KGW_PROPS } from "./kgw_props.ts";
-import { mountKgwScene, type KgwFigure, type KgwItemSource, type KgwSceneHandle } from "./kgw_scene.ts";
+import { mountKgwScene, type KgwFigure, type KgwItemSource, type KgwOutdoorSpot, type KgwSceneHandle } from "./kgw_scene.ts";
 // P-WORLDS.KG3 (ADR-0709): the workshop wing's stations, the Mini Lucid guide, its voice and the world's sounds
-import { mountGuide, type KgwGuideHandle, type KgwGuideStep } from "./kgw_guide.ts";
+import { mountGuide, type KgwGuideHandle } from "./kgw_guide.ts";
 import { stationDef, type KgwStationId } from "./kgw_interact.ts";
-import { closeSound, playBell, playChime } from "./kgw_sound.ts";
+import { closeSound, playBell, playChime, playForge } from "./kgw_sound.ts";
 import { createKgwVoice } from "./kgw_voice.ts";
 import { createFrames, type KgwFrames } from "./kgw_frames.ts"; // P-WORLDS.KG5 (ADR-0711)
+import { createMusic, type KgwMusic } from "./kgw_music.ts"; // P-WORLDS.KG7 (ADR-0713)
+import { createFishing, type KgwFishing } from "./kgw_fishing.ts";
+import { parseCatchLog, recordCatch } from "./kgw_fishing_model.ts";
+import { createBench, showVisualize, type KgwBench } from "./kgw_bench.ts"; // P-WORLDS.KG8 (ADR-0714)
+import { forge } from "./kgw_forge.ts";
+import { LOAD_START, nextLoad, type KgwLoadState } from "./kgw_load.ts";
 // P-WORLDS.KG4 (ADR-0710): the crafting table turns documents and ideas into new branches through a reviewed draft
 import { createCraft, type KgwCraft } from "./kgw_craft.ts";
 import { kbToGraphData } from "./kb_graph_data.ts";
@@ -55,6 +61,8 @@ export interface KgwDeps {
   graph(): { data: PersonalGraphData | null; source: string };
   /** The Plugins drawer on its premium store ("Get more worlds"). */
   openStore(): void;
+  /** P-WORLDS.KG8 (ADR-0714): close the world and show a knowledge graph in the Knowledge panel, flat or in orbit. */
+  openGraph(kgId: string, engine: "flat" | "orbit"): void;
 }
 
 const AV_ID = "kgw-avatar";
@@ -91,6 +99,17 @@ const voice = createKgwVoice();
 let craft: KgwCraft | null = null;
 let frames: KgwFrames | null = null; // P-WORLDS.KG5
 let framesRaf = 0;
+/** P-WORLDS.KG7: the music player (it keeps playing while the world is open) and where the avatar is outside. */
+let music: KgwMusic | null = null;
+let outside: KgwOutdoorSpot | null = null;
+/** P-WORLDS.KG7: fishing off the dock (made per scene: it draws with the scene's line and bobber) and its catch log. */
+let fishing: KgwFishing | null = null;
+const FISH_KEY = "lucid.kgw.fish.v1";
+/** P-WORLDS.KG8: the workbench (forge, chat-history import) and the world's load level while the machine is busy. */
+let bench: KgwBench | null = null;
+let load: KgwLoadState = LOAD_START;
+let loadTimer = 0;
+const LOAD_POLL_MS = 5000;
 const worldHost = createWorldHost();
 const receipts = engineReceipts(bridge, typeof localStorage === "undefined" ? undefined : localStorage);
 
@@ -256,6 +275,34 @@ function buildView(): HTMLElement {
     setInterval: (sec) => { setSave({ ...save, digitalSec: sec }); applyFrame("digital"); },
     onClose: () => { scene?.focusStation(null); paintPrompt(); },
   });
+  const stage = v.querySelector<HTMLElement>("[data-kgw-stage]")!;
+  // P-WORLDS.KG7 (ADR-0713): music to play by (ElevenLabs or your own files); it keeps playing after its dialog closes
+  music = createMusic({ stage, onClose: () => paintPrompt() });
+  // P-WORLDS.KG8 (ADR-0714): the workbench forges finds and brings chat history in while the world stays playable
+  bench = createBench({
+    guide, stage, avatarName: () => currentAvatar().label,
+    chest: () => inChest(save).map((id) => {
+      const o = save.owned[id]!, info = itemInfo(o.item);
+      return { id, item: o.item, label: info.label, rarity: info.rarity, thumb: scene?.thumbnail(o.item) ?? null };
+    }),
+    forge: (ids) => {
+      const { builtin, world } = pools();
+      const all = [...builtin, ...world];
+      const r = forge(save, ids, all, (item) => all.find((p) => p.id === item)?.rarity ?? null, Date.now());
+      if ("error" in r) return r;
+      setSave(r.save);
+      paintCensus();
+      return { id: r.id, item: r.item, label: itemInfo(r.item).label, rarity: r.rarity };
+    },
+    onForged: (id) => { playForge(); window.setTimeout(() => { if (opened) showFound(id); }, 900); },
+    onIngestDone: (job) => {
+      // the wall bell rings and shakes, then the choice of how to see it
+      scene?.ringBell();
+      playBell();
+      if (bench?.probe().step !== "imported") showVisualize(stage, job, (engine) => deps?.openGraph(job.kgId, engine));
+    },
+    openGraph: (kgId, engine) => deps?.openGraph(kgId, engine),
+  });
   return v;
 }
 
@@ -280,10 +327,20 @@ function paintCensus(): void {
   paintHint();
 }
 
+/** P-WORLDS.KG8: a line the hint shows for a while instead of its usual guidance (a chat export on its way). It lives in
+ *  the world, not in a toast over the world's own header controls. */
+let notice: { text: string; until: number } | null = null;
+function showNotice(text: string, ms: number): void {
+  notice = { text, until: Date.now() + ms };
+  paintHint();
+  window.setTimeout(() => { if (notice && Date.now() >= notice.until) { notice = null; paintHint(); } }, ms + 50);
+}
+
 function paintHint(): void {
   const h = $v("[data-kgw-hint]");
   if (!h) return;
   const carrying = scene?.placing();
+  if (notice && !carrying && Date.now() < notice.until) { h.textContent = notice.text; return; }
   h.textContent = carrying
     ? `Click a floor, table, shelf, mantle, sill or the counter to set ${itemInfo(save.owned[carrying]?.item ?? "").label}. Q and E turn it. Esc puts it back.`
     : scene?.mode() === "cabin"
@@ -361,15 +418,6 @@ function collectEgg(eggId: string): void {
 
 // ------------------------------------------------------------------------------------------------ stations
 
-/** P-WORLDS.KG3 (ADR-0709): what a station is for, told by the guide one step at a time. The crafting table runs its own
- *  flow (kgw_craft, P-WORLDS.KG4), the frames theirs (kgw_frames, P-WORLDS.KG5); the bell rings. */
-const STATION_GUIDES: Partial<Record<KgwStationId, { title: string; steps: KgwGuideStep[] }>> = {
-  bench: { title: "Workbench", steps: [
-    { id: "what", text: "This is the workbench. Here you forge new things from what you collect around the world, and bring in your chat history from ChatGPT, Claude, Gemini or Grok.", actions: [{ id: "next", label: "Chat history?", primary: true }] },
-    { id: "chats", text: "Your past conversations hold a lot of what you know. I can walk you through downloading them, one step at a time, and map them into a knowledge graph while you keep exploring.", actions: [{ id: "done", label: "Got it", primary: true }] },
-  ] },
-};
-
 /** P-WORLDS.KG5: show a frame's saved pictures in the scene (asset URLs; the scene loads and cycles them). */
 function applyFrame(id: string): void {
   if (!scene || !FRAME_IDS.includes(id)) return;
@@ -377,10 +425,14 @@ function applyFrame(id: string): void {
 }
 
 /** P-WORLDS.KG5: the frames' hover buttons follow the camera while the world is open. */
+let tickedAt = 0;
 function tickFrames(): void {
   framesRaf = 0;
   if (!opened || !frames) return;
+  const now = performance.now(), dt = tickedAt ? Math.min(0.1, (now - tickedAt) / 1000) : 0;
+  tickedAt = now;
   frames.tick(scene?.mode() === "cabin" ? "cabin" : "grove");
+  if (fishing?.isOpen()) fishing.tick(dt); // P-WORLDS.KG7: the fight runs on the view's clock
   framesRaf = window.requestAnimationFrame(tickFrames);
 }
 
@@ -402,15 +454,57 @@ function useStation(id: KgwStationId, walk: boolean): void {
   if (id === "bell") { scene.ringBell(); playBell(); return; }
   if (id === "craft" && craft) { if (chestOpen) openChest(false); scene.focusStation(id); craft.open(); paintPrompt(); return; } // P-WORLDS.KG4
   if ((id.startsWith("frame-") || id === "digital") && frames) { if (chestOpen) openChest(false); closeGuide(); scene.focusStation(id); frames.open(id); paintPrompt(); return; } // P-WORLDS.KG5
-  const g = STATION_GUIDES[id];
-  if (!g || !guide) return;
-  if (chestOpen) openChest(false);
-  scene.focusStation(id);
-  guide.show(g.title, g.steps, (stepId, actionId) => {
-    if (actionId === "next") { const i = g.steps.findIndex((s) => s.id === stepId); const nextStep = g.steps[i + 1]; if (nextStep) guide?.step(nextStep.id); return; }
-    closeGuide();
+  if (id === "bench" && bench) { if (chestOpen) openChest(false); scene.focusStation(id); bench.open(); paintPrompt(); } // P-WORLDS.KG8
+}
+
+/** P-WORLDS.KG7 (ADR-0713): the fire pit or the dock was clicked: the avatar goes there; the fire pit's card offers to
+ *  light it, music and standing up; the dock fishes. */
+function goOutside(spot: KgwOutdoorSpot): void {
+  if (!scene || !guide) return;
+  openLeaf(null);
+  hideFound();
+  closeGuide();
+  const at = scene.spot(spot);
+  scene.goOut({ ...at, act: spot === "fire" ? "meditate" : "supervise" });
+  outside = spot;
+  if (spot === "fire") { showFireCard(); return; }
+  // the dock: the rod comes out and the fishing panel opens
+  const stage = $v<HTMLElement>("[data-kgw-stage]");
+  if (!stage) return;
+  fishing ??= createFishing({
+    stage, style: () => save.style, gfx: scene.fishGfx(),
+    log: () => parseCatchLog(uiPrefs.getItem(FISH_KEY)),
+    onCatch: (c) => uiPrefs.setItem(FISH_KEY, JSON.stringify(recordCatch(parseCatchLog(uiPrefs.getItem(FISH_KEY)), c, Date.now()))),
+    onClose: () => { scene?.setRod(false); comeInside(); },
   });
-  paintPrompt();
+  scene.setRod(true);
+  fishing.open();
+}
+
+function showFireCard(): void {
+  if (!scene || !guide) return;
+  const lit = scene.fireLit();
+  guide.show("Fire pit", [{
+    id: "fire",
+    text: lit ? "The fire crackles. Stay as long as you like." : "A quiet spot by the fire pit. Shall we light it?",
+    actions: [
+      { id: lit ? "out" : "light", label: lit ? "Put it out" : "Light the fire", primary: !lit },
+      { id: "music", label: "Music" },
+      { id: "stand", label: "Stand up" },
+    ],
+  }], (_stepId, actionId) => {
+    if (actionId === "light" || actionId === "out") { scene?.fire(actionId === "light"); showFireCard(); return; }
+    if (actionId === "music") { music?.open(); return; }
+    comeInside();
+  });
+}
+
+/** Back to the porch from the fire pit or the dock. */
+function comeInside(): void {
+  if (!outside) return;
+  outside = null;
+  closeGuide();
+  scene?.goOut(null);
 }
 
 /** P-WORLDS.KG4 (ADR-0710): a crafting commit landed. The world now shows the graph the ideas joined (the header names
@@ -593,7 +687,12 @@ function openViewMenu(anchor: HTMLElement): void {
     if (!b || b.tagName === "INPUT") return;
     const k = b.dataset.kgwOpt!, v = b.dataset.value!;
     if (k === "hue") setSave({ ...save, hue: v });
-    if (k === "style" && (v === "florida" || v === "ozarks")) setSave({ ...save, style: v });
+    if (k === "style" && (v === "florida" || v === "ozarks" || v === "island") && v !== save.style) {
+      // P-WORLDS.KG6 (ADR-0712): the island has its own ground, sea and palms, so a change to or from it rebuilds the world
+      const rebuild = v === "island" || save.style === "island";
+      setSave({ ...save, style: v });
+      if (rebuild) { grow(); remount(); }
+    }
     if (k === "flow" && (v === "gentle" || v === "lively" || v === "still")) setSave({ ...save, flow: v });
     paintViewMenu();
   });
@@ -626,10 +725,10 @@ function paintViewMenu(): void {
     <div class="viz-vmenu-h">Veins</div>
     ${chipRow("Vein flow", "kgw-flow", `data-kgw-opt="flow"`, [{ value: "gentle", label: "Gentle" }, { value: "lively", label: "Lively" }, { value: "still", label: "Still" }], save.flow, "viz-seg")}
     <div class="viz-vmenu-h">Cabin</div>
-    ${chipRow("Cabin", "kgw-style", `data-kgw-opt="style"`, [{ value: "florida", label: "Florida cracker" }, { value: "ozarks", label: "Ozarks log" }], save.style, "viz-seg")}
+    ${chipRow("Cabin", "kgw-style", `data-kgw-opt="style"`, [{ value: "florida", label: "Florida cracker" }, { value: "ozarks", label: "Ozarks log" }, { value: "island", label: "Island beach house" }], save.style, "viz-seg")}
     <div class="viz-vmenu-h">Night</div>
     ${check("fireflies", "Fireflies", "Lightning bugs over the shore, mirrored in the lake.")}
-    ${check("gators", "Alligators", "A few gators wading the lake, and one sunning on the far bank.")}
+    ${save.style === "island" ? "" : check("gators", "Alligators", "A few gators wading the lake, and one sunning on the far bank.")}
     ${check("hints", "Treasure twinkles", "A faint gold twinkle over leaves that still hide something.")}`);
 }
 
@@ -694,8 +793,12 @@ function onKey(e: KeyboardEvent): void {
     if (e.target instanceof Element && e.target.closest(".kgw-guide")) return;
     e.preventDefault(); e.stopPropagation();
     if (frames?.escape()) return; // P-WORLDS.KG5: the frame dialog
+    if (music?.escape()) return; // P-WORLDS.KG7: the music dialog (the music keeps playing)
+    if (fishing?.escape()) return; // P-WORLDS.KG7: the catch book, the catch card, then fishing itself
+    if (bench?.escape()) return; // P-WORLDS.KG8: the forge dialog closes back to the bench's menu
     if (craft?.escape()) return; // P-WORLDS.KG4: the draft popup closes back to the guide's step
     if (guide?.isOpen()) { closeGuide(); return; }
+    if (outside) { comeInside(); return; } // P-WORLDS.KG7: back to the porch before the world closes
     if (scene?.placing()) { scene.cancelPlace(); paintCensus(); return; }
     if (!$v("[data-kgw-found]")?.hidden) { hideFound(); return; }
     if (chestOpen) { openChest(false); return; }
@@ -703,7 +806,7 @@ function onKey(e: KeyboardEvent): void {
     closeKgw();
     return;
   }
-  if (frames?.isOpen()) return; // P-WORLDS.KG5: painting or cropping; the avatar stays put
+  if (frames?.isOpen() || music?.isOpen() || fishing?.isOpen() || bench?.probe().forge.open) return; // KG5, KG7, KG8: a dialog has the keys
   if (scene?.placing() && (k === "q" || k === "e")) { e.preventDefault(); scene.turnPlace(k === "q" ? -1 : 1); return; }
   if (k === "e" && near && scene?.mode() === "cabin" && !guide?.isOpen() && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); useStation(near, false); return; } // P-WORLDS.KG3
   if (scene?.mode() === "cabin" && WALK_KEYS[k] && !e.ctrlKey && !e.metaKey && !e.altKey) {
@@ -730,7 +833,8 @@ function showState(which: "loading" | "error" | "none", msg = ""): void {
 
 function grow(): void {
   const { builtin, world } = pools();
-  forest = graph ? growForest(graph) : null;
+  const grown = graph ? growForest(graph) : null;
+  forest = grown && save.style === "island" ? palmForest(grown) : grown; // P-WORLDS.KG6: palm groves on the island
   eggs = forest ? eggsFor(forest, builtin, world) : [];
   const empty = $v("[data-kgw-empty]");
   if (empty) {
@@ -757,6 +861,7 @@ function mount(): void {
       onHover: (id, x, y) => paintTip(id, x, y),
       onStation: (id) => useStation(id, true),
       onNear: (id) => { near = id; paintPrompt(); },
+      onOutdoor: (spot) => goOutside(spot), // P-WORLDS.KG7
       onLost: () => { scene?.destroy(); scene = null; showState("error", "The 3D view stopped: the graphics driver reset it."); },
     });
   } catch (err) {
@@ -772,6 +877,7 @@ function mount(): void {
 }
 
 function remount(): void {
+  fishing?.close(); fishing = null; outside = null; // P-WORLDS.KG7: it draws with the old scene's line and bobber
   scene?.destroy();
   scene = null;
   openLeaf(null);
@@ -823,6 +929,17 @@ export function openKgw(): void {
   grow();
   mount();
   $v<HTMLButtonElement>("[data-kgw-close]")?.focus({ preventScroll: true });
+  // P-WORLDS.KG8 (ADR-0714): an import still running gets its progress pill back; exports asked for are remembered
+  const pending = bench?.resume() ?? [];
+  if (pending[0]) showNotice(`${pending[0]} The workbench brings it in.`, 9000);
+  // the world draws lighter while the machine is busy (an import, a build) and recovers when it calms down
+  loadTimer = window.setInterval(() => {
+    void bridge.kgwSystem().then((s) => {
+      if (!opened) return;
+      load = nextLoad(load, s?.level ?? null, Date.now());
+      scene?.setLoad(load.level);
+    }).catch(() => { /* no answer: the level stays */ });
+  }, LOAD_POLL_MS);
   // Installed worlds load in the background: then the avatars, their treasures and the right avatar figure arrive.
   void refreshWorlds().then(() => {
     if (!opened) return;
@@ -842,6 +959,12 @@ export function openKgw(): void {
     guide: () => ({ open: !!guide?.isOpen(), step: guide?.current() ?? null, prompt: $v("[data-kgw-prompt]")?.hidden === false ? ($v("[data-kgw-prompt]")?.textContent ?? "") : null }),
     // P-WORLDS.KG4 (ADR-0710): the crafting flow (its step, target graph, auto-commit, draft counts, popup) and the graph
     craft: () => craft?.probe() ?? null,
+    // P-WORLDS.KG7 (ADR-0713): the music player and where the avatar is outside; KG8 (ADR-0714): the workbench, the load
+    music: () => music?.probe() ?? null,
+    fish: () => fishing?.probe() ?? null,
+    outside: () => outside,
+    bench: () => bench?.probe() ?? null,
+    load: () => load.level,
     // P-WORLDS.KG5 (ADR-0711): the frame dialog (open frame, tab, busy, hover buttons) and the saved pictures
     frameUi: () => ({ ...(frames?.probe() ?? { open: null, buttons: [], tab: null, busy: false }), saved: save.frames, digitalSec: save.digitalSec }),
     graph: () => ({ source, nodes: graph?.nodes.length ?? 0, edges: graph?.edges.length ?? 0 }),
@@ -855,6 +978,8 @@ export function closeKgw(): void {
   openChest(false);
   craft?.close(); closeGuide(); near = null; closeSound(); // P-WORLDS.KG3, KG4
   frames?.close(); if (framesRaf) window.cancelAnimationFrame(framesRaf); framesRaf = 0; // P-WORLDS.KG5
+  music?.close(); music?.stop(); fishing?.close(); fishing = null; outside = null; tickedAt = 0; // P-WORLDS.KG7
+  bench?.close(); bench?.detach(); window.clearInterval(loadTimer); loadTimer = 0; load = LOAD_START; notice = null; // P-WORLDS.KG8 (an import keeps running)
   window.clearTimeout(saveTimer);
   uiPrefs.setItem(SAVE_KEY, JSON.stringify(save));
   window.removeEventListener("keydown", onKey, true);

@@ -25,7 +25,7 @@ export interface KgwPart {
 /** An axis-aligned footprint on the cabin floor, in cabin-local x/z. */
 export interface KgwBox { minX: number; maxX: number; minZ: number; maxZ: number }
 
-export type KgwCabinStyle = "florida" | "ozarks";
+export type KgwCabinStyle = "florida" | "ozarks" | "island";
 
 /** The kinds of surface an item can be set on inside the cabin (an invisible horizontal plane per surface). */
 export type KgwSurfaceKind = "floor" | "table" | "shelf" | "mantle" | "sill" | "counter" | "bench";

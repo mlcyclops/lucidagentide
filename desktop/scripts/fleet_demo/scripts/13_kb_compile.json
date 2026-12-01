@@ -1,0 +1,17 @@
+{
+  "id": "kb-compile",
+  "title": "Knowledge base compile (P-WORLDS.KG8 chat-history import side completion)",
+  "prompt": "You are the compiler of a knowledge base inside a security-focused IDE.",
+  "keywords": [
+    "You are the compiler of a knowledge base inside a security-focused IDE",
+    "Compile it into a small wiki of cross-linked pages"
+  ],
+  "side": true,
+  "steps": [
+    {
+      "type": "say",
+      "ms": 900,
+      "text": "{\"pages\": [{\"kind\": \"summary\", \"slug\": \"garden-planning-chat\", \"title\": \"Planning a backyard garden\", \"body_md\": \"A chat about planning a small backyard vegetable garden.\"}, {\"kind\": \"concept\", \"slug\": \"raised-beds\", \"title\": \"Raised beds\", \"body_md\": \"Beds built above the ground that drain well.\"}, {\"kind\": \"entity\", \"slug\": \"community-garden-club\", \"title\": \"Community garden club\", \"body_md\": \"A local club (synthetic example).\"}], \"links\": [{\"from\": \"garden-planning-chat\", \"to\": \"raised-beds\", \"relation\": \"related\"}, {\"from\": \"garden-planning-chat\", \"to\": \"community-garden-club\", \"relation\": \"related\"}]}"
+    }
+  ]
+}

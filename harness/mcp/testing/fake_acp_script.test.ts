@@ -261,6 +261,13 @@ describe("shipped fleet demo scripts", () => {
     // P-WORLDS.KG4: the crafting table's draft and refine (desktop/kgw_draft.ts parseDraft reads both)
     "kgw-draft": (text) => craftShape(text, 5, 3),
     "kgw-refine": (text) => craftShape(text, 6, 1),
+    // P-WORLDS.KG8: the knowledge-base compiler a chat-history import runs per conversation (harness/kb/compiler.ts)
+    "kb-compile": (text) => {
+      const d = JSON.parse(text.trim()) as { pages: { kind: string; slug: string }[]; links: { from: string; to: string }[] };
+      expect(d.pages.filter((p) => p.kind === "summary")).toHaveLength(1);
+      const slugs = new Set(d.pages.map((p) => p.slug));
+      for (const l of d.links) { expect(slugs.has(l.from)).toBe(true); expect(slugs.has(l.to)).toBe(true); }
+    },
   };
   function craftShape(text: string, pages: number, questions: number): void {
     const d = JSON.parse(text.trim()) as { pages: { kind: string; slug: string; title: string; body_md: string }[]; links: { from: string; to: string }[]; questions: string[] };

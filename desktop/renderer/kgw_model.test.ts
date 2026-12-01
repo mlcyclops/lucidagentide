@@ -6,8 +6,8 @@
 
 import { describe, expect, test } from "bun:test";
 import {
-  avatarRoster, canPlace, collect, DEFAULT_SAVE, demoGraph, eggId, eggsFor, grant, growForest, hang, inChest, LAKE_ARC, OWNED_MAX, parseSave, place,
-  resolveBody, type KgwPoolItem,
+  avatarRoster, canPlace, collect, DEFAULT_SAVE, demoGraph, eggId, eggsFor, grant, growForest, hang, inChest, ISLAND, islandShore, LAKE_ARC, MAX_TREES,
+  OWNED_MAX, palmForest, parseSave, place, placeTrees, resolveBody, type KgwPoolItem, type KgwTree,
 } from "./kgw_model.ts";
 
 const POOL: KgwPoolItem[] = Array.from({ length: 40 }, (_, i) => ({ id: `p:item-${i}`, rarity: (["common", "uncommon", "rare", "legendary"] as const)[i % 4]! }));
@@ -51,6 +51,86 @@ describe("growForest", () => {
     const one = growForest({ nodes: [{ id: "a", name: "A", kind: "k", trust: "trusted", count: 1 }], edges: [] });
     expect(one.trees.length).toBe(1);
     expect(one.leaves.get("a")!.parent).toBeNull();
+  });
+});
+
+describe("palmForest (P-WORLDS.KG6)", () => {
+  const g = demoGraph(140);
+  const f = growForest(g);
+  const p = palmForest(f);
+
+  test("the same trees, leaves, limbs and veins, re-laid on palms, with no prop roots", () => {
+    const tree = (t: KgwTree): unknown[] => [t.index, t.root, t.base, t.crown, t.size];
+    expect(p.trees.map(tree)).toEqual(f.trees.map(tree));
+    expect([...p.leaves.keys()]).toEqual([...f.leaves.keys()]);
+    for (const l of p.leaves.values()) {
+      const o = f.leaves.get(l.id)!;
+      expect({ ...l, pos: o.pos }).toEqual(o);
+    }
+    expect(p.limbs.map((l) => [l.child, l.tree, l.load])).toEqual(f.limbs.map((l) => [l.child, l.tree, l.load]));
+    for (const l of p.limbs) {
+      const leaf = p.leaves.get(l.child)!;
+      expect(l.to).toEqual(leaf.pos);
+      expect(l.from).toEqual(leaf.parent ? p.leaves.get(leaf.parent)!.pos : p.trees[l.tree]!.top);
+      expect(l.shape === "crown").toBe(leaf.parent === null);
+    }
+    expect(p.veins).toEqual(f.veins);
+    expect(p.roots).toEqual([]);
+  });
+
+  test("each crown root glows over a palm at its tree's base; big subtrees get palms of their own", () => {
+    for (const t of p.trees) {
+      const main = p.palms!.find((m) => m.head === t.root)!;
+      expect(main.base).toEqual(t.base);
+      expect(main.top).toEqual(t.top);
+      expect(main.heart).toEqual(p.leaves.get(t.root)!.pos);
+      expect(main.fronds.length).toBeGreaterThanOrEqual(7);
+    }
+    expect(p.palms!.length).toBeGreaterThan(p.trees.length);
+    for (const m of p.palms!) {
+      const t = p.trees[m.tree]!;
+      expect(Math.hypot(m.base[0] - t.base[0], m.base[2] - t.base[2])).toBeLessThanOrEqual(t.crown * 0.95);
+      expect(islandShore(m.base[0], m.base[2])).toBeGreaterThan(ISLAND.beachWidth / 3);
+    }
+  });
+
+  test("every leaf hangs in the open: 0.35 m apart, 2.5 to 14 m up, over the island", () => {
+    for (const forest of [p, palmForest(growForest(demoGraph(600)))]) {
+      const all = [...forest.leaves.values()];
+      for (const l of all) {
+        expect(l.pos[1]).toBeGreaterThanOrEqual(2.5);
+        expect(l.pos[1]).toBeLessThanOrEqual(14);
+        expect(islandShore(l.pos[0], l.pos[2])).toBeGreaterThan(0);
+      }
+      let closest = Infinity;
+      for (let i = 0; i < all.length; i++) for (let j = i + 1; j < all.length; j++) {
+        const a = all[i]!.pos, b = all[j]!.pos;
+        closest = Math.min(closest, Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]));
+      }
+      expect(closest).toBeGreaterThanOrEqual(0.35);
+    }
+  });
+
+  test("the same graph grows the same palms", () => {
+    expect(palmForest(f)).toEqual(p);
+    const again = palmForest(growForest({ nodes: [...g.nodes].reverse(), edges: g.edges }));
+    expect([...again.leaves.values()].map((l) => [l.id, l.pos]).sort()).toEqual([...p.leaves.values()].map((l) => [l.id, l.pos]).sort());
+  });
+
+  test("the island leaves a beach past the outermost ring of the biggest crowns, and the bay in front stays open", () => {
+    for (const crown of [3, 6, 11.5]) {
+      for (const b of placeTrees(Array.from({ length: MAX_TREES }, () => crown))) {
+        expect(islandShore(b[0], b[2])).toBeGreaterThanOrEqual(crown + ISLAND.beachWidth / 2);
+      }
+    }
+    expect(islandShore(0, 0)).toBeGreaterThan(ISLAND.beachWidth); // the house
+    expect(islandShore(ISLAND.pier.x, ISLAND.pier.z0)).toBeGreaterThan(0); // the pier starts on the sand
+    expect(islandShore(ISLAND.pier.x, ISLAND.pier.z1)).toBeLessThan(0); // and ends over the bay
+    expect(islandShore(0, 90)).toBeLessThan(0); // the bay opens to the sea
+  });
+
+  test("the save keeps the island style", () => {
+    expect(parseSave(JSON.stringify({ style: "island" })).style).toBe("island");
   });
 });
 

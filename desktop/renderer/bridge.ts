@@ -616,7 +616,8 @@ export interface KbIngestStartView { ok: boolean; jobId?: string; kgId?: string;
 export interface KbIngestJobView {
   jobId: string; state: "running" | "done" | "failed" | "cancelled"; kgId: string; kgName: string;
   documents: number; totalDocuments: number; pagesCompiled: number; pagesQuarantined: number; documentsQuarantined: number; errored: number;
-  startedAt: number; updatedAt: number; result?: KbBatchResultView; error?: string;
+  // the finished job's counts (desktop/kb_ingest_job.ts KbIngestJobResult): no ok or error, a failure is `state`
+  startedAt: number; updatedAt: number; result?: Omit<KbBatchResultView, "ok" | "error">; error?: string;
 }
 // P-KGPACK.4 (ADR-0205): .lkgpack pack author (export) + gated import.
 export interface KbPackExportView { ok: boolean; error?: string; path?: string; signed?: boolean; pages?: number }

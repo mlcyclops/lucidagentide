@@ -57,8 +57,17 @@ export interface KgwTree {
   readonly size: number;
 }
 
+/** P-WORLDS.KG6: what a palm limb is (palmForest): the crown root's heart on its trunk, a frond from a crown's heart to
+ *  the leaf at its tip, a short stem to a leaflet along a frond, a coconut's stalk (drawn from its palm's heart), or a
+ *  hanging link from a palm's heart to the next palm's heart. */
+export type KgwLimbShape = "crown" | "frond" | "stem" | "nut" | "link";
+
 /** A limb: from a leaf (or the trunk top) to the leaf it carries. `load`: leaves it carries, itself included. */
-export interface KgwLimb { readonly from: Vec3; readonly to: Vec3; readonly load: number; readonly tree: number; readonly child: string }
+export interface KgwLimb {
+  readonly from: Vec3; readonly to: Vec3; readonly load: number; readonly tree: number; readonly child: string;
+  /** Set by palmForest only. */
+  readonly shape?: KgwLimbShape;
+}
 
 export type KgwVeinKind = "limb" | "vine" | "root";
 export interface KgwVein { readonly a: string; readonly b: string; readonly kind: KgwVeinKind }
@@ -73,6 +82,20 @@ export interface KgwForest {
   readonly veins: readonly KgwVein[];
   readonly roots: readonly KgwPropRoot[];
   readonly maxDegree: number;
+  /** P-WORLDS.KG6: the palms the forest stands on (palmForest only). */
+  readonly palms?: readonly KgwPalm[];
+}
+
+/** P-WORLDS.KG6: one palm of the Island style. Its trunk rises from `base` and curves up to `top`; the crown's heart
+ *  (`heart`, where its head leaf glows) sits just above; every frond runs from the heart to a tip (some tips carry a
+ *  leaf, the rest fill the crown). */
+export interface KgwPalm {
+  readonly tree: number;
+  readonly head: string;
+  readonly base: Vec3;
+  readonly top: Vec3;
+  readonly heart: Vec3;
+  readonly fronds: readonly Vec3[];
 }
 
 const TAU = Math.PI * 2;
@@ -319,6 +342,260 @@ export function growForest(data: Pick<PersonalGraphData, "nodes" | "edges">, max
   return { trees: outTrees, leaves, limbs, veins, roots, maxDegree };
 }
 
+// ------------------------------------------------------------------------------------------------ the island (KG6)
+
+/** P-WORLDS.KG6 (ADR-0712): the Island style's land (world x/z). The outer shore is a circle around (cx, cz), wide
+ *  enough that placeTrees' outer ring for MAX_TREES of the biggest crowns still leaves `beachWidth` of sand past its
+ *  crowns. The lake's arc in front of the house is a round bay open to the sea, its near shore at z 12.5 on x 0. The
+ *  sea lies at `seaY`; the pier runs from the beach into the bay along x = `pier.x`, its deck at `pier.y`. */
+export const ISLAND = Object.freeze({
+  cx: 0, cz: -10, radius: 78,
+  beachWidth: 9,
+  bay: Object.freeze({ cx: 0, cz: 46.5, r: 34 }),
+  seaY: -0.15,
+  pier: Object.freeze({ x: 0, z0: 9, z1: 26, y: 0.55 }),
+});
+
+/** Signed metres from the island's waterline at (x, z): positive on land, negative at sea. The shore wobbles by up to
+ *  1.7 m (a few sines, so it never reads as a compass circle); kgw_island's shaders mirror this formula. */
+export function islandShore(x: number, z: number): number {
+  const outer = ISLAND.radius - Math.hypot(x - ISLAND.cx, z - ISLAND.cz);
+  const bay = Math.hypot(x - ISLAND.bay.cx, z - ISLAND.bay.cz) - ISLAND.bay.r;
+  return Math.min(outer, bay) + 1.1 * Math.sin(x * 0.11 + 0.7) * Math.cos(z * 0.09 - 0.3) + 0.55 * Math.sin(x * 0.23 - z * 0.17 + 1.1);
+}
+
+/** A point on a palm frond's midrib, u 0..1 from `from` (the crown's heart) to `tip`: a quadratic arch that rises out
+ *  of the crown and droops to the tip. kgw_palms draws fronds and their veins on it. */
+export function frondAt(from: Vec3, tip: Vec3, u: number): Vec3 {
+  const dx = tip[0] - from[0], dz = tip[2] - from[2];
+  const cy = from[1] + 0.45 + Math.hypot(dx, dz) * 0.16;
+  const a = (1 - u) * (1 - u), b = 2 * u * (1 - u), d = u * u;
+  return [a * from[0] + b * (from[0] + dx * 0.45) + d * tip[0], a * from[1] + b * cy + d * tip[1], a * from[2] + b * (from[2] + dz * 0.45) + d * tip[2]];
+}
+
+/** The head leaf glows this far above its palm's trunk top. */
+const PALM_HEART = 0.3;
+/** Leaves stay this far apart, between these heights, this far inside the waterline; palm feet further inside. */
+const LEAF_GAP = 0.36;
+const LEAF_LO = 2.6, LEAF_HI = 13.8;
+const LEAF_SHORE = 2;
+const FOOT_SHORE = 4.5;
+/** Coconut spots under a crown: rings around the trunk top. */
+const NUT_RINGS: readonly { r: number; dy: number; n: number }[] = [{ r: 0.55, dy: -0.6, n: 8 }, { r: 0.95, dy: -1.0, n: 12 }];
+
+interface PalmPlan { tree: number; head: string; base: Vec3; top: Vec3; heart: Vec3; kids: string[]; main: boolean }
+
+/** The forest re-laid on palms for the Island style (pure, deterministic): the same trees, leaves (ids, tree, depth,
+ *  parent, weight, name, kind, trust), limbs and veins, no prop roots. Each tree is a palm grove: its crown root glows
+ *  at the heart of a tall, gently curved palm at the tree's base; each big child subtree of the crown root (3 leaves or
+ *  more, up to 6) gets its own palm nearby, away from the house. On a palm the head's children tip its fronds, and
+ *  their descendants hang as leaflets along those fronds and as coconut clusters under the crown. Every leaf ends up
+ *  at least 0.36 m from every other, 2.6..13.8 m up and over the island. */
+export function palmForest(f: KgwForest): KgwForest {
+  const byId = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
+  const kidsOf = new Map<string, string[]>();
+  for (const l of f.leaves.values()) {
+    if (l.parent === null) continue;
+    const k = kidsOf.get(l.parent);
+    if (k) k.push(l.id); else kidsOf.set(l.parent, [l.id]);
+  }
+  const load = new Map<string, number>();
+  for (const l of [...f.leaves.values()].sort((a, b) => b.depth - a.depth)) {
+    load.set(l.id, 1 + (kidsOf.get(l.id) ?? []).reduce((s, k) => s + (load.get(k) ?? 1), 0));
+  }
+  const loadOf = (id: string): number => load.get(id) ?? 1;
+  const kids = (id: string): string[] => [...(kidsOf.get(id) ?? [])].sort((a, b) => loadOf(b) - loadOf(a) || byId(a, b));
+
+  const want = new Map<string, Vec3>();
+  const shape = new Map<string, KgwLimbShape>();
+  /** The foot of the palm a leaf hangs on: a leaf over the sea is pulled back toward it. */
+  const footOf = new Map<string, Vec3>();
+  const tops = new Map<number, Vec3>();
+  const laid: { plan: PalmPlan; tips: (string | Vec3)[] }[] = [];
+
+  const plan = (tree: number, head: string, base: Vec3, h: number, leanA: number, lean: number, list: string[], main: boolean): PalmPlan => {
+    const top: Vec3 = [base[0] + Math.sin(leanA) * lean, h, base[2] + Math.cos(leanA) * lean];
+    return { tree, head, base, top, heart: [top[0], top[1] + PALM_HEART, top[2]], kids: list, main };
+  };
+
+  /** Lay one palm's leaves out; returns its frond tips (a leaf id where a leaf tips the frond). */
+  const layout = (p: PalmPlan): (string | Vec3)[] => {
+    const { head, heart, top } = p;
+    want.set(head, heart);
+    shape.set(head, p.main ? "crown" : "link");
+    footOf.set(head, p.base);
+    const c1 = p.kids.length;
+    const n = p.kids.reduce((s, k) => s + loadOf(k), 0);
+    const F = clamp(c1, 7, 18);
+    const nutCap = NUT_RINGS.reduce((s, r) => s + r.n, 0);
+    // leaflet spots per frond: enough for every leaf past the tips and the coconuts, the fronds longer to hold them
+    const per = clamp(Math.ceil(Math.max(0, n - Math.min(c1, F) - nutCap) / F) + 3, 4, 24);
+    const len = clamp(2.8 + per * 0.17, 3, 7) * (p.main ? 1.08 : 1);
+    const a0 = hash01(head, 70) * TAU;
+    const tips: (string | Vec3)[] = [];
+    const slots: Vec3[][] = [];
+    for (let k = 0; k < F; k++) {
+      const ang = a0 + (k * TAU) / F + (hash01(head, 80 + k) - 0.5) * 0.16;
+      const lk = len * (0.86 + hash01(head, 120 + k) * 0.22);
+      const reach = lk * 0.82;
+      // upper and lower fronds alternate, the lower ones drooping further
+      const tip: Vec3 = [heart[0] + Math.sin(ang) * reach, heart[1] - (k % 2 ? 0.42 : 0.24) * lk - hash01(head, 160 + k) * 0.3, heart[2] + Math.cos(ang) * reach];
+      tips.push(tip);
+      const sx = Math.cos(ang), sz = -Math.sin(ang);
+      const row: Vec3[] = [];
+      for (let j = 0; j < per; j++) {
+        const u = 0.92 - (0.52 * j) / Math.max(1, per - 1);
+        const q = frondAt(heart, tip, u);
+        const side = (j % 2 ? 0.44 : -0.44) * (1 - 0.25 * u);
+        row.push([q[0] + sx * side, q[1] - 0.1, q[2] + sz * side]);
+      }
+      slots.push(row);
+    }
+    const nuts: Vec3[] = [];
+    NUT_RINGS.forEach((r, ri) => {
+      for (let i = 0; i < r.n; i++) {
+        const a = a0 + 0.3 + ri * 0.2 + (i * TAU) / r.n;
+        nuts.push([top[0] + Math.sin(a) * r.r, top[1] + r.dy, top[2] + Math.cos(a) * r.r]);
+      }
+    });
+    const used = slots.map(() => 0);
+    const aff = new Map<string, number>();
+    let nutAt = 0, extra = 0;
+    const room = (k: number): number => per - (used[k] ?? per);
+    const roomiest = (): number => {
+      let best = -1, most = 0;
+      for (let k = 0; k < F; k++) if (room(k) > most) { most = room(k); best = k; }
+      return best;
+    };
+    const leaflet = (id: string, k: number): void => {
+      const spot = slots[k]?.[used[k] ?? 0];
+      if (spot) { want.set(id, spot); used[k] = (used[k] ?? 0) + 1; } else fallback(id);
+      aff.set(id, k);
+    };
+    // past every spot (not reached for a grown forest's sizes): a loose spiral under the crown
+    const fallback = (id: string): void => {
+      const a = a0 + extra * 2.39996, r = 1.2 + 0.12 * Math.sqrt(extra);
+      want.set(id, [heart[0] + Math.sin(a) * r, heart[1] - 1.4 - (extra % 5) * 0.4, heart[2] + Math.cos(a) * r]);
+      extra++;
+    };
+    // The first children tip the fronds, spread evenly over the crown; any more hang as leaflets.
+    p.kids.forEach((id, i) => {
+      footOf.set(id, p.base);
+      if (i < F) {
+        const k = c1 >= F ? i : Math.floor((i * F) / c1);
+        want.set(id, tips[k] as Vec3);
+        tips[k] = id;
+        aff.set(id, k);
+        shape.set(id, "frond");
+      } else {
+        const k = roomiest();
+        if (k >= 0) leaflet(id, k); else { fallback(id); aff.set(id, 0); }
+        shape.set(id, "stem");
+      }
+    });
+    // Deeper leaves: three leaflets on their frond, then the coconuts, then the frond's other spots, then any frond's.
+    const queue = [...p.kids];
+    for (let qi = 0; qi < queue.length; qi++) {
+      const parent = queue[qi]!;
+      const k = aff.get(parent) ?? 0;
+      for (const id of kids(parent)) {
+        queue.push(id);
+        footOf.set(id, p.base);
+        if ((used[k] ?? per) < 3 && room(k) > 0) { leaflet(id, k); shape.set(id, "stem"); }
+        else if (nutAt < nuts.length) { want.set(id, nuts[nutAt++]!); aff.set(id, k); shape.set(id, "nut"); }
+        else {
+          const r = room(k) > 0 ? k : roomiest();
+          if (r >= 0) leaflet(id, r); else { fallback(id); aff.set(id, k); }
+          shape.set(id, "stem");
+        }
+      }
+    }
+    return tips;
+  };
+
+  for (const t of f.trees) {
+    if (!f.leaves.has(t.root)) continue;
+    const out = Math.atan2(t.base[0], t.base[2]); // away from the house
+    const rk = kids(t.root);
+    const subs = rk.filter((k) => loadOf(k) >= 3).slice(0, Math.min(6, Math.floor((t.size - 1) / 6)));
+    const subSet = new Set(subs);
+    const main = plan(
+      t.index, t.root, t.base, clamp(8 + Math.sqrt(t.size) * 0.3 + hash01(t.root, 61) * 1.2, 8, 11.5),
+      out + (hash01(t.root, 62) - 0.5) * 1.6, 0.5 + hash01(t.root, 63), rk.filter((k) => !subSet.has(k)), true,
+    );
+    const plans = [main];
+    subs.forEach((s, i) => {
+      // fanned over the outward side, alternately near and far, pulled inland when they would stand on the beach
+      const a = out + (subs.length > 1 ? -0.95 + (1.9 * i) / (subs.length - 1) : (hash01(s, 64) - 0.5) * 1.2) + (hash01(s, 65) - 0.5) * 0.25;
+      let rd = Math.max(2.6, t.crown * (0.5 + hash01(s, 66) * 0.25)) * (i % 2 ? 1.2 : 0.92);
+      let foot: Vec3 = [t.base[0] + Math.sin(a) * rd, 0, t.base[2] + Math.cos(a) * rd];
+      for (let k = 0; k < 10 && islandShore(foot[0], foot[2]) < FOOT_SHORE; k++) {
+        rd *= 0.75;
+        foot = [t.base[0] + Math.sin(a) * rd, 0, t.base[2] + Math.cos(a) * rd];
+      }
+      const h = clamp(5.8 + Math.sqrt(loadOf(s)) * 0.4 + hash01(s, 67) * 1.6, 5.8, 9.5);
+      plans.push(plan(t.index, s, foot, h, a + (hash01(s, 68) - 0.5) * 0.6, 0.7 + hash01(s, 69) * 1.1, kids(s), false));
+    });
+    tops.set(t.index, main.top);
+    for (const p of plans) laid.push({ plan: p, tips: layout(p) });
+  }
+  for (const l of f.leaves.values()) if (!want.has(l.id)) want.set(l.id, l.pos);
+
+  // Settle every leaf in a fixed order: back over the island, then the nearest free spot on a small spiral.
+  const grid = new Map<string, Vec3[]>();
+  const cell = (q: Vec3): [number, number, number] => [Math.floor(q[0] / LEAF_GAP), Math.floor(q[1] / LEAF_GAP), Math.floor(q[2] / LEAF_GAP)];
+  const crowded = (q: Vec3): boolean => {
+    const [cx, cy, cz] = cell(q);
+    for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) for (let dz = -1; dz <= 1; dz++) {
+      for (const o of grid.get(`${cx + dx},${cy + dy},${cz + dz}`) ?? []) {
+        if (Math.hypot(o[0] - q[0], o[1] - q[1], o[2] - q[2]) < LEAF_GAP) return true;
+      }
+    }
+    return false;
+  };
+  const fits = (q: Vec3): boolean => q[1] >= LEAF_LO && q[1] <= LEAF_HI && islandShore(q[0], q[2]) >= LEAF_SHORE / 2 && !crowded(q);
+  const ashore = (q: Vec3, foot: Vec3 | undefined): Vec3 => {
+    if (!foot || islandShore(q[0], q[2]) >= LEAF_SHORE) return q;
+    let lo = 0, hi = 1;
+    for (let i = 0; i < 14; i++) {
+      const m = (lo + hi) / 2;
+      if (islandShore(foot[0] + (q[0] - foot[0]) * m, foot[2] + (q[2] - foot[2]) * m) >= LEAF_SHORE) lo = m; else hi = m;
+    }
+    return [foot[0] + (q[0] - foot[0]) * lo, q[1], foot[2] + (q[2] - foot[2]) * lo];
+  };
+  const final = new Map<string, Vec3>();
+  for (const l of [...f.leaves.values()].sort((a, b) => a.tree - b.tree || a.depth - b.depth || byId(a.id, b.id))) {
+    const w = want.get(l.id) ?? l.pos;
+    const p0 = ashore([w[0], clamp(w[1], LEAF_LO, LEAF_HI), w[2]], footOf.get(l.id));
+    let p = p0;
+    if (!fits(p)) {
+      for (let k = 1; k <= 90; k++) {
+        const a = k * 2.39996, r = 0.2 * Math.sqrt(k);
+        const q: Vec3 = [p0[0] + Math.cos(a) * r, clamp(p0[1] + ((k % 5) - 2) * 0.09, LEAF_LO, LEAF_HI), p0[2] + Math.sin(a) * r];
+        if (fits(q)) { p = q; break; }
+      }
+    }
+    final.set(l.id, p);
+    const key = cell(p).join(",");
+    const list = grid.get(key);
+    if (list) list.push(p); else grid.set(key, [p]);
+  }
+
+  const leaves = new Map<string, KgwLeaf>([...f.leaves].map(([id, l]) => [id, { ...l, pos: final.get(id) ?? l.pos }]));
+  const limbs: KgwLimb[] = f.limbs.map((l) => {
+    const leaf = leaves.get(l.child);
+    const parent = leaf?.parent ? leaves.get(leaf.parent) : undefined;
+    return { from: parent ? parent.pos : tops.get(l.tree) ?? l.from, to: leaf ? leaf.pos : l.to, load: l.load, tree: l.tree, child: l.child, shape: shape.get(l.child) ?? "stem" };
+  });
+  const palms: KgwPalm[] = laid.map(({ plan: p, tips }) => ({
+    tree: p.tree, head: p.head, base: p.base, top: p.top, heart: final.get(p.head) ?? p.heart,
+    fronds: tips.map((t) => (typeof t === "string" ? final.get(t) ?? p.heart : t)),
+  }));
+  return {
+    trees: f.trees.map((t) => ({ ...t, top: tops.get(t.index) ?? t.top })), leaves, limbs, veins: f.veins, roots: [], maxDegree: f.maxDegree, palms,
+  };
+}
+
 // ------------------------------------------------------------------------------------------------ treasures
 
 /** An item id: a built-in prop ("p:<id>") or a throwable from an installed world ("w:<world key>:<kind>"). */
@@ -500,7 +777,7 @@ export function parseSave(raw: string | null | undefined): KgwSave {
     v: 1,
     hue: typeof o.hue === "string" && HEX_RE.test(o.hue) ? o.hue : d.hue,
     byKind: typeof o.byKind === "boolean" ? o.byKind : d.byKind,
-    style: o.style === "ozarks" || o.style === "florida" ? o.style : d.style,
+    style: o.style === "ozarks" || o.style === "florida" || o.style === "island" ? o.style : d.style,
     flow: o.flow === "lively" || o.flow === "still" || o.flow === "gentle" ? o.flow : d.flow,
     fireflies: typeof o.fireflies === "boolean" ? o.fireflies : d.fireflies,
     gators: typeof o.gators === "boolean" ? o.gators : d.gators,
