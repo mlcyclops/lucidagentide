@@ -1315,4 +1315,112 @@ mod tests {
         assert_eq!((seen[0].0.as_str(), seen[0].1.as_str()), ("POST", "/v1.0/users"));
         assert!(seen[0].2.iter().any(|(k, v)| k == "client-request-id" && v == "1c2d3e4f-5a6b-7c8d-9e0f-1a2b3c4d5e6f"));
     }
+
+    /// A ledger kept in memory for the live check: every `console_log` line in order; open intents are the intents
+    /// with no outcome for their `request_id`.
+    struct LiveLedger(Mutex<Vec<(String, Value)>>);
+
+    impl PushLedger for LiveLedger {
+        fn record(&self, event: &str, detail: &Value) -> Result<(), Refusal> {
+            self.0.lock().push((event.to_owned(), detail.clone()));
+            Ok(())
+        }
+        fn open_intents(&self, org: &str, provider: &str) -> Result<Vec<Obj>, Refusal> {
+            let lines = self.0.lock();
+            let closed: BTreeSet<String> = lines.iter().filter(|(e, _)| e != op::PUSH_INTENT).filter_map(|(_, d)| d["request_id"].as_str().map(str::to_owned)).collect();
+            Ok(lines
+                .iter()
+                .filter(|(e, d)| e == op::PUSH_INTENT && d["org"] == org && d["provider"] == provider && !closed.contains(d["request_id"].as_str().unwrap_or("")))
+                .filter_map(|(_, d)| d.as_object().cloned())
+                .collect())
+        }
+        fn audit(&self, _by: &str, _target: &str, _result: &'static str, _detail: Value) {}
+        fn log(&self, event: &str, why: &str) {
+            eprintln!("log {event}: {why}");
+        }
+        fn now(&self) -> f64 {
+            crate::meet_json::now()
+        }
+    }
+
+    /// G-IC-PUSH-<kind> against a real IdP (docs/identity/idp-lab.md; `tools/idlab/push_lab.py tokens` writes the
+    /// config): `LUCID_LIVE_PUSH=<config> cargo test --bin lucid-relay live_push -- --ignored --nocapture`.
+    /// Config accounts: [0] exists at the IdP, [1] and [2] are new (the run creates them), [3] is new (the crash).
+    /// dry-run: two plans in a row both say `create` for the new rows (the first wrote nothing); run: exactly the
+    /// planned rows are created, each intent recorded before its create; crash: a run that ends right after the
+    /// IdP's create leaves one open intent, and a new console on the same state folder closes it at its next plan
+    /// as found (`reconciled: true`), one intent and one create in the ledger. Prints the evidence as JSON.
+    #[test]
+    #[ignore]
+    fn live_push() {
+        let Ok(path) = std::env::var("LUCID_LIVE_PUSH") else { panic!("set LUCID_LIVE_PUSH to a push_lab.py config") };
+        let cfg: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        let s = |k: &str| cfg[k].as_str().unwrap().to_owned();
+        let kind = s("kind");
+        let target = Target { org: "lab".into(), provider: format!("{kind}-lab"), kind: kind.clone(), idp: s("idp"), host: s("host"), port: cfg["port"].as_u64().unwrap() as u16 };
+        let domains: Vec<String> = cfg["verified_domains"].as_array().unwrap().iter().filter_map(Value::as_str).map(str::to_owned).collect();
+        let all: Vec<PlanAccount> = cfg["accounts"].as_array().unwrap().iter().map(account).collect();
+        let token = || Secret::copied(&std::fs::read_to_string(cfg["token_file"].as_str().unwrap()).unwrap()).checked().expect("the token file holds a token");
+        let dir = PathBuf::from(s("state_dir"));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let ledger = LiveLedger(Mutex::new(Vec::new()));
+        let rows = |p: &Value| -> Vec<(String, String)> { p["plan"]["rows"].as_array().unwrap().iter().map(|r| (r["email"].as_str().unwrap().to_owned(), r["state"].as_str().unwrap().to_owned())).collect() };
+        let state_of = |p: &Value, email: &str| rows(p).into_iter().find(|(e, _)| e == email).map(|(_, st)| st).unwrap_or_default();
+
+        // dry-run
+        let pusher = Pusher::new(&dir, Box::new(Https::default()), None);
+        let first = pusher.plan(&ledger, target.clone(), token(), &all[..3], Some(domains.clone()), "lab-admin").unwrap_or_else(|r| panic!("plan: {}", r.message));
+        let again = pusher.plan(&ledger, target.clone(), token(), &all[..3], Some(domains.clone()), "lab-admin").unwrap_or_else(|r| panic!("plan again: {}", r.message));
+        assert_eq!(state_of(&first, &all[0].email), "exists", "{first}");
+        for a in &all[1..3] {
+            assert_eq!(state_of(&first, &a.email), "create", "{first}");
+            assert_eq!(state_of(&again, &a.email), "create", "the first plan wrote nothing: {again}");
+        }
+        assert!(ledger.0.lock().is_empty(), "a plan records nothing");
+
+        // run
+        let sha = again["plan_sha256"].as_str().unwrap().to_owned();
+        let done = pusher.run(&ledger, &target.org, &target.provider, &sha, "lab-admin").unwrap_or_else(|r| panic!("run: {}", r.message));
+        assert_eq!((done["created"].as_u64(), done["failed"].as_u64(), done["conflicts"].as_u64()), (Some(2), Some(0), Some(0)), "{done}");
+        let lines = ledger.0.lock().clone();
+        assert_eq!(lines.len(), 4, "{lines:?}");
+        for pair in lines.chunks(2) {
+            assert_eq!((pair[0].0.as_str(), pair[1].0.as_str()), (op::PUSH_INTENT, op::PUSH_CREATE));
+            assert_eq!(pair[0].1["request_id"], pair[1].1["request_id"]);
+        }
+        let after = pusher.plan(&ledger, target.clone(), token(), &all[..3], Some(domains.clone()), "lab-admin").unwrap_or_else(|r| panic!("plan after: {}", r.message));
+        for a in &all[1..3] {
+            assert_eq!(state_of(&after, &a.email), "exists", "{after}");
+        }
+
+        // crash
+        let crash = [all[3].clone()];
+        let p = pusher.plan(&ledger, target.clone(), token(), &crash, Some(domains.clone()), "lab-admin").unwrap_or_else(|r| panic!("plan crash: {}", r.message));
+        *pusher.fault.lock() = Some("after_create");
+        let cut = pusher.run(&ledger, &target.org, &target.provider, p["plan_sha256"].as_str().unwrap(), "lab-admin");
+        assert!(cut.is_err(), "the fault ends the run");
+        assert_eq!(ledger.open_intents(&target.org, &target.provider).unwrap().len(), 1);
+        assert_eq!(pusher.outbox_open(&target.org, &target.provider), 1);
+        drop(pusher);
+        let restarted = Pusher::new(&dir, Box::new(Https::default()), None);
+        let healed = restarted.plan(&ledger, target.clone(), token(), &crash, Some(domains.clone()), "lab-admin").unwrap_or_else(|r| panic!("plan after the crash: {}", r.message));
+        assert_eq!(healed["reconciled"].as_u64(), Some(1), "{healed}");
+        assert_eq!(state_of(&healed, &all[3].email), "exists", "{healed}");
+        assert!(ledger.open_intents(&target.org, &target.provider).unwrap().is_empty());
+        assert_eq!(restarted.outbox_open(&target.org, &target.provider), 0);
+        let lines = ledger.0.lock().clone();
+        let crash_lines: Vec<&(String, Value)> = lines.iter().filter(|(_, d)| d["principal"] == all[3].email.as_str()).collect();
+        assert_eq!(crash_lines.len(), 2, "{crash_lines:?}");
+        assert_eq!((crash_lines[0].0.as_str(), crash_lines[1].0.as_str()), (op::PUSH_INTENT, op::PUSH_CREATE));
+        assert_eq!(crash_lines[1].1["reconciled"], json!(true));
+
+        let evidence = json!({
+            "kind": kind, "host": target.host,
+            "dry_run": { "first": rows(&first), "again": rows(&again) },
+            "run": { "created": done["created"], "words": done["words"], "ledger": lines.iter().take(4).map(|(e, d)| json!({ "event": e, "principal": d["principal"], "idp_id": d.get("idp_id"), "request_id": d["request_id"] })).collect::<Vec<_>>() },
+            "crash": crash_lines.iter().map(|(e, d)| json!({ "event": e, "principal": d["principal"], "idp_id": d.get("idp_id"), "reconciled": d.get("reconciled") })).collect::<Vec<_>>(),
+        });
+        println!("LIVE_PUSH_EVIDENCE {}", crate::meet_json::dumps_compact(&evidence));
+    }
 }
