@@ -195,7 +195,6 @@ resource vmss 'Microsoft.Compute/virtualMachineScaleSets@2024-07-01' = {
                       }
                       properties: {
                         idleTimeoutInMinutes: 30
-                        deleteOption: 'Delete'
                         publicIPPrefix: {
                           id: prefix.id
                         }

@@ -6561,7 +6561,12 @@
     admin ? btn("Upload signed policy", capacityPolicyDialog) : null,
     admin ? btn("Sign a policy from my device", capacitySaveDialog) : null));
     const decisions = d.decisions || [];
-    const sig = (x) => x.signals || {};
+    // the decision's loads, kept in thousandths (the audit log's canonical JSON takes integers only)
+    const sig = (x) => {
+      const s = x.signals || {};
+      const load = (v) => (typeof v === "number" ? v / 1000 : undefined);
+      return { avg: load(s.avg_permille), max: load(s.max_permille), demand: load(s.demand_permille), nodes: s.nodes };
+    };
     kids.push(panel(null, dataTable({
       caption: "Last decisions", rows: decisions, empty: MSG.noneYet, text: (x) => [x.region, x.role, x.action, x.node, x.reason].join(" "),
       cols: [{ key: "at", label: "Time", cell: (x) => whenSec(x.at) }, { key: "region", label: "Region" }, { key: "role", label: "Pool", cell: (x) => POOL_WORD[x.role] || stateWord(x.role) },

@@ -5,7 +5,8 @@ media and TURN pools on Azure so that the relay's capacity controller can grow a
 instances join the relay without a join code (`meet-linux.sh --attest azure`). Read `docs/media-pools-sc1b.md` first:
 everything there (ports, sizing, drain and remove) still holds.
 
-Nothing in this folder has been deployed by its authors. Deploy it into a test subscription first.
+The SC-1d Azure test deployed these files into a test subscription (with the fixes it found, now in them) and scaled a
+media pool out and in through the relay. Deploy into a test subscription first all the same.
 
 ## 1. What each file creates
 
@@ -15,7 +16,7 @@ Nothing in this folder has been deployed by its authors. Deploy it into a test s
 | `modules/identity.bicep` | The capacity adapter's user-assigned managed identity `<namePrefix>-capacity`, its federated identity credential (issuer, subject, audience `api://AzureADTokenExchange`), and three custom roles (section 7). |
 | `modules/network.bicep` | The virtual network `<namePrefix>-vnet` with the subnets `media`, `turn` and `redis`, one network security group per subnet with exactly the SC-1b ports, and the subnet join role assignments of the adapter on the media and TURN subnets. |
 | `modules/scaleset.bicep` | Used twice (media, TURN): a public IP prefix `<namePrefix>-<role>-ips`, a Linux Uniform scale set `<namePrefix>-<role>` (manual upgrade policy, overprovisioning off, Ubuntu 24.04, Trusted Launch, a system-assigned identity, a public IP per instance from the prefix with a DNS label, no load balancer), its cloud-init, and the role assignments at the scale set and the prefix. |
-| `modules/redis.bicep` | Azure Cache for Redis `<namePrefix>-redis-<hash>` (TLS only, non-TLS port off, TLS 1.2 or later, public network access off), its private endpoint in the `redis` subnet and the private DNS zone `privatelink.redis.cache.windows.net` linked to the virtual network. |
+| `modules/redis.bicep` | Azure Managed Redis `<namePrefix>-redis-<hash>` (`Microsoft.Cache/redisEnterprise`) with one database `default` (TLS only on port 10000, TLS 1.2 or later, Enterprise clustering policy, access key authentication, public network access off), its private endpoint in the `redis` subnet and the private DNS zone `privatelink.redis.azure.net` linked to the virtual network. Azure no longer creates Azure Cache for Redis. |
 | `modules/keyvault-access.bicep` | Deployed into the Key Vault's resource group: Key Vault Secrets User for both scale sets' identities on the node certificate's secret only. |
 | `node-bootstrap.sh` | Not a resource: the instance bootstrap that cloud-init writes to `/usr/local/sbin/lucid-node-bootstrap` and runs once per instance (section 3). |
 
@@ -25,7 +26,7 @@ Nothing in this folder has been deployed by its authors. Deploy it into a test s
 | --- | --- | --- |
 | `media` | TCP 7443 (LiveKit behind Caddy), TCP 7881, UDP 50000 to 60000, from `clientAddressPrefixes` | TCP 6789 (LiveKit metrics) explicitly, everything else |
 | `turn` | UDP and TCP 3478, TCP 5349, UDP 49160 to 49260, from `clientAddressPrefixes` | TCP 6789 explicitly, everything else |
-| `redis` | TCP 6380 (Redis over TLS) from the media subnet only | everything else |
+| `redis` | TCP 10000 (Redis over TLS) from the media subnet only | everything else |
 
 No SSH rule exists. Reach an instance through Azure Bastion (or add a rule for your management range yourself).
 Outbound traffic leaves through each instance's own public IP: the instances need the relay's nodes port, the
@@ -86,7 +87,9 @@ meet-linux.sh --role media|turn --region <region> --attest azure --relay <relayN
 (`POST /v1/nodes/nonce {role, region, spki_sha256}`), fetches the IMDS attested document carrying that nonce, and
 joins with `POST /v1/nodes/join {attestation: {provider: "azure", nonce, document}, role, region, address,
 csr_pem}`. From there it is the code join: node certificate, node agent, health reports. Retries cover the minutes
-right after a deployment when role assignments are not yet in force. A failure leaves the instance unjoined with the
+right after a deployment when role assignments are not yet in force, and a join the relay refuses for now only (403
+`this instance is not running` while ARM shows the instance updating, as during an extension operation, or 503) is
+asked again with a new nonce, up to 10 tries 15 s apart. A failure leaves the instance unjoined with the
 reason in the log; the relay never hands it out.
 
 ## 4. Deploying
@@ -148,15 +151,12 @@ policy `mode` to `manual` while you redeploy.
 | `turnVmSize` | TURN node size. | `Standard_F4s_v2` |
 | `turnCapacity` | TURN instances at deployment: the policy's `turn.min`. | `1` |
 | `turnMaxCapacity` | The policy's `turn.max`; sizes the TURN public IP prefix (at most 16). | `4` |
-| `redisSku` | `Standard` or `Premium`. | `Standard` |
-| `redisCapacity` | Size within the tier (C0 to C6, P1 to P5). | `1` |
+| `redisSku` | Azure Managed Redis SKU (`Balanced_B0`, `Balanced_B1`, ..., `MemoryOptimized_M10`, ...). LiveKit keeps only room and participant state there, so the smallest size is enough for most regions. | `Balanced_B0` |
 | `federationIssuer` | Issuer URL (`iss`) of the token the relay presents. | required |
 | `federationSubject` | Subject (`sub`) of that token. | required |
 
 No parameter is a secret. Keep the policy's `media.max` and `turn.max` at or below `mediaMaxCapacity` and
-`turnMaxCapacity`: a scale set cannot take more instances than its prefix has addresses. Microsoft has announced the
-retirement of Azure Cache for Redis in favor of Azure Managed Redis; check the current dates before you choose it for
-a new region.
+`turnMaxCapacity`: a scale set cannot take more instances than its prefix has addresses.
 
 ## 6. Outputs and where each goes
 
@@ -169,14 +169,15 @@ a new region.
 | `mediaScaleSetId` | policy `regions.<region>.provider.scale_sets.media` |
 | `turnScaleSetId` | policy `regions.<region>.provider.scale_sets.turn` |
 | `redisHost`, `redisPort` | relay.json `media_pools.<region>.address` (`<redisHost>:<redisPort>`, with `"tls": true`) |
-| `redisName` | `az redis list-keys` for the relay's `password_file` |
+| `redisDatabaseId` | the database's `listKeys` action, for the relay's `password_file` |
 | `mediaPublicIpPrefix`, `turnPublicIpPrefix` | the DNS A records of section 4 |
 
-The Redis access key is never an output. On the relay host:
+The Redis access key is never an output. On the relay host (`az rest` prefixes a resource id with the cloud's Azure
+Resource Manager endpoint):
 
 ```
-az redis list-keys -g lucid-us-east -n <redisName> --query primaryKey -o tsv >/etc/lucid-meet/redis-us-east.pw
-chmod 600 /etc/lucid-meet/redis-us-east.pw
+db=$(az deployment group show -g lucid-us-east -n lucid-us-east --query properties.outputs.redisDatabaseId.value -o tsv)
+(umask 077; az rest --method post --url "$db/listKeys?api-version=2025-07-01" --query primaryKey -o tsv >/etc/lucid-meet/redis-us-east.pw)
 ```
 
 relay.json, on the relay that runs the Admin Console and the nodes port:
@@ -186,15 +187,17 @@ relay.json, on the relay that runs the Admin Console and the nodes port:
 "nodes_port": 8445,
 "nodes_public": "https://relay.example.org:8445",
 "media_pools": {
-  "us-east": {"address": "<redisHost>:6380", "tls": true, "password_file": "/etc/lucid-meet/redis-us-east.pw"}
+  "us-east": {"address": "<redisHost>:10000", "tls": true, "password_file": "/etc/lucid-meet/redis-us-east.pw"}
 },
 "azure": {"tenant": "<tenantId>", "client_id": "<clientId>",
           "token_file": "/var/run/secrets/azure/tokens/azure-identity-token",
           "attest_ca": "/etc/lucid-meet/azure-imds-ca.pem"}
 ```
 
-`"tls": true` makes each media node's LiveKit speak TLS to Redis (`use_tls`); Azure Cache for Redis here takes TLS
-only, on port 6380.
+`"tls": true` makes each media node's LiveKit speak TLS to Redis (`use_tls: true` in its `livekit.yaml`, checked
+against the system roots: Azure Managed Redis has a publicly trusted certificate for `<redisHost>`); the database here
+takes TLS only, on port 10000. The Enterprise clustering policy gives one endpoint, so LiveKit uses it as a single
+Redis (`address`, not a cluster or Sentinel list).
 
 The region in the capacity policy (signed by the organization root, section 2.4):
 
@@ -250,19 +253,39 @@ as the client assertion to `https://login.microsoftonline.com/<tenant>/oauth2/v2
 ## 9. The IMDS signing chain (relay.json `azure.attest_ca`)
 
 The attested document is a PKCS #7 signed by a certificate for `metadata.azure.com` (SAN `*.metadata.azure.com` in
-the public cloud), issued by one of the Microsoft Azure TLS issuing CAs, which chain to DigiCert Global Root G2. The
-PKCS #7 carries only the signing (leaf) certificate, so the relay can build the chain only from `attest_ca`: the file
-must hold every Microsoft Azure TLS issuing CA that may sign IMDS documents and DigiCert Global Root G2.
-
-1. Open Microsoft's published list, Azure Certificate Authority details
-   (<https://learn.microsoft.com/azure/security/fundamentals/azure-ca-details>), tab Root and Subordinate CAs.
-2. Download DigiCert Global Root G2 and each Microsoft Azure RSA TLS Issuing CA listed under it, from the links on that
-   page (Microsoft's PKI repository and DigiCert).
-3. Check each fingerprint against the thumbprint the page lists, then convert to PEM:
+the public cloud). The SC-1d Azure test saw this chain:
 
 ```
-openssl x509 -inform der -in "Microsoft Azure RSA TLS Issuing CA 03.crt" -out ica03.pem
-openssl x509 -in ica03.pem -noout -subject -issuer -fingerprint -sha1
+metadata.azure.com (leaf, the only certificate in the PKCS #7)
+  issued by Microsoft TLS G2 RSA CA OCSP 16      (one of several issuing CAs: OCSP 02, 04, ..., 16)
+  issued by Microsoft TLS RSA Root G2           (self-signed; Microsoft also has it cross-signed by DigiCert Global Root G2)
+```
+
+The relay builds the chain only from `attest_ca`, and it takes exactly one issuing CA between the leaf and a root of
+the file (a self-signed certificate there). So the file must hold:
+
+- the **self-signed Microsoft TLS RSA Root G2**, as the root. Not DigiCert Global Root G2, and not the copy of Microsoft
+  TLS RSA Root G2 that DigiCert cross-signed: with DigiCert as the root, the cross-signed Microsoft root would be a
+  second CA between the leaf and the root, a path the relay refuses ("the instance document is not signed by Azure");
+- **every Microsoft TLS G2 RSA CA OCSP issuing CA** (OCSP 02, 04, 06, 08, 10, 12, 14 and 16, or whichever the page
+  below lists today). Azure moves its signing certificates between them without notice, so a file with only the one
+  you saw today stops working at the next renewal.
+
+1. Open Microsoft's published list, Azure Certificate Authority details
+   (<https://learn.microsoft.com/azure/security/fundamentals/azure-ca-details>), tab Root and Subordinate CAs, and
+   download each Microsoft TLS G2 RSA CA OCSP issuing CA from its link. Check each one's SHA-1 fingerprint against the
+   thumbprint the page lists.
+2. That page links only the copy of Microsoft TLS RSA Root G2 that DigiCert cross-signed (`... Root G2 - xsign.crt`),
+   which is the wrong one here. Download the self-signed Microsoft TLS RSA Root G2 from Microsoft's PKI repository
+   (<https://www.microsoft.com/pkiops/docs/repository.htm>).
+3. Convert each to PEM and check it. The root's subject and issuer must be the same (self-signed); each issuing CA's
+   issuer must be the root's subject:
+
+```
+openssl x509 -inform der -in "Microsoft TLS RSA Root G2.crt" -out root-g2.pem
+openssl x509 -in root-g2.pem -noout -subject -issuer -fingerprint -sha1
+openssl x509 -inform der -in "Microsoft TLS G2 RSA CA OCSP 16.crt" -out ocsp16.pem
+openssl x509 -in ocsp16.pem -noout -subject -issuer -fingerprint -sha1
 ```
 
 4. Concatenate the issuing CAs and the root into `/etc/lucid-meet/azure-imds-ca.pem`.

@@ -93,17 +93,8 @@ param turnCapacity int = 1
 @maxValue(16)
 param turnMaxCapacity int = 4
 
-@description('Tier of the managed Redis.')
-@allowed([
-  'Standard'
-  'Premium'
-])
-param redisSku string = 'Standard'
-
-@description('Size of the managed Redis within its tier (C0 to C6 for Standard, P1 to P5 for Premium).')
-@minValue(0)
-@maxValue(6)
-param redisCapacity int = 1
+@description('Azure Managed Redis SKU of the region\'s Redis, for example Balanced_B0, Balanced_B1 or MemoryOptimized_M10.')
+param redisSku string = 'Balanced_B0'
 
 @description('Issuer URL of the organization\'s OIDC issuer whose short-lived token the relay presents (relay.json azure.token_file).')
 param federationIssuer string
@@ -142,7 +133,6 @@ module redis 'modules/redis.bicep' = {
     location: location
     namePrefix: namePrefix
     skuName: redisSku
-    skuCapacity: redisCapacity
     vnetId: network.outputs.vnetId
     subnetId: network.outputs.redisSubnetId
   }
@@ -243,8 +233,8 @@ output redisHost string = redis.outputs.host
 @description('relay.json media_pools.<region>.address port (TLS).')
 output redisPort int = redis.outputs.port
 
-@description('Resource name of the managed Redis (az redis list-keys, for the relay\'s password_file).')
-output redisName string = redis.outputs.name
+@description('Resource id of the managed Redis database (its listKeys action, for the relay\'s password_file).')
+output redisDatabaseId string = redis.outputs.databaseId
 
 @description('Media public IP prefix: one A record ip-<a>-<b>-<c>-<d>.<nodeDomain> per address.')
 output mediaPublicIpPrefix string = media.outputs.publicIpPrefix

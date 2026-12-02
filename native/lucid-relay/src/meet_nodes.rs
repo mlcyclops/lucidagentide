@@ -326,7 +326,8 @@ fn redis_of(region: &str, v: &Value) -> Result<Obj, String> {
     match (o.get("address"), o.get("sentinel_master"), o.get("sentinel_addresses")) {
         (Some(Value::String(a)), None, None) if host_port_ok(a) => {
             out.insert("address".into(), Value::from(a.clone()));
-            // SC-1d (P26): a managed cloud Redis answers TLS only (Azure: port 6380); the node's LiveKit then uses TLS
+            // SC-1d (P26): a managed cloud Redis answers TLS only (Azure Managed Redis: port 10000); the node's
+            // LiveKit then uses TLS
             match o.get("tls") {
                 None | Some(Value::Bool(false)) => {}
                 Some(Value::Bool(true)) => {
@@ -2313,8 +2314,8 @@ mod tests {
         let ok = redis_of("us-east", &json!({"address": "10.0.0.5:6379", "password_file": pw.to_string_lossy()})).unwrap();
         assert_eq!(Value::Object(ok), json!({"address": "10.0.0.5:6379", "password": "s3cret"}));
         // SC-1d (P26): a managed Redis that answers TLS only
-        let managed = redis_of("us-east", &json!({"address": "lucid.redis.cache.windows.net:6380", "tls": true})).unwrap();
-        assert_eq!(Value::Object(managed), json!({"address": "lucid.redis.cache.windows.net:6380", "tls": true}));
+        let managed = redis_of("us-east", &json!({"address": "lucid-us-east-redis-abc.eastus.redis.azure.net:10000", "tls": true})).unwrap();
+        assert_eq!(Value::Object(managed), json!({"address": "lucid-us-east-redis-abc.eastus.redis.azure.net:10000", "tls": true}));
         assert_eq!(Value::Object(redis_of("us-east", &json!({"address": "h:1", "tls": false})).unwrap()), json!({"address": "h:1"}));
         assert!(redis_of("us-east", &json!({"address": "h:1", "tls": "yes"})).is_err());
         assert!(redis_of("eu", &json!({"sentinel_master": "m", "sentinel_addresses": ["h:2"], "tls": true})).is_err());

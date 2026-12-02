@@ -566,19 +566,31 @@ EOF
 		if [ "$role" = media ]; then address="wss://$host:$sfu_port"; else address=$host; fi
 		openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -subj "/CN=lucid-node" -keyout "$P$NODE_ETC/node.key" -out "$LUCID_TMP/node.csr" 2>/dev/null
 		chmod 0600 "$P$NODE_ETC/node.key"
-		if [ -n "$attest" ]; then
-			node_attest "$address"
-		else
-			jq -n --arg code "$code" --arg role "$role" --arg region "$region" --arg address "$address" --rawfile csr "$LUCID_TMP/node.csr" \
-				'{code: $code, role: $role, region: $region, address: $address, csr_pem: $csr}' >"$LUCID_TMP/join.json"
-		fi
-		status=$(curl -sS --max-time 60 --proto =https --cacert "$P$NODE_ETC/ca.crt" -H 'Content-Type: application/json' \
-			--data-binary @"$LUCID_TMP/join.json" -o "$LUCID_TMP/answer.json" -w '%{http_code}' "$relay_url/v1/nodes/join") || status=000
-		rm -f "$LUCID_TMP/join.json"
-		if [ "$status" != 200 ]; then
+		# An attested join the relay refuses for now only (the cloud shows the instance as not running while an
+		# extension or another operation updates it, or the relay could not reach the cloud or its signer: 503) is
+		# asked again with a new nonce, up to 10 tries 15 s apart. A code is single-use: one try.
+		local try=1 tries=1
+		if [ -n "$attest" ]; then tries=10; fi
+		while :; do
+			if [ -n "$attest" ]; then
+				node_attest "$address"
+			else
+				jq -n --arg code "$code" --arg role "$role" --arg region "$region" --arg address "$address" --rawfile csr "$LUCID_TMP/node.csr" \
+					'{code: $code, role: $role, region: $region, address: $address, csr_pem: $csr}' >"$LUCID_TMP/join.json"
+			fi
+			status=$(curl -sS --max-time 60 --proto =https --cacert "$P$NODE_ETC/ca.crt" -H 'Content-Type: application/json' \
+				--data-binary @"$LUCID_TMP/join.json" -o "$LUCID_TMP/answer.json" -w '%{http_code}' "$relay_url/v1/nodes/join") || status=000
+			rm -f "$LUCID_TMP/join.json"
+			[ "$status" != 200 ] || break
 			why=$(jq -r '.error // empty' "$LUCID_TMP/answer.json" 2>/dev/null) || why=""
+			if [ "$try" -lt "$tries" ] && { [ "$status" = 503 ] || { [ "$status" = 403 ] && [ "$why" = "this instance is not running" ]; }; }; then
+				say "The relay did not take this node yet (HTTP $status): ${why:-no answer}. Trying again in 15 s (try $try of $tries)."
+				sleep 15
+				try=$((try + 1))
+				continue
+			fi
 			die "The relay did not take this node (HTTP $status): ${why:-no answer}. Nothing was started."
-		fi
+		done
 		jq -r '.cert_pem + .chain_pem' "$LUCID_TMP/answer.json" | put "$NODE_ETC/node.crt" 0644 root:root
 		jq -n --arg relay "$relay_url" --arg role "$role" --arg region "$region" --arg node "$(jq -r .node "$LUCID_TMP/answer.json")" \
 			--arg service "$node_service" --arg control "$node_control" \
@@ -640,7 +652,7 @@ EOF
 				if [ -n "$pw" ]; then say "  sentinel_password: $pw"; fi
 			else
 				say "  address: $addr"
-				# A managed Redis that takes TLS only (Azure Cache for Redis on 6380, SC-1d).
+				# A managed Redis that takes TLS only (Azure Managed Redis on 10000, SC-1d).
 				if [ -n "$rtls" ]; then say "  use_tls: true"; fi
 			fi
 			if [ -n "$pw" ]; then say "  password: $pw"; fi
@@ -685,7 +697,10 @@ LimitNOFILE=65536
 [Install]
 WantedBy=multi-user.target
 EOF
+		# Caddy runs as caddy: under umask 077 the folder would be root's alone and Caddy could not read the pair.
 		mkdir -p "$P/etc/caddy/lucid-sfu"
+		chmod 0750 "$P/etc/caddy/lucid-sfu"
+		chown root:caddy "$P/etc/caddy/lucid-sfu"
 		put /etc/caddy/lucid-sfu/sfu.crt 0644 root:caddy <"$tls_cert"
 		put /etc/caddy/lucid-sfu/sfu.key 0640 root:caddy <"$tls_key"
 		put /etc/caddy/Caddyfile 0644 root:root <<EOF
