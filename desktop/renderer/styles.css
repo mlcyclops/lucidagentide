@@ -10740,7 +10740,7 @@ textarea.kgw-draft-in{resize:vertical;min-height:56px}
    and the harmonica facing the user (an SVG). Zoomed away it shrinks to a mini bar. Every label stays on one line and
    ellipsizes (invariant 11); prose is a block paragraph. Blow is blue, draw is amber. The centered panel uses
    `translate`, not `transform`, so the shared rise animation does not knock it off center. */
-.kgw-stage:has(.kgw-harp) .kgw-guide,.kgw-stage:has(.kgw-harp) .kgw-prompt{visibility:hidden}
+.kgw-stage:has(.kgw-harp) .kgw-guide,.kgw-stage:has(.kgw-harp) .kgw-prompt,.kgw-stage:has(.kgw-harp) .kgw-hint{visibility:hidden}
 .kgw-harp{--harp-blow:#5aa9ff;--harp-blow-rgb:90 169 255;position:absolute;left:50%;bottom:44px;z-index:6;translate:-50% 0;
   width:min(980px,calc(100% - 28px));max-height:46%;min-height:0;display:flex;flex-direction:column;gap:8px;padding:10px 12px;
   color:var(--txt);outline:none;overflow:hidden;background:color-mix(in srgb,var(--bg-1) 90%,transparent);
