@@ -118,6 +118,101 @@ impl Kept {
     }
 }
 
+/// SC-1a round 3: an object section (person -> entry: `directory`, `read`, `receipts`) that records which entries a
+/// caller could have changed, as `Kept` does for conversations, so a save hashes those entries, not every person's,
+/// under the hub's lock. Every way to change it goes through these methods; reading goes through `Deref`.
+#[derive(Default)]
+pub struct KeptObj {
+    map: Obj,
+    touched: HashSet<String>,
+    all: bool,
+}
+
+impl std::ops::Deref for KeptObj {
+    type Target = Obj;
+    fn deref(&self) -> &Obj {
+        &self.map
+    }
+}
+
+impl<'a> IntoIterator for &'a KeptObj {
+    type Item = (&'a String, &'a Value);
+    type IntoIter = serde_json::map::Iter<'a>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.map.iter()
+    }
+}
+
+impl KeptObj {
+    pub fn new(map: Obj) -> KeptObj {
+        KeptObj { map, touched: HashSet::new(), all: false }
+    }
+
+    pub fn get_mut(&mut self, key: &str) -> Option<&mut Value> {
+        let found = self.map.get_mut(key);
+        if found.is_some() {
+            self.touched.insert(key.to_string());
+        }
+        found
+    }
+
+    pub fn insert(&mut self, key: String, v: Value) -> Option<Value> {
+        self.touched.insert(key.clone());
+        self.map.insert(key, v)
+    }
+
+    /// The object at `key` (made, or made an object, when it is not one), as `obj_mut` gives it.
+    pub fn obj_mut(&mut self, key: &str) -> &mut Obj {
+        self.touched.insert(key.to_string());
+        obj_mut(&mut self.map, key)
+    }
+
+    pub fn shift_remove(&mut self, key: &str) -> Option<Value> {
+        self.touched.insert(key.to_string());
+        self.map.shift_remove(key)
+    }
+
+    pub fn values_mut(&mut self) -> serde_json::map::ValuesMut<'_> {
+        self.all = true;
+        self.map.values_mut()
+    }
+
+    pub fn retain(&mut self, keep: impl FnMut(&String, &mut Value) -> bool) {
+        self.all = true;
+        self.map.retain(keep);
+    }
+
+    fn forget_touched(&mut self) {
+        self.touched.clear();
+        self.all = false;
+    }
+}
+
+/// The operations that make the saved `marks` of a `KeptObj` section at `name` hold it: every entry after a whole-
+/// section change, else only the touched ones (each compared by its hash, so an untouched entry costs nothing).
+fn diff_kept(name: &str, marks: &mut HashMap<String, Mark>, kept: &mut KeptObj, ops: &mut Vec<Value>) {
+    let mut path = vec![name.to_string()];
+    if kept.all {
+        diff_obj(&mut path, marks, &kept.map, 0, ops);
+    } else {
+        let mut keys: Vec<String> = kept.touched.drain().collect();
+        keys.sort();
+        for k in keys {
+            match kept.map.get(&k) {
+                Some(v) => diff_entry(&mut path, marks, &k, v, 0, ops),
+                None => {
+                    if marks.remove(&k).is_some() {
+                        path.push(k);
+                        ops.push(Value::Array(vec![Value::from("del"), path_value(&path)]));
+                        path.pop();
+                    }
+                }
+            }
+        }
+    }
+    kept.forget_touched();
+}
+
 // ── hashing ──────────────────────────────────────────────────────────────────────────────────────────────────
 
 fn hash_into(v: &Value, h: &mut std::collections::hash_map::DefaultHasher) {
@@ -353,14 +448,19 @@ impl State {
         for kept in [&mut self.dms, &mut self.invites, &mut self.rooms, &mut self.channel_msgs] {
             kept.forget_touched();
         }
+        for kept in [&mut self.directory, &mut self.read, &mut self.receipts] {
+            kept.forget_touched();
+        }
     }
 
     /// SC-1a: what changed since the save `j` describes, as journal operations (its marks follow them).
     pub(super) fn journal_delta(&mut self, j: &mut Journal) -> Vec<Value> {
         let mut ops = Vec::new();
-        let sections: [(&str, &Obj); 20] = [
-            ("directory", &self.directory),
-            ("read", &self.read),
+        // SC-1a round 3: the per-person sections hash only what was touched since the last save
+        for (name, kept) in [("directory", &mut self.directory), ("read", &mut self.read), ("receipts", &mut self.receipts)] {
+            diff_kept(name, j.nodes.entry(name.to_string()).or_default(), kept, &mut ops);
+        }
+        let sections: [(&str, &Obj); 17] = [
             ("left", &self.left),
             ("renewals", &self.renewals),
             ("renewed", &self.renewed),
@@ -371,7 +471,6 @@ impl State {
             ("denied", &self.denied),
             ("organizations", &self.org_edits),
             ("status", &self.statuses),
-            ("receipts", &self.receipts),
             ("meetings", &self.meetings),
             ("channels", &self.channels),
             ("channel_read", &self.channel_read),

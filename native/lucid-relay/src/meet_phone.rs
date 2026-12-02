@@ -875,8 +875,10 @@ impl Hub {
     /// Section 5.3 (the hello route, after the hello): the session takes phone calls when its `caps` list `phone`
     /// (unknown caps are ignored); `you.phone_line` and `you.phone_out` for a person with a line, `phone_conference`
     /// when the relay has a conference number; a session without the cap is not shown phone calls' invites.
+    /// SC-1a round 3: TB-1 3.2's `trust_seen` runs in the same take of the hub's lock (the hello's after-steps).
     pub fn phone_hello(&self, who: &Identity, caps: Body, reply: &mut Obj) {
         let mut st = self.st.lock();
+        st.trust_seen(who);
         let Some(cfg) = st.ph.cfg.clone() else { return };
         if who.kind == "captioner" {
             return;

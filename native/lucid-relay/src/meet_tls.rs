@@ -590,7 +590,17 @@ struct MeetVerifier {
     grace: Grace,
     /// DOD-1 7: a government relay (device certificates need `GOV_DEVICE`).
     government: bool,
+    /// SC-1a round 3: revocation verdicts by (issuer, serial) and until when they hold (`revocation`).
+    verdicts: Verdicts,
 }
+
+/// The most revocation verdicts a verifier keeps (all are dropped when it is full).
+const VERDICTS_MAX: usize = 100_000;
+
+type Verdict = (Result<(), CertificateError>, i64);
+
+#[derive(Debug, Default)]
+struct Verdicts(parking_lot::Mutex<std::collections::HashMap<(Vec<u8>, String), Verdict>>);
 
 impl MeetVerifier {
     /// API-1 3.3: the grace path for a leaf webpki refused as expired. Admitted only when the applicable grace covers
@@ -646,8 +656,30 @@ impl MeetVerifier {
         Ok(())
     }
 
+    /// SC-1a round 3: a verdict (not revoked, or revoked) is kept per (issuer, serial) until the earliest
+    /// `nextUpdate` of the CRLs this verifier holds, so a device's connections after its first verify neither the
+    /// issuer's signature nor the CRLs' again (a new CRL file makes a new verifier, and so new verdicts).
     fn revocation(&self, end_entity: &[u8], intermediates: &[CertificateDer<'_>], now: i64) -> Result<(), CertificateError> {
         let leaf = Cert::from_der(end_entity).ok_or(CertificateError::BadEncoding)?;
+        let key = (leaf.issuer.clone(), leaf.serial.clone());
+        if let Some((verdict, until)) = self.verdicts.0.lock().get(&key) {
+            if now < *until {
+                return verdict.clone();
+            }
+        }
+        let verdict = self.revocation_checked(leaf, intermediates, now);
+        if matches!(verdict, Ok(()) | Err(CertificateError::Revoked)) {
+            let until = self.crls.iter().filter_map(|c| c.next_update).min().unwrap_or(i64::MAX);
+            let mut kept = self.verdicts.0.lock();
+            if kept.len() >= VERDICTS_MAX {
+                kept.clear();
+            }
+            kept.insert(key, (verdict.clone(), until));
+        }
+        verdict
+    }
+
+    fn revocation_checked(&self, leaf: Cert, intermediates: &[CertificateDer<'_>], now: i64) -> Result<(), CertificateError> {
         let inters: Vec<Cert> = intermediates.iter().filter_map(|c| Cert::from_der(c)).collect();
         let mut cert = leaf;
         for _ in 0..8 {
@@ -735,7 +767,7 @@ pub fn api_cert_revocation_checked(s: &Settings, leaf: &[u8], intermediates: &[C
     let Ok(inner) = WebPkiClientVerifier::builder_with_provider(Arc::new(store), Arc::new(crate::server::provider())).build() else { return false };
     let roots: Vec<Cert> = pem_blocks(&read_bytes(Path::new(&s.client_ca)), "CERTIFICATE").iter().filter_map(|(_, der)| Cert::from_der(der)).collect();
     let chain = bundle_checks_chain(&crl, Path::new(&s.client_ca));
-    let v = MeetVerifier { inner, roots, crls, chain, revoke: true, grace: Grace(None), government: false };
+    let v = MeetVerifier { inner, roots, crls, chain, revoke: true, grace: Grace(None), government: false, verdicts: Verdicts::default() };
     v.revocation(leaf, intermediates, now).is_ok()
 }
 
@@ -762,7 +794,7 @@ fn meet_server_config(s: &Settings, provider: Arc<rustls::crypto::CryptoProvider
     let ca_data = std::fs::read(&s.client_ca).map_err(|e| format!("cannot read the CA file {}: {e}", s.client_ca))?;
     let roots: Vec<Cert> = pem_blocks(&ca_data, "CERTIFICATE").iter().filter_map(|(_, der)| Cert::from_der(der)).collect();
     // API-1 3.3: without a CRL file and a grace source this is the plain webpki verifier, as before
-    let verifier: Arc<dyn ClientCertVerifier> = Arc::new(MeetVerifier { inner, roots, crls, chain, revoke, grace: grace_for(s.government, GRACE.get()), government: s.government });
+    let verifier: Arc<dyn ClientCertVerifier> = Arc::new(MeetVerifier { inner, roots, crls, chain, revoke, grace: grace_for(s.government, GRACE.get()), government: s.government, verdicts: Verdicts::default() });
     let cfg = ServerConfig::builder_with_provider(provider)
         .with_protocol_versions(&[&rustls::version::TLS13, &rustls::version::TLS12])
         .map_err(|e| e.to_string())?
@@ -1749,9 +1781,15 @@ mod tests {
         assert!(WebPkiClientVerifier::builder_with_provider(roots.clone(), provider.clone()).with_crls(crls).build().is_ok());
         // the relay's verifier: listed is revoked, the clean list passes
         let inner = WebPkiClientVerifier::builder_with_provider(roots, provider).build().unwrap();
-        let verifier = |der: &[u8]| MeetVerifier { inner: inner.clone(), roots: vec![root.clone()], crls: vec![Crl::from_der(der).unwrap()], chain: false, revoke: true, grace: Grace(None), government: false };
+        let verifier = |der: &[u8]| MeetVerifier { inner: inner.clone(), roots: vec![root.clone()], crls: vec![Crl::from_der(der).unwrap()], chain: false, revoke: true, grace: Grace(None), government: false, verdicts: Verdicts::default() };
         assert_eq!(verifier(&listed).revocation(&leaf, &[], t), Err(CertificateError::Revoked));
         assert_eq!(verifier(&clean).revocation(&leaf, &[], t), Ok(()));
+        // SC-1a round 3: the verdict is kept per (issuer, serial) and answers the next connection the same
+        let kept = verifier(&listed);
+        for _ in 0..2 {
+            assert_eq!(kept.revocation(&leaf, &[], t), Err(CertificateError::Revoked));
+        }
+        assert_eq!(kept.verdicts.0.lock().len(), 1);
         // a list whose thisUpdate has not passed does not count yet (check_one's zero tolerance)
         let ahead = ca.crl(t + 30, t + 120 * DAY, &[], Some(&[0x02]));
         assert_eq!(verifier(&ahead).revocation(&leaf, &[], t), Err(CertificateError::UnknownRevocationStatus));
@@ -1764,7 +1802,7 @@ mod tests {
         let inner = WebPkiClientVerifier::builder_with_provider(Arc::new(roots), Arc::new(crate::server::provider())).build().unwrap();
         let grace = hours.map(|h| -> GraceSource { Arc::new(move |g: &GraceSubject, _now: i64| g.not_after + h * 3600) });
         let crls: Vec<Crl> = crl.iter().filter_map(|d| Crl::from_der(d)).collect();
-        MeetVerifier { inner, roots: vec![Cert::from_der(&ca.der).unwrap()], revoke: !crls.is_empty(), crls, chain: false, grace: Grace(grace), government: false }
+        MeetVerifier { inner, roots: vec![Cert::from_der(&ca.der).unwrap()], revoke: !crls.is_empty(), crls, chain: false, grace: Grace(grace), government: false, verdicts: Verdicts::default() }
     }
 
     // ── DOD-1: the government profile ──

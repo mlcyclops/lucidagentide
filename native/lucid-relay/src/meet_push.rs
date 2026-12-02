@@ -2699,9 +2699,9 @@ mod tests {
         {
             let mut st = h.st.lock();
             let old = pj::now() - crate::meet_hub::PRESENCE_MOBILE_DAYS * 86400.0 - 60.0;
-            st.directory["ben@x"]["devices"][IPHONE]["last_seen"] = json!(old);
+            st.directory.get_mut("ben@x").unwrap()["devices"][IPHONE]["last_seen"] = json!(old);
             assert_eq!(st.presence_of("ben@x"), ("offline", false));
-            st.directory["ben@x"]["devices"][IPHONE]["last_seen"] = json!(pj::now());
+            st.directory.get_mut("ben@x").unwrap()["devices"][IPHONE]["last_seen"] = json!(pj::now());
             // push off on the relay: offline
             let sender = st.pu.sender.take();
             assert_eq!(st.presence_of("ben@x"), ("offline", false));

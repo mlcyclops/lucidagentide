@@ -668,10 +668,11 @@ pub struct State {
     pub sessions: IndexMap<String, Session>,
     pub alerts: Vec<Obj>,
     admins: Vec<String>,
-    pub directory: Obj,
+    /// SC-1a round 3: `directory`, `read` and `receipts` know which people's entries changed since the last save.
+    pub directory: journal::KeptObj,
     /// The conversation sections know which conversations changed since the last save (SC-1a, meet_journal.rs).
     dms: journal::Kept,
-    read: Obj,
+    read: journal::KeptObj,
     invites: journal::Kept,
     rooms: journal::Kept,
     left: Obj,
@@ -707,7 +708,7 @@ pub struct State {
     /// principal -> {state, text}.
     statuses: Obj,
     /// reader -> {other: ts}: the read marks the reader lets the other person see (DM read receipts).
-    receipts: Obj,
+    receipts: journal::KeptObj,
     /// In memory: room -> its stage {host, presenter, grant, requests, hands}, from the first join until the room is
     /// empty.
     stages: HashMap<String, Obj>,
@@ -2335,9 +2336,9 @@ impl Hub {
             sessions: IndexMap::new(),
             alerts: Vec::new(),
             admins: list,
-            directory: Obj::new(),
+            directory: journal::KeptObj::default(),
             dms: journal::Kept::default(),
-            read: Obj::new(),
+            read: journal::KeptObj::default(),
             invites: journal::Kept::default(),
             rooms: journal::Kept::default(),
             left: Obj::new(),
@@ -2364,7 +2365,7 @@ impl Hub {
             organizations: Obj::new(),
             org_edits: Obj::new(),
             statuses: Obj::new(),
-            receipts: Obj::new(),
+            receipts: journal::KeptObj::default(),
             stages: HashMap::new(),
             typing: HashMap::new(),
             meetings: Obj::new(),
@@ -2464,9 +2465,9 @@ impl Hub {
         }
         let section = |k: &str| as_obj(raw.get(k)).cloned().unwrap_or_default();
         let mut st = self.st.lock();
-        st.directory = section("directory");
+        st.directory = journal::KeptObj::new(section("directory"));
         st.dms = journal::Kept::new(lines_of(raw.get("dms")));
-        st.read = section("read");
+        st.read = journal::KeptObj::new(section("read"));
         st.invites = journal::Kept::new(lines_of(raw.get("invites")));
         st.rooms = journal::Kept::new(lines_of(raw.get("rooms")));
         st.left = section("left");
@@ -2505,16 +2506,18 @@ impl Hub {
                 }
             }
         }
-        st.receipts = section("receipts")
-            .into_iter()
-            .filter_map(|(k, v)| {
-                let marks: Obj = v.as_object()?.iter().filter_map(|(o, t)| match t {
-                    Value::Number(n) => n.as_f64().map(|x| (o.clone(), f(x))),
-                    _ => None,
-                }).collect();
-                Some((k, Value::Object(marks)))
-            })
-            .collect();
+        st.receipts = journal::KeptObj::new(
+            section("receipts")
+                .into_iter()
+                .filter_map(|(k, v)| {
+                    let marks: Obj = v.as_object()?.iter().filter_map(|(o, t)| match t {
+                        Value::Number(n) => n.as_f64().map(|x| (o.clone(), f(x))),
+                        _ => None,
+                    }).collect();
+                    Some((k, Value::Object(marks)))
+                })
+                .collect(),
+        );
         for (mid, meeting) in section("meetings") {
             if meetings::stored_meeting(&mid, &meeting) {
                 st.meetings.insert(mid, meeting);
@@ -4370,14 +4373,14 @@ impl Hub {
         let receipt = receipt(receipt_v)?;
         let mut st = self.st.lock();
         st.session(session, who)?;
-        let marks = obj_mut(&mut st.read, &who.principal);
+        let marks = st.read.obj_mut(&who.principal);
         if ts > pj::as_num(marks.get(&with_)).unwrap_or(0.0) {
             marks.insert(with_.clone(), f(ts));
             st.dirty = true;
             // NT-1: the reader's other sessions clear that conversation's notifications
             st.tell(std::slice::from_ref(&who.principal), &obj([("type", Value::from("read")), ("conv", Value::from(format!("dm:{with_}")))]), Some(session));
         }
-        let seen = obj_mut(&mut st.receipts, &who.principal);
+        let seen = st.receipts.obj_mut(&who.principal);
         let mut told: Option<Value> = None;
         if receipt && ts > pj::as_num(seen.get(&with_)).unwrap_or(0.0) {
             seen.insert(with_.clone(), f(ts));

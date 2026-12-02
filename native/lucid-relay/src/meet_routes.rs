@@ -1529,9 +1529,8 @@ fn hello(c: &mut Ctx) -> R<Obj> {
     let people_since = b.get("people_since").and_then(Value::as_str).unwrap_or("");
     let mut hello = c.relay.hub.hello_open(&who, &c.address, &client, active, resume, people_since)?;
     let reply = &mut hello.reply;
-    // TB-1 3.2: the device is seen (its `held` unchanged), so an app without TB-1 counts as not ready
-    c.relay.hub.trust_seen(&who);
-    // PH-1 section 5.3: the hello's `caps` (unknown ones ignored) and the caller's phone line
+    // TB-1 3.2: the device is seen (its `held` unchanged), so an app without TB-1 counts as not ready; PH-1 section
+    // 5.3: the hello's `caps` (unknown ones ignored) and the caller's phone line (one take of the hub's lock)
     c.relay.hub.phone_hello(&who, b.get("caps"), reply);
     if let Some(info) = c.relay.outdated(&who, &client) {
         c.relay.note_outdated(&who, &info);

@@ -188,12 +188,20 @@ impl Hub {
     /// 3.2: an authenticated hello marks the device seen (a device certificate of a person; seeds and services are
     /// not devices in use; 3.2 as amended: neither are web-certificate devices).
     pub fn trust_seen(&self, who: &Identity) {
-        if !counted(who) {
-            return;
-        }
-        self.st.lock().trust_record(&who.principal, &who.device, None, pj::now());
+        self.st.lock().trust_seen(who);
     }
+}
 
+impl State {
+    /// `Hub::trust_seen` under a lock the caller holds (SC-1a round 3: the hello's after-steps share one take).
+    pub(crate) fn trust_seen(&mut self, who: &Identity) {
+        if counted(who) {
+            self.trust_record(&who.principal, &who.device, None, pj::now());
+        }
+    }
+}
+
+impl Hub {
     /// 3.4 `GET /v1/admin/trust`.
     pub fn admin_trust(&self, session: &str, who: &Identity, client_ca: &str) -> R<Obj> {
         self.st.lock().check_admin(session, who)?;
