@@ -29081,6 +29081,8 @@ Tests:
 
 **Consequences.** No audio files and no cloud call. Tests: `kgw_harmonica.test.ts` (every shipped song fits the harp), `kgw_harmonica_audio.test.ts`, `kgw_harmonica_mesh.test.ts`, `kgw_points.test.ts`; real-UI proof `demo_p_worlds_kg12.mjs` (wide and narrow).
 
+**Amended 2026-12-02 (sheet music).** The owner asked for sheet music under the harmonica with the note being played glowing. One treble staff floats under the panel's harmonica (`staffRow` in `kgw_harmonica_ui.ts`), its two ends fading out: the agent's song (or its opening phrase) with the sounding note glowing, a lesson's song with the note it expects glowing, the notes played in free play (the last 32) with the held one glowing, else the selected song from its start. The glow takes the breath's color (blue blow, amber draw) and the row slides so that note stays near the middle. Notes past two ledger lines up are drawn an octave down under an 8va mark. Decorative (`aria-hidden`): the holes and the lane already name each note. Reduced motion: no float, no slide animation. Test `kgw_harmonica_staff.test.ts`; `demo_p_worlds_kg12.mjs` checks the glow follows the song and stays in view, free play and lessons.
+
 ## ADR-0718 -- P-WORLDS.KG13: the avatar's hands hold the harmonica, for every avatar (2026-12-02, Accepted)
 
 **Context.** After KG12 the owner asked for the avatar's hands to hold the harmonica and for the close-up to be tested on other avatars. The harmonica was placed at the mouth while the arms kept the seated pose. Agent World figures are built by signed world packages whose contract (`viz_world_api.ts`) exposes no limbs, and those packages cannot be rebuilt or re-signed from this repository.

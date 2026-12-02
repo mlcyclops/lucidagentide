@@ -6759,3 +6759,8 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped (2026-12-02):** a top-left stack in the world names the agent asking (Main agent or a lane, with its model), shows the command, site or file with the agent's reason, danger, an auto-deny countdown and Explain, and answers it there (allow once, always or for the session, deny) through the same routes as the chat and Visualize; a soft ping and one-line notice on arrival.
 - **stubbed:** none.
 - **next:** KG9, the synthetic-data demo recording, now with the harmonica and the asks.
+
+## P-WORLDS.KG12 amended (ADR-0717): sheet music under the harmonica
+- **shipped (2026-12-02):** one floating treble staff under the harmonica panel's harmonica, faded at both ends: the agent's song with the sounding note glowing (blue blow, amber draw) and the row sliding to keep it near the middle, a lesson's next note glowing, free play's notes with the held one glowing. Real-UI proof `demo_p_worlds_kg12.mjs` passed wide and narrow (the glow followed at least 3 notes of Oh! Susanna and stayed in view; free play 3 notes with the held one glowing; the lesson's next note glowing; Twinkle mastered at 100%).
+- **stubbed:** none.
+- **next:** KG15 (every avatar walks and roams the world) is in progress on the same branch.

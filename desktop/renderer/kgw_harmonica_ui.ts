@@ -32,7 +32,7 @@ import { icon } from "./icons.ts";
 import {
   accuracy, BLOW_KEYS, DRAW_KEYS, fitSong, HOLES, keyNote, MASTERY, midiOf, noteFor, noteName, parseSong, playNote, recordRun, SONGS, startLesson,
   timeout,
-  type HarmonicaSave, type HarpNote, type LessonState, type Song, type SongList,
+  type HarmonicaSave, type HarpNote, type LessonState, type Song, type SongList, type SongStep,
 } from "./kgw_harmonica.ts";
 import { createHarpPlayer, createHarpVoice, scheduleOf, type HarpPlayer, type HarpVoice } from "./kgw_harmonica_audio.ts";
 
@@ -67,6 +67,8 @@ export interface KgwHarmonicaProbe {
   next: HarpNote | null;
   /** The hole lit right now. */
   hole: number | null;
+  /** The sheet music under the harmonica: its notes and rests, the step in focus (-1 none) and the step glowing. */
+  staff: { notes: number; at: number; glow: number | null };
 }
 
 export interface KgwHarmonica {
@@ -126,6 +128,62 @@ function btn(act: string, label: string, o: { primary?: boolean; disabled?: bool
 
 function chip(act: string, label: string, on: boolean, o: { disabled?: boolean; title?: string } = {}): string {
   return `<button type="button" class="kgw-harp-chip" role="radio" aria-checked="${on}" data-harp-act="${esc(act)}"${o.disabled ? " disabled" : ""} title="${esc(o.title ?? label)}"><span>${esc(label)}</span></button>`;
+}
+
+// ------------------------------------------------------------------------------------------------ the sheet music
+
+/** The staff under the harmonica: its height (px), the bottom line's y (E4), half a line gap (one diatonic step). */
+const STAFF_H = 74;
+const STAFF_E4 = 54;
+const STAFF_HALF = 3.5;
+/** The first note's x (after the clef); a note's room grows with its beats (22 to 44 px). */
+const STAFF_X0 = 46;
+/** Steps above E4 drawn as they are (C6, two ledger lines up); higher notes an octave down, marked 8va. */
+const STAFF_TOP = 12;
+/** The note being played sits this far across the strip; the free-play trail keeps this many notes. */
+const STAFF_FOCUS = 0.45;
+const FREE_NOTES = 32;
+/** Pitch class -> [letter index C=0..B=6, sharp]. */
+const PC: readonly (readonly [number, boolean])[] = [[0, false], [0, true], [1, false], [1, true], [2, false], [3, false], [3, true], [4, false], [4, true], [5, false], [5, true], [6, false]];
+
+/** One line of sheet music: a treble clef, then each step's note (or rest) left to right. Returns the row's markup and
+ *  each step's x. Notes are `g.kgw-harp-sn` with data-staff-i (and data-breath when the harmonica plays it). */
+export function staffRow(steps: readonly SongStep[], x0 = STAFF_X0): { html: string; xs: number[] } {
+  const yOf = (step: number): number => STAFF_E4 - step * STAFF_HALF;
+  let out = `<text class="kgw-harp-clef" x="4" y="${STAFF_E4 + 9}">\u{1D11E}</text>`;
+  const xs: number[] = [];
+  let x = x0;
+  for (let i = 0; i < steps.length; i++) {
+    const st = steps[i];
+    if (!st) continue;
+    xs[i] = x;
+    if (st.midi <= 0) {
+      const y = yOf(4);
+      out += st.beats >= 2
+        ? `<g class="kgw-harp-sn rest" data-staff-i="${i}"><rect x="${x - 4}" y="${y - 3}" width="8" height="3"/></g>`
+        : `<g class="kgw-harp-sn rest" data-staff-i="${i}"><path d="M${x - 1.5} ${y - 9} l3.5 4.5 l-3.5 3.5 l3.5 4.5 l-2.5 -0.5 l-1.5 2.5"/></g>`;
+    } else {
+      const [letter, sharp] = PC[st.midi % 12] ?? [0, false];
+      let step = (Math.floor(st.midi / 12) - 1) * 7 + letter - 30;
+      const high = step > STAFF_TOP;
+      if (high) step -= 7;
+      const y = yOf(step), up = step < 4, hollow = st.beats >= 2;
+      const sy = up ? y - 24 : y + 24, sx = up ? x + 4 : x - 4;
+      let ledger = "";
+      for (let s = -2; s >= step; s -= 2) ledger += `<line class="kgw-harp-ledger" x1="${x - 7}" x2="${x + 7}" y1="${yOf(s)}" y2="${yOf(s)}"/>`;
+      for (let s = 10; s <= step; s += 2) ledger += `<line class="kgw-harp-ledger" x1="${x - 7}" x2="${x + 7}" y1="${yOf(s)}" y2="${yOf(s)}"/>`;
+      const flag = st.beats <= 0.5 ? `<path class="kgw-harp-flag" d="M${sx} ${sy} q7 ${up ? 6 : -6} 5 ${up ? 13 : -13}"/>` : "";
+      const n = noteFor(st.midi);
+      out += `<g class="kgw-harp-sn${hollow ? " hollow" : ""}" data-staff-i="${i}"${n ? ` data-breath="${n.breath}"` : ""}>${ledger}`
+        + (sharp ? `<text class="kgw-harp-acc" x="${x - 10}" y="${y + 3.5}">\u266F</text>` : "")
+        + `<ellipse cx="${x}" cy="${y}" rx="4.6" ry="3.3" transform="rotate(-20 ${x} ${y})"/>`
+        + `<line class="kgw-harp-stem" x1="${sx}" x2="${sx}" y1="${y}" y2="${sy}"/>${flag}`
+        + (high ? `<text class="kgw-harp-8va" x="${x}" y="${y - 6}">8va</text>` : "")
+        + `</g>`;
+    }
+    x += Math.min(44, Math.max(22, 16 + 11 * st.beats));
+  }
+  return { html: out, xs };
 }
 
 /** The harmonica facing the user: cover plates, the comb with its 10 holes, the hole numbers, the keys under them. */
@@ -199,6 +257,16 @@ interface Ui {
   /** The lesson's live numbers (rebuilt with the pane) and the markup they show. */
   stats: HTMLElement | null;
   statsHtml: string;
+  /** The sheet music under the harmonica: its strip, the row that slides, what it shows (a key), each step's note
+   *  (null for a step it skipped), each step's x, the glowing step (-1 none) and the strip's width. */
+  staff: HTMLElement;
+  staffRow: SVGGElement;
+  staffKey: string;
+  staffNotes: (SVGGElement | null)[];
+  staffXs: number[];
+  staffNow: number;
+  staffW: number;
+  resize: ResizeObserver | null;
 }
 
 interface Lesson {
@@ -235,6 +303,11 @@ export function createHarmonica(d: KgwHarmonicaDeps): KgwHarmonica {
   let agent: { song: Song; queue: string[]; phrase: boolean } | null = null;
   let agentToken = 0;
   let agentNote: HarpNote | null = null;
+  /** The step of the agent's song sounding now (-1 before the first). */
+  let agentStep = -1;
+  /** Free play: the notes the user played (the last FREE_NOTES), and how many so far (the staff's key). */
+  const freeSteps: SongStep[] = [];
+  let freeCount = 0;
   let gapTimer = 0;
   /** The user's sounding notes by source ("k:q" for a key, "p" for the pointer), in press order. */
   const held = new Map<string, HarpNote>();
@@ -290,6 +363,7 @@ export function createHarmonica(d: KgwHarmonicaDeps): KgwHarmonica {
     if (n) d.scene.harpNote(n, BREATH);
     else if (held.size === 0) d.scene.harpNote(null);
     paintHoles();
+    paintStaff();
   }
 
   function noteOn(src: string, n: HarpNote): void {
@@ -300,7 +374,13 @@ export function createHarmonica(d: KgwHarmonicaDeps): KgwHarmonica {
     d.scene.harpNote(n, BREATH);
     paintHoles();
     if (mode === "lesson") judge(n);
-    else if (mode === "play") refreshFree();
+    else if (mode === "play") {
+      freeSteps.push({ midi: midiOf(n), beats: 1 });
+      if (freeSteps.length > FREE_NOTES) freeSteps.shift();
+      freeCount++;
+      refreshFree();
+    }
+    paintStaff();
   }
 
   function noteOff(src: string): void {
@@ -312,6 +392,7 @@ export function createHarmonica(d: KgwHarmonicaDeps): KgwHarmonica {
     if (!still) voice?.noteOff(n);
     d.scene.harpNote(current(), BREATH);
     paintHoles();
+    paintStaff();
   }
 
   function releaseAll(): void {
@@ -320,6 +401,7 @@ export function createHarmonica(d: KgwHarmonicaDeps): KgwHarmonica {
     voice?.allOff();
     d.scene.harpNote(agentNote, BREATH);
     paintHoles();
+    paintStaff();
   }
 
   // ---------------------------------------------------------------------------------------------- the agent plays
@@ -342,9 +424,10 @@ export function createHarmonica(d: KgwHarmonicaDeps): KgwHarmonica {
     const { p } = ensurePlayer();
     const token = agentToken;
     agent = { song, queue: [...queue], phrase };
+    agentStep = -1;
     if (!phrase) picked = song.id;
     p.play(phrase ? phraseOf(fit) : fit, {
-      onStep: (_i, n) => { if (token === agentToken) setAgentNote(n); },
+      onStep: (i, n) => { if (token === agentToken) { agentStep = i; setAgentNote(n); } },
       onEnd: () => {
         if (token !== agentToken) return;
         setAgentNote(null);
@@ -462,6 +545,7 @@ export function createHarmonica(d: KgwHarmonicaDeps): KgwHarmonica {
     }
     if (next.done) finish(l);
     else updateStats();
+    paintStaff();
   }
 
   /** A note the user played, against the lesson. */
@@ -565,6 +649,61 @@ export function createHarmonica(d: KgwHarmonicaDeps): KgwHarmonica {
     if ((u.lane.dataset.flash ?? "") !== f) u.lane.dataset.flash = f;
   }
 
+  /** What the sheet music shows: the agent's song (or its phrase) at the step sounding, a lesson's song at the note it
+   *  expects, the free-play trail at its newest note, else the selected song from its start. `kind` names the song
+   *  (a new one jumps into place, the same one slides), `rev` the trail's length so far; `glow` while a note sounds
+   *  or is expected. */
+  function staffModel(): { kind: string; rev: number; steps: readonly SongStep[]; x0: number; at: number; glow: boolean } {
+    if (agent) {
+      const fit = fitted(agent.song);
+      if (fit) return { kind: `a:${agent.song.id}:${agent.phrase}`, rev: 0, steps: agent.phrase ? phraseOf(fit).steps : fit.steps, x0: STAFF_X0, at: agentStep, glow: agentNote !== null };
+    }
+    if (mode === "lesson" && lesson) {
+      const at = lesson.result ? -1 : expectedIndex(lesson);
+      return { kind: `l:${lesson.song.id}`, rev: 0, steps: lesson.fit.steps, x0: STAFF_X0, at, glow: at >= 0 };
+    }
+    if (mode === "play") {
+      // the trail drops its oldest notes; its start moves on by a one-beat note's room (16 + 11 px) for each, so the
+      // notes kept stay where they were drawn
+      const x0 = STAFF_X0 + (freeCount - freeSteps.length) * 27;
+      return { kind: "f", rev: freeCount, steps: freeSteps, x0, at: freeSteps.length - 1, glow: held.size > 0 };
+    }
+    const song = songById(picked) ?? listSongs(list).find(playable) ?? null;
+    return { kind: `s:${song?.id ?? ""}`, rev: 0, steps: (song && fitted(song)?.steps) ?? [], x0: STAFF_X0, at: -1, glow: false };
+  }
+
+  function paintStaff(): void {
+    const u = ui;
+    if (!u || zoomed) return;
+    const m = staffModel();
+    const key = `${m.kind}|${m.rev}`;
+    const jump = !u.staffKey.startsWith(`${m.kind}|`);
+    if (u.staffKey !== key) {
+      u.staffKey = key;
+      const row = staffRow(m.steps, m.x0);
+      u.staffRow.innerHTML = row.html;
+      u.staffXs = row.xs;
+      u.staffNotes = m.steps.map(() => null);
+      for (const g of u.staffRow.querySelectorAll<SVGGElement>("[data-staff-i]")) u.staffNotes[Number(g.dataset.staffI)] = g;
+      u.staffNow = -1;
+    }
+    const now = m.glow ? m.at : -1;
+    if (u.staffNow !== now) {
+      u.staffNotes[u.staffNow]?.classList.remove("now");
+      u.staffNotes[now]?.classList.add("now");
+      u.staffNow = now;
+    }
+    if (!u.staffW) u.staffW = u.staff.clientWidth;
+    // the note being played at STAFF_FOCUS across; the song's start (the clef) no further in than 8%
+    const w = u.staffW, x = u.staffXs[m.at];
+    const tx = Math.min(0.08 * w, x === undefined ? 0.08 * w : STAFF_FOCUS * w - x);
+    const tf = `translate(${tx.toFixed(1)}px, 0px)`;
+    if (u.staffRow.style.transform !== tf) {
+      u.staffRow.classList.toggle("jump", jump);
+      u.staffRow.style.transform = tf;
+    }
+  }
+
   function frame(): void {
     raf = 0;
     if (!ui) return;
@@ -611,6 +750,12 @@ export function createHarmonica(d: KgwHarmonicaDeps): KgwHarmonica {
             ${Array.from({ length: LANE_NOTES }, () => `<div class="kgw-harp-note" data-harp-note hidden></div>`).join("")}
           </div>
           ${harpSvg()}
+          <div class="kgw-harp-staff" data-harp-staff aria-hidden="true">
+            <svg class="kgw-harp-staff-svg" height="${STAFF_H}">
+              ${[0, 2, 4, 6, 8].map((st) => `<line class="kgw-harp-sline" x1="0" x2="100%" y1="${STAFF_E4 - st * STAFF_HALF}" y2="${STAFF_E4 - st * STAFF_HALF}"/>`).join("")}
+              <g class="kgw-harp-staff-row" data-harp-staff-row></g>
+            </svg>
+          </div>
           <p class="kgw-harp-keys" title="${esc(KEYS_HINT)}">${esc(KEYS_HINT)}</p>
         </div>
       </div>
@@ -622,7 +767,8 @@ export function createHarmonica(d: KgwHarmonicaDeps): KgwHarmonica {
       return el;
     };
     const svg = q<SVGSVGElement>("[data-harp-svg]");
-    return {
+    const staff = q<HTMLElement>("[data-harp-staff]");
+    const made: Ui = {
       panel,
       sub: q("[data-harp-sub]"),
       tabs: q("[data-harp-tabs]"),
@@ -636,7 +782,21 @@ export function createHarmonica(d: KgwHarmonicaDeps): KgwHarmonica {
       mini: q("[data-harp-mini]"),
       stats: null,
       statsHtml: "",
+      staff,
+      staffRow: q<SVGGElement>("[data-harp-staff-row]"),
+      staffKey: "",
+      staffNotes: [],
+      staffXs: [],
+      staffNow: -1,
+      staffW: 0,
+      resize: null,
     };
+    // a new width puts the note being played back at its place
+    if (typeof ResizeObserver === "function") {
+      made.resize = new ResizeObserver(() => { if (ui !== made) return; made.staffW = staff.clientWidth; paintStaff(); });
+      made.resize.observe(staff);
+    }
+    return made;
   }
 
   function tabsHtml(): string {
@@ -786,6 +946,7 @@ export function createHarmonica(d: KgwHarmonicaDeps): KgwHarmonica {
     }
     paintHoles();
     paintLane(u);
+    paintStaff();
     if (focused && !focused.isConnected) {
       const root = zoomed ? u.mini : u.panel;
       const lessonSel = focusLessonSong ? root.querySelector<HTMLElement>("[data-harp-lesson-song]") : null;
@@ -996,6 +1157,8 @@ export function createHarmonica(d: KgwHarmonicaDeps): KgwHarmonica {
     lesson = null;
     held.clear();
     agentNote = null;
+    freeSteps.length = 0;
+    freeCount = 0;
     const a = document.activeElement;
     returnTo = a instanceof HTMLElement ? a : null;
     ui = build();
@@ -1016,6 +1179,7 @@ export function createHarmonica(d: KgwHarmonicaDeps): KgwHarmonica {
     releaseAll();
     voice?.allOff();
     ui = null;
+    u.resize?.disconnect();
     if (raf && typeof cancelAnimationFrame === "function") cancelAnimationFrame(raf);
     raf = 0;
     window.removeEventListener("keydown", onKey, true);
@@ -1061,6 +1225,7 @@ export function createHarmonica(d: KgwHarmonicaDeps): KgwHarmonica {
         zoomedAway: on && zoomed,
         next: l && !l.result ? expectedNote(l) : null,
         hole: on ? current()?.hole ?? null : null,
+        staff: ui ? { notes: ui.staffNotes.filter((g) => g !== null).length, at: staffModel().at, glow: ui.staffNow >= 0 ? ui.staffNow : null } : { notes: 0, at: -1, glow: null },
       };
     },
   };

@@ -10835,6 +10835,33 @@ textarea.kgw-harp-in{resize:vertical;min-height:44px;font-family:var(--mono);fon
 .kgw-harp-hg[data-lit="draw"] .kgw-harp-hole{fill:var(--amber);filter:drop-shadow(0 0 6px var(--amber))}
 .kgw-harp-hg[data-lit="blow"] .kgw-harp-kb{fill:#fff}
 .kgw-harp-hg[data-lit="draw"] .kgw-harp-kd{fill:#fff}
+/* the sheet music: one staff floating under the harmonica, its ends fading out, the note being played glowing in its
+   breath's color (blue blow, amber draw); the row slides so that note stays near the middle */
+.kgw-harp-staff{flex:none;height:74px;min-width:0;color:var(--txt);pointer-events:none;
+  -webkit-mask-image:linear-gradient(90deg,transparent 0,#000 16%,#000 84%,transparent 100%);
+  mask-image:linear-gradient(90deg,transparent 0,#000 16%,#000 84%,transparent 100%);
+  animation:kgw-harp-float 5.5s ease-in-out infinite alternate}
+.kgw-harp-staff-svg{display:block;width:100%;height:74px;overflow:visible}
+.kgw-harp-sline{stroke:currentColor;stroke-width:1;opacity:.26}
+.kgw-harp-staff-row{transition:transform 320ms var(--ease-out)}
+.kgw-harp-staff-row.jump,.kgw-harp.still .kgw-harp-staff-row{transition:none}
+.kgw-harp-clef{font:44px/1 "Segoe UI Symbol","Noto Music","Apple Symbols","Noto Sans Symbols 2",serif;fill:currentColor;opacity:.6}
+.kgw-harp-sn{fill:currentColor;stroke:currentColor;opacity:.78;transition:opacity 200ms linear}
+.kgw-harp-sn ellipse{stroke-width:0}
+.kgw-harp-sn.hollow ellipse{fill:none;stroke-width:1.4}
+.kgw-harp-sn.rest{opacity:.5}
+.kgw-harp-sn.rest path{fill:none;stroke-width:1.6;stroke-linejoin:round}
+.kgw-harp-stem{stroke-width:1.2}
+.kgw-harp-flag{fill:none;stroke-width:1.3}
+.kgw-harp-ledger{stroke-width:1;opacity:.5}
+.kgw-harp-acc,.kgw-harp-8va{stroke:none;text-anchor:middle}
+.kgw-harp-acc{font:12px/1 var(--mono)}
+.kgw-harp-8va{font:italic 600 7.5px/1 var(--font,sans-serif);opacity:.8}
+.kgw-harp-sn.now{opacity:1;color:var(--harp-blow);filter:drop-shadow(0 0 2px currentColor) drop-shadow(0 0 7px currentColor)}
+.kgw-harp-sn.now[data-breath="draw"]{color:var(--amber)}
+@keyframes kgw-harp-float{from{transform:translateY(-2px)}to{transform:translateY(2px)}}
+.kgw-harp.still .kgw-harp-staff{animation:none}
+@media (prefers-reduced-motion:reduce){.kgw-harp-staff{animation:none}.kgw-harp-staff-row{transition:none}}
 .kgw-harp-keys{flex:none;display:block;margin:0;font-size:10.5px;color:var(--txt-4,var(--txt-3));white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 
 /* zoomed away: a mini bar with the song, Stop (or Play all) and Zoom in */

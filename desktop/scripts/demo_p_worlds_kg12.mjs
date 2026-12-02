@@ -64,6 +64,21 @@ export async function verifyKg12(page, base, outputDir) {
     await pause(250);
     await page.screenshot({ path: join(outputDir, `${label}-${name}.png`) });
   };
+  /** The sheet music under the harmonica: the glowing note's center across the strip (0..1), its glow and color, and
+   *  the strip's fading ends. */
+  const staffLook = () => page.evaluate(() => {
+    const strip = document.querySelector(".kgw-harp-staff");
+    const now = strip?.querySelector(".kgw-harp-sn.now ellipse");
+    if (!strip) return null;
+    const cs = getComputedStyle(strip), s = strip.getBoundingClientRect();
+    const r = now?.getBoundingClientRect();
+    const g = now ? getComputedStyle(now.parentElement) : null;
+    return { mask: cs.maskImage || cs.webkitMaskImage || "", across: r ? (r.x + r.width / 2 - s.x) / s.width : null, filter: g?.filter ?? "", fill: now ? getComputedStyle(now).fill : "", height: s.height };
+  });
+  const staffShot = async (name) => {
+    const box = await page.evaluate(() => { const r = document.querySelector(".kgw-harp-stage")?.getBoundingClientRect(); return r ? { x: r.x, y: r.y, width: r.width, height: r.height } : null; });
+    if (box) await page.screenshot({ path: join(outputDir, `${label}-${name}.png`), clip: box });
+  };
   const canvasAt = (x, y) => page.evaluate((px, py) => document.elementFromPoint(px, py)?.classList.contains("kgw-canvas") ?? false, x, y);
   const spotPoint = async (which) => until(async () => {
     const a = (await probe("scene")).spots[which];
@@ -129,7 +144,21 @@ export async function verifyKg12(page, base, outputDir) {
       await click('[data-harp-act="play"]');
       await until(async () => (await harp()).ui?.playing, "Play did not start the song");
       await until(async () => (await harp()).scene?.hole !== null, "the harmonica never moved to a hole while playing");
-      await pause(1200);
+      // the sheet music: the song's notes on one staff, the one playing glowing near the middle, moving on with the song
+      const seen = new Set();
+      let look = null;
+      for (let i = 0; i < 14; i++) {
+        const st = (await harp()).ui.staff;
+        if (st.glow !== null) { seen.add(st.glow); look = await staffLook(); }
+        await pause(220);
+      }
+      const staff0 = (await harp()).ui.staff;
+      assert(staff0.notes > 10, `${label}: the sheet music shows ${staff0.notes} notes`);
+      assert(seen.size >= 3, `${label}: the glowing note did not follow the song (${[...seen].join(",")})`);
+      assert(look && look.across > 0.12 && look.across < 0.88, `${label}: the glowing note is not in view on the staff (${look?.across})`);
+      assert(/drop-shadow/.test(look.filter), `${label}: the playing note does not glow (${look.filter})`);
+      assert(/linear-gradient/.test(look.mask), `${label}: the staff's ends do not fade (${look.mask})`);
+      await staffShot("staff-listen");
       await shot("listen");
       await click('[data-harp-act="zoom-away"]');
       await until(async () => { const h = await harp(); return h.ui?.zoomedAway && h.scene?.cam === "orbit"; }, "Zoom away did not orbit the fire");
@@ -145,7 +174,10 @@ export async function verifyKg12(page, base, outputDir) {
       await click('[data-harp-act="tab:play"]');
       await page.keyboard.down("4"); await until(async () => (await harp()).ui?.hole === 4, "key 4 did not sound hole 4"); await pause(250); await page.keyboard.up("4");
       await page.keyboard.down("r"); await until(async () => (await harp()).ui?.hole === 4, "key R did not sound hole 4 draw"); await page.keyboard.up("r");
-      await page.keyboard.down("5"); await until(async () => (await harp()).ui?.hole === 5, "key 5 did not sound hole 5"); await shot("free-play"); await page.keyboard.up("5");
+      await page.keyboard.down("5"); await until(async () => (await harp()).ui?.hole === 5, "key 5 did not sound hole 5");
+      const free = (await harp()).ui.staff;
+      assert(free.notes === 3 && free.glow === 2, `${label}: free play's notes are not on the staff, the held one glowing (${JSON.stringify(free)})`);
+      await staffShot("staff-free"); await shot("free-play"); await page.keyboard.up("5");
 
       // ---- a lesson: every note in order, 90% or better
       await click('[data-harp-act="tab:lesson"]');
@@ -155,6 +187,9 @@ export async function verifyKg12(page, base, outputDir) {
       if (await page.$('[data-harp-act="start"]')) await click('[data-harp-act="start"]'); // wait mode starts as soon as a song is picked
       await until(async () => (await harp()).ui?.mode === "lesson" && (await harp()).ui.next, "the lesson did not start");
       await pause(500);
+      const ls = (await harp()).ui.staff;
+      assert(ls.glow !== null && ls.glow === ls.at, `${label}: the lesson's next note does not glow on the staff (${JSON.stringify(ls)})`);
+      await staffShot("staff-lesson");
       await shot("lesson");
       for (let guard = 0; guard < 200; guard++) {
         const u = (await harp()).ui;

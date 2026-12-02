@@ -123,6 +123,11 @@ export function createHarmonica(d: KgwHarmonicaDeps): KgwHarmonica;
 - Bottom panel over the world (the face close-up stays visible above): tabs Listen, Play, Lessons.
 - A harmonica facing the user drawn in SVG: 10 holes numbered 1 to 10 left to right, each with its blow key under it
   (1..0) and draw key (Q..P), the note names on hover; a hole lights when played (blue for blow, amber for draw).
+- Sheet music (amended 2026-12-02): one treble staff floats under that harmonica, faded at both ends (`staffRow`):
+  the agent's song with the sounding note glowing in its breath's color, a lesson's song with the expected note
+  glowing, free play's last 32 notes with the held one glowing, else the selected song; the row slides to keep the
+  glowing note near the middle (no float or slide under reduced motion); notes above C6 are drawn an octave down, 8va.
+  Probe `staff { notes, at, glow }`.
 - Listen: the two lists, a song row (title, credit), Play / Stop / Next / Shuffle, a Zoom away toggle (the camera
   orbits the fire while the agent plays, and the panel shrinks to a mini bar with the song title and Stop; Zoom in back
   to the face), Play all in a list. The agent's notes light the holes and drive `harpNote`.
