@@ -252,6 +252,69 @@ impl State {
         Ok(cid.to_string())
     }
 
+    /// FE-1p 4.4: a channel's conversation kind for `sharing` (`channel_public`, `channel_private`, `group`).
+    pub(super) fn sharing_kind(ch: &Obj) -> &'static str {
+        match pj::text_of(ch, "kind").as_str() {
+            "public" => "channel_public",
+            "private" => "channel_private",
+            _ => "group",
+        }
+    }
+
+    /// FE-1p 4.4 (revision 2, R2): a channel or group chat that holds a pair a `sharing` policy forbids is read-only:
+    /// 403 EXTERNAL_READ_ONLY for every new message, edit and non-removal event (no such channel: nothing to check).
+    pub(crate) fn channel_read_only(&self, cid: &str) -> R<()> {
+        let Some(ch) = self.channel(cid) else { return Ok(()) };
+        match self.read_only_words(Self::sharing_kind(ch), &members_of(Some(ch))) {
+            Some(words) => forbidden(words),
+            None => Ok(()),
+        }
+    }
+
+    /// The same for a checked conversation: a direct message is the pair of its two people, a call's chat its seated
+    /// certificate holders.
+    pub(super) fn conv_read_only(&self, who: &Identity, c: &Conv) -> R<()> {
+        match c {
+            Conv::Room { room, .. } => self.room_read_only(room),
+            Conv::Channel(cid) => self.channel_read_only(cid),
+            Conv::Dm(other) => self.dm_read_only(&who.principal, other),
+        }
+    }
+
+    /// FE-1p 4.4: a call's chat is read-only while its seated, admitted certificate holders (guests, consoles and
+    /// connectors aside; sorted) hold a pair a policy forbids, by `external_orgs` only (a call has no conversation
+    /// kind): a policy that changed after they joined (403 EXTERNAL_READ_ONLY).
+    pub(super) fn room_read_only(&self, room: &str) -> R<()> {
+        let mut people: Vec<String> = self.peers.values().filter(|p| p.room == room && !p.admission_pending && !p.who.guest && !p.who.connector && !p.who.is_console()).map(|p| p.who.principal.clone()).collect();
+        people.sort();
+        people.dedup();
+        match self.org_book.read_only(None, &people) {
+            Some(words) => forbidden(words),
+            None => Ok(()),
+        }
+    }
+
+    /// A direct message between `a` and `b` is read-only (403 EXTERNAL_READ_ONLY).
+    pub(super) fn dm_read_only(&self, a: &str, b: &str) -> R<()> {
+        match self.read_only_words("dm", &[a.to_string(), b.to_string()]) {
+            Some(words) => forbidden(words),
+            None => Ok(()),
+        }
+    }
+
+    /// FE-1p 4.4: each of `joining`, in order, may join a conversation of `kind` with `members` and the ones before
+    /// it (both sides' `sharing` rules); 403 with the words of the first refusal.
+    pub(super) fn sharing_join(&self, kind: &str, members: &[String], joining: &[String]) -> R<()> {
+        let mut all: Vec<String> = members.iter().filter(|m| !joining.contains(m)).cloned().collect();
+        for q in joining {
+            if let Some(words) = self.sharing_join_refusal(kind, &all, q) {
+                return forbidden(words);
+            }
+            all.push(q.clone());
+        }
+        Ok(())
+    }
+
     /// _managed_channel: a channel the caller may rename, describe or archive: its creator (a member) or a relay
     /// admin.
     fn managed_channel(&self, cid: &str, who: &Identity) -> R<String> {
@@ -346,6 +409,8 @@ impl State {
         let mut entry: Option<Obj> = None;
         let why = match self.channel(&cid) {
             None => {
+                // FE-1p 4.4: everyone the group is opened with
+                self.sharing_join("group", &[], everyone)?;
                 if bridgeable {
                     self.ce_bridgeable_ok(who)?;
                 }
@@ -367,6 +432,7 @@ impl State {
             Some(ch) if members_of(Some(ch)) != everyone || pj::truthy(ch.get("archived")) => {
                 let before = members_of(Some(ch));
                 let newcomers: Vec<String> = everyone.iter().filter(|p| !before.contains(p)).cloned().collect();
+                self.sharing_join("group", &before, &newcomers)?;
                 if !newcomers.is_empty() {
                     entry = self.ce_entry_in(&cid, who, log, "add", &newcomers)?;
                 }
@@ -436,6 +502,8 @@ impl Hub {
                 }
                 let mut everyone = vec![who.principal.clone()];
                 everyone.extend(people.iter().filter(|p| **p != who.principal).cloned());
+                // FE-1p 4.4: everyone it is created with
+                st.sharing_join(if kind == "public" { "channel_public" } else { "channel_private" }, &[], &everyone)?;
                 let cid = st.ce_new_id(id)?;
                 let entry = st.ce_first(&cid, log, who, "create", &everyone, &kind, bridgeable)?;
                 let ch = obj([
@@ -516,6 +584,7 @@ impl Hub {
                 if members.len() >= cap {
                     return bad(format!("this channel is full ({cap} people)"));
                 }
+                st.sharing_join("channel_public", &members, std::slice::from_ref(&who.principal))?;
                 let entry = st.ce_entry_in(&cid, who, log, "join", std::slice::from_ref(&who.principal))?;
                 st.ce_rate(&who.principal)?;
                 let mut members = members;
@@ -608,6 +677,8 @@ impl Hub {
                     return bad(format!("this channel is full ({cap} people)"));
                 }
                 if !added.is_empty() {
+                    let kind = st.channel(&cid).map(State::sharing_kind).unwrap_or("group");
+                    st.sharing_join(kind, &members, &added)?;
                     let entry = st.ce_entry_in(&cid, who, log, "add", &added)?;
                     let mut all = members;
                     all.extend(added.iter().cloned());
@@ -643,6 +714,7 @@ impl Hub {
             if pj::truthy(ch.get("archived")) {
                 return bad(ARCHIVED);
             }
+            st.channel_read_only(&cid)?;
             let mut changes = Obj::new();
             if let Some(name) = name.filter(|v| !v.is_null()) {
                 if pj::text_of(&ch, "kind") == "group" {
@@ -725,6 +797,7 @@ impl Hub {
             st.session(session, who)?;
             let cid = st.member_channel(&cid, &who.principal, true)?;
             st.ce_plain(None, Some(&cid))?;
+            st.channel_read_only(&cid)?;
             // strictly after the channel's last message: read marks and `after` compare ts
             let now = pj::now().max(st.last_ts(&cid) + 1e-6);
             let mut msg = obj([
@@ -732,7 +805,7 @@ impl Hub {
                 ("channel", Value::from(cid.clone())),
                 ("from", Value::from(who.principal.clone())),
                 ("from_name", Value::from(who.name.clone())),
-                ("from_org", st.org(&who.principal)),
+                ("from_org", st.effective_org(&who.principal)),
                 ("text", Value::from(text.clone())),
                 ("ts", f(now)),
                 ("rts", Value::from((now * 1000.0) as i64)),
@@ -846,6 +919,8 @@ impl Hub {
             let c = Self::conversation(&st, who, scope, peer.as_deref(), session.as_deref(), with_.as_deref(), channel.as_deref(), true)?;
             // encrypted: a signed `pin` event (/v1/chat/event)
             st.ce_plain_in(&c)?;
+            // FE-1p 4.4: pinning and unpinning are not removals
+            st.conv_read_only(who, &c)?;
             let i = Self::scoped_index(&st, who, &c, id)?;
             let list = Self::conv_list_mut(&mut st, who, &c).expect("the message's conversation");
             if pj::truthy(list[i].get("deleted")) {
@@ -1074,5 +1149,185 @@ mod tests {
         let mut plain = vec![o(serde_json::json!({"id": "r", "from": "a@x", "ts": 1.0})), o(serde_json::json!({"id": "m", "from": "b@x", "ts": 2.0, "thread": "r"}))];
         recount(&mut plain, "r");
         assert!(!plain[0].contains_key("replier_names"));
+    }
+
+    use super::fe1p_fixture as fx;
+    use super::fe1p_fixture::{block, read_only, AMY, ANN, BO, CID};
+    use serde_json::json;
+
+    #[test]
+    fn fe1p_a_read_only_channel_refuses_posts_updates_and_pins_until_the_pair_is_gone() {
+        let (h, s) = fx::hub();
+        let (ann, bo) = (fx::person(ANN), fx::person(BO));
+        let cid = json!(CID);
+        let post = |text: &str| h.channel_post(&s[ANN], &ann, Some(&cid), Some(&json!(text)), None, None, None, None, None, None);
+        let pin = |id: &str, on: bool| h.pin(&ann, "channel", id, Some(&json!(on)), Some(s[ANN].clone()), None, None, Some(CID.to_string()));
+        let mid = pj::text_of(&post("before").unwrap(), "id");
+        // the sender's org object carries `signed` (FE-1p 2.4)
+        assert_eq!(h.st.lock().channel_msgs[CID][0]["from_org"], json!({"id": "acme", "label": "Acme", "signed": true}));
+        block(&h, true);
+        assert!(read_only(post("after")));
+        assert!(read_only(h.channel_update(&s[ANN], &ann, Some(&cid), None, Some(&json!("new topic")))));
+        assert!(read_only(pin(&mid, true)));
+        assert!(read_only(pin(&mid, false)));
+        // the other side is refused the same way, and nothing was added
+        assert!(read_only(h.channel_post(&s[BO], &bo, Some(&cid), Some(&json!("x")), None, None, None, None, None, None)));
+        assert_eq!(h.st.lock().channel_msgs[CID].len(), 1);
+        assert_eq!(pj::text_of(h.st.lock().channel(CID).unwrap(), "topic"), "");
+        // leaving stays allowed, and then the channel is writable again at once
+        h.channel_leave(&s[BO], &bo, Some(&cid), None).unwrap();
+        post("again").unwrap();
+        pin(&mid, true).unwrap();
+        h.channel_update(&s[ANN], &ann, Some(&cid), None, Some(&json!("new topic"))).unwrap();
+        // a later policy that allows the pair again: writable with both in it
+        block(&h, false);
+        h.st.lock().channels.insert(CID.into(), json!({"id": CID, "kind": "private", "name": "ops", "topic": "", "created_by": ANN, "members": [ANN, BO], "created": 1.0, "archived": null, "last": 1.0, "e2ee": false, "bridgeable": true, "e2ee_since": null}));
+        post("allowed").unwrap();
+        // archiving stays allowed in a read-only channel
+        block(&h, true);
+        h.channel_archive(&s[ANN], &ann, Some(&cid)).unwrap();
+    }
+
+    #[test]
+    fn fe1p_sharing_is_checked_where_people_join() {
+        let (h, s) = fx::hub();
+        let (ann, amy) = (fx::person(ANN), fx::person(AMY));
+        let refused = |r: R<Obj>| matches!(r, Err(E::Forbidden(m)) if m.contains("does not allow conversations with"));
+        block(&h, true);
+        // created with: a private channel and a group chat naming bo
+        assert!(refused(h.channel_create(&s[ANN], &ann, Some(&json!("private")), Some(&json!("new")), None, Some(&json!([BO])), Some(&json!("c-00000000000000aa")), None, Some(&json!({})))));
+        assert!(refused(h.channel_create(&s[ANN], &ann, Some(&json!("group")), None, None, Some(&json!([AMY, BO])), None, None, None)));
+        // invited into a channel
+        h.st.lock().channels.insert("c-00000000000000bb".into(), json!({"id": "c-00000000000000bb", "kind": "private", "name": "acme", "topic": "", "created_by": ANN, "members": [ANN, AMY], "created": 1.0, "archived": null, "last": 1.0, "e2ee": false, "bridgeable": true, "e2ee_since": null}));
+        assert!(refused(h.channel_invite(&s[ANN], &ann, Some(&json!("c-00000000000000bb")), Some(&json!([BO])), None)));
+        assert_eq!(members_of(h.st.lock().channel("c-00000000000000bb")), vec![ANN.to_string(), AMY.to_string()]);
+        // joining a public channel bo is in
+        h.st.lock().channels.insert("c-00000000000000cc".into(), json!({"id": "c-00000000000000cc", "kind": "public", "name": "beta", "topic": "", "created_by": BO, "members": [BO], "created": 1.0, "archived": null, "last": 1.0, "e2ee": false, "bridgeable": true, "e2ee_since": null}));
+        assert!(refused(h.channel_join(&s[ANN], &ann, Some(&json!("c-00000000000000cc")), None)));
+        // people of the same org are never checked against each other
+        h.st.lock().channels.insert("c-00000000000000dd".into(), json!({"id": "c-00000000000000dd", "kind": "public", "name": "acme-all", "topic": "", "created_by": ANN, "members": [ANN], "created": 1.0, "archived": null, "last": 1.0, "e2ee": false, "bridgeable": true, "e2ee_since": null}));
+        h.channel_join(&s[AMY], &amy, Some(&json!("c-00000000000000dd")), None).unwrap();
+        // an acme person joining a conversation that already holds bo is refused too (the stricter rule wins)
+        assert!(refused(h.channel_invite(&s[BO], &fx::person(BO), Some(&json!("c-00000000000000cc")), Some(&json!([AMY])), None)));
+        // allowed again: bo may be invited
+        block(&h, false);
+        h.channel_invite(&s[ANN], &ann, Some(&json!("c-00000000000000bb")), Some(&json!([BO])), None).unwrap();
+    }
+
+    fn seat(h: &Hub, who: &Identity, room: &str) -> String {
+        h.join(room, who, "", false, None).unwrap()["peer"].as_str().unwrap().to_string()
+    }
+
+    #[test]
+    fn fe1p_a_calls_plain_chat_turns_read_only_when_a_policy_forbids_a_pair_in_it() {
+        let (h, _) = fx::hub();
+        let (ann, bo) = (fx::person(ANN), fx::person(BO));
+        let a = seat(&h, &ann, "ops");
+        seat(&h, &bo, "ops");
+        // plain call chat needs a web guest in the call; guests are never counted in the pair check
+        let g = seat(&h, &fx::person("guest@gamma.example"), "ops");
+        h.st.lock().peers.get_mut(&g).unwrap().who.guest = true;
+        h.say(&a, &ann, "before", None, None, None).unwrap();
+        let lines = h.st.lock().rooms.get("ops").map(Vec::len).unwrap_or(0);
+        block(&h, true);
+        assert!(read_only(h.say(&a, &ann, "after", None, None, None)));
+        assert_eq!(h.st.lock().rooms.get("ops").map(Vec::len).unwrap_or(0), lines);
+        // the policy allows the pair again: writable at once
+        block(&h, false);
+        h.say(&a, &ann, "again", None, None, None).unwrap();
+    }
+
+    #[test]
+    fn fe1p_a_calls_encrypted_chat_turns_read_only_when_a_policy_forbids_a_pair_in_it() {
+        let (h, _) = fx::hub();
+        let (ann, bo) = (fx::person(ANN), fx::person(BO));
+        let a = seat(&h, &ann, "sec");
+        seat(&h, &bo, "sec");
+        let (mid, id, enc) = ("0".repeat(32), json!("1".repeat(32)), json!({}));
+        let post = || {
+            let p = ce::Post { id: Some(&id), enc: Some(&enc), files: None, thread: None, reply_to: None, also_channel: None, session: None, peer: Some(a.clone()), to: None, channel: None, plain: false };
+            h.ce_post(&ann, "room", p)
+        };
+        let event = || h.ce_event(&ann, "room", &mid, Some(&id), Some(&enc), None, Some(a.clone()), None, None);
+        let change = |delete: bool| h.ce_change(&ann, "room", &mid, Some(&id), Some(&enc), delete, Some(a.clone()), None, None, None);
+        block(&h, true);
+        assert!(read_only(post()));
+        assert!(read_only(event()));
+        assert!(read_only(change(false)));
+        // a delete is a removal: never refused as read-only
+        assert!(!read_only(change(true)));
+        // allowed again: the same requests pass the sharing check (and stop at the envelope)
+        block(&h, false);
+        for r in [post(), event(), change(false)] {
+            assert!(!read_only(r));
+        }
+    }
+
+    #[test]
+    fn fe1p_room_read_only_counts_seated_admitted_certificate_holders_only() {
+        let (h, _) = fx::hub();
+        let ann = fx::person(ANN);
+        seat(&h, &ann, "lobby");
+        let b = seat(&h, &fx::person(BO), "lobby");
+        block(&h, true);
+        assert!(h.st.lock().room_read_only("lobby").is_err());
+        // bo still waiting for admission, or a guest: not in the pair
+        h.st.lock().peers.get_mut(&b).unwrap().admission_pending = true;
+        assert!(h.st.lock().room_read_only("lobby").is_ok());
+        let mut st = h.st.lock();
+        let p = st.peers.get_mut(&b).unwrap();
+        p.admission_pending = false;
+        p.who.guest = true;
+        assert!(st.room_read_only("lobby").is_ok());
+        // a room nobody is in, or another room, is writable
+        assert!(st.room_read_only("empty").is_ok());
+    }
+}
+
+/// FE-1p test fixture shared by the modules that enforce `sharing` (channels, chat encryption, files, tools, the
+/// bridge): signed orgs acme (acme.com) and beta (beta.com) from the test signer policy.
+#[cfg(test)]
+pub(super) mod fe1p_fixture {
+    use super::*;
+    use serde_json::json;
+
+    pub(crate) const ANN: &str = "ann@acme.com";
+    pub(crate) const AMY: &str = "amy@acme.com";
+    pub(crate) const BO: &str = "bo@beta.com";
+    /// The bridgeable private channel of ann and bo.
+    pub(crate) const CID: &str = "c-0123456789abcdef";
+
+    pub(crate) fn person(p: &str) -> Identity {
+        Identity { principal: p.into(), name: p.to_uppercase(), device: "aaaaaaaaaaaaaaaa".into(), cert_pem: format!("-----BEGIN CERTIFICATE-----\n{p}\n-----END CERTIFICATE-----\n"), ..Default::default() }
+    }
+
+    /// Acme's policy blocks Beta (`external_orgs` `block`) when `blocked`, else has no `sharing`; Beta's has none.
+    pub(crate) fn policies(st: &mut State, blocked: bool) {
+        let sharing = if blocked { json!({"external_orgs": {"mode": "block", "list": ["beta"]}}) } else { Value::Null };
+        st.orgs_test_signed(&[("acme.com", "acme"), ("beta.com", "beta")], &[("acme", "Acme", sharing), ("beta", "Beta", Value::Null)]);
+    }
+
+    /// ann, amy (Acme) and bo (Beta) said hello; CID holds ann and bo; nothing is blocked yet. Answers the hub and
+    /// each person's session.
+    pub(crate) fn hub() -> (Hub, HashMap<String, String>) {
+        let h = Hub::new(None, &[ANN.to_string()], 168.0, 30.0, 365.0, None, Arc::new(LinkStats::new()));
+        policies(&mut h.st.lock(), false);
+        let mut sessions = HashMap::new();
+        for p in [ANN, AMY, BO] {
+            let sid = h.hello(&person(p), "", &Obj::new()).unwrap()["session"].as_str().unwrap().to_string();
+            sessions.insert(p.to_string(), sid);
+        }
+        h.st.lock().channels.insert(CID.into(), json!({"id": CID, "kind": "private", "name": "ops", "topic": "", "created_by": ANN, "members": [ANN, BO], "created": 1.0, "archived": null, "last": 1.0, "e2ee": false, "bridgeable": true, "e2ee_since": null}));
+        (h, sessions)
+    }
+
+    /// Acme's policy starts or stops blocking Beta.
+    pub(crate) fn block(h: &Hub, on: bool) {
+        policies(&mut h.st.lock(), on);
+    }
+
+    /// The answer is 403 EXTERNAL_READ_ONLY.
+    pub(crate) fn read_only<T>(r: R<T>) -> bool {
+        matches!(r, Err(E::Forbidden(m)) if m.ends_with(", so this conversation is read-only."))
     }
 }

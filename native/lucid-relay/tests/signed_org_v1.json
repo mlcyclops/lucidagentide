@@ -1,0 +1,635 @@
+{
+ "cases": [
+  {
+   "name": "person_at_an_org_domain",
+   "org_domains": {
+    "acme": [
+     "acme.co.uk",
+     "acme.com"
+    ],
+    "beta": [
+     "beta.com"
+    ],
+    "delta": [
+     "delta.net"
+    ],
+    "gamma": [
+     "gamma.org"
+    ]
+   },
+   "policies": [
+    {
+     "expires": 1801284000,
+     "label": "Acme",
+     "org": "acme",
+     "seq": 12
+    },
+    {
+     "expires": 1801284000,
+     "label": "Beta Old",
+     "org": "beta",
+     "seq": 4
+    },
+    {
+     "expires": 1801284000,
+     "label": "Beta",
+     "org": "beta",
+     "seq": 7
+    },
+    {
+     "expires": 1796013600,
+     "label": "Gamma Labs",
+     "org": "gamma",
+     "seq": 3
+    }
+   ],
+   "principal": "ann@acme.com",
+   "want": {
+    "id": "acme",
+    "label": "Acme",
+    "seq": 12
+   }
+  },
+  {
+   "name": "second_domain_of_an_org",
+   "org_domains": {
+    "acme": [
+     "acme.co.uk",
+     "acme.com"
+    ],
+    "beta": [
+     "beta.com"
+    ],
+    "delta": [
+     "delta.net"
+    ],
+    "gamma": [
+     "gamma.org"
+    ]
+   },
+   "policies": [
+    {
+     "expires": 1801284000,
+     "label": "Acme",
+     "org": "acme",
+     "seq": 12
+    },
+    {
+     "expires": 1801284000,
+     "label": "Beta Old",
+     "org": "beta",
+     "seq": 4
+    },
+    {
+     "expires": 1801284000,
+     "label": "Beta",
+     "org": "beta",
+     "seq": 7
+    },
+    {
+     "expires": 1796013600,
+     "label": "Gamma Labs",
+     "org": "gamma",
+     "seq": 3
+    }
+   ],
+   "principal": "ann@acme.co.uk",
+   "want": {
+    "id": "acme",
+    "label": "Acme",
+    "seq": 12
+   }
+  },
+  {
+   "name": "upper_case_input",
+   "org_domains": {
+    "acme": [
+     "acme.co.uk",
+     "acme.com"
+    ],
+    "beta": [
+     "beta.com"
+    ],
+    "delta": [
+     "delta.net"
+    ],
+    "gamma": [
+     "gamma.org"
+    ]
+   },
+   "policies": [
+    {
+     "expires": 1801284000,
+     "label": "Acme",
+     "org": "acme",
+     "seq": 12
+    },
+    {
+     "expires": 1801284000,
+     "label": "Beta Old",
+     "org": "beta",
+     "seq": 4
+    },
+    {
+     "expires": 1801284000,
+     "label": "Beta",
+     "org": "beta",
+     "seq": 7
+    },
+    {
+     "expires": 1796013600,
+     "label": "Gamma Labs",
+     "org": "gamma",
+     "seq": 3
+    }
+   ],
+   "principal": "Ann@ACME.COM",
+   "want": {
+    "id": "acme",
+    "label": "Acme",
+    "seq": 12
+   }
+  },
+  {
+   "name": "apps_service_of_an_org",
+   "org_domains": {
+    "acme": [
+     "acme.co.uk",
+     "acme.com"
+    ],
+    "beta": [
+     "beta.com"
+    ],
+    "delta": [
+     "delta.net"
+    ],
+    "gamma": [
+     "gamma.org"
+    ]
+   },
+   "policies": [
+    {
+     "expires": 1801284000,
+     "label": "Acme",
+     "org": "acme",
+     "seq": 12
+    },
+    {
+     "expires": 1801284000,
+     "label": "Beta Old",
+     "org": "beta",
+     "seq": 4
+    },
+    {
+     "expires": 1801284000,
+     "label": "Beta",
+     "org": "beta",
+     "seq": 7
+    },
+    {
+     "expires": 1796013600,
+     "label": "Gamma Labs",
+     "org": "gamma",
+     "seq": 3
+    }
+   ],
+   "principal": "archive@apps.acme.com",
+   "want": {
+    "id": "acme",
+    "label": "Acme",
+    "seq": 12
+   }
+  },
+  {
+   "name": "apps_of_an_unknown_domain",
+   "org_domains": {
+    "acme": [
+     "acme.co.uk",
+     "acme.com"
+    ],
+    "beta": [
+     "beta.com"
+    ],
+    "delta": [
+     "delta.net"
+    ],
+    "gamma": [
+     "gamma.org"
+    ]
+   },
+   "policies": [
+    {
+     "expires": 1801284000,
+     "label": "Acme",
+     "org": "acme",
+     "seq": 12
+    },
+    {
+     "expires": 1801284000,
+     "label": "Beta Old",
+     "org": "beta",
+     "seq": 4
+    },
+    {
+     "expires": 1801284000,
+     "label": "Beta",
+     "org": "beta",
+     "seq": 7
+    },
+    {
+     "expires": 1796013600,
+     "label": "Gamma Labs",
+     "org": "gamma",
+     "seq": 3
+    }
+   ],
+   "principal": "bot@apps.unknown.example",
+   "want": null
+  },
+  {
+   "name": "unknown_domain",
+   "org_domains": {
+    "acme": [
+     "acme.co.uk",
+     "acme.com"
+    ],
+    "beta": [
+     "beta.com"
+    ],
+    "delta": [
+     "delta.net"
+    ],
+    "gamma": [
+     "gamma.org"
+    ]
+   },
+   "policies": [
+    {
+     "expires": 1801284000,
+     "label": "Acme",
+     "org": "acme",
+     "seq": 12
+    },
+    {
+     "expires": 1801284000,
+     "label": "Beta Old",
+     "org": "beta",
+     "seq": 4
+    },
+    {
+     "expires": 1801284000,
+     "label": "Beta",
+     "org": "beta",
+     "seq": 7
+    },
+    {
+     "expires": 1796013600,
+     "label": "Gamma Labs",
+     "org": "gamma",
+     "seq": 3
+    }
+   ],
+   "principal": "zed@unknown.example",
+   "want": null
+  },
+  {
+   "name": "shared_mail_domain",
+   "org_domains": {
+    "acme": [
+     "acme.co.uk",
+     "acme.com"
+    ],
+    "beta": [
+     "beta.com"
+    ],
+    "delta": [
+     "delta.net"
+    ],
+    "gamma": [
+     "gamma.org"
+    ]
+   },
+   "policies": [
+    {
+     "expires": 1801284000,
+     "label": "Acme",
+     "org": "acme",
+     "seq": 12
+    },
+    {
+     "expires": 1801284000,
+     "label": "Beta Old",
+     "org": "beta",
+     "seq": 4
+    },
+    {
+     "expires": 1801284000,
+     "label": "Beta",
+     "org": "beta",
+     "seq": 7
+    },
+    {
+     "expires": 1796013600,
+     "label": "Gamma Labs",
+     "org": "gamma",
+     "seq": 3
+    }
+   ],
+   "principal": "con@gmail.com",
+   "want": null
+  },
+  {
+   "name": "org_with_no_held_policy",
+   "org_domains": {
+    "acme": [
+     "acme.co.uk",
+     "acme.com"
+    ],
+    "beta": [
+     "beta.com"
+    ],
+    "delta": [
+     "delta.net"
+    ],
+    "gamma": [
+     "gamma.org"
+    ]
+   },
+   "policies": [
+    {
+     "expires": 1801284000,
+     "label": "Acme",
+     "org": "acme",
+     "seq": 12
+    },
+    {
+     "expires": 1801284000,
+     "label": "Beta Old",
+     "org": "beta",
+     "seq": 4
+    },
+    {
+     "expires": 1801284000,
+     "label": "Beta",
+     "org": "beta",
+     "seq": 7
+    },
+    {
+     "expires": 1796013600,
+     "label": "Gamma Labs",
+     "org": "gamma",
+     "seq": 3
+    }
+   ],
+   "principal": "dan@delta.net",
+   "want": {
+    "id": "delta",
+    "label": "delta",
+    "seq": 0
+   }
+  },
+  {
+   "name": "expired_policy_keeps_its_label",
+   "org_domains": {
+    "acme": [
+     "acme.co.uk",
+     "acme.com"
+    ],
+    "beta": [
+     "beta.com"
+    ],
+    "delta": [
+     "delta.net"
+    ],
+    "gamma": [
+     "gamma.org"
+    ]
+   },
+   "policies": [
+    {
+     "expires": 1801284000,
+     "label": "Acme",
+     "org": "acme",
+     "seq": 12
+    },
+    {
+     "expires": 1801284000,
+     "label": "Beta Old",
+     "org": "beta",
+     "seq": 4
+    },
+    {
+     "expires": 1801284000,
+     "label": "Beta",
+     "org": "beta",
+     "seq": 7
+    },
+    {
+     "expires": 1796013600,
+     "label": "Gamma Labs",
+     "org": "gamma",
+     "seq": 3
+    }
+   ],
+   "principal": "gus@gamma.org",
+   "want": {
+    "id": "gamma",
+    "label": "Gamma Labs",
+    "seq": 3
+   }
+  },
+  {
+   "name": "two_policies_of_one_org_newest_seq",
+   "org_domains": {
+    "acme": [
+     "acme.co.uk",
+     "acme.com"
+    ],
+    "beta": [
+     "beta.com"
+    ],
+    "delta": [
+     "delta.net"
+    ],
+    "gamma": [
+     "gamma.org"
+    ]
+   },
+   "policies": [
+    {
+     "expires": 1801284000,
+     "label": "Acme",
+     "org": "acme",
+     "seq": 12
+    },
+    {
+     "expires": 1801284000,
+     "label": "Beta Old",
+     "org": "beta",
+     "seq": 4
+    },
+    {
+     "expires": 1801284000,
+     "label": "Beta",
+     "org": "beta",
+     "seq": 7
+    },
+    {
+     "expires": 1796013600,
+     "label": "Gamma Labs",
+     "org": "gamma",
+     "seq": 3
+    }
+   ],
+   "principal": "bob@beta.com",
+   "want": {
+    "id": "beta",
+    "label": "Beta",
+    "seq": 7
+   }
+  },
+  {
+   "name": "the_last_at_splits",
+   "org_domains": {
+    "acme": [
+     "acme.co.uk",
+     "acme.com"
+    ],
+    "beta": [
+     "beta.com"
+    ],
+    "delta": [
+     "delta.net"
+    ],
+    "gamma": [
+     "gamma.org"
+    ]
+   },
+   "policies": [
+    {
+     "expires": 1801284000,
+     "label": "Acme",
+     "org": "acme",
+     "seq": 12
+    },
+    {
+     "expires": 1801284000,
+     "label": "Beta Old",
+     "org": "beta",
+     "seq": 4
+    },
+    {
+     "expires": 1801284000,
+     "label": "Beta",
+     "org": "beta",
+     "seq": 7
+    },
+    {
+     "expires": 1796013600,
+     "label": "Gamma Labs",
+     "org": "gamma",
+     "seq": 3
+    }
+   ],
+   "principal": "odd@name@beta.com",
+   "want": {
+    "id": "beta",
+    "label": "Beta",
+    "seq": 7
+   }
+  },
+  {
+   "name": "no_at",
+   "org_domains": {
+    "acme": [
+     "acme.co.uk",
+     "acme.com"
+    ],
+    "beta": [
+     "beta.com"
+    ],
+    "delta": [
+     "delta.net"
+    ],
+    "gamma": [
+     "gamma.org"
+    ]
+   },
+   "policies": [
+    {
+     "expires": 1801284000,
+     "label": "Acme",
+     "org": "acme",
+     "seq": 12
+    },
+    {
+     "expires": 1801284000,
+     "label": "Beta Old",
+     "org": "beta",
+     "seq": 4
+    },
+    {
+     "expires": 1801284000,
+     "label": "Beta",
+     "org": "beta",
+     "seq": 7
+    },
+    {
+     "expires": 1796013600,
+     "label": "Gamma Labs",
+     "org": "gamma",
+     "seq": 3
+    }
+   ],
+   "principal": "acme.com",
+   "want": null
+  },
+  {
+   "name": "empty_domain",
+   "org_domains": {
+    "acme": [
+     "acme.co.uk",
+     "acme.com"
+    ],
+    "beta": [
+     "beta.com"
+    ],
+    "delta": [
+     "delta.net"
+    ],
+    "gamma": [
+     "gamma.org"
+    ]
+   },
+   "policies": [
+    {
+     "expires": 1801284000,
+     "label": "Acme",
+     "org": "acme",
+     "seq": 12
+    },
+    {
+     "expires": 1801284000,
+     "label": "Beta Old",
+     "org": "beta",
+     "seq": 4
+    },
+    {
+     "expires": 1801284000,
+     "label": "Beta",
+     "org": "beta",
+     "seq": 7
+    },
+    {
+     "expires": 1796013600,
+     "label": "Gamma Labs",
+     "org": "gamma",
+     "seq": 3
+    }
+   ],
+   "principal": "ann@",
+   "want": null
+  }
+ ],
+ "v": 1
+}

@@ -62,7 +62,7 @@ const PEOPLE_STATES: [&str; 6] = ["online", "joined", "waiting", "approved", "in
 /// The 4.9 routes, each with its role (L1). GETs check the license themselves: the section reads in every state but
 /// none; CRL uploads, blocks, unblocks and hold placement are security actions that work in every state (2.4); bridge
 /// changes check the product themselves (turning a bridge off works in every state).
-pub static ROUTES: [RouteSpec; 71] = [
+pub static ROUTES: [RouteSpec; 76] = [
     // SC-1d (contract SC-1 2.4, 3, 7): the Capacity page (pools, nodes, the controller's decisions and recommendations,
     // the capacity policy); a signed policy is stored after a step-up (refused above the license's relays), and an
     // admin resumes automatic mode after the provider refused access (P4)
@@ -108,6 +108,13 @@ pub static ROUTES: [RouteSpec; 71] = [
     RouteSpec { method: "GET", path: "meet/enrollments", role: Role::Admin, action: "", target: "-", stepup: false, need: Need::Any, security: false, keys: &[], body_max: 0 },
     RouteSpec { method: "GET", path: "meet/organizations", role: Role::Admin, action: "", target: "-", stepup: false, need: Need::Any, security: false, keys: &[], body_max: 0 },
     RouteSpec { method: "POST", path: "meet/organizations", role: Role::Admin, action: "meet.org.set", target: "principal", stepup: true, need: Need::Product, security: false, keys: &["principal", "id", "label", "remove", "reason"], body_max: 8192 },
+    // FE-1p 3.1 to 3.8: the organization label migration: the inventory, a change's dry run (its effects and the
+    // preview digest the apply needs), resolve and map on one admin's word, retire through the approval path
+    RouteSpec { method: "GET", path: "meet/organizations/inventory", role: Role::Admin, action: "", target: "-", stepup: false, need: Need::Any, security: false, keys: &[], body_max: 0 },
+    RouteSpec { method: "POST", path: "meet/organizations/preview", role: Role::Admin, action: "", target: "-", stepup: false, need: Need::Any, security: false, keys: &["route", "principals", "action", "typed", "signed"], body_max: 128 * 1024 },
+    RouteSpec { method: "POST", path: "meet/organizations/resolve", role: Role::Admin, action: "meet.org.resolve", target: "-", stepup: true, need: Need::Product, security: false, keys: &["principals", "action", "preview", "reason"], body_max: 128 * 1024 },
+    RouteSpec { method: "POST", path: "meet/organizations/map", role: Role::Admin, action: "meet.org.map", target: "typed", stepup: true, need: Need::Product, security: false, keys: &["typed", "signed", "preview", "reason"], body_max: 4096 },
+    RouteSpec { method: "POST", path: "meet/organizations/retire", role: Role::Admin, action: "meet.org.retire", target: "-", stepup: true, need: Need::Product, security: false, keys: &["reason"], body_max: 4096 },
     // contact cards (meet_contact.rs): an organization's switch, and a person's title and department (source admin)
     RouteSpec { method: "POST", path: "meet/organizations/settings", role: Role::Admin, action: "meet.org.settings", target: "org", stepup: true, need: Need::Product, security: false, keys: &["org", "contact_card", "reason"], body_max: 4096 },
     RouteSpec { method: "POST", path: "meet/profile", role: Role::Admin, action: "meet.profile.set", target: "principal", stepup: true, need: Need::Product, security: false, keys: &["principal", "title", "department", "remove"], body_max: 4096 },
@@ -1091,6 +1098,54 @@ impl MeetSection {
         Ok(SectionAnswer::Done { answer, target: principal, detail: json!({"remove": false, "path": "single"}) })
     }
 
+    /// FE-1p 3.2 and 3.3: the relay request of a resolve (`principals`, `action`) or map (`typed`, `signed`: a null
+    /// kept, a missing one left missing so the relay refuses it rather than dropping the id), the same for the dry run
+    /// and the apply so both hash alike (the preview digest, 5).
+    fn org_request(route: &str, b: &Value) -> Obj {
+        let keys: &[&str] = if route == "resolve" { &["principals", "action"] } else { &["typed", "signed"] };
+        keys.iter().filter_map(|k| b.get(*k).map(|v| (k.to_string(), v.clone()))).collect()
+    }
+
+    /// FE-1p 3.8: POST meet/organizations/preview {route: resolve or map, ...}: the dry run the page shows before an
+    /// admin confirms, with its `preview` digest; nothing changes.
+    fn org_preview(relay: &Relay, call: &SectionCall) -> Result<Value, ApiError> {
+        let route = pj::str_or(call.body.get("route"));
+        if !matches!(route.as_str(), "resolve" | "map") {
+            return Err(invalid("route is resolve or map."));
+        }
+        let who = Self::who(relay, &call.caller.email)?;
+        let mut body = Self::org_request(&route, call.body);
+        body.insert("dry_run".into(), Value::Bool(true));
+        let out = if route == "resolve" { relay.hub.admin_org_resolve(&who, &body) } else { relay.hub.admin_org_map(&who, &body) }.map_err(from_hub)?;
+        Ok(Value::Object(out))
+    }
+
+    /// FE-1p 3.2 and 3.3: POST meet/organizations/resolve {principals, action, preview, reason} and
+    /// meet/organizations/map {typed, signed, preview, reason}: the change the admin confirmed, applied only with the
+    /// confirmed dry run's `preview` (409 when anything changed since), on one admin's word after the step-up.
+    fn org_migrate(relay: &Relay, call: &SectionCall) -> Result<SectionAnswer, ApiError> {
+        let b = call.body;
+        reason_of(b.get("reason")).map_err(invalid)?;
+        let route = call.spec.path.trim_start_matches("meet/organizations/");
+        let who = Self::who(relay, &call.caller.email)?;
+        let mut body = Self::org_request(route, b);
+        body.insert("preview".into(), b.get("preview").cloned().unwrap_or(Value::Null));
+        let out = if route == "resolve" { relay.hub.admin_org_resolve(&who, &body) } else { relay.hub.admin_org_map(&who, &body) }.map_err(from_hub)?;
+        let (target, detail) = if route == "resolve" {
+            ("-".to_string(), json!({"action": b.get("action"), "count": out.get("resolved")}))
+        } else {
+            (pj::str_or(b.get("typed")), json!({"signed": b.get("signed")}))
+        };
+        Ok(SectionAnswer::Done { answer: Value::Object(out), target, detail })
+    }
+
+    /// FE-1p 3.6: POST meet/organizations/retire {reason}: always through the approval path (`meet.org.retire`); it
+    /// cannot be undone.
+    fn org_retire(call: &SectionCall) -> Result<SectionAnswer, ApiError> {
+        reason_of(call.body.get("reason")).map_err(invalid)?;
+        Ok(SectionAnswer::Second { target: "-".into(), params: call.body.clone(), detail: json!({}) })
+    }
+
     /// SC-1b: POST meet/nodes/code {role, region, reason} (Add capacity: a join code shown once, with its file; only
     /// role and region are audited, never the code), meet/nodes/drain {node, reason} and meet/nodes/remove {node,
     /// reason}, each on one admin's word after the step-up.
@@ -1417,6 +1472,8 @@ impl MeetSection {
                 relay.hub.admin_set_organization("", &who, p.get("principal"), p.get("id"), p.get("label"), remove).map_err(from_hub)?;
                 Ok(json!({"ok": true}))
             }
+            // FE-1p 3.6: the blockers are read again when the approved retirement runs
+            "meet.org.retire" => Ok(Value::Object(relay.hub.admin_org_retire("", &who).map_err(from_hub)?)),
             "meet.crl" => match relay.push_crl("", &who, p.get("crl_pem")) {
                 Ok(_) => Ok(json!({"ok": true})),
                 Err(E::Bad(why)) => Err(ApiError::with("crl-refused", format!("This revocation list cannot be used: {}.", why.trim_end_matches('.')))),
@@ -1782,6 +1839,16 @@ impl ProductSection for MeetSection {
                 read(Ok(Self::servers(&relay)))
             }
             ("POST", "meet/organizations") => self.org_set(&relay, call),
+            ("GET", "meet/organizations/inventory") => {
+                let f = filters(call.query, &["after", "limit"])?;
+                let who = Self::who(&relay, &call.caller.email)?;
+                let mut out = relay.hub.admin_org_inventory("", &who, f.get("after").map(String::as_str).unwrap_or(""), f.get("limit").map(String::as_str).unwrap_or("")).map_err(from_hub)?;
+                out.insert("ok".into(), Value::Bool(true));
+                read(Ok(Value::Object(out)))
+            }
+            ("POST", "meet/organizations/preview") => read(Self::org_preview(&relay, call)),
+            ("POST", "meet/organizations/resolve" | "meet/organizations/map") => Self::org_migrate(&relay, call),
+            ("POST", "meet/organizations/retire") => Self::org_retire(call),
             ("POST", "meet/organizations/settings") => Self::org_settings(&relay, call),
             ("POST", "meet/profile") => Self::profile_set(&relay, call),
             ("POST", "meet/profile/photo") => Self::profile_photo_remove(&relay, call),
@@ -3205,10 +3272,12 @@ mod tests {
         for r in &ROUTES {
             assert!(matches!(r.role, Role::Viewer | Role::Manager | Role::Admin), "{}", r.path);
             // every write needs a step-up except "Request more seats" (4.9: body `{wanted}`, no stepup) and the r6 8.11
-            // MCP rows without one (turning off and testing)
-            let no_stepup = matches!(r.path, "meet/seats/request" | "meet/ai/mcp/servers/off" | "meet/ai/mcp/off" | "meet/ai/mcp/test");
+            // MCP rows without one (turning off and testing) and FE-1p's organization migration dry run (it changes
+            // nothing: a read with a body)
+            let dry_run = r.path == "meet/organizations/preview";
+            let no_stepup = dry_run || matches!(r.path, "meet/seats/request" | "meet/ai/mcp/servers/off" | "meet/ai/mcp/off" | "meet/ai/mcp/test");
             assert_eq!(r.stepup, r.method == "POST" && !no_stepup, "{}", r.path);
-            assert_eq!(r.action.is_empty(), r.method == "GET", "{}", r.path);
+            assert_eq!(r.action.is_empty(), r.method == "GET" || dry_run, "{}", r.path);
             assert!(r.path.starts_with("meet/"), "{}", r.path);
             if r.security {
                 assert!(SECURITY_ACTIONS.contains(&r.action), "{}", r.path);

@@ -3104,8 +3104,8 @@
    }
   },
   {
-   "expect": "sharing rules are not available on this relay yet",
-   "name": "sharing_refused",
+   "expect": "ok",
+   "name": "sharing_accepted",
    "policy": {
     "admins": [
      "it@acme.com"

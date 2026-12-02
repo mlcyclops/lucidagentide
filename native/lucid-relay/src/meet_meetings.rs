@@ -272,7 +272,7 @@ impl State {
     fn meeting_person(&self, principal: &str, name: &str) -> Obj {
         let current = self.directory.get(principal).and_then(Value::as_object).map(|e| pj::s(e, "name")).unwrap_or_default();
         let name = if !current.is_empty() { current } else if !name.is_empty() { name.to_string() } else { principal.to_string() };
-        obj([("principal", Value::from(principal)), ("name", Value::from(name)), ("org", self.org(principal))])
+        obj([("principal", Value::from(principal)), ("name", Value::from(name)), ("org", self.effective_org(principal))])
     }
 
     /// _meeting_view: a meeting as clients see it: names and organizations as they are now.

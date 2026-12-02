@@ -26,6 +26,8 @@ const RECORD_DENIED: &str = "only the call's participants and their organization
 /// SC-1c 7.9 `TXT_EXPORT_LABEL`.
 pub(crate) const TXT_EXPORT_LABEL: &str = "sent over own network: device-reported time";
 const UPLOADS_PER_MINUTE: usize = 30;
+/// FE-1p 4.4: the verdict of an item the sharing rules refuse (at upload, or at commit after a policy change).
+const SHARING_VERDICT: &str = "sharing";
 /// 8.1: each list of an upload and its most entries.
 const LISTS: [(&str, usize); 7] = [("items", 200), ("wrapsets", 200), ("receipts", 1000), ("checkpoints", 64), ("terms", 256), ("logs", 8), ("files", 100)];
 const WRAPS_PER_SET: usize = 2500;
@@ -667,12 +669,18 @@ impl State {
         answers.insert("wrapsets".into(), Value::Array(out));
 
         let mut dup: Vec<bool> = Vec::with_capacity(plan.items.len());
+        // FE-1p 4.4: an item the sharing rules refuse is not kept (no record, no reservation)
+        let mut refused: HashMap<String, String> = HashMap::new();
         for (h, item, status, verdict) in &plan.items {
             if self.onr_item(h).is_some() {
                 dup.push(true);
                 continue;
             }
             dup.push(false);
+            if let Some(words) = self.onr_item_sharing(item) {
+                refused.insert(h.clone(), words);
+                continue;
+            }
             self.onr_keep_item(h, item, who, now);
             match (*status, *verdict) {
                 ("held", v) => changed.extend(self.onr_hold(h, if v.is_empty() { "signature" } else { v }, now)),
@@ -733,6 +741,19 @@ impl State {
         let mut items = Vec::with_capacity(plan.items.len());
         let mut missing: Vec<String> = Vec::new();
         for ((h, item, _, _), dup) in plan.items.iter().zip(dup) {
+            if let Some(words) = refused.get(h) {
+                let oc = item.get("enc").and_then(|e| e.get("on")).and_then(|o| o.get("oc")).and_then(cd::int_of).unwrap_or(0);
+                items.push(Value::Object(obj([
+                    ("id", item.get("id").cloned().unwrap_or(Value::Null)),
+                    ("device", item.get("from").and_then(|f| f.get("device")).cloned().unwrap_or(Value::Null)),
+                    ("oc", Value::from(oc)),
+                    ("h", Value::from(h.clone())),
+                    ("status", Value::from("refused")),
+                    ("verdict", Value::from(SHARING_VERDICT)),
+                    ("error", Value::from(words.clone())),
+                ])));
+                continue;
+            }
             let rec = self.onr_item(h).cloned().unwrap_or_default();
             let status = if dup { "duplicate".to_string() } else { sv(&rec, "status").to_string() };
             let verdict = if sv(&rec, "status") == "staged" { String::new() } else { sv(&rec, "verdict").to_string() };
@@ -907,6 +928,42 @@ impl State {
         } else {
             ("kept", None)
         }
+    }
+
+    /// FE-1p 4.4 on own-network items, so an upload takes no way around the sharing rules the live routes keep: an
+    /// item of a direct message or a group chat other than a delete is refused with the words a live route gives (a
+    /// direct message with no kept row: the join words, the other person joining; otherwise the read-only words over
+    /// the sorted people). Call records are never checked. None: allowed.
+    fn onr_sharing(&self, cid: &str, from: &str, to: &str, k: &str) -> Option<String> {
+        if k == "delete" {
+            return None;
+        }
+        match cd::cid_kind(cid) {
+            Ok("dm") => {
+                if self.dms.get(&conv(from, to)).is_none_or(Vec::is_empty) {
+                    return self.sharing_join_refusal("dm", &[from.to_string()], to);
+                }
+                let mut pair = vec![from.to_string(), to.to_string()];
+                pair.sort();
+                self.read_only_words("dm", &pair)
+            }
+            Ok("ch") => {
+                let ch = self.channel(&cid[3..])?;
+                let mut members = members_of(Some(ch));
+                members.sort();
+                self.read_only_words(Self::sharing_kind(ch), &members)
+            }
+            _ => None,
+        }
+    }
+
+    /// `onr_sharing` of an uploaded item (its kind read from its checked envelope).
+    fn onr_item_sharing(&self, item: &Value) -> Option<String> {
+        let o = item.as_object()?;
+        let (cid, mid) = (sv(o, "cid"), sv(o, "id"));
+        let from = o.get("from").and_then(|f| f.get("principal")).and_then(Value::as_str).unwrap_or("");
+        let k = cd::envelope_parts(&o["enc"], cid, mid, from).map(|p| p.msg.kind.clone()).unwrap_or_default();
+        self.onr_sharing(cid, from, sv(o, "to"), &k)
     }
 
     /// A new item record (staged; its signature state set by the caller).
@@ -1503,6 +1560,22 @@ impl State {
     /// expired one) and tell it there. `(call, row)` of a call record.
     fn onr_commit(&mut self, h: &str, interval: &Interval, now: i64) -> Option<(String, Value)> {
         let rec = self.onr_item(h)?.clone();
+        // FE-1p 4.4: checked again at commit (a policy may have changed since the upload): a refused item is closed
+        // with its words and its envelope dropped; nothing is appended or told
+        let to = sv(&rec, "to").to_string();
+        let from = rec.get("from").and_then(|f| f.get("principal")).and_then(Value::as_str).unwrap_or("").to_string();
+        if let Some(words) = self.onr_sharing(sv(&rec, "cid"), &from, &to, sv(&rec, "k")) {
+            if let Some(r) = self.onr_item_mut(h) {
+                r.insert("status".into(), Value::from("refused"));
+                r.insert("verdict".into(), Value::from(SHARING_VERDICT));
+                r.insert("error".into(), Value::from(words));
+                r.insert("done_at".into(), Value::from(now));
+                r.shift_remove("item");
+            }
+            self.dirty = true;
+            log_info(&format!("ownnet_refused cid={} h={h} verdict={SHARING_VERDICT}", sv(&rec, "cid")));
+            return None;
+        }
         let mut own = rec.clone();
         own.insert("lo".into(), Value::from(interval.lo));
         own.insert("hi".into(), Value::from(interval.hi));
@@ -1533,7 +1606,7 @@ impl State {
                     ("id", Value::from(mid.clone())),
                     ("from", Value::from(from_p.clone())),
                     ("from_name", Value::from(self.onr_name(&from_p))),
-                    ("from_org", self.org(&from_p)),
+                    ("from_org", self.effective_org(&from_p)),
                     ("to", Value::from(to.clone())),
                     ("to_name", Value::from(self.onr_name(&to))),
                 ]),
@@ -1541,7 +1614,7 @@ impl State {
                     ("id", Value::from(mid.clone())),
                     ("from", Value::from(from_p.clone())),
                     ("from_name", Value::from(self.onr_name(&from_p))),
-                    ("from_org", self.org(&from_p)),
+                    ("from_org", self.effective_org(&from_p)),
                     ("channel", Value::from(cid[3..].to_string())),
                 ]),
                 _ => obj([
@@ -2243,5 +2316,58 @@ mod tests {
         assert!(!st.onr_side_done(call, "s-9a41c07e33d2b815", 1));
         st.onr_part("items").insert("2".repeat(64), json!({"cid": cid, "k": "caption", "status": "held"}));
         assert!(st.onr_side_done(call, "s-9a41c07e33d2b815", 1));
+    }
+
+    #[test]
+    fn fe1p_own_network_items_follow_the_sharing_rules_at_upload_and_at_commit() {
+        use super::channels::fe1p_fixture as fx;
+        use super::channels::fe1p_fixture::{ANN, BO, CID};
+        let (h, _) = fx::hub();
+        let dm = format!("dm:{}", "ab".repeat(32));
+        let ch = format!("ch:{CID}");
+        let call = format!("rec:{}", "5f0c2a9e8b7d4c1fa3e6b2d9c4f1a807");
+        let read_only = |w: Option<String>| w.is_some_and(|w| w.ends_with(", so this conversation is read-only."));
+        {
+            let st = h.st.lock();
+            assert_eq!(st.onr_sharing(&dm, ANN, BO, "post"), None);
+            assert_eq!(st.onr_sharing(&ch, ANN, "", "post"), None);
+        }
+        fx::block(&h, true);
+        let mut st = h.st.lock();
+        // a direct message with no kept row: the join words (the other person joining)
+        let first = st.onr_sharing(&dm, ANN, BO, "post").unwrap();
+        assert!(first.contains("does not allow conversations with"), "{first}");
+        // once it has a row, and in the channel: read-only for every kind but a delete
+        st.dms.entry(conv(ANN, BO)).or_default().push(obj([("id", Value::from("0".repeat(32))), ("from", Value::from(BO)), ("ts", f(1.0))]));
+        for k in ["post", "wf", "edit", "react", "vote", "close", "pin"] {
+            assert!(read_only(st.onr_sharing(&dm, ANN, BO, k)), "{k}");
+            assert!(read_only(st.onr_sharing(&ch, BO, "", k)), "{k}");
+        }
+        assert_eq!(st.onr_sharing(&dm, BO, ANN, "delete"), None);
+        assert_eq!(st.onr_sharing(&ch, ANN, "", "delete"), None);
+        // call records are never checked
+        assert_eq!(st.onr_sharing(&call, ANN, "", "post"), None);
+        // an uploaded item's kind comes from its envelope; one that does not read is checked as a message
+        let up = json!({"cid": dm, "id": "1".repeat(32), "from": {"principal": ANN, "device": ANN_D}, "to": BO, "enc": {}});
+        assert!(read_only(st.onr_item_sharing(&up)));
+        // at commit: a staged item of the read-only channel is closed with its words, its envelope dropped, and
+        // nothing is appended or told
+        let hh = "c".repeat(64);
+        st.onr_part("items").insert(
+            hh.clone(),
+            json!({"cid": ch, "id": "2".repeat(32), "h": hh, "from": {"principal": ANN, "device": ANN_D}, "k": "post", "d": ANN_D, "e": 1,
+                   "status": "staged", "verdict": "", "sig": "ok", "reserved": true, "item": {"enc": {}}}),
+        );
+        let kept = st.channel_msgs.get(CID).map(Vec::len).unwrap_or(0);
+        assert!(st.onr_commit(&hh, &Interval { lo: 1, hi: 2, verdict: "accepted" }, 5).is_none());
+        let rec = st.onr_item(&hh).unwrap().clone();
+        assert_eq!((rec["status"].as_str(), rec["verdict"].as_str(), rec["done_at"].as_i64()), (Some("refused"), Some(SHARING_VERDICT), Some(5)));
+        assert!(read_only(rec["error"].as_str().map(str::to_string)));
+        assert!(rec.get("item").is_none());
+        assert_eq!(st.channel_msgs.get(CID).map(Vec::len).unwrap_or(0), kept);
+        drop(st);
+        for p in [ANN, BO] {
+            assert!(events_of(&h, p, "ownnet_verdict").is_empty() && events_of(&h, p, "channel_message").is_empty(), "{p}");
+        }
     }
 }

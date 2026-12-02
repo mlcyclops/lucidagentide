@@ -8,6 +8,7 @@
 use crate::meet::{self as m, bad, forbidden, kv, kv_of, log_info, log_warn, Identity, E, R};
 use crate::meet_console::LinkStats;
 use crate::meet_json::{self as pj, f, obj, with, Obj};
+use crate::meet_org_policy as op;
 use crate::meet_tls::{SignerClient, SignerErr};
 use crate::meet_x509::{pem_blocks, Cert, Csr};
 use indexmap::IndexMap;
@@ -735,6 +736,15 @@ pub struct State {
     pub organizations: Obj,
     /// principal -> {id, label} or null (removed): admins' organization changes (state.json), over relay.json's.
     org_edits: Obj,
+    /// FE-1p 2.3: state.json part `orgs`, made once by `Hub::orgs_start` (None before: the relay acts as `migrating`
+    /// with no baseline).
+    orgs: Option<OrgsPart>,
+    /// FE-1p 2.1: the verified signer policy terms and each org's newest held policy, which `effective_org` and the 4.4
+    /// checks read; rebuilt by `orgs_book_changed` when the signer policy or an org policy changes.
+    org_book: op::OrgBook,
+    /// Tests: `orgs_test_signed` installed the book (the policy store does not replace it).
+    #[cfg(test)]
+    org_book_test: bool,
     /// principal -> {state, text}.
     statuses: Obj,
     /// reader -> {other: ts}: the read marks the reader lets the other person see (DM read receipts).
@@ -834,6 +844,680 @@ pub struct State {
     ont: ownnet_time::Ont,
     /// In memory: SC-1c 10's kept hosts, bridge filters and link fields (persisted state: ext["ownnet_calls"]).
     onc: ownnet_calls::Onc,
+}
+
+/// FE-1p 2.3: state.json part `orgs`, the migration from typed relay labels to signed organizations.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct OrgsPart {
+    /// `migrating` or `signed`.
+    pub stage: String,
+    pub since: i64,
+    /// Principals known at the upgrade with no typed entry and a signed org (sorted).
+    pub baseline: Vec<String>,
+    /// principal -> {by, at, was}.
+    pub resolved: IndexMap<String, Value>,
+    /// typed id -> signed id.
+    pub ids: IndexMap<String, String>,
+    /// Typed ids dropped with `signed: null` (sorted).
+    pub dropped: Vec<String>,
+    /// SSO service serial -> (latest hello time, it said `signed_orgs: true`).
+    pub sso: IndexMap<String, (i64, bool)>,
+    pub retired_at: i64,
+}
+
+impl OrgsPart {
+    pub(crate) fn migrating(now: i64, baseline: Vec<String>) -> OrgsPart {
+        OrgsPart {
+            stage: "migrating".into(),
+            since: now,
+            baseline,
+            resolved: IndexMap::new(),
+            ids: IndexMap::new(),
+            dropped: Vec::new(),
+            sso: IndexMap::new(),
+            retired_at: 0,
+        }
+    }
+
+    pub(crate) fn signed(since: i64, retired_at: i64) -> OrgsPart {
+        OrgsPart { stage: "signed".into(), retired_at, ..OrgsPart::migrating(since, Vec::new()) }
+    }
+
+    /// The state.json form; `with_sso` false leaves out the `sso` record (the preview's `orgs`, 5).
+    pub(crate) fn to_value(&self, with_sso: bool) -> Value {
+        let mut out = obj([("v", Value::from(1)), ("stage", Value::from(self.stage.clone())), ("since", Value::from(self.since))]);
+        if self.stage == "migrating" {
+            out.insert("baseline".into(), Value::from(self.baseline.clone()));
+            out.insert("resolved".into(), Value::Object(self.resolved.iter().map(|(k, v)| (k.clone(), v.clone())).collect()));
+            out.insert("ids".into(), Value::Object(self.ids.iter().map(|(k, v)| (k.clone(), Value::from(v.clone()))).collect()));
+            out.insert("dropped".into(), Value::from(self.dropped.clone()));
+            if with_sso {
+                let sso: Obj = self.sso.iter().map(|(k, (at, s))| (k.clone(), Value::Object(obj([("at", Value::from(*at)), ("signed_orgs", Value::Bool(*s))])))).collect();
+                out.insert("sso".into(), Value::Object(sso));
+            }
+        }
+        out.insert("retired_at".into(), Value::from(self.retired_at));
+        Value::Object(out)
+    }
+
+    /// The part as state.json keeps it (None: unreadable, so the relay makes it again).
+    pub(crate) fn from_value(v: &Value) -> Option<OrgsPart> {
+        let o = v.as_object()?;
+        let stage = o.get("stage").and_then(Value::as_str).filter(|s| matches!(*s, "migrating" | "signed"))?;
+        let strings = |k: &str| -> Vec<String> {
+            let mut out: Vec<String> = o.get(k).and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect();
+            out.sort();
+            out.dedup();
+            out
+        };
+        let mut part = OrgsPart::migrating(pj::as_int(o.get("since")).unwrap_or(0), strings("baseline"));
+        part.stage = stage.to_string();
+        part.retired_at = pj::as_int(o.get("retired_at")).unwrap_or(0);
+        if stage == "signed" {
+            part.baseline.clear();
+            return Some(part);
+        }
+        part.dropped = strings("dropped");
+        for (k, r) in o.get("resolved").and_then(Value::as_object).into_iter().flatten() {
+            if r.is_object() {
+                part.resolved.insert(k.clone(), r.clone());
+            }
+        }
+        for (k, s) in o.get("ids").and_then(Value::as_object).into_iter().flatten() {
+            if let Some(s) = s.as_str() {
+                part.ids.insert(k.clone(), s.to_string());
+            }
+        }
+        for (k, r) in o.get("sso").and_then(Value::as_object).into_iter().flatten() {
+            part.sso.insert(k.clone(), (pj::as_int(r.get("at")).unwrap_or(0), r.get("signed_orgs") == Some(&Value::Bool(true))));
+        }
+        Some(part)
+    }
+
+    /// 3.7: records only serials of the signer policy's `sso_services` (a record goes when its serial leaves).
+    /// True when one went.
+    pub(crate) fn sso_prune(&mut self, services: &[(String, Vec<String>, Vec<String>)]) -> bool {
+        let before = self.sso.len();
+        self.sso.retain(|s, _| services.iter().any(|(x, _, _)| x == s));
+        self.sso.len() != before
+    }
+
+    /// 3.7: an SSO service's hello while migrating: its time and whether it said `signed_orgs: true`, for a serial
+    /// the signer policy lists (no age limit). True when the part changed.
+    pub(crate) fn sso_hello(&mut self, services: &[(String, Vec<String>, Vec<String>)], serial: &str, signed_orgs: bool, now: i64) -> bool {
+        let mut changed = self.sso_prune(services);
+        let serial = serial.to_lowercase();
+        if self.stage == "migrating" && services.iter().any(|(s, _, _)| *s == serial) {
+            self.sso.insert(serial, (now, signed_orgs));
+            changed = true;
+        }
+        changed
+    }
+}
+
+/// The effect of a resolve on bridges, presence (people whose effective org changes) and the inventory counts (3.2).
+type OrgsEffects = (Vec<Value>, usize, Value);
+
+impl State {
+    /// The `orgs` part as the routes read it (a relay not started reads as migrating with nothing recorded).
+    fn orgs_view(&self) -> OrgsPart {
+        self.orgs.clone().unwrap_or_else(|| OrgsPart::migrating(0, Vec::new()))
+    }
+
+    /// Everyone whose effective org a change can move: the directory, typed entries and live seats (sorted).
+    fn orgs_people(&self) -> Vec<String> {
+        let mut out: Vec<String> = self.directory.keys().cloned().chain(self.typed_principals()).chain(self.live.keys().cloned()).collect();
+        out.sort();
+        out.dedup();
+        out
+    }
+
+    fn orgs_now(&self, people: &[String]) -> Vec<Value> {
+        people.iter().map(|p| self.effective_org(p)).collect()
+    }
+
+    /// After a change: a `presence` event for each person whose effective org changed (hello's people lists are made
+    /// again when any did); with `recheck`, one bridge re-check. Answers how many changed.
+    fn orgs_announce(&mut self, people: &[String], before: &[Value], recheck: bool) -> usize {
+        let changed: Vec<String> = people.iter().zip(before).filter(|(p, b)| self.effective_org(p) != **b).map(|(p, _)| p.clone()).collect();
+        for p in &changed {
+            self.tell_presence(p);
+        }
+        if !changed.is_empty() {
+            self.people_changed();
+        }
+        if recheck {
+            self.bridge_recheck("relay", None, None);
+        }
+        changed.len()
+    }
+
+    /// 2.1: the signer policy or an org policy changed: the book again, `presence` for each person whose effective org
+    /// changed and one bridge re-check; SSO records of serials the signer policy no longer lists go (3.7).
+    pub(crate) fn orgs_book_changed(&mut self) {
+        #[cfg(test)]
+        if self.org_book_test {
+            return;
+        }
+        let book = self.orgs_book_build();
+        let pruned = self.orgs.as_mut().is_some_and(|o| o.sso_prune(&book.terms.sso_services));
+        if pruned {
+            self.dirty = true;
+        }
+        if book.same_as(&self.org_book) {
+            return;
+        }
+        let people = self.orgs_people();
+        let before = self.orgs_now(&people);
+        self.org_book = book;
+        self.orgs_announce(&people, &before, true);
+    }
+
+    /// 2.3 (revision 3, R3-R6): `POST /v1/sso/c/org-member`'s write during migration, today's write (`on: true`
+    /// replaces a `null` edit); a resolved principal's entry changes only for the record. `presence` and one bridge
+    /// re-check when the effective org changed (true then); 403 after retirement (3.6).
+    pub(crate) fn orgs_sso_write(&mut self, principal: &str, org: &str, label: &str, on: bool) -> R<bool> {
+        if self.orgs_retired() {
+            return forbidden(op::ORG_LABELS_RETIRED);
+        }
+        let entry = if on { Value::Object(obj([("id", Value::from(org)), ("label", Value::from(label))])) } else { Value::Null };
+        let before = self.effective_org(principal);
+        self.org_edits.insert(principal.to_string(), entry);
+        self.dirty = true;
+        // SC-1a: hello's shared people lists are made again
+        self.people_changed();
+        let changed = self.effective_org(principal) != before;
+        if changed {
+            self.tell_presence(principal);
+            self.bridge_recheck("relay", None, None);
+        }
+        Ok(changed)
+    }
+
+    /// 3.7: the record of an SSO service's hello.
+    pub(crate) fn orgs_sso_hello(&mut self, serial: &str, signed_orgs: bool, now: i64) {
+        let services = self.org_book.terms.sso_services.clone();
+        let changed = self.orgs.as_mut().is_some_and(|o| o.sso_hello(&services, serial, signed_orgs, now));
+        if changed {
+            self.dirty = true;
+        }
+    }
+
+    /// 2.3: the `orgs` part a relay makes at its first FE-1p start: `signed` at once without any typed entry, else
+    /// `migrating` with every directory principal that has no typed entry and a signed org as `baseline`.
+    fn orgs_first(&self, now: i64) -> OrgsPart {
+        if self.organizations.is_empty() && self.org_edits.is_empty() {
+            return OrgsPart::signed(now, 0);
+        }
+        let mut baseline: Vec<String> = self.directory.keys().filter(|p| self.typed_raw(p).is_none() && self.org_book.signed_org(p).is_some()).cloned().collect();
+        baseline.sort();
+        OrgsPart::migrating(now, baseline)
+    }
+
+    /// The relay minimums (`min_client` and the release's).
+    fn orgs_minimums(&self) -> Obj {
+        self.pc.minimums.as_ref().map(|f| f()).unwrap_or_default()
+    }
+
+    /// 3.1: one inventory row (None: the principal has nothing to resolve). `connectors`: bridge connector principals.
+    fn orgs_row(&self, o: &OrgsPart, p: &str, connectors: &HashSet<String>) -> Option<Obj> {
+        let typed = self.typed_entry(p);
+        let in_base = o.baseline.binary_search_by(|b| b.as_str().cmp(p)).is_ok();
+        let resolved = o.resolved.get(p);
+        let signed = self.org_book.signed_org(p);
+        let state = if resolved.is_some() {
+            "resolved"
+        } else {
+            match (&typed, &signed) {
+                (Some(Some(_)), None) => "no_org",
+                (Some(Some((id, label))), Some(s)) => {
+                    let mapped = o.ids.get(id).unwrap_or(id);
+                    match (s.id == *mapped, s.label == *label) {
+                        (true, true) => "match",
+                        (true, false) => "label_differs",
+                        _ => "other_org",
+                    }
+                }
+                (Some(None), Some(_)) => "held_out",
+                (None, Some(_)) if in_base => "unassigned",
+                _ => return None,
+            }
+        };
+        let from = match typed {
+            Some(_) if self.org_edits.contains_key(p) => "edit",
+            Some(_) => "relay.json",
+            None if in_base => "baseline",
+            None => "edit",
+        };
+        let domain = op::principal_domain(p);
+        let kind = if domain.starts_with("apps.") {
+            "service"
+        } else if connectors.contains(p) {
+            "connector"
+        } else {
+            "person"
+        };
+        let name = self.directory.get(p).and_then(Value::as_object).map(|e| pj::s(e, "name")).unwrap_or_default();
+        let typed_v = match typed {
+            Some(Some((id, label))) => Value::Object(obj([("id", Value::from(id)), ("label", Value::from(label))])),
+            _ => Value::Null,
+        };
+        let signed_v = match signed {
+            Some(s) => Value::Object(obj([("id", Value::from(s.id)), ("label", Value::from(s.label)), ("seq", Value::from(s.seq))])),
+            None => Value::Null,
+        };
+        Some(obj([
+            ("principal", Value::from(p)),
+            ("name", Value::from(name)),
+            ("domain", Value::from(domain)),
+            ("kind", Value::from(kind)),
+            ("from", Value::from(from)),
+            ("typed", typed_v),
+            ("signed", signed_v),
+            ("state", Value::from(state)),
+            ("resolved", resolved.cloned().unwrap_or(Value::Null)),
+        ]))
+    }
+
+    /// The bridge connectors' principals (3.1 `kind`).
+    fn orgs_connectors(&self) -> HashSet<String> {
+        self.bridge_inventory().0.iter().filter_map(|c| c.get("principal").and_then(Value::as_str)).map(str::to_string).collect()
+    }
+
+    /// 3.1: every inventory row, sorted by principal.
+    fn orgs_rows(&self) -> Vec<Obj> {
+        let o = self.orgs_view();
+        let connectors = self.orgs_connectors();
+        let mut people: Vec<String> = self.typed_principals().into_iter().chain(o.baseline.iter().cloned()).chain(o.resolved.keys().cloned()).collect();
+        people.sort();
+        people.dedup();
+        people.iter().filter_map(|p| self.orgs_row(&o, p, &connectors)).collect()
+    }
+
+    /// 3.1 `ids`: every typed id of a live typed entry or a bridge or contact card reference, other than `*`, `_none`,
+    /// signed org ids and dropped ids, sorted by UTF-8 bytes. `label`: the first typed entry's (by principal), else a
+    /// stored link's, else the id; `people`: unresolved typed entries of people; `connectors`: connectors whose typed
+    /// entry has it.
+    fn orgs_ids(&self, connectors: &HashSet<String>) -> Vec<Value> {
+        let o = self.orgs_view();
+        let links = self.bridge_preview_inputs().get("links").and_then(Value::as_object).cloned().unwrap_or_default();
+        let live: Vec<(String, String, String)> = self
+            .typed_principals()
+            .into_iter()
+            .filter_map(|p| match self.typed_entry(&p) {
+                Some(Some((id, label))) => Some((p, id, label)),
+                _ => None,
+            })
+            .collect();
+        let mut ids: Vec<String> = live.iter().map(|(_, id, _)| id.clone()).chain(self.bridge_typed_ids()).collect();
+        ids.retain(|id| !id.is_empty() && id != "*" && id != "_none" && !self.is_signed_org(id) && !self.org_dropped(id));
+        ids.sort();
+        ids.dedup();
+        ids.into_iter()
+            .map(|typed| {
+                let link_label = || {
+                    links.values().filter_map(|l| l.get("org")).find(|org| org.get("id").and_then(Value::as_str) == Some(typed.as_str())).and_then(|org| org.get("label")).and_then(Value::as_str).map(str::to_string)
+                };
+                let label = live.iter().find(|(_, id, _)| *id == typed).map(|(_, _, l)| l.clone()).or_else(link_label).unwrap_or_else(|| typed.clone());
+                let people = live.iter().filter(|(p, id, _)| *id == typed && !o.resolved.contains_key(p) && !connectors.contains(p)).count();
+                let connectors = live.iter().filter(|(p, id, _)| *id == typed && connectors.contains(p)).count();
+                let (_, bridge_policy, partner_of, contact_card) = self.bridge_id_refs(&typed);
+                Value::Object(obj([
+                    ("mapped", o.ids.get(&typed).cloned().map(Value::from).unwrap_or(Value::Null)),
+                    ("typed", Value::from(typed)),
+                    ("label", Value::from(label)),
+                    ("people", Value::from(people)),
+                    ("connectors", Value::from(connectors)),
+                    ("bridge_policy", Value::Bool(bridge_policy)),
+                    ("partner_of", Value::from(partner_of)),
+                    ("contact_card", Value::Bool(contact_card)),
+                ]))
+            })
+            .collect()
+    }
+
+    /// 3.6: the retirement blockers in order (exact words); `rows`: every inventory row.
+    fn orgs_blockers(&self, rows: &[Obj], minimums: &Obj) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        let open = rows.iter().filter(|r| r.get("state").and_then(Value::as_str) != Some("resolved")).count();
+        if open > 0 {
+            out.push(format!("{open} people still have an organization label to resolve."));
+        }
+        let [b2, b4, b5, b6] = self.bridge_retire_blockers();
+        out.extend(b2);
+        if !self.organizations.is_empty() {
+            out.push("relay.json still lists organizations; remove the key and restart the relay.".into());
+        }
+        out.extend(b4);
+        out.extend(b5);
+        out.extend(b6);
+        let ready = op::ORG_SIGNED_CLIENTS.iter().all(|(app, least)| minimums.get(*app).map(|v| m::version_key(&pj::py_str(v)) >= m::version_key(least)).unwrap_or(false));
+        if !ready {
+            out.push(format!("Every Meeting Hub, iPhone and Android app must run {} or later. Raise the relay's minimum app versions first.", op::ORG_SIGNED_CLIENTS[0].1));
+        }
+        let mut held: Vec<(&String, &op::HeldOrg)> = self.org_book.held.iter().collect();
+        held.sort_by(|a, b| a.0.cmp(b.0));
+        for (_, h) in held {
+            let ignore = h.sharing.as_ref().and_then(|s| s.get("relay_labels")).and_then(Value::as_str) == Some("ignore");
+            if !ignore {
+                out.push(format!("{}'s policy does not set sharing.relay_labels to ignore yet; sign it again with that setting.", h.label));
+            }
+        }
+        // 9: every SSO service of the signer policy serving an org on this relay, unless its latest hello said
+        // signed_orgs: true (no age limit)
+        let mut here: HashSet<String> = self.org_book.held.keys().cloned().collect();
+        for p in self.directory.keys() {
+            if let Some(s) = self.org_book.signed_org(p) {
+                here.insert(s.id);
+            }
+        }
+        let o = self.orgs_view();
+        let mut services: Vec<&(String, Vec<String>, Vec<String>)> = self.org_book.terms.sso_services.iter().collect();
+        services.sort_by(|a, b| a.0.cmp(&b.0));
+        for (serial, orgs, _) in services {
+            if orgs.iter().any(|x| here.contains(x)) && !o.sso.get(serial).is_some_and(|(_, s)| *s) {
+                out.push(format!("The SSO service {serial} has not reported support for signed organizations; update it and let it connect, then retire."));
+            }
+        }
+        out
+    }
+
+    /// 5: the preview digest's `inputs` for `route` (`resolve`: `typed` holds only `principals`).
+    fn orgs_preview_inputs(&self, route: &str, principals: Option<&[String]>) -> Value {
+        let o = self.orgs_view();
+        let typed: Obj = match principals {
+            Some(named) => named.iter().filter_map(|p| self.typed_raw(p).map(|e| (p.clone(), typed_value(e)))).collect(),
+            None => self.typed_principals().into_iter().filter_map(|p| self.typed_raw(&p).map(|e| (p.clone(), typed_value(e)))).collect(),
+        };
+        let mut inputs = obj([("orgs", o.to_value(false)), ("typed", Value::Object(typed))]);
+        if route == "resolve" && !self.org_book.signer_policy_sha256.is_empty() {
+            inputs.insert("signer_policy_sha256".into(), Value::from(self.org_book.signer_policy_sha256.clone()));
+        } else {
+            inputs.insert("signer_policy_sha256".into(), Value::Object(Obj::new()));
+        }
+        let policies: Obj = if route == "resolve" { self.org_book.held.iter().map(|(k, h)| (k.clone(), Value::from(h.hash.clone()))).collect() } else { Obj::new() };
+        inputs.insert("policies".into(), Value::Object(policies));
+        let bridge = self.bridge_preview_inputs();
+        for key in ["links", "bridge_policies", "bridge_base", "declared", "contact"] {
+            inputs.insert(key.into(), bridge.get(key).filter(|v| !v.is_null()).cloned().unwrap_or_else(|| Value::Object(Obj::new())));
+        }
+        Value::Object(inputs)
+    }
+
+    /// 5: the preview digest of a request (the body without `session`, `dry_run` and `preview`) on the state now.
+    fn orgs_preview(&self, route: &str, body: &Obj, principals: Option<&[String]>) -> R<String> {
+        let request: Obj = body.iter().filter(|(k, _)| !matches!(k.as_str(), "session" | "dry_run" | "preview")).map(|(k, v)| (k.clone(), v.clone())).collect();
+        op::preview_digest(route, &Value::Object(request), &self.orgs_preview_inputs(route, principals)).map_err(E::Bad)
+    }
+
+    /// 3.2 and 3.3: `dry_run` and `preview` of an apply. Ok(true): a dry run. Bad without a valid `preview`; 409 when the
+    /// state changed since the dry run that gave it.
+    fn orgs_check_preview(&self, route: &str, body: &Obj, principals: Option<&[String]>) -> R<bool> {
+        if m::flag(body.get("dry_run"), "dry_run")? {
+            return Ok(true);
+        }
+        let sent = match body.get("preview") {
+            None | Some(Value::Null) => return bad(op::ORG_PREVIEW_REQUIRED),
+            Some(Value::String(s)) if s.len() == 64 && s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) => s.clone(),
+            Some(_) => return bad("preview must be 64 lower-case hex digits"),
+        };
+        if self.orgs_preview(route, body, principals)? != sent {
+            return Err(orgs_conflict(op::ORG_PREVIEW_CHANGED, Vec::new()));
+        }
+        Ok(false)
+    }
+
+    /// Applies `change` to the `orgs` part and measures it: the bridges whose state changes and how many people's
+    /// effective org changed. With `keep` false the part is restored (a dry run's effects).
+    fn orgs_try(&mut self, keep: bool, change: impl FnOnce(&mut OrgsPart)) -> OrgsEffects {
+        let saved = self.orgs.clone();
+        let people = self.orgs_people();
+        let before = self.orgs_now(&people);
+        let links_before = self.bridge_states();
+        let mut part = self.orgs_view();
+        change(&mut part);
+        self.orgs = Some(part);
+        let links_after = self.bridge_states();
+        let bridges = self.bridge_effects(&links_before, &links_after);
+        let counts = Self::orgs_counts(&self.orgs_rows());
+        if keep {
+            let n = self.orgs_announce(&people, &before, true);
+            self.dirty = true;
+            return (bridges, n, counts);
+        }
+        let n = people.iter().zip(&before).filter(|(p, b)| self.effective_org(p) != **b).count();
+        self.orgs = saved;
+        (bridges, n, counts)
+    }
+
+    /// 3.1 `counts`: open and resolved rows.
+    fn orgs_counts(rows: &[Obj]) -> Value {
+        let resolved = rows.iter().filter(|r| r.get("state").and_then(Value::as_str) == Some("resolved")).count();
+        Value::Object(obj([("open", Value::from(rows.len() - resolved)), ("resolved", Value::from(resolved))]))
+    }
+
+    /// 3.1 (the caller checked the admin): the inventory page after `after` (by UTF-8 bytes) of `limit` rows ("" for
+    /// 500; 1 to 1000), the counts over every row, and the unpaged ids, connectors, settings, clients and blockers.
+    fn orgs_inventory(&self, after: &str, limit: &str, minimums: &Obj) -> R<Obj> {
+        if self.orgs_retired() {
+            return Err(orgs_conflict(op::ORG_ALREADY_RETIRED, Vec::new()));
+        }
+        let limit = if limit.is_empty() {
+            500
+        } else {
+            limit.parse::<usize>().ok().filter(|n| (1..=1000).contains(n)).ok_or_else(|| E::Bad("limit must be 1 to 1000".into()))?
+        };
+        let rows = self.orgs_rows();
+        let blockers = self.orgs_blockers(&rows, minimums);
+        let connectors_set = self.orgs_connectors();
+        let (connectors, base_keys) = self.bridge_inventory();
+        let o = self.orgs_view();
+        let page: Vec<Value> = rows.iter().filter(|r| pj::text_of(r, "principal").as_bytes() > after.as_bytes()).take(limit).cloned().map(Value::Object).collect();
+        let mut clients: Obj = ["hub", "ios", "android"].iter().map(|app| (app.to_string(), Value::from(minimums.get(*app).map(pj::py_str).unwrap_or_default()))).collect();
+        clients.insert("needed".into(), Value::from(op::ORG_SIGNED_CLIENTS[0].1));
+        Ok(obj([
+            ("stage", Value::from(o.stage.clone())),
+            ("since", Value::from(o.since)),
+            ("rows", Value::Array(page)),
+            ("counts", Self::orgs_counts(&rows)),
+            ("ids", Value::Array(self.orgs_ids(&connectors_set))),
+            ("connectors", Value::Array(connectors)),
+            ("settings", Value::Object(obj([("organizations", Value::Bool(!self.organizations.is_empty())), ("bridge_policies", Value::from(base_keys))]))),
+            ("clients", Value::Object(clients)),
+            ("blockers", Value::from(blockers)),
+        ]))
+    }
+
+    /// 3.3, 3.6 and P11: an admin's typed label (`id`, None for taking a person out): 403 after retirement, 400 for a
+    /// dropped id; otherwise the person's row reopens (out of `resolved`).
+    fn orgs_admin_edit(&mut self, principal: &str, id: Option<&str>) -> R<()> {
+        if self.orgs_retired() {
+            return forbidden(op::ORG_LABELS_RETIRED);
+        }
+        if let Some(id) = id.filter(|id| self.org_dropped(id)) {
+            return bad(format!("{id} was dropped; use another organization id."));
+        }
+        if self.orgs.as_mut().is_some_and(|o| o.resolved.shift_remove(principal).is_some()) {
+            self.dirty = true;
+        }
+        Ok(())
+    }
+
+    /// 3.2 (the caller checked the admin): the answer and, for an apply, how many principals changed. `use_signed`
+    /// resolves each open named principal (others ignored), refused while an open principal's typed id (neither mapped
+    /// nor a signed org id) keys bridge or contact card settings or a `partners` entry; `reopen` takes named
+    /// principals out of `resolved`, refused when a kept entry's id was dropped.
+    fn orgs_resolve(&mut self, body: &Obj, by: &str, now: i64) -> R<(Obj, Option<usize>)> {
+        if self.orgs_retired() {
+            return Err(orgs_conflict(op::ORG_ALREADY_RETIRED, Vec::new()));
+        }
+        let action = match body.get("action").and_then(Value::as_str) {
+            Some(a @ ("use_signed" | "reopen")) => a.to_string(),
+            _ => return bad("action must be use_signed or reopen"),
+        };
+        let principals: Vec<String> = match body.get("principals").and_then(Value::as_array) {
+            Some(a) if (1..=1000).contains(&a.len()) && a.iter().all(Value::is_string) => {
+                let mut out: Vec<String> = Vec::new();
+                for p in a.iter().filter_map(Value::as_str) {
+                    if !out.iter().any(|x| x == p) {
+                        out.push(p.to_string());
+                    }
+                }
+                out
+            }
+            _ => return bad("principals must list 1 to 1000 people"),
+        };
+        let dry = self.orgs_check_preview("resolve", body, Some(&principals))?;
+        let preview = self.orgs_preview("resolve", body, Some(&principals))?;
+        let o = self.orgs_view();
+        let connectors = self.orgs_connectors();
+        let mut targets: Vec<(String, Value)> = Vec::new();
+        for p in &principals {
+            if action == "reopen" {
+                let Some(rec) = o.resolved.get(p) else { continue };
+                let was = rec.get("was").and_then(|w| w.get("id")).and_then(Value::as_str).unwrap_or_default();
+                if !was.is_empty() && self.org_dropped(was) {
+                    return Err(orgs_conflict(&format!("{was} was dropped, so {p} cannot be reopened."), Vec::new()));
+                }
+                targets.push((p.clone(), Value::Null));
+                continue;
+            }
+            let Some(row) = self.orgs_row(&o, p, &connectors).filter(|r| r.get("state").and_then(Value::as_str) != Some("resolved")) else { continue };
+            if let Some(id) = row.get("typed").and_then(|t| t.get("id")).and_then(Value::as_str) {
+                if !o.ids.contains_key(id) && !self.is_signed_org(id) && self.bridge_org_refs(id) {
+                    return Err(orgs_conflict(&format!("Map {id}'s bridge settings to a signed organization first."), Vec::new()));
+                }
+            }
+            targets.push((p.clone(), row.get("typed").cloned().unwrap_or(Value::Null)));
+        }
+        let n = targets.len();
+        let use_signed = action == "use_signed";
+        let by = by.to_string();
+        let (bridges, presence, counts) = self.orgs_try(!dry, move |part| {
+            for (p, was) in targets {
+                if use_signed {
+                    part.resolved.insert(p, Value::Object(obj([("by", Value::from(by.clone())), ("at", Value::from(now)), ("was", was)])));
+                } else {
+                    part.resolved.shift_remove(&p);
+                }
+            }
+        });
+        let effects = obj([("bridges", Value::Array(bridges)), ("presence", Value::from(presence))]);
+        let out = obj([("ok", Value::Bool(true)), ("resolved", Value::from(n)), ("counts", counts), ("effects", Value::Object(effects)), ("preview", Value::from(preview))]);
+        Ok((out, (!dry).then_some(n)))
+    }
+
+    /// 3.3 (the caller checked the admin): the answer and, for an apply, `(typed, signed or "-")` for the log line.
+    fn orgs_map(&mut self, body: &Obj, by: &str) -> R<(Obj, Option<(String, String)>)> {
+        if self.orgs_retired() {
+            return Err(orgs_conflict(op::ORG_ALREADY_RETIRED, Vec::new()));
+        }
+        let typed = match body.get("typed").and_then(Value::as_str) {
+            Some(t) if !t.is_empty() => t.to_string(),
+            _ => return bad("typed must name an organization id"),
+        };
+        // only an explicit null drops an id (cannot be undone); a missing or malformed `signed` changes nothing
+        match body.get("signed") {
+            None => return bad("say the signed organization (signed), or null to drop the id"),
+            Some(Value::Null | Value::String(_)) => {}
+            Some(_) => return bad("signed must be an organization id or null"),
+        }
+        if self.org_dropped(&typed) {
+            return Err(orgs_conflict(&format!("{typed} was dropped."), Vec::new()));
+        }
+        if let Some(to) = self.org_mapped(&typed) {
+            let label = self.org_book.held.get(&to).map(|h| h.label.clone()).unwrap_or(to);
+            return Err(orgs_conflict(&format!("{typed} is already mapped to {label}."), Vec::new()));
+        }
+        let typed_here = self.typed_principals().iter().any(|p| matches!(self.typed_raw(p), Some(Some((id, _))) if id == typed));
+        if !typed_here && !self.bridge_typed_ids().contains(&typed) {
+            return bad(format!("{typed} is not an organization id on this relay."));
+        }
+        let signed = match body.get("signed") {
+            Some(Value::Null) => None,
+            Some(Value::String(s)) if self.is_signed_org(s) => {
+                let label = self.org_book.held.get(s).map(|h| h.label.clone()).unwrap_or_else(|| s.clone());
+                Some((s.clone(), label))
+            }
+            v => return bad(format!("{} is not an organization of the signer policy.", v.map(pj::py_str).unwrap_or_default())),
+        };
+        if signed.is_none() && self.is_signed_org(&typed) {
+            return Err(orgs_conflict(&format!("{typed} is a signed organization; it cannot be dropped."), Vec::new()));
+        }
+        let dry = self.orgs_check_preview("map", body, None)?;
+        let preview = self.orgs_preview("map", body, None)?;
+        let to = signed.as_ref().map(|(s, l)| (s.as_str(), l.as_str()));
+        let effects = self.bridge_map_plan(&typed, to).map_err(|(status, b)| {
+            let error = pj::s(&b, "error");
+            if status == 409 {
+                let blockers = b.get("blockers").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default();
+                orgs_conflict(&error, blockers)
+            } else {
+                E::Bad(error)
+            }
+        })?;
+        let out = obj([("ok", Value::Bool(true)), ("effects", Value::Object(effects)), ("preview", Value::from(preview))]);
+        if dry {
+            return Ok((out, None));
+        }
+        // ids and dropped first: the re-check at the end of the bridge move reads the new effective orgs
+        let people = self.orgs_people();
+        let before = self.orgs_now(&people);
+        let mut part = self.orgs_view();
+        match &signed {
+            Some((s, _)) => {
+                part.ids.insert(typed.clone(), s.clone());
+            }
+            None => {
+                part.dropped.push(typed.clone());
+                part.dropped.sort();
+                part.dropped.dedup();
+            }
+        }
+        self.orgs = Some(part);
+        self.dirty = true;
+        self.bridge_map_apply(&typed, to, by);
+        self.orgs_announce(&people, &before, false);
+        Ok((out, Some((typed, signed.map(|(s, _)| s).unwrap_or_else(|| "-".into())))))
+    }
+
+    /// 3.6 (the caller checked the admin): 409 `{error, blockers}` while any blocker holds; else stage `signed` for
+    /// good, `org_edits` and the migration data deleted, presence where an effective org changed, one bridge re-check.
+    fn orgs_retire(&mut self, minimums: &Obj, now: i64) -> R<Obj> {
+        if self.orgs_retired() {
+            return Err(orgs_conflict(op::ORG_ALREADY_RETIRED, Vec::new()));
+        }
+        let rows = self.orgs_rows();
+        let blockers = self.orgs_blockers(&rows, minimums);
+        if let Some(first) = blockers.first() {
+            return Err(orgs_conflict(&first.clone(), blockers));
+        }
+        let people = self.orgs_people();
+        let before = self.orgs_now(&people);
+        let since = self.orgs.as_ref().map(|o| o.since).unwrap_or(now);
+        self.orgs = Some(OrgsPart::signed(since, now));
+        self.org_edits.clear();
+        self.dirty = true;
+        self.orgs_announce(&people, &before, true);
+        Ok(obj([("ok", Value::Bool(true)), ("stage", Value::from("signed")), ("retired_at", Value::from(now))]))
+    }
+}
+
+/// A 409 of the migration routes (3.2 to 3.6): `{error, blockers}` when there are blockers, `{error}` for a single
+/// refusal (as the Python relay answers).
+fn orgs_conflict(words: &str, blockers: Vec<String>) -> E {
+    if blockers.is_empty() {
+        return E::Conflict(words.to_string());
+    }
+    E::ConflictInfo(words.to_string(), obj([("blockers", Value::from(blockers))]))
+}
+
+/// A typed entry as the preview's `typed` holds it: `{id, label}` or null.
+fn typed_value(e: Option<(String, String)>) -> Value {
+    match e {
+        Some((id, label)) => Value::Object(obj([("id", Value::from(id)), ("label", Value::from(label))])),
+        None => Value::Null,
+    }
 }
 
 /// _empty_stage. `spotlight`: the peer everyone sees large ("" for none); `cohosts`: the co-organizers' principals.
@@ -1134,16 +1818,171 @@ impl State {
         self.peers.get(id).map(|p| self.member(p)).unwrap_or_default()
     }
 
-    /// _org: this person's organization {id, label} (an admin's change over relay.json), null when none.
-    fn org(&self, principal: &str) -> Value {
+    // ── FE-1p: the effective org (docs/fe/contract-fe1p.md 2.3, 2.4) ──
+
+    /// The typed entry of a principal (an admin's change over relay.json): None absent, Some(None) a `null` edit,
+    /// Some(Some((id, label))) a typed label. A label whose id is in `dropped` counts as absent (3.3).
+    fn typed_entry(&self, principal: &str) -> Option<Option<(String, String)>> {
+        let entry = self.typed_raw(principal)?;
+        match entry {
+            Some((id, _)) if self.org_dropped(&id) => None,
+            e => Some(e),
+        }
+    }
+
+    /// `typed_entry` with dropped ids kept (the record of `resolved.was` and the preview's `typed`).
+    fn typed_raw(&self, principal: &str) -> Option<Option<(String, String)>> {
         let entry = match self.org_edits.get(principal) {
-            Some(e) => Some(e),
-            None => self.organizations.get(principal),
+            Some(e) => e,
+            None => self.organizations.get(principal)?,
         };
-        match entry.and_then(Value::as_object) {
-            Some(o) => Value::Object(obj([("id", o.get("id").cloned().unwrap_or(Value::Null)), ("label", o.get("label").cloned().unwrap_or(Value::Null))])),
+        Some(entry.as_object().map(|o| (pj::text_of(o, "id"), pj::text_of(o, "label"))))
+    }
+
+    /// The stage of the `orgs` part (`migrating` before it is made).
+    fn orgs_stage(&self) -> &str {
+        self.orgs.as_ref().map(|o| o.stage.as_str()).unwrap_or("migrating")
+    }
+
+    fn orgs_retired(&self) -> bool {
+        self.orgs_stage() == "signed"
+    }
+
+    /// `effective_org` (2.3) as `(id, label, signed)`.
+    fn effective(&self, principal: &str) -> Option<(String, String, bool)> {
+        let signed = || self.org_book.signed_org(principal).map(|s| (s.id, s.label, true));
+        let Some(o) = self.orgs.as_ref() else {
+            return match self.typed_entry(principal) {
+                Some(Some((id, label))) => Some((id, label, false)),
+                Some(None) => None,
+                None => signed(),
+            };
+        };
+        if o.stage == "signed" || o.resolved.contains_key(principal) {
+            return signed();
+        }
+        match self.typed_entry(principal) {
+            Some(Some((id, label))) => Some((o.ids.get(&id).cloned().unwrap_or(id), label, false)),
+            Some(None) => None,
+            None if o.baseline.binary_search_by(|b| b.as_str().cmp(principal)).is_ok() => None,
+            None => signed(),
+        }
+    }
+
+    /// effective_org: this person's organization as people-facing answers carry it, `{id, label, signed}` (2.4), null
+    /// when none.
+    pub(crate) fn effective_org(&self, principal: &str) -> Value {
+        match self.effective(principal) {
+            Some((id, label, signed)) => Value::Object(obj([("id", Value::from(id)), ("label", Value::from(label)), ("signed", Value::Bool(signed))])),
             None => Value::Null,
         }
+    }
+
+    /// The effective org's id ("" when none).
+    pub(crate) fn effective_org_id(&self, principal: &str) -> String {
+        self.effective(principal).map(|e| e.0).unwrap_or_default()
+    }
+
+    /// The effective org as connector-facing objects carry it, `{id, label}` exactly (2.4), null when none.
+    pub(crate) fn effective_org_plain(&self, principal: &str) -> Value {
+        match self.effective(principal) {
+            Some((id, label, _)) => Value::Object(obj([("id", Value::from(id)), ("label", Value::from(label))])),
+            None => Value::Null,
+        }
+    }
+
+    /// The signed id a typed id is mapped to while migrating (3.3 step 6), else the id itself.
+    pub(crate) fn org_alias(&self, typed: &str) -> String {
+        match self.orgs.as_ref() {
+            Some(o) if o.stage == "migrating" => o.ids.get(typed).cloned().unwrap_or_else(|| typed.to_string()),
+            _ => typed.to_string(),
+        }
+    }
+
+    /// The signed id a typed id is mapped to (3.3), while migrating.
+    pub(crate) fn org_mapped(&self, typed: &str) -> Option<String> {
+        self.orgs.as_ref().filter(|o| o.stage == "migrating").and_then(|o| o.ids.get(typed).cloned())
+    }
+
+    /// The typed ids mapped to the signed id `signed`, sorted by UTF-8 bytes (the merge refusal's `<other>`, 3.3).
+    pub(crate) fn org_ids_to(&self, signed: &str) -> Vec<String> {
+        let mut out: Vec<String> = self.orgs.iter().flat_map(|o| o.ids.iter()).filter(|(_, s)| *s == signed).map(|(t, _)| t.clone()).collect();
+        out.sort();
+        out
+    }
+
+    /// The id was dropped with `signed: null` (3.3).
+    pub(crate) fn org_dropped(&self, id: &str) -> bool {
+        self.orgs.as_ref().is_some_and(|o| o.dropped.iter().any(|d| d == id))
+    }
+
+    /// People whose typed entry (not resolved, not dropped) has the id `typed` (3.3 blocker 1).
+    pub(crate) fn typed_open_count(&self, typed: &str) -> usize {
+        self.typed_principals()
+            .into_iter()
+            .filter(|p| !self.orgs.as_ref().is_some_and(|o| o.resolved.contains_key(p)))
+            .filter(|p| matches!(self.typed_entry(p), Some(Some((id, _))) if id == typed))
+            .count()
+    }
+
+    /// Every principal with a typed entry (relay.json or an edit), sorted.
+    fn typed_principals(&self) -> Vec<String> {
+        let mut out: Vec<String> = self.organizations.keys().chain(self.org_edits.keys()).cloned().collect();
+        out.sort();
+        out.dedup();
+        out
+    }
+
+    /// The signed org of a principal (2.1): `(id, label, seq)`.
+    pub(crate) fn signed_org_of(&self, principal: &str) -> Option<(String, String, i64)> {
+        self.org_book.signed_org(principal).map(|s| (s.id, s.label, s.seq))
+    }
+
+    /// The id is an org of the current signer policy.
+    pub(crate) fn is_signed_org(&self, id: &str) -> bool {
+        self.org_book.terms.org_domains.contains_key(id)
+    }
+
+    /// 4.4 read-only: `EXTERNAL_READ_ONLY` words while a conversation of `kind` (`channel_private`, `channel_public`,
+    /// `group`, `dm`) with these members holds a pair a policy forbids; None: writable.
+    pub(crate) fn read_only_words(&self, kind: &str, members: &[String]) -> Option<String> {
+        self.org_book.read_only(Some(kind), members)
+    }
+
+    /// 4.4 join points: the 403 words when `joiner` may not join a conversation of `kind` with `members`.
+    pub(crate) fn sharing_join_refusal(&self, kind: &str, members: &[String], joiner: &str) -> Option<String> {
+        self.org_book.conversation_refusal(Some(kind), members, joiner)
+    }
+
+    /// 4.4 meetings: the 403 words when either the host's (organizer's or stage host's) org or the joiner's own org
+    /// refuses the other side.
+    pub(crate) fn meeting_refusal(&self, host: &str, joiner: &str) -> Option<String> {
+        self.org_book.meeting_refusal(host, joiner)
+    }
+
+    /// Tests: the relay is migrating with no baseline (typed entries keep rule 3).
+    #[cfg(test)]
+    pub(crate) fn orgs_test_migrating(&mut self) {
+        self.orgs = Some(OrgsPart::migrating(1_796_100_000, Vec::new()));
+    }
+
+    /// Tests: a signer policy assigning `domains` (domain, org) and held policies (org, label, `sharing` or null; seq
+    /// 1) in place of the policy store's.
+    #[cfg(test)]
+    pub(crate) fn orgs_test_signed(&mut self, domains: &[(&str, &str)], policies: &[(&str, &str, Value)]) {
+        let mut book = op::OrgBook::default();
+        for (domain, org) in domains {
+            book.terms.org_domains.entry(org.to_string()).or_default().push(domain.to_string());
+        }
+        for (org, label, sharing) in policies {
+            let mut p = obj([("org", Value::from(*org)), ("label", Value::from(*label)), ("seq", Value::from(1))]);
+            if !sharing.is_null() {
+                p.insert("sharing".into(), sharing.clone());
+            }
+            book.hold(&p);
+        }
+        self.org_book = book;
+        self.org_book_test = true;
     }
 
     /// _status_of: the person's status, null when automatic or once its `until` passed.
@@ -1155,7 +1994,7 @@ impl State {
     /// _person: a room peer as join answers, join events and the stage name it ({peer, name, principal, org}, plus
     /// `guest: true`, `email` and `email_verified` for a web guest).
     fn person(&self, p: &Peer) -> Obj {
-        let mut out = with(&p.public(), obj([("org", self.org(&p.who.principal))]));
+        let mut out = with(&p.public(), obj([("org", self.effective_org(&p.who.principal))]));
         if p.who.guest {
             let rec = self.guests.rec.get(&guests::guest_id(&p.who.principal));
             out.insert("guest".into(), Value::Bool(true));
@@ -1178,7 +2017,7 @@ impl State {
             ("online", Value::Bool(state.0)),
             ("room", Value::from(state.1.clone())),
             ("devices", Self::devices_value(&state.2)),
-            ("org", self.org(principal)),
+            ("org", self.effective_org(principal)),
             ("status", self.status_of(principal)),
             ("presence", Value::from(state.3)),
             ("mobile", Value::Bool(state.4)),
@@ -1243,8 +2082,55 @@ impl State {
         view
     }
 
+    /// FE-1p 4.4: whose org the meeting's side of the check reads: the organizer of the scheduled meeting held in the
+    /// room, else the stage host ("" for an empty room with no organizer).
+    fn meeting_host(&self, room: &str) -> String {
+        let organizer = as_obj(self.meetings.get(room))
+            .filter(|m| !pj::truthy(m.get("canceled")))
+            .and_then(|m| m.get("organizer"))
+            .and_then(|o| o.get("principal"))
+            .and_then(Value::as_str)
+            .filter(|p| !p.is_empty());
+        match organizer {
+            Some(p) => p.to_string(),
+            None => self.stage_host(room).and_then(|h| self.peers.get(&h)).filter(|p| !p.who.guest).map(|p| p.who.principal.clone()).unwrap_or_default(),
+        }
+    }
+
+    /// FE-1p 4.4: in a room with no organizer the stage host may pass to someone of another org: every seat either side
+    /// refuses leaves the room, told `removed` with the `EXTERNAL_MEETING_REFUSED` words as `why` (guests, connectors and
+    /// the host itself are not checked).
+    fn meeting_recheck(&mut self, room: &str) {
+        if !self.org_book.held.values().any(|h| h.sharing.is_some()) {
+            return;
+        }
+        let organized = as_obj(self.meetings.get(room)).is_some_and(|m| !pj::truthy(m.get("canceled")) && m.get("organizer").and_then(|o| o.get("principal")).and_then(Value::as_str).is_some_and(|p| !p.is_empty()));
+        let host = self.meeting_host(room);
+        if organized || host.is_empty() {
+            return;
+        }
+        let refused: Vec<(String, String)> = self
+            .peers
+            .values()
+            .filter(|p| p.room == room && !p.who.guest && !p.who.connector && p.who.principal != host)
+            .filter_map(|p| self.meeting_refusal(&host, &p.who.principal).map(|w| (p.peer_id.clone(), w)))
+            .collect();
+        for (id, words) in refused {
+            if !self.peers.contains_key(&id) {
+                continue;
+            }
+            // the guests removal shape (WA-1): `why` holds the reason
+            self.push_peer(&id, obj([("type", Value::from("removed")), ("by", Value::from("")), ("name", Value::from("")), ("why", Value::from(words))]));
+            let t = &self.peers[id.as_str()];
+            let moved = Moved { principal: t.who.principal.clone(), event: t.events.back().map(Queued::answer).unwrap_or_default(), at: pj::mono() };
+            self.moved.insert(id.clone(), moved);
+            self.drop_peer(&id, "removed", true, true, &host);
+        }
+    }
+
     /// _stage_event.
     fn stage_event(&mut self, room: &str, why: &str, by: &str, skip: Option<&str>) {
+        self.meeting_recheck(room);
         self.pa_attend_roles(room);
         self.onc_note_host(room);
         let event = obj([("type", Value::from("stage")), ("room", Value::from(room)), ("stage", self.stage_view_ext(room)), ("why", Value::from(why)), ("by", Value::from(by))]);
@@ -1665,7 +2551,7 @@ impl State {
         let busy = self.pr_meeting_people(now);
         for (principal, e) in out.iter_mut() {
             e.insert("devices".into(), Self::devices_value(&Self::devices_from(ix.peers(principal), ix.sessions(principal))));
-            e.insert("org".into(), self.org(principal));
+            e.insert("org".into(), self.effective_org(principal));
             e.insert("status".into(), self.status_of(principal));
             let (presence, mobile) = self.presence_from(principal, pj::now(), ix.peers(principal), ix.sessions(principal));
             e.insert("presence".into(), Value::from(presence));
@@ -1740,8 +2626,8 @@ impl State {
 
     /// _recording_owner: the organization the issuer names for this principal, else the person.
     fn recording_owner(&self, who: &Identity) -> Obj {
-        if let Value::Object(org) = self.org(&who.principal) {
-            return obj([("kind", Value::from("organization")), ("id", Value::from(pj::text_of(&org, "id"))), ("label", Value::from(pj::text_of(&org, "label")))]);
+        if let Some((id, label, _)) = self.effective(&who.principal) {
+            return obj([("kind", Value::from("organization")), ("id", Value::from(id)), ("label", Value::from(label))]);
         }
         obj([("kind", Value::from("individual")), ("id", Value::from(who.principal.clone())), ("label", Value::from(who.name.clone()))])
     }
@@ -2001,7 +2887,7 @@ impl State {
     /// state.json as a value: the part of a save that needs the lock (`Hub::save_synced` makes the text after
     /// releasing it).
     fn snapshot_value(&self) -> Value {
-        Value::Object(obj([
+        let mut out = obj([
             ("v", Value::from(2)),
             ("directory", Value::Object(self.directory.clone())),
             ("dms", lines_value(&self.dms)),
@@ -2028,7 +2914,11 @@ impl State {
             ("attendance", Value::Object(self.attendance.clone())),
             ("push_tokens", Value::Object(self.push_tokens.clone())),
             ("ext", Value::Object(self.pr_ext())),
-        ]))
+        ]);
+        if let Some(o) = &self.orgs {
+            out.insert("orgs".into(), o.to_value(true));
+        }
+        Value::Object(out)
     }
 
     fn drop_matching(&mut self, wanted: &HashSet<String>) -> i64 {
@@ -2442,6 +3332,10 @@ impl Hub {
             recording_enabled: true,
             organizations: Obj::new(),
             org_edits: Obj::new(),
+            orgs: None,
+            org_book: op::OrgBook::default(),
+            #[cfg(test)]
+            org_book_test: false,
             statuses: Obj::new(),
             receipts: journal::KeptObj::default(),
             stages: HashMap::new(),
@@ -2574,6 +3468,8 @@ impl Hub {
                 Err(_) => log_warn(&format!("state file: organization of {principal} unreadable; ignored")),
             }
         }
+        // FE-1p 2.3: the migration part (made by orgs_start when absent)
+        st.orgs = raw.get("orgs").and_then(OrgsPart::from_value);
         for (principal, row) in section("status") {
             let Some(row) = row.as_object() else { continue };
             if let Ok(Some(mut found)) = status(row.get("state"), row.get("text")) {
@@ -3021,6 +3917,12 @@ impl Hub {
         let proof = ext.get("session").and_then(Value::as_str).unwrap_or("");
         st.check_copy(who, address, proof)?;
         let joined_session = st.proven_session(who, proof);
+        // FE-1p 4.4: the organizer's (or stage host's) org and the joiner's own org, before the lobby; guests follow WA-1
+        if !who.guest {
+            if let Some(words) = st.meeting_refusal(&st.meeting_host(room), &who.principal) {
+                return forbidden(words);
+            }
+        }
         st.wave3_may_join(room, who, ext)?;
         let mine: Vec<String> = st.peers.values().filter(|p| p.who.principal == who.principal && p.room == room).map(|p| p.peer_id.clone()).collect();
         let cap = st.wave3_cap(room);
@@ -3342,6 +4244,8 @@ impl Hub {
         let room = st.peers[peer_id].room.clone();
         // otherwise the call's chat is end-to-end encrypted (ce_post)
         st.ce_plain(Some(&room), None)?;
+        // FE-1p 4.4: no new line while the call holds a pair a sharing policy forbids (meet_channels.rs)
+        st.room_read_only(&room)?;
         let now = pj::now();
         let mut line = obj([
             ("type", Value::from("chat")),
@@ -3350,7 +4254,7 @@ impl Hub {
             ("from", Value::from(peer_id)),
             ("name", Value::from(who.name.clone())),
             ("principal", Value::from(who.principal.clone())),
-            ("org", st.org(&who.principal)),
+            ("org", st.effective_org(&who.principal)),
             ("text", Value::from(text)),
             ("ts", f(now)),
             ("rts", Value::from((now * 1000.0) as i64)),
@@ -3493,6 +4397,10 @@ impl Hub {
         let r = (|| -> R<(Obj, bool)> {
             let c = Self::conversation(&st, who, scope, peer.as_deref(), session.as_deref(), with_.as_deref(), channel.as_deref(), !delete)?;
             st.ce_plain_in(&c)?;
+            // FE-1p 4.4: a read-only conversation refuses edits (deleting stays allowed)
+            if !delete {
+                st.conv_read_only(who, &c)?;
+            }
             let i = Self::scoped_index(&st, who, &c, id)?;
             let is_admin = st.admins.contains(&who.principal);
             let list = Self::conv_list_mut(&mut st, who, &c).expect("the message's conversation");
@@ -3564,6 +4472,7 @@ impl Hub {
         let mut st = self.st.lock();
         let r = (|| -> R<Obj> {
             let c = Self::conversation(&st, who, scope, peer.as_deref(), session.as_deref(), with_.as_deref(), channel.as_deref(), true)?;
+            st.conv_read_only(who, &c)?; // FE-1p 4.4
             let key = (who.principal.clone(), match &c {
                 Conv::Room { room, .. } => format!("room {room}"),
                 Conv::Channel(cid) => format!("channel {cid}"),
@@ -4343,7 +5252,7 @@ impl Hub {
                 reply = obj([("session", reply["session"].clone()), ("you", reply["you"].clone())]);
             }
             // meet_contact.rs: the viewer's organization decides whose cards it sees
-            let org = st.org(&who.principal).get("id").and_then(Value::as_str).unwrap_or_default().to_string();
+            let org = st.effective_org_id(&who.principal);
             let lists = snap.filter(|_| reply.contains_key("people")).map(|s| {
                 let since = st.people.since(&s, &org, people_since);
                 reply.insert("people_version".into(), Value::from(st.people.version_for(&s, &org)));
@@ -4582,6 +5491,7 @@ impl Hub {
                 let c = Self::conversation(&st, who, scope, peer.as_deref(), session.as_deref(), with_.as_deref(), channel.as_deref(), true)?;
                 let Conv::Channel(cid) = &c else { return bad(SCOPE_ERROR) };
                 st.ce_plain(None, Some(cid))?;
+                st.conv_read_only(who, &c)?; // FE-1p 4.4
                 let i = Self::scoped_index(&st, who, &c, id)?;
                 let target = &mut st.channel_msgs.get_mut(cid).expect("the message's channel")[i];
                 let on = Self::toggle(target, emoji.as_str(), &who.principal)?;
@@ -4645,21 +5555,34 @@ impl Hub {
     }
 
     /// _org_list: `{members: [{id, label, principal, name}], organizations: [{id, label, contact_card}]}` (the reference
-    /// relay has no `contact_card`).
+    /// relay has no `contact_card`). FE-1p: each member's effective org; after retirement (3.6) the directory's
+    /// principals with a signed org and the signer policy's orgs with their labels.
     fn org_list(st: &State) -> Obj {
-        let mut principals: Vec<&String> = st.organizations.keys().chain(st.org_edits.keys()).collect();
-        principals.sort();
-        principals.dedup();
+        let retired = st.orgs_retired();
+        let principals: Vec<String> = if retired {
+            let mut all: Vec<String> = st.directory.keys().cloned().collect();
+            all.sort();
+            all
+        } else {
+            st.typed_principals()
+        };
         let mut members: Vec<Value> = Vec::new();
         let mut known: Vec<(String, String)> = Vec::new();
+        if retired {
+            for id in st.org_book.terms.org_domains.keys() {
+                let label = st.org_book.held.get(id).map(|h| h.label.clone()).unwrap_or_else(|| id.clone());
+                known.push((id.clone(), label));
+            }
+        }
         for principal in principals {
-            let Value::Object(org) = st.org(principal) else { continue };
-            let name = st.directory.get(principal).and_then(Value::as_object).map(|e| pj::s(e, "name")).unwrap_or_default();
+            let Value::Object(org) = st.effective_org_plain(&principal) else { continue };
+            let name = st.directory.get(&principal).and_then(Value::as_object).map(|e| pj::s(e, "name")).unwrap_or_default();
             let pair = (pj::text_of(&org, "id"), pj::text_of(&org, "label"));
             if !known.contains(&pair) {
                 known.push(pair);
             }
-            members.push(Value::Object(with(&org, obj([("principal", Value::from(principal.clone())), ("name", Value::from(if name.is_empty() { principal.clone() } else { name }))]))));
+            let name = if name.is_empty() { principal.clone() } else { name };
+            members.push(Value::Object(with(&org, obj([("principal", Value::from(principal)), ("name", Value::from(name))]))));
         }
         known.sort();
         let organizations: Vec<Value> = known
@@ -4687,6 +5610,10 @@ impl Hub {
         let mut st = self.st.lock();
         let r = (|| -> R<(Obj, String, Option<Obj>)> {
             st.check_admin(session, who)?;
+            // FE-1p 3.6: no typed label after retirement
+            if st.orgs_retired() {
+                return forbidden(op::ORG_LABELS_RETIRED);
+            }
             let principal = m::principal(principal);
             if principal.is_empty() {
                 return bad("name the person (principal)");
@@ -4698,7 +5625,9 @@ impl Hub {
                 let owner = Value::Object(obj([("id", Value::from(org_field(id, "id")?)), ("label", Value::from(org_field(label, "label")?))]));
                 Some(m::org_entry(&principal, &owner)?)
             };
-            let before = st.org(&principal);
+            let before = st.effective_org(&principal);
+            // FE-1p 3.3 and P11: a dropped id stays dropped; a new typed label reopens the person's row
+            st.orgs_admin_edit(&principal, entry.as_ref().map(|e| e.get("id").and_then(Value::as_str).unwrap_or_default()))?;
             let base = st.organizations.get(&principal).and_then(Value::as_object).cloned();
             if entry == base {
                 st.org_edits.shift_remove(&principal);
@@ -4708,7 +5637,7 @@ impl Hub {
             st.dirty = true;
             // SC-1a: the organization decides contact cards in hello's shared people lists
             st.people_changed();
-            if st.org(&principal) != before {
+            if st.effective_org(&principal) != before {
                 st.tell_presence(&principal);
                 st.bridge_recheck("relay", None, None);
             }
@@ -4719,6 +5648,86 @@ impl Hub {
         let (out, principal, entry) = r?;
         let org = entry.map(|e| pj::text_of(&e, "id")).unwrap_or_else(|| "-".into());
         log_info(&format!("organization principal={principal} by={} org={}", who.principal, kv(&org)));
+        Ok(out)
+    }
+
+    // ── FE-1p: the six stages (docs/fe/contract-fe1p.md 2.3, 3) ──
+
+    /// FE-1p 2.3: at start, after relay.json `organizations` and the policy store's settings: the org book, the `orgs`
+    /// part made once (`baseline`; stage `signed` at once for a relay with no typed entry), and the start refusal of a
+    /// retired relay whose relay.json still lists `organizations` (3.6).
+    pub fn orgs_start(&self) -> Result<(), String> {
+        let mut guard = self.st.lock();
+        let st = &mut *guard;
+        st.org_book = st.orgs_book_build();
+        match st.orgs.as_ref().map(|o| o.stage.as_str()) {
+            Some("signed") if !st.organizations.is_empty() => return Err(op::ORGANIZATIONS_RETIRED_SETTING.into()),
+            Some(_) => {}
+            None => {
+                let part = st.orgs_first(pj::now() as i64);
+                log_info(&format!("orgs stage={} baseline={}", part.stage, part.baseline.len()));
+                st.orgs = Some(part);
+                st.dirty = true;
+            }
+        }
+        let services = st.org_book.terms.sso_services.clone();
+        if st.orgs.as_mut().is_some_and(|o| o.sso_prune(&services)) {
+            st.dirty = true;
+        }
+        Ok(())
+    }
+
+    /// `GET /v1/admin/organizations/inventory?session=&after=&limit=` (3.1): rows sorted by principal after `after`,
+    /// at most `limit` (1 to 1000, default 500), with the counts, ids, connectors, settings, clients and blockers.
+    pub fn admin_org_inventory(&self, session: &str, who: &Identity, after: &str, limit: &str) -> R<Obj> {
+        let st = self.st.lock();
+        st.check_admin(session, who)?;
+        let minimums = st.orgs_minimums();
+        st.orgs_inventory(after, limit, &minimums)
+    }
+
+    /// `POST /v1/admin/organizations/resolve {session, principals, action, dry_run, preview}` (3.2): `use_signed` puts
+    /// each open principal in `resolved`, `reopen` takes principals out of it. A dry run answers the effects and the
+    /// `preview` digest; an apply needs that digest (409 when anything it covers changed).
+    pub fn admin_org_resolve(&self, who: &Identity, body: &Obj) -> R<Obj> {
+        let mut st = self.st.lock();
+        let r = st.check_admin(&pj::s(body, "session"), who).and_then(|_| st.orgs_resolve(body, &who.principal, pj::now() as i64));
+        drop(st);
+        self.wake();
+        let (out, applied) = r?;
+        if let Some(n) = applied {
+            log_info(&format!("orgs_resolve n={n} action={} by={}", pj::s(body, "action"), who.principal));
+        }
+        Ok(out)
+    }
+
+    /// `POST /v1/admin/organizations/map {session, typed, signed, dry_run, preview}` (3.3): a typed id's bridge and
+    /// contact card settings move to a signed org (`ids[typed] = signed`), or with `signed: null` are deleted and the
+    /// id is dropped. Dry run and preview as in resolve.
+    pub fn admin_org_map(&self, who: &Identity, body: &Obj) -> R<Obj> {
+        let mut st = self.st.lock();
+        let r = st.check_admin(&pj::s(body, "session"), who).and_then(|_| st.orgs_map(body, &who.principal));
+        drop(st);
+        self.wake();
+        let (out, applied) = r?;
+        if let Some((typed, signed)) = applied {
+            log_info(&format!("orgs_map typed={} signed={} by={}", kv(&typed), kv(&signed), who.principal));
+        }
+        Ok(out)
+    }
+
+    /// `POST /v1/admin/organizations/retire {session}` (3.6): 409 `{error, blockers}` while any blocker holds; else
+    /// stage `signed` for good, the typed data deleted, presence where an effective org changed, one bridge re-check.
+    pub fn admin_org_retire(&self, session: &str, who: &Identity) -> R<Obj> {
+        let mut st = self.st.lock();
+        let r = st.check_admin(session, who).and_then(|_| {
+            let minimums = st.orgs_minimums();
+            st.orgs_retire(&minimums, pj::now() as i64)
+        });
+        drop(st);
+        self.wake();
+        let out = r?;
+        log_info(&format!("orgs_retire by={}", who.principal));
         Ok(out)
     }
 
@@ -7884,6 +8893,10 @@ mod tests {
             ("push_tokens", Value::Object(st.push_tokens.clone())),
             ("ext", Value::Object(st.pr_ext())),
         ]));
+        let mut v = v;
+        if let (Some(o), Value::Object(out)) = (&st.orgs, &mut v) {
+            out.insert("orgs".into(), o.to_value(true));
+        }
         pj::dumps(&v)
     }
 
@@ -7990,7 +9003,7 @@ mod tests {
         let busy = st.pr_meeting_people(now);
         for (principal, e) in out.iter_mut() {
             e.insert("devices".into(), State::devices_value(&st.devices(principal)));
-            e.insert("org".into(), st.org(principal));
+            e.insert("org".into(), st.effective_org(principal));
             e.insert("status".into(), st.status_of(principal));
             let (presence, mobile) = st.presence_of(principal);
             e.insert("presence".into(), Value::from(presence));
@@ -8057,5 +9070,248 @@ mod tests {
             assert_eq!(st.presence_from(p, pj::now(), ix.peers(p), ix.sessions(p)), st.presence_of(p), "{p}");
             assert_eq!(st.pr_view_from(p, now_ms, busy.contains(p), ix.peers(p), ix.sessions(p)), st.pr_view(p, now_ms, busy.contains(p)), "{p}");
         }
+    }
+
+    // ---- FE-1p: tests/org_inventory_v1.json world cases (copied byte for byte from the add-on) ----
+
+    const FE1P_INVENTORY: &str = include_str!("../tests/org_inventory_v1.json");
+
+    fn fe1p_strs(v: &Value) -> Vec<String> {
+        v.as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect()
+    }
+
+    fn fe1p_book(c: &Value) -> op::OrgBook {
+        let mut book = op::OrgBook::default();
+        for (org, domains) in c["org_domains"].as_object().into_iter().flatten() {
+            book.terms.org_domains.insert(org.clone(), fe1p_strs(domains));
+        }
+        for s in c["sso_services"].as_array().into_iter().flatten() {
+            book.terms.sso_services.push((pj::py_str(&s["serial"]), fe1p_strs(&s["orgs"]), fe1p_strs(&s["domains"])));
+        }
+        for p in c["policies"].as_array().into_iter().flatten() {
+            book.hold(p.as_object().unwrap());
+        }
+        book
+    }
+
+    /// A hub holding a case's world: the signed book, the `orgs` part, relay.json `organizations`, `org_edits`, the
+    /// directory's people (connectors never enter it) and the bridge and contact card settings.
+    fn fe1p_hub(c: &Value) -> Hub {
+        let h = hub();
+        {
+            let w = &c["world"];
+            let mut st = h.st.lock();
+            st.org_book = fe1p_book(c);
+            st.org_book_test = true;
+            st.orgs = w.get("orgs").and_then(OrgsPart::from_value);
+            st.organizations = w["settings"].as_object().cloned().unwrap_or_default();
+            st.org_edits = w["edits"].as_object().cloned().unwrap_or_default();
+            for (p, info) in w["directory"].as_object().into_iter().flatten() {
+                if info["kind"] != json!("connector") {
+                    st.directory.insert(p.clone(), json!({"name": info["name"]}));
+                }
+            }
+            if let Some(world) = w.as_object().filter(|o| o.contains_key("policies")) {
+                st.bridge_test_world(world);
+            }
+        }
+        h
+    }
+
+    /// A refusal as the vectors hold it: `{status, error, blockers}`.
+    fn fe1p_error(e: E) -> Value {
+        let (status, blockers) = match &e {
+            E::Bad(_) => (400, json!([])),
+            E::Forbidden(_) => (403, json!([])),
+            E::ConflictInfo(_, info) => (409, info.get("blockers").cloned().unwrap_or(json!([]))),
+            _ => (409, json!([])),
+        };
+        json!({"status": status, "error": e.message(), "blockers": blockers})
+    }
+
+    fn fe1p_doc() -> Value {
+        serde_json::from_str(FE1P_INVENTORY).unwrap()
+    }
+
+    fn pcj(v: &Value) -> String {
+        String::from_utf8(op::preview_canonical_json(v).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn fe1p_first_start_and_effective_orgs() {
+        let doc = fe1p_doc();
+        for c in doc["first_start"].as_array().unwrap() {
+            let h = fe1p_hub(c);
+            let st = h.st.lock();
+            assert_eq!(pcj(&st.orgs_first(c["now"].as_i64().unwrap()).to_value(true)), pcj(&c["want"]), "{}", c["name"]);
+        }
+        for c in doc["effective"].as_array().unwrap() {
+            let h = fe1p_hub(c);
+            let st = h.st.lock();
+            for p in fe1p_strs(&c["principals"]) {
+                assert_eq!(pcj(&st.effective_org(&p)), pcj(&c["want"][p.as_str()]), "{} {p}", c["name"]);
+            }
+        }
+    }
+
+    #[test]
+    fn fe1p_inventory_rows_and_counts() {
+        for c in fe1p_doc()["inventory"].as_array().unwrap() {
+            let h = fe1p_hub(c);
+            let st = h.st.lock();
+            let limit = c.get("limit").map(pj::py_str).unwrap_or_default();
+            let got = match st.orgs_inventory(c["after"].as_str().unwrap_or(""), &limit, &Obj::new()) {
+                Ok(out) => json!({"want": {"stage": out["stage"], "since": out["since"], "rows": out["rows"], "counts": out["counts"]}}),
+                Err(e) => json!({"error": fe1p_error(e)}),
+            };
+            let want = if c.get("want").is_some() { json!({"want": c["want"]}) } else { json!({"error": c["error"]}) };
+            assert_eq!(pcj(&got), pcj(&want), "{}", c["name"]);
+        }
+    }
+
+    #[test]
+    fn fe1p_resolve_with_its_preview() {
+        for c in fe1p_doc()["resolve"].as_array().unwrap() {
+            let h = fe1p_hub(c);
+            let mut st = h.st.lock();
+            let (by, now) = (c["by"].as_str().unwrap(), c["now"].as_i64().unwrap());
+            let names = fe1p_strs(&c["request"]["principals"]);
+            let before: Obj = names.iter().map(|p| (p.clone(), st.effective_org(p))).collect();
+            let mut body = c["request"].as_object().unwrap().clone();
+            body.insert("dry_run".into(), json!(true));
+            let got = match st.orgs_resolve(&body, by, now) {
+                Err(e) => json!({"error": fe1p_error(e)}),
+                Ok((dry, _)) => {
+                    body.insert("dry_run".into(), json!(false));
+                    body.insert("preview".into(), dry["preview"].clone());
+                    st.orgs_resolve(&body, by, now).unwrap();
+                    let after: Obj = names.iter().map(|p| (p.clone(), st.effective_org(p))).collect();
+                    json!({"want": {"orgs": st.orgs.as_ref().unwrap().to_value(true), "effective_before": before, "effective_after": after}})
+                }
+            };
+            let want = if c.get("want").is_some() { json!({"want": c["want"]}) } else { json!({"error": c["error"]}) };
+            assert_eq!(pcj(&got), pcj(&want), "{}", c["name"]);
+        }
+    }
+
+    #[test]
+    fn fe1p_map_moves_settings_and_drops_ids() {
+        for c in fe1p_doc()["map"].as_array().unwrap() {
+            let h = fe1p_hub(c);
+            let mut st = h.st.lock();
+            let by = c["by"].as_str().unwrap();
+            let mut body = c["request"].as_object().unwrap().clone();
+            body.insert("dry_run".into(), json!(true));
+            let got = match st.orgs_map(&body, by) {
+                Err(e) => json!({"error": fe1p_error(e)}),
+                Ok((dry, _)) => {
+                    body.insert("dry_run".into(), json!(false));
+                    body.insert("preview".into(), dry["preview"].clone());
+                    let (out, _) = st.orgs_map(&body, by).unwrap();
+                    let view = st.bridge_test_view();
+                    let mut audit = view["audit"].as_array().and_then(|a| a.last()).cloned().unwrap_or(Value::Null);
+                    if let Some(a) = audit.as_object_mut() {
+                        a.remove("ts");
+                    }
+                    let effects = json!({"contact_cards": out["effects"]["contact_cards"], "partners": out["effects"]["partners"]});
+                    json!({"want": {"orgs": st.orgs.as_ref().unwrap().to_value(true), "policies": view["policies"], "contact": view["contact"], "links": view["links"], "effects": effects, "audit": audit}})
+                }
+            };
+            let want = match c.get("want") {
+                Some(w) => {
+                    let mut w = w.clone();
+                    w["audit"].as_object_mut().map(|a| a.remove("ts"));
+                    json!({"want": w})
+                }
+                None => json!({"error": c["error"]}),
+            };
+            assert_eq!(pcj(&got), pcj(&want), "{}", c["name"]);
+        }
+    }
+
+    #[test]
+    fn fe1p_sso_writes_and_admin_edits() {
+        let doc = fe1p_doc();
+        for c in doc["org_member"].as_array().unwrap() {
+            let h = fe1p_hub(c);
+            let mut st = h.st.lock();
+            let (p, org, on) = (c["request"]["principal"].as_str().unwrap(), c["request"]["org"].as_str().unwrap(), c["request"]["on"] == json!(true));
+            let label = st.org_book.held.get(org).map(|x| x.label.clone()).unwrap_or_else(|| org.to_string());
+            let got = match st.orgs_sso_write(p, org, &label, on) {
+                Err(e) => json!({"error": fe1p_error(e)}),
+                Ok(presence) => {
+                    let state = st.orgs_rows().into_iter().find(|r| r["principal"] == json!(p)).map(|r| r["state"].clone()).unwrap_or(Value::Null);
+                    json!({"want": {"edit": st.org_edits[p], "state": state, "effective": st.effective_org(p), "presence": presence}})
+                }
+            };
+            let want = if c.get("want").is_some() { json!({"want": c["want"]}) } else { json!({"error": c["error"]}) };
+            assert_eq!(pcj(&got), pcj(&want), "{}", c["name"]);
+        }
+        for c in doc["admin_edit"].as_array().unwrap() {
+            let h = hub();
+            let mut st = h.st.lock();
+            st.orgs = OrgsPart::from_value(&c["orgs"]);
+            let got = match st.orgs_admin_edit(c["principal"].as_str().unwrap(), c["id"].as_str()) {
+                Err(e) => json!({"error": fe1p_error(e)}),
+                Ok(()) => json!({"want": st.orgs.as_ref().unwrap().to_value(true)}),
+            };
+            let want = if c.get("want").is_some() { json!({"want": c["want"]}) } else { json!({"error": c["error"]}) };
+            assert_eq!(pcj(&got), pcj(&want), "{}", c["name"]);
+        }
+    }
+
+    #[test]
+    fn fe1p_retirement_blockers_and_sso_records() {
+        let doc = fe1p_doc();
+        for c in doc["retire"].as_array().unwrap() {
+            let h = fe1p_hub(c);
+            let mut st = h.st.lock();
+            let mins = c["min_client"].as_object().cloned().unwrap_or_default();
+            let got = match st.orgs_retire(&mins, c["now"].as_i64().unwrap()) {
+                Ok(_) => json!({"want": {"blockers": [], "orgs": st.orgs.as_ref().unwrap().to_value(true)}}),
+                Err(E::ConflictInfo(_, info)) if info["blockers"].as_array().is_some_and(|b| !b.is_empty()) => json!({"want": {"blockers": info["blockers"]}}),
+                Err(e) => json!({"error": fe1p_error(e)}),
+            };
+            let want = if c.get("want").is_some() { json!({"want": c["want"]}) } else { json!({"error": c["error"]}) };
+            assert_eq!(pcj(&got), pcj(&want), "{}", c["name"]);
+        }
+        for c in doc["sso"].as_array().unwrap() {
+            let mut part = OrgsPart::from_value(&c["orgs"]).unwrap();
+            let services: Vec<(String, Vec<String>, Vec<String>)> = c["sso_services"].as_array().unwrap().iter().map(|s| (pj::py_str(&s["serial"]), fe1p_strs(&s["orgs"]), Vec::new())).collect();
+            part.sso_hello(&services, &pj::py_str(&c["serial"]), c["signed_orgs"] == json!(true), c["now"].as_i64().unwrap());
+            assert_eq!(pcj(&part.to_value(true)), pcj(&c["want"]), "{}", c["name"]);
+        }
+    }
+
+    /// FE-1p 3.3 (review finding 6): only an explicit `signed: null` drops an id; a missing or malformed `signed` is
+    /// a 400 and the migration state stays as it was.
+    #[test]
+    fn fe1p_map_without_signed_changes_nothing() {
+        let h = hub();
+        let mut st = h.st.lock();
+        st.orgs_test_migrating();
+        st.org_edits.insert("ivy@acme.com".into(), json!({"id": "Old Vendor", "label": "Old Vendor"}));
+        let before = st.orgs.clone();
+        for body in [json!({"typed": "Old Vendor"}), json!({"typed": "Old Vendor", "dry_run": true})] {
+            let e = st.orgs_map(body.as_object().unwrap(), "ann@x").unwrap_err();
+            assert_eq!(fe1p_error(e), json!({"status": 400, "error": "say the signed organization (signed), or null to drop the id", "blockers": []}));
+        }
+        let e = st.orgs_map(json!({"typed": "Old Vendor", "signed": 5}).as_object().unwrap(), "ann@x").unwrap_err();
+        assert_eq!(e.message(), "signed must be an organization id or null");
+        assert_eq!(st.orgs, before);
+        assert!(!st.org_dropped("Old Vendor"));
+        assert_eq!(st.org_edits["ivy@acme.com"], json!({"id": "Old Vendor", "label": "Old Vendor"}));
+    }
+
+    /// FE-1p 4.4: the meeting check runs at join before the lobby, both sides, guests skipped.
+    #[test]
+    fn fe1p_meeting_join_checks_both_sides() {
+        let h = hub();
+        h.st.lock().orgs_test_signed(&[("acme.com", "acme"), ("delta.net", "delta")], &[("acme", "Acme", json!({"external_orgs": {"mode": "allow", "list": ["beta"]}})), ("delta", "Delta", Value::Null)]);
+        let ann = who("ann@acme.com", "aaaaaaaaaaaaaaaa");
+        let dan = who("dan@delta.net", "dddddddddddddddd");
+        h.join("ops", &ann, "", false, None).unwrap();
+        let e = h.join("ops", &dan, "", false, None).unwrap_err();
+        assert_eq!(e.message(), "Acme's policy does not allow meetings with people from Delta.");
     }
 }
