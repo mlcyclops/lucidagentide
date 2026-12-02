@@ -143,15 +143,17 @@ const WEB_CERT: &str = "this certificate is for Lucid Meet on the web";
 /// Service principals are `<name>@apps.<domain>`.
 const APPS_PREFIX: &str = "apps.";
 /// AI-1 revision 6 R6.5: an `ai` app also takes sealed requests (`/v1/ai/sealed/next`) and answers them.
-// SC-1c 9.5: `/v1/calls/record` for org archives (the route answers only archives whose policy covers a participant)
-const APP_GET: [&str; 17] = [
+const APP_GET: [&str; 16] = [
     "/v1/whoami", "/v1/crl", "/v1/ca/intermediates", "/v1/org/policy", "/v1/chat/devices", "/v1/chat/keys", "/v1/chat/log", "/v1/channels/history", "/v1/dm/history", "/v1/files/get", "/v1/files/list", "/v1/apps/c/events", "/v1/org/ai",
-    "/v1/ai/allowed", "/v1/ai/history", "/v1/ai/sealed/next", "/v1/calls/record",
+    "/v1/ai/allowed", "/v1/ai/history", "/v1/ai/sealed/next",
 ];
 const APP_POST: [&str; 16] = [
     "/v1/chat/devices", "/v1/chat/keys", "/v1/chat/log", "/v1/dm", "/v1/channels/post", "/v1/chat/edit", "/v1/chat/delete", "/v1/chat/event", "/v1/files/start", "/v1/files/chunk", "/v1/files/finish", "/v1/files/delete", "/v1/apps/c/hello",
     "/v1/apps/c/ack", "/v1/apps/c/renew", "/v1/ai/sealed/answer",
 ];
+/// SC-1c 9.5, P14: what an archive certificate may GET besides APP_GET: a call's record (legal hold; the route answers
+/// only archives whose org policy covers a participant).
+const ARCHIVE_GET: [&str; 1] = ["/v1/calls/record"];
 const ARCHIVE_POST: [&str; 5] = ["/v1/chat/devices", "/v1/chat/log", "/v1/apps/c/hello", "/v1/apps/c/ack", "/v1/apps/c/renew"];
 const SSO_GET: [&str; 2] = ["/v1/crl", "/v1/ca/intermediates"];
 const SSO_POST: [&str; 14] = [
@@ -317,7 +319,7 @@ pub(crate) fn service_confined(kind: &str, method: &str, path: &str) -> &'static
             } else {
                 &ARCHIVE_POST
             };
-            if ok(allowed) {
+            if ok(allowed) || (kind == "archive" && method == "GET" && ARCHIVE_GET.contains(&path)) {
                 ""
             } else {
                 APP_ROUTES_ONLY
@@ -3836,6 +3838,10 @@ mod tests {
         assert_eq!(service_confined("app", "POST", "/v1/hello"), APP_ROUTES_ONLY);
         assert_eq!(service_confined("archive", "POST", "/v1/dm"), APP_ROUTES_ONLY);
         assert_eq!(service_confined("archive", "POST", "/v1/chat/log"), "");
+        // SC-1c 9.5, P14: an archive reads call records; an app does not
+        assert_eq!(service_confined("archive", "GET", "/v1/calls/record"), "");
+        assert_eq!(service_confined("archive", "POST", "/v1/calls/record"), APP_ROUTES_ONLY);
+        assert_eq!(service_confined("app", "GET", "/v1/calls/record"), APP_ROUTES_ONLY);
         assert_eq!(service_confined("sso", "GET", "/v1/crl"), "");
         assert_eq!(service_confined("sso", "GET", "/v1/whoami"), SSO_ROUTES_ONLY);
         assert_eq!(service_confined("connector", "GET", "/healthz"), bridge::ROUTES_ONLY);
