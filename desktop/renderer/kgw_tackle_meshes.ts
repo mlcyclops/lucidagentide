@@ -30,6 +30,14 @@
 //
 // Budgets at the full tier: a lure <= 600 triangles, a rod <= 1400, the rack <= 3000. Reduced and minimal tiers use
 // fewer segments.
+//
+// desktop/renderer/kgw_tackle_meshes.ts - P-WORLDS.KG11 (ADR-0716): rods that read from above and the tree caches.
+// `rodGeometry(b, tier, { display: true })` is the rack's rod: the blank radius x2.6, the handle and the reel x1.6
+// (the reel scaled about its seat), a bright 3 cm band of the wrap color every 0.3 m above the handle, a 4 cm bead in
+// the wrap color ending at the tip, and the reel's spool face in the wrap color; each rod reads as a colored stripe
+// from the overhead cabin view (<= 1800 triangles). Without the option the rod is exactly the KG10 rod.
+// `cacheGeometry(kind, tier)` is the small lit prop the scene hangs at a cache leaf: a weathered tackle box with a
+// brass latch and a dangling lure ("lure"), or a strapped rod tube ("rod"); same attribute rules, <= 500 triangles.
 
 import * as THREE from "three";
 import type { PerfTier } from "./perf_tier.ts";
@@ -181,6 +189,18 @@ class Parts {
     if (caps & 2) {
       const c = pts[n - 1]!, r = rings[n - 1]!, nn = tans[n - 1]!;
       for (let j = 0; j < radial; j++) this.tri(c, r[j]!, r[(j + 1) % radial]!, nn, nn, nn, paint);
+    }
+  }
+
+  /** The vertex count so far, for scaleFrom. */
+  mark(): number { return this.pos.length / 3; }
+
+  /** Scales every vertex added since `from` uniformly by k about (cx, cy, cz); normals keep their direction. */
+  scaleFrom(from: number, k: number, cx: number, cy: number, cz: number): void {
+    for (let i = from * 3; i + 2 < this.pos.length; i += 3) {
+      this.pos[i] = cx + (this.pos[i]! - cx) * k;
+      this.pos[i + 1] = cy + (this.pos[i + 1]! - cy) * k;
+      this.pos[i + 2] = cz + (this.pos[i + 2]! - cz) * k;
     }
   }
 
@@ -493,8 +513,8 @@ function rodLayout(b: RodBuild, row: number, guides: number): RodLayout {
   };
 }
 
-/** The reel, centered on the seat at height ys, hanging toward -z; crank on +x. */
-function reel(p: Parts, b: RodBuild, ys: number, lo: boolean, wrapC: RGB): void {
+/** The reel, centered on the seat at height ys, hanging toward -z; crank on +x. `face` recolors the spool face. */
+function reel(p: Parts, b: RodBuild, ys: number, lo: boolean, wrapC: RGB, face: RGB | null): void {
   const S = -1; // the reel side: local -z
   switch (b.reel) {
     case "spinning": {
@@ -502,7 +522,7 @@ function reel(p: Parts, b: RodBuild, ys: number, lo: boolean, wrapC: RGB): void 
       const cz = S * 0.07;
       p.add(new THREE.SphereGeometry(0.019, lo ? 6 : 8, lo ? 5 : 6).scale(0.85, 1, 1).translate(0, ys, cz), REEL_G);
       p.add(new THREE.CylinderGeometry(0.016, 0.013, 0.012, lo ? 8 : 10, 1, true).translate(0, ys + 0.022, cz), REEL_G);
-      p.add(new THREE.CylinderGeometry(0.0175, 0.0165, 0.018, lo ? 8 : 12, 1, false).translate(0, ys + 0.037, cz), GOLD);
+      p.add(new THREE.CylinderGeometry(0.0175, 0.0165, 0.018, lo ? 8 : 12, 1, false).translate(0, ys + 0.037, cz), face ?? GOLD);
       p.add(new THREE.TorusGeometry(0.02, 0.0011, 3, lo ? 6 : 10, Math.PI).rotateX(H).translate(0, ys + 0.032, cz), SILVER);
       p.sweep([v(0.016, ys, cz), v(0.042, ys - 0.012, cz)], [0.0015, 0.0015], 3, SILVER);
       p.add(new THREE.CylinderGeometry(0.0045, 0.0045, 0.012, 6).rotateZ(H).translate(0.048, ys - 0.012, cz), REEL_D);
@@ -512,7 +532,7 @@ function reel(p: Parts, b: RodBuild, ys: number, lo: boolean, wrapC: RGB): void 
       const cz = S * (SEAT_R + 0.016);
       box(p, 0.008, 0.03, 0.006, 0, ys, S * (SEAT_R + 0.003), REEL_D);
       p.add(new THREE.SphereGeometry(0.022, lo ? 8 : 10, lo ? 5 : 6).scale(1.15, 0.95, 0.55).translate(0, ys, cz), REEL_D);
-      for (const sx of [-1, 1]) p.add(new THREE.CylinderGeometry(0.0185, 0.0185, 0.008, lo ? 8 : 10, 1, false).rotateZ(H).translate(sx * 0.024, ys, cz), shade(wrapC, 0.9));
+      for (const sx of [-1, 1]) p.add(new THREE.CylinderGeometry(0.0185, 0.0185, 0.008, lo ? 8 : 10, 1, false).rotateZ(H).translate(sx * 0.024, ys, cz), face ?? shade(wrapC, 0.9));
       p.add(new THREE.CylinderGeometry(0.0085, 0.0085, 0.003, 5, 1, false).rotateZ(H).translate(0.0295, ys, cz), SILVER);
       box(p, 0.004, 0.05, 0.006, 0.033, ys, cz, SILVER);
       for (const sy of [-1, 1]) p.add(new THREE.CylinderGeometry(0.0055, 0.0055, 0.009, 6, 1, false).rotateZ(H).translate(0.0395, ys + sy * 0.023, cz), REEL_D);
@@ -522,15 +542,15 @@ function reel(p: Parts, b: RodBuild, ys: number, lo: boolean, wrapC: RGB): void 
       box(p, 0.008, 0.05, 0.014, 0, ys, S * (SEAT_R + 0.006), REEL_D);
       const cz = S * (SEAT_R + 0.012 + 0.04);
       p.add(new THREE.CylinderGeometry(0.04, 0.04, 0.016, lo ? 10 : 16, 1, false).rotateZ(H).translate(0, ys, cz), REEL_D);
-      p.add(new THREE.TorusGeometry(0.035, 0.0022, 3, lo ? 8 : 12).rotateY(H).translate(0.0085, ys, cz), SILVER);
-      p.add(new THREE.CircleGeometry(0.009, 8).rotateY(H).translate(0.0086, ys, cz), SILVER);
+      p.add(new THREE.TorusGeometry(0.035, 0.0022, 3, lo ? 8 : 12).rotateY(H).translate(0.0085, ys, cz), face ?? SILVER);
+      p.add(new THREE.CircleGeometry(0.009, 8).rotateY(H).translate(0.0086, ys, cz), face ?? SILVER);
       p.add(new THREE.CylinderGeometry(0.004, 0.004, 0.016, 6).rotateZ(H).translate(0.016, ys + 0.024, cz), REEL_L);
       return;
     }
     case "big-game": {
       box(p, 0.014, 0.06, 0.016, 0, ys, S * (SEAT_R + 0.007), REEL_D);
       const cz = S * (SEAT_R + 0.014 + 0.04);
-      p.add(new THREE.CylinderGeometry(0.038, 0.038, 0.07, lo ? 10 : 14, 1, true).rotateZ(H).translate(0, ys, cz), GOLD);
+      p.add(new THREE.CylinderGeometry(0.038, 0.038, 0.07, lo ? 10 : 14, 1, true).rotateZ(H).translate(0, ys, cz), face ?? GOLD);
       for (const sx of [-1, 1]) p.add(new THREE.CylinderGeometry(0.045, 0.045, 0.01, lo ? 10 : 14, 1, false).rotateZ(H).translate(sx * 0.04, ys, cz), REEL_D);
       box(p, 0.006, 0.05, 0.008, 0.048, ys + 0.012, cz + S * 0.012, RED);
       p.add(new THREE.SphereGeometry(0.0065, 6, 4).translate(0.048, ys + 0.038, cz + S * 0.012), RED);
@@ -542,7 +562,7 @@ function reel(p: Parts, b: RodBuild, ys: number, lo: boolean, wrapC: RGB): void 
       box(p, 0.01, 0.026, 0.018, 0, ys, S * (SEAT_R + 0.008), REEL_D);
       const cz = S * 0.05;
       p.add(new THREE.CylinderGeometry(0.021, 0.021, 0.034, lo ? 8 : 10, 1, false).translate(0, ys - 0.004, cz), REEL_D);
-      p.add(new THREE.CylinderGeometry(0.007, 0.021, 0.028, lo ? 8 : 10, 1, false).translate(0, ys + 0.027, cz), SILVER);
+      p.add(new THREE.CylinderGeometry(0.007, 0.021, 0.028, lo ? 8 : 10, 1, false).translate(0, ys + 0.027, cz), face ?? SILVER);
       p.add(new THREE.SphereGeometry(0.0075, 6, 4).translate(0, ys - 0.023, cz + S * 0.006), REEL_L);
       p.sweep([v(0.021, ys - 0.004, cz), v(0.038, ys - 0.012, cz)], [0.0015, 0.0015], 3, SILVER);
       p.add(new THREE.CylinderGeometry(0.0045, 0.0045, 0.012, 6).rotateZ(H).translate(0.044, ys - 0.012, cz), REEL_D);
@@ -553,12 +573,17 @@ function reel(p: Parts, b: RodBuild, ys: number, lo: boolean, wrapC: RGB): void 
 /**
  * A rod: butt at the origin, tip at (0, lengthM, 0). The reel seat, the reel and the guides sit on the rod's local
  * -z side whatever the reel type (the fishing view turns -z as it needs); crank handles point to +x.
+ * `display` (the rack, KG11): the blank x2.6, the handle and reel x1.6, wrap-color bands, a tip bead and the spool
+ * face in the wrap color, so the rod reads from the overhead cabin view. Without it the rod is the KG10 rod.
  */
-export function rodGeometry(b: RodBuild, tier: PerfTier): THREE.BufferGeometry {
+export function rodGeometry(b: RodBuild, tier: PerfTier, o?: { display?: boolean }): THREE.BufferGeometry {
   const minimal = tier === "minimal", lo = minimal || tier === "reduced";
   const radial = minimal ? 5 : 6, hseg = lo ? 6 : 8;
   const lay = rodLayout(b, lo ? 0.06 : 0.035, minimal ? 4 : 4 + Math.round(rodLen(b)));
-  const { L, hL, rb, rt, k } = lay;
+  const display = o?.display === true;
+  const bk = display ? 2.6 : 1, hk = display ? 1.6 : 1;
+  const { L, hL, k } = lay;
+  const rb = lay.rb * bk, rt = lay.rt * bk;
   const p = new Parts();
   const wrapC = lin(b.wrap), bc = lin(b.color);
   const S = -1;
@@ -605,16 +630,17 @@ export function rodGeometry(b: RodBuild, tier: PerfTier): THREE.BufferGeometry {
       const t = i / g.n;
       let r = hr.end + (hr.mid - hr.end) * Math.sin(Math.PI * t);
       if (b.handle === "wood" && i > 0 && i < g.n && i % 3 === 0) r *= 0.9;
-      prof.push([r, g.y0 + (g.y1 - g.y0) * t]);
+      prof.push([r * hk, g.y0 + (g.y1 - g.y0) * t]);
     }
   };
+  const seatR = SEAT_R * hk;
   if (lay.fly) {
-    prof.push([SEAT_R * 1.15, 0], [SEAT_R * 1.15, 0.012], [SEAT_R, 0.014], [SEAT_R, lay.seat1 - 0.002]);
+    prof.push([seatR * 1.15, 0], [seatR * 1.15, 0.012], [seatR, 0.014], [seatR, lay.seat1 - 0.002]);
     lay.grips.forEach(gripPts);
   } else {
-    prof.push([hr.end * 0.92, 0]);
+    prof.push([hr.end * 0.92 * hk, 0]);
     lay.grips.forEach((g, i) => {
-      if (i === 1) prof.push([SEAT_R, lay.seat0 + 0.002], [SEAT_R, lay.seat1 - 0.002]);
+      if (i === 1) prof.push([seatR, lay.seat0 + 0.002], [seatR, lay.seat1 - 0.002]);
       gripPts(g);
     });
   }
@@ -634,10 +660,12 @@ export function rodGeometry(b: RodBuild, tier: PerfTier): THREE.BufferGeometry {
     }
   });
   for (const y of lay.fly ? [0.015, 0.097] : [lay.seat0 + 0.006, lay.seat1 - 0.006]) {
-    p.add(new THREE.CylinderGeometry(SEAT_R * 1.12, SEAT_R * 1.12, 0.012, hseg, 1, true).translate(0, y, 0), SILVER);
+    p.add(new THREE.CylinderGeometry(seatR * 1.12, seatR * 1.12, 0.012, hseg, 1, true).translate(0, y, 0), SILVER);
   }
 
-  reel(p, b, lay.reelY, lo, wrapC);
+  const reelFrom = p.mark();
+  reel(p, b, lay.reelY, lo, wrapC, display ? wrapC : null);
+  if (display) p.scaleFrom(reelFrom, hk, 0, lay.reelY, 0);
 
   // Guides on feet with thread wraps, then the tip top.
   const gseg = lo ? 5 : 6;
@@ -649,6 +677,15 @@ export function rodGeometry(b: RodBuild, tier: PerfTier): THREE.BufferGeometry {
   }
   ring(p, v(0, L - 0.0025, S * (rt + 0.0022)), Y, 0.0022, 0.0006, gseg, GUIDE);
   p.add(new THREE.CylinderGeometry(rt * 1.5, rt * 1.5, 0.012, gseg, 1, true).translate(0, L - 0.012, 0), wrapC);
+  if (display) {
+    // A bright 3 cm band every 0.3 m above the handle, and a 4 cm bead that ends exactly at the tip.
+    const band = lift(wrapC, 0.12);
+    for (let y = hL + 0.3; y < L - 0.08; y += 0.3) {
+      const [ax, az] = axis(y), r = radius(y) * 1.15;
+      p.add(new THREE.CylinderGeometry(r, r, 0.03, radial + 2, 1, true).translate(ax, y, az), band);
+    }
+    p.add(new THREE.SphereGeometry(0.02, lo ? 6 : 8, lo ? 4 : 6).translate(0, L - 0.02, 0), band);
+  }
   return p.build();
 }
 
@@ -699,6 +736,56 @@ export function rackGeometry(tier: PerfTier): THREE.BufferGeometry {
   fish.lineTo(0.07, -0.012);
   fish.quadraticCurveTo(-0.05, -0.055, -0.14, 0);
   p.add(new THREE.ExtrudeGeometry(fish, { depth: 0.008, bevelEnabled: false, curveSegments: lo ? 3 : 5 }).translate(0, 1.395, -0.154), WOOD_L);
+  return p.build();
+}
+
+// ---- tree caches (KG11) ----------------------------------------------------------------------------------------
+
+const BOX = lin(0x3f7a4e), BOX_D = lin(0x2d5a39), WEATHER = lin(0xb9c4a8), BRASS = lin(0xd6a446), BRASS_D = lin(0x9a7430);
+const TUBE = lin(0x2f4f5a), STRAP = lin(0x8b6a42), LURE_RED = lin(0xd8452f), LURE_YEL = lin(0xf2d14a);
+
+/**
+ * A tackle cache for the tree leaves, origin at the bottom center, y up. "lure": a weathered tackle box about 0.28 m
+ * wide (x) and 0.15 m deep, front toward +z, with a brass latch, a carry handle and a lure hanging off the latch.
+ * "rod": a slim rod tube about 0.6 m long along x with end caps, two strap rings and a strap arching over it.
+ */
+export function cacheGeometry(kind: "lure" | "rod", tier: PerfTier): THREE.BufferGeometry {
+  const lo = tier === "minimal" || tier === "reduced";
+  const p = new Parts();
+  const worn = (c: RGB, salt: number) => (x: number, y: number, z: number): RGB => {
+    const blotch = hash(Math.floor(x * 60), Math.floor(y * 60), Math.floor(z * 60) + salt) > 0.82;
+    return shade(blotch ? mix(c, WEATHER, 0.35) : c, 0.82 + 0.18 * hash(Math.floor(x * 25), Math.floor(z * 25), salt + 1));
+  };
+  if (kind === "rod") {
+    const cy = 0.038, seg = lo ? 8 : 12;
+    p.add(new THREE.CylinderGeometry(0.032, 0.032, 0.52, seg, 1, true).rotateZ(H).translate(0, cy, 0), worn(TUBE, 1));
+    p.add(new THREE.CylinderGeometry(0.0325, 0.0325, 0.08, seg, 1, true).rotateZ(H).translate(0, cy, 0), RED);
+    for (const sx of [-1, 1]) {
+      p.add(new THREE.CylinderGeometry(0.036, 0.036, 0.04, seg, 1, false).rotateZ(H).translate(sx * 0.28, cy, 0), CAP);
+      ring(p, v(sx * 0.2, cy, 0), X, 0.034, 0.004, seg, STRAP);
+    }
+    const arc: V3[] = [], n = lo ? 4 : 6;
+    for (let i = 0; i <= n; i++) arc.push(v(-0.2 + (0.4 * i) / n, cy + 0.034 + 0.05 * Math.sin((Math.PI * i) / n), 0));
+    p.sweep(arc, arc.map(() => 0.005), 4, STRAP);
+    return p.build();
+  }
+  const W = 0.28, D = 0.15, HB = 0.1, HL = 0.035;
+  box(p, W, HB, D, 0, HB / 2, 0, worn(BOX, 2));
+  box(p, W + 0.008, HL, D + 0.008, 0, HB + HL / 2, 0, worn(BOX_D, 3));
+  box(p, W + 0.01, 0.008, D + 0.01, 0, HB, 0, worn(BOX_D, 4));
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) box(p, 0.022, 0.022, 0.022, (sx * W) / 2, 0.011, (sz * D) / 2, worn(BRASS_D, 5));
+  box(p, 0.04, 0.03, 0.008, 0, HB + 0.002, D / 2 + 0.006, BRASS);
+  box(p, 0.016, 0.012, 0.006, 0, HB - 0.012, D / 2 + 0.011, BRASS_D);
+  box(p, W * 0.8, 0.01, 0.01, 0, HB, -D / 2 - 0.004, BRASS_D);
+  p.add(new THREE.TorusGeometry(0.05, 0.007, lo ? 3 : 4, lo ? 6 : 8, Math.PI).translate(0, HB + HL, 0), FOAM);
+  for (const sx of [-1, 1]) box(p, 0.016, 0.008, 0.022, sx * 0.05, HB + HL + 0.004, 0, BRASS_D);
+  // The lure dangling from the latch's clasp: a short line, a fat little crankbait body hanging nose up, a hook.
+  const lx = 0.004, lz = D / 2 + 0.02, top = HB - 0.037;
+  p.sweep([v(0, HB - 0.018, D / 2 + 0.014), v(lx, top, lz)], [0.0007, 0.0007], 3, WIRE);
+  const lure = latheZ([[0, 0], [0.005, 0.003], [0.0075, 0.011], [0.0068, 0.024], [0.0035, 0.036], [0, 0.04]], lo ? 6 : 8)
+    .scale(0.75, 0.75, 1).rotateX(H).translate(lx, top, lz); // +z becomes -y: the nose up, the tail down
+  p.add(lure, (_x, y) => (y > top - 0.012 ? LURE_RED : LURE_YEL));
+  hook(p, "single", v(lx, top - 0.04, lz), NEG_Y, Z, 0.014, 0.007, lo);
   return p.build();
 }
 

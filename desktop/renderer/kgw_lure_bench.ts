@@ -23,10 +23,17 @@
 // restock, and d.onClue("bench-drawer") fires when `forged` first reaches 3 (the view records the clue; the done step
 // shows the note when it was new). Esc (escape()): a sub step goes back to the box, the box closes the dialog. The
 // heat sweep's requestAnimationFrame stops whenever the heat step is left and on close.
+//
+// P-WORLDS.KG11 (ADR-0716): optional perks: "pack-plus-one" adds one lure to every pack and "leviathan-pair" forges the
+// Leviathan lure two at a time (passed to forgeLure / restockLure, and counted in the pack size the heat step shows).
+// After a forge or a restock, when d.offerGroom(item) returns true the view runs the groom offer and the reveal, so the
+// dialog closes at once instead of showing the done step (the bench-drawer clue call still happens first).
 
 import { esc } from "./format.ts";
 import { icon } from "./icons.ts";
 import { speciesById } from "./kgw_fishing_model.ts";
+import type { KgwForged } from "./kgw_groom_offer.ts";
+import type { PerkId } from "./kgw_points.ts";
 import {
   CLUES, LURE_KINDS, LURE_SWATCHES, LURES_MAX, NAME_MAX, PACK_MAX, STARTER_LURE,
   autoLureName, cleanName, discardLure, equipLure, forgeLure, forgeQuality, packSize, renameLure, restockLure,
@@ -47,6 +54,10 @@ export interface KgwLureBenchDeps {
   /** A clue was earned here ("bench-drawer"): the view records it with findClue and saves. */
   onClue(id: ClueId): void;
   now(): number;
+  /** P-WORLDS.KG11: offer grooming for the forged lure; true means the view took over (the dialog closes, no done step). */
+  offerGroom?(item: KgwForged): boolean;
+  /** P-WORLDS.KG11: the player's perks ("pack-plus-one" adds a lure per pack, "leviathan-pair" forges two Leviathans). */
+  perks?(): ReadonlySet<PerkId>;
 }
 
 export type KgwLureStep = "box" | "kind" | "heat" | "paint" | "rig" | "name" | "done";
@@ -209,7 +220,22 @@ export function createLureBench(d: KgwLureBenchDeps): KgwLureBench {
 
   const quality = (): number | null => (hits.length ? forgeQuality(hits.map((h) => h.acc)) : null);
   const isLeviathan = (): boolean => build.kind === "leviathan";
-  const makes = (q: number): number => (isLeviathan() ? 1 : packSize(q));
+  /** The perk options forgeLure / restockLure take. */
+  const forgeOpts = (): { bonus: number; leviathanPack: number } => {
+    const p = d.perks?.();
+    return { bonus: p?.has("pack-plus-one") ? 1 : 0, leviathanPack: p?.has("leviathan-pair") ? 2 : 1 };
+  };
+  const makes = (q: number): number => {
+    const o = forgeOpts();
+    return isLeviathan() ? o.leviathanPack : packSize(q) + o.bonus;
+  };
+  /** "Makes a pack of 6 (+1 Angler bonus)." or the Leviathan line. */
+  const makesText = (q: number): string => {
+    const n = makes(q);
+    if (isLeviathan()) return n === 1 ? "Makes one Leviathan lure." : `Makes ${n} Leviathan lures.`;
+    const bonus = forgeOpts().bonus;
+    return `Makes a pack of ${n}${bonus ? ` (+${bonus} Angler bonus)` : ""}.`;
+  };
   const clueCount = (s: TackleSave): number => Math.min(CLUES.length, s.clues.length);
 
   // ---------------------------------------------------------------------------------------------- heat sweep
@@ -403,7 +429,7 @@ export function createLureBench(d: KgwLureBenchDeps): KgwLureBench {
     }).join("");
     const read = q === null ? "Watch the glow, then strike."
       : hits.length < STRIKES ? `Quality so far: ${pct0(q)}`
-      : `${qualityWord(q)} work (${pct0(q)}). ${isLeviathan() ? "Makes one Leviathan lure." : `Makes a pack of ${makes(q)}.`}`;
+      : `${qualityWord(q)} work (${pct0(q)}). ${makesText(q)}`;
     const hint = isLeviathan()
       ? "The old notes say: strike true three times, and the deep will answer."
       : "Strike when the bright line is in the glowing middle. Three strikes shape the lure.";
@@ -454,7 +480,7 @@ export function createLureBench(d: KgwLureBenchDeps): KgwLureBench {
     const q = quality() ?? 0;
     const size = SIZES.find((o) => o.id === build.size)?.label ?? build.size;
     const hooks = HOOKS.find((o) => o.id === build.hooks)?.label ?? build.hooks;
-    const sum = `${kindLabel(build.kind)}, ${size.toLowerCase()}, ${hooks.toLowerCase()} hooks, ${qualityWord(q).toLowerCase()} work, ${isLeviathan() ? "one lure" : `a pack of ${makes(q)}`}`;
+    const sum = `${kindLabel(build.kind)}, ${size.toLowerCase()}, ${hooks.toLowerCase()} hooks, ${qualityWord(q).toLowerCase()} work, ${isLeviathan() ? (makes(q) === 1 ? "one lure" : `${makes(q)} lures`) : `a pack of ${makes(q)}`}`;
     return `<div class="kgw-lure-split">
         <span class="kgw-lure-pic big" aria-hidden="true">${lureSvg(build)}</span>
         <div class="kgw-lure-opts">
@@ -480,7 +506,7 @@ export function createLureBench(d: KgwLureBenchDeps): KgwLureBench {
       : l.restock ? `Clang! ${l.added} more ${l.name}.`
       : `Clang! A pack of ${l.added} ${l.name}.`;
     const line = l.leviathan
-      ? "This is the Leviathan lure. There is only one, so guard your line. Cast it where the monsters sleep."
+      ? `This is the Leviathan lure. ${l.added === 1 ? "There is only one" : `You made ${l.added}`}, so guard your line. Cast it where the monsters sleep.`
       : `You have ${count} in the box. Lose them to a cut line and you can forge more here.`;
     const clue = l.clue
       ? `<div class="kgw-lure-clue" data-lure-clue>
@@ -585,7 +611,7 @@ export function createLureBench(d: KgwLureBenchDeps): KgwLureBench {
     const clean = cleanName(name);
     if (!clean) { showErr(NAME_RULE); return; }
     const prev = d.tackle();
-    const r = forgeLure(prev, build, clean, q, d.now());
+    const r = forgeLure(prev, build, clean, q, d.now(), forgeOpts());
     if ("error" in r) { showErr(r.error); return; }
     land(prev, r.save, r.id, r.save.packs[r.id] ?? makes(q), false);
   }
@@ -595,7 +621,7 @@ export function createLureBench(d: KgwLureBenchDeps): KgwLureBench {
     const q = quality();
     if (!id || q === null) return;
     const prev = d.tackle();
-    const r = restockLure(prev, id, q);
+    const r = restockLure(prev, id, q, forgeOpts());
     if ("error" in r) { showErr(r.error); return; }
     land(prev, r.save, id, r.added, true);
   }
@@ -611,9 +637,11 @@ export function createLureBench(d: KgwLureBenchDeps): KgwLureBench {
       if (!had && d.tackle().clues.includes("bench-drawer")) clue = CLUES.find((c) => c.id === "bench-drawer") ?? null;
     }
     const design = save.lures.find((l) => l.id === id);
+    const item: KgwForged = { kind: "lure", id, name: design?.name ?? name, svg: lureSvg(design?.build ?? build) };
+    if (d.offerGroom?.(item)) { close(); return; }
     landed = {
       id,
-      name: design?.name ?? name,
+      name: item.name,
       added,
       restock: restocked,
       leviathan: (design?.build.kind ?? build.kind) === "leviathan",

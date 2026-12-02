@@ -148,6 +148,10 @@ import type { BuddyReply, BuddySurface } from "../agent_buddy_service.ts";
 import type { TalkReply, TalkRequest } from "../agent_talk_service.ts"; // P-WORLDS.TALK1 (ADR-0708)
 import type { KgDraft, KgwCommitView, KgwReply, KgwTargets } from "../kgw_draft.ts"; // KG4 (ADR-0710): types only
 import type { KgwAsset, KgwAssetKind } from "../kgw_assets.ts"; // KG5/KG7: types only
+// KG11 (ADR-0716): the groom wire shapes, defined once in the engine module and re-exported here (imported, never
+// mirrored, so they cannot drift).
+import type { KgwGroomCommitView, KgwGroomProposals, KgwGroomStart, KgwGroomStatusView } from "../kgw_groom.ts";
+export type { KgwGroomCommitView, KgwGroomDepth, KgwGroomFact, KgwGroomLink, KgwGroomPage, KgwGroomProposals, KgwGroomSource, KgwGroomStart, KgwGroomStatusView } from "../kgw_groom.ts";
 import type { SystemLevel } from "../system_profile.ts"; // KG5: types only
 /** KG5: GET /api/kgw/system, the /api/system verdict without the process list. */
 export interface KgwSystemView { level: SystemLevel; cpuBusyPct: number | null; memFreeMB: number }
@@ -1386,6 +1390,16 @@ export interface LucidBridge {
   kgwChatFile(file: Blob, name: string): Promise<KgwReply<{ path: string }>>;
   // KG5: the /api/system load verdict alone, for cheap polling. Null when the engine does not answer.
   kgwSystem(): Promise<KgwSystemView | null>;
+  // KG11 (ADR-0716): grooming while a lure or rod is forged. start = one background pass (refused with the engine's
+  // reason: unknown or read-only target, no source, a web page under CUI lockdown, a groom already running); status and
+  // result are null for an unknown or expired job; commit stores only the accepted proposal ids; active = the running
+  // job, else the newest finished one that still has finds to review (it survives a world reopen).
+  kgwGroomStart(req: KgwGroomStart): Promise<{ jobId: string } | { error: string }>;
+  kgwGroomStatus(jobId: string): Promise<KgwGroomStatusView | null>;
+  kgwGroomCancel(jobId: string): Promise<{ ok: boolean }>;
+  kgwGroomResult(jobId: string): Promise<KgwGroomProposals | null>;
+  kgwGroomCommit(req: { jobId: string; accept: string[] }): Promise<KgwGroomCommitView | { error: string }>;
+  kgwGroomActive(): Promise<KgwGroomStatusView | null>;
   // P-PLUGINS.2 (ADR-0462): install (every gate fail-closed), run, stop and remove `.lplugin` plugins.
   pluginsList(): Promise<PluginsListView | null>;
   pluginsInstallFromUrl(url: string, expectId: string): Promise<PluginInstallView | null>;
@@ -2466,6 +2480,21 @@ export const bridge: LucidBridge = {
   kgwMusic: async (input) => assetOf(await postReply<{ asset: KgwAsset }>("/api/kgw/music", input)), // KG7
   kgwChatFile: (file, name) => postBytesReply<{ path: string }>("/api/kgw/chat-file", file, { "x-lucid-filename": encodeURIComponent(name) }), // KG8
   kgwSystem: () => getData("/api/kgw/system"), // KG5
+  kgwGroomStart: async (req) => { // KG11 (ADR-0716)
+    const r = await postReply<{ jobId: string }>("/api/kgw/groom", req);
+    return r.ok ? { jobId: r.data.jobId } : { error: r.error };
+  },
+  kgwGroomStatus: (jobId) => getData(`/api/kgw/groom/status?job=${encodeURIComponent(jobId)}`),
+  kgwGroomCancel: async (jobId) => {
+    const d: unknown = await post("/api/kgw/groom/cancel", { jobId });
+    return { ok: !!d && typeof d === "object" && "ok" in d && d.ok === true };
+  },
+  kgwGroomResult: (jobId) => getData(`/api/kgw/groom/result?job=${encodeURIComponent(jobId)}`),
+  kgwGroomCommit: async (req) => {
+    const r = await postReply<KgwGroomCommitView>("/api/kgw/groom/commit", req);
+    return r.ok ? r.data : { error: r.error };
+  },
+  kgwGroomActive: () => getData("/api/kgw/groom/active"),
   pluginsList: () => getData("/api/plugins"),
   pluginsInstallFromUrl: (url, expectId) => post("/api/plugins/install-from-url", { url, expectId }),
   pluginsInspectFile: (path) => post("/api/plugins/inspect-file", { path }),

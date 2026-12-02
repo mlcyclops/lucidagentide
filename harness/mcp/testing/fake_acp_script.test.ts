@@ -268,6 +268,14 @@ describe("shipped fleet demo scripts", () => {
       const slugs = new Set(d.pages.map((p) => p.slug));
       for (const l of d.links) { expect(slugs.has(l.from)).toBe(true); expect(slugs.has(l.to)).toBe(true); }
     },
+    // P-WORLDS.KG11: the groom pass (desktop/kgw_groom.ts parseGroom reads it)
+    "kgw-groom": (text) => {
+      const d = JSON.parse(text.trim()) as { links: { from: string; to: string }[]; facts: { statement: string }[]; pages: { key: string }[] };
+      const keys = new Set(d.pages.map((p) => p.key));
+      for (const l of d.links) { expect(keys.has(l.from)).toBe(true); expect(keys.has(l.to)).toBe(true); }
+      for (const f of d.facts) expect(f.statement.startsWith("You ")).toBe(true);
+      expect(d.pages.length).toBeGreaterThan(0);
+    },
   };
   function craftShape(text: string, pages: number, questions: number): void {
     const d = JSON.parse(text.trim()) as { pages: { kind: string; slug: string; title: string; body_md: string }[]; links: { from: string; to: string }[]; questions: string[] };

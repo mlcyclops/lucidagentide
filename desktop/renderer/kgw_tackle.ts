@@ -23,6 +23,10 @@
 //
 // The save (TACKLE_KEY) is parsed tolerantly like parseSave in kgw_model.ts: junk is dropped, never thrown; the starter
 // lure is always present and the equipped ids always point at something real.
+//
+// P-WORLDS.KG11 (ADR-0716): rewards. grantLure / grantRod add ready-made designs (tier rewards, treasure caches) with
+// slug ids like `lure:tier-angler` or `rod:cache-1a2b3c4d`, idempotent by id; forgeLure and restockLure take ForgeOpts
+// (a perk's bonus lures per pack, a bigger Leviathan pack).
 
 import type { FishTackle } from "./kgw_fishing_model.ts";
 
@@ -212,8 +216,9 @@ const pickOf = <T extends string>(list: readonly T[], x: unknown, dflt: T): T =>
 const color = (x: unknown, dflt: number): number => (typeof x === "number" && Number.isInteger(x) && x >= 0 && x <= 0xffffff ? x : dflt);
 const count = (x: unknown, hi: number): number | null => (typeof x === "number" && Number.isFinite(x) ? Math.max(0, Math.min(hi, Math.floor(x))) : null);
 const when = (x: unknown): number => (typeof x === "number" && Number.isFinite(x) && x >= 0 && x <= 1e15 ? x : 0);
-const LURE_ID = /^lure:[0-9a-f]{8}$/;
-const ROD_ID = /^rod:[0-9a-f]{8}$/;
+/** Forged ids are `<8 hex>`; granted ones are slugs like `tier-angler` or `cache-1a2b3c4d` (KG11). */
+const LURE_ID = /^lure:[a-z0-9][a-z0-9-]{0,47}$/;
+const ROD_ID = /^rod:[a-z0-9][a-z0-9-]{0,47}$/;
 
 /** A clean lure build, or null when the kind is unknown (other fields fall back to plain choices). */
 function parseLureBuild(v: unknown): LureBuild | null {
@@ -282,7 +287,7 @@ export function parseTackle(v: unknown): TackleSave {
   const rodSeen = new Set<string>();
   const rodList: RodDesign[] = [];
   for (const e of Array.isArray(o.rods) ? o.rods : []) {
-    if (!isObj(e) || typeof e.id !== "string" || !ROD_ID.test(e.id) || rodSeen.has(e.id)) continue;
+    if (!isObj(e) || typeof e.id !== "string" || !ROD_ID.test(e.id) || e.id === STARTER_ROD.id || rodSeen.has(e.id)) continue;
     const name = typeof e.name === "string" ? cleanName(e.name) : null;
     const build = parseRodBuild(e.build);
     if (!name || !build) continue;
@@ -398,8 +403,23 @@ function freshId(prefix: "lure" | "rod", seed: string, taken: (id: string) => bo
 
 const findLure = (s: TackleSave, id: string): LureDesign | undefined => s.lures.find((l) => l.id === id);
 
+/** Forge perks (KG11): `bonus` lures added to a normal pack, `leviathanPack` replaces the Leviathan lure's pack of 1. */
+export interface ForgeOpts { bonus?: number; leviathanPack?: number }
+
+/** An integer in lo..hi, or `dflt` for a missing or non-finite value. */
+const intIn = (x: number | undefined, lo: number, hi: number, dflt: number): number =>
+  x !== undefined && Number.isFinite(x) ? Math.max(lo, Math.min(hi, Math.floor(x))) : dflt;
+
+/** The lures one forging makes, at most PACK_MAX. */
+function forgedPack(kind: LureKind, quality: number, o: ForgeOpts | undefined): number {
+  if (kind === "leviathan") return intIn(o?.leviathanPack, 1, PACK_MAX, 1);
+  return Math.min(PACK_MAX, packSize(quality) + intIn(o?.bonus, 0, PACK_MAX, 0));
+}
+
 /** Forge a new lure design and its first pack. Refuses a bad name, a locked Leviathan lure and a full lure box. */
-export function forgeLure(s: TackleSave, b: LureBuild, name: string, quality: number, now: number): { save: TackleSave; id: string } | { error: string } {
+export function forgeLure(
+  s: TackleSave, b: LureBuild, name: string, quality: number, now: number, o?: ForgeOpts,
+): { save: TackleSave; id: string } | { error: string } {
   const nm = cleanName(name);
   if (!nm) return { error: `Give your lure a name (1 to ${NAME_MAX} letters).` };
   const build = parseLureBuild(b);
@@ -410,18 +430,18 @@ export function forgeLure(s: TackleSave, b: LureBuild, name: string, quality: nu
   const made = Number.isFinite(now) ? now : 0;
   const id = freshId("lure", `${JSON.stringify(build)}|${nm}|${made}`, (x) => x === STARTER_LURE.id || !!findLure(s, x));
   const design: LureDesign = { id, name: nm, build, quality: q, made };
-  const pack = build.kind === "leviathan" ? 1 : packSize(q);
+  const pack = forgedPack(build.kind, q, o);
   const save: TackleSave = { ...s, lures: [...s.lures, design], packs: { ...s.packs, [id]: pack }, forged: s.forged + 1 };
   return { save: equippedLure(s) ? save : { ...save, lure: id }, id };
 }
 
-/** Forge more of a design: adds a pack (1 for the Leviathan lure), up to PACK_MAX. */
-export function restockLure(s: TackleSave, id: string, quality: number): { save: TackleSave; added: number } | { error: string } {
+/** Forge more of a design: adds a pack (1 for the Leviathan lure; ForgeOpts as in forgeLure), up to PACK_MAX. */
+export function restockLure(s: TackleSave, id: string, quality: number, o?: ForgeOpts): { save: TackleSave; added: number } | { error: string } {
   const d = findLure(s, id);
   if (!d) return { error: "That lure is not in your box." };
   if (d.build.kind === "leviathan" && !s.secret) return { error: "The Leviathan lure is still a secret." };
   const was = s.packs[id] ?? 0;
-  const next = Math.min(PACK_MAX, was + (d.build.kind === "leviathan" ? 1 : packSize(quality)));
+  const next = Math.min(PACK_MAX, was + forgedPack(d.build.kind, quality, o));
   if (next <= was) return { error: "That pack is already full." };
   return { save: { ...s, packs: { ...s.packs, [id]: next }, forged: s.forged + 1 }, added: next - was };
 }
@@ -463,6 +483,22 @@ export function loseLure(s: TackleSave): { save: TackleSave; lost: LureDesign | 
   return { save: { ...s, packs: { ...s.packs, [e.design.id]: left } }, lost: e.design, left };
 }
 
+/**
+ * Give a ready-made lure design (a tier reward or a treasure cache, KG11) with a pack of `count` (1..PACK_MAX).
+ * Idempotent by id: a known id adds nothing. A full box, a bad design or a locked Leviathan lure also add nothing
+ * (`fresh` false). The new lure is equipped when nothing usable is.
+ */
+export function grantLure(s: TackleSave, d: LureDesign, count: number): { save: TackleSave; fresh: boolean } {
+  const id = typeof d?.id === "string" ? d.id : "";
+  if (id === STARTER_LURE.id || findLure(s, id) || !LURE_ID.test(id) || s.lures.length >= LURES_MAX) return { save: s, fresh: false };
+  const name = cleanName(d.name);
+  const build = parseLureBuild(d.build);
+  if (!name || !build || (build.kind === "leviathan" && !s.secret)) return { save: s, fresh: false };
+  const design: LureDesign = { id, name, build, quality: clamp01(d.quality), made: when(d.made) };
+  const save: TackleSave = { ...s, lures: [...s.lures, design], packs: { ...s.packs, [id]: intIn(count, 1, PACK_MAX, 1) } };
+  return { save: equippedLure(s) ? save : { ...save, lure: id }, fresh: true };
+}
+
 // ------------------------------------------------------------------------------------------------ rods
 
 const findRod = (s: TackleSave, id: string): RodDesign | undefined => s.rods.find((r) => r.id === id);
@@ -477,6 +513,20 @@ export function craftRod(s: TackleSave, b: RodBuild, name: string, now: number):
   const made = Number.isFinite(now) ? now : 0;
   const id = freshId("rod", `${JSON.stringify(build)}|${nm}|${made}`, (x) => x === STARTER_ROD.id || !!findRod(s, x));
   return { save: { ...s, rods: [...s.rods, { id, name: nm, build, made }] }, id };
+}
+
+/**
+ * Give a ready-made rod (a tier reward or a treasure cache, KG11). Idempotent by id: a known id adds nothing
+ * (`fresh` false). Refuses a bad design and a full rack. The rod is not equipped.
+ */
+export function grantRod(s: TackleSave, d: RodDesign): { save: TackleSave; fresh: boolean } | { error: string } {
+  const id = typeof d?.id === "string" ? d.id : "";
+  if (id === STARTER_ROD.id || findRod(s, id)) return { save: s, fresh: false };
+  const name = cleanName(d.name);
+  const build = parseRodBuild(d.build);
+  if (!ROD_ID.test(id) || !name || !build) return { error: "That rod could not be added." };
+  if (s.rods.length >= RACK_MAX - 1) return { error: "The rod rack is full. Retire a rod first." };
+  return { save: { ...s, rods: [...s.rods, { id, name, build, made: when(d.made) }] }, fresh: true };
 }
 
 export function renameRod(s: TackleSave, id: string, name: string): TackleSave | { error: string } {

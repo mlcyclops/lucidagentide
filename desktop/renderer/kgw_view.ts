@@ -58,6 +58,18 @@ import { CLUES, DEFAULT_TACKLE, equippedLure, equippedRod, findClue, parseTackle
 import { createLureBench, type KgwLureBench } from "./kgw_lure_bench.ts";
 import { createRodCraft, type KgwRodCraft } from "./kgw_rod_craft.ts";
 import { createRack, type KgwRack } from "./kgw_rack.ts";
+// P-WORLDS.KG11 (ADR-0716): grooming while you forge, points and tiers, climbing the trees
+import { grantLure, grantRod } from "./kgw_tackle.ts";
+import { lureSvg, rodSvg } from "./kgw_tackle_meshes.ts";
+import { speciesById } from "./kgw_fishing_model.ts";
+import { award, claim, DEFAULT_POINTS, parsePoints, perks, POINTS_KEY, TIERS, type PerkId, type PointsEvent, type PointsSave, type TierDef, type TierId } from "./kgw_points.ts";
+import { createTiers, type KgwTiers } from "./kgw_tiers.ts";
+import { openGroomOffer, type KgwForged, type KgwGroomOffer } from "./kgw_groom_offer.ts";
+import { createGroomHud, type KgwGroomHud } from "./kgw_groom_hud.ts";
+import { openGroomReview, type KgwGroomReview } from "./kgw_groom_review.ts";
+import { showReveal, type KgwReveal } from "./kgw_reveal.ts";
+import { tackleCaches, type ClimbEvent, type ClimbInput } from "./kgw_climb.ts";
+import type { KgwGroomProposals, KgwGroomSource, KgwGroomStatusView } from "./bridge.ts";
 
 export interface KgwDeps {
   /** The app-wide Performance mode (the Knowledge graph's chip cycles the same one). */
@@ -129,6 +141,29 @@ const BELL_ECHO_MS = 4000;
 const FIRE_STORY_MS = 12000;
 /** The dock's carving shows once this many fish are in the catch log. */
 const DOCK_CARVING_CATCHES = 5;
+/** P-WORLDS.KG11 (ADR-0716): the points and tiers, the header chip, the groom pill, the item each groom is finishing,
+ *  the open groom dialogs, and the climb's held keys. */
+let points: PointsSave = DEFAULT_POINTS;
+let tiers: KgwTiers | null = null;
+let groomHud: KgwGroomHud | null = null;
+let groomOffer: KgwGroomOffer | null = null;
+let groomReview: KgwGroomReview | null = null;
+let reveal: KgwReveal | null = null;
+const groomItems = new Map<string, KgwForged>();
+const GROOM_KEY = "lucid.kgw.groom.v1";
+const GROOM_SEEN_MAX = 20;
+/** The groom's remembered source and the jobs whose review was already shown (a reopen does not show them again). */
+interface GroomPrefs { source: KgwGroomSource | null; seen: string[] }
+function groomPrefs(): GroomPrefs {
+  try {
+    const v = JSON.parse(uiPrefs.getItem(GROOM_KEY) ?? "null") as Partial<GroomPrefs> | null;
+    return { source: v?.source ?? null, seen: Array.isArray(v?.seen) ? v.seen.filter((x): x is string => typeof x === "string").slice(-GROOM_SEEN_MAX) : [] };
+  } catch { return { source: null, seen: [] }; }
+}
+function setGroomPrefs(p: GroomPrefs): void {
+  uiPrefs.setItem(GROOM_KEY, JSON.stringify({ source: p.source, seen: p.seen.slice(-GROOM_SEEN_MAX) }));
+}
+const climbKeys = { up: false, down: false };
 const LOAD_POLL_MS = 5000;
 const worldHost = createWorldHost();
 const receipts = engineReceipts(bridge, typeof localStorage === "undefined" ? undefined : localStorage);
@@ -328,10 +363,21 @@ function buildView(): HTMLElement {
   // P-WORLDS.KG10 (ADR-0715): the lure workshop, the rod maker and the rod rack share the tackle save
   lureBench = createLureBench({
     stage, tackle: () => tackle, setTackle, now: () => Date.now(),
-    onForged: () => playForge(),
+    onForged: (id) => { playForge(); earn({ kind: "forge-lure", quality: tackle.lures.find((l) => l.id === id)?.quality ?? 0 }, `forge:${id}:${tackle.forged}`); },
     onClue: (id) => clue(id),
+    offerGroom, perks: playerPerks, // P-WORLDS.KG11
   });
-  rodCraft = createRodCraft({ stage, tackle: () => tackle, setTackle, now: () => Date.now(), onCrafted: () => playForge() });
+  rodCraft = createRodCraft({
+    stage, tackle: () => tackle, setTackle, now: () => Date.now(),
+    onCrafted: (id) => { playForge(); earn({ kind: "craft-rod" }, `rod:${id}`); },
+    offerGroom, // P-WORLDS.KG11
+  });
+  // P-WORLDS.KG11 (ADR-0716): the points chip and tiers, and the groom pill that keeps watching while the user plays
+  tiers = createTiers({ stage, header: v.querySelector<HTMLElement>(".kgw-head")!, points: () => points, claim: claimTier, motion: !matchMedia("(prefers-reduced-motion: reduce)").matches });
+  groomHud = createGroomHud({
+    stage, poll: (jobId) => bridge.kgwGroomStatus(jobId), cancel: (jobId) => bridge.kgwGroomCancel(jobId),
+    onEnd: (st) => { void groomEnded(st); },
+  });
   rack = createRack({ stage, tackle: () => tackle, setTackle, craft: () => { rack?.close(); focusTackle("craft"); rodCraft?.open(); } });
   return v;
 }
@@ -364,6 +410,8 @@ function clue(id: ClueId): void {
   const r = findClue(tackle, id);
   if (!r.fresh) return;
   setTackle(r.save);
+  earn({ kind: "note" }, `note:${id}`); // P-WORLDS.KG11
+  if (r.unlocked) earn({ kind: "secret" }, "secret");
   const def = CLUES.find((c) => c.id === id);
   if (!def || !guide) return;
   playChime();
@@ -374,6 +422,191 @@ function clue(id: ClueId): void {
     note: r.unlocked ? SECRET_UNLOCKED_TEXT : `${found} of ${CLUES.length} old notes found. The workbench keeps them in the lure box.`,
     actions: [{ id: "ok", label: "Keep it", primary: true }],
   }], () => closeGuide());
+}
+
+// ------------------------------------------------------------------------------------------------ points (KG11)
+
+/** Award points once per key: the float near the chip, and the tier-up card when a tier is crossed. */
+function earn(e: PointsEvent, key: string): void {
+  const r = award(points, e, key, Date.now());
+  if (!r.pts) return;
+  points = r.save;
+  uiPrefs.setItem(POINTS_KEY, JSON.stringify(points));
+  tiers?.paint();
+  tiers?.toast(r.pts, r.label);
+  if (r.tierUp) tierUpPending = r.tierUp; // shown by tickFrames once no dialog or card is in the way
+}
+
+/** A tier reached while a dialog was open waits for the world to be clear, so its card never covers a choice. */
+let tierUpPending: TierDef | null = null;
+function dialogOpen(): boolean {
+  return !!(lureBench?.isOpen() || rodCraft?.isOpen() || rack?.isOpen() || groomOffer?.isOpen() || groomReview?.isOpen() || reveal?.isOpen()
+    || tiers?.isOpen() || frames?.isOpen() || music?.isOpen() || bench?.probe().forge.open);
+}
+
+/** Claim a reached tier's reward into the tackle and show it like a forged item. */
+function claimTier(id: TierId): void {
+  const t = TIERS.find((x) => x.id === id);
+  if (!t || !t.reward || points.claimed.includes(id)) return;
+  const rw = t.reward;
+  if (rw.kind === "lure") {
+    const g = grantLure(tackle, rw.design, rw.count);
+    if (!g.fresh && !tackle.lures.some((l) => l.id === rw.design.id)) {
+      showNotice(rw.design.build.kind === "leviathan" ? "Find the five old notes first: then this Leviathan lure is yours to claim." : "Your lure box is full. Discard a lure at the workbench, then claim it.", 8000);
+      return;
+    }
+    setTackle(g.save);
+  } else {
+    const g = grantRod(tackle, rw.design);
+    if ("error" in g) { showNotice(g.error, 6000); return; }
+    setTackle(g.save);
+  }
+  points = claim(points, id);
+  uiPrefs.setItem(POINTS_KEY, JSON.stringify(points));
+  tiers?.close(); // the tier card or dialog makes way for the reward's own reveal
+  tiers?.paint();
+  showForged({ kind: rw.kind, id: rw.design.id, name: rw.design.name, svg: rw.kind === "lure" ? lureSvg(rw.design.build) : rodSvg(rw.design.build) });
+}
+
+const playerPerks = (): ReadonlySet<PerkId> => perks(points.points);
+
+// ------------------------------------------------------------------------------------------------ grooming (KG11)
+
+/** The reveal card for a forged, claimed or found item (with the fanfare); `after` leads on to the groom review. */
+function showForged(item: KgwForged, after?: { label: string; onClick(): void }): void {
+  const stage = $v<HTMLElement>("[data-kgw-stage]");
+  if (!stage) return;
+  reveal?.close();
+  reveal = showReveal({ stage, motion: !matchMedia("(prefers-reduced-motion: reduce)").matches }, item, after ? { after } : {});
+}
+
+/** A lure or rod was just forged: offer a grooming pass while it cools (the forge dialog closes; true). */
+function offerGroom(item: KgwForged): boolean {
+  const stage = $v<HTMLElement>("[data-kgw-stage]");
+  if (!stage) return false;
+  groomOffer?.close();
+  groomOffer = openGroomOffer({
+    stage,
+    kgs: async () => ((await bridge.kbList())?.kgs ?? []).map((k) => ({ id: k.kg_id, name: k.name, readOnly: k.read_only })),
+    lastSource: () => groomPrefs().source,
+    rememberSource: (s) => setGroomPrefs({ ...groomPrefs(), source: s }),
+    depth: () => (playerPerks().has("deep-groom") ? "deep" : "standard"),
+    start: (req) => bridge.kgwGroomStart(req),
+    revealNow: (it) => showForged(it),
+    onStarted: (it, jobId) => { groomItems.set(jobId, it); groomHud?.watch(jobId, it); },
+  }, item);
+  return true;
+}
+
+/** A groom ended: the forged item first (fanfare), then what Lucid found. While the avatar climbs, the reveal waits until
+ *  it jumps down (a card over a climb would take the arrow keys away mid-branch). */
+let groomPending: KgwGroomStatusView | null = null;
+async function groomEnded(v: KgwGroomStatusView): Promise<void> {
+  if (scene?.climbing()) {
+    groomPending = v;
+    showNotice("Lucid finished grooming. Jump down (Esc) to see what it made and found.", 9000);
+    return;
+  }
+  const item = groomItems.get(v.jobId) ?? null;
+  groomItems.delete(v.jobId);
+  if (v.state !== "done") {
+    if (item) showForged(item);
+    showNotice(v.state === "cancelled" ? "Grooming stopped. Nothing was changed." : `Grooming could not finish: ${v.error ?? "unknown error"}`, 8000);
+    return;
+  }
+  earn({ kind: "groom-done" }, `groom:${v.jobId}`);
+  const p = await bridge.kgwGroomResult(v.jobId);
+  if (!opened) return;
+  const n = p ? p.links.length + p.facts.length + p.pages.length : 0;
+  const after = p && n ? { label: `See what Lucid found (${n})`, onClick: () => { reveal?.close(); openReview(p); } } : undefined;
+  if (item) showForged(item, after);
+  else if (after) after.onClick();
+  if (!n) showNotice("Lucid groomed your knowledge and found nothing new this time.", 7000);
+}
+
+function openReview(p: KgwGroomProposals): void {
+  const stage = $v<HTMLElement>("[data-kgw-stage]");
+  if (!stage) return;
+  const gp = groomPrefs();
+  if (!gp.seen.includes(p.jobId)) setGroomPrefs({ ...gp, seen: [...gp.seen, p.jobId] });
+  groomReview?.close();
+  groomReview = openGroomReview({
+    stage,
+    commit: (accept) => bridge.kgwGroomCommit({ jobId: p.jobId, accept }),
+    onDone: (r) => {
+      const total = r.links + r.facts + r.pages;
+      if (total) earn({ kind: "groom-accepted", count: total }, `groom-acc:${p.jobId}`);
+      showNotice(total ? `Added ${total} to ${p.kgName}: ${r.links} connections, ${r.pages} pages, ${r.facts} facts about you.` : "Nothing was added.", 8000);
+    },
+  }, p);
+}
+
+// ------------------------------------------------------------------------------------------------ climbing (KG11)
+
+/** The tackle caches already found (their designs are in the tackle). */
+function foundCaches(): Set<string> {
+  const have = new Set([...tackle.lures.map((l) => l.id), ...tackle.rods.map((r) => r.id)]);
+  const out = new Set<string>();
+  if (forest) for (const c of tackleCaches(forest).values()) if (have.has(c.design.id)) out.add(c.leaf);
+  return out;
+}
+
+function startClimb(tree: number): void {
+  if (!scene || !guide || !forest) return;
+  if (scene.mode() !== "grove") setMode("grove");
+  openLeaf(null);
+  hideFound();
+  climbKeys.up = climbKeys.down = false;
+  scene.setCaches(foundCaches());
+  scene.climbSense(playerPerks().has("climb-sense"));
+  scene.climbStart(tree);
+  outside = null;
+  guide.show("Climbing", [{
+    id: "climb",
+    text: "Hold ↑ to climb. At a fork, ← and → pick the branch that glows. ↓ climbs down. Esc jumps down.",
+    note: "Treasures and tackle hide out on the branches.",
+    actions: [{ id: "ok", label: "Got it", primary: true }, { id: "down", label: "Jump down" }],
+  }], (_s, a) => { closeGuide(); if (a === "down") stopClimb(); });
+}
+
+function stopClimb(): void {
+  climbKeys.up = climbKeys.down = false;
+  scene?.climbStop();
+  closeGuide();
+  const pending = groomPending;
+  groomPending = null;
+  if (pending) void groomEnded(pending);
+}
+
+function climbInput(i: Partial<ClimbInput>): void {
+  scene?.climbInput({ up: climbKeys.up, down: climbKeys.down, left: !!i.left, right: !!i.right });
+}
+
+function onClimb(ev: ClimbEvent, at: string | null): void {
+  const c = scene?.climbing();
+  if (!c || !forest) return;
+  if (ev === "top") { const t = forest.trees[c.tree]; if (t) earn({ kind: "crown", tree: t.root }, `crown:${t.root}`); playChime(); return; }
+  if (ev !== "leaf" || !at) return;
+  const egg = eggs.find((e) => e.leaf === at && !Object.prototype.hasOwnProperty.call(save.owned, e.id));
+  if (egg) collectEgg(egg.id);
+  const cache = tackleCaches(forest).get(at);
+  if (!cache || foundCaches().has(at)) return;
+  let svg: string;
+  if (cache.kind === "lure") {
+    const r = grantLure(tackle, cache.design, cache.count);
+    if (!r.fresh) return;
+    setTackle(r.save);
+    svg = lureSvg(cache.design.build);
+  } else {
+    const r = grantRod(tackle, cache.design);
+    if ("error" in r) { showNotice(`${r.error} Retire a rod at the rack to take this one.`, 8000); return; }
+    if (!r.fresh) return;
+    setTackle(r.save);
+    svg = rodSvg(cache.design.build);
+  }
+  scene?.setCaches(foundCaches());
+  earn({ kind: "cache" }, `cache:${at}`);
+  showForged({ kind: cache.kind, id: cache.design.id, name: cache.design.name, svg });
 }
 
 /** The bell rung three times quickly wakes its note. */
@@ -451,7 +684,8 @@ function openLeaf(id: string | null): void {
     <div class="kgw-leaf-meta"><span class="pill ${esc(l.trust)}">${esc(l.trust)}</span><span class="viz-chip">${l.degree} ${l.degree === 1 ? "connection" : "connections"}</span></div>
     ${facts.length ? `<ul class="kgw-facts">${facts.map((f) => `<li title="${esc(f.statement)}">${esc(f.statement)}</li>`).join("")}</ul>` : ""}
     ${near.length ? `<p class="kgw-near">Connected to ${near.map((n) => `<b>${esc(n)}</b>`).join(", ")}${l.degree > near.length ? ` and ${l.degree - near.length} more` : ""}.</p>` : ""}
-    ${treasure}`;
+    ${treasure}
+    <div class="kgw-leaf-acts"><button type="button" class="btn-mini" data-kgw-climb="${l.tree}" title="Climb this tree with the arrow keys">${icon("grove", 12)}<span>Climb this tree</span></button></div>`;
   card.hidden = false;
 }
 
@@ -488,6 +722,7 @@ function collectEgg(eggId: string): void {
   if (!egg || !scene || Object.prototype.hasOwnProperty.call(save.owned, eggId)) return;
   scene.collectEgg(eggId, () => {
     setSave(collect(save, egg, Date.now()));
+    earn({ kind: "treasure", rarity: egg.rarity }, `egg:${eggId}`); // P-WORLDS.KG11
     showFound(eggId);
     if (selected) openLeaf(selected);
   });
@@ -510,6 +745,8 @@ function tickFrames(): void {
   tickedAt = now;
   frames.tick(scene?.mode() === "cabin" ? "cabin" : "grove");
   if (fishing?.isOpen()) fishing.tick(dt); // P-WORLDS.KG7: the fight runs on the view's clock
+  if (groomPending && !scene?.climbing()) { const v = groomPending; groomPending = null; void groomEnded(v); } // KG11: a climb ended another way
+  if (tierUpPending && !dialogOpen()) { const t = tierUpPending; tierUpPending = null; tiers?.tierUp(t); } // KG11: the tier card, when clear
   if (tackleFocused && !lureBench?.isOpen() && !rodCraft?.isOpen() && !rack?.isOpen()) { // P-WORLDS.KG10: a tackle dialog closed
     tackleFocused = false;
     if (!guide?.isOpen()) scene?.focusStation(null);
@@ -522,8 +759,7 @@ function tickFrames(): void {
 function paintPrompt(): void {
   const p = $v("[data-kgw-prompt]");
   if (!p) return;
-  const dialog = !!(lureBench?.isOpen() || rodCraft?.isOpen() || rack?.isOpen()); // P-WORLDS.KG10
-  const def = near && scene?.mode() === "cabin" && !scene.placing() && !guide?.isOpen() && !dialog ? stationDef(near) : null;
+  const def = near && scene?.mode() === "cabin" && !scene.placing() && !guide?.isOpen() && !dialogOpen() ? stationDef(near) : null; // KG10, KG11
   p.hidden = !def;
   p.innerHTML = def ? `<kbd>E</kbd><span>${esc(def.verb)}</span>` : "";
 }
@@ -558,7 +794,13 @@ function goOutside(spot: KgwOutdoorSpot): void {
   fishing ??= createFishing({
     stage, style: () => save.style, gfx: scene.fishGfx(),
     log: () => parseCatchLog(uiPrefs.getItem(FISH_KEY)),
-    onCatch: (c) => uiPrefs.setItem(FISH_KEY, JSON.stringify(recordCatch(parseCatchLog(uiPrefs.getItem(FISH_KEY)), c, Date.now()))),
+    onCatch: (c) => {
+      const log = parseCatchLog(uiPrefs.getItem(FISH_KEY));
+      uiPrefs.setItem(FISH_KEY, JSON.stringify(recordCatch(log, c, Date.now())));
+      const f = speciesById(c.species); // P-WORLDS.KG11: points for the catch
+      if (f) earn({ kind: "catch", rarity: f.rarity, monster: f.monster === true, first: !log[c.species] }, `catch:${Date.now()}:${c.species}`);
+    },
+    perks: playerPerks, // P-WORLDS.KG11: bite-sense
     onClose: () => { scene?.setRod(false); comeInside(); },
     // P-WORLDS.KG10: the tackle on the line and the notes found on the dock (the carving shows after a few catches)
     tackle: () => tackle, setTackle, night: () => true,
@@ -848,6 +1090,8 @@ function onClick(e: MouseEvent): void {
   if (q("[data-kgw-leaf-close]")) { openLeaf(null); scene?.focusLeaf(null); return; }
   const c = q("[data-kgw-collect]");
   if (c) { collectEgg(c.dataset.kgwCollect!); return; }
+  const cl = q("[data-kgw-climb]");
+  if (cl) { startClimb(Number(cl.dataset.kgwClimb)); return; } // P-WORLDS.KG11
   const pl = q("[data-kgw-place]");
   if (pl) { beginPlace(pl.dataset.kgwPlace!); return; }
   const st = q("[data-kgw-stow]");
@@ -868,6 +1112,10 @@ function setMode(mode: "grove" | "cabin"): void {
   paintCensus();
 }
 
+/** P-WORLDS.KG11: the keys while climbing (the arrows and WASD). */
+const CLIMB_KEYS: Readonly<Record<string, "up" | "down" | "left" | "right">> = {
+  arrowup: "up", w: "up", arrowdown: "down", s: "down", arrowleft: "left", a: "left", arrowright: "right", d: "right",
+};
 const WALK_KEYS: Record<string, [number, number]> = {
   w: [1, 0], arrowup: [1, 0], s: [-1, 0], arrowdown: [-1, 0], a: [0, -1], arrowleft: [0, -1], d: [0, 1], arrowright: [0, 1],
 };
@@ -885,7 +1133,18 @@ function typing(t: EventTarget | null): boolean {
 function onKey(e: KeyboardEvent): void {
   if (!opened || typing(e.target)) return;
   const k = e.key.toLowerCase();
-  if (e.type === "keyup") { if (keys.delete(k)) syncWalk(); return; }
+  const climbDir = scene?.climbing() ? CLIMB_KEYS[k] : undefined; // P-WORLDS.KG11: ↑ ↓ held, ← → pressed
+  if (e.type === "keyup") {
+    if (climbDir === "up" || climbDir === "down") { climbKeys[climbDir] = false; climbInput({}); }
+    if (keys.delete(k)) syncWalk();
+    return;
+  }
+  if (climbDir && !e.ctrlKey && !e.metaKey && !e.altKey && !reveal?.isOpen() && !groomReview?.isOpen() && !groomOffer?.isOpen()) {
+    e.preventDefault();
+    if (climbDir === "up" || climbDir === "down") { if (!climbKeys[climbDir]) { climbKeys[climbDir] = true; climbInput({}); } }
+    else if (!e.repeat) climbInput({ [climbDir]: true });
+    return;
+  }
   if (k === "escape") {
     if (avatarPop || viewPop) return; // the popover closes itself
     // P-WORLDS.KG3: the guide card closes itself when it has focus; otherwise Esc closes it before anything else
@@ -893,11 +1152,14 @@ function onKey(e: KeyboardEvent): void {
     e.preventDefault(); e.stopPropagation();
     if (frames?.escape()) return; // P-WORLDS.KG5: the frame dialog
     if (music?.escape()) return; // P-WORLDS.KG7: the music dialog (the music keeps playing)
+    if (reveal?.isOpen()) { reveal.close(); return; } // P-WORLDS.KG11: the reveal card, the groom dialogs, the tiers
+    if (groomReview?.escape() || groomOffer?.escape() || tiers?.escape()) return;
     if (lureBench?.escape() || rodCraft?.escape() || rack?.escape()) return; // P-WORLDS.KG10: a step back, then the dialog
     if (fishing?.escape()) return; // P-WORLDS.KG7: the catch book, the catch card, then fishing itself
     if (bench?.escape()) return; // P-WORLDS.KG8: the forge dialog closes back to the bench's menu
     if (craft?.escape()) return; // P-WORLDS.KG4: the draft popup closes back to the guide's step
     if (guide?.isOpen()) { closeGuide(); return; }
+    if (scene?.climbing()) { stopClimb(); return; } // P-WORLDS.KG11: jump down
     if (outside) { comeInside(); return; } // P-WORLDS.KG7: back to the porch before the world closes
     if (scene?.placing()) { scene.cancelPlace(); paintCensus(); return; }
     if (!$v("[data-kgw-found]")?.hidden) { hideFound(); return; }
@@ -962,6 +1224,8 @@ function mount(): void {
       onStation: (id) => useStation(id, true),
       onNear: (id) => { near = id; paintPrompt(); },
       onOutdoor: (spot) => goOutside(spot), // P-WORLDS.KG7
+      onTree: (tree) => startClimb(tree), // P-WORLDS.KG11
+      onClimb: (ev, at) => onClimb(ev, at),
       onLost: () => { scene?.destroy(); scene = null; showState("error", "The 3D view stopped: the graphics driver reset it."); },
     });
   } catch (err) {
@@ -1025,6 +1289,14 @@ export function openKgw(): void {
   if (src) src.textContent = source;
   save = parseSave(uiPrefs.getItem(SAVE_KEY));
   tackle = parseTackle(uiPrefs.getItem(TACKLE_KEY)); // P-WORLDS.KG10
+  points = parsePoints(uiPrefs.getItem(POINTS_KEY)); // P-WORLDS.KG11
+  tiers?.paint();
+  // a groom still running gets its pill back; one that finished while the world was closed offers its finds
+  void bridge.kgwGroomActive().then((v) => {
+    if (!opened || !v) return;
+    if (v.state === "running") groomHud?.watch(v.jobId, groomItems.get(v.jobId) ?? null);
+    else if (v.state === "done" && !groomPrefs().seen.includes(v.jobId)) void groomEnded(v);
+  }).catch(() => { /* no answer: nothing to resume */ });
   window.addEventListener("keydown", onKey, true);
   window.addEventListener("keyup", onKey, true);
   window.addEventListener("blur", onBlur);
@@ -1072,6 +1344,13 @@ export function openKgw(): void {
     lures: () => lureBench?.probe() ?? null,
     rodCraft: () => rodCraft?.probe() ?? null,
     rack: () => rack?.probe() ?? null,
+    // P-WORLDS.KG11 (ADR-0716): points and tiers, the groom pill and dialogs, the reveal, the climb
+    points: () => ({ ...points, tier: tiers?.probe().tier ?? null }),
+    tiers: () => tiers?.probe() ?? null,
+    groom: () => ({ hud: groomHud?.probe() ?? null, offer: !!groomOffer?.isOpen(), review: groomReview?.probe() ?? null, reveal: !!reveal?.isOpen() }),
+    climb: () => scene?.probe().climb ?? null,
+    // the sample grove only: a points boost, so a demo can show a tier-up without hours of play
+    addPoints: (n: number) => { earn({ kind: "groom-accepted", count: Math.max(1, Math.min(20, Math.floor(n / 5))) }, `demo:${Date.now()}`); return points.points; },
     // the sample grove only: find every old note at once, so a demo reaches the Leviathan lure without hours of play
     findAllNotes: () => { for (const c of CLUES) tackle = findClue(tackle, c.id).save; setTackle(tackle); return tackle.secret; },
     // P-WORLDS.KG5 (ADR-0711): the frame dialog (open frame, tab, busy, hover buttons) and the saved pictures
@@ -1091,6 +1370,9 @@ export function closeKgw(): void {
   bench?.close(); bench?.detach(); window.clearInterval(loadTimer); loadTimer = 0; load = LOAD_START; notice = null; // P-WORLDS.KG8 (an import keeps running)
   lureBench?.close(); rodCraft?.close(); rack?.close(); window.clearTimeout(fireTimer); fireTimer = 0; bellRings = []; // P-WORLDS.KG10
   uiPrefs.setItem(TACKLE_KEY, JSON.stringify(tackle));
+  // P-WORLDS.KG11: the groom keeps running on the engine (the pill re-attaches on reopen)
+  reveal?.close(); groomOffer?.close(); groomReview?.close(); tiers?.close(); groomHud?.detach(); climbKeys.up = climbKeys.down = false;
+  uiPrefs.setItem(POINTS_KEY, JSON.stringify(points));
   window.clearTimeout(saveTimer);
   uiPrefs.setItem(SAVE_KEY, JSON.stringify(save));
   window.removeEventListener("keydown", onKey, true);

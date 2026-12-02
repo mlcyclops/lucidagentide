@@ -19,6 +19,10 @@
 // landing at night finds the dock carving clue and landing a legendary finds the book scrap clue. The catch book gains
 // a Monsters section.
 //
+// P-WORLDS.KG11 (ADR-0716): with the "bite-sense" perk the fish is picked (pickSpecies) and weighed when the bite comes,
+// kept, and hooked at the strike, so the bite cue can honestly tell its size class ("Something huge!", "A big one!",
+// "A good one", "A small nibble"). Without the perk the strike picks the fish as before (strike()).
+//
 // The rules live in kgw_fishing_model.ts; this module owns the state, steps it in tick(dt), plays the sounds
 // (kgw_sound.ts) and drives the three.js half (kgw_fishing_gfx.ts) when one is given. Keys while open (a window
 // listener in the capture phase, ignored while typing): Space (cast, strike, reel; it also closes the catch card) and C
@@ -30,9 +34,10 @@ import { icon } from "./icons.ts";
 import type { KgwFishingGfx } from "./kgw_fishing_gfx.ts";
 import {
   cast, castDistance, CHARGE_T, cut, CUT_WINDOW, lostLure, MONSTERS, newFishing, PREDATOR_NAME, reelIn, SAFE_HI, SAFE_LO, size01, SLACK_WARN, SPECIES,
-  step, strike,
+  hook, pickSpecies, step, strike, weighFish,
   type CatchLog, type FishCatch, type FishPhase, type FishSpecies, type FishState, type FishStyle, type PredatorKind, type PredatorPhase,
 } from "./kgw_fishing_model.ts";
+import type { PerkId } from "./kgw_points.ts";
 import { playCast, playChime, playPlop, playPredator, playReel, playSnap, playSplash } from "./kgw_sound.ts";
 import { equipLure, equippedLure, equippedRod, loseLure, tackleFor, type ClueId, type TackleSave } from "./kgw_tackle.ts";
 import { lureSvg } from "./kgw_tackle_meshes.ts";
@@ -47,6 +52,8 @@ export interface KgwFishingDeps {
   onCatch(c: FishCatch): void;
   /** Fishing closed (its X, Esc, or close()). */
   onClose(): void;
+  /** The player's tier perks (kgw_points.ts); "bite-sense" tells the size class of the fish on the bite. */
+  perks?(): ReadonlySet<PerkId>;
   /** The tackle as saved (lures, packs, rods, what is equipped). */
   tackle(): TackleSave;
   /** The tackle changed here (a lure equipped or lost): the owner saves it. */
@@ -149,6 +156,8 @@ export function createFishing(d: KgwFishingDeps): KgwFishing {
   let lureNote: string | null = null;
   /** This trip's loss was already charged a lure (one per loss). */
   let lossDone = false;
+  /** Bite-sense: the fish picked and weighed when the bite came, hooked at the strike. */
+  let kept: { f: FishSpecies; lb: number } | null = null;
   /** What the tackle row shows now (rebuilt only when this changes). */
   let tackleKey = "";
   const rand = Math.random;
@@ -267,8 +276,13 @@ export function createFishing(d: KgwFishingDeps): KgwFishing {
         return { text: "Watch the bobber. Strike when it gets pulled under!", tone: "" };
       case "nibble":
         return { text: "A nibble... not yet! Wait for the big tug.", tone: "warn" };
-      case "bite":
-        return { text: "Strike! Click Strike or press Space!", tone: "go" };
+      case "bite": {
+        if (!kept) return { text: "Strike! Click Strike or press Space!", tone: "go" };
+        const k = kept.f.monster ? "Something huge!"
+          : kept.f.rarity === "rare" || kept.f.rarity === "legendary" || size01(kept.f, kept.lb) > 0.7 ? "A big one!"
+          : kept.f.rarity === "common" && size01(kept.f, kept.lb) < 0.35 ? "A small nibble." : "A good one.";
+        return { text: `${k} Strike! Click Strike or press Space!`, tone: "go" };
+      }
       default: {
         const p = s.predator;
         if (p?.phase === "near") return { text: `The ${predName()} wants your fish! Cut the line, or reel it in fast!`, tone: "bad" };
@@ -541,6 +555,7 @@ export function createFishing(d: KgwFishingDeps): KgwFishing {
     note = null;
     lureNote = null;
     lossDone = false;
+    kept = null;
     playCast();
     const ms = 500 + 40 * s.cast;
     flight = ms / 1000;
@@ -550,7 +565,9 @@ export function createFishing(d: KgwFishingDeps): KgwFishing {
 
   function doStrike(): void {
     if (!(s.phase === "waiting" || s.phase === "nibble" || s.phase === "bite")) return;
-    s = strike(s, rand);
+    // bite-sense: hook the fish the cue told about (strike() would pick a new one); an early strike stays strike()
+    s = s.phase === "bite" && kept ? hook(s, kept.f, kept.lb, rand) : strike(s, rand);
+    kept = null;
     handle();
   }
 
@@ -565,6 +582,7 @@ export function createFishing(d: KgwFishingDeps): KgwFishing {
     if (!next.ev.includes("reel-in")) return;
     s = next;
     flight = 0;
+    kept = null;
     d.gfx?.reset();
     say("Reeled in. Cast again whenever you like.", "");
   }
@@ -576,10 +594,17 @@ export function createFishing(d: KgwFishingDeps): KgwFishing {
     for (const e of s.ev) {
       switch (e) {
         case "nibble": playPlop(0.35); break;
-        case "bite": playPlop(1.4); if (g) g.splash(g.bobberAt(), 0.4); break;
+        case "bite":
+          playPlop(1.4);
+          if (g) g.splash(g.bobberAt(), 0.4);
+          if (d.perks?.().has("bite-sense")) {
+            const f = pickSpecies(s.style, rand, s.charge, s.tackle);
+            kept = { f, lb: weighFish(f, rand, s.tackle.mods.sizeBias) };
+          }
+          break;
         case "early": say("Too early! The fish got shy. Wait for the big tug.", "warn"); break;
         case "hook": playSplash(0.7); if (g) g.splash(g.bobberAt(), 0.7); break;
-        case "missed": playPlop(0.5); g?.reset(); say("Too slow! The fish stole the bait. Cast again.", "warn"); break;
+        case "missed": kept = null; playPlop(0.5); g?.reset(); say("Too slow! The fish stole the bait. Cast again.", "warn"); break;
         case "warn": if (kind) playPredator(kind, "warn"); break;
         case "snap": playSnap(); g?.reset(); say("Snap! The line broke. Let go of Reel when the line turns red.", "bad"); break;
         case "slack": playPlop(0.5); g?.reset(); say("The line went slack and the fish slipped off. Keep reeling!", "warn"); break;
@@ -721,6 +746,7 @@ export function createFishing(d: KgwFishingDeps): KgwFishing {
     note = null;
     lureNote = null;
     lossDone = false;
+    kept = null;
     tackleKey = "";
     const a = document.activeElement;
     returnTo = a instanceof HTMLElement ? a : null;

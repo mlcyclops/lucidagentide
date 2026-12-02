@@ -11,7 +11,7 @@ import {
   RACK_MAX, type LureBuild, type LureFinish, type LureHooks, type LureKind, type LurePattern, type LureSize,
   type RodBlank, type RodBuild, type RodHandle, type RodReel,
 } from "./kgw_tackle.ts";
-import { lureGeometry, lureSvg, RACK_LEAN, RACK_SIZE, rackGeometry, rackSlot, rodGeometry, rodSvg } from "./kgw_tackle_meshes.ts";
+import { cacheGeometry, lureGeometry, lureSvg, RACK_LEAN, RACK_SIZE, rackGeometry, rackSlot, rodGeometry, rodSvg } from "./kgw_tackle_meshes.ts";
 
 const KINDS: LureKind[] = ["spinner", "crankbait", "spoon", "jig", "popper", "soft-worm", "fly", "leviathan"];
 const HOOKS: LureHooks[] = ["single", "treble", "weedless"];
@@ -124,6 +124,70 @@ describe("rodGeometry", () => {
       const g = rodGeometry(rod({ reel }), "full");
       g.computeBoundingBox();
       expect(-g.boundingBox!.min.z).toBeGreaterThan(g.boundingBox!.max.z);
+    }
+  });
+});
+
+describe("display rods (KG11)", () => {
+  const width = (g: THREE.BufferGeometry): number => {
+    g.computeBoundingBox();
+    return g.boundingBox!.max.x - g.boundingBox!.min.x;
+  };
+
+  test("every reel x handle x blank is valid, within 1800 triangles, tip at lengthM", () => {
+    for (const reel of REELS) for (const handle of HANDLES) for (const blank of BLANKS) for (const lengthM of [1.8, 3.6]) {
+      const b = rod({ reel, handle, blank, lengthM, power: "x-heavy" });
+      const g = rodGeometry(b, "full", { display: true });
+      expect(checkGeometry(g)).toBeLessThanOrEqual(1800);
+      expect(Math.abs(maxY(g) - lengthM)).toBeLessThanOrEqual(lengthM * 0.01);
+      checkGeometry(rodGeometry(b, "minimal", { display: true }));
+    }
+  });
+
+  test("the default rod is unchanged by an empty or false option", () => {
+    const b = rod({ blank: "driftwood", reel: "baitcast", handle: "wrap" });
+    const base = rodGeometry(b, "full").getAttribute("position").array;
+    const opts: { display?: boolean }[] = [{}, { display: false }];
+    for (const o of opts) expect(Array.from(rodGeometry(b, "full", o).getAttribute("position").array)).toEqual(Array.from(base));
+  });
+
+  test("the display rod is thicker and carries more wrap color than the default", () => {
+    const b = rod({ wrap: 0xff0000, color: 0x0000ff, reel: "spinning" });
+    const plain = rodGeometry(b, "full"), shown = rodGeometry(b, "full", { display: true });
+    expect(width(shown)).toBeGreaterThan(width(plain));
+    const redShare = (g: THREE.BufferGeometry): number => {
+      const c = g.getAttribute("color");
+      let n = 0;
+      for (let i = 0; i < c.count; i++) if (c.getX(i) > 0.6 && c.getZ(i) < 0.3) n++;
+      return n / c.count;
+    };
+    expect(redShare(shown)).toBeGreaterThan(redShare(plain));
+  });
+});
+
+describe("cacheGeometry (KG11)", () => {
+  test("both kinds are valid and within 500 triangles on every tier", () => {
+    for (const kind of ["lure", "rod"] as const) {
+      const full = checkGeometry(cacheGeometry(kind, "full"));
+      expect(full).toBeLessThanOrEqual(500);
+      expect(checkGeometry(cacheGeometry(kind, "minimal"))).toBeLessThanOrEqual(full);
+    }
+  });
+
+  test("the tackle box is about 0.28 m wide, the rod tube about 0.6 m long, both resting on y = 0", () => {
+    const box = (kind: "lure" | "rod"): THREE.Box3 => {
+      const g = cacheGeometry(kind, "full");
+      g.computeBoundingBox();
+      return g.boundingBox!;
+    };
+    const lure = box("lure"), tube = box("rod");
+    expect(lure.max.x - lure.min.x).toBeGreaterThan(0.25);
+    expect(lure.max.x - lure.min.x).toBeLessThan(0.33);
+    expect(tube.max.x - tube.min.x).toBeGreaterThan(0.55);
+    expect(tube.max.x - tube.min.x).toBeLessThan(0.65);
+    for (const b of [lure, tube]) {
+      expect(b.min.y).toBeGreaterThanOrEqual(-0.001);
+      expect(b.min.y).toBeLessThan(0.01);
     }
   });
 });

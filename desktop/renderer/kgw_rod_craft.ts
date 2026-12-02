@@ -9,9 +9,13 @@
 // adds the rod to the rack (craftRod), or says in one line why not (the rack is full, a bad name). The done card
 // offers Equip it, Craft another and Close. Every change of the save goes through deps.setTackle; one dialog at a
 // time; Esc (escape()) closes it.
+//
+// P-WORLDS.KG11 (ADR-0716): after a craft, deps.offerGroom (when given) may take over: when it returns true the dialog
+// closes at once and the view runs the groom offer and the reveal; otherwise the done card shows as before.
 
 import { esc } from "./format.ts";
 import { icon } from "./icons.ts";
+import type { KgwForged } from "./kgw_groom_offer.ts";
 import {
   autoRodName, cleanName, craftRod, equipRod, NAME_MAX, RACK_MAX, ROD_LENGTH_MAX, ROD_LENGTH_MIN, rodMods,
   type RodAction, type RodBlank, type RodBuild, type RodHandle, type RodPower, type RodReel, type TackleSave,
@@ -25,6 +29,8 @@ export interface KgwRodCraftDeps {
   /** A rod was crafted (already saved through setTackle). */
   onCrafted(id: string): void;
   now(): number;
+  /** P-WORLDS.KG11: offer to groom the new rod; true means the view runs the offer and the reveal, so the dialog closes. */
+  offerGroom?(item: KgwForged): boolean;
 }
 
 export interface KgwRodCraft {
@@ -288,9 +294,10 @@ export function createRodCraft(d: KgwRodCraftDeps): KgwRodCraft {
     const r = craftRod(s, build, n, d.now());
     if ("error" in r) { err(r.error); return; }
     d.setTackle(r.save);
+    d.onCrafted(r.id);
+    if (d.offerGroom?.({ kind: "rod", id: r.id, name: n, svg: rodSvg(build) })) { close(); return; }
     made = { id: r.id, name: n, build: { ...build }, equipped: false };
     renderDone();
-    d.onCrafted(r.id);
   }
 
   function onClick(e: MouseEvent): void {

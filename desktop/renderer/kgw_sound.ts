@@ -5,7 +5,8 @@
 // WebAudio (no audio files ship with the app). One shared AudioContext, created on the first sound (after a user
 // gesture, so autoplay rules allow it) and closed with the world. Every effect is a few oscillators and a noise burst
 // through short envelopes; nothing loops, so a sound cannot outlive its few seconds. P-WORLDS.KG7 (ADR-0713) adds
-// fishing's sounds: the cast, plops, reel clicks, splashes, the line snapping and the predators.
+// fishing's sounds: the cast, plops, reel clicks, splashes, the line snapping and the predators. P-WORLDS.KG11
+// (ADR-0716) adds the brass: the forged item's trumpet fanfare and the tier-up sting.
 
 let ctx: AudioContext | null = null;
 let master: GainNode | null = null;
@@ -237,6 +238,68 @@ export function playForge(): void {
     for (const [f, l, d] of [[523, 0.11, 1.1], [1397, 0.07, 0.8], [2213, 0.05, 0.6], [3089, 0.03, 0.4]] as const) partial(a, t + at, f, l * lv, d);
   }
   for (let i = 0; i < 4; i++) partial(a, t + 0.75 + i * 0.07, 1568 * (1 + i * 0.25), 0.03, 0.9);
+}
+
+// ------------------------------------------------------------------------------------------------ P-WORLDS.KG11: brass
+
+/** One brass voice: two slightly detuned sawtooths through a low-pass that opens with the attack (the brassy "blat")
+ *  and settles, a swell then a sustain, and a vibrato that fades in after the attack. `bright` scales the filter. */
+function brass(a: { ctx: AudioContext; out: GainNode }, at: number, freq: number, dur: number, level: number, bright = 1): void {
+  const len = Math.max(0.2, dur);
+  const lp = a.ctx.createBiquadFilter();
+  lp.type = "lowpass";
+  lp.Q.value = 1.4;
+  lp.frequency.setValueAtTime(freq * 1.4, at);
+  lp.frequency.linearRampToValueAtTime(Math.min(freq * 6 * bright, 7000), at + 0.06);
+  lp.frequency.exponentialRampToValueAtTime(Math.min(freq * 3.4 * bright, 4800), at + 0.26);
+  const g = a.ctx.createGain();
+  g.gain.setValueAtTime(0, at);
+  g.gain.linearRampToValueAtTime(level, at + 0.045);
+  g.gain.linearRampToValueAtTime(level * 0.72, at + 0.14);
+  g.gain.setValueAtTime(level * 0.72, at + Math.max(0.15, len - 0.14));
+  g.gain.exponentialRampToValueAtTime(0.0001, at + len);
+  const vib = a.ctx.createOscillator();
+  const vibDepth = a.ctx.createGain();
+  vib.frequency.value = 5.4;
+  vibDepth.gain.setValueAtTime(0, at);
+  vibDepth.gain.linearRampToValueAtTime(freq * 0.007, at + Math.min(0.4, len));
+  vib.connect(vibDepth);
+  for (const detune of [-5, 6]) {
+    const o = a.ctx.createOscillator();
+    o.type = "sawtooth";
+    o.frequency.setValueAtTime(freq, at);
+    o.detune.value = detune;
+    vibDepth.connect(o.frequency);
+    o.connect(lp);
+    o.start(at);
+    o.stop(at + len + 0.05);
+  }
+  lp.connect(g).connect(a.out);
+  vib.start(at);
+  vib.stop(at + len + 0.05);
+}
+
+/** P-WORLDS.KG11 (ADR-0716): the forged item's reveal, a trumpet fanfare of about 2.5 s: a rising call of three notes
+ *  (G4, C5, E5) and a held C major chord (C5, E5, G5 over a soft C4), the chord swelling under a short noise shimmer. */
+export function playFanfare(): void {
+  const a = audio();
+  if (!a) return;
+  const t = a.ctx.currentTime + 0.02;
+  for (const [at, f] of [[0, 392], [0.2, 523.25], [0.4, 659.25]] as const) brass(a, t + at, f, 0.24, 0.12);
+  const chord = t + 0.64;
+  for (const [f, lv] of [[523.25, 0.085], [659.25, 0.075], [783.99, 0.07], [261.63, 0.05]] as const) brass(a, chord, f, 1.85, lv);
+  noise(a, chord, 1.2, { type: "highpass", f0: 6000, level: 0.025, attack: 0.3 });
+}
+
+/** P-WORLDS.KG11 (ADR-0716): a new player tier, a bright two-chord brass sting (F major, then a higher C major that
+ *  rings) with a glint of glassy partials on top. */
+export function playTierUp(): void {
+  const a = audio();
+  if (!a) return;
+  const t = a.ctx.currentTime + 0.02;
+  for (const f of [349.23, 440, 523.25]) brass(a, t, f, 0.22, 0.075, 1.4);
+  for (const f of [523.25, 659.25, 783.99, 1046.5]) brass(a, t + 0.24, f, 0.95, 0.065, 1.4);
+  for (let i = 0; i < 3; i++) partial(a, t + 0.26 + i * 0.06, 2093 * (1 + i * 0.25), 0.035, 0.8);
 }
 
 /** Close the shared context (the world closed). */

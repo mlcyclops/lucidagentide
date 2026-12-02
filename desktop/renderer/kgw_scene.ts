@@ -27,6 +27,12 @@
 // rodGeometry) in its slots with the cabin's vertex-color material, and setTackle() hands the fishing rod and lure to
 // the fishing graphics.
 //
+// P-WORLDS.KG11 (ADR-0716): the rack's rods are the display build, scaled only as far as the wing roof needs. A click
+// on a trunk (an invisible pick per trunk, tagged userData.kgwTree) reports onTree; climbStart() puts the avatar on
+// that tree and the scene steps the climb (kgw_climb) every frame: the avatar rides climbPos, the camera follows from
+// behind and above, the next segment and node glow, and the tree's treasures and tackle caches show at their leaves
+// (sparkling with the climb-sense perk) until they are collected.
+//
 // Resource contract (Visualize's, ADR-0522): a DPR-capped canvas sized by a ResizeObserver, a frame loop that parks
 // while the page is hidden, and destroy() frees every geometry, material, texture, render target and the context.
 
@@ -43,7 +49,10 @@ import { createFlora } from "./kgw_flora.ts";
 import type { PerfTier } from "./perf_tier.ts";
 import { buildCabin, CABIN_WING_X, type KgwCabinBuilt } from "./kgw_cabin.ts";
 import { RACK_MAX, type LureBuild, type RodBuild } from "./kgw_tackle.ts"; // P-WORLDS.KG10 (ADR-0715)
-import { RACK_LEAN, rackSlot, rodGeometry } from "./kgw_tackle_meshes.ts";
+import { cacheGeometry, RACK_LEAN, rackSlot, rodGeometry } from "./kgw_tackle_meshes.ts";
+import {
+  climbChoices, climbGraph, climbHeight, climbPos, climbStep, startClimb, tackleCaches, type ClimbEvent, type ClimbGraph, type ClimbInput, type ClimbState,
+} from "./kgw_climb.ts"; // P-WORLDS.KG11 (ADR-0716)
 import { buildGators } from "./kgw_gators.ts";
 import { nearestStation, type KgwStationId } from "./kgw_interact.ts";
 import {
@@ -94,6 +103,10 @@ export interface KgwSceneEvents {
   onNear(id: KgwStationId | null): void;
   /** P-WORLDS.KG7 (ADR-0713): the fire pit or the dock was clicked in the Grove. */
   onOutdoor(spot: KgwOutdoorSpot): void;
+  /** P-WORLDS.KG11 (ADR-0716): a tree's trunk was clicked in the Grove (no leaf, treasure or outdoor spot in front). */
+  onTree?(tree: number): void;
+  /** P-WORLDS.KG11: the climb arrived somewhere ("fork", "top", "leaf", "ground", "arrive"); `at` is the node id. */
+  onClimb?(ev: ClimbEvent, at: string | null): void;
   /** The context was lost: the view shows its error state. */
   onLost(): void;
 }
@@ -160,6 +173,18 @@ export interface KgwSceneHandle {
   setRack(rods: RodBuild[]): void;
   /** P-WORLDS.KG10: the rod's look and the lure at the line end while fishing (forwards to the fishing graphics). */
   setTackle(rod: RodBuild | null, lure: LureBuild | null): void;
+  /** P-WORLDS.KG11 (ADR-0716): climb a tree of the Grove: the avatar stands at its base, the camera follows from behind
+   *  and above; the scene steps the climb every frame (kgw_climb.climbStep) and reports arrivals by onClimb. */
+  climbStart(tree: number): void;
+  /** Up and down are held levels, left and right one-shot edges (each used by the next frame's step only). */
+  climbInput(i: ClimbInput): void;
+  /** Down from the tree: the avatar goes home to the porch and the camera home. */
+  climbStop(): void;
+  climbing(): ClimbState | null;
+  /** The tackle caches already found (by leaf id): their props are not shown. */
+  setCaches(found: ReadonlySet<string>): void;
+  /** The climb-sense perk: the climbed tree's treasures and caches sparkle. */
+  climbSense(on: boolean): void;
   /** Read-only, for the demo probe: screen points of leaves, eggs, the chest, the avatar, placed items. */
   probe(): KgwProbe;
   resize(): void;
@@ -205,7 +230,10 @@ export interface KgwProbe {
   frameArt: { id: KgwStationId; pictures: number; showing: number; loaded: boolean }[];
   /** A clear spot on the cabin floor (no furniture, no placed item), on screen. */
   floorSpot: KgwFloorPoint | null;
-  avatar: { x: number; z: number; moving: boolean } | null;
+  avatar: { x: number; y: number; z: number; moving: boolean } | null;
+  /** P-WORLDS.KG11: the climb in progress: the segment, how far along it, the height above the ground, where up goes
+   *  next and the chosen one. */
+  climb: { tree: number; from: string; to: string; t: number; height: number; choices: string[]; choice: number } | null;
   placed: { uid: string; x: number; y: number; z: number }[];
   quality: { tier: PerfTier; reflector: boolean; bloom: boolean; pixelRatio: number };
 }
@@ -874,28 +902,84 @@ void main() {
   let rackKey = "";
   const rackGeos: THREE.BufferGeometry[] = [];
   const rackMeshes: THREE.Mesh[] = [];
+  // P-WORLDS.KG11: the filled slots' marks (a plate on the base, a cap on the top bar, a hang tag), one merged mesh per
+  // redraw in a material with a gentle warm lift, so a row of colors reads from the Cabin's camera above
+  let rackMarks: THREE.Mesh | null = null;
+  const marksMat = keepM(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55, emissive: new THREE.Color(0x2e2618) }));
   const clearRack = (): void => {
     for (const m of rackMeshes) m.removeFromParent();
     rackMeshes.length = 0;
+    rackMarks?.removeFromParent();
+    rackMarks = null;
     for (const g of rackGeos) g.dispose();
     rackGeos.length = 0;
+  };
+  /** The marks of the filled slots, rack-local (the rack's base top at y 0.09, the slot holes at z 0.08, the top bar at
+   *  y 1.3 from z -0.185 to -0.115, the loading side and the Cabin's camera toward +z). */
+  const rackMarksGeometry = (rods: readonly RodBuild[]): THREE.BufferGeometry | null => {
+    const parts: THREE.BufferGeometry[] = [];
+    const c = new THREE.Color(), white = new THREE.Color(1, 1, 1), border = new THREE.Color(0xf2ead8);
+    const add = (w: number, h: number, d: number, x: number, y: number, z: number, tilt: number, col: THREE.Color): void => {
+      const g = new THREE.BoxGeometry(w, h, d);
+      if (tilt) g.rotateX(tilt);
+      g.translate(x, y, z);
+      const n = g.getAttribute("position").count, a = new Float32Array(n * 3);
+      for (let k = 0; k < n; k++) a.set([col.r, col.g, col.b], k * 3);
+      g.setAttribute("color", new THREE.BufferAttribute(a, 3));
+      parts.push(g);
+    };
+    const TAG_TILT = -0.68; // the tag's face turned up toward the Cabin's camera (about 39 degrees above the rack)
+    rods.forEach((b, i) => {
+      const s = rackSlot(i);
+      const wrap = c.set(b.wrap).lerp(white, 0.15).clone();
+      add(0.07, 0.008, 0.085, s.x, 0.094, 0.155, 0, wrap); // the slot plate, in front of the hole
+      add(0.05, 0.016, 0.05, s.x, 1.338, -0.16, 0, wrap); // the cap on the top bar, behind the notch the rod rests in
+      // the hang tag: on a short cord from the bar, half a slot toward the middle (clear of the end posts), a little
+      // in front of the rods, staggered in height so neighbors do not overlap
+      const tx = s.x + (s.x > 0 ? -0.05 : 0.05), ty = i % 2 ? 1.12 : 1.2, tz = -0.01;
+      // the cord: from the bar's front underside (y 1.27, z -0.115) down and forward to the tag's top edge
+      const cy = ty + 0.02, dy = 1.27 - cy, dz = tz + 0.115;
+      add(0.004, Math.hypot(dy, dz), 0.004, tx, (1.27 + cy) / 2, (tz - 0.115) / 2, -Math.atan2(dz, dy), border);
+      add(0.08, 0.05, 0.004, tx, ty, tz, TAG_TILT, border);
+      add(0.068, 0.04, 0.006, tx, ty, tz, TAG_TILT, c.set(b.color).lerp(white, 0.1).clone());
+    });
+    const g = parts.length ? kit.merge(parts) : null;
+    for (const p of parts) p.dispose();
+    return g;
   };
   const drawRack = (): void => {
     clearRack();
     const r = cabin.rack;
+    const mg = rackMarksGeometry(rackRods);
+    if (mg) {
+      rackGeos.push(mg);
+      rackMarks = new THREE.Mesh(mg, marksMat);
+      rackMarks.name = "kgw-rack-marks";
+      rackMarks.userData.kgwStation = "rack" satisfies KgwStationId;
+      r.group.add(rackMarks);
+    }
     rackRods.forEach((b, i) => {
-      const g = rodGeometry(b, init.tier);
+      // P-WORLDS.KG11 (ADR-0716): the display build (thicker blank, bright wrap bands, a tip bead) reads from above
+      const g = rodGeometry(b, init.tier, { display: true });
       rackGeos.push(g);
       const m = r.mesh(g);
       const s = rackSlot(i);
       m.name = `kgw-rack-rod-${i}`;
       m.position.set(s.x, s.y, s.z);
-      // spun half round on its own axis so the reel (rod-local -z) faces the room, then leaning back into its notch
+      // spun half round on its own axis so the reel (rod-local -z) faces the rack's loading side and the Cabin's
+      // camera, then leaning back into its notch, away from that camera and toward the ridge
       m.rotation.set(-RACK_LEAN, Math.PI, 0);
-      // scaled down (never below 0.4) when its tip would pass the wing roof or the wall behind the rack
-      const len = Math.max(0.1, b.lengthM);
-      const fit = Math.min((r.headroom - s.y) / (len * Math.cos(RACK_LEAN)), (s.z - r.back) / (len * Math.max(1e-3, Math.sin(RACK_LEAN))));
-      m.scale.setScalar(Math.min(1, Math.max(0.4, fit)));
+      // the largest scale (1 at most) whose tip stays under the wing roof: the roof rises as the tip leans back, so
+      // a bisection over the scale (a 3.6 m rod keeps about 0.73 of its length; shorter ones stand whole)
+      const len = Math.max(0.1, b.lengthM), up = len * Math.cos(RACK_LEAN), back = len * Math.sin(RACK_LEAN);
+      let lo = 0.4, hi = 1;
+      if (s.y + up > r.headroom(s.z - back)) {
+        for (let k = 0; k < 14; k++) {
+          const mid = (lo + hi) / 2;
+          if (s.y + up * mid <= r.headroom(s.z - back * mid)) lo = mid; else hi = mid;
+        }
+      } else lo = 1;
+      m.scale.setScalar(lo);
       r.group.add(m);
       rackMeshes.push(m);
     });
@@ -973,6 +1057,16 @@ void main() {
   // P-WORLDS.KG7 (ADR-0713): the avatar outside the cabin, at a seat by the fire pit or the end of the dock (the
   // Grove only); null: home on the porch
   let outdoor: { x: number; y: number; z: number; yaw: number; act: MiniActivity } | null = null;
+  // P-WORLDS.KG11 (ADR-0716): the climb in progress (the avatar rides it through `outdoor`), its props and glow; the
+  // held up/down keys and the one-shot left/right edges the next step uses
+  let climb: {
+    g: ClimbGraph; s: ClimbState; group: THREE.Group; geos: THREE.BufferGeometry[]; mats: THREE.Material[];
+    ring: THREE.Mesh; lit: THREE.Mesh; litKey: string; litMat: THREE.MeshBasicMaterial; glowMats: THREE.ShaderMaterial[];
+    props: { egg: boolean; key: string; obj: THREE.Group; sparkle: THREE.Points; part: KgwPart | null }[];
+  } | null = null;
+  const climbIn: ClimbInput = { up: false, down: false, left: false, right: false };
+  let climbSenseOn = false;
+  let cachesFound: ReadonlySet<string> = new Set();
   const placeAvatar = (): void => {
     if (!avatar) return;
     if (outdoor) {
@@ -1092,7 +1186,29 @@ void main() {
   };
 
   let palms: KgwPalms | null = null; // P-WORLDS.KG6: the island's palms, rebuilt with the grove
+  // P-WORLDS.KG11 (ADR-0716): an invisible cylinder per trunk takes the Grove's tree clicks (cheap to ray, unlike the
+  // merged bark), tagged userData.kgwTree like the bark meshes
+  const treePicks: THREE.Mesh[] = [];
+  // the banyan foliage cards: their InstancedMesh, per instance (tree, x, y, z) in fours, and the ones the climb has
+  // hidden (instance -> its matrix, put back when the view clears or the climb ends)
+  let foliageMesh: THREE.InstancedMesh | null = null;
+  const foliageTree: number[] = [];
+  const foliageHidden = new Map<number, THREE.Matrix4>();
+  const treePickG = keepG(new THREE.CylinderGeometry(1, 1, 1, 8).translate(0, 0.5, 0));
+  const treePickM = keepM(new THREE.MeshBasicMaterial({ visible: false }));
+  function treePick(tree: number, base: THREE.Vector3, top: THREE.Vector3, r: number): void {
+    const m = new THREE.Mesh(treePickG, treePickM);
+    const up = top.clone().sub(base);
+    m.position.copy(base);
+    m.quaternion.setFromUnitVectors(UP, up.clone().normalize());
+    m.scale.set(r, up.length(), r);
+    m.userData.kgwTree = tree;
+    grove.add(m);
+    treePicks.push(m);
+  }
   const clearGrove = (): void => {
+    treePicks.length = 0; // P-WORLDS.KG11 (they leave with grove.clear() below)
+    stopClimbNow(false); // the climbed tree's graph and props belong to the old forest
     for (const r of revealed.values()) { r.part.dispose(); }
     revealed.clear();
     palms?.dispose(); palms = null; // KG6 (the vein material it was given is the grove's and goes below)
@@ -1102,6 +1218,7 @@ void main() {
     for (const m of groveMats) m.dispose();
     groveGeos.length = 0; groveMats.length = 0; veinMats.length = 0;
     leafMesh = pickMesh = null; halos = hints = null; leafMat = null; hiVeins = null; hiFor = null;
+    foliageMesh = null; foliageTree.length = 0; foliageHidden.clear(); // P-WORLDS.KG11
     leafIds = [];
   };
 
@@ -1120,6 +1237,8 @@ void main() {
     if (islandStyle) {
       palms = buildPalms(f, { tier: init.tier, tubular: T, radial: R, veinMaterial: veinMaterial(0.16, 1.9), hue: save.hue });
       grove.add(palms.group);
+      // P-WORLDS.KG11: the palms merge into one mesh, so each trunk takes its clicks through its own pick
+      for (const p of f.palms ?? []) treePick(p.tree, v3(p.base).setY(0), v3(p.top), 0.4 + 0.014 * p.top[1]);
     }
     for (const t of banyan.trees) {
       const parts: THREE.BufferGeometry[] = [];
@@ -1180,8 +1299,10 @@ void main() {
         groveGeos.push(merged);
         const mesh = new THREE.Mesh(merged, bark);
         if (o.extras) { const hull = kit.outline(mesh, 0.025); hull.renderOrder = -1; }
+        mesh.traverse((x) => { x.userData.kgwTree = t.index; }); // P-WORLDS.KG11
         grove.add(mesh);
       }
+      treePick(t.index, base.clone().setY(0), top, ringR * 0.9);
       seedN++;
     }
     // Veins between leaves that are not parent and child: vines within a tree, ground roots between trees.
@@ -1267,6 +1388,7 @@ void main() {
         const sc = 0.75 + hash01(l.child, 80 + k) * 0.6;
         // the cluster leans out along its limb, a little to either side
         q.setFromEuler(e.set(0.35 + hash01(l.child, 90 + k) * 0.5, yaw + (hash01(l.child, 95 + k) - 0.5) * 1.6, (hash01(l.child, 97 + k) - 0.5) * 0.6, "YXZ"));
+        foliageTree.push(l.tree, p.x, p.y, p.z);
         foliage.setMatrixAt(fi++, m4.compose(p, q, s.set(sc, sc, sc)));
       }
     }
@@ -1276,11 +1398,13 @@ void main() {
         p.set(t.top[0] + Math.sin(a) * r, t.top[1] + 0.4 + hash01(t.root, 150 + k) * 1.2, t.top[2] + Math.cos(a) * r);
         const sc = 1.1 + hash01(t.root, 160 + k) * 0.8;
         q.setFromEuler(e.set(0.25 + hash01(t.root, 170 + k) * 0.4, a, 0, "YXZ"));
+        foliageTree.push(t.index, p.x, p.y, p.z);
         foliage.setMatrixAt(fi++, m4.compose(p, q, s.set(sc, sc, sc)));
       }
     }
     foliage.count = fi;
     grove.add(foliage);
+    foliageMesh = foliage; // P-WORLDS.KG11: the climb hides the climbed tree's cards between the camera and the climber
     // Florida: Spanish moss hanging in grey-green beards from about a third of the limbs
     if (save.style === "florida" && init.tier !== "minimal") {
       const beardG = new THREE.ConeGeometry(0.11, 1, 5, 1, true).rotateX(Math.PI).translate(0, -0.5, 0);
@@ -1554,6 +1678,7 @@ void main() {
     if (next === mode) return;
     mode = next;
     focused = null;
+    endClimb(); // P-WORLDS.KG11
     outdoor = null; // P-WORLDS.KG7: a mode change brings the avatar home
     cabin.setCutaway(next === "cabin");
     if (next === "cabin") {
@@ -1678,6 +1803,7 @@ void main() {
       if (egg) { ev.onEgg(egg); return; }
       const leaf = pickLeaf();
       if (!leaf) { const spot = pickOutdoor(); if (spot) { ev.onOutdoor(spot); return; } } // KG7
+      if (!leaf && ev.onTree) { const tree = pickTree(); if (tree !== null) { ev.onTree(tree); return; } } // KG11
       ev.onLeaf(leaf);
       return;
     }
@@ -1696,6 +1822,10 @@ void main() {
   canvas.addEventListener("pointermove", onMove);
   canvas.addEventListener("pointerleave", onLeave);
   controls.addEventListener("start", () => { fly.on = false; controls.enabled = true; });
+  // P-WORLDS.KG11: the climb's follow camera holds off while the user drags the view
+  let orbiting = false;
+  controls.addEventListener("start", () => { orbiting = true; });
+  controls.addEventListener("end", () => { orbiting = false; });
 
   const updateHover = (): void => {
     if (!hoverAt.dirty) return;
@@ -1725,10 +1855,269 @@ void main() {
     }
     const egg = pickEgg();
     const leaf = egg ? null : pickLeaf();
-    canvas.style.cursor = egg || leaf || pickOutdoor() ? "pointer" : "grab";
+    canvas.style.cursor = egg || leaf || pickOutdoor() || (ev.onTree && pickTree() !== null) ? "pointer" : "grab";
     if (leaf !== hovered) { hovered = leaf; highlight(selected); }
     ev.onHover(leaf, hoverAt.x, hoverAt.y);
   };
+
+  /** P-WORLDS.KG11: the tree whose trunk pick is under the ray, or null. */
+  const pickTree = (): number | null => {
+    const t = ray.intersectObjects(treePicks, false)[0]?.object.userData.kgwTree;
+    return typeof t === "number" ? t : null;
+  };
+
+  // ---- P-WORLDS.KG11 (ADR-0716): climbing a tree of the Grove
+  // The climb's own group holds a ring at the next node, a brighter tube over the next segment, and the tree's
+  // uncollected treasures and tackle caches at their leaves (each with a soft glow, plus a sparkle shown with the
+  // climb-sense perk). It is freed whole when the climb ends.
+  const CLIMB_HUE = new THREE.Color("#ffe08a");
+  function endClimb(): void {
+    const c = climb;
+    if (!c) return;
+    climb = null;
+    climbIn.up = climbIn.down = climbIn.left = climbIn.right = false;
+    restoreCrown();
+    scene.remove(c.group);
+    for (const p of c.props) p.part?.dispose();
+    c.lit.geometry.dispose();
+    for (const g of c.geos) g.dispose();
+    for (const m of c.mats) m.dispose();
+  }
+  /** Down from the tree: home to the porch, the camera home (when `flyHome`). */
+  function stopClimbNow(flyHome: boolean): void {
+    if (!climb) return;
+    endClimb();
+    outdoor = null;
+    avatarHome();
+    avatar?.setState("idle"); avatar?.setActivity("scan"); avatar?.setIntensity(0.25);
+    av.moving = false;
+    if (flyHome && mode === "grove") flyTo(HOME_POS, HOME_TARGET, 1.3);
+  }
+  /** Which props show: treasures not yet owned, caches not yet found; the sparkles only with the perk. */
+  function syncClimbProps(): void {
+    if (!climb) return;
+    const have = owned();
+    for (const p of climb.props) {
+      p.obj.visible = p.egg ? !have.has(p.key) && !revealed.has(p.key) : !cachesFound.has(p.key);
+      p.sparkle.visible = climbSenseOn;
+    }
+  }
+  function startClimbNow(tree: number): void {
+    if (!forest || !forest.trees[tree]) return;
+    cancelPlaceNow();
+    if (mode !== "grove") setModeNow("grove");
+    endClimb();
+    const f = forest;
+    const g = climbGraph(f, tree);
+    const group = new THREE.Group();
+    group.name = "kgw-climb";
+    const geos: THREE.BufferGeometry[] = [], mats: THREE.Material[] = [];
+    const glow = (star: number): THREE.ShaderMaterial => {
+      const m = new THREE.ShaderMaterial({
+        vertexShader: GLOW_VS, fragmentShader: GLOW_FS, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+        uniforms: { time: { value: 0 }, scale: { value: Math.max(1, host.clientHeight) * renderer.getPixelRatio() * 0.55 }, blink: { value: star }, drift: { value: 0 }, star: { value: star } },
+      });
+      mats.push(m);
+      return m;
+    };
+    const softM = glow(0), sparkM = glow(1); // a steady soft glow; a twinkling star (the climb-sense sparkle)
+    const point = (size: number, color: THREE.Color, m: THREE.ShaderMaterial, phase: number): THREE.Points => {
+      const pg = new THREE.BufferGeometry();
+      pg.setAttribute("position", new THREE.BufferAttribute(new Float32Array([0, 0.05, 0]), 3));
+      pg.setAttribute("aSize", new THREE.BufferAttribute(new Float32Array([size]), 1));
+      pg.setAttribute("aColor", new THREE.BufferAttribute(new Float32Array([color.r, color.g, color.b]), 3));
+      pg.setAttribute("aPhase", new THREE.BufferAttribute(new Float32Array([phase]), 1));
+      geos.push(pg);
+      const pts = new THREE.Points(pg, m);
+      pts.frustumCulled = false;
+      return pts;
+    };
+    const props: NonNullable<typeof climb>["props"] = [];
+    const addProp = (egg: boolean, key: string, at: Vec3, obj: THREE.Object3D, part: KgwPart | null, color: THREE.Color): void => {
+      const holder = new THREE.Group();
+      holder.position.set(at[0], at[1] - 0.3, at[2]);
+      holder.add(obj);
+      holder.add(point(1.4, color.clone().multiplyScalar(0.55), softM, hash01(key, 2)));
+      const sparkle = point(2.6, color.clone().multiplyScalar(2.6), sparkM, hash01(key, 3));
+      holder.add(sparkle);
+      group.add(holder);
+      props.push({ egg, key, obj: holder, sparkle, part });
+    };
+    // the tree's treasures, small, at their leaves (one already revealed in the grove shows there instead)
+    for (const e of eggs) {
+      if (f.leaves.get(e.leaf)?.tree !== tree) continue;
+      const built = itemModel(e.item, 0.32);
+      if (!built) continue;
+      addProp(true, e.id, e.pos, built.holder, built.part, new THREE.Color(e.rarity === "legendary" ? "#ffcf5a" : e.rarity === "rare" ? "#b9a2ff" : "#fff2c4"));
+    }
+    // its tackle cache: a tackle box for a lure pack, a rod tube for a rod
+    const cacheMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55, metalness: 0.1, emissive: new THREE.Color(0x3a2a10) });
+    mats.push(cacheMat);
+    for (const c of tackleCaches(f).values()) {
+      const leaf = c.tree === tree ? f.leaves.get(c.leaf) : undefined;
+      if (!leaf) continue;
+      const cg = cacheGeometry(c.kind, init.tier);
+      geos.push(cg);
+      const mesh = new THREE.Mesh(cg, cacheMat);
+      mesh.rotation.y = hash01(c.leaf, 7) * TAU;
+      addProp(false, c.leaf, leaf.pos, mesh, null, new THREE.Color(c.kind === "rod" ? "#9fe6ff" : "#ffd28a"));
+    }
+    // the next node's ring and the next segment's glow
+    const ringMat = new THREE.MeshBasicMaterial({ color: CLIMB_HUE.clone().multiplyScalar(1.6), transparent: true, opacity: 0.85, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false });
+    const litMat = new THREE.MeshBasicMaterial({ color: CLIMB_HUE.clone().multiplyScalar(1.3), transparent: true, opacity: 0.5, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false });
+    mats.push(ringMat, litMat);
+    const ringG = new THREE.TorusGeometry(0.42, 0.035, 6, 28).rotateX(Math.PI / 2);
+    geos.push(ringG);
+    const ringMesh = new THREE.Mesh(ringG, ringMat);
+    ringMesh.renderOrder = 4;
+    const lit = new THREE.Mesh(new THREE.BufferGeometry(), litMat);
+    lit.renderOrder = 3;
+    group.add(ringMesh, lit);
+    scene.add(group);
+    climb = { g, s: startClimb(g), group, geos, mats, ring: ringMesh, lit, litKey: "", litMat, glowMats: [softM, sparkM], props };
+    climbIn.up = climbIn.down = climbIn.left = climbIn.right = false;
+    syncClimbProps();
+    outdoor = { x: 0, y: 0, z: 0, yaw: 0, act: "scan" };
+    av.moving = false;
+    avatar?.setState("idle"); avatar?.setActivity("scan"); avatar?.setIntensity(0.3);
+    placeClimber(1);
+    const { pos, target } = climbCamera();
+    flyTo(pos, target, 1.2);
+  }
+  /** The avatar on the climb: on the trunk's camera side facing it, or on top of a limb facing along it. */
+  function placeClimber(dt: number): void {
+    const c = climb, f = forest;
+    if (!c || !f || !outdoor) return;
+    const p = climbPos(c.g, c.s);
+    const tr = f.trees[c.g.tree];
+    const nf = c.g.nodes.get(c.s.from)?.pos, nt = c.g.nodes.get(c.s.to)?.pos;
+    const trunk = c.s.from === c.g.root || c.s.to === c.g.root;
+    let x = p[0], y = p[1], z = p[2], yaw = outdoor.yaw;
+    if (trunk && tr) {
+      // out from the trunk's axis toward the Grove's home camera, by the trunk's girth at this height
+      const ox = HOME_POS.x - tr.base[0], oz = HOME_POS.z - tr.base[2], ol = Math.hypot(ox, oz) || 1;
+      const u = Math.min(1, Math.max(0, p[1] / Math.max(0.1, tr.top[1])));
+      const ringR = 0.55 + Math.min(1.4, Math.sqrt(tr.size) * 0.16);
+      const r = islandStyle ? 0.35 + 0.014 * tr.top[1] * (1 - 0.4 * u) : ringR * (1.1 - 0.75 * u) + 0.15;
+      x += (ox / ol) * r; z += (oz / ol) * r;
+      yaw = Math.atan2(-ox, -oz);
+    } else {
+      y += 0.12; // standing on the limb, not inside it
+      if (nf && nt) {
+        let dx = nt[0] - nf[0], dz = nt[2] - nf[2];
+        if (climbIn.down && !climbIn.up) { dx = -dx; dz = -dz; }
+        if (Math.hypot(dx, dz) > 0.05) yaw = Math.atan2(dx, dz);
+      }
+    }
+    const act: MiniActivity = c.s.moving ? "dash" : "scan";
+    if (act !== outdoor.act || c.s.moving !== av.moving) {
+      av.moving = c.s.moving;
+      avatar?.setState(c.s.moving ? "working" : "idle");
+      avatar?.setActivity(act);
+      avatar?.setIntensity(c.s.moving ? 0.7 : 0.3);
+    }
+    outdoor = { x, y, z, yaw: turn(outdoor.yaw, yaw, dt * 8), act };
+    placeAvatar();
+  }
+  /** Outside the climbed tree's crown, on the side facing the Grove's home camera (max(6 m, crown + 3 m) from the trunk's
+   *  axis) and 2.2 m above the climber, looking at its chest. */
+  const climbCamPos = new THREE.Vector3(), climbCamTarget = new THREE.Vector3(); // reused every frame
+  function climbCamera(): { pos: THREE.Vector3; target: THREE.Vector3 } {
+    const at = outdoor ?? { x: 0, y: 0, z: 0, yaw: 0 };
+    const target = climbCamTarget.set(at.x, at.y + 0.9, at.z);
+    const tr = climb && forest ? forest.trees[climb.g.tree] : undefined;
+    if (!tr) return { pos: climbCamPos.set(at.x - Math.sin(at.yaw) * 6, at.y + 2.2, at.z - Math.cos(at.yaw) * 6), target };
+    const ox = HOME_POS.x - tr.base[0], oz = HOME_POS.z - tr.base[2], ol = Math.hypot(ox, oz) || 1;
+    const d = Math.max(6, tr.crown + 3);
+    return { pos: climbCamPos.set(tr.base[0] + (ox / ol) * d, at.y + 2.2, tr.base[2] + (oz / ol) * d), target };
+  }
+  /** Hide the climbed tree's foliage cards within 2.5 m of the camera's line to the climber (their matrices kept and
+   *  put back as the line moves off them or the climb ends); checked at most every 0.15 s. */
+  let cutAt = 0;
+  const cutM = new THREE.Matrix4().makeScale(0, 0, 0), cutP = new THREE.Vector3(), cutQ = new THREE.Vector3(), cutR = new THREE.Vector3();
+  function cutCrown(tree: number, a: THREE.Vector3, b: THREE.Vector3): void {
+    const fm = foliageMesh;
+    const now = performance.now() / 1000;
+    if (!fm || now - cutAt < 0.15) return;
+    cutAt = now;
+    const ab = cutQ.copy(b).sub(a), len2 = Math.max(1e-6, ab.lengthSq());
+    let changed = false;
+    for (let i = 0; i * 4 < foliageTree.length; i++) {
+      if (foliageTree[i * 4] !== tree) continue;
+      cutP.set(foliageTree[i * 4 + 1]!, foliageTree[i * 4 + 2]!, foliageTree[i * 4 + 3]!);
+      const u = Math.min(1, Math.max(0, cutR.copy(cutP).sub(a).dot(ab) / len2));
+      const near = cutP.distanceTo(cutR.copy(a).addScaledVector(ab, u)) < 2.5;
+      const kept = foliageHidden.get(i);
+      if (near && !kept) {
+        const m = new THREE.Matrix4();
+        fm.getMatrixAt(i, m);
+        foliageHidden.set(i, m);
+        fm.setMatrixAt(i, cutM);
+        changed = true;
+      } else if (!near && kept) {
+        fm.setMatrixAt(i, kept);
+        foliageHidden.delete(i);
+        changed = true;
+      }
+    }
+    if (changed) fm.instanceMatrix.needsUpdate = true;
+  }
+  function restoreCrown(): void {
+    const fm = foliageMesh;
+    if (fm && foliageHidden.size) {
+      for (const [i, m] of foliageHidden) fm.setMatrixAt(i, m);
+      fm.instanceMatrix.needsUpdate = true;
+    }
+    foliageHidden.clear();
+  }
+  /** The next segment's glow and the ring at the node it leads to. */
+  function climbGlow(t: number): void {
+    const c = climb;
+    if (!c) return;
+    const ch = climbChoices(c.g, c.s);
+    const at = c.s.t >= 0.5 ? c.s.to : c.s.from;
+    const pick = ch.length ? ch[((c.s.choice % ch.length) + ch.length) % ch.length] : undefined;
+    const [a, b] = c.s.moving || !pick ? [c.s.from, c.s.to] : [at, pick];
+    const key = `${a}>${b}`;
+    if (key !== c.litKey) {
+      c.litKey = key;
+      const pa = c.g.nodes.get(a)?.pos, pb = c.g.nodes.get(b)?.pos;
+      c.lit.geometry.dispose();
+      if (pa && pb && a !== b) {
+        const A = v3(pa), B = v3(pb);
+        const curve = a === c.g.root || b === c.g.root ? new THREE.CatmullRomCurve3([A, B]) : limbCurve(A, B, 0.1);
+        c.lit.geometry = new THREE.TubeGeometry(curve, 16, 0.07, 6, false);
+        c.ring.position.copy(B);
+        c.lit.visible = c.ring.visible = true;
+      } else {
+        c.lit.geometry = new THREE.BufferGeometry();
+        c.lit.visible = c.ring.visible = false;
+      }
+    }
+    const pulse = motion ? 0.5 + 0.5 * Math.sin(t * 3.2) : 0.6;
+    c.ring.scale.setScalar(0.9 + 0.2 * pulse);
+    c.litMat.opacity = 0.35 + 0.3 * pulse;
+    for (const m of c.glowMats) m.uniforms.time!.value = t;
+  }
+  /** One frame of the climb: step it, place the climber, glow the way, follow with the camera, then report. */
+  function stepClimb(dt: number, t: number): void {
+    const c = climb;
+    if (!c) return;
+    const r = climbStep(c.g, c.s, { up: climbIn.up, down: climbIn.down, left: climbIn.left, right: climbIn.right }, dt);
+    climbIn.left = climbIn.right = false; // edges: used once
+    c.s = r.state;
+    placeClimber(dt);
+    climbGlow(t);
+    for (const p of c.props) p.part?.update(t, dt, motion);
+    const { pos, target } = climbCamera();
+    if (!fly.on && !orbiting) { // the user's own drag wins while it lasts
+      const k = Math.min(1, dt * 2.5);
+      camera.position.lerp(pos, k);
+      controls.target.lerp(target, k);
+    }
+    cutCrown(c.g.tree, camera.position, target);
+    for (const e of r.ev) ev.onClimb?.(e, r.at); // last: a handler may end the climb
+  }
 
   // ---- post
   let composer: EffectComposer | null = null;
@@ -1836,6 +2225,7 @@ void main() {
       controls.target.lerpVectors(fly.t0, fly.t1, k);
       if (fly.t >= 1) { fly.on = false; controls.enabled = true; }
     }
+    stepClimb(dt, anim); // P-WORLDS.KG11: before the avatar's step, which then only places it
     stepAvatar(dt);
     if (spotsFor !== cabin) { spotsFor = cabin; spots = cabin.stations.map((s) => ({ id: s.id, x: s.stand.x, z: s.stand.z })); }
     avAt.x = av.x; avAt.z = av.z;
@@ -2164,7 +2554,7 @@ void main() {
       if (prev.style === next.style && (prev.hue !== next.hue || prev.byKind !== next.byKind)) recolor();
       if (prev.style !== next.style || prev.hue !== next.hue) cabin.setHue(next.hue);
       for (const id of [...revealed.keys()]) if (Object.prototype.hasOwnProperty.call(next.owned, id)) dropRevealed(id);
-      if (Object.keys(prev.owned).length !== Object.keys(next.owned).length) buildHints();
+      if (Object.keys(prev.owned).length !== Object.keys(next.owned).length) { buildHints(); syncClimbProps(); } // KG11: a collected treasure leaves the climbed tree
       syncPlaced();
     },
     setAvatar(fig) {
@@ -2307,7 +2697,19 @@ void main() {
       drawRack();
     },
     setTackle(rod, lure) { fishGfx.setTackle(rod, lure); }, // P-WORLDS.KG10
+    climbStart: startClimbNow, // P-WORLDS.KG11 (ADR-0716)
+    climbInput(i) {
+      climbIn.up = i.up;
+      climbIn.down = i.down;
+      if (i.left) climbIn.left = true; // edges wait for the next step
+      if (i.right) climbIn.right = true;
+    },
+    climbStop() { stopClimbNow(true); },
+    climbing: () => climb?.s ?? null,
+    setCaches(found) { cachesFound = new Set(found); syncClimbProps(); },
+    climbSense(on) { climbSenseOn = on; syncClimbProps(); },
     goOut(at) {
+      endClimb(); // P-WORLDS.KG11: going to the fire or the dock (or home) ends a climb
       if (!at) {
         if (!outdoor) return;
         outdoor = null;
@@ -2407,7 +2809,12 @@ void main() {
         })(),
         sprout: { growing: sprout ? sprout.idx.length : 0, total: bloomTotal },
         frameArt: cabin.frames.map((f) => { const s = frameState.get(f.id); return { id: f.id, pictures: s?.urls.length ?? 0, showing: s?.i ?? -1, loaded: !!s && !!s.tex[s.i] }; }),
-        avatar: avatar ? { x: av.x, z: av.z, moving: av.moving } : null,
+        // P-WORLDS.KG11: the avatar's height (on the floor, a seat or a tree); x/z are where it is while climbing
+        avatar: avatar ? { x: climb && outdoor ? outdoor.x : av.x, y: avatar.group.position.y, z: climb && outdoor ? outdoor.z : av.z, moving: av.moving } : null,
+        climb: climb ? {
+          tree: climb.s.tree, from: climb.s.from, to: climb.s.to, t: climb.s.t, height: climbHeight(climb.g, climb.s),
+          choices: [...climbChoices(climb.g, climb.s)], choice: climb.s.choice,
+        } : null,
         placed: [...placedObjs.entries()].map(([uid, p]) => ({ uid, x: p.at.x, y: p.at.y, z: p.at.z })),
         quality: { tier: init.tier, reflector: o.reflector > 0, bloom: !!composer, pixelRatio: renderer.getPixelRatio() },
       };
@@ -2423,6 +2830,7 @@ void main() {
       canvas.removeEventListener("webglcontextlost", onLost);
       controls.dispose();
       cancelPlaceNow();
+      endClimb(); // P-WORLDS.KG11
       endBloom(); // P-WORLDS.KG4
       firePit.dispose(); // P-WORLDS.KG7 (its crackle's audio context closes with it)
       fishGfx.dispose();

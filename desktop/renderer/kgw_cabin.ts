@@ -30,9 +30,13 @@
 // the string lights' bulbs).
 //
 // desktop/renderer/kgw_cabin.ts - P-WORLDS.KG10 (ADR-0715): a floor-standing rod rack (kgw_tackle_meshes.rackGeometry)
-// on the wing's front wall between its window and the right corner, facing the room; a station like the tables.
-// Its mount (rack-local, rackSlot() coordinates) is returned so the scene can stand the user's rods in it with the
-// cabin's own vertex-color material. The crate that stood in that corner now sits low under the right wall's window.
+// on the wing's front wall between its window and the right corner; a station like the tables. Its mount (rack-local,
+// rackSlot() coordinates) is returned so the scene can stand the user's rods in it with the cabin's own vertex-color
+// material. The crate that stood in that corner now sits low under the right wall's window.
+//
+// desktop/renderer/kgw_cabin.ts - P-WORLDS.KG11 (ADR-0716): the rack's loading side faces the front wall (cut away for
+// the Cabin's camera), so its rods lean away from that camera toward the ridge; headroom(lz) gives the roof's height
+// over the leaning tips, and on the full tier a small warm lamp hangs on the rack's room side.
 //
 // Ported (MIT, license texts in THIRD-PARTY-NOTICES.md):
 // - wood() from glsl-studies construction/lib/04_tongue_and_groove_boards.glsl, Copyright (c) 2026 Gökay Aydoğan, MIT.
@@ -876,13 +880,12 @@ function starShape(ro: number, ri: number, n: number): THREE.Shape {
 }
 
 /** P-WORLDS.KG10 (ADR-0715): the rod rack's mount. `group` is rack-local (rackSlot() coordinates, y 0 at the floor);
- *  `headroom` is the rack-local height a rod may reach under the wing roof and `back` the rack-local z of the wall
- *  behind it (a rod leaning back keeps its tip in front of that); `mesh()` wraps a vertex-colored geometry (position,
- *  normal, color) in the cabin's material, picking as the "rack" station. The caller owns the geometry. */
+ *  `headroom(lz)` is the rack-local height a rod tip may reach under the wing roof at rack-local z `lz` (the rods lean
+ *  back toward -z, into the room, where the roof rises); `mesh()` wraps a vertex-colored geometry (position, normal,
+ *  color) in the cabin's material, picking as the "rack" station. The caller owns the geometry. */
 export interface KgwCabinRack {
   readonly group: THREE.Group;
-  readonly headroom: number;
-  readonly back: number;
+  headroom(lz: number): number;
   mesh(g: THREE.BufferGeometry): THREE.Mesh;
 }
 
@@ -2163,8 +2166,8 @@ export function buildCabin(kit: WorldKit, o: KgwCabinOptions): KgwCabinBuilt {
   const rackMount = new THREE.Group();
   rackMount.name = "kgw-rack";
   let rackFoot: KgwBox = { minX: WX1, maxX: WX1, minZ: IZ, maxZ: IZ };
-  let rackHead = 0;
-  let rackBack = 0;
+  let rackHead = (_lz: number): number => 0;
+  let rackLight: THREE.PointLight | null = null; // P-WORLDS.KG11: the full tier's lamp over the rack
   const bellPivot = new THREE.Group();
   bellPivot.name = "kgw-bell-pivot";
   const clapPivot = new THREE.Group();
@@ -2320,35 +2323,44 @@ export function buildCabin(kit: WorldKit, o: KgwCabinOptions): KgwCabinBuilt {
     pickBox(craftG, 1.24, 0.68, 0.12, 0, 0.34, lzl);
     surface("table", 1.2, 0.34, group, CRAFT_X, CRAFT_Y, CRAFT_Z + 0.2); // the edge in front of the loom
 
-    // ── P-WORLDS.KG10 (ADR-0715): the rod rack on the wing's front wall, right of its window, facing the room ──
-    // Turned half round: a rack-local point (lx, ly, lz) lands at world (x0 - lx, ly, z0 - lz), so its width runs
-    // along the wall from the right corner toward the window and its back (-z) is to the wall (world +z). Its
-    // footprint comes from the geometry.
+    // ── P-WORLDS.KG10 (ADR-0715): the rod rack on the wing's front wall, right of its window ──
+    // P-WORLDS.KG11 (ADR-0716): its loading side faces the front wall (which cuts away for the Cabin's camera above
+    // the front), so from that camera the rods show their reels and lean away from it, back toward the ridge where
+    // the roof is highest; the avatar uses it from the room side. Unturned: a rack-local point (lx, ly, lz) lands at
+    // world (x0 + lx, ly, z0 + lz). Its footprint comes from the geometry.
     {
       const rg = rackGeometry(o.tier);
       geos.push(rg);
       rg.computeBoundingBox();
       const bb = rg.boundingBox ?? new THREE.Box3(new THREE.Vector3(-0.65, 0, -0.225), new THREE.Vector3(0.65, 1.6, 0.225));
       rg.setAttribute("aSurf", new THREE.BufferAttribute(new Float32Array(rg.getAttribute("position").count).fill(K_WOOD + 0.25), 1));
-      // the rods lean back (RACK_LEAN) past the rack's top bar, so the rack stands a hand off the wall
-      const wallZ = IZ - WIN0 - 0.03, gap = 0.12;
-      const x0 = WX1 - WIN0 - RACK_X1 + bb.min.x, z0 = wallZ - gap + bb.min.z;
-      const xA = x0 - bb.max.x, xB = x0 - bb.min.x, frontZ = z0 - bb.max.z;
+      const wallZ = IZ - WIN0 - 0.03;
+      const x0 = WX1 - WIN0 - RACK_X1 - bb.max.x, z0 = wallZ - 0.05 - bb.max.z;
+      const xA = x0 + bb.min.x, xB = x0 + bb.max.x, backZ = z0 + bb.min.z, faceZ = z0 + bb.max.z;
       const lift = Math.max(0, -bb.min.y), h = bb.max.y + lift;
-      const fx = (xA + xB) / 2, fz = (frontZ + wallZ) / 2, fy = F + Math.min(1.0, h * 0.55); // the focal point
-      const rackG = station("rack", fx, fy, fz, fx, frontZ - 0.45, 0);
-      rackBack = bb.min.z - gap + 0.02;
+      const fx = (xA + xB) / 2, fz = (backZ + faceZ) / 2, fy = F + Math.min(1.0, h * 0.55); // the focal point
+      const rackG = station("rack", fx, fy, fz, fx, backZ - 0.45, 0);
       rackMount.position.set(x0 - fx, F + lift - fy, z0 - fz);
-      rackMount.rotation.y = Math.PI;
       rackG.add(rackMount);
       const rm = new THREE.Mesh(rg, vcMat);
       rm.name = "kgw-rack-frame";
       rackMount.add(rm);
       kit.outline(rm, INK);
-      pickBox(rackG, xB - xA, h, wallZ - frontZ, 0, F + h / 2 - fy, 0);
-      rackFoot = { minX: xA - 0.04, maxX: Math.min(WX1, xB + 0.04), minZ: frontZ - 0.04, maxZ: IZ };
-      // the wing roof's underside at the wall (it slopes down from the ridge at z 0 to the front wall's top)
-      rackHead = WRY - ((WRY - WTW) * wallZ) / HZ - 0.1 - (F + lift);
+      pickBox(rackG, xB - xA, h, faceZ - backZ, 0, F + h / 2 - fy, 0);
+      rackFoot = { minX: xA - 0.04, maxX: Math.min(WX1, xB + 0.04), minZ: backZ - 0.04, maxZ: IZ };
+      // the wing roof's underside over a rack-local z (it slopes down from the ridge at z 0 to the wall tops)
+      rackHead = (lz: number): number => WRY - ((WRY - WTW) * Math.abs(z0 + lz)) / HZ - 0.06 - (F + lift);
+      // P-WORLDS.KG11: on the full tier a small warm lamp hanging on the room side of the rack (clear of the leaning
+      // rods), so they are not in shadow from above
+      if (o.tier === "full") {
+        const lz = backZ - 0.55, ly = F + 2.3, top = WRY - ((WRY - WTW) * Math.abs(lz)) / HZ - 0.02;
+        rackLight = new THREE.PointLight(0xffc27a, 0.9, 3.0, 2);
+        rackLight.position.set(fx, ly - 0.05, lz);
+        group.add(rackLight);
+        putter(group, bulbMat, 0)(cyl(0.035, 0.035, 0.06, fx, ly, lz), 0xffffff);
+        put(cone(0.07, 0.06, fx, ly + 0.05, lz), IRON); // its little shade
+        put(cyl(0.004, 0.004, top - ly - 0.08, fx, (top + ly + 0.08) / 2, lz, 0, 0, 0, 4), IRON);
+      }
     }
 
     // ── a crate of odds and ends under the right wall's window ──
@@ -2550,7 +2562,6 @@ export function buildCabin(kit: WorldKit, o: KgwCabinOptions): KgwCabinBuilt {
     rack: {
       group: rackMount,
       headroom: rackHead,
-      back: rackBack,
       mesh(g: THREE.BufferGeometry): THREE.Mesh {
         if (!g.hasAttribute("aSurf")) g.setAttribute("aSurf", new THREE.BufferAttribute(new Float32Array(g.getAttribute("position").count).fill(K_PLAIN), 1));
         const m = new THREE.Mesh(g, vcMat);
@@ -2622,6 +2633,7 @@ export function buildCabin(kit: WorldKit, o: KgwCabinOptions): KgwCabinBuilt {
       for (const t of texs) t.dispose();
       fireLight.dispose();
       lampLight?.dispose();
+      rackLight?.dispose();
     },
   };
 }

@@ -204,7 +204,10 @@ import { recommendBuddyModel } from "./checker_model.ts"; // P-BUDDY.1: the budd
 import type { BuddyReply } from "./agent_buddy_service.ts"; // P-BUDDY.1: shared API contract
 import { answerAgentTalk, parseTalkRequest } from "./agent_talk_service.ts"; // P-WORLDS.TALK1 (ADR-0708)
 import { buildDraft, commitDraft, existingPagesFrom, parseClientDraft, refineDraft, type ExistingPage, type KgwCommitView, type KgwTargets } from "./kgw_draft.ts"; // KG4 (ADR-0710): the crafting table
-import { KGW_ASSET_LIMITS, KGW_CHAT_FILE_MAX_BYTES, listAssets, readAsset, removeAsset, saveChatUpload, storeAsset } from "./kgw_assets.ts"; // KG5/KG7/KG8: world images, music, chat uploads
+import { KGW_ASSET_LIMITS, KGW_CHAT_FILE_MAX_BYTES, kgwImportsRoot, listAssets, readAsset, removeAsset, saveChatUpload, storeAsset } from "./kgw_assets.ts"; // KG5/KG7/KG8: world images, music, chat uploads
+import { commitGroom, GROOM_DOCS, GROOM_FILES_BYTES, GROOM_INDEX_MAX, groomPairKey, parseGroomStart, type GroomFactSink } from "./kgw_groom.ts"; // KG11 (ADR-0716): grooming while you forge
+import { dropGroomJob, groomActive, groomCancel, groomResult, groomRunning, groomStatus, resolveGroomSource, startGroom, type GroomSourceDeps } from "./kgw_groom_job.ts"; // KG11: the groom job slot
+import { safeFetchText } from "./kgw_url_fetch.ts"; // KG11: one public page, every guard fail-closed
 import { ATTACH_DISABLED, attachmentsPromptBlock, describeStaged, parseAttachmentIds, removeStagedAttachment, stageAttachment, sweepAttachments, withAttachmentBlock, withAttachmentReference, type AttachDeps } from "./attachments.ts"; // P-ATTACH.1 (ADR-0598)
 import { managedAttachmentPolicy } from "./managed_config.ts"; // P-ATTACH.1 (ADR-0598)
 import { scanAndDecideLarge } from "../harness/security/large_scan.ts"; // P-ATTACH.1: a whole file's text, chunked
@@ -637,7 +640,7 @@ import { PairingStore, type Pairing } from "./controller/store.ts"; // P-CTRL.2:
 import { handleRemoteSpokes, REMOTE_SPOKES_PLUGIN, remoteSpokesPanelUrl, type RemoteSpokesDeps } from "./remote_spokes.ts"; // P-IDE-SPOKES.1 (ADR-0506)
 import { recentTurns } from "./turns_log.ts";
 import { headroomStatus, setHeadroomEnabled, startHeadroom } from "./headroom.ts";
-import { addReportToKg, agentRecall, agentRetain, changePersonalPassphrase, destroyCui, enablePersonal, estimateChatExport, exportCuiArchive, exportHistory, exportVault, forgetFact, importChatExport, lockCui, lockPersonal, migrateCuiIntoStore, personalGraph, personalStatus, relateEntities, setScope, setupCui, setupPersonal, unlockCui, unlockPersonal, unlockPersonalWithKey, unrelateEntities } from "./personal.ts";
+import { addReportToKg, agentRecall, agentRetain, changePersonalPassphrase, currentStore, destroyCui, enablePersonal, estimateChatExport, exportCuiArchive, exportHistory, exportVault, forgetFact, importChatExport, lockCui, lockPersonal, migrateCuiIntoStore, personalGraph, personalStatus, relateEntities, setScope, setupCui, setupPersonal, unlockCui, unlockPersonal, unlockPersonalWithKey, unrelateEntities } from "./personal.ts";
 import { EXPLAIN_SYSTEM, explainCommand, explainUserPrompt } from "./explain_command.ts";
 import type { PersonalScope } from "../harness/personal/store.ts";
 import { readEditorFile, saveEditorFile } from "./editor.ts";
@@ -2451,6 +2454,77 @@ async function kgwScan(text: string): Promise<{ block: boolean; reason: string }
 async function kgwComplete(signal: AbortSignal): Promise<(system: string, user: string) => Promise<string>> {
   const model = (await usageLedger()).models[0]?.model;
   return (system, user) => backend.complete(system, user, { ...(model ? { model } : {}), signal });
+}
+
+/** KG11 (ADR-0716): the groom's scan: the KB scanner over text of any size, fail-closed; every block is audited. */
+async function groomScan(text: string): Promise<{ block: boolean; reason: string }> {
+  const d = await scanAndDecideLarge(kbScanner(), text);
+  if (d.block) recordBlock({ tool: "kgw_groom", severity: "high", findings: String(d.findings.length), reason: `Grooming blocked: ${d.reason}`.slice(0, 200) });
+  return { block: d.block, reason: d.reason };
+}
+
+/** KG11: the CUI lockdown refusal for grooming a web page, on the same lock /api/kgw/music refuses under (the user's
+ *  AskSage flag or the org-managed one) and audited the same way (a blocked egress decision). A public page is never
+ *  loopback or an enclave host, so the lock refuses every URL. "" when the lock is off. */
+function groomUrlLockdown(url: string): string {
+  if (!asksageOnly() && !managedAsksageOnly()) return "";
+  emitSecurityEvent({ category: "egress", type: "egress_decision", decision: "block", severity: "high", tool: "kgw-groom-url", reason: `${httpHost(url) ?? "(invalid URL)"}: refused under CUI lockdown`.slice(0, 200), sessionId: backend.currentSessionId() ?? undefined });
+  return "Under CUI lockdown Lucid does not fetch web pages. Groom a folder, files or one of your graphs instead.";
+}
+
+/** KG11: where a groom's documents come from: readKbSources for a folder or an uploaded export, the attachment
+ *  extractors for picked files (one descriptor for the size check and the read), safeFetchText for a page, and the
+ *  KG store for a graph's own pages. */
+function groomSourceDeps(): GroomSourceDeps {
+  return {
+    readFolder: (path) => {
+      const r = readKbSources(path);
+      return r.ok ? { ok: true, docs: r.scan.docs.map((d) => ({ title: d.title, text: d.text })) } : r;
+    },
+    fileSize: (path) => { try { const s = statSync(path); return s.isFile() ? s.size : null; } catch { return null; } },
+    readBytes: (path) => {
+      const fd = openSync(path, "r");
+      try {
+        const st = fstatSync(fd);
+        if (!st.isFile() || st.size > GROOM_FILES_BYTES) throw new Error("the file changed or is over 25 MB");
+        return readFileSync(fd);
+      } finally { closeSync(fd); }
+    },
+    fetchUrl: (url) => safeFetchText(url),
+    kgPages: async (kgId) => {
+      const entry = kgEntry(kgId);
+      if (!entry) return null;
+      const pages = await (await kbStore(entry.kg_id)).listPages();
+      return { name: entry.name, pages: pages.map((pg) => ({ title: pg.title, body: pg.body_md })) };
+    },
+    uploadRoot: kgwImportsRoot(),
+  };
+}
+
+/** KG11: accepted facts go into the personal graph through the store's own write path (upsertEntity, addFact, save,
+ *  as addReportToKg does), labeled `untrusted` (derived from documents) with the groom job as provenance. The user's
+ *  tick on each fact is the approval; the personal store has no promotion gate of its own to record it in. */
+function groomFactSink(): GroomFactSink {
+  return {
+    ready: () => {
+      const s = loadSettings();
+      if (!s.personalizationEnabled) return "Facts about you go into your personal graph, and personalization is off. Turn it on in Settings, or untick the facts.";
+      if (!currentStore()) return "Your personal graph is locked. Unlock it in Settings, or untick the facts.";
+      if (s.personalScope === "cui") return "Groomed facts are not added to the CUI compartment. Switch to Work or Personal, or untick the facts.";
+      return null;
+    },
+    write: (facts) => {
+      const target = currentStore();
+      if (!target) throw new Error("the personal graph is locked");
+      const scope: PersonalScope = loadSettings().personalScope === "work" ? "work" : "personal";
+      for (const f of facts) {
+        const entityId = target.upsertEntity(f.entity, f.kind, "untrusted");
+        target.addFact({ entityId, statement: f.statement, trustLabel: "untrusted", scope, sourceRunId: f.runId, provenanceArtifactId: f.provenance });
+      }
+      target.save();
+      return facts.length;
+    },
+  };
 }
 
 // P-WORLDS.BUILD1 (ADR-0653): world-build artifacts that passed the gate, served only as the sandboxed popup frame.
@@ -6440,6 +6514,78 @@ return Bun.serve({
         try { filename = decodeURIComponent(req.headers.get("x-lucid-filename") ?? ""); } catch { /* refused as neither .zip nor .json */ }
         const r = await saveChatUpload(req.body, filename);
         return r.ok ? json({ ok: true, data: { path: r.path } }) : json({ ok: false, error: r.error, data: null });
+      }
+      // KG11 (ADR-0716): grooming while a lure or rod is forged. UI token only (never AGENT_ROUTES): an agent must not
+      // start a pass over the user's files or write into their graphs through it. Start validates the request, refuses
+      // an unknown or read-only target, a second groom, and a web page under CUI lockdown, resolves the source and
+      // returns a jobId at once (desktop/kgw_groom_job.ts); the world polls status, may cancel, reads the result, and
+      // commit stores only the accepted ids (desktop/kgw_groom.ts commitGroom), facts through the personal store.
+      if (p === "/api/kgw/groom" && req.method === "POST") {
+        const start = parseGroomStart(await readBody<unknown>(req));
+        if ("error" in start) return json({ ok: false, error: start.error, data: null });
+        const target = kgwTarget(start.kgId);
+        if (!target.ok) return json({ ok: false, error: target.error, data: null });
+        if (groomRunning()) return json({ ok: false, error: "Lucid is already grooming. Let it finish, or cancel it first.", data: null });
+        if (start.source.kind === "url") {
+          const locked = groomUrlLockdown(start.source.url);
+          if (locked) return json({ ok: false, error: locked, data: null });
+        }
+        try {
+          const src = await resolveGroomSource(start.source, GROOM_DOCS[start.depth], groomSourceDeps());
+          if (!src.ok) return json({ ok: false, error: src.error, data: null });
+          const store = await kbStore(target.kgId);
+          const pages = await store.listPages();
+          const links = await store.listLinks();
+          const model = (await usageLedger()).models[0]?.model; // the model /api/kgw/draft uses
+          const r = startGroom({
+            kgId: target.kgId, kgName: target.kgName, source: src.label,
+            run: {
+              docs: src.docs,
+              index: existingPagesFrom(pages, links).slice(0, GROOM_INDEX_MAX).map((pg) => ({ id: pg.page_id, title: pg.title })),
+              existingPairs: new Set(links.map((l) => groomPairKey(l.from_page_id, l.to_page_id))),
+              scan: groomScan,
+              complete: (system, user, signal) => backend.complete(system, user, { ...(model ? { model } : {}), signal }),
+            },
+          });
+          return r.ok ? json({ ok: true, data: { jobId: r.jobId } }) : json({ ok: false, error: r.error, data: null });
+        } catch (e) { return json({ ok: false, error: clientError(e, "could not start grooming"), data: null }); }
+      }
+      if (p === "/api/kgw/groom/status" && req.method === "GET") return json({ ok: true, data: groomStatus(url.searchParams.get("job") ?? "") });
+      if (p === "/api/kgw/groom/cancel" && req.method === "POST") {
+        const b = await readBody<{ jobId?: unknown }>(req);
+        return json({ ok: true, data: groomCancel(typeof b.jobId === "string" ? b.jobId : "") });
+      }
+      if (p === "/api/kgw/groom/result" && req.method === "GET") return json({ ok: true, data: groomResult(url.searchParams.get("job") ?? "") });
+      if (p === "/api/kgw/groom/active" && req.method === "GET") return json({ ok: true, data: groomActive() });
+      if (p === "/api/kgw/groom/commit" && req.method === "POST") {
+        const b = await readBody<{ jobId?: unknown; accept?: unknown }>(req);
+        const jobId = typeof b.jobId === "string" ? b.jobId : "";
+        const proposals = groomResult(jobId);
+        if (!proposals) return json({ ok: false, error: "Those finds are gone (they are kept for 24 hours). Groom again for new ones.", data: null });
+        const target = kgwTarget(proposals.kgId);
+        if (!target.ok) return json({ ok: false, error: target.error, data: null });
+        const accept = Array.isArray(b.accept) ? b.accept.filter((a): a is string => typeof a === "string").slice(0, 5000) : [];
+        try {
+          const store = await kbStore(target.kgId);
+          const pages = await store.listPages();
+          const links = await store.listLinks();
+          const r = await commitGroom({
+            proposals, accept, store,
+            existingIds: new Set(pages.map((pg) => pg.page_id)),
+            existingPairs: new Set(links.map((l) => groomPairKey(l.from_page_id, l.to_page_id))),
+            scan: groomScan, facts: groomFactSink(),
+          });
+          if (!r.ok) return json({ ok: false, error: r.error, data: null });
+          dropGroomJob(jobId); // unaccepted proposals are dropped with the job
+          // ADR-0221: rebuild the KG's semantic index the way /api/kgw/draft/commit does. Best-effort and off the request.
+          if (r.view.pages || r.view.links) {
+            try {
+              const embedder = desktopEmbedder();
+              if (embedder) void syncVectorIndex(target.kgId, target.kgName, embedder).catch((e) => console.error("[EMBED] semantic index skipped:", (e as Error)?.message));
+            } catch (e) { console.error("[EMBED] semantic index skipped:", (e as Error)?.message); }
+          }
+          return json({ ok: true, data: r.view });
+        } catch (e) { return json({ ok: false, error: clientError(e, "could not add the chosen finds"), data: null }); }
       }
       // KG5: the /api/system load verdict alone, for the world's cheap polling (same 5 s memo, no process list sent).
       if (p === "/api/kgw/system" && req.method === "GET") {

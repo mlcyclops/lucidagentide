@@ -8,9 +8,9 @@ import { describe, expect, test } from "bun:test";
 import { BARE, speciesById } from "./kgw_fishing_model.ts";
 import {
   autoLureName, autoRodName, cleanName, CLUES, craftRod, DEFAULT_TACKLE, discardLure, equipLure, equippedLure, equippedRod, equipRod, findClue,
-  forgeLure, forgeQuality, LURE_KINDS, LURE_SWATCHES, lureAffinity, lureMods, LURES_MAX, loseLure, NAME_MAX, NEUTRAL_LURE, PACK_MAX, packSize,
+  forgeLure, forgeQuality, grantLure, grantRod, LURE_KINDS, LURE_SWATCHES, lureAffinity, lureMods, LURES_MAX, loseLure, NAME_MAX, NEUTRAL_LURE, PACK_MAX, packSize,
   parseTackle, RACK_MAX, renameLure, renameRod, restockLure, retireRod, ROD_LENGTH_MAX, ROD_LENGTH_MIN, rodMods, SECRET_UNLOCKED_TEXT, STARTER_LURE,
-  STARTER_PACK, STARTER_ROD, tackleFor, type ClueId, type LureBuild, type RodBuild, type TackleSave,
+  STARTER_PACK, STARTER_ROD, tackleFor, type ClueId, type LureBuild, type LureDesign, type RodBuild, type RodDesign, type TackleSave,
 } from "./kgw_tackle.ts";
 
 const SPOON: LureBuild = { kind: "spoon", body: 0xd4a83a, accent: 0xc0392b, pattern: "stripe", size: "large", hooks: "treble", finish: "metal" };
@@ -76,7 +76,7 @@ describe("parseTackle", () => {
         { id: `lure:${hex8(1)}`, name: "  Plain\n jig ", build: { kind: "jig" } },
         { id: `lure:${hex8(1)}`, name: "Dupe", build: { kind: "jig" } },
         { id: `lure:${hex8(2)}`, name: "No kind", build: { body: 3 } },
-        { id: "lure:bad", name: "Bad id", build: { kind: "fly" } },
+        { id: "lure:Bad id!", name: "Bad id", build: { kind: "fly" } },
         { id: `lure:${hex8(3)}`, name: "", build: { kind: "fly" } },
         { id: `lure:${hex8(4)}`, name: "Secret", build: LEVI },
         "junk",
@@ -388,5 +388,103 @@ describe("clues and the Leviathan lure", () => {
     expect(Object.keys(tk).sort()).toEqual(Object.keys(BARE).sort());
     expect(Object.keys(tk.mods).sort()).toEqual(Object.keys(BARE.mods).sort());
     expect(Object.keys(tk.rod).sort()).toEqual(Object.keys(BARE.rod).sort());
+  });
+});
+
+describe("P-WORLDS.KG11: granted tackle and forge perks", () => {
+  const TIER_LURE: LureDesign = { id: "lure:tier-angler", name: "Angler's Pride", build: SPOON, quality: 0.9, made: 50 };
+  const CACHE_LURE: LureDesign = { id: "lure:cache-1a2b3c4d", name: "Cache Twirler", build: { ...SPOON, kind: "spinner" }, quality: 0.4, made: 60 };
+  const TIER_ROD: RodDesign = { id: "rod:tier-legend", name: "Legend Pole", build: BIG_ROD, made: 70 };
+
+  test("grantLure adds a design once with a clamped pack; refuses a full box, junk and a locked Leviathan", () => {
+    const g = grantLure(fresh(), TIER_LURE, 4);
+    expect(g.fresh).toBe(true);
+    expect(g.save.lures[g.save.lures.length - 1]).toEqual(TIER_LURE);
+    expect(g.save.packs[TIER_LURE.id]).toBe(4);
+    expect(g.save.forged).toBe(0);
+    // the starter still has lures: it stays equipped
+    expect(g.save.lure).toBe(STARTER_LURE.id);
+    const again = grantLure(g.save, { ...TIER_LURE, name: "Other" }, 9);
+    expect(again.fresh).toBe(false);
+    expect(again.save).toBe(g.save);
+    expect(grantLure(fresh(), STARTER_LURE, 5).fresh).toBe(false);
+
+    expect(grantLure(fresh(), CACHE_LURE, 0).save.packs[CACHE_LURE.id]).toBe(1);
+    expect(grantLure(fresh(), CACHE_LURE, 500).save.packs[CACHE_LURE.id]).toBe(PACK_MAX);
+    expect(grantLure(fresh(), CACHE_LURE, Number.NaN).save.packs[CACHE_LURE.id]).toBe(1);
+
+    const full = parseTackle({ lures: Array.from({ length: LURES_MAX }, (_, i) => ({ id: `lure:${hex8(i + 1)}`, name: `L${i}`, build: SPOON })) });
+    const refused = grantLure(full, TIER_LURE, 3);
+    expect(refused.fresh).toBe(false);
+    expect(refused.save).toBe(full);
+
+    expect(grantLure(fresh(), { ...TIER_LURE, id: "lure:Bad id" }, 3).fresh).toBe(false);
+    expect(grantLure(fresh(), { ...TIER_LURE, name: "  " }, 3).fresh).toBe(false);
+    const lev: LureDesign = { id: "lure:tier-deep", name: "Deep Gift", build: LEVI, quality: 1, made: 0 };
+    expect(grantLure(fresh(), lev, 1).fresh).toBe(false);
+    expect(grantLure({ ...fresh(), secret: true }, lev, 2).save.packs[lev.id]).toBe(2);
+
+    // with nothing usable equipped, the gift is equipped
+    let empty = fresh();
+    for (let i = 0; i < STARTER_PACK; i++) empty = loseLure(empty).save;
+    expect(grantLure(empty, CACHE_LURE, 3).save.lure).toBe(CACHE_LURE.id);
+  });
+
+  test("grantRod adds a rod once; a full rack is an error", () => {
+    const g = grantRod(fresh(), TIER_ROD);
+    if ("error" in g) throw new Error(g.error);
+    expect(g.fresh).toBe(true);
+    expect(g.save.rods).toEqual([TIER_ROD]);
+    expect(g.save.rod).toBe(STARTER_ROD.id);
+    const again = grantRod(g.save, TIER_ROD);
+    expect("error" in again ? null : again.fresh).toBe(false);
+    expect("error" in again ? null : again.save).toBe(g.save);
+    const starter = grantRod(fresh(), STARTER_ROD);
+    expect("error" in starter ? null : starter.fresh).toBe(false);
+
+    let s = fresh();
+    for (let i = 0; i < RACK_MAX - 1; i++) s = crafted(craftRod(s, BIG_ROD, `Rod ${i}`, i)).save;
+    expect(grantRod(s, TIER_ROD)).toHaveProperty("error");
+    expect(grantRod(fresh(), { ...TIER_ROD, id: "rod:" })).toHaveProperty("error");
+    expect(grantRod(fresh(), { ...TIER_ROD, id: "rod:cache-9", name: "" })).toHaveProperty("error");
+  });
+
+  test("granted ids survive parseTackle", () => {
+    let s = grantLure(fresh(), TIER_LURE, 4).save;
+    s = grantLure(s, CACHE_LURE, 2).save;
+    const r = grantRod(s, { ...TIER_ROD, id: "rod:cache-1a2b3c4d" });
+    if ("error" in r) throw new Error(r.error);
+    s = equipRod(equipLure(r.save, CACHE_LURE.id), "rod:cache-1a2b3c4d");
+    const back = parseTackle(JSON.stringify(s));
+    expect(back).toEqual(s);
+    expect(back.lure).toBe(CACHE_LURE.id);
+    expect(back.rod).toBe("rod:cache-1a2b3c4d");
+    // the starter rod id is never a crafted rod
+    expect(parseTackle({ rods: [{ id: "rod:starter", name: "Fake", build: BIG_ROD }] }).rods).toEqual([]);
+  });
+
+  test("forge and restock perks: bonus lures and a bigger Leviathan pack, capped at PACK_MAX", () => {
+    const a = forged(forgeLure(fresh(), SPOON, "Gold Flash", 1, 1, { bonus: 1 }));
+    expect(a.save.packs[a.id]).toBe(7);
+    const none = forged(forgeLure(fresh(), SPOON, "Gold Flash", 0, 1, {}));
+    expect(none.save.packs[none.id]).toBe(3);
+    const huge = forged(forgeLure(fresh(), SPOON, "Gold Flash", 1, 1, { bonus: 500 }));
+    expect(huge.save.packs[huge.id]).toBe(PACK_MAX);
+    const junk = forged(forgeLure(fresh(), SPOON, "Gold Flash", 1, 1, { bonus: -4, leviathanPack: Number.NaN }));
+    expect(junk.save.packs[junk.id]).toBe(6);
+
+    const secret = { ...fresh(), secret: true };
+    const lev = forged(forgeLure(secret, LEVI, "Deep Caller", 0, 1, { bonus: 3, leviathanPack: 2 }));
+    expect(lev.save.packs[lev.id]).toBe(2);
+    const more = restockLure(lev.save, lev.id, 0, { leviathanPack: 2 });
+    expect("error" in more ? -1 : more.added).toBe(2);
+    const plain = restockLure(lev.save, lev.id, 0);
+    expect("error" in plain ? -1 : plain.added).toBe(1);
+
+    const r = restockLure(a.save, a.id, 0, { bonus: 1 });
+    expect("error" in r ? -1 : r.added).toBe(4);
+    const near = parseTackle({ packs: { [STARTER_LURE.id]: PACK_MAX - 2 } });
+    const top = restockLure(near, STARTER_LURE.id, 1, { bonus: 1 });
+    expect("error" in top ? -1 : top.added).toBe(2);
   });
 });
