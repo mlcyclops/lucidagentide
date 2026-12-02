@@ -884,9 +884,10 @@ fn fingerprint_eq(a: &str, b: &str) -> bool {
     !a.is_empty() && n(a) == n(b)
 }
 
-/// AC-1 7.3 attention kinds a relay may push (anything else is dropped, 8.1).
+/// AC-1 7.3 attention kinds a relay may push (anything else is dropped, 8.1), and the SC-1d capacity kinds of a
+/// Meeting Hub relay.
 fn ac1_kind(kind: &str) -> bool {
-    crate::console::ATTENTION_WORDS.iter().any(|(k, _)| *k == kind)
+    crate::console::ATTENTION_WORDS.iter().chain(crate::console::CAPACITY_ATTENTION_WORDS.iter()).any(|(k, _)| *k == kind)
 }
 
 /// A relay's pushed attention item, cleaned (AC-1 0): its kind, severity, numeric or cleaned text args; None for an
@@ -909,7 +910,12 @@ fn clean_item(v: &Value) -> Option<Value> {
             }
         }
     }
-    Some(json!({ "kind": kind, "severity": severity, "args": args }))
+    let mut item = json!({ "kind": kind, "severity": severity, "args": args });
+    // SC-1d: capacity recommendations and stopped automatic regions are mailed by default, on the fleet console too
+    if crate::console::CAPACITY_ATTENTION_WORDS.iter().any(|(k, _)| *k == kind) {
+        item["mail"] = Value::Bool(true);
+    }
+    Some(item)
 }
 
 // ── The 5.3 routes (fleet console only) ─────────────────────────────────────────────────────────────────────
@@ -3468,6 +3474,10 @@ impl Fleet {
                         }
                     }
                 }
+            }
+            // SC-1 3.1: the relay's per-node capacity rows (memory only, current for CAPACITY_FRESH_MS)
+            "capacity" => {
+                let _ = self.metrics.receive_capacity(relay, body, t);
             }
             "audit" => {
                 let granted = self.registry.lock().relays.get(relay).is_some_and(|r| r.grants("read-logs") && r.grants("people"));
@@ -7988,6 +7998,7 @@ impl crate::api_resource::Data for FleetData<'_> {
                     last_contact_s: r.last_contact_at.map(|at| (t - at).max(0) / 1000),
                     certificates: certificates_of(r, &m, t),
                     latest: m,
+                    nodes: self.fleet.metrics.capacity(&r.id, t),
                 }
             })
             .collect()
@@ -8489,6 +8500,14 @@ mod tests {
         assert_eq!(v["args"]["n"], 3);
         assert_eq!(v["args"]["x"], "ab");
         assert!(v["args"].get("o").is_none());
+        assert!(v.get("mail").is_none());
+        // SC-1d: a Meeting Hub relay's capacity items come through, marked to be mailed, and render as mail words
+        let rec = clean_item(&json!({ "kind": "capacity-recommend", "severity": "warn", "mail": true,
+            "args": { "region": "eu-onprem", "pool": "media", "percent": 82, "minutes": 5, "action": "add 1 media node" } })).unwrap();
+        assert_eq!((rec["kind"].as_str(), rec["severity"].as_str(), rec["mail"].as_bool()), (Some("capacity-recommend"), Some("warn"), Some(true)));
+        assert_eq!(crate::console::attention_words("capacity-recommend", &rec["args"]).unwrap(), "eu-onprem media pool at 82 percent for 5 min: add 1 media node.");
+        let denied = clean_item(&json!({ "kind": "capacity-denied", "severity": "bad", "args": { "region": "us-east", "reason": "Azure refused access (403 AuthorizationFailed)" } })).unwrap();
+        assert_eq!((denied["severity"].as_str(), denied["mail"].as_bool()), (Some("bad"), Some(true)));
     }
 
     #[test]

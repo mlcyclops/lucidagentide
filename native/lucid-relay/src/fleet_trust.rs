@@ -480,6 +480,26 @@ pub const FLEET_SCOPES: &[ScopeRow] = &[
     row("POST", "meet/brand", Health::Write, CONFIG),
     row("POST", "meet/brand/logo", Health::Write, CONFIG),
     row("POST", "meet/brand/reset", Health::Write, CONFIG),
+    // SC-1b (contract SC-1 2.2, 2.3): the region pools' nodes, configuration of the relay's capacity
+    row("GET", "meet/nodes", Health::Refused, CONFIG),
+    row("POST", "meet/nodes/code", Health::Write, CONFIG),
+    row("POST", "meet/nodes/drain", Health::Write, CONFIG),
+    row("POST", "meet/nodes/remove", Health::Write, CONFIG),
+    // SC-1d (contract SC-1 2.4, 3, 7): the Capacity page, the capacity policy and resuming automatic mode
+    row("GET", "meet/capacity", Health::Refused, CONFIG),
+    row("POST", "meet/capacity/policy", Health::Write, CONFIG),
+    row("POST", "meet/capacity/resume", Health::Write, CONFIG),
+];
+/// The SC-1b and SC-1d rows above, which the AC-2a step-up vector's 5.4 table does not list yet.
+#[cfg(test)]
+const NODE_ROWS: [(&str, &str); 7] = [
+    ("GET", "meet/nodes"),
+    ("POST", "meet/nodes/code"),
+    ("POST", "meet/nodes/drain"),
+    ("POST", "meet/nodes/remove"),
+    ("GET", "meet/capacity"),
+    ("POST", "meet/capacity/policy"),
+    ("POST", "meet/capacity/resume"),
 ];
 /// The TH-1 rows above, which the AC-2a step-up vector's 5.4 table does not list yet.
 #[cfg(test)]
@@ -1951,7 +1971,12 @@ pub(crate) mod tests {
         // The 5.4 table: the relay's own copy equals the vector's, row for row, plus the TH-1 brand rows (which take
         // the `config` scope like every other Meeting Hub setting).
         let rows = v["routes"].as_array().unwrap();
-        assert_eq!(rows.len() + TH1_ROWS.len() + CONTACT_ROWS.len(), FLEET_SCOPES.len());
+        assert_eq!(rows.len() + TH1_ROWS.len() + CONTACT_ROWS.len() + NODE_ROWS.len(), FLEET_SCOPES.len());
+        for (m, p) in NODE_ROWS {
+            let row = scope_row(m, p).unwrap_or_else(|| panic!("{m} {p} missing"));
+            assert_eq!(row.scopes, CONFIG, "{m} {p}");
+            assert!(rows.iter().all(|r| r["method"] != m || r["path"] != p), "{m} {p} is in the vector now: drop it from NODE_ROWS");
+        }
         for (m, p) in TH1_ROWS {
             let row = scope_row(m, p).unwrap_or_else(|| panic!("{m} {p} missing"));
             assert_eq!(row.scopes, CONFIG, "{m} {p}");

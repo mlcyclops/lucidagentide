@@ -270,6 +270,79 @@ pub fn validate(body: &Value, product: Product, last: Option<&Last>, now: i64) -
     Ok(Accepted { seq, ts, values, clock_off: (ts - now).abs() > CLOCK_SKEW_MS })
 }
 
+// ── SC-1 3.1 capacity: per-node keys and load ─────────────────────────────────────────────────────────────────
+
+/// The people one relay was measured to hold (2026-11-30, 8 vCPU, 8 GB: 2000 people), until the SC-1a sizing table
+/// replaces it; a relay's `req_p95_ms` at this many ms counts as full.
+pub const RELAY_PEOPLE: f64 = 2000.0;
+pub const RELAY_P95_FULL_MS: f64 = 1000.0;
+/// The most node rows one relay reports, and the keys a row may carry with each number's bound.
+pub const CAPACITY_NODES_MAX: usize = 600;
+const NODE_NUMBERS: [(&str, f64); 10] = [
+    ("conn_open", 10_000_000.0),
+    ("signin_rate", 10_000_000.0),
+    ("req_p95_ms", 3_600_000.0),
+    ("rooms", 1_000_000.0),
+    ("participants", 10_000_000.0),
+    ("egress_mbps", 10_000_000.0),
+    ("cpu_pct", 100.0),
+    ("allocations", 10_000_000.0),
+    ("relay_mbps", 10_000_000.0),
+    ("load", 1.0),
+];
+const NODE_STATES: [&str; 3] = ["joining", "serving", "draining"];
+/// A relay's capacity rows stay current this long after they arrive (three snapshot intervals).
+pub const CAPACITY_FRESH_MS: i64 = 180_000;
+
+/// SC-1 3.1: a relay's load from 0 to 1: the highest of its host CPU, its people against RELAY_PEOPLE and its request
+/// p95 against RELAY_P95_FULL_MS (an unknown reading counts 0).
+pub fn relay_load(cpu_host: Option<f64>, people: Option<f64>, req_p95_ms: Option<f64>) -> f64 {
+    let cpu = cpu_host.unwrap_or(0.0) / 100.0;
+    let people = people.unwrap_or(0.0) / RELAY_PEOPLE;
+    let p95 = req_p95_ms.unwrap_or(0.0) / RELAY_P95_FULL_MS;
+    cpu.max(people).max(p95).clamp(0.0, 1.0)
+}
+
+/// A relay's `capacity` event `{v: 1, ts, nodes: [...]}` as its rows: each `{id, role, region, state}` and only the
+/// known numbers (or null) of NODE_NUMBERS in bounds; None when anything does not read.
+pub fn capacity_rows(body: &Value) -> Option<Vec<Value>> {
+    let o = body.as_object()?;
+    if !exact_keys(o, &["v", "ts", "nodes"], &["v", "ts", "nodes"]) || o.get("v").and_then(Value::as_i64) != Some(1) || safe_int(o.get("ts")).is_none() {
+        return None;
+    }
+    let nodes = o.get("nodes")?.as_array().filter(|a| a.len() <= CAPACITY_NODES_MAX)?;
+    fn text_ok(v: Option<&Value>, most: usize) -> Option<&str> {
+        v.and_then(Value::as_str).filter(|s| !s.is_empty() && s.len() <= most && s.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_' | b'.' | b':')))
+    }
+    let mut out = Vec::with_capacity(nodes.len());
+    for n in nodes {
+        let n = n.as_object()?;
+        let role = n.get("role").and_then(Value::as_str).filter(|r| ["relay", "media", "turn"].contains(r))?;
+        let state = n.get("state").and_then(Value::as_str).filter(|s| NODE_STATES.contains(s))?;
+        let mut row = Map::new();
+        row.insert("id".into(), Value::from(text_ok(n.get("id"), 64)?));
+        row.insert("role".into(), Value::from(role));
+        row.insert("region".into(), Value::from(text_ok(n.get("region"), 32)?));
+        row.insert("state".into(), Value::from(state));
+        for (k, v) in n {
+            if ["id", "role", "region", "state"].contains(&k.as_str()) {
+                continue;
+            }
+            let (_, most) = NODE_NUMBERS.iter().find(|(name, _)| *name == k)?;
+            match v {
+                Value::Null => {}
+                Value::Number(x) => {
+                    let x = x.as_f64().filter(|x| x.is_finite() && (0.0..=*most).contains(x))?;
+                    row.insert(k.clone(), crate::fleet_probe::number(x));
+                }
+                _ => return None,
+            }
+        }
+        out.push(Value::Object(row));
+    }
+    Some(out)
+}
+
 // ── Lines ───────────────────────────────────────────────────────────────────────────────────────────────────
 
 const SAFE: f64 = 9_007_199_254_740_992.0;
@@ -1120,11 +1193,13 @@ struct RelayFront {
     last_summary: Option<i64>,
     /// Refusals in the current 24-hour window (the Overview item).
     day: (i64, u64),
+    /// SC-1 3.1: the relay's last `capacity` rows and when they arrived (memory only).
+    capacity: Option<(i64, Vec<Value>)>,
 }
 
 impl Default for RelayFront {
     fn default() -> RelayFront {
-        RelayFront { last: None, recent: VecDeque::new(), totals: vec![None; KEYS.len()], pending: BTreeMap::new(), last_summary: None, day: (0, 0) }
+        RelayFront { last: None, recent: VecDeque::new(), totals: vec![None; KEYS.len()], pending: BTreeMap::new(), last_summary: None, day: (0, 0), capacity: None }
     }
 }
 
@@ -1230,6 +1305,22 @@ impl Metrics {
     /// The registry's removed and left relays with when they went (their folders go 31 days later).
     pub fn set_departed(&self, departed: Vec<(String, i64)>) {
         let _ = self.tx.try_send(Job::Departed(departed));
+    }
+
+    /// SC-1 3.1: a relay's `capacity` event, kept whole when it reads (`capacity_rows`), else refused as `shape`.
+    pub fn receive_capacity(&self, relay: &str, body: &Value, now: i64) -> Result<(), Why> {
+        if !relay_id_ok(relay) {
+            return Err(Why::Shape);
+        }
+        let rows = capacity_rows(body).ok_or(Why::Shape)?;
+        self.front.lock().entry(relay.to_owned()).or_default().capacity = Some((now, rows));
+        Ok(())
+    }
+
+    /// A relay's capacity rows while current (CAPACITY_FRESH_MS), else none.
+    pub fn capacity(&self, relay: &str, now: i64) -> Vec<Value> {
+        let front = self.front.lock();
+        front.get(relay).and_then(|f| f.capacity.as_ref()).filter(|(t, _)| now - t <= CAPACITY_FRESH_MS).map(|(_, rows)| rows.clone()).unwrap_or_default()
     }
 
     pub fn latest(&self, relay: &str) -> Option<Latest> {
@@ -2050,5 +2141,53 @@ mod tests {
         let days: HashSet<String> = [day_name(t), day_name(t + 60_000)].into_iter().collect();
         let raw: usize = days.iter().map(|day| lines(&d, R1, &format!("raw-{day}.jsonl")).len()).sum();
         assert_eq!(raw, 2);
+    }
+
+    /// SC-1 3.1: a relay's capacity rows are read whole (known keys only, numbers in bounds), kept while current, and
+    /// a relay's load is its highest reading against the measured capacity.
+    #[test]
+    fn capacity_rows_are_checked_kept_and_loaded() {
+        use serde_json::json;
+        let relay = json!({"id": "r-1", "role": "relay", "region": "us-east", "state": "serving", "conn_open": 120, "signin_rate": 30, "req_p95_ms": 45.5, "cpu_pct": 20, "load": 0.2});
+        let media = json!({"id": "nd-0a1b2c3d4e5f", "role": "media", "region": "us-east", "state": "draining", "rooms": 3, "participants": 41, "egress_mbps": 12.5, "cpu_pct": null, "load": 0.04});
+        let turn = json!({"id": "nd-111111111111", "role": "turn", "region": "us-east", "state": "joining", "allocations": 9, "relay_mbps": 3});
+        let ok = json!({"v": 1, "ts": 5, "nodes": [relay, media, turn]});
+        let rows = capacity_rows(&ok).unwrap();
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[1]["participants"], 41);
+        assert!(rows[1].get("cpu_pct").is_none(), "a null stays out");
+        let bad = |f: &dyn Fn(&mut Value)| {
+            let mut v = ok.clone();
+            f(&mut v);
+            capacity_rows(&v).is_none()
+        };
+        assert!(bad(&|v| v["v"] = json!(2)));
+        assert!(bad(&|v| v["extra"] = json!(1)));
+        assert!(bad(&|v| v["nodes"][0]["role"] = json!("spoke")));
+        assert!(bad(&|v| v["nodes"][0]["state"] = json!("removed")));
+        assert!(bad(&|v| v["nodes"][0]["id"] = json!("a b")));
+        assert!(bad(&|v| v["nodes"][1]["cpu_pct"] = json!(101)));
+        assert!(bad(&|v| v["nodes"][1]["load"] = json!(-0.1)));
+        assert!(bad(&|v| v["nodes"][1]["secret"] = json!(1)));
+        assert!(bad(&|v| v["nodes"][2]["allocations"] = json!("9")));
+        assert!(bad(&|v| v["nodes"] = Value::Array(vec![relay_row(); CAPACITY_NODES_MAX + 1])));
+
+        let d = dir("capacity");
+        let t = crate::codec::now_ms();
+        let m = Metrics::start(d.join("metrics"), Store::open(d.join("metrics"), BUDGET, Box::new(Fake::default()), None, t));
+        assert!(m.capacity(R1, t).is_empty());
+        m.receive_capacity(R1, &ok, t).unwrap();
+        assert_eq!(m.receive_capacity(R1, &json!({"v": 1}), t), Err(Why::Shape));
+        assert_eq!(m.capacity(R1, t + 1000).len(), 3, "a refused event keeps the last good one");
+        assert!(m.capacity(R1, t + CAPACITY_FRESH_MS + 1).is_empty(), "stale rows are not reported");
+
+        assert_eq!(relay_load(Some(30.0), Some(500.0), Some(100.0)), 0.3);
+        assert_eq!(relay_load(Some(10.0), Some(1500.0), None), 0.75);
+        assert_eq!(relay_load(None, None, Some(2500.0)), 1.0);
+        assert_eq!(relay_load(None, None, None), 0.0);
+    }
+
+    fn relay_row() -> Value {
+        serde_json::json!({"id": "r", "role": "relay", "region": "x", "state": "serving"})
     }
 }

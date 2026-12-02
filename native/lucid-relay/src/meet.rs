@@ -49,6 +49,8 @@ pub const UNGATED_APPS: [&str; 2] = ["bot", "console"];
 pub const VERSION_EXEMPT: [&str; 2] = ["console@meet.emertins.com", "testbot@emertins.com"];
 pub const SERVER_VERSION: &str = "LucidMeetRelay/5";
 const IDLE_TIMEOUT: f64 = POLL_WAIT + 35.0;
+/// The routes that wait up to POLL_WAIT by design (left out of SC-1 3.1 `req_p95_ms`).
+const LONG_POLLS: [&str; 3] = ["/v1/inbox", "/v1/events", "/v1/lobby/wait"];
 /// Pending connections the Meet listener queues. Every app request opens a fresh mutual-TLS connection, so bursts are
 /// normal; std's 128 overflowed (4714 listen overflows at 1000 simulated people on 8 vCPUs). The kernel caps it at
 /// net.core.somaxconn (4096 on current Linux).
@@ -348,6 +350,27 @@ pub struct Settings {
     pub sfu_ca: String,
     pub sfu_threshold: Value,
     pub sfu_max: Value,
+    /// SC-1b (contract SC-1 2.1 to 2.3): this relay's region ("" = "default"), each region's Redis that its media
+    /// nodes join as one LiveKit cluster (`{region: {address} | {sentinel_master, sentinel_addresses}, password_file}`),
+    /// how long a draining media node keeps its calls before they move (seconds), and the nodes port (0 = off) with the
+    /// https address nodes reach it by. Checked at start (meet_nodes).
+    pub region: String,
+    pub media_pools: Obj,
+    pub drain_max_s: f64,
+    pub nodes_port: Value,
+    pub nodes_public: String,
+    /// SC-1d: `{tenant, client_id, token_file, attest_ca}` (null = none): the Azure identity the capacity controller
+    /// resizes scale sets with (workload identity federation, no stored secret) and the IMDS signing chain automatic
+    /// joins are checked against. Checked at start (meet_nodes, capacity_azure).
+    pub azure: Value,
+    /// SC-1f: `{role_arn, token_file, attest_ca, node_role}` (null = none): the AWS role the capacity controller resizes
+    /// Auto Scaling groups with (AssumeRoleWithWebIdentity, no stored key), AWS's public certificates of the instance
+    /// identity signature and the nodes' instance profile role, for automatic joins (capacity_aws).
+    pub aws: Value,
+    /// SC-1f: `{audience, service_account, token_file}` (null = none): the workload identity pool provider and the
+    /// service account the capacity controller resizes managed instance groups as (no key file), also used for
+    /// automatic joins (capacity_gcp).
+    pub gcp: Value,
     /// PH-1 (docs/phone/contract.md section 2): phone numbers through LiveKit SIP, `{webhook_listen, webhook_from,
     /// lines, outbound_trunk, conference}` (null = off). Kept as relay.json holds it; meet_phone checks it at start.
     pub phone: Value,
@@ -437,8 +460,9 @@ pub struct FcmSettings {
     pub credentials_file: String,
 }
 
-const SETTINGS_FIELDS: [&str; 78] = [
+const SETTINGS_FIELDS: [&str; 86] = [
     "max_connections",
+    "region", "media_pools", "drain_max_s", "nodes_port", "nodes_public", "azure", "aws", "gcp",
     "guest_verify_url", "guest_rules", "gov_baseline", "gov_domains", "captioner_principal", "web_port", "web_public", "web_cert", "web_key", "web_sso_url", "web_orgs",
     "host", "port", "cert", "key", "client_ca", "crl", "turn_secret_file", "turn_host", "turn_host_public", "turn_ttl", "stun_urls", "state_dir", "admins", "history_hours", "mail_days", "channel_days", "signer_url", "signer_cert",
     "signer_key", "signer_ca", "files_secret_file", "files_base", "console_sources", "files_power", "min_client", "version_exempt", "recording_enabled", "organizations", "file_max_mb", "files_quota_gb", "guest_port",
@@ -518,6 +542,14 @@ impl Default for Settings {
             sfu_ca: String::new(),
             sfu_threshold: Value::from(9),
             sfu_max: Value::from(100),
+            region: String::new(),
+            media_pools: Obj::new(),
+            drain_max_s: crate::meet_hub::nodes::DRAIN_MAX_DEFAULT,
+            nodes_port: Value::from(0),
+            nodes_public: String::new(),
+            azure: Value::Null,
+            aws: Value::Null,
+            gcp: Value::Null,
             phone: Value::Null,
             bridge_policies: Obj::new(),
             chat_e2ee: Value::from("default"),
@@ -800,6 +832,25 @@ impl Settings {
         text("sfu_api_key", &mut s.sfu_api_key)?;
         text("sfu_secret_file", &mut s.sfu_secret_file)?;
         text("sfu_ca", &mut s.sfu_ca)?;
+        // SC-1b: the region, its pools and the nodes port (their contents checked at start by meet_nodes)
+        text("region", &mut s.region)?;
+        text("nodes_public", &mut s.nodes_public)?;
+        match raw.get("media_pools") {
+            None | Some(Value::Null) => {}
+            Some(Value::Object(o)) => s.media_pools = o.clone(),
+            Some(_) => return Err("relay settings: media_pools must map region names to their Redis".into()),
+        }
+        if let Some(d) = number("drain_max_s")? {
+            s.drain_max_s = d;
+        }
+        if let Some(v) = raw.get("nodes_port") {
+            s.nodes_port = v.clone();
+        }
+        for (k, slot) in [("azure", &mut s.azure), ("aws", &mut s.aws), ("gcp", &mut s.gcp)] {
+            if let Some(v) = raw.get(k) {
+                *slot = v.clone();
+            }
+        }
         for (k, slot) in [("guest_port", &mut s.guest_port), ("sfu_threshold", &mut s.sfu_threshold), ("sfu_max", &mut s.sfu_max), ("phone", &mut s.phone), ("chat_e2ee", &mut s.chat_e2ee), ("chat_history_share", &mut s.chat_history_share)] {
             if let Some(v) = raw.get(k) {
                 *slot = v.clone();
@@ -1127,8 +1178,10 @@ pub fn from_internet(address: &str) -> bool {
     }
 }
 
-/// turn_credentials: coturn REST credentials (`use-auth-secret`), the public TURN name for an internet caller.
-pub fn turn_credentials(s: &Settings, secret: &[u8], who: &Identity, client_address: &str) -> Obj {
+/// turn_credentials: coturn REST credentials (`use-auth-secret`), the public TURN name for an internet caller. SC-1b
+/// (P27): then every TURN node of this relay's region's pool `pool` (serving ones only, least loaded first), each its
+/// own entry with the same credentials (every node holds the relay's REST secret).
+pub fn turn_credentials(s: &Settings, secret: &[u8], who: &Identity, client_address: &str, pool: &[String]) -> Obj {
     let expiry = pj::now().floor() as i64 + s.turn_ttl;
     let username = format!("{expiry}:{}", who.principal);
     let key = aws_lc_rs::hmac::Key::new(aws_lc_rs::hmac::HMAC_SHA1_FOR_LEGACY_USE_ONLY, secret);
@@ -1141,11 +1194,17 @@ pub fn turn_credentials(s: &Settings, secret: &[u8], who: &Identity, client_addr
     if !s.turn_host_public.is_empty() && from_internet(client_address) {
         h = s.turn_host_public.clone();
     }
-    if !h.is_empty() {
+    let mut hosts: Vec<&str> = Vec::with_capacity(pool.len() + 1);
+    for host in std::iter::once(h.as_str()).chain(pool.iter().map(String::as_str)) {
+        if !host.is_empty() && !hosts.iter().any(|x| x.eq_ignore_ascii_case(host)) {
+            hosts.push(host);
+        }
+    }
+    for h in hosts {
         servers.push(Value::Object(obj([
             ("urls", Value::from(vec![format!("turn:{h}:3478?transport=udp"), format!("turn:{h}:3478?transport=tcp"), format!("turns:{h}:5349?transport=tcp")])),
-            ("username", Value::from(username)),
-            ("credential", Value::from(password)),
+            ("username", Value::from(username.clone())),
+            ("credential", Value::from(password.clone())),
         ])));
     }
     obj([("iceServers", Value::Array(servers)), ("expires", Value::from(expiry))])
@@ -1553,6 +1612,9 @@ fn fleet_start(relay: &Arc<Relay>) -> Result<Option<crate::server::FleetOpened>,
     crate::meet_console::start_sampler(Arc::downgrade(relay))?;
     let weak = Arc::downgrade(relay);
     crate::fleet_probe::set_product_source(Box::new(move |_| weak.upgrade().map(|r| crate::meet_console::fleet_metrics(&r)).unwrap_or_default()));
+    // SC-1 3.1: the region and its media and TURN nodes for the per-node capacity
+    let weak = Arc::downgrade(relay);
+    crate::fleet_probe::set_nodes_source(Box::new(move || weak.upgrade().map(|r| r.hub.capacity_region_nodes()).unwrap_or_default()));
     let Some(dir) = dir else { return Ok(None) };
     let logger = crate::console_meet::logger();
     // AC-2b-D 9.3, 8.7: the Meeting Hub fields and frames of the link (meetRoots, meetCrl, meetPki, meet-crl,
@@ -2143,6 +2205,8 @@ fn serve(settings: Settings, config: &str) -> ! {
     }
     // before the slices: the bridge reads the enclave
     hub.pc_configure(&settings);
+    // SC-1b: the region and its node pools, before the media server's settings that place calls on them
+    hub.nodes_configure(&settings, &secret).unwrap_or_else(|e| die(&e));
     hub.wave3_configure(&settings).unwrap_or_else(|e| die(&e));
     hub.push_configure(&settings);
     // API-1 3.3: every Meet TLS config reads the live api map store for the certificate grace; DOD-1 8: none in the
@@ -2238,6 +2302,8 @@ fn serve(settings: Settings, config: &str) -> ! {
     crate::meet_hub::phone::start(&settings, hub.clone()).unwrap_or_else(|e| die(&e));
     // PH-1 revision 2 (section 10.1): voip.ms text callbacks on their own TLS listener (nothing without `phone.sms`)
     crate::meet_hub::sms::start(&settings, hub.clone()).unwrap_or_else(|e| die(&e));
+    // SC-1b: node joins, health reports and drains on their own TLS listener (nothing without `nodes_port`)
+    crate::meet_hub::nodes::start(&settings, hub.clone()).unwrap_or_else(|e| die(&e));
     relay.start_upkeep();
     log_info(&format!(
         "listening on {}:{} (certificate server: {})",
@@ -2579,6 +2645,7 @@ fn one_request(relay: &Arc<Relay>, reader: &mut BufReader<Tls>, address: &str, d
         preset: None,
         pre: None,
     };
+    let started = std::time::Instant::now();
     // SC-1a round 2: the hub's checks before the route, in one take of its lock (`Hub::precheck`)
     if path != "/healthz" {
         ctx.pre = Some(relay.hub.precheck(der));
@@ -2589,6 +2656,10 @@ fn one_request(relay: &Arc<Relay>, reader: &mut BufReader<Tls>, address: &str, d
     } else {
         crate::meet_routes::dispatch(&mut ctx, &head.method)
     };
+    // SC-1 3.1 `req_p95_ms`: how long requests take, long polls (which wait by design) left out
+    if !LONG_POLLS.contains(&path.as_str()) {
+        crate::fleet_probe::counters().request_ms(started.elapsed().as_secs_f64() * 1000.0);
+    }
     let raw = ctx.raw.take();
     let (body_read, closing) = (ctx.body_read, ctx.close);
     let close = drain_unread(reader, &head, body_read) || head.close || closing;

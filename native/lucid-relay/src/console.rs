@@ -138,10 +138,17 @@ pub const FLEET_ATTENTION_WORDS: [(&str, &str); 3] = [
     ("relay-license-expiring", "The license of <relay> ends in <days> days."),
 ];
 
+/// SC-1d (contract SC-1 3.2, 12 P4): the Meeting Hub capacity controller's items, so `mail.attention` renders them;
+/// they carry `mail: true` and reach every admin who has not chosen otherwise.
+pub const CAPACITY_ATTENTION_WORDS: [(&str, &str); 2] = [
+    ("capacity-recommend", "<region> <pool> pool at <percent> percent for <minutes> min: <action>."),
+    ("capacity-denied", "Automatic capacity in <region> stopped: <reason>. Fix the identity's access, then resume it on the Capacity page."),
+];
+
 /// The attention words of `kind` with its args filled in (`<hub or device>` from `from`; a `<date and time>` given in
 /// ms as `2026-11-18 10:00 UTC`, a `<date>` in ms as `2026-11-18`); None for an unknown kind.
 pub fn attention_words(kind: &str, args: &Value) -> Option<String> {
-    let (_, words) = ATTENTION_WORDS.iter().chain(FLEET_ATTENTION_WORDS.iter()).find(|(k, _)| *k == kind)?;
+    let (_, words) = ATTENTION_WORDS.iter().chain(FLEET_ATTENTION_WORDS.iter()).chain(CAPACITY_ATTENTION_WORDS.iter()).find(|(k, _)| *k == kind)?;
     let mut out = String::new();
     let mut rest = *words;
     while let Some(i) = rest.find('<') {
@@ -1278,7 +1285,8 @@ impl Console {
                 let kind = str_of(a.get("kind")).unwrap_or("");
                 let wanted = match &kinds {
                     Some(k) => k.iter().any(|x| x == kind),
-                    None => str_of(a.get("severity")) == Some("bad"),
+                    // without a choice: what is bad, and what its section marks to be mailed (SC-1d recommendations)
+                    None => str_of(a.get("severity")) == Some("bad") || a.get("mail") == Some(&Value::Bool(true)),
                 };
                 if !wanted || self.inner.lock().limits.hit(Limit::AttentionMail, &format!("{email}|{kind}"), t).is_err() {
                     continue;

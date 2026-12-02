@@ -6,6 +6,7 @@
 // (`["meet"]`, the `m_` root of a self-signed `client_ca` certificate), the hooks that latch passkey anchors and
 // observe `meet.*` requests, the 4.10 routes of the main port and the offline `meet console` commands.
 
+use crate::capacity_controller::{self as cc, Controller};
 use crate::console::{AdminRule, ApiError, Approved, Console, ConsoleConfig, Filter, LicenseCandidate, LicenseRecord, LicenseState, LicenseView, Need, ProductSection, Role, RouteSpec, SectionAnswer, SectionCall, ServiceView};
 use crate::console_ai as ai;
 use crate::console_limits::Limit;
@@ -20,7 +21,9 @@ use parking_lot::Mutex;
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Weak};
+use std::time::Duration;
 
 // Settings > AI > Tools (MCP) (r6 8.11): a child module, so it shares the Settings > AI state and helpers below.
 #[path = "console_ai_mcp.rs"]
@@ -56,7 +59,19 @@ const PEOPLE_STATES: [&str; 6] = ["online", "joined", "waiting", "approved", "in
 /// The 4.9 routes, each with its role (L1). GETs check the license themselves: the section reads in every state but
 /// none; CRL uploads, blocks, unblocks and hold placement are security actions that work in every state (2.4); bridge
 /// changes check the product themselves (turning a bridge off works in every state).
-pub static ROUTES: [RouteSpec; 62] = [
+pub static ROUTES: [RouteSpec; 69] = [
+    // SC-1d (contract SC-1 2.4, 3, 7): the Capacity page (pools, nodes, the controller's decisions and recommendations,
+    // the capacity policy); a signed policy is stored after a step-up (refused above the license's relays), and an
+    // admin resumes automatic mode after the provider refused access (P4)
+    RouteSpec { method: "GET", path: "meet/capacity", role: Role::Admin, action: "", target: "-", stepup: false, need: Need::Any, security: false, keys: &[], body_max: 0 },
+    RouteSpec { method: "POST", path: "meet/capacity/policy", role: Role::Admin, action: "meet.capacity.policy", target: "-", stepup: true, need: Need::Product, security: false, keys: &["signed", "reason"], body_max: 80 * 1024 },
+    RouteSpec { method: "POST", path: "meet/capacity/resume", role: Role::Admin, action: "meet.capacity.resume", target: "region", stepup: true, need: Need::Product, security: false, keys: &["region", "reason"], body_max: 1024 },
+    // SC-1b (contract SC-1 2.2, 2.3, 7): the region pools' media and TURN nodes; Add capacity makes a join code (shown
+    // once, with its file for an air-gapped site), drain and remove act on one node, each after the admin's step-up
+    RouteSpec { method: "GET", path: "meet/nodes", role: Role::Admin, action: "", target: "-", stepup: false, need: Need::Any, security: false, keys: &[], body_max: 0 },
+    RouteSpec { method: "POST", path: "meet/nodes/code", role: Role::Admin, action: "meet.nodes.code", target: "region", stepup: true, need: Need::Product, security: false, keys: &["role", "region", "reason"], body_max: 1024 },
+    RouteSpec { method: "POST", path: "meet/nodes/drain", role: Role::Admin, action: "meet.nodes.drain", target: "node", stepup: true, need: Need::Any, security: false, keys: &["node", "reason"], body_max: 1024 },
+    RouteSpec { method: "POST", path: "meet/nodes/remove", role: Role::Admin, action: "meet.nodes.remove", target: "node", stepup: true, need: Need::Any, security: false, keys: &["node", "reason"], body_max: 1024 },
     // TH-1 6: the organization's brand for the guest portal and the web sign-in (meet_brand.rs); setting it needs the
     // product license, going back to the standard theme works in every state. The logo comes as JSON {type, data
     // (base64), remove}: console POSTs are JSON.
@@ -151,7 +166,7 @@ pub fn services_summary(servers: Option<&Value>, push: Option<&Value>) -> Value 
 }
 
 const SECURITY_ACTIONS: [&str; 8] = ["meet.block", "meet.unblock", "meet.crl", "meet.revoke", "meet.holds.place", "meet.ai.hold", "meet.ai.mcp.server.off", "meet.ai.mcp.off"];
-const PAGES: [&str; 18] = ["people", "seats", "enrollments", "organizations", "signer", "bridges", "holds", "releases", "push", "identity", "calls", "servers", "license", "logs", "requests", "ai", "support", "branding"];
+const PAGES: [&str; 19] = ["people", "seats", "enrollments", "organizations", "signer", "bridges", "holds", "releases", "push", "identity", "calls", "servers", "license", "logs", "requests", "ai", "support", "branding", "capacity"];
 const LOCKED_PAGES: [&str; 6] = ["security", "seats", "license", "logs", "requests", "support"];
 
 // ── refusals ─────────────────────────────────────────────────────────────────────────────────────────────────
@@ -486,16 +501,176 @@ pub fn parse_unblock(body: &Value) -> Result<(String, String, String), String> {
 
 // ── the section ──────────────────────────────────────────────────────────────────────────────────────────────
 
+/// SC-1d: the controller's decisions in the org's audit log (the console's, actor `relay`).
+struct ConsoleAudit(Option<Arc<Console>>);
+
+impl cc::Audit for ConsoleAudit {
+    fn audit(&self, action: &str, target: &str, detail: Value) {
+        if let Some(c) = &self.0 {
+            c.audit_relay(action, target, detail);
+        }
+    }
+}
+
+/// SC-1d: the controller drains and removes through the SC-1b paths of this relay's hub.
+struct HubFleet<'a>(&'a Relay);
+
+/// Who the controller's drains and removals are by in the relay's log.
+const CONTROLLER_BY: &str = "capacity-controller";
+
+impl cc::Fleet for HubFleet<'_> {
+    fn drain(&self, node: &str, max_s: f64) -> Result<(), String> {
+        self.0.hub.nodes_drain_for(node, CONTROLLER_BY, max_s).map(|_| ()).map_err(|e| e.message())
+    }
+
+    fn remove(&self, node: &str) -> Result<(), String> {
+        self.0.hub.nodes_remove(node, CONTROLLER_BY).map(|_| ()).map_err(|e| e.message())
+    }
+}
+
+/// SC-1d: the most a controller tick may spend on provider calls; a call past it is not made (the pool tries again at
+/// the next tick).
+const CAPACITY_TICK_BUDGET: Duration = Duration::from_secs(120);
+
+/// SC-1d: the capacity controller off the request path. The console's minute starts one tick on its own thread (none
+/// while one runs); the tick holds the controller (its provider calls bounded by their own timeouts and by
+/// CAPACITY_TICK_BUDGET) and then publishes the controller's view and attention items. The Capacity page and
+/// Overview read only what was published, so they never wait on Azure; an admin's resume is queued for the next tick,
+/// which starts at once.
+#[derive(Default)]
+struct CapacityWorker {
+    controller: Mutex<Option<Controller>>,
+    last: Mutex<Option<CapacityLast>>,
+    busy: std::sync::atomic::AtomicBool,
+    resumes: Mutex<Vec<(String, String)>>,
+}
+
+/// What the last tick published.
+#[derive(Clone)]
+struct CapacityLast {
+    view: Value,
+    attention: Vec<(&'static str, Value)>,
+}
+
+impl CapacityWorker {
+    /// The controller's rows: the pools' nodes and this relay itself (3.1; other relays' rows arrive with MR-2b).
+    fn rows(relay: &Relay) -> Vec<cc::Row> {
+        let mut rows = relay.hub.nodes_controller_rows();
+        if let Some(me) = crate::fleet_probe::capacity(Product::Meet, "relay").and_then(|c| c["nodes"].get(0).cloned()) {
+            rows.push(cc::Row {
+                id: "relay".into(),
+                role: "relay".into(),
+                region: pj::str_or(me.get("region")),
+                state: "serving".into(),
+                load: me.get("load").and_then(Value::as_f64),
+                rooms: None,
+                instance: String::new(),
+                stopped: false,
+            });
+        }
+        rows
+    }
+
+    fn loaded<'a>(c: &'a mut Option<Controller>, relay: &Relay) -> &'a mut Controller {
+        c.get_or_insert_with(|| Controller::new((!relay.settings.state_dir.is_empty()).then(|| Path::new(&relay.settings.state_dir))))
+    }
+
+    fn publish(&self, c: &Controller, relay: &Relay, rows: &[cc::Row]) {
+        let (_, policy) = relay.hub.cp_policy();
+        let mut view = c.view(policy.as_ref(), rows, pj::now());
+        view["as_of"] = Value::from(pj::now().round() as i64);
+        *self.last.lock() = Some(CapacityLast { view, attention: c.attention() });
+    }
+
+    /// One tick, on the calling thread: the queued resumes, then (on the node that may write, MR-1 2.4) the rules
+    /// with the provider when this relay has relay.json `azure`, then the view published.
+    fn run(&self, relay: &Relay) {
+        let audit = ConsoleAudit(request_book(relay));
+        let mut guard = self.controller.lock();
+        let c = Self::loaded(&mut guard, relay);
+        let resumes: Vec<(String, String)> = std::mem::take(&mut *self.resumes.lock());
+        for (region, by) in resumes {
+            c.resume(&region, &by, &audit, pj::now());
+        }
+        let rows = Self::rows(relay);
+        if cluster_write_guard(relay, "capacity").is_ok() {
+            let (_, policy) = relay.hub.cp_policy();
+            let license_relays = relay.hub.cp_license().map(|l| l.0).unwrap_or(0);
+            let input = cc::Input { policy: policy.as_ref(), rows: &rows, license_relays, now: pj::now() };
+            let fleet = HubFleet(relay);
+            let (arm, aws, google) = (relay.hub.nodes_azure(), relay.hub.nodes_aws(), relay.hub.nodes_gcp());
+            match policy.as_ref().filter(|_| arm.is_some() || aws.is_some() || google.is_some()) {
+                Some(p) => {
+                    // SC-1f: one adapter per cloud this relay holds credentials for; each serves its regions
+                    let deadline = Some(std::time::Instant::now() + CAPACITY_TICK_BUDGET);
+                    let azure = arm.as_deref().map(|arm| crate::capacity_azure::Adapter { arm, policy: p, deadline });
+                    let aws = aws.as_deref().map(|aws| crate::capacity_aws::Adapter { aws, policy: p, deadline });
+                    let gcp = google.as_deref().map(|google| crate::capacity_gcp::Adapter { google, policy: p, deadline });
+                    let mut list: Vec<&dyn cc::Provider> = Vec::new();
+                    if let Some(a) = &azure {
+                        list.push(a);
+                    }
+                    if let Some(a) = &aws {
+                        list.push(a);
+                    }
+                    if let Some(a) = &gcp {
+                        list.push(a);
+                    }
+                    c.tick(&input, &fleet, Some(&cc::Providers(list)), &audit);
+                }
+                None => c.tick(&input, &fleet, None, &audit),
+            }
+        }
+        let rows = Self::rows(relay);
+        self.publish(c, relay, &rows);
+    }
+
+    /// Start a tick on its own thread unless one runs.
+    fn kick(self: &Arc<Self>, relay: Weak<Relay>) {
+        if self.busy.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let me = self.clone();
+        let spawned = std::thread::Builder::new().name("capacity".into()).spawn(move || {
+            if let Some(r) = relay.upgrade() {
+                me.run(&r);
+            }
+            me.busy.store(false, Ordering::SeqCst);
+        });
+        if spawned.is_err() {
+            self.busy.store(false, Ordering::SeqCst);
+        }
+    }
+
+    /// What the last tick published. Before the first one, the controller's record is read when no tick holds it;
+    /// while a tick runs, an empty view marked `pending`.
+    fn last(&self, relay: &Relay) -> CapacityLast {
+        if let Some(l) = self.last.lock().clone() {
+            return l;
+        }
+        if let Some(mut guard) = self.controller.try_lock() {
+            let c = Self::loaded(&mut guard, relay);
+            self.publish(c, relay, &Self::rows(relay));
+            if let Some(l) = self.last.lock().clone() {
+                return l;
+            }
+        }
+        CapacityLast { view: json!({"regions": [], "decisions": [], "recommendations": [], "alerts": [], "removing": [], "pending": true}), attention: Vec::new() }
+    }
+}
+
 /// The Meeting Hub product section (I9). It holds the relay weakly: the relay holds the console.
 pub struct MeetSection {
     relay: Weak<Relay>,
     blocks: Mutex<MeetBlocks>,
     started: i64,
+    /// SC-1d: the capacity controller, run off the request path.
+    capacity: Arc<CapacityWorker>,
 }
 
 impl MeetSection {
     pub fn new(relay: Weak<Relay>, blocks: MeetBlocks, t: i64) -> MeetSection {
-        MeetSection { relay, blocks: Mutex::new(blocks), started: t }
+        MeetSection { relay, blocks: Mutex::new(blocks), started: t, capacity: Arc::new(CapacityWorker::default()) }
     }
 
     /// The relay's service gate (license, upgrade period, trusted time, seats).
@@ -907,6 +1082,76 @@ impl MeetSection {
         }
         let answer = self.run("meet.org.set", &params, &call.caller.email, true, call.t)?;
         Ok(SectionAnswer::Done { answer, target: principal, detail: json!({"remove": false, "path": "single"}) })
+    }
+
+    /// SC-1b: POST meet/nodes/code {role, region, reason} (Add capacity: a join code shown once, with its file; only
+    /// role and region are audited, never the code), meet/nodes/drain {node, reason} and meet/nodes/remove {node,
+    /// reason}, each on one admin's word after the step-up.
+    fn nodes_write(relay: &Relay, call: &SectionCall) -> Result<SectionAnswer, ApiError> {
+        let b = call.body;
+        reason_of(b.get("reason")).map_err(invalid)?;
+        let who = Self::who(relay, &call.caller.email)?;
+        if call.spec.path == "meet/nodes/code" {
+            let role = pj::str_or(b.get("role")).trim().to_string();
+            let region = pj::str_or(b.get("region")).trim().to_string();
+            let answer = relay.hub.nodes_code(&who.principal, &role, &region).map_err(from_hub)?;
+            let expires = answer.get("expires").cloned().unwrap_or(Value::Null);
+            return Ok(SectionAnswer::Done { answer: Value::Object(answer), target: region, detail: json!({"role": role, "expires": expires}) });
+        }
+        let node = pj::str_or(b.get("node")).trim().to_string();
+        if node.is_empty() {
+            return Err(invalid("node is required."));
+        }
+        let answer = if call.spec.path == "meet/nodes/drain" { relay.hub.nodes_drain(&node, &who.principal) } else { relay.hub.nodes_remove(&node, &who.principal) }.map_err(from_hub)?;
+        let state = answer.get("state").cloned().unwrap_or(Value::Null);
+        Ok(SectionAnswer::Done { answer: Value::Object(answer), target: node, detail: json!({"state": state}) })
+    }
+
+    // ── SC-1d: capacity (contract SC-1 2.4, 3, 7) ──
+
+    /// GET meet/capacity: the pools, nodes and codes and the policy now; the controller's pools, decisions,
+    /// recommendations and alerts as its last tick published them (never waiting on a tick).
+    fn capacity_view(&self, relay: &Relay) -> Value {
+        let mut out = relay.hub.nodes_view();
+        let (held, current) = relay.hub.cp_policy();
+        if let Value::Object(v) = self.capacity.last(relay).view {
+            out.extend(v);
+        }
+        out.insert("relay".into(), Value::from(relay.settings.nodes_public.trim().trim_end_matches('/').to_string()));
+        out.insert("policy".into(), held.as_ref().map_or(Value::Null, crate::capacity_policy::view));
+        out.insert("policy_in_force".into(), Value::Bool(current.is_some()));
+        let licensed = relay.hub.cp_license().ok();
+        out.insert("license".into(), json!({"relays": licensed.as_ref().map(|l| l.0), "edition": licensed.map(|l| l.1), "relays_max_policy": held.map(|h| h.policy.relay_max())}));
+        Value::Object(out)
+    }
+
+    /// POST meet/capacity/policy {signed, reason}: a signed capacity policy, kept after the step-up (refused above the
+    /// license's relays, 6); audited with its org, issued time and hash.
+    fn capacity_policy_set(&self, relay: &Relay, call: &SectionCall) -> Result<SectionAnswer, ApiError> {
+        reason_of(call.body.get("reason")).map_err(invalid)?;
+        cluster_write_guard(relay, call.spec.path)?;
+        let out = relay.hub.cp_take(call.body.get("signed")).map_err(from_hub)?;
+        // the controller applies it at a tick that starts now (the page shows it once published)
+        self.capacity.kick(self.relay.clone());
+        let detail = json!({"org": out.get("org"), "issued": out.get("issued"), "hash": out.get("hash")});
+        let mut answer = out;
+        answer.remove("signed");
+        answer.insert("ok".into(), Value::Bool(true));
+        Ok(SectionAnswer::Done { answer: Value::Object(answer), target: "-".into(), detail })
+    }
+
+    /// POST meet/capacity/resume {region, reason}: automatic mode again in a region the provider had refused (P4). The
+    /// resume is queued for the controller's next tick, which starts now (the answer never waits on a tick).
+    fn capacity_resume(&self, relay: &Relay, call: &SectionCall) -> Result<SectionAnswer, ApiError> {
+        reason_of(call.body.get("reason")).map_err(invalid)?;
+        let region = pj::str_or(call.body.get("region")).trim().to_string();
+        let stopped = self.capacity.last(relay).view["alerts"].as_array().is_some_and(|a| a.iter().any(|x| x["region"] == Value::from(region.as_str())));
+        if !stopped {
+            return Err(stale("automatic capacity is not stopped in that region"));
+        }
+        self.capacity.resumes.lock().push((region.clone(), call.caller.email.clone()));
+        self.capacity.kick(self.relay.clone());
+        Ok(SectionAnswer::Done { answer: json!({"ok": true, "region": region, "state": "resuming"}), target: region, detail: json!({}) })
     }
 
     /// POST meet/organizations/settings {org, contact_card, reason}: an organization's contact cards on or off
@@ -1384,6 +1629,12 @@ impl ProductSection for MeetSection {
         if tickets > 0 {
             out.push(item("support-waiting", "warn", json!({"n": tickets}), "#/meet/support"));
         }
+        // SC-1d (3.2, P4): the controller's recommendations (mailed by default, `mail`) and stopped automatic regions
+        for (kind, args) in self.capacity.last(&relay).attention {
+            let mut a = item(kind, if kind == "capacity-denied" { "bad" } else { "warn" }, args, "#/meet/capacity");
+            a["mail"] = Value::Bool(true);
+            out.push(a);
+        }
         out
     }
 
@@ -1526,6 +1777,19 @@ impl ProductSection for MeetSection {
             ("POST", "meet/organizations/settings") => Self::org_settings(&relay, call),
             ("POST", "meet/profile") => Self::profile_set(&relay, call),
             ("POST", "meet/profile/photo") => Self::profile_photo_remove(&relay, call),
+            ("GET", "meet/nodes") => {
+                filters(call.query, &[])?;
+                Self::who(&relay, &call.caller.email)?;
+                read(Ok(Value::Object(relay.hub.nodes_view())))
+            }
+            ("POST", "meet/nodes/code" | "meet/nodes/drain" | "meet/nodes/remove") => Self::nodes_write(&relay, call),
+            ("GET", "meet/capacity") => {
+                filters(call.query, &[])?;
+                Self::who(&relay, &call.caller.email)?;
+                read(Ok(self.capacity_view(&relay)))
+            }
+            ("POST", "meet/capacity/policy") => self.capacity_policy_set(&relay, call),
+            ("POST", "meet/capacity/resume") => self.capacity_resume(&relay, call),
             ("POST", "meet/crl") => {
                 let answer = self.run("meet.crl", call.body, &call.caller.email, true, call.t)?;
                 let sha = crate::codec::sha256_hex(pj::str_or(call.body.get("crl_pem")).as_bytes());
@@ -1663,9 +1927,11 @@ impl ProductSection for MeetSection {
         }
     }
 
-    /// The console's minute: the MCP journal resent to every gateway that has not acknowledged it (r6 8.2).
+    /// The console's minute: the MCP journal resent to every gateway that has not acknowledged it (r6 8.2), and the
+    /// capacity controller's tick (SC-1d, on its own thread: the console's minute never waits on Azure).
     fn tick(&self, _t: i64) {
         self.ai_mcp_tick();
+        self.capacity.kick(self.relay.clone());
     }
 }
 
@@ -3314,6 +3580,151 @@ mod tests {
         assert_eq!(call(&section, "GET", "meet/people", "", Value::Null, "ann@x.org", true, LicenseState::None, T0).err().unwrap().code, "license-needed");
         assert_eq!(section.sections(LicenseState::None), LOCKED_PAGES.to_vec());
         assert_eq!(section.sections(LicenseState::Expired), PAGES.to_vec());
+    }
+
+    /// SC-1b: the nodes page reads for an admin; Add capacity, drain and remove are step-up writes that answer the
+    /// registry's refusals.
+    #[test]
+    fn node_routes_need_the_step_up_and_answer_the_registry() {
+        let (_relay, section) = fixture(&["ann@x.org"]);
+        for p in ["meet/nodes/code", "meet/nodes/drain", "meet/nodes/remove"] {
+            let s = spec("POST", p);
+            assert!(s.stepup && s.role == Role::Admin && s.action.starts_with("meet.nodes."), "{p}");
+        }
+        let view = match call(&section, "GET", "meet/nodes", "", Value::Null, "ann@x.org", true, LicenseState::Valid, T0).unwrap() {
+            SectionAnswer::Read(v) => v,
+            _ => panic!("a read"),
+        };
+        assert_eq!((view["region"].as_str(), view["nodes"].as_array().map(Vec::len)), (Some("default"), Some(0)));
+        let code = call(&section, "POST", "meet/nodes/code", "", json!({"role": "media", "region": "us-east", "reason": "more calls"}), "ann@x.org", true, LicenseState::Valid, T0).err().unwrap();
+        assert!(code.message.contains(crate::meet_hub::nodes::NO_PORT), "{}", code.message);
+        let relay_code = call(&section, "POST", "meet/nodes/code", "", json!({"role": "relay", "region": "us-east", "reason": "x"}), "ann@x.org", true, LicenseState::Valid, T0).err().unwrap();
+        assert!(relay_code.message.contains(crate::meet_hub::nodes::RELAY_ROLE));
+        let drain = call(&section, "POST", "meet/nodes/drain", "", json!({"node": "nd-000000000000", "reason": "x"}), "ann@x.org", true, LicenseState::Valid, T0).err().unwrap();
+        assert_eq!(drain.code, "not-found");
+        // only the relay's admins
+        assert!(call(&section, "GET", "meet/nodes", "", Value::Null, "bob@x.org", true, LicenseState::Valid, T0).is_err());
+    }
+
+    /// SC-1d: the Capacity page reads for an admin; the controller's minute turns the held policy into a decision that
+    /// is audited, shown and mailed; a policy needs the license and the step-up; resume needs a stopped region.
+    #[test]
+    fn capacity_routes_show_the_controller_and_need_the_step_up() {
+        use crate::capacity_policy::tests as cp;
+        let (relay, section) = fixture(&["ann@x.org"]);
+        for (p, action) in [("meet/capacity/policy", "meet.capacity.policy"), ("meet/capacity/resume", "meet.capacity.resume")] {
+            let s = spec("POST", p);
+            assert!(s.stepup && s.role == Role::Admin && s.action == action, "{p}");
+        }
+        assert!(PAGES.contains(&"capacity"));
+        let read = |section: &MeetSection| match call(section, "GET", "meet/capacity", "", Value::Null, "ann@x.org", true, LicenseState::Valid, T0).unwrap() {
+            SectionAnswer::Read(v) => v,
+            _ => panic!("a read"),
+        };
+        let empty = read(&section);
+        assert_eq!((empty["policy"].clone(), empty["decisions"].as_array().map(Vec::len), empty["region"].as_str()), (Value::Null, Some(0), Some("default")));
+        // a held policy (us-east automatic, eu-onprem manual): with no Azure identity on this relay the controller
+        // only recommends, and the empty media pools are below their minimums
+        let now = pj::now() as i64;
+        let r = cp::root();
+        let v = crate::capacity_policy::verify(&cp::signed(&r, &cp::example(now)), &r.cert, &r.signer_policy, None, "", now as f64).unwrap();
+        relay.hub.st.lock().cp_test_hold(v);
+        section.capacity.run(&relay);
+        let view = read(&section);
+        assert_eq!(view["policy"]["org"], "acme");
+        let recs = view["recommendations"].as_array().unwrap();
+        assert!(recs.iter().any(|r| r["region"] == "us-east" && r["role"] == "media" && r["action"] == "add" && r["count"] == 2), "{recs:?}");
+        assert!(view["decisions"].as_array().unwrap().iter().all(|d| d["action"] == "recommend"));
+        let east = view["regions"].as_array().unwrap().iter().find(|g| g["region"] == "us-east").cloned().unwrap();
+        assert_eq!((east["mode"].as_str(), east["pools"][1]["role"].as_str(), east["pools"][1]["min"].as_u64()), (Some("auto"), Some("media"), Some(2)));
+        assert!(view["decisions"].as_array().unwrap().iter().any(|d| d["region"] == "us-east" && d["role"] == "media" && d["signals"]["recommendation"].is_string()));
+        // the recommendations are attention items the console mails by default
+        let items = section.attention(true, T0);
+        let item = items.iter().find(|a| a["kind"] == "capacity-recommend" && a["args"]["region"] == "us-east" && a["args"]["pool"] == "media").cloned().unwrap();
+        assert_eq!((item["mail"].as_bool(), item["go"].as_str()), (Some(true), Some("#/meet/capacity")));
+        assert_eq!(crate::console::attention_words("capacity-recommend", &item["args"]).unwrap(), "us-east media pool at 0 percent for 0 min: add 2 media nodes.");
+        // a policy needs a license; resume needs a stopped region
+        let refused = call(&section, "POST", "meet/capacity/policy", "", json!({"signed": cp::signed(&r, &cp::example(now)), "reason": "x"}), "ann@x.org", true, LicenseState::Valid, T0).err().unwrap();
+        assert!(refused.message.contains(crate::meet_hub::pc::CP_NO_LICENSE), "{}", refused.message);
+        let resume = call(&section, "POST", "meet/capacity/resume", "", json!({"region": "us-east", "reason": "fixed"}), "ann@x.org", true, LicenseState::Valid, T0).err().unwrap();
+        assert_eq!(resume.code, "stale");
+        assert!(call(&section, "GET", "meet/capacity", "", Value::Null, "bob@x.org", true, LicenseState::Valid, T0).is_err());
+    }
+
+    /// SC-1d: an ARM transport that holds its first exchange until the test opens it (at most 20 s).
+    struct HeldArm {
+        open: Mutex<Option<std::sync::mpsc::Receiver<()>>>,
+        calls: Mutex<Vec<String>>,
+    }
+
+    impl crate::capacity_azure::Transport for HeldArm {
+        fn send(&self, method: &str, host: &str, _path: &str, _headers: &[(&str, String)], _body: Option<&[u8]>) -> Result<(u16, Vec<u8>), String> {
+            let held = self.open.lock().take();
+            if let Some(rx) = held {
+                let _ = rx.recv_timeout(Duration::from_secs(20));
+            }
+            self.calls.lock().push(format!("{method} {host}"));
+            if host == crate::capacity_azure::LOGIN_HOST {
+                return Ok((200, br#"{"access_token": "arm-token", "expires_in": 3599}"#.to_vec()));
+            }
+            Ok((200, b"{}".to_vec()))
+        }
+    }
+
+    /// Wait up to `secs` for `done`, polling (no lock is held while waiting).
+    fn eventually(secs: u64, done: impl Fn() -> bool) -> bool {
+        let until = std::time::Instant::now() + Duration::from_secs(secs);
+        while std::time::Instant::now() < until {
+            if done() {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        done()
+    }
+
+    /// SC-1d: a tick whose provider call hangs does not hold up the Capacity page or Overview; once it ends, the page
+    /// shows what it did.
+    #[test]
+    fn the_capacity_page_never_waits_on_the_provider() {
+        use crate::capacity_policy::tests as cp;
+        let (relay, section) = fixture(&["ann@x.org"]);
+        let now = pj::now() as i64;
+        let r = cp::root();
+        let v = crate::capacity_policy::verify(&cp::signed(&r, &cp::example(now)), &r.cert, &r.signer_policy, None, "", now as f64).unwrap();
+        relay.hub.st.lock().cp_test_hold(v);
+        let token = temp_dir().join("azure-token");
+        std::fs::write(&token, "eyJhbGciOiJSUzI1NiJ9.e30.sig").unwrap();
+        let settings = crate::capacity_azure::Settings { tenant: cp::SUB.into(), client_id: cp::SUB.into(), token_file: token.to_string_lossy().into_owned(), attest_ca: String::new() };
+        let (release, rx) = std::sync::mpsc::channel::<()>();
+        let held = Arc::new(HeldArm { open: Mutex::new(Some(rx)), calls: Mutex::new(Vec::new()) });
+        relay.hub.nodes_test_azure(Arc::new(crate::capacity_azure::Arm::new(settings, held.clone())));
+        section.tick(T0);
+        assert!(eventually(5, || section.capacity.busy.load(Ordering::SeqCst) && section.capacity.controller.try_lock().is_none()), "the tick runs on its own thread");
+        // the provider hangs: the page and Overview answer at once from what was published (nothing yet)
+        let started = std::time::Instant::now();
+        let view = match call(&section, "GET", "meet/capacity", "", Value::Null, "ann@x.org", true, LicenseState::Valid, T0).unwrap() {
+            SectionAnswer::Read(v) => v,
+            _ => panic!("a read"),
+        };
+        let _ = section.attention(true, T0);
+        assert!(started.elapsed() < Duration::from_secs(2), "{:?}", started.elapsed());
+        assert_eq!(view["pending"], true);
+        assert_eq!(view["policy"]["org"], "acme", "the policy itself is read now");
+        // a second minute while the tick runs starts nothing more
+        section.tick(T0 + 60_000);
+        release.send(()).unwrap();
+        assert!(eventually(20, || !section.capacity.busy.load(Ordering::SeqCst)), "the tick ends");
+        let view = match call(&section, "GET", "meet/capacity", "", Value::Null, "ann@x.org", true, LicenseState::Valid, T0).unwrap() {
+            SectionAnswer::Read(v) => v,
+            _ => panic!("a read"),
+        };
+        let decisions = view["decisions"].as_array().unwrap();
+        assert!(decisions.iter().any(|d| d["action"] == "scale-out" && d["region"] == "us-east" && d["role"] == "media" && d["mode"] == "auto" && d["to"] == 2), "{decisions:?}");
+        assert!(view.get("pending").is_none() && view["as_of"].is_i64());
+        let calls = held.calls.lock().clone();
+        assert_eq!(calls.first().map(String::as_str), Some("POST login.microsoftonline.com"));
+        assert!(calls.iter().filter(|c| *c == "PATCH management.azure.com").count() >= 1, "{calls:?}");
     }
 
     #[test]

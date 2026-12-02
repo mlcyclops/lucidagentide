@@ -135,7 +135,8 @@ pub fn sfu_ca_missing_words(config: &str) -> String {
 /// `<state>/sfu-ca-refused.json` (the attention item `sfu-ca-missing` at the next start that passes), and exit 78.
 /// `config` is relay.json's path, `t` in ms.
 pub fn sfu_ca_start(s: &Settings, config: &str, logger: &crate::log::Logger, t: i64) -> Result<(), crate::server::StartRefused> {
-    if !s.government || s.sfu_url.trim().is_empty() || !s.sfu_ca.trim().is_empty() {
+    // SC-1b: media pools are media servers too
+    if !s.government || (s.sfu_url.trim().is_empty() && s.media_pools.is_empty()) || !s.sfu_ca.trim().is_empty() {
         return Ok(());
     }
     let fields = crate::log::Fields::new().with("config", config);
@@ -1048,7 +1049,9 @@ fn connect(host: &str, port: u16, timeout: f64) -> Result<TcpStream, Result<Stri
 #[allow(clippy::too_many_arguments)]
 fn exchange<S: Read + Write>(mut stream: S, host: &str, port: u16, method: &str, path: &str, headers: &[(&str, String)], body: Option<&[u8]>, cap: usize) -> Result<Response, Result<String, String>> {
     let io = |e: std::io::Error| -> Result<String, String> { Err(error_class(&e).to_string()) };
-    let mut head = format!("{method} {path} HTTP/1.1\r\nHost: {host}:{port}\r\nAccept-Encoding: identity\r\n");
+    // HTTPS's default port is left out of Host, as clients write it (AWS Signature Version 4 signs the Host header as
+    // sent, without a port).
+    let mut head = if port == 443 { format!("{method} {path} HTTP/1.1\r\nHost: {host}\r\nAccept-Encoding: identity\r\n") } else { format!("{method} {path} HTTP/1.1\r\nHost: {host}:{port}\r\nAccept-Encoding: identity\r\n") };
     for (k, v) in headers {
         head.push_str(&format!("{k}: {v}\r\n"));
     }
@@ -1498,6 +1501,16 @@ pub(crate) mod testpki {
             pem("PRIVATE KEY", &self.pkcs8)
         }
 
+        /// An ECDSA P-256 SHA-256 signature (DER) of `data` with this key.
+        pub fn sign(&self, data: &[u8]) -> Vec<u8> {
+            self.pair.sign(&SystemRandom::new(), data).unwrap().as_ref().to_vec()
+        }
+
+        /// A PKCS #10 certificate request for this key with the common name `cn` and no attributes.
+        pub fn csr(&self, cn: &str) -> Vec<u8> {
+            self.signed(tlv(0x30, &[int(&[0]), name(cn), self.spki.clone(), tlv(0xa0, &[])].concat()))
+        }
+
         fn id(&self) -> Vec<u8> {
             crate::codec::sha256(&self.spki)[..20].to_vec()
         }
@@ -1554,6 +1567,12 @@ pub(crate) mod testpki {
         /// `leaf` valid from `not_before` to `not_after` (seconds).
         #[allow(clippy::too_many_arguments)]
         pub fn leaf_valid(&self, serial: &[u8], cn: &str, email: Option<&str>, uris: &[&str], key: &Key, client: bool, not_before: i64, not_after: i64) -> Vec<u8> {
+            self.leaf_spki(serial, cn, email, uris, &key.spki, client, not_before, not_after)
+        }
+
+        /// `leaf_valid` for a public key given as its SubjectPublicKeyInfo (a certificate request's).
+        #[allow(clippy::too_many_arguments)]
+        pub fn leaf_spki(&self, serial: &[u8], cn: &str, email: Option<&str>, uris: &[&str], spki: &[u8], client: bool, not_before: i64, not_after: i64) -> Vec<u8> {
             let mut san: Vec<u8> = Vec::new();
             if let Some(e) = email {
                 san.extend(tlv(0x81, e.as_bytes()));
@@ -1574,7 +1593,7 @@ pub(crate) mod testpki {
             if !san.is_empty() {
                 exts.push(ext(&[0x55, 0x1d, 0x11], false, &tlv(0x30, &san)));
             }
-            let tbs = tlv(0x30, &[tlv(0xa0, &int(&[2])), int(serial), alg(), name(&self.cn), tlv(0x30, &[time(not_before), time(not_after)].concat()), name(cn), key.spki.clone(), tlv(0xa3, &tlv(0x30, &exts.concat()))].concat());
+            let tbs = tlv(0x30, &[tlv(0xa0, &int(&[2])), int(serial), alg(), name(&self.cn), tlv(0x30, &[time(not_before), time(not_after)].concat()), name(cn), spki.to_vec(), tlv(0xa3, &tlv(0x30, &exts.concat()))].concat());
             self.key.signed(tbs)
         }
 

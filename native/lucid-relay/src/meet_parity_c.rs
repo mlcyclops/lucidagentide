@@ -81,6 +81,8 @@ pub(crate) const AI_NOT_FOUND: &str = "not found";
 pub(crate) const MAP_BODY_MAX: usize = 320 * 1024;
 /// Every refused or missing `GET /v1/org/storage`.
 const SD_NOT_FOUND: &str = "not found";
+/// SC-1d (6): a capacity policy is checked against the license's relays.
+pub const CP_NO_LICENSE: &str = "this relay has no Meeting Hub license, so it takes no capacity policy";
 /// API-1 2.4: a 256 KiB map in a signed envelope and its request (`/v1/org/api`).
 pub(crate) const API_MAP_BODY_MAX: usize = 384 * 1024;
 
@@ -688,6 +690,9 @@ pub struct Pc {
     api_maps: Option<crate::api_map::ApiMapStore>,
     /// SD-1 13.5: the org storage maps (rebuilt from `ext["pc"]["maps"]` like the policy store).
     maps: Option<op::MapStore>,
+    /// SC-1d (2.4): the capacity policy (rebuilt from `ext["pc"]["capacity"]`, a list of one wire written once a policy
+    /// is taken, like the policy store).
+    capacity: Option<crate::capacity_policy::Store>,
     pub(crate) signer: Option<Arc<SignerClient>>,
     sso_out: IndexMap<String, SsoOut>,
     sso_answered: HashMap<(String, String), f64>,
@@ -720,6 +725,7 @@ impl Pc {
             ai_maps: None,
             api_maps: None,
             maps: None,
+            capacity: None,
             signer: None,
             sso_out: IndexMap::new(),
             sso_answered: HashMap::new(),
@@ -750,6 +756,7 @@ impl Hub {
         st.pc.store = None;
         st.pc.ai_maps = None;
         st.pc.maps = None;
+        st.pc.capacity = None;
         st.pc.signer = self.signer.clone();
     }
 
@@ -1048,6 +1055,7 @@ impl State {
         self.pc.store = None;
         self.pc.ai_maps = None; // and every AI map
         self.pc.maps = None; // and every storage map
+        self.pc.capacity = None; // and the capacity policy
         self.dirty = true;
         Ok(true)
     }
@@ -1320,6 +1328,65 @@ impl State {
         self.sd_keep();
         log_info(&format!("org_storage org={} seq={} hash={} signer={}", vm.org, vm.seq, vm.hash, vm.signer));
         Ok(vm)
+    }
+
+    // ── SC-1d: the capacity policy (contract SC-1 2.4) ──
+
+    /// The capacity policy store; the first time after a start or a new root or signer policy it is rebuilt from
+    /// `ext["pc"]["capacity"]` and the policy verified again (not against the license: the console shows a license that
+    /// no longer fits). None before the relay knows its root.
+    fn cp_store(&mut self) -> Option<&mut crate::capacity_policy::Store> {
+        if self.pc.capacity.is_none() && !self.pc.ca_file.is_empty() {
+            self.pc.capacity = Some(crate::capacity_policy::Store::default());
+            // present only once a policy was taken (state.json stays the Python relay's until then)
+            let held = self.pc_part().get("capacity").and_then(Value::as_array).and_then(|a| a.last()).cloned();
+            if let Some(wire) = held {
+                match self.pc_verify_args() {
+                    Err(e) => log_warn(&format!("capacity policy not loaded: {}", e.message())),
+                    Ok((root, signer_policy, crl, previous)) => {
+                        let store = self.pc.capacity.as_mut().expect("the store");
+                        if let Err(e) = store.accept(&wire, &root, &signer_policy, crl.as_ref(), &previous, pj::now(), None) {
+                            log_warn(&format!("capacity policy dropped: {}", policy_words(&e)));
+                        }
+                    }
+                }
+            }
+        }
+        self.pc.capacity.as_mut()
+    }
+
+    /// Check and keep a signed capacity policy (6: within the license's `relays` and edition): 403 for a refusal (its
+    /// words), 400 for its shape.
+    pub(crate) fn cp_accept(&mut self, wire: Option<&Value>, relays: i64, edition: Option<&str>) -> R<crate::capacity_policy::Verified> {
+        if self.cp_store().is_none() {
+            return Err(E::Unavailable(NO_POLICIES.into()));
+        }
+        let (root, signer_policy, crl, previous) = self.pc_verify_args()?;
+        let wire = wire.cloned().unwrap_or(Value::Null);
+        let store = self.pc.capacity.as_mut().expect("the store");
+        let (v, new) = store.accept(&wire, &root, &signer_policy, crl.as_ref(), &previous, pj::now(), Some((relays, edition))).map_err(policy_error)?;
+        if new {
+            self.pc_part().insert("capacity".into(), Value::Array(vec![Value::Object(v.wire.clone())]));
+            self.dirty = true;
+            log_info(&format!("capacity_policy org={} issued={} hash={} signer={}", v.policy.org, v.policy.issued, v.hash, v.signer));
+        }
+        Ok(v)
+    }
+
+    /// The capacity policy in force (none once it expired).
+    pub(crate) fn cp_current(&mut self, now: f64) -> Option<crate::capacity_policy::Policy> {
+        self.cp_store().and_then(|s| s.current(now)).map(|v| v.policy.clone())
+    }
+
+    /// The held capacity policy, expired or not (the console shows it).
+    pub(crate) fn cp_held(&mut self) -> Option<crate::capacity_policy::Verified> {
+        self.cp_store().and_then(|s| s.held.clone())
+    }
+
+    /// Unit tests: hold this verified capacity policy.
+    #[cfg(test)]
+    pub(crate) fn cp_test_hold(&mut self, v: crate::capacity_policy::Verified) {
+        self.pc.capacity = Some(crate::capacity_policy::Store { held: Some(v) });
     }
 
     /// _pc_hello: what `/v1/hello` adds: the signer policy, every org's newest policy, whether legal holds are on, and
@@ -2921,6 +2988,42 @@ impl Hub {
         let vm = r?;
         log_info(&format!("org_storage_upload org={} seq={} by={}", vm.org, vm.seq, who.principal));
         Ok(obj([("org", Value::from(vm.org)), ("seq", Value::from(vm.seq)), ("hash", Value::from(vm.hash))]))
+    }
+
+    // ── SC-1d: the capacity policy (contract SC-1 2.4, 6) ──
+
+    /// The license's `relays` and edition a capacity policy must fit (6); 409 without a Meeting Hub license.
+    pub fn cp_license(&self) -> R<(i64, String)> {
+        match self.gate().and_then(|g| g.license()) {
+            Some((l, _)) => Ok((l.relays, l.edition)),
+            None => Err(E::Conflict(CP_NO_LICENSE.into())),
+        }
+    }
+
+    /// Keep a signed capacity policy (the console after a step-up, `POST /v1/org/capacity`, or the signer's answer):
+    /// `{org, issued, hash, signed}`.
+    pub fn cp_take(&self, wire: Body) -> R<Obj> {
+        let (relays, edition) = self.cp_license()?;
+        let mut st = self.st.lock();
+        let r = st.cp_accept(wire, relays, Some(&edition));
+        drop(st);
+        self.wake();
+        let v = r?;
+        Ok(obj([("org", Value::from(v.policy.org.clone())), ("issued", Value::from(v.policy.issued)), ("hash", Value::from(v.hash.clone())), ("signed", Value::Object(v.wire))]))
+    }
+
+    /// `POST /v1/org/capacity {session, signed}`: the issuer PC's upload (a relay admin, as `POST /v1/org/storage`).
+    pub fn cp_upload(&self, session: &str, who: &Identity, signed: Body) -> R<Obj> {
+        self.st.lock().check_admin(session, who)?;
+        let out = self.cp_take(signed)?;
+        log_info(&format!("capacity_policy_upload org={} by={}", pj::s(&out, "org"), who.principal));
+        Ok(out)
+    }
+
+    /// The held capacity policy (expired or not) and the one in force now.
+    pub fn cp_policy(&self) -> (Option<crate::capacity_policy::Verified>, Option<crate::capacity_policy::Policy>) {
+        let mut st = self.st.lock();
+        (st.cp_held(), st.cp_current(pj::now()))
     }
 
     /// A map the signer just signed (`POST /v1/org/storage/sign`): `{org, seq, hash, signed}`.

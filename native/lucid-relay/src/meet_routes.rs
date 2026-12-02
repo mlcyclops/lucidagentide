@@ -837,6 +837,15 @@ fn post_route(path: &str) -> Option<Route> {
             let (who, b) = (c.who(false)?, c.body_max(pc::MAP_BODY_MAX)?);
             c.relay.sd_sign_storage(&pj::s(&b, "session"), &who, b.get("map"), b.get("proof"), b.get("ts"))
         },
+        // SC-1d (SC-1 2.4): the capacity policy (a relay admin uploads; an org admin's device signs through the signer)
+        "/v1/org/capacity" => |c: &mut Ctx| {
+            let (who, b) = (c.who(false)?, c.body_max(pc::MAP_BODY_MAX)?);
+            c.relay.hub.cp_upload(&pj::s(&b, "session"), &who, b.get("signed"))
+        },
+        "/v1/org/capacity/sign" => |c: &mut Ctx| {
+            let (who, b) = (c.who(false)?, c.body_max(pc::MAP_BODY_MAX)?);
+            c.relay.cp_sign(&pj::s(&b, "session"), &who, b.get("policy"), b.get("proof"), b.get("ts"))
+        },
         "/v1/apps/icon" => |c: &mut Ctx| {
             let (who, b) = (c.who(false)?, c.body_max(pc::ICON_MAX * 2)?);
             c.relay.hub.pc_icon_put(&pj::s(&b, "session"), &who, b.get("png"))
@@ -1164,7 +1173,7 @@ fn join(c: &mut Ctx) -> R<Obj> {
     let room = m::room_name(b.get("room"))?;
     let late = m::flag(b.get("late_history"), "late_history")?;
     let mut joined = c.relay.hub.join(&room, &who, &c.address, late, Some(&b))?;
-    joined.insert("ice".into(), Value::Object(m::turn_credentials(&c.relay.settings, &c.relay.turn_secret, &who, &c.address)));
+    joined.insert("ice".into(), Value::Object(m::turn_credentials(&c.relay.settings, &c.relay.turn_secret, &who, &c.address, &c.relay.hub.turn_hosts())));
     Ok(joined)
 }
 
@@ -1515,7 +1524,7 @@ fn leave(c: &mut Ctx) -> R<Obj> {
 fn ice(c: &mut Ctx) -> R<Obj> {
     let (who, _, peer) = peer_gate(c)?;
     c.relay.hub.owned(&peer, &who)?;
-    Ok(m::turn_credentials(&c.relay.settings, &c.relay.turn_secret, &who, &c.address))
+    Ok(m::turn_credentials(&c.relay.settings, &c.relay.turn_secret, &who, &c.address, &c.relay.hub.turn_hosts()))
 }
 
 fn recording(c: &mut Ctx) -> R<Obj> {
@@ -1542,6 +1551,8 @@ fn hello(c: &mut Ctx) -> R<Obj> {
     let resume = b.get("resume").and_then(Value::as_str).unwrap_or("");
     let people_since = b.get("people_since").and_then(Value::as_str).unwrap_or("");
     let mut hello = c.relay.hub.hello_open(&who, &c.address, &client, active, resume, people_since)?;
+    // SC-1 3.1 `signin_rate`
+    crate::fleet_probe::counters().signin();
     let reply = &mut hello.reply;
     // TB-1 3.2: the device is seen (its `held` unchanged), so an app without TB-1 counts as not ready; PH-1 section
     // 5.3: the hello's `caps` (unknown ones ignored) and the caller's phone line (one take of the hub's lock)

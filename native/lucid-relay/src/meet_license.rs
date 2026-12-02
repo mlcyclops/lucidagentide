@@ -279,6 +279,8 @@ pub static GATE: &[(&str, &str, Class)] = &[
     ("POST", "/v1/ai/history/delete", S),
     ("POST", "/v1/org/storage", S),
     ("POST", "/v1/org/storage/sign", S),
+    ("POST", "/v1/org/capacity", S),
+    ("POST", "/v1/org/capacity/sign", S),
     ("POST", "/v1/apps/icon", S),
     ("POST", "/v1/org/background", S),
     ("POST", "/v1/apps/c/hello", S),

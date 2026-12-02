@@ -70,7 +70,9 @@ pub const E2EE_ROSTER_BODY_MAX: usize = 640 * 1024;
 /// A caption line of a large call is the sender's ciphertext, `lme2:<epoch>:<seq>:<base64>`; anything else is refused.
 const E2EE_CAPTION_PLAIN: &str = "captions in an end-to-end encrypted call must be encrypted";
 
-/// The media server, from relay.json (checked at start).
+/// The media server, from relay.json (checked at start): the keys and limits of every media node, and the address
+/// of one node. SC-1b: `sfu_url` (when set) is this relay's region's one-node pool; a joined media node is the same
+/// keys and limits with its own address, id, region and certificate (`for_node`).
 pub(super) struct Cfg {
     url: String,
     host: String,
@@ -86,13 +88,33 @@ pub(super) struct Cfg {
     ca_only: bool,
     /// The TLS client for a wss media server (built at start; None for ws://).
     tls_client: Option<Arc<rustls::ClientConfig>>,
+    /// SC-1b: the joined media node this is ("" for relay.json `sfu_url`), its region, and its node certificate with
+    /// its chain to the organization CA, handed to apps in grants (P3).
+    node: String,
+    region: String,
+    node_pem: String,
 }
 
 impl Cfg {
     /// Unit tests: a media server nobody listens on (key `k`, secret `s`).
     #[cfg(test)]
     pub(super) fn test_plain() -> Cfg {
-        Cfg { url: "ws://127.0.0.1:9".into(), host: "127.0.0.1".into(), port: 9, tls: false, key: "k".into(), secret: b"s".to_vec(), threshold: 9, max: 100, ca: String::new(), ca_only: false, tls_client: None }
+        Cfg {
+            url: "ws://127.0.0.1:9".into(),
+            host: "127.0.0.1".into(),
+            port: 9,
+            tls: false,
+            key: "k".into(),
+            secret: b"s".to_vec(),
+            threshold: 9,
+            max: 100,
+            ca: String::new(),
+            ca_only: false,
+            tls_client: None,
+            node: String::new(),
+            region: "default".into(),
+            node_pem: String::new(),
+        }
     }
 
     /// PH-1: the API key LiveKit names as a webhook's `iss`, and the secret it signs webhooks with.
@@ -102,6 +124,44 @@ impl Cfg {
 
     pub(super) fn secret(&self) -> &[u8] {
         &self.secret
+    }
+
+    /// The most people in one large call (sfu_max).
+    pub(super) fn max(&self) -> usize {
+        self.max
+    }
+
+    #[cfg(test)]
+    pub(super) fn url(&self) -> &str {
+        &self.url
+    }
+
+    /// The joined media node ("" for relay.json `sfu_url`).
+    #[cfg(test)]
+    pub(super) fn node_id(&self) -> &str {
+        &self.node
+    }
+
+    /// SC-1b: this media server's keys and limits at a joined node's address (None when the address does not read).
+    fn for_node(&self, n: &nodes::Node) -> Option<Cfg> {
+        let (scheme, host, port) = parse_url(&n.address)?;
+        let tls = scheme == "wss";
+        Some(Cfg {
+            url: n.address.trim_end_matches('/').to_string(),
+            host,
+            port: port.unwrap_or(if tls { 443 } else { 80 }),
+            tls,
+            key: self.key.clone(),
+            secret: self.secret.clone(),
+            threshold: self.threshold,
+            max: self.max,
+            ca: self.ca.clone(),
+            ca_only: self.ca_only,
+            tls_client: self.tls_client.clone(),
+            node: n.id.clone(),
+            region: n.region.clone(),
+            node_pem: format!("{}{}", n.cert_pem, n.chain_pem),
+        })
     }
 }
 
@@ -117,6 +177,11 @@ pub(super) struct Sfu {
     presenter: HashMap<String, String>,
     /// room -> its stay's LiveKit identity format, "peer" | "legacy" (fixed at the stay's first token)
     format: HashMap<String, &'static str>,
+    /// SC-1b: room -> the media node its stay was placed on (its region's LiveKit cluster holds the stay's room)
+    placed: HashMap<String, Arc<Cfg>>,
+    /// SC-1b: the stays' LiveKit rooms a sync has seen on their cluster (a room seen and then gone was closed by its
+    /// node, as a drained node's LiveKit does when it stops)
+    seen: HashSet<String>,
     /// time of the next check against seats, and whether one runs now
     next_sync: f64,
     syncing: bool,
@@ -281,7 +346,7 @@ fn permission(cfg: &Cfg, lk_room: &str, who: &str, screen: bool) {
 }
 
 /// The parts of `ws[s]://host[:port][/]`: (scheme, host, port), None when it is anything else.
-fn parse_url(url: &str) -> Option<(String, String, Option<u16>)> {
+pub(super) fn parse_url(url: &str) -> Option<(String, String, Option<u16>)> {
     let (scheme, rest) = url.split_once("://")?;
     let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
     let (netloc, tail) = rest.split_at(end);
@@ -308,13 +373,19 @@ impl State {
     /// _sfu_configure: the `sfu_*` settings, read and checked once at start.
     pub(super) fn sfu_configure(&mut self, s: &m::Settings) -> Result<(), String> {
         let url = s.sfu_url.trim();
-        if url.is_empty() {
+        // SC-1b: media pools need the same keys and limits without a single `sfu_url`
+        if url.is_empty() && s.media_pools.is_empty() {
             self.sfu.cfg = None;
             return Ok(());
         }
         // host and port only: Hubs refuse an address with a user, path, query or fragment
-        let Some((scheme, host, port)) = parse_url(url).filter(|(scheme, ..)| scheme == "wss" || scheme == "ws") else {
-            return Err("relay settings: sfu_url must be the media server's wss:// address".into());
+        let (scheme, host, port) = if url.is_empty() {
+            (String::new(), String::new(), None)
+        } else {
+            let Some(parts) = parse_url(url).filter(|(scheme, ..)| scheme == "wss" || scheme == "ws") else {
+                return Err("relay settings: sfu_url must be the media server's wss:// address".into());
+            };
+            parts
         };
         if scheme == "ws" && !LOCAL_HOSTS.contains(&host.as_str()) {
             return Err("relay settings: sfu_url must use wss:// (ws:// only for a media server on this machine)".into());
@@ -335,7 +406,9 @@ impl State {
         // government relay without it never gets here: `meet_tls::sfu_ca_start` refused the start)
         let (ca, extra) = if s.sfu_ca.trim().is_empty() { (String::new(), Vec::new()) } else { meet_tls::sfu_ca_read(s.sfu_ca.trim())? };
         let ca_only = s.government;
-        let tls_client = if tls { Some(meet_tls::sfu_client_config(&extra, ca_only)?) } else { None };
+        // SC-1b: joined media nodes are wss:// too, so the TLS client is built whenever the pools are on
+        let tls_client = if tls || !s.media_pools.is_empty() { Some(meet_tls::sfu_client_config(&extra, ca_only)?) } else { None };
+        let region = if s.region.trim().is_empty() { "default".to_string() } else { s.region.trim().to_string() };
         let cfg = Cfg {
             url: url.trim_end_matches('/').to_string(),
             host,
@@ -348,15 +421,87 @@ impl State {
             ca,
             ca_only,
             tls_client,
+            node: String::new(),
+            region,
+            node_pem: String::new(),
         };
-        log_info(&format!("sfu configured url={} threshold={threshold} max={most} sfu_ca={} ca_only={ca_only}", cfg.url, extra.len()));
+        log_info(&format!("sfu configured url={} threshold={threshold} max={most} sfu_ca={} ca_only={ca_only} pools={}", cfg.url, extra.len(), s.media_pools.len()));
         self.sfu.cfg = Some(Arc::new(cfg));
         Ok(())
+    }
+
+    /// SC-1b: relay.json `sfu_url`, this relay's region's one-node pool (None without one).
+    fn sfu_static(&self, region: &str) -> Option<Arc<Cfg>> {
+        self.sfu.cfg.clone().filter(|c| !c.url.is_empty() && c.region == region)
+    }
+
+    /// SC-1b (2.1, P25): the media node of `region` a new stay is handed: its least loaded usable joined node (P3), else
+    /// relay.json `sfu_url` when it is in that region. LiveKit's own node selector then places the stay's room inside
+    /// that region's cluster.
+    pub(super) fn sfu_target(&self, region: &str) -> Option<Arc<Cfg>> {
+        let base = self.sfu.cfg.as_ref()?;
+        let now = pj::now();
+        if let Some(n) = self.nodes.media(region, now, &self.denied).first() {
+            if let Some(c) = base.for_node(n) {
+                return Some(Arc::new(c));
+            }
+        }
+        self.sfu_static(region)
+    }
+
+    /// SC-1b: where a new large call goes: this relay's region first (routing proposal 4.4), then the other regions
+    /// with a usable media node.
+    fn sfu_pick(&self) -> Option<Arc<Cfg>> {
+        let own = self.nodes.region.clone();
+        if let Some(c) = self.sfu_target(&own) {
+            return Some(c);
+        }
+        let now = pj::now();
+        self.nodes.media_regions(now, &self.denied).into_iter().filter(|r| *r != own).find_map(|r| self.sfu_target(&r))
+    }
+
+    /// The media node of a stay's later calls: the node it was placed on while that node is usable, else another of
+    /// its region's cluster (any node of a LiveKit cluster answers for every room of it), else the one it was placed
+    /// on.
+    fn sfu_of(&self, room: &str) -> Option<Arc<Cfg>> {
+        let placed = self.sfu.placed.get(room)?;
+        if placed.node.is_empty() {
+            return Some(placed.clone());
+        }
+        let now = pj::now();
+        if self.nodes.media(&placed.region, now, &self.denied).iter().any(|n| n.id == placed.node) {
+            return Some(placed.clone());
+        }
+        self.sfu_target(&placed.region).or_else(|| Some(placed.clone()))
+    }
+
+    /// SC-1b: the media sync runs at the next tick (a draining node's LiveKit stopped).
+    pub(super) fn sfu_sync_soon(&mut self, now: f64) {
+        self.sfu.next_sync = self.sfu.next_sync.min(now);
+    }
+
+    #[cfg(test)]
+    pub(super) fn sfu_hold_sync(&mut self, until: f64) {
+        self.sfu.next_sync = until;
+    }
+
+    #[cfg(test)]
+    pub(super) fn sfu_sync_due(&self, now: f64) -> bool {
+        now >= self.sfu.next_sync
+    }
+
+    /// The media server's keys (relay.json `sfu_api_key` and `sfu_secret_file`) and limits, without an address.
+    pub(super) fn sfu_base(&self) -> Option<Arc<Cfg>> {
+        self.sfu.cfg.clone()
     }
 
     /// _sfu_why: why the stay starting now uses the media server ("" = it does not).
     fn sfu_why(&self, room: &str, large: bool) -> &'static str {
         let Some(cfg) = &self.sfu.cfg else { return "" };
+        // SC-1b: no usable media node anywhere is no media server for this stay (a mesh, as without one)
+        if self.sfu_pick().is_none() {
+            return "";
+        }
         // PH-1 section 7: a phone stay (a personal call, a meeting that allows phone callers) always runs here
         if self.phone_kind(room).is_some() {
             return "phone";
@@ -473,12 +618,19 @@ impl State {
         self.sfu.media.insert(room.to_string(), media);
         if media == "sfu" {
             // PH-1: a personal phone call's stay is the LiveKit room its caller is already in
-            let lk_room = self.phone_lk_room(room).unwrap_or_else(|| format!("{room}.s{}", pj::token_hex(6)));
+            // SC-1b: the 12 hex start with this relay's tag (its rooms on a region cluster shared under MR-2)
+            let lk_room = self.phone_lk_room(room).unwrap_or_else(|| format!("{room}.s{}{}", self.nodes.tag, pj::token_hex(3)));
             self.sfu.rooms.insert(room.to_string(), lk_room.clone());
             self.sfu.presenter.insert(room.to_string(), String::new());
+            // SC-1b: the region's media node this stay is handed (sfu_why found one)
+            let placed = self.sfu_pick().or_else(|| self.sfu.cfg.clone());
+            let (node, region) = placed.as_ref().map(|c| (c.node.clone(), c.region.clone())).unwrap_or_default();
+            if let Some(c) = placed {
+                self.sfu.placed.insert(room.to_string(), c);
+            }
             // check the media server soon after a large call starts (leftovers of a restart)
             self.sfu.next_sync = self.sfu.next_sync.min(pj::now() + SYNC_SOON);
-            log_info(&format!("sfu room={room} principal={} media=sfu why={why} sfu_room={lk_room}", who.principal));
+            log_info(&format!("sfu room={room} principal={} media=sfu why={why} sfu_room={lk_room} region={region} node={}", who.principal, if node.is_empty() { "sfu_url" } else { &node }));
         }
         // PH-1 revision 3 (section 11.2): every new stay of a meeting with a PIN, mesh or media server, is armed
         self.phone_stay_created(room);
@@ -492,6 +644,10 @@ impl State {
         self.sfu.rooms.insert(room.to_string(), lk_room.to_string());
         self.sfu.presenter.insert(room.to_string(), String::new());
         self.sfu.format.remove(room);
+        // the dial-in room is in this relay's region's cluster (the phone service's)
+        if let Some(c) = self.sfu_target(&self.nodes.region.clone()) {
+            self.sfu.placed.insert(room.to_string(), c);
+        }
         self.sfu.next_sync = self.sfu.next_sync.min(pj::now() + SYNC_SOON);
     }
 
@@ -546,18 +702,23 @@ impl State {
 
     /// _sfu_left: the seat's media server participant goes too.
     pub(super) fn sfu_left(&mut self, peer: &Peer, why: &str) {
-        let (Some(cfg), Some(lk_room)) = (self.sfu.cfg.clone(), self.sfu.rooms.get(&peer.room).cloned()) else { return };
+        let (Some(cfg), Some(lk_room)) = (self.sfu_of(&peer.room), self.sfu.rooms.get(&peer.room).cloned()) else { return };
         let (who, why) = (identity(peer, self.sfu_legacy(&peer.room)), why.to_string());
         spawn("sfu-remove", move || remove_now(&cfg, &lk_room, &who, &why));
     }
 
     /// _sfu_room_empty: the stay is over: anyone still connected to its LiveKit room goes with it.
     pub(super) fn sfu_room_empty(&mut self, room: &str) {
+        let cfg = self.sfu_of(room);
         self.sfu.media.remove(room);
         self.sfu.presenter.remove(room);
         self.sfu.format.remove(room);
+        self.sfu.placed.remove(room);
         let lk_room = self.sfu.rooms.remove(room);
-        if let (Some(cfg), Some(lk_room)) = (self.sfu.cfg.clone(), lk_room) {
+        if let Some(lk) = &lk_room {
+            self.sfu.seen.remove(lk);
+        }
+        if let (Some(cfg), Some(lk_room)) = (cfg, lk_room) {
             spawn("sfu-delete", move || delete_room(&cfg, &lk_room, "empty"));
         }
     }
@@ -567,16 +728,19 @@ impl State {
         let gone: Vec<String> = self.sfu.media.keys().filter(|r| !self.stays.contains_key(*r)).cloned().collect();
         for room in gone {
             self.sfu.media.remove(&room);
-            self.sfu.rooms.remove(&room);
+            if let Some(lk) = self.sfu.rooms.remove(&room) {
+                self.sfu.seen.remove(&lk);
+            }
             self.sfu.presenter.remove(&room);
             self.sfu.format.remove(&room);
+            self.sfu.placed.remove(&room);
         }
     }
 
     /// _sfu_stage_view: runs for every stage view; acts only when the presenter changed (the media server then lets
     /// only that identity share a screen).
     pub(super) fn sfu_stage_view(&mut self, room: &str, view: &Obj) {
-        let (Some(cfg), Some(lk_room)) = (self.sfu.cfg.clone(), self.sfu.rooms.get(room).cloned()) else { return };
+        let (Some(cfg), Some(lk_room)) = (self.sfu_of(room), self.sfu.rooms.get(room).cloned()) else { return };
         // PH-1 section 7: nobody shares a screen in a personal phone call
         if self.phone_personal(room) {
             return;
@@ -598,15 +762,33 @@ impl State {
         });
     }
 
-    /// _sfu_tick: a check against seats is due (at most every SYNC_EVERY): its media server, and it is now running.
-    pub(super) fn sfu_tick(&mut self, now: f64) -> Option<Arc<Cfg>> {
-        let cfg = self.sfu.cfg.clone()?;
+    /// _sfu_tick: a check against seats is due (at most every SYNC_EVERY): one media node of each region's cluster in
+    /// use (this relay's region and every region a stay was placed in), whether that region moves the calls whose room
+    /// its cluster closed (SC-1b: a region with a drained node), and it is now running.
+    pub(super) fn sfu_tick(&mut self, now: f64) -> Option<Vec<(Arc<Cfg>, bool)>> {
+        self.sfu.cfg.as_ref()?;
         if self.sfu.syncing || now < self.sfu.next_sync {
+            return None;
+        }
+        let mut regions: Vec<String> = vec![self.nodes.region.clone()];
+        for c in self.sfu.placed.values() {
+            if !regions.contains(&c.region) {
+                regions.push(c.region.clone());
+            }
+        }
+        let plan: Vec<(Arc<Cfg>, bool)> = regions
+            .iter()
+            .filter_map(|r| {
+                let cfg = self.sfu_target(r).or_else(|| self.sfu.placed.values().find(|c| c.region == *r).cloned())?;
+                Some((cfg, self.nodes.moving(r, now)))
+            })
+            .collect();
+        if plan.is_empty() {
             return None;
         }
         self.sfu.next_sync = now + SYNC_EVERY;
         self.sfu.syncing = true;
-        Some(cfg)
+        Some(plan)
     }
 
     fn sfu_seats(&self, room: &str) -> HashSet<String> {
@@ -621,9 +803,14 @@ impl State {
         self.stays.contains_key(room) && self.sfu.media.get(room) == Some(&"sfu") && !self.phone_stay(room)
     }
 
-    /// PH-1: the media server's settings (the phone slice calls LiveKit and checks its webhooks with them).
+    /// PH-1: the media server's settings (the phone slice calls LiveKit and checks its webhooks with them): relay.json
+    /// `sfu_url`, else (SC-1b) a usable media node of this relay's region (its cluster holds the dial-in rooms).
     pub(super) fn sfu_cfg(&self) -> Option<Arc<Cfg>> {
-        self.sfu.cfg.clone()
+        let base = self.sfu.cfg.as_ref()?;
+        if !base.url.is_empty() {
+            return Some(base.clone());
+        }
+        self.sfu_target(&self.nodes.region)
     }
 
     /// Unit tests of other slices: a media server nobody listens on (key `k`, secret `s`).
@@ -663,8 +850,9 @@ impl State {
 
     /// _sfu_grant: `{url, token, expires}` for this seat.
     fn sfu_grant(&self, peer_id: &str) -> Obj {
-        let cfg = self.sfu.cfg.as_ref().expect("a media server");
         let peer = &self.peers[peer_id];
+        // SC-1b: the stay's media node (contract SC-1 8: `sfu.url` names it)
+        let cfg = &self.sfu_of(&peer.room).or_else(|| self.sfu.cfg.clone()).expect("a media server");
         let now = pj::now() as i64;
         let expires = now + TOKEN_TTL;
         let who = identity(peer, self.sfu_legacy(&peer.room));
@@ -705,6 +893,11 @@ impl State {
                 grant.insert("ca_only".into(), Value::Bool(true));
             }
         }
+        // SC-1 P3: a joined media node's certificate and its chain to the organization CA (role media, its region),
+        // which apps check before they connect; relay.json `sfu_url` has none
+        if !cfg.node.is_empty() {
+            grant.insert("node".into(), Value::Object(obj([("id", Value::from(cfg.node.clone())), ("region", Value::from(cfg.region.clone())), ("cert", Value::from(cfg.node_pem.clone()))])));
+        }
         grant
     }
 }
@@ -712,16 +905,77 @@ impl State {
 impl Hub {
     /// _sfu_sync (its own thread): delete LiveKit rooms of stays this relay does not know (it restarted, or a delete was
     /// missed) and remove participants that are not a current seat of their stay.
-    pub(super) fn sfu_sync(&self, cfg: Arc<Cfg>) {
-        let (mut removed, mut deleted) = (0, 0);
-        let (_, answer) = call(&cfg, "ListRooms", &Obj::new(), obj([("roomList", Value::Bool(true))]));
+    pub(super) fn sfu_sync(&self, plan: Vec<(Arc<Cfg>, bool)>) {
+        let (mut removed, mut deleted, mut moved) = (0, 0, 0);
+        for (cfg, moving) in &plan {
+            let (r, d, m) = self.sfu_sync_cluster(cfg, *moving);
+            (removed, deleted, moved) = (removed + r, deleted + d, moved + m);
+        }
+        let active = self.st.lock().sfu.rooms.len();
+        log_info(&format!("sfu sync rooms={active} removed={removed} deleted={deleted} moved={moved} clusters={}", plan.len()));
+        self.st.lock().sfu.syncing = false;
+    }
+
+    /// SC-1b 2.2 drain: a call whose LiveKit room its cluster closed (a drained node's LiveKit stopped) is moved: every
+    /// seat is dropped, and the apps rejoin the room as MR-1 3.1 has them, which starts a new stay on a serving node.
+    fn sfu_move(&self, room: &str, lk_room: &str) -> bool {
+        let mut st = self.st.lock();
+        if st.sfu.rooms.get(room).map(String::as_str) != Some(lk_room) {
+            return false;
+        }
+        let seats: Vec<String> = st.peers.iter().filter(|(_, p)| p.room == room).map(|(id, _)| id.clone()).collect();
+        for id in &seats {
+            st.drop_peer(id, "media_moved", true, true, "");
+        }
+        // a stay with no seat left (all waiting in the lobby, say) forgets its media room too
+        if st.sfu.rooms.get(room).map(String::as_str) == Some(lk_room) {
+            st.sfu.seen.remove(lk_room);
+        }
+        drop(st);
+        self.wake();
+        log_info(&format!("sfu moved room={room} sfu_room={lk_room} seats={} why=media_node_drained", seats.len()));
+        true
+    }
+
+    /// One region's cluster: (participants removed, rooms deleted, calls moved).
+    fn sfu_sync_cluster(&self, cfg: &Arc<Cfg>, moving: bool) -> (usize, usize, usize) {
+        let (mut removed, mut deleted, mut moved) = (0, 0, 0);
+        let (status, answer) = call(cfg, "ListRooms", &Obj::new(), obj([("roomList", Value::Bool(true))]));
         let names: Vec<(String, f64)> = answer.as_ref().and_then(|a| a.get("rooms")).and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_object).map(|r| (pj::s(r, "name"), created_at(r))).collect();
-        let active: Vec<(String, String)> = self.st.lock().sfu.rooms.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+        // the stays of this cluster: those placed in its region
+        let active: Vec<(String, String)> = {
+            let st = self.st.lock();
+            st.sfu.rooms.iter().filter(|(k, _)| st.sfu.placed.get(*k).is_some_and(|c| c.region == cfg.region)).map(|(k, v)| (k.clone(), v.clone())).collect()
+        };
+        if status == Some(200) {
+            let listed: HashSet<&str> = names.iter().map(|(n, _)| n.as_str()).collect();
+            let mut gone: Vec<(String, String)> = Vec::new();
+            {
+                let mut st = self.st.lock();
+                for (room, lk) in &active {
+                    if listed.contains(lk.as_str()) {
+                        st.sfu.seen.insert(lk.clone());
+                    } else if moving && st.sfu.seen.contains(lk) {
+                        gone.push((room.clone(), lk.clone()));
+                    }
+                }
+            }
+            for (room, lk) in gone {
+                if self.sfu_move(&room, &lk) {
+                    moved += 1;
+                }
+            }
+        }
+        let active: Vec<(String, String)> = active.into_iter().filter(|(room, lk)| self.st.lock().sfu.rooms.get(room) == Some(lk)).collect();
         for (name, created) in names {
             // PH-1 section 7: a `lucid-phone_*` room without a phone stay goes too (a relay restart drops calls in
             // progress), once old enough that its call's webhook cannot still be on its way
             let phone_room = name.starts_with(phone::LK_PREFIX);
             if !(stay_room(&name) || phone_room) || active.iter().any(|(_, lk)| *lk == name) {
+                continue;
+            }
+            // SC-1b: a stay room another relay named (its tag) is never this relay's to delete
+            if stay_room(&name) && !name[name.len() - 12..].starts_with(self.st.lock().nodes.tag.as_str()) {
                 continue;
             }
             if self.st.lock().sfu.rooms.values().any(|lk| *lk == name) {
@@ -730,12 +984,17 @@ impl Hub {
             if phone_room && !self.st.lock().phone_room_unheld(&name, created) {
                 continue;
             }
-            delete_room(&cfg, &name, "unknown");
+            delete_room(cfg, &name, "unknown");
             deleted += 1;
         }
+        // SC-1b: in a region whose node was lost (or drained), a room its cluster cannot answer for lived on that node
+        let mut unanswered: Vec<(String, String)> = Vec::new();
         for (room, lk_room) in &active {
-            let (status, answer) = call(&cfg, "ListParticipants", &obj([("room", Value::from(lk_room.clone()))]), admin_video(lk_room));
+            let (status, answer) = call(cfg, "ListParticipants", &obj([("room", Value::from(lk_room.clone()))]), admin_video(lk_room));
             if status != Some(200) {
+                if moving && status.is_some() && self.st.lock().sfu.seen.contains(lk_room) {
+                    unanswered.push((room.clone(), lk_room.clone()));
+                }
                 continue;
             }
             // identity -> a SIP participant (LiveKit `kind` SIP, as its name or its number 3)
@@ -760,12 +1019,16 @@ impl Hub {
                 extra
             };
             for who in extra {
-                remove_now(&cfg, lk_room, &who, "not_a_seat");
+                remove_now(cfg, lk_room, &who, "not_a_seat");
                 removed += 1;
             }
         }
-        log_info(&format!("sfu sync rooms={} removed={removed} deleted={deleted}", active.len()));
-        self.st.lock().sfu.syncing = false;
+        for (room, lk) in unanswered {
+            if self.sfu_move(&room, &lk) {
+                moved += 1;
+            }
+        }
+        (removed, deleted, moved)
     }
 
     /// `POST /v1/sfu/token {peer}`: a fresh media server token for the caller's own seat in a call that uses it (only
@@ -1030,6 +1293,213 @@ mod tests {
         h.leave(&bp, &ben).unwrap();
         h.leave(&cp, &cy).unwrap();
         assert!(!h.st.lock().sfu.format.contains_key("old"));
+    }
+
+    /// A LiveKit RoomService on 127.0.0.1: ListRooms answers the names in `rooms`, ListParticipants on a room of
+    /// `broken` answers 503 (its node is gone), every other method `{}`; each call is logged in `calls` as
+    /// `<method> <room>`.
+    fn fake_livekit(rooms: Arc<Mutex<Vec<String>>>, calls: Arc<Mutex<Vec<String>>>) -> u16 {
+        fake_livekit_with(rooms, calls, Arc::new(Mutex::new(Vec::new())))
+    }
+
+    fn fake_livekit_with(rooms: Arc<Mutex<Vec<String>>>, calls: Arc<Mutex<Vec<String>>>, broken: Arc<Mutex<Vec<String>>>) -> u16 {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for conn in listener.incoming() {
+                let Ok(mut s) = conn else { continue };
+                let (rooms, calls, broken) = (rooms.clone(), calls.clone(), broken.clone());
+                std::thread::spawn(move || {
+                    let mut buf = Vec::new();
+                    let mut chunk = [0u8; 4096];
+                    let head_end = loop {
+                        let Ok(n) = s.read(&mut chunk) else { return };
+                        if n == 0 {
+                            return;
+                        }
+                        buf.extend_from_slice(&chunk[..n]);
+                        if let Some(i) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                            break i + 4;
+                        }
+                    };
+                    let head = String::from_utf8_lossy(&buf[..head_end]).to_string();
+                    let length = head.lines().find_map(|l| l.to_ascii_lowercase().strip_prefix("content-length:").map(|v| v.trim().parse::<usize>().unwrap_or(0))).unwrap_or(0);
+                    while buf.len() < head_end + length {
+                        let Ok(n) = s.read(&mut chunk) else { return };
+                        if n == 0 {
+                            break;
+                        }
+                        buf.extend_from_slice(&chunk[..n]);
+                    }
+                    let method = head.split_whitespace().nth(1).unwrap_or_default().rsplit('/').next().unwrap_or_default().to_string();
+                    let asked: Value = serde_json::from_slice(&buf[head_end..]).unwrap_or(Value::Null);
+                    let room = asked.get("room").and_then(Value::as_str).unwrap_or_default().to_string();
+                    calls.lock().push(format!("{method} {room}"));
+                    let (status, body) = if method == "ListRooms" {
+                        ("200 OK", serde_json::json!({"rooms": rooms.lock().iter().map(|n| serde_json::json!({"name": n})).collect::<Vec<_>>()}).to_string())
+                    } else if method == "ListParticipants" && broken.lock().contains(&room) {
+                        ("503 Service Unavailable", "{\"code\": \"unavailable\"}".to_string())
+                    } else {
+                        ("200 OK", "{}".to_string())
+                    };
+                    let _ = s.write_all(format!("HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes());
+                });
+            }
+        });
+        port
+    }
+
+    /// SC-1b: a single `sfu_url` is this relay's region's one-node pool, exactly as before.
+    #[test]
+    fn a_single_sfu_url_is_a_one_node_pool() {
+        let h = Hub::new(None, &[], 168.0, 30.0, 365.0, None, Arc::new(LinkStats::new()));
+        h.st.lock().sfu.cfg = Some(Arc::new(Cfg::test_plain()));
+        let ann = seat("ann@x", "aaaaaaaaaaaaaaaa");
+        let a = h.join("big", &ann, "", false, Some(&body(serde_json::json!({"large": true, "e2ee": true, "caps": ["peer_identity"]})))).unwrap();
+        assert_eq!(a["media"], "sfu");
+        assert_eq!(a["sfu"]["url"], "ws://127.0.0.1:9");
+        assert!(a["sfu"].get("node").is_none(), "relay.json sfu_url has no node certificate");
+        let mut st = h.st.lock();
+        let plan = st.sfu_tick(pj::now()).unwrap();
+        assert_eq!(plan.len(), 1);
+        assert_eq!((plan[0].0.url(), plan[0].0.node_id(), plan[0].1), ("ws://127.0.0.1:9", "", false));
+        // no media server at all: a mesh, as before
+        drop(st);
+        let h = Hub::new(None, &[], 168.0, 30.0, 365.0, None, Arc::new(LinkStats::new()));
+        assert!(h.join("big", &ann, "", false, Some(&body(serde_json::json!({"large": true, "e2ee": true})))).unwrap().get("media").is_none());
+    }
+
+    /// SC-1b 2.1, 2.2, P3, P25: a large call is handed the region's least loaded serving node with its certificate;
+    /// a drained node's closed rooms move their calls (every seat dropped, the rejoin lands on a serving node); a
+    /// region without a drained node never moves a call whose room is missing.
+    #[test]
+    fn pool_calls_go_to_the_least_loaded_node_and_move_off_a_drained_one() {
+        let rooms = Arc::new(Mutex::new(Vec::new()));
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let (pa, pb) = (fake_livekit(rooms.clone(), calls.clone()), fake_livekit(rooms.clone(), calls.clone()));
+        let h = Hub::new(None, &[], 168.0, 30.0, 365.0, None, Arc::new(LinkStats::new()));
+        {
+            let mut st = h.st.lock();
+            // keys and limits only: no single sfu_url
+            st.sfu.cfg = Some(Arc::new(Cfg { url: String::new(), host: String::new(), ..Cfg::test_plain() }));
+            st.nodes.test_media("nd-a", "default", &format!("ws://127.0.0.1:{pa}"), 500.0);
+            st.nodes.test_media("nd-b", "default", &format!("ws://127.0.0.1:{pb}"), 10.0);
+            st.nodes.test_media("nd-far", "eu-west", "wss://far.acme.test", 0.0);
+        }
+        let large = body(serde_json::json!({"large": true, "e2ee": true, "caps": ["peer_identity"]}));
+        let (ann, ben) = (seat("ann@x", "aaaaaaaaaaaaaaaa"), seat("ben@x", "bbbbbbbbbbbbbbbb"));
+        let a = h.join("big", &ann, "", false, Some(&large)).unwrap();
+        let ap = a["peer"].as_str().unwrap().to_string();
+        let b = h.join("big", &ben, "", false, Some(&large)).unwrap();
+        assert_eq!(a["sfu"]["url"], Value::from(format!("ws://127.0.0.1:{pb}")), "the least loaded node of this relay's region");
+        assert_eq!((a["sfu"]["node"]["id"].as_str(), a["sfu"]["node"]["region"].as_str()), (Some("nd-b"), Some("default")));
+        assert!(a["sfu"]["node"]["cert"].as_str().unwrap().contains("nd-b"));
+        assert_eq!(b["sfu"]["url"], a["sfu"]["url"]);
+        let lk = h.st.lock().sfu.rooms["big"].clone();
+
+        // the cluster lists the room: seen
+        rooms.lock().push(lk.clone());
+        let plan = h.st.lock().sfu_tick(pj::now()).unwrap();
+        assert_eq!(plan.iter().map(|(c, m)| (c.node_id().to_string(), *m)).collect::<Vec<_>>(), [("nd-b".to_string(), false)]);
+        h.sfu_sync(plan);
+        assert!(h.st.lock().sfu.seen.contains(&lk));
+
+        // the room is gone but no node drains here: the call stays as it is
+        rooms.lock().clear();
+        h.st.lock().sfu_hold_sync(0.0);
+        let plan = h.st.lock().sfu_tick(pj::now()).unwrap();
+        h.sfu_sync(plan);
+        assert_eq!(h.st.lock().peers.values().filter(|p| p.room == "big").count(), 2);
+
+        // nd-b drains: new tokens name nd-a; once its LiveKit stopped, the call whose room is gone moves
+        h.nodes_drain("nd-b", "admin@x").unwrap();
+        let fresh = h.sfu_token(&ap, &ann).unwrap();
+        assert_eq!(fresh["url"], Value::from(format!("ws://127.0.0.1:{pa}")), "the stay's cluster through a serving node");
+        h.st.lock().nodes.nodes.get_mut("nd-b").unwrap().health.as_mut().unwrap().livekit = "stopped".into();
+        h.st.lock().sfu_hold_sync(0.0);
+        let plan = h.st.lock().sfu_tick(pj::now()).unwrap();
+        assert!(plan.iter().all(|(_, moving)| *moving));
+        h.sfu_sync(plan);
+        {
+            let st = h.st.lock();
+            assert_eq!(st.peers.values().filter(|p| p.room == "big").count(), 0, "every seat dropped");
+            assert!(!st.sfu.rooms.contains_key("big") && !st.sfu.placed.contains_key("big"));
+        }
+        assert_eq!(refusal(h.sfu_token(&ap, &ann)), "other not in a room (the relay dropped this session); join again");
+        // the rejoin (MR-1 3.1) starts a new stay on the serving node
+        let again = h.join("big", &ann, "", false, Some(&large)).unwrap();
+        assert_eq!(again["sfu"]["node"]["id"], "nd-a");
+        assert_ne!(h.st.lock().sfu.rooms["big"], lk);
+        assert!(calls.lock().iter().any(|m| m.starts_with("ListRooms")));
+    }
+
+    /// A placed stay on a node whose agent went silent (a crashed host): its cluster cannot answer for the room, and
+    /// the call moves like a drain; while every node reports, an unanswered room moves nothing.
+    #[test]
+    fn calls_on_a_lost_node_move() {
+        let (rooms, calls, broken) = (Arc::new(Mutex::new(Vec::new())), Arc::new(Mutex::new(Vec::new())), Arc::new(Mutex::new(Vec::new())));
+        let (pa, pb) = (fake_livekit_with(rooms.clone(), calls.clone(), broken.clone()), fake_livekit_with(rooms.clone(), calls.clone(), broken.clone()));
+        let h = Hub::new(None, &[], 168.0, 30.0, 365.0, None, Arc::new(LinkStats::new()));
+        {
+            let mut st = h.st.lock();
+            st.sfu.cfg = Some(Arc::new(Cfg { url: String::new(), host: String::new(), ..Cfg::test_plain() }));
+            st.nodes.test_media("nd-a", "default", &format!("ws://127.0.0.1:{pa}"), 500.0);
+            st.nodes.test_media("nd-b", "default", &format!("ws://127.0.0.1:{pb}"), 10.0);
+        }
+        let large = body(serde_json::json!({"large": true, "e2ee": true, "caps": ["peer_identity"]}));
+        let ann = seat("ann@x", "aaaaaaaaaaaaaaaa");
+        let a = h.join("big", &ann, "", false, Some(&large)).unwrap();
+        assert_eq!(a["sfu"]["node"]["id"], "nd-b");
+        let lk = h.st.lock().sfu.rooms["big"].clone();
+        rooms.lock().push(lk.clone());
+        let plan = h.st.lock().sfu_tick(pj::now()).unwrap();
+        h.sfu_sync(plan);
+        // the room's node stops answering for it, but every agent still reports: nothing moves
+        broken.lock().push(lk.clone());
+        h.st.lock().sfu_hold_sync(0.0);
+        let plan = h.st.lock().sfu_tick(pj::now()).unwrap();
+        assert!(plan.iter().all(|(_, moving)| !moving));
+        h.sfu_sync(plan);
+        assert_eq!(h.st.lock().peers.values().filter(|p| p.room == "big").count(), 1);
+        // nd-b's agent goes silent (its host crashed; LiveKit still lists the room): the call moves
+        h.st.lock().nodes.nodes.get_mut("nd-b").unwrap().health.as_mut().unwrap().at -= nodes::HEALTH_STALE + 1.0;
+        h.st.lock().sfu_hold_sync(0.0);
+        let plan = h.st.lock().sfu_tick(pj::now()).unwrap();
+        assert_eq!(plan.iter().map(|(c, m)| (c.node_id().to_string(), *m)).collect::<Vec<_>>(), [("nd-a".to_string(), true)]);
+        h.sfu_sync(plan);
+        assert_eq!(h.st.lock().peers.values().filter(|p| p.room == "big").count(), 0, "every seat dropped");
+        let again = h.join("big", &ann, "", false, Some(&large)).unwrap();
+        assert_eq!(again["sfu"]["node"]["id"], "nd-a", "the rejoin lands on a reporting node");
+    }
+
+    /// SC-1b, MR-2: a relay names its stay rooms with its tag and deletes only unknown rooms that carry it.
+    #[test]
+    fn a_relay_deletes_only_its_own_unknown_rooms() {
+        let (rooms, calls) = (Arc::new(Mutex::new(Vec::new())), Arc::new(Mutex::new(Vec::new())));
+        let port = fake_livekit(rooms.clone(), calls.clone());
+        let h = Hub::new(None, &[], 168.0, 30.0, 365.0, None, Arc::new(LinkStats::new()));
+        h.st.lock().sfu.cfg = Some(Arc::new(Cfg { url: format!("ws://127.0.0.1:{port}"), port, ..Cfg::test_plain() }));
+        let tag = h.st.lock().nodes.tag.clone();
+        assert!(tag.len() == 6 && tag.bytes().all(|c| c.is_ascii_hexdigit()));
+        let ann = seat("ann@x", "aaaaaaaaaaaaaaaa");
+        h.join("big", &ann, "", false, Some(&body(serde_json::json!({"large": true, "e2ee": true, "caps": ["peer_identity"]})))).unwrap();
+        let lk = h.st.lock().sfu.rooms["big"].clone();
+        assert!(stay_room(&lk) && lk[lk.len() - 12..].starts_with(&tag), "{lk}");
+        let other_tag = if tag == "000000" { "111111" } else { "000000" };
+        let (mine, theirs) = (format!("old.s{tag}abcdef"), format!("old.s{other_tag}abcdef"));
+        rooms.lock().extend([lk.clone(), mine.clone(), theirs.clone()]);
+        let plan = h.st.lock().sfu_tick(pj::now()).unwrap();
+        h.sfu_sync(plan);
+        let log = calls.lock().clone();
+        assert!(log.contains(&format!("DeleteRoom {mine}")), "{log:?}");
+        assert!(!log.iter().any(|c| c.contains(&theirs) && c.starts_with("DeleteRoom")), "another relay's room stays: {log:?}");
+        assert!(!log.contains(&format!("DeleteRoom {lk}")));
+        // the tag is kept across restarts
+        let d = crate::meet_tls::testpki::dir("tag");
+        let first = Hub::new(Some(d.clone()), &[], 168.0, 30.0, 365.0, None, Arc::new(LinkStats::new())).st.lock().nodes.tag.clone();
+        let second = Hub::new(Some(d), &[], 168.0, 30.0, 365.0, None, Arc::new(LinkStats::new())).st.lock().nodes.tag.clone();
+        assert_eq!(first, second);
     }
 
     #[test]
