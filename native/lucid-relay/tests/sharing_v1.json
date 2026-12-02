@@ -4981,13 +4981,108 @@
    ]
   },
   {
-   "error": "Gamma's policy no longer allows conversations with people from Acme, so this conversation is read-only.",
+   "error": "Acme's policy no longer allows conversations with people from Gamma, so this conversation is read-only.",
    "kind": "dm",
    "members": [
     "gus@gamma.org",
     "ann@acme.com"
    ],
-   "name": "first_member_order_decides",
+   "name": "member_order_is_sorted",
+   "org_domains": {
+    "acme": [
+     "acme.com"
+    ],
+    "beta": [
+     "beta.com"
+    ],
+    "delta": [
+     "delta.net"
+    ],
+    "eps": [
+     "eps.io"
+    ],
+    "gamma": [
+     "gamma.org"
+    ]
+   },
+   "policies": [
+    {
+     "expires": 1801284000,
+     "label": "Acme",
+     "org": "acme",
+     "seq": 12,
+     "sharing": {
+      "external_conversations": [
+       "channel_private",
+       "dm"
+      ],
+      "external_orgs": {
+       "list": [
+        "beta",
+        "partner.com"
+       ],
+       "mode": "allow"
+      }
+     }
+    },
+    {
+     "expires": 1801284000,
+     "label": "Beta",
+     "org": "beta",
+     "seq": 4
+    },
+    {
+     "expires": 1796013600,
+     "label": "Gamma",
+     "org": "gamma",
+     "seq": 3,
+     "sharing": {
+      "external_orgs": {
+       "list": [
+        "acme",
+        "eps",
+        "spam.example"
+       ],
+       "mode": "block"
+      }
+     }
+    },
+    {
+     "expires": 1801284000,
+     "label": "Delta",
+     "org": "delta",
+     "seq": 2,
+     "sharing": {
+      "external_orgs": {
+       "list": [
+        "acme"
+       ],
+       "mode": "allow"
+      }
+     }
+    },
+    {
+     "expires": 1801284000,
+     "label": "Eps",
+     "org": "eps",
+     "seq": 1,
+     "sharing": {
+      "external_orgs": {
+       "list": [],
+       "mode": "all"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "error": "Acme's policy no longer allows conversations with people from Gamma, so this conversation is read-only.",
+   "kind": "dm",
+   "members": [
+    "ann@acme.com",
+    "gus@gamma.org"
+   ],
+   "name": "member_order_reversed_same_answer",
    "org_domains": {
     "acme": [
      "acme.com"

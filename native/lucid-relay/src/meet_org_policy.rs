@@ -3823,9 +3823,11 @@ impl OrgBook {
     }
 
     /// 4.4 join points: `joiner` joining a conversation of `kind` with `members`. Every member's org checks the joiner
-    /// (members in order), then the joiner's org checks every member. `kind` None (a room) checks `external_orgs` only.
+    /// (members lower-cased, sorted by UTF-8 bytes, each once), then the joiner's org checks every member. `kind` None (a room) checks `external_orgs` only.
     /// None: allowed; Some: the 403 words.
     pub fn conversation_refusal(&self, kind: Option<&str>, members: &[String], joiner: &str) -> Option<String> {
+        let joiner = joiner.to_lowercase();
+        let joiner = joiner.as_str();
         let others = distinct_others(members, joiner);
         let words_kind = kind.unwrap_or_default();
         if let Some(r) = others.iter().find_map(|p| self.side(p, joiner, kind)) {
@@ -3836,7 +3838,8 @@ impl OrgBook {
         Some(conversation_words(&r, words_kind, Some(r.0.as_str())))
     }
 
-    /// 4.4 read-only: the first forbidden pair (every member's org checks every other member, in member order) gives
+    /// 4.4 read-only: the first forbidden pair (every member's org checks every other member, members lower-cased,
+    /// sorted by UTF-8 bytes and each once) gives
     /// `EXTERNAL_READ_ONLY`; `kind` None (a room) checks `external_orgs` only. None: writable.
     pub fn read_only(&self, kind: Option<&str>, members: &[String]) -> Option<String> {
         let all = distinct_others(members, "");
@@ -3856,22 +3859,22 @@ impl OrgBook {
     /// 4.4 meetings: the organizer's (or stage host's) org checks the joiner first, then the joiner's org checks the
     /// host (`external_orgs` only). None: allowed; Some: `EXTERNAL_MEETING_REFUSED` naming the refusing org.
     pub fn meeting_refusal(&self, host: &str, joiner: &str) -> Option<String> {
+        let (host, joiner) = (host.to_lowercase(), joiner.to_lowercase());
         if host.is_empty() || host == joiner {
             return None;
         }
-        let r = self.side(host, joiner, None).or_else(|| self.side(joiner, host, None))?;
+        let r = self.side(&host, &joiner, None).or_else(|| self.side(&joiner, &host, None))?;
         Some(sharing_words(EXTERNAL_MEETING_REFUSED, &r))
     }
 }
 
-/// Members other than `skip`, each once, in order.
+/// Members other than `skip`, lower-cased, sorted by UTF-8 bytes and each once (4.4: the caller's order never decides
+/// which refusal is named).
 fn distinct_others(members: &[String], skip: &str) -> Vec<String> {
-    let mut out: Vec<String> = Vec::new();
-    for m in members {
-        if m != skip && !out.contains(m) {
-            out.push(m.clone());
-        }
-    }
+    let skip = skip.to_lowercase();
+    let mut out: Vec<String> = members.iter().map(|m| m.to_lowercase()).filter(|m| *m != skip).collect();
+    out.sort();
+    out.dedup();
     out
 }
 
