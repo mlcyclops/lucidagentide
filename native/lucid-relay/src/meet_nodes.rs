@@ -78,6 +78,17 @@ pub const NOT_A_NODE: &str = "this certificate is not a node certificate of this
 pub const NODE_REMOVED: &str = "this node was removed";
 pub const DRAIN_FIRST: &str = "drain this node first";
 pub const UNKNOWN_NODE: &str = "no such node";
+/// SC-1d (2.3, P2): automatic joins.
+pub const NONCE_TTL: f64 = 300.0;
+const NONCES_MAX: usize = 256;
+pub const NO_ATTEST: &str = "this relay takes no automatic joins (relay.json azure)";
+pub const NONCE_BAD: &str = "this join nonce is not valid; ask for a new one";
+pub const NONCE_KEY: &str = "this join nonce was given for another key";
+pub const INSTANCE_USED: &str = "this instance has already joined";
+pub const NOT_IN_SCALE_SET: &str = "this instance is not in the capacity policy's scale set";
+pub const WRONG_SUBSCRIPTION: &str = "this instance is not in the capacity policy's subscription";
+pub const WRONG_LOCATION: &str = "this instance is not in the capacity policy's location";
+pub const NOT_RUNNING: &str = "this instance is not running";
 
 pub type NodeSigner = Arc<dyn Fn(&str, &Obj) -> Result<Obj, SignerErr> + Send + Sync>;
 
@@ -134,8 +145,12 @@ pub struct Node {
     pub joined: f64,
     pub changed: f64,
     pub drain_since: f64,
-    /// Who made its join code.
+    /// Who made its join code ("azure:<vmId>" for an attested join).
     pub by: String,
+    /// SC-1d: the cloud instance of an attested join (Azure: the scale set VM's resource id), "" for a code join.
+    pub instance: String,
+    /// SC-1d: this drain's limit in seconds (0: the relay's `drain_max_s`); the controller drains with 30 min (2.2).
+    pub drain_max: f64,
     pub health: Option<Health>,
 }
 
@@ -166,6 +181,8 @@ impl Node {
             ("changed", f(self.changed)),
             ("drain_since", f(self.drain_since)),
             ("by", Value::from(self.by.clone())),
+            ("instance", Value::from(self.instance.clone())),
+            ("drain_max", f(self.drain_max)),
         ]))
     }
 
@@ -186,6 +203,8 @@ impl Node {
             changed: pj::num(o, "changed"),
             drain_since: pj::num(o, "drain_since"),
             by: pj::text_of(o, "by"),
+            instance: pj::text_of(o, "instance"),
+            drain_max: pj::num(o, "drain_max"),
             health: None,
         })
     }
@@ -202,7 +221,16 @@ impl Node {
             ("not_after", Value::from(self.not_after)),
             ("joined", f(self.joined)),
             ("load", f(round3(self.load()))),
+            ("instance", Value::from(self.instance.clone())),
         ]);
+        if let Some(h) = self.health.as_ref().filter(|h| now - h.at <= HEALTH_STALE) {
+            if self.role == "media" {
+                o.insert("rooms".into(), f(h.rooms));
+                o.insert("participants".into(), f(h.participants));
+            } else {
+                o.insert("allocations".into(), f(h.allocations));
+            }
+        }
         if self.state == NodeState::Draining {
             o.insert("drain_since".into(), f(self.drain_since));
         }
@@ -283,16 +311,25 @@ fn media_address_ok(url: &str) -> bool {
 /// relay.json `media_pools` `{region: {address | sentinel_master and sentinel_addresses, password_file}}`: what a
 /// media node of that region is told about its Redis (the password read from its file).
 fn redis_of(region: &str, v: &Value) -> Result<Obj, String> {
-    let shape = format!("relay settings: media_pools.{region} must be {{address}} or {{sentinel_master, sentinel_addresses}}, with an optional password_file");
+    let shape = format!("relay settings: media_pools.{region} must be {{address, tls}} or {{sentinel_master, sentinel_addresses}}, with an optional password_file");
     let o = v.as_object().ok_or_else(|| shape.clone())?;
-    if o.keys().any(|k| !["address", "sentinel_master", "sentinel_addresses", "password_file"].contains(&k.as_str())) {
+    if o.keys().any(|k| !["address", "tls", "sentinel_master", "sentinel_addresses", "password_file"].contains(&k.as_str())) {
         return Err(shape);
     }
     let mut out = Obj::new();
     match (o.get("address"), o.get("sentinel_master"), o.get("sentinel_addresses")) {
         (Some(Value::String(a)), None, None) if host_port_ok(a) => {
             out.insert("address".into(), Value::from(a.clone()));
+            // SC-1d (P26): a managed cloud Redis answers TLS only (Azure: port 6380); the node's LiveKit then uses TLS
+            match o.get("tls") {
+                None | Some(Value::Bool(false)) => {}
+                Some(Value::Bool(true)) => {
+                    out.insert("tls".into(), Value::Bool(true));
+                }
+                Some(_) => return Err(format!("relay settings: media_pools.{region}.tls must be true or false")),
+            }
         }
+        _ if o.contains_key("tls") => return Err(shape),
         (None, Some(Value::String(m)), Some(Value::Array(list))) if !m.is_empty() && pj::printable(m) && !m.contains(' ') && !list.is_empty() && list.len() <= 9 && list.iter().all(|x| x.as_str().is_some_and(host_port_ok)) => {
             out.insert("sentinel_master".into(), Value::from(m.clone()));
             out.insert("sentinel_addresses".into(), Value::Array(list.clone()));
@@ -333,6 +370,28 @@ pub struct Nodes {
     signer: Option<NodeSigner>,
     codes: IndexMap<String, Code>,
     pub(super) nodes: IndexMap<String, Node>,
+    /// SC-1d: relay.json `azure`: the ARM client (the controller's adapter and the join lookup) and the IMDS trust.
+    pub(super) azure: Option<Arc<crate::capacity_azure::Arm>>,
+    attest: Option<Attest>,
+    /// Automatic joins (2.3): nonces handed out (in memory, single use, NONCE_TTL) and the instances that joined
+    /// (vmId -> {node, at}, kept: each instance identity joins once).
+    nonces: IndexMap<String, Nonce>,
+    instances: IndexMap<String, Value>,
+}
+
+/// What an attested join checks with: the IMDS signer's trust and the ARM lookup.
+#[derive(Clone)]
+pub struct Attest {
+    pub trust: crate::capacity_azure::Trust,
+    pub lookup: Arc<dyn crate::capacity_azure::VmLookup>,
+}
+
+#[derive(Clone, Debug)]
+struct Nonce {
+    role: String,
+    region: String,
+    spki_sha256: String,
+    expires: f64,
 }
 
 impl Nodes {
@@ -351,6 +410,10 @@ impl Nodes {
             signer: None,
             codes: IndexMap::new(),
             nodes: IndexMap::new(),
+            azure: None,
+            attest: None,
+            nonces: IndexMap::new(),
+            instances: IndexMap::new(),
         };
         n.load();
         if n.tag.is_empty() {
@@ -388,6 +451,9 @@ impl Nodes {
                 self.nodes.insert(n.id.clone(), n);
             }
         }
+        for (k, v) in o.get("instances").and_then(Value::as_object).into_iter().flatten() {
+            self.instances.insert(k.clone(), v.clone());
+        }
     }
 
     fn save(&self) {
@@ -397,6 +463,7 @@ impl Nodes {
             ("relay_tag", Value::from(self.tag.clone())),
             ("codes", Value::Object(self.codes.iter().map(|(k, c)| (k.clone(), c.to_value())).collect())),
             ("nodes", Value::Array(self.nodes.values().map(Node::to_value).collect())),
+            ("instances", Value::Object(self.instances.iter().map(|(k, v)| (k.clone(), v.clone())).collect())),
         ]));
         if let Err(e) = crate::meet_tls::write_atomic(path, pj::dumps(&body).as_bytes()) {
             log_warn(&format!("{} cannot be written: {e}", path.display()));
@@ -428,6 +495,66 @@ impl Nodes {
         self.public = s.nodes_public.trim().trim_end_matches('/').to_string();
         self.turn_secret = turn_secret.to_vec();
         self.signer = signer;
+        // SC-1d: relay.json `azure` (the controller's adapter and automatic joins)
+        if !s.azure.is_null() {
+            let a = crate::capacity_azure::Settings::parse(&s.azure)?;
+            let pem = std::fs::read(&a.attest_ca).map_err(|e| format!("relay settings: azure.attest_ca {} does not read: {e}", a.attest_ca))?;
+            let trust = crate::capacity_azure::Trust::from_pem(&pem)?;
+            let arm = Arc::new(crate::capacity_azure::Arm::new(a, Arc::new(crate::capacity_azure::Https::new()?)));
+            self.attest = Some(Attest { trust, lookup: arm.clone() });
+            self.azure = Some(arm);
+        }
+        Ok(())
+    }
+
+    /// Unit tests: automatic joins checked with this trust and lookup.
+    #[cfg(test)]
+    pub(crate) fn test_attest(&mut self, attest: Attest) {
+        self.attest = Some(attest);
+    }
+
+    /// 2.3 automatic join, first step: a single-use nonce for `role` in `region`, bound to the SHA-256 of the
+    /// SubjectPublicKeyInfo the node's certificate request will carry.
+    pub fn nonce(&mut self, role: &str, region: &str, spki_sha256: &str, now: f64) -> R<Obj> {
+        if role == "relay" {
+            return Err(E::Conflict(RELAY_ROLE.into()));
+        }
+        if !ROLES.contains(&role) {
+            return bad("role must be media or turn");
+        }
+        if !region_ok(region) {
+            return bad("region must be 1 to 32 lower-case letters, digits and hyphens");
+        }
+        if spki_sha256.len() != 64 || !spki_sha256.bytes().all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c)) {
+            return bad("spki_sha256 is the lower-case hex SHA-256 of the key's SubjectPublicKeyInfo");
+        }
+        if self.attest.is_none() {
+            return Err(E::Conflict(NO_ATTEST.into()));
+        }
+        self.nonces.retain(|_, n| n.expires > now);
+        if self.nonces.len() >= NONCES_MAX {
+            return Err(E::Status(503, "too many joins at once; try again in a minute".into(), false));
+        }
+        let nonce = loop {
+            // IMDS takes a 10-digit nonce
+            let raw = pj::random_bytes(8);
+            let n = raw.iter().fold(0u64, |a, b| (a << 8) | u64::from(*b)) % 10_000_000_000;
+            let text = format!("{n:010}");
+            if !self.nonces.contains_key(&text) {
+                break text;
+            }
+        };
+        let expires = now + NONCE_TTL;
+        self.nonces.insert(nonce.clone(), Nonce { role: role.into(), region: region.into(), spki_sha256: spki_sha256.into(), expires });
+        Ok(obj([("ok", Value::Bool(true)), ("nonce", Value::from(nonce)), ("expires", Value::from(expires as i64))]))
+    }
+
+    /// The nonce of an automatic join, taken now (single use): given for this role, region and key, in date.
+    fn take_nonce(&mut self, nonce: &str, role: &str, region: &str, spki_sha256: &str, now: f64) -> R<()> {
+        let Some(n) = self.nonces.shift_remove(nonce).filter(|n| n.expires > now && n.role == role && n.region == region) else { return forbidden(NONCE_BAD) };
+        if n.spki_sha256 != spki_sha256 {
+            return forbidden(NONCE_KEY);
+        }
         Ok(())
     }
 
@@ -489,7 +616,7 @@ impl Nodes {
     /// moves the calls whose room that cluster closed or cannot answer for.
     pub fn moving(&self, region: &str, now: f64) -> bool {
         self.nodes.values().any(|n| {
-            let drained = n.state == NodeState::Draining && (now >= n.drain_since + self.drain_max || n.health.as_ref().is_some_and(|h| h.livekit == "stopped"));
+            let drained = n.state == NodeState::Draining && (now >= n.drain_since + self.drain_max_of(n) || n.health.as_ref().is_some_and(|h| h.livekit == "stopped"));
             let lost = n.state == NodeState::Serving && n.health.as_ref().is_some_and(|h| now - h.at > HEALTH_STALE);
             n.region == region && n.role == "media" && (drained || lost)
         })
@@ -515,6 +642,8 @@ impl Nodes {
             changed: now,
             drain_since: 0.0,
             by: "admin@x".into(),
+            instance: String::new(),
+            drain_max: 0.0,
             health: Some(health),
         };
         self.nodes.insert(id.into(), node);
@@ -679,7 +808,7 @@ impl Nodes {
         let answer = obj([
             ("state", Value::from(n.state.name())),
             ("drain", Value::Bool(draining)),
-            ("stop", Value::Bool(draining && now >= n.drain_since + self.drain_max)),
+            ("stop", Value::Bool(draining && now >= n.drain_since + self.drain_max_of(n))),
             ("renew", Value::Bool((n.not_after as f64 - now) < lifetime / 3.0)),
             ("health_every", Value::from(HEALTH_EVERY as i64)),
         ]);
@@ -700,8 +829,14 @@ impl Nodes {
         Ok(n)
     }
 
-    /// 2.2: a serving (or still joining) node starts draining; draining again changes nothing.
-    pub fn drain(&mut self, id: &str, by: &str, now: f64) -> R<Obj> {
+    /// A draining node's limit: its own (an automatic drain) or the relay's `drain_max_s`.
+    fn drain_max_of(&self, n: &Node) -> f64 {
+        if n.drain_max > 0.0 { n.drain_max } else { self.drain_max }
+    }
+
+    /// 2.2: a serving (or still joining) node starts draining, with `max_s` as its limit (None: the relay's
+    /// `drain_max_s`); draining again changes nothing.
+    pub fn drain(&mut self, id: &str, by: &str, max_s: Option<f64>, now: f64) -> R<Obj> {
         let Some(n) = self.nodes.get_mut(id) else { return Err(E::NotFound(UNKNOWN_NODE.into())) };
         match n.state {
             NodeState::Removed => return Err(E::Conflict(NODE_REMOVED.into())),
@@ -709,13 +844,14 @@ impl Nodes {
             NodeState::Joining | NodeState::Serving => {
                 n.state = NodeState::Draining;
                 n.drain_since = now;
+                n.drain_max = max_s.map_or(0.0, |s| s.clamp(DRAIN_MAX_RANGE.0, DRAIN_MAX_RANGE.1));
                 n.changed = now;
                 log_info(&format!("node draining id={id} role={} region={} by={by}", n.role, n.region));
                 self.save();
             }
         }
         let n = &self.nodes[id];
-        Ok(obj([("ok", Value::Bool(true)), ("node", Value::from(id)), ("state", Value::from(n.state.name())), ("drain_since", f(n.drain_since)), ("drain_max_s", f(self.drain_max))]))
+        Ok(obj([("ok", Value::Bool(true)), ("node", Value::from(id)), ("state", Value::from(n.state.name())), ("drain_since", f(n.drain_since)), ("drain_max_s", f(self.drain_max_of(n)))]))
     }
 
     /// Before a removal: the node, which must be draining or never have served; Ok is its serial.
@@ -741,10 +877,13 @@ impl Nodes {
 
     /// Used or expired codes and removed nodes past KEEP_S go.
     fn prune(&mut self, now: f64) {
-        let before = (self.codes.len(), self.nodes.len());
+        let before = (self.codes.len(), self.nodes.len(), self.instances.len());
         self.codes.retain(|_, c| now - c.expires.max(c.used) < KEEP_S);
         self.nodes.retain(|_, n| n.state != NodeState::Removed || now - n.changed < KEEP_S);
-        if before != (self.codes.len(), self.nodes.len()) {
+        // a joined instance stays consumed while its node is kept (Azure never gives a vmId twice)
+        let nodes = &self.nodes;
+        self.instances.retain(|_, v| v.get("node").and_then(Value::as_str).is_some_and(|n| nodes.contains_key(n)) || now - v.get("at").and_then(Value::as_f64).unwrap_or(0.0) < KEEP_S);
+        if before != (self.codes.len(), self.nodes.len(), self.instances.len()) {
             self.save();
         }
     }
@@ -827,7 +966,16 @@ impl Hub {
 
     /// `POST /v1/nodes/join {code, role, region, csr_pem, address}` on the nodes port (no client certificate).
     pub fn nodes_join(&self, body: &Obj, from: &str) -> R<Obj> {
-        let code = field(body, "code", 64)?;
+        // SC-1d (2.3): an automatic join carries the instance attestation in place of a code
+        let attestation = body.get("attestation");
+        let code = if attestation.is_some() {
+            if body.contains_key("code") {
+                return bad("a join carries a code or an attestation, not both");
+            }
+            String::new()
+        } else {
+            field(body, "code", 64)?
+        };
         let role = field(body, "role", 16)?;
         let region = field(body, "region", 32)?;
         let address = field(body, "address", 300)?;
@@ -849,11 +997,23 @@ impl Hub {
         }
         let csr = load_csr(body.get("csr_pem"))?;
         let now = pj::now();
-        let (sha, id, signer) = {
-            let mut st = self.st.lock();
-            let Some(signer) = st.nodes.signer.clone() else { return Err(E::Conflict(NO_SIGNER.into())) };
-            let (sha, id) = st.nodes.reserve(&code, &role, &region, now)?;
-            (sha, id, signer)
+        let Some(signer) = self.st.lock().nodes.signer.clone() else { return Err(E::Conflict(NO_SIGNER.into())) };
+        // the code's hash (an attested join: the hash of its instance identity, so the signer's ledger also makes one
+        // certificate per instance), the node id, who it is by, and the cloud instance
+        let (sha, id, by, instance, vm_id) = match attestation {
+            Some(att) => match self.nodes_attested(att, &role, &region, &csr.spki, now) {
+                Ok((id, vm_id, instance)) => (crate::codec::sha256_hex(format!("azure-vm:{vm_id}").as_bytes()), id, format!("azure:{vm_id}"), instance, vm_id),
+                Err(e) => {
+                    log_info(&format!("node join refused role={role} region={region} from={from} why={}", m::kv(&e.message())));
+                    return Err(e);
+                }
+            },
+            None => {
+                let mut st = self.st.lock();
+                let (sha, id) = st.nodes.reserve(&code, &role, &region, now)?;
+                let by = st.nodes.codes.get(&sha).map(|c| c.by.clone()).unwrap_or_default();
+                (sha, id, by, String::new(), String::new())
+            }
         };
         let ask = obj([
             ("csr_pem", Value::from(pj::str_or(body.get("csr_pem")))),
@@ -866,7 +1026,14 @@ impl Hub {
         let answer = match signer("sign_node", &ask) {
             Ok(a) => a,
             Err(e) => {
-                self.st.lock().nodes.release(&sha);
+                let mut st = self.st.lock();
+                if vm_id.is_empty() {
+                    st.nodes.release(&sha);
+                } else {
+                    st.nodes.instances.shift_remove(&vm_id);
+                    st.nodes.save();
+                }
+                drop(st);
                 log_info(&format!("node join refused id={id} role={role} region={region} from={from} why=signer"));
                 return Err(match e {
                     SignerErr::Down(_) => E::Status(503, SIGNER_DOWN.into(), false),
@@ -876,7 +1043,6 @@ impl Hub {
         };
         let mut st = self.st.lock();
         let (cert_pem, chain_pem, serial, not_before, not_after) = st.nodes.check_issued(&answer, &csr.spki, &id, &role, &region, now as i64)?;
-        let by = st.nodes.codes.get(&sha).map(|c| c.by.clone()).unwrap_or_default();
         st.nodes.nodes.insert(
             id.clone(),
             Node {
@@ -894,6 +1060,8 @@ impl Hub {
                 changed: now,
                 drain_since: 0.0,
                 by,
+                instance,
+                drain_max: 0.0,
                 health: None,
             },
         );
@@ -968,7 +1136,112 @@ impl Hub {
     /// 2.2 drain (the console after a step-up, or a relay admin on the nodes port).
     pub fn nodes_drain(&self, id: &str, by: &str) -> R<Obj> {
         let now = pj::now();
-        self.st.lock().nodes.drain(id, by, now)
+        self.st.lock().nodes.drain(id, by, None, now)
+    }
+
+    /// SC-1d: the controller's drain, with the automatic limit (2.2: 30 min).
+    pub fn nodes_drain_for(&self, id: &str, by: &str, max_s: f64) -> R<Obj> {
+        let now = pj::now();
+        self.st.lock().nodes.drain(id, by, Some(max_s), now)
+    }
+
+    /// SC-1d (2.3): `POST /v1/nodes/nonce {role, region, spki_sha256}` on the nodes port (no client certificate).
+    pub fn nodes_nonce(&self, body: &Obj) -> R<Obj> {
+        let role = field(body, "role", 16)?;
+        let region = field(body, "region", 32)?;
+        let spki = field(body, "spki_sha256", 64)?;
+        self.st.lock().nodes.nonce(&role, &region, &spki, pj::now())
+    }
+
+    /// SC-1d (2.3, P2): an automatic join's attestation `{provider: "azure", nonce, document}`: the nonce (single use,
+    /// for this role, region and the CSR's key), the IMDS document (signed by Azure, bound to the nonce), the policy's
+    /// subscription, and the instance looked up through ARM in the policy's scale set for `role`: in its location,
+    /// running, provisioned and never joined before. Ok is (node id, vmId, the instance's resource id), the instance
+    /// consumed. The ARM lookup runs with the lock released.
+    fn nodes_attested(&self, att: &Value, role: &str, region: &str, spki: &[u8], now: f64) -> R<(String, String, String)> {
+        let shape = "attestation must be {provider: \"azure\", nonce, document}";
+        let a = att.as_object().ok_or_else(|| E::Bad(shape.into()))?;
+        if a.len() != 3 || a.get("provider").and_then(Value::as_str) != Some("azure") {
+            return bad(shape);
+        }
+        let (Some(nonce), Some(document)) = (a.get("nonce").and_then(Value::as_str), a.get("document").and_then(Value::as_str)) else { return bad(shape) };
+        let (attest, policy) = {
+            let mut st = self.st.lock();
+            st.nodes.take_nonce(nonce, role, region, &crate::codec::sha256_hex(spki), now)?;
+            let Some(attest) = st.nodes.attest.clone() else { return Err(E::Conflict(NO_ATTEST.into())) };
+            (attest, st.cp_current(now))
+        };
+        let doc = crate::capacity_azure::verify_document(document, nonce, &attest.trust, now as i64).map_err(E::Forbidden)?;
+        let r = policy.as_ref().and_then(|p| p.regions.get(region)).ok_or_else(|| E::Forbidden(format!("the capacity policy names no region {region}")))?;
+        let azure = r.azure().ok_or_else(|| E::Forbidden(format!("the capacity policy names no Azure provider in {region}")))?;
+        let set = r.scale_set(role).ok_or_else(|| E::Forbidden(format!("the capacity policy names no {role} scale set in {region}")))?;
+        if !doc.subscription.eq_ignore_ascii_case(&azure.subscription) {
+            return forbidden(WRONG_SUBSCRIPTION);
+        }
+        if self.st.lock().nodes.instances.contains_key(&doc.vm_id) {
+            return forbidden(INSTANCE_USED);
+        }
+        let vm = attest
+            .lookup
+            .find_vm(set, &doc.vm_id)
+            .map_err(|e| {
+                let (crate::capacity_controller::ProviderError::Denied(w) | crate::capacity_controller::ProviderError::Failed(w)) = e;
+                E::Status(503, format!("the instance cannot be looked up in Azure ({w}); try again"), false)
+            })?
+            .ok_or_else(|| E::Forbidden(NOT_IN_SCALE_SET.into()))?;
+        if vm.location.to_lowercase().replace(' ', "") != azure.location {
+            return forbidden(WRONG_LOCATION);
+        }
+        if !vm.running || !vm.provisioned {
+            return forbidden(NOT_RUNNING);
+        }
+        let mut st = self.st.lock();
+        if st.nodes.instances.contains_key(&doc.vm_id) {
+            return forbidden(INSTANCE_USED);
+        }
+        if st.nodes.nodes.len() >= NODES_MAX {
+            return Err(E::Conflict("this relay holds the most nodes it can; remove some first".into()));
+        }
+        let id = format!("nd-{}", pj::token_hex(6));
+        st.nodes.instances.insert(doc.vm_id.clone(), Value::Object(obj([("node", Value::from(id.clone())), ("at", f(now)), ("instance", Value::from(vm.id.clone()))])));
+        st.nodes.save();
+        Ok((id, doc.vm_id, vm.id))
+    }
+
+    /// SC-1d: the ARM client of relay.json `azure` (the controller's adapter), if any.
+    pub fn nodes_azure(&self) -> Option<Arc<crate::capacity_azure::Arm>> {
+        self.st.lock().nodes.azure.clone()
+    }
+
+    /// Unit tests: the controller's adapter goes through this ARM client.
+    #[cfg(test)]
+    pub(crate) fn nodes_test_azure(&self, arm: Arc<crate::capacity_azure::Arm>) {
+        self.st.lock().nodes.azure = Some(arm);
+    }
+
+    /// SC-1d (3.1): the controller's rows: every node that is not removed, with its load, rooms (or allocations) and
+    /// cloud instance.
+    pub fn nodes_controller_rows(&self) -> Vec<crate::capacity_controller::Row> {
+        let now = pj::now();
+        let st = self.st.lock();
+        st.nodes
+            .nodes
+            .values()
+            .filter(|n| n.state != NodeState::Removed)
+            .map(|n| {
+                let fresh = n.health.as_ref().filter(|h| now - h.at <= HEALTH_STALE);
+                crate::capacity_controller::Row {
+                    id: n.id.clone(),
+                    role: n.role.clone(),
+                    region: n.region.clone(),
+                    state: n.state.name().into(),
+                    load: fresh.map(|_| n.load()),
+                    rooms: fresh.map(|h| if n.role == "media" { h.rooms } else { h.allocations }),
+                    instance: n.instance.clone(),
+                    stopped: n.health.as_ref().is_some_and(|h| h.livekit == "stopped"),
+                }
+            })
+            .collect()
     }
 
     /// 2.2 remove: a draining (or never served) node's certificate is revoked by the certificate server, then the
@@ -1138,6 +1411,7 @@ fn route(hub: &Hub, method: &str, path: &str, der: Option<&[u8]>, body: &Obj, fr
     let tail = path.strip_prefix("/v1/nodes/");
     Some(match (method, path) {
         ("POST", "/v1/nodes/join") => hub.nodes_join(body, from),
+        ("POST", "/v1/nodes/nonce") => hub.nodes_nonce(body),
         ("POST", "/v1/nodes/health") => node_cert().and_then(|c| hub.nodes_health(&c, body)),
         ("POST", "/v1/nodes/renew") => node_cert().and_then(|c| hub.nodes_renew(&c, body)),
         ("GET", "/v1/nodes") => admin().map(|_| hub.nodes_view()),
@@ -1497,6 +1771,159 @@ mod tests {
         assert_eq!(route(&l.hub, "GET", "/v1/nodes", Some(&other), &empty, "x").map(refusal), Some("only a relay admin's device can do that".to_string()));
     }
 
+    /// SC-1d: a fake ARM lookup holding one instance of one scale set (and counting the lookups).
+    struct Lookup {
+        set: String,
+        vm: Mutex<crate::capacity_azure::Vm>,
+        calls: Mutex<usize>,
+    }
+
+    impl crate::capacity_azure::VmLookup for Lookup {
+        fn find_vm(&self, scale_set: &str, vm_id: &str) -> Result<Option<crate::capacity_azure::Vm>, crate::capacity_controller::ProviderError> {
+            *self.calls.lock() += 1;
+            let vm = self.vm.lock().clone();
+            Ok((scale_set.eq_ignore_ascii_case(&self.set) && vm.vm_id == vm_id).then_some(vm))
+        }
+    }
+
+    /// A relay holding the contract's example capacity policy (us-east automatic on Azure), taking automatic joins
+    /// checked with a test CA standing in for Azure's IMDS signer.
+    fn attested_lab() -> (Lab, crate::capacity_azure::tests::AzureCa, Arc<Lookup>) {
+        use crate::capacity_policy::tests as cp;
+        let (l, _) = lab();
+        let now = pj::now() as i64;
+        let r = cp::root();
+        let v = crate::capacity_policy::verify(&cp::signed(&r, &cp::example(now)), &r.cert, &r.signer_policy, None, "", now as f64).unwrap();
+        let az = crate::capacity_azure::tests::AzureCa::new();
+        let set = cp::scale_set("lucid-media-us-east");
+        let vm = crate::capacity_azure::Vm { id: format!("{set}/virtualMachines/3"), instance_id: "3".into(), vm_id: crate::capacity_azure::tests::VM.into(), location: "eastus".into(), running: true, provisioned: true };
+        let lookup = Arc::new(Lookup { set, vm: Mutex::new(vm), calls: Mutex::new(0) });
+        {
+            let mut st = l.hub.st.lock();
+            st.cp_test_hold(v);
+            st.nodes.test_attest(Attest { trust: az.trust(), lookup: lookup.clone() });
+        }
+        (l, az, lookup)
+    }
+
+    /// A nonce for `key` and the IMDS document for it, as the node agent fetches them.
+    fn attestation(l: &Lab, az: &crate::capacity_azure::tests::AzureCa, key: &Key, vm: &str, sub: &str) -> (String, String) {
+        let spki = crate::codec::sha256_hex(&key.spki);
+        let n = l.hub.nodes_nonce(json!({"role": "media", "region": "us-east", "spki_sha256": spki}).as_object().unwrap()).unwrap();
+        let nonce = pj::s(&n, "nonce");
+        assert!(nonce.len() == 10 && nonce.bytes().all(|c| c.is_ascii_digit()), "IMDS takes a 10-digit nonce");
+        let doc = az.document(&crate::capacity_azure::tests::doc(&nonce, vm, sub, pj::now() as i64));
+        (nonce, doc)
+    }
+
+    fn attested_body(nonce: &str, doc: &str, key: &Key) -> Obj {
+        json!({"attestation": {"provider": "azure", "nonce": nonce, "document": doc}, "role": "media", "region": "us-east", "address": "wss://m9.acme.test:7443", "csr_pem": csr_pem(key)}).as_object().unwrap().clone()
+    }
+
+    #[test]
+    fn an_attested_instance_joins_once_and_serves() {
+        use crate::capacity_azure::tests::VM;
+        use crate::capacity_policy::tests::SUB;
+        let (l, az, lookup) = attested_lab();
+        let key = Key::new();
+        let (nonce, doc) = attestation(&l, &az, &key, VM, SUB);
+        let joined = l.hub.nodes_join(&attested_body(&nonce, &doc, &key), "198.51.100.9").unwrap();
+        let id = pj::s(&joined, "node");
+        assert_eq!((pj::s(&joined, "state"), joined["media"]["redis"]["address"].as_str()), ("joining".into(), Some("10.0.0.5:6379")));
+        let cert = cert_of(&joined);
+        assert_eq!(cert.spki, key.spki, "the certificate is for the key the nonce was bound to");
+        // the signer's ledger sees the instance identity, never a code
+        let (op, asked) = l.calls.lock().last().cloned().unwrap();
+        assert_eq!((op.as_str(), pj::s(&asked, "code_sha256")), ("sign_node", crate::codec::sha256_hex(format!("azure-vm:{VM}").as_bytes())));
+        {
+            let st = l.hub.st.lock();
+            let n = st.nodes.get(&id).unwrap();
+            assert_eq!((n.instance.as_str(), n.by.as_str()), (format!("{}/virtualMachines/3", crate::capacity_policy::tests::scale_set("lucid-media-us-east")).as_str(), format!("azure:{VM}").as_str()));
+        }
+        // it serves after its first report, like any node
+        assert_eq!(pj::s(&l.hub.nodes_health(&cert, &Obj::new()).unwrap(), "state"), "serving");
+        let rows = l.hub.nodes_controller_rows();
+        assert!(rows.iter().any(|r| r.id == id && r.state == "serving" && r.instance.ends_with("/virtualMachines/3")));
+        // the same instance again, with a fresh nonce and key: refused (each instance identity is consumed once)
+        let again = Key::new();
+        let (nonce, doc) = attestation(&l, &az, &again, VM, SUB);
+        assert_eq!(refusal(l.hub.nodes_join(&attested_body(&nonce, &doc, &again), "x")), INSTANCE_USED);
+        // a used nonce does not work twice
+        let (nonce, doc) = attestation(&l, &az, &again, VM, SUB);
+        refusal(l.hub.nodes_join(&attested_body(&nonce, &doc, &again), "x"));
+        assert_eq!(refusal(l.hub.nodes_join(&attested_body(&nonce, &doc, &again), "x")), NONCE_BAD);
+        assert_eq!(*lookup.calls.lock(), 1, "a consumed instance is refused before ARM is asked");
+    }
+
+    #[test]
+    fn attested_joins_are_refused_for_nonce_key_subscription_scale_set_and_power_state() {
+        use crate::capacity_azure::tests::VM;
+        use crate::capacity_policy::tests::SUB;
+        let (l, az, lookup) = attested_lab();
+        let key = Key::new();
+        // a document for another nonce
+        let (nonce, _) = attestation(&l, &az, &key, VM, SUB);
+        let other = az.document(&crate::capacity_azure::tests::doc("0000000001", VM, SUB, pj::now() as i64));
+        assert_eq!(refusal(l.hub.nodes_join(&attested_body(&nonce, &other, &key), "x")), crate::capacity_azure::WRONG_NONCE);
+        // a nonce given for another key: the CSR's key must be the one the nonce was bound to
+        let (nonce, doc) = attestation(&l, &az, &key, VM, SUB);
+        assert_eq!(refusal(l.hub.nodes_join(&attested_body(&nonce, &doc, &Key::new()), "x")), NONCE_KEY);
+        // a document not signed by Azure (a CA the relay does not trust)
+        let (nonce, _) = attestation(&l, &az, &key, VM, SUB);
+        let forged = crate::capacity_azure::tests::AzureCa::new().document(&crate::capacity_azure::tests::doc(&nonce, VM, SUB, pj::now() as i64));
+        assert_eq!(refusal(l.hub.nodes_join(&attested_body(&nonce, &forged, &key), "x")), crate::capacity_azure::NOT_AZURE);
+        // an instance of another subscription
+        let (nonce, doc) = attestation(&l, &az, &key, VM, "99999999-0000-4000-8000-000000000000");
+        assert_eq!(refusal(l.hub.nodes_join(&attested_body(&nonce, &doc, &key), "x")), WRONG_SUBSCRIPTION);
+        // an instance that is not in the policy's scale set
+        let (nonce, doc) = attestation(&l, &az, &key, "bbbbbbbb-0000-4000-8000-00000000abcd", SUB);
+        assert_eq!(refusal(l.hub.nodes_join(&attested_body(&nonce, &doc, &key), "x")), NOT_IN_SCALE_SET);
+        // stopped, then in another location
+        lookup.vm.lock().running = false;
+        let (nonce, doc) = attestation(&l, &az, &key, VM, SUB);
+        assert_eq!(refusal(l.hub.nodes_join(&attested_body(&nonce, &doc, &key), "x")), NOT_RUNNING);
+        lookup.vm.lock().running = true;
+        lookup.vm.lock().location = "westeurope".into();
+        let (nonce, doc) = attestation(&l, &az, &key, VM, SUB);
+        assert_eq!(refusal(l.hub.nodes_join(&attested_body(&nonce, &doc, &key), "x")), WRONG_LOCATION);
+        // nothing joined, nothing consumed, the signer never asked
+        assert!(l.hub.st.lock().nodes.nodes.is_empty() && l.hub.st.lock().nodes.instances.is_empty());
+        assert!(l.calls.lock().is_empty());
+        // a region the policy does not name for Azure, a relay role, and a join with both a code and an attestation
+        let spki = crate::codec::sha256_hex(&key.spki);
+        let (nonce, doc) = {
+            let n = l.hub.nodes_nonce(json!({"role": "media", "region": "eu-onprem", "spki_sha256": spki}).as_object().unwrap()).unwrap();
+            let nonce = pj::s(&n, "nonce");
+            let d = az.document(&crate::capacity_azure::tests::doc(&nonce, VM, SUB, pj::now() as i64));
+            (nonce, d)
+        };
+        let mut body = attested_body(&nonce, &doc, &key);
+        body.insert("region".into(), json!("eu-onprem"));
+        assert_eq!(refusal(l.hub.nodes_join(&body, "x")), "the capacity policy names no Azure provider in eu-onprem");
+        assert_eq!(refusal(l.hub.nodes_nonce(json!({"role": "relay", "region": "us-east", "spki_sha256": spki}).as_object().unwrap())), RELAY_ROLE);
+        let mut both = attested_body("0", "x", &key);
+        both.insert("code".into(), json!("lj1-00"));
+        assert_eq!(refusal(l.hub.nodes_join(&both, "x")), "a join carries a code or an attestation, not both");
+        // a relay without relay.json azure gives no nonce
+        let (plain, _) = lab();
+        assert_eq!(refusal(plain.hub.nodes_nonce(json!({"role": "media", "region": "us-east", "spki_sha256": spki}).as_object().unwrap())), NO_ATTEST);
+    }
+
+    #[test]
+    fn an_automatic_drain_uses_its_own_limit() {
+        let (l, _) = lab();
+        let (m1, c1) = serving(&l, "media", "us-east", "wss://m1.acme.test", json!({}));
+        l.hub.nodes_drain_for(&m1, "capacity-controller", 1800.0).unwrap();
+        assert_eq!(l.hub.st.lock().nodes.get(&m1).unwrap().drain_max, 1800.0);
+        l.hub.st.lock().nodes.nodes.get_mut(&m1).unwrap().drain_since -= 1801.0;
+        let a = l.hub.nodes_health(&c1, json!({"livekit": "draining"}).as_object().unwrap()).unwrap();
+        assert_eq!(a["stop"].as_bool(), Some(true), "30 min, not the relay's 4 h");
+        let (m2, c2) = serving(&l, "media", "us-east", "wss://m2.acme.test", json!({}));
+        l.hub.nodes_drain(&m2, "admin@x").unwrap();
+        l.hub.st.lock().nodes.nodes.get_mut(&m2).unwrap().drain_since -= 1801.0;
+        assert_eq!(l.hub.nodes_health(&c2, json!({"livekit": "draining"}).as_object().unwrap()).unwrap()["stop"].as_bool(), Some(false));
+    }
+
     #[test]
     fn media_pool_settings_are_checked_at_start() {
         let d = crate::meet_tls::testpki::dir("pools");
@@ -1504,6 +1931,12 @@ mod tests {
         std::fs::write(&pw, "s3cret\n").unwrap();
         let ok = redis_of("us-east", &json!({"address": "10.0.0.5:6379", "password_file": pw.to_string_lossy()})).unwrap();
         assert_eq!(Value::Object(ok), json!({"address": "10.0.0.5:6379", "password": "s3cret"}));
+        // SC-1d (P26): a managed Redis that answers TLS only
+        let managed = redis_of("us-east", &json!({"address": "lucid.redis.cache.windows.net:6380", "tls": true})).unwrap();
+        assert_eq!(Value::Object(managed), json!({"address": "lucid.redis.cache.windows.net:6380", "tls": true}));
+        assert_eq!(Value::Object(redis_of("us-east", &json!({"address": "h:1", "tls": false})).unwrap()), json!({"address": "h:1"}));
+        assert!(redis_of("us-east", &json!({"address": "h:1", "tls": "yes"})).is_err());
+        assert!(redis_of("eu", &json!({"sentinel_master": "m", "sentinel_addresses": ["h:2"], "tls": true})).is_err());
         let sentinel = redis_of("eu", &json!({"sentinel_master": "lucid-eu", "sentinel_addresses": ["10.1.0.1:26379", "10.1.0.2:26379", "10.1.0.3:26379"]})).unwrap();
         assert_eq!(sentinel["sentinel_addresses"].as_array().unwrap().len(), 3);
         for bad in [json!({}), json!({"address": "nohost"}), json!({"address": "h:1", "sentinel_master": "m", "sentinel_addresses": ["h:2"]}), json!({"sentinel_master": "m"}), json!({"address": "h:1", "other": 1}), json!("h:1")] {

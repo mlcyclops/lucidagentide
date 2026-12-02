@@ -442,6 +442,10 @@ pub struct Settings {
     pub drain_max_s: f64,
     pub nodes_port: Value,
     pub nodes_public: String,
+    /// SC-1d: `{tenant, client_id, token_file, attest_ca}` (null = none): the Azure identity the capacity controller
+    /// resizes scale sets with (workload identity federation, no stored secret) and the IMDS signing chain automatic
+    /// joins are checked against. Checked at start (meet_nodes, capacity_azure).
+    pub azure: Value,
     /// PH-1 (docs/phone/contract.md section 2): phone numbers through LiveKit SIP, `{webhook_listen, webhook_from,
     /// lines, outbound_trunk, conference}` (null = off). Kept as relay.json holds it; meet_phone checks it at start.
     pub phone: Value,
@@ -531,8 +535,8 @@ pub struct FcmSettings {
     pub credentials_file: String,
 }
 
-const SETTINGS_FIELDS: [&str; 83] = [
-    "max_connections", "region", "media_pools", "drain_max_s", "nodes_port", "nodes_public",
+const SETTINGS_FIELDS: [&str; 84] = [
+    "max_connections", "region", "media_pools", "drain_max_s", "nodes_port", "nodes_public", "azure",
     "guest_verify_url", "guest_rules", "gov_baseline", "gov_domains", "captioner_principal", "web_port", "web_public", "web_cert", "web_key", "web_sso_url", "web_orgs",
     "host", "port", "cert", "key", "client_ca", "crl", "turn_secret_file", "turn_host", "turn_host_public", "turn_ttl", "stun_urls", "state_dir", "admins", "history_hours", "mail_days", "channel_days", "signer_url", "signer_cert",
     "signer_key", "signer_ca", "files_secret_file", "files_base", "console_sources", "files_power", "min_client", "version_exempt", "recording_enabled", "organizations", "file_max_mb", "files_quota_gb", "guest_port",
@@ -617,6 +621,7 @@ impl Default for Settings {
             drain_max_s: crate::meet_hub::nodes::DRAIN_MAX_DEFAULT,
             nodes_port: Value::from(0),
             nodes_public: String::new(),
+            azure: Value::Null,
             phone: Value::Null,
             bridge_policies: Obj::new(),
             chat_e2ee: Value::from("default"),
@@ -912,6 +917,9 @@ impl Settings {
         }
         if let Some(v) = raw.get("nodes_port") {
             s.nodes_port = v.clone();
+        }
+        if let Some(v) = raw.get("azure") {
+            s.azure = v.clone();
         }
         for (k, slot) in [("guest_port", &mut s.guest_port), ("sfu_threshold", &mut s.sfu_threshold), ("sfu_max", &mut s.sfu_max), ("phone", &mut s.phone), ("chat_e2ee", &mut s.chat_e2ee), ("chat_history_share", &mut s.chat_history_share)] {
             if let Some(v) = raw.get(k) {

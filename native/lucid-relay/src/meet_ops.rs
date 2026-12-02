@@ -1335,6 +1335,30 @@ impl Relay {
         Ok(out)
     }
 
+    /// `POST /v1/org/capacity/sign {session, policy, proof, ts}` (SC-1 2.4): an org admin's device asks the signer
+    /// (`sign_org_capacity` with the caller's certificate). The policy is checked against the license first (6: its
+    /// relay maximums within `relays`), so nothing is signed that the relay would refuse; the signed policy is kept and
+    /// answered `{org, issued, hash, signed}`.
+    pub fn cp_sign(&self, session: &str, who: &Identity, policy: Option<&Value>, proof: Option<&Value>, ts: Option<&Value>) -> R<Obj> {
+        self.hub.check_session(session, who)?;
+        if who.cert_pem.is_empty() {
+            return m::forbidden("sign from one of your devices");
+        }
+        let draft = crate::capacity_policy::check(policy.unwrap_or(&Value::Null)).map_err(|e| E::Bad(e.to_string()))?;
+        let (relays, edition) = self.hub.cp_license()?;
+        crate::capacity_policy::check_license(&draft, relays, Some(&edition)).map_err(E::Conflict)?;
+        let body = obj([
+            ("policy", policy.cloned().unwrap_or(Value::Null)),
+            ("proof", Value::from(pj::str_or(proof))),
+            ("ts", proof_ts(ts)),
+            ("cert_pem", Value::from(who.cert_pem.clone())),
+        ]);
+        let answer = self.pc_call("sign_org_capacity", &body)?;
+        let out = self.hub.cp_take(answer.get("signed"))?;
+        log_info(&format!("capacity_policy_signed org={} by={}", pj::s(&out, "org"), who.principal));
+        Ok(out)
+    }
+
     /// `POST /v1/apps/c/renew {csr_pem, proof, ts}`: the signer's `sign_service_renewal` with the caller's
     /// certificate; its answer passes through.
     pub fn pc_apps_renew(&self, who: &Identity, body: &Obj) -> R<Obj> {

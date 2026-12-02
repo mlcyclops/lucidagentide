@@ -1,0 +1,1296 @@
+{
+ "cases": [
+  {
+   "expect": "ok",
+   "held": null,
+   "license": {
+    "edition": "enterprise",
+    "relays": 10
+   },
+   "name": "root_signed",
+   "policy_sha256": "5e7b6e692a89a2f49219155d047fa9d202526875a5a4d35c7a47fc659b3970c4",
+   "signed": {
+    "chain": [],
+    "policy": {
+     "expires": 1796592000,
+     "issued": 1794000000,
+     "org": "acme",
+     "regions": {
+      "eu-onprem": {
+       "media": {
+        "max": 6,
+        "min": 1
+       },
+       "mode": "manual",
+       "relay": {
+        "max": 3,
+        "min": 2
+       },
+       "turn": {
+        "max": 2,
+        "min": 1
+       }
+      },
+      "us-east": {
+       "media": {
+        "max": 12,
+        "min": 2
+       },
+       "mode": "auto",
+       "provider": {
+        "kind": "azure",
+        "location": "eastus",
+        "scale_sets": {
+         "media": "/subscriptions/0b1c2d3e-4f50-6172-8394-a5b6c7d8e9f0/resourceGroups/lucid-rg/providers/Microsoft.Compute/virtualMachineScaleSets/lucid-media-us-east",
+         "turn": "/subscriptions/0b1c2d3e-4f50-6172-8394-a5b6c7d8e9f0/resourceGroups/lucid-rg/providers/Microsoft.Compute/virtualMachineScaleSets/lucid-turn-us-east"
+        },
+        "subscription": "0b1c2d3e-4f50-6172-8394-a5b6c7d8e9f0"
+       },
+       "relay": {
+        "max": 4,
+        "min": 2
+       },
+       "turn": {
+        "max": 4,
+        "min": 1
+       }
+      }
+     },
+     "v": 1
+    },
+    "sig": "MEQCIFQTbJ81VTOkt4llVhGV08G5HgtDpEe8J4NQtGBPIl1EAiA7Rp1wHq5dlhiPM3b/vCND1H9RbbXMhPHrebUXxfPYPA=="
+   },
+   "signer_policy": {
+    "admins": [
+     "ann@acme.com"
+    ],
+    "auto_enroll_device_origin": true,
+    "auto_renew": true,
+    "enclave": false,
+    "issued": "2026-11-05T21:20:00+00:00",
+    "max_devices": 5,
+    "org_admins": {
+     "acme": [
+      "ann@acme.com"
+     ]
+    },
+    "org_domains": {
+     "acme": [
+      "acme.com"
+     ],
+     "beta": [
+      "beta.com"
+     ]
+    },
+    "policy_sig": "MEUCIQDJN9uuKKrNuLZtd+Tp9n9TYFHxKTR5gTedgbwvmJxwHgIgY3c/011otTgV4BVarso73I5lDTGNUClYqvHvaXMNTUg=",
+    "sso": {},
+    "sso_services": [],
+    "v": 2
+   }
+  },
+  {
+   "expect": "ok",
+   "held": null,
+   "license": {
+    "edition": "enterprise",
+    "relays": 10
+   },
+   "name": "intermediate_signed",
+   "policy_sha256": "5e7b6e692a89a2f49219155d047fa9d202526875a5a4d35c7a47fc659b3970c4",
+   "signed": {
+    "chain": [
+     "-----BEGIN CERTIFICATE-----\nMIIBlTCCATqgAwIBAgICIAEwCgYIKoZIzj0EAwIwKDEWMBQGA1UEAwwNTHVjaWQg\nTWVldCBDQTEOMAwGA1UECgwFTHVjaWQwHhcNMjYxMTA1MjEyMDAwWhcNMjcwMjA0\nMjEyMDAwWjA1MSMwIQYDVQQDDBpMdWNpZCBNZWV0IFNpZ25pbmcgQ0EgODE5MzEO\nMAwGA1UECgwFTHVjaWQwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAAQSZikc9vBe\nhcLPuwgdeqDuBq6ZMXy1CyuT0l4+0o2hhHlIyNQNiQcJvgd/Glmru554XkCNu/80\nsiAL8tG6o0/vo0cwRTASBgNVHRMBAf8ECDAGAQH/AgEAMA4GA1UdDwEB/wQEAwIB\nhjAfBgNVHSMEGDAWgBSDlVwhuPVPkFm4FD862IWkxaTsvDAKBggqhkjOPQQDAgNJ\nADBGAiEA89Xv4Ts1PpQ7VSWJeHHhIlt0u899BOtCZi1A06EiDsYCIQDXiyd6ZHI1\npNbr92+wGwmrZYldH6G0A5Hg5XksJbe/YQ==\n-----END CERTIFICATE-----\n"
+    ],
+    "policy": {
+     "expires": 1796592000,
+     "issued": 1794000000,
+     "org": "acme",
+     "regions": {
+      "eu-onprem": {
+       "media": {
+        "max": 6,
+        "min": 1
+       },
+       "mode": "manual",
+       "relay": {
+        "max": 3,
+        "min": 2
+       },
+       "turn": {
+        "max": 2,
+        "min": 1
+       }
+      },
+      "us-east": {
+       "media": {
+        "max": 12,
+        "min": 2
+       },
+       "mode": "auto",
+       "provider": {
+        "kind": "azure",
+        "location": "eastus",
+        "scale_sets": {
+         "media": "/subscriptions/0b1c2d3e-4f50-6172-8394-a5b6c7d8e9f0/resourceGroups/lucid-rg/providers/Microsoft.Compute/virtualMachineScaleSets/lucid-media-us-east",
+         "turn": "/subscriptions/0b1c2d3e-4f50-6172-8394-a5b6c7d8e9f0/resourceGroups/lucid-rg/providers/Microsoft.Compute/virtualMachineScaleSets/lucid-turn-us-east"
+        },
+        "subscription": "0b1c2d3e-4f50-6172-8394-a5b6c7d8e9f0"
+       },
+       "relay": {
+        "max": 4,
+        "min": 2
+       },
+       "turn": {
+        "max": 4,
+        "min": 1
+       }
+      }
+     },
+     "v": 1
+    },
+    "sig": "MEUCIQCHTyuF/ycENd4Tap3zkiPtTB3f+2/GEAGuPKRt3+ztmQIgX2aBEDpQgBFJci9ioJhicdHeJBSUFm4+NZetsJpiT8w="
+   },
+   "signer_policy": {
+    "admins": [
+     "ann@acme.com"
+    ],
+    "auto_enroll_device_origin": true,
+    "auto_renew": true,
+    "enclave": false,
+    "intermediate_serial": "2001",
+    "issued": "2026-11-05T21:20:00+00:00",
+    "max_devices": 5,
+    "org_admins": {
+     "acme": [
+      "ann@acme.com"
+     ]
+    },
+    "org_domains": {
+     "acme": [
+      "acme.com"
+     ],
+     "beta": [
+      "beta.com"
+     ]
+    },
+    "policy_sig": "MEQCIBpTvf4+O5x1028qNgZmajOSCWFM4QX9pnWsv0HNLI4xAiBnVYyS3B6dO+EguxN5sYLXiJ/28nc7Uxi5fLXG0TjFig==",
+    "sso": {},
+    "sso_services": [],
+    "v": 2
+   }
+  },
+  {
+   "expect": "the capacity policy's signature does not verify",
+   "held": null,
+   "license": {
+    "edition": "enterprise",
+    "relays": 10
+   },
+   "name": "wrong_signer",
+   "signed": {
+    "chain": [],
+    "policy": {
+     "expires": 1796592000,
+     "issued": 1794000000,
+     "org": "acme",
+     "regions": {
+      "eu-onprem": {
+       "media": {
+        "max": 6,
+        "min": 1
+       },
+       "mode": "manual",
+       "relay": {
+        "max": 3,
+        "min": 2
+       },
+       "turn": {
+        "max": 2,
+        "min": 1
+       }
+      },
+      "us-east": {
+       "media": {
+        "max": 12,
+        "min": 2
+       },
+       "mode": "auto",
+       "provider": {
+        "kind": "azure",
+        "location": "eastus",
+        "scale_sets": {
+         "media": "/subscriptions/0b1c2d3e-4f50-6172-8394-a5b6c7d8e9f0/resourceGroups/lucid-rg/providers/Microsoft.Compute/virtualMachineScaleSets/lucid-media-us-east",
+         "turn": "/subscriptions/0b1c2d3e-4f50-6172-8394-a5b6c7d8e9f0/resourceGroups/lucid-rg/providers/Microsoft.Compute/virtualMachineScaleSets/lucid-turn-us-east"
+        },
+        "subscription": "0b1c2d3e-4f50-6172-8394-a5b6c7d8e9f0"
+       },
+       "relay": {
+        "max": 4,
+        "min": 2
+       },
+       "turn": {
+        "max": 4,
+        "min": 1
+       }
+      }
+     },
+     "v": 1
+    },
+    "sig": "MEQCIEPCG4FgmoS1693mUzvTkEexFXk1qxpieBWJ4rlWRa/5AiBYBUBkbXFIX9o27IboySVxmP8X9xIKL5jLrxvig/CM5A=="
+   },
+   "signer_policy": {
+    "admins": [
+     "ann@acme.com"
+    ],
+    "auto_enroll_device_origin": true,
+    "auto_renew": true,
+    "enclave": false,
+    "issued": "2026-11-05T21:20:00+00:00",
+    "max_devices": 5,
+    "org_admins": {
+     "acme": [
+      "ann@acme.com"
+     ]
+    },
+    "org_domains": {
+     "acme": [
+      "acme.com"
+     ],
+     "beta": [
+      "beta.com"
+     ]
+    },
+    "policy_sig": "MEUCIQDJN9uuKKrNuLZtd+Tp9n9TYFHxKTR5gTedgbwvmJxwHgIgY3c/011otTgV4BVarso73I5lDTGNUClYqvHvaXMNTUg=",
+    "sso": {},
+    "sso_services": [],
+    "v": 2
+   }
+  },
+  {
+   "expect": "the capacity policy's signature does not verify",
+   "held": null,
+   "license": {
+    "edition": "enterprise",
+    "relays": 10
+   },
+   "name": "tampered_field",
+   "signed": {
+    "chain": [],
+    "policy": {
+     "expires": 1796592000,
+     "issued": 1794000000,
+     "org": "acme",
+     "regions": {
+      "eu-onprem": {
+       "media": {
+        "max": 6,
+        "min": 1
+       },
+       "mode": "manual",
+       "relay": {
+        "max": 3,
+        "min": 2
+       },
+       "turn": {
+        "max": 2,
+        "min": 1
+       }
+      },
+      "us-east": {
+       "media": {
+        "max": 100,
+        "min": 2
+       },
+       "mode": "auto",
+       "provider": {
+        "kind": "azure",
+        "location": "eastus",
+        "scale_sets": {
+         "media": "/subscriptions/0b1c2d3e-4f50-6172-8394-a5b6c7d8e9f0/resourceGroups/lucid-rg/providers/Microsoft.Compute/virtualMachineScaleSets/lucid-media-us-east",
+         "turn": "/subscriptions/0b1c2d3e-4f50-6172-8394-a5b6c7d8e9f0/resourceGroups/lucid-rg/providers/Microsoft.Compute/virtualMachineScaleSets/lucid-turn-us-east"
+        },
+        "subscription": "0b1c2d3e-4f50-6172-8394-a5b6c7d8e9f0"
+       },
+       "relay": {
+        "max": 4,
+        "min": 2
+       },
+       "turn": {
+        "max": 4,
+        "min": 1
+       }
+      }
+     },
+     "v": 1
+    },
+    "sig": "MEUCIQCkEU5qpfa63dBFhw7IPFf9cOaZcAfmlCa/yebRGS+RpQIgccPk9rn/3u2UAy0aJBpi/L4g4IPYkDLldMsgnzWtc8U="
+   },
+   "signer_policy": {
+    "admins": [
+     "ann@acme.com"
+    ],
+    "auto_enroll_device_origin": true,
+    "auto_renew": true,
+    "enclave": false,
+    "issued": "2026-11-05T21:20:00+00:00",
+    "max_devices": 5,
+    "org_admins": {
+     "acme": [
+      "ann@acme.com"
+     ]
+    },
+    "org_domains": {
+     "acme": [
+      "acme.com"
+     ],
+     "beta": [
+      "beta.com"
+     ]
+    },
+    "policy_sig": "MEUCIQDJN9uuKKrNuLZtd+Tp9n9TYFHxKTR5gTedgbwvmJxwHgIgY3c/011otTgV4BVarso73I5lDTGNUClYqvHvaXMNTUg=",
+    "sso": {},
+    "sso_services": [],
+    "v": 2
+   }
+  },
+  {
+   "expect": "the policy's relay maximums add up to 7, above the 6 relays the license allows",
+   "held": null,
+   "license": {
+    "edition": "enterprise",
+    "relays": 6
+   },
+   "name": "relays_over_license",
+   "signed": {
+    "chain": [],
+    "policy": {
+     "expires": 1796592000,
+     "issued": 1794000000,
+     "org": "acme",
+     "regions": {
+      "eu-onprem": {
+       "media": {
+        "max": 6,
+        "min": 1
+       },
+       "mode": "manual",
+       "relay": {
+        "max": 3,
+        "min": 2
+       },
+       "turn": {
+        "max": 2,
+        "min": 1
+       }
+      },
+      "us-east": {
+       "media": {
+        "max": 12,
+        "min": 2
+       },
+       "mode": "auto",
+       "provider": {
+        "kind": "azure",
+        "location": "eastus",
+        "scale_sets": {
+         "media": "/subscriptions/0b1c2d3e-4f50-6172-8394-a5b6c7d8e9f0/resourceGroups/lucid-rg/providers/Microsoft.Compute/virtualMachineScaleSets/lucid-media-us-east",
+         "turn": "/subscriptions/0b1c2d3e-4f50-6172-8394-a5b6c7d8e9f0/resourceGroups/lucid-rg/providers/Microsoft.Compute/virtualMachineScaleSets/lucid-turn-us-east"
+        },
+        "subscription": "0b1c2d3e-4f50-6172-8394-a5b6c7d8e9f0"
+       },
+       "relay": {
+        "max": 4,
+        "min": 2
+       },
+       "turn": {
+        "max": 4,
+        "min": 1
+       }
+      }
+     },
+     "v": 1
+    },
+    "sig": "MEQCIGOs4Sw78nnSvYyTGCei5xH9JjYwMNOnufci6pbBQ40DAiBEVvdEB2oYMngvdMhYBrn+R8DcHDSSpIsWKkBsB1bA9g=="
+   },
+   "signer_policy": {
+    "admins": [
+     "ann@acme.com"
+    ],
+    "auto_enroll_device_origin": true,
+    "auto_renew": true,
+    "enclave": false,
+    "issued": "2026-11-05T21:20:00+00:00",
+    "max_devices": 5,
+    "org_admins": {
+     "acme": [
+      "ann@acme.com"
+     ]
+    },
+    "org_domains": {
+     "acme": [
+      "acme.com"
+     ],
+     "beta": [
+      "beta.com"
+     ]
+    },
+    "policy_sig": "MEUCIQDJN9uuKKrNuLZtd+Tp9n9TYFHxKTR5gTedgbwvmJxwHgIgY3c/011otTgV4BVarso73I5lDTGNUClYqvHvaXMNTUg=",
+    "sso": {},
+    "sso_services": [],
+    "v": 2
+   }
+  },
+  {
+   "expect": "automatic capacity needs an Enterprise license; set every region to manual",
+   "held": null,
+   "license": {
+    "edition": "standard",
+    "relays": 10
+   },
+   "name": "auto_on_standard",
+   "signed": {
+    "chain": [],
+    "policy": {
+     "expires": 1796592000,
+     "issued": 1794000000,
+     "org": "acme",
+     "regions": {
+      "eu-onprem": {
+       "media": {
+        "max": 6,
+        "min": 1
+       },
+       "mode": "manual",
+       "relay": {
+        "max": 3,
+        "min": 2
+       },
+       "turn": {
+        "max": 2,
+        "min": 1
+       }
+      },
+      "us-east": {
+       "media": {
+        "max": 12,
+        "min": 2
+       },
+       "mode": "auto",
+       "provider": {
+        "kind": "azure",
+        "location": "eastus",
+        "scale_sets": {
+         "media": "/subscriptions/0b1c2d3e-4f50-6172-8394-a5b6c7d8e9f0/resourceGroups/lucid-rg/providers/Microsoft.Compute/virtualMachineScaleSets/lucid-media-us-east",
+         "turn": "/subscriptions/0b1c2d3e-4f50-6172-8394-a5b6c7d8e9f0/resourceGroups/lucid-rg/providers/Microsoft.Compute/virtualMachineScaleSets/lucid-turn-us-east"
+        },
+        "subscription": "0b1c2d3e-4f50-6172-8394-a5b6c7d8e9f0"
+       },
+       "relay": {
+        "max": 4,
+        "min": 2
+       },
+       "turn": {
+        "max": 4,
+        "min": 1
+       }
+      }
+     },
+     "v": 1
+    },
+    "sig": "MEUCIQDjQdFP0ZLhMK3on4APSzCVB028d+igsMzz4ydXgbYGQwIgf80nRj4Q2osGwq/qIWjYl574gSjYwvU4Zi+QOMs8fh4="
+   },
+   "signer_policy": {
+    "admins": [
+     "ann@acme.com"
+    ],
+    "auto_enroll_device_origin": true,
+    "auto_renew": true,
+    "enclave": false,
+    "issued": "2026-11-05T21:20:00+00:00",
+    "max_devices": 5,
+    "org_admins": {
+     "acme": [
+      "ann@acme.com"
+     ]
+    },
+    "org_domains": {
+     "acme": [
+      "acme.com"
+     ],
+     "beta": [
+      "beta.com"
+     ]
+    },
+    "policy_sig": "MEUCIQDJN9uuKKrNuLZtd+Tp9n9TYFHxKTR5gTedgbwvmJxwHgIgY3c/011otTgV4BVarso73I5lDTGNUClYqvHvaXMNTUg=",
+    "sso": {},
+    "sso_services": [],
+    "v": 2
+   }
+  },
+  {
+   "expect": "the capacity policy has expired",
+   "held": null,
+   "license": {
+    "edition": "enterprise",
+    "relays": 10
+   },
+   "name": "expired",
+   "signed": {
+    "chain": [],
+    "policy": {
+     "expires": 1793913600,
+     "issued": 1791408000,
+     "org": "acme",
+     "regions": {
+      "eu-onprem": {
+       "media": {
+        "max": 6,
+        "min": 1
+       },
+       "mode": "manual",
+       "relay": {
+        "max": 3,
+        "min": 2
+       },
+       "turn": {
+        "max": 2,
+        "min": 1
+       }
+      },
+      "us-east": {
+       "media": {
+        "max": 12,
+        "min": 2
+       },
+       "mode": "auto",
+       "provider": {
+        "kind": "azure",
+        "location": "eastus",
+        "scale_sets": {
+         "media": "/subscriptions/0b1c2d3e-4f50-6172-8394-a5b6c7d8e9f0/resourceGroups/lucid-rg/providers/Microsoft.Compute/virtualMachineScaleSets/lucid-media-us-east",
+         "turn": "/subscriptions/0b1c2d3e-4f50-6172-8394-a5b6c7d8e9f0/resourceGroups/lucid-rg/providers/Microsoft.Compute/virtualMachineScaleSets/lucid-turn-us-east"
+        },
+        "subscription": "0b1c2d3e-4f50-6172-8394-a5b6c7d8e9f0"
+       },
+       "relay": {
+        "max": 4,
+        "min": 2
+       },
+       "turn": {
+        "max": 4,
+        "min": 1
+       }
+      }
+     },
+     "v": 1
+    },
+    "sig": "MEUCIF+eR2l/hdU0skJbUye8Ce/6rnLUFx46PuHrekCmkrklAiEAmTrbfjUvOybjRqNW0M1Tk+U79T6Qk9Jvz1HbY7PwWr8="
+   },
+   "signer_policy": {
+    "admins": [
+     "ann@acme.com"
+    ],
+    "auto_enroll_device_origin": true,
+    "auto_renew": true,
+    "enclave": false,
+    "issued": "2026-11-05T21:20:00+00:00",
+    "max_devices": 5,
+    "org_admins": {
+     "acme": [
+      "ann@acme.com"
+     ]
+    },
+    "org_domains": {
+     "acme": [
+      "acme.com"
+     ],
+     "beta": [
+      "beta.com"
+     ]
+    },
+    "policy_sig": "MEUCIQDJN9uuKKrNuLZtd+Tp9n9TYFHxKTR5gTedgbwvmJxwHgIgY3c/011otTgV4BVarso73I5lDTGNUClYqvHvaXMNTUg=",
+    "sso": {},
+    "sso_services": [],
+    "v": 2
+   }
+  },
+  {
+   "expect": "that capacity policy is not newer than the one this relay holds",
+   "held": {
+    "chain": [],
+    "policy": {
+     "expires": 1796592000,
+     "issued": 1794000000,
+     "org": "acme",
+     "regions": {
+      "eu-onprem": {
+       "media": {
+        "max": 6,
+        "min": 1
+       },
+       "mode": "manual",
+       "relay": {
+        "max": 3,
+        "min": 2
+       },
+       "turn": {
+        "max": 2,
+        "min": 1
+       }
+      },
+      "us-east": {
+       "media": {
+        "max": 12,
+        "min": 2
+       },
+       "mode": "auto",
+       "provider": {
+        "kind": "azure",
+        "location": "eastus",
+        "scale_sets": {
+         "media": "/subscriptions/0b1c2d3e-4f50-6172-8394-a5b6c7d8e9f0/resourceGroups/lucid-rg/providers/Microsoft.Compute/virtualMachineScaleSets/lucid-media-us-east",
+         "turn": "/subscriptions/0b1c2d3e-4f50-6172-8394-a5b6c7d8e9f0/resourceGroups/lucid-rg/providers/Microsoft.Compute/virtualMachineScaleSets/lucid-turn-us-east"
+        },
+        "subscription": "0b1c2d3e-4f50-6172-8394-a5b6c7d8e9f0"
+       },
+       "relay": {
+        "max": 4,
+        "min": 2
+       },
+       "turn": {
+        "max": 4,
+        "min": 1
+       }
+      }
+     },
+     "v": 1
+    },
+    "sig": "MEYCIQDAO06TWVZShZyqOrra5wDyxjx+f4QC9xZQUVZI1HWTvQIhAKRFLekw4b5DQnTZsTWPPXuKRFZYfq9lporFX5AogCRO"
+   },
+   "license": {
+    "edition": "enterprise",
+    "relays": 10
+   },
+   "name": "older_issued",
+   "signed": {
+    "chain": [],
+    "policy": {
+     "expires": 1796592000,
+     "issued": 1793999940,
+     "org": "acme",
+     "regions": {
+      "eu-onprem": {
+       "media": {
+        "max": 6,
+        "min": 1
+       },
+       "mode": "manual",
+       "relay": {
+        "max": 3,
+        "min": 2
+       },
+       "turn": {
+        "max": 2,
+        "min": 1
+       }
+      },
+      "us-east": {
+       "media": {
+        "max": 12,
+        "min": 2
+       },
+       "mode": "auto",
+       "provider": {
+        "kind": "azure",
+        "location": "eastus",
+        "scale_sets": {
+         "media": "/subscriptions/0b1c2d3e-4f50-6172-8394-a5b6c7d8e9f0/resourceGroups/lucid-rg/providers/Microsoft.Compute/virtualMachineScaleSets/lucid-media-us-east",
+         "turn": "/subscriptions/0b1c2d3e-4f50-6172-8394-a5b6c7d8e9f0/resourceGroups/lucid-rg/providers/Microsoft.Compute/virtualMachineScaleSets/lucid-turn-us-east"
+        },
+        "subscription": "0b1c2d3e-4f50-6172-8394-a5b6c7d8e9f0"
+       },
+       "relay": {
+        "max": 4,
+        "min": 2
+       },
+       "turn": {
+        "max": 4,
+        "min": 1
+       }
+      }
+     },
+     "v": 1
+    },
+    "sig": "MEUCIQCJVCOL+PD+TtswrooW4zelczI3U/b+0NsL7AmJ1tWNyAIgMeGwbQh0icY6ZmwKkQBa082rfJS6GzwGS4AHWN4bW/M="
+   },
+   "signer_policy": {
+    "admins": [
+     "ann@acme.com"
+    ],
+    "auto_enroll_device_origin": true,
+    "auto_renew": true,
+    "enclave": false,
+    "issued": "2026-11-05T21:20:00+00:00",
+    "max_devices": 5,
+    "org_admins": {
+     "acme": [
+      "ann@acme.com"
+     ]
+    },
+    "org_domains": {
+     "acme": [
+      "acme.com"
+     ],
+     "beta": [
+      "beta.com"
+     ]
+    },
+    "policy_sig": "MEUCIQDJN9uuKKrNuLZtd+Tp9n9TYFHxKTR5gTedgbwvmJxwHgIgY3c/011otTgV4BVarso73I5lDTGNUClYqvHvaXMNTUg=",
+    "sso": {},
+    "sso_services": [],
+    "v": 2
+   }
+  },
+  {
+   "expect": "ok",
+   "held": {
+    "chain": [],
+    "policy": {
+     "expires": 1796592000,
+     "issued": 1794000000,
+     "org": "acme",
+     "regions": {
+      "eu-onprem": {
+       "media": {
+        "max": 6,
+        "min": 1
+       },
+       "mode": "manual",
+       "relay": {
+        "max": 3,
+        "min": 2
+       },
+       "turn": {
+        "max": 2,
+        "min": 1
+       }
+      },
+      "us-east": {
+       "media": {
+        "max": 12,
+        "min": 2
+       },
+       "mode": "auto",
+       "provider": {
+        "kind": "azure",
+        "location": "eastus",
+        "scale_sets": {
+         "media": "/subscriptions/0b1c2d3e-4f50-6172-8394-a5b6c7d8e9f0/resourceGroups/lucid-rg/providers/Microsoft.Compute/virtualMachineScaleSets/lucid-media-us-east",
+         "turn": "/subscriptions/0b1c2d3e-4f50-6172-8394-a5b6c7d8e9f0/resourceGroups/lucid-rg/providers/Microsoft.Compute/virtualMachineScaleSets/lucid-turn-us-east"
+        },
+        "subscription": "0b1c2d3e-4f50-6172-8394-a5b6c7d8e9f0"
+       },
+       "relay": {
+        "max": 4,
+        "min": 2
+       },
+       "turn": {
+        "max": 4,
+        "min": 1
+       }
+      }
+     },
+     "v": 1
+    },
+    "sig": "MEYCIQDAO06TWVZShZyqOrra5wDyxjx+f4QC9xZQUVZI1HWTvQIhAKRFLekw4b5DQnTZsTWPPXuKRFZYfq9lporFX5AogCRO"
+   },
+   "license": {
+    "edition": "enterprise",
+    "relays": 10
+   },
+   "name": "newer_issued",
+   "policy_sha256": "f9af1615e7c9f0f1ffab918d6a24d88b0bd49ceccb2a0d8744ad63476a34763a",
+   "signed": {
+    "chain": [],
+    "policy": {
+     "expires": 1796592000,
+     "issued": 1794000060,
+     "org": "acme",
+     "regions": {
+      "eu-onprem": {
+       "media": {
+        "max": 6,
+        "min": 1
+       },
+       "mode": "manual",
+       "relay": {
+        "max": 3,
+        "min": 2
+       },
+       "turn": {
+        "max": 2,
+        "min": 1
+       }
+      },
+      "us-east": {
+       "media": {
+        "max": 12,
+        "min": 2
+       },
+       "mode": "auto",
+       "provider": {
+        "kind": "azure",
+        "location": "eastus",
+        "scale_sets": {
+         "media": "/subscriptions/0b1c2d3e-4f50-6172-8394-a5b6c7d8e9f0/resourceGroups/lucid-rg/providers/Microsoft.Compute/virtualMachineScaleSets/lucid-media-us-east",
+         "turn": "/subscriptions/0b1c2d3e-4f50-6172-8394-a5b6c7d8e9f0/resourceGroups/lucid-rg/providers/Microsoft.Compute/virtualMachineScaleSets/lucid-turn-us-east"
+        },
+        "subscription": "0b1c2d3e-4f50-6172-8394-a5b6c7d8e9f0"
+       },
+       "relay": {
+        "max": 4,
+        "min": 2
+       },
+       "turn": {
+        "max": 4,
+        "min": 1
+       }
+      }
+     },
+     "v": 1
+    },
+    "sig": "MEQCIGKidxexDvfxlc97THZwohAr4JT4G81eKoSL8HCVvRbCAiBrnkmb1QcJqegZAMun+efZF7o5DFGkijdi7FCjRAOV3w=="
+   },
+   "signer_policy": {
+    "admins": [
+     "ann@acme.com"
+    ],
+    "auto_enroll_device_origin": true,
+    "auto_renew": true,
+    "enclave": false,
+    "issued": "2026-11-05T21:20:00+00:00",
+    "max_devices": 5,
+    "org_admins": {
+     "acme": [
+      "ann@acme.com"
+     ]
+    },
+    "org_domains": {
+     "acme": [
+      "acme.com"
+     ],
+     "beta": [
+      "beta.com"
+     ]
+    },
+    "policy_sig": "MEUCIQDJN9uuKKrNuLZtd+Tp9n9TYFHxKTR5gTedgbwvmJxwHgIgY3c/011otTgV4BVarso73I5lDTGNUClYqvHvaXMNTUg=",
+    "sso": {},
+    "sso_services": [],
+    "v": 2
+   }
+  },
+  {
+   "expect": "ok",
+   "held": {
+    "chain": [],
+    "policy": {
+     "expires": 1796592000,
+     "issued": 1794000000,
+     "org": "acme",
+     "regions": {
+      "eu-onprem": {
+       "media": {
+        "max": 6,
+        "min": 1
+       },
+       "mode": "manual",
+       "relay": {
+        "max": 3,
+        "min": 2
+       },
+       "turn": {
+        "max": 2,
+        "min": 1
+       }
+      },
+      "us-east": {
+       "media": {
+        "max": 12,
+        "min": 2
+       },
+       "mode": "auto",
+       "provider": {
+        "kind": "azure",
+        "location": "eastus",
+        "scale_sets": {
+         "media": "/subscriptions/0b1c2d3e-4f50-6172-8394-a5b6c7d8e9f0/resourceGroups/lucid-rg/providers/Microsoft.Compute/virtualMachineScaleSets/lucid-media-us-east",
+         "turn": "/subscriptions/0b1c2d3e-4f50-6172-8394-a5b6c7d8e9f0/resourceGroups/lucid-rg/providers/Microsoft.Compute/virtualMachineScaleSets/lucid-turn-us-east"
+        },
+        "subscription": "0b1c2d3e-4f50-6172-8394-a5b6c7d8e9f0"
+       },
+       "relay": {
+        "max": 4,
+        "min": 2
+       },
+       "turn": {
+        "max": 4,
+        "min": 1
+       }
+      }
+     },
+     "v": 1
+    },
+    "sig": "MEYCIQDAO06TWVZShZyqOrra5wDyxjx+f4QC9xZQUVZI1HWTvQIhAKRFLekw4b5DQnTZsTWPPXuKRFZYfq9lporFX5AogCRO"
+   },
+   "license": {
+    "edition": "enterprise",
+    "relays": 10
+   },
+   "name": "same_as_held",
+   "policy_sha256": "5e7b6e692a89a2f49219155d047fa9d202526875a5a4d35c7a47fc659b3970c4",
+   "signed": {
+    "chain": [],
+    "policy": {
+     "expires": 1796592000,
+     "issued": 1794000000,
+     "org": "acme",
+     "regions": {
+      "eu-onprem": {
+       "media": {
+        "max": 6,
+        "min": 1
+       },
+       "mode": "manual",
+       "relay": {
+        "max": 3,
+        "min": 2
+       },
+       "turn": {
+        "max": 2,
+        "min": 1
+       }
+      },
+      "us-east": {
+       "media": {
+        "max": 12,
+        "min": 2
+       },
+       "mode": "auto",
+       "provider": {
+        "kind": "azure",
+        "location": "eastus",
+        "scale_sets": {
+         "media": "/subscriptions/0b1c2d3e-4f50-6172-8394-a5b6c7d8e9f0/resourceGroups/lucid-rg/providers/Microsoft.Compute/virtualMachineScaleSets/lucid-media-us-east",
+         "turn": "/subscriptions/0b1c2d3e-4f50-6172-8394-a5b6c7d8e9f0/resourceGroups/lucid-rg/providers/Microsoft.Compute/virtualMachineScaleSets/lucid-turn-us-east"
+        },
+        "subscription": "0b1c2d3e-4f50-6172-8394-a5b6c7d8e9f0"
+       },
+       "relay": {
+        "max": 4,
+        "min": 2
+       },
+       "turn": {
+        "max": 4,
+        "min": 1
+       }
+      }
+     },
+     "v": 1
+    },
+    "sig": "MEYCIQDAO06TWVZShZyqOrra5wDyxjx+f4QC9xZQUVZI1HWTvQIhAKRFLekw4b5DQnTZsTWPPXuKRFZYfq9lporFX5AogCRO"
+   },
+   "signer_policy": {
+    "admins": [
+     "ann@acme.com"
+    ],
+    "auto_enroll_device_origin": true,
+    "auto_renew": true,
+    "enclave": false,
+    "issued": "2026-11-05T21:20:00+00:00",
+    "max_devices": 5,
+    "org_admins": {
+     "acme": [
+      "ann@acme.com"
+     ]
+    },
+    "org_domains": {
+     "acme": [
+      "acme.com"
+     ],
+     "beta": [
+      "beta.com"
+     ]
+    },
+    "policy_sig": "MEUCIQDJN9uuKKrNuLZtd+Tp9n9TYFHxKTR5gTedgbwvmJxwHgIgY3c/011otTgV4BVarso73I5lDTGNUClYqvHvaXMNTUg=",
+    "sso": {},
+    "sso_services": [],
+    "v": 2
+   }
+  },
+  {
+   "expect": "the capacity policy is dated in the future",
+   "held": null,
+   "license": {
+    "edition": "enterprise",
+    "relays": 10
+   },
+   "name": "dated_in_the_future",
+   "signed": {
+    "chain": [],
+    "policy": {
+     "expires": 1796592300,
+     "issued": 1794003900,
+     "org": "acme",
+     "regions": {
+      "eu-onprem": {
+       "media": {
+        "max": 6,
+        "min": 1
+       },
+       "mode": "manual",
+       "relay": {
+        "max": 3,
+        "min": 2
+       },
+       "turn": {
+        "max": 2,
+        "min": 1
+       }
+      },
+      "us-east": {
+       "media": {
+        "max": 12,
+        "min": 2
+       },
+       "mode": "auto",
+       "provider": {
+        "kind": "azure",
+        "location": "eastus",
+        "scale_sets": {
+         "media": "/subscriptions/0b1c2d3e-4f50-6172-8394-a5b6c7d8e9f0/resourceGroups/lucid-rg/providers/Microsoft.Compute/virtualMachineScaleSets/lucid-media-us-east",
+         "turn": "/subscriptions/0b1c2d3e-4f50-6172-8394-a5b6c7d8e9f0/resourceGroups/lucid-rg/providers/Microsoft.Compute/virtualMachineScaleSets/lucid-turn-us-east"
+        },
+        "subscription": "0b1c2d3e-4f50-6172-8394-a5b6c7d8e9f0"
+       },
+       "relay": {
+        "max": 4,
+        "min": 2
+       },
+       "turn": {
+        "max": 4,
+        "min": 1
+       }
+      }
+     },
+     "v": 1
+    },
+    "sig": "MEUCIFyRIJJvCudda53kt7oSlwEG0/mZY4FkQn0Yj3IbXf2PAiEA3KfcHaMfufL3ypnGah0gFXQmV1v7S7+9l50gDvqO18w="
+   },
+   "signer_policy": {
+    "admins": [
+     "ann@acme.com"
+    ],
+    "auto_enroll_device_origin": true,
+    "auto_renew": true,
+    "enclave": false,
+    "issued": "2026-11-05T21:20:00+00:00",
+    "max_devices": 5,
+    "org_admins": {
+     "acme": [
+      "ann@acme.com"
+     ]
+    },
+    "org_domains": {
+     "acme": [
+      "acme.com"
+     ],
+     "beta": [
+      "beta.com"
+     ]
+    },
+    "policy_sig": "MEUCIQDJN9uuKKrNuLZtd+Tp9n9TYFHxKTR5gTedgbwvmJxwHgIgY3c/011otTgV4BVarso73I5lDTGNUClYqvHvaXMNTUg=",
+    "sso": {},
+    "sso_services": [],
+    "v": 2
+   }
+  },
+  {
+   "expect": "that domain is not assigned to this organization",
+   "held": null,
+   "license": {
+    "edition": "enterprise",
+    "relays": 10
+   },
+   "name": "org_without_domains",
+   "signed": {
+    "chain": [],
+    "policy": {
+     "expires": 1796592000,
+     "issued": 1794000000,
+     "org": "gamma",
+     "regions": {
+      "eu-onprem": {
+       "media": {
+        "max": 6,
+        "min": 1
+       },
+       "mode": "manual",
+       "relay": {
+        "max": 3,
+        "min": 2
+       },
+       "turn": {
+        "max": 2,
+        "min": 1
+       }
+      },
+      "us-east": {
+       "media": {
+        "max": 12,
+        "min": 2
+       },
+       "mode": "auto",
+       "provider": {
+        "kind": "azure",
+        "location": "eastus",
+        "scale_sets": {
+         "media": "/subscriptions/0b1c2d3e-4f50-6172-8394-a5b6c7d8e9f0/resourceGroups/lucid-rg/providers/Microsoft.Compute/virtualMachineScaleSets/lucid-media-us-east",
+         "turn": "/subscriptions/0b1c2d3e-4f50-6172-8394-a5b6c7d8e9f0/resourceGroups/lucid-rg/providers/Microsoft.Compute/virtualMachineScaleSets/lucid-turn-us-east"
+        },
+        "subscription": "0b1c2d3e-4f50-6172-8394-a5b6c7d8e9f0"
+       },
+       "relay": {
+        "max": 4,
+        "min": 2
+       },
+       "turn": {
+        "max": 4,
+        "min": 1
+       }
+      }
+     },
+     "v": 1
+    },
+    "sig": "MEUCIAgcpTWItCpiWcEJz6KW+vHHSKYomBsTAti75rcSu1H0AiEArN+ZktmJNCPTqLaFjyM5pSJrDJ7BCdbdutm3Y+RuQj8="
+   },
+   "signer_policy": {
+    "admins": [
+     "ann@acme.com"
+    ],
+    "auto_enroll_device_origin": true,
+    "auto_renew": true,
+    "enclave": false,
+    "issued": "2026-11-05T21:20:00+00:00",
+    "max_devices": 5,
+    "org_admins": {
+     "acme": [
+      "ann@acme.com"
+     ]
+    },
+    "org_domains": {
+     "acme": [
+      "acme.com"
+     ],
+     "beta": [
+      "beta.com"
+     ]
+    },
+    "policy_sig": "MEUCIQDJN9uuKKrNuLZtd+Tp9n9TYFHxKTR5gTedgbwvmJxwHgIgY3c/011otTgV4BVarso73I5lDTGNUClYqvHvaXMNTUg=",
+    "sso": {},
+    "sso_services": [],
+    "v": 2
+   }
+  },
+  {
+   "expect": "regions.us-east.provider.scale_sets.media must be a scale set resource id in subscription 0b1c2d3e-4f50-6172-8394-a5b6c7d8e9f0",
+   "held": null,
+   "license": {
+    "edition": "enterprise",
+    "relays": 10
+   },
+   "name": "scale_set_in_another_subscription",
+   "signed": {
+    "chain": [],
+    "policy": {
+     "expires": 1796592000,
+     "issued": 1794000000,
+     "org": "acme",
+     "regions": {
+      "eu-onprem": {
+       "media": {
+        "max": 6,
+        "min": 1
+       },
+       "mode": "manual",
+       "relay": {
+        "max": 3,
+        "min": 2
+       },
+       "turn": {
+        "max": 2,
+        "min": 1
+       }
+      },
+      "us-east": {
+       "media": {
+        "max": 12,
+        "min": 2
+       },
+       "mode": "auto",
+       "provider": {
+        "kind": "azure",
+        "location": "eastus",
+        "scale_sets": {
+         "media": "/subscriptions/11111111-2222-4333-8444-555555555555/resourceGroups/lucid-rg/providers/Microsoft.Compute/virtualMachineScaleSets/lucid-media-us-east",
+         "turn": "/subscriptions/0b1c2d3e-4f50-6172-8394-a5b6c7d8e9f0/resourceGroups/lucid-rg/providers/Microsoft.Compute/virtualMachineScaleSets/lucid-turn-us-east"
+        },
+        "subscription": "0b1c2d3e-4f50-6172-8394-a5b6c7d8e9f0"
+       },
+       "relay": {
+        "max": 4,
+        "min": 2
+       },
+       "turn": {
+        "max": 4,
+        "min": 1
+       }
+      }
+     },
+     "v": 1
+    },
+    "sig": "MEYCIQCXdDg9r8stn7IwhHbSC+NTIWASRXX+WVbOHak0PyfRLAIhAJUPfojOxk5fR47Si6hSl/0UvulYhphO5o457EfZzOaX"
+   },
+   "signer_policy": {
+    "admins": [
+     "ann@acme.com"
+    ],
+    "auto_enroll_device_origin": true,
+    "auto_renew": true,
+    "enclave": false,
+    "issued": "2026-11-05T21:20:00+00:00",
+    "max_devices": 5,
+    "org_admins": {
+     "acme": [
+      "ann@acme.com"
+     ]
+    },
+    "org_domains": {
+     "acme": [
+      "acme.com"
+     ],
+     "beta": [
+      "beta.com"
+     ]
+    },
+    "policy_sig": "MEUCIQDJN9uuKKrNuLZtd+Tp9n9TYFHxKTR5gTedgbwvmJxwHgIgY3c/011otTgV4BVarso73I5lDTGNUClYqvHvaXMNTUg=",
+    "sso": {},
+    "sso_services": [],
+    "v": 2
+   }
+  }
+ ],
+ "now": 1794000300,
+ "root_crl_pem": "-----BEGIN X509 CRL-----\nMIGvMFcCAQEwCgYIKoZIzj0EAwIwKDEWMBQGA1UEAwwNTHVjaWQgTWVldCBDQTEO\nMAwGA1UECgwFTHVjaWQXDTI2MTEwNjIxMTkwMFoXDTI3MDMwNjIxMjAwMFowCgYI\nKoZIzj0EAwIDSAAwRQIgM9SkRaft0q01pfhnmLdlXDtv7dO/9v6tihY6PyhWHpQC\nIQCaoth66ucsuljHsBE8mer9tcHU6f0Azh2mphruWTqUoQ==\n-----END X509 CRL-----\n",
+ "root_pem": "-----BEGIN CERTIFICATE-----\nMIIBhDCCASugAwIBAgICEAAwCgYIKoZIzj0EAwIwKDEWMBQGA1UEAwwNTHVjaWQg\nTWVldCBDQTEOMAwGA1UECgwFTHVjaWQwHhcNMjUxMTA2MjEyMDAwWhcNMzExMTA1\nMjEyMDAwWjAoMRYwFAYDVQQDDA1MdWNpZCBNZWV0IENBMQ4wDAYDVQQKDAVMdWNp\nZDBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABLGMJK6EniNW9z0D/k4s+swwRVui\nvm1mnLJObmUFqD4ev9vuE5zZgGhcLT0p3BpOCh4B9t/88xSVbrK9Tpc3IqWjRTBD\nMBIGA1UdEwEB/wQIMAYBAf8CAQEwDgYDVR0PAQH/BAQDAgGGMB0GA1UdDgQWBBSD\nlVwhuPVPkFm4FD862IWkxaTsvDAKBggqhkjOPQQDAgNHADBEAiA2Xejn5pZcEKay\njcQhQ4ZgLByrG7WkEHIIwbWA985mXwIgHIZ+BjS5U6yJv1ex8UHCE03pB+DIOKnG\nez9Ag5LCGjY=\n-----END CERTIFICATE-----\n",
+ "v": 1
+}

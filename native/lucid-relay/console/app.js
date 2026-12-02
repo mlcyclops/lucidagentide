@@ -143,6 +143,9 @@
     "attention.quota-hits": "<n> requests were refused for limits in the last hour.",
     "attention.blocks-active": "<n> blocks are active on this relay.",
     "attention.support-waiting": "<n> support tickets from Meeting Hub wait for an answer.",
+    // SC-1d: the capacity controller's recommendations and a region whose automatic capacity Azure refused
+    "attention.capacity-recommend": "<region> <pool> pool at <percent> percent for <minutes> min: <action>.",
+    "attention.capacity-denied": "Automatic capacity in <region> stopped: <reason>. Fix the identity's access, then resume it on the Capacity page.",
     "attention.admins-unproven": "<n> admins have not signed in since the upgrade. Ask them to try now.",
     "attention.license-upgrade-period": "Install a Meeting Hub license by <date and time>, or this relay stops serving people.",
     "attention.seats-unseated": "<n> people have no Meeting Hub seat.",
@@ -353,6 +356,12 @@
     "support-close": { title: 'Close "<title>"?', body: ["The person sees it closed. A new question starts a new ticket."], button: ["Close ticket"] },
     "release": { title: "Publish Lucid Meeting Hub <version>?", body: ["Every Hub sees it at its next check. Minimums: Hub <hub> (now <hub now>), iPhone <ios> (now <ios now>)."], button: ["Publish", "Ask for approval"] },
     "files-start": { title: "Start the download server?", body: ["Invite links work while it runs."], button: ["Start"] },
+    // SC-1d: the Capacity page of Meeting Hub
+    "capacity-drain": { title: "Drain the <role> node <node>?", body: ["It takes no new rooms or allocations. Rooms on it end or move as people leave, for at most <time>."], button: ["Drain"] },
+    "capacity-remove": { title: "Remove the <role> node <node>?", body: ["Its certificate stops working now and anyone still on it is disconnected."], button: ["Remove"] },
+    "capacity-code": { title: "Make a join code for a <role> node in <region>?", body: ["The code works once, for one node, until it expires. It is shown only once. Relays are added by an admin with the relay installer and the signed directory, not with a join code."], button: ["Make join code"] },
+    "capacity-resume": { title: "Resume automatic capacity in <region>?", body: ["The controller adds and removes nodes in <region> again. Fix the identity's access first, or it stops again."], button: ["Resume"] },
+    "capacity-policy": { title: "Use this capacity policy of <org>?", body: ["It replaces the policy in use now. Regions it names as automatic start adding and removing nodes within its limits."], button: ["Use this policy"] },
     "audit-restart": { title: "Start a new audit chain?", body: ["Export first. The new chain names the torn file so the gap is on record."], button: ["Start a new chain"] },
     "profile-standard": { title: "Switch this console to the Standard profile?", body: ["People may then sign in with a password and an authenticator app, which can be phished, and admins no longer need an approved security key."], button: ["Switch to Standard", "Ask for approval"] },
     "profile-high": { title: "Switch this console to the High profile?", body: ["Everyone must then sign in with a passkey or security key, and admins and user managers with an approved security key. Sessions that do not meet this end now."], button: ["Switch to High"] },
@@ -1723,7 +1732,7 @@
     { id: "nav.overview", route: "overview", pages: [] },
     { id: "nav.people", route: "people", pages: [] },
     { id: "nav.spokes", route: "spokes", pages: [["relays", "Relays"], ["hubs", "Hubs"], ["spokes", "Spokes"], ["seats", "Seats"], ["revocation", "Relays and revocation"], ["blocks", "Blocks"], ["logs", "Logs"]] },
-    { id: "nav.meet", route: "meet", pages: [["relays", "Relays"], ["people", "People and devices"], ["seats", "Seats"], ["calls", "Calls"], ["approvals", "Waiting approvals"], ["organizations", "Organizations"], ["bridges", "Bridges"], ["holds", "Legal holds"], ["release", "Release"], ["signer", "Signer and servers"], ["push", "Push"], ["logs", "Logs"]] },
+    { id: "nav.meet", route: "meet", pages: [["relays", "Relays"], ["people", "People and devices"], ["seats", "Seats"], ["calls", "Calls"], ["approvals", "Waiting approvals"], ["organizations", "Organizations"], ["bridges", "Bridges"], ["holds", "Legal holds"], ["release", "Release"], ["signer", "Signer and servers"], ["push", "Push"], ["capacity", "Capacity"], ["logs", "Logs"]] },
     { id: "nav.relays", route: "relays", pages: [["list", "Relays"], ["locations", "Locations"], ["health", "Health"], ["add", "Deploy a relay"]] },
     { id: "nav.license", route: "license", pages: [] },
     { id: "nav.sign-in", route: "sign-in", pages: [] },
@@ -1742,7 +1751,7 @@
   const PAGE_SCOPE = {
     spokes: { hubs: "people", spokes: "people", seats: "people", revocation: "read-health", blocks: "people", logs: "read-logs" },
     meet: { people: "people", seats: "people", calls: "people", approvals: "people", organizations: "people", bridges: "people", holds: "people",
-      release: "read-health", signer: "read-health", push: "people", logs: "read-logs" },
+      release: "read-health", signer: "read-health", push: "people", capacity: "config", logs: "read-logs" },
     security: { requests: "people" },
   };
   const SCOPES = ["read-health", "read-logs", "people", "config", "license"];
@@ -1972,7 +1981,7 @@
 
   const PAGES = {
     spokes: ["hubs", "spokes", "relays", "seats", "license", "logs", "requests"],
-    meet: ["people", "seats", "enrollments", "organizations", "signer", "bridges", "holds", "releases", "push", "identity", "calls", "servers", "license", "logs", "requests", "ai", "support", "branding", "ownnet"],
+    meet: ["people", "seats", "enrollments", "organizations", "signer", "bridges", "holds", "releases", "push", "identity", "calls", "servers", "license", "logs", "requests", "ai", "support", "branding", "capacity", "ownnet"],
     admins: ["people", "sessions", "audit", "settings", "account"],
   };
   // Settings > AI (contract AI-1 section 9). The contract's own words are verbatim; the rest are the page's labels.
@@ -2033,6 +2042,8 @@
   PAGE_LABEL.meet.support = "Support tickets";
   // TH-1 6: the organization's brand on the guest portal, the web sign-in and the account pages
   PAGE_LABEL.meet.branding = "Branding";
+  // SC-1d: media and TURN pools per region, the capacity policy and the controller's decisions
+  PAGE_LABEL.meet.capacity = "Capacity";
   // SC-1c 8.10: the Own network page
   PAGE_LABEL.meet.ownnet = "Own network";
   // What each role below admin may open (2.3, 7.2): user managers the people lists and seats, viewers health and lists.
@@ -2069,6 +2080,8 @@
       ["approvals-mine", "Changes are waiting for your approval"], ["requests-old", "Requests have waited more than 3 days"],
       ["blocks-active", "Blocks are active"], ["quota-hits", "Requests were refused for limits"],
       ["support-waiting", "Support tickets from Meeting Hub wait for an answer"]]],
+    ["Capacity", [
+      ["capacity-recommend", "Capacity recommendations"], ["capacity-denied", "Automatic capacity stopped"]]],
     ["Audit", [
       ["audit-broken", "The audit log does not verify"], ["audit-rotating", "The audit log will soon drop entries"],
       ["audit-dropped-unexported", "The audit log dropped entries before they were exported"], ["audit-not-exported", "The audit log has not been exported for 30 days"]]],
@@ -6199,6 +6212,162 @@
         }), "primary") : null)];
   };
 
+  // ---- Capacity (SC-1d): pools per region, the signed capacity policy, the controller's decisions and the nodes ----
+  const REGION_RULE = /^[a-z0-9-]{1,32}$/;
+  const REGION_OTHER = "*";
+  const POOL_WORD = { relay: "Relay", media: "Media", turn: "TURN" };
+  const MODE_WORD = { auto: "Automatic", manual: "Manual" };
+  const NODE_STATE = { joining: ["Joining", "warn"], serving: ["Serving", "ok"], draining: ["Draining", "warn"] };
+  const percentText = (v) => (typeof v === "number" && Number.isFinite(v) ? Math.round(v * 100) + "%" : "");
+  const countText = (v) => (v == null ? "" : String(v));
+  // The join code of Add capacity lives only in the panel that shows it: a new render (leaving the page) drops it.
+  function capacityCode(d, role, region) {
+    const known = [...new Set((d.media_regions || []).concat(Object.keys((d.policy && d.policy.regions) || {})))].filter((r) => REGION_RULE.test(r));
+    const regionOf = (v) => (v.pick === REGION_OTHER ? v.typed : v.pick);
+    const start = known.includes(region) ? region : region ? REGION_OTHER : known[0] || REGION_OTHER;
+    confirmDialog({
+      dlg: "capacity-code",
+      fields: [
+        { kind: "select", key: "role", label: "Role", options: [["media", POOL_WORD.media], ["turn", POOL_WORD.turn]], value: role === "turn" ? "turn" : "media",
+          note: "Relays are added by an admin with the relay installer and the signed directory." },
+        { kind: "select", key: "pick", label: "Region", options: known.map((r) => [r, r]).concat([[REGION_OTHER, "Another region"]]), value: start },
+        { key: "typed", label: "Region name", maxlength: "32", value: start === REGION_OTHER ? region || "" : "", note: "1 to 32 lower-case letters, digits and hyphens.",
+          when: (v) => v.pick === REGION_OTHER },
+        { kind: "reason" }],
+      vals2: (v) => ({ role: POOL_WORD[v.role] || v.role, region: regionOf(v) }),
+      check: (v) => (REGION_RULE.test(regionOf(v)) ? "" : "The region must be 1 to 32 lower-case letters, digits and hyphens."),
+      run: (v) => post("meet/nodes/code", { role: v.role, region: regionOf(v), reason: v.reason }, { action: "meet.nodes.code", target: regionOf(v) }),
+      done: (r) => render({ keepMessages: true }).then(() => {
+        if (!r || !r.code) return;
+        const p = joinCodePanel(r, d.relay || "");
+        $("view").prepend(p);
+        reveal(p);
+      }),
+    });
+  }
+  function joinCodePanel(r, relay) {
+    // The install command as text: the parts the admin fills in stay as words in angle brackets.
+    const cmd = "meet-linux.sh --role " + clean(r.role) + " --region " + clean(r.region) + " --join " + clean(r.code) + " --relay " + clean(relay)
+      + " --ca ca.crt --host <host name> --external-ip <address> --tls-cert <file> --tls-key <file>";
+    const file = JSON.stringify(r.file || {}, null, 2);
+    const fid = uid("joinfile");
+    const area = el("textarea", { id: fid, readonly: true, spellcheck: "false", autocomplete: "off", rows: "8" });
+    area.value = file;
+    return panel(MSG.shownOnce,
+      el("p", null, "This join code is shown only once. It is never shown again; copy it now."),
+      pairs([["Join code", code(r.code)], ["Role", POOL_WORD[r.role] || clean(r.role)], ["Region", clean(r.region)], ["Expires", r.expires ? whenSec(r.expires) : ""]]),
+      el("div", null, copyButton(r.code, "Copy the join code")),
+      el("p", null, "Install command on the new node:"), el("code", { class: "cmd" }, cmd), el("div", null, copyButton(cmd, "Copy the command")),
+      el("div", { class: "field" }, el("label", { for: fid }, "Join file for air-gapped sites"), area), el("div", null, copyButton(file, "Copy the join file")));
+  }
+  function capacityPolicyDialog() {
+    const parse = (t) => {
+      try {
+        const x = JSON.parse(t);
+        return x && typeof x === "object" && x.policy && typeof x.policy === "object" && typeof x.sig === "string" && Array.isArray(x.chain) ? x : null;
+      } catch (e) {
+        return null;
+      }
+    };
+    confirmDialog({
+      dlg: "capacity-policy",
+      fields: [{ kind: "textarea", key: "signed", label: "Signed capacity policy (JSON with policy, sig and chain)" }, { kind: "reason" }],
+      vals2: (v) => {
+        const x = parse(v.signed);
+        return { org: x && x.policy.org ? x.policy.org : "" };
+      },
+      check: (v) => (parse(v.signed) ? "" : "Paste the signed policy: one JSON object with policy, sig and chain."),
+      run: (v) => post("meet/capacity/policy", { signed: parse(v.signed), reason: v.reason }, { action: "meet.capacity.policy", target: "-" }),
+    });
+  }
+  function regionPanel(d, r) {
+    const pol = (d.policy && d.policy.regions && d.policy.regions[r.region]) || null;
+    const prov = pol && pol.provider;
+    const alert = (d.alerts || []).find((a) => a.region === r.region) || (r.stopped ? (typeof r.stopped === "object" ? Object.assign({ region: r.region }, r.stopped) : { region: r.region, why: r.stopped }) : null);
+    const kids = [];
+    if (alert) {
+      kids.push(el("div", { class: "banner bad", role: "alert" }, el("span", { class: "tag" }, MSG.sev.bad),
+        el("span", null, fill(W["attention.capacity-denied"], { region: r.region, reason: alert.why || alert.reason || "" }), alert.at ? " " + fillText("Since <time>.", { time: whenSec(alert.at) }) : ""),
+        " ", btn("Resume", () => confirmDialog({
+          dlg: "capacity-resume", vals: { region: r.region }, name: r.region, id: r.region, fields: [{ kind: "reason" }],
+          run: (v) => post("meet/capacity/resume", { region: r.region, reason: v.reason }, { action: "meet.capacity.resume", target: r.region }),
+        }), "primary", { "aria-label": "Resume: " + r.region })));
+    }
+    const sets = (prov && prov.scale_sets) || {};
+    kids.push(pairs([
+      ["Mode", MODE_WORD[r.mode || (pol && pol.mode)] || stateWord(r.mode)],
+      ["Provider", prov ? stateWord(prov.kind) : "None"],
+      ["Subscription", prov ? prov.subscription : undefined], ["Location", prov ? prov.location : undefined],
+      ["Media scale set", prov && sets.media ? code(sets.media) : undefined], ["TURN scale set", prov && sets.turn ? code(sets.turn) : undefined],
+    ]));
+    kids.push(dataTable({
+      caption: fillText("Pools in <region>", { region: r.region }), rows: r.pools || [], empty: MSG.noneYet,
+      cols: [{ key: "role", label: "Pool", cell: (p) => POOL_WORD[p.role] || stateWord(p.role) }, { key: "min", label: "Minimum", cell: (p) => countText(p.min) },
+        { key: "max", label: "Maximum", cell: (p) => countText(p.max) }, { key: "nodes", label: "Nodes", cell: (p) => countText(p.nodes) },
+        { key: "load", label: "Average load", cell: (p) => percentText(p.load) }, { key: "demand", label: "Demand (nodes)", cell: (p) => oneDecimal(p.demand) },
+        { key: "cooldown_until", label: "Cooldown until", cell: (p) => (p.cooldown_until ? whenSec(p.cooldown_until) : "None") }],
+    }));
+    return section(uid("cap"), fillText("Region <region>", { region: clean(r.region) }), ...kids);
+  }
+  pages.meet_capacity = async () => {
+    const d = await api("GET", "meet/capacity");
+    const admin = isAdmin();
+    const pol = d.policy;
+    const kids = [head(PAGE_LABEL.meet.capacity, admin ? btn("Add capacity", () => capacityCode(d, "media", d.region || ""), "primary") : null)];
+    kids.push(panel(null, el("p", null, fillText("Relays licensed: <n>", { n: d.license && d.license.relays != null ? d.license.relays : 0 }))));
+    for (const r of d.regions || []) kids.push(regionPanel(d, r));
+    const recs = d.recommendations || [];
+    kids.push(panel("Recommendations", recs.length ? el("ul", { class: "links-list" }, recs.map((x) => el("li", null, clean(x.words || ""),
+      admin && x.action === "add" && (x.role === "media" || x.role === "turn") ? [" ", btn("Add capacity", () => capacityCode(d, x.role, x.region), null, { "aria-label": "Add capacity: " + clean(x.words || x.region) })] : null)))
+      : emptyLine("No recommendations now.")));
+    const regionList = pol && pol.regions ? Object.keys(pol.regions).join(", ") : "";
+    kids.push(panel("Capacity policy", pol ? pairs([["Organization", pol.org], ["Signed by", stateWord(pol.signer)], ["Issued", whenSec(pol.issued)], ["Expires", whenSec(pol.expires)],
+      ["Regions", regionList], ["Relay maximums allowed by the license", d.license && d.license.relays_max_policy != null ? String(d.license.relays_max_policy) : undefined]])
+      : emptyLine("No capacity policy is signed. Every region is manual."),
+    admin ? btn("Upload signed policy", capacityPolicyDialog) : null));
+    const decisions = d.decisions || [];
+    const sig = (x) => x.signals || {};
+    kids.push(panel(null, dataTable({
+      caption: "Last decisions", rows: decisions, empty: MSG.noneYet, text: (x) => [x.region, x.role, x.action, x.node, x.reason].join(" "),
+      cols: [{ key: "at", label: "Time", cell: (x) => whenSec(x.at) }, { key: "region", label: "Region" }, { key: "role", label: "Pool", cell: (x) => POOL_WORD[x.role] || stateWord(x.role) },
+        { key: "action", label: "Action", cell: (x) => stateWord(x.action) }, { key: "from", label: "From", cell: (x) => countText(x.from) }, { key: "to", label: "To", cell: (x) => countText(x.to) },
+        { key: "node", label: "Node", cell: (x) => (x.node ? code(x.node) : "") }, { key: "mode", label: "Mode", cell: (x) => MODE_WORD[x.mode] || stateWord(x.mode) },
+        { key: "reason", label: "Reason", cell: (x) => clean(x.reason || "") }, { key: "avg", label: "Average load", cell: (x) => percentText(sig(x).avg), sort: (x) => sig(x).avg },
+        { key: "max", label: "Highest load", cell: (x) => percentText(sig(x).max), sort: (x) => sig(x).max },
+        { key: "demand", label: "Demand (nodes)", cell: (x) => oneDecimal(sig(x).demand), sort: (x) => sig(x).demand },
+        { key: "nodes", label: "Nodes", cell: (x) => countText(sig(x).nodes), sort: (x) => sig(x).nodes }],
+    })));
+    const nodes = d.nodes || [];
+    const drainTime = span(typeof d.drain_max_s === "number" ? d.drain_max_s : 14400);
+    const nodeDialog = (n, dlg, path, action) => confirmDialog({
+      dlg, vals: { role: POOL_WORD[n.role] || n.role, node: n.id, time: drainTime }, name: n.address || n.id, id: n.id, danger: true, fields: [{ kind: "reason" }],
+      run: (v) => post(path, { node: n.id, reason: v.reason }, { action, target: n.id }),
+    });
+    kids.push(panel(null, dataTable({
+      caption: "Nodes", rows: nodes, empty: MSG.noneYet, text: (n) => [n.id, n.role, n.region, n.address, n.state].join(" "), name: (n) => n.id,
+      cols: [{ key: "id", label: W["dialog.id"], cell: (n) => code(n.id) }, { key: "role", label: "Role", cell: (n) => POOL_WORD[n.role] || stateWord(n.role) }, { key: "region", label: "Region" },
+        { key: "state", label: "State", cell: (n) => stChip((NODE_STATE[n.state] || [n.state])[0], (NODE_STATE[n.state] || [null, "none"])[1]) },
+        { key: "load", label: "Load", cell: (n) => percentText(n.load) },
+        { key: "rooms", label: "Rooms or allocations", cell: (n) => (n.role === "turn" ? fillText("<n> allocations", { n: countText(n.allocations) || "0" }) : fillText("<n> rooms", { n: countText(n.rooms) || "0" })),
+          sort: (n) => (n.role === "turn" ? n.allocations : n.rooms) },
+        { key: "address", label: "Address", cell: (n) => clean(n.address || "") },
+        { key: "seen_s", label: "Last seen", cell: (n) => (typeof n.seen_s === "number" ? fillText("<n> seconds ago", { n: n.seen_s }) : "") }],
+      actions: (n) => (admin ? [
+        n.state === "joining" || n.state === "serving" ? { label: "Drain", run: () => nodeDialog(n, "capacity-drain", "meet/nodes/drain", "meet.nodes.drain") } : null,
+        n.state === "draining" || n.state === "joining" ? { label: "Remove", run: () => nodeDialog(n, "capacity-remove", "meet/nodes/remove", "meet.nodes.remove") } : null,
+      ].filter(Boolean) : []),
+    })));
+    const codes = d.codes || [];
+    if (codes.length) {
+      kids.push(panel(null, dataTable({
+        caption: "Join codes not used yet", rows: codes, empty: MSG.noneYet,
+        cols: [{ key: "role", label: "Role", cell: (c) => POOL_WORD[c.role] || stateWord(c.role) }, { key: "region", label: "Region" },
+          { key: "expires", label: "Expires", cell: (c) => whenSec(c.expires) }, { key: "by", label: "Made by", cell: (c) => clean(c.by || "") }],
+      })));
+    }
+    return kids;
+  };
+
   // ---- Security (7.4, M2): the doors that close in every license state ----
   pages.security = async () => {
     const kids = [head(W["nav.security"]), help("help.security")];
@@ -7296,7 +7465,8 @@
     const map = {
       spokes: { hubs: pages.spokes_hubs, spokes: pages.spokes_spokes, seats: pages.spokes_seats, revocation: pages.spokes_relays, blocks, logs: pages.logs },
       meet: { people: pages.meet_people, seats: pages.meet_seats, calls: pages.meet_calls, approvals: pages.meet_enrollments, organizations: pages.meet_organizations,
-        bridges: pages.meet_bridges, holds: pages.meet_holds, release: pages.meet_releases, signer, push: pages.meet_push, logs: pages.logs },
+        bridges: pages.meet_bridges, holds: pages.meet_holds, release: pages.meet_releases, signer, push: pages.meet_push, capacity: pages.meet_capacity,
+        logs: pages.logs },
       security: { requests: pages.requests },
       license: { relay: pages.license },
     };
