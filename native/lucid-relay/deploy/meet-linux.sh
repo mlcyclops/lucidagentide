@@ -20,7 +20,7 @@ main() {
 	local RUN_ENV=/run/lucid-relay-deploy.env FW_FILE=/etc/lucid-relay-firewall.nft
 	local RELAY_PORTS="443 3478 5349"
 	local PORT_WORDS="TCP 443, UDP and TCP 3478, TCP 5349, UDP 49160 to 49260"
-	local W_USAGE="Usage: install (the default) or uninstall [--purge]. Options: --profile high or standard, --admins <emails>, --host <name>, --turn-host <name>, --clients <CIDRs>, --pki-dir <folder>, --ca <file>, --root <file>, --code-file <path>, --external-ip <public>[/<private>], --allow-peer <CIDR>, --ssh-from <CIDR>, --no-firewall, --firewall-force, --binary <path>, --console <url>, --pins <pins>. Node roles (SC-1): --role relay, media, turn or redis, --region <name>, --join <code or file> or --attest azure, --relay <url>, --tls-cert <file>, --tls-key <file>, --sfu-port <port>, --replica-of <address>, --password-file <file>."
+	local W_USAGE="Usage: install (the default) or uninstall [--purge]. Options: --profile high or standard, --admins <emails>, --host <name>, --turn-host <name>, --clients <CIDRs>, --pki-dir <folder>, --ca <file>, --root <file>, --code-file <path>, --external-ip <public>[/<private>], --allow-peer <CIDR>, --ssh-from <CIDR>, --no-firewall, --firewall-force, --binary <path>, --console <url>, --pins <pins>. Node roles (SC-1): --role relay, media, turn or redis, --region <name>, --join <code or file> or --attest azure, aws or gcp, --relay <url>, --tls-cert <file>, --tls-key <file>, --sfu-port <port>, --replica-of <address>, --password-file <file>."
 
 	# Globals, so the exit trap still sees them after main returns.
 	LUCID_RM_MARKER="" LUCID_TMP=""
@@ -289,18 +289,19 @@ EOF
 	# ================= node roles (contract SC-1 2.2, 2.3, 2.5; P26) =================
 	# media: LiveKit (pinned) joined to its region's LiveKit cluster through the region's Redis, behind Caddy for TLS;
 	# turn: coturn with the relay's REST secret; both join with a one-time code from the Admin Console (Add capacity),
-	# or on an Azure scale set instance with the instance's attested document (--attest azure, SC-1d), and run the
-	# node agent, which reports health with the node certificate and drains LiveKit when the relay says.
+	# or on a cloud instance of the region's group with the cloud's attestation of the instance (--attest azure, SC-1d;
+	# --attest aws or gcp, SC-1f), and run the node agent, which reports health with the node certificate and drains
+	# LiveKit when the relay says.
 	# redis: Redis with Sentinel for a region's on-premises LiveKit cluster (three hosts: one, then two with
 	# --replica-of). None of them writes a firewall: the words say which ports to open.
 	local NODE_ETC=/etc/lucid-node NODE_OPT=/opt/lucid-node AGENT=lucid-node-agent node_service="" node_control=systemd
 	local LIVEKIT_VERSION=1.13.11
 	local LIVEKIT_SHA256_AMD64=1e9ee90ca301e1842b2887fc77cb122759756a9c8aeb4334ee91de3325ec43fb
 	local LIVEKIT_SHA256_ARM64=2af6ce091d6b3c79d1677f8ff1bbb91a8007f40b2325c059b52d38383c0830b6
-	local W_NODE_JOIN="Pass --join with the join code or the join file from the Admin Console (Add capacity), or --attest azure on an instance of the region's Azure scale set, --role media or turn and --region."
+	local W_NODE_JOIN="Pass --join with the join code or the join file from the Admin Console (Add capacity), or --attest azure, aws or gcp on an instance of the region's scale set, Auto Scaling group or managed instance group, --role media or turn and --region."
 	local W_NODE_CODE="With a join code, also pass --relay <https address of the relay's nodes port> and --ca <the organization CA file>."
-	local W_NODE_ATTEST="With --attest azure, also pass --relay <https address of the relay's nodes port>, --ca <the organization CA file> and --region."
-	local W_NODE_BOTH="Pass --join or --attest, not both: --join takes a code from the Admin Console, --attest azure joins an Azure scale set instance without one."
+	local W_NODE_ATTEST="With --attest $attest, also pass --relay <https address of the relay's nodes port>, --ca <the organization CA file> and --region."
+	local W_NODE_BOTH="Pass --join or --attest, not both: --join takes a code from the Admin Console, --attest joins a cloud instance of the region's group without one."
 	local W_NODE_FILE="The join file is not one from the Admin Console, or it is for another role or region."
 	local W_NODE_TLS="Pass --host <this node's DNS name> and --tls-cert and --tls-key: a publicly trusted certificate and key for it."
 	local W_NODE_REGION="Pass --region <name> (lower-case letters, digits and hyphens)."
@@ -431,10 +432,23 @@ AccuracySec=1s
 WantedBy=timers.target
 EOF
 	}
-	# node_attest <address>: the automatic join (SC-1d) in $LUCID_TMP/join.json. The relay's nodes port gives a
-	# single-use nonce bound to the node key's SubjectPublicKeyInfo; the Azure Instance Metadata Service signs a
-	# document carrying that nonce and this instance's vmId; the relay checks both and that the instance belongs to
-	# the region's scale set.
+	# aws_imds <path> <file> <IMDSv2 session token>: one EC2 Instance Metadata Service read into $LUCID_TMP/<file>; the
+	# HTTP status on stdout.
+	aws_imds() {
+		local s
+		s=$(curl -sS --max-time 10 --noproxy '*' -H "X-aws-ec2-metadata-token: $3" -o "$LUCID_TMP/$2" -w '%{http_code}' "http://169.254.169.254/latest/$1") || s=000
+		printf '%s' "$s"
+	}
+	# hmac256 <openssl macopt> <data>: HMAC-SHA256 in hex (AWS Signature Version 4's key chain).
+	hmac256() { printf '%s' "$2" | openssl dgst -sha256 -mac HMAC -macopt "$1" | awk '{ print $NF }'; }
+	# node_attest <address>: the automatic join (SC-1d, SC-1f) in $LUCID_TMP/join.json. The relay's nodes port gives a
+	# single-use nonce bound to the node key's SubjectPublicKeyInfo, and the cloud vouches for this instance and that
+	# nonce; the relay checks it and that the instance belongs to the region's group for the role.
+	#   azure: the Instance Metadata Service signs a document carrying the nonce and this instance's vmId.
+	#   aws: IMDSv2 gives the instance identity document and its RSA-2048 PKCS #7 signature, and the instance profile's
+	#        credentials sign an STS GetCallerIdentity request carrying the nonce in its header x-lucid-join-nonce
+	#        (Signature Version 4), which the relay sends to STS itself; the credentials never leave this host.
+	#   gcp: the metadata server issues an identity token whose audience is the relay's nonce URL (format=full).
 	node_attest() {
 		local spki nonce doc status why
 		spki=$(openssl pkey -in "$P$NODE_ETC/node.key" -pubout -outform DER 2>/dev/null | sha256sum | awk '{ print $1 }') || spki=""
@@ -448,13 +462,76 @@ EOF
 		fi
 		nonce=$(jq -r '.nonce // empty' "$LUCID_TMP/nonce.json" 2>/dev/null) || nonce=""
 		[[ $nonce =~ ^[0-9]{10}$ ]] || die "The relay's answer does not read. Nothing was started."
-		status=$(curl -sS --max-time 30 --noproxy '*' -H 'Metadata: true' -o "$LUCID_TMP/attested.json" -w '%{http_code}' \
-			"http://169.254.169.254/metadata/attested/document?api-version=2020-09-01&nonce=$nonce") || status=000
-		[ "$status" = 200 ] || die "The Azure Instance Metadata Service gave no attested document (HTTP $status): --attest azure works only on an Azure virtual machine. Nothing was started."
-		doc=$(jq -r '.signature // empty' "$LUCID_TMP/attested.json" 2>/dev/null | tr -d ' \r\n') || doc=""
-		[[ $doc =~ ^[A-Za-z0-9+/]+=*$ ]] || die "The Azure attested document does not read. Nothing was started."
-		jq -n --arg nonce "$nonce" --arg doc "$doc" --arg role "$role" --arg region "$region" --arg address "$1" --rawfile csr "$LUCID_TMP/node.csr" \
-			'{attestation: {provider: "azure", nonce: $nonce, document: $doc}, role: $role, region: $region, address: $address, csr_pem: $csr}' >"$LUCID_TMP/join.json"
+		case "$attest" in
+		azure)
+			status=$(curl -sS --max-time 30 --noproxy '*' -H 'Metadata: true' -o "$LUCID_TMP/attested.json" -w '%{http_code}' \
+				"http://169.254.169.254/metadata/attested/document?api-version=2020-09-01&nonce=$nonce") || status=000
+			[ "$status" = 200 ] || die "The Azure Instance Metadata Service gave no attested document (HTTP $status): --attest azure works only on an Azure virtual machine. Nothing was started."
+			doc=$(jq -r '.signature // empty' "$LUCID_TMP/attested.json" 2>/dev/null | tr -d ' \r\n') || doc=""
+			[[ $doc =~ ^[A-Za-z0-9+/]+=*$ ]] || die "The Azure attested document does not read. Nothing was started."
+			jq -n --arg nonce "$nonce" --arg doc "$doc" --arg role "$role" --arg region "$region" --arg address "$1" --rawfile csr "$LUCID_TMP/node.csr" \
+				'{attestation: {provider: "azure", nonce: $nonce, document: $doc}, role: $role, region: $region, address: $address, csr_pem: $csr}' >"$LUCID_TMP/join.json"
+			;;
+		aws)
+			local imds_token role_name key_id secret token aws_region amz_date day host canonical scope to_sign k sig pkcs7
+			local body='Action=GetCallerIdentity&Version=2011-06-15' form='application/x-www-form-urlencoded; charset=utf-8'
+			status=$(curl -sS --max-time 10 --noproxy '*' -X PUT -H 'X-aws-ec2-metadata-token-ttl-seconds: 300' -o "$LUCID_TMP/imds-token" -w '%{http_code}' \
+				"http://169.254.169.254/latest/api/token") || status=000
+			[ "$status" = 200 ] || die "The EC2 Instance Metadata Service gave no session token (HTTP $status): --attest aws works only on an EC2 instance with IMDSv2. Nothing was started."
+			imds_token=$(tr -d ' \r\n' <"$LUCID_TMP/imds-token")
+			if [ "$(aws_imds dynamic/instance-identity/document document.json "$imds_token")" != 200 ] || [ "$(aws_imds dynamic/instance-identity/rsa2048 rsa2048 "$imds_token")" != 200 ]; then
+				die "The EC2 Instance Metadata Service gave no signed instance identity document. Nothing was started."
+			fi
+			[ "$(aws_imds meta-data/iam/security-credentials/ role-name "$imds_token")" = 200 ] ||
+				die "This instance has no instance profile: --attest aws needs the node role of deploy/aws. Nothing was started."
+			role_name=$(head -n 1 "$LUCID_TMP/role-name" | tr -d ' \r\n')
+			[[ $role_name =~ ^[A-Za-z0-9+=,.@_-]{1,64}$ ]] || die "This instance has no instance profile: --attest aws needs the node role of deploy/aws. Nothing was started."
+			[ "$(aws_imds "meta-data/iam/security-credentials/$role_name" credentials.json "$imds_token")" = 200 ] ||
+				die "The EC2 Instance Metadata Service gave no credentials of the instance profile. Nothing was started."
+			key_id=$(jq -r '.AccessKeyId // empty' "$LUCID_TMP/credentials.json" 2>/dev/null) || key_id=""
+			secret=$(jq -r '.SecretAccessKey // empty' "$LUCID_TMP/credentials.json" 2>/dev/null) || secret=""
+			token=$(jq -r '.Token // empty' "$LUCID_TMP/credentials.json" 2>/dev/null) || token=""
+			rm -f "$LUCID_TMP/credentials.json"
+			if ! [[ $key_id =~ ^[A-Z0-9]{16,128}$ && -n $secret && $token =~ ^[A-Za-z0-9+/=]+$ ]]; then
+				die "The instance profile's credentials do not read. Nothing was started."
+			fi
+			aws_region=$(jq -r '.region // empty' "$LUCID_TMP/document.json" 2>/dev/null) || aws_region=""
+			[[ $aws_region =~ ^[a-z]{2}(-[a-z]+)+-[0-9]{1,2}$ ]] || die "The instance identity document does not read. Nothing was started."
+			# Signature Version 4 of POST https://sts.<region>.amazonaws.com/ with the nonce in a signed header
+			amz_date=$(date -u +%Y%m%dT%H%M%SZ)
+			day=${amz_date:0:8}
+			host="sts.$aws_region.amazonaws.com"
+			canonical=$(printf 'POST\n/\n\ncontent-type:%s\nhost:%s\nx-amz-date:%s\nx-amz-security-token:%s\nx-lucid-join-nonce:%s\n\n%s\n%s' \
+				"$form" "$host" "$amz_date" "$token" "$nonce" "content-type;host;x-amz-date;x-amz-security-token;x-lucid-join-nonce" \
+				"$(printf '%s' "$body" | sha256sum | awk '{ print $1 }')")
+			scope="$day/$aws_region/sts/aws4_request"
+			to_sign=$(printf 'AWS4-HMAC-SHA256\n%s\n%s\n%s' "$amz_date" "$scope" "$(printf '%s' "$canonical" | sha256sum | awk '{ print $1 }')")
+			k=$(hmac256 "key:AWS4$secret" "$day")
+			k=$(hmac256 "hexkey:$k" "$aws_region")
+			k=$(hmac256 "hexkey:$k" sts)
+			k=$(hmac256 "hexkey:$k" aws4_request)
+			sig=$(hmac256 "hexkey:$k" "$to_sign")
+			[[ $sig =~ ^[0-9a-f]{64}$ ]] || die "The proof of the join nonce could not be signed (openssl). Nothing was started."
+			pkcs7=$(tr -d ' \r\n' <"$LUCID_TMP/rsa2048")
+			doc=$(base64 -w0 <"$LUCID_TMP/document.json")
+			[[ $pkcs7 =~ ^[A-Za-z0-9+/]+=*$ ]] || die "The instance identity signature does not read. Nothing was started."
+			jq -n --arg nonce "$nonce" --arg doc "$doc" --arg pkcs7 "$pkcs7" --arg date "$amz_date" --arg token "$token" \
+				--arg auth "AWS4-HMAC-SHA256 Credential=$key_id/$scope, SignedHeaders=content-type;host;x-amz-date;x-amz-security-token;x-lucid-join-nonce, Signature=$sig" \
+				--arg role "$role" --arg region "$region" --arg address "$1" --rawfile csr "$LUCID_TMP/node.csr" \
+				'{attestation: {provider: "aws", nonce: $nonce, document: $doc, pkcs7: $pkcs7, sts: {date: $date, token: $token, authorization: $auth}}, role: $role, region: $region, address: $address, csr_pem: $csr}' >"$LUCID_TMP/join.json"
+			;;
+		gcp)
+			local token
+			status=$(curl -sS --max-time 10 --noproxy '*' -G -H 'Metadata-Flavor: Google' --data-urlencode "audience=$relay_url/v1/nodes/join?nonce=$nonce" \
+				--data-urlencode format=full -o "$LUCID_TMP/identity.jwt" -w '%{http_code}' \
+				"http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/identity") || status=000
+			[ "$status" = 200 ] || die "The Compute Engine metadata server gave no identity token (HTTP $status): --attest gcp works only on a Compute Engine instance with a service account. Nothing was started."
+			token=$(tr -d ' \r\n' <"$LUCID_TMP/identity.jwt")
+			[[ $token =~ ^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$ ]] || die "The instance identity token does not read. Nothing was started."
+			jq -n --arg nonce "$nonce" --arg token "$token" --arg role "$role" --arg region "$region" --arg address "$1" --rawfile csr "$LUCID_TMP/node.csr" \
+				'{attestation: {provider: "gcp", nonce: $nonce, token: $token}, role: $role, region: $region, address: $address, csr_pem: $csr}' >"$LUCID_TMP/join.json"
+			;;
+		esac
 	}
 	# node_join: the one-time code (or the file), or the attestation (--attest), to the relay's nodes port, the answer
 	# kept in $LUCID_TMP/answer.json, the node certificate and key in $NODE_ETC.
@@ -721,7 +798,10 @@ EOF
 		[ -n "$region" ] || [ "$role" != redis ] || die "$W_NODE_REGION"
 		if [ -n "$attest" ]; then
 			[ -z "$join" ] || die "$W_NODE_BOTH"
-			[ "$attest" = azure ] || die "Unknown --attest provider $attest: this installer attests Azure scale set instances only (--attest azure). Use --join with a code from the Admin Console elsewhere."
+			case "$attest" in
+			azure | aws | gcp) ;;
+			*) die "Unknown --attest provider $attest: this installer attests Azure, AWS and Google Cloud instances (--attest azure, aws or gcp). Use --join with a code from the Admin Console elsewhere." ;;
+			esac
 		fi
 		node_os
 		LUCID_TMP=$(mktemp -d)

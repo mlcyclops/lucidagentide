@@ -669,9 +669,11 @@ const NODE_CODE: &str = "lj1-0123456789abcdef0123456789abcdef";
 const RELAY_NODES: &str = "https://relay.example.org:8445";
 
 /// A stub host for the node roles: `curl` answers the nodes port's join with `answer.json` (status in `status`, 200
-/// without), its nonce with `nonce.json` (status in `nonce-status`) and the Azure IMDS attested document with
-/// `attested.json`, and keeps each body it sent to the nodes port in `sent-join` and `sent-nonce`; a pinned LiveKit is
-/// already installed, and a TLS pair and a CA file lie in the stub folder. None (with a note) without jq or openssl.
+/// without), its nonce with `nonce.json` (status in `nonce-status`), the Azure IMDS attested document with
+/// `attested.json`, EC2's IMDSv2 (session token, `aws-document.json`, `aws-rsa2048`, the instance profile `lucid-node`
+/// and `aws-credentials.json`) and the Compute Engine identity token with `gcp-identity.jwt`, and keeps each body it
+/// sent to the nodes port in `sent-join` and `sent-nonce`; a pinned LiveKit is already installed, and a TLS pair and a
+/// CA file lie in the stub folder. None (with a note) without jq or openssl.
 fn node_host() -> Option<Host> {
     let h = Host::new(true)?;
     if which("jq").is_none() || which("openssl").is_none() {
@@ -681,7 +683,7 @@ fn node_host() -> Option<Host> {
     let curl = h.stubs.join("curl");
     std::fs::write(
         &curl,
-        "#!/bin/bash\necho \"curl $*\" >>\"$STUB_LOG\"\nout=\"\"; url=\"\"; data=\"\"\nwhile [ $# -gt 0 ]; do case \"$1\" in -o) out=$2; shift ;; --data-binary) data=$2; shift ;; https://*|http://*) url=$1 ;; esac; shift; done\ncase \"$url\" in\n*/v1/nodes/join|*/v1/nodes/nonce) case \"$data\" in @-) ;; @*) cp \"${data#@}\" \"$STUB_DIR/sent-$(basename \"$url\")\" ;; esac ;;\nesac\ncase \"$url\" in\n*/v1/nodes/join) cp \"$STUB_DIR/answer.json\" \"$out\"; cat \"$STUB_DIR/status\" 2>/dev/null || printf 200 ;;\n*/v1/nodes/nonce) cp \"$STUB_DIR/nonce.json\" \"$out\"; cat \"$STUB_DIR/nonce-status\" 2>/dev/null || printf 200 ;;\nhttp://169.254.169.254/metadata/attested/document*) cp \"$STUB_DIR/attested.json\" \"$out\"; printf 200 ;;\n*) exit 7 ;;\nesac\n",
+        "#!/bin/bash\necho \"curl $*\" >>\"$STUB_LOG\"\nout=\"\"; url=\"\"; data=\"\"\nwhile [ $# -gt 0 ]; do case \"$1\" in -o) out=$2; shift ;; --data-binary) data=$2; shift ;; https://*|http://*) url=$1 ;; esac; shift; done\ncase \"$url\" in\n*/v1/nodes/join|*/v1/nodes/nonce) case \"$data\" in @-) ;; @*) cp \"${data#@}\" \"$STUB_DIR/sent-$(basename \"$url\")\" ;; esac ;;\nesac\ncase \"$url\" in\n*/v1/nodes/join) cp \"$STUB_DIR/answer.json\" \"$out\"; cat \"$STUB_DIR/status\" 2>/dev/null || printf 200 ;;\n*/v1/nodes/nonce) cp \"$STUB_DIR/nonce.json\" \"$out\"; cat \"$STUB_DIR/nonce-status\" 2>/dev/null || printf 200 ;;\nhttp://169.254.169.254/metadata/attested/document*) cp \"$STUB_DIR/attested.json\" \"$out\"; printf 200 ;;\nhttp://169.254.169.254/latest/api/token) printf imds-session-token >\"$out\"; printf 200 ;;\nhttp://169.254.169.254/latest/dynamic/instance-identity/document) cp \"$STUB_DIR/aws-document.json\" \"$out\"; printf 200 ;;\nhttp://169.254.169.254/latest/dynamic/instance-identity/rsa2048) cp \"$STUB_DIR/aws-rsa2048\" \"$out\"; printf 200 ;;\nhttp://169.254.169.254/latest/meta-data/iam/security-credentials/) printf 'lucid-node\\n' >\"$out\"; printf 200 ;;\nhttp://169.254.169.254/latest/meta-data/iam/security-credentials/lucid-node) cp \"$STUB_DIR/aws-credentials.json\" \"$out\"; printf 200 ;;\nhttp://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/identity) cp \"$STUB_DIR/gcp-identity.jwt\" \"$out\"; printf 200 ;;\n*) exit 7 ;;\nesac\n",
     )
     .unwrap();
     chmod_x(&curl);
@@ -831,10 +833,10 @@ fn meet_linux_media_node_joins_by_azure_attestation() {
     assert!(out.contains("Pass --join or --attest, not both"), "{out}");
     assert!(!log.contains("apt-get"));
     let mut other: Vec<&str> = base.to_vec();
-    other.extend(["--attest", "gcp", "--relay", RELAY_NODES, "--ca", &ca]);
+    other.extend(["--attest", "oracle", "--relay", RELAY_NODES, "--ca", &ca]);
     let (rc, out, _) = h.run(&empty_header(), MEET_LINUX, &other);
     assert_eq!(rc, 1);
-    assert!(out.contains("Unknown --attest provider gcp: this installer attests Azure scale set instances only (--attest azure)."), "{out}");
+    assert!(out.contains("Unknown --attest provider oracle: this installer attests Azure, AWS and Google Cloud instances (--attest azure, aws or gcp)."), "{out}");
     let mut alone: Vec<&str> = base.to_vec();
     alone.extend(["--attest", "azure"]);
     let (rc, out, log) = h.run(&empty_header(), MEET_LINUX, &alone);
@@ -1016,10 +1018,10 @@ fn docker_media_node_joins_by_azure_attestation() {
     assert!(out.contains("Pass --join or --attest, not both"), "{out}");
     assert!(!log.contains("/v1/nodes/") && !log.contains("docker compose -p"), "{log}");
     let mut other: Vec<&str> = base.to_vec();
-    other.extend(["--attest", "gcp", "--relay", RELAY_NODES, "--ca", &ca]);
+    other.extend(["--attest", "oracle", "--relay", RELAY_NODES, "--ca", &ca]);
     let (rc, out, _) = h.run(&empty_header(), MEET_DOCKER, &other);
     assert_eq!(rc, 1);
-    assert!(out.contains("Unknown --attest provider gcp: this installer attests Azure scale set instances only (--attest azure)."), "{out}");
+    assert!(out.contains("Unknown --attest provider oracle: this installer attests Azure, AWS and Google Cloud instances (--attest azure, aws or gcp)."), "{out}");
     let mut alone: Vec<&str> = base.to_vec();
     alone.extend(["--attest", "azure"]);
     let (rc, out, log) = h.run(&empty_header(), MEET_DOCKER, &alone);
@@ -1036,6 +1038,187 @@ fn docker_media_node_joins_by_azure_attestation() {
         let (rc, out, _) = h.run(&empty_header(), MEET_DOCKER, &bad);
         assert_eq!(rc, 1);
         assert!(out.starts_with("Usage: install (the default) or uninstall [--purge]."), "{out}");
+    }
+}
+
+// ---- SC-1f: AWS and Google Cloud attestation ----
+
+const AWS_DOCUMENT: &str = "{\n  \"accountId\" : \"123456789012\",\n  \"architecture\" : \"x86_64\",\n  \"availabilityZone\" : \"us-west-2a\",\n  \"instanceId\" : \"i-0123456789abcdef0\",\n  \"pendingTime\" : \"2026-12-01T12:00:00Z\",\n  \"region\" : \"us-west-2\",\n  \"version\" : \"2017-09-30\"\n}";
+const AWS_RSA2048: &str = "MIAGCSqGSIb3DQEHAqCAMIACAQExDzANBglghkgBZQMEAgEFADCABgkqhkiG9w0BBwGggCSABIIB\nfnsKICAiYWNjb3VudElkIiA6ICIxMjM0NTY3ODkwMTIiCn0AAAAAAAA=\n";
+const AWS_KEY_ID: &str = "ASIAEXAMPLENODEKEY01";
+const AWS_SECRET: &str = "nodeSecret/Example+Key0123456789abcdefgh";
+const AWS_TOKEN: &str = "IQoJb3JpZ2luX2VjEXAMPLE+session/token==";
+const GCP_TOKEN: &str = "eyJhbGciOiJSUzI1NiIsImtpZCI6ImcxIn0.eyJhdWQiOiJ4In0.c2lnbmF0dXJl";
+
+/// The relay's nonce and what an EC2 instance's IMDSv2 and a Compute Engine instance's metadata server answer.
+fn cloud_metadata(h: &Host) {
+    std::fs::write(h.dir.join("nonce.json"), r#"{"ok": true, "nonce": "0123456789", "expires": 1764547500}"#).unwrap();
+    std::fs::write(h.dir.join("aws-document.json"), AWS_DOCUMENT).unwrap();
+    std::fs::write(h.dir.join("aws-rsa2048"), AWS_RSA2048).unwrap();
+    let creds = serde_json::json!({"Code": "Success", "Type": "AWS-HMAC", "AccessKeyId": AWS_KEY_ID, "SecretAccessKey": AWS_SECRET, "Token": AWS_TOKEN, "Expiration": "2026-12-01T18:00:00Z"});
+    std::fs::write(h.dir.join("aws-credentials.json"), creds.to_string()).unwrap();
+    std::fs::write(h.dir.join("gcp-identity.jwt"), format!("{GCP_TOKEN}\n")).unwrap();
+}
+
+fn hex(b: &[u8]) -> String {
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+fn hmac(key: &[u8], data: &str) -> Vec<u8> {
+    use aws_lc_rs::hmac;
+    hmac::sign(&hmac::Key::new(hmac::HMAC_SHA256, key), data.as_bytes()).as_ref().to_vec()
+}
+
+fn sha256_hex(s: &str) -> String {
+    hex(aws_lc_rs::digest::digest(&aws_lc_rs::digest::SHA256, s.as_bytes()).as_ref())
+}
+
+fn b64(data: &[u8]) -> String {
+    const A: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::new();
+    for c in data.chunks(3) {
+        let n = (u32::from(c[0]) << 16) | (u32::from(*c.get(1).unwrap_or(&0)) << 8) | u32::from(*c.get(2).unwrap_or(&0));
+        for i in 0..4 {
+            out.push(if i <= c.len() { A[(n >> (18 - 6 * i) & 63) as usize] as char } else { '=' });
+        }
+    }
+    out
+}
+
+/// The Signature Version 4 authorization STS checks for the node's GetCallerIdentity over `nonce` at `date` (the
+/// relay's own signer, src/capacity_aws.rs, is checked against the AWS test suite).
+fn sts_authorization(date: &str, nonce: &str) -> String {
+    let day = &date[..8];
+    let signed = "content-type;host;x-amz-date;x-amz-security-token;x-lucid-join-nonce";
+    let canonical = format!(
+        "POST\n/\n\ncontent-type:application/x-www-form-urlencoded; charset=utf-8\nhost:sts.us-west-2.amazonaws.com\nx-amz-date:{date}\nx-amz-security-token:{AWS_TOKEN}\nx-lucid-join-nonce:{nonce}\n\n{signed}\n{}",
+        sha256_hex("Action=GetCallerIdentity&Version=2011-06-15")
+    );
+    let scope = format!("{day}/us-west-2/sts/aws4_request");
+    let to_sign = format!("AWS4-HMAC-SHA256\n{date}\n{scope}\n{}", sha256_hex(&canonical));
+    let mut k = hmac(format!("AWS4{AWS_SECRET}").as_bytes(), day);
+    for part in ["us-west-2", "sts", "aws4_request"] {
+        k = hmac(&k, part);
+    }
+    format!("AWS4-HMAC-SHA256 Credential={AWS_KEY_ID}/{scope}, SignedHeaders={signed}, Signature={}", hex(&hmac(&k, &to_sign)))
+}
+
+/// The AWS join either installer made: IMDSv2 with a session token, the nonce before the metadata, the document's
+/// exact bytes and its PKCS #7, and the STS proof signed over the relay's nonce; the instance profile's secret never in
+/// a command line.
+fn check_aws_join(h: &Host, log: &str) {
+    let token = log.lines().find(|l| l.contains("169.254.169.254/latest/api/token")).unwrap_or_else(|| panic!("{log}"));
+    assert!(token.contains("-X PUT") && token.contains("-H X-aws-ec2-metadata-token-ttl-seconds: 300"), "{token}");
+    for path in ["dynamic/instance-identity/document", "dynamic/instance-identity/rsa2048", "meta-data/iam/security-credentials/lucid-node"] {
+        let l = log.lines().find(|l| l.ends_with(&format!("169.254.169.254/latest/{path}"))).unwrap_or_else(|| panic!("{path}: {log}"));
+        assert!(l.contains("-H X-aws-ec2-metadata-token: imds-session-token"), "{l}");
+    }
+    let order: Vec<usize> = ["/v1/nodes/nonce", "latest/api/token", "/v1/nodes/join"].iter().map(|u| log.find(u).unwrap()).collect();
+    assert!(order[0] < order[1] && order[1] < order[2], "{log}");
+    assert!(!log.contains(AWS_SECRET), "the instance profile's secret never travels");
+    let sent: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(h.dir.join("sent-join")).unwrap()).unwrap();
+    let a = &sent["attestation"];
+    assert_eq!((a["provider"].as_str(), a["nonce"].as_str()), (Some("aws"), Some("0123456789")), "{sent}");
+    assert_eq!(a["document"].as_str(), Some(b64(AWS_DOCUMENT.as_bytes()).as_str()));
+    assert_eq!(a["pkcs7"].as_str(), Some(AWS_RSA2048.replace('\n', "").as_str()));
+    let date = a["sts"]["date"].as_str().unwrap();
+    assert!(date.len() == 16 && date.as_bytes()[8] == b'T' && date.ends_with('Z'), "{date}");
+    assert_eq!(a["sts"]["token"].as_str(), Some(AWS_TOKEN));
+    assert_eq!(a["sts"]["authorization"].as_str(), Some(sts_authorization(date, "0123456789").as_str()));
+    assert_eq!(a.as_object().unwrap().len(), 5);
+    assert!(sent["csr_pem"].as_str().unwrap().starts_with("-----BEGIN CERTIFICATE REQUEST-----") && sent.get("code").is_none(), "{sent}");
+}
+
+/// The Google Cloud join either installer made: the identity token for the relay's nonce URL, format full.
+fn check_gcp_join(h: &Host, log: &str) {
+    let l = log.lines().find(|l| l.contains("metadata.google.internal")).unwrap_or_else(|| panic!("{log}"));
+    assert!(l.contains(" -G ") && l.contains("-H Metadata-Flavor: Google") && l.contains("--data-urlencode format=full"), "{l}");
+    assert!(l.contains(&format!("--data-urlencode audience={RELAY_NODES}/v1/nodes/join?nonce=0123456789")), "{l}");
+    let order: Vec<usize> = ["/v1/nodes/nonce", "metadata.google.internal", "/v1/nodes/join"].iter().map(|u| log.find(u).unwrap()).collect();
+    assert!(order[0] < order[1] && order[1] < order[2], "{log}");
+    let sent: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(h.dir.join("sent-join")).unwrap()).unwrap();
+    assert_eq!(sent["attestation"], serde_json::json!({"provider": "gcp", "nonce": "0123456789", "token": GCP_TOKEN}));
+    assert_eq!((sent["role"].as_str(), sent["region"].as_str(), sent["address"].as_str()), (Some("turn"), Some("us-west"), Some("turn1.example.org")));
+}
+
+#[test]
+fn meet_linux_turn_nodes_join_by_aws_and_gcp_attestation() {
+    let Some(h) = node_host() else { return };
+    node_answer(&h, "turn");
+    cloud_metadata(&h);
+    let (tls_crt, tls_key, ca) = (h.dir.join("tls.crt").display().to_string(), h.dir.join("tls.key").display().to_string(), h.dir.join("ca.crt").display().to_string());
+    let base = ["--role", "turn", "--region", "us-west", "--host", "turn1.example.org", "--tls-cert", &tls_crt, "--tls-key", &tls_key, "--relay", RELAY_NODES, "--ca", &ca];
+    let mut aws: Vec<&str> = base.to_vec();
+    aws.extend(["--attest", "aws"]);
+    let (rc, out, log) = h.run(&empty_header(), MEET_LINUX, &aws);
+    assert_eq!(rc, 0, "{out}\n{log}");
+    assert!(out.contains("Node nd-0a1b2c3d4e5f joined region us-west as a turn node"), "{out}");
+    let asked: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(h.dir.join("sent-nonce")).unwrap()).unwrap();
+    assert_eq!((asked["role"].as_str(), asked["region"].as_str()), (Some("turn"), Some("us-west")));
+    check_aws_join(&h, &log);
+    assert!(log.contains("systemctl enable coturn lucid-node-agent.timer"), "{log}");
+
+    let mut gcp: Vec<&str> = base.to_vec();
+    gcp.extend(["--attest", "gcp"]);
+    let (rc, out, log) = h.run(&empty_header(), MEET_LINUX, &gcp);
+    assert_eq!(rc, 0, "{out}\n{log}");
+    check_gcp_join(&h, &log);
+    assert!(!log.contains("169.254.169.254"), "{log}");
+
+    // refusals: no instance profile credentials, an identity token that does not read; nothing joins either way
+    std::fs::remove_file(h.dir.join("aws-credentials.json")).unwrap();
+    std::fs::remove_file(h.dir.join("sent-join")).unwrap();
+    let (rc, out, log) = h.run(&empty_header(), MEET_LINUX, &aws);
+    assert_eq!(rc, 1);
+    assert!(out.contains("The instance profile's credentials do not read. Nothing was started."), "{out}");
+    assert!(!log.contains("/v1/nodes/join") && !h.dir.join("sent-join").exists(), "{log}");
+    std::fs::write(h.dir.join("gcp-identity.jwt"), "<html>not a token</html>\n").unwrap();
+    let (rc, out, log) = h.run(&empty_header(), MEET_LINUX, &gcp);
+    assert_eq!(rc, 1);
+    assert!(out.contains("The instance identity token does not read. Nothing was started."), "{out}");
+    assert!(!log.contains("/v1/nodes/join"), "{log}");
+}
+
+#[test]
+fn docker_turn_nodes_join_by_aws_and_gcp_attestation() {
+    let Some(h) = node_host() else { return };
+    node_answer(&h, "turn");
+    cloud_metadata(&h);
+    let (tls_crt, tls_key, ca) = (h.dir.join("tls.crt").display().to_string(), h.dir.join("tls.key").display().to_string(), h.dir.join("ca.crt").display().to_string());
+    let base = ["--role", "turn", "--region", "us-west", "--host", "turn1.example.org", "--tls-cert", &tls_crt, "--tls-key", &tls_key, "--relay", RELAY_NODES, "--ca", &ca];
+    for (attest, check) in [("aws", check_aws_join as fn(&Host, &str)), ("gcp", check_gcp_join)] {
+        let mut args: Vec<&str> = base.to_vec();
+        args.extend(["--attest", attest]);
+        let (rc, out, log) = h.run(&empty_header(), MEET_DOCKER, &args);
+        assert_eq!(rc, 0, "{attest}: {out}\n{log}");
+        check(&h, &log);
+        let order: Vec<usize> = ["/v1/nodes/join", "docker compose -p lucid-node-turn"].iter().map(|u| log.find(u).unwrap()).collect();
+        assert!(order[0] < order[1], "{log}");
+        assert!(h.file("/opt/lucid-relay-docker/node/turn/turnserver.conf").contains("static-auth-secret=0123456789abcdef\n"));
+    }
+}
+
+/// The installers' cloud attestation text between `# aws_imds <path>` and `# node_join`.
+fn attest_text(body: &str) -> &str {
+    let start = body.find("\t# aws_imds <path>").unwrap();
+    let len = body[start..].find("\t# node_join").unwrap();
+    &body[start..start + len]
+}
+
+#[test]
+fn the_cloud_attestation_is_the_same_in_both_installers() {
+    assert_eq!(attest_text(MEET_LINUX), attest_text(MEET_DOCKER));
+    let t = attest_text(MEET_LINUX);
+    for l in [
+        "http://169.254.169.254/metadata/attested/document?api-version=2020-09-01&nonce=$nonce",
+        "http://169.254.169.254/latest/api/token",
+        "dynamic/instance-identity/rsa2048",
+        "x-lucid-join-nonce:%s",
+        "provider: \"aws\"",
+        "--data-urlencode \"audience=$relay_url/v1/nodes/join?nonce=$nonce\"",
+        "provider: \"gcp\"",
+    ] {
+        assert!(t.contains(l), "{l}");
     }
 }
 
