@@ -29098,3 +29098,15 @@ Tests:
   - a four-legged creature with no painted face plays at its snout (what reaches farthest forward in its upper half), and a hands-free creature is framed whole; the close-up always keeps the top of the head in frame.
 
 **Consequences.** Probe `harmonica.hands` ("held" or "none") and `harmonica.handGap`. Tests: `kgw_harmonica_hold.test.ts` (both rig shapes, a quadruped, mirrored hair chains, the head-joint mouth, the painted mouth and its turn, hand props, a placard before the face, a snout); real-UI proof `demo_p_worlds_kg13.mjs` imports every world package in a folder and plays as every avatar in the menu (wide), and as the mini Lucid and a world figure with its look changed (narrow), judging every figure at the end.
+
+## ADR-0719 -- P-WORLDS.KG14: agents' approval asks in the Knowledge World (2026-12-02, Accepted)
+
+**Context.** While the owner is inside the Knowledge World, an agent that needs a tool call approved waits unseen: the world had no approval handling, so the only way to answer was to leave it. The owner asked for the ask to float in the world's upper-left corner, naming the agent that needs it, with enough to make an informed decision there.
+
+**Decision.** Binding contract `docs/specs/kgw-kg14-world-asks.md`.
+- No new engine route or event: the world reuses Visualize's headless ask model (`viz_model.ts`: one open ask per lane, subagent asks folded onto their owner, the poll grace) fed by `vizBus` and a fleet poll every 3 s while the world is open; the main chat's asks raised before the world opened are replayed from the chat's own open cards.
+- A stack in the top-left corner (`kgw_asks.ts`): a one-line header ("N agents need you", collapsible), up to three cards oldest first, more behind "+N more". A card names the agent (Main agent, or the lane) and its model, the kind (command, website, file, tool), the tool, the full preview (a command in a monospace box, a site's host and URL), the agent's reason when given, a danger line, an "Auto-deny in m:ss" countdown (the engine's fail-closed timeout), and Explain for commands (the existing explain route, labeled as an AI explanation to check).
+- Answers go the routes Visualize uses: a lane by `fleetAnswer` (once, for this session, or deny), Main through its chat card's own pick (so the chat shows the same answer). A failed answer keeps the card with a one-line error.
+- Arrival plays a soft two-note ping and a one-line notice; it never takes focus. Agent text is escaped; nothing untrusted becomes HTML.
+
+**Consequences.** Leaving the world leaves the asks where they were (chat, Fleet panel, Visualize). Tests: `kgw_asks.test.ts`; real-UI proof `demo_p_worlds_kg14.mjs` (a scripted main chat ask and two seeded lanes answered inside the world, wide and narrow).

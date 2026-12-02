@@ -10843,3 +10843,89 @@ textarea.kgw-harp-in{resize:vertical;min-height:44px;font-family:var(--mono);fon
 .kgw-harp-mini{display:flex;align-items:center;gap:8px;min-width:0}
 .kgw-harp-mini-t{flex:1 1 auto;min-width:0;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .kgw-harp-mini .btn-mini{flex:none}
+
+/* P-WORLDS.KG14 (ADR-0719): the agents approval asks in the Knowledge World */
+/* P-WORLDS.KG14 (ADR-0719): agent asks in the Knowledge World. The stack sits at the stage's top left above every HUD and
+   dialog (the asks block agents) and below the app's toasts (#toasts, z 310, outside the stage). It writes its own
+   height (plus an 8px gap) to --kgw-asks-h on the stage, so the groom HUD slides below it. Labels stay one line with an
+   ellipsis; prose (the preview, Why, the explanation) sits in block children, never in a flex row with a label. */
+.kgw-asks{position:absolute;left:14px;top:14px;z-index:12;width:min(380px,calc(100% - 28px));max-height:70%;box-sizing:border-box;
+  display:flex;flex-direction:column;gap:8px;color:var(--txt)}
+.kgw-asks[hidden]{display:none}
+.kgw-groom-hud{top:calc(14px + var(--kgw-asks-h, 0px))}
+
+/* the pill: an amber dot, "N agents need you", collapse */
+.kgw-asks-pill{flex:none;display:flex;align-items:center;gap:8px;min-width:0;padding:6px 8px 6px 12px;border-radius:999px;
+  background:color-mix(in srgb,var(--bg-1) 92%,transparent);border:1px solid rgb(var(--amber-rgb) / .5);
+  box-shadow:0 12px 32px rgb(0 0 0 / .4);backdrop-filter:blur(10px)}
+.kgw-asks-dot{flex:none;width:9px;height:9px;border-radius:50%;background:var(--amber);box-shadow:0 0 0 3px rgb(var(--amber-rgb) / .22)}
+.kgw-asks-title{display:block;flex:1 1 auto;min-width:0;font-size:12px;font-weight:700;color:var(--txt);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.kgw-asks-toggle{flex:none}
+.kgw-asks-toggle .ic{transition:transform var(--t) var(--ease-out)}
+.kgw-asks[data-collapsed="true"] .kgw-asks-toggle .ic{transform:rotate(180deg)}
+.kgw-asks-toggle:focus-visible,.kgw-ask .btn-mini:focus-visible,.kgw-asks-more:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+
+/* the cards: oldest first, scrolling inside the stack's max-height when there are many */
+.kgw-asks-list{flex:1 1 auto;min-height:0;display:flex;flex-direction:column;gap:8px;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain}
+.kgw-asks-list:empty{display:none}
+.kgw-asks-more{flex:none;align-self:flex-start;max-width:100%}
+.kgw-asks-more[hidden]{display:none}
+.kgw-asks-more span{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+.kgw-ask{flex:none;box-sizing:border-box;display:flex;flex-direction:column;gap:6px;min-width:0;padding:10px 12px;border-radius:12px;
+  color:var(--txt);background:color-mix(in srgb,var(--bg-1) 92%,transparent);border:1px solid rgb(var(--amber-rgb) / .4);
+  box-shadow:0 12px 32px rgb(0 0 0 / .4);backdrop-filter:blur(10px)}
+.kgw-ask[data-danger]{border-left:3px solid var(--red);border-color:rgb(var(--red-rgb) / .45);border-left-color:var(--red)}
+.kgw-ask[data-busy="1"]{opacity:.85}
+
+.kgw-ask-r1,.kgw-ask-r2{display:flex;align-items:center;gap:8px;min-width:0}
+.kgw-ask-agent{flex:0 1 auto;min-width:0;font-size:13px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.kgw-ask-model{flex:1 1 0;min-width:0;font-size:11px;color:var(--txt-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.kgw-ask-chip{flex:none;padding:1px 8px;border-radius:999px;font-size:10.5px;font-weight:700;white-space:nowrap;color:var(--amber);
+  border:1px solid rgb(var(--amber-rgb) / .45);background:rgb(var(--amber-rgb) / .1)}
+.kgw-ask[data-danger] .kgw-ask-chip{color:var(--red);border-color:rgb(var(--red-rgb) / .5);background:rgb(var(--red-rgb) / .1)}
+.kgw-ask-tool{flex:1 1 auto;min-width:0;font-size:11.5px;font-family:var(--mono,ui-monospace,monospace);color:var(--txt-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.kgw-ask-timer{flex:none;font-size:11px;font-variant-numeric:tabular-nums;color:var(--txt-3);white-space:nowrap}
+
+/* the preview: block children, clamped to four lines until "Show all" */
+.kgw-ask-pv{display:block;min-width:0}
+.kgw-ask-cmd,.kgw-ask-sum,.kgw-ask-url{display:block;margin:0;min-width:0;font-size:12px;line-height:1.45;white-space:pre-wrap;overflow-wrap:anywhere}
+.kgw-ask-cmd{padding:6px 8px;border-radius:8px;background:var(--bg-0);border:1px solid var(--line);color:var(--txt-code);
+  font-family:var(--mono,ui-monospace,monospace);font-size:11.5px}
+.kgw-ask-sum{color:var(--txt)}
+.kgw-ask-host{display:block;font-size:13px;font-weight:700;color:var(--txt);overflow-wrap:anywhere}
+.kgw-ask-url{color:var(--txt-3);font-size:11.5px}
+.kgw-ask-clamp{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:4;line-clamp:4;overflow:hidden}
+.kgw-ask-clamp.is-full{display:block;max-height:220px;overflow:auto}
+.kgw-ask-fullrow,.kgw-ask-exrow{display:block}
+.kgw-ask-fullbtn,.kgw-ask-explainbtn{padding:2px 8px}
+.kgw-ask-fullbtn span,.kgw-ask-explainbtn span{display:block;white-space:nowrap}
+.kgw-ask-why,.kgw-ask-prog{display:block;margin:0;font-size:11.5px;line-height:1.45;color:var(--txt-2);overflow-wrap:anywhere}
+.kgw-ask-prog{font-family:var(--mono,ui-monospace,monospace);color:var(--txt-3)}
+.kgw-ask-danger{display:block;font-size:11.5px;font-weight:700;color:var(--red);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+/* the AI explanation: labeled, because a model wrote it and the user must check it */
+.kgw-ask-explain{display:block;padding:6px 8px;border-radius:8px;background:rgb(var(--accent-rgb) / .08);border:1px dashed rgb(var(--accent-rgb) / .4)}
+.kgw-ask-explain[hidden]{display:none}
+.kgw-ask-explain-h{display:block;font-size:10.5px;font-weight:700;letter-spacing:.02em;color:var(--accent-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.kgw-ask-explain-t{display:block;margin-top:3px;max-height:140px;overflow:auto;font-size:12px;line-height:1.45;white-space:pre-wrap;overflow-wrap:anywhere;color:var(--txt)}
+.kgw-ask-explain.failed .kgw-ask-explain-t{color:var(--txt-3)}
+.kgw-ask-err{display:block;font-size:11.5px;line-height:1.4;color:var(--red);overflow-wrap:anywhere}
+.kgw-ask-err[hidden]{display:none}
+
+/* the buttons: one line, sharing the width, labels ellipsized */
+.kgw-ask-acts{display:flex;align-items:center;gap:6px;min-width:0}
+.kgw-ask-btn{flex:1 1 auto;min-width:0;justify-content:center}
+.kgw-ask-btn span{display:block;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.kgw-ask-btn .ic{flex:none}
+.kgw-ask-once{background:var(--accent);border-color:var(--accent);color:var(--on-fill)}
+.kgw-ask-once:hover{background:var(--accent-2);border-color:var(--accent-2);color:var(--on-fill)}
+.kgw-ask button:disabled{opacity:.55;cursor:default}
+.kgw-ask-explainbtn[hidden],.kgw-ask-fullbtn[hidden]{display:none}
+
+@media (prefers-reduced-motion: no-preference){
+  .kgw-ask{animation:kgw-ask-in 220ms var(--ease-out)}
+  .kgw-asks-dot{animation:kgw-ask-pulse 2.2s ease-in-out infinite}
+}
+@keyframes kgw-ask-in{from{opacity:0;transform:translateX(-12px)}to{opacity:1;transform:none}}
+@keyframes kgw-ask-pulse{0%,100%{box-shadow:0 0 0 3px rgb(var(--amber-rgb) / .22)}50%{box-shadow:0 0 0 6px rgb(var(--amber-rgb) / .08)}}

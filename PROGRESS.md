@@ -6754,3 +6754,8 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped (2026-12-02):** the harmonica panel stops the agent's song and lets held notes go when the page is hidden (another tab, a minimized window); hidden pages run timers about once a minute, so a song left playing in a background tab trickled out a few notes at a time, over and over. Checked in the real UI: 12 reed notes in 3 s while playing, none in the 20 s after the page went hidden.
 - **stubbed:** none.
 - **next:** KG9, the synthetic-data demo recording, now with the harmonica.
+
+## P-WORLDS.KG14 (ADR-0719): agents' approval asks in the Knowledge World
+- **shipped (2026-12-02):** a top-left stack in the world names the agent asking (Main agent or a lane, with its model), shows the command, site or file with the agent's reason, danger, an auto-deny countdown and Explain, and answers it there (allow once, always or for the session, deny) through the same routes as the chat and Visualize; a soft ping and one-line notice on arrival.
+- **stubbed:** none.
+- **next:** KG9, the synthetic-data demo recording, now with the harmonica and the asks.

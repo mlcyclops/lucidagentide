@@ -41,7 +41,7 @@ import { mountKgwScene, type KgwFigure, type KgwItemSource, type KgwOutdoorSpot,
 // P-WORLDS.KG3 (ADR-0709): the workshop wing's stations, the Mini Lucid guide, its voice and the world's sounds
 import { mountGuide, type KgwGuideHandle } from "./kgw_guide.ts";
 import { stationDef, type KgwStationId } from "./kgw_interact.ts";
-import { closeSound, playBell, playChime, playForge } from "./kgw_sound.ts";
+import { closeSound, playAsk, playBell, playChime, playForge } from "./kgw_sound.ts";
 import { createKgwVoice } from "./kgw_voice.ts";
 import { createFrames, type KgwFrames } from "./kgw_frames.ts"; // P-WORLDS.KG5 (ADR-0711)
 import { createMusic, type KgwMusic } from "./kgw_music.ts"; // P-WORLDS.KG7 (ADR-0713)
@@ -73,6 +73,8 @@ import type { KgwGroomProposals, KgwGroomSource, KgwGroomStatusView } from "./br
 // P-WORLDS.KG12 (ADR-0717): the harmonica by the campfire
 import { claimReward, DEFAULT_HARMONICA, dueRewards, HARMONICA_KEY, parseHarmonica, type HarmonicaSave, type Song } from "./kgw_harmonica.ts";
 import { createHarmonica, type KgwHarmonica } from "./kgw_harmonica_ui.ts";
+// P-WORLDS.KG14 (ADR-0719): the agents' approval asks, answered without leaving the world
+import { createKgwAsks, type KgwAsks, type KgwAsksDeps } from "./kgw_asks.ts";
 
 export interface KgwDeps {
   /** The app-wide Performance mode (the Knowledge graph's chip cycles the same one). */
@@ -83,6 +85,8 @@ export interface KgwDeps {
   openStore(): void;
   /** P-WORLDS.KG8 (ADR-0714): close the world and show a knowledge graph in the Knowledge panel, flat or in orbit. */
   openGraph(kgId: string, engine: "flat" | "orbit"): void;
+  /** P-WORLDS.KG14 (ADR-0719): the agents' approval asks and how to answer them (the world's top-left stack). */
+  asks?: Omit<KgwAsksDeps, "stage" | "onArrive" | "now">;
 }
 
 const AV_ID = "kgw-avatar";
@@ -170,6 +174,8 @@ const climbKeys = { up: false, down: false };
 /** P-WORLDS.KG12 (ADR-0717): the harmonica panel, its save (best runs, mastered songs, the user's own songs), and a song
  *  reward waiting to be revealed once the panel is closed. */
 let harp: KgwHarmonica | null = null;
+/** P-WORLDS.KG14 (ADR-0719): the agents' asks in the world's top-left corner (started while the world is open). */
+let asks: KgwAsks | null = null;
 let harpSave: HarmonicaSave = DEFAULT_HARMONICA;
 let pendingForged: KgwForged | null = null;
 const LOAD_POLL_MS = 5000;
@@ -387,6 +393,11 @@ function buildView(): HTMLElement {
     onEnd: (st) => { void groomEnded(st); },
   });
   rack = createRack({ stage, tackle: () => tackle, setTackle, craft: () => { rack?.close(); focusTackle("craft"); rodCraft?.open(); } });
+  // P-WORLDS.KG14 (ADR-0719): an agent's ask arrives with a soft ping and a one-line notice; it never takes focus
+  if (deps?.asks) asks = createKgwAsks({
+    ...deps.asks, stage,
+    onArrive: (n, newest) => { playAsk(); showNotice(n > 1 ? `${n} agents need your approval.` : `${newest.agent} needs your approval.`, 4000); },
+  });
   // P-WORLDS.KG12 (ADR-0717): the harmonica by the campfire (the scene part follows the current scene)
   harp = createHarmonica({
     stage, save: () => harpSave, setSave: setHarpSave,
@@ -1355,6 +1366,7 @@ export function openKgw(): void {
   tackle = parseTackle(uiPrefs.getItem(TACKLE_KEY)); // P-WORLDS.KG10
   points = parsePoints(uiPrefs.getItem(POINTS_KEY)); // P-WORLDS.KG11
   harpSave = parseHarmonica(uiPrefs.getItem(HARMONICA_KEY)); // P-WORLDS.KG12
+  asks?.start(); // P-WORLDS.KG14
   tiers?.paint();
   // a groom still running gets its pill back; one that finished while the world was closed offers its finds
   void bridge.kgwGroomActive().then((v) => {
@@ -1416,6 +1428,8 @@ export function openKgw(): void {
     climb: () => scene?.probe().climb ?? null,
     // P-WORLDS.KG12 (ADR-0717): the harmonica panel, its save, and the scene's harmonica and camera
     harp: () => ({ ui: harp?.probe() ?? null, save: harpSave, scene: scene?.probe().harmonica ?? null }),
+    // P-WORLDS.KG14 (ADR-0719): the agents' asks stack
+    asks: () => asks?.probe() ?? null,
     // the sample grove only: a points boost, so a demo can show a tier-up without hours of play
     addPoints: (n: number) => { earn({ kind: "groom-accepted", count: Math.max(1, Math.min(20, Math.floor(n / 5))) }, `demo:${Date.now()}`); return points.points; },
     // the sample grove only: find every old note at once, so a demo reaches the Leviathan lure without hours of play
@@ -1441,6 +1455,7 @@ export function closeKgw(): void {
   reveal?.close(); groomOffer?.close(); groomReview?.close(); tiers?.close(); groomHud?.detach(); climbKeys.up = climbKeys.down = false;
   uiPrefs.setItem(POINTS_KEY, JSON.stringify(points));
   harp?.close(); pendingForged = null; // P-WORLDS.KG12
+  asks?.stop(); // P-WORLDS.KG14 (an unanswered ask stays open in the chat and the Fleet panel)
   window.clearTimeout(saveTimer);
   uiPrefs.setItem(SAVE_KEY, JSON.stringify(save));
   window.removeEventListener("keydown", onKey, true);

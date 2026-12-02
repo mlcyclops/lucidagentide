@@ -285,6 +285,18 @@ function brass(a: { ctx: AudioContext; out: GainNode }, at: number, freq: number
   vib.stop(at + len + 0.05);
 }
 
+/** P-WORLDS.KG14 (ADR-0719): an agent asks for approval: a soft two-note ping (E5 then A5, glassy and short), clear
+ *  over the fire's crackle and the harmonica but never startling. */
+export function playAsk(): void {
+  const a = audio();
+  if (!a) return;
+  const t = a.ctx.currentTime + 0.01;
+  partial(a, t, 659.25, 0.09, 0.5);
+  partial(a, t, 659.25 * 2.01, 0.02, 0.25);
+  partial(a, t + 0.14, 880, 0.1, 0.7);
+  partial(a, t + 0.14, 880 * 2.01, 0.025, 0.3);
+}
+
 /** P-WORLDS.KG11 (ADR-0716): the forged item's reveal, a trumpet fanfare of about 2.5 s: a rising call of three notes
  *  (G4, C5, E5) and a held C major chord (C5, E5, G5 over a soft C4), the chord swelling under a short noise shimmer. */
 export function playFanfare(): void {

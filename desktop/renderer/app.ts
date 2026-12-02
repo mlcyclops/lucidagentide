@@ -1880,6 +1880,8 @@ const isAllowOpt = (kind?: string, optionId?: string) => /allow|approve|grant|ac
  *  answers through the card itself: the same option reading, the card's result line or toast, the voice approval
  *  disarmed. Left when the card is answered by any path. */
 const chatAsks = new Map<string, (oid: string | null) => void>();
+/** P-WORLDS.KG14 (ADR-0719): the main chat's permission asks still open, for a Knowledge World opened after they came. */
+const openMainPerms = new Map<string, Extract<ChatEvent, { type: "permission" }>>();
 /** A chat bubble's readable text for a summary surface (the Visualize hub panel): buttons, hidden parts and the
  *  stream cursor left out, one line per block so paragraphs and tool rows never glue into each other. */
 function chatProse(el: Element | null): string {
@@ -3220,10 +3222,12 @@ async function renderChatTurn(text: string, connect: (onEvent: (e: ChatEvent) =>
       const card = createPermissionCard(e, () => {
         answeredPermissions.add(e.id); if (voiceApproval?.id === e.id) voiceApproval = null;
         chatAsks.delete(e.id);
-        vizBus.emit("main", "chat", resolved); // answered anywhere (chat, voice, Visualize, turn end)
+        openMainPerms.delete(e.id); // P-WORLDS.KG14
+        vizBus.emit("main", "chat", resolved); // answered anywhere (chat, voice, Visualize, the Knowledge World, turn end)
       });
       permCards.set(e.id, card);
       chatAsks.set(e.id, card.pick);
+      openMainPerms.set(e.id, e); // P-WORLDS.KG14 (ADR-0719): the Knowledge World shows asks raised before it opened
       armVoiceApproval(e, card.respond); // P-AVATAR.5: hands-free sessions hear the request + can speak the verdict
       // P-EGRESS.1 / P-EXEC.1: egress + exec approvals dock directly above the prompt bar; normal tool
       // prompts stay inline.
@@ -20087,6 +20091,15 @@ function wire(): void {
   // P-WORLDS.KG1 (ADR-0705): the Knowledge World grows whichever graph the Knowledge panel shows.
   initKgw({
     perf: perfWatch,
+    // P-WORLDS.KG14 (ADR-0719): agents' asks float in the world's corner and are answered there, through the same
+    // routes as Visualize's pop-out (a lane by fleetAnswer, Main by its chat card or the engine route)
+    asks: {
+      fleetStatus: () => bridge.fleetStatus(),
+      fleetAnswer: (laneId, allow, scope) => bridge.fleetAnswer(laneId, allow, scope),
+      respondMain: (id, oid) => { const pick = chatAsks.get(id); if (pick) pick(oid); else void bridge.respondPermission(id, oid); },
+      explainCommand: (command) => bridge.explainCommand(command),
+      mainPending: () => [...openMainPerms.values()],
+    },
     graph: () => ({ data: kgData, source: kbGraphMode ? "compiled knowledge base" : kgCodeMode ? "code graph" : "personal graph" }),
     openStore: () => openPluginsDrawer("premium"),
     // P-WORLDS.KG8 (ADR-0714): "See it flat / in orbit" after a chat-history import: the world closes and the
