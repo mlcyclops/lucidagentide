@@ -318,6 +318,8 @@ export interface HarmonicaFit {
   scale: number;
   /** The face's width at the mouth (its middle 80%). */
   faceW: number;
+  /** KG13: the farthest forward (z) the figure reaches from a little under the mouth up (a snout, antlers, a brim). */
+  reach: number;
   /** The shoulders' height: the widest part under the neck. */
   shoulderY: number;
 }
@@ -346,15 +348,19 @@ function isFx(mat: THREE.Material | THREE.Material[]): boolean {
   return list.length > 0 && list.every((m) => !m.visible || (m.transparent && (m.blending === THREE.AdditiveBlending || !m.depthWrite || m.opacity < 0.05)));
 }
 
-/** Measures a figure in its current pose (see the header); null when it has nothing visible to measure. */
-export function harmonicaFit(root: THREE.Object3D, height?: number): HarmonicaFit | null {
+/** Measures a figure in its current pose (see the header); null when it has nothing visible to measure. `skip`:
+ *  subtrees left out (P-WORLDS.KG13: the forearms while the hands hold the harmonica, so the hands at the mouth never
+ *  widen the face they are fitted to). */
+export function harmonicaFit(root: THREE.Object3D, height?: number, skip: readonly THREE.Object3D[] = [], fromY?: number, mouthAt?: number): HarmonicaFit | null {
   root.updateMatrixWorld(true);
   const p = new THREE.Vector3(), q = new THREE.Quaternion(), s = new THREE.Vector3();
   root.matrixWorld.decompose(p, q, s);
   const inv = new THREE.Matrix4().compose(p, q, new THREE.Vector3(1, 1, 1)).invert();
   const pts: number[] = [];
   const w = new THREE.Vector3();
-  root.traverseVisible((o) => {
+  const visit = (o: THREE.Object3D): void => {
+    if (!o.visible || skip.includes(o)) return;
+    for (const c of o.children) visit(c);
     if (!(o instanceof THREE.Mesh) || o instanceof THREE.InstancedMesh || o instanceof THREE.BatchedMesh || isFx(o.material)) return;
     const pos = o.geometry.getAttribute("position");
     if (!pos || pos.count === 0) return;
@@ -363,7 +369,8 @@ export function harmonicaFit(root: THREE.Object3D, height?: number): HarmonicaFi
       o.getVertexPosition(i, w).applyMatrix4(o.matrixWorld).applyMatrix4(inv);
       if (Number.isFinite(w.x) && Number.isFinite(w.y) && Number.isFinite(w.z)) pts.push(w.x, w.y, w.z);
     }
-  });
+  };
+  visit(root);
   if (pts.length === 0) return null;
   let lo = Infinity, top = -Infinity;
   for (let i = 1; i < pts.length; i += 3) { const y = pts[i]!; if (y < lo) lo = y; if (y > top) top = y; }
@@ -381,10 +388,13 @@ export function harmonicaFit(root: THREE.Object3D, height?: number): HarmonicaFi
   const width = rows.map((r) => (r.length < 3 ? Number.NaN : quantile(r, 0.9) - quantile(r, 0.1)));
   // the neck: scanning up, the first row much narrower than the widest under it, then on up while it narrows (the
   // hair, horns or a hat above the head never come into it)
+  // (KG13: when the shoulders are known from the figure's joints, the scan starts at them: a seated figure's waist,
+  // narrower than its crossed legs and its arms, is not a neck)
   let widest = 0, neck = -1;
+  const from = fromY !== undefined && Number.isFinite(fromY) ? fromY : -Infinity;
   for (let i = 0; i < FIT_ROWS && neck < 0; i++) {
     const w = width[i]!;
-    if (!(w >= 0)) continue;
+    if (!(w >= 0) || y0 + (i + 1) * dy < from) continue;
     if (w > widest) { widest = w; continue; }
     if (w >= NECK_NARROW * widest) continue;
     neck = i;
@@ -410,6 +420,10 @@ export function harmonicaFit(root: THREE.Object3D, height?: number): HarmonicaFi
     mouthY = top - MOUTH_DROP * h;
     shoulderY = mouthY - 0.1 * h;
   }
+  // (KG13: the mouth is at least a short neck above known shoulders)
+  if (from > -Infinity) mouthY = Math.max(mouthY, Math.min(top - 0.02 * h, from + 0.12 * h));
+  // (KG13: a mouth found from the figure's head joint, kgw_harmonica_hold.rigMouthY, wins)
+  if (mouthAt !== undefined && Number.isFinite(mouthAt)) mouthY = Math.min(top - 0.02 * h, mouthAt);
   // the face at the mouth: its width and middle, and its front just around the middle (the lips, a mask, a muzzle)
   const band = Math.max(0.012 * h, dy);
   const xs: number[] = [];
@@ -424,6 +438,10 @@ export function harmonicaFit(root: THREE.Object3D, height?: number): HarmonicaFi
   if (zs.length === 0) for (let i = 2; i < pts.length; i += 3) zs.push(pts[i]!);
   const front = quantile(zs, 0.9);
   const scale = clamp((HARP_OF_FACE * faceW) / HARMONICA_SIZE.x, 0.3, 3);
+  // (KG13) how far the figure reaches forward around the head's height (a snout, antlers, a hat brim): the close-up
+  // camera stays in front of it
+  let reach = -Infinity;
+  for (let i = 0; i + 2 < pts.length; i += 3) if (pts[i + 1]! > mouthY - 0.15 * h && pts[i + 2]! > reach) reach = pts[i + 2]!;
   // the comb's front (the holes, 1.4 cm ahead of the center at scale 1) pressed a few millimeters into the lips
-  return { height: h, top, mouthY, x: cx, z: front + 0.01 * scale, scale, faceW, shoulderY };
+  return { height: h, top, mouthY, x: cx, z: front + 0.01 * scale, scale, faceW, shoulderY, reach };
 }

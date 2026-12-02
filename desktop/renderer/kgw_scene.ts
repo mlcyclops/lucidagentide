@@ -39,6 +39,11 @@
 // pulse; faceCam() flies to a close-up of the face (the fire's warmth on it while lit), back to the seat's view, or
 // into a slow wide sweep around the fire while the agent plays. All of it ends when the avatar leaves the fire.
 //
+// P-WORLDS.KG13: the hands hold it. The figure's arms are found once by structure (kgw_harmonica_hold.findArms, no
+// names, so every Agent World figure and the mini Lucid), and after the figure poses itself each frame a two-bone IK
+// brings both hands to the harmonica's ends, blended in and out from the figure's own pose; a figure without arms
+// (a quadruped, a mascot) keeps the floating harmonica.
+//
 // Resource contract (Visualize's, ADR-0522): a DPR-capped canvas sized by a ResizeObserver, a frame loop that parks
 // while the page is hidden, and destroy() frees every geometry, material, texture, render target and the context.
 
@@ -60,7 +65,8 @@ import {
   climbChoices, climbGraph, climbHeight, climbPos, climbStep, startClimb, tackleCaches, type ClimbEvent, type ClimbGraph, type ClimbInput, type ClimbState,
 } from "./kgw_climb.ts"; // P-WORLDS.KG11 (ADR-0716)
 import type { HarpNote } from "./kgw_harmonica.ts"; // P-WORLDS.KG12 (ADR-0717)
-import { harmonicaFit, harmonicaGeometry, holeX, type HarmonicaFit } from "./kgw_harmonica_mesh.ts";
+import { HARMONICA_SIZE, harmonicaFit, harmonicaGeometry, holeX, type HarmonicaFit } from "./kgw_harmonica_mesh.ts";
+import { cupHand, faceMouth, findArms, rigMouthY, solveArm, type ArmChain, type ArmRig } from "./kgw_harmonica_hold.ts"; // P-WORLDS.KG13
 import { buildGators } from "./kgw_gators.ts";
 import { nearestStation, type KgwStationId } from "./kgw_interact.ts";
 import {
@@ -254,8 +260,10 @@ export interface KgwProbe {
    *  next and the chosen one. */
   climb: { tree: number; from: string; to: string; t: number; height: number; choices: string[]; choice: number } | null;
   /** P-WORLDS.KG12: the harmonica held, the camera around it (null: none of them), the hole played last (null: a
-   *  rest or nothing yet) and whether a camera flight is still under way (a still taken then is mid-move). */
-  harmonica: { on: boolean; cam: KgwHarpCam | null; hole: number | null; flying: boolean };
+   *  rest or nothing yet) and whether a camera flight is still under way (a still taken then is mid-move). KG13:
+   *  `hands` "held" when both arms reached the harmonica this frame at full grip, and `handGap` the larger of the two
+   *  hand joints' distances to their targets in meters (-1 while no arm reaches for it). */
+  harmonica: { on: boolean; cam: KgwHarpCam | null; hole: number | null; flying: boolean; hands: "held" | "none"; handGap: number };
   placed: { uid: string; x: number; y: number; z: number }[];
   quality: { tier: PerfTier; reflector: boolean; bloom: boolean; pixelRatio: number };
 }
@@ -1096,8 +1104,12 @@ void main() {
     on: false, cam: null as KgwHarpCam | null, hole: null as number | null,
     slide: 0, slideTo: 0, pulse: 0, dir: 1, warm: 0, orbitT: 0, orbitA: 0, orbitSwing: 0, fitIn: 0, ctl: false,
     fit: null as HarmonicaFit | null, standH: 0, at: new THREE.Vector3(), atSet: false,
+    // P-WORLDS.KG13: the arms found for `armsFor` (null: none, the harmonica floats), the hands' grip 0..1, and this
+    // frame's hold (both arms solved at full grip) and worst hand-to-target gap (-1: not holding)
+    arms: null as ArmRig | null, armsFor: null as KgwFigure | null, rigMouth: false, grip: 0, held: false, handGap: -1,
   };
   let harpMesh: THREE.Mesh | null = null;
+  const harpTmpA = new THREE.Vector3(), harpTmpB = new THREE.Vector3(); // KG13: the shoulders against the figure's base
   let harpLight: THREE.PointLight | null = null;
   const placeAvatar = (): void => {
     if (!avatar) return;
@@ -2198,8 +2210,27 @@ void main() {
   /** Measures the figure in its pose now (against its standing height); false when there is nothing to measure. */
   function harpMeasure(): boolean {
     if (!avatar) return false;
-    const f = harmonicaFit(avatar.group, harp.standH > 0 ? harp.standH : undefined);
+    // P-WORLDS.KG13: without this figure's forearms and hands (at the mouth they would widen the face; the upper arms
+    // stay, the shoulders are what the neck is found against)
+    const rig = harp.arms && harp.armsFor === avatar ? harp.arms : null;
+    const arms = rig ? [rig.l.el, rig.r.el] : [];
+    // the neck is searched from a little under the shoulders up (in the figure's frame: its yaw and a small lean)
+    let fromY: number | undefined;
+    if (rig) {
+      avatar.group.updateMatrixWorld(true);
+      const base = avatar.group.getWorldPosition(harpTmpA).y;
+      const sh = (rig.l.sh.getWorldPosition(harpTmpB).y + rig.r.sh.getWorldPosition(harpTmpB).y) / 2;
+      fromY = sh - base - 0.06 * (harp.standH > 0 ? harp.standH : 1);
+    }
+    // the mouth: where a world's face kit painted it, else from the head joint when the silhouette misled, else the
+    // silhouette's neck
+    const painted = faceMouth(avatar.group);
+    const mouthAt = painted?.y
+      ?? (rig && harp.rigMouth ? rigMouthY(avatar.group, rig, harp.standH > 0 ? harp.standH : 1) ?? undefined : undefined);
+    let f = harmonicaFit(avatar.group, harp.standH > 0 ? harp.standH : undefined, arms, fromY, mouthAt);
     if (!f) return false;
+    // a painted mouth also says where across and how far forward (a head turned on its body, a snout)
+    if (painted) f = { ...f, x: painted.x, z: painted.z + 0.01 * f.scale };
     harp.fit = f;
     if (!harp.atSet) { harp.at.set(f.x, f.mouthY, f.z); harp.atSet = true; }
     return true;
@@ -2221,8 +2252,11 @@ void main() {
     if (!f || !harp.atSet) return false;
     const tn = Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2);
     const view = Math.max(6 * f.faceW, (f.mouthY - f.shoulderY) / 0.22);
-    const d = Math.min(1.6 * f.height, Math.max(0.25 * f.height, view / (2 * tn)));
-    const side = 0.22, camY = harp.at.y + 0.18 * f.faceW;
+    const side = 0.22;
+    // (KG13) never inside the figure: in front of the farthest it reaches forward at the head's height
+    const clear = (Math.max(0, f.reach - harp.at.z) + 0.25 * f.faceW) / Math.cos(side);
+    const d = Math.max(clear, Math.min(1.6 * f.height, Math.max(0.25 * f.height, view / (2 * tn))));
+    const camY = harp.at.y + 0.18 * f.faceW;
     const pitch = Math.atan(MOUTH_NDC * tn) + Math.atan2(camY - harp.at.y, d);
     harpWorld(harp.at.x + Math.sin(side) * d, camY, harp.at.z + Math.cos(side) * d, 0, pos);
     harpWorld(harp.at.x, camY - d * Math.tan(pitch), harp.at.z, 0, target);
@@ -2317,9 +2351,10 @@ void main() {
       // in front of the face and below it, where the fire is (the avatar faces the flames), flickering with them
       const l = ensureHarpLight(), fw = f.faceW;
       const flick = motion ? 0.88 + 0.08 * Math.sin(t * 11.3) + 0.04 * Math.sin(t * 17.9 + 1.3) : 1;
-      harpWorld(harp.at.x, harp.at.y - fw, harp.at.z + 2.5 * fw, 0, l.position);
-      l.distance = 8 * fw;
-      l.intensity = 0.25 * harp.warm * flick * (fw / 0.12) ** 2;
+      // (KG13: level with the face and softer, so a white coat under it does not blow out)
+      harpWorld(harp.at.x, harp.at.y - 0.35 * fw, harp.at.z + 3 * fw, 0, l.position);
+      l.distance = 6 * fw;
+      l.intensity = 0.12 * harp.warm * flick * (fw / 0.12) ** 2;
     } else if (harpLight) harpLight.intensity = 0;
     if (fly.on || orbiting) return; // a flight or the user's own drag wins while it lasts
     if (harp.cam === "face" && faceShot(harpP, harpQ)) {
@@ -2338,6 +2373,57 @@ void main() {
       camera.position.lerp(harpP, k);
       controls.target.lerp(harpQ, k);
     }
+  }
+  // P-WORLDS.KG13: the hands on the harmonica. After the figure sets its pose each frame, both arms reach (two-bone
+  // IK, kgw_harmonica_hold) for the harmonica's ends where it is now (0.42 of its length out from the middle, a quarter
+  // of its height under it and toward the face), each end to the nearer shoulder, the elbows down, out and a little
+  // back, the wrists cupped toward it; the grip blends in and out over 0.35 s from the figure's own pose.
+  const handA = new THREE.Vector3(), handB = new THREE.Vector3(), handAx = new THREE.Vector3(), handAz = new THREE.Vector3();
+  const shL = new THREE.Vector3(), shR = new THREE.Vector3(), handPole = new THREE.Vector3();
+  const figFwd = new THREE.Vector3(), figLeft = new THREE.Vector3();
+  /** One arm toward `target` (`sh` its shoulder's world point); the hand's gap to the target. */
+  function holdArm(arm: ArmChain, target: THREE.Vector3, sh: THREE.Vector3, center: THREE.Vector3): number {
+    handPole.copy(sh).addScaledVector(figLeft, arm.side * 0.7 * arm.upper).addScaledVector(figFwd, -0.2 * arm.upper);
+    handPole.y -= arm.upper;
+    const gap = solveArm(arm, target, handPole, harp.grip);
+    cupHand(arm, center, harp.grip);
+    return gap;
+  }
+  function stepHands(dt: number): void {
+    harp.held = false;
+    harp.handGap = -1;
+    const rig = harp.arms, m = harpMesh;
+    if (!rig || !avatar || harp.armsFor !== avatar || !m) { harp.grip = 0; return; }
+    if (!atFire()) { // gone from the fire: let go at once (the arms must not reach back for it)
+      if (harp.grip > 0) { cupHand(rig.l, m.position, 0); cupHand(rig.r, m.position, 0); }
+      harp.grip = 0;
+      return;
+    }
+    const want = harp.on && m.visible ? 1 : 0, was = harp.grip;
+    harp.grip = !motion ? want : want > was ? Math.min(want, was + dt / 0.35) : Math.max(want, was - dt / 0.35);
+    if (harp.grip <= 0) {
+      if (was > 0) { cupHand(rig.l, m.position, 0); cupHand(rig.r, m.position, 0); } // the wrists their own again
+      return;
+    }
+    // the harmonica's ends, where it is this frame (its last place while it is put away)
+    const len = HARMONICA_SIZE.x * m.scale.x, hh = HARMONICA_SIZE.y * m.scale.x;
+    handAx.set(1, 0, 0).applyQuaternion(m.quaternion);
+    handAz.set(0, 0, 1).applyQuaternion(m.quaternion); // the holes' side: toward the face
+    handA.copy(m.position).addScaledVector(handAx, 0.42 * len).addScaledVector(handAz, 0.25 * hh);
+    handB.copy(m.position).addScaledVector(handAx, -0.42 * len).addScaledVector(handAz, 0.25 * hh);
+    handA.y -= 0.25 * hh;
+    handB.y -= 0.25 * hh;
+    // the figure's forward (+z) and left (+x) in the world
+    avatar.group.updateMatrixWorld();
+    figFwd.setFromMatrixColumn(avatar.group.matrixWorld, 2).setY(0).normalize();
+    figLeft.setFromMatrixColumn(avatar.group.matrixWorld, 0).setY(0).normalize();
+    rig.l.sh.getWorldPosition(shL);
+    rig.r.sh.getWorldPosition(shR);
+    const swap = shL.distanceTo(handA) + shR.distanceTo(handB) > shL.distanceTo(handB) + shR.distanceTo(handA);
+    const gl = holdArm(rig.l, swap ? handB : handA, shL, m.position);
+    const gr = holdArm(rig.r, swap ? handA : handB, shR, m.position);
+    harp.handGap = Math.max(gl, gr);
+    harp.held = harp.grip >= 0.999;
   }
   function faceCamNow(m: KgwHarpCam): void {
     if (!avatar || !atFire()) return;
@@ -2526,6 +2612,7 @@ void main() {
     gators?.update(t, dt, motion);
     flora.update(t, motion);
     avatar?.update(t, dt, motion);
+    stepHands(dt); // P-WORLDS.KG13: over the pose the figure just set, before the render
     flight?.(dt);
     stepBloom(dt); // P-WORLDS.KG4
     stepFrames(dt); // P-WORLDS.KG5
@@ -2807,6 +2894,7 @@ void main() {
       if (avatar) { scene.remove(avatar.group); avatar.dispose(); }
       avatar = fig;
       harp.fit = null; harp.atSet = false; harp.standH = 0; // P-WORLDS.KG12: the new figure is measured afresh
+      harp.arms = null; harp.armsFor = null; harp.grip = 0; // P-WORLDS.KG13: and its arms found afresh
       if (!fig) return;
       scene.add(fig.group);
       fig.setState("idle");
@@ -2978,6 +3066,19 @@ void main() {
       harp.fitIn = 0.5;
       harpMeasure();
       ensureHarpMesh();
+      if (harp.armsFor !== avatar) { // P-WORLDS.KG13: once per avatar, in its seated pose, the shoulders under the mouth
+        harp.armsFor = avatar;
+        const h = harp.standH > 0 ? harp.standH : harp.fit?.height ?? 0;
+        // a seated figure whose waist read as a neck has its "mouth" under its shoulders: look again without that
+        // limit and, with arms found, measure the face from the shoulders up
+        harp.arms = findArms(avatar.group, h, harp.fit?.mouthY);
+        harp.rigMouth = false;
+        if (!harp.arms) {
+          harp.arms = findArms(avatar.group, h);
+          harp.rigMouth = !!harp.arms; // the silhouette's "neck" was under the shoulders: the head joint finds the mouth
+        }
+        if (harp.arms) { harp.atSet = false; harpMeasure(); }
+      }
     },
     harpNote(n, breath01) {
       if (!harp.on) return;
@@ -3082,7 +3183,7 @@ void main() {
           tree: climb.s.tree, from: climb.s.from, to: climb.s.to, t: climb.s.t, height: climbHeight(climb.g, climb.s),
           choices: [...climbChoices(climb.g, climb.s)], choice: climb.s.choice,
         } : null,
-        harmonica: { on: harp.on, cam: harp.cam, hole: harp.hole, flying: fly.on }, // P-WORLDS.KG12
+        harmonica: { on: harp.on, cam: harp.cam, hole: harp.hole, flying: fly.on, hands: harp.held ? "held" : "none", handGap: harp.handGap }, // P-WORLDS.KG12, KG13
         placed: [...placedObjs.entries()].map(([uid, p]) => ({ uid, x: p.at.x, y: p.at.y, z: p.at.z })),
         quality: { tier: init.tier, reflector: o.reflector > 0, bloom: !!composer, pixelRatio: renderer.getPixelRatio() },
       };

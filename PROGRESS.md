@@ -6739,3 +6739,8 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped (2026-12-01):** Play harmonica at the fire for every avatar: a face close-up with a harmonica, a synthesized reed voice, Listen (country and folk classics, pop culture classics, play all, shuffle, Zoom away), free play on the number and QWERTY rows, lessons with notes gliding to the holes and a 90% mastery reward (points and song rewards), your own songs in a short notation; `make demo-P-WORLDS.KG12`.
 - **stubbed:** only public-domain melodies ship; modern popular songs need a license before their melodies can be included.
 - **next:** KG9, the synthetic-data demo recording, now with the harmonica.
+
+## P-WORLDS.KG13 (ADR-0718): the avatar's hands hold the harmonica
+- **shipped (2026-12-02):** both hands hold the harmonica at the mouth for the mini Lucid and for Agent World figures, found from each figure's own joint tree and solved after its own pose; creatures without arms play hands-free; the mouth taken from the worlds' painted faces; the close-up kept outside big creatures; real-UI proof across the avatar menu of eight imported worlds (32 of 33 world figures hold it, the reindeer plays hands-free).
+- **stubbed:** none.
+- **next:** KG9, the synthetic-data demo recording, now with the harmonica.

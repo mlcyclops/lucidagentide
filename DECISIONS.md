@@ -29080,3 +29080,16 @@ Tests:
 - The panel (`kgw_harmonica_ui.ts`): Listen (both lists, play all, shuffle, Zoom away to a mini bar), Play (keys or clicks), Lessons (notes gliding to their holes, live accuracy, a result card); mastery awards points (40 first, 10 later) and the song rewards.
 
 **Consequences.** No audio files and no cloud call. Tests: `kgw_harmonica.test.ts` (every shipped song fits the harp), `kgw_harmonica_audio.test.ts`, `kgw_harmonica_mesh.test.ts`, `kgw_points.test.ts`; real-UI proof `demo_p_worlds_kg12.mjs` (wide and narrow).
+
+## ADR-0718 -- P-WORLDS.KG13: the avatar's hands hold the harmonica, for every avatar (2026-12-02, Accepted)
+
+**Context.** After KG12 the owner asked for the avatar's hands to hold the harmonica and for the close-up to be tested on other avatars. The harmonica was placed at the mouth while the arms kept the seated pose. Agent World figures are built by signed world packages whose contract (`viz_world_api.ts`) exposes no limbs, and those packages cannot be rebuilt or re-signed from this repository.
+
+**Decision.**
+- The host finds the arms itself (`kgw_harmonica_hold.ts`, pure): a structural search of the figure's own joint tree for a mirrored pair of shoulder joints, each with an elbow and a hand link hanging below it, at shoulder height and with a plausible arm length. No names, so it fits the mini Lucid's rig and the shared biped rig every shipped world uses, and needs no world change.
+- Each frame after the figure's own update, a two-bone solve puts each hand on an end of the harmonica with the elbows down and out, blended in and out over 0.35 s. A figure with no arms found (a creature) plays hands-free, as before.
+- The mouth: on a figure from the worlds' shared face kit, where the mouth is painted (the face mesh's own texture coordinates); else, when the seated silhouette's narrowest row lies under the shoulders (a waist read as a neck), from the head joint's rows; else the silhouette's neck as in KG12. The face is measured without the forearms, so hands at the mouth never grow the harmonica.
+- The close-up camera stays in front of the farthest the figure reaches forward at head height (a reindeer's antlers and snout no longer swallow it), and the fire's warm light on the face is softer and level with it (white coats no longer blow out).
+- The world contract is unchanged; the figures' own poses resume the moment the harmonica is put away. A figure's own hand prop (a staff, a paddle) stays in its hand.
+
+**Consequences.** Probe `harmonica.hands` ("held" or "none") and `harmonica.handGap`. Tests: `kgw_harmonica_hold.test.ts` (both rig shapes, a quadruped, mirrored hair chains, the head-joint mouth, the painted mouth); real-UI proof `demo_p_worlds_kg13.mjs` imports signed world packages and plays as every avatar in the menu (wide), and as the mini Lucid and a world figure with its look changed (narrow).

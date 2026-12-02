@@ -2040,6 +2040,12 @@ demo-P-WORLDS.KG12: ## P-WORLDS.KG12 (ADR-0717): the harmonica by the campfire: 
 	node --check desktop/scripts/demo_p_worlds_kg12.mjs
 	@if [ "$$LUCID_DEMO_ISOLATED" = "1" ] && { [ -n "$$LUCID_DEMO_CDP_URL" ] || [ -n "$$LUCID_DEMO_BROWSER_URL" ]; } && [ -n "$$LUCID_DEMO_URL" ]; then node desktop/scripts/demo_p_worlds_kg12.mjs; else echo "demo-P-WORLDS.KG12: set LUCID_DEMO_ISOLATED=1, LUCID_DEMO_BROWSER_URL (or LUCID_DEMO_CDP_URL) and LUCID_DEMO_URL to run the real-UI proof"; fi
 
+.PHONY: demo-P-WORLDS.KG13
+demo-P-WORLDS.KG13: ## P-WORLDS.KG13 (ADR-0718): the avatar's hands hold the harmonica, for the mini Lucid and every Agent World figure (arms found from the figure's own joint tree, a two-bone solve after its pose; creatures play hands-free). QA engine: bun desktop/scripts/fleet_demo/start_qa_fleet.mjs 7881; then node desktop/scripts/demo_p_worlds_kg13.mjs (imports signed worlds from ../lucidagentIDEaddon/worlds/dist or LUCID_DEMO_WORLDS)
+	$(BUN) test $(TEST_IGNORES) desktop/renderer/kgw_harmonica_hold.test.ts desktop/renderer/kgw_harmonica_mesh.test.ts harness/adr_numbering.test.ts
+	node --check desktop/scripts/demo_p_worlds_kg13.mjs
+	@if [ "$$LUCID_DEMO_ISOLATED" = "1" ] && { [ -n "$$LUCID_DEMO_CDP_URL" ] || [ -n "$$LUCID_DEMO_BROWSER_URL" ]; } && [ -n "$$LUCID_DEMO_URL" ]; then node desktop/scripts/demo_p_worlds_kg13.mjs; else echo "demo-P-WORLDS.KG13: set LUCID_DEMO_ISOLATED=1, LUCID_DEMO_BROWSER_URL (or LUCID_DEMO_CDP_URL) and LUCID_DEMO_URL to run the real-UI proof"; fi
+
 .PHONY: demo-P-WORLDS.HEAL1
 demo-P-WORLDS.HEAL1: ## P-WORLDS.HEAL1 (ADR-0662): purchased worlds and store plugins survive upgrades and glitches: an install ledger outside plugins/ plus a signed backup per package; at engine start (and GET /api/plugins/health, POST /api/plugins/restore) a missing or damaged install is moved to plugins-quarantine and reinstalled from its backup through every install gate (a tampered backup is refused); what is still missing reinstalls from the store when the account owns it, else the user is told how to restore it
 	$(BUN) test $(TEST_IGNORES) desktop/plugins/restore.test.ts desktop/plugins/install.test.ts desktop/plugins/runtime.test.ts desktop/renderer/plugin_restore.test.ts desktop/renderer/plugins_flyout.test.ts desktop/renderer/viz_worlds.test.ts

@@ -176,6 +176,21 @@ describe("harmonicaFit", () => {
     expect(c.mouthY - a.mouthY).toBeCloseTo(0.045 * 0.1, 6);
   });
 
+  test("skipped subtrees (the forearms and hands at the mouth, KG13) are left out", () => {
+    const a = harmonicaFit(figure())!;
+    const g = figure();
+    const fore = new THREE.Group();
+    const hands = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.2, 0.1, 8, 8, 2), mat());
+    hands.position.set(0, a.mouthY, 0.15);
+    fore.add(hands);
+    g.add(fore);
+    const raw = harmonicaFit(g)!;
+    expect(Math.abs(raw.faceW - a.faceW) + Math.abs(raw.z - a.z) + Math.abs(raw.mouthY - a.mouthY)).toBeGreaterThan(0.02);
+    const b = harmonicaFit(g, undefined, [fore])!;
+    expect(b.faceW).toBeCloseTo(a.faceW, 6);
+    expect(b.mouthY).toBeCloseTo(a.mouthY, 6);
+  });
+
   test("a creature with no neck: 12% of its height under the top", () => {
     const g = new THREE.Group();
     const blob = new THREE.Mesh(new THREE.SphereGeometry(0.5, 24, 16), mat());
