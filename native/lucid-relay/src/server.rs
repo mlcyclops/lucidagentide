@@ -228,10 +228,11 @@ async fn handle(relay: Arc<Relay>, req: hyper::Request<Incoming>, peer: SocketAd
     // The console's MDS3 upload takes up to 16 MiB (AC-1 3.5); the console checks each route's own limit after this.
     let cap = if console.is_some() && pathname == "/console/api/settings/mds" { crate::console::MDS_BODY_MAX.max(BODY_BYTES) } else { cap };
     let mut over = if declared > cap as f64 { declared as usize } else { 0 };
-    let mut text = String::new();
+    // IC-1c (D15): a body may carry a pasted credential, so its buffers are overwritten with zeros when done with
+    let mut text = crate::connector_seal::WipedText::default();
     if over == 0 && method != "GET" {
         let mut body = body;
-        let mut buf = Vec::new();
+        let mut buf = crate::connector_seal::WipedBytes(Vec::with_capacity((declared as usize).min(cap)));
         let mut size = 0usize;
         // The whole body arrives within body_time, or the connection goes: a stalled sender holds nothing for long.
         let deadline = tokio::time::Instant::now() + body_time;
@@ -255,13 +256,13 @@ async fn handle(relay: Arc<Relay>, req: hyper::Request<Incoming>, peer: SocketAd
                             over = size;
                             break;
                         }
-                        buf.extend_from_slice(&data);
+                        buf.0.extend_from_slice(&data);
                     }
                 }
             }
         }
         if over == 0 {
-            text = utf8_lossy(&buf);
+            text.0 = utf8_lossy(&buf.0);
         }
     }
     if over > 0 {
@@ -298,7 +299,7 @@ async fn handle(relay: Arc<Relay>, req: hyper::Request<Incoming>, peer: SocketAd
             user_agent: &user_agent,
             peer: peer.ip(),
             forwarded: &forwarded,
-            body: &text,
+            body: &text.0,
             dialed: &dialed,
             host_ok,
             card: &[],
@@ -308,7 +309,7 @@ async fn handle(relay: Arc<Relay>, req: hyper::Request<Incoming>, peer: SocketAd
     let authorization = header(AUTHORIZATION).unwrap_or_default();
     // F2 (ADR-A100): a hub's license seat; only a licensed relay reads it.
     let seat = parts.headers.get(SEAT_HEADER).map(|v| String::from_utf8_lossy(v.as_bytes()).into_owned());
-    let request = Request { method: &method, pathname: &pathname, path: &path, authorization: &authorization, seat: seat.as_deref(), dialed: &dialed, body: &text, where_: &where_ };
+    let request = Request { method: &method, pathname: &pathname, path: &path, authorization: &authorization, seat: seat.as_deref(), dialed: &dialed, body: &text.0, where_: &where_ };
     let reply = relay.state.lock().serve_from(&request, Some(peer.ip()), t, host_ok);
     match reply {
         Ok(r) => to_response(r),

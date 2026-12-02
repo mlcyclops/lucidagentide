@@ -1476,6 +1476,97 @@ pub fn merge_hold_bytes(id: &str, org: &str, provider: &str, stop_principal: &st
     lp(&[b"lucid-meet-merge-hold-v1", id.as_bytes(), org.as_bytes(), provider.as_bytes(), stop_principal.as_bytes(), subject.as_bytes(), idp_email.as_bytes(), &until, &seq])
 }
 
+// ── IC-1c 7.3: the password console's `console_log` lines and the push outbox ──────────────────────────────
+
+pub const CONSOLE_LOG_SHAPE: &str = "a console log line needs an event (a to z and _, at most 40) and a detail of at most 4 KB naming its org";
+pub const PUSH_OUTBOX_SHAPE: &str = "an outbox line holds only request_id, org, provider, principal, email, plan_sha256 and state";
+pub const PUSH_INTENT: &str = "idp_push_intent";
+pub const PUSH_CREATE: &str = "idp_push_create";
+pub const PUSH_FAILED: &str = "idp_push_failed";
+const CONSOLE_LOG_MAX: usize = 4096;
+const PUSH_IDP_ID_MAX: usize = 256;
+const PUSH_PROVIDER_MAX: usize = 64;
+const PUSH_OUTBOX_KEYS: [&str; 7] = ["request_id", "org", "provider", "principal", "email", "plan_sha256", "state"];
+const PUSH_OUTBOX_STATES: [&str; 3] = ["intent", "created", "failed"];
+
+/// `lp("lucid-meet-console-log-v1", event, canonical_json(detail))`: what the `password_console` key's
+/// `console_log` proof covers.
+pub fn console_log_bytes(event: &str, detail: &Value) -> Res<Vec<u8>> {
+    Ok(lp(&[b"lucid-meet-console-log-v1", event.as_bytes(), &canonical_json(detail)?]))
+}
+
+fn lower_hex(v: &Value, len: usize) -> bool {
+    v.as_str().is_some_and(|s| s.len() == len && s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)))
+}
+
+/// `_push_detail`: the exact fields of a push event's detail.
+fn check_push_detail(event: &str, detail: &Value) -> Res<()> {
+    let required: &[&str] = match event {
+        PUSH_INTENT => &["org", "provider", "principal", "email", "plan_sha256", "request_id"],
+        PUSH_CREATE => &["org", "provider", "principal", "idp_id", "plan_sha256", "request_id"],
+        _ => &["org", "provider", "principal", "plan_sha256", "request_id", "status"],
+    };
+    let mut allowed = required.to_vec();
+    if event == PUSH_CREATE {
+        allowed.push("reconciled");
+    }
+    let o = keys(detail, &allowed, required, &format!("an {event} detail"))?;
+    text(&o["provider"], "provider", PUSH_PROVIDER_MAX)?;
+    split_value(&o["principal"])?;
+    if event == PUSH_INTENT {
+        split_value(&o["email"])?;
+    }
+    if !lower_hex(&o["plan_sha256"], 64) {
+        return Err("plan_sha256 must be 64 lower-case hex".into());
+    }
+    if !lower_hex(&o["request_id"], 32) {
+        return Err("request_id must be 32 lower-case hex".into());
+    }
+    if event == PUSH_CREATE {
+        text(&o["idp_id"], "idp_id", PUSH_IDP_ID_MAX)?;
+        if o.get("reconciled").is_some_and(|r| *r != Value::Bool(true)) {
+            return Err("reconciled is true when present".into());
+        }
+    }
+    if event == PUSH_FAILED {
+        let status = &o["status"];
+        let http = matches!(status, Value::Number(n) if !n.is_f64() && n.as_i64().is_some_and(|s| (400..=499).contains(&s) && s != 409));
+        if status.as_str() != Some("absent") && !http {
+            return Err("status is an HTTP 4xx other than 409, or \"absent\"".into());
+        }
+    }
+    Ok(())
+}
+
+/// `check_console_log`: an event of `^[a-z_]{1,40}$`, a detail object naming its `org` of at most 4 KB of canonical
+/// JSON, and for the three push events their exact fields.
+pub fn check_console_log(event: &Value, detail: &Value) -> Res<()> {
+    let event_ok = event.as_str().is_some_and(|e| (1..=40).contains(&e.len()) && e.bytes().all(|b| b.is_ascii_lowercase() || b == b'_'));
+    let org_ok = detail.get("org").and_then(Value::as_str).is_some_and(|o| (1..=32).contains(&o.len()) && o.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-'));
+    if !event_ok || !detail.is_object() || !org_ok {
+        return Err(CONSOLE_LOG_SHAPE.into());
+    }
+    if canonical_json(detail).map_err(|_| CONSOLE_LOG_SHAPE.to_owned())?.len() > CONSOLE_LOG_MAX {
+        return Err(CONSOLE_LOG_SHAPE.into());
+    }
+    match event.as_str() {
+        Some(e @ (PUSH_INTENT | PUSH_CREATE | PUSH_FAILED)) => check_push_detail(e, detail),
+        _ => Ok(()),
+    }
+}
+
+/// `check_push_outbox_line`: exactly the seven fields (never a credential, token or password), a known state, and an
+/// intent's field rules.
+pub fn check_push_outbox_line(line: &Value) -> Res<()> {
+    let Some(o) = line.as_object() else { return Err(PUSH_OUTBOX_SHAPE.into()) };
+    let exact = o.len() == PUSH_OUTBOX_KEYS.len() && PUSH_OUTBOX_KEYS.iter().all(|k| o.contains_key(*k));
+    if !exact || !o["state"].as_str().is_some_and(|s| PUSH_OUTBOX_STATES.contains(&s)) {
+        return Err(PUSH_OUTBOX_SHAPE.into());
+    }
+    let intent: Obj = ["org", "provider", "principal", "email", "plan_sha256", "request_id"].iter().map(|k| ((*k).to_owned(), o[*k].clone())).collect();
+    check_push_detail(PUSH_INTENT, &Value::Object(intent))
+}
+
 /// 5.2 page rules of D: `{v: 1, org, provider, snapshot (32 hex), read_at, page, pages, verified_domains, users}`,
 /// users sorted by `sub`, unique, at most 500, only at `verified_domains`; at most 40 pages.
 pub const DIRECTORY_USERS_MAX: usize = 500;

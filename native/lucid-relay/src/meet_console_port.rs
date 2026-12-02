@@ -315,9 +315,10 @@ fn one(port: &Port, reader: &mut BufReader<Tls>, address: &str) -> std::io::Resu
         write_reply(reader.get_mut(), &plain(413, "The request is too large."), true)?;
         return Ok(false);
     }
-    let mut body = vec![0u8; length];
+    // IC-1c (D15): a body may carry a pasted credential, so its buffers are overwritten with zeros when done with
+    let mut body = crate::connector_seal::WipedBytes(vec![0u8; length]);
     if length > 0 {
-        if let Err(e) = reader.read_exact(&mut body) {
+        if let Err(e) = reader.read_exact(&mut body.0) {
             return if quiet_end(&e) { Ok(false) } else { Err(e) };
         }
     }
@@ -334,7 +335,7 @@ fn one(port: &Port, reader: &mut BufReader<Tls>, address: &str) -> std::io::Resu
     let content_type = head.header("content-type").unwrap_or_default();
     let user_agent = head.header("user-agent").unwrap_or_default();
     let activity = head.header("x-lucid-activity").map(|v| v.trim() == "1").unwrap_or(false);
-    let body = String::from_utf8_lossy(&body).into_owned();
+    let text = crate::connector_seal::WipedText(String::from_utf8_lossy(&body.0).into_owned());
     let dialed = port.conf.dialed();
     let request = ConsoleRequest {
         method: &head.method,
@@ -348,7 +349,7 @@ fn one(port: &Port, reader: &mut BufReader<Tls>, address: &str) -> std::io::Resu
         user_agent: &user_agent,
         peer,
         forwarded: &[],
-        body: &body,
+        body: &text.0,
         dialed: &dialed,
         host_ok,
         card: &[],

@@ -2605,6 +2605,18 @@ impl Hub {
         st.pc_org_admin(who, org)
     }
 
+    /// IC-1c 7.3 (`console-log`): the caller's live session, and the caller a signer-policy admin or in `org`'s
+    /// root-signed `org_admins` (6.1 allows either for the `password_console`).
+    pub fn pc_check_org_or_signer_admin(&self, session: &str, who: &Identity, org: &str) -> R<()> {
+        let mut st = self.st.lock();
+        st.session(session, who)?;
+        let signer_admin = st.pc_signer_policy().map(|sp| strings(sp.get("admins"))).unwrap_or_default().iter().any(|a| *a == who.principal);
+        if signer_admin && !org.is_empty() {
+            return Ok(());
+        }
+        st.pc_org_admin(who, org)
+    }
+
     /// `id_check_registered`: the registry names the calling SSO service for `(org, provider)` (403 `words`).
     pub fn pc_check_registered(&self, who: &Identity, org: &str, provider: &str, words: &str) -> R<()> {
         self.st.lock().pc_registered(who, org, provider, words).map(|_| ())

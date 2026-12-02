@@ -2009,6 +2009,19 @@
         exportUnmerged: "Not connected yet",
         exportAll: "All",
         exportDlg: { title: "Export the accounts of <org>?", body: ["The file holds only emails, names and usernames, never passwords."], button: ["Export"] },
+        // IC-1c 7.3: the push (the plan header, the run's result, the open intents and the token advice are the
+        // console's own contract words)
+        push: "Push to <idp>",
+        pushTitle: "Create the accounts in <idp>",
+        pushNote: "Paste a credential for this push only: an Authentik API token, or a Microsoft Graph access token that may create users. Lucid keeps it in this console's memory for at most 60 minutes and never stores it.",
+        pushToken: "<idp> credential",
+        pushNeed: "Paste the credential first.",
+        pushPlan: "Plan the push",
+        pushRun: "Create <n> accounts",
+        pushRunDlg: { title: "Create <n> accounts in <idp>?", body: ["Lucid records each account before and after it creates it in <idp>. The accounts are not connected until you connect them."], button: ["Create"] },
+        pushCaption: "Push plan",
+        pushCols: { state: "In <idp>", id: "<idp> id" },
+        pushStates: { exists: "Already exists", create: "To create", skip: "Skipped", conflict: "Conflict" },
       },
     },
   };
@@ -4745,10 +4758,13 @@
       el("p", null, c.line),
       c.key_ok ? null : el("p", { class: "dlg-error", role: "alert" }, c.key_words),
       el("p", { class: "note" }, fillText(MA.ic.signHere, { org: c.label, idp: names })),
+      // 7.3: an earlier push whose outcome is not yet recorded (the next plan checks it)
+      (c.providers || []).filter((p) => p.push_words).map((p) => el("p", { role: "status" }, p.push_words)),
     ];
     if (admin) {
       kids.push(el("div", { class: "page-head" },
         (c.providers || []).map((p) => btn(fillText(MA.ic.connectTab, { idp: p.name }), () => mergePreview(c, p, out))),
+        (c.providers || []).filter((p) => p.push).map((p) => btn(fillText(MA.ic.push, { idp: p.name }), () => pushPane(c, p, out))),
         btn(MA.ic.results, () => mergeResults(c, out)),
         btn(MA.ic.export, () => exportAccounts(c, d, null))));
     }
@@ -4888,6 +4904,73 @@
       ],
       run: (f) => download("meet/accounts/export", { format: f.format, which: f.which, org: c.org }, { action: "meet.account.export", target: f.format }, "lucid-accounts.txt", { direct: true }),
     });
+  }
+  // IC-1c 7.3: the push. The credential is pasted for one plan and sent once; the field is emptied as soon as it is
+  // sent and the page keeps no copy. The plan changes nothing in the IdP; Create runs that same plan (step-up).
+  async function pushPane(c, p, out) {
+    const errorLine = (e) => el("p", { class: "dlg-error", role: "alert" }, clean(e && e.message ? e.message : String(e)));
+    let v;
+    try {
+      v = await api("GET", `meet/accounts/push?org=${encodeURIComponent(c.org)}&provider=${encodeURIComponent(p.id)}`, null, { direct: true });
+    } catch (e) {
+      out.replaceChildren(errorLine(e));
+      return;
+    }
+    const idp = v.idp || p.name;
+    const tok = textField(fillText(MA.ic.pushToken, { idp }), { type: "password", autocomplete: "off", maxlength: "12288" }, v.advice);
+    const res = el("div", { id: "meet-push-res-" + c.org });
+    const plan = async () => {
+      // the field is emptied before the request starts, so the page holds the credential only while it is sent
+      const token = tok.input.value.trim();
+      tok.input.value = "";
+      if (!token) {
+        invalid(tok.input, MA.ic.pushNeed);
+        return;
+      }
+      let r;
+      try {
+        r = await api("POST", "meet/accounts/push/plan", { org: c.org, provider: p.id, token }, { direct: true });
+      } catch (e) {
+        res.replaceChildren(errorLine(e));
+        return;
+      }
+      showPlan(r);
+    };
+    function showPlan(r) {
+      const n = r.create || 0;
+      const rows = ((r.plan && r.plan.rows) || []).map((x) => Object.assign({ id: x.email + "/" + x.username }, x));
+      const stateWord = (x) => MA.ic.pushStates[x.state] || x.state;
+      res.replaceChildren(
+        el("p", { id: "meet-push-head", tabindex: "-1" }, r.header),
+        n ? el("div", { class: "page-head" }, btn(fillText(MA.ic.pushRun, { n: n.toLocaleString("en-US") }), () => run(r), "primary")) : null,
+        dataTable({
+          caption: MA.ic.pushCaption, rows, empty: MSG.noneYet, name: (x) => x.name || x.username, text: (x) => [x.name, x.username, x.email, x.state].join(" "),
+          cols: [{ key: "name", label: MA.cols.name, cell: (x) => u(x.name || ""), sort: (x) => x.name || x.username }, { key: "username", label: MA.cols.username, cell: (x) => code(x.username) },
+            { key: "email", label: MA.cols.email }, { key: "state", label: fillText(MA.ic.pushCols.state, { idp }), cell: stateWord, sort: stateWord },
+            { key: "idp_id", label: fillText(MA.ic.pushCols.id, { idp }), cell: (x) => (x.idp_id ? code(x.idp_id) : "") }],
+        }));
+      $("meet-push-head").focus();
+    }
+    function run(r) {
+      const n = (r.create || 0).toLocaleString("en-US");
+      confirmDialog({
+        spec: MA.ic.pushRunDlg, vals: { n, idp }, name: fillText(MA.ic.push, { idp }), id: p.id, plain: true,
+        run: () => post("meet/accounts/push/run", { org: c.org, provider: p.id, plan_sha256: r.plan_sha256 }, { action: "meet.account.push.run", target: p.id }, { direct: true }),
+        done: (x) => {
+          if (!x) return;
+          res.replaceChildren(el("p", { role: "status", id: "meet-push-head", tabindex: "-1" }, x.words));
+          $("meet-push-head").focus();
+        },
+      });
+    }
+    out.replaceChildren(el("div", { class: "subpanel" },
+      el("h4", { id: "meet-push-h", tabindex: "-1" }, fillText(MA.ic.pushTitle, { idp })),
+      el("p", { class: "note" }, MA.ic.pushNote),
+      v.open_words ? el("p", { role: "status" }, v.open_words) : null,
+      tok.box,
+      el("div", { class: "page-head" }, btn(MA.ic.pushPlan, plan, "primary")),
+      res));
+    $("meet-push-h").focus();
   }
 
   // Seats (R4-2, 7.4): admins and user managers.

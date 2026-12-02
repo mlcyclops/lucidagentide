@@ -351,6 +351,11 @@ fn get_route(path: &str) -> Option<Route> {
             let who = c.who(false)?;
             crate::meet_merge::get_results(c.relay, &c.q("session", ""), &who, &c.q("org", ""))
         },
+        // IC-1c 7.3: the console reads its open push intents
+        "/v1/admin/console-log" => |c: &mut Ctx| {
+            let who = c.who(false)?;
+            c.relay.ic_console_log_read(&c.q("session", ""), &who, &c.q("org", ""), &c.q("event", ""), &c.q("open", ""), &c.q("provider", ""))
+        },
         "/v1/docs/history" => |c: &mut Ctx| {
             let who = c.who(false)?;
             let session = c.q("session", "");
@@ -944,6 +949,11 @@ fn post_route(path: &str) -> Option<Route> {
         "/v1/admin/account-set" => |c: &mut Ctx| {
             let (who, b) = (c.who(false)?, c.body_max(crate::meet_merge::REQUEST_BODY_MAX)?);
             c.relay.ic_account_set(&pj::s(&b, "session"), &who, &b)
+        },
+        // IC-1c 7.3: the password console's push ledger lines, forwarded with the connection's certificate
+        "/v1/admin/console-log" => |c: &mut Ctx| {
+            let (who, b) = (c.who(false)?, c.body()?);
+            c.relay.ic_console_log(&pj::s(&b, "session"), &who, &b)
         },
         "/v1/sso/c/sign" => |c: &mut Ctx| {
             let (who, b) = (c.who(false)?, c.body()?);

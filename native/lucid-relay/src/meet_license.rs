@@ -146,6 +146,8 @@ pub static GATE: &[(&str, &str, Class)] = &[
     // IC-1 5.2 and 5.6: the merge directory snapshot and merge results for the console
     ("GET", "/v1/admin/merge/directory", S),
     ("GET", "/v1/admin/merge/results", S),
+    // IC-1c 7.3: the password console's push ledger lines
+    ("GET", "/v1/admin/console-log", S),
     ("GET", "/v1/docs/history", S),
     ("GET", "/v1/docs/list", S),
     // POST
@@ -284,6 +286,7 @@ pub static GATE: &[(&str, &str, Class)] = &[
     ("POST", "/v1/admin/merge/request", S),
     ("POST", "/v1/admin/unbind", S),
     ("POST", "/v1/admin/account-set", S),
+    ("POST", "/v1/admin/console-log", S),
     ("POST", "/v1/ai/audit", S),
     // AI-1 revision 6 R6.5: the sealed path (a person's device asks, the org's `ai` app takes and answers)
     ("POST", "/v1/ai/sealed", S),

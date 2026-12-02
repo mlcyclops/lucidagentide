@@ -144,6 +144,7 @@ mod console_auth;
 mod console_connector;
 mod console_cutover;
 mod console_fleet;
+mod console_idp_push;
 mod console_limits;
 mod console_mail;
 mod console_mcp;
