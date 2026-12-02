@@ -134,12 +134,26 @@ pub fn start(settings: &Settings, hub: Arc<Hub>, secret: Vec<u8>) -> Result<(), 
     Ok(())
 }
 
-/// A port's open connections: at most CONNECTIONS_MAX at once and CONNECTIONS_PER_ADDRESS from one address (IPv6 by
-/// /64). The guest port and the main mutual-TLS port (meet.rs) each keep one.
-#[derive(Default)]
+/// A port's open connections: at most `max` at once and `per_address` from one address (IPv6 by /64). The guest port
+/// uses CONNECTIONS_MAX and CONNECTIONS_PER_ADDRESS (the default); the main mutual-TLS port (meet.rs) keeps its own,
+/// larger limits.
 pub(crate) struct Slots {
     open: Mutex<HashMap<String, usize>>,
     total: AtomicUsize,
+    max: usize,
+    per_address: usize,
+}
+
+impl Default for Slots {
+    fn default() -> Self {
+        Slots::with_limits(CONNECTIONS_MAX, CONNECTIONS_PER_ADDRESS)
+    }
+}
+
+impl Slots {
+    pub(crate) fn with_limits(max: usize, per_address: usize) -> Self {
+        Slots { open: Mutex::default(), total: AtomicUsize::new(0), max, per_address }
+    }
 }
 
 /// One connection's place under the port's limits, given back when it ends.
@@ -152,7 +166,7 @@ impl Slot {
     pub(crate) fn take(slots: &Arc<Slots>, address: &str) -> Option<Slot> {
         let key = guests::addr_key(address);
         let mut open = slots.open.lock();
-        if slots.total.load(Ordering::SeqCst) >= CONNECTIONS_MAX || open.get(&key).copied().unwrap_or(0) >= CONNECTIONS_PER_ADDRESS {
+        if slots.total.load(Ordering::SeqCst) >= slots.max || open.get(&key).copied().unwrap_or(0) >= slots.per_address {
             return None;
         }
         slots.total.fetch_add(1, Ordering::SeqCst);

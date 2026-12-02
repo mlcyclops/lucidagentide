@@ -2255,11 +2255,21 @@ pub(crate) fn quiet_end(e: &std::io::Error) -> bool {
     matches!(e.kind(), UnexpectedEof | TimedOut | WouldBlock)
 }
 
-/// The main port's accept loop. One thread per connection, but never more than the guest port's CONNECTIONS_MAX at
-/// once nor CONNECTIONS_PER_ADDRESS from one address (IPv6 by /64): a connection over either is closed at once,
-/// before its handshake (SC-5).
+/// The main port's limits (SC-5): far above the guest port's, because every app of an office or a household behind
+/// one NAT address shares that address, each app holds a few connections (long polls, AI-1 r6 sealed requests held up
+/// to 300 s), and one relay serves thousands of people (SC-1a). The relay raises its own file limit at start.
+const MAIN_CONNECTIONS_MAX: usize = 20_000;
+const MAIN_CONNECTIONS_PER_ADDRESS: usize = 1_024;
+
+/// The main port's accept loop. One thread per connection, but never more than MAIN_CONNECTIONS_MAX at once nor
+/// MAIN_CONNECTIONS_PER_ADDRESS from one address (IPv6 by /64): a connection over either is closed at once, before its
+/// handshake; the handshake itself has a deadline (SC-5).
 fn accept(relay: Arc<Relay>, listener: TcpListener) {
-    let slots: Arc<crate::meet_guest_port::Slots> = Arc::default();
+    accept_within(relay, listener, crate::meet_guest_port::Slots::with_limits(MAIN_CONNECTIONS_MAX, MAIN_CONNECTIONS_PER_ADDRESS));
+}
+
+fn accept_within(relay: Arc<Relay>, listener: TcpListener, slots: crate::meet_guest_port::Slots) {
+    let slots = Arc::new(slots);
     let mut last_refusal_log = 0.0;
     for conn in listener.incoming() {
         let tcp = match conn {
@@ -3037,7 +3047,8 @@ mod tests {
         let relay = test_relay(Settings::default());
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let at = listener.local_addr().unwrap();
-        std::thread::spawn(move || accept(relay, listener));
+        // the guest port's small limits, so the cap is reached with few sockets (the main port's own are far larger)
+        std::thread::spawn(move || accept_within(relay, listener, crate::meet_guest_port::Slots::default()));
         let closed = |s: &mut TcpStream| {
             let mut b = [0u8; 1];
             match s.read(&mut b) {
