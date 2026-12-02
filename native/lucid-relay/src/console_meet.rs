@@ -28,6 +28,9 @@ use std::time::Duration;
 // Settings > AI > Tools (MCP) (r6 8.11): a child module, so it shares the Settings > AI state and helpers below.
 #[path = "console_ai_mcp.rs"]
 mod console_ai_mcp;
+// Own network (SC-1c wire contract 8.10): a child module, so the policy change shares the AI save's signing.
+#[path = "console_ownnet.rs"]
+mod console_ownnet;
 
 pub const BLOCKS_FILE: &str = "console-blocks.json";
 pub const LICENSE_FILE: &str = "license.lic";
@@ -59,7 +62,7 @@ const PEOPLE_STATES: [&str; 6] = ["online", "joined", "waiting", "approved", "in
 /// The 4.9 routes, each with its role (L1). GETs check the license themselves: the section reads in every state but
 /// none; CRL uploads, blocks, unblocks and hold placement are security actions that work in every state (2.4); bridge
 /// changes check the product themselves (turning a bridge off works in every state).
-pub static ROUTES: [RouteSpec; 69] = [
+pub static ROUTES: [RouteSpec; 71] = [
     // SC-1d (contract SC-1 2.4, 3, 7): the Capacity page (pools, nodes, the controller's decisions and recommendations,
     // the capacity policy); a signed policy is stored after a step-up (refused above the license's relays), and an
     // admin resumes automatic mode after the provider refused access (P4)
@@ -72,6 +75,10 @@ pub static ROUTES: [RouteSpec; 69] = [
     RouteSpec { method: "POST", path: "meet/nodes/code", role: Role::Admin, action: "meet.nodes.code", target: "region", stepup: true, need: Need::Product, security: false, keys: &["role", "region", "reason"], body_max: 1024 },
     RouteSpec { method: "POST", path: "meet/nodes/drain", role: Role::Admin, action: "meet.nodes.drain", target: "node", stepup: true, need: Need::Any, security: false, keys: &["node", "reason"], body_max: 1024 },
     RouteSpec { method: "POST", path: "meet/nodes/remove", role: Role::Admin, action: "meet.nodes.remove", target: "node", stepup: true, need: Need::Any, security: false, keys: &["node", "reason"], body_max: 1024 },
+    // SC-1c 8.10 (console_ownnet.rs): the Own network page; the setting is an org policy change signed from the admin's
+    // device, as the AI settings are
+    RouteSpec { method: "GET", path: "meet/ownnet", role: Role::Admin, action: "", target: "-", stepup: false, need: Need::Any, security: false, keys: &[], body_max: 0 },
+    RouteSpec { method: "POST", path: "meet/ownnet/policy", role: Role::Admin, action: "meet.ownnet.policy", target: "org", stepup: true, need: Need::Product, security: false, keys: &["org", "own_network_chat", "lan_scope", "reason"], body_max: 16 * 1024 },
     // TH-1 6: the organization's brand for the guest portal and the web sign-in (meet_brand.rs); setting it needs the
     // product license, going back to the standard theme works in every state. The logo comes as JSON {type, data
     // (base64), remove}: console POSTs are JSON.
@@ -166,7 +173,7 @@ pub fn services_summary(servers: Option<&Value>, push: Option<&Value>) -> Value 
 }
 
 const SECURITY_ACTIONS: [&str; 8] = ["meet.block", "meet.unblock", "meet.crl", "meet.revoke", "meet.holds.place", "meet.ai.hold", "meet.ai.mcp.server.off", "meet.ai.mcp.off"];
-const PAGES: [&str; 19] = ["people", "seats", "enrollments", "organizations", "signer", "bridges", "holds", "releases", "push", "identity", "calls", "servers", "license", "logs", "requests", "ai", "support", "branding", "capacity"];
+const PAGES: [&str; 20] = ["people", "seats", "enrollments", "organizations", "signer", "bridges", "holds", "releases", "push", "identity", "calls", "servers", "license", "logs", "requests", "ai", "support", "branding", "capacity", "ownnet"];
 const LOCKED_PAGES: [&str; 6] = ["security", "seats", "license", "logs", "requests", "support"];
 
 // ── refusals ─────────────────────────────────────────────────────────────────────────────────────────────────
@@ -1460,6 +1467,7 @@ impl MeetSection {
             }
             "meet.ai.save" => Self::ai_save_run(&relay, &p, &who.principal, t),
             "meet.ai.approve" => Self::ai_approve_run(&relay, &p, &who.principal),
+            "meet.ownnet.policy" => Self::ownnet_policy_run(&relay, &p, &who.principal, t),
             "meet.files.start" => {
                 relay.console.start_files_now().map_err(|why| stale(&why))?;
                 let f = relay.console.files();
@@ -1828,6 +1836,8 @@ impl ProductSection for MeetSection {
             ("POST", "meet/ai/mcp/off") => self.ai_mcp_off(&relay, call),
             ("POST", "meet/ai/mcp/credential") => self.ai_mcp_credential(&relay, call),
             ("POST", "meet/ai/mcp/test") => self.ai_mcp_test(&relay, call),
+            ("GET", "meet/ownnet") => read(Self::ownnet_view(&relay, call)),
+            ("POST", "meet/ownnet/policy") => Self::ownnet_policy(&relay, call),
             _ => Err(not_found("page")),
         }
     }
@@ -1952,6 +1962,8 @@ struct AiSave {
     principal: String,
     step: ai::SignStep,
     request: String,
+    /// Which page's save it is: `ai` (map, then policy) or `ownnet` (the policy alone, console_ownnet.rs).
+    what: &'static str,
 }
 
 struct ReviewerAsk {
@@ -2147,7 +2159,7 @@ impl MeetSection {
         let st = ai_state(relay);
         let mut s = st.lock();
         let entry = s.org(relay, &org);
-        let saving: Vec<Value> = s.saves.iter().filter(|x| x.staged.org == org).map(|x| json!({"step": x.step.as_str(), "request": x.request, "principal": x.principal, "map_sha256": x.staged.map_sha256})).collect();
+        let saving: Vec<Value> = s.saves.iter().filter(|x| x.staged.org == org && x.what == "ai").map(|x| json!({"step": x.step.as_str(), "request": x.request, "principal": x.principal, "map_sha256": x.staged.map_sha256})).collect();
         let waiting: Vec<Value> = s.asks.iter().filter(|x| x.org == org).map(|x| json!({"op": x.op, "request": x.request, "reviewer": x.body.get("reviewer")})).collect();
         let presets: Vec<Value> = ai::PRESETS.iter().map(|p| json!({"id": p.id, "label": p.label, "order": p.order, "access": p.access})).collect();
         Ok(json!({
@@ -2223,7 +2235,7 @@ impl MeetSection {
         let r = book.new_request(principal, AI_SIGN_KIND, target, &pj::s(p, "reason"), t)?;
         let id = pj::py_str(r.get("id").unwrap_or(&Value::Null));
         s.saves.retain(|x| x.staged.org != org);
-        s.saves.push(AiSave { staged, principal: principal.into(), step: ai::SignStep::Map, request: id.clone() });
+        s.saves.push(AiSave { staged, principal: principal.into(), step: ai::SignStep::Map, request: id.clone(), what: "ai" });
         Ok(json!({"ok": true, "request": id, "step": "map"}))
     }
 
@@ -2559,7 +2571,8 @@ pub fn ai_request_signed(relay: &Relay, who: &Identity, id: Option<&Value>, sig:
         close();
         if next == ai::SignStep::Done {
             let save = s.saves.remove(i);
-            s.result(json!({"org": save.staged.org, "at": t, "op": "save", "ok": true, "map_sha256": save.staged.map_sha256}));
+            let op = if save.what == "ownnet" { "ownnet" } else { "save" };
+            s.result(json!({"org": save.staged.org, "at": t, "op": op, "ok": true, "map_sha256": save.staged.map_sha256}));
             return Ok(obj([("ok", Value::Bool(true)), ("step", Value::from("done"))]));
         }
         let principal = s.saves[i].principal.clone();
@@ -3725,6 +3738,39 @@ mod tests {
         let calls = held.calls.lock().clone();
         assert_eq!(calls.first().map(String::as_str), Some("POST login.microsoftonline.com"));
         assert!(calls.iter().filter(|c| *c == "PATCH management.azure.com").count() >= 1, "{calls:?}");
+    }
+
+    /// SC-1c 8.10: the Own network page reads the relay's seeded own-network stores; the setting change is checked,
+    /// waits for a second admin and is refused when the policy is missing or moved.
+    #[test]
+    fn own_network_reads_the_last_outage_and_changes_the_setting_through_a_second_admin() {
+        let (relay, section) = fixture(&["ann@x.org", "bob@x.org"]);
+        relay.hub.ownnet_console_seed();
+        let v = match call(&section, "GET", "meet/ownnet", "", Value::Null, "ann@x.org", true, LicenseState::Valid, T0).unwrap() {
+            SectionAnswer::Read(v) => v,
+            _ => panic!("a read"),
+        };
+        assert_eq!((v["ok"].as_bool(), v["org"].is_null(), v["setting"].is_null()), (Some(true), true, true), "no organization: the relay's view alone");
+        assert_eq!((v["waiting"]["count"].as_u64(), v["outage"]["open"].as_bool()), (Some(3), Some(true)));
+        assert_eq!(v["seen"].as_array().map(Vec::len), Some(2));
+        assert_eq!(v["held"]["byVerdict"], json!({"collision": 1, "signature": 1}));
+        assert_eq!(v["collisions"][0]["label"], "Pixel 8");
+        assert_eq!(v["calls"][0]["stages"][0]["stage"], "audio");
+        assert_eq!(call(&section, "GET", "meet/ownnet", "x=1", Value::Null, "ann@x.org", true, LicenseState::Valid, T0).err().unwrap().code, "invalid");
+        assert_eq!(call(&section, "GET", "meet/ownnet", "", Value::Null, "ann@x.org", true, LicenseState::None, T0).err().unwrap().code, "license-needed");
+        // only admins, a step-up on the change, the product license for it
+        assert_eq!((spec("GET", "meet/ownnet").role, spec("POST", "meet/ownnet/policy").role), (Role::Admin, Role::Admin));
+        assert!(spec("POST", "meet/ownnet/policy").stepup && matches!(spec("POST", "meet/ownnet/policy").need, Need::Product));
+        // a change needs a reason and an organization with a signed policy on this relay
+        let change = json!({"org": "acme", "own_network_chat": "calls_only", "reason": "outage drill"});
+        assert_eq!(call(&section, "POST", "meet/ownnet/policy", "", json!({"org": "acme", "own_network_chat": "off"}), "ann@x.org", true, LicenseState::Valid, T0).err().unwrap().code, "invalid");
+        let refused = call(&section, "POST", "meet/ownnet/policy", "", change, "ann@x.org", true, LicenseState::Valid, T0).err().unwrap();
+        assert_eq!((refused.code, refused.message), ("stale", stale(console_ownnet::NO_POLICY).message));
+        // an approved change whose policy moved (here: gone) since it was asked is refused, nothing asked of a device
+        let params = json!({"org": "acme", "own_network_chat": "calls_only", "reason": "outage drill", "base": 4});
+        let run = Approved { action: "meet.ownnet.policy", target: "acme", params: &params, requested_by: "ann@x.org", approved_by: Some("bob@x.org"), t: T0 };
+        assert_eq!(section.execute(&run).err().unwrap().message, stale(console_ownnet::MOVED).message);
+        assert!(ai_state(&relay).lock().saves.is_empty());
     }
 
     #[test]

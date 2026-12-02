@@ -143,9 +143,10 @@ const WEB_CERT: &str = "this certificate is for Lucid Meet on the web";
 /// Service principals are `<name>@apps.<domain>`.
 const APPS_PREFIX: &str = "apps.";
 /// AI-1 revision 6 R6.5: an `ai` app also takes sealed requests (`/v1/ai/sealed/next`) and answers them.
-const APP_GET: [&str; 16] = [
+// SC-1c 9.5: `/v1/calls/record` for org archives (the route answers only archives whose policy covers a participant)
+const APP_GET: [&str; 17] = [
     "/v1/whoami", "/v1/crl", "/v1/ca/intermediates", "/v1/org/policy", "/v1/chat/devices", "/v1/chat/keys", "/v1/chat/log", "/v1/channels/history", "/v1/dm/history", "/v1/files/get", "/v1/files/list", "/v1/apps/c/events", "/v1/org/ai",
-    "/v1/ai/allowed", "/v1/ai/history", "/v1/ai/sealed/next",
+    "/v1/ai/allowed", "/v1/ai/history", "/v1/ai/sealed/next", "/v1/calls/record",
 ];
 const APP_POST: [&str; 16] = [
     "/v1/chat/devices", "/v1/chat/keys", "/v1/chat/log", "/v1/dm", "/v1/channels/post", "/v1/chat/edit", "/v1/chat/delete", "/v1/chat/event", "/v1/files/start", "/v1/files/chunk", "/v1/files/finish", "/v1/files/delete", "/v1/apps/c/hello",
@@ -899,6 +900,26 @@ impl State {
             return None;
         }
         Cert::from_pem(&String::from_utf8_lossy(&read_bytes(Path::new(&self.pc.ca_file))))
+    }
+
+    /// The Meet CA as PEM ("" without relay.json `client_ca`): SC-1c's upload route judges signers against it.
+    pub(crate) fn pc_ca_pem(&self) -> String {
+        if self.pc.ca_file.is_empty() {
+            return String::new();
+        }
+        String::from_utf8_lossy(&read_bytes(Path::new(&self.pc.ca_file))).into_owned()
+    }
+
+    /// Every revocation list the relay keeps (relay.json `crl`, the root part and the pushed bundle), as back-to-back
+    /// DER: SC-1c's upload route reads revocation from them.
+    pub(crate) fn pc_crl_ders(&self) -> Vec<u8> {
+        let mut out = Vec::new();
+        for path in &self.pc.crl_files {
+            for (_, der) in pem_blocks(&read_bytes(path), "X509 CRL") {
+                out.extend_from_slice(&der);
+            }
+        }
+        out
     }
 
     fn pc_root_crl(&self, root: &Cert) -> Option<Crl> {
@@ -1915,9 +1936,10 @@ impl State {
                 continue;
             }
             anyone = true;
-            let days = covering(&policies, p).and_then(|policy| policy.get("retention")).and_then(Value::as_object).and_then(|r| pj::as_num(r.get(kind))).filter(|d| *d != 0.0);
+            // SC-1c 2.3: `call` absent takes the days of `group`
+            let days = covering(&policies, p).and_then(|policy| crate::meet_org_policy::retention_days(policy, kind)).filter(|d| *d != 0);
             best = best.max(match days {
-                Some(d) => cap.min(d * 86400.0),
+                Some(d) => cap.min(d as f64 * 86400.0),
                 None => cap,
             });
             if best >= cap {
@@ -2124,7 +2146,17 @@ impl State {
         if !self.pc_held(cid, &people) {
             return false;
         }
-        let records: Vec<Obj> = items.iter().map(|item| obj([("kind", Value::from(kind)), ("item", Value::Object(item.clone()))])).collect();
+        // SC-1c 8.8: a row of an own-network message carries its export fields beside it
+        let records: Vec<Obj> = items
+            .iter()
+            .map(|item| {
+                let mut record = obj([("kind", Value::from(kind)), ("item", Value::Object(item.clone()))]);
+                if let Some(Value::Object(own)) = item.get("ownnet") {
+                    record.extend(super::ownnet_rec::export_fields(own));
+                }
+                record
+            })
+            .collect();
         self.pc_keep(cid, &people, records);
         true
     }
@@ -3329,11 +3361,12 @@ impl Hub {
                 let mut named: Vec<String> = Vec::new();
                 for cid in list {
                     let ok = match cid.as_str() {
-                        Some(c) => c.strip_prefix("dm:").map(hex64).unwrap_or(false) || c.strip_prefix("ch:").map(|id| st.channels.contains_key(id)).unwrap_or(false),
+                        // SC-1c 9.5: a call record's cid too
+                        Some(c) => c.strip_prefix("dm:").map(hex64).unwrap_or(false) || c.strip_prefix("ch:").map(|id| st.channels.contains_key(id)).unwrap_or(false) || c.strip_prefix("rec:").map(hex32).unwrap_or(false),
                         None => false,
                     };
                     if !ok {
-                        return bad("each cid must be ch:<channel id> or dm:<64 hex>");
+                        return bad("each cid must be ch:<channel id>, dm:<64 hex> or rec:<32 hex>");
                     }
                     named.push(cid.as_str().unwrap_or_default().to_string());
                 }
@@ -4036,7 +4069,7 @@ mod tests {
     #[test]
     fn dod1_healthz_reports_revocation_and_fips() {
         let none = dod1_hub(false, "").health();
-        assert_eq!(Value::Object(none), json!({"ok": true, "government": false, "revocation": "none", "fips": cfg!(feature = "fips")}));
+        assert_eq!(Value::Object(none), json!({"ok": true, "government": false, "revocation": "none", "fips": cfg!(feature = "fips"), "sfu": "none"}));
         let ca = crate::meet_tls::testpki::Ca::new("Lucid Meet CA");
         let t = pj::now() as i64;
         let d = crate::meet_tls::testpki::dir("dod1-healthz");

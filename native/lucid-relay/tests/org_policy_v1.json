@@ -524,7 +524,7 @@
    }
   },
   {
-   "expect": "lan_scope must list 1 to 32 private IPv4 networks, a ttl of 1 to 16 and anchors inside those networks",
+   "expect": "lan_scope must list 1 to 32 private IPv4 networks, a ttl of 1 to 16, anchors inside those networks and sites made of those networks",
    "name": "lan_scope_public_network",
    "signed": {
     "chain": [],
@@ -592,7 +592,7 @@
    }
   },
   {
-   "expect": "lan_scope must list 1 to 32 private IPv4 networks, a ttl of 1 to 16 and anchors inside those networks",
+   "expect": "lan_scope must list 1 to 32 private IPv4 networks, a ttl of 1 to 16, anchors inside those networks and sites made of those networks",
    "name": "lan_scope_anchor_outside",
    "signed": {
     "chain": [],

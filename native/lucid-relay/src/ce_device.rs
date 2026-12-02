@@ -1,7 +1,8 @@
 // CE-1 end-to-end encrypted chat, the device side (docs/chat-e2ee/contract.md revision 11: section 2 encodings,
 // 3 signature validity over time, 4 device chat key bundles, 5 wraps, 6 envelopes, payloads and who may send them,
 // 7.3 call-room catch-up, 8 own-device history share, 11 folding; docs/api/contract-r5-1c.md 2.1 to 2.8 device side
-// and 7.4 to 7.6: API apps, approvals, delegated posts and Stop). A port of `src/meet_chat_e2ee.py` (and of the
+// and 7.4 to 7.6: API apps, approvals, delegated posts and Stop; docs/capacity/contract-sc1c-wire.md 7.2, 9.1 and 9.3:
+// own-network envelope v2 and `rec:` call record cids). A port of `src/meet_chat_e2ee.py` (and of the
 // parts of `src/meet_e2ee.py` it needs: `lp`, `u64`, `check_cert`, `Revocation`, `sign`, `verify_sig`). Member and
 // service logs, org policies, key stores and sender keys are in `ce_device_log.rs`; files and documents in
 // `ce_device_files.rs` and `ce_device_docs.rs`.
@@ -21,7 +22,7 @@ use serde_json::{json, Map, Value};
 use crate::ce_device_log::{LogState, PolicyView};
 use crate::codec::{hex, sha256};
 use crate::der::tlv;
-use crate::meet_json::{b64 as b64_encode, b64_strict, days_from_civil, random_bytes, token_hex};
+use crate::meet_json::{b64 as b64_encode, b64_strict, days_from_civil, printable, random_bytes, token_hex};
 use crate::meet_x509::{int_hex, pem_blocks, Cert, Crl};
 
 pub type Obj = Map<String, Value>;
@@ -97,6 +98,10 @@ pub const SHARESIG: &str = "lucid-meet-chat-sharesig-v1";
 pub const MKEY: &str = "lucid-meet-chat-key-v1";
 pub const MSG: &str = "lucid-meet-chat-msg-v1";
 pub const MSGSIG: &str = "lucid-meet-chat-sig-v1";
+/// SC-1c 7.2: the envelope v2 additional data.
+pub const MSG2: &str = "lucid-meet-chat-msg-v2";
+/// SC-1c 7.2: the message id of an envelope v2.
+pub const OWN_MID: &str = "lucid-meet-ownnet-mid-v1";
 pub const MEMBER: &str = "lucid-meet-chat-member-v1";
 pub const SET: &str = "lucid-meet-chat-set-v1";
 // Used by the CE-1 vectors only (section 7.3 catch-up is call-room chat, where apps never are).
@@ -123,6 +128,14 @@ pub const KINDS: [&str; 12] = ["post", "edit", "delete", "react", "vote", "close
 /// Revision 8: the only kinds in an `ai:` cid.
 pub const AI_CONV_KINDS: [&str; 2] = ["ai", "delete"];
 pub const DOC_KINDS: [&str; 3] = ["doc", "docsnap", "docaware"];
+/// SC-1c 9.3: the kinds only a `rec:` cid holds.
+pub const REC_ONLY_KINDS: [&str; 4] = ["caption", "hand", "log", "side"];
+/// SC-1c 9.3: the only kinds in a `rec:` cid.
+pub const REC_KINDS: [&str; 7] = ["caption", "hand", "log", "side", "post", "edit", "delete"];
+pub const REC_LOG_TYPES: [&str; 13] = ["join", "leave", "stage", "floor", "hand", "host", "acting_host", "anchor", "cut", "bridge", "typed", "admit", "merge"];
+pub const REC_SIDE_OPS: [&str; 3] = ["formed", "merged", "closed"];
+/// Characters of a call record's room id.
+pub const REC_ROOM_MAX: usize = 64;
 pub const APPS_PREFIX: &str = "apps.";
 /// KeyStore sender suffix of the document counters.
 pub const DOC_STREAM: &str = ":doc";
@@ -549,13 +562,26 @@ fn hex64_after(cid: &str, prefix: &str) -> bool {
     cid.strip_prefix(prefix).is_some_and(|h| h.len() == 64 && is_hex_lower(h))
 }
 
-/// `dm`, `ai`, `ch` or `room`.
+/// SC-1c 9.1: the call record conversation of a call (32 hex).
+// Used by the SC-1c vectors only (the relay reads `rec:` cids, never makes them).
+#[cfg_attr(not(test), allow(dead_code))]
+pub fn rec_cid(call_id: &str) -> CeResult<String> {
+    if !mid_ok(call_id) {
+        return encoding("a call id is 32 hex");
+    }
+    Ok(format!("rec:{call_id}"))
+}
+
+/// `dm`, `ai`, `rec`, `ch` or `room`.
 pub fn cid_kind(cid: &str) -> CeResult<&'static str> {
     if hex64_after(cid, "dm:") {
         return Ok("dm");
     }
     if hex64_after(cid, "ai:") {
         return Ok("ai");
+    }
+    if cid.strip_prefix("rec:").is_some_and(mid_ok) {
+        return Ok("rec");
     }
     if cid.len() > 3 && cid.starts_with("ch:") {
         return Ok("ch");
@@ -584,9 +610,18 @@ pub fn check_ai_sender(cid: &str, from_p: &str) -> CeResult<()> {
     Ok(())
 }
 
-/// Revision 8: an `ai:` cid holds only `ai` and `delete`; `ai` only an `ai:` cid. Refused as `encoding`.
+/// Revision 8: an `ai:` cid holds only `ai` and `delete`; `ai` only an `ai:` cid. SC-1c 9.3: a `rec:` cid holds
+/// only `REC_KINDS`; `caption`, `hand`, `log` and `side` only a `rec:` cid. Refused as `encoding`.
 pub fn check_cid_kind(cid: &str, kind: &str) -> CeResult<()> {
-    let in_ai = cid_kind(cid)? == "ai";
+    let ck = cid_kind(cid)?;
+    let in_ai = ck == "ai";
+    let in_rec = ck == "rec";
+    if in_rec && !REC_KINDS.contains(&kind) {
+        return encoding("a call record holds only call record kinds");
+    }
+    if !in_rec && REC_ONLY_KINDS.contains(&kind) {
+        return encoding("a call record kind outside a call record");
+    }
     if in_ai && !AI_CONV_KINDS.contains(&kind) {
         return encoding("an AI history holds only AI records and their deletes");
     }
@@ -596,11 +631,14 @@ pub fn check_cid_kind(cid: &str, kind: &str) -> CeResult<()> {
     Ok(())
 }
 
-/// The policy's retention kind of a conversation: `dm`, `group`, `channel` or `ai`.
+/// The policy's retention kind of a conversation: `dm`, `group`, `channel`, `ai` or (SC-1c 9.1) `call`.
 pub fn retention_kind(cid: &str, log_kind: &str) -> CeResult<&'static str> {
     let kind = cid_kind(cid)?;
     if kind == "dm" || kind == "ai" {
         return Ok(kind);
+    }
+    if kind == "rec" {
+        return Ok("call");
     }
     Ok(if log_kind == "group" { "group" } else { "channel" })
 }
@@ -868,6 +906,7 @@ const OID_KU: &[u8] = &[0x55, 0x1d, 0x0f];
 const OID_EKU: &[u8] = &[0x55, 0x1d, 0x25];
 const OID_INVALIDITY: &[u8] = &[0x55, 0x1d, 0x18];
 const OID_CLIENT_AUTH: &[u8] = &[0x2b, 0x06, 0x01, 0x05, 0x05, 0x07, 0x03, 0x02];
+const OID_SERVER_AUTH: &[u8] = &[0x2b, 0x06, 0x01, 0x05, 0x05, 0x07, 0x03, 0x01];
 
 struct Der<'a> {
     tag: u8,
@@ -959,6 +998,8 @@ pub struct CeCert {
     pub key_usage: Option<(bool, bool)>,
     /// ExtendedKeyUsage names clientAuth, None without the extension.
     pub client_auth: Option<bool>,
+    /// ExtendedKeyUsage names serverAuth, None without the extension (SC-1c 6.3: a relay checkpoint signer).
+    pub server_auth: Option<bool>,
 }
 
 impl CeCert {
@@ -966,7 +1007,7 @@ impl CeCert {
         let bad = || CeError::new("certificate", "unreadable certificate");
         let x = Cert::from_der(der).ok_or_else(bad)?;
         let exts = cert_extensions(der).ok_or_else(bad)?;
-        let (mut basic, mut key_usage, mut client_auth) = (None, None, None);
+        let (mut basic, mut key_usage, mut client_auth, mut server_auth) = (None, None, None, None);
         for (oid, value) in exts {
             if oid == OID_BC {
                 let seq = der_one(&value).ok_or_else(bad)?;
@@ -985,10 +1026,12 @@ impl CeCert {
                 key_usage = Some((first & 0x80 != 0, first & 0x04 != 0));
             } else if oid == OID_EKU {
                 let seq = der_one(&value).ok_or_else(bad)?;
-                client_auth = Some(der_items(seq.value).ok_or_else(bad)?.iter().any(|o| o.value == OID_CLIENT_AUTH));
+                let purposes = der_items(seq.value).ok_or_else(bad)?;
+                client_auth = Some(purposes.iter().any(|o| o.value == OID_CLIENT_AUTH));
+                server_auth = Some(purposes.iter().any(|o| o.value == OID_SERVER_AUTH));
             }
         }
-        Ok(CeCert { x, basic, key_usage, client_auth })
+        Ok(CeCert { x, basic, key_usage, client_auth, server_auth })
     }
 
     /// The first CERTIFICATE of a PEM text.
@@ -1021,6 +1064,11 @@ impl CeCert {
 
     pub fn uris(&self) -> &[String] {
         &self.x.names.uris
+    }
+
+    /// SAN DNS names.
+    pub fn dns_names(&self) -> &[String] {
+        &self.x.names.dns
     }
 
     /// SAN emails, stripped and lower case.
@@ -1591,6 +1639,10 @@ pub fn wrap_signed_bytes(cid: &str, from_p: &str, from_d: &str, epoch: i64, to_p
     Ok(b.0)
 }
 
+/// The cids whose wraps name the covering policies: `dm:`, `ai:` and (SC-1c 9.2) `rec:` call records.
+const POLS_KINDS: [&str; 3] = ["dm", "ai", "rec"];
+const NO_POLS: &str = "only a direct message, call record or AI history wrap names policies";
+
 fn check_pols_list(cid: &str, pols: Option<Vec<String>>) -> CeResult<Option<Vec<String>>> {
     let kind = cid_kind(cid)?;
     let Some(pols) = pols else {
@@ -1599,8 +1651,8 @@ fn check_pols_list(cid: &str, pols: Option<Vec<String>>) -> CeResult<Option<Vec<
         }
         return Ok(None);
     };
-    if kind != "dm" && kind != "ai" {
-        return encoding("only a direct message or AI history wrap names policies");
+    if !POLS_KINDS.contains(&kind) {
+        return encoding(NO_POLS);
     }
     for h in &pols {
         check_policy_hash(h)?;
@@ -1628,8 +1680,8 @@ pub fn check_pols(cid: &str, pols: Option<&Value>) -> CeResult<Option<Vec<String
         }
         Some(_) => {
             let kind = cid_kind(cid)?;
-            if kind != "dm" && kind != "ai" {
-                return encoding("only a direct message or AI history wrap names policies");
+            if !POLS_KINDS.contains(&kind) {
+                return encoding(NO_POLS);
             }
             return encoding("pols is a list");
         }
@@ -1643,11 +1695,11 @@ pub fn check_pols(cid: &str, pols: Option<&Value>) -> CeResult<Option<Vec<String
 #[allow(clippy::too_many_arguments)]
 pub fn make_wrap(device_key: &DeviceKey, cid: &str, from_p: &str, from_d: &str, serial: &str, epoch: i64, key: &[u8], to: &VerifiedBundle, members: &[u8], head: Head, ts: i64, esk: Option<&DckKey>, nonce: Option<[u8; 12]>, pols: Option<&[String]>) -> CeResult<Value> {
     let kind = cid_kind(cid)?;
-    let pols = if kind == "dm" || kind == "ai" {
+    let pols = if POLS_KINDS.contains(&kind) {
         let set: BTreeSet<String> = pols.unwrap_or_default().iter().cloned().collect();
         check_pols_list(cid, Some(set.into_iter().collect()))?
     } else if pols.is_some_and(|p| !p.is_empty()) {
-        return encoding("only a direct message or AI history wrap names policies");
+        return encoding(NO_POLS);
     } else {
         None
     };
@@ -1773,6 +1825,51 @@ pub fn open_wrap(wrap: &Value, me_p: &str, me_d: &str, my_bundles: &[(VerifiedBu
 // -- section 6: envelopes ----------------------------------------------------------------------------------------
 
 pub const ENVELOPE_KEYS: [&str; 18] = ["v", "d", "sr", "e", "c", "pe", "pc", "k", "r", "s", "t", "q", "a", "ls", "lh", "n", "x", "g"];
+/// SC-1c 7.2: an envelope v2 adds `on`.
+pub const ENVELOPE2_KEYS: [&str; 19] = ["v", "d", "sr", "e", "c", "pe", "pc", "k", "r", "s", "t", "q", "a", "ls", "lh", "n", "x", "g", "on"];
+
+/// The `on` object of an envelope v2 (SC-1c 7.2): session id (16 bytes), `cp_hash` of the newest checkpoint (32
+/// bytes), own-network counter, nonce (16 bytes).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OwnNet {
+    pub net: [u8; 16],
+    pub cp: [u8; 32],
+    pub oc: i64,
+    pub nn: [u8; 16],
+}
+
+impl OwnNet {
+    /// Exactly `{net, cp, oc, nn}`, else `encoding`.
+    pub fn parse(on: &Value) -> CeResult<OwnNet> {
+        let Some(o) = on.as_object() else { return encoding("on is {net, cp, oc, nn}") };
+        if o.len() != 4 || !["net", "cp", "oc", "nn"].iter().all(|k| o.contains_key(*k)) {
+            return encoding("on is {net, cp, oc, nn}");
+        }
+        let net: [u8; 16] = unhex(&o["net"], "on.net", 16)?.try_into().map_err(|_| encoding_error("on.net is 16 bytes"))?;
+        let cp = hash32(&unhex(&o["cp"], "on.cp", 32)?)?;
+        let oc = check_int(&o["oc"], "on.oc", 1)?;
+        let nn: [u8; 16] = unhex(&o["nn"], "on.nn", 16)?.try_into().map_err(|_| encoding_error("on.nn is 16 bytes"))?;
+        Ok(OwnNet { net, cp, oc, nn })
+    }
+
+    pub fn to_value(&self) -> Value {
+        json!({"net": hex(&self.net), "cp": hex(&self.cp), "oc": self.oc, "nn": hex(&self.nn)})
+    }
+}
+
+/// The message (or event) id of an envelope v2: the first 32 hex of SHA-256 over `lp(OWN_MID, from_p, from_d,
+/// u64(oc), nn)`.
+pub fn own_mid(from_p: &str, from_d: &str, oc: i64, nn: &[u8]) -> CeResult<String> {
+    check_n(oc, "on.oc", 1)?;
+    if nn.len() != 16 {
+        return encoding("on.nn is 16 bytes");
+    }
+    check_principal(from_p)?;
+    check_device(from_d)?;
+    let mut h = hex(&sha256(&lp(&[OWN_MID.as_bytes(), from_p.as_bytes(), from_d.as_bytes(), &u64b(oc), nn])));
+    h.truncate(32);
+    Ok(h)
+}
 
 pub fn msg_key(key: &[u8], cid: &str, mid: &str, kind: &str) -> CeResult<[u8; 32]> {
     hkdf32(key, &lp(&[MKEY.as_bytes(), cid.as_bytes(), mid.as_bytes(), kind.as_bytes()]))
@@ -1802,8 +1899,22 @@ pub struct OpenedMessage {
 
 /// The additional data of a message (every header field, never the payload).
 pub fn msg_aad(m: &OpenedMessage) -> Vec<u8> {
+    aad_fields(MSG, m).0
+}
+
+/// SC-1c 7.2 `aad2`: CE-1's additional data fields under `MSG2`, then `net`, `cp`, `oc`, `nn`.
+pub fn msg_aad2(m: &OpenedMessage, on: &OwnNet) -> Vec<u8> {
+    let mut b = aad_fields(MSG2, m);
+    b.b(&on.net);
+    b.b(&on.cp);
+    b.n(on.oc);
+    b.b(&on.nn);
+    b.0
+}
+
+fn aad_fields(label: &str, m: &OpenedMessage) -> Lp {
     let mut b = Lp::default();
-    for f in [MSG, m.cid.as_str(), m.from_p.as_str(), m.from_d.as_str(), m.serial.as_str()] {
+    for f in [label, m.cid.as_str(), m.from_p.as_str(), m.from_d.as_str(), m.serial.as_str()] {
         b.s(f);
     }
     for n in [m.epoch, m.counter, m.pe, m.pc] {
@@ -1818,7 +1929,7 @@ pub fn msg_aad(m: &OpenedMessage) -> Vec<u8> {
     b.s(if m.a { "1" } else { "0" });
     b.n(m.head.seq);
     b.b(&m.head.hash);
-    b.0
+    b
 }
 
 pub fn msg_sig_bytes(aad: &[u8], nonce: &[u8], x: &[u8]) -> Vec<u8> {
@@ -1841,8 +1952,26 @@ fn check_epoch_tail(epoch: i64, counter: i64, pe: i64, pc: i64) -> CeResult<()> 
 }
 
 /// Seals `m` (its payload checked, canonical and padded) under the epoch `key`; `nonce` is fixed only by the
-/// vectors.
+/// vectors. A `rec:` cid takes only envelope v2 (`seal2`).
 pub fn seal(device_key: &DeviceKey, key: &[u8], m: &OpenedMessage, nonce: Option<[u8; 12]>) -> CeResult<Value> {
+    if cid_kind(&m.cid)? == "rec" {
+        return encoding("a call record takes only envelope v2");
+    }
+    seal_with(device_key, key, m, nonce, None)
+}
+
+/// SC-1c 7.2: an own-network envelope v2 of `m` as `(mid, envelope)`; `m.mid` is replaced by the `own_mid`
+/// derivation from `on`.
+// Used by the SC-1c vectors and the relay's tests only (devices seal; the relay opens and judges).
+#[cfg_attr(not(test), allow(dead_code))]
+pub fn seal2(device_key: &DeviceKey, key: &[u8], m: &OpenedMessage, on: &OwnNet, nonce: Option<[u8; 12]>) -> CeResult<(String, Value)> {
+    let mid = own_mid(&m.from_p, &m.from_d, on.oc, &on.nn)?;
+    let mut m = m.clone();
+    m.mid = mid.clone();
+    Ok((mid, seal_with(device_key, key, &m, nonce, Some(on))?))
+}
+
+fn seal_with(device_key: &DeviceKey, key: &[u8], m: &OpenedMessage, nonce: Option<[u8; 12]>, on: Option<&OwnNet>) -> CeResult<Value> {
     check_cid_kind(&m.cid, &m.kind)?;
     check_mid(&m.mid)?;
     check_ai_sender(&m.cid, &m.from_p)?;
@@ -1855,7 +1984,7 @@ pub fn seal(device_key: &DeviceKey, key: &[u8], m: &OpenedMessage, nonce: Option
     check_ref(&m.t)?;
     check_ref(&m.q)?;
     let head = check_head(&m.cid, m.head)?;
-    check_payload(&m.kind, &m.ref_, &m.payload)?;
+    check_cid_payload(&m.cid, &m.kind, &m.ref_, &m.payload)?;
     let padded = pad(&canonical_json(&m.payload)?)?;
     let nonce = match nonce {
         Some(n) => n,
@@ -1863,24 +1992,119 @@ pub fn seal(device_key: &DeviceKey, key: &[u8], m: &OpenedMessage, nonce: Option
     };
     let mut h = m.clone();
     h.head = head;
-    let aad = msg_aad(&h);
+    let aad = match on {
+        None => msg_aad(&h),
+        Some(on) => msg_aad2(&h, on),
+    };
     let x = gcm_seal(&msg_key(key, &m.cid, &m.mid, &m.kind)?, nonce, &aad, &padded)?;
     let g = device_key.sign(&msg_sig_bytes(&aad, &nonce, &x))?;
-    Ok(json!({"v": 1, "d": m.from_d, "sr": m.serial, "e": m.epoch, "c": m.counter, "pe": m.pe, "pc": m.pc, "k": m.kind,
-              "r": m.ref_, "s": m.s, "t": m.t, "q": m.q, "a": m.a, "ls": head.seq, "lh": head.hash_hex(),
-              "n": b64(&nonce), "x": b64(&x), "g": g}))
+    let mut env = json!({"v": 1, "d": m.from_d, "sr": m.serial, "e": m.epoch, "c": m.counter, "pe": m.pe, "pc": m.pc,
+                         "k": m.kind, "r": m.ref_, "s": m.s, "t": m.t, "q": m.q, "a": m.a, "ls": head.seq,
+                         "lh": head.hash_hex(), "n": b64(&nonce), "x": b64(&x), "g": g});
+    if let Some(on) = on {
+        env["v"] = json!(2);
+        env["on"] = on.to_value();
+    }
+    Ok(env)
 }
 
-/// `(device, epoch, counter)` of a shape-checked envelope.
+/// SC-1c 7.4 `h`: the identity of an envelope in receipts, uploads and deduplication (hex SHA-256 of its canonical
+/// JSON).
+// Used by the SC-1c vectors and the relay's upload route.
+#[cfg_attr(not(test), allow(dead_code))]
+pub fn item_hash(env: &Value) -> CeResult<String> {
+    Ok(hex(&sha256(&canonical_json(env)?)))
+}
+
+/// `(device, epoch, counter)` of a shape-checked envelope (`v` 1, or 2 with a valid `on`).
 pub fn envelope_header(env: &Value) -> CeResult<(String, i64, i64)> {
     let Some(o) = env.as_object() else { return encoding("not an envelope") };
-    if o.len() != ENVELOPE_KEYS.len() || !ENVELOPE_KEYS.iter().all(|k| o.contains_key(*k)) {
+    let version = o.get("v").and_then(int_of);
+    let wanted: &[&str] = match version {
+        Some(1) => &ENVELOPE_KEYS,
+        Some(2) => &ENVELOPE2_KEYS,
+        _ => return encoding("unknown envelope version"),
+    };
+    if o.len() != wanted.len() || !wanted.iter().all(|k| o.contains_key(*k)) {
         return encoding("not an envelope");
     }
-    if int_of(&o["v"]) != Some(1) {
-        return encoding("unknown envelope version");
+    if version == Some(2) {
+        OwnNet::parse(&o["on"])?;
     }
     Ok((device_value(&o["d"])?, check_int(&o["e"], "epoch", 1)?, check_int(&o["c"], "counter", 1)?))
+}
+
+/// An envelope's fields, shape-checked (`_envelope_parts`): no row, member log, signature or key yet. `msg` holds
+/// the header as the envelope states it (`payload` Null).
+#[derive(Clone, Debug)]
+pub struct EnvelopeParts {
+    pub msg: OpenedMessage,
+    /// The `on` of an envelope v2, None for v1.
+    pub on: Option<OwnNet>,
+    pub nonce: Vec<u8>,
+    pub x: Vec<u8>,
+}
+
+impl EnvelopeParts {
+    /// `aad` of an envelope v1, `aad2` of a v2.
+    pub fn aad(&self) -> Vec<u8> {
+        match &self.on {
+            None => msg_aad(&self.msg),
+            Some(on) => msg_aad2(&self.msg, on),
+        }
+    }
+
+    /// What `g` signs.
+    pub fn sig_bytes(&self) -> Vec<u8> {
+        msg_sig_bytes(&self.aad(), &self.nonce, &self.x)
+    }
+}
+
+/// The fields of the envelope of message `mid` from `from_p` in `cid`, shape-checked. A v2's `mid` must be the
+/// `own_mid` derivation; a `rec:` cid takes only v2.
+pub fn envelope_parts(env: &Value, cid: &str, mid: &str, from_p: &str) -> CeResult<EnvelopeParts> {
+    let (from_d, epoch, counter) = envelope_header(env)?;
+    let on = if int_of(&env["v"]) == Some(2) { Some(OwnNet::parse(&env["on"])?) } else { None };
+    let ck = cid_kind(cid)?;
+    if on.is_none() && ck == "rec" {
+        return encoding("a call record takes only envelope v2");
+    }
+    check_mid(mid)?;
+    if let Some(on) = &on {
+        if own_mid(from_p, &from_d, on.oc, &on.nn)? != mid {
+            return encoding("the message id is not derived from on");
+        }
+    }
+    check_principal(from_p)?;
+    let sr = serial_value(&env["sr"])?;
+    let pe = check_int(&env["pe"], "previous epoch", 0)?;
+    let pc = check_int(&env["pc"], "previous counter", 0)?;
+    check_epoch_tail(epoch, counter, pe, pc)?;
+    // a kind or ref that is not text fails as an unknown kind or a missing target
+    let kind = env["k"].as_str().unwrap_or("").to_string();
+    let ref_ = env["r"].as_str().unwrap_or("\u{1}").to_string();
+    check_cid_kind(cid, &kind)?;
+    check_kind_ref(&kind, &ref_)?;
+    check_ai_sender(cid, from_p)?;
+    let s = check_int(&env["s"], "time", 0)?;
+    let t = ref_value(&env["t"])?;
+    let q = ref_value(&env["q"])?;
+    let Some(a) = env["a"].as_bool() else { return encoding("also-channel is true or false") };
+    let ls = check_int(&env["ls"], "log seq", 0)?;
+    let head = Head { seq: ls, hash: hash32(&unhex(&env["lh"], "log hash", 32)?)? };
+    let nonce = unb64(&env["n"], "nonce", Some(12), 0)?;
+    let x = unb64(&env["x"], "ciphertext", None, TAG + 256)?;
+    let msg = OpenedMessage { cid: cid.to_string(), mid: mid.to_string(), from_p: from_p.to_string(), from_d, serial: sr, epoch, counter, pe, pc, kind, ref_, payload: Value::Null, s, t, q, a, head };
+    Ok(EnvelopeParts { msg, on, nonce, x })
+}
+
+/// Whether `g` of a shape-checked envelope verifies over its `aad` (v1) or `aad2` (v2), the head as the envelope
+/// states it, with `cert` (no time, chain or revocation judgment): the relay's upload check (SC-1c 7.4).
+// Used by the SC-1c vectors and the relay's upload route.
+#[cfg_attr(not(test), allow(dead_code))]
+pub fn envelope_sig_ok(env: &Value, cid: &str, mid: &str, from_p: &str, cert: &CeCert) -> CeResult<bool> {
+    let parts = envelope_parts(env, cid, mid, from_p)?;
+    Ok(verify_sig(cert, &parts.sig_bytes(), &env["g"]))
 }
 
 fn row_value<'a>(row: Option<&'a Value>, name: &str) -> Option<&'a Value> {
@@ -1908,45 +2132,49 @@ pub type KeyFor<'a> = &'a dyn Fn(&str, &str, &str, i64) -> Option<Vec<u8>>;
 /// Opens and checks the envelope of message `mid` from `from_p` in `cid` (the relay's row: `thread`, `reply_to`,
 /// `also_channel`), after the sender's signature at its signed time. `log` is the verified member log of a `ch:`
 /// cid.
+///
+/// SC-1c 7.2: an envelope v2 opens with `aad2`. Delivered live, the signed time is bound by `observed_ms` as in v1;
+/// from a relay row with `ownnet` `{lo, hi}` (8.8) by `lo - SKEW_MS <= s <= hi + SKEW_MS` instead, and the signer
+/// must also be valid and unrevoked at `hi`.
 #[allow(clippy::too_many_arguments)]
 pub fn open_envelope(env: &Value, cid: &str, mid: &str, from_p: &str, row: Option<&Value>, key_for: KeyFor, certs_for: CertSource, verifier: &Verifier, observed_ms: i64, log: Option<&LogState>) -> CeResult<OpenedMessage> {
-    let (from_d, epoch, counter) = envelope_header(env)?;
-    cid_kind(cid)?;
-    check_mid(mid)?;
-    check_principal(from_p)?;
-    let sr = serial_value(&env["sr"])?;
-    let pe = check_int(&env["pe"], "previous epoch", 0)?;
-    let pc = check_int(&env["pc"], "previous counter", 0)?;
-    check_epoch_tail(epoch, counter, pe, pc)?;
-    // a kind or ref that is not text fails as an unknown kind or a missing target
-    let kind = env["k"].as_str().unwrap_or("").to_string();
-    let ref_ = env["r"].as_str().unwrap_or("\u{1}").to_string();
-    check_cid_kind(cid, &kind)?;
-    check_kind_ref(&kind, &ref_)?;
-    check_ai_sender(cid, from_p)?;
-    let s = check_int(&env["s"], "time", 0)?;
-    let t = ref_value(&env["t"])?;
-    let q = ref_value(&env["q"])?;
-    let Some(a) = env["a"].as_bool() else { return encoding("also-channel is true or false") };
-    let ls = check_int(&env["ls"], "log seq", 0)?;
-    let head = Head { seq: ls, hash: hash32(&unhex(&env["lh"], "log hash", 32)?)? };
-    let nonce = unb64(&env["n"], "nonce", Some(12), 0)?;
-    let x = unb64(&env["x"], "ciphertext", None, TAG + 256)?;
+    let mut parts = envelope_parts(env, cid, mid, from_p)?;
+    let m = &parts.msg;
     let thread = row_value(row, "thread").cloned().unwrap_or_else(|| json!(""));
     let reply_to = row_value(row, "reply_to").cloned().unwrap_or_else(|| json!(""));
     let also = row_value(row, "also_channel").cloned().unwrap_or(Value::Bool(false));
-    if thread != json!(t) || reply_to != json!(q) || also != Value::Bool(a) {
+    if thread != json!(m.t) || reply_to != json!(m.q) || also != Value::Bool(m.a) {
         return fail("row", "the relay row differs from the signed message");
     }
-    let head = check_reader_head(cid, head, log)?;
-    let mut msg = OpenedMessage { cid: cid.to_string(), mid: mid.to_string(), from_p: from_p.to_string(), from_d, serial: sr, epoch, counter, pe, pc, kind, ref_, payload: Value::Null, s, t, q, a, head };
-    let aad = msg_aad(&msg);
-    verifier.signer(&certs_for(from_p, &msg.from_d), from_p, &msg.from_d, Some(msg.serial.as_str()), s, observed_ms, &msg_sig_bytes(&aad, &nonce, &x), &env["g"])?;
-    let Some(key) = key_for(cid, from_p, &msg.from_d, epoch) else { return fail("no_key", TEXT_WAITING_KEY) };
-    let mk = msg_key(&key, cid, mid, &msg.kind)?;
-    let Some(padded) = gcm_open(&mk, &nonce, &aad, &x) else { return fail("decrypt", "the message does not open") };
+    parts.msg.head = check_reader_head(cid, parts.msg.head, log)?;
+    let sig_bytes = parts.sig_bytes();
+    let aad = parts.aad();
+    let m = &parts.msg;
+    let certs = certs_for(from_p, &m.from_d);
+    let serial = Some(m.serial.as_str());
+    match row_value(row, "ownnet").filter(|_| parts.on.is_some()) {
+        None => {
+            verifier.signer(&certs, from_p, &m.from_d, serial, m.s, observed_ms, &sig_bytes, &env["g"])?;
+        }
+        Some(bound) => {
+            if !bound.is_object() {
+                return fail("row", "the row's ownnet is not an object");
+            }
+            let lo = check_int(bound.get("lo").unwrap_or(&Value::Null), "ownnet.lo", 0)?;
+            let hi = check_int(bound.get("hi").unwrap_or(&Value::Null), "ownnet.hi", 0)?;
+            if !(lo - SKEW_MS <= m.s && m.s <= hi + SKEW_MS) {
+                return fail("time", "the signed time is outside the relay's interval");
+            }
+            verifier.judge(&certs, from_p, &m.from_d, serial, m.s, &sig_bytes, &env["g"])?;
+            verifier.judge(&certs, from_p, &m.from_d, serial, hi, &sig_bytes, &env["g"])?;
+        }
+    }
+    let Some(key) = key_for(cid, from_p, &m.from_d, m.epoch) else { return fail("no_key", TEXT_WAITING_KEY) };
+    let mk = msg_key(&key, cid, mid, &m.kind)?;
+    let Some(padded) = gcm_open(&mk, &parts.nonce, &aad, &parts.x) else { return fail("decrypt", "the message does not open") };
     let payload = canonical_loads(&unpad(&padded)?)?;
-    check_payload(&msg.kind, &msg.ref_, &payload)?;
+    check_cid_payload(cid, &m.kind, &m.ref_, &payload)?;
+    let mut msg = parts.msg;
     msg.payload = payload;
     Ok(msg)
 }
@@ -2242,12 +2470,12 @@ pub fn make_ai_record(q: &str, a: &str, cites: &[Value], tier: &str, card: &str,
 }
 
 /// Which ref each kind takes: `post`, `wf` and `ai` none (""); the document kinds a `doc:<id>` ref; `delete` a
-/// message id or a `doc:<id>` (a canvas); other events a message id.
+/// message id or a `doc:<id>` (a canvas); other events a message id. SC-1c 9.3: the call record kinds none.
 pub fn check_kind_ref(kind: &str, ref_: &str) -> CeResult<()> {
-    if !KINDS.contains(&kind) {
+    if !KINDS.contains(&kind) && !REC_ONLY_KINDS.contains(&kind) {
         return rules("unknown kind");
     }
-    if matches!(kind, "post" | "wf" | "ai") {
+    if matches!(kind, "post" | "wf" | "ai") || REC_ONLY_KINDS.contains(&kind) {
         if !ref_.is_empty() {
             return rules("a post has no target");
         }
@@ -2587,13 +2815,123 @@ pub fn check_payload(kind: &str, ref_: &str, payload: &Value) -> CeResult<()> {
             let o = keys(payload, &["n"], &[])?;
             counter(&o["n"])?;
         }
-        _ => {
+        "pin" => {
             let o = keys(payload, &["on", "n"], &[])?;
             boolean(&o["on"])?;
             counter(&o["n"])?;
         }
+        _ => return rules("a call record kind outside a call record"),
     }
     Ok(())
+}
+
+fn rec_ms(v: &Value, what: &str, low: i64, high: i64) -> CeResult<i64> {
+    match int_of(v) {
+        Some(n) if (low..=high).contains(&n) => Ok(n),
+        _ => rules(format!("{what} is {low} to {high}")),
+    }
+}
+
+fn rec_room(v: &Value) -> CeResult<()> {
+    match v.as_str() {
+        Some(r) if (1..=REC_ROOM_MAX).contains(&chars(r)) && printable(r) => Ok(()),
+        _ => rules("a room id is 1 to 64 printable characters"),
+    }
+}
+
+/// SC-1c 9.3: the term hash a privileged record (`log`, `side`) was written under.
+fn rec_th(v: &Value) -> CeResult<()> {
+    match v.as_str() {
+        Some(h) if h.len() == 64 && is_hex_lower(h) => Ok(()),
+        _ => rules("th is 64 hex"),
+    }
+}
+
+/// SC-1c 9.3: who a bridge re-sealed a caption or post for (`o` origin principal, `n` origin name, `room` origin
+/// room, `id` origin mid).
+fn rec_br(v: &Value) -> CeResult<()> {
+    let o = keys(v, &["o", "n", "room", "id"], &[])?;
+    if !o["o"].as_str().is_some_and(principal_ok) {
+        return rules("br.o is not a principal");
+    }
+    chars_in(&o["n"], 1, 100, "br.n")?;
+    rec_room(&o["room"])?;
+    hex32(&o["id"], "br.id")
+}
+
+fn lang_ok(s: &str) -> bool {
+    (2..=35).contains(&s.len()) && s.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-')
+}
+
+/// SC-1c 9.3: the payload of each kind in a `rec:` cid (`edit` and `delete` as CE-1).
+pub fn check_rec_payload(kind: &str, ref_: &str, payload: &Value) -> CeResult<()> {
+    check_kind_ref(kind, ref_)?;
+    match kind {
+        "edit" | "delete" => return check_payload(kind, ref_, payload),
+        "caption" => {
+            let o = keys(payload, &["t", "room", "lang", "dur", "read"], &["br"])?;
+            chars_in(&o["t"], 1, 2000, "a caption")?;
+            rec_room(&o["room"])?;
+            if !o["lang"].as_str().is_some_and(lang_ok) {
+                return rules("lang is a language tag of 2 to 35 characters");
+            }
+            rec_ms(&o["dur"], "dur", 0, 600000)?;
+            boolean(&o["read"])?;
+        }
+        "post" => {
+            let o = keys(payload, &["t", "m", "room"], &["br"])?;
+            chars_in(&o["t"], 1, 4000, "call chat")?;
+            mentions(&o["m"])?;
+            rec_room(&o["room"])?;
+        }
+        "hand" => {
+            let o = keys(payload, &["room", "up", "n"], &[])?;
+            rec_room(&o["room"])?;
+            boolean(&o["up"])?;
+            counter(&o["n"])?;
+        }
+        "log" => {
+            let o = keys(payload, &["room", "th", "seq", "type", "at", "by", "args"], &[])?;
+            rec_room(&o["room"])?;
+            rec_th(&o["th"])?;
+            counter(&o["seq"])?;
+            if !o["type"].as_str().is_some_and(|t| REC_LOG_TYPES.contains(&t)) {
+                return rules("unknown log type");
+            }
+            rec_ms(&o["at"], "at", 0, MAX_INT)?;
+            if o["by"] != json!("") && !o["by"].as_str().is_some_and(principal_ok) {
+                return rules("by is a principal or empty");
+            }
+            if !o["args"].is_object() {
+                return rules("args is an object");
+            }
+        }
+        "side" => {
+            let o = keys(payload, &["room", "th", "site", "op", "from", "to", "members"], &[])?;
+            rec_room(&o["room"])?;
+            rec_th(&o["th"])?;
+            chars_in(&o["site"], 0, 40, "site")?;
+            if !o["op"].as_str().is_some_and(|op| REC_SIDE_OPS.contains(&op)) {
+                return rules("op is formed, merged or closed");
+            }
+            rec_ms(&o["from"], "from", 0, MAX_INT)?;
+            rec_ms(&o["to"], "to", 0, MAX_INT)?;
+            mentions(&o["members"])?;
+        }
+        _ => return encoding("a call record holds only call record kinds"),
+    }
+    if let Some(br) = payload.get("br") {
+        rec_br(br)?;
+    }
+    Ok(())
+}
+
+/// `check_rec_payload` in a `rec:` cid, else `check_payload`.
+pub fn check_cid_payload(cid: &str, kind: &str, ref_: &str, payload: &Value) -> CeResult<()> {
+    if cid_kind(cid)? == "rec" {
+        return check_rec_payload(kind, ref_, payload);
+    }
+    check_payload(kind, ref_, payload)
 }
 
 // -- section 6: who may send what --------------------------------------------------------------------------------
@@ -2972,6 +3310,20 @@ mod tests {
         assert_eq!(pad(&[1; 256]).unwrap().len(), 1024);
         assert_eq!(unpad(&pad(b"abc").unwrap()).unwrap(), b"abc");
         assert_eq!(pad(&vec![0; PAYLOAD_MAX + 1]).unwrap_err().code, "padding");
+    }
+
+    /// SC-1c 9.2: `rec:` wraps carry `pols` as `dm:` and `ai:` wraps do; a channel wrap never names policies.
+    #[test]
+    fn call_record_wraps_name_policies_and_channel_wraps_do_not() {
+        let (a, b) = ("a".repeat(64), "b".repeat(64));
+        let rec = format!("rec:{}", "c".repeat(32));
+        assert!(cid_kind(&rec).is_ok());
+        assert_eq!(check_pols(&rec, Some(&json!([a, b]))).unwrap(), Some(vec![a.clone(), b.clone()]));
+        assert_eq!(check_pols(&rec, None).unwrap(), None);
+        assert_eq!(check_pols(&rec, Some(&json!([b, a]))).unwrap_err().code, "encoding");
+        let refused = check_pols("ch:ops", Some(&json!([a]))).unwrap_err();
+        assert_eq!((refused.code, refused.message.as_str()), ("encoding", NO_POLS));
+        assert_eq!(check_pols("ch:ops", Some(&json!("x"))).unwrap_err().message, NO_POLS);
     }
 
     #[test]

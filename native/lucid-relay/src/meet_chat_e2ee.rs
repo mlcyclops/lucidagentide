@@ -22,6 +22,8 @@ const GUESTS_OFF: &str = "chat is off while guests are here, because this relay 
 const REQUIRED_LINKS: &str = "this relay requires end-to-end encryption, so conversations cannot be linked to Slack or Teams";
 const REQUIRED_BRIDGEABLE: &str = "this relay requires end-to-end encryption, so conversations that can be linked to Slack or Teams are off";
 const NO_BRIDGE_POLICY: &str = "your organization's policy does not allow conversations that can be linked to Slack or Teams";
+/// SC-1c 7.2: a live message route given an own-network envelope.
+pub(super) const OWNNET_LIVE: &str = "own-network messages are uploaded with /v1/chat/ownnet/upload";
 pub(super) const NOT_E2EE: &str = "this conversation is not end-to-end encrypted; send plain text in it";
 pub(super) const CREATE_OLD: &str = "conversations are end-to-end encrypted; update Lucid to start one";
 const NEEDS_LOG: &str = "this conversation is end-to-end encrypted; update Lucid to change who is in it";
@@ -299,6 +301,10 @@ fn entry_hash(cid: &str, e: &Obj) -> Option<String> {
 /// serial, `k` one of `kinds`, `r` = `ref_`, the head (`head` None: a direct message or a call, `ls` 0 and `lh` zero;
 /// else `ls` from 1 to `head`), and the sizes. Nothing of the ciphertext or the signature is judged.
 pub(super) fn envelope(v: Option<&Value>, kinds: &[&str], ref_: &str, who: &Identity, head: Option<usize>) -> R<Obj> {
+    // SC-1c 7.2: own-network envelopes (v 2) reach the relay only through the upload route
+    if v.and_then(|e| e.get("v")).and_then(|n| pj::as_int(Some(n))) == Some(2) {
+        return bad(OWNNET_LIVE);
+    }
     let Some(Value::Object(e)) = v.filter(|v| v.as_object().map(|o| same_keys(o, &ENVELOPE)).unwrap_or(false)) else {
         return bad(format!("enc must be an envelope {{{}}}", ENVELOPE.join(", ")));
     };
@@ -1932,5 +1938,10 @@ mod tests {
         later["c"] = json!(2);
         later["pe"] = json!(1);
         assert_eq!(refusal(envelope(Some(&later), &["post"], "", &ann, None)), "400 enc pe and pc are 0 except on the first envelope of an epoch");
+        // SC-1c 7.2: an own-network envelope is never taken on a live route, whatever else it holds
+        let mut own = ok.clone();
+        own["v"] = json!(2);
+        own["on"] = json!({"net": "00", "cp": "00", "oc": 1, "nn": "00"});
+        assert_eq!(refusal(envelope(Some(&own), &["post"], "", &ann, None)), format!("400 {OWNNET_LIVE}"));
     }
 }
