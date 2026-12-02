@@ -1167,7 +1167,8 @@ fn check_gcp_join(h: &Host, log: &str) {
     let l = log.lines().find(|l| l.contains("metadata.google.internal")).unwrap_or_else(|| panic!("{log}"));
     assert!(l.contains(" -G ") && l.contains("-H Metadata-Flavor: Google") && l.contains("--data-urlencode format=full"), "{l}");
     assert!(l.contains(&format!("--data-urlencode audience={RELAY_NODES}/v1/nodes/join?nonce=0123456789")), "{l}");
-    let order: Vec<usize> = ["/v1/nodes/nonce", "metadata.google.internal", "/v1/nodes/join"].iter().map(|u| log.find(u).unwrap()).collect();
+    // the join request is the line ending in /v1/nodes/join (the identity line names it inside its audience)
+    let order: Vec<usize> = ["/v1/nodes/nonce", "metadata.google.internal", "/v1/nodes/join\n"].iter().map(|u| log.find(u).unwrap()).collect();
     assert!(order[0] < order[1] && order[1] < order[2], "{log}");
     let sent: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(h.dir.join("sent-join")).unwrap()).unwrap();
     assert_eq!(sent["attestation"], serde_json::json!({"provider": "gcp", "nonce": "0123456789", "token": GCP_TOKEN}));
@@ -1209,7 +1210,8 @@ fn meet_linux_turn_nodes_join_by_aws_and_gcp_attestation() {
     let (rc, out, log) = h.run(&empty_header(), MEET_LINUX, &gcp);
     assert_eq!(rc, 1);
     assert!(out.contains("The instance identity token does not read. Nothing was started."), "{out}");
-    assert!(!log.contains("/v1/nodes/join"), "{log}");
+    // no join request (the identity line names /v1/nodes/join only inside its audience)
+    assert!(!log.contains("/v1/nodes/join\n") && !log.ends_with("/v1/nodes/join"), "{log}");
 }
 
 #[test]
