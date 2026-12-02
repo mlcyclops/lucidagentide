@@ -176,6 +176,37 @@ Measured organization size one relay holds on 8 vCPU / 8 GB: 3,000 people at 0.1
 no errors, no undelivered messages and DM p50 0.2 s (p95 2.3 to 2.8 s); 5,000 people complete without errors but
 with DM p95 about 10 s. The contract exit target (10,000 people, DM p95 under 1 s) is not met.
 
+## Round 3 (9965b8269; VM 250, same runs)
+
+What changed:
+
+- Saves: `directory`, `read` and `receipts` are `KeptObj` sections that record which people's entries changed;
+  a save hashes those entries only (the other sections and `ext` are still compared whole).
+- Hello: TB-1's `trust_seen` runs inside `phone_hello`'s take of the hub lock. Per hello the takes are now the
+  precheck, `hello_open` and that one. The rest of the takes seen in the warm phase of these runs is the license
+  gate's seat check for a principal the relay has never seen (`MeetGate::check(true)` scans the directory through
+  `seat_live` and writes meet-seats.json): it runs once per person in an organization's life, so the load test's
+  brand-new organization pays it 5,000 times; a restart burst does not.
+- TLS: the client verifier keeps each revocation verdict (not revoked, or revoked) per (issuer, serial) until the
+  earliest `nextUpdate` of its CRLs; a new CRL file makes a new verifier. In `perf` at 3,000 people (share of all
+  samples): `MeetVerifier::verify_client_cert` 9.2% before, 3.9% after; its revocation step 5.7% before, 0.7% after;
+  the whole handshake (`complete_io`) 26.0% before, 20.6% after; machine idle 43% before, 49% after.
+
+| Run | DM p95 (client) | DM p50 (client) | Relay-side DM p95 (`answered route=dm`), settled | Errors | Undelivered | Relay CPU |
+|---|---|---|---|---|---|---|
+| 3,000, 1,000 people_since, 0.1/s | 3.7 s | 0.08 s | 16 to 57 ms (p50 0.5 to 2 ms); 1.3 to 5.2 s in the 20 s after the burst | 1 | 130 | 431% |
+| 5,000, 2,000 people_since, 0.05/s | 11.6 s | 2.6 s | 0.79 s in the last window; 7 to 15 s in the 40 s after the burst | 2 timeouts | 156 | 479% |
+
+The client-side numbers include the generator's own queueing: at 5,000 people the generator on the PC runs at
+1,240% CPU on average (1,690% at peak), close to its own limit, and its 8 Python processes wait for their
+interpreter locks. The relay's own `answered` times are the better measure of the relay. The 10,000-person run was
+not made (5,000 has client-side DM p95 above 2 s).
+
+Remaining limits: (1) the sign-in burst (full hellos of about 1 MB each, and the seat check above for new people)
+keeps the relay behind for 20 to 40 s at 5,000; (2) a save still holds the lock 60 to 180 ms (the other sections and
+`ext`, including the 5,000 entries of `ext.people_versions`, are compared whole); recording touched `ext` entries the
+same way is the next step; (3) TLS handshakes are still about 40% of the relay's CPU.
+
 ## Conclusion
 
 - On 8 vCPU and 8 GB, one relay holds about 2,000 to 3,000 people at these stress rates, with degraded latency (DM

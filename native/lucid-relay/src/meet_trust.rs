@@ -187,6 +187,8 @@ impl Hub {
 
     /// 3.2: an authenticated hello marks the device seen (a device certificate of a person; seeds and services are
     /// not devices in use; 3.2 as amended: neither are web-certificate devices).
+    /// Tests: the hello route runs it inside `phone_hello`'s take.
+    #[cfg(test)]
     pub fn trust_seen(&self, who: &Identity) {
         self.st.lock().trust_seen(who);
     }
