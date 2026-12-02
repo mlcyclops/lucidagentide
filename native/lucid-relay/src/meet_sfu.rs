@@ -185,6 +185,9 @@ pub(super) struct Sfu {
     /// time of the next check against seats, and whether one runs now
     next_sync: f64,
     syncing: bool,
+    /// SC-1b, MR-2: other relays may share these media servers (relay.json `media_pools` or `cluster`), so a sync
+    /// deletes only the unknown rooms that carry this relay's tag; a relay alone deletes every unknown stay room.
+    shared: bool,
     /// SC-1c 10.2: the health check's next time (wall seconds), whether one runs now, the failures in a row and
     /// whether the media server counts as down (three failures; one success clears it).
     health_next: f64,
@@ -456,6 +459,7 @@ impl State {
         };
         log_info(&format!("sfu configured url={} threshold={threshold} max={most} sfu_ca={} ca_only={ca_only} pools={}", cfg.url, extra.len(), s.media_pools.len()));
         self.sfu.cfg = Some(Arc::new(cfg));
+        self.sfu.shared = !s.media_pools.is_empty() || s.cluster.is_some();
         Ok(())
     }
 
@@ -1072,9 +1076,13 @@ impl Hub {
             if !(stay_room(&name) || phone_room) || active.iter().any(|(_, lk)| *lk == name) {
                 continue;
             }
-            // SC-1b: a stay room another relay named (its tag) is never this relay's to delete
-            if stay_room(&name) && !name[name.len() - 12..].starts_with(self.st.lock().nodes.tag.as_str()) {
-                continue;
+            // SC-1b: where media servers are shared, a stay room another relay named (its tag) is never this relay's
+            // to delete
+            if stay_room(&name) {
+                let st = self.st.lock();
+                if st.sfu.shared && !name[name.len() - 12..].starts_with(st.nodes.tag.as_str()) {
+                    continue;
+                }
             }
             if self.st.lock().sfu.rooms.values().any(|lk| *lk == name) {
                 continue;
@@ -1571,13 +1579,15 @@ mod tests {
         assert_eq!(again["sfu"]["node"]["id"], "nd-a", "the rejoin lands on a reporting node");
     }
 
-    /// SC-1b, MR-2: a relay names its stay rooms with its tag and deletes only unknown rooms that carry it.
+    /// SC-1b, MR-2: a relay names its stay rooms with its tag; where media servers are shared it deletes only unknown
+    /// rooms that carry it, and alone it deletes every unknown stay room.
     #[test]
     fn a_relay_deletes_only_its_own_unknown_rooms() {
         let (rooms, calls) = (Arc::new(Mutex::new(Vec::new())), Arc::new(Mutex::new(Vec::new())));
         let port = fake_livekit(rooms.clone(), calls.clone());
         let h = Hub::new(None, &[], 168.0, 30.0, 365.0, None, Arc::new(LinkStats::new()));
         h.st.lock().sfu.cfg = Some(Arc::new(Cfg { url: format!("ws://127.0.0.1:{port}"), port, ..Cfg::test_plain() }));
+        h.st.lock().sfu.shared = true;
         let tag = h.st.lock().nodes.tag.clone();
         assert!(tag.len() == 6 && tag.bytes().all(|c| c.is_ascii_hexdigit()));
         let ann = seat("ann@x", "aaaaaaaaaaaaaaaa");
@@ -1592,6 +1602,19 @@ mod tests {
         let log = calls.lock().clone();
         assert!(log.contains(&format!("DeleteRoom {mine}")), "{log:?}");
         assert!(!log.iter().any(|c| c.contains(&theirs) && c.starts_with("DeleteRoom")), "another relay's room stays: {log:?}");
+        assert!(!log.contains(&format!("DeleteRoom {lk}")));
+        // alone (no pools, no cluster): an unknown stay room of any tag goes
+        calls.lock().clear();
+        {
+            let mut st = h.st.lock();
+            st.sfu.shared = false;
+            st.sfu.syncing = false;
+            st.sfu.next_sync = 0.0;
+        }
+        let plan = h.st.lock().sfu_tick(pj::now()).unwrap();
+        h.sfu_sync(plan);
+        let log = calls.lock().clone();
+        assert!(log.contains(&format!("DeleteRoom {theirs}")), "{log:?}");
         assert!(!log.contains(&format!("DeleteRoom {lk}")));
         // the tag is kept across restarts
         let d = crate::meet_tls::testpki::dir("tag");
