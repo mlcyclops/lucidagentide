@@ -1048,8 +1048,15 @@ fn docker_media_node_joins_by_azure_attestation() {
     let base = ["--role", "media", "--region", "us-east", "--host", "media1.example.org", "--external-ip", "198.51.100.9/10.1.0.4", "--tls-cert", &tls_crt, "--tls-key", &tls_key];
     let mut args: Vec<&str> = base.to_vec();
     args.extend(["--attest", "azure", "--relay", RELAY_NODES, "--ca", &ca]);
+    // the relay refuses for now only (Azure shows the instance updating; the cloud did not answer): asked again with a
+    // new nonce each time
+    std::fs::write(h.dir.join("join-busy"), "403 {\"error\": \"this instance is not running\"}\n503 {\"error\": \"the instance cannot be looked up in Azure (timeout); try again\"}\n").unwrap();
     let (rc, out, log) = h.run(&empty_header(), MEET_DOCKER, &args);
     assert_eq!(rc, 0, "{out}\n{log}");
+    let count = |log: &str, what: &str| log.lines().filter(|l| l.contains(what)).count();
+    assert_eq!((count(&log, "/v1/nodes/nonce"), count(&log, "/metadata/attested/document"), count(&log, "/v1/nodes/join"), count(&log, "sleep 15")), (3, 3, 3, 2), "{log}");
+    assert!(out.contains("The relay did not take this node yet (HTTP 403): this instance is not running. Trying again in 15 s (try 1 of 10)."), "{out}");
+    assert!(out.contains("The relay did not take this node yet (HTTP 503): the instance cannot be looked up in Azure (timeout); try again. Trying again in 15 s (try 2 of 10)."), "{out}");
     assert!(out.contains("Node nd-0a1b2c3d4e5f joined region us-east as a media node"), "{out}");
     let cacert = format!("--cacert {}/etc/lucid-node/ca.crt", h.root.display());
     let nonce_call = log.lines().find(|l| l.contains("/v1/nodes/nonce")).unwrap();
@@ -1076,6 +1083,20 @@ fn docker_media_node_joins_by_azure_attestation() {
     let node: serde_json::Value = serde_json::from_str(&h.file("/etc/lucid-node/node.json")).unwrap();
     assert_eq!(node, serde_json::json!({"relay": RELAY_NODES, "role": "media", "region": "us-east", "node": "nd-0a1b2c3d4e5f", "service": "lucid-node-livekit", "control": "docker"}));
     assert!(log.contains("systemctl enable --now lucid-node-agent.timer"), "{log}");
+
+    // the retries are bounded: 10 tries, then the refusal stands
+    std::fs::write(h.dir.join("join-busy"), "403 {\"error\": \"this instance is not running\"}\n".repeat(10)).unwrap();
+    let (rc, out, log) = h.run(&empty_header(), MEET_DOCKER, &args);
+    assert_eq!(rc, 1);
+    assert_eq!((count(&log, "/v1/nodes/nonce"), count(&log, "/v1/nodes/join"), count(&log, "sleep 15")), (10, 10, 9), "{log}");
+    assert!(out.contains("The relay did not take this node (HTTP 403): this instance is not running. Nothing was started."), "{out}");
+    assert!(!log.contains("docker compose -p") && !log.contains("systemctl enable"), "{log}");
+    // any other refusal is final at once
+    std::fs::write(h.dir.join("join-busy"), "403 {\"error\": \"this instance has already joined\"}\n").unwrap();
+    let (rc, out, log) = h.run(&empty_header(), MEET_DOCKER, &args);
+    assert_eq!(rc, 1);
+    assert_eq!((count(&log, "/v1/nodes/join"), count(&log, "sleep 15")), (1, 0), "{log}");
+    assert!(out.contains("The relay did not take this node (HTTP 403): this instance has already joined. Nothing was started."), "{out}");
 
     // refusals: --join with --attest, an unknown provider, no relay, a refused nonce; redis and relay take no --attest
     let mut both: Vec<&str> = base.to_vec();

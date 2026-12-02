@@ -110,9 +110,9 @@ not removed (state, `load`, rooms or allocations, cloud instance) and this relay
    its instance's resource id, which the controller deletes after a scale-in.
 
 `meet-linux.sh --role media|turn --region <region> --attest azure --relay <nodes_public> --ca <org CA>` does all of it;
-the Azure scale sets of `deploy/azure/` run it from cloud-init. A join refused for now only (403 `this instance is not
-running`, as while an extension or another operation updates the instance, or 503) is asked again with a new nonce,
-up to 10 tries 15 s apart.
+the Azure scale sets of `deploy/azure/` run it from cloud-init. In both installers (`meet-linux.sh`,
+`meet-docker.sh`), a join refused for now only (403 `this instance is not running`, as while an extension or another
+operation updates the instance, or 503) is asked again with a new nonce, up to 10 tries 15 s apart.
 
 ## 5. Relays (Q2, P1)
 
