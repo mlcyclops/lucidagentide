@@ -6,7 +6,12 @@
 //    "regions": {"<region>": {"relay": {"min", "max"}, "media": {"min", "max"}, "turn": {"min", "max"},
 //                             "mode": "auto" | "manual",
 //                             "provider": {"kind": "manual"} |
-//                                         {"kind": "azure", "subscription", "location", "scale_sets": {"media", "turn"}}}}}
+//                                         {"kind": "azure", "subscription", "location", "scale_sets": {"media", "turn"}} |
+//                                         {"kind": "aws", "account", "region", "auto_scaling_groups": {"media", "turn"}} |
+//                                         {"kind": "gcp", "project", "region", "instance_groups": {"media", "turn"}}}}}
+//
+// SC-1f adds `aws` (Auto Scaling group names in the policy's account and AWS region) and `gcp` (managed instance groups,
+// `projects/<project>/regions/<region>/instanceGroupManagers/<name>` or the zonal form in a zone of the region).
 //
 // Wire `{policy, sig, chain}`; the signed bytes are `lp("lucid-meet-capacity-policy-v1", CE-1 canonical JSON)`. A
 // relay keeps one capacity policy (its node pools belong to one deployment): a newer `issued` of the same org replaces
@@ -31,6 +36,8 @@ const WIRE_KEYS: &[&str] = &["policy", "sig", "chain"];
 const REGION_KEYS: &[&str] = &["relay", "media", "turn", "mode", "provider"];
 const REGION_REQUIRED: &[&str] = &["relay", "media", "turn", "mode"];
 const AZURE_KEYS: &[&str] = &["kind", "subscription", "location", "scale_sets"];
+const AWS_KEYS: &[&str] = &["kind", "account", "region", "auto_scaling_groups"];
+const GCP_KEYS: &[&str] = &["kind", "project", "region", "instance_groups"];
 const REGIONS_MAX: usize = 32;
 /// The most nodes one pool of one region may hold.
 pub const POOL_MAX: i64 = 1000;
@@ -79,10 +86,29 @@ pub struct Azure {
     pub scale_sets: IndexMap<String, String>,
 }
 
+/// SC-1f: an AWS provider block: the account, the AWS region and the Auto Scaling group name per pool.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Aws {
+    pub account: String,
+    pub region: String,
+    pub groups: IndexMap<String, String>,
+}
+
+/// SC-1f: a Google Cloud provider block: the project, the Google Cloud region and the managed instance group
+/// (`projects/<project>/regions/<region>/instanceGroupManagers/<name>`, or `zones/<zone>`) per pool.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Gcp {
+    pub project: String,
+    pub region: String,
+    pub groups: IndexMap<String, String>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Provider {
     Manual,
     Azure(Azure),
+    Aws(Aws),
+    Gcp(Gcp),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -107,13 +133,41 @@ impl Region {
     pub fn azure(&self) -> Option<&Azure> {
         match &self.provider {
             Provider::Azure(a) => Some(a),
-            Provider::Manual => None,
+            _ => None,
+        }
+    }
+
+    /// The AWS block, when the region names one.
+    pub fn aws(&self) -> Option<&Aws> {
+        match &self.provider {
+            Provider::Aws(a) => Some(a),
+            _ => None,
+        }
+    }
+
+    /// The Google Cloud block, when the region names one.
+    pub fn gcp(&self) -> Option<&Gcp> {
+        match &self.provider {
+            Provider::Gcp(g) => Some(g),
+            _ => None,
         }
     }
 
     /// The scale set of `role` (media or TURN) in this region's Azure block.
     pub fn scale_set(&self, role: &str) -> Option<&str> {
         self.azure().and_then(|a| a.scale_sets.get(role)).map(String::as_str)
+    }
+
+    /// The provider's group of `role` (media or TURN), whatever the provider: an Azure scale set, an Auto Scaling group
+    /// or a managed instance group.
+    pub fn group(&self, role: &str) -> Option<&str> {
+        let groups = match &self.provider {
+            Provider::Manual => return None,
+            Provider::Azure(a) => &a.scale_sets,
+            Provider::Aws(a) => &a.groups,
+            Provider::Gcp(g) => &g.groups,
+        };
+        groups.get(role).map(String::as_str)
     }
 }
 
@@ -189,6 +243,77 @@ pub fn scale_set_ok(id: &str, subscription: &str) -> bool {
         && name_ok(p[8])
 }
 
+fn lower_word(w: &str) -> bool {
+    !w.is_empty() && w.bytes().all(|c| c.is_ascii_lowercase())
+}
+
+/// SC-1f: an AWS account id (12 digits).
+pub fn aws_account_ok(s: &str) -> bool {
+    s.len() == 12 && s.bytes().all(|c| c.is_ascii_digit())
+}
+
+/// An AWS region name (`us-east-1`, `us-gov-west-1`): two letters, one or more words, then a number.
+pub fn aws_region_ok(s: &str) -> bool {
+    let p: Vec<&str> = s.split('-').collect();
+    s.len() <= 32 && p.len() >= 3 && p[0].len() == 2 && lower_word(p[0]) && p[1..p.len() - 1].iter().all(|w| lower_word(w)) && p.last().is_some_and(|n| (1..=2).contains(&n.len()) && n.bytes().all(|c| c.is_ascii_digit()))
+}
+
+/// An Auto Scaling group name as deploy/aws makes them: 1 to 255 of letters, digits, `.`, `_` and `-`.
+pub fn asg_name_ok(s: &str) -> bool {
+    (1..=255).contains(&s.len()) && s.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'_' | b'-'))
+}
+
+/// A Google Cloud project id: 6 to 30 of a-z, 0-9 and `-`, starting with a letter, not ending with `-`.
+pub fn gcp_project_ok(s: &str) -> bool {
+    (6..=30).contains(&s.len()) && s.starts_with(|c: char| c.is_ascii_lowercase()) && !s.ends_with('-') && s.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-')
+}
+
+/// A Google Cloud region (`us-east1`, `europe-west4`): words joined by `-`, the last one ending in one or two digits.
+pub fn gcp_region_ok(s: &str) -> bool {
+    let p: Vec<&str> = s.split('-').collect();
+    let last_ok = |w: &str| {
+        let digits = w.bytes().rev().take_while(u8::is_ascii_digit).count();
+        (1..=2).contains(&digits) && lower_word(&w[..w.len() - digits])
+    };
+    s.len() <= 32 && p.len() >= 2 && p[..p.len() - 1].iter().all(|w| lower_word(w)) && p.last().is_some_and(|w| last_ok(w))
+}
+
+/// A zone of a Google Cloud region (`us-east1-b`).
+pub fn gcp_zone_in(zone: &str, region: &str) -> bool {
+    zone.strip_prefix(region).and_then(|z| z.strip_prefix('-')).is_some_and(|z| z.len() == 1 && lower_word(z))
+}
+
+/// A Compute Engine resource name (RFC 1035): 1 to 63 of a-z, 0-9 and `-`, starting with a letter, not ending with `-`.
+pub fn gce_name_ok(s: &str) -> bool {
+    (1..=63).contains(&s.len()) && s.starts_with(|c: char| c.is_ascii_lowercase()) && !s.ends_with('-') && s.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-')
+}
+
+/// A managed instance group of `project`: `projects/<project>/regions/<region>/instanceGroupManagers/<name>`, or the
+/// zonal `projects/<project>/zones/<zone>/instanceGroupManagers/<name>` in a zone of `region`.
+pub fn instance_group_ok(path: &str, project: &str, region: &str) -> bool {
+    let p: Vec<&str> = path.split('/').collect();
+    p.len() == 6
+        && p[0] == "projects"
+        && p[1] == project
+        && ((p[2] == "regions" && p[3] == region) || (p[2] == "zones" && gcp_zone_in(p[3], region)))
+        && p[4] == "instanceGroupManagers"
+        && gce_name_ok(p[5])
+}
+
+/// A provider block's group per pool (`media`, `turn`; at least one), each checked by `ok`.
+fn groups(v: &Value, what: &str, ok: impl Fn(&str) -> bool, words: &str) -> Result<IndexMap<String, String>, PolicyError> {
+    let sets = object(v, &SCALED_ROLES, &[], what)?;
+    if sets.is_empty() {
+        return Err(bad(format!("{what} must name the media or turn group")));
+    }
+    let mut out = IndexMap::new();
+    for (role, id) in sets {
+        let id = id.as_str().filter(|id| ok(id)).ok_or_else(|| bad(format!("{what}.{role} must be {words}")))?;
+        out.insert(role.clone(), id.to_string());
+    }
+    Ok(out)
+}
+
 fn bounds(v: Option<&Value>, what: &str) -> Result<Bounds, PolicyError> {
     let o = object(v.unwrap_or(&Value::Null), &["min", "max"], &["min", "max"], what)?;
     let min = int(o.get("min"), &format!("{what}.min"), 0, POOL_MAX)?;
@@ -223,7 +348,22 @@ fn provider(v: Option<&Value>, at: &str) -> Result<Provider, PolicyError> {
             }
             Ok(Provider::Azure(Azure { subscription: subscription.into(), location: location.into(), scale_sets }))
         }
-        _ => Err(bad(format!("{what}.kind must be manual or azure"))),
+        "aws" => {
+            let o = object(v, AWS_KEYS, AWS_KEYS, &what)?;
+            let account = o["account"].as_str().filter(|s| aws_account_ok(s)).ok_or_else(|| bad(format!("{what}.account must be a 12-digit AWS account id")))?;
+            let region = o["region"].as_str().filter(|s| aws_region_ok(s)).ok_or_else(|| bad(format!("{what}.region must be an AWS region name")))?;
+            let groups = groups(&o["auto_scaling_groups"], &format!("{what}.auto_scaling_groups"), asg_name_ok, "an Auto Scaling group name")?;
+            Ok(Provider::Aws(Aws { account: account.into(), region: region.into(), groups }))
+        }
+        "gcp" => {
+            let o = object(v, GCP_KEYS, GCP_KEYS, &what)?;
+            let project = o["project"].as_str().filter(|s| gcp_project_ok(s)).ok_or_else(|| bad(format!("{what}.project must be a Google Cloud project id")))?;
+            let region = o["region"].as_str().filter(|s| gcp_region_ok(s)).ok_or_else(|| bad(format!("{what}.region must be a Google Cloud region name")))?;
+            let words = format!("a managed instance group of project {project} in {region}");
+            let groups = groups(&o["instance_groups"], &format!("{what}.instance_groups"), |g| instance_group_ok(g, project, region), &words)?;
+            Ok(Provider::Gcp(Gcp { project: project.into(), region: region.into(), groups }))
+        }
+        _ => Err(bad(format!("{what}.kind must be manual, azure, aws or gcp"))),
     }
 }
 
@@ -259,7 +399,7 @@ pub fn check(policy: &Value) -> Result<Policy, PolicyError> {
             mode,
             provider: provider(ro.get("provider"), &format!("regions.{name}"))?,
         };
-        if mode == Mode::Auto && region.azure().is_none() {
+        if mode == Mode::Auto && region.provider == Provider::Manual {
             return Err(bad(format!("regions.{name}: automatic mode needs a provider with a scale set")));
         }
         regions.insert(name.clone(), region);
@@ -412,6 +552,24 @@ pub(crate) mod tests {
                 "eu-onprem": {"relay": {"min": 2, "max": 3}, "media": {"min": 1, "max": 6}, "turn": {"min": 1, "max": 2}, "mode": "manual"}}})
     }
 
+    pub(crate) const ACCOUNT: &str = "123456789012";
+    pub(crate) const PROJECT: &str = "acme-meet-prod";
+
+    pub(crate) fn mig(name: &str) -> String {
+        format!("projects/{PROJECT}/regions/us-east1/instanceGroupManagers/{name}")
+    }
+
+    /// SC-1f: the example with an AWS region (`us-west`, us-west-2) and a Google Cloud region (`us-central`, us-east1)
+    /// added, both automatic.
+    pub(crate) fn clouds(now: i64) -> Value {
+        let mut p = example(now);
+        p["regions"]["us-west"] = json!({"relay": {"min": 0, "max": 1}, "media": {"min": 1, "max": 8}, "turn": {"min": 1, "max": 3}, "mode": "auto",
+            "provider": {"kind": "aws", "account": ACCOUNT, "region": "us-west-2", "auto_scaling_groups": {"media": "lucid-us-west-media", "turn": "lucid-us-west-turn"}}});
+        p["regions"]["us-central"] = json!({"relay": {"min": 0, "max": 1}, "media": {"min": 1, "max": 8}, "turn": {"min": 1, "max": 3}, "mode": "auto",
+            "provider": {"kind": "gcp", "project": PROJECT, "region": "us-east1", "instance_groups": {"media": mig("lucid-us-central-media"), "turn": mig("lucid-us-central-turn")}}});
+        p
+    }
+
     /// An organization root with a signer policy assigning `acme` its domain.
     pub(crate) struct Root {
         pub ca: Ca,
@@ -540,6 +698,52 @@ pub(crate) mod tests {
         assert_eq!(refused(&|p| p["expires"] = json!(now + 401 * 86_400)), "expires must be after issued, at most 400 days later");
         assert_eq!(refused(&|p| p["regions"]["us-east"]["provider"]["subscription"] = json!("NOT-A-GUID")), "regions.us-east.provider.subscription must be a lower-case subscription id");
         assert!(scale_set_ok(&scale_set("a").to_lowercase(), SUB), "ARM ids compare without case");
+    }
+
+    #[test]
+    fn aws_and_gcp_providers_read_and_their_fields_are_checked() {
+        let now = pj::now() as i64;
+        let p = check(&clouds(now)).unwrap();
+        let west = &p.regions["us-west"];
+        assert_eq!(west.aws().map(|a| (a.account.as_str(), a.region.as_str())), Some((ACCOUNT, "us-west-2")));
+        assert_eq!((west.group("media"), west.group("turn"), west.scale_set("media")), (Some("lucid-us-west-media"), Some("lucid-us-west-turn"), None));
+        let central = &p.regions["us-central"];
+        assert_eq!(central.gcp().map(|g| (g.project.as_str(), g.region.as_str())), Some((PROJECT, "us-east1")));
+        assert_eq!(central.group("media").map(str::to_string), Some(mig("lucid-us-central-media")));
+        assert_eq!(p.regions["us-east"].group("turn").map(str::to_string), Some(scale_set("lucid-turn-us-east")), "group() reads Azure's scale sets too");
+        assert_eq!(p.regions["eu-onprem"].group("media"), None);
+        let refused = |edit: &dyn Fn(&mut Value)| {
+            let mut p = clouds(now);
+            edit(&mut p);
+            words(check(&p))
+        };
+        assert_eq!(refused(&|p| p["regions"]["us-west"]["provider"]["account"] = json!("12345678901")), "regions.us-west.provider.account must be a 12-digit AWS account id");
+        assert_eq!(refused(&|p| p["regions"]["us-west"]["provider"]["region"] = json!("uswest2")), "regions.us-west.provider.region must be an AWS region name");
+        assert_eq!(refused(&|p| p["regions"]["us-west"]["provider"]["auto_scaling_groups"] = json!({})), "regions.us-west.provider.auto_scaling_groups must name the media or turn group");
+        assert_eq!(refused(&|p| p["regions"]["us-west"]["provider"]["auto_scaling_groups"]["media"] = json!("a:b")), "regions.us-west.provider.auto_scaling_groups.media must be an Auto Scaling group name");
+        assert_eq!(refused(&|p| p["regions"]["us-west"]["provider"]["auto_scaling_groups"]["relay"] = json!("r")), "regions.us-west.provider.auto_scaling_groups has an unknown key relay");
+        assert_eq!(refused(&|p| p["regions"]["us-west"]["provider"]["scale_sets"] = json!({})), "regions.us-west.provider has an unknown key scale_sets");
+        assert_eq!(refused(&|p| p["regions"]["us-central"]["provider"]["project"] = json!("Acme")), "regions.us-central.provider.project must be a Google Cloud project id");
+        assert_eq!(refused(&|p| p["regions"]["us-central"]["provider"]["region"] = json!("us-east")), "regions.us-central.provider.region must be a Google Cloud region name");
+        let other_project = "projects/other-project/regions/us-east1/instanceGroupManagers/m";
+        assert_eq!(refused(&|p| p["regions"]["us-central"]["provider"]["instance_groups"]["media"] = json!(other_project)), format!("regions.us-central.provider.instance_groups.media must be a managed instance group of project {PROJECT} in us-east1"));
+        // a zonal group in a zone of the region passes; a zone of another region does not
+        assert_eq!(refused(&|p| p["regions"]["us-central"]["provider"]["instance_groups"]["media"] = json!(format!("projects/{PROJECT}/zones/us-east1-b/instanceGroupManagers/m"))), "ok");
+        assert!(refused(&|p| p["regions"]["us-central"]["provider"]["instance_groups"]["media"] = json!(format!("projects/{PROJECT}/zones/us-west1-b/instanceGroupManagers/m"))).contains("must be a managed instance group"));
+        assert_eq!(refused(&|p| p["regions"]["us-central"]["provider"]["kind"] = json!("oracle")), "regions.us-central.provider.kind must be manual, azure, aws or gcp");
+        for ok in ["us-east-1", "us-gov-west-1", "ap-southeast-2", "il-central-1"] {
+            assert!(aws_region_ok(ok), "{ok}");
+        }
+        for bad in ["us-east", "useast-1", "us-east-123", "US-east-1", "-east-1"] {
+            assert!(!aws_region_ok(bad), "{bad}");
+        }
+        for ok in ["us-east1", "europe-west4", "northamerica-northeast1", "me-central2"] {
+            assert!(gcp_region_ok(ok), "{ok}");
+        }
+        for bad in ["us-east", "us-east123", "us_east1", "east1", "us-1"] {
+            assert!(!gcp_region_ok(bad), "{bad}");
+        }
+        assert!(gcp_project_ok("acme-meet-prod") && !gcp_project_ok("acme-") && !gcp_project_ok("1acme-meet") && !gcp_project_ok("short"));
     }
 
     #[test]

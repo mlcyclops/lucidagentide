@@ -81,7 +81,8 @@ pub const UNKNOWN_NODE: &str = "no such node";
 /// SC-1d (2.3, P2): automatic joins.
 pub const NONCE_TTL: f64 = 300.0;
 const NONCES_MAX: usize = 256;
-pub const NO_ATTEST: &str = "this relay takes no automatic joins (relay.json azure)";
+pub const NO_ATTEST: &str = "this relay takes no automatic joins (relay.json azure, aws or gcp)";
+pub const ATTEST_SHAPE: &str = "attestation must be {provider: \"azure\", nonce, document}, {provider: \"aws\", nonce, document, pkcs7, sts: {date, token, authorization}} or {provider: \"gcp\", nonce, token}";
 pub const NONCE_BAD: &str = "this join nonce is not valid; ask for a new one";
 pub const NONCE_KEY: &str = "this join nonce was given for another key";
 pub const INSTANCE_USED: &str = "this instance has already joined";
@@ -89,6 +90,11 @@ pub const NOT_IN_SCALE_SET: &str = "this instance is not in the capacity policy'
 pub const WRONG_SUBSCRIPTION: &str = "this instance is not in the capacity policy's subscription";
 pub const WRONG_LOCATION: &str = "this instance is not in the capacity policy's location";
 pub const NOT_RUNNING: &str = "this instance is not running";
+/// SC-1f: AWS and Google Cloud joins.
+pub const NOT_IN_GROUP: &str = "this instance is not in the capacity policy's group for its role";
+pub const WRONG_ACCOUNT: &str = "this instance is not in the capacity policy's AWS account";
+pub const WRONG_PROJECT: &str = "this instance is not in the capacity policy's Google Cloud project";
+pub const WRONG_REGION: &str = "this instance is not in the capacity policy's cloud region";
 
 pub type NodeSigner = Arc<dyn Fn(&str, &Obj) -> Result<Obj, SignerErr> + Send + Sync>;
 
@@ -373,8 +379,15 @@ pub struct Nodes {
     /// SC-1d: relay.json `azure`: the ARM client (the controller's adapter and the join lookup) and the IMDS trust.
     pub(super) azure: Option<Arc<crate::capacity_azure::Arm>>,
     attest: Option<Attest>,
+    /// SC-1f: relay.json `aws` (the controller's adapter and the join's STS and EC2 lookups) with AWS's public
+    /// certificates of the identity document signature, and relay.json `gcp` (the adapter, the join's Compute Engine
+    /// lookups and Google's token keys).
+    pub(super) aws: Option<Arc<crate::capacity_aws::Aws>>,
+    aws_certs: Vec<Cert>,
+    pub(super) gcp: Option<Arc<crate::capacity_gcp::Google>>,
     /// Automatic joins (2.3): nonces handed out (in memory, single use, NONCE_TTL) and the instances that joined
-    /// (vmId -> {node, at}, kept: each instance identity joins once).
+    /// (Azure vmId, `aws:<account>:<instance id>`, `gcp:<instance id>` -> {node, at, instance}, kept: each instance
+    /// identity joins once).
     nonces: IndexMap<String, Nonce>,
     instances: IndexMap<String, Value>,
 }
@@ -384,6 +397,24 @@ pub struct Nodes {
 pub struct Attest {
     pub trust: crate::capacity_azure::Trust,
     pub lookup: Arc<dyn crate::capacity_azure::VmLookup>,
+}
+
+/// An automatic join's instance, checked and consumed: the node id, the key of its identity in `instances`, what the
+/// certificate server's ledger and the registry's `by` see, and the cloud instance the controller deletes.
+struct Joined {
+    id: String,
+    key: String,
+    ledger: String,
+    by: String,
+    instance: String,
+}
+
+/// A provider lookup that did not answer during a join: 503, the node tries again.
+fn unavailable(cloud: &'static str) -> impl Fn(crate::capacity_controller::ProviderError) -> E {
+    move |e| {
+        let (crate::capacity_controller::ProviderError::Denied(w) | crate::capacity_controller::ProviderError::Failed(w)) = e;
+        E::Status(503, format!("the instance cannot be looked up in {cloud} ({w}); try again"), false)
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -412,6 +443,9 @@ impl Nodes {
             nodes: IndexMap::new(),
             azure: None,
             attest: None,
+            aws: None,
+            aws_certs: Vec::new(),
+            gcp: None,
             nonces: IndexMap::new(),
             instances: IndexMap::new(),
         };
@@ -504,6 +538,17 @@ impl Nodes {
             self.attest = Some(Attest { trust, lookup: arm.clone() });
             self.azure = Some(arm);
         }
+        // SC-1f: relay.json `aws` and `gcp`
+        if !s.aws.is_null() {
+            let a = crate::capacity_aws::Settings::parse(&s.aws)?;
+            let pem = std::fs::read(&a.attest_ca).map_err(|e| format!("relay settings: aws.attest_ca {} does not read: {e}", a.attest_ca))?;
+            self.aws_certs = crate::capacity_aws::certs_from_pem(&pem)?;
+            self.aws = Some(Arc::new(crate::capacity_aws::Aws::new(a, Arc::new(crate::capacity_azure::Https::new()?))));
+        }
+        if !s.gcp.is_null() {
+            let g = crate::capacity_gcp::Settings::parse(&s.gcp)?;
+            self.gcp = Some(Arc::new(crate::capacity_gcp::Google::new(g, Arc::new(crate::capacity_azure::Https::new()?))));
+        }
         Ok(())
     }
 
@@ -511,6 +556,19 @@ impl Nodes {
     #[cfg(test)]
     pub(crate) fn test_attest(&mut self, attest: Attest) {
         self.attest = Some(attest);
+    }
+
+    /// Unit tests: AWS joins and the adapter through this client, documents checked with these certificates.
+    #[cfg(test)]
+    pub(crate) fn test_aws(&mut self, aws: Arc<crate::capacity_aws::Aws>, certs: Vec<Cert>) {
+        self.aws = Some(aws);
+        self.aws_certs = certs;
+    }
+
+    /// Unit tests: Google Cloud joins and the adapter through this client.
+    #[cfg(test)]
+    pub(crate) fn test_gcp(&mut self, google: Arc<crate::capacity_gcp::Google>) {
+        self.gcp = Some(google);
     }
 
     /// 2.3 automatic join, first step: a single-use nonce for `role` in `region`, bound to the SHA-256 of the
@@ -528,7 +586,7 @@ impl Nodes {
         if spki_sha256.len() != 64 || !spki_sha256.bytes().all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c)) {
             return bad("spki_sha256 is the lower-case hex SHA-256 of the key's SubjectPublicKeyInfo");
         }
-        if self.attest.is_none() {
+        if self.attest.is_none() && self.aws.is_none() && self.gcp.is_none() {
             return Err(E::Conflict(NO_ATTEST.into()));
         }
         self.nonces.retain(|_, n| n.expires > now);
@@ -1000,9 +1058,9 @@ impl Hub {
         let Some(signer) = self.st.lock().nodes.signer.clone() else { return Err(E::Conflict(NO_SIGNER.into())) };
         // the code's hash (an attested join: the hash of its instance identity, so the signer's ledger also makes one
         // certificate per instance), the node id, who it is by, and the cloud instance
-        let (sha, id, by, instance, vm_id) = match attestation {
+        let (sha, id, by, instance, identity) = match attestation {
             Some(att) => match self.nodes_attested(att, &role, &region, &csr.spki, now) {
-                Ok((id, vm_id, instance)) => (crate::codec::sha256_hex(format!("azure-vm:{vm_id}").as_bytes()), id, format!("azure:{vm_id}"), instance, vm_id),
+                Ok(j) => (crate::codec::sha256_hex(j.ledger.as_bytes()), j.id, j.by, j.instance, j.key),
                 Err(e) => {
                     log_info(&format!("node join refused role={role} region={region} from={from} why={}", m::kv(&e.message())));
                     return Err(e);
@@ -1027,10 +1085,10 @@ impl Hub {
             Ok(a) => a,
             Err(e) => {
                 let mut st = self.st.lock();
-                if vm_id.is_empty() {
+                if identity.is_empty() {
                     st.nodes.release(&sha);
                 } else {
-                    st.nodes.instances.shift_remove(&vm_id);
+                    st.nodes.instances.shift_remove(&identity);
                     st.nodes.save();
                 }
                 drop(st);
@@ -1153,64 +1211,153 @@ impl Hub {
         self.st.lock().nodes.nonce(&role, &region, &spki, pj::now())
     }
 
-    /// SC-1d (2.3, P2): an automatic join's attestation `{provider: "azure", nonce, document}`: the nonce (single use,
-    /// for this role, region and the CSR's key), the IMDS document (signed by Azure, bound to the nonce), the policy's
-    /// subscription, and the instance looked up through ARM in the policy's scale set for `role`: in its location,
-    /// running, provisioned and never joined before. Ok is (node id, vmId, the instance's resource id), the instance
-    /// consumed. The ARM lookup runs with the lock released.
-    fn nodes_attested(&self, att: &Value, role: &str, region: &str, spki: &[u8], now: f64) -> R<(String, String, String)> {
-        let shape = "attestation must be {provider: \"azure\", nonce, document}";
-        let a = att.as_object().ok_or_else(|| E::Bad(shape.into()))?;
-        if a.len() != 3 || a.get("provider").and_then(Value::as_str) != Some("azure") {
-            return bad(shape);
+    /// SC-1d, SC-1f (2.3, P2): an automatic join's attestation (ATTEST_SHAPE): the nonce (single use, for this role,
+    /// region and the CSR's key), the provider's signed instance identity bound to that nonce, the policy's
+    /// subscription, account or project for the region, and the instance looked up through the provider's API in the
+    /// policy's group for `role`: in the policy's location or region, running and never joined before. Ok is the
+    /// instance, consumed. The provider lookups run with the lock released.
+    fn nodes_attested(&self, att: &Value, role: &str, region: &str, spki: &[u8], now: f64) -> R<Joined> {
+        let a = att.as_object().ok_or_else(|| E::Bad(ATTEST_SHAPE.into()))?;
+        let provider = a.get("provider").and_then(Value::as_str).unwrap_or_default();
+        let keys: &[&str] = match provider {
+            "azure" => &["provider", "nonce", "document"],
+            "aws" => &["provider", "nonce", "document", "pkcs7", "sts"],
+            "gcp" => &["provider", "nonce", "token"],
+            _ => return bad(ATTEST_SHAPE),
+        };
+        if a.len() != keys.len() || keys[1..].iter().any(|k| !a.get(*k).is_some_and(|v| v.is_string() || (*k == "sts" && v.is_object()))) {
+            return bad(ATTEST_SHAPE);
         }
-        let (Some(nonce), Some(document)) = (a.get("nonce").and_then(Value::as_str), a.get("document").and_then(Value::as_str)) else { return bad(shape) };
-        let (attest, policy) = {
+        let text = |k: &str| a.get(k).and_then(Value::as_str).unwrap_or_default();
+        let nonce = text("nonce");
+        let (azure, aws, certs, gcp, public, policy) = {
             let mut st = self.st.lock();
             st.nodes.take_nonce(nonce, role, region, &crate::codec::sha256_hex(spki), now)?;
-            let Some(attest) = st.nodes.attest.clone() else { return Err(E::Conflict(NO_ATTEST.into())) };
-            (attest, st.cp_current(now))
+            let n = &st.nodes;
+            (n.attest.clone(), n.aws.clone(), n.aws_certs.clone(), n.gcp.clone(), n.public.clone(), st.cp_current(now))
         };
-        let doc = crate::capacity_azure::verify_document(document, nonce, &attest.trust, now as i64).map_err(E::Forbidden)?;
-        let r = policy.as_ref().and_then(|p| p.regions.get(region)).ok_or_else(|| E::Forbidden(format!("the capacity policy names no region {region}")))?;
-        let azure = r.azure().ok_or_else(|| E::Forbidden(format!("the capacity policy names no Azure provider in {region}")))?;
-        let set = r.scale_set(role).ok_or_else(|| E::Forbidden(format!("the capacity policy names no {role} scale set in {region}")))?;
-        if !doc.subscription.eq_ignore_ascii_case(&azure.subscription) {
-            return forbidden(WRONG_SUBSCRIPTION);
-        }
-        if self.st.lock().nodes.instances.contains_key(&doc.vm_id) {
-            return forbidden(INSTANCE_USED);
-        }
-        let vm = attest
-            .lookup
-            .find_vm(set, &doc.vm_id)
-            .map_err(|e| {
-                let (crate::capacity_controller::ProviderError::Denied(w) | crate::capacity_controller::ProviderError::Failed(w)) = e;
-                E::Status(503, format!("the instance cannot be looked up in Azure ({w}); try again"), false)
-            })?
-            .ok_or_else(|| E::Forbidden(NOT_IN_SCALE_SET.into()))?;
-        if vm.location.to_lowercase().replace(' ', "") != azure.location {
-            return forbidden(WRONG_LOCATION);
-        }
-        if !vm.running || !vm.provisioned {
-            return forbidden(NOT_RUNNING);
-        }
+        let r = || policy.as_ref().and_then(|p| p.regions.get(region)).ok_or_else(|| E::Forbidden(format!("the capacity policy names no region {region}")));
+        let used = |key: &str| if self.st.lock().nodes.instances.contains_key(key) { forbidden(INSTANCE_USED) } else { Ok(()) };
+        let no_attest = || E::Conflict(NO_ATTEST.into());
+        let joined = match provider {
+            "azure" => {
+                let attest = azure.ok_or_else(no_attest)?;
+                let doc = crate::capacity_azure::verify_document(text("document"), nonce, &attest.trust, now as i64).map_err(E::Forbidden)?;
+                let r = r()?;
+                let azure = r.azure().ok_or_else(|| E::Forbidden(format!("the capacity policy names no Azure provider in {region}")))?;
+                let set = r.scale_set(role).ok_or_else(|| E::Forbidden(format!("the capacity policy names no {role} scale set in {region}")))?;
+                if !doc.subscription.eq_ignore_ascii_case(&azure.subscription) {
+                    return forbidden(WRONG_SUBSCRIPTION);
+                }
+                used(&doc.vm_id)?;
+                let vm = attest.lookup.find_vm(set, &doc.vm_id).map_err(unavailable("Azure"))?.ok_or_else(|| E::Forbidden(NOT_IN_SCALE_SET.into()))?;
+                if vm.location.to_lowercase().replace(' ', "") != azure.location {
+                    return forbidden(WRONG_LOCATION);
+                }
+                if !vm.running || !vm.provisioned {
+                    return forbidden(NOT_RUNNING);
+                }
+                Joined { ledger: format!("azure-vm:{}", doc.vm_id), by: format!("azure:{}", doc.vm_id), instance: vm.id, key: doc.vm_id, id: String::new() }
+            }
+            "aws" => {
+                use crate::capacity_aws as ca;
+                let aws = aws.ok_or_else(no_attest)?;
+                let doc = ca::verify_document(text("document"), text("pkcs7"), &certs, now as i64).map_err(E::Forbidden)?;
+                let r = r()?;
+                let p = r.aws().ok_or_else(|| E::Forbidden(format!("the capacity policy names no AWS provider in {region}")))?;
+                let group = p.groups.get(role).ok_or_else(|| E::Forbidden(format!("the capacity policy names no {role} Auto Scaling group in {region}")))?;
+                if doc.account != p.account {
+                    return forbidden(WRONG_ACCOUNT);
+                }
+                if doc.region != p.region {
+                    return forbidden(WRONG_REGION);
+                }
+                let key = format!("aws:{}:{}", doc.account, doc.instance_id);
+                used(&key)?;
+                let sts = a.get("sts").and_then(Value::as_object).filter(|o| o.len() == 3).ok_or_else(|| E::Bad(ATTEST_SHAPE.into()))?;
+                let field = |k: &str| sts.get(k).and_then(Value::as_str).map(str::to_string).ok_or_else(|| E::Bad(ATTEST_SHAPE.into()));
+                let proof = ca::Proof { date: field("date")?, token: field("token")?, authorization: field("authorization")? };
+                ca::check_proof(&proof, &doc.region, now as i64).map_err(E::Forbidden)?;
+                let arn = aws.caller(&doc.region, &proof, nonce).map_err(unavailable("AWS"))?.ok_or_else(|| E::Forbidden(ca::PROOF_BAD.into()))?;
+                let s = aws.settings();
+                if !ca::caller_ok(&arn, s.partition(), &doc.account, &s.node_role, &doc.instance_id) {
+                    return Err(E::Forbidden(ca::WRONG_ROLE.into()));
+                }
+                let inst = aws.find_instance(&doc.region, &doc.instance_id).map_err(unavailable("AWS"))?.ok_or_else(|| E::Forbidden(NOT_IN_GROUP.into()))?;
+                if inst.account != p.account {
+                    return forbidden(WRONG_ACCOUNT);
+                }
+                if !inst.zone.strip_prefix(p.region.as_str()).is_some_and(|z| z.starts_with(|c: char| c.is_ascii_lowercase() || c == '-')) {
+                    return forbidden(WRONG_REGION);
+                }
+                if inst.group != *group {
+                    return forbidden(NOT_IN_GROUP);
+                }
+                if inst.state != "running" {
+                    return forbidden(NOT_RUNNING);
+                }
+                Joined { ledger: format!("aws-instance:{}:{}", doc.account, doc.instance_id), by: format!("aws:{}", doc.instance_id), instance: format!("{group}/{}", doc.instance_id), key, id: String::new() }
+            }
+            _ => {
+                use crate::capacity_gcp as cg;
+                let google = gcp.ok_or_else(no_attest)?;
+                let token = text("token");
+                let kid = crate::api_token::parse_jws(token.trim()).and_then(|j| j.header.get("kid").and_then(Value::as_str).map(str::to_string)).ok_or_else(|| E::Forbidden(cg::NOT_GOOGLE.into()))?;
+                let keys = google.keys(&kid, now).map_err(unavailable("Google Cloud"))?;
+                let id = cg::verify_identity_token(token, &cg::audience(&public, nonce), &keys, now as i64).map_err(E::Forbidden)?;
+                let r = r()?;
+                let p = r.gcp().ok_or_else(|| E::Forbidden(format!("the capacity policy names no Google Cloud provider in {region}")))?;
+                let group = p.groups.get(role).ok_or_else(|| E::Forbidden(format!("the capacity policy names no {role} managed instance group in {region}")))?;
+                if id.project != p.project {
+                    return forbidden(WRONG_PROJECT);
+                }
+                if !crate::capacity_policy::gcp_zone_in(&id.zone, &p.region) {
+                    return forbidden(WRONG_REGION);
+                }
+                let key = format!("gcp:{}", id.instance_id);
+                used(&key)?;
+                let inst = google.find_instance(&p.project, &id.zone, &id.instance_name).map_err(unavailable("Google Cloud"))?.filter(|i| i.id == id.instance_id).ok_or_else(|| E::Forbidden(NOT_IN_GROUP.into()))?;
+                if !google.group_has(group, &id.instance_id).map_err(unavailable("Google Cloud"))? {
+                    return forbidden(NOT_IN_GROUP);
+                }
+                if inst.status != "RUNNING" {
+                    return forbidden(NOT_RUNNING);
+                }
+                Joined {
+                    ledger: format!("gcp-instance:{}", id.instance_id),
+                    by: format!("gcp:{}", id.instance_id),
+                    instance: format!("projects/{}/zones/{}/instances/{}", p.project, id.zone, id.instance_name),
+                    key,
+                    id: String::new(),
+                }
+            }
+        };
         let mut st = self.st.lock();
-        if st.nodes.instances.contains_key(&doc.vm_id) {
+        if st.nodes.instances.contains_key(&joined.key) {
             return forbidden(INSTANCE_USED);
         }
         if st.nodes.nodes.len() >= NODES_MAX {
             return Err(E::Conflict("this relay holds the most nodes it can; remove some first".into()));
         }
         let id = format!("nd-{}", pj::token_hex(6));
-        st.nodes.instances.insert(doc.vm_id.clone(), Value::Object(obj([("node", Value::from(id.clone())), ("at", f(now)), ("instance", Value::from(vm.id.clone()))])));
+        st.nodes.instances.insert(joined.key.clone(), Value::Object(obj([("node", Value::from(id.clone())), ("at", f(now)), ("instance", Value::from(joined.instance.clone()))])));
         st.nodes.save();
-        Ok((id, doc.vm_id, vm.id))
+        Ok(Joined { id, ..joined })
     }
 
     /// SC-1d: the ARM client of relay.json `azure` (the controller's adapter), if any.
     pub fn nodes_azure(&self) -> Option<Arc<crate::capacity_azure::Arm>> {
         self.st.lock().nodes.azure.clone()
+    }
+
+    /// SC-1f: the AWS client of relay.json `aws` (the controller's adapter), if any.
+    pub fn nodes_aws(&self) -> Option<Arc<crate::capacity_aws::Aws>> {
+        self.st.lock().nodes.aws.clone()
+    }
+
+    /// SC-1f: the Google Cloud client of relay.json `gcp` (the controller's adapter), if any.
+    pub fn nodes_gcp(&self) -> Option<Arc<crate::capacity_gcp::Google>> {
+        self.st.lock().nodes.gcp.clone()
     }
 
     /// Unit tests: the controller's adapter goes through this ARM client.
@@ -1907,6 +2054,240 @@ mod tests {
         // a relay without relay.json azure gives no nonce
         let (plain, _) = lab();
         assert_eq!(refusal(plain.hub.nodes_nonce(json!({"role": "media", "region": "us-east", "spki_sha256": spki}).as_object().unwrap())), NO_ATTEST);
+    }
+
+    /// SC-1f: a fake AWS for joins. STS checks a node's proof with the instance role's secret (Signature Version 4 over
+    /// the request the relay sends it, nonce header included) and answers the caller as `role`; EC2 describes the one
+    /// instance in `account`, `state` and `group`.
+    struct AwsCloud {
+        role: Mutex<String>,
+        account: Mutex<String>,
+        state: Mutex<String>,
+        group: Mutex<String>,
+        describes: Mutex<usize>,
+    }
+
+    impl crate::capacity_azure::Transport for AwsCloud {
+        fn send(&self, _: &str, host: &str, _: &str, headers: &[(&str, String)], body: Option<&[u8]>) -> Result<(u16, Vec<u8>), String> {
+            use crate::capacity_aws::{tests as t, NONCE_HEADER, PROOF_BODY};
+            let body = String::from_utf8_lossy(body.unwrap_or_default()).into_owned();
+            let h = |k: &str| headers.iter().find(|(n, _)| n.eq_ignore_ascii_case(k)).map(|(_, v)| v.clone()).unwrap_or_default();
+            if body.starts_with("Action=AssumeRoleWithWebIdentity") {
+                return Ok((200, t::sts_answer().1.into_bytes()));
+            }
+            if body == PROOF_BODY {
+                let region = host.strip_prefix("sts.").and_then(|r| r.strip_suffix(".amazonaws.com")).unwrap_or_default();
+                let (ct, date, token, nonce) = (h("Content-Type"), h("X-Amz-Date"), h("X-Amz-Security-Token"), h(NONCE_HEADER));
+                let signed = [("content-type", ct.as_str()), ("host", host), ("x-amz-date", date.as_str()), ("x-amz-security-token", token.as_str()), (NONCE_HEADER, nonce.as_str())];
+                let want = crate::capacity_aws::sigv4("POST", "/", "", &signed, body.as_bytes(), region, "sts", t::NODE_KEY, t::NODE_SECRET, &date);
+                if want != h("Authorization") {
+                    return Ok((403, b"<ErrorResponse><Error><Code>SignatureDoesNotMatch</Code></Error></ErrorResponse>".to_vec()));
+                }
+                let arn = format!("arn:aws:sts::{}:assumed-role/{}/{}", crate::capacity_policy::tests::ACCOUNT, self.role.lock(), t::INSTANCE);
+                return Ok((200, format!("<GetCallerIdentityResponse><GetCallerIdentityResult><Arn>{arn}</Arn></GetCallerIdentityResult></GetCallerIdentityResponse>").into_bytes()));
+            }
+            if body.starts_with("Action=DescribeInstances") {
+                *self.describes.lock() += 1;
+                let (account, state, group) = (self.account.lock().clone(), self.state.lock().clone(), self.group.lock().clone());
+                return Ok((200, t::describe(t::INSTANCE, &account, "us-west-2a", &state, &group).1.into_bytes()));
+            }
+            Err(format!("unexpected AWS request to {host}: {body}"))
+        }
+    }
+
+    /// A relay holding the clouds policy (us-west automatic on AWS, us-central on Google Cloud) with relay.json `aws`
+    /// against the fake AWS, and the stand-in for AWS's public certificate.
+    fn aws_lab() -> (Lab, crate::capacity_aws::tests::AwsSigner, Arc<AwsCloud>) {
+        use crate::capacity_policy::tests as cp;
+        let (l, _) = lab();
+        let now = pj::now() as i64;
+        let r = cp::root();
+        let v = crate::capacity_policy::verify(&cp::signed(&r, &cp::clouds(now)), &r.cert, &r.signer_policy, None, "", now as f64).unwrap();
+        let signer = crate::capacity_aws::tests::AwsSigner::new();
+        let cloud = Arc::new(AwsCloud { role: Mutex::new("lucid-node".into()), account: Mutex::new(cp::ACCOUNT.into()), state: Mutex::new("running".into()), group: Mutex::new("lucid-us-west-turn".into()), describes: Mutex::new(0) });
+        let aws = Arc::new(crate::capacity_aws::Aws::new(crate::capacity_aws::tests::settings(), cloud.clone()));
+        {
+            let mut st = l.hub.st.lock();
+            st.cp_test_hold(v);
+            st.nodes.test_aws(aws, signer.certs());
+        }
+        (l, signer, cloud)
+    }
+
+    /// A TURN node's AWS join: a nonce for `key`, the identity document of `account` and `region` signed by `signer`,
+    /// and the STS proof signed over `proof_nonce` (the nonce itself unless given).
+    fn aws_body(l: &Lab, signer: &crate::capacity_aws::tests::AwsSigner, key: &Key, account: &str, region: &str, proof_nonce: Option<&str>) -> Obj {
+        use crate::capacity_aws::tests as t;
+        let spki = crate::codec::sha256_hex(&key.spki);
+        let n = l.hub.nodes_nonce(json!({"role": "turn", "region": "us-west", "spki_sha256": spki}).as_object().unwrap()).unwrap();
+        let nonce = pj::s(&n, "nonce");
+        let now = pj::now() as i64;
+        let (document, pkcs7) = signer.sign(&t::document(account, region, t::INSTANCE, now), &signer.ca.key);
+        let p = t::proof(proof_nonce.unwrap_or(&nonce), region, now);
+        json!({"attestation": {"provider": "aws", "nonce": nonce, "document": document, "pkcs7": pkcs7, "sts": {"date": p.date, "token": p.token, "authorization": p.authorization}},
+            "role": "turn", "region": "us-west", "address": "turn9.acme.test", "csr_pem": csr_pem(key)})
+        .as_object()
+        .unwrap()
+        .clone()
+    }
+
+    #[test]
+    fn an_aws_instance_joins_once_with_its_document_and_nonce_proof() {
+        use crate::capacity_aws::tests::INSTANCE;
+        use crate::capacity_policy::tests::ACCOUNT;
+        let (l, signer, cloud) = aws_lab();
+        let key = Key::new();
+        let joined = l.hub.nodes_join(&aws_body(&l, &signer, &key, ACCOUNT, "us-west-2", None), "198.51.100.9").unwrap();
+        let id = pj::s(&joined, "node");
+        assert_eq!(cert_of(&joined).spki, key.spki);
+        let (op, asked) = l.calls.lock().last().cloned().unwrap();
+        assert_eq!((op.as_str(), pj::s(&asked, "code_sha256")), ("sign_node", crate::codec::sha256_hex(format!("aws-instance:{ACCOUNT}:{INSTANCE}").as_bytes())));
+        {
+            let st = l.hub.st.lock();
+            let n = st.nodes.get(&id).unwrap();
+            assert_eq!((n.instance.as_str(), n.by.as_str()), (format!("lucid-us-west-turn/{INSTANCE}").as_str(), format!("aws:{INSTANCE}").as_str()));
+        }
+        // the same instance again: refused before AWS is asked
+        let again = Key::new();
+        assert_eq!(refusal(l.hub.nodes_join(&aws_body(&l, &signer, &again, ACCOUNT, "us-west-2", None), "x")), INSTANCE_USED);
+        assert_eq!(*cloud.describes.lock(), 1);
+    }
+
+    #[test]
+    fn aws_joins_are_refused_for_nonce_account_role_group_and_state() {
+        use crate::capacity_policy::tests::ACCOUNT;
+        let (l, signer, cloud) = aws_lab();
+        let key = Key::new();
+        // a proof signed over another nonce: STS refuses the signature the relay sends with its own nonce
+        assert_eq!(refusal(l.hub.nodes_join(&aws_body(&l, &signer, &key, ACCOUNT, "us-west-2", Some("0000000001")), "x")), crate::capacity_aws::PROOF_BAD);
+        // another account, another AWS region
+        assert_eq!(refusal(l.hub.nodes_join(&aws_body(&l, &signer, &key, "210987654321", "us-west-2", None), "x")), WRONG_ACCOUNT);
+        assert_eq!(refusal(l.hub.nodes_join(&aws_body(&l, &signer, &key, ACCOUNT, "us-east-1", None), "x")), WRONG_REGION);
+        // a document not signed with the pinned certificate
+        let other = crate::capacity_aws::tests::AwsSigner::new();
+        assert_eq!(refusal(l.hub.nodes_join(&aws_body(&l, &other, &key, ACCOUNT, "us-west-2", None), "x")), crate::capacity_aws::NOT_AWS);
+        // a session of another role (not the nodes' instance profile)
+        *cloud.role.lock() = "admin".into();
+        assert_eq!(refusal(l.hub.nodes_join(&aws_body(&l, &signer, &key, ACCOUNT, "us-west-2", None), "x")), crate::capacity_aws::WRONG_ROLE);
+        *cloud.role.lock() = "lucid-node".into();
+        // not in the policy's group, then stopped
+        *cloud.group.lock() = "someone-elses-group".into();
+        assert_eq!(refusal(l.hub.nodes_join(&aws_body(&l, &signer, &key, ACCOUNT, "us-west-2", None), "x")), NOT_IN_GROUP);
+        *cloud.group.lock() = "lucid-us-west-turn".into();
+        *cloud.state.lock() = "stopped".into();
+        assert_eq!(refusal(l.hub.nodes_join(&aws_body(&l, &signer, &key, ACCOUNT, "us-west-2", None), "x")), NOT_RUNNING);
+        // nothing joined, nothing consumed, the signer never asked
+        assert!(l.hub.st.lock().nodes.nodes.is_empty() && l.hub.st.lock().nodes.instances.is_empty());
+        assert!(l.calls.lock().is_empty());
+        // the right instance in the right state joins after all that
+        *cloud.state.lock() = "running".into();
+        assert!(l.hub.nodes_join(&aws_body(&l, &signer, &key, ACCOUNT, "us-west-2", None), "x").is_ok());
+    }
+
+    /// SC-1f: a fake Google for joins: the token exchange, Google's keys, one instance and its group's members.
+    struct GoogleCloud {
+        keys: Value,
+        status: Mutex<String>,
+        members: Mutex<Vec<String>>,
+        gets: Mutex<usize>,
+    }
+
+    impl crate::capacity_azure::Transport for GoogleCloud {
+        fn send(&self, _: &str, host: &str, path: &str, _: &[(&str, String)], _: Option<&[u8]>) -> Result<(u16, Vec<u8>), String> {
+            use crate::capacity_gcp::{tests as t, COMPUTE_HOST, IAM_HOST, KEYS_HOST, STS_HOST};
+            let answer = match host {
+                STS_HOST => t::token_answers()[0].clone(),
+                IAM_HOST => t::token_answers()[1].clone(),
+                KEYS_HOST => (200, self.keys.clone()),
+                COMPUTE_HOST if path.contains("/listManagedInstances") => {
+                    let members = self.members.lock().clone();
+                    let ids: Vec<&str> = members.iter().map(String::as_str).collect();
+                    t::managed(&ids, None)
+                }
+                COMPUTE_HOST if path.contains("/instances/") => {
+                    *self.gets.lock() += 1;
+                    t::instance(t::INSTANCE_ID, &self.status.lock())
+                }
+                _ => return Err(format!("unexpected Google request to {host}{path}")),
+            };
+            Ok((answer.0, answer.1.to_string().into_bytes()))
+        }
+    }
+
+    fn gcp_lab() -> (Lab, crate::api_entra::testkey::Key, Arc<GoogleCloud>) {
+        use crate::capacity_policy::tests as cp;
+        let (l, _) = lab();
+        let now = pj::now() as i64;
+        let r = cp::root();
+        let v = crate::capacity_policy::verify(&cp::signed(&r, &cp::clouds(now)), &r.cert, &r.signer_policy, None, "", now as f64).unwrap();
+        let google_key = crate::api_entra::testkey::Key::new("google-1");
+        let cloud = Arc::new(GoogleCloud { keys: json!({"keys": [google_key.jwk()]}), status: Mutex::new("RUNNING".into()), members: Mutex::new(vec![crate::capacity_gcp::tests::INSTANCE_ID.into()]), gets: Mutex::new(0) });
+        let google = Arc::new(crate::capacity_gcp::Google::new(crate::capacity_gcp::tests::settings(), cloud.clone()));
+        {
+            let mut st = l.hub.st.lock();
+            st.cp_test_hold(v);
+            st.nodes.test_gcp(google);
+        }
+        (l, google_key, cloud)
+    }
+
+    /// A TURN node's Google Cloud join: a nonce for `key` and the identity token for `aud_nonce` (the nonce unless
+    /// given) of an instance in `project` and `zone`, signed by `google`.
+    fn gcp_body(l: &Lab, google: &crate::api_entra::testkey::Key, key: &Key, project: &str, zone: &str, aud_nonce: Option<&str>) -> Obj {
+        use crate::capacity_gcp::tests as t;
+        let spki = crate::codec::sha256_hex(&key.spki);
+        let n = l.hub.nodes_nonce(json!({"role": "turn", "region": "us-central", "spki_sha256": spki}).as_object().unwrap()).unwrap();
+        let nonce = pj::s(&n, "nonce");
+        let aud = crate::capacity_gcp::audience("https://relay.test:8445", aud_nonce.unwrap_or(&nonce));
+        let token = t::token(google, &aud, project, zone, t::INSTANCE_ID, pj::now() as i64);
+        json!({"attestation": {"provider": "gcp", "nonce": nonce, "token": token}, "role": "turn", "region": "us-central", "address": "turn9.acme.test", "csr_pem": csr_pem(key)}).as_object().unwrap().clone()
+    }
+
+    #[test]
+    fn a_google_cloud_instance_joins_once_with_its_identity_token() {
+        use crate::capacity_gcp::tests::{INSTANCE_ID, INSTANCE_NAME};
+        use crate::capacity_policy::tests::PROJECT;
+        let (l, google, cloud) = gcp_lab();
+        let key = Key::new();
+        let joined = l.hub.nodes_join(&gcp_body(&l, &google, &key, PROJECT, "us-east1-b", None), "198.51.100.9").unwrap();
+        let id = pj::s(&joined, "node");
+        let (_, asked) = l.calls.lock().last().cloned().unwrap();
+        assert_eq!(pj::s(&asked, "code_sha256"), crate::codec::sha256_hex(format!("gcp-instance:{INSTANCE_ID}").as_bytes()));
+        {
+            let st = l.hub.st.lock();
+            let n = st.nodes.get(&id).unwrap();
+            assert_eq!(n.instance, format!("projects/{PROJECT}/zones/us-east1-b/instances/{INSTANCE_NAME}"));
+            assert_eq!(n.by, format!("gcp:{INSTANCE_ID}"));
+        }
+        assert_eq!(refusal(l.hub.nodes_join(&gcp_body(&l, &google, &Key::new(), PROJECT, "us-east1-b", None), "x")), INSTANCE_USED);
+        assert_eq!(*cloud.gets.lock(), 1, "a consumed instance is refused before Compute Engine is asked");
+    }
+
+    #[test]
+    fn google_cloud_joins_are_refused_for_audience_project_region_group_and_state() {
+        use crate::capacity_policy::tests::PROJECT;
+        let (l, google, cloud) = gcp_lab();
+        let key = Key::new();
+        // a token for another nonce
+        assert_eq!(refusal(l.hub.nodes_join(&gcp_body(&l, &google, &key, PROJECT, "us-east1-b", Some("0000000001")), "x")), crate::capacity_gcp::WRONG_AUDIENCE);
+        // another project, a zone of another region
+        assert_eq!(refusal(l.hub.nodes_join(&gcp_body(&l, &google, &key, "other-project", "us-east1-b", None), "x")), WRONG_PROJECT);
+        assert_eq!(refusal(l.hub.nodes_join(&gcp_body(&l, &google, &key, PROJECT, "us-west1-a", None), "x")), WRONG_REGION);
+        // a token signed by a key Google does not publish
+        let forger = crate::api_entra::testkey::Key::new("google-1");
+        assert_eq!(refusal(l.hub.nodes_join(&gcp_body(&l, &forger, &key, PROJECT, "us-east1-b", None), "x")), crate::capacity_gcp::NOT_GOOGLE);
+        // not in the policy's group, then stopped
+        cloud.members.lock().clear();
+        assert_eq!(refusal(l.hub.nodes_join(&gcp_body(&l, &google, &key, PROJECT, "us-east1-b", None), "x")), NOT_IN_GROUP);
+        cloud.members.lock().push(crate::capacity_gcp::tests::INSTANCE_ID.into());
+        *cloud.status.lock() = "TERMINATED".into();
+        assert_eq!(refusal(l.hub.nodes_join(&gcp_body(&l, &google, &key, PROJECT, "us-east1-b", None), "x")), NOT_RUNNING);
+        assert!(l.hub.st.lock().nodes.nodes.is_empty() && l.hub.st.lock().nodes.instances.is_empty());
+        assert!(l.calls.lock().is_empty());
+        // an attestation of an unknown provider
+        let mut body = gcp_body(&l, &google, &key, PROJECT, "us-east1-b", None);
+        body["attestation"]["provider"] = json!("oracle");
+        assert_eq!(refusal(l.hub.nodes_join(&body, "x")), ATTEST_SHAPE);
     }
 
     #[test]

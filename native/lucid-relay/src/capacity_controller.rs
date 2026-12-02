@@ -61,7 +61,8 @@ pub struct Row {
     pub load: Option<f64>,
     /// A media node's rooms, a TURN node's allocations (None: stale, or a relay).
     pub rooms: Option<f64>,
-    /// The cloud instance (Azure: the scale set VM's resource id); "" for a node joined with a code.
+    /// The cloud instance (Azure: the scale set VM's resource id; AWS: `<Auto Scaling group>/<instance id>`; Google
+    /// Cloud: `projects/<project>/zones/<zone>/instances/<name>`); "" for a node joined with a code.
     pub instance: String,
     /// A media node's LiveKit reported it stopped (its calls moved).
     pub stopped: bool,
@@ -78,6 +79,35 @@ pub enum ProviderError {
 pub trait Provider {
     fn set_desired_count(&self, region: &str, role: &str, count: u32) -> Result<(), ProviderError>;
     fn delete_instance(&self, region: &str, role: &str, instance: &str) -> Result<(), ProviderError>;
+    /// The adapter acts for `region` (its policy block is this adapter's cloud). A region no adapter serves gets
+    /// recommendations, as a manual one.
+    fn serves(&self, _region: &str) -> bool {
+        true
+    }
+}
+
+/// SC-1f: the adapters of the clouds this relay holds credentials for (relay.json `azure`, `aws`, `gcp`); each region
+/// goes to the one that serves it.
+pub struct Providers<'a>(pub Vec<&'a dyn Provider>);
+
+impl Providers<'_> {
+    fn of(&self, region: &str) -> Result<&dyn Provider, ProviderError> {
+        self.0.iter().copied().find(|p| p.serves(region)).ok_or_else(|| ProviderError::Failed(format!("this relay holds no credentials for the cloud of {region}")))
+    }
+}
+
+impl Provider for Providers<'_> {
+    fn set_desired_count(&self, region: &str, role: &str, count: u32) -> Result<(), ProviderError> {
+        self.of(region)?.set_desired_count(region, role, count)
+    }
+
+    fn delete_instance(&self, region: &str, role: &str, instance: &str) -> Result<(), ProviderError> {
+        self.of(region)?.delete_instance(region, role, instance)
+    }
+
+    fn serves(&self, region: &str) -> bool {
+        self.0.iter().any(|p| p.serves(region))
+    }
 }
 
 /// What the controller acts through on the relay: the SC-1b drain and remove paths.
@@ -260,7 +290,7 @@ impl Controller {
     }
 
     fn automatic(&self, region: &str, r: &Region, role: &str) -> bool {
-        r.mode == Mode::Auto && role != "relay" && r.scale_set(role).is_some() && !self.stopped.contains_key(region)
+        r.mode == Mode::Auto && role != "relay" && r.group(role).is_some() && !self.stopped.contains_key(region)
     }
 
     /// Drained nodes the controller is removing: removed once empty (or after the drain limit), then their instance
@@ -273,7 +303,7 @@ impl Controller {
             if !self.automatic(&rm.region, region, &rm.role) {
                 continue;
             }
-            let Some(provider) = provider else { continue };
+            let Some(provider) = provider.filter(|p| p.serves(&rm.region)) else { continue };
             let mut removed = rm.removed;
             if !removed {
                 let row = input.rows.iter().find(|r| r.id == id);
@@ -393,7 +423,7 @@ impl Controller {
                 if cooling {
                     return;
                 }
-                match provider.filter(|_| auto) {
+                match provider.filter(|p| auto && p.serves(name)) {
                     Some(p) => match p.set_desired_count(name, role, to) {
                         Ok(()) => {
                             let pool = self.pools.get_mut(&key).expect("the pool");
@@ -425,7 +455,7 @@ impl Controller {
                     return;
                 }
                 let instance = rows.iter().find(|r| r.id == node).map(|r| r.instance.clone()).unwrap_or_default();
-                if auto && provider.is_some() && !instance.is_empty() {
+                if auto && provider.is_some_and(|p| p.serves(name)) && !instance.is_empty() {
                     match fleet.drain(&node, AUTO_DRAIN_MAX) {
                         Ok(()) => {
                             self.removals.insert(node.clone(), Removal { region: name.into(), role: role.into(), instance, since: now, removed: false, error: String::new() });
@@ -834,5 +864,46 @@ mod tests {
         assert_eq!(c.view(Some(&p), &rows, T0)["decisions"][0]["action"], "scale-out");
         c.tick(&Input { policy: Some(&p), rows: &rows, license_relays: 10, now: T0 + 60.0 }, &fleet, Some(&provider), &log);
         assert_eq!(provider.calls.borrow().len(), 1, "the cooldown and the desired count came back from the file");
+    }
+
+    /// A fake adapter serving one region only.
+    struct Only<'a>(&'a Fake, &'static str);
+
+    impl Provider for Only<'_> {
+        fn set_desired_count(&self, region: &str, role: &str, count: u32) -> Result<(), ProviderError> {
+            self.0.set_desired_count(region, role, count)
+        }
+        fn delete_instance(&self, region: &str, role: &str, instance: &str) -> Result<(), ProviderError> {
+            self.0.delete_instance(region, role, instance)
+        }
+        fn serves(&self, region: &str) -> bool {
+            region == self.1
+        }
+    }
+
+    /// SC-1f: each automatic region goes to the adapter of its cloud; a region whose cloud this relay holds no
+    /// credentials for gets a recommendation and no provider call.
+    #[test]
+    fn each_region_goes_to_the_adapter_of_its_cloud() {
+        let p = check(&crate::capacity_policy::tests::clouds(1_800_000_000)).unwrap();
+        let (aws, gcp, fleet, log) = (Fake::default(), Fake::default(), FakeFleet::default(), Log::default());
+        let (only_aws, only_gcp) = (Only(&aws, "us-west"), Only(&gcp, "us-central"));
+        let mut c = Controller::new(None);
+        let both = Providers(vec![&only_aws as &dyn Provider, &only_gcp]);
+        c.tick(&Input { policy: Some(&p), rows: &[], license_relays: 10, now: T0 }, &fleet, Some(&both), &log);
+        assert_eq!(*aws.calls.borrow(), ["set us-west/media 1", "set us-west/turn 1"]);
+        assert_eq!(*gcp.calls.borrow(), ["set us-central/media 1", "set us-central/turn 1"]);
+        let recommended: Vec<String> = c.view(Some(&p), &[], T0)["recommendations"].as_array().unwrap().iter().map(|r| format!("{}/{}", r["region"].as_str().unwrap(), r["role"].as_str().unwrap())).collect();
+        assert!(recommended.contains(&"us-east/media".to_string()), "Azure: no credentials here, so a recommendation: {recommended:?}");
+        assert!(!recommended.iter().any(|r| r.starts_with("us-west/") && r != "us-west/relay"), "{recommended:?}");
+        // without the Google Cloud adapter its region is recommended too
+        let (aws, fleet, log) = (Fake::default(), FakeFleet::default(), Log::default());
+        let only_aws = Only(&aws, "us-west");
+        let mut c = Controller::new(None);
+        let one = Providers(vec![&only_aws as &dyn Provider]);
+        c.tick(&Input { policy: Some(&p), rows: &[], license_relays: 10, now: T0 }, &fleet, Some(&one), &log);
+        assert_eq!(aws.calls.borrow().len(), 2);
+        assert!(c.view(Some(&p), &[], T0)["recommendations"].as_array().unwrap().iter().any(|r| r["region"] == "us-central" && r["role"] == "media"));
+        assert_eq!(one.set_desired_count("us-central", "media", 2), Err(ProviderError::Failed("this relay holds no credentials for the cloud of us-central".into())));
     }
 }

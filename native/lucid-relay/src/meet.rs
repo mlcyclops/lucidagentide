@@ -339,6 +339,14 @@ pub struct Settings {
     /// resizes scale sets with (workload identity federation, no stored secret) and the IMDS signing chain automatic
     /// joins are checked against. Checked at start (meet_nodes, capacity_azure).
     pub azure: Value,
+    /// SC-1f: `{role_arn, token_file, attest_ca, node_role}` (null = none): the AWS role the capacity controller resizes
+    /// Auto Scaling groups with (AssumeRoleWithWebIdentity, no stored key), AWS's public certificates of the instance
+    /// identity signature and the nodes' instance profile role, for automatic joins (capacity_aws).
+    pub aws: Value,
+    /// SC-1f: `{audience, service_account, token_file}` (null = none): the workload identity pool provider and the
+    /// service account the capacity controller resizes managed instance groups as (no key file), also used for
+    /// automatic joins (capacity_gcp).
+    pub gcp: Value,
     /// PH-1 (docs/phone/contract.md section 2): phone numbers through LiveKit SIP, `{webhook_listen, webhook_from,
     /// lines, outbound_trunk, conference}` (null = off). Kept as relay.json holds it; meet_phone checks it at start.
     pub phone: Value,
@@ -428,8 +436,8 @@ pub struct FcmSettings {
     pub credentials_file: String,
 }
 
-const SETTINGS_FIELDS: [&str; 83] = [
-    "region", "media_pools", "drain_max_s", "nodes_port", "nodes_public", "azure",
+const SETTINGS_FIELDS: [&str; 85] = [
+    "region", "media_pools", "drain_max_s", "nodes_port", "nodes_public", "azure", "aws", "gcp",
     "guest_verify_url", "guest_rules", "gov_baseline", "gov_domains", "captioner_principal", "web_port", "web_public", "web_cert", "web_key", "web_sso_url", "web_orgs",
     "host", "port", "cert", "key", "client_ca", "crl", "turn_secret_file", "turn_host", "turn_host_public", "turn_ttl", "stun_urls", "state_dir", "admins", "history_hours", "mail_days", "channel_days", "signer_url", "signer_cert",
     "signer_key", "signer_ca", "files_secret_file", "files_base", "console_sources", "files_power", "min_client", "version_exempt", "recording_enabled", "organizations", "file_max_mb", "files_quota_gb", "guest_port",
@@ -514,6 +522,8 @@ impl Default for Settings {
             nodes_port: Value::from(0),
             nodes_public: String::new(),
             azure: Value::Null,
+            aws: Value::Null,
+            gcp: Value::Null,
             phone: Value::Null,
             bridge_policies: Obj::new(),
             chat_e2ee: Value::from("default"),
@@ -804,8 +814,10 @@ impl Settings {
         if let Some(v) = raw.get("nodes_port") {
             s.nodes_port = v.clone();
         }
-        if let Some(v) = raw.get("azure") {
-            s.azure = v.clone();
+        for (k, slot) in [("azure", &mut s.azure), ("aws", &mut s.aws), ("gcp", &mut s.gcp)] {
+            if let Some(v) = raw.get(k) {
+                *slot = v.clone();
+            }
         }
         for (k, slot) in [("guest_port", &mut s.guest_port), ("sfu_threshold", &mut s.sfu_threshold), ("sfu_max", &mut s.sfu_max), ("phone", &mut s.phone), ("chat_e2ee", &mut s.chat_e2ee), ("chat_history_share", &mut s.chat_history_share)] {
             if let Some(v) = raw.get(k) {

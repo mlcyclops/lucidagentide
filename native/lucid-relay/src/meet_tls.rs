@@ -1017,7 +1017,9 @@ fn connect(host: &str, port: u16, timeout: f64) -> Result<TcpStream, Result<Stri
 #[allow(clippy::too_many_arguments)]
 fn exchange<S: Read + Write>(mut stream: S, host: &str, port: u16, method: &str, path: &str, headers: &[(&str, String)], body: Option<&[u8]>, cap: usize) -> Result<Response, Result<String, String>> {
     let io = |e: std::io::Error| -> Result<String, String> { Err(error_class(&e).to_string()) };
-    let mut head = format!("{method} {path} HTTP/1.1\r\nHost: {host}:{port}\r\nAccept-Encoding: identity\r\n");
+    // HTTPS's default port is left out of Host, as clients write it (AWS Signature Version 4 signs the Host header as
+    // sent, without a port).
+    let mut head = if port == 443 { format!("{method} {path} HTTP/1.1\r\nHost: {host}\r\nAccept-Encoding: identity\r\n") } else { format!("{method} {path} HTTP/1.1\r\nHost: {host}:{port}\r\nAccept-Encoding: identity\r\n") };
     for (k, v) in headers {
         head.push_str(&format!("{k}: {v}\r\n"));
     }

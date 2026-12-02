@@ -598,12 +598,27 @@ impl CapacityWorker {
             let license_relays = relay.hub.cp_license().map(|l| l.0).unwrap_or(0);
             let input = cc::Input { policy: policy.as_ref(), rows: &rows, license_relays, now: pj::now() };
             let fleet = HubFleet(relay);
-            match (relay.hub.nodes_azure(), policy.as_ref()) {
-                (Some(arm), Some(p)) => {
-                    let adapter = crate::capacity_azure::Adapter { arm: &arm, policy: p, deadline: Some(std::time::Instant::now() + CAPACITY_TICK_BUDGET) };
-                    c.tick(&input, &fleet, Some(&adapter), &audit);
+            let (arm, aws, google) = (relay.hub.nodes_azure(), relay.hub.nodes_aws(), relay.hub.nodes_gcp());
+            match policy.as_ref().filter(|_| arm.is_some() || aws.is_some() || google.is_some()) {
+                Some(p) => {
+                    // SC-1f: one adapter per cloud this relay holds credentials for; each serves its regions
+                    let deadline = Some(std::time::Instant::now() + CAPACITY_TICK_BUDGET);
+                    let azure = arm.as_deref().map(|arm| crate::capacity_azure::Adapter { arm, policy: p, deadline });
+                    let aws = aws.as_deref().map(|aws| crate::capacity_aws::Adapter { aws, policy: p, deadline });
+                    let gcp = google.as_deref().map(|google| crate::capacity_gcp::Adapter { google, policy: p, deadline });
+                    let mut list: Vec<&dyn cc::Provider> = Vec::new();
+                    if let Some(a) = &azure {
+                        list.push(a);
+                    }
+                    if let Some(a) = &aws {
+                        list.push(a);
+                    }
+                    if let Some(a) = &gcp {
+                        list.push(a);
+                    }
+                    c.tick(&input, &fleet, Some(&cc::Providers(list)), &audit);
                 }
-                _ => c.tick(&input, &fleet, None, &audit),
+                None => c.tick(&input, &fleet, None, &audit),
             }
         }
         let rows = Self::rows(relay);
