@@ -89,6 +89,39 @@ fn bash_parses_every_served_script_and_shellcheck_when_present() {
     }
 }
 
+/// SC-1d and SC-1f: the cloud node bootstraps (cloud-init runs them) parse, pass shellcheck when present, sign
+/// nothing with a stored key and hand the join to meet-linux.sh with their provider's --attest.
+#[test]
+fn the_cloud_bootstraps_parse_and_attest_with_their_provider() {
+    let boots = [
+        ("azure", include_str!("../deploy/azure/node-bootstrap.sh")),
+        ("aws", include_str!("../deploy/aws/node-bootstrap.sh")),
+        ("gcp", include_str!("../deploy/gcp/node-bootstrap.sh")),
+    ];
+    for (cloud, body) in boots {
+        assert!(body.contains(&format!("--attest {cloud} --relay \"$relay\"")), "{cloud}");
+        assert!(body.contains("[ \"$got\" = \"$script_sha\" ]"), "{cloud}: the installer's SHA-256 is pinned");
+        assert!(!body.contains("aws_access_key_id") && !body.contains("private_key_id"), "{cloud}: no stored key");
+    }
+    let Some(bash) = which("bash") else {
+        eprintln!("bash not found: skipping bash -n");
+        return;
+    };
+    let shellcheck = which("shellcheck");
+    for (cloud, body) in boots {
+        let mut child = Command::new(&bash).arg("-n").stdin(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+        std::io::Write::write_all(child.stdin.as_mut().unwrap(), body.as_bytes()).unwrap();
+        let out = child.wait_with_output().unwrap();
+        assert!(out.status.success(), "{cloud}: bash -n: {}", String::from_utf8_lossy(&out.stderr));
+        if let Some(sc) = &shellcheck {
+            let mut child = Command::new(sc).args(["-s", "bash", "-S", "warning", "-"]).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+            std::io::Write::write_all(child.stdin.as_mut().unwrap(), body.as_bytes()).unwrap();
+            let out = child.wait_with_output().unwrap();
+            assert!(out.status.success(), "{cloud}: shellcheck: {}", String::from_utf8_lossy(&out.stdout));
+        }
+    }
+}
+
 #[test]
 fn no_long_dashes_and_no_code_option() {
     for (name, body) in BODIES {
