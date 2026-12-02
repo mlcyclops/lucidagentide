@@ -603,6 +603,11 @@ fn device_key_of(pem_text: &str) -> Option<Key> {
 /// One request to the relay: (status, the answer's JSON object or {}). Tests put a fake relay here.
 pub trait RelayTransport: Send + Sync {
     fn call(&self, method: &str, path: &str, body: Option<&Value>) -> Result<(u16, Value), Refusal>;
+    /// A GET whose answer is not JSON (`/v1/crl`): (status, body).
+    fn get_bytes(&self, path: &str) -> Result<(u16, Vec<u8>), Refusal> {
+        let _ = path;
+        Err(refuse(502, "The relay cannot be reached."))
+    }
 }
 
 /// The relay at `address:port`, its certificate checked for `name` against the Meet root, the console's device
@@ -646,6 +651,13 @@ impl RelayTransport for MtlsRelay {
         let r = r.map_err(|e| refuse(502, format!("The relay cannot be reached ({}).", e.unwrap_or_else(|m| m))))?;
         let data = json_object(&r.body).ok_or_else(|| refuse(502, "The relay did not answer JSON."))?;
         Ok((r.status, data))
+    }
+
+    fn get_bytes(&self, path: &str) -> Result<(u16, Vec<u8>), Refusal> {
+        let headers = [("Accept", "*/*".to_owned())];
+        let r = crate::meet_tls::https_request_via(&self.tls, &self.address, &self.name, self.port, NET_TIMEOUT, "GET", path, &headers, None, &|_| Ok(()), RELAY_MAX);
+        let r = r.map_err(|e| refuse(502, format!("The relay cannot be reached ({}).", e.unwrap_or_else(|m| m))))?;
+        Ok((r.status, r.body))
     }
 }
 
@@ -836,6 +848,16 @@ impl Relay {
             return true;
         }
         false
+    }
+
+    /// The revocation lists the node in use checks client certificates against (`GET /v1/crl`: the root's, then the
+    /// signer's), unchecked; empty when it holds none or cannot be asked.
+    fn crls(&self) -> Vec<Crl> {
+        let (_, t) = self.using();
+        match t.get_bytes("/v1/crl") {
+            Ok((200, body)) => crate::ai_gateway::crls_of(&body),
+            _ => Vec::new(),
+        }
     }
 
     /// The signed relay directory of the node in use, verified against the Meet root and held (memory and disk).
@@ -1334,6 +1356,8 @@ pub struct Accounts {
     gates: Vec<String>,
     /// IC-1 6.7: when the relay was last asked for each org's policy.
     policy_asked: Mutex<HashMap<String, f64>>,
+    /// IC-1 6.7: the root's CRL as the relay served it (when the relay was asked, the newest list the root signed).
+    relay_crl: Mutex<Option<(f64, Option<Crl>)>>,
     /// IC-1 8.2: the orgs whose full account set the signer took since the console started.
     sets_sent: Mutex<HashSet<String>>,
     /// IC-1c 7.3: the push to an identity provider (the pasted credential in memory only, the outbox).
@@ -1420,6 +1444,7 @@ impl Accounts {
             runtime,
             gates: parts.gates.unwrap_or_else(|| crate::meet_org_policy::RELAY_GATES.iter().map(|g| (*g).to_owned()).collect()),
             policy_asked: Mutex::new(HashMap::new()),
+            relay_crl: Mutex::new(None),
             sets_sent: Mutex::new(HashSet::new()),
             push: crate::console_idp_push::Pusher::new(state_dir, parts.idp.unwrap_or_else(|| Box::new(crate::console_idp_push::Https::default())), parts.idp_sleep),
         }
@@ -2492,14 +2517,33 @@ impl Accounts {
         }
     }
 
-    /// The root's CRL, when the fleet console holds this root and the CRL is the root's (an intermediate's policy
-    /// needs it).
+    /// The root's CRL (an intermediate's policy needs it): the fleet console's when it holds this root and a list the
+    /// root signed; else the newest list the root signed that the relay serves at `/v1/crl` (an org whose signer
+    /// holds the root, as the SSO service and the apps take it), asked at most every `POLICY_EVERY` and kept when the
+    /// relay cannot answer. A list the pinned root did not sign, or one past its next update, is never used.
     fn root_crl(&self) -> Option<Crl> {
         let root = self.root.as_ref()?;
-        let (der, crl) = self.host.meet_root()?;
-        let held = Cert::from_der(&der)?;
-        let crl = Crl::from_pem(crl?.as_bytes())?;
-        (held.spki == root.spki && held.subject == root.subject && crl.issuer == root.subject && crl.signature_valid(&root.spki)).then_some(crl)
+        let rooted = |c: &Crl| c.issuer == root.subject && c.signature_valid(&root.spki);
+        let fleet = self.host.meet_root().and_then(|(der, crl)| {
+            let held = Cert::from_der(&der)?;
+            let crl = Crl::from_pem(crl?.as_bytes())?;
+            (held.spki == root.spki && held.subject == root.subject && rooted(&crl)).then_some(crl)
+        });
+        if fleet.is_some() {
+            return fleet;
+        }
+        let now = self.now();
+        let mut held = self.relay_crl.lock();
+        if held.as_ref().is_none_or(|(asked, _)| now - asked >= POLICY_EVERY || now < *asked) {
+            let newest = self.relay.as_ref().map(Relay::crls).unwrap_or_default().into_iter().filter(|c| rooted(c)).max_by_key(|c| c.this_update);
+            let kept = held.take().and_then(|(_, c)| c);
+            let best = match (kept, newest) {
+                (Some(k), Some(n)) => Some(if n.this_update >= k.this_update { n } else { k }),
+                (k, n) => n.or(k),
+            };
+            *held = Some((now, best));
+        }
+        held.as_ref().and_then(|(_, c)| c.clone()).filter(|c| c.next_update.is_none_or(|n| n as f64 > now))
     }
 
     /// The org the root assigned an email's domain to ("" when none, or before the signer policy is known).
@@ -3770,6 +3814,8 @@ mod tests {
         ledger: Mutex<Vec<(String, Value)>>,
         log_down: Mutex<bool>,
         sent: Mutex<Vec<String>>,
+        /// What `GET /v1/crl` answers (DER lists back to back); None: 404.
+        crl: Mutex<Option<Vec<u8>>>,
     }
 
     impl FakeRelay {
@@ -3794,6 +3840,7 @@ mod tests {
                 ledger: Mutex::default(),
                 log_down: Mutex::new(false),
                 sent: Mutex::default(),
+                crl: Mutex::default(),
             }
         }
 
@@ -3805,6 +3852,18 @@ mod tests {
     struct Shared(Arc<FakeRelay>);
 
     impl RelayTransport for Shared {
+        fn get_bytes(&self, path: &str) -> Result<(u16, Vec<u8>), Refusal> {
+            let f = &self.0;
+            f.calls.lock().push(format!("GET {path}"));
+            if *f.down.lock() {
+                return Err(refuse(502, "The relay cannot be reached (ConnectionRefusedError)."));
+            }
+            Ok(match (path, f.crl.lock().clone()) {
+                ("/v1/crl", Some(body)) => (200, body),
+                _ => (404, Vec::new()),
+            })
+        }
+
         fn call(&self, method: &str, path: &str, body: Option<&Value>) -> Result<(u16, Value), Refusal> {
             let f = &self.0;
             f.calls.lock().push(format!("{method} {path}"));
@@ -4819,6 +4878,36 @@ https://lucidhubmeeting.emertins.com:8443/meet/signin\n";
 
     fn proof(x: &Ic, username: &str, password: &str, ticket: Value, n: u32) -> Result<Value, Refusal> {
         x.w.a.merge_proof(&obj(json!({ "username": username, "password": password, "ticket": ticket })), &format!("203.0.113.{n}"))
+    }
+
+    /// IC-1 6.7: a console whose fleet holds no Meet CA (the org's signer holds the root) takes the root's list from
+    /// the relay's `/v1/crl`: only a list the pinned root signed, the newest, asked at most every minute, kept while
+    /// the relay cannot answer, never once past its next update.
+    #[test]
+    fn the_root_list_comes_from_the_relay_when_the_fleet_holds_none() {
+        let x = ic_world("ic-relay-crl", &TEST_GATES);
+        let a = &x.w.a;
+        let step = |s: f64| *x.w.clock.lock() += s;
+        assert!(a.root_crl().is_none(), "the relay serves no list");
+        let t = x.w.clock.lock().floor() as i64 * 1000;
+        // another CA with the same name: its list names the root as issuer but the root did not sign it
+        let other = crate::meet_tls::testpki::Ca::new("Lucid Meet CA");
+        let forged = crate::fleet_x509::sign_crl(&other.der, &Key::from_pkcs8(Curve::P256, &other.key.pkcs8).unwrap(), t, t + 2 * 86_400_000, &[9], &[]).unwrap();
+        let older = crate::fleet_x509::sign_crl(&x.w.relay.ca_der, &x.w.relay.ca_key, t - 120_000, t + 86_400_000, &[1], &[]).unwrap();
+        let newer = crate::fleet_x509::sign_crl(&x.w.relay.ca_der, &x.w.relay.ca_key, t - 60_000, t + 86_400_000, &[2], &[]).unwrap();
+        *x.w.relay.crl.lock() = Some([forged.clone(), older, newer].concat());
+        assert!(a.root_crl().is_none(), "asked again only after a minute");
+        step(61.0);
+        let got = a.root_crl().expect("the root's list from the relay");
+        assert_eq!(got.this_update * 1000, t - 60_000, "the newest list the root signed");
+        *x.w.relay.crl.lock() = Some(forged);
+        step(61.0);
+        assert_eq!(a.root_crl().map(|c| c.this_update * 1000), Some(t - 60_000), "a list the root did not sign never replaces it");
+        *x.w.relay.down.lock() = true;
+        step(61.0);
+        assert!(a.root_crl().is_some(), "kept while the relay cannot answer");
+        step(86_400.0);
+        assert!(a.root_crl().is_none(), "never once past its next update");
     }
 
     /// IC-1 8.2: a new account of the org waits for the signer to take the org's account set; without the signer
