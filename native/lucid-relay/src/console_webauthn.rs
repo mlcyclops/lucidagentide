@@ -906,7 +906,7 @@ pub mod testkit {
     use aws_lc_rs::signature::{KeyPair, RsaKeyPair, RSA_PKCS1_SHA256};
     use p256::ecdsa::signature::Signer;
     use p256::ecdsa::{Signature, SigningKey};
-    use p256::elliptic_curve::sec1::ToEncodedPoint;
+    use p256::elliptic_curve::sec1::ToSec1Point;
     use serde_json::{json, Value};
 
     fn head(major: u8, n: usize, out: &mut Vec<u8>) {
@@ -1094,7 +1094,7 @@ pub mod testkit {
                 bytes(&e, &mut c);
                 return c;
             }
-            let point = self.key.verifying_key().as_affine().to_encoded_point(false);
+            let point = self.key.verifying_key().as_affine().to_sec1_point(false);
             let mut c = Vec::new();
             map(5, &mut c);
             int(1, &mut c);

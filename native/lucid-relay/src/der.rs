@@ -39,8 +39,8 @@ impl P256Key {
 #[cfg(test)]
 impl From<&p256::ecdsa::VerifyingKey> for P256Key {
     fn from(k: &p256::ecdsa::VerifyingKey) -> P256Key {
-        use p256::elliptic_curve::sec1::ToEncodedPoint;
-        P256Key::from_sec1(k.as_affine().to_encoded_point(false).as_bytes()).expect("a P-256 point")
+        use p256::elliptic_curve::sec1::ToSec1Point;
+        P256Key::from_sec1(k.as_affine().to_sec1_point(false).as_bytes()).expect("a P-256 point")
     }
 }
 
@@ -397,7 +397,7 @@ mod tests {
     fn aws_lc_verifies_what_rustcrypto_signs() {
         use p256::ecdsa::signature::Signer;
         use p256::ecdsa::{Signature, SigningKey};
-        use p256::elliptic_curve::sec1::ToEncodedPoint;
+        use p256::elliptic_curve::sec1::ToSec1Point;
         let sk = SigningKey::from_slice(&[3u8; 32]).unwrap();
         let key: P256Key = sk.verifying_key().into();
         let sig: Signature = sk.sign(b"lucid");
@@ -405,7 +405,7 @@ mod tests {
         assert!(!ecdsa_verify(&key, b"lucie", sig.to_der().as_bytes()));
         assert!(!ecdsa_verify(&key, b"lucid", &sig.to_bytes()));
         // A compressed point reads to the same key and the same SPKI.
-        let compressed = sk.verifying_key().as_affine().to_encoded_point(true);
+        let compressed = sk.verifying_key().as_affine().to_sec1_point(true);
         let same = P256Key::from_sec1(compressed.as_bytes()).unwrap();
         assert_eq!(p256_spki_der(&same), p256_spki_der(&key));
         assert!(ecdsa_verify(&same, b"lucid", sig.to_der().as_bytes()));

@@ -2353,8 +2353,9 @@
     me: null, overview: null, ovAt: 0, settings: null, gen: 0, timer: 0, idleTimer: 0, lastAct: 0, warned: false, locked: false,
     bannerOk: false, open: new Set(), dlg: null, code: null, searchTimer: 0, searchGen: 0, auditBroken: false,
     // Fleet console (AC-2a): px the relay a product page reads through the proxy (5.4), relays the registry rows,
-    // pick the relay chosen per product group, enroll the code screen (shown once), setup the 12.3 steps.
-    px: null, relays: null, relaysAt: 0, pick: {}, enroll: null, setup: null, fromSetup: false,
+    // pick the relay chosen per product group (a Map: its keys come from the address), enroll the code screen (shown
+    // once), setup the 12.3 steps.
+    px: null, relays: null, relaysAt: 0, pick: new Map(), enroll: null, setup: null, fromSetup: false,
     // The key record handshake (3.9): "<port>.<nonce>" from #join=...&record= or #record=, kept in memory only.
     record: null,
     // The relay's own console: its 5.7 fleet link, for the fleet.managed banner and the Lucid Admin Console panel.
@@ -7663,12 +7664,12 @@
       return async () => [head(title), relayPicker(base, mine, "", allowAll),
         panel(null, el("p", { role: "status" }, fill(FMSG.notReadable, { name: x ? x.name : asked, state: x ? relayStateWord(x.state) : FMSG.notFound })))];
     }
-    const want = asked || S.pick[key] || S.pick[group];
-    S.pick[key] = want === "all" && allowAll ? "all" : null;
+    const want = asked || S.pick.get(key) || S.pick.get(group);
+    S.pick.set(key, want === "all" && allowAll ? "all" : null);
     if (allowAll && want === "all") return (c) => allNodes(pg === "hubs" ? "hub" : "spoke", mine, base, c);
     const row = mine.find((x) => x.id === want) || mine[0];
-    S.pick[key] = row.id;
-    S.pick[group] = row.id;
+    S.pick.set(key, row.id);
+    S.pick.set(group, row.id);
     S.px = { relay: row.id, product: row.product, name: row.name, lic: row.license ? row.license.state : null };
     const fn = productPageFn(group, pg);
     return async (c) => {
