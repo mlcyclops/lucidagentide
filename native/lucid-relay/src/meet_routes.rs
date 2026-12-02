@@ -1059,7 +1059,7 @@ fn confined(ctx: &Ctx, method: &str) -> Option<m::E> {
     if words.is_empty() && s.enclave && (ctx.path.starts_with(bridge::C_PREFIX) || (method == "POST" && pc::ENCLAVE_BRIDGE_ROUTES.contains(&ctx.path.as_str()))) {
         return Some(m::E::Held(pc::ENCLAVE_BRIDGES.into(), obj([("enclave", Value::Bool(true))])));
     }
-    if words.is_empty() && kind == "person" && ctx.relay.hub.pc_pausing() {
+    if words.is_empty() && kind == "person" && ctx.pre.as_ref().map_or_else(|| ctx.relay.hub.pc_pausing(), |p| p.pausing) {
         // ID-1 (2.11): a suspended principal, or one past its status_stale_at, is refused on every route
         if let Some(principal) = m::identity_from_cert(ctx.der).ok().map(|w| w.principal) {
             if let Some(paused) = ctx.relay.hub.pc_paused(&principal) {
@@ -1100,7 +1100,8 @@ fn events(c: &mut Ctx) -> R<Obj> {
     let peer = c.q("peer", "");
     c.gate(&who, None, &peer, "")?;
     let after = m::py_int(&c.q("after", "0"))?;
-    c.relay.hub.events(&peer, &who, after)
+    let polled = c.relay.hub.events_poll(&peer, &who, after)?;
+    Ok(polled_answer(c, polled))
 }
 
 fn inbox(c: &mut Ctx) -> R<Obj> {
@@ -1110,7 +1111,20 @@ fn inbox(c: &mut Ctx) -> R<Obj> {
     let after = m::py_int(&c.q("after", "0"))?;
     // NT-1 section 3.6: `wait` 1 to 25 seconds (the iPhone polls with 10)
     let wait = push::inbox_wait(&c.q("wait", "25"))?;
-    c.relay.hub.inbox(&session, &who, after, wait)
+    let polled = c.relay.hub.inbox_poll(&session, &who, after, wait)?;
+    Ok(polled_answer(c, polled))
+}
+
+/// SC-1a round 2: a poll's answer written as text from the shared events (the same bytes as its value would be), so
+/// a poll copies none of the events it answers. The web port writes its answers itself (with its own headers).
+fn polled_answer(c: &mut Ctx, polled: crate::meet_hub::Polled) -> Obj {
+    if c.web.is_some() {
+        return polled.value();
+    }
+    let body = polled.text().into_bytes();
+    let headers = vec![("Content-Type", "application/json".to_string()), ("Cache-Control", "no-store".to_string()), ("Content-Length", body.len().to_string())];
+    c.raw = Some(m::Raw::Bytes(headers, body));
+    Obj::new()
 }
 
 fn dm_history(c: &mut Ctx) -> R<Obj> {
@@ -1526,11 +1540,12 @@ fn hello(c: &mut Ctx) -> R<Obj> {
     let client = m::client(b.get("client"));
     let active = crate::meet_hub::parse_active(b.get("active"), Some(true))?;
     let resume = b.get("resume").and_then(Value::as_str).unwrap_or("");
-    let mut reply = c.relay.hub.hello_resume(&who, &c.address, &client, active, resume)?;
-    // TB-1 3.2: the device is seen (its `held` unchanged), so an app without TB-1 counts as not ready
-    c.relay.hub.trust_seen(&who);
-    // PH-1 section 5.3: the hello's `caps` (unknown ones ignored) and the caller's phone line
-    c.relay.hub.phone_hello(&who, b.get("caps"), &mut reply);
+    let people_since = b.get("people_since").and_then(Value::as_str).unwrap_or("");
+    let mut hello = c.relay.hub.hello_open(&who, &c.address, &client, active, resume, people_since)?;
+    let reply = &mut hello.reply;
+    // TB-1 3.2: the device is seen (its `held` unchanged), so an app without TB-1 counts as not ready; PH-1 section
+    // 5.3: the hello's `caps` (unknown ones ignored) and the caller's phone line (one take of the hub's lock)
+    c.relay.hub.phone_hello(&who, b.get("caps"), reply);
     if let Some(info) = c.relay.outdated(&who, &client) {
         c.relay.note_outdated(&who, &info);
         reply.insert("update_required".into(), Value::Object(info));
@@ -1544,7 +1559,17 @@ fn hello(c: &mut Ctx) -> R<Obj> {
     reply.insert("node".into(), s.cluster.as_ref().map_or(Value::Null, |k| Value::from(k.node.clone())));
     let version = (!s.state_dir.is_empty()).then(|| crate::meet_relays::version(std::path::Path::new(&s.state_dir))).flatten();
     reply.insert("directory_version".into(), version.map_or(Value::Null, Value::from));
-    Ok(reply)
+    if c.web.is_some() {
+        // the web port writes its answers itself (with its own headers)
+        return Ok(hello.value());
+    }
+    // SC-1a: the people lists are written as text from the shared snapshot, never copied into values, and only as
+    // many answers' bytes at once as HELLO_BYTES_MAX allows (the permit goes once the answer is written)
+    let permit = crate::meet_hub::hello_permit(hello.size_hint());
+    let body = hello.text().into_bytes();
+    let headers = vec![("Content-Type", "application/json".to_string()), ("Cache-Control", "no-store".to_string()), ("Content-Length", body.len().to_string())];
+    c.raw = Some(m::Raw::Held(headers, body, permit));
+    Ok(Obj::new())
 }
 
 /// MR-1 1.4: `POST /v1/relays` from an admin device: the wire `{directory, sig}` (plus the admin's `session`, when it

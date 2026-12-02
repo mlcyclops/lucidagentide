@@ -2338,7 +2338,7 @@ impl Hub {
             if !ready.is_empty() || left <= 0.0 {
                 break ready;
             }
-            self.cond.wait_for(&mut st, Duration::from_secs_f64(left));
+            st.wait_for(&self.cond, Duration::from_secs_f64(left));
         };
         st.bridge_sent(&ready, pj::now());
         drop(st);

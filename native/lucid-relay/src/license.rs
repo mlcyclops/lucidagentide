@@ -50,7 +50,10 @@ const MAX_GRACE_DAYS: i64 = 30;
 /// R42-2: the most grace the relay grants, whatever the token says: effective grace = min(graceDays, 2).
 pub const EFFECTIVE_MAX_GRACE_DAYS: i64 = 2;
 const STANDARD_MAX_USERS: i64 = 20;
-const MAX_USERS: i64 = 10_000;
+/// SC-1 Q4 and P23 (docs/capacity/contract-sc1-scale-out.md): the most people a license names is the organization
+/// size one relay is measured to hold, because every MR-2 relay holds the whole organization; it rises only in
+/// measured steps. Measured by SC-1a (native/lucid-relay/docs/sizing-sc1a.md).
+pub const ORG_PEOPLE_MAX: i64 = 10_000;
 /// F2 (ADR-A100): what a licensed relay answers (403) a hub with no good seat for this relay's license (seat_problem
 /// says why, in its security line).
 pub const UNCOUNTED_REASON: &str = "this hub was not counted under this relay's license: the org root signs it a license seat (root seat, or root renew with the license installed)";
@@ -317,7 +320,7 @@ fn license_problem(p: Option<&Map<String, Value>>) -> Option<String> {
         return Some("root must be an org root node id (n_...)".into());
     }
     let Some(edition) = str_of(p.get("edition")).filter(|e| EDITIONS.contains(e)) else { return Some(format!("edition must be {}", EDITIONS.join(" or "))) };
-    let Some(users) = is_int(p.get("users")).filter(|u| (1..=MAX_USERS).contains(u)) else { return Some(format!("users must be 1 to {MAX_USERS}")) };
+    let Some(users) = is_int(p.get("users")).filter(|u| (1..=ORG_PEOPLE_MAX).contains(u)) else { return Some(format!("users must be 1 to {ORG_PEOPLE_MAX}")) };
     let Some(relays) = is_int(p.get("relays")).filter(|r| (1..=MAX_RELAYS).contains(r)) else { return Some(format!("relays must be 1 to {MAX_RELAYS}")) };
     if edition == "standard" && users > STANDARD_MAX_USERS {
         return Some(format!("a Standard license allows 1 to {STANDARD_MAX_USERS} users; more users need an Enterprise license"));
@@ -995,6 +998,43 @@ mod tests {
             "malformed license: root must be an org root node id (n_...)"
         );
         assert_eq!(err(verify_meet_license(&token(&set("iat", json!(now + 3600))), &roots, &keys, now)), "license is not valid yet");
+    }
+
+    /// SC-1 Q4: a license names 1 to ORG_PEOPLE_MAX people (the measured organization size of one relay), a Standard
+    /// one 1 to 20, on both products.
+    #[test]
+    fn the_people_limit_is_the_measured_organization_size() {
+        use crate::codec::{b64u, stringify};
+        use aws_lc_rs::signature::{Ed25519KeyPair, KeyPair};
+        let pair = Ed25519KeyPair::from_seed_unchecked(&[9u8; 32]).unwrap();
+        let mut spki = vec![0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x03, 0x21, 0x00];
+        spki.extend_from_slice(pair.public_key().as_ref());
+        let Some(PublicKey::Ed25519(dev)) = parse_spki(&spki) else { panic!("the test key is Ed25519") };
+        let keys = LicenseKeys { publisher: None, dev: Some(dev) };
+        let now = 1_800_000_000;
+        let (org_root, meet_root) = (format!("n_{}", "1".repeat(32)), format!("m_{}", "a".repeat(32)));
+        let mint = |edition: &str, users: i64, meet: bool| {
+            let (root, features) = if meet { (meet_root.as_str(), json!(["meet"])) } else { (org_root.as_str(), json!(["relay", "spokes"])) };
+            let p = json!({
+                "v": 2, "typ": LICENSE_TYP, "id": "l_00000000000000d1", "org": "Big Org", "edition": edition, "users": users, "relays": if edition == "standard" { 1 } else { 4 },
+                "root": root, "features": features, "iat": now - 60, "exp": now + 30 * DAY_SEC,
+            });
+            let body = stringify(&p);
+            format!("{}.{}", b64u(body.as_bytes()), b64u(pair.sign(body.as_bytes()).as_ref()))
+        };
+        let meet = |edition: &str, users: i64| verify_meet_license(&mint(edition, users, true), &[meet_root.as_str()], &keys, now).map(|v| v.license.users);
+        let spokes = |edition: &str, users: i64| verify_license(&mint(edition, users, false), &org_root, &keys, now).map(|v| v.license.users);
+        assert!(ORG_PEOPLE_MAX >= 10_000, "never below 10,000 without the sizing table saying so");
+        for edition in ["enterprise", "nonprofit"] {
+            assert_eq!(meet(edition, ORG_PEOPLE_MAX).unwrap(), ORG_PEOPLE_MAX);
+            assert_eq!(spokes(edition, ORG_PEOPLE_MAX).unwrap(), ORG_PEOPLE_MAX);
+            let over = format!("malformed license: users must be 1 to {ORG_PEOPLE_MAX}");
+            assert_eq!(meet(edition, ORG_PEOPLE_MAX + 1).unwrap_err(), over);
+            assert_eq!(spokes(edition, ORG_PEOPLE_MAX + 1).unwrap_err(), over);
+            assert_eq!(meet(edition, 0).unwrap_err(), over);
+        }
+        assert_eq!(meet("standard", 20).unwrap(), 20);
+        assert_eq!(meet("standard", 21).unwrap_err(), "malformed license: a Standard license allows 1 to 20 users; more users need an Enterprise license");
     }
 
     /// A nonprofit license is minted like any other (edition "nonprofit", signed here by a test development key),

@@ -718,7 +718,7 @@ impl State {
         pending.push(inv.clone());
         self.invites.insert(owner.to_string(), pending);
         self.dirty = true;
-        let capable: Vec<String> = self.sessions.values().filter(|s| s.who.principal == owner && self.ph.sessions.contains(&s.session_id)).map(|s| s.session_id.clone()).collect();
+        let capable: Vec<String> = self.sessions_of(owner).filter(|s| self.ph.sessions.contains(&s.session_id)).map(|s| s.session_id.clone()).collect();
         let rows = self.pu_on() && as_obj(self.push_tokens.get(owner)).is_some_and(|d| d.values().filter_map(Value::as_object).any(row_rings));
         let held = self.pu_dnd(owner) || self.nt_call_level(&from, owner, room) == "off";
         if held || (capable.is_empty() && !rows) {
@@ -728,8 +728,10 @@ impl State {
         }
         let shown = with(&inv, obj([("ring_ms_left", Value::from((push::RING_SECONDS * 1000.0) as i64))]));
         let event = Arc::new(with(&shown, obj([("type", Value::from("invite"))])));
-        for s in self.sessions.values_mut().filter(|s| capable.contains(&s.session_id)) {
-            push(&mut s.seq, &mut s.events, &s.bell, &event);
+        for id in &capable {
+            if let Some(s) = self.sessions.get_mut(id) {
+                s.put(&self.plog, &event);
+            }
         }
         self.nt_call(&inv, 0);
         log_info(&format!("phone ring room={room} principal={owner} sessions={} push={}", capable.len(), if rows { "yes" } else { "no" }));
@@ -873,8 +875,10 @@ impl Hub {
     /// Section 5.3 (the hello route, after the hello): the session takes phone calls when its `caps` list `phone`
     /// (unknown caps are ignored); `you.phone_line` and `you.phone_out` for a person with a line, `phone_conference`
     /// when the relay has a conference number; a session without the cap is not shown phone calls' invites.
+    /// SC-1a round 3: TB-1 3.2's `trust_seen` runs in the same take of the hub's lock (the hello's after-steps).
     pub fn phone_hello(&self, who: &Identity, caps: Body, reply: &mut Obj) {
         let mut st = self.st.lock();
+        st.trust_seen(who);
         let Some(cfg) = st.ph.cfg.clone() else { return };
         if who.kind == "captioner" {
             return;
@@ -1230,7 +1234,8 @@ mod tests {
     }
 
     fn inbox(h: &Hub, sid: &str, kind: &str) -> Vec<Obj> {
-        h.st.lock().sessions[sid].events.iter().filter(|e| pj::text_of(&e.event, "type") == kind).map(Queued::answer).collect()
+        let st = h.st.lock();
+        st.sessions[sid].heard(&st.plog).into_iter().filter(|e| pj::text_of(e, "type") == kind).collect()
     }
 
     fn caps(list: Value) -> Obj {
