@@ -10,7 +10,7 @@
 
 import { describe, expect, test } from "bun:test";
 import * as THREE from "three";
-import { applyGait, carriedProps, findGaitRig, footPoint, gaitSpeeds, newGait, sitsNow, stepGait, type GaitRig, type GaitState, type LegChain } from "./kgw_gait.ts";
+import { applyGait, carriedProps, findGaitRig, footPoint, gaitSpeeds, hipMiddle, newGait, sitsNow, stepGait, type GaitRig, type GaitState, type LegChain } from "./kgw_gait.ts";
 
 const G = (p: THREE.Object3D, x: number, y: number, z: number): THREE.Group => {
   const g = new THREE.Group();
@@ -590,12 +590,16 @@ describe("the trunk and a late sit", () => {
     expect(pelvis.rotation.y).toBeCloseTo(0.8, 6);
   });
 
-  test("a biped found standing that sits in its idle pose is caught when the walk starts", () => {
+  test("a biped found standing that sits on its chair in its idle pose is caught when the walk starts; a crouch walks", () => {
     const w = world();
     const rig = findGaitRig(w.fig, 1.75);
     expect(rig.kind).toBe("biped");
     expect(sitsNow(w.fig, rig)).toBe(false);
     w.hipL.rotation.x = -1.45; w.hipR.rotation.x = -1.45; w.kneeL.rotation.x = 1.45;
+    expect(sitsNow(w.fig, rig)).toBe(false); // both thighs forward with nothing under the hips: a crouch
+    const chair = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.8, 0.5), new THREE.MeshBasicMaterial());
+    chair.position.set(0, 0.4, 0); // its seat top at 0.8, just under the hips at 0.9
+    w.fig.add(chair);
     expect(sitsNow(w.fig, rig)).toBe(true);
   });
 });
@@ -625,4 +629,47 @@ test("an upright creature with long flippers over stubby feet walks on its feet 
   for (const s of [1, -1]) { const sh = G(body, s * 0.12, 0.05, 0.08), el = G(sh, 0, -0.06, 0), tip = G(el, 0, -0.05, 0); mesh(tip, 0, 0.02); }
   fig.updateMatrixWorld(true);
   expect(findGaitRig(fig, 0.5).kind).toBe("biped");
+});
+
+test("a quadruped built on a biped rig (forelegs on the spine) walks with the spine at rest when its idle pose rears up", () => {
+  // the Agent Worlds badger: buildBiped turned quadruped, the shoulders moved forward under the chest
+  const fig = new THREE.Group();
+  const body = G(fig, 0, 0, 0), root = G(body, 0, 0.135, 0), spine = G(root, 0, 0, 0);
+  mesh(spine, 0, 0.06);
+  const leg = (p: THREE.Object3D, x: number, z: number): THREE.Group => { const a = G(p, x, 0, z), b = G(a, 0, -0.065, 0), c = G(b, 0, -0.065, 0); mesh(c, 0, 0.01); return a; };
+  leg(spine, 0.07, 0.24); leg(spine, -0.07, 0.24); leg(root, 0.07, 0); leg(root, -0.07, 0);
+  fig.updateMatrixWorld(true);
+  const rig = findGaitRig(fig, 0.2);
+  expect(rig.kind).toBe("quad");
+  if (rig.kind !== "quad") return;
+  expect(rig.trunk).toContain(spine);
+  spine.rotation.x = -0.9; // its idle: up on the hind legs, the forepaws in the air
+  applyGait(rig, { ...newGait(), weight: 1, phase: 0.1 });
+  expect(spine.quaternion.angleTo(new THREE.Quaternion())).toBeLessThan(1e-6);
+});
+
+test("a figure kneeling on one knee in its idle is not taken for a seated rider", () => {
+  const w = world();
+  const rig = findGaitRig(w.fig, 1.75);
+  w.hipL.rotation.x = -1.45; w.kneeL.rotation.x = 1.45; // one thigh forward, the other leg straight down
+  expect(sitsNow(w.fig, rig)).toBe(false);
+});
+
+test("a figure built beside a big prop (a crew member by the jet at its origin) carries the jet, not its own body", () => {
+  const fig = new THREE.Group();
+  const jet = G(fig, 0, 0.3, 0);
+  mesh(jet, 0, 0.3);
+  const body = G(fig, -0.45, 0, 0.3); // the crew member stands beside the jet
+  const w = world();
+  body.add(w.fig);
+  fig.updateMatrixWorld(true);
+  const rig = findGaitRig(fig, 1.75);
+  expect(rig.kind).toBe("biped");
+  jet.visible = false; // the figure shows it only from its first update
+  const props = carriedProps(fig, rig, 1.75);
+  expect(props).toContain(jet);
+  expect(props).not.toContain(body);
+  const mid = hipMiddle(rig, new THREE.Vector3());
+  expect(mid?.x).toBeCloseTo(-0.45, 6);
+  expect(mid?.z).toBeCloseTo(0.3, 6);
 });

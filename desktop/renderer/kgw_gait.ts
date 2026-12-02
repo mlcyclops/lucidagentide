@@ -127,41 +127,72 @@ function rememberLeg(leg: LegChain): void {
 /** A thigh further than this from straight down (rad, about 52 degrees) in the figure's rest pose: it sits. */
 const SEATED = 0.9;
 
-/** Whether either thigh of a pair runs forward rather than down in the figure's current pose (it sits). */
+/** Whether both thighs of a pair run forward rather than down in the figure's current pose (it sits; one thigh
+ *  forward is a kneel or a lunge, which walks). */
 function thighsForward(l: LegChain, r: LegChain, frame: THREE.Matrix4): boolean {
   for (const leg of [l, r]) {
-    if (!leg.knee) continue;
+    if (!leg.knee) return false;
     leg.knee.getWorldPosition(_a).applyMatrix4(frame).sub(leg.hip.getWorldPosition(_b).applyMatrix4(frame));
-    if (_a.lengthSq() > 1e-12 && Math.acos(Math.max(-1, Math.min(1, -_a.y / _a.length()))) > SEATED) return true;
+    if (!(_a.lengthSq() > 1e-12) || Math.acos(Math.max(-1, Math.min(1, -_a.y / _a.length()))) <= SEATED) return false;
   }
-  return false;
+  return true;
 }
 
-/** A biped that has since sat down in its own idle pose (a driver eases into its cart, a gamer into its chair after
- *  the find in the rest pose): call when a walk starts. Allocation-free. */
+/** A biped sitting in its own idle pose (a driver eases into its cart, a gamer into its chair after the find in the
+ *  rest pose): call when each walk starts (a figure that only kneels for a moment of its idle walks the next time).
+ *  Allocation-free. */
 export function sitsNow(root: THREE.Object3D, rig: GaitRig): boolean {
   if (rig.kind !== "biped") return false;
   root.updateMatrixWorld(true);
-  return thighsForward(rig.l, rig.r, figureFrame(root, _frame));
+  return thighsForward(rig.l, rig.r, figureFrame(root, _frame)) && seatUnder(root, rig);
+}
+
+const _sb = new THREE.Box3();
+/** Something the figure sits on (a chair, a cart's seat): a visible solid mesh outside its body (not under the pelvis,
+ *  the nearest joint holding both hips) whose box spans the middle of the hips across the ground and tops out just
+ *  under them. A crouch or a kneel has nothing there, so it walks. Called once as a walk starts. */
+function seatUnder(root: THREE.Object3D, rig: Extract<GaitRig, { kind: "biped" }>): boolean {
+  let body: THREE.Object3D | null = null;
+  for (let n = rig.l.hip.parent; n && n !== root && !body; n = n.parent) if (within(rig.r.hip, n)) body = n;
+  if (!body) return false;
+  const mid = hipMiddle(rig, _lv);
+  if (!mid) return false;
+  const h = rig.height, lo = mid.y - 0.35 * h, hi = mid.y + 0.05 * h;
+  let found = false;
+  root.traverse((o) => {
+    if (found || !(o instanceof THREE.Mesh) || !o.visible || !solid(o) || o === body || within(o, body!)) return;
+    for (let p: THREE.Object3D | null = o; p && p !== root; p = p.parent) if (!p.visible) return;
+    if (!o.geometry.boundingBox) o.geometry.computeBoundingBox();
+    const bb = o.geometry.boundingBox;
+    if (!bb) return;
+    _sb.copy(bb).applyMatrix4(o.matrixWorld);
+    if (mid.x >= _sb.min.x && mid.x <= _sb.max.x && mid.z >= _sb.min.z && mid.z <= _sb.max.z && _sb.max.y >= lo && _sb.max.y <= hi) found = true;
+  });
+  return found;
 }
 
 /** Each trunk joint's rotation while walking: its rest rotation (at the find), the top one turned square. */
 const restQ = new WeakMap<THREE.Object3D, THREE.Quaternion>();
 
-/** The trunk: the figure's own joints that hold every hip (its body, the pelvis), below the root. A figure turns
- *  them as it idles (a reindeer looks about, a figure twists to scan); the gait holds them at rest so the legs swing
- *  along the way it goes. */
+/** The trunk: the figure's own joints between its root and every hip (the pelvis, and for a quadruped built on a
+ *  biped rig the spine its forelegs hang from). A figure turns them as it idles (a reindeer looks about, a figure
+ *  twists to scan, a badger rears up on its hind legs); the gait holds them at rest so all four feet stay down and
+ *  the legs swing along the way it goes. */
 function trunkOf(root: THREE.Object3D, hips: THREE.Object3D[], l: THREE.Object3D, r: THREE.Object3D, frame: THREE.Matrix4): THREE.Object3D[] {
   const out: THREE.Object3D[] = [];
-  for (let n = hips[0]!.parent; n && n !== root; n = n.parent) {
-    if (!hips.every((h) => within(h, n))) continue;
-    out.push(n);
-    restQ.set(n, n.quaternion.clone());
-    remember(n);
+  let top: THREE.Object3D | undefined;
+  for (const h of hips) {
+    for (let n = h.parent; n && n !== root; n = n.parent) {
+      if (out.includes(n)) continue;
+      out.push(n);
+      restQ.set(n, n.quaternion.clone());
+      remember(n);
+    }
   }
+  // the highest of them holding every hip (the body) carries the square turn below
+  for (let n = hips[0]!.parent; n && n !== root; n = n.parent) if (hips.every((h) => within(h, n))) top = n;
   // a body built turned on its root (a reindeer posed three-quarters on): the joint under the root turns square, so
   // the hips' left-right line runs across the way the figure goes
-  const top = out[out.length - 1];
   if (top) {
     l.getWorldPosition(_a).applyMatrix4(frame).sub(r.getWorldPosition(_b).applyMatrix4(frame));
     const yaw = Math.atan2(-_a.z, _a.x);
@@ -367,10 +398,21 @@ export function footPoint(leg: LegChain, out: THREE.Vector3): THREE.Vector3 {
 }
 
 const _pb = new THREE.Box3(), _pc = new THREE.Vector3(), _po = new THREE.Vector3();
-/** What a figure keeps beside it rather than on its body (a chef's stove, a gamer's desk, a bike, a dog on a lead): the
- *  branches of its tree that hold none of the rig's joints and stand away from its middle (their center more than a
- *  quarter of its height out from the figure's origin, across the ground). They would slide along beside a walking
- *  figure, so the scene puts them away while it walks. Allocates (called once per figure). */
+/** The middle of a rig's hips in world space (null for "none"): where the figure stands, which is not always its
+ *  origin (a flight deck crew member stands beside the jet the figure is built around). */
+export function hipMiddle(rig: GaitRig, out: THREE.Vector3): THREE.Vector3 | null {
+  if (rig.kind === "none") return null;
+  const hips = rig.kind === "biped" ? [rig.l.hip, rig.r.hip] : [rig.fl.hip, rig.fr.hip, rig.bl.hip, rig.br.hip];
+  out.set(0, 0, 0);
+  for (const h of hips) out.add(h.getWorldPosition(_c));
+  return out.divideScalar(hips.length);
+}
+
+/** What a figure keeps beside it rather than on its body (a chef's stove, a gamer's desk, a bike, a dog on a lead, a
+ *  crew member's jet): the branches of its tree that hold none of the rig's joints and stand away from its middle
+ *  (their center more than a quarter of its height out, across the ground, from the middle of its hips or shoulders,
+ *  not its origin). They would slide along beside a walking figure, so the scene puts them away while it walks.
+ *  Allocates (called once per figure). */
 export function carriedProps(root: THREE.Object3D, rig: GaitRig, height: number): THREE.Object3D[] {
   // a quadruped's head and tail reach far out from its middle: they are its body, and it carries nothing
   if (rig.kind === "quad") return [];
@@ -384,12 +426,15 @@ export function carriedProps(root: THREE.Object3D, rig: GaitRig, height: number)
   const path = new Set<THREE.Object3D>();
   for (const j of joints) for (let o: THREE.Object3D | null = j; o && o !== root.parent; o = o.parent) path.add(o);
   root.updateMatrixWorld(true);
-  root.getWorldPosition(_po);
+  _po.set(0, 0, 0);
+  for (const j of joints) _po.add(j.getWorldPosition(_c));
+  _po.divideScalar(joints.length);
   const out: THREE.Object3D[] = [];
   const visit = (o: THREE.Object3D): void => {
     for (const c of o.children) {
       if (path.has(c)) { visit(c); continue; }
-      if (!c.visible) continue;
+      // hidden branches count too: a figure may show its prop only from its first update (a crew member's jet);
+      // the scene puts away only what is shown, and shows again only what it put away
       _pb.setFromObject(c);
       if (_pb.isEmpty()) continue;
       _pb.getCenter(_pc);

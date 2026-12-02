@@ -134,7 +134,9 @@ export function routeRoam(w: RoamWorld, x0: number, z0: number, x1: number, z1: 
   `gaitSpeeds`; turning eases at 8 rad/s as now.
 - **Probe** (`probe().avatar`): `{x, y, z, yaw, moving, speed, run, mode, gait: {kind, phase, weight, slip}}` where
   `slip` is the planted foot's mean horizontal speed over the last second of walking divided by the walking speed
-  (0 is perfect; under 0.25 reads as planted).
+  (0 is perfect; under 0.25 reads as planted). The planted foot is the one the gait has in stance (left, or front
+  left, for phases 0.25 to 0.75, else the other), not the lower one: a quadruped's swinging hoof dips below the planted
+  one just before it lands.
 
 ## 4. Proof
 

@@ -80,7 +80,7 @@ import {
   BODY_R, canPlace, hash01, ISLAND, islandShore, LAKE, resolveBody, stepToward, type KgwEgg, type KgwFlow, type KgwForest, type KgwPlace, type KgwSave, type Vec3,
 } from "./kgw_model.ts";
 import type { KgwBox, KgwCabin, KgwCabinStyle, KgwPart, KgwSurfaceKind } from "./kgw_parts.ts";
-import { applyGait, carriedProps, findGaitRig, footPoint, gaitSpeeds, newGait, sitsNow, stepGait, type GaitRig, type LegChain } from "./kgw_gait.ts"; // P-WORLDS.KG15
+import { applyGait, carriedProps, findGaitRig, footPoint, gaitSpeeds, hipMiddle, newGait, sitsNow, stepGait, type GaitRig, type LegChain } from "./kgw_gait.ts"; // P-WORLDS.KG15
 import { groundY, moveRoam, routeRoam, standable, type RoamCircle, type RoamRamp, type RoamWalkway, type RoamWorld } from "./kgw_roam.ts";
 import type { KgwLoadLevel } from "./kgw_load.ts";
 import { createFirePit, type KgwFirePit } from "./kgw_firepit.ts"; // P-WORLDS.KG7 (ADR-0713)
@@ -1157,6 +1157,12 @@ void main() {
   // travel with their durations (a ring; the probe sums the last second of walking)
   const gait = {
     rig: null as GaitRig | null, for: null as KgwFigure | null, st: newGait(), speeds: { walk: 1.6, run: 3.5 }, leaned: false,
+    // the rig and carried props as found; `rig` and `props` are this walk's (a figure sitting when it starts rides)
+    found: null as GaitRig | null, carried: [] as THREE.Object3D[],
+    // where the figure stands against its origin (the middle of its hips, across the ground, in its own frame, world
+    // units): a crew member built beside its jet stands 0.45 m out; on its feet it is placed so that point is the
+    // avatar's position, which it walks, routes and collides by
+    center: new THREE.Vector3(),
     foot: -1, fx: 0, fz: 0, frameDist: 0, frameDt: 0,
     // what the figure keeps beside it (a desk, a bike, a dog): put away while it walks, shown again when it stops
     props: [] as THREE.Object3D[], stowed: [] as THREE.Object3D[],
@@ -1213,7 +1219,9 @@ void main() {
       avatar.group.rotation.y = outdoor.yaw;
       return;
     }
-    avatar.group.position.set(av.x, av.y, av.z);
+    // KG15: the figure's standing point (gait.center) on the avatar's position, its origin set off from it
+    const c = Math.cos(av.yaw), s = Math.sin(av.yaw), cx = gait.center.x, cz = gait.center.z;
+    avatar.group.position.set(av.x - (cx * c + cz * s), av.y, av.z - (cz * c - cx * s));
     avatar.group.rotation.y = av.yaw;
   };
   const avatarHome = (): void => {
@@ -2949,10 +2957,11 @@ void main() {
       if (gait.leaned) { avatar.group.rotation.x = 0; gait.leaned = false; }
       gait.foot = -1;
       stowProps(false);
+      if (gait.found && gait.rig !== gait.found) { gait.rig = gait.found; gait.props = gait.carried; } // the next walk decides again
       return;
     }
-    // the first frame of a walk: a biped that sat down in its own idle pose (a driver in its cart, a gamer in its
-    // chair) rides along without a gait from here on, and keeps what it sits in or at beside it
+    // the first frames of a walk: a biped sitting in its own idle pose (a driver in its cart, a gamer in its chair)
+    // rides along without a gait for this walk, and keeps what it sits in or at beside it
     if (gait.foot === -1 && rig.kind === "biped" && st.weight < 0.25 && sitsNow(avatar.group, rig)) {
       applyGait(rig, { ...st, weight: 0 }); // puts its legs back as the figure posed them
       stowProps(false);
@@ -2968,11 +2977,12 @@ void main() {
       avatar.group.rotation.x = st.lean;
       gait.leaned = true;
     }
-    // the slip: the planted foot (the lower of the pair) and how far it slid since the last frame, while fully walking
+    // the slip: the foot in its stance (the left one, or the front left, from phase 0.25 to 0.75; kgw_gait) and how
+    // far it slid since the last frame, while fully walking. Not "the lower foot": a quadruped's swinging hoof dips
+    // below the planted one just before it lands
     if (rig.kind === "none" || gait.frameDist <= 0 || st.weight < 0.9) { gait.foot = -1; return; }
-    footPoint(legOf(rig, false), footA);
-    footPoint(legOf(rig, true), footB);
-    const foot = footA.y <= footB.y ? 0 : 1, p = foot === 0 ? footA : footB;
+    const foot = st.phase >= 0.25 && st.phase < 0.75 ? 0 : 1, p = footA;
+    footPoint(legOf(rig, foot === 1), p);
     if (foot === gait.foot) {
       slipFoot[slipAt] = Math.hypot(p.x - gait.fx, p.z - gait.fz);
       slipGround[slipAt] = gait.frameDist;
@@ -3397,7 +3407,7 @@ void main() {
       harp.fit = null; harp.atSet = false; harp.standH = 0; // P-WORLDS.KG12: the new figure is measured afresh
       harp.arms = null; harp.armsFor = null; harp.grip = 0; harp.props = []; harp.hidden.length = 0; // P-WORLDS.KG13: and its arms found afresh
       // P-WORLDS.KG15: the gait afresh (its legs found below), the walk's lean and the slip measure with it
-      gait.rig = null; gait.for = null; gait.st = newGait(); gait.leaned = false; gait.foot = -1; gait.props = []; gait.stowed.length = 0;
+      gait.rig = gait.found = null; gait.center.set(0, 0, 0); gait.for = null; gait.st = newGait(); gait.leaned = false; gait.foot = -1; gait.props = gait.carried = []; gait.stowed.length = 0;
       slipAt = 0; slipCount = 0;
       if (!fig) return;
       scene.add(fig.group);
@@ -3409,8 +3419,13 @@ void main() {
       // KG15: its legs, by structure, in the same rest pose (its trunk's rest is what a walk holds it to; one that sits
       // in its idle pose is caught when a walk starts); its walk and run speeds from their length
       fig.group.updateMatrixWorld(true);
-      gait.rig = findGaitRig(fig.group, harp.standH > 0 ? harp.standH : 1);
-      gait.props = carriedProps(fig.group, gait.rig, harp.standH > 0 ? harp.standH : 1); // put away while it walks
+      gait.rig = gait.found = findGaitRig(fig.group, harp.standH > 0 ? harp.standH : 1);
+      gait.props = gait.carried = carriedProps(fig.group, gait.rig, harp.standH > 0 ? harp.standH : 1); // put away while it walks
+      const mid = hipMiddle(gait.rig, gait.center);
+      if (mid) {
+        mid.sub(fig.group.position).setY(0).applyAxisAngle(UP, -fig.group.rotation.y);
+        placeAvatar();
+      } else gait.center.set(0, 0, 0);
       gait.stowed.length = 0;
       gait.for = fig;
       gait.speeds = gaitSpeeds(gait.rig);
@@ -3547,7 +3562,8 @@ void main() {
       }
       // KG15: on its feet in the Grove close by (a walk there just ended): it steps into the seat; else it is put there
       const near = !outdoor && !climb && mode === "grove" && motion && Math.hypot(at.pos[0] - av.x, at.pos[2] - av.z) < 3;
-      settle = near ? { x: av.x, y: av.y, z: av.z, yaw: av.yaw, t: 0 } : null;
+      const from = avatar?.group.position; // where its origin is drawn now (set off from av by gait.center)
+      settle = near && from ? { x: from.x, y: from.y, z: from.z, yaw: av.yaw, t: 0 } : null;
       endClimb(); // P-WORLDS.KG11: going to the fire or the dock ends a climb
       if (mode !== "grove") setModeNow("grove");
       outdoor = { x: at.pos[0], y: at.pos[1], z: at.pos[2], yaw: at.yaw, act: at.act };
@@ -3686,7 +3702,9 @@ void main() {
         // KG15: and its heading, the gait, the ground under it (the floor, the porch, the dock) and the activity set
         avatar: ((fig: KgwFigure | null) => {
           if (!fig) return null;
-          const x = fig.group.position.x, z = fig.group.position.z; // where it is drawn (on a branch, easing into a seat)
+          // where it is drawn (on a branch, easing into a seat): the standing point of the placed figure
+          const yc = Math.cos(fig.group.rotation.y), ys = Math.sin(fig.group.rotation.y);
+          const x = fig.group.position.x + gait.center.x * yc + gait.center.z * ys, z = fig.group.position.z + gait.center.z * yc - gait.center.x * ys;
           const st = gait.st;
           return {
             x, y: fig.group.position.y, z, yaw: outdoor ? outdoor.yaw : av.yaw, moving: av.moving, speed: st.speed, run: st.run, mode,
