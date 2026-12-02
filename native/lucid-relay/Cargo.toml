@@ -71,7 +71,7 @@ webpki-roots = "1"
 
 [dev-dependencies]
 # Tests sign certificates, tokens and passkey answers with fixed P-256 keys; the relay itself only verifies, on AWS-LC.
-p256 = { version = "0.13", features = ["ecdsa"] }
+p256 = { version = "0.14", features = ["ecdsa"] }
 
 [profile.release]
 opt-level = 3
