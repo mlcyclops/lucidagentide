@@ -41,8 +41,9 @@ pub const TOP_FILES: [&str; 9] = ["state.json", "meet-seats.json", "push.secret"
 const MIRRORED_TOP: [&str; 2] = [crate::meet_brand::RELAY_FILES.doc, crate::meet_brand::RELAY_FILES.logo];
 /// The largest brand file a standby takes (the logo is at most 256 KiB, the document far less).
 const BRAND_MAX: u64 = crate::meet_brand::LOGO_MAX as u64;
-/// The folders of the replica set: kept files, custom emoji images and profile photos (meet_photos.rs).
-pub const SET_DIRS: [&str; 3] = ["files", "emoji", "photos"];
+/// The folders of the replica set: kept files, custom emoji images, profile photos (meet_photos.rs) and the state
+/// journal that follows state.json (SC-1a, meet_journal.rs: the standby copies each new segment, not the whole state).
+pub const SET_DIRS: [&str; 4] = ["files", "emoji", "photos", crate::meet_hub::journal::DIR];
 const RELAYS_FILE: &str = "relays.json";
 /// 2.3: the longest replica long-poll; a quiet relay answers this often.
 pub const WAIT_MAX: u64 = 25;

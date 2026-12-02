@@ -879,7 +879,7 @@ impl Hub {
             if left <= 0.0 {
                 return Ok(obj([("admitted", Value::Bool(false)), ("room", Value::from(last.2))]));
             }
-            self.cond.wait_for(&mut st, Duration::from_secs_f64(left));
+            st.wait_for(&self.cond, Duration::from_secs_f64(left));
         }
     }
 
@@ -1182,7 +1182,7 @@ impl Hub {
                 if left <= 0.0 {
                     return Ok(obj([("admitted", Value::Bool(false))]));
                 }
-                self.cond.wait_for(&mut st, Duration::from_secs_f64(left));
+                st.wait_for(&self.cond, Duration::from_secs_f64(left));
             }
         })();
         drop(st);
@@ -1286,7 +1286,7 @@ impl Hub {
             if left <= 0.0 || !st.peers.contains_key(&peer_id) || st.guests.rec.get(&id).map(|r| r.poll) != Some(mine) {
                 break Vec::new();
             }
-            self.cond.wait_for(&mut st, Duration::from_secs_f64(left));
+            st.wait_for(&self.cond, Duration::from_secs_f64(left));
         };
         if let Some(p) = st.peers.get_mut(&peer_id) {
             p.polls -= 1;

@@ -282,7 +282,7 @@ impl State {
                 current,
             });
         }
-        for (key, msgs) in &self.dms {
+        for (key, msgs) in self.dms.iter() {
             let pair: Vec<String> = key.split(' ').map(str::to_string).collect();
             if pair.len() != 2 {
                 continue;

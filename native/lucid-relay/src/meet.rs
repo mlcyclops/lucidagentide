@@ -54,6 +54,24 @@ const IDLE_TIMEOUT: f64 = POLL_WAIT + 35.0;
 /// net.core.somaxconn (4096 on current Linux).
 const LISTEN_BACKLOG: i32 = 4096;
 
+/// SC-1a: the default and the bounds of relay.json `max_connections` (each open connection is a thread). 20,000 holds
+/// 10,000 people with their inbox long-polls, the long-polls of a call for a third of them and the requests in
+/// flight (docs/sizing-sc1a.md).
+pub const MAX_CONNECTIONS: usize = 20_000;
+pub const MAX_CONNECTIONS_MIN: usize = 64;
+pub const MAX_CONNECTIONS_MAX: usize = 1_000_000;
+/// Descriptors kept for everything that is not a Meet connection (state, logs, the other ports, outbound calls).
+const FDS_KEPT: u64 = 1024;
+
+/// The limit in force: relay.json's `max_connections`, and below the open-file limit (`open_files`, None where there
+/// is none to read) with FDS_KEPT left for the rest.
+pub fn connection_cap(max_connections: usize, open_files: Option<u64>) -> usize {
+    match open_files {
+        Some(n) => max_connections.min(n.saturating_sub(FDS_KEPT).max(MAX_CONNECTIONS_MIN as u64) as usize),
+        None => max_connections,
+    }
+}
+
 /// The Meet listener: as `TcpListener::bind` (SO_REUSEADDR on Unix, first resolved address), with `LISTEN_BACKLOG`.
 fn meet_listener(host: &str, port: u16) -> std::io::Result<TcpListener> {
     use std::net::ToSocketAddrs;
@@ -266,6 +284,9 @@ pub struct Settings {
     pub admins: Vec<String>,
     pub history_hours: f64,
     pub mail_days: f64,
+    /// SC-1a: the most connections the Meet port holds at once (each is one thread; every person keeps a long-poll
+    /// open, two in a call). More are closed before their handshake (`accept`).
+    pub max_connections: usize,
     /// Channel and group chat message retention.
     pub channel_days: f64,
     pub signer_url: String,
@@ -416,7 +437,8 @@ pub struct FcmSettings {
     pub credentials_file: String,
 }
 
-const SETTINGS_FIELDS: [&str; 77] = [
+const SETTINGS_FIELDS: [&str; 78] = [
+    "max_connections",
     "guest_verify_url", "guest_rules", "gov_baseline", "gov_domains", "captioner_principal", "web_port", "web_public", "web_cert", "web_key", "web_sso_url", "web_orgs",
     "host", "port", "cert", "key", "client_ca", "crl", "turn_secret_file", "turn_host", "turn_host_public", "turn_ttl", "stun_urls", "state_dir", "admins", "history_hours", "mail_days", "channel_days", "signer_url", "signer_cert",
     "signer_key", "signer_ca", "files_secret_file", "files_base", "console_sources", "files_power", "min_client", "version_exempt", "recording_enabled", "organizations", "file_max_mb", "files_quota_gb", "guest_port",
@@ -459,6 +481,7 @@ impl Default for Settings {
             admins: Vec::new(),
             history_hours: 168.0,
             mail_days: 30.0,
+            max_connections: MAX_CONNECTIONS,
             channel_days: 365.0,
             signer_url: String::new(),
             signer_cert: String::new(),
@@ -720,6 +743,12 @@ impl Settings {
         }
         if let Some(d) = number("mail_days")? {
             s.mail_days = d;
+        }
+        if let Some(n) = number("max_connections")? {
+            if n.fract() != 0.0 || !(MAX_CONNECTIONS_MIN as f64..=MAX_CONNECTIONS_MAX as f64).contains(&n) {
+                return Err(format!("relay settings: max_connections must be a whole number from {MAX_CONNECTIONS_MIN} to {MAX_CONNECTIONS_MAX}"));
+            }
+            s.max_connections = n as usize;
         }
         text("signer_url", &mut s.signer_url)?;
         text("signer_cert", &mut s.signer_cert)?;
@@ -2122,11 +2151,15 @@ fn serve(settings: Settings, config: &str) -> ! {
         crate::meet_tls::set_grace_source(hub.api_grace_source());
     }
     let tls = tls_config(&settings).unwrap_or_else(|e| die(&e));
-    if let Some((before, now)) = raise_open_files() {
+    let open_files = raise_open_files();
+    if let Some((before, now)) = open_files {
         if now != before {
             log_info(&format!("open files: limit raised from {before} to {now}"));
         }
     }
+    // SC-1a: one thread per connection, at most this many at once (the rest are closed before their handshake)
+    let cap = connection_cap(settings.max_connections, open_files.map(|(_, now)| now));
+    log_info(&format!("connections: at most {cap} at once"));
     let listener = meet_listener(&settings.host, settings.port).unwrap_or_else(|e| die(&format!("cannot listen on {}:{}: {e}", settings.host, settings.port)));
     let console = Console::new(&settings, links).unwrap_or_else(|e| die(&e));
     let ring = console.ring.clone();
@@ -2213,7 +2246,7 @@ fn serve(settings: Settings, config: &str) -> ! {
         if settings.signer_url.is_empty() { "none, the issuer's PC signs" } else { &settings.signer_url }
     ));
     let accepting = relay.clone();
-    std::thread::Builder::new().name("relay-accept".into()).spawn(move || accept(accepting, listener)).unwrap_or_else(|e| die(&e.to_string()));
+    std::thread::Builder::new().name("relay-accept".into()).spawn(move || accept(accepting, listener, cap)).unwrap_or_else(|e| die(&e.to_string()));
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap_or_else(|e| die(&e.to_string()));
     runtime.block_on(stop_signal());
     hub.close();
@@ -2257,20 +2290,22 @@ pub(crate) fn quiet_end(e: &std::io::Error) -> bool {
 
 /// The main port's limits (SC-5): far above the guest port's, because every app of an office or a household behind
 /// one NAT address shares that address, each app holds a few connections (long polls, AI-1 r6 sealed requests held up
-/// to 300 s), and one relay serves thousands of people (SC-1a). The relay raises its own file limit at start.
-const MAIN_CONNECTIONS_MAX: usize = 20_000;
+/// to 300 s), and one relay serves thousands of people (SC-1a). The total is relay.json `max_connections` kept below
+/// the open-file limit (`connection_cap`); the relay raises its own file limit at start.
 const MAIN_CONNECTIONS_PER_ADDRESS: usize = 1_024;
 
-/// The main port's accept loop. One thread per connection, but never more than MAIN_CONNECTIONS_MAX at once nor
+/// The main port's accept loop. One thread per connection, but never more than `cap` at once nor
 /// MAIN_CONNECTIONS_PER_ADDRESS from one address (IPv6 by /64): a connection over either is closed at once, before its
 /// handshake; the handshake itself has a deadline (SC-5).
-fn accept(relay: Arc<Relay>, listener: TcpListener) {
-    accept_within(relay, listener, crate::meet_guest_port::Slots::with_limits(MAIN_CONNECTIONS_MAX, MAIN_CONNECTIONS_PER_ADDRESS));
+fn accept(relay: Arc<Relay>, listener: TcpListener, cap: usize) {
+    accept_within(relay, listener, cap, MAIN_CONNECTIONS_PER_ADDRESS);
 }
 
-fn accept_within(relay: Arc<Relay>, listener: TcpListener, slots: crate::meet_guest_port::Slots) {
-    let slots = Arc::new(slots);
+fn accept_within(relay: Arc<Relay>, listener: TcpListener, max: usize, per_address: usize) {
+    let slots = Arc::new(crate::meet_guest_port::Slots::with_limits(max, per_address));
     let mut last_refusal_log = 0.0;
+    let mut last_busy_log = f64::NEG_INFINITY;
+    let mut busy_refused = 0u64;
     for conn in listener.incoming() {
         let tcp = match conn {
             Ok(tcp) => tcp,
@@ -2290,6 +2325,13 @@ fn accept_within(relay: Arc<Relay>, listener: TcpListener, slots: crate::meet_gu
         let Some(slot) = crate::meet_guest_port::Slot::take(&slots, &address_of(&peer)) else {
             relay.refusals.note(&address_of(&peer));
             drop(tcp);
+            // SC-1a: say so once a minute
+            busy_refused += 1;
+            let now = pj::mono();
+            if now - last_busy_log >= 60.0 {
+                last_busy_log = now;
+                log_warn(&format!("connections: at the limit of {max} at once or {per_address} from one address; refused {busy_refused} so far"));
+            }
             continue;
         };
         let r = relay.clone();
@@ -2333,7 +2375,8 @@ fn serve_conn(relay: Arc<Relay>, mut tcp: TcpStream, peer: SocketAddr) {
     let _ = tcp.set_write_timeout(Some(idle));
     let cfg = relay.tls.read().clone();
     let Ok(mut conn) = rustls::ServerConnection::new(cfg) else { return };
-    let until = std::time::Instant::now() + Duration::from_secs_f64(crate::meet_guest_port::HANDSHAKE_TIMEOUT);
+    let started = std::time::Instant::now();
+    let until = started + Duration::from_secs_f64(crate::meet_guest_port::HANDSHAKE_TIMEOUT);
     while conn.is_handshaking() {
         if conn.complete_io(&mut Until(&mut tcp, until)).is_err() {
             relay.refusals.note(&address);
@@ -2341,6 +2384,8 @@ fn serve_conn(relay: Arc<Relay>, mut tcp: TcpStream, peer: SocketAddr) {
         }
     }
     let _ = tcp.set_read_timeout(Some(idle));
+    // SC-1a round 2: the relay's side of a load test (`answered route=tls` lines)
+    crate::meet_hub::lock::answered(crate::meet_hub::lock::TLS, started.elapsed());
     let der = conn.peer_certificates().and_then(|c| c.first()).map(|c| c.to_vec());
     let chain = conn.peer_certificates().map(|c| chain_pem_of(c.iter().skip(1).map(|d| d.as_ref()))).unwrap_or_default();
     let mut reader = BufReader::new(Tls::new(conn, tcp));
@@ -2513,6 +2558,10 @@ fn one_request(relay: &Arc<Relay>, reader: &mut BufReader<Tls>, address: &str, d
         return Ok(false);
     }
     let (path, query) = head.path_query();
+    // SC-1a round 2: the hub lock's times of this request count under its route, and so does its answer's time
+    let route = crate::meet_hub::lock::route_of(&path);
+    let _route = crate::meet_hub::lock::route_scope(route);
+    let _answered = crate::meet_hub::lock::answer_timer(route);
     let mut ctx = Ctx {
         relay,
         address: address.to_string(),
@@ -2528,9 +2577,14 @@ fn one_request(relay: &Arc<Relay>, reader: &mut BufReader<Tls>, address: &str, d
         raw: None,
         web: None,
         preset: None,
+        pre: None,
     };
+    // SC-1a round 2: the hub's checks before the route, in one take of its lock (`Hub::precheck`)
+    if path != "/healthz" {
+        ctx.pre = Some(relay.hub.precheck(der));
+    }
     // DOD-1 1: a relay whose `government` differs from its signer policy's serves nothing but /healthz until fixed
-    let answer = if path != "/healthz" && relay.hub.pc_government_mismatch() {
+    let answer = if ctx.pre.as_ref().is_some_and(|p| p.gov_mismatch) {
         Some((503, crate::meet_json::obj([("error", Value::from(crate::meet_tls::GOV_MISMATCH_WORDS))])))
     } else {
         crate::meet_routes::dispatch(&mut ctx, &head.method)
@@ -2548,6 +2602,7 @@ fn one_request(relay: &Arc<Relay>, reader: &mut BufReader<Tls>, address: &str, d
         let keep = match raw {
             Raw::File(file) => send_file(reader.get_mut(), file, &path, der),
             Raw::Bytes(headers, body) => send_bytes(reader.get_mut(), &headers, &body, &path, der),
+            Raw::Held(headers, body, _permit) => send_bytes(reader.get_mut(), &headers, &body, &path, der),
         };
         log_debug(&format!("{address} \"{requestline}\" {status} -"));
         return Ok(keep && !close);
@@ -2671,6 +2726,8 @@ const FILE_SEND: usize = 64 * 1024;
 pub enum Raw {
     File(RawFile),
     Bytes(Vec<(&'static str, String)>, Vec<u8>),
+    /// SC-1a: bytes sent while holding room among the hello answers being written (dropped once they are).
+    Held(Vec<(&'static str, String)>, Vec<u8>, crate::meet_hub::HelloPermit),
 }
 
 /// The part of an open file a raw answer sends (`GET /v1/files/get`).
@@ -2766,6 +2823,8 @@ pub struct Ctx<'a> {
     /// WA-1 web port: the session's identity (no client certificate) and the body read already for its checks.
     pub web: Option<Identity>,
     pub preset: Option<Obj>,
+    /// SC-1a round 2: the hub's checks read at the start of the request (`Hub::precheck`; none on the web port).
+    pub pre: Option<crate::meet_hub::Pre>,
 }
 
 impl<'a> Ctx<'a> {
@@ -2787,6 +2846,7 @@ impl<'a> Ctx<'a> {
             raw: None,
             web: Some(who),
             preset,
+            pre: None,
         }
     }
 }
@@ -2803,7 +2863,8 @@ impl Ctx<'_> {
             return Ok(w.clone());
         }
         let mut who = identity_from_cert(self.der)?;
-        if !who.serial.is_empty() && self.relay.hub.is_denied(&who.serial) {
+        let denied = || self.pre.as_ref().and_then(|p| p.denied(&who.serial)).unwrap_or_else(|| self.relay.hub.is_denied(&who.serial));
+        if !who.serial.is_empty() && denied() {
             return forbidden("this certificate was revoked");
         }
         // AC-1 4.9: a device blocked by the console's admins (never a revocation)
@@ -2886,7 +2947,7 @@ impl Ctx<'_> {
     pub fn gate(&self, who: &Identity, client_given: Option<&Value>, peer: &str, session: &str) -> R<()> {
         let c = match client_given {
             Some(c) => client(Some(c)),
-            None => match self.relay.hub.client_of(who, peer, session) {
+            None => match self.pre.as_ref().and_then(|p| p.client_of(who, peer, session)).unwrap_or_else(|| self.relay.hub.client_of(who, peer, session)) {
                 None => return Ok(()),
                 Some(c) => client(Some(&Value::Object(c))),
             },
@@ -3047,8 +3108,8 @@ mod tests {
         let relay = test_relay(Settings::default());
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let at = listener.local_addr().unwrap();
-        // the guest port's small limits, so the cap is reached with few sockets (the main port's own are far larger)
-        std::thread::spawn(move || accept_within(relay, listener, crate::meet_guest_port::Slots::default()));
+        // the guest port's small per-address limit, so the cap is reached with few sockets (the main port's is far larger)
+        std::thread::spawn(move || accept_within(relay, listener, MAX_CONNECTIONS, crate::meet_guest_port::CONNECTIONS_PER_ADDRESS));
         let closed = |s: &mut TcpStream| {
             let mut b = [0u8; 1];
             match s.read(&mut b) {
@@ -3259,6 +3320,52 @@ mod tests {
         assert!(!Settings::default().fleet_pki);
         std::fs::write(&file, r#"{"fleet_pki": "yes"}"#).unwrap();
         assert_eq!(Settings::load(&path(&file)).unwrap_err(), "relay settings: fleet_pki must be true or false");
+    }
+
+    /// SC-1a: `max_connections` (default 20,000; 64 to 1,000,000), kept below the open-file limit.
+    #[test]
+    fn sc1a_max_connections_setting() {
+        let d = dir("settings-conns");
+        let file = d.join("relay.json");
+        assert_eq!(Settings::default().max_connections, MAX_CONNECTIONS);
+        std::fs::write(&file, r#"{"max_connections": 5000}"#).unwrap();
+        assert_eq!(Settings::load(&path(&file)).unwrap().max_connections, 5000);
+        for bad in ["63", "1000001", "100.5", "\"many\""] {
+            std::fs::write(&file, format!("{{\"max_connections\": {bad}}}")).unwrap();
+            assert!(Settings::load(&path(&file)).unwrap_err().contains("max_connections"), "{bad}");
+        }
+        assert_eq!(connection_cap(20_000, None), 20_000);
+        assert_eq!(connection_cap(20_000, Some(1_048_576)), 20_000);
+        assert_eq!(connection_cap(20_000, Some(8192)), 8192 - 1024);
+        assert_eq!(connection_cap(20_000, Some(1024)), MAX_CONNECTIONS_MIN);
+    }
+
+    /// SC-1a: the main port holds `max` connections at once (all from one address here, under its per-address limit);
+    /// one more is closed before its handshake, and once one of them ends a new one is served again.
+    #[test]
+    fn sc1a_the_connection_cap_closes_the_one_over_it() {
+        let relay = test_relay(Settings::default());
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let at = listener.local_addr().unwrap();
+        std::thread::spawn(move || accept_within(relay, listener, 3, MAIN_CONNECTIONS_PER_ADDRESS));
+        let closed = |s: &mut TcpStream| {
+            s.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+            let mut b = [0u8; 1];
+            match s.read(&mut b) {
+                Ok(0) => true,
+                Ok(_) => false,
+                Err(e) => !matches!(e.kind(), std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock),
+            }
+        };
+        let mut held: Vec<TcpStream> = (0..3).map(|_| TcpStream::connect(at).unwrap()).collect();
+        std::thread::sleep(Duration::from_millis(300));
+        let mut extra = TcpStream::connect(at).unwrap();
+        assert!(closed(&mut extra), "the fourth is closed at once");
+        assert!(!closed(&mut held[0]), "the three held stay open, waiting for their handshake");
+        drop(held.pop());
+        std::thread::sleep(Duration::from_millis(500));
+        let mut again = TcpStream::connect(at).unwrap();
+        assert!(!closed(&mut again), "a freed slot serves a new connection");
     }
 
     /// MR-1 2.1: `cluster` is optional, checked key by key; unknown keys refuse the start, and it needs a state folder.

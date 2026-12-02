@@ -756,18 +756,7 @@ impl Hub {
     /// DOD-1 1: relay.json `government` differs from the signer policy held; `government.mismatch` is logged when
     /// it starts (and the end when it is fixed).
     pub fn pc_government_mismatch(&self) -> bool {
-        let mut st = self.st.lock();
-        let policy = st.pc_signer_policy();
-        let mismatch = crate::meet_tls::government_mismatch(st.pc.government, policy.as_ref());
-        if mismatch != st.pc.mismatch_logged {
-            st.pc.mismatch_logged = mismatch;
-            if mismatch {
-                log_warn(&format!("{}: relay.json government={} differs from the signer policy; refusing to serve until fixed", crate::meet_tls::GOV_MISMATCH, st.pc.government));
-            } else {
-                log_warn(&format!("{}: fixed, serving again", crate::meet_tls::GOV_MISMATCH));
-            }
-        }
-        mismatch
+        self.st.lock().pc_government_mismatch()
     }
 
     /// DOD-1 12a: the root-signed signer policy this relay holds (null without one), for the console's banner.
@@ -862,6 +851,27 @@ impl State {
 
     fn pc_signer_policy(&mut self) -> Option<Obj> {
         self.pc_part().get("signer_policy").and_then(Value::as_object).cloned()
+    }
+
+    /// DOD-1 1: relay.json `government` differs from the signer policy held; `government.mismatch` is logged when
+    /// it starts (and the end when it is fixed).
+    pub(crate) fn pc_government_mismatch(&mut self) -> bool {
+        let government = self.pc.government;
+        let mismatch = crate::meet_tls::government_mismatch(government, self.pc_part().get("signer_policy").and_then(Value::as_object));
+        if mismatch != self.pc.mismatch_logged {
+            self.pc.mismatch_logged = mismatch;
+            if mismatch {
+                log_warn(&format!("{}: relay.json government={government} differs from the signer policy; refusing to serve until fixed", crate::meet_tls::GOV_MISMATCH));
+            } else {
+                log_warn(&format!("{}: fixed, serving again", crate::meet_tls::GOV_MISMATCH));
+            }
+        }
+        mismatch
+    }
+
+    /// Any suspension or status time is held (the route gate reads the caller's name only then).
+    pub(crate) fn pc_pausing(&mut self) -> bool {
+        !self.pc_map("suspended").is_empty() || !self.pc_map("stale").is_empty()
     }
 
     /// Every principal with a live session.
@@ -1816,7 +1826,7 @@ impl State {
         for (id, who) in archives {
             if !pair.contains(&who.principal) && self.pc_archive_reads(&who, &pair) {
                 if let Some(s) = self.sessions.get_mut(&id) {
-                    push(&mut s.seq, &mut s.events, &s.bell, &told);
+                    s.put(&self.plog, &told);
                 }
             }
         }
@@ -2400,8 +2410,7 @@ impl Hub {
 
     /// Any suspension or status time is held (the route gate reads the caller's name only then).
     pub fn pc_pausing(&self) -> bool {
-        let mut st = self.st.lock();
-        !st.pc_map("suspended").is_empty() || !st.pc_map("stale").is_empty()
+        self.st.lock().pc_pausing()
     }
 
     /// `id_take_lowering`: a signed lowering or its cancel (from the signer) through the store's own branch.
@@ -3096,25 +3105,14 @@ impl Hub {
         }
         let org = who.orgs.first().cloned().unwrap_or_default();
         let mut st = self.st.lock();
-        let old: Vec<String> = st.sessions.values().filter(|s| s.who.principal == who.principal && s.who.device == who.device).map(|s| s.session_id.clone()).collect();
+        let old: Vec<String> = st.sessions_of(&who.principal).filter(|s| s.who.device == who.device).map(|s| s.session_id.clone()).collect();
         for id in old {
             st.end_session(&id, "replaced", false);
         }
-        let session = Session {
-            session_id: pj::token_urlsafe(12),
-            who: who.clone(),
-            since: pj::now(),
-            last_seen: pj::mono(),
-            seq: 0,
-            events: VecDeque::new(),
-            bell: Default::default(),
-            address: address.to_string(),
-            client: obj([("app", Value::from("service"))]),
-            waiters: 0,
-            active: true,
-        };
+        // a service hears no presence (SC-1a, meet_fanout.rs)
+        let session = Session::open(who, address, obj([("app", Value::from("service"))]), true, 0);
         let sid = session.session_id.clone();
-        st.sessions.insert(sid.clone(), session);
+        st.add_session(session);
         let hello = st.pc_hello();
         let reply = obj([
             ("principal", Value::from(who.principal.clone())),
@@ -3149,13 +3147,11 @@ impl Hub {
             return forbidden(APPS_ONLY);
         }
         let mark = m::number(seq, "seq")?.trunc() as i64;
-        let mut st = self.st.lock();
+        let st = self.st.lock();
         st.session(session, who)?;
-        let s = st.sessions.get_mut(session).expect("session");
-        s.last_seen = pj::mono();
-        while s.events.front().map(|e| e.seq <= mark).unwrap_or(false) {
-            s.events.pop_front();
-        }
+        let s = &st.sessions[session];
+        s.mailbox.touch();
+        s.mailbox.drop_through(mark);
         Ok(obj([("ok", Value::Bool(true))]))
     }
 
@@ -3579,6 +3575,8 @@ impl Hub {
             let entry = if *on { Value::Object(obj([("id", Value::from(org.clone())), ("label", Value::from(label))])) } else { Value::Null };
             st.org_edits.insert(principal.clone(), entry);
             st.dirty = true;
+            // SC-1a: no presence event carries this change; hello's shared people lists are made again
+            st.people_changed();
         }
         log_info(&format!("sso_org_member principal={principal} org={org} on={}", if *on { "True" } else { "False" }));
         Ok(obj([("ok", Value::Bool(true))]))

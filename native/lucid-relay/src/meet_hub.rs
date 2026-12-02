@@ -11,12 +11,12 @@ use crate::meet_json::{self as pj, f, obj, with, Obj};
 use crate::meet_tls::{SignerClient, SignerErr};
 use crate::meet_x509::{pem_blocks, Cert, Csr};
 use indexmap::IndexMap;
-use parking_lot::{Condvar, Mutex};
+use parking_lot::{Condvar, Mutex, RwLock};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::Write;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -98,12 +98,25 @@ pub mod contact;
 // Profile photos (contract A): people's pictures, kept in state_dir/photos, named in hello and the `person` event.
 #[path = "meet_photos.rs"]
 pub mod photos;
+// SC-1a (docs/capacity/contract-sc1-scale-out.md section 9): the presence fan-out, the per-person index of live
+// peers and sessions, and hello's shared people list.
+#[path = "meet_fanout.rs"]
+mod fanout;
+pub use fanout::{hello_permit, Hello, HelloPermit};
+// SC-1a: state.json as a snapshot plus a journal of what changed since (incremental, crash-safe saves).
+#[path = "meet_journal.rs"]
+pub mod journal;
+// SC-1a round 2: the hub lock, timed per route (`lock` log lines).
+#[path = "meet_lock.rs"]
+pub mod lock;
 
 pub const PEER_TIMEOUT: f64 = 40.0;
 pub const SESSION_TIMEOUT: f64 = 40.0;
 /// PR-1 1.2: a push-registered person whose device was seen within this many days shows away (mobile).
 pub const PRESENCE_MOBILE_DAYS: f64 = 7.0;
 const ACTIVE_ERROR: &str = "active must be true or false";
+/// A presence session the relay does not hold (410).
+const NOT_CONNECTED: &str = "not connected (the relay ended this session); say hello again";
 const CHAT_KEEP: usize = 200;
 const QUEUE_KEEP: usize = 500;
 const PEER_MAX_PER_ROOM: usize = 8;
@@ -435,16 +448,13 @@ pub struct Session {
     pub session_id: String,
     pub who: Identity,
     pub since: f64,
-    pub last_seen: f64,
-    seq: i64,
-    events: VecDeque<Queued>,
-    /// Rung (under the hub's lock) when `events` grows or the session ends: its own inbox polls wait on it.
-    bell: Arc<Condvar>,
     pub address: String,
     pub client: Obj,
-    waiters: i64,
     /// PR-1 1.1: the person is using this device (hello `active`, `/v1/activity`).
     pub active: bool,
+    /// SC-1a round 2 (meet_fanout.rs): its queue, presence cursor, waiting polls and last-seen time, behind their own
+    /// lock, so its inbox polls run without the hub's lock.
+    mailbox: Arc<fanout::Mailbox>,
 }
 
 /// The NT-1 release of the apps: a session of an older `hub` or `ios` app is not told of an invitation that does
@@ -476,6 +486,104 @@ impl Queued {
         let mut e = Obj::clone(&self.event);
         e.insert("seq".into(), Value::from(self.seq));
         e
+    }
+
+    /// `answer()` as `pj::dumps` writes it, straight from the shared event: SC-1a round 2, a poll copied every event
+    /// it answered (about a fifth of the relay's CPU at 3,000 people).
+    fn write_answer(&self, out: &mut String) {
+        use std::fmt::Write as _;
+        out.push('{');
+        let mut seq_written = false;
+        for (i, (k, v)) in self.event.iter().enumerate() {
+            if i > 0 {
+                out.push_str(", ");
+            }
+            pj::string_text(k, true, out);
+            out.push_str(": ");
+            if k == "seq" {
+                let _ = write!(out, "{}", self.seq);
+                seq_written = true;
+            } else {
+                pj::dumps_into(v, out);
+            }
+        }
+        if !seq_written {
+            if !self.event.is_empty() {
+                out.push_str(", ");
+            }
+            let _ = write!(out, "\"seq\": {}", self.seq);
+        }
+        out.push('}');
+    }
+}
+
+/// What a poll found: its answer `{"events": [...]}` as a value (`value`) or as the text `pj::dumps` makes of it
+/// (`text`, written from the shared events without copying them).
+pub struct Polled(Found);
+
+enum Found {
+    Queued(Vec<Queued>),
+    /// A room poll of a peer moved to a breakout: the move notice alone, as it was made.
+    Moved(Obj),
+}
+
+impl Polled {
+    pub fn value(&self) -> Obj {
+        match &self.0 {
+            Found::Queued(found) => obj([("events", answers(found))]),
+            Found::Moved(event) => obj([("events", Value::Array(vec![Value::Object(event.clone())]))]),
+        }
+    }
+
+    pub fn text(&self) -> String {
+        let Found::Queued(found) = &self.0 else { return pj::dumps(&Value::Object(self.value())) };
+        let mut out = String::with_capacity(16 + 256 * found.len());
+        out.push_str("{\"events\": [");
+        for (i, q) in found.iter().enumerate() {
+            if i > 0 {
+                out.push_str(", ");
+            }
+            q.write_answer(&mut out);
+        }
+        out.push_str("]}");
+        out
+    }
+}
+
+/// SC-1a round 2 (`Hub::precheck`): the hub's answers to the checks before a route, read at the start of a request.
+pub struct Pre {
+    pub gov_mismatch: bool,
+    pub pausing: bool,
+    /// The caller's certificate serial (as `m::serial` writes it; "" without a readable certificate) and whether it
+    /// is denied.
+    serial: String,
+    denied: bool,
+    principal: String,
+    /// The caller's peers, then its sessions, in the hub's order: (id, is a session, device, client).
+    seats: Vec<(String, bool, String, Obj)>,
+}
+
+impl Pre {
+    /// `Hub::is_denied(serial)` as the request started; None for another certificate's serial.
+    pub fn denied(&self, serial: &str) -> Option<bool> {
+        let s = m::serial(serial);
+        if s.is_empty() {
+            Some(false)
+        } else {
+            (s == self.serial).then_some(self.denied)
+        }
+    }
+
+    /// `Hub::client_of(who, peer, session)` as the request started; None when `who` is not this request's caller.
+    pub fn client_of(&self, who: &Identity, peer: &str, session: &str) -> Option<Option<Obj>> {
+        if self.principal.is_empty() || who.principal != self.principal {
+            return None;
+        }
+        if !peer.is_empty() || !session.is_empty() {
+            let (id, is_session) = if !peer.is_empty() { (peer, false) } else { (session, true) };
+            return Some(self.seats.iter().find(|s| s.1 == is_session && s.0 == id).map(|s| s.3.clone()));
+        }
+        Some(Some(self.seats.iter().find(|s| s.2 == who.device).map(|s| s.3.clone()).unwrap_or_default()))
     }
 }
 
@@ -560,11 +668,13 @@ pub struct State {
     pub sessions: IndexMap<String, Session>,
     pub alerts: Vec<Obj>,
     admins: Vec<String>,
-    pub directory: Obj,
-    dms: Lines,
-    read: Obj,
-    invites: Lines,
-    rooms: Lines,
+    /// SC-1a round 3: `directory`, `read` and `receipts` know which people's entries changed since the last save.
+    pub directory: journal::KeptObj,
+    /// The conversation sections know which conversations changed since the last save (SC-1a, meet_journal.rs).
+    dms: journal::Kept,
+    read: journal::KeptObj,
+    invites: journal::Kept,
+    rooms: journal::Kept,
     left: Obj,
     renewals: Obj,
     renewed: Obj,
@@ -598,7 +708,7 @@ pub struct State {
     /// principal -> {state, text}.
     statuses: Obj,
     /// reader -> {other: ts}: the read marks the reader lets the other person see (DM read receipts).
-    receipts: Obj,
+    receipts: journal::KeptObj,
     /// In memory: room -> its stage {host, presenter, grant, requests, hands}, from the first join until the room is
     /// empty.
     stages: HashMap<String, Obj>,
@@ -610,7 +720,7 @@ pub struct State {
     /// channel id -> {id, kind, name, topic, created_by, members, created, archived, last}.
     channels: Obj,
     /// channel id -> [message].
-    channel_msgs: Lines,
+    channel_msgs: journal::Kept,
     /// reader -> {channel id: ts}.
     channel_read: Obj,
     /// relay.json `channel_days` in seconds: channel and group chat message retention.
@@ -679,6 +789,15 @@ pub struct State {
     /// In memory: where profile photos live (state_dir/photos), or the photos without a state folder (persisted
     /// state: ext["photos"]).
     photos: photos::Photos,
+    /// In memory, SC-1a: the `presence` and `person` events every session that sees people hears (meet_fanout.rs);
+    /// round 2: behind its own lock, shared with the hub's polls.
+    plog: Arc<fanout::SharedLog>,
+    /// In memory, SC-1a round 2: every session's mailbox by id, shared with the hub's polls (meet_fanout.rs).
+    mailboxes: Arc<fanout::Mailboxes>,
+    /// In memory, SC-1a: principal -> its live peers and sessions, in the hub's order.
+    live: HashMap<String, fanout::Live>,
+    /// In memory, SC-1a: hello's people and online lists, shared by the hellos of a short while.
+    people: fanout::PeopleCache,
 }
 
 /// _empty_stage. `spotlight`: the peer everyone sees large ("" for none); `cohosts`: the co-organizers' principals.
@@ -922,11 +1041,16 @@ impl State {
         }
     }
 
+    /// One event to every session of these people (each session once), found through the per-person index.
     fn tell(&mut self, principals: &[String], event: &Obj, skip: Option<&str>) {
+        let ids = self.session_ids_of_all(principals);
         let mut one = None;
-        for s in self.sessions.values_mut() {
-            if Some(s.session_id.as_str()) != skip && principals.contains(&s.who.principal) {
-                push(&mut s.seq, &mut s.events, &s.bell, shared(&mut one, event));
+        for id in ids {
+            if Some(id.as_str()) == skip {
+                continue;
+            }
+            if let Some(s) = self.sessions.get_mut(&id) {
+                s.put(&self.plog, shared(&mut one, event));
             }
         }
     }
@@ -938,9 +1062,9 @@ impl State {
 
     fn tell_device(&mut self, principal: &str, device: &str, event: &Obj) {
         let mut one = None;
-        for s in self.sessions.values_mut() {
-            if s.who.principal == principal && s.who.device == device {
-                push(&mut s.seq, &mut s.events, &s.bell, shared(&mut one, event));
+        for id in self.session_ids_of(principal) {
+            if let Some(s) = self.sessions.get_mut(&id).filter(|s| s.who.device == device) {
+                s.put(&self.plog, shared(&mut one, event));
             }
         }
     }
@@ -1027,8 +1151,8 @@ impl State {
         ])
     }
 
-    /// _tell_presence: a `presence` event about this person to every session (their status or organization
-    /// changed).
+    /// _tell_presence: a `presence` event about this person to every session that sees people (their status or
+    /// organization changed), through the presence log (meet_fanout.rs).
     fn tell_presence(&mut self, principal: &str) {
         self.tell_presence_at(principal, wall_ms());
     }
@@ -1044,9 +1168,7 @@ impl State {
         };
         let state = self.pstate_at(principal, now);
         let event = Arc::new(self.presence_event(principal, &name, &state));
-        for s in self.sessions.values_mut() {
-            push(&mut s.seq, &mut s.events, &s.bell, &event);
-        }
+        self.plog.publish(event);
         self.pr_note(principal, &state.5, now as f64 / 1000.0);
     }
 
@@ -1231,7 +1353,12 @@ impl State {
         if !devices.is_empty() {
             entry.insert("devices".into(), Value::Object(devices));
         }
-        let changed = self.directory.get(&who.principal).and_then(Value::as_object).is_none_or(|old| !same_but_seen(old, &entry));
+        let old = self.directory.get(&who.principal).and_then(Value::as_object);
+        let changed = old.is_none_or(|old| !same_but_seen(old, &entry));
+        // SC-1a: a new person reaches hello's shared people lists through their presence event; a rename does not
+        if old.is_some_and(|old| old.get("name") != entry.get("name")) {
+            self.people_changed();
+        }
         self.directory.insert(who.principal.clone(), Value::Object(entry));
         self.stamp_seen(&who.principal, &["", who.device.as_str()], now, changed);
     }
@@ -1268,7 +1395,7 @@ impl State {
 
     /// _devices: one entry per live device of this person, sorted by label then id.
     fn devices(&self, principal: &str) -> Vec<(String, String, String)> {
-        Self::devices_from(self.peers.values().filter(|p| p.who.principal == principal), self.sessions.values().filter(|s| s.who.principal == principal))
+        Self::devices_from(self.peers_of(principal), self.sessions_of(principal))
     }
 
     /// `devices` from the person's own peers and sessions, in the hub's order (a scan, or a PeopleIndex).
@@ -1302,10 +1429,10 @@ impl State {
         let devices = self.devices(principal);
         let (presence, mobile) = self.presence_of_at(principal, now as f64 / 1000.0);
         let view = self.presence_view(principal, now);
-        if let Some(p) = self.peers.values().find(|p| p.who.principal == principal) {
+        if let Some(p) = self.peers_of(principal).next() {
             return (true, p.room.clone(), devices, presence, mobile, view);
         }
-        if self.sessions.values().any(|s| s.who.principal == principal) {
+        if self.sessions_of(principal).next().is_some() {
             return (true, String::new(), devices, presence, mobile, view);
         }
         (false, String::new(), devices, presence, mobile, view)
@@ -1318,7 +1445,7 @@ impl State {
 
     /// `presence_of` at `now` (wall seconds).
     fn presence_of_at(&self, principal: &str, now: f64) -> (&'static str, bool) {
-        self.presence_from(principal, now, self.peers.values().filter(|p| p.who.principal == principal), self.sessions.values().filter(|s| s.who.principal == principal))
+        self.presence_from(principal, now, self.peers_of(principal), self.sessions_of(principal))
     }
 
     /// `presence_of_at` from the person's own peers and sessions (a scan, or a PeopleIndex).
@@ -1369,7 +1496,7 @@ impl State {
         let ran_out: Vec<String> = self
             .push_tokens
             .keys()
-            .filter(|p| !self.peers.values().any(|x| x.who.principal == **p) && !self.sessions.values().any(|s| s.who.principal == **p))
+            .filter(|p| !self.live.contains_key(p.as_str()))
             .filter(|p| {
                 let seen = self.mobile_seen(p);
                 seen >= from && seen < to
@@ -1396,9 +1523,7 @@ impl State {
             }
         }
         let event = Arc::new(self.presence_event(&who.principal, &who.name, &after));
-        for s in self.sessions.values_mut() {
-            push(&mut s.seq, &mut s.events, &s.bell, &event);
-        }
+        self.plog.publish(event);
         self.pr_note(&who.principal, &after.5, pj::now());
     }
 
@@ -1419,18 +1544,17 @@ impl State {
         }
         let proof = self.proven_session(who, proof);
         let now = pj::mono();
-        let others: Vec<(String, String, f64, String)> = self
-            .sessions
-            .values()
-            .map(|s| (s.who.principal.clone(), s.who.device.clone(), s.last_seen, if !proof.is_empty() && s.session_id == proof { String::new() } else { s.address.clone() }))
-            .chain(self.peers.values().map(|p| (p.who.principal.clone(), p.who.device.clone(), p.last_seen, if !proof.is_empty() && p.session == proof { String::new() } else { p.address.clone() })))
+        // only this person's own sessions, then peers (the per-person index), in the hub's order
+        let others: Vec<(String, f64, String, String)> = self
+            .sessions_of(&who.principal)
+            .map(|s| (s.who.device.clone(), s.seen(), if !proof.is_empty() && s.session_id == proof { String::new() } else { s.address.clone() }, s.who.device_label.clone()))
+            .chain(self.peers_of(&who.principal).map(|p| (p.who.device.clone(), p.last_seen, if !proof.is_empty() && p.session == proof { String::new() } else { p.address.clone() }, p.who.device_label.clone())))
             .collect();
-        let labels: Vec<String> = self.sessions.values().map(|s| s.who.device_label.clone()).chain(self.peers.values().map(|p| p.who.device_label.clone())).collect();
-        for (i, (p, d, last, addr)) in others.iter().enumerate() {
-            if *p != who.principal || *d != who.device || addr.is_empty() || addr == address || now - last > CONFLICT_WINDOW {
+        for (d, last, addr, seen_label) in others.iter() {
+            if *d != who.device || addr.is_empty() || addr == address || now - last > CONFLICT_WINDOW {
                 continue;
             }
-            let label = if who.device_label.is_empty() { labels[i].clone() } else { who.device_label.clone() };
+            let label = if who.device_label.is_empty() { seen_label.clone() } else { who.device_label.clone() };
             let event = obj([
                 ("type", Value::from("device_conflict")),
                 ("principal", Value::from(who.principal.clone())),
@@ -1599,6 +1723,7 @@ impl State {
             self.set_recording(id, false, false);
         }
         let Some(mut peer) = self.peers.shift_remove(id) else { return };
+        self.unindex(&peer.who.principal, id, false);
         if peer.polls > 0 {
             self.gone.insert(id.to_string(), GoneQueue { events: std::mem::take(&mut peer.events), waiters: peer.polls });
         }
@@ -1653,12 +1778,10 @@ impl State {
     fn end_session(&mut self, id: &str, why: &str, announce: bool) {
         let Some(s) = self.sessions.get(id) else { return };
         let before = self.pstate(&s.who.principal.clone());
-        let Some(mut s) = self.sessions.shift_remove(id) else { return };
-        if s.waiters > 0 {
-            self.gone.insert(id.to_string(), GoneQueue { events: std::mem::take(&mut s.events), waiters: s.waiters });
-        }
-        // its polls answer from `gone` now
-        s.bell.notify_all();
+        let Some(s) = self.sessions.shift_remove(id) else { return };
+        self.unindex(&s.who.principal, id, true);
+        // its waiting polls answer its final queue: its own events and the presence it took or had still to take
+        self.close_mailbox(&s);
         self.touch_device(&s.who);
         if announce {
             self.announce(&s.who, &before);
@@ -1683,7 +1806,7 @@ impl State {
             return Ok(());
         }
         match self.sessions.get(id) {
-            None => Err(E::Gone("not connected (the relay ended this session); say hello again".into())),
+            None => Err(E::Gone(NOT_CONNECTED.into())),
             Some(s) if s.who.principal != who.principal => forbidden("that session belongs to someone else"),
             Some(_) => Ok(()),
         }
@@ -1714,7 +1837,9 @@ impl State {
     fn unread(&self, principal: &str) -> Obj {
         let marks = as_obj(self.read.get(principal)).cloned().unwrap_or_default();
         let mut out = Obj::new();
-        for msgs in self.dms.values() {
+        // only this person's own conversations (`conv`: the two principals, sorted, a space between)
+        let mine = |key: &str| key.split_once(' ').is_some_and(|(a, b)| a == principal || b == principal);
+        for msgs in self.dms.iter().filter(|(k, _)| mine(k)).map(|(_, v)| v) {
             for msg in msgs {
                 let (to, from) = (pj::text_of(msg, "to"), pj::text_of(msg, "from"));
                 if to == principal && from != principal && !pj::truthy(msg.get("deleted")) && pj::num(msg, "ts") > pj::as_num(marks.get(&from)).unwrap_or(0.0) {
@@ -1729,7 +1854,7 @@ impl State {
     fn prune(&mut self, now: f64) {
         self.wave3_prune(now);
         let (hist_cut, mail_cut, invite_cut) = (now - self.history_s, now - self.mail_s, now - INVITE_TTL);
-        let keep = |lines: &mut Lines, cut: f64| {
+        let keep = |lines: &mut journal::Kept, cut: f64| {
             for v in lines.values_mut() {
                 v.retain(|l| pj::num(l, "ts") >= cut);
             }
@@ -2143,12 +2268,13 @@ fn tombstone(list: &mut [Obj], i: usize, now: f64) {
 // ── the hub ──────────────────────────────────────────────────────────────────────────────────────────────────
 
 pub struct Hub {
-    pub st: Mutex<State>,
+    pub st: lock::TimedLock<State>,
     cond: Condvar,
     pub signer: Option<Arc<SignerClient>>,
     pub links: Arc<LinkStats>,
     state_dir: Option<PathBuf>,
-    save_lock: Mutex<()>,
+    /// One save at a time; SC-1a: what state.json and its journal hold, so a save writes only what changed.
+    save_lock: Mutex<journal::Journal>,
     stop: AtomicBool,
     /// AC-1: the Admin Console's hooks (anchor latching, request observation) and its device blocks.
     console_hooks: Mutex<Option<Arc<dyn ConsoleHooks>>>,
@@ -2157,6 +2283,9 @@ pub struct Hub {
     gate: Mutex<Option<Arc<crate::meet_license::MeetGate>>>,
     /// MR-1 2.4: this relay's node of a cluster (set once at start; none for a single relay).
     cluster: std::sync::OnceLock<Arc<crate::meet_cluster::Cluster>>,
+    /// SC-1a round 2: the state's presence log and sessions' mailboxes, for inbox polls that never take `st`.
+    plog: Arc<fanout::SharedLog>,
+    mailboxes: Arc<fanout::Mailboxes>,
 }
 
 /// What the Admin Console wants to hear from the hub (contract 3.2 latching, 3.8 observation).
@@ -2198,16 +2327,20 @@ impl Hub {
                 list.push(p);
             }
         }
+        // SC-1a round 2: the presence log and the sessions' mailboxes, shared by the state and the hub's polls
+        let pu = push::Push::new(state_dir.as_deref());
+        let plog: Arc<fanout::SharedLog> = Arc::default();
+        let mailboxes = Arc::new(fanout::Mailboxes::new(pu.skew_cell()));
         let st = State {
             peers: IndexMap::new(),
             sessions: IndexMap::new(),
             alerts: Vec::new(),
             admins: list,
-            directory: Obj::new(),
-            dms: Lines::new(),
-            read: Obj::new(),
-            invites: Lines::new(),
-            rooms: Lines::new(),
+            directory: journal::KeptObj::default(),
+            dms: journal::Kept::default(),
+            read: journal::KeptObj::default(),
+            invites: journal::Kept::default(),
+            rooms: journal::Kept::default(),
             left: Obj::new(),
             renewals: Obj::new(),
             renewed: Obj::new(),
@@ -2232,12 +2365,12 @@ impl Hub {
             organizations: Obj::new(),
             org_edits: Obj::new(),
             statuses: Obj::new(),
-            receipts: Obj::new(),
+            receipts: journal::KeptObj::default(),
             stages: HashMap::new(),
             typing: HashMap::new(),
             meetings: Obj::new(),
             channels: Obj::new(),
-            channel_msgs: Lines::new(),
+            channel_msgs: journal::Kept::default(),
             channel_read: Obj::new(),
             channel_s: channel_days * 86400.0,
             ext: Obj::new(),
@@ -2255,7 +2388,7 @@ impl Hub {
             emoji: Obj::new(),
             pa: parity::Parity::new(state_dir.as_deref()),
             push_tokens: Obj::new(),
-            pu: push::Push::new(state_dir.as_deref()),
+            pu,
             pc: pc::Pc::new(state_dir.as_deref()),
             pc_docs: pc_docs::DocsRate::default(),
             wa: wa::Wa::new(),
@@ -2268,8 +2401,12 @@ impl Hub {
             ph: phone::Phone::default(),
             sms: sms::Sms::default(),
             photos: photos::Photos::new(state_dir.as_deref()),
+            plog: Arc::clone(&plog),
+            mailboxes: Arc::clone(&mailboxes),
+            live: HashMap::new(),
+            people: fanout::PeopleCache::default(),
         };
-        let hub = Hub { st: Mutex::new(st), cond: Condvar::new(), signer, links, state_dir, save_lock: Mutex::new(()), stop: AtomicBool::new(false), console_hooks: Mutex::new(None), denied_until: Mutex::new(HashMap::new()), gate: Mutex::new(None), cluster: std::sync::OnceLock::new() };
+        let hub = Hub { st: lock::TimedLock::new(st), cond: Condvar::new(), signer, links, state_dir, save_lock: Mutex::new(journal::Journal::default()), stop: AtomicBool::new(false), console_hooks: Mutex::new(None), denied_until: Mutex::new(HashMap::new()), gate: Mutex::new(None), cluster: std::sync::OnceLock::new(), plog, mailboxes };
         if hub.state_dir.is_some() {
             hub.load();
         }
@@ -2316,18 +2453,23 @@ impl Hub {
                 return;
             }
         };
-        let raw = match serde_json::from_slice::<Value>(&text) {
+        let mut raw = match serde_json::from_slice::<Value>(&text) {
             Ok(Value::Object(o)) => o,
             Ok(_) => return self.unreadable(&path, "not a JSON object"),
             Err(e) => return self.unreadable(&path, &e.to_string()),
         };
+        // SC-1a: what the saves since state.json was written whole changed (the first save writes it whole again)
+        let replayed = self.state_dir.as_deref().map(|d| journal::replay(d, &text, &mut raw, true)).unwrap_or_default();
+        if let Some((name, why)) = &replayed.stopped {
+            log_warn(&format!("state journal: {name} not applied ({why}); the state is as the save before it left it"));
+        }
         let section = |k: &str| as_obj(raw.get(k)).cloned().unwrap_or_default();
         let mut st = self.st.lock();
-        st.directory = section("directory");
-        st.dms = lines_of(raw.get("dms"));
-        st.read = section("read");
-        st.invites = lines_of(raw.get("invites"));
-        st.rooms = lines_of(raw.get("rooms"));
+        st.directory = journal::KeptObj::new(section("directory"));
+        st.dms = journal::Kept::new(lines_of(raw.get("dms")));
+        st.read = journal::KeptObj::new(section("read"));
+        st.invites = journal::Kept::new(lines_of(raw.get("invites")));
+        st.rooms = journal::Kept::new(lines_of(raw.get("rooms")));
         st.left = section("left");
         st.renewals = by_device(&section("renewals"));
         st.renewed = by_device(&section("renewed"));
@@ -2364,16 +2506,18 @@ impl Hub {
                 }
             }
         }
-        st.receipts = section("receipts")
-            .into_iter()
-            .filter_map(|(k, v)| {
-                let marks: Obj = v.as_object()?.iter().filter_map(|(o, t)| match t {
-                    Value::Number(n) => n.as_f64().map(|x| (o.clone(), f(x))),
-                    _ => None,
-                }).collect();
-                Some((k, Value::Object(marks)))
-            })
-            .collect();
+        st.receipts = journal::KeptObj::new(
+            section("receipts")
+                .into_iter()
+                .filter_map(|(k, v)| {
+                    let marks: Obj = v.as_object()?.iter().filter_map(|(o, t)| match t {
+                        Value::Number(n) => n.as_f64().map(|x| (o.clone(), f(x))),
+                        _ => None,
+                    }).collect();
+                    Some((k, Value::Object(marks)))
+                })
+                .collect(),
+        );
         for (mid, meeting) in section("meetings") {
             if meetings::stored_meeting(&mid, &meeting) {
                 st.meetings.insert(mid, meeting);
@@ -2386,13 +2530,15 @@ impl Hub {
             .filter(|(_, v)| v.as_object().map(|c| channels::CHANNEL_KINDS.contains(&pj::text_of(c, "kind").as_str()) && c.get("members").map(Value::is_array).unwrap_or(false)).unwrap_or(false))
             .collect();
         let known = st.channels.clone();
-        st.channel_msgs = section("channel_messages")
-            .into_iter()
-            .filter_map(|(k, v)| {
-                let list = v.as_array().filter(|_| known.contains_key(&k))?;
-                Some((k, list.iter().filter_map(|m| m.as_object().cloned()).collect()))
-            })
-            .collect();
+        st.channel_msgs = journal::Kept::new(
+            section("channel_messages")
+                .into_iter()
+                .filter_map(|(k, v)| {
+                    let list = v.as_array().filter(|_| known.contains_key(&k))?;
+                    Some((k, list.iter().filter_map(|m| m.as_object().cloned()).collect()))
+                })
+                .collect(),
+        );
         st.channel_read = section("channel_read")
             .into_iter()
             .filter_map(|(k, v)| {
@@ -2405,13 +2551,19 @@ impl Hub {
             .collect();
         // each wave-3 slice validates its own part when it first reads it
         st.ext = only_objects(raw.get("ext"));
+        // SC-1a round 2: hello's people versions of the relay that saved this state
+        st.people_load();
         st.pr_load(wall_ms());
         st.pa_load(&raw);
         st.pu_load(&raw);
         st.prune(pj::now());
+        // a replayed journal is folded into state.json by the first save
+        if replayed.segments > 0 {
+            st.dirty = true;
+        }
         let (people, convs, rooms) = (st.directory.len(), st.dms.len(), st.rooms.len());
         drop(st);
-        log_info(&format!("state loaded: {people} people, {convs} conversations, {rooms} rooms"));
+        log_info(&format!("state loaded: {people} people, {convs} conversations, {rooms} rooms, {} journal segments", replayed.segments));
     }
 
     fn unreadable(&self, path: &std::path::Path, why: &str) {
@@ -2428,61 +2580,146 @@ impl Hub {
         }
     }
 
-    /// Write state.json now (tmp file synced, then renamed, then the folder synced). Err when it is not on disk: the
-    /// state stays dirty, so the upkeep writes it again. Without a state folder there is nothing to write (Ok).
+    /// Save now and synced: what changed since the last save as one journal segment, or state.json whole when it is
+    /// small, after a start or once the journal grew (meet_journal.rs). Err when it is not on disk: the state stays
+    /// dirty, so the upkeep saves again (whole). Without a state folder there is nothing to write (Ok).
     pub fn save_synced(&self) -> Result<(), String> {
-        let Some(path) = self.path() else { return Ok(()) };
-        let _g = self.save_lock.lock();
+        self.save_as(false)
+    }
+
+    fn save_as(&self, whole: bool) -> Result<(), String> {
+        let (Some(path), Some(dir)) = (self.path(), self.state_dir.clone()) else { return Ok(()) };
+        let mut j = self.save_lock.lock();
+        let _route = lock::route_scope(lock::SAVE);
         // MR-1 2.3: a standby's state.json is the active's copy; its own Hub never writes over it
         if self.cluster().is_some_and(|c| !c.saves_allowed()) {
+            return Ok(());
+        }
+        let fold = !whole && j.fold_due();
+        if !whole && (!j.whole() || fold) {
+            // SC-1a: only what changed, hashed under the lock, written after it
+            let ops = {
+                let mut st = self.st.lock();
+                st.dirty = false;
+                st.seen_lag = false;
+                st.journal_delta(&mut j)
+            };
+            if ops.is_empty() && !fold {
+                return Ok(());
+            }
+            if !ops.is_empty() {
+                let seq = j.next_seq();
+                match journal::write_segment(&dir, j.base(), seq, ops) {
+                    Ok(n) => j.appended(n),
+                    Err(e) => {
+                        j.broken();
+                        self.st.lock().dirty = true;
+                        return Err(format!("cannot write the state journal in {}: {e}", dir.display()));
+                    }
+                }
+            }
+            // SC-1a round 2: the journal grew to its share of state.json: state.json is made whole again from the
+            // files (state.json and the segments, which now hold everything), without the hub's lock. Copying the
+            // state under the lock held every request for 100 ms and more at 3,000 people. When that fails the
+            // next save writes state.json whole from memory, as after a failed write.
+            if fold {
+                if let Err(e) = self.fold_journal(&path, &dir, &mut j) {
+                    j.broken();
+                    self.st.lock().dirty = true;
+                    log_warn(&format!("state journal not folded into {} ({e}); the next save writes it whole", path.display()));
+                }
+            }
+            if let Some(c) = self.cluster() {
+                c.note_saved();
+            }
             return Ok(());
         }
         let value = {
             let mut st = self.st.lock();
             st.dirty = false;
             st.seen_lag = false;
+            st.journal_forget();
             st.snapshot_value()
         };
         // the text is made after the lock is released: requests wait for the copy only, not for the formatting
         let data = pj::dumps(&value);
-        drop(value);
-        let mut tmp = path.as_os_str().to_owned();
-        tmp.push(".tmp");
-        let tmp = PathBuf::from(tmp);
-        let result = (|| -> std::io::Result<()> {
-            if let Some(d) = &self.state_dir {
-                std::fs::create_dir_all(d)?;
-            }
-            let mut opts = std::fs::OpenOptions::new();
-            opts.write(true).create(true).truncate(true);
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::OpenOptionsExt;
-                opts.mode(0o600);
-            }
-            let mut fh = opts.open(&tmp)?;
-            fh.write_all(data.as_bytes())?;
-            fh.flush()?;
-            fh.sync_all()?;
-            drop(fh);
-            std::fs::rename(&tmp, &path)?;
-            #[cfg(unix)]
-            if let Some(d) = path.parent() {
-                if let Ok(d) = std::fs::File::open(d) {
-                    let _ = d.sync_all();
-                }
-            }
-            Ok(())
-        })();
-        result.map_err(|e| {
+        Self::write_whole(&path, &data).map_err(|e| {
+            j.broken();
             self.st.lock().dirty = true;
             format!("cannot write {}: {e}", path.display())
         })?;
+        // SC-1a: state.json holds everything now; the segments before it go and the next saves follow it
+        journal::clear_segments(&dir);
+        j.rebase(&data, &value);
         // MR-1 2.3: a new replica generation for the standby
         if let Some(c) = self.cluster() {
             c.note_saved();
         }
         Ok(())
+    }
+
+    /// state.json whole as `data`: a temporary file, synced, renamed over it, its folder synced.
+    fn write_whole(path: &std::path::Path, data: &str) -> std::io::Result<()> {
+        let mut tmp = path.as_os_str().to_owned();
+        tmp.push(".tmp");
+        let tmp = PathBuf::from(tmp);
+        if let Some(d) = path.parent() {
+            std::fs::create_dir_all(d)?;
+        }
+        let mut opts = std::fs::OpenOptions::new();
+        opts.write(true).create(true).truncate(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        let mut fh = opts.open(&tmp)?;
+        fh.write_all(data.as_bytes())?;
+        fh.flush()?;
+        fh.sync_all()?;
+        drop(fh);
+        std::fs::rename(&tmp, path)?;
+        #[cfg(unix)]
+        if let Some(d) = path.parent() {
+            if let Ok(d) = std::fs::File::open(d) {
+                let _ = d.sync_all();
+            }
+        }
+        Ok(())
+    }
+
+    /// SC-1a round 2: state.json with every segment since it applied, written whole as the new state.json, the
+    /// segments cleared and the marks following it; the hub's lock is not taken (the caller holds the save lock, so
+    /// no segment is written meanwhile).
+    fn fold_journal(&self, path: &std::path::Path, dir: &std::path::Path, j: &mut journal::Journal) -> Result<(), String> {
+        let text = std::fs::read(path).map_err(|e| e.to_string())?;
+        let mut state = match serde_json::from_slice::<Value>(&text) {
+            Ok(Value::Object(o)) => o,
+            Ok(_) => return Err("not a JSON object".into()),
+            Err(e) => return Err(e.to_string()),
+        };
+        let replayed = journal::replay(dir, &text, &mut state, false);
+        if let Some((name, why)) = replayed.stopped {
+            return Err(format!("{name}: {why}"));
+        }
+        if replayed.segments as u64 != j.segments() {
+            return Err(format!("{} segments on disk, {} written", replayed.segments, j.segments()));
+        }
+        let value = Value::Object(state);
+        let data = pj::dumps(&value);
+        Self::write_whole(path, &data).map_err(|e| e.to_string())?;
+        journal::clear_segments(dir);
+        j.rebase(&data, &value);
+        Ok(())
+    }
+
+    /// Tests: state.json is written whole only below `small` bytes (SC-1a's journal above), and again once the
+    /// segments pass `compact` bytes (None: half of state.json).
+    #[cfg(test)]
+    pub fn journal_limits(&self, small: usize, compact: Option<usize>) {
+        let mut j = self.save_lock.lock();
+        j.small = Some(small);
+        j.compact = compact;
     }
 
     /// MR-1 2.4: wait for a save in progress (a node turning standby stops saving first).
@@ -2532,11 +2769,25 @@ impl Hub {
     /// people only the save runs (a fenced node keeps what it has; a standby saves nothing); the active lists its
     /// replica set at the same pace, so writers other than the save are seen too.
     pub fn start(self: &Arc<Self>) {
+        // SC-1a: the presence ticker rings the polls whose presence answer is due (meet_fanout.rs)
+        let ticker = self.clone();
+        let _ = std::thread::Builder::new().name("relay-presence".into()).spawn(move || {
+            let _route = lock::route_scope(lock::PRESENCE);
+            loop {
+                std::thread::sleep(Duration::from_secs_f64(fanout::PRESENCE_TICK));
+                if ticker.stop.load(Ordering::Relaxed) {
+                    return;
+                }
+                ticker.st.lock().presence_ring(pj::mono());
+            }
+        });
         let hub = self.clone();
         let _ = std::thread::Builder::new().name("relay-upkeep".into()).spawn(move || {
+            let _route = lock::route_scope(lock::UPKEEP);
             let mut last_reap = pj::mono();
             let mut last_save = pj::mono();
             let mut last_trim = pj::mono();
+            let mut last_report = pj::mono();
             loop {
                 std::thread::sleep(Duration::from_secs_f64(NT_TICK));
                 if hub.stop.load(Ordering::Relaxed) {
@@ -2545,6 +2796,13 @@ impl Hub {
                 if pj::mono() - last_trim >= TRIM_EVERY {
                     last_trim = pj::mono();
                     release_free_memory();
+                }
+                // SC-1a round 2: how long each route held the hub lock and waited for it since the last report
+                if pj::mono() - last_report >= lock::LOCK_REPORT_EVERY {
+                    last_report = pj::mono();
+                    for line in hub.st.report().into_iter().chain(lock::answered_report()) {
+                        log_info(&line);
+                    }
                 }
                 let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     let serving = hub.serving();
@@ -2573,15 +2831,18 @@ impl Hub {
         });
     }
 
-    /// Stop the upkeep and write any unsaved state.
+    /// Stop the upkeep and write any unsaved state; SC-1a: state.json whole when a journal follows it, so a relay
+    /// stopped cleanly leaves everything in state.json.
     pub fn close(&self) {
         self.stop.store(true, Ordering::Relaxed);
         let unsaved = {
             let st = self.st.lock();
             st.dirty || st.seen_lag
         };
-        if unsaved {
-            self.save();
+        if unsaved || self.save_lock.lock().has_segments() {
+            if let Err(e) = self.save_as(true) {
+                log_warn(&e);
+            }
         }
     }
 
@@ -2601,7 +2862,7 @@ impl Hub {
                 st.set_weak(&id, "polls");
             }
         }
-        let quiet: Vec<String> = st.sessions.values().filter(|s| now - s.last_seen > SESSION_TIMEOUT).map(|s| s.session_id.clone()).collect();
+        let quiet: Vec<String> = st.sessions.values().filter(|s| now - s.seen() > SESSION_TIMEOUT).map(|s| s.session_id.clone()).collect();
         for id in quiet {
             st.end_session(&id, "timeout", true);
         }
@@ -2765,7 +3026,7 @@ impl Hub {
         stay.seen.entry(who.principal.clone()).or_insert(now);
         let (stay_start, stay_late) = (stay.start, stay.late_history);
         let peer_id = peer.peer_id.clone();
-        st.peers.insert(peer_id.clone(), peer);
+        st.add_peer(peer);
         st.seen(who);
         st.stage_mut(room);
         let host_here = st.stage_host(room).map(|h| st.peers.contains_key(&h)).unwrap_or(false);
@@ -2849,12 +3110,17 @@ impl Hub {
     }
 
     pub fn events(&self, peer_id: &str, who: &Identity, after: i64) -> R<Obj> {
+        self.events_poll(peer_id, who, after).map(|p| p.value())
+    }
+
+    /// `events` as the route answers it (`Polled::text`).
+    pub fn events_poll(&self, peer_id: &str, who: &Identity, after: i64) -> R<Polled> {
         let deadline = pj::mono() + m::POLL_WAIT;
         let mut st = self.st.lock();
         if !st.peers.contains_key(peer_id) {
             if let Some(g) = st.moved.get(peer_id) {
                 if g.principal == who.principal && seq_of(&g.event) > after {
-                    return Ok(obj([("events", Value::Array(vec![Value::Object(g.event.clone())]))]));
+                    return Ok(Polled(Found::Moved(g.event.clone())));
                 }
             }
         }
@@ -2882,7 +3148,7 @@ impl Hub {
                 break Vec::new();
             }
             // the peer's own bell: rung with the lock held, so nothing lands between the look above and this wait
-            bell.wait_for(&mut st, Duration::from_secs_f64(left));
+            st.wait_for(&bell, Duration::from_secs_f64(left));
         };
         if let Some(p) = st.peers.get_mut(peer_id) {
             p.polls -= 1;
@@ -2894,7 +3160,7 @@ impl Hub {
             }
         }
         drop(st);
-        Ok(obj([("events", answers(&out))]))
+        Ok(Polled(Found::Queued(out)))
     }
 
     pub fn signal(&self, peer_id: &str, who: &Identity, to: &str, data: Value) -> R<()> {
@@ -3106,11 +3372,12 @@ impl Hub {
             Conv::Dm(other) => {
                 // one copy for each side: `with` names the other person
                 let (mut mine, mut theirs): (Option<Arc<Obj>>, Option<Arc<Obj>>) = (None, None);
-                for s in st.sessions.values_mut() {
+                for id in st.session_ids_of_all(&[who.principal.clone(), other.clone()]) {
+                    let Some(s) = st.sessions.get_mut(&id) else { continue };
                     if s.who.principal == who.principal {
-                        push(&mut s.seq, &mut s.events, &s.bell, mine.get_or_insert_with(|| Arc::new(with(event, obj([("with", Value::from(other.clone()))])))));
-                    } else if s.who.principal == *other {
-                        push(&mut s.seq, &mut s.events, &s.bell, theirs.get_or_insert_with(|| Arc::new(with(event, obj([("with", Value::from(who.principal.clone()))])))));
+                        s.put(&st.plog, mine.get_or_insert_with(|| Arc::new(with(event, obj([("with", Value::from(other.clone()))])))));
+                    } else {
+                        s.put(&st.plog, theirs.get_or_insert_with(|| Arc::new(with(event, obj([("with", Value::from(who.principal.clone()))])))));
                     }
                 }
                 st.pc_tell_archives(&who.principal, other, event);
@@ -3878,13 +4145,24 @@ impl Hub {
     }
 
     /// hello with PR-1 1.1's `active` (false: the app opens its session while not on screen).
+    #[cfg(test)]
     pub fn hello_active(&self, who: &Identity, address: &str, client: &Obj, active: bool) -> R<Obj> {
         self.hello_resume(who, address, client, active, "")
     }
 
-    /// hello with CD-1's `resume`: the session id this device held before; a live one of this principal and device is
-    /// exempt from copy detection, is replaced, and its peers move to the new session.
+    /// `hello_open` as a value.
+    #[cfg(test)]
     pub fn hello_resume(&self, who: &Identity, address: &str, client: &Obj, active: bool, resume: &str) -> R<Obj> {
+        self.hello_open(who, address, client, active, resume, "").map(|h| h.value())
+    }
+
+    /// hello with CD-1's `resume`: the session id this device held before; a live one of this principal and device is
+    /// exempt from copy detection, is replaced, and its peers move to the new session. SC-1a: the answer's `people`
+    /// and `online` come from the shared snapshot (meet_fanout.rs) and are written as text when it is sent;
+    /// `people_since` (a `people_version` this device holds, "" for none) answers only the people and online rows
+    /// that changed since, with `people_delta: true`; a version of another relay process or organization, or one
+    /// ahead of this relay, gets the whole lists. Every answer carries `people_version`.
+    pub fn hello_open(&self, who: &Identity, address: &str, client: &Obj, active: bool, resume: &str, people_since: &str) -> R<Hello> {
         if who.seed {
             return forbidden(m::FINISH_SETUP);
         }
@@ -3898,78 +4176,34 @@ impl Hub {
         let client = m::client(Some(&Value::Object(client.clone())));
         let mut st = self.st.lock();
         Self::hold_logs(&mut st);
-        let r = (|| -> R<(Obj, String)> {
+        let r = (|| -> R<(Hello, String)> {
             st.check_copy(who, address, resume)?;
             let resumed = st.proven_session(who, resume);
             let before = st.pstate(&who.principal);
             if who.own_device() {
-                let old: Vec<String> = st.sessions.values().filter(|s| s.who.principal == who.principal && s.who.device == who.device).map(|s| s.session_id.clone()).collect();
+                let old: Vec<String> = st.sessions_of(&who.principal).filter(|s| s.who.device == who.device).map(|s| s.session_id.clone()).collect();
                 for id in old {
                     st.end_session(&id, "replaced", false);
                 }
             }
             st.seen(who);
-            let session = Session {
-                session_id: pj::token_urlsafe(12),
-                who: who.clone(),
-                since: pj::now(),
-                last_seen: pj::mono(),
-                seq: 0,
-                events: VecDeque::new(),
-                bell: Default::default(),
-                address: address.to_string(),
-                client: client.clone(),
-                waiters: 0,
-                active,
-            };
+            let session = Session::open(who, address, client.clone(), active, fanout::NEVER);
             let sid = session.session_id.clone();
-            st.sessions.insert(sid.clone(), session);
+            st.add_session(session);
             if !resumed.is_empty() {
                 for p in st.peers.values_mut().filter(|p| p.session == resumed) {
                     p.session = sid.clone();
                 }
             }
+            let mark = st.plog.end();
             st.announce(who, &before);
+            // the people lists as of the snapshot (made now, or shared from the last PEOPLE_FRESH seconds); the session
+            // hears every presence change after it, its own announcement included
+            let snap = (!who.is_service()).then(|| st.people_snapshot());
+            if let (Some(s), Some(open)) = (&snap, st.sessions.get(&sid)) {
+                open.mailbox.set_presence_at(mark.min(s.log_at()));
+            }
             let now = pj::now();
-            // one pass over the peers and sessions for every person below
-            let ix = PeopleIndex::new(&st);
-            let online = st.online_in(&ix);
-            // API-1 revision 8 1.4: each entry's availability, activity and out of office
-            let now_ms = wall_ms();
-            let busy = st.pr_meeting_people(now_ms);
-            let mut people: Vec<(&String, &Value)> = st.directory.iter().collect();
-            people.sort_by(|a, b| a.0.cmp(b.0));
-            let people: Vec<Value> = people
-                .into_iter()
-                .filter(|(p, _)| **p != who.principal)
-                .map(|(p, e)| {
-                    let e = e.as_object().cloned().unwrap_or_default();
-                    let on = online.get(p);
-                    let name = pj::s(&e, "name");
-                    let (presence, mobile) = st.presence_from(p, pj::now(), ix.peers(p), ix.sessions(p));
-                    let mut entry = obj([
-                        ("principal", Value::from(p.clone())),
-                        ("name", Value::from(if name.is_empty() { p.clone() } else { name })),
-                        ("last_seen", if on.is_some() { f(now) } else { e.get("last_seen").cloned().unwrap_or(Value::from(0)) }),
-                        ("online", Value::Bool(on.is_some())),
-                        ("devices", on.and_then(|o| o.get("devices").cloned()).unwrap_or(Value::Array(Vec::new()))),
-                        ("org", st.org(p)),
-                        ("status", st.status_of(p)),
-                        ("presence", Value::from(presence)),
-                        ("mobile", Value::Bool(mobile)),
-                    ]);
-                    st.pr_view_from(p, now_ms, busy.contains(p.as_str()), ix.peers(p), ix.sessions(p)).insert_into(&mut entry);
-                    // meet_contact.rs: the viewer's own organization's people, when it turned contact cards on
-                    if let Some(card) = st.contact_card(&who.principal, p) {
-                        entry.insert("card".into(), card);
-                    }
-                    // meet_photos.rs: only when the person has a photo
-                    if let Some(sha) = st.photo_of(p) {
-                        entry.insert("photo".into(), Value::from(sha));
-                    }
-                    Value::Object(entry)
-                })
-                .collect();
             let invites: Vec<Value> = st.invites.get(&who.principal).map(|l| l.iter().filter(|i| pj::num(i, "ts") > now - INVITE_TTL && hears_invite(&client, i)).map(|i| Value::Object(i.clone())).collect()).unwrap_or_default();
             let renewed = st.renewed.get(&m::key(&who.principal, &who.device)).cloned().unwrap_or(Value::Null);
             let admin = st.admins.contains(&who.principal);
@@ -3991,8 +4225,9 @@ impl Hub {
                 ("you", Value::Object(you)),
                 ("admin", Value::Bool(admin)),
                 ("alerts", Value::Array(if admin { st.alerts.iter().cloned().map(Value::Object).collect() } else { Vec::new() })),
-                ("online", Value::Array(online.into_values().map(Value::Object).collect())),
-                ("people", Value::Array(people)),
+                // written from the snapshot when the answer is sent (Hello::text)
+                ("online", Value::Null),
+                ("people", Value::Null),
                 ("invites", Value::Array(invites)),
                 ("renewed", renewed),
                 ("unread", Value::Object(st.unread(&who.principal))),
@@ -4006,7 +4241,17 @@ impl Hub {
             if who.kind == "captioner" {
                 reply = obj([("session", reply["session"].clone()), ("you", reply["you"].clone())]);
             }
-            Ok((reply, sid))
+            // meet_contact.rs: the viewer's organization decides whose cards it sees
+            let org = st.org(&who.principal).get("id").and_then(Value::as_str).unwrap_or_default().to_string();
+            let lists = snap.filter(|_| reply.contains_key("people")).map(|s| {
+                let since = st.people.since(&s, &org, people_since);
+                reply.insert("people_version".into(), Value::from(st.people.version_for(&s, &org)));
+                if since.is_some() {
+                    reply.insert("people_delta".into(), Value::Bool(true));
+                }
+                (s, who.principal.clone(), org, now, since)
+            });
+            Ok((Hello::new(reply, lists), sid))
         })();
         let lines = Self::take_logs(&mut st);
         drop(st);
@@ -4026,42 +4271,22 @@ impl Hub {
     }
 
     pub fn inbox(&self, session: &str, who: &Identity, after: i64, wait: f64) -> R<Obj> {
-        let deadline = pj::mono() + wait.max(0.0);
-        let mut st = self.st.lock();
-        st.session(session, who)?;
-        let bell = {
-            let s = st.sessions.get_mut(session).expect("session");
-            s.last_seen = pj::mono();
-            s.waiters += 1;
-            s.bell.clone()
-        };
-        // NT-1 section 3.6: live for push while the latest poll started less than 15 s ago
-        st.nt_polled(session);
-        let out = loop {
-            let found = match st.sessions.get(session) {
-                Some(s) => queued_after(&s.events, after),
-                None => break st.gone.get(session).map(|g| queued_after(&g.events, after)).unwrap_or_default(),
-            };
-            if !found.is_empty() {
-                break found;
-            }
-            let left = deadline - pj::mono();
-            if left <= 0.0 {
-                break Vec::new();
-            }
-            // the session's own bell: rung with the lock held, so nothing lands between the look above and this wait
-            bell.wait_for(&mut st, Duration::from_secs_f64(left));
-        };
-        if let Some(s) = st.sessions.get_mut(session) {
-            s.waiters -= 1;
-        } else if let Some(g) = st.gone.get_mut(session) {
-            g.waiters -= 1;
-            if g.waiters <= 0 {
-                st.gone.remove(session);
-            }
+        self.inbox_poll(session, who, after, wait).map(|p| p.value())
+    }
+
+    /// `inbox` as the route answers it (`Polled::text`).
+    /// SC-1a round 2: the session is found in the mailboxes' index and its poll waits and answers on its own mailbox
+    /// (meet_fanout.rs `Mailbox::poll`), never taking the hub's lock: a message or the presence ticker rings it, and
+    /// it answers without waiting behind every other request.
+    pub fn inbox_poll(&self, session: &str, who: &Identity, after: i64, wait: f64) -> R<Polled> {
+        let gone = || E::Gone(NOT_CONNECTED.into());
+        let mailbox = self.mailboxes.get(session).ok_or_else(gone)?;
+        if !who.is_console() && mailbox.principal != who.principal {
+            return forbidden("that session belongs to someone else");
         }
-        drop(st);
-        Ok(obj([("events", answers(&out))]))
+        let every = self.mailboxes.presence_every();
+        let out = mailbox.poll(&self.plog, after, wait, every, self.mailboxes.clock()).ok_or_else(gone)?;
+        Ok(Polled(Found::Queued(out)))
     }
 
     pub fn bye(&self, session: &str, who: &Identity) -> R<Obj> {
@@ -4148,14 +4373,14 @@ impl Hub {
         let receipt = receipt(receipt_v)?;
         let mut st = self.st.lock();
         st.session(session, who)?;
-        let marks = obj_mut(&mut st.read, &who.principal);
+        let marks = st.read.obj_mut(&who.principal);
         if ts > pj::as_num(marks.get(&with_)).unwrap_or(0.0) {
             marks.insert(with_.clone(), f(ts));
             st.dirty = true;
             // NT-1: the reader's other sessions clear that conversation's notifications
             st.tell(std::slice::from_ref(&who.principal), &obj([("type", Value::from("read")), ("conv", Value::from(format!("dm:{with_}")))]), Some(session));
         }
-        let seen = obj_mut(&mut st.receipts, &who.principal);
+        let seen = st.receipts.obj_mut(&who.principal);
         let mut told: Option<Value> = None;
         if receipt && ts > pj::as_num(seen.get(&with_)).unwrap_or(0.0) {
             seen.insert(with_.clone(), f(ts));
@@ -4380,6 +4605,8 @@ impl Hub {
                 st.org_edits.insert(principal.clone(), entry.clone().map(Value::Object).unwrap_or(Value::Null));
             }
             st.dirty = true;
+            // SC-1a: the organization decides contact cards in hello's shared people lists
+            st.people_changed();
             if st.org(&principal) != before {
                 st.tell_presence(&principal);
                 st.bridge_recheck("relay", None, None);
@@ -4478,8 +4705,11 @@ impl Hub {
             st.invites.insert(t.clone(), pending);
             let shown = with(&inv, obj([("ring_ms_left", Value::from((push::RING_SECONDS * 1000.0) as i64))]));
             let event = Arc::new(with(&shown, obj([("type", Value::from("invite"))])));
-            for s in st.sessions.values_mut().filter(|s| s.who.principal == *t && hears_invite(&s.client, &inv)) {
-                push(&mut s.seq, &mut s.events, &s.bell, &event);
+            for id in st.session_ids_of(t) {
+                let State { sessions, plog, .. } = &mut *st;
+                if let Some(s) = sessions.get_mut(&id).filter(|s| hears_invite(&s.client, &inv)) {
+                    s.put(plog, &event);
+                }
             }
             if ring {
                 st.nt_call(&inv, others);
@@ -4501,6 +4731,22 @@ impl Hub {
 
     pub fn check_session(&self, session: &str, who: &Identity) -> R<()> {
         self.st.lock().session(session, who)
+    }
+
+    /// SC-1a round 2: the hub's part of the checks before a route (DOD-1 government mismatch, ID-1 pausing, the
+    /// certificate's revocation, and the clients of the caller's peers and sessions for the version gate), read in one
+    /// take of the lock at the start of a request instead of one take each. Each check reads the same state it read
+    /// when it took the lock itself, a moment earlier.
+    pub fn precheck(&self, der: Option<&[u8]>) -> Pre {
+        let who = m::identity_from_cert(der).ok();
+        let mut st = self.st.lock();
+        let gov_mismatch = st.pc_government_mismatch();
+        let pausing = st.pc_pausing();
+        let Some(who) = who else { return Pre { gov_mismatch, pausing, serial: String::new(), denied: false, principal: String::new(), seats: Vec::new() } };
+        let serial = m::serial(&who.serial);
+        let denied = !serial.is_empty() && st.denied.contains_key(&serial);
+        let seats = st.peers_of(&who.principal).map(|p| (p.peer_id.clone(), false, p.who.device.clone(), p.client.clone())).chain(st.sessions_of(&who.principal).map(|s| (s.session_id.clone(), true, s.who.device.clone(), s.client.clone()))).collect();
+        Pre { gov_mismatch, pausing, serial, denied, principal: who.principal, seats }
     }
 
     /// client_of: the `client` the caller's peer (or session) said; None when the named one is not the caller's.
@@ -5960,8 +6206,7 @@ impl State {
     /// r8 1.3, told whether a Lucid meeting occurrence holds the person at `now` (callers showing many people find
     /// those once, `pr_meeting_people`).
     fn pr_view(&self, principal: &str, now: i64, in_meeting: bool) -> PrView {
-        let peers = self.peers.values().filter(|p| p.who.principal == principal);
-        self.pr_view_from(principal, now, in_meeting, peers, self.sessions.values().filter(|s| s.who.principal == principal))
+        self.pr_view_from(principal, now, in_meeting, self.peers_of(principal), self.sessions_of(principal))
     }
 
     /// `pr_view` from the person's own peers and sessions (a scan, or a PeopleIndex).
@@ -6398,6 +6643,50 @@ mod tests {
         Hub::new(None, &["ann@x".to_string()], 168.0, 30.0, 365.0, None, Arc::new(LinkStats::new()))
     }
 
+    /// SC-1a round 2: a poll's text is the text of its value, byte for byte (seq last, or in place of a `seq` the event
+    /// has; escapes and non-ASCII as json.dumps writes them).
+    #[test]
+    fn sc1a_poll_text_is_its_value_written() {
+        let events = [
+            json!({"type": "presence", "principal": "ann@x", "state": "busy", "n": 1.5, "big": u64::MAX, "neg": -3}),
+            json!({"type": "org_policy", "seq": 0, "text": "line\nwith \"quotes\" \\ and \u{7f} and caf\u{e9} \u{1f600}", "list": [1, null, true, {"a": []}]}),
+            json!({}),
+        ];
+        let found: Vec<Queued> = events.iter().enumerate().map(|(i, e)| Queued { seq: 10 + i as i64, event: Arc::new(e.as_object().unwrap().clone()) }).collect();
+        let polled = Polled(Found::Queued(found));
+        assert_eq!(polled.text(), pj::dumps(&Value::Object(polled.value())));
+        assert_eq!(polled.value()["events"][1]["seq"], json!(11));
+        let empty = Polled(Found::Queued(Vec::new()));
+        assert_eq!(empty.text(), "{\"events\": []}");
+        let moved = Polled(Found::Moved(json!({"type": "moved", "seq": 4.0}).as_object().unwrap().clone()));
+        assert_eq!(moved.text(), pj::dumps(&Value::Object(moved.value())));
+    }
+
+    /// SC-1a round 2: the checks read at the start of a request answer as the hub's own checks do.
+    #[test]
+    fn sc1a_precheck_answers_as_the_hub() {
+        let h = hub();
+        let ann = who("ann@x", "aaaaaaaaaaaaaaaa");
+        let ben = who("ben@x", "bbbbbbbbbbbbbbbb");
+        let a = h.join("ops", &ann, "", false, None).unwrap();
+        let peer = a["peer"].as_str().unwrap().to_string();
+        let mut pre = Pre { gov_mismatch: false, pausing: false, serial: "a".into(), denied: true, principal: ann.principal.clone(), seats: Vec::new() };
+        {
+            let st = h.st.lock();
+            pre.seats = st.peers_of(&ann.principal).map(|p| (p.peer_id.clone(), false, p.who.device.clone(), p.client.clone())).collect();
+        }
+        for (w, p, s) in [(&ann, peer.as_str(), ""), (&ann, "", ""), (&ann, "nobody", ""), (&ann, "", "nosession"), (&ben, peer.as_str(), "")] {
+            let expected = h.client_of(w, p, s);
+            match pre.client_of(w, p, s) {
+                Some(got) => assert_eq!(got, expected, "{p} {s}"),
+                None => assert_eq!(w.principal, ben.principal, "only another caller is left to the hub"),
+            }
+        }
+        assert_eq!(pre.denied("0A"), Some(true));
+        assert_eq!(pre.denied(""), Some(false));
+        assert_eq!(pre.denied("0b"), None);
+    }
+
     #[test]
     fn a_chat_line_gets_the_room_rseq_and_reaches_the_room() {
         let h = hub();
@@ -6470,10 +6759,11 @@ mod tests {
         .collect()
     }
 
-    /// Whether position `i` from the back of every queue holds one shared event, held by those queues alone.
-    fn one_shared(queues: &[&VecDeque<Queued>], i: usize) -> bool {
+    /// Whether position `i` from the back of every queue holds one shared event, held by those queues alone (`copies`:
+    /// 2 when `queues` are copies of the sessions' own, which hold the event too).
+    fn one_shared(queues: &[&VecDeque<Queued>], i: usize, copies: usize) -> bool {
         let at: Vec<&Queued> = queues.iter().map(|q| &q[q.len() - 1 - i]).collect();
-        at.iter().all(|q| Arc::ptr_eq(&q.event, &at[0].event)) && Arc::strong_count(&at[0].event) == queues.len()
+        at.iter().all(|q| Arc::ptr_eq(&q.event, &at[0].event)) && Arc::strong_count(&at[0].event) == queues.len() * copies
     }
 
     #[test]
@@ -6485,7 +6775,7 @@ mod tests {
         let events = mixed_events();
         let mut st = h.st.lock();
         // each session's queue the old way, from its seq now (the hellos' presence events gave each its own)
-        let after: Vec<i64> = sessions.iter().map(|s| st.sessions[s].seq).collect();
+        let after: Vec<i64> = sessions.iter().map(|s| st.seq_now(s)).collect();
         let mut old: Vec<(i64, VecDeque<Obj>)> = after.iter().map(|a| (*a, VecDeque::new())).collect();
         for i in 0..QUEUE_KEEP + 3 {
             let e = &events[i % events.len()];
@@ -6494,9 +6784,10 @@ mod tests {
                 old_push(seq, q, e);
             }
         }
-        let queues: Vec<&VecDeque<Queued>> = sessions.iter().map(|s| &st.sessions[s].events).collect();
+        let owned: Vec<VecDeque<Queued>> = sessions.iter().map(|s| st.sessions[s].own_events()).collect();
+        let queues: Vec<&VecDeque<Queued>> = owned.iter().collect();
         assert!(queues.iter().all(|q| q.len() == QUEUE_KEEP));
-        assert!((0..QUEUE_KEEP).all(|i| one_shared(&queues, i)));
+        assert!((0..QUEUE_KEEP).all(|i| one_shared(&queues, i, 2)));
         drop(st);
         for (i, s) in sessions.iter().enumerate() {
             for from in [after[i], after[i] + QUEUE_KEEP as i64, after[i] + QUEUE_KEEP as i64 + 3] {
@@ -6523,7 +6814,7 @@ mod tests {
             }
         }
         let queues: Vec<&VecDeque<Queued>> = peers.iter().map(|p| &st.peers[p].events).collect();
-        assert!((0..events.len()).all(|i| one_shared(&queues, i)));
+        assert!((0..events.len()).all(|i| one_shared(&queues, i, 1)));
         drop(st);
         for (i, p) in peers.iter().enumerate() {
             let got = serde_json::to_string(&h.events(p, &people[i], after[i]).unwrap()).unwrap();
@@ -6538,7 +6829,8 @@ mod tests {
         let sessions: Vec<String> = [&ann, &ann2, &ben].iter().map(|w| sid(&h.hello(w, "198.51.100.1", &Obj::new()).unwrap())).collect();
         let mut st = h.st.lock();
         Hub::tell_conversation(&mut st, &ann, &Conv::Dm(ben.principal.clone()), &obj([("type", Value::from("read"))]));
-        let last: Vec<&Queued> = sessions.iter().map(|s| st.sessions[s].events.back().unwrap()).collect();
+        let owned: Vec<Queued> = sessions.iter().map(|s| st.sessions[s].own_events().back().unwrap().clone()).collect();
+        let last: Vec<&Queued> = owned.iter().collect();
         assert!(Arc::ptr_eq(&last[0].event, &last[1].event) && !Arc::ptr_eq(&last[0].event, &last[2].event));
         assert_eq!((&last[0].event["with"], &last[2].event["with"]), (&json!("p1@x"), &json!("p0@x")));
     }
@@ -6838,7 +7130,7 @@ mod tests {
     const COPY: &str = "409 this device's certificate is already signed in from another computer";
 
     fn conflicts(h: &Hub) -> usize {
-        h.st.lock().sessions.values().flat_map(|s| s.events.iter()).filter(|e| pj::text_of(&e.event, "type") == "device_conflict").count()
+        h.st.lock().sessions.values().flat_map(|s| s.own_events()).filter(|e| pj::text_of(&e.event, "type") == "device_conflict").count()
     }
 
     fn sid(o: &Obj) -> String {
@@ -6942,7 +7234,8 @@ mod tests {
     }
 
     fn presence_events(h: &Hub, session: &str) -> Vec<Obj> {
-        h.st.lock().sessions[session].events.iter().filter(|e| pj::text_of(&e.event, "type") == "presence").map(Queued::answer).collect()
+        let st = h.st.lock();
+        st.sessions[session].heard(&st.plog).into_iter().filter(|e| pj::text_of(e, "type") == "presence").collect()
     }
 
     /// A scheduled meeting (times in seconds) as `meetings` keeps it; `attendees` are (principal, response).
@@ -7365,9 +7658,16 @@ mod tests {
     /// Until `waiting` says the poll counted itself: it holds the lock from then until its wait releases it, so once the
     /// lock is ours again the poll is parked.
     fn parked(h: &Hub, waiting: impl Fn(&State) -> bool) {
+        let until = pj::mono() + 10.0;
         while !waiting(&*h.st.lock()) {
+            assert!(pj::mono() < until, "the poll never parked (it answered at once?)");
             std::thread::sleep(Duration::from_millis(5));
         }
+    }
+
+    /// A session's seq once it took the presence it has to take (what one push per session would have left).
+    fn seq_now(h: &Hub, session: &str) -> i64 {
+        h.st.lock().seq_now(session)
     }
 
     /// Inbox polls wait on their own session's bell: a direct message wakes its receiver's poll at once with that event,
@@ -7379,15 +7679,15 @@ mod tests {
         let sa = sid(&h.hello(&ann, "", &Obj::new()).unwrap());
         let sb = sid(&h.hello(&ben, "", &Obj::new()).unwrap());
         let sc = sid(&h.hello(&cy, "", &Obj::new()).unwrap());
-        let after = h.st.lock().sessions[&sa].seq;
+        let after = seq_now(&h, &sa);
         let waiting = inbox_poll(&h, &sa, &ann, after);
-        parked(&h, |st| st.sessions[&sa].waiters == 1);
+        parked(&h, |st| st.sessions[&sa].probe().waiters == 1);
         {
             let st = h.st.lock();
             // nothing waits on the shared condition or on the other sessions' bells
             assert_eq!(h.cond.notify_all(), 0);
-            assert_eq!(st.sessions[&sb].bell.notify_all(), 0);
-            assert_eq!(st.sessions[&sc].bell.notify_all(), 0);
+            assert_eq!(st.sessions[&sb].mailbox.bell.notify_all(), 0);
+            assert_eq!(st.sessions[&sc].mailbox.bell.notify_all(), 0);
         }
         // ben typing to cy is not ann's: her poll keeps waiting
         h.typing(&ben, "dm", None, Some(sb.clone()), Some("cy@x".into()), None).unwrap();
@@ -7401,9 +7701,9 @@ mod tests {
         assert_eq!(events.len(), 1);
         assert_eq!((&events[0]["type"], &events[0]["with"]), (&json!("typing"), &json!("ben@x")));
         // the session ends while its poll waits: the poll returns at once, empty
-        let after = h.st.lock().sessions[&sc].seq;
+        let after = seq_now(&h, &sc);
         let ending = inbox_poll(&h, &sc, &cy, after);
-        parked(&h, |st| st.sessions[&sc].waiters == 1);
+        parked(&h, |st| st.sessions[&sc].probe().waiters == 1);
         h.bye(&sc, &cy).unwrap();
         let (got, took) = ending.join().unwrap();
         assert!(took < 5.0, "{took}");

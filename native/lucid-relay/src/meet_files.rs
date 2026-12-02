@@ -462,11 +462,10 @@ impl State {
                 let (a, b) = (pair.first().cloned().unwrap_or_default(), pair.get(1).cloned().unwrap_or_default());
                 // one copy for each side: `with` names the other person
                 let (mut to_a, mut to_b): (Option<Arc<Obj>>, Option<Arc<Obj>>) = (None, None);
-                for s in self.sessions.values_mut() {
-                    if s.who.principal == a || s.who.principal == b {
-                        let (one, other) = if s.who.principal == a { (&mut to_a, &b) } else { (&mut to_b, &a) };
-                        push(&mut s.seq, &mut s.events, &s.bell, one.get_or_insert_with(|| Arc::new(with(event, obj([("with", Value::from(other.clone()))])))));
-                    }
+                for id in self.session_ids_of_all(&[a.clone(), b.clone()]) {
+                    let Some(s) = self.sessions.get_mut(&id) else { continue };
+                    let (one, other) = if s.who.principal == a { (&mut to_a, &b) } else { (&mut to_b, &a) };
+                    s.put(&self.plog, one.get_or_insert_with(|| Arc::new(with(event, obj([("with", Value::from(other.clone()))])))));
                 }
             }
         }
