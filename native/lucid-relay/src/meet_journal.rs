@@ -11,7 +11,10 @@
 // state.json, then applies the segments of its base in order from 1 and stops at the first missing or damaged one
 // (moved aside as `.<name>.bad`). state.json is written whole again (and the segments removed) at the first save after
 // a start, when the segments since it reach half its size, and at a clean stop; so a relay moved to another
-// implementation after a clean stop finds everything in state.json.
+// implementation after a clean stop finds everything in state.json. When the segments reach half its size, the save
+// writes its segment and then folds the files (state.json with the segments applied, `Hub::fold_journal`) without
+// the hub's lock; only a state below SMALL, the first save after a start, one after a failed write and a clean stop
+// copy the state under the lock.
 //
 // What changed is found without copying the state: the object sections are compared by a 64-bit hash of each entry
 // (`ext` down to its slices' entries' entries) with what was saved; the conversation sections (`Kept`) remember which
@@ -24,8 +27,9 @@ use std::path::Path;
 
 /// The journal's folder in the state folder.
 pub const DIR: &str = "journal";
-/// state.json up to this size is written whole at every save, as before the journal.
-const SMALL: usize = 4 << 20;
+/// state.json up to this size is written whole at every save, as before the journal (SC-1a round 2: 256 KiB, not 4
+/// MiB; copying a 4 MiB state under the hub's lock held every request for tens of milliseconds every 2 s).
+const SMALL: usize = 256 << 10;
 /// state.json is written whole again once the segments since it reach 1 / COMPACT_SHARE of its size.
 const COMPACT_SHARE: usize = 2;
 /// How deep `ext` is compared: ext -> slice -> key -> entry.
@@ -282,9 +286,20 @@ impl Journal {
         !self.ready || self.snap_bytes < self.small.unwrap_or(SMALL) || self.journal_bytes > self.compact.unwrap_or(self.snap_bytes / COMPACT_SHARE)
     }
 
+    /// SC-1a round 2: the marks are sound and state.json is past SMALL, and only the segments' size asks for it whole:
+    /// the save folds the files (`Hub::fold_journal`) instead of copying the state under the hub's lock.
+    pub(super) fn fold_due(&self) -> bool {
+        self.ready && self.snap_bytes >= self.small.unwrap_or(SMALL) && self.journal_bytes > self.compact.unwrap_or(self.snap_bytes / COMPACT_SHARE)
+    }
+
     /// Segments were written since state.json.
     pub(super) fn has_segments(&self) -> bool {
         self.seq > 0
+    }
+
+    /// How many segments were written since state.json.
+    pub(super) fn segments(&self) -> u64 {
+        self.seq
     }
 
     /// state.json was just written whole as `text` (the state `value`): the marks start again from it.

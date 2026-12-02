@@ -106,6 +106,9 @@ pub use fanout::{hello_permit, Hello, HelloPermit};
 // SC-1a: state.json as a snapshot plus a journal of what changed since (incremental, crash-safe saves).
 #[path = "meet_journal.rs"]
 pub mod journal;
+// SC-1a round 2: the hub lock, timed per route (`lock` log lines).
+#[path = "meet_lock.rs"]
+pub mod lock;
 
 pub const PEER_TIMEOUT: f64 = 40.0;
 pub const SESSION_TIMEOUT: f64 = 40.0;
@@ -491,6 +494,104 @@ impl Queued {
         let mut e = Obj::clone(&self.event);
         e.insert("seq".into(), Value::from(self.seq));
         e
+    }
+
+    /// `answer()` as `pj::dumps` writes it, straight from the shared event: SC-1a round 2, a poll copied every event
+    /// it answered (about a fifth of the relay's CPU at 3,000 people).
+    fn write_answer(&self, out: &mut String) {
+        use std::fmt::Write as _;
+        out.push('{');
+        let mut seq_written = false;
+        for (i, (k, v)) in self.event.iter().enumerate() {
+            if i > 0 {
+                out.push_str(", ");
+            }
+            pj::string_text(k, true, out);
+            out.push_str(": ");
+            if k == "seq" {
+                let _ = write!(out, "{}", self.seq);
+                seq_written = true;
+            } else {
+                pj::dumps_into(v, out);
+            }
+        }
+        if !seq_written {
+            if !self.event.is_empty() {
+                out.push_str(", ");
+            }
+            let _ = write!(out, "\"seq\": {}", self.seq);
+        }
+        out.push('}');
+    }
+}
+
+/// What a poll found: its answer `{"events": [...]}` as a value (`value`) or as the text `pj::dumps` makes of it
+/// (`text`, written from the shared events without copying them).
+pub struct Polled(Found);
+
+enum Found {
+    Queued(Vec<Queued>),
+    /// A room poll of a peer moved to a breakout: the move notice alone, as it was made.
+    Moved(Obj),
+}
+
+impl Polled {
+    pub fn value(&self) -> Obj {
+        match &self.0 {
+            Found::Queued(found) => obj([("events", answers(found))]),
+            Found::Moved(event) => obj([("events", Value::Array(vec![Value::Object(event.clone())]))]),
+        }
+    }
+
+    pub fn text(&self) -> String {
+        let Found::Queued(found) = &self.0 else { return pj::dumps(&Value::Object(self.value())) };
+        let mut out = String::with_capacity(16 + 256 * found.len());
+        out.push_str("{\"events\": [");
+        for (i, q) in found.iter().enumerate() {
+            if i > 0 {
+                out.push_str(", ");
+            }
+            q.write_answer(&mut out);
+        }
+        out.push_str("]}");
+        out
+    }
+}
+
+/// SC-1a round 2 (`Hub::precheck`): the hub's answers to the checks before a route, read at the start of a request.
+pub struct Pre {
+    pub gov_mismatch: bool,
+    pub pausing: bool,
+    /// The caller's certificate serial (as `m::serial` writes it; "" without a readable certificate) and whether it
+    /// is denied.
+    serial: String,
+    denied: bool,
+    principal: String,
+    /// The caller's peers, then its sessions, in the hub's order: (id, is a session, device, client).
+    seats: Vec<(String, bool, String, Obj)>,
+}
+
+impl Pre {
+    /// `Hub::is_denied(serial)` as the request started; None for another certificate's serial.
+    pub fn denied(&self, serial: &str) -> Option<bool> {
+        let s = m::serial(serial);
+        if s.is_empty() {
+            Some(false)
+        } else {
+            (s == self.serial).then_some(self.denied)
+        }
+    }
+
+    /// `Hub::client_of(who, peer, session)` as the request started; None when `who` is not this request's caller.
+    pub fn client_of(&self, who: &Identity, peer: &str, session: &str) -> Option<Option<Obj>> {
+        if self.principal.is_empty() || who.principal != self.principal {
+            return None;
+        }
+        if !peer.is_empty() || !session.is_empty() {
+            let (id, is_session) = if !peer.is_empty() { (peer, false) } else { (session, true) };
+            return Some(self.seats.iter().find(|s| s.1 == is_session && s.0 == id).map(|s| s.3.clone()));
+        }
+        Some(Some(self.seats.iter().find(|s| s.2 == who.device).map(|s| s.3.clone()).unwrap_or_default()))
     }
 }
 
@@ -2177,7 +2278,7 @@ fn tombstone(list: &mut [Obj], i: usize, now: f64) {
 // ── the hub ──────────────────────────────────────────────────────────────────────────────────────────────────
 
 pub struct Hub {
-    pub st: Mutex<State>,
+    pub st: lock::TimedLock<State>,
     cond: Condvar,
     pub signer: Option<Arc<SignerClient>>,
     pub links: Arc<LinkStats>,
@@ -2307,7 +2408,7 @@ impl Hub {
             live: HashMap::new(),
             people: fanout::PeopleCache::default(),
         };
-        let hub = Hub { st: Mutex::new(st), cond: Condvar::new(), signer, links, state_dir, save_lock: Mutex::new(journal::Journal::default()), stop: AtomicBool::new(false), console_hooks: Mutex::new(None), denied_until: Mutex::new(HashMap::new()), gate: Mutex::new(None), cluster: std::sync::OnceLock::new() };
+        let hub = Hub { st: lock::TimedLock::new(st), cond: Condvar::new(), signer, links, state_dir, save_lock: Mutex::new(journal::Journal::default()), stop: AtomicBool::new(false), console_hooks: Mutex::new(None), denied_until: Mutex::new(HashMap::new()), gate: Mutex::new(None), cluster: std::sync::OnceLock::new() };
         if hub.state_dir.is_some() {
             hub.load();
         }
@@ -2450,6 +2551,8 @@ impl Hub {
             .collect();
         // each wave-3 slice validates its own part when it first reads it
         st.ext = only_objects(raw.get("ext"));
+        // SC-1a round 2: hello's people versions of the relay that saved this state
+        st.people_load();
         st.pr_load(wall_ms());
         st.pa_load(&raw);
         st.pu_load(&raw);
@@ -2487,11 +2590,13 @@ impl Hub {
     fn save_as(&self, whole: bool) -> Result<(), String> {
         let (Some(path), Some(dir)) = (self.path(), self.state_dir.clone()) else { return Ok(()) };
         let mut j = self.save_lock.lock();
+        let _route = lock::route_scope(lock::SAVE);
         // MR-1 2.3: a standby's state.json is the active's copy; its own Hub never writes over it
         if self.cluster().is_some_and(|c| !c.saves_allowed()) {
             return Ok(());
         }
-        if !whole && !j.whole() {
+        let fold = !whole && j.fold_due();
+        if !whole && (!j.whole() || fold) {
             // SC-1a: only what changed, hashed under the lock, written after it
             let ops = {
                 let mut st = self.st.lock();
@@ -2499,16 +2604,29 @@ impl Hub {
                 st.seen_lag = false;
                 st.journal_delta(&mut j)
             };
-            if ops.is_empty() {
+            if ops.is_empty() && !fold {
                 return Ok(());
             }
-            let seq = j.next_seq();
-            match journal::write_segment(&dir, j.base(), seq, ops) {
-                Ok(n) => j.appended(n),
-                Err(e) => {
+            if !ops.is_empty() {
+                let seq = j.next_seq();
+                match journal::write_segment(&dir, j.base(), seq, ops) {
+                    Ok(n) => j.appended(n),
+                    Err(e) => {
+                        j.broken();
+                        self.st.lock().dirty = true;
+                        return Err(format!("cannot write the state journal in {}: {e}", dir.display()));
+                    }
+                }
+            }
+            // SC-1a round 2: the journal grew to its share of state.json: state.json is made whole again from the
+            // files (state.json and the segments, which now hold everything), without the hub's lock. Copying the
+            // state under the lock held every request for 100 ms and more at 3,000 people. When that fails the
+            // next save writes state.json whole from memory, as after a failed write.
+            if fold {
+                if let Err(e) = self.fold_journal(&path, &dir, &mut j) {
                     j.broken();
                     self.st.lock().dirty = true;
-                    return Err(format!("cannot write the state journal in {}: {e}", dir.display()));
+                    log_warn(&format!("state journal not folded into {} ({e}); the next save writes it whole", path.display()));
                 }
             }
             if let Some(c) = self.cluster() {
@@ -2525,35 +2643,7 @@ impl Hub {
         };
         // the text is made after the lock is released: requests wait for the copy only, not for the formatting
         let data = pj::dumps(&value);
-        let mut tmp = path.as_os_str().to_owned();
-        tmp.push(".tmp");
-        let tmp = PathBuf::from(tmp);
-        let result = (|| -> std::io::Result<()> {
-            if let Some(d) = &self.state_dir {
-                std::fs::create_dir_all(d)?;
-            }
-            let mut opts = std::fs::OpenOptions::new();
-            opts.write(true).create(true).truncate(true);
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::OpenOptionsExt;
-                opts.mode(0o600);
-            }
-            let mut fh = opts.open(&tmp)?;
-            fh.write_all(data.as_bytes())?;
-            fh.flush()?;
-            fh.sync_all()?;
-            drop(fh);
-            std::fs::rename(&tmp, &path)?;
-            #[cfg(unix)]
-            if let Some(d) = path.parent() {
-                if let Ok(d) = std::fs::File::open(d) {
-                    let _ = d.sync_all();
-                }
-            }
-            Ok(())
-        })();
-        result.map_err(|e| {
+        Self::write_whole(&path, &data).map_err(|e| {
             j.broken();
             self.st.lock().dirty = true;
             format!("cannot write {}: {e}", path.display())
@@ -2565,6 +2655,61 @@ impl Hub {
         if let Some(c) = self.cluster() {
             c.note_saved();
         }
+        Ok(())
+    }
+
+    /// state.json whole as `data`: a temporary file, synced, renamed over it, its folder synced.
+    fn write_whole(path: &std::path::Path, data: &str) -> std::io::Result<()> {
+        let mut tmp = path.as_os_str().to_owned();
+        tmp.push(".tmp");
+        let tmp = PathBuf::from(tmp);
+        if let Some(d) = path.parent() {
+            std::fs::create_dir_all(d)?;
+        }
+        let mut opts = std::fs::OpenOptions::new();
+        opts.write(true).create(true).truncate(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        let mut fh = opts.open(&tmp)?;
+        fh.write_all(data.as_bytes())?;
+        fh.flush()?;
+        fh.sync_all()?;
+        drop(fh);
+        std::fs::rename(&tmp, path)?;
+        #[cfg(unix)]
+        if let Some(d) = path.parent() {
+            if let Ok(d) = std::fs::File::open(d) {
+                let _ = d.sync_all();
+            }
+        }
+        Ok(())
+    }
+
+    /// SC-1a round 2: state.json with every segment since it applied, written whole as the new state.json, the
+    /// segments cleared and the marks following it; the hub's lock is not taken (the caller holds the save lock, so
+    /// no segment is written meanwhile).
+    fn fold_journal(&self, path: &std::path::Path, dir: &std::path::Path, j: &mut journal::Journal) -> Result<(), String> {
+        let text = std::fs::read(path).map_err(|e| e.to_string())?;
+        let mut state = match serde_json::from_slice::<Value>(&text) {
+            Ok(Value::Object(o)) => o,
+            Ok(_) => return Err("not a JSON object".into()),
+            Err(e) => return Err(e.to_string()),
+        };
+        let replayed = journal::replay(dir, &text, &mut state, false);
+        if let Some((name, why)) = replayed.stopped {
+            return Err(format!("{name}: {why}"));
+        }
+        if replayed.segments as u64 != j.segments() {
+            return Err(format!("{} segments on disk, {} written", replayed.segments, j.segments()));
+        }
+        let value = Value::Object(state);
+        let data = pj::dumps(&value);
+        Self::write_whole(path, &data).map_err(|e| e.to_string())?;
+        journal::clear_segments(dir);
+        j.rebase(&data, &value);
         Ok(())
     }
 
@@ -2626,18 +2771,23 @@ impl Hub {
     pub fn start(self: &Arc<Self>) {
         // SC-1a: the presence ticker rings the polls whose presence answer is due (meet_fanout.rs)
         let ticker = self.clone();
-        let _ = std::thread::Builder::new().name("relay-presence".into()).spawn(move || loop {
-            std::thread::sleep(Duration::from_secs_f64(fanout::PRESENCE_TICK));
-            if ticker.stop.load(Ordering::Relaxed) {
-                return;
+        let _ = std::thread::Builder::new().name("relay-presence".into()).spawn(move || {
+            let _route = lock::route_scope(lock::PRESENCE);
+            loop {
+                std::thread::sleep(Duration::from_secs_f64(fanout::PRESENCE_TICK));
+                if ticker.stop.load(Ordering::Relaxed) {
+                    return;
+                }
+                ticker.st.lock().presence_ring(pj::mono());
             }
-            ticker.st.lock().presence_ring(pj::mono());
         });
         let hub = self.clone();
         let _ = std::thread::Builder::new().name("relay-upkeep".into()).spawn(move || {
+            let _route = lock::route_scope(lock::UPKEEP);
             let mut last_reap = pj::mono();
             let mut last_save = pj::mono();
             let mut last_trim = pj::mono();
+            let mut last_report = pj::mono();
             loop {
                 std::thread::sleep(Duration::from_secs_f64(NT_TICK));
                 if hub.stop.load(Ordering::Relaxed) {
@@ -2646,6 +2796,13 @@ impl Hub {
                 if pj::mono() - last_trim >= TRIM_EVERY {
                     last_trim = pj::mono();
                     release_free_memory();
+                }
+                // SC-1a round 2: how long each route held the hub lock and waited for it since the last report
+                if pj::mono() - last_report >= lock::LOCK_REPORT_EVERY {
+                    last_report = pj::mono();
+                    for line in hub.st.report() {
+                        log_info(&line);
+                    }
                 }
                 let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     let serving = hub.serving();
@@ -2953,12 +3110,17 @@ impl Hub {
     }
 
     pub fn events(&self, peer_id: &str, who: &Identity, after: i64) -> R<Obj> {
+        self.events_poll(peer_id, who, after).map(|p| p.value())
+    }
+
+    /// `events` as the route answers it (`Polled::text`).
+    pub fn events_poll(&self, peer_id: &str, who: &Identity, after: i64) -> R<Polled> {
         let deadline = pj::mono() + m::POLL_WAIT;
         let mut st = self.st.lock();
         if !st.peers.contains_key(peer_id) {
             if let Some(g) = st.moved.get(peer_id) {
                 if g.principal == who.principal && seq_of(&g.event) > after {
-                    return Ok(obj([("events", Value::Array(vec![Value::Object(g.event.clone())]))]));
+                    return Ok(Polled(Found::Moved(g.event.clone())));
                 }
             }
         }
@@ -2986,7 +3148,7 @@ impl Hub {
                 break Vec::new();
             }
             // the peer's own bell: rung with the lock held, so nothing lands between the look above and this wait
-            bell.wait_for(&mut st, Duration::from_secs_f64(left));
+            st.wait_for(&bell, Duration::from_secs_f64(left));
         };
         if let Some(p) = st.peers.get_mut(peer_id) {
             p.polls -= 1;
@@ -2998,7 +3160,7 @@ impl Hub {
             }
         }
         drop(st);
-        Ok(obj([("events", answers(&out))]))
+        Ok(Polled(Found::Queued(out)))
     }
 
     pub fn signal(&self, peer_id: &str, who: &Identity, to: &str, data: Value) -> R<()> {
@@ -4109,6 +4271,11 @@ impl Hub {
     }
 
     pub fn inbox(&self, session: &str, who: &Identity, after: i64, wait: f64) -> R<Obj> {
+        self.inbox_poll(session, who, after, wait).map(|p| p.value())
+    }
+
+    /// `inbox` as the route answers it (`Polled::text`).
+    pub fn inbox_poll(&self, session: &str, who: &Identity, after: i64, wait: f64) -> R<Polled> {
         let deadline = pj::mono() + wait.max(0.0);
         let mut st = self.st.lock();
         st.session(session, who)?;
@@ -4144,7 +4311,7 @@ impl Hub {
             // the session's own bell: rung with the lock held, so nothing lands between the look above and this wait;
             // presence waiting for its turn is looked at again when it is due
             let wait = if pending { left.min(due - now) } else { left };
-            bell.wait_for(&mut st, Duration::from_secs_f64(wait.max(0.001)));
+            st.wait_for(&bell, Duration::from_secs_f64(wait.max(0.001)));
         };
         let every = st.presence_every();
         if let Some(s) = st.sessions.get_mut(session) {
@@ -4164,7 +4331,7 @@ impl Hub {
             }
         }
         drop(st);
-        Ok(obj([("events", answers(&out))]))
+        Ok(Polled(Found::Queued(out)))
     }
 
     pub fn bye(&self, session: &str, who: &Identity) -> R<Obj> {
@@ -4609,6 +4776,22 @@ impl Hub {
 
     pub fn check_session(&self, session: &str, who: &Identity) -> R<()> {
         self.st.lock().session(session, who)
+    }
+
+    /// SC-1a round 2: the hub's part of the checks before a route (DOD-1 government mismatch, ID-1 pausing, the
+    /// certificate's revocation, and the clients of the caller's peers and sessions for the version gate), read in one
+    /// take of the lock at the start of a request instead of one take each. Each check reads the same state it read
+    /// when it took the lock itself, a moment earlier.
+    pub fn precheck(&self, der: Option<&[u8]>) -> Pre {
+        let who = m::identity_from_cert(der).ok();
+        let mut st = self.st.lock();
+        let gov_mismatch = st.pc_government_mismatch();
+        let pausing = st.pc_pausing();
+        let Some(who) = who else { return Pre { gov_mismatch, pausing, serial: String::new(), denied: false, principal: String::new(), seats: Vec::new() } };
+        let serial = m::serial(&who.serial);
+        let denied = !serial.is_empty() && st.denied.contains_key(&serial);
+        let seats = st.peers_of(&who.principal).map(|p| (p.peer_id.clone(), false, p.who.device.clone(), p.client.clone())).chain(st.sessions_of(&who.principal).map(|s| (s.session_id.clone(), true, s.who.device.clone(), s.client.clone()))).collect();
+        Pre { gov_mismatch, pausing, serial, denied, principal: who.principal, seats }
     }
 
     /// client_of: the `client` the caller's peer (or session) said; None when the named one is not the caller's.
@@ -6498,6 +6681,50 @@ mod tests {
 
     fn hub() -> Hub {
         Hub::new(None, &["ann@x".to_string()], 168.0, 30.0, 365.0, None, Arc::new(LinkStats::new()))
+    }
+
+    /// SC-1a round 2: a poll's text is the text of its value, byte for byte (seq last, or in place of a `seq` the event
+    /// has; escapes and non-ASCII as json.dumps writes them).
+    #[test]
+    fn sc1a_poll_text_is_its_value_written() {
+        let events = [
+            json!({"type": "presence", "principal": "ann@x", "state": "busy", "n": 1.5, "big": u64::MAX, "neg": -3}),
+            json!({"type": "org_policy", "seq": 0, "text": "line\nwith \"quotes\" \\ and \u{7f} and caf\u{e9} \u{1f600}", "list": [1, null, true, {"a": []}]}),
+            json!({}),
+        ];
+        let found: Vec<Queued> = events.iter().enumerate().map(|(i, e)| Queued { seq: 10 + i as i64, event: Arc::new(e.as_object().unwrap().clone()) }).collect();
+        let polled = Polled(Found::Queued(found));
+        assert_eq!(polled.text(), pj::dumps(&Value::Object(polled.value())));
+        assert_eq!(polled.value()["events"][1]["seq"], json!(11));
+        let empty = Polled(Found::Queued(Vec::new()));
+        assert_eq!(empty.text(), "{\"events\": []}");
+        let moved = Polled(Found::Moved(json!({"type": "moved", "seq": 4.0}).as_object().unwrap().clone()));
+        assert_eq!(moved.text(), pj::dumps(&Value::Object(moved.value())));
+    }
+
+    /// SC-1a round 2: the checks read at the start of a request answer as the hub's own checks do.
+    #[test]
+    fn sc1a_precheck_answers_as_the_hub() {
+        let h = hub();
+        let ann = who("ann@x", "aaaaaaaaaaaaaaaa");
+        let ben = who("ben@x", "bbbbbbbbbbbbbbbb");
+        let a = h.join("ops", &ann, "", false, None).unwrap();
+        let peer = a["peer"].as_str().unwrap().to_string();
+        let mut pre = Pre { gov_mismatch: false, pausing: false, serial: "a".into(), denied: true, principal: ann.principal.clone(), seats: Vec::new() };
+        {
+            let st = h.st.lock();
+            pre.seats = st.peers_of(&ann.principal).map(|p| (p.peer_id.clone(), false, p.who.device.clone(), p.client.clone())).collect();
+        }
+        for (w, p, s) in [(&ann, peer.as_str(), ""), (&ann, "", ""), (&ann, "nobody", ""), (&ann, "", "nosession"), (&ben, peer.as_str(), "")] {
+            let expected = h.client_of(w, p, s);
+            match pre.client_of(w, p, s) {
+                Some(got) => assert_eq!(got, expected, "{p} {s}"),
+                None => assert_eq!(w.principal, ben.principal, "only another caller is left to the hub"),
+            }
+        }
+        assert_eq!(pre.denied("0A"), Some(true));
+        assert_eq!(pre.denied(""), Some(false));
+        assert_eq!(pre.denied("0b"), None);
     }
 
     #[test]

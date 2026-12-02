@@ -1045,7 +1045,7 @@ fn confined(ctx: &Ctx, method: &str) -> Option<m::E> {
     if words.is_empty() && s.enclave && (ctx.path.starts_with(bridge::C_PREFIX) || (method == "POST" && pc::ENCLAVE_BRIDGE_ROUTES.contains(&ctx.path.as_str()))) {
         return Some(m::E::Held(pc::ENCLAVE_BRIDGES.into(), obj([("enclave", Value::Bool(true))])));
     }
-    if words.is_empty() && kind == "person" && ctx.relay.hub.pc_pausing() {
+    if words.is_empty() && kind == "person" && ctx.pre.as_ref().map_or_else(|| ctx.relay.hub.pc_pausing(), |p| p.pausing) {
         // ID-1 (2.11): a suspended principal, or one past its status_stale_at, is refused on every route
         if let Some(principal) = m::identity_from_cert(ctx.der).ok().map(|w| w.principal) {
             if let Some(paused) = ctx.relay.hub.pc_paused(&principal) {
@@ -1086,7 +1086,8 @@ fn events(c: &mut Ctx) -> R<Obj> {
     let peer = c.q("peer", "");
     c.gate(&who, None, &peer, "")?;
     let after = m::py_int(&c.q("after", "0"))?;
-    c.relay.hub.events(&peer, &who, after)
+    let polled = c.relay.hub.events_poll(&peer, &who, after)?;
+    Ok(polled_answer(c, polled))
 }
 
 fn inbox(c: &mut Ctx) -> R<Obj> {
@@ -1096,7 +1097,20 @@ fn inbox(c: &mut Ctx) -> R<Obj> {
     let after = m::py_int(&c.q("after", "0"))?;
     // NT-1 section 3.6: `wait` 1 to 25 seconds (the iPhone polls with 10)
     let wait = push::inbox_wait(&c.q("wait", "25"))?;
-    c.relay.hub.inbox(&session, &who, after, wait)
+    let polled = c.relay.hub.inbox_poll(&session, &who, after, wait)?;
+    Ok(polled_answer(c, polled))
+}
+
+/// SC-1a round 2: a poll's answer written as text from the shared events (the same bytes as its value would be), so
+/// a poll copies none of the events it answers. The web port writes its answers itself (with its own headers).
+fn polled_answer(c: &mut Ctx, polled: crate::meet_hub::Polled) -> Obj {
+    if c.web.is_some() {
+        return polled.value();
+    }
+    let body = polled.text().into_bytes();
+    let headers = vec![("Content-Type", "application/json".to_string()), ("Cache-Control", "no-store".to_string()), ("Content-Length", body.len().to_string())];
+    c.raw = Some(m::Raw::Bytes(headers, body));
+    Obj::new()
 }
 
 fn dm_history(c: &mut Ctx) -> R<Obj> {

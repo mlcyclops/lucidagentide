@@ -752,18 +752,7 @@ impl Hub {
     /// DOD-1 1: relay.json `government` differs from the signer policy held; `government.mismatch` is logged when
     /// it starts (and the end when it is fixed).
     pub fn pc_government_mismatch(&self) -> bool {
-        let mut st = self.st.lock();
-        let policy = st.pc_signer_policy();
-        let mismatch = crate::meet_tls::government_mismatch(st.pc.government, policy.as_ref());
-        if mismatch != st.pc.mismatch_logged {
-            st.pc.mismatch_logged = mismatch;
-            if mismatch {
-                log_warn(&format!("{}: relay.json government={} differs from the signer policy; refusing to serve until fixed", crate::meet_tls::GOV_MISMATCH, st.pc.government));
-            } else {
-                log_warn(&format!("{}: fixed, serving again", crate::meet_tls::GOV_MISMATCH));
-            }
-        }
-        mismatch
+        self.st.lock().pc_government_mismatch()
     }
 
     /// DOD-1 12a: the root-signed signer policy this relay holds (null without one), for the console's banner.
@@ -858,6 +847,27 @@ impl State {
 
     fn pc_signer_policy(&mut self) -> Option<Obj> {
         self.pc_part().get("signer_policy").and_then(Value::as_object).cloned()
+    }
+
+    /// DOD-1 1: relay.json `government` differs from the signer policy held; `government.mismatch` is logged when
+    /// it starts (and the end when it is fixed).
+    pub(crate) fn pc_government_mismatch(&mut self) -> bool {
+        let government = self.pc.government;
+        let mismatch = crate::meet_tls::government_mismatch(government, self.pc_part().get("signer_policy").and_then(Value::as_object));
+        if mismatch != self.pc.mismatch_logged {
+            self.pc.mismatch_logged = mismatch;
+            if mismatch {
+                log_warn(&format!("{}: relay.json government={government} differs from the signer policy; refusing to serve until fixed", crate::meet_tls::GOV_MISMATCH));
+            } else {
+                log_warn(&format!("{}: fixed, serving again", crate::meet_tls::GOV_MISMATCH));
+            }
+        }
+        mismatch
+    }
+
+    /// Any suspension or status time is held (the route gate reads the caller's name only then).
+    pub(crate) fn pc_pausing(&mut self) -> bool {
+        !self.pc_map("suspended").is_empty() || !self.pc_map("stale").is_empty()
     }
 
     /// Every principal with a live session.
@@ -2394,8 +2404,7 @@ impl Hub {
 
     /// Any suspension or status time is held (the route gate reads the caller's name only then).
     pub fn pc_pausing(&self) -> bool {
-        let mut st = self.st.lock();
-        !st.pc_map("suspended").is_empty() || !st.pc_map("stale").is_empty()
+        self.st.lock().pc_pausing()
     }
 
     /// `id_take_lowering`: a signed lowering or its cancel (from the signer) through the store's own branch.

@@ -35,6 +35,11 @@ pub(super) const NEVER: u64 = u64::MAX;
 pub(super) const PEOPLE_FRESH: f64 = 30.0;
 /// SC-1a: hello answers being written may take at most this many bytes of text at once; more wait for their turn.
 pub const HELLO_BYTES_MAX: usize = 512 << 20;
+/// SC-1a round 2: the `ext` slot that keeps hello's people versions with the state (`State::people_part`).
+pub(super) const PEOPLE_EXT: &str = "people_versions";
+/// How far past the loaded counter a started relay counts: more versions than a relay hands out between two saves,
+/// so none it hands out is one the relay before it handed out after its last save.
+const VER_GAP: u64 = 1 << 32;
 
 // ── the presence log ─────────────────────────────────────────────────────────────────────────────────────────
 
@@ -383,19 +388,87 @@ impl State {
         Some(Entry { ver, head, seen, body, card_org, card, tail })
     }
 
-    /// The next version (entries that changed take it).
+    /// The next version (entries that changed take it); SC-1a round 2: the counter is kept in
+    /// `ext["people_versions"]`.
     fn next_ver(&mut self) -> u64 {
         self.people.ver += 1;
-        self.people.ver
+        let (ver, floor) = (self.people.ver, self.people.floor);
+        let part = self.people_part();
+        part.insert("ver".into(), Value::from(ver));
+        part.insert("floor".into(), Value::from(floor));
+        ver
     }
 
-    /// `entry` with the version of `old` when its text is the same, else a new one.
-    fn keep_ver(&mut self, mut entry: Entry, old: Option<&Arc<Entry>>) -> Arc<Entry> {
+    /// `p`'s `entry` with the version of `old` when its text is the same, else a new one. Without `old` (the first
+    /// build after a start, or a new person), the version `ext["people_versions"]` kept for `p` when its text is the
+    /// one kept. SC-1a round 2: a new version is kept there with the hash of the text, so it outlives the process.
+    fn keep_ver(&mut self, p: &str, mut entry: Entry, old: Option<&Arc<Entry>>) -> Arc<Entry> {
         entry.ver = match old {
             Some(o) if o.same(&entry) => o.ver,
-            _ => self.next_ver(),
+            Some(_) => self.new_entry_ver(p, &entry.hash()),
+            None => {
+                let hash = entry.hash();
+                match self.kept_entry_ver(p, &hash) {
+                    Some(ver) => ver,
+                    None => self.new_entry_ver(p, &hash),
+                }
+            }
         };
         Arc::new(entry)
+    }
+
+    fn new_entry_ver(&mut self, p: &str, hash: &str) -> u64 {
+        let ver = self.next_ver();
+        obj_mut(self.people_part(), "entries").insert(p.to_string(), Value::Array(vec![Value::from(ver), Value::from(hash)]));
+        ver
+    }
+
+    /// The version `ext["people_versions"]` keeps for `p`, when it was kept with this text's hash.
+    fn kept_entry_ver(&self, p: &str, hash: &str) -> Option<u64> {
+        let row = self.ext.get(PEOPLE_EXT)?.get("entries")?.get(p)?.as_array()?;
+        let ver = row.first()?.as_u64()?;
+        (row.get(1)?.as_str()? == hash && ver <= self.people.ver).then_some(ver)
+    }
+
+    /// `p` left the people lists: its kept version goes too.
+    fn forget_entry_ver(&mut self, p: &str) {
+        if let Some(Value::Object(entries)) = self.ext.get_mut(PEOPLE_EXT).and_then(|x| x.get_mut("entries")) {
+            entries.shift_remove(p);
+        }
+    }
+
+    /// SC-1a round 2: `ext["people_versions"]`, made sound: `{boot, ver, floor, entries: {principal: [version,
+    /// hash]}}` (see PeopleCache).
+    pub(super) fn people_part(&mut self) -> &mut Obj {
+        let sound = matches!(self.ext.get(PEOPLE_EXT), Some(Value::Object(o)) if o.get("entries").is_some_and(Value::is_object) && o.get("boot").and_then(Value::as_str) == Some(self.people.boot.as_str()));
+        if !sound {
+            let part = obj([("boot", Value::from(self.people.boot.clone())), ("ver", Value::from(self.people.ver)), ("floor", Value::from(self.people.floor)), ("entries", Value::Object(Obj::new()))]);
+            self.ext.insert(PEOPLE_EXT.into(), Value::Object(part));
+        }
+        self.ext.get_mut(PEOPLE_EXT).and_then(Value::as_object_mut).expect("ext people")
+    }
+
+    /// After a load: the id, the counter and the first version of the relay that saved `ext["people_versions"]`. This
+    /// relay keeps the id, answers `people_since` of the versions that relay saved (they are in the state loaded),
+    /// and counts on from VER_GAP past them, so no version it hands out is one that relay handed out after its last
+    /// save (those are refused: the whole lists).
+    pub(super) fn people_load(&mut self) {
+        let kept = self.ext.get(PEOPLE_EXT).and_then(Value::as_object).and_then(|p| {
+            let boot = p.get("boot")?.as_str().filter(|b| !b.is_empty() && !b.contains('.'))?.to_string();
+            let (ver, floor) = (p.get("ver")?.as_u64()?, p.get("floor")?.as_u64()?);
+            p.get("entries")?.as_object()?;
+            (floor <= ver && ver < u64::MAX / 2).then_some((boot, ver, floor))
+        });
+        let Some((boot, ver, floor)) = kept else {
+            self.ext.shift_remove(PEOPLE_EXT);
+            return;
+        };
+        // `ext` stays as loaded until this relay hands out a version of its own (`next_ver` writes its counter and
+        // floor): a relay restarted before that answers the same versions this one does
+        self.people.boot = boot;
+        self.people.old = Some((floor, ver));
+        self.people.ver = ver + VER_GAP;
+        self.people.floor = self.people.ver;
     }
 
     fn keep_row_ver(&mut self, text: String, old: Option<&Arc<Row>>) -> Arc<Row> {
@@ -428,8 +501,14 @@ impl State {
         let mut people = std::collections::BTreeMap::new();
         for p in keys {
             if let Some(entry) = self.people_entry(&p, rows.get(&p), now_ms, &busy, 0) {
-                let kept = self.keep_ver(entry, prev.and_then(|s| s.people.get(&p)));
+                let kept = self.keep_ver(&p, entry, prev.and_then(|s| s.people.get(&p)));
                 people.insert(p, kept);
+            }
+        }
+        // the kept versions of people no longer in the lists go
+        if let Some(Value::Object(entries)) = self.ext.get_mut(PEOPLE_EXT).and_then(|x| x.get_mut("entries")) {
+            if entries.len() > people.len() {
+                entries.retain(|p, _| people.contains_key(p));
             }
         }
         PeopleSnap { built, gen: self.people.gen, log_at: self.plog.end(), people, online, ver: self.people.ver }
@@ -454,11 +533,13 @@ impl State {
             }
             match self.people_entry(p, row.as_ref(), now_ms, &busy, 0) {
                 Some(entry) => {
-                    let kept = self.keep_ver(entry, people.get(p));
+                    let kept = self.keep_ver(p, entry, people.get(p));
                     people.insert(p.clone(), kept);
                 }
                 None => {
-                    people.remove(p);
+                    if people.remove(p).is_some() {
+                        self.forget_entry_ver(p);
+                    }
                 }
             }
         }
@@ -467,18 +548,25 @@ impl State {
 }
 
 /// hello's people lists: the last snapshot, the version counter and this process's id in `people_version`.
+/// SC-1a round 2: the id, counter and versions are kept in `ext["people_versions"]` (State::people_part), so a relay
+/// started from the saved state answers `people_since` of the relay before it.
 pub(super) struct PeopleCache {
     snap: Option<Arc<PeopleSnap>>,
     gen: u64,
     ver: u64,
     boot: String,
+    /// The first version this process hands out (0, or VER_GAP past the counter of the state it loaded).
+    floor: u64,
+    /// The versions of the relay whose state was loaded that this one answers: from that relay's own floor to its
+    /// counter at its last save (None: none loaded).
+    old: Option<(u64, u64)>,
     /// How long a full build serves (None: PEOPLE_FRESH; unit tests build per hello unless they set it).
     pub(super) fresh: Option<f64>,
 }
 
 impl Default for PeopleCache {
     fn default() -> PeopleCache {
-        PeopleCache { snap: None, gen: 0, ver: 0, boot: pj::token_hex(4), fresh: None }
+        PeopleCache { snap: None, gen: 0, ver: 0, boot: pj::token_hex(4), floor: 0, old: None, fresh: None }
     }
 }
 
@@ -492,13 +580,15 @@ impl PeopleCache {
         format!("{}.{}.{}", self.boot, snap.ver, &crate::codec::sha256_hex(org.as_bytes())[..8])
     }
 
-    /// The version a `people_since` names, when it is this process's and organization's and not ahead.
+    /// The version a `people_since` names, when it is this relay's and organization's, not ahead, and one this
+    /// process handed out or the relay whose state it loaded saved (SC-1a round 2).
     pub(super) fn since(&self, snap: &PeopleSnap, org: &str, people_since: &str) -> Option<u64> {
         let mine = self.version_for(snap, org);
         let (boot, rest) = people_since.split_once('.')?;
         let (n, tag) = rest.split_once('.')?;
         let n: u64 = n.parse().ok()?;
-        (boot == self.boot && mine.ends_with(&format!(".{tag}")) && n <= snap.ver).then_some(n)
+        let known = n >= self.floor || self.old.is_some_and(|(lo, hi)| (lo..=hi).contains(&n));
+        (boot == self.boot && mine.ends_with(&format!(".{tag}")) && n <= snap.ver && known).then_some(n)
     }
 }
 
@@ -518,6 +608,13 @@ struct Entry {
 impl Entry {
     fn same(&self, o: &Entry) -> bool {
         (&self.head, &self.seen, &self.body, &self.card_org, &self.card, &self.tail) == (&o.head, &o.seen, &o.body, &o.card_org, &o.card, &o.tail)
+    }
+
+    /// SC-1a round 2: what `same` compares, as the first 16 hex of its sha256 (kept in `ext["people_versions"]`).
+    fn hash(&self) -> String {
+        let seen = self.seen.as_deref().map_or_else(|| "\u{0}".to_string(), |s| format!("\u{1}{s}"));
+        let text = [self.head.as_str(), seen.as_str(), &self.body, &self.card_org, &self.card, &self.tail].join("\u{0}");
+        crate::codec::sha256_hex(text.as_bytes())[..16].to_string()
     }
 }
 
@@ -814,6 +911,47 @@ mod tests {
             assert!(full.get("people_delta").is_none(), "{other}");
             assert_eq!(names(&full, "people"), ["ben@x", "cy@x"], "{other}");
         }
+    }
+
+    /// SC-1a round 2: a relay started from the saved state answers `people_since` of the relay before it with a
+    /// delta (who changed: the people that were online are not now); a version that relay handed out after its last
+    /// save is refused (the whole lists).
+    #[test]
+    fn people_since_outlives_a_restart() {
+        let dir = std::env::temp_dir().join(format!("meet-people-ver-{}", pj::token_hex(6)));
+        std::fs::create_dir_all(&dir).unwrap();
+        let start = || Hub::new(Some(dir.clone()), &[], 1e9, 1e9, 1e9, None, Arc::new(LinkStats::new()));
+        let (ann, ben, cy, dee) = (who("ann@x", "aaaaaaaaaaaaaaaa"), who("ben@x", "bbbbbbbbbbbbbbbb"), who("cy@x", "cccccccccccccccc"), who("dee@x", "dddddddddddddddd"));
+        let names = |hello: &Obj, list: &str| hello[list].as_array().unwrap().iter().map(|e| e["principal"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+        let h = start();
+        let sd = sid(&h.hello(&dee, "", &Obj::new()).unwrap());
+        h.bye(&sd, &dee).unwrap();
+        h.hello(&ben, "", &Obj::new()).unwrap();
+        h.hello(&cy, "", &Obj::new()).unwrap();
+        let held = h.hello(&ann, "", &Obj::new()).unwrap();
+        let version = held["people_version"].as_str().unwrap().to_string();
+        h.close();
+        // a version handed out after the last save
+        let (boot, rest) = version.split_once('.').unwrap();
+        let (n, tag) = rest.split_once('.').unwrap();
+        let unsaved = format!("{boot}.{}.{tag}", n.parse::<u64>().unwrap() + 1);
+        drop(h);
+        let h = start();
+        let delta = h.hello_open(&ann, "", &Obj::new(), true, "", &version).unwrap().value();
+        assert_eq!(delta["people_delta"], json!(true), "{delta:?}");
+        assert_eq!(names(&delta, "people"), ["ben@x", "cy@x"], "dee was offline and still is");
+        assert!(delta["people"].as_array().unwrap().iter().all(|e| e["online"] == json!(false)));
+        assert!(delta["people_version"].as_str().unwrap().starts_with(&format!("{boot}.")), "the same relay id");
+        let full = h.hello_open(&ann, "", &Obj::new(), true, "", &unsaved).unwrap().value();
+        assert!(full.get("people_delta").is_none());
+        assert_eq!(names(&full, "people"), ["ben@x", "cy@x", "dee@x"]);
+        // the new relay's own versions answer as before
+        let now = h.hello(&ann, "", &Obj::new()).unwrap()["people_version"].as_str().unwrap().to_string();
+        h.hello(&ben, "", &Obj::new()).unwrap();
+        let next = h.hello_open(&ann, "", &Obj::new(), true, "", &now).unwrap().value();
+        assert_eq!(names(&next, "people"), ["ben@x"]);
+        drop(h);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// The bytes of hello answers being written are bounded: a permit waits while others hold the room.

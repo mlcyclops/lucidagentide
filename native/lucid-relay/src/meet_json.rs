@@ -56,10 +56,17 @@ fn number_text(n: &Number) -> String {
     }
 }
 
-/// A JSON string as json.dumps writes it (`ensure_ascii` true: everything past `~` as \uXXXX, lower-case hex).
+/// A JSON string as json.dumps writes it (`ensure_ascii` true: everything past `~` as \uXXXX, lower-case hex). Runs
+/// of printable ASCII are copied as they are (SC-1a round 2: most of a poll's text), the rest a character at a time.
 pub fn string_text(s: &str, ensure_ascii: bool, out: &mut String) {
+    use std::fmt::Write as _;
     out.push('"');
-    for c in s.chars() {
+    let mut rest = s;
+    loop {
+        let plain = rest.bytes().position(|b| !(0x20..=0x7e).contains(&b) || b == b'"' || b == b'\\').unwrap_or(rest.len());
+        out.push_str(&rest[..plain]);
+        let Some(c) = rest[plain..].chars().next() else { break };
+        rest = &rest[plain + c.len_utf8()..];
         match c {
             '"' => out.push_str("\\\""),
             '\\' => out.push_str("\\\\"),
@@ -71,7 +78,7 @@ pub fn string_text(s: &str, ensure_ascii: bool, out: &mut String) {
             c if (c as u32) < 0x20 || (ensure_ascii && (c as u32) > 0x7e) => {
                 let mut buf = [0u16; 2];
                 for unit in c.encode_utf16(&mut buf) {
-                    out.push_str(&format!("\\u{:04x}", unit));
+                    let _ = write!(out, "\\u{:04x}", unit);
                 }
             }
             c => out.push(c),
@@ -80,11 +87,23 @@ pub fn string_text(s: &str, ensure_ascii: bool, out: &mut String) {
     out.push('"');
 }
 
+/// A number as json.dumps writes it, appended to `out`.
+fn number_into(n: &Number, out: &mut String) {
+    use std::fmt::Write as _;
+    if let Some(i) = n.as_i64() {
+        let _ = write!(out, "{i}");
+    } else if let Some(u) = n.as_u64() {
+        let _ = write!(out, "{u}");
+    } else {
+        out.push_str(&float_repr(n.as_f64().unwrap_or(0.0)));
+    }
+}
+
 fn write_value(v: &Value, item_sep: &str, key_sep: &str, out: &mut String) {
     match v {
         Value::Null => out.push_str("null"),
         Value::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
-        Value::Number(n) => out.push_str(&number_text(n)),
+        Value::Number(n) => number_into(n, out),
         Value::String(s) => string_text(s, true, out),
         Value::Array(a) => {
             out.push('[');

@@ -2593,6 +2593,8 @@ fn one_request(relay: &Arc<Relay>, reader: &mut BufReader<Tls>, address: &str, d
         return Ok(false);
     }
     let (path, query) = head.path_query();
+    // SC-1a round 2: the hub lock's times of this request count under its route
+    let _route = crate::meet_hub::lock::route_scope(crate::meet_hub::lock::route_of(&path));
     let mut ctx = Ctx {
         relay,
         address: address.to_string(),
@@ -2608,9 +2610,14 @@ fn one_request(relay: &Arc<Relay>, reader: &mut BufReader<Tls>, address: &str, d
         raw: None,
         web: None,
         preset: None,
+        pre: None,
     };
+    // SC-1a round 2: the hub's checks before the route, in one take of its lock (`Hub::precheck`)
+    if path != "/healthz" {
+        ctx.pre = Some(relay.hub.precheck(der));
+    }
     // DOD-1 1: a relay whose `government` differs from its signer policy's serves nothing but /healthz until fixed
-    let answer = if path != "/healthz" && relay.hub.pc_government_mismatch() {
+    let answer = if ctx.pre.as_ref().is_some_and(|p| p.gov_mismatch) {
         Some((503, crate::meet_json::obj([("error", Value::from(crate::meet_tls::GOV_MISMATCH_WORDS))])))
     } else {
         crate::meet_routes::dispatch(&mut ctx, &head.method)
@@ -2849,6 +2856,8 @@ pub struct Ctx<'a> {
     /// WA-1 web port: the session's identity (no client certificate) and the body read already for its checks.
     pub web: Option<Identity>,
     pub preset: Option<Obj>,
+    /// SC-1a round 2: the hub's checks read at the start of the request (`Hub::precheck`; none on the web port).
+    pub pre: Option<crate::meet_hub::Pre>,
 }
 
 impl<'a> Ctx<'a> {
@@ -2870,6 +2879,7 @@ impl<'a> Ctx<'a> {
             raw: None,
             web: Some(who),
             preset,
+            pre: None,
         }
     }
 }
@@ -2886,7 +2896,8 @@ impl Ctx<'_> {
             return Ok(w.clone());
         }
         let mut who = identity_from_cert(self.der)?;
-        if !who.serial.is_empty() && self.relay.hub.is_denied(&who.serial) {
+        let denied = || self.pre.as_ref().and_then(|p| p.denied(&who.serial)).unwrap_or_else(|| self.relay.hub.is_denied(&who.serial));
+        if !who.serial.is_empty() && denied() {
             return forbidden("this certificate was revoked");
         }
         // AC-1 4.9: a device blocked by the console's admins (never a revocation)
@@ -2969,7 +2980,7 @@ impl Ctx<'_> {
     pub fn gate(&self, who: &Identity, client_given: Option<&Value>, peer: &str, session: &str) -> R<()> {
         let c = match client_given {
             Some(c) => client(Some(c)),
-            None => match self.relay.hub.client_of(who, peer, session) {
+            None => match self.pre.as_ref().and_then(|p| p.client_of(who, peer, session)).unwrap_or_else(|| self.relay.hub.client_of(who, peer, session)) {
                 None => return Ok(()),
                 Some(c) => client(Some(&Value::Object(c))),
             },

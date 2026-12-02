@@ -85,3 +85,5 @@ strip = true
 [profile.lab]
 inherits = "release"
 debug-assertions = true
+# function names kept, so `perf` on a lab relay shows where the time goes (SC-1a round 2)
+strip = false
