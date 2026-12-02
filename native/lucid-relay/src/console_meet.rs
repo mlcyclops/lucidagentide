@@ -62,12 +62,14 @@ const PEOPLE_STATES: [&str; 6] = ["online", "joined", "waiting", "approved", "in
 /// The 4.9 routes, each with its role (L1). GETs check the license themselves: the section reads in every state but
 /// none; CRL uploads, blocks, unblocks and hold placement are security actions that work in every state (2.4); bridge
 /// changes check the product themselves (turning a bridge off works in every state).
-pub static ROUTES: [RouteSpec; 71] = [
+pub static ROUTES: [RouteSpec; 72] = [
     // SC-1d (contract SC-1 2.4, 3, 7): the Capacity page (pools, nodes, the controller's decisions and recommendations,
-    // the capacity policy); a signed policy is stored after a step-up (refused above the license's relays), and an
-    // admin resumes automatic mode after the provider refused access (P4)
+    // the capacity policy); a signed policy is stored after a step-up (refused above the license's relays), a policy
+    // the console cannot sign is saved after a step-up and signed from the admin's device (`meet.capacity.sign`, as
+    // `meet.ai.sign`), and an admin resumes automatic mode after the provider refused access (P4)
     RouteSpec { method: "GET", path: "meet/capacity", role: Role::Admin, action: "", target: "-", stepup: false, need: Need::Any, security: false, keys: &[], body_max: 0 },
     RouteSpec { method: "POST", path: "meet/capacity/policy", role: Role::Admin, action: "meet.capacity.policy", target: "-", stepup: true, need: Need::Product, security: false, keys: &["signed", "reason"], body_max: 80 * 1024 },
+    RouteSpec { method: "POST", path: "meet/capacity/save", role: Role::Admin, action: "meet.capacity.save", target: "-", stepup: true, need: Need::Product, security: false, keys: &["policy", "reason"], body_max: 80 * 1024 },
     RouteSpec { method: "POST", path: "meet/capacity/resume", role: Role::Admin, action: "meet.capacity.resume", target: "region", stepup: true, need: Need::Product, security: false, keys: &["region", "reason"], body_max: 1024 },
     // SC-1b (contract SC-1 2.2, 2.3, 7): the region pools' media and TURN nodes; Add capacity makes a join code (shown
     // once, with its file for an air-gapped site), drain and remove act on one node, each after the admin's step-up
@@ -782,6 +784,8 @@ impl MeetSection {
             "id": l.id, "org": l.org, "product": l.product().as_str(), "edition": l.edition, "users": l.users, "used": Self::used(relay),
             "relays": l.relays, "exp": l.exp, "state": standing.state_str(), "daysLeft": days_left, "dev": dev, "graceDays": l.effective_grace_days(),
             "graceEnd": standing.grace_end.map(|g| g * 1000), "upgradePeriodEnds": upgrade.map(|e| e * 1000), "keepsUpgradePeriod": keeps,
+            // SC-1 Q4: seats stop at min(users, relayHolds), the organization size one relay is measured to hold
+            "relayHolds": gate.as_ref().map(|g| g.relay_holds()),
         })
     }
 
@@ -1117,9 +1121,23 @@ impl MeetSection {
     // ── SC-1d: capacity (contract SC-1 2.4, 3, 7) ──
 
     /// GET meet/capacity: the pools, nodes and codes and the policy now; the controller's pools, decisions,
-    /// recommendations and alerts as its last tick published them (never waiting on a tick).
-    fn capacity_view(&self, relay: &Relay) -> Value {
+    /// recommendations and alerts as its last tick published them (never waiting on a tick); `signing`, the last
+    /// `meet.capacity.sign` requests (newest first) with their state.
+    fn capacity_view(&self, relay: &Relay, t: i64) -> Value {
         let mut out = relay.hub.nodes_view();
+        let requests = request_book(relay).map(|b| b.requests_list("", CAPACITY_SIGN_KIND, t).body).unwrap_or(Value::Null);
+        let signing: Vec<Value> = requests["requests"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .take(CAPACITY_SIGNING_SHOWN)
+            .map(|r| {
+                let x = &r["target"];
+                json!({"request": r["id"], "state": r["state"], "principal": x["principal"], "org": x["org"], "issued": x["policy"]["issued"], "policy_sha256": x["policy_sha256"],
+                       "reason": r["reason"], "requested_at": r["requested_at"], "done_at": r["done_at"]})
+            })
+            .collect();
+        out.insert("signing".into(), Value::Array(signing));
         let (held, current) = relay.hub.cp_policy();
         if let Value::Object(v) = self.capacity.last(relay).view {
             out.extend(v);
@@ -1145,6 +1163,41 @@ impl MeetSection {
         answer.remove("signed");
         answer.insert("ok".into(), Value::Bool(true));
         Ok(SectionAnswer::Done { answer: Value::Object(answer), target: "-".into(), detail })
+    }
+
+    /// POST meet/capacity/save {policy, reason}: a capacity policy the console cannot sign (it holds no device key),
+    /// checked now as `POST /v1/org/capacity/sign` checks it (the field rules, the license's relays and edition) and as
+    /// the relay would keep it (in date, newer than the held one of its org). Then the admin's own device is asked to
+    /// sign it: a `meet.capacity.sign` request (target `{principal, org, op: "sign_org_capacity", policy,
+    /// policy_sha256}`), replacing a waiting one of the same org. The Hub signs with `POST /v1/org/capacity/sign`, the
+    /// relay keeps the policy, and the Hub reports `POST /v1/admin/console/requests/sign {id}`
+    /// (`capacity_request_signed`).
+    fn capacity_save(&self, relay: &Relay, call: &SectionCall) -> Result<SectionAnswer, ApiError> {
+        let reason = reason_of(call.body.get("reason")).map_err(invalid)?;
+        cluster_write_guard(relay, call.spec.path)?;
+        let who = Self::who(relay, &call.caller.email)?;
+        let policy = call.body.get("policy").unwrap_or(&Value::Null);
+        let draft = crate::capacity_policy::check(policy).map_err(|e| invalid(e.to_string()))?;
+        let (relays, edition) = relay.hub.cp_license().map_err(from_hub)?;
+        crate::capacity_policy::check_license(&draft, relays, Some(&edition)).map_err(|why| stale(&why))?;
+        if draft.expires <= call.t.div_euclid(1000) {
+            return Err(stale(crate::capacity_policy::EXPIRED));
+        }
+        if relay.hub.cp_policy().0.is_some_and(|h| h.policy.org == draft.org && draft.issued <= h.policy.issued) {
+            return Err(stale(crate::capacity_policy::NOT_NEWER));
+        }
+        let book = request_book(relay).ok_or_else(|| ApiError::of("state-unreadable"))?;
+        for r in book.requests_waiting(CAPACITY_SIGN_KIND, call.t) {
+            if r["target"]["org"] == Value::from(draft.org.as_str()) {
+                let _ = book.requests_cancel(&json!({"id": r.get("id")}), call.t);
+            }
+        }
+        let hash = crate::capacity_policy::hash(policy);
+        let target = json!({"principal": who.principal, "org": draft.org, "op": "sign_org_capacity", "policy": policy, "policy_sha256": hash});
+        let r = book.new_request(&who.principal, CAPACITY_SIGN_KIND, target, &reason, call.t)?;
+        let id = pj::py_str(r.get("id").unwrap_or(&Value::Null));
+        let detail = json!({"org": draft.org, "issued": draft.issued, "hash": hash, "request": id});
+        Ok(SectionAnswer::Done { answer: json!({"ok": true, "request": id, "org": draft.org, "policy_sha256": hash}), target: draft.org, detail })
     }
 
     /// POST meet/capacity/resume {region, reason}: automatic mode again in a region the provider had refused (P4). The
@@ -1794,9 +1847,10 @@ impl ProductSection for MeetSection {
             ("GET", "meet/capacity") => {
                 filters(call.query, &[])?;
                 Self::who(&relay, &call.caller.email)?;
-                read(Ok(self.capacity_view(&relay)))
+                read(Ok(self.capacity_view(&relay, call.t)))
             }
             ("POST", "meet/capacity/policy") => self.capacity_policy_set(&relay, call),
+            ("POST", "meet/capacity/save") => self.capacity_save(&relay, call),
             ("POST", "meet/capacity/resume") => self.capacity_resume(&relay, call),
             ("POST", "meet/crl") => {
                 let answer = self.run("meet.crl", call.body, &call.caller.email, true, call.t)?;
@@ -2647,16 +2701,45 @@ pub const API_SIGN_NOT_ADMIN: &str = "That person is not an admin of this relay.
 pub const API_SIGN_HASH: &str = "map_sha256 is not the hash of that map.";
 const API_SIGN_SHAPE: &str = "signed is the signed api map {map, sig, chain}";
 
-/// `POST /v1/admin/console/requests/sign {session, id, sig?, signed?}`: a `meet.api.sign` request (`signed`), else
-/// a `meet.ai.*` one (`ai_request_signed`).
+/// `POST /v1/admin/console/requests/sign {session, id, sig?, signed?}`: a `meet.api.sign` request (`signed`), a
+/// `meet.capacity.sign` one (`capacity_request_signed`), else a `meet.ai.*` one (`ai_request_signed`).
 pub fn request_signed(relay: &Relay, who: &Identity, id: Option<&Value>, sig: Option<&Value>, signed: Option<&Value>) -> R<Obj> {
     let wanted = id.and_then(Value::as_str).filter(|i| request_id_ok(i)).ok_or_else(|| E::Bad(DECLINE_ID.into()))?;
     let t = (pj::now() * 1000.0) as i64;
     let book = request_book(relay).ok_or_else(|| E::NotFound(NO_REQUEST.into()))?;
-    match book.requests_waiting("meet.api.", t).into_iter().find(|r| r.get("id").and_then(Value::as_str) == Some(wanted)) {
-        Some(request) => api_request_signed(relay, &book, who, &request, signed, t),
-        None => ai_request_signed(relay, who, id, sig),
+    let waiting = |prefix: &str| book.requests_waiting(prefix, t).into_iter().find(|r| r.get("id").and_then(Value::as_str) == Some(wanted));
+    if let Some(request) = waiting("meet.api.") {
+        return api_request_signed(relay, &book, who, &request, signed, t);
     }
+    if let Some(request) = waiting(CAPACITY_SIGN_KIND) {
+        return capacity_request_signed(relay, &book, who, &request, t);
+    }
+    ai_request_signed(relay, who, id, sig)
+}
+
+// ── SC-1 2.4: the `meet.capacity.sign` request (a capacity policy signed from an admin's device) ─────────────
+
+/// The request kind the console asks an admin's device to sign a capacity policy with (as `meet.ai.sign` for an AI
+/// map); its target is `{principal, org, op: "sign_org_capacity", policy, policy_sha256}`.
+pub const CAPACITY_SIGN_KIND: &str = "meet.capacity.sign";
+/// The capacity page shows this many of the last `meet.capacity.sign` requests.
+const CAPACITY_SIGNING_SHOWN: usize = 5;
+/// A device reported the request signed but the relay does not hold that policy (relay words, as `MAP_NOT_STORED`).
+pub const CAPACITY_NOT_HELD: &str = "This relay does not hold the capacity policy this request asked for. Sign it with POST /v1/org/capacity/sign first.";
+
+/// A `meet.capacity.sign` request answered by its principal's device: done once the relay holds the policy the request
+/// names (its `policy_sha256`, which `POST /v1/org/capacity/sign` kept); otherwise 409 and the request keeps waiting.
+fn capacity_request_signed(relay: &Relay, book: &Console, who: &Identity, request: &Value, t: i64) -> R<Obj> {
+    let target = request.get("target").cloned().unwrap_or(Value::Null);
+    if target.get("principal").and_then(Value::as_str) != Some(who.principal.as_str()) {
+        return Err(E::NotFound(NO_REQUEST.into()));
+    }
+    let want = target.get("policy_sha256").and_then(Value::as_str).unwrap_or_default();
+    if relay.hub.cp_policy().0.is_none_or(|h| h.hash != want) {
+        return Err(api_e(ApiError::with("stale", CAPACITY_NOT_HELD)));
+    }
+    book.observe_requests(CAPACITY_SIGN_KIND, &who.principal, t, &|x: &Value| *x == target);
+    Ok(obj([("ok", Value::Bool(true)), ("step", Value::from("done"))]))
 }
 
 /// A `meet.api.sign` request answered by its principal's device: `signed` must be the map the request names (its
@@ -2999,10 +3082,10 @@ pub fn requests_for(relay: &Relay, principal: &str) -> Obj {
             .requests_waiting("meet.", t)
             .into_iter()
             .filter(|r| {
-                // a console invite and the AI and API signing asks (AI-1 9, API-1 2.3) go only to the device of
-                // their principal
+                // a console invite and the AI, API and capacity signing asks (AI-1 9, API-1 2.3, SC-1 2.4) go only to
+                // the device of their principal
                 let kind = r.get("kind").and_then(Value::as_str).unwrap_or_default();
-                let own = kind == "meet.console-invite" || kind.starts_with("meet.ai.") || kind.starts_with("meet.api.");
+                let own = kind == "meet.console-invite" || kind.starts_with("meet.ai.") || kind.starts_with("meet.api.") || kind == CAPACITY_SIGN_KIND;
                 !own || r.get("target").and_then(|x| x.get("principal")).and_then(Value::as_str) == Some(principal)
             })
             .collect(),
@@ -3881,6 +3964,82 @@ mod tests {
         let right = json!({"map": map, "sig": "", "chain": []});
         assert!(matches!(request_signed(&relay, &ann, Some(&json!(third)), None, Some(&right)), Err(E::Conflict(_))));
         assert_eq!(api_sign_status(&book, &json!({"org": "acme", "request": third}), now)["state"], "failed");
+    }
+
+    /// SC-1 2.4 (as `meet.ai.sign`): a capacity policy saved in the console (license, step-up) becomes a
+    /// `meet.capacity.sign` request only the admin's own device sees; a report before the relay holds that policy is
+    /// refused and the request keeps waiting; once `POST /v1/org/capacity/sign` kept it, the report completes it and
+    /// the Capacity page shows each request's state; a new save replaces a waiting one. The license and Seats views
+    /// show what one relay holds (SC-1 Q4).
+    #[test]
+    fn capacity_policies_are_signed_from_the_admins_device() {
+        use crate::capacity_policy::tests as cp;
+        let v: Value = serde_json::from_str(include_str!("../tests/license-v2-products.json")).unwrap();
+        let _ = crate::meet_license::TEST_DEV_PUB.set(v["devPub"].as_str().unwrap().to_owned());
+        let token = v["cases"].as_array().unwrap().iter().find(|c| c["name"] == "Meeting Hub, root A").unwrap()["token"].as_str().unwrap().to_owned();
+        let (relay, section) = fixture_at(&["ann@x.org", "bob@x.org"], v["now"].as_i64().unwrap() * 1000);
+        std::fs::write(PathBuf::from(&relay.settings.state_dir).join("client_ca.pem"), v["clientCas"][2]["pem"].as_str().unwrap()).unwrap();
+        section.license_install(&token, 0).unwrap();
+        let _ = relay.admin_console.set(headless(&temp_dir()));
+        let s = spec("POST", "meet/capacity/save");
+        assert!(s.stepup && s.role == Role::Admin && s.action == "meet.capacity.save" && matches!(s.need, Need::Product));
+        // the 500-person, 2-relay license: a relay holds ORG_PEOPLE_MAX, which the license and Seats views show
+        assert_eq!(section.license(T0).license["relayHolds"], json!(crate::license::ORG_PEOPLE_MAX));
+        let seats = match call(&section, "GET", "meet/seats", "", Value::Null, "ann@x.org", true, LicenseState::Valid, T0).unwrap() {
+            SectionAnswer::Read(v) => v,
+            _ => panic!("a read"),
+        };
+        assert_eq!((seats["users"].as_i64(), seats["licenseUsers"].as_i64(), seats["relayHolds"].as_i64()), (Some(500), Some(500), Some(crate::license::ORG_PEOPLE_MAX)));
+        let now = pj::now() as i64;
+        let t = now * 1000;
+        let policy = |issued: i64, relay_max: i64| {
+            json!({"v": 1, "org": "acme", "issued": issued, "expires": now + 30 * 86_400,
+                   "regions": {"eu-onprem": {"relay": {"min": 1, "max": relay_max}, "media": {"min": 1, "max": 6}, "turn": {"min": 1, "max": 2}, "mode": "manual"}}})
+        };
+        let save = |p: &Value| call(&section, "POST", "meet/capacity/save", "", json!({"policy": p, "reason": "more media"}), "ann@x.org", true, LicenseState::Valid, t);
+        let saved = |p: &Value| match save(p).unwrap() {
+            SectionAnswer::Done { answer, .. } => answer["request"].as_str().unwrap().to_owned(),
+            _ => panic!("done at once"),
+        };
+        let view = || match call(&section, "GET", "meet/capacity", "", Value::Null, "ann@x.org", true, LicenseState::Valid, t).unwrap() {
+            SectionAnswer::Read(v) => v,
+            _ => panic!("a read"),
+        };
+        // checked before anything is asked of a device: the license's relays, in date
+        let over = save(&policy(now - 60, 3)).err().unwrap();
+        assert!(over.code == "stale" && over.message.contains("above the 2 relays the license allows"), "{}", over.message);
+        let mut old = policy(now - 90, 2);
+        old["expires"] = json!(now - 10);
+        assert_eq!(save(&old).err().unwrap().message, stale(crate::capacity_policy::EXPIRED).message);
+        assert_eq!(save(&json!({"v": 1})).err().unwrap().code, "invalid");
+        // the request: only Ann's device lists and answers it
+        let p = policy(now - 60, 2);
+        let id = saved(&p);
+        let mine = |who: &str| requests_for(&relay, who)["requests"].as_array().unwrap().iter().find(|r| r["id"] == id.as_str()).cloned();
+        let r = mine("ann@x.org").unwrap();
+        assert_eq!(r["kind"], CAPACITY_SIGN_KIND);
+        assert_eq!(r["target"], json!({"principal": "ann@x.org", "org": "acme", "op": "sign_org_capacity", "policy": p, "policy_sha256": crate::capacity_policy::hash(&p)}));
+        assert!(mine("bob@x.org").is_none());
+        assert_eq!((view()["signing"][0]["request"].as_str(), view()["signing"][0]["state"].as_str()), (Some(id.as_str()), Some("waiting")));
+        let ann = Identity { principal: "ann@x.org".into(), device: "aaaaaaaaaaaaaaaa".into(), ..Default::default() };
+        let bob = Identity { principal: "bob@x.org".into(), device: "bbbbbbbbbbbbbbbb".into(), ..Default::default() };
+        assert!(matches!(request_signed(&relay, &bob, Some(&json!(id)), None, None), Err(E::NotFound(_))));
+        // reported before the relay holds the policy: refused, still waiting
+        assert!(matches!(request_signed(&relay, &ann, Some(&json!(id)), None, None), Err(E::Status(409, w, _)) if w == CAPACITY_NOT_HELD));
+        assert!(mine("ann@x.org").is_some());
+        // the device signed it (`POST /v1/org/capacity/sign` kept it): the report completes the request
+        let root = cp::root();
+        let held = crate::capacity_policy::verify(&cp::signed(&root, &p), &root.cert, &root.signer_policy, None, "", now as f64).unwrap();
+        relay.hub.st.lock().cp_test_hold(held);
+        assert_eq!(request_signed(&relay, &ann, Some(&json!(id)), None, None).unwrap(), obj([("ok", Value::Bool(true)), ("step", Value::from("done"))]));
+        assert!(mine("ann@x.org").is_none());
+        assert_eq!(view()["signing"][0]["state"], "done");
+        // not newer than the held policy: refused; a newer save replaces the waiting one of the same org
+        assert_eq!(save(&p).err().unwrap().message, stale(crate::capacity_policy::NOT_NEWER).message);
+        let first = saved(&policy(now - 30, 2));
+        let second = saved(&policy(now - 20, 1));
+        let states: Vec<(String, String)> = view()["signing"].as_array().unwrap().iter().map(|x| (pj::py_str(&x["request"]), pj::py_str(&x["state"]))).collect();
+        assert_eq!(states[..3], [(second, "waiting".into()), (first, "cancelled".into()), (id, "done".into())]);
     }
 
     /// AC-2a 16.1 f-relay: a relay with its own console on answers `local: true`.

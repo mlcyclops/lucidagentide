@@ -21,11 +21,11 @@
 //   Every deadline is judged in trusted time (meet_time.rs). The renewal reminders (R42-3) are sent by the console
 //   (license_reminders.rs) from `service_view`; `license.service` is audited there.
 
-use crate::license::{license_keys, license_standing, license_token_of, meet_roots, service_state, verify_meet_license, License, LicenseStanding, LicenseStateName, ServiceStateName, ServiceWhy};
+use crate::license::{license_keys, license_standing, license_token_of, meet_roots, service_state, verify_meet_license, License, LicenseStanding, LicenseStateName, ServiceStateName, ServiceWhy, ORG_PEOPLE_MAX};
 use crate::meet::{Identity, E};
 use crate::meet_hub::Hub;
 use crate::meet_json::obj;
-use crate::meet_seats::{Event, Level, Now, Seats, NO_SEAT};
+use crate::meet_seats::{Event, Level, Now, Seats, NO_SEAT, RELAY_FULL, RELAY_FULL_WHY};
 use crate::meet_time::{Clock, TrustedTime, DAY_MS};
 use parking_lot::Mutex;
 use serde_json::{json, Value};
@@ -326,8 +326,11 @@ pub fn inactive() -> E {
     E::Held(LICENSE_INACTIVE.into(), obj([("code", Value::from("license-inactive"))]))
 }
 
-fn no_seat() -> E {
-    E::Held(NO_SEAT.into(), obj([("code", Value::from("no-seat"))]))
+/// 403 `no-seat`; a person unseated because the relay holds as many people as one relay is measured to hold (SC-1 Q4)
+/// hears the same words and why.
+fn no_seat(relay_full: bool) -> E {
+    let words = if relay_full { format!("{NO_SEAT} {RELAY_FULL}") } else { NO_SEAT.into() };
+    E::Held(words, obj([("code", Value::from("no-seat"))]))
 }
 
 /// The relay's service state (2.4, R42-1).
@@ -487,12 +490,19 @@ pub struct MeetGate {
     pending_reset: Mutex<Option<(i64, i64)>>,
     protected_short: Mutex<bool>,
     clock_mailed: Mutex<Option<i64>>,
+    /// SC-1 Q4: the organization size one relay holds (ORG_PEOPLE_MAX); seats stop at min(license `users`, this).
+    relay_holds: i64,
 }
 
 impl MeetGate {
     /// At start, before the ports listen. Err stops the start (an unreadable state file, or one that cannot be
     /// written).
     pub fn open(cfg: GateConfig, hub: &Arc<Hub>, clock: Arc<dyn Clock>) -> Result<Arc<MeetGate>, String> {
+        Self::open_holding(cfg, hub, clock, ORG_PEOPLE_MAX)
+    }
+
+    /// `open` for a relay that holds `relay_holds` people (tests use a small number).
+    fn open_holding(cfg: GateConfig, hub: &Arc<Hub>, clock: Arc<dyn Clock>, relay_holds: i64) -> Result<Arc<MeetGate>, String> {
         let dir = cfg.state_dir.clone();
         if clock.live_check() {
             let d = dir.as_deref().ok_or("lucid-relay-seatclock-check needs a state folder")?;
@@ -562,6 +572,7 @@ impl MeetGate {
             pending_reset: Mutex::new(None),
             protected_short: Mutex::new(false),
             clock_mailed: Mutex::new(None),
+            relay_holds,
         });
         // R7-M1: an offline `license-time reset` since the last start is logged and audited once (actor operator)
         if let Some((before, after)) = gate.time.take_reset() {
@@ -572,6 +583,10 @@ impl MeetGate {
         // a start with a protected principal unseated repairs it (R3-M6); `lastLicense` and the seat clock are written
         // before the first answer, and a start without a license in force does not credit the downtime to the seat clock
         gate.check(true);
+        // SC-1 Q4: once at start, a license naming more people than one relay holds (seats stop at what it holds)
+        if let Some(line) = gate.people_over_relay() {
+            crate::meet::log_warn(&line);
+        }
         // the live check binary does not start with a publisher-signed license (R4-H1)
         if gate.time.clock().live_check() && gate.problem().contains("for tests only") {
             return Err(gate.problem());
@@ -775,10 +790,22 @@ impl MeetGate {
         }
     }
 
-    /// The limit the seat rules use now: the fitting license's `users` while one is in force (`on` or `grace`), else
-    /// none (no seat rule runs).
+    /// The limit the seat rules use now: min(the fitting license's `users`, what one relay holds) while a license is
+    /// in force (`on` or `grace`), else none (no seat rule runs).
     fn limit_of(&self, s: &Standing) -> Option<i64> {
-        s.active.then_some(s.license.users)
+        s.active.then_some(s.license.users.min(self.relay_holds))
+    }
+
+    /// SC-1 Q4: the organization size one relay holds (license::ORG_PEOPLE_MAX).
+    pub fn relay_holds(&self) -> i64 {
+        self.relay_holds
+    }
+
+    /// The start's `license.people` warning when the license in force names more people than one relay holds.
+    fn people_over_relay(&self) -> Option<String> {
+        let users = self.licensed.lock().as_ref().map(|l| l.license.users).filter(|u| *u > self.relay_holds)?;
+        let why = "the license names more people than one relay is measured to hold; seats stop at relay_holds";
+        Some(format!("license.people category=capacity users={users} relay_holds={} why={}", self.relay_holds, crate::meet::kv(why)))
     }
 
     /// The periodic check: the license file, the upgrade period, `lastLicense`, the seat clock's pause and the seats.
@@ -844,7 +871,7 @@ impl MeetGate {
         let protected = |p: &str| self.protected(p);
         let view = self.time.view();
         let limit = self.limit_of(s);
-        let now = Now { t, seat_elapsed: view.seat_elapsed, day_ms: self.time.seat_day_ms(), uncertain: view.uncertain, hold_due: view.hold_due(), users: limit, protected: &protected };
+        let now = Now { t, seat_elapsed: view.seat_elapsed, day_ms: self.time.seat_day_ms(), uncertain: view.uncertain, hold_due: view.hold_due(), users: limit, relay_holds: self.relay_holds, protected: &protected };
         let mut seats = self.seats.lock();
         let (changed, events) = seats.reconcile(&live, &now);
         if changed {
@@ -939,7 +966,7 @@ impl MeetGate {
         if let Some(w) = who.filter(|w| person(w)) {
             let seats = self.seats.lock();
             if seats.is_unseated(&w.principal) || seats.is_held(&w.principal) {
-                return Err(no_seat());
+                return Err(no_seat(seats.unseated_why(&w.principal) == Some(RELAY_FULL_WHY)));
             }
         }
         Ok(())
@@ -992,8 +1019,9 @@ impl MeetGate {
         })
     }
 
-    /// GET meet/seats (4.9): `users` is the fitting license's `users` while one is in force, else null (no seat rule
-    /// runs); `service` is the service state (the Seats page shows `seats.stopped` while `stopped`).
+    /// GET meet/seats (4.9): `users` is the seat limit, min(the fitting license's `users`, `relayHolds`), while one is
+    /// in force, else null (no seat rule runs), with `licenseUsers` (the license's own number, or null) and
+    /// `relayHolds` (SC-1 Q4); `service` is the service state (the Seats page shows `seats.stopped` while `stopped`).
     pub fn seats_view(&self, names: &dyn Fn(&str) -> String, request_to: Option<String>) -> Value {
         self.check(false);
         let Some(hub) = self.hub.upgrade() else { return Value::Null };
@@ -1026,8 +1054,10 @@ impl MeetGate {
                 })
             })
             .collect();
+        // SC-1 Q4: `users` is the seat limit; the license's own `users` and what one relay holds show beside it
+        let license_users = s.active.then_some(s.license.users);
         json!({
-            "ok": true, "users": limit, "seated": seated, "state": Seats::level(seated, users).as_str(), "clock": clock, "people": people,
+            "ok": true, "users": limit, "licenseUsers": license_users, "relayHolds": self.relay_holds, "seated": seated, "state": Seats::level(seated, users).as_str(), "clock": clock, "people": people,
             "unseated": seats.unseated.len(), "held": seats.held.len(), "requestTo": request_to, "migrated": seats.migrated_seated(&live),
             "service": s.service.as_str(), "upgradePeriodEnds": self.upgrade().ends.map(|e| e * 1000),
         })
@@ -1636,6 +1666,39 @@ mod tests {
         let ends = g.upgrade().ends.unwrap();
         assert!(g.keeps_period(ends - 1), "a license ending first keeps the period as a fallback");
         assert!(!g.keeps_period(ends), "a license lasting to the end retires it");
+    }
+
+    /// SC-1 Q4: seats stop at min(license `users`, what one relay holds): at start the relay logs a license naming more
+    /// people than it holds, the person past it is refused with the no-seat words and the reason, and the Seats view
+    /// shows both numbers; a relay that holds more seats them again.
+    #[test]
+    fn seats_stop_at_what_one_relay_holds() {
+        let v = products();
+        let d = licensed_dir(&v, "relay-holds");
+        std::fs::write(d.join(LICENSE_FILE), format!("{}\n", token(&v, "Meeting Hub, root A"))).unwrap();
+        let h = hub(&d);
+        seat(&h, "ann@x.org", "aaaaaaaaaaaaaaaa", "71");
+        seat(&h, "bob@x.org", "bbbbbbbbbbbbbbbb", "77");
+        let c = FakeClock::new(T0);
+        let g = MeetGate::open_holding(cfg(&d), &h, c.clone(), 2).unwrap();
+        let why = crate::meet::kv("the license names more people than one relay is measured to hold; seats stop at relay_holds");
+        assert_eq!(g.people_over_relay(), Some(format!("license.people category=capacity users=500 relay_holds=2 why={why}")), "the start's warning");
+        let (ann, bob, cy) = (device("ann@x.org", "aaaaaaaaaaaaaaaa", "71"), device("bob@x.org", "bbbbbbbbbbbbbbbb", "77"), device("cy@x.org", "cccccccccccccccc", "79"));
+        assert_eq!((refused(g.admits("POST", "/v1/dm", Some(&ann))), refused(g.admits("POST", "/v1/dm", Some(&bob)))), ("ok".into(), "ok".into()), "at the cap");
+        c.run(1000);
+        seat(&h, "cy@x.org", "cccccccccccccccc", "79");
+        assert_eq!(refused(g.admits("POST", "/v1/dm", Some(&cy))), format!("no-seat {NO_SEAT} {RELAY_FULL}"), "past the cap");
+        assert_eq!(refused(g.admits("POST", "/v1/dm", Some(&bob))), "ok");
+        assert!(g.seats.lock().clock.is_none(), "no 14-day clock");
+        let view = g.seats_view(&|_| String::new(), None);
+        assert_eq!((view["users"].as_i64(), view["licenseUsers"].as_i64(), view["relayHolds"].as_i64(), view["seated"].as_i64()), (Some(2), Some(500), Some(2), Some(2)));
+        assert_eq!(g.seat_counts(), (2, 2));
+        drop(g);
+        // the same license on a relay that holds ORG_PEOPLE_MAX: no warning, and the refused person is seated again
+        let g = MeetGate::open(cfg(&d), &h, c.clone()).unwrap();
+        assert_eq!(g.people_over_relay(), None);
+        assert_eq!(refused(g.admits("POST", "/v1/dm", Some(&cy))), "ok");
+        assert_eq!(g.seats_view(&|_| String::new(), None)["users"].as_i64(), Some(500));
     }
 
     #[test]

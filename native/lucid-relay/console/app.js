@@ -183,6 +183,8 @@
       "the credential file does not match the install record"],
     "breakglass.gate": "This console needs its break-glass account before it can be administered. The person who runs this relay creates it with lucid-relay console break-glass.",
     "seats.summary": "<seated> of <users> seats in use.",
+    // SC-1 Q4: why seats stop below the license's number (every relay holds the whole organization).
+    "seats.relay-holds": "The license covers <license> people, but one relay is measured to hold <holds>, so seats stop at <holds>.",
     "seats.stopped": "No Meeting Hub license is active, so this relay serves no one and seat rules wait. Install a license.",
     // 8.1 "Words the Meeting Hub relay answers people" (R42-1); the fleet People page shows them beside the invite
     // controls of a stopped Meeting Hub relay (AC-2a 11.4).
@@ -362,6 +364,7 @@
     "capacity-code": { title: "Make a join code for a <role> node in <region>?", body: ["The code works once, for one node, until it expires. It is shown only once. Relays are added by an admin with the relay installer and the signed directory, not with a join code."], button: ["Make join code"] },
     "capacity-resume": { title: "Resume automatic capacity in <region>?", body: ["The controller adds and removes nodes in <region> again. Fix the identity's access first, or it stops again."], button: ["Resume"] },
     "capacity-policy": { title: "Use this capacity policy of <org>?", body: ["It replaces the policy in use now. Regions it names as automatic start adding and removing nodes within its limits."], button: ["Use this policy"] },
+    "capacity-save": { title: "Sign this capacity policy of <org> from your device?", body: ["The console cannot sign. Your Meeting Hub app shows the request under Admin Console requests; once you approve it there, the certificate server signs the policy and this relay uses it in place of the policy in use now."], button: ["Send to my device"] },
     "audit-restart": { title: "Start a new audit chain?", body: ["Export first. The new chain names the torn file so the gap is on record."], button: ["Start a new chain"] },
     "profile-standard": { title: "Switch this console to the Standard profile?", body: ["People may then sign in with a password and an authenticator app, which can be phished, and admins no longer need an approved security key."], button: ["Switch to Standard", "Ask for approval"] },
     "profile-high": { title: "Switch this console to the High profile?", body: ["Everyone must then sign in with a passkey or security key, and admins and user managers with an approved security key. Sessions that do not meet this end now."], button: ["Switch to High"] },
@@ -4083,7 +4086,8 @@
         ["Organization", l.org], ["Product", l.product === "meet" ? W["nav.meet"] : W["nav.spokes"]], ["Edition", editionLabel(l.edition)],
         ["Users", l.used + " of " + l.users], ["Relays", l.relays], ["State", stateWord(l.state)], ["Days left", l.daysLeft],
         ["Ends", daySec(l.exp)], ["Grace days", l.graceDays], [W["dialog.id"], code(l.id)], ["Development license", l.dev ? MSG.yes : undefined],
-      ])));
+        ["People one relay holds", l.relayHolds != null ? String(l.relayHolds) : undefined],
+      ]), l.relayHolds != null && l.users > l.relayHolds ? el("p", { class: "note" }, fill(W["seats.relay-holds"], { license: l.users, holds: l.relayHolds })) : null));
     } else kids.push(panel(null, emptyLine(fillText(W["attention.license-none"], { product: PRODUCT_NAME[product()] }))));
     // Both products (4.7, R42-1): with no valid license the relay serves no one; the reminders sent (R42-3).
     const svc = d.service;
@@ -4708,6 +4712,11 @@
     // R42-1: while service is stopped, seats.stopped instead of the summary.
     const summary = [el("p", null, d.service === "stopped" || serviceStopped(lic) ? W["seats.stopped"]
       : d.users != null ? fill(W["seats.summary"], { seated: d.seated, users: d.users }) : MSG.unknown)];
+    // SC-1 Q4: the license's number and what one relay holds, when the second is what stops seats
+    const licensed = d.licenseUsers != null ? d.licenseUsers : d.users;
+    if (d.licenseUsers != null && d.relayHolds != null && d.licenseUsers > d.relayHolds) {
+      summary.push(el("p", { class: "note" }, fill(W["seats.relay-holds"], { license: d.licenseUsers, holds: d.relayHolds })));
+    }
     const kids = [head(PAGE_LABEL.meet.seats), panel(null, ...summary,
       clock ? el("p", null, fill(W["attention.seats-over"], { used: d.seated, users: d.users, day: clock.day, n: over, date: unseatDate })) : null,
       clock ? el("p", null, W["help.seats"]) : null,
@@ -4733,12 +4742,12 @@
       actions: (p) => (isManager() && clock && p.seated && !p.protected ? [p.picked ? { label: aKeep, run: () => pick(p, false) } : { label: aGive, run: () => pick(p, true) }] : []),
     })));
     if (isAdmin()) {
-      const w = textField(W["seats.request.field"], { type: "number", min: String((d.users || 0) + 1), max: "10000", inputmode: "numeric" });
+      const w = textField(W["seats.request.field"], { type: "number", min: String((licensed || 0) + 1), max: "10000", inputmode: "numeric" });
       const out = el("div", { role: "status" });
       kids.push(panel(W["seats.request"], w.box, btn(W["seats.request.button"], () => {
         const n = Number(w.input.value);
-        if (!(Number.isInteger(n) && n > (d.users || 0) && n <= 10000)) {
-          invalid(w.input, fillText(MSG.wantedNeeded, { users: d.users || 0 }));
+        if (!(Number.isInteger(n) && n > (licensed || 0) && n <= 10000)) {
+          invalid(w.input, fillText(MSG.wantedNeeded, { users: licensed || 0 }));
           return;
         }
         confirmDialog({
@@ -6280,6 +6289,35 @@
       run: (v) => post("meet/capacity/policy", { signed: parse(v.signed), reason: v.reason }, { action: "meet.capacity.policy", target: "-" }),
     });
   }
+  // SC-1 2.4: a policy the console cannot sign goes to the admin's own device as a meet.capacity.sign request (as the
+  // AI settings go as meet.ai.sign); the page shows the request's state from GET meet/capacity `signing`.
+  const CAP_SIGNING = {
+    waiting: "Waiting for <principal> to sign the capacity policy of <org> from their device.",
+    done: "<principal> signed the capacity policy of <org> from their device; this relay uses it.",
+    declined: "<principal> declined to sign the capacity policy of <org>.",
+    expired: "The request to sign the capacity policy of <org> ended before it was signed.",
+    cancelled: "The request to sign the capacity policy of <org> was cancelled.",
+  };
+  function capacitySaveDialog() {
+    const parse = (t) => {
+      try {
+        const x = JSON.parse(t);
+        return x && typeof x === "object" && !Array.isArray(x) && typeof x.org === "string" && x.regions && typeof x.regions === "object" ? x : null;
+      } catch (e) {
+        return null;
+      }
+    };
+    confirmDialog({
+      dlg: "capacity-save",
+      fields: [{ kind: "textarea", key: "policy", label: "Capacity policy (JSON with v, org, issued, expires and regions)" }, { kind: "reason" }],
+      vals2: (v) => {
+        const x = parse(v.policy);
+        return { org: x ? x.org : "" };
+      },
+      check: (v) => (parse(v.policy) ? "" : "Paste the capacity policy: one JSON object with v, org, issued, expires and regions."),
+      run: (v) => post("meet/capacity/save", { policy: parse(v.policy), reason: v.reason }, { action: "meet.capacity.save", target: "-" }),
+    });
+  }
   function regionPanel(d, r) {
     const pol = (d.policy && d.policy.regions && d.policy.regions[r.region]) || null;
     const prov = pol && pol.provider;
@@ -6324,7 +6362,10 @@
     kids.push(panel("Capacity policy", pol ? pairs([["Organization", pol.org], ["Signed by", stateWord(pol.signer)], ["Issued", whenSec(pol.issued)], ["Expires", whenSec(pol.expires)],
       ["Regions", regionList], ["Relay maximums allowed by the license", d.license && d.license.relays_max_policy != null ? String(d.license.relays_max_policy) : undefined]])
       : emptyLine("No capacity policy is signed. Every region is manual."),
-    admin ? btn("Upload signed policy", capacityPolicyDialog) : null));
+    (d.signing || []).length ? el("ul", { class: "links-list" }, d.signing.map((s) => el("li", null,
+      fill(CAP_SIGNING[s.state] || CAP_SIGNING.waiting, { principal: s.principal || "", org: s.org || "" }), " ", when(s.done_at || s.requested_at)))) : null,
+    admin ? btn("Upload signed policy", capacityPolicyDialog) : null,
+    admin ? btn("Sign a policy from my device", capacitySaveDialog) : null));
     const decisions = d.decisions || [];
     const sig = (x) => x.signals || {};
     kids.push(panel(null, dataTable({
