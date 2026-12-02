@@ -31,6 +31,8 @@ const BRIDGE_KINDS: [&str; 6] = ["caption", "chat", "hand", "floor", "rooms", "s
 const SITE_MAX: usize = 40;
 /// 8.10: bridged stages and floor grants kept per call (the oldest go first).
 const FACTS_MAX: usize = 64;
+/// Section 14 item 23: the cuts of one site that make N_SITE_CUT fall within this window.
+const SITE_CUT_MS: i64 = 15_000;
 
 /// In memory: kept hosts, the calls' bridge filters (rebuilt from the persisted ids) and the last link fields.
 #[derive(Default)]
@@ -41,6 +43,8 @@ pub struct Onc {
     filters: HashMap<String, (String, BridgeFilter)>,
     /// room -> principal -> the own-network fields of its last link report.
     links: HashMap<String, HashMap<String, Obj>>,
+    /// (room, site) -> the people of that site cut in the last 15 s (principal, name, ms), for N_SITE_CUT.
+    cuts: HashMap<(String, String), Vec<(String, String, i64)>>,
 }
 
 /// 10.2: a drop without `leave`: the connection was lost (the reaper's timeout).
@@ -303,6 +307,7 @@ impl State {
             return false;
         }
         s.insert("acting_host".into(), acting);
+        self.onc_host_cut(room);
         true
     }
 
@@ -334,31 +339,78 @@ impl State {
         }
     }
 
-    /// 10.2, 10.11: a member dropped without `leave`: the room hears `cut`; a host cut off also brings N_HOST_CUT to the
-    /// acting host (`for: host`) and the others.
+    /// 10.2, 10.11: a member dropped without `leave`: the room hears `cut`; a host cut off also brings N_HOST_CUT
+    /// (`onc_host_cut`); a site losing everyone it had in the room brings N_SITE_CUT (`onc_site_cut`).
     pub(super) fn onc_left(&mut self, peer: &Peer, why: &str) {
         if !cut_why(why) {
             return;
         }
         let Some(call) = self.onc_call_of(&peer.room) else { return };
+        let now = wall_ms();
         let who = obj([("principal", Value::from(peer.who.principal.clone())), ("name", Value::from(peer.who.name.clone()))]);
-        let cut = obj([("type", Value::from("cut")), ("call", Value::from(call.clone())), ("who", Value::Object(who)), ("path", Value::from("none")), ("at", Value::from(wall_ms())), ("class", Value::from("here"))]);
+        let cut = obj([("type", Value::from("cut")), ("call", Value::from(call.clone())), ("who", Value::Object(who)), ("path", Value::from("none")), ("at", Value::from(now)), ("class", Value::from("here"))]);
         self.broadcast(&peer.room, &cut, None);
-        if self.onc.kept.get(&peer.room) != Some(&peer.who.principal) {
+        if self.onc.kept.get(&peer.room) == Some(&peer.who.principal) {
+            self.onc_host_cut(&peer.room);
+        }
+        self.onc_site_cut(&peer.room, &call, peer, now);
+    }
+
+    /// 10.9, 10.14: N_HOST_CUT while the room's host is kept, sent when the host is cut and again on each acting-host
+    /// change: the cut host (`affected`, through its presence sessions), the acting host (`host`) and everyone else in
+    /// the room (`others`), each naming who acts. Nothing while nobody is present to act.
+    pub(super) fn onc_host_cut(&mut self, room: &str) {
+        let Some(kept) = self.onc.kept.get(room).cloned() else { return };
+        let Some(call) = self.onc_call_of(room) else { return };
+        let Some(acting) = self.stages.get(room).and_then(|s| s.get("acting_host")).and_then(Value::as_str).map(str::to_string) else { return };
+        let name = self.peers.get(&acting).map(|p| p.who.name.clone()).unwrap_or_default();
+        let args = obj([("acting", Value::from(name))]);
+        self.tell(std::slice::from_ref(&kept), &notice(&call, "N_HOST_CUT", "affected", args.clone()), None);
+        self.push_peer(&acting, notice(&call, "N_HOST_CUT", "host", args.clone()));
+        self.broadcast(room, &notice(&call, "N_HOST_CUT", "others", args), Some(&acting));
+    }
+
+    /// 10.14, section 14 item 23: N_SITE_CUT once two or more people of one site (their link report's `site`) are cut
+    /// within 15 s, nobody of that site is left in the room and no bridge carries that site (a side room of the call
+    /// with that site and a bridge): the host or acting host hears `{names, time, site}`, everyone else `{n, site}`.
+    /// The cuts it named are then forgotten.
+    pub(super) fn onc_site_cut(&mut self, room: &str, call: &str, peer: &Peer, now: i64) {
+        let links = self.onc.links.get(room);
+        let site_of = |principal: &str| links.and_then(|l| l.get(principal)).map(|f| pj::s(f, "site")).unwrap_or_default();
+        let site = site_of(&peer.who.principal);
+        if site.is_empty() {
             return;
         }
-        let acting = self.stages.get(&peer.room).and_then(|s| s.get("acting_host")).and_then(Value::as_str).map(str::to_string);
-        let name = acting.as_ref().and_then(|a| self.peers.get(a)).map(|p| p.who.name.clone()).unwrap_or_default();
-        let args = obj([("acting", Value::from(name))]);
-        if let Some(a) = &acting {
-            self.push_peer(a, notice(&call, "N_HOST_CUT", "host", args.clone()));
+        let left = self.peers.values().any(|p| p.room == room && p.peer_id != peer.peer_id && !p.admission_pending && site_of(&p.who.principal) == site);
+        let key = (room.to_string(), site.clone());
+        let cuts = self.onc.cuts.entry(key.clone()).or_default();
+        cuts.retain(|(p, _, at)| now - at <= SITE_CUT_MS && *p != peer.who.principal);
+        cuts.push((peer.who.principal.clone(), peer.who.name.clone(), now));
+        if cuts.len() < 2 || left {
+            return;
         }
-        self.broadcast(&peer.room, &notice(&call, "N_HOST_CUT", "others", args), acting.as_deref());
+        let bridged = self.onc_call(call).and_then(|c| c.get("side")).and_then(Value::as_object).is_some_and(|s| {
+            s.values().any(|e| e.get("site").and_then(Value::as_str) == Some(site.as_str()) && e.get("bridge").is_some_and(|b| !b.is_null()))
+        });
+        if bridged {
+            return;
+        }
+        let cuts = self.onc.cuts.remove(&key).unwrap_or_default();
+        let time = cuts.iter().map(|c| c.2).min().unwrap_or(now);
+        let names: Vec<Value> = cuts.iter().map(|c| Value::from(c.1.clone())).collect();
+        let stage = self.stages.get(room);
+        let host = stage.and_then(|s| s.get("host")).and_then(Value::as_str).filter(|h| self.peers.contains_key(*h)).or_else(|| stage.and_then(|s| s.get("acting_host")).and_then(Value::as_str)).map(str::to_string);
+        if let Some(h) = &host {
+            self.push_peer(h, notice(call, "N_SITE_CUT", "host", obj([("names", Value::Array(names)), ("time", Value::from(time)), ("site", Value::from(site.clone()))])));
+        }
+        self.broadcast(room, &notice(call, "N_SITE_CUT", "others", obj([("n", Value::from(cuts.len())), ("site", Value::from(site))])), host.as_deref());
+        self.info(format!("site_cut call={call} room={room} n={}", cuts.len()));
     }
 
     pub(super) fn onc_room_empty(&mut self, room: &str) {
         self.onc.kept.remove(room);
         self.onc.links.remove(room);
+        self.onc.cuts.retain(|(r, _), _| r != room);
         if let Some(call) = self.onc_call_of(room) {
             self.onc.filters.remove(&call);
             self.onc_part_mut("rooms").remove(room);
@@ -781,6 +833,129 @@ mod tests {
         let s = stage(&h, "r1");
         assert_eq!((s["host"].clone(), s["acting_host"].clone()), (json!(a2), Value::Null));
         assert_ne!(a2, d);
+    }
+
+    fn session(h: &Hub, w: &Identity) -> String {
+        h.hello(w, "", &Obj::new()).unwrap()["session"].as_str().unwrap().to_string()
+    }
+
+    /// The notices queued for a presence session.
+    fn told(h: &Hub, session: &str) -> Vec<Obj> {
+        let st = h.st.lock();
+        st.sessions[session].events.iter().filter(|q| pj::s(&q.event, "type") == "notice").map(|q| Obj::clone(&q.event)).collect()
+    }
+
+    fn codes(list: &[Obj], code: &str) -> Vec<Obj> {
+        list.iter().filter(|n| pj::s(n, "code") == code).cloned().collect()
+    }
+
+    #[test]
+    fn the_cut_host_hears_n_host_cut_and_again_on_each_acting_host_change() {
+        let h = hub();
+        let (ann, bob, cy) = (who("ann@x", "aaaaaaaaaaaaaaaa"), who("bob@x", "bbbbbbbbbbbbbbbb"), who("cy@x", "cccccccccccccccc"));
+        let sa = session(&h, &ann);
+        let a = peer_of(&join(&h, "r1", &ann, json!({})));
+        let b = peer_of(&join(&h, "r1", &bob, json!({})));
+        let c = peer_of(&join(&h, "r1", &cy, json!({})));
+        h.st.lock().drop_peer(&a, "timeout", true, true, "");
+        let mine = codes(&told(&h, &sa), "N_HOST_CUT");
+        assert_eq!(mine.len(), 1);
+        assert_eq!((pj::s(&mine[0], "for"), mine[0]["args"]["acting"].clone()), ("affected".to_string(), json!("BOB@X")));
+        assert_eq!(codes(&heard(&h, &b, "notice"), "N_HOST_CUT")[0]["for"], json!("host"));
+        assert_eq!(codes(&heard(&h, &c, "notice"), "N_HOST_CUT")[0]["for"], json!("others"));
+        // the acting host is cut too: everyone hears who acts now, the cut host again
+        h.st.lock().drop_peer(&b, "timeout", true, true, "");
+        let mine = codes(&told(&h, &sa), "N_HOST_CUT");
+        assert_eq!((mine.len(), mine[1]["args"]["acting"].clone()), (2, json!("CY@X")));
+        assert_eq!(codes(&heard(&h, &c, "notice"), "N_HOST_CUT").last().unwrap()["for"], json!("host"));
+        // a joiner who does not change who acts brings nothing new
+        let d = peer_of(&join(&h, "r1", &who("dan@x", "dddddddddddddddd"), json!({})));
+        assert_eq!(codes(&told(&h, &sa), "N_HOST_CUT").len(), 2);
+        assert!(codes(&heard(&h, &d, "notice"), "N_HOST_CUT").is_empty());
+        assert_eq!(stage(&h, "r1")["acting_host"], json!(c));
+    }
+
+    #[test]
+    fn n_site_cut_needs_two_cuts_of_one_site_within_15_s_nobody_left_and_no_bridge() {
+        let h = hub();
+        let (ann, bob, cy, dan) = (who("ann@x", "aaaaaaaaaaaaaaaa"), who("bob@x", "bbbbbbbbbbbbbbbb"), who("cy@x", "cccccccccccccccc"), who("dan@x", "dddddddddddddddd"));
+        let a = peer_of(&join(&h, "r1", &ann, json!({})));
+        let b = peer_of(&join(&h, "r1", &bob, json!({})));
+        let c = peer_of(&join(&h, "r1", &cy, json!({})));
+        let d = peer_of(&join(&h, "r1", &dan, json!({})));
+        let site = |p: &str, w: &Identity, s: &str| h.link(p, w, json!({"level": "full", "site": s}).as_object().unwrap(), None).unwrap();
+        site(&b, &bob, "Tampa");
+        site(&c, &cy, "Tampa");
+        site(&d, &dan, "Orlando");
+        h.st.lock().drop_peer(&b, "timeout", true, true, "");
+        assert!(codes(&heard(&h, &a, "notice"), "N_SITE_CUT").is_empty(), "one cut is not a site cut");
+        h.st.lock().drop_peer(&c, "timeout", true, true, "");
+        let host = codes(&heard(&h, &a, "notice"), "N_SITE_CUT");
+        assert_eq!(host.len(), 1);
+        assert_eq!((pj::s(&host[0], "for"), host[0]["args"]["names"].clone(), host[0]["args"]["site"].clone()), ("host".to_string(), json!(["BOB@X", "CY@X"]), json!("Tampa")));
+        let others = codes(&heard(&h, &d, "notice"), "N_SITE_CUT");
+        assert_eq!((pj::s(&others[0], "for"), others[0]["args"]["n"].clone()), ("others".to_string(), json!(2)));
+
+        // somebody of the site is still in the room: nothing
+        let h = hub();
+        let eve = who("eve@x", "eeeeeeeeeeeeeeee");
+        let a = peer_of(&join(&h, "r2", &ann, json!({})));
+        let b = peer_of(&join(&h, "r2", &bob, json!({})));
+        let c = peer_of(&join(&h, "r2", &cy, json!({})));
+        let e = peer_of(&join(&h, "r2", &eve, json!({})));
+        let site = |p: &str, w: &Identity, s: &str| h.link(p, w, json!({"level": "full", "site": s}).as_object().unwrap(), None).unwrap();
+        for (p, w) in [(&b, &bob), (&c, &cy), (&e, &eve)] {
+            site(p, w, "Tampa");
+        }
+        h.st.lock().drop_peer(&b, "timeout", true, true, "");
+        h.st.lock().drop_peer(&c, "timeout", true, true, "");
+        assert!(codes(&heard(&h, &a, "notice"), "N_SITE_CUT").is_empty(), "eve is still here");
+
+        // a bridge carries the site: nothing
+        let h = hub();
+        let a = peer_of(&join(&h, "r3", &ann, json!({})));
+        let b = peer_of(&join(&h, "r3", &bob, json!({})));
+        let c = peer_of(&join(&h, "r3", &cy, json!({})));
+        let site = |p: &str, w: &Identity, s: &str| h.link(p, w, json!({"level": "full", "site": s}).as_object().unwrap(), None).unwrap();
+        site(&b, &bob, "Tampa");
+        site(&c, &cy, "Tampa");
+        {
+            let mut st = h.st.lock();
+            let call = st.onc_call_of("r3").unwrap();
+            st.onc_call_mut(&call).unwrap().insert("side".into(), json!({SIDE: {"room": SIDE, "site": "Tampa", "bridge": {"principal": "bob@x", "name": "Bob"}}}));
+        }
+        h.st.lock().drop_peer(&b, "timeout", true, true, "");
+        h.st.lock().drop_peer(&c, "timeout", true, true, "");
+        assert!(codes(&heard(&h, &a, "notice"), "N_SITE_CUT").is_empty(), "a bridge carries Tampa");
+
+        // the first cut was more than 15 s ago: nothing; a leave is not a cut
+        let h = hub();
+        let a = peer_of(&join(&h, "r4", &ann, json!({})));
+        let b = peer_of(&join(&h, "r4", &bob, json!({})));
+        let c = peer_of(&join(&h, "r4", &cy, json!({})));
+        let site = |p: &str, w: &Identity, s: &str| h.link(p, w, json!({"level": "full", "site": s}).as_object().unwrap(), None).unwrap();
+        site(&b, &bob, "Tampa");
+        site(&c, &cy, "Tampa");
+        h.st.lock().onc.cuts.insert(("r4".into(), "Tampa".into()), vec![("old@x".into(), "OLD@X".into(), wall_ms() - SITE_CUT_MS - 1)]);
+        h.st.lock().drop_peer(&b, "timeout", true, true, "");
+        h.leave(&c, &cy).unwrap();
+        assert!(codes(&heard(&h, &a, "notice"), "N_SITE_CUT").is_empty(), "outside the window, and a leave");
+    }
+
+    #[test]
+    fn a_guest_or_a_service_may_be_the_acting_host() {
+        // 10.9 has no guest or service exclusion: the longest present acts, whoever it is (the seat is marked a guest or
+        // a service after it joined: guests come in through the lobby)
+        for longest in [Identity { guest: true, ..who("guest@outside.test", "1111111111111111") }, Identity { kind: "app".into(), ..who("bot@apps.x", "2222222222222222") }] {
+            let h = hub();
+            let ann = who("ann@x", "aaaaaaaaaaaaaaaa");
+            let a = peer_of(&join(&h, "r1", &ann, json!({})));
+            let g = peer_of(&join(&h, "r1", &who(&longest.principal, &longest.device), json!({})));
+            h.st.lock().peers.get_mut(&g).unwrap().who = longest.clone();
+            join(&h, "r1", &who("bob@x", "bbbbbbbbbbbbbbbb"), json!({}));
+            h.st.lock().drop_peer(&a, "timeout", true, true, "");
+            assert_eq!(stage(&h, "r1")["acting_host"], json!(g), "{}", longest.principal);
+        }
     }
 
     #[test]

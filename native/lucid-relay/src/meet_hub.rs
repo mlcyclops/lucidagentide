@@ -1147,7 +1147,8 @@ impl State {
         }
         let Some(stage) = self.stages.get_mut(&peer.room) else { return };
         let mut changed = false;
-        if (keep || !acting_was.is_null()) && acting_was != acting {
+        let acting_moved = (keep || !acting_was.is_null()) && acting_was != acting;
+        if acting_moved {
             stage.insert("acting_host".into(), acting);
             changed = true;
         }
@@ -1176,6 +1177,10 @@ impl State {
         if changed && !takeover {
             let by = if by.is_empty() { peer.who.principal.as_str() } else { by };
             self.stage_event(&peer.room, if why == "removed" { "remove" } else { "leave" }, by, None);
+        }
+        // SC-1c 10.9: a new acting host while the host stays kept is told again (the host's own cut tells it in onc_left)
+        if acting_moved && !keep {
+            self.onc_host_cut(&peer.room);
         }
     }
 
