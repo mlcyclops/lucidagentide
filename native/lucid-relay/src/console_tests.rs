@@ -896,7 +896,6 @@ fn ceremony_eviction_takes_from_the_source_holding_the_most() {
         invite: String::new(),
         handle: String::new(),
         source: source.into(),
-        began: T0,
         stage: Stage::Begin,
         account: String::new(),
         method: String::new(),
@@ -2164,20 +2163,22 @@ fn ten_failed_sign_ins_lock_an_email_for_15_minutes() {
         fail(VIC, "198.51.100.41", t + i);
         fail("ghost@acme.example", "198.51.100.42", t + i);
     }
-    // A known and an unknown email both wait 15 minutes.
-    for email in [VIC, "ghost@acme.example"] {
-        let r = send_from(c, "/console/api/login/begin", json!({ "email": email }), "", "198.51.100.43", t + 20);
+    // A known and an unknown email both wait 15 minutes at the source that failed (RC-4), and only there.
+    for (email, peer) in [(VIC, "198.51.100.41"), ("ghost@acme.example", "198.51.100.42")] {
+        let r = send_from(c, "/console/api/login/begin", json!({ "email": email }), "", peer, t + 20);
         assert_eq!((r.status, code(&r).as_str(), json_of(&r)["error"].as_str()), (429, "signin-wait", Some("Too many tries. Try again in 15 minutes.")), "{email}");
         assert!(header(&r, "Retry-After").is_some());
+        let r = send_from(c, "/console/api/login/begin", json!({ "email": email }), "", "198.51.100.43", t + 20);
+        assert_eq!(r.status, 200, "{email}: {}", text_of(&r));
     }
     // The ceremony begun before the wait completes.
     let challenge = unb64u(early["publicKey"]["challenge"].as_str().unwrap()).unwrap();
     let got = vic.assert(RP, ORIGIN, &challenge, None);
     let r = send_from(c, "/console/api/login/finish", json!({ "ceremony": early["ceremony"], "credential": got }), "", "198.51.100.40", t + 30);
     assert_eq!(r.status, 200, "{}", text_of(&r));
-    // A new one, begun after the wait began, is refused (here a discoverable sign-in: it counts against its account).
+    // A new one from another source, begun after the wait began, signs in too (RC-4: passwords never lock passkeys).
     let r = sign_in_from(c, &mut vic, "198.51.100.44", t + 40);
-    assert_eq!((r.status, code(&r).as_str()), (429, "signin-wait"));
+    assert_eq!(r.status, 200, "{}", text_of(&r));
     // signin.locked only for the existing account.
     let locked: Vec<Map<String, Value>> = entries(c).into_iter().filter(|e| e["action"] == "signin.locked").collect();
     assert_eq!(locked.len(), 1);
@@ -2185,9 +2186,10 @@ fn ten_failed_sign_ins_lock_an_email_for_15_minutes() {
     let sid = login(c, &mut a, t + 50);
     assert!(attention_kinds(c, &sid, t + 51).iter().any(|k| k == "signin-locked"));
     // After 15 minutes the email signs in again.
-    let r = send_from(c, "/console/api/login/begin", json!({ "email": VIC }), "", "198.51.100.45", t + 9 + 15 * MIN + 1);
+    let r = send_from(c, "/console/api/login/begin", json!({ "email": VIC }), "", "198.51.100.41", t + 9 + 15 * MIN + 1);
     assert_eq!(r.status, 200, "{}", text_of(&r));
-    // Failed discoverable sign-ins count against the account the passkey belongs to.
+    // Failed discoverable sign-ins are throttled per passkey and source (5 tries), and never lock the account's email
+    // anywhere else (RC-4): five from each of two sources leave the email free at a third.
     let mut carl = Authenticator::new(7);
     add_person(c, &carl, "carl@acme.example", PersonRole::Viewer, CONSOLE_ANCHOR);
     let t2 = t + HOUR;
@@ -2198,8 +2200,44 @@ fn ten_failed_sign_ins_lock_an_email_for_15_minutes() {
         let r = send_from(c, "/console/api/login/finish", json!({ "ceremony": begin["ceremony"], "credential": got }), "", peer, t2 + i);
         assert_eq!(code(&r), "signin-refused");
     }
-    let r = send_from(c, "/console/api/login/begin", json!({ "email": "carl@acme.example" }), "", "198.51.100.52", t2 + 20);
+    let begin = json_of(&send_from(c, "/console/api/login/begin", json!({}), "", "198.51.100.50", t2 + 11));
+    let got = carl.assert(RP, ORIGIN, b"not the challenge", None);
+    let r = send_from(c, "/console/api/login/finish", json!({ "ceremony": begin["ceremony"], "credential": got }), "", "198.51.100.50", t2 + 11);
     assert_eq!((r.status, code(&r).as_str()), (429, "signin-wait"));
+    let r = send_from(c, "/console/api/login/begin", json!({ "email": "carl@acme.example" }), "", "198.51.100.52", t2 + 20);
+    assert_eq!(r.status, 200, "{}", text_of(&r));
+}
+
+/// RC-4: ten wrong passwords for an admin from one source never stop a passkey sign-in from another, and under High
+/// a password first (which can never sign in) is not a failure at all.
+#[test]
+fn password_failures_do_not_lock_passkey_sign_in() {
+    let b = build("lockout-passkey");
+    let c = &b.c;
+    let mut a = Authenticator::new(5);
+    enrol_first(c, &mut a, T0);
+    let t = T0 + MIN;
+    for i in 0..10 {
+        let v = json_of(&send_from(c, "/console/api/login/begin", json!({ "email": ALICE }), "", "198.51.100.60", t + i));
+        let r = send_from(c, "/console/api/login/password", json!({ "ceremony": v["ceremony"], "password": "Not-the-password-1" }), "", "198.51.100.60", t + i);
+        assert_eq!(code(&r), "signin-refused");
+    }
+    let r = send_from(c, "/console/api/login/begin", json!({ "email": ALICE }), "", "198.51.100.60", t + 20);
+    assert_eq!((r.status, code(&r).as_str()), (429, "signin-wait"));
+    let r = sign_in_with(c, &mut a, "198.51.100.61", json!({ "email": ALICE }), t + 30);
+    assert_eq!(r.status, 200, "{}", text_of(&r));
+    // High: a password first is refused and counts toward nothing.
+    let h = build_high("lockout-passkey-high");
+    let c = &h.c;
+    let mut a = Authenticator::new(5);
+    enrol_first_high(c, &mut a, T0);
+    for i in 0..10 {
+        let v = json_of(&send_from(c, "/console/api/login/begin", json!({ "email": ALICE }), "", "198.51.100.62", t + i));
+        let r = send_from(c, "/console/api/login/password", json!({ "ceremony": v["ceremony"], "password": "Not-the-password-1" }), "", "198.51.100.62", t + i);
+        assert_eq!(code(&r), "signin-refused");
+    }
+    let r = sign_in_with(c, &mut a, "198.51.100.62", json!({ "email": ALICE }), t + 30);
+    assert_eq!(r.status, 200, "{}", text_of(&r));
 }
 
 #[test]

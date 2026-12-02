@@ -441,7 +441,7 @@ no-tlsv1
 no-tlsv1_1
 no-cli
 no-multicast-peers
-no-loopback-peers
+no-tcp-relay
 no-rfc5780
 no-stun-backward-compatibility
 response-origin-only-with-rfc5780

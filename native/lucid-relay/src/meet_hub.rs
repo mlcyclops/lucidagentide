@@ -4789,16 +4789,16 @@ impl Hub {
 
     /// End every live session and peer of one device (a block closes them; it revokes nothing).
     pub fn drop_device(&self, principal: &str, device: &str) -> i64 {
-        let wanted: HashSet<String> = {
-            let st = self.st.lock();
-            st.sessions.values().map(|s| &s.who).chain(st.peers.values().map(|p| &p.who)).filter(|w| w.principal == principal && w.device == device && !w.serial.is_empty()).map(|w| m::serial(&w.serial)).collect()
-        };
-        if wanted.is_empty() {
-            return 0;
+        let mut st = self.st.lock();
+        // WA-1: the device's web port sessions go at once too
+        let web = st.wa_drop_where(|w| w.principal == principal && w.device == device) as i64;
+        let wanted: HashSet<String> = st.sessions.values().map(|s| &s.who).chain(st.peers.values().map(|p| &p.who)).filter(|w| w.principal == principal && w.device == device && !w.serial.is_empty()).map(|w| m::serial(&w.serial)).collect();
+        let n = if wanted.is_empty() { 0 } else { st.drop_matching(&wanted) };
+        drop(st);
+        if n + web > 0 {
+            self.wake();
         }
-        let n = self.st.lock().drop_matching(&wanted);
-        self.wake();
-        n
+        n + web
     }
 
     /// drop_serials: end every peer and session whose certificate serial is listed (their push registrations go too).
@@ -5260,13 +5260,15 @@ impl Hub {
     // ── admin approvals ──────────────────────────────────────────────────────────────────────────────────────
 
     pub fn admin_pending(&self, session: &str, who: &Identity) -> R<Obj> {
-        let (enrolls, seeds, renews) = {
+        let (enrolls, seeds, renews, admins) = {
             let st = self.st.lock();
             st.check_admin(session, who)?;
             let pick = |rows: &Obj, keep: &dyn Fn(&Obj) -> bool| -> Vec<Obj> { rows.values().filter_map(Value::as_object).filter(|r| keep(r)).cloned().collect() };
-            (pick(&st.enrollments, &|r| pj::text_of(r, "state") == "waiting"), pick(&st.seed_requests, &|_| true), pick(&st.renewals, &|r| pj::truthy(r.get("needs_admin"))))
+            (pick(&st.enrollments, &|r| pj::text_of(r, "state") == "waiting"), pick(&st.seed_requests, &|_| true), pick(&st.renewals, &|r| pj::truthy(r.get("needs_admin"))), st.admins.clone())
         };
         let get = |r: &Obj, k: &str| r.get(k).cloned().unwrap_or(Value::from(""));
+        // RC-1: whether the principal is a relay admin, so the console's auto approval leaves it to a person
+        let admin = |r: &Obj| Value::Bool(admins.contains(&pj::s(r, "principal")));
         let mut items: Vec<Obj> = Vec::new();
         for r in &enrolls {
             let pem = pj::s(r, "csr_pem");
@@ -5274,6 +5276,7 @@ impl Hub {
                 ("kind", Value::from("enroll")),
                 ("id", Value::from(pj::s(r, "seed_serial"))),
                 ("principal", get(r, "principal")),
+                ("admin", admin(r)),
                 ("name", get(r, "name")),
                 ("device", get(r, "device")),
                 ("device_label", get(r, "device_label")),
@@ -5293,6 +5296,7 @@ impl Hub {
                 ("kind", Value::from("seed")),
                 ("id", Value::from(pj::s(r, "id"))),
                 ("principal", get(r, "principal")),
+                ("admin", admin(r)),
                 ("name", get(r, "name")),
                 ("device", get(r, "from_device")),
                 ("device_label", Value::from("")),
@@ -5312,6 +5316,7 @@ impl Hub {
                 ("kind", Value::from("renew")),
                 ("id", Value::from(pj::s(r, "id"))),
                 ("principal", get(r, "principal")),
+                ("admin", admin(r)),
                 ("name", get(r, "name")),
                 ("device", get(r, "device")),
                 ("device_label", get(r, "device_label")),

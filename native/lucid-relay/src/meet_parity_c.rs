@@ -1365,11 +1365,13 @@ impl State {
         log_info(&format!("audit event={event} principal={principal}"));
     }
 
-    /// `_id_close`: ends every room seat and presence session of the person `principal`; how many.
+    /// `_id_close`: ends every room seat, presence session and web port session of the person `principal` (its
+    /// app and web certificates alike); how many.
     fn pc_close_principal(&mut self, principal: &str, why: &str) -> usize {
-        let peers: Vec<String> = self.peers.values().filter(|p| p.who.principal == principal && p.who.kind == "person").map(|p| p.peer_id.clone()).collect();
-        let sessions: Vec<String> = self.sessions.values().filter(|s| s.who.principal == principal && s.who.kind == "person").map(|s| s.session_id.clone()).collect();
-        let count = peers.len() + sessions.len();
+        let theirs = |w: &Identity| w.principal == principal && matches!(w.kind.as_str(), "person" | "web");
+        let peers: Vec<String> = self.peers.values().filter(|p| theirs(&p.who)).map(|p| p.peer_id.clone()).collect();
+        let sessions: Vec<String> = self.sessions.values().filter(|s| theirs(&s.who)).map(|s| s.session_id.clone()).collect();
+        let count = peers.len() + sessions.len() + self.wa_drop_where(theirs);
         for id in peers {
             self.drop_peer(&id, why, true, true, "");
         }
@@ -1383,7 +1385,7 @@ impl State {
     /// service involved (2.11); a held lowering reaching `effective_at` is told once.
     pub(crate) fn pc_id_sweep(&mut self, now: f64) {
         if !self.pc_map("suspended").is_empty() || !self.pc_map("stale").is_empty() {
-            let mut live: Vec<String> = self.peers.values().map(|p| p.who.principal.clone()).chain(self.sessions.values().map(|s| s.who.principal.clone())).collect();
+            let mut live: Vec<String> = self.peers.values().map(|p| p.who.principal.clone()).chain(self.sessions.values().map(|s| s.who.principal.clone())).chain(self.wa_principals()).collect();
             live.sort();
             live.dedup();
             for principal in live {
@@ -3675,6 +3677,20 @@ impl Hub {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// RR-1: a suspended principal's web port identity is refused like its app's, and the ID-1 sweep ends its web
+    /// port sessions.
+    #[test]
+    fn a_suspended_principal_loses_web_access() {
+        let hub = Hub::new(None, &[], 168.0, 30.0, 365.0, None, std::sync::Arc::new(crate::meet_console::LinkStats::new()));
+        let ann = Identity { principal: "ann@x".into(), name: "ANN".into(), device: "aaaaaaaaaaaaaaaa".into(), kind: "web".into(), ..Default::default() };
+        let auth = hub.wa_test_session(ann.clone());
+        assert!(hub.wa_session(&auth).is_ok() && hub.wa_refused(&ann).is_none());
+        hub.st.lock().pc_map("suspended").insert("ann@x".into(), json!({}));
+        assert_eq!(hub.wa_refused(&ann).map(|e| e.message()), Some(SUSPENDED.to_string()));
+        hub.st.lock().pc_id_sweep(pj::now());
+        assert_eq!(hub.wa_session(&auth).unwrap_err(), crate::meet_hub::wa::SIGN_IN);
+    }
 
     #[test]
     fn the_route_allow_list_confines_each_service_kind() {

@@ -367,8 +367,8 @@ struct Entry {
     locked: Option<i64>,
 }
 
-/// AC-7, 3.3: per email as typed (trimmed, lower-cased), 10 failures in 15 min -> 15 min wait;
-/// at most 10,000 emails, the least recently failed dropped; memory only. Times are milliseconds
+/// AC-7, 3.3: per email as typed (trimmed, lower-cased) and source (`of_source`, RC-4), 10 failures in 15 min ->
+/// 15 min wait; at most 10,000 keys, the least recently failed dropped; memory only. Times are milliseconds
 /// (`codec::now_ms`).
 #[derive(Default)]
 pub struct Lockout {
@@ -378,6 +378,11 @@ pub struct Lockout {
 impl Lockout {
     pub fn key(email: &str) -> String {
         email.trim().to_lowercase()
+    }
+
+    /// RC-4: the key of an email's failures from one source key, so tries from one place lock out only that place.
+    pub fn of_source(email: &str, source: &str) -> String {
+        format!("{}\n{source}", Self::key(email))
     }
 
     fn waiting(&self, key: &str, t: i64) -> Option<i64> {
@@ -390,11 +395,6 @@ impl Lockout {
         let at = self.waiting(key, t)?;
         let left = at + LOCKOUT_WAIT_MS - t;
         Some((left + 999) / 1000)
-    }
-
-    /// When the current wait began (a WebAuthn ceremony begun before it still completes).
-    pub fn locked_at(&self, key: &str, t: i64) -> Option<i64> {
-        self.waiting(key, t)
     }
 
     /// Records a failure; true when this failure starts a wait.
@@ -421,13 +421,16 @@ impl Lockout {
         started
     }
 
-    /// Keys whose wait began at or after `since`.
+    /// The emails with a wait that began at or after `since` (from any source), each once.
     pub fn locked_since(&self, since: i64) -> Vec<String> {
-        self.map
-            .iter()
-            .filter(|(_, e)| e.locked.is_some_and(|l| l >= since))
-            .map(|(k, _)| k.clone())
-            .collect()
+        let mut out: Vec<String> = Vec::new();
+        for (k, _) in self.map.iter().filter(|(_, e)| e.locked.is_some_and(|l| l >= since)) {
+            let email = k.split('\n').next().unwrap_or_default();
+            if !out.iter().any(|o| o == email) {
+                out.push(email.to_owned());
+            }
+        }
+        out
     }
 }
 
@@ -752,7 +755,6 @@ mod tests {
         assert_eq!(l.wait(&k, t0 + 9 * 60_000), None);
         assert!(l.fail(&k, t0 + 9 * 60_000));
         let at = t0 + 9 * 60_000;
-        assert_eq!(l.locked_at(&k, at + 1), Some(at));
         assert_eq!(l.wait(&k, at), Some(900));
         assert_eq!(l.wait(&k, at + 1), Some(900));
         assert_eq!(l.wait(&k, at + LOCKOUT_WAIT_MS - 1), Some(1));
@@ -760,7 +762,14 @@ mod tests {
         assert_eq!(l.locked_since(at), vec![k.clone()]);
         assert!(l.locked_since(at + 1).is_empty());
         assert_eq!(l.wait(&k, at + LOCKOUT_WAIT_MS), None);
-        assert_eq!(l.locked_at(&k, at + LOCKOUT_WAIT_MS), None);
+        // RC-4: a source's lock is its own; locked_since names the email once
+        let s = Lockout::of_source(" Nobody@Example.COM", "198.51.100.0/24");
+        for i in 0..LOCKOUT_FAILURES as i64 {
+            l.fail(&s, at + i);
+        }
+        assert!(l.wait(&s, at + 10).is_some());
+        assert_eq!(l.wait(&Lockout::of_source(&k, "203.0.113.0/24"), at + 10), None);
+        assert_eq!(l.locked_since(at), vec![k.clone()]);
 
         // Failures spread over more than 15 minutes never lock.
         let mut l = Lockout::default();
