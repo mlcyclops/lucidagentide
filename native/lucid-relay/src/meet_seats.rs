@@ -9,7 +9,9 @@
 // (`startElapsed`, the seat clock's `seatElapsed` when the clock started, and `migrated`, the principals whose
 // `firstSeen` came from the upgrade migration, are what the contract's fields need to be kept across a restart.)
 // `lastLicense` (R6-M1) is the last fitting license's comparison record, the 4.7 reference with none in force; it is
-// never a seat limit. The seat rules run only while a fitting license is in force (R42-1).
+// never a seat limit. The seat rules run only while a fitting license is in force (R42-1), against min(license
+// `users`, ORG_PEOPLE_MAX): one relay holds at most the organization size it is measured to hold (SC-1 Q4, P23), so a
+// person past that is unseated at once (`relay-full`) and refused with NO_SEAT and RELAY_FULL, never on the clock.
 //
 // Everything here is pure bookkeeping over the effective time and the seat clock of meet_time.rs; the caller
 // (meet_license.rs) writes the book before it answers, then audits, mails and closes sessions for the events.
@@ -24,6 +26,9 @@ pub const NOTICE_DAYS: [i64; 3] = [0, 7, 13];
 pub const UNSEAT_DAY: i64 = 14;
 /// 8.3 words.
 pub const NO_SEAT: &str = "Your organization has no Meeting Hub seat for you. Ask your admin.";
+/// SC-1 Q4: why a person past what one relay holds has no seat (said after NO_SEAT), and the unseat's `why`.
+pub const RELAY_FULL: &str = "This relay already serves as many people as one relay is measured to hold.";
+pub const RELAY_FULL_WHY: &str = "relay-full";
 /// 8.3 `seat-protected`: "<principal> is a relay admin or console admin and always keeps a seat."
 pub fn seat_protected(principal: &str) -> String {
     format!("{principal} is a relay admin or console admin and always keeps a seat.")
@@ -126,8 +131,11 @@ pub struct Now<'a> {
     pub uncertain: bool,
     /// R4-M1: 72 hours of running time while uncertain.
     pub hold_due: bool,
-    /// The license's `users` while seats are enforced (valid or grace); None otherwise.
+    /// The seat limit while seats are enforced (valid or grace): min(license `users`, `relay_holds`); None otherwise.
     pub users: Option<i64>,
+    /// SC-1 Q4: the organization size one relay holds (license::ORG_PEOPLE_MAX). Past it a person is unseated at once
+    /// (`relay-full`), never on the 14-day clock.
+    pub relay_holds: i64,
     /// A relay admin (relay.json `admins`) or an active console admin.
     pub protected: &'a dyn Fn(&str) -> bool,
 }
@@ -262,6 +270,11 @@ impl Seats {
         self.unseated.iter().find(|u| u.principal == principal).map(|u| u.at)
     }
 
+    /// Why `principal` was unseated (`newest`, `pick`, `at-once`, `displaced`, `relay-full`).
+    pub fn unseated_why(&self, principal: &str) -> Option<&str> {
+        self.unseated.iter().find(|u| u.principal == principal).map(|u| u.why.as_str())
+    }
+
     pub fn pick_of(&self, principal: &str) -> Option<&Pick> {
         self.picks.iter().find(|p| p.principal == principal)
     }
@@ -374,6 +387,20 @@ impl Seats {
             let Some(next) = waiting.first().map(|u| u.principal.clone()) else { break };
             self.reseat(&next, why_reseat, &mut events);
         }
+        // SC-1 Q4: one relay holds at most `relay_holds` people whatever the license names: past it the next in the
+        // day-14 order (never a protected person) is unseated at once, with no 14-day clock
+        let seated: Vec<String> = self.seated(&live).into_iter().cloned().collect();
+        let past = (seated.len() as i64 - now.relay_holds).max(0) as usize;
+        if past > 0 {
+            let order = self.unseat_order(&seated, now.protected);
+            let short = order.len() < past;
+            for p in order.into_iter().take(past) {
+                self.unseat(&p, now.t, RELAY_FULL_WHY, &mut events);
+            }
+            if short {
+                events.push(Event::Protected);
+            }
+        }
         let seated: Vec<String> = self.seated(&live).into_iter().cloned().collect();
         let over = seated.len() as i64 > users;
         if over && self.clock.is_none() {
@@ -484,7 +511,37 @@ mod tests {
     }
 
     fn now<'a>(t: i64, elapsed: i64, users: i64, protected: &'a dyn Fn(&str) -> bool) -> Now<'a> {
-        Now { t, seat_elapsed: elapsed, day_ms: DAY, uncertain: false, hold_due: false, users: Some(users), protected }
+        Now { t, seat_elapsed: elapsed, day_ms: DAY, uncertain: false, hold_due: false, users: Some(users), relay_holds: crate::license::ORG_PEOPLE_MAX, protected }
+    }
+
+    /// SC-1 Q4: at the relay's cap (here 10, so the seat limit min(license, cap) is 10) the next person is unseated at once as
+    /// `relay-full` (no clock, no notice), a protected person never; a seat freed by a leaver reseats them.
+    #[test]
+    fn past_what_one_relay_holds_a_person_is_refused_at_once() {
+        let admin = |p: &str| p == "p11@x.org";
+        let mut live = names(10);
+        let mut s = seeded(&live);
+        let mut n = now(T0, 0, 10, &admin);
+        n.relay_holds = 10;
+        let (_, ev) = s.reconcile(&live, &n);
+        assert!(ev.is_empty(), "exactly at the cap: everyone seated");
+        live.push("p10@x.org".into());
+        s.first_seen.insert("p10@x.org".into(), T0 + 10);
+        let (_, ev) = s.reconcile(&live, &n);
+        assert_eq!(ev, vec![Event::Unseat { principal: "p10@x.org".into(), why: RELAY_FULL_WHY }]);
+        assert!(s.clock.is_none(), "no 14-day clock past the relay's cap");
+        assert_eq!((s.seated(&live).len(), s.unseated_why("p10@x.org")), (10, Some(RELAY_FULL_WHY)));
+        // a protected newcomer keeps a seat: the newest unprotected person gives it up
+        live.push("p11@x.org".into());
+        s.first_seen.insert("p11@x.org".into(), T0 + 11);
+        n.t = T0 + 1000;
+        let (_, ev) = s.reconcile(&live, &n);
+        assert_eq!(ev, vec![Event::Unseat { principal: "p09@x.org".into(), why: RELAY_FULL_WHY }]);
+        // one leaves: the first one refused is reseated, the cap still holds
+        live.retain(|p| p != "p00@x.org");
+        let (_, ev) = s.reconcile(&live, &n);
+        assert_eq!(ev, vec![Event::Reseat { principal: "p10@x.org".into(), why: "seat-free" }]);
+        assert_eq!(s.seated(&live).len(), 10);
     }
 
     #[test]

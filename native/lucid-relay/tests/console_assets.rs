@@ -2924,6 +2924,8 @@ async function capacityMain() {
       reason: "demand above the capacity of all nodes but one for 5 min", signals: { avg: 0.82, max: 0.91, demand: 2.46, nodes: 3 } }],
     recommendations: [{ at: 1764549000, region: "eu-onprem", role: "media", action: "add", count: 1, node: null, words: recWords }],
     alerts: [{ region: "us-east", at: 1764549000, why: "Azure refused access (403 AuthorizationFailed)" }],
+    signing: [{ request: "rq_00000000000000c1", state: "waiting", principal: "ann@acme.example", org: "acme", issued: 1764550000, policy_sha256: "ab".repeat(32),
+      reason: "more media", requested_at: 1764549000000, done_at: null }],
   };
   const joinFile = { v: 1, relay: "https://relay.acme.example:8445", role: "media", region: "eu-onprem", code: "4938170265", expires: 1764600000 };
   const answers = {
@@ -2932,6 +2934,7 @@ async function capacityMain() {
     "GET meet/capacity": capacity,
     "POST stepup/begin": { ok: true, ceremony: "c1", totp: true, publicKey: {} },
     "POST meet/nodes/code": { ok: true, code: "4938170265", role: "media", region: "eu-onprem", expires: 1764600000, file: joinFile },
+    "POST meet/capacity/save": { ok: true, request: "rq_00000000000000c2", org: "acme", policy_sha256: "cd".repeat(32) },
   };
   const confirmCode = async () => {
     for (let i = 0; i < 4; i++) await settle();
@@ -2978,7 +2981,8 @@ async function capacityMain() {
   const text = view();
   inOrder(text, ["Capacity", "Relays licensed: 4", "Region us-east", "Automatic capacity in us-east stopped: Azure refused access (403 AuthorizationFailed). Fix the identity's access, then resume it on the Capacity page.",
     "Resume", "Automatic", "Azure", "sub-guid-0001", "eastus", "vmss-media", "vmss-turn", "Pools in us-east", "Relay", "21%", "Media", "55%", "TURN", "10%",
-    "Recommendations", recWords, "Add capacity", "Capacity policy", "acme", "Upload signed policy", "Last decisions", "Scale out", "82%", "91%", "2.5",
+    "Recommendations", recWords, "Add capacity", "Capacity policy", "acme", "Waiting for ann@acme.example to sign the capacity policy of acme from their device.",
+    "Upload signed policy", "Sign a policy from my device", "Last decisions", "Scale out", "82%", "91%", "2.5",
     "Nodes", "nd-serving0001", "Serving", "nd-draining001", "Draining", "nd-joining0001", "Joining", "12 allocations"], "the Capacity page");
   if (text.includes("\u2014") || text.includes("\u2013")) fail("a long dash on the Capacity page");
   const captions = doc.querySelectorAll("caption").map((c) => c.textContent);
@@ -2999,6 +3003,21 @@ async function capacityMain() {
   await confirmCode();
   same("POST meet/capacity/resume", { region: "us-east", reason: "identity fixed" });
   bound("meet.capacity.resume", "us-east");
+
+  // Sign a policy from my device (SC-1 2.4, as the AI settings): the unsigned policy and a reason, step-up bound to
+  // meet.capacity.save; the relay asks the admin's device with a meet.capacity.sign request
+  const draft = { v: 1, org: "acme", issued: 1764550000, expires: 1796083200,
+    regions: { "eu-onprem": { relay: { min: 1, max: 2 }, media: { min: 1, max: 6 }, turn: { min: 1, max: 2 }, mode: "manual" } } };
+  find("button", "Sign a policy from my device").click();
+  await settle();
+  const areas = doc.getElementById("confirm-fields").querySelectorAll("textarea");
+  if (areas.length !== 2) fail("the sign dialog asks the policy and a reason: " + areas.length + " text areas");
+  areas[0].value = JSON.stringify(draft);
+  areas[1].value = "more media";
+  doc.getElementById("confirm-go").click();
+  await confirmCode();
+  same("POST meet/capacity/save", { policy: draft, reason: "more media" });
+  bound("meet.capacity.save", "-");
 
   // Drain a serving node
   rowAction("nd-serving0001", "Drain").click();
