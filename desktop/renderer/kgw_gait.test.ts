@@ -193,7 +193,7 @@ describe("gaitSpeeds", () => {
 describe("stepGait", () => {
   test("the phase advances by distance over stride (4 legLen sin A, longer at a run) and wraps", () => {
     const rig = findGaitRig(world().fig, 1.75);
-    const walk = 4 * rig.legLen * Math.sin(0.42), run = 4 * rig.legLen * Math.sin(0.62);
+    const walk = 4 * rig.legLen * Math.sin(0.5), run = 4 * rig.legLen * Math.sin(0.68);
     const st = newGait();
     stepGait(st, rig, walk / 4, 0.016, true, 0, true);
     expect(st.phase).toBeCloseTo(0.25, 9);
@@ -243,7 +243,7 @@ describe("stepGait", () => {
 });
 
 describe("applyGait on the worlds' biped", () => {
-  const A = 0.42;
+  const A = 0.5;
 
   test("the left foot swings forward at phase 0.25 and back at 0.75, the right leg half a cycle apart", () => {
     const w = world();
@@ -274,8 +274,8 @@ describe("applyGait on the worlds' biped", () => {
     const w = world();
     const rig = asBiped(findGaitRig(w.fig, 1.75));
     pose(rig, 0);
-    expect(w.kneeL.rotation.x).toBeGreaterThan(0.6); // positive bends the shin back
-    expect(w.kneeL.rotation.x).toBeLessThanOrEqual(0.75);
+    expect(w.kneeL.rotation.x).toBeGreaterThan(0.8); // positive bends the shin back, the heel kicking up
+    expect(w.kneeL.rotation.x).toBeLessThanOrEqual(1.0);
     expect(rig.r.knee!.rotation.x).toBeLessThan(0.15); // the right leg is in mid stance: a small flex only
     pose(rig, 0.25);
     expect(Math.abs(w.kneeL.rotation.x)).toBeLessThan(1e-6);
@@ -303,14 +303,14 @@ describe("applyGait on the worlds' biped", () => {
     }
   });
 
-  test("the arms swing opposite to the same-side leg (0.6 A), the elbows bent forward more at a run", () => {
+  test("the arms swing opposite to the same-side leg (0.85 A), the elbows bent forward more at a run", () => {
     const w = world();
     const rig = asBiped(findGaitRig(w.fig, 1.75));
     pose(rig, 0.25);
-    expect(rig.arms!.l.sh.rotation.x).toBeCloseTo(0.6 * A, 4); // the left leg forward, the left arm back
-    expect(rig.arms!.r.sh.rotation.x).toBeCloseTo(-0.6 * A, 4);
+    expect(rig.arms!.l.sh.rotation.x).toBeCloseTo(0.85 * A, 4); // the left leg forward, the left arm back
+    expect(rig.arms!.r.sh.rotation.x).toBeCloseTo(-0.85 * A, 4);
     pose(rig, 0.75);
-    expect(rig.arms!.l.sh.rotation.x).toBeCloseTo(-0.6 * A, 4);
+    expect(rig.arms!.l.sh.rotation.x).toBeCloseTo(-0.85 * A, 4);
     const walk = pose(rig, 0.5);
     expect(walk.bob).toBeLessThanOrEqual(1e-12);
     const elbowWalk = rig.arms!.l.el.rotation.x;
@@ -377,7 +377,7 @@ describe("applyGait on the mini Lucid and a quadruped", () => {
   test("the mini Lucid's hips swing and its knees bend; the boot's end moves like the worlds' foot", () => {
     const a = lucid();
     const rig = asBiped(findGaitRig(a.fig, 2));
-    const D = rig.legLen * Math.sin(0.42);
+    const D = rig.legLen * Math.sin(0.5);
     pose(rig, 0.25);
     expect(footIn(a.fig, rig.l).z).toBeCloseTo(D, 5);
     expect(a.hipL.rotation.x).toBeLessThan(0);
@@ -423,7 +423,7 @@ describe("applyGait on the mini Lucid and a quadruped", () => {
  *  world from where it landed, over several cycles. Returns the worst, in meters, and the step length. */
 function stanceDrift(fig: THREE.Group, rig: GaitRig, run: number, yaw: number): { worst: number; step: number } {
   fig.rotation.y = yaw;
-  const A = rig.kind === "quad" ? 0.45 + 0.25 * run : 0.42 + 0.2 * run;
+  const A = rig.kind === "quad" ? 0.45 + 0.25 * run : 0.5 + 0.18 * run;
   const legs = rig.kind === "biped" ? [rig.l, rig.r] : rig.kind === "quad" ? [rig.fl, rig.fr, rig.bl, rig.br] : [];
   const offs = rig.kind === "biped" ? [0, 0.5] : [0, 0.5, 0.5, 0];
   const st = newGait();
@@ -489,7 +489,7 @@ describe("the planted foot: the stance foot does not slide", () => {
       if (!anchor) anchor = _v.clone();
       else worst = Math.max(worst, Math.hypot(_v.x - anchor.x, _v.z - anchor.z));
     }
-    expect(worst).toBeGreaterThan(0.15 * 2 * rig.legLen * Math.sin(0.42));
+    expect(worst).toBeGreaterThan(0.15 * 2 * rig.legLen * Math.sin(0.5));
   });
 });
 

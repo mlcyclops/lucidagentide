@@ -16,6 +16,7 @@
 
 import type { PersonalGraphData } from "./bridge.ts";
 import { bridge } from "./bridge.ts";
+import { cssZoom } from "./dom.ts";
 import { esc } from "./format.ts";
 import { icon } from "./icons.ts";
 import { kindLabel } from "./graph.ts";
@@ -1365,11 +1366,11 @@ function paintTip(id: string | null, x: number, y: number): void {
   if (!tip || !stage) return;
   const l = id ? forest?.leaves.get(id) : null;
   if (!l) { tip.hidden = true; return; }
-  const r = stage.getBoundingClientRect();
+  const r = stage.getBoundingClientRect(), z = cssZoom(stage); // pointer and rect in zoomed pixels, the style in its own
   tip.textContent = l.name;
   tip.hidden = false;
-  tip.style.left = `${Math.round(x - r.left + 14)}px`;
-  tip.style.top = `${Math.round(y - r.top + 14)}px`;
+  tip.style.left = `${Math.round((x - r.left) / z + 14)}px`;
+  tip.style.top = `${Math.round((y - r.top) / z + 14)}px`;
 }
 
 async function refreshWorlds(): Promise<void> {

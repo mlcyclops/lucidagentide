@@ -1102,7 +1102,9 @@ button{font-family:inherit}
   transition:background var(--t-fast) var(--ease),color var(--t-fast) var(--ease),border-color var(--t-fast) var(--ease)}
 .zoom-wrap:hover .zoom-btn,.zoom-wrap:focus-within .zoom-btn,.zoom-wrap.open .zoom-btn{background:var(--bg-3);border-color:var(--line);color:var(--txt)}
 .zoom-wrap::after{content:"";position:absolute;left:-8px;right:-8px;top:100%;height:8px;display:none}
-.zoom-wrap .zoom{position:absolute;top:calc(100% + 6px);right:0;z-index:60;display:none;
+/* z 99: above the full-screen views that start under the title bar (.viz-view, the Knowledge World and Visualize,
+   z 93), which hid it; below the scrim and modals (100+) */
+.zoom-wrap .zoom{position:absolute;top:calc(100% + 6px);right:0;z-index:99;display:none;
   box-shadow:var(--shadow-md),inset 0 1px 1px rgb(var(--sh-rgb) / .3)}
 .zoom-wrap:hover::after,.zoom-wrap.open::after{display:block}
 .zoom-wrap:hover .zoom,.zoom-wrap:focus-within .zoom,.zoom-wrap.open .zoom{display:flex}
@@ -9755,6 +9757,25 @@ html[data-pchip-motion="still"] .pchip,html[data-pchip-motion="still"] .pchip .p
   color:#1a1206;background:linear-gradient(135deg,#ffd76a,#ff9fd2 55%,#9fc4ff)}
 .kgw-prompt span{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .kgw-view .orbit-ghost-n{margin-left:2px}
+/* the browser build's text zoom (bridge.setZoom writes --ui-zoom; the desktop zooms natively and never sets it) also
+   scales the world, which is mounted on <body> outside #app */
+.kgw-view{zoom:var(--ui-zoom,1)}
+/* the world's header and hint, larger and in higher contrast than the shared viz header (the owner found them small
+   and hard to read): the title 16px, the source 11.5px in the secondary text color, the counts, the place toggle and
+   the buttons 12.5 to 13px in the primary text color, 30px tall */
+/* a second row, right-aligned under the first, rather than squeezed chips (the spacer still fills the first row) */
+.kgw-head{padding:10px 16px;flex-wrap:wrap;justify-content:flex-end;row-gap:8px;overflow:visible}
+.kgw-head>*{flex-shrink:0}
+.kgw-head .orbit-title b{font-size:16px}
+.kgw-head .orbit-sub{font-size:11.5px;color:var(--txt-2)}
+.kgw-head .viz-demo{font-size:11px}
+.kgw-head .viz-census .viz-chip{font-size:12.5px;color:var(--txt);padding:4px 10px}
+.kgw-head .viz-seg button{font-size:13px;color:var(--txt-2);min-height:30px;padding:0 12px}
+.kgw-head .viz-seg button.on{color:var(--txt)}
+.kgw-head .btn-mini{font-size:13px;color:var(--txt);min-height:30px;padding:0 11px}
+.kgw-head .btn-mini .ic{width:15px;height:15px}
+.kgw-view .kgw-hint{font-size:13.5px;line-height:1.4;color:#e4ecff;background:rgb(6 12 26 / .82);
+  white-space:normal;text-align:center;border-radius:14px;max-width:min(980px,calc(100% - 32px))} /* a paragraph: two lines rather than cut off */
 .kgw-av-btn>span{max-width:180px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 /* the cards share one glass: dark navy, a cool rim, the app's text colors */
 .kgw-leaf,.kgw-found,.kgw-chest{position:absolute;z-index:5;color:var(--txt);background:color-mix(in srgb,var(--bg-1) 90%,transparent);
@@ -10747,7 +10768,7 @@ textarea.kgw-draft-in{resize:vertical;min-height:56px}
 .kgw-harp-grid{flex:1 1 auto;min-height:0;display:grid;grid-template-columns:minmax(280px,1fr) minmax(300px,1.15fr);
   grid-template-rows:minmax(0,1fr);gap:12px}
 .kgw-harp-pane{min-width:0;min-height:0;overflow:auto;display:flex;flex-direction:column;gap:8px;padding-right:4px}
-.kgw-harp-stage{justify-self:center;width:100%;max-width:500px;min-width:0;min-height:0;display:flex;flex-direction:column;justify-content:flex-end;gap:2px;overflow:hidden}
+.kgw-harp-stage{justify-self:center;width:100%;max-width:500px;min-width:0;min-height:0;display:flex;flex-direction:column;justify-content:center;gap:2px;overflow:hidden}
 @media (max-width:900px){
   .kgw-harp{max-height:58%}
   .kgw-harp-grid{grid-template-columns:minmax(0,1fr);grid-template-rows:none;overflow:auto}
@@ -10770,7 +10791,7 @@ textarea.kgw-draft-in{resize:vertical;min-height:56px}
 .kgw-harp-chip:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 
 /* the song lists: a row is the title (it takes the space and ellipsizes), a Mastered badge and the credit */
-.kgw-harp-songs{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:2px}
+.kgw-harp-songs{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:6px} /* the 6px touch spacing */
 .kgw-harp-song{display:flex;align-items:center;gap:8px;width:100%;min-width:0;padding:5px 8px;border:1px solid transparent;border-radius:8px;
   background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer}
 .kgw-harp-song:hover{background:rgb(255 255 255 / .05)}
@@ -10851,13 +10872,14 @@ textarea.kgw-harp-in{resize:vertical;min-height:44px;font-family:var(--mono);fon
 .kgw-harp-hg[data-lit="draw"] .kgw-harp-hole{fill:var(--amber);filter:drop-shadow(0 0 6px var(--amber))}
 .kgw-harp-hg[data-lit="blow"] .kgw-harp-kb{fill:#fff}
 .kgw-harp-hg[data-lit="draw"] .kgw-harp-kd{fill:#fff}
-/* the sheet music: one staff floating under the harmonica, its ends fading out, the note being played glowing in its
-   breath's color (blue blow, amber draw); the row slides so that note stays near the middle */
-.kgw-harp-staff{flex:none;height:74px;min-width:0;color:var(--txt);pointer-events:none;
+/* the sheet music: one staff floating under the harmonica, the row of note names above it, its ends fading out, the
+   note being played (and its name) glowing in its breath's color (blue blow, amber draw); the row slides so that note
+   stays near the middle. The harmonica, the names and the staff are one group centered in the stage */
+.kgw-harp-staff{flex:none;height:94px;min-width:0;color:var(--txt);pointer-events:none;
   -webkit-mask-image:linear-gradient(90deg,transparent 0,#000 16%,#000 84%,transparent 100%);
   mask-image:linear-gradient(90deg,transparent 0,#000 16%,#000 84%,transparent 100%);
   animation:kgw-harp-float 5.5s ease-in-out infinite alternate}
-.kgw-harp-staff-svg{display:block;width:100%;height:74px;overflow:visible}
+.kgw-harp-staff-svg{display:block;width:100%;height:94px;overflow:visible}
 .kgw-harp-sline{stroke:currentColor;stroke-width:1;opacity:.26}
 .kgw-harp-staff-row{transition:transform 320ms var(--ease-out)}
 .kgw-harp-staff-row.jump,.kgw-harp.still .kgw-harp-staff-row{transition:none}
@@ -10873,6 +10895,7 @@ textarea.kgw-harp-in{resize:vertical;min-height:44px;font-family:var(--mono);fon
 .kgw-harp-acc,.kgw-harp-8va{stroke:none;text-anchor:middle}
 .kgw-harp-acc{font:12px/1 var(--mono)}
 .kgw-harp-8va{font:italic 600 7.5px/1 var(--font,sans-serif);opacity:.8}
+.kgw-harp-sname{stroke:none;text-anchor:middle;font:600 10.5px/1 var(--mono);opacity:.9}
 .kgw-harp-sn.now{opacity:1;color:var(--harp-blow);filter:drop-shadow(0 0 2px currentColor) drop-shadow(0 0 7px currentColor)}
 .kgw-harp-sn.now[data-breath="draw"]{color:var(--amber)}
 @keyframes kgw-harp-float{from{transform:translateY(-2px)}to{transform:translateY(2px)}}

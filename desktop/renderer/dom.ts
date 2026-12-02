@@ -10,6 +10,14 @@ export const $ = <T extends Element = HTMLElement>(sel: string, root: ParentNode
   root.querySelector(sel) as T | null;
 export const $$ = (sel: string, root: ParentNode = document): Element[] => Array.from(root.querySelectorAll(sel));
 
+/** The CSS zoom in effect on `el` (the browser build's text zoom; 1 in the desktop app, which zooms natively).
+ *  Client rects and pointer coordinates are in zoomed pixels; lengths set on the element's styles are in its own, so
+ *  divide by this to place one by the other. */
+export function cssZoom(el: Element): number {
+  const z = (el as Element & { currentCSSZoom?: number }).currentCSSZoom;
+  return typeof z === "number" && z > 0 ? z : 1;
+}
+
 /** Build an element from an HTML string (first root node). */
 export function el(html: string): HTMLElement {
   const t = document.createElement("template");

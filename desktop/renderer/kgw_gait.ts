@@ -20,7 +20,8 @@
 //   q the swing's progress: peaking early, straight at touch-down) and flexes a little in stance (F * sin(pi * s)).
 //   The foot joint is counter-rotated level. The pelvis `bob` is the exact drop that keeps the lower of the two stance
 //   feet on the ground, `lean` the forward pitch. A negative X rotation swings a limb forward, a positive knee X bends
-//   the shin back (both rig shapes). Walk A = 0.42, B = 0.75, F = 0.10; run A = 0.62, B = 1.25, F = 0.45; a quadruped
+//   the shin back (both rig shapes). Walk A = 0.50, B = 1.00, F = 0.10; run A = 0.68, B = 1.35, F = 0.45 (a clear
+//   stride and a heel kicking up behind, which reads from the follow camera behind the figure); a quadruped
 //   trots (diagonal pairs) with A = 0.45 (0.70), B = 0.75 (1.25), F = 0.06 (0.20) and no lean.
 // - The trunk (the joints below the root that hold every hip) is held at its rest rotation while walking, so a figure
 //   that turns its body as it idles (a reindeer looking about) swings its legs along its path, not across it.
@@ -261,7 +262,7 @@ export function gaitSpeeds(rig: GaitRig): { walk: number; run: number } {
 
 /** The hip swing amplitude A (rad) at a run blend; the stride is S = 4 * legLen * sin A. */
 function swingA(rig: GaitRig, run: number): number {
-  return rig.kind === "quad" ? 0.45 + 0.25 * run : 0.42 + 0.2 * run;
+  return rig.kind === "quad" ? 0.45 + 0.25 * run : 0.5 + 0.18 * run;
 }
 
 /** Advance: `dist` is the ground distance the group moved this frame (world m), `moving` whether it is under way,
@@ -365,7 +366,7 @@ export function applyGait(rig: GaitRig, st: GaitState): void {
     return;
   }
   for (const j of rig.trunk) { const q = restQ.get(j); if (q) blendTo(j, q, sw); }
-  const D = rig.legLen * Math.sin(a), B = 0.75 + 0.5 * run;
+  const D = rig.legLen * Math.sin(a), B = rig.kind === "quad" ? 0.75 + 0.5 * run : 1.0 + 0.35 * run;
   const p2 = wrap(p + 0.5);
   if (rig.kind === "quad") {
     const F = 0.06 + 0.14 * run;
@@ -377,7 +378,7 @@ export function applyGait(rig: GaitRig, st: GaitState): void {
   const F = 0.1 + 0.35 * run;
   const drop = Math.min(driveLeg(rig.l, p, D, B, F, sw), driveLeg(rig.r, p2, D, B, F, sw));
   if (rig.arms) {
-    const swing = 0.6 * a, bend = 0.25 + 0.65 * run;
+    const swing = 0.85 * a, bend = 0.35 + 0.55 * run;
     driveArm(rig.arms.l, p, swing, bend, sw);
     driveArm(rig.arms.r, p2, swing, bend, sw);
   }

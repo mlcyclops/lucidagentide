@@ -56,6 +56,7 @@
 
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
+import { cssZoom } from "./dom.ts";
 import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer.js";
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
@@ -2815,8 +2816,14 @@ void main() {
   }
 
   // ---- size
+  // the pixel ratio for the load level (setLoad), times the CSS zoom on the view (the browser build's text zoom lays
+  // the canvas out smaller and scales it up; this keeps it drawn at the screen's own resolution)
+  const basePixelRatio = renderer.getPixelRatio();
+  let loadLevel: KgwLoadLevel = 0;
   const resize = (): void => {
     const w = Math.max(1, host.clientWidth), h = Math.max(1, host.clientHeight);
+    const pr = (loadLevel === 0 ? basePixelRatio : Math.min(basePixelRatio, loadLevel === 1 ? 1 : 0.75)) * cssZoom(host);
+    if (renderer.getPixelRatio() !== pr) renderer.setPixelRatio(pr);
     renderer.setSize(w, h, false);
     canvas.style.width = "100%";
     canvas.style.height = "100%";
@@ -2834,8 +2841,6 @@ void main() {
   // ---- the loop
   let raf = 0, last = performance.now(), acc = 0, frames = 0, lost = false;
   let frameMs = 1000 / o.fps; // P-WORLDS.KG8: setLoad lowers the cap while the machine is busy
-  let loadLevel: KgwLoadLevel = 0;
-  const basePixelRatio = renderer.getPixelRatio();
   const t0 = performance.now();
   const tmpV = new THREE.Vector3();
   const flyEase = (t: number): number => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
@@ -3619,8 +3624,7 @@ void main() {
       loadLevel = level;
       frameMs = 1000 / (level === 0 ? o.fps : Math.min(o.fps, level === 1 ? 30 : 20));
       if (bloom) bloom.enabled = level === 0;
-      renderer.setPixelRatio(level === 0 ? basePixelRatio : Math.min(basePixelRatio, level === 1 ? 1 : 0.75));
-      resize();
+      resize(); // the pixel ratio for the level
     },
     shot(pos, target) {
       fly.on = false;

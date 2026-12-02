@@ -3140,5 +3140,7 @@ export const bridge: LucidBridge = {
     // exactly (so the layout reflows and the chat keeps its own scroll).
     const app = document.getElementById("app");
     if (app) { (app.style as any).zoom = String(f); app.style.height = `calc(100vh / ${f})`; }
+    // the full-screen views mounted on <body> outside #app (the Knowledge World) read the same factor
+    document.documentElement.style.setProperty("--ui-zoom", String(f));
   },
 };

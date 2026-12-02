@@ -10,6 +10,7 @@
 // its perks and its reward with Claim. The points save itself lives in the view (kgw_points.ts is the pure model).
 // Esc (escape()) first closes the tier-up card, then the dialog.
 
+import { cssZoom } from "./dom.ts";
 import { esc } from "./format.ts";
 import { icon } from "./icons.ts";
 import { nextTier, PERK_TEXT, tierOf, TIERS, unclaimed, type PointsSave, type TierDef, type TierId } from "./kgw_points.ts";
@@ -336,8 +337,9 @@ export function createTiers(d: KgwTiersDeps): KgwTiers {
     const sr = d.stage.getBoundingClientRect();
     const cr = chip.getBoundingClientRect();
     const under = cr.width > 0 && sr.width > 0;
+    const z = cssZoom(d.stage); // rects in zoomed pixels, the style in the stage's own
     // under the chip, kept 90 px clear of the stage's sides; a hidden chip: the stage's top right corner
-    host.style.left = under ? `${Math.round(Math.min(sr.width - 90, Math.max(90, cr.left + cr.width / 2 - sr.left)))}px` : "";
+    host.style.left = under ? `${Math.round(Math.min(sr.width / z - 90, Math.max(90, (cr.left + cr.width / 2 - sr.left) / z)))}px` : "";
     host.classList.toggle("edge", !under);
     return host;
   }

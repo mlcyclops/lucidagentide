@@ -132,10 +132,12 @@ function chip(act: string, label: string, on: boolean, o: { disabled?: boolean; 
 
 // ------------------------------------------------------------------------------------------------ the sheet music
 
-/** The staff under the harmonica: its height (px), the bottom line's y (E4), half a line gap (one diatonic step). */
-const STAFF_H = 74;
-const STAFF_E4 = 54;
+/** The staff under the harmonica: its height (px), the bottom line's y (E4), half a line gap (one diatonic step), and
+ *  the baseline of the row of note names above it (between the harmonica and the staff). */
+const STAFF_H = 94;
+const STAFF_E4 = 74;
 const STAFF_HALF = 3.5;
+const STAFF_NAMES_Y = 12;
 /** The first note's x (after the clef); a note's room grows with its beats (22 to 44 px). */
 const STAFF_X0 = 46;
 /** Steps above E4 drawn as they are (C6, two ledger lines up); higher notes an octave down, marked 8va. */
@@ -146,8 +148,9 @@ const FREE_NOTES = 32;
 /** Pitch class -> [letter index C=0..B=6, sharp]. */
 const PC: readonly (readonly [number, boolean])[] = [[0, false], [0, true], [1, false], [1, true], [2, false], [3, false], [3, true], [4, false], [4, true], [5, false], [5, true], [6, false]];
 
-/** One line of sheet music: a treble clef, then each step's note (or rest) left to right. Returns the row's markup and
- *  each step's x. Notes are `g.kgw-harp-sn` with data-staff-i (and data-breath when the harmonica plays it). */
+/** One line of sheet music: a treble clef, then each step's note (or rest) left to right, each note's name (C4, F#5)
+ *  in a row above the staff over it. Returns the row's markup and each step's x. Notes are `g.kgw-harp-sn` with
+ *  data-staff-i (and data-breath when the harmonica plays it); the name is inside, so it glows with its note. */
 export function staffRow(steps: readonly SongStep[], x0 = STAFF_X0): { html: string; xs: number[] } {
   const yOf = (step: number): number => STAFF_E4 - step * STAFF_HALF;
   let out = `<text class="kgw-harp-clef" x="4" y="${STAFF_E4 + 9}">\u{1D11E}</text>`;
@@ -175,6 +178,7 @@ export function staffRow(steps: readonly SongStep[], x0 = STAFF_X0): { html: str
       const flag = st.beats <= 0.5 ? `<path class="kgw-harp-flag" d="M${sx} ${sy} q7 ${up ? 6 : -6} 5 ${up ? 13 : -13}"/>` : "";
       const n = noteFor(st.midi);
       out += `<g class="kgw-harp-sn${hollow ? " hollow" : ""}" data-staff-i="${i}"${n ? ` data-breath="${n.breath}"` : ""}>${ledger}`
+        + `<text class="kgw-harp-sname" x="${x}" y="${STAFF_NAMES_Y}">${esc(noteName(st.midi))}</text>`
         + (sharp ? `<text class="kgw-harp-acc" x="${x - 10}" y="${y + 3.5}">\u266F</text>` : "")
         + `<ellipse cx="${x}" cy="${y}" rx="4.6" ry="3.3" transform="rotate(-20 ${x} ${y})"/>`
         + `<line class="kgw-harp-stem" x1="${sx}" x2="${sx}" y1="${y}" y2="${sy}"/>${flag}`

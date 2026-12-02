@@ -127,7 +127,9 @@ export function createHarmonica(d: KgwHarmonicaDeps): KgwHarmonica;
   the agent's song with the sounding note glowing in its breath's color, a lesson's song with the expected note
   glowing, free play's last 32 notes with the held one glowing, else the selected song; the row slides to keep the
   glowing note near the middle (no float or slide under reduced motion); notes above C6 are drawn an octave down, 8va.
-  Probe `staff { notes, at, glow }`.
+  Each note's name (C4, F#5) sits in a row between the harmonica and the staff, over its note, and glows with it. The
+  harmonica, the names and the staff are one group centered top to bottom in the panel's right column (the lane of a
+  timed lesson grows above it). Probe `staff { notes, at, glow }`.
 - Listen: the two lists, a song row (title, credit), Play / Stop / Next / Shuffle, a Zoom away toggle (the camera
   orbits the fire while the agent plays, and the panel shrinks to a mini bar with the song title and Stop; Zoom in back
   to the face), Play all in a list. The agent's notes light the holes and drive `harpNote`.

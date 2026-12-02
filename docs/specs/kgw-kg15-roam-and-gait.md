@@ -65,9 +65,11 @@ export function footPoint(leg: LegChain, out: THREE.Vector3): THREE.Vector3;
   its rest rotation while walking, the top one turned so the hips' left-right line is square to the path.
 - **The cycle** (phase p, left leg; the right leg at p + 0.5): hip swing `-A * sin(2 pi p)` (forward first), knee
   bend `B * max(0, sin(2 pi p + 0.6))` in the swing half plus a small stance flex, the foot counter-rotated to stay
-  level. Stride (one full cycle) `S = 4 * legLen * sin(A)`; at walk A = 0.42, B = 0.75; at run A = 0.62, B = 1.25,
-  blended by `run`. Cadence follows from the phase advancing by dist / S. Arms (when found) swing opposite to the
-  same-side leg, `0.6 * A`, elbows bent 0.25 (walk) to 0.9 (run). Bob: `-0.03 * legLen * (1 - cos(4 pi p)) / 2`
+  level. Stride (one full cycle) `S = 4 * legLen * sin(A)`; at walk A = 0.50, B = 1.00; at run A = 0.68, B = 1.35,
+  blended by `run` (amended 2026-12-02: the first values, A 0.42 and B 0.75, read as stiff legs from the follow camera
+  behind the figure; the larger swing and the heel kicking up behind show the step from there). Cadence follows from
+  the phase advancing by dist / S. Arms (when found) swing opposite to the same-side leg, `0.85 * A`, elbows bent 0.35
+  (walk) to 0.9 (run). Bob: `-0.03 * legLen * (1 - cos(4 pi p)) / 2`
   (x2 at a run). Lean: 0.04 rad at a walk, 0.14 at a run, eased.
 - **Quadruped:** a trot: front-left with back-right, front-right with back-left half a cycle later; hip swing
   A = 0.45 (0.7 at a run), knee bend in the swing half; no arms.
