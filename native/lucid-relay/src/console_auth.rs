@@ -4,7 +4,7 @@
 // console's lock at registration; anchors (every method has one, inherited when a method is added, confirmed or
 // approved) and latched revocation; waiting joiners and waiting passkeys; the one enrollment policy and the
 // enrollment step-up (R3-H1); sign-in by profile with one answer shape, fixed decoy work (R3-L1), the WebAuthn-first
-// High password order and its setup session (R3-M1), the per-email lockout and one refusal sentence; the break-glass
+// High password order and its setup session (R3-M1), the per-email-and-source lockout and one refusal sentence; the break-glass
 // account and its setup gate (R3-M9); the `reset-sign-in` and `reset-password` token kinds (R3-L2); sessions per
 // profile (a browser session cookie, bound to their origin, a banner accepted once); step-up per method, bound to an
 // action, a target and its parameters; and the offline commands with `console.lock`.
@@ -1257,8 +1257,6 @@ pub struct Ceremony {
     pub handle: String,
     /// The source key that asked for it.
     pub source: String,
-    /// When it began (a WebAuthn ceremony begun before a lockout's wait still completes).
-    pub began: i64,
     pub stage: Stage,
     /// The account a verified factor found.
     pub account: String,
@@ -1280,7 +1278,6 @@ impl Ceremony {
             invite: String::new(),
             handle: String::new(),
             source: source.to_owned(),
-            began: t,
             stage: Stage::Begin,
             account: String::new(),
             method: String::new(),
@@ -1355,7 +1352,7 @@ pub struct Inner {
     pub ceremonies: IndexMap<String, Ceremony>,
     pub limits: Limits,
     pub failures: Failures,
-    /// The per-email lockout (3.3, AC-7).
+    /// The per-email lockout from each source (3.3, AC-7, RC-4).
     pub lockout: Lockout,
     /// Authenticator apps being set up from an invite, by enrollment id.
     pub join_totp: HashMap<String, (String, TotpEnrollment)>,
@@ -1527,14 +1524,14 @@ impl Inner {
         });
     }
 
-    /// Note a failed sign-in attempt for the typed email (or the account a discoverable passkey found). The account
-    /// whose wait began now, when it exists (`signin.locked`).
-    fn lock_fail(&mut self, email: &str, t: i64) -> Option<String> {
+    /// Note a failed sign-in attempt for the typed email (or the account a discoverable passkey found) from one source
+    /// key (RC-4). The account whose wait began now, when it exists (`signin.locked`).
+    fn lock_fail(&mut self, email: &str, source: &str, t: i64) -> Option<String> {
         if email.is_empty() {
             return None;
         }
+        let started = self.lockout.fail(&Lockout::of_source(email, source), t);
         let key = Lockout::key(email);
-        let started = self.lockout.fail(&key, t);
         if started && self.book.people.contains_key(&key) {
             return Some(key);
         }
@@ -2355,10 +2352,11 @@ impl Console {
     // ── Sign-in (3.3) ───────────────────────────────────────────────────────────────────────────────────────
 
     /// The one refusal sentence, the real reason logged; a failed attempt counts toward `lock` (the email as typed, or
-    /// the account a discoverable passkey found). The account whose wait began now, if any, is audited.
-    fn signin_refused(&self, inner: &mut Inner, ip: &str, why: &str, email: Option<&str>, lock: &str, t: i64) -> ApiError {
+    /// the account a discoverable passkey found) from `source`. The account whose wait began now, if any, is audited.
+    #[allow(clippy::too_many_arguments)]
+    fn signin_refused(&self, inner: &mut Inner, ip: &str, why: &str, email: Option<&str>, lock: &str, source: &str, t: i64) -> ApiError {
         self.logger.security("console.signin-refused", &Fields::new().with("email", email).with("ip", ip).with("why", why), Level::Warn);
-        if let Some(acct) = inner.lock_fail(lock, t) {
+        if let Some(acct) = inner.lock_fail(lock, source, t) {
             self.logger.security("console.signin-locked", &Fields::new().with("email", &acct), Level::Warn);
             let mut r = Record::new("relay", "signin.locked", "ok");
             r.target = Some(acct);
@@ -2374,12 +2372,12 @@ impl Console {
         ApiError::with("signin-refused", SIGNIN_REFUSED)
     }
 
-    /// The wait of an email's lockout (429 `signin-wait`), when one is running.
-    fn locked_out(&self, inner: &Inner, email: &str, t: i64) -> Option<ApiError> {
+    /// The wait of an email's lockout from this source (429 `signin-wait`), when one is running.
+    fn locked_out(&self, inner: &Inner, email: &str, source: &str, t: i64) -> Option<ApiError> {
         if email.is_empty() {
             return None;
         }
-        inner.lockout.wait(&Lockout::key(email), t).map(wait_refusal)
+        inner.lockout.wait(&Lockout::of_source(email, source), t).map(wait_refusal)
     }
 
     /// POST login/begin {email, banner}: one answer shape for every email (3.3, R3-L1). With an email, exactly 4
@@ -2396,7 +2394,7 @@ impl Console {
         if notice.is_some() && !banner {
             return Err(ApiError::of("banner-needed"));
         }
-        if let Some(e) = self.locked_out(&inner, &typed, t) {
+        if let Some(e) = self.locked_out(&inner, &typed, source, t) {
             self.logger.security("console.signin-refused", &Fields::new().with("why", "the email waits after too many failed tries"), Level::Warn);
             return Err(e);
         }
@@ -2449,15 +2447,15 @@ impl Console {
             let stored = person.as_ref().and_then(|p| p.password.as_ref().filter(|m| m.revoked_at.is_none()).map(|m| m.hash.clone()));
             let right = crate::console_password::verify(password, stored.as_deref());
             if high || c.email.is_empty() {
-                let lock = c.email.clone();
-                return Err(self.signin_refused(&mut inner, ip, "a password first is not how this profile signs in", None, &lock, t));
+                // RC-4: a password that can never sign in here is not a failure toward anyone's lockout
+                return Err(self.signin_refused_quiet(ip, "a password first is not how this profile signs in"));
             }
-            if let Some(e) = self.locked_out(&inner, &c.email, t) {
+            if let Some(e) = self.locked_out(&inner, &c.email, source, t) {
                 return Err(e);
             }
             let lock = c.email.clone();
             let Some(p) = person.filter(|_| right) else {
-                return Err(self.signin_refused(&mut inner, ip, "wrong password or no such account", Some(&lock), &lock, t));
+                return Err(self.signin_refused(&mut inner, ip, "wrong password or no such account", Some(&lock), &lock, source, t));
             };
             let keys: Vec<String> = if p.break_glass { Vec::new() } else { p.passkeys.iter().filter(|k| k.works()).map(|k| k.id.clone()).collect() };
             let next = if !keys.is_empty() {
@@ -2465,7 +2463,7 @@ impl Console {
             } else if p.has_totp() {
                 "totp"
             } else {
-                return Err(self.signin_refused(&mut inner, ip, "the account has no second factor (no sign-in with a password alone)", Some(&lock), &lock, t));
+                return Err(self.signin_refused(&mut inner, ip, "the account has no second factor (no sign-in with a password alone)", Some(&lock), &lock, source, t));
             };
             let public_key = if next == "webauthn" { assertion_options(&c.challenge, &self.rp(origin), &keys, CEREMONY_MS) } else { Value::Null };
             c.stage = Stage::PasswordOk;
@@ -2483,7 +2481,7 @@ impl Console {
             return Ok(Out::ok(json!({ "ok": true, "next": "set-password" })));
         }
         if !right {
-            return Err(self.signin_refused(&mut inner, ip, "wrong password after the passkey", Some(&account), &account, t));
+            return Err(self.signin_refused(&mut inner, ip, "wrong password after the passkey", Some(&account), &account, source, t));
         }
         let method = c.method.clone();
         drop(inner);
@@ -2536,7 +2534,7 @@ impl Console {
             let mut inner = self.inner.lock();
             self.signin_limit(&mut inner, source, t)?;
             let c = inner.take(Some(&id), Kind::Login, &[Stage::PasswordOk], t).ok_or_else(|| self.signin_refused_quiet(ip, "no sign-in request at this step"))?;
-            if let Some(e) = self.locked_out(&inner, &c.account, t) {
+            if let Some(e) = self.locked_out(&inner, &c.account, source, t) {
                 return Err(e);
             }
             let p = inner.book.people.get(&c.account).cloned();
@@ -2545,7 +2543,7 @@ impl Console {
                 Some((n, l, a)) => (c, n, l, a),
                 None => {
                     let lock = c.account.clone();
-                    return Err(self.signin_refused(&mut inner, ip, "no authenticator app this profile allows", Some(&lock), &lock, t));
+                    return Err(self.signin_refused(&mut inner, ip, "no authenticator app this profile allows", Some(&lock), &lock, source, t));
                 }
             }
         };
@@ -2554,7 +2552,7 @@ impl Console {
         let mut inner = self.inner.lock();
         let Some(step) = step else {
             let lock = c.account.clone();
-            return Err(self.signin_refused(&mut inner, ip, "wrong or reused code", Some(&lock), &lock, t));
+            return Err(self.signin_refused(&mut inner, ip, "wrong or reused code", Some(&lock), &lock, source, t));
         };
         if let Some(m) = inner.book.people.get_mut(&c.account).and_then(|p| p.totp.as_mut()) {
             m.last_step = Some(step);
@@ -2583,41 +2581,36 @@ impl Console {
                 return Err(wait_refusal(wait));
             }
             let typed = if c.stage == Stage::PasswordOk { c.account.clone() } else { c.email.clone() };
-            // A WebAuthn ceremony begun before a lockout's wait still completes; one begun after it does not.
-            if !typed.is_empty() && inner.lockout.wait(&Lockout::key(&typed), t).is_some() && inner.lockout.locked_at(&Lockout::key(&typed), t).is_some_and(|at| c.began >= at) {
-                return Err(self.locked_out(&inner, &typed, t).unwrap_or_else(|| wait_refusal(900)));
-            }
+            // RC-4: no email lockout here: assertions are throttled per credential and source (`failures`) and a
+            // ceremony from a locked source never began (`login_begin`).
             let Some((email, person, key)) = inner.book.find(&cid).map(|(e, p, k)| (e.clone(), p.clone(), k.clone())) else {
                 inner.failures.fail(&hint, source, t);
-                return Err(self.signin_refused(&mut inner, ip, "this passkey is not registered here", None, &typed, t));
+                return Err(self.signin_refused(&mut inner, ip, "this passkey is not registered here", None, &typed, source, t));
             };
             if !typed.is_empty() && typed != email {
                 inner.failures.fail(&hint, source, t);
-                return Err(self.signin_refused(&mut inner, ip, "the passkey belongs to another account than the email typed", Some(&typed), &typed, t));
+                return Err(self.signin_refused(&mut inner, ip, "the passkey belongs to another account than the email typed", Some(&typed), &typed, source, t));
             }
             if typed.is_empty() && !key.discoverable() {
                 inner.failures.fail(&hint, source, t);
-                return Err(self.signin_refused(&mut inner, ip, "a passkey that is not discoverable signs in only with its email", Some(&email), &email, t));
-            }
-            if inner.lockout.wait(&Lockout::key(&email), t).is_some() && inner.lockout.locked_at(&Lockout::key(&email), t).is_some_and(|at| c.began >= at) {
-                return Err(self.locked_out(&inner, &email, t).unwrap_or_else(|| wait_refusal(900)));
+                return Err(self.signin_refused(&mut inner, ip, "a passkey that is not discoverable signs in only with its email", Some(&email), &email, source, t));
             }
             let given = credential.get("response").and_then(|r| r.get("userHandle")).and_then(Value::as_str).unwrap_or("");
             if !given.is_empty() && given != person.handle {
                 inner.failures.fail(&hint, source, t);
-                return Err(self.signin_refused(&mut inner, ip, "the user handle is not this passkey's", Some(&email), &email, t));
+                return Err(self.signin_refused(&mut inner, ip, "the user handle is not this passkey's", Some(&email), &email, source, t));
             }
             let cose = unb64u(&key.cose).unwrap_or_default();
             let count = match verify_assertion(&self.rp(origin), origin, &c.challenge, &cose, &credential, true) {
                 Ok(n) => n,
                 Err(e) => {
                     inner.failures.fail(&hint, source, t);
-                    return Err(self.signin_refused(&mut inner, ip, &e.message, Some(&email), &email, t));
+                    return Err(self.signin_refused(&mut inner, ip, &e.message, Some(&email), &email, source, t));
                 }
             };
             if (count != 0 || key.count != 0) && count <= key.count {
                 inner.failures.fail(&hint, source, t);
-                return Err(self.signin_refused(&mut inner, ip, &format!("the counter went backwards ({count} after {})", key.count), Some(&email), &email, t));
+                return Err(self.signin_refused(&mut inner, ip, &format!("the counter went backwards ({count} after {})", key.count), Some(&email), &email, source, t));
             }
             // A valid assertion from here on: the sign count is stored so it cannot be replayed.
             inner.failures.clear(&hint, source);
@@ -2633,7 +2626,7 @@ impl Console {
             }
             self.save_book(&mut inner)?;
             if c.stage == Stage::PasswordOk && email != c.account {
-                return Err(self.signin_refused(&mut inner, ip, "the passkey is not the account's whose password was given", Some(&email), &email, t));
+                return Err(self.signin_refused(&mut inner, ip, "the passkey is not the account's whose password was given", Some(&email), &email, source, t));
             }
             (c, email, key)
         };
@@ -2646,7 +2639,7 @@ impl Console {
             if !s.high() {
                 // Standard: the password comes first; the break-glass account signs in with its password and app.
                 let mut inner = self.inner.lock();
-                return Err(self.signin_refused(&mut inner, ip, "this profile takes the password first", Some(&email), &email, t));
+                return Err(self.signin_refused(&mut inner, ip, "this profile takes the password first", Some(&email), &email, source, t));
             }
             c.stage = Stage::WebauthnOk;
             c.account = email;
@@ -3004,7 +2997,8 @@ impl Console {
             let step = crate::console_password::totp_match(&secret, code, t, m.last_step).filter(|_| !secret.is_empty());
             let mut inner = self.inner.lock();
             let Some(step) = step else {
-                if let Some(acct) = inner.lock_fail(&who.email, t) {
+                let source = inner.sessions.get(&who.sid).and_then(|s| s.ip.parse().ok()).map(crate::console_source::source_key).unwrap_or_default();
+                if let Some(acct) = inner.lock_fail(&who.email, &source, t) {
                     drop(inner);
                     let mut r = Record::new("relay", "signin.locked", "ok");
                     r.target = Some(acct);

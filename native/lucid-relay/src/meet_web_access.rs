@@ -1147,6 +1147,18 @@ impl State {
         self.wa.sessions.retain(|_, s| !serials.contains(&m::serial(&s.who.serial)));
     }
 
+    /// Ends every web port session whose identity `ends` names (a console block, an ID-1 pause); how many.
+    pub(super) fn wa_drop_where(&mut self, ends: impl Fn(&Identity) -> bool) -> usize {
+        let before = self.wa.sessions.len();
+        self.wa.sessions.retain(|_, s| !ends(&s.who));
+        before - self.wa.sessions.len()
+    }
+
+    /// The principals with a web port session (the ID-1 sweep looks at them too).
+    pub(super) fn wa_principals(&self) -> impl Iterator<Item = String> + '_ {
+        self.wa.sessions.values().map(|s| s.who.principal.clone())
+    }
+
 }
 
 /// _ce_int: a JSON whole number from 1 to 2**53-1.
@@ -1251,6 +1263,13 @@ impl Hub {
         if !sig_ok(&cert.spki, &data, body.get("sig")) {
             return forbidden(NOT_YOURS);
         }
+        if let Some(refused) = self.wa_refused(&who) {
+            return Err(refused);
+        }
+        // AC-1 4.10: an unseated or held person (or a stopped service) opens no session, as on the main port
+        if let Some(gate) = self.gate() {
+            gate.admits("POST", "/v1/hello", Some(&who))?;
+        }
         who.cert_pem = der_to_pem(&der);
         let token = crate::codec::b64u(&pj::random_bytes(32));
         let expires = (cert.not_after as f64).min(pj::now() + SESSION_MAX);
@@ -1288,6 +1307,29 @@ impl Hub {
         Ok(s.who.clone())
     }
 
+    /// What refuses a web port identity that the mutual-TLS port refuses in `Ctx::who` and `confined`: a device
+    /// blocked by the console's admins (AC-1 4.9) or a suspended or stale principal (ID-1 2.11). None lets it on.
+    pub fn wa_refused(&self, who: &Identity) -> Option<E> {
+        if self.is_blocked(who) {
+            return Some(E::Forbidden(m::DEVICE_BLOCKED.into()));
+        }
+        if self.pc_pausing() {
+            return self.pc_paused(&who.principal).map(E::Forbidden);
+        }
+        None
+    }
+
+    /// Tests: a web port session for `who` (as `wa_session_open` leaves one), its `Authorization` header.
+    #[cfg(test)]
+    pub(super) fn wa_test_session(&self, who: Identity) -> String {
+        let (pem, _) = crate::meet_console_port::tests::self_signed("web.example.org");
+        let cert = pem_blocks(pem.as_bytes(), "CERTIFICATE").into_iter().next().and_then(|(_, d)| Cert::from_der(&d)).expect("a certificate");
+        let token = crate::codec::b64u(&pj::random_bytes(32));
+        let session = WebSession { who, cert, chain: Vec::new(), expires: pj::now() + SESSION_MAX, seen: pj::mono() };
+        self.st.lock().wa.sessions.insert(crate::codec::sha256_hex(token.as_bytes()), session);
+        format!("LucidWeb {token}")
+    }
+
     /// True when the caller's seat `peer_id` is its call's host (a web seat's lobby actions, 7.4).
     pub fn wa_seat_hosts(&self, peer_id: &str, who: &Identity) -> bool {
         let st = self.st.lock();
@@ -1319,6 +1361,20 @@ mod tests {
         assert_eq!(resolve(&domain_rule, "unverified", "x.example", false, &[])["allow"], false);
         let c = resolve(&sources, "unverified", "agency.gov", false, &["us-gov"]);
         assert_eq!((c["class"].clone(), c["log_hours"].clone()), (json!("unverified"), json!(24)));
+    }
+
+    /// RR-1: a web port identity answers to the console's device blocks, and the block's `drop_device` ends its
+    /// web port sessions at once.
+    #[test]
+    fn a_blocked_web_device_is_refused() {
+        let h = Hub::new(None, &[], 168.0, 30.0, 365.0, None, std::sync::Arc::new(crate::meet_console::LinkStats::new()));
+        let ann = Identity { principal: "ann@x".into(), name: "ANN".into(), device: "aaaaaaaaaaaaaaaa".into(), kind: "web".into(), ..Default::default() };
+        let auth = h.wa_test_session(ann.clone());
+        assert!(h.wa_session(&auth).is_ok() && h.wa_refused(&ann).is_none());
+        h.set_blocks(std::collections::HashMap::from([(m::key(&ann.principal, &ann.device), pj::now() + 3600.0)]));
+        assert_eq!(h.wa_refused(&ann).map(|e| e.message()), Some(m::DEVICE_BLOCKED.to_string()));
+        assert_eq!(h.drop_device(&ann.principal, &ann.device), 1);
+        assert_eq!(h.wa_session(&auth).unwrap_err(), SIGN_IN);
     }
 
     #[test]

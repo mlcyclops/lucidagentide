@@ -45,7 +45,11 @@ const INVITE_TTL: f64 = 7.0 * 86400.0;
 const ACCOUNT_BODY_MAX: i64 = 4096;
 const ACCOUNT_LIMIT: usize = 10;
 const ACCOUNT_WINDOW: f64 = 600.0;
+/// RC-3: wrong passwords from one source that lock the account for that source.
 const ACCOUNT_FAILURES: i64 = 5;
+/// RC-3: wrong passwords from all sources together that lock the account everywhere.
+const ACCOUNT_FAILURES_MAX: i64 = 25;
+/// How long a lock lasts and how long a wrong password counts.
 const ACCOUNT_LOCK: f64 = 900.0;
 const ACCOUNT_DEVICES_MAX: usize = 5;
 const ACCOUNT_BY: &str = "account-signin";
@@ -1086,6 +1090,11 @@ fn approval_of(d: &Obj) -> &'static str {
     }
 }
 
+/// RC-3: an account's wrong-password count and lock for one source (Null when it has none).
+fn source_row<'a>(acct: &'a Value, address: &str) -> &'a Value {
+    acct.get("sources").and_then(|s| s.get(address)).unwrap_or(&Value::Null)
+}
+
 /// The username of the account with this email, or "".
 fn account_named(d: &Obj, email: &str) -> String {
     table(d, "accounts").iter().find(|(_, a)| a.get("email").and_then(Value::as_str) == Some(email)).map(|(u, _)| u.clone()).unwrap_or_default()
@@ -1226,6 +1235,8 @@ struct Pending {
     kind: String,
     id: String,
     principal: String,
+    /// The relay lists the principal as one of its admins (RC-1; relays before it never say so).
+    admin: bool,
     device_label: String,
     csr_sha256: String,
 }
@@ -1406,6 +1417,15 @@ impl Accounts {
         (policy, self.root.clone())
     }
 
+    /// RC-1: the held signer policy names the email as privileged (`admins`, `archive_reviewers` or any list of
+    /// `org_admins`). Unchecked on purpose: it only ever keeps a request for a person to approve.
+    fn privileged(&self, email: &str) -> bool {
+        let Some(policy) = self.held_signer_policy().0 else { return false };
+        let email = email.trim().to_lowercase();
+        let named = |v: Option<&Value>| v.and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).any(|p| p.trim().to_lowercase() == email);
+        named(policy.get("admins")) || named(policy.get("archive_reviewers")) || policy.get("org_admins").and_then(Value::as_object).is_some_and(|o| o.values().any(|l| named(Some(l))))
+    }
+
     /// DOD-1 2: a government deployment has no password accounts, invites or seeds.
     fn refuse_government(&self) -> Result<(), Refusal> {
         if self.government() {
@@ -1515,6 +1535,7 @@ impl Accounts {
                 kind: str_or(r.get("kind")),
                 id: str_or(r.get("id")),
                 principal: str_or(r.get("principal")).to_lowercase(),
+                admin: r.get("admin").and_then(Value::as_bool).unwrap_or(false),
                 device_label: if truthy(r.get("device_label")) { str_or(r.get("device_label")) } else { str_or(r.get("label")) },
                 csr_sha256: str_or(r.get("csr_sha256")).to_lowercase(),
             })
@@ -1592,13 +1613,26 @@ impl Accounts {
             let (by, reason, username) = if people.contains(&item.principal) && AUTO_APPROVE_KINDS.contains(&item.kind.as_str()) {
                 (AUTO_APPROVE_BY, "approved by the console: auto_approve", String::new())
             } else if item.kind == "enroll" && signins.contains_key(&item.id) {
+                // RC-1: a privileged person's device is never approved on a password alone
+                if item.admin || self.privileged(&item.principal) {
+                    continue;
+                }
+                // RC-2: only for an account that still exists, is not locked and still has that email
+                let username = str_or(signins.get(&item.id).and_then(|r| r.get("username")));
+                let now = self.now();
+                let live = self.store.read(|d| {
+                    Ok(table(d, "accounts").get(&username).and_then(Value::as_object).is_some_and(|a| num(a.get("locked_until")) <= now && str_or(a.get("email")).trim().to_lowercase() == item.principal))
+                })?;
+                if !live {
+                    continue;
+                }
                 if counts.is_none() {
                     counts = Some(self.device_counts()?);
                 }
                 if counts.as_ref().and_then(|c| c.get(&item.principal)).copied().unwrap_or(0) >= ACCOUNT_DEVICES_MAX {
                     continue;
                 }
-                (ACCOUNT_BY, ACCOUNT_REASON, str_or(signins.get(&item.id).and_then(|r| r.get("username"))))
+                (ACCOUNT_BY, ACCOUNT_REASON, username)
             } else {
                 continue;
             };
@@ -1724,6 +1758,7 @@ impl Accounts {
                     a.insert("pw".into(), Value::from(pw.as_str()));
                     a.insert("failures".into(), Value::from(0));
                     a.insert("locked_until".into(), Value::from(0));
+                    a.remove("sources");
                 }
             } else if !owner.is_empty() || accounts.contains_key(&username) {
                 return Err(refuse(409, "That username is taken. Choose another one."));
@@ -1742,8 +1777,8 @@ impl Accounts {
     }
 
     /// A password sign-in: one fresh v3 invite for the person as its `LMJ1:` code, its seed serial kept so the
-    /// approval pass knows it. Every wrong username or password is the same 401; five in a row lock the account for
-    /// 15 minutes (423).
+    /// approval pass knows it. Every wrong username or password, and every try while locked (see `signin_failed`), is
+    /// the same 401.
     pub fn signin(self: &Arc<Self>, b: &Obj, address: &str) -> Result<Value, Refusal> {
         self.limits.hit(address, self.now())?;
         self.refuse_government()?;
@@ -1774,16 +1809,14 @@ impl Accounts {
             Ok((key, acct))
         })?;
         let email = acct.as_ref().map(|a| str_or(a.get("email"))).unwrap_or_default();
-        if let Some(a) = &acct {
-            let until = num(a.get("locked_until"));
-            if until > now {
-                let wait = (until - now) as i64 + 1;
-                self.host.audit(Entry { actor: &key, action: "meet.account.signin", target: &email, result: "refused", ip: Some(address), detail: json!({ "error": "locked", "platform": platform }) });
-                return Err(Refusal { retry_after: Some(wait), ..refuse(423, format!("Too many wrong passwords: this account is locked for {} minutes. Try again later.", (wait + 59) / 60)) });
-            }
-        }
+        // RC-3: the password is checked either way and a lock answers as a wrong password does, so neither the time
+        // taken nor the answer tells a locked account from an unknown name
         let stored = acct.as_ref().and_then(|a| a.get("pw")).and_then(Value::as_str).map(str::to_owned);
         let good = verify_password(b.get("password"), stored.as_deref());
+        if acct.as_ref().is_some_and(|a| num(a.get("locked_until")) > now || num(source_row(a, address).get("locked_until")) > now) {
+            self.host.audit(Entry { actor: &key, action: "meet.account.signin", target: &email, result: "refused", ip: Some(address), detail: json!({ "error": "locked", "platform": platform }) });
+            return Err(refuse(401, SIGNIN_WRONG));
+        }
         let Some(acct) = acct.filter(|_| good) else {
             self.signin_failed(&key, &platform, address)?;
             return Err(refuse(401, SIGNIN_WRONG));
@@ -1801,8 +1834,10 @@ impl Accounts {
         let serial = crate::meet::serial(&seed.serial);
         let mode = self.store.edit(|d| {
             if let Some(row) = table_mut(d, "accounts").get_mut(&key).and_then(Value::as_object_mut) {
-                row.insert("failures".into(), Value::from(0));
-                row.insert("locked_until".into(), Value::from(0));
+                // RC-3: a right password clears its own source only; the account's count expires by itself
+                if let Some(sources) = row.get_mut("sources").and_then(Value::as_object_mut) {
+                    sources.remove(address);
+                }
                 row.insert("last_signin".into(), Value::from(now));
             }
             self.prune_seeds(d);
@@ -1812,6 +1847,8 @@ impl Accounts {
             }
             Ok(approval_of(d))
         })?;
+        // RC-1: an admin approves a privileged person's device (the relay's own admins are known only to the pass)
+        let mode = if self.privileged(&email) { "queue" } else { mode };
         self.host.audit(Entry { actor: &key, action: "meet.account.signin", target: &email, result: "ok", ip: Some(address), detail: json!({ "platform": platform, "label": label, "serial": serial }) });
         if mode == "auto" {
             self.after(SIGNIN_PASS_DELAY);
@@ -1819,8 +1856,9 @@ impl Accounts {
         Ok(json!({ "ok": true, "code": seed.code, "name": acct.get("name"), "email": acct.get("email"), "approval": mode, "expires": seed.expires }))
     }
 
-    /// A wrong password counts against the account (`ACCOUNT_FAILURES` lock it for `ACCOUNT_LOCK` seconds); an
-    /// unknown username is audited without what was typed.
+    /// A wrong password counts against the account from that source (`ACCOUNT_FAILURES` lock it there for
+    /// `ACCOUNT_LOCK` seconds) and against the account (`ACCOUNT_FAILURES_MAX` from all sources lock it everywhere);
+    /// a count older than `ACCOUNT_LOCK` starts over. An unknown username is audited without what was typed.
     fn signin_failed(&self, key: &str, platform: &str, address: &str) -> Result<(), Refusal> {
         if key.is_empty() {
             self.host.audit(Entry { actor: "", action: "meet.account.signin", target: "", result: "refused", ip: Some(address), detail: json!({ "error": "unknown username or email", "platform": platform }) });
@@ -1829,18 +1867,31 @@ impl Accounts {
         let now = self.now();
         let noted = self.store.edit(|d| {
             let Some(row) = table_mut(d, "accounts").get_mut(key).and_then(Value::as_object_mut) else { return Ok(None) };
-            let failures = row.get("failures").and_then(Value::as_i64).unwrap_or(0) + 1;
-            let locked = failures >= ACCOUNT_FAILURES;
-            if locked {
-                row.insert("failures".into(), Value::from(0));
+            let fresh = |r: &Obj| num(r.get("failed_at")) + ACCOUNT_LOCK > now;
+            let count = |r: &Obj| (if fresh(r) { r.get("failures").and_then(Value::as_i64).unwrap_or(0) } else { 0 }) + 1;
+            let failures = count(&*row);
+            let everywhere = failures >= ACCOUNT_FAILURES_MAX;
+            row.insert("failures".into(), Value::from(if everywhere { 0 } else { failures }));
+            row.insert("failed_at".into(), Value::from(now));
+            if everywhere {
                 row.insert("locked_until".into(), Value::from(now + ACCOUNT_LOCK));
-            } else {
-                row.insert("failures".into(), Value::from(failures));
             }
-            Ok(Some((str_or(row.get("email")), locked)))
+            let mut sources = row.get("sources").and_then(Value::as_object).cloned().unwrap_or_default();
+            sources.retain(|_, s| s.as_object().is_some_and(|s| fresh(s) || num(s.get("locked_until")) > now));
+            let mut source = sources.get(address).and_then(Value::as_object).cloned().unwrap_or_default();
+            let here = count(&source);
+            let locked = here >= ACCOUNT_FAILURES;
+            source.insert("failures".into(), Value::from(if locked { 0 } else { here }));
+            source.insert("failed_at".into(), Value::from(now));
+            if locked {
+                source.insert("locked_until".into(), Value::from(now + ACCOUNT_LOCK));
+            }
+            sources.insert(address.to_owned(), Value::Object(source));
+            row.insert("sources".into(), Value::Object(sources));
+            let error = if everywhere { "wrong password, locked everywhere" } else if locked { "wrong password, locked" } else { "wrong password" };
+            Ok(Some((str_or(row.get("email")), error)))
         })?;
-        if let Some((email, locked)) = noted {
-            let error = if locked { "wrong password, locked" } else { "wrong password" };
+        if let Some((email, error)) = noted {
             self.host.audit(Entry { actor: key, action: "meet.account.signin", target: &email, result: "refused", ip: Some(address), detail: json!({ "error": error, "platform": platform }) });
         }
         Ok(())
@@ -2153,6 +2204,8 @@ impl Accounts {
             let acct = take(table_mut(d, "accounts"), &username).filter(Value::is_object).ok_or_else(|| refuse(404, "No such account."))?;
             let email = acct.get("email").cloned().unwrap_or(Value::Null);
             table_mut(d, "account_invites").retain(|_, i| !(i.is_object() && i.get("email") == Some(&email)));
+            // RC-2: its sign-in seeds are never auto approved after it is gone
+            table_mut(d, "signin_seeds").retain(|_, r| r.get("username").and_then(Value::as_str) != Some(username.as_str()));
             Ok(str_or(Some(&email)))
         })?;
         Ok((json!({ "ok": true }), username, json!({ "email": email })))
@@ -2175,7 +2228,8 @@ impl Accounts {
         let username = str_or(b.get("username")).trim().to_lowercase();
         let was = self.store.edit(|d| {
             let row = table_mut(d, "accounts").get_mut(&username).and_then(Value::as_object_mut).ok_or_else(|| refuse(404, "No such account."))?;
-            let was = num(row.get("locked_until"));
+            let sources = row.remove("sources").and_then(|s| s.as_object().map(|s| s.values().map(|r| num(r.get("locked_until"))).fold(0.0, f64::max))).unwrap_or(0.0);
+            let was = num(row.get("locked_until")).max(sources);
             row.insert("failures".into(), Value::from(0));
             row.insert("locked_until".into(), Value::from(0));
             Ok(was)
@@ -2751,7 +2805,11 @@ mod tests {
     }
 
     fn signin(w: &World, who: &str, password: &str) -> Result<Value, Refusal> {
-        w.a.signin(&obj(json!({ "username": who, "password": password, "platform": "computer", "label": "" })), "203.0.113.2")
+        signin_from(w, who, password, "203.0.113.2")
+    }
+
+    fn signin_from(w: &World, who: &str, password: &str, address: &str) -> Result<Value, Refusal> {
+        w.a.signin(&obj(json!({ "username": who, "password": password, "platform": "computer", "label": "" })), address)
     }
 
     /// Inflate a stream of stored blocks (the only kind `deflate_stored` writes).
@@ -2988,19 +3046,49 @@ https://lucidhubmeeting.emertins.com:8443/meet/signin\n";
         for _ in 0..4 {
             assert_eq!(signin(&w, "john@example.com", "still not the password").unwrap_err().status, 401);
         }
+        // RC-3: locked for this source, answered as a wrong password (no 423, no Retry-After) and audited as locked
         let locked = signin(&w, "john", "a long sentence I remember").unwrap_err();
-        assert_eq!(locked.status, 423);
-        assert_eq!(locked.retry_after, Some(901));
-        assert_eq!(locked.message, "Too many wrong passwords: this account is locked for 16 minutes. Try again later.");
-        let reply = public_error(&locked);
-        assert!(reply.headers.contains(&("Retry-After", "901".into())));
-        assert_eq!(serde_json::from_slice::<Value>(&reply.body).unwrap()["retry_after"], 901);
-        let v = w.a.view().unwrap();
-        assert_eq!(v["accounts"][0]["locked"], true);
+        assert_eq!(locked, unknown);
+        assert!(!public_error(&locked).headers.iter().any(|(h, _)| *h == "Retry-After"));
+        assert!(w.host.audits.lock().iter().any(|(_, action, target, result, d)| action == "meet.account.signin" && target == "john@example.com" && result == "refused" && d["error"] == "locked"));
+        // another source still signs in; the source lock is not the account's
+        assert!(signin_from(&w, "john", "a long sentence I remember", "198.51.100.30").is_ok());
+        assert_eq!(w.a.view().unwrap()["accounts"][0]["locked"], false);
         // an admin unlocks it
         w.a.unlock(&obj(json!({ "username": "john" }))).unwrap();
         assert!(signin(&w, "john", "a long sentence I remember").is_ok());
         assert_eq!(w.a.unlock(&obj(json!({ "username": "zed" }))).unwrap_err(), refuse(404, "No such account."));
+    }
+
+    /// RC-3: six wrong passwords for an account and six for an unknown name answer alike; a lock and the count
+    /// expire after `ACCOUNT_LOCK`; `ACCOUNT_FAILURES_MAX` from all sources lock the account everywhere.
+    #[test]
+    fn locked_and_unknown_accounts_answer_alike_and_failures_expire() {
+        let w = with_account("acct-lock-alike");
+        let known: Vec<Refusal> = (0..6).map(|_| signin(&w, "john", "not the password at all").unwrap_err()).collect();
+        let unknown: Vec<Refusal> = (0..6).map(|_| signin_from(&w, "nobody", "not the password at all", "198.51.100.20").unwrap_err()).collect();
+        assert_eq!(known, unknown);
+        assert!(known.iter().all(|e| *e == refuse(401, SIGNIN_WRONG)));
+        assert_eq!(signin(&w, "john", "a long sentence I remember").unwrap_err(), refuse(401, SIGNIN_WRONG));
+        // the lock and the count expire
+        *w.clock.lock() += ACCOUNT_LOCK + 1.0;
+        assert!(signin(&w, "john", "a long sentence I remember").is_ok());
+        // four wrong, a pause longer than the window, four more: never locked
+        for _ in 0..4 {
+            signin(&w, "john", "not the password at all").unwrap_err();
+        }
+        *w.clock.lock() += ACCOUNT_LOCK + 1.0;
+        for _ in 0..4 {
+            signin(&w, "john", "not the password at all").unwrap_err();
+        }
+        assert!(signin(&w, "john", "a long sentence I remember").is_ok());
+        // the per-account ceiling: wrong passwords from many sources lock every source
+        *w.clock.lock() += ACCOUNT_LOCK + 1.0;
+        for i in 0..ACCOUNT_FAILURES_MAX {
+            signin_from(&w, "john", "not the password at all", &format!("192.0.2.{}", i / (ACCOUNT_FAILURES - 1))).unwrap_err();
+        }
+        assert_eq!(signin_from(&w, "john", "a long sentence I remember", "198.51.100.99").unwrap_err(), refuse(401, SIGNIN_WRONG));
+        assert_eq!(w.a.view().unwrap()["accounts"][0]["locked"], true);
     }
 
     #[test]
@@ -3216,6 +3304,56 @@ https://lucidhubmeeting.emertins.com:8443/meet/signin\n";
         *w.clock.lock() += 2.0 * DAY + 1.0;
         assert_eq!(w.a.signin_seeds().unwrap().1.len(), 0);
         assert_eq!(w.a.store.read(|d| Ok(table(d, "signin_seeds").len())).unwrap(), 0);
+    }
+
+    /// RC-1: a privileged person (in the held signer policy, or a relay admin by the pending row's flag) is never
+    /// auto approved on a password, and the sign-in answer says so.
+    #[test]
+    fn auto_approval_leaves_privileged_people_to_an_admin() {
+        let mut w = with_account("acct-auto-privileged");
+        w.a.set_approval(&obj(json!({ "mode": "auto" }))).unwrap();
+        let fresh = |w: &World| accounts_on(&w.dir, settings(&der_to_pem(&w.relay.ca_der)), &w.relay, &w.peer, &w.device, &w.host, &w.clock);
+        for policy in [json!({ "v": 3, "admins": ["john@example.com"] }), json!({ "v": 3, "org_admins": { "acme": ["JOHN@example.com"] } }), json!({ "v": 3, "archive_reviewers": ["john@example.com"] })] {
+            *w.relay.signer_policy.lock() = policy;
+            w.a = fresh(&w);
+            assert_eq!(signin(&w, "john", "a long sentence I remember").unwrap()["approval"], "queue");
+            *w.relay.pending.lock() = vec![item("enroll", SEED_ID, "john@example.com")];
+            assert_eq!(w.a.auto_approve_once().unwrap(), 0);
+            assert!(w.relay.approved.lock().is_empty());
+        }
+        // a relay admin, by the relay's flag
+        *w.relay.signer_policy.lock() = Value::Null;
+        w.a = fresh(&w);
+        assert_eq!(signin(&w, "john", "a long sentence I remember").unwrap()["approval"], "auto");
+        let mut flagged = item("enroll", SEED_ID, "john@example.com");
+        flagged["admin"] = json!(true);
+        *w.relay.pending.lock() = vec![flagged];
+        assert_eq!(w.a.auto_approve_once().unwrap(), 0);
+        assert!(w.relay.approved.lock().is_empty());
+        // the same request without the flag is approved
+        *w.relay.pending.lock() = vec![item("enroll", SEED_ID, "john@example.com")];
+        assert_eq!(w.a.auto_approve_once().unwrap(), 1);
+    }
+
+    /// RC-2: a removed account's sign-in seeds are dropped and never auto approved; neither is one whose account is
+    /// locked or now has another email.
+    #[test]
+    fn auto_approval_skips_seeds_of_removed_locked_or_changed_accounts() {
+        let w = with_account("acct-auto-removed");
+        signin(&w, "john", "a long sentence I remember").unwrap();
+        w.a.set_approval(&obj(json!({ "mode": "auto" }))).unwrap();
+        *w.relay.pending.lock() = vec![item("enroll", SEED_ID, "john@example.com")];
+        let set = |k: &str, v: Value| w.a.store.edit(|d| Ok(table_mut(d, "accounts").get_mut("john").and_then(Value::as_object_mut).unwrap().insert(k.into(), v.clone()))).unwrap();
+        set("locked_until", json!(*w.clock.lock() + 60.0));
+        assert_eq!(w.a.auto_approve_once().unwrap(), 0);
+        set("locked_until", json!(0));
+        set("email", json!("someone.else@example.com"));
+        assert_eq!(w.a.auto_approve_once().unwrap(), 0);
+        set("email", json!("john@example.com"));
+        w.a.remove(&obj(json!({ "username": "john" }))).unwrap();
+        assert_eq!(w.a.store.read(|d| Ok(table(d, "signin_seeds").len())).unwrap(), 0);
+        assert_eq!(w.a.auto_approve_once().unwrap(), 0);
+        assert!(w.relay.approved.lock().is_empty());
     }
 
     #[test]

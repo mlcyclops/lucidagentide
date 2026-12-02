@@ -1,0 +1,54 @@
+# RustSec advisories for the internet-facing Rust Meet relay and Admin Console
+# (native/lucid-relay). Runs on every change to its manifest or lock and weekly, so an advisory
+# published against an unchanged pin (rustls, h2, hyper, tungstenite, ...) still turns a run red.
+# Unlike the conformance job it needs no secret, so it always runs.
+#
+# cargo-audit is pinned by version and installed --locked from crates.io (cargo checks every
+# crate against the registry checksum). Any vulnerability, unsound or yanked crate fails the
+# run; "unmaintained" notices are printed without failing. Accept a finding only in
+# native/lucid-relay/audit.toml ([advisories] ignore), with a reason beside it.
+
+name: Lucid relay advisories (RustSec)
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - "native/lucid-relay/Cargo.toml"
+      - "native/lucid-relay/Cargo.lock"
+      - ".github/workflows/lucid-relay-audit.yml"
+  pull_request:
+    branches: [master]
+    paths:
+      - "native/lucid-relay/Cargo.toml"
+      - "native/lucid-relay/Cargo.lock"
+      - ".github/workflows/lucid-relay-audit.yml"
+  schedule:
+    - cron: "0 7 * * 1"   # Mondays 07:00 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lucid-relay-audit-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  audit:
+    name: cargo audit (native/lucid-relay)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CARGO_AUDIT_VERSION: "0.23.0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install cargo-audit (pinned)
+        run: cargo install cargo-audit --version "$CARGO_AUDIT_VERSION" --locked
+
+      - name: Audit Cargo.lock against the RustSec database
+        working-directory: native/lucid-relay
+        run: cargo audit --deny unsound --deny yanked

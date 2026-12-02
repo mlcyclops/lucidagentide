@@ -981,8 +981,13 @@ pub fn dispatch(ctx: &mut Ctx, method: &str) -> Option<(u16, Obj)> {
     if let Some(answer) = cluster_route(ctx, method) {
         return answer;
     }
-    // the web port's own allow-list ran first (it has no client certificate)
-    if let Some(refused) = ctx.web.is_none().then(|| confined(ctx, method)).flatten() {
+    // the web port's own allow-list ran first (it has no client certificate); its session still answers to the
+    // console's blocks and ID-1 pauses
+    let refused = match &ctx.web {
+        None => confined(ctx, method),
+        Some(who) => ctx.relay.hub.wa_refused(who),
+    };
+    if let Some(refused) = refused {
         return run(ctx, Ok(Err(refused)));
     }
     let route = if method == "GET" { get_route(&ctx.path) } else { post_route(&ctx.path) };
@@ -998,13 +1003,17 @@ pub fn dispatch(ctx: &mut Ctx, method: &str) -> Option<(u16, Obj)> {
     };
     // AC-1 2.4 and 4.10 (R42-1): the service gate and the seat refusal, before the route reads anything
     if let Some(gate) = ctx.relay.hub.gate() {
-        let who = m::identity_from_cert(ctx.der).ok();
-        if let Err(refused) = gate.admits(method, &ctx.path, who.as_ref()) {
+        if let Err(refused) = gate.admits(method, &ctx.path, gate_who(ctx.web.as_ref(), ctx.der).as_ref()) {
             return run(ctx, Ok(Err(refused)));
         }
     }
     let result = std::panic::catch_unwind(AssertUnwindSafe(|| route(ctx)));
     run(ctx, result)
+}
+
+/// Whom the license gate seats: the web port session's identity, else the client certificate's.
+fn gate_who(web: Option<&m::Identity>, der: Option<&[u8]>) -> Option<m::Identity> {
+    web.cloned().or_else(|| m::identity_from_cert(der).ok())
 }
 
 /// MR-1 2.3: `/v1/cluster/*` and the peer's `/healthz` answered by the cluster node (Some), or None to go on.
@@ -1697,6 +1706,37 @@ mod tests {
         assert_eq!((answer.get("node"), answer.get("directory_version")), (Some(&Value::from("lab")), Some(&Value::Null)));
         std::fs::write(state.join("relays.json"), r#"{"directory": {"version": 3}, "sig": "AA=="}"#).unwrap();
         assert_eq!(hello_of(&relay).get("directory_version"), Some(&Value::from(3)));
+    }
+
+    /// RR-1: a web port request of a device the console blocked is refused at dispatch with the main port's words.
+    #[test]
+    fn a_blocked_web_device_is_refused_at_dispatch() {
+        use std::io::BufReader;
+        use std::net::{TcpListener, TcpStream};
+        let relay = m::test_relay(m::Settings { state_dir: String::new(), ..m::Settings::default() });
+        let who = m::Identity { principal: "ann@x.org".into(), device: "0123456789abcdef".into(), kind: "web".into(), ..Default::default() };
+        let status_of = |relay: &std::sync::Arc<m::Relay>| -> (u16, Obj) {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let tcp = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+            let conn = rustls::ServerConnection::new(relay.tls.read().clone()).unwrap();
+            let mut reader = BufReader::new(m::Tls::new(conn, tcp));
+            let head = m::Head { requestline: "POST /v1/hello HTTP/1.1".into(), method: "POST".into(), target: "/v1/hello".into(), close: false, headers: Vec::new() };
+            let mut c = Ctx::web(relay, &mut reader, &head, "198.51.100.1", "/v1/hello".into(), "", who.clone(), Some(Obj::new()));
+            dispatch(&mut c, "POST").unwrap()
+        };
+        assert_ne!(status_of(&relay).1.get("error"), Some(&Value::from(m::DEVICE_BLOCKED)));
+        relay.hub.set_blocks(std::collections::HashMap::from([(m::key(&who.principal, &who.device), crate::meet_json::now() + 3600.0)]));
+        let (status, body) = status_of(&relay);
+        assert_eq!((status, body.get("error")), (403, Some(&Value::from(m::DEVICE_BLOCKED))));
+    }
+
+    /// RR-1: the license gate seats a web port caller by its session's identity (no client certificate), so an
+    /// unseated or held web person gets `no-seat` as on the main port.
+    #[test]
+    fn an_unseated_web_person_gets_no_seat() {
+        let web = m::Identity { principal: "bob@x.org".into(), device: "bbbbbbbbbbbbbbbb".into(), kind: "web".into(), ..Default::default() };
+        assert_eq!(gate_who(Some(&web), None).map(|w| (w.principal, w.kind)), Some(("bob@x.org".to_string(), "web".to_string())));
+        assert!(gate_who(None, None).is_none());
     }
 
     #[test]

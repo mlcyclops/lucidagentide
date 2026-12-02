@@ -227,8 +227,10 @@ fn coturn_template_and_docker_wrapper() {
         for r in DENIED {
             assert!(body.split(|c: char| c.is_whitespace() || c == ';').any(|t| t == r), "{name}: denied range {r}");
         }
-        assert!(body.contains("no-loopback-peers") && body.contains("no-multicast-peers") && body.contains("use-auth-secret"), "{name}");
+        assert!(body.contains("no-multicast-peers") && body.contains("use-auth-secret"), "{name}");
     }
+    // coturn 4.6 refuses `no-loopback-peers` as a bad option (loopback is in the denied ranges); TURN relays UDP only
+    assert!(!MEET_LINUX.contains("no-loopback-peers") && MEET_LINUX.contains("\nno-tcp-relay\n"), "meet-linux TURN options");
     assert!(MEET_LINUX.contains("cert=$3\npkey=$4\n") && MEET_LINUX.contains("/etc/coturn/lucid/turn.crt /etc/coturn/lucid/turn.key"));
     assert!(MEET_DOCKER.contains("cert=$STATE/pki/current/relay.crt\npkey=$STATE/pki/current/relay.key\n"));
     assert!(MEET_DOCKER.contains("say \"denied-peer-ip=$a\"") && !MEET_DOCKER.contains("allowed-peer-ip=$a"), "Docker denies the host's own addresses");
@@ -593,11 +595,10 @@ fn meet_linux_other_firewall_without_nft_denies_self_peers() {
     assert!(out.contains("fail until you open UDP 49160 to 49260 toward 203.0.113.5, 2001:db8::5, 198.51.100.7, 10.0.0.7 in your firewall"), "{out}");
     assert!(!h.has("/etc/lucid-relay-firewall.nft"));
     let turn = h.file("/etc/turnserver.conf");
-    // The deploy vector's order: no-loopback-peers, the denied ranges, one range per --allow-peer, then the host's
-    // own addresses (ip order, then the public and private parts of --external-ip).
+    // The order: the denied ranges, one range per --allow-peer, then the host's own addresses (ip order, then the
+    // public and private parts of --external-ip). No `no-loopback-peers`: coturn 4.6 refuses it.
     let peers: Vec<&str> = turn.lines().filter(|l| l.contains("-peer") || l.starts_with("no-loopback")).collect();
-    let mut want = vec!["no-loopback-peers".to_owned()];
-    want.extend(DENIED.iter().map(|r| format!("denied-peer-ip={r}")));
+    let mut want: Vec<String> = DENIED.iter().map(|r| format!("denied-peer-ip={r}")).collect();
     want.push("allowed-peer-ip=10.1.0.0-10.1.255.255".into());
     want.push("allowed-peer-ip=2001:db8:1::-2001:db8:1:ffff:ffff:ffff:ffff:ffff".into());
     for a in ["203.0.113.5", "2001:db8::5", "198.51.100.7", "10.0.0.7"] {

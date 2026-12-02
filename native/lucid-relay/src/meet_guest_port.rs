@@ -25,8 +25,8 @@ use std::time::Duration;
 /// The guest port's limits: connections at once, from one address, and how long a handshake (or a request line, its
 /// headers, its body) and a long poll's answer may take.
 const CONNECTIONS_MAX: usize = 256;
-const CONNECTIONS_PER_ADDRESS: usize = 16;
-const HANDSHAKE_TIMEOUT: f64 = 10.0;
+pub(crate) const CONNECTIONS_PER_ADDRESS: usize = 16;
+pub(crate) const HANDSHAKE_TIMEOUT: f64 = 10.0;
 const POLL_TIMEOUT: f64 = 30.0;
 const UNKNOWN: &str = "unknown path";
 const HTML: &str = "text/html; charset=utf-8";
@@ -64,8 +64,7 @@ struct Port {
     tls: Arc<ServerConfig>,
     /// The guest page's CSP: with the media server's and the SSO service's origins.
     csp: String,
-    open: Mutex<HashMap<String, usize>>,
-    total: AtomicUsize,
+    slots: Arc<Slots>,
     refusals: RefusalLog,
 }
 
@@ -110,7 +109,7 @@ pub fn start(settings: &Settings, hub: Arc<Hub>, secret: Vec<u8>) -> Result<(), 
     // the guest page reaches the media server and asks the SSO service for its sign-ins
     let csp = wa::page_csp(&settings.sfu_url, &pj::str_or(Some(&settings.guest_verify_url)));
     let listener = TcpListener::bind((settings.host.as_str(), port)).map_err(|e| format!("cannot listen on {}:{port}: {e}", settings.host))?;
-    let server = Arc::new(Port { hub, settings: settings.clone(), secret, tls, csp, open: Mutex::new(HashMap::new()), total: AtomicUsize::new(0), refusals: RefusalLog::new() });
+    let server = Arc::new(Port { hub, settings: settings.clone(), secret, tls, csp, slots: Arc::default(), refusals: RefusalLog::new() });
     std::thread::Builder::new()
         .name("relay-guest-port".into())
         .spawn(move || {
@@ -118,13 +117,14 @@ pub fn start(settings: &Settings, hub: Arc<Hub>, secret: Vec<u8>) -> Result<(), 
                 let Ok(tcp) = conn else { continue };
                 let Ok(peer) = tcp.peer_addr() else { continue };
                 let address = address_of(&peer);
-                let Some(slot) = Slot::take(&server, &address) else {
+                let Some(slot) = Slot::take(&server.slots, &address) else {
                     server.refusals.note(&address);
                     drop(tcp);
                     continue;
                 };
+                let port = server.clone();
                 let _ = std::thread::Builder::new().name("relay-guest".into()).spawn(move || {
-                    serve(&slot.port, tcp, &address);
+                    serve(&port, tcp, &address);
                     drop(slot);
                 });
             }
@@ -134,35 +134,43 @@ pub fn start(settings: &Settings, hub: Arc<Hub>, secret: Vec<u8>) -> Result<(), 
     Ok(())
 }
 
+/// A port's open connections: at most CONNECTIONS_MAX at once and CONNECTIONS_PER_ADDRESS from one address (IPv6 by
+/// /64). The guest port and the main mutual-TLS port (meet.rs) each keep one.
+#[derive(Default)]
+pub(crate) struct Slots {
+    open: Mutex<HashMap<String, usize>>,
+    total: AtomicUsize,
+}
+
 /// One connection's place under the port's limits, given back when it ends.
-struct Slot {
-    port: Arc<Port>,
+pub(crate) struct Slot {
+    slots: Arc<Slots>,
     key: String,
 }
 
 impl Slot {
-    fn take(port: &Arc<Port>, address: &str) -> Option<Slot> {
+    pub(crate) fn take(slots: &Arc<Slots>, address: &str) -> Option<Slot> {
         let key = guests::addr_key(address);
-        let mut open = port.open.lock();
-        if port.total.load(Ordering::SeqCst) >= CONNECTIONS_MAX || open.get(&key).copied().unwrap_or(0) >= CONNECTIONS_PER_ADDRESS {
+        let mut open = slots.open.lock();
+        if slots.total.load(Ordering::SeqCst) >= CONNECTIONS_MAX || open.get(&key).copied().unwrap_or(0) >= CONNECTIONS_PER_ADDRESS {
             return None;
         }
-        port.total.fetch_add(1, Ordering::SeqCst);
+        slots.total.fetch_add(1, Ordering::SeqCst);
         *open.entry(key.clone()).or_insert(0) += 1;
-        Some(Slot { port: port.clone(), key })
+        Some(Slot { slots: slots.clone(), key })
     }
 }
 
 impl Drop for Slot {
     fn drop(&mut self) {
-        let mut open = self.port.open.lock();
+        let mut open = self.slots.open.lock();
         if let Some(n) = open.get_mut(&self.key) {
             *n -= 1;
             if *n == 0 {
                 open.remove(&self.key);
             }
         }
-        self.port.total.fetch_sub(1, Ordering::SeqCst);
+        self.slots.total.fetch_sub(1, Ordering::SeqCst);
     }
 }
 

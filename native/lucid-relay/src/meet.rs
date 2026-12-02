@@ -2213,35 +2213,7 @@ fn serve(settings: Settings, config: &str) -> ! {
         if settings.signer_url.is_empty() { "none, the issuer's PC signs" } else { &settings.signer_url }
     ));
     let accepting = relay.clone();
-    std::thread::Builder::new()
-        .name("relay-accept".into())
-        .spawn(move || {
-            let mut last_refusal_log = 0.0;
-            for conn in listener.incoming() {
-                let tcp = match conn {
-                    Ok(tcp) => tcp,
-                    Err(e) => {
-                        // Out of descriptors (EMFILE) or memory: retrying at once spins a core and accepts nothing.
-                        // Wait a little so open connections can finish, and say so once a minute.
-                        let now = pj::mono();
-                        if now - last_refusal_log >= 60.0 {
-                            last_refusal_log = now;
-                            log_warn(&format!("cannot accept connections: {e}"));
-                        }
-                        std::thread::sleep(std::time::Duration::from_millis(20));
-                        continue;
-                    }
-                };
-                let Ok(peer) = tcp.peer_addr() else { continue };
-                let r = accepting.clone();
-                let _ = std::thread::Builder::new().name("relay-conn".into()).spawn(move || {
-                    // AC-2a 9.1 `conn_open`
-                    let _open = crate::fleet_probe::counters().conn_open();
-                    serve_conn(r, tcp, peer)
-                });
-            }
-        })
-        .unwrap_or_else(|e| die(&e.to_string()));
+    std::thread::Builder::new().name("relay-accept".into()).spawn(move || accept(accepting, listener)).unwrap_or_else(|e| die(&e.to_string()));
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap_or_else(|e| die(&e.to_string()));
     runtime.block_on(stop_signal());
     hub.close();
@@ -2283,19 +2255,82 @@ pub(crate) fn quiet_end(e: &std::io::Error) -> bool {
     matches!(e.kind(), UnexpectedEof | TimedOut | WouldBlock)
 }
 
+/// The main port's accept loop. One thread per connection, but never more than the guest port's CONNECTIONS_MAX at
+/// once nor CONNECTIONS_PER_ADDRESS from one address (IPv6 by /64): a connection over either is closed at once,
+/// before its handshake (SC-5).
+fn accept(relay: Arc<Relay>, listener: TcpListener) {
+    let slots: Arc<crate::meet_guest_port::Slots> = Arc::default();
+    let mut last_refusal_log = 0.0;
+    for conn in listener.incoming() {
+        let tcp = match conn {
+            Ok(tcp) => tcp,
+            Err(e) => {
+                // Out of descriptors (EMFILE) or memory: retrying at once spins a core and accepts nothing.
+                // Wait a little so open connections can finish, and say so once a minute.
+                let now = pj::mono();
+                if now - last_refusal_log >= 60.0 {
+                    last_refusal_log = now;
+                    log_warn(&format!("cannot accept connections: {e}"));
+                }
+                std::thread::sleep(std::time::Duration::from_millis(20));
+                continue;
+            }
+        };
+        let Ok(peer) = tcp.peer_addr() else { continue };
+        let Some(slot) = crate::meet_guest_port::Slot::take(&slots, &address_of(&peer)) else {
+            relay.refusals.note(&address_of(&peer));
+            drop(tcp);
+            continue;
+        };
+        let r = relay.clone();
+        let _ = std::thread::Builder::new().name("relay-conn".into()).spawn(move || {
+            // AC-2a 9.1 `conn_open`
+            let _open = crate::fleet_probe::counters().conn_open();
+            serve_conn(r, tcp, peer);
+            drop(slot);
+        });
+    }
+}
+
+/// A TCP stream whose reads all end by one instant: the whole TLS handshake gets HANDSHAKE_TIMEOUT, however slowly
+/// its bytes arrive.
+struct Until<'a>(&'a mut TcpStream, std::time::Instant);
+
+impl Read for Until<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let left = self.1.saturating_duration_since(std::time::Instant::now());
+        if left.is_zero() {
+            return Err(std::io::ErrorKind::TimedOut.into());
+        }
+        self.0.set_read_timeout(Some(left))?;
+        self.0.read(buf)
+    }
+}
+
+impl Write for Until<'_> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.write(buf)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.0.flush()
+    }
+}
+
 fn serve_conn(relay: Arc<Relay>, mut tcp: TcpStream, peer: SocketAddr) {
     let address = address_of(&peer);
     let idle = Duration::from_secs_f64(IDLE_TIMEOUT);
-    let _ = tcp.set_read_timeout(Some(idle));
     let _ = tcp.set_write_timeout(Some(idle));
     let cfg = relay.tls.read().clone();
     let Ok(mut conn) = rustls::ServerConnection::new(cfg) else { return };
+    let until = std::time::Instant::now() + Duration::from_secs_f64(crate::meet_guest_port::HANDSHAKE_TIMEOUT);
     while conn.is_handshaking() {
-        if conn.complete_io(&mut tcp).is_err() {
+        if conn.complete_io(&mut Until(&mut tcp, until)).is_err() {
             relay.refusals.note(&address);
             return;
         }
     }
+    let _ = tcp.set_read_timeout(Some(idle));
     let der = conn.peer_certificates().and_then(|c| c.first()).map(|c| c.to_vec());
     let chain = conn.peer_certificates().map(|c| chain_pem_of(c.iter().skip(1).map(|d| d.as_ref()))).unwrap_or_default();
     let mut reader = BufReader::new(Tls::new(conn, tcp));
@@ -2992,6 +3027,47 @@ mod tests {
         // a connection that is open with nothing to read is not gone, and stays usable
         assert!(!c.caller_gone());
         assert_eq!(reason_phrase(504), "Gateway Timeout");
+    }
+
+    /// RR-2 (SC-5): the main port closes a connection over the per-address cap at once, and one whose handshake
+    /// trickles a byte at a time is closed at the handshake deadline, not kept open by the idle timeout.
+    #[test]
+    fn main_port_refuses_over_cap_and_slow_handshakes() {
+        use std::time::Instant;
+        let relay = test_relay(Settings::default());
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let at = listener.local_addr().unwrap();
+        std::thread::spawn(move || accept(relay, listener));
+        let closed = |s: &mut TcpStream| {
+            let mut b = [0u8; 1];
+            match s.read(&mut b) {
+                Ok(0) => true,
+                Ok(_) => false,
+                Err(e) => !matches!(e.kind(), std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock),
+            }
+        };
+        let held: Vec<TcpStream> = (0..crate::meet_guest_port::CONNECTIONS_PER_ADDRESS).map(|_| TcpStream::connect(at).unwrap()).collect();
+        std::thread::sleep(Duration::from_millis(300));
+        let mut extra = TcpStream::connect(at).unwrap();
+        extra.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+        assert!(closed(&mut extra), "a connection over the per-address cap is closed at once");
+        drop(held);
+        std::thread::sleep(Duration::from_millis(500));
+        let mut slow = TcpStream::connect(at).unwrap();
+        slow.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        let started = Instant::now();
+        let mut ended = None;
+        // a handshake record header announcing 512 bytes, then its bytes one at a time
+        let trickle = [0x16u8, 0x03, 0x01, 0x02, 0x00, 0x01];
+        for i in 0..15 {
+            let _ = slow.write_all(&[trickle.get(i).copied().unwrap_or(0)]);
+            if closed(&mut slow) {
+                ended = Some(started.elapsed());
+                break;
+            }
+        }
+        let ended = ended.expect("a trickling handshake is closed");
+        assert!(ended < Duration::from_secs(20) && ended >= Duration::from_secs(8), "closed after {ended:?}");
     }
 
     #[test]
