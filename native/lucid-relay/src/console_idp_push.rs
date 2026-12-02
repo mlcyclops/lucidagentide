@@ -129,6 +129,18 @@ impl std::fmt::Debug for Secret {
     }
 }
 
+/// The headers of one IdP request (the Authorization credential among them), every value overwritten with zeros
+/// when dropped, on unwind too; the transport sees them borrowed.
+struct Headers(Vec<(&'static str, String)>);
+
+impl Drop for Headers {
+    fn drop(&mut self) {
+        for (_, v) in self.0.iter_mut() {
+            wipe_text(std::mem::take(v));
+        }
+    }
+}
+
 /// `Bearer <credential>`, built in a buffer of exactly its size (no formatted copy); the caller wipes it.
 fn bearer(token: &Secret) -> String {
     let mut out = Vec::with_capacity(7 + token.bytes().len());
@@ -602,17 +614,17 @@ impl Pusher {
     /// and asks again, as long as each 429 carries one and the wait ends within the credential's 60 minutes.
     fn call(&self, l: &dyn PushLedger, s: &Session, method: &str, path: &str, extra: &[(&'static str, String)], body: &[u8]) -> Got {
         loop {
-            let mut headers: Vec<(&str, String)> = vec![("Authorization", bearer(&s.token)), ("Accept", "application/json".to_owned())];
+            // the guard owns the Authorization value from the moment it is made, so a return or a panic in the
+            // transport wipes it
+            let mut headers = Headers(Vec::with_capacity(3 + extra.len()));
+            headers.0.push(("Authorization", bearer(&s.token)));
+            headers.0.push(("Accept", "application/json".to_owned()));
             if !body.is_empty() {
-                headers.push(("Content-Type", "application/json".to_owned()));
+                headers.0.push(("Content-Type", "application/json".to_owned()));
             }
-            headers.extend(extra.iter().cloned());
-            let r = self.transport.send(&s.target.host, s.target.port, method, path, &headers, body);
-            for (k, v) in headers.iter_mut() {
-                if *k == "Authorization" {
-                    wipe_text(std::mem::take(v));
-                }
-            }
+            headers.0.extend(extra.iter().cloned());
+            let r = self.transport.send(&s.target.host, s.target.port, method, path, &headers.0, body);
+            drop(headers);
             let a = match r {
                 Ok(a) => a,
                 Err(why) => return Got::Down(why),
@@ -638,18 +650,26 @@ impl Pusher {
     }
 
     /// The IdP's users for `email` (Authentik `email`; Graph `mail` or `userPrincipalName`), every page followed on
-    /// the approved host (at most `LOOKUP_PAGES_MAX`), stopping once two distinct users match exactly.
+    /// the approved host. Fails closed: a next page that cannot be checked (another host or port, an unreadable
+    /// link or page number), a page already read, or pages left after `LOOKUP_PAGES_MAX` stop the lookup. Ok only at
+    /// the real end of the pages, or once two distinct users match exactly (a conflict either way).
     fn lookup(&self, l: &dyn PushLedger, s: &Session, email: &str) -> Result<Found, Stop> {
         let entra = s.target.kind == "entra";
-        let mut path = if entra {
+        let base = if entra {
             let quoted = email.replace('\'', "''");
             let filter = format!("mail eq '{quoted}' or userPrincipalName eq '{quoted}'");
             format!("/v1.0/users?$filter={}&$select=id,mail,userPrincipalName", pct(&filter))
         } else {
             format!("/api/v3/core/users/?email={}", pct(email))
         };
+        let mut path = base.clone();
+        let mut visited: BTreeSet<String> = BTreeSet::new();
         let mut found: Found = Vec::new();
-        for _ in 0..LOOKUP_PAGES_MAX {
+        loop {
+            if visited.len() >= LOOKUP_PAGES_MAX {
+                return Err(Stop::Down(format!("more than {LOOKUP_PAGES_MAX} pages")));
+            }
+            visited.insert(path.clone());
             let answer = match self.call(l, s, "GET", &path, &[], b"") {
                 Got::Ok(v) => v,
                 Got::Refused(_) => return Err(Stop::Refused),
@@ -668,20 +688,30 @@ impl Pusher {
                 }
             }
             if push_matches(email, &found).len() >= 2 {
-                break;
+                return Ok(found);
             }
             let next = if entra {
-                answer.get("@odata.nextLink").and_then(Value::as_str).and_then(|link| same_host_path(link, &s.target.host, s.target.port))
+                match answer.get("@odata.nextLink") {
+                    None | Some(Value::Null) => None,
+                    Some(Value::String(link)) => Some(same_host_path(link, &s.target.host, s.target.port).ok_or_else(|| Stop::Down("a next page on another host".into()))?),
+                    Some(_) => return Err(Stop::Down("a next page that cannot be read".into())),
+                }
             } else {
-                let base = format!("/api/v3/core/users/?email={}", pct(email));
-                answer.get("pagination").and_then(|p| p.get("next")).and_then(Value::as_u64).filter(|n| *n > 0).map(|n| format!("{base}&page={n}"))
+                match answer.get("pagination").and_then(|p| p.get("next")) {
+                    None | Some(Value::Null) => None,
+                    Some(n) => match n.as_u64() {
+                        Some(0) => None,
+                        Some(n) => Some(format!("{base}&page={n}")),
+                        None => return Err(Stop::Down("a next page that cannot be read".into())),
+                    },
+                }
             };
-            match next {
-                Some(p) if p != path => path = p,
-                _ => break,
+            let Some(next) = next else { return Ok(found) };
+            if visited.contains(&next) {
+                return Err(Stop::Down("a next page already read".into()));
             }
+            path = next;
         }
-        Ok(found)
     }
 
     /// The create of one row: Authentik without a password; Graph with `client-request-id` (the request id as a
@@ -1159,8 +1189,56 @@ mod tests {
         Session { target, token: Secret::copied("tok"), pasted, plan: None }
     }
 
+    /// A lookup's stop reason, for the fail-closed cases.
+    fn down_why(r: Result<Found, Stop>) -> String {
+        match r {
+            Err(Stop::Down(why)) => why,
+            Err(Stop::Refused) => "refused".into(),
+            Ok(f) => panic!("the lookup answered {f:?}"),
+        }
+    }
+
+    /// Verification finding 2: paging fails closed. A next link to another host or port, an unreadable next page, a
+    /// page already read, and pages left after `LOOKUP_PAGES_MAX` stop the lookup; the plan then refuses with the
+    /// `IDP_DOWN` words.
+    #[test]
+    fn lookup_paging_fails_closed() {
+        let graph = |id: &str| json!({ "id": id, "mail": "x@acme.com", "userPrincipalName": "x@acme.onmicrosoft.com" });
+        // another host, then another port
+        for link in ["https://evil.example/v1.0/users?$skiptoken=p2", "https://graph.microsoft.com:8443/v1.0/users?$skiptoken=p2", "graph.microsoft.com/v1.0/users"] {
+            let r = rig("push-page-foreign", vec![(200, json!({ "@odata.nextLink": link, "value": [graph("g-1")] }), None)]);
+            let s = session("entra", r.clock.now());
+            assert_eq!(down_why(r.pusher.lookup(&r.clock, &s, "dave@acme.com")), "a next page on another host", "{link}");
+            assert_eq!(r.seen.lock().len(), 1, "{link}: never followed");
+        }
+        let r = rig("push-page-unreadable", vec![(200, json!({ "@odata.nextLink": 7, "value": [] }), None)]);
+        let s = session("entra", r.clock.now());
+        assert_eq!(down_why(r.pusher.lookup(&r.clock, &s, "dave@acme.com")), "a next page that cannot be read");
+        let r = rig("push-page-unreadable-ak", vec![(200, json!({ "pagination": { "next": "two" }, "results": [] }), None)]);
+        let s = session("authentik", r.clock.now());
+        assert_eq!(down_why(r.pusher.lookup(&r.clock, &s, "dave@acme.com")), "a next page that cannot be read");
+        // a page already read
+        let r = rig("push-page-repeat", vec![
+            (200, json!({ "pagination": { "next": 2 }, "results": [] }), None),
+            (200, json!({ "pagination": { "next": 2 }, "results": [] }), None),
+        ]);
+        let s = session("authentik", r.clock.now());
+        assert_eq!(down_why(r.pusher.lookup(&r.clock, &s, "dave@acme.com")), "a next page already read");
+        assert_eq!(r.seen.lock().len(), 2);
+        // pages left after the limit
+        let pages: Vec<(u16, Value, Option<&str>)> = (0..LOOKUP_PAGES_MAX).map(|i| (200, json!({ "pagination": { "next": i + 2 }, "results": [] }), None)).collect();
+        let r = rig("push-page-limit", pages);
+        let s = session("authentik", r.clock.now());
+        assert_eq!(down_why(r.pusher.lookup(&r.clock, &s, "dave@acme.com")), format!("more than {LOOKUP_PAGES_MAX} pages"));
+        assert_eq!(r.seen.lock().len(), LOOKUP_PAGES_MAX);
+        // the words a plan refuses with
+        let s = session("authentik", 0.0);
+        let e = Pusher::stopped(&s, Stop::Down("a next page already read".into()));
+        assert_eq!((e.status, e.message.as_str()), (502, "Authentik did not answer as expected (a next page already read). Nothing more was created."));
+    }
+
     /// Finding 4: every page is read on the approved host; a duplicate on a later page is a conflict; the lookup stops
-    /// once two users match; a next link to another host is not followed.
+    /// once two users match, and otherwise only at the real end of the pages.
     #[test]
     fn lookups_follow_every_page_on_the_approved_host() {
         let user = |pk: u64, email: &str| json!({ "pk": pk, "uuid": format!("u-{pk}"), "email": email });
@@ -1179,14 +1257,14 @@ mod tests {
         let graph = |id: &str, mail: &str| json!({ "id": id, "mail": mail, "userPrincipalName": format!("{id}@acme.onmicrosoft.com") });
         let r = rig("push-pages-graph", vec![
             (200, json!({ "@odata.nextLink": "https://graph.microsoft.com/v1.0/users?$skiptoken=p2", "value": [graph("g-near", "dave.x@acme.com")] }), None),
-            (200, json!({ "@odata.nextLink": "https://evil.example/v1.0/users?$skiptoken=p3", "value": [graph("g-dave", "Dave@Acme.com")] }), None),
+            (200, json!({ "@odata.nextLink": null, "value": [graph("g-dave", "Dave@Acme.com")] }), None),
         ]);
         let s = session("entra", r.clock.now());
         let got = match r.pusher.lookup(&r.clock, &s, "dave@acme.com") {
             Ok(f) => f,
             Err(_) => panic!("the lookup answers"),
         };
-        assert_eq!(push_matches("dave@acme.com", &got), ["g-dave"], "found on page 2; the other host's link is not followed");
+        assert_eq!(push_matches("dave@acme.com", &got), ["g-dave"], "found on page 2, the last page");
         let seen = r.seen.lock().clone();
         assert_eq!(seen.len(), 2);
         assert_eq!(seen[1].1, "/v1.0/users?$skiptoken=p2");
