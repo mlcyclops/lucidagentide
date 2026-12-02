@@ -11,18 +11,19 @@ use std::time::{Duration, Instant};
 
 /// The routes the lock's times are counted under: the busy client routes by name, the relay's own threads, and the
 /// rest together.
-pub const ROUTES: [&str; 14] = ["other", "hello", "inbox", "events", "dm", "status", "join", "chat", "leave", "activity", "upkeep", "presence", "save", "console"];
+pub const ROUTES: [&str; 15] = ["other", "hello", "inbox", "events", "dm", "status", "join", "chat", "leave", "activity", "upkeep", "presence", "save", "console", "tls"];
 const OTHER: usize = 0;
 pub const UPKEEP: usize = 10;
 pub const PRESENCE: usize = 11;
 pub const SAVE: usize = 12;
+/// A TLS handshake (`answered` only).
+pub const TLS: usize = 14;
 
-/// Histogram buckets: bucket i counts times from 2^i to 2^(i+1) microseconds (the first also below 1 us, the last
-/// also above), so 0 to about 16 s.
-const BUCKETS: usize = 25;
+/// Histogram buckets (`bucket`): exact to 8 us, then a quarter of each doubling, to about 67 s.
+const BUCKETS: usize = 104;
 
-/// How often the upkeep writes the `lock` lines (seconds).
-pub const LOCK_REPORT_EVERY: f64 = 30.0;
+/// How often the upkeep writes the `lock` and `answered` lines (seconds).
+pub const LOCK_REPORT_EVERY: f64 = 10.0;
 
 thread_local! {
     static ROUTE: Cell<usize> = const { Cell::new(OTHER) };
@@ -58,13 +59,23 @@ impl Drop for RouteScope {
     }
 }
 
+/// The bucket of a time: 0 to 7 for 0 to 7 us, then four per doubling (each a quarter of its octave wide).
 fn bucket(d: Duration) -> usize {
-    let us = d.as_micros() as u64;
-    if us == 0 {
-        0
-    } else {
-        (63 - us.leading_zeros() as usize).min(BUCKETS - 1)
+    let us = d.as_micros().min(u64::MAX as u128) as u64;
+    if us < 8 {
+        return us as usize;
     }
+    let octave = 63 - us.leading_zeros() as usize;
+    (4 * octave + ((us >> (octave - 2)) & 3) as usize).min(BUCKETS - 1)
+}
+
+/// The upper edge of bucket `i` in microseconds.
+fn edge(i: usize) -> u64 {
+    if i < 8 {
+        return i as u64 + 1;
+    }
+    let (octave, quarter) = (i / 4, (i % 4) as u64);
+    (5 + quarter) << (octave - 2)
 }
 
 /// One route's times since the last report.
@@ -101,10 +112,60 @@ fn percentile(counts: &[u64; BUCKETS], q: f64) -> u64 {
     for (i, n) in counts.iter().enumerate() {
         seen += n;
         if seen >= want {
-            return 1u64 << (i + 1);
+            return edge(i);
         }
     }
-    1u64 << BUCKETS
+    edge(BUCKETS - 1)
+}
+
+/// SC-1a round 2: how long the relay took per request route, from its first line read (the TLS handshake done) to
+/// its answer written, and the TLS handshakes themselves (`tls`): the relay's side of a load test's latencies.
+struct Answered {
+    n: [AtomicU64; ROUTES.len()],
+    hist: [[AtomicU64; BUCKETS]; ROUTES.len()],
+}
+
+static ANSWERED: std::sync::LazyLock<Answered> = std::sync::LazyLock::new(|| Answered { n: std::array::from_fn(|_| AtomicU64::new(0)), hist: std::array::from_fn(|_| std::array::from_fn(|_| AtomicU64::new(0))) });
+static ANSWERED_SINCE: Mutex<Option<Instant>> = Mutex::new(None);
+
+/// A request of `route` was answered in `took`.
+pub fn answered(route: usize, took: Duration) {
+    let a = &*ANSWERED;
+    let r = route.min(ROUTES.len() - 1);
+    a.n[r].fetch_add(1, Ordering::Relaxed);
+    a.hist[r][bucket(took)].fetch_add(1, Ordering::Relaxed);
+}
+
+/// Times a request of `route` from now until dropped (`answered`).
+pub fn answer_timer(route: usize) -> AnswerTimer {
+    AnswerTimer(route, Instant::now())
+}
+
+pub struct AnswerTimer(usize, Instant);
+
+impl Drop for AnswerTimer {
+    fn drop(&mut self) {
+        answered(self.0, self.1.elapsed());
+    }
+}
+
+/// One `answered` line per route answered since the last report (count, per second, p50, p95 and p99 in ms); the
+/// counts start again.
+pub fn answered_report() -> Vec<String> {
+    let now = Instant::now();
+    let span = ANSWERED_SINCE.lock().replace(now).map_or(LOCK_REPORT_EVERY, |t| (now - t).as_secs_f64()).max(1e-3);
+    let a = &*ANSWERED;
+    let mut out = Vec::new();
+    for (r, name) in ROUTES.iter().enumerate() {
+        let n = a.n[r].swap(0, Ordering::Relaxed);
+        let hist: [u64; BUCKETS] = std::array::from_fn(|i| a.hist[r][i].swap(0, Ordering::Relaxed));
+        if n == 0 {
+            continue;
+        }
+        let ms = |q: f64| percentile(&hist, q) as f64 / 1000.0;
+        out.push(format!("answered route={name} n={n} per_s={:.0} p50_ms={:.1} p95_ms={:.1} p99_ms={:.1}", n as f64 / span, ms(0.5), ms(0.95), ms(0.99)));
+    }
+    out
 }
 
 /// A lock that counts, per route, how long its takers waited for it and held it.
@@ -244,12 +305,27 @@ mod tests {
     #[test]
     fn sc1a_lock_percentile_buckets() {
         assert_eq!(bucket(Duration::from_nanos(10)), 0);
-        assert_eq!(bucket(Duration::from_micros(3)), 1);
+        assert_eq!(bucket(Duration::from_micros(3)), 3);
         assert_eq!(bucket(Duration::from_secs(100)), BUCKETS - 1);
+        // every time is below its bucket's upper edge and at or above the one before
+        for us in [8u64, 9, 10, 11, 15, 16, 1000, 1500, 1_000_000, 3_999_999] {
+            let b = bucket(Duration::from_micros(us));
+            assert!(us < edge(b) && (b == 12 || us >= edge(b - 1)), "{us} in {b}");
+        }
         let mut h = [0u64; BUCKETS];
         h[2] = 99;
-        h[10] = 1;
-        assert_eq!(percentile(&h, 0.5), 8);
-        assert_eq!(percentile(&h, 0.999), 2048);
+        h[bucket(Duration::from_millis(3))] = 1;
+        assert_eq!(percentile(&h, 0.5), 3);
+        assert_eq!(percentile(&h, 0.999), 3072);
+    }
+
+    #[test]
+    fn sc1a_answered_lines_per_route() {
+        answered(route_of("/v1/dm"), Duration::from_millis(12));
+        answered(TLS, Duration::from_millis(3));
+        let lines = answered_report();
+        // other tests may answer requests meanwhile (the counts are the process's): each route has its line
+        assert!(lines.iter().any(|l| l.starts_with("answered route=dm n=") && l.contains(" p95_ms=")), "{lines:?}");
+        assert!(lines.iter().any(|l| l.starts_with("answered route=tls n=")), "{lines:?}");
     }
 }

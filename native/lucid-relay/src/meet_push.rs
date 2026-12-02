@@ -193,8 +193,9 @@ pub struct Push {
     previews: bool,
     state_dir: Option<PathBuf>,
     secret: Vec<u8>,
-    /// Tests move the relay's clock by this many seconds (0 in service).
-    skew: f64,
+    /// Tests move the relay's clock by this many seconds (0 in service), as f64 bits; shared with the sessions'
+    /// mailboxes, which note their polls on this clock without the hub's lock (SC-1a round 2).
+    skew: Arc<AtomicU64>,
     /// (principal, device, conversation key) -> monotonic time of the last message push.
     last: HashMap<(String, String, String), f64>,
     /// (principal, device, `invite:<id>` or `meeting:<id>:<start>`, kind) -> monotonic time: once only.
@@ -203,8 +204,6 @@ pub struct Push {
     rings: HashMap<(String, String), Bucket>,
     /// (organizer, attendee) -> monotonic times of the meeting pushes of the last hour.
     meeting_book: HashMap<(String, String), VecDeque<f64>>,
-    /// session -> monotonic time its latest /v1/inbox request started.
-    polled: HashMap<String, f64>,
     /// (principal, device) -> the highest `after` that device fetched with GET /v1/chat/keys.
     cursors: HashMap<(String, String), i64>,
     /// (due wall time, invitee, invite id): `missed` pushes waiting out the answer grace.
@@ -224,26 +223,40 @@ impl Push {
             previews: true,
             state_dir: state_dir.map(|d| d.to_path_buf()),
             secret: Vec::new(),
-            skew: 0.0,
+            skew: Arc::new(AtomicU64::new(0f64.to_bits())),
             last: HashMap::new(),
             once: HashMap::new(),
             rings: HashMap::new(),
             meeting_book: HashMap::new(),
-            polled: HashMap::new(),
             cursors: HashMap::new(),
             missed: Vec::new(),
             crl: HashMap::new(),
         }
     }
 
+    fn skew(&self) -> f64 {
+        f64::from_bits(self.skew.load(std::sync::atomic::Ordering::Relaxed))
+    }
+
+    /// The skew's cell, for the sessions' mailboxes (`fanout::Mailboxes::clock`).
+    pub(super) fn skew_cell(&self) -> Arc<AtomicU64> {
+        Arc::clone(&self.skew)
+    }
+
+    /// Tests: move the relay's clock by `s` seconds.
+    #[cfg(test)]
+    fn add_skew(&self, s: f64) {
+        self.skew.store((self.skew() + s).to_bits(), std::sync::atomic::Ordering::Relaxed);
+    }
+
     /// The relay's wall clock (seconds).
     fn now(&self) -> f64 {
-        pj::now() + self.skew
+        pj::now() + self.skew()
     }
 
     /// The relay's monotonic clock (seconds).
     fn mono(&self) -> f64 {
-        pj::mono() + self.skew
+        pj::mono() + self.skew()
     }
 
     /// _push_secret: state_dir/push.secret (made once, mode 0600), or a random one per process without a state folder.
@@ -745,13 +758,7 @@ impl State {
     fn pu_live(&self, principal: &str, device: &str) -> bool {
         let now = self.pu.mono();
         self.peers.values().any(|p| p.who.principal == principal && p.who.device == device)
-            || self.sessions.values().any(|s| s.who.principal == principal && s.who.device == device && (s.waiters > 0 || self.pu.polled.get(&s.session_id).map(|t| now - t < LIVE_FOR).unwrap_or(false)))
-    }
-
-    /// A /v1/inbox request of this session starts now (live for push).
-    pub(super) fn nt_polled(&mut self, session: &str) {
-        let now = self.pu.mono();
-        self.pu.polled.insert(session.to_string(), now);
+            || self.sessions_of(principal).any(|s| s.who.device == device && (s.mailbox.waiters() > 0 || s.mailbox.polled().is_some_and(|t| now - t < LIVE_FOR)))
     }
 
     /// GET /v1/chat/keys `after` of this device: the wrap rider cursor (3.4) only moves forward.
@@ -1300,8 +1307,6 @@ impl State {
         // the books
         self.pu.once.retain(|_, at| mono - *at < ONCE_KEEP);
         self.pu.last.retain(|_, at| mono - *at < RATE_S);
-        let sessions: HashSet<String> = self.sessions.keys().cloned().collect();
-        self.pu.polled.retain(|s, _| sessions.contains(s));
         self.pu.rings.retain(|_, b| {
             b.refill(mono);
             !b.hour.is_empty() || b.tokens < RING_TOKENS
@@ -2911,7 +2916,7 @@ mod tests {
     }
 
     fn skew(h: &Hub, s: f64) {
-        h.st.lock().pu.skew += s;
+        h.st.lock().pu.add_skew(s);
     }
 
     #[test]

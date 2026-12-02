@@ -11,12 +11,12 @@ use crate::meet_json::{self as pj, f, obj, with, Obj};
 use crate::meet_tls::{SignerClient, SignerErr};
 use crate::meet_x509::{pem_blocks, Cert, Csr};
 use indexmap::IndexMap;
-use parking_lot::{Condvar, Mutex};
+use parking_lot::{Condvar, Mutex, RwLock};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::Write;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -115,6 +115,8 @@ pub const SESSION_TIMEOUT: f64 = 40.0;
 /// PR-1 1.2: a push-registered person whose device was seen within this many days shows away (mobile).
 pub const PRESENCE_MOBILE_DAYS: f64 = 7.0;
 const ACTIVE_ERROR: &str = "active must be true or false";
+/// A presence session the relay does not hold (410).
+const NOT_CONNECTED: &str = "not connected (the relay ended this session); say hello again";
 const CHAT_KEEP: usize = 200;
 const QUEUE_KEEP: usize = 500;
 const PEER_MAX_PER_ROOM: usize = 8;
@@ -446,23 +448,13 @@ pub struct Session {
     pub session_id: String,
     pub who: Identity,
     pub since: f64,
-    pub last_seen: f64,
-    seq: i64,
-    events: VecDeque<Queued>,
-    /// Rung (under the hub's lock) when `events` grows or the session ends: its own inbox polls wait on it.
-    bell: Arc<Condvar>,
     pub address: String,
     pub client: Obj,
-    waiters: i64,
     /// PR-1 1.1: the person is using this device (hello `active`, `/v1/activity`).
     pub active: bool,
-    /// SC-1a (meet_fanout.rs): the presence log's ranges taken into this session's sequence, the next log entry it
-    /// takes (`fanout::NEVER` for a service session, which hears no presence), when its next answer may carry presence
-    /// alone, and whether its waiting poll was rung for presence since it last took some.
-    taken: VecDeque<fanout::Taken>,
-    presence_at: u64,
-    presence_due: f64,
-    presence_rung: bool,
+    /// SC-1a round 2 (meet_fanout.rs): its queue, presence cursor, waiting polls and last-seen time, behind their own
+    /// lock, so its inbox polls run without the hub's lock.
+    mailbox: Arc<fanout::Mailbox>,
 }
 
 /// The NT-1 release of the apps: a session of an older `hub` or `ios` app is not told of an invitation that does
@@ -796,8 +788,11 @@ pub struct State {
     /// In memory: where profile photos live (state_dir/photos), or the photos without a state folder (persisted
     /// state: ext["photos"]).
     photos: photos::Photos,
-    /// In memory, SC-1a: the `presence` and `person` events every session that sees people hears (meet_fanout.rs).
-    plog: fanout::PresenceLog,
+    /// In memory, SC-1a: the `presence` and `person` events every session that sees people hears (meet_fanout.rs);
+    /// round 2: behind its own lock, shared with the hub's polls.
+    plog: Arc<fanout::SharedLog>,
+    /// In memory, SC-1a round 2: every session's mailbox by id, shared with the hub's polls (meet_fanout.rs).
+    mailboxes: Arc<fanout::Mailboxes>,
     /// In memory, SC-1a: principal -> its live peers and sessions, in the hub's order.
     live: HashMap<String, fanout::Live>,
     /// In memory, SC-1a: hello's people and online lists, shared by the hellos of a short while.
@@ -1551,7 +1546,7 @@ impl State {
         // only this person's own sessions, then peers (the per-person index), in the hub's order
         let others: Vec<(String, f64, String, String)> = self
             .sessions_of(&who.principal)
-            .map(|s| (s.who.device.clone(), s.last_seen, if !proof.is_empty() && s.session_id == proof { String::new() } else { s.address.clone() }, s.who.device_label.clone()))
+            .map(|s| (s.who.device.clone(), s.seen(), if !proof.is_empty() && s.session_id == proof { String::new() } else { s.address.clone() }, s.who.device_label.clone()))
             .chain(self.peers_of(&who.principal).map(|p| (p.who.device.clone(), p.last_seen, if !proof.is_empty() && p.session == proof { String::new() } else { p.address.clone() }, p.who.device_label.clone())))
             .collect();
         for (d, last, addr, seen_label) in others.iter() {
@@ -1782,16 +1777,10 @@ impl State {
     fn end_session(&mut self, id: &str, why: &str, announce: bool) {
         let Some(s) = self.sessions.get(id) else { return };
         let before = self.pstate(&s.who.principal.clone());
-        let Some(mut s) = self.sessions.shift_remove(id) else { return };
+        let Some(s) = self.sessions.shift_remove(id) else { return };
         self.unindex(&s.who.principal, id, true);
-        if s.waiters > 0 {
-            // its final queue: its own events and the presence it took or had still to take, in seq order
-            s.take_presence(&self.plog);
-            let events = s.after(i64::MIN, &self.plog).into();
-            self.gone.insert(id.to_string(), GoneQueue { events, waiters: s.waiters });
-        }
-        // its polls answer from `gone` now
-        s.bell.notify_all();
+        // its waiting polls answer its final queue: its own events and the presence it took or had still to take
+        self.close_mailbox(&s);
         self.touch_device(&s.who);
         if announce {
             self.announce(&s.who, &before);
@@ -1816,7 +1805,7 @@ impl State {
             return Ok(());
         }
         match self.sessions.get(id) {
-            None => Err(E::Gone("not connected (the relay ended this session); say hello again".into())),
+            None => Err(E::Gone(NOT_CONNECTED.into())),
             Some(s) if s.who.principal != who.principal => forbidden("that session belongs to someone else"),
             Some(_) => Ok(()),
         }
@@ -2293,6 +2282,9 @@ pub struct Hub {
     gate: Mutex<Option<Arc<crate::meet_license::MeetGate>>>,
     /// MR-1 2.4: this relay's node of a cluster (set once at start; none for a single relay).
     cluster: std::sync::OnceLock<Arc<crate::meet_cluster::Cluster>>,
+    /// SC-1a round 2: the state's presence log and sessions' mailboxes, for inbox polls that never take `st`.
+    plog: Arc<fanout::SharedLog>,
+    mailboxes: Arc<fanout::Mailboxes>,
 }
 
 /// What the Admin Console wants to hear from the hub (contract 3.2 latching, 3.8 observation).
@@ -2334,6 +2326,10 @@ impl Hub {
                 list.push(p);
             }
         }
+        // SC-1a round 2: the presence log and the sessions' mailboxes, shared by the state and the hub's polls
+        let pu = push::Push::new(state_dir.as_deref());
+        let plog: Arc<fanout::SharedLog> = Arc::default();
+        let mailboxes = Arc::new(fanout::Mailboxes::new(pu.skew_cell()));
         let st = State {
             peers: IndexMap::new(),
             sessions: IndexMap::new(),
@@ -2391,7 +2387,7 @@ impl Hub {
             emoji: Obj::new(),
             pa: parity::Parity::new(state_dir.as_deref()),
             push_tokens: Obj::new(),
-            pu: push::Push::new(state_dir.as_deref()),
+            pu,
             pc: pc::Pc::new(state_dir.as_deref()),
             pc_docs: pc_docs::DocsRate::default(),
             wa: wa::Wa::new(),
@@ -2404,11 +2400,12 @@ impl Hub {
             ph: phone::Phone::default(),
             sms: sms::Sms::default(),
             photos: photos::Photos::new(state_dir.as_deref()),
-            plog: fanout::PresenceLog::default(),
+            plog: Arc::clone(&plog),
+            mailboxes: Arc::clone(&mailboxes),
             live: HashMap::new(),
             people: fanout::PeopleCache::default(),
         };
-        let hub = Hub { st: lock::TimedLock::new(st), cond: Condvar::new(), signer, links, state_dir, save_lock: Mutex::new(journal::Journal::default()), stop: AtomicBool::new(false), console_hooks: Mutex::new(None), denied_until: Mutex::new(HashMap::new()), gate: Mutex::new(None), cluster: std::sync::OnceLock::new() };
+        let hub = Hub { st: lock::TimedLock::new(st), cond: Condvar::new(), signer, links, state_dir, save_lock: Mutex::new(journal::Journal::default()), stop: AtomicBool::new(false), console_hooks: Mutex::new(None), denied_until: Mutex::new(HashMap::new()), gate: Mutex::new(None), cluster: std::sync::OnceLock::new(), plog, mailboxes };
         if hub.state_dir.is_some() {
             hub.load();
         }
@@ -2800,7 +2797,7 @@ impl Hub {
                 // SC-1a round 2: how long each route held the hub lock and waited for it since the last report
                 if pj::mono() - last_report >= lock::LOCK_REPORT_EVERY {
                     last_report = pj::mono();
-                    for line in hub.st.report() {
+                    for line in hub.st.report().into_iter().chain(lock::answered_report()) {
                         log_info(&line);
                     }
                 }
@@ -2862,7 +2859,7 @@ impl Hub {
                 st.set_weak(&id, "polls");
             }
         }
-        let quiet: Vec<String> = st.sessions.values().filter(|s| now - s.last_seen > SESSION_TIMEOUT).map(|s| s.session_id.clone()).collect();
+        let quiet: Vec<String> = st.sessions.values().filter(|s| now - s.seen() > SESSION_TIMEOUT).map(|s| s.session_id.clone()).collect();
         for id in quiet {
             st.end_session(&id, "timeout", true);
         }
@@ -4200,8 +4197,8 @@ impl Hub {
             // the people lists as of the snapshot (made now, or shared from the last PEOPLE_FRESH seconds); the session
             // hears every presence change after it, its own announcement included
             let snap = (!who.is_service()).then(|| st.people_snapshot());
-            if let (Some(s), Some(open)) = (&snap, st.sessions.get_mut(&sid)) {
-                open.presence_at = mark.min(s.log_at());
+            if let (Some(s), Some(open)) = (&snap, st.sessions.get(&sid)) {
+                open.mailbox.set_presence_at(mark.min(s.log_at()));
             }
             let now = pj::now();
             let invites: Vec<Value> = st.invites.get(&who.principal).map(|l| l.iter().filter(|i| pj::num(i, "ts") > now - INVITE_TTL && hears_invite(&client, i)).map(|i| Value::Object(i.clone())).collect()).unwrap_or_default();
@@ -4275,62 +4272,17 @@ impl Hub {
     }
 
     /// `inbox` as the route answers it (`Polled::text`).
+    /// SC-1a round 2: the session is found in the mailboxes' index and its poll waits and answers on its own mailbox
+    /// (meet_fanout.rs `Mailbox::poll`), never taking the hub's lock: a message or the presence ticker rings it, and
+    /// it answers without waiting behind every other request.
     pub fn inbox_poll(&self, session: &str, who: &Identity, after: i64, wait: f64) -> R<Polled> {
-        let deadline = pj::mono() + wait.max(0.0);
-        let mut st = self.st.lock();
-        st.session(session, who)?;
-        let bell = {
-            let s = st.sessions.get_mut(session).expect("session");
-            s.last_seen = pj::mono();
-            s.waiters += 1;
-            s.bell.clone()
-        };
-        // NT-1 section 3.6: live for push while the latest poll started less than 15 s ago
-        st.nt_polled(session);
-        let out = loop {
-            let now = pj::mono();
-            // SC-1a: the presence it has still to take goes in once its next presence answer is due (meet_fanout.rs);
-            // a poll that does not wait asks for everything now
-            let stt = &mut *st;
-            let (found, pending, due) = match stt.sessions.get_mut(session) {
-                Some(s) => {
-                    if now >= s.presence_due || wait <= 0.0 {
-                        s.take_presence(&stt.plog);
-                    }
-                    (s.after(after, &stt.plog), s.presence_at < stt.plog.end(), s.presence_due)
-                }
-                None => break stt.gone.get(session).map(|g| queued_after(&g.events, after)).unwrap_or_default(),
-            };
-            if !found.is_empty() {
-                break found;
-            }
-            let left = deadline - now;
-            if left <= 0.0 {
-                break Vec::new();
-            }
-            // the session's own bell: rung with the lock held, so nothing lands between the look above and this wait;
-            // presence waiting for its turn is looked at again when it is due
-            let wait = if pending { left.min(due - now) } else { left };
-            st.wait_for(&bell, Duration::from_secs_f64(wait.max(0.001)));
-        };
-        let every = st.presence_every();
-        if let Some(s) = st.sessions.get_mut(session) {
-            s.waiters -= 1;
-            // SC-1a: alive until SESSION_TIMEOUT after this answer, not after the poll began: a poll held its full
-            // wait and answered late on a busy relay must not end the session before the device can ask again
-            s.last_seen = pj::mono();
-            // the client holds what it asked to follow: the presence ranges up to `after` keep the log no longer
-            s.acked(after);
-            if !out.is_empty() {
-                s.presence_due = pj::mono() + every;
-            }
-        } else if let Some(g) = st.gone.get_mut(session) {
-            g.waiters -= 1;
-            if g.waiters <= 0 {
-                st.gone.remove(session);
-            }
+        let gone = || E::Gone(NOT_CONNECTED.into());
+        let mailbox = self.mailboxes.get(session).ok_or_else(gone)?;
+        if !who.is_console() && mailbox.principal != who.principal {
+            return forbidden("that session belongs to someone else");
         }
-        drop(st);
+        let every = self.mailboxes.presence_every();
+        let out = mailbox.poll(&self.plog, after, wait, every, self.mailboxes.clock()).ok_or_else(gone)?;
         Ok(Polled(Found::Queued(out)))
     }
 
@@ -6799,10 +6751,11 @@ mod tests {
         .collect()
     }
 
-    /// Whether position `i` from the back of every queue holds one shared event, held by those queues alone.
-    fn one_shared(queues: &[&VecDeque<Queued>], i: usize) -> bool {
+    /// Whether position `i` from the back of every queue holds one shared event, held by those queues alone (`copies`:
+    /// 2 when `queues` are copies of the sessions' own, which hold the event too).
+    fn one_shared(queues: &[&VecDeque<Queued>], i: usize, copies: usize) -> bool {
         let at: Vec<&Queued> = queues.iter().map(|q| &q[q.len() - 1 - i]).collect();
-        at.iter().all(|q| Arc::ptr_eq(&q.event, &at[0].event)) && Arc::strong_count(&at[0].event) == queues.len()
+        at.iter().all(|q| Arc::ptr_eq(&q.event, &at[0].event)) && Arc::strong_count(&at[0].event) == queues.len() * copies
     }
 
     #[test]
@@ -6823,9 +6776,10 @@ mod tests {
                 old_push(seq, q, e);
             }
         }
-        let queues: Vec<&VecDeque<Queued>> = sessions.iter().map(|s| &st.sessions[s].events).collect();
+        let owned: Vec<VecDeque<Queued>> = sessions.iter().map(|s| st.sessions[s].own_events()).collect();
+        let queues: Vec<&VecDeque<Queued>> = owned.iter().collect();
         assert!(queues.iter().all(|q| q.len() == QUEUE_KEEP));
-        assert!((0..QUEUE_KEEP).all(|i| one_shared(&queues, i)));
+        assert!((0..QUEUE_KEEP).all(|i| one_shared(&queues, i, 2)));
         drop(st);
         for (i, s) in sessions.iter().enumerate() {
             for from in [after[i], after[i] + QUEUE_KEEP as i64, after[i] + QUEUE_KEEP as i64 + 3] {
@@ -6852,7 +6806,7 @@ mod tests {
             }
         }
         let queues: Vec<&VecDeque<Queued>> = peers.iter().map(|p| &st.peers[p].events).collect();
-        assert!((0..events.len()).all(|i| one_shared(&queues, i)));
+        assert!((0..events.len()).all(|i| one_shared(&queues, i, 1)));
         drop(st);
         for (i, p) in peers.iter().enumerate() {
             let got = serde_json::to_string(&h.events(p, &people[i], after[i]).unwrap()).unwrap();
@@ -6867,7 +6821,8 @@ mod tests {
         let sessions: Vec<String> = [&ann, &ann2, &ben].iter().map(|w| sid(&h.hello(w, "198.51.100.1", &Obj::new()).unwrap())).collect();
         let mut st = h.st.lock();
         Hub::tell_conversation(&mut st, &ann, &Conv::Dm(ben.principal.clone()), &obj([("type", Value::from("read"))]));
-        let last: Vec<&Queued> = sessions.iter().map(|s| st.sessions[s].events.back().unwrap()).collect();
+        let owned: Vec<Queued> = sessions.iter().map(|s| st.sessions[s].own_events().back().unwrap().clone()).collect();
+        let last: Vec<&Queued> = owned.iter().collect();
         assert!(Arc::ptr_eq(&last[0].event, &last[1].event) && !Arc::ptr_eq(&last[0].event, &last[2].event));
         assert_eq!((&last[0].event["with"], &last[2].event["with"]), (&json!("p1@x"), &json!("p0@x")));
     }
@@ -7167,7 +7122,7 @@ mod tests {
     const COPY: &str = "409 this device's certificate is already signed in from another computer";
 
     fn conflicts(h: &Hub) -> usize {
-        h.st.lock().sessions.values().flat_map(|s| s.events.iter()).filter(|e| pj::text_of(&e.event, "type") == "device_conflict").count()
+        h.st.lock().sessions.values().flat_map(|s| s.own_events()).filter(|e| pj::text_of(&e.event, "type") == "device_conflict").count()
     }
 
     fn sid(o: &Obj) -> String {
@@ -7718,13 +7673,13 @@ mod tests {
         let sc = sid(&h.hello(&cy, "", &Obj::new()).unwrap());
         let after = seq_now(&h, &sa);
         let waiting = inbox_poll(&h, &sa, &ann, after);
-        parked(&h, |st| st.sessions[&sa].waiters == 1);
+        parked(&h, |st| st.sessions[&sa].probe().waiters == 1);
         {
             let st = h.st.lock();
             // nothing waits on the shared condition or on the other sessions' bells
             assert_eq!(h.cond.notify_all(), 0);
-            assert_eq!(st.sessions[&sb].bell.notify_all(), 0);
-            assert_eq!(st.sessions[&sc].bell.notify_all(), 0);
+            assert_eq!(st.sessions[&sb].mailbox.bell.notify_all(), 0);
+            assert_eq!(st.sessions[&sc].mailbox.bell.notify_all(), 0);
         }
         // ben typing to cy is not ann's: her poll keeps waiting
         h.typing(&ben, "dm", None, Some(sb.clone()), Some("cy@x".into()), None).unwrap();
@@ -7740,7 +7695,7 @@ mod tests {
         // the session ends while its poll waits: the poll returns at once, empty
         let after = seq_now(&h, &sc);
         let ending = inbox_poll(&h, &sc, &cy, after);
-        parked(&h, |st| st.sessions[&sc].waiters == 1);
+        parked(&h, |st| st.sessions[&sc].probe().waiters == 1);
         h.bye(&sc, &cy).unwrap();
         let (got, took) = ending.join().unwrap();
         assert!(took < 5.0, "{took}");

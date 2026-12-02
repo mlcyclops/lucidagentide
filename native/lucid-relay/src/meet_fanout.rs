@@ -90,6 +90,224 @@ impl Taken {
     }
 }
 
+/// SC-1a round 2: the presence log behind its own lock, so a poll takes its presence without the hub's lock. Written
+/// (`publish`, `trim`) only under the hub's lock and while no mailbox is held; read while a mailbox is held.
+#[derive(Default)]
+pub(super) struct SharedLog(RwLock<PresenceLog>);
+
+impl SharedLog {
+    pub(super) fn end(&self) -> u64 {
+        self.0.read().end()
+    }
+
+    pub(super) fn first(&self) -> u64 {
+        self.0.read().first
+    }
+
+    pub(super) fn publish(&self, event: Arc<Obj>) {
+        self.0.write().publish(event);
+    }
+
+    fn trim(&self, keep_from: u64) {
+        self.0.write().trim(keep_from);
+    }
+
+    fn read(&self) -> parking_lot::RwLockReadGuard<'_, PresenceLog> {
+        self.0.read()
+    }
+}
+
+// ── the sessions' mailboxes ──────────────────────────────────────────────────────────────────────────────────
+
+/// SC-1a round 2: a session's queue (its own events and the presence ranges it took), its presence cursor and its
+/// waiting polls, behind the mailbox's own lock, so the session's poll waits and answers without the hub's lock
+/// (`Hub::inbox_poll`); what changes the hub holds the hub's lock and then takes the mailbox's.
+///
+/// Lock order (never the other way): the hub's lock, then one session's mailbox, then the presence log
+/// (`SharedLog`). A poll takes only its mailbox and then the log; the hub's lock is never taken while a mailbox or the
+/// log is held.
+pub struct Mailbox {
+    pub(super) principal: String,
+    q: Mutex<Inbox>,
+    /// Rung with the mailbox's lock held when the queue grows, presence is due or the session ends: its polls wait
+    /// on it, so nothing lands between a poll's look and its wait.
+    pub(super) bell: Condvar,
+    /// When the session was last seen (pj::mono), and when its latest poll started on the push clock (`Mailboxes`;
+    /// None until it polls), as f64 bits.
+    seen: AtomicU64,
+    polled: AtomicU64,
+}
+
+/// What a mailbox's lock guards.
+pub(super) struct Inbox {
+    seq: i64,
+    events: VecDeque<Queued>,
+    /// The presence log's ranges taken into this session's sequence, the next log entry it takes (NEVER for a
+    /// service session, which hears no presence), when its next answer may carry presence alone, and whether its
+    /// waiting poll was rung for presence since it last took some.
+    taken: VecDeque<Taken>,
+    presence_at: u64,
+    presence_due: f64,
+    presence_rung: bool,
+    waiters: i64,
+    /// The session ended: the events its waiting polls still answer (its own and the presence it took, in seq
+    /// order); a poll that comes after is refused as for a session the relay does not hold.
+    ended: Option<VecDeque<Queued>>,
+}
+
+const NEVER_POLLED: u64 = u64::MAX;
+
+impl Mailbox {
+    fn new(principal: &str, presence_at: u64) -> Mailbox {
+        let q = Inbox { seq: 0, events: VecDeque::new(), taken: VecDeque::new(), presence_at, presence_due: 0.0, presence_rung: false, waiters: 0, ended: None };
+        Mailbox { principal: principal.to_string(), q: Mutex::new(q), bell: Condvar::new(), seen: AtomicU64::new(pj::mono().to_bits()), polled: AtomicU64::new(NEVER_POLLED) }
+    }
+
+    /// When the session was last seen (pj::mono).
+    pub(super) fn seen(&self) -> f64 {
+        f64::from_bits(self.seen.load(Ordering::Relaxed))
+    }
+
+    pub(super) fn touch(&self) {
+        self.seen.store(pj::mono().to_bits(), Ordering::Relaxed);
+    }
+
+    /// When its latest poll started, on the push clock (None: it never polled).
+    pub(super) fn polled(&self) -> Option<f64> {
+        Some(self.polled.load(Ordering::Relaxed)).filter(|b| *b != NEVER_POLLED).map(f64::from_bits)
+    }
+
+    /// Polls waiting now.
+    pub(super) fn waiters(&self) -> i64 {
+        self.q.lock().waiters
+    }
+
+    pub(super) fn set_presence_at(&self, at: u64) {
+        self.q.lock().presence_at = at;
+    }
+
+    /// One event for this session alone (rung at once), after the presence it has still to take, so its events keep
+    /// the order one push per session gave.
+    pub(super) fn put(&self, log: &SharedLog, event: &Arc<Obj>) {
+        let mut q = self.q.lock();
+        q.take_presence(&log.read());
+        let Inbox { seq, events, .. } = &mut *q;
+        push(seq, events, &self.bell, event);
+    }
+
+    /// The service's events up to `mark` were handled (PC-1 `/v1/apps/c/ack`): they go.
+    pub(super) fn drop_through(&self, mark: i64) {
+        let mut q = self.q.lock();
+        while q.events.front().is_some_and(|e| e.seq <= mark) {
+            q.events.pop_front();
+        }
+    }
+
+    /// The session ended: its waiting polls answer what it holds (the presence it had still to take included).
+    fn end(&self, log: &SharedLog) {
+        let mut q = self.q.lock();
+        let log = log.read();
+        q.take_presence(&log);
+        let fin = q.after(i64::MIN, &log).into();
+        drop(log);
+        q.taken.clear();
+        q.events.clear();
+        q.ended = Some(fin);
+        self.bell.notify_all();
+    }
+
+    /// SC-1a round 2 (`Hub::inbox_poll`): the session's events after `after`, waiting until `deadline` (pj::mono) for
+    /// one; presence alone answers once it is due. `every`: the wait between answers that carry presence alone. None
+    /// when the session ended before this poll began.
+    pub(super) fn poll(&self, log: &SharedLog, after: i64, wait: f64, every: f64, clock: f64) -> Option<Vec<Queued>> {
+        let deadline = pj::mono() + wait.max(0.0);
+        let mut q = self.q.lock();
+        if q.ended.is_some() {
+            return None;
+        }
+        self.touch();
+        q.waiters += 1;
+        // NT-1 section 3.6: live for push while the latest poll started less than 15 s ago
+        self.polled.store(clock.to_bits(), Ordering::Relaxed);
+        let out = loop {
+            let now = pj::mono();
+            if let Some(fin) = &q.ended {
+                break queued_after(fin, after);
+            }
+            // SC-1a: the presence it has still to take goes in once its next presence answer is due; a poll that does
+            // not wait asks for everything now
+            let held = log.read();
+            if now >= q.presence_due || wait <= 0.0 {
+                q.take_presence(&held);
+            }
+            let found = q.after(after, &held);
+            let pending = q.presence_at < held.end();
+            drop(held);
+            if !found.is_empty() {
+                break found;
+            }
+            let left = deadline - now;
+            if left <= 0.0 {
+                break Vec::new();
+            }
+            // presence waiting for its turn is looked at again when it is due
+            let wait = if pending { left.min(q.presence_due - now) } else { left };
+            self.bell.wait_for(&mut q, Duration::from_secs_f64(wait.max(0.001)));
+        };
+        q.waiters -= 1;
+        if q.ended.is_none() {
+            // SC-1a: alive until SESSION_TIMEOUT after this answer, not after the poll began: a poll held its full
+            // wait and answered late on a busy relay must not end the session before the device can ask again
+            self.touch();
+            // the client holds what it asked to follow: the presence ranges up to `after` keep the log no longer
+            q.acked(after);
+            if !out.is_empty() {
+                q.presence_due = pj::mono() + every;
+            }
+        }
+        Some(out)
+    }
+
+    /// The ticker: ring the waiting poll when presence is due (`now`) and the log has entries it has still to take
+    /// (`end`); the lowest log entry this session still needs.
+    fn ring(&self, now: f64, end: u64) -> u64 {
+        let mut q = self.q.lock();
+        if q.waiters > 0 && !q.presence_rung && q.presence_at < end && now >= q.presence_due {
+            q.presence_rung = true;
+            self.bell.notify_all();
+        }
+        q.log_floor()
+    }
+}
+
+/// SC-1a round 2: every live session's mailbox by session id, so a poll finds its own without the hub's lock; written
+/// only under the hub's lock (`State::add_session`, `State::end_session`).
+pub(super) struct Mailboxes {
+    map: RwLock<HashMap<String, Arc<Mailbox>>>,
+    /// The push clock's skew (`Push::now`; tests move it, 0 in service), shared with the push slice.
+    skew: Arc<AtomicU64>,
+}
+
+impl Mailboxes {
+    pub(super) fn new(skew: Arc<AtomicU64>) -> Mailboxes {
+        Mailboxes { map: RwLock::new(HashMap::new()), skew }
+    }
+
+    pub(super) fn get(&self, session: &str) -> Option<Arc<Mailbox>> {
+        self.map.read().get(session).cloned()
+    }
+
+    /// The push clock now (`Push::mono`).
+    pub(super) fn clock(&self) -> f64 {
+        pj::mono() + f64::from_bits(self.skew.load(Ordering::Relaxed))
+    }
+
+    /// How long a session waits between answers that carry presence alone (the more sessions, the longer).
+    pub(super) fn presence_every(&self) -> f64 {
+        (self.map.read().len() as f64 / PRESENCE_ANSWERS_PER_S).clamp(PRESENCE_EVERY_MIN, PRESENCE_EVERY_MAX)
+    }
+}
+
 impl Session {
     /// A new session that hears the presence log from `log_at` (a service session hears none).
     pub(super) fn open(who: &Identity, address: &str, client: Obj, active: bool, log_at: u64) -> Session {
@@ -97,23 +315,63 @@ impl Session {
             session_id: pj::token_urlsafe(12),
             who: who.clone(),
             since: pj::now(),
-            last_seen: pj::mono(),
-            seq: 0,
-            events: VecDeque::new(),
-            bell: Default::default(),
+            mailbox: Arc::new(Mailbox::new(&who.principal, if who.is_service() { NEVER } else { log_at })),
             address: address.to_string(),
             client,
-            waiters: 0,
             active,
-            taken: VecDeque::new(),
-            presence_at: if who.is_service() { NEVER } else { log_at },
-            presence_due: 0.0,
-            presence_rung: false,
         }
     }
 
+    /// When the session was last seen (pj::mono): its hello, its polls' starts and answers.
+    pub fn seen(&self) -> f64 {
+        self.mailbox.seen()
+    }
+
+    /// One event for this session alone (`Mailbox::put`).
+    pub(super) fn put(&self, log: &SharedLog, event: &Arc<Obj>) {
+        self.mailbox.put(log, event);
+    }
+
+    /// Tests: every event it holds now, its own and the presence it took or has to take, as a poll would answer them.
+    #[cfg(test)]
+    pub(super) fn heard(&self, log: &SharedLog) -> Vec<Obj> {
+        let q = self.mailbox.q.lock();
+        let mut copy = Inbox { seq: q.seq, events: q.events.clone(), taken: q.taken.clone(), presence_at: q.presence_at, presence_due: 0.0, presence_rung: false, waiters: 0, ended: None };
+        drop(q);
+        let log = log.read();
+        copy.take_presence(&log);
+        copy.after(i64::MIN, &log).iter().map(Queued::answer).collect()
+    }
+
+    /// Tests: its own queued events (shared with their other recipients).
+    #[cfg(test)]
+    pub(super) fn own_events(&self) -> VecDeque<Queued> {
+        self.mailbox.q.lock().events.clone()
+    }
+
+    /// Tests: what its mailbox holds.
+    #[cfg(test)]
+    pub(super) fn probe(&self) -> Probe {
+        let q = self.mailbox.q.lock();
+        Probe { events: q.events.len(), waiters: q.waiters, taken: q.taken.len(), presence_at: q.presence_at, presence_due: q.presence_due, floor: q.log_floor() }
+    }
+}
+
+/// Tests: a mailbox's counts (`Session::probe`).
+#[cfg(test)]
+#[derive(Debug)]
+pub(super) struct Probe {
+    pub(super) events: usize,
+    pub(super) waiters: i64,
+    pub(super) taken: usize,
+    pub(super) presence_at: u64,
+    pub(super) presence_due: f64,
+    pub(super) floor: u64,
+}
+
+impl Inbox {
     /// The presence log's entries after this session's cursor, into its sequence as one range.
-    pub(super) fn take_presence(&mut self, log: &PresenceLog) {
+    fn take_presence(&mut self, log: &PresenceLog) {
         let end = log.end();
         if self.presence_at >= end {
             return;
@@ -131,15 +389,8 @@ impl Session {
         }
     }
 
-    /// One event for this session alone (rung at once), after the presence it has still to take, so its events keep
-    /// the order one push per session gave.
-    pub(super) fn put(&mut self, log: &PresenceLog, event: &Arc<Obj>) {
-        self.take_presence(log);
-        push(&mut self.seq, &mut self.events, &self.bell, event);
-    }
-
     /// Its events after `after`, its own and the presence it took, in seq order.
-    pub(super) fn after(&self, after: i64, log: &PresenceLog) -> Vec<Queued> {
+    fn after(&self, after: i64, log: &PresenceLog) -> Vec<Queued> {
         let own = queued_after(&self.events, after);
         if self.taken.is_empty() {
             return own;
@@ -171,24 +422,18 @@ impl Session {
     }
 
     /// The client asked for what follows `after`: the presence ranges it holds whole go (they kept the log).
-    pub(super) fn acked(&mut self, after: i64) {
+    fn acked(&mut self, after: i64) {
         while self.taken.front().is_some_and(|t| t.last_seq() <= after) {
             self.taken.pop_front();
         }
     }
 
-    /// The lowest log entry this session still needs.
+    /// The lowest log entry this session still needs (none once it ended: its final events are copied out).
     fn log_floor(&self) -> u64 {
+        if self.ended.is_some() {
+            return NEVER;
+        }
         self.taken.front().map_or(self.presence_at, |t| t.from)
-    }
-
-    /// Tests: every event it holds now, its own and the presence it took or has to take, as a poll would answer them.
-    #[cfg(test)]
-    pub(super) fn heard(&self, log: &PresenceLog) -> Vec<Obj> {
-        let mut s = Session { taken: self.taken.clone(), events: self.events.clone(), ..Session::open(&self.who, "", Obj::new(), true, self.presence_at) };
-        s.seq = self.seq;
-        s.take_presence(log);
-        s.after(i64::MIN, log).iter().map(Queued::answer).collect()
     }
 }
 
@@ -207,7 +452,14 @@ impl State {
         if !list.contains(&s.session_id) {
             list.push(s.session_id.clone());
         }
+        self.mailboxes.map.write().insert(s.session_id.clone(), Arc::clone(&s.mailbox));
         self.sessions.insert(s.session_id.clone(), s);
+    }
+
+    /// SC-1a round 2: a session left the hub: its mailbox leaves the index and its waiting polls answer what it held.
+    pub(super) fn close_mailbox(&mut self, s: &Session) {
+        self.mailboxes.map.write().remove(&s.session_id);
+        s.mailbox.end(&self.plog);
     }
 
     pub(super) fn add_peer(&mut self, p: Peer) {
@@ -252,10 +504,9 @@ impl State {
     /// Tests: the session's seq once it took the presence it has to take.
     #[cfg(test)]
     pub(super) fn seq_now(&mut self, session: &str) -> i64 {
-        let State { sessions, plog, .. } = self;
-        let s = sessions.get_mut(session).expect("the session");
-        s.take_presence(plog);
-        s.seq
+        let mut q = self.sessions[session].mailbox.q.lock();
+        q.take_presence(&self.plog.read());
+        q.seq
     }
 
     // ── the presence log's audience ──
@@ -265,22 +516,13 @@ impl State {
         self.plog.publish(event);
     }
 
-    /// How long a session waits between answers that carry presence alone.
-    pub(super) fn presence_every(&self) -> f64 {
-        (self.sessions.len() as f64 / PRESENCE_ANSWERS_PER_S).clamp(PRESENCE_EVERY_MIN, PRESENCE_EVERY_MAX)
-    }
-
     /// The ticker (every PRESENCE_TICK): ring each waiting poll whose session has presence to take and may answer it
-    /// now; forget the log entries no session needs any more.
+    /// now; forget the log entries no session needs any more. A poll only moves its session's floor up meanwhile.
     pub(super) fn presence_ring(&mut self, now: f64) {
         let end = self.plog.end();
         let mut floor = end;
-        for s in self.sessions.values_mut() {
-            if s.waiters > 0 && !s.presence_rung && s.presence_at < end && now >= s.presence_due {
-                s.presence_rung = true;
-                s.bell.notify_all();
-            }
-            floor = floor.min(s.log_floor());
+        for s in self.sessions.values() {
+            floor = floor.min(s.mailbox.ring(now, end));
         }
         self.plog.trim(floor);
     }
@@ -301,11 +543,13 @@ impl State {
         let now = pj::mono();
         let end = self.plog.end();
         let prev = self.people.snap.clone();
-        if let Some(s) = prev.as_ref().filter(|s| s.gen == self.people.gen && now - s.built < self.people.fresh() && s.log_at >= self.plog.first) {
+        if let Some(s) = prev.as_ref().filter(|s| s.gen == self.people.gen && now - s.built < self.people.fresh() && s.log_at >= self.plog.first()) {
             if s.log_at == end {
                 return Arc::clone(s);
             }
-            let mut changed: Vec<String> = (s.log_at..end).filter_map(|n| self.plog.get(n)).filter_map(|e| e.get("principal").and_then(Value::as_str).map(str::to_string)).collect();
+            let log = self.plog.read();
+            let mut changed: Vec<String> = (s.log_at..end).filter_map(|n| log.get(n)).filter_map(|e| e.get("principal").and_then(Value::as_str).map(str::to_string)).collect();
+            drop(log);
             changed.sort();
             changed.dedup();
             let snap = Arc::new(self.patch_people(s, &changed));
@@ -493,22 +737,22 @@ impl State {
         let rows: Vec<(String, Obj)> = order.into_iter().filter_map(|p| self.online_row(&p, now_ms, &busy).map(|r| (p, r))).collect();
         let mut online = IndexMap::new();
         for (p, row) in &rows {
-            let r = self.keep_row_ver(pj::dumps(&Value::Object(row.clone())), prev.and_then(|s| s.online.get(p)));
-            online.insert(p.clone(), r);
+            let r = self.keep_row_ver(pj::dumps(&Value::Object(row.clone())), prev.and_then(|s| s.online.get(p.as_str())));
+            online.insert(Arc::from(p.as_str()), r);
         }
         let rows: HashMap<String, Obj> = rows.into_iter().collect();
         let keys: Vec<String> = self.directory.keys().cloned().collect();
         let mut people = std::collections::BTreeMap::new();
         for p in keys {
             if let Some(entry) = self.people_entry(&p, rows.get(&p), now_ms, &busy, 0) {
-                let kept = self.keep_ver(&p, entry, prev.and_then(|s| s.people.get(&p)));
-                people.insert(p, kept);
+                let kept = self.keep_ver(&p, entry, prev.and_then(|s| s.people.get(p.as_str())));
+                people.insert(Arc::from(p), kept);
             }
         }
         // the kept versions of people no longer in the lists go
         if let Some(Value::Object(entries)) = self.ext.get_mut(PEOPLE_EXT).and_then(|x| x.get_mut("entries")) {
             if entries.len() > people.len() {
-                entries.retain(|p, _| people.contains_key(p));
+                entries.retain(|p, _| people.contains_key(p.as_str()));
             }
         }
         PeopleSnap { built, gen: self.people.gen, log_at: self.plog.end(), people, online, ver: self.people.ver }
@@ -523,21 +767,31 @@ impl State {
             let row = self.online_row(p, now_ms, &busy);
             match &row {
                 Some(r) => {
-                    let kept = self.keep_row_ver(pj::dumps(&Value::Object(r.clone())), online.get(p));
-                    // a row already there keeps its place (insert replaces in place), a new one goes last
-                    online.insert(p.clone(), kept);
+                    let kept = self.keep_row_ver(pj::dumps(&Value::Object(r.clone())), online.get(p.as_str()));
+                    // a row already there keeps its place, a new one goes last
+                    match online.get_mut(p.as_str()) {
+                        Some(slot) => *slot = kept,
+                        None => {
+                            online.insert(Arc::from(p.as_str()), kept);
+                        }
+                    }
                 }
                 None => {
-                    online.shift_remove(p);
+                    online.shift_remove(p.as_str());
                 }
             }
             match self.people_entry(p, row.as_ref(), now_ms, &busy, 0) {
                 Some(entry) => {
-                    let kept = self.keep_ver(p, entry, people.get(p));
-                    people.insert(p.clone(), kept);
+                    let kept = self.keep_ver(p, entry, people.get(p.as_str()));
+                    match people.get_mut(p.as_str()) {
+                        Some(slot) => *slot = kept,
+                        None => {
+                            people.insert(Arc::from(p.as_str()), kept);
+                        }
+                    }
                 }
                 None => {
-                    if people.remove(p).is_some() {
+                    if people.remove(p.as_str()).is_some() {
                         self.forget_entry_ver(p);
                     }
                 }
@@ -629,9 +883,11 @@ pub struct PeopleSnap {
     gen: u64,
     /// The presence log's end when it was made: a session opened with it hears every change after.
     log_at: u64,
-    people: std::collections::BTreeMap<String, Arc<Entry>>,
+    /// SC-1a round 2: keyed by shared names, so a hello that patches the lists copies pointers, not every name (a
+    /// sign-in burst patched them once per hello, under the hub's lock).
+    people: std::collections::BTreeMap<Arc<str>, Arc<Entry>>,
     /// principal -> its row, in the hub's order.
-    online: IndexMap<String, Arc<Row>>,
+    online: IndexMap<Arc<str>, Arc<Row>>,
     ver: u64,
 }
 
@@ -646,7 +902,7 @@ impl PeopleSnap {
         let now_text = pj::dumps(&f(now));
         let mut out = String::with_capacity(if since.is_some() { 1024 } else { self.people.len() * 400 });
         out.push('[');
-        for (_, e) in self.people.iter().filter(|(p, e)| p.as_str() != viewer && since.is_none_or(|s| e.ver > s)) {
+        for (_, e) in self.people.iter().filter(|(p, e)| &***p != viewer && since.is_none_or(|s| e.ver > s)) {
             if out.len() > 1 {
                 out.push_str(", ");
             }
@@ -775,7 +1031,7 @@ mod tests {
     /// Until the session's poll waits (at most 10 s).
     fn parked(h: &Hub, session: &str) {
         let until = pj::mono() + 10.0;
-        while h.st.lock().sessions[session].waiters != 1 {
+        while h.st.lock().sessions[session].probe().waiters != 1 {
             assert!(pj::mono() < until, "the poll never waited");
             std::thread::sleep(Duration::from_millis(5));
         }
@@ -801,8 +1057,8 @@ mod tests {
         {
             let st = h.st.lock();
             assert_eq!(st.plog.end() - start, 200, "one log entry per sign-in");
-            assert!(st.sessions[&sa].events.is_empty(), "nothing copied into another session's queue");
-            assert_eq!(st.sessions[&sa].waiters, 1);
+            assert_eq!(st.sessions[&sa].probe().events, 0, "nothing copied into another session's queue");
+            assert_eq!(st.sessions[&sa].probe().waiters, 1);
         }
         std::thread::sleep(Duration::from_millis(100));
         assert!(!poll.is_finished(), "no sign-in woke the poll");
@@ -815,8 +1071,8 @@ mod tests {
         }
         // its next presence answer is not due yet: a ring now leaves the next poll waiting
         let st = h.st.lock();
-        assert!(st.sessions[&sa].presence_due > pj::mono());
-        assert!(st.presence_every() >= PRESENCE_EVERY_MIN);
+        assert!(st.sessions[&sa].probe().presence_due > pj::mono());
+        assert!(st.mailboxes.presence_every() >= PRESENCE_EVERY_MIN);
     }
 
     /// Presence keeps its place among a session's own events: taken before each event queued for it alone.
@@ -840,8 +1096,8 @@ mod tests {
         h.inbox(&sa, &ann, after + 3, 0.0).unwrap();
         h.st.lock().presence_ring(pj::mono());
         let st = h.st.lock();
-        assert!(st.sessions[&sa].taken.is_empty());
-        assert_eq!(st.plog.first, st.sessions.values().map(Session::log_floor).min().unwrap());
+        assert_eq!(st.sessions[&sa].probe().taken, 0);
+        assert_eq!(st.plog.first(), st.sessions.values().map(|s| s.probe().floor).min().unwrap());
     }
 
     /// hello's people lists are shared while fresh: a later hello reads the snapshot and hears every change after it as
@@ -981,18 +1237,16 @@ mod tests {
             h.hello(&person(i), "", &Obj::new()).unwrap();
         }
         let mut st = h.st.lock();
-        assert_eq!(st.sessions[&sc].presence_at, NEVER);
+        assert_eq!(st.sessions[&sc].probe().presence_at, NEVER);
         assert!(st.sessions[&sc].heard(&st.plog).is_empty());
         // everyone else took and acknowledged everything: the log empties
-        {
-            let State { sessions, plog, .. } = &mut *st;
-            for s in sessions.values_mut().filter(|s| s.session_id != sc) {
-                s.take_presence(plog);
-                s.acked(i64::MAX);
-            }
+        for s in st.sessions.values().filter(|s| s.session_id != sc) {
+            let mut q = s.mailbox.q.lock();
+            q.take_presence(&st.plog.read());
+            q.acked(i64::MAX);
         }
         st.presence_ring(pj::mono());
-        assert_eq!(st.plog.events.len(), 0, "nobody needs the log any more");
+        assert_eq!(st.plog.first(), st.plog.end(), "nobody needs the log any more");
     }
 
     /// The per-person index follows every way a session or seat comes and goes.

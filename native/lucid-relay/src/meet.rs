@@ -2416,12 +2416,15 @@ fn serve_conn(relay: Arc<Relay>, mut tcp: TcpStream, peer: SocketAddr) {
     let _ = tcp.set_write_timeout(Some(idle));
     let cfg = relay.tls.read().clone();
     let Ok(mut conn) = rustls::ServerConnection::new(cfg) else { return };
+    let started = std::time::Instant::now();
     while conn.is_handshaking() {
         if conn.complete_io(&mut tcp).is_err() {
             relay.refusals.note(&address);
             return;
         }
     }
+    // SC-1a round 2: the relay's side of a load test (`answered route=tls` lines)
+    crate::meet_hub::lock::answered(crate::meet_hub::lock::TLS, started.elapsed());
     let der = conn.peer_certificates().and_then(|c| c.first()).map(|c| c.to_vec());
     let chain = conn.peer_certificates().map(|c| chain_pem_of(c.iter().skip(1).map(|d| d.as_ref()))).unwrap_or_default();
     let mut reader = BufReader::new(Tls::new(conn, tcp));
@@ -2593,8 +2596,10 @@ fn one_request(relay: &Arc<Relay>, reader: &mut BufReader<Tls>, address: &str, d
         return Ok(false);
     }
     let (path, query) = head.path_query();
-    // SC-1a round 2: the hub lock's times of this request count under its route
-    let _route = crate::meet_hub::lock::route_scope(crate::meet_hub::lock::route_of(&path));
+    // SC-1a round 2: the hub lock's times of this request count under its route, and so does its answer's time
+    let route = crate::meet_hub::lock::route_of(&path);
+    let _route = crate::meet_hub::lock::route_scope(route);
+    let _answered = crate::meet_hub::lock::answer_timer(route);
     let mut ctx = Ctx {
         relay,
         address: address.to_string(),

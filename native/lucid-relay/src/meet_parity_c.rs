@@ -3141,13 +3141,11 @@ impl Hub {
             return forbidden(APPS_ONLY);
         }
         let mark = m::number(seq, "seq")?.trunc() as i64;
-        let mut st = self.st.lock();
+        let st = self.st.lock();
         st.session(session, who)?;
-        let s = st.sessions.get_mut(session).expect("session");
-        s.last_seen = pj::mono();
-        while s.events.front().map(|e| e.seq <= mark).unwrap_or(false) {
-            s.events.pop_front();
-        }
+        let s = &st.sessions[session];
+        s.mailbox.touch();
+        s.mailbox.drop_through(mark);
         Ok(obj([("ok", Value::Bool(true))]))
     }
 
