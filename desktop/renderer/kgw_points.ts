@@ -16,6 +16,7 @@
 //   crown          25 (the caller keys it per tree, so only the first top of each tree counts)
 //   groom-done     20
 //   groom-accepted 5 per accepted find, at most 100 per award
+//   harmonica      P-WORLDS.KG12 (ADR-0717): 40 for a song's first mastery, 10 for a later run at acc >= 0.9, else 0
 // award() is idempotent by key: a key already in `seen` adds nothing. `seen` keeps the newest SEEN_MAX keys and `log`
 // the newest LOG_MAX awards, both newest last. Points never go down, so a reached tier stays reached and perks are
 // cumulative (a tier keeps every lower tier's perks). A tier's reward is claimed once (claimed ids in TIERS order); the
@@ -31,7 +32,8 @@ export type PointsEvent =
   | { kind: "forge-lure"; quality: number } | { kind: "craft-rod" }
   | { kind: "note" } | { kind: "secret" }
   | { kind: "treasure"; rarity: KgwRarity } | { kind: "cache" } | { kind: "crown"; tree: string }
-  | { kind: "groom-done" } | { kind: "groom-accepted"; count: number };
+  | { kind: "groom-done" } | { kind: "groom-accepted"; count: number }
+  | { kind: "harmonica"; acc: number; first: boolean };
 export type TierId = "deckhand" | "angler" | "guide" | "captain" | "legend" | "leviathan-master";
 export type PerkId = "pack-plus-one" | "bite-sense" | "climb-sense" | "deep-groom" | "leviathan-pair";
 export type TierReward = { kind: "lure"; design: LureDesign; count: number } | { kind: "rod"; design: RodDesign };
@@ -122,6 +124,10 @@ export function pointsFor(e: PointsEvent): { pts: number; label: string } {
     case "groom-accepted": {
       const n = Number.isFinite(e.count) ? Math.max(0, Math.floor(e.count)) : 0;
       return { pts: Math.min(GROOM_ACCEPT_MAX, 5 * n), label: n === 1 ? "Accepted 1 find" : `Accepted ${n} finds` };
+    }
+    case "harmonica": {
+      if (e.first === true) return { pts: 40, label: "Mastered a song" };
+      return Number.isFinite(e.acc) && e.acc >= 0.9 ? { pts: 10, label: "Played a song well" } : { pts: 0, label: "" };
     }
     default: return { pts: 0, label: "" };
   }

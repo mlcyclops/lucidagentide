@@ -6734,3 +6734,8 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped (2026-12-01):** every forged lure or rod offers a grooming pass over a chat export, folder, files, one public page or a graph (scanned fail-closed, fenced, proposals validated and re-scanned, nothing written until accepted; facts unchecked by default), a pill while the user plays, a fanfare reveal then the review; points, six tiers with perks and reward tackle; climbing the grove's trees with the arrow keys for treasures, tackle caches and crowns; display rods, slot marks and tags on the rack; `make demo-P-WORLDS.KG11`.
 - **stubbed:** the browser build's folder and file picks can send only a chat export (.zip or .json), because the upload route takes nothing else; the desktop app reads any folder or files.
 - **next:** KG9, the synthetic-data demo recording, now with grooming, a climb and a tier-up.
+
+## P-WORLDS.KG12 (ADR-0717): the harmonica by the campfire
+- **shipped (2026-12-01):** Play harmonica at the fire for every avatar: a face close-up with a harmonica, a synthesized reed voice, Listen (country and folk classics, pop culture classics, play all, shuffle, Zoom away), free play on the number and QWERTY rows, lessons with notes gliding to the holes and a 90% mastery reward (points and song rewards), your own songs in a short notation; `make demo-P-WORLDS.KG12`.
+- **stubbed:** only public-domain melodies ship; modern popular songs need a license before their melodies can be included.
+- **next:** KG9, the synthetic-data demo recording, now with the harmonica.

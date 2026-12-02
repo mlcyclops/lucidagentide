@@ -29067,3 +29067,16 @@ Tests:
 - The rack draws thicker display rods with wrap bands, colored slot plates, caps and hang tags readable from the default cabin camera, and a small lamp on the full tier.
 
 **Consequences.** Grooming is the second cloud-model path in the world (after Compose); it runs only when the user starts it, and the scripted fake agent (`14_kgw_groom.json`) answers it in QA. The demo grove's probe can add points (`addPoints`, sample grove only) so the real-UI proof reaches a tier. Tests: `kgw_groom.test.ts`, `kgw_groom_job.test.ts`, `kgw_url_fetch.test.ts`, `kgw_points.test.ts`, `kgw_climb.test.ts`, `kgw_tackle.test.ts`, `kgw_tackle_meshes.test.ts`, the fake agent's shape check; real-UI proof `demo_p_worlds_kg11.mjs` (wide and narrow).
+
+## ADR-0717 -- P-WORLDS.KG12: the harmonica by the campfire (2026-12-01, Accepted)
+
+**Context.** The owner asked for a close-up of the agent's face playing a harmonica at the campfire for every avatar type; to listen to it play tones and songs or play it themselves on a keyboard layout, with lessons where the notes float toward the holes of a harmonica facing the user and a reward at 90% or better accuracy in order; and to let the agent play lists of popular country and pop culture songs while the camera zooms away.
+
+**Decision.** Binding contract `docs/specs/kgw-kg12-harmonica.md`.
+- Songs: only public-domain melodies ship (traditional tunes and works first published in the U.S. before 1930), in two lists, "Country and folk classics" and "Pop culture classics". Modern popular songs are under copyright and their melodies are not embedded in a product we sell; users can type their own songs in a short note notation, kept in their save.
+- The model (`kgw_harmonica.ts`, pure): a 10-hole diatonic in C (Richter tuning), blow on the number row and draw on the QWERTY row, songs transposed to fit the harp, lessons in wait or timed mode scored in order, mastery at 90%, best runs and mastered songs saved as `lucid.kgw.harmonica.v1`, song rewards (a lure at 3 mastered songs, a rod at 6, a lure at 10).
+- The sound (`kgw_harmonica_audio.ts`): a synthesized reed voice (detuned pulses, breath noise, a formant filter, delayed vibrato) and a player scheduled on the audio clock that slides into long notes.
+- The scene: a harmonica model placed from the avatar's own bounds so it fits every figure, a face close-up camera, the harmonica sliding to the played hole, and a slow orbit around the fire while the agent plays.
+- The panel (`kgw_harmonica_ui.ts`): Listen (both lists, play all, shuffle, Zoom away to a mini bar), Play (keys or clicks), Lessons (notes gliding to their holes, live accuracy, a result card); mastery awards points (40 first, 10 later) and the song rewards.
+
+**Consequences.** No audio files and no cloud call. Tests: `kgw_harmonica.test.ts` (every shipped song fits the harp), `kgw_harmonica_audio.test.ts`, `kgw_harmonica_mesh.test.ts`, `kgw_points.test.ts`; real-UI proof `demo_p_worlds_kg12.mjs` (wide and narrow).

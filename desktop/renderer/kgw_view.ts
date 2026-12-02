@@ -70,6 +70,9 @@ import { openGroomReview, type KgwGroomReview } from "./kgw_groom_review.ts";
 import { showReveal, type KgwReveal } from "./kgw_reveal.ts";
 import { tackleCaches, type ClimbEvent, type ClimbInput } from "./kgw_climb.ts";
 import type { KgwGroomProposals, KgwGroomSource, KgwGroomStatusView } from "./bridge.ts";
+// P-WORLDS.KG12 (ADR-0717): the harmonica by the campfire
+import { claimReward, DEFAULT_HARMONICA, dueRewards, HARMONICA_KEY, parseHarmonica, type HarmonicaSave, type Song } from "./kgw_harmonica.ts";
+import { createHarmonica, type KgwHarmonica } from "./kgw_harmonica_ui.ts";
 
 export interface KgwDeps {
   /** The app-wide Performance mode (the Knowledge graph's chip cycles the same one). */
@@ -164,6 +167,11 @@ function setGroomPrefs(p: GroomPrefs): void {
   uiPrefs.setItem(GROOM_KEY, JSON.stringify({ source: p.source, seen: p.seen.slice(-GROOM_SEEN_MAX) }));
 }
 const climbKeys = { up: false, down: false };
+/** P-WORLDS.KG12 (ADR-0717): the harmonica panel, its save (best runs, mastered songs, the user's own songs), and a song
+ *  reward waiting to be revealed once the panel is closed. */
+let harp: KgwHarmonica | null = null;
+let harpSave: HarmonicaSave = DEFAULT_HARMONICA;
+let pendingForged: KgwForged | null = null;
 const LOAD_POLL_MS = 5000;
 const worldHost = createWorldHost();
 const receipts = engineReceipts(bridge, typeof localStorage === "undefined" ? undefined : localStorage);
@@ -379,6 +387,13 @@ function buildView(): HTMLElement {
     onEnd: (st) => { void groomEnded(st); },
   });
   rack = createRack({ stage, tackle: () => tackle, setTackle, craft: () => { rack?.close(); focusTackle("craft"); rodCraft?.open(); } });
+  // P-WORLDS.KG12 (ADR-0717): the harmonica by the campfire (the scene part follows the current scene)
+  harp = createHarmonica({
+    stage, save: () => harpSave, setSave: setHarpSave,
+    scene: { harpNote: (n, b) => scene?.harpNote(n, b), faceCam: (m) => scene?.faceCam(m) },
+    onMastered: harmonicaMastered, onClose: harmonicaClosed,
+    motion: !matchMedia("(prefers-reduced-motion: reduce)").matches,
+  });
   return v;
 }
 
@@ -441,7 +456,7 @@ function earn(e: PointsEvent, key: string): void {
 let tierUpPending: TierDef | null = null;
 function dialogOpen(): boolean {
   return !!(lureBench?.isOpen() || rodCraft?.isOpen() || rack?.isOpen() || groomOffer?.isOpen() || groomReview?.isOpen() || reveal?.isOpen()
-    || tiers?.isOpen() || frames?.isOpen() || music?.isOpen() || bench?.probe().forge.open);
+    || tiers?.isOpen() || frames?.isOpen() || music?.isOpen() || bench?.probe().forge.open || harp?.isOpen());
 }
 
 /** Claim a reached tier's reward into the tackle and show it like a forged item. */
@@ -747,6 +762,7 @@ function tickFrames(): void {
   if (fishing?.isOpen()) fishing.tick(dt); // P-WORLDS.KG7: the fight runs on the view's clock
   if (groomPending && !scene?.climbing()) { const v = groomPending; groomPending = null; void groomEnded(v); } // KG11: a climb ended another way
   if (tierUpPending && !dialogOpen()) { const t = tierUpPending; tierUpPending = null; tiers?.tierUp(t); } // KG11: the tier card, when clear
+  if (pendingForged && !dialogOpen()) { const f = pendingForged; pendingForged = null; showForged(f); } // KG12: a song reward, after the panel
   if (tackleFocused && !lureBench?.isOpen() && !rodCraft?.isOpen() && !rack?.isOpen()) { // P-WORLDS.KG10: a tackle dialog closed
     tackleFocused = false;
     if (!guide?.isOpen()) scene?.focusStation(null);
@@ -830,20 +846,67 @@ function showFireCard(): void {
     text: lit ? "The fire crackles. Stay as long as you like." : "A quiet spot by the fire pit. Shall we light it?",
     actions: [
       { id: lit ? "out" : "light", label: lit ? "Put it out" : "Light the fire", primary: !lit },
+      { id: "harp", label: "Play harmonica" }, // P-WORLDS.KG12
       { id: "music", label: "Music" },
       { id: "stand", label: "Stand up" },
     ],
   }], (_stepId, actionId) => {
     if (actionId === "light" || actionId === "out") { scene?.fire(actionId === "light"); fireStory(); showFireCard(); return; }
+    if (actionId === "harp") { openHarmonica(); return; }
     if (actionId === "music") { music?.open(); return; }
     comeInside();
   });
+}
+
+/** P-WORLDS.KG12 (ADR-0717): the avatar takes out its harmonica, the camera comes in close to its face, the panel opens. */
+function openHarmonica(): void {
+  if (!scene || outside !== "fire" || !harp) return;
+  closeGuide();
+  music?.stop();
+  scene.harmonica(true);
+  scene.faceCam("face");
+  harp.open();
+}
+
+/** The harmonica panel closed: the harmonica goes away and the camera returns to the fire seat. */
+function harmonicaClosed(): void {
+  scene?.harpNote(null);
+  scene?.harmonica(false);
+  scene?.faceCam("fire");
+  if (outside === "fire") showFireCard();
+}
+
+/** A song played at 90% or better: points, and a song reward when a milestone of mastered songs is reached. */
+function harmonicaMastered(song: Song, acc: number, first: boolean): void {
+  earn({ kind: "harmonica", acc, first }, `harp:${song.id}:${Date.now()}`);
+  for (const rw of dueRewards(harpSave)) {
+    let svg: string;
+    if (rw.kind === "lure") {
+      const g = grantLure(tackle, rw.design, rw.count);
+      if (!g.fresh && !tackle.lures.some((l) => l.id === rw.design.id)) { showNotice("Your lure box is full. Discard a lure at the workbench to receive your song reward.", 8000); continue; }
+      setTackle(g.save);
+      svg = lureSvg(rw.design.build);
+    } else {
+      const g = grantRod(tackle, rw.design);
+      if ("error" in g) { showNotice(`${g.error} Retire a rod at the rack to receive your song reward.`, 8000); continue; }
+      setTackle(g.save);
+      svg = rodSvg(rw.design.build);
+    }
+    setHarpSave(claimReward(harpSave, rw.design.id));
+    pendingForged = { kind: rw.kind, id: rw.design.id, name: rw.design.name, svg };
+  }
+}
+
+function setHarpSave(s: HarmonicaSave): void {
+  harpSave = s;
+  uiPrefs.setItem(HARMONICA_KEY, JSON.stringify(s));
 }
 
 /** Back to the porch from the fire pit or the dock. */
 function comeInside(): void {
   if (!outside) return;
   outside = null;
+  if (harp?.isOpen()) harp.close(); // P-WORLDS.KG12
   closeGuide();
   scene?.goOut(null);
 }
@@ -1152,6 +1215,7 @@ function onKey(e: KeyboardEvent): void {
     e.preventDefault(); e.stopPropagation();
     if (frames?.escape()) return; // P-WORLDS.KG5: the frame dialog
     if (music?.escape()) return; // P-WORLDS.KG7: the music dialog (the music keeps playing)
+    if (harp?.escape()) return; // P-WORLDS.KG12: stop the playing, then close the harmonica
     if (reveal?.isOpen()) { reveal.close(); return; } // P-WORLDS.KG11: the reveal card, the groom dialogs, the tiers
     if (groomReview?.escape() || groomOffer?.escape() || tiers?.escape()) return;
     if (lureBench?.escape() || rodCraft?.escape() || rack?.escape()) return; // P-WORLDS.KG10: a step back, then the dialog
@@ -1290,6 +1354,7 @@ export function openKgw(): void {
   save = parseSave(uiPrefs.getItem(SAVE_KEY));
   tackle = parseTackle(uiPrefs.getItem(TACKLE_KEY)); // P-WORLDS.KG10
   points = parsePoints(uiPrefs.getItem(POINTS_KEY)); // P-WORLDS.KG11
+  harpSave = parseHarmonica(uiPrefs.getItem(HARMONICA_KEY)); // P-WORLDS.KG12
   tiers?.paint();
   // a groom still running gets its pill back; one that finished while the world was closed offers its finds
   void bridge.kgwGroomActive().then((v) => {
@@ -1349,6 +1414,8 @@ export function openKgw(): void {
     tiers: () => tiers?.probe() ?? null,
     groom: () => ({ hud: groomHud?.probe() ?? null, offer: !!groomOffer?.isOpen(), review: groomReview?.probe() ?? null, reveal: !!reveal?.isOpen() }),
     climb: () => scene?.probe().climb ?? null,
+    // P-WORLDS.KG12 (ADR-0717): the harmonica panel, its save, and the scene's harmonica and camera
+    harp: () => ({ ui: harp?.probe() ?? null, save: harpSave, scene: scene?.probe().harmonica ?? null }),
     // the sample grove only: a points boost, so a demo can show a tier-up without hours of play
     addPoints: (n: number) => { earn({ kind: "groom-accepted", count: Math.max(1, Math.min(20, Math.floor(n / 5))) }, `demo:${Date.now()}`); return points.points; },
     // the sample grove only: find every old note at once, so a demo reaches the Leviathan lure without hours of play
@@ -1373,6 +1440,7 @@ export function closeKgw(): void {
   // P-WORLDS.KG11: the groom keeps running on the engine (the pill re-attaches on reopen)
   reveal?.close(); groomOffer?.close(); groomReview?.close(); tiers?.close(); groomHud?.detach(); climbKeys.up = climbKeys.down = false;
   uiPrefs.setItem(POINTS_KEY, JSON.stringify(points));
+  harp?.close(); pendingForged = null; // P-WORLDS.KG12
   window.clearTimeout(saveTimer);
   uiPrefs.setItem(SAVE_KEY, JSON.stringify(save));
   window.removeEventListener("keydown", onKey, true);

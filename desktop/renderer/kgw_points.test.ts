@@ -119,6 +119,22 @@ describe("award", () => {
     expect(b.pts).toBe(10);
   });
 
+  test("harmonica: 40 first, 10 for a later run at 90%+, 0 below", () => {
+    expect(pointsFor({ kind: "harmonica", acc: 0.95, first: true })).toEqual({ pts: 40, label: "Mastered a song" });
+    expect(pointsFor({ kind: "harmonica", acc: 0.9, first: false })).toEqual({ pts: 10, label: "Played a song well" });
+    expect(pointsFor({ kind: "harmonica", acc: 0.89, first: false }).pts).toBe(0);
+    expect(pointsFor({ kind: "harmonica", acc: Number.NaN, first: false }).pts).toBe(0);
+  });
+
+  test("a harmonica run below 90% does not burn its key", () => {
+    const a = award(fresh(), { kind: "harmonica", acc: 0.5, first: false }, "harmonica:song1:1", 1);
+    expect(a.pts).toBe(0);
+    expect(a.save.seen).toEqual([]);
+    const b = award(a.save, { kind: "harmonica", acc: 0.92, first: true }, "harmonica:song1:1", 2);
+    expect(b.pts).toBe(40);
+    expect(b.label).toBe("Mastered a song");
+  });
+
   test("seen keeps the newest 4000 keys, the log the newest 50", () => {
     let s = fresh();
     for (let i = 0; i < SEEN_MAX + 25; i++) s = award(s, { kind: "catch", rarity: "common", monster: false, first: false }, `k${i}`, i).save;

@@ -10692,3 +10692,154 @@ textarea.kgw-draft-in{resize:vertical;min-height:56px}
   .kgw-points-bar>i{transition:none}
   .kgw-tiers-up{animation-name:kgw-tiers-fade;animation-duration:.3s;animation-timing-function:ease-out}
 }
+
+/* P-WORLDS.KG12 (ADR-0717): the harmonica by the campfire */
+/* Copyright (c) 2026 TechLead 187 LLC
+   SPDX-License-Identifier: BUSL-1.1 */
+
+/* desktop/renderer/kgw_harmonica.css - P-WORLDS.KG12 (ADR-0717): the harmonica panel (kgw_harmonica_ui.ts). A bottom
+   panel over the world on the fishing panel's glass, no taller than about 46% of the stage so the face close-up above
+   stays in view: the left column (lists, lessons, the song form) scrolls inside, the right column holds the lesson lane
+   and the harmonica facing the user (an SVG). Zoomed away it shrinks to a mini bar. Every label stays on one line and
+   ellipsizes (invariant 11); prose is a block paragraph. Blow is blue, draw is amber. The centered panel uses
+   `translate`, not `transform`, so the shared rise animation does not knock it off center. */
+.kgw-stage:has(.kgw-harp) .kgw-guide,.kgw-stage:has(.kgw-harp) .kgw-prompt{visibility:hidden}
+.kgw-harp{--harp-blow:#5aa9ff;--harp-blow-rgb:90 169 255;position:absolute;left:50%;bottom:44px;z-index:6;translate:-50% 0;
+  width:min(980px,calc(100% - 28px));max-height:46%;min-height:0;display:flex;flex-direction:column;gap:8px;padding:10px 12px;
+  color:var(--txt);outline:none;overflow:hidden;background:color-mix(in srgb,var(--bg-1) 90%,transparent);
+  border:1px solid rgb(var(--amber-rgb) / .35);border-radius:14px;box-shadow:0 18px 48px rgb(0 0 0 / .45);backdrop-filter:blur(10px);
+  animation:rise 220ms var(--ease-out)}
+.kgw-harp [hidden]{display:none !important}
+
+/* the header: a little harmonica, the title, what is going on, the close button */
+.kgw-harp-h{flex:none;display:flex;align-items:center;gap:8px;min-width:0}
+.kgw-harp-mark{flex:none;width:22px;height:9px;border-radius:3px;
+  background:repeating-linear-gradient(90deg,transparent 0 2px,#1b130d 2px 3.4px) center / 18px 3px no-repeat,linear-gradient(#e7eaee,#9aa1ab);
+  box-shadow:0 0 0 1px rgb(0 0 0 / .35)}
+.kgw-harp-title{flex:none;font-size:14px;white-space:nowrap}
+.kgw-harp-sub{flex:1 1 auto;min-width:0;font-size:11px;color:var(--txt-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+/* the tabs: the frame dialog's tab look */
+.kgw-harp-tabs{flex:none;display:flex;gap:4px;border-bottom:1px solid var(--line)}
+.kgw-harp-tab{min-width:0;max-width:200px;padding:5px 12px;border:0;border-bottom:2px solid transparent;background:transparent;color:var(--txt-2);
+  font:inherit;font-size:12.5px;font-weight:600;cursor:pointer}
+.kgw-harp-tab span{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.kgw-harp-tab[aria-selected="true"]{color:var(--txt);border-bottom-color:var(--amber)}
+.kgw-harp-tab:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+
+/* two columns on a wide stage: the pane scrolls, the harmonica keeps its size */
+.kgw-harp-grid{flex:1 1 auto;min-height:0;display:grid;grid-template-columns:minmax(280px,1fr) minmax(300px,1.15fr);
+  grid-template-rows:minmax(0,1fr);gap:12px}
+.kgw-harp-pane{min-width:0;min-height:0;overflow:auto;display:flex;flex-direction:column;gap:8px;padding-right:4px}
+.kgw-harp-stage{justify-self:center;width:100%;max-width:500px;min-width:0;min-height:0;display:flex;flex-direction:column;justify-content:flex-end;gap:2px;overflow:hidden}
+@media (max-width:900px){
+  .kgw-harp{max-height:58%}
+  .kgw-harp-grid{grid-template-columns:minmax(0,1fr);grid-template-rows:none;overflow:auto}
+  .kgw-harp-pane{overflow:visible;padding-right:0}
+  .kgw-harp-stage{order:-1}
+}
+
+/* rows of controls: every child is one element; buttons and chips keep their label on one line */
+.kgw-harp-row{flex:none;display:flex;flex-wrap:wrap;align-items:center;gap:6px;min-width:0}
+.kgw-harp-group{display:inline-flex;flex-wrap:wrap;align-items:center;gap:6px;min-width:0}
+.kgw-harp .btn-mini{display:inline-flex;align-items:center;gap:6px;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.kgw-harp .btn-mini span{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.kgw-harp .btn-mini:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.kgw-harp .btn-mini[aria-pressed="true"]{border-color:rgb(var(--amber-rgb) / .7)}
+.kgw-harp-chip{display:inline-flex;align-items:center;min-width:0;max-width:100%;padding:4px 10px;border-radius:999px;border:1px solid var(--line);
+  background:var(--bg-2);color:var(--txt-2);font:inherit;font-size:11.5px;font-weight:600;cursor:pointer}
+.kgw-harp-chip span{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.kgw-harp-chip[aria-checked="true"]{color:var(--txt);border-color:rgb(var(--amber-rgb) / .7);background:rgb(var(--amber-rgb) / .14)}
+.kgw-harp-chip:disabled{opacity:.45;cursor:default}
+.kgw-harp-chip:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+
+/* the song lists: a row is the title (it takes the space and ellipsizes), a Mastered badge and the credit */
+.kgw-harp-songs{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:2px}
+.kgw-harp-song{display:flex;align-items:center;gap:8px;width:100%;min-width:0;padding:5px 8px;border:1px solid transparent;border-radius:8px;
+  background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer}
+.kgw-harp-song:hover{background:rgb(255 255 255 / .05)}
+.kgw-harp-song[aria-current="true"]{background:rgb(var(--amber-rgb) / .12);border-color:rgb(var(--amber-rgb) / .45)}
+.kgw-harp-song:disabled{opacity:.45;cursor:default}
+.kgw-harp-song:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+.kgw-harp-song-t{flex:1 1 auto;min-width:0;font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.kgw-harp-song-c{flex:0 1 auto;min-width:0;max-width:45%;font-size:11px;color:var(--txt-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.kgw-harp-badge{flex:none;padding:1px 6px;border-radius:999px;font-size:10px;font-weight:700;white-space:nowrap;
+  color:var(--amber-txt,var(--amber));background:rgb(var(--amber-rgb) / .16)}
+
+/* text: one-line cues, block paragraphs for help */
+.kgw-harp-line{display:block;margin:0;font-size:13px;font-weight:600;line-height:1.45;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.kgw-harp-help{display:block;margin:0;font-size:11.5px;line-height:1.45;color:var(--txt-3)}
+.kgw-harp-err{display:block;margin:0;font-size:11.5px;line-height:1.45;color:var(--red-txt,var(--red))}
+
+/* the lesson's live numbers and its cue */
+.kgw-harp-stats{flex:none;display:flex;flex-wrap:wrap;align-items:center;gap:4px 14px;min-width:0}
+.kgw-harp-stat{flex:none;font-size:12px;font-variant-numeric:tabular-nums;white-space:nowrap;color:var(--txt-2)}
+.kgw-harp-stat b{color:var(--txt)}
+.kgw-harp-cue{flex:1 1 100%;min-width:0;font-size:12.5px;font-weight:600;color:var(--amber-txt,var(--amber));white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+/* the result card */
+.kgw-harp-result{flex:none;display:flex;flex-direction:column;gap:6px;padding:10px 12px;border-radius:10px;
+  background:var(--bg-2);border:1px solid var(--line);animation:rise 220ms var(--ease-out)}
+.kgw-harp-result.good{border-color:rgb(var(--amber-rgb) / .7);box-shadow:0 0 22px rgb(var(--amber-rgb) / .22)}
+.kgw-harp-result-h{display:block;font-size:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.kgw-harp-result.good .kgw-harp-result-h{color:var(--amber-txt,var(--amber))}
+
+/* add your own song */
+.kgw-harp-add{flex:none;display:flex;flex-direction:column;gap:6px;padding:8px 10px;border-radius:10px;border:1px dashed var(--line)}
+.kgw-harp-field{display:flex;flex-direction:column;gap:4px;flex:1 1 200px;min-width:0}
+.kgw-harp-field.wide{flex:none;width:100%}
+.kgw-harp-field>span{display:block;font-size:11px;font-weight:600;color:var(--txt-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.kgw-harp-in{display:block;width:100%;box-sizing:border-box;padding:5px 8px;border-radius:8px;border:1px solid var(--line);background:var(--bg-2);
+  color:var(--txt);font:inherit;font-size:12.5px}
+textarea.kgw-harp-in{resize:vertical;min-height:44px;font-family:var(--mono);font-size:12px}
+.kgw-harp-in:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.kgw-harp-in:disabled{opacity:.6}
+
+/* the lesson lane: notes glide down to the top of their hole (left set per hole, top per frame) */
+.kgw-harp-lane{position:relative;flex:1 1 96px;min-height:72px;max-height:130px;overflow:hidden;border-radius:10px 10px 0 0;
+  background:linear-gradient(to bottom,transparent,rgb(255 255 255 / .05));box-shadow:inset 0 -2px 0 rgb(255 255 255 / .12);
+  transition:box-shadow 120ms linear}
+.kgw-harp-lane[data-flash="hit"]{box-shadow:inset 0 -3px 0 rgb(var(--green-rgb) / .9)}
+.kgw-harp-lane[data-flash="miss"]{box-shadow:inset 0 -3px 0 rgb(var(--red-rgb) / .9)}
+.kgw-harp-note{position:absolute;top:0;left:0;translate:-50% -100%;display:grid;grid-template-columns:auto auto;justify-content:center;
+  align-items:baseline;column-gap:2px;width:40px;padding:2px 0 3px;border-radius:8px;border:1px solid;line-height:1.1;
+  font-variant-numeric:tabular-nums;pointer-events:none;white-space:nowrap}
+.kgw-harp-note[data-breath="blow"]{color:#d6eaff;background:rgb(var(--harp-blow-rgb) / .24);border-color:rgb(var(--harp-blow-rgb) / .75)}
+.kgw-harp-note[data-breath="draw"]{color:var(--amber-txt,var(--amber));background:rgb(var(--amber-rgb) / .2);border-color:rgb(var(--amber-rgb) / .75)}
+.kgw-harp-arrow{font-size:13px}
+.kgw-harp-key{font:700 13px/1.1 var(--mono)}
+.kgw-harp-nname{grid-column:1 / -1;text-align:center;font-size:9.5px;opacity:.85}
+.kgw-harp-note.now{animation:kgw-harp-pulse 800ms ease-in-out infinite;box-shadow:0 0 12px currentColor}
+.kgw-harp.still .kgw-harp-note.now{animation:none;outline:2px solid currentColor;outline-offset:1px}
+@keyframes kgw-harp-pulse{0%,100%{transform:scale(1)}50%{transform:scale(1.12)}}
+@media (prefers-reduced-motion:reduce){.kgw-harp-note.now{animation:none}}
+
+/* the harmonica facing the user */
+.kgw-harp-svg{flex:none;display:block;width:100%;height:auto;touch-action:none;user-select:none;-webkit-user-select:none}
+.kgw-harp-plate{fill:#c4cad2;stroke:#7f8792;stroke-width:1.5}
+.kgw-harp-band{fill:#98a0aa}
+.kgw-harp-comb{fill:#5a3d26;stroke:#2e1f13;stroke-width:1.5}
+.kgw-harp-hole{fill:#120c08;stroke:#2e1f13;stroke-width:1;transition:fill 80ms linear}
+.kgw-harp-svg text{text-anchor:middle;pointer-events:none}
+.kgw-harp-num{font:700 12px/1 var(--mono);fill:#4b525c}
+.kgw-harp-nn{font:700 10.5px/1 var(--mono);fill:#1d2733;opacity:0}
+.kgw-harp-hg:hover .kgw-harp-num{opacity:0}
+.kgw-harp-hg:hover .kgw-harp-nn{opacity:1}
+.kgw-harp-kb,.kgw-harp-kd,.kgw-harp-legend{font:700 13px/1 var(--mono)}
+.kgw-harp-kb,.kgw-harp-legend.b{fill:rgb(var(--harp-blow-rgb) / .85)}
+.kgw-harp-kd,.kgw-harp-legend.d{fill:var(--amber)}
+.kgw-harp-legend{text-anchor:start}
+.kgw-harp-hit{fill:transparent;pointer-events:all;cursor:pointer}
+.kgw-harp-hit:hover{fill:rgb(255 255 255 / .07)}
+.kgw-harp-hg[data-lit="blow"] .kgw-harp-hole{fill:var(--harp-blow);filter:drop-shadow(0 0 6px var(--harp-blow))}
+.kgw-harp-hg[data-lit="draw"] .kgw-harp-hole{fill:var(--amber);filter:drop-shadow(0 0 6px var(--amber))}
+.kgw-harp-hg[data-lit="blow"] .kgw-harp-kb{fill:#fff}
+.kgw-harp-hg[data-lit="draw"] .kgw-harp-kd{fill:#fff}
+.kgw-harp-keys{flex:none;display:block;margin:0;font-size:10.5px;color:var(--txt-4,var(--txt-3));white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+/* zoomed away: a mini bar with the song, Stop (or Play all) and Zoom in */
+.kgw-harp.mini{width:min(460px,calc(100% - 28px));padding:8px 10px}
+.kgw-harp.mini .kgw-harp-h{display:none}
+.kgw-harp-mini{display:flex;align-items:center;gap:8px;min-width:0}
+.kgw-harp-mini-t{flex:1 1 auto;min-width:0;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.kgw-harp-mini .btn-mini{flex:none}

@@ -2034,6 +2034,12 @@ demo-P-WORLDS.KG11: ## P-WORLDS.KG11 (ADR-0716): every forged lure or rod offers
 	node --check desktop/scripts/demo_p_worlds_kg11.mjs
 	@if [ "$$LUCID_DEMO_ISOLATED" = "1" ] && { [ -n "$$LUCID_DEMO_CDP_URL" ] || [ -n "$$LUCID_DEMO_BROWSER_URL" ]; } && [ -n "$$LUCID_DEMO_URL" ]; then node desktop/scripts/demo_p_worlds_kg11.mjs; else echo "demo-P-WORLDS.KG11: set LUCID_DEMO_ISOLATED=1, LUCID_DEMO_BROWSER_URL (or LUCID_DEMO_CDP_URL) and LUCID_DEMO_URL to run the real-UI proof"; fi
 
+.PHONY: demo-P-WORLDS.KG12
+demo-P-WORLDS.KG12: ## P-WORLDS.KG12 (ADR-0717): the harmonica by the campfire: a face close-up of any avatar playing, Listen (public-domain country and folk, and pop culture classics; Zoom away while it plays), free play on the keyboard, lessons with notes gliding to the holes and a reward at 90%. QA engine: bun desktop/scripts/fleet_demo/start_qa_fleet.mjs 7881; then node desktop/scripts/demo_p_worlds_kg12.mjs
+	$(BUN) test $(TEST_IGNORES) desktop/renderer/kgw_harmonica.test.ts desktop/renderer/kgw_harmonica_audio.test.ts desktop/renderer/kgw_harmonica_mesh.test.ts desktop/renderer/kgw_points.test.ts harness/adr_numbering.test.ts
+	node --check desktop/scripts/demo_p_worlds_kg12.mjs
+	@if [ "$$LUCID_DEMO_ISOLATED" = "1" ] && { [ -n "$$LUCID_DEMO_CDP_URL" ] || [ -n "$$LUCID_DEMO_BROWSER_URL" ]; } && [ -n "$$LUCID_DEMO_URL" ]; then node desktop/scripts/demo_p_worlds_kg12.mjs; else echo "demo-P-WORLDS.KG12: set LUCID_DEMO_ISOLATED=1, LUCID_DEMO_BROWSER_URL (or LUCID_DEMO_CDP_URL) and LUCID_DEMO_URL to run the real-UI proof"; fi
+
 .PHONY: demo-P-WORLDS.HEAL1
 demo-P-WORLDS.HEAL1: ## P-WORLDS.HEAL1 (ADR-0662): purchased worlds and store plugins survive upgrades and glitches: an install ledger outside plugins/ plus a signed backup per package; at engine start (and GET /api/plugins/health, POST /api/plugins/restore) a missing or damaged install is moved to plugins-quarantine and reinstalled from its backup through every install gate (a tampered backup is refused); what is still missing reinstalls from the store when the account owns it, else the user is told how to restore it
 	$(BUN) test $(TEST_IGNORES) desktop/plugins/restore.test.ts desktop/plugins/install.test.ts desktop/plugins/runtime.test.ts desktop/renderer/plugin_restore.test.ts desktop/renderer/plugins_flyout.test.ts desktop/renderer/viz_worlds.test.ts

@@ -33,6 +33,12 @@
 // behind and above, the next segment and node glow, and the tree's treasures and tackle caches show at their leaves
 // (sparkling with the climb-sense perk) until they are collected.
 //
+// P-WORLDS.KG12 (ADR-0717): the harmonica by the campfire. harmonica() puts kgw_harmonica_mesh's harmonica at the
+// seated avatar's mouth (placed from the figure itself, measured in its seated pose by harmonicaFit, so it fits every
+// avatar type and size), holes to the lips; harpNote() slides it so the played hole is at the mouth with a breath
+// pulse; faceCam() flies to a close-up of the face (the fire's warmth on it while lit), back to the seat's view, or
+// into a slow wide sweep around the fire while the agent plays. All of it ends when the avatar leaves the fire.
+//
 // Resource contract (Visualize's, ADR-0522): a DPR-capped canvas sized by a ResizeObserver, a frame loop that parks
 // while the page is hidden, and destroy() frees every geometry, material, texture, render target and the context.
 
@@ -53,6 +59,8 @@ import { cacheGeometry, RACK_LEAN, rackSlot, rodGeometry } from "./kgw_tackle_me
 import {
   climbChoices, climbGraph, climbHeight, climbPos, climbStep, startClimb, tackleCaches, type ClimbEvent, type ClimbGraph, type ClimbInput, type ClimbState,
 } from "./kgw_climb.ts"; // P-WORLDS.KG11 (ADR-0716)
+import type { HarpNote } from "./kgw_harmonica.ts"; // P-WORLDS.KG12 (ADR-0717)
+import { harmonicaFit, harmonicaGeometry, holeX, type HarmonicaFit } from "./kgw_harmonica_mesh.ts";
 import { buildGators } from "./kgw_gators.ts";
 import { nearestStation, type KgwStationId } from "./kgw_interact.ts";
 import {
@@ -69,6 +77,8 @@ import type { MiniActivity } from "./viz_mini_look.ts";
 
 /** P-WORLDS.KG7: the Grove's spots outside the cabin. */
 export type KgwOutdoorSpot = "fire" | "fish";
+/** P-WORLDS.KG12: the cameras around the harmonica player (faceCam). */
+export type KgwHarpCam = "face" | "fire" | "orbit";
 
 /** The flora (bark, leaf cards, grass) a cabin style grows: the island's tropical green is Florida's. */
 const floraStyle = (s: KgwCabinStyle): "florida" | "ozarks" => (s === "ozarks" ? "ozarks" : "florida");
@@ -185,6 +195,15 @@ export interface KgwSceneHandle {
   setCaches(found: ReadonlySet<string>): void;
   /** The climb-sense perk: the climbed tree's treasures and caches sparkle. */
   climbSense(on: boolean): void;
+  /** P-WORLDS.KG12 (ADR-0717): the avatar holds the harmonica at its mouth while seated by the fire (ignored elsewhere;
+   *  hidden again when it leaves the fire, on goOut(null), a mode change or destroy). */
+  harmonica(on: boolean): void;
+  /** The harmonica slides so the played hole is at the mouth, with a breath pulse (a slight lean in on a blow and back
+   *  on a draw, a tiny bob, the figure's intensity) scaled by `breath01` (default 1); null rests. */
+  harpNote(n: HarpNote | null, breath01?: number): void;
+  /** "face": a close-up of the face and the harmonica from in front, slightly below eye level; "fire": back to the
+   *  fire seat's view; "orbit": a slow wide sweep around the fire (6 m out, 2.5 m up). Only while seated by the fire. */
+  faceCam(mode: KgwHarpCam): void;
   /** Read-only, for the demo probe: screen points of leaves, eggs, the chest, the avatar, placed items. */
   probe(): KgwProbe;
   resize(): void;
@@ -234,6 +253,9 @@ export interface KgwProbe {
   /** P-WORLDS.KG11: the climb in progress: the segment, how far along it, the height above the ground, where up goes
    *  next and the chosen one. */
   climb: { tree: number; from: string; to: string; t: number; height: number; choices: string[]; choice: number } | null;
+  /** P-WORLDS.KG12: the harmonica held, the camera around it (null: none of them), the hole played last (null: a
+   *  rest or nothing yet) and whether a camera flight is still under way (a still taken then is mid-move). */
+  harmonica: { on: boolean; cam: KgwHarpCam | null; hole: number | null; flying: boolean };
   placed: { uid: string; x: number; y: number; z: number }[];
   quality: { tier: PerfTier; reflector: boolean; bloom: boolean; pixelRatio: number };
 }
@@ -1067,6 +1089,16 @@ void main() {
   const climbIn: ClimbInput = { up: false, down: false, left: false, right: false };
   let climbSenseOn = false;
   let cachesFound: ReadonlySet<string> = new Set();
+  // P-WORLDS.KG12 (ADR-0717): the harmonica and its cameras. `fit` is the figure measured in its seated pose
+  // (harmonicaFit, every half second while it matters), `standH` its standing height (measured once per avatar), `at`
+  // the smoothed harmonica point at the mouth in the figure's frame; `ctl` while the close-up's camera limits apply.
+  const harp = {
+    on: false, cam: null as KgwHarpCam | null, hole: null as number | null,
+    slide: 0, slideTo: 0, pulse: 0, dir: 1, warm: 0, orbitT: 0, orbitA: 0, orbitSwing: 0, fitIn: 0, ctl: false,
+    fit: null as HarmonicaFit | null, standH: 0, at: new THREE.Vector3(), atSet: false,
+  };
+  let harpMesh: THREE.Mesh | null = null;
+  let harpLight: THREE.PointLight | null = null;
   const placeAvatar = (): void => {
     if (!avatar) return;
     if (outdoor) {
@@ -1679,6 +1711,7 @@ void main() {
     mode = next;
     focused = null;
     endClimb(); // P-WORLDS.KG11
+    harpOff(); // P-WORLDS.KG12
     outdoor = null; // P-WORLDS.KG7: a mode change brings the avatar home
     cabin.setCutaway(next === "cabin");
     if (next === "cabin") {
@@ -2119,6 +2152,218 @@ void main() {
     for (const e of r.ev) ev.onClimb?.(e, r.at); // last: a handler may end the climb
   }
 
+  // ---- P-WORLDS.KG12 (ADR-0717): the harmonica by the campfire
+  // The harmonica is a scene mesh placed every frame at the seated avatar's mouth (harmonicaFit's point, smoothed),
+  // turned with the avatar's yaw so the holes face the lips and hole 1 is on the player's left. harpNote slides it
+  // along its length so the played hole is at the mouth and starts a breath pulse: the figure leans in on a blow and
+  // back on a draw by a hair (its group pitched about its seat), the harmonica bobs, the figure's intensity lifts. The
+  // cameras: "face" flies in front of the face, framing the head and shoulders with the mouth 30% down the stage (the
+  // harmonica panel covers its lower part; the target then keeps to the face while the user's angle stays, and a small
+  // warm light follows the fire's heat on it), "fire" back to the seat's view, "orbit" a slow pendulum sweep 6 m out
+  // and 2.5 m up, side-on to the player so it and the fire stand side by side (from behind the player the flames sit
+  // right behind it and it reads as sitting in them), on whichever side keeps clear of the house.
+  const HARP_SEAT_R = 3.2; // the seats are 2.1 m from the fire's middle
+  const ORBIT_R = 6, ORBIT_Y = 2.5, ORBIT_PERIOD = 80;
+  /** The face close-up: the mouth this far above the stage's middle in NDC (0.4: 30% down from the top). */
+  const MOUTH_NDC = 0.4;
+  const harpP = new THREE.Vector3(), harpQ = new THREE.Vector3(), harpR = new THREE.Vector3(); // reused every frame
+
+  /** Seated at the fire pit (the Grove, not climbing): the only place the harmonica and its cameras work. */
+  function atFire(): boolean {
+    return !!outdoor && !climb && mode === "grove" && Math.hypot(outdoor.x - FIRE_AT.x, outdoor.z - FIRE_AT.z) < HARP_SEAT_R;
+  }
+  /** The fire pit's lake-side seat facing the flames, with a camera three-quarter behind it (spot("fire")). */
+  function fireSeat(): { pos: Vec3; yaw: number; camera: { from: Vec3; to: Vec3 } } {
+    const seat = firePit.seats.reduce((a, b) => (b.z > a.z ? b : a), firePit.seats[0] ?? new THREE.Vector3(0, 0.45, 1.6));
+    const w = seat.clone().add(FIRE_AT);
+    const back = new THREE.Vector3(seat.x, 0, seat.z).normalize(), side = new THREE.Vector3(back.z, 0, -back.x);
+    // seated on the bench top; the camera three-quarter behind and to the side, so the flames are not hidden behind
+    // the sitter and the lit cabin is in the frame
+    const mid = w.clone().lerp(FIRE_AT, 0.45);
+    return {
+      pos: [w.x, Math.max(0, seat.y - 0.08), w.z], yaw: Math.atan2(-seat.x, -seat.z),
+      camera: { from: [w.x + back.x * 2.6 + side.x * 3.0, 2.3, w.z + back.z * 2.6 + side.z * 3.0], to: [mid.x, 0.75, mid.z] },
+    };
+  }
+  /** A point in the seated figure's frame (x its left, y up, z forward), the figure leaning forward by `tilt`, in the
+   *  world. */
+  function harpWorld(lx: number, ly: number, lz: number, tilt: number, out: THREE.Vector3): THREE.Vector3 {
+    const a = outdoor;
+    if (!a) return out.set(lx, ly, lz);
+    const c = Math.cos(tilt), s = Math.sin(tilt);
+    const y = ly * c - lz * s, z = ly * s + lz * c;
+    const cy = Math.cos(a.yaw), sy = Math.sin(a.yaw);
+    return out.set(a.x + lx * cy + z * sy, a.y + y, a.z - lx * sy + z * cy);
+  }
+  /** Measures the figure in its pose now (against its standing height); false when there is nothing to measure. */
+  function harpMeasure(): boolean {
+    if (!avatar) return false;
+    const f = harmonicaFit(avatar.group, harp.standH > 0 ? harp.standH : undefined);
+    if (!f) return false;
+    harp.fit = f;
+    if (!harp.atSet) { harp.at.set(f.x, f.mouthY, f.z); harp.atSet = true; }
+    return true;
+  }
+  /** The close-up comes nearer than the Grove's 3 m minimum and a little under the mouth's level; the mode's limits
+   *  come back once a flight away from it lands (a clamp mid-flight would jump the camera). */
+  function harpControls(face: boolean): void {
+    if (face === harp.ctl) return;
+    harp.ctl = face;
+    controls.minDistance = face ? 0.25 : 3;
+    controls.maxPolarAngle = face ? Math.PI * 0.56 : mode === "cabin" ? 1.15 : Math.PI * 0.47;
+  }
+  /** The face close-up, in front of the face (the avatar's forward, a little to its left): far enough that the stage
+   *  shows the whole head and the shoulders (6 face widths tall, or the mouth to the shoulders in the 22% of the stage
+   *  under the mouth that the panel leaves), from a little under the eyes, pitched down so the mouth lands MOUTH_NDC
+   *  above the stage's middle. */
+  function faceShot(pos: THREE.Vector3, target: THREE.Vector3): boolean {
+    const f = harp.fit;
+    if (!f || !harp.atSet) return false;
+    const tn = Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2);
+    const view = Math.max(6 * f.faceW, (f.mouthY - f.shoulderY) / 0.22);
+    const d = Math.min(1.6 * f.height, Math.max(0.25 * f.height, view / (2 * tn)));
+    const side = 0.22, camY = harp.at.y + 0.18 * f.faceW;
+    const pitch = Math.atan(MOUTH_NDC * tn) + Math.atan2(camY - harp.at.y, d);
+    harpWorld(harp.at.x + Math.sin(side) * d, camY, harp.at.z + Math.cos(side) * d, 0, pos);
+    harpWorld(harp.at.x, camY - d * Math.tan(pitch), harp.at.z, 0, target);
+    return true;
+  }
+  /** Where the orbit swings: square to the line from the fire to the player (either side), as wide as the house
+   *  allows (it never comes within 1.15 of the house's ellipse). */
+  function orbitPlan(): void {
+    const a = outdoor;
+    const seat = a ? Math.atan2(a.x - FIRE_AT.x, a.z - FIRE_AT.z) : 0;
+    // the widest clear swing wins, then the more clearance; with nothing clear, the clearest side stands still
+    let best = { a0: seat + Math.PI / 2, swing: 0, score: -Infinity };
+    for (const a0 of [seat + Math.PI / 2, seat - Math.PI / 2]) {
+      for (const swing of [0.7, 0.45, 0.2, 0]) {
+        let clear = Infinity;
+        for (let k = -4; k <= 4; k++) {
+          const ang = a0 + (swing * k) / 4;
+          clear = Math.min(clear, houseQ(FIRE_AT.x + Math.sin(ang) * ORBIT_R, FIRE_AT.z + Math.cos(ang) * ORBIT_R));
+        }
+        const ok = clear >= 1.15;
+        const score = (ok ? 10 + swing : 0) + 0.01 * Math.min(clear, 5);
+        if (score > best.score) best = { a0, swing: ok ? swing : 0, score };
+      }
+    }
+    harp.orbitA = best.a0;
+    harp.orbitSwing = best.swing;
+  }
+  /** The orbit at time `t`, looking between the fire and the player. */
+  function orbitShot(t: number, pos: THREE.Vector3, target: THREE.Vector3): void {
+    const a = harp.orbitA + harp.orbitSwing * Math.sin((TAU * t) / ORBIT_PERIOD);
+    pos.set(FIRE_AT.x + Math.sin(a) * ORBIT_R, ORBIT_Y, FIRE_AT.z + Math.cos(a) * ORBIT_R);
+    target.copy(FIRE_AT);
+    if (outdoor) target.lerp(harpR.set(outdoor.x, 0, outdoor.z), 0.5);
+    target.y = 0.8;
+  }
+  function ensureHarpMesh(): THREE.Mesh {
+    if (harpMesh) return harpMesh;
+    // group 0 the chrome covers, marks, screws and reed plates; group 1 the wooden comb
+    const metal = keepM(new THREE.MeshStandardMaterial({ vertexColors: true, metalness: 0.8, roughness: 0.3 }));
+    const wood = keepM(new THREE.MeshStandardMaterial({ vertexColors: true, metalness: 0, roughness: 0.62 }));
+    const m = new THREE.Mesh(keepG(harmonicaGeometry(init.tier)), [metal, wood]);
+    m.name = "kgw-harmonica";
+    m.visible = false;
+    scene.add(m);
+    harpMesh = m;
+    return m;
+  }
+  /** The fire's warmth on the face in the close-up (made once, at the first close-up; dark otherwise). */
+  function ensureHarpLight(): THREE.PointLight {
+    if (harpLight) return harpLight;
+    const l = new THREE.PointLight(0xff9a4a, 0, 2, 2);
+    l.name = "kgw-harmonica-warm";
+    scene.add(l);
+    harpLight = l;
+    return l;
+  }
+  /** Everything off: the harmonica hidden, no camera mode, the figure upright (the camera limits follow on landing). */
+  function harpOff(): void {
+    harp.on = false; harp.cam = null; harp.hole = null; harp.pulse = 0;
+    harp.fit = null; harp.atSet = false;
+    if (harpMesh) harpMesh.visible = false;
+    if (harpLight) harpLight.intensity = 0;
+    if (avatar) avatar.group.rotation.x = 0;
+  }
+  /** One frame: re-measure now and then, slide and pulse, place the harmonica and the warm light, keep the camera. */
+  function stepHarp(dt: number, t: number): void {
+    if (harp.ctl && harp.cam !== "face" && !fly.on) harpControls(false);
+    if (!harp.on && !harp.cam) return;
+    if (!avatar || !atFire()) { harpOff(); return; }
+    if (harp.on || harp.cam === "face") {
+      harp.fitIn -= dt;
+      if (harp.fitIn <= 0 || !harp.fit) { harp.fitIn = 0.5; harpMeasure(); }
+    }
+    const f = harp.fit;
+    if (f) harp.at.lerp(harpQ.set(f.x, f.mouthY, f.z), motion ? Math.min(1, dt * 6) : 1);
+    harp.pulse = motion ? harp.pulse * Math.exp(-dt / 0.3) : 0;
+    harp.slide += (harp.slideTo - harp.slide) * (motion ? Math.min(1, dt * 14) : 1);
+    const tilt = harp.on ? harp.dir * 0.022 * harp.pulse : 0;
+    avatar.group.rotation.order = "YXZ"; // the lean about the figure's own x, after its yaw
+    avatar.group.rotation.x = tilt;
+    if (harp.on && f) {
+      const m = ensureHarpMesh();
+      // the hole played sits at the mouth: the harmonica's x runs to the figure's right (it faces the figure)
+      harpWorld(harp.at.x + harp.slide * f.scale, harp.at.y + 0.0012 * f.scale * harp.pulse, harp.at.z, tilt, m.position);
+      m.rotation.set(-tilt, (outdoor?.yaw ?? 0) + Math.PI, 0, "YXZ");
+      m.scale.setScalar(f.scale);
+      m.visible = true;
+    } else if (harpMesh) harpMesh.visible = false;
+    const warmTo = firePit.lit ? 1 : 0;
+    harp.warm = motion ? harp.warm + (warmTo - harp.warm) * Math.min(1, dt / 0.8) : warmTo;
+    if (harp.cam === "face" && f) {
+      // in front of the face and below it, where the fire is (the avatar faces the flames), flickering with them
+      const l = ensureHarpLight(), fw = f.faceW;
+      const flick = motion ? 0.88 + 0.08 * Math.sin(t * 11.3) + 0.04 * Math.sin(t * 17.9 + 1.3) : 1;
+      harpWorld(harp.at.x, harp.at.y - fw, harp.at.z + 2.5 * fw, 0, l.position);
+      l.distance = 8 * fw;
+      l.intensity = 0.25 * harp.warm * flick * (fw / 0.12) ** 2;
+    } else if (harpLight) harpLight.intensity = 0;
+    if (fly.on || orbiting) return; // a flight or the user's own drag wins while it lasts
+    if (harp.cam === "face" && faceShot(harpP, harpQ)) {
+      // the target keeps to the face and the camera moves with it, so the user's angle stays; a distance far off the
+      // shot's (a zoom, a flight cut short) eases back to it
+      const k = Math.min(1, dt * 3);
+      const want = harpP.distanceTo(harpQ), now = camera.position.distanceTo(controls.target);
+      harpR.copy(harpQ).sub(controls.target).multiplyScalar(k);
+      controls.target.add(harpR);
+      camera.position.add(harpR);
+      if (now > 1.5 * want || now < 0.6 * want) camera.position.lerp(harpP, k);
+    } else if (harp.cam === "orbit") {
+      if (motion) harp.orbitT += dt;
+      orbitShot(harp.orbitT, harpP, harpQ);
+      const k = Math.min(1, dt * 1.5);
+      camera.position.lerp(harpP, k);
+      controls.target.lerp(harpQ, k);
+    }
+  }
+  function faceCamNow(m: KgwHarpCam): void {
+    if (!avatar || !atFire()) return;
+    if (m === "face") {
+      // measured now (from any camera, the orbit included), the shot from the fresh fit
+      harp.atSet = false;
+      if (!harpMeasure() || !faceShot(harpP, harpQ)) return;
+      harp.fitIn = 0.5;
+      ensureHarpLight();
+      harp.cam = "face";
+      harpControls(true);
+      flyTo(harpP, harpQ, 1.3);
+      return;
+    }
+    harp.cam = m;
+    if (m === "fire") {
+      const s = fireSeat();
+      flyTo(v3(s.camera.from), v3(s.camera.to), 1.2);
+      return;
+    }
+    harp.orbitT = 0;
+    orbitPlan();
+    orbitShot(0, harpP, harpQ);
+    flyTo(harpP, harpQ, 2.2);
+  }
+
   // ---- post
   let composer: EffectComposer | null = null;
   let bloom: UnrealBloomPass | null = null;
@@ -2227,6 +2472,7 @@ void main() {
     }
     stepClimb(dt, anim); // P-WORLDS.KG11: before the avatar's step, which then only places it
     stepAvatar(dt);
+    stepHarp(dt, t); // P-WORLDS.KG12: after the avatar is placed, before the controls
     if (spotsFor !== cabin) { spotsFor = cabin; spots = cabin.stations.map((s) => ({ id: s.id, x: s.stand.x, z: s.stand.z })); }
     avAt.x = av.x; avAt.z = av.z;
     const nowNear = mode === "cabin" ? nearestStation(avAt, spots) : null;
@@ -2560,6 +2806,7 @@ void main() {
     setAvatar(fig) {
       if (avatar) { scene.remove(avatar.group); avatar.dispose(); }
       avatar = fig;
+      harp.fit = null; harp.atSet = false; harp.standH = 0; // P-WORLDS.KG12: the new figure is measured afresh
       if (!fig) return;
       scene.add(fig.group);
       fig.setState("idle");
@@ -2567,6 +2814,8 @@ void main() {
       fig.setIntensity(0.25);
       av.moving = false;
       placeAvatar();
+      // its standing height, once (a fresh figure is in its rest pose); the harmonica's fit is measured seated
+      harp.standH = harmonicaFit(fig.group)?.height ?? 0;
     },
     setMode: setModeNow,
     mode: () => mode,
@@ -2665,18 +2914,7 @@ void main() {
     },
     frameSlots: () => cabin.frames.map((f) => ({ id: f.id, aspect: f.aspect, px: f.px })),
     spot(which) {
-      if (which === "fire") {
-        const seat = firePit.seats.reduce((a, b) => (b.z > a.z ? b : a), firePit.seats[0] ?? new THREE.Vector3(0, 0.45, 1.6));
-        const w = seat.clone().add(FIRE_AT);
-        const back = new THREE.Vector3(seat.x, 0, seat.z).normalize(), side = new THREE.Vector3(back.z, 0, -back.x);
-        // seated on the bench top; the camera three-quarter behind and to the side, so the flames are not hidden behind
-        // the sitter and the lit cabin is in the frame
-        const mid = w.clone().lerp(FIRE_AT, 0.45);
-        return {
-          pos: [w.x, Math.max(0, seat.y - 0.08), w.z], yaw: Math.atan2(-seat.x, -seat.z),
-          camera: { from: [w.x + back.x * 2.6 + side.x * 3.0, 2.3, w.z + back.z * 2.6 + side.z * 3.0], to: [mid.x, 0.75, mid.z] },
-        };
-      }
+      if (which === "fire") return fireSeat();
       if (islandStyle) { // KG6: the end of the pier into the bay
         const p = ISLAND.pier, z = p.z1 - 0.45, y = p.y + 0.03;
         return { pos: [p.x + 0.3, y, z], yaw: 0, camera: { from: [p.x - 1.6, y + 2.3, z - 3.6], to: [p.x + 0.6, ISLAND.seaY, z + 4] } };
@@ -2711,6 +2949,7 @@ void main() {
     goOut(at) {
       endClimb(); // P-WORLDS.KG11: going to the fire or the dock (or home) ends a climb
       if (!at) {
+        harpOff(); // P-WORLDS.KG12
         if (!outdoor) return;
         outdoor = null;
         avatarHome();
@@ -2723,8 +2962,36 @@ void main() {
       outdoor = { x: at.pos[0], y: at.pos[1], z: at.pos[2], yaw: at.yaw, act: at.act };
       avatar?.setState("working"); avatar?.setActivity(at.act); avatar?.setIntensity(0.3);
       placeAvatar();
+      if (!atFire()) harpOff(); // P-WORLDS.KG12: the harmonica stays only by the fire
       if (at.camera) flyTo(v3(at.camera.from), v3(at.camera.to), 1.4);
     },
+    harmonica(on) { // P-WORLDS.KG12 (ADR-0717)
+      if (!on) {
+        if (!harp.on) return;
+        harp.on = false; harp.hole = null; harp.pulse = 0;
+        if (harpMesh) harpMesh.visible = false;
+        if (avatar) { avatar.group.rotation.x = 0; avatar.setIntensity(0.3); }
+        return;
+      }
+      if (harp.on || !avatar || !atFire()) return;
+      harp.on = true; harp.hole = null; harp.pulse = 0; harp.slide = harp.slideTo = 0;
+      harp.fitIn = 0.5;
+      harpMeasure();
+      ensureHarpMesh();
+    },
+    harpNote(n, breath01) {
+      if (!harp.on) return;
+      if (!n) { harp.hole = null; avatar?.setIntensity(0.3); return; }
+      const hole = Math.round(n.hole);
+      if (!(hole >= 1 && hole <= 10)) return;
+      const b = typeof breath01 === "number" && Number.isFinite(breath01) ? Math.min(1, Math.max(0, breath01)) : 1;
+      harp.hole = hole;
+      harp.slideTo = holeX(hole);
+      harp.dir = n.breath === "draw" ? -1 : 1;
+      harp.pulse = motion ? Math.max(harp.pulse, b) : 0;
+      avatar?.setIntensity(0.3 + 0.35 * b);
+    },
+    faceCam: faceCamNow,
     setLoad(level) {
       if (level === loadLevel) return;
       loadLevel = level;
@@ -2815,6 +3082,7 @@ void main() {
           tree: climb.s.tree, from: climb.s.from, to: climb.s.to, t: climb.s.t, height: climbHeight(climb.g, climb.s),
           choices: [...climbChoices(climb.g, climb.s)], choice: climb.s.choice,
         } : null,
+        harmonica: { on: harp.on, cam: harp.cam, hole: harp.hole, flying: fly.on }, // P-WORLDS.KG12
         placed: [...placedObjs.entries()].map(([uid, p]) => ({ uid, x: p.at.x, y: p.at.y, z: p.at.z })),
         quality: { tier: init.tier, reflector: o.reflector > 0, bloom: !!composer, pixelRatio: renderer.getPixelRatio() },
       };
@@ -2831,6 +3099,9 @@ void main() {
       controls.dispose();
       cancelPlaceNow();
       endClimb(); // P-WORLDS.KG11
+      harpOff(); // P-WORLDS.KG12 (its geometry and materials go with the scene's below)
+      harpLight?.dispose();
+      harpLight = null;
       endBloom(); // P-WORLDS.KG4
       firePit.dispose(); // P-WORLDS.KG7 (its crackle's audio context closes with it)
       fishGfx.dispose();

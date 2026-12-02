@@ -23,6 +23,12 @@ function audio(): { ctx: AudioContext; out: GainNode } | null {
   return master ? { ctx, out: master } : null;
 }
 
+/** P-WORLDS.KG12 (ADR-0717): the shared context and master gain, for voices that live outside this file (the
+ *  harmonica); null on a page with no AudioContext. */
+export function soundContext(): { ctx: AudioContext; out: GainNode } | null {
+  return audio();
+}
+
 /** A struck partial: a sine at `freq` that rises in a few ms and rings down over `decay` seconds. */
 function partial(a: { ctx: AudioContext; out: GainNode }, at: number, freq: number, level: number, decay: number): void {
   const o = a.ctx.createOscillator();
