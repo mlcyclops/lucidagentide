@@ -1648,6 +1648,8 @@ impl Console {
         v.extend(["approvals.approve", "admins.remove", "requests.cancel", "audit.export", "license.install"]);
         if self.is_fleet() {
             v.extend(["fleet.license.library", "account.key-record", "fleet.meet-ca.import"]);
+            // the Meet password accounts' own routes (console_accounts: the brand, IC-1 merge and export)
+            v.extend(crate::console_accounts::ROUTES.iter().filter(|r| r.stepup).map(|r| r.action));
         } else {
             v.extend(FLEET_LINK_ROUTES.iter().filter(|r| r.stepup).map(|r| r.action));
         }

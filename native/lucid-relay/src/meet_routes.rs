@@ -342,6 +342,15 @@ fn get_route(path: &str) -> Option<Route> {
             let who = c.who(false)?;
             c.relay.hub.pc_sso_asks(&c.q("session", ""), &who)
         },
+        // IC-1 5.2 and 5.6: the console reads the directory snapshot and the merge results
+        "/v1/admin/merge/directory" => |c: &mut Ctx| {
+            let who = c.who(false)?;
+            crate::meet_merge::get_directory(c.relay, &c.q("session", ""), &who, &c.q("org", ""), &c.q("provider", ""), &c.q("page", "1"))
+        },
+        "/v1/admin/merge/results" => |c: &mut Ctx| {
+            let who = c.who(false)?;
+            crate::meet_merge::get_results(c.relay, &c.q("session", ""), &who, &c.q("org", ""))
+        },
         "/v1/docs/history" => |c: &mut Ctx| {
             let who = c.who(false)?;
             let session = c.q("session", "");
@@ -909,7 +918,32 @@ fn post_route(path: &str) -> Option<Route> {
         "/v1/sso/c/hello" => |c: &mut Ctx| {
             let (who, b) = (c.who(false)?, c.body()?);
             let minimums = c.relay.minimums(&c.relay.release());
-            c.relay.hub.pc_sso_hello(&who, b.get("asks"), minimums)
+            let mut out = c.relay.hub.pc_sso_hello(&who, b.get("asks"), minimums)?;
+            // IC-1 5.6: the queued admin merge requests of providers registered to this service, each once
+            out.insert("merges".into(), crate::meet_merge::hand_requests(c.relay, &who));
+            Ok(out)
+        },
+        // IC-1 5.2 and 5.6
+        "/v1/sso/c/merge-directory" => |c: &mut Ctx| {
+            let (who, b) = (c.who(false)?, c.body_max(crate::meet_merge::DIRECTORY_BODY_MAX)?);
+            crate::meet_merge::post_directory(c.relay, &who, &b)
+        },
+        "/v1/sso/c/merge-result" => |c: &mut Ctx| {
+            let (who, b) = (c.who(false)?, c.body_max(crate::meet_merge::RESULT_BODY_MAX)?);
+            crate::meet_merge::post_result(c.relay, &who, &b)
+        },
+        "/v1/admin/merge/request" => |c: &mut Ctx| {
+            let (who, b) = (c.who(false)?, c.body_max(crate::meet_merge::REQUEST_BODY_MAX)?);
+            crate::meet_merge::post_request(c.relay, &who, &b)
+        },
+        // IC-1 3.8 and 8.2: forwarded to the signer with the admin device's certificate
+        "/v1/admin/unbind" => |c: &mut Ctx| {
+            let (who, b) = (c.who(false)?, c.body()?);
+            c.relay.ic_unbind(&pj::s(&b, "session"), &who, &b)
+        },
+        "/v1/admin/account-set" => |c: &mut Ctx| {
+            let (who, b) = (c.who(false)?, c.body_max(crate::meet_merge::REQUEST_BODY_MAX)?);
+            c.relay.ic_account_set(&pj::s(&b, "session"), &who, &b)
         },
         "/v1/sso/c/sign" => |c: &mut Ctx| {
             let (who, b) = (c.who(false)?, c.body()?);

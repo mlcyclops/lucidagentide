@@ -1163,6 +1163,18 @@ fn proof_ts(v: Option<&Value>) -> Value {
     pj::as_num(v).map(|x| Value::from(x.trunc() as i64)).unwrap_or(Value::Null)
 }
 
+/// IC-1 3.8: the words when `certs_pem` is not the two signing administrators' certificates.
+pub(crate) const UNBIND_TWO: &str = "an unbind names the two administrators' certificates";
+
+/// The signer's `sso_unbind` request `{unbind, certs_pem}` of a `/v1/admin/unbind` body: `unbind` an object and
+/// `certs_pem` exactly two nonempty certificates (400 otherwise).
+fn unbind_request(body: &Obj) -> R<Obj> {
+    let unbind = body.get("unbind").filter(|u| u.is_object()).cloned().ok_or_else(|| E::Bad("unbind must be an object".into()))?;
+    let certs = body.get("certs_pem").and_then(Value::as_array).filter(|c| c.len() == 2 && c.iter().all(|x| x.as_str().is_some_and(|s| !s.is_empty())));
+    let Some(certs) = certs else { return Err(E::Bad(UNBIND_TWO.into())) };
+    Ok(obj([("unbind", unbind), ("certs_pem", Value::Array(certs.clone()))]))
+}
+
 /// _pc_own_cert: the SSO service forwards only its own certificate.
 fn pc_own_cert(who: &Identity, body: &Obj) -> R<()> {
     if who.kind != "sso" {
@@ -1412,6 +1424,44 @@ impl Relay {
         Ok(answer)
     }
 
+    /// IC-1 3.8 `POST /v1/admin/unbind {session, unbind, certs_pem}` (an org admin's own person device; `certs_pem` the
+    /// two signing administrators' device certificates): the signer's `sso_unbind`; what it revoked is applied as an
+    /// admin's revoke is (sessions closed, devices told `crl`). Answers `{ok, state, principal, revoked}`.
+    pub fn ic_unbind(&self, session: &str, who: &Identity, body: &Obj) -> R<Obj> {
+        let org = body.get("unbind").and_then(|u| u.get("org")).and_then(Value::as_str).unwrap_or_default().to_string();
+        self.hub.pc_check_org_admin(session, who, &org)?;
+        if who.cert_pem.is_empty() || who.kind != "person" {
+            return m::forbidden("disconnect from one of your devices");
+        }
+        let request = unbind_request(body)?;
+        let answer = self.pc_call("sso_unbind", &request)?;
+        let principal = m::principal(request["unbind"].get("principal"));
+        let serials = self.pc_revoked(&answer, &principal);
+        log_info(&format!("sso_unbind org={org} principal={principal} certificates={} by={}", serials.len(), who.principal));
+        Ok(obj([
+            ("ok", Value::Bool(true)),
+            ("state", answer.get("state").cloned().unwrap_or(Value::Null)),
+            ("principal", Value::from(principal)),
+            ("revoked", Value::from(serials.len())),
+        ]))
+    }
+
+    /// IC-1 8.2 `POST /v1/admin/account-set {session, set, sig, cert_pem}`: an org admin's device (the console's)
+    /// forwards the signed account set to the signer's `account_set`; `cert_pem` must be the caller's own.
+    pub fn ic_account_set(&self, session: &str, who: &Identity, body: &Obj) -> R<Obj> {
+        let set = body.get("set").and_then(Value::as_object).cloned().ok_or_else(|| E::Bad("set must be an object".into()))?;
+        let org = pj::text_of(&set, "org");
+        self.hub.pc_check_org_admin(session, who, &org)?;
+        let bare = |s: &str| s.split_whitespace().collect::<String>();
+        if who.cert_pem.is_empty() || bare(&pj::s(body, "cert_pem")) != bare(&who.cert_pem) {
+            return m::forbidden(pc::NOT_YOURS);
+        }
+        let request = obj([("set", Value::Object(set)), ("sig", Value::from(pj::s(body, "sig"))), ("cert_pem", Value::from(who.cert_pem.clone()))]);
+        let answer = self.pc_call("account_set", &request)?;
+        log_info(&format!("account_set org={org} version={} by={}", m::kv_of(answer.get("version")), who.principal));
+        Ok(answer)
+    }
+
     /// `id_chain_pem`: the signer's intermediate (PEM) that issued the caller's certificate; "" when the root issued
     /// it directly.
     pub fn pc_chain_pem(&self, who: &Identity) -> String {
@@ -1655,6 +1705,20 @@ pub fn prune_superseded(state_dir: &Path, now_ms: i64) -> Vec<String> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// IC-1 3.8: `/v1/admin/unbind` forwards `unbind` with exactly the two administrators' certificates.
+    #[test]
+    fn ic1_an_unbind_carries_the_two_administrators_certificates() {
+        let unbind = json!({"v": 1, "org": "acme", "principal": "john@acme.example"});
+        let good = json!({"session": "s", "unbind": unbind.clone(), "certs_pem": ["PEM ann", "PEM bo"]});
+        let request = unbind_request(good.as_object().unwrap()).unwrap();
+        assert_eq!(Value::Object(request), json!({"unbind": unbind.clone(), "certs_pem": ["PEM ann", "PEM bo"]}));
+        for certs in [json!(null), json!(["PEM ann"]), json!(["PEM ann", ""]), json!(["a", "b", "c"]), json!("PEM ann")] {
+            let body = json!({"unbind": unbind.clone(), "certs_pem": certs.clone()});
+            assert_eq!(unbind_request(body.as_object().unwrap()).unwrap_err().message(), UNBIND_TWO, "{certs}");
+        }
+        assert_eq!(unbind_request(json!({"certs_pem": ["a", "b"]}).as_object().unwrap()).unwrap_err().message(), "unbind must be an object");
+    }
 
     #[test]
     fn download_tokens_match_meet_downloads() {

@@ -1,0 +1,318 @@
+{
+ "bytes": [
+  {
+   "bytes_hex": "000000186c756369642d6d6565742d6d657267652d686f6c642d76310000000768656c642d34320000000461636d650000000961757468656e74696b0000000e6361726f6c4061636d652e636f6d0000004035326334336130663565333337653365626339323163613235313564386431393431303031636461663564623737363432303234613165653965353733383766000000136361726f6c2e6469617a4061636d652e636f6d0000000800000000692f7d8000000008000000000000002a",
+   "fields": {
+    "held_seq": 42,
+    "id": "held-42",
+    "idp_email": "carol.diaz@acme.com",
+    "org": "acme",
+    "provider": "authentik",
+    "stop_principal": "carol@acme.com",
+    "subject": "52c43a0f5e337e3ebc921ca2515d8d1941001cdaf5db77642024a1ee9e57387f",
+    "until": 1764720000
+   },
+   "name": "hold"
+  }
+ ],
+ "cases": [
+  {
+   "ask": {
+    "held": {
+     "held_seq": 42,
+     "held_sig": "MEQCIE0lO20WwXARwPA3Gmc2H36/S4tsYolfPa8JuUG6mmLMAiA1SlwHjYRR2E3uppIMIDNBlLImjHTNCq0t+/orWeA02Q==",
+     "idp_email": "carol.diaz@acme.com",
+     "stop_principal": "carol@acme.com",
+     "until": 1764720000
+    },
+    "id": "held-42",
+    "kind": "sso_bind",
+    "org": "acme",
+    "principal": "carol@acme.com",
+    "provider": "authentik",
+    "source": "merge",
+    "subject": "52c43a0f5e337e3ebc921ca2515d8d1941001cdaf5db77642024a1ee9e57387f"
+   },
+   "cert_pem": "-----BEGIN CERTIFICATE-----\nMIICIzCCAcmgAwIBAgIQAmsmNF/neVfdexwOMO9sdzAKBggqhkjOPQQDAjAoMRYw\nFAYDVQQDDA1MdWNpZCBNZWV0IENBMQ4wDAYDVQQKDAVMdWNpZDAeFw0yNTEyMDEy\nMzU1MDBaFw0yNjAzMDIwMDAwMDBaMCkxFzAVBgNVBAMMDkx1Y2lkIE1lZXQgU1NP\nMQ4wDAYDVQQKDAVMdWNpZDBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABIMs3anb\nahXPtLd9RXfqmLQZ9dyrKYhXuLTMKKv7rUQvT/3R9khHzbNkd8hvXk1BWJNG1chB\nRZNo477+ET9ZImyjgdMwgdAwDAYDVR0TAQH/BAIwADAOBgNVHQ8BAf8EBAMCA4gw\nEwYDVR0lBAwwCgYIKwYBBQUHAwIwNgYDVR0RBC8wLYYSdXJuOmx1Y2lkLW1lZXQ6\nc3Nvhhd1cm46bHVjaWQtbWVldDpvcmc6YWNtZTAdBgNVHQ4EFgQUs0dREbQppUu/\nR4lJsUjgBc4pjcIwHwYDVR0jBBgwFoAU4PSmjL2+vAX9ySW3+bLlffqdX6QwIwYD\nVR0gBBwwGjAYBhZpgYXy0a7LkJqM6ZeqmfOW5azeLAECMAoGCCqGSM49BAMCA0gA\nMEUCIQCBzWonuv9oEzZ1fh2HgNaau5nAdtYk8CxRIfiEnYriYgIgA9Y3bds1RoH7\ndikpOSwT0GrMQkiZ8TcbZ/O/u9lh3NY=\n-----END CERTIFICATE-----\n",
+   "expect": true,
+   "name": "good",
+   "registry": [
+    {
+     "id": "authentik",
+     "iss": "https://auth.acme.com/application/o/lucid/",
+     "kind": "authentik",
+     "org": "acme",
+     "sso_serial": "26b26345fe77957dd7b1c0e30ef6c77"
+    },
+    {
+     "id": "okta",
+     "iss": "https://acme.okta.com/oauth2/default",
+     "kind": "okta",
+     "org": "acme",
+     "sso_serial": "26b26345fe77957dd7b1c0e30ef6c77"
+    }
+   ],
+   "serial": "26b26345fe77957dd7b1c0e30ef6c77"
+  },
+  {
+   "ask": {
+    "held": {
+     "held_seq": 42,
+     "held_sig": "MEYCIQCportTOyZUpyDtqKtiheJ6FgmnX8HYCj8z1H8T6w7dXgIhAO3RfWS9KM1qDvOstSiDC2XYliS5U7OlF5pzKR7X7dMP",
+     "idp_email": "carol.diaz@acme.com",
+     "stop_principal": "carol@acme.com",
+     "until": 1764720000
+    },
+    "id": "held-42",
+    "kind": "sso_bind",
+    "org": "acme",
+    "principal": "carol@acme.com",
+    "provider": "okta",
+    "source": "merge",
+    "subject": "52c43a0f5e337e3ebc921ca2515d8d1941001cdaf5db77642024a1ee9e57387f"
+   },
+   "cert_pem": "-----BEGIN CERTIFICATE-----\nMIICIzCCAcmgAwIBAgIQAmsmNF/neVfdexwOMO9sdzAKBggqhkjOPQQDAjAoMRYw\nFAYDVQQDDA1MdWNpZCBNZWV0IENBMQ4wDAYDVQQKDAVMdWNpZDAeFw0yNTEyMDEy\nMzU1MDBaFw0yNjAzMDIwMDAwMDBaMCkxFzAVBgNVBAMMDkx1Y2lkIE1lZXQgU1NP\nMQ4wDAYDVQQKDAVMdWNpZDBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABIMs3anb\nahXPtLd9RXfqmLQZ9dyrKYhXuLTMKKv7rUQvT/3R9khHzbNkd8hvXk1BWJNG1chB\nRZNo477+ET9ZImyjgdMwgdAwDAYDVR0TAQH/BAIwADAOBgNVHQ8BAf8EBAMCA4gw\nEwYDVR0lBAwwCgYIKwYBBQUHAwIwNgYDVR0RBC8wLYYSdXJuOmx1Y2lkLW1lZXQ6\nc3Nvhhd1cm46bHVjaWQtbWVldDpvcmc6YWNtZTAdBgNVHQ4EFgQUs0dREbQppUu/\nR4lJsUjgBc4pjcIwHwYDVR0jBBgwFoAU4PSmjL2+vAX9ySW3+bLlffqdX6QwIwYD\nVR0gBBwwGjAYBhZpgYXy0a7LkJqM6ZeqmfOW5azeLAECMAoGCCqGSM49BAMCA0gA\nMEUCIQCBzWonuv9oEzZ1fh2HgNaau5nAdtYk8CxRIfiEnYriYgIgA9Y3bds1RoH7\ndikpOSwT0GrMQkiZ8TcbZ/O/u9lh3NY=\n-----END CERTIFICATE-----\n",
+   "expect": false,
+   "name": "wrong_provider",
+   "registry": [
+    {
+     "id": "authentik",
+     "iss": "https://auth.acme.com/application/o/lucid/",
+     "kind": "authentik",
+     "org": "acme",
+     "sso_serial": "26b26345fe77957dd7b1c0e30ef6c77"
+    }
+   ],
+   "serial": "26b26345fe77957dd7b1c0e30ef6c77"
+  },
+  {
+   "ask": {
+    "held": {
+     "held_seq": 42,
+     "held_sig": "MEQCIE0lO20WwXARwPA3Gmc2H36/S4tsYolfPa8JuUG6mmLMAiA1SlwHjYRR2E3uppIMIDNBlLImjHTNCq0t+/orWeA02Q==",
+     "idp_email": "carol.diaz@acme.com",
+     "stop_principal": "carol@acme.com",
+     "until": 1764720000
+    },
+    "id": "held-42",
+    "kind": "sso_bind",
+    "org": "acme",
+    "principal": "carol@acme.com",
+    "provider": "authentik",
+    "source": "merge",
+    "subject": "52c43a0f5e337e3ebc921ca2515d8d1941001cdaf5db77642024a1ee9e57387f"
+   },
+   "cert_pem": "-----BEGIN CERTIFICATE-----\nMIICIjCCAcmgAwIBAgIQHDA/w/rFanjVCY151jmoTTAKBggqhkjOPQQDAjAoMRYw\nFAYDVQQDDA1MdWNpZCBNZWV0IENBMQ4wDAYDVQQKDAVMdWNpZDAeFw0yNTEyMDEy\nMzU1MDBaFw0yNjAzMDIwMDAwMDBaMCkxFzAVBgNVBAMMDkx1Y2lkIE1lZXQgU1NP\nMQ4wDAYDVQQKDAVMdWNpZDBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABOd6YDT9\nVq0WspCssEId5MWEjmYUn+z5TQVWeWQuK7h8nKc0alAhDiQ6p/iBEbQoZvUL6k83\nEjEnM8x2Jxqn5qejgdMwgdAwDAYDVR0TAQH/BAIwADAOBgNVHQ8BAf8EBAMCA4gw\nEwYDVR0lBAwwCgYIKwYBBQUHAwIwNgYDVR0RBC8wLYYSdXJuOmx1Y2lkLW1lZXQ6\nc3Nvhhd1cm46bHVjaWQtbWVldDpvcmc6YWNtZTAdBgNVHQ4EFgQUf8aOZ8yhe1P9\n+lx+srg9FXEB+JUwHwYDVR0jBBgwFoAU4PSmjL2+vAX9ySW3+bLlffqdX6QwIwYD\nVR0gBBwwGjAYBhZpgYXy0a7LkJqM6ZeqmfOW5azeLAECMAoGCCqGSM49BAMCA0cA\nMEQCIE+pwQUIpHJB9HEbIciFG64UUe+l6Qi3fTB55ov71z/HAiBwLNggVKsXMsEo\nfQyOaVQTu9Y58zmnracGw7nUr6HkpA==\n-----END CERTIFICATE-----\n",
+   "expect": false,
+   "name": "wrong_serial",
+   "registry": [
+    {
+     "id": "authentik",
+     "iss": "https://auth.acme.com/application/o/lucid/",
+     "kind": "authentik",
+     "org": "acme",
+     "sso_serial": "26b26345fe77957dd7b1c0e30ef6c77"
+    },
+    {
+     "id": "okta",
+     "iss": "https://acme.okta.com/oauth2/default",
+     "kind": "okta",
+     "org": "acme",
+     "sso_serial": "26b26345fe77957dd7b1c0e30ef6c77"
+    }
+   ],
+   "serial": "1c303fc3fac56a78d5098d79d639a84d"
+  },
+  {
+   "ask": {
+    "held": {
+     "held_seq": 43,
+     "held_sig": "MEQCIE0lO20WwXARwPA3Gmc2H36/S4tsYolfPa8JuUG6mmLMAiA1SlwHjYRR2E3uppIMIDNBlLImjHTNCq0t+/orWeA02Q==",
+     "idp_email": "carol.diaz@acme.com",
+     "stop_principal": "carol@acme.com",
+     "until": 1764720000
+    },
+    "id": "held-42",
+    "kind": "sso_bind",
+    "org": "acme",
+    "principal": "carol@acme.com",
+    "provider": "authentik",
+    "source": "merge",
+    "subject": "52c43a0f5e337e3ebc921ca2515d8d1941001cdaf5db77642024a1ee9e57387f"
+   },
+   "cert_pem": "-----BEGIN CERTIFICATE-----\nMIICIzCCAcmgAwIBAgIQAmsmNF/neVfdexwOMO9sdzAKBggqhkjOPQQDAjAoMRYw\nFAYDVQQDDA1MdWNpZCBNZWV0IENBMQ4wDAYDVQQKDAVMdWNpZDAeFw0yNTEyMDEy\nMzU1MDBaFw0yNjAzMDIwMDAwMDBaMCkxFzAVBgNVBAMMDkx1Y2lkIE1lZXQgU1NP\nMQ4wDAYDVQQKDAVMdWNpZDBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABIMs3anb\nahXPtLd9RXfqmLQZ9dyrKYhXuLTMKKv7rUQvT/3R9khHzbNkd8hvXk1BWJNG1chB\nRZNo477+ET9ZImyjgdMwgdAwDAYDVR0TAQH/BAIwADAOBgNVHQ8BAf8EBAMCA4gw\nEwYDVR0lBAwwCgYIKwYBBQUHAwIwNgYDVR0RBC8wLYYSdXJuOmx1Y2lkLW1lZXQ6\nc3Nvhhd1cm46bHVjaWQtbWVldDpvcmc6YWNtZTAdBgNVHQ4EFgQUs0dREbQppUu/\nR4lJsUjgBc4pjcIwHwYDVR0jBBgwFoAU4PSmjL2+vAX9ySW3+bLlffqdX6QwIwYD\nVR0gBBwwGjAYBhZpgYXy0a7LkJqM6ZeqmfOW5azeLAECMAoGCCqGSM49BAMCA0gA\nMEUCIQCBzWonuv9oEzZ1fh2HgNaau5nAdtYk8CxRIfiEnYriYgIgA9Y3bds1RoH7\ndikpOSwT0GrMQkiZ8TcbZ/O/u9lh3NY=\n-----END CERTIFICATE-----\n",
+   "expect": false,
+   "name": "changed_held_seq",
+   "registry": [
+    {
+     "id": "authentik",
+     "iss": "https://auth.acme.com/application/o/lucid/",
+     "kind": "authentik",
+     "org": "acme",
+     "sso_serial": "26b26345fe77957dd7b1c0e30ef6c77"
+    },
+    {
+     "id": "okta",
+     "iss": "https://acme.okta.com/oauth2/default",
+     "kind": "okta",
+     "org": "acme",
+     "sso_serial": "26b26345fe77957dd7b1c0e30ef6c77"
+    }
+   ],
+   "serial": "26b26345fe77957dd7b1c0e30ef6c77"
+  },
+  {
+   "ask": {
+    "held": {
+     "held_seq": 42,
+     "held_sig": "MEQCIE0lO20WwXARwPA3Gmc2H36/S4tsYolfPa8JuUG6mmLMAiA1SlwHjYRR2E3uppIMIDNBlLImjHTNCq0t+/orWeA02Q==",
+     "idp_email": "carol.diaz@acme.com",
+     "stop_principal": "carol@acme.com",
+     "until": 1764720000
+    },
+    "id": "held-42",
+    "kind": "sso_bind",
+    "org": "acme",
+    "principal": "carol@acme.com",
+    "provider": "authentik",
+    "source": "merge",
+    "subject": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"
+   },
+   "cert_pem": "-----BEGIN CERTIFICATE-----\nMIICIzCCAcmgAwIBAgIQAmsmNF/neVfdexwOMO9sdzAKBggqhkjOPQQDAjAoMRYw\nFAYDVQQDDA1MdWNpZCBNZWV0IENBMQ4wDAYDVQQKDAVMdWNpZDAeFw0yNTEyMDEy\nMzU1MDBaFw0yNjAzMDIwMDAwMDBaMCkxFzAVBgNVBAMMDkx1Y2lkIE1lZXQgU1NP\nMQ4wDAYDVQQKDAVMdWNpZDBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABIMs3anb\nahXPtLd9RXfqmLQZ9dyrKYhXuLTMKKv7rUQvT/3R9khHzbNkd8hvXk1BWJNG1chB\nRZNo477+ET9ZImyjgdMwgdAwDAYDVR0TAQH/BAIwADAOBgNVHQ8BAf8EBAMCA4gw\nEwYDVR0lBAwwCgYIKwYBBQUHAwIwNgYDVR0RBC8wLYYSdXJuOmx1Y2lkLW1lZXQ6\nc3Nvhhd1cm46bHVjaWQtbWVldDpvcmc6YWNtZTAdBgNVHQ4EFgQUs0dREbQppUu/\nR4lJsUjgBc4pjcIwHwYDVR0jBBgwFoAU4PSmjL2+vAX9ySW3+bLlffqdX6QwIwYD\nVR0gBBwwGjAYBhZpgYXy0a7LkJqM6ZeqmfOW5azeLAECMAoGCCqGSM49BAMCA0gA\nMEUCIQCBzWonuv9oEzZ1fh2HgNaau5nAdtYk8CxRIfiEnYriYgIgA9Y3bds1RoH7\ndikpOSwT0GrMQkiZ8TcbZ/O/u9lh3NY=\n-----END CERTIFICATE-----\n",
+   "expect": false,
+   "name": "changed_subject",
+   "registry": [
+    {
+     "id": "authentik",
+     "iss": "https://auth.acme.com/application/o/lucid/",
+     "kind": "authentik",
+     "org": "acme",
+     "sso_serial": "26b26345fe77957dd7b1c0e30ef6c77"
+    },
+    {
+     "id": "okta",
+     "iss": "https://acme.okta.com/oauth2/default",
+     "kind": "okta",
+     "org": "acme",
+     "sso_serial": "26b26345fe77957dd7b1c0e30ef6c77"
+    }
+   ],
+   "serial": "26b26345fe77957dd7b1c0e30ef6c77"
+  },
+  {
+   "ask": {
+    "held": {
+     "held_seq": 42,
+     "held_sig": "MEQCIE0lO20WwXARwPA3Gmc2H36/S4tsYolfPa8JuUG6mmLMAiA1SlwHjYRR2E3uppIMIDNBlLImjHTNCq0t+/orWeA02Q==",
+     "idp_email": "carol.diaz@acme.com",
+     "stop_principal": "carol@acme.com",
+     "until": 1764806400
+    },
+    "id": "held-42",
+    "kind": "sso_bind",
+    "org": "acme",
+    "principal": "carol@acme.com",
+    "provider": "authentik",
+    "source": "merge",
+    "subject": "52c43a0f5e337e3ebc921ca2515d8d1941001cdaf5db77642024a1ee9e57387f"
+   },
+   "cert_pem": "-----BEGIN CERTIFICATE-----\nMIICIzCCAcmgAwIBAgIQAmsmNF/neVfdexwOMO9sdzAKBggqhkjOPQQDAjAoMRYw\nFAYDVQQDDA1MdWNpZCBNZWV0IENBMQ4wDAYDVQQKDAVMdWNpZDAeFw0yNTEyMDEy\nMzU1MDBaFw0yNjAzMDIwMDAwMDBaMCkxFzAVBgNVBAMMDkx1Y2lkIE1lZXQgU1NP\nMQ4wDAYDVQQKDAVMdWNpZDBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABIMs3anb\nahXPtLd9RXfqmLQZ9dyrKYhXuLTMKKv7rUQvT/3R9khHzbNkd8hvXk1BWJNG1chB\nRZNo477+ET9ZImyjgdMwgdAwDAYDVR0TAQH/BAIwADAOBgNVHQ8BAf8EBAMCA4gw\nEwYDVR0lBAwwCgYIKwYBBQUHAwIwNgYDVR0RBC8wLYYSdXJuOmx1Y2lkLW1lZXQ6\nc3Nvhhd1cm46bHVjaWQtbWVldDpvcmc6YWNtZTAdBgNVHQ4EFgQUs0dREbQppUu/\nR4lJsUjgBc4pjcIwHwYDVR0jBBgwFoAU4PSmjL2+vAX9ySW3+bLlffqdX6QwIwYD\nVR0gBBwwGjAYBhZpgYXy0a7LkJqM6ZeqmfOW5azeLAECMAoGCCqGSM49BAMCA0gA\nMEUCIQCBzWonuv9oEzZ1fh2HgNaau5nAdtYk8CxRIfiEnYriYgIgA9Y3bds1RoH7\ndikpOSwT0GrMQkiZ8TcbZ/O/u9lh3NY=\n-----END CERTIFICATE-----\n",
+   "expect": false,
+   "name": "changed_until",
+   "registry": [
+    {
+     "id": "authentik",
+     "iss": "https://auth.acme.com/application/o/lucid/",
+     "kind": "authentik",
+     "org": "acme",
+     "sso_serial": "26b26345fe77957dd7b1c0e30ef6c77"
+    },
+    {
+     "id": "okta",
+     "iss": "https://acme.okta.com/oauth2/default",
+     "kind": "okta",
+     "org": "acme",
+     "sso_serial": "26b26345fe77957dd7b1c0e30ef6c77"
+    }
+   ],
+   "serial": "26b26345fe77957dd7b1c0e30ef6c77"
+  },
+  {
+   "ask": {
+    "held": {
+     "held_seq": 42,
+     "held_sig": "MEUCIBK96An9QbYrnTHki8jHrEKcsOo23fwiWmDrK1VrG2CCAiEAyQGmRl2IYZBln5c2BxVT6vjrZFU93AD8VCiIgU/gqjs=",
+     "idp_email": "carol.diaz@acme.com",
+     "stop_principal": "carol@acme.com",
+     "until": 1764720000
+    },
+    "id": "held-42",
+    "kind": "sso_bind",
+    "org": "acme",
+    "principal": "carol@acme.com",
+    "provider": "authentik",
+    "source": "merge",
+    "subject": "52c43a0f5e337e3ebc921ca2515d8d1941001cdaf5db77642024a1ee9e57387f"
+   },
+   "cert_pem": "-----BEGIN CERTIFICATE-----\nMIICIzCCAcmgAwIBAgIQAmsmNF/neVfdexwOMO9sdzAKBggqhkjOPQQDAjAoMRYw\nFAYDVQQDDA1MdWNpZCBNZWV0IENBMQ4wDAYDVQQKDAVMdWNpZDAeFw0yNTEyMDEy\nMzU1MDBaFw0yNjAzMDIwMDAwMDBaMCkxFzAVBgNVBAMMDkx1Y2lkIE1lZXQgU1NP\nMQ4wDAYDVQQKDAVMdWNpZDBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABIMs3anb\nahXPtLd9RXfqmLQZ9dyrKYhXuLTMKKv7rUQvT/3R9khHzbNkd8hvXk1BWJNG1chB\nRZNo477+ET9ZImyjgdMwgdAwDAYDVR0TAQH/BAIwADAOBgNVHQ8BAf8EBAMCA4gw\nEwYDVR0lBAwwCgYIKwYBBQUHAwIwNgYDVR0RBC8wLYYSdXJuOmx1Y2lkLW1lZXQ6\nc3Nvhhd1cm46bHVjaWQtbWVldDpvcmc6YWNtZTAdBgNVHQ4EFgQUs0dREbQppUu/\nR4lJsUjgBc4pjcIwHwYDVR0jBBgwFoAU4PSmjL2+vAX9ySW3+bLlffqdX6QwIwYD\nVR0gBBwwGjAYBhZpgYXy0a7LkJqM6ZeqmfOW5azeLAECMAoGCCqGSM49BAMCA0gA\nMEUCIQCBzWonuv9oEzZ1fh2HgNaau5nAdtYk8CxRIfiEnYriYgIgA9Y3bds1RoH7\ndikpOSwT0GrMQkiZ8TcbZ/O/u9lh3NY=\n-----END CERTIFICATE-----\n",
+   "expect": false,
+   "name": "bad_sig",
+   "registry": [
+    {
+     "id": "authentik",
+     "iss": "https://auth.acme.com/application/o/lucid/",
+     "kind": "authentik",
+     "org": "acme",
+     "sso_serial": "26b26345fe77957dd7b1c0e30ef6c77"
+    },
+    {
+     "id": "okta",
+     "iss": "https://acme.okta.com/oauth2/default",
+     "kind": "okta",
+     "org": "acme",
+     "sso_serial": "26b26345fe77957dd7b1c0e30ef6c77"
+    }
+   ],
+   "serial": "26b26345fe77957dd7b1c0e30ef6c77"
+  },
+  {
+   "ask": {
+    "held": {
+     "held_seq": 42,
+     "held_sig": "MEQCIE0lO20WwXARwPA3Gmc2H36/S4tsYolfPa8JuUG6mmLMAiA1SlwHjYRR2E3uppIMIDNBlLImjHTNCq0t+/orWeA02Q==",
+     "idp_email": "carol.diaz@acme.com",
+     "stop_principal": "carol@acme.com",
+     "until": 1764720000
+    },
+    "id": "held-42",
+    "kind": "sso_bind",
+    "org": "acme",
+    "principal": "bob@acme.com",
+    "provider": "authentik",
+    "source": "merge",
+    "subject": "52c43a0f5e337e3ebc921ca2515d8d1941001cdaf5db77642024a1ee9e57387f"
+   },
+   "cert_pem": "-----BEGIN CERTIFICATE-----\nMIICIzCCAcmgAwIBAgIQAmsmNF/neVfdexwOMO9sdzAKBggqhkjOPQQDAjAoMRYw\nFAYDVQQDDA1MdWNpZCBNZWV0IENBMQ4wDAYDVQQKDAVMdWNpZDAeFw0yNTEyMDEy\nMzU1MDBaFw0yNjAzMDIwMDAwMDBaMCkxFzAVBgNVBAMMDkx1Y2lkIE1lZXQgU1NP\nMQ4wDAYDVQQKDAVMdWNpZDBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABIMs3anb\nahXPtLd9RXfqmLQZ9dyrKYhXuLTMKKv7rUQvT/3R9khHzbNkd8hvXk1BWJNG1chB\nRZNo477+ET9ZImyjgdMwgdAwDAYDVR0TAQH/BAIwADAOBgNVHQ8BAf8EBAMCA4gw\nEwYDVR0lBAwwCgYIKwYBBQUHAwIwNgYDVR0RBC8wLYYSdXJuOmx1Y2lkLW1lZXQ6\nc3Nvhhd1cm46bHVjaWQtbWVldDpvcmc6YWNtZTAdBgNVHQ4EFgQUs0dREbQppUu/\nR4lJsUjgBc4pjcIwHwYDVR0jBBgwFoAU4PSmjL2+vAX9ySW3+bLlffqdX6QwIwYD\nVR0gBBwwGjAYBhZpgYXy0a7LkJqM6ZeqmfOW5azeLAECMAoGCCqGSM49BAMCA0gA\nMEUCIQCBzWonuv9oEzZ1fh2HgNaau5nAdtYk8CxRIfiEnYriYgIgA9Y3bds1RoH7\ndikpOSwT0GrMQkiZ8TcbZ/O/u9lh3NY=\n-----END CERTIFICATE-----\n",
+   "expect": false,
+   "name": "principal_not_stop_principal",
+   "registry": [
+    {
+     "id": "authentik",
+     "iss": "https://auth.acme.com/application/o/lucid/",
+     "kind": "authentik",
+     "org": "acme",
+     "sso_serial": "26b26345fe77957dd7b1c0e30ef6c77"
+    },
+    {
+     "id": "okta",
+     "iss": "https://acme.okta.com/oauth2/default",
+     "kind": "okta",
+     "org": "acme",
+     "sso_serial": "26b26345fe77957dd7b1c0e30ef6c77"
+    }
+   ],
+   "serial": "26b26345fe77957dd7b1c0e30ef6c77"
+  }
+ ],
+ "v": 1
+}

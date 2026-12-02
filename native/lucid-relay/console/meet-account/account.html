@@ -100,6 +100,29 @@
       </fieldset>
       <button id="signin-submit" type="submit" class="primary">Sign in</button>
     </form>
+    <p id="signin-connect" class="hint" hidden><a id="signin-connect-link" href="/meet/connect"></a></p>
+  </section>
+
+  <!-- IC-1 4.6: connect a password account to the organization's identity provider; no device is enrolled here -->
+  <section id="connect" hidden>
+    <p id="connect-lede" class="lede"></p>
+    <form id="connect-form" class="stack" novalidate>
+      <label for="connect-email">Your Lucid address (email)</label>
+      <input id="connect-email" type="email" maxlength="254" required autocomplete="username"
+             autocapitalize="none" autocorrect="off" spellcheck="false">
+      <label for="connect-password" id="connect-password-label">Password</label>
+      <input id="connect-password" type="password" maxlength="256" required autocomplete="current-password">
+      <fieldset id="connect-providers" class="choice">
+        <legend>Sign in with</legend>
+      </fieldset>
+      <button id="connect-submit" type="submit" class="primary">Continue</button>
+      <button id="connect-cancel" type="button">Cancel</button>
+    </form>
+    <p id="connect-status" class="note" role="status"></p>
+  </section>
+
+  <section id="connect-done" hidden>
+    <p id="connect-done-lede" class="lede"></p>
   </section>
 
   <section id="signin-done" hidden>
