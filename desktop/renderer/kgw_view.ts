@@ -5,7 +5,8 @@
 // graph's World button.
 //
 // The graph the Knowledge panel shows grows as banyan trees around the agent's cabin (kgw_scene). Grove: orbit the
-// trees, click a leaf to review it (name, kind, trust, connections and its facts, all as escaped text); a leaf that
+// trees and walk among them (KG15: WASD, arrows or a click on the ground, Shift runs; the porch door leads into the
+// cabin), click a leaf to review it (name, kind, trust, connections and its facts, all as escaped text); a leaf that
 // hides a treasure shows it between the limbs, and a click collects it into the Chest of Wonders. Cabin: the roof
 // cuts away and the user's avatar walks the room (WASD, arrows or a click on the floor); items come out of the chest
 // and stand wherever the user sets them. The avatar is the mini Lucid or any lead, crew, sidekick or helper of an
@@ -115,6 +116,8 @@ let viewPop: Pop | null = null;
 let saveTimer = 0;
 let thumbJob = 0;
 const keys = new Set<string>();
+/** P-WORLDS.KG15: Shift held (the walk keys run). */
+let runKey = false;
 /** P-WORLDS.KG3: the guide card, the station the avatar stands at, and the guide's voice. */
 let guide: KgwGuideHandle | null = null;
 let near: KgwStationId | null = null;
@@ -305,10 +308,10 @@ function buildView(): HTMLElement {
       <div class="viz-census" data-kgw-census aria-live="polite"></div>
       <span class="orbit-headgap"></span>
       <div class="viz-seg" role="group" aria-label="Where">
-        <button type="button" data-kgw-mode="grove" data-tip="${tipAttr("Grove", "Orbit your knowledge grove. Click a glowing leaf to review it; some hide a treasure between the limbs.")}">${icon("grove", 14)}<span>Grove</span></button>
+        <button type="button" data-kgw-mode="grove" data-tip="${tipAttr("Grove", "Walk your knowledge grove (WASD, arrows, or click the ground; Shift runs). Click a glowing leaf to review it; some hide a treasure between the limbs.")}">${icon("grove", 14)}<span>Grove</span></button>
         <button type="button" data-kgw-mode="cabin" data-tip="${tipAttr("Cabin", "Step inside and walk around (WASD, arrows, or click the floor). Set your finds anywhere, or keep them in the Chest of Wonders.")}">${icon("cabin", 14)}<span>Cabin</span></button>
       </div>
-      <button type="button" class="btn-mini orbit-btn kgw-av-btn" data-kgw-avatar aria-haspopup="true" data-tip="${tipAttr("Avatar", "Who walks your cabin: the mini Lucid, or any figure from your installed Agent Worlds.")}">${icon("user", 13)}<span data-kgw-avatar-label>Mini Lucid</span></button>
+      <button type="button" class="btn-mini orbit-btn kgw-av-btn" data-kgw-avatar aria-haspopup="true" data-tip="${tipAttr("Avatar", "Who walks your grove and cabin: the mini Lucid, or any figure from your installed Agent Worlds.")}">${icon("user", 13)}<span data-kgw-avatar-label>Mini Lucid</span></button>
       <button type="button" class="btn-mini orbit-btn" data-kgw-chest aria-haspopup="true" data-tip="${tipAttr("Chest of Wonders", "Everything you found in your grove. Set any of it in the cabin, or keep it here.")}">${icon("chest", 13)}<span>Chest</span><b class="orbit-ghost-n" data-kgw-chest-n hidden></b></button>
       <button type="button" class="btn-mini orbit-btn" data-kgw-viewmenu aria-haspopup="true">${icon("gauge", 13)}<span>View</span></button>
       <button type="button" class="btn-mini orbit-btn orbit-x" data-kgw-close aria-label="Close Knowledge World" data-tip="${tipAttr("Close (Esc)", "Back to the Knowledge graph.")}">${icon("close", 13)}</button>
@@ -680,8 +683,8 @@ function paintHint(): void {
   h.textContent = carrying
     ? `Click a floor, table, shelf, mantle, sill or the counter to set ${itemInfo(save.owned[carrying]?.item ?? "").label}. Q and E turn it. Esc puts it back.`
     : scene?.mode() === "cabin"
-      ? "WASD, the arrow keys or a click on the floor walks you around. Click the chest to open it, or an item to move it."
-      : "Drag to orbit, scroll to zoom. Click a glowing leaf to review it; gold twinkles mark leaves that hide a treasure.";
+      ? "WASD, the arrow keys or a click on the floor walks you around (Shift runs); drag with either mouse button to turn the camera, scroll to zoom. The front door leads out to the porch. Click the chest to open it, or an item to move it."
+      : "WASD, the arrow keys or a click on the ground walks you anywhere (Shift runs); the camera follows you: drag with either mouse button to turn it, scroll to zoom. Click a glowing leaf to review it; gold twinkles mark leaves that hide a treasure.";
 }
 
 // ------------------------------------------------------------------------------------------------ the leaf card
@@ -913,13 +916,29 @@ function setHarpSave(s: HarmonicaSave): void {
   uiPrefs.setItem(HARMONICA_KEY, JSON.stringify(s));
 }
 
-/** Back to the porch from the fire pit or the dock. */
+/** Up from the fire pit or the dock: the avatar stands where it is (KG15: no longer back to the porch). */
 function comeInside(): void {
   if (!outside) return;
   outside = null;
   if (harp?.isOpen()) harp.close(); // P-WORLDS.KG12
   closeGuide();
   scene?.goOut(null);
+}
+
+/** P-WORLDS.KG15: the avatar walks off from what it was doing: down from a tree, up from the fire, the rod put away. */
+function standUp(): void {
+  if (scene?.climbing()) { stopClimb(); return; }
+  if (outside === "fish") { fishing?.close(); scene?.setRod(false); }
+  comeInside();
+}
+
+/** P-WORLDS.KG15: the avatar walked through the front door by itself: the mode's chrome follows. */
+function modeChanged(mode: "grove" | "cabin"): void {
+  openLeaf(null);
+  hideFound();
+  closeGuide(); // P-WORLDS.KG3: the guide belongs to the cabin's stations
+  if (chestOpen) scene?.setChestOpen(mode === "cabin");
+  paintCensus();
 }
 
 /** P-WORLDS.KG4 (ADR-0710): a crafting commit landed. The world now shows the graph the ideas joined (the header names
@@ -1165,7 +1184,8 @@ function onClick(e: MouseEvent): void {
   const c = q("[data-kgw-collect]");
   if (c) { collectEgg(c.dataset.kgwCollect!); return; }
   const cl = q("[data-kgw-climb]");
-  if (cl) { startClimb(Number(cl.dataset.kgwClimb)); return; } // P-WORLDS.KG11
+  // P-WORLDS.KG11; KG15: in the Grove the avatar walks to the tree's foot first (onTree then starts the climb)
+  if (cl) { const t = Number(cl.dataset.kgwClimb); if (scene?.mode() === "grove") { openLeaf(null); scene.walkToTree(t); } else startClimb(t); return; }
   const pl = q("[data-kgw-place]");
   if (pl) { beginPlace(pl.dataset.kgwPlace!); return; }
   const st = q("[data-kgw-stow]");
@@ -1178,12 +1198,9 @@ function onClick(e: MouseEvent): void {
 
 function setMode(mode: "grove" | "cabin"): void {
   if (!scene || scene.mode() === mode) return;
-  openLeaf(null);
-  hideFound();
-  closeGuide(); // P-WORLDS.KG3: the guide belongs to the cabin's stations
+  closeGuide(); // its camera eases back in the mode it was opened in
   scene.setMode(mode);
-  if (chestOpen) scene.setChestOpen(mode === "cabin");
-  paintCensus();
+  modeChanged(mode);
 }
 
 /** P-WORLDS.KG11: the keys while climbing (the arrows and WASD). */
@@ -1197,7 +1214,7 @@ const WALK_KEYS: Record<string, [number, number]> = {
 function syncWalk(): void {
   let fx = 0, fz = 0;
   for (const k of keys) { const v = WALK_KEYS[k]; if (v) { fx += v[0]; fz += v[1]; } }
-  scene?.setWalk(Math.max(-1, Math.min(1, fx)), Math.max(-1, Math.min(1, fz)));
+  scene?.setWalk(Math.max(-1, Math.min(1, fx)), Math.max(-1, Math.min(1, fz)), runKey);
 }
 
 function typing(t: EventTarget | null): boolean {
@@ -1207,6 +1224,11 @@ function typing(t: EventTarget | null): boolean {
 function onKey(e: KeyboardEvent): void {
   if (!opened || typing(e.target)) return;
   const k = e.key.toLowerCase();
+  if (k === "shift") { // P-WORLDS.KG15: Shift held runs (taken up or let go mid-walk too)
+    const run = e.type === "keydown";
+    if (run !== runKey) { runKey = run; syncWalk(); }
+    return;
+  }
   const climbDir = scene?.climbing() ? CLIMB_KEYS[k] : undefined; // P-WORLDS.KG11: ↑ ↓ held, ← → pressed
   if (e.type === "keyup") {
     if (climbDir === "up" || climbDir === "down") { climbKeys[climbDir] = false; climbInput({}); }
@@ -1214,10 +1236,15 @@ function onKey(e: KeyboardEvent): void {
     return;
   }
   if (climbDir && !e.ctrlKey && !e.metaKey && !e.altKey && !reveal?.isOpen() && !groomReview?.isOpen() && !groomOffer?.isOpen()) {
-    e.preventDefault();
-    if (climbDir === "up" || climbDir === "down") { if (!climbKeys[climbDir]) { climbKeys[climbDir] = true; climbInput({}); } }
-    else if (!e.repeat) climbInput({ [climbDir]: true });
-    return;
+    const c = scene?.climbing();
+    // P-WORLDS.KG15: at the tree's foot a fresh press of a key other than up steps off the trunk and walks (below)
+    if (c && climbDir !== "up" && !e.repeat && !(c.t > 0) && c.from === `base:${c.tree}`) stopClimb();
+    else {
+      e.preventDefault();
+      if (climbDir === "up" || climbDir === "down") { if (!climbKeys[climbDir]) { climbKeys[climbDir] = true; climbInput({}); } }
+      else if (!e.repeat) climbInput({ [climbDir]: true });
+      return;
+    }
   }
   if (k === "escape") {
     if (avatarPop || viewPop) return; // the popover closes itself
@@ -1235,7 +1262,7 @@ function onKey(e: KeyboardEvent): void {
     if (craft?.escape()) return; // P-WORLDS.KG4: the draft popup closes back to the guide's step
     if (guide?.isOpen()) { closeGuide(); return; }
     if (scene?.climbing()) { stopClimb(); return; } // P-WORLDS.KG11: jump down
-    if (outside) { comeInside(); return; } // P-WORLDS.KG7: back to the porch before the world closes
+    if (outside) { comeInside(); return; } // P-WORLDS.KG7, KG15: up from the fire or the dock before the world closes
     if (scene?.placing()) { scene.cancelPlace(); paintCensus(); return; }
     if (!$v("[data-kgw-found]")?.hidden) { hideFound(); return; }
     if (chestOpen) { openChest(false); return; }
@@ -1243,16 +1270,21 @@ function onKey(e: KeyboardEvent): void {
     closeKgw();
     return;
   }
+  const walkKey = !!WALK_KEYS[k] && !e.ctrlKey && !e.metaKey && !e.altKey;
+  // P-WORLDS.KG15: a walk key while seated by the fire or fishing stands the avatar up where it is (the rod put away),
+  // and it walks; the harmonica panel keeps its keys while it is open
+  if (walkKey && outside && !e.repeat && !harp?.isOpen() && !frames?.isOpen() && !music?.isOpen()) standUp();
   if (frames?.isOpen() || music?.isOpen() || fishing?.isOpen() || bench?.probe().forge.open || lureBench?.isOpen() || rodCraft?.isOpen() || rack?.isOpen()) return; // KG5, KG7, KG8, KG10: a dialog has the keys
   if (scene?.placing() && (k === "q" || k === "e")) { e.preventDefault(); scene.turnPlace(k === "q" ? -1 : 1); return; }
   if (k === "e" && near && scene?.mode() === "cabin" && !guide?.isOpen() && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); useStation(near, false); return; } // P-WORLDS.KG3
-  if (scene?.mode() === "cabin" && WALK_KEYS[k] && !e.ctrlKey && !e.metaKey && !e.altKey) {
+  // the walk keys, in the Grove too (KG15), unless the harmonica or a card over the world has the keys
+  if (walkKey && !harp?.isOpen() && !reveal?.isOpen() && !groomReview?.isOpen() && !groomOffer?.isOpen()) {
     e.preventDefault();
     if (!keys.has(k)) { keys.add(k); syncWalk(); }
   }
 }
 
-function onBlur(): void { keys.clear(); syncWalk(); }
+function onBlur(): void { keys.clear(); runKey = false; syncWalk(); }
 
 // ------------------------------------------------------------------------------------------------ mount
 
@@ -1301,6 +1333,8 @@ function mount(): void {
       onOutdoor: (spot) => goOutside(spot), // P-WORLDS.KG7
       onTree: (tree) => startClimb(tree), // P-WORLDS.KG11
       onClimb: (ev, at) => onClimb(ev, at),
+      onStand: () => standUp(), // P-WORLDS.KG15: a click walks the avatar off from the fire, the dock or a tree
+      onMode: (mode) => modeChanged(mode), // P-WORLDS.KG15: in or out through the front door
       onLost: () => { scene?.destroy(); scene = null; showState("error", "The 3D view stopped: the graphics driver reset it."); },
     });
   } catch (err) {
@@ -1432,6 +1466,8 @@ export function openKgw(): void {
     asks: () => asks?.probe() ?? null,
     // the sample grove only: a points boost, so a demo can show a tier-up without hours of play
     addPoints: (n: number) => { earn({ kind: "groom-accepted", count: Math.max(1, Math.min(20, Math.floor(n / 5))) }, `demo:${Date.now()}`); return points.points; },
+    // P-WORLDS.KG15 (ADR-0720): what a click on open Grove ground does (scene.probe().roam names the door, the fire and the dock's end)
+    walkTo: (x: number, z: number) => scene?.roamTo(x, z) ?? false,
     // the sample grove only: find every old note at once, so a demo reaches the Leviathan lure without hours of play
     findAllNotes: () => { for (const c of CLUES) tackle = findClue(tackle, c.id).save; setTackle(tackle); return tackle.secret; },
     // P-WORLDS.KG5 (ADR-0711): the frame dialog (open frame, tab, busy, hover buttons) and the saved pictures

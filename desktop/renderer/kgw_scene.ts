@@ -44,6 +44,13 @@
 // brings both hands to the harmonica's ends, blended in and out from the figure's own pose; a figure without arms
 // (a quadruped, a mascot) keeps the floating harmonica.
 //
+// P-WORLDS.KG15 (ADR-0720): the avatar roams the whole grove. Its walkable world (kgw_roam: the land, the house, the
+// porch deck and steps, the dock, the fire pit, the trunks) is built from what stands here; WASD or the arrows walk it
+// (camera-relative, Shift runs), a click on the ground walks there by routeRoam, and the fire, the dock's end and a
+// tree are walked to before the sit, the cast or the climb. Up the porch steps and through the doorway is the Cabin;
+// out through it again is the porch. While it walks the figure's legs step (kgw_gait, found by structure once per
+// avatar), applied after its own update and before the KG13 hands; the camera's target follows it.
+//
 // Resource contract (Visualize's, ADR-0522): a DPR-capped canvas sized by a ResizeObserver, a frame loop that parks
 // while the page is hidden, and destroy() frees every geometry, material, texture, render target and the context.
 
@@ -58,7 +65,7 @@ import { BUMP_GLSL, NOISE3_GLSL, NOISE_GLSL } from "./kgw_noise.ts";
 import { createLakeWater } from "./kgw_water.ts";
 import { createFlora } from "./kgw_flora.ts";
 import type { PerfTier } from "./perf_tier.ts";
-import { buildCabin, CABIN_WING_X, type KgwCabinBuilt } from "./kgw_cabin.ts";
+import { buildCabin, CABIN_FLOOR_Y, CABIN_WING_X, type KgwCabinBuilt } from "./kgw_cabin.ts";
 import { RACK_MAX, type LureBuild, type RodBuild } from "./kgw_tackle.ts"; // P-WORLDS.KG10 (ADR-0715)
 import { cacheGeometry, RACK_LEAN, rackSlot, rodGeometry } from "./kgw_tackle_meshes.ts";
 import {
@@ -72,12 +79,15 @@ import { nearestStation, type KgwStationId } from "./kgw_interact.ts";
 import {
   BODY_R, canPlace, hash01, ISLAND, islandShore, LAKE, resolveBody, stepToward, type KgwEgg, type KgwFlow, type KgwForest, type KgwPlace, type KgwSave, type Vec3,
 } from "./kgw_model.ts";
-import type { KgwCabin, KgwCabinStyle, KgwPart, KgwSurfaceKind } from "./kgw_parts.ts";
+import type { KgwBox, KgwCabin, KgwCabinStyle, KgwPart, KgwSurfaceKind } from "./kgw_parts.ts";
+import { applyGait, carriedProps, findGaitRig, footPoint, gaitSpeeds, newGait, sitsNow, stepGait, type GaitRig, type LegChain } from "./kgw_gait.ts"; // P-WORLDS.KG15
+import { groundY, moveRoam, routeRoam, standable, type RoamCircle, type RoamRamp, type RoamWalkway, type RoamWorld } from "./kgw_roam.ts";
 import type { KgwLoadLevel } from "./kgw_load.ts";
 import { createFirePit, type KgwFirePit } from "./kgw_firepit.ts"; // P-WORLDS.KG7 (ADR-0713)
 import { createFishingGfx, type KgwFishingGfx } from "./kgw_fishing_gfx.ts";
 import { createIsland, type KgwIsland } from "./kgw_island.ts"; // P-WORLDS.KG6 (ADR-0712)
 import { buildPalms, type KgwPalms } from "./kgw_palms.ts";
+import { createFollowCam, type FollowLimits } from "./kgw_follow_cam.ts"; // P-WORLDS.KG15
 import type { WorldFigure, WorldKit } from "./viz_world_api.ts";
 import type { MiniActivity } from "./viz_mini_look.ts";
 
@@ -123,6 +133,11 @@ export interface KgwSceneEvents {
   onTree?(tree: number): void;
   /** P-WORLDS.KG11: the climb arrived somewhere ("fork", "top", "leaf", "ground", "arrive"); `at` is the node id. */
   onClimb?(ev: ClimbEvent, at: string | null): void;
+  /** P-WORLDS.KG15 (ADR-0720): a click walks the avatar away from the fire, the dock or a climb: the owner ends that
+   *  activity (its cards and panels) now; the avatar stands up where it is. */
+  onStand?(): void;
+  /** P-WORLDS.KG15: the avatar walked through the cabin's doorway and changed the mode by itself (in or out). */
+  onMode?(mode: KgwMode): void;
   /** The context was lost: the view shows its error state. */
   onLost(): void;
 }
@@ -144,8 +159,14 @@ export interface KgwSceneHandle {
   placing(): string | null;
   /** Turn the item being placed. */
   turnPlace(dir: 1 | -1): void;
-  /** The avatar's walk keys (forward, right in camera space, -1..1). */
-  setWalk(fx: number, fz: number): void;
+  /** The avatar's walk keys (forward, right in camera space, -1..1) in either mode; `run` while Shift is held. */
+  setWalk(fx: number, fz: number, run?: boolean): void;
+  /** P-WORLDS.KG15: what a click on open ground in the Grove does: the avatar walks to (x, z) by routeRoam (standing up
+   *  first from a seat, the dock or a tree). False when not in the Grove or nothing there can be reached. */
+  roamTo(x: number, z: number): boolean;
+  /** P-WORLDS.KG15: the avatar walks to a tree's foot, then onTree starts the climb (straight away when it cannot walk
+   *  there, as before). */
+  walkToTree(tree: number): void;
   setChestOpen(open: boolean): void;
   /** The avatar walks (around the furniture, through the wing's doorway) to a station's stand spot and turns to it. */
   walkTo(id: KgwStationId): void;
@@ -173,7 +194,8 @@ export interface KgwSceneHandle {
    *  pixel ratio of 1; 2 also renders at 0.75 and caps 20 fps. 0 puts the tier's own settings back. */
   setLoad(level: KgwLoadLevel): void;
   /** P-WORLDS.KG7 (ADR-0713): the avatar goes outside (the Grove) to a spot, facing `yaw`, doing `act` (meditate reads
-   *  as sitting by the fire), the camera flying to frame it when `camera` is given; null brings it home to the porch. */
+   *  as sitting by the fire), the camera flying to frame it when `camera` is given; null stands it up where it is
+   *  (KG15: clear of the bench or the trunk, never back to the porch). */
   goOut(at: { pos: Vec3; yaw: number; act: MiniActivity; camera?: { from: Vec3; to: Vec3 } } | null): void;
   /** P-WORLDS.KG7: where the avatar goes for a spot: the fire pit's lake-side seat facing the flames, or the end of
    *  the dock facing the water; with a camera that frames it from behind. */
@@ -194,7 +216,7 @@ export interface KgwSceneHandle {
   climbStart(tree: number): void;
   /** Up and down are held levels, left and right one-shot edges (each used by the next frame's step only). */
   climbInput(i: ClimbInput): void;
-  /** Down from the tree: the avatar goes home to the porch and the camera home. */
+  /** Down from the tree: the avatar stands at the tree's foot (KG15) and the camera comes to it. */
   climbStop(): void;
   climbing(): ClimbState | null;
   /** The tackle caches already found (by leaf id): their props are not shown. */
@@ -255,7 +277,20 @@ export interface KgwProbe {
   frameArt: { id: KgwStationId; pictures: number; showing: number; loaded: boolean }[];
   /** A clear spot on the cabin floor (no furniture, no placed item), on screen. */
   floorSpot: KgwFloorPoint | null;
-  avatar: { x: number; y: number; z: number; moving: boolean } | null;
+  /** KG15: `y` the figure's height now (bob included), `groundY` the ground under it before the bob (the cabin's floor
+   *  inside), `speed` the gait's smoothed ground speed, `run` its walk-to-run blend 0..1, `activity` the activity last
+   *  set on the figure; `gait.slip` the planted foot's mean horizontal speed over the last second of walking divided by
+   *  the walking speed (0: planted). */
+  avatar: {
+    x: number; y: number; z: number; yaw: number; moving: boolean; speed: number; run: number; mode: KgwMode; groundY: number;
+    activity: MiniActivity; gait: { kind: GaitRig["kind"]; phase: number; weight: number; slip: number; bob: number };
+  } | null;
+  /** P-WORLDS.KG15: Grove points a demo walks to (roamTo): the porch just outside the doorway (a walk there, heading
+   *  in, enters the cabin), where the walk to the fire ends, and the dock's end. */
+  roam: { door: { x: number; z: number }; fire: { x: number; z: number }; dockEnd: { x: number; z: number } };
+  /** P-WORLDS.KG15: the camera: following the avatar (kgw_follow_cam), the distance the user zoomed to and the one
+   *  shown (shorter while a wall or trunk is in the way), its position and the view's middle. */
+  cam: { follow: boolean; dist: number; shown: number; pos: [number, number, number]; target: [number, number, number] };
   /** P-WORLDS.KG11: the climb in progress: the segment, how far along it, the height above the ground, where up goes
    *  next and the chosen one. */
   climb: { tree: number; from: string; to: string; t: number; height: number; choices: string[]; choice: number } | null;
@@ -279,6 +314,21 @@ const HOUSE = { cx: (CABIN_WING_X + 0.35 - 3.9) / 2, cz: 1.05, rx: 9.4, rz: 6.8 
 /** P-WORLDS.KG7 (ADR-0713): the fire pit in the front yard, left of the path to the dock, clear of the house and trees. */
 const FIRE_AT = new THREE.Vector3(-5.6, 0, 8.4);
 const FIRE_CLEAR = 2.8;
+/** P-WORLDS.KG15 (ADR-0720): the porch as kgw_cabin builds it, in the Grove: the deck from the front wall's outer face
+ *  (z 2.7) out to z 4.5 across |x| <= 3.5 at the floor's height; railings (screens, split rails) on z 4.42 and on
+ *  x +-3.42, open for the steps between the posts at x +-1.0; three steps 1.6 wide down to the ground at z 5.2. */
+const PORCH = { hx: 3.5, z0: 2.7, z1: 4.5, stepZ: 5.2, stepHX: 0.8, railZ: 4.42, endX: 3.42, gateX: 1.0 };
+/** The house's footprint behind the porch: out to x -3.58 and z -2.78 (the outer walls at 3.5 and 2.7, the Ozarks
+ *  stone footing a little beyond); the workshop wing runs on to CABIN_WING_X. */
+const HX_FOOT = 3.58, HZ_FOOT = 2.78;
+/** The front doorway (1.0 wide at x 0): a body this far either side of its middle passes. */
+const DOOR_HX = 0.4;
+/** Heading in on the porch, in the doorway and this close to the front wall: through the door. */
+const DOOR_Z = PORCH.z0 + BODY_R + 0.1;
+/** The Grove's land: the grass disk buildGrass fills (the lake cut out by roamLand). */
+const GROVE = { cz: LAKE.cz * 0.4, r: 42 };
+/** The banyan trunk's fused strands stand on a ring this wide at the ground (buildGrove). */
+const trunkRing = (size: number): number => 0.55 + Math.min(1.4, Math.sqrt(size) * 0.16);
 /** < 1 inside HOUSE, 1 on its edge. */
 function houseQ(x: number, z: number): number {
   return Math.hypot((x - HOUSE.cx) / HOUSE.rx, (z - HOUSE.cz) / HOUSE.rz);
@@ -706,6 +756,11 @@ export function mountKgwScene(host: HTMLElement, init: KgwSceneInit, ev: KgwScen
   controls.maxPolarAngle = Math.PI * 0.47;
   controls.minDistance = 3;
   controls.maxDistance = 140;
+  // P-WORLDS.KG15: the third-person camera while the avatar is on its feet (kgw_follow_cam): it turns around the
+  // avatar's head with either mouse button, zooms with the wheel, never pans, and comes in front of a wall or a trunk
+  const follow = createFollowCam(camera, controls);
+  const FOLLOW_GROVE: FollowLimits = { min: 2.5, max: 30, start: 7.5, minPolar: 0.15, maxPolar: 1.62 };
+  const FOLLOW_CABIN: FollowLimits = { min: 1.8, max: 10, start: 5, minPolar: 0.35, maxPolar: 1.4 };
 
   // Everything this scene made, freed by destroy() (world parts free their own).
   const geos = new Set<THREE.BufferGeometry>();
@@ -1079,11 +1134,37 @@ void main() {
   const rodButt = new THREE.Vector3(), rodTip = new THREE.Vector3();
 
   let avatar: KgwFigure | null = null;
-  // face: the yaw to turn to once the walk ends (a station's), else null
-  const av = { x: 0, z: 0, yaw: 0, tx: 0, tz: 0, walking: false, keyX: 0, keyZ: 0, moving: false, face: null as number | null };
-  // the waypoints after the current target (x, z pairs), from routeTo; `routeAt` is the next one's index
+  // face: the yaw to turn to once the walk ends (a station's), else null. KG15: one walker for both modes: `y` the
+  // ground it stands on (eased over a step up or down), `run` the walk-to-run blend 0..1 (Shift)
+  const av = { x: 0, y: 0, z: 0, yaw: 0, tx: 0, tz: 0, walking: false, moving: false, run: 0, face: null as number | null };
+  // the waypoints after the current target (x, z pairs), from routeTo (the cabin) or routeRoam (the Grove); `routeAt` is
+  // the next one's index
   const route: number[] = [];
   let routeAt = 0;
+  // P-WORLDS.KG15: what the walk does when it arrives (sit at the fire, fish, climb), dropped by a walk key or a new walk
+  let arrive: (() => void) | null = null;
+  // the activity last set on the figure (the probe's)
+  let figAct: MiniActivity = "scan";
+  const pose = (state: Parameters<KgwFigure["setState"]>[0], act: MiniActivity, intensity: number): void => {
+    if (!avatar) return;
+    avatar.setState(state);
+    avatar.setActivity(act);
+    avatar.setIntensity(intensity);
+    figAct = act;
+  };
+  // P-WORLDS.KG15: the legs' rig (found once per avatar), the gait's state and speeds, whether the walk lean is on the
+  // group, and the slip measure: the planted foot (its index, last world point) and the last frames' foot and ground
+  // travel with their durations (a ring; the probe sums the last second of walking)
+  const gait = {
+    rig: null as GaitRig | null, for: null as KgwFigure | null, st: newGait(), speeds: { walk: 1.6, run: 3.5 }, leaned: false,
+    foot: -1, fx: 0, fz: 0, frameDist: 0, frameDt: 0,
+    // what the figure keeps beside it (a desk, a bike, a dog): put away while it walks, shown again when it stops
+    props: [] as THREE.Object3D[], stowed: [] as THREE.Object3D[],
+  };
+  const SLIP_N = 256;
+  const slipFoot = new Float32Array(SLIP_N), slipGround = new Float32Array(SLIP_N), slipDt = new Float32Array(SLIP_N);
+  let slipAt = 0, slipCount = 0;
+  const footA = new THREE.Vector3(), footB = new THREE.Vector3(); // reused every frame
   // P-WORLDS.KG7 (ADR-0713): the avatar outside the cabin, at a seat by the fire pit or the end of the dock (the
   // Grove only); null: home on the porch
   let outdoor: { x: number; y: number; z: number; yaw: number; act: MiniActivity } | null = null;
@@ -1115,20 +1196,36 @@ void main() {
   let harpMesh: THREE.Mesh | null = null;
   const harpTmpA = new THREE.Vector3(), harpTmpB = new THREE.Vector3(); // KG13: the shoulders against the figure's base
   let harpLight: THREE.PointLight | null = null;
+  // P-WORLDS.KG15: the last steps from where a walk ended into the seat (the fire's bench, the dock's end), eased
+  // over SETTLE_S rather than a jump
+  let settle: { x: number; y: number; z: number; yaw: number; t: number } | null = null;
+  const SETTLE_S = 0.4;
   const placeAvatar = (): void => {
     if (!avatar) return;
     if (outdoor) {
+      if (settle) {
+        const u = Math.min(1, settle.t / SETTLE_S), k = u * u * (3 - 2 * u), dy = outdoor.yaw - settle.yaw;
+        avatar.group.position.set(settle.x + (outdoor.x - settle.x) * k, settle.y + (outdoor.y - settle.y) * k, settle.z + (outdoor.z - settle.z) * k);
+        avatar.group.rotation.y = settle.yaw + Math.atan2(Math.sin(dy), Math.cos(dy)) * k;
+        return;
+      }
       avatar.group.position.set(outdoor.x, outdoor.y, outdoor.z);
       avatar.group.rotation.y = outdoor.yaw;
       return;
     }
-    avatar.group.position.set(av.x, cabin.floorY, av.z);
+    avatar.group.position.set(av.x, av.y, av.z);
     avatar.group.rotation.y = av.yaw;
   };
   const avatarHome = (): void => {
     const p = mode === "cabin" ? cabin.doorInside : cabin.porchSpot;
-    av.x = av.tx = p.x; av.z = av.tz = p.z; av.yaw = mode === "cabin" ? Math.PI : 0; av.walking = false;
-    av.face = null; route.length = 0; routeAt = 0;
+    av.x = av.tx = p.x; av.y = p.y; av.z = av.tz = p.z; av.yaw = mode === "cabin" ? Math.PI : 0; av.walking = false;
+    av.face = null; route.length = 0; routeAt = 0; arrive = null;
+    placeAvatar();
+  };
+  /** P-WORLDS.KG15: the avatar on its feet at (x, z) in the Grove, facing `yaw`, standing still. */
+  const standAt = (x: number, z: number, yaw: number): void => {
+    av.x = av.tx = x; av.z = av.tz = z; av.y = groundY(roamWorld(), x, z); av.yaw = yaw; av.walking = false;
+    av.face = null; route.length = 0; routeAt = 0; arrive = null;
     placeAvatar();
   };
 
@@ -1137,6 +1234,7 @@ void main() {
    *  when no path is clear (the old behavior: resolveBody slides along what is in the way). */
   function routeTo(x: number, z: number): void {
     const R = BODY_R, boxes = cabin.colliders, bounds = cabin.bounds;
+    arrive = null;
     [x, z] = resolveBody(x, z, R, bounds, boxes);
     const e = R - 0.02; // a segment is blocked when it enters a box grown by a little less than the radius
     const clear = (ax: number, az: number, bx: number, bz: number): boolean => {
@@ -1189,6 +1287,177 @@ void main() {
     for (const v of chain) route.push(nx[v]!, nz[v]!);
     av.tx = route[0]!; av.tz = route[1]!; routeAt = 2;
     av.walking = true;
+  }
+
+  // ---- P-WORLDS.KG15 (ADR-0720): the Grove's walkable world (kgw_roam), built from what stands in it on first use and
+  // again after the forest or the style changes; `trunks` keeps each tree's trunk circle (by tree index) for its foot
+  let roam: RoamWorld | null = null;
+  const trunks = new Map<number, RoamCircle>();
+  function roamWorld(): RoamWorld {
+    roam ??= buildRoam();
+    return roam;
+  }
+  function buildRoam(): RoamWorld {
+    const F = CABIN_FLOOR_Y;
+    const boxes: KgwBox[] = [], circles: RoamCircle[] = [], walkways: RoamWalkway[] = [], ramps: RoamRamp[] = [], floors: RoamWalkway[] = [];
+    // the house: the cabin and its workshop wing out to their outer walls (the Ozarks stone footing 0.08 beyond), and
+    // the Ozarks fieldstone chimney outside the back wall
+    boxes.push({ minX: -HX_FOOT, maxX: CABIN_WING_X, minZ: -HZ_FOOT, maxZ: PORCH.z0 });
+    if (save.style === "ozarks") boxes.push({ minX: -2.0, maxX: -0.6, minZ: -3.3, maxZ: -HZ_FOOT });
+    // the porch deck at the floor's height and its steps, a ramp down to the ground; the railings (0.14 thick on their
+    // lines, the front ones out to the posts by the steps), and the steps' sides
+    floors.push({ minX: -PORCH.hx, maxX: PORCH.hx, minZ: PORCH.z0, maxZ: PORCH.z1, y: F });
+    ramps.push({ minX: -PORCH.stepHX, maxX: PORCH.stepHX, minZ: PORCH.z1, maxZ: PORCH.stepZ, axis: "z", y0: F, y1: 0 });
+    const rt = 0.07, gate = PORCH.gateX - 0.09;
+    boxes.push(
+      { minX: -PORCH.hx, maxX: -gate, minZ: PORCH.railZ - rt, maxZ: PORCH.z1 },
+      { minX: gate, maxX: PORCH.hx, minZ: PORCH.railZ - rt, maxZ: PORCH.z1 },
+      { minX: -PORCH.hx, maxX: -PORCH.endX + rt, minZ: PORCH.z0, maxZ: PORCH.z1 },
+      { minX: PORCH.endX - rt, maxX: PORCH.hx, minZ: PORCH.z0, maxZ: PORCH.z1 },
+      { minX: -PORCH.stepHX - 0.1, maxX: -PORCH.stepHX, minZ: PORCH.z1, maxZ: PORCH.stepZ },
+      { minX: PORCH.stepHX, maxX: PORCH.stepHX + 0.1, minZ: PORCH.z1, maxZ: PORCH.stepZ },
+    );
+    // what stands on the deck (kgw_cabin's porch dressing per style: rocking chairs, ferns, Adirondack chairs and their
+    // side table, the hammock across the left bay, the firewood by the door, the wash bucket)
+    if (save.style === "florida") {
+      circles.push({ x: -2.35, z: 3.55, r: 0.42 }, { x: 2.35, z: 3.55, r: 0.42 }, { x: -1.4, z: 4.15, r: 0.16 }, { x: 1.4, z: 4.15, r: 0.16 });
+    } else if (save.style === "island") {
+      circles.push({ x: 1.6, z: 3.7, r: 0.42 }, { x: 2.8, z: 3.72, r: 0.42 }, { x: 2.2, z: 4.12, r: 0.18 }, { x: -3.05, z: 3.0, r: 0.16 });
+      boxes.push({ minX: -PORCH.endX, maxX: -0.85, minZ: PORCH.z0 + 0.1, maxZ: PORCH.railZ });
+    } else {
+      circles.push({ x: -2.3, z: 3.55, r: 0.42 }, { x: -1.4, z: 4.1, r: 0.13 });
+      boxes.push({ minX: 1.6, maxX: 3.0, minZ: PORCH.z0, maxZ: 3.25 });
+    }
+    // the dock (its planks' tops at 0.355, posts at the edges, the lantern's on the last right one) or the island's
+    // pier (its deck at pier.y + 0.03, the step at its foot a ramp up from the sand, posts every 2.4 m)
+    if (islandStyle) {
+      const p = ISLAND.pier, y = p.y + 0.03;
+      walkways.push({ minX: p.x - 0.9, maxX: p.x + 0.9, minZ: p.z0, maxZ: p.z1 + 0.24, y });
+      ramps.push({ minX: p.x - 0.8, maxX: p.x + 0.8, minZ: p.z0 - 0.7, maxZ: p.z0, axis: "z", y0: 0, y1: y });
+      for (let z = p.z0 + 0.3; z <= p.z1; z += 2.4) for (const x of [-0.85, 0.85]) circles.push({ x: p.x + x, z, r: 0.1 });
+      circles.push({ x: p.x + 0.85, z: p.z1 - 0.2, r: 0.06 });
+    } else {
+      const z0 = LAKE.cz - LAKE.rz - 1.4, z1 = LAKE.cz - LAKE.rz + 3.4;
+      walkways.push({ minX: -0.85, maxX: 0.85, minZ: z0, maxZ: z1 + 0.26, y: 0.355 });
+      for (const z of [z0 + 0.3, (z0 + z1) / 2, z1 - 0.2]) for (const x of [-0.8, 0.8]) circles.push({ x, z, r: 0.09 });
+    }
+    // the fire pit's stone ring and benches
+    for (const b of firePit.colliders) boxes.push({ minX: FIRE_AT.x + b.minX, maxX: FIRE_AT.x + b.maxX, minZ: FIRE_AT.z + b.minZ, maxZ: FIRE_AT.z + b.maxZ });
+    // the trunks: a banyan's strands stand on trunkRing * 1.25 and are about 0.3 thick there, a palm's bole (the
+    // buttress and ground roots are low enough to step over; the thin aerial roots stay out of the router's graph,
+    // which routeRoam caps at 400 nodes, 8 for every circle)
+    trunks.clear();
+    const f = forest;
+    if (f && islandStyle) for (const p of f.palms ?? []) trunks.set(p.tree, { x: p.base[0], z: p.base[2], r: 0.25 + 0.01 * p.top[1] });
+    else if (f) for (const t of f.trees) trunks.set(t.index, { x: t.base[0], z: t.base[2], r: trunkRing(t.size) * 1.25 + 0.3 });
+    circles.push(...trunks.values());
+    // the land: the grass disk minus the lake, or the island above its waterline
+    const land = islandStyle
+      ? (x: number, z: number): boolean => islandShore(x, z) > 0.6
+      : (x: number, z: number): boolean => Math.hypot(x, z - GROVE.cz) < GROVE.r && Math.hypot((x - LAKE.cx) / LAKE.rx, (z - LAKE.cz) / LAKE.rz) > 1.03;
+    const cx = islandStyle ? ISLAND.cx : 0, cz = islandStyle ? ISLAND.cz : GROVE.cz, r = islandStyle ? ISLAND.radius : GROVE.r;
+    return { land, boxes, circles, walkways, ramps, floors, bounds: { minX: cx - r, maxX: cx + r, minZ: cz - r, maxZ: cz + r } };
+  }
+  /** The world changed under the avatar: build it afresh on next use, and step the avatar clear when it now stands in
+   *  something (a trunk grown where it was). */
+  function roamChanged(): void {
+    roam = null;
+    if (mode !== "grove" || outdoor || climb || !avatar) return;
+    const [x, z] = freeSpot(av.x, av.z);
+    if (x !== av.x || z !== av.z) standAt(x, z, av.yaw);
+  }
+  /** The nearest point to (x, z) the avatar can stand on in the Grove (searched outward in rings), else the porch. */
+  function freeSpot(x: number, z: number): [number, number] {
+    const w = roamWorld();
+    if (standable(w, x, z, BODY_R)) return [x, z];
+    for (let r = 0.15; r <= 4; r += 0.15) for (let k = 0; k < 16; k++) {
+      const a = (k / 16) * TAU, px = x + Math.sin(a) * r, pz = z + Math.cos(a) * r;
+      if (standable(w, px, pz, BODY_R)) return [px, pz];
+    }
+    return [cabin.porchSpot.x, cabin.porchSpot.z];
+  }
+  /** Where a walk to the fire ends: behind its lake-side seat, out from the flames. */
+  function fireStand(): [number, number] {
+    const s = fireSeat().pos, dx = s[0] - FIRE_AT.x, dz = s[2] - FIRE_AT.z, d = Math.hypot(dx, dz) || 1;
+    return freeSpot(FIRE_AT.x + (dx / d) * 2.9, FIRE_AT.z + (dz / d) * 2.9);
+  }
+  /** A tree's foot: out from its trunk toward the Grove's home camera (the side the climb goes up), clear of it. */
+  function treeFoot(tree: number): [number, number] | null {
+    roamWorld();
+    const c = trunks.get(tree);
+    if (!c) return null;
+    const ox = HOME_POS.x - c.x, oz = HOME_POS.z - c.z, ol = Math.hypot(ox, oz) || 1, d = c.r + BODY_R + 0.12;
+    return freeSpot(c.x + (ox / ol) * d, c.z + (oz / ol) * d);
+  }
+  /** Walk the Grove to (x, z) by routeRoam, then `then` on arrival; up from a seat, the dock or a tree first. False when
+   *  not in the Grove or the goal cannot be reached. */
+  function roamNow(x: number, z: number, then: (() => void) | null): boolean {
+    if (mode !== "grove" || !avatar || carry) return false;
+    if (outdoor || climb) {
+      ev.onStand?.(); // the owner closes the activity's cards (and stands it up through goOut or climbStop)
+      if (climb) stopClimbNow(false);
+      standUpNow();
+    }
+    const path = routeRoam(roamWorld(), av.x, av.z, x, z, BODY_R);
+    if (!path) return false;
+    av.face = null; focused = null; route.length = 0; routeAt = 0;
+    for (const v of path) route.push(v);
+    if (route.length < 2) { av.walking = false; arrive = null; then?.(); return true; } // already there
+    av.tx = route[0]!; av.tz = route[1]!; routeAt = 2; av.walking = true;
+    arrive = then;
+    return true;
+  }
+  /** Up from the seat, the dock's end or a perch, where it is (clear of the bench or the trunk); the camera comes to
+   *  it when it is very near (a face close-up) or far off. */
+  function standUpNow(): void {
+    const o = outdoor;
+    if (!o) return;
+    outdoor = null;
+    const [x, z] = freeSpot(o.x, o.z);
+    standAt(x, z, o.yaw);
+    pose("idle", "scan", 0.25);
+    av.moving = false;
+    if (mode !== "grove") return;
+    followPose();
+    const d = camera.position.distanceTo(followTarget);
+    if (d < 3 || d > 16) flyTo(followPos, followTarget, 1.0);
+  }
+  /** A click on the fire pit or the dock: walk there, then the spot's action (the owner sits or fishes). */
+  function walkToSpot(spot: KgwOutdoorSpot): void {
+    if (outdoor && !climb && (spot === "fire") === atFire()) { ev.onOutdoor(spot); return; } // already there
+    const fish = fishSpot().pos;
+    const [x, z] = spot === "fire" ? fireStand() : [fish[0], fish[2]] as const;
+    if (!roamNow(x, z, () => ev.onOutdoor(spot))) ev.onOutdoor(spot); // no way to walk there (the old way: straight there)
+  }
+  /** A click on a trunk: walk to its foot, then the climb (the owner starts it). */
+  function walkToTree(tree: number): void {
+    const foot = treeFoot(tree);
+    if (!foot || !roamNow(foot[0], foot[1], () => ev.onTree?.(tree))) ev.onTree?.(tree);
+  }
+  const groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), groundAt = new THREE.Vector3();
+  /** A click on open ground in the Grove walks there (on a raised floor or the dock, to the point on it); one on the
+   *  house walks to its door, then in. */
+  function walkClick(): boolean {
+    groundPlane.constant = 0;
+    let hit = ray.ray.intersectPlane(groundPlane, groundAt);
+    if (hit) {
+      const y = groundY(roamWorld(), hit.x, hit.z);
+      if (y > 0.01) { groundPlane.constant = -y; hit = ray.ray.intersectPlane(groundPlane, groundAt); }
+    }
+    const house = ray.intersectObject(cabin.group, true)[0];
+    if (house && (!hit || house.distance < ray.ray.origin.distanceTo(hit))) {
+      const p = house.point;
+      if (p.x > -HX_FOOT && p.x < CABIN_WING_X && p.z > -HZ_FOOT && p.z < PORCH.z0) return roamNow(0, DOOR_Z - 0.05, () => throughDoor("cabin"));
+      return roamNow(p.x, p.z, null);
+    }
+    if (!hit || ray.ray.origin.distanceTo(hit) > 150) return false;
+    return roamNow(hit.x, hit.z, null);
+  }
+  /** Through the front door, in or out (the owner hears of the mode change). */
+  function throughDoor(into: KgwMode): void {
+    if (mode === into) return;
+    setModeNow(into, true);
+    ev.onMode?.(into);
   }
 
   // ---- the grove (rebuilt by setWorld)
@@ -1293,7 +1562,7 @@ void main() {
       const base = v3(t.base), top = v3(t.top);
       // A banyan trunk is many fused roots: strands from a ring on the ground twisting up to the crown.
       const strands = 3 + Math.min(5, Math.floor(t.size / 9));
-      const ringR = 0.55 + Math.min(1.4, Math.sqrt(t.size) * 0.16);
+      const ringR = trunkRing(t.size);
       for (let s = 0; s < strands; s++) {
         const a = (s / strands) * TAU + hash01(`${t.root}s${s}`, 1) * 0.6;
         const pts = [
@@ -1693,6 +1962,7 @@ void main() {
   // ---- the camera's flights
   const fly = { on: false, t: 0, dur: 1.2, p0: new THREE.Vector3(), t0: new THREE.Vector3(), p1: new THREE.Vector3(), t1: new THREE.Vector3() };
   const flyTo = (pos: THREE.Vector3, target: THREE.Vector3, dur = 1.2): void => {
+    follow.release(); // P-WORLDS.KG15: a scripted view; the next walk follows again
     fly.p0.copy(camera.position); fly.t0.copy(controls.target);
     fly.p1.copy(pos); fly.t1.copy(target);
     fly.t = 0; fly.dur = motion ? dur : 0.001; fly.on = true;
@@ -1722,8 +1992,11 @@ void main() {
   const CABIN_OFF = new THREE.Vector3(0, 5.2, 6.4);
   /** The station the camera frames (focusStation); the camera stops following the avatar meanwhile. */
   let focused: KgwStationId | null = null;
-  function setModeNow(next: KgwMode): void {
+  /** `door`: the avatar walked through the front doorway (KG15): out of it, it stands on the porch at the doorway and
+   *  the camera comes in behind it rather than flying home. */
+  function setModeNow(next: KgwMode, door = false): void {
     if (next === mode) return;
+    follow.release(); // P-WORLDS.KG15: the controls back before this mode sets its own limits
     mode = next;
     focused = null;
     endClimb(); // P-WORLDS.KG11
@@ -1740,12 +2013,24 @@ void main() {
       controls.minPolarAngle = 0.35; controls.maxPolarAngle = 1.15;
     } else {
       cancelPlaceNow();
-      avatarHome();
       cabin.setChestOpen(false);
       controls.minDistance = 3; controls.maxDistance = 140;
       controls.minPolarAngle = 0; controls.maxPolarAngle = Math.PI * 0.47;
-      flyTo(HOME_POS, HOME_TARGET, 1.3);
+      if (door) {
+        // out on the porch just past the doorway, on a few steps toward the porch's middle (a held key takes over)
+        const x = Math.max(-0.3, Math.min(0.3, av.x));
+        standAt(x, DOOR_Z + 0.06, 0);
+        av.tz = cabin.porchSpot.z - 0.3; av.walking = true;
+        followPose();
+        flyTo(followPos, followTarget, 1.0);
+      } else {
+        avatarHome();
+        flyTo(HOME_POS, HOME_TARGET, 1.3);
+      }
     }
+    // KG15: in the cabin, or out of its door on foot, the follow camera takes over once the flight lands (the walk is
+    // already under way, so its first step would not engage it); the Grove button flies to the overview instead
+    if (next === "cabin" || door) follow.engage();
   }
 
   // ---- placed items in the cabin
@@ -1851,8 +2136,10 @@ void main() {
       const egg = pickEgg();
       if (egg) { ev.onEgg(egg); return; }
       const leaf = pickLeaf();
-      if (!leaf) { const spot = pickOutdoor(); if (spot) { ev.onOutdoor(spot); return; } } // KG7
-      if (!leaf && ev.onTree) { const tree = pickTree(); if (tree !== null) { ev.onTree(tree); return; } } // KG11
+      // KG7, KG11, KG15: the fire pit, the dock and a trunk are walked to first; open ground (with no leaf open) walks
+      if (!leaf) { const spot = pickOutdoor(); if (spot) { walkToSpot(spot); return; } }
+      if (!leaf && ev.onTree) { const tree = pickTree(); if (tree !== null) { walkToTree(tree); return; } }
+      if (!leaf && !selected && walkClick()) return;
       ev.onLeaf(leaf);
       return;
     }
@@ -1932,15 +2219,19 @@ void main() {
     for (const g of c.geos) g.dispose();
     for (const m of c.mats) m.dispose();
   }
-  /** Down from the tree: home to the porch, the camera home (when `flyHome`). */
-  function stopClimbNow(flyHome: boolean): void {
+  /** Down from the tree: on its feet at the tree's foot (KG15; the porch when the tree is gone), the camera coming to
+   *  it (when `flyCam`). */
+  function stopClimbNow(flyCam: boolean): void {
     if (!climb) return;
+    const tree = climb.g.tree;
     endClimb();
     outdoor = null;
-    avatarHome();
-    avatar?.setState("idle"); avatar?.setActivity("scan"); avatar?.setIntensity(0.25);
+    const foot = mode === "grove" ? treeFoot(tree) : null;
+    const t = foot ? trunks.get(tree) : undefined;
+    if (foot) standAt(foot[0], foot[1], t ? Math.atan2(foot[0] - t.x, foot[1] - t.z) : av.yaw); else avatarHome();
+    pose("idle", "scan", 0.25);
     av.moving = false;
-    if (flyHome && mode === "grove") flyTo(HOME_POS, HOME_TARGET, 1.3);
+    if (flyCam && mode === "grove") { followPose(); flyTo(followPos, followTarget, 1.2); }
   }
   /** Which props show: treasures not yet owned, caches not yet found; the sparkles only with the perk. */
   function syncClimbProps(): void {
@@ -2028,7 +2319,7 @@ void main() {
     syncClimbProps();
     outdoor = { x: 0, y: 0, z: 0, yaw: 0, act: "scan" };
     av.moving = false;
-    avatar?.setState("idle"); avatar?.setActivity("scan"); avatar?.setIntensity(0.3);
+    pose("idle", "scan", 0.3);
     placeClimber(1);
     const { pos, target } = climbCamera();
     flyTo(pos, target, 1.2);
@@ -2046,7 +2337,7 @@ void main() {
       // out from the trunk's axis toward the Grove's home camera, by the trunk's girth at this height
       const ox = HOME_POS.x - tr.base[0], oz = HOME_POS.z - tr.base[2], ol = Math.hypot(ox, oz) || 1;
       const u = Math.min(1, Math.max(0, p[1] / Math.max(0.1, tr.top[1])));
-      const ringR = 0.55 + Math.min(1.4, Math.sqrt(tr.size) * 0.16);
+      const ringR = trunkRing(tr.size);
       const r = islandStyle ? 0.35 + 0.014 * tr.top[1] * (1 - 0.4 * u) : ringR * (1.1 - 0.75 * u) + 0.15;
       x += (ox / ol) * r; z += (oz / ol) * r;
       yaw = Math.atan2(-ox, -oz);
@@ -2061,9 +2352,7 @@ void main() {
     const act: MiniActivity = c.s.moving ? "dash" : "scan";
     if (act !== outdoor.act || c.s.moving !== av.moving) {
       av.moving = c.s.moving;
-      avatar?.setState(c.s.moving ? "working" : "idle");
-      avatar?.setActivity(act);
-      avatar?.setIntensity(c.s.moving ? 0.7 : 0.3);
+      pose(c.s.moving ? "working" : "idle", act, c.s.moving ? 0.7 : 0.3);
     }
     outdoor = { x, y, z, yaw: turn(outdoor.yaw, yaw, dt * 8), act };
     placeAvatar();
@@ -2200,6 +2489,16 @@ void main() {
       pos: [w.x, Math.max(0, seat.y - 0.08), w.z], yaw: Math.atan2(-seat.x, -seat.z),
       camera: { from: [w.x + back.x * 2.6 + side.x * 3.0, 2.3, w.z + back.z * 2.6 + side.z * 3.0], to: [mid.x, 0.75, mid.z] },
     };
+  }
+  /** The end of the dock (KG6: of the island's pier) facing the water, with a camera that frames it from behind
+   *  (spot("fish")). */
+  function fishSpot(): { pos: Vec3; yaw: number; camera: { from: Vec3; to: Vec3 } } {
+    if (islandStyle) { // KG6: the end of the pier into the bay
+      const p = ISLAND.pier, z = p.z1 - 0.45, y = p.y + 0.03;
+      return { pos: [p.x + 0.3, y, z], yaw: 0, camera: { from: [p.x - 1.6, y + 2.3, z - 3.6], to: [p.x + 0.6, ISLAND.seaY, z + 4] } };
+    }
+    const z = LAKE.cz - LAKE.rz + 3.05; // the dock's far end (its planks run to cz - rz + 3.4)
+    return { pos: [0.3, 0.355, z], yaw: 0, camera: { from: [-1.6, 2.6, z - 3.6], to: [0.6, 0.2, z + 4] } };
   }
   /** A point in the seated figure's frame (x its left, y up, z forward), the figure leaning forward by `tilt`, in the
    *  world. */
@@ -2532,24 +2831,36 @@ void main() {
   const t0 = performance.now();
   const tmpV = new THREE.Vector3();
   const flyEase = (t: number): number => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
-  let walkFx = 0, walkFz = 0;
+  let walkFx = 0, walkFz = 0, walkRun = false;
   const camFwd = new THREE.Vector3(), camRight = new THREE.Vector3();
 
+  /** One frame of the walker, in either mode (KG15: the Grove on kgw_roam, the cabin on its colliders): the keys or the
+   *  route, the ground height, the doorway, the gait's step, the figure's activity; then the walk's action on arrival. */
   function stepAvatar(dt: number): void {
     if (!avatar) return;
-    if (outdoor) { placeAvatar(); return; } // P-WORLDS.KG7: sitting by the fire or fishing; no walking
-    let moving = false;
-    if (mode === "cabin" && !carry && (walkFx || walkFz)) {
+    if (outdoor) { // P-WORLDS.KG7: sitting by the fire, fishing or climbing
+      if (settle && (settle.t += dt) >= SETTLE_S) settle = null;
+      gaitRest(); placeAvatar(); return;
+    }
+    const x0 = av.x, z0 = av.z, yaw0 = av.yaw;
+    let moving = false, wantX = 0, wantZ = 0;
+    if (!carry && (walkFx || walkFz)) {
       camera.getWorldDirection(camFwd).setY(0).normalize();
       camRight.set(-camFwd.z, 0, camFwd.x);
       const dx = camFwd.x * walkFx + camRight.x * walkFz, dz = camFwd.z * walkFx + camRight.z * walkFz;
       const len = Math.hypot(dx, dz) || 1;
-      av.tx = av.x + (dx / len) * 0.5; av.tz = av.z + (dz / len) * 0.5; av.walking = true;
-      av.face = null; route.length = 0; routeAt = 0; focused = null;
+      wantX = dx / len; wantZ = dz / len;
+      av.tx = av.x + wantX * 0.5; av.tz = av.z + wantZ * 0.5; av.walking = true;
+      av.face = null; route.length = 0; routeAt = 0; focused = null; arrive = null;
     }
+    const keyed = wantX !== 0 || wantZ !== 0;
+    av.run += ((keyed && walkRun ? 1 : 0) - av.run) * (motion ? Math.min(1, dt * 4) : 1);
+    let then: (() => void) | null = null;
     if (av.walking) {
-      const s = stepToward(av.x, av.z, av.tx, av.tz, 1.6, dt);
-      const [x, z] = mode === "cabin" ? resolveBody(s.x, s.z, BODY_R, cabin.bounds, cabin.colliders) : [s.x, s.z];
+      if (!keyed) { wantX = av.tx - av.x; wantZ = av.tz - av.z; }
+      const speed = gait.speeds.walk + (gait.speeds.run - gait.speeds.walk) * av.run;
+      const s = stepToward(av.x, av.z, av.tx, av.tz, speed, dt);
+      const [x, z] = mode === "cabin" ? resolveBody(s.x, s.z, BODY_R, cabin.bounds, cabin.colliders) : moveRoam(roamWorld(), av.x, av.z, s.x, s.z, BODY_R);
       moving = Math.hypot(x - av.x, z - av.z) > 1e-4;
       av.x = x; av.z = z;
       if (s.heading !== null && moving) av.yaw = turn(av.yaw, s.heading, dt * 8);
@@ -2557,6 +2868,9 @@ void main() {
         av.tx = route[routeAt]!; av.tz = route[routeAt + 1]!; routeAt += 2;
         moving = true;
       } else if (s.arrived || !moving) {
+        // the walk's action (KG15) on arrival, or stuck within half a meter of the goal on the last leg
+        if (arrive && (s.arrived || (routeAt >= route.length && Math.hypot(av.tx - av.x, av.tz - av.z) < 0.5))) then = arrive;
+        arrive = null;
         av.walking = false;
         route.length = 0; routeAt = 0;
         if (!s.arrived) av.face = null; // stuck short of the spot: do not turn to a station it did not reach
@@ -2566,14 +2880,147 @@ void main() {
       av.yaw = turn(av.yaw, av.face, dt * 8);
       if (Math.abs(((av.face - av.yaw + Math.PI) % TAU + TAU) % TAU - Math.PI) < 1e-3) av.face = null;
     }
+    // P-WORLDS.KG15: the ground underfoot (the porch, its steps, the dock), eased over a step so it reads as stepping
+    const gy = mode === "cabin" ? cabin.floorY : groundY(roamWorld(), av.x, av.z);
+    av.y = !motion || Math.abs(gy - av.y) > 1 ? gy : av.y + (gy - av.y) * Math.min(1, dt * 12);
+    // the front doorway: heading in on the porch at the wall, or heading out at the cabin's front wall
+    const want = Math.hypot(wantX, wantZ);
+    let door: KgwMode | null = null;
+    if (want > 1e-6 && Math.abs(av.x) < DOOR_HX) {
+      if (mode === "grove" && av.z > PORCH.z0 && av.z < DOOR_Z && wantZ < -0.5 * want) door = "cabin";
+      else if (mode === "cabin" && !carry && av.z > cabin.bounds.maxZ - 0.06 && wantZ > 0.5 * want) door = "grove";
+    }
+    // the gait steps by the ground covered; turning in place, by a quarter of the turn's arc at the feet
+    const dist = Math.hypot(av.x - x0, av.z - z0);
+    let stepDist = dist, stepping = moving;
+    if (!moving && gait.rig && dt > 0) {
+      const turned = Math.abs(((av.yaw - yaw0 + Math.PI) % TAU + TAU) % TAU - Math.PI);
+      if (turned / dt > 1) { stepping = true; stepDist = 0.25 * turned * footReach(); }
+    }
+    if (gait.rig) stepGait(gait.st, gait.rig, stepDist, dt, stepping, av.run, motion);
+    gait.frameDist = moving ? dist : 0;
+    gait.frameDt = dt;
     if (moving !== av.moving) {
       av.moving = moving;
-      avatar.setState(moving ? "working" : "idle");
-      avatar.setActivity((moving ? "dash" : "scan") as MiniActivity);
-      avatar.setIntensity(moving ? 0.7 : 0.25);
+      pose("idle", "scan", moving ? 0.15 : 0.25); // the legs walk (kgw_gait); the figure's own pose stays calm
+      if (moving) follow.engage(); // KG15: the camera follows from the first step (eased in from wherever it was)
     }
     placeAvatar();
+    if (door) throughDoor(door);
+    else then?.();
   }
+  /** Off its feet (seated, fishing, climbing): the gait stops at once and the walk's lean comes off the group. */
+  function gaitRest(): void {
+    const st = gait.st;
+    st.weight = 0; st.speed = 0; st.bob = 0; st.lean = 0;
+    gait.foot = -1;
+    if (gait.leaned && avatar) avatar.group.rotation.x = 0;
+    gait.leaned = false;
+  }
+  /** A rig's first leg pair (a biped's legs, a quadruped's front legs). */
+  const legOf = (rig: Exclude<GaitRig, { kind: "none" }>, right: boolean): LegChain =>
+    rig.kind === "biped" ? (right ? rig.r : rig.l) : (right ? rig.fr : rig.fl);
+  /** How far the feet stand from the figure's middle (for a turn's arc at the feet). */
+  function footReach(): number {
+    const rig = gait.rig;
+    if (!rig || !avatar) return 0;
+    if (rig.kind === "none") return 0.1 * rig.height;
+    const p = avatar.group.position;
+    footPoint(legOf(rig, false), footA);
+    footPoint(legOf(rig, true), footB);
+    return Math.max(0.05, (Math.hypot(footA.x - p.x, footA.z - p.z) + Math.hypot(footB.x - p.x, footB.z - p.z)) / 2);
+  }
+  /** KG15: put the figure's carried props away (every frame while walking: a figure may show them again in its own
+   *  update), or show again what this put away. */
+  function stowProps(away: boolean): void {
+    if (away) {
+      for (const p of gait.props) if (p.visible) { p.visible = false; if (!gait.stowed.includes(p)) gait.stowed.push(p); }
+    } else if (gait.stowed.length) {
+      for (const p of gait.stowed) p.visible = true;
+      gait.stowed.length = 0;
+    }
+  }
+  /** P-WORLDS.KG15: the legs over the pose the figure just set (after its update, before the KG13 hands), the bob on
+   *  its group's height and the walk's lean on its pitch (not while the harmonica is out); then the slip sample. */
+  function applyGaitNow(): void {
+    const rig = gait.rig, st = gait.st;
+    if (!avatar || !rig || gait.for !== avatar || outdoor) { stowProps(false); return; }
+    if (st.weight <= 0) {
+      if (gait.leaned) { avatar.group.rotation.x = 0; gait.leaned = false; }
+      gait.foot = -1;
+      stowProps(false);
+      return;
+    }
+    // the first frame of a walk: a biped that sat down in its own idle pose (a driver in its cart, a gamer in its
+    // chair) rides along without a gait from here on, and keeps what it sits in or at beside it
+    if (gait.foot === -1 && rig.kind === "biped" && st.weight < 0.25 && sitsNow(avatar.group, rig)) {
+      applyGait(rig, { ...st, weight: 0 }); // puts its legs back as the figure posed them
+      stowProps(false);
+      gait.rig = { kind: "none", legLen: rig.legLen, height: rig.height, seated: true };
+      gait.props = [];
+      return;
+    }
+    stowProps(true);
+    applyGait(rig, st);
+    avatar.group.position.y += st.bob;
+    if (!harp.on) {
+      avatar.group.rotation.order = "YXZ";
+      avatar.group.rotation.x = st.lean;
+      gait.leaned = true;
+    }
+    // the slip: the planted foot (the lower of the pair) and how far it slid since the last frame, while fully walking
+    if (rig.kind === "none" || gait.frameDist <= 0 || st.weight < 0.9) { gait.foot = -1; return; }
+    footPoint(legOf(rig, false), footA);
+    footPoint(legOf(rig, true), footB);
+    const foot = footA.y <= footB.y ? 0 : 1, p = foot === 0 ? footA : footB;
+    if (foot === gait.foot) {
+      slipFoot[slipAt] = Math.hypot(p.x - gait.fx, p.z - gait.fz);
+      slipGround[slipAt] = gait.frameDist;
+      slipDt[slipAt] = gait.frameDt;
+      slipAt = (slipAt + 1) % SLIP_N;
+      slipCount = Math.min(SLIP_N, slipCount + 1);
+    }
+    gait.foot = foot; gait.fx = p.x; gait.fz = p.z;
+  }
+  /** The planted foot's travel over the last second of walking against the ground covered (0: planted). */
+  function slipNow(): number {
+    let foot = 0, ground = 0, t = 0;
+    for (let i = 0; i < slipCount && t < 1; i++) {
+      const k = (slipAt - 1 - i + SLIP_N) % SLIP_N;
+      foot += slipFoot[k]!; ground += slipGround[k]!; t += slipDt[k]!;
+    }
+    return ground > 1e-3 ? foot / ground : 0;
+  }
+  // P-WORLDS.KG15: where a flight puts the camera behind the avatar (standing up, out of the door): its chest
+  // (followTarget) and a camera 8.4 m out on the camera's own bearing, 3.4 m higher. The follow camera takes over at
+  // the next step.
+  const followPos = new THREE.Vector3(), followTarget = new THREE.Vector3();
+  function followPose(): void {
+    followTarget.set(av.x, av.y + 0.9, av.z);
+    let bx = camera.position.x - av.x, bz = camera.position.z - av.z;
+    const bl = Math.hypot(bx, bz);
+    if (bl < 1e-3) { bx = -Math.sin(av.yaw); bz = -Math.cos(av.yaw); } else { bx /= bl; bz /= bl; }
+    followPos.set(followTarget.x + bx * 8.4, followTarget.y + 3.4, followTarget.z + bz * 8.4);
+  }
+  // the follow camera's view middle (about the avatar's eyes, by its standing height), what blocks its view (the
+  // house's shown solid parts and the trunks), and the floor under it
+  const followHead = new THREE.Vector3(), camRay = new THREE.Raycaster();
+  function camBlock(from: THREE.Vector3, dir: THREE.Vector3, far: number): number {
+    camRay.set(from, dir);
+    camRay.far = far;
+    let best = Infinity;
+    if (mode === "grove") { const h = camRay.intersectObjects(treePicks, false)[0]; if (h) best = h.distance; }
+    for (const h of camRay.intersectObject(cabin.group, true)) {
+      if (h.distance >= best) break;
+      const m = (h.object as THREE.Mesh).material;
+      if (!m || Array.isArray(m) || !m.visible || m.transparent || h.object instanceof THREE.InstancedMesh) continue;
+      let shown = true;
+      for (let p: THREE.Object3D | null = h.object; p && shown; p = p.parent) shown = p.visible; // the cutaway hides whole walls
+      if (shown) { best = h.distance; break; }
+    }
+    return best;
+  }
+  const camFloor = (x: number, z: number): number => (mode === "cabin" ? cabin.floorY : groundY(roamWorld(), x, z));
   const turn = (from: number, to: number, k: number): number => {
     let d = ((to - from + Math.PI) % TAU + TAU) % TAU - Math.PI;
     d = Math.max(-k, Math.min(k, d));
@@ -2605,7 +3052,12 @@ void main() {
     avAt.x = av.x; avAt.z = av.z;
     const nowNear = mode === "cabin" ? nearestStation(avAt, spots) : null;
     if (nowNear !== near) { near = nowNear; ev.onNear(nowNear); }
-    if (mode === "cabin" && avatar && !fly.on && !focused) {
+    // P-WORLDS.KG15: on its feet (not seated, fishing, climbing, playing, nor a station framed) the follow camera
+    // holds the avatar in the middle of the view
+    const onFeet = !!avatar && !outdoor && !climb && !harp.on && !fly.on && !(mode === "cabin" && focused);
+    followHead.set(av.x, av.y + 0.78 * (harp.standH > 0 ? harp.standH : 1.2), av.z);
+    follow.before(dt, followHead, mode === "cabin" ? FOLLOW_CABIN : FOLLOW_GROVE, onFeet, motion);
+    if (mode === "cabin" && avatar && !fly.on && !focused && !follow.on) {
       // the camera keeps the avatar in view without taking the user's angle away (sideways into the wing too), unless
       // it frames a station
       tmpV.set(av.x, cabin.floorY + 0.7, av.z);
@@ -2620,7 +3072,11 @@ void main() {
     if (controls.target.y < 0.3) controls.target.y = 0.3;
     const reach = Math.hypot(controls.target.x, controls.target.z);
     if (reach > 80) { controls.target.x *= 80 / reach; controls.target.z *= 80 / reach; }
-    if (camera.position.y < 0.9) camera.position.y = 0.9;
+    if (follow.on && onFeet) follow.after(dt, camBlock, camFloor, motion); // KG15: in front of walls, over the ground
+    else if (camera.position.y < 0.9) camera.position.y = 0.9;
+    // KG15: a wall right behind it pulls the camera into the avatar's own head: it looks out of its eyes (the figure
+    // hidden, as a third-person game goes first-person) rather than from inside the mesh
+    if (avatar) avatar.group.visible = !(follow.on && onFeet && follow.shown < 0.6 * (harp.standH > 0 ? harp.standH : 1.2) + 0.4);
     updateHover();
     for (const m of veinMats) m.uniforms.time!.value = anim;
     if (leafMat) leafMat.uniforms.time!.value = anim;
@@ -2654,6 +3110,7 @@ void main() {
     gators?.update(t, dt, motion);
     flora.update(t, motion);
     avatar?.update(t, dt, motion);
+    applyGaitNow(); // P-WORLDS.KG15: the legs over the pose the figure just set
     stepHands(dt); // P-WORLDS.KG13: over the pose the figure just set, before the render
     flight?.(dt);
     stepBloom(dt); // P-WORLDS.KG4
@@ -2891,6 +3348,7 @@ void main() {
       island?.setTrees(f.trees); // KG6
       eggs = [...list];
       buildGrove(f);
+      roamChanged(); // P-WORLDS.KG15: the trunks moved
     },
     setSave(next) {
       const prev = save;
@@ -2920,6 +3378,7 @@ void main() {
         buildGrass();
         if (forest) buildGrove(forest);
         old.dispose();
+        roamChanged(); // P-WORLDS.KG15: the porch's dressing, the chimney and the fire pit's benches follow the style
         placeAvatar();
       }
       if (prev.gators !== next.gators) syncGators();
@@ -2937,15 +3396,24 @@ void main() {
       avatar = fig;
       harp.fit = null; harp.atSet = false; harp.standH = 0; // P-WORLDS.KG12: the new figure is measured afresh
       harp.arms = null; harp.armsFor = null; harp.grip = 0; harp.props = []; harp.hidden.length = 0; // P-WORLDS.KG13: and its arms found afresh
+      // P-WORLDS.KG15: the gait afresh (its legs found below), the walk's lean and the slip measure with it
+      gait.rig = null; gait.for = null; gait.st = newGait(); gait.leaned = false; gait.foot = -1; gait.props = []; gait.stowed.length = 0;
+      slipAt = 0; slipCount = 0;
       if (!fig) return;
       scene.add(fig.group);
-      fig.setState("idle");
-      fig.setActivity("scan" as MiniActivity);
-      fig.setIntensity(0.25);
+      pose("idle", "scan", 0.25);
       av.moving = false;
       placeAvatar();
       // its standing height, once (a fresh figure is in its rest pose); the harmonica's fit is measured seated
       harp.standH = harmonicaFit(fig.group)?.height ?? 0;
+      // KG15: its legs, by structure, in the same rest pose (its trunk's rest is what a walk holds it to; one that sits
+      // in its idle pose is caught when a walk starts); its walk and run speeds from their length
+      fig.group.updateMatrixWorld(true);
+      gait.rig = findGaitRig(fig.group, harp.standH > 0 ? harp.standH : 1);
+      gait.props = carriedProps(fig.group, gait.rig, harp.standH > 0 ? harp.standH : 1); // put away while it walks
+      gait.stowed.length = 0;
+      gait.for = fig;
+      gait.speeds = gaitSpeeds(gait.rig);
     },
     setMode: setModeNow,
     mode: () => mode,
@@ -2998,7 +3466,9 @@ void main() {
       hoverAt.dirty = true;
       if (carry.at) carry.at = { ...carry.at, r: carry.r };
     },
-    setWalk(fx, fz) { walkFx = fx; walkFz = fz; },
+    setWalk(fx, fz, run) { walkFx = fx; walkFz = fz; walkRun = run === true; },
+    roamTo: (x, z) => roamNow(x, z, null), // P-WORLDS.KG15
+    walkToTree, // P-WORLDS.KG15
     setChestOpen(open) { cabin.setChestOpen(open); },
     walkTo(id) {
       const st = cabin.stations.find((s) => s.id === id);
@@ -3043,15 +3513,7 @@ void main() {
       return pointSeen.get(id)!.clear ? { x, y } : null;
     },
     frameSlots: () => cabin.frames.map((f) => ({ id: f.id, aspect: f.aspect, px: f.px })),
-    spot(which) {
-      if (which === "fire") return fireSeat();
-      if (islandStyle) { // KG6: the end of the pier into the bay
-        const p = ISLAND.pier, z = p.z1 - 0.45, y = p.y + 0.03;
-        return { pos: [p.x + 0.3, y, z], yaw: 0, camera: { from: [p.x - 1.6, y + 2.3, z - 3.6], to: [p.x + 0.6, ISLAND.seaY, z + 4] } };
-      }
-      const z = LAKE.cz - LAKE.rz + 3.05; // the dock's far end (its planks run to cz - rz + 3.4)
-      return { pos: [0.3, 0.355, z], yaw: 0, camera: { from: [-1.6, 2.6, z - 3.6], to: [0.6, 0.2, z + 4] } };
-    },
+    spot: (which) => (which === "fire" ? fireSeat() : fishSpot()),
     fire(on) { firePit.light(on); },
     fireLit: () => firePit.lit,
     fishGfx: () => fishGfx,
@@ -3077,20 +3539,20 @@ void main() {
     setCaches(found) { cachesFound = new Set(found); syncClimbProps(); },
     climbSense(on) { climbSenseOn = on; syncClimbProps(); },
     goOut(at) {
-      endClimb(); // P-WORLDS.KG11: going to the fire or the dock (or home) ends a climb
       if (!at) {
         harpOff(); // P-WORLDS.KG12
-        if (!outdoor) return;
-        outdoor = null;
-        avatarHome();
-        avatar?.setState("idle"); avatar?.setActivity("scan"); avatar?.setIntensity(0.25);
-        av.moving = false;
-        if (mode === "grove") flyTo(HOME_POS, HOME_TARGET, 1.3); // back to the grove's view from the fire or the dock
+        if (climb) { stopClimbNow(true); return; } // KG11, KG15: down at the tree's foot
+        standUpNow(); // P-WORLDS.KG15: on its feet where it is, not back to the porch
         return;
       }
+      // KG15: on its feet in the Grove close by (a walk there just ended): it steps into the seat; else it is put there
+      const near = !outdoor && !climb && mode === "grove" && motion && Math.hypot(at.pos[0] - av.x, at.pos[2] - av.z) < 3;
+      settle = near ? { x: av.x, y: av.y, z: av.z, yaw: av.yaw, t: 0 } : null;
+      endClimb(); // P-WORLDS.KG11: going to the fire or the dock ends a climb
       if (mode !== "grove") setModeNow("grove");
       outdoor = { x: at.pos[0], y: at.pos[1], z: at.pos[2], yaw: at.yaw, act: at.act };
-      avatar?.setState("working"); avatar?.setActivity(at.act); avatar?.setIntensity(0.3);
+      av.walking = false; route.length = 0; routeAt = 0; arrive = null; // KG15: the walk there is over
+      pose("working", at.act, 0.3);
       placeAvatar();
       if (!atFire()) harpOff(); // P-WORLDS.KG12: the harmonica stays only by the fire
       if (at.camera) flyTo(v3(at.camera.from), v3(at.camera.to), 1.4);
@@ -3221,7 +3683,25 @@ void main() {
         sprout: { growing: sprout ? sprout.idx.length : 0, total: bloomTotal },
         frameArt: cabin.frames.map((f) => { const s = frameState.get(f.id); return { id: f.id, pictures: s?.urls.length ?? 0, showing: s?.i ?? -1, loaded: !!s && !!s.tex[s.i] }; }),
         // P-WORLDS.KG11: the avatar's height (on the floor, a seat or a tree); x/z are where it is while climbing
-        avatar: avatar ? { x: climb && outdoor ? outdoor.x : av.x, y: avatar.group.position.y, z: climb && outdoor ? outdoor.z : av.z, moving: av.moving } : null,
+        // KG15: and its heading, the gait, the ground under it (the floor, the porch, the dock) and the activity set
+        avatar: ((fig: KgwFigure | null) => {
+          if (!fig) return null;
+          const x = fig.group.position.x, z = fig.group.position.z; // where it is drawn (on a branch, easing into a seat)
+          const st = gait.st;
+          return {
+            x, y: fig.group.position.y, z, yaw: outdoor ? outdoor.yaw : av.yaw, moving: av.moving, speed: st.speed, run: st.run, mode,
+            groundY: mode === "cabin" ? cabin.floorY : groundY(roamWorld(), x, z), activity: figAct,
+            gait: { kind: gait.rig?.kind ?? "none", phase: st.phase, weight: st.weight, slip: slipNow(), bob: st.bob },
+          };
+        })(avatar),
+        roam: (() => {
+          const [fx, fz] = fireStand(), d = fishSpot().pos;
+          return { door: { x: 0, z: DOOR_Z - 0.05 }, fire: { x: fx, z: fz }, dockEnd: { x: d[0], z: d[2] } };
+        })(),
+        cam: {
+          follow: follow.on, dist: follow.dist, shown: follow.shown,
+          pos: [camera.position.x, camera.position.y, camera.position.z], target: [controls.target.x, controls.target.y, controls.target.z],
+        },
         climb: climb ? {
           tree: climb.s.tree, from: climb.s.from, to: climb.s.to, t: climb.s.t, height: climbHeight(climb.g, climb.s),
           choices: [...climbChoices(climb.g, climb.s)], choice: climb.s.choice,

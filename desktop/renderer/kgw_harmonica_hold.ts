@@ -22,6 +22,8 @@
 //   `weight` from the pose the figure set this frame. Returns the hand joint's distance to the target.
 // - `cupHand(arm, at, weight)`: bends the wrist (from the hand's own rest) up to 0.45 rad toward a point, so the
 //   palms close around the harmonica; `weight` 0 puts the hand back.
+// - The limb search itself (`isJoint`, `downLink`, `chainOf`, `figureFrame`, `limbPairs`) is exported and shared with
+//   the gait (kgw_gait.ts, KG15), which finds the legs among the same mirrored pairs.
 // Nothing is allocated per call (module scratch).
 
 import * as THREE from "three";
@@ -45,10 +47,10 @@ export interface ArmChain {
 
 export interface ArmRig { l: ArmChain; r: ArmChain }
 
-const isJoint = (o: THREE.Object3D): boolean => !(o instanceof THREE.Mesh) && !(o instanceof THREE.Line) && !(o instanceof THREE.Points) && !(o instanceof THREE.Sprite);
+export const isJoint = (o: THREE.Object3D): boolean => !(o instanceof THREE.Mesh) && !(o instanceof THREE.Line) && !(o instanceof THREE.Points) && !(o instanceof THREE.Sprite);
 
-/** The child joint hanging down from `j` with the longest offset (mostly -Y), or null. */
-function downLink(j: THREE.Object3D): THREE.Object3D | null {
+/** The child joint hanging down from `j` with the longest offset (mostly -Y), or null. Shared with kgw_gait.ts. */
+export function downLink(j: THREE.Object3D): THREE.Object3D | null {
   let best: THREE.Object3D | null = null, len = 0;
   for (const c of j.children) {
     if (!isJoint(c)) continue;
@@ -59,24 +61,33 @@ function downLink(j: THREE.Object3D): THREE.Object3D | null {
 }
 
 /** How many joint links hang under `j` (0, 1 or 2) and the first two. */
-function chainOf(j: THREE.Object3D): { el: THREE.Object3D | null; hand: THREE.Object3D | null } {
+export function chainOf(j: THREE.Object3D): { el: THREE.Object3D | null; hand: THREE.Object3D | null } {
   const el = downLink(j);
   return { el, hand: el ? downLink(el) : null };
 }
 
-interface Pair { a: THREE.Object3D; b: THREE.Object3D; y: number; sep: number; links: number; reach: number }
+/** A mirrored pair of sibling joints that each have a chain hanging down (the arms, the legs, hair tails...): their
+ *  mean height, their separation, whether both chains are 2 links deep (else 1) and, for 2 links, the reach, all in
+ *  the figure's frame. Shared with kgw_gait.ts. */
+export interface LimbPair { a: THREE.Object3D; b: THREE.Object3D; y: number; sep: number; links: number; reach: number }
 
 const _p = new THREE.Vector3(), _q = new THREE.Quaternion(), _sc = new THREE.Vector3(), _one = new THREE.Vector3(1, 1, 1);
 const _frame = new THREE.Matrix4(), _wa = new THREE.Vector3(), _wb = new THREE.Vector3(), _wc = new THREE.Vector3();
 
-/** Finds the arms (see the header); null when the figure has none. */
-export function findArms(root: THREE.Object3D, height: number, below?: number): ArmRig | null {
-  if (!(height > 0)) return null;
+/** The inverse of the figure's frame (the root's world position and yaw, scale kept) written into `out`: a world
+ *  point times it is the point in the figure's frame, +z ahead and +x its left. Refreshes the world matrices. */
+export function figureFrame(root: THREE.Object3D, out: THREE.Matrix4): THREE.Matrix4 {
   root.updateMatrixWorld(true);
   root.matrixWorld.decompose(_p, _q, _sc);
-  _frame.compose(_p, _q, _one).invert();
-  const local = (o: THREE.Object3D, out: THREE.Vector3): THREE.Vector3 => o.getWorldPosition(out).applyMatrix4(_frame);
-  const pairs: Pair[] = [];
+  return out.compose(_p, _q, _one).invert();
+}
+
+/** Every mirrored limb pair under `root` (siblings whose local x are opposite and well apart, their y and z alike, each
+ *  with at least one joint link hanging down), measured in the figure's frame (`frame` from `figureFrame`).
+ *  Allocates (a find, not a frame). */
+export function limbPairs(root: THREE.Object3D, frame: THREE.Matrix4): LimbPair[] {
+  const local = (o: THREE.Object3D, out: THREE.Vector3): THREE.Vector3 => o.getWorldPosition(out).applyMatrix4(frame);
+  const pairs: LimbPair[] = [];
   root.traverse((parent) => {
     const kids = parent.children.filter(isJoint);
     for (let i = 0; i < kids.length; i++) for (let k = i + 1; k < kids.length; k++) {
@@ -93,6 +104,15 @@ export function findArms(root: THREE.Object3D, height: number, below?: number): 
       pairs.push({ a, b, y: (_wa.y + _wb.y) / 2, sep: _wa.distanceTo(_wb), links, reach });
     }
   });
+  return pairs;
+}
+
+/** Finds the arms (see the header); null when the figure has none. */
+export function findArms(root: THREE.Object3D, height: number, below?: number): ArmRig | null {
+  if (!(height > 0)) return null;
+  const frame = figureFrame(root, _frame);
+  const local = (o: THREE.Object3D, out: THREE.Vector3): THREE.Vector3 => o.getWorldPosition(out).applyMatrix4(frame);
+  const pairs = limbPairs(root, frame);
   const under = below ?? 0.86 * height;
   const arms = pairs
     .filter((p) => p.links === 2 && p.sep >= 0.12 * height && p.reach >= 0.12 * height && p.reach <= 0.7 * height && p.y < under)
