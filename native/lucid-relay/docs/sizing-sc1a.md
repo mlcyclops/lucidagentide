@@ -103,6 +103,32 @@ now carries the real lists again (about 0.5 to 1.2 MB at 2,000).
 - Hello answers being written share at most 512 MiB of text (`HELLO_BYTES_MAX`; one larger answer still goes
   alone), so a burst at 10,000 people no longer holds gigabytes (run D held 17.7 GB).
 
+## Linux, VM 250, d3fb365fa (8 vCPU, 8 GB; generator on the PC; 60 s, 8 generator processes)
+
+| Build | People | Burst | Rate per person | Requests/s | DM p95 | DM delivery p95 | Sign-in burst p95 | Hello answer | Errors | Undelivered DMs | Peak memory | Relay CPU |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| before 42e8480e9 | 2,000 | 2,000, empty org | 0.5/s | 705 | 4.35 s | 5.8 s | 24.4 s | 1,282 KB | | 1,479 | 3.43 GB | |
+| after d3fb365fa | 2,000 | 2,000, empty org | 0.5/s | 747 | 4.0 s | 5.9 s | 2.7 s | 1,282 KB (correct lists) | 0 | 278 | 1.23 GB | 555% |
+| after, people_since | 3,000 | 1,000 into 2,000 online | 0.1/s | 500 | 7.0 s | 11.2 s | 0.88 s | 1,551 KB | 4 | 273 | 1.53 GB | 542% |
+| after | 5,000 | 2,000 into 3,000 online | 0.05/s | 360 | 13.5 s | 25.5 s | 13.8 s | 3,215 KB | about 2,500 timeouts, 210 sessions ended (410) | 880 | 2.8 GB | |
+| after, people_since | 5,000 | 2,000 into 3,000 online | 0.05/s | 397 | 13.9 s | | 3.4 s | 2,826 KB | about 1,800 timeouts, 180 sessions ended (410) | 871 | 2.84 GB | |
+
+The 10,000-person runs were not made: 5,000 already fails.
+
+## Conclusion
+
+- On 8 vCPU and 8 GB, one relay holds about 2,000 to 3,000 people at these stress rates, with degraded latency (DM
+  p95 4 to 7 s); not 10,000, and the contract exit target (10,000 people, DM p95 under 1 s, 2,000-person sign-in
+  burst under 3 s) is not met.
+- What SC-1a fixed: the 2,000-person sign-in burst went from 24.4 s to 2.7 s p95 with the full, correct lists, and
+  memory from 3.43 GB to 1.23 GB; the burst into an online organization with `people_since` is 0.88 s at 3,000.
+- What bounds it now is relay CPU through the single state lock, not memory: every request of every person passes
+  the one hub lock, and at 5,000 people requests queue behind it until clients time out.
+- License: `ORG_PEOPLE_MAX` stays 10,000 only pending the owner's decision. It is above what one relay is measured
+  to hold (contract Q4 and P23 say the license limit should not exceed it).
+- Next architectural step: split the global lock (state sharded per conversation and per session, so a message,
+  a poll and a sign-in no longer wait for each other), and make `people_since` versions survive a relay restart.
+
 ## Commands
 
 Relay builds (in `native/lucid-relay`):
