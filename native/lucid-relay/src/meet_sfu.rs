@@ -1087,12 +1087,15 @@ impl Hub {
             delete_room(cfg, &name, "unknown");
             deleted += 1;
         }
-        // SC-1b: in a region whose node was lost (or drained), a room its cluster cannot answer for lived on that node
+        // SC-1b: in a region whose node was lost (or drained), a room its cluster cannot answer for lived on that node;
+        // with no usable node left in the region (no relay.json `sfu_url` either) a cluster that does not answer at all
+        // is gone too, and its calls move (the rejoin starts a mesh, or lands on another region's node)
+        let region_gone = moving && self.st.lock().sfu_target(&cfg.region).is_none();
         let mut unanswered: Vec<(String, String)> = Vec::new();
         for (room, lk_room) in &active {
             let (status, answer) = call(cfg, "ListParticipants", &obj([("room", Value::from(lk_room.clone()))]), admin_video(lk_room));
             if status != Some(200) {
-                if moving && status.is_some() && self.st.lock().sfu.seen.contains(lk_room) {
+                if moving && (status.is_some() || region_gone) && self.st.lock().sfu.seen.contains(lk_room) {
                     unanswered.push((room.clone(), lk_room.clone()));
                 }
                 continue;
@@ -1574,6 +1577,39 @@ mod tests {
         assert_eq!(h.st.lock().peers.values().filter(|p| p.room == "big").count(), 0, "every seat dropped");
         let again = h.join("big", &ann, "", false, Some(&large)).unwrap();
         assert_eq!(again["sfu"]["node"]["id"], "nd-a", "the rejoin lands on a reporting node");
+    }
+
+    /// SC-1b: every media node of the region is gone (no `sfu_url`) and its cluster does not answer at all: the call
+    /// still moves, and the rejoin is a mesh (the VM 250 lab run saw such calls stay on a dead LiveKit).
+    #[test]
+    fn calls_move_when_their_whole_region_is_gone() {
+        let dead = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let h = Hub::new(None, &[], 168.0, 30.0, 365.0, None, Arc::new(LinkStats::new()));
+        {
+            let mut st = h.st.lock();
+            st.sfu.cfg = Some(Arc::new(Cfg { url: String::new(), host: String::new(), ..Cfg::test_plain() }));
+            st.nodes.test_media("nd-a", "default", &format!("ws://127.0.0.1:{dead}"), 0.0);
+        }
+        let large = body(serde_json::json!({"large": true, "e2ee": true, "caps": ["peer_identity"]}));
+        let ann = seat("ann@x", "aaaaaaaaaaaaaaaa");
+        let a = h.join("big", &ann, "", false, Some(&large)).unwrap();
+        assert_eq!(a["sfu"]["node"]["id"], "nd-a");
+        let lk = h.st.lock().sfu.rooms["big"].clone();
+        h.st.lock().sfu.seen.insert(lk);
+        // the node's agent still reports: a cluster that does not answer moves nothing
+        let plan = h.st.lock().sfu_tick(pj::now()).unwrap();
+        assert!(plan.iter().all(|(_, moving)| !moving));
+        h.sfu_sync(plan);
+        assert_eq!(h.st.lock().peers.values().filter(|p| p.room == "big").count(), 1);
+        // its agent goes silent: no usable node is left in the region, and the call moves
+        h.st.lock().nodes.nodes.get_mut("nd-a").unwrap().health.as_mut().unwrap().at -= nodes::HEALTH_STALE + 1.0;
+        h.st.lock().sfu_hold_sync(0.0);
+        let plan = h.st.lock().sfu_tick(pj::now()).unwrap();
+        assert!(plan.iter().all(|(_, moving)| *moving));
+        h.sfu_sync(plan);
+        assert_eq!(h.st.lock().peers.values().filter(|p| p.room == "big").count(), 0, "every seat dropped");
+        let again = h.join("big", &ann, "", false, Some(&large)).unwrap();
+        assert!(again.get("sfu").is_none() && again.get("media") != Some(&Value::from("sfu")), "the rejoin is a mesh: {again:?}");
     }
 
     /// SC-1b, MR-2: a relay names its stay rooms with its tag and deletes only unknown rooms that carry it.
