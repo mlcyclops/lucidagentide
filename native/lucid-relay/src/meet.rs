@@ -321,6 +321,8 @@ pub enum E {
     Coded(u16, &'static str, String),
     /// A refusal with a status and its exact JSON body, sent unchanged (AI-1 revision 6 R6.5's sealed path answers).
     Body(u16, Obj),
+    /// A `Coded` refusal with more keys after `error` (SC-1c 10.2: a 503 `sfu_down` naming the call's `fallback`).
+    CodedInfo(u16, &'static str, String, Obj),
     /// The client went away while its body was read: nobody to answer.
     ClientGone,
     /// Anything else: 500 (logged).
@@ -330,7 +332,7 @@ pub enum E {
 impl E {
     pub fn message(&self) -> String {
         match self {
-            E::Forbidden(m) | E::Conflict(m) | E::NotFound(m) | E::Unavailable(m) | E::Gone(m) | E::Bad(m) | E::Internal(m) | E::Status(_, m, _) | E::Held(m, _) | E::ConflictInfo(m, _) | E::Busy(m, _) | E::Coded(_, _, m) => m.clone(),
+            E::Forbidden(m) | E::Conflict(m) | E::NotFound(m) | E::Unavailable(m) | E::Gone(m) | E::Bad(m) | E::Internal(m) | E::Status(_, m, _) | E::Held(m, _) | E::ConflictInfo(m, _) | E::Busy(m, _) | E::Coded(_, _, m) | E::CodedInfo(_, _, m, _) => m.clone(),
             E::Update(info) => update_message(info),
             E::Body(_, body) => pj::s(body, "error"),
             E::ClientGone => String::new(),
@@ -3190,6 +3192,11 @@ pub fn run(ctx: &mut Ctx, result: std::thread::Result<R<Obj>>) -> Option<(u16, O
         Err(E::NotFound(m)) => (404, err(m)),
         Err(E::Coded(status, code, m)) => (status, obj([("ok", Value::Bool(false)), ("code", Value::from(code)), ("error", Value::from(m))])),
         Err(E::Body(status, body)) => (status, body),
+        Err(E::CodedInfo(status, code, m, info)) => {
+            let mut o = obj([("ok", Value::Bool(false)), ("code", Value::from(code)), ("error", Value::from(m))]);
+            o.extend(info);
+            (status, o)
+        }
         Err(E::Unavailable(m)) => (501, err(m)),
         Err(E::Gone(m)) => (410, err(m)),
         Err(E::Bad(m)) => (400, err(m)),

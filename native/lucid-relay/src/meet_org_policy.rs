@@ -32,7 +32,10 @@ const LIFE_MAX: i64 = 90 * 86400; // expires - issued
 const SKEW: i64 = 300; // a policy dated this far in the future is still taken
 const SIGNED_MAX: usize = 64 * 1024; // the whole signed object
 pub const RELAY_MAX: usize = 64; // org policies one relay holds
-const RETENTION_KINDS: &[&str] = &["dm", "group", "channel", "files", "canvas", "ai"];
+const RETENTION_KINDS: &[&str] = &["dm", "group", "channel", "files", "canvas", "ai", "call"];
+/// SC-1c wire contract section 2: what own-network chat does (absent means `sync`).
+pub const OWN_NETWORK_CHAT_VALUES: &[&str] = &["sync", "calls_only", "off"];
+pub const OWN_NETWORK_CHAT_SHAPE: &str = "own_network_chat must be sync, calls_only or off";
 const RETENTION_MAX: i64 = 3650;
 const APP_TYPES: &[&str] = &["bot", "webhook", "workflows", "ai", "api"];
 /// API-1c 2.3: an every-message app the org's connector runs.
@@ -45,7 +48,7 @@ const APPS_PREFIX: &str = "apps.";
 const TOP_KEYS: &[&str] = &[
     "v", "org", "label", "domains", "seq", "issued", "expires", "admins", "archive", "archive_reviewers", "apps",
     "workflows", "external_archives", "external_apps", "retention", "identity", "notify", "video", "ai", "storage", "sharing",
-    "lan_scope", "watch", "guests", "web_devices",
+    "lan_scope", "watch", "guests", "web_devices", "own_network_chat",
 ];
 /// AW-1 section 2.1: `watch` is `allow` or `refuse` (absent means refuse).
 const WATCH_VALUES: &[&str] = &["allow", "refuse"];
@@ -94,8 +97,8 @@ pub const CONNECTORS_REFUSED: &str = "storage connectors are not available on th
 /// Personal Microsoft accounts.
 const PERSONAL_TENANT: &str = "9188040d-6c67-4c5b-b112-36a304b66dad";
 /// LS-1 section 2: the keys of `lan_scope` and its one refusal.
-const LAN_SCOPE_KEYS: &[&str] = &["networks", "ttl", "anchors"];
-const LAN_SCOPE_SHAPE: &str = "lan_scope must list 1 to 32 private IPv4 networks, a ttl of 1 to 16 and anchors inside those networks";
+const LAN_SCOPE_KEYS: &[&str] = &["networks", "ttl", "anchors", "sites"];
+const LAN_SCOPE_SHAPE: &str = "lan_scope must list 1 to 32 private IPv4 networks, a ttl of 1 to 16, anchors inside those networks and sites made of those networks";
 // WA-1: guest rules (contract sections 3.3 and 3.5) and web devices (section 7.1).
 const GUESTS_KEYS: &[&str] = &["links", "profile", "captioner", "rules"];
 const GUESTS_CHOICES: [(&str, &[&str]); 3] = [("links", &["allow", "refuse"]), ("profile", &["standard", "us-gov"]), ("captioner", &["allow", "refuse"])];
@@ -1581,7 +1584,22 @@ pub fn check_policy(policy: &Value, terms: &SignerTerms) -> Result<(), PolicyErr
             return Err(bad(LAN_SCOPE_SHAPE));
         }
     }
+    if let Some(c) = p.get("own_network_chat") {
+        if !c.as_str().is_some_and(|c| OWN_NETWORK_CHAT_VALUES.contains(&c)) {
+            return Err(bad(OWN_NETWORK_CHAT_SHAPE));
+        }
+    }
     Ok(())
+}
+
+/// The effective retention days of a kind in a checked policy (None: kept forever). SC-1c wire contract
+/// section 2: `call` absent takes the days of `group`.
+pub fn retention_days(policy: &Obj, kind: &str) -> Option<i64> {
+    let r = policy.get("retention")?;
+    match r.get(kind).and_then(Value::as_i64) {
+        None if kind == "call" => r.get("group").and_then(Value::as_i64),
+        got => got,
+    }
 }
 
 /// BG-1 section 2.1: `(background, team_image, change)` of a checked policy, with the absent values filled
@@ -3009,11 +3027,11 @@ fn lan_scope_ok(s: &Value) -> bool {
         return false;
     }
     let mut parsed = Vec::new();
-    let mut seen = HashSet::new();
+    let mut seen_nets = HashSet::new();
     for n in nets {
         let Some(t) = n.as_str() else { return false };
         let Some(net) = lan_network(t) else { return false };
-        if !seen.insert(t) {
+        if !seen_nets.insert(t) {
             return false;
         }
         parsed.push(net);
@@ -3034,6 +3052,35 @@ fn lan_scope_ok(s: &Value) -> bool {
             let Some(ip) = ipv4(t) else { return false };
             if !seen.insert(t) || !parsed.iter().any(|(b, m)| ip & m == *b) {
                 return false;
+            }
+        }
+    }
+    if let Some(sites) = o.get("sites") {
+        let Some(list) = sites.as_array() else { return false };
+        if list.len() > 32 {
+            return false;
+        }
+        let mut names = HashSet::new();
+        let mut used = HashSet::new();
+        for site in list {
+            let Some(so) = site.as_object() else { return false };
+            if so.len() != 2 {
+                return false;
+            }
+            let Some(name) = so.get("name").and_then(Value::as_str) else { return false };
+            let count = name.chars().count();
+            if !(1..=40).contains(&count) || name.chars().any(char::is_control) || !names.insert(name) {
+                return false;
+            }
+            let Some(members) = so.get("networks").and_then(Value::as_array) else { return false };
+            if members.is_empty() || members.len() > 32 {
+                return false;
+            }
+            for m in members {
+                let Some(t) = m.as_str() else { return false };
+                if !seen_nets.contains(t) || !used.insert(t) {
+                    return false;
+                }
             }
         }
     }
@@ -4115,6 +4162,67 @@ mod tests {
         ] {
             assert_eq!(check(json!({ "lan_scope": refused })), LAN_SCOPE_SHAPE);
         }
+        assert_eq!(LAN_SCOPE_SHAPE, "lan_scope must list 1 to 32 private IPv4 networks, a ttl of 1 to 16, anchors inside those networks and sites made of those networks");
+        // SC-1c wire contract section 2: lan_scope.sites
+        let nets32: Vec<String> = (0..32).map(|i| format!("10.{i}.0.0/16")).collect();
+        let site = |name: &str, nets: &[String]| json!({"name": name, "networks": nets});
+        let sites32: Vec<Value> = (0..32).map(|i| site(&format!("s{i}"), &nets32[i..=i])).collect();
+        let name40 = "\u{e9}".repeat(40);
+        for good in [
+            json!({"networks": ["10.0.0.0/8"], "sites": []}),
+            json!({"networks": &nets32, "sites": [site("Main", &nets32)]}),
+            json!({"networks": &nets32, "sites": &sites32}),
+            json!({"networks": ["10.0.0.0/8"], "sites": [site(&name40, &["10.0.0.0/8".to_string()])]}),
+            json!({"networks": ["10.0.0.0/8"], "sites": [site("a", &["10.0.0.0/8".to_string()])]}),
+        ] {
+            assert_eq!(check(json!({ "lan_scope": good })), "");
+        }
+        let mut sites33 = sites32.clone();
+        sites33.push(site("s32", &nets32[0..1]));
+        let ten = vec!["10.0.0.0/8".to_string()];
+        let two = vec!["10.0.0.0/16".to_string(), "10.1.0.0/16".to_string()];
+        for refused in [
+            json!({"networks": &nets32, "sites": sites33}),
+            json!({"networks": ["10.0.0.0/8"], "sites": [site(&"\u{e9}".repeat(41), &ten)]}),
+            json!({"networks": ["10.0.0.0/8"], "sites": [site("", &ten)]}),
+            json!({"networks": ["10.0.0.0/8"], "sites": [site("a\nb", &ten)]}),
+            json!({"networks": ["10.0.0.0/8"], "sites": [site("a", &[])]}),
+            json!({"networks": ["10.0.0.0/8"], "sites": [site("a", &["10.0.0.0/16".to_string()])]}),
+            json!({"networks": &two, "sites": [site("a", &two[0..1]), site("a", &two[1..2])]}),
+            json!({"networks": &two, "sites": [site("a", &two[0..1]), site("b", &two[0..1])]}),
+            json!({"networks": ["10.0.0.0/8"], "sites": [{"name": "a", "networks": ["10.0.0.0/8"], "x": 1}]}),
+            json!({"networks": ["10.0.0.0/8"], "sites": [{"name": "a"}]}),
+            json!({"networks": ["10.0.0.0/8"], "sites": [{"name": 1, "networks": ["10.0.0.0/8"]}]}),
+            json!({"networks": ["10.0.0.0/8"], "sites": {}}),
+        ] {
+            assert_eq!(check(json!({ "lan_scope": refused })), LAN_SCOPE_SHAPE);
+        }
+        let mut nets33 = nets32.clone();
+        nets33.push("10.32.0.0/16".into());
+        assert_eq!(check(json!({"lan_scope": {"networks": ["10.0.0.0/8"], "sites": [site("a", &nets33)]}})), LAN_SCOPE_SHAPE);
+        // SC-1c wire contract section 2: own_network_chat
+        for value in ["sync", "calls_only", "off"] {
+            assert_eq!(check(json!({ "own_network_chat": value })), "");
+        }
+        for refused in [json!("on"), json!("Sync"), json!(""), json!(true), json!(["sync"])] {
+            assert_eq!(check(json!({ "own_network_chat": refused })), "own_network_chat must be sync, calls_only or off");
+        }
+        // SC-1c wire contract section 2: retention.call, 1 to 3650 days, absent takes group's days
+        assert_eq!(check(json!({"retention": {"call": 1}})), "");
+        assert_eq!(check(json!({"retention": {"call": 3650}})), "");
+        assert_eq!(check(json!({"retention": {"call": 0}})), "retention.call must be a whole number from 1 to 3650");
+        assert_eq!(check(json!({"retention": {"call": 3651}})), "retention.call must be a whole number from 1 to 3650");
+        let kept = |r: Value| {
+            let mut p = base.clone();
+            p.insert("retention".into(), r);
+            retention_days(&p, "call")
+        };
+        assert_eq!(kept(json!({"group": 30})), Some(30));
+        assert_eq!(kept(json!({"group": 30, "call": 7})), Some(7));
+        assert_eq!(kept(json!({"dm": 30})), None);
+        let mut bare = base.clone();
+        bare.remove("retention");
+        assert_eq!(retention_days(&bare, "call"), None);
         // a float cannot be in a signed policy at all (canonical JSON), as in Python
         assert_eq!(check(json!({"lan_scope": {"networks": ["10.0.0.0/8"], "ttl": 4.0}})),
                    "only objects, arrays, strings, integers and booleans (no null)");

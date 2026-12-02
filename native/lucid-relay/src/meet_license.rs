@@ -95,6 +95,8 @@ pub static GATE: &[(&str, &str, Class)] = &[
     ("GET", "/v1/meetings", S),
     ("GET", "/v1/room/history", S),
     ("GET", "/v1/room/captions", S),
+    // SC-1c 9.5: a call's record
+    ("GET", "/v1/calls/record", S),
     ("GET", "/v1/prefs", S),
     ("GET", "/v1/attendance", S),
     ("GET", "/v1/emoji", S),
@@ -259,6 +261,9 @@ pub static GATE: &[(&str, &str, Class)] = &[
     ("POST", "/v1/chat/devices", S),
     ("POST", "/v1/chat/keys", S),
     ("POST", "/v1/chat/event", S),
+    // SC-1c 8.1 and 10.10: own-network uploads and bridged events
+    ("POST", "/v1/chat/ownnet/upload", S),
+    ("POST", "/v1/ownnet/bridge", S),
     ("POST", "/v1/chat/log", S),
     ("POST", "/v1/org/policy", S),
     ("POST", "/v1/org/policy/sign", S),

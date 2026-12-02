@@ -780,6 +780,14 @@ fn settings_ai_renders_the_contract_words_and_approve_only_after_a_pass() {
 }
 
 #[test]
+fn own_network_page_shows_the_consequences_the_last_outage_and_posts_the_change() {
+    // SC-1c wire contract 8.10 in the DOM double: the own_network_chat choices with SC-1 4.5's consequences and P15's
+    // sentence beside sync, the per-site lan_scope, the devices seen, the waiting-to-upload sentence, held items by
+    // verdict, the 8.2 collision sentence, the calls with stages and host decisions, and the change's body.
+    run_harness("ownnet", "");
+}
+
+#[test]
 fn settings_api_and_exports_render_and_a_secret_is_shown_once() {
     // API-1 7.3 (API-1a6) in the DOM double, from the spec's answer shapes of GET settings/api and GET settings/exports:
     // the API access page (org chips, state, staged changes with the signing state, clients, scrape tokens, grace,
@@ -1733,6 +1741,95 @@ async function aiMain() {
     if (!t3.includes(w)) fail("the small organization's archive section lacks " + w + ":\n" + t3);
   }
   console.log("ai: Settings > AI ok");
+}
+
+// ---- SC-1c wire contract 8.10 (SC1c-7): the Own network page ----
+async function ownnetMain() {
+  const host = { host: "relay.acme.example", version: "0.99.0", uptimeSeconds: 100, fips: false };
+  const me = {
+    ok: true, product: "meet", profile: "standard", origin: "https://relay.acme.example", relay: host,
+    sections: ["overview", "meet", "approvals", "admins"], idle: { minutes: 15, maxHours: 12 },
+    user: { email: "ann@acme.example", role: "admin", rights: "admin", rightsWhy: null, state: "active", breakGlass: false,
+      methods: { webauthn: [], password: false, totp: false }, mustSetPassword: false, sessions: 1, mail: [] },
+  };
+  const dev = (principal, name, device, label) => ({ principal, name, device, label });
+  const answer = {
+    ok: true, org: "acme", orgs: [{ id: "acme", label: "Acme" }],
+    setting: { policy: true, seq: 4, own_network_chat: "calls_only", explicit: true,
+      lan_scope: { networks: ["10.1.0.0/16", "10.2.0.0/16"], ttl: 2, sites: [{ name: "Tampa office", networks: ["10.1.0.0/16"] }] } },
+    saving: [{ request: "rq_0000000000000001", principal: "ann@acme.example", own_network_chat: "sync" }], results: [],
+    outage: { from: 1763290000000, to: 0, open: true },
+    seen: [Object.assign(dev("sam@acme.example", "Sam", "0b3f6e21a9c84d57", "Sam's laptop"), { site: "Tampa office", entered: 1763290000000, left: 1763295000000 })],
+    waiting: { count: 3, last_seen: 1763296000000, devices: [Object.assign(dev("kim@acme.example", "Kim", "bbbbbbbbbbbbbbbb", "Kim's phone"), { last_seen: 1763296000000 }),
+      Object.assign(dev("dana@acme.example", "Dana", "7c1e5a90d2b44f3a", "Pixel 8"), { last_seen: 1763295500000 }),
+      Object.assign(dev("lee@acme.example", "Lee", "aaaaaaaaaaaaaaaa", ""), { last_seen: 1763291000000 })] },
+    held: { total: 2, byVerdict: { collision: 1, signature: 1 }, items: [Object.assign(dev("sam@acme.example", "Sam", "0b3f6e21a9c84d57", "Sam's laptop"), { h: "h3", cid: "ch:ops", verdict: "signature", at: 1763297000000 })] },
+    collisions: [Object.assign(dev("dana@acme.example", "Dana", "7c1e5a90d2b44f3a", "Pixel 8"), { items: 2, at: 1763297000000 })],
+    calls: [{ call: "c0ffee00c0ffee00c0ffee00c0ffee00", room: "ops", host: "dana@acme.example", hostName: "Dana",
+      rooms: [{ room: "s-9a41c07e33d2b815", site: "Tampa office", anchor: { principal: "sam@acme.example", name: "Sam" }, standby: null, bridge: null, acting_host: "", logs: 1 }],
+      roles: [Object.assign(dev("sam@acme.example", "Sam", "0b3f6e21a9c84d57", "Sam's laptop"), { room: "s-9a41c07e33d2b815", role: "acting_host", site: "Tampa office", joined: 1763290100000, left: 0 })],
+      stages: [{ stage: "audio", reason: "limit", room: "s-9a41c07e33d2b815", at: 1763290200000 }],
+      decisions: [{ kind: "floor", grant: "dana@acme.example", by: "sam@acme.example", room: "s-9a41c07e33d2b815", at: 1763290300000 }],
+      records: { status: { committed: 1, staged: 1 }, kinds: { log: 1, caption: 1 } }, pending: [{ room: "s-9a41c07e33d2b815", site: "Tampa office" }] }],
+  };
+  const base = {
+    "GET me": me, "GET settings": { ok: true, twoPerson: "on", profile: "standard", links: [] }, "GET banner": { ok: true, banner: null },
+    "GET overview": { ok: true, product: "meet", relay: host, cards: [], attention: [], approvals: { waiting: 0, mine: 0 }, requests: { waiting: 0 }, links: [], banners: [] },
+    "GET meet/ownnet": answer,
+    "POST stepup/begin": { ok: true, ceremony: "c1", totp: true, publicKey: {} },
+  };
+  boot(base, { hash: "#/meet/ownnet" });
+  for (let i = 0; i < 4; i++) await settle();
+  const text = view();
+  const words = ["Own network", "Own-network chat", "sync (default)", "calls_only (Current setting)",
+    "Every message reaches all members, the archive and any legal hold once a device that held it reconnects, so every device ends with the same history.",
+    "No conversation message exists outside the relay.", "No own-network activity at all. A regional outage with no reachable relay stops all communication in that region.",
+    "Every device that was in the conversation when a message was sent, your organization's archive where it is a member, and any legal hold end with the same history once one device that held the message reconnects. Devices added later do not receive it.",
+    "Waiting for ", "Tampa office", "10.1.0.0/16", "Devices seen on the own network during the last outage", "Sam's laptop",
+    "Devices with own-network messages waiting to upload", "3 devices have own-network messages waiting to upload, last seen ", "Kim's phone",
+    "Held items by verdict", "Collision", "Signature", "Dana's device Pixel 8 sent two different messages under one id.",
+    "Own-network calls of the last outage", "c0ffee00c0ffee00c0ffee00c0ffee00", "Audio (limit)", " gave the floor to ", "Acting host", "Committed 1", "Change own-network settings"];
+  for (const w of words) {
+    if (!text.includes(w)) fail("the Own network page does not show " + JSON.stringify(w) + ":\n" + text);
+  }
+  if (text.includes("\u2014") || text.includes("\u2013")) fail("a long dash on the Own network page");
+  // P15 stands beside sync only (once on the page)
+  if (text.split("Devices added later do not receive it.").length !== 2) fail("P15's sentence is not shown exactly once, beside sync");
+  // the change: the choice and the per-site lan_scope go to the relay with the reason, and wait for a second admin
+  find("button", "Change own-network settings").click();
+  await settle();
+  if (!doc.getElementById("confirm-body").textContent.includes("No conversation message exists outside the relay.")) fail("the dialog does not show the consequences of the setting");
+  const field = (label) => {
+    const l = doc.getElementById("confirm-fields").querySelectorAll("label").find((x) => x.textContent === label);
+    if (!l) fail("the dialog has no field " + JSON.stringify(label));
+    return doc.getElementById(l.getAttribute("for"));
+  };
+  field("Own-network chat").value = "off";
+  field("Sites (one per line: the name, a colon, then its networks separated by spaces)").value = "Tampa office: 10.1.0.0/16\nOrlando: 10.2.0.0/16";
+  doc.getElementById("confirm-fields").querySelectorAll("textarea").find((e) => e.getAttribute("data-key") === "reason").value = "outage drill";
+  doc.getElementById("confirm-go").click();
+  for (let i = 0; i < 4; i++) await settle();
+  if (doc.getElementById("code-dlg").open) {
+    doc.getElementById("code-input").value = "123456";
+    doc.getElementById("code-go").click();
+    for (let i = 0; i < 6; i++) await settle();
+  }
+  const sent = calls.find((x) => x.route === "POST meet/ownnet/policy");
+  if (!sent) fail("nothing was posted to meet/ownnet/policy: " + calls.map((x) => x.route).join(", "));
+  const want = { org: "acme", own_network_chat: "off", lan_scope: { networks: ["10.1.0.0/16", "10.2.0.0/16"], ttl: 2,
+    sites: [{ name: "Tampa office", networks: ["10.1.0.0/16"] }, { name: "Orlando", networks: ["10.2.0.0/16"] }] }, reason: "outage drill" };
+  const body = Object.assign({}, sent.body);
+  if (!body.stepup) fail("the change was posted without a step-up");
+  delete body.stepup;
+  if (JSON.stringify(body) !== JSON.stringify(want)) fail("the change posted " + JSON.stringify(sent.body));
+  // no outage yet and nothing waiting
+  boot(Object.assign({}, base, { "GET meet/ownnet": Object.assign({}, answer, { outage: null, seen: [], waiting: { count: 0, last_seen: 0, devices: [] }, calls: [], collisions: [] }) }), { hash: "#/meet/ownnet" });
+  for (let i = 0; i < 4; i++) await settle();
+  const t2 = view();
+  for (const w of ["No outage is recorded yet", "No device has own-network messages waiting to upload."]) {
+    if (!t2.includes(w)) fail("the empty Own network page lacks " + w + ":\n" + t2);
+  }
+  console.log("ownnet: Own network page ok");
 }
 
 // ---- API-1 7.3 (API-1a6): Settings > API access and the API destinations of Exports on a fleet console ----
@@ -2794,6 +2891,7 @@ else if (mode === "api") apiMain(JSON.parse(fs.readFileSync(extra, "utf8"))).the
 else if (mode === "api-r4") apiR4Main(JSON.parse(fs.readFileSync(extra, "utf8"))).then(() => process.exit(0), (e) => fail(e && e.stack ? e.stack : String(e)));
 else if (mode === "api-r5") apiR5Main(JSON.parse(fs.readFileSync(extra, "utf8"))).then(() => process.exit(0), (e) => fail(e && e.stack ? e.stack : String(e)));
 else if (mode === "api-r6") apiR6Main(JSON.parse(fs.readFileSync(extra, "utf8"))).then(() => process.exit(0), (e) => fail(e && e.stack ? e.stack : String(e)));
+else if (mode === "ownnet") ownnetMain().then(() => process.exit(0), (e) => fail(e && e.stack ? e.stack : String(e)));
 else if (mode === "ai") aiMain().then(() => process.exit(0), (e) => fail(e && e.stack ? e.stack : String(e)));
 else if (mode === "fleet") fleetMain(JSON.parse(fs.readFileSync(extra, "utf8"))).then(() => process.exit(0), (e) => fail(e && e.stack ? e.stack : String(e)));
 else fail("unknown mode " + mode);

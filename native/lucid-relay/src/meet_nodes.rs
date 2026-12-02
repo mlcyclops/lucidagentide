@@ -1118,7 +1118,7 @@ fn status_of(e: &E) -> u16 {
         E::NotFound(_) => 404,
         E::Unavailable(_) => 503,
         E::Gone(_) => 410,
-        E::Status(s, ..) | E::Coded(s, ..) => *s,
+        E::Status(s, ..) | E::Coded(s, ..) | E::CodedInfo(s, ..) | E::Body(s, _) => *s,
         E::Busy(..) => 429,
         E::Internal(_) => 500,
         _ => 400,

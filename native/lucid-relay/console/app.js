@@ -1972,7 +1972,7 @@
 
   const PAGES = {
     spokes: ["hubs", "spokes", "relays", "seats", "license", "logs", "requests"],
-    meet: ["people", "seats", "enrollments", "organizations", "signer", "bridges", "holds", "releases", "push", "identity", "calls", "servers", "license", "logs", "requests", "ai", "support", "branding"],
+    meet: ["people", "seats", "enrollments", "organizations", "signer", "bridges", "holds", "releases", "push", "identity", "calls", "servers", "license", "logs", "requests", "ai", "support", "branding", "ownnet"],
     admins: ["people", "sessions", "audit", "settings", "account"],
   };
   // Settings > AI (contract AI-1 section 9). The contract's own words are verbatim; the rest are the page's labels.
@@ -2033,6 +2033,8 @@
   PAGE_LABEL.meet.support = "Support tickets";
   // TH-1 6: the organization's brand on the guest portal, the web sign-in and the account pages
   PAGE_LABEL.meet.branding = "Branding";
+  // SC-1c 8.10: the Own network page
+  PAGE_LABEL.meet.ownnet = "Own network";
   // What each role below admin may open (2.3, 7.2): user managers the people lists and seats, viewers health and lists.
   const ROLE_PAGES = {
     "user-manager": { spokes: ["hubs", "spokes", "seats"], meet: ["people", "seats"], admins: ["people", "account"] },
@@ -5519,6 +5521,175 @@
     kids.push(await mcpPanel(d));
     return kids;
   };
+  // Own network (SC-1c wire contract 8.10, SC-1 section 7 and 4.5, P15): the organization's own_network_chat with the
+  // consequences beside each choice and P15's sentence beside sync, the per-site lan_scope, and the relay's view of the
+  // last outage. The change is an org policy change: a second admin approves it and the requester's device signs it.
+  const OWNW = {
+    page: "Own network",
+    setting: "Own-network chat",
+    choices: ["sync", "calls_only", "off"],
+    names: { sync: "sync (default)", calls_only: "calls_only", off: "off" },
+    current: "Current setting",
+    can: "People can, during an outage",
+    cons: "Consequences",
+    // SC-1 4.5, the setting table (verbatim)
+    canText: {
+      sync: "message, share files and make Lucid calls (staged as in 4.4) on the same network; no phone (SIP) calls",
+      calls_only: "Lucid calls (1:1 and group, staged as in 4.4) on the same network; conversations (DMs, groups) wait for the relay; a call's captions and typed call chat sync back as above; phone (SIP) calls never work without the relay",
+      off: "nothing until a relay answers",
+    },
+    consText: {
+      sync: "Every message reaches all members, the archive and any legal hold once a device that held it reconnects, so every device ends with the same history. Times of these messages are device-reported, labeled as such in exports. If every device holding a message is lost or wiped before it reconnects, that message is lost. Call records (who, when, how long) upload on return.",
+      calls_only: "No conversation message exists outside the relay. A call's captions and typed call chat carry the same residual risk as `sync`. People cannot message during an outage. Call records (who, when, how long) upload on return, as in `sync`.",
+      off: "No own-network activity at all. A regional outage with no reachable relay stops all communication in that region.",
+    },
+    // P15 (SC-1c wire contract 2.1, verbatim)
+    p15: "Every device that was in the conversation when a message was sent, your organization's archive where it is a member, and any legal hold end with the same history once one device that held the message reconnects. Devices added later do not receive it.",
+    noPolicy: "This organization has no signed policy on this relay, so the setting cannot change here.",
+    scope: "Same network (lan_scope)",
+    oneSegment: "One network segment: no lan_scope is set.",
+    networks: "Networks (private IPv4, one per line)",
+    ttl: "Multicast TTL (1 to 16, optional)",
+    anchors: "Anchors (IPv4 addresses inside the networks, one per line)",
+    sites: "Sites (one per line: the name, a colon, then its networks separated by spaces)",
+    site: "Site", siteNets: "Networks",
+    change: "Change own-network settings",
+    signing: "Waiting for <principal> to sign the organization's policy from their device.",
+    signed: "The new setting is signed and in force on this relay.",
+    outage: "Last outage", from: "From", to: "To", still: "Still on the own network",
+    noOutage: "No outage is recorded yet: no device has uploaded an own-network session log.",
+    seen: "Devices seen on the own network during the last outage",
+    waiting: "Devices with own-network messages waiting to upload",
+    waitingOne: "1 device has own-network messages waiting to upload, last seen <time>",
+    waitingMany: "<n> devices have own-network messages waiting to upload, last seen <time>",
+    noneWaiting: "No device has own-network messages waiting to upload.",
+    held: "Held items by verdict", heldItems: "Held items",
+    collisions: "Collisions",
+    collision: "<name>'s device <label> sent two different messages under one id.",
+    calls: "Own-network calls of the last outage",
+    attribution: "The relay cannot read a call's records; it shows what members' logs, bridges and record counts tell it.",
+    stages: "Stages reached", decisions: "Host decisions", rooms: "Rooms", records: "Call records", waitingRecords: "Merges waiting for their records",
+    floor: "<by> gave the floor to <grant>", acting: "<principal> acted as host",
+    cols: { person: "Person", device: "Device", site: "Site", entered: "Entered", left: "Left", last: "Last seen", verdict: "Verdict", items: "Items",
+      cid: "Conversation", at: "When", call: "Call", host: "Host", role: "Role", room: "Room" },
+    dlg: { title: "Change the own-network settings of <org>?", body: ["The organization's policy names the new setting once your device signs it. A second admin approves it first."], button: ["Ask for approval"] },
+  };
+  const ownQ = (org) => (org ? "?org=" + encodeURIComponent(org) : "");
+  const ownWho = (r) => u(r.name && r.name !== r.principal ? `${r.name} (${r.principal})` : r.principal);
+  const ownDevice = (r) => u(r.label || r.device);
+  const ownWhen = (ms) => (ms ? when(ms) : "");
+  function ownSites(text, networks) {
+    const sites = [];
+    for (const line of String(text || "").split("\n").map((x) => x.trim()).filter(Boolean)) {
+      const at = line.lastIndexOf(":");
+      if (at <= 0) return null;
+      const nets = line.slice(at + 1).split(/[\s,]+/).filter(Boolean);
+      if (!nets.length || nets.some((n) => !networks.includes(n))) return null;
+      sites.push({ name: line.slice(0, at).trim(), networks: nets });
+    }
+    return sites;
+  }
+  function ownScopeOf(v) {
+    const networks = lines(v.networks);
+    if (!networks.length) return null;
+    const scope = { networks };
+    if (String(v.ttl || "").trim()) scope.ttl = parseInt(v.ttl, 10);
+    const anchors = lines(v.anchors);
+    if (anchors.length) scope.anchors = anchors;
+    const sites = ownSites(v.sites, networks);
+    if (sites && sites.length) scope.sites = sites;
+    return scope;
+  }
+  function ownChange(d) {
+    const s = d.setting || {};
+    const scope = s.lan_scope || {};
+    confirmDialog({
+      spec: OWNW.dlg, vals: { org: d.org }, name: d.org, id: d.org, two: true,
+      fields: [
+        { kind: "select", key: "chat", label: OWNW.setting, options: OWNW.choices.map((c) => [c, OWNW.names[c]]), value: s.own_network_chat || "sync" },
+        { kind: "textarea", key: "networks", label: OWNW.networks, value: (scope.networks || []).join("\n") },
+        { key: "ttl", label: OWNW.ttl, value: scope.ttl ? String(scope.ttl) : "" },
+        { kind: "textarea", key: "anchors", label: OWNW.anchors, value: (scope.anchors || []).join("\n") },
+        { kind: "textarea", key: "sites", label: OWNW.sites, value: (scope.sites || []).map((x) => `${x.name}: ${x.networks.join(" ")}`).join("\n") },
+        { kind: "reason" },
+      ],
+      body: (v, cur) => {
+        const c = OWNW.choices.includes(cur.chat) ? cur.chat : "sync";
+        return [el("p", null, OWNW.dlg.body[0]), el("p", null, OWNW.consText[c]), c === "sync" ? el("p", null, OWNW.p15) : null];
+      },
+      check: (v) => (ownSites(v.sites, lines(v.networks)) === null || (String(v.ttl || "").trim() && !/^\d+$/.test(String(v.ttl).trim())) ? MSG.unreadable : ""),
+      run: (v) => post("meet/ownnet/policy", { org: d.org, own_network_chat: v.chat, lan_scope: ownScopeOf(v), reason: v.reason }, { action: "meet.ownnet.policy", target: d.org }),
+    });
+  }
+  function ownChoices(s) {
+    const now = s.own_network_chat || "sync";
+    return OWNW.choices.map((c) => sub(OWNW.names[c] + (c === now ? " (" + OWNW.current + ")" : ""),
+      pairs([[OWNW.can, OWNW.canText[c]], [OWNW.cons, OWNW.consText[c]]]), c === "sync" ? el("p", null, OWNW.p15) : null));
+  }
+  function ownCallPanel(c) {
+    const stage = (x) => `${stateWord(x.stage)}${x.reason ? " (" + x.reason + ")" : ""} ${x.room || ""}`.trim();
+    const decision = (x) => (x.kind === "floor" ? fill(OWNW.floor, { by: x.by, grant: x.grant }) : fill(OWNW.acting, { principal: x.principal }));
+    const st = (c.records || {}).status || {};
+    return sub(c.call,
+      pairs([[OWNW.cols.host, c.host ? ownWho({ principal: c.host, name: c.hostName }) : ""], [OWNW.cols.room, c.room || ""],
+        [OWNW.stages, (c.stages || []).map(stage).join(", ")],
+        [OWNW.records, Object.entries(st).map(([k, n]) => `${stateWord(k)} ${n}`).join(", ")],
+        [OWNW.waitingRecords, (c.pending || []).map((p) => p.site || p.room).join(", ")]]),
+      (c.decisions || []).length ? el("ul", { "aria-label": OWNW.decisions }, (c.decisions || []).map((x) => el("li", null, decision(x), " ", ownWhen(x.at)))) : null,
+      dataTable({
+        caption: OWNW.rooms, rows: c.rooms || [], empty: MSG.noneYet, text: (r) => [r.room, r.site].join(" "), name: (r) => r.room,
+        cols: [{ key: "room", label: OWNW.cols.room, cell: (r) => code(r.room) }, { key: "site", label: OWNW.cols.site, cell: (r) => u(r.site) },
+          { key: "anchor", label: "Anchor", cell: (r) => u((r.anchor || {}).name || "") }, { key: "bridge", label: "Bridge", cell: (r) => u((r.bridge || {}).name || "") },
+          { key: "logs", label: OWNW.records, cell: (r) => String(r.logs || 0) }],
+      }),
+      dataTable({
+        caption: OWNW.cols.role, rows: c.roles || [], empty: MSG.noneYet, text: (r) => [r.principal, r.role, r.room].join(" "), name: (r) => r.principal,
+        cols: [{ key: "principal", label: OWNW.cols.person, cell: ownWho }, { key: "role", label: OWNW.cols.role, cell: (r) => stateWord(r.role) },
+          { key: "room", label: OWNW.cols.room, cell: (r) => code(r.room) }, { key: "joined", label: OWNW.cols.entered, cell: (r) => ownWhen(r.joined) },
+          { key: "left", label: OWNW.cols.left, cell: (r) => ownWhen(r.left) }],
+      }));
+  }
+  pages.meet_ownnet = async () => {
+    const want = (location.hash.split("?org=")[1] || "").split("&")[0];
+    const d = await api("GET", "meet/ownnet" + ownQ(decodeURIComponent(want)));
+    const orgPick = (d.orgs || []).length > 1 ? el("nav", { class: "chips", "aria-label": FW["api.org"] }, d.orgs.map((o) => el("a", {
+      href: "#/meet/ownnet?org=" + encodeURIComponent(o.id), "aria-current": o.id === d.org ? "page" : null }, u(o.label || o.id)))) : null;
+    const kids = [head(PAGE_LABEL.meet.ownnet, orgPick)];
+    for (const s of d.saving || []) kids.push(banner("info", MSG.sev.info, fill(OWNW.signing, { principal: s.principal })));
+    const s = d.setting;
+    if (s) {
+      kids.push(panel(OWNW.setting, s.policy ? null : banner("warn", MSG.sev.warn, OWNW.noPolicy), ...ownChoices(s),
+        isAdmin() && s.policy ? btn(OWNW.change, () => ownChange(d), "primary") : null));
+      const scope = s.lan_scope;
+      kids.push(panel(OWNW.scope, scope ? [pairs([[OWNW.networks, (scope.networks || []).join(", ")], [OWNW.ttl, scope.ttl ? String(scope.ttl) : ""], [OWNW.anchors, (scope.anchors || []).join(", ")]]),
+        dataTable({ caption: OWNW.sites, rows: scope.sites || [], empty: MSG.noneYet, text: (r) => r.name, name: (r) => r.name,
+          cols: [{ key: "name", label: OWNW.site, cell: (r) => u(r.name) }, { key: "networks", label: OWNW.siteNets, cell: (r) => u((r.networks || []).join(", ")) }] })] : emptyLine(OWNW.oneSegment)));
+    }
+    const o = d.outage;
+    kids.push(panel(OWNW.outage, o ? pairs([[OWNW.from, ownWhen(o.from)], [OWNW.to, o.open ? OWNW.still : ownWhen(o.to)]]) : emptyLine(OWNW.noOutage)));
+    kids.push(panel(OWNW.seen, dataTable({
+      caption: OWNW.seen, rows: d.seen || [], empty: MSG.noneYet, text: (r) => [r.principal, r.name, r.label, r.site].join(" "), name: (r) => r.principal,
+      cols: [{ key: "principal", label: OWNW.cols.person, cell: ownWho }, { key: "label", label: OWNW.cols.device, cell: ownDevice }, { key: "site", label: OWNW.cols.site, cell: (r) => u(r.site) },
+        { key: "entered", label: OWNW.cols.entered, cell: (r) => ownWhen(r.entered) }, { key: "left", label: OWNW.cols.left, cell: (r) => (r.left ? ownWhen(r.left) : OWNW.still) }],
+    })));
+    const w = d.waiting || { count: 0, devices: [] };
+    const sentence = w.count === 1 ? fill(OWNW.waitingOne, { time: ownWhen(w.last_seen) }) : fill(OWNW.waitingMany, { n: String(w.count), time: ownWhen(w.last_seen) });
+    kids.push(panel(OWNW.waiting, w.count ? banner("warn", MSG.sev.warn, sentence) : emptyLine(OWNW.noneWaiting), w.count ? dataTable({
+      caption: OWNW.waiting, rows: w.devices || [], empty: MSG.noneYet, text: (r) => [r.principal, r.name, r.label].join(" "), name: (r) => r.principal,
+      cols: [{ key: "principal", label: OWNW.cols.person, cell: ownWho }, { key: "label", label: OWNW.cols.device, cell: ownDevice }, { key: "last_seen", label: OWNW.cols.last, cell: (r) => ownWhen(r.last_seen) }],
+    }) : null));
+    const h = d.held || {};
+    kids.push(panel(OWNW.held, pairs(Object.entries(h.byVerdict || {}).map(([k, n]) => [stateWord(k), String(n)])), dataTable({
+      caption: OWNW.heldItems, rows: h.items || [], empty: MSG.noneYet, text: (r) => [r.principal, r.verdict, r.cid].join(" "), name: (r) => r.h,
+      cols: [{ key: "verdict", label: OWNW.cols.verdict, cell: (r) => stateWord(r.verdict) }, { key: "principal", label: OWNW.cols.person, cell: ownWho },
+        { key: "label", label: OWNW.cols.device, cell: ownDevice }, { key: "cid", label: OWNW.cols.cid, cell: (r) => code(r.cid) }, { key: "at", label: OWNW.cols.at, cell: (r) => ownWhen(r.at) }],
+    })));
+    const cs = d.collisions || [];
+    kids.push(panel(OWNW.collisions, cs.length ? el("ul", null, cs.map((c) => el("li", null, fill(OWNW.collision, { name: c.name || c.principal, label: c.label || c.device }), " ", ownWhen(c.at)))) : emptyLine(MSG.noneYet)));
+    kids.push(panel(OWNW.calls, el("p", null, OWNW.attribution), (d.calls || []).length ? (d.calls || []).map(ownCallPanel) : emptyLine(MSG.noneYet)));
+    return kids;
+  };
+
   // Settings > AI > Local MCP (API-1c 10.6, 14.2): ai.local_mcp, staged and signed with the AI settings. Enterprise only
   // (decision O6): on a standard license the card says why and offers no change.
   const LOCAL_MCP_TOOLS = ["search", "read_conversation", "list_meetings", "read_meeting_notes", "draft_reply", "send_message"];
