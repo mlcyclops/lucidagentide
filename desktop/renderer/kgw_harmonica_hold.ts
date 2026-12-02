@@ -114,15 +114,8 @@ export function findArms(root: THREE.Object3D, height: number, below?: number): 
  *  silhouette hides the neck (a seated figure's waist reads narrower than its legs and arms). Null: no head joint or
  *  nothing under it. Allocates (called every half second at most). */
 export function rigMouthY(root: THREE.Object3D, rig: ArmRig, height: number): number | null {
-  const parent = rig.l.sh.parent;
-  if (!parent || !(height > 0)) return null;
-  let head: THREE.Object3D | null = null;
-  for (const c of parent.children) {
-    if (c === rig.l.sh || c === rig.r.sh || !isJoint(c)) continue;
-    const l = c.position.length();
-    if (l > 1e-6 && c.position.y / l > 0.6 && (!head || c.position.y > head.position.y)) head = c;
-  }
-  if (!head) return null;
+  const head = headJoint(rig);
+  if (!head || !(height > 0)) return null;
   root.updateMatrixWorld(true);
   root.matrixWorld.decompose(_p, _q, _sc);
   _frame.compose(_p, _q, _one).invert();
@@ -170,10 +163,107 @@ export function rigMouthY(root: THREE.Object3D, rig: ArmRig, height: number): nu
   return chinY + 0.25 * (midY - chinY);
 }
 
+/** The head joint: over the shoulders' parent, the joint that rises (not a shoulder); null when there is none. */
+export function headJoint(rig: ArmRig): THREE.Object3D | null {
+  const parent = rig.l.sh.parent;
+  if (!parent) return null;
+  let head: THREE.Object3D | null = null;
+  for (const c of parent.children) {
+    if (c === rig.l.sh || c === rig.r.sh || !isJoint(c)) continue;
+    const l = c.position.length();
+    if (l > 1e-6 && c.position.y / l > 0.6 && (!head || c.position.y > head.position.y)) head = c;
+  }
+  return head;
+}
+
+const _ob = new THREE.Box3(), _oc = new THREE.Vector3();
+/** What would stand between the close-up and the mouth (a map or a placard held up to the chest, not carried by the
+ *  hands): the figure's visible meshes, outside its head and its arms, centered within the face's width across, at
+ *  the mouth's height, and at or ahead of the face's front. `at` is the mouth (x, y, z its front) in the figure's
+ *  frame, `faceW` the face's width. Allocates (called every half second at most). */
+export function faceOccluders(root: THREE.Object3D, rig: ArmRig, at: { x: number; y: number; z: number }, faceW: number): THREE.Mesh[] {
+  const head = headJoint(rig);
+  const arm = new Set<THREE.Object3D>([rig.l.sh, rig.l.el, rig.l.hand, rig.r.sh, rig.r.el, rig.r.hand]);
+  root.updateMatrixWorld(true);
+  root.matrixWorld.decompose(_p, _q, _sc);
+  _frame.compose(_p, _q, _one).invert();
+  const out: THREE.Mesh[] = [];
+  const visit = (o: THREE.Object3D): void => {
+    if (!o.visible || o === head || o === rig.l.hand || o === rig.r.hand) return; // the head; the hands' own (handProps)
+    if (o instanceof THREE.Mesh && !(o.parent && arm.has(o.parent))) {
+      _ob.setFromObject(o).applyMatrix4(_frame);
+      _ob.getCenter(_oc);
+      if (Math.abs(_oc.x - at.x) <= 0.8 * faceW && _ob.min.y <= at.y + 0.6 * faceW && _ob.max.y >= at.y - 0.6 * faceW && _oc.z >= at.z - 0.1 * faceW) {
+        out.push(o);
+        return;
+      }
+    }
+    for (const c of o.children) visit(c);
+  };
+  for (const c of root.children) visit(c);
+  return out;
+}
+
+const _bs = new THREE.Sphere();
+/** What the hand carries (a clipboard, a bat, a staff): everything under the hand joint but the hand itself, which
+ *  is its direct meshes no bigger than a hand (a bounding radius up to 0.6 of the forearm). Put away while the hands
+ *  hold the harmonica, so nothing covers the face. Allocates (called once per arm). */
+export function handProps(arm: ArmChain): THREE.Object3D[] {
+  const out: THREE.Object3D[] = [];
+  arm.hand.updateMatrixWorld(true);
+  for (const c of arm.hand.children) {
+    if (c instanceof THREE.Mesh) {
+      const g = c.geometry;
+      if (!g.boundingSphere) g.computeBoundingSphere();
+      _bs.copy(g.boundingSphere!).applyMatrix4(c.matrixWorld);
+      if (_bs.radius > 0.6 * arm.fore) out.push(c);
+    } else out.push(c);
+  }
+  return out;
+}
+
+/** A four-legged creature's mouth (no arms, no painted face; its head held out ahead of its body): the tip of what
+ *  reaches farthest forward in the figure's upper half, the mouth at the lower quarter of that tip's height, in the
+ *  figure's frame. Null when nothing up there reaches past `ahead` (an upright figure; the silhouette serves). */
+export function snoutMouth(root: THREE.Object3D, ahead: number): { x: number; y: number; z: number; yaw: number } | null {
+  root.updateMatrixWorld(true);
+  root.matrixWorld.decompose(_p, _q, _sc);
+  _frame.compose(_p, _q, _one).invert();
+  const xs: number[] = [], ys: number[] = [], zs: number[] = [];
+  root.traverse((o) => {
+    if (!(o instanceof THREE.Mesh) || o instanceof THREE.InstancedMesh || !o.visible) return;
+    const m = (Array.isArray(o.material) ? o.material[0] : o.material) as THREE.Material | undefined;
+    if (m && (m.blending === THREE.AdditiveBlending || (m.transparent && m.opacity < 0.6))) return;
+    const pos = o.geometry.getAttribute("position");
+    if (!pos) return;
+    const step = Math.max(1, Math.floor(pos.count / 1500));
+    for (let i = 0; i < pos.count; i += step) {
+      o.getVertexPosition(i, _wc).applyMatrix4(o.matrixWorld).applyMatrix4(_frame);
+      xs.push(_wc.x); ys.push(_wc.y); zs.push(_wc.z);
+    }
+  });
+  if (ys.length < 8) return null;
+  let lo = Infinity, hi = -Infinity;
+  for (const y of ys) { if (y < lo) lo = y; if (y > hi) hi = y; }
+  const mid = lo + 0.5 * (hi - lo);
+  let tip = -Infinity;
+  for (let i = 0; i < ys.length; i++) if (ys[i]! >= mid && zs[i]! > tip) tip = zs[i]!;
+  if (!(tip > ahead)) return null;
+  const band = 0.08 * (hi - lo);
+  let x = 0, n = 0, yLo = Infinity, yHi = -Infinity;
+  for (let i = 0; i < ys.length; i++) {
+    if (ys[i]! < mid || zs[i]! < tip - band) continue;
+    x += xs[i]!; n++;
+    if (ys[i]! < yLo) yLo = ys[i]!;
+    if (ys[i]! > yHi) yHi = ys[i]!;
+  }
+  return n ? { x: x / n, y: yLo + 0.25 * (yHi - yLo), z: tip, yaw: 0 } : null;
+}
+
 /** The Agent Worlds' painted face (their shared face kit: a canvas 256 by 168, the mouth painted about 76% of the
  *  way down it): the mouth's height and front in the figure's frame, from the face mesh's own texture coordinates.
  *  Null when the figure has no such face (the mini Lucid, a creature); the caller falls back to measuring. */
-export function faceMouth(root: THREE.Object3D): { x: number; y: number; z: number } | null {
+export function faceMouth(root: THREE.Object3D): { x: number; y: number; z: number; yaw: number } | null {
   let face: THREE.Mesh | null = null;
   root.traverse((o) => {
     if (!(o instanceof THREE.Mesh) || !o.visible || !o.geometry.getAttribute("uv")) return;
@@ -192,14 +282,17 @@ export function faceMouth(root: THREE.Object3D): { x: number; y: number; z: numb
   const uv = f.geometry.getAttribute("uv"), pos = f.geometry.getAttribute("position");
   const flip = (f.material as THREE.MeshBasicMaterial).map?.flipY !== false;
   const want = flip ? 1 - FACE_MOUTH_V : FACE_MOUTH_V;
-  let x = 0, y = 0, z = -Infinity, n = 0;
+  let x = 0, y = 0, z = 0, n = 0;
   for (let i = 0; i < pos.count; i++) {
     if (Math.abs(uv.getY(i) - want) > 0.08 || Math.abs(uv.getX(i) - 0.5) > 0.18) continue;
     f.getVertexPosition(i, _wc).applyMatrix4(f.matrixWorld).applyMatrix4(_frame);
-    x += _wc.x; y += _wc.y; n++;
-    if (_wc.z > z) z = _wc.z;
+    x += _wc.x; y += _wc.y; z += _wc.z; n++;
   }
-  return n ? { x: x / n, y: y / n, z } : null;
+  if (!n) return null;
+  // where the face looks (the face mesh's +z, the way every figure faces), as a turn about the figure's up (its own
+  // surface normals were tried: some kits wind them inward)
+  _wc.setFromMatrixColumn(f.matrixWorld, 2).transformDirection(_frame);
+  return { x: x / n, y: y / n, z: z / n, yaw: Math.atan2(_wc.x, _wc.z) };
 }
 /** The world face kit's canvas (256 by 168) and its mouth line (about 127 px down). */
 const FACE_ASPECT = 256 / 168, FACE_MOUTH_V = 127 / 168;

@@ -8,7 +8,7 @@
 
 import { describe, expect, test } from "bun:test";
 import * as THREE from "three";
-import { cupHand, faceMouth, findArms, rigMouthY, solveArm } from "./kgw_harmonica_hold.ts";
+import { cupHand, faceMouth, faceOccluders, findArms, handProps, rigMouthY, snoutMouth, solveArm } from "./kgw_harmonica_hold.ts";
 
 const G = (p: THREE.Object3D, x: number, y: number, z: number): THREE.Group => {
   const g = new THREE.Group();
@@ -154,6 +154,63 @@ describe("rigMouthY", () => {
   });
 });
 
+describe("handProps", () => {
+  test("what the hand carries (a socket group, a staff) but not the hand and thumb themselves", () => {
+    const b = biped();
+    const fist = new THREE.Mesh(new THREE.SphereGeometry(0.05, 8, 6), new THREE.MeshBasicMaterial());
+    const thumb = new THREE.Mesh(new THREE.SphereGeometry(0.02, 8, 6), new THREE.MeshBasicMaterial());
+    const staff = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 1.2), new THREE.MeshBasicMaterial());
+    const socket = G(b.handL, 0, -0.035, 0.02);
+    mesh(socket, 0);
+    b.handL.add(fist, thumb, staff);
+    const rig = findArms(b.fig, 1.75)!;
+    const props = handProps(rig.l);
+    expect(props).toContain(socket);
+    expect(props).toContain(staff);
+    expect(props).not.toContain(fist);
+    expect(props).not.toContain(thumb);
+    expect(handProps(rig.r)).toEqual([]);
+  });
+});
+
+describe("faceOccluders", () => {
+  test("a placard held up in front of the mouth, not the torso, the head or the arms", () => {
+    const b = biped();
+    const torso = mesh(b.spine, 0.2);
+    const placard = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.25, 0.02), new THREE.MeshBasicMaterial());
+    placard.position.set(0, 0.62, 0.25);
+    b.spine.add(placard);
+    const rig = findArms(b.fig, 1.95)!;
+    const forearm = mesh(rig.l.el, -0.1);
+    const out = faceOccluders(b.fig, rig, { x: 0, y: 1.6, z: 0.15 }, 0.3);
+    expect(out).toContain(placard);
+    expect(out).not.toContain(torso);
+    expect(out).not.toContain(forearm);
+    expect(out.some((o) => o.parent === b.head)).toBe(false);
+  });
+});
+
+describe("snoutMouth", () => {
+  const box = (p: THREE.Object3D, w: number, h: number, d: number, x: number, y: number, z: number): void => {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d, 4, 4, 4), new THREE.MeshBasicMaterial());
+    m.position.set(x, y, z);
+    p.add(m);
+  };
+  test("a goat's head held out ahead of its body: the snout's tip, low on it; an upright figure: null", () => {
+    const goat = new THREE.Group();
+    box(goat, 0.2, 0.2, 0.5, 0, 0.3, 0); // the body
+    for (const [x, z] of [[0.07, 0.2], [-0.07, 0.2], [0.07, -0.2], [-0.07, -0.2]]) box(goat, 0.05, 0.25, 0.05, x!, 0.1, z!);
+    box(goat, 0.1, 0.12, 0.16, 0, 0.5, 0.36); // the head, its front at z 0.44
+    const at = snoutMouth(goat, 0.2)!;
+    expect(at.z).toBeCloseTo(0.44, 2);
+    expect(at.y).toBeGreaterThan(0.44);
+    expect(at.y).toBeLessThan(0.5);
+    const upright = biped().fig;
+    mesh(upright.children[0]!, 0.6);
+    expect(snoutMouth(upright, 0.35 * 1.75)).toBeNull();
+  });
+});
+
 describe("faceMouth", () => {
   const painted = (w: number, h: number): THREE.Mesh => {
     const tex = new THREE.Texture();
@@ -170,6 +227,10 @@ describe("faceMouth", () => {
     expect(at.y).toBeCloseTo(1.5 + 0.084 - (127 / 168) * 0.168, 2);
     expect(at.z).toBeCloseTo(0.12, 5);
     expect(at.x).toBeCloseTo(0, 5);
+    expect(at.yaw).toBeCloseTo(0, 5);
+    fig.children[0]!.rotation.y = 0.5; // the head looks to its left
+    expect(faceMouth(fig)!.yaw).toBeCloseTo(0.5, 5);
+    fig.children[0]!.rotation.y = 0;
     fig.position.set(2, 0.3, -1);
     fig.rotation.y = 0.8;
     expect(faceMouth(fig)!.y).toBeCloseTo(at.y, 5);

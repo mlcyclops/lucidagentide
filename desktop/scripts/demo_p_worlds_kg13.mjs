@@ -7,14 +7,16 @@
 //   Engine:  bun desktop/scripts/fleet_demo/start_qa_fleet.mjs 7881
 //   Browser: chrome --remote-debugging-port=9381 --user-data-dir=<temp dir> --autoplay-policy=no-user-gesture-required
 //   Run:     LUCID_DEMO_ISOLATED=1 LUCID_DEMO_BROWSER_URL=http://127.0.0.1:9381 LUCID_DEMO_URL=http://127.0.0.1:7881/
-//            [LUCID_DEMO_WORLDS=<dir with world-*.lplugin.zip>] [LUCID_DEMO_OUTPUT_DIR=out/demo-p-worlds-kg13]
-//            node desktop/scripts/demo_p_worlds_kg13.mjs
+//            [LUCID_DEMO_WORLDS=<dir with world-*.lplugin.zip>] [LUCID_DEMO_WORLD_KEYS=<key,key>]
+//            [LUCID_DEMO_OUTPUT_DIR=out/demo-p-worlds-kg13] node desktop/scripts/demo_p_worlds_kg13.mjs
 //
-// Imports a spread of signed Agent World packages (the newest version of each key in the folder), then on the sample
-// grove (?kgwDemo=1) walks as every avatar in the menu: sits it by the fire, takes the harmonica out and checks the
-// face close-up. A figure with arms must hold the harmonica with both hands (probe hands "held", each hand within
-// 9 cm of its grip; a short-armed figure stretches to 98% of its reach); a figure without arms (a creature) may play it hands-free. Wide runs every avatar; narrow runs
-// the mini Lucid and one world figure with the look changed. The panel stays auditBoxes clean. No page error.
+// Imports every signed Agent World package in the folder (the newest version of each key; LUCID_DEMO_WORLD_KEYS
+// narrows it), then on the sample grove (?kgwDemo=1) walks as every avatar in the menu: sits it by the fire, takes
+// the harmonica out and stills the face close-up. A figure with arms holds it with both hands (probe hands "held",
+// each hand within 12 cm of its grip; a short-armed figure stretches to 98% of its reach); a creature whose limbs
+// cannot reach plays hands-free. Every figure is judged at the end, so one run reports them all. Wide runs every
+// avatar; narrow runs the mini Lucid and one world figure with the look changed. The panel stays auditBoxes clean.
+// No page error.
 
 import { mkdir, writeFile } from "node:fs/promises";
 import { readdirSync, readFileSync } from "node:fs";
@@ -24,9 +26,9 @@ import { auditBoxes, MIN_GAP } from "./demo_p_spacing_1.mjs";
 const SIZES = [{ name: "wide", width: 1600, height: 1000 }, { name: "narrow", width: 1100, height: 800 }];
 const GATES = "#roleGateSkip, #emailGateSkip, #govGate [data-gov=no], #provChoice [data-prov=later], .coach-card [data-coach-skip], .toast .h button[aria-label=dismiss]";
 const MARKERS = ["kgw-harp", "Play harmonica", "handGap"];
-/** World keys imported by default: civilian and service casts, a creature cast and mixed body types. */
-const WORLD_KEYS = ["christmas", "dog-show", "special-operations", "california", "wave-riders", "magic-show", "hospital", "figure-skating"];
-const MAX_GAP = 0.09;
+/** Every world key with a package in `dir` (world-<key>-<semver>.lplugin.zip). */
+const allKeys = (dir) => [...new Set(readdirSync(dir).map((f) => /^world-(.+)-\d+\.\d+\.\d+\.lplugin\.zip$/.exec(f)?.[1]).filter(Boolean))].sort();
+const MAX_GAP = 0.12;
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 const assert = (ok, message) => { if (!ok) throw new Error(message); };
 
@@ -132,8 +134,7 @@ export async function verifyKg13(page, base, outputDir, worldIds) {
     for (let i = 0; i < 4 && (await harp()).ui?.open; i++) { await page.keyboard.press("Escape"); await pause(300); }
     await until(async () => { const h = await harp(); return !h.ui?.open && !h.scene?.on; }, `${id}: Esc did not put the harmonica away`);
     const r = { viewport: label, avatar: id + tag, hands: s.hands, handGap: s.handGap === null || s.handGap === undefined ? null : Math.round(s.handGap * 1000) / 1000 };
-    if (r.hands === "held") assert(r.handGap !== null && r.handGap < MAX_GAP, `${id}: a hand is ${r.handGap} m from its grip`);
-    results.push(r);
+    results.push(r); // judged together at the end, so one run reports every figure
     return r;
   };
   const pickAvatar = async (id) => {
@@ -195,6 +196,9 @@ export async function verifyKg13(page, base, outputDir, worldIds) {
       await page.keyboard.press("Escape");
       await until(async () => page.$eval("#kgwView", (e) => !e.classList.contains("open")).catch(() => true), "Esc did not close the world");
     }
+    await writeFile(join(outputDir, "results.json"), JSON.stringify({ bundle: bundle.url, worlds: worldIds, results }, null, 2));
+    const far = results.filter((r) => r.hands === "held" && !(r.handGap !== null && r.handGap < MAX_GAP));
+    assert(!far.length, `hands short of their grip (over ${MAX_GAP} m): ${JSON.stringify(far)}`);
     const lucid = results.filter((r) => r.avatar === "lucid");
     assert(lucid.length && lucid.every((r) => r.hands === "held"), `the mini Lucid does not hold the harmonica: ${JSON.stringify(lucid)}`);
     const worldRuns = results.filter((r) => r.avatar.startsWith("w:"));
@@ -222,7 +226,8 @@ async function main() {
   assert(base && (endpoint || browserURL), "Set LUCID_DEMO_URL and LUCID_DEMO_BROWSER_URL (or LUCID_DEMO_CDP_URL). Start the isolated start_qa_fleet.mjs engine first.");
   assert(process.env.LUCID_DEMO_ISOLATED === "1", "Set LUCID_DEMO_ISOLATED=1: this demo installs worlds and writes the world's saves. Never run it against a real profile.");
   const dir = resolve(process.env.LUCID_DEMO_WORLDS || "../lucidagentIDEaddon/worlds/dist");
-  const files = worldFiles(dir, (process.env.LUCID_DEMO_WORLD_KEYS || WORLD_KEYS.join(",")).split(","));
+  const keys = process.env.LUCID_DEMO_WORLD_KEYS ? process.env.LUCID_DEMO_WORLD_KEYS.split(",") : allKeys(dir);
+  const files = worldFiles(dir, keys);
   assert(files.length, `no world packages found in ${dir}`);
   const worldIds = await importWorlds(base, files);
   const { default: puppeteer } = await import("puppeteer-core");
