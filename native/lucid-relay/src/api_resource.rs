@@ -512,6 +512,9 @@ pub struct RelayInfo {
     pub latest: Map<String, Value>,
     /// `{"name", "days_left"}` and, where known, `serial`.
     pub certificates: Vec<Value>,
+    /// SC-1 3.1: the relay itself and its pools' media and TURN nodes, each with its per-node keys and `load` (the
+    /// relay's last `capacity` event; none from a relay that reports none).
+    pub nodes: Vec<Value>,
 }
 
 /// The listener's view of the fleet: the console's registry and metrics on the front door, the relay itself on a
@@ -1177,6 +1180,10 @@ fn serve(site: &Site, call: &Call, ok: &Allowed, body: Option<&Body>) -> Result<
                 .map(|r| {
                     let mut m = capacity(&r.latest);
                     m.insert("id".into(), json!(r.id));
+                    // SC-1 3.1: per-node keys and `load` from 0 to 1
+                    if !r.nodes.is_empty() {
+                        m.insert("nodes".into(), Value::Array(r.nodes.clone()));
+                    }
                     Value::Object(m)
                 })
                 .collect();
@@ -1858,9 +1865,17 @@ pub fn openapi(side: Side, org: &str, resource: &str) -> Value {
 pub fn schemas() -> Map<String, Value> {
     let string = json!({"type": "string"});
     let number = json!({"type": "number"});
-    let capacity: Map<String, Value> = std::iter::once(("id".to_string(), string.clone()))
+    let mut capacity: Map<String, Value> = std::iter::once(("id".to_string(), string.clone()))
         .chain(KEYS.iter().filter(|k| k.kind == Kind::Now && k.prom != PromType::Stateset).map(|k| (k.key.to_string(), number.clone())))
         .collect();
+    // SC-1 3.1: the relay and its pools' nodes, each with its per-node keys and `load`
+    let node_numbers = ["conn_open", "signin_rate", "req_p95_ms", "rooms", "participants", "egress_mbps", "cpu_pct", "allocations", "relay_mbps", "load"];
+    let mut node: Map<String, Value> = node_numbers.iter().map(|k| (k.to_string(), json!({"type": ["number", "null"]}))).collect();
+    node.insert("id".into(), string.clone());
+    node.insert("role".into(), json!({"enum": ["relay", "media", "turn"]}));
+    node.insert("region".into(), string.clone());
+    node.insert("state".into(), json!({"enum": ["joining", "serving", "draining"]}));
+    capacity.insert("nodes".into(), json!({"type": "array", "items": {"type": "object", "required": ["id", "role", "region", "state"], "properties": node}}));
     let summary = json!({"type": "object", "required": ["id", "name", "region", "version", "fips", "license_state", "up"],
         "properties": {"id": string, "name": string, "region": string, "version": string, "fips": {"type": "boolean"},
                        "license_state": string, "up": {"type": "boolean"}}});
@@ -2128,6 +2143,7 @@ mod tests {
                     name: format!("relay {id}"),
                     health: "ok".into(),
                     latest: json!({"calls_active": 3, "cpu_host": 12.5, "messages": 40, "license_state": 1, "lanes_total": null}).as_object().unwrap().clone(),
+                    nodes: if *id == R1 { vec![json!({"id": "nd-1", "role": "media", "region": "us-east", "state": "serving", "rooms": 2, "participants": 30, "load": 0.25})] } else { Vec::new() },
                     ..RelayInfo::default()
                 })
                 .collect()
@@ -2514,6 +2530,13 @@ mod tests {
         assert_eq!(first.get("calls_active"), Some(&json!(3)));
         assert_eq!(first.get("cpu_host"), Some(&json!(12.5)));
         assert!(first.get("messages").is_none() && first.get("license_state").is_none() && first.get("lanes_total").is_none());
+        // SC-1 3.1: per-node keys and load, on relays that report nodes only
+        let ids: Vec<&str> = r.body["relays"].as_array().unwrap().iter().map(|x| x["id"].as_str().unwrap()).collect();
+        let with = &r.body["relays"][ids.iter().position(|i| *i == R1).unwrap()];
+        assert_eq!(with["nodes"][0]["load"], json!(0.25));
+        assert_eq!(with["nodes"][0]["participants"], json!(30));
+        let without = &r.body["relays"][ids.iter().position(|i| *i == R2).unwrap()];
+        assert!(without.get("nodes").is_none());
     }
 
     #[test]

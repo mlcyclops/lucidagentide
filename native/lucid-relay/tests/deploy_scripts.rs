@@ -664,6 +664,233 @@ fn spokes_linux_install_and_firewall() {
     assert!(!log.contains("coturn"));
 }
 
+// ---- SC-1 2.5 node roles ----
+
+const NODE_CODE: &str = "lj1-0123456789abcdef0123456789abcdef";
+const RELAY_NODES: &str = "https://relay.example.org:8445";
+
+/// A stub host for the node roles: `curl` answers the nodes port's join with `answer.json` (status in `status`, 200
+/// without), a pinned LiveKit is already installed, and a TLS pair and a CA file lie in the stub folder. None (with a
+/// note) without jq or openssl.
+fn node_host() -> Option<Host> {
+    let h = Host::new(true)?;
+    if which("jq").is_none() || which("openssl").is_none() {
+        eprintln!("jq or openssl not found: skipping the node role stub runs");
+        return None;
+    }
+    let curl = h.stubs.join("curl");
+    std::fs::write(
+        &curl,
+        "#!/bin/bash\necho \"curl $*\" >>\"$STUB_LOG\"\nout=\"\"; url=\"\"\nwhile [ $# -gt 0 ]; do case \"$1\" in -o) out=$2; shift ;; https://*|http://*) url=$1 ;; esac; shift; done\ncase \"$url\" in\n*/v1/nodes/join) cp \"$STUB_DIR/answer.json\" \"$out\"; cat \"$STUB_DIR/status\" 2>/dev/null || printf 200 ;;\n*) exit 7 ;;\nesac\n",
+    )
+    .unwrap();
+    chmod_x(&curl);
+    std::fs::create_dir_all(h.root.join("usr/local/bin")).unwrap();
+    let lk = h.root.join("usr/local/bin/livekit-server");
+    std::fs::write(&lk, "#!/bin/bash\necho 'livekit-server version 1.13.11'\n").unwrap();
+    chmod_x(&lk);
+    for (name, text) in [("tls.crt", "-----BEGIN CERTIFICATE-----\nTLS\n-----END CERTIFICATE-----\n"), ("tls.key", "KEY\n"), ("ca.crt", "-----BEGIN CERTIFICATE-----\nCA\n-----END CERTIFICATE-----\n"), ("redis.pw", "0123456789abcdef0123\n")] {
+        std::fs::write(h.dir.join(name), text).unwrap();
+    }
+    Some(h)
+}
+
+fn node_answer(h: &Host, role: &str) {
+    let extra = if role == "media" {
+        r#""media": {"redis": {"address": "10.0.0.5:6379", "password": "pw1"}, "api_key": "key1", "api_secret": "secret1", "max_participants": 100}"#
+    } else {
+        r#""turn": {"secret": "0123456789abcdef"}"#
+    };
+    let answer = format!(r#"{{"ok": true, "node": "nd-0a1b2c3d4e5f", "role": "{role}", "region": "us-east", "state": "joining", "cert_pem": "-----BEGIN CERTIFICATE-----\nNODE\n-----END CERTIFICATE-----\n", "chain_pem": "", "health_every": 15, {extra}}}"#);
+    std::fs::write(h.dir.join("answer.json"), answer).unwrap();
+}
+
+#[test]
+fn meet_linux_media_node_joins_its_region_and_runs_livekit_with_the_agent() {
+    let Some(h) = node_host() else { return };
+    node_answer(&h, "media");
+    let (tls_crt, tls_key, ca) = (h.dir.join("tls.crt").display().to_string(), h.dir.join("tls.key").display().to_string(), h.dir.join("ca.crt").display().to_string());
+    let base = ["--role", "media", "--region", "us-east", "--host", "media1.example.org", "--external-ip", "198.51.100.9", "--tls-cert", &tls_crt, "--tls-key", &tls_key];
+    let mut args: Vec<&str> = base.to_vec();
+    args.extend(["--join", NODE_CODE, "--relay", RELAY_NODES, "--ca", &ca]);
+    let (rc, out, log) = h.run(&empty_header(), MEET_LINUX, &args);
+    assert_eq!(rc, 0, "{out}\n{log}");
+    assert!(out.contains("Node nd-0a1b2c3d4e5f joined region us-east as a media node"), "{out}");
+    assert!(out.contains("Done. Media node wss://media1.example.org:7443 in region us-east."), "{out}");
+    let join = log.lines().find(|l| l.contains("/v1/nodes/join")).unwrap();
+    assert!(join.contains(&format!("--cacert {}/etc/lucid-node/ca.crt", h.root.display())) && join.contains("--proto =https"), "{join}");
+    assert!(!log.contains(NODE_CODE), "the code never travels in an argument");
+    assert!(log.contains("apt-get -o Dpkg::Options::=--force-confold install -y --no-install-recommends ca-certificates curl jq openssl caddy"), "{log}");
+    assert!(!log.contains("github.com"), "the pinned LiveKit is already there");
+    let yaml = h.file("/etc/livekit/livekit.yaml");
+    for l in ["  address: 10.0.0.5:6379\n", "  password: pw1\n", "  key1: secret1\n", "  max_participants: 100\n", "region: us-east\n", "  kind: sysload\n", "  sort_by: rooms\n", "  node_ip: 198.51.100.9\n", "prometheus_port: 6789\n", "bind_addresses: [\"127.0.0.1\"]\n"] {
+        assert!(yaml.contains(l), "{l}: {yaml}");
+    }
+    assert!(h.file("/etc/systemd/system/livekit.service").contains("Restart=on-failure"));
+    assert!(h.file("/etc/caddy/Caddyfile").contains("media1.example.org:7443 {"));
+    let node: serde_json::Value = serde_json::from_str(&h.file("/etc/lucid-node/node.json")).unwrap();
+    assert_eq!(node, serde_json::json!({"relay": RELAY_NODES, "role": "media", "region": "us-east", "node": "nd-0a1b2c3d4e5f", "service": "livekit", "control": "systemd"}));
+    assert!(h.file("/etc/lucid-node/node.crt").contains("NODE") && h.has("/etc/lucid-node/node.key"));
+    let agent = h.file("/opt/lucid-node/lucid-node-agent");
+    assert!(agent.contains("/v1/nodes/health") && agent.contains("systemctl kill --signal=SIGTERM") && agent.contains("/v1/nodes/renew"));
+    assert!(h.file("/etc/systemd/system/lucid-node-agent.timer").contains("OnUnitActiveSec=15s"));
+    assert!(log.contains("systemctl enable livekit caddy lucid-node-agent.timer"), "{log}");
+
+    // the join file carries the relay, the CA and the region
+    let file = h.dir.join("join.json");
+    std::fs::write(&file, serde_json::json!({"v": 1, "relay": RELAY_NODES, "role": "media", "region": "us-east", "code": NODE_CODE, "expires": 1, "ca_pem": "-----BEGIN CERTIFICATE-----\nCA\n-----END CERTIFICATE-----\n"}).to_string()).unwrap();
+    let file = file.display().to_string();
+    let args: Vec<&str> = ["--role", "media", "--host", "media1.example.org", "--tls-cert", &tls_crt, "--tls-key", &tls_key, "--join", &file].to_vec();
+    let (rc, out, _) = h.run(&empty_header(), MEET_LINUX, &args);
+    assert_eq!(rc, 0, "{out}");
+    // refusals: the file for another role or region, a code without the relay, no TLS pair, no join, the relay's own
+    let other = ["--role", "turn", "--region", "us-east", "--host", "t.example.org", "--tls-cert", &tls_crt, "--tls-key", &tls_key, "--join", &file];
+    let (rc, out, _) = h.run(&empty_header(), MEET_LINUX, &other);
+    assert_eq!(rc, 1);
+    assert!(out.contains("The join file is not one from the Admin Console, or it is for another role or region."), "{out}");
+    let (rc, out, _) = h.run(&empty_header(), MEET_LINUX, &["--role", "media", "--region", "eu-west", "--host", "m.example.org", "--tls-cert", &tls_crt, "--tls-key", &tls_key, "--join", &file]);
+    assert_eq!(rc, 1);
+    assert!(out.contains("The join file is not one from the Admin Console"), "{out}");
+    let (rc, out, _) = h.run(&empty_header(), MEET_LINUX, &["--role", "media", "--region", "us-east", "--host", "m.example.org", "--tls-cert", &tls_crt, "--tls-key", &tls_key, "--join", NODE_CODE]);
+    assert_eq!(rc, 1);
+    assert!(out.contains("With a join code, also pass --relay"), "{out}");
+    let (rc, out, log) = h.run(&empty_header(), MEET_LINUX, &["--role", "media", "--region", "us-east", "--join", NODE_CODE, "--relay", RELAY_NODES, "--ca", &ca]);
+    assert_eq!(rc, 1);
+    assert!(out.contains("Pass --host <this node's DNS name> and --tls-cert and --tls-key"), "{out}");
+    assert!(!log.contains("apt-get"));
+    let (rc, out, _) = h.run(&empty_header(), MEET_LINUX, &["--role", "media", "--region", "us-east"]);
+    assert_eq!(rc, 1);
+    assert!(out.contains("Pass --join with the join code or the join file"), "{out}");
+    std::fs::write(h.dir.join("answer.json"), r#"{"error": "this join code was already used"}"#).unwrap();
+    std::fs::write(h.dir.join("status"), "403").unwrap();
+    let mut args: Vec<&str> = base.to_vec();
+    args.extend(["--join", NODE_CODE, "--relay", RELAY_NODES, "--ca", &ca]);
+    let (rc, out, log) = h.run(&empty_header(), MEET_LINUX, &args);
+    assert_eq!(rc, 1);
+    assert!(out.contains("The relay did not take this node (HTTP 403): this join code was already used. Nothing was started."), "{out}");
+    assert!(!log.contains("systemctl enable"));
+    // a relay takes no node options; --role relay with a join is a usage error
+    let (rc, out, _) = h.run(&empty_header(), MEET_LINUX, &["--role", "relay", "--join", NODE_CODE]);
+    assert_eq!(rc, 1);
+    assert!(out.starts_with("Usage: install (the default) or uninstall [--purge]."), "{out}");
+    // uninstall
+    let (rc, out, log) = h.run(&empty_header(), MEET_LINUX, &["--role", "media", "uninstall"]);
+    assert_eq!(rc, 0, "{out}");
+    assert!(log.contains("systemctl disable --now lucid-node-agent.timer") && log.contains("systemctl disable --now livekit.service"), "{log}");
+    assert!(!h.has("/etc/livekit/livekit.yaml") && !h.has("/opt/lucid-node/lucid-node-agent"));
+}
+
+#[test]
+fn meet_linux_turn_and_redis_nodes() {
+    let Some(h) = node_host() else { return };
+    node_answer(&h, "turn");
+    let (tls_crt, tls_key, ca, pw) = (h.dir.join("tls.crt").display().to_string(), h.dir.join("tls.key").display().to_string(), h.dir.join("ca.crt").display().to_string(), h.dir.join("redis.pw").display().to_string());
+    let (rc, out, log) = h.run(&empty_header(), MEET_LINUX, &["--role", "turn", "--region", "us-east", "--host", "turn1.example.org", "--tls-cert", &tls_crt, "--tls-key", &tls_key, "--join", NODE_CODE, "--relay", RELAY_NODES, "--ca", &ca]);
+    assert_eq!(rc, 0, "{out}\n{log}");
+    assert!(out.contains("Done. TURN node turn1.example.org in region us-east."), "{out}");
+    let turn = h.file("/etc/turnserver.conf");
+    assert!(turn.contains("static-auth-secret=0123456789abcdef\n") && turn.contains("realm=turn1.example.org\n") && turn.contains("use-auth-secret\n"), "{turn}");
+    assert!(turn.contains("denied-peer-ip=203.0.113.5\n"), "no firewall here: the host's own addresses are denied");
+    let node: serde_json::Value = serde_json::from_str(&h.file("/etc/lucid-node/node.json")).unwrap();
+    assert_eq!((node["role"].as_str(), node["service"].as_str()), (Some("turn"), Some("coturn")));
+    assert!(log.contains("systemctl enable coturn lucid-node-agent.timer"), "{log}");
+    assert!(!h.has("/etc/livekit/livekit.yaml"));
+
+    // redis: the first host, then a replica; Sentinel's file written once
+    std::fs::create_dir_all(h.root.join("etc/redis")).unwrap();
+    std::fs::write(h.root.join("etc/redis/redis.conf"), "port 6379\n").unwrap();
+    let (rc, out, log) = h.run(&empty_header(), MEET_LINUX, &["--role", "redis", "--region", "us-east", "--external-ip", "10.0.0.5", "--password-file", &pw]);
+    assert_eq!(rc, 0, "{out}\n{log}");
+    assert!(log.contains("install -y --no-install-recommends redis-server redis-sentinel"), "{log}");
+    let conf = h.file("/etc/redis/lucid.conf");
+    assert!(conf.contains("requirepass 0123456789abcdef0123\n") && conf.contains("bind 127.0.0.1 10.0.0.5\n") && !conf.contains("replicaof"), "{conf}");
+    assert_eq!(h.file("/etc/redis/redis.conf").matches("include /etc/redis/lucid.conf").count(), 1);
+    let sentinel = h.file("/etc/redis/sentinel.conf");
+    assert!(sentinel.contains("sentinel monitor lucid-us-east 10.0.0.5 6379 2\n") && sentinel.contains("sentinel auth-pass lucid-us-east 0123456789abcdef0123\n"), "{sentinel}");
+    assert!(out.contains("\"sentinel_master\": \"lucid-us-east\""), "{out}");
+    let (rc, out, _) = h.run(&empty_header(), MEET_LINUX, &["--role", "redis", "--region", "us-east", "--external-ip", "10.0.0.6", "--replica-of", "10.0.0.5", "--password-file", &pw]);
+    assert_eq!(rc, 0, "{out}");
+    assert!(h.file("/etc/redis/lucid.conf").contains("replicaof 10.0.0.5 6379\n"));
+    assert_eq!(h.file("/etc/redis/redis.conf").matches("include /etc/redis/lucid.conf").count(), 1, "included once");
+    assert_eq!(h.file("/etc/redis/sentinel.conf"), sentinel, "Sentinel keeps its own file");
+    let (rc, out, _) = h.run(&empty_header(), MEET_LINUX, &["--role", "redis", "--external-ip", "10.0.0.5", "--password-file", &pw]);
+    assert_eq!(rc, 1);
+    assert!(out.contains("Pass --region <name>"), "{out}");
+    std::fs::write(h.dir.join("short.pw"), "short\n").unwrap();
+    let (rc, out, _) = h.run(&empty_header(), MEET_LINUX, &["--role", "redis", "--region", "us-east", "--external-ip", "10.0.0.5", "--password-file", &h.dir.join("short.pw").display().to_string()]);
+    assert_eq!(rc, 1);
+    assert!(out.contains("Pass --password-file <file> with the region's Redis password"), "{out}");
+}
+
+/// The node agent's text between `<<'AGENT_EOF'` and its end line.
+fn agent_text(body: &str) -> &str {
+    let start = body.find("<<'AGENT_EOF'\n").unwrap() + "<<'AGENT_EOF'\n".len();
+    let len = body[start..].find("\nAGENT_EOF\n").unwrap();
+    &body[start..start + len]
+}
+
+#[test]
+fn the_node_agent_is_the_same_in_both_installers() {
+    assert_eq!(agent_text(MEET_LINUX), agent_text(MEET_DOCKER));
+    for l in ["docker kill --signal=SIGTERM", "systemctl kill --signal=SIGTERM", "/v1/nodes/health", "/v1/nodes/renew", "this node was removed"] {
+        assert!(agent_text(MEET_LINUX).contains(l), "{l}");
+    }
+    for image in ["livekit/livekit-server:v1.13.11@sha256:", "caddy:2.10.2@sha256:", "coturn/coturn:4.7.0@sha256:", "redis:8.0.2@sha256:"] {
+        let i = MEET_DOCKER.find(image).unwrap_or_else(|| panic!("{image}"));
+        let digest: String = MEET_DOCKER[i + image.len()..].chars().take_while(|c| c.is_ascii_hexdigit()).collect();
+        assert_eq!(digest.len(), 64, "{image} pinned by digest");
+    }
+}
+
+#[test]
+fn docker_media_turn_and_redis_nodes_run_pinned_images_with_the_host_agent() {
+    let Some(h) = node_host() else { return };
+    node_answer(&h, "media");
+    let (tls_crt, tls_key, ca, pw) = (h.dir.join("tls.crt").display().to_string(), h.dir.join("tls.key").display().to_string(), h.dir.join("ca.crt").display().to_string(), h.dir.join("redis.pw").display().to_string());
+    let (rc, out, log) = h.run(&empty_header(), MEET_DOCKER, &["--role", "media", "--region", "us-east", "--host", "media1.example.org", "--tls-cert", &tls_crt, "--tls-key", &tls_key, "--join", NODE_CODE, "--relay", RELAY_NODES, "--ca", &ca]);
+    assert_eq!(rc, 0, "{out}\n{log}");
+    assert!(out.contains("Done. Media node wss://media1.example.org:7443 in region us-east."), "{out}");
+    let d = "/opt/lucid-relay-docker/node/media";
+    let compose = h.file(&format!("{d}/compose.yaml"));
+    assert!(compose.contains("image: livekit/livekit-server:v1.13.11@sha256:") && compose.contains("container_name: lucid-node-livekit") && compose.contains("network_mode: host") && compose.contains("init: true") && compose.contains("restart: on-failure"), "{compose}");
+    assert!(compose.contains("image: caddy:2.10.2@sha256:"), "{compose}");
+    let yaml = h.file(&format!("{d}/livekit.yaml"));
+    assert!(yaml.contains("  address: 10.0.0.5:6379\n") && yaml.contains("  key1: secret1\n") && yaml.contains("  sort_by: rooms\n"), "{yaml}");
+    let node: serde_json::Value = serde_json::from_str(&h.file("/etc/lucid-node/node.json")).unwrap();
+    assert_eq!((node["service"].as_str(), node["control"].as_str()), (Some("lucid-node-livekit"), Some("docker")));
+    assert!(log.contains("docker compose -p lucid-node-media -f") && log.contains(" up -d"), "{log}");
+    assert!(log.contains("systemctl enable --now lucid-node-agent.timer"), "{log}");
+    assert_eq!(h.file("/opt/lucid-node/lucid-node-agent"), format!("{}\n", agent_text(MEET_LINUX)));
+    assert!(!log.contains(NODE_CODE));
+
+    node_answer(&h, "turn");
+    let (rc, out, log) = h.run(&empty_header(), MEET_DOCKER, &["--role", "turn", "--region", "us-east", "--host", "turn1.example.org", "--tls-cert", &tls_crt, "--tls-key", &tls_key, "--join", NODE_CODE, "--relay", RELAY_NODES, "--ca", &ca]);
+    assert_eq!(rc, 0, "{out}\n{log}");
+    let turn = h.file("/opt/lucid-relay-docker/node/turn/turnserver.conf");
+    assert!(turn.contains("static-auth-secret=0123456789abcdef\n") && turn.contains("realm=turn1.example.org\n") && turn.contains("denied-peer-ip=203.0.113.5\n") && turn.contains("denied-peer-ip=10.0.0.0-10.255.255.255\n"), "{turn}");
+    assert!(h.file("/opt/lucid-relay-docker/node/turn/compose.yaml").contains("image: coturn/coturn:4.7.0@sha256:"));
+
+    let (rc, out, log) = h.run(&empty_header(), MEET_DOCKER, &["--role", "redis", "--region", "us-east", "--external-ip", "10.0.0.6", "--replica-of", "10.0.0.5", "--password-file", &pw]);
+    assert_eq!(rc, 0, "{out}\n{log}");
+    let r = "/opt/lucid-relay-docker/node/redis";
+    assert!(h.file(&format!("{r}/redis.conf")).contains("replicaof 10.0.0.5 6379\n"));
+    assert!(h.file(&format!("{r}/sentinel/sentinel.conf")).contains("sentinel monitor lucid-us-east 10.0.0.5 6379 2\n"));
+    let compose = h.file(&format!("{r}/compose.yaml"));
+    assert!(compose.contains("image: redis:8.0.2@sha256:") && compose.contains("\"--sentinel\""), "{compose}");
+
+    // refusals and uninstall
+    let (rc, out, _) = h.run(&empty_header(), MEET_DOCKER, &["--role", "media", "--region", "us-east"]);
+    assert_eq!(rc, 1);
+    assert!(out.contains("Pass --join with the join code or the join file"), "{out}");
+    let (rc, out, _) = h.run(&empty_header(), MEET_DOCKER, &["--role", "relay", "--region", "us-east"]);
+    assert_eq!(rc, 1);
+    assert!(out.starts_with("Usage: install (the default) or uninstall [--purge]."), "{out}");
+    let (rc, out, log) = h.run(&empty_header(), MEET_DOCKER, &["--role", "media", "uninstall"]);
+    assert_eq!(rc, 0, "{out}");
+    assert!(log.contains("docker compose -p lucid-node-media") && log.contains(" down"), "{log}");
+    assert!(!h.has("/opt/lucid-node/lucid-node-agent"));
+}
+
 #[test]
 fn docker_install_marker_only_in_the_enroll_image() {
     let Some(h) = Host::new(true) else { return };

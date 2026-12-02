@@ -3469,6 +3469,10 @@ impl Fleet {
                     }
                 }
             }
+            // SC-1 3.1: the relay's per-node capacity rows (memory only, current for CAPACITY_FRESH_MS)
+            "capacity" => {
+                let _ = self.metrics.receive_capacity(relay, body, t);
+            }
             "audit" => {
                 let granted = self.registry.lock().relays.get(relay).is_some_and(|r| r.grants("read-logs") && r.grants("people"));
                 if granted {
@@ -7988,6 +7992,7 @@ impl crate::api_resource::Data for FleetData<'_> {
                     last_contact_s: r.last_contact_at.map(|at| (t - at).max(0) / 1000),
                     certificates: certificates_of(r, &m, t),
                     latest: m,
+                    nodes: self.fleet.metrics.capacity(&r.id, t),
                 }
             })
             .collect()

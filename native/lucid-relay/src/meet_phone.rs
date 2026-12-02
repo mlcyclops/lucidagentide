@@ -420,7 +420,10 @@ impl State {
             return self.sms_configure(None);
         }
         let cfg = parse(&s.phone)?;
-        let Some(sfu) = self.sfu_cfg() else { return Err(NEEDS_SFU.into()) };
+        // the media server's keys (SC-1b: its nodes may join only after the start)
+        if self.sfu_base().is_none() {
+            return Err(NEEDS_SFU.into());
+        }
         // revision 2 (section 10.1): texts from the same lines
         self.sms_configure(s.phone.get("sms"))?;
         for (number, principal) in &cfg.lines {
@@ -438,7 +441,7 @@ impl State {
             yes(cfg.conference()),
             cfg.routes.len()
         ));
-        if cfg.conference() {
+        if let Some(sfu) = self.sfu_cfg().filter(|_| cfg.conference()) {
             let owned = self.ph.owned.clone();
             sfu::spawn("phone-rules", move || sweep_rules(&sfu, &owned));
         }
@@ -485,7 +488,13 @@ impl State {
     }
 
     /// The SFU sync may delete this `lucid-phone_*` room: phone is on, no phone stay holds it, and it is ROOM_GRACE old.
+    /// SC-1b: a dial-in or outbound room this relay named carries its tag; another relay's is never its to delete.
     pub(super) fn phone_room_unheld(&self, lk_room: &str, created: f64) -> bool {
+        let rest = lk_room.strip_prefix(LK_PREFIX).unwrap_or(lk_room);
+        let named = rest.strip_prefix("dialin_").or_else(|| rest.strip_prefix("out_"));
+        if named.is_some_and(|r| !r.starts_with(self.nodes.tag.as_str())) {
+            return false;
+        }
         self.ph.cfg.is_some() && !self.ph.stays.values().any(|s| s.lk_room == lk_room) && pj::now() - created >= ROOM_GRACE
     }
 
@@ -529,7 +538,8 @@ impl State {
         }
         let pin = as_obj(self.meetings.get(room)).map(|m| pj::text_of(m, "phone_pin")).unwrap_or_default();
         let cell = Arc::new(Mutex::new(Rule::default()));
-        let lk_room = format!("{LK_PREFIX}dialin_{}", pj::token_hex(6));
+        // SC-1b: the relay's tag first, so a relay sharing the region's cluster never takes it for its own
+        let lk_room = format!("{LK_PREFIX}dialin_{}{}", self.nodes.tag, pj::token_hex(3));
         self.ph.stays.insert(room.to_string(), PhoneStay { kind: MEETING, lk_room: lk_room.clone(), owner: String::new(), callers: Vec::new(), rule: Some(cell.clone()), switched: false });
         log_info(&format!("phone armed room={room} dialin_room={lk_room}"));
         let (Some(cfg), Some(sfu)) = (self.ph.cfg.clone(), self.sfu_cfg()) else { return };
@@ -936,7 +946,7 @@ impl Hub {
                 while st.ph.stays.contains_key(&room) || st.stays.contains_key(&room) || st.rooms.contains_key(&room) {
                     room = new_room();
                 }
-                let lk_room = format!("{LK_PREFIX}out_{}", pj::token_hex(6));
+                let lk_room = format!("{LK_PREFIX}out_{}{}", st.nodes.tag, pj::token_hex(3));
                 st.ph.stays.insert(room.clone(), PhoneStay { kind: PERSONAL, lk_room, owner: who.principal.clone(), callers: Vec::new(), rule: None, switched: true });
                 (room, true)
             }
@@ -1146,7 +1156,7 @@ fn error(message: &str) -> Obj {
 
 /// The token check of one webhook (in the contract's order after the size): Err (status, why).
 fn check(port: &Port, head: &Head, body: &[u8]) -> Result<(), (u16, &'static str)> {
-    let Some(sfu) = port.hub.st.lock().sfu_cfg() else { return refused(NOT_SIGNED) };
+    let Some(sfu) = port.hub.st.lock().sfu_base() else { return refused(NOT_SIGNED) };
     let auth = head.header("authorization").unwrap_or_default();
     let token = auth.strip_prefix("Bearer ").unwrap_or(&auth).trim();
     verify(token, body, sfu.api_key(), sfu.secret(), pj::now())

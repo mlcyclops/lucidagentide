@@ -1272,7 +1272,7 @@ impl PortState {
             e.0 = t;
             return true;
         }
-        if matches!(op, "attention" | "state" | "confirm-done") {
+        if matches!(op, "attention" | "state" | "confirm-done" | "capacity") {
             if t - e.2 >= 60_000 {
                 e.2 = t;
                 e.1 = 0;

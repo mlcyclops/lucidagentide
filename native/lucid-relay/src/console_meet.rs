@@ -56,7 +56,13 @@ const PEOPLE_STATES: [&str; 6] = ["online", "joined", "waiting", "approved", "in
 /// The 4.9 routes, each with its role (L1). GETs check the license themselves: the section reads in every state but
 /// none; CRL uploads, blocks, unblocks and hold placement are security actions that work in every state (2.4); bridge
 /// changes check the product themselves (turning a bridge off works in every state).
-pub static ROUTES: [RouteSpec; 62] = [
+pub static ROUTES: [RouteSpec; 66] = [
+    // SC-1b (contract SC-1 2.2, 2.3, 7): the region pools' media and TURN nodes; Add capacity makes a join code (shown
+    // once, with its file for an air-gapped site), drain and remove act on one node, each after the admin's step-up
+    RouteSpec { method: "GET", path: "meet/nodes", role: Role::Admin, action: "", target: "-", stepup: false, need: Need::Any, security: false, keys: &[], body_max: 0 },
+    RouteSpec { method: "POST", path: "meet/nodes/code", role: Role::Admin, action: "meet.nodes.code", target: "region", stepup: true, need: Need::Product, security: false, keys: &["role", "region", "reason"], body_max: 1024 },
+    RouteSpec { method: "POST", path: "meet/nodes/drain", role: Role::Admin, action: "meet.nodes.drain", target: "node", stepup: true, need: Need::Any, security: false, keys: &["node", "reason"], body_max: 1024 },
+    RouteSpec { method: "POST", path: "meet/nodes/remove", role: Role::Admin, action: "meet.nodes.remove", target: "node", stepup: true, need: Need::Any, security: false, keys: &["node", "reason"], body_max: 1024 },
     // TH-1 6: the organization's brand for the guest portal and the web sign-in (meet_brand.rs); setting it needs the
     // product license, going back to the standard theme works in every state. The logo comes as JSON {type, data
     // (base64), remove}: console POSTs are JSON.
@@ -909,6 +915,29 @@ impl MeetSection {
         Ok(SectionAnswer::Done { answer, target: principal, detail: json!({"remove": false, "path": "single"}) })
     }
 
+    /// SC-1b: POST meet/nodes/code {role, region, reason} (Add capacity: a join code shown once, with its file; only
+    /// role and region are audited, never the code), meet/nodes/drain {node, reason} and meet/nodes/remove {node,
+    /// reason}, each on one admin's word after the step-up.
+    fn nodes_write(relay: &Relay, call: &SectionCall) -> Result<SectionAnswer, ApiError> {
+        let b = call.body;
+        reason_of(b.get("reason")).map_err(invalid)?;
+        let who = Self::who(relay, &call.caller.email)?;
+        if call.spec.path == "meet/nodes/code" {
+            let role = pj::str_or(b.get("role")).trim().to_string();
+            let region = pj::str_or(b.get("region")).trim().to_string();
+            let answer = relay.hub.nodes_code(&who.principal, &role, &region).map_err(from_hub)?;
+            let expires = answer.get("expires").cloned().unwrap_or(Value::Null);
+            return Ok(SectionAnswer::Done { answer: Value::Object(answer), target: region, detail: json!({"role": role, "expires": expires}) });
+        }
+        let node = pj::str_or(b.get("node")).trim().to_string();
+        if node.is_empty() {
+            return Err(invalid("node is required."));
+        }
+        let answer = if call.spec.path == "meet/nodes/drain" { relay.hub.nodes_drain(&node, &who.principal) } else { relay.hub.nodes_remove(&node, &who.principal) }.map_err(from_hub)?;
+        let state = answer.get("state").cloned().unwrap_or(Value::Null);
+        Ok(SectionAnswer::Done { answer: Value::Object(answer), target: node, detail: json!({"state": state}) })
+    }
+
     /// POST meet/organizations/settings {org, contact_card, reason}: an organization's contact cards on or off
     /// (meet_contact.rs), on one admin's word.
     fn org_settings(relay: &Relay, call: &SectionCall) -> Result<SectionAnswer, ApiError> {
@@ -1526,6 +1555,12 @@ impl ProductSection for MeetSection {
             ("POST", "meet/organizations/settings") => Self::org_settings(&relay, call),
             ("POST", "meet/profile") => Self::profile_set(&relay, call),
             ("POST", "meet/profile/photo") => Self::profile_photo_remove(&relay, call),
+            ("GET", "meet/nodes") => {
+                filters(call.query, &[])?;
+                Self::who(&relay, &call.caller.email)?;
+                read(Ok(Value::Object(relay.hub.nodes_view())))
+            }
+            ("POST", "meet/nodes/code" | "meet/nodes/drain" | "meet/nodes/remove") => Self::nodes_write(&relay, call),
             ("POST", "meet/crl") => {
                 let answer = self.run("meet.crl", call.body, &call.caller.email, true, call.t)?;
                 let sha = crate::codec::sha256_hex(pj::str_or(call.body.get("crl_pem")).as_bytes());
@@ -3314,6 +3349,30 @@ mod tests {
         assert_eq!(call(&section, "GET", "meet/people", "", Value::Null, "ann@x.org", true, LicenseState::None, T0).err().unwrap().code, "license-needed");
         assert_eq!(section.sections(LicenseState::None), LOCKED_PAGES.to_vec());
         assert_eq!(section.sections(LicenseState::Expired), PAGES.to_vec());
+    }
+
+    /// SC-1b: the nodes page reads for an admin; Add capacity, drain and remove are step-up writes that answer the
+    /// registry's refusals.
+    #[test]
+    fn node_routes_need_the_step_up_and_answer_the_registry() {
+        let (_relay, section) = fixture(&["ann@x.org"]);
+        for p in ["meet/nodes/code", "meet/nodes/drain", "meet/nodes/remove"] {
+            let s = spec("POST", p);
+            assert!(s.stepup && s.role == Role::Admin && s.action.starts_with("meet.nodes."), "{p}");
+        }
+        let view = match call(&section, "GET", "meet/nodes", "", Value::Null, "ann@x.org", true, LicenseState::Valid, T0).unwrap() {
+            SectionAnswer::Read(v) => v,
+            _ => panic!("a read"),
+        };
+        assert_eq!((view["region"].as_str(), view["nodes"].as_array().map(Vec::len)), (Some("default"), Some(0)));
+        let code = call(&section, "POST", "meet/nodes/code", "", json!({"role": "media", "region": "us-east", "reason": "more calls"}), "ann@x.org", true, LicenseState::Valid, T0).err().unwrap();
+        assert!(code.message.contains(crate::meet_hub::nodes::NO_PORT), "{}", code.message);
+        let relay_code = call(&section, "POST", "meet/nodes/code", "", json!({"role": "relay", "region": "us-east", "reason": "x"}), "ann@x.org", true, LicenseState::Valid, T0).err().unwrap();
+        assert!(relay_code.message.contains(crate::meet_hub::nodes::RELAY_ROLE));
+        let drain = call(&section, "POST", "meet/nodes/drain", "", json!({"node": "nd-000000000000", "reason": "x"}), "ann@x.org", true, LicenseState::Valid, T0).err().unwrap();
+        assert_eq!(drain.code, "not-found");
+        // only the relay's admins
+        assert!(call(&section, "GET", "meet/nodes", "", Value::Null, "bob@x.org", true, LicenseState::Valid, T0).is_err());
     }
 
     #[test]

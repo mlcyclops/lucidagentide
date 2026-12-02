@@ -20,7 +20,7 @@ main() {
 	local RUN_ENV=/run/lucid-relay-deploy.env FW_FILE=/etc/lucid-relay-firewall.nft
 	local RELAY_PORTS="443 3478 5349"
 	local PORT_WORDS="TCP 443, UDP and TCP 3478, TCP 5349, UDP 49160 to 49260"
-	local W_USAGE="Usage: install (the default) or uninstall [--purge]. Options: --profile high or standard, --admins <emails>, --host <name>, --turn-host <name>, --clients <CIDRs>, --pki-dir <folder>, --ca <file>, --root <file>, --code-file <path>, --external-ip <public>[/<private>], --allow-peer <CIDR>, --ssh-from <CIDR>, --no-firewall, --firewall-force, --binary <path>, --console <url>, --pins <pins>."
+	local W_USAGE="Usage: install (the default) or uninstall [--purge]. Options: --profile high or standard, --admins <emails>, --host <name>, --turn-host <name>, --clients <CIDRs>, --pki-dir <folder>, --ca <file>, --root <file>, --code-file <path>, --external-ip <public>[/<private>], --allow-peer <CIDR>, --ssh-from <CIDR>, --no-firewall, --firewall-force, --binary <path>, --console <url>, --pins <pins>. Node roles (SC-1): --role relay, media, turn or redis, --region <name>, --join <code or file>, --relay <url>, --tls-cert <file>, --tls-key <file>, --sfu-port <port>, --replica-of <address>, --password-file <file>."
 
 	# Globals, so the exit trap still sees them after main returns.
 	LUCID_RM_MARKER="" LUCID_TMP=""
@@ -48,10 +48,20 @@ main() {
 	# ---- arguments (5.1) ----
 	local action=install purge=0 profile="" admins="" host="" turn_host="" pki_dir="" ca_file="" code_file=""
 	local external="" ssh_from="" no_fw=0 fw_force=0 binary="" opt_console="" opt_pins=""
+	local role=relay region="" join="" relay_url="" tls_cert="" tls_key="" sfu_port=7443 replica_of="" password_file=""
 	local -a allow_peers=()
 	while [ $# -gt 0 ]; do
 		case "$1" in
 		install | uninstall) action=$1; shift ;;
+		--role) need $#; role=$2; shift 2 ;;
+		--region) need $#; region=$2; shift 2 ;;
+		--join) need $#; join=$2; shift 2 ;;
+		--relay) need $#; relay_url=$2; shift 2 ;;
+		--tls-cert) need $#; tls_cert=$2; shift 2 ;;
+		--tls-key) need $#; tls_key=$2; shift 2 ;;
+		--sfu-port) need $#; sfu_port=$2; shift 2 ;;
+		--replica-of) need $#; replica_of=$2; shift 2 ;;
+		--password-file) need $#; password_file=$2; shift 2 ;;
 		--purge) purge=1; shift ;;
 		--profile) need $#; profile=$2; shift 2 ;;
 		--admins) need $#; admins=$2; shift 2 ;;
@@ -74,7 +84,11 @@ main() {
 	case "$profile" in "" | high | standard) ;; *) die "$W_USAGE" ;; esac
 	if [ "$purge" = 1 ] && [ "$action" != uninstall ]; then die "$W_USAGE"; fi
 	local v
-	for v in "$admins" "$host" "$turn_host" "$opt_console" "$opt_pins"; do safe "$v" || die "$W_USAGE"; done
+	for v in "$admins" "$host" "$turn_host" "$opt_console" "$opt_pins" "$relay_url" "$replica_of" "$sfu_port"; do safe "$v" || die "$W_USAGE"; done
+	case "$role" in relay | media | turn | redis) ;; *) die "$W_USAGE" ;; esac
+	if [ "$role" = relay ] && [ -n "$join$relay_url$tls_cert$tls_key$replica_of$password_file" ]; then die "$W_USAGE"; fi
+	if [ -n "$region" ] && ! [[ $region =~ ^[a-z0-9][a-z0-9-]{0,31}$ ]]; then die "$W_USAGE"; fi
+	[[ $sfu_port =~ ^[0-9]{1,5}$ ]] && [ "$sfu_port" -ge 1 ] && [ "$sfu_port" -le 65535 ] || die "$W_USAGE"
 	if [ -n "$external" ] && ! [[ $external =~ ^[0-9A-Fa-f.:]+(/[0-9A-Fa-f.:]+)?$ ]]; then die "$W_USAGE"; fi
 
 	[ "$(id -u)" = 0 ] || die "Run this as root (sudo)."
@@ -269,6 +283,413 @@ EOF
 	}
 	installed_version() { { "$P$PROG" --version 2>/dev/null || true; } | awk 'NR == 1 { print $NF }'; }
 	enrolled_url() { { grep -o '"fleetUrl"[[:space:]]*:[[:space:]]*"[^"]*"' "$P$STATE/fleet.json" 2>/dev/null || true; } | awk -F'"' 'NR == 1 { print $4 }'; }
+
+	# ================= node roles (contract SC-1 2.2, 2.3, 2.5; P26) =================
+	# media: LiveKit (pinned) joined to its region's LiveKit cluster through the region's Redis, behind Caddy for TLS;
+	# turn: coturn with the relay's REST secret; both join with a one-time code from the Admin Console (Add capacity)
+	# and run the node agent, which reports health with the node certificate and drains LiveKit when the relay says.
+	# redis: Redis with Sentinel for a region's on-premises LiveKit cluster (three hosts: one, then two with
+	# --replica-of). None of them writes a firewall: the words say which ports to open.
+	local NODE_ETC=/etc/lucid-node NODE_OPT=/opt/lucid-node AGENT=lucid-node-agent node_service="" node_control=systemd
+	local LIVEKIT_VERSION=1.13.11
+	local LIVEKIT_SHA256_AMD64=1e9ee90ca301e1842b2887fc77cb122759756a9c8aeb4334ee91de3325ec43fb
+	local LIVEKIT_SHA256_ARM64=2af6ce091d6b3c79d1677f8ff1bbb91a8007f40b2325c059b52d38383c0830b6
+	local W_NODE_JOIN="Pass --join with the join code or the join file from the Admin Console (Add capacity), --role media or turn and --region."
+	local W_NODE_CODE="With a join code, also pass --relay <https address of the relay's nodes port> and --ca <the organization CA file>."
+	local W_NODE_FILE="The join file is not one from the Admin Console, or it is for another role or region."
+	local W_NODE_TLS="Pass --host <this node's DNS name> and --tls-cert and --tls-key: a publicly trusted certificate and key for it."
+	local W_NODE_REGION="Pass --region <name> (lower-case letters, digits and hyphens)."
+	local W_REDIS_PW="Pass --password-file <file> with the region's Redis password (the same file on every Redis host of the region)."
+	node_os() {
+		local id ver
+		id=$(. "$P/etc/os-release" 2>/dev/null && printf '%s' "${ID:-}") || true
+		ver=$(. "$P/etc/os-release" 2>/dev/null && printf '%s' "${VERSION_ID:-}") || true
+		case "$id $ver" in
+		"debian 12" | "debian 13" | "ubuntu 22.04" | "ubuntu 24.04") ;;
+		*) die "This installer supports Debian 12 or 13 and Ubuntu 22.04 or 24.04. This host is ${id:-unknown} ${ver:-}." ;;
+		esac
+		[ -d "$P/run/systemd/system" ] || die "This installer needs systemd."
+	}
+	node_apt() {
+		DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a apt-get -o Dpkg::Options::=--force-confold update
+		DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a apt-get -o Dpkg::Options::=--force-confold install -y --no-install-recommends "$@"
+	}
+	# yaml_ok <value>: a value written into a YAML or config file as is (no quote, colon-space, hash or newline).
+	yaml_ok() { [[ $1 =~ ^[A-Za-z0-9._:/@+=-]+$ ]]; }
+	# The node agent: every 15 s it reports this node's readings to the relay with the node certificate (SC-1 3.1) and
+	# acts on the answer: `drain` sends LiveKit its first stop signal (its own node selector then gives it no new room),
+	# `stop` the second (LiveKit closes its rooms; the relay moves those calls), `renew` gets a new certificate, and a
+	# removed node stops its service.
+	node_agent() {
+		put "$NODE_OPT/$AGENT" 0755 root:root <<'AGENT_EOF'
+#!/bin/bash
+# Lucid node agent (contract SC-1 2.2, 3.1). Written by the Lucid relay installer; run it again to change it.
+set -euo pipefail
+etc=/etc/lucid-node
+run=/run/lucid-node
+mkdir -p "$run"
+relay=$(jq -r .relay "$etc/node.json")
+role=$(jq -r .role "$etc/node.json")
+service=$(jq -r .service "$etc/node.json")
+control=$(jq -r '.control // "systemd"' "$etc/node.json")
+# The service: a systemd unit, or (meet-docker.sh) a container whose init passes signals on.
+running() {
+	if [ "$control" = docker ]; then [ "$(docker inspect -f '{{.State.Running}}' "$service" 2>/dev/null)" = true ]; else systemctl is-active --quiet "$service"; fi
+}
+stop_signal() {
+	if [ "$control" = docker ]; then docker kill --signal=SIGTERM "$service" >/dev/null || true; else systemctl kill --signal=SIGTERM "$service" || true; fi
+}
+stop_all() {
+	if [ "$control" = docker ]; then docker stop "$service" >/dev/null || true; else systemctl disable --now "$service" || true; fi
+	systemctl disable --now lucid-node-agent.timer || true
+}
+tls=(--cert "$etc/node.crt" --key "$etc/node.key" --cacert "$etc/ca.crt")
+now=$(date +%s)
+# cpu_pct: the host's busy share since the last report
+read -r _ u n s i w q sq st _ </proc/stat
+total=$((u + n + s + i + w + q + sq + st))
+idle=$((i + w))
+cpu=0
+if [ -f "$run/cpu" ]; then
+	read -r t0 i0 at0 <"$run/cpu"
+	if [ "$total" -gt "$t0" ]; then cpu=$(((100 * ((total - t0) - (idle - i0))) / (total - t0))); fi
+fi
+# egress: bytes sent by every interface but lo since the last report
+tx=$(awk -F'[: ]+' 'NR > 2 && $2 != "lo" { s += $11 } END { printf "%.0f", s + 0 }' /proc/net/dev)
+mbps=0
+if [ -f "$run/tx" ]; then
+	read -r tx0 at0 <"$run/tx"
+	if [ "$now" -gt "$at0" ] && [ "$tx" -ge "$tx0" ]; then mbps=$(((tx - tx0) * 8 / (now - at0) / 1000000)); fi
+fi
+printf '%s %s %s\n' "$total" "$idle" "$now" >"$run/cpu"
+printf '%s %s\n' "$tx" "$now" >"$run/tx"
+if [ "$role" = media ]; then
+	m=$(curl -fsS --max-time 5 http://127.0.0.1:6789/metrics 2>/dev/null || true)
+	rooms=$(awk '$1 ~ /^livekit_room_total([{]|$)/ { s += $2 } END { printf "%.0f", s + 0 }' <<<"$m")
+	people=$(awk '$1 ~ /^livekit_participant_total([{]|$)/ { s += $2 } END { printf "%.0f", s + 0 }' <<<"$m")
+	if running; then
+		lk=serving
+		if [ -f "$run/drain-sent" ]; then lk=draining; fi
+	else
+		lk=stopped
+	fi
+	body=$(jq -cn --argjson r "$rooms" --argjson p "$people" --argjson e "$mbps" --argjson c "$cpu" --arg l "$lk" '{rooms: $r, participants: $p, egress_mbps: $e, cpu_pct: $c, livekit: $l}')
+else
+	allocations=$(ss -Hun state all 2>/dev/null | awk '{ n = split($4, a, ":"); p = a[n] + 0; if (p >= 49160 && p <= 49260) c++ } END { print c + 0 }')
+	body=$(jq -cn --argjson a "$allocations" --argjson e "$mbps" --argjson c "$cpu" '{allocations: $a, relay_mbps: $e, cpu_pct: $c}')
+fi
+answer=$(curl -sS --max-time 10 "${tls[@]}" -H 'Content-Type: application/json' --data-binary "$body" "$relay/v1/nodes/health" || true)
+if [ "$(jq -r '.error // empty' <<<"$answer" 2>/dev/null)" = "this node was removed" ]; then
+	stop_all
+	exit 0
+fi
+if [ "$role" = media ] && [ "$(jq -r '.drain // false' <<<"$answer" 2>/dev/null)" = true ] && [ ! -f "$run/drain-sent" ]; then
+	stop_signal
+	touch "$run/drain-sent"
+fi
+if [ "$role" = media ] && [ "$(jq -r '.stop // false' <<<"$answer" 2>/dev/null)" = true ] && [ ! -f "$run/stop-sent" ]; then
+	stop_signal
+	touch "$run/stop-sent"
+fi
+if [ "$(jq -r '.renew // false' <<<"$answer" 2>/dev/null)" = true ]; then
+	umask 077
+	openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -subj "/CN=lucid-node" -keyout "$etc/node.key.new" -out "$run/node.csr" 2>/dev/null
+	renewed=$(jq -cn --rawfile c "$run/node.csr" '{csr_pem: $c}' | curl -sS --max-time 30 "${tls[@]}" -H 'Content-Type: application/json' --data-binary @- "$relay/v1/nodes/renew" || true)
+	if [ "$(jq -r '.ok // false' <<<"$renewed" 2>/dev/null)" = true ]; then
+		jq -r '.cert_pem + .chain_pem' <<<"$renewed" >"$etc/node.crt.new"
+		mv -f "$etc/node.key.new" "$etc/node.key"
+		mv -f "$etc/node.crt.new" "$etc/node.crt"
+	else
+		rm -f "$etc/node.key.new"
+	fi
+fi
+AGENT_EOF
+		put "/etc/systemd/system/$AGENT.service" 0644 root:root <<EOF
+[Unit]
+Description=Lucid node agent (health reports to the relay)
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=$NODE_OPT/$AGENT
+EOF
+		put "/etc/systemd/system/$AGENT.timer" 0644 root:root <<EOF
+[Unit]
+Description=Lucid node agent every 15 seconds
+
+[Timer]
+OnBootSec=10s
+OnUnitActiveSec=15s
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target
+EOF
+	}
+	# node_join: the one-time code (or the file) to the relay's nodes port, the answer kept in $LUCID_TMP/answer.json,
+	# the node certificate and key in $NODE_ETC.
+	node_join() {
+		local code="" ca_text="" f_role f_region status why address
+		if [ -f "$join" ]; then
+			f_role=$(jq -r '.role // empty' "$join" 2>/dev/null) || f_role=""
+			f_region=$(jq -r '.region // empty' "$join" 2>/dev/null) || f_region=""
+			code=$(jq -r '.code // empty' "$join" 2>/dev/null) || code=""
+			relay_url=$(jq -r '.relay // empty' "$join" 2>/dev/null) || relay_url=""
+			ca_text=$(jq -r '.ca_pem // empty' "$join" 2>/dev/null) || ca_text=""
+			[ "$(jq -r '.v // empty' "$join" 2>/dev/null)" = 1 ] || die "$W_NODE_FILE"
+			[ "$f_role" = "$role" ] || die "$W_NODE_FILE"
+			if [ -z "$region" ]; then region=$f_region; fi
+			[ "$f_region" = "$region" ] || die "$W_NODE_FILE"
+			[ -n "$ca_text" ] || die "$W_NODE_FILE"
+		else
+			code=$join
+			[ -n "$relay_url" ] && [ -n "$ca_file" ] && [ -f "$ca_file" ] || die "$W_NODE_CODE"
+			ca_text=$(cat "$ca_file")
+		fi
+		[[ $code =~ ^lj1-[0-9a-f]{32}$ ]] || die "$W_NODE_FILE"
+		local url_re='^https://[][A-Za-z0-9.:-]+$'
+		[[ $relay_url =~ $url_re ]] || die "$W_NODE_CODE"
+		[ -n "$region" ] || die "$W_NODE_REGION"
+		mkdir -p "$P$NODE_ETC" "$P$NODE_OPT"
+		chmod 0700 "$P$NODE_ETC"
+		printf '%s\n' "$ca_text" | put "$NODE_ETC/ca.crt" 0644 root:root
+		if [ "$role" = media ]; then address="wss://$host:$sfu_port"; else address=$host; fi
+		openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -subj "/CN=lucid-node" -keyout "$P$NODE_ETC/node.key" -out "$LUCID_TMP/node.csr" 2>/dev/null
+		chmod 0600 "$P$NODE_ETC/node.key"
+		jq -n --arg code "$code" --arg role "$role" --arg region "$region" --arg address "$address" --rawfile csr "$LUCID_TMP/node.csr" \
+			'{code: $code, role: $role, region: $region, address: $address, csr_pem: $csr}' >"$LUCID_TMP/join.json"
+		status=$(curl -sS --max-time 60 --proto =https --cacert "$P$NODE_ETC/ca.crt" -H 'Content-Type: application/json' \
+			--data-binary @"$LUCID_TMP/join.json" -o "$LUCID_TMP/answer.json" -w '%{http_code}' "$relay_url/v1/nodes/join") || status=000
+		rm -f "$LUCID_TMP/join.json"
+		if [ "$status" != 200 ]; then
+			why=$(jq -r '.error // empty' "$LUCID_TMP/answer.json" 2>/dev/null) || why=""
+			die "The relay did not take this node (HTTP $status): ${why:-no answer}. Nothing was started."
+		fi
+		jq -r '.cert_pem + .chain_pem' "$LUCID_TMP/answer.json" | put "$NODE_ETC/node.crt" 0644 root:root
+		jq -n --arg relay "$relay_url" --arg role "$role" --arg region "$region" --arg node "$(jq -r .node "$LUCID_TMP/answer.json")" \
+			--arg service "$node_service" --arg control "$node_control" \
+			'{relay: $relay, role: $role, region: $region, node: $node, service: $service, control: $control}' |
+			put "$NODE_ETC/node.json" 0644 root:root
+		say "Node $(jq -r .node "$LUCID_TMP/answer.json") joined region $region as a $role node; it serves once its first health report reaches the relay."
+	}
+	node_media() {
+		local arch_dpkg sha have tarball key secret max addr pw master
+		local -a sentinels=()
+		[ -n "$host" ] && [ -f "$tls_cert" ] && [ -f "$tls_key" ] || die "$W_NODE_TLS"
+		node_apt ca-certificates curl jq openssl caddy
+		node_service=livekit
+		node_join
+		key=$(jq -r '.media.api_key // empty' "$LUCID_TMP/answer.json")
+		secret=$(jq -r '.media.api_secret // empty' "$LUCID_TMP/answer.json")
+		max=$(jq -r '.media.max_participants // 100' "$LUCID_TMP/answer.json")
+		addr=$(jq -r '.media.redis.address // empty' "$LUCID_TMP/answer.json")
+		pw=$(jq -r '.media.redis.password // empty' "$LUCID_TMP/answer.json")
+		master=$(jq -r '.media.redis.sentinel_master // empty' "$LUCID_TMP/answer.json")
+		mapfile -t sentinels < <(jq -r '.media.redis.sentinel_addresses // [] | .[]' "$LUCID_TMP/answer.json")
+		for v in "$key" "$secret" "$max" "$host"; do yaml_ok "$v" || die "The relay's answer does not read. Nothing was started."; done
+		for v in "$addr" "$pw" "$master" "${sentinels[@]}"; do [ -z "$v" ] || yaml_ok "$v" || die "The relay's answer does not read. Nothing was started."; done
+		[ -n "$addr" ] || [ -n "$master" ] || die "The relay's answer does not read. Nothing was started."
+		case "$(dpkg --print-architecture 2>/dev/null || echo amd64)" in
+		amd64) arch_dpkg=amd64; sha=$LIVEKIT_SHA256_AMD64 ;;
+		arm64) arch_dpkg=arm64; sha=$LIVEKIT_SHA256_ARM64 ;;
+		*) die "LiveKit is published for amd64 and arm64 only." ;;
+		esac
+		have=$({ "$P/usr/local/bin/livekit-server" --version 2>/dev/null || true; } | awk '{ print $NF }')
+		if [ "$have" != "$LIVEKIT_VERSION" ]; then
+			tarball="livekit_${LIVEKIT_VERSION}_linux_${arch_dpkg}.tar.gz"
+			curl -fsSL --proto =https -o "$LUCID_TMP/$tarball" "https://github.com/livekit/livekit/releases/download/v${LIVEKIT_VERSION}/${tarball}"
+			[ "$(sha256sum "$LUCID_TMP/$tarball" | awk '{ print $1 }')" = "$sha" ] || die "$tarball does not match its pinned SHA-256. Nothing was installed."
+			tar -xzf "$LUCID_TMP/$tarball" -C "$LUCID_TMP" livekit-server
+			install -m 0755 "$LUCID_TMP/livekit-server" "$P/usr/local/bin/livekit-server"
+		fi
+		getent passwd livekit >/dev/null 2>&1 || useradd --system --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin livekit
+		mkdir -p "$P/etc/livekit"
+		chmod 0750 "$P/etc/livekit"
+		chown root:livekit "$P/etc/livekit"
+		{
+			say "# LiveKit, one node of region $region's cluster. Written by the Lucid relay installer; run it again to change it."
+			say "port: 7880"
+			say "bind_addresses: [\"127.0.0.1\"]"
+			say "prometheus_port: 6789"
+			say "region: $region"
+			say "rtc:"
+			say "  tcp_port: 7881"
+			say "  port_range_start: 50000"
+			say "  port_range_end: 60000"
+			if [ -n "$external" ]; then say "  node_ip: ${external%%/*}"; say "  use_external_ip: false"; else say "  use_external_ip: true"; fi
+			say "redis:"
+			if [ -n "$master" ]; then
+				say "  sentinel_master_name: $master"
+				say "  sentinel_addresses:"
+				for v in "${sentinels[@]}"; do say "    - $v"; done
+				if [ -n "$pw" ]; then say "  sentinel_password: $pw"; fi
+			else
+				say "  address: $addr"
+			fi
+			if [ -n "$pw" ]; then say "  password: $pw"; fi
+			say "keys:"
+			say "  $key: $secret"
+			say "room:"
+			say "  auto_create: true"
+			say "  empty_timeout: 300"
+			say "  departure_timeout: 20"
+			say "  max_participants: $max"
+			say "# SC-1 P25: the relay picks the region, LiveKit places each room on the node of this cluster with the fewest"
+			say "# rooms among those under 90 percent system load; a draining node (stop signal sent) takes no new room."
+			say "node_selector:"
+			say "  kind: sysload"
+			say "  sysload_limit: 0.9"
+			say "  sort_by: rooms"
+			say "turn:"
+			say "  enabled: false"
+			say "logging:"
+			say "  level: info"
+		} | put /etc/livekit/livekit.yaml 0640 root:livekit
+		put /etc/systemd/system/livekit.service 0644 root:root <<'EOF'
+[Unit]
+Description=LiveKit media node for Lucid Meet calls (one node of its region's cluster)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=livekit
+Group=livekit
+ExecStart=/usr/local/bin/livekit-server --config /etc/livekit/livekit.yaml
+# A drained node exits 0 and stays stopped; a crash restarts it.
+Restart=on-failure
+RestartSec=2
+TimeoutStopSec=30
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target
+EOF
+		mkdir -p "$P/etc/caddy/lucid-sfu"
+		put /etc/caddy/lucid-sfu/sfu.crt 0644 root:caddy <"$tls_cert"
+		put /etc/caddy/lucid-sfu/sfu.key 0640 root:caddy <"$tls_key"
+		put /etc/caddy/Caddyfile 0644 root:root <<EOF
+# lucid-sfu: written by the Lucid relay installer (media node of region $region)
+{
+	admin off
+	auto_https disable_redirects
+}
+$host:$sfu_port {
+	tls /etc/caddy/lucid-sfu/sfu.crt /etc/caddy/lucid-sfu/sfu.key
+	reverse_proxy 127.0.0.1:7880
+}
+EOF
+		node_agent
+		systemctl daemon-reload
+		systemctl enable livekit caddy "$AGENT.timer"
+		systemctl restart livekit caddy "$AGENT.timer"
+		say "Done. Media node wss://$host:$sfu_port in region $region. Open TCP $sfu_port, TCP 7881 and UDP 50000 to 60000 to the people of this region; keep TCP 6789 (metrics) closed."
+	}
+	node_turn() {
+		local secret
+		[ -n "$host" ] && [ -f "$tls_cert" ] && [ -f "$tls_key" ] || die "$W_NODE_TLS"
+		node_apt ca-certificates curl jq openssl coturn
+		node_service=coturn
+		node_join
+		secret=$(jq -r '.turn.secret // empty' "$LUCID_TMP/answer.json")
+		yaml_ok "$secret" || die "The relay's answer does not read. Nothing was started."
+		mkdir -p "$P/etc/coturn/lucid"
+		chmod 0750 "$P/etc/coturn/lucid"
+		chown root:turnserver "$P/etc/coturn/lucid"
+		put /etc/coturn/lucid/turn.crt 0644 turnserver:turnserver <"$tls_cert"
+		put /etc/coturn/lucid/turn.key 0600 turnserver:turnserver <"$tls_key"
+		turn_conf "$secret" "$host" /etc/coturn/lucid/turn.crt /etc/coturn/lucid/turn.key denied | put /etc/turnserver.conf 0640 root:turnserver
+		if [ -f "$P/etc/default/coturn" ] && grep -q 'TURNSERVER_ENABLED' "$P/etc/default/coturn"; then
+			sed -i 's/^#*TURNSERVER_ENABLED=.*/TURNSERVER_ENABLED=1/' "$P/etc/default/coturn"
+		else
+			say TURNSERVER_ENABLED=1 >>"$P/etc/default/coturn"
+		fi
+		node_agent
+		systemctl daemon-reload
+		systemctl enable coturn "$AGENT.timer"
+		systemctl restart coturn "$AGENT.timer"
+		say "Done. TURN node $host in region $region. Open UDP and TCP 3478, TCP 5349 and UDP 49160 to 49260."
+	}
+	node_redis() {
+		local pw name="lucid-$region" me
+		[ -f "$password_file" ] || die "$W_REDIS_PW"
+		pw=$(tr -d ' \r\n' <"$password_file")
+		[[ $pw =~ ^[A-Za-z0-9._+=/-]{16,}$ ]] || die "$W_REDIS_PW"
+		[ -n "$external" ] || die "Pass --external-ip <this host's address on the region's network>."
+		me=${external%%/*}
+		if [ -n "$replica_of" ] && ! [[ $replica_of =~ ^[0-9A-Fa-f.:]+$ ]]; then die "$W_USAGE"; fi
+		node_apt redis-server redis-sentinel
+		put /etc/redis/lucid.conf 0640 redis:redis <<EOF
+# Redis for region $region's LiveKit cluster (SC-1 P26). Written by the Lucid relay installer.
+bind 127.0.0.1 $me
+protected-mode yes
+requirepass $pw
+masterauth $pw
+replica-announce-ip $me
+$( [ -n "$replica_of" ] && printf 'replicaof %s 6379\n' "$replica_of")
+EOF
+		if ! grep -q '^include /etc/redis/lucid.conf' "$P/etc/redis/redis.conf" 2>/dev/null; then
+			say "include /etc/redis/lucid.conf" >>"$P/etc/redis/redis.conf"
+		fi
+		# Sentinel rewrites its own file; ours is written once, then left to it.
+		if ! grep -q "^sentinel monitor $name " "$P/etc/redis/sentinel.conf" 2>/dev/null; then
+			put /etc/redis/sentinel.conf 0640 redis:redis <<EOF
+# Sentinel for region $region's Redis (SC-1 P26). Written by the Lucid relay installer; Sentinel keeps it current.
+port 26379
+bind 127.0.0.1 $me
+sentinel announce-ip $me
+requirepass $pw
+sentinel sentinel-pass $pw
+sentinel monitor $name ${replica_of:-$me} 6379 2
+sentinel auth-pass $name $pw
+sentinel down-after-milliseconds $name 5000
+sentinel failover-timeout $name 60000
+sentinel parallel-syncs $name 1
+EOF
+		fi
+		systemctl daemon-reload
+		systemctl enable redis-server redis-sentinel
+		systemctl restart redis-server redis-sentinel
+		say "Done. Redis and Sentinel ($name) on $me for region $region. Open TCP 6379 and 26379 to this region's media nodes and the other Redis hosts only."
+		say "Run this on three hosts (the first without --replica-of, the other two with --replica-of $me) and add to relay.json:"
+		say "  \"media_pools\": {\"$region\": {\"sentinel_master\": \"$name\", \"sentinel_addresses\": [\"<host 1>:26379\", \"<host 2>:26379\", \"<host 3>:26379\"], \"password_file\": \"/etc/lucid-meet/redis-$region.pw\"}}"
+	}
+	node_uninstall() {
+		local u
+		for u in "$AGENT.timer" "$AGENT.service" livekit.service; do
+			systemctl disable --now "$u" 2>/dev/null || true
+			rm -f "$P/etc/systemd/system/$u"
+		done
+		case "$role" in
+		media) systemctl disable --now caddy 2>/dev/null || true; rm -f "$P/etc/livekit/livekit.yaml" "$P/etc/caddy/lucid-sfu/sfu.key" ;;
+		turn) systemctl disable --now coturn 2>/dev/null || true; rm -f "$P/etc/turnserver.conf"; rm -rf "$P/etc/coturn/lucid" ;;
+		redis) systemctl disable --now redis-sentinel redis-server 2>/dev/null || true ;;
+		esac
+		rm -f "$P$NODE_OPT/$AGENT"
+		if [ "$purge" = 1 ]; then rm -rf "$P$NODE_ETC" "$P$NODE_OPT"; fi
+		systemctl daemon-reload 2>/dev/null || true
+		say "Removed the $role node's services. Remove the node in the Admin Console too (Drain, then Remove), so its certificate is revoked."
+	}
+	if [ "$role" != relay ]; then
+		if [ "$action" = uninstall ]; then
+			node_uninstall
+			return 0
+		fi
+		[ -n "$region" ] || [ "$role" != redis ] || die "$W_NODE_REGION"
+		node_os
+		LUCID_TMP=$(mktemp -d)
+		case "$role" in
+		media | turn)
+			[ -n "$join" ] || die "$W_NODE_JOIN"
+			if [ "$role" = media ]; then node_media; else node_turn; fi
+			;;
+		redis) node_redis ;;
+		esac
+		return 0
+	fi
 
 	# ================= uninstall (5.8) =================
 	if [ "$action" = uninstall ]; then
@@ -532,6 +953,10 @@ EOF
 		LUCID_RM_MARKER=""
 		# The program writes relay.json owner-only; the relay service reads it as its own user.
 		if [ -f "$P$ETC/relay.json" ]; then chown "root:$U" "$P$ETC/relay.json" && chmod 0640 "$P$ETC/relay.json"; fi
+		# SC-1 2.5: the relay's region (it places calls on that region's media pool), once
+		if [ -n "$region" ] && [ -f "$P$ETC/relay.json" ] && grep -q '":' "$P$ETC/relay.json" && ! grep -q '"region"' "$P$ETC/relay.json"; then
+			sed -i "0,/{/s//{\"region\": \"$region\", /" "$P$ETC/relay.json"
+		fi
 		# The enroll ran as root, so its lock file is root's; the relay takes the same lock at every start.
 		if [ -e "$P$STATE/fleet.lock" ]; then chown "$U:$U" "$P$STATE/fleet.lock"; fi
 		read_env "$RUN_ENV" || die "The relay program does not run on this host: $RUN_ENV is missing"

@@ -238,6 +238,8 @@ impl Data for Own<'_> {
             up: true,
             health: "ok".into(),
             latest: p.m,
+            // SC-1 3.1: this relay and its pools' nodes now
+            nodes: crate::fleet_probe::capacity(self.source.product(), self.id).and_then(|c| c.get("nodes").and_then(Value::as_array).cloned()).unwrap_or_default(),
             ..RelayInfo::default()
         }]
     }

@@ -535,6 +535,8 @@ pub const OPS: &[OpSpec] = &[
     OpSpec { op: "renew", kind: Kind::Req, to: Some(Side::Console), keys: &["spki", "sigOld", "sigNew"], opt: &[] },
     OpSpec { op: "bye", kind: Kind::Evt, to: None, keys: &["reason"], opt: &[] },
     OpSpec { op: "metrics", kind: Kind::Evt, to: Some(Side::Console), keys: &["v", "seq", "ts", "interval", "m"], opt: &[] },
+    // SC-1 3.1: a Meeting Hub relay's per-node capacity (itself and its media and TURN pools), with each `metrics`.
+    OpSpec { op: "capacity", kind: Kind::Evt, to: Some(Side::Console), keys: &["v", "ts", "nodes"], opt: &[] },
     OpSpec { op: "attention", kind: Kind::Evt, to: Some(Side::Console), keys: &["items"], opt: &[] },
     OpSpec { op: "audit", kind: Kind::Evt, to: Some(Side::Console), keys: &["entries"], opt: &[] },
     OpSpec { op: "state", kind: Kind::Evt, to: Some(Side::Console), keys: &["readOnly", "confirm", "scopes", "scopeGeneration", "scopeRequest", "profile", "bootstrap", "held", "unattested", "pins", "trustSeq", "version", "license"], opt: &["meetCrl", "meetPki", "cluster", "government", "revocation", "signerPolicy"] },
