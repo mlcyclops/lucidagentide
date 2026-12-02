@@ -976,6 +976,18 @@ export function createHarmonica(d: KgwHarmonicaDeps): KgwHarmonica {
 
   // ---------------------------------------------------------------------------------------------- open, close
 
+  /** The page went out of sight (another tab, a minimized window): the agent stops and held notes let go. Hidden
+   *  pages run their timers about once a minute, so a song left playing would trickle out a few notes at a time
+   *  for as long as the tab stays open. A timed lesson starts over. */
+  function onVisibility(): void {
+    if (!ui || document.visibilityState !== "hidden") return;
+    const was = agent !== null || held.size > 0 || timedRunning();
+    stopAgent();
+    releaseAll();
+    if (timedRunning() && lesson) newLesson(lesson.song);
+    if (was) render();
+  }
+
   function open(): void {
     if (ui) { ui.panel.focus({ preventScroll: true }); return; }
     mode = "listen";
@@ -991,6 +1003,7 @@ export function createHarmonica(d: KgwHarmonicaDeps): KgwHarmonica {
     window.addEventListener("keydown", onKey, true);
     window.addEventListener("keyup", onKey, true);
     window.addEventListener("blur", releaseAll);
+    document.addEventListener("visibilitychange", onVisibility);
     render();
     ui.panel.focus({ preventScroll: true });
     schedule();
@@ -1008,6 +1021,7 @@ export function createHarmonica(d: KgwHarmonicaDeps): KgwHarmonica {
     window.removeEventListener("keydown", onKey, true);
     window.removeEventListener("keyup", onKey, true);
     window.removeEventListener("blur", releaseAll);
+    document.removeEventListener("visibilitychange", onVisibility);
     const had = u.panel.contains(document.activeElement);
     u.panel.remove();
     lesson = null;

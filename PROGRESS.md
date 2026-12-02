@@ -6749,3 +6749,8 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped (2026-12-02):** carried props and anything held before the mouth put away while the hands hold; limbs that cannot reach play hands-free; the harmonica and close-up turn with a face that looks aside; four-legged creatures play at the snout and hands-free creatures are framed whole; `demo_p_worlds_kg13.mjs` imports every package in a folder and judges every figure at the end. Sweep of 60 worlds (40 released, the 10 states of add-on PR #280, the 10 of open PR #281, those 20 built with a throwaway key for a disposable engine copy): 245 runs, 225 held with both hands within 8 cm, 20 creatures and robots hands-free, no page error.
 - **stubbed:** the twenty state worlds still need the publisher key before they can be released (unchanged).
 - **next:** KG9, the synthetic-data demo recording, now with the harmonica.
+
+## P-WORLDS.KG12 fix (ADR-0717): no harmonica from a page out of sight
+- **shipped (2026-12-02):** the harmonica panel stops the agent's song and lets held notes go when the page is hidden (another tab, a minimized window); hidden pages run timers about once a minute, so a song left playing in a background tab trickled out a few notes at a time, over and over. Checked in the real UI: 12 reed notes in 3 s while playing, none in the 20 s after the page went hidden.
+- **stubbed:** none.
+- **next:** KG9, the synthetic-data demo recording, now with the harmonica.
