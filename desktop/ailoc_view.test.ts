@@ -6,7 +6,7 @@
 
 import { describe, expect, test } from "bun:test";
 import { aiLocHasData } from "./ailoc_view.ts";
-import type { AiLocSummary } from "./renderer/bridge.ts";
+import type { AiLocSummary } from "../tools/memory_data.ts";
 
 const summary = (edits: number): AiLocSummary => ({
   totals: { added: edits * 10, removed: edits, edits, models: edits ? 1 : 0, repos: edits ? 1 : 0 },

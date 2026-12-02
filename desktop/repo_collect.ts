@@ -21,7 +21,20 @@ import { emitSecurityEvent, type SecurityEventInput } from "./audit_export.ts";
 import { gitExe } from "../harness/runs/sandbox_exec.ts";
 
 export interface ReportRepo { path: string; name: string; isGit: boolean; remoteUrl: string; host: string; isGitHub: boolean; lastActive: number }
-export interface CollectOptions { fetch: boolean; prs: boolean; window: number }
+/** `sinceDays` (P-REPORTS.FIT1, ADR-0701): the report period; commits, the diff totals and merged PRs all
+ *  cover the last `sinceDays` days (it was the last N commits, a few hours on a busy day). */
+export interface CollectOptions { fetch: boolean; prs: boolean; sinceDays: number }
+/** The report periods the Reports panel offers; anything else reads as the default, 7. */
+export const REPORT_PERIODS = [7, 14, 30] as const;
+export function reportPeriod(raw: unknown): number {
+  const n = Number(raw);
+  return (REPORT_PERIODS as readonly number[]).includes(n) ? n : 7;
+}
+const MAX_COMMITS_PER_BRANCH = 500; // counts stay true on a busy branch; the annex prints only the newest few
+/** YYYY-MM-DD of the day `days` before `now` (UTC), the start of the period. */
+export function periodStart(days: number, now = Date.now()): string {
+  return new Date(now - days * 86_400_000).toISOString().slice(0, 10);
+}
 export interface RepoSelection { path: string; fetch?: boolean; prs?: boolean }
 
 const MAX_BRANCHES = 8; // per repo, most-recently-committed first (keeps a busy monorepo bounded)
@@ -132,7 +145,7 @@ export async function addReportRepo(input: { path?: string; url?: string }): Pro
 }
 
 // ── the read-only collection itself ──────────────────────────────────────────────────────────────────
-async function branchCommits(repo: string, window: number): Promise<RepoRaw["branchLogs"]> {
+async function branchCommits(repo: string, since: string): Promise<RepoRaw["branchLogs"]> {
   // Most-recently-committed branches first (local heads + origin remotes), capped. `%(refname:short)`
   // gives `main` / `origin/feature-x`; we tag the remote ones and de-dup a head vs its own origin/<head>.
   const ref = await gitOut(repo, ["for-each-ref", "--sort=-committerdate", "--format=%(refname:short)", "refs/heads", "refs/remotes/origin"]);
@@ -151,16 +164,21 @@ async function branchCommits(repo: string, window: number): Promise<RepoRaw["bra
   }
   // Fetch each branch's log concurrently (non-blocking) — much faster than serial over slow storage.
   const logs = await Promise.all(picked.map(async ({ name, remote }) => {
-    const lg = await gitOut(repo, ["log", "-n", String(Math.max(1, window)), "--pretty=format:%h%x1f%an%x1f%ad%x1f%s", "--date=short", name, "--"]);
+    const lg = await gitOut(repo, ["log", `--since=${since}`, "-n", String(MAX_COMMITS_PER_BRANCH), "--pretty=format:%h%x1f%an%x1f%ad%x1f%s", "--date=short", name, "--"]);
     return lg.ok && lg.out.trim() ? { branch: name, remote, log: lg.out } : null;
   }));
   return logs.filter(Boolean) as RepoRaw["branchLogs"];
 }
 
-async function windowDiff(repo: string, window: number): Promise<{ numstat: string; nameStatus: string }> {
-  const cnt = Number((await gitOut(repo, ["rev-list", "--count", "HEAD"])).out.trim());
-  const range = Number.isFinite(cnt) && cnt > 1 ? [`HEAD~${Math.min(window, cnt - 1)}..HEAD`] : [];
-  const [ns, nst] = await Promise.all([gitOut(repo, ["diff", "--numstat", ...range]), gitOut(repo, ["diff", "--name-status", ...range])]);
+/** The diff of the period on the checked-out branch: from its last commit before `since` (or, when the whole
+ *  history is newer, the empty tree) to HEAD. */
+async function windowDiff(repo: string, since: string): Promise<{ numstat: string; nameStatus: string }> {
+  const EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
+  const head = await gitOut(repo, ["rev-parse", "--verify", "-q", "HEAD"]);
+  if (!head.ok) return { numstat: "", nameStatus: "" };
+  const before = (await gitOut(repo, ["rev-list", "-1", `--before=${since}`, "HEAD"])).out.trim();
+  const base = before || EMPTY_TREE;
+  const [ns, nst] = await Promise.all([gitOut(repo, ["diff", "--numstat", base, "HEAD"]), gitOut(repo, ["diff", "--name-status", base, "HEAD"])]);
   return { numstat: ns.out, nameStatus: nst.out };
 }
 
@@ -175,16 +193,17 @@ async function ghOut(repo: string, args: string[]): Promise<{ ok: boolean; out: 
   } catch { return { ok: false, out: "" }; }
 }
 
-async function collectPrs(repo: string, isGitHub: boolean, wantPrs: boolean): Promise<{ prJson?: string; prStatus: PrStatus }> {
+async function collectPrs(repo: string, isGitHub: boolean, wantPrs: boolean, since: string): Promise<{ prJson?: string; prStatus: PrStatus }> {
   if (!wantPrs) return { prStatus: "skipped-off" };
   if (!isGitHub) return { prStatus: "skipped-nonhub" };
   if (!(await ghAvailable())) return { prStatus: "skipped-unauthed" };
-  // Open PRs + a handful of the most-recently-updated merged ones. `-R <repo dir>` isn't a gh flag, so we
-  // run gh with cwd = the repo (it reads the origin remote itself). Fail-soft → prStatus "error".
-  const fields = "number,title,author,state,url,updatedAt";
+  // Open PRs + every PR merged in the period (P-REPORTS.FIT1: it was the newest 10, whatever their date).
+  // `-R <repo dir>` isn't a gh flag, so we run gh with cwd = the repo (it reads the origin remote itself).
+  // Fail-soft → prStatus "error".
+  const fields = "number,title,author,state,url,updatedAt,mergedAt";
   const [open, merged] = await Promise.all([
-    ghOut(repo, ["pr", "list", "--state", "open", "--limit", "20", "--json", fields]),
-    ghOut(repo, ["pr", "list", "--state", "merged", "--limit", "10", "--json", fields]),
+    ghOut(repo, ["pr", "list", "--state", "open", "--limit", "30", "--json", fields]),
+    ghOut(repo, ["pr", "list", "--state", "merged", "--search", `merged:>=${since}`, "--limit", "100", "--json", fields]),
   ]);
   if (!open.ok) return { prStatus: "error" };
   let arr: unknown[] = [];
@@ -225,7 +244,7 @@ export function reachoutAuditEvents(ref: RemoteRef, o: ReachoutOutcome): Securit
  *  local history (flagged); a bad repo contributes an empty-but-labeled entry rather than throwing.
  *  `emit` (default the real SecurityEvent dispatcher) audits each network reach-out; injectable for tests. */
 export async function collectRepoActivity(sel: RepoSelection[], opts: CollectOptions, emit: (e: SecurityEventInput) => void = emitSecurityEvent): Promise<RepoActivity[]> {
-  const window = Math.min(50, Math.max(1, opts.window || 10));
+  const since = periodStart(reportPeriod(opts.sinceDays));
   const out: RepoActivity[] = [];
   for (const s of sel) {
     const repo = s.path;
@@ -247,9 +266,9 @@ export async function collectRepoActivity(sel: RepoSelection[], opts: CollectOpt
       fetchOk = false; fetchReason = "no remote configured";
     }
     // 2) branches + commits + diff totals (concurrent, non-blocking)
-    const [branchLogs, { numstat, nameStatus }] = await Promise.all([branchCommits(repo, window), windowDiff(repo, window)]);
+    const [branchLogs, { numstat, nameStatus }] = await Promise.all([branchCommits(repo, since), windowDiff(repo, since)]);
     // 3) pull requests (opt-in, GitHub + gh-authed)
-    const { prJson, prStatus } = await collectPrs(repo, ref.isGitHub, s.prs ?? opts.prs);
+    const { prJson, prStatus } = await collectPrs(repo, ref.isGitHub, s.prs ?? opts.prs, since);
     // P-REPORT.10 (ADR-0164): audit the actual network reach-outs this repo triggered (fetch / gh PR list).
     for (const ev of reachoutAuditEvents(ref, { fetched: wantFetch, fetchOk, prStatus })) emit(ev);
     out.push(buildRepoActivity({ label, path: repo, remoteUrl: url, fetchOk, fetchReason, branchLogs, numstat, nameStatus, prJson, prStatus }));

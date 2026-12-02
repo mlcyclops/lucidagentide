@@ -284,7 +284,7 @@ export interface LaneSessionRecord {
 
 export interface FleetLaneDeps {
   /** The gated omp argv for a lane (MUST carry the -e security gate; built by acp_backend). */
-  argv: () => { cmd: string; args: string[] };
+  argv: (cwd: string) => { cmd: string; args: string[] } | Promise<{ cmd: string; args: string[] }>;
   /** The master session's current model - the lane default. */
   masterModel: () => string;
   /** P-SWITCH.2 (ADR-0404): the omp session Main holds right now, so a lane never loads it too. P-SWITCH.3
@@ -566,7 +566,7 @@ export class FleetLaneManager {
     // no ungated lane). Catch it here so the card shows the reason, like every other refusal above,
     // instead of rejecting spawn() as an unhandled error.
     let plan: { cmd: string; args: string[] };
-    try { plan = this.#deps.argv(); } catch (e) { return { ok: false, reason: e instanceof Error ? e.message : String(e) }; }
+    try { plan = await this.#deps.argv(cwd); } catch (e) { return { ok: false, reason: e instanceof Error ? e.message : String(e) }; }
     const lane: Lane = {
       id,
       name: (opts.name ?? "").trim() || basename(cwd),
@@ -669,7 +669,7 @@ export class FleetLaneManager {
       return forget(`its agent exited (code ${link.hello.exited}) while no engine was attached`);
     }
     let plan: { cmd: string; args: string[] };
-    try { plan = this.#deps.argv(); } catch (e) { await link.kill(); return forget(e instanceof Error ? e.message : String(e)); }
+    try { plan = await this.#deps.argv(rec.cwd); } catch (e) { await link.kill(); return forget(e instanceof Error ? e.message : String(e)); }
     const t = this.#deps.now();
     const lane: Lane = {
       id: rec.laneId, name: rec.name, cwd: rec.cwd, model: rec.model, status: "starting", createdAt: rec.createdAt, lastActivityAt: t,
@@ -1556,7 +1556,7 @@ export class FleetLaneManager {
     // P-GATE-PATH.1 (ADR-0356): a revive is a fresh spawn, so it re-asks for the gated argv and refuses
     // the same way. A lane must never come back to life ungated.
     let plan: { cmd: string; args: string[] };
-    try { plan = this.#deps.argv(); } catch (e) { return { ok: false, reason: e instanceof Error ? e.message : String(e) }; }
+    try { plan = await this.#deps.argv(lane.cwd); } catch (e) { return { ok: false, reason: e instanceof Error ? e.message : String(e) }; }
     lane.client = new ACPClient(plan.cmd, plan.args, lane.cwd, this.#deps.env?.(lane.id, lane.cwd) ?? {});
     this.#wire(lane);
     this.#setStatus(lane, "starting");

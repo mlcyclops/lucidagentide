@@ -37,6 +37,20 @@ export interface UpdateItem {
   source: string;
 }
 
+/** P-REPORTS.FIT1 (ADR-0701): one repo's measured activity in the report period (repo_activity.ts foldActivity). */
+export interface ActivityLine {
+  repo: string;
+  commits: number;
+  branches: number;
+  /** Merged PRs: from `gh` when `prsKnown`, else counted from "Merge pull request" commits. */
+  prsMerged: number;
+  prsOpen: number;
+  prsKnown: boolean;
+  added: number;
+  removed: number;
+  files: number;
+}
+
 export interface EngineeringUpdate {
   /** A caller-supplied label (repo/branch/date) - never minted here, to keep this module pure. */
   label: string;
@@ -45,25 +59,34 @@ export interface EngineeringUpdate {
   techDebt: UpdateItem[];
   upcomingDecisions: UpdateItem[];
   risks: UpdateItem[];
+  /** P-REPORTS.FIT1: the report period in days and each selected repo's activity in it; the brief leads with it. */
+  periodDays?: number;
+  activity?: ActivityLine[];
 }
 
 // ── parsing inputs ────────────────────────────────────────────────────────────
 
-interface ProgressEntry { title: string; shipped?: string; stubbed?: string; next?: string }
+interface ProgressEntry { title: string; shipped?: string; stubbed?: string; next?: string; /** YYYY-MM-DD from `**shipped (date):**`, when given. */ date?: string }
 
-/** Parse PROGRESS.md: blocks separated by a `---` rule, each a bold title + shipped/stubbed/next bullets.
- *  Tolerant - a block missing any field still parses. Returns entries in file order. */
+/** Parse PROGRESS.md, in both of its formats, into entries in file order (newest last). Tolerant - a block
+ *  missing any field still parses.
+ *  - The original format: blocks separated by a `---` rule, each a bold title + `**shipped:**` bullets.
+ *  - The current format (P-REPORTS.FIT1, ADR-0701): a `## <increment> (ADR-N): title` heading per entry, with
+ *    `- **shipped (2026-11-28):**`, `- **stubbed:**` and `- **next:**` bullets. The date, when present, is kept. */
 export function parseProgress(md: string): ProgressEntry[] {
   const out: ProgressEntry[] = [];
-  for (const block of (md || "").split(/^\s*---\s*$/m)) {
-    const titleM = block.match(/\*\*(.+?)\*\*/);
+  for (const block of (md || "").split(/^\s*---\s*$|^(?=##\s)/m)) {
+    const heading = /^##\s+(.+)$/m.exec(block);
+    const titleM = heading && block.trimStart().startsWith("##") ? heading : block.match(/\*\*(.+?)\*\*/);
     if (!titleM) continue;
     const field = (name: string) => {
-      const m = block.match(new RegExp(`\\*\\*${name}:\\*\\*\\s*([\\s\\S]*?)(?:\\n\\s*-\\s*\\*\\*|\\n\\s*$|$)`, "i"));
-      return m ? m[1]!.replace(/\s+/g, " ").trim() : undefined;
+      const m = block.match(new RegExp(`\\*\\*${name}(?:\\s*\\(([^)]*)\\))?:\\*\\*\\s*([\\s\\S]*?)(?:\\n\\s*-\\s*\\*\\*|\\n\\s*$|$)`, "i"));
+      return m ? { text: m[2]!.replace(/\s+/g, " ").trim(), note: m[1] } : undefined;
     };
     const title = titleM[1]!.replace(/\s+/g, " ").trim();
-    const e: ProgressEntry = { title, shipped: field("shipped"), stubbed: field("stubbed"), next: field("next") };
+    const shipped = field("shipped"), stubbed = field("stubbed"), next = field("next");
+    const date = /\b(\d{4}-\d{2}-\d{2})\b/.exec(shipped?.note ?? "")?.[1];
+    const e: ProgressEntry = { title, shipped: shipped?.text, stubbed: stubbed?.text, next: next?.text, ...(date ? { date } : {}) };
     if (e.shipped || e.stubbed || e.next) out.push(e);
   }
   return out;
@@ -71,17 +94,21 @@ export function parseProgress(md: string): ProgressEntry[] {
 
 interface AdrEntry { id: string; title: string; status: string; dependsOn: string[]; body: string }
 
-/** Parse DECISIONS.md ADR headers + their Status line and any DEPENDS ON / Blocked by signal. */
+/** Parse DECISIONS.md ADR headers + their status and any DEPENDS ON / Blocked by signal. The status is the
+ *  `**Status:**` line, or (the current header format, P-REPORTS.FIT1) the trailing parenthetical of
+ *  `## ADR-0700 -- title (2026-11-28, Accepted)`, which then leaves the title. */
 export function parseAdrs(md: string): AdrEntry[] {
   const out: AdrEntry[] = [];
-  const re = /^##\s+(ADR-\d+)\s*[-–]\s*(.+)$/gm;
+  const re = /^##\s+(ADR-\d+)\s*[-–]+\s*(.+)$/gm;
   const heads: { id: string; title: string; idx: number }[] = [];
   for (const m of (md || "").matchAll(re)) heads.push({ id: m[1]!, title: m[2]!.trim(), idx: m.index! });
   for (let i = 0; i < heads.length; i++) {
     const h = heads[i]!;
     const body = (md || "").slice(h.idx, i + 1 < heads.length ? heads[i + 1]!.idx : undefined);
     const statusM = body.match(/\*\*Status:\*\*\s*(.+)/i);
-    const status = statusM ? statusM[1]!.trim() : "";
+    const headStatus = statusM ? null : /\s*\(([^()]*\b\d{4}-\d{2}-\d{2}\b[^()]*)\)\s*$/.exec(h.title);
+    if (headStatus) h.title = h.title.slice(0, headStatus.index).trim();
+    const status = statusM ? statusM[1]!.trim() : (headStatus?.[1]?.trim() ?? "");
     const dependsOn: string[] = [];
     for (const dm of body.matchAll(/(?:DEPENDS ON|Blocked by|depends on)\b[^.\n]*?(ADR-\d+|#\d+)/gi)) dependsOn.push(dm[1]!);
     out.push({ id: h.id, title: h.title, status, dependsOn, body });
@@ -102,11 +129,18 @@ export function buildEngineeringUpdate(args: {
   aar?: AarLike | null;
   /** How many recent PROGRESS entries to consider (most recent last in the file). Default 6. */
   recentWindow?: number;
+  /** P-REPORTS.FIT1 (ADR-0701): YYYY-MM-DD start of the report period. When the log dates its entries
+   *  (`**shipped (date):**`), "recent" is every entry dated in the period (up to 20), newest first;
+   *  an undated log falls back to the last `recentWindow` entries. */
+  sinceDate?: string;
 }): EngineeringUpdate {
   const recentWindow = args.recentWindow ?? 6;
   const progress = parseProgress(args.progressMd ?? "");
   const adrs = parseAdrs(args.decisionsMd ?? "");
-  const recent = progress.slice(-recentWindow);
+  const since = args.sinceDate;
+  const recent = (since && progress.some((e) => e.date)
+    ? progress.filter((e) => e.date && e.date >= since).slice(-20)
+    : progress.slice(-recentWindow)).reverse();
 
   const recentlyShipped: UpdateItem[] = [];
   const techDebt: UpdateItem[] = [];
@@ -144,6 +178,19 @@ export function buildEngineeringUpdate(args: {
   }
 
   return { label: args.label, recentlyShipped, loadBearingDependencies, techDebt, upcomingDecisions, risks };
+}
+
+/** P-REPORTS.FIT1 (ADR-0701): one update from several repos' updates, labelled with every repo's name. With
+ *  more than one repo each item's title is prefixed with its repo, so the reader can tell them apart. */
+export function mergeUpdates(parts: { repo: string; u: EngineeringUpdate }[]): EngineeringUpdate {
+  const label = parts.map((p) => p.repo).join(", ") || "no repository";
+  const tag = parts.length > 1;
+  const pick = (key: "recentlyShipped" | "loadBearingDependencies" | "techDebt" | "upcomingDecisions" | "risks"): UpdateItem[] =>
+    parts.flatMap(({ repo, u }) => u[key].map((it) => (tag ? { ...it, title: `${repo}: ${it.title}` } : it)));
+  return {
+    label, recentlyShipped: pick("recentlyShipped"), loadBearingDependencies: pick("loadBearingDependencies"),
+    techDebt: pick("techDebt"), upcomingDecisions: pick("upcomingDecisions"), risks: pick("risks"),
+  };
 }
 
 // ── written brief ───────────────────────────────────────────────────────────
@@ -220,6 +267,29 @@ function section(title: string, items: UpdateItem[], emptyNote: string, v: RoleV
   return out;
 }
 
+const plural = (n: number, word: string): string => `${n.toLocaleString("en-US")} ${word}${n === 1 ? "" : "s"}`;
+
+/** P-REPORTS.FIT1: the summed activity of every repo in the update, or null when none was measured. */
+export function activityTotals(u: EngineeringUpdate): { commits: number; prsMerged: number; prsOpen: number } | null {
+  if (!u.activity?.length) return null;
+  return u.activity.reduce((t, a) => ({ commits: t.commits + a.commits, prsMerged: t.prsMerged + a.prsMerged, prsOpen: t.prsOpen + a.prsOpen }), { commits: 0, prsMerged: 0, prsOpen: 0 });
+}
+
+/** P-REPORTS.FIT1: "Activity in the last N days", one line per repo, measured from git (and `gh` when on). */
+function activitySection(u: EngineeringUpdate): string[] {
+  const days = u.periodDays ?? 7;
+  const out = [`## Activity in the last ${plural(days, "day")}`, ""];
+  for (const a of u.activity ?? []) {
+    if (!a.commits && !a.prsMerged && !a.prsOpen) { out.push(`- **${a.repo}**: no commits or pull requests in this period.`); continue; }
+    const prs = a.prsKnown
+      ? `${plural(a.prsMerged, "pull request")} merged, ${a.prsOpen} open`
+      : `${plural(a.prsMerged, "pull request")} merged (from merge commits)`;
+    out.push(`- **${a.repo}**: ${plural(a.commits, "commit")} on ${a.branches} branch${a.branches === 1 ? "" : "es"}, ${prs}, +${a.added.toLocaleString("en-US")} / -${a.removed.toLocaleString("en-US")} lines in ${plural(a.files, "file")}.`);
+  }
+  out.push("");
+  return out;
+}
+
 /** Render the written Engineering Update (deterministic markdown), tailored to `role` - which sections show,
  *  a security/delivery filter, a cap, and whether ADR/source detail appears. Unset = the full default view. */
 export function renderEngineeringBrief(u: EngineeringUpdate, role?: BriefRole): string {
@@ -233,8 +303,11 @@ export function renderEngineeringBrief(u: EngineeringUpdate, role?: BriefRole): 
   out.push(`# ${v.label ? `${v.label} ` : ""}Engineering Update - ${u.label}`, "");
   if (role) out.push(`_${v.intro}_`, "");
   // Scoreboard: only the categories THIS view actually shows (so an exec line never mentions tech-debt).
+  // P-REPORTS.FIT1 (ADR-0701): measured activity leads it, so the headline never contradicts the annex.
+  const act = activityTotals(u);
   const counts = v.order.map((k) => `${sel(k).length} ${SECTION_META[k].title.toLowerCase()}`).join(" · ");
-  out.push(`> ${counts}`, "");
+  out.push(`> ${act ? `${plural(act.commits, "commit")} · ${plural(act.prsMerged, "PR")} merged · ` : ""}${counts}`, "");
+  if (u.activity?.length) out.push(...activitySection(u));
   for (const key of v.order) out.push(...section(SECTION_META[key].title, sel(key), SECTION_META[key].empty, v));
   // P-REPORT.6: the Security brief ends with a NIST 800-171/800-53 + STIG-CCI crosswalk of what changed.
   if (role === "security") out.push(renderComplianceSection(u));
@@ -323,10 +396,15 @@ export function buildPodcastScript(u: EngineeringUpdate, role?: BriefRole): Podc
 
   say(ANCHOR, `Welcome to the ${roleName} Engineering Update for ${u.label}. I'm here with our engineering lead to walk through where things stand${role ? `, from a ${roleName.toLowerCase()} angle` : ""}.`);
   if (v) say(ANALYST, v.intro);
+  // P-REPORTS.FIT1 (ADR-0701): lead with what git measured, so the audio never calls a busy period quiet.
+  const act = activityTotals(u);
+  if (act && (act.commits || act.prsMerged)) {
+    say(ANALYST, `In the last ${u.periodDays ?? 7} days: ${plural(act.commits, "commit")} and ${plural(act.prsMerged, "pull request")} merged${act.prsOpen ? `, with ${act.prsOpen} still open` : ""}.`);
+  }
   if (shows("recentlyShipped") && shipped.length) {
     say(ANALYST, `The headline is what shipped: ${list(shipped)}.`);
     say(ANCHOR, shows("loadBearingDependencies") ? `Good momentum. What's holding the weight underneath all that?` : `Good momentum.`);
-  } else if (shows("recentlyShipped")) {
+  } else if (shows("recentlyShipped") && !(act && act.commits)) {
     say(ANALYST, `Quiet cycle on shipping, so let's focus on what's coming.`);
   }
   if (shows("loadBearingDependencies") && deps.length) {

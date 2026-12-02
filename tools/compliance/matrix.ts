@@ -55,7 +55,8 @@ export function readMatrix(text: string): MatrixRow[] {
   });
 }
 
-const cell = (s: string): string => (s ? s.replace(/\|/g, "\\|") : " ");
+// Backslash first, then pipe: a cell ending in `\` (or holding `\|`) must not un-escape the pipe and split the row.
+const cell = (s: string): string => (s ? s.replace(/[\\|]/g, "\\$&") : " ");
 
 /** Pure: the Markdown rendering of the matrix rows. */
 export function renderMatrixMarkdown(rows: readonly MatrixRow[]): string {

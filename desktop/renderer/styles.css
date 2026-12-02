@@ -1297,6 +1297,7 @@ body.resizing .sidebar,body.resizing .inspector{transition:none}
 .sess-del.sess-arch:hover{background:color-mix(in srgb,var(--accent-2) 16%,transparent);color:var(--accent-2)}
 .sess:hover .t,.sess:focus-within .t{padding-right:52px}
 .sess .sess-archived{color:var(--txt-4)}
+.sess .sess-imported{color:var(--amber-txt)} /* P-SESSXFER.1 (ADR-0682) */
 .sess-group-clear.sess-arch-rule{opacity:.6}
 .sess-group-clear.sess-arch-rule:hover{color:var(--accent-2);background:color-mix(in srgb,var(--accent-2) 16%,transparent)}
 .arch-pop{display:block;width:300px;padding:4px 2px;font-size:12px;color:var(--txt-2)}
@@ -1898,7 +1899,7 @@ body.resizing .sidebar,body.resizing .inspector{transition:none}
 .skdir-trust.untrusted{background:var(--bg-3);color:var(--txt-3)}
 .skdir-trust.suspicious{background:var(--amber-dim);color:var(--amber)}
 .skdir-trust.quarantined{background:var(--red-dim);color:var(--red)}
-.skdir-acts{display:flex;align-items:center;gap:4px;flex-shrink:0}
+.skdir-acts{display:flex;align-items:center;gap:6px;flex-shrink:0}
 .skdir-btn{display:grid;place-items:center;width:26px;height:26px;border:1px solid var(--line);border-radius:var(--r-sm);background:var(--bg-2);color:var(--txt-2);cursor:pointer;transition:all var(--t) var(--ease)}
 .skdir-btn:hover{background:var(--bg-3);color:var(--txt);border-color:var(--line-strong)}
 .skdir-btn.danger:hover{color:var(--red);border-color:var(--red)}
@@ -2021,6 +2022,33 @@ body.resizing .sidebar,body.resizing .inspector{transition:none}
 @container (min-width:560px){.plg-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @container (min-width:840px){.plg-grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
 @container (min-width:1100px){.plg-grid{grid-template-columns:repeat(4,minmax(0,1fr))}}
+/* P-PLUGINS.PREMIUM2 (ADR-0699): the Lucid Agent Worlds show two full rows at each column count above, then fold; the
+   toggle under them unfolds the rest and hides itself when nothing is cut off */
+.plg-worlds.capped>.plg-card:nth-child(n+3){display:none}
+.plg-sec:not(:has(.plg-worlds>.plg-card:nth-child(3)))>.plg-more{display:none}
+@container (min-width:560px){
+  .plg-worlds.capped>.plg-card:nth-child(n+3){display:flex}
+  .plg-worlds.capped>.plg-card:nth-child(n+5){display:none}
+  .plg-sec:not(:has(.plg-worlds>.plg-card:nth-child(5)))>.plg-more{display:none}
+}
+@container (min-width:840px){
+  .plg-worlds.capped>.plg-card:nth-child(n+5){display:flex}
+  .plg-worlds.capped>.plg-card:nth-child(n+7){display:none}
+  .plg-sec:not(:has(.plg-worlds>.plg-card:nth-child(7)))>.plg-more{display:none}
+}
+@container (min-width:1100px){
+  .plg-worlds.capped>.plg-card:nth-child(n+7){display:flex}
+  .plg-worlds.capped>.plg-card:nth-child(n+9){display:none}
+  .plg-sec:not(:has(.plg-worlds>.plg-card:nth-child(9)))>.plg-more{display:none}
+}
+.plg-more{display:flex;align-items:center;justify-content:center;gap:7px;width:100%;box-sizing:border-box;margin-top:14px;padding:9px 14px;
+  border:1px dashed var(--line-strong);border-radius:12px;background:transparent;color:var(--txt-2);font:inherit;font-size:12.5px;font-weight:600;
+  cursor:pointer;transition:border-color var(--t),color var(--t),background var(--t)}
+.plg-more>span{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.plg-more svg{flex:none;transition:transform var(--t)}
+.plg-more[aria-expanded="true"] svg{transform:rotate(180deg)}
+.plg-more:hover{border-color:rgb(var(--cyan-rgb) / .45);color:var(--txt);background:rgb(var(--cyan-rgb) / .05)}
+.plg-more:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .plg-empty{padding:30px 0;text-align:center;font-size:13px;color:var(--txt-3)}
 .plg-card{display:flex;flex-direction:column;min-width:0;border:1px solid var(--line);border-radius:14px;overflow:hidden;background:var(--bg-elev);
   transition:border-color var(--t),transform var(--t) var(--ease-out),box-shadow var(--t)}
@@ -2429,9 +2457,9 @@ body.resizing .sidebar,body.resizing .inspector{transition:none}
 .rp-repos-count{font-size:11px;color:var(--txt-3)}
 .rp-repos:not(.collapsed) .rp-repos-count{display:none} /* the count is a collapsed-state summary */
 .rp-repos.collapsed{gap:0}
-.rp-repos.collapsed .rp-repo-list,.rp-repos.collapsed .rp-repo-add,.rp-repos.collapsed .rp-repo-fetch{display:none}
+.rp-repos.collapsed .rp-repo-list,.rp-repos.collapsed .rp-repo-add,.rp-repos.collapsed .rp-repo-fetch,.rp-repos.collapsed .rp-period{display:none}
 .rp-repos.collapsed .rp-repos-hint{display:none} /* keep the collapsed header to one tidy line */
-.rp-repo-list{display:flex;flex-direction:column;gap:4px;max-height:168px;overflow:auto}
+.rp-repo-list{display:flex;flex-direction:column;gap:7px;max-height:34vh;overflow:auto} /* P-REPORTS.FIT1: rows one even gap apart; the taller panel shows more */
 .rp-repo{display:flex;align-items:center;gap:8px;padding:5px 8px;border:1px solid var(--line);border-radius:8px;background:var(--bg);transition:border-color .12s,background .12s}
 .rp-repo.on{border-color:var(--accent-2);background:color-mix(in srgb,var(--accent-2) 8%,var(--bg))}
 .rp-repo-main{display:flex;align-items:center;gap:8px;flex:1;min-width:0;cursor:pointer}
@@ -2470,8 +2498,8 @@ body.resizing .sidebar,body.resizing .inspector{transition:none}
 .bg-thumb.empty{background:var(--bg-2)}
 .bg-controls{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
 /* P-REPORT.1 (ADR-0116): the Engineering Reports panel - generate (left) + past-reports list (right). */
-/* Bigger popup (more room = larger, more legible text throughout). */
-.reports-modal{width:min(1080px,96vw);max-height:92vh;overflow:hidden;display:flex;flex-direction:column}
+/* P-REPORTS.FIT1 (ADR-0701): the panel fills most of the LUCID window at a fixed size; each column scrolls on its own. */
+.reports-modal{width:94vw;max-width:none;height:90vh;max-height:90vh;overflow:hidden;display:flex;flex-direction:column;box-sizing:border-box}
 /* P-REPORT.5 / readability pass: lighter + larger text across the whole panel (scoped to Reports only).
    The secondary text read too dim and small on the dark background — every tier is lifted up + enlarged. */
 .reports-modal>.goal-modal-sub{font-size:14.5px;line-height:1.55;color:var(--txt)}
@@ -2500,13 +2528,16 @@ body.resizing .sidebar,body.resizing .inspector{transition:none}
 .reports-modal .rp-badge{font-size:10.5px}
 .reports-modal .rp-tab{font-size:12px;color:var(--txt-2)}
 .reports-modal .rp-past-h .gs-sum{font-size:12px;color:var(--txt-2)}
-.reports-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:14px;margin-top:10px;min-height:0;overflow:hidden}
+.reports-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:14px;margin-top:10px;flex:1;min-height:0;overflow:hidden}
 @media (max-width:720px){.reports-grid{grid-template-columns:1fr}}
-.rp-gen{display:flex;flex-direction:column;gap:8px;min-width:0;overflow:auto;max-height:72vh;padding-right:2px}
-.rp-past{display:flex;flex-direction:column;gap:8px;min-width:0;border-left:1px solid var(--line);padding-left:14px}
+.rp-gen{display:flex;flex-direction:column;gap:8px;min-width:0;min-height:0;overflow:auto;padding-right:2px}
+.rp-past{display:flex;flex-direction:column;gap:8px;min-width:0;min-height:0;border-left:1px solid var(--line);padding-left:14px}
+/* P-REPORTS.FIT1: the report period picker under the repo list */
+.rp-period{display:flex;align-items:center;gap:10px;margin-top:6px}
+.rp-period .rp-repo-sort{margin-left:0}
 .rp-past-h{display:flex;align-items:center;gap:7px;font-size:12px;color:var(--txt-2)}
 .rp-past-h .gs-sum{margin-left:auto;font-size:11px;color:var(--txt-4)}
-.rp-list{display:flex;flex-direction:column;gap:4px;overflow:auto;max-height:66vh}
+.rp-list{display:flex;flex-direction:column;gap:4px;overflow:auto;flex:1;min-height:0}
 /* Loading skeleton for the saved-report list — shown while bridge.reports() reads (and after Generate),
    so a multi-second load / tab switch reads as "loading", not "nothing happened". */
 .rp-skels{display:flex;flex-direction:column;gap:4px}
@@ -3037,7 +3068,10 @@ body.resizing .sidebar,body.resizing .inspector{transition:none}
 .seg button.on.acc{color:var(--accent-2)}
 
 /* ───────────────────────── toast / popover ───────────────────────── */
-#toasts{position:fixed;right:18px;top:52px;z-index:120;display:flex;flex-direction:column;gap:10px;align-items:flex-end}
+/* P-OVERLAP.1: above every modal scrim (.modal-ov 200, Ask Lucid 250, About and What's new 300), so a toast a dialog
+   raises (Provider Hub: a key saved, a sign-in failed) is read, not dimmed behind its own backdrop; below context
+   menus (400), the markup popover (1000) and #tip (1200). */
+#toasts{position:fixed;right:18px;top:52px;z-index:310;display:flex;flex-direction:column;gap:10px;align-items:flex-end}
 /* P-PREVIEW-PWA.4 (ADR-0335): `capturePage` photographs on-screen PIXELS, and this stack sits directly over
    the top-right of the right-edge preview panel, so any toast alive at capture time was baked into the
    snapshot a phone guest keeps forever (the field report's card carried an "Opening the preview" pill).
@@ -4690,6 +4724,26 @@ body.preview-open .thread{font-size:.9em}
 .secret-modal .modal-actions{flex-wrap:wrap;justify-content:flex-end}
 .secret-dest-row{display:grid;grid-template-columns:120px minmax(0,1fr);gap:8px;align-items:center;margin-top:8px}
 .secret-dest-row>span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:12px;color:var(--txt-2)}
+/* P-SESSXFER.1 (ADR-0682): Export / Import history. Same .modal chrome and grid rows as the secret dialog. */
+.popover.sx-pop{width:230px}
+.sx-menu{display:block}
+.cfg-opt[data-sx] .tick{opacity:.85}
+.modal.sx-modal{width:min(520px,92vw);text-align:left}
+.sx-modal .modal-icon{margin-left:0}
+.sx-modal .modal-desc{margin-left:0;max-width:none}
+.sx-row{display:grid;grid-template-columns:84px minmax(0,1fr);gap:8px;align-items:center;margin-top:8px}
+.sx-lab{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:12px;color:var(--txt-2)}
+.sx-row .prov-key{text-align:left}
+.sx-check{display:flex;align-items:center;gap:8px;margin-top:12px;font-size:12px;color:var(--txt-2);cursor:pointer}
+.sx-check input{flex:none;margin:0}
+.sx-check span{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sx-modal .modal-actions{justify-content:flex-end}
+.sx-list{max-height:220px;overflow:auto;border:1px solid var(--line);border-radius:10px;background:var(--bg-2);padding:4px 0}
+.sx-item{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);gap:10px;padding:5px 11px;font-size:11.5px}
+.sx-id,.sx-note{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sx-id{font-family:var(--mono);color:var(--txt-2)}
+.sx-note{color:var(--txt-3)}
+.sx-counts{color:var(--txt-2)}
 @keyframes fade{from{opacity:0}to{opacity:1}}
 
 /* ───────────────────────── About panel (P-ABOUT.1 / ADR-0087) ───────────────────────── */
@@ -4738,6 +4792,13 @@ body.preview-open .thread{font-size:.9em}
 .about-site{position:relative;display:block;width:max-content;margin:10px auto 0;font-size:12px;
   color:var(--accent-2);text-decoration:none;letter-spacing:.2px;transition:color var(--t) var(--ease)}
 .about-site:hover{color:var(--accent);text-decoration:underline}
+.about-site.about-docs{margin-top:6px}
+/* P-DOCS.2 (ADR-0681): docs links inside onboarding modals and the tour closer card. */
+.modal-docs,.coach-link{display:block;width:max-content;max-width:100%;overflow:hidden;white-space:nowrap;
+  text-overflow:ellipsis;font-size:12px;color:var(--accent-2);text-decoration:none}
+.modal-docs{margin:12px auto 0}
+.coach-link{margin:0 0 10px}
+.modal-docs:hover,.coach-link:hover{color:var(--accent);text-decoration:underline}
 
 .about-blurb{font-size:13px;line-height:1.65;color:var(--txt-2);margin:0 2px 16px}
 .about-blurb b{color:var(--txt)}
@@ -4770,8 +4831,36 @@ body.preview-open .thread{font-size:.9em}
 .about-fine{margin:12px 0 0;font-size:10.5px;line-height:1.6;color:var(--txt-4)}
 .about-fine b{color:var(--txt-3)}
 .about-mono{font-family:var(--mono);color:var(--txt-3)}
-.about-actions{display:flex;justify-content:center;margin-top:18px}
+.about-actions{display:flex;justify-content:center;gap:10px;margin-top:18px}
 .about-actions .btn-mini{padding:7px 26px}
+
+/* P-WHATSNEW.1 (ADR-0686): the What's new popup. The About shell (.about-modal/.about-hero/.about-x) with
+   cards in the website's feature-card idiom: picture, a mono uppercase "New in" tag, a title and a line. */
+.wn-modal{width:min(760px,94vw)}
+.wn-hero{padding:26px 48px 16px}
+.wn-title{position:relative;margin:0;font-size:22px;font-weight:800;letter-spacing:.4px;color:var(--txt);
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.wn-sub{max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;vertical-align:top}
+.wn-group{margin:0 0 16px}
+.wn-gh{margin:0 2px 10px;font:600 10.5px var(--mono);letter-spacing:.14em;text-transform:uppercase;color:var(--txt-3);
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.wn-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:12px}
+.wn-card{display:flex;flex-direction:column;min-width:0;border:1px solid var(--line-soft);border-radius:13px;overflow:hidden;
+  background:linear-gradient(180deg,var(--bg-1),color-mix(in srgb,var(--bg-1) 90%,var(--shade)));
+  box-shadow:inset 0 1px 0 rgb(var(--tint-rgb) / .03),0 1px 2px rgb(var(--sh-rgb) / .3)}
+.wn-shot{aspect-ratio:16/9;background:var(--bg-2);border-bottom:1px solid var(--line-soft);overflow:hidden}
+.wn-shot img{display:block;width:100%;height:100%;object-fit:cover;object-position:top center}
+.wn-body{display:flex;flex-direction:column;gap:5px;padding:11px 13px 13px;min-width:0}
+.wn-tag{font:600 10px var(--mono);letter-spacing:.14em;text-transform:uppercase;color:var(--txt-4);
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.wn-h{margin:0;font-size:13.5px;font-weight:700;color:var(--txt);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.wn-p{margin:0;font-size:12px;line-height:1.55;color:var(--txt-2)}
+.wn-more{align-self:flex-start;max-width:100%;margin-top:2px;font-size:12px;color:var(--accent-2);text-decoration:none;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;transition:color var(--t) var(--ease)}
+.wn-more:hover{color:var(--accent);text-decoration:underline}
+/* Dismiss stays in view while the cards scroll beneath it (the modal scrolls; a long release must not hide it). */
+.wn-actions{position:sticky;bottom:-22px;z-index:1;margin:4px -24px -22px;padding:14px 24px 18px;
+  background:linear-gradient(180deg,transparent,var(--bg-1) 38%);border-top:1px solid var(--line-soft)}
 
 @media (prefers-reduced-motion:reduce){
   .rail-about .about-book,.rail-about .about-spark,.about-glow,.about-lucid,.about-pi{animation:none}
@@ -6052,7 +6141,33 @@ td.row-act .btn-mini{padding:3px 8px;font-size:10.5px}
 .share-peer{display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--txt);background:var(--bg-2);border-radius:7px;padding:6px 9px}
 .share-peer-dot{width:7px;height:7px;border-radius:50%;background:var(--cyan);flex:none}
 .share-peer-tag{margin-left:auto;font-size:10.5px;text-transform:uppercase;letter-spacing:.04em;color:var(--txt-3);
-  background:var(--bg-0);border:1px solid var(--line);border-radius:5px;padding:1px 6px}
+  background:var(--bg-0);border:1px solid var(--line);border-radius:5px;padding:1px 6px;white-space:nowrap}
+/* P-SHARE.RELAY1 (ADR-0700): the hosted relay's chip names who runs it */
+.share-peer-tag.lucid{color:var(--accent-2);border-color:color-mix(in srgb,var(--accent) 40%,transparent);background:color-mix(in srgb,var(--accent) 12%,transparent)}
+/* P-SHARE.RELAY1 (ADR-0700): "Use the LUCID relay", the setup's main choice: big, centered, in the theme's accent,
+   with its own glyph whose waves fade in turn under a slow glow. Under reduced motion the global reset stops both
+   pulses, and the resting state is the one shown: a steady glow and fully lit waves. */
+.share-hosted{display:flex;flex-direction:column;align-items:center;gap:7px;margin:14px 0 16px}
+.share-hosted-cta{display:inline-flex;align-items:center;justify-content:center;gap:10px;min-width:min(100%,264px);max-width:100%;box-sizing:border-box;
+  padding:12px 24px;border:1px solid rgb(var(--accent-2-rgb) / .55);border-radius:13px;cursor:pointer;
+  background:linear-gradient(150deg,var(--accent),var(--accent-deep));color:var(--on-fill);font:inherit;font-size:14px;font-weight:650;letter-spacing:.01em;
+  box-shadow:0 0 0 1px rgb(var(--accent-rgb) / .25),0 6px 18px -6px rgb(var(--accent-rgb) / .55),inset 0 1px 0 rgb(var(--tint-rgb) / .22);
+  animation:relayGlow 2.8s ease-in-out infinite;transition:filter var(--t),border-color var(--t)}
+.share-hosted-cta>span{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.share-hosted-cta:hover{filter:brightness(1.08) saturate(1.05);border-color:rgb(var(--accent-2-rgb) / .9)}
+.share-hosted-cta:active{filter:brightness(.96)}
+.share-hosted-cta:focus-visible{outline:2px solid var(--accent-2);outline-offset:3px}
+.share-hosted-sub{max-width:100%;font-family:var(--mono);font-size:10.5px;letter-spacing:.08em;text-transform:uppercase;color:var(--txt-3);
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.relay-glyph{flex:none;filter:drop-shadow(0 0 4px rgb(var(--tint-rgb) / .35))}
+.relay-glyph .rg-core{animation:relayCore 2.8s ease-in-out infinite}
+.relay-glyph .rg-w1{animation:relayWave 2.8s ease-in-out infinite}
+.relay-glyph .rg-w2{animation:relayWave 2.8s ease-in-out .45s infinite}
+@keyframes relayGlow{
+  0%,100%{box-shadow:0 0 0 1px rgb(var(--accent-rgb) / .25),0 6px 18px -6px rgb(var(--accent-rgb) / .55),inset 0 1px 0 rgb(var(--tint-rgb) / .22)}
+  50%{box-shadow:0 0 0 1px rgb(var(--accent-2-rgb) / .45),0 0 26px -2px rgb(var(--accent-rgb) / .6),inset 0 1px 0 rgb(var(--tint-rgb) / .22)}}
+@keyframes relayCore{0%,100%{opacity:.8}50%{opacity:1}}
+@keyframes relayWave{0%,100%{opacity:.3}40%{opacity:1}}
 .share-peer-empty{display:flex;align-items:center;gap:7px;font-size:12px;color:var(--txt-3);padding:6px 2px}
 .share-peer-empty .ic{color:var(--txt-4)}
 .btn-mini.danger{color:var(--red);border-color:color-mix(in srgb,var(--red) 40%,transparent)}
@@ -6452,7 +6567,7 @@ td.row-act .btn-mini{padding:3px 8px;font-size:10.5px}
 .fleet-errline span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .fleet-approve{display:flex;align-items:center;gap:7px;min-width:0;padding:6px 9px;background:var(--red-dim);border-top:1px solid rgb(var(--red-rgb) / .4)}
 .fleet-approve-txt{flex:1;min-width:0;font-size:11px;color:var(--txt);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.fleet-approve-acts{display:flex;gap:5px;flex:none}
+.fleet-approve-acts{display:flex;gap:6px;flex:none} /* P-OVERLAP.1: the ADR-0633 minimum gap (auditBoxes) */
 .fleet-approve-acts .btn-mini{white-space:nowrap}
 /* Full auto-mode: the bolt lights the existing amber while ON - no new token, the staging/quiet amber. */
 .fleet-auto-btn.auto-on{color:var(--amber)}
@@ -9013,7 +9128,9 @@ html[data-pchip-motion="still"] .pchip,html[data-pchip-motion="still"] .pchip .p
 .viz-recind i{width:9px;height:9px;border-radius:50%;background:var(--red);animation:vizRec 1.1s ease-in-out infinite}
 .viz-recind b{color:var(--red);letter-spacing:.12em}
 .viz-rec-cap{color:var(--txt-3)}
-.viz-legend{position:absolute;left:14px;bottom:14px;z-index:2;display:flex;flex-wrap:wrap;gap:6px;max-width:55%;pointer-events:none}
+.viz-legend{position:absolute;left:14px;bottom:14px;z-index:2;display:flex;flex-wrap:wrap;gap:6px;max-width:55%;pointer-events:none;transition:opacity .15s,visibility .15s}
+/* P-OVERLAP.1: the node panel sits over the legend's corner: the legend steps aside instead of showing through its prompt box */
+.viz-legend.under-panel{opacity:0;visibility:hidden}
 .viz-legend-i{display:inline-flex;align-items:center;gap:5px;white-space:nowrap;font-size:10.5px;color:var(--txt-2);padding:2px 8px;border-radius:999px;
   background:color-mix(in srgb,var(--bg-1) 80%,transparent);border:1px solid var(--line-soft)}
 .viz-legend-i i{width:8px;height:8px;border-radius:50%;background:var(--viz-c)}
@@ -9047,6 +9164,25 @@ html[data-pchip-motion="still"] .pchip,html[data-pchip-motion="still"] .pchip .p
 .viz-stage:has(> .viz-throw) .viz-legend{max-width:calc(50% - 136px)}
 .viz-stage:has(> .viz-throw) .viz-caption{bottom:62px}
 @media (prefers-reduced-motion: no-preference){.viz-throw-b{transition:background-color .12s,border-color .12s,color .12s}}
+/* P-VIZ.TRAY2 (ADR-0690): the chevron at the tray's left end folds the reactions group out to the left of the
+   throwables (the tray stays centered, so it grows both ways, about 227px to 370px). Folded in, the group takes no
+   room (its gap is cancelled) and is invisible and inert. Open, its 3px padding (cancelled by its margin) keeps the
+   buttons' focus rings inside its clip. The legend and the ledger pill keep clear of the wider tray (half 185px;
+   both 15px or more away from 790px of stage up). .cool: a reaction in its cooldown. */
+.viz-throw.open{max-width:400px}
+.viz-throw.open .viz-throw-more .ic{transform:rotate(180deg)}
+.viz-react{flex:none;display:flex;align-items:center;gap:6px;box-sizing:border-box;max-width:0;padding:0;margin:0 -6px 0 0;overflow:hidden;opacity:0;visibility:hidden}
+.viz-throw.open .viz-react{max-width:150px;padding:3px;margin:-3px;opacity:1;visibility:visible}
+.viz-react-b,.viz-throw-more{cursor:pointer}
+.viz-react-b.cool{opacity:.5;cursor:default}
+/* The open tray is up to 400px wide around the center; each neighbor sits 14px from its edge and keeps the 6px gap
+   (ADR-0633): 50% - 200px (half the tray) - 14px (inset) - 8px (gap) = 50% - 222px. */
+.viz-stage:has(> .viz-throw.open) .viz-legend{max-width:calc(50% - 222px)}
+.viz-stage:has(> .viz-throw.open) .viz-ledger-pill{width:min(320px,calc(50% - 222px));min-width:160px}
+@media (prefers-reduced-motion: no-preference){
+  .viz-react{transition:max-width .2s var(--ease-out),padding .2s var(--ease-out),margin .2s var(--ease-out),opacity .16s,visibility .2s}
+  .viz-throw-more .ic{transition:transform .2s var(--ease-out)}
+}
 /* P-VIZ.4 (ADR-0625): the node panel (replaces the P-VIZ.1 node menu). z 5 in .viz-stage: over the canvas, legend,
    REC pill (2), the camera hint (3) and the hover tip (4); under the recording player (6). viz_view.followPanel puts
    it above its node every frame (left/top) and tilts it toward the middle of the view (--viz-ry) so it reads as a
@@ -9072,14 +9208,6 @@ html[data-pchip-motion="still"] .pchip,html[data-pchip-motion="still"] .pchip .p
 .viz-panel-btn:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
 .viz-panel-st{font-family:var(--mono);font-size:10.5px;color:var(--txt-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .viz-panel-st:empty{display:none}
-.viz-panel-out{max-height:168px;min-height:44px;overflow:auto;display:flex;flex-direction:column;gap:6px;padding:7px 8px;border-radius:9px;
-  background:var(--bg-0);border:1px solid var(--line-soft);scrollbar-width:thin}
-.viz-panel-turn{display:flex;flex-direction:column;gap:2px;min-width:0}
-.viz-panel-turn b{font-size:10.5px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--txt-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.viz-panel-turn.user b{color:var(--viz-c,var(--accent))}
-.viz-panel-turn p{margin:0;font-family:var(--mono);font-size:11px;line-height:1.45;color:var(--txt-2);white-space:pre-wrap;overflow-wrap:anywhere}
-.viz-panel-turn.live p{color:var(--txt)}
-.viz-panel-empty{margin:0;font-size:11.5px;line-height:1.45;color:var(--txt-2)}
 .viz-panel-acts{display:flex;flex-wrap:wrap;gap:6px}
 .viz-panel-acts:empty{display:none}
 .viz-panel-act{font:inherit;font-size:11.5px;padding:5px 9px;border:1px solid var(--line);border-radius:8px;background:var(--bg-2);color:var(--txt);cursor:pointer;
@@ -9089,16 +9217,42 @@ html[data-pchip-motion="still"] .pchip,html[data-pchip-motion="still"] .pchip .p
 .viz-panel-act.danger{color:var(--red)}
 .viz-panel-act.danger.armed{background:rgb(var(--red-rgb) / .14);border-color:rgb(var(--red-rgb) / .55)}
 .viz-panel-why{margin:0;font-size:11px;line-height:1.45;color:var(--txt-2)}
-.viz-panel-ask{display:flex;align-items:flex-end;gap:6px;margin:0}
-.viz-panel-in{flex:1;min-width:0;resize:none;max-height:96px;padding:6px 8px;border-radius:9px;border:1px solid var(--line);background:var(--bg-2);
-  color:var(--txt);font:inherit;font-size:12px;line-height:1.4}
-.viz-panel-in::placeholder{color:var(--txt-4)}
-.viz-panel-in:focus-visible{outline:2px solid var(--accent);outline-offset:0;border-color:transparent}
-.viz-panel-in:disabled{opacity:.7;cursor:not-allowed}
-.viz-panel-send{flex:none;display:grid;place-items:center;width:30px;height:30px;border-radius:9px;border:1px solid rgb(var(--accent-rgb) / .5);
-  background:rgb(var(--accent-rgb) / .16);color:var(--txt);cursor:pointer}
-.viz-panel-send:disabled{opacity:.45;cursor:not-allowed}
-.viz-panel-send:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+/* P-VIZ.LANE1 (ADR-0683): the node panel is a Fleet lane card body: lane_view's .fleet-* markup and rules for the
+   transcript pane (live thinking, tool chips, markdown turns, the catch-up pair), the staged strip, the pasted-image
+   chips and the lane composer. Scoped here only for the frame: the pane is boxed like the old output box (no card
+   resize strip beside it, so no right inset) and its rows keep the 6px spacing rule (ADR-0633); the composer sits
+   flush in the card's padding. A user size (.sized: inline width and height from viz_panel_size) flattens the tilt so
+   a long read is not skewed, and the transcript takes every spare pixel. The card is flat at every size: a lane transcript
+   under the old 3D lean skewed its rows (auditBoxes measured the projected boxes touching). The resize strips sit on the panel's outer
+   edge (away from the node) and its bottom, inside the card's padding, never over a control; the grip is the outer
+   bottom corner. No new layer: all of it is inside the panel (z 5 in .viz-stage). */
+.viz-panel{width:min(380px,calc(100% - 16px))}
+.viz-panel .viz-panel-card{transform:none}
+.viz-panel .fleet-out-wrap{flex:none;margin-right:0;border-radius:9px;background:var(--bg-0);border:1px solid var(--line-soft);overflow:hidden}
+.viz-panel .fleet-out{min-height:64px;max-height:260px;gap:6px}
+.viz-panel [data-lane-turn],.viz-panel [data-lane-live]{gap:6px}
+.viz-panel .fleet-jump{right:12px}
+.viz-panel .fleet-queue{padding:5px 8px;border:1px solid var(--line-soft);border-radius:8px}
+.viz-panel .fleet-attach{gap:8px;padding:8px 6px 2px;border-top:0}
+.viz-panel .fleet-compose{align-items:flex-end;gap:6px;padding:0;border-top:0;margin:0}
+.viz-panel .fleet-input{min-height:30px;max-height:120px;font-size:12px}
+.viz-panel .fleet-compose .fleet-card-btn{width:28px;height:28px}
+.viz-panel .fleet-compose .fleet-card-btn:disabled{opacity:.45;cursor:not-allowed}
+.viz-panel .fleet-compose .fleet-card-btn:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.viz-panel.sized .viz-panel-card{height:100%;box-sizing:border-box;transform:none}
+.viz-panel.sized .viz-panel-card>*{flex-shrink:0}
+.viz-panel.sized .viz-panel-card>.fleet-out-wrap{flex:1 1 0;min-height:0}
+.viz-panel.sized .fleet-out{flex:1;max-height:none;min-height:0}
+.viz-panel.resizing,.viz-panel.resizing *{user-select:none}
+.viz-panel.resizing .viz-panel-card{transition:none}
+.viz-panel-rz{position:absolute;z-index:2;touch-action:none}
+.viz-panel-rz[data-viz-panel-rz=x]{top:18px;bottom:18px;right:-5px;width:10px;cursor:ew-resize}
+.viz-panel[data-side=left] .viz-panel-rz[data-viz-panel-rz=x]{right:auto;left:-5px}
+.viz-panel-rz[data-viz-panel-rz=y]{left:18px;right:18px;bottom:-5px;height:10px;cursor:ns-resize}
+.viz-panel-grip{position:absolute;z-index:3;right:2px;bottom:2px;width:12px;height:12px;padding:0;border:0;border-radius:3px;cursor:nwse-resize;touch-action:none;background-color:transparent;
+  background-image:linear-gradient(135deg,transparent 46%,var(--txt-2) 46% 52%,transparent 52% 64%,var(--txt-2) 64% 70%,transparent 70% 82%,var(--txt-2) 82% 88%,transparent 88%)}
+.viz-panel[data-side=left] .viz-panel-grip{right:auto;left:2px;cursor:nesw-resize;transform:scaleX(-1)}
+.viz-panel-grip:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
 .viz-panel-note{margin:0;font-size:11px;line-height:1.4;color:var(--txt-2)}
 .viz-panel-note:empty,.viz-panel-note[hidden]{display:none}
 /* P-WORLDS.BUILD1 (ADR-0653): the node panel's Mini game row; the artifact chip over a node (z 3 in .viz-stage: over
@@ -9170,6 +9324,9 @@ html[data-pchip-motion="still"] .pchip,html[data-pchip-motion="still"] .pchip .p
 .viz-vmenu .viz-seg button.on{color:var(--txt)}
 .viz-vmenu [data-viz-quality]{max-width:100%;min-width:0;padding:5px 10px}
 .viz-vmenu [data-viz-quality]>span{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* P-VIZ.MOTION1 (ADR-0696): why the view moves less, a block paragraph under the Motion choice (invariant #11) */
+.viz-vmenu-note{align-self:stretch;max-width:260px;margin:0;font-size:11.5px;line-height:1.45;color:var(--txt-3)}
+.viz-vmenu-note[hidden]{display:none}
 /* P-WORLDS.1 (ADR-0648): the World options in the View menu, and the Worlds menu (installed worlds, Get, Export, Import). */
 .viz-vmenu [data-viz-wopts-slot]{align-self:stretch;display:flex;flex-direction:column;gap:8px}
 .viz-vmenu [data-viz-wopts-slot]:empty{display:none}
@@ -9193,6 +9350,8 @@ html[data-pchip-motion="still"] .pchip,html[data-pchip-motion="still"] .pchip .p
 .viz-wopt select:hover{background-color:var(--bg-3)}
 .viz-wopt select option{background:var(--bg-1);color:var(--txt)}
 .viz-wopt :is(input,select):focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+/* P-VIZ.STYLEOPT1 (ADR-0688): the built-in options' Reset, at the end of their rows; keeps its size like the controls above. */
+.viz-wopt>[data-viz-wopt-reset]{flex:none;padding:5px 12px}
 /* P-WORLDS.CAST2 (ADR-0650): swatch ramps (a world's swatch options, the Cast section, a node's Customize look) and
    chips. Tracks of at least 220 px; a pressed swatch has an accent ring over a gap in the card's color, and the
    focus ring is two-tone (text color over the card color) so it reads on any swatch and any theme. */
@@ -9223,7 +9382,17 @@ html[data-pchip-motion="still"] .pchip,html[data-pchip-motion="still"] .pchip .p
 .viz-cast-note{align-self:stretch;margin:2px 0 0;font-size:11.5px;line-height:1.5;color:var(--txt-2)}
 .viz-look{min-width:260px}
 .viz-worlds{display:flex;flex-direction:column;gap:6px;min-width:260px}
-.viz-world-row{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:2px 10px;padding:4px 8px;border-radius:8px}
+.viz-world-row{display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:center;gap:2px 10px;padding:4px 8px;border-radius:8px}
+.viz-world-row>.viz-world-pick{grid-column:1}
+.viz-world-row>.viz-world-export{grid-column:3}
+/* P-WORLDS.UPDATE1 (ADR-0685): a purchased world's Update, beside Export..., one line, within the row's height */
+.btn-mini.viz-world-upd{grid-column:2;padding:2px 8px;white-space:nowrap;color:var(--accent-2);border-color:color-mix(in srgb,var(--accent) 45%,var(--line))}
+.btn-mini.viz-world-upd:hover{border-color:var(--accent);color:var(--accent-2);background:color-mix(in srgb,var(--accent) 12%,var(--bg-2))}
+.btn-mini.viz-world-upd:disabled{cursor:progress;color:var(--txt-3);border-color:var(--line);background:var(--bg-2)}
+.btn-mini.viz-world-upd:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+/* the dot on the Worlds button (and the Visualize toolbar button) while a purchased world has an update */
+.has-upd{position:relative}
+.has-upd::after{content:"";position:absolute;top:2px;right:2px;width:7px;height:7px;border-radius:50%;background:var(--accent-2);box-shadow:0 0 0 2px var(--bg-1);pointer-events:none}
 .viz-world-row.on{background:rgb(var(--accent-rgb) / .14)}
 .viz-world-pick{display:flex;align-items:center;gap:8px;min-width:0;min-height:28px;font:inherit;font-size:12.5px;padding:3px 2px;border:0;background:transparent;color:var(--txt);text-align:left;cursor:pointer}
 .viz-world-pick b{min-width:0;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}

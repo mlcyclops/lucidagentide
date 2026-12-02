@@ -8,7 +8,7 @@
 // agent turn. Same renderer in Electron (real omp ACP via window.lucid) and in
 // the browser dev server (simulated). Pure DOM, no framework.
 
-import { bridge, type AccountsSnapshot, type ArchivePolicyView, type AgentRunReply, type KgDeviceStatus, type McpCatalogTool, type ChatEvent, type CollabShareStatus, type ConfigOption, type EvalReportTurn, type GoalDial, type LaneEvent, type LaneView, type MemorySnapshot, type OmpCommand, type ProviderAuth, type RestoredTurn, type SecuritySnapshot, type SessionInfo, type SessionList, type SessionSearch, type SkillInspectView, type SkillView, type UserRole, type WorkspaceInfo, type WhisperStatusView, type WhisperTierView } from "./bridge.ts";
+import { bridge, saveNativeSkillOverrides, type AccountsSnapshot, type ArchivePolicyView, type AgentRunReply, type KgDeviceStatus, type McpCatalogTool, type ChatEvent, type CollabShareStatus, type ConfigOption, type EvalReportTurn, type GoalDial, type LaneEvent, type LaneView, type MemorySnapshot, type OmpCommand, type ProviderAuth, type RestoredTurn, type SecuritySnapshot, type SessionInfo, type SessionList, type SessionSearch, type SkillInspectView, type SkillView, type UserRole, type WorkspaceInfo, type WhisperStatusView, type WhisperTierView } from "./bridge.ts";
 import type { TurnStatus } from "./chat_events.ts";
 import { currentSwitchPreflight, liveBadge, planSessionSwitch, spokeNameFor, switchOutcome, switchSheetCopy } from "./session_switch.ts"; // P-SWITCH.1 (ADR-0403), P-SWITCH.2 (ADR-0404)
 import { markTerms } from "./session_search.ts"; // P-SESS-SEARCH.1 (ADR-0515)
@@ -18,6 +18,7 @@ import { canAdoptTurn, canonicalTurnAnswer, priorTurnContext, shouldReprobeStatu
 // P-RECOVER.1 (ADR-0385): the pure recovery supervisor + the thread-tail recovery notice / incident Submit dialog.
 import { afterProbe, afterRemedy, doneText, giveUpText, incidentHeadline, mayStartRun, progressText, startRecovery, type IncidentView, type RecoveryStep, type RecoveryTrigger } from "./recovery_supervisor.ts";
 import { REPORT_SAVED, clearRecoveryNotice, openIncidentSubmit, showIncidentNotice, showRecoveryNotice, type NoticeAction } from "./incident_notice.ts";
+import { openHistoryMenu } from "./session_transfer_ui.ts"; // P-SESSXFER.1 (ADR-0682): Export / Import history
 import { mountSecretIntake, showSecretRequest } from "./secret_intake.ts"; // P-SECRET-INTAKE.1 (ADR-0476): the agent's secret dialog
 import { ROLE_META, USER_ROLE_LIST, coachHtml, roleDefaultTab, stepsForRole, type TourStep } from "./tour.ts";
 import { externalHttpUrl } from "../navigation_policy.ts";
@@ -47,6 +48,8 @@ import { restoredTurnHtml } from "./steps_restore.ts"; // P-RESUME.1 (ADR-0171):
 import { ageStr, esc, fmtUSD, goodColor, loadColor } from "./format.ts";
 import { icon, piMark } from "./icons.ts";
 import { aboutHtml, readmeMark } from "./about.ts";
+import { latestNotes, notesSince, type ReleaseNotes } from "./release_notes.ts"; // P-WHATSNEW.1 (ADR-0686)
+import { shouldShowWhatsNew, WHATS_NEW_HINT, whatsNewHtml } from "./whats_new.ts";
 import { createTriviaGame, isTriviaQuestion, triviaExplainHtml, triviaQuestionHtml, triviaVisible, type TriviaGame, type TriviaQuestion } from "./trivia.ts"; // P-TRIV.1 (ADR-0174)
 import { bankForRole } from "./trivia_roles.ts"; // P-TRIV.2 (ADR-0175): role-aware banks
 import { isIntelNewsItem, newsLineHtml } from "./trivia_news.ts"; // P-TRIV.3 (ADR-0176): the executive INTEL WIRE
@@ -59,6 +62,7 @@ import { ringView, setStatusDetail, setStatusEta, setStatusRing, shownEta, statu
 import { foldSummary, QUICK_MS, stepFate, stepKey } from "./tool_fold.ts"; // P-PROGRESS.2: which tool steps get a row, and what the rest fold into
 import type { WaitView } from "../write_claims.ts"; // P-WAIT.1 (type only: the module itself is engine-side)
 import { createPluginsFlyout, drawerAnchor } from "./plugins_flyout.ts"; // P-PLUGINS.1 (ADR-0461): replaces the ADR-0158 marketplace modal
+import { createWorldUpdates } from "./world_updates.ts"; // P-WORLDS.UPDATE1 (ADR-0685)
 import { KG_PACKS, kgPacksHtml, kgPackRowsHtml, type KgPack } from "./kg_packs.ts"; // P-KGPACK.5 (ADR-0205)
 import { getMarketProvider } from "./market_gate.ts"; // P-KGMARKET.1 (ADR-0206)
 // P-KGMARKET.5 (ADR-0333): the KG-header Packs button, and the pending-checkout policy that lets a purchase
@@ -74,7 +78,8 @@ import { CURTAIN, chipAfterHide, chipTarget, chipView, classifyCurtain, curtainL
 import { paintPreviewChip, previewChipHtml } from "./preview_chip.ts"; // P-PREVIEW.CHIP1: the one preview chip, composer included
 import { makeLaneThumb, recordLaneShot } from "./lane_shots.ts"; // P-LANESHOTS.1: per-agent preview snapshots
 import { decidePackAction } from "../../harness/market/entitlement.ts"; // P-KGMARKET.1 (ADR-0206)
-import { initMarket, beginSignIn, beginDriveSignIn, freshDriveToken, handleAuthCallback, readMarketBootConfig, marketFreshCredential, marketUser, marketSignOut } from "./market_boot.ts"; // P-KGMARKET.4 (ADR-0206) + P-REMOTE.2c relay-token push + P-REMOTE.10b drive reconnect
+import { initMarket, beginSignIn, beginDriveSignIn, freshDriveToken, handleAuthCallback, readMarketBootConfig, marketFreshCredential, marketUser, marketSignOut, startMarketKeepFresh } from "./market_boot.ts"; // P-KGMARKET.4 (ADR-0206) + P-REMOTE.2c relay-token push + P-REMOTE.10b drive reconnect + P-MARKET.AUTH2 keep-fresh
+import { engineCustody, localAuthStorage } from "./market_auth.ts"; // P-MARKET.AUTH2 (ADR-0684): the engine holds the store sign-in
 import { chooseReconnectLink, buildCode, appendCode, buildFileContent, readFileContent, RELAY_FILE_NAME } from "../collab/drive_relay_codes.ts"; // P-REMOTE.10b (ADR-0233): Drive reconnect codes
 import { findRelayFile, createRelayFile, readRelayFile, updateRelayFile, shareRelayFile } from "../collab/drive_file.ts";
 import { toolfailGroupHtml, type ToolFailEntry } from "./toolfail_group.ts"; // P-TOOLFAIL.2 (ADR-0163)
@@ -118,6 +123,8 @@ import { addSeen, featureQuestion, featuresFromSurfaces, FEATURES_SEEN_KEY, pars
 import { ASK_SETTINGS, type AskSettingKey } from "../ask_lucid_actions.ts"; // P-ASKLUCID.6: the settings Lucid may propose changing
 import { pushTrail, type Follow, type Rec, type RecSignals } from "./lucid_recs.ts"; // P-ASKLUCID.5 (ADR-0586): suggestions that follow the work
 import type { AskAction } from "../ask_lucid_actions.ts"; // P-ASKLUCID.2 (ADR-0582): what Lucid may propose
+import { uiPrefs } from "./ui_prefs.ts"; // P-FIRSTRUN.1 (ADR-0698): engine-kept preferences, mirrored in localStorage
+import type { UiPrefsStore } from "./ui_prefs_store.ts";
 import { holidayOffer, holidayToast, nextNews, noteHolidayAnswer, noteNewsSeen, pickSuggestion, pinExpired, readHolidayMemory, readPin, readSeenNews, setSuggestEnabled, suggestEnabled, suggestToggleHtml, writePin } from "./lucid_suggest.ts"; // P-MINI.2 (ADR-0583): what Lucid may suggest
 import { hydrateVaultDestinations } from "./vault_dest_ui.ts"; import { VAULT_DEST_SEC, VAULT_DEST_SUB, VAULT_DEST_TITLE } from "./vault_dest_card.ts"; // P-VAULT-DEST.1 (ADR-0478): Settings → Vault destinations (Enterprise)
 import { acceptAttachment, promptImageBlocks, thumbStripHtml, MAX_ATTACHMENT_BYTES, type Attachment } from "./composer_attachments.ts"; // P-VISION.1 (ADR-0136): pasted images
@@ -136,6 +143,10 @@ import { webrtcLoopbackSelfTest, webrtcRelaySelfTest, webrtcP2PModuleSelfTest } 
 (window as unknown as { __lucidWebrtcSelfTest?: typeof webrtcLoopbackSelfTest }).__lucidWebrtcSelfTest = webrtcLoopbackSelfTest;
 (window as unknown as { __lucidWebrtcRelaySelfTest?: typeof webrtcRelaySelfTest }).__lucidWebrtcRelaySelfTest = webrtcRelaySelfTest;
 (window as unknown as { __lucidP2PModuleSelfTest?: typeof webrtcP2PModuleSelfTest }).__lucidP2PModuleSelfTest = webrtcP2PModuleSelfTest;
+// P-DOCS.2 (ADR-0681): shows the onboarding Connect a provider modal regardless of the configured-provider gate, so
+// demo_p_docs_2.mjs can prove its docs link on a QA engine that already has a provider. Cosmetic, never gates.
+(window as unknown as { __lucidShowProviderPrompt?: () => void }).__lucidShowProviderPrompt = () => showProviderPrompt();
+import { docsUrl, docsLinkHtml } from "./docs_links.ts"; // P-DOCS.2 (ADR-0681): docs.lucid-agents.com, single source
 // P-COLLAB.17 (ADR-0202): renderer-side direct-P2P share/join (RTCPeerConnection is renderer-only) - the "prefer
 // direct connection" toggle runs the share peer-to-peer over WebRTC, with the relay used only to signal + fall back.
 import { startP2PHost, stopP2PHost, p2pHostActive, p2pHostStatus, setP2PHostOptions, teeEvent as p2pTeeEvent, teeUserTurn as p2pTeeUserTurn, startP2PGuest, stopP2PGuest, p2pGuestActive, p2pGuestSendPrompt, p2pLinkEndpoint } from "./collab_p2p.ts";
@@ -149,7 +160,7 @@ import { hideRemoteView, initRemoteView, isRemoteViewOpen, REMOTE_SPOKES_PLUGIN,
 import { launchRemoteAdmin } from "./remote_admin_launch.ts"; // P-RS-WINDOW.1 (ADR-0543)
 import { mountAgentsRail, type AgentsRail } from "./agents_rail.ts"; // P-RAIL.AGENTS1: the rail's Agents view
 import { BUDDY_SETTINGS_KEY, mountAgentBuddies, readBuddySettings, saveBuddySettings, type AgentBuddies } from "./agent_buddy.ts"; // P-BUDDY.1 (ADR-0667): floating Agent buddies
-import type { BuddyIdea } from "./bridge.ts";
+import type { BuddyIdea } from "../agent_buddy_service.ts";
 import { mountSpinupWalkers, type SpinupWalkers } from "./agent_spinup.ts"; // P-SPINUP.1 (ADR-0668): a walking mini Lucid while an agent starts
 import { AGENTS_KEY, baseName, displayNames, laneFolderIds, loadDoc as loadAgentsDoc, purposeOf } from "./agents_store.ts"; // P-RAIL.AGENTS1c: an added Agent's purpose answers the workspace setup question
 import { toggleArt as agentsToggleArt } from "./agents_rail_art.ts"; // P-RAIL.AGENTS1: the rail header toggle's mini Lucid
@@ -176,7 +187,7 @@ import { renderSandboxSection } from "./sandbox_panel.ts"; // P-SANDBOX.5 (ADR-0
 import { installVaultEnvPanel, offerVaultEnvImport, VAULT_ENV_SEC, vaultEnvBodyHtml } from "./vault_env_panel.ts"; // P-VAULT-ENV.1 (ADR-0477)
 import { parseSettingsCat, parseSettingsLayout, resolveSettingsTarget, searchSettings, sectionsOf, SETTINGS_CAT_KEY, SETTINGS_CATEGORIES, SETTINGS_LAYOUT_KEY, settingsCategory, type SettingsCatId, type SettingsLayout, type SettingsSecId } from "./settings_nav.ts"; // P-SETUX.1 (ADR-0615)
 import { catalogEntryIsOfficial, configuredFor, MCP_CATEGORY_LABEL, MCP_COMMUNITY_CATALOG, MCP_OAUTH_HINT, normalizeOrgCatalog, type McpCatalogEntry } from "./mcp_catalog.ts"; // P-SETUX.1 (ADR-0616): Quick connect
-import { bumpSkillUsage, bundledSkillsByUsage, installedSkills, isSkillEnabled, setSkillEnabled, taskProforma } from "./skills.ts"; // ADR-0460: flavor-gated built-ins
+import { bumpSkillUsage, bundledSkillsByUsage, installedSkills, isSkillEnabled, setSkillEnabled, syncNativeSkillOverrides, taskProforma } from "./skills.ts"; // ADR-0460: flavor-gated built-ins
 import { renderSkillInspect, renderSkillsDirectory, renderStudioCandidate, skillsDirSig, type SkillDirRow } from "./skills_dir.ts"; // P-SKILL.4 (ADR-0097) / P-SKILL.5 (ADR-0101)
 import { skillKey, type SkillRoot, trustEnableable } from "../skills_gov.ts"; // P-SKILL.4 (ADR-0097)
 import { CHECKER_TOKENS_PER_ITER, MAKER_TOKENS_PER_ITER, estimateGoalCost, estimateGoalTokens, formatTokens, formatUSD } from "../loop_estimate.ts";
@@ -269,9 +280,10 @@ const SEASON_AUTO_KEY = "lucid.season.auto";
 const SEASON_PICK_KEY = "lucid.season.pick";
 const SEASON_SCENE_KEY = "lucid.season.scene"; // "" = the season's own scene, a SceneId, or "none"
 const SEASON_WHERE_KEY = "lucid.season.where"; // "stage" (LUCID Agent stage only) | "everywhere"
+// P-FIRSTRUN.1 (ADR-0698): these four live in the engine-kept store (ui_prefs.ts), so a launch on a new port keeps the
+// special theme, and the holiday theme Lucid pinned (lucid.suggest.pin) still matches the pinned season.
 function seasonPrefs(): SeasonPrefs {
-  try { return { auto: localStorage.getItem(SEASON_AUTO_KEY) === "1", pick: localStorage.getItem(SEASON_PICK_KEY) ?? "" }; }
-  catch { return { auto: false, pick: "" }; }
+  return { auto: uiPrefs.getItem(SEASON_AUTO_KEY) === "1", pick: uiPrefs.getItem(SEASON_PICK_KEY) ?? "" };
 }
 /** Resolve `pref` and paint it: the <html> data-theme attribute drives every `:root[data-theme=...]`
  *  block in styles.css, and Monaco is re-themed to match (a no-op before the editor loads).
@@ -507,7 +519,7 @@ function buildShell(): void {
         <button class="rail-btn" data-rail="trainer" data-tip="Trainer|Extract expert know-how into the coverage map, then drill it with lesson-based mini-games" data-tip-icon="brain">${icon("brain", 20)}</button>
         <button class="rail-btn" data-rail="agentBuilder" data-tip="Agent Builder|Design an AI agent on a visual workflow canvas - LUCID builds the gated code for you" data-tip-icon="spark">${icon("spark", 20)}</button>
         <button class="rail-btn" data-rail="skills" data-tip="Skills|Every agent skill - built-in, project, curated - in one directory: source, trust label, enable/disable, inspect & re-scan through the gate" data-tip-icon="bulb">${icon("bulb", 20)}</button>
-        <button class="rail-btn" id="railMarket" data-plg-toggle data-tip="Free plugins|Integrations that come with LUCID: Excalidraw, Git, Obsidian, Whisper and more. Premium apps are one tab over." data-tip-icon="plugins">${icon("plugins", 20)}</button>
+        <button class="rail-btn" id="railMarket" data-plg-toggle data-tip="Plugins|Premium LUCID apps and Lucid Agent Worlds. Free integrations (Excalidraw, Git, Obsidian, Whisper and more) are one tab over." data-tip-icon="plugins">${icon("plugins", 20)}</button>
         <button class="rail-btn" id="railReports" data-tip="Engineering Reports|Generate a role-tailored engineering brief (with podcast audio), and browse every past loop After-Action Report + brief" data-tip-icon="report">${icon("report", 20)}</button>
         <button class="rail-btn" id="railShare" data-tip="Share session (live)|Invite someone to watch this session live, end-to-end encrypted through your relay - view-only" data-tip-icon="shareLive">${icon("shareLive", 20)}<span class="rail-live-dot" id="railShareDot" hidden></span></button>
         <!-- CREATOR-0 (ADR-0282): Creator Studio. Present ONLY in a Creator build (revealed by /api/build-info). -->
@@ -524,6 +536,7 @@ function buildShell(): void {
         <div class="side-head"><span>Sessions</span>
           <div class="side-actions">
             <button class="side-new" id="newSession" data-tip="New session">${icon("plus", 15)}</button>
+            <button class="side-new" id="sessHistory" type="button" aria-haspopup="menu" aria-label="Export or import session history" data-tip="History|Export this project's sessions to one plain-text file, or import one. Works offline." data-tip-side="bottom">${icon("download", 15)}</button>
             <button class="side-new" id="sideCollapse" data-tip="Collapse panel" data-tip-side="bottom">${icon("expand", 15)}</button>
           </div></div>
         <!-- P-SESS-SEARCH.1 (ADR-0515): search every session of this workspace; spoke sessions hidden by default -->
@@ -826,17 +839,20 @@ function sessRow(s: SessionInfo & { snippet?: string }, active: boolean, query =
   const spokeLine = !badge && s.spoke ? `<div class="sess-live">agent "${esc(s.spoke)}"</div>` : "";
   // P-SESS-ARCHIVE.1 (ADR-0517): an archived row says so and offers Restore; a live row offers Archive.
   const archLine = s.archived ? `<div class="sess-live sess-archived">archived \u00b7 opening it restores it</div>` : "";
+  // P-SESSXFER.1 (ADR-0682): a session written by a history import is untrusted content; the row says so.
+  const impLine = s.imported ? `<div class="sess-live sess-imported">imported \u00b7 untrusted</div>` : "";
   const archBtn = s.archived
     ? `<button class="sess-del sess-arch" data-restore="${esc(s.id)}" data-tip="Restore|Back to the sessions list. Opening it does the same." aria-label="Restore session" tabindex="-1">${icon("restore", 13)}</button>`
     : `<button class="sess-del sess-arch" data-archive="${esc(s.id)}" data-tip="Archive|Moves it to the Archived group. Nothing is deleted: search still finds it, and opening it brings it back." aria-label="Archive session" tabindex="-1">${icon("archive", 13)}</button>`;
   // The row can come from the localStorage cache, so `turns` is untyped data: render it only as a number.
   const turns = Math.max(0, Math.trunc(Number(s.turns)) || 0);
   const turnsText = `${turns} turn${turns === 1 ? "" : "s"}`;
-  return `<div class="sess ${active ? "active" : ""}" data-sid="${esc(s.id)}" data-tip="${esc(s.title)}|${esc(modelLabel(s.model))} · ${turnsText} · ${relTime(s.updatedAt)}${badge ? ` · ${esc(badge.text)}` : ""}" data-tip-side="right">
+  return `<div class="sess ${active ? "active" : ""}" data-sid="${esc(s.id)}"${s.imported ? " data-imported" : ""} data-tip="${esc(s.title)}|${esc(modelLabel(s.model))} · ${turnsText} · ${relTime(s.updatedAt)}${badge ? ` · ${esc(badge.text)}` : ""}" data-tip-side="right">
       <div class="t">${query ? markTerms(s.title, query) : esc(s.title)}</div>
       <div class="m"><b>${esc(modelLabel(s.model))}</b> · ${turnsText} · ${relTime(s.updatedAt)}</div>
       ${badge ? `<div class="sess-live sess-live-${badge.tone}">${esc(badge.text)}</div>` : spokeLine}
       ${archLine}
+      ${impLine}
       ${s.snippet ? `<div class="sess-snip">${markTerms(s.snippet, query)}</div>` : ""}
       ${badge ? "" : archBtn}
       <button class="sess-del" data-del="${esc(s.id)}" data-tip="Delete session" aria-label="Delete session" tabindex="-1">${icon("trash", 13)}</button>
@@ -2620,6 +2636,7 @@ async function send(): Promise<void> {
   const atts = state.attachments.slice();
   const images = promptImageBlocks(atts);
   if (!text && images.length === 0 && fileCount === 0) return;
+  try { await syncNativeSkillOverrides(saveNativeSkillOverrides); } catch (e) { showToast({ tone: "warn", title: "Skills settings not saved", desc: String(e), timeout: 4000 }); return; }
   if (composerTray?.pending()) { showToast({ tone: "warn", title: "Files are still being scanned", desc: "Send again in a moment: a file goes with a prompt only after LUCID has copied and scanned it.", timeout: 4000 }); return; }
   if (recoveryChecking) { showToast({ tone: "warn", title: "Checking connection", desc: "Wait for the status check, or reconnect before sending.", timeout: 4000 }); return; }
   // P-FLEET.L8: a lane runs its OWN omp child, so the master composer's "/" expansion is meaningless to it
@@ -5161,7 +5178,7 @@ function promptForEmailIfMissing(onDone?: () => void): void {
 // First-login flow as a chain: pick a role (if unchosen) → email/attribution → the tour. Each step
 // is cosmetic - none gate or weaken the security path (invariant #3).
 function runOnboarding(): void {
-  const afterProv = () => { if (!state.tourSeen) startTour(state.userRole ?? "developer"); };
+  const afterProv = () => { onboardingSettled = true; if (!state.tourSeen) startTour(state.userRole ?? "developer"); };
   const afterGov = () => void promptForProviderIfNeeded(afterProv); // P-PROV.2: connect a provider, then the tour
   const afterEmail = () => promptForGovCuiIfNeeded(afterGov); // P-GOVCUI.1: gov/CUI setup
   if (state.userRole) { promptForEmailIfMissing(afterEmail); return; }
@@ -5180,6 +5197,13 @@ async function promptForProviderIfNeeded(onDone?: () => void): Promise<void> {
   let auth = state.auth;
   try { const a = await bridge.auth(); if (a) { auth = a; state.auth = a; } } catch { /* offline: still offer */ }
   if (configuredProviderCount(auth) > 0) { onDone?.(); return; } // already has a provider connected
+  showProviderPrompt(onDone);
+}
+
+/** The Connect a provider modal itself (the gates live in promptForProviderIfNeeded). The docs anchor is a plain
+ *  target=_blank link (navigation_policy.ts opens it in the system browser); only [data-prov] buttons close it. */
+function showProviderPrompt(onDone?: () => void): void {
+  if (document.getElementById("provChoice")) return;
   const ov = el(`<div id="provChoice" class="modal-ov">
     <div class="modal role-modal" role="dialog" aria-modal="true" aria-labelledby="provChoiceTitle">
       <div class="modal-icon">${icon("spark", 24)}</div>
@@ -5189,6 +5213,7 @@ async function promptForProviderIfNeeded(onDone?: () => void): Promise<void> {
         <button class="gov-choice ok" type="button" data-prov="yes">${icon("expand", 18)}<span class="gov-choice-tx"><b>Connect a provider</b><span class="gov-choice-sub">Open the provider list - OAuth or API key.</span></span></button>
         <button class="gov-choice" type="button" data-prov="later">${icon("clock", 18)}<span class="gov-choice-tx"><b>I'll do it later</b><span class="gov-choice-sub">Add one from the model picker or Settings any time.</span></span></button>
       </div>
+      ${docsLinkHtml("connect", "How to connect your AI ↗", "modal-docs", "Step-by-step guide in your browser")}
     </div></div>`);
   document.body.appendChild(ov);
   $$("[data-prov]", ov).forEach((b) => b.addEventListener("click", () => {
@@ -5692,7 +5717,9 @@ let miniRunner: RunnerHandle | null = null;
 let miniKind: MiniMount["kind"] = "none";
 let miniVisiting = false;
 let miniNewSessions = 0;
-function miniStore(): Storage | null { try { return localStorage; } catch { return null; } }
+/** P-FIRSTRUN.1 (ADR-0698): Mini Lucid's and Lucid's suggestion state. The suggestion keys (lucid.suggest.*) are kept
+ *  by the engine through this store; Mini Lucid's own keys pass straight through to localStorage, as before. */
+function miniStore(): UiPrefsStore { return uiPrefs; }
 
 /** P-MINI.1 (ADR-0580): mount, swap or remove the prompt-bar runner so it matches the role, the user's
  *  preference and the visit state. A resident (the LUCID Agent role, or "Always") is greeted by a click; a
@@ -5770,7 +5797,8 @@ function noteNewSessionForMini(): void {
   syncMiniLucid();
   // P-MINI.2 (ADR-0583): a new session is also the one moment Lucid may suggest something. Wait until the
   // session has settled on screen, then decide.
-  setTimeout(maybeSuggest, SUGGEST_DELAY_MS);
+  // P-FIRSTRUN.1 (ADR-0698): decide on what the engine remembers, not on an empty new-port mirror.
+  void uiPrefs.ready.then(() => setTimeout(maybeSuggest, SUGGEST_DELAY_MS));
 }
 
 // ── P-MINI.2 (ADR-0583): Lucid's suggestions ─────────────────────────────────────────────────────────
@@ -5793,6 +5821,8 @@ function expireSuggestedTheme(): void {
 
 function maybeSuggest(): void {
   expireSuggestedTheme();
+  // ^ an expired holiday theme comes off on every launch, a What's new launch included
+  if (whatsNewPending) return; // P-WHATSNEW.1 (ADR-0686): the What's new popup takes this launch's notice
   const store = miniStore();
   const prefs = seasonPrefs();
   const enabled = suggestEnabled(store);
@@ -6881,10 +6911,10 @@ let seasonMenuOpen = false;
 let seasonBackdrop: BackdropHandle | null = null;
 let seasonPreview: BackdropHandle | null = null;
 function seasonScenePref(): string {
-  try { return localStorage.getItem(SEASON_SCENE_KEY) ?? ""; } catch { return ""; }
+  return uiPrefs.getItem(SEASON_SCENE_KEY) ?? "";
 }
 function seasonWherePref(): "stage" | "everywhere" {
-  try { return localStorage.getItem(SEASON_WHERE_KEY) === "everywhere" ? "everywhere" : "stage"; } catch { return "stage"; }
+  return uiPrefs.getItem(SEASON_WHERE_KEY) === "everywhere" ? "everywhere" : "stage";
 }
 /** The scene to paint for `season` under the user's backdrop pref, or null for none. */
 function sceneFor(season: SeasonDef | undefined): SceneId | null {
@@ -7022,7 +7052,7 @@ function mountSeasonPreview(): void {
   });
 }
 function setSeasonPref(key: string, value: string): void {
-  try { if (value) localStorage.setItem(key, value); else localStorage.removeItem(key); } catch { /* storage off: this session still applies */ }
+  if (value) uiPrefs.setItem(key, value); else uiPrefs.removeItem(key);
   applyTheme(themePref());
   seasonChanged();
 }
@@ -9742,7 +9772,13 @@ async function onSkillAction(e: Event): Promise<void> {
   const act = t.dataset.skillAct;
   if (act === "toggle") {
     const key = t.dataset.skillKey!; const trust = (t.dataset.skillTrust ?? "untrusted") as TrustLabel;
-    const next = setSkillEnabled(key, trust, !isSkillEnabled(key, trust));
+    const previous = isSkillEnabled(key, trust);
+    const next = setSkillEnabled(key, trust, !previous);
+    try { await syncNativeSkillOverrides(saveNativeSkillOverrides); } catch (e) {
+      setSkillEnabled(key, trust, previous);
+      showToast({ tone: "warn", title: "Skill setting not saved", desc: String(e), timeout: 4000 });
+      return;
+    }
     // Disabling the ACTIVE bundled skill must also clear it so it stops steering the agent.
     if (!next && state.activeSkill && skillKey("bundled", state.activeSkill.command) === key) await clearBundledSkill();
     await renderSkills();
@@ -9854,9 +9890,11 @@ async function maybeOnboardPersonal(): Promise<void> {
   try { p = await bridge.personal(); } catch { return; }
   if (p?.configured) return; // already set up → normal (collapsed-by-default) behavior
   SET_OPEN.add("personal"); // unconfigured → expand the section whenever Settings opens
-  let nudged = false; try { nudged = localStorage.getItem("lucid.personalNudged") === "1"; } catch { /* ignore */ }
-  if (nudged) return; // the toast is one-time; the expanded section persists until they configure
-  try { localStorage.setItem("lucid.personalNudged", "1"); } catch { /* ignore */ }
+  // P-FIRSTRUN.1 (ADR-0698): "shown" is kept by the engine, so a launch on a new port (an empty localStorage) does not
+  // nudge again. Its answer arrives before anything here would show.
+  await uiPrefs.ready;
+  if (uiPrefs.getItem("lucid.personalNudged") === "1") return; // the toast is one-time; the expanded section persists until they configure
+  uiPrefs.setItem("lucid.personalNudged", "1");
   setTimeout(() => showToast({
     title: "Make LucidAgent yours",
     desc: "Import your ChatGPT, Claude, or Gemini history to tailor replies. It's encrypted on this device, scanned by the security gate, and you can forget or export anything anytime.",
@@ -14398,7 +14436,7 @@ function memoryHtml(d: MemorySnapshot | null): string {
 // P-LOC.2 (ADR-0031): AI-authored code body - a summary card + a per-model table + a per-repo/
 // identity breakdown. Lines are counted at the security gate from omp's own applied diff (ADR-0031),
 // so this is honest "the AI wrote these lines" attribution, distinct from git's total repo churn.
-function aiLocBody(a: import("./bridge.ts").AiLocSummary): string {
+function aiLocBody(a: import("../../tools/memory_data.ts").AiLocSummary): string {
   const t = a.totals;
   const idLine = a.identities.length === 1
     ? `attributed to <b>${esc(a.identities[0]!)}</b>`
@@ -15231,6 +15269,7 @@ function openRagPersonaDropdown(anchor: HTMLElement): void {
 // guidance delivered in the user turn) and PROJECT (omp-discovered, invoked via /skill:<name>). The picker
 // opens from the composer "+" menu (Skills) and the command palette; the left rail holds the directory.
 async function loadSkills(): Promise<void> {
+  await syncNativeSkillOverrides(saveNativeSkillOverrides);
   state.skills = (await bridge.skills()) ?? [];
   updateSkillButton();
 }
@@ -15244,8 +15283,13 @@ function updateSkillButton(): void {
 }
 /** Project (omp-native) skill: prepend /skill:<name> to the composer (omp expands it server-side). */
 function useSkill(name: string): void {
+  const skill = state.skills.find(s => s.name === name);
+  if (!skill || !isSkillEnabled(skillKey(skill.root, skill.name), skill.trust)) {
+    showToast({ tone: "warn", title: "Skill is disabled", desc: "Enable it in the Skills directory before using it.", timeout: 3000 });
+    return;
+  }
   const ta = $("#input") as HTMLTextAreaElement;
-  ta.value = `/skill:${name} ${ta.value}`.trimEnd() + " ";
+  ta.value = `${skill.invocation} ${ta.value}`.trimEnd() + " ";
   autosize(ta); setSendEnabled(); ta.focus();
   void bridge.skillActivated(name, name, "project"); // P-IDE.3 telemetry (metadata only)
   showToast({ title: `Skill: ${name}`, desc: "Added to your message - type your request and send.", actions: [{ label: "OK" }], timeout: 2400 });
@@ -15330,9 +15374,13 @@ function insertTaskProforma(): void {
   autosize(ta); setSendEnabled(); ta.focus();
   void bridge.skillActivated("task", "/task", "task"); // P-IDE.3 telemetry (metadata only)
 }
+/** Invocation surfaces share the active view; the management directory deliberately keeps disabled rows. */
+function enabledNativeSkills(): SkillView[] {
+  return state.skills.filter(s => isSkillEnabled(skillKey(s.root, s.name), s.trust));
+}
 /** Project-skill rows for the picker (extracted so the list can re-render in place after an import). */
 function projSkillRows(): string {
-  return state.skills.map((s) =>
+  return enabledNativeSkills().map((s) =>
     `<div class="cfg-opt" data-skill="${esc(s.name)}" data-tip="${esc(s.description || s.name)}|${esc(s.source)}" data-tip-side="left"><span class="tick">${icon("bolt", 13)}</span><span class="nm">${esc(s.name)}</span><span class="id">${esc((s.description || "").slice(0, 42))}</span></div>`).join("")
     || `<div class="empty">No project skills yet. Drop <code>.md</code> skills below.</div>`;
 }
@@ -17026,7 +17074,7 @@ function openReportsPanel(): void {
   const rOpt = (r: string, label: string) => `<option value="${r}"${r === curRole ? " selected" : ""}>${label}</option>`;
   const ov = el(`<div class="goal-scrim"><div class="goal-modal reports-modal">
     <div class="goal-modal-h"><span class="goal-h-title">${icon("report", 15)} Engineering Reports</span><button type="button" class="btn-mini" id="rpClose">Close</button></div>
-    <div class="goal-modal-sub">Generate a role-tailored engineering brief from the app's DECISIONS + PROGRESS logs, with optional podcast audio. Every past loop After-Action Report and saved brief is listed on the right.</div>
+    <div class="goal-modal-sub">Generate a role-tailored engineering brief of the repos you tick: their commits, pull requests and DECISIONS + PROGRESS logs over the period you pick, with optional podcast audio. Every past loop After-Action Report and saved brief is listed on the right.</div>
     <div class="reports-grid">
       <div class="rp-gen">
         <div class="goal-row"><label class="goal-lbl" for="rpRole">Report for</label>
@@ -17052,6 +17100,7 @@ function openReportsPanel(): void {
             <button type="button" class="btn-mini" id="rpRepoAddBtn">${icon("plus", 12)} Add</button>
           </div>
           <label class="rp-repo-fetch"><input type="checkbox" id="rpFetch" checked /> <span>Fetch latest from remotes first <span class="goal-opt">(read-only · never modifies your working tree)</span></span></label>
+          <div class="rp-period"><label class="goal-lbl" for="rpSince">Recent work from</label><select id="rpSince" class="rp-repo-sort" data-tip="Report period|Commits, merged pull requests, line totals and log entries from this many days back."><option value="7" selected>the last 7 days</option><option value="14">the last 14 days</option><option value="30">the last 30 days</option></select></div>
         </div>
         <div class="rp-nb-tip">${icon("info", 11)}<span>Want a free, natural-sounding two-host podcast? Generate the report, then <a href="https://notebooklm.google.com" target="_blank" rel="noopener" id="rpNotebook">open NotebookLM ↗</a> and paste it in for an Audio Overview.</span></div>
         <button type="button" class="btn-mini ok rp-generate" id="rpGenerate">${icon("bolt", 15)} Generate report</button>
@@ -17305,7 +17354,8 @@ function openReportsPanel(): void {
     const prev = btn.innerHTML; btn.disabled = true;
     btn.textContent = repos.length ? `Fetching ${repos.length} repo${repos.length === 1 ? "" : "s"}…` : "Generating…";
     try {
-      const data = await bridge.engineeringBrief(role, true, repos.length ? repos : undefined).catch(() => null); // save=1 → lands in the list
+      const sinceDays = Number(($("#rpSince", ov) as HTMLSelectElement | null)?.value) || 7; // P-REPORTS.FIT1 (ADR-0701)
+      const data = await bridge.engineeringBrief(role, true, repos, sinceDays).catch(() => null); // save=1 → lands in the list
       if (!data) { showToast({ tone: "warn", title: "Could not generate", desc: "The local engine didn't return a brief.", timeout: 2600 }); return; }
       out.hidden = false;
       const counts = `<div class="goal-eu-counts">${Object.entries(data.counts).map(([k, v]) => `<b>${v}</b> ${k}`).join(" · ")}</div>`;
@@ -17552,7 +17602,7 @@ function slashSource(): SlashItem[] {
   for (const s of bundledSkillsByUsage(!!state.buildInfo?.creatorBuild)) out.push({ label: s.name, hint: s.description, kind: "bundled", activate: s.command, uses: uses[s.command] ?? 0 });
   // P-SKILL.4: a disabled or flagged project skill is never offered in the picker (same decision the
   // delivery path uses). A user can still type /skill:<name> raw (omp resolves it), but LUCID won't suggest it.
-  for (const s of state.skills) { if (!isSkillEnabled(skillKey(s.root, s.name), s.trust)) continue; out.push({ label: `/skill:${s.name}`, hint: s.description || s.source, kind: "project", complete: `/skill:${s.name} `, uses: 0 }); }
+  for (const s of state.skills) { if (!isSkillEnabled(skillKey(s.root, s.name), s.trust)) continue; out.push({ label: s.invocation, hint: s.description || s.source, kind: "project", complete: `${s.invocation} `, uses: 0 }); }
   // P-CMD.1: the user's own saved commands. Ranked above omp commands (uses:100) so they surface first.
   for (const c of state.userCommands) out.push({ label: `/${c.name}`, hint: c.description || (c.mode === "skill" ? "your skill" : "your command"), kind: "command", complete: `/${c.name} `, uses: 100 });
   for (const c of state.commands) out.push({ label: `/${c.name}`, hint: c.description ?? "", kind: "command", complete: `/${c.name} `, uses: 0 });
@@ -17664,7 +17714,7 @@ function openSkillDropdown(anchor: HTMLElement): void {
   const html =
     `<div class="cfg-sec"><div class="cfg-lbl">Built-in skills</div><div class="cfg-list">${taskRow}${bundledRows}</div></div>` +
     clearSec +
-    `<div class="cfg-sec"><div class="cfg-lbl">Project skills <span class="cur">${state.skills.length ? `${state.skills.length} · /skill:` : "none"}</span></div>
+    `<div class="cfg-sec"><div class="cfg-lbl">Project skills <span class="cur">${enabledNativeSkills().length} · /skill:</span></div>
       <div class="cfg-list" id="projSkillList">${projSkillRows()}</div>
       <label class="skill-drop" id="skillDrop" data-tip="Drop .md skill files - each is scanned at the security gate before import"><input type="file" id="skillDropInput" accept=".md,text/markdown" multiple hidden>${icon("download", 13)} <span>Drop <code>.md</code> skills here - scanned at the gate</span></label>
     </div>`;
@@ -17777,10 +17827,63 @@ function openAbout(): void {
   ov.addEventListener("click", (ev) => {
     const t = ev.target as HTMLElement;
     if (t.closest("[data-about-tour]")) { close(); startTour(state.userRole ?? "developer"); return; } // ADR-0089: replay
+    if (t.closest("[data-about-whatsnew]")) { close(); openWhatsNew(latestNotes(APP_VERSION), false); return; } // ADR-0686: read-only replay
     if (t === ov || t.closest("[data-about-close]")) close(); // backdrop or a close control
   });
   document.addEventListener("keydown", onKey);
   document.body.append(ov);
+}
+
+// ── P-WHATSNEW.1 (ADR-0686): the one-time What's new popup after an upgrade ──────────────────────────
+// Decided once per launch by whats_new.ts against the engine-side seen version (never localStorage alone: a
+// port-rolled launch has an empty store). A fresh install records the version silently; an upgrade shows the
+// notes once, after onboarding, the tour and any other modal, and takes the launch's one notice slot so
+// Lucid's suggestion toast never stacks on it. About > What's new replays it without touching the seen state.
+let whatsNewPending = false; // a popup is due this launch: Lucid's suggestion toast stands down
+let onboardingSettled = false; // runOnboarding reached its last step (the tour, when unseen, starts there)
+
+/** Single instance; Dismiss, the X, a backdrop click and Esc all close it. `hint` (the upgrade popup only)
+ *  then tells the user where to find it again. */
+function openWhatsNew(notes: readonly ReleaseNotes[], hint: boolean): void {
+  if ($("#whatsNewModal") || !notes.length) return;
+  const ov = el(`<div id="whatsNewModal" class="modal-ov about-ov">${whatsNewHtml(notes)}</div>`);
+  const close = () => {
+    ov.remove();
+    document.removeEventListener("keydown", onKey);
+    if (hint) showToast({ ...WHATS_NEW_HINT, tone: "info", timeout: 9000, actions: [{ label: "Open About", kind: "ok", run: openAbout }, { label: "Got it" }] });
+  };
+  const onKey = (ev: KeyboardEvent) => { if (ev.key === "Escape") { ev.preventDefault(); close(); } };
+  ov.addEventListener("click", (ev) => {
+    const t = ev.target as HTMLElement;
+    if (t === ov || t.closest("[data-wn-close], [data-wn-dismiss]")) close();
+  });
+  document.addEventListener("keydown", onKey);
+  document.body.append(ov);
+  ($("[data-wn-dismiss]", ov) as HTMLElement | null)?.focus();
+}
+
+/** Boot: `seenAtBoot` is the engine's whatsNewSeen; `firstRun` a fresh install (nothing seen, no role yet). */
+function maybeWhatsNew(seenAtBoot: string | null, firstRun: boolean): void {
+  const decide = (): void => {
+    // An install from before the popup has no seen version: the engine's previous-run version stands in.
+    const seen = seenAtBoot ?? state.auth?.upgradedFrom ?? null;
+    const d = shouldShowWhatsNew({
+      seen,
+      current: APP_VERSION,
+      firstRun,
+      onboardingActive: !onboardingSettled || tourActive || !!document.querySelector(".modal-ov, .coach-card, .goal-scrim, #bootCine"),
+      noticeShownThisLaunch: suggestionsShown > 0,
+    });
+    whatsNewPending = d === "wait";
+    if (d === "wait") { window.setTimeout(decide, 1500); return; }
+    if (d === "none") return;
+    void bridge.setWhatsNewSeen(APP_VERSION).catch(() => null); // record or show: once per version
+    if (d !== "show") return;
+    suggestionsShown += 1;
+    openWhatsNew(notesSince(seen, APP_VERSION), true);
+  };
+  whatsNewPending = !firstRun && seenAtBoot !== APP_VERSION; // hold the suggestion toast until decided
+  window.setTimeout(decide, 1200);
 }
 
 // ── P-COLLAB.3 (ADR-0192): the live-session Share window ───────────────────────────────────────
@@ -17802,10 +17905,25 @@ function dockSec(id: string, title: string, defaultOpen: boolean, inner: string,
  *  and sends phone invites to the LUCID web app; the same URL desktop/scripts/configure_remote_relay.ts writes. */
 const LUCID_HOSTED_RELAY = "wss://relay.aiworkshopapps.com";
 
+/** P-SHARE.RELAY1 (ADR-0700): the chip beside a relay's name. The engine reports the hosted relay as "lucid" (dev.ts
+ *  effectiveRelay), so it reads as TechLead 187 LLC's relay, never "self-hosted". */
+function relaySourceTag(source: string | undefined): string {
+  if (source === "lucid") return `<span class="share-peer-tag lucid" data-tip="LUCID relay|Run by TechLead 187 LLC on Google Cloud. The session stays end-to-end encrypted: the relay never reads it.">TechLead 187 LLC relay</span>`;
+  const text = source === "public" ? "public relay" : source === "embedded" ? "no third party" : "self-hosted relay";
+  return `<span class="share-peer-tag">${text}</span>`;
+}
+
+/** P-SHARE.RELAY1 (ADR-0700): the LUCID relay's own glyph: a hub broadcasting two waves, which fade in turn (styles.css
+ *  `.relay-glyph`; opacity only, nothing moves). */
+const RELAY_GLYPH = `<svg class="relay-glyph" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round">`
+  + `<circle class="rg-core" cx="12" cy="12" r="2.6" fill="currentColor" stroke="none"/>`
+  + `<path class="rg-w1" d="M8.2 8.2a5.4 5.4 0 0 0 0 7.6M15.8 8.2a5.4 5.4 0 0 1 0 7.6"/>`
+  + `<path class="rg-w2" d="M5.1 5.1a9.8 9.8 0 0 0 0 13.8M18.9 5.1a9.8 9.8 0 0 1 0 13.8"/></svg>`;
+
 function shareBodyHtml(st: CollabShareStatus | null, p2p?: CollabP2PConfig | null, auth?: { gated: boolean; signedIn: boolean; email?: string }, collapsed: Record<string, boolean> = {}, ui?: { allowEdit: boolean; preferDirect: boolean }): string {
   if (!st) return `<div class="share-err">${icon("info", 14)} Couldn't reach the backend. Is the GUI server running?</div>`;
   if (st.active) {
-    const src = st.relaySource === "public" ? "public relay" : "self-hosted relay";
+    const src = st.relaySource === "lucid" ? "TechLead 187 LLC relay" : st.relaySource === "public" ? "public relay" : "self-hosted relay"; // P-SHARE.RELAY1
     const roster = st.participants.length
       ? st.participants.map((p) => `<li class="share-peer"><span class="share-peer-dot"></span>${esc(p.name)} <span class="share-peer-tag">${esc(p.access)}</span></li>`).join("")
       : `<li class="share-peer-empty">${icon("clock", 13)} Waiting for someone to join…</li>`;
@@ -17863,15 +17981,14 @@ function shareBodyHtml(st: CollabShareStatus | null, p2p?: CollabP2PConfig | nul
   if (!st.relay) {
     return dockSec("sec-relay-setup", "Relay setup", true, `
       <div class="share-setup-note">${icon("shield", 13)}<span>No relay is configured yet. Pick one: the <b>LUCID relay</b> (sign in with Google once; a phone can open the invite in the LUCID web app and, if you allow it, drive), or your own <b>self-hosted</b> relay for a sovereign, air-gapped posture.</span></div>
-      <div class="dock-foot"><button class="btn-mini ok" data-share-relay-hosted>${icon("shareLive", 12)} Use the LUCID relay</button></div>
+      <div class="share-hosted"><button type="button" class="share-hosted-cta" data-share-relay-hosted data-tip="Use the LUCID relay|Run by TechLead 187 LLC on Google Cloud. Sign in with Google once; the session stays end-to-end encrypted.">${RELAY_GLYPH}<span>Use the LUCID relay</span></button><span class="share-hosted-sub">TechLead 187 LLC \u00b7 Google Cloud</span></div>
       <label class="share-lbl">Or a self-hosted relay URL</label>
       <div class="share-field"><input class="share-link-input" id="shareRelayUrl" type="text" placeholder="wss://relay.your-org.internal" spellcheck="false" /></div>
       <label class="share-check"><input type="checkbox" id="shareRelayPublic" /> <span>Use the public relay (<code>my.omp.sh</code>) instead - fine for a quick demo, not for sensitive work.</span></label>
       <div id="shareRelayErr" class="modal-err" hidden></div>`, collapsed)
       + `<div class="dock-foot"><button class="btn-mini ok" data-share-relay-save>${icon("check", 12)} Save relay</button></div>`;
   }
-  const src = st.relay.source === "public" ? "public relay" : st.relay.source === "embedded" ? "no third party" : "self-hosted relay";
-  const relayReady = `<div class="share-ready-note">${icon("check", 13)}<span>Relay ready: <b>${esc(st.relay.label)}</b> <span class="share-peer-tag">${esc(src)}</span></span></div>`;
+  const relayReady = `<div class="share-ready-note">${icon("check", 13)}<span>Relay ready: <b>${esc(st.relay.label)}</b> ${relaySourceTag(st.relay.source)}</span></div>`;
   // P-REMOTE.2c: a GATED relay needs THIS desktop signed in (Google) before it can connect, so offer sign-in
   // right here - no detour through the Compiled KB marketplace. Not signed in, the sign-in step replaces Start
   // (you cannot host a gated relay without a token); signed in, show the account plus a sign-out.
@@ -18799,6 +18916,31 @@ const pluginsFlyout = createPluginsFlyout({
   worldsPending: setPendingWorldRestores,
   openWorld: (id) => { void openVizWorld(id).then((ok) => { if (!ok) showToast({ tone: "warn", title: "This world is not ready", desc: "Open Visualize, then Worlds, to see why (not installed, not yet unlocked for this account, or failed to load)." }); }); },
 });
+// P-WORLDS.UPDATE1 (ADR-0685): purchased worlds with a newer store version. Update in the Worlds menu and the boot
+// notice install through the store card's own path; what was announced is kept engine-side.
+const worldUpdates = createWorldUpdates({
+  provider: getMarketProvider,
+  pluginsList: () => bridge.pluginsList(),
+  installFromUrl: (url, id) => bridge.pluginsInstallFromUrl(url, id),
+  loadAnnounced: () => bridge.worldUpdateNotices(),
+  saveAnnounced: (keys) => bridge.setWorldUpdateNotices(keys),
+  toast: showToast,
+  now: Date.now,
+});
+worldUpdates.onChange(() => {
+  const b = $("#ctViz") as HTMLElement | null;
+  const n = worldUpdates.pending().length;
+  b?.classList.toggle("has-upd", n > 0);
+  if (b) { if (n > 0) b.dataset.worldUpdates = String(n); else delete b.dataset.worldUpdates; }
+});
+/** P-WORLDS.UPDATE1: the update check waits until the UI has settled (a few seconds, then an idle slot), so it never
+ *  competes with the boot's own requests. */
+function scheduleWorldUpdateCheck(delayMs = 5000): void {
+  window.setTimeout(() => {
+    const run = (): void => { void worldUpdates.announce(); };
+    if (typeof requestIdleCallback === "function") requestIdleCallback(run, { timeout: 5000 }); else run();
+  }, delayMs);
+}
 function openPluginsDrawer(tier?: "premium" | "free" | "installed"): void {
   // P-WORLDS.STORE1: never open the Preview panel just to anchor the drawer (it flew out behind the drawer and
   // stayed open after the drawer closed); pluginsFlyout anchors to the work area when Preview is closed.
@@ -19253,7 +19395,7 @@ function wire(): void {
   // (the titlebar "Commands" button was removed - the palette opens from the rail glyph #railCmd + Ctrl/⌘+K)
   $("#cmdkBtn")?.addEventListener("click", () => palette.show());
   $("#railAbout")?.addEventListener("click", () => openAbout());
-  $("#railMarket")?.addEventListener("click", () => openPluginsDrawer("free")); // P-PLUGINS.1 (ADR-0461): the old marketplace entry
+  $("#railMarket")?.addEventListener("click", () => openPluginsDrawer()); // P-PLUGINS.1 (ADR-0461); P-PLUGINS.PREMIUM2 (ADR-0699): lands on Premium
   $("#prevPlugins")?.addEventListener("click", (e) => pluginsFlyout.toggle(e.currentTarget as HTMLElement)); // P-PLUGINS.1
   window.addEventListener("focus", () => pluginsFlyout.onWindowFocus()); // P-PLUGINS.1: finish a checkout done in the browser
   // P-AUTH.RELOGIN1 (ADR-0640): a sign-in omp disables while LUCID sits in the background shows up on return.
@@ -19922,6 +20064,11 @@ function wire(): void {
     fleetStatus: bridge.fleetStatus, fleetWatch: bridge.fleetWatch, fleetCancel: bridge.fleetCancel, fleetStop: bridge.fleetStop,
     fleetRemove: bridge.fleetRemove, subagents: bridge.subagents, perf: perfWatch, stopMain: stopTurn, mainBusy: () => state.streaming,
     fleetTranscript: bridge.fleetTranscript, fleetPrompt: bridge.fleetPrompt, fleetQueueAdd: bridge.fleetQueueAdd,
+    // P-VIZ.LANE1 (ADR-0683): the node panel's staged strip and drain are the grid card's calls; the open (or
+    // minimized) Fleet dock drains the queues itself, so the panel only drains while there is none.
+    fleetQueuePeek: bridge.fleetQueuePeek, fleetQueueRemove: bridge.fleetQueueRemove, fleetQueueMove: bridge.fleetQueueMove,
+    fleetQueueTake: bridge.fleetQueueTake, interject: bridge.interject, fleetDrain: bridge.fleetDrain,
+    fleetDrains: () => fleetGridState() !== "none",
     mainRecent: () => [...document.querySelectorAll<HTMLElement>("#thread .msg")].slice(-2).map((m) => ({
       // an assistant's prose is .text > .stream; its siblings are the turn HUD and hidden restart banners, whose
       // button labels would glue into the panel's text ("Restart agentStop command")
@@ -19939,6 +20086,7 @@ function wire(): void {
     openFleet: () => openFleetGrid(),
     focusMain: () => ($("#input") as HTMLTextAreaElement | null)?.focus(),
     openStore: () => openPluginsDrawer("premium"), // P-WORLDS.1 (ADR-0648): "Get" and "Get more worlds"
+    worldUpdates, // P-WORLDS.UPDATE1 (ADR-0685): each purchased world's Update and the Worlds button's dot
     // P-VIZ.APPROVE1 (ADR-0655): the approval pop-out answers a lane like its grid card (fleetAnswer; Auto through the
     // grid's own risk modal) and Main through its chat card (a card already gone: the same engine route the card posts).
     fleetAnswer: bridge.fleetAnswer, fleetAuto: bridge.fleetAuto, autoRiskModal,
@@ -21017,8 +21165,23 @@ function wire(): void {
     const del = t.closest(".sess-del") as HTMLElement | null;
     if (del?.dataset.del) { e.stopPropagation(); confirmDeleteSession(del.dataset.del); return; }
     const s = t.closest(".sess") as HTMLElement | null;
-    if (s?.dataset.sid) void openSession(s.dataset.sid); // P-SWITCH.1: asks first when Main is working
+    if (!s?.dataset.sid) return;
+    const sid = s.dataset.sid;
+    // P-SESSXFER.1 (ADR-0682): an imported session came from a file; opening it hands its turns to the model as
+    // context, so the user says yes first (the import already scanned it, fail-closed).
+    if (s.hasAttribute("data-imported")) {
+      showToast({
+        tone: "warn",
+        title: "Open an imported session?",
+        desc: "It came from a history file, so its content is untrusted. It passed the scanner, but opening it gives its turns to the model as context.",
+        actions: [{ label: "Cancel" }, { label: "Open", run: () => void openSession(sid) }],
+        timeout: 0,
+      });
+      return;
+    }
+    void openSession(sid); // P-SWITCH.1: asks first when Main is working
   });
+  $("#sessHistory")?.addEventListener("click", (e) => openHistoryMenu(e.currentTarget as HTMLElement, () => void renderSessions()));
   // P-SESS-SEARCH.1 (ADR-0515): search box (debounced; Esc clears) and the persisted Spokes toggle.
   const sessSearch = $("#sessSearch") as HTMLInputElement | null;
   sessSearch?.addEventListener("input", () => onSessSearchInput(sessSearch.value));
@@ -21152,6 +21315,7 @@ const palette = createPalette(() => {
   const acts: Action[] = [
     { id: "cfg", title: "Choose model · mode · thinking…", icon: "spark", hint: "config", run: () => openConfigPopover($("#modelBadge")!) },
     { id: "prov", title: "Connect a provider…", icon: "expand", hint: "providers", run: () => openProviderHub() }, // P-PROV.2: Provider Hub
+    { id: "docs", title: "Help: open the documentation", icon: "info", hint: "docs.lucid-agents.com", run: () => void openAuthUrl(docsUrl()) }, // P-DOCS.2 (ADR-0681)
     { id: "sec", title: "Open Security panel", icon: "shield", hint: "panel", run: () => focusInspector("security") },
     { id: "mem", title: "Open Memory & context panel", icon: "savings", hint: "panel", run: () => focusInspector("memory") },
     { id: "mkt", title: "Open Plugins", icon: "plugins", hint: "drawer", run: () => openPluginsDrawer() }, // P-PLUGINS.1 (ADR-0461)
@@ -21181,7 +21345,7 @@ const palette = createPalette(() => {
   // P-IDE.2: bundled skills + /task proforma, then project (omp-native) skills.
   acts.push({ id: "task", title: "/task - delegate to subagents", icon: "bolt", hint: "proforma", run: () => insertTaskProforma() });
   for (const s of installedSkills(!!state.buildInfo?.creatorBuild)) acts.push({ id: "bskill:" + s.command, title: `Skill: ${s.name}`, icon: "bolt", hint: s.command === state.activeSkill?.command ? "active" : s.description.slice(0, 24), run: () => void activateBundledSkill(s.command) });
-  for (const s of state.skills) acts.push({ id: "skill:" + s.name, title: `Project skill: ${s.name}`, icon: "bolt", hint: (s.description ?? "").slice(0, 26), run: () => useSkill(s.name) });
+  for (const s of enabledNativeSkills()) acts.push({ id: "skill:" + s.name, title: `Project skill: ${s.name}`, icon: "bolt", hint: (s.description ?? "").slice(0, 26), run: () => useSkill(s.name) });
   return acts;
 });
 
@@ -22659,10 +22823,17 @@ onNetChange(() => {
 // P-KGMARKET.4 (ADR-0206): register the entitlement provider for this build (firebase / dev stub / off) and
 // listen for the lucid://auth deep link the OS forwards after hosted sign-in. A plain public build has no
 // config → "off" → the fail-closed nullProvider, so nothing here changes the storefront's behavior.
-initMarket(readMarketBootConfig());
+// P-MARKET.AUTH2 (ADR-0684): the sign-in is held by the engine vault (not this origin's localStorage, which a rolled
+// port empties), an older version's localStorage copy moves there once, and it is renewed before it lapses.
+initMarket(readMarketBootConfig(), { custody: engineCustody(bridge), legacy: localAuthStorage() });
+startMarketKeepFresh();
+// Read-only diagnostic for the real-UI proof (demo_p_market_auth_2.mjs): who is signed in, never a token.
+(window as unknown as { __lucidMarketUser?: typeof marketUser }).__lucidMarketUser = marketUser;
 // P-WORLDS.HEAL1: once the store provider is registered, bring back any purchase that went missing or got damaged
 // (the engine's backup restore, then the store) and say so.
 void pluginsFlyout.restorePurchases("auto");
+// P-WORLDS.UPDATE1 (ADR-0685): once the UI has settled, say once which purchased worlds have a new version.
+scheduleWorldUpdateCheck();
 // P-KGBIO.1 (ADR-0454): main ran the launch-time Windows Hello / Touch ID check. Refresh whatever shows the
 // store's state; a cancel is quiet (the passphrase field is still there), any other failure says why.
 bridge.onKgDeviceUnlocked((r) => {
@@ -22675,6 +22846,7 @@ bridge.onKgDeviceUnlocked((r) => {
 try {
   (window as unknown as { lucid?: { onAuthCallback?: (cb: (url: string) => void) => void } }).lucid?.onAuthCallback?.((url) => {
     if (!handleAuthCallback(url)) return;
+    scheduleWorldUpdateCheck(1500); // P-WORLDS.UPDATE1: signed in now, so the purchased worlds can be checked
     if (pluginsFlyout.onSignedIn()) return; // P-PLUGINS.1: a plugin purchase interrupted by sign-in picks up here
     // P-KGMARKET.5 (ADR-0333): finish the purchase the user started, instead of telling them to find the
     // row again. ONE SHOT and time-boxed: this deep link also lands for a LUCID Remote sign-in and for a
@@ -22738,6 +22910,9 @@ void bridge.getSettings().then((s) => { // your saved name → the "You" label o
   }
   if (state.userRole) applyRoleDefault(state.userRole); // returning user lands on their role's surface
   syncImmersiveWithRole(state.userRole); // P-AVATAR.1: a returning lucid-agent boots straight onto the stage
+  // P-WHATSNEW.1 (ADR-0686): decided before Lucid's suggestion is scheduled, so the two never stack. A fresh
+  // install (nothing seen, no role chosen yet) records the version silently.
+  if (s) maybeWhatsNew(s.whatsNewSeen ?? null, !s.whatsNewSeen && !s.role);
   // P-MINI.1 (ADR-0580): a launch that opens on an empty chat counts as a new session; one that is already
   // showing a restored conversation does not.
   if (document.getElementById("chatHint")) noteNewSessionForMini(); else syncMiniLucid();
@@ -22762,6 +22937,9 @@ refresh();
 void bridge.chatBackground().then((c) => { if (c) { state.chatBg = c; applyChatBg(c); } }); // P-APPEAR.1: paint the saved chat background
 void bridge.codeGraphAgent().then((a) => { if (a) state.codeGraphAgent = a.enabled; }); // P-KG-SYM.1: reflect the agent-tool opt-in
 void maybeOnboardPersonal(); // P-IMP.2: first-run nudge + expand Personalization until it's configured
+// P-FIRSTRUN.1 (ADR-0698): a launch on a new port painted from an empty mirror; when the engine's preferences differ,
+// the special theme (lucid.season.*) is painted again from them.
+void uiPrefs.ready.then((changed) => { if (changed) { applyTheme(themePref()); seasonChanged(); } });
 void bridge.auth().then((a) => { if (a) { state.auth = a; renderStatus(); } }); // gate the budget pill (OAuth vs API key) from first paint
 scheduleBudgetPoll(); // provider budget: re-check every 5 min for the current model
 // P-PERF.2 (ADR-0129): battery/visibility-aware polling. Work is SKIPPED while the window is hidden and

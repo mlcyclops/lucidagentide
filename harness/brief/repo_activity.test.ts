@@ -7,9 +7,10 @@
 
 import { test, expect, describe } from "bun:test";
 import {
-  parseRemoteUrl, parseCommits, parsePrJson, buildRepoActivity, clean, renderRepoActivityAnnex,
+  parseRemoteUrl, parseCommits, parsePrJson, buildRepoActivity, clean, renderRepoActivityAnnex, foldActivity,
   type RepoRaw,
 } from "./repo_activity.ts";
+import { buildEngineeringUpdate, renderEngineeringBrief, type EngineeringUpdate } from "./engineering_update.ts";
 
 const US = "\x1f";
 const logLine = (sha: string, author: string, date: string, subject: string) => [sha, author, date, subject].join(US);
@@ -167,5 +168,58 @@ describe("renderRepoActivityAnnex", () => {
     const many = Array.from({ length: 20 }, (_, i) => logLine(`c${i}`, "a", "2026-07-05", `commit ${i}`)).join("\n");
     const md = renderRepoActivityAnnex([buildRepoActivity({ ...rawBase, branchLogs: [{ branch: "main", remote: false, log: many }] })], { perBranch: 5 });
     expect(md).toContain("…and 15 more");
+  });
+});
+
+// P-REPORTS.FIT1 (ADR-0701): what git measured reaches the brief's headline.
+describe("foldActivity", () => {
+  const base: EngineeringUpdate = buildEngineeringUpdate({ label: "widgets" });
+  const prs = JSON.stringify([
+    { number: 41, title: "P-SHARE.RELAY1 (ADR-0700): big relay button", author: { login: "ada" }, state: "MERGED", mergedAt: "2026-11-28T10:00:00Z", updatedAt: "2026-11-29T00:00:00Z" },
+    { number: 40, title: "Fix <script>alert(1)</script> in `report`", author: { login: "bo" }, state: "MERGED", mergedAt: "2026-11-27T10:00:00Z" },
+    { number: 42, title: "Draft: new parser", author: { login: "cy" }, state: "OPEN", updatedAt: "2026-11-28T00:00:00Z" },
+  ]);
+  const commits = [
+    logLine("c3", "Ada", "2026-11-28", "Merge pull request #41 from acme/relay"),
+    logLine("c2", "Ada", "2026-11-28", "relay: centered button"),
+    logLine("c1", "Bo", "2026-11-27", "Merge pull request #40 from acme/fix"),
+    logLine("c0", "Bo", "2026-11-27", "escape report text"),
+  ].join("\n");
+  const raw: RepoRaw = { ...rawBase, branchLogs: [{ branch: "main", remote: false, log: commits }, { branch: "origin/relay", remote: true, log: logLine("c2", "Ada", "2026-11-28", "relay: centered button") }], prJson: prs, prStatus: "ok" };
+
+  test("with PR data: merged PRs ship (dated by merge), open PRs await review, counts are per repo", () => {
+    const u = foldActivity(base, [buildRepoActivity(raw)], 7);
+    expect(u.periodDays).toBe(7);
+    expect(u.activity).toEqual([{ repo: "widgets", commits: 4, branches: 2, prsMerged: 2, prsOpen: 1, prsKnown: true, added: 125, removed: 50, files: 2 }]);
+    expect(u.recentlyShipped.map((i) => [i.title, i.detail])).toEqual([
+      ["P-SHARE.RELAY1 (ADR-0700): big relay button", "pull request #41 merged 2026-11-28"],
+      ["Fix &lt;script&gt;alert(1)&lt;/script&gt; in 'report'", "pull request #40 merged 2026-11-27"],
+    ]);
+    expect([u.upcomingDecisions[0]!.title, u.upcomingDecisions[0]!.detail]).toEqual(["Draft: new parser", "open pull request #42, awaiting review"]);
+    // a plain-language view strips the codes from the title but keeps a readable sentence
+    expect(renderEngineeringBrief(foldActivity(base, [buildRepoActivity({ ...raw, prJson: JSON.stringify([{ number: 9, title: "P-SHARE.RELAY1 (ADR-0700): big relay button", state: "OPEN" }]) })], 7), "manager"))
+      .toContain("- **Big relay button** - open pull request, awaiting review");
+  });
+  test("a PR the repo's own log already describes (same increment or ADR code) is not listed twice", () => {
+    const logged = { ...base, recentlyShipped: [{ title: "P-SHARE.RELAY1 (ADR-0700): the LUCID relay is the setup's main button", source: "PROGRESS.md" }] };
+    const u = foldActivity(logged, [buildRepoActivity(raw)], 7);
+    expect(u.recentlyShipped.map((i) => i.source)).toEqual(["PROGRESS.md", "widgets #40"]);
+  });
+  test("without PR data: the period's non-merge commits ship, and merged PRs are counted from merge commits", () => {
+    const u = foldActivity(base, [buildRepoActivity({ ...raw, prJson: undefined, prStatus: "skipped-off" })], 14);
+    expect(u.activity![0]).toMatchObject({ commits: 4, prsMerged: 2, prsOpen: 0, prsKnown: false });
+    expect(u.recentlyShipped.map((i) => i.title)).toEqual(["relay: centered button", "escape report text"]);
+    expect(renderEngineeringBrief(u, "manager")).toContain("2 pull requests merged (from merge commits)");
+  });
+  test("several repos: each item says where it happened, and an idle repo is reported as idle", () => {
+    const idle = buildRepoActivity({ ...rawBase, label: "docs", branchLogs: [], numstat: "", nameStatus: "", prStatus: "skipped-off" });
+    const u = foldActivity(base, [buildRepoActivity(raw), idle], 7);
+    expect(u.recentlyShipped.every((i) => i.detail!.endsWith(" in widgets"))).toBe(true);
+    expect(renderEngineeringBrief(u, "executive")).toContain("- **docs**: no commits or pull requests in this period.");
+  });
+  test("the annex names the period and carries no em dash", () => {
+    const md = renderRepoActivityAnnex([buildRepoActivity(raw)], { periodDays: 7 });
+    expect(md).toContain("from the last 7 days");
+    expect(md).not.toContain("\u2014");
   });
 });

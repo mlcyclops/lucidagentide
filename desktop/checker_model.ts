@@ -28,6 +28,9 @@ import { isAuxiliaryModel } from "./renderer/model_families.ts"; // ADR-0498: em
 /** A model option as omp reports it in the `model` config (provider-prefixed value + display name). */
 export interface ModelOption { value: string; name?: string; description?: string }
 
+/** A refused route always carries a reason; callers narrow on ok before using the model. */
+export type ModelResolution = { ok: true; model?: string; error?: never } | { ok: false; error: string; model?: never };
+
 /** No enclave providers: the fail-closed default (only AskSage-routed models pass under lockdown). */
 const NO_ENCLAVE: ReadonlySet<string> = new Set();
 
@@ -37,7 +40,7 @@ const NO_ENCLAVE: ReadonlySet<string> = new Set();
  *  lockdown_route.ts), else pick the first routable option from the accessible list. Lock on but NOTHING
  *  routable → { ok:false } so the caller BLOCKS the turn rather than silently routing to a direct provider.
  *  The enclave set is passed in (never read from settings here) so this stays pure + unit-tested. */
-export function resolveLockdownModel(locked: boolean, current: string, optionValues: string[], enclaveProviders: ReadonlySet<string> = NO_ENCLAVE): { ok: boolean; model?: string; error?: string } {
+export function resolveLockdownModel(locked: boolean, current: string, optionValues: string[], enclaveProviders: ReadonlySet<string> = NO_ENCLAVE): ModelResolution {
   if (!locked) return { ok: true, model: current };
   if (isLockdownRoutable(current, enclaveProviders)) return { ok: true, model: current };
   const first = optionValues.find((v) => isLockdownRoutable(v, enclaveProviders));
@@ -52,7 +55,7 @@ export function resolveLockdownModel(locked: boolean, current: string, optionVal
  *  so the caller BLOCKS the turn rather than routing to a denied provider. Unmanaged + unlocked ->
  *  the current model stands. `enclaveProviders` widens the lock exactly as in resolveLockdownModel.
  *  Pure + unit-tested. */
-export function resolveGovernedModel(locked: boolean, models: ManagedModels | undefined, current: string, optionValues: string[], enclaveProviders: ReadonlySet<string> = NO_ENCLAVE): { ok: boolean; model?: string; error?: string } {
+export function resolveGovernedModel(locked: boolean, models: ManagedModels | undefined, current: string, optionValues: string[], enclaveProviders: ReadonlySet<string> = NO_ENCLAVE): ModelResolution {
 	const lock = resolveLockdownModel(locked, current, optionValues, enclaveProviders);
 	if (!lock.ok) return lock;
 	const resolved = lock.model ?? current;

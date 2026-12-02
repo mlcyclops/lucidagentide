@@ -457,6 +457,17 @@ export function setSkillEnabled(key: string, trust: TrustLabel, enabled: boolean
   } catch { /* ignore — a storage failure just means no persisted override */ }
   return effectiveEnabled(enabledOverrides()[key], trust);
 }
+let syncedNativeOverrides: string | null = null;
+/** Persist renderer-native overrides before loading a directory or sending a turn. A failed save blocks
+ * the action rather than pretending a locally disabled native skill stopped loading in omp. */
+export async function syncNativeSkillOverrides(save: (overrides: Record<string, boolean>) => Promise<void>): Promise<void> {
+  const overrides = Object.fromEntries(Object.entries(enabledOverrides()).filter(([key]) => key.startsWith("builtin:")));
+  const signature = JSON.stringify(overrides);
+  if (signature === syncedNativeOverrides) return;
+  await save(overrides);
+  syncedNativeOverrides = signature;
+}
+
 /** Whether a skill (identified by its governance key + trust) is active — the ONE decision the delivery
  *  path and the picker share. Reads the local override and defers to skills_gov.effectiveEnabled. */
 export function isSkillEnabled(key: string, trust: TrustLabel): boolean {

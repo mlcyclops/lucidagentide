@@ -128,7 +128,7 @@ describe("collectRepoActivity reach-out audit (offline wiring)", () => {
     const emit = (e: SecurityEventInput) => { rec.push(e); };
 
     // fetch ON, prs OFF → exactly one report_fetch (allow, ok), no PR event (gh never ran).
-    await collectRepoActivity([{ path: work, fetch: true, prs: false }], { fetch: true, prs: false, window: 5 }, emit);
+    await collectRepoActivity([{ path: work, fetch: true, prs: false }], { fetch: true, prs: false, sinceDays: 7 }, emit);
     const fetches = rec.filter((e) => e.type === "report_fetch");
     expect(fetches.length).toBe(1);
     expect(fetches[0]!.category).toBe("egress");
@@ -138,7 +138,43 @@ describe("collectRepoActivity reach-out audit (offline wiring)", () => {
 
     // fetch OFF, prs OFF → no reach-out happened → no events.
     rec.length = 0;
-    await collectRepoActivity([{ path: work, fetch: false, prs: false }], { fetch: false, prs: false, window: 5 }, emit);
+    await collectRepoActivity([{ path: work, fetch: false, prs: false }], { fetch: false, prs: false, sinceDays: 7 }, emit);
     expect(rec.length).toBe(0);
+  });
+});
+
+// ── P-REPORTS.FIT1 (ADR-0701): the period is days, not "the last N commits" ───────────────────────────
+describe("collectRepoActivity report period (real git history, offline)", () => {
+  test.skipIf(!gitAvailable)("7, 14 and 30 days count exactly the commits, lines and files committed in them", async () => {
+    const work = mkdtempSync(join(homedir(), ".lucid-fit1-")); cleanup.push(work);
+    git(work, "init", "-q", "-b", "main");
+    git(work, "config", "user.email", "t@t.test");
+    git(work, "config", "user.name", "Test");
+    const commitAt = (daysAgo: number, file: string, lines: number, msg: string) => {
+      writeFileSync(join(work, file), Array.from({ length: lines }, (_, i) => `line ${i}`).join("\n") + "\n");
+      git(work, "add", "-A");
+      const when = new Date(Date.now() - daysAgo * 86_400_000).toISOString();
+      Bun.spawnSync(["git", "commit", "-q", "-m", msg], { cwd: work, stdout: "pipe", stderr: "pipe", env: { ...process.env, GIT_CONFIG_NOSYSTEM: "1", GIT_AUTHOR_DATE: when, GIT_COMMITTER_DATE: when } });
+    };
+    commitAt(40, "old.txt", 100, "forty days ago");
+    commitAt(20, "mid.txt", 30, "twenty days ago");
+    commitAt(2, "new.txt", 7, "two days ago");
+    commitAt(0, "today.txt", 3, "today");
+    git(work, "checkout", "-q", "-b", "feature");
+    commitAt(1, "feat.txt", 5, "on a feature branch");
+    git(work, "checkout", "-q", "main");
+
+    const run = async (sinceDays: number) => (await collectRepoActivity([{ path: work, fetch: false, prs: false }], { fetch: false, prs: false, sinceDays }, () => {}))[0]!;
+    const week = await run(7);
+    expect(week.totals.commits).toBe(3); // two days ago + today on main, plus the feature branch's commit
+    expect(week.branches.map((b) => b.branch).sort()).toEqual(["feature", "main"]);
+    expect(week.branches.find((b) => b.branch === "main")!.commits.map((c) => c.subject)).toEqual(["today", "two days ago"]);
+    expect([week.totals.added, week.totals.files]).toEqual([10, 2]); // main's diff over the period: new.txt + today.txt
+    const fortnight = await run(14);
+    expect(fortnight.totals.commits).toBe(3);
+    const month = await run(30);
+    expect(month.totals.commits).toBe(4);
+    expect([month.totals.added, month.totals.files]).toEqual([40, 3]);
+    expect((await run(5 as number)).totals.commits).toBe(3); // an unknown period reads as the default, 7
   });
 });
