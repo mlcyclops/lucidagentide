@@ -824,9 +824,11 @@ impl State {
         Some(plan)
     }
 
-    /// SC-1c 10.2: a health check is due (every HEALTH_EVERY, one at a time): the media server to check.
+    /// SC-1c 10.2: a health check is due (every HEALTH_EVERY, one at a time): the media server to check. Only a
+    /// relay.json `sfu_url` is probed: SC-1b media nodes are kept by their agents' reports (HEALTH_STALE), and a relay
+    /// with pools and no `sfu_url` has no address to probe (checking one would mark every pool `down`).
     pub(super) fn sfu_health_due(&mut self, now: f64) -> Option<Arc<Cfg>> {
-        let cfg = self.sfu.cfg.clone()?;
+        let cfg = self.sfu.cfg.clone().filter(|c| !c.url.is_empty())?;
         if self.sfu.health_running || now < self.sfu.health_next {
             return None;
         }
@@ -1492,6 +1494,9 @@ mod tests {
             st.nodes.test_media("nd-a", "default", &format!("ws://127.0.0.1:{pa}"), 500.0);
             st.nodes.test_media("nd-b", "default", &format!("ws://127.0.0.1:{pb}"), 10.0);
             st.nodes.test_media("nd-far", "eu-west", "wss://far.acme.test", 0.0);
+            // no `sfu_url` to probe: the pool stays `ok` (the lab run on VM 250 saw it go `down` and refuse large calls)
+            assert!(st.sfu_health_due(pj::now()).is_none());
+            assert_eq!(st.sfu_health(), "ok");
         }
         let large = body(serde_json::json!({"large": true, "e2ee": true, "caps": ["peer_identity"]}));
         let (ann, ben) = (seat("ann@x", "aaaaaaaaaaaaaaaa"), seat("ben@x", "bbbbbbbbbbbbbbbb"));
