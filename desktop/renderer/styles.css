@@ -6440,7 +6440,7 @@ td.row-act .btn-mini{padding:3px 8px;font-size:10.5px}
 /* P-FLEET.L8: the card the MAIN composer is attached to. The accent ring is the same one the composer
    badge wears, so the two ends of the attachment read as one thing. */
 .fleet-card.promoted{border-color:var(--accent);box-shadow:0 0 0 1px color-mix(in srgb,var(--accent) 40%,transparent),0 8px 24px -12px rgb(var(--accent-rgb) / .5)}
-.fleet-promote{color:var(--txt-3)}
+.fleet-promote{color:var(--txt-2)}
 .fleet-promote:hover{color:var(--accent)}
 .fleet-card.promoted .fleet-promote{color:var(--accent)}
 /* P-FLEET.L10: the close button is stop-then-dismiss. Once the lane is stopped the next click FORGETS
@@ -6478,8 +6478,25 @@ td.row-act .btn-mini{padding:3px 8px;font-size:10.5px}
   overflow:hidden;text-overflow:ellipsis;cursor:pointer}
 .fleet-model:focus{outline:none;border-color:var(--accent)}
 .fleet-card-btn{display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;flex:none;
-  border-radius:6px;color:var(--txt-3);background:transparent;border:0;cursor:pointer}
+  border-radius:6px;color:var(--txt-2);background:transparent;border:0;cursor:pointer}
 .fleet-card-btn:hover{background:var(--bg-0);color:var(--txt)}
+/* the agent card's header, bigger and readable by default (the owner found it too small and greyed out until
+   hovered): the name, the folder chip and the model larger; the header's buttons 26px with 15px glyphs at full
+   text color on a faint plate (every other card button now rests at the secondary text color, not the muted one) */
+.fleet-card-head{gap:7px;padding:8px 10px}
+.fleet-card-head .fleet-led{width:9px;height:9px}
+.fleet-card-head .fleet-grip{width:10px;height:16px}
+.fleet-card-head .fleet-lane-name{font-size:13.5px}
+.fleet-card-head .fleet-cwd-chip{font-size:10.5px;padding:2px 6px;max-width:110px}
+.fleet-card-head .fleet-model{height:26px;font-size:11.5px;padding:0 4px}
+.fleet-card-head .fleet-grp-chip{font-size:10.5px;color:var(--txt-3);padding:2px 5px}
+.fleet-card-head .fleet-card-btn{width:26px;height:26px;border-radius:7px;color:var(--txt);background:rgb(255 255 255 / .05);border:1px solid var(--line-soft)}
+.fleet-card-head .fleet-card-btn:hover{background:var(--bg-0);border-color:var(--line)}
+/* the state colors, at the header's specificity */
+.fleet-card.promoted .fleet-card-head .fleet-promote,.fleet-card-head .fleet-promote:hover{color:var(--accent)}
+.fleet-card-head .fleet-auto-btn.auto-on{color:var(--amber)}
+.fleet-card-head .fleet-dismiss[data-gone="1"]{color:var(--red)}
+.fleet-card-head .fleet-card-btn svg{width:15px;height:15px}
 .fleet-card-main{display:flex;flex-direction:column;min-height:0;flex:1}
 /* P-FLEET.L7/L9: `user-select:text` is load-bearing, not cosmetic. The card header is a drag surface and
    a dragging ancestor kills selection inside it, so the transcript re-grants it explicitly - that plus
@@ -8333,11 +8350,10 @@ td.row-act .btn-mini{padding:3px 8px;font-size:10.5px}
 .fleet-group-head.fleet-repo-head{border-bottom-color:hsl(var(--repo-hue,220) 60% 55% / .45)}
 .fleet-group-head.fleet-repo-head .spoke-repo-tag{font-size:10.5px;color:hsl(var(--repo-hue,220) 75% 72%)}
 
-/* P-FLEET.L17: the grid card header is now a takeover surface too (click = the orbit's spoke click;
-   the grip alone keeps the reorder gesture). The pointer cursor says so; controls override it. */
-.fleet-card[data-lane] .fleet-card-head{cursor:pointer}
+/* P-FLEET.HEAD3 (ADR-0647): a header click no longer takes the agent over, so the header reads as what it is,
+   a drag surface (grab), not a link; its controls keep the pointer. */
+.fleet-card[data-lane] .fleet-card-head{cursor:grab}
 .fleet-card[data-lane] .fleet-card-head button,.fleet-card[data-lane] .fleet-card-head select{cursor:pointer}
-.fleet-card[data-lane] .fleet-card-head:hover .fleet-lane-name{color:var(--accent-2)}
 
 /* ── P-FLEET.L18: lane groups on the grid + the default-view pin ─────────────────────────────────── */
 /* A group divider spans the whole grid row. Presentation only: collapsing hides cards, never lanes. */
