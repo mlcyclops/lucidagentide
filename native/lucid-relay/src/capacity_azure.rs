@@ -461,7 +461,14 @@ pub(crate) fn pkcs7_signed(der: &[u8], detached: Option<&[u8]>, known: &[Cert]) 
     let si = parts(signer.value)?;
     // version, sid, digestAlgorithm, [0] signedAttrs?, signatureAlgorithm, signature, [1] unsignedAttrs?
     let sid = si.get(1)?;
-    let digest_oid = si.get(2).and_then(alg_oid)?;
+    let named_digest = si.get(2).and_then(alg_oid)?;
+    // Azure's IMDS names the digest with the signature algorithm (sha256WithRSAEncryption); its hash is the digest.
+    let digest_oid: &[u8] = match named_digest.as_slice() {
+        OID_RSA_SHA256 | OID_ECDSA_SHA256 => OID_SHA256,
+        OID_RSA_SHA384 | OID_ECDSA_SHA384 => OID_SHA384,
+        OID_RSA_SHA512 => OID_SHA512,
+        other => other,
+    };
     let (attrs, rest) = match si.get(3) {
         Some(p) if p.tag == 0xa0 => (Some(p), &si[4..]),
         _ => (None, si.get(3..).unwrap_or_default()),
@@ -486,7 +493,7 @@ pub(crate) fn pkcs7_signed(der: &[u8], detached: Option<&[u8]>, known: &[Cert]) 
                 let (oid, values) = (ap.first()?.value, ap.get(1)?);
                 let value = one(values.value)?;
                 if oid == OID_MESSAGE_DIGEST {
-                    if value.tag != 0x04 || Some(value.value.to_vec()) != digest(&digest_oid, &content) {
+                    if value.tag != 0x04 || Some(value.value.to_vec()) != digest(digest_oid, &content) {
                         return None;
                     }
                     has_digest = true;
@@ -504,7 +511,7 @@ pub(crate) fn pkcs7_signed(der: &[u8], detached: Option<&[u8]>, known: &[Cert]) 
         }
         None => content.clone(),
     };
-    signature_ok(&leaf.spki, &digest_oid, &sig_oid, &signed_data, sig).then_some((content, leaf, certs))
+    signature_ok(&leaf.spki, digest_oid, &sig_oid, &signed_data, sig).then_some((content, leaf, certs))
 }
 
 /// The signed content of a PKCS #7 SignedData whose one signer chains to `trust` and is the IMDS signing name.
@@ -624,21 +631,26 @@ pub(crate) mod tests {
     /// A PKCS #7 SignedData (DER) over `content` with signed attributes, signed by `key` with `cert` named as the
     /// signer; `cert` carried in it when `embed`, `content` carried when `attached`.
     pub(crate) fn signed_data(content: &[u8], key: &Key, cert: &[u8], embed: bool, attached: bool) -> Vec<u8> {
+        signed_data_as(content, &|d| key.sign(d), cert, &t(0x30, &t(0x06, OID_SHA256)), &t(0x30, &t(0x06, OID_ECDSA_SHA256)), embed, attached)
+    }
+
+    /// `signed_data` signed by `sign` (over the SHA-256 message digest attribute), the SignerInfo naming `digest_alg`
+    /// and `sig_alg` (DER AlgorithmIdentifiers) and the SignedData's digestAlgorithms listing `digest_alg`.
+    fn signed_data_as(content: &[u8], sign: &dyn Fn(&[u8]) -> Vec<u8>, cert: &[u8], digest_alg: &[u8], sig_alg: &[u8], embed: bool, attached: bool) -> Vec<u8> {
         let c = Cert::from_der(cert).unwrap();
-        let sha256 = t(0x30, &t(0x06, OID_SHA256));
         let digest = aws_lc_rs::digest::digest(&aws_lc_rs::digest::SHA256, content);
         let attrs = [t(0x30, &[t(0x06, OID_CONTENT_TYPE), t(0x31, &t(0x06, OID_DATA))].concat()), t(0x30, &[t(0x06, OID_MESSAGE_DIGEST), t(0x31, &t(0x04, digest.as_ref()))].concat())].concat();
-        let sig = key.sign(&t(0x31, &attrs));
+        let sig = sign(&t(0x31, &attrs));
         // the serial's INTEGER: Cert keeps it as hex without leading zeros
         let even = if c.serial.len() % 2 == 1 { format!("0{}", c.serial) } else { c.serial.clone() };
         let mut sbytes = crate::fleet_wire::unhex(&even).unwrap();
         if sbytes[0] & 0x80 != 0 {
             sbytes.insert(0, 0);
         }
-        let signer_info = t(0x30, &[t(0x02, &[1]), t(0x30, &[c.issuer.clone(), t(0x02, &sbytes)].concat()), sha256.clone(), t(0xa0, &attrs), t(0x30, &t(0x06, OID_ECDSA_SHA256)), t(0x04, &sig)].concat());
+        let signer_info = t(0x30, &[t(0x02, &[1]), t(0x30, &[c.issuer.clone(), t(0x02, &sbytes)].concat()), digest_alg.to_vec(), t(0xa0, &attrs), sig_alg.to_vec(), t(0x04, &sig)].concat());
         let encap = if attached { t(0x30, &[t(0x06, OID_DATA), t(0xa0, &t(0x04, content))].concat()) } else { t(0x30, &t(0x06, OID_DATA)) };
         let certs = if embed { t(0xa0, cert) } else { Vec::new() };
-        let signed = t(0x30, &[t(0x02, &[1]), t(0x31, &sha256), encap, certs, t(0x31, &signer_info)].concat());
+        let signed = t(0x30, &[t(0x02, &[1]), t(0x31, digest_alg), encap, certs, t(0x31, &signer_info)].concat());
         t(0x30, &[t(0x06, OID_SIGNED_DATA), t(0xa0, &signed)].concat())
     }
 
@@ -681,6 +693,31 @@ pub(crate) mod tests {
         assert_eq!(verify_document(&good, "0123456789", &root_only, now), Err(NOT_AZURE.into()));
         assert!(Trust::from_pem(az.issuing.pem().as_bytes()).is_err(), "attest_ca needs the root");
         assert_eq!(imds_time("11/30/20 21:19:24 -0000"), Some(1_606_771_164));
+    }
+
+    /// The layout of a real IMDS document (SC-1d Azure run): an RSA signer whose SignerInfo names its digest
+    /// algorithm with the signature OID sha256WithRSAEncryption (NULL parameters), signatureAlgorithm rsaEncryption.
+    #[test]
+    fn a_document_in_azures_real_layout_verifies() {
+        let now = crate::meet_json::now() as i64;
+        let az = AzureCa::new();
+        let trust = az.trust();
+        let rsa = crate::fleet_x509::RsaKey::generate_3072().unwrap();
+        let leaf = az.issuing.leaf_spki(&[0x31, 0x0a], IMDS_NAME, None, &[], &rsa.spki(), false, now - 3600, now + 90 * 86_400);
+        let content = serde_json::to_vec(&doc("0123456789", VM, SUB, now)).unwrap();
+        let alg = |oid: &[u8]| t(0x30, &[t(0x06, oid), t(0x05, &[])].concat());
+        let sign = |d: &[u8]| rsa.sign(d).unwrap();
+        let ok = Ok(Attested { vm_id: VM.into(), subscription: SUB.into() });
+        for sig_alg in [OID_RSA, OID_RSA_SHA256] {
+            let real = signed_data_as(&content, &sign, &leaf, &alg(OID_RSA_SHA256), &alg(sig_alg), true, true);
+            assert_eq!(verify_document(&crate::meet_json::b64(&real), "0123456789", &trust, now), ok);
+        }
+        // the plain SHA-256 OID with the same RSA signer
+        let plain = signed_data_as(&content, &sign, &leaf, &alg(OID_SHA256), &alg(OID_RSA), true, true);
+        assert_eq!(verify_document(&crate::meet_json::b64(&plain), "0123456789", &trust, now), ok);
+        // a digest algorithm naming another hash than the message digest's is still refused
+        let other = signed_data_as(&content, &sign, &leaf, &alg(OID_RSA_SHA384), &alg(OID_RSA), true, true);
+        assert_eq!(verify_document(&crate::meet_json::b64(&other), "0123456789", &trust, now), Err(NOT_AZURE.into()));
     }
 
     /// A fake ARM: canned answers in order, every request recorded.

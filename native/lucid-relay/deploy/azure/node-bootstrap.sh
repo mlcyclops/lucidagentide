@@ -64,7 +64,7 @@ if ! [[ $public =~ $ipv4_re ]]; then
 		local t
 		t=$(token "$arm") || return 1
 		curl -sS --fail --proto =https --max-time 30 -H "Authorization: Bearer $t" \
-			"${arm}subscriptions/$sub/resourceGroups/$rg/providers/Microsoft.Compute/virtualMachineScaleSets/$ss/publicIPAddresses?api-version=2024-05-01" >"$work/pips.json" || return 1
+			"${arm}subscriptions/$sub/resourceGroups/$rg/providers/Microsoft.Compute/virtualMachineScaleSets/$ss/publicIPAddresses?api-version=2024-07-01" >"$work/pips.json" || return 1
 		public=$(jq -r --arg m "/virtualmachines/$instance/" \
 			'[.value[] | select((.properties.ipConfiguration.id // "" | ascii_downcase) | contains($m)) | .properties.ipAddress // empty][0] // empty' "$work/pips.json")
 		[[ $public =~ $ipv4_re ]]

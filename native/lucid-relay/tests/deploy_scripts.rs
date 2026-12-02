@@ -703,11 +703,12 @@ const NODE_CODE: &str = "lj1-0123456789abcdef0123456789abcdef";
 const RELAY_NODES: &str = "https://relay.example.org:8445";
 
 /// A stub host for the node roles: `curl` answers the nodes port's join with `answer.json` (status in `status`, 200
-/// without), its nonce with `nonce.json` (status in `nonce-status`), the Azure IMDS attested document with
-/// `attested.json`, EC2's IMDSv2 (session token, `aws-document.json`, `aws-rsa2048`, the instance profile `lucid-node`
-/// and `aws-credentials.json`) and the Compute Engine identity token with `gcp-identity.jwt`, and keeps each body it
-/// sent to the nodes port in `sent-join` and `sent-nonce`; a pinned LiveKit is already installed, and a TLS pair and a
-/// CA file lie in the stub folder. None (with a note) without jq or openssl.
+/// without; before that one line `<status> <body>` of `join-busy` a join, first line first), its nonce with
+/// `nonce.json` (status in `nonce-status`), the Azure IMDS attested document with `attested.json`, EC2's IMDSv2
+/// (session token, `aws-document.json`, `aws-rsa2048`, the instance profile `lucid-node` and `aws-credentials.json`)
+/// and the Compute Engine identity token with `gcp-identity.jwt`, and keeps each body it sent to the nodes port in
+/// `sent-join` and `sent-nonce`; `sleep` only logs; a pinned LiveKit is already installed, and a TLS pair and a CA
+/// file lie in the stub folder. None (with a note) without jq or openssl.
 fn node_host() -> Option<Host> {
     let h = Host::new(true)?;
     if which("jq").is_none() || which("openssl").is_none() {
@@ -717,10 +718,13 @@ fn node_host() -> Option<Host> {
     let curl = h.stubs.join("curl");
     std::fs::write(
         &curl,
-        "#!/bin/bash\necho \"curl $*\" >>\"$STUB_LOG\"\nout=\"\"; url=\"\"; data=\"\"\nwhile [ $# -gt 0 ]; do case \"$1\" in -o) out=$2; shift ;; --data-binary) data=$2; shift ;; https://*|http://*) url=$1 ;; esac; shift; done\ncase \"$url\" in\n*/v1/nodes/join|*/v1/nodes/nonce) case \"$data\" in @-) ;; @*) cp \"${data#@}\" \"$STUB_DIR/sent-$(basename \"$url\")\" ;; esac ;;\nesac\ncase \"$url\" in\n*/v1/nodes/join) cp \"$STUB_DIR/answer.json\" \"$out\"; cat \"$STUB_DIR/status\" 2>/dev/null || printf 200 ;;\n*/v1/nodes/nonce) cp \"$STUB_DIR/nonce.json\" \"$out\"; cat \"$STUB_DIR/nonce-status\" 2>/dev/null || printf 200 ;;\nhttp://169.254.169.254/metadata/attested/document*) cp \"$STUB_DIR/attested.json\" \"$out\"; printf 200 ;;\nhttp://169.254.169.254/latest/api/token) printf imds-session-token >\"$out\"; printf 200 ;;\nhttp://169.254.169.254/latest/dynamic/instance-identity/document) cp \"$STUB_DIR/aws-document.json\" \"$out\"; printf 200 ;;\nhttp://169.254.169.254/latest/dynamic/instance-identity/rsa2048) cp \"$STUB_DIR/aws-rsa2048\" \"$out\"; printf 200 ;;\nhttp://169.254.169.254/latest/meta-data/iam/security-credentials/) printf 'lucid-node\\n' >\"$out\"; printf 200 ;;\nhttp://169.254.169.254/latest/meta-data/iam/security-credentials/lucid-node) cp \"$STUB_DIR/aws-credentials.json\" \"$out\"; printf 200 ;;\nhttp://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/identity) cp \"$STUB_DIR/gcp-identity.jwt\" \"$out\"; printf 200 ;;\n*) exit 7 ;;\nesac\n",
+        "#!/bin/bash\necho \"curl $*\" >>\"$STUB_LOG\"\nout=\"\"; url=\"\"; data=\"\"\nwhile [ $# -gt 0 ]; do case \"$1\" in -o) out=$2; shift ;; --data-binary) data=$2; shift ;; https://*|http://*) url=$1 ;; esac; shift; done\ncase \"$url\" in\n*/v1/nodes/join|*/v1/nodes/nonce) case \"$data\" in @-) ;; @*) cp \"${data#@}\" \"$STUB_DIR/sent-$(basename \"$url\")\" ;; esac ;;\nesac\ncase \"$url\" in\n*/v1/nodes/join) if [ -s \"$STUB_DIR/join-busy\" ]; then l=$(head -n 1 \"$STUB_DIR/join-busy\"); sed -i 1d \"$STUB_DIR/join-busy\"; printf '%s' \"${l#* }\" >\"$out\"; printf '%s' \"${l%% *}\"; else cp \"$STUB_DIR/answer.json\" \"$out\"; cat \"$STUB_DIR/status\" 2>/dev/null || printf 200; fi ;;\n*/v1/nodes/nonce) cp \"$STUB_DIR/nonce.json\" \"$out\"; cat \"$STUB_DIR/nonce-status\" 2>/dev/null || printf 200 ;;\nhttp://169.254.169.254/metadata/attested/document*) cp \"$STUB_DIR/attested.json\" \"$out\"; printf 200 ;;\nhttp://169.254.169.254/latest/api/token) printf imds-session-token >\"$out\"; printf 200 ;;\nhttp://169.254.169.254/latest/dynamic/instance-identity/document) cp \"$STUB_DIR/aws-document.json\" \"$out\"; printf 200 ;;\nhttp://169.254.169.254/latest/dynamic/instance-identity/rsa2048) cp \"$STUB_DIR/aws-rsa2048\" \"$out\"; printf 200 ;;\nhttp://169.254.169.254/latest/meta-data/iam/security-credentials/) printf 'lucid-node\\n' >\"$out\"; printf 200 ;;\nhttp://169.254.169.254/latest/meta-data/iam/security-credentials/lucid-node) cp \"$STUB_DIR/aws-credentials.json\" \"$out\"; printf 200 ;;\nhttp://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/identity) cp \"$STUB_DIR/gcp-identity.jwt\" \"$out\"; printf 200 ;;\n*) exit 7 ;;\nesac\n",
     )
     .unwrap();
     chmod_x(&curl);
+    let sleep = h.stubs.join("sleep");
+    std::fs::write(&sleep, "#!/bin/bash\necho \"sleep $*\" >>\"$STUB_LOG\"\n").unwrap();
+    chmod_x(&sleep);
     std::fs::create_dir_all(h.root.join("usr/local/bin")).unwrap();
     let lk = h.root.join("usr/local/bin/livekit-server");
     std::fs::write(&lk, "#!/bin/bash\necho 'livekit-server version 1.13.11'\n").unwrap();
@@ -764,6 +768,14 @@ fn meet_linux_media_node_joins_its_region_and_runs_livekit_with_the_agent() {
     }
     assert!(h.file("/etc/systemd/system/livekit.service").contains("Restart=on-failure"));
     assert!(h.file("/etc/caddy/Caddyfile").contains("media1.example.org:7443 {"));
+    // Caddy runs as caddy: its certificate folder is root:caddy 0750 though the installer runs under umask 077
+    assert!(log.contains(&format!("chown root:caddy {}/etc/caddy/lucid-sfu\n", h.root.display())), "{log}");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(h.root.join("etc/caddy/lucid-sfu")).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o750, "the Caddy certificate folder");
+    }
     let node: serde_json::Value = serde_json::from_str(&h.file("/etc/lucid-node/node.json")).unwrap();
     assert_eq!(node, serde_json::json!({"relay": RELAY_NODES, "role": "media", "region": "us-east", "node": "nd-0a1b2c3d4e5f", "service": "livekit", "control": "systemd"}));
     assert!(h.file("/etc/lucid-node/node.crt").contains("NODE") && h.has("/etc/lucid-node/node.key"));
@@ -822,7 +834,7 @@ fn meet_linux_media_node_joins_by_azure_attestation() {
     node_answer(&h, "media");
     // the region's managed Redis takes TLS only (SC-1d P26)
     let mut answer: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(h.dir.join("answer.json")).unwrap()).unwrap();
-    answer["media"]["redis"] = serde_json::json!({"address": "lucid-us-east.redis.cache.windows.net:6380", "password": "pw1", "tls": true});
+    answer["media"]["redis"] = serde_json::json!({"address": "lucid-us-east-redis-abc.eastus.redis.azure.net:10000", "password": "pw1", "tls": true});
     std::fs::write(h.dir.join("answer.json"), answer.to_string()).unwrap();
     std::fs::write(h.dir.join("nonce.json"), r#"{"ok": true, "nonce": "0123456789", "expires": 1764547500}"#).unwrap();
     std::fs::write(h.dir.join("attested.json"), r#"{"encoding": "pkcs7", "signature": "MIAGCSqGSIb3DQEHAqCAMIAC+/9="}"#).unwrap();
@@ -830,8 +842,15 @@ fn meet_linux_media_node_joins_by_azure_attestation() {
     let base = ["--role", "media", "--region", "us-east", "--host", "media1.example.org", "--external-ip", "198.51.100.9/10.1.0.4", "--tls-cert", &tls_crt, "--tls-key", &tls_key];
     let mut args: Vec<&str> = base.to_vec();
     args.extend(["--attest", "azure", "--relay", RELAY_NODES, "--ca", &ca]);
+    // the relay refuses for now only (Azure shows the instance updating; the cloud did not answer): asked again with a
+    // new nonce each time
+    std::fs::write(h.dir.join("join-busy"), "403 {\"error\": \"this instance is not running\"}\n503 {\"error\": \"the instance cannot be looked up in Azure (timeout); try again\"}\n").unwrap();
     let (rc, out, log) = h.run(&empty_header(), MEET_LINUX, &args);
     assert_eq!(rc, 0, "{out}\n{log}");
+    let count = |log: &str, what: &str| log.lines().filter(|l| l.contains(what)).count();
+    assert_eq!((count(&log, "/v1/nodes/nonce"), count(&log, "/metadata/attested/document"), count(&log, "/v1/nodes/join"), count(&log, "sleep 15")), (3, 3, 3, 2), "{log}");
+    assert!(out.contains("The relay did not take this node yet (HTTP 403): this instance is not running. Trying again in 15 s (try 1 of 10)."), "{out}");
+    assert!(out.contains("The relay did not take this node yet (HTTP 503): the instance cannot be looked up in Azure (timeout); try again. Trying again in 15 s (try 2 of 10)."), "{out}");
     assert!(out.contains("Node nd-0a1b2c3d4e5f joined region us-east as a media node"), "{out}");
     let cacert = format!("--cacert {}/etc/lucid-node/ca.crt", h.root.display());
     let nonce_call = log.lines().find(|l| l.contains("/v1/nodes/nonce")).unwrap();
@@ -852,12 +871,26 @@ fn meet_linux_media_node_joins_by_azure_attestation() {
     assert!(sent["csr_pem"].as_str().unwrap().starts_with("-----BEGIN CERTIFICATE REQUEST-----") && sent.get("code").is_none(), "{sent}");
     // then exactly as after a code join
     let yaml = h.file("/etc/livekit/livekit.yaml");
-    for l in ["  address: lucid-us-east.redis.cache.windows.net:6380\n", "  use_tls: true\n", "  node_ip: 198.51.100.9\n"] {
+    for l in ["  address: lucid-us-east-redis-abc.eastus.redis.azure.net:10000\n", "  use_tls: true\n", "  node_ip: 198.51.100.9\n"] {
         assert!(yaml.contains(l), "{l}: {yaml}");
     }
     let node: serde_json::Value = serde_json::from_str(&h.file("/etc/lucid-node/node.json")).unwrap();
     assert_eq!(node, serde_json::json!({"relay": RELAY_NODES, "role": "media", "region": "us-east", "node": "nd-0a1b2c3d4e5f", "service": "livekit", "control": "systemd"}));
     assert!(log.contains("systemctl enable livekit caddy lucid-node-agent.timer"), "{log}");
+
+    // the retries are bounded: 10 tries, then the refusal stands
+    std::fs::write(h.dir.join("join-busy"), "403 {\"error\": \"this instance is not running\"}\n".repeat(10)).unwrap();
+    let (rc, out, log) = h.run(&empty_header(), MEET_LINUX, &args);
+    assert_eq!(rc, 1);
+    assert_eq!((count(&log, "/v1/nodes/nonce"), count(&log, "/v1/nodes/join"), count(&log, "sleep 15")), (10, 10, 9), "{log}");
+    assert!(out.contains("The relay did not take this node (HTTP 403): this instance is not running. Nothing was started."), "{out}");
+    assert!(!log.contains("systemctl enable"), "{log}");
+    // any other refusal is final at once
+    std::fs::write(h.dir.join("join-busy"), "403 {\"error\": \"this instance has already joined\"}\n").unwrap();
+    let (rc, out, log) = h.run(&empty_header(), MEET_LINUX, &args);
+    assert_eq!(rc, 1);
+    assert_eq!((count(&log, "/v1/nodes/join"), count(&log, "sleep")), (1, 0), "{log}");
+    assert!(out.contains("The relay did not take this node (HTTP 403): this instance has already joined. Nothing was started."), "{out}");
 
     // refusals: --join with --attest, an unknown provider, no relay, a refused nonce; redis and relay take no --attest
     let mut both: Vec<&str> = base.to_vec();
@@ -1007,7 +1040,7 @@ fn docker_media_node_joins_by_azure_attestation() {
     node_answer(&h, "media");
     // the region's managed Redis takes TLS only (SC-1d P26)
     let mut answer: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(h.dir.join("answer.json")).unwrap()).unwrap();
-    answer["media"]["redis"] = serde_json::json!({"address": "lucid-us-east.redis.cache.windows.net:6380", "password": "pw1", "tls": true});
+    answer["media"]["redis"] = serde_json::json!({"address": "lucid-us-east-redis-abc.eastus.redis.azure.net:10000", "password": "pw1", "tls": true});
     std::fs::write(h.dir.join("answer.json"), answer.to_string()).unwrap();
     std::fs::write(h.dir.join("nonce.json"), r#"{"ok": true, "nonce": "0123456789", "expires": 1764547500}"#).unwrap();
     std::fs::write(h.dir.join("attested.json"), r#"{"encoding": "pkcs7", "signature": "MIAGCSqGSIb3DQEHAqCAMIAC+/9="}"#).unwrap();
@@ -1037,7 +1070,7 @@ fn docker_media_node_joins_by_azure_attestation() {
     assert!(sent["csr_pem"].as_str().unwrap().starts_with("-----BEGIN CERTIFICATE REQUEST-----") && sent.get("code").is_none(), "{sent}");
     // then exactly as after a code join
     let yaml = h.file("/opt/lucid-relay-docker/node/media/livekit.yaml");
-    for l in ["  address: lucid-us-east.redis.cache.windows.net:6380\n", "  use_tls: true\n", "  node_ip: 198.51.100.9\n"] {
+    for l in ["  address: lucid-us-east-redis-abc.eastus.redis.azure.net:10000\n", "  use_tls: true\n", "  node_ip: 198.51.100.9\n"] {
         assert!(yaml.contains(l), "{l}: {yaml}");
     }
     let node: serde_json::Value = serde_json::from_str(&h.file("/etc/lucid-node/node.json")).unwrap();

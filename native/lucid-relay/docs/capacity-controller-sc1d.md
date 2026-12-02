@@ -67,7 +67,9 @@ not removed (state, `load`, rooms or allocations, cloud instance) and this relay
   region: a `capacity-denied` alert (bad, mailed) until an admin presses Resume (step-up, `meet.capacity.resume`).
 - Every decision (`capacity.scale-out`, `scale-in`, `remove`, `recommend`, `denied`, `resume`, `failed`) goes to the
   console's audit log (actor `relay`, target `<region>/<role>`) with the signals behind it: average, highest and summed
-  load and the node counts. The last 50 show on the Capacity page; the record is `state_dir/capacity-controller.json`.
+  load in thousandths of a node (`avg_permille`, `max_permille`, `demand_permille`: the audit log takes integers
+  only), the node counts, and for a removal the seconds it drained (`drained_s`). The last 50 show on the Capacity
+  page; the record is `state_dir/capacity-controller.json`.
 - The tick runs on its own thread, started by the console's minute (never two at once), with a 2 min budget for
   provider calls on top of each call's 20 s timeout. The Capacity page and Overview read what the last tick published
   (`as_of`), so they never wait on Azure; Resume and a new policy start a tick at once.
@@ -89,8 +91,8 @@ not removed (state, `load`, rooms or allocations, cloud instance) and this relay
 - `attest_ca` holds the root and the issuing CAs of the IMDS signing certificate (`metadata.azure.com` or a regional
   `<region>.metadata.azure.com`); the attested document carries only the leaf. `deploy/azure/README.md` section 9
   says where to get the production chain and how to check it.
-- `media_pools.<region>` takes `"tls": true` beside `address` for a managed Redis that answers TLS only (Azure: port
-  6380); the join answer passes it on and the node's LiveKit uses TLS (P26).
+- `media_pools.<region>` takes `"tls": true` beside `address` for a managed Redis that answers TLS only (Azure Managed
+  Redis: port 10000); the join answer passes it on and the node's LiveKit uses TLS (P26).
 
 ## 4. Automatic join (2.3, P2)
 
@@ -108,7 +110,9 @@ not removed (state, `load`, rooms or allocations, cloud instance) and this relay
    its instance's resource id, which the controller deletes after a scale-in.
 
 `meet-linux.sh --role media|turn --region <region> --attest azure --relay <nodes_public> --ca <org CA>` does all of it;
-the Azure scale sets of `deploy/azure/` run it from cloud-init.
+the Azure scale sets of `deploy/azure/` run it from cloud-init. A join refused for now only (403 `this instance is not
+running`, as while an extension or another operation updates the instance, or 503) is asked again with a new nonce,
+up to 10 tries 15 s apart.
 
 ## 5. Relays (Q2, P1)
 

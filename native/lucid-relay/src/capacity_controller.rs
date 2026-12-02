@@ -177,6 +177,12 @@ fn round3(x: f64) -> f64 {
     (x * 1000.0).round() / 1000.0
 }
 
+/// A load (1.0 is one full node) in thousandths: a decision's signals go to the console's audit log, whose canonical
+/// JSON takes integers only.
+fn permille(x: f64) -> i64 {
+    (x * 1000.0).round() as i64
+}
+
 /// The words a pool goes by.
 fn pool_word(role: &str) -> &'static str {
     match role {
@@ -331,7 +337,7 @@ impl Controller {
             match provider.delete_instance(&rm.region, &rm.role, &rm.instance) {
                 Ok(()) => {
                     self.removals.shift_remove(&id);
-                    let signals = json!({"instance": rm.instance, "drained_s": (now - rm.since).round()});
+                    let signals = json!({"instance": rm.instance, "drained_s": (now - rm.since).round() as i64});
                     self.decide(audit, "remove", &rm.region, &rm.role, "auto", None, None, Some(&id), "drained; certificate revoked and instance deleted", signals, now);
                     if let Some(p) = self.pools.get_mut(&format!("{}/{}", rm.region, rm.role)) {
                         p.desired = None;
@@ -410,7 +416,7 @@ impl Controller {
             Want::Nothing
         };
         let cooling = now < pool.last_change + COOLDOWN;
-        let signals = json!({"avg": round3(avg), "max": round3(max), "demand": round3(demand), "nodes": n, "serving": serving.len(), "joining": joining, "draining": draining});
+        let signals = json!({"avg_permille": permille(avg), "max_permille": permille(max), "demand_permille": permille(demand), "nodes": n, "serving": serving.len(), "joining": joining, "draining": draining});
         let auto = self.automatic(name, region, role);
         let mode = if auto { "auto" } else { Mode::Manual.name() };
         match want {
@@ -604,8 +610,10 @@ mod tests {
     #[derive(Default)]
     struct Log(Mutex<Vec<(String, String, Value)>>);
 
+    /// Every entry must pass the console audit's canonical JSON (integers only), or the console drops it.
     impl Audit for Log {
         fn audit(&self, action: &str, target: &str, detail: Value) {
+            assert!(crate::console_audit::canonical_json(&detail).is_ok(), "{action} {target}: not canonical JSON: {detail}");
             self.0.lock().push((action.into(), target.into(), detail));
         }
     }
@@ -684,7 +692,7 @@ mod tests {
         assert_eq!(*rig.provider.calls.borrow(), ["set us-east/media 4"], "demand 1.5 fits 0.7 x (4 - 1)");
         let (action, target, d) = rig.log.0.lock()[0].clone();
         assert_eq!((action.as_str(), target.as_str(), d["from"].as_u64(), d["to"].as_u64(), d["mode"].as_str()), ("capacity.scale-out", "us-east/media", Some(3), Some(4), Some("auto")));
-        assert_eq!((d["signals"]["demand"].as_f64(), d["signals"]["avg"].as_f64(), d["signals"]["nodes"].as_u64()), (Some(1.5), Some(0.5), Some(3)));
+        assert_eq!((d["signals"]["demand_permille"].as_i64(), d["signals"]["avg_permille"].as_i64(), d["signals"]["max_permille"].as_i64(), d["signals"]["nodes"].as_u64()), (Some(1500), Some(500), Some(500), Some(3)));
         // a pool of three at 0.45 (demand 1.35, under 1.4) never scales out: the average alone (below 0.7) is no reason
         let mut calm = Rig::new(east_only());
         let rows = with(quiet("us-east"), &[node("m1", "media", "us-east", "serving", 0.45, 4.0), node("m2", "media", "us-east", "serving", 0.45, 4.0), node("m3", "media", "us-east", "serving", 0.45, 4.0)]);

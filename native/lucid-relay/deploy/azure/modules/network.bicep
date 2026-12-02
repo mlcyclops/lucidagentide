@@ -2,7 +2,7 @@
 // media subnet, a TURN subnet and a Redis subnet (the managed Redis's private endpoint), each behind its own network
 // security group. The groups sit on the subnets, never on the scale sets' network interfaces, so a scale-out needs
 // only the subnet join right. Nothing but the SC-1b ports is open: LiveKit's metrics port (TCP 6789) is refused
-// outright, and Redis takes TLS on 6380 from the media subnet only.
+// outright, and Redis (Azure Managed Redis) takes TLS on 10000 from the media subnet only.
 
 @description('Azure location of the network.')
 param location string
@@ -128,7 +128,7 @@ resource redisNsg 'Microsoft.Network/networkSecurityGroups@2024-05-01' = {
           sourceAddressPrefix: mediaSubnetPrefix
           sourcePortRange: '*'
           destinationAddressPrefix: redisSubnetPrefix
-          destinationPortRange: '6380'
+          destinationPortRange: '10000'
         }
       }
       {

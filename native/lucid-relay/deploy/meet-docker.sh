@@ -415,7 +415,7 @@ EOF
 				if [ -n "$pw" ]; then say "  sentinel_password: $pw"; fi
 			else
 				say "  address: $addr"
-				# A managed Redis that takes TLS only (Azure Cache for Redis on 6380, SC-1d).
+				# A managed Redis that takes TLS only (Azure Managed Redis on 10000, SC-1d).
 				if [ -n "$rtls" ]; then say "  use_tls: true"; fi
 			fi
 			if [ -n "$pw" ]; then say "  password: $pw"; fi

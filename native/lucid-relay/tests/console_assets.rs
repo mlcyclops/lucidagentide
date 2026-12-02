@@ -2921,7 +2921,7 @@ async function capacityMain() {
       node("nd-joining0001", "turn", "joining", { rooms: null, allocations: 12, load: 0.05 })],
     codes: [{ role: "media", region: "us-east", expires: 1764600000, by: "ann@acme.example" }],
     decisions: [{ at: 1764549000, region: "us-east", role: "media", action: "scale-out", mode: "auto", from: 3, to: 4, node: null,
-      reason: "demand above the capacity of all nodes but one for 5 min", signals: { avg: 0.82, max: 0.91, demand: 2.46, nodes: 3 } }],
+      reason: "demand above the capacity of all nodes but one for 5 min", signals: { avg_permille: 820, max_permille: 910, demand_permille: 2460, nodes: 3 } }],
     recommendations: [{ at: 1764549000, region: "eu-onprem", role: "media", action: "add", count: 1, node: null, words: recWords }],
     alerts: [{ region: "us-east", at: 1764549000, why: "Azure refused access (403 AuthorizationFailed)" }],
     signing: [{ request: "rq_00000000000000c1", state: "waiting", principal: "ann@acme.example", org: "acme", issued: 1764550000, policy_sha256: "ab".repeat(32),
