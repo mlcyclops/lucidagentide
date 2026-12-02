@@ -158,7 +158,8 @@ pub struct Arm {
     token: Mutex<Option<(String, f64)>>,
 }
 
-fn form_escape(s: &str) -> String {
+/// RFC 3986 percent-encoding of everything but the unreserved characters (forms, and AWS Signature Version 4).
+pub(crate) fn form_escape(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for b in s.bytes() {
         if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
@@ -168,6 +169,22 @@ fn form_escape(s: &str) -> String {
         }
     }
     out
+}
+
+/// The federated OIDC token the organization's issuer keeps in `path` (trimmed): Denied when it cannot be read, is
+/// empty or larger than 16 KB (the identity cannot sign in without it). The AWS and Google Cloud adapters read theirs
+/// the same way.
+pub(crate) fn read_token_file(path: &str) -> Result<String, ProviderError> {
+    let unreadable = |e: std::io::Error| ProviderError::Denied(format!("the federated token file cannot be read ({e})"));
+    let size = std::fs::metadata(path).map(|m| m.len()).map_err(unreadable)?;
+    if size == 0 || size > TOKEN_FILE_MAX {
+        return Err(ProviderError::Denied("the federated token file is empty or too large".into()));
+    }
+    let token = std::fs::read_to_string(path).map_err(unreadable)?.trim().to_string();
+    if token.is_empty() {
+        return Err(ProviderError::Denied("the federated token file is empty or too large".into()));
+    }
+    Ok(token)
 }
 
 /// A short reason from an Azure error body (`error.code`, else `error_codes`/`error`), for alerts and audit.
@@ -194,12 +211,7 @@ impl Arm {
                 return Ok(t.clone());
             }
         }
-        let path = std::path::Path::new(&self.settings.token_file);
-        let size = std::fs::metadata(path).map(|m| m.len()).map_err(|e| ProviderError::Denied(format!("the federated token file cannot be read ({e})")))?;
-        if size == 0 || size > TOKEN_FILE_MAX {
-            return Err(ProviderError::Denied("the federated token file is empty or too large".into()));
-        }
-        let assertion = std::fs::read_to_string(path).map_err(|e| ProviderError::Denied(format!("the federated token file cannot be read ({e})")))?;
+        let assertion = read_token_file(&self.settings.token_file)?;
         let body = format!(
             "grant_type=client_credentials&client_id={}&scope={}&client_assertion_type={}&client_assertion={}",
             form_escape(&self.settings.client_id),
@@ -321,6 +333,10 @@ impl Provider for Adapter<'_> {
             .ok_or_else(|| ProviderError::Failed(format!("{instance} is not an instance of {set}")))?;
         self.arm.delete_instance(set, id)
     }
+
+    fn serves(&self, region: &str) -> bool {
+        self.policy.regions.get(region).is_some_and(|r| r.azure().is_some())
+    }
 }
 
 // ── the IMDS attested document ─────────────────────────────────────────────────────────────────────────────
@@ -415,65 +431,71 @@ fn signature_ok(spki: &[u8], digest_oid: &[u8], sig_oid: &[u8], data: &[u8], sig
     UnparsedPublicKey::new(alg, bits).verify(data, sig).is_ok()
 }
 
-/// The signed content of a PKCS #7 SignedData whose one signer chains to `trust` and is the IMDS signing name.
-fn signed_content(der: &[u8], trust: &Trust, now: i64) -> Result<Vec<u8>, String> {
-    let malformed = || NOT_AZURE.to_string();
-    let info = one(der).filter(|p| p.tag == 0x30).ok_or_else(malformed)?;
-    let f = parts(info.value).ok_or_else(malformed)?;
+/// A PKCS #7 SignedData (DER) whose one signer's signature over its content verifies: (the content, the signer's
+/// certificate, the certificates the SignedData carries). `detached` is the content when the SignedData carries none
+/// (content it carries is what was signed, and wins); the signer's certificate is one the SignedData carries or
+/// one of `known`. Whom the signer is, and its chain, are the caller's to check. SC-1f's AWS identity documents use it
+/// too.
+pub(crate) fn pkcs7_signed(der: &[u8], detached: Option<&[u8]>, known: &[Cert]) -> Option<(Vec<u8>, Cert, Vec<Cert>)> {
+    let info = one(der).filter(|p| p.tag == 0x30)?;
+    let f = parts(info.value)?;
     if f.len() != 2 || f[0].tag != 0x06 || f[0].value != OID_SIGNED_DATA || f[1].tag != 0xa0 {
-        return Err(malformed());
+        return None;
     }
-    let sd = one(f[1].value).filter(|p| p.tag == 0x30).ok_or_else(malformed)?;
-    let s = parts(sd.value).ok_or_else(malformed)?;
+    let sd = one(f[1].value).filter(|p| p.tag == 0x30)?;
+    let s = parts(sd.value)?;
     // version, digestAlgorithms, encapContentInfo, [0] certificates, [1] crls, signerInfos
-    let encap = s.get(2).filter(|p| p.tag == 0x30).ok_or_else(malformed)?;
-    let e = parts(encap.value).ok_or_else(malformed)?;
+    let encap = s.get(2).filter(|p| p.tag == 0x30)?;
+    let e = parts(encap.value)?;
     if e.first().map(|o| o.value) != Some(OID_DATA) {
-        return Err(malformed());
+        return None;
     }
-    let explicit = e.get(1).filter(|p| p.tag == 0xa0).ok_or_else(malformed)?;
-    let content = octets(&one(explicit.value).ok_or_else(malformed)?).ok_or_else(malformed)?;
+    let content = match (e.get(1), detached) {
+        (Some(explicit), _) => octets(&one(explicit.value).filter(|_| explicit.tag == 0xa0)?)?,
+        (None, Some(d)) => d.to_vec(),
+        (None, None) => return None,
+    };
     let certs: Vec<Cert> = s.iter().find(|p| p.tag == 0xa0).map(|p| parts(p.value).unwrap_or_default().iter().filter_map(|c| Cert::from_der(c.raw)).collect()).unwrap_or_default();
-    let signers = s.last().filter(|p| p.tag == 0x31).and_then(|p| parts(p.value)).ok_or_else(malformed)?;
-    let [signer] = signers.as_slice() else { return Err(malformed()) };
-    let si = parts(signer.value).ok_or_else(malformed)?;
+    let signers = s.last().filter(|p| p.tag == 0x31).and_then(|p| parts(p.value))?;
+    let [signer] = signers.as_slice() else { return None };
+    let si = parts(signer.value)?;
     // version, sid, digestAlgorithm, [0] signedAttrs?, signatureAlgorithm, signature, [1] unsignedAttrs?
-    let sid = si.get(1).ok_or_else(malformed)?;
-    let digest_oid = si.get(2).and_then(alg_oid).ok_or_else(malformed)?;
+    let sid = si.get(1)?;
+    let digest_oid = si.get(2).and_then(alg_oid)?;
     let (attrs, rest) = match si.get(3) {
         Some(p) if p.tag == 0xa0 => (Some(p), &si[4..]),
         _ => (None, si.get(3..).unwrap_or_default()),
     };
-    let sig_oid = rest.first().and_then(alg_oid).ok_or_else(malformed)?;
-    let sig = rest.get(1).filter(|p| p.tag == 0x04).map(|p| p.value).ok_or_else(malformed)?;
+    let sig_oid = rest.first().and_then(alg_oid)?;
+    let sig = rest.get(1).filter(|p| p.tag == 0x04).map(|p| p.value)?;
     let leaf = match sid.tag {
         0x30 => {
-            let ias = parts(sid.value).ok_or_else(malformed)?;
-            let (issuer, serial) = (ias.first().ok_or_else(malformed)?, ias.get(1).filter(|p| p.tag == 0x02).ok_or_else(malformed)?);
-            certs.iter().find(|c| c.issuer == issuer.raw && c.serial == int_hex(serial.value))
+            let ias = parts(sid.value)?;
+            let (issuer, serial) = (ias.first()?, ias.get(1).filter(|p| p.tag == 0x02)?);
+            certs.iter().chain(known).find(|c| c.issuer == issuer.raw && c.serial == int_hex(serial.value))
         }
-        0x80 => certs.iter().find(|c| c.ski.as_deref() == Some(sid.value)),
+        0x80 => certs.iter().chain(known).find(|c| c.ski.as_deref() == Some(sid.value)),
         _ => None,
-    }
-    .ok_or_else(malformed)?;
+    }?
+    .clone();
     let signed_data: Vec<u8> = match attrs {
         Some(a) => {
             let mut has_digest = false;
-            for attr in parts(a.value).ok_or_else(malformed)? {
-                let ap = parts(attr.value).ok_or_else(malformed)?;
-                let (oid, values) = (ap.first().ok_or_else(malformed)?.value, ap.get(1).ok_or_else(malformed)?);
-                let value = one(values.value).ok_or_else(malformed)?;
+            for attr in parts(a.value)? {
+                let ap = parts(attr.value)?;
+                let (oid, values) = (ap.first()?.value, ap.get(1)?);
+                let value = one(values.value)?;
                 if oid == OID_MESSAGE_DIGEST {
                     if value.tag != 0x04 || Some(value.value.to_vec()) != digest(&digest_oid, &content) {
-                        return Err(malformed());
+                        return None;
                     }
                     has_digest = true;
                 } else if oid == OID_CONTENT_TYPE && (value.tag != 0x06 || value.value != OID_DATA) {
-                    return Err(malformed());
+                    return None;
                 }
             }
             if !has_digest {
-                return Err(malformed());
+                return None;
             }
             // the signature covers the attributes as an explicit SET OF
             let mut d = a.raw.to_vec();
@@ -482,13 +504,16 @@ fn signed_content(der: &[u8], trust: &Trust, now: i64) -> Result<Vec<u8>, String
         }
         None => content.clone(),
     };
-    if !signature_ok(&leaf.spki, &digest_oid, &sig_oid, &signed_data, sig) {
-        return Err(malformed());
-    }
+    signature_ok(&leaf.spki, &digest_oid, &sig_oid, &signed_data, sig).then_some((content, leaf, certs))
+}
+
+/// The signed content of a PKCS #7 SignedData whose one signer chains to `trust` and is the IMDS signing name.
+fn signed_content(der: &[u8], trust: &Trust, now: i64) -> Result<Vec<u8>, String> {
+    let (content, leaf, certs) = pkcs7_signed(der, None, &[]).ok_or(NOT_AZURE)?;
     let named = leaf.names.dns.iter().any(|n| n == IMDS_NAME || n.strip_suffix(IMDS_NAME).is_some_and(|p| p.ends_with('.') && p.len() > 1));
     let chain: Vec<&Cert> = certs.iter().filter(|c| c.ca).chain(trust.intermediates.iter()).collect();
-    if !named || !chains(leaf, &chain, &trust.roots, now) {
-        return Err(malformed());
+    if !named || !chains(&leaf, &chain, &trust.roots, now) {
+        return Err(NOT_AZURE.into());
     }
     Ok(content)
 }
@@ -588,22 +613,33 @@ pub(crate) mod tests {
         /// The base64 PKCS #7 IMDS would answer: SignedData over `doc` with signed attributes, signed by `key`
         /// (with `cert` named as the signer).
         pub(crate) fn document_by(&self, doc: &Value, key: &Key, cert: &[u8]) -> String {
-            let content = serde_json::to_vec(doc).unwrap();
-            let c = Cert::from_der(cert).unwrap();
-            let sha256 = t(0x30, &t(0x06, OID_SHA256));
-            let digest = aws_lc_rs::digest::digest(&aws_lc_rs::digest::SHA256, &content);
-            let attrs = [t(0x30, &[t(0x06, OID_CONTENT_TYPE), t(0x31, &t(0x06, OID_DATA))].concat()), t(0x30, &[t(0x06, OID_MESSAGE_DIGEST), t(0x31, &t(0x04, digest.as_ref()))].concat())].concat();
-            let sig = key.sign(&t(0x31, &attrs));
-            let sbytes = crate::fleet_wire::unhex(&c.serial).unwrap();
-            let signer_info = t(0x30, &[t(0x02, &[1]), t(0x30, &[c.issuer.clone(), t(0x02, &sbytes)].concat()), sha256.clone(), t(0xa0, &attrs), t(0x30, &t(0x06, OID_ECDSA_SHA256)), t(0x04, &sig)].concat());
-            let signed = t(0x30, &[t(0x02, &[1]), t(0x31, &sha256), t(0x30, &[t(0x06, OID_DATA), t(0xa0, &t(0x04, &content))].concat()), t(0xa0, cert), t(0x31, &signer_info)].concat());
-            let info = t(0x30, &[t(0x06, OID_SIGNED_DATA), t(0xa0, &signed)].concat());
-            crate::meet_json::b64(&info)
+            crate::meet_json::b64(&signed_data(&serde_json::to_vec(doc).unwrap(), key, cert, true, true))
         }
 
         pub(crate) fn document(&self, doc: &Value) -> String {
             self.document_by(doc, &self.signer, &self.leaf)
         }
+    }
+
+    /// A PKCS #7 SignedData (DER) over `content` with signed attributes, signed by `key` with `cert` named as the
+    /// signer; `cert` carried in it when `embed`, `content` carried when `attached`.
+    pub(crate) fn signed_data(content: &[u8], key: &Key, cert: &[u8], embed: bool, attached: bool) -> Vec<u8> {
+        let c = Cert::from_der(cert).unwrap();
+        let sha256 = t(0x30, &t(0x06, OID_SHA256));
+        let digest = aws_lc_rs::digest::digest(&aws_lc_rs::digest::SHA256, content);
+        let attrs = [t(0x30, &[t(0x06, OID_CONTENT_TYPE), t(0x31, &t(0x06, OID_DATA))].concat()), t(0x30, &[t(0x06, OID_MESSAGE_DIGEST), t(0x31, &t(0x04, digest.as_ref()))].concat())].concat();
+        let sig = key.sign(&t(0x31, &attrs));
+        // the serial's INTEGER: Cert keeps it as hex without leading zeros
+        let even = if c.serial.len() % 2 == 1 { format!("0{}", c.serial) } else { c.serial.clone() };
+        let mut sbytes = crate::fleet_wire::unhex(&even).unwrap();
+        if sbytes[0] & 0x80 != 0 {
+            sbytes.insert(0, 0);
+        }
+        let signer_info = t(0x30, &[t(0x02, &[1]), t(0x30, &[c.issuer.clone(), t(0x02, &sbytes)].concat()), sha256.clone(), t(0xa0, &attrs), t(0x30, &t(0x06, OID_ECDSA_SHA256)), t(0x04, &sig)].concat());
+        let encap = if attached { t(0x30, &[t(0x06, OID_DATA), t(0xa0, &t(0x04, content))].concat()) } else { t(0x30, &t(0x06, OID_DATA)) };
+        let certs = if embed { t(0xa0, cert) } else { Vec::new() };
+        let signed = t(0x30, &[t(0x02, &[1]), t(0x31, &sha256), encap, certs, t(0x31, &signer_info)].concat());
+        t(0x30, &[t(0x06, OID_SIGNED_DATA), t(0xa0, &signed)].concat())
     }
 
     pub(crate) fn doc(nonce: &str, vm: &str, sub: &str, now: i64) -> Value {

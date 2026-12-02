@@ -20,8 +20,8 @@ Signed by the organization root (or the signer's intermediate) like the org stor
 ```
 
 - At most 32 regions; each pool `min` and `max` from 0 to 1000 with `min <= max`; `expires` at most 400 days after
-  `issued`. `auto` needs an `azure` provider with a scale set; scale sets name only `media` and `turn` (relays are
-  added by an admin, Q2 and P1), each in the policy's subscription.
+  `issued`. `auto` needs a provider (`azure`, or SC-1f's `aws` and `gcp`, section 6) with a group; groups name only
+  `media` and `turn` (relays are added by an admin, Q2 and P1), each in the policy's subscription, account or project.
 - The relay maximums summed over regions never exceed the license's `relays`, and `auto` is refused on the `standard`
   edition (6). Both are checked before anything is kept or signed.
 - A relay keeps one capacity policy (its pools belong to one deployment): a newer `issued` of the same org replaces it;
@@ -47,7 +47,8 @@ not removed (state, `load`, rooms or allocations, cloud instance) and this relay
 - `auto` regions with a scale set for the pool: the adapter sets the scale set's desired count; a scale-in drains the
   node through the SC-1b drain path first, removes it once its rooms are 0 (or its LiveKit stopped, or the drain limit
   passed), then deletes its instance.
-- `manual` regions, every relay pool, and `auto` regions on a relay without relay.json `azure`: a recommendation only
+- `manual` regions, every relay pool, and `auto` regions whose cloud this relay holds no credentials for (relay.json
+  `azure`, `aws` or `gcp`): a recommendation only
   ("eu-onprem media pool at 82 percent for 5 min: add 1 media node"), shown on the Capacity page with Add capacity
   prefilled, and an attention item `capacity-recommend` that the console mails to every admin who has not chosen
   otherwise in Your account, Email me about. A manual region never calls a provider and is never drained by the
@@ -105,3 +106,59 @@ The controller only recommends relays ("add 1 relay (an admin adds it with the r
 directory)") and never above the license. MR-1's directory is signed by the root on the issuer's side and uploaded to
 the relay; the relay has no step-up flow that signs a directory with a new node, so preparing a relay and the step-up
 signature are SC-1e.
+
+## 6. AWS and Google Cloud (SC-1f)
+
+`src/capacity_aws.rs` and `src/capacity_gcp.rs` are the `aws` and `gcp` adapters; `deploy/aws/` and `deploy/gcp/`
+(Terraform, each with its own README) build a region's pools, Redis and identities.
+
+Policy provider blocks (2.4; the same rules in the Python port, `shared/meet_org_policy.py`):
+
+```json
+{"kind": "aws", "account": "<12 digits>", "region": "us-west-2",
+ "auto_scaling_groups": {"media": "<group name>", "turn": "<group name>"}}
+{"kind": "gcp", "project": "<project id>", "region": "us-east1",
+ "instance_groups": {"media": "projects/<project>/regions/<region>/instanceGroupManagers/<name>", "turn": "..."}}
+```
+
+Group names: 1 to 255 of letters, digits, `.`, `_`, `-` (AWS); a managed instance group of the policy's project,
+regional in its region or zonal in one of its zones (Google Cloud). A relay may hold credentials for several clouds:
+the controller's tick gives each region to the adapter of its cloud (`capacity_controller::Providers`); a region of a
+cloud without credentials gets recommendations.
+
+relay.json (P4, no stored secret either way; the token file is the organization issuer's short-lived OIDC token):
+
+```json
+"aws": {"role_arn": "arn:aws:iam::<account>:role/<name>", "token_file": "<path>",
+        "attest_ca": "<AWS's RSA-2048 identity certificates, PEM>", "node_role": "<the nodes' instance profile role>"},
+"gcp": {"audience": "//iam.googleapis.com/projects/<number>/locations/global/workloadIdentityPools/<pool>/providers/<provider>",
+        "service_account": "<name>@<project>.iam.gserviceaccount.com", "token_file": "<path>"}
+```
+
+| | AWS | Google Cloud |
+| --- | --- | --- |
+| Sign in | STS `AssumeRoleWithWebIdentity` in the region of the call; every call signed with Signature Version 4 | STS token exchange (`sts.googleapis.com/v1/token`), then `generateAccessToken` of the service account |
+| Scale out | `SetDesiredCapacity` (`HonorCooldown=false`) | `instanceGroupManagers.resize` |
+| Delete a drained node | `TerminateInstanceInAutoScalingGroup` with `ShouldDecrementDesiredCapacity=true`; instance `<group>/<instance id>` | `deleteInstances` (target size one lower); instance `projects/<p>/zones/<z>/instances/<name>` |
+| Denied (alert, automatic mode stops) | STS 400, 401, 403; API 401, 403 | STS 400, 401, 403; IAM credentials or Compute Engine 401, 403 |
+
+Automatic joins (2.3, P2), `attestation` in `POST /v1/nodes/join`, after the same nonce as Azure (single use, 5 min,
+bound to the CSR's key):
+
+- **AWS** `{provider: "aws", nonce, document, pkcs7, sts: {date, token, authorization}}`. The instance identity
+  document carries no nonce, so the node adds a proof AWS checks: an STS `GetCallerIdentity` request signed with its
+  instance profile's credentials, the nonce in the signed header `x-lucid-join-nonce`. The relay verifies the
+  document's `rsa2048` PKCS #7 against `aws.attest_ca` (account, region, instance id, `pendingTime` not in the
+  future), checks the proof's shape, sends it to STS itself with its own copy of the nonce (STS answers only for a
+  signature over that nonce, at most 15 minutes old) and requires the caller
+  `arn:aws:sts::<account>:assumed-role/<aws.node_role>/<instance id>`; then `DescribeInstances`: the policy's
+  account, a zone of its region, `running`, tag `aws:autoscaling:groupName` = the policy's group. Ledger:
+  `aws-instance:<account>:<instance id>`.
+- **Google Cloud** `{provider: "gcp", nonce, token}`: the instance identity token (`format=full`) for the audience
+  `<nodes_public>/v1/nodes/join?nonce=<nonce>`, RS256 against Google's keys (`www.googleapis.com/oauth2/v3/certs`),
+  issuer `accounts.google.com`, in date; the policy's project and a zone of its region; `instances.get` (the same id,
+  `RUNNING`) and `listManagedInstances` of the policy's group (a member). Ledger: `gcp-instance:<instance id>`.
+
+Refusals: `this instance is not in the capacity policy's AWS account` (or `Google Cloud project`, `cloud region`,
+`group for its role`), `this instance is not running`, `this instance has already joined`, the proof or token not
+verifying, or not for this nonce. `meet-linux.sh` and `meet-docker.sh` take `--attest aws` and `--attest gcp`.
