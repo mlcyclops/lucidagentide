@@ -91,10 +91,10 @@ now carries the real lists again (about 0.5 to 1.2 MB at 2,000).
 - Hub: `src/meet_client.py` (`PresenceLink.people_version`, `MeetNetwork.on_hello`), tests
   `tests/test_meet_people_since.py`. iPhone (`ios/`) and Android (`android/`): the same three steps in their
   presence clients, next slice.
-- Limit, measured: the version names this relay process, so the burst after a relay restart still carries the
-  whole lists; deltas help reconnects while the relay stays up (a network change, a relay too busy to answer).
-  Making versions survive a restart (persisting them with state.json) is the next step if restart bursts must also
-  be small.
+- Round 2: versions survive a restart. The relay id, the counter and each person's version are saved in
+  `ext.people_versions`; a relay started from that state answers a delta for any version the relay before it
+  saved (the people who were online then come back as changed, now offline), and the whole lists for a version
+  handed out after that relay's last save (a crash). Unit test `people_since_outlives_a_restart`.
 
 ## Other fixes from the Linux runs (19bff679f)
 
@@ -115,6 +115,67 @@ now carries the real lists again (about 0.5 to 1.2 MB at 2,000).
 
 The 10,000-person runs were not made: 5,000 already fails.
 
+## Round 2: the hub lock (584b62ddc, 9b458f265; VM 250, generator on the PC, 60 s, 8 generator processes)
+
+What the profile showed (`perf` on the lab build, which now keeps symbols, and the new `lock route=...` lines):
+
+- The lock was held only about 25% of the time at 3,000 people, yet every take waited 0.3 to 0.6 s on average
+  (p99 4 to 8 s). Thousands of connection threads parked on one lock: each request took it about five times (the
+  government, pausing and revocation checks, the version gate, the route), the presence ticker woke about 2,000 polls
+  a second that each took it again, and a save held it 65 to 130 ms every 2 s. The queue drained at the speed of
+  thread wake-ups, not of the work done under the lock.
+- About a fifth of the relay's CPU copied every event into every poll's answer (`Queued::answer`).
+
+What changed:
+
+- One take per request for the checks before the route (`Hub::precheck`).
+- Session mailboxes (meet_fanout.rs): each session's queue, presence cursor and waiting polls have their own lock; the
+  presence log has its own read-write lock. An inbox poll never takes the hub lock. Lock order: the hub lock, then
+  one mailbox, then the presence log; a poll takes only its mailbox and then the log.
+- Poll answers are written as text straight from the shared events (no copy); JSON strings copy plain ASCII runs.
+- Saves: state.json is written whole from memory only below 256 KiB (was 4 MiB); a compaction folds state.json and
+  its segments from disk without the hub lock (`Hub::fold_journal`).
+- `people_since` survives a restart: the relay id, version counter and each person's version (with a hash of the
+  entry) are kept in `ext.people_versions`; a restarted relay answers deltas for the versions the relay before it
+  saved, and refuses (whole lists) versions handed out after that relay's last save.
+- Metrics: `lock route=...` (takes, held share, held and wait percentiles) and `answered route=...` (the relay's own
+  request and TLS handshake times) every 10 s in the relay log.
+
+| Run | Build | DM p95 | DM p50 | DM delivery p95 | Requests/s (DM, chat, join, leave, status) | Burst hello p95 | Errors | Undelivered DMs | Relay CPU mean |
+|---|---|---|---|---|---|---|---|---|---|
+| 2,000, empty org, 0.5/s | d3fb365fa | 4.0 s | | 5.9 s | 747 | 2.7 s | 0 | 278 | 555% |
+| 2,000, empty org, 0.5/s | 9b458f265 | 2.1 s | 0.81 s | 3.1 s | 1,077 | 3.1 s | 1 (room full) | 141 | 562% |
+| 3,000, 1,000 people_since, 0.1/s | d3fb365fa | 7.0 s | | 11.2 s | 500 | 0.88 s | 4 | 273 | 542% |
+| 3,000, same | timing build (075d461ee + counters) | 6.1 s | 1.7 s | 9.4 s | 490 | 0.97 s | 1 | 117 | 556% |
+| 3,000, same | 584b62ddc | 2.3 s | 0.14 s | 4.4 s | 675 | 0.86 s | 0 | 1 | 466% |
+| 3,000, same | 9b458f265 | 2.8 s | 0.20 s | 5.1 s | 669 | 0.91 s | 2 | 0 | 472% |
+| 5,000, 2,000 people_since, 0.05/s | d3fb365fa | 13.9 s | | | 397 | 3.4 s | ~1,800 timeouts, 180 x 410 | 871 | |
+| 5,000, same (two runs) | 584b62ddc | 9.6 to 12.2 s | 1.6 to 2.7 s | 15.6 to 18.4 s | 461 to 533 | 3.1 to 3.8 s | 95 timeouts and 32 x 410; 32 timeouts and 660 x 410 | 19 to 454 | 479% |
+| 5,000, same | 9b458f265 | 10.3 s | 2.0 s | 13.9 s | 537 | 3.3 s | 0 | 48 | 490% |
+
+The relay's own DM times at 5,000 (`answered route=dm`) fall from p95 10 s in the first 20 s after the sign-in
+burst to p95 1.6 s and p50 0.33 s once it settles; at 2,000 they are p50 0.4 to 0.9 s, p95 1.3 to 1.8 s. The
+generator ran at 940% to 1,220% CPU on the PC (its own interpreter locks), so the client-side numbers include its
+own queueing; it is close to what this generator can drive.
+
+The 10,000-person run was not made: 5,000 still misses the target (DM p95 under 1 s).
+
+What bounds it now:
+
+1. The sign-in burst. 5,000 full hellos (about 1 MB each) in about 15 s hold the hub lock 66% of the time (patching
+   the shared people lists, the announcement, the unread counts, about seven takes per hello) and push about 6 GB of
+   JSON through TLS; requests queued behind it take 10 s or more for the next 20 s.
+2. Saves. `journal_delta` hashes every directory, read and receipt entry under the lock; at 2,000 people after a
+   minute of traffic a save holds the lock 130 to 270 ms every 2 s. The next step is to mark changed entries as they
+   change (as `Kept` does for conversations) so a save costs what changed.
+3. TLS: every request is a new mutual-TLS connection; handshakes (ECDSA verifies of the chain, the CertificateVerify
+   and the CRL on every connection) are about half of the relay's CPU. Caching the CRL check per issuer and keeping
+   connections open would cut it.
+
+Measured organization size one relay holds on 8 vCPU / 8 GB: 3,000 people at 0.1 actions per second per person with
+no errors, no undelivered messages and DM p50 0.2 s (p95 2.3 to 2.8 s); 5,000 people complete without errors but
+with DM p95 about 10 s. The contract exit target (10,000 people, DM p95 under 1 s) is not met.
+
 ## Conclusion
 
 - On 8 vCPU and 8 GB, one relay holds about 2,000 to 3,000 people at these stress rates, with degraded latency (DM
@@ -126,8 +187,10 @@ The 10,000-person runs were not made: 5,000 already fails.
   the one hub lock, and at 5,000 people requests queue behind it until clients time out.
 - License: `ORG_PEOPLE_MAX` stays 10,000 only pending the owner's decision. It is above what one relay is measured
   to hold (contract Q4 and P23 say the license limit should not exceed it).
-- Next architectural step: split the global lock (state sharded per conversation and per session, so a message,
-  a poll and a sign-in no longer wait for each other), and make `people_since` versions survive a relay restart.
+- Round 2 (above) split the polls off the global lock (per-session mailboxes), cut the checks to one take per
+  request, took the fold of saves off the lock and made `people_since` survive restarts: 3,000 people now run with
+  no errors and DM p50 0.2 s; 5,000 complete without errors but with DM p95 about 10 s. Next: saves that cost what
+  changed, a cheaper sign-in burst under the lock, and fewer TLS handshakes per request.
 
 ## Commands
 
