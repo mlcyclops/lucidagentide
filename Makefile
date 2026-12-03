@@ -1963,9 +1963,24 @@ demo-P-WORLDS.3: ## P-WORLDS.3 (ADR-0703): ten Coming next release cards, real s
 	node desktop/scripts/demo_p_worlds_3.mjs
 
 .PHONY: demo-P-WORLDS.4
-demo-P-WORLDS.4: ## P-WORLDS.4 (ADR-0704): the next ten state worlds by population (Arizona to South Carolina) as Coming next release cards among sixty, real served bytes, hit targets and spacing. Requires LUCID_DEMO_ISOLATED=1, LUCID_DEMO_BROWSER_URL and LUCID_DEMO_URL for an isolated QA engine. Package QA: demo-P-WORLDS.2 with LUCID_DEMO_WORLDS listing the ten signed packages.
+demo-P-WORLDS.4: ## P-WORLDS.4 (ADR-0704): the next ten state worlds by population (Arizona to South Carolina) as Coming next release cards among seventy, real served bytes, hit targets and spacing. Requires LUCID_DEMO_ISOLATED=1, LUCID_DEMO_BROWSER_URL and LUCID_DEMO_URL for an isolated QA engine. Package QA: demo-P-WORLDS.2 with LUCID_DEMO_WORLDS listing the ten signed packages.
 	$(BUN) test $(TEST_IGNORES) desktop/renderer/plugin_catalog.test.ts desktop/renderer/plugins_flyout.test.ts harness/adr_numbering.test.ts
 	node desktop/scripts/demo_p_worlds_4.mjs
+
+.PHONY: demo-P-WORLDS.5
+demo-P-WORLDS.5: ## P-WORLDS.5 (ADR-0736): the next ten state worlds by population (Alabama to Arkansas) as Coming next release cards among seventy, real served bytes, hit targets and spacing. Requires LUCID_DEMO_ISOLATED=1, LUCID_DEMO_BROWSER_URL and LUCID_DEMO_URL for an isolated QA engine. Package QA: demo-P-WORLDS.2 with LUCID_DEMO_WORLDS listing the ten signed packages; avatar check: demo-P-WORLDS.5-check.
+	$(BUN) test $(TEST_IGNORES) desktop/renderer/plugin_catalog.test.ts desktop/renderer/plugins_flyout.test.ts harness/adr_numbering.test.ts
+	node --check desktop/scripts/demo_p_worlds_5.mjs
+	@if [ "$$LUCID_DEMO_ISOLATED" = "1" ] && { [ -n "$$LUCID_DEMO_CDP_URL" ] || [ -n "$$LUCID_DEMO_BROWSER_URL" ]; } && [ -n "$$LUCID_DEMO_URL" ]; then node desktop/scripts/demo_p_worlds_5.mjs; else echo "demo-P-WORLDS.5: set LUCID_DEMO_ISOLATED=1, LUCID_DEMO_BROWSER_URL (or LUCID_DEMO_CDP_URL) and LUCID_DEMO_URL to run the real-UI proof"; fi
+
+.PHONY: demo-P-WORLDS.5-check
+demo-P-WORLDS.5-check: ## P-WORLDS.5 (ADR-0736): headless check that a Lucid Agent World's figures work as Knowledge World avatars, from the world's source folder (no package, engine or browser): arms on the harmonica, mouth, legs and slip, seated riders, carried props, face not covered, height, feet at y=0, facing +Z. The add-on sweep runs when ADDON=<add-on checkout> is set or ../wt-addon-worlds-4/worlds exists: bun tools/world_kgw_check.ts --root <add-on>/worlds --states (or --src <world dir>)
+	$(BUN) test $(TEST_IGNORES) tools/world_kgw_check.test.ts desktop/renderer/kgw_harmonica_hold.test.ts desktop/renderer/kgw_gait.test.ts
+	@dir="$${ADDON:-../wt-addon-worlds-4}"; if [ -d "$$dir/worlds" ]; then $(BUN) tools/world_kgw_check.ts --root "$$dir/worlds" --states --keys christmas,farm; else echo "demo-P-WORLDS.5-check: set ADDON=<add-on checkout> to check its worlds (e.g. ADDON=../wt-addon-worlds-4)"; fi
+
+.PHONY: demo-P-POPOVER.PLACER1
+demo-P-POPOVER.PLACER1: ## P-POPOVER.PLACER1 (ADR-0737): a popover refit no longer undoes a card's own placement (popover().setPlacer; the Visualize game card keeps Play, Keep and Discard in view). Real proof: demo-P-WORLDS.2 with LUCID_DEMO_WORLDS listing a world package.
+	node --check desktop/scripts/demo_p_worlds_2.mjs
 .PHONY: demo-P-WORLDS.KG1
 demo-P-WORLDS.KG1: ## P-WORLDS.KG1 (ADR-0705): the Knowledge World: the knowledge graph as glowing banyan trees around the agent's cabin by a lake (gators, fireflies, a Reflector lake), treasures on hubs and loners collected into the Chest of Wonders and placed in the cabin, avatars from installed Agent Worlds. Real-UI proof (QA engine: bun desktop/scripts/fleet_demo/start_qa_fleet.mjs 7871): LUCID_DEMO_ISOLATED=1 LUCID_DEMO_BROWSER_URL=http://127.0.0.1:<cdp> LUCID_DEMO_URL=http://127.0.0.1:7871/ [LUCID_DEMO_WORLDS=<zip>;<zip>] node desktop/scripts/demo_p_worlds_kg1.mjs
 	$(BUN) test $(TEST_IGNORES) desktop/renderer/kgw_model.test.ts desktop/renderer/ui_prefs_store.test.ts harness/adr_numbering.test.ts
@@ -2061,6 +2076,31 @@ demo-P-WORLDS.KG15: ## P-WORLDS.KG15 (ADR-0720): every avatar walks with a proce
 	$(BUN) test $(TEST_IGNORES) desktop/renderer/kgw_gait.test.ts desktop/renderer/kgw_roam.test.ts desktop/renderer/kgw_follow_cam.test.ts desktop/renderer/kgw_harmonica_hold.test.ts harness/adr_numbering.test.ts
 	node --check desktop/scripts/demo_p_worlds_kg15.mjs
 	@if [ "$$LUCID_DEMO_ISOLATED" = "1" ] && { [ -n "$$LUCID_DEMO_CDP_URL" ] || [ -n "$$LUCID_DEMO_BROWSER_URL" ]; } && [ -n "$$LUCID_DEMO_URL" ]; then node desktop/scripts/demo_p_worlds_kg15.mjs; else echo "demo-P-WORLDS.KG15: set LUCID_DEMO_ISOLATED=1, LUCID_DEMO_BROWSER_URL (or LUCID_DEMO_CDP_URL) and LUCID_DEMO_URL to run the real-UI proof"; fi
+
+.PHONY: demo-P-WORLDS.KG17
+demo-P-WORLDS.KG17: ## P-WORLDS.KG17 (ADR-0732): Day mode for the Knowledge World (View menu Time of day: Night, Day, Auto). QA engine: bun desktop/scripts/fleet_demo/start_qa_fleet.mjs 7842; browser: chrome --remote-debugging-port=9342 --user-data-dir=<temp dir> --autoplay-policy=no-user-gesture-required; then LUCID_DEMO_ISOLATED=1 LUCID_DEMO_BROWSER_URL=http://127.0.0.1:9342 LUCID_DEMO_URL=http://127.0.0.1:7842/ node desktop/scripts/demo_p_worlds_kg17.mjs
+	$(BUN) test $(TEST_IGNORES) desktop/renderer/kgw_daylight.test.ts desktop/renderer/kgw_model.test.ts harness/adr_numbering.test.ts
+	node --check desktop/scripts/demo_p_worlds_kg17.mjs
+	@if [ "$$LUCID_DEMO_ISOLATED" = "1" ] && { [ -n "$$LUCID_DEMO_CDP_URL" ] || [ -n "$$LUCID_DEMO_BROWSER_URL" ]; } && [ -n "$$LUCID_DEMO_URL" ]; then node desktop/scripts/demo_p_worlds_kg17.mjs; else echo "demo-P-WORLDS.KG17: set LUCID_DEMO_ISOLATED=1, LUCID_DEMO_BROWSER_URL (or LUCID_DEMO_CDP_URL) and LUCID_DEMO_URL to run the real-UI proof"; fi
+
+.PHONY: demo-P-WORLDS.KG18
+demo-P-WORLDS.KG18: ## P-WORLDS.KG18 (ADR-0733): the roast keeps going with the cook panel closed (walk away, go indoors, fish or play the harmonica); a label over the spit near the fire, a chip elsewhere that walks you back, E or the spit reopens the cook panel at it, nudges at perfect and before it chars, saved across reopening the world. QA engine: bun desktop/scripts/fleet_demo/start_qa_fleet.mjs 7843; browser on CDP 9343; then LUCID_DEMO_ISOLATED=1 LUCID_DEMO_BROWSER_URL=http://127.0.0.1:9343 LUCID_DEMO_URL=http://127.0.0.1:7843/ node desktop/scripts/demo_p_worlds_kg18.mjs
+	$(BUN) test $(TEST_IGNORES) desktop/renderer/kgw_roast.test.ts desktop/renderer/kgw_cook.test.ts desktop/renderer/kgw_spit.test.ts harness/adr_numbering.test.ts
+	node --check desktop/scripts/demo_p_worlds_kg18.mjs
+	@if [ "$$LUCID_DEMO_ISOLATED" = "1" ] && { [ -n "$$LUCID_DEMO_CDP_URL" ] || [ -n "$$LUCID_DEMO_BROWSER_URL" ]; } && [ -n "$$LUCID_DEMO_URL" ]; then node desktop/scripts/demo_p_worlds_kg18.mjs; else echo "demo-P-WORLDS.KG18: set LUCID_DEMO_ISOLATED=1, LUCID_DEMO_BROWSER_URL (or LUCID_DEMO_CDP_URL) and LUCID_DEMO_URL to run the real-UI proof"; fi
+
+.PHONY: demo-P-WORLDS.KG19
+demo-P-WORLDS.KG19: ## P-WORLDS.KG19 (ADR-0734): the Sasquatch of the Knowledge World: prints and signs, peeks, runs past at 1.1x the avatar's run, drinks, thuds on the house that startle the avatar, never hurt by arrows, a theft and LEAVE ME BE after being shot at, a friend at the fire after a Leviathan-class catch who returns what it took and beams. QA engine: bun desktop/scripts/fleet_demo/start_qa_fleet.mjs 7844; browser --remote-debugging-port=9344 --user-data-dir=<temp> --autoplay-policy=no-user-gesture-required; then LUCID_DEMO_ISOLATED=1 LUCID_DEMO_BROWSER_URL=http://127.0.0.1:9344 LUCID_DEMO_URL=http://127.0.0.1:7844/ node desktop/scripts/demo_p_worlds_kg19.mjs
+	$(BUN) test $(TEST_IGNORES) desktop/renderer/kgw_sasquatch_model.test.ts desktop/renderer/kgw_sasquatch.test.ts desktop/renderer/kgw_points.test.ts desktop/renderer/kgw_hunt_model.test.ts harness/adr_numbering.test.ts
+	node --check desktop/scripts/demo_p_worlds_kg19.mjs
+	@if [ "$$LUCID_DEMO_ISOLATED" = "1" ] && { [ -n "$$LUCID_DEMO_CDP_URL" ] || [ -n "$$LUCID_DEMO_BROWSER_URL" ]; } && [ -n "$$LUCID_DEMO_URL" ]; then node desktop/scripts/demo_p_worlds_kg19.mjs; else echo "demo-P-WORLDS.KG19: set LUCID_DEMO_ISOLATED=1, LUCID_DEMO_BROWSER_URL (or LUCID_DEMO_CDP_URL) and LUCID_DEMO_URL to run the real-UI proof"; fi
+
+.PHONY: demo-P-WORLDS.KG20
+demo-P-WORLDS.KG20: ## P-WORLDS.KG20 (ADR-0735): the Knowledge World picture tour: the Tour button and View menu item, the first-open tour for a new user (waits for asks and dialogs), the New dot and What's new for a returning user, keys, dots, filmstrip, focus trap, lazy pictures and the missing-picture placeholder, wide and narrow; the pictures come from capture_kgw_tour.mjs. QA engine: bun desktop/scripts/fleet_demo/start_qa_fleet.mjs 7881; then LUCID_DEMO_ISOLATED=1 LUCID_DEMO_BROWSER_URL=http://127.0.0.1:<cdp> LUCID_DEMO_URL=http://127.0.0.1:7881/ node desktop/scripts/demo_p_worlds_kg20.mjs
+	$(BUN) test $(TEST_IGNORES) desktop/renderer/kgw_tour_model.test.ts harness/adr_numbering.test.ts
+	node --check desktop/scripts/capture_kgw_tour.mjs
+	node --check desktop/scripts/demo_p_worlds_kg20.mjs
+	@if [ "$$LUCID_DEMO_ISOLATED" = "1" ] && { [ -n "$$LUCID_DEMO_CDP_URL" ] || [ -n "$$LUCID_DEMO_BROWSER_URL" ]; } && [ -n "$$LUCID_DEMO_URL" ]; then node desktop/scripts/demo_p_worlds_kg20.mjs; else echo "demo-P-WORLDS.KG20: set LUCID_DEMO_ISOLATED=1, LUCID_DEMO_BROWSER_URL (or LUCID_DEMO_CDP_URL) and LUCID_DEMO_URL to run the real-UI proof"; fi
 
 .PHONY: demo-P-WORLDS.HEAL1
 demo-P-WORLDS.HEAL1: ## P-WORLDS.HEAL1 (ADR-0662): purchased worlds and store plugins survive upgrades and glitches: an install ledger outside plugins/ plus a signed backup per package; at engine start (and GET /api/plugins/health, POST /api/plugins/restore) a missing or damaged install is moved to plugins-quarantine and reinstalled from its backup through every install gate (a tampered backup is refused); what is still missing reinstalls from the store when the account owns it, else the user is told how to restore it
@@ -2166,11 +2206,11 @@ demo-P-PREVIEW.CHIPOFF1: ## P-PREVIEW.CHIPOFF1 (ADR-0694): an Agent Worlds node'
 	node --check desktop/scripts/demo_p_preview_chip_off1.mjs
 	@if { [ -n "$$LUCID_DEMO_CDP_URL" ] || [ -n "$$LUCID_DEMO_BROWSER_URL" ]; } && [ -n "$$LUCID_DEMO_URL" ]; then node desktop/scripts/demo_p_preview_chip_off1.mjs; else echo "demo-P-PREVIEW.CHIPOFF1: set LUCID_DEMO_BROWSER_URL (or LUCID_DEMO_CDP_URL) and LUCID_DEMO_URL to run the real-UI proof"; fi
 
-.PHONY: demo-P-BUDDY.HIDE1
-demo-P-BUDDY.HIDE1: ## P-BUDDY.HIDE1: hovering a floating Agent on the main composer or a Fleet lane card shows a tiny red x on its upper-right corner (it takes no clicks until then); a click hides that buddy for that session (Main's chat, or the lane's), a toast offers Undo, a reload keeps it hidden, a new session brings it back; world buddies have no x. Real-UI proof (QA engine: bun desktop/scripts/fleet_demo/start_qa_fleet.mjs 7811): LUCID_DEMO_BROWSER_URL=http://127.0.0.1:<cdp> LUCID_DEMO_URL=http://127.0.0.1:7811/ node desktop/scripts/demo_p_buddy_hide_1.mjs
+.PHONY: demo-P-BUDDY.OFF1
+demo-P-BUDDY.OFF1: ## P-BUDDY.OFF1 (ADR-0731): the red x on a floating Agent turns floating Agents off everywhere (persisted), a toast offers Undo and Settings; supersedes P-BUDDY.HIDE1. Real-UI proof (QA engine: bun desktop/scripts/fleet_demo/start_qa_fleet.mjs 7841): LUCID_DEMO_BROWSER_URL=http://127.0.0.1:<cdp> LUCID_DEMO_URL=http://127.0.0.1:7841/ node desktop/scripts/demo_p_buddy_off_1.mjs
 	$(BUN) test $(TEST_IGNORES) desktop/renderer/agent_buddy.test.ts tools/ux_pr_gate.test.ts
-	node --check desktop/scripts/demo_p_buddy_hide_1.mjs
-	@if { [ -n "$$LUCID_DEMO_CDP_URL" ] || [ -n "$$LUCID_DEMO_BROWSER_URL" ]; } && [ -n "$$LUCID_DEMO_URL" ]; then node desktop/scripts/demo_p_buddy_hide_1.mjs; else echo "demo-P-BUDDY.HIDE1: set LUCID_DEMO_BROWSER_URL (or LUCID_DEMO_CDP_URL) and LUCID_DEMO_URL to run the real-UI proof"; fi
+	node --check desktop/scripts/demo_p_buddy_off_1.mjs
+	@if { [ -n "$$LUCID_DEMO_CDP_URL" ] || [ -n "$$LUCID_DEMO_BROWSER_URL" ]; } && [ -n "$$LUCID_DEMO_URL" ]; then node desktop/scripts/demo_p_buddy_off_1.mjs; else echo "demo-P-BUDDY.OFF1: set LUCID_DEMO_BROWSER_URL (or LUCID_DEMO_CDP_URL) and LUCID_DEMO_URL to run the real-UI proof"; fi
 
 .PHONY: demo-P-SCHED.AGENT1
 demo-P-SCHED.AGENT1: ## P-SCHED.AGENT1: an Agent's module on the right rail gets "Schedule this Agent" under Activate: once on a date (within a year), daily, weekdays, chosen days or a day of the month, at a time of day, with instructions or a goal (and an opt-in to approve its tool calls during the run). Saving writes an engine scheduled job targeting the Agent's folder (one-time jobs carry once:true and are disarmed after their fire); the module lists the Agent's schedules with pause, resume and delete. Real-UI proof (QA engine: bun desktop/scripts/fleet_demo/start_qa_fleet.mjs 7811), including a real fire that starts a lane in the folder: LUCID_DEMO_BROWSER_URL=http://127.0.0.1:<cdp> LUCID_DEMO_URL=http://127.0.0.1:7811/ node desktop/scripts/demo_p_sched_agent_1.mjs
