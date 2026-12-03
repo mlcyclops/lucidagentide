@@ -977,6 +977,8 @@ fn error_class(e: &std::io::Error) -> &'static str {
 pub struct Response {
     pub status: u16,
     pub body: Vec<u8>,
+    /// Every answer header as sent, the name in lower case.
+    pub headers: Vec<(String, String)>,
 }
 
 /// One HTTPS request on a fresh connection; `check` sees the server's certificate before the request goes out.
@@ -1051,27 +1053,36 @@ fn exchange<S: Read + Write>(mut stream: S, host: &str, port: u16, method: &str,
     let io = |e: std::io::Error| -> Result<String, String> { Err(error_class(&e).to_string()) };
     // HTTPS's default port is left out of Host, as clients write it (AWS Signature Version 4 signs the Host header as
     // sent, without a port).
-    let mut head = if port == 443 { format!("{method} {path} HTTP/1.1\r\nHost: {host}\r\nAccept-Encoding: identity\r\n") } else { format!("{method} {path} HTTP/1.1\r\nHost: {host}:{port}\r\nAccept-Encoding: identity\r\n") };
+    let start = if port == 443 { format!("{method} {path} HTTP/1.1\r\nHost: {host}\r\nAccept-Encoding: identity\r\n") } else { format!("{method} {path} HTTP/1.1\r\nHost: {host}:{port}\r\nAccept-Encoding: identity\r\n") };
+    let length = body.map(|b| format!("Content-Length: {}\r\n", b.len())).unwrap_or_default();
+    const END: &[u8] = b"Connection: close\r\n\r\n";
+    // IC-1c (D15): the headers (an IdP credential among them) and the body (Graph's initial password) are copied once,
+    // into a buffer of exactly the request's size that is overwritten with zeros when dropped, on every return and
+    // on unwind; no formatted copy of a header is made
+    let size = start.len() + headers.iter().map(|(k, v)| k.len() + v.len() + 4).sum::<usize>() + length.len() + END.len() + body.map_or(0, <[u8]>::len);
+    let mut out = crate::connector_seal::WipedBytes(Vec::with_capacity(size));
+    out.0.extend_from_slice(start.as_bytes());
     for (k, v) in headers {
-        head.push_str(&format!("{k}: {v}\r\n"));
+        out.0.extend_from_slice(k.as_bytes());
+        out.0.extend_from_slice(b": ");
+        out.0.extend_from_slice(v.as_bytes());
+        out.0.extend_from_slice(b"\r\n");
     }
+    out.0.extend_from_slice(length.as_bytes());
+    out.0.extend_from_slice(END);
     if let Some(b) = body {
-        head.push_str(&format!("Content-Length: {}\r\n", b.len()));
+        out.0.extend_from_slice(b);
     }
-    head.push_str("Connection: close\r\n\r\n");
-    let mut out = head.into_bytes();
-    if let Some(b) = body {
-        out.extend_from_slice(b);
-    }
-    stream.write_all(&out).map_err(io)?;
+    stream.write_all(&out.0).map_err(io)?;
     stream.flush().map_err(io)?;
+    drop(out);
     let mut reader = BufReader::new(stream);
     let mut line = String::new();
     if reader.read_line(&mut line).map_err(io)? == 0 {
         return Err(Err("RemoteDisconnected".into()));
     }
     let status: u16 = line.split_whitespace().nth(1).and_then(|s| s.parse().ok()).ok_or_else(|| Err("BadStatusLine".to_string()))?;
-    let (mut length, mut chunked) = (None, false);
+    let (mut length, mut chunked, mut headers) = (None, false, Vec::new());
     loop {
         let mut h = String::new();
         if reader.read_line(&mut h).map_err(io)? == 0 {
@@ -1088,6 +1099,7 @@ fn exchange<S: Read + Write>(mut stream: S, host: &str, port: u16, method: &str,
             } else if k == "transfer-encoding" && v.eq_ignore_ascii_case("chunked") {
                 chunked = true;
             }
+            headers.push((k, v.to_owned()));
         }
     }
     let mut body = Vec::new();
@@ -1125,7 +1137,7 @@ fn exchange<S: Read + Write>(mut stream: S, host: &str, port: u16, method: &str,
             return Err(Ok(TOO_LARGE.into()));
         }
     }
-    Ok(Response { status, body })
+    Ok(Response { status, body, headers })
 }
 
 pub fn client_config(ca_file: Option<&str>, client: Option<(&str, &str)>) -> Result<Arc<ClientConfig>, String> {

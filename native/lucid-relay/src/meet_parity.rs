@@ -490,7 +490,7 @@ impl State {
         let Some(p) = self.peers.get(peer_id).filter(|p| !p.admission_pending && !p.who.is_console() && !p.who.connector) else { return };
         let (room, key, name, guest) = (p.room.clone(), attend_key(&p.who), p.who.name.clone(), p.who.guest);
         let person = key.clone();
-        let org = if guest { Value::Null } else { self.org(&p.who.principal) };
+        let org = if guest { Value::Null } else { self.effective_org(&p.who.principal) };
         let now = ms_now();
         if self.pa_live(&room).is_none() {
             let mut session = obj([("id", Value::from(pj::token_hex(8))), ("start", Value::from(now)), ("end", Value::Null)]);
@@ -882,7 +882,7 @@ impl Hub {
                 ("name", Value::from(name.clone())),
                 ("hash", Value::from(hash.clone())),
                 ("type", Value::from(kind)),
-                ("org", st.org(&who.principal)),
+                ("org", st.effective_org(&who.principal)),
                 ("by", Value::from(who.principal.clone())),
                 ("ts", Value::from(ms_now())),
             ]);

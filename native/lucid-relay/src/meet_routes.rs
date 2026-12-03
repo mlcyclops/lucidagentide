@@ -172,6 +172,11 @@ fn get_route(path: &str) -> Option<Route> {
             let who = c.who(false)?;
             c.relay.hub.admin_organizations(&c.q("session", ""), &who)
         },
+        // FE-1p 3.1: the migration inventory
+        "/v1/admin/organizations/inventory" => |c: &mut Ctx| {
+            let who = c.who(false)?;
+            c.relay.hub.admin_org_inventory(&c.q("session", ""), &who, &c.q("after", ""), &c.q("limit", ""))
+        },
         // contact cards (meet_contact.rs): people's titles and departments
         "/v1/admin/profiles" => |c: &mut Ctx| {
             let who = c.who(false)?;
@@ -351,6 +356,11 @@ fn get_route(path: &str) -> Option<Route> {
             let who = c.who(false)?;
             crate::meet_merge::get_results(c.relay, &c.q("session", ""), &who, &c.q("org", ""))
         },
+        // IC-1c 7.3: the console reads its open push intents
+        "/v1/admin/console-log" => |c: &mut Ctx| {
+            let who = c.who(false)?;
+            c.relay.ic_console_log_read(&c.q("session", ""), &who, &c.q("org", ""), &c.q("event", ""), &c.q("open", ""), &c.q("provider", ""))
+        },
         "/v1/docs/history" => |c: &mut Ctx| {
             let who = c.who(false)?;
             let session = c.q("session", "");
@@ -413,6 +423,19 @@ fn post_route(path: &str) -> Option<Route> {
         "/v1/admin/organizations" => |c: &mut Ctx| {
             let (who, b) = (c.who(false)?, c.body()?);
             c.relay.hub.admin_set_organization(&pj::s(&b, "session"), &who, b.get("principal"), b.get("id"), b.get("label"), b.get("remove"))
+        },
+        // FE-1p 3.2, 3.3, 3.6: resolve, map and retire typed organization labels
+        "/v1/admin/organizations/resolve" => |c: &mut Ctx| {
+            let (who, b) = (c.who(false)?, c.body()?);
+            c.relay.hub.admin_org_resolve(&who, &b)
+        },
+        "/v1/admin/organizations/map" => |c: &mut Ctx| {
+            let (who, b) = (c.who(false)?, c.body()?);
+            c.relay.hub.admin_org_map(&who, &b)
+        },
+        "/v1/admin/organizations/retire" => |c: &mut Ctx| {
+            let (who, b) = (c.who(false)?, c.body()?);
+            c.relay.hub.admin_org_retire(&pj::s(&b, "session"), &who)
         },
         // contact cards (meet_contact.rs): an organization's switch and a person's title and department
         "/v1/admin/organizations/settings" => |c: &mut Ctx| {
@@ -918,7 +941,7 @@ fn post_route(path: &str) -> Option<Route> {
         "/v1/sso/c/hello" => |c: &mut Ctx| {
             let (who, b) = (c.who(false)?, c.body()?);
             let minimums = c.relay.minimums(&c.relay.release());
-            let mut out = c.relay.hub.pc_sso_hello(&who, b.get("asks"), minimums)?;
+            let mut out = c.relay.hub.pc_sso_hello(&who, b.get("asks"), b.get("signed_orgs"), minimums)?;
             // IC-1 5.6: the queued admin merge requests of providers registered to this service, each once
             out.insert("merges".into(), crate::meet_merge::hand_requests(c.relay, &who));
             Ok(out)
@@ -944,6 +967,11 @@ fn post_route(path: &str) -> Option<Route> {
         "/v1/admin/account-set" => |c: &mut Ctx| {
             let (who, b) = (c.who(false)?, c.body_max(crate::meet_merge::REQUEST_BODY_MAX)?);
             c.relay.ic_account_set(&pj::s(&b, "session"), &who, &b)
+        },
+        // IC-1c 7.3: the password console's push ledger lines, forwarded with the connection's certificate
+        "/v1/admin/console-log" => |c: &mut Ctx| {
+            let (who, b) = (c.who(false)?, c.body()?);
+            c.relay.ic_console_log(&pj::s(&b, "session"), &who, &b)
         },
         "/v1/sso/c/sign" => |c: &mut Ctx| {
             let (who, b) = (c.who(false)?, c.body()?);

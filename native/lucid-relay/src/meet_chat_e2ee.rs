@@ -27,6 +27,8 @@ pub(super) const OWNNET_LIVE: &str = "own-network messages are uploaded with /v1
 pub(super) const NOT_E2EE: &str = "this conversation is not end-to-end encrypted; send plain text in it";
 pub(super) const CREATE_OLD: &str = "conversations are end-to-end encrypted; update Lucid to start one";
 const NEEDS_LOG: &str = "this conversation is end-to-end encrypted; update Lucid to change who is in it";
+/// FE-1p 4.4: the member log entries `POST /v1/chat/log` takes in a read-only conversation.
+const LOG_REMOVALS: [&str; 5] = ["remove", "leave", "archive", "unarchive", "unlink_app"];
 const NO_BASELINE: &str = "this conversation's member list has not been recorded yet; open it in Lucid first";
 const HAS_BASELINE: &str = "this conversation's member list was already recorded";
 const LOG_MOVED: &str = "the member list has changed; fetch it and sign the next entry";
@@ -1338,6 +1340,11 @@ impl Hub {
             let Some(id) = st.ce_channel_of(&cid)? else { return Err(E::NotFound(NO_CHANNEL.into())) };
             let id = st.member_channel(&id, &who.principal, false)?;
             let op = entry.and_then(Value::as_object).map(|e| pj::text_of(e, "op")).unwrap_or_default();
+            // FE-1p 4.4: in a read-only conversation only removals pass (remove, leave, archive; unarchive and
+            // unlink_app take nothing new in); every other entry is refused before it is checked or kept
+            if !LOG_REMOVALS.contains(&op.as_str()) {
+                st.channel_read_only(&id)?;
+            }
             if who.is_service() && op != "leave" {
                 return forbidden(pc::APP_ROUTES_ONLY);
             }
@@ -1546,6 +1553,14 @@ impl Hub {
             if p.plain {
                 return Err(E::Conflict(PLAIN.into()));
             }
+            // FE-1p 4.4: a direct message's first message is its start (both people's `sharing` rules); after that
+            // a conversation holding a forbidden pair is read-only
+            if let Conv::Dm(other) = &c {
+                if st.dms.get(&conv(&who.principal, other)).is_none_or(Vec::is_empty) {
+                    st.sharing_join("dm", std::slice::from_ref(&who.principal), std::slice::from_ref(other))?;
+                }
+            }
+            st.conv_read_only(who, &c)?;
             let head = st.ce_head(conv_channel(&c))?;
             // PC-1: a workflow definition (kind wf) is a message of a DM with an app
             let kinds: &[&str] = match &c {
@@ -1587,7 +1602,7 @@ impl Hub {
                 now = now.max(st.last_ts(cid) + 1e-6);
             }
             let attached = st.files_ce_attach(who, &place_of(&c, who), p.files, &mid, now)?;
-            let org = st.org(&who.principal);
+            let org = st.effective_org(&who.principal);
             let mut row = match &c {
                 Conv::Room { peer, .. } => obj([
                     ("type", Value::from("chat")),
@@ -1687,6 +1702,10 @@ impl Hub {
         let mut st = self.st.lock();
         let r = (|| -> R<(Obj, bool)> {
             let c = Self::conversation(&st, who, scope, peer.as_deref(), session.as_deref(), with_.as_deref(), channel.as_deref(), !delete)?;
+            // FE-1p 4.4: an edit is refused in a read-only conversation; a delete is a removal and stays allowed
+            if !delete {
+                st.conv_read_only(who, &c)?;
+            }
             let head = st.ce_head(conv_channel(&c))?;
             let env = envelope(enc, &[kind], id, who, head)?;
             let i = Self::scoped_index(&st, who, &c, id)?;
@@ -1750,6 +1769,8 @@ impl Hub {
         let mut st = self.st.lock();
         let r = (|| -> R<(Obj, String)> {
             let c = Self::conversation(&st, who, scope, peer.as_deref(), session.as_deref(), with_.as_deref(), channel.as_deref(), true)?;
+            // FE-1p 4.4: every event kind (react, vote, close, pin) is refused in a read-only conversation
+            st.conv_read_only(who, &c)?;
             let head = st.ce_head(conv_channel(&c))?;
             let env = envelope(enc, &EVENT_KINDS, id, who, head)?;
             let k = pj::text_of(&env, "k");
@@ -1943,5 +1964,68 @@ mod tests {
         own["v"] = json!(2);
         own["on"] = json!({"net": "00", "cp": "00", "oc": 1, "nn": "00"});
         assert_eq!(refusal(envelope(Some(&own), &["post"], "", &ann, None)), format!("400 {OWNNET_LIVE}"));
+    }
+
+    #[test]
+    fn fe1p_encrypted_posts_edits_and_events_are_refused_in_a_read_only_conversation_deletes_are_not() {
+        use super::channels::fe1p_fixture as fx;
+        use super::channels::fe1p_fixture::{ANN, BO, CID};
+        let (h, s) = fx::hub();
+        let ann = fx::person(ANN);
+        let (mid, eid) = ("0".repeat(32), "1".repeat(32));
+        let (id, enc, to, ch) = (json!(eid), json!({}), json!(BO), json!(CID));
+        let post = |scope: &str| {
+            let p = Post { id: Some(&id), enc: Some(&enc), files: None, thread: None, reply_to: None, also_channel: None, session: Some(s[ANN].clone()), peer: None, to: Some(&to), channel: Some(&ch), plain: false };
+            h.ce_post(&ann, scope, p)
+        };
+        let change = |scope: &str, delete: bool| h.ce_change(&ann, scope, &mid, Some(&id), Some(&enc), delete, None, Some(s[ANN].clone()), Some(BO.to_string()), Some(CID.to_string()));
+        let event = |scope: &str| h.ce_event(&ann, scope, &mid, Some(&id), Some(&enc), Some(s[ANN].clone()), None, Some(BO.to_string()), Some(CID.to_string()));
+        fx::block(&h, true);
+        // a channel holding the forbidden pair: a post, an edit and every event are refused; a delete is a removal
+        assert!(fx::read_only(post("channel")));
+        assert!(fx::read_only(change("channel", false)));
+        assert!(fx::read_only(event("channel")));
+        assert!(!fx::read_only(change("channel", true)));
+        // a direct message: its first message is refused with the join words, a later one as read-only
+        let first = post("dm");
+        assert!(matches!(&first, Err(E::Forbidden(m)) if m.contains("does not allow conversations with")), "{:?}", first.err().map(|e| e.message()));
+        h.st.lock().dms.insert(conv(ANN, BO), vec![obj([("id", Value::from(mid.clone())), ("from", Value::from(BO)), ("ts", f(1.0))])]);
+        assert!(fx::read_only(post("dm")));
+        assert!(fx::read_only(change("dm", false)));
+        assert!(fx::read_only(event("dm")));
+        assert!(!fx::read_only(change("dm", true)));
+        // allowed again: the same requests pass the sharing checks (and stop at the envelope)
+        fx::block(&h, false);
+        for r in [post("dm"), post("channel"), change("dm", false), event("channel")] {
+            let words = r.err().map(|e| e.message()).unwrap_or_default();
+            assert!(!words.ends_with("read-only.") && !words.contains("does not allow conversations with"), "{words}");
+        }
+    }
+
+    #[test]
+    fn fe1p_member_log_entries_other_than_removals_are_refused_in_a_read_only_channel() {
+        use super::channels::fe1p_fixture as fx;
+        use super::channels::fe1p_fixture::{ANN, CID};
+        let (h, s) = fx::hub();
+        let ann = fx::person(ANN);
+        let cid = json!(format!("ch:{CID}"));
+        let log = |op: &str| h.ce_log_post(&s[ANN], &ann, Some(&cid), Some(&json!({"op": op, "seq": 1})));
+        let before = h.st.lock().channel(CID).cloned();
+        fx::block(&h, true);
+        for op in ["baseline", "confirm", "admin", "unadmin", "link_app", "anything"] {
+            assert!(fx::read_only(log(op)), "{op}");
+        }
+        // removals pass the sharing check (and stop later: this channel has no member log)
+        for op in LOG_REMOVALS {
+            assert!(!fx::read_only(log(op)), "{op}");
+        }
+        // nothing was kept: the log seq did not move and the channel did not change
+        let mut st = h.st.lock();
+        assert_eq!(st.ce_log_len(CID), 0);
+        assert_eq!(st.channel(CID).cloned(), before);
+        drop(st);
+        // allowed again: the same entries reach the entry checks
+        fx::block(&h, false);
+        assert!(!fx::read_only(log("admin")));
     }
 }

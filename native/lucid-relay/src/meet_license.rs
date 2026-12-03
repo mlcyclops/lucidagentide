@@ -112,6 +112,8 @@ pub static GATE: &[(&str, &str, Class)] = &[
     // TB-1 3.4: the rotation's readiness
     ("GET", "/v1/admin/trust", S),
     ("GET", "/v1/admin/organizations", S),
+    // FE-1p 3.1: the organization label migration's inventory
+    ("GET", "/v1/admin/organizations/inventory", S),
     // contact cards (meet_contact.rs)
     ("GET", "/v1/admin/profiles", S),
     // profile photos (meet_photos.rs)
@@ -146,6 +148,8 @@ pub static GATE: &[(&str, &str, Class)] = &[
     // IC-1 5.2 and 5.6: the merge directory snapshot and merge results for the console
     ("GET", "/v1/admin/merge/directory", S),
     ("GET", "/v1/admin/merge/results", S),
+    // IC-1c 7.3: the password console's push ledger lines
+    ("GET", "/v1/admin/console-log", S),
     ("GET", "/v1/docs/history", S),
     ("GET", "/v1/docs/list", S),
     // POST
@@ -155,6 +159,10 @@ pub static GATE: &[(&str, &str, Class)] = &[
     ("POST", "/v1/admin/seeded", S),
     ("POST", "/v1/admin/invite", S),
     ("POST", "/v1/admin/organizations", S),
+    // FE-1p 3.2, 3.3, 3.6: resolve, map and retire typed organization labels
+    ("POST", "/v1/admin/organizations/resolve", S),
+    ("POST", "/v1/admin/organizations/map", S),
+    ("POST", "/v1/admin/organizations/retire", S),
     // contact cards (meet_contact.rs)
     ("POST", "/v1/admin/organizations/settings", S),
     ("POST", "/v1/admin/profile", S),
@@ -284,6 +292,7 @@ pub static GATE: &[(&str, &str, Class)] = &[
     ("POST", "/v1/admin/merge/request", S),
     ("POST", "/v1/admin/unbind", S),
     ("POST", "/v1/admin/account-set", S),
+    ("POST", "/v1/admin/console-log", S),
     ("POST", "/v1/ai/audit", S),
     // AI-1 revision 6 R6.5: the sealed path (a person's device asks, the org's `ai` app takes and answers)
     ("POST", "/v1/ai/sealed", S),

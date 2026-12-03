@@ -79,9 +79,11 @@ impl State {
     /// The card `viewer` sees of `person` ({email, org (its label), title?, department?, phone?}): only when both are
     /// in the same organization and it turned contact cards on. `viewer == person` is the viewer's own card.
     pub(super) fn contact_card(&self, viewer: &str, person: &str) -> Option<Value> {
-        let org = self.org(person);
+        // FE-1p 2.3: the effective org (typed labels keep today's cards until resolved; a mapped id reads as its
+        // signed id, whose setting the map moved)
+        let org = self.effective_org(person);
         let id = org_id(&org);
-        if id.is_empty() || !self.contact_card_on(id) || org_id(&self.org(viewer)) != id {
+        if id.is_empty() || !self.contact_card_on(id) || self.effective_org_id(viewer) != id {
             return None;
         }
         let mut card = obj([("email", Value::from(person)), ("org", org.get("label").cloned().unwrap_or(Value::Null))]);
@@ -141,6 +143,31 @@ impl State {
             return false;
         }
         obj_mut(self.contact_mut(), "profiles").shift_remove(principal);
+        self.dirty = true;
+        true
+    }
+
+    /// FE-1p 3.3: the org ids that have a contact card setting, in stored order.
+    pub(super) fn contact_ids(&self) -> Vec<String> {
+        self.contact().and_then(|c| as_obj(c.get("orgs"))).map(|o| o.keys().cloned().collect()).unwrap_or_default()
+    }
+
+    /// FE-1p 3.3: the contact card setting kept for an org id, if any.
+    pub(super) fn contact_setting(&self, org: &str) -> Option<Value> {
+        self.contact().and_then(|c| as_obj(c.get("orgs"))).and_then(|o| o.get(org)).cloned()
+    }
+
+    /// FE-1p 3.3 step 3: the setting keyed `typed` moves to `signed` (the caller checked that a setting already there
+    /// is the same); `None` (a drop) deletes it. True when there was one.
+    pub(super) fn contact_map(&mut self, typed: &str, signed: Option<&str>) -> bool {
+        let Some(setting) = self.contact_setting(typed) else { return false };
+        let orgs = obj_mut(self.contact_mut(), "orgs");
+        orgs.shift_remove(typed);
+        if let Some(to) = signed {
+            if !orgs.contains_key(to) {
+                orgs.insert(to.to_string(), setting);
+            }
+        }
         self.dirty = true;
         true
     }
@@ -249,7 +276,7 @@ impl Hub {
             let mut st = self.st.lock();
             for p in list.iter().filter_map(Value::as_object) {
                 let principal = m::principal(p.get("principal"));
-                let ours = !principal.is_empty() && org_id(&st.org(&principal)) == org;
+                let ours = !principal.is_empty() && st.effective_org_id(&principal) == org;
                 match (field(p.get("title")), field(p.get("department"))) {
                     (Ok(title), Ok(department)) if ours => {
                         st.contact_put(&principal, title, department, SOURCE_IDP, now);
@@ -427,5 +454,33 @@ mod tests {
         let h = open();
         assert_eq!(people(&h, "ann@x").0["card"], json!({"email": "ann@x", "org": "Acme", "title": "Founder"}));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn fe1p_a_map_moves_the_contact_card_setting_and_a_drop_deletes_it() {
+        let (h, sid) = hub();
+        let ann = person("ann@x");
+        h.admin_org_settings(&sid, &ann, Some(&json!("acme")), Some(&json!(true))).unwrap();
+        let mut st = h.st.lock();
+        // nothing keyed by the typed id: nothing moves
+        assert!(!st.contact_map("beta", Some("beta-inc")));
+        assert_eq!(st.contact_ids(), vec!["acme".to_string()]);
+        assert!(st.contact_map("acme", Some("acme-inc")));
+        assert_eq!(st.contact_ids(), vec!["acme-inc".to_string()]);
+        assert!(st.contact_card_on("acme-inc") && !st.contact_card_on("acme"));
+        assert_eq!(st.contact_setting("acme-inc"), Some(json!({"contact_card": true})));
+        // a drop deletes it
+        assert!(st.contact_map("acme-inc", None));
+        assert!(st.contact_ids().is_empty() && st.contact_setting("acme-inc").is_none());
+    }
+
+    #[test]
+    fn fe1p_cards_follow_the_effective_org() {
+        let (h, sid) = hub();
+        let ann = person("ann@x");
+        h.admin_org_settings(&sid, &ann, Some(&json!("acme")), Some(&json!(true))).unwrap();
+        // typed labels keep today's cards during migration (FE-1p 2.3 rule 3)
+        assert_eq!(people(&h, "ann@x").1["ben@x"]["card"], json!({"email": "ben@x", "org": "Acme"}));
+        assert_eq!(people(&h, "ann@x").1["ben@x"]["org"], json!({"id": "acme", "label": "Acme", "signed": false}));
     }
 }

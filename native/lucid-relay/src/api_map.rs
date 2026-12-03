@@ -25,6 +25,8 @@ pub const API_MAP_MAX: usize = 256 * 1024;
 const API_WIRE_MAX: usize = API_MAP_MAX + 64 * 1024;
 /// Orgs whose maps one relay holds (2.4).
 pub const API_MAP_ORGS_MAX: usize = 64;
+/// 13: why no api map is accepted while the license edition is unknown (`map-edition`).
+pub const EDITION_UNKNOWN: &str = "the license edition is not known, so no api map is accepted";
 pub const GRACE_KINDS: [&str; 4] = ["person", "app", "connector", "relay"];
 /// D15: at most 7 days.
 pub const GRACE_MAX_HOURS: i64 = 168;
@@ -2588,7 +2590,7 @@ impl ApiMapStore {
     /// edition accepts nothing: `map-edition`), check its seq against the pin, fold the journal into it (2.5), and pin
     /// it durably before Ok. A map accepted under the edition serves again if its org was set aside.
     pub fn accept(&mut self, signed: &Value, trust: &ApiTrust, now: i64, policy: Option<&Obj>, edition: Option<Edition>) -> Result<AcceptOutcome, ApiMapError> {
-        let Some(edition) = edition else { return fail("map-edition", "the license edition is not known, so no api map is accepted") };
+        let Some(edition) = edition else { return fail("map-edition", EDITION_UNKNOWN) };
         let held = self.issuers();
         let vm = verify_api_map(signed, trust.root, trust.signer_policy, trust.root_crl, trust.previous_serial, now, policy, edition, &held)?;
         let org = vm.org.clone();

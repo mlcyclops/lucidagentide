@@ -347,6 +347,8 @@ impl Hub {
             let c = Self::conversation(&st, who, scope, peer.as_deref(), session.as_deref(), with_.as_deref(), channel.as_deref(), true)?;
             // encrypted: a post whose payload holds the poll
             st.ce_plain_in(&c)?;
+            // FE-1p 4.4: no new poll in a read-only conversation
+            st.conv_read_only(who, &c)?;
             let pid = pj::token_hex(8);
             let options: Vec<Value> = texts.iter().enumerate().map(|(i, t)| Value::Object(obj([("id", Value::from(format!("o{}", i + 1))), ("text", Value::from(t.clone()))]))).collect();
             let base = obj([
@@ -369,7 +371,7 @@ impl Hub {
                         ("from", Value::from(peer.clone())),
                         ("name", Value::from(who.name.clone())),
                         ("principal", Value::from(who.principal.clone())),
-                        ("org", st.org(&who.principal)),
+                        ("org", st.effective_org(&who.principal)),
                         ("text", Value::from(question.clone())),
                         ("ts", f(now)),
                         ("rts", Value::from((now * 1000.0) as i64)),
@@ -387,7 +389,7 @@ impl Hub {
                         ("channel", Value::from(cid.clone())),
                         ("from", Value::from(who.principal.clone())),
                         ("from_name", Value::from(who.name.clone())),
-                        ("from_org", st.org(&who.principal)),
+                        ("from_org", st.effective_org(&who.principal)),
                         ("text", Value::from(question.clone())),
                         ("ts", f(now)),
                         ("rts", Value::from((now * 1000.0) as i64)),
@@ -432,6 +434,7 @@ impl Hub {
             let c = Self::conversation(&st, who, scope, peer.as_deref(), session.as_deref(), with_.as_deref(), channel.as_deref(), true)?;
             // encrypted: a signed `vote` event (/v1/chat/event)
             st.ce_plain_in(&c)?;
+            st.conv_read_only(who, &c)?;
             let i = Self::tools_poll(&mut st, who, &c, &pid)?;
             let poll = Self::conv_list(&st, who, &c).expect("the poll's conversation")[i].get("poll").and_then(Value::as_object).cloned().expect("a poll");
             if pj::truthy(poll.get("closed")) {
@@ -477,6 +480,7 @@ impl Hub {
             let c = Self::conversation(&st, who, scope, peer.as_deref(), session.as_deref(), with_.as_deref(), channel.as_deref(), false)?;
             // encrypted: a signed `close` event (/v1/chat/event)
             st.ce_plain_in(&c)?;
+            st.conv_read_only(who, &c)?;
             let i = Self::tools_poll(&mut st, who, &c, &pid)?;
             let record = st.tools_polls().get(&pid).and_then(Value::as_object).cloned().expect("a poll record");
             if pj::text_of(&record, "by") != who.principal && !st.admins.contains(&who.principal) {
@@ -712,5 +716,39 @@ mod tests {
         h.leave(&a, &ann).unwrap();
         let a = peer_of(&h.join("board", &ann, "", false, None).unwrap());
         assert_eq!(Value::Object(h.tools_board_view(&a, &ann).unwrap()), json!({"strokes": [], "locked": false}));
+    }
+
+    #[test]
+    fn fe1p_polls_are_refused_in_a_read_only_conversation() {
+        use super::channels::fe1p_fixture as fx;
+        use super::channels::fe1p_fixture::{ANN, BO, CID};
+        let (h, s) = fx::hub();
+        let (ann, bo) = (fx::person(ANN), fx::person(BO));
+        type Where = (Option<String>, Option<String>, Option<String>, Option<String>);
+        let at = |p: &str| -> Where { (Some(s[p].clone()), None, None, Some(CID.to_string())) };
+        let create = || {
+            let (session, peer, with_, channel) = at(ANN);
+            h.tools_poll_create(&ann, "channel", Some(&json!("Lunch?")), Some(&json!(["Pizza", "Salad"])), None, None, session, peer, with_, channel)
+        };
+        let vote = |pid: &str| {
+            let (session, peer, with_, channel) = at(BO);
+            h.tools_poll_vote(&bo, "channel", Some(&json!(pid)), Some(&json!(["o1"])), session, peer, with_, channel)
+        };
+        let close = |pid: &str| {
+            let (session, peer, with_, channel) = at(ANN);
+            h.tools_poll_close(&ann, "channel", Some(&json!(pid)), session, peer, with_, channel)
+        };
+        let made = create().unwrap();
+        let pid = made["id"].as_str().unwrap().to_string();
+        assert_eq!(made["from_org"], json!({"id": "acme", "label": "Acme", "signed": true}));
+        fx::block(&h, true);
+        assert!(fx::read_only(create()));
+        assert!(fx::read_only(vote(&pid)));
+        assert!(fx::read_only(close(&pid)));
+        assert_eq!(h.st.lock().channel_msgs[CID].len(), 1);
+        // allowed again: the poll works at once
+        fx::block(&h, false);
+        vote(&pid).unwrap();
+        close(&pid).unwrap();
     }
 }

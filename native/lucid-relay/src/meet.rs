@@ -2287,6 +2287,8 @@ fn serve(settings: Settings, config: &str) -> ! {
     }
     // before the slices: the bridge reads the enclave
     hub.pc_configure(&settings);
+    // FE-1p 2.3, 3.6: the org book and the `orgs` part (made once); a retired relay refuses relay.json `organizations`
+    hub.orgs_start().unwrap_or_else(|e| die(&e));
     // SC-1b: the region and its node pools, before the media server's settings that place calls on them
     hub.nodes_configure(&settings, &secret).unwrap_or_else(|e| die(&e));
     hub.wave3_configure(&settings).unwrap_or_else(|e| die(&e));

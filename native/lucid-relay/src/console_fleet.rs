@@ -3309,16 +3309,23 @@ impl Fleet {
     pub fn on_welcomed(&self, relay: &str, t: i64) {
         let Ok(c) = self.console() else { return };
         // API-1 2.5: `api-heads`, then the pseudonym key, maps and journal entries the relay lacks go before any other
-        // request (only when this console holds any api state; an older relay is marked as having no api).
+        // request (an older relay is marked as having no api). A console with no api state still asks `api-heads`, so
+        // it learns the orgs its relays serve; with nothing to deliver, the other updates do not wait for it.
         self.api.on_welcomed(relay);
         self.relay_event(relay, "relay.connected", t);
         if self.api.needs_sync(relay) {
             if let (Some(link), Some(me)) = (self.link.get().cloned(), c.fleet()) {
+                let first = self.api.catch_up_first(relay);
+                if !first {
+                    self.welcomed_rest(relay, t);
+                }
                 let relay = relay.to_owned();
                 let _ = std::thread::Builder::new().name("fleet-catch-up".into()).spawn(move || {
                     // a failed api request is tried again at the next contact; the other updates still follow it
                     me.api.sync(&*link, &relay, t.div_euclid(1000));
-                    me.welcomed_rest(&relay, t);
+                    if first {
+                        me.welcomed_rest(&relay, t);
+                    }
                 });
                 return;
             }
@@ -6150,6 +6157,21 @@ impl Fleet {
         format!("https://{host}:{port}")
     }
 
+    /// The seq of the org's next map: above its pinned map's (`base_seq`) and above every seq the signer signed for it
+    /// (`Signing::signer_seq`, kept from a save whose signed map was not published), which the signer's ledger never
+    /// signs again.
+    fn api_next_seq(&self, org: &str, base_seq: i64) -> i64 {
+        let signed = self.api_signings.lock().get(org).map_or(0, |s| s.signer_seq);
+        base_seq.max(signed) + 1
+    }
+
+    /// API-1 13: a save is refused before any device is asked to sign when publication would refuse the map: the
+    /// license edition is not known, or the map exceeds what it allows (in the words publication uses).
+    fn api_save_allowed(&self, map: &Value, t: i64) -> Result<(), ApiError> {
+        let edition = self.api_edition(t).ok_or_else(|| ApiError::with("invalid", api_sentence(crate::api_map::EDITION_UNKNOWN)))?;
+        crate::api_map::check_api_map(map, t.div_euclid(1000), None, edition, &BTreeMap::new()).map_err(|e| ApiError::with("invalid", api_sentence(&e.message)))
+    }
+
     /// The map a save of `d` asks a device to sign, checked as relays check it (2.2, 13).
     fn api_final(&self, c: &Console, d: &api_ui::Draft, active: &[crate::api_map::TightenEntry], t: i64) -> Result<Value, ApiError> {
         let now = t.div_euclid(1000);
@@ -6157,7 +6179,8 @@ impl Fleet {
         let mut kept: Vec<String> = self.api.journal_newest(&d.org, usize::MAX).iter().filter_map(|e| e.get("id").and_then(Value::as_str).map(str::to_owned)).collect();
         kept.extend(self.api.console_ids(&d.org));
         let console = self.api.console_active(&d.org);
-        let map = api_ui::final_map(d, &self.api_issuer_url(c, &d.org), &jwk, active, &console, &kept, now);
+        let mut map = api_ui::final_map(d, &self.api_issuer_url(c, &d.org), &jwk, active, &console, &kept, now);
+        map["seq"] = json!(self.api_next_seq(&d.org, d.base_seq));
         let edition = self.api_edition(t).unwrap_or(crate::api_map::Edition::Enterprise);
         crate::api_map::check_api_map(&map, now, None, edition, &BTreeMap::new()).map_err(|e| ApiError::with("invalid", api_sentence(&e.message)))?;
         // API-1d 2.2 `well-known-taken` and 7.1.3 `card-version`, at every stage and again at save
@@ -6640,6 +6663,8 @@ impl Fleet {
             params["relay"] = json!(relay);
         }
         if two {
+            // no second admin is asked to approve a map that could not be published (`api_save_run` checks it again)
+            self.api_save_allowed(&params["map"], t)?;
             return c.second_or_run(who, "meet.api.save", org, &params, t, || self.api_save_run(c, &who.email, &params, t));
         }
         let answer = self.api_save_run(c, &who.email, &params, t)?;
@@ -6663,7 +6688,8 @@ impl Fleet {
         }
         let (_, seq, _) = self.api.pinned(&org);
         let d = self.api_drafts.lock().take(&org, str_of(params.get("stage")).unwrap_or(""), &sha, seq, t)?;
-        match self.api_sign_ask(c, &d, map, &sha, requester, params, t) {
+        // API-1 13: the edition is checked before the device signs, since a signature uses the map's seq at the signer
+        match self.api_save_allowed(map, t).and_then(|_| self.api_sign_ask(c, &d, map, &sha, requester, params, t)) {
             Ok(v) => Ok(v),
             Err(e) => {
                 // kept for another save, unless the org was staged again meanwhile (the newer draft wins)
@@ -6685,12 +6711,16 @@ impl Fleet {
             None => self.api.relays_of(&d.org).into_iter().find(|r| self.connected(r)).ok_or_else(|| ApiError::with("relay-offline", api_ui::NO_RELAY))?,
         };
         let link = self.link.get().cloned().ok_or_else(|| relay_words("relay-offline", &self.name_of(&relay)))?;
-        let sending = api_ui::Signing { org: d.org.clone(), relay: relay.clone(), request: String::new(), by: requester.to_owned(), at: t, state: "sending", error: None, map_sha256: sha.to_owned(), seq: d.base_seq + 1 };
+        let seq = map.get("seq").and_then(Value::as_i64).unwrap_or(d.base_seq + 1);
         {
             let mut all = self.api_signings.lock();
             if all.get(&d.org).is_some_and(api_ui::Signing::in_flight) {
                 return Err(ApiError::with("stale", api_ui::SIGNING_BUSY));
             }
+            // this save replaces a signed map the last one could not publish (it is staged above it); the signer's
+            // seq outlives the record
+            let signer_seq = all.get(&d.org).map_or(0, |b| b.signer_seq);
+            let sending = api_ui::Signing { org: d.org.clone(), relay: relay.clone(), request: String::new(), by: requester.to_owned(), at: t, state: "sending", error: None, map_sha256: sha.to_owned(), seq, signed: None, signer_seq };
             let before = all.insert(d.org.clone(), sending);
             if let Err(why) = api_ui::signings_save(&self.state_dir, &all) {
                 match before {
@@ -6739,7 +6769,7 @@ impl Fleet {
         if s.state == "publishing" {
             return Err(ApiError::with("stale", api_ui::SIGN_PUBLISHING));
         }
-        match self.api_signing_end(&s, Err(api_ui::SIGN_CANCELED.into()), t) {
+        match self.api_signing_end(&s, Err(api_ui::SIGN_CANCELED.into()), None, t) {
             Ok(true) => {}
             // claimed for publication meanwhile
             Ok(false) => return Err(ApiError::with("stale", api_ui::SIGN_PUBLISHING)),
@@ -6750,12 +6780,18 @@ impl Fleet {
     }
 
     /// The minute tick: every waiting signing (and one left `sending` by a lost answer or a restart, after 2
-    /// minutes, or left `publishing` by a restart or an unwritten end) is polled on one thread (`api-sign-status`).
-    /// Only this thread publishes, so a `publishing` record the tick sees is always a leftover.
+    /// minutes, or left `publishing` by a restart or an unwritten end) is polled on one thread (`api-sign-status`),
+    /// and every failed save holding its signed map publishes it again (`api_signing_republish`). Only this thread
+    /// publishes, so a `publishing` record the tick sees is always a leftover.
     fn api_signing_tick(&self, t: i64) {
         use std::sync::atomic::Ordering;
-        let waiting: Vec<api_ui::Signing> =
-            self.api_signings.lock().values().filter(|s| matches!(s.state, "waiting" | "publishing") || (s.state == "sending" && t - s.at >= SENDING_STALE_MS)).cloned().collect();
+        let waiting: Vec<api_ui::Signing> = self
+            .api_signings
+            .lock()
+            .values()
+            .filter(|s| matches!(s.state, "waiting" | "publishing") || (s.state == "sending" && t - s.at >= SENDING_STALE_MS) || s.unpublished().is_some())
+            .cloned()
+            .collect();
         if waiting.is_empty() {
             return;
         }
@@ -6775,42 +6811,89 @@ impl Fleet {
     }
 
     /// One waiting signing: the relay's state of the request; done publishes the signed map (`api_publish_signed`);
-    /// failed, gone, an older relay or 24 hours without an answer fail it with the sentence.
+    /// failed, gone, an older relay or 24 hours without an answer fail it with the sentence. A signed map that could
+    /// not be published is kept with the failure (the signer used its seq) and published again by the next ticks.
     pub fn api_signing_poll(&self, link: &dyn FleetLink, s: &api_ui::Signing, t: i64) {
+        if s.unpublished().is_some() {
+            self.api_signing_republish(s, t);
+            return;
+        }
         // a leftover `publishing` whose map is pinned already: published before the end was written
         if s.state == "publishing" {
             let (pinned, seq, _) = self.api.pinned(&s.org);
             if pinned.is_some_and(|m| crate::api_map::api_map_hash(&m) == s.map_sha256) {
-                let _ = self.api_signing_end(s, Ok(seq), t);
+                let _ = self.api_signing_end(s, Ok(seq), None, t);
                 return;
             }
         }
         // recorded, but the relay's answer (its request id) never arrived: nothing can be polled
         if s.request.is_empty() {
-            let _ = self.api_signing_end(s, Err(api_ui::SIGN_LOST.into()), t);
+            let _ = self.api_signing_end(s, Err(api_ui::SIGN_LOST.into()), None, t);
             return;
         }
         let answer = match link.request(&s.relay, "api-sign-status", json!({ "org": s.org, "request": s.request }), CALL_MS) {
             Ok(a) => a,
             Err(LinkError::Refused { code, .. }) if code == "fleet-op" => {
-                let _ = self.api_signing_end(s, Err(api_ui::RELAY_TOO_OLD.into()), t);
+                let _ = self.api_signing_end(s, Err(api_ui::RELAY_TOO_OLD.into()), None, t);
                 return;
             }
             // offline or no answer: asked again next minute, until 24 hours
             Err(_) => json!({ "state": "waiting" }),
         };
         let Some(verdict) = s.judge(&answer, t) else { return };
-        let outcome = match verdict {
+        let (outcome, held) = match verdict {
             Ok((signed, signer_policy)) => {
                 // claimed first, so a cancel and a publication can never both succeed
                 if !self.api_signing_claim(s) {
                     return;
                 }
-                self.api_publish_signed(&s.org, &s.map_sha256, &signed, &signer_policy, t)
+                let outcome = self.api_publish_signed(&s.org, &s.map_sha256, &signed, &signer_policy, t);
+                (outcome, Some(json!({ "signed": signed, "signer_policy": signer_policy })))
             }
-            Err(why) => Err(why),
+            Err(why) => (Err(why), None),
         };
-        let _ = self.api_signing_end(s, outcome, t);
+        let _ = self.api_signing_end(s, outcome, held, t);
+    }
+
+    /// A failed save holding its signed map (`Signing::unpublished`) publishes it again: pinned, the save is done;
+    /// refused, it stays held with the new sentence. Once the org's pinned map is at or above its seq, or the map has
+    /// ended, it can never pin and is dropped (the signer's seq stays, so later saves are still staged above it).
+    fn api_signing_republish(&self, s: &api_ui::Signing, t: i64) {
+        let Some((signed, signer_policy)) = s.unpublished() else { return };
+        let Ok(c) = self.console() else { return };
+        let map = &signed["map"];
+        let seq = map.get("seq").and_then(Value::as_i64).unwrap_or(0);
+        let ended = map.get("expires").and_then(Value::as_i64).is_none_or(|e| e <= t.div_euclid(1000));
+        let (pinned, pinned_seq, _) = self.api.pinned(&s.org);
+        let outcome = if pinned.is_some_and(|m| crate::api_map::api_map_hash(&m) == s.map_sha256) {
+            Some(Ok(pinned_seq))
+        } else if ended || pinned_seq >= seq {
+            None
+        } else {
+            Some(self.api_publish_signed(&s.org, &s.map_sha256, signed, signer_policy, t))
+        };
+        let x = {
+            let mut all = self.api_signings.lock();
+            // replaced by a newer save meanwhile: that save is staged above this map
+            let Some(x) = all.get_mut(&s.org).filter(|x| x.request == s.request && x.at == s.at && x.unpublished().is_some()) else { return };
+            let before = x.clone();
+            match &outcome {
+                Some(Ok(pinned)) => (x.state, x.seq, x.error, x.signed) = ("done", *pinned, None, None),
+                Some(Err(why)) if x.error.as_deref() == Some(why.as_str()) => return,
+                Some(Err(why)) => x.error = Some(why.clone()),
+                None => x.signed = None,
+            }
+            let x = x.clone();
+            if let Err(why) = api_ui::signings_save(&self.state_dir, &all) {
+                all.insert(s.org.clone(), before);
+                c.logger.ops("api.signing.unsaved", &Fields::new().with("org", s.org.as_str()).with("why", why), Level::Error);
+                return;
+            }
+            x
+        };
+        if x.state == "done" {
+            self.record(&c, &x.by, "meet.api.sign", Some(x.org.clone()), json!({ "request": x.request, "relay": x.relay, "seq": x.seq, "map_sha256": x.map_sha256, "result": "ok", "error": null, "republished": true }), t);
+        }
     }
 
     /// Claim this signing for publication (`publishing`, written to disk): false when it was canceled or replaced
@@ -6868,17 +6951,21 @@ impl Fleet {
     /// A signing ended (done with the pinned seq, or failed with its sentence): recorded on disk, then in the audit.
     /// A cancel (`SIGN_CANCELED`) ends only a signing not yet claimed for publication. Ok(false) when the record is no
     /// longer this signing's (or is claimed, for a cancel); Err when the end could not be written (the record stays
-    /// as it was, so it is polled again).
-    fn api_signing_end(&self, s: &api_ui::Signing, outcome: Result<i64, String>, t: i64) -> Result<bool, String> {
+    /// as it was, so it is polled again). `held` is the `{signed, signer_policy}` a device signed: its seq is the
+    /// signer's from now on, and a failed publication keeps it to publish again (`api_signing_republish`).
+    fn api_signing_end(&self, s: &api_ui::Signing, outcome: Result<i64, String>, held: Option<Value>, t: i64) -> Result<bool, String> {
         let c = self.console().map_err(|_| "The console is shutting down.".to_string())?;
         let cancel = matches!(&outcome, Err(why) if why == api_ui::SIGN_CANCELED);
         let ended = {
             let mut all = self.api_signings.lock();
             let Some(x) = all.get_mut(&s.org).filter(|x| x.request == s.request && x.at == s.at && x.in_flight() && !(cancel && x.state == "publishing")) else { return Ok(false) };
             let before = x.clone();
+            if let Some(seq) = held.as_ref().and_then(|h| h.pointer("/signed/map/seq")).and_then(Value::as_i64) {
+                x.signer_seq = x.signer_seq.max(seq);
+            }
             match &outcome {
-                Ok(seq) => (x.state, x.seq, x.error) = ("done", *seq, None),
-                Err(why) => (x.state, x.error) = ("failed", Some(why.clone())),
+                Ok(seq) => (x.state, x.seq, x.error, x.signed) = ("done", *seq, None, None),
+                Err(why) => (x.state, x.error, x.signed) = ("failed", Some(why.clone()), held),
             }
             if let Err(why) = api_ui::signings_save(&self.state_dir, &all) {
                 all.insert(s.org.clone(), before);
@@ -6934,7 +7021,7 @@ impl Fleet {
                     "relays": self.api.relays_view(&org),
                     "relay_set": self.api_relay_set(&org, pinned.as_ref()),
                     "staged": draft.as_ref().map(|d| d.view(&active)),
-                    "draft": draft.as_ref().map(|d| view_of(&d.map, d.base_seq + 1)),
+                    "draft": draft.as_ref().map(|d| view_of(&d.map, self.api_next_seq(&org, d.base_seq))),
                     "signing": signings.get(&org).map(api_ui::Signing::view),
                     "limits": api_ui::limits(edition),
                     "connector_status": status,
@@ -9652,7 +9739,7 @@ mod tests {
     #[test]
     fn api_a_signing_claimed_for_publication_cannot_be_canceled() {
         let h = boot("api-claim");
-        let s = api_ui::Signing { org: "acme".into(), relay: "r_01".into(), request: "rq_1".into(), by: ADMIN.into(), at: crate::codec::now_ms(), state: "waiting", error: None, map_sha256: "0".repeat(64), seq: 2 };
+        let s = api_ui::Signing { org: "acme".into(), relay: "r_01".into(), request: "rq_1".into(), by: ADMIN.into(), at: crate::codec::now_ms(), state: "waiting", error: None, map_sha256: "0".repeat(64), seq: 2, signed: None, signer_seq: 0 };
         h.f.api_signings.lock().insert("acme".into(), s.clone());
         assert!(h.f.api_signing_claim(&s));
         assert_eq!(api_ui::signings_load(&h.d)["acme"].state, "publishing", "the claim is on disk before publishing");
@@ -9723,7 +9810,7 @@ mod tests {
     fn api_a_signing_whose_answer_was_lost_is_settled_by_the_tick() {
         let h = boot("api-lost");
         let t = crate::codec::now_ms();
-        let s = api_ui::Signing { org: "acme".into(), relay: "r_0123456789abcdef".into(), request: String::new(), by: ADMIN.into(), at: t - 3 * 60_000, state: "sending", error: None, map_sha256: "0".repeat(64), seq: 2 };
+        let s = api_ui::Signing { org: "acme".into(), relay: "r_0123456789abcdef".into(), request: String::new(), by: ADMIN.into(), at: t - 3 * 60_000, state: "sending", error: None, map_sha256: "0".repeat(64), seq: 2, signed: None, signer_seq: 0 };
         h.f.api_signings.lock().insert("acme".into(), s.clone());
         api_ui::signings_save(&h.d, &h.f.api_signings.lock()).unwrap();
         assert_eq!(api_ui::signings_load(&h.d)["acme"], s, "a sending record reads back after a restart");
@@ -9795,7 +9882,7 @@ mod tests {
         let sha = crate::api_map::api_map_hash(&signed["map"]);
         let seq = signed["map"]["seq"].as_i64().unwrap();
         let relay = "r_0123456789abcdef";
-        let s = api_ui::Signing { org: org.clone(), relay: relay.into(), request: "rq_0123456789abcdef".into(), by: ADMIN.into(), at: now * 1000, state: "waiting", error: None, map_sha256: sha.clone(), seq };
+        let s = api_ui::Signing { org: org.clone(), relay: relay.into(), request: "rq_0123456789abcdef".into(), by: ADMIN.into(), at: now * 1000, state: "waiting", error: None, map_sha256: sha.clone(), seq, signed: None, signer_seq: 0 };
         h.f.api_signings.lock().insert(org.clone(), s.clone());
         h.link.up.lock().insert(relay.into());
         let mut other = signed.clone();
@@ -9814,6 +9901,95 @@ mod tests {
         assert_eq!(h.f.api.pinned(&org).1, seq);
         // the console trusts only its own Meet CA: without one nothing is published
         assert_eq!(h.f.api_publish_signed(&org, &sha, &signed, &sp, now * 1000).unwrap_err(), api_ui::NO_CA);
+    }
+
+    #[test]
+    fn api_a_signed_map_that_was_not_published_is_kept_published_again_and_the_next_save_is_above_it() {
+        let h = boot("api-unpublished");
+        let doc: Value = serde_json::from_str(include_str!("../tests/api_map_v1.json")).unwrap();
+        let root = crate::meet_x509::Cert::from_pem(doc["root_pem"].as_str().unwrap()).unwrap();
+        let sp = doc["signer_policy"].as_object().unwrap().clone();
+        let now = doc["now"].as_i64().unwrap();
+        let case = doc["signed"].as_array().unwrap().iter().find(|c| c["expect"] == "ok").unwrap().clone();
+        let signed = case["signed"].clone();
+        let org = signed["map"]["org"].as_str().unwrap().to_owned();
+        let sha = crate::api_map::api_map_hash(&signed["map"]);
+        let seq = signed["map"]["seq"].as_i64().unwrap();
+        let relay = "r_0123456789abcdef";
+        let s = api_ui::Signing { org: org.clone(), relay: relay.into(), request: "rq_0123456789abcdef".into(), by: ADMIN.into(), at: now * 1000, state: "waiting", error: None, map_sha256: sha.clone(), seq, signed: None, signer_seq: 0 };
+        h.f.api_signings.lock().insert(org.clone(), s.clone());
+        h.link.up.lock().insert(relay.into());
+        *h.link.sign_status.lock() = Some(json!({"state": "done", "signed": signed.clone(), "signer_policy": sp.clone()}));
+        // the device signed (the signer used the seq), but the console holds no CA to publish under
+        h.f.api_signing_poll(&*h.link, &s, now * 1000);
+        let held = h.f.api_signings.lock()[&org].clone();
+        assert_eq!((held.state, held.error.as_deref(), held.signer_seq), ("failed", Some(api_ui::NO_CA), seq));
+        assert!(held.unpublished().is_some(), "the signed map is kept");
+        assert_eq!(api_ui::signings_load(&h.d)[&org], held, "and kept on disk for a restart");
+        assert_eq!(h.f.api.pinned(&org).1, 0, "nothing was pinned");
+        let (_, view) = h.get("/console/api/settings/api");
+        let o = view["orgs"].as_array().unwrap().iter().find(|o| o["org"] == org.as_str()).unwrap().clone();
+        assert_eq!((o["signing"]["state"].as_str(), o["signing"]["unpublished"].as_bool()), (Some("failed"), Some(true)), "{o}");
+        // the next save is staged above the seq the signer used, never at it again
+        assert_eq!(h.f.api_next_seq(&org, 0), seq + 1);
+        // the tick publishes it again: still refused for the same reason, nothing changes
+        h.f.api_signing_poll(&*h.link, &held, now * 1000);
+        assert_eq!(h.f.api_signings.lock()[&org], held);
+        // once it pins (as a publication under the vector's root), the save is done and the map is no longer held
+        let trust = crate::api_map::ApiTrust { root: &root, signer_policy: &sp, root_crl: None, previous_serial: "" };
+        assert_eq!(h.f.api_publish_trusted(&org, &sha, &signed, &trust, Some(crate::api_map::Edition::Enterprise), now * 1000), Ok(seq));
+        h.f.api_signing_poll(&*h.link, &held, now * 1000);
+        let done = h.f.api_signings.lock()[&org].clone();
+        assert_eq!((done.state, done.seq, done.error.is_none(), done.signed.is_none(), done.signer_seq), ("done", seq, true, true, seq));
+        assert_eq!(api_ui::signings_load(&h.d)[&org], done);
+        // a held map another map at or above its seq has passed can never pin: dropped, the signer's seq kept
+        let passed = api_ui::Signing { request: "rq_00000000000000ff".into(), map_sha256: "0".repeat(64), ..held.clone() };
+        h.f.api_signings.lock().insert(org.clone(), passed.clone());
+        h.f.api_signing_poll(&*h.link, &passed, now * 1000);
+        let dropped = h.f.api_signings.lock()[&org].clone();
+        assert_eq!((dropped.state, dropped.signed.is_none(), dropped.signer_seq), ("failed", true, seq));
+        assert_eq!(h.f.api_next_seq(&org, seq), seq + 1);
+    }
+
+    #[test]
+    fn api_a_save_is_refused_before_any_device_signs_when_the_edition_is_unknown_or_too_low() {
+        let h = boot("api-edition");
+        pin_api_map(&h, 1);
+        let relay = "r_0123456789abcdef";
+        h.link.up.lock().insert(relay.into());
+        h.f.api.on_welcomed(relay);
+        h.f.api.sync(&*h.link, relay, crate::codec::now_ms() / 1000);
+        let (_, v) = h.post("/console/api/settings/api/clients/suspend", json!({"org": "acme", "id": CLIENT, "reason": "Leaked key"}));
+        let stage = v["staged"]["id"].as_str().unwrap().to_owned();
+        // no license: the words publication would refuse the signed map with, before the device is asked
+        let (s, v) = h.post("/console/api/settings/api/save", json!({"org": "acme", "stage": stage, "reason": "Rotate"}));
+        assert!(s >= 400 && stringify(&v).contains("The license edition is not known, so no api map is accepted."), "{v}");
+        assert!(h.sent("api-sign-request").is_empty(), "no device was asked");
+        assert!(h.f.api_signings.lock().get("acme").is_none(), "no signing is recorded");
+        assert!(h.f.api_drafts.lock().get("acme", crate::codec::now_ms()).is_some(), "the draft is kept for another save");
+        // an edition that does not allow the map is refused the same way, in its words
+        let far = crate::codec::now_ms() / 1000 + 365 * 86_400;
+        h.f.book.lock().library.push(json!({ "id": "lic_1", "product": "meet", "edition": "standard", "exp": far }));
+        let now = crate::codec::now_ms() / 1000;
+        let ctx = api_ui::Ctx { org: "acme", by: ADMIN, pinned: None, pinned_seq: 0 };
+        let mut d = api_ui::Draft::new(&ctx, "st_six".into(), now * 1000);
+        for (i, ch) in ["C", "E", "F", "G", "H", "J"].into_iter().enumerate() {
+            let client = json!({"name": format!("scrape-{i}"), "kind": "monitoring", "owner": "ann@acme.example", "scopes": ["monitor.read"], "ceiling": "internal",
+                                "relays": ["*"], "networks": ["10.40.0.0/23"], "mtls_required": false, "rate": {"per_minute_each": 120, "per_day_each": 100000},
+                                "credentials": [{"type": "private_key_jwt", "kid": format!("k{i}"), "jwk": {"kty": "EC", "crv": "P-256", "x": ch.repeat(43), "y": "D".repeat(43)}, "expires": now + 86_400 * 300}],
+                                "days": 300});
+            api_ui::add_client(&mut d, &client, format!("c_{:016x}", i + 1), now).unwrap();
+        }
+        let jwk = json!({"kty": "EC", "crv": "P-256", "kid": "i-seed", "x": "A".repeat(43), "y": "B".repeat(43), "use": "sig", "alg": "ES256"});
+        let six = api_ui::final_map(&d, "https://console.example.org:7443/api/orgs/acme", &jwk, &[], &[], &[], now);
+        assert_eq!(h.f.api_save_allowed(&six, now * 1000).unwrap_err().message, "The standard edition allows at most 5 API clients.");
+        // with an Enterprise license the same draft is sent to the device
+        h.f.book.lock().library.clear();
+        h.f.book.lock().library.push(json!({ "id": "lic_2", "product": "meet", "edition": "enterprise", "exp": far }));
+        assert!(h.f.api_save_allowed(&six, now * 1000).is_ok());
+        let (s, v) = h.post("/console/api/settings/api/save", json!({"org": "acme", "stage": stage, "reason": "Rotate"}));
+        assert_eq!(s, 200, "{v}");
+        assert_eq!(h.sent("api-sign-request").len(), 1);
     }
 
     /// DOD-1 8 and 10: a government relay's `revocation` and `government` are taken from its report and shown

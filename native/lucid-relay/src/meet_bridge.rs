@@ -673,11 +673,13 @@ pub struct Bridge {
     rows: VecDeque<Obj>,
     rows_gone: usize,
     state_dir: Option<PathBuf>,
+    /// FE-1p 3.3: while a map's preview is computed, the typed id and what it would become (None: dropped).
+    sim: Option<(String, Option<String>)>,
 }
 
 impl Bridge {
     pub(super) fn new(state_dir: Option<PathBuf>) -> Bridge {
-        Bridge { base: IndexMap::new(), checked: false, hits: HashMap::new(), rows: VecDeque::new(), rows_gone: 0, state_dir }
+        Bridge { base: IndexMap::new(), checked: false, hits: HashMap::new(), rows: VecDeque::new(), rows_gone: 0, state_dir, sim: None }
     }
 }
 
@@ -759,15 +761,45 @@ impl State {
         self.bridge.base.get(oid).cloned().unwrap_or_else(off_policy)
     }
 
-    /// _bridge_declared: a connector's own policy as it declared it in hello (none yet: off).
+    /// _bridge_declared: a connector's own policy as it declared it in hello (none yet: off). FE-1p 3.3 step 6: a
+    /// declared partner that is a mapped typed id reads as its signed id (the far org's connector.json is never
+    /// rewritten); a dropped one reads as nobody.
     fn bridge_declared(&mut self, principal: &str) -> Obj {
-        self.br_part("connectors").get(principal).and_then(|r| as_obj(r.get("policy"))).cloned().unwrap_or_else(off_policy)
+        let mut p = self.br_part("connectors").get(principal).and_then(|r| as_obj(r.get("policy"))).cloned().unwrap_or_else(off_policy);
+        let named = strings(p.get("partners"));
+        let mut partners: Vec<String> = Vec::new();
+        for x in named {
+            let x = if x == "*" || x == NONE { x } else { self.bridge_alias(&x) };
+            if !x.is_empty() && !partners.contains(&x) {
+                partners.push(x);
+            }
+        }
+        p.insert("partners".into(), strings_value(&partners));
+        p
     }
 
-    /// _org as (id, label).
+    /// A typed id as the relay reads it now: its signed id once mapped (and during a map's preview, what the map would
+    /// make of it; "" when it would be dropped).
+    fn bridge_alias(&self, typed: &str) -> String {
+        if let Some((t, to)) = &self.bridge.sim {
+            if t == typed {
+                return to.clone().unwrap_or_default();
+            }
+        }
+        self.org_alias(typed)
+    }
+
+    /// The effective org (FE-1p 2.3) as (id, label), connector-facing (no `signed`).
     fn bridge_org(&self, principal: &str) -> Option<(String, String)> {
-        match self.org(principal) {
-            Value::Object(o) => Some((pj::text_of(&o, "id"), pj::text_of(&o, "label"))),
+        match self.effective_org_plain(principal) {
+            Value::Object(o) => {
+                let id = pj::text_of(&o, "id");
+                let label = pj::text_of(&o, "label");
+                match &self.bridge.sim {
+                    Some((t, Some(to))) if *t == id => Some((to.clone(), label)),
+                    _ => Some((id, label)),
+                }
+            }
             _ => None,
         }
     }
@@ -1686,7 +1718,7 @@ impl State {
         if !who.connector {
             return forbidden(CONNECTORS_ONLY);
         }
-        let Value::Object(org) = self.org(&who.principal) else { return forbidden(NO_ORG) };
+        let Value::Object(org) = self.effective_org_plain(&who.principal) else { return forbidden(NO_ORG) };
         let mono = pj::mono();
         let hits = self.bridge.hits.entry(who.principal.clone()).or_default();
         while hits.front().is_some_and(|t| mono - t >= 1.0) {
@@ -1784,6 +1816,456 @@ impl State {
     }
 }
 
+// ── FE-1p: organization ids (contract FE-1p 3.1, 3.3, 3.6) ──────────────────────────────────────────────────
+
+/// An active link as a map or resolve preview compares it: (link id, enabled, reason).
+pub(crate) type LinkState = (String, bool, String);
+
+/// A checked policy whose `partners` name `typed`, with `typed` replaced by `to` (None: removed) and duplicates
+/// removed (`"*"` and `_none` stay; a list left empty stays `[]`, which means nobody). None when it does not name it.
+fn partners_mapped(p: &Obj, typed: &str, to: Option<&str>) -> Option<Obj> {
+    let before = strings(p.get("partners"));
+    if !before.iter().any(|x| x == typed) {
+        return None;
+    }
+    let mut after: Vec<String> = Vec::new();
+    for x in before {
+        let x = if x == typed {
+            match to {
+                Some(t) => t.to_string(),
+                None => continue,
+            }
+        } else {
+            x
+        };
+        if !after.contains(&x) {
+            after.push(x);
+        }
+    }
+    let mut out = p.clone();
+    out.insert("partners".into(), strings_value(&after));
+    Some(out)
+}
+
+/// A 409 answer of the map route: a merge conflict's words alone, `{error}` (`listed` false), or a drop's blockers,
+/// `{error, blockers}` with `error` the first (as the Python relay answers).
+fn map_refusal(words: Vec<String>, listed: bool) -> (u16, Obj) {
+    let first = words.first().cloned().unwrap_or_default();
+    if !listed {
+        return (409, obj([("error", Value::from(first))]));
+    }
+    (409, obj([("error", Value::from(first)), ("blockers", strings_value(&words))]))
+}
+
+/// An id a relay-side setting names that could be a typed org id (not "any" or "no organization").
+fn typed_like(id: &str) -> bool {
+    !id.is_empty() && id != "*" && id != NONE
+}
+
+impl State {
+    /// The policy kept for an org id: an admin's edit, else relay.json (None: neither).
+    fn bridge_policy_at(&self, oid: &str) -> Option<Obj> {
+        self.br_view("policies").and_then(|p| as_obj(p.get(oid))).cloned().or_else(|| self.bridge.base.get(oid).cloned())
+    }
+
+    /// The relay-side policies in force, by key (admins' edits over relay.json), sorted by key.
+    fn bridge_policies_in_force(&self) -> Vec<(String, Obj)> {
+        let mut keys: Vec<String> = self.br_view("policies").map(|p| p.keys().cloned().collect()).unwrap_or_default();
+        keys.extend(self.bridge.base.keys().cloned());
+        keys.sort();
+        keys.dedup();
+        keys.into_iter().filter_map(|k| self.bridge_policy_at(&k).map(|p| (k, p))).collect()
+    }
+
+    /// Every connector that said hello, sorted by principal: (principal, platform, declared partners as written).
+    fn bridge_connectors(&self) -> Vec<(String, String, Vec<String>)> {
+        let mut out: Vec<(String, String, Vec<String>)> = self
+            .br_view("connectors")
+            .into_iter()
+            .flatten()
+            .filter_map(|(p, r)| r.as_object().map(|r| (p.clone(), pj::text_of(r, "platform"), strings(as_obj(r.get("policy")).and_then(|d| d.get("partners"))))))
+            .collect();
+        out.sort();
+        out
+    }
+
+    /// Every stored link (active or off) with its id, sorted by id.
+    fn bridge_links_sorted(&self) -> Vec<(String, Obj)> {
+        let mut out: Vec<(String, Obj)> = self.br_view("links").into_iter().flatten().filter_map(|(lid, l)| l.as_object().map(|l| (lid.clone(), l.clone()))).collect();
+        out.sort_by(|a, b| a.0.cmp(&b.0));
+        out
+    }
+
+    /// 3.2: `typed` is a key of a bridge policy (admin or relay.json) or of a contact card setting, or an entry of a
+    /// relay-side `partners` list in force (admin policies, and relay.json policies whose key is not mapped or
+    /// dropped): a resolve is refused until it is mapped.
+    pub(crate) fn bridge_org_refs(&self, typed: &str) -> bool {
+        let admin = self.br_view("policies");
+        let names = |p: &Value| p.as_object().is_some_and(|p| has(p, "partners", typed));
+        admin.is_some_and(|a| a.contains_key(typed) || a.values().any(names))
+            || self.bridge.base.contains_key(typed)
+            || self.bridge.base.iter().any(|(k, p)| self.org_mapped(k).is_none() && !self.org_dropped(k) && has(p, "partners", typed))
+            || self.contact_setting(typed).is_some()
+    }
+
+    /// 3.1: every id the bridge and contact card settings name (policy keys, admin and relay.json; `partners` lists,
+    /// relay-side and declared; stored links' `org.id`; contact card settings), sorted, without "*" and `_none`.
+    pub(crate) fn bridge_typed_ids(&self) -> Vec<String> {
+        let mut ids: Vec<String> = Vec::new();
+        if let Some(admin) = self.br_view("policies") {
+            for (k, p) in admin {
+                ids.push(k.clone());
+                ids.extend(strings(p.get("partners")));
+            }
+        }
+        for (k, p) in &self.bridge.base {
+            ids.push(k.clone());
+            ids.extend(strings(p.get("partners")));
+        }
+        for (_, _, declared) in self.bridge_connectors() {
+            ids.extend(declared);
+        }
+        for (_, l) in self.bridge_links_sorted() {
+            ids.push(as_obj(l.get("org")).map(|o| pj::text_of(o, "id")).unwrap_or_default());
+        }
+        ids.extend(self.contact_ids());
+        ids.retain(|i| typed_like(i));
+        ids.sort();
+        ids.dedup();
+        ids
+    }
+
+    /// 3.1 inventory `ids` row parts of `typed`: (connectors declaring it, a bridge policy keyed by it, the policy keys
+    /// whose `partners` in force name it (sorted), a contact card setting keyed by it).
+    pub(crate) fn bridge_id_refs(&self, typed: &str) -> (usize, bool, Vec<String>, bool) {
+        let connectors = self.bridge_connectors().iter().filter(|(_, _, d)| d.iter().any(|x| x == typed)).count();
+        let policy = self.bridge_policy_at(typed).is_some();
+        let partner_of: Vec<String> = self.bridge_policies_in_force().into_iter().filter(|(_, p)| has(p, "partners", typed)).map(|(k, _)| k).collect();
+        (connectors, policy, partner_of, self.contact_setting(typed).is_some())
+    }
+
+    /// 3.1 inventory: `connectors` rows `{principal, platform, declared, aliased}` (every connector that declared a
+    /// policy, sorted by principal: `declared` its partners that are not signed org ids, "*" or `_none`, in declared
+    /// order; `aliased` those of them that are mapped) and `settings.bridge_policies` (the relay.json keys that are
+    /// not signed org ids or `_none`, sorted).
+    pub(crate) fn bridge_inventory(&self) -> (Vec<Value>, Vec<String>) {
+        let rows: Vec<Value> = self
+            .bridge_connectors()
+            .into_iter()
+            .map(|(principal, platform, partners)| {
+                let declared: Vec<String> = partners.into_iter().filter(|x| typed_like(x) && !self.is_signed_org(x)).collect();
+                let aliased: Vec<String> = declared.iter().filter(|x| self.org_mapped(x).is_some()).cloned().collect();
+                Value::Object(obj([("principal", Value::from(principal)), ("platform", Value::from(platform)), ("declared", strings_value(&declared)), ("aliased", strings_value(&aliased))]))
+            })
+            .collect();
+        let mut keys: Vec<String> = self.bridge.base.keys().filter(|k| typed_like(k) && !self.is_signed_org(k)).cloned().collect();
+        keys.sort();
+        (rows, keys)
+    }
+
+    /// 3.6: retirement blockers 2, 4, 5 and 6, in contract words.
+    pub(crate) fn bridge_retire_blockers(&self) -> [Vec<String>; 4] {
+        let unsigned = |id: &String| typed_like(id) && !self.is_signed_org(id);
+        // 2: unmapped typed ids still in bridge settings: admin policy keys, contact card keys, relay.json keys (not
+        // dropped: those are blocker 4's), and partners of the policies in force (admin edits over relay.json)
+        let admin = self.br_view("policies").cloned().unwrap_or_default();
+        let mut settings: Vec<String> = admin.keys().cloned().collect();
+        settings.extend(self.contact_ids());
+        settings.extend(self.bridge.base.keys().filter(|k| !self.org_dropped(k)).cloned());
+        for p in admin.values() {
+            settings.extend(strings(p.get("partners")));
+        }
+        for (k, p) in &self.bridge.base {
+            // relay.json policies with no admin edit, still in force (not mapped or dropped)
+            if !admin.contains_key(k) && self.org_mapped(k).is_none() && !self.org_dropped(k) {
+                settings.extend(strings(p.get("partners")));
+            }
+        }
+        settings.retain(|t| unsigned(t) && self.org_mapped(t).is_none());
+        settings.sort();
+        settings.dedup();
+        let b2 = settings.iter().map(|t| format!("{t} still has bridge settings that are not mapped to a signed organization.")).collect();
+        // 4: relay.json keys that were dropped or mapped (relay.json is never written)
+        let mut keys: Vec<String> = self.bridge.base.keys().filter(|k| unsigned(k)).cloned().collect();
+        keys.sort();
+        let mut b4: Vec<String> = Vec::new();
+        for t in &keys {
+            if self.org_dropped(t) {
+                b4.push(format!("relay.json bridge_policies still uses {t}, which was dropped; remove it and restart the relay."));
+            } else if let Some(to) = self.org_mapped(t) {
+                b4.push(format!("relay.json bridge_policies still uses {t}; rename it to {to} and restart the relay."));
+            }
+        }
+        // 5: declared partners that are not signed org ids, in declared order
+        let mut b5: Vec<String> = Vec::new();
+        let declared = self.bridge_connectors();
+        for (principal, platform, partners) in &declared {
+            let name = platform_name(platform);
+            for t in partners.iter().filter(|t| unsigned(t)) {
+                let to = self.org_mapped(t).unwrap_or_else(|| "a signed organization id".to_string());
+                b5.push(format!("The {name} connector {principal} still names {t} in its partners; update its connector.json to {to}."));
+            }
+        }
+        // 6: every connector with no signed org (connectors never enter the directory: the declared ones are all)
+        let b6 = declared
+            .iter()
+            .filter(|(p, _, _)| self.signed_org_of(p).is_none())
+            .map(|(p, platform, _)| {
+                let name = if PLATFORMS.contains(&platform.as_str()) { platform_name(platform) } else { "bridge" };
+                let domain = p.rsplit_once('@').map(|(_, d)| d).unwrap_or_default();
+                format!("The {name} connector {p} belongs to no signed organization; assign {domain} to one in the signer policy.")
+            })
+            .collect();
+        [b2, b4, b5, b6]
+    }
+
+    /// 5: the bridge part of a preview digest's inputs: `links` (link id -> {channel, state, org, member_orgs}),
+    /// `bridge_policies` (admins' edits), `bridge_base` (relay.json), `declared` (each connector's policy as declared)
+    /// and `contact` (contact card settings).
+    pub(crate) fn bridge_preview_inputs(&self) -> Obj {
+        let mut links = Obj::new();
+        for (lid, l) in self.bridge_links_sorted() {
+            let cid = pj::text_of(&l, "channel");
+            let member_orgs: Vec<String> = self.bridge_member_orgs(&cid).into_iter().map(|(id, _)| id).collect();
+            links.insert(
+                lid,
+                Value::Object(obj([
+                    ("channel", Value::from(cid)),
+                    ("state", l.get("state").cloned().unwrap_or(Value::Null)),
+                    ("org", l.get("org").cloned().unwrap_or(Value::Null)),
+                    ("member_orgs", strings_value(&member_orgs)),
+                ])),
+            );
+        }
+        let declared: Obj = self.br_view("connectors").into_iter().flatten().map(|(p, r)| (p.clone(), as_obj(r.get("policy")).cloned().map(Value::Object).unwrap_or(Value::Null))).collect();
+        let base: Obj = self.bridge.base.iter().map(|(k, p)| (k.clone(), Value::Object(p.clone()))).collect();
+        let contact: Obj = self.contact_ids().into_iter().filter_map(|k| self.contact_setting(&k).map(|v| (k, v))).collect();
+        obj([
+            ("links", Value::Object(links)),
+            ("bridge_policies", Value::Object(self.br_view("policies").cloned().unwrap_or_default())),
+            ("bridge_base", Value::Object(base)),
+            ("declared", Value::Object(declared)),
+            ("contact", Value::Object(contact)),
+        ])
+    }
+
+    /// The active links as they would be evaluated now: (id, enabled, reason), sorted by id.
+    pub(crate) fn bridge_states(&mut self) -> Vec<LinkState> {
+        self.br();
+        let links: Vec<(String, Obj)> = self.bridge_links_sorted().into_iter().filter(|(_, l)| pj::text_of(l, "state") == "active").collect();
+        links
+            .iter()
+            .map(|(lid, l)| {
+                let eff = self.bridge_effective(l);
+                (lid.clone(), eff.enabled, eff.reason)
+            })
+            .collect()
+    }
+
+    /// A preview's `effects.bridges`: `[{link, channel, platform, before, after, reason}]` for every active link a
+    /// change would turn off.
+    pub(crate) fn bridge_effects(&self, before: &[LinkState], after: &[LinkState]) -> Vec<Value> {
+        let mut out: Vec<Value> = Vec::new();
+        for (lid, was_on, _) in before.iter().filter(|s| s.1) {
+            let Some((_, on, reason)) = after.iter().find(|s| s.0 == *lid) else { continue };
+            if *was_on && !*on {
+                let link = self.br_view("links").and_then(|l| as_obj(l.get(lid))).cloned().unwrap_or_default();
+                out.push(Value::Object(obj([
+                    ("link", Value::from(lid.clone())),
+                    ("channel", Value::from(pj::text_of(&link, "channel"))),
+                    ("platform", Value::from(pj::text_of(&link, "platform"))),
+                    ("before", Value::from("active")),
+                    ("after", Value::from("off")),
+                    ("reason", Value::from(reason.clone())),
+                ])));
+            }
+        }
+        out
+    }
+
+    /// 3.3 steps 1, 2 and 4 (and their drop form): the admin policy keyed `typed` moves to `to` (a relay.json one is
+    /// copied there; a drop deletes the admin one and leaves relay.json to retirement blocker 4); `typed` in every
+    /// relay-side `partners` becomes `to` or goes (a relay.json policy naming it gets an admin copy: relay.json is
+    /// never written); stored links' `org.id` follows. Answers the policy keys whose `partners` changed, sorted.
+    fn bridge_moves(&mut self, typed: &str, to: Option<&str>) -> Vec<String> {
+        let base = self.bridge.base.clone();
+        // the signed key has a policy (admin or relay.json): the plan checked it is the same, so nothing is copied
+        let theirs = to.is_some_and(|t| self.bridge_policy_at(t).is_some());
+        // relay.json keys that are mapped or dropped are out of force: their partners are not rewritten
+        let in_force: HashSet<String> = base.keys().filter(|k| self.org_mapped(k).is_none() && !self.org_dropped(k)).cloned().collect();
+        let mut changed: Vec<String> = Vec::new();
+        let policies = self.br_part("policies");
+        let own = policies.shift_remove(typed);
+        if let (Some(to), false) = (to, theirs) {
+            if let Some(p) = own.or_else(|| base.get(typed).cloned().map(Value::Object)) {
+                policies.insert(to.to_string(), p);
+            }
+        }
+        let keys: Vec<String> = policies.keys().cloned().collect();
+        for k in keys {
+            if let Some(p) = policies.get(&k).and_then(Value::as_object).and_then(|p| partners_mapped(p, typed, to)) {
+                policies.insert(k.clone(), Value::Object(p));
+                changed.push(k);
+            }
+        }
+        for (k, p) in &base {
+            if k == typed || policies.contains_key(k) || !in_force.contains(k) {
+                continue;
+            }
+            if let Some(p) = partners_mapped(p, typed, to) {
+                policies.insert(k.clone(), Value::Object(p));
+                changed.push(k.clone());
+            }
+        }
+        if let Some(to) = to {
+            for l in self.br_part("links").values_mut().filter_map(Value::as_object_mut) {
+                if let Some(Value::Object(o)) = l.get_mut("org") {
+                    if o.get("id").and_then(Value::as_str) == Some(typed) {
+                        o.insert("id".into(), Value::from(to));
+                    }
+                }
+            }
+        }
+        self.dirty = true;
+        changed.sort();
+        changed.dedup();
+        changed
+    }
+
+    /// `POST /v1/admin/organizations/map`'s bridge part, nothing changed (the caller already refused a retired relay,
+    /// a mapped or dropped id, and a signed id that cannot be dropped or is not in the signer policy). `signed`:
+    /// `(id, label)`, or None to drop `typed`. Err: 409 `{error}` when the move would merge two different settings,
+    /// or 409 `{error, blockers}` when a drop still has references (people, connectors, links, in that order).
+    /// Ok: `effects {bridges, contact_cards, partners}`, `bridges` from evaluating every active link with the move
+    /// applied (then put back).
+    pub(crate) fn bridge_map_plan(&mut self, typed: &str, signed: Option<(&str, &str)>) -> Result<Obj, (u16, Obj)> {
+        self.br();
+        // a typed id that already is the signed id: the map only records it; nothing moves
+        if signed.is_some_and(|(sid, _)| sid == typed) {
+            return Ok(obj([("bridges", Value::Array(Vec::new())), ("contact_cards", Value::Array(Vec::new())), ("partners", Value::Array(Vec::new()))]));
+        }
+        match signed {
+            Some((sid, label)) => {
+                // <other>: the first typed id already mapped to the signed id, else the signed id itself
+                let other = self.org_ids_to(sid).into_iter().next().unwrap_or_else(|| sid.to_string());
+                if let (Some(a), Some(b)) = (self.bridge_policy_at(typed), self.bridge_policy_at(sid)) {
+                    if a != b {
+                        return Err(map_refusal(vec![format!("{typed} and {other} have different bridge settings for {label}. Make them the same first.")], false));
+                    }
+                }
+                if let (Some(a), Some(b)) = (self.contact_setting(typed), self.contact_setting(sid)) {
+                    if a != b {
+                        return Err(map_refusal(vec![format!("{typed} and {other} have different contact card settings for {label}. Make them the same first.")], false));
+                    }
+                }
+            }
+            None => {
+                let mut blockers: Vec<String> = Vec::new();
+                let n = self.typed_open_count(typed);
+                if n > 0 {
+                    blockers.push(format!("{n} people still have the organization label {typed}; resolve them first."));
+                }
+                for (principal, platform, declared) in self.bridge_connectors() {
+                    if declared.iter().any(|x| x == typed) {
+                        blockers.push(format!("The {} connector {principal} still names {typed} in its partners; update its connector.json first.", platform_name(&platform)));
+                    }
+                }
+                for (_, l) in self.bridge_links_sorted() {
+                    if as_obj(l.get("org")).map(|o| pj::text_of(o, "id")).as_deref() == Some(typed) {
+                        let target = match l.get("target") {
+                            Some(Value::Object(t)) => pj::text_of(t, "label"),
+                            other => other.and_then(Value::as_str).unwrap_or_default().to_string(),
+                        };
+                        blockers.push(format!("The link to {target} ({}) still belongs to {typed}; unlink it or map {typed} to a signed organization.", platform_name(&pj::text_of(&l, "platform"))));
+                    }
+                }
+                if !blockers.is_empty() {
+                    return Err(map_refusal(blockers, true));
+                }
+            }
+        }
+        let to = signed.map(|s| s.0);
+        let contact_cards: Vec<String> = if self.contact_setting(typed).is_some() { vec![typed.to_string()] } else { Vec::new() };
+        let before = self.bridge_states();
+        let (saved, dirty) = (self.ext.get("bridge").cloned(), self.dirty);
+        let partners = self.bridge_moves(typed, to);
+        self.bridge.sim = Some((typed.to_string(), to.map(str::to_string)));
+        let after = self.bridge_states();
+        self.bridge.sim = None;
+        match saved {
+            Some(v) => {
+                self.ext.insert("bridge".into(), v);
+            }
+            None => {
+                self.ext.shift_remove("bridge");
+            }
+        }
+        self.dirty = dirty;
+        let bridges = self.bridge_effects(&before, &after);
+        Ok(obj([("bridges", Value::Array(bridges)), ("contact_cards", strings_value(&contact_cards)), ("partners", strings_value(&partners))]))
+    }
+
+    /// Applies a map or drop the plan allowed, in the same lock (the caller sets `ids` or `dropped` first, so the
+    /// re-check reads the new effective orgs, and logs `orgs_map`): policies, partners, links and the contact card
+    /// setting move (3.3 steps 1 to 4, or the drop's deletions), one `org_map` audit row, one bridge re-check.
+    pub(crate) fn bridge_map_apply(&mut self, typed: &str, signed: Option<(&str, &str)>, by: &str) {
+        let to = signed.map(|s| s.0);
+        if to == Some(typed) {
+            return;
+        }
+        self.br();
+        self.bridge_moves(typed, to);
+        self.contact_map(typed, to);
+        let (org, reason) = match signed {
+            Some((sid, label)) => (sid.to_string(), format!("{typed} is now {label}")),
+            None => (NONE.to_string(), format!("{typed} was dropped")),
+        };
+        self.bridge_audit(None, "out", "org_map", "", by, &org, "sent", &reason);
+        self.bridge_recheck(by, None, None);
+    }
+}
+
+/// FE-1p vectors (`org_inventory_v1.json`): a vector `world`'s bridge and contact parts, kept in the vector's own
+/// shapes (policies are not normalized, links are `{channel, state, platform, target, org}`), so a map case's answer
+/// compares as the vector wants it.
+#[cfg(test)]
+impl State {
+    /// Installs `world["policies"]` (admins' edits), `world["base"]` (relay.json), `world["contact"]` (contact card
+    /// settings), `world["links"]` and `world["connectors"]` (`{principal: {platform, partners}}`, kept as declared
+    /// policies `{enabled: true, partners}`).
+    pub(crate) fn bridge_test_world(&mut self, world: &Obj) {
+        let part = |k: &str| as_obj(world.get(k)).cloned().unwrap_or_default();
+        self.br();
+        *self.br_part("policies") = part("policies");
+        *self.br_part("links") = part("links");
+        *self.br_part("connectors") = part("connectors")
+            .into_iter()
+            .map(|(p, c)| {
+                let platform = c.get("platform").cloned().unwrap_or(Value::Null);
+                let partners = c.get("partners").cloned().unwrap_or(Value::Array(Vec::new()));
+                let declared = obj([("enabled", Value::Bool(true)), ("partners", partners)]);
+                (p, Value::Object(obj([("platform", platform), ("policy", Value::Object(declared)), ("version", Value::from("")), ("ts", f(0.0))])))
+            })
+            .collect();
+        self.bridge.base = part("base").into_iter().map(|(k, v)| (k, v.as_object().cloned().unwrap_or_default())).collect();
+        self.ext.insert("contact".into(), Value::Object(obj([("v", Value::from(1)), ("orgs", Value::Object(part("contact")))])));
+    }
+
+    /// `{policies, base, contact, links, audit}` in the shapes `bridge_test_world` took (`audit`: the bridge audit
+    /// rows, oldest first; each has the relay's own `ts`).
+    pub(crate) fn bridge_test_view(&self) -> Obj {
+        let base: Obj = self.bridge.base.iter().map(|(k, p)| (k.clone(), Value::Object(p.clone()))).collect();
+        let contact: Obj = self.contact_ids().into_iter().filter_map(|k| self.contact_setting(&k).map(|v| (k, v))).collect();
+        obj([
+            ("policies", Value::Object(self.br_view("policies").cloned().unwrap_or_default())),
+            ("base", Value::Object(base)),
+            ("contact", Value::Object(contact)),
+            ("links", Value::Object(self.br_view("links").cloned().unwrap_or_default())),
+            ("audit", Value::Array(self.bridge.rows.iter().cloned().map(Value::Object).collect())),
+        ])
+    }
+}
+
 // ── routes ───────────────────────────────────────────────────────────────────────────────────────────────────
 
 impl Hub {
@@ -1795,6 +2277,8 @@ impl Hub {
         let r = (|| -> R<(Obj, String)> {
             st.session(session, who)?;
             let cid = st.bridge_member_channel(who, channel, true)?;
+            // FE-1p 4.4: the code a claim would use adds a link to a read-only conversation
+            st.channel_read_only(&cid)?;
             // a bridged DM (`bdm:`) has its one link and takes no other
             if st.channel(&cid).is_some_and(|c| pj::truthy(c.get("bdm"))) {
                 return bad(ONLY_CHANNELS);
@@ -1908,6 +2392,7 @@ impl Hub {
         let r = (|| -> R<(usize, String)> {
             st.session(session, who)?;
             let cid = st.bridge_member_channel(who, channel, true)?;
+            st.channel_read_only(&cid)?;
             let org = st.bridge_org_of(&who.principal).0;
             let n = st.bridge_calls(&cid, &who.name, &who.principal, &org, Some(who.principal.as_str()), None)?;
             Ok((n, cid))
@@ -2055,6 +2540,7 @@ impl Hub {
             if st.channel(&cid).map(|c| pj::truthy(c.get("archived"))).unwrap_or(true) {
                 return Err(E::NotFound(BAD_CODE.into()));
             }
+            st.channel_read_only(&cid)?;
             st.ce_linkable(&cid)?;
             let declared = st.br_part("connectors").get(&who.principal).and_then(Value::as_object).map(|r| pj::text_of(r, "platform"));
             if declared.is_some_and(|p| p != platform) {
@@ -2273,6 +2759,7 @@ impl Hub {
         let r = (|| -> R<Obj> {
             let org = st.bridge_c_enter(who)?;
             let found = st.bridge_c_link(who, link, true)?;
+            st.channel_read_only(&pj::text_of(&found, "channel"))?;
             let mode = mode_for(&pj::text_of(&found, "platform"), mode)?;
             let lid = pj::text_of(&found, "id");
             if link_mode(&found) != mode {
@@ -2302,6 +2789,7 @@ impl Hub {
         let r = (|| -> R<bool> {
             let org = st.bridge_c_enter(who)?;
             let found = st.bridge_c_link(who, link, true)?;
+            st.channel_read_only(&pj::text_of(&found, "channel"))?;
             let lid = pj::text_of(&found, "id");
             let mut gaps: Vec<Value> = found.get("gaps").and_then(Value::as_array).cloned().unwrap_or_default();
             let seen = gaps.iter().any(|g| g.as_array().map(|p| p.len() == 2 && gap_int(&p[0]) == Some(start) && gap_int(&p[1]) == Some(end)).unwrap_or(false));
@@ -2451,6 +2939,7 @@ impl Hub {
             st.bridge_c_enter(who)?;
             let found = st.bridge_c_link(who, link, true)?;
             let (lid, cid) = (pj::text_of(&found, "id"), pj::text_of(&found, "channel"));
+            st.channel_read_only(&cid)?;
             if let Some(i) = st.bridge_mid(&lid, &cid, Some(&pid)) {
                 let first = &st.channel_msgs[&cid][i];
                 return Ok((obj([("id", first.get("id").cloned().unwrap_or(Value::Null)), ("ts", first.get("ts").cloned().unwrap_or(Value::Null)), ("repeat", Value::Bool(true))]), lid, 0));
@@ -2571,6 +3060,7 @@ impl Hub {
             let org = st.bridge_c_enter(who)?;
             let found = st.bridge_c_link(who, link, true)?;
             let (lid, cid) = (pj::text_of(&found, "id"), pj::text_of(&found, "channel"));
+            st.channel_read_only(&cid)?;
             if pj::truthy(found.get("dm")) {
                 return forbidden(DM_NO_BACKFILL);
             }
@@ -2685,6 +3175,7 @@ impl Hub {
             st.bridge_c_enter(who)?;
             let found = st.bridge_c_link(who, link, true)?;
             let (lid, cid) = (pj::text_of(&found, "id"), pj::text_of(&found, "channel"));
+            st.channel_read_only(&cid)?;
             let i = st.bridge_from_link(&lid, &cid, &pid)?;
             let target = st.channel_msgs[&cid][i].clone();
             let src_user = as_obj(target.get("src")).map(|s| pj::text_of(s, "user")).unwrap_or_default();
@@ -2765,6 +3256,7 @@ impl Hub {
             st.bridge_c_enter(who)?;
             let found = st.bridge_c_link(who, link, true)?;
             let (lid, cid) = (pj::text_of(&found, "id"), pj::text_of(&found, "channel"));
+            st.channel_read_only(&cid)?;
             let by = format!("ext:{}:{uid}", pj::text_of(&found, "platform"));
             st.bridge_allow(&found, &cid, "reactions", &by)?;
             let Some(i) = st.bridge_mid(&lid, &cid, Some(&pid)) else { return Err(E::NotFound(GONE.into())) };
@@ -2825,6 +3317,7 @@ impl Hub {
             st.bridge_c_enter(who)?;
             let found = st.bridge_c_link(who, link, true)?;
             let cid = pj::text_of(&found, "channel");
+            st.channel_read_only(&cid)?;
             let by = format!("ext:{}:", pj::text_of(&found, "platform"));
             st.bridge_allow(&found, &cid, "calls", &by)?;
             let oid = as_obj(found.get("org")).map(|o| pj::text_of(o, "id")).unwrap_or_default();
@@ -2847,6 +3340,8 @@ impl Hub {
         st.bridge_c_enter(who)?;
         let found = st.bridge_c_link(who, Some(&Value::from(link)), true)?;
         let (lid, cid) = (pj::text_of(&found, "id"), pj::text_of(&found, "channel"));
+        // FE-1p 4.4: refused before any byte is read
+        st.channel_read_only(&cid)?;
         st.bridge_allow(&found, &cid, "files", &format!("ext:{}:", pj::text_of(&found, "platform")))?;
         let most = st.bridge_effective(&found).file_max_mb.max(0) as u64 * MB;
         st.files_bridge_open(who, &cid, &lid, name, kind, length, most)
@@ -3054,5 +3549,234 @@ mod tests {
         assert_eq!(field(Some(&json!(" a  b ")), "msg", 10).unwrap(), "a b");
         assert!(stored_link("l1", &json!({"id": "l1", "channel": "c", "connector": "x", "platform": "slack", "state": "off", "org": {"id": "o", "label": "O"}, "target": {"id": "t", "label": "T", "kind": "dm"}, "send": [], "receive": [], "reason": "", "notice": "", "by": "", "claimed_by": ""})));
         assert!(!stored_link("l2", &json!({"id": "l1"})));
+    }
+
+    // ── FE-1p ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    use super::channels::fe1p_fixture as fx;
+
+    fn link_row(id: &str, cid: &str, connector: &str, platform: &str, org: Value, target: &str, state: &str) -> Value {
+        json!({"id": id, "channel": cid, "platform": platform, "connector": connector, "org": org, "target": {"id": "T-" , "label": target, "kind": "channel"},
+               "state": state, "reason": "", "by": fx::ANN, "claimed_by": "Bob", "ts": pj::now(), "send": all(), "receive": all(), "notice": "",
+               "dm": false, "file_links": false, "backfill_receive": 0, "backfilled": false})
+    }
+
+    /// The fixture's channel (ann of Acme, bo of Beta) linked to Slack through Beta's connector, every policy on.
+    fn linked() -> (Hub, HashMap<String, String>, Identity) {
+        let (h, s) = fx::hub();
+        let connector = Identity { principal: "bridge@beta.com".into(), name: "Beta bridge".into(), connector: true, ..Default::default() };
+        let open = json!({"enabled": true, "send": all(), "receive": all(), "partners": ["acme", "beta"], "dms": true});
+        {
+            let mut st = h.st.lock();
+            let mut set = m::Settings::default();
+            set.bridge_policies = json!({"acme": open.clone(), "beta": open.clone()}).as_object().unwrap().clone();
+            st.bridge_configure(&set).unwrap();
+        }
+        h.bridge_c_hello(&connector, Some(&json!("slack")), Some(&open), None).unwrap();
+        h.st.lock().br_part("links").insert("l1".into(), link_row("l1", fx::CID, "bridge@beta.com", "slack", json!({"id": "beta", "label": "Beta"}), "#ops", "active"));
+        (h, s, connector)
+    }
+
+    #[test]
+    fn fe1p_bridge_routes_that_add_to_a_read_only_conversation_are_refused_and_the_rest_still_work() {
+        let (h, s, c) = linked();
+        let ann = fx::person(fx::ANN);
+        let calm = || h.st.lock().bridge.hits.clear();
+        let (link, user) = (json!("l1"), json!({"id": "U1", "name": "Bob"}));
+        // the connector's org object stays {id, label} (FE-1p 2.4)
+        assert_eq!(h.bridge_c_hello(&c, Some(&json!("slack")), Some(&json!({"enabled": true, "send": all(), "receive": all(), "partners": ["acme", "beta"]})), None).unwrap()["org"], json!({"id": "beta", "label": "Beta"}));
+        h.bridge_c_post(&c, Some(&link), Some(&user), Some(&json!("P1")), Some(&json!("hello")), None, None, None, None).unwrap();
+        fx::block(&h, true);
+        let kept = h.st.lock().channel_msgs[fx::CID].clone();
+        h.st.lock().br_part("codes").insert("ABCDEFGHJK".into(), json!({"channel": fx::CID, "platform": "slack", "by": fx::ANN, "expires": pj::now() + 600.0}));
+        let now = pj::now() as i64;
+        calm();
+        let refused: Vec<(&str, R<Obj>)> = vec![
+            ("post", h.bridge_c_post(&c, Some(&link), Some(&user), Some(&json!("P2")), Some(&json!("again")), None, None, None, None)),
+            ("backfill", h.bridge_c_backfill(&c, Some(&link), Some(&json!([])))),
+            ("edit", h.bridge_c_edit(&c, Some(&link), Some(&json!("P1")), Some(&json!("changed")))),
+            ("react", h.bridge_c_react(&c, Some(&link), Some(&json!("P1")), Some(&json!("+1")), Some(&json!(true)), Some(&user))),
+            ("call", h.bridge_c_call(&c, Some(&link), Some(&json!("Bob")))),
+            ("mode", h.bridge_c_mode(&c, Some(&link), Some(&json!("mentions")), Some(&json!("Bob")))),
+            ("notice", h.bridge_c_notice(&c, Some(&link), Some(&json!("gap")), Some(&json!(now - 100)), Some(&json!(now - 10)))),
+            ("file", h.bridge_c_file_begin(&c, "l1", "a.txt", "text/plain", 1).map(|_| Obj::new())),
+            ("claim", h.bridge_c_claim(&c, Some(&json!("ABCDEFGHJK")), Some(&json!("slack")), Some(&json!({"id": "C2", "label": "#ops2", "kind": "channel"})), Some(&json!("Bob")))),
+            ("code", h.bridge_code(&s[fx::ANN], &ann, Some(&json!(fx::CID)), Some(&json!("slack")))),
+            ("member call", h.bridge_call(&s[fx::ANN], &ann, Some(&json!(fx::CID)))),
+        ];
+        for (name, r) in refused {
+            assert!(fx::read_only(r), "{name}");
+        }
+        // nothing was added: no message, system line, event, file, link or code use
+        {
+            let mut st = h.st.lock();
+            assert_eq!(st.channel_msgs[fx::CID], kept);
+            assert_eq!(st.br_part("links").len(), 1);
+            assert!(st.br_part("codes").contains_key("ABCDEFGHJK"));
+            assert!(st.br_link("l1").unwrap().get("gaps").is_none());
+        }
+        // removals, delivery and hello stay allowed
+        calm();
+        h.bridge_c_delete(&c, Some(&link), Some(&json!("P1"))).unwrap();
+        h.bridge_c_ack(&c, Some(&link), Some(&json!(999)), Some(&json!(true)), None, None, None).unwrap();
+        h.bridge_c_outbox(&c, "0", "0").unwrap();
+        h.bridge_c_hello(&c, Some(&json!("slack")), Some(&json!({"enabled": true, "send": all(), "receive": all(), "partners": ["acme", "beta"], "dms": true})), None).unwrap();
+        assert!(!fx::read_only(h.bridge_c_file_open(&c, "l1", "nope").map(|_| ())));
+        assert!(!fx::read_only(h.bridge_c_claim_dm(&c, Some(&json!("ZZZZZZZZZZ")), Some(&json!("slack")), Some(&json!({"id": "D1", "label": "Bob", "kind": "dm"})), Some(&json!("Bob")))));
+        assert!(!fx::read_only(h.bridge_dm_code(&s[fx::ANN], &ann, Some(&json!("slack")))));
+        h.bridge_unlink(&s[fx::ANN], &ann, Some(&link)).unwrap();
+        h.bridge_c_unlink(&c, Some(&link), Some(&json!("Bob"))).unwrap();
+    }
+
+    #[test]
+    fn fe1p_declared_partners_read_mapped_ids_and_drop_dropped_ones() {
+        let h = hub();
+        let mut st = h.st.lock();
+        let declared = policy(&json!({"enabled": true, "partners": ["Acme Corp", "orga", "*"]})).unwrap_err();
+        assert_eq!(declared, "\"*\" (any organization) must be the only partner");
+        let declared = policy(&json!({"enabled": true, "partners": ["Acme Corp", "orga"]})).unwrap();
+        st.br_part("connectors").insert("bridge@b".into(), json!({"platform": "slack", "policy": declared, "version": "", "ts": 0.0}));
+        assert_eq!(st.bridge_declared("bridge@b")["partners"], json!(["Acme Corp", "orga"]));
+        st.bridge.sim = Some(("Acme Corp".into(), Some("acme".into())));
+        assert_eq!(st.bridge_declared("bridge@b")["partners"], json!(["acme", "orga"]));
+        st.bridge.sim = Some(("Acme Corp".into(), Some("orga".into())));
+        assert_eq!(st.bridge_declared("bridge@b")["partners"], json!(["orga"]));
+        st.bridge.sim = Some(("Acme Corp".into(), None));
+        assert_eq!(st.bridge_declared("bridge@b")["partners"], json!(["orga"]));
+        st.bridge.sim = None;
+        // what is stored is never rewritten
+        assert_eq!(st.br_view("connectors").unwrap()["bridge@b"]["policy"]["partners"], json!(["Acme Corp", "orga"]));
+    }
+
+    #[test]
+    fn fe1p_a_map_moves_typed_bridge_settings_and_audits_it() {
+        let h = hub();
+        let mut st = h.st.lock();
+        st.orgs_test_signed(&[("beta.com", "beta")], &[("beta", "Beta", Value::Null)]);
+        let mut set = m::Settings::default();
+        set.bridge_policies = json!({
+            "orga": {"enabled": true, "send": all(), "receive": all(), "partners": ["orgb", "orgx"]},
+            "orgb": {"enabled": true, "send": ["text"], "receive": ["text"], "partners": ["orga"]},
+            "orgc": {"enabled": true, "partners": ["orgy"]}
+        })
+        .as_object()
+        .unwrap()
+        .clone();
+        st.bridge_configure(&set).unwrap();
+        st.ext.insert("contact".into(), json!({"v": 1, "orgs": {"orgb": {"contact_card": true}}}));
+        st.br_part("links").insert("l1".into(), link_row("l1", "c-1", "bridge@orgb.example", "slack", json!({"id": "orgb", "label": "Org B"}), "#ops", "off"));
+        assert!(st.bridge_org_refs("orgb") && st.bridge_org_refs("orgx") && !st.bridge_org_refs("nobody"));
+        // two different settings would merge: refused, nothing changed
+        let differs = Value::Object(policy(&json!({"enabled": true})).unwrap());
+        st.br_part("policies").insert("beta".into(), differs);
+        assert_eq!(
+            st.bridge_map_plan("orgb", Some(("beta", "Beta"))).unwrap_err(),
+            (409, obj([("error", json!("orgb and beta have different bridge settings for Beta. Make them the same first."))]))
+        );
+        st.br_part("policies").shift_remove("beta");
+        // a typed id that already is a signed id: nothing moves
+        let before = st.br_view("policies").cloned();
+        assert_eq!(Value::Object(st.bridge_map_plan("orgb", Some(("orgb", "Org B"))).unwrap()), json!({"bridges": [], "contact_cards": [], "partners": []}));
+        st.bridge_map_apply("orgb", Some(("orgb", "Org B")), "admin@x");
+        assert_eq!(st.br_view("policies").cloned(), before);
+        assert!(st.bridge.rows.is_empty());
+        // the preview lists the moves and changes nothing
+        let plan = st.bridge_map_plan("orgb", Some(("beta", "Beta"))).unwrap();
+        assert_eq!(Value::Object(plan), json!({"bridges": [], "contact_cards": ["orgb"], "partners": ["orga"]}));
+        assert!(st.br_view("policies").unwrap().is_empty());
+        assert_eq!(st.br_view("links").unwrap()["l1"]["org"]["id"], json!("orgb"));
+        assert_eq!(st.contact_ids(), vec!["orgb".to_string()]);
+        st.bridge_map_apply("orgb", Some(("beta", "Beta")), "admin@x");
+        let policies = Value::Object(st.br_view("policies").unwrap().clone());
+        assert_eq!(policies["beta"], Value::Object(st.bridge.base["orgb"].clone()));
+        assert_eq!(policies["orga"]["partners"], json!(["beta", "orgx"]));
+        assert_eq!(st.br_view("links").unwrap()["l1"]["org"], json!({"id": "beta", "label": "Org B"}));
+        assert_eq!(st.contact_ids(), vec!["beta".to_string()]);
+        let row = st.bridge.rows.back().unwrap().clone();
+        assert_eq!((row["op"].clone(), row["org"].clone(), row["reason"].clone(), row["link"].clone(), row["channel"].clone(), row["by"].clone()), (json!("org_map"), json!("beta"), json!("orgb is now Beta"), json!(""), json!(""), json!("admin@x")));
+        // drops: orgx leaves orga's partners; orgy leaves orgc's, whose list stays [] (nobody, never anybody)
+        assert_eq!(Value::Object(st.bridge_map_plan("orgx", None).unwrap()), json!({"bridges": [], "contact_cards": [], "partners": ["orga"]}));
+        st.bridge_map_apply("orgx", None, "admin@x");
+        st.bridge_map_apply("orgy", None, "admin@x");
+        let policies = Value::Object(st.br_view("policies").unwrap().clone());
+        assert_eq!((policies["orga"]["partners"].clone(), policies["orgc"]["partners"].clone()), (json!(["beta"]), json!([])));
+        let row = st.bridge.rows.back().unwrap().clone();
+        assert_eq!((row["op"].clone(), row["org"].clone(), row["reason"].clone()), (json!("org_map"), json!("_none"), json!("orgy was dropped")));
+    }
+
+    #[test]
+    fn fe1p_a_drop_is_refused_while_people_connectors_or_links_still_use_the_id() {
+        let h = hub();
+        let mut st = h.st.lock();
+        st.br();
+        st.organizations.insert("dee@z.example".into(), json!({"id": "orgz", "label": "Org Z"}));
+        let declared = policy(&json!({"enabled": true, "partners": ["orgz"]})).unwrap();
+        st.br_part("connectors").insert("bridge@z.example".into(), json!({"platform": "teams", "policy": declared, "version": "", "ts": 0.0}));
+        st.br_part("links").insert("l2".into(), link_row("l2", "c-1", "bridge@z.example", "teams", json!({"id": "orgz", "label": "Org Z"}), "General", "active"));
+        let (code, body) = st.bridge_map_plan("orgz", None).unwrap_err();
+        let blockers = [
+            "1 people still have the organization label orgz; resolve them first.",
+            "The Teams connector bridge@z.example still names orgz in its partners; update its connector.json first.",
+            "The link to General (Teams) still belongs to orgz; unlink it or map orgz to a signed organization.",
+        ];
+        assert_eq!(code, 409);
+        assert_eq!(Value::Object(body), json!({"error": blockers[0], "blockers": blockers}));
+        // only the link left: one blocker
+        st.organizations.shift_remove("dee@z.example");
+        st.br_part("connectors").shift_remove("bridge@z.example");
+        let (_, body) = st.bridge_map_plan("orgz", None).unwrap_err();
+        assert_eq!(body["blockers"], json!([blockers[2]]));
+    }
+
+    #[test]
+    fn fe1p_inventory_retirement_blockers_and_preview_inputs() {
+        let h = hub();
+        let mut st = h.st.lock();
+        st.orgs_test_signed(&[("acme.com", "acme"), ("beta.com", "beta")], &[("acme", "Acme", Value::Null), ("beta", "Beta", Value::Null)]);
+        let mut set = m::Settings::default();
+        set.bridge_policies = json!({"acme": {"enabled": true, "partners": ["orgq"]}, "orgq": {"enabled": false}}).as_object().unwrap().clone();
+        st.bridge_configure(&set).unwrap();
+        let open = Value::Object(policy(&json!({"enabled": true})).unwrap());
+        st.br_part("policies").insert("orgb".into(), open);
+        st.ext.insert("contact".into(), json!({"v": 1, "orgs": {"orgk": {"contact_card": true}}}));
+        let declared = policy(&json!({"enabled": true, "partners": ["Acme Corp", "beta"]})).unwrap();
+        st.br_part("connectors").insert("bridge@orgb.example".into(), json!({"platform": "slack", "policy": declared, "version": "", "ts": 0.0}));
+        let (rows, keys) = st.bridge_inventory();
+        assert_eq!(Value::Array(rows), json!([{"principal": "bridge@orgb.example", "platform": "slack", "declared": ["Acme Corp"], "aliased": []}]));
+        assert_eq!(keys, vec!["orgq".to_string()]);
+        assert_eq!(st.bridge_typed_ids(), ["Acme Corp", "acme", "beta", "orgb", "orgk", "orgq"].map(String::from).to_vec());
+        assert_eq!(st.bridge_id_refs("orgq"), (0, true, vec!["acme".to_string()], false));
+        assert_eq!(st.bridge_id_refs("beta"), (1, false, Vec::new(), false));
+        let [b2, b4, b5, b6] = st.bridge_retire_blockers();
+        assert_eq!(
+            b2,
+            ["orgb", "orgk", "orgq"].map(|t| format!("{t} still has bridge settings that are not mapped to a signed organization.")).to_vec()
+        );
+        // relay.json keys reach blocker 4 only once mapped or dropped (unmapped ones are blocker 2's)
+        assert!(b4.is_empty());
+        assert_eq!(b5, ["The Slack connector bridge@orgb.example still names Acme Corp in its partners; update its connector.json to a signed organization id."]);
+        assert_eq!(b6, ["The Slack connector bridge@orgb.example belongs to no signed organization; assign orgb.example to one in the signer policy."]);
+        let inputs = Value::Object(st.bridge_preview_inputs());
+        assert_eq!(inputs.as_object().unwrap().keys().collect::<Vec<_>>(), ["links", "bridge_policies", "bridge_base", "declared", "contact"]);
+        assert_eq!(inputs["bridge_policies"]["orgb"]["enabled"], json!(true));
+        assert_eq!(inputs["bridge_base"]["acme"]["partners"], json!(["orgq"]));
+        assert_eq!(inputs["declared"]["bridge@orgb.example"]["partners"], json!(["Acme Corp", "beta"]));
+        assert_eq!(inputs["contact"], json!({"orgk": {"contact_card": true}}));
+    }
+
+    #[test]
+    fn fe1p_preview_inputs_name_each_links_member_orgs_and_effects_list_links_turning_off() {
+        let (h, _, _) = linked();
+        let mut st = h.st.lock();
+        let inputs = st.bridge_preview_inputs();
+        assert_eq!(Value::Object(inputs)["links"], json!({"l1": {"channel": fx::CID, "state": "active", "org": {"id": "beta", "label": "Beta"}, "member_orgs": ["acme", "beta"]}}));
+        let before = st.bridge_states();
+        assert_eq!(before, vec![("l1".to_string(), true, String::new())]);
+        let after = vec![("l1".to_string(), false, "Acme's policy does not allow bridging with Beta".to_string())];
+        assert_eq!(
+            st.bridge_effects(&before, &after),
+            vec![json!({"link": "l1", "channel": fx::CID, "platform": "slack", "before": "active", "after": "off", "reason": "Acme's policy does not allow bridging with Beta"})]
+        );
+        assert!(st.bridge_effects(&before, &before).is_empty());
     }
 }

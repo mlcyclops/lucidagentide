@@ -346,6 +346,14 @@
     "cancel-request": { title: "Cancel the request to <summary>?", body: ["Asked by <email>. The signing side will no longer see it."], button: ["Cancel request"] },
     "org-set": { title: "Put <name> in <org>?", body: ["<org>'s signed policy applies to them from their next connection."], button: ["Put in <org>", "Ask for approval"] },
     "org-move": { title: "Take <name> out of <org>?", body: ["<org>'s policy stops applying to them."], button: ["Ask for approval"], single: "Take out" },
+    // FE-1p 3.2, 3.3, 3.6: the organization label migration
+    "org-confirm": { title: "Confirm <name>?", body: ["<name>'s organization comes from the signer policy from now on: <org>."], button: ["Confirm"] },
+    "org-use-signed": { title: "Use the signed organization for <name>?", body: ["<name>'s organization comes from the signer policy from now on: <org>."], button: ["Use the signed organization"] },
+    "org-reopen": { title: "Reopen <name>?", body: ["The organization label set by a relay admin applies to <name> again until it is resolved."], button: ["Reopen"] },
+    "org-confirm-all": { title: "Confirm <n> matches?", body: ["Each person keeps the organization they have; it comes from the signer policy from now on."], button: ["Confirm all matches"] },
+    "org-map": { title: "Map <typed> to <org>?", body: ["The bridge and contact card settings of <typed> move to <org>. A mapping is final."], button: ["Map"] },
+    "org-drop": { title: "Drop <typed>?", body: ["The bridge and contact card settings of <typed> are deleted, and <typed> cannot be used again."], button: ["Drop"] },
+    "org-retire": { title: "Retire organization labels?", body: ["People's organizations will come only from the signer policy. This cannot be undone."], button: ["Retire", "Ask for approval"] },
     "profile-set": { title: "Change the title and department of <name>?", body: ["People in <name>'s organization see them on the contact card when it is on. A value from the identity provider replaces yours at its next sync."], button: ["Save"] },
     "photo-remove": { title: "Remove the profile photo of <name>?", body: ["Their initials show instead in every Lucid app. They can choose a new photo in their own app."], button: ["Remove photo"] },
     "contact-card-on": { title: "Turn on contact cards for <org>?", body: ["People in <org> see each other's email, organization, title, department and Lucid phone number when they click a person."], button: ["Turn on"] },
@@ -692,6 +700,10 @@
     "api.title": "API access",
     "api.org": "Organization",
     "api.no-orgs": "This console holds no organization yet.",
+    "api.org-start": "Start an organization",
+    "api.org-start-note": "Stage the first API client of an organization your relays serve. Saving it signs the organization's first API map.",
+    "api.f-org-id": "Organization id",
+    "api.check-org": "The organization id is 1 to 32 lowercase letters, digits and hyphens.",
     "api.state-none": "No API map is signed for this organization yet, so nothing can use the API.",
     "api.state-on": "The API is on.",
     "api.state-off": "The API is turned off: every API client and scrape token of this organization is refused. Exports continue.",
@@ -799,6 +811,7 @@
     "api.signing-waiting-other": "Waiting for the Hub device of <email> on <relay> to sign the map.",
     "api.signing-done": "The map was signed and sent to the relays.",
     "api.signing-failed": "The map was not signed: <why>",
+    "api.signing-unpublished": "The map was signed but not published: <why> The console tries again every minute, and the next save replaces it.",
     "api.signing-sending": "Asking the relay to send the signing request to your device.",
     "api.signing-cancel": "Cancel signing",
     "api.action-client-limit": "Client limits lowered",
@@ -2012,6 +2025,19 @@
         exportUnmerged: "Not connected yet",
         exportAll: "All",
         exportDlg: { title: "Export the accounts of <org>?", body: ["The file holds only emails, names and usernames, never passwords."], button: ["Export"] },
+        // IC-1c 7.3: the push (the plan header, the run's result, the open intents and the token advice are the
+        // console's own contract words)
+        push: "Push to <idp>",
+        pushTitle: "Create the accounts in <idp>",
+        pushNote: "Paste a credential for this push only: an Authentik API token, or a Microsoft Graph access token that may create users. Lucid keeps it in this console's memory for at most 60 minutes and never stores it.",
+        pushToken: "<idp> credential",
+        pushNeed: "Paste the credential first.",
+        pushPlan: "Plan the push",
+        pushRun: "Create <n> accounts",
+        pushRunDlg: { title: "Create <n> accounts in <idp>?", body: ["Lucid records each account before and after it creates it in <idp>. The accounts are not connected until you connect them."], button: ["Create"] },
+        pushCaption: "Push plan",
+        pushCols: { state: "In <idp>", id: "<idp> id" },
+        pushStates: { exists: "Already exists", create: "To create", skip: "Skipped", conflict: "Conflict" },
       },
     },
   };
@@ -4750,10 +4776,13 @@
       el("p", null, c.line),
       c.key_ok ? null : el("p", { class: "dlg-error", role: "alert" }, c.key_words),
       el("p", { class: "note" }, fillText(MA.ic.signHere, { org: c.label, idp: names })),
+      // 7.3: an earlier push whose outcome is not yet recorded (the next plan checks it)
+      (c.providers || []).filter((p) => p.push_words).map((p) => el("p", { role: "status" }, p.push_words)),
     ];
     if (admin) {
       kids.push(el("div", { class: "page-head" },
         (c.providers || []).map((p) => btn(fillText(MA.ic.connectTab, { idp: p.name }), () => mergePreview(c, p, out))),
+        (c.providers || []).filter((p) => p.push).map((p) => btn(fillText(MA.ic.push, { idp: p.name }), () => pushPane(c, p, out))),
         btn(MA.ic.results, () => mergeResults(c, out)),
         btn(MA.ic.export, () => exportAccounts(c, d, null))));
     }
@@ -4894,6 +4923,74 @@
       run: (f) => download("meet/accounts/export", { format: f.format, which: f.which, org: c.org }, { action: "meet.account.export", target: f.format }, "lucid-accounts.txt", { direct: true }),
     });
   }
+  // IC-1c 7.3: the push. The credential is pasted for one plan and sent once; the field is emptied as soon as it is
+  // sent and the page keeps no copy. The plan changes nothing in the IdP; Create runs that same plan (step-up).
+  async function pushPane(c, p, out) {
+    const errorLine = (e) => el("p", { class: "dlg-error", role: "alert" }, clean(e && e.message ? e.message : String(e)));
+    let v;
+    try {
+      v = await api("GET", `meet/accounts/push?org=${encodeURIComponent(c.org)}&provider=${encodeURIComponent(p.id)}`, null, { direct: true });
+    } catch (e) {
+      out.replaceChildren(errorLine(e));
+      return;
+    }
+    const idp = v.idp || p.name;
+    // IC-1c: the provider's admin token is never kept by a password manager, like the enrollment code (data-code)
+    const tok = textField(fillText(MA.ic.pushToken, { idp }), { type: "password", autocomplete: "off", "data-code": "idp-token", maxlength: "12288" }, v.advice);
+    const res = el("div", { id: "meet-push-res-" + c.org });
+    const plan = async () => {
+      // the field is emptied before the request starts, so the page holds the credential only while it is sent
+      const token = tok.input.value.trim();
+      tok.input.value = "";
+      if (!token) {
+        invalid(tok.input, MA.ic.pushNeed);
+        return;
+      }
+      let r;
+      try {
+        r = await api("POST", "meet/accounts/push/plan", { org: c.org, provider: p.id, token }, { direct: true });
+      } catch (e) {
+        res.replaceChildren(errorLine(e));
+        return;
+      }
+      showPlan(r);
+    };
+    function showPlan(r) {
+      const n = r.create || 0;
+      const rows = ((r.plan && r.plan.rows) || []).map((x) => Object.assign({ id: x.email + "/" + x.username }, x));
+      const stateWord = (x) => MA.ic.pushStates[x.state] || x.state;
+      res.replaceChildren(
+        el("p", { id: "meet-push-head", tabindex: "-1" }, r.header),
+        n ? el("div", { class: "page-head" }, btn(fillText(MA.ic.pushRun, { n: n.toLocaleString("en-US") }), () => run(r), "primary")) : null,
+        dataTable({
+          caption: MA.ic.pushCaption, rows, empty: MSG.noneYet, name: (x) => x.name || x.username, text: (x) => [x.name, x.username, x.email, x.state].join(" "),
+          cols: [{ key: "name", label: MA.cols.name, cell: (x) => u(x.name || ""), sort: (x) => x.name || x.username }, { key: "username", label: MA.cols.username, cell: (x) => code(x.username) },
+            { key: "email", label: MA.cols.email }, { key: "state", label: fillText(MA.ic.pushCols.state, { idp }), cell: stateWord, sort: stateWord },
+            { key: "idp_id", label: fillText(MA.ic.pushCols.id, { idp }), cell: (x) => (x.idp_id ? code(x.idp_id) : "") }],
+        }));
+      $("meet-push-head").focus();
+    }
+    function run(r) {
+      const n = (r.create || 0).toLocaleString("en-US");
+      confirmDialog({
+        spec: MA.ic.pushRunDlg, vals: { n, idp }, name: fillText(MA.ic.push, { idp }), id: p.id, plain: true,
+        run: () => post("meet/accounts/push/run", { org: c.org, provider: p.id, plan_sha256: r.plan_sha256 }, { action: "meet.account.push.run", target: p.id }, { direct: true }),
+        done: (x) => {
+          if (!x) return;
+          res.replaceChildren(el("p", { role: "status", id: "meet-push-head", tabindex: "-1" }, x.words));
+          $("meet-push-head").focus();
+        },
+      });
+    }
+    out.replaceChildren(el("div", { class: "subpanel" },
+      el("h4", { id: "meet-push-h", tabindex: "-1" }, fillText(MA.ic.pushTitle, { idp })),
+      el("p", { class: "note" }, MA.ic.pushNote),
+      v.open_words ? el("p", { role: "status" }, v.open_words) : null,
+      tok.box,
+      el("div", { class: "page-head" }, btn(MA.ic.pushPlan, plan, "primary")),
+      res));
+    $("meet-push-h").focus();
+  }
 
   // Seats (R4-2, 7.4): admins and user managers.
   pages.meet_seats = async (c) => {
@@ -4980,9 +5077,163 @@
       },
     }))];
   };
+  // ---- FE-1p 3.8: the organization label migration (People, Organization ids, Connectors, Retire) ----
+  const ORG_RETIRED = "Organization labels are retired on this relay. Organizations come from the signer policy.";
+  const ORG_CHANGED = "Organization migration changed; review the preview again.";
+  const ORG_STATE = {
+    match: "Same as the signed organization", label_differs: "Label differs: typed <typed>, signed <org>",
+    other_org: "Typed as <typed>, but <domain> belongs to <org>", no_org: "<domain> belongs to no organization",
+    held_out: "Taken out of <org> by an administrator", unassigned: "No label yet; <domain> belongs to <org>", resolved: "Uses the signed organization",
+  };
+  const ORG_STATE_NAMES = { match: "Same", label_differs: "Label differs", other_org: "Other organization", no_org: "No organization",
+    held_out: "Taken out", unassigned: "No label yet", resolved: "Resolved" };
+  // shared/meet_org_policy.py SHARED_MAIL_DOMAINS (3.1)
+  const SHARED_MAIL = ["aol.com", "gmail.com", "gmx.com", "gmx.net", "googlemail.com", "hotmail.com", "icloud.com", "live.com", "mac.com", "mail.com",
+    "me.com", "msn.com", "outlook.com", "proton.me", "protonmail.com", "yahoo.com", "yandex.com", "zoho.com"];
+  const orgLabel = (o) => (o ? o.label || o.id : "");
+  function orgStateWords(r) {
+    const words = fillText(ORG_STATE[r.state] || stateWord(r.state), { typed: orgLabel(r.typed), org: orgLabel(r.signed), domain: r.domain });
+    return r.state === "no_org" && SHARED_MAIL.includes(r.domain) ? words + ". " + fillText("<domain> is a shared mail domain, so it cannot belong to one organization.", { domain: r.domain }) : words;
+  }
+  // Every inventory row, in pages of 1000 (3.1).
+  async function orgInventory() {
+    let first = null, rows = [], after = "";
+    for (;;) {
+      const d = await api("GET", "meet/organizations/inventory?limit=1000&after=" + encodeURIComponent(after));
+      first = first || d;
+      rows = rows.concat(d.rows || []);
+      if ((d.rows || []).length < 1000) break;
+      after = d.rows[d.rows.length - 1].principal;
+    }
+    return Object.assign({}, first, { rows });
+  }
+  // A dry run's effects as the dialog lists them (3.2: "These bridges change: #ops (Slack) turns off: <reason>").
+  function orgEffects(box, pv) {
+    const e = (pv && pv.effects) || {};
+    const kids = [];
+    const bridges = e.bridges || [];
+    if (bridges.length) {
+      kids.push(el("p", null, "These bridges change:"), el("ul", null, bridges.map((b) => el("li", null,
+        u((b.channel || b.link) + " (" + platformWord(b.platform) + ") turns " + (b.after === "off" ? "off" : clean(b.after)) + (b.reason ? ": " + b.reason : ""))))));
+    } else kids.push(el("p", null, "No bridge changes."));
+    if (e.presence != null) kids.push(el("p", null, fillText("<n> people's organization changes.", { n: e.presence })));
+    if ((e.contact_cards || []).length) kids.push(el("p", null, u("Contact card settings move: " + e.contact_cards.join(", "))));
+    if ((e.partners || []).length) kids.push(el("p", null, u("Bridge partners change for: " + e.partners.join(", "))));
+    box.replaceChildren(...kids);
+  }
+  // One change (3.2, 3.3): the dry run first, its effects in the dialog, then the apply with that dry run's preview
+  // digest; a changed state answers 409, and the dialog shows the sentence and the new preview to confirm again.
+  async function orgChange(route, req, dlg, vals, target, done) {
+    let pv = await api("POST", "meet/organizations/preview", Object.assign({ route }, req));
+    const box = el("div", { role: "status" });
+    orgEffects(box, pv);
+    return confirmDialog({
+      dlg, vals, name: vals.name || vals.typed || "", id: target, fields: [{ kind: "reason" }], extra: () => [box], done,
+      run: async (v) => {
+        try {
+          return await post("meet/organizations/" + route, Object.assign({}, req, { preview: pv.preview, reason: v.reason }), { action: "meet.org." + route, target });
+        } catch (e) {
+          if (!String(e && e.message).includes(ORG_CHANGED)) throw e;
+          pv = await api("POST", "meet/organizations/preview", Object.assign({ route }, req));
+          orgEffects(box, pv);
+          throw new Error(ORG_CHANGED);
+        }
+      },
+    });
+  }
+  function orgResolve(r, action) {
+    const dlg = action === "reopen" ? "org-reopen" : r.state === "match" || r.state === "unassigned" ? "org-confirm" : "org-use-signed";
+    return orgChange("resolve", { principals: [r.principal], action }, dlg, { name: r.name || r.principal, org: r.signed ? orgLabel(r.signed) : "Not in your organization" }, r.principal);
+  }
+  // "Confirm all matches": the match rows in pages of 1000, each page its own dry run and confirmation.
+  function orgConfirmAll(rows) {
+    const left = rows.filter((r) => r.state === "match").map((r) => r.principal);
+    const next = () => {
+      const page = left.splice(0, 1000);
+      if (!page.length) return render({ keepMessages: true });
+      return orgChange("resolve", { principals: page, action: "use_signed" }, "org-confirm-all", { n: page.length }, "-", left.length ? next : null).catch(fail);
+    };
+    return next();
+  }
+  function orgMap(x, signedOrgs, drop) {
+    if (drop) return orgChange("map", { typed: x.typed, signed: null }, "org-drop", { typed: x.label || x.typed }, x.typed);
+    const opts = signedOrgs.map((o) => [o.id, orgLabel(o)]);
+    if (!opts.length) {
+      fail("No signed organization is known on this relay yet.");
+      return null;
+    }
+    // the signed organization is chosen first; its dry run follows
+    return confirmDialog({
+      spec: { title: "Map " + (x.label || x.typed) + " to a signed organization", body: ["Choose the signed organization; the next step shows what changes."], button: ["Continue"] },
+      name: x.label || x.typed, id: x.typed, fields: [{ kind: "select", key: "signed", label: "Signed organization", options: opts }], plain: true,
+      run: (v) => v,
+      done: (v) => {
+        const o = signedOrgs.find((s) => s.id === v.signed);
+        orgChange("map", { typed: x.typed, signed: v.signed }, "org-map", { typed: x.label || x.typed, org: orgLabel(o) }, x.typed).catch(fail);
+      },
+    });
+  }
+  function orgMigration(inv) {
+    if (inv.retired) return [panel("Organization labels", el("p", null, ORG_RETIRED))];
+    const rows = inv.rows || [];
+    const signedOrgs = [];
+    for (const r of rows) if (r.signed && !signedOrgs.some((o) => o.id === r.signed.id)) signedOrgs.push(r.signed);
+    const orgOptions = [...new Set(rows.flatMap((r) => [r.typed && r.typed.id, r.signed && r.signed.id]).filter(Boolean))].sort().map((id) => [id, id]);
+    const counts = inv.counts || {};
+    const write = canWrite();
+    const people = section("org-people", "People",
+      el("p", null, fillText("<open> open, <resolved> resolved.", { open: counts.open || 0, resolved: counts.resolved || 0 })),
+      el("p", { class: "note" }, "Assigning a domain to an organization puts its people under that organization's policy."),
+      write && rows.some((r) => r.state === "match") ? btn("Confirm all matches", () => orgConfirmAll(rows), "primary") : null,
+      dataTable({
+        caption: "People", rows, empty: "Nobody has an organization label to resolve.", text: (r) => [r.principal, r.name, orgLabel(r.typed), orgLabel(r.signed)].join(" "),
+        name: (r) => r.name || r.principal,
+        select: { label: "State", options: Object.entries(ORG_STATE_NAMES), of: (r) => r.state },
+        selects: [{ label: "Organization", options: orgOptions, of: (r) => (r.signed && r.signed.id) || (r.typed && r.typed.id) || "" }],
+        cols: [{ key: "principal", label: "Person", cell: (r) => u(r.name ? r.name + " (" + r.principal + ")" : r.principal) },
+          { key: "kind", label: "Kind", cell: (r) => stateWord(r.kind) }, { key: "from", label: "From", cell: (r) => clean(r.from) },
+          { key: "typed", label: "Typed label", cell: (r) => u(orgLabel(r.typed)), sort: (r) => orgLabel(r.typed) },
+          { key: "signed", label: "Signed organization", cell: (r) => u(orgLabel(r.signed)), sort: (r) => orgLabel(r.signed) },
+          { key: "state", label: "State", cell: (r) => u(orgStateWords(r)) }],
+        actions: (r) => {
+          if (!write) return [];
+          if (r.state === "resolved") return [{ label: "Reopen", run: () => orgResolve(r, "reopen").catch(fail) }];
+          const label = r.state === "match" || r.state === "unassigned" ? "Confirm" : "Use the signed organization";
+          return [{ label, run: () => orgResolve(r, "use_signed").catch(fail) }];
+        },
+      }));
+    const ids = section("org-ids", "Organization ids", dataTable({
+      caption: "Organization ids", rows: inv.ids || [], empty: "No organization id is left to map.", text: (x) => [x.typed, x.label, x.mapped].join(" "), name: (x) => x.label || x.typed,
+      cols: [{ key: "typed", label: "Typed id", cell: (x) => code(x.typed) }, { key: "label", label: "Label" },
+        { key: "mapped", label: "Mapped to", cell: (x) => (x.mapped ? code(x.mapped) : MSG.no) }, { key: "people", label: "People" }, { key: "connectors", label: "Connectors" },
+        { key: "bridge_policy", label: "Bridge settings", cell: (x) => yesNo(x.bridge_policy) }, { key: "partner_of", label: "Partner of", cell: (x) => u((x.partner_of || []).join(", ")), sortable: false },
+        { key: "contact_card", label: "Contact cards", cell: (x) => yesNo(x.contact_card) }],
+      actions: (x) => {
+        if (!write || x.mapped) return [];
+        const out = [{ label: "Map to a signed organization", run: () => orgMap(x, signedOrgs, false) }];
+        if (!x.people) out.push({ label: "Drop", run: () => orgMap(x, signedOrgs, true).catch(fail) });
+        return out;
+      },
+    }));
+    const connectors = section("org-connectors", "Connectors", dataTable({
+      caption: "Connectors", rows: inv.connectors || [], empty: MSG.none, text: (c) => [c.principal, c.platform].join(" "), name: (c) => c.principal,
+      cols: [{ key: "principal", label: "Connector", cell: (c) => u(c.principal) }, { key: "platform", label: "Platform", cell: (c) => clean(platformWord(c.platform)) },
+        { key: "declared", label: "Partners it declares", cell: (c) => u((c.declared || []).join(", ")), sortable: false },
+        { key: "aliased", label: "Read as signed organizations", cell: (c) => u((c.aliased || []).join(", ")), sortable: false }],
+    }));
+    const blockers = inv.blockers || [];
+    const retireBtn = write ? btn("Retire organization labels", () => confirmDialog({
+      dlg: "org-retire", vals: {}, two: true, danger: true, fields: [{ kind: "reason" }],
+      run: (v) => post("meet/organizations/retire", { reason: v.reason }, { action: "meet.org.retire", target: "-" }),
+    }), "danger", blockers.length ? { disabled: "", "aria-describedby": "org-retire-left" } : null) : null;
+    const retire = section("org-retire", "Retire",
+      blockers.length ? el("ol", { id: "org-retire-left" }, blockers.map((b) => el("li", null, u(b)))) : el("p", null, "Nothing blocks retirement."), retireBtn);
+    return [people, ids, connectors, retire];
+  }
   pages.meet_organizations = async () => {
-    const d = await api("GET", "meet/organizations");
-    return [head(PAGE_LABEL.meet.organizations), help("help.meet-policies"), panel(null, dataTable({
+    const [d, inv] = await Promise.all([api("GET", "meet/organizations"), isAdmin() ? orgInventory().catch((e) => (String(e && e.message).includes("already retired") ? { retired: true } : { error: e })) : { error: null }]);
+    const migration = inv.error !== undefined ? (inv.error ? [pageError(inv.error)] : []) : orgMigration(inv);
+    return [head(PAGE_LABEL.meet.organizations), help("help.meet-policies"), ...migration, panel(null, dataTable({
       caption: PAGE_LABEL.meet.organizations, rows: d.organizations || [], empty: W["empty.organizations"], text: (o) => [o.id, o.label].join(" "), name: (o) => o.label || o.id,
       cols: [{ key: "label", label: "Organization", cell: (o) => u(o.label || o.id) }, { key: "id", label: W["dialog.id"], cell: (o) => code(o.id) }, { key: "members", label: "Members" },
         { key: "bridgesOn", label: "Bridges", cell: (o) => onOff(o.bridgesOn) }, { key: "orgAdmins", label: "Org admins" },
@@ -9605,6 +9856,8 @@
         " ", code(sg.request || "")));
     } else if (sg && sg.state === "sending") kids.push(banner("info", MSG.sev.info, FW["api.signing-sending"]));
     else if (sg && sg.state === "done") kids.push(banner("info", MSG.sev.info, FW["api.signing-done"]));
+    // A failed save that holds its signed map: the console publishes it again; the next save is staged above it.
+    else if (sg && sg.state === "failed" && sg.unpublished) kids.push(banner("warn", MSG.sev.warn, fill(FW["api.signing-unpublished"], { why: sg.error || "" })));
     else if (sg && sg.state === "failed") kids.push(banner("bad", MSG.sev.bad, fill(FW["api.signing-failed"], { why: sg.error || "" })));
     // One signing at a time per organization: while one is in flight, Cancel signing takes the place of Save.
     const inFlight = !!sg && (sg.state === "waiting" || sg.state === "sending");
@@ -9643,7 +9896,7 @@
   pages.fleetApi = async (c) => {
     const [d] = await Promise.all([api("GET", "settings/api", null, { direct: true }), fleetRelays().catch(() => [])]);
     const orgs = d.orgs || [];
-    if (!orgs.length) return [head(FW["api.title"]), panel(null, emptyLine(FW["api.no-orgs"]))];
+    if (!orgs.length) return [head(FW["api.title"]), panel(null, emptyLine(FW["api.no-orgs"]), isAdmin() ? apiFirstOrg() : null)];
     const want = c && c.q ? c.q.get("org") : null;
     const o = orgs.find((x) => x.org === want) || orgs[0];
     const pick = orgs.length > 1 ? el("nav", { class: "chips", "aria-label": FW["api.org"] },
@@ -9677,6 +9930,17 @@
     kids.push(apiJournal(o, admin), apiExplain(o, view));
     return kids;
   };
+
+  // A console that holds no organization yet starts one by staging its first client (the step-up of Add a client).
+  function apiFirstOrg() {
+    const ctx = { o: { org: "" }, view: {} };
+    const orgField = { key: "org", label: FW["api.f-org-id"], value: "", maxlength: "32", required: true };
+    return el("div", null, el("p", { class: "note" }, FW["api.org-start-note"]), el("div", { class: "page-head" }, btn(FW["api.org-start"], () => confirmDialog({
+      spec: fspec("api-client"), vals: { name: "" }, vals2: (v) => ({ name: v.name }), fields: [orgField].concat(clientFields(null, ctx)),
+      check: (v) => (/^[a-z0-9-]{1,32}$/.test(v.org) ? clientCheck(v, null) : FW["api.check-org"]),
+      run: (v) => apiStep("settings/api/clients", { org: v.org, client: clientBody(v, null, ctx) }, "api.client.stage"),
+    }), "primary")));
+  }
 
   // API clients (4.1 to 4.3): the hints of their credentials only; a new secret is shown once.
   const SHOWN_TONE = { active: "ok", suspended: "warn", expired: "bad", "owner-gone": "bad" };

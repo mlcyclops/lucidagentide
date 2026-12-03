@@ -579,7 +579,7 @@ impl State {
         }
         let mut e = row?;
         e.insert("devices".into(), Self::devices_value(&Self::devices_from(self.peers_of(p), self.sessions_of(p))));
-        e.insert("org".into(), self.org(p));
+        e.insert("org".into(), self.effective_org(p));
         e.insert("status".into(), self.status_of(p));
         let (presence, mobile) = self.presence_from(p, pj::now(), self.peers_of(p), self.sessions_of(p));
         e.insert("presence".into(), Value::from(presence));
@@ -602,7 +602,7 @@ impl State {
         let mut rest = obj([
             ("online", Value::Bool(on.is_some())),
             ("devices", on.and_then(|o| o.get("devices").cloned()).unwrap_or(Value::Array(Vec::new()))),
-            ("org", self.org(p)),
+            ("org", self.effective_org(p)),
             ("status", self.status_of(p)),
             ("presence", Value::from(presence)),
             ("mobile", Value::Bool(mobile)),
@@ -615,7 +615,7 @@ impl State {
             Some(card) => {
                 let mut t = String::from(", \"card\": ");
                 pj::dumps_into(&card, &mut t);
-                (self.org(p).get("id").and_then(Value::as_str).unwrap_or_default().to_string(), t)
+                (self.effective_org_id(p), t)
             }
             None => (String::new(), String::new()),
         };

@@ -1338,8 +1338,15 @@ impl ConsoleApi {
         }
     }
 
-    fn holds_any(inner: &Inner) -> bool {
-        !inner.store.issuers().is_empty() || inner.orgs.values().any(|j| j.head() > 0)
+    /// Whether a welcomed relay's api catch-up must come before any other request (2.5): the console holds api state
+    /// to deliver, or the relay is a spokes relay (API-1d 2.4 (R6-10): `api-orgs` at every reconnect). Otherwise
+    /// `api-heads` only tells the console the orgs the relay serves, and the other updates need not wait for it.
+    pub fn catch_up_first(&self, relay: &str) -> bool {
+        let held = {
+            let inner = self.inner.lock();
+            !inner.store.issuers().is_empty() || inner.orgs.values().any(|j| j.head() > 0)
+        };
+        held || self.is_spokes(relay)
     }
 
     /// What the relay lacks for one org: (send the key, the map to send, the pruned `base` to send with it, the
@@ -1364,8 +1371,9 @@ impl ConsoleApi {
     pub fn needs_sync(&self, relay: &str) -> bool {
         let inner = self.inner.lock();
         match inner.relays.get(relay) {
-            // API-1d 2.4 (R6-10): a spokes relay gets `api-orgs` at every reconnect, even with nothing else to send
-            Some(RelayApi::Unknown) => Self::holds_any(&inner) || self.is_spokes(relay),
+            // even a console with no api state asks: the orgs the relay serves are how Security > API access learns
+            // them (`known_orgs`); API-1d 2.4 (R6-10): a spokes relay also gets `api-orgs` at every reconnect
+            Some(RelayApi::Unknown) => true,
             Some(RelayApi::Heads(heads)) => heads.iter().any(|(org, (seq, tseq))| {
                 if *tseq > inner.orgs.get(org).map_or(0, OrgJournal::head) {
                     return false;
@@ -3425,7 +3433,7 @@ mod tests {
         let link: Arc<dyn FleetLink> = Arc::new(Fleet(vec![old.clone()]));
         let api = Arc::new(ConsoleApi::open(None, log, vault()));
         api.on_welcomed(RELAY);
-        assert!(!api.needs_sync(RELAY), "a console with no api state asks nothing");
+        assert!(api.needs_sync(RELAY), "even a console with no api state asks api-heads");
         api.append(None, "acme", "client_suspend", json!(CLIENT), None, NOW).unwrap();
         assert!(api.needs_sync(RELAY));
         assert!(api.sync(&*link, RELAY, NOW));
@@ -3436,6 +3444,26 @@ mod tests {
         assert_eq!(old.ops(), ["api-heads"], "no api op until it reconnects");
         api.on_welcomed(RELAY);
         assert!(api.needs_sync(RELAY), "a reconnect asks again");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_console_with_no_api_state_asks_api_heads_and_learns_the_orgs_its_relays_serve() {
+        let d = temp("empty");
+        let (log, _) = logger();
+        let (relay, link) = one(&d, &log);
+        let api = Arc::new(ConsoleApi::open(Some(&d.join("console")), log, vault()));
+        assert!(api.known_orgs().is_empty());
+        api.on_welcomed(RELAY);
+        assert!(api.needs_sync(RELAY), "a console with no api state still asks api-heads");
+        assert!(!api.catch_up_first(RELAY), "with nothing to deliver, the other updates need not wait for it");
+        assert!(api.sync(&*link, RELAY, NOW));
+        assert_eq!(relay.ops(), ["api-heads"], "nothing to send but the question");
+        assert_eq!(api.known_orgs(), ["acme"], "Security > API access lists the org the relay serves");
+        assert!(!api.needs_sync(RELAY), "asked once per connection");
+        // once it holds a journal entry, the catch-up comes first again
+        api.append(None, "acme", "client_suspend", json!(CLIENT), None, NOW).unwrap();
+        assert!(api.catch_up_first(RELAY));
         let _ = std::fs::remove_dir_all(&d);
     }
 

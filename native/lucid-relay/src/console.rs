@@ -1992,7 +1992,8 @@ impl Console {
             return fail(&ApiError::of("setup-needed"));
         }
         let proxied = at.as_ref().and_then(|a| a.as_ref()).is_some_and(|(_, sub)| !sub.is_empty());
-        let mut body = Value::Object(Map::new());
+        // IC-1c (D15): a body may carry a pasted credential; it and its copy `params` are wiped when the request ends
+        let mut body = crate::connector_seal::WipedJson(Value::Object(Map::new()));
         let mut pairs = Vec::new();
         if post {
             if r.marker != Some("1") || r.origin != Some(origin.as_str()) {
@@ -2009,7 +2010,7 @@ impl Console {
                 return closing(fail(&ApiError::of("too-large")));
             }
             match parse_json(r.body) {
-                Some(v @ Value::Object(_)) => body = v,
+                Some(v @ Value::Object(_)) => body.0 = v,
                 _ => return fail(&ApiError::with("invalid", "The body must be a JSON object.")),
             }
             // A proxied body's exact keys are the relay's to check (4.8 step 2); `stepup` is the fleet step-up.

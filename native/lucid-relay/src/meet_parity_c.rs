@@ -111,7 +111,8 @@ const BACKGROUND_BAD: &str = "a team background is a JPEG of at most 1.5 MB";
 /// `GET /v1/apps/c/events` holds at most this long.
 pub(crate) const EVENTS_WAIT: f64 = 30.0;
 const POLS_MAX: usize = 64;
-const SSO_ASK_KINDS: [&str; 3] = ["sso", "sso_bind", "sso_revoke"];
+/// IC-1 R4-6: `merge_notice` is the SSO service's `held-<seq>-not-applied` notice to admins.
+const SSO_ASK_KINDS: [&str; 4] = ["sso", "sso_bind", "sso_revoke", "merge_notice"];
 const SSO_ASKS_MAX: usize = 100;
 /// IC-1 5.7: `merge_stop` carries a person's or an admin's stop of a held merge to the signer.
 pub(crate) const SSO_OPS: [&str; 4] = ["sign_sso_enrollment", "sso_bind", "sso_log", "merge_stop"];
@@ -537,7 +538,7 @@ fn asks_of(v: Option<&Value>) -> R<Vec<Obj>> {
         let Some(ask) = ask.as_object() else { return bad("each ask must be an object") };
         let kind = match ask.get("kind") {
             Some(Value::String(k)) if SSO_ASK_KINDS.contains(&k.as_str()) => k.clone(),
-            _ => return bad("ask kind must be sso, sso_bind or sso_revoke"),
+            _ => return bad("ask kind must be sso, sso_bind, sso_revoke or merge_notice"),
         };
         let principals = match ask.get("principals") {
             v if !pj::truthy(v) => Vec::new(),
@@ -752,7 +753,8 @@ pub struct Pc {
     crl_in_force: Option<PathBuf>,
     /// DOD-1 1: `government.mismatch` is logged (once per change).
     mismatch_logged: bool,
-    minimums: Option<Minimums>,
+    /// The release minimums per app (FE-1p 3.4 reads them for the client gate).
+    pub(crate) minimums: Option<Minimums>,
     store: Option<op::Store>,
     /// AI-1 2: the org AI maps (rebuilt from `ext["ai"]["maps"]` like the policy store).
     ai_maps: Option<op::AiMapStore>,
@@ -1074,6 +1076,20 @@ impl State {
         self.pc_signer_policy().map(|sp| op::signer_terms(&sp).unwrap_or_default()).unwrap_or_default()
     }
 
+    /// FE-1p 2.1: the org book from the signer policy held and each org's newest policy in the store (expired ones
+    /// included).
+    pub(crate) fn orgs_book_build(&mut self) -> op::OrgBook {
+        let mut book = op::OrgBook { terms: self.pc_terms(), ..Default::default() };
+        if let Some(sp) = self.pc_signer_policy() {
+            book.signer_policy_sha256 = op::preview_canonical_json(&Value::Object(sp)).map(|b| crate::codec::sha256_hex(&b)).unwrap_or_default();
+        }
+        let policies: Vec<Obj> = self.pc_store().map(|s| s.newest.values().map(|v| v.policy.clone()).collect()).unwrap_or_default();
+        for p in &policies {
+            book.hold(p);
+        }
+        book
+    }
+
     /// API-1 revision 5 4.3: `ext["sso_persons"]` = {org: {provider: {principal: {record, sig, cert_pem}}}}, the
     /// newest SSO-signed person records (`api_subject`), made sound.
     pub(crate) fn sso_persons(&mut self) -> &mut Obj {
@@ -1148,6 +1164,7 @@ impl State {
         self.pc.maps = None; // and every storage map
         self.pc.capacity = None; // and the capacity policy
         self.dirty = true;
+        self.orgs_book_changed(); // FE-1p 2.1: signed orgs follow the new signer policy
         Ok(true)
     }
 
@@ -1185,6 +1202,7 @@ impl State {
         }
         self.pc_sync_lowerings();
         self.dirty = true;
+        self.orgs_book_changed(); // FE-1p 2.1: labels and sharing rules follow the new policy
         let everyone = self.pc_everyone();
         self.tell(&everyone, &obj([("type", Value::from("org_policy")), ("org", Value::from(v.org.clone())), ("seq", Value::from(v.seq)), ("hash", Value::from(v.hash.clone()))]), None);
         log_info(&format!("org_policy org={} seq={} hash={} signer={}", v.org, v.seq, v.hash, v.signer));
@@ -1312,10 +1330,8 @@ impl State {
     /// API-1 3.3: the grace kind and the sorted orgs that bind a Meet certificate (see `api_cert_end`); None for a
     /// kind no grace applies to.
     pub(crate) fn api_cert_orgs(&mut self, kind: &str, principal: &str, orgs: &[String]) -> Option<(&'static str, Vec<String>)> {
-        let relay_org = || match self.org(principal) {
-            Value::Object(o) => o.get("id").and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string),
-            _ => None,
-        };
+        // FE-1p 2.3: the effective org (a typed label until it is resolved)
+        let relay_org = || Some(self.effective_org_id(principal)).filter(|s| !s.is_empty());
         let (grace_kind, mut bound): (&'static str, Vec<String>) = match kind {
             "app" | "archive" | "sso" => ("app", orgs.to_vec()),
             "connector" => ("connector", relay_org().into_iter().collect()),
@@ -2604,6 +2620,18 @@ impl Hub {
         st.pc_org_admin(who, org)
     }
 
+    /// IC-1c 7.3 (`console-log`): the caller's live session, and the caller a signer-policy admin or in `org`'s
+    /// root-signed `org_admins` (6.1 allows either for the `password_console`).
+    pub fn pc_check_org_or_signer_admin(&self, session: &str, who: &Identity, org: &str) -> R<()> {
+        let mut st = self.st.lock();
+        st.session(session, who)?;
+        let signer_admin = st.pc_signer_policy().map(|sp| strings(sp.get("admins"))).unwrap_or_default().iter().any(|a| *a == who.principal);
+        if signer_admin && !org.is_empty() {
+            return Ok(());
+        }
+        st.pc_org_admin(who, org)
+    }
+
     /// `id_check_registered`: the registry names the calling SSO service for `(org, provider)` (403 `words`).
     pub fn pc_check_registered(&self, who: &Identity, org: &str, provider: &str, words: &str) -> R<()> {
         self.st.lock().pc_registered(who, org, provider, words).map(|_| ())
@@ -3621,13 +3649,17 @@ impl Hub {
     // ── the SSO service and its admins ──
 
     /// `POST /v1/sso/c/hello {asks}` -> `{enclave, signer_policy, min_client, approvals, stops}`: the service's waiting
-    /// requests are kept for the admins; the admins' answers since its last hello go back (each once).
-    pub fn pc_sso_hello(&self, who: &Identity, asks: Body, min_client: Obj) -> R<Obj> {
+    /// requests are kept for the admins; the admins' answers since its last hello go back (each once). FE-1p 3.7: the
+    /// answer says `signed_orgs: true` and `org_labels` (`migrating` or `retired`); while migrating the relay records,
+    /// for a serial of the signer policy's `sso_services`, the hello's time and whether it said `signed_orgs: true`.
+    pub fn pc_sso_hello(&self, who: &Identity, asks: Body, signed_orgs: Body, min_client: Obj) -> R<Obj> {
         if who.kind != "sso" {
             return forbidden(SSO_ONLY);
         }
         let mut checked = asks_of(asks)?;
         let mut st = self.st.lock();
+        st.orgs_sso_hello(&who.serial, signed_orgs == Some(&Value::Bool(true)), pj::now() as i64);
+        let org_labels = if st.orgs_retired() { "retired" } else { "migrating" };
         for ask in checked.iter_mut() {
             let org = st.pc_ask_org(ask, &who.orgs);
             ask.insert("org".into(), Value::from(org));
@@ -3695,6 +3727,8 @@ impl Hub {
             ("root_crl_pem", Value::from(root_crl_pem)),
             ("imports", Value::Array(imports)),
             ("capabilities", capabilities()),
+            ("signed_orgs", Value::Bool(true)),
+            ("org_labels", Value::from(org_labels)),
         ]);
         drop(st);
         self.wake();
@@ -3838,6 +3872,8 @@ impl Hub {
     }
 
     /// `POST /v1/sso/c/org-member {principal, org, on}`: the relay's directory only (coverage never comes from it).
+    /// FE-1p 2.3: kept while migrating (a write for a resolved principal changes only the kept typed entry); presence
+    /// and one bridge re-check when the effective org changed; 403 once organization labels are retired (3.6).
     pub fn pc_sso_org_member(&self, who: &Identity, principal: Body, org: Body, on: Body) -> R<Obj> {
         if who.kind != "sso" {
             return forbidden(SSO_ONLY);
@@ -3854,12 +3890,9 @@ impl Hub {
                 return forbidden(NOT_SERVED);
             }
             let label = st.pc_store().and_then(|s| s.newest.get(&org)).map(|v| v.label.clone()).unwrap_or_else(|| org.clone());
-            let entry = if *on { Value::Object(obj([("id", Value::from(org.clone())), ("label", Value::from(label))])) } else { Value::Null };
-            st.org_edits.insert(principal.clone(), entry);
-            st.dirty = true;
-            // SC-1a: no presence event carries this change; hello's shared people lists are made again
-            st.people_changed();
+            st.orgs_sso_write(&principal, &org, &label, *on)?;
         }
+        self.wake();
         log_info(&format!("sso_org_member principal={principal} org={org} on={}", if *on { "True" } else { "False" }));
         Ok(obj([("ok", Value::Bool(true))]))
     }
@@ -3884,6 +3917,8 @@ impl Hub {
             if members.contains(&principal) {
                 return Ok(obj([("ok", Value::Bool(true)), ("state", Value::from("member"))]));
             }
+            // FE-1p 4.4: an SSO pending add is a join point
+            st.sharing_join(State::sharing_kind(&ch), &members, std::slice::from_ref(&principal))?;
             if pj::truthy(ch.get("bridgeable")) {
                 if pj::truthy(ch.get("archived")) {
                     return bad("this channel is archived");
@@ -3961,6 +3996,18 @@ impl Hub {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// IC-1 R4-6: the SSO service's `held-<seq>-not-applied` notice is an ask of kind `merge_notice`; refusing the
+    /// kind dropped every notice.
+    #[test]
+    fn asks_take_the_merge_notice_kind() {
+        let notice = json!([{"id": "held-7-not-applied", "kind": "merge_notice", "principal": "carol@acme.com",
+                             "idp": "authentik", "prompt": "The held connection was not applied.", "buttons": ["OK"]}]);
+        let got = asks_of(Some(&notice)).expect("a merge_notice ask is taken");
+        assert_eq!(got[0]["kind"], json!("merge_notice"));
+        let other = json!([{"id": "x", "kind": "something_else"}]);
+        assert!(asks_of(Some(&other)).is_err());
+    }
 
     /// RR-1: a suspended principal's web port identity is refused like its app's, and the ID-1 sweep ends its web
     /// port sessions.
@@ -4225,11 +4272,11 @@ mod tests {
         let posted = json!([{"id": "held-7", "kind": "sso_bind", "source": "merge", "provider": "authentik", "principal": "carol@acme.example", "subject": "a".repeat(64),
             "held": {"until": 99, "idp_email": "carol.d@acme.example", "stop_principal": "carol@acme.example", "held_seq": 7, "held_sig": "c2ln"}}]);
         for _ in 0..2 {
-            let reply = hub.pc_sso_hello(&sso, Some(&posted), Obj::new()).unwrap();
+            let reply = hub.pc_sso_hello(&sso, Some(&posted), None, Obj::new()).unwrap();
             assert_eq!(reply["stops"], want);
         }
         // the ask is gone (stopped or settled): the stop is dropped
-        let reply = hub.pc_sso_hello(&sso, Some(&json!([])), Obj::new()).unwrap();
+        let reply = hub.pc_sso_hello(&sso, Some(&json!([])), None, Obj::new()).unwrap();
         assert_eq!(reply["stops"], json!([]));
         assert!(hub.st.lock().pc_map("held_stops").is_empty());
     }

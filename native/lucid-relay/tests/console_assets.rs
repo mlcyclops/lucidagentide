@@ -525,8 +525,10 @@ fn password_and_code_fields_name_their_autocomplete() {
         for (n, line) in text.lines().enumerate() {
             if line.contains("type: \"password\"") || line.contains("type=\"password\"") {
                 // AC-2a 5.7: the relay's Join form takes the enrollment code in a password-type field that no password
-                // manager should keep, marked data-code="enroll" with autocomplete off.
-                let enroll_code = line.contains("autocomplete: \"off\"") && line.contains("\"data-code\": \"enroll\"");
+                // manager should keep, marked data-code="enroll" with autocomplete off; IC-1c's identity provider admin
+                // token is kept out of password managers the same way (data-code="idp-token").
+                let enroll_code = line.contains("autocomplete: \"off\"")
+                    && (line.contains("\"data-code\": \"enroll\"") || line.contains("\"data-code\": \"idp-token\""));
                 let named = ["autocomplete: \"current-password\"", "autocomplete: \"new-password\"", "autocomplete=\"current-password\"", "autocomplete=\"new-password\""]
                     .iter()
                     .any(|a| line.contains(a))
@@ -2001,7 +2003,38 @@ async function apiMain(v) {
   }
   if (snapshot().includes("hec-token-0123456789")) fail("the credential material stays in the page");
   if (!doc.getElementById("status").textContent.includes(W["exports.cred-sealed"])) fail("no word that the credential is sealed");
-  console.log("api: API access, Explain, save, secret once and API destinations ok");
+
+  // A save signed but not published: the console keeps the signed map, publishes it again and says so.
+  apiView.orgs[0].signing = { request: "rq_0000000000000002", by: "ann@acme.example", at: t0, state: "failed", error: "No CA.", unpublished: true, relay: r1 };
+  await go("#/security/api");
+  if (!view().includes(W["api.signing-unpublished"].replace("<why>", "No CA."))) fail("the signed but unpublished map is not shown:\n" + view());
+
+  // A console that holds no organization yet: no dead end, Start an organization stages its first client with a step-up.
+  const held = apiView.orgs;
+  apiView.orgs = [];
+  // the same hash fires no hashchange: leave the page first so it loads the empty answer
+  await go("#/security/exports");
+  await go("#/security/api");
+  inOrder(view(), [W["api.title"], W["api.no-orgs"], W["api.org-start-note"], W["api.org-start"]], "no organization");
+  find("button", W["api.org-start"]).click();
+  await settle();
+  if (doc.getElementById("confirm-title").textContent !== D["api-client"].title.replace("<name>", "")) fail("the start dialog title: " + doc.getElementById("confirm-title").textContent);
+  field(W["api.f-org-id"]).value = "Acme Corp";
+  field(W["api.f-name"]).value = "first-client";
+  field(W["api.f-owner"]).value = "ann@acme.example";
+  doc.getElementById("confirm-go").click();
+  for (let i = 0; i < 4; i++) await settle();
+  if (doc.getElementById("confirm-error").textContent !== W["api.check-org"]) fail("a bad organization id is not refused: " + doc.getElementById("confirm-error").textContent);
+  if (calls.some((c) => c.route === "POST settings/api/clients")) fail("a bad organization id was posted");
+  field(W["api.f-org-id"]).value = "acme";
+  doc.getElementById("confirm-go").click();
+  await confirmCode();
+  const first = calls.find((c) => c.route === "POST settings/api/clients");
+  if (!first || first.body.org !== "acme" || first.body.client.name !== "first-client" || first.body.client.owner !== "ann@acme.example" || first.body.client.kind !== "monitoring" || !first.body.stepup) {
+    fail("the first client body: " + JSON.stringify(first && first.body));
+  }
+  apiView.orgs = held;
+  console.log("api: API access, Explain, save, secret once, API destinations and the first organization ok");
 }
 
 // ---- API-1 revision 4 13.2 (API-1b8): compliance, directory, webhooks, outbound identity, relay set, attention ----

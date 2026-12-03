@@ -5,10 +5,13 @@
 // signing helpers and the SSO byte layouts stay in Python (the relay never signs).
 //
 // SD-1 slice SD-1b (docs/storage/contract.md 6.2, 13.5): the `storage` key (`check_storage`, as a device checks
-// it), `sharing` refused, the older-client gate (`storage_gate`), and the org storage map (`check_storage_map`,
+// it), the older-client gate (`storage_gate`), and the org storage map (`check_storage_map`,
 // `verify_storage_map` over `lp("lucid-meet-org-storage-v1", canonical JSON)`, wire `{map, sig, chain}`) with the
 // relay's `MapStore`. This relay's signer terms stop at version 2, so the registry cloud check of `storage.cloud`
 // (ID-1 1.5) has no Entra provider to compare with here; the signer and devices apply it.
+//
+// FE-1p (docs/fe/contract-fe1p.md): `sharing` turns on (`check_sharing`, `sharing_allows`, the `sharing` client
+// gate), `signed_org` and the `OrgBook` 4.4 checks, `preview_canonical_json` and the migration preview digest.
 
 use indexmap::IndexMap;
 use serde_json::{Map, Value};
@@ -75,7 +78,6 @@ const STORAGE_DAYS_MAX: i64 = 3650;
 const ENTRA_CLOUDS: &[&str] = &["global", "usgov-high", "usgov-dod"];
 const PLACE_LABEL_MAX: usize = 64;
 const PLACE_LABEL_MARKS: &str = " .,()&'-";
-pub const SHARING_REFUSED: &str = "sharing rules are not available on this relay yet";
 /// The SD-1b release of the Hub and the iPhone (older ones refuse the whole policy for its unknown top key).
 const STORAGE_CLIENTS: [(&str, &str); 2] = [("hub", "0.98.0"), ("ios", "0.98.0")];
 pub const STORAGE_TOO_SOON: &str =
@@ -244,7 +246,8 @@ fn enc_str(s: &str, out: &mut String) {
     out.push('"');
 }
 
-fn enc_obj(o: &Obj, out: &mut String) -> Res<()> {
+/// `nulls`: encode `null` as `null` (FE-1p 5, `preview_canonical_json`) instead of refusing it.
+fn enc_obj(o: &Obj, out: &mut String, nulls: bool) -> Res<()> {
     let mut pairs: Vec<(&String, &Value)> = o.iter().collect();
     pairs.sort_by(|a, b| a.0.cmp(b.0));
     out.push('{');
@@ -254,13 +257,13 @@ fn enc_obj(o: &Obj, out: &mut String) -> Res<()> {
         }
         enc_str(k, out);
         out.push(':');
-        enc(v, out)?;
+        enc(v, out, nulls)?;
     }
     out.push('}');
     Ok(())
 }
 
-fn enc(value: &Value, out: &mut String) -> Res<()> {
+fn enc(value: &Value, out: &mut String, nulls: bool) -> Res<()> {
     match value {
         Value::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
         Value::Number(n) => {
@@ -281,11 +284,12 @@ fn enc(value: &Value, out: &mut String) -> Res<()> {
                 if i > 0 {
                     out.push(',');
                 }
-                enc(item, out)?;
+                enc(item, out, nulls)?;
             }
             out.push(']');
         }
-        Value::Object(o) => enc_obj(o, out)?,
+        Value::Object(o) => enc_obj(o, out, nulls)?,
+        Value::Null if nulls => out.push_str("null"),
         Value::Null => return Err(ONLY_JSON.into()),
     }
     Ok(())
@@ -294,7 +298,15 @@ fn enc(value: &Value, out: &mut String) -> Res<()> {
 /// CE-1 canonical JSON: keys sorted by UTF-8 bytes, no floats, no null, integers within 2**53 - 1.
 pub fn canonical_json(v: &Value) -> Result<Vec<u8>, String> {
     let mut out = String::new();
-    enc(v, &mut out)?;
+    enc(v, &mut out, false)?;
+    Ok(out.into_bytes())
+}
+
+/// FE-1p 5 (revision 3, R3-H2): `canonical_json` with `null` encoded as `null`. Floats and integers past `MAX_INT`
+/// are still refused. Only preview digests use it; every signed object keeps `canonical_json`.
+pub fn preview_canonical_json(v: &Value) -> Result<Vec<u8>, String> {
+    let mut out = String::new();
+    enc(v, &mut out, true)?;
     Ok(out.into_bytes())
 }
 
@@ -312,7 +324,7 @@ pub fn lp(fields: &[&[u8]]) -> Vec<u8> {
 /// float) gives the label and empty JSON: every caller checks the policy first.
 pub fn signed_bytes(policy: &Obj) -> Vec<u8> {
     let mut out = String::new();
-    let json = match enc_obj(policy, &mut out) {
+    let json = match enc_obj(policy, &mut out, false) {
         Ok(()) => out.into_bytes(),
         Err(_) => Vec::new(),
     };
@@ -1476,6 +1488,97 @@ pub fn merge_hold_bytes(id: &str, org: &str, provider: &str, stop_principal: &st
     lp(&[b"lucid-meet-merge-hold-v1", id.as_bytes(), org.as_bytes(), provider.as_bytes(), stop_principal.as_bytes(), subject.as_bytes(), idp_email.as_bytes(), &until, &seq])
 }
 
+// ── IC-1c 7.3: the password console's `console_log` lines and the push outbox ──────────────────────────────
+
+pub const CONSOLE_LOG_SHAPE: &str = "a console log line needs an event (a to z and _, at most 40) and a detail of at most 4 KB naming its org";
+pub const PUSH_OUTBOX_SHAPE: &str = "an outbox line holds only request_id, org, provider, principal, email, plan_sha256 and state";
+pub const PUSH_INTENT: &str = "idp_push_intent";
+pub const PUSH_CREATE: &str = "idp_push_create";
+pub const PUSH_FAILED: &str = "idp_push_failed";
+const CONSOLE_LOG_MAX: usize = 4096;
+const PUSH_IDP_ID_MAX: usize = 256;
+const PUSH_PROVIDER_MAX: usize = 64;
+const PUSH_OUTBOX_KEYS: [&str; 7] = ["request_id", "org", "provider", "principal", "email", "plan_sha256", "state"];
+const PUSH_OUTBOX_STATES: [&str; 3] = ["intent", "created", "failed"];
+
+/// `lp("lucid-meet-console-log-v1", event, canonical_json(detail))`: what the `password_console` key's
+/// `console_log` proof covers.
+pub fn console_log_bytes(event: &str, detail: &Value) -> Res<Vec<u8>> {
+    Ok(lp(&[b"lucid-meet-console-log-v1", event.as_bytes(), &canonical_json(detail)?]))
+}
+
+fn lower_hex(v: &Value, len: usize) -> bool {
+    v.as_str().is_some_and(|s| s.len() == len && s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)))
+}
+
+/// `_push_detail`: the exact fields of a push event's detail.
+fn check_push_detail(event: &str, detail: &Value) -> Res<()> {
+    let required: &[&str] = match event {
+        PUSH_INTENT => &["org", "provider", "principal", "email", "plan_sha256", "request_id"],
+        PUSH_CREATE => &["org", "provider", "principal", "idp_id", "plan_sha256", "request_id"],
+        _ => &["org", "provider", "principal", "plan_sha256", "request_id", "status"],
+    };
+    let mut allowed = required.to_vec();
+    if event == PUSH_CREATE {
+        allowed.push("reconciled");
+    }
+    let o = keys(detail, &allowed, required, &format!("an {event} detail"))?;
+    text(&o["provider"], "provider", PUSH_PROVIDER_MAX)?;
+    split_value(&o["principal"])?;
+    if event == PUSH_INTENT {
+        split_value(&o["email"])?;
+    }
+    if !lower_hex(&o["plan_sha256"], 64) {
+        return Err("plan_sha256 must be 64 lower-case hex".into());
+    }
+    if !lower_hex(&o["request_id"], 32) {
+        return Err("request_id must be 32 lower-case hex".into());
+    }
+    if event == PUSH_CREATE {
+        text(&o["idp_id"], "idp_id", PUSH_IDP_ID_MAX)?;
+        if o.get("reconciled").is_some_and(|r| *r != Value::Bool(true)) {
+            return Err("reconciled is true when present".into());
+        }
+    }
+    if event == PUSH_FAILED {
+        let status = &o["status"];
+        let http = matches!(status, Value::Number(n) if !n.is_f64() && n.as_i64().is_some_and(|s| (400..=499).contains(&s) && s != 409));
+        if status.as_str() != Some("absent") && !http {
+            return Err("status is an HTTP 4xx other than 409, or \"absent\"".into());
+        }
+    }
+    Ok(())
+}
+
+/// `check_console_log`: an event of `^[a-z_]{1,40}$`, a detail object naming its `org` of at most 4 KB of canonical
+/// JSON, and for the three push events their exact fields.
+pub fn check_console_log(event: &Value, detail: &Value) -> Res<()> {
+    let event_ok = event.as_str().is_some_and(|e| (1..=40).contains(&e.len()) && e.bytes().all(|b| b.is_ascii_lowercase() || b == b'_'));
+    let org_ok = detail.get("org").and_then(Value::as_str).is_some_and(|o| (1..=32).contains(&o.len()) && o.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-'));
+    if !event_ok || !detail.is_object() || !org_ok {
+        return Err(CONSOLE_LOG_SHAPE.into());
+    }
+    if canonical_json(detail).map_err(|_| CONSOLE_LOG_SHAPE.to_owned())?.len() > CONSOLE_LOG_MAX {
+        return Err(CONSOLE_LOG_SHAPE.into());
+    }
+    match event.as_str() {
+        Some(e @ (PUSH_INTENT | PUSH_CREATE | PUSH_FAILED)) => check_push_detail(e, detail),
+        _ => Ok(()),
+    }
+}
+
+/// `check_push_outbox_line`: exactly the seven fields (never a credential, token or password), a known state, and an
+/// intent's field rules.
+pub fn check_push_outbox_line(line: &Value) -> Res<()> {
+    let Some(o) = line.as_object() else { return Err(PUSH_OUTBOX_SHAPE.into()) };
+    let exact = o.len() == PUSH_OUTBOX_KEYS.len() && PUSH_OUTBOX_KEYS.iter().all(|k| o.contains_key(*k));
+    if !exact || !o["state"].as_str().is_some_and(|s| PUSH_OUTBOX_STATES.contains(&s)) {
+        return Err(PUSH_OUTBOX_SHAPE.into());
+    }
+    let intent: Obj = ["org", "provider", "principal", "email", "plan_sha256", "request_id"].iter().map(|k| ((*k).to_owned(), o[*k].clone())).collect();
+    check_push_detail(PUSH_INTENT, &Value::Object(intent))
+}
+
 /// 5.2 page rules of D: `{v: 1, org, provider, snapshot (32 hex), read_at, page, pages, verified_domains, users}`,
 /// users sorted by `sub`, unique, at most 500, only at `verified_domains`; at most 40 pages.
 pub const DIRECTORY_USERS_MAX: usize = 500;
@@ -1689,8 +1792,14 @@ pub fn guest_verify_bytes(room: &str, key: &str, email: &str, domain: &str, meth
 }
 
 /// Every field rule and limit of an org policy, and its domains against the root's `org_domains` (Refused with
-/// DOMAIN_REFUSED). Bad for any other problem.
+/// DOMAIN_REFUSED). Bad for any other problem. Every `sharing` field is accepted (`check_policy_fields` with None).
 pub fn check_policy(policy: &Value, terms: &SignerTerms) -> Result<(), PolicyError> {
+    check_policy_fields(policy, terms, None)
+}
+
+/// `check_policy(sharing_fields=)` (FE-1p 4.3): `sharing_fields` are the `sharing` fields accepted (the signer passes
+/// `SHARING_ENABLED`); None accepts every field of 4.2.
+pub fn check_policy_fields(policy: &Value, terms: &SignerTerms, sharing_fields: Option<&[&str]>) -> Result<(), PolicyError> {
     let p = keys(policy, TOP_KEYS, REQUIRED, "the policy")?;
     canonical_json(policy)?; // no null, no float anywhere
     if !py_eq(p.get("v"), 1) {
@@ -1869,8 +1978,9 @@ pub fn check_policy(policy: &Value, terms: &SignerTerms) -> Result<(), PolicyErr
     if let Some(a) = p.get("ai") {
         check_ai(a, terms)?;
     }
-    if p.contains_key("sharing") {
-        return Err(refused(SHARING_REFUSED));
+    if let Some(s) = p.get("sharing") {
+        let domains: Vec<&str> = p["domains"].as_array().map(|a| a.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
+        check_sharing(s, p["org"].as_str().unwrap_or_default(), &domains, sharing_fields)?;
     }
     if let Some(s) = p.get("storage") {
         check_storage(s)?;
@@ -2588,7 +2698,7 @@ pub fn ai_allowed(principal: &str, policy: Option<&Obj>, ai_map: Option<&Obj>, r
 /// checks the map first).
 pub fn ai_map_bytes(ai_map: &Obj) -> Vec<u8> {
     let mut out = String::new();
-    let json = match enc_obj(ai_map, &mut out) {
+    let json = match enc_obj(ai_map, &mut out, false) {
         Ok(()) => out.into_bytes(),
         Err(_) => Vec::new(),
     };
@@ -3143,7 +3253,7 @@ pub fn check_storage_map(storage_map: &Value, policy: Option<&Obj>) -> Result<()
 /// caller checks the map first).
 pub fn storage_map_bytes(storage_map: &Obj) -> Vec<u8> {
     let mut out = String::new();
-    let json = match enc_obj(storage_map, &mut out) {
+    let json = match enc_obj(storage_map, &mut out, false) {
         Ok(()) => out.into_bytes(),
         Err(_) => Vec::new(),
     };
@@ -3401,22 +3511,24 @@ pub const LAN_SCOPE_TOO_SOON: &str = "Own-network reach across networks can be s
 pub const WATCH_TOO_SOON: &str = "Apple Watch can be set by policy once every Hub and iPhone runs 0.98.1 or later";
 pub const WA_TOO_SOON: &str = "Guest and web rules can be set by policy once every Hub and iPhone runs 0.98.3 or later";
 /// The WA-1 release of the Hub and the iPhone (reads `guests` and `web_devices`).
-const WA_CLIENTS: [(&str, &str); 2] = [("hub", "0.98.3"), ("ios", "0.98.3")];
+const WA_CLIENTS: &[(&str, &str)] = &[("hub", "0.98.3"), ("ios", "0.98.3")];
 pub const GIFS_TOO_SOON: &str = "GIPHY can be set by policy once every Hub and iPhone runs 0.99.7.1 or later";
-/// NT-1 section 3.9, BG-1 section 2.2, LS-1 section 2, AW-1 section 2.2, WA-1 sections 3.5 and 7.1 and GF-1 section 3: each gated
-/// key, the Hub and iPhone releases that first read it (older devices refuse unknown keys), and the refusal.
-const CLIENT_GATES: [(&str, [(&str, &str); 2], &str); 7] = [
-    ("notify", [("hub", "0.97.0"), ("ios", "0.97.0")], NOTIFY_TOO_SOON),
-    ("video", [("hub", "0.98.0"), ("ios", "0.98.0")], VIDEO_TOO_SOON),
-    ("lan_scope", [("hub", "0.98.0"), ("ios", "0.98.0")], LAN_SCOPE_TOO_SOON),
-    ("watch", [("hub", "0.98.1"), ("ios", "0.98.1")], WATCH_TOO_SOON),
+/// NT-1 section 3.9, BG-1 section 2.2, LS-1 section 2, AW-1 section 2.2, WA-1 sections 3.5 and 7.1, GF-1 section 3 and
+/// FE-1p 3.4: each gated key, the app releases that first read it (older devices refuse unknown keys), and the refusal.
+/// Each row names its own apps.
+const CLIENT_GATES: [(&str, &[(&str, &str)], &str); 8] = [
+    ("notify", &[("hub", "0.97.0"), ("ios", "0.97.0")], NOTIFY_TOO_SOON),
+    ("video", &[("hub", "0.98.0"), ("ios", "0.98.0")], VIDEO_TOO_SOON),
+    ("lan_scope", &[("hub", "0.98.0"), ("ios", "0.98.0")], LAN_SCOPE_TOO_SOON),
+    ("watch", &[("hub", "0.98.1"), ("ios", "0.98.1")], WATCH_TOO_SOON),
     ("guests", WA_CLIENTS, WA_TOO_SOON),
     ("web_devices", WA_CLIENTS, WA_TOO_SOON),
-    ("gifs", [("hub", "0.99.7.1"), ("ios", "0.99.7.1")], GIFS_TOO_SOON),
+    ("gifs", &[("hub", "0.99.7.1"), ("ios", "0.99.7.1")], GIFS_TOO_SOON),
+    ("sharing", &ORG_SIGNED_CLIENTS, SHARING_NEEDS),
 ];
 
 /// client_gate: a policy with a key in CLIENT_GATES is signed only once the relay's minimums (`min_client` and the
-/// release's) reach that key's release of both the Hub and the iPhone.
+/// release's) reach that key's release of every app its row names.
 pub fn client_gate(policy: Option<&Value>, minimums: &Obj) -> Result<(), String> {
     let Some(p) = policy.and_then(Value::as_object) else { return Ok(()) };
     for (key, clients, needs) in CLIENT_GATES {
@@ -3426,6 +3538,379 @@ pub fn client_gate(policy: Option<&Value>, minimums: &Obj) -> Result<(), String>
         }
     }
     Ok(())
+}
+
+// ---- FE-1p: signed organizations and `sharing` (docs/fe/contract-fe1p.md 2.1, 3.1, 3.4, 4 and 5) ----------------
+
+/// 3.1: mail domains many unrelated people share; such a domain cannot belong to one organization.
+pub const SHARED_MAIL_DOMAINS: &[&str] = &[
+    "aol.com", "gmail.com", "gmx.com", "gmx.net", "googlemail.com", "hotmail.com", "icloud.com", "live.com", "mac.com", "mail.com", "me.com",
+    "msn.com", "outlook.com", "proton.me", "protonmail.com", "yahoo.com", "yandex.com", "zoho.com",
+];
+/// 4.3: the `sharing` fields the signer accepts in FE-1p (later slices add theirs).
+pub const SHARING_ENABLED: &[&str] = &["external_orgs", "external_conversations", "relay_labels"];
+/// 4.5 (`{field}` is the field's name).
+pub const SHARING_LATER: &str = "sharing.{field} is not available on this relay yet";
+/// 4.2, in the table's order (the order fields are checked in).
+const SHARING_KEYS: &[&str] = &[
+    "external_orgs", "external_conversations", "relay_labels", "external_create", "external_days", "external_review_days", "link_scopes",
+    "link_default", "link_days_max", "anyone_password", "downloads", "external_files", "accept_plain_recordings", "lobby_floor", "record",
+    "transcribe", "external_chat",
+];
+/// 3.4: the FE-1p release of each app (apps older than it refuse any policy with `sharing`).
+pub const ORG_SIGNED_CLIENTS: [(&str, &str); 3] = [("hub", "0.99.8"), ("ios", "0.99.8"), ("android", "0.99.8")];
+pub const SHARING_NEEDS: &str =
+    "Sharing rules need every Meeting Hub, iPhone and Android app at 0.99.8 or later. Raise the relay's minimum app versions first.";
+const CONVERSATION_KINDS: &[&str] = &["channel_private", "channel_public", "dm", "group"];
+const LINK_SCOPES: &[&str] = &["anyone", "existing", "org", "people"];
+const EXTERNAL_ORGS_MAX: usize = 200;
+
+// 4.5 words (`{org}`, `{other}` and `{kind}` are filled in by `sharing_words`).
+pub const EXTERNAL_ORG_REFUSED: &str = "{org}'s policy does not allow conversations with {other}.";
+pub const EXTERNAL_KIND_REFUSED: &str = "{org}'s people cannot be added to {kind}.";
+pub const EXTERNAL_KIND_NO_ORG: &str = "People outside {org} cannot be added to {kind}.";
+pub const EXTERNAL_READ_ONLY: &str = "{org}'s policy no longer allows conversations with {other}, so this conversation is read-only.";
+pub const EXTERNAL_MEETING_REFUSED: &str = "{org}'s policy does not allow meetings with {other}.";
+pub const RELAY_LABEL: &str = "Organization label set by a relay admin";
+pub const NOT_IN_ORG: &str = "Not in your organization";
+
+// 3.2, 3.6 and 5: the migration routes' words.
+pub const ORG_PREVIEW_CHANGED: &str = "Organization migration changed; review the preview again.";
+pub const ORG_PREVIEW_REQUIRED: &str = "preview is required; review the preview first.";
+pub const ORG_LABELS_RETIRED: &str = "Organization labels are retired on this relay. Organizations come from the signer policy.";
+pub const ORG_ALREADY_RETIRED: &str = "Organization labels are already retired on this relay.";
+pub const ORGANIZATIONS_RETIRED_SETTING: &str = "relay settings: organizations is retired on this relay; remove the key from relay.json";
+/// 5: the preview digest's label (not a signature).
+pub const PREVIEW_LABEL: &str = "lucid-meet-org-preview-v1";
+
+/// `{what} must list 1 to 4 of ...` (a wrong entry or count) and sorted, each once.
+fn sharing_choices(v: &Value, what: &str, allowed: &[&str], words: &str) -> Result<Vec<String>, PolicyError> {
+    let Some(a) = v.as_array().filter(|a| (1..=allowed.len()).contains(&a.len())) else { return Err(bad(words)) };
+    let mut out: Vec<String> = Vec::with_capacity(a.len());
+    for x in a {
+        let Some(s) = x.as_str().filter(|s| allowed.contains(s)) else { return Err(bad(words)) };
+        if out.last().is_some_and(|prev| prev.as_bytes() >= s.as_bytes()) {
+            return Err(PolicyError::Bad(format!("{what} must be sorted, each entry once")));
+        }
+        out.push(s.to_string());
+    }
+    Ok(out)
+}
+
+fn sharing_one_of(s: &Obj, key: &str, allowed: &[&str], words: &str) -> Result<(), PolicyError> {
+    match s.get(key) {
+        Some(v) if !v.as_str().is_some_and(|x| allowed.contains(&x)) => Err(bad(words)),
+        _ => Ok(()),
+    }
+}
+
+fn sharing_bool(s: &Obj, key: &str) -> Result<(), PolicyError> {
+    match s.get(key) {
+        Some(v) if !v.is_boolean() => Err(PolicyError::Bad(format!("sharing.{key} must be true or false"))),
+        _ => Ok(()),
+    }
+}
+
+/// `check_sharing` (4.2): the `sharing` object of the policy of `org` with `domains`. `enabled`: the fields the
+/// signer accepts (`SHARING_ENABLED`); None (relays and apps verifying a signed policy) accepts every field. Bad
+/// naming the field; Refused `SHARING_LATER` for the first field outside `enabled`, once every field rule passed.
+pub fn check_sharing(sharing: &Value, org: &str, domains: &[&str], enabled: Option<&[&str]>) -> Result<(), PolicyError> {
+    let s = keys(sharing, SHARING_KEYS, &[], "sharing")?;
+    if s.is_empty() {
+        return Err(bad("sharing needs at least one rule"));
+    }
+    if let Some(e) = s.get("external_orgs") {
+        let o = keys(e, &["mode", "list"], &["mode", "list"], "sharing.external_orgs")?;
+        let mode = o["mode"].as_str().filter(|m| ["all", "allow", "block"].contains(m)).ok_or_else(|| bad("sharing.external_orgs.mode must be all, allow or block"))?;
+        let Some(names) = o["list"].as_array().filter(|a| a.len() <= EXTERNAL_ORGS_MAX) else {
+            return Err(bad("sharing.external_orgs.list must be a list of 0 to 200 entries"));
+        };
+        let mut seen: Vec<&str> = Vec::with_capacity(names.len());
+        for x in names {
+            let Some(name) = x.as_str().filter(|n| !n.ends_with('\n') && (slug_ok(n) || is_domain(n))) else {
+                return Err(bad("sharing.external_orgs.list must list org ids and lower-case DNS names"));
+            };
+            if name.starts_with(APPS_PREFIX) {
+                return Err(bad("sharing.external_orgs.list must not name an apps. domain"));
+            }
+            if name == org {
+                return Err(bad("sharing.external_orgs.list must not name this organization"));
+            }
+            if domains.contains(&name) {
+                return Err(bad("sharing.external_orgs.list must not name this organization's domains"));
+            }
+            seen.push(name);
+        }
+        if seen.windows(2).any(|w| w[0].as_bytes() >= w[1].as_bytes()) {
+            return Err(bad("sharing.external_orgs.list must be sorted, each entry once"));
+        }
+        if mode == "all" && !names.is_empty() {
+            return Err(bad("sharing.external_orgs.list must be empty when mode is all"));
+        }
+    }
+    if let Some(v) = s.get("external_conversations") {
+        let words = "sharing.external_conversations must list 1 to 4 of channel_private, channel_public, dm and group";
+        sharing_choices(v, "sharing.external_conversations", CONVERSATION_KINDS, words)?;
+    }
+    sharing_one_of(s, "relay_labels", &["marked", "ignore"], "sharing.relay_labels must be marked or ignore")?;
+    sharing_bool(s, "external_create")?;
+    let days = s.get("external_days").map(|v| int(v, "sharing.external_days", 30, 400)).transpose()?;
+    let review = s.get("external_review_days").map(|v| int(v, "sharing.external_review_days", 30, 400)).transpose()?;
+    if let (Some(d), Some(r)) = (days, review) {
+        if r > d {
+            return Err(bad("sharing.external_review_days must be at most sharing.external_days"));
+        }
+    }
+    let scopes = match s.get("link_scopes") {
+        Some(v) => Some(sharing_choices(v, "sharing.link_scopes", LINK_SCOPES, "sharing.link_scopes must list 1 to 4 of anyone, existing, org and people")?),
+        None => None,
+    };
+    if let Some(v) = s.get("link_default") {
+        let Some(d) = v.as_str().filter(|d| LINK_SCOPES.contains(d)) else {
+            return Err(bad("sharing.link_default must be anyone, existing, org or people"));
+        };
+        if scopes.as_ref().is_some_and(|sc| !sc.iter().any(|x| x == d)) {
+            return Err(bad("sharing.link_default must be one of sharing.link_scopes"));
+        }
+    }
+    if let Some(v) = s.get("link_days_max") {
+        int(v, "sharing.link_days_max", 1, 365)?;
+    }
+    sharing_bool(s, "anyone_password")?;
+    sharing_one_of(s, "downloads", &["everyone", "organizers", "off"], "sharing.downloads must be everyone, organizers or off")?;
+    sharing_one_of(s, "external_files", &["off", "people", "any"], "sharing.external_files must be off, people or any")?;
+    sharing_bool(s, "accept_plain_recordings")?;
+    sharing_one_of(s, "lobby_floor", &["off", "external", "everyone"], "sharing.lobby_floor must be off, external or everyone")?;
+    sharing_one_of(s, "record", &["organizers", "members", "everyone"], "sharing.record must be organizers, members or everyone")?;
+    sharing_one_of(s, "transcribe", &["organizers", "members", "everyone"], "sharing.transcribe must be organizers, members or everyone")?;
+    sharing_one_of(s, "external_chat", &["on", "meeting", "off"], "sharing.external_chat must be on, meeting or off")?;
+    if let Some(enabled) = enabled {
+        if let Some(field) = SHARING_KEYS.iter().find(|k| s.contains_key(**k) && !enabled.contains(k)) {
+            return Err(refused(&SHARING_LATER.replace("{field}", field)));
+        }
+    }
+    Ok(())
+}
+
+/// Which rule of a `sharing` object refused (4.4).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SharingRefusal {
+    /// `external_orgs`
+    Org,
+    /// `external_conversations`
+    Kind,
+}
+
+/// `sharing_allows` (4.4): whether an org's `sharing` allows a person of `other_org` ("" none) at `other_domain` in a
+/// conversation of `kind` (None: a meeting, `external_orgs` only). `external_orgs` is checked first.
+pub fn sharing_allows(sharing: &Obj, kind: Option<&str>, other_org: &str, other_domain: &str) -> Result<(), SharingRefusal> {
+    if let Some(e) = sharing.get("external_orgs").and_then(Value::as_object) {
+        let listed = e.get("list").and_then(Value::as_array).is_some_and(|l| {
+            l.iter().filter_map(Value::as_str).any(|x| (!other_org.is_empty() && x == other_org) || (!other_domain.is_empty() && x == other_domain))
+        });
+        let ok = match e.get("mode").and_then(Value::as_str) {
+            Some("allow") => listed,
+            Some("block") => !listed,
+            _ => true,
+        };
+        if !ok {
+            return Err(SharingRefusal::Org);
+        }
+    }
+    if let (Some(k), Some(kinds)) = (kind, sharing.get("external_conversations").and_then(Value::as_array)) {
+        if !kinds.iter().any(|x| x.as_str() == Some(k)) {
+            return Err(SharingRefusal::Kind);
+        }
+    }
+    Ok(())
+}
+
+/// The 4.5 kind words of a conversation kind.
+pub fn kind_words(kind: &str) -> &'static str {
+    match kind {
+        "channel_private" => "private channels",
+        "channel_public" => "public channels",
+        "group" => "group chats",
+        _ => "direct messages",
+    }
+}
+
+/// The lower-case part of a principal after its last `@` ("" without one).
+pub fn principal_domain(principal: &str) -> String {
+    principal.rsplit_once('@').map(|(_, d)| d.to_lowercase()).unwrap_or_default()
+}
+
+/// The signed org of a principal (2.1): `{id, label, seq}`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SignedOrg {
+    pub id: String,
+    pub label: String,
+    pub seq: i64,
+}
+
+/// The newest policy an org has on this relay (expired ones included): its label, seq and `sharing`.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct HeldOrg {
+    pub label: String,
+    pub seq: i64,
+    pub sharing: Option<Obj>,
+    /// `policy_hash` (the preview's `policies`, 5).
+    pub hash: String,
+}
+
+/// `signed_org` (2.1, shared interface I-FE1P): split at the last `@`; an `apps.` domain belongs to its base domain's
+/// org; an org with no held policy is labeled with its id and seq 0.
+pub fn signed_org(principal: &str, terms: &SignerTerms, held: &IndexMap<String, HeldOrg>) -> Option<SignedOrg> {
+    let (_, domain) = principal.rsplit_once('@')?;
+    let domain = domain.to_lowercase();
+    let base = domain.strip_prefix(APPS_PREFIX).unwrap_or(&domain);
+    let org = terms.org_of(base);
+    if org.is_empty() {
+        return None;
+    }
+    Some(match held.get(&org) {
+        Some(h) => SignedOrg { label: h.label.clone(), seq: h.seq, id: org },
+        None => SignedOrg { label: org.clone(), id: org, seq: 0 },
+    })
+}
+
+/// What `signed_org` and the 4.4 checks read: the verified signer policy terms and the newest policy of each org.
+#[derive(Clone, Debug, Default)]
+pub struct OrgBook {
+    pub terms: SignerTerms,
+    pub held: IndexMap<String, HeldOrg>,
+    /// Hex SHA-256 of `preview_canonical_json` of the signer policy held ("" when none; the preview's
+    /// `signer_policy_sha256`, 5).
+    pub signer_policy_sha256: String,
+}
+
+/// One side's refusal: the refusing org's label, the rule, and the other person's signed label (None: no org) and
+/// domain.
+type SideRefusal = (String, SharingRefusal, Option<String>, String);
+
+impl OrgBook {
+    /// Holds a policy of an org unless one with the same or a higher `seq` is held.
+    pub fn hold(&mut self, policy: &Obj) {
+        let org = pj::text_of(policy, "org");
+        let seq = int_of(policy.get("seq"));
+        if org.is_empty() || self.held.get(&org).is_some_and(|h| h.seq >= seq) {
+            return;
+        }
+        let sharing = policy.get("sharing").and_then(Value::as_object).cloned();
+        self.held.insert(org, HeldOrg { label: pj::text_of(policy, "label"), seq, sharing, hash: sha256_hex(&signed_bytes(policy)) });
+    }
+
+    /// The same signed orgs, labels and rules (what `effective_org` and the 4.4 checks read).
+    pub fn same_as(&self, other: &OrgBook) -> bool {
+        self.terms.org_domains == other.terms.org_domains && self.held == other.held && self.signer_policy_sha256 == other.signer_policy_sha256
+    }
+
+    pub fn signed_org(&self, principal: &str) -> Option<SignedOrg> {
+        signed_org(principal, &self.terms, &self.held)
+    }
+
+    /// `checker`'s org (with a held `sharing`) checks `other`, unless both have the same signed org.
+    fn side(&self, checker: &str, other: &str, kind: Option<&str>) -> Option<SideRefusal> {
+        let x = self.signed_org(checker)?;
+        let sharing = self.held.get(&x.id)?.sharing.as_ref()?;
+        let y = self.signed_org(other);
+        if y.as_ref().is_some_and(|y| y.id == x.id) {
+            return None;
+        }
+        let domain = principal_domain(other);
+        let id = y.as_ref().map(|y| y.id.as_str()).unwrap_or_default();
+        sharing_allows(sharing, kind, id, &domain).err().map(|r| (x.label, r, y.map(|y| y.label), domain))
+    }
+
+    /// 4.4 join points: `joiner` joining a conversation of `kind` with `members`. Every member's org checks the joiner
+    /// (members lower-cased, sorted by UTF-8 bytes, each once), then the joiner's org checks every member. `kind` None (a room) checks `external_orgs` only.
+    /// None: allowed; Some: the 403 words.
+    pub fn conversation_refusal(&self, kind: Option<&str>, members: &[String], joiner: &str) -> Option<String> {
+        let joiner = joiner.to_lowercase();
+        let joiner = joiner.as_str();
+        let others = distinct_others(members, joiner);
+        let words_kind = kind.unwrap_or_default();
+        if let Some(r) = others.iter().find_map(|p| self.side(p, joiner, kind)) {
+            return Some(conversation_words(&r, words_kind, r.2.as_deref()));
+        }
+        // the joiner's own org refused: the kind words still name the joiner's org (the checker)
+        let r = others.iter().find_map(|p| self.side(joiner, p, kind))?;
+        Some(conversation_words(&r, words_kind, Some(r.0.as_str())))
+    }
+
+    /// 4.4 read-only: the first forbidden pair (every member's org checks every other member, members lower-cased,
+    /// sorted by UTF-8 bytes and each once) gives
+    /// `EXTERNAL_READ_ONLY`; `kind` None (a room) checks `external_orgs` only. None: writable.
+    pub fn read_only(&self, kind: Option<&str>, members: &[String]) -> Option<String> {
+        let all = distinct_others(members, "");
+        for a in &all {
+            for b in &all {
+                if a == b {
+                    continue;
+                }
+                if let Some(r) = self.side(a, b, kind) {
+                    return Some(sharing_words(EXTERNAL_READ_ONLY, &r));
+                }
+            }
+        }
+        None
+    }
+
+    /// 4.4 meetings: the organizer's (or stage host's) org checks the joiner first, then the joiner's org checks the
+    /// host (`external_orgs` only). None: allowed; Some: `EXTERNAL_MEETING_REFUSED` naming the refusing org.
+    pub fn meeting_refusal(&self, host: &str, joiner: &str) -> Option<String> {
+        let (host, joiner) = (host.to_lowercase(), joiner.to_lowercase());
+        if host.is_empty() || host == joiner {
+            return None;
+        }
+        let r = self.side(&host, &joiner, None).or_else(|| self.side(&joiner, &host, None))?;
+        Some(sharing_words(EXTERNAL_MEETING_REFUSED, &r))
+    }
+}
+
+/// Members other than `skip`, lower-cased, sorted by UTF-8 bytes and each once (4.4: the caller's order never decides
+/// which refusal is named).
+fn distinct_others(members: &[String], skip: &str) -> Vec<String> {
+    let skip = skip.to_lowercase();
+    let mut out: Vec<String> = members.iter().map(|m| m.to_lowercase()).filter(|m| *m != skip).collect();
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// `<other>` of 4.4: "people from <org>" or "people at <domain>".
+fn other_words(other_label: Option<&String>, domain: &str) -> String {
+    match other_label {
+        Some(l) => format!("people from {l}"),
+        None => format!("people at {domain}"),
+    }
+}
+
+/// `{org}` and `{other}` of a 4.5 template filled from a side's refusal.
+fn sharing_words(template: &str, r: &SideRefusal) -> String {
+    template.replace("{org}", &r.0).replace("{other}", &other_words(r.2.as_ref(), &r.3))
+}
+
+/// 4.5 words of a conversation refusal; `joiner_label` is the joining person's signed org label (None: no org).
+fn conversation_words(r: &SideRefusal, kind: &str, joiner_label: Option<&str>) -> String {
+    match (r.1, joiner_label) {
+        (SharingRefusal::Org, _) => sharing_words(EXTERNAL_ORG_REFUSED, r),
+        (SharingRefusal::Kind, Some(label)) => EXTERNAL_KIND_REFUSED.replace("{org}", label).replace("{kind}", kind_words(kind)),
+        (SharingRefusal::Kind, None) => EXTERNAL_KIND_NO_ORG.replace("{org}", &r.0).replace("{kind}", kind_words(kind)),
+    }
+}
+
+/// The bytes of the preview digest (5): `lp("lucid-meet-org-preview-v1", route, preview_canonical_json(request),
+/// preview_canonical_json(inputs))`.
+pub fn preview_bytes(route: &str, request: &Value, inputs: &Value) -> Result<Vec<u8>, String> {
+    let req = preview_canonical_json(request)?;
+    let inp = preview_canonical_json(inputs)?;
+    Ok(lp(&[PREVIEW_LABEL.as_bytes(), route.as_bytes(), &req, &inp]))
+}
+
+/// The preview digest (5): lower-case hex SHA-256 of `preview_bytes`.
+pub fn preview_digest(route: &str, request: &Value, inputs: &Value) -> Result<String, String> {
+    preview_bytes(route, request, inputs).map(|b| sha256_hex(&b))
 }
 
 /// True when the principal's domain is one of the policy's (never an `apps.` one).
@@ -3803,7 +4288,7 @@ fn cancel_bytes(w: &Obj) -> Res<Vec<u8>> {
 /// `lp("lucid-identity-lowering-v1", canonical_json(lowering))`.
 pub fn lowering_bytes(lowering: &Obj) -> Vec<u8> {
     let mut out = String::new();
-    let json = match enc_obj(lowering, &mut out) {
+    let json = match enc_obj(lowering, &mut out, false) {
         Ok(()) => out.into_bytes(),
         Err(_) => Vec::new(),
     };
@@ -5227,5 +5712,152 @@ mod tests {
         let t = signer_terms(policy.as_object().unwrap()).unwrap();
         assert_eq!(t.provider("acme", "cac").map(|p| p.kind.as_str()), Some("piv"));
         assert_eq!(kind_name("piv"), "smart card");
+    }
+
+    // ---- FE-1p: tests/vectors/{signed_org,sharing,org_inventory}_v1.json of the add-on (copied byte for byte) ----
+
+    const SIGNED_ORG_VECTORS: &str = include_str!("../tests/signed_org_v1.json");
+    const SHARING_VECTORS: &str = include_str!("../tests/sharing_v1.json");
+    const INVENTORY_VECTORS: &str = include_str!("../tests/org_inventory_v1.json");
+
+    /// A case's org book: `org_domains`, `sso_services` and `policies` (`{org, label, seq, expires, sharing?}`, the
+    /// highest `seq` of each org held; expired ones count).
+    fn fe1p_book(c: &Value) -> OrgBook {
+        let mut book = OrgBook::default();
+        for (org, domains) in c["org_domains"].as_object().into_iter().flatten() {
+            book.terms.org_domains.insert(org.clone(), strs(domains));
+        }
+        for s in c["sso_services"].as_array().into_iter().flatten() {
+            book.terms.sso_services.push((s["serial"].as_str().unwrap().to_string(), strs(&s["orgs"]), strs(&s["domains"])));
+        }
+        for p in c["policies"].as_array().into_iter().flatten() {
+            book.hold(p.as_object().unwrap());
+        }
+        book
+    }
+
+    fn signed_value(s: Option<SignedOrg>) -> Value {
+        s.map(|s| json!({"id": s.id, "label": s.label, "seq": s.seq})).unwrap_or(Value::Null)
+    }
+
+    fn pcj_text(v: &Value) -> Value {
+        preview_canonical_json(v).map(|b| Value::from(String::from_utf8(b).unwrap())).unwrap_or(Value::Null)
+    }
+
+    fn hex(b: &[u8]) -> String {
+        b.iter().map(|x| format!("{x:02x}")).collect()
+    }
+
+    #[test]
+    fn the_signed_org_vectors() {
+        let doc: Value = serde_json::from_str(SIGNED_ORG_VECTORS).unwrap();
+        let cases = doc["cases"].as_array().unwrap();
+        assert!(!cases.is_empty());
+        for c in cases {
+            let book = fe1p_book(c);
+            assert_eq!(signed_value(book.signed_org(c["principal"].as_str().unwrap())), c["want"], "{}", c["name"]);
+        }
+    }
+
+    #[test]
+    fn the_sharing_field_and_gate_vectors() {
+        let doc: Value = serde_json::from_str(SHARING_VECTORS).unwrap();
+        for c in doc["fields"].as_array().unwrap() {
+            let domains: Vec<&str> = c["domains"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+            let enabled: Option<Vec<&str>> = c["enabled"].as_array().map(|a| a.iter().filter_map(Value::as_str).collect());
+            let got = match check_sharing(&c["sharing"], c["org"].as_str().unwrap(), &domains, enabled.as_deref()) {
+                Ok(()) => json!({"status": null, "error": null}),
+                Err(PolicyError::Refused(m)) => json!({"status": 403, "error": m}),
+                Err(PolicyError::Bad(m)) => json!({"status": 400, "error": m}),
+            };
+            assert_eq!(got, json!({"status": c["status"], "error": c["error"]}), "{}", c["name"]);
+        }
+        let policy = json!({"sharing": {"relay_labels": "ignore"}});
+        for c in doc["gates"].as_array().unwrap() {
+            let got = client_gate(Some(&policy), c["min_client"].as_object().unwrap()).err().map(Value::from).unwrap_or(Value::Null);
+            assert_eq!(got, c["error"], "{}", c["name"]);
+        }
+    }
+
+    #[test]
+    fn the_sharing_conversation_meeting_and_read_only_vectors() {
+        let doc: Value = serde_json::from_str(SHARING_VECTORS).unwrap();
+        let words = |s: Option<String>| s.map(Value::from).unwrap_or(Value::Null);
+        for c in doc["conversations"].as_array().unwrap() {
+            let book = fe1p_book(c);
+            let got = book.conversation_refusal(c["kind"].as_str(), &strs(&c["members"]), c["joiner"].as_str().unwrap());
+            assert_eq!(words(got), c["error"], "{}", c["name"]);
+        }
+        for c in doc["meetings"].as_array().unwrap() {
+            let book = fe1p_book(c);
+            let got = book.meeting_refusal(c["host"].as_str().unwrap(), c["joiner"].as_str().unwrap());
+            assert_eq!(words(got), c["error"], "{}", c["name"]);
+        }
+        for c in doc["read_only"].as_array().unwrap() {
+            let book = fe1p_book(c);
+            let got = book.read_only(c["kind"].as_str(), &strs(&c["members"]));
+            assert_eq!(words(got), c["error"], "{}", c["name"]);
+        }
+    }
+
+    #[test]
+    fn the_preview_canonical_json_and_digest_vectors() {
+        let doc: Value = serde_json::from_str(INVENTORY_VECTORS).unwrap();
+        for c in doc["pcj"].as_array().unwrap() {
+            assert_eq!(pcj_text(&c["value"]), c["pcj"], "{}", c["name"]);
+            let cj = canonical_json(&c["value"]).map(|b| Value::from(String::from_utf8(b).unwrap())).unwrap_or(Value::Null);
+            assert_eq!(cj, c["cj"], "{}", c["name"]);
+        }
+        let cases = doc["preview"].as_array().unwrap();
+        let digest = |name: &str| cases.iter().find(|c| c["name"] == name).unwrap()["preview"].clone();
+        for c in cases {
+            let route = c["route"].as_str().unwrap();
+            let bytes = preview_bytes(route, &c["request"], &c["inputs"]).unwrap();
+            assert_eq!(hex(&bytes), c["bytes_hex"].as_str().unwrap(), "{}", c["name"]);
+            let got = preview_digest(route, &c["request"], &c["inputs"]).unwrap();
+            assert_eq!(got, c["preview"].as_str().unwrap(), "{}", c["name"]);
+            if let Some(other) = c["same_as"].as_str() {
+                assert_eq!(Value::from(got.clone()), digest(other), "{}", c["name"]);
+            }
+            if let Some(other) = c["differs_from"].as_str() {
+                assert_ne!(Value::from(got), digest(other), "{}", c["name"]);
+            }
+        }
+    }
+
+    #[test]
+    fn preview_canonical_json_differs_from_canonical_json_only_on_null() {
+        for v in [json!(null), json!([1, null, "a"]), json!({"b": null, "a": 1}), json!({"x": {"y": {"z": null}}})] {
+            assert!(canonical_json(&v).is_err(), "{v}");
+            assert!(preview_canonical_json(&v).is_ok(), "{v}");
+        }
+        assert_eq!(preview_canonical_json(&json!({"b": null, "a": [null]})).unwrap(), b"{\"a\":[null],\"b\":null}".to_vec());
+        for v in [json!({"a": [true, false, "\u{e9}\n"], "b": -7}), json!(MAX_INT), json!(-MAX_INT)] {
+            assert_eq!(preview_canonical_json(&v), canonical_json(&v), "{v}");
+        }
+        for v in [json!(1.5), json!({"a": 2.0}), json!(MAX_INT + 1), json!(-MAX_INT - 1)] {
+            assert!(preview_canonical_json(&v).is_err(), "{v}");
+            assert_eq!(preview_canonical_json(&v), canonical_json(&v), "{v}");
+        }
+    }
+
+    #[test]
+    fn sharing_turns_on_with_the_signer_refusing_later_fields() {
+        let terms = SignerTerms { org_domains: [("acme".to_string(), vec!["acme.com".to_string()])].into_iter().collect(), ..SignerTerms::default() };
+        let policy = |sharing: Value| {
+            json!({"v": 1, "org": "acme", "label": "Acme", "domains": ["acme.com"], "admins": ["it@acme.com"], "seq": 1, "issued": 1_794_000_000, "expires": 1_796_000_000, "sharing": sharing})
+        };
+        // devices and relays accept every 4.2 field; the signer only SHARING_ENABLED
+        let later = policy(json!({"link_default": "org"}));
+        assert_eq!(check_policy(&later, &terms), Ok(()));
+        assert_eq!(check_policy_fields(&later, &terms, Some(SHARING_ENABLED)), Err(PolicyError::Refused("sharing.link_default is not available on this relay yet".into())));
+        let now = policy(json!({"external_orgs": {"mode": "allow", "list": ["beta"]}, "relay_labels": "ignore"}));
+        assert_eq!(check_policy_fields(&now, &terms, Some(SHARING_ENABLED)), Ok(()));
+        assert_eq!(check_policy(&policy(json!({})), &terms), Err(PolicyError::Bad("sharing needs at least one rule".into())));
+        // the gate names hub, ios and android
+        let mins = |v: Value| v.as_object().unwrap().clone();
+        let with = json!({"sharing": {}});
+        assert_eq!(client_gate(Some(&with), &mins(json!({"hub": "0.99.8", "ios": "0.99.8"}))), Err(SHARING_NEEDS.to_string()));
+        assert_eq!(client_gate(Some(&with), &mins(json!({"hub": "0.99.8", "ios": "0.99.8", "android": "0.99.8"}))), Ok(()));
     }
 }

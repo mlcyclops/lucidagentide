@@ -1,0 +1,695 @@
+{
+ "cases": [
+  {
+   "me": "zed@gmail.com",
+   "name": "me_no_org_typed_label_neutral",
+   "org_domains": {
+    "acme": [
+     "acme.com"
+    ],
+    "beta": [
+     "beta.com"
+    ]
+   },
+   "policies": [
+    {
+     "expires": 1801284000,
+     "label": "Acme",
+     "org": "acme",
+     "seq": 12,
+     "sharing": {
+      "relay_labels": "marked"
+     }
+    },
+    {
+     "expires": 1801284000,
+     "label": "Beta",
+     "org": "beta",
+     "seq": 4
+    }
+   ],
+   "rel": {
+    "id": "acme",
+    "label": "ACME Inc",
+    "signed": false
+   },
+   "them": "con@gmail.com",
+   "want": {
+    "external": false,
+    "label": "ACME Inc",
+    "marker": "Organization label set by a relay admin"
+   }
+  },
+  {
+   "me": "zed@gmail.com",
+   "name": "me_no_org_them_signed",
+   "org_domains": {
+    "acme": [
+     "acme.com"
+    ],
+    "beta": [
+     "beta.com"
+    ]
+   },
+   "policies": [
+    {
+     "expires": 1801284000,
+     "label": "Acme",
+     "org": "acme",
+     "seq": 12,
+     "sharing": {
+      "relay_labels": "marked"
+     }
+    },
+    {
+     "expires": 1801284000,
+     "label": "Beta",
+     "org": "beta",
+     "seq": 4
+    }
+   ],
+   "rel": null,
+   "them": "bob@beta.com",
+   "want": {
+    "external": false,
+    "label": "Beta",
+    "marker": ""
+   }
+  },
+  {
+   "me": "zed@gmail.com",
+   "name": "me_no_org_nothing_known",
+   "org_domains": {
+    "acme": [
+     "acme.com"
+    ],
+    "beta": [
+     "beta.com"
+    ]
+   },
+   "policies": [
+    {
+     "expires": 1801284000,
+     "label": "Acme",
+     "org": "acme",
+     "seq": 12,
+     "sharing": {
+      "relay_labels": "marked"
+     }
+    },
+    {
+     "expires": 1801284000,
+     "label": "Beta",
+     "org": "beta",
+     "seq": 4
+    }
+   ],
+   "rel": null,
+   "them": "con@gmail.com",
+   "want": {
+    "external": false,
+    "label": "",
+    "marker": ""
+   }
+  },
+  {
+   "me": "ann@acme.com",
+   "name": "signed_same_org",
+   "org_domains": {
+    "acme": [
+     "acme.com"
+    ],
+    "beta": [
+     "beta.com"
+    ]
+   },
+   "policies": [
+    {
+     "expires": 1801284000,
+     "label": "Acme",
+     "org": "acme",
+     "seq": 12,
+     "sharing": {
+      "relay_labels": "marked"
+     }
+    },
+    {
+     "expires": 1801284000,
+     "label": "Beta",
+     "org": "beta",
+     "seq": 4
+    }
+   ],
+   "rel": {
+    "id": "acme",
+    "label": "Acme",
+    "signed": true
+   },
+   "them": "cat@acme.com",
+   "want": {
+    "external": false,
+    "label": "Acme",
+    "marker": ""
+   }
+  },
+  {
+   "me": "ann@acme.com",
+   "name": "signed_same_org_service",
+   "org_domains": {
+    "acme": [
+     "acme.com"
+    ],
+    "beta": [
+     "beta.com"
+    ]
+   },
+   "policies": [
+    {
+     "expires": 1801284000,
+     "label": "Acme",
+     "org": "acme",
+     "seq": 12,
+     "sharing": {
+      "relay_labels": "marked"
+     }
+    },
+    {
+     "expires": 1801284000,
+     "label": "Beta",
+     "org": "beta",
+     "seq": 4
+    }
+   ],
+   "rel": null,
+   "them": "archive@apps.acme.com",
+   "want": {
+    "external": false,
+    "label": "Acme",
+    "marker": ""
+   }
+  },
+  {
+   "me": "ann@acme.com",
+   "name": "signed_different_org",
+   "org_domains": {
+    "acme": [
+     "acme.com"
+    ],
+    "beta": [
+     "beta.com"
+    ]
+   },
+   "policies": [
+    {
+     "expires": 1801284000,
+     "label": "Acme",
+     "org": "acme",
+     "seq": 12,
+     "sharing": {
+      "relay_labels": "marked"
+     }
+    },
+    {
+     "expires": 1801284000,
+     "label": "Beta",
+     "org": "beta",
+     "seq": 4
+    }
+   ],
+   "rel": null,
+   "them": "bob@beta.com",
+   "want": {
+    "external": true,
+    "label": "Beta",
+    "marker": ""
+   }
+  },
+  {
+   "me": "ann@acme.com",
+   "name": "signed_wins_over_a_different_relay_label",
+   "org_domains": {
+    "acme": [
+     "acme.com"
+    ],
+    "beta": [
+     "beta.com"
+    ]
+   },
+   "policies": [
+    {
+     "expires": 1801284000,
+     "label": "Acme",
+     "org": "acme",
+     "seq": 12,
+     "sharing": {
+      "relay_labels": "marked"
+     }
+    },
+    {
+     "expires": 1801284000,
+     "label": "Beta",
+     "org": "beta",
+     "seq": 4
+    }
+   ],
+   "rel": {
+    "id": "acme",
+    "label": "Acme",
+    "signed": false
+   },
+   "them": "bob@beta.com",
+   "want": {
+    "external": true,
+    "label": "Beta",
+    "marker": ""
+   }
+  },
+  {
+   "me": "bob@beta.com",
+   "name": "signed_wins_when_the_relay_says_same_org",
+   "org_domains": {
+    "acme": [
+     "acme.com"
+    ],
+    "beta": [
+     "beta.com"
+    ]
+   },
+   "policies": [
+    {
+     "expires": 1801284000,
+     "label": "Acme",
+     "org": "acme",
+     "seq": 12,
+     "sharing": {
+      "relay_labels": "marked"
+     }
+    },
+    {
+     "expires": 1801284000,
+     "label": "Beta",
+     "org": "beta",
+     "seq": 4
+    }
+   ],
+   "rel": {
+    "id": "beta",
+    "label": "Beta",
+    "signed": false
+   },
+   "them": "ann@acme.com",
+   "want": {
+    "external": true,
+    "label": "Acme",
+    "marker": ""
+   }
+  },
+  {
+   "me": "ann@acme.com",
+   "name": "r1_relay_label_with_my_signed_id",
+   "org_domains": {
+    "acme": [
+     "acme.com"
+    ],
+    "beta": [
+     "beta.com"
+    ]
+   },
+   "policies": [
+    {
+     "expires": 1801284000,
+     "label": "Acme",
+     "org": "acme",
+     "seq": 12,
+     "sharing": {
+      "relay_labels": "marked"
+     }
+    },
+    {
+     "expires": 1801284000,
+     "label": "Beta",
+     "org": "beta",
+     "seq": 4
+    }
+   ],
+   "rel": {
+    "id": "acme",
+    "label": "Acme",
+    "signed": false
+   },
+   "them": "con@gmail.com",
+   "want": {
+    "external": true,
+    "label": "Acme",
+    "marker": "Organization label set by a relay admin"
+   }
+  },
+  {
+   "me": "ann@acme.com",
+   "name": "r1_relay_label_with_the_relays_id_for_me",
+   "org_domains": {
+    "acme": [
+     "acme.com"
+    ],
+    "beta": [
+     "beta.com"
+    ]
+   },
+   "policies": [
+    {
+     "expires": 1801284000,
+     "label": "Acme",
+     "org": "acme",
+     "seq": 12,
+     "sharing": {
+      "relay_labels": "marked"
+     }
+    },
+    {
+     "expires": 1801284000,
+     "label": "Beta",
+     "org": "beta",
+     "seq": 4
+    }
+   ],
+   "rel": {
+    "id": "Acme Corp",
+    "label": "Acme Corp",
+    "signed": false
+   },
+   "them": "con@gmail.com",
+   "want": {
+    "external": true,
+    "label": "Acme Corp",
+    "marker": "Organization label set by a relay admin"
+   }
+  },
+  {
+   "me": "ann@acme.com",
+   "name": "r1_relay_label_with_another_id",
+   "org_domains": {
+    "acme": [
+     "acme.com"
+    ],
+    "beta": [
+     "beta.com"
+    ]
+   },
+   "policies": [
+    {
+     "expires": 1801284000,
+     "label": "Acme",
+     "org": "acme",
+     "seq": 12,
+     "sharing": {
+      "relay_labels": "marked"
+     }
+    },
+    {
+     "expires": 1801284000,
+     "label": "Beta",
+     "org": "beta",
+     "seq": 4
+    }
+   ],
+   "rel": {
+    "id": "orgb",
+    "label": "Org B",
+    "signed": false
+   },
+   "them": "con@gmail.com",
+   "want": {
+    "external": true,
+    "label": "Org B",
+    "marker": "Organization label set by a relay admin"
+   }
+  },
+  {
+   "me": "ann@acme.com",
+   "name": "r1_ignore_relay_label_with_my_signed_id",
+   "org_domains": {
+    "acme": [
+     "acme.com"
+    ],
+    "beta": [
+     "beta.com"
+    ]
+   },
+   "policies": [
+    {
+     "expires": 1801284000,
+     "label": "Acme",
+     "org": "acme",
+     "seq": 13,
+     "sharing": {
+      "relay_labels": "ignore"
+     }
+    },
+    {
+     "expires": 1801284000,
+     "label": "Beta",
+     "org": "beta",
+     "seq": 4
+    }
+   ],
+   "rel": {
+    "id": "acme",
+    "label": "Acme",
+    "signed": false
+   },
+   "them": "con@gmail.com",
+   "want": {
+    "external": true,
+    "label": "Not in your organization",
+    "marker": ""
+   }
+  },
+  {
+   "me": "ann@acme.com",
+   "name": "r1_ignore_relay_label_with_the_relays_id_for_me",
+   "org_domains": {
+    "acme": [
+     "acme.com"
+    ],
+    "beta": [
+     "beta.com"
+    ]
+   },
+   "policies": [
+    {
+     "expires": 1801284000,
+     "label": "Acme",
+     "org": "acme",
+     "seq": 13,
+     "sharing": {
+      "relay_labels": "ignore"
+     }
+    },
+    {
+     "expires": 1801284000,
+     "label": "Beta",
+     "org": "beta",
+     "seq": 4
+    }
+   ],
+   "rel": {
+    "id": "Acme Corp",
+    "label": "Acme Corp",
+    "signed": false
+   },
+   "them": "con@gmail.com",
+   "want": {
+    "external": true,
+    "label": "Not in your organization",
+    "marker": ""
+   }
+  },
+  {
+   "me": "ann@acme.com",
+   "name": "r1_ignore_relay_label_with_another_id",
+   "org_domains": {
+    "acme": [
+     "acme.com"
+    ],
+    "beta": [
+     "beta.com"
+    ]
+   },
+   "policies": [
+    {
+     "expires": 1801284000,
+     "label": "Acme",
+     "org": "acme",
+     "seq": 13,
+     "sharing": {
+      "relay_labels": "ignore"
+     }
+    },
+    {
+     "expires": 1801284000,
+     "label": "Beta",
+     "org": "beta",
+     "seq": 4
+    }
+   ],
+   "rel": {
+    "id": "orgb",
+    "label": "Org B",
+    "signed": false
+   },
+   "them": "con@gmail.com",
+   "want": {
+    "external": true,
+    "label": "Not in your organization",
+    "marker": ""
+   }
+  },
+  {
+   "me": "ann@acme.com",
+   "name": "no_relay_label",
+   "org_domains": {
+    "acme": [
+     "acme.com"
+    ],
+    "beta": [
+     "beta.com"
+    ]
+   },
+   "policies": [
+    {
+     "expires": 1801284000,
+     "label": "Acme",
+     "org": "acme",
+     "seq": 12,
+     "sharing": {
+      "relay_labels": "marked"
+     }
+    },
+    {
+     "expires": 1801284000,
+     "label": "Beta",
+     "org": "beta",
+     "seq": 4
+    }
+   ],
+   "rel": null,
+   "them": "con@gmail.com",
+   "want": {
+    "external": true,
+    "label": "Not in your organization",
+    "marker": ""
+   }
+  },
+  {
+   "me": "ann@acme.com",
+   "name": "row_before_fe1p_has_no_signed_key",
+   "org_domains": {
+    "acme": [
+     "acme.com"
+    ],
+    "beta": [
+     "beta.com"
+    ]
+   },
+   "policies": [
+    {
+     "expires": 1801284000,
+     "label": "Acme",
+     "org": "acme",
+     "seq": 12,
+     "sharing": {
+      "relay_labels": "marked"
+     }
+    },
+    {
+     "expires": 1801284000,
+     "label": "Beta",
+     "org": "beta",
+     "seq": 4
+    }
+   ],
+   "rel": {
+    "id": "acme",
+    "label": "ACME Inc"
+   },
+   "them": "con@gmail.com",
+   "want": {
+    "external": true,
+    "label": "ACME Inc",
+    "marker": "Organization label set by a relay admin"
+   }
+  },
+  {
+   "me": "ann@acme.com",
+   "name": "relay_claims_signed_for_an_unsigned_person",
+   "org_domains": {
+    "acme": [
+     "acme.com"
+    ],
+    "beta": [
+     "beta.com"
+    ]
+   },
+   "policies": [
+    {
+     "expires": 1801284000,
+     "label": "Acme",
+     "org": "acme",
+     "seq": 12,
+     "sharing": {
+      "relay_labels": "marked"
+     }
+    },
+    {
+     "expires": 1801284000,
+     "label": "Beta",
+     "org": "beta",
+     "seq": 4
+    }
+   ],
+   "rel": {
+    "id": "acme",
+    "label": "Acme",
+    "signed": true
+   },
+   "them": "con@gmail.com",
+   "want": {
+    "external": true,
+    "label": "Not in your organization",
+    "marker": ""
+   }
+  },
+  {
+   "me": "ann@acme.com",
+   "name": "no_sharing_rule_means_marked",
+   "org_domains": {
+    "acme": [
+     "acme.com"
+    ],
+    "beta": [
+     "beta.com"
+    ]
+   },
+   "policies": [
+    {
+     "expires": 1801284000,
+     "label": "Acme",
+     "org": "acme",
+     "seq": 12
+    }
+   ],
+   "rel": {
+    "id": "acme",
+    "label": "Acme",
+    "signed": false
+   },
+   "them": "con@gmail.com",
+   "want": {
+    "external": true,
+    "label": "Acme",
+    "marker": "Organization label set by a relay admin"
+   }
+  }
+ ],
+ "v": 1
+}
