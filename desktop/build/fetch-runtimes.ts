@@ -54,7 +54,7 @@ const UV_VERSION = "0.11.23"; // github.com/astral-sh/uv -> release tag <ver>
 // Python on first run — impossible on an air-gapped host. The scanner has zero pip deps
 // (scanner-sidecar/pyproject.toml `dependencies = []`), so a bare interpreter suffices.
 // `install_only` archives extract to a single top-level `python/` directory.
-const PY_TAG = "20261026"; // github.com/astral-sh/python-build-standalone -> release tag
+const PY_TAG = "20261201"; // github.com/astral-sh/python-build-standalone -> release tag
 const PY_VERSION = "3.12.16"; // CPython inside that tag (scanner requires >=3.11)
 
 interface RuntimeSpec {
@@ -168,16 +168,17 @@ const SPECS: readonly RuntimeSpec[] = [
 	},
 	// Relocatable CPython for the scanner (air-gap) — copy the whole extracted `python/` tree.
 	// Hashes below were cross-checked against python-build-standalone's published SHA256SUMS
-	// for release 20261026 (…/releases/download/20261026/SHA256SUMS).
+	// for release 20261201 (…/releases/download/20261201/SHA256SUMS).
 	// P-RUNTIME-PY.1 (ADR-0548): 20260623 (3.12.13) carried OpenSSL 3.5.7, below the 3.5.8/3.5.9 fixes for
-	// CVE-2026-84782 (High) and three Moderates; 20261026 (3.12.16) carries OpenSSL 3.5.9 and expat 2.9.0.
+	// CVE-2026-84782 (High) and three Moderates; 20261026 (3.12.16) carried OpenSSL 3.5.9 and expat 2.9.0.
+	// P-RUNTIME-PY.2 (ADR-0730): 20261201 (still 3.12.16) carries OpenSSL 3.5.10 and its five Low fixes.
 	{
 		platform: "win32",
 		name: "python-win32-x64",
 		kind: "tgz",
 		tree: "python",
 		url: pyUrl("x86_64-pc-windows-msvc"),
-		sha256: "590dfcbe3a34c07301e6332e13e2188b98655cd072b08afa45a7998dc4c22bc5",
+		sha256: "67d952ecde2c1e0b8d1ccc2912944e44399a7b6d67e5d23184d63c8ae6e8f4fa",
 	},
 	{
 		platform: "linux",
@@ -185,7 +186,7 @@ const SPECS: readonly RuntimeSpec[] = [
 		kind: "tgz",
 		tree: "python",
 		url: pyUrl("x86_64-unknown-linux-gnu"),
-		sha256: "6a79e922e50006b601f29e688407659da1c2b86ebcd4e9c7254cf234be8b89de",
+		sha256: "ed82eead6b80ced86c75b6c7ecaa204e2dc4cb5b780eea0475f68414595afe55",
 	},
 	{
 		platform: "linux",
@@ -193,7 +194,7 @@ const SPECS: readonly RuntimeSpec[] = [
 		kind: "tgz",
 		tree: "python",
 		url: pyUrl("aarch64-unknown-linux-gnu"),
-		sha256: "a945427411dc6851a1393533b74a4a1ac434321ae397f2ec69897a9b4fde032b",
+		sha256: "e1ce94941e27f99e4cdbabdfe5e82d05a35b76afbae977b8531d4afcd35b2566",
 	},
 	{
 		platform: "darwin",
@@ -201,7 +202,7 @@ const SPECS: readonly RuntimeSpec[] = [
 		kind: "tgz",
 		tree: "python",
 		url: pyUrl("aarch64-apple-darwin"),
-		sha256: "fbf4afef53c2a6b72bb741bc06d5671a9dfaf87bd84e5aa73ac9b3d0d589f14e",
+		sha256: "0e261d16dc690890b864c7e4895dd353b2b90d53177822ad3c16c5949e1417c2",
 	},
 	{
 		platform: "darwin",
@@ -209,7 +210,7 @@ const SPECS: readonly RuntimeSpec[] = [
 		kind: "tgz",
 		tree: "python",
 		url: pyUrl("x86_64-apple-darwin"),
-		sha256: "a962e47df522889eaa7ff0d6a56203f1079f68aabb65ffdbe8455f362bc769f3",
+		sha256: "5f511089f588c511ed3c26bbbc1de5047dcbead229d2a715160f4dd159c0180e",
 	},
 ];
 

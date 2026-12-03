@@ -403,6 +403,11 @@ demo-P-RUNTIME-PY.1: ## P-RUNTIME-PY.1 (ADR-0548): the bundled CPython moves to 
 	$(BUN) test $(TEST_IGNORES) desktop/build/python_floor.test.ts
 	cd desktop && $(BUN) run build/fetch-runtimes.ts
 
+.PHONY: demo-P-RUNTIME-PY.2
+demo-P-RUNTIME-PY.2: ## P-RUNTIME-PY.2 (ADR-0730): python-build-standalone 20261201 (3.12.16, OpenSSL 3.5.10); a 20261026 tree is refused by PY_OPENSSL_MIN 3.5.10
+	$(BUN) test $(TEST_IGNORES) desktop/build/python_floor.test.ts
+	cd desktop && $(BUN) run build/fetch-runtimes.ts
+
 .PHONY: demo-P-AVATAR.4
 demo-P-AVATAR.4: ## P-AVATAR.4 (ADR-0251): the LUCID Agent enter flow - fast-model preference order (Terra > Sonnet 5 > Flash, no pointless switch), one-gap-at-a-time readiness (provider > tts > stt), the one-time KG offer, exit model restoration
 	$(BUN) run desktop/scripts/demo_p_avatar_4.ts
