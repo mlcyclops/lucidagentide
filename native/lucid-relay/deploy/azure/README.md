@@ -146,10 +146,10 @@ policy `mode` to `manual` while you redeploy.
 | `redisSubnetPrefix` | Redis private endpoint subnet. | `10.40.3.0/27` |
 | `clientAddressPrefixes` | Sources allowed to the media and TURN ports: `['*']` or your people's ranges. | `['*']` |
 | `mediaVmSize` | Media node size (size `C` of the operator guide, section 2). | `Standard_F8s_v2` |
-| `mediaCapacity` | Media instances at deployment: the policy's `media.min` (on a redeploy, the current count). | `2` |
+| `mediaCapacity` | Media instances at deployment: the policy's `media.min` (on a redeploy, the current count). `0` starts the pool empty and the relay scales it out. | `2` |
 | `mediaMaxCapacity` | The policy's `media.max`; sizes the media public IP prefix (/31 to /28, so at most 16). | `12` |
 | `turnVmSize` | TURN node size. | `Standard_F4s_v2` |
-| `turnCapacity` | TURN instances at deployment: the policy's `turn.min`. | `1` |
+| `turnCapacity` | TURN instances at deployment: the policy's `turn.min` (`0` starts the pool empty). | `1` |
 | `turnMaxCapacity` | The policy's `turn.max`; sizes the TURN public IP prefix (at most 16). | `4` |
 | `redisSku` | Azure Managed Redis SKU (`Balanced_B0`, `Balanced_B1`, ..., `MemoryOptimized_M10`, ...). LiveKit keeps only room and participant state there, so the smallest size is enough for most regions. | `Balanced_B0` |
 | `federationIssuer` | Issuer URL (`iss`) of the token the relay presents. | required |
