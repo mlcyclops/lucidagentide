@@ -46,8 +46,9 @@ underlying runtime (oh-my-pi) and lets you authenticate either way.[3]
 
 1. Open the **model picker** from the composer.
 2. **Sign in with a subscription (OAuth)** — use your existing Claude Pro/Max,
-   ChatGPT Plus/Pro, or Google Gemini login. No API key, no per-token bill; the
-   runtime's secure credential vault owns the tokens.
+   ChatGPT Plus/Pro, or personal Google AI Pro/Ultra account (through Google's
+   official Antigravity CLI, after you accept its account-risk warning). No API key,
+   no per-token bill; the runtime's secure credential vault owns the tokens.
 3. **Or paste an API key (metered)** for pay-as-you-go, with the real remaining rate
    limit read from response headers.
 4. Hover any model to read its **cost + intelligence card** — token expense,

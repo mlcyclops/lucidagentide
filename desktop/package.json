@@ -56,9 +56,7 @@
     },
     "files": [
       "dist/**",
-      "renderer/**",
-      "package.json",
-      "node_modules/monaco-editor/min/**"
+      "package.json"
     ],
     "asarUnpack": [],
     "extraResources": [
@@ -69,7 +67,9 @@
           "**/*",
           "!README.md",
           "!.gitkeep",
-          "!.pins.json"
+          "!.pins.json",
+          "!*-darwin-*",
+          "!*-darwin-*/**"
         ]
       },
       {
@@ -137,6 +137,8 @@
           "!node_modules/onnxruntime-web/**",
           "!node_modules/date-fns/**",
           "!node_modules/lucide-react/**",
+          "!node_modules/typescript/**",
+          "!node_modules/@typescript/**",
           "!node_modules/*-darwin-arm64/**",
           "!node_modules/@*/*-darwin-arm64/**",
           "!node_modules/*-darwin-x64/**",
@@ -163,6 +165,14 @@
           "filter": [
             "*-darwin-${arch}/**",
             "@*/*-darwin-${arch}/**"
+          ]
+        },
+        {
+          "from": "runtimes",
+          "to": "runtimes",
+          "filter": [
+            "*-darwin-${arch}",
+            "*-darwin-${arch}/**"
           ]
         },
         {

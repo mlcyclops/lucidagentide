@@ -706,6 +706,9 @@ export interface ProviderAuth {
   /** P-PROV.3: a device-code broker for the same account (OpenAI `openai-codex-device`); the card offers it
    *  as "Connect with a device code" beside the redirect sign-in. */
   deviceOauthId?: string;
+  /** Issue #722: the sign-in needs the user's explicit account-risk acceptance first (Antigravity CLI). The
+   *  card shows the engine's warning and starts the login only through `oauthLoginAccepted`. */
+  riskGated?: true;
   oauthActive: boolean; oauthIdentity?: string; keySet: boolean; keyLast4?: string;
   fields?: ProviderFieldAuth[];
   /** Why the LAST OAuth attempt died after the browser said "success" (server-side broker exited
@@ -717,6 +720,9 @@ export interface ProviderAuth {
   /** P-AUTH.RELOGIN1: the model the user was on when this sign-in was lost. */
   restoreModel?: string;
 }
+/** Issue #722 (mirrors desktop/auth_status.ts LoginWarning): the account-risk warning a risk-gated sign-in asks
+ *  the user to accept. `source: "fallback"` = omp's own text could not be read, so LUCID's fixed copy is shown. */
+export interface OauthLoginWarning { required: boolean; warning: string; source: "omp" | "fallback" | "none" }
 /** P-VAULT-KEYS.1 (ADR-0472): where saved keys live (mirrors desktop/engine_vault.ts VaultStatus). */
 export interface KeyVaultStatus { custody: "dpapi" | "keychain" | "libsecret" | "plaintext-file"; state: "ok" | "unavailable" | "unreadable"; detail?: string }
 /** `upgradedFrom` (P-AUTH.RELOGIN1): the version the previous engine start ran, when it differs. */
@@ -1560,6 +1566,11 @@ export interface LucidBridge {
   /** P-PROV.3: `code` is set for show-the-code brokers (the one-time code the user types on the provider's
    *  page); `url` is empty when a device broker printed a URL outside its allowlist. */
   oauthLogin(oauthId: string, promptAnswer?: string): Promise<{ started: boolean; url: string; output: string; code?: string } | null>;
+  /** Issue #722: the exact warning a risk-gated sign-in (Antigravity CLI) asks the user to accept, from omp. */
+  oauthLoginWarning(oauthId: string): Promise<OauthLoginWarning | null>;
+  /** Issue #722: start a risk-gated sign-in AFTER the user ticked "I accept the risk". The engine refuses the
+   *  request without that flag; the reason comes back in `error`. */
+  oauthLoginAccepted(oauthId: string): Promise<KgwReply<{ started: boolean; url: string; output: string; code?: string }>>;
   oauthLogout(oauthId: string): Promise<AuthStatus | null>;
   /** Sign out of ALL OAuth providers at once (clears orphaned/unreachable logins too). Returns refreshed status. */
   oauthLogoutAll(): Promise<AuthStatus | null>;
@@ -2699,6 +2710,8 @@ export const bridge: LucidBridge = {
 
   saveKey: (env, key) => post("/api/auth/key", { env, key }),
   oauthLogin: (oauthId, promptAnswer?: string) => post("/api/auth/oauth", { oauthId, promptAnswer }),
+  oauthLoginWarning: (oauthId) => getData(`/api/auth/login-warning?oauthId=${encodeURIComponent(oauthId)}`),
+  oauthLoginAccepted: (oauthId) => postReply("/api/auth/oauth", { oauthId, acceptRisk: true }),
   oauthLogout: (oauthId) => post("/api/auth/logout", { oauthId }),
   oauthLogoutAll: () => post("/api/auth/logout-all", {}),
   oauthCode: (oauthId, code) => post("/api/auth/oauth-code", { oauthId, code }),

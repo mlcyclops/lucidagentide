@@ -15,10 +15,10 @@ import { keyVaultStatus, load } from "./settings_store.ts";
 import type { VaultStatus } from "./engine_vault.ts";
 
 // P-PROV.1 (ADR-0210): extra per-provider config env beyond the single primary key. Azure OpenAI and
-// Vertex/Gemini-Enterprise need MORE than one value (resource/base/version; project/location/ADC path),
-// and the Gemini-CLI OAuth needs a GCP project for Workspace/Enterprise accounts. Each field is just an
-// omp-read env var; it rides the SAME setKey→process.env→omp seam as the primary key (applyEnv reapplies
-// all on startup, /api/auth/key restarts omp), so no new storage is introduced. `secret:false` values are
+// Vertex/Gemini-Enterprise need MORE than one value (resource/base/version; project/location/ADC path).
+// Each field is just an omp-read env var; it rides the SAME setKey→process.env→omp seam as the primary
+// key (applyEnv reapplies all on startup, /api/auth/key restarts omp), so no new storage is introduced.
+// `secret:false` values are
 // non-sensitive (a project id, a region, a resource name) and are echoed back to pre-fill the input; a
 // secret field is masked like the primary key.
 // `options` makes the field a closed choice (a select in the card; the first option is the default when
@@ -31,6 +31,9 @@ export interface ProviderAuth {
   oauthActive: boolean; oauthIdentity?: string;
   /** P-PROV.3: the device-code broker id offered beside the redirect sign-in (OpenAI). */
   deviceOauthId?: string;
+  /** Issue #722: this sign-in needs the user's explicit account-risk acceptance first (RISK_GATED_LOGINS);
+   *  the card shows omp's warning and sends `acceptRisk` only after the user ticks the box. */
+  riskGated?: true;
   keySet: boolean; keyLast4?: string;
   fields?: ProviderFieldAuth[];
   /** Why the LAST OAuth attempt died after the browser said "success" (broker exited without a
@@ -47,6 +50,76 @@ export interface ProviderAuth {
  *  (P-VAULT-KEYS.1, ADR-0472) says where saved keys live: custody + state only, never a secret.
  *  `upgradedFrom` (P-AUTH.RELOGIN1): the version the previous engine start ran, when it differs. */
 export interface ProviderAuthSnapshot { gateway: ProviderAuth[]; majors: ProviderAuth[]; others: ProviderAuth[]; vault: VaultStatus; upgradedFrom?: string }
+
+/** omp's provider id for Google's official Antigravity CLI (`agy`): the personal AI Pro / Ultra sign-in. */
+export const ANTIGRAVITY_LOGIN_ID = "antigravity-cli";
+
+/** Broker logins that put the user's account at risk by the provider's own terms. `omp auth-broker login <id>`
+ *  first asks `Type "yes" to accept the risk and continue` on stdin and cancels on anything else, so LUCID may
+ *  start one only after the user accepted the warning in the visible UI (the engine enforces it, see
+ *  resolveOauthPromptAnswer). `fallbackWarning` is shown only when omp's own text cannot be read;
+ *  `urlHost` is the one host the sign-in URL is taken from, so a URL inside the warning prose is never opened. */
+export const RISK_GATED_LOGINS: Readonly<Record<string, { fallbackWarning: string; urlHost: string }>> = {
+  [ANTIGRAVITY_LOGIN_ID]: {
+    fallbackWarning: "Google explicitly supports ACP-compatible editors, but its guidance on third-party coding agents is inconsistent. This provider uses the official agy CLI over ACP with your Antigravity login.",
+    urlHost: "accounts.google.com",
+  },
+};
+
+export function isRiskGatedLogin(oauthId: string): boolean {
+  return Object.hasOwn(RISK_GATED_LOGINS, oauthId);
+}
+
+/** What the card shows before a risk-gated sign-in starts. `required`: omp will ask for the acceptance.
+ *  `source`: "omp" = omp's own `loginRiskWarning` text; "fallback" = omp's text could not be read, so the
+ *  fixed copy is shown and the card says so. */
+export interface LoginWarning { required: boolean; warning: string; source: "omp" | "fallback" | "none" }
+
+/** omp's exported warning for a built-in login (pi-ai `registry/oauth`), or undefined when it has none.
+ *  Imported lazily ON PURPOSE: a static import that fails would stop the whole engine from booting, while a
+ *  failed dynamic one lets loginWarningFor show the fixed copy (and say so). */
+async function readOmpLoginWarning(oauthId: string): Promise<string | undefined> {
+  const oauth = await import("@oh-my-pi/pi-ai/registry/oauth");
+  return oauth.loginRiskWarning(oauthId);
+}
+
+export async function loginWarningFor(oauthId: string, read: (id: string) => Promise<string | undefined> = readOmpLoginWarning): Promise<LoginWarning> {
+  if (!isRiskGatedLogin(oauthId)) return { required: false, warning: "", source: "none" };
+  const gated = RISK_GATED_LOGINS[oauthId]!;
+  try {
+    const text = (await read(oauthId))?.trim();
+    return text ? { required: true, warning: text, source: "omp" } : { required: false, warning: "", source: "omp" };
+  } catch (e) {
+    console.error(`[oauth] could not read omp's login warning for ${oauthId}; showing the fixed copy:`, e);
+    return { required: true, warning: gated.fallbackWarning, source: "fallback" };
+  }
+}
+
+/** The answer to write to the broker's first stdin prompt, or why the login must not start. Plain providers
+ *  read no leading prompt (undefined unless the caller sent one); GitHub Copilot's is its Enterprise domain
+ *  (blank = github.com). A risk-gated login starts ONLY on `acceptRisk === true` (a boolean the card sends
+ *  after the user ticked the box; no other body field counts) and then answers omp's prompt with exactly
+ *  "yes". Nothing here ever accepts on the user's behalf. */
+export async function resolveOauthPromptAnswer(
+  oauthId: string,
+  body: { promptAnswer?: unknown; acceptRisk?: unknown },
+  read?: (id: string) => Promise<string | undefined>,
+): Promise<{ ok: true; answer: string | undefined } | { ok: false; error: string }> {
+  if (isRiskGatedLogin(oauthId)) {
+    if (body.acceptRisk !== true) return { ok: false, error: "This sign-in needs your explicit acceptance of the account-risk warning first." };
+    const w = await loginWarningFor(oauthId, read);
+    return { ok: true, answer: w.required ? "yes" : undefined };
+  }
+  const answer = typeof body.promptAnswer === "string" ? body.promptAnswer : undefined;
+  return { ok: true, answer: oauthId === "github-copilot" ? (answer ?? "") : answer };
+}
+
+/** The sign-in URL pattern for a broker's output: a complete URL followed by whitespace. A risk-gated login
+ *  accepts only its own host, so the warning prose can never supply the page the browser opens. */
+export function loginUrlPattern(oauthId: string): RegExp {
+  const host = RISK_GATED_LOGINS[oauthId]?.urlHost;
+  return host ? new RegExp(`(https://${host.replace(/\./g, "\\.")}/\\S*?)(?=\\s)`) : /(https?:\/\/\S+?)(?=\s)/;
+}
 
 // The AskSage gov gateway (ADR-0007): API-key only, key in keys.ASKSAGE_API_KEY. Surfaced ABOVE the
 // Providers section in its own card (it routes through an accredited gov proxy, not a direct provider).
@@ -72,6 +145,12 @@ export const MAJORS: Provider[] = [
   // (`google-gemini-cli`, ADR-0723), so this card is key-only; Workspace / Enterprise accounts use the
   // Google Cloud (Vertex AI) card below.
   { id: "google", name: "Google · Gemini", env: "GEMINI_API_KEY", oauthId: "", canOauth: false },
+  // Personal Google AI Pro / Ultra subscriptions (issue #722). omp 19.4.1 signs these in through Google's
+  // official Antigravity CLI (`agy`, omp provider id `antigravity-cli`) with no Cloud project. OAuth-only (env
+  // ""); the sign-in is gated behind an explicit risk acceptance (RISK_GATED_LOGINS below), so the card is
+  // never an API-key path and never auto-accepts. Distinct from the Gemini API key card above and from the
+  // Gemini Enterprise (Google Cloud) card below.
+  { id: ANTIGRAVITY_LOGIN_ID, name: "Google · Antigravity (AI Pro / Ultra)", env: "", oauthId: ANTIGRAVITY_LOGIN_ID, canOauth: true },
   { id: "anthropic", name: "Anthropic · Claude", env: "ANTHROPIC_API_KEY", oauthId: "anthropic", canOauth: true },
   { id: "xai", name: "xAI · Grok", env: "XAI_API_KEY", oauthId: "xai-oauth", canOauth: true },
   // GitHub Copilot (ADR-0210): omp's `github-copilot` broker runs a device-code OAuth that signs in a
@@ -203,6 +282,7 @@ export function providerAuth(): ProviderAuthSnapshot {
     return {
       id: m.id, name: m.name, env: m.env, oauthId: m.oauthId, canOauth: m.canOauth,
       ...(m.deviceOauthId ? { deviceOauthId: m.deviceOauthId } : {}),
+      ...(isRiskGatedLogin(m.oauthId) ? { riskGated: true as const } : {}),
       oauthActive: !!oauth, oauthIdentity: oauth?.identity_key ?? undefined,
       keySet: !!key, keyLast4: key ? String(key).slice(-4) : undefined,
       ...(fields ? { fields } : {}),

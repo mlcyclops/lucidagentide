@@ -4,7 +4,7 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
-import { SHOPPING_SKILLS, shoppingSkillsDir, shoppingSkillSettings, setBuiltinSkillOverrides, builtinSkillOverrides } from "./shopping_skills.ts";
+import { BUILTIN_SKILLS, builtinSkillRoot, SHOPPING_SKILLS, shoppingSkillsDir, shoppingSkillSettings, setBuiltinSkillOverrides, builtinSkillOverrides } from "./shopping_skills.ts";
 import { inspectSkill, listSkills, removeSkill } from "./skills_data.ts";
 import { rootTrust, rootRemovable, ROOT_LABEL } from "./skills_gov.ts";
 import { ScannerClient, type ScanResponse } from "../harness/security/scanner_client.ts";
@@ -39,7 +39,7 @@ nativeTest("native overlay preserves config arrays and disables only its selecte
   writeFileSync(join(f.project, "config.yml"), 'skills:\n  customDirectories: ["project skills"]\n  ignoredSkills: ["project-ignored"]\n');
   expect(setBuiltinSkillOverrides({"builtin:comparison-report":false, "bundled:code-review":false})).toBe(true);
   const plan = await shoppingSkillSettings(f.dir, false, {agentDir:f.global});
-  expect(plan.customDirectories).toEqual([resolve(f.dir, "global skills"), resolve(f.dir, "project skills"), ...SHOPPING_SKILLS.filter(n => n !== "comparison-report").map(n => join(shoppingSkillsDir(),n))]);
+  expect(plan.customDirectories).toEqual([resolve(f.dir, "global skills"), resolve(f.dir, "project skills"), ...BUILTIN_SKILLS.filter(n => n !== "comparison-report").map(builtinSkillRoot)]);
   expect(plan.ignoredSkills).toEqual(["user-ignored", "project-ignored"]);
   expect(builtinSkillOverrides()).toEqual({"builtin:comparison-report":false});
   const management = await shoppingSkillSettings(f.dir, true, {agentDir:f.global});
@@ -62,10 +62,10 @@ nativeTest("malformed global config and corrupt override state fail instead of e
   expect(() => builtinSkillOverrides()).toThrow();
   expect(() => setBuiltinSkillOverrides({"builtin:comparison-report":"yes"})).toThrow();
 });
-nativeTest("four on-disk builtins are trusted immutable and inspect real resources", async () => {
+nativeTest("every on-disk builtin is trusted immutable and inspects real resources", async () => {
   const f = fixture();
   const rows = await listSkills(f.dir);
-  for (const name of SHOPPING_SKILLS) {
+  for (const name of BUILTIN_SKILLS) {
     const row = rows.find(r => r.name === name);
     expect(row?.root).toBe("builtin"); expect(row?.trust).toBe("trusted"); expect(row?.removable).toBe(false);
     const view = await inspectSkill(name, f.dir);

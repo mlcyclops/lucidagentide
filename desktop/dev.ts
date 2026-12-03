@@ -152,7 +152,7 @@ import { createJob as createScheduledJob, jobTargetRepo, loadJobs, normalizeJobS
 import { firesBetween } from "./cron.ts"; // P-SCHED.1
 import { LIVE_HEARTBEAT_MS, otherEnginesSessions, publishLiveSessions, withdrawLiveSessions } from "./live_sessions.ts"; // P-SESS-ARCHIVE.1: sessions other engines hold
 import { archivedSessions, archivePolicy, archiveSession, autoArchive, clearAskLucidSessions, clearIngestSessions, deleteSession, flushSessionIndex, listSessions, restoreSession, searchSessions, sessionMessages, type ArchiveRun, type SpokeFilter } from "./sessions.ts";
-import { providerAuth, typesafeKeySet, vaultRows, type ProviderAuthSnapshot } from "./auth_status.ts";
+import { isRiskGatedLogin, loginUrlPattern, loginWarningFor, providerAuth, resolveOauthPromptAnswer, typesafeKeySet, vaultRows, type ProviderAuthSnapshot } from "./auth_status.ts";
 import { parseJudgmentReport } from "../harness/judgment/trace_schema.ts"; // P-JEV.2 (ADR-0377): the loopback boundary for judgment traces
 import { openHubWindow } from "./hub_launch.ts"; // P-TUI.2: the Fleet view's Terminal hub button
 import { createLaneWorktree, removeLaneWorktree } from "./lane_worktree.ts"; // P-FLEET.WT1: a lane in its own git worktree
@@ -2716,10 +2716,14 @@ function startOauthBroker(oauthId: string, promptAnswer?: string): Promise<{ sta
   catch (e) { console.error(`[oauth] broker spawn failed for ${oauthId}:`, e); return Promise.resolve({ started: false, url: "", output: "could not start login" }); }
   oauthBrokers.set(oauthId, proc);
   // Answer the broker's leading prompt (Copilot's enterprise-domain question) so the device URL can appear.
-  if (promptAnswer !== undefined) {
+  // A risk-gated login (issue #722) gets its `yes` only once omp prints the `Type "yes"` prompt: written at
+  // spawn it is consumed before the prompt exists and the login waits forever (seen with omp 19.4.1).
+  const writeAnswer = (answer: string): void => {
     const sink = proc.stdin;
-    if (sink && typeof sink !== "number") { try { sink.write(new TextEncoder().encode(promptAnswer.trim() + "\n")); } catch { /* broker may have exited */ } }
-  }
+    if (sink && typeof sink !== "number") { try { sink.write(new TextEncoder().encode(answer.trim() + "\n")); } catch { /* broker may have exited */ } }
+  };
+  let riskAnswer = promptAnswer !== undefined && isRiskGatedLogin(oauthId) ? promptAnswer : undefined;
+  if (promptAnswer !== undefined && riskAnswer === undefined) writeAnswer(promptAnswer);
   proc.exited.finally(() => { if (oauthBrokers.get(oauthId) === proc) oauthBrokers.delete(oauthId); });
   // On a SUCCESSFUL login the credential lands in omp's vault, but the already-running omp child built
   // its model list at spawn and won't see it. Respawn so the new provider's models surface (mirrors what
@@ -2782,8 +2786,12 @@ function startOauthBroker(oauthId: string, promptAnswer?: string): Promise<{ sta
     // A show-the-code flow waits for BOTH the URL and the code (they arrive within one print), with a
     // short grace after the URL so a split chunk cannot leave the card with a link and no code.
     let urlSeen = "";
+    // A risk-gated login (Antigravity) prints its warning prose BEFORE the sign-in URL; loginUrlPattern takes
+    // the URL from that login's own host only, so nothing inside the warning is ever opened as the sign-in page.
+    const urlRe = loginUrlPattern(oauthId);
     const scan = () => {
-      const m = (out + "\n" + err).match(/(https?:\/\/\S+?)(?=\s)/);
+      if (riskAnswer !== undefined && /Type "yes"/.test(out + "\n" + err)) { writeAnswer(riskAnswer); riskAnswer = undefined; }
+      const m = (out + "\n" + err).match(urlRe);
       if (!m?.[1]) return;
       if (!codes) { finish(m[1]); return; }
       if (codes.code) { finish(m[1]); return; }
@@ -2798,7 +2806,9 @@ function startOauthBroker(oauthId: string, promptAnswer?: string): Promise<{ sta
       try { for await (const c of proc.stderr as ReadableStream<Uint8Array>) { const s = dec.decode(c); err += s; codes?.push(s); scan(); } } catch { /* ended */ }
       if (++ended === 2) finish("");
     })();
-    setTimeout(() => finish(""), 60_000); // 60s — OTP/MFA flows need time (phone unlock, SMS delay)
+    // 60s: OTP/MFA flows need time (phone unlock, SMS delay). The Antigravity CLI sign-in first downloads Google's
+    // `agy` binary (omp's managed install), so its URL can take a few minutes on a first run.
+    setTimeout(() => finish(""), isRiskGatedLogin(oauthId) ? 240_000 : 60_000);
   }
   return promise;
 }
@@ -5894,15 +5904,22 @@ return Bun.serve({
         return json({ ok: true, data: providerAuth() });
       }
       if (p === "/api/auth/oauth" && req.method === "POST") {
-        const { oauthId, promptAnswer } = await readBody<{ oauthId?: unknown; promptAnswer?: unknown }>(req);
+        const body = await readBody<{ oauthId?: unknown; promptAnswer?: unknown; acceptRisk?: unknown }>(req);
+        const id = String(body.oauthId);
         // GitHub Copilot's broker opens with an enterprise-domain prompt on stdin (blank = github.com); feed
         // it so the device URL surfaces. Other providers don't read a leading prompt, so leave it undefined.
-        const id = String(oauthId);
-        const answer = id === "github-copilot"
-          ? (typeof promptAnswer === "string" ? promptAnswer : "")
-          : (typeof promptAnswer === "string" ? promptAnswer : undefined);
+        // Issue #722: a risk-gated login (Antigravity CLI) starts ONLY with the user's explicit `acceptRisk`
+        // from the visible warning; then the broker's `Type "yes"` prompt is answered with exactly that.
+        const resolved = await resolveOauthPromptAnswer(id, body);
+        if (!resolved.ok) return json({ ok: false, error: resolved.error });
+        if (isRiskGatedLogin(id)) srv.timeout(req, 0); // the first run fetches Google's agy CLI; can outlast the 60 s idle limit
         // omp owns the secure OAuth flow; the broker stays alive + drained until the callback lands.
-        return json({ ok: true, data: await startOauthBroker(id, answer) });
+        return json({ ok: true, data: await startOauthBroker(id, resolved.answer) });
+      }
+      // Issue #722: the exact account-risk warning a risk-gated sign-in will ask the user to accept, read from
+      // omp (`loginRiskWarning`), or LUCID's fixed copy flagged `source: "fallback"` when omp's text is unreadable.
+      if (p === "/api/auth/login-warning") {
+        return json({ ok: true, data: await loginWarningFor(url.searchParams.get("oauthId") ?? "") });
       }
       // Device-authorization flow: xAI "Grok Build", GitHub device flow, etc. The user copies a code
       // from the provider's browser page and pastes it here; we forward it to the broker's stdin.

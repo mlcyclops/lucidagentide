@@ -1,0 +1,80 @@
+{
+  "title": "How this repository works",
+  "subtitle": "Three views of one system, from the outside in",
+  "diagrams": [
+    {
+      "id": "context",
+      "heading": "System context",
+      "description": "Who and what the product talks to. Models are local first; anything on the web is an explicit, approved lookup.",
+      "spec": {
+        "legend": true,
+        "nodes": [
+          { "id": "user", "title": "Developer", "subtitle": "asks, reviews, approves", "shape": "ellipse", "color": "client" },
+          { "id": "ide", "title": "LUCID IDE", "subtitle": "the product", "shape": "rect", "color": "orchestrator", "fill": "hachure" },
+          { "id": "llm", "title": "Language models", "subtitle": "local first", "shape": "rect", "color": "compute" },
+          { "id": "repo", "title": "Git repository", "subtitle": "your code", "shape": "database", "color": "cache" },
+          { "id": "web", "title": "Web and docs", "subtitle": "opt-in lookups", "shape": "ellipse", "color": "carbon" }
+        ],
+        "edges": [
+          { "from": "user", "to": "ide", "label": "goals" },
+          { "from": "ide", "to": "llm", "label": "prompts" },
+          { "from": "ide", "to": "repo", "label": "edits" },
+          { "from": "ide", "to": "web", "label": "approved only", "style": "dashed" }
+        ]
+      }
+    },
+    {
+      "id": "containers",
+      "heading": "Containers",
+      "description": "The running pieces. The renderer never touches the disk or the network; everything goes through the engine.",
+      "spec": {
+        "nodes": [
+          { "id": "renderer", "title": "Renderer", "subtitle": "plain TypeScript UI", "shape": "rect", "color": "client" },
+          { "id": "main", "title": "Main process", "subtitle": "Electron shell", "shape": "rect", "color": "client" },
+          { "id": "engine", "title": "Engine", "subtitle": "Bun HTTP and SSE", "shape": "rect", "color": "orchestrator" },
+          { "id": "agent", "title": "Agent loop", "subtitle": "plans and calls tools", "shape": "rect", "color": "orchestrator" },
+          { "id": "tools", "title": "Tools", "subtitle": "files, shell, browser", "shape": "rect", "color": "compute" },
+          { "id": "queue", "title": "Job queue", "subtitle": "background runs", "shape": "rect", "color": "queue" },
+          { "id": "sessions", "title": "Sessions", "subtitle": "JSONL on disk", "shape": "database", "color": "cache" }
+        ],
+        "edges": [
+          { "from": "renderer", "to": "main", "label": "IPC" },
+          { "from": "main", "to": "engine", "label": "spawn" },
+          { "from": "engine", "to": "agent", "label": "RPC" },
+          { "from": "agent", "to": "tools", "label": "calls" },
+          { "from": "engine", "to": "queue", "style": "dashed" },
+          { "from": "agent", "to": "sessions", "label": "persist", "style": "dotted" }
+        ],
+        "zones": [
+          { "id": "desktop", "label": "Desktop app", "nodes": ["renderer", "main"] },
+          { "id": "runtime", "label": "Engine runtime", "nodes": ["engine", "agent", "tools", "queue"] }
+        ]
+      }
+    },
+    {
+      "id": "airgap",
+      "heading": "Air-gapped variant",
+      "description": "Nothing leaves the machine unless the developer approves it. The trust boundary is the zone.",
+      "spec": {
+        "nodes": [
+          { "id": "ide", "title": "LUCID IDE", "subtitle": "offline", "shape": "rect", "color": "client" },
+          { "id": "engine", "title": "Engine", "subtitle": "local only", "shape": "rect", "color": "orchestrator" },
+          { "id": "model", "title": "Local model", "subtitle": "llama.cpp", "shape": "rect", "color": "compute" },
+          { "id": "packs", "title": "Knowledge packs", "subtitle": "offline docs", "shape": "database", "color": "cache" },
+          { "id": "gate", "title": "Allow?", "subtitle": "user approves", "shape": "diamond", "color": "queue" },
+          { "id": "net", "title": "Internet", "subtitle": "blocked by default", "shape": "ellipse", "color": "alert" }
+        ],
+        "edges": [
+          { "from": "ide", "to": "engine" },
+          { "from": "engine", "to": "model", "label": "tokens" },
+          { "from": "engine", "to": "packs", "label": "search" },
+          { "from": "engine", "to": "gate", "label": "needs egress", "style": "dashed" },
+          { "from": "gate", "to": "net", "label": "if yes", "style": "dashed" }
+        ],
+        "zones": [
+          { "id": "machine", "label": "Your machine", "nodes": ["ide", "engine", "model", "packs", "gate"] }
+        ]
+      }
+    }
+  ]
+}

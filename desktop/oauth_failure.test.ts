@@ -8,7 +8,8 @@
 // never shadows a working credential.
 
 import { describe, expect, test } from "bun:test";
-import { clearOauthFailure, extractOauthFailure, getOauthFailure, recordOauthFailure } from "./oauth_failure.ts";
+import { MAJORS } from "./auth_status.ts";
+import { clearOauthFailure, extractOauthFailure, getOauthFailure, oauthFailureHint, recordOauthFailure } from "./oauth_failure.ts";
 
 const GEMINI_ABORT =
   "This account requires setting the GOOGLE_CLOUD_PROJECT or GOOGLE_CLOUD_PROJECT_ID environment variable.\n" +
@@ -28,6 +29,19 @@ describe("extractOauthFailure", () => {
     expect(extractOauthFailure("Token exchange failed: earlier", err)).toContain("onboardUser failed: 403");
   });
 
+  test("a Bun-printed error object keeps its message and drops the field dump and stack (seen on a bad Antigravity code)", () => {
+    const err = [
+      "659 | \t</body>",
+      "OAuthError: Antigravity CLI sign-in failed; try signing in again",
+      "       kind: \"validation\",",
+      "   provider: \"antigravity-cli\",",
+      "     status: undefined,",
+      "",
+      "      at Xwi (cli.js:664:673)",
+    ].join("\n");
+    expect(extractOauthFailure("", err)).toBe("OAuthError: Antigravity CLI sign-in failed; try signing in again");
+  });
+
   test("no error-looking line: falls back to the last non-empty line, ANSI-stripped", () => {
     expect(extractOauthFailure("progress a\n\u001b[31mfinal line\u001b[0m\n\n", "")).toBe("final line");
   });
@@ -41,6 +55,37 @@ describe("extractOauthFailure", () => {
   test("caps runaway output so a stack dump cannot flood a toast", () => {
     const msg = extractOauthFailure("", "Error: " + "x".repeat(2000));
     expect(msg.length).toBeLessThanOrEqual(500);
+  });
+});
+
+describe("oauthFailureHint (issue #722)", () => {
+  const nameOf = (id: string) => MAJORS.find((m) => m.id === id)!.name;
+
+  test("a project-required failure points personal accounts at the Antigravity card and Workspace at Gemini Enterprise", () => {
+    const hint = oauthFailureHint(GEMINI_ABORT);
+    // The hint quotes the cards by their real names, so a rename of either card fails here.
+    expect(hint).toContain(nameOf("antigravity-cli"));
+    expect(hint).toContain(nameOf("google-vertex"));
+    expect(hint).toMatch(/personal/i);
+    expect(hint).toMatch(/Workspace/);
+  });
+
+  test("it never tells a personal account to set a project, and says the Antigravity card needs none", () => {
+    const hint = oauthFailureHint("Error: This account requires setting the GOOGLE_CLOUD_PROJECT environment variable.");
+    expect(hint).not.toContain("GOOGLE_CLOUD_PROJECT");
+    expect(hint).not.toMatch(/GCP project ID/i);
+    expect(hint).toMatch(/needs no Cloud project/);
+  });
+
+  test("other failures get no project hint", () => {
+    expect(oauthFailureHint("Token exchange failed: 403 Forbidden")).toBe("");
+    expect(oauthFailureHint("")).toBe("");
+  });
+
+  test("the copy has no em or en dash and stays plain text", () => {
+    const hint = oauthFailureHint(GEMINI_ABORT);
+    expect(hint).not.toMatch(/[\u2013\u2014]/);
+    expect(hint).not.toContain("\n");
   });
 });
 

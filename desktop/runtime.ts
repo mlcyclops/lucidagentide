@@ -240,7 +240,11 @@ export async function ensureRuntimes(onStatus: (s: string) => void = () => {}): 
   const bunPath = resolveBun();
   const extra = [bunPath ? dirname(bunPath) : null, join(ompGlobalDir(), "bin")]
     .filter((d): d is string => !!d && isAbsolute(d) && existsSync(d));
-  env.PATH = [...extra, process.env.PATH ?? ""].join(PATH_SEP);
+  // Issue #722: the Antigravity CLI's tool bridge needs `nc` and Windows has none. LUCID's own netcat
+  // (bin/netcat/nc.exe, native/lucid-holder lucid-nc) is APPENDED, so a netcat the user installed still wins.
+  const netcat = process.platform === "win32" ? join(repoRoot(), "bin", "netcat") : null;
+  const tail = netcat && existsSync(join(netcat, "nc.exe")) ? [netcat] : [];
+  env.PATH = [...extra, process.env.PATH ?? "", ...tail].filter(Boolean).join(PATH_SEP);
 
   return env;
 }

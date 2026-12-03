@@ -7,7 +7,7 @@
 // GPT) and the gateway-prefix robustness are the easy things to break, so they're pinned here.
 
 import { describe, expect, it } from "bun:test";
-import { ASKSAGE_FAMILY_ORDER, capabilityTier, cmpModelsByLevel, cmpModelsNewestFirst, DEFAULT_MODEL_PREFERENCE, familyOf, filterModels, groupByFamily, gptVersion, isApiOnlyModel, isAuxiliaryModel, isLocalModel, noResponseRestartHint, isChinaModel, isDeprecatedModel, isGovModel, isSpecialVariantModel, isUnconfiguredAmbientModel, localPrefixSet, MODEL_FAMILIES, orderByUsage, pendingLocalModels, preferredDefaultModel, providerAllowedOnPlatform, providerLabelOf, providerPrefixOf, recommendFallbacks, sortGovFirstByLevel, splitLocalModels, topModel, usageFromSessions, type LocalProviderRef, type ModelOption } from "./model_families.ts";
+import { ASKSAGE_FAMILY_ORDER, capabilityTier, cmpModelsByLevel, cmpModelsNewestFirst, DEFAULT_MODEL_PREFERENCE, familyOf, filterModels, groupByFamily, gptVersion, isApiOnlyModel, isAuxiliaryModel, isLocalModel, noResponseRestartHint, isChinaModel, isDeprecatedModel, isGovModel, isRejectedByProvider, isSpecialVariantModel, isUnconfiguredAmbientModel, localPrefixSet, MODEL_FAMILIES, orderByUsage, pendingLocalModels, preferredDefaultModel, providerAllowedOnPlatform, providerLabelOf, providerPrefixOf, recommendFallbacks, sortGovFirstByLevel, splitLocalModels, topModel, usageFromSessions, type LocalProviderRef, type ModelOption } from "./model_families.ts";
 
 describe("familyOf", () => {
   it("classifies direct Anthropic models (incl. fable) as Claude", () => {
@@ -116,6 +116,23 @@ describe("P-IDE.1c curation - isDeprecatedModel (moderate policy)", () => {
     expect(isDeprecatedModel("google-gemini-cli/gemini-2.0-flash")).toBe(true);
     expect(isDeprecatedModel("google-antigravity/gemini-2.5-pro")).toBe(false);
     expect(isDeprecatedModel("google-antigravity/gemini-3-pro")).toBe(false);
+  });
+  it("issue #722: hides antigravity-cli/gemini-3.8-flash (agy answers Unknown model ID) and keeps the rest of that catalog", () => {
+    expect(isRejectedByProvider("antigravity-cli/gemini-3.8-flash")).toBe(true);
+    expect(isRejectedByProvider("antigravity-cli/gemini-3-8-flash")).toBe(true);
+    expect(isDeprecatedModel("antigravity-cli/gemini-3.8-flash")).toBe(true); // what the picker and default ladder filter on
+    for (const id of ["claude-opus-5-5", "claude-sonnet-5-5", "gemini-4-argon", "gemini-4-carbon", "gemini-4-hydrogen", "gemini-4-neon", "gpt-oss-120b-medium"]) {
+      expect(isDeprecatedModel(`antigravity-cli/${id}`)).toBe(false);
+    }
+    // Scoped to that provider: the same id on the Gemini API key route is a working model, and a longer id is not it.
+    expect(isDeprecatedModel("google/gemini-3.8-flash")).toBe(false);
+    expect(isDeprecatedModel("google-vertex/gemini-3.8-flash")).toBe(false);
+    expect(isRejectedByProvider("antigravity-cli/gemini-3.8-flash-lite")).toBe(false);
+  });
+  it("issue #722: an Antigravity-only account defaults to a model agy accepts, never to the rejected Flash", () => {
+    const models = ["antigravity-cli/gemini-3.8-flash", "antigravity-cli/gemini-4-neon", "antigravity-cli/gemini-4-argon"].map((value) => ({ value }));
+    expect(preferredDefaultModel(models)?.value).toBe("antigravity-cli/gemini-4-neon");
+    expect(preferredDefaultModel([{ value: "antigravity-cli/gemini-3.8-flash" }])).toBeNull();
   });
   it("drops GPT below 5.4 everywhere (gov + direct); keeps 5.4+; o-series & gpt-oss exempt", () => {
     expect(isDeprecatedModel("openai-codex/gpt-5")).toBe(true);

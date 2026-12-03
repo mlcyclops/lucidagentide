@@ -1,0 +1,29 @@
+{
+  "title": "Checkout user journey",
+  "subtitle": "What a shopper does, and where it can go wrong",
+  "direction": "LR",
+  "legend": true,
+  "nodes": [
+    { "id": "visit", "title": "Visit shop", "subtitle": "landing page", "shape": "ellipse", "color": "client", "step": 1 },
+    { "id": "browse", "title": "Browse items", "subtitle": "search and filter", "shape": "rect", "color": "client", "step": 2 },
+    { "id": "cart", "title": "Add to cart", "subtitle": "price check", "shape": "rect", "color": "compute", "step": 3 },
+    { "id": "authq", "title": "Signed in?", "shape": "diamond", "color": "orchestrator", "step": 4 },
+    { "id": "login", "title": "Sign in", "subtitle": "SSO or email", "shape": "rect", "color": "client" },
+    { "id": "pay", "title": "Pay", "subtitle": "card or wallet", "shape": "rect", "color": "compute", "fill": "hachure", "step": 5 },
+    { "id": "risk", "title": "Risk check", "shape": "diamond", "color": "alert" },
+    { "id": "done", "title": "Order placed", "subtitle": "receipt emailed", "shape": "ellipse", "color": "compute", "step": 6 },
+    { "id": "failed", "title": "Payment failed", "subtitle": "try another method", "shape": "rect", "color": "alert" }
+  ],
+  "edges": [
+    { "from": "visit", "to": "browse" },
+    { "from": "browse", "to": "cart" },
+    { "from": "cart", "to": "authq" },
+    { "from": "authq", "to": "login", "label": "no" },
+    { "from": "authq", "to": "pay", "label": "yes" },
+    { "from": "login", "to": "pay", "label": "signed in" },
+    { "from": "pay", "to": "risk" },
+    { "from": "risk", "to": "done", "label": "approved" },
+    { "from": "risk", "to": "failed", "label": "flagged", "style": "dashed" },
+    { "from": "failed", "to": "pay", "label": "retry", "style": "dashed" }
+  ]
+}

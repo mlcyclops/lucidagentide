@@ -1,0 +1,142 @@
+{
+  "title": "Using LUCID: feature flows",
+  "subtitle": "Five everyday walkthroughs, step by step",
+  "diagrams": [
+    {
+      "id": "build-preview",
+      "heading": "1. Build an app and see it running",
+      "description": "Describe what you want. The agent writes the files, the gate scans every write, and when a dev server starts LUCID raises the Preview chip. Open it, look, and tell the agent what to change.",
+      "spec": {
+        "title": "Build and preview",
+        "subtitle": "Describe it, watch it run, refine it",
+        "direction": "LR",
+        "nodes": [
+          { "id": "ask", "title": "Describe the app", "subtitle": "In the composer", "shape": "ellipse", "color": "blue", "step": 1 },
+          { "id": "write", "title": "Agent writes files", "subtitle": "Plans, edits, installs", "color": "purple", "step": 2 },
+          { "id": "gate", "title": "Gate checks", "subtitle": "Scans, asks before bash", "shape": "diamond", "color": "rose", "step": 3 },
+          { "id": "chip", "title": "Preview chip", "subtitle": "Server is ready", "color": "amber", "step": 4 },
+          { "id": "preview", "title": "Preview panel", "subtitle": "Sandboxed live app", "color": "cyan", "step": 5 },
+          { "id": "refine", "title": "Ask for changes", "subtitle": "Screenshot to chat", "shape": "ellipse", "color": "blue", "step": 6 }
+        ],
+        "edges": [
+          { "from": "ask", "to": "write" },
+          { "from": "write", "to": "gate" },
+          { "from": "gate", "to": "chip", "label": "allowed" },
+          { "from": "chip", "to": "preview", "label": "open" },
+          { "from": "preview", "to": "refine" },
+          { "from": "refine", "to": "write", "label": "next turn" }
+        ]
+      }
+    },
+    {
+      "id": "provider",
+      "heading": "2. Connect a provider and pick a model",
+      "description": "Open the Provider Hub from the model picker. Paste an API key (it goes to the OS-encrypted vault) or sign in with your subscription. Personal Google AI Pro and Ultra plans sign in through the Antigravity CLI after you accept its risk notice. The picker then shows the new models with Mode and Thinking underneath.",
+      "spec": {
+        "title": "Connect a provider",
+        "subtitle": "Key or subscription, then Model, Mode, Thinking",
+        "direction": "LR",
+        "nodes": [
+          { "id": "picker", "title": "Model picker", "subtitle": "Add or manage providers", "shape": "ellipse", "color": "blue", "step": 1 },
+          { "id": "hub", "title": "Provider Hub", "subtitle": "Every provider card", "color": "blue", "step": 2 },
+          { "id": "how", "title": "Key or sign-in?", "subtitle": "Per card", "shape": "diamond", "color": "amber", "step": 3 },
+          { "id": "key", "title": "API key", "subtitle": "Saved to the vault", "shape": "cylinder", "color": "cyan" },
+          { "id": "oauth", "title": "Subscription sign-in", "subtitle": "Consent, then browser", "color": "purple" },
+          { "id": "models", "title": "Models refresh", "subtitle": "Picker lists them", "color": "emerald", "step": 4 },
+          { "id": "pick", "title": "Model, Mode, Thinking", "subtitle": "Ready to chat", "shape": "ellipse", "color": "blue", "step": 5 }
+        ],
+        "edges": [
+          { "from": "picker", "to": "hub" },
+          { "from": "hub", "to": "how" },
+          { "from": "how", "to": "key", "label": "API key" },
+          { "from": "how", "to": "oauth", "label": "plan" },
+          { "from": "key", "to": "models" },
+          { "from": "oauth", "to": "models" },
+          { "from": "models", "to": "pick" }
+        ]
+      }
+    },
+    {
+      "id": "fleet",
+      "heading": "3. Run a fleet of agents",
+      "description": "Add lanes from the right rail, give each its own model and task, and they work in parallel. lucid-holder keeps them alive across engine restarts. Approvals arrive in one place, and the Fleet orbit and Visualize views show who is doing what.",
+      "spec": {
+        "title": "Fleet lanes",
+        "subtitle": "Several agents, one gate, one inbox",
+        "direction": "LR",
+        "nodes": [
+          { "id": "add", "title": "Add Agent", "subtitle": "Right rail", "shape": "ellipse", "color": "blue", "step": 1 },
+          { "id": "a", "title": "Lane A", "subtitle": "Builds the API", "color": "purple", "step": 2 },
+          { "id": "b", "title": "Lane B", "subtitle": "Writes the tests", "color": "purple" },
+          { "id": "c", "title": "Lane C", "subtitle": "Reviews the diff", "color": "purple" },
+          { "id": "gate", "title": "Security gate", "subtitle": "Same rules per lane", "shape": "diamond", "color": "rose", "step": 3 },
+          { "id": "inbox", "title": "Approvals", "subtitle": "One place to answer", "color": "amber", "step": 4 },
+          { "id": "orbit", "title": "Fleet orbit", "subtitle": "Live status", "color": "cyan", "step": 5 }
+        ],
+        "edges": [
+          { "from": "add", "to": "a" },
+          { "from": "add", "to": "b" },
+          { "from": "add", "to": "c" },
+          { "from": "a", "to": "gate" },
+          { "from": "b", "to": "gate" },
+          { "from": "c", "to": "gate" },
+          { "from": "gate", "to": "inbox", "label": "asks you" },
+          { "from": "gate", "to": "orbit", "style": "dashed", "label": "status" }
+        ],
+        "zones": [
+          { "label": "Running in parallel", "nodes": ["a", "b", "c"] }
+        ]
+      }
+    },
+    {
+      "id": "knowledge",
+      "heading": "4. Teach LUCID what you know",
+      "description": "Drop documents into the knowledge base or let sessions record facts (opt-in). Everything is scanned before it is stored. The agent recalls it in later prompts, and the Knowledge World turns the graph into a place you can walk through.",
+      "spec": {
+        "title": "Knowledge",
+        "subtitle": "Scanned in, recalled later, explorable",
+        "direction": "LR",
+        "nodes": [
+          { "id": "docs", "title": "Your documents", "subtitle": "Drop or point at a folder", "shape": "ellipse", "color": "blue", "step": 1 },
+          { "id": "facts", "title": "Session facts", "subtitle": "Opt-in memory", "shape": "ellipse", "color": "blue" },
+          { "id": "scan", "title": "Scan", "subtitle": "Before anything is stored", "shape": "diamond", "color": "rose", "step": 2 },
+          { "id": "graph", "title": "Knowledge graph", "subtitle": "Local DuckDB", "shape": "cylinder", "color": "cyan", "step": 3 },
+          { "id": "recall", "title": "Recall", "subtitle": "Into later prompts", "color": "purple", "step": 4 },
+          { "id": "world", "title": "Knowledge World", "subtitle": "Walk your graph in 3D", "color": "emerald", "step": 5 }
+        ],
+        "edges": [
+          { "from": "docs", "to": "scan" },
+          { "from": "facts", "to": "scan", "style": "dashed" },
+          { "from": "scan", "to": "graph", "label": "clean" },
+          { "from": "graph", "to": "recall" },
+          { "from": "graph", "to": "world" }
+        ]
+      }
+    },
+    {
+      "id": "sketch",
+      "heading": "5. Draw a system with LUCID Sketch",
+      "description": "Ask LUCID to explain a repository, a page or a video you showed it as a diagram. The built-in lucid-sketch skill surveys the source, writes a small structured spec and renders it offline into a hand-drawn, animated page that opens in Preview, with SVG and Excalidraw exports.",
+      "spec": {
+        "title": "LUCID Sketch",
+        "subtitle": "From a question to a hand-drawn diagram",
+        "direction": "LR",
+        "nodes": [
+          { "id": "ask", "title": "Draw this for me", "subtitle": "Repo, page or video", "shape": "ellipse", "color": "blue", "step": 1 },
+          { "id": "survey", "title": "Survey the source", "subtitle": "Entry points, services, stores", "color": "purple", "step": 2 },
+          { "id": "spec", "title": "Write the spec", "subtitle": "Nodes, zones, edges", "shape": "note", "color": "amber", "step": 3 },
+          { "id": "render", "title": "Render offline", "subtitle": "Layout, rough strokes", "color": "emerald", "step": 4, "hero": true },
+          { "id": "preview", "title": "Open in Preview", "subtitle": "Animated, light or dark", "color": "cyan", "step": 5 },
+          { "id": "export", "title": "Export", "subtitle": "SVG or .excalidraw", "shape": "cylinder", "color": "cyan" }
+        ],
+        "edges": [
+          { "from": "ask", "to": "survey" },
+          { "from": "survey", "to": "spec" },
+          { "from": "spec", "to": "render" },
+          { "from": "render", "to": "preview" },
+          { "from": "render", "to": "export", "style": "dashed" }
+        ]
+      }
+    }
+  ]
+}

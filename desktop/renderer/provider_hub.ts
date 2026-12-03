@@ -29,6 +29,8 @@ export interface HubProvider {
   configured: boolean;
   /** Whether an OAuth "Connect" button should be offered (vs. key-only). */
   canOauth: boolean;
+  /** Sign-in only: OAuth with no key field (the Antigravity card), so the tile never offers a key. */
+  oauthOnly: boolean;
 }
 
 export interface HubSection {
@@ -46,7 +48,7 @@ export function providerConfigured(p: ProviderAuth): boolean {
 }
 
 function toHub(p: ProviderAuth): HubProvider {
-  return { id: p.id, name: p.name, configured: providerConfigured(p), canOauth: p.canOauth };
+  return { id: p.id, name: p.name, configured: providerConfigured(p), canOauth: p.canOauth, oauthOnly: p.canOauth && !p.env };
 }
 
 export interface HubOpts {

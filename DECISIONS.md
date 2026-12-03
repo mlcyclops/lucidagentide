@@ -29215,3 +29215,56 @@ Tests:
 3. Managed policy `browserRelay` (`off`, `user`, `auto`; an unknown value is `off`) and `browserRelayExtensionDir` (a fixed folder gives a fleet-wide extension id). Routes `GET /api/browser-relay/status` and `POST /api/browser-relay/install`. Settings, Connectors, "Chrome browser relay" card. `docs/enterprise/browser-relay.md` covers the files, the id derivation and the Chrome policies for Intune.
 
 **Consequences.** Verified on Windows against a real engine: Install wrote LUCID's launcher and HKCU registration; a native-messaging `open` sent to the host started `lucid_acp.ts --mode rpc`, which ran omp with the security gate, the MCP result gate and the overlay, and the scanner sidecar started; a forced omp version sync afterwards left LUCID's registration and launcher untouched. Chrome itself loading the extension was not exercised on the build machine. Chrome policy cannot force-load an unpacked folder, so each user loads it once.
+
+## ADR-0725 -- P-PICKER.FIT1: the model picker never cuts off Mode and Thinking (2026-12-03)
+
+**Status:** Accepted -- BUILT.
+
+**Context.** On a short window, or on any window right after opening, the model picker's Mode and Thinking sections were cut off below the model list with no way to scroll to them. Two causes: `popover()` measured the card before the picker drew its model list, so the height cap was set for an almost empty card, and the `.popover` rule ended with `overflow:hidden`, which overrode its own `overflow-y:auto`, so the capped card clipped instead of scrolling.
+
+**Decision.** `popover()` refits the card whenever one of its sections changes size (a ResizeObserver, one refit per frame, disconnected on close) and measures layout size (`offsetWidth`/`offsetHeight`), not the open animation's scaled box, which capped the card a few pixels short. The card keeps `overflow-y:auto` (`overflow-x:hidden`).
+
+**Consequences.** `desktop/scripts/demo_p_picker_fit_1.mjs` opens the real picker at 1000 px and 560 px: tall, Mode and Thinking sit inside the card with no scrollbar; short, the card scrolls and Thinking comes into view. Every other popover gets the same refit.
+
+## ADR-0726 -- P-TOAST.2: toasts stack, fan out on hover and fade in place (2026-12-03)
+
+**Status:** Accepted -- BUILT.
+
+**Context.** Toasts slid out of a plain column, a hover only paused a countdown that had not started fading, and their look no longer matched the Preview chip. Issue #675 reported toasts painting under modal backdrops.
+
+**Decision.** `desktop/renderer/toast_stack.ts` holds the pure layout and life rules: newest on top, older toasts tucked behind with a 9 px peek (three visible, five alive), and on hover or keyboard focus the stack opens downward into a column with 10 px gaps. Countdowns pause while the stack is hovered. An expired toast fades in place (opacity, a slight blur and scale; no slide) for 700 ms; a hover during the fade rescues it and it stays until dismissed. The card is a glass layer tinted by tone with a hairline, a tone glow, a small animated art tile and a draining progress hairline, matching the Preview chip; motion tiers and `prefers-reduced-motion` reduce it to opacity. `#toasts` stays at z 310, above `.modal-ov` (200).
+
+**Consequences.** `desktop/scripts/demo_p_toast_2.mjs` raises real toasts in a dark and a light theme and checks the overlap, the hover gaps, the cap, paused timers, the fade with no translate, the rescue, Escape and that `elementsFromPoint` lists the toast before the Provider Hub's backdrop (#675). `showToast` and `setToastHold` keep their API.
+
+## ADR-0727 -- P-SKETCH.1: LUCID Sketch, a built-in hand-drawn diagram engine and skill (2026-12-03)
+
+**Status:** Accepted -- BUILT.
+
+**Context.** The owner asked for diagrams with more presence than Mermaid, drawn by LUCID itself, after reviewing ExcaliFlow (Apache-2.0), which needs an MCP server and Excalidraw. LUCID must not add a dependency, an MCP or a download, and must work air-gapped.
+
+**Decision.** `tools/sketch/` (TypeScript, Node built-ins only) restates ExcaliFlow's ideas in our own code; none of its code is copied. The model writes a small structured spec (nodes with a title and subtitle, semantic shapes and palette, zones, edges, optional steps and legend); the engine lays it out deterministically (cycle-safe layering, barycenter ordering, LR or TB picked for a 16:10 frame, zones as blocks, routes around nodes) and draws it with a seeded pen (same spec, same bytes): wobbly two-pass strokes, pastel fills, hachure on hero nodes, draw-in and flow particles that stop for `--static` and reduced motion. Outputs: one offline HTML page per document (several diagrams, theme toggle, flow pause, zoom and pan, Download SVG; no external resource, no user text in the script), SVG, and an `.excalidraw` scene. Handwriting comes from system fonts; Excalifont is not vendored. The built-in skill `skills/builtin/design/lucid-sketch` tells the agent when to use it, how to survey a repo, page or video, the design rules and the command, and to open the result in Preview.
+
+**Consequences.** 62 tests cover determinism, no overlaps across random graphs with cycles, zone membership, back-edge routing, escaping, limits, the direction choice, the Excalidraw export and the CLI. `docs/diagrams/` holds two documents drawn with it: LUCID under the hood (context, processes, features, the intent loop, CUI lockdown, private and air-gapped models) and five feature walkthroughs.
+
+## ADR-0728 -- P-AGY.1: personal Google AI Pro / Ultra signs in through the official Antigravity CLI (issue #722) (2026-12-03)
+
+**Status:** Accepted -- BUILT.
+
+**Context.** Google retired Gemini CLI sign-in for personal accounts, so the Gemini card's OAuth sent AI Pro users to Google Cloud project setup they cannot finish (#722). omp 19 ships an `antigravity-cli` provider that signs in through Google's official `agy` CLI, asks the user to accept an account-risk warning first, and needs `nc` on PATH for its tool bridge, which Windows lacks.
+
+**Decision.**
+1. A "Google · Antigravity (AI Pro / Ultra)" card (`antigravity-cli`), sign-in only. The engine starts the login only with an explicit `acceptRisk` from the card, where omp's own warning text (`GET /api/auth/login-warning`) is shown with an unticked accept box; it answers omp's `Type "yes"` prompt only when omp prints it (written at spawn, the answer was consumed early and the login hung), allows four minutes for the first run's `agy` download, and opens only an `accounts.google.com` URL. The card then takes the pasted code or callback address.
+2. `lucid-nc`, a std-only Rust netcat in the holder crate, ships on Windows as `bin/netcat/nc.exe`, appended to the end of PATH so a user's own netcat still wins. Verified against omp's MCP bridge (initialize, tools/list, tools/call).
+3. Failure hints point personal accounts at the Antigravity card and Workspace accounts at Gemini Enterprise; Bun's error-object dump is dropped from failure text; `antigravity-cli/gemini-3.8-flash` is hidden as rejected by the provider; the Gemini plan guide is rewritten around the three paths.
+
+**Consequences.** `desktop/scripts/demo_p_agy_signin_1.mjs` drives the real card: no key box, the warning and disabled Continue, nothing starts before acceptance, then omp's login opens Google's page and the paste box appears, and a made-up code fails with a readable reason. A full sign-in needs a personal AI Pro account and was not run here.
+
+## ADR-0729 -- P-SIZE.1: installers drop duplicate renderer, other-arch runtimes and TypeScript 7 (2026-12-03)
+
+**Status:** Accepted -- BUILT.
+
+**Context.** The owner asked why builds grew since beta.4 and to keep the first install under 1 GB. Comparing the 2.7.1 and beta.4 Linux packages: the Knowledge World code is about 2 MB and not the cause. Linux x64 packages carried the arm64 Python, bun and uv (about 480 MB); `app.asar` carried an unused copy of the renderer and Monaco (about 230 MB; the engine serves both from the repo folder); each macOS app carried both architectures' runtimes; and the repo folder shipped the TypeScript 7 compiler (31 MB), a development tool with no JS API.
+
+**Decision.** `build.files` is `dist/**` and `package.json` only; the repo filter excludes `node_modules/typescript` and `node_modules/@typescript`; Linux fetches and packs only its own architecture's runtimes; macOS packs only `*-darwin-${arch}` runtimes through `extraResources`. Knowledge Worlds stay in the base install; no plugin split is needed for size.
+
+**Consequences.** Installer sizes are compared against beta.4 when v2.7.2-beta.5 builds. `symbol_graph.ts` already degrades without TypeScript.

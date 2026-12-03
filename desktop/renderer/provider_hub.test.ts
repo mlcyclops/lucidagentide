@@ -49,8 +49,13 @@ describe("buildHubSections", () => {
   it("carries per-provider configured + canOauth state through to the tiles", () => {
     const frontier = buildHubSections(auth, { thirdPartyAck: true }).find((s) => s.key === "frontier")!;
     const openai = frontier.providers.find((p) => p.id === "openai")!;
-    expect(openai).toEqual({ id: "openai", name: "openai", configured: true, canOauth: true });
+    expect(openai).toEqual({ id: "openai", name: "openai", configured: true, canOauth: true, oauthOnly: false });
     expect(frontier.providers.find((p) => p.id === "anthropic")!.configured).toBe(false);
+  });
+
+  it("marks a sign-in card with no key field as sign-in only (the Antigravity card never offers a key)", () => {
+    const secs = buildHubSections({ gateway: [], others: [], majors: [prov("antigravity-cli", { env: "", canOauth: true })] }, { thirdPartyAck: false });
+    expect(secs.find((s) => s.key === "frontier")!.providers[0]!.oauthOnly).toBe(true);
   });
 
   it("still returns the locked open section for an empty/None auth so its gate can render", () => {
