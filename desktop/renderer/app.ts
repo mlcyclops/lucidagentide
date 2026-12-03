@@ -19814,13 +19814,14 @@ function wire(): void {
     mainAnchor: () => $(".composer-wrap"),
     fleetGrid: () => $("#fleetGrid"),
     getMainFolder: () => state.workspace?.current ?? null,
-    getMainSession: () => ($(".sess.active") as HTMLElement | null)?.dataset.sid ?? null, // P-BUDDY.HIDE1: the sidebar's active session
     isMainBusy: () => state.streaming && !isLaneTarget(state.composerTarget),
     fleetStatus: () => bridge.fleetStatus(),
     suggest: (req) => bridge.buddySuggest(req),
     runInWorktree: runBuddyIdea,
     askLucid: (text) => askLucid().prefill(text),
     toast: showToast,
+    // P-BUDDY.OFF1 (ADR-0731): the off toast's Settings button; an open Settings repaints the card so its switch is current.
+    openSettings: () => { if (state.settingsOpen) fillSec("floatingAgents", secFloatingAgents()); openSettingsTo("floatingAgents"); },
     perfTier: () => perfWatch.tier(),
   });
   // P-SPINUP.1 (ADR-0668): while Main or a lane is starting, a mini Lucid walks over its composer (Agent Worlds attaches
