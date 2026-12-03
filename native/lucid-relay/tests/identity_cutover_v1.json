@@ -1,0 +1,1422 @@
+{
+ "cases": [
+  {
+   "context": {
+    "label": "Acme",
+    "registry": [
+     {
+      "id": "authentik",
+      "iss": "https://auth.acme.com/application/o/lucid/",
+      "kind": "authentik"
+     },
+     {
+      "id": "okta",
+      "iss": "https://acme.okta.com/oauth2/default",
+      "kind": "okta"
+     }
+    ]
+   },
+   "expect": "ok",
+   "name": "valid",
+   "policy": {
+    "admins": [
+     "pat@acme.com"
+    ],
+    "domains": [
+     "acme.com"
+    ],
+    "expires": 1769817600,
+    "identity": {
+     "signin_max_days": 30,
+     "v": 2
+    },
+    "identity_cutover": {
+     "end": 1765238400,
+     "password_console": {
+      "device": "urn:lucid-meet:device:4b1e4b1e4b1e4b1e",
+      "principal": "console@acme.com",
+      "spki_sha256": "8300a3424d5a038f8fc52a4e70289656f76d064f02631000d7c0c6c8ee480f54"
+     },
+     "providers": [
+      "authentik"
+     ],
+     "start": 1764633600,
+     "v": 1
+    },
+    "issued": 1764633600,
+    "label": "Acme",
+    "org": "acme",
+    "seq": 1,
+    "v": 1
+   },
+   "rust": true
+  },
+  {
+   "context": {
+    "label": "Acme",
+    "registry": [
+     {
+      "id": "authentik",
+      "iss": "https://auth.acme.com/application/o/lucid/",
+      "kind": "authentik"
+     },
+     {
+      "id": "okta",
+      "iss": "https://acme.okta.com/oauth2/default",
+      "kind": "okta"
+     }
+    ]
+   },
+   "expect": "ok",
+   "name": "valid_90_days",
+   "policy": {
+    "admins": [
+     "pat@acme.com"
+    ],
+    "domains": [
+     "acme.com"
+    ],
+    "expires": 1769817600,
+    "identity": {
+     "signin_max_days": 30,
+     "v": 2
+    },
+    "identity_cutover": {
+     "end": 1772409600,
+     "password_console": {
+      "device": "urn:lucid-meet:device:4b1e4b1e4b1e4b1e",
+      "principal": "console@acme.com",
+      "spki_sha256": "8300a3424d5a038f8fc52a4e70289656f76d064f02631000d7c0c6c8ee480f54"
+     },
+     "providers": [
+      "authentik"
+     ],
+     "start": 1764633600,
+     "v": 1
+    },
+    "issued": 1764633600,
+    "label": "Acme",
+    "org": "acme",
+    "seq": 1,
+    "v": 1
+   },
+   "rust": true
+  },
+  {
+   "context": {
+    "label": "Acme",
+    "registry": [
+     {
+      "id": "authentik",
+      "iss": "https://auth.acme.com/application/o/lucid/",
+      "kind": "authentik"
+     },
+     {
+      "id": "okta",
+      "iss": "https://acme.okta.com/oauth2/default",
+      "kind": "okta"
+     }
+    ]
+   },
+   "expect": "the cutover is not valid: end",
+   "name": "end_6_days",
+   "policy": {
+    "admins": [
+     "pat@acme.com"
+    ],
+    "domains": [
+     "acme.com"
+    ],
+    "expires": 1769817600,
+    "identity": {
+     "signin_max_days": 30,
+     "v": 2
+    },
+    "identity_cutover": {
+     "end": 1765152000,
+     "password_console": {
+      "device": "urn:lucid-meet:device:4b1e4b1e4b1e4b1e",
+      "principal": "console@acme.com",
+      "spki_sha256": "8300a3424d5a038f8fc52a4e70289656f76d064f02631000d7c0c6c8ee480f54"
+     },
+     "providers": [
+      "authentik"
+     ],
+     "start": 1764633600,
+     "v": 1
+    },
+    "issued": 1764633600,
+    "label": "Acme",
+    "org": "acme",
+    "seq": 1,
+    "v": 1
+   },
+   "rust": true
+  },
+  {
+   "context": {
+    "label": "Acme",
+    "registry": [
+     {
+      "id": "authentik",
+      "iss": "https://auth.acme.com/application/o/lucid/",
+      "kind": "authentik"
+     },
+     {
+      "id": "okta",
+      "iss": "https://acme.okta.com/oauth2/default",
+      "kind": "okta"
+     }
+    ]
+   },
+   "expect": "the cutover is not valid: end",
+   "name": "end_91_days",
+   "policy": {
+    "admins": [
+     "pat@acme.com"
+    ],
+    "domains": [
+     "acme.com"
+    ],
+    "expires": 1769817600,
+    "identity": {
+     "signin_max_days": 30,
+     "v": 2
+    },
+    "identity_cutover": {
+     "end": 1772496000,
+     "password_console": {
+      "device": "urn:lucid-meet:device:4b1e4b1e4b1e4b1e",
+      "principal": "console@acme.com",
+      "spki_sha256": "8300a3424d5a038f8fc52a4e70289656f76d064f02631000d7c0c6c8ee480f54"
+     },
+     "providers": [
+      "authentik"
+     ],
+     "start": 1764633600,
+     "v": 1
+    },
+    "issued": 1764633600,
+    "label": "Acme",
+    "org": "acme",
+    "seq": 1,
+    "v": 1
+   },
+   "rust": true
+  },
+  {
+   "context": {
+    "label": "Acme",
+    "registry": [
+     {
+      "id": "authentik",
+      "iss": "https://auth.acme.com/application/o/lucid/",
+      "kind": "authentik"
+     },
+     {
+      "id": "okta",
+      "iss": "https://acme.okta.com/oauth2/default",
+      "kind": "okta"
+     }
+    ]
+   },
+   "expect": "the cutover is not valid: end",
+   "name": "end_not_whole_days",
+   "policy": {
+    "admins": [
+     "pat@acme.com"
+    ],
+    "domains": [
+     "acme.com"
+    ],
+    "expires": 1769817600,
+    "identity": {
+     "signin_max_days": 30,
+     "v": 2
+    },
+    "identity_cutover": {
+     "end": 1765238401,
+     "password_console": {
+      "device": "urn:lucid-meet:device:4b1e4b1e4b1e4b1e",
+      "principal": "console@acme.com",
+      "spki_sha256": "8300a3424d5a038f8fc52a4e70289656f76d064f02631000d7c0c6c8ee480f54"
+     },
+     "providers": [
+      "authentik"
+     ],
+     "start": 1764633600,
+     "v": 1
+    },
+    "issued": 1764633600,
+    "label": "Acme",
+    "org": "acme",
+    "seq": 1,
+    "v": 1
+   },
+   "rust": true
+  },
+  {
+   "context": {
+    "label": "Acme",
+    "registry": [
+     {
+      "id": "authentik",
+      "iss": "https://auth.acme.com/application/o/lucid/",
+      "kind": "authentik"
+     },
+     {
+      "id": "okta",
+      "iss": "https://acme.okta.com/oauth2/default",
+      "kind": "okta"
+     }
+    ]
+   },
+   "expect": "the cutover is not valid: start",
+   "name": "start_after_issued",
+   "policy": {
+    "admins": [
+     "pat@acme.com"
+    ],
+    "domains": [
+     "acme.com"
+    ],
+    "expires": 1769817600,
+    "identity": {
+     "signin_max_days": 30,
+     "v": 2
+    },
+    "identity_cutover": {
+     "end": 1765238401,
+     "password_console": {
+      "device": "urn:lucid-meet:device:4b1e4b1e4b1e4b1e",
+      "principal": "console@acme.com",
+      "spki_sha256": "8300a3424d5a038f8fc52a4e70289656f76d064f02631000d7c0c6c8ee480f54"
+     },
+     "providers": [
+      "authentik"
+     ],
+     "start": 1764633601,
+     "v": 1
+    },
+    "issued": 1764633600,
+    "label": "Acme",
+    "org": "acme",
+    "seq": 1,
+    "v": 1
+   },
+   "rust": true
+  },
+  {
+   "context": {
+    "label": "Acme",
+    "registry": [
+     {
+      "id": "authentik",
+      "iss": "https://auth.acme.com/application/o/lucid/",
+      "kind": "authentik"
+     },
+     {
+      "id": "okta",
+      "iss": "https://acme.okta.com/oauth2/default",
+      "kind": "okta"
+     }
+    ]
+   },
+   "expect": "that identity provider is not registered for Acme by the root; nothing was signed",
+   "name": "provider_not_registered",
+   "policy": {
+    "admins": [
+     "pat@acme.com"
+    ],
+    "domains": [
+     "acme.com"
+    ],
+    "expires": 1769817600,
+    "identity": {
+     "signin_max_days": 30,
+     "v": 2
+    },
+    "identity_cutover": {
+     "end": 1765238400,
+     "password_console": {
+      "device": "urn:lucid-meet:device:4b1e4b1e4b1e4b1e",
+      "principal": "console@acme.com",
+      "spki_sha256": "8300a3424d5a038f8fc52a4e70289656f76d064f02631000d7c0c6c8ee480f54"
+     },
+     "providers": [
+      "entra"
+     ],
+     "start": 1764633600,
+     "v": 1
+    },
+    "issued": 1764633600,
+    "label": "Acme",
+    "org": "acme",
+    "seq": 1,
+    "v": 1
+   },
+   "rust": true
+  },
+  {
+   "context": {
+    "label": "Acme",
+    "registry": [
+     {
+      "id": "authentik",
+      "iss": "https://auth.acme.com/application/o/lucid/",
+      "kind": "authentik"
+     },
+     {
+      "id": "okta",
+      "iss": "https://acme.okta.com/oauth2/default",
+      "kind": "okta"
+     }
+    ]
+   },
+   "expect": "the cutover is not valid: providers",
+   "name": "providers_unsorted",
+   "policy": {
+    "admins": [
+     "pat@acme.com"
+    ],
+    "domains": [
+     "acme.com"
+    ],
+    "expires": 1769817600,
+    "identity": {
+     "signin_max_days": 30,
+     "v": 2
+    },
+    "identity_cutover": {
+     "end": 1765238400,
+     "password_console": {
+      "device": "urn:lucid-meet:device:4b1e4b1e4b1e4b1e",
+      "principal": "console@acme.com",
+      "spki_sha256": "8300a3424d5a038f8fc52a4e70289656f76d064f02631000d7c0c6c8ee480f54"
+     },
+     "providers": [
+      "okta",
+      "authentik"
+     ],
+     "start": 1764633600,
+     "v": 1
+    },
+    "issued": 1764633600,
+    "label": "Acme",
+    "org": "acme",
+    "seq": 1,
+    "v": 1
+   },
+   "rust": true
+  },
+  {
+   "context": {
+    "label": "Acme",
+    "registry": [
+     {
+      "id": "authentik",
+      "iss": "https://auth.acme.com/application/o/lucid/",
+      "kind": "authentik"
+     },
+     {
+      "id": "okta",
+      "iss": "https://acme.okta.com/oauth2/default",
+      "kind": "okta"
+     }
+    ]
+   },
+   "expect": "the cutover is not valid: providers",
+   "name": "providers_empty",
+   "policy": {
+    "admins": [
+     "pat@acme.com"
+    ],
+    "domains": [
+     "acme.com"
+    ],
+    "expires": 1769817600,
+    "identity": {
+     "signin_max_days": 30,
+     "v": 2
+    },
+    "identity_cutover": {
+     "end": 1765238400,
+     "password_console": {
+      "device": "urn:lucid-meet:device:4b1e4b1e4b1e4b1e",
+      "principal": "console@acme.com",
+      "spki_sha256": "8300a3424d5a038f8fc52a4e70289656f76d064f02631000d7c0c6c8ee480f54"
+     },
+     "providers": [],
+     "start": 1764633600,
+     "v": 1
+    },
+    "issued": 1764633600,
+    "label": "Acme",
+    "org": "acme",
+    "seq": 1,
+    "v": 1
+   },
+   "rust": true
+  },
+  {
+   "context": {
+    "label": "Acme",
+    "registry": [
+     {
+      "id": "authentik",
+      "iss": "https://auth.acme.com/application/o/lucid/",
+      "kind": "authentik"
+     },
+     {
+      "id": "okta",
+      "iss": "https://acme.okta.com/oauth2/default",
+      "kind": "okta"
+     }
+    ]
+   },
+   "expect": "the cutover is not valid: v",
+   "name": "v_2",
+   "policy": {
+    "admins": [
+     "pat@acme.com"
+    ],
+    "domains": [
+     "acme.com"
+    ],
+    "expires": 1769817600,
+    "identity": {
+     "signin_max_days": 30,
+     "v": 2
+    },
+    "identity_cutover": {
+     "end": 1765238400,
+     "password_console": {
+      "device": "urn:lucid-meet:device:4b1e4b1e4b1e4b1e",
+      "principal": "console@acme.com",
+      "spki_sha256": "8300a3424d5a038f8fc52a4e70289656f76d064f02631000d7c0c6c8ee480f54"
+     },
+     "providers": [
+      "authentik"
+     ],
+     "start": 1764633600,
+     "v": 2
+    },
+    "issued": 1764633600,
+    "label": "Acme",
+    "org": "acme",
+    "seq": 1,
+    "v": 1
+   },
+   "rust": true
+  },
+  {
+   "context": {
+    "label": "Acme",
+    "registry": [
+     {
+      "id": "authentik",
+      "iss": "https://auth.acme.com/application/o/lucid/",
+      "kind": "authentik"
+     },
+     {
+      "id": "okta",
+      "iss": "https://acme.okta.com/oauth2/default",
+      "kind": "okta"
+     }
+    ]
+   },
+   "expect": "the cutover is not valid: days",
+   "name": "unknown_key",
+   "policy": {
+    "admins": [
+     "pat@acme.com"
+    ],
+    "domains": [
+     "acme.com"
+    ],
+    "expires": 1769817600,
+    "identity": {
+     "signin_max_days": 30,
+     "v": 2
+    },
+    "identity_cutover": {
+     "days": 7,
+     "end": 1765238400,
+     "password_console": {
+      "device": "urn:lucid-meet:device:4b1e4b1e4b1e4b1e",
+      "principal": "console@acme.com",
+      "spki_sha256": "8300a3424d5a038f8fc52a4e70289656f76d064f02631000d7c0c6c8ee480f54"
+     },
+     "providers": [
+      "authentik"
+     ],
+     "start": 1764633600,
+     "v": 1
+    },
+    "issued": 1764633600,
+    "label": "Acme",
+    "org": "acme",
+    "seq": 1,
+    "v": 1
+   },
+   "rust": true
+  },
+  {
+   "context": {
+    "label": "Acme",
+    "registry": [
+     {
+      "id": "authentik",
+      "iss": "https://auth.acme.com/application/o/lucid/",
+      "kind": "authentik"
+     },
+     {
+      "id": "okta",
+      "iss": "https://acme.okta.com/oauth2/default",
+      "kind": "okta"
+     }
+    ]
+   },
+   "expect": "the cutover is not valid: password_console",
+   "name": "console_without_spki_sha256",
+   "policy": {
+    "admins": [
+     "pat@acme.com"
+    ],
+    "domains": [
+     "acme.com"
+    ],
+    "expires": 1769817600,
+    "identity": {
+     "signin_max_days": 30,
+     "v": 2
+    },
+    "identity_cutover": {
+     "end": 1765238400,
+     "password_console": {
+      "device": "urn:lucid-meet:device:4b1e4b1e4b1e4b1e",
+      "principal": "console@acme.com"
+     },
+     "providers": [
+      "authentik"
+     ],
+     "start": 1764633600,
+     "v": 1
+    },
+    "issued": 1764633600,
+    "label": "Acme",
+    "org": "acme",
+    "seq": 1,
+    "v": 1
+   },
+   "rust": true
+  },
+  {
+   "context": {
+    "label": "Acme",
+    "registry": [
+     {
+      "id": "authentik",
+      "iss": "https://auth.acme.com/application/o/lucid/",
+      "kind": "authentik"
+     },
+     {
+      "id": "okta",
+      "iss": "https://acme.okta.com/oauth2/default",
+      "kind": "okta"
+     }
+    ]
+   },
+   "expect": "the cutover is not valid: password_console.device",
+   "name": "console_bare_device_id",
+   "policy": {
+    "admins": [
+     "pat@acme.com"
+    ],
+    "domains": [
+     "acme.com"
+    ],
+    "expires": 1769817600,
+    "identity": {
+     "signin_max_days": 30,
+     "v": 2
+    },
+    "identity_cutover": {
+     "end": 1765238400,
+     "password_console": {
+      "device": "4b1e4b1e4b1e4b1e",
+      "principal": "console@acme.com",
+      "spki_sha256": "8300a3424d5a038f8fc52a4e70289656f76d064f02631000d7c0c6c8ee480f54"
+     },
+     "providers": [
+      "authentik"
+     ],
+     "start": 1764633600,
+     "v": 1
+    },
+    "issued": 1764633600,
+    "label": "Acme",
+    "org": "acme",
+    "seq": 1,
+    "v": 1
+   },
+   "rust": true
+  },
+  {
+   "context": {
+    "label": "Acme",
+    "registry": [
+     {
+      "id": "authentik",
+      "iss": "https://auth.acme.com/application/o/lucid/",
+      "kind": "authentik"
+     },
+     {
+      "id": "okta",
+      "iss": "https://acme.okta.com/oauth2/default",
+      "kind": "okta"
+     }
+    ]
+   },
+   "expect": "the cutover is not valid: password_console.principal",
+   "name": "console_outside_domains",
+   "policy": {
+    "admins": [
+     "pat@acme.com"
+    ],
+    "domains": [
+     "acme.com"
+    ],
+    "expires": 1769817600,
+    "identity": {
+     "signin_max_days": 30,
+     "v": 2
+    },
+    "identity_cutover": {
+     "end": 1765238400,
+     "password_console": {
+      "device": "urn:lucid-meet:device:4b1e4b1e4b1e4b1e",
+      "principal": "console@beta.com",
+      "spki_sha256": "8300a3424d5a038f8fc52a4e70289656f76d064f02631000d7c0c6c8ee480f54"
+     },
+     "providers": [
+      "authentik"
+     ],
+     "start": 1764633600,
+     "v": 1
+    },
+    "issued": 1764633600,
+    "label": "Acme",
+    "org": "acme",
+    "seq": 1,
+    "v": 1
+   },
+   "rust": true
+  },
+  {
+   "context": {
+    "label": "Acme",
+    "registry": [
+     {
+      "id": "authentik",
+      "iss": "https://auth.acme.com/application/o/lucid/",
+      "kind": "authentik"
+     },
+     {
+      "id": "okta",
+      "iss": "https://acme.okta.com/oauth2/default",
+      "kind": "okta"
+     }
+    ]
+   },
+   "expect": "the cutover is not valid: password_console.spki_sha256",
+   "name": "console_spki_not_hex",
+   "policy": {
+    "admins": [
+     "pat@acme.com"
+    ],
+    "domains": [
+     "acme.com"
+    ],
+    "expires": 1769817600,
+    "identity": {
+     "signin_max_days": 30,
+     "v": 2
+    },
+    "identity_cutover": {
+     "end": 1765238400,
+     "password_console": {
+      "device": "urn:lucid-meet:device:4b1e4b1e4b1e4b1e",
+      "principal": "console@acme.com",
+      "spki_sha256": "ABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABAB"
+     },
+     "providers": [
+      "authentik"
+     ],
+     "start": 1764633600,
+     "v": 1
+    },
+    "issued": 1764633600,
+    "label": "Acme",
+    "org": "acme",
+    "seq": 1,
+    "v": 1
+   },
+   "rust": true
+  },
+  {
+   "context": {
+    "label": "Acme",
+    "registry": [
+     {
+      "id": "authentik",
+      "iss": "https://auth.acme.com/application/o/lucid/",
+      "kind": "authentik"
+     },
+     {
+      "id": "okta",
+      "iss": "https://acme.okta.com/oauth2/default",
+      "kind": "okta"
+     }
+    ]
+   },
+   "expect": "A cutover needs a sign-in interval (signin_max_days); nothing was signed.",
+   "name": "missing_signin_max_days",
+   "policy": {
+    "admins": [
+     "pat@acme.com"
+    ],
+    "domains": [
+     "acme.com"
+    ],
+    "expires": 1769817600,
+    "identity": {
+     "v": 2
+    },
+    "identity_cutover": {
+     "end": 1765238400,
+     "password_console": {
+      "device": "urn:lucid-meet:device:4b1e4b1e4b1e4b1e",
+      "principal": "console@acme.com",
+      "spki_sha256": "8300a3424d5a038f8fc52a4e70289656f76d064f02631000d7c0c6c8ee480f54"
+     },
+     "providers": [
+      "authentik"
+     ],
+     "start": 1764633600,
+     "v": 1
+    },
+    "issued": 1764633600,
+    "label": "Acme",
+    "org": "acme",
+    "seq": 1,
+    "v": 1
+   },
+   "rust": true
+  },
+  {
+   "context": {
+    "gates": [],
+    "label": "Acme",
+    "registry": [
+     {
+      "id": "authentik",
+      "iss": "https://auth.acme.com/application/o/lucid/",
+      "kind": "authentik"
+     },
+     {
+      "id": "okta",
+      "iss": "https://acme.okta.com/oauth2/default",
+      "kind": "okta"
+     }
+    ]
+   },
+   "expect": "Connecting accounts to an identity provider is not enabled in this Lucid release; nothing was signed",
+   "name": "gates_off",
+   "policy": {
+    "admins": [
+     "pat@acme.com"
+    ],
+    "domains": [
+     "acme.com"
+    ],
+    "expires": 1769817600,
+    "identity": {
+     "signin_max_days": 30,
+     "v": 2
+    },
+    "identity_cutover": {
+     "end": 1765238400,
+     "password_console": {
+      "device": "urn:lucid-meet:device:4b1e4b1e4b1e4b1e",
+      "principal": "console@acme.com",
+      "spki_sha256": "8300a3424d5a038f8fc52a4e70289656f76d064f02631000d7c0c6c8ee480f54"
+     },
+     "providers": [
+      "authentik"
+     ],
+     "start": 1764633600,
+     "v": 1
+    },
+    "issued": 1764633600,
+    "label": "Acme",
+    "org": "acme",
+    "seq": 1,
+    "v": 1
+   },
+   "rust": false
+  },
+  {
+   "context": {
+    "gates": [
+     "G-IC-MERGE",
+     "G-IC-MERGE-authentik",
+     "G-IC-MERGE-okta"
+    ],
+    "label": "Acme",
+    "registry": [
+     {
+      "id": "authentik",
+      "iss": "https://auth.acme.com/application/o/lucid/",
+      "kind": "authentik"
+     },
+     {
+      "id": "okta",
+      "iss": "https://acme.okta.com/oauth2/default",
+      "kind": "okta"
+     }
+    ]
+   },
+   "expect": "ok",
+   "name": "gates_on",
+   "policy": {
+    "admins": [
+     "pat@acme.com"
+    ],
+    "domains": [
+     "acme.com"
+    ],
+    "expires": 1769817600,
+    "identity": {
+     "signin_max_days": 30,
+     "v": 2
+    },
+    "identity_cutover": {
+     "end": 1765238400,
+     "password_console": {
+      "device": "urn:lucid-meet:device:4b1e4b1e4b1e4b1e",
+      "principal": "console@acme.com",
+      "spki_sha256": "8300a3424d5a038f8fc52a4e70289656f76d064f02631000d7c0c6c8ee480f54"
+     },
+     "providers": [
+      "authentik"
+     ],
+     "start": 1764633600,
+     "v": 1
+    },
+    "issued": 1764633600,
+    "label": "Acme",
+    "org": "acme",
+    "seq": 1,
+    "v": 1
+   },
+   "rust": false
+  },
+  {
+   "context": {
+    "effective": [
+     {
+      "id": "okta",
+      "iss": "https://acme.okta.com/oauth2/default",
+      "phr_values": []
+     }
+    ],
+    "gates": [
+     "G-IC-MERGE",
+     "G-IC-MERGE-authentik",
+     "G-IC-MERGE-okta"
+    ],
+    "label": "Acme",
+    "registry": [
+     {
+      "id": "authentik",
+      "iss": "https://auth.acme.com/application/o/lucid/",
+      "kind": "authentik"
+     },
+     {
+      "id": "okta",
+      "iss": "https://acme.okta.com/oauth2/default",
+      "kind": "okta"
+     }
+    ]
+   },
+   "expect": "Acme does not allow sign-in with this identity provider.",
+   "name": "provider_outside_effective_set",
+   "policy": {
+    "admins": [
+     "pat@acme.com"
+    ],
+    "domains": [
+     "acme.com"
+    ],
+    "expires": 1769817600,
+    "identity": {
+     "signin_max_days": 30,
+     "v": 2
+    },
+    "identity_cutover": {
+     "end": 1765238400,
+     "password_console": {
+      "device": "urn:lucid-meet:device:4b1e4b1e4b1e4b1e",
+      "principal": "console@acme.com",
+      "spki_sha256": "8300a3424d5a038f8fc52a4e70289656f76d064f02631000d7c0c6c8ee480f54"
+     },
+     "providers": [
+      "authentik"
+     ],
+     "start": 1764633600,
+     "v": 1
+    },
+    "issued": 1764633600,
+    "label": "Acme",
+    "org": "acme",
+    "seq": 1,
+    "v": 1
+   },
+   "rust": false
+  }
+ ],
+ "stronger": [
+  {
+   "expect": "ok",
+   "issued": 1764633600,
+   "label": "Acme",
+   "name": "none_to_valid",
+   "new": {
+    "end": 1765238400,
+    "password_console": {
+     "device": "urn:lucid-meet:device:4b1e4b1e4b1e4b1e",
+     "principal": "console@acme.com",
+     "spki_sha256": "8300a3424d5a038f8fc52a4e70289656f76d064f02631000d7c0c6c8ee480f54"
+    },
+    "providers": [
+     "authentik"
+    ],
+    "start": 1764633600,
+    "v": 1
+   },
+   "now": 1764633600,
+   "old": null,
+   "rust": true
+  },
+  {
+   "expect": "a cutover starts when the first policy that carries it is issued; nothing was signed",
+   "issued": 1764720000,
+   "label": "Acme",
+   "name": "none_to_valid_start_not_first_issued",
+   "new": {
+    "end": 1765238400,
+    "password_console": {
+     "device": "urn:lucid-meet:device:4b1e4b1e4b1e4b1e",
+     "principal": "console@acme.com",
+     "spki_sha256": "8300a3424d5a038f8fc52a4e70289656f76d064f02631000d7c0c6c8ee480f54"
+    },
+    "providers": [
+     "authentik"
+    ],
+    "start": 1764633600,
+    "v": 1
+   },
+   "now": 1764720000,
+   "old": null,
+   "rust": true
+  },
+  {
+   "expect": "ok",
+   "issued": 1764720000,
+   "label": "Acme",
+   "name": "open_to_absent_cancel",
+   "new": null,
+   "now": 1764720000,
+   "old": {
+    "end": 1765238400,
+    "password_console": {
+     "device": "urn:lucid-meet:device:4b1e4b1e4b1e4b1e",
+     "principal": "console@acme.com",
+     "spki_sha256": "8300a3424d5a038f8fc52a4e70289656f76d064f02631000d7c0c6c8ee480f54"
+    },
+    "providers": [
+     "authentik"
+    ],
+    "start": 1764633600,
+    "v": 1
+   },
+   "rust": true
+  },
+  {
+   "expect": "ok",
+   "issued": 1764720000,
+   "label": "Acme",
+   "name": "open_end_moved_later",
+   "new": {
+    "end": 1765324800,
+    "password_console": {
+     "device": "urn:lucid-meet:device:4b1e4b1e4b1e4b1e",
+     "principal": "console@acme.com",
+     "spki_sha256": "8300a3424d5a038f8fc52a4e70289656f76d064f02631000d7c0c6c8ee480f54"
+    },
+    "providers": [
+     "authentik"
+    ],
+    "start": 1764633600,
+    "v": 1
+   },
+   "now": 1764720000,
+   "old": {
+    "end": 1765238400,
+    "password_console": {
+     "device": "urn:lucid-meet:device:4b1e4b1e4b1e4b1e",
+     "principal": "console@acme.com",
+     "spki_sha256": "8300a3424d5a038f8fc52a4e70289656f76d064f02631000d7c0c6c8ee480f54"
+    },
+    "providers": [
+     "authentik"
+    ],
+    "start": 1764633600,
+    "v": 1
+   },
+   "rust": true
+  },
+  {
+   "expect": "a cutover's end may move to at least one day after this policy and at most 90 days after its start; nothing was signed",
+   "issued": 1764720000,
+   "label": "Acme",
+   "name": "open_end_moved_past_90_days",
+   "new": {
+    "end": 1772496000,
+    "password_console": {
+     "device": "urn:lucid-meet:device:4b1e4b1e4b1e4b1e",
+     "principal": "console@acme.com",
+     "spki_sha256": "8300a3424d5a038f8fc52a4e70289656f76d064f02631000d7c0c6c8ee480f54"
+    },
+    "providers": [
+     "authentik"
+    ],
+    "start": 1764633600,
+    "v": 1
+   },
+   "now": 1764720000,
+   "old": {
+    "end": 1765238400,
+    "password_console": {
+     "device": "urn:lucid-meet:device:4b1e4b1e4b1e4b1e",
+     "principal": "console@acme.com",
+     "spki_sha256": "8300a3424d5a038f8fc52a4e70289656f76d064f02631000d7c0c6c8ee480f54"
+    },
+    "providers": [
+     "authentik"
+    ],
+    "start": 1764633600,
+    "v": 1
+   },
+   "rust": true
+  },
+  {
+   "expect": "a cutover's end may move to at least one day after this policy and at most 90 days after its start; nothing was signed",
+   "issued": 1764720000,
+   "label": "Acme",
+   "name": "open_end_moved_inside_a_day",
+   "new": {
+    "end": 1764806399,
+    "password_console": {
+     "device": "urn:lucid-meet:device:4b1e4b1e4b1e4b1e",
+     "principal": "console@acme.com",
+     "spki_sha256": "8300a3424d5a038f8fc52a4e70289656f76d064f02631000d7c0c6c8ee480f54"
+    },
+    "providers": [
+     "authentik"
+    ],
+    "start": 1764633600,
+    "v": 1
+   },
+   "now": 1764720000,
+   "old": {
+    "end": 1765238400,
+    "password_console": {
+     "device": "urn:lucid-meet:device:4b1e4b1e4b1e4b1e",
+     "principal": "console@acme.com",
+     "spki_sha256": "8300a3424d5a038f8fc52a4e70289656f76d064f02631000d7c0c6c8ee480f54"
+    },
+    "providers": [
+     "authentik"
+    ],
+    "start": 1764633600,
+    "v": 1
+   },
+   "rust": true
+  },
+  {
+   "expect": "a cutover starts when the first policy that carries it is issued; nothing was signed",
+   "issued": 1764720000,
+   "label": "Acme",
+   "name": "open_start_changed",
+   "new": {
+    "end": 1765238400,
+    "password_console": {
+     "device": "urn:lucid-meet:device:4b1e4b1e4b1e4b1e",
+     "principal": "console@acme.com",
+     "spki_sha256": "8300a3424d5a038f8fc52a4e70289656f76d064f02631000d7c0c6c8ee480f54"
+    },
+    "providers": [
+     "authentik"
+    ],
+    "start": 1764633601,
+    "v": 1
+   },
+   "now": 1764720000,
+   "old": {
+    "end": 1765238400,
+    "password_console": {
+     "device": "urn:lucid-meet:device:4b1e4b1e4b1e4b1e",
+     "principal": "console@acme.com",
+     "spki_sha256": "8300a3424d5a038f8fc52a4e70289656f76d064f02631000d7c0c6c8ee480f54"
+    },
+    "providers": [
+     "authentik"
+    ],
+    "start": 1764633600,
+    "v": 1
+   },
+   "rust": true
+  },
+  {
+   "expect": "ok",
+   "issued": 1764720000,
+   "label": "Acme",
+   "name": "open_providers_changed",
+   "new": {
+    "end": 1765238400,
+    "password_console": {
+     "device": "urn:lucid-meet:device:4b1e4b1e4b1e4b1e",
+     "principal": "console@acme.com",
+     "spki_sha256": "8300a3424d5a038f8fc52a4e70289656f76d064f02631000d7c0c6c8ee480f54"
+    },
+    "providers": [
+     "authentik",
+     "okta"
+    ],
+    "start": 1764633600,
+    "v": 1
+   },
+   "now": 1764720000,
+   "old": {
+    "end": 1765238400,
+    "password_console": {
+     "device": "urn:lucid-meet:device:4b1e4b1e4b1e4b1e",
+     "principal": "console@acme.com",
+     "spki_sha256": "8300a3424d5a038f8fc52a4e70289656f76d064f02631000d7c0c6c8ee480f54"
+    },
+    "providers": [
+     "authentik"
+    ],
+    "start": 1764633600,
+    "v": 1
+   },
+   "rust": true
+  },
+  {
+   "expect": "ok",
+   "issued": 1764720000,
+   "label": "Acme",
+   "name": "open_console_key_rotation",
+   "new": {
+    "end": 1765238400,
+    "password_console": {
+     "device": "urn:lucid-meet:device:4b1e4b1e4b1e4b1e",
+     "principal": "console@acme.com",
+     "spki_sha256": "cc6e498682cd5e8a9f5229b41f37bfd07d1143f6ab4be50fed0ec04a9f3452fb"
+    },
+    "providers": [
+     "authentik"
+    ],
+    "start": 1764633600,
+    "v": 1
+   },
+   "now": 1764720000,
+   "old": {
+    "end": 1765238400,
+    "password_console": {
+     "device": "urn:lucid-meet:device:4b1e4b1e4b1e4b1e",
+     "principal": "console@acme.com",
+     "spki_sha256": "8300a3424d5a038f8fc52a4e70289656f76d064f02631000d7c0c6c8ee480f54"
+    },
+    "providers": [
+     "authentik"
+    ],
+    "start": 1764633600,
+    "v": 1
+   },
+   "rust": true
+  },
+  {
+   "expect": "ok",
+   "issued": 1765238410,
+   "label": "Acme",
+   "name": "ended_identical",
+   "new": {
+    "end": 1765238400,
+    "password_console": {
+     "device": "urn:lucid-meet:device:4b1e4b1e4b1e4b1e",
+     "principal": "console@acme.com",
+     "spki_sha256": "8300a3424d5a038f8fc52a4e70289656f76d064f02631000d7c0c6c8ee480f54"
+    },
+    "providers": [
+     "authentik"
+    ],
+    "start": 1764633600,
+    "v": 1
+   },
+   "now": 1765238410,
+   "old": {
+    "end": 1765238400,
+    "password_console": {
+     "device": "urn:lucid-meet:device:4b1e4b1e4b1e4b1e",
+     "principal": "console@acme.com",
+     "spki_sha256": "8300a3424d5a038f8fc52a4e70289656f76d064f02631000d7c0c6c8ee480f54"
+    },
+    "providers": [
+     "authentik"
+    ],
+    "start": 1764633600,
+    "v": 1
+   },
+   "rust": true
+  },
+  {
+   "expect": "ok",
+   "issued": 1765238410,
+   "label": "Acme",
+   "name": "ended_console_key_rotation",
+   "new": {
+    "end": 1765238400,
+    "password_console": {
+     "device": "urn:lucid-meet:device:4b1e4b1e4b1e4b1e",
+     "principal": "console@acme.com",
+     "spki_sha256": "cc6e498682cd5e8a9f5229b41f37bfd07d1143f6ab4be50fed0ec04a9f3452fb"
+    },
+    "providers": [
+     "authentik"
+    ],
+    "start": 1764633600,
+    "v": 1
+   },
+   "now": 1765238410,
+   "old": {
+    "end": 1765238400,
+    "password_console": {
+     "device": "urn:lucid-meet:device:4b1e4b1e4b1e4b1e",
+     "principal": "console@acme.com",
+     "spki_sha256": "8300a3424d5a038f8fc52a4e70289656f76d064f02631000d7c0c6c8ee480f54"
+    },
+    "providers": [
+     "authentik"
+    ],
+    "start": 1764633600,
+    "v": 1
+   },
+   "rust": true
+  },
+  {
+   "expect": "Password sign-in for Acme ended on December 9, 2025; reopening it needs the two-administrator lowering; nothing was signed",
+   "issued": 1765238410,
+   "label": "Acme",
+   "name": "ended_absent",
+   "new": null,
+   "now": 1765238410,
+   "old": {
+    "end": 1765238400,
+    "password_console": {
+     "device": "urn:lucid-meet:device:4b1e4b1e4b1e4b1e",
+     "principal": "console@acme.com",
+     "spki_sha256": "8300a3424d5a038f8fc52a4e70289656f76d064f02631000d7c0c6c8ee480f54"
+    },
+    "providers": [
+     "authentik"
+    ],
+    "start": 1764633600,
+    "v": 1
+   },
+   "rust": true
+  },
+  {
+   "expect": "Password sign-in for Acme ended on December 9, 2025; reopening it needs the two-administrator lowering; nothing was signed",
+   "issued": 1765238410,
+   "label": "Acme",
+   "name": "ended_end_moved",
+   "new": {
+    "end": 1765324800,
+    "password_console": {
+     "device": "urn:lucid-meet:device:4b1e4b1e4b1e4b1e",
+     "principal": "console@acme.com",
+     "spki_sha256": "8300a3424d5a038f8fc52a4e70289656f76d064f02631000d7c0c6c8ee480f54"
+    },
+    "providers": [
+     "authentik"
+    ],
+    "start": 1764633600,
+    "v": 1
+   },
+   "now": 1765238410,
+   "old": {
+    "end": 1765238400,
+    "password_console": {
+     "device": "urn:lucid-meet:device:4b1e4b1e4b1e4b1e",
+     "principal": "console@acme.com",
+     "spki_sha256": "8300a3424d5a038f8fc52a4e70289656f76d064f02631000d7c0c6c8ee480f54"
+    },
+    "providers": [
+     "authentik"
+    ],
+    "start": 1764633600,
+    "v": 1
+   },
+   "rust": true
+  },
+  {
+   "expect": "Password sign-in for Acme ended on December 9, 2025; reopening it needs the two-administrator lowering; nothing was signed",
+   "issued": 1765238410,
+   "label": "Acme",
+   "name": "ended_providers_changed",
+   "new": {
+    "end": 1765238400,
+    "password_console": {
+     "device": "urn:lucid-meet:device:4b1e4b1e4b1e4b1e",
+     "principal": "console@acme.com",
+     "spki_sha256": "8300a3424d5a038f8fc52a4e70289656f76d064f02631000d7c0c6c8ee480f54"
+    },
+    "providers": [
+     "authentik",
+     "okta"
+    ],
+    "start": 1764633600,
+    "v": 1
+   },
+   "now": 1765238410,
+   "old": {
+    "end": 1765238400,
+    "password_console": {
+     "device": "urn:lucid-meet:device:4b1e4b1e4b1e4b1e",
+     "principal": "console@acme.com",
+     "spki_sha256": "8300a3424d5a038f8fc52a4e70289656f76d064f02631000d7c0c6c8ee480f54"
+    },
+    "providers": [
+     "authentik"
+    ],
+    "start": 1764633600,
+    "v": 1
+   },
+   "rust": true
+  }
+ ],
+ "v": 1
+}

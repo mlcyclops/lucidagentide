@@ -47,6 +47,20 @@ updates:
         update-types: ["version-update:semver-major"]
     labels: ["dependencies", "desktop"]
 
+  # The Rust Meet relay and Admin Console (internet-facing). Security updates for a RustSec
+  # advisory arrive as their own PRs; routine bumps are grouped. Every PR still runs the
+  # cargo audit (lucid-relay-audit.yml) and the Meet conformance suite.
+  - package-ecosystem: cargo
+    directory: "/native/lucid-relay"
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      lucid-relay-cargo:
+        applies-to: version-updates
+        patterns: ["*"]
+    labels: ["dependencies"]
+
   # Python scanner sidecar (pyproject; zero runtime deps today, pytest dev only).
   - package-ecosystem: pip
     directory: "/scanner-sidecar"

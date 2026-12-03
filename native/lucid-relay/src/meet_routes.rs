@@ -2,7 +2,7 @@
 // caller, body and gate in the order the Python handler does, so the same request gets the same first refusal.
 
 use crate::meet::{self as m, run, Ctx, R, CAPTIONS_LIMIT_MAX};
-use crate::meet_hub::{bridge, ce, files, parity, pc, E2EE_BODY_MAX, E2EE_ROSTER_BODY_MAX};
+use crate::meet_hub::{ai, bridge, ce, files, parity, pc, photos, push, E2EE_BODY_MAX, E2EE_ROSTER_BODY_MAX};
 use crate::meet_json::{self as pj, obj, Obj};
 use crate::meet_tls::{crl_path, read_bytes};
 use crate::meet_x509::pem_blocks;
@@ -11,17 +11,74 @@ use std::panic::AssertUnwindSafe;
 
 type Route = fn(&mut Ctx) -> R<Obj>;
 
+/// SE-1 7: a support ticket's body is at most 20,000 characters (title 200, version 40), counted as characters, so
+/// the bytes that carry them are bounded by the worst JSON escaping: 12 bytes (a `\uXXXX\uXXXX` surrogate pair) per
+/// character, 243,000 bytes with the keys and the case, rounded up.
+const SUPPORT_TICKET_BODY_MAX: usize = 256 * 1024;
+/// SC-1c 8.1: `OWNNET_BODY_MAX`, an upload of own-network items.
+const OWNNET_BODY_MAX: usize = 16 * 1024 * 1024;
+
 fn get_route(path: &str) -> Option<Route> {
     let route: Route = match path {
-        "/v1/console/summary" => |c: &mut Ctx| console(c, "summary"),
-        "/v1/console/links" => |c: &mut Ctx| console(c, "links"),
-        "/v1/console/logs" => |c: &mut Ctx| console(c, "logs"),
-        "/v1/console/servers" => |c: &mut Ctx| console(c, "servers"),
-        "/v1/console/directory" => |c: &mut Ctx| console(c, "directory"),
+        // SE-1 (meet_support.rs): a person's own support tickets and the admins' answers
+        "/v1/support/tickets" => |c: &mut Ctx| {
+            let who = c.who(false)?;
+            let case = c.q("case", "");
+            crate::meet_support::device_mine(c.relay, &who, &case)
+        },
+        // AC-1 4.10: the signing side reads the Admin Console's meet.* requests
+        "/v1/admin/console/requests" => |c: &mut Ctx| {
+            let who = c.who(false)?;
+            let session = c.q("session", "");
+            c.relay.hub.check_admin(&session, &who)?;
+            Ok(crate::console_meet::requests_for(c.relay, &who.principal))
+        },
+        // AI-1 6.6: the kept personal-access audit records, for the Admin Console's Usage
+        "/v1/admin/ai/audit" => |c: &mut Ctx| {
+            let who = c.who(false)?;
+            let session = c.q("session", "");
+            c.relay.hub.check_admin(&session, &who)?;
+            let since = m::number(Some(&Value::from(c.q("since", "0"))), "since")?.trunc() as i64;
+            let cursor = c.q("cursor", "");
+            c.relay.hub.ai_audit_list(&c.q("org", ""), since, Some(cursor.as_str()))
+        },
+        // AC-2a 5.7 (F13): whether this relay runs its own console and which Lucid Admin Console manages it
+        "/v1/admin/console/where" => |c: &mut Ctx| {
+            let who = c.who(false)?;
+            let session = c.q("session", "");
+            c.relay.hub.check_admin(&session, &who)?;
+            Ok(crate::console_meet::console_where(c.relay))
+        },
+        // AC-2a 3.9 (F20): the caller's first-roster entries, for the Hub app to endorse
+        "/v1/admin/console/fleet-bootstrap" => |c: &mut Ctx| {
+            let who = c.who(false)?;
+            let session = c.q("session", "");
+            // AC-2a 3.9: the Meeting Hub endorsement routes are relay admins' (check_admin), as on the reference relay
+            c.relay.hub.check_admin(&session, &who)?;
+            crate::console_meet::fleet_bootstrap(c.relay, &who)
+        },
         "/v1/whoami" => whoami,
         "/v1/events" => events,
         "/v1/inbox" => inbox,
+        // NT-1 section 4.3: the iPhone's background read-mark fetch (own device, no session)
+        "/v1/notify/reads" => |c: &mut Ctx| {
+            let who = c.who(false)?;
+            c.relay.hub.notify_reads(&who)
+        },
         "/v1/dm/history" => dm_history,
+        // PH-1 revision 2 (contract section 10.3): the caller's text threads and a thread's messages
+        "/v1/sms/threads" => |c: &mut Ctx| {
+            let who = c.who(false)?;
+            let session = c.q("session", "");
+            c.gate(&who, None, "", &session)?;
+            c.relay.hub.sms_threads(&session, &who)
+        },
+        "/v1/sms/history" => |c: &mut Ctx| {
+            let who = c.who(false)?;
+            let session = c.q("session", "");
+            c.gate(&who, None, "", &session)?;
+            c.relay.hub.sms_history(&session, &who, &c.q("number", ""), &c.q("after", "0"), &c.q("limit", "50"))
+        },
         "/v1/channels" => |c: &mut Ctx| {
             let who = c.who(false)?;
             let session = c.q("session", "");
@@ -55,6 +112,13 @@ fn get_route(path: &str) -> Option<Route> {
         },
         "/v1/room/history" => room_history,
         "/v1/room/captions" => room_captions,
+        // SC-1c 9.5: a call's record (`rec:` rows) for its participants and their archives
+        "/v1/calls/record" => |c: &mut Ctx| {
+            let who = c.who(false)?;
+            let session = c.q("session", "");
+            c.gate(&who, None, "", &session)?;
+            c.relay.hub.onr_calls_record(&who, &session, &c.q("call", ""), &c.q("after", "0"), &c.q("limit", "500"))
+        },
         // parity wave A
         "/v1/prefs" => |c: &mut Ctx| {
             let who = c.who(false)?;
@@ -108,11 +172,31 @@ fn get_route(path: &str) -> Option<Route> {
             let who = c.who(false)?;
             c.relay.hub.admin_organizations(&c.q("session", ""), &who)
         },
+        // contact cards (meet_contact.rs): people's titles and departments
+        "/v1/admin/profiles" => |c: &mut Ctx| {
+            let who = c.who(false)?;
+            c.relay.hub.admin_profiles(&c.q("session", ""), &who)
+        },
+        // profile photos (meet_photos.rs): a person's current photo by its digest, for any device of the relay
+        "/v1/people/photo" => |c: &mut Ctx| {
+            let who = c.who(false)?;
+            c.gate(&who, None, "", "")?;
+            let (headers, body) = c.relay.hub.people_photo(&c.q("sha256", ""))?;
+            c.raw = Some(m::Raw::Bytes(headers, body));
+            Ok(Obj::new())
+        },
         "/v1/version" => |c: &mut Ctx| {
             let who = c.who(false)?;
             c.relay.version(&c.q("session", ""), &who)
         },
-        "/healthz" => |_: &mut Ctx| Ok(obj([("ok", Value::Bool(true))])),
+        "/healthz" => |c: &mut Ctx| Ok(c.relay.hub.health()),
+        // MR-1 1.4: the held root-signed relay directory (a client certificate, any license state)
+        "/v1/relays" => |c: &mut Ctx| {
+            c.who(false)?;
+            let dir = &c.relay.settings.state_dir;
+            let answer = if dir.is_empty() { serde_json::json!({"ok": true, "directory": null}) } else { crate::meet_relays::get(std::path::Path::new(dir)) };
+            Ok(answer.as_object().cloned().unwrap_or_default())
+        },
         // wave3:files
         "/v1/files/get" => files_get,
         "/v1/files/list" => |c: &mut Ctx| {
@@ -136,6 +220,16 @@ fn get_route(path: &str) -> Option<Route> {
         },
         // wave3:large-calls
         "/v1/crl" => crl,
+        // TB-1 3.1: the trust bundle (any device certificate, seeds included; every JSON answer is no-store)
+        "/v1/ca/intermediates" => |c: &mut Ctx| {
+            c.who(true)?;
+            Ok(c.relay.hub.trust_intermediates(&c.relay.settings.client_ca))
+        },
+        // TB-1 3.4: the signing certificate rotation and the devices not ready for it
+        "/v1/admin/trust" => |c: &mut Ctx| {
+            let who = c.who(false)?;
+            c.relay.hub.admin_trust(&c.q("session", ""), &who, &c.relay.settings.client_ca)
+        },
         // wave3:guests
         "/v1/lobby" => |c: &mut Ctx| {
             let who = c.who(false)?;
@@ -191,6 +285,33 @@ fn get_route(path: &str) -> Option<Route> {
             c.who(false)?;
             c.relay.hub.pc_policy_get(&c.q("org", ""), &c.q("sha256", ""))
         },
+        // AI-1 2: org AI maps, only to people the org's current policy covers and its ai app
+        "/v1/org/ai" => |c: &mut Ctx| {
+            let who = c.who(false)?;
+            c.relay.hub.pc_ai_get_for(&who, &c.q("org", ""), &c.q("sha256", ""))
+        },
+        // AI-1 6.4 and 7.6: who may use org AI, and AI history
+        "/v1/ai/allowed" => |c: &mut Ctx| {
+            let who = c.who(false)?;
+            c.relay.hub.ai_allowed(&who, &c.q("principal", ""), c.q("groups", "") == "1")
+        },
+        // AI-1 revision 6 R6.5: the gateway takes sealed requests (ai_sealed_relay.rs)
+        "/v1/ai/sealed/next" => crate::ai_sealed_relay::next,
+        "/v1/ai/history" => |c: &mut Ctx| {
+            let who = c.who(false)?;
+            let limit = ai::HISTORY_LIMIT.to_string();
+            c.relay.hub.ai_history_get(&c.q("session", ""), &who, &c.q("cid", ""), &c.q("after", "0"), &c.q("limit", &limit))
+        },
+        // SD-1 13.5: org storage maps, only to people the org's current policy covers
+        "/v1/org/storage" => |c: &mut Ctx| {
+            let who = c.who(false)?;
+            c.relay.hub.sd_storage_get(&who, &c.q("org", ""), &c.q("sha256", ""))
+        },
+        // ID-1: the signed proposals for that org's admins
+        "/v1/org/proposals" => |c: &mut Ctx| {
+            let who = c.who(false)?;
+            c.relay.hub.pc_proposals_get(&c.q("session", ""), &who, &c.q("org", ""))
+        },
         "/v1/apps" => |c: &mut Ctx| {
             let who = c.who(false)?;
             let session = c.q("session", "");
@@ -200,6 +321,12 @@ fn get_route(path: &str) -> Option<Route> {
         "/v1/apps/icon" => |c: &mut Ctx| {
             c.who(false)?;
             let (headers, body) = c.relay.hub.pc_icon_get(&c.q("sha256", ""))?;
+            c.raw = Some(m::Raw::Bytes(headers, body));
+            Ok(Obj::new())
+        },
+        "/v1/org/background" => |c: &mut Ctx| {
+            c.who(false)?;
+            let (headers, body) = c.relay.hub.pc_background_get(&c.q("sha256", ""))?;
             c.raw = Some(m::Raw::Bytes(headers, body));
             Ok(Obj::new())
         },
@@ -214,6 +341,15 @@ fn get_route(path: &str) -> Option<Route> {
         "/v1/sso/asks" => |c: &mut Ctx| {
             let who = c.who(false)?;
             c.relay.hub.pc_sso_asks(&c.q("session", ""), &who)
+        },
+        // IC-1 5.2 and 5.6: the console reads the directory snapshot and the merge results
+        "/v1/admin/merge/directory" => |c: &mut Ctx| {
+            let who = c.who(false)?;
+            crate::meet_merge::get_directory(c.relay, &c.q("session", ""), &who, &c.q("org", ""), &c.q("provider", ""), &c.q("page", "1"))
+        },
+        "/v1/admin/merge/results" => |c: &mut Ctx| {
+            let who = c.who(false)?;
+            crate::meet_merge::get_results(c.relay, &c.q("session", ""), &who, &c.q("org", ""))
         },
         "/v1/docs/history" => |c: &mut Ctx| {
             let who = c.who(false)?;
@@ -236,25 +372,78 @@ fn get_route(path: &str) -> Option<Route> {
 
 fn post_route(path: &str) -> Option<Route> {
     let route: Route = match path {
+        // SE-1 (meet_support.rs): a person files a support ticket for the org's Admin Console
+        "/v1/support/tickets" => |c: &mut Ctx| {
+            let (who, b) = (c.who(false)?, c.body_max(SUPPORT_TICKET_BODY_MAX)?);
+            crate::meet_support::device_file(c.relay, &who, &b)
+        },
         "/v1/join" => join,
         "/v1/signal" => signal,
         "/v1/link" => link,
         "/v1/chat" => chat,
+        // SC-1c 8.1: what devices held while the relay was unreachable (16 MiB)
+        "/v1/chat/ownnet/upload" => |c: &mut Ctx| {
+            let (who, b, session) = session_gate_max(c, OWNNET_BODY_MAX)?;
+            c.relay.hub.onr_upload(&who, &session, &b)
+        },
+        // SC-1c 10.10: a bridge member's events from a side room into the main room
+        "/v1/ownnet/bridge" => |c: &mut Ctx| {
+            let (who, b, _) = peer_gate(c)?;
+            c.relay.hub.onc_bridge(&who, &b)
+        },
         "/v1/chat/edit" => |c: &mut Ctx| chat_change(c, false),
         "/v1/chat/delete" => |c: &mut Ctx| chat_change(c, true),
         "/v1/typing" => typing,
         "/v1/stage" => stage,
         "/v1/status" => status,
+        "/v1/activity" => |c: &mut Ctx| {
+            let (who, b, session) = session_gate(c)?;
+            c.relay.hub.activity(&session, &who, b.get("active"))
+        },
+        // API-1 revision 8 2.1: the person's own calendar busy time (the Hub's calendar sync)
+        "/v1/presence/calendar" => |c: &mut Ctx| {
+            let (who, b, session) = session_gate(c)?;
+            c.relay.hub.presence_calendar(&session, &who, b.get("blocks"))
+        },
+        // API-1 revision 8 2.2: the person's out of office
+        "/v1/ooo" => |c: &mut Ctx| {
+            let (who, b, session) = session_gate(c)?;
+            c.relay.hub.presence_ooo(&session, &who, &b)
+        },
         "/v1/admin/organizations" => |c: &mut Ctx| {
             let (who, b) = (c.who(false)?, c.body()?);
             c.relay.hub.admin_set_organization(&pj::s(&b, "session"), &who, b.get("principal"), b.get("id"), b.get("label"), b.get("remove"))
         },
+        // contact cards (meet_contact.rs): an organization's switch and a person's title and department
+        "/v1/admin/organizations/settings" => |c: &mut Ctx| {
+            let (who, b) = (c.who(false)?, c.body()?);
+            c.relay.hub.admin_org_settings(&pj::s(&b, "session"), &who, b.get("org"), b.get("contact_card"))
+        },
+        "/v1/admin/profile" => |c: &mut Ctx| {
+            let (who, b) = (c.who(false)?, c.body()?);
+            c.relay.hub.admin_set_profile(&pj::s(&b, "session"), &who, b.get("principal"), b.get("title"), b.get("department"), b.get("remove"))
+        },
+        // profile photos (meet_photos.rs): the caller's own, and an admin taking one away
+        "/v1/profile/photo" => |c: &mut Ctx| {
+            let (who, b, session) = session_gate_max(c, photos::BODY_MAX)?;
+            c.relay.hub.profile_photo(&session, &who, b.get("jpeg"), b.get("remove"))
+        },
+        "/v1/admin/profile/photo" => |c: &mut Ctx| {
+            let (who, b) = (c.who(false)?, c.body()?);
+            c.relay.hub.admin_remove_photo(&pj::s(&b, "session"), &who, b.get("principal"), b.get("remove"))
+        },
+        "/v1/relays" => relays_post,
         "/v1/caption" => caption,
         "/v1/captions" => captions,
         "/v1/room/options" => room_options,
         "/v1/leave" => leave,
         "/v1/ice" => ice,
         "/v1/hello" => hello,
+        // TB-1 3.2: the intermediates a device holds (any non-seed device certificate)
+        "/v1/ca/held" => |c: &mut Ctx| {
+            let (who, b) = (c.who(false)?, c.body()?);
+            c.relay.hub.trust_held(&who, b.get("held"))
+        },
         "/v1/bye" => bye,
         "/v1/dm" => dm,
         "/v1/dm/read" => dm_read,
@@ -301,11 +490,11 @@ fn post_route(path: &str) -> Option<Route> {
         },
         "/v1/meetings" => |c: &mut Ctx| {
             let (who, b, session) = session_gate(c)?;
-            c.relay.hub.meeting_create(&session, &who, b.get("title"), b.get("start"), b.get("end"), b.get("attendees"), b.get("description"), b.get("recurrence"), b.get("tz"), b.get("cohosts"))
+            c.relay.hub.meeting_create(&session, &who, b.get("title"), b.get("start"), b.get("end"), b.get("attendees"), b.get("description"), b.get("recurrence"), b.get("tz"), b.get("cohosts"), b.get("phone"))
         },
         "/v1/meetings/update" => |c: &mut Ctx| {
             let (who, b, session) = session_gate(c)?;
-            let changes: Obj = ["title", "start", "end", "attendees", "description", "recurrence", "tz", "cohosts"].iter().filter_map(|k| b.get(*k).map(|v| (k.to_string(), v.clone()))).collect();
+            let changes: Obj = ["title", "start", "end", "attendees", "description", "recurrence", "tz", "cohosts", "phone"].iter().filter_map(|k| b.get(*k).map(|v| (k.to_string(), v.clone()))).collect();
             c.relay.hub.meeting_update(&session, &who, b.get("id"), &changes)
         },
         "/v1/meetings/cancel" => |c: &mut Ctx| {
@@ -317,6 +506,27 @@ fn post_route(path: &str) -> Option<Route> {
             c.relay.hub.meeting_rsvp(&session, &who, b.get("id"), b.get("response"))
         },
         "/v1/invite" => invite,
+        // PH-1 section 5.2: call a phone number from the caller's line (404 without `phone` in relay.json)
+        "/v1/phone/call" => |c: &mut Ctx| {
+            let (who, b, session) = session_gate(c)?;
+            c.relay.hub.phone_call(&session, &who, b.get("to"), b.get("room"))
+        },
+        // PH-1 revision 2 (contract section 10.3): a text from the caller's line, and a text thread's read mark
+        "/v1/sms" => |c: &mut Ctx| {
+            let (who, b, session) = session_gate(c)?;
+            c.relay.hub.sms_send(&session, &who, b.get("to"), b.get("text"))
+        },
+        "/v1/sms/read" => |c: &mut Ctx| {
+            let (who, b, session) = session_gate(c)?;
+            c.relay.hub.sms_read(&session, &who, b.get("number"), b.get("ts"))
+        },
+        // NT-1 section 3.5: the caller's own device declines one of their invitations
+        "/v1/invite/settle" => |c: &mut Ctx| {
+            let who = c.who(false)?;
+            c.relay.hub.nt_own_device(&who)?;
+            let (who, b, session) = session_gate(c)?;
+            c.relay.hub.invite_settle(&session, &who, b.get("id"), b.get("how"))
+        },
         // parity wave A
         "/v1/prefs" => |c: &mut Ctx| {
             let (who, b, session) = session_gate_max(c, parity::PREFS_BODY_MAX)?;
@@ -330,10 +540,10 @@ fn post_route(path: &str) -> Option<Route> {
             let (who, b, session) = session_gate(c)?;
             c.relay.hub.emoji_delete(&session, &who, b.get("name"))
         },
-        // parity wave B: iPhone push (bound to the calling device; no session needed)
+        // parity wave B and NT-1 section 3.2: iPhone push (bound to the calling device; no session needed)
         "/v1/push/register" => |c: &mut Ctx| {
             let (who, b) = (c.who(false)?, c.body()?);
-            c.relay.hub.push_register(&who, b.get("token"), b.get("env"))
+            c.relay.hub.push_register(&who, &b)
         },
         "/v1/push/unregister" => |c: &mut Ctx| {
             let who = c.who(false)?;
@@ -372,15 +582,51 @@ fn post_route(path: &str) -> Option<Route> {
         },
         "/v1/admin/approve" => |c: &mut Ctx| {
             let (who, b) = (c.who(false)?, c.body()?);
-            c.relay.hub.admin_approve(&pj::s(&b, "session"), &who, &pj::s(&b, "kind"), &pj::s(&b, "id"), &pj::s(&b, "csr_sha256"), &pj::s(&b, "decision"), b.get("reason"), b.get("proof"), b.get("ts"))
+            let link = console_request(c, &who, &b)?;
+            let answer = c.relay.hub.admin_approve(&pj::s(&b, "session"), &who, &pj::s(&b, "kind"), &pj::s(&b, "id"), &pj::s(&b, "csr_sha256"), &pj::s(&b, "decision"), b.get("reason"), b.get("proof"), b.get("ts"))?;
+            let target = obj([("kind", Value::from(pj::s(&b, "kind"))), ("id", Value::from(pj::s(&b, "id"))), ("csr_sha256", Value::from(pj::s(&b, "csr_sha256").to_lowercase()))]);
+            c.relay.hub.console_observed("meet.approve", &target, &who.principal, link.as_deref());
+            Ok(answer)
         },
         "/v1/admin/invite" => |c: &mut Ctx| {
             let (who, b) = (c.who(false)?, c.body()?);
-            c.relay.hub.admin_invite(&pj::s(&b, "session"), &who, b.get("name"), b.get("email"), b.get("days"), b.get("seed_csr_pem"), b.get("proof"), b.get("ts"))
+            let link = console_request(c, &who, &b)?;
+            let answer = c.relay.hub.admin_invite(&pj::s(&b, "session"), &who, b.get("name"), b.get("email"), b.get("days"), b.get("seed_csr_pem"), b.get("proof"), b.get("ts"))?;
+            let target = obj([("email", Value::from(pj::s(&b, "email").trim().to_lowercase()))]);
+            c.relay.hub.console_observed("meet.invite", &target, &who.principal, link.as_deref());
+            Ok(answer)
         },
         "/v1/admin/revoke" => |c: &mut Ctx| {
             let (who, b) = (c.who(false)?, c.body()?);
-            c.relay.admin_revoke(&pj::s(&b, "session"), &who, b.get("principal"), b.get("device"), b.get("proof"), b.get("ts"))
+            let link = console_request(c, &who, &b)?;
+            let answer = c.relay.admin_revoke(&pj::s(&b, "session"), &who, b.get("principal"), b.get("device"), b.get("proof"), b.get("ts"))?;
+            let target = obj([("principal", Value::from(crate::meet::principal(b.get("principal")))), ("device", Value::from(pj::s(&b, "device")))]);
+            c.relay.hub.console_observed("meet.revoke", &target, &who.principal, link.as_deref());
+            Ok(answer)
+        },
+        // AC-1 4.10: a sign-in link for the calling admin's own principal, and declining a request
+        "/v1/admin/console/invite" => |c: &mut Ctx| {
+            let (who, b) = (c.who(false)?, c.body()?);
+            c.relay.hub.check_admin(&pj::s(&b, "session"), &who)?;
+            crate::console_meet::device_invite(c.relay, &who)
+        },
+        // AC-2a 3.9 (F20): a device endorsement of a first-roster key; the device certificate's checks are the TLS
+        // layer's and `who`'s, the session is checked here, the 3.9 rules are fleet_trust's
+        "/v1/admin/console/fleet-endorse" => |c: &mut Ctx| {
+            let (who, b) = (c.who(false)?, c.body()?);
+            c.relay.hub.check_admin(&pj::s(&b, "session"), &who)?;
+            crate::console_meet::fleet_endorse(c.relay, &who, &b)
+        },
+        "/v1/admin/console/requests/decline" => |c: &mut Ctx| {
+            let (who, b) = (c.who(false)?, c.body()?);
+            c.relay.hub.check_admin(&pj::s(&b, "session"), &who)?;
+            crate::console_meet::decline(c.relay, &who.principal, b.get("id"), b.get("reason"))
+        },
+        // AI-1 9 and API-1 2.3: an admin's device answers a console AI or API signing request
+        "/v1/admin/console/requests/sign" => |c: &mut Ctx| {
+            let (who, b) = (c.who(false)?, c.body_max(pc::API_MAP_BODY_MAX)?);
+            c.relay.hub.check_admin(&pj::s(&b, "session"), &who)?;
+            crate::console_meet::request_signed(c.relay, &who, b.get("id"), b.get("sig"), b.get("signed"))
         },
         "/v1/admin/signer" => |c: &mut Ctx| {
             let (who, b) = (c.who(false)?, c.body()?);
@@ -397,6 +643,10 @@ fn post_route(path: &str) -> Option<Route> {
         // wave3:files
         "/v1/files/start" => |c: &mut Ctx| {
             let (who, b) = conversation_gate(c)?;
+            // SC-1c 8.4: a stream of an uploaded own-network item
+            if b.contains_key("ownnet") {
+                return c.relay.hub.files_start_ownnet(&who, opt(&b, "session"), b.get("size"), b.get("e2ee"), b.get("ownnet"));
+            }
             c.relay.hub.files_start(&who, &pj::s(&b, "scope"), b.get("name"), b.get("size"), b.get("type"), opt(&b, "peer"), opt(&b, "session"), opt(&b, "with"), opt(&b, "channel"), b.get("e2ee"), b.get("clip"))
         },
         "/v1/files/chunk" => files_chunk,
@@ -561,9 +811,80 @@ fn post_route(path: &str) -> Option<Route> {
             let (who, b) = (c.who(false)?, c.body_max(pc::POLICY_BODY_MAX)?);
             c.relay.pc_sign_policy(&pj::s(&b, "session"), &who, b.get("policy"), b.get("proof"), b.get("ts"))
         },
+        // AI-1 2: org AI maps (a relay admin uploads; an org admin's device signs through the signer)
+        "/v1/org/ai" => |c: &mut Ctx| {
+            let (who, b) = (c.who(false)?, c.body_max(pc::AI_MAP_BODY_MAX)?);
+            c.relay.hub.pc_ai_upload(&pj::s(&b, "session"), &who, b.get("signed"))
+        },
+        // API-1 2.4: org api maps (the uploaders of POST /v1/org/policy: a relay admin)
+        "/v1/org/api" => |c: &mut Ctx| {
+            let (who, b) = (c.who(false)?, c.body_max(pc::API_MAP_BODY_MAX)?);
+            c.relay.hub.pc_api_upload(&pj::s(&b, "session"), &who, b.get("signed"))
+        },
+        // API-1 2.3 (slice 1a6): an org admin's device signs the api map of a console `meet.api.sign` request
+        "/v1/org/api/sign" => |c: &mut Ctx| {
+            let (who, b) = (c.who(false)?, c.body_max(pc::API_MAP_BODY_MAX)?);
+            c.relay.pc_sign_api(&pj::s(&b, "session"), &who, b.get("map"), b.get("proof"), b.get("ts"))
+        },
+        "/v1/org/ai/sign" => |c: &mut Ctx| {
+            let (who, b) = (c.who(false)?, c.body_max(pc::AI_MAP_BODY_MAX)?);
+            c.relay.pc_sign_ai(&pj::s(&b, "session"), &who, b.get("map"), b.get("proof"), b.get("ts"))
+        },
+        // AI-1 6.4, 6.6 and 7.6
+        "/v1/sso/c/ai-groups" => |c: &mut Ctx| {
+            let (who, b) = (c.who(false)?, c.body()?);
+            c.relay.hub.ai_groups_post(&who, &b)
+        },
+        // API-1 revision 5 4.3: SSO-signed person records
+        "/v1/sso/c/persons" => |c: &mut Ctx| {
+            let (who, b) = (c.who(false)?, c.body_max(crate::api_subject::BODY_MAX)?);
+            crate::api_subject::persons_post(&c.relay.hub, &who, &b)
+        },
+        // API-1 revision 4 13.1: the SSO service's directory status, for the console's `directory/status`
+        "/v1/sso/c/directory-status" => |c: &mut Ctx| {
+            let (who, b) = (c.who(false)?, c.body_max(crate::api_sso_status::BODY_MAX)?);
+            crate::api_sso_status::post(c.relay, &who, &b)
+        },
+        "/v1/ai/audit" => |c: &mut Ctx| {
+            let (who, b) = (c.who(false)?, c.body()?);
+            c.relay.hub.ai_audit_post(&who, &b)
+        },
+        // AI-1 revision 6 R6.5: a device's sealed request, held until the gateway answers it (ai_sealed_relay.rs)
+        "/v1/ai/sealed" => crate::ai_sealed_relay::ask,
+        "/v1/ai/sealed/answer" => crate::ai_sealed_relay::answer,
+        "/v1/ai/history" => |c: &mut Ctx| {
+            let (who, b) = (c.who(false)?, c.body_max(ce::BODY_MAX)?);
+            c.relay.hub.ai_history_post(&pj::s(&b, "session"), &who, b.get("id"), b.get("enc"))
+        },
+        "/v1/ai/history/delete" => |c: &mut Ctx| {
+            let (who, b) = (c.who(false)?, c.body_max(ce::BODY_MAX)?);
+            c.relay.hub.ai_history_delete(&pj::s(&b, "session"), &who, b.get("id"), b.get("event"), b.get("enc"))
+        },
+        // SD-1 13.5: org storage maps (a relay admin uploads; an org admin's device signs through the signer)
+        "/v1/org/storage" => |c: &mut Ctx| {
+            let (who, b) = (c.who(false)?, c.body_max(pc::MAP_BODY_MAX)?);
+            c.relay.hub.sd_storage_upload(&pj::s(&b, "session"), &who, b.get("signed"))
+        },
+        "/v1/org/storage/sign" => |c: &mut Ctx| {
+            let (who, b) = (c.who(false)?, c.body_max(pc::MAP_BODY_MAX)?);
+            c.relay.sd_sign_storage(&pj::s(&b, "session"), &who, b.get("map"), b.get("proof"), b.get("ts"))
+        },
+        // SC-1d (SC-1 2.4): the capacity policy (a relay admin uploads; an org admin's device signs through the signer)
+        "/v1/org/capacity" => |c: &mut Ctx| {
+            let (who, b) = (c.who(false)?, c.body_max(pc::MAP_BODY_MAX)?);
+            c.relay.hub.cp_upload(&pj::s(&b, "session"), &who, b.get("signed"))
+        },
+        "/v1/org/capacity/sign" => |c: &mut Ctx| {
+            let (who, b) = (c.who(false)?, c.body_max(pc::MAP_BODY_MAX)?);
+            c.relay.cp_sign(&pj::s(&b, "session"), &who, b.get("policy"), b.get("proof"), b.get("ts"))
+        },
         "/v1/apps/icon" => |c: &mut Ctx| {
             let (who, b) = (c.who(false)?, c.body_max(pc::ICON_MAX * 2)?);
             c.relay.hub.pc_icon_put(&pj::s(&b, "session"), &who, b.get("png"))
+        },
+        "/v1/org/background" => |c: &mut Ctx| {
+            let (who, b) = (c.who(false)?, c.body_max(pc::BACKGROUND_BODY_MAX)?);
+            c.relay.hub.pc_background_put(&pj::s(&b, "session"), &who, b.get("jpeg"))
         },
         // app and archive certificates
         "/v1/apps/c/hello" => |c: &mut Ctx| {
@@ -597,7 +918,32 @@ fn post_route(path: &str) -> Option<Route> {
         "/v1/sso/c/hello" => |c: &mut Ctx| {
             let (who, b) = (c.who(false)?, c.body()?);
             let minimums = c.relay.minimums(&c.relay.release());
-            c.relay.hub.pc_sso_hello(&who, b.get("asks"), minimums)
+            let mut out = c.relay.hub.pc_sso_hello(&who, b.get("asks"), minimums)?;
+            // IC-1 5.6: the queued admin merge requests of providers registered to this service, each once
+            out.insert("merges".into(), crate::meet_merge::hand_requests(c.relay, &who));
+            Ok(out)
+        },
+        // IC-1 5.2 and 5.6
+        "/v1/sso/c/merge-directory" => |c: &mut Ctx| {
+            let (who, b) = (c.who(false)?, c.body_max(crate::meet_merge::DIRECTORY_BODY_MAX)?);
+            crate::meet_merge::post_directory(c.relay, &who, &b)
+        },
+        "/v1/sso/c/merge-result" => |c: &mut Ctx| {
+            let (who, b) = (c.who(false)?, c.body_max(crate::meet_merge::RESULT_BODY_MAX)?);
+            crate::meet_merge::post_result(c.relay, &who, &b)
+        },
+        "/v1/admin/merge/request" => |c: &mut Ctx| {
+            let (who, b) = (c.who(false)?, c.body_max(crate::meet_merge::REQUEST_BODY_MAX)?);
+            crate::meet_merge::post_request(c.relay, &who, &b)
+        },
+        // IC-1 3.8 and 8.2: forwarded to the signer with the admin device's certificate
+        "/v1/admin/unbind" => |c: &mut Ctx| {
+            let (who, b) = (c.who(false)?, c.body()?);
+            c.relay.ic_unbind(&pj::s(&b, "session"), &who, &b)
+        },
+        "/v1/admin/account-set" => |c: &mut Ctx| {
+            let (who, b) = (c.who(false)?, c.body_max(crate::meet_merge::REQUEST_BODY_MAX)?);
+            c.relay.ic_account_set(&pj::s(&b, "session"), &who, &b)
         },
         "/v1/sso/c/sign" => |c: &mut Ctx| {
             let (who, b) = (c.who(false)?, c.body()?);
@@ -614,6 +960,53 @@ fn post_route(path: &str) -> Option<Route> {
         "/v1/sso/c/pending-add" => |c: &mut Ctx| {
             let (who, b) = (c.who(false)?, c.body()?);
             c.relay.hub.pc_sso_pending_add(&who, b.get("principal"), b.get("cid"), b.get("idp"), b.get("group"))
+        },
+        // ID-1 (contract section 8)
+        "/v1/sso/c/propose" => |c: &mut Ctx| {
+            let (who, b) = (c.who(false)?, c.body_max(pc::PROPOSAL_BODY_MAX)?);
+            if who.kind != "sso" {
+                return m::forbidden(pc::SSO_ONLY);
+            }
+            let chain_pem = c.relay.pc_chain_pem(&who);
+            c.relay.hub.pc_sso_propose(&who, b.get("proposal"), b.get("sig"), &chain_pem)
+        },
+        "/v1/sso/c/suspend" => |c: &mut Ctx| {
+            let (who, b) = (c.who(false)?, c.body()?);
+            c.relay.pc_sso_suspend(&who, &b, false)
+        },
+        "/v1/sso/c/unsuspend" => |c: &mut Ctx| {
+            let (who, b) = (c.who(false)?, c.body()?);
+            c.relay.pc_sso_suspend(&who, &b, true)
+        },
+        // API-1 revision 4 6.3: the relay decides and audits every SCIM request of the org's SSO service
+        "/v1/sso/c/api-check" => |c: &mut Ctx| {
+            let (who, b) = (c.who(false)?, c.body_max(crate::api_scim::BODY_MAX)?);
+            crate::api_scim::api_check(c.relay, &who, &b)
+        },
+        "/v1/sso/c/status" => |c: &mut Ctx| {
+            let (who, b) = (c.who(false)?, c.body_max(pc::STATUS_BODY_MAX)?);
+            c.relay.hub.pc_sso_status(&who, &b)
+        },
+        // contact cards (meet_contact.rs): titles and departments from the organization's identity provider
+        "/v1/sso/c/profiles" => |c: &mut Ctx| {
+            let (who, b) = (c.who(false)?, c.body_max(crate::meet_hub::contact::BODY_MAX)?);
+            c.relay.hub.sso_profiles(&who, b.get("org"), b.get("people"))
+        },
+        "/v1/org/proposals/dismiss" => |c: &mut Ctx| {
+            let (who, b) = (c.who(false)?, c.body()?);
+            c.relay.hub.pc_proposal_dismiss(&pj::s(&b, "session"), &who, b.get("org"), b.get("id"))
+        },
+        "/v1/org/proposals/read-again" => |c: &mut Ctx| {
+            let (who, b) = (c.who(false)?, c.body()?);
+            c.relay.hub.pc_proposal_read_again(&pj::s(&b, "session"), &who, b.get("org"), b.get("provider"))
+        },
+        "/v1/org/policy/lower" => |c: &mut Ctx| {
+            let (who, b) = (c.who(false)?, c.body_max(pc::POLICY_BODY_MAX)?);
+            c.relay.pc_lower_policy(&pj::s(&b, "session"), &who, &b)
+        },
+        "/v1/org/policy/lower/cancel" => |c: &mut Ctx| {
+            let (who, b) = (c.who(false)?, c.body()?);
+            c.relay.pc_cancel_lowering(&pj::s(&b, "session"), &who, &b)
         },
         // canvases and lists
         "/v1/docs/post" => |c: &mut Ctx| {
@@ -636,18 +1029,77 @@ fn post_route(path: &str) -> Option<Route> {
     Some(route)
 }
 
+/// Whether the main port has this route (the gate table's test, meet_license.rs).
+#[cfg(test)]
+pub fn has_route(method: &str, path: &str) -> bool {
+    if method == "GET" {
+        get_route(path).is_some()
+    } else {
+        post_route(path).is_some()
+    }
+}
+
 /// do_GET / do_POST: 404 `unknown path`, else the route's answer through Handler._run. None when the client went
 /// away.
 pub fn dispatch(ctx: &mut Ctx, method: &str) -> Option<(u16, Obj)> {
-    if let Some(refused) = confined(ctx, method) {
+    // MR-1 2.3: the cluster routes exist for the pinned peer certificate only (a relay certificate, so before the
+    // refusal of relay certificates below)
+    if let Some(answer) = cluster_route(ctx, method) {
+        return answer;
+    }
+    // the web port's own allow-list ran first (it has no client certificate); its session still answers to the
+    // console's blocks and ID-1 pauses
+    let refused = match &ctx.web {
+        None => confined(ctx, method),
+        Some(who) => ctx.relay.hub.wa_refused(who),
+    };
+    if let Some(refused) = refused {
         return run(ctx, Ok(Err(refused)));
     }
     let route = if method == "GET" { get_route(&ctx.path) } else { post_route(&ctx.path) };
     let Some(route) = route else {
         return Some((404, obj([("error", Value::from("unknown path"))])));
     };
+    // MR-1 2.4: a standby or fenced node answers 503 on every route but /healthz, GET /v1/relays and GET /v1/crl; on
+    // the active a write is counted until it is answered, so a handover can wait for it
+    let _admitted = match ctx.relay.hub.cluster().cloned().map(|c| c.admit(method, &ctx.path)) {
+        Some(Err(refused)) => return Some(refused),
+        Some(Ok(admitted)) => admitted,
+        None => None,
+    };
+    // AC-1 2.4 and 4.10 (R42-1): the service gate and the seat refusal, before the route reads anything
+    if let Some(gate) = ctx.relay.hub.gate() {
+        if let Err(refused) = gate.admits(method, &ctx.path, gate_who(ctx.web.as_ref(), ctx.der).as_ref()) {
+            return run(ctx, Ok(Err(refused)));
+        }
+    }
     let result = std::panic::catch_unwind(AssertUnwindSafe(|| route(ctx)));
     run(ctx, result)
+}
+
+/// Whom the license gate seats: the web port session's identity, else the client certificate's.
+fn gate_who(web: Option<&m::Identity>, der: Option<&[u8]>) -> Option<m::Identity> {
+    web.cloned().or_else(|| m::identity_from_cert(der).ok())
+}
+
+/// MR-1 2.3: `/v1/cluster/*` and the peer's `/healthz` answered by the cluster node (Some), or None to go on.
+fn cluster_route(ctx: &mut Ctx, method: &str) -> Option<Option<(u16, Obj)>> {
+    if ctx.web.is_some() {
+        return None;
+    }
+    let cluster = ctx.relay.hub.cluster()?.clone();
+    Some(match cluster.route(method, &ctx.path, &ctx.query, ctx.der)? {
+        crate::meet_cluster::Answer::Json(status, body) => {
+            ctx.close |= status == 409;
+            Some((status, body))
+        }
+        crate::meet_cluster::Answer::File(file, count) => {
+            let id = ctx.q("path", "");
+            let headers = vec![("Content-Type", "application/octet-stream".to_string()), ("Content-Length", count.to_string()), ("Cache-Control", "no-store".to_string())];
+            ctx.raw = Some(m::Raw::File(m::RawFile { headers, file, offset: 0, count, id, principal: format!("cluster-peer:{}", cluster.cfg.peer.node) }));
+            Some((200, Obj::new()))
+        }
+    })
 }
 
 /// _pcr_confined (PC-1, before any route lookup; the connection closes with the body left unread): a service
@@ -655,6 +1107,10 @@ pub fn dispatch(ctx: &mut Ctx, method: &str) -> Option<(u16, Obj)> {
 /// (the answer says `enclave: true`).
 fn confined(ctx: &Ctx, method: &str) -> Option<m::E> {
     let uris = m::cert_uris(ctx.der);
+    // AC-2b-D 8.4 (R2-L10, D16): a relay or signer client certificate is accepted on no route of the main port
+    if uris.iter().any(|u| u == m::RELAY_URI) {
+        return Some(m::E::Forbidden(m::RELAY_NOT_PERSON.into()));
+    }
     let (kind, mut words) = match pc::cert_kind(&uris) {
         Ok((kind, _)) => {
             let words = pc::service_confined(&kind, method, &ctx.path).to_string();
@@ -669,6 +1125,14 @@ fn confined(ctx: &Ctx, method: &str) -> Option<m::E> {
     if words.is_empty() && s.enclave && (ctx.path.starts_with(bridge::C_PREFIX) || (method == "POST" && pc::ENCLAVE_BRIDGE_ROUTES.contains(&ctx.path.as_str()))) {
         return Some(m::E::Held(pc::ENCLAVE_BRIDGES.into(), obj([("enclave", Value::Bool(true))])));
     }
+    if words.is_empty() && kind == "person" && ctx.pre.as_ref().map_or_else(|| ctx.relay.hub.pc_pausing(), |p| p.pausing) {
+        // ID-1 (2.11): a suspended principal, or one past its status_stale_at, is refused on every route
+        if let Some(principal) = m::identity_from_cert(ctx.der).ok().map(|w| w.principal) {
+            if let Some(paused) = ctx.relay.hub.pc_paused(&principal) {
+                words = paused;
+            }
+        }
+    }
     if words.is_empty() {
         None
     } else {
@@ -678,18 +1142,14 @@ fn confined(ctx: &Ctx, method: &str) -> Option<m::E> {
 
 // ── GET ──────────────────────────────────────────────────────────────────────────────────────────────────────
 
-fn console(c: &mut Ctx, what: &str) -> R<Obj> {
-    let relay = c.relay.clone();
-    relay.console.gate(&c.address)?;
-    let who = c.who(false)?;
-    relay.console.service(&who)?;
-    let q = |name: &str, default: &str| c.q(name, default);
-    match what {
-        "summary" => Ok(relay.console.summary(&relay)),
-        "links" => Ok(relay.console.links_view(&relay, &q("room", ""))),
-        "logs" => relay.console.logs(&q("since", "0"), &q("level", "info"), &q("q", "")),
-        "servers" => Ok(relay.console.servers(&relay)),
-        _ => Ok(relay.console.directory(&relay)),
+/// AC-1 4.10: the optional `console_request` of /v1/admin/approve, revoke and invite, checked after the admin check
+/// and before anything else of the route: absent, or `rq_` and 16 lower-case hex.
+fn console_request(c: &Ctx, who: &crate::meet::Identity, b: &Obj) -> R<Option<String>> {
+    c.relay.hub.check_admin(&pj::s(b, "session"), who)?;
+    match b.get("console_request") {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(id)) if crate::console_meet::request_id_ok(id) => Ok(Some(id.clone())),
+        Some(_) => Err(crate::meet::E::Bad(crate::console_meet::CONSOLE_REQUEST_FIELD.into())),
     }
 }
 
@@ -706,7 +1166,8 @@ fn events(c: &mut Ctx) -> R<Obj> {
     let peer = c.q("peer", "");
     c.gate(&who, None, &peer, "")?;
     let after = m::py_int(&c.q("after", "0"))?;
-    c.relay.hub.events(&peer, &who, after)
+    let polled = c.relay.hub.events_poll(&peer, &who, after)?;
+    Ok(polled_answer(c, polled))
 }
 
 fn inbox(c: &mut Ctx) -> R<Obj> {
@@ -714,7 +1175,28 @@ fn inbox(c: &mut Ctx) -> R<Obj> {
     let session = c.q("session", "");
     c.gate(&who, None, "", &session)?;
     let after = m::py_int(&c.q("after", "0"))?;
-    c.relay.hub.inbox(&session, &who, after, m::POLL_WAIT)
+    // NT-1 section 3.6: `wait` 1 to 25 seconds (the iPhone polls with 10)
+    let wait = push::inbox_wait(&c.q("wait", "25"))?;
+    // SC-1c 6.2: `cpt`, the `t` of the newest checkpoint the device holds (0: none)
+    let cpt = c.q("cpt", "");
+    let cpt = if cpt.is_empty() { None } else { Some(m::py_int(&cpt)?) };
+    let mut polled = c.relay.hub.inbox_poll(&session, &who, after, wait)?;
+    if let Some(cp) = cpt.and_then(|t| c.relay.hub.ont_checkpoint(Some(t))) {
+        polled = polled.with("checkpoint", cp);
+    }
+    Ok(polled_answer(c, polled))
+}
+
+/// SC-1a round 2: a poll's answer written as text from the shared events (the same bytes as its value would be), so
+/// a poll copies none of the events it answers. The web port writes its answers itself (with its own headers).
+fn polled_answer(c: &mut Ctx, polled: crate::meet_hub::Polled) -> Obj {
+    if c.web.is_some() {
+        return polled.value();
+    }
+    let body = polled.text().into_bytes();
+    let headers = vec![("Content-Type", "application/json".to_string()), ("Cache-Control", "no-store".to_string()), ("Content-Length", body.len().to_string())];
+    c.raw = Some(m::Raw::Bytes(headers, body));
+    Obj::new()
 }
 
 fn dm_history(c: &mut Ctx) -> R<Obj> {
@@ -754,7 +1236,7 @@ fn join(c: &mut Ctx) -> R<Obj> {
     let room = m::room_name(b.get("room"))?;
     let late = m::flag(b.get("late_history"), "late_history")?;
     let mut joined = c.relay.hub.join(&room, &who, &c.address, late, Some(&b))?;
-    joined.insert("ice".into(), Value::Object(m::turn_credentials(&c.relay.settings, &c.relay.turn_secret, &who, &c.address)));
+    joined.insert("ice".into(), Value::Object(m::turn_credentials(&c.relay.settings, &c.relay.turn_secret, &who, &c.address, &c.relay.hub.turn_hosts())));
     Ok(joined)
 }
 
@@ -785,7 +1267,7 @@ fn link(c: &mut Ctx) -> R<Obj> {
         return m::bad("stats must be an object or null");
     }
     let get = |k: &str| b.get(k).cloned().unwrap_or(Value::Null);
-    let data = obj([
+    let mut data = obj([
         ("level", get("level")),
         ("reason", get("reason")),
         ("stats", stats),
@@ -794,6 +1276,12 @@ fn link(c: &mut Ctx) -> R<Obj> {
         ("path", get("path")),
         ("proto", get("proto")),
     ]);
+    // SC-1c 10.11: the optional own-network fields, checked by the hub
+    for k in crate::meet_hub::ownnet_calls::LINK_FIELDS {
+        if let Some(v) = b.get(k) {
+            data.insert(k.to_string(), v.clone());
+        }
+    }
     let weak = m::weak(b.get("weak"))?;
     c.relay.hub.link(&peer, &who, &data, weak)?;
     Ok(obj([("ok", Value::Bool(true))]))
@@ -922,7 +1410,7 @@ fn files_send(c: &mut Ctx, file: &Obj, fh: std::fs::File, offset: u64, count: u6
     let name = pj::text_of(file, "name");
     let plain: String = name.chars().map(|ch| if (' '..'\u{7f}').contains(&ch) && ch != '"' && ch != '\\' { ch } else { '_' }).collect();
     let quoted = quote(&name);
-    let id = pj::text_of(&file, "id");
+    let id = pj::text_of(file, "id");
     let field = |k: &str| file.get(k).map(pj::py_str).unwrap_or_default();
     let headers = vec![
         ("Content-Type", "application/octet-stream".to_string()),
@@ -1081,7 +1569,7 @@ fn caption(c: &mut Ctx) -> R<Obj> {
 fn captions(c: &mut Ctx) -> R<Obj> {
     let (who, b) = (c.who(false)?, c.body()?);
     let weak = m::weak(b.get("weak"))?;
-    c.relay.hub.captions(&pj::s(&b, "peer"), &who, b.get("lines"), weak, b.get("sent_ms"))
+    c.relay.hub.captions(&pj::s(&b, "peer"), &who, b.get("lines"), weak, b.get("sent_ms"), b.get("for").filter(|v| !v.is_null()))
 }
 
 /// `{peer, late_history?, catchup?}` (`catchup`: the signed catch-up option of chat encryption, Hub::ce_catchup).
@@ -1105,7 +1593,7 @@ fn leave(c: &mut Ctx) -> R<Obj> {
 fn ice(c: &mut Ctx) -> R<Obj> {
     let (who, _, peer) = peer_gate(c)?;
     c.relay.hub.owned(&peer, &who)?;
-    Ok(m::turn_credentials(&c.relay.settings, &c.relay.turn_secret, &who, &c.address))
+    Ok(m::turn_credentials(&c.relay.settings, &c.relay.turn_secret, &who, &c.address, &c.relay.hub.turn_hosts()))
 }
 
 fn recording(c: &mut Ctx) -> R<Obj> {
@@ -1128,12 +1616,84 @@ fn recording_consent(c: &mut Ctx) -> R<Obj> {
 fn hello(c: &mut Ctx) -> R<Obj> {
     let (who, b) = (c.who(false)?, c.body()?);
     let client = m::client(b.get("client"));
-    let mut reply = c.relay.hub.hello(&who, &c.address, &client)?;
+    let active = crate::meet_hub::parse_active(b.get("active"), Some(true))?;
+    let resume = b.get("resume").and_then(Value::as_str).unwrap_or("");
+    let people_since = b.get("people_since").and_then(Value::as_str).unwrap_or("");
+    let mut hello = c.relay.hub.hello_open(&who, &c.address, &client, active, resume, people_since)?;
+    let reply = &mut hello.reply;
+    // SC-1 3.1 `signin_rate`
+    crate::fleet_probe::counters().signin();
+    // TB-1 3.2: the device is seen (its `held` unchanged), so an app without TB-1 counts as not ready; PH-1 section
+    // 5.3: the hello's `caps` (unknown ones ignored) and the caller's phone line (one take of the hub's lock)
+    c.relay.hub.phone_hello(&who, b.get("caps"), reply);
     if let Some(info) = c.relay.outdated(&who, &client) {
         c.relay.note_outdated(&who, &info);
         reply.insert("update_required".into(), Value::Object(info));
     }
-    Ok(reply)
+    // API-1 3.2: a device whose certificate is in its grace hears when the grace ends
+    if who.in_grace && !who.device.is_empty() {
+        reply.insert("grace".into(), Value::from(pj::iso_utc(who.grace_end)));
+    }
+    // MR-1 2.6: the node that answered and the relay directory it holds (clients fetch a newer one at once)
+    let s = &c.relay.settings;
+    reply.insert("node".into(), s.cluster.as_ref().map_or(Value::Null, |k| Value::from(k.node.clone())));
+    let version = (!s.state_dir.is_empty()).then(|| crate::meet_relays::version(std::path::Path::new(&s.state_dir))).flatten();
+    reply.insert("directory_version".into(), version.map_or(Value::Null, Value::from));
+    // SC-1c 6.2: the relay's current time checkpoint (none while this relay cannot sign one)
+    if let Some(cp) = c.relay.hub.ont_checkpoint(None) {
+        reply.insert("checkpoint".into(), cp);
+    }
+    if c.web.is_some() {
+        // the web port writes its answers itself (with its own headers)
+        return Ok(hello.value());
+    }
+    // SC-1a: the people lists are written as text from the shared snapshot, never copied into values, and only as
+    // many answers' bytes at once as HELLO_BYTES_MAX allows (the permit goes once the answer is written)
+    let permit = crate::meet_hub::hello_permit(hello.size_hint());
+    let body = hello.text().into_bytes();
+    let headers = vec![("Content-Type", "application/json".to_string()), ("Cache-Control", "no-store".to_string()), ("Content-Length", body.len().to_string())];
+    c.raw = Some(m::Raw::Held(headers, body, permit));
+    Ok(Obj::new())
+}
+
+/// MR-1 1.4: `POST /v1/relays` from an admin device: the wire `{directory, sig}` (plus the admin's `session`, when it
+/// names one), checked against the org root and the held directory, then kept as `relays.json`.
+fn relays_post(c: &mut Ctx) -> R<Obj> {
+    let (who, mut b) = (c.who(false)?, c.body_max(m::BODY_MAX + 1024)?);
+    match b.remove("session") {
+        Some(Value::String(session)) if !session.is_empty() => c.relay.hub.check_admin(&session, &who)?,
+        _ if c.relay.hub.is_admin(&who.principal) && !who.device.is_empty() => {}
+        _ => return m::forbidden("only the person who issues certificates can do that"),
+    }
+    let s = &c.relay.settings;
+    if s.state_dir.is_empty() {
+        return Err(m::E::Unavailable("this relay has no state folder".into()));
+    }
+    let dir = std::path::Path::new(&s.state_dir);
+    let own = s.cluster.as_ref().map(|k| k.node.as_str());
+    let wire = Value::Object(b);
+    let now = pj::now() as i64;
+    // the directory is signed by the org root: one of the self-signed certificates in client_ca
+    let roots = crate::meet_cluster::org_roots(&s.client_ca);
+    let mut refused = (403, "sig", "the relay directory is not signed by the organization root".to_string());
+    for root in &roots {
+        match crate::meet_relays::post(dir, root, own, &wire, now) {
+            Ok(answer) => {
+                if let Some(k) = c.relay.hub.cluster() {
+                    k.note_saved();
+                }
+                m::log_info(&format!("relays.directory principal={} version={}", who.principal, answer.get("version").map(Value::to_string).unwrap_or_default()));
+                return Ok(answer.as_object().cloned().unwrap_or_default());
+            }
+            Err(e) if e.1 == "sig" => refused = e,
+            Err(e) => {
+                refused = e;
+                break;
+            }
+        }
+    }
+    m::log_warn(&format!("relays.refused principal={} code={} why={}", who.principal, refused.1, m::kv(&refused.2)));
+    Err(m::E::Coded(refused.0, refused.1, refused.2))
 }
 
 fn bye(c: &mut Ctx) -> R<Obj> {
@@ -1177,7 +1737,7 @@ fn react(c: &mut Ctx) -> R<Obj> {
 
 fn invite(c: &mut Ctx) -> R<Obj> {
     let (who, b, session) = session_gate(c)?;
-    c.relay.hub.invite(&session, &who, b.get("to"), b.get("room"), b.get("host"))
+    c.relay.hub.invite(&session, &who, b.get("to"), b.get("room"), b.get("host"), b.get("video"))
 }
 
 // ── POST: certificates ───────────────────────────────────────────────────────────────────────────────────────
@@ -1199,4 +1759,102 @@ fn admin_renewed(c: &mut Ctx) -> R<Obj> {
 fn enroll(c: &mut Ctx) -> R<Obj> {
     let (who, b) = (c.who(true)?, c.body()?);
     c.relay.hub.enroll(&who, b.get("csr_pem"), b.get("chain"), b.get("proof"), b.get("ts"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_old_console_routes_are_gone_and_the_admin_console_routes_exist() {
+        // AC-1 9.1: /v1/console/* answers the unknown-path 404 now
+        for p in ["/v1/console/summary", "/v1/console/links", "/v1/console/logs", "/v1/console/servers", "/v1/console/directory"] {
+            assert!(get_route(p).is_none() && post_route(p).is_none(), "{p}");
+        }
+        // AC-1 4.10 on the main port
+        assert!(get_route("/v1/admin/console/requests").is_some());
+        assert!(post_route("/v1/admin/console/invite").is_some());
+        assert!(post_route("/v1/admin/console/requests/decline").is_some());
+        // AC-2a 5.7 and 3.9 on the main port
+        assert!(get_route("/v1/admin/console/where").is_some());
+        assert!(get_route("/v1/admin/console/fleet-bootstrap").is_some());
+        assert!(post_route("/v1/admin/console/fleet-endorse").is_some());
+        // SE-1 support tickets on the main port
+        assert!(get_route("/v1/support/tickets").is_some() && post_route("/v1/support/tickets").is_some());
+        for p in ["/v1/admin/approve", "/v1/admin/revoke", "/v1/admin/invite"] {
+            assert!(post_route(p).is_some(), "{p}");
+        }
+    }
+
+    /// MR-1 2.6: the hello answer names the node that answered and the version of the relay directory it holds (null
+    /// for a single relay and for no directory).
+    #[test]
+    fn mr1_hello_names_the_node_and_the_directory_version() {
+        use std::io::BufReader;
+        use std::net::{TcpListener, TcpStream};
+        let hello_of = |relay: &std::sync::Arc<m::Relay>| -> Obj {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let tcp = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+            let conn = rustls::ServerConnection::new(relay.tls.read().clone()).unwrap();
+            let mut reader = BufReader::new(m::Tls::new(conn, tcp));
+            let head = m::Head { requestline: "POST /v1/hello HTTP/1.1".into(), method: "POST".into(), target: "/v1/hello".into(), close: false, headers: Vec::new() };
+            let who = m::Identity { principal: "ann@x.org".into(), device: "0123456789abcdef".into(), kind: "person".into(), ..Default::default() };
+            let mut c = Ctx::web(relay, &mut reader, &head, "198.51.100.1", "/v1/hello".into(), "", who, Some(Obj::new()));
+            hello(&mut c).unwrap()
+        };
+        let single = hello_of(&m::test_relay(m::Settings { state_dir: String::new(), ..m::Settings::default() }));
+        assert!(single.contains_key("session"));
+        assert_eq!((single.get("node"), single.get("directory_version")), (Some(&Value::Null), Some(&Value::Null)));
+        let state = crate::meet_tls::testpki::dir("hello-mr1");
+        let cluster = crate::meet_cluster::parse(&serde_json::json!({"id": "emertins-meet", "node": "lab", "role": "active",
+            "peer": {"node": "azure", "url": "https://meet-azure.emertins.com", "spki_sha256": crate::codec::b64u(&[3u8; 32])},
+            "client_cert": "/c.crt", "client_key": "/c.key"}))
+        .unwrap();
+        let relay = m::test_relay(m::Settings { state_dir: state.display().to_string(), cluster: Some(cluster), ..m::Settings::default() });
+        let answer = hello_of(&relay);
+        assert_eq!((answer.get("node"), answer.get("directory_version")), (Some(&Value::from("lab")), Some(&Value::Null)));
+        std::fs::write(state.join("relays.json"), r#"{"directory": {"version": 3}, "sig": "AA=="}"#).unwrap();
+        assert_eq!(hello_of(&relay).get("directory_version"), Some(&Value::from(3)));
+    }
+
+    /// RR-1: a web port request of a device the console blocked is refused at dispatch with the main port's words.
+    #[test]
+    fn a_blocked_web_device_is_refused_at_dispatch() {
+        use std::io::BufReader;
+        use std::net::{TcpListener, TcpStream};
+        let relay = m::test_relay(m::Settings { state_dir: String::new(), ..m::Settings::default() });
+        let who = m::Identity { principal: "ann@x.org".into(), device: "0123456789abcdef".into(), kind: "web".into(), ..Default::default() };
+        let status_of = |relay: &std::sync::Arc<m::Relay>| -> (u16, Obj) {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let tcp = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+            let conn = rustls::ServerConnection::new(relay.tls.read().clone()).unwrap();
+            let mut reader = BufReader::new(m::Tls::new(conn, tcp));
+            let head = m::Head { requestline: "POST /v1/hello HTTP/1.1".into(), method: "POST".into(), target: "/v1/hello".into(), close: false, headers: Vec::new() };
+            let mut c = Ctx::web(relay, &mut reader, &head, "198.51.100.1", "/v1/hello".into(), "", who.clone(), Some(Obj::new()));
+            dispatch(&mut c, "POST").unwrap()
+        };
+        assert_ne!(status_of(&relay).1.get("error"), Some(&Value::from(m::DEVICE_BLOCKED)));
+        relay.hub.set_blocks(std::collections::HashMap::from([(m::key(&who.principal, &who.device), crate::meet_json::now() + 3600.0)]));
+        let (status, body) = status_of(&relay);
+        assert_eq!((status, body.get("error")), (403, Some(&Value::from(m::DEVICE_BLOCKED))));
+    }
+
+    /// RR-1: the license gate seats a web port caller by its session's identity (no client certificate), so an
+    /// unseated or held web person gets `no-seat` as on the main port.
+    #[test]
+    fn an_unseated_web_person_gets_no_seat() {
+        let web = m::Identity { principal: "bob@x.org".into(), device: "bbbbbbbbbbbbbbbb".into(), kind: "web".into(), ..Default::default() };
+        assert_eq!(gate_who(Some(&web), None).map(|w| (w.principal, w.kind)), Some(("bob@x.org".to_string(), "web".to_string())));
+        assert!(gate_who(None, None).is_none());
+    }
+
+    #[test]
+    fn the_largest_valid_support_ticket_fits_the_route_cap() {
+        // SE-1 7: 20,000 characters of body, 200 of title and 40 of version, every one an escaped surrogate pair
+        let escaped = |n: usize| "\\ud83d\\ude00".repeat(n);
+        let worst = format!("{{\"case\": \"c_0123456789ab\", \"title\": \"{}\", \"body\": \"{}\", \"version\": \"{}\"}}", escaped(200), escaped(20_000), escaped(40));
+        let parsed: Value = serde_json::from_str(&worst).unwrap();
+        assert_eq!(parsed["body"].as_str().unwrap().chars().count(), 20_000);
+        assert!(worst.len() <= SUPPORT_TICKET_BODY_MAX, "{} bytes", worst.len());
+    }
 }
