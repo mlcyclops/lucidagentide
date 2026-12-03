@@ -862,4 +862,9 @@
 //            local://<n>.log under the same provenance fences, tool commands and auto-QA off, the Gemini card
 //            key-only; the per-user Chrome relay host shipped gated (ADR-0724), with a Settings card and Intune
 //            guidance. PRERELEASE: never marked Latest; the Homebrew cask and stable installs stay on 2.7.1.
-export const APP_VERSION = "2.7.2-beta.4";
+// v2.7.2-beta.5 = 2.7.2-beta.4 plus (#733): personal Google AI Pro / Ultra sign-in through the official Antigravity
+//            CLI after an explicit risk acceptance, with lucid-nc for its tool bridge on Windows (#722, ADR-0728);
+//            LUCID Sketch hand-drawn diagrams and the lucid-sketch skill (ADR-0727); stacked toasts that fade in
+//            place (ADR-0726, #675); the model picker always shows Mode and Thinking (ADR-0725); smaller installers
+//            (ADR-0729). PRERELEASE: never marked Latest; the Homebrew cask and stable installs stay on 2.7.1.
+export const APP_VERSION = "2.7.2-beta.5";

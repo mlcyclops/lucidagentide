@@ -6837,3 +6837,7 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped (2026-12-03):** no renderer copy in `app.asar`, per-arch runtimes on Linux and macOS, no TypeScript 7 in the repo folder.
 - **stubbed:** none.
 - **next:** compare v2.7.2-beta.5 installer sizes with beta.4.
+## Release cut: v2.7.2-beta.5 (prerelease): Antigravity sign-in, LUCID Sketch, stacked toasts, picker fit, smaller installers
+- **shipped (2026-12-03):** v2.7.2-beta.5 = 2.7.2-beta.4 plus #733: the Antigravity CLI sign-in for personal Google AI Pro / Ultra with lucid-nc (#722, ADR-0728), LUCID Sketch and its skill (ADR-0727), stacked toasts that fade in place (ADR-0726, #675), the model picker fit (ADR-0725) and smaller installers (ADR-0729); the What's new entry has four cards with screenshots from a QA engine; published as a GitHub prerelease by the beta_release dispatch.
+- **stubbed:** a full Antigravity sign-in with a personal AI Pro account was not run; stable installs do not auto-update to a beta.
+- **next:** the reporter confirms #722, then promote toward v2.7.2 with `docs/release-notes/2.7.2-candidates.md`.
