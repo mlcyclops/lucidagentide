@@ -49,6 +49,53 @@ export interface ReleaseNotes {
 /** Newest first. Add the new APP_VERSION's entry (or a quiet marker) in the same change as the bump. */
 export const RELEASE_NOTES: readonly ReleaseNotes[] = [
   {
+    version: "2.7.2-beta.3",
+    date: "2026-12-02",
+    title: "The Knowledge World: your knowledge graph as a place to explore",
+    highlights: [
+      {
+        id: "knowledge-world",
+        kind: "feature",
+        title: "Walk your knowledge graph",
+        body: "World in the Knowledge panel opens your graph as a grove around Lucid's cabin. Show labels in the View menu names the trees and the leaves near you; click any leaf to see how far it is trusted and what it connects to.",
+        image: "assets/whatsnew/v272b3-knowledge-world.webp",
+        alt: "The Knowledge World's glowing grove with leaf names on screen and the Security gate leaf's card open.",
+      },
+      {
+        id: "world-asks",
+        kind: "feature",
+        title: "Answer asks in the world",
+        body: "Approval asks from Main and your fleet lanes reach you in the Knowledge World with a preview and a countdown. Allow once, for the session or always, or deny; an ask nobody answers is denied.",
+        image: "assets/whatsnew/v272b3-asks.webp",
+        alt: "Three approval asks stacked in the Knowledge World, each with its command, Allow once, Always allow and Deny.",
+      },
+      {
+        id: "world-curate",
+        kind: "feature",
+        title: "Curate while you play",
+        body: "Draft ideas at the crafting table, bring in ChatGPT, Claude, Gemini or Grok history at the workbench, and let Lucid groom your graph while a lure cools. Nothing is written until you accept, and facts about you stay unchecked.",
+        image: "assets/whatsnew/v272b3-curate.webp",
+        alt: "What Lucid found: two facts about you, both unchecked, with Not now and Add the chosen ones.",
+      },
+      {
+        id: "world-camp",
+        kind: "world",
+        title: "Camp life by the fire",
+        body: "Fishing stays easy, with an optional Advanced mode. Keep a catch, roast it on the spit and eat it; some meals hide a find. Bow hunting waits behind the cabin, and the harmonica has lessons.",
+        image: "assets/whatsnew/v272b3-camp.webp",
+        alt: "Lucid eating a perfectly roasted fish by the fire, with the Campfire cooking panel reading Perfect.",
+      },
+      {
+        id: "world-avatars",
+        kind: "world",
+        title: "Walk as any avatar",
+        body: "Mini Lucid, or any figure from your installed Agent Worlds, walks, runs and sits in the Knowledge World. Click somewhere and it runs there, with a camera that follows.",
+        image: "assets/whatsnew/v272b3-avatars.webp",
+        alt: "Santa from the Christmas world on the cabin porch, with the avatar menu listing the installed worlds' casts.",
+      },
+    ],
+  },
+  {
     version: "2.7.2-beta.2",
     date: "2026-11-28",
     title: "Reports that match your week, a one-click relay and smoother Agent Worlds",

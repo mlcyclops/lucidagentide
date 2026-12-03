@@ -848,4 +848,13 @@
 //            Trainer $9.99/mo (ADR-0699); the big LUCID relay button and its TechLead 187 LLC relay label (ADR-0700);
 //            Engineering Reports about the repos you pick over 7/14/30 days, in a panel that fills the window
 //            (ADR-0701). PRERELEASE: never marked Latest; the Homebrew cask and stable installs stay on 2.7.1.
-export const APP_VERSION = "2.7.2-beta.2";
+// v2.7.2-beta.3 = 2.7.2-beta.2 plus (#711..#727): Comparison Shopping as built-in skills and ten more state worlds
+//            previewed (ADR-0702..0704); CodeQL fixes (#719); the Knowledge World, the knowledge graph as a grove to
+//            walk (ADR-0705..0721: labels and leaf review, the workshop wing with crafting drafts, chat-history import
+//            and grooming with review, approval asks in the world, avatars from installed worlds that walk and run,
+//            the campfire and harmonica, fishing, the spit roast, bow hunting); talking with an Agent World figure
+//            (ADR-0708) and the world host finish (ADR-0707); the main composer's Stop for an attached spoke's turn
+//            (#724); a DGX box's own scheduler work on its spoke (ADR-0722); Meet relay 0.99.7.1 server work (#720);
+//            ADR-0692 P-HOLDER.MAIN1 proposed. PRERELEASE: never marked Latest; the Homebrew cask and stable installs
+//            stay on 2.7.1.
+export const APP_VERSION = "2.7.2-beta.3";
