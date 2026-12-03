@@ -857,4 +857,9 @@
 //            (#724); a DGX box's own scheduler work on its spoke (ADR-0722); Meet relay 0.99.7.1 server work (#720);
 //            ADR-0692 P-HOLDER.MAIN1 proposed. PRERELEASE: never marked Latest; the Homebrew cask and stable installs
 //            stay on 2.7.1.
-export const APP_VERSION = "2.7.2-beta.3";
+// v2.7.2-beta.4 = 2.7.2-beta.3 plus (#731): omp 19.4.1 (ADR-0723) with Gemini 4 Neon, Carbon and Hydrogen priced,
+//            carded and Neon as the Google default, an Amazon Ergo 1.0 Local Provider preset, spills read back at
+//            local://<n>.log under the same provenance fences, tool commands and auto-QA off, the Gemini card
+//            key-only; the per-user Chrome relay host shipped gated (ADR-0724), with a Settings card and Intune
+//            guidance. PRERELEASE: never marked Latest; the Homebrew cask and stable installs stay on 2.7.1.
+export const APP_VERSION = "2.7.2-beta.4";
