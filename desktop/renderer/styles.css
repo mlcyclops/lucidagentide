@@ -8315,6 +8315,9 @@ td.row-act .btn-mini{padding:3px 8px;font-size:10.5px}
    silent, crashed or a turn cut off; amber for a restart that came back on its own. */
 .orbit-alert{font-size:10px;line-height:1.4;color:var(--red-txt,var(--red));white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .orbit-alert[data-kind="engine-restarted"],.orbit-alert[data-kind="agent-restarted"]{color:var(--amber-txt,var(--amber))}
+/* ADR-0722: a DGX box's own scheduler work, one ellipsized line in the busy (cyan) hue on the card and the row. */
+.orbit-work{font-size:10px;line-height:1.4;color:var(--cyan-txt,var(--cyan));white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rsv-row-main>small.rsv-row-work{color:var(--cyan-txt,var(--cyan))}
 .rs-alerts{margin:0 0 8px;padding-bottom:6px;border-bottom:1px solid var(--line)}
 .rs-alert{display:flex;align-items:center;gap:6px;margin:0 4px 4px;padding:5px 8px;border:1px solid rgb(var(--red-rgb) / .4);
   border-radius:9px;background:var(--red-dim)}
