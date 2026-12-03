@@ -57,6 +57,7 @@ export const SETTINGS_SECTIONS = [
   { sec: "mcpQuick", cat: "connectors", title: "Quick connect", sub: "official MCP servers", keywords: ["mcp", "connect", "catalog", "github", "slack", "notion", "linear", "cloud", "saas", "social", "official", "oauth"] },
   { sec: "mcp", cat: "connectors", title: "MCP connectors", sub: "model context protocol", keywords: ["mcp", "server", "connector", "tools", "sse", "http", "bearer", "token"] },
   { sec: "agents", cat: "connectors", title: "Remote agents", sub: "hermes, openclaw, ACP firewall", keywords: ["remote", "agent", "hermes", "openclaw", "acp", "firewall"] },
+  { sec: "browserRelay", cat: "connectors", title: "Chrome browser relay", sub: "drive your own Chrome", keywords: ["chrome", "browser", "relay", "extension", "native messaging", "native host", "intune", "sh.omp.browser", "extension id", "allowlist"] },
   { sec: "embeddings", cat: "knowledge", title: "Semantic search", sub: "knowledge RAG, your own embeddings", keywords: ["embeddings", "semantic", "rag", "vector", "ollama", "nomic", "reindex", "knowledge"] },
   { sec: "vault", cat: "security", title: "Credential vault", sub: "names only, encrypted backup", keywords: ["vault", "credentials", "secrets", "keys", "rotate", "backup", "dpapi", "keychain"] },
   { sec: "vaultDest", cat: "security", title: "Vault destinations (Enterprise)", sub: "push and pull secrets", keywords: ["vault", "destination", "enterprise", "hashicorp", "azure key vault", "aws secrets", "push", "pull"] },

@@ -524,6 +524,25 @@ export interface WhisperStatusView {
   install: { active: boolean; tier: string | null; fraction: number; phase: "idle" | "downloading" | "starting" | "done" | "error"; reason?: string };
 }
 export interface WhisperActionView { ok: boolean; tier?: string; reason?: string }
+// The omp Chrome browser relay host (desktop/browser_relay_host.ts RelayHostStatus / RelayInstallResult, mirrored:
+// that module spawns processes, so the DOM-typed renderer does not import it).
+export interface BrowserRelayStatusView {
+  supported: boolean; platform: string; hostName: string;
+  registered: boolean; manifestPath: string | null;
+  /** The argv the host launcher runs before `browser-relay native-host`, and whether it is LUCID's gated launcher. */
+  launcherTarget: string[] | null; launcherGated: boolean | null;
+  allowedExtensionIds: string[];
+  extensionDir: string; extensionId: string; extensionIdAllowed: boolean; extensionInstalled: boolean;
+  /** Live relay endpoints (`http://127.0.0.1:<OS-assigned port>`). */
+  endpoints: string[];
+  policy: { mode: "off" | "user" | "auto"; extensionDir: string | null; managed: boolean };
+  state: "unsupported" | "unregistered" | "needs-repair" | "ready";
+  problems: string[];
+}
+export interface BrowserRelayInstallView {
+  ok: boolean; how: "omp" | "host-only" | null; message: string; detail?: string;
+  extensionDir: string; extensionId: string; status: BrowserRelayStatusView;
+}
 export interface ElevenVoiceView { voiceId: string; name: string; category?: string; description?: string; labels?: Record<string, string> }
 // P-REPORT.1 (ADR-0116): a unified Reports-list row - a loop AAR or a saved Engineering Update brief.
 export interface ReportEntry { kind: "aar" | "brief"; id: string; title: string; outcome: string; role: string; updatedAt: number; rel: string }
@@ -1094,6 +1113,10 @@ export interface LucidBridge {
   whisperStop(): Promise<{ ok: boolean } | null>;
   /** P-STT.6 (ADR-0267): delete a downloaded model's weights (never the running tier - stop first). */
   whisperRemove(tier: string): Promise<WhisperActionView | null>;
+  /** The omp Chrome browser relay host: what is registered and whose omp it runs (null: the engine did not answer). */
+  browserRelayStatus(): Promise<BrowserRelayStatusView | null>;
+  /** Install or repair the host. The refusal (policy off, no omp, a failed install) comes back as `error`. */
+  browserRelayInstall(opts?: { loadIntoChrome?: boolean }): Promise<KgwReply<BrowserRelayInstallView>>;
   speak(text: string, voiceId?: string, provider?: string): Promise<{ audioB64: string | null; mime: string; note: string } | null>;
   /** P-GOAL.14 (ADR-0112): list past After-Action Reports, and read one by its workspace-relative path. */
   pastReports(): Promise<{ rel: string; id: string; goal: string; outcome: string; updatedAt: number }[] | null>;
@@ -2276,6 +2299,8 @@ export const bridge: LucidBridge = {
   whisperStart: (tier) => post("/api/whisper/start", { tier }),
   whisperStop: () => post("/api/whisper/stop", {}),
   whisperRemove: (tier) => post("/api/whisper/remove", { tier }), // P-STT.6 (ADR-0267)
+  browserRelayStatus: () => getData("/api/browser-relay/status"),
+  browserRelayInstall: (opts) => postReply("/api/browser-relay/install", { loadIntoChrome: opts?.loadIntoChrome === true }),
   speak: (text, voiceId, provider) => post("/api/tts/speak", { text, voiceId, provider }),
   pastReports: () => getData("/api/goal/reports"),
   pastReport: (rel) => getData(`/api/goal/reports?rel=${encodeURIComponent(rel)}`),

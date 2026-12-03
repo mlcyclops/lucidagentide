@@ -210,6 +210,8 @@ import { dropGroomJob, groomActive, groomCancel, groomResult, groomRunning, groo
 import { safeFetchText } from "./kgw_url_fetch.ts"; // KG11: one public page, every guard fail-closed
 import { ATTACH_DISABLED, attachmentsPromptBlock, describeStaged, parseAttachmentIds, removeStagedAttachment, stageAttachment, sweepAttachments, withAttachmentBlock, withAttachmentReference, type AttachDeps } from "./attachments.ts"; // P-ATTACH.1 (ADR-0598)
 import { managedAttachmentPolicy } from "./managed_config.ts"; // P-ATTACH.1 (ADR-0598)
+import { managedBrowserRelay } from "./managed_config.ts"; // the omp Chrome browser relay policy
+import { autoRegisterRelayHost, installRelayHost, lucidLauncherCommand, realRelayHostDeps, RelayInstallRefused, relayHostStatus, type RelayHostDeps } from "./browser_relay_host.ts"; // the omp 19 Chrome relay's per-user native-messaging host
 import { scanAndDecideLarge } from "../harness/security/large_scan.ts"; // P-ATTACH.1: a whole file's text, chunked
 import { ARTIFACT_GONE_DOC, artifactFrameDoc, artifactFrameHeaders, gateVizArtifact, VizArtifactStore } from "./viz_artifact_gate.ts"; // P-WORLDS.BUILD1 (ADR-0653)
 import { IMAGE_EDIT_LIMITS, availableImageModels, editImage, saveEditedImage } from "./image_edit.ts"; // P-ASKLUCID.9 (ADR-0600)
@@ -4082,6 +4084,22 @@ return Bun.serve({
         const wb = await readBody<{ tier?: unknown }>(req);
         const rr = removeWhisperModel(whisperDeps(), (typeof wb.tier === "string" ? wb.tier : "") as WhisperTier);
         return json({ ok: rr.ok, data: rr, error: rr.reason });
+      }
+      // The omp Chrome browser relay (browser_relay_host.ts): the per-user native-messaging host, running LUCID's own omp.
+      // install is refused (403, with the reason) under the `browserRelay: "off"` policy.
+      if (p === "/api/browser-relay/status") return json({ ok: true, data: await relayHostStatus(relayHostDeps(), managedBrowserRelay()) });
+      if (p === "/api/browser-relay/install" && req.method === "POST") {
+        const rb = await readBody<{ extensionDir?: unknown; loadIntoChrome?: unknown }>(req);
+        try {
+          const rr = await installRelayHost(relayHostDeps(), managedBrowserRelay(), {
+            ...(typeof rb.extensionDir === "string" && rb.extensionDir.trim() ? { extensionDir: rb.extensionDir.trim() } : {}),
+            loadIntoChrome: rb.loadIntoChrome === true,
+          });
+          return json({ ok: rr.ok, data: rr, error: rr.ok ? undefined : rr.message });
+        } catch (e) {
+          if (e instanceof RelayInstallRefused) return Response.json({ ok: false, error: e.message }, { status: 403, headers: { "cache-control": "no-store" } });
+          throw e;
+        }
       }
       // P-VOICE.1 + P-VOICE.2: read arbitrary text aloud (assistant replies, an AAR summary), selected voice.
       if (p === "/api/tts/speak" && req.method === "POST") {
@@ -8153,6 +8171,20 @@ await refreshRecall();
 backend.startAutomationScheduler();
 // P-SCHED.1 (ADR-0443): the scheduled LANE jobs tick beside it, same envelope (only while the app runs).
 jobScheduler.start();
+// The omp Chrome browser relay: under the `browserRelay: "auto"` policy, register the per-user native-messaging host now.
+// Detached (the bind never waits), idempotent (a host that is already ready is not touched), and it never loads the
+// extension into Chrome. Under `user` it only repairs a host the user installed whose launcher omp rewrote (ADR-0724).
+// A failure is logged, never fatal.
+function relayHostDeps(): RelayHostDeps {
+  // LUCID's bun: the runtime the app hands its children, else this engine's own interpreter when it is bun (a dev run).
+  const bunBin = process.env.LUCID_BUN_BIN || (/^bun(\.exe)?$/i.test(basename(process.execPath)) ? process.execPath : undefined);
+  const launcher = join(REPO_DIR, "harness", "launcher", "lucid_acp.ts"); // ADR-0724: the host runs gated, and so do its sessions
+  const hostCommand = () => lucidLauncherCommand({ platform: process.platform, bunBin, launcher, exists: existsSync });
+  return realRelayHostDeps({ home: homedir(), ompBin, hostCommand });
+}
+void autoRegisterRelayHost(relayHostDeps(), managedBrowserRelay())
+  .then((r) => { if (r.ran) console.log(`[browser-relay] ${r.result?.ok ? "registered" : "not registered"}: ${r.reason}`); })
+  .catch((e) => console.warn("[browser-relay] auto registration failed:", e));
 // P-PLUGINS.8 (ADR-0546): the plugins the user left running come back, once, now that the engine serves. Detached:
 // the bind never waits on a plugin; each one gets a bounded retry, and a user's Stop meanwhile cancels its retry.
 // P-WORLDS.HEAL1: first put back any purchased plugin or world that went missing or got damaged (from its backup,

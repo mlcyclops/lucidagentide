@@ -6805,3 +6805,11 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped (2026-12-02):** the first v2.7.2-beta.3 mac build failed with EEXIST (electron-builder hard-linking `skills/builtin/comparison-shopping/SOURCES.md` twice): #715 added `skills/**/*` to the common repo resources and a second mac-only `../skills` to `repo/skills` entry, and electron-builder merges both on mac. The mac entry is gone; `packaged_boot.test.ts` now asserts no platform duplicates `repo/skills`. The half-published prerelease was deleted and the beta_release dispatch rerun on the fix.
 - **stubbed:** none.
 - **next:** none.
+## P-OMP.1941 (ADR-0723): omp 19.4.1 with Gemini 4 Neon, Carbon and Hydrogen
+- **shipped (2026-12-03):** six omp packages at 19.4.1; the terminal hub and Herd on the `@oh-my-pi/pi-tui-classic` alias with stack overrides (the compat probe moves them); spill provenance, the re-entry gate and the artifact tools on `local://<n>.log` (old handles still matched, whole-root reads fenced); `tools.commands` and `dev.autoqa` off for ACP sessions; R-07 at 101 ids; the Gemini card key-only (the Gemini CLI OAuth is gone); Gemini 4 prices, windows, cards and Neon as the Google default; an Amazon Ergo 1.0 price row and Local Provider preset (OpenRouter as its own provider).
+- **stubbed:** Ergo through Bedrock or omp's built-in OpenRouter entry waits for an omp release that carries it; the hub and Herd still use the 18.21 TUI API.
+- **next:** port the hub and Herd to the TSP-first pi-tui; take the omp release that adds Ergo.
+## P-RELAY.HOST1 (ADR-0724): omp's per-user Chrome relay host, shipped gated
+- **shipped (2026-12-03):** `desktop/browser_relay_host.ts` (status, install, host-only registration, start-time repair, `browserRelay` and `browserRelayExtensionDir` policy), `lucid_acp.ts browser-relay native-host` and `--mode rpc` (side-panel sessions run gated), the Settings card and `docs/enterprise/browser-relay.md` for Intune.
+- **stubbed:** none.
+- **next:** confirm on a managed Windows machine with the Intune Chrome policies applied.
