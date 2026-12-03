@@ -154,11 +154,6 @@
       },
       "extraResources": [
         {
-          "from": "../skills",
-          "to": "repo/skills",
-          "filter": ["**/*"]
-        },
-        {
           "from": "../bin-darwin-${arch}",
           "to": "repo/bin"
         },

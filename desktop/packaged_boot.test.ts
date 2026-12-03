@@ -144,7 +144,10 @@ test("comparison-shopping skills and every resource survive the packaged layout 
   expect(existsSync(join(SIM, root, "SOURCES.md"))).toBe(true);
   const pkg = JSON.parse(readFileSync(join(REPO, "desktop", "package.json"), "utf8"));
   expect(repoFilter()).toContain("skills/**/*");
-  expect(pkg.build.mac.extraResources.some((r: ResourceEntry) => r.to === "repo/skills" && r.filter?.includes("**/*"))).toBe(true);
+  // The repo entry above copies skills on every platform, mac included (electron-builder merges the platform's
+  // extraResources with the common ones). A second mac entry to repo/skills copies every file twice, and the
+  // v2.7.2-beta.3 mac build failed on it with EEXIST while hard-linking skills/builtin/comparison-shopping/SOURCES.md.
+  expect(pkg.build.mac.extraResources.some((r: ResourceEntry) => r.to === "repo/skills" || r.to.startsWith("repo/skills/"))).toBe(false);
 });
 afterAll(() => { try { rmSync(SIM, { recursive: true, force: true }); } catch { /* temp dir; best-effort */ } });
 
