@@ -3588,6 +3588,7 @@ impl Hub {
         // MR-2a 4.3: the mesh coordinator makes the delta at every save (also before a whole write) and commits it to
         // the change log before anything is written here; the batch's mark rides in the same segment or whole write
         let mut committed = None;
+        let mut batch_state = None;
         if let Some(sink) = &sink {
             let (mut ops, was_dirty) = {
                 let mut st = self.st.lock();
@@ -3596,11 +3597,21 @@ impl Hub {
                 st.seen_lag = false;
                 let mut ops = j.take_pending();
                 ops.extend(st.journal_delta(&mut j));
+                // A whole write must hold exactly what the batch holds: a request between this lock and a later
+                // snapshot would be in state.json and in the marks but in no batch, so it would never reach a replica.
+                if whole || (j.whole() && !fold) {
+                    batch_state = Some(st.snapshot_value());
+                }
                 (ops, was_dirty)
             };
             match sink.commit(&ops) {
                 Ok(Some(mark)) => {
                     journal::note_mark(&mut self.st.lock().mesh, &mark);
+                    if let Some(Value::Object(state)) = batch_state.as_mut() {
+                        for op in journal::mesh_ops(&mark) {
+                            journal::apply_op(state, &op);
+                        }
+                    }
                     ops.extend(journal::mesh_ops(&mark));
                 }
                 Ok(None) => {}
@@ -3656,12 +3667,16 @@ impl Hub {
             }
             return Ok(());
         }
-        let value = {
-            let mut st = self.st.lock();
-            st.dirty = false;
-            st.seen_lag = false;
-            st.journal_forget();
-            st.snapshot_value()
+        // with a batch, what changed after its snapshot stays touched and dirty for the next save
+        let value = match batch_state {
+            Some(value) => value,
+            None => {
+                let mut st = self.st.lock();
+                st.dirty = false;
+                st.seen_lag = false;
+                st.journal_forget();
+                st.snapshot_value()
+            }
         };
         // the text is made after the lock is released: requests wait for the copy only, not for the formatting
         let data = pj::dumps(&value);
@@ -3736,6 +3751,33 @@ impl Hub {
     /// MR-2a 4.2: per origin, the last change-log gen this state holds.
     pub fn mesh_applied(&self) -> std::collections::BTreeMap<String, u64> {
         journal::applied_in(&self.st.lock().mesh)
+    }
+
+    /// Tests (MR-2a drill, meet_mesh_drill.rs): one chat message appended as the DM and channel routes append it, under
+    /// the lock with the state dirty. `channel` false: `key` is a conversation (conv of two principals); true: `key` is a
+    /// channel id, made first (kind public, members [], created/last = the message ts) when not held.
+    #[cfg(test)]
+    pub(crate) fn test_post(&self, key: &str, channel: bool, msg: Obj) {
+        let ts = msg.get("ts").and_then(Value::as_f64).unwrap_or_else(pj::now);
+        let mut st = self.st.lock();
+        if channel {
+            if !st.channels.contains_key(key) {
+                let entry = serde_json::json!({"id": key, "kind": "public", "name": key, "topic": "", "created_by": "", "members": [], "created": f(ts), "archived": null, "last": f(ts), "e2ee": false, "bridgeable": true, "e2ee_since": null});
+                st.channels.insert(key.to_string(), entry);
+            } else if let Some(Value::Object(c)) = st.channels.get_mut(key) {
+                c.insert("last".into(), f(ts));
+            }
+            st.channel_msgs.entry(key.to_string()).or_default().push(msg);
+        } else {
+            st.dms.entry(key.to_string()).or_default().push(msg);
+        }
+        st.dirty = true;
+    }
+
+    /// Tests: state.json as this hub would write it now.
+    #[cfg(test)]
+    pub(crate) fn test_snapshot_value(&self) -> Value {
+        self.st.lock().snapshot_value()
     }
 
     /// Tests: state.json is written whole only below `small` bytes (SC-1a's journal above), and again once the

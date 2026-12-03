@@ -268,6 +268,8 @@ struct View {
     /// The coordinator's head of its own origin, as last seen.
     head: u64,
     seen: BTreeMap<String, Seen>,
+    /// The nodes that answered the latest 6.2 probe (`MeshView::probe`).
+    responders: Vec<String>,
     /// When this replica last applied a batch.
     applied_at: Option<i64>,
     pull_error: Option<String>,
@@ -758,7 +760,9 @@ impl Mesh {
         }
         let now = self.now();
         let own_epoch = self.cluster.upgrade().map_or(0, |c| c.epoch());
-        let active = v.get("role").and_then(Value::as_str) == Some("active") && v.get("epoch").and_then(Value::as_u64).unwrap_or(0) >= own_epoch;
+        // A fenced coordinator still leads its term: it fenced for want of acknowledgments (6.3) and unfences only when
+        // the replicas tail it again, so they follow it as they follow an active one.
+        let active = matches!(v.get("role").and_then(Value::as_str), Some("active" | "fenced")) && v.get("epoch").and_then(Value::as_u64).unwrap_or(0) >= own_epoch;
         {
             let mut view = self.view.lock();
             view.seen.insert(n.id.clone(), Seen { at: now, wall: now_s(), status: v.clone() });
@@ -792,9 +796,13 @@ impl Mesh {
         Some(v)
     }
 
-    /// One probe round: the coordinator (every node while none is known, or with `all`).
+    /// One probe round: the coordinator (every node while none is known, while the known one is silent, or with `all`).
     pub(crate) fn probe_round(&self, all: bool) -> Vec<(MeshNode, Value)> {
         let coord = self.coordinator_name();
+        // A replica must find a new coordinator well within lease_s: one its replicas do not tail fences for want of
+        // acknowledgments (6.3). So while the known coordinator is silent for two ticks, every node is asked.
+        let silent = coord.as_deref() != Some(self.node.as_str()) && self.view.lock().heard.is_none_or(|h| self.now() - h > 2.0 * self.tick_s());
+        let all = all || silent;
         let nodes: Vec<MeshNode> = self.others().into_iter().filter(|n| all || coord.is_none() || coord.as_deref() == Some(n.id.as_str())).collect();
         std::thread::scope(|s| {
             let hs: Vec<_> = nodes.into_iter().map(|n| s.spawn(move || self.probe_node(&n).map(|v| (n, v)))).collect();
@@ -897,6 +905,7 @@ impl MeshView for Mesh {
         let refused = crate::meet_relay_count::refused(&self.dir);
         let coord = self.view.lock().coordinator.clone().unwrap_or_default();
         let answers = self.probe_round(true);
+        self.view.lock().responders = answers.iter().map(|(n, _)| n.id.clone()).collect();
         let priority = |id: &str| d.nodes.iter().find(|n| n.id == id).map_or(u64::MAX, |n| n.priority);
         let mut candidates = Vec::new();
         if self.eligible() {
@@ -935,22 +944,44 @@ impl MeshView for Mesh {
     fn catch_up(&self, budget: Duration) -> Result<BTreeMap<String, u64>, String> {
         let deadline = Instant::now() + budget;
         let Some(coord) = self.view.lock().coordinator.clone() else { return Ok(self.applied()) };
+        // 6.2 step 5: only the responders of the latest probe, never the coordinator being replaced (its cached status
+        // may name batches no one else holds; those are the writes of the lease window, lost by design)
+        let mut failed: Vec<String> = Vec::new();
+        let mut last_err = None;
         loop {
             let have = self.applied.lock().get(&coord).copied().unwrap_or(0);
-            // the freshest responder of the last probes
             let best = {
                 let v = self.view.lock();
-                v.seen.iter().filter_map(|(n, s)| Some((n.clone(), s.status.get("applied")?.get(&coord)?.as_u64()?.max(s.status.get("heads").and_then(|h| h.get(&coord)).and_then(Value::as_u64).unwrap_or(0))))).max_by_key(|(_, g)| *g)
+                v.responders
+                    .iter()
+                    .filter(|n| **n != coord && **n != self.node && !failed.contains(n))
+                    .filter_map(|n| {
+                        let st = &v.seen.get(n)?.status;
+                        let applied = st.get("applied").and_then(|a| a.get(&coord)).and_then(Value::as_u64).unwrap_or(0);
+                        let head = st.get("heads").and_then(|h| h.get(&coord)).and_then(Value::as_u64).unwrap_or(0);
+                        Some((n.clone(), applied.max(head)))
+                    })
+                    .filter(|(_, g)| *g > have)
+                    .max_by_key(|(_, g)| *g)
             };
-            let Some((node, head)) = best.filter(|(_, g)| *g > have) else { return Ok(self.applied()) };
+            let Some((node, head)) = best else {
+                // nobody that answers is ahead: caught up, unless the only ones ahead failed
+                return match last_err {
+                    Some(e) => Err(e),
+                    None => Ok(self.applied()),
+                };
+            };
             if Instant::now() >= deadline {
                 return Err(format!("caught up {coord} to {have} of {head} within {} s", budget.as_secs_f64()));
             }
             match self.pull_from_raw(&node, &coord, have, 0, None) {
-                Ok(0) => return Ok(self.applied()),
+                Ok(0) => failed.push(node),
                 Ok(_) => {}
                 Err(PullErr::Behind(after)) => self.catch_origins(&after)?,
-                Err(e) => return Err(e.words()),
+                Err(e) => {
+                    last_err = Some(e.words());
+                    failed.push(node);
+                }
             }
         }
     }
@@ -1471,6 +1502,27 @@ mod tests {
         assert_eq!((st, mesh["role"].as_str(), mesh["coordinator"].as_str(), mesh["caughtUp"].as_bool()), (200, Some("active"), Some("a"), Some(true)));
         assert!(mesh["heard"].get("b").is_some());
         assert!(b.m.eligible());
+    }
+
+    #[test]
+    fn catch_up_uses_the_freshest_responder_never_the_silent_coordinator() {
+        let w = World::new(&[("a", Role::Active), ("b", Role::Standby), ("c", Role::Standby)]);
+        let a1 = w.commit("a", vec![set("ann", 1)]);
+        let a2 = w.commit("a", vec![set("ann", 2)]);
+        let a3 = w.commit("a", vec![set("ann", 3)]);
+        let (b, c) = (w.n("b").m.clone(), w.n("c").m.clone());
+        assert_eq!(b.pull_from("a", "a", 0, 0, Some(a2.gen)).unwrap(), 2);
+        assert_eq!(c.pull_from("a", "a", 0, 0, Some(a1.gen)).unwrap(), 1);
+        // c saw a with its head at a3, then a died: only b answers
+        c.probe();
+        assert_eq!(c.coordinator().as_deref(), Some("a"));
+        assert_eq!(c.view.lock().seen["a"].status["heads"]["a"], a3.gen);
+        w.net.lock().remove("a");
+        let (responders, _, _, _) = c.probe();
+        assert_eq!(responders, 2);
+        let applied = c.catch_up(Duration::from_secs(5)).unwrap();
+        assert_eq!(applied["a"], a2.gen, "up to the best responder; a3 was only on the dead coordinator");
+        assert_eq!(prefs(&w.n("c").dir), json!({"ann": {"v": 2}}));
     }
 
     #[test]

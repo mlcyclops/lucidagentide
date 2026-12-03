@@ -992,6 +992,50 @@ mod tests {
         rec
     }
 
+    /// A change log whose first commit lets a message in, as a request does between a save's batch and its write.
+    #[derive(Default)]
+    struct Racing {
+        hub: Mutex<Option<Arc<Hub>>>,
+        batches: Mutex<Vec<Vec<Value>>>,
+    }
+
+    impl ChangeSink for Racing {
+        fn commit(&self, ops: &[Value]) -> Result<Option<MeshMark>, String> {
+            if ops.is_empty() {
+                return Ok(None);
+            }
+            let gen = {
+                let mut b = self.batches.lock();
+                b.push(ops.to_vec());
+                b.len() as u64
+            };
+            if let Some(h) = self.hub.lock().take() {
+                say(&h, "late", "between the batch and the write");
+            }
+            Ok(Some(MeshMark { origin: "n1".into(), gen, epoch: 1 }))
+        }
+    }
+
+    /// A message that lands while a whole save commits its batch is in no batch yet: it goes in the next one. Before,
+    /// the whole write took it into state.json and the marks, so no batch ever carried it to a replica.
+    #[test]
+    fn a_write_during_a_whole_saves_commit_goes_in_the_next_batch() {
+        let dir = scratch();
+        let h = Arc::new(hub_with(&dir, None));
+        let sink = Arc::new(Racing::default());
+        *sink.hub.lock() = Some(h.clone());
+        h.set_change_sink(sink.clone());
+        say(&h, "early", "before the save");
+        h.save_as(true).unwrap();
+        h.save_synced().unwrap();
+        let batches = sink.batches.lock().clone();
+        let holds = |b: &[Value], id: &str| b.iter().any(|op| op.to_string().contains(&format!("\"id\":\"{id}\"")));
+        assert!(holds(&batches[0], "early") && !holds(&batches[0], "late"), "{:?}", batches[0]);
+        assert_eq!(batches.len(), 2, "the late message makes a second batch");
+        assert!(holds(&batches[1], "late"), "{:?}", batches[1]);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     fn as_obj_of(v: Value) -> Obj {
         match v {
             Value::Object(o) => o,

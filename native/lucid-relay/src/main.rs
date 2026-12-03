@@ -206,6 +206,8 @@ mod meet_org_policy;
 mod meet_relays;
 mod meet_witness;
 mod meet_mesh;
+#[cfg(test)]
+mod meet_mesh_drill;
 mod meet_mesh_log;
 mod meet_relay_count;
 mod meet_routes;

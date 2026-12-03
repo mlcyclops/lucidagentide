@@ -1,7 +1,7 @@
 // The release artifact scan (contract AC-1 2.4 "No test clock in a deployable build", R3-M10, R4-H1, decision 48;
 // G-AC-MEET): a shipped binary carries no test clock and no development-license path. It fails when a release
-// binary contains the live check's variable name or feature marker, either development-license variable name, or
-// the `dev-license` marker.
+// binary contains the live check's variable name or feature marker, either development-license variable name, the
+// `dev-license` marker, or the `lab-witness` marker (MR-2a 6.6: the mesh drills' lease file is never shipped).
 //
 // It scans every `lucid-relay` binary under target/release (or the folder in LUCID_RELEASE_ARTIFACTS, where release
 // CI puts the signed binaries). The live check binary is never a release artifact: its presence there fails too.
@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 
 /// The forbidden strings, split so this test's own binary does not carry them whole.
 fn forbidden() -> Vec<String> {
-    [["LUCID_LIVE_CHECK_", "SEAT_DAY_SECONDS"], ["lucid-live-", "check-clock"], ["LUCID_LICENSE_", "DEV"], ["LUCID_LICENSE_", "DEV_PUB"], ["lucid-dev-", "license"]].iter().map(|p| p.concat()).collect()
+    [["LUCID_LIVE_CHECK_", "SEAT_DAY_SECONDS"], ["lucid-live-", "check-clock"], ["LUCID_LICENSE_", "DEV"], ["LUCID_LICENSE_", "DEV_PUB"], ["lucid-dev-", "license"], ["lucid-lab-", "witness"]].iter().map(|p| p.concat()).collect()
 }
 
 fn contains(hay: &[u8], needle: &[u8]) -> bool {

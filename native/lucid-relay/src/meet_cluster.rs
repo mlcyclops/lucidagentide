@@ -994,6 +994,8 @@ struct Lease {
     holding: bool,
     last_renew: Option<f64>,
     started: f64,
+    /// Mesh replica: when this node first read the blob unleased since it was last leased (6.2 step 4 counts from it).
+    free_since: Option<f64>,
 }
 
 /// What the cluster asks of the running Hub: save now, and wait for a save in progress.
@@ -1151,7 +1153,7 @@ impl Cluster {
             pull_error: Mutex::new(None),
             relays_error: Mutex::new(None),
             peer_seen: Mutex::new((now, 0)),
-            lease: Mutex::new(Lease { holding: false, last_renew: None, started: now }),
+            lease: Mutex::new(Lease { holding: false, last_renew: None, started: now, free_since: None }),
             client_ca: Mutex::new(String::new()),
             witness: OnceLock::new(),
             peer: OnceLock::new(),
@@ -1986,10 +1988,11 @@ impl Cluster {
     /// MR-2a 6.2: a mesh replica's round. It follows the blob's epoch and holder; it takes the lease only when it is
     /// eligible, the coordinator has been silent for `promote_after_s`, a fresh probe reaches a majority of the directory
     /// (3 or more nodes) of which none heard the coordinator, and its rank (applied gen of the coordinator's origin
-    /// highest first, then priority, then id) times the tick has passed since the silence began. It catches up before
-    /// the acquire and once more after it.
+    /// highest first, then priority, then id) times the tick has passed since the silence began and since it first saw the
+    /// old lease expired. It catches up before the acquire and once more after it.
     fn replica_tick(&self, w: &dyn Witness) -> Step {
         let own = self.epoch();
+        let now = self.now();
         if let Ok(b) = w.read() {
             *self.holder.lock() = b.holder.clone();
             if b.epoch > own {
@@ -1997,17 +2000,26 @@ impl Cluster {
                     log_error(&e);
                 }
             }
+            let mut l = self.lease.lock();
+            if b.leased {
+                l.free_since = None;
+            } else if l.free_since.is_none() {
+                l.free_since = Some(now);
+            }
         }
         let Some(m) = self.mesh().cloned() else { return Step::Stay };
         if !self.cfg.auto_promote || !m.eligible() {
             return Step::Stay;
         }
-        let now = self.now();
         let heard = m.coordinator_heard().unwrap_or(self.lease.lock().started);
         let began = heard + self.cfg.promote_after_s as f64;
         if now < began {
             return Step::Stay;
         }
+        // The acquire succeeds only once the old lease expired, usually well after `began`; counting the rank delay from
+        // then as well keeps the freshest candidate first in line when the lease, not the silence, is the limit.
+        let Some(free) = self.lease.lock().free_since else { return Step::Stay };
+        let began = began.max(free);
         let (rank, why) = match self.rank(&*m) {
             Ok(r) => r,
             Err(why) => {
