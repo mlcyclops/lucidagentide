@@ -111,7 +111,8 @@ const BACKGROUND_BAD: &str = "a team background is a JPEG of at most 1.5 MB";
 /// `GET /v1/apps/c/events` holds at most this long.
 pub(crate) const EVENTS_WAIT: f64 = 30.0;
 const POLS_MAX: usize = 64;
-const SSO_ASK_KINDS: [&str; 3] = ["sso", "sso_bind", "sso_revoke"];
+/// IC-1 R4-6: `merge_notice` is the SSO service's `held-<seq>-not-applied` notice to admins.
+const SSO_ASK_KINDS: [&str; 4] = ["sso", "sso_bind", "sso_revoke", "merge_notice"];
 const SSO_ASKS_MAX: usize = 100;
 /// IC-1 5.7: `merge_stop` carries a person's or an admin's stop of a held merge to the signer.
 pub(crate) const SSO_OPS: [&str; 4] = ["sign_sso_enrollment", "sso_bind", "sso_log", "merge_stop"];
@@ -537,7 +538,7 @@ fn asks_of(v: Option<&Value>) -> R<Vec<Obj>> {
         let Some(ask) = ask.as_object() else { return bad("each ask must be an object") };
         let kind = match ask.get("kind") {
             Some(Value::String(k)) if SSO_ASK_KINDS.contains(&k.as_str()) => k.clone(),
-            _ => return bad("ask kind must be sso, sso_bind or sso_revoke"),
+            _ => return bad("ask kind must be sso, sso_bind, sso_revoke or merge_notice"),
         };
         let principals = match ask.get("principals") {
             v if !pj::truthy(v) => Vec::new(),
@@ -2604,6 +2605,18 @@ impl Hub {
         st.pc_org_admin(who, org)
     }
 
+    /// IC-1c 7.3 (`console-log`): the caller's live session, and the caller a signer-policy admin or in `org`'s
+    /// root-signed `org_admins` (6.1 allows either for the `password_console`).
+    pub fn pc_check_org_or_signer_admin(&self, session: &str, who: &Identity, org: &str) -> R<()> {
+        let mut st = self.st.lock();
+        st.session(session, who)?;
+        let signer_admin = st.pc_signer_policy().map(|sp| strings(sp.get("admins"))).unwrap_or_default().iter().any(|a| *a == who.principal);
+        if signer_admin && !org.is_empty() {
+            return Ok(());
+        }
+        st.pc_org_admin(who, org)
+    }
+
     /// `id_check_registered`: the registry names the calling SSO service for `(org, provider)` (403 `words`).
     pub fn pc_check_registered(&self, who: &Identity, org: &str, provider: &str, words: &str) -> R<()> {
         self.st.lock().pc_registered(who, org, provider, words).map(|_| ())
@@ -3961,6 +3974,18 @@ impl Hub {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// IC-1 R4-6: the SSO service's `held-<seq>-not-applied` notice is an ask of kind `merge_notice`; refusing the
+    /// kind dropped every notice.
+    #[test]
+    fn asks_take_the_merge_notice_kind() {
+        let notice = json!([{"id": "held-7-not-applied", "kind": "merge_notice", "principal": "carol@acme.com",
+                             "idp": "authentik", "prompt": "The held connection was not applied.", "buttons": ["OK"]}]);
+        let got = asks_of(Some(&notice)).expect("a merge_notice ask is taken");
+        assert_eq!(got[0]["kind"], json!("merge_notice"));
+        let other = json!([{"id": "x", "kind": "something_else"}]);
+        assert!(asks_of(Some(&other)).is_err());
+    }
 
     /// RR-1: a suspended principal's web port identity is refused like its app's, and the ID-1 sweep ends its web
     /// port sessions.

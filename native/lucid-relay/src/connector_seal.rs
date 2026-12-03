@@ -129,6 +129,71 @@ impl std::fmt::Debug for SecretKey {
     }
 }
 
+/// Every byte of a buffer, its spare capacity too, overwritten with zeros; the buffer is left empty.
+pub fn wipe_vec(v: &mut Vec<u8>) {
+    let cap = v.capacity();
+    v.resize(cap, 0);
+    wipe(v);
+    v.clear();
+}
+
+/// A string's whole buffer overwritten with zeros.
+pub fn wipe_text(s: String) {
+    wipe_vec(&mut s.into_bytes());
+}
+
+/// Every string of a JSON value overwritten with zeros (object keys are field names and stay).
+pub fn wipe_json(v: &mut Value) {
+    match v {
+        Value::String(s) => wipe_text(std::mem::take(s)),
+        Value::Array(a) => a.iter_mut().for_each(wipe_json),
+        Value::Object(o) => o.values_mut().for_each(wipe_json),
+        _ => {}
+    }
+}
+
+/// Bytes overwritten with zeros when dropped, on unwind too (a serialized request that carries a credential).
+pub struct WipedBytes(pub Vec<u8>);
+
+impl Drop for WipedBytes {
+    fn drop(&mut self) {
+        wipe_vec(&mut self.0);
+    }
+}
+
+/// Text overwritten with zeros when dropped, on unwind too (a request body that may carry a credential).
+#[derive(Default)]
+pub struct WipedText(pub String);
+
+impl Drop for WipedText {
+    fn drop(&mut self) {
+        wipe_text(std::mem::take(&mut self.0));
+    }
+}
+
+/// A JSON value whose strings are overwritten with zeros when it is dropped, on unwind too (a parsed request body).
+#[derive(Clone)]
+pub struct WipedJson(pub Value);
+
+impl std::ops::Deref for WipedJson {
+    type Target = Value;
+    fn deref(&self) -> &Value {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for WipedJson {
+    fn deref_mut(&mut self) -> &mut Value {
+        &mut self.0
+    }
+}
+
+impl Drop for WipedJson {
+    fn drop(&mut self) {
+        wipe_json(&mut self.0);
+    }
+}
+
 struct OutLen(usize);
 
 impl hkdf::KeyType for OutLen {

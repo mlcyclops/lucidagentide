@@ -39,6 +39,9 @@ const URL_MAX: usize = 2048;
 /// The phone apps whose release the manifest names (`ios`, `android`), each with its own minimum.
 const PHONE_APPS: [&str; 2] = ["ios", "android"];
 const NO_SIGNER: &str = "this relay has no certificate server (signer_url)";
+/// IC-1c 7.3 `console-log` (the Python relay's words).
+const CONSOLE_LOG_DEVICE: &str = "send it from one of your devices";
+const CONSOLE_LOG_OPEN: &str = "open must be 0 or 1";
 
 /// AC-2b-D 8.5: what `/v1/admin/crl` answers on a `fleet_pki` relay for a root CRL of its CA (a Meeting Hub relay
 /// word, like the relay's other refusals).
@@ -1460,6 +1463,46 @@ impl Relay {
         let answer = self.pc_call("account_set", &request)?;
         log_info(&format!("account_set org={org} version={} by={}", m::kv_of(answer.get("version")), who.principal));
         Ok(answer)
+    }
+
+    /// IC-1c 7.3 `POST /v1/admin/console-log {session, event, detail, proof, ts}`: a person device (not a seed) of a
+    /// signer-policy admin or an admin of `detail.org` (the org's password console in practice) forwards one ledger
+    /// line to the signer's `console_log` with the connection's own certificate (never one from the body). Answers
+    /// `{ok, ledger_seq, repeat}`.
+    pub fn ic_console_log(&self, session: &str, who: &Identity, body: &Obj) -> R<Obj> {
+        let org = body.get("detail").and_then(Value::as_object).map(|d| pj::text_of(d, "org")).unwrap_or_default();
+        self.hub.pc_check_org_or_signer_admin(session, who, &org)?;
+        if who.cert_pem.is_empty() || who.kind != "person" || who.seed {
+            return m::forbidden(CONSOLE_LOG_DEVICE);
+        }
+        // the event's and the detail's shape are the signer's to check
+        let event = pj::text_of(body, "event");
+        let request = obj([
+            ("event", body.get("event").cloned().unwrap_or(Value::Null)),
+            ("detail", body.get("detail").cloned().unwrap_or(Value::Null)),
+            ("proof", Value::from(pj::s(body, "proof"))),
+            ("ts", proof_ts(body.get("ts"))),
+            ("cert_pem", Value::from(who.cert_pem.clone())),
+        ]);
+        let answer = self.pc_call("console_log", &request)?;
+        log_info(&format!("console_log org={org} event={event} seq={} by={}", m::kv_of(answer.get("ledger_seq")), who.principal));
+        Ok(answer)
+    }
+
+    /// IC-1c 7.3 `GET /v1/admin/console-log?session=&org=&event=&open=&provider=`: the signer's `console_log` lines of
+    /// one event for an org (`open=1`: the `idp_push_intent` lines with no outcome yet), for the same admins as the
+    /// POST. Answers `{entries: [{event, detail, ledger_seq, ts}]}`, oldest first.
+    pub fn ic_console_log_read(&self, session: &str, who: &Identity, org: &str, event: &str, open: &str, provider: &str) -> R<Obj> {
+        self.hub.pc_check_org_or_signer_admin(session, who, org)?;
+        // the event and `open` with another event are the signer's to refuse
+        let open = match open {
+            "" | "0" => false,
+            "1" => true,
+            _ => return Err(E::Bad(CONSOLE_LOG_OPEN.into())),
+        };
+        let read = obj([("org", Value::from(org)), ("event", Value::from(event)), ("open", Value::Bool(open)), ("provider", Value::from(provider))]);
+        let answer = self.pc_call("console_log", &obj([("read", Value::Object(read))]))?;
+        Ok(obj([("entries", answer.get("entries").cloned().filter(Value::is_array).unwrap_or_else(|| Value::Array(Vec::new())))]))
     }
 
     /// `id_chain_pem`: the signer's intermediate (PEM) that issued the caller's certificate; "" when the root issued

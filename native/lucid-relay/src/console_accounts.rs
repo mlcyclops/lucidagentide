@@ -157,7 +157,12 @@ const BRAND_LOGO: &str = "/meet/brand/logo";
 /// Meeting Hub relay through the proxy) take a step-up like the relays' own `meet/brand` rows.
 /// IC-1 5.3 to 5.6 and 7.1: the bulk merge and the export. The export takes a step-up, so it is a POST (the console
 /// reads a step-up only from a POST body and audits only POSTs).
-pub static ROUTES: [RouteSpec; 15] = [
+/// IC-1c 7.3: the push page's state, the dry run (the pasted credential in its body, no step-up: nothing is written at
+/// the IdP) and the run (step-up).
+pub static ROUTES: [RouteSpec; 18] = [
+    RouteSpec { method: "GET", path: "meet/accounts/push", role: Role::Admin, action: "", target: "-", stepup: false, need: Need::Any, security: false, keys: &[], body_max: 0 },
+    RouteSpec { method: "POST", path: "meet/accounts/push/plan", role: Role::Admin, action: "meet.account.push.plan", target: "provider", stepup: false, need: Need::Any, security: false, keys: &["org", "provider", "token"], body_max: 16_384 },
+    RouteSpec { method: "POST", path: "meet/accounts/push/run", role: Role::Admin, action: "meet.account.push.run", target: "provider", stepup: true, need: Need::Any, security: false, keys: &["org", "provider", "plan_sha256"], body_max: 1024 },
     RouteSpec { method: "GET", path: "meet/accounts/merge/preview", role: Role::Admin, action: "", target: "-", stepup: false, need: Need::Any, security: false, keys: &[], body_max: 0 },
     RouteSpec { method: "POST", path: "meet/accounts/merge/approve", role: Role::Admin, action: "meet.account.merge.approve", target: "provider", stepup: true, need: Need::Any, security: false, keys: &["org", "provider", "snapshot", "count"], body_max: 4096 },
     RouteSpec { method: "POST", path: "meet/accounts/merge/link", role: Role::Admin, action: "meet.account.merge.link", target: "username", stepup: true, need: Need::Any, security: false, keys: &["org", "provider", "snapshot", "username", "sub"], body_max: 4096 },
@@ -189,7 +194,7 @@ pub struct Refusal {
     pub use_sso: bool,
 }
 
-fn refuse(status: u16, message: impl Into<String>) -> Refusal {
+pub(crate) fn refuse(status: u16, message: impl Into<String>) -> Refusal {
     Refusal { status, message: message.into(), retry_after: None, state: false, use_sso: false }
 }
 
@@ -598,6 +603,11 @@ fn device_key_of(pem_text: &str) -> Option<Key> {
 /// One request to the relay: (status, the answer's JSON object or {}). Tests put a fake relay here.
 pub trait RelayTransport: Send + Sync {
     fn call(&self, method: &str, path: &str, body: Option<&Value>) -> Result<(u16, Value), Refusal>;
+    /// A GET whose answer is not JSON (`/v1/crl`): (status, body).
+    fn get_bytes(&self, path: &str) -> Result<(u16, Vec<u8>), Refusal> {
+        let _ = path;
+        Err(refuse(502, "The relay cannot be reached."))
+    }
 }
 
 /// The relay at `address:port`, its certificate checked for `name` against the Meet root, the console's device
@@ -641,6 +651,13 @@ impl RelayTransport for MtlsRelay {
         let r = r.map_err(|e| refuse(502, format!("The relay cannot be reached ({}).", e.unwrap_or_else(|m| m))))?;
         let data = json_object(&r.body).ok_or_else(|| refuse(502, "The relay did not answer JSON."))?;
         Ok((r.status, data))
+    }
+
+    fn get_bytes(&self, path: &str) -> Result<(u16, Vec<u8>), Refusal> {
+        let headers = [("Accept", "*/*".to_owned())];
+        let r = crate::meet_tls::https_request_via(&self.tls, &self.address, &self.name, self.port, NET_TIMEOUT, "GET", path, &headers, None, &|_| Ok(()), RELAY_MAX);
+        let r = r.map_err(|e| refuse(502, format!("The relay cannot be reached ({}).", e.unwrap_or_else(|m| m))))?;
+        Ok((r.status, r.body))
     }
 }
 
@@ -831,6 +848,16 @@ impl Relay {
             return true;
         }
         false
+    }
+
+    /// The revocation lists the node in use checks client certificates against (`GET /v1/crl`: the root's, then the
+    /// signer's), unchecked; empty when it holds none or cannot be asked.
+    fn crls(&self) -> Vec<Crl> {
+        let (_, t) = self.using();
+        match t.get_bytes("/v1/crl") {
+            Ok((200, body)) => crate::ai_gateway::crls_of(&body),
+            _ => Vec::new(),
+        }
     }
 
     /// The signed relay directory of the node in use, verified against the Meet root and held (memory and disk).
@@ -1272,6 +1299,9 @@ pub struct Parts {
     pub files_secret: Option<Vec<u8>>,
     /// The release gates held `verified` (IC-1 11); None: this build's (`meet_org_policy::RELAY_GATES`).
     pub gates: Option<Vec<String>>,
+    /// IC-1c 7.3: the identity providers' admin APIs (None: HTTPS to the registry's hosts) and how a push waits.
+    pub idp: Option<Box<dyn crate::console_idp_push::IdpTransport>>,
+    pub idp_sleep: Option<crate::console_idp_push::Sleep>,
 }
 
 /// One waiting request the relay lists.
@@ -1326,8 +1356,12 @@ pub struct Accounts {
     gates: Vec<String>,
     /// IC-1 6.7: when the relay was last asked for each org's policy.
     policy_asked: Mutex<HashMap<String, f64>>,
+    /// IC-1 6.7: the root's CRL as the relay served it (when the relay was asked, the newest list the root signed).
+    relay_crl: Mutex<Option<(f64, Option<Crl>)>>,
     /// IC-1 8.2: the orgs whose full account set the signer took since the console started.
     sets_sent: Mutex<HashSet<String>>,
+    /// IC-1c 7.3: the push to an identity provider (the pasted credential in memory only, the outbox).
+    push: crate::console_idp_push::Pusher,
 }
 
 /// An org's open or ended cutover as the console acts on it (IC-1 6).
@@ -1410,7 +1444,9 @@ impl Accounts {
             runtime,
             gates: parts.gates.unwrap_or_else(|| crate::meet_org_policy::RELAY_GATES.iter().map(|g| (*g).to_owned()).collect()),
             policy_asked: Mutex::new(HashMap::new()),
+            relay_crl: Mutex::new(None),
             sets_sent: Mutex::new(HashSet::new()),
+            push: crate::console_idp_push::Pusher::new(state_dir, parts.idp.unwrap_or_else(|| Box::new(crate::console_idp_push::Https::default())), parts.idp_sleep),
         }
     }
 
@@ -1727,6 +1763,8 @@ impl Accounts {
 
     /// One approval pass; never into a request, never fatal.
     fn pass(&self) {
+        // IC-1c, D15: a pasted push credential is dropped (and zeroed) 60 minutes after it was pasted
+        self.push.sweep(self.now());
         // Hold the relay's directory before it is needed: a console whose relay stops answering moves only with one.
         if let Some(relay) = self.relay.as_ref().filter(|r| r.held.lock().is_none()) {
             let _ = relay.directory(self.now() as i64);
@@ -2105,11 +2143,16 @@ impl Accounts {
     /// One admin route (role, origin, size and keys checked by the console); writes answer `Done` for the core's
     /// audit (never a link or a token in it).
     pub fn admin_route(&self, spec: &RouteSpec, params: &Value, by: &str, t: i64) -> Result<Done, ApiError> {
+        let done = |(answer, target, detail): (Value, String, Value)| Done::ok(Out::ok(answer), Some(target), detail);
+        // IC-1c (D15): the pasted credential is copied once, into the push's own wiped buffer, never into a clone of
+        // the request (the console wipes the request itself when it ends)
+        if spec.path == "meet/accounts/push/plan" {
+            return self.push_plan(params, by).map(done).map_err(Refusal::api);
+        }
         let b = params.as_object().cloned().unwrap_or_default();
         if spec.path == "meet/accounts/brand" || spec.path.starts_with("meet/accounts/brand/") {
             return self.brand_route(spec, &b, by, t);
         }
-        let done = |(answer, target, detail): (Value, String, Value)| Done::ok(Out::ok(answer), Some(target), detail);
         match spec.path {
             "meet/accounts" => self.view().map(|v| Done::plain(Out::ok(v))),
             "meet/accounts/invite" => self.invite(&b, by).map(done),
@@ -2122,6 +2165,8 @@ impl Accounts {
             "meet/accounts/merge/link" => self.merge_link(&b).map(done),
             "meet/accounts/merge/results" => self.merge_results(&str_or(b.get("org"))).map(|v| Done::plain(Out::ok(v))),
             "meet/accounts/export" => self.export(&b),
+            "meet/accounts/push" => self.push_view(&b).map(|v| Done::plain(Out::ok(v))),
+            "meet/accounts/push/run" => self.push_run(&b, by).map(done),
             _ => Err(refuse(404, "There is no such page.")),
         }
         .map_err(Refusal::api)
@@ -2472,14 +2517,33 @@ impl Accounts {
         }
     }
 
-    /// The root's CRL, when the fleet console holds this root and the CRL is the root's (an intermediate's policy
-    /// needs it).
+    /// The root's CRL (an intermediate's policy needs it): the fleet console's when it holds this root and a list the
+    /// root signed; else the newest list the root signed that the relay serves at `/v1/crl` (an org whose signer
+    /// holds the root, as the SSO service and the apps take it), asked at most every `POLICY_EVERY` and kept when the
+    /// relay cannot answer. A list the pinned root did not sign, or one past its next update, is never used.
     fn root_crl(&self) -> Option<Crl> {
         let root = self.root.as_ref()?;
-        let (der, crl) = self.host.meet_root()?;
-        let held = Cert::from_der(&der)?;
-        let crl = Crl::from_pem(crl?.as_bytes())?;
-        (held.spki == root.spki && held.subject == root.subject && crl.issuer == root.subject && crl.signature_valid(&root.spki)).then_some(crl)
+        let rooted = |c: &Crl| c.issuer == root.subject && c.signature_valid(&root.spki);
+        let fleet = self.host.meet_root().and_then(|(der, crl)| {
+            let held = Cert::from_der(&der)?;
+            let crl = Crl::from_pem(crl?.as_bytes())?;
+            (held.spki == root.spki && held.subject == root.subject && rooted(&crl)).then_some(crl)
+        });
+        if fleet.is_some() {
+            return fleet;
+        }
+        let now = self.now();
+        let mut held = self.relay_crl.lock();
+        if held.as_ref().is_none_or(|(asked, _)| now - asked >= POLICY_EVERY || now < *asked) {
+            let newest = self.relay.as_ref().map(Relay::crls).unwrap_or_default().into_iter().filter(|c| rooted(c)).max_by_key(|c| c.this_update);
+            let kept = held.take().and_then(|(_, c)| c);
+            let best = match (kept, newest) {
+                (Some(k), Some(n)) => Some(if n.this_update >= k.this_update { n } else { k }),
+                (k, n) => n.or(k),
+            };
+            *held = Some((now, best));
+        }
+        held.as_ref().and_then(|(_, c)| c.clone()).filter(|c| c.next_update.is_none_or(|n| n as f64 > now))
     }
 
     /// The org the root assigned an email's domain to ("" when none, or before the signer policy is known).
@@ -2844,7 +2908,11 @@ impl Accounts {
                 .iter()
                 .map(|id| {
                     let kind = terms.provider(&org, id).map(|e| e.kind.as_str()).unwrap_or("");
-                    json!({ "id": id, "name": crate::meet_org_policy::kind_name(kind), "gate": self.merge_gated(&org, id).is_ok() })
+                    let name = crate::meet_org_policy::kind_name(kind);
+                    // IC-1c 7.3: at start the page lists the outbox's open intents (no credential is held then)
+                    let open = self.push.outbox_open(&org, id);
+                    let words = if open == 0 { String::new() } else { crate::console_idp_push::open_words(name, open) };
+                    json!({ "id": id, "name": name, "gate": self.merge_gated(&org, id).is_ok(), "push": self.push_gated(&org, id).is_ok(), "push_open": open, "push_words": words })
                 })
                 .collect();
             out.push(json!({
@@ -3155,6 +3223,150 @@ impl Accounts {
         let name = ic::export_name(&org, &format, ext, now);
         let out = Out { status: 200, body: Value::Null, cookie: None, file: Some((bytes, ctype, format!("attachment; filename=\"{name}\""))) };
         Ok(Done::ok(out, Some(format.clone()), json!({ "org": org, "format": format, "which": which, "rows": people.len() })))
+    }
+}
+
+// ── IC-1c: the push to the identity provider (console_idp_push) ────────────────────────────────────────────
+
+impl Accounts {
+    /// IC-1 11: G-IC-MERGE, G-IC-MERGE-<kind> and G-IC-PUSH-<kind> verified for an Authentik or Entra entry, else the
+    /// signer's sentence for the push feature.
+    fn push_gated(&self, org: &str, provider: &str) -> Result<(), Refusal> {
+        let kind = self.signer_terms().and_then(|t| t.provider(org, provider).map(|e| e.kind.clone())).unwrap_or_default();
+        let on = crate::console_idp_push::KINDS.contains(&kind.as_str())
+            && self.gate_on(ic::GATE_MERGE)
+            && self.gate_on(&format!("{}-{kind}", ic::GATE_MERGE))
+            && self.gate_on(&format!("{}-{kind}", crate::console_idp_push::GATE_PUSH));
+        if !on {
+            return Err(refuse(403, crate::console_idp_push::PUSH_DISABLED));
+        }
+        Ok(())
+    }
+
+    /// A push route's org (the console's own when one), registry entry and IdP host: the push gates, a cutover naming
+    /// the provider (the signer takes `console_log` only from the cutover's key-pinned console) and the console's own
+    /// key the one the org approved.
+    fn push_target(&self, b: &Obj) -> Result<(crate::console_idp_push::Target, crate::meet_org_policy::SignerTerms), Refusal> {
+        if self.signer_terms().is_none() {
+            self.hello_now();
+        }
+        let terms = self.signer_terms().ok_or_else(|| refuse(503, NO_TERMS))?;
+        let org = match str_or(b.get("org")).trim().to_lowercase() {
+            o if o.is_empty() => self.home_org(),
+            o => o,
+        };
+        if org.is_empty() {
+            return Err(refuse(400, NO_ORG));
+        }
+        let provider = str_or(b.get("provider")).trim().to_lowercase();
+        let entry = terms.provider(&org, &provider).cloned().ok_or_else(|| refuse(400, NO_PROVIDER))?;
+        self.push_gated(&org, &provider)?;
+        let idp = crate::meet_org_policy::kind_name(&entry.kind);
+        let c = self.cutover_in(&org).filter(|c| c.cut.names(&provider)).ok_or_else(|| refuse(403, ic::fill(ic::NOT_MOVING, &[("<org>", &self.label_of(&org)), ("<idp>", idp)])))?;
+        if self.own_key().as_ref() != Some(&c.cut.console) {
+            return Err(refuse(503, ic::fill(ic::KEY_NOT_APPROVED, &[("<org>", &c.label)])));
+        }
+        let (host, port) = crate::console_idp_push::idp_host(&entry.kind, &entry.iss, &entry.cloud).ok_or_else(|| refuse(403, crate::console_idp_push::PUSH_DISABLED))?;
+        Ok((crate::console_idp_push::Target { org, provider, kind: entry.kind.clone(), idp: idp.to_owned(), host, port }, terms))
+    }
+
+    /// IC-1c 7.3 `GET meet/accounts/push?org=&provider=`: the open intents of the outbox and the ledger, with their
+    /// words, and whether a plan and its credential are held.
+    pub fn push_view(&self, b: &Obj) -> Result<Value, Refusal> {
+        let (target, _) = self.push_target(b)?;
+        Ok(self.push.open_view(self, &target))
+    }
+
+    /// 7.3 skip rule: the IdP's verified domains of `(org, provider)`, read from page 1 of the newest directory
+    /// snapshot the relay keeps once its signature, chain and registry serial verify (5.2; every page of a snapshot
+    /// carries the same list). None when the relay keeps no page or the page does not verify (the plan is then
+    /// refused with `console_idp_push::NO_DOMAINS`).
+    fn push_domains(&self, t: &crate::console_idp_push::Target, terms: &crate::meet_org_policy::SignerTerms) -> Result<Option<Vec<String>>, Refusal> {
+        let root = self.root.as_ref().ok_or_else(|| refuse(502, "The Meet root cannot be read."))?;
+        let path = format!("/v1/admin/merge/directory?org={}&provider={}&page=1", quote(&t.org, ""), quote(&t.provider, ""));
+        let wire = match self.relay_admin("GET", &path, None) {
+            Ok(a) => a.get("page").filter(|p| p.is_object()).cloned(),
+            Err(e) if e.status == 404 => None,
+            Err(e) => return Err(e),
+        };
+        let Some(wire) = wire else { return Ok(None) };
+        let crl = self.root_crl();
+        let trust = ic::Trust { root, crl: crl.as_ref(), now: self.now() as i64 };
+        let Some(page) = ic::verify_page(&wire, &trust, terms, &t.org, &t.provider) else {
+            self.host.log("meet.accounts.directory-refused", &format!("a directory page of {} {} did not verify; it was not used", t.org, t.provider));
+            return Ok(None);
+        };
+        Ok(Some(page.get("verified_domains").and_then(Value::as_array).into_iter().flatten().filter_map(|d| d.as_str().map(str::to_owned)).collect()))
+    }
+
+    /// IC-1c 7.3 `POST meet/accounts/push/plan {org, provider, token}`: the dry run. The credential is copied once,
+    /// straight from the request into the push's own buffer (wiped when dropped, on unwind too), and held only by the
+    /// push (memory, 60 minutes at most); the request itself is wiped by the console when it ends. The audit names the
+    /// counts and the plan's hash, never the credential.
+    pub fn push_plan(&self, params: &Value, by: &str) -> Result<(Value, String, Value), Refusal> {
+        let token = crate::console_idp_push::Secret::copied(params.get("token").and_then(Value::as_str).unwrap_or(""));
+        let b: Obj = params.as_object().map(|o| o.iter().filter(|(k, _)| k.as_str() != "token").map(|(k, v)| (k.clone(), v.clone())).collect()).unwrap_or_default();
+        let (target, terms) = self.push_target(&b)?;
+        let token = token.checked().ok_or_else(|| refuse(400, ic::fill(crate::console_idp_push::NO_CREDENTIAL, &[("<idp>", &target.idp)])))?;
+        let domains = self.push_domains(&target, &terms)?;
+        let accounts: Vec<crate::console_idp_push::PlanAccount> = self
+            .org_people(&target.org, &terms)
+            .into_iter()
+            .map(|p| crate::console_idp_push::PlanAccount { merged: p.merged.is_some(), username: p.username, email: p.email, name: p.name })
+            .collect();
+        let provider = target.provider.clone();
+        let v = self.push.plan(self, target, token, &accounts, domains, by)?;
+        let detail = json!({ "org": v["org"], "provider": v["provider"], "plan_sha256": v["plan_sha256"], "exists": v["exists"], "create": v["create"], "conflict": v["conflict"], "skip": v["skip"], "reconciled": v["reconciled"] });
+        Ok((v, provider, detail))
+    }
+
+    /// IC-1c 7.3 `POST meet/accounts/push/run {org, provider, plan_sha256}` (step-up): the plan held for them, run.
+    pub fn push_run(&self, b: &Obj, by: &str) -> Result<(Value, String, Value), Refusal> {
+        let (target, _) = self.push_target(b)?;
+        let sha = str_or(b.get("plan_sha256")).trim().to_lowercase();
+        let v = self.push.run(self, &target.org, &target.provider, &sha, by)?;
+        let detail = json!({ "org": v["org"], "provider": v["provider"], "plan_sha256": v["plan_sha256"], "created": v["created"], "existed": v["existed"], "conflicts": v["conflicts"], "failed": v["failed"], "left": v["left"] });
+        Ok((v, target.provider, detail))
+    }
+}
+
+impl crate::console_idp_push::PushLedger for Accounts {
+    /// 7.3: the signer's `console_log` through `POST /v1/admin/console-log {event, detail, proof, ts}`, the proof the
+    /// console's Meet device key's `console_log` proof over `console_log_bytes(event, detail)` (the line checked as the
+    /// signer checks it first); the relay forwards the connection's certificate.
+    fn record(&self, event: &str, detail: &Value) -> Result<(), Refusal> {
+        crate::meet_org_policy::check_console_log(&Value::from(event), detail).map_err(|w| refuse(400, w))?;
+        let bytes = crate::meet_org_policy::console_log_bytes(event, detail).map_err(|w| refuse(400, w))?;
+        let (proof, ts) = make_proof(self.device_key()?, "console_log", &bytes, self.now() as i64)?;
+        self.relay_admin("POST", "/v1/admin/console-log", Some(json!({ "event": event, "detail": detail, "proof": proof, "ts": ts })))?;
+        Ok(())
+    }
+
+    /// `GET /v1/admin/console-log?org=&event=idp_push_intent&open=1&provider=`: `{entries: [{event, detail, ...}]}`.
+    fn open_intents(&self, org: &str, provider: &str) -> Result<Vec<Obj>, Refusal> {
+        let path = format!("/v1/admin/console-log?org={}&event={}&open=1&provider={}", quote(org, ""), crate::meet_org_policy::PUSH_INTENT, quote(provider, ""));
+        let answer = self.relay_admin("GET", &path, None)?;
+        Ok(answer
+            .get("entries")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter(|e| e.get("event").and_then(Value::as_str) == Some(crate::meet_org_policy::PUSH_INTENT))
+            .filter_map(|e| e.get("detail").and_then(Value::as_object).cloned())
+            .filter(|d| d.get("org").and_then(Value::as_str) == Some(org) && d.get("provider").and_then(Value::as_str) == Some(provider))
+            .collect())
+    }
+
+    fn audit(&self, by: &str, target: &str, result: &'static str, detail: Value) {
+        self.host.audit(Entry { actor: by, action: "meet.account.push.create", target, result, ip: None, detail });
+    }
+
+    fn log(&self, event: &str, why: &str) {
+        self.host.log(event, why);
+    }
+
+    fn now(&self) -> f64 {
+        Accounts::now(self)
     }
 }
 
@@ -3597,6 +3809,13 @@ mod tests {
         directory: Mutex<Vec<Value>>,
         requests: Mutex<Vec<Value>>,
         results: Mutex<Vec<Value>>,
+        /// IC-1c 7.3: the signer's `console_log` lines (event, detail), whether the signer cannot be reached, and every
+        /// request as sent (method, path, body).
+        ledger: Mutex<Vec<(String, Value)>>,
+        log_down: Mutex<bool>,
+        sent: Mutex<Vec<String>>,
+        /// What `GET /v1/crl` answers (DER lists back to back); None: 404.
+        crl: Mutex<Option<Vec<u8>>>,
     }
 
     impl FakeRelay {
@@ -3618,6 +3837,10 @@ mod tests {
                 directory: Mutex::default(),
                 requests: Mutex::default(),
                 results: Mutex::default(),
+                ledger: Mutex::default(),
+                log_down: Mutex::new(false),
+                sent: Mutex::default(),
+                crl: Mutex::default(),
             }
         }
 
@@ -3629,9 +3852,22 @@ mod tests {
     struct Shared(Arc<FakeRelay>);
 
     impl RelayTransport for Shared {
+        fn get_bytes(&self, path: &str) -> Result<(u16, Vec<u8>), Refusal> {
+            let f = &self.0;
+            f.calls.lock().push(format!("GET {path}"));
+            if *f.down.lock() {
+                return Err(refuse(502, "The relay cannot be reached (ConnectionRefusedError)."));
+            }
+            Ok(match (path, f.crl.lock().clone()) {
+                ("/v1/crl", Some(body)) => (200, body),
+                _ => (404, Vec::new()),
+            })
+        }
+
         fn call(&self, method: &str, path: &str, body: Option<&Value>) -> Result<(u16, Value), Refusal> {
             let f = &self.0;
             f.calls.lock().push(format!("{method} {path}"));
+            f.sent.lock().push(format!("{method} {path} {}", body.map(dumps).unwrap_or_default()));
             if *f.down.lock() {
                 return Err(refuse(502, "The relay cannot be reached (ConnectionRefusedError)."));
             }
@@ -3695,6 +3931,44 @@ mod tests {
                     (200, json!({ "ok": true }))
                 }
                 "/v1/admin/merge/results" => (200, json!({ "results": f.results.lock().clone() })),
+                // IC-1c 7.3: the signer's `console_log` as the relay forwards it (the connection's certificate)
+                "/v1/admin/console-log" if method == "POST" => {
+                    if *f.log_down.lock() {
+                        return Ok((503, json!({ "error": "the signer cannot be reached" })));
+                    }
+                    use crate::meet_org_policy::PUSH_INTENT;
+                    let (event, detail) = (b["event"].as_str().unwrap().to_owned(), b["detail"].clone());
+                    crate::meet_org_policy::check_console_log(&b["event"], &detail).unwrap();
+                    let bytes = crate::meet_org_policy::console_log_bytes(&event, &detail).unwrap();
+                    let sig = crate::meet_json::b64_strict(b["proof"].as_str().unwrap()).unwrap();
+                    assert!(verify_p256(&f.device_spki, &proof_bytes("console_log", &bytes, b["ts"].as_i64().unwrap()), &sig), "the line is the console's");
+                    assert!(b.get("cert_pem").is_none(), "the relay sends the connection's certificate");
+                    let mut ledger = f.ledger.lock();
+                    if event != PUSH_INTENT {
+                        let rid = &detail["request_id"];
+                        let opened = ledger.iter().any(|(e, d)| e == PUSH_INTENT && d["request_id"] == *rid);
+                        let closed = ledger.iter().any(|(e, d)| e != PUSH_INTENT && d["request_id"] == *rid);
+                        if !opened || closed {
+                            return Ok((409, json!({ "error": "that push has no open intent with these details; nothing was recorded" })));
+                        }
+                    }
+                    ledger.push((event, detail));
+                    (200, json!({ "ok": true, "ledger_seq": ledger.len(), "repeat": false }))
+                }
+                "/v1/admin/console-log" => {
+                    let q = |k: &str| -> String { path.split('?').nth(1).unwrap_or("").split('&').find_map(|p| p.strip_prefix(format!("{k}=").as_str()).map(str::to_owned)).unwrap_or_default() };
+                    use crate::meet_org_policy::PUSH_INTENT;
+                    assert_eq!((q("event").as_str(), q("open").as_str()), (PUSH_INTENT, "1"));
+                    let ledger = f.ledger.lock();
+                    let closed = |rid: &Value| ledger.iter().any(|(e, d)| e != PUSH_INTENT && d["request_id"] == *rid);
+                    let entries: Vec<Value> = ledger
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, (e, d))| e == PUSH_INTENT && d["org"] == q("org").as_str() && d["provider"] == q("provider").as_str() && !closed(&d["request_id"]))
+                        .map(|(i, (e, d))| json!({ "event": e, "detail": d, "ledger_seq": i + 1, "ts": "2026-12-02T00:00:00Z" }))
+                        .collect();
+                    (200, json!({ "entries": entries }))
+                }
                 _ => (404, json!({ "error": "unknown" })),
             })
         }
@@ -3759,13 +4033,34 @@ mod tests {
 
     #[allow(clippy::too_many_arguments)]
     fn accounts_gated(dir: &Path, s: AccountSettings, relay: &Arc<FakeRelay>, peer: &Arc<FakeRelay>, device: &[u8], host: &Arc<Recorder>, clock: &Arc<Mutex<f64>>, gates: &[&str]) -> Arc<Accounts> {
+        accounts_with(dir, s, relay, peer, device, host, clock, gates, None)
+    }
+
+    /// `accounts_gated` with IC-1c's fake identity provider and a recorder of the push's waits.
+    #[allow(clippy::too_many_arguments)]
+    fn accounts_with(dir: &Path, s: AccountSettings, relay: &Arc<FakeRelay>, peer: &Arc<FakeRelay>, device: &[u8], host: &Arc<Recorder>, clock: &Arc<Mutex<f64>>, gates: &[&str], idp: Option<&PushFakes>) -> Arc<Accounts> {
         let peer = peer.clone();
         let open: NodeOpener = Box::new(move |r: &crate::meet_relays::Route| -> Box<dyn RelayTransport> {
             peer.calls.lock().push(format!("open {}:{} as {}", r.address, r.port, r.server));
             Box::new(Shared(peer.clone()))
         });
         let device_key = Some(Key::from_pkcs8(Curve::P256, device).unwrap());
-        let parts = Parts { settings: Some(s), relay: Some(Box::new(Shared(relay.clone()))), open: Some(open), device_key, testflight: None, files_secret: Some(vec![7u8; 32]), gates: Some(gates.iter().map(|g| (*g).to_owned()).collect()) };
+        let idp_sleep = idp.map(|p| {
+            let waits = p.waits.clone();
+            let sleep: crate::console_idp_push::Sleep = Arc::new(move |d| waits.lock().push(d));
+            sleep
+        });
+        let parts = Parts {
+            settings: Some(s),
+            relay: Some(Box::new(Shared(relay.clone()))),
+            open: Some(open),
+            device_key,
+            testflight: None,
+            files_secret: Some(vec![7u8; 32]),
+            gates: Some(gates.iter().map(|g| (*g).to_owned()).collect()),
+            idp: idp.map(|p| Box::new(IdpShared(p.idp.clone())) as Box<dyn crate::console_idp_push::IdpTransport>),
+            idp_sleep,
+        };
         let c2 = clock.clone();
         Arc::new(Accounts::new(dir, parts, host.clone(), Arc::new(move || *c2.lock()), None))
     }
@@ -4530,6 +4825,10 @@ https://lucidhubmeeting.emertins.com:8443/meet/signin\n";
     }
 
     fn ic_world(name: &str, gates: &[&str]) -> Ic {
+        ic_world_with(name, gates, None)
+    }
+
+    fn ic_world_with(name: &str, gates: &[&str], idp: Option<&PushFakes>) -> Ic {
         use crate::meet_tls::testpki;
         let dir = crate::fleet_ca::tests_dir(name);
         let ca = testpki::Ca::new("Lucid Meet CA");
@@ -4545,7 +4844,7 @@ https://lucidhubmeeting.emertins.com:8443/meet/signin\n";
         let clock = Arc::new(Mutex::new(crate::meet_json::now()));
         let mut s = settings(&der_to_pem(&ca.der));
         s.relay_cert_pem = der_to_pem(&console_der);
-        let a = accounts_gated(&dir, s, &relay, &peer, &device.pkcs8, &host, &clock, gates);
+        let a = accounts_with(&dir, s, &relay, &peer, &device.pkcs8, &host, &clock, gates, idp);
         a.hello_now();
         let w = World { a, host, relay, peer, device: device.pkcs8.clone(), clock, dir };
         Ic { w, sso: Key::from_pkcs8(Curve::P256, &sso.pkcs8).unwrap(), sso_pem: der_to_pem(&sso_der), spki: sha256_hex(&device.spki) }
@@ -4579,6 +4878,36 @@ https://lucidhubmeeting.emertins.com:8443/meet/signin\n";
 
     fn proof(x: &Ic, username: &str, password: &str, ticket: Value, n: u32) -> Result<Value, Refusal> {
         x.w.a.merge_proof(&obj(json!({ "username": username, "password": password, "ticket": ticket })), &format!("203.0.113.{n}"))
+    }
+
+    /// IC-1 6.7: a console whose fleet holds no Meet CA (the org's signer holds the root) takes the root's list from
+    /// the relay's `/v1/crl`: only a list the pinned root signed, the newest, asked at most every minute, kept while
+    /// the relay cannot answer, never once past its next update.
+    #[test]
+    fn the_root_list_comes_from_the_relay_when_the_fleet_holds_none() {
+        let x = ic_world("ic-relay-crl", &TEST_GATES);
+        let a = &x.w.a;
+        let step = |s: f64| *x.w.clock.lock() += s;
+        assert!(a.root_crl().is_none(), "the relay serves no list");
+        let t = x.w.clock.lock().floor() as i64 * 1000;
+        // another CA with the same name: its list names the root as issuer but the root did not sign it
+        let other = crate::meet_tls::testpki::Ca::new("Lucid Meet CA");
+        let forged = crate::fleet_x509::sign_crl(&other.der, &Key::from_pkcs8(Curve::P256, &other.key.pkcs8).unwrap(), t, t + 2 * 86_400_000, &[9], &[]).unwrap();
+        let older = crate::fleet_x509::sign_crl(&x.w.relay.ca_der, &x.w.relay.ca_key, t - 120_000, t + 86_400_000, &[1], &[]).unwrap();
+        let newer = crate::fleet_x509::sign_crl(&x.w.relay.ca_der, &x.w.relay.ca_key, t - 60_000, t + 86_400_000, &[2], &[]).unwrap();
+        *x.w.relay.crl.lock() = Some([forged.clone(), older, newer].concat());
+        assert!(a.root_crl().is_none(), "asked again only after a minute");
+        step(61.0);
+        let got = a.root_crl().expect("the root's list from the relay");
+        assert_eq!(got.this_update * 1000, t - 60_000, "the newest list the root signed");
+        *x.w.relay.crl.lock() = Some(forged);
+        step(61.0);
+        assert_eq!(a.root_crl().map(|c| c.this_update * 1000), Some(t - 60_000), "a list the root did not sign never replaces it");
+        *x.w.relay.down.lock() = true;
+        step(61.0);
+        assert!(a.root_crl().is_some(), "kept while the relay cannot answer");
+        step(86_400.0);
+        assert!(a.root_crl().is_none(), "never once past its next update");
     }
 
     /// IC-1 8.2: a new account of the org waits for the signer to take the org's account set; without the signer
@@ -4869,6 +5198,364 @@ https://lucidhubmeeting.emertins.com:8443/meet/signin\n";
         pin(&x, now - 30 * 86400, now - 60, &x.spki);
         let r = call(a, "POST", CONNECT_INFO, None, b"{}").unwrap();
         assert_eq!((r.status, answer(&r)["use_sso"].as_bool()), (403, Some(true)));
+    }
+
+    // ── IC-1c: the push to the identity provider ────────────────────────────────────────────────────────
+
+    use crate::console_idp_push::{IdpAnswer, IdpTransport, NOT_RECORDED, OUTBOX_FILE, PACE, PLAN_GONE};
+    use crate::meet_org_policy::{PUSH_CREATE, PUSH_FAILED, PUSH_INTENT};
+
+    const PUSH_GATES: [&str; 3] = ["G-IC-MERGE", "G-IC-MERGE-authentik", "G-IC-PUSH-authentik"];
+    const TOKEN: &str = "ak-push-0123456789abcdef-not-a-real-token";
+    const ADMIN: &str = "admin@acme.com";
+    const REFUSED_WORDS: &str = "Authentik refused the credential. Nothing more was created.";
+
+    /// Authentik's `/api/v3/core/users/` as the lab answers it: users by email, creates by username.
+    #[derive(Default)]
+    struct FakeIdp {
+        users: Mutex<Vec<Value>>,
+        /// Every request: (method, path, Authorization).
+        seen: Mutex<Vec<(String, String, String)>>,
+        /// The username of every create asked.
+        created: Mutex<Vec<String>>,
+        /// What the next creates answer instead: (status, Retry-After).
+        answers: Mutex<VecDeque<(u16, Option<u64>)>>,
+        /// What every lookup answers instead.
+        lookup_status: Mutex<Option<u16>>,
+    }
+
+    impl FakeIdp {
+        fn add(&self, username: &str, email: &str) -> String {
+            let mut users = self.users.lock();
+            let pk = users.len() + 100;
+            let uuid = format!("{pk:08x}-0000-4000-8000-{pk:012x}");
+            users.push(json!({ "pk": pk, "uuid": uuid, "username": username, "name": username, "email": email, "is_active": true }));
+            uuid
+        }
+
+        fn uuid_of(&self, email: &str) -> Option<String> {
+            self.users.lock().iter().find(|u| u["email"] == email).and_then(|u| u["uuid"].as_str().map(str::to_owned))
+        }
+
+        fn remove(&self, username: &str) {
+            self.users.lock().retain(|u| u["username"] != username);
+        }
+
+        fn creates(&self) -> Vec<String> {
+            self.created.lock().clone()
+        }
+    }
+
+    struct IdpShared(Arc<FakeIdp>);
+
+    impl IdpTransport for IdpShared {
+        fn send(&self, host: &str, port: u16, method: &str, path: &str, headers: &[(&str, String)], body: &[u8]) -> Result<IdpAnswer, String> {
+            assert_eq!((host, port), ("lab.authentik.example", 443), "only the registry issuer's host");
+            let f = &self.0;
+            let auth = headers.iter().find(|h| h.0 == "Authorization").map(|h| h.1.clone()).unwrap_or_default();
+            f.seen.lock().push((method.to_owned(), path.to_owned(), auth));
+            let answer = |status: u16, v: Value, retry_after: Option<u64>| -> Result<IdpAnswer, String> { Ok(IdpAnswer { status, body: dumps(&v).into_bytes(), retry_after: retry_after.map(|s| s.to_string()) }) };
+            if method == "GET" {
+                if let Some(status) = *f.lookup_status.lock() {
+                    return answer(status, json!({ "detail": "Token invalid/expired" }), None);
+                }
+                let email = path.strip_prefix("/api/v3/core/users/?email=").unwrap().replace("%40", "@");
+                let results: Vec<Value> = f.users.lock().iter().filter(|u| u["email"].as_str().is_some_and(|e| e.eq_ignore_ascii_case(&email))).cloned().collect();
+                return answer(200, json!({ "pagination": { "count": results.len() }, "results": results }), None);
+            }
+            assert_eq!((method, path), ("POST", "/api/v3/core/users/"));
+            let b: Value = serde_json::from_slice(body).unwrap();
+            let fields: BTreeSet<&str> = b.as_object().unwrap().keys().map(String::as_str).collect();
+            assert_eq!(fields, BTreeSet::from(["email", "is_active", "name", "username"]), "no password, nothing else");
+            f.created.lock().push(b["username"].as_str().unwrap().to_owned());
+            let scripted = f.answers.lock().pop_front();
+            if let Some((status, retry)) = scripted {
+                return answer(status, json!({ "detail": "scripted" }), retry);
+            }
+            if f.users.lock().iter().any(|u| u["username"] == b["username"]) {
+                return answer(400, json!({ "username": ["A user with that username already exists."] }), None);
+            }
+            let uuid = f.add(b["username"].as_str().unwrap(), b["email"].as_str().unwrap());
+            let user = f.users.lock().iter().find(|u| u["uuid"] == uuid.as_str()).cloned().unwrap();
+            answer(201, user, None)
+        }
+    }
+
+    /// The fake IdP and the waits the push asked for (the pace, `Retry-After`).
+    struct PushFakes {
+        idp: Arc<FakeIdp>,
+        waits: Arc<Mutex<Vec<Duration>>>,
+    }
+
+    /// An org moving to Authentik with six accounts: alice (in Authentik), bob, carol, frank (not yet), dave (merged)
+    /// and erin (two Authentik users carry her email).
+    fn push_world(name: &str, gates: &[&str]) -> (Ic, PushFakes) {
+        let fakes = PushFakes { idp: Arc::new(FakeIdp::default()), waits: Arc::default() };
+        let x = ic_world_with(name, gates, Some(&fakes));
+        for (who, email, username) in [("Alice Ames", "alice@acme.com", "alice"), ("Bob Brown", "bob@acme.com", "bob"), ("Carol Diaz", "carol@acme.com", "carol"), ("Dave Dunn", "dave@acme.com", "dave"), ("Erin Eng", "erin@acme.com", "erin"), ("Frank Fox", "frank@acme.com", "frank")] {
+            person(&x, who, email, username);
+        }
+        x.w.a.store.edit(|d| {
+            table_mut(d, "accounts")["dave"]["merged"] = json!({ "provider": "authentik", "sub": "s-dave", "at": 1 });
+            Ok(())
+        }).unwrap();
+        let now = now_of(&x.w);
+        pin(&x, now - 86400, now + 29 * 86400, &x.spki);
+        fakes.idp.add("alice", "alice@acme.com");
+        fakes.idp.add("erin", "erin@acme.com");
+        fakes.idp.add("erin.eng", "erin@acme.com");
+        *x.w.relay.directory.lock() = vec![push_page(&x, &["acme.com"])];
+        (x, fakes)
+    }
+
+    /// Page 1 of a signed directory snapshot (5.2) with these verified domains and no users.
+    fn push_page(x: &Ic, domains: &[&str]) -> Value {
+        let page = json!({ "v": 1, "org": "acme", "provider": "authentik", "snapshot": SNAPSHOT, "read_at": now_of(&x.w), "page": 1, "pages": 1, "verified_domains": domains, "users": [] });
+        let sig = x.sso.sign(&crate::meet_org_policy::merge_directory_bytes(&page).unwrap()).unwrap();
+        json!({ "page": page, "sig": crate::meet_json::b64(&sig), "cert_pem": x.sso_pem, "chain_pem": "" })
+    }
+
+    fn plan_body(token: &str) -> Obj {
+        obj(json!({ "org": "acme", "provider": "authentik", "token": token }))
+    }
+
+    fn push_plan(a: &Arc<Accounts>, token: &str) -> Result<Value, Refusal> {
+        a.push_plan(&Value::Object(plan_body(token)), ADMIN).map(|r| r.0)
+    }
+
+    fn push_run(a: &Arc<Accounts>, plan: &Value) -> Result<Value, Refusal> {
+        a.push_run(&obj(json!({ "org": "acme", "provider": "authentik", "plan_sha256": plan["plan_sha256"] })), ADMIN).map(|r| r.0)
+    }
+
+    /// The console started again on the same folder (a new process: no credential held).
+    fn restarted(x: &Ic, f: &PushFakes) -> Arc<Accounts> {
+        let a = accounts_with(&x.w.dir, x.w.a.settings.clone().unwrap(), &x.w.relay, &x.w.peer, &x.w.device, &x.w.host, &x.w.clock, &PUSH_GATES, Some(f));
+        a.hello_now();
+        a
+    }
+
+    fn ledger_of(x: &Ic) -> Vec<(String, Value)> {
+        x.w.relay.ledger.lock().clone()
+    }
+
+    fn files_hold(dir: &Path, needle: &str) -> bool {
+        std::fs::read_dir(dir).unwrap().flatten().any(|e| {
+            let p = e.path();
+            if p.is_dir() { files_hold(&p, needle) } else { std::fs::read(&p).is_ok_and(|b| b.windows(needle.len()).any(|w| w == needle.as_bytes())) }
+        })
+    }
+
+    /// IC-1 7.3 and 12 (IC-1c): the dry run writes nothing; the run creates exactly the plan's rows still absent, each
+    /// with its intent ledgered before it and its create after it; the credential goes with the run and is in no file,
+    /// audit, log or relay request.
+    #[test]
+    fn push_dry_run_writes_nothing_and_the_run_creates_exactly_the_planned_rows() {
+        let (x, f) = push_world("ic-push", &PUSH_GATES);
+        let spec = ROUTES.iter().find(|r| r.path == "meet/accounts/push/plan").unwrap();
+        let done = x.w.a.admin_route(spec, &json!({ "org": "acme", "provider": "authentik", "token": format!("  {TOKEN}\n") }), ADMIN, 0).unwrap();
+        let v = done.out.body.clone();
+        assert_eq!(v["header"], "Push to Authentik: 1 already exist, 3 to create, 1 conflicts. Nothing is created until you run it.");
+        let states: Vec<(&str, &str)> = v["plan"]["rows"].as_array().unwrap().iter().map(|r| (r["username"].as_str().unwrap(), r["state"].as_str().unwrap())).collect();
+        assert_eq!(states, [("alice", "exists"), ("bob", "create"), ("carol", "create"), ("dave", "skip"), ("erin", "conflict"), ("frank", "create")]);
+        assert_eq!(v["plan"]["rows"][0]["idp_id"], json!(f.idp.uuid_of("alice@acme.com").unwrap()));
+        assert_eq!(v["plan_sha256"], json!(crate::console_idp_push::plan_sha256(&v["plan"]).unwrap()));
+        assert_eq!(v["advice"], "Use a token that expires within an hour.");
+        assert_eq!(done.detail["plan_sha256"], v["plan_sha256"]);
+        // the dry run wrote nothing: no create at the IdP, no ledger line, no outbox; the credential is held in memory
+        assert!(f.idp.creates().is_empty());
+        assert!(ledger_of(&x).is_empty());
+        assert!(!x.w.dir.join(OUTBOX_FILE).exists());
+        assert!(!dumps(&done.detail).contains(TOKEN) && !dumps(&v).contains(TOKEN));
+        assert!(x.w.a.push.holds());
+        // another plan is refused and the held one stays
+        let e = push_run(&x.w.a, &json!({ "plan_sha256": "0".repeat(64) })).unwrap_err();
+        assert_eq!((e.status, e.message.as_str()), (409, PLAN_GONE));
+        assert!(x.w.a.push.holds());
+        // between the plan and the run frank appears in Authentik (the recheck), and Authentik asks once to wait
+        f.idp.add("frank", "frank@acme.com");
+        f.idp.answers.lock().push_back((429, Some(7)));
+        let r = push_run(&x.w.a, &v).unwrap();
+        assert_eq!(r["words"], "Created 2 accounts in Authentik. Now connect them (Connect to Authentik).");
+        assert_eq!((r["created"].as_u64(), r["existed"].as_u64(), r["conflicts"].as_u64(), r["failed"].as_u64()), (Some(2), Some(1), Some(0), Some(0)));
+        assert_eq!(f.idp.creates(), ["bob", "bob", "carol"], "bob asked again after the 429; frank exists now");
+        assert_eq!(*f.waits.lock(), [Duration::from_secs(7), PACE, PACE]);
+        // each create: its intent first, then its create, with one request id
+        let ledger = ledger_of(&x);
+        let events: Vec<(&str, &str)> = ledger.iter().map(|(e, d)| (e.as_str(), d["principal"].as_str().unwrap())).collect();
+        assert_eq!(events, [(PUSH_INTENT, "bob@acme.com"), (PUSH_CREATE, "bob@acme.com"), (PUSH_INTENT, "carol@acme.com"), (PUSH_CREATE, "carol@acme.com")]);
+        for pair in ledger.chunks(2) {
+            assert_eq!(pair[0].1["request_id"], pair[1].1["request_id"]);
+            assert_eq!(pair[0].1["plan_sha256"], v["plan_sha256"]);
+            assert_eq!(pair[1].1["idp_id"], json!(f.idp.uuid_of(pair[1].1["principal"].as_str().unwrap()).unwrap()));
+            assert!(pair[1].1.get("reconciled").is_none());
+        }
+        assert!(!x.w.dir.join(OUTBOX_FILE).exists(), "every outcome is in the ledger, so the outbox is empty");
+        let audits = x.w.host.audits.lock().clone();
+        let creates: Vec<&str> = audits.iter().filter(|a| a.1 == "meet.account.push.create" && a.3 == "ok" && a.0 == ADMIN).map(|a| a.2.as_str()).collect();
+        assert_eq!(creates, ["bob@acme.com", "carol@acme.com"]);
+        // the credential left with the run
+        assert!(!x.w.a.push.holds());
+        assert_eq!(push_run(&x.w.a, &v).unwrap_err().message, PLAN_GONE);
+        // it went only to Authentik, in the Authorization header; no file, audit, log or relay request holds it
+        assert!(f.idp.seen.lock().iter().all(|s| s.2 == format!("Bearer {TOKEN}")));
+        assert!(!files_hold(&x.w.dir, TOKEN));
+        assert!(!format!("{:?}{:?}", audits, x.w.host.logs.lock()).contains(TOKEN));
+        assert!(!x.w.relay.sent.lock().iter().any(|s| s.contains(TOKEN)));
+    }
+
+    /// 9.5 fault injection (R1-M2): the console ends right after Authentik answered a create, before
+    /// `idp_push_create`; after the restart the page lists the open intent, the next plan resolves it with
+    /// `reconciled: true`, and the ledger holds one intent and one create for that request id. The same with the end
+    /// before the create resolves it as `absent`.
+    #[test]
+    fn a_crash_after_the_idps_answer_is_resolved_by_the_next_plan() {
+        let (x, f) = push_world("ic-push-crash", &PUSH_GATES);
+        let v = push_plan(&x.w.a, TOKEN).unwrap();
+        *x.w.a.push.fault.lock() = Some("after_create");
+        assert!(push_run(&x.w.a, &v).is_err());
+        let bob = f.idp.uuid_of("bob@acme.com").expect("Authentik created bob");
+        let ledger = ledger_of(&x);
+        assert_eq!(ledger.len(), 1);
+        assert_eq!(ledger[0].0, PUSH_INTENT);
+        let rid = ledger[0].1["request_id"].clone();
+        // the outbox survived with the intent and nothing secret
+        let raw = std::fs::read_to_string(x.w.dir.join(OUTBOX_FILE)).unwrap();
+        let line: Value = serde_json::from_str(raw.trim()).unwrap();
+        crate::meet_org_policy::check_push_outbox_line(&line).unwrap();
+        assert_eq!((line["state"].as_str(), &line["request_id"]), (Some("intent"), &rid));
+        assert!(!raw.contains(TOKEN));
+        // the restart: no credential, the page lists the open intent
+        let a2 = restarted(&x, &f);
+        assert!(!a2.push.holds());
+        let words = "An earlier push to Authentik did not finish recording: 1 account. Lucid checks it at the start of your next push.";
+        let card = a2.view().unwrap()["cutovers"][0]["providers"][0].clone();
+        assert_eq!((card["push_open"].as_u64(), card["push_words"].as_str()), (Some(1), Some(words)));
+        let page = a2.push_view(&obj(json!({ "org": "acme", "provider": "authentik" }))).unwrap();
+        assert_eq!((page["open"].as_u64(), page["open_words"].as_str()), (Some(1), Some(words)));
+        // the next plan resolves it first, with its own credential
+        let v2 = push_plan(&a2, TOKEN).unwrap();
+        assert_eq!(v2["reconciled"], 1);
+        let mine: Vec<(String, Value)> = ledger_of(&x).into_iter().filter(|(_, d)| d["request_id"] == rid).collect();
+        assert_eq!(mine.iter().map(|m| m.0.as_str()).collect::<Vec<_>>(), [PUSH_INTENT, PUSH_CREATE]);
+        assert_eq!(mine[1].1, json!({ "org": "acme", "provider": "authentik", "principal": "bob@acme.com", "idp_id": bob, "plan_sha256": v["plan_sha256"], "request_id": rid, "reconciled": true }));
+        assert!(!x.w.dir.join(OUTBOX_FILE).exists());
+        assert_eq!(v2["plan"]["rows"][1]["state"], "exists");
+        assert!(a2.view().unwrap()["cutovers"][0]["providers"][0]["push_words"] == "");
+        // the end before the create: nothing at Authentik, resolved as absent
+        *a2.push.fault.lock() = Some("before_create");
+        assert!(push_run(&a2, &v2).is_err());
+        let (event, intent) = ledger_of(&x).last().cloned().unwrap();
+        assert_eq!((event.as_str(), intent["principal"].as_str()), (PUSH_INTENT, Some("carol@acme.com")));
+        assert!(f.idp.uuid_of("carol@acme.com").is_none());
+        let a3 = restarted(&x, &f);
+        assert_eq!(push_plan(&a3, TOKEN).unwrap()["reconciled"], 1);
+        let mine: Vec<(String, Value)> = ledger_of(&x).into_iter().filter(|(_, d)| d["request_id"] == intent["request_id"]).collect();
+        assert_eq!(mine.len(), 2);
+        assert_eq!((mine[1].0.as_str(), &mine[1].1), (PUSH_FAILED, &json!({ "org": "acme", "provider": "authentik", "principal": "carol@acme.com", "plan_sha256": v2["plan_sha256"], "request_id": intent["request_id"], "status": "absent" })));
+        assert!(!files_hold(&x.w.dir, TOKEN));
+    }
+
+    /// 7.3: a 401 or 403 stops the run with the words; the intent is closed as failed and nothing more is asked.
+    #[test]
+    fn a_refused_credential_stops_the_run_with_the_words() {
+        let (x, f) = push_world("ic-push-401", &PUSH_GATES);
+        let v = push_plan(&x.w.a, TOKEN).unwrap();
+        f.idp.answers.lock().push_back((401, None));
+        let e = push_run(&x.w.a, &v).unwrap_err();
+        assert_eq!((e.status, e.message.as_str()), (403, REFUSED_WORDS));
+        assert_eq!(f.idp.creates(), ["bob"], "nothing more was asked of Authentik");
+        let ledger = ledger_of(&x);
+        assert_eq!(ledger.iter().map(|l| l.0.as_str()).collect::<Vec<_>>(), [PUSH_INTENT, PUSH_FAILED]);
+        assert_eq!(ledger[1].1["status"], 401);
+        assert!(!x.w.a.push.holds(), "the credential left with the run");
+        assert!(!x.w.dir.join(OUTBOX_FILE).exists());
+        // refused at the plan: the same words, nothing held
+        *f.idp.lookup_status.lock() = Some(403);
+        let e = push_plan(&x.w.a, TOKEN).unwrap_err();
+        assert_eq!((e.status, e.message.as_str()), (403, REFUSED_WORDS));
+        assert!(!x.w.a.push.holds());
+    }
+
+    /// 11 and 7.3: the push gates; an empty credential; a signer that cannot record stops the run before any create
+    /// (the never-ledgered outbox line is dropped by the next plan); D15: the credential lasts 60 minutes.
+    #[test]
+    fn the_push_needs_its_gates_its_ledger_and_a_fresh_credential() {
+        let (x, f) = push_world("ic-push-gate", &TEST_GATES);
+        let e = push_plan(&x.w.a, TOKEN).unwrap_err();
+        assert_eq!((e.status, e.message.as_str()), (403, "Creating accounts in an identity provider is not enabled in this Lucid release; nothing was signed"));
+        assert!(f.idp.seen.lock().is_empty() && !x.w.a.push.holds());
+        let card = x.w.a.view().unwrap()["cutovers"][0]["providers"][0].clone();
+        assert_eq!(card["push"], false);
+
+        let (x, f) = push_world("ic-push-ledger", &PUSH_GATES);
+        assert_eq!(x.w.a.view().unwrap()["cutovers"][0]["providers"][0]["push"], true);
+        assert_eq!(push_plan(&x.w.a, " \n ").unwrap_err().message, "Paste the Authentik credential for this push.");
+        let v = push_plan(&x.w.a, TOKEN).unwrap();
+        *x.w.relay.log_down.lock() = true;
+        let e = push_run(&x.w.a, &v).unwrap_err();
+        assert_eq!((e.status, e.message.as_str()), (503, NOT_RECORDED));
+        assert!(f.idp.creates().is_empty(), "nothing is created without its intent in the ledger");
+        assert!(x.w.dir.join(OUTBOX_FILE).exists());
+        *x.w.relay.log_down.lock() = false;
+        let v = push_plan(&x.w.a, TOKEN).unwrap();
+        assert_eq!(v["reconciled"], 0);
+        assert!(!x.w.dir.join(OUTBOX_FILE).exists(), "a line the ledger never took was never created");
+        // D15: 60 minutes after the paste the credential is dropped and the plan with it
+        *x.w.clock.lock() += 3600.0;
+        assert_eq!(push_run(&x.w.a, &v).unwrap_err().message, PLAN_GONE);
+        assert!(!x.w.a.push.holds());
+        assert!(f.idp.creates().is_empty());
+    }
+
+    /// 7.3 and 5.2 (review finding 3): the plan uses only the provider's verified domains from the latest signed
+    /// directory page; without a page that verifies nothing is planned and nothing is asked of the IdP.
+    #[test]
+    fn the_plan_uses_the_providers_verified_domains() {
+        let (x, f) = push_world("ic-push-domains", &PUSH_GATES);
+        let words = "Lucid has no verified domains from Authentik's latest directory read, so nothing was planned. Read the directory again, then plan the push.";
+        x.w.relay.directory.lock().clear();
+        let e = push_plan(&x.w.a, TOKEN).unwrap_err();
+        assert_eq!((e.status, e.message.as_str()), (409, words));
+        assert!(f.idp.seen.lock().is_empty(), "nothing was asked of Authentik");
+        assert!(!x.w.a.push.holds());
+        // a page whose signature does not verify counts as none
+        let mut forged = push_page(&x, &["acme.com"]);
+        forged["page"]["verified_domains"] = json!(["acme.com", "zz.example"]);
+        *x.w.relay.directory.lock() = vec![forged];
+        assert_eq!(push_plan(&x.w.a, TOKEN).unwrap_err().message, words);
+        // Authentik verified another domain only: every acme.com account is skipped and none is looked up
+        *x.w.relay.directory.lock() = vec![push_page(&x, &["acme.example"])];
+        let v = push_plan(&x.w.a, TOKEN).unwrap();
+        assert!(v["plan"]["rows"].as_array().unwrap().iter().all(|r| r["state"] == "skip"));
+        assert_eq!(v["header"], "Push to Authentik: 0 already exist, 0 to create, 0 conflicts. Nothing is created until you run it.");
+        assert!(f.idp.seen.lock().is_empty());
+    }
+
+    /// Review finding 6: an open intent whose email now has two users at the IdP stays open (nothing is ledgered, the
+    /// outbox keeps it) and its account is a conflict in the plan; once the duplicate is gone the next plan closes it
+    /// as found with the one remaining id.
+    #[test]
+    fn an_ambiguous_open_intent_stays_open_as_a_conflict() {
+        let (x, f) = push_world("ic-push-dup", &PUSH_GATES);
+        let v = push_plan(&x.w.a, TOKEN).unwrap();
+        *x.w.a.push.fault.lock() = Some("after_create");
+        assert!(push_run(&x.w.a, &v).is_err());
+        let bob = f.idp.uuid_of("bob@acme.com").expect("Authentik created bob");
+        f.idp.add("bob.two", "BOB@acme.com");
+        let a2 = restarted(&x, &f);
+        let v2 = push_plan(&a2, TOKEN).unwrap();
+        assert_eq!((v2["reconciled"].as_u64(), v2["still_open"].as_u64()), (Some(0), Some(1)));
+        assert_eq!((v2["plan"]["rows"][1]["username"].as_str(), v2["plan"]["rows"][1]["state"].as_str()), (Some("bob"), Some("conflict")));
+        assert_eq!(ledger_of(&x).len(), 1, "nothing was ledgered");
+        assert_eq!(a2.push.outbox_open("acme", "authentik"), 1, "the outbox keeps the intent");
+        f.idp.remove("bob.two");
+        let v3 = push_plan(&a2, TOKEN).unwrap();
+        assert_eq!(v3["reconciled"], 1);
+        let ledger = ledger_of(&x);
+        assert_eq!(ledger.len(), 2);
+        assert_eq!((ledger[1].0.as_str(), &ledger[1].1["idp_id"], &ledger[1].1["reconciled"]), (PUSH_CREATE, &json!(bob), &json!(true)));
+        assert_eq!(v3["plan"]["rows"][1]["state"], "exists");
+        assert_eq!(a2.push.outbox_open("acme", "authentik"), 0);
     }
 
     // ── TestFlight ──────────────────────────────────────────────────────────────────────────────────────
