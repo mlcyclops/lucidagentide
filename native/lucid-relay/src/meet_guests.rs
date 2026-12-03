@@ -405,7 +405,7 @@ impl State {
         let mut out = obj([("guest", Value::from(r.id.clone())), ("name", Value::from(r.name.clone())), ("ts", f(r.ts)), ("kind", Value::from(r.kind))]);
         if r.kind == "member" {
             out.insert("principal".into(), Value::from(r.principal.clone()));
-            out.insert("org".into(), self.org(&r.principal));
+            out.insert("org".into(), self.effective_org(&r.principal));
             return out;
         }
         out.insert("email".into(), Value::from(r.email.clone()));
@@ -568,12 +568,10 @@ impl State {
             return true;
         }
         if mode == "external" {
-            let host = self.stage_host(room).and_then(|h| self.peers.get(&h)).filter(|p| !p.who.guest).map(|p| self.org(&p.who.principal));
-            let mine = self.org(&who.principal);
-            return match (host, mine) {
-                (Some(Value::Object(a)), Value::Object(b)) => a.get("id") == b.get("id"),
-                _ => false,
-            };
+            // FE-1p 2.3: the effective org (typed labels keep today's lobby until resolved)
+            let host = self.stage_host(room).and_then(|h| self.peers.get(&h)).filter(|p| !p.who.guest).map(|p| self.effective_org_id(&p.who.principal));
+            let mine = self.effective_org_id(&who.principal);
+            return host.is_some_and(|h| !h.is_empty() && h == mine);
         }
         false
     }

@@ -1,0 +1,5270 @@
+{
+ "bridge_routes": {
+  "allowed": [
+   "bridge_c_delete",
+   "bridge_c_unlink",
+   "bridge_unlink",
+   "bridge_c_ack",
+   "bridge_c_outbox",
+   "bridge_c_file_get",
+   "bridge_c_hello",
+   "bridge_c_claim_dm",
+   "bridge_dm_code"
+  ],
+  "refused": [
+   "bridge_c_post",
+   "bridge_c_backfill",
+   "bridge_c_edit",
+   "bridge_c_react",
+   "bridge_c_call",
+   "bridge_c_mode",
+   "bridge_c_notice",
+   "bridge_c_file_begin",
+   "bridge_c_file_done",
+   "bridge_c_claim",
+   "bridge_code",
+   "bridge_call"
+  ]
+ },
+ "conversations": [
+  {
+   "error": null,
+   "joiner": "bob@beta.com",
+   "kind": "dm",
+   "members": [
+    "ann@acme.com"
+   ],
+   "name": "allow_lists_the_org",
+   "org_domains": {
+    "acme": [
+     "acme.com"
+    ],
+    "beta": [
+     "beta.com"
+    ],
+    "delta": [
+     "delta.net"
+    ],
+    "eps": [
+     "eps.io"
+    ],
+    "gamma": [
+     "gamma.org"
+    ]
+   },
+   "policies": [
+    {
+     "expires": 1801284000,
+     "label": "Acme",
+     "org": "acme",
+     "seq": 12,
+     "sharing": {
+      "external_conversations": [
+       "channel_private",
+       "dm"
+      ],
+      "external_orgs": {
+       "list": [
+        "beta",
+        "partner.com"
+       ],
+       "mode": "allow"
+      }
+     }
+    },
+    {
+     "expires": 1801284000,
+     "label": "Beta",
+     "org": "beta",
+     "seq": 4
+    },
+    {
+     "expires": 1796013600,
+     "label": "Gamma",
+     "org": "gamma",
+     "seq": 3,
+     "sharing": {
+      "external_orgs": {
+       "list": [
+        "acme",
+        "eps",
+        "spam.example"
+       ],
+       "mode": "block"
+      }
+     }
+    },
+    {
+     "expires": 1801284000,
+     "label": "Delta",
+     "org": "delta",
+     "seq": 2,
+     "sharing": {
+      "external_orgs": {
+       "list": [
+        "acme"
+       ],
+       "mode": "allow"
+      }
+     }
+    },
+    {
+     "expires": 1801284000,
+     "label": "Eps",
+     "org": "eps",
+     "seq": 1,
+     "sharing": {
+      "external_orgs": {
+       "list": [],
+       "mode": "all"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "error": null,
+   "joiner": "pat@partner.com",
+   "kind": "dm",
+   "members": [
+    "ann@acme.com"
+   ],
+   "name": "allow_lists_the_domain",
+   "org_domains": {
+    "acme": [
+     "acme.com"
+    ],
+    "beta": [
+     "beta.com"
+    ],
+    "delta": [
+     "delta.net"
+    ],
+    "eps": [
+     "eps.io"
+    ],
+    "gamma": [
+     "gamma.org"
+    ]
+   },
+   "policies": [
+    {
+     "expires": 1801284000,
+     "label": "Acme",
+     "org": "acme",
+     "seq": 12,
+     "sharing": {
+      "external_conversations": [
+       "channel_private",
+       "dm"
+      ],
+      "external_orgs": {
+       "list": [
+        "beta",
+        "partner.com"
+       ],
+       "mode": "allow"
+      }
+     }
+    },
+    {
+     "expires": 1801284000,
+     "label": "Beta",
+     "org": "beta",
+     "seq": 4
+    },
+    {
+     "expires": 1796013600,
+     "label": "Gamma",
+     "org": "gamma",
+     "seq": 3,
+     "sharing": {
+      "external_orgs": {
+       "list": [
+        "acme",
+        "eps",
+        "spam.example"
+       ],
+       "mode": "block"
+      }
+     }
+    },
+    {
+     "expires": 1801284000,
+     "label": "Delta",
+     "org": "delta",
+     "seq": 2,
+     "sharing": {
+      "external_orgs": {
+       "list": [
+        "acme"
+       ],
+       "mode": "allow"
+      }
+     }
+    },
+    {
+     "expires": 1801284000,
+     "label": "Eps",
+     "org": "eps",
+     "seq": 1,
+     "sharing": {
+      "external_orgs": {
+       "list": [],
+       "mode": "all"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "error": "Acme's policy does not allow conversations with people from Delta.",
+   "joiner": "dan@delta.net",
+   "kind": "dm",
+   "members": [
+    "ann@acme.com"
+   ],
+   "name": "allow_does_not_list_the_org",
+   "org_domains": {
+    "acme": [
+     "acme.com"
+    ],
+    "beta": [
+     "beta.com"
+    ],
+    "delta": [
+     "delta.net"
+    ],
+    "eps": [
+     "eps.io"
+    ],
+    "gamma": [
+     "gamma.org"
+    ]
+   },
+   "policies": [
+    {
+     "expires": 1801284000,
+     "label": "Acme",
+     "org": "acme",
+     "seq": 12,
+     "sharing": {
+      "external_conversations": [
+       "channel_private",
+       "dm"
+      ],
+      "external_orgs": {
+       "list": [
+        "beta",
+        "partner.com"
+       ],
+       "mode": "allow"
+      }
+     }
+    },
+    {
+     "expires": 1801284000,
+     "label": "Beta",
+     "org": "beta",
+     "seq": 4
+    },
+    {
+     "expires": 1796013600,
+     "label": "Gamma",
+     "org": "gamma",
+     "seq": 3,
+     "sharing": {
+      "external_orgs": {
+       "list": [
+        "acme",
+        "eps",
+        "spam.example"
+       ],
+       "mode": "block"
+      }
+     }
+    },
+    {
+     "expires": 1801284000,
+     "label": "Delta",
+     "org": "delta",
+     "seq": 2,
+     "sharing": {
+      "external_orgs": {
+       "list": [
+        "acme"
+       ],
+       "mode": "allow"
+      }
+     }
+    },
+    {
+     "expires": 1801284000,
+     "label": "Eps",
+     "org": "eps",
+     "seq": 1,
+     "sharing": {
+      "external_orgs": {
+       "list": [],
+       "mode": "all"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "error": "Acme's policy does not allow conversations with people at gmail.com.",
+   "joiner": "zed@gmail.com",
+   "kind": "dm",
+   "members": [
+    "ann@acme.com"
+   ],
+   "name": "allow_does_not_list_a_no_org_person",
+   "org_domains": {
+    "acme": [
+     "acme.com"
+    ],
+    "beta": [
+     "beta.com"
+    ],
+    "delta": [
+     "delta.net"
+    ],
+    "eps": [
+     "eps.io"
+    ],
+    "gamma": [
+     "gamma.org"
+    ]
+   },
+   "policies": [
+    {
+     "expires": 1801284000,
+     "label": "Acme",
+     "org": "acme",
+     "seq": 12,
+     "sharing": {
+      "external_conversations": [
+       "channel_private",
+       "dm"
+      ],
+      "external_orgs": {
+       "list": [
+        "beta",
+        "partner.com"
+       ],
+       "mode": "allow"
+      }
+     }
+    },
+    {
+     "expires": 1801284000,
+     "label": "Beta",
+     "org": "beta",
+     "seq": 4
+    },
+    {
+     "expires": 1796013600,
+     "label": "Gamma",
+     "org": "gamma",
+     "seq": 3,
+     "sharing": {
+      "external_orgs": {
+       "list": [
+        "acme",
+        "eps",
+        "spam.example"
+       ],
+       "mode": "block"
+      }
+     }
+    },
+    {
+     "expires": 1801284000,
+     "label": "Delta",
+     "org": "delta",
+     "seq": 2,
+     "sharing": {
+      "external_orgs": {
+       "list": [
+        "acme"
+       ],
+       "mode": "allow"
+      }
+     }
+    },
+    {
+     "expires": 1801284000,
+     "label": "Eps",
+     "org": "eps",
+     "seq": 1,
+     "sharing": {
+      "external_orgs": {
+       "list": [],
+       "mode": "all"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "error": "Gamma's policy does not allow conversations with people from Acme.",
+   "joiner": "ann@acme.com",
+   "kind": "channel_public",
+   "members": [
+    "gus@gamma.org"
+   ],
+   "name": "block_names_the_org",
+   "org_domains": {
+    "acme": [
+     "acme.com"
+    ],
+    "beta": [
+     "beta.com"
+    ],
+    "delta": [
+     "delta.net"
+    ],
+    "eps": [
+     "eps.io"
+    ],
+    "gamma": [
+     "gamma.org"
+    ]
+   },
+   "policies": [
+    {
+     "expires": 1801284000,
+     "label": "Acme",
+     "org": "acme",
+     "seq": 12,
+     "sharing": {
+      "external_conversations": [
+       "channel_private",
+       "dm"
+      ],
+      "external_orgs": {
+       "list": [
+        "beta",
+        "partner.com"
+       ],
+       "mode": "allow"
+      }
+     }
+    },
+    {
+     "expires": 1801284000,
+     "label": "Beta",
+     "org": "beta",
+     "seq": 4
+    },
+    {
+     "expires": 1796013600,
+     "label": "Gamma",
+     "org": "gamma",
+     "seq": 3,
+     "sharing": {
+      "external_orgs": {
+       "list": [
+        "acme",
+        "eps",
+        "spam.example"
+       ],
+       "mode": "block"
+      }
+     }
+    },
+    {
+     "expires": 1801284000,
+     "label": "Delta",
+     "org": "delta",
+     "seq": 2,
+     "sharing": {
+      "external_orgs": {
+       "list": [
+        "acme"
+       ],
+       "mode": "allow"
+      }
+     }
+    },
+    {
+     "expires": 1801284000,
+     "label": "Eps",
+     "org": "eps",
+     "seq": 1,
+     "sharing": {
+      "external_orgs": {
+       "list": [],
+       "mode": "all"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "error": "Gamma's policy does not allow conversations with people at spam.example.",
+   "joiner": "spam@spam.example",
+   "kind": "group",
+   "members": [
+    "gus@gamma.org"
+   ],
+   "name": "block_names_a_domain",
+   "org_domains": {
+    "acme": [
+     "acme.com"
+    ],
+    "beta": [
+     "beta.com"
+    ],
+    "delta": [
+     "delta.net"
+    ],
+    "eps": [
+     "eps.io"
+    ],
+    "gamma": [
+     "gamma.org"
+    ]
+   },
+   "policies": [
+    {
+     "expires": 1801284000,
+     "label": "Acme",
+     "org": "acme",
+     "seq": 12,
+     "sharing": {
+      "external_conversations": [
+       "channel_private",
+       "dm"
+      ],
+      "external_orgs": {
+       "list": [
+        "beta",
+        "partner.com"
+       ],
+       "mode": "allow"
+      }
+     }
+    },
+    {
+     "expires": 1801284000,
+     "label": "Beta",
+     "org": "beta",
+     "seq": 4
+    },
+    {
+     "expires": 1796013600,
+     "label": "Gamma",
+     "org": "gamma",
+     "seq": 3,
+     "sharing": {
+      "external_orgs": {
+       "list": [
+        "acme",
+        "eps",
+        "spam.example"
+       ],
+       "mode": "block"
+      }
+     }
+    },
+    {
+     "expires": 1801284000,
+     "label": "Delta",
+     "org": "delta",
+     "seq": 2,
+     "sharing": {
+      "external_orgs": {
+       "list": [
+        "acme"
+       ],
+       "mode": "allow"
+      }
+     }
+    },
+    {
+     "expires": 1801284000,
+     "label": "Eps",
+     "org": "eps",
+     "seq": 1,
+     "sharing": {
+      "external_orgs": {
+       "list": [],
+       "mode": "all"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "error": null,
+   "joiner": "bob@beta.com",
+   "kind": "group",
+   "members": [
+    "gus@gamma.org"
+   ],
+   "name": "block_allows_others",
+   "org_domains": {
+    "acme": [
+     "acme.com"
+    ],
+    "beta": [
+     "beta.com"
+    ],
+    "delta": [
+     "delta.net"
+    ],
+    "eps": [
+     "eps.io"
+    ],
+    "gamma": [
+     "gamma.org"
+    ]
+   },
+   "policies": [
+    {
+     "expires": 1801284000,
+     "label": "Acme",
+     "org": "acme",
+     "seq": 12,
+     "sharing": {
+      "external_conversations": [
+       "channel_private",
+       "dm"
+      ],
+      "external_orgs": {
+       "list": [
+        "beta",
+        "partner.com"
+       ],
+       "mode": "allow"
+      }
+     }
+    },
+    {
+     "expires": 1801284000,
+     "label": "Beta",
+     "org": "beta",
+     "seq": 4
+    },
+    {
+     "expires": 1796013600,
+     "label": "Gamma",
+     "org": "gamma",
+     "seq": 3,
+     "sharing": {
+      "external_orgs": {
+       "list": [
+        "acme",
+        "eps",
+        "spam.example"
+       ],
+       "mode": "block"
+      }
+     }
+    },
+    {
+     "expires": 1801284000,
+     "label": "Delta",
+     "org": "delta",
+     "seq": 2,
+     "sharing": {
+      "external_orgs": {
+       "list": [
+        "acme"
+       ],
+       "mode": "allow"
+      }
+     }
+    },
+    {
+     "expires": 1801284000,
+     "label": "Eps",
+     "org": "eps",
+     "seq": 1,
+     "sharing": {
+      "external_orgs": {
+       "list": [],
+       "mode": "all"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "error": "Beta's people cannot be added to group chats.",
+   "joiner": "bob@beta.com",
+   "kind": "group",
+   "members": [
+    "ann@acme.com"
+   ],
+   "name": "kind_refused_names_the_joiners_org",
+   "org_domains": {
+    "acme": [
+     "acme.com"
+    ],
+    "beta": [
+     "beta.com"
+    ],
+    "delta": [
+     "delta.net"
+    ],
+    "eps": [
+     "eps.io"
+    ],
+    "gamma": [
+     "gamma.org"
+    ]
+   },
+   "policies": [
+    {
+     "expires": 1801284000,
+     "label": "Acme",
+     "org": "acme",
+     "seq": 12,
+     "sharing": {
+      "external_conversations": [
+       "channel_private",
+       "dm"
+      ],
+      "external_orgs": {
+       "list": [
+        "beta",
+        "partner.com"
+       ],
+       "mode": "allow"
+      }
+     }
+    },
+    {
+     "expires": 1801284000,
+     "label": "Beta",
+     "org": "beta",
+     "seq": 4
+    },
+    {
+     "expires": 1796013600,
+     "label": "Gamma",
+     "org": "gamma",
+     "seq": 3,
+     "sharing": {
+      "external_orgs": {
+       "list": [
+        "acme",
+        "eps",
+        "spam.example"
+       ],
+       "mode": "block"
+      }
+     }
+    },
+    {
+     "expires": 1801284000,
+     "label": "Delta",
+     "org": "delta",
+     "seq": 2,
+     "sharing": {
+      "external_orgs": {
+       "list": [
+        "acme"
+       ],
+       "mode": "allow"
+      }
+     }
+    },
+    {
+     "expires": 1801284000,
+     "label": "Eps",
+     "org": "eps",
+     "seq": 1,
+     "sharing": {
+      "external_orgs": {
+       "list": [],
+       "mode": "all"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "error": "People outside Acme cannot be added to public channels.",
+   "joiner": "pat@partner.com",
+   "kind": "channel_public",
+   "members": [
+    "ann@acme.com"
+   ],
+   "name": "kind_refused_for_a_no_org_joiner",
+   "org_domains": {
+    "acme": [
+     "acme.com"
+    ],
+    "beta": [
+     "beta.com"
+    ],
+    "delta": [
+     "delta.net"
+    ],
+    "eps": [
+     "eps.io"
+    ],
+    "gamma": [
+     "gamma.org"
+    ]
+   },
+   "policies": [
+    {
+     "expires": 1801284000,
+     "label": "Acme",
+     "org": "acme",
+     "seq": 12,
+     "sharing": {
+      "external_conversations": [
+       "channel_private",
+       "dm"
+      ],
+      "external_orgs": {
+       "list": [
+        "beta",
+        "partner.com"
+       ],
+       "mode": "allow"
+      }
+     }
+    },
+    {
+     "expires": 1801284000,
+     "label": "Beta",
+     "org": "beta",
+     "seq": 4
+    },
+    {
+     "expires": 1796013600,
+     "label": "Gamma",
+     "org": "gamma",
+     "seq": 3,
+     "sharing": {
+      "external_orgs": {
+       "list": [
+        "acme",
+        "eps",
+        "spam.example"
+       ],
+       "mode": "block"
+      }
+     }
+    },
+    {
+     "expires": 1801284000,
+     "label": "Delta",
+     "org": "delta",
+     "seq": 2,
+     "sharing": {
+      "external_orgs": {
+       "list": [
+        "acme"
+       ],
+       "mode": "allow"
+      }
+     }
+    },
+    {
+     "expires": 1801284000,
+     "label": "Eps",
+     "org": "eps",
+     "seq": 1,
+     "sharing": {
+      "external_orgs": {
+       "list": [],
+       "mode": "all"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "error": "Acme's policy does not allow conversations with people from Delta.",
+   "joiner": "ann@acme.com",
+   "kind": "dm",
+   "members": [
+    "dan@delta.net"
+   ],
+   "name": "joiners_own_org_refuses_a_member",
+   "org_domains": {
+    "acme": [
+     "acme.com"
+    ],
+    "beta": [
+     "beta.com"
+    ],
+    "delta": [
+     "delta.net"
+    ],
+    "eps": [
+     "eps.io"
+    ],
+    "gamma": [
+     "gamma.org"
+    ]
+   },
+   "policies": [
+    {
+     "expires": 1801284000,
+     "label": "Acme",
+     "org": "acme",
+     "seq": 12,
+     "sharing": {
+      "external_conversations": [
+       "channel_private",
+       "dm"
+      ],
+      "external_orgs": {
+       "list": [
+        "beta",
+        "partner.com"
+       ],
+       "mode": "allow"
+      }
+     }
+    },
+    {
+     "expires": 1801284000,
+     "label": "Beta",
+     "org": "beta",
+     "seq": 4
+    },
+    {
+     "expires": 1796013600,
+     "label": "Gamma",
+     "org": "gamma",
+     "seq": 3,
+     "sharing": {
+      "external_orgs": {
+       "list": [
+        "acme",
+        "eps",
+        "spam.example"
+       ],
+       "mode": "block"
+      }
+     }
+    },
+    {
+     "expires": 1801284000,
+     "label": "Delta",
+     "org": "delta",
+     "seq": 2,
+     "sharing": {
+      "external_orgs": {
+       "list": [
+        "acme"
+       ],
+       "mode": "allow"
+      }
+     }
+    },
+    {
+     "expires": 1801284000,
+     "label": "Eps",
+     "org": "eps",
+     "seq": 1,
+     "sharing": {
+      "external_orgs": {
+       "list": [],
+       "mode": "all"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "error": "Acme's people cannot be added to group chats.",
+   "joiner": "ann@acme.com",
+   "kind": "group",
+   "members": [
+    "bob@beta.com"
+   ],
+   "name": "joiners_own_org_refuses_the_kind",
+   "org_domains": {
+    "acme": [
+     "acme.com"
+    ],
+    "beta": [
+     "beta.com"
+    ],
+    "delta": [
+     "delta.net"
+    ],
+    "eps": [
+     "eps.io"
+    ],
+    "gamma": [
+     "gamma.org"
+    ]
+   },
+   "policies": [
+    {
+     "expires": 1801284000,
+     "label": "Acme",
+     "org": "acme",
+     "seq": 12,
+     "sharing": {
+      "external_conversations": [
+       "channel_private",
+       "dm"
+      ],
+      "external_orgs": {
+       "list": [
+        "beta",
+        "partner.com"
+       ],
+       "mode": "allow"
+      }
+     }
+    },
+    {
+     "expires": 1801284000,
+     "label": "Beta",
+     "org": "beta",
+     "seq": 4
+    },
+    {
+     "expires": 1796013600,
+     "label": "Gamma",
+     "org": "gamma",
+     "seq": 3,
+     "sharing": {
+      "external_orgs": {
+       "list": [
+        "acme",
+        "eps",
+        "spam.example"
+       ],
+       "mode": "block"
+      }
+     }
+    },
+    {
+     "expires": 1801284000,
+     "label": "Delta",
+     "org": "delta",
+     "seq": 2,
+     "sharing": {
+      "external_orgs": {
+       "list": [
+        "acme"
+       ],
+       "mode": "allow"
+      }
+     }
+    },
+    {
+     "expires": 1801284000,
+     "label": "Eps",
+     "org": "eps",
+     "seq": 1,
+     "sharing": {
+      "external_orgs": {
+       "list": [],
+       "mode": "all"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "error": "Gamma's policy does not allow conversations with people from Acme.",
+   "joiner": "ann@acme.com",
+   "kind": "dm",
+   "members": [
+    "gus@gamma.org",
+    "dan@delta.net"
+   ],
+   "name": "members_first_then_the_joiners_org",
+   "org_domains": {
+    "acme": [
+     "acme.com"
+    ],
+    "beta": [
+     "beta.com"
+    ],
+    "delta": [
+     "delta.net"
+    ],
+    "eps": [
+     "eps.io"
+    ],
+    "gamma": [
+     "gamma.org"
+    ]
+   },
+   "policies": [
+    {
+     "expires": 1801284000,
+     "label": "Acme",
+     "org": "acme",
+     "seq": 12,
+     "sharing": {
+      "external_conversations": [
+       "channel_private",
+       "dm"
+      ],
+      "external_orgs": {
+       "list": [
+        "beta",
+        "partner.com"
+       ],
+       "mode": "allow"
+      }
+     }
+    },
+    {
+     "expires": 1801284000,
+     "label": "Beta",
+     "org": "beta",
+     "seq": 4
+    },
+    {
+     "expires": 1796013600,
+     "label": "Gamma",
+     "org": "gamma",
+     "seq": 3,
+     "sharing": {
+      "external_orgs": {
+       "list": [
+        "acme",
+        "eps",
+        "spam.example"
+       ],
+       "mode": "block"
+      }
+     }
+    },
+    {
+     "expires": 1801284000,
+     "label": "Delta",
+     "org": "delta",
+     "seq": 2,
+     "sharing": {
+      "external_orgs": {
+       "list": [
+        "acme"
+       ],
+       "mode": "allow"
+      }
+     }
+    },
+    {
+     "expires": 1801284000,
+     "label": "Eps",
+     "org": "eps",
+     "seq": 1,
+     "sharing": {
+      "external_orgs": {
+       "list": [],
+       "mode": "all"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "error": null,
+   "joiner": "cat@acme.com",
+   "kind": "group",
+   "members": [
+    "ann@acme.com"
+   ],
+   "name": "same_org_is_never_checked",
+   "org_domains": {
+    "acme": [
+     "acme.com"
+    ],
+    "beta": [
+     "beta.com"
+    ],
+    "delta": [
+     "delta.net"
+    ],
+    "eps": [
+     "eps.io"
+    ],
+    "gamma": [
+     "gamma.org"
+    ]
+   },
+   "policies": [
+    {
+     "expires": 1801284000,
+     "label": "Acme",
+     "org": "acme",
+     "seq": 12,
+     "sharing": {
+      "external_conversations": [
+       "channel_private",
+       "dm"
+      ],
+      "external_orgs": {
+       "list": [
+        "beta",
+        "partner.com"
+       ],
+       "mode": "allow"
+      }
+     }
+    },
+    {
+     "expires": 1801284000,
+     "label": "Beta",
+     "org": "beta",
+     "seq": 4
+    },
+    {
+     "expires": 1796013600,
+     "label": "Gamma",
+     "org": "gamma",
+     "seq": 3,
+     "sharing": {
+      "external_orgs": {
+       "list": [
+        "acme",
+        "eps",
+        "spam.example"
+       ],
+       "mode": "block"
+      }
+     }
+    },
+    {
+     "expires": 1801284000,
+     "label": "Delta",
+     "org": "delta",
+     "seq": 2,
+     "sharing": {
+      "external_orgs": {
+       "list": [
+        "acme"
+       ],
+       "mode": "allow"
+      }
+     }
+    },
+    {
+     "expires": 1801284000,
+     "label": "Eps",
+     "org": "eps",
+     "seq": 1,
+     "sharing": {
+      "external_orgs": {
+       "list": [],
+       "mode": "all"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "error": null,
+   "joiner": "zed@gmail.com",
+   "kind": "group",
+   "members": [
+    "bob@beta.com",
+    "yan@yahoo.com"
+   ],
+   "name": "members_without_rules",
+   "org_domains": {
+    "acme": [
+     "acme.com"
+    ],
+    "beta": [
+     "beta.com"
+    ],
+    "delta": [
+     "delta.net"
+    ],
+    "eps": [
+     "eps.io"
+    ],
+    "gamma": [
+     "gamma.org"
+    ]
+   },
+   "policies": [
+    {
+     "expires": 1801284000,
+     "label": "Acme",
+     "org": "acme",
+     "seq": 12,
+     "sharing": {
+      "external_conversations": [
+       "channel_private",
+       "dm"
+      ],
+      "external_orgs": {
+       "list": [
+        "beta",
+        "partner.com"
+       ],
+       "mode": "allow"
+      }
+     }
+    },
+    {
+     "expires": 1801284000,
+     "label": "Beta",
+     "org": "beta",
+     "seq": 4
+    },
+    {
+     "expires": 1796013600,
+     "label": "Gamma",
+     "org": "gamma",
+     "seq": 3,
+     "sharing": {
+      "external_orgs": {
+       "list": [
+        "acme",
+        "eps",
+        "spam.example"
+       ],
+       "mode": "block"
+      }
+     }
+    },
+    {
+     "expires": 1801284000,
+     "label": "Delta",
+     "org": "delta",
+     "seq": 2,
+     "sharing": {
+      "external_orgs": {
+       "list": [
+        "acme"
+       ],
+       "mode": "allow"
+      }
+     }
+    },
+    {
+     "expires": 1801284000,
+     "label": "Eps",
+     "org": "eps",
+     "seq": 1,
+     "sharing": {
+      "external_orgs": {
+       "list": [],
+       "mode": "all"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "error": null,
+   "joiner": "ann@acme.com",
+   "kind": "dm",
+   "members": [
+    "ann@acme.com",
+    "bob@beta.com"
+   ],
+   "name": "the_joiner_listed_as_a_member_is_skipped",
+   "org_domains": {
+    "acme": [
+     "acme.com"
+    ],
+    "beta": [
+     "beta.com"
+    ],
+    "delta": [
+     "delta.net"
+    ],
+    "eps": [
+     "eps.io"
+    ],
+    "gamma": [
+     "gamma.org"
+    ]
+   },
+   "policies": [
+    {
+     "expires": 1801284000,
+     "label": "Acme",
+     "org": "acme",
+     "seq": 12,
+     "sharing": {
+      "external_conversations": [
+       "channel_private",
+       "dm"
+      ],
+      "external_orgs": {
+       "list": [
+        "beta",
+        "partner.com"
+       ],
+       "mode": "allow"
+      }
+     }
+    },
+    {
+     "expires": 1801284000,
+     "label": "Beta",
+     "org": "beta",
+     "seq": 4
+    },
+    {
+     "expires": 1796013600,
+     "label": "Gamma",
+     "org": "gamma",
+     "seq": 3,
+     "sharing": {
+      "external_orgs": {
+       "list": [
+        "acme",
+        "eps",
+        "spam.example"
+       ],
+       "mode": "block"
+      }
+     }
+    },
+    {
+     "expires": 1801284000,
+     "label": "Delta",
+     "org": "delta",
+     "seq": 2,
+     "sharing": {
+      "external_orgs": {
+       "list": [
+        "acme"
+       ],
+       "mode": "allow"
+      }
+     }
+    },
+    {
+     "expires": 1801284000,
+     "label": "Eps",
+     "org": "eps",
+     "seq": 1,
+     "sharing": {
+      "external_orgs": {
+       "list": [],
+       "mode": "all"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "error": null,
+   "joiner": "bob@beta.com",
+   "kind": null,
+   "members": [
+    "ann@acme.com"
+   ],
+   "name": "room_checks_orgs_only",
+   "org_domains": {
+    "acme": [
+     "acme.com"
+    ],
+    "beta": [
+     "beta.com"
+    ],
+    "delta": [
+     "delta.net"
+    ],
+    "eps": [
+     "eps.io"
+    ],
+    "gamma": [
+     "gamma.org"
+    ]
+   },
+   "policies": [
+    {
+     "expires": 1801284000,
+     "label": "Acme",
+     "org": "acme",
+     "seq": 12,
+     "sharing": {
+      "external_conversations": [
+       "channel_private",
+       "dm"
+      ],
+      "external_orgs": {
+       "list": [
+        "beta",
+        "partner.com"
+       ],
+       "mode": "allow"
+      }
+     }
+    },
+    {
+     "expires": 1801284000,
+     "label": "Beta",
+     "org": "beta",
+     "seq": 4
+    },
+    {
+     "expires": 1796013600,
+     "label": "Gamma",
+     "org": "gamma",
+     "seq": 3,
+     "sharing": {
+      "external_orgs": {
+       "list": [
+        "acme",
+        "eps",
+        "spam.example"
+       ],
+       "mode": "block"
+      }
+     }
+    },
+    {
+     "expires": 1801284000,
+     "label": "Delta",
+     "org": "delta",
+     "seq": 2,
+     "sharing": {
+      "external_orgs": {
+       "list": [
+        "acme"
+       ],
+       "mode": "allow"
+      }
+     }
+    },
+    {
+     "expires": 1801284000,
+     "label": "Eps",
+     "org": "eps",
+     "seq": 1,
+     "sharing": {
+      "external_orgs": {
+       "list": [],
+       "mode": "all"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "error": "Acme's policy does not allow conversations with people at gmail.com.",
+   "joiner": "zed@gmail.com",
+   "kind": null,
+   "members": [
+    "ann@acme.com"
+   ],
+   "name": "room_refuses_an_unlisted_org",
+   "org_domains": {
+    "acme": [
+     "acme.com"
+    ],
+    "beta": [
+     "beta.com"
+    ],
+    "delta": [
+     "delta.net"
+    ],
+    "eps": [
+     "eps.io"
+    ],
+    "gamma": [
+     "gamma.org"
+    ]
+   },
+   "policies": [
+    {
+     "expires": 1801284000,
+     "label": "Acme",
+     "org": "acme",
+     "seq": 12,
+     "sharing": {
+      "external_conversations": [
+       "channel_private",
+       "dm"
+      ],
+      "external_orgs": {
+       "list": [
+        "beta",
+        "partner.com"
+       ],
+       "mode": "allow"
+      }
+     }
+    },
+    {
+     "expires": 1801284000,
+     "label": "Beta",
+     "org": "beta",
+     "seq": 4
+    },
+    {
+     "expires": 1796013600,
+     "label": "Gamma",
+     "org": "gamma",
+     "seq": 3,
+     "sharing": {
+      "external_orgs": {
+       "list": [
+        "acme",
+        "eps",
+        "spam.example"
+       ],
+       "mode": "block"
+      }
+     }
+    },
+    {
+     "expires": 1801284000,
+     "label": "Delta",
+     "org": "delta",
+     "seq": 2,
+     "sharing": {
+      "external_orgs": {
+       "list": [
+        "acme"
+       ],
+       "mode": "allow"
+      }
+     }
+    },
+    {
+     "expires": 1801284000,
+     "label": "Eps",
+     "org": "eps",
+     "seq": 1,
+     "sharing": {
+      "external_orgs": {
+       "list": [],
+       "mode": "all"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "error": "Gamma's policy does not allow conversations with people from Eps.",
+   "joiner": "gus@gamma.org",
+   "kind": "group",
+   "members": [
+    "eve@eps.io"
+   ],
+   "name": "member_allows_all_but_the_joiners_org_blocks",
+   "org_domains": {
+    "acme": [
+     "acme.com"
+    ],
+    "beta": [
+     "beta.com"
+    ],
+    "delta": [
+     "delta.net"
+    ],
+    "eps": [
+     "eps.io"
+    ],
+    "gamma": [
+     "gamma.org"
+    ]
+   },
+   "policies": [
+    {
+     "expires": 1801284000,
+     "label": "Acme",
+     "org": "acme",
+     "seq": 12,
+     "sharing": {
+      "external_conversations": [
+       "channel_private",
+       "dm"
+      ],
+      "external_orgs": {
+       "list": [
+        "beta",
+        "partner.com"
+       ],
+       "mode": "allow"
+      }
+     }
+    },
+    {
+     "expires": 1801284000,
+     "label": "Beta",
+     "org": "beta",
+     "seq": 4
+    },
+    {
+     "expires": 1796013600,
+     "label": "Gamma",
+     "org": "gamma",
+     "seq": 3,
+     "sharing": {
+      "external_orgs": {
+       "list": [
+        "acme",
+        "eps",
+        "spam.example"
+       ],
+       "mode": "block"
+      }
+     }
+    },
+    {
+     "expires": 1801284000,
+     "label": "Delta",
+     "org": "delta",
+     "seq": 2,
+     "sharing": {
+      "external_orgs": {
+       "list": [
+        "acme"
+       ],
+       "mode": "allow"
+      }
+     }
+    },
+    {
+     "expires": 1801284000,
+     "label": "Eps",
+     "org": "eps",
+     "seq": 1,
+     "sharing": {
+      "external_orgs": {
+       "list": [],
+       "mode": "all"
+      }
+     }
+    }
+   ]
+  }
+ ],
+ "events": {
+  "allowed": [
+   "chat_delete",
+   "ce_delete",
+   "leave",
+   "remove",
+   "archive"
+  ],
+  "refused": [
+   "channel_post",
+   "dm_send",
+   "room_send",
+   "chat_change",
+   "ce_change",
+   "chat_event_react",
+   "chat_event_vote",
+   "chat_event_close",
+   "chat_event_pin",
+   "react",
+   "pins",
+   "polls",
+   "polls_vote",
+   "polls_close",
+   "file_post",
+   "channel_update",
+   "typing"
+  ]
+ },
+ "fields": [
+  {
+   "domains": [
+    "acme.com"
+   ],
+   "enabled": null,
+   "error": null,
+   "name": "contract_example_on_a_device",
+   "org": "acme",
+   "sharing": {
+    "accept_plain_recordings": false,
+    "anyone_password": true,
+    "downloads": "organizers",
+    "external_chat": "meeting",
+    "external_conversations": [
+     "channel_private",
+     "dm"
+    ],
+    "external_create": false,
+    "external_days": 180,
+    "external_files": "people",
+    "external_orgs": {
+     "list": [
+      "beta",
+      "partner.com"
+     ],
+     "mode": "allow"
+    },
+    "external_review_days": 90,
+    "link_days_max": 30,
+    "link_default": "org",
+    "link_scopes": [
+     "existing",
+     "org",
+     "people"
+    ],
+    "lobby_floor": "external",
+    "record": "members",
+    "relay_labels": "ignore",
+    "transcribe": "members"
+   },
+   "status": null
+  },
+  {
+   "domains": [
+    "acme.com"
+   ],
+   "enabled": null,
+   "error": null,
+   "name": "external_orgs_allow",
+   "org": "acme",
+   "sharing": {
+    "external_orgs": {
+     "list": [
+      "beta",
+      "partner.com"
+     ],
+     "mode": "allow"
+    }
+   },
+   "status": null
+  },
+  {
+   "domains": [
+    "acme.com"
+   ],
+   "enabled": null,
+   "error": null,
+   "name": "external_orgs_block",
+   "org": "acme",
+   "sharing": {
+    "external_orgs": {
+     "list": [
+      "beta"
+     ],
+     "mode": "block"
+    }
+   },
+   "status": null
+  },
+  {
+   "domains": [
+    "acme.com"
+   ],
+   "enabled": null,
+   "error": null,
+   "name": "external_orgs_all",
+   "org": "acme",
+   "sharing": {
+    "external_orgs": {
+     "list": [],
+     "mode": "all"
+    }
+   },
+   "status": null
+  },
+  {
+   "domains": [
+    "acme.com"
+   ],
+   "enabled": null,
+   "error": null,
+   "name": "external_orgs_allow_empty",
+   "org": "acme",
+   "sharing": {
+    "external_orgs": {
+     "list": [],
+     "mode": "allow"
+    }
+   },
+   "status": null
+  },
+  {
+   "domains": [
+    "acme.com"
+   ],
+   "enabled": null,
+   "error": null,
+   "name": "external_orgs_200_entries",
+   "org": "acme",
+   "sharing": {
+    "external_orgs": {
+     "list": [
+      "o000",
+      "o001",
+      "o002",
+      "o003",
+      "o004",
+      "o005",
+      "o006",
+      "o007",
+      "o008",
+      "o009",
+      "o010",
+      "o011",
+      "o012",
+      "o013",
+      "o014",
+      "o015",
+      "o016",
+      "o017",
+      "o018",
+      "o019",
+      "o020",
+      "o021",
+      "o022",
+      "o023",
+      "o024",
+      "o025",
+      "o026",
+      "o027",
+      "o028",
+      "o029",
+      "o030",
+      "o031",
+      "o032",
+      "o033",
+      "o034",
+      "o035",
+      "o036",
+      "o037",
+      "o038",
+      "o039",
+      "o040",
+      "o041",
+      "o042",
+      "o043",
+      "o044",
+      "o045",
+      "o046",
+      "o047",
+      "o048",
+      "o049",
+      "o050",
+      "o051",
+      "o052",
+      "o053",
+      "o054",
+      "o055",
+      "o056",
+      "o057",
+      "o058",
+      "o059",
+      "o060",
+      "o061",
+      "o062",
+      "o063",
+      "o064",
+      "o065",
+      "o066",
+      "o067",
+      "o068",
+      "o069",
+      "o070",
+      "o071",
+      "o072",
+      "o073",
+      "o074",
+      "o075",
+      "o076",
+      "o077",
+      "o078",
+      "o079",
+      "o080",
+      "o081",
+      "o082",
+      "o083",
+      "o084",
+      "o085",
+      "o086",
+      "o087",
+      "o088",
+      "o089",
+      "o090",
+      "o091",
+      "o092",
+      "o093",
+      "o094",
+      "o095",
+      "o096",
+      "o097",
+      "o098",
+      "o099",
+      "o100",
+      "o101",
+      "o102",
+      "o103",
+      "o104",
+      "o105",
+      "o106",
+      "o107",
+      "o108",
+      "o109",
+      "o110",
+      "o111",
+      "o112",
+      "o113",
+      "o114",
+      "o115",
+      "o116",
+      "o117",
+      "o118",
+      "o119",
+      "o120",
+      "o121",
+      "o122",
+      "o123",
+      "o124",
+      "o125",
+      "o126",
+      "o127",
+      "o128",
+      "o129",
+      "o130",
+      "o131",
+      "o132",
+      "o133",
+      "o134",
+      "o135",
+      "o136",
+      "o137",
+      "o138",
+      "o139",
+      "o140",
+      "o141",
+      "o142",
+      "o143",
+      "o144",
+      "o145",
+      "o146",
+      "o147",
+      "o148",
+      "o149",
+      "o150",
+      "o151",
+      "o152",
+      "o153",
+      "o154",
+      "o155",
+      "o156",
+      "o157",
+      "o158",
+      "o159",
+      "o160",
+      "o161",
+      "o162",
+      "o163",
+      "o164",
+      "o165",
+      "o166",
+      "o167",
+      "o168",
+      "o169",
+      "o170",
+      "o171",
+      "o172",
+      "o173",
+      "o174",
+      "o175",
+      "o176",
+      "o177",
+      "o178",
+      "o179",
+      "o180",
+      "o181",
+      "o182",
+      "o183",
+      "o184",
+      "o185",
+      "o186",
+      "o187",
+      "o188",
+      "o189",
+      "o190",
+      "o191",
+      "o192",
+      "o193",
+      "o194",
+      "o195",
+      "o196",
+      "o197",
+      "o198",
+      "o199"
+     ],
+     "mode": "allow"
+    }
+   },
+   "status": null
+  },
+  {
+   "domains": [
+    "acme.com"
+   ],
+   "enabled": null,
+   "error": null,
+   "name": "external_conversations_all_four",
+   "org": "acme",
+   "sharing": {
+    "external_conversations": [
+     "channel_private",
+     "channel_public",
+     "dm",
+     "group"
+    ]
+   },
+   "status": null
+  },
+  {
+   "domains": [
+    "acme.com"
+   ],
+   "enabled": null,
+   "error": null,
+   "name": "external_conversations_one",
+   "org": "acme",
+   "sharing": {
+    "external_conversations": [
+     "dm"
+    ]
+   },
+   "status": null
+  },
+  {
+   "domains": [
+    "acme.com"
+   ],
+   "enabled": null,
+   "error": null,
+   "name": "relay_labels_marked",
+   "org": "acme",
+   "sharing": {
+    "relay_labels": "marked"
+   },
+   "status": null
+  },
+  {
+   "domains": [
+    "acme.com"
+   ],
+   "enabled": null,
+   "error": null,
+   "name": "relay_labels_ignore",
+   "org": "acme",
+   "sharing": {
+    "relay_labels": "ignore"
+   },
+   "status": null
+  },
+  {
+   "domains": [
+    "acme.com"
+   ],
+   "enabled": null,
+   "error": null,
+   "name": "external_create",
+   "org": "acme",
+   "sharing": {
+    "external_create": true
+   },
+   "status": null
+  },
+  {
+   "domains": [
+    "acme.com"
+   ],
+   "enabled": null,
+   "error": null,
+   "name": "external_days_low",
+   "org": "acme",
+   "sharing": {
+    "external_days": 30
+   },
+   "status": null
+  },
+  {
+   "domains": [
+    "acme.com"
+   ],
+   "enabled": null,
+   "error": null,
+   "name": "external_days_high",
+   "org": "acme",
+   "sharing": {
+    "external_days": 400
+   },
+   "status": null
+  },
+  {
+   "domains": [
+    "acme.com"
+   ],
+   "enabled": null,
+   "error": null,
+   "name": "external_review_days_equal",
+   "org": "acme",
+   "sharing": {
+    "external_days": 90,
+    "external_review_days": 90
+   },
+   "status": null
+  },
+  {
+   "domains": [
+    "acme.com"
+   ],
+   "enabled": null,
+   "error": null,
+   "name": "external_review_days_alone",
+   "org": "acme",
+   "sharing": {
+    "external_review_days": 400
+   },
+   "status": null
+  },
+  {
+   "domains": [
+    "acme.com"
+   ],
+   "enabled": null,
+   "error": null,
+   "name": "link_scopes_all_four",
+   "org": "acme",
+   "sharing": {
+    "link_scopes": [
+     "anyone",
+     "existing",
+     "org",
+     "people"
+    ]
+   },
+   "status": null
+  },
+  {
+   "domains": [
+    "acme.com"
+   ],
+   "enabled": null,
+   "error": null,
+   "name": "link_default_alone",
+   "org": "acme",
+   "sharing": {
+    "link_default": "anyone"
+   },
+   "status": null
+  },
+  {
+   "domains": [
+    "acme.com"
+   ],
+   "enabled": null,
+   "error": null,
+   "name": "link_days_max_low",
+   "org": "acme",
+   "sharing": {
+    "link_days_max": 1
+   },
+   "status": null
+  },
+  {
+   "domains": [
+    "acme.com"
+   ],
+   "enabled": null,
+   "error": null,
+   "name": "link_days_max_high",
+   "org": "acme",
+   "sharing": {
+    "link_days_max": 365
+   },
+   "status": null
+  },
+  {
+   "domains": [
+    "acme.com"
+   ],
+   "enabled": null,
+   "error": null,
+   "name": "anyone_password",
+   "org": "acme",
+   "sharing": {
+    "anyone_password": false
+   },
+   "status": null
+  },
+  {
+   "domains": [
+    "acme.com"
+   ],
+   "enabled": null,
+   "error": null,
+   "name": "downloads",
+   "org": "acme",
+   "sharing": {
+    "downloads": "off"
+   },
+   "status": null
+  },
+  {
+   "domains": [
+    "acme.com"
+   ],
+   "enabled": null,
+   "error": null,
+   "name": "external_files",
+   "org": "acme",
+   "sharing": {
+    "external_files": "any"
+   },
+   "status": null
+  },
+  {
+   "domains": [
+    "acme.com"
+   ],
+   "enabled": null,
+   "error": null,
+   "name": "accept_plain_recordings",
+   "org": "acme",
+   "sharing": {
+    "accept_plain_recordings": true
+   },
+   "status": null
+  },
+  {
+   "domains": [
+    "acme.com"
+   ],
+   "enabled": null,
+   "error": null,
+   "name": "lobby_floor",
+   "org": "acme",
+   "sharing": {
+    "lobby_floor": "everyone"
+   },
+   "status": null
+  },
+  {
+   "domains": [
+    "acme.com"
+   ],
+   "enabled": null,
+   "error": null,
+   "name": "record",
+   "org": "acme",
+   "sharing": {
+    "record": "organizers"
+   },
+   "status": null
+  },
+  {
+   "domains": [
+    "acme.com"
+   ],
+   "enabled": null,
+   "error": null,
+   "name": "transcribe",
+   "org": "acme",
+   "sharing": {
+    "transcribe": "everyone"
+   },
+   "status": null
+  },
+  {
+   "domains": [
+    "acme.com"
+   ],
+   "enabled": null,
+   "error": null,
+   "name": "external_chat",
+   "org": "acme",
+   "sharing": {
+    "external_chat": "off"
+   },
+   "status": null
+  },
+  {
+   "domains": [
+    "acme.com"
+   ],
+   "enabled": null,
+   "error": "sharing must be an object",
+   "name": "not_an_object",
+   "org": "acme",
+   "sharing": [],
+   "status": 400
+  },
+  {
+   "domains": [
+    "acme.com"
+   ],
+   "enabled": null,
+   "error": "sharing has unknown fields: guests",
+   "name": "unknown_field",
+   "org": "acme",
+   "sharing": {
+    "guests": {}
+   },
+   "status": 400
+  },
+  {
+   "domains": [
+    "acme.com"
+   ],
+   "enabled": null,
+   "error": "sharing needs at least one rule",
+   "name": "empty",
+   "org": "acme",
+   "sharing": {},
+   "status": 400
+  },
+  {
+   "domains": [
+    "acme.com"
+   ],
+   "enabled": null,
+   "error": "sharing.external_orgs must be an object",
+   "name": "external_orgs_not_an_object",
+   "org": "acme",
+   "sharing": {
+    "external_orgs": "all"
+   },
+   "status": 400
+  },
+  {
+   "domains": [
+    "acme.com"
+   ],
+   "enabled": null,
+   "error": "sharing.external_orgs needs list",
+   "name": "external_orgs_needs_list",
+   "org": "acme",
+   "sharing": {
+    "external_orgs": {
+     "mode": "all"
+    }
+   },
+   "status": 400
+  },
+  {
+   "domains": [
+    "acme.com"
+   ],
+   "enabled": null,
+   "error": "sharing.external_orgs has unknown fields: x",
+   "name": "external_orgs_unknown_key",
+   "org": "acme",
+   "sharing": {
+    "external_orgs": {
+     "list": [],
+     "mode": "all",
+     "x": 1
+    }
+   },
+   "status": 400
+  },
+  {
+   "domains": [
+    "acme.com"
+   ],
+   "enabled": null,
+   "error": "sharing.external_orgs.mode must be all, allow or block",
+   "name": "external_orgs_bad_mode",
+   "org": "acme",
+   "sharing": {
+    "external_orgs": {
+     "list": [],
+     "mode": "some"
+    }
+   },
+   "status": 400
+  },
+  {
+   "domains": [
+    "acme.com"
+   ],
+   "enabled": null,
+   "error": "sharing.external_orgs.list must be a list of 0 to 200 entries",
+   "name": "external_orgs_list_not_a_list",
+   "org": "acme",
+   "sharing": {
+    "external_orgs": {
+     "list": "beta",
+     "mode": "allow"
+    }
+   },
+   "status": 400
+  },
+  {
+   "domains": [
+    "acme.com"
+   ],
+   "enabled": null,
+   "error": "sharing.external_orgs.list must be a list of 0 to 200 entries",
+   "name": "external_orgs_list_too_long",
+   "org": "acme",
+   "sharing": {
+    "external_orgs": {
+     "list": [
+      "o000",
+      "o001",
+      "o002",
+      "o003",
+      "o004",
+      "o005",
+      "o006",
+      "o007",
+      "o008",
+      "o009",
+      "o010",
+      "o011",
+      "o012",
+      "o013",
+      "o014",
+      "o015",
+      "o016",
+      "o017",
+      "o018",
+      "o019",
+      "o020",
+      "o021",
+      "o022",
+      "o023",
+      "o024",
+      "o025",
+      "o026",
+      "o027",
+      "o028",
+      "o029",
+      "o030",
+      "o031",
+      "o032",
+      "o033",
+      "o034",
+      "o035",
+      "o036",
+      "o037",
+      "o038",
+      "o039",
+      "o040",
+      "o041",
+      "o042",
+      "o043",
+      "o044",
+      "o045",
+      "o046",
+      "o047",
+      "o048",
+      "o049",
+      "o050",
+      "o051",
+      "o052",
+      "o053",
+      "o054",
+      "o055",
+      "o056",
+      "o057",
+      "o058",
+      "o059",
+      "o060",
+      "o061",
+      "o062",
+      "o063",
+      "o064",
+      "o065",
+      "o066",
+      "o067",
+      "o068",
+      "o069",
+      "o070",
+      "o071",
+      "o072",
+      "o073",
+      "o074",
+      "o075",
+      "o076",
+      "o077",
+      "o078",
+      "o079",
+      "o080",
+      "o081",
+      "o082",
+      "o083",
+      "o084",
+      "o085",
+      "o086",
+      "o087",
+      "o088",
+      "o089",
+      "o090",
+      "o091",
+      "o092",
+      "o093",
+      "o094",
+      "o095",
+      "o096",
+      "o097",
+      "o098",
+      "o099",
+      "o100",
+      "o101",
+      "o102",
+      "o103",
+      "o104",
+      "o105",
+      "o106",
+      "o107",
+      "o108",
+      "o109",
+      "o110",
+      "o111",
+      "o112",
+      "o113",
+      "o114",
+      "o115",
+      "o116",
+      "o117",
+      "o118",
+      "o119",
+      "o120",
+      "o121",
+      "o122",
+      "o123",
+      "o124",
+      "o125",
+      "o126",
+      "o127",
+      "o128",
+      "o129",
+      "o130",
+      "o131",
+      "o132",
+      "o133",
+      "o134",
+      "o135",
+      "o136",
+      "o137",
+      "o138",
+      "o139",
+      "o140",
+      "o141",
+      "o142",
+      "o143",
+      "o144",
+      "o145",
+      "o146",
+      "o147",
+      "o148",
+      "o149",
+      "o150",
+      "o151",
+      "o152",
+      "o153",
+      "o154",
+      "o155",
+      "o156",
+      "o157",
+      "o158",
+      "o159",
+      "o160",
+      "o161",
+      "o162",
+      "o163",
+      "o164",
+      "o165",
+      "o166",
+      "o167",
+      "o168",
+      "o169",
+      "o170",
+      "o171",
+      "o172",
+      "o173",
+      "o174",
+      "o175",
+      "o176",
+      "o177",
+      "o178",
+      "o179",
+      "o180",
+      "o181",
+      "o182",
+      "o183",
+      "o184",
+      "o185",
+      "o186",
+      "o187",
+      "o188",
+      "o189",
+      "o190",
+      "o191",
+      "o192",
+      "o193",
+      "o194",
+      "o195",
+      "o196",
+      "o197",
+      "o198",
+      "o199",
+      "o200"
+     ],
+     "mode": "allow"
+    }
+   },
+   "status": 400
+  },
+  {
+   "domains": [
+    "acme.com"
+   ],
+   "enabled": null,
+   "error": "sharing.external_orgs.list must list org ids and lower-case DNS names",
+   "name": "external_orgs_upper_case",
+   "org": "acme",
+   "sharing": {
+    "external_orgs": {
+     "list": [
+      "Beta"
+     ],
+     "mode": "allow"
+    }
+   },
+   "status": 400
+  },
+  {
+   "domains": [
+    "acme.com"
+   ],
+   "enabled": null,
+   "error": "sharing.external_orgs.list must list org ids and lower-case DNS names",
+   "name": "external_orgs_not_text",
+   "org": "acme",
+   "sharing": {
+    "external_orgs": {
+     "list": [
+      7
+     ],
+     "mode": "allow"
+    }
+   },
+   "status": 400
+  },
+  {
+   "domains": [
+    "acme.com"
+   ],
+   "enabled": null,
+   "error": "sharing.external_orgs.list must not name an apps. domain",
+   "name": "external_orgs_apps_domain",
+   "org": "acme",
+   "sharing": {
+    "external_orgs": {
+     "list": [
+      "apps.beta.com"
+     ],
+     "mode": "allow"
+    }
+   },
+   "status": 400
+  },
+  {
+   "domains": [
+    "acme.com"
+   ],
+   "enabled": null,
+   "error": "sharing.external_orgs.list must not name this organization",
+   "name": "external_orgs_own_org",
+   "org": "acme",
+   "sharing": {
+    "external_orgs": {
+     "list": [
+      "acme"
+     ],
+     "mode": "block"
+    }
+   },
+   "status": 400
+  },
+  {
+   "domains": [
+    "acme.com"
+   ],
+   "enabled": null,
+   "error": "sharing.external_orgs.list must not name this organization's domains",
+   "name": "external_orgs_own_domain",
+   "org": "acme",
+   "sharing": {
+    "external_orgs": {
+     "list": [
+      "acme.com"
+     ],
+     "mode": "block"
+    }
+   },
+   "status": 400
+  },
+  {
+   "domains": [
+    "acme.com"
+   ],
+   "enabled": null,
+   "error": "sharing.external_orgs.list must be sorted, each entry once",
+   "name": "external_orgs_unsorted",
+   "org": "acme",
+   "sharing": {
+    "external_orgs": {
+     "list": [
+      "partner.com",
+      "beta"
+     ],
+     "mode": "allow"
+    }
+   },
+   "status": 400
+  },
+  {
+   "domains": [
+    "acme.com"
+   ],
+   "enabled": null,
+   "error": "sharing.external_orgs.list must be sorted, each entry once",
+   "name": "external_orgs_repeats",
+   "org": "acme",
+   "sharing": {
+    "external_orgs": {
+     "list": [
+      "beta",
+      "beta"
+     ],
+     "mode": "allow"
+    }
+   },
+   "status": 400
+  },
+  {
+   "domains": [
+    "acme.com"
+   ],
+   "enabled": null,
+   "error": "sharing.external_orgs.list must be empty when mode is all",
+   "name": "external_orgs_all_with_a_list",
+   "org": "acme",
+   "sharing": {
+    "external_orgs": {
+     "list": [
+      "beta"
+     ],
+     "mode": "all"
+    }
+   },
+   "status": 400
+  },
+  {
+   "domains": [
+    "acme.com"
+   ],
+   "enabled": null,
+   "error": "sharing.external_conversations must list 1 to 4 of channel_private, channel_public, dm and group",
+   "name": "external_conversations_empty",
+   "org": "acme",
+   "sharing": {
+    "external_conversations": []
+   },
+   "status": 400
+  },
+  {
+   "domains": [
+    "acme.com"
+   ],
+   "enabled": null,
+   "error": "sharing.external_conversations must list 1 to 4 of channel_private, channel_public, dm and group",
+   "name": "external_conversations_unknown",
+   "org": "acme",
+   "sharing": {
+    "external_conversations": [
+     "thread"
+    ]
+   },
+   "status": 400
+  },
+  {
+   "domains": [
+    "acme.com"
+   ],
+   "enabled": null,
+   "error": "sharing.external_conversations must be sorted, each entry once",
+   "name": "external_conversations_unsorted",
+   "org": "acme",
+   "sharing": {
+    "external_conversations": [
+     "dm",
+     "channel_private"
+    ]
+   },
+   "status": 400
+  },
+  {
+   "domains": [
+    "acme.com"
+   ],
+   "enabled": null,
+   "error": "sharing.external_conversations must be sorted, each entry once",
+   "name": "external_conversations_repeats",
+   "org": "acme",
+   "sharing": {
+    "external_conversations": [
+     "dm",
+     "dm"
+    ]
+   },
+   "status": 400
+  },
+  {
+   "domains": [
+    "acme.com"
+   ],
+   "enabled": null,
+   "error": "sharing.relay_labels must be marked or ignore",
+   "name": "relay_labels_other",
+   "org": "acme",
+   "sharing": {
+    "relay_labels": "hide"
+   },
+   "status": 400
+  },
+  {
+   "domains": [
+    "acme.com"
+   ],
+   "enabled": null,
+   "error": "sharing.external_create must be true or false",
+   "name": "external_create_not_bool",
+   "org": "acme",
+   "sharing": {
+    "external_create": "no"
+   },
+   "status": 400
+  },
+  {
+   "domains": [
+    "acme.com"
+   ],
+   "enabled": null,
+   "error": "sharing.external_days must be a whole number from 30 to 400",
+   "name": "external_days_too_low",
+   "org": "acme",
+   "sharing": {
+    "external_days": 29
+   },
+   "status": 400
+  },
+  {
+   "domains": [
+    "acme.com"
+   ],
+   "enabled": null,
+   "error": "sharing.external_days must be a whole number from 30 to 400",
+   "name": "external_days_too_high",
+   "org": "acme",
+   "sharing": {
+    "external_days": 401
+   },
+   "status": 400
+  },
+  {
+   "domains": [
+    "acme.com"
+   ],
+   "enabled": null,
+   "error": "sharing.external_days must be a whole number from 30 to 400",
+   "name": "external_days_bool",
+   "org": "acme",
+   "sharing": {
+    "external_days": true
+   },
+   "status": 400
+  },
+  {
+   "domains": [
+    "acme.com"
+   ],
+   "enabled": null,
+   "error": "sharing.external_review_days must be a whole number from 30 to 400",
+   "name": "external_review_days_low",
+   "org": "acme",
+   "sharing": {
+    "external_review_days": 1
+   },
+   "status": 400
+  },
+  {
+   "domains": [
+    "acme.com"
+   ],
+   "enabled": null,
+   "error": "sharing.external_review_days must be at most sharing.external_days",
+   "name": "external_review_days_above_days",
+   "org": "acme",
+   "sharing": {
+    "external_days": 60,
+    "external_review_days": 90
+   },
+   "status": 400
+  },
+  {
+   "domains": [
+    "acme.com"
+   ],
+   "enabled": null,
+   "error": "sharing.link_scopes must list 1 to 4 of anyone, existing, org and people",
+   "name": "link_scopes_empty",
+   "org": "acme",
+   "sharing": {
+    "link_scopes": []
+   },
+   "status": 400
+  },
+  {
+   "domains": [
+    "acme.com"
+   ],
+   "enabled": null,
+   "error": "sharing.link_scopes must list 1 to 4 of anyone, existing, org and people",
+   "name": "link_scopes_unknown",
+   "org": "acme",
+   "sharing": {
+    "link_scopes": [
+     "everyone"
+    ]
+   },
+   "status": 400
+  },
+  {
+   "domains": [
+    "acme.com"
+   ],
+   "enabled": null,
+   "error": "sharing.link_scopes must be sorted, each entry once",
+   "name": "link_scopes_unsorted",
+   "org": "acme",
+   "sharing": {
+    "link_scopes": [
+     "people",
+     "org"
+    ]
+   },
+   "status": 400
+  },
+  {
+   "domains": [
+    "acme.com"
+   ],
+   "enabled": null,
+   "error": "sharing.link_default must be anyone, existing, org or people",
+   "name": "link_default_unknown",
+   "org": "acme",
+   "sharing": {
+    "link_default": "everyone"
+   },
+   "status": 400
+  },
+  {
+   "domains": [
+    "acme.com"
+   ],
+   "enabled": null,
+   "error": "sharing.link_default must be one of sharing.link_scopes",
+   "name": "link_default_not_in_scopes",
+   "org": "acme",
+   "sharing": {
+    "link_default": "people",
+    "link_scopes": [
+     "org"
+    ]
+   },
+   "status": 400
+  },
+  {
+   "domains": [
+    "acme.com"
+   ],
+   "enabled": null,
+   "error": "sharing.link_days_max must be a whole number from 1 to 365",
+   "name": "link_days_max_too_low",
+   "org": "acme",
+   "sharing": {
+    "link_days_max": 0
+   },
+   "status": 400
+  },
+  {
+   "domains": [
+    "acme.com"
+   ],
+   "enabled": null,
+   "error": "sharing.link_days_max must be a whole number from 1 to 365",
+   "name": "link_days_max_too_high",
+   "org": "acme",
+   "sharing": {
+    "link_days_max": 366
+   },
+   "status": 400
+  },
+  {
+   "domains": [
+    "acme.com"
+   ],
+   "enabled": null,
+   "error": "sharing.anyone_password must be true or false",
+   "name": "anyone_password_not_bool",
+   "org": "acme",
+   "sharing": {
+    "anyone_password": 1
+   },
+   "status": 400
+  },
+  {
+   "domains": [
+    "acme.com"
+   ],
+   "enabled": null,
+   "error": "sharing.downloads must be everyone, organizers or off",
+   "name": "downloads_other",
+   "org": "acme",
+   "sharing": {
+    "downloads": "all"
+   },
+   "status": 400
+  },
+  {
+   "domains": [
+    "acme.com"
+   ],
+   "enabled": null,
+   "error": "sharing.external_files must be off, people or any",
+   "name": "external_files_other",
+   "org": "acme",
+   "sharing": {
+    "external_files": "some"
+   },
+   "status": 400
+  },
+  {
+   "domains": [
+    "acme.com"
+   ],
+   "enabled": null,
+   "error": "sharing.accept_plain_recordings must be true or false",
+   "name": "accept_plain_recordings_not_bool",
+   "org": "acme",
+   "sharing": {
+    "accept_plain_recordings": "yes"
+   },
+   "status": 400
+  },
+  {
+   "domains": [
+    "acme.com"
+   ],
+   "enabled": null,
+   "error": "sharing.lobby_floor must be off, external or everyone",
+   "name": "lobby_floor_other",
+   "org": "acme",
+   "sharing": {
+    "lobby_floor": "on"
+   },
+   "status": 400
+  },
+  {
+   "domains": [
+    "acme.com"
+   ],
+   "enabled": null,
+   "error": "sharing.record must be organizers, members or everyone",
+   "name": "record_other",
+   "org": "acme",
+   "sharing": {
+    "record": "all"
+   },
+   "status": 400
+  },
+  {
+   "domains": [
+    "acme.com"
+   ],
+   "enabled": null,
+   "error": "sharing.transcribe must be organizers, members or everyone",
+   "name": "transcribe_other",
+   "org": "acme",
+   "sharing": {
+    "transcribe": "none"
+   },
+   "status": 400
+  },
+  {
+   "domains": [
+    "acme.com"
+   ],
+   "enabled": null,
+   "error": "sharing.external_chat must be on, meeting or off",
+   "name": "external_chat_other",
+   "org": "acme",
+   "sharing": {
+    "external_chat": "meetings"
+   },
+   "status": 400
+  },
+  {
+   "domains": [
+    "acme.com"
+   ],
+   "enabled": null,
+   "error": "sharing.relay_labels must be marked or ignore",
+   "name": "first_bad_field_in_table_order",
+   "org": "acme",
+   "sharing": {
+    "external_chat": "x",
+    "relay_labels": "x"
+   },
+   "status": 400
+  },
+  {
+   "domains": [
+    "acme.com"
+   ],
+   "enabled": [
+    "external_orgs",
+    "external_conversations",
+    "relay_labels"
+   ],
+   "error": null,
+   "name": "signer_accepts_the_enabled_fields",
+   "org": "acme",
+   "sharing": {
+    "external_conversations": [
+     "dm"
+    ],
+    "external_orgs": {
+     "list": [
+      "beta"
+     ],
+     "mode": "block"
+    },
+    "relay_labels": "ignore"
+   },
+   "status": null
+  },
+  {
+   "domains": [
+    "acme.com"
+   ],
+   "enabled": [
+    "external_orgs",
+    "external_conversations",
+    "relay_labels"
+   ],
+   "error": "sharing.external_create is not available on this relay yet",
+   "name": "signer_refuses_contract_example_on_a_device",
+   "org": "acme",
+   "sharing": {
+    "accept_plain_recordings": false,
+    "anyone_password": true,
+    "downloads": "organizers",
+    "external_chat": "meeting",
+    "external_conversations": [
+     "channel_private",
+     "dm"
+    ],
+    "external_create": false,
+    "external_days": 180,
+    "external_files": "people",
+    "external_orgs": {
+     "list": [
+      "beta",
+      "partner.com"
+     ],
+     "mode": "allow"
+    },
+    "external_review_days": 90,
+    "link_days_max": 30,
+    "link_default": "org",
+    "link_scopes": [
+     "existing",
+     "org",
+     "people"
+    ],
+    "lobby_floor": "external",
+    "record": "members",
+    "relay_labels": "ignore",
+    "transcribe": "members"
+   },
+   "status": 403
+  },
+  {
+   "domains": [
+    "acme.com"
+   ],
+   "enabled": [
+    "external_orgs",
+    "external_conversations",
+    "relay_labels"
+   ],
+   "error": "sharing.external_create is not available on this relay yet",
+   "name": "signer_refuses_external_create",
+   "org": "acme",
+   "sharing": {
+    "external_create": true
+   },
+   "status": 403
+  },
+  {
+   "domains": [
+    "acme.com"
+   ],
+   "enabled": [
+    "external_orgs",
+    "external_conversations",
+    "relay_labels"
+   ],
+   "error": "sharing.external_days is not available on this relay yet",
+   "name": "signer_refuses_external_days_low",
+   "org": "acme",
+   "sharing": {
+    "external_days": 30
+   },
+   "status": 403
+  },
+  {
+   "domains": [
+    "acme.com"
+   ],
+   "enabled": [
+    "external_orgs",
+    "external_conversations",
+    "relay_labels"
+   ],
+   "error": "sharing.external_days is not available on this relay yet",
+   "name": "signer_refuses_external_days_high",
+   "org": "acme",
+   "sharing": {
+    "external_days": 400
+   },
+   "status": 403
+  },
+  {
+   "domains": [
+    "acme.com"
+   ],
+   "enabled": [
+    "external_orgs",
+    "external_conversations",
+    "relay_labels"
+   ],
+   "error": "sharing.external_days is not available on this relay yet",
+   "name": "signer_refuses_external_review_days_equal",
+   "org": "acme",
+   "sharing": {
+    "external_days": 90,
+    "external_review_days": 90
+   },
+   "status": 403
+  },
+  {
+   "domains": [
+    "acme.com"
+   ],
+   "enabled": [
+    "external_orgs",
+    "external_conversations",
+    "relay_labels"
+   ],
+   "error": "sharing.external_review_days is not available on this relay yet",
+   "name": "signer_refuses_external_review_days_alone",
+   "org": "acme",
+   "sharing": {
+    "external_review_days": 400
+   },
+   "status": 403
+  },
+  {
+   "domains": [
+    "acme.com"
+   ],
+   "enabled": [
+    "external_orgs",
+    "external_conversations",
+    "relay_labels"
+   ],
+   "error": "sharing.link_scopes is not available on this relay yet",
+   "name": "signer_refuses_link_scopes_all_four",
+   "org": "acme",
+   "sharing": {
+    "link_scopes": [
+     "anyone",
+     "existing",
+     "org",
+     "people"
+    ]
+   },
+   "status": 403
+  },
+  {
+   "domains": [
+    "acme.com"
+   ],
+   "enabled": [
+    "external_orgs",
+    "external_conversations",
+    "relay_labels"
+   ],
+   "error": "sharing.link_default is not available on this relay yet",
+   "name": "signer_refuses_link_default_alone",
+   "org": "acme",
+   "sharing": {
+    "link_default": "anyone"
+   },
+   "status": 403
+  },
+  {
+   "domains": [
+    "acme.com"
+   ],
+   "enabled": [
+    "external_orgs",
+    "external_conversations",
+    "relay_labels"
+   ],
+   "error": "sharing.link_days_max is not available on this relay yet",
+   "name": "signer_refuses_link_days_max_low",
+   "org": "acme",
+   "sharing": {
+    "link_days_max": 1
+   },
+   "status": 403
+  },
+  {
+   "domains": [
+    "acme.com"
+   ],
+   "enabled": [
+    "external_orgs",
+    "external_conversations",
+    "relay_labels"
+   ],
+   "error": "sharing.link_days_max is not available on this relay yet",
+   "name": "signer_refuses_link_days_max_high",
+   "org": "acme",
+   "sharing": {
+    "link_days_max": 365
+   },
+   "status": 403
+  },
+  {
+   "domains": [
+    "acme.com"
+   ],
+   "enabled": [
+    "external_orgs",
+    "external_conversations",
+    "relay_labels"
+   ],
+   "error": "sharing.anyone_password is not available on this relay yet",
+   "name": "signer_refuses_anyone_password",
+   "org": "acme",
+   "sharing": {
+    "anyone_password": false
+   },
+   "status": 403
+  },
+  {
+   "domains": [
+    "acme.com"
+   ],
+   "enabled": [
+    "external_orgs",
+    "external_conversations",
+    "relay_labels"
+   ],
+   "error": "sharing.downloads is not available on this relay yet",
+   "name": "signer_refuses_downloads",
+   "org": "acme",
+   "sharing": {
+    "downloads": "off"
+   },
+   "status": 403
+  },
+  {
+   "domains": [
+    "acme.com"
+   ],
+   "enabled": [
+    "external_orgs",
+    "external_conversations",
+    "relay_labels"
+   ],
+   "error": "sharing.external_files is not available on this relay yet",
+   "name": "signer_refuses_external_files",
+   "org": "acme",
+   "sharing": {
+    "external_files": "any"
+   },
+   "status": 403
+  },
+  {
+   "domains": [
+    "acme.com"
+   ],
+   "enabled": [
+    "external_orgs",
+    "external_conversations",
+    "relay_labels"
+   ],
+   "error": "sharing.accept_plain_recordings is not available on this relay yet",
+   "name": "signer_refuses_accept_plain_recordings",
+   "org": "acme",
+   "sharing": {
+    "accept_plain_recordings": true
+   },
+   "status": 403
+  },
+  {
+   "domains": [
+    "acme.com"
+   ],
+   "enabled": [
+    "external_orgs",
+    "external_conversations",
+    "relay_labels"
+   ],
+   "error": "sharing.lobby_floor is not available on this relay yet",
+   "name": "signer_refuses_lobby_floor",
+   "org": "acme",
+   "sharing": {
+    "lobby_floor": "everyone"
+   },
+   "status": 403
+  },
+  {
+   "domains": [
+    "acme.com"
+   ],
+   "enabled": [
+    "external_orgs",
+    "external_conversations",
+    "relay_labels"
+   ],
+   "error": "sharing.record is not available on this relay yet",
+   "name": "signer_refuses_record",
+   "org": "acme",
+   "sharing": {
+    "record": "organizers"
+   },
+   "status": 403
+  },
+  {
+   "domains": [
+    "acme.com"
+   ],
+   "enabled": [
+    "external_orgs",
+    "external_conversations",
+    "relay_labels"
+   ],
+   "error": "sharing.transcribe is not available on this relay yet",
+   "name": "signer_refuses_transcribe",
+   "org": "acme",
+   "sharing": {
+    "transcribe": "everyone"
+   },
+   "status": 403
+  },
+  {
+   "domains": [
+    "acme.com"
+   ],
+   "enabled": [
+    "external_orgs",
+    "external_conversations",
+    "relay_labels"
+   ],
+   "error": "sharing.external_chat is not available on this relay yet",
+   "name": "signer_refuses_external_chat",
+   "org": "acme",
+   "sharing": {
+    "external_chat": "off"
+   },
+   "status": 403
+  },
+  {
+   "domains": [
+    "acme.com"
+   ],
+   "enabled": [
+    "external_orgs",
+    "external_conversations",
+    "relay_labels"
+   ],
+   "error": "sharing.external_days must be a whole number from 30 to 400",
+   "name": "signer_field_rules_before_the_later_refusal",
+   "org": "acme",
+   "sharing": {
+    "external_days": 10
+   },
+   "status": 400
+  }
+ ],
+ "gates": [
+  {
+   "error": "Sharing rules need every Meeting Hub, iPhone and Android app at 0.99.8 or later. Raise the relay's minimum app versions first.",
+   "min_client": {},
+   "name": "no_minimums"
+  },
+  {
+   "error": null,
+   "min_client": {
+    "android": "0.99.8",
+    "hub": "0.99.8",
+    "ios": "0.99.8"
+   },
+   "name": "all_at_the_release"
+  },
+  {
+   "error": null,
+   "min_client": {
+    "android": "0.100.0",
+    "hub": "1.0.0",
+    "ios": "0.99.10"
+   },
+   "name": "all_above"
+  },
+  {
+   "error": "Sharing rules need every Meeting Hub, iPhone and Android app at 0.99.8 or later. Raise the relay's minimum app versions first.",
+   "min_client": {
+    "android": "0.99.8",
+    "hub": "0.99.7.1",
+    "ios": "0.99.8"
+   },
+   "name": "hub_below"
+  },
+  {
+   "error": "Sharing rules need every Meeting Hub, iPhone and Android app at 0.99.8 or later. Raise the relay's minimum app versions first.",
+   "min_client": {
+    "android": "0.99.8",
+    "hub": "0.99.8",
+    "ios": "0.99.7"
+   },
+   "name": "ios_below"
+  },
+  {
+   "error": "Sharing rules need every Meeting Hub, iPhone and Android app at 0.99.8 or later. Raise the relay's minimum app versions first.",
+   "min_client": {
+    "android": "0.98.0",
+    "hub": "0.99.8",
+    "ios": "0.99.8"
+   },
+   "name": "android_below"
+  },
+  {
+   "error": "Sharing rules need every Meeting Hub, iPhone and Android app at 0.99.8 or later. Raise the relay's minimum app versions first.",
+   "min_client": {
+    "hub": "0.99.8",
+    "ios": "0.99.8"
+   },
+   "name": "android_missing"
+  }
+ ],
+ "meetings": [
+  {
+   "error": null,
+   "host": "ann@acme.com",
+   "joiner": "bob@beta.com",
+   "name": "both_sides_allow",
+   "org_domains": {
+    "acme": [
+     "acme.com"
+    ],
+    "beta": [
+     "beta.com"
+    ],
+    "delta": [
+     "delta.net"
+    ],
+    "eps": [
+     "eps.io"
+    ],
+    "gamma": [
+     "gamma.org"
+    ]
+   },
+   "policies": [
+    {
+     "expires": 1801284000,
+     "label": "Acme",
+     "org": "acme",
+     "seq": 12,
+     "sharing": {
+      "external_conversations": [
+       "channel_private",
+       "dm"
+      ],
+      "external_orgs": {
+       "list": [
+        "beta",
+        "partner.com"
+       ],
+       "mode": "allow"
+      }
+     }
+    },
+    {
+     "expires": 1801284000,
+     "label": "Beta",
+     "org": "beta",
+     "seq": 4
+    },
+    {
+     "expires": 1796013600,
+     "label": "Gamma",
+     "org": "gamma",
+     "seq": 3,
+     "sharing": {
+      "external_orgs": {
+       "list": [
+        "acme",
+        "eps",
+        "spam.example"
+       ],
+       "mode": "block"
+      }
+     }
+    },
+    {
+     "expires": 1801284000,
+     "label": "Delta",
+     "org": "delta",
+     "seq": 2,
+     "sharing": {
+      "external_orgs": {
+       "list": [
+        "acme"
+       ],
+       "mode": "allow"
+      }
+     }
+    },
+    {
+     "expires": 1801284000,
+     "label": "Eps",
+     "org": "eps",
+     "seq": 1,
+     "sharing": {
+      "external_orgs": {
+       "list": [],
+       "mode": "all"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "error": "Acme's policy does not allow meetings with people from Delta.",
+   "host": "ann@acme.com",
+   "joiner": "dan@delta.net",
+   "name": "host_side_refuses",
+   "org_domains": {
+    "acme": [
+     "acme.com"
+    ],
+    "beta": [
+     "beta.com"
+    ],
+    "delta": [
+     "delta.net"
+    ],
+    "eps": [
+     "eps.io"
+    ],
+    "gamma": [
+     "gamma.org"
+    ]
+   },
+   "policies": [
+    {
+     "expires": 1801284000,
+     "label": "Acme",
+     "org": "acme",
+     "seq": 12,
+     "sharing": {
+      "external_conversations": [
+       "channel_private",
+       "dm"
+      ],
+      "external_orgs": {
+       "list": [
+        "beta",
+        "partner.com"
+       ],
+       "mode": "allow"
+      }
+     }
+    },
+    {
+     "expires": 1801284000,
+     "label": "Beta",
+     "org": "beta",
+     "seq": 4
+    },
+    {
+     "expires": 1796013600,
+     "label": "Gamma",
+     "org": "gamma",
+     "seq": 3,
+     "sharing": {
+      "external_orgs": {
+       "list": [
+        "acme",
+        "eps",
+        "spam.example"
+       ],
+       "mode": "block"
+      }
+     }
+    },
+    {
+     "expires": 1801284000,
+     "label": "Delta",
+     "org": "delta",
+     "seq": 2,
+     "sharing": {
+      "external_orgs": {
+       "list": [
+        "acme"
+       ],
+       "mode": "allow"
+      }
+     }
+    },
+    {
+     "expires": 1801284000,
+     "label": "Eps",
+     "org": "eps",
+     "seq": 1,
+     "sharing": {
+      "external_orgs": {
+       "list": [],
+       "mode": "all"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "error": "Gamma's policy does not allow meetings with people from Eps.",
+   "host": "eve@eps.io",
+   "joiner": "gus@gamma.org",
+   "name": "joiner_side_refuses_while_the_host_allows_all",
+   "org_domains": {
+    "acme": [
+     "acme.com"
+    ],
+    "beta": [
+     "beta.com"
+    ],
+    "delta": [
+     "delta.net"
+    ],
+    "eps": [
+     "eps.io"
+    ],
+    "gamma": [
+     "gamma.org"
+    ]
+   },
+   "policies": [
+    {
+     "expires": 1801284000,
+     "label": "Acme",
+     "org": "acme",
+     "seq": 12,
+     "sharing": {
+      "external_conversations": [
+       "channel_private",
+       "dm"
+      ],
+      "external_orgs": {
+       "list": [
+        "beta",
+        "partner.com"
+       ],
+       "mode": "allow"
+      }
+     }
+    },
+    {
+     "expires": 1801284000,
+     "label": "Beta",
+     "org": "beta",
+     "seq": 4
+    },
+    {
+     "expires": 1796013600,
+     "label": "Gamma",
+     "org": "gamma",
+     "seq": 3,
+     "sharing": {
+      "external_orgs": {
+       "list": [
+        "acme",
+        "eps",
+        "spam.example"
+       ],
+       "mode": "block"
+      }
+     }
+    },
+    {
+     "expires": 1801284000,
+     "label": "Delta",
+     "org": "delta",
+     "seq": 2,
+     "sharing": {
+      "external_orgs": {
+       "list": [
+        "acme"
+       ],
+       "mode": "allow"
+      }
+     }
+    },
+    {
+     "expires": 1801284000,
+     "label": "Eps",
+     "org": "eps",
+     "seq": 1,
+     "sharing": {
+      "external_orgs": {
+       "list": [],
+       "mode": "all"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "error": "Acme's policy does not allow meetings with people from Gamma.",
+   "host": "ann@acme.com",
+   "joiner": "gus@gamma.org",
+   "name": "both_refuse_the_host_org_is_named",
+   "org_domains": {
+    "acme": [
+     "acme.com"
+    ],
+    "beta": [
+     "beta.com"
+    ],
+    "delta": [
+     "delta.net"
+    ],
+    "eps": [
+     "eps.io"
+    ],
+    "gamma": [
+     "gamma.org"
+    ]
+   },
+   "policies": [
+    {
+     "expires": 1801284000,
+     "label": "Acme",
+     "org": "acme",
+     "seq": 12,
+     "sharing": {
+      "external_conversations": [
+       "channel_private",
+       "dm"
+      ],
+      "external_orgs": {
+       "list": [
+        "beta",
+        "partner.com"
+       ],
+       "mode": "allow"
+      }
+     }
+    },
+    {
+     "expires": 1801284000,
+     "label": "Beta",
+     "org": "beta",
+     "seq": 4
+    },
+    {
+     "expires": 1796013600,
+     "label": "Gamma",
+     "org": "gamma",
+     "seq": 3,
+     "sharing": {
+      "external_orgs": {
+       "list": [
+        "acme",
+        "eps",
+        "spam.example"
+       ],
+       "mode": "block"
+      }
+     }
+    },
+    {
+     "expires": 1801284000,
+     "label": "Delta",
+     "org": "delta",
+     "seq": 2,
+     "sharing": {
+      "external_orgs": {
+       "list": [
+        "acme"
+       ],
+       "mode": "allow"
+      }
+     }
+    },
+    {
+     "expires": 1801284000,
+     "label": "Eps",
+     "org": "eps",
+     "seq": 1,
+     "sharing": {
+      "external_orgs": {
+       "list": [],
+       "mode": "all"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "error": "Acme's policy does not allow meetings with people from Delta.",
+   "host": "dan@delta.net",
+   "joiner": "ann@acme.com",
+   "name": "stage_host_of_another_org_with_no_organizer",
+   "org_domains": {
+    "acme": [
+     "acme.com"
+    ],
+    "beta": [
+     "beta.com"
+    ],
+    "delta": [
+     "delta.net"
+    ],
+    "eps": [
+     "eps.io"
+    ],
+    "gamma": [
+     "gamma.org"
+    ]
+   },
+   "policies": [
+    {
+     "expires": 1801284000,
+     "label": "Acme",
+     "org": "acme",
+     "seq": 12,
+     "sharing": {
+      "external_conversations": [
+       "channel_private",
+       "dm"
+      ],
+      "external_orgs": {
+       "list": [
+        "beta",
+        "partner.com"
+       ],
+       "mode": "allow"
+      }
+     }
+    },
+    {
+     "expires": 1801284000,
+     "label": "Beta",
+     "org": "beta",
+     "seq": 4
+    },
+    {
+     "expires": 1796013600,
+     "label": "Gamma",
+     "org": "gamma",
+     "seq": 3,
+     "sharing": {
+      "external_orgs": {
+       "list": [
+        "acme",
+        "eps",
+        "spam.example"
+       ],
+       "mode": "block"
+      }
+     }
+    },
+    {
+     "expires": 1801284000,
+     "label": "Delta",
+     "org": "delta",
+     "seq": 2,
+     "sharing": {
+      "external_orgs": {
+       "list": [
+        "acme"
+       ],
+       "mode": "allow"
+      }
+     }
+    },
+    {
+     "expires": 1801284000,
+     "label": "Eps",
+     "org": "eps",
+     "seq": 1,
+     "sharing": {
+      "external_orgs": {
+       "list": [],
+       "mode": "all"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "error": "Acme's policy does not allow meetings with people at gmail.com.",
+   "host": "ann@acme.com",
+   "joiner": "zed@gmail.com",
+   "name": "joiner_with_no_org",
+   "org_domains": {
+    "acme": [
+     "acme.com"
+    ],
+    "beta": [
+     "beta.com"
+    ],
+    "delta": [
+     "delta.net"
+    ],
+    "eps": [
+     "eps.io"
+    ],
+    "gamma": [
+     "gamma.org"
+    ]
+   },
+   "policies": [
+    {
+     "expires": 1801284000,
+     "label": "Acme",
+     "org": "acme",
+     "seq": 12,
+     "sharing": {
+      "external_conversations": [
+       "channel_private",
+       "dm"
+      ],
+      "external_orgs": {
+       "list": [
+        "beta",
+        "partner.com"
+       ],
+       "mode": "allow"
+      }
+     }
+    },
+    {
+     "expires": 1801284000,
+     "label": "Beta",
+     "org": "beta",
+     "seq": 4
+    },
+    {
+     "expires": 1796013600,
+     "label": "Gamma",
+     "org": "gamma",
+     "seq": 3,
+     "sharing": {
+      "external_orgs": {
+       "list": [
+        "acme",
+        "eps",
+        "spam.example"
+       ],
+       "mode": "block"
+      }
+     }
+    },
+    {
+     "expires": 1801284000,
+     "label": "Delta",
+     "org": "delta",
+     "seq": 2,
+     "sharing": {
+      "external_orgs": {
+       "list": [
+        "acme"
+       ],
+       "mode": "allow"
+      }
+     }
+    },
+    {
+     "expires": 1801284000,
+     "label": "Eps",
+     "org": "eps",
+     "seq": 1,
+     "sharing": {
+      "external_orgs": {
+       "list": [],
+       "mode": "all"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "error": null,
+   "host": "ann@acme.com",
+   "joiner": "cat@acme.com",
+   "name": "same_org_no_check",
+   "org_domains": {
+    "acme": [
+     "acme.com"
+    ],
+    "beta": [
+     "beta.com"
+    ],
+    "delta": [
+     "delta.net"
+    ],
+    "eps": [
+     "eps.io"
+    ],
+    "gamma": [
+     "gamma.org"
+    ]
+   },
+   "policies": [
+    {
+     "expires": 1801284000,
+     "label": "Acme",
+     "org": "acme",
+     "seq": 12,
+     "sharing": {
+      "external_conversations": [
+       "channel_private",
+       "dm"
+      ],
+      "external_orgs": {
+       "list": [
+        "beta",
+        "partner.com"
+       ],
+       "mode": "allow"
+      }
+     }
+    },
+    {
+     "expires": 1801284000,
+     "label": "Beta",
+     "org": "beta",
+     "seq": 4
+    },
+    {
+     "expires": 1796013600,
+     "label": "Gamma",
+     "org": "gamma",
+     "seq": 3,
+     "sharing": {
+      "external_orgs": {
+       "list": [
+        "acme",
+        "eps",
+        "spam.example"
+       ],
+       "mode": "block"
+      }
+     }
+    },
+    {
+     "expires": 1801284000,
+     "label": "Delta",
+     "org": "delta",
+     "seq": 2,
+     "sharing": {
+      "external_orgs": {
+       "list": [
+        "acme"
+       ],
+       "mode": "allow"
+      }
+     }
+    },
+    {
+     "expires": 1801284000,
+     "label": "Eps",
+     "org": "eps",
+     "seq": 1,
+     "sharing": {
+      "external_orgs": {
+       "list": [],
+       "mode": "all"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "error": null,
+   "host": "bob@beta.com",
+   "joiner": "zed@gmail.com",
+   "name": "host_without_rules",
+   "org_domains": {
+    "acme": [
+     "acme.com"
+    ],
+    "beta": [
+     "beta.com"
+    ],
+    "delta": [
+     "delta.net"
+    ],
+    "eps": [
+     "eps.io"
+    ],
+    "gamma": [
+     "gamma.org"
+    ]
+   },
+   "policies": [
+    {
+     "expires": 1801284000,
+     "label": "Acme",
+     "org": "acme",
+     "seq": 12,
+     "sharing": {
+      "external_conversations": [
+       "channel_private",
+       "dm"
+      ],
+      "external_orgs": {
+       "list": [
+        "beta",
+        "partner.com"
+       ],
+       "mode": "allow"
+      }
+     }
+    },
+    {
+     "expires": 1801284000,
+     "label": "Beta",
+     "org": "beta",
+     "seq": 4
+    },
+    {
+     "expires": 1796013600,
+     "label": "Gamma",
+     "org": "gamma",
+     "seq": 3,
+     "sharing": {
+      "external_orgs": {
+       "list": [
+        "acme",
+        "eps",
+        "spam.example"
+       ],
+       "mode": "block"
+      }
+     }
+    },
+    {
+     "expires": 1801284000,
+     "label": "Delta",
+     "org": "delta",
+     "seq": 2,
+     "sharing": {
+      "external_orgs": {
+       "list": [
+        "acme"
+       ],
+       "mode": "allow"
+      }
+     }
+    },
+    {
+     "expires": 1801284000,
+     "label": "Eps",
+     "org": "eps",
+     "seq": 1,
+     "sharing": {
+      "external_orgs": {
+       "list": [],
+       "mode": "all"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "error": null,
+   "host": "",
+   "joiner": "ann@acme.com",
+   "name": "empty_room_no_host",
+   "org_domains": {
+    "acme": [
+     "acme.com"
+    ],
+    "beta": [
+     "beta.com"
+    ],
+    "delta": [
+     "delta.net"
+    ],
+    "eps": [
+     "eps.io"
+    ],
+    "gamma": [
+     "gamma.org"
+    ]
+   },
+   "policies": [
+    {
+     "expires": 1801284000,
+     "label": "Acme",
+     "org": "acme",
+     "seq": 12,
+     "sharing": {
+      "external_conversations": [
+       "channel_private",
+       "dm"
+      ],
+      "external_orgs": {
+       "list": [
+        "beta",
+        "partner.com"
+       ],
+       "mode": "allow"
+      }
+     }
+    },
+    {
+     "expires": 1801284000,
+     "label": "Beta",
+     "org": "beta",
+     "seq": 4
+    },
+    {
+     "expires": 1796013600,
+     "label": "Gamma",
+     "org": "gamma",
+     "seq": 3,
+     "sharing": {
+      "external_orgs": {
+       "list": [
+        "acme",
+        "eps",
+        "spam.example"
+       ],
+       "mode": "block"
+      }
+     }
+    },
+    {
+     "expires": 1801284000,
+     "label": "Delta",
+     "org": "delta",
+     "seq": 2,
+     "sharing": {
+      "external_orgs": {
+       "list": [
+        "acme"
+       ],
+       "mode": "allow"
+      }
+     }
+    },
+    {
+     "expires": 1801284000,
+     "label": "Eps",
+     "org": "eps",
+     "seq": 1,
+     "sharing": {
+      "external_orgs": {
+       "list": [],
+       "mode": "all"
+      }
+     }
+    }
+   ]
+  }
+ ],
+ "read_only": [
+  {
+   "error": "Acme's policy no longer allows conversations with people from Delta, so this conversation is read-only.",
+   "kind": "channel_private",
+   "members": [
+    "ann@acme.com",
+    "dan@delta.net"
+   ],
+   "name": "forbidden_pair",
+   "org_domains": {
+    "acme": [
+     "acme.com"
+    ],
+    "beta": [
+     "beta.com"
+    ],
+    "delta": [
+     "delta.net"
+    ],
+    "eps": [
+     "eps.io"
+    ],
+    "gamma": [
+     "gamma.org"
+    ]
+   },
+   "policies": [
+    {
+     "expires": 1801284000,
+     "label": "Acme",
+     "org": "acme",
+     "seq": 12,
+     "sharing": {
+      "external_conversations": [
+       "channel_private",
+       "dm"
+      ],
+      "external_orgs": {
+       "list": [
+        "beta",
+        "partner.com"
+       ],
+       "mode": "allow"
+      }
+     }
+    },
+    {
+     "expires": 1801284000,
+     "label": "Beta",
+     "org": "beta",
+     "seq": 4
+    },
+    {
+     "expires": 1796013600,
+     "label": "Gamma",
+     "org": "gamma",
+     "seq": 3,
+     "sharing": {
+      "external_orgs": {
+       "list": [
+        "acme",
+        "eps",
+        "spam.example"
+       ],
+       "mode": "block"
+      }
+     }
+    },
+    {
+     "expires": 1801284000,
+     "label": "Delta",
+     "org": "delta",
+     "seq": 2,
+     "sharing": {
+      "external_orgs": {
+       "list": [
+        "acme"
+       ],
+       "mode": "allow"
+      }
+     }
+    },
+    {
+     "expires": 1801284000,
+     "label": "Eps",
+     "org": "eps",
+     "seq": 1,
+     "sharing": {
+      "external_orgs": {
+       "list": [],
+       "mode": "all"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "error": null,
+   "kind": "channel_private",
+   "members": [
+    "ann@acme.com",
+    "bob@beta.com"
+   ],
+   "name": "allowed_pair",
+   "org_domains": {
+    "acme": [
+     "acme.com"
+    ],
+    "beta": [
+     "beta.com"
+    ],
+    "delta": [
+     "delta.net"
+    ],
+    "eps": [
+     "eps.io"
+    ],
+    "gamma": [
+     "gamma.org"
+    ]
+   },
+   "policies": [
+    {
+     "expires": 1801284000,
+     "label": "Acme",
+     "org": "acme",
+     "seq": 12,
+     "sharing": {
+      "external_conversations": [
+       "channel_private",
+       "dm"
+      ],
+      "external_orgs": {
+       "list": [
+        "beta",
+        "partner.com"
+       ],
+       "mode": "allow"
+      }
+     }
+    },
+    {
+     "expires": 1801284000,
+     "label": "Beta",
+     "org": "beta",
+     "seq": 4
+    },
+    {
+     "expires": 1796013600,
+     "label": "Gamma",
+     "org": "gamma",
+     "seq": 3,
+     "sharing": {
+      "external_orgs": {
+       "list": [
+        "acme",
+        "eps",
+        "spam.example"
+       ],
+       "mode": "block"
+      }
+     }
+    },
+    {
+     "expires": 1801284000,
+     "label": "Delta",
+     "org": "delta",
+     "seq": 2,
+     "sharing": {
+      "external_orgs": {
+       "list": [
+        "acme"
+       ],
+       "mode": "allow"
+      }
+     }
+    },
+    {
+     "expires": 1801284000,
+     "label": "Eps",
+     "org": "eps",
+     "seq": 1,
+     "sharing": {
+      "external_orgs": {
+       "list": [],
+       "mode": "all"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "error": "Acme's policy no longer allows conversations with people from Beta, so this conversation is read-only.",
+   "kind": "group",
+   "members": [
+    "ann@acme.com",
+    "bob@beta.com"
+   ],
+   "name": "kind_no_longer_allowed",
+   "org_domains": {
+    "acme": [
+     "acme.com"
+    ],
+    "beta": [
+     "beta.com"
+    ],
+    "delta": [
+     "delta.net"
+    ],
+    "eps": [
+     "eps.io"
+    ],
+    "gamma": [
+     "gamma.org"
+    ]
+   },
+   "policies": [
+    {
+     "expires": 1801284000,
+     "label": "Acme",
+     "org": "acme",
+     "seq": 12,
+     "sharing": {
+      "external_conversations": [
+       "channel_private",
+       "dm"
+      ],
+      "external_orgs": {
+       "list": [
+        "beta",
+        "partner.com"
+       ],
+       "mode": "allow"
+      }
+     }
+    },
+    {
+     "expires": 1801284000,
+     "label": "Beta",
+     "org": "beta",
+     "seq": 4
+    },
+    {
+     "expires": 1796013600,
+     "label": "Gamma",
+     "org": "gamma",
+     "seq": 3,
+     "sharing": {
+      "external_orgs": {
+       "list": [
+        "acme",
+        "eps",
+        "spam.example"
+       ],
+       "mode": "block"
+      }
+     }
+    },
+    {
+     "expires": 1801284000,
+     "label": "Delta",
+     "org": "delta",
+     "seq": 2,
+     "sharing": {
+      "external_orgs": {
+       "list": [
+        "acme"
+       ],
+       "mode": "allow"
+      }
+     }
+    },
+    {
+     "expires": 1801284000,
+     "label": "Eps",
+     "org": "eps",
+     "seq": 1,
+     "sharing": {
+      "external_orgs": {
+       "list": [],
+       "mode": "all"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "error": null,
+   "kind": "group",
+   "members": [
+    "ann@acme.com",
+    "cat@acme.com"
+   ],
+   "name": "pair_gone",
+   "org_domains": {
+    "acme": [
+     "acme.com"
+    ],
+    "beta": [
+     "beta.com"
+    ],
+    "delta": [
+     "delta.net"
+    ],
+    "eps": [
+     "eps.io"
+    ],
+    "gamma": [
+     "gamma.org"
+    ]
+   },
+   "policies": [
+    {
+     "expires": 1801284000,
+     "label": "Acme",
+     "org": "acme",
+     "seq": 12,
+     "sharing": {
+      "external_conversations": [
+       "channel_private",
+       "dm"
+      ],
+      "external_orgs": {
+       "list": [
+        "beta",
+        "partner.com"
+       ],
+       "mode": "allow"
+      }
+     }
+    },
+    {
+     "expires": 1801284000,
+     "label": "Beta",
+     "org": "beta",
+     "seq": 4
+    },
+    {
+     "expires": 1796013600,
+     "label": "Gamma",
+     "org": "gamma",
+     "seq": 3,
+     "sharing": {
+      "external_orgs": {
+       "list": [
+        "acme",
+        "eps",
+        "spam.example"
+       ],
+       "mode": "block"
+      }
+     }
+    },
+    {
+     "expires": 1801284000,
+     "label": "Delta",
+     "org": "delta",
+     "seq": 2,
+     "sharing": {
+      "external_orgs": {
+       "list": [
+        "acme"
+       ],
+       "mode": "allow"
+      }
+     }
+    },
+    {
+     "expires": 1801284000,
+     "label": "Eps",
+     "org": "eps",
+     "seq": 1,
+     "sharing": {
+      "external_orgs": {
+       "list": [],
+       "mode": "all"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "error": "Acme's policy no longer allows conversations with people at gmail.com, so this conversation is read-only.",
+   "kind": null,
+   "members": [
+    "ann@acme.com",
+    "zed@gmail.com"
+   ],
+   "name": "room_no_org_person",
+   "org_domains": {
+    "acme": [
+     "acme.com"
+    ],
+    "beta": [
+     "beta.com"
+    ],
+    "delta": [
+     "delta.net"
+    ],
+    "eps": [
+     "eps.io"
+    ],
+    "gamma": [
+     "gamma.org"
+    ]
+   },
+   "policies": [
+    {
+     "expires": 1801284000,
+     "label": "Acme",
+     "org": "acme",
+     "seq": 12,
+     "sharing": {
+      "external_conversations": [
+       "channel_private",
+       "dm"
+      ],
+      "external_orgs": {
+       "list": [
+        "beta",
+        "partner.com"
+       ],
+       "mode": "allow"
+      }
+     }
+    },
+    {
+     "expires": 1801284000,
+     "label": "Beta",
+     "org": "beta",
+     "seq": 4
+    },
+    {
+     "expires": 1796013600,
+     "label": "Gamma",
+     "org": "gamma",
+     "seq": 3,
+     "sharing": {
+      "external_orgs": {
+       "list": [
+        "acme",
+        "eps",
+        "spam.example"
+       ],
+       "mode": "block"
+      }
+     }
+    },
+    {
+     "expires": 1801284000,
+     "label": "Delta",
+     "org": "delta",
+     "seq": 2,
+     "sharing": {
+      "external_orgs": {
+       "list": [
+        "acme"
+       ],
+       "mode": "allow"
+      }
+     }
+    },
+    {
+     "expires": 1801284000,
+     "label": "Eps",
+     "org": "eps",
+     "seq": 1,
+     "sharing": {
+      "external_orgs": {
+       "list": [],
+       "mode": "all"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "error": "Acme's policy no longer allows conversations with people from Gamma, so this conversation is read-only.",
+   "kind": "dm",
+   "members": [
+    "gus@gamma.org",
+    "ann@acme.com"
+   ],
+   "name": "member_order_is_sorted",
+   "org_domains": {
+    "acme": [
+     "acme.com"
+    ],
+    "beta": [
+     "beta.com"
+    ],
+    "delta": [
+     "delta.net"
+    ],
+    "eps": [
+     "eps.io"
+    ],
+    "gamma": [
+     "gamma.org"
+    ]
+   },
+   "policies": [
+    {
+     "expires": 1801284000,
+     "label": "Acme",
+     "org": "acme",
+     "seq": 12,
+     "sharing": {
+      "external_conversations": [
+       "channel_private",
+       "dm"
+      ],
+      "external_orgs": {
+       "list": [
+        "beta",
+        "partner.com"
+       ],
+       "mode": "allow"
+      }
+     }
+    },
+    {
+     "expires": 1801284000,
+     "label": "Beta",
+     "org": "beta",
+     "seq": 4
+    },
+    {
+     "expires": 1796013600,
+     "label": "Gamma",
+     "org": "gamma",
+     "seq": 3,
+     "sharing": {
+      "external_orgs": {
+       "list": [
+        "acme",
+        "eps",
+        "spam.example"
+       ],
+       "mode": "block"
+      }
+     }
+    },
+    {
+     "expires": 1801284000,
+     "label": "Delta",
+     "org": "delta",
+     "seq": 2,
+     "sharing": {
+      "external_orgs": {
+       "list": [
+        "acme"
+       ],
+       "mode": "allow"
+      }
+     }
+    },
+    {
+     "expires": 1801284000,
+     "label": "Eps",
+     "org": "eps",
+     "seq": 1,
+     "sharing": {
+      "external_orgs": {
+       "list": [],
+       "mode": "all"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "error": "Acme's policy no longer allows conversations with people from Gamma, so this conversation is read-only.",
+   "kind": "dm",
+   "members": [
+    "ann@acme.com",
+    "gus@gamma.org"
+   ],
+   "name": "member_order_reversed_same_answer",
+   "org_domains": {
+    "acme": [
+     "acme.com"
+    ],
+    "beta": [
+     "beta.com"
+    ],
+    "delta": [
+     "delta.net"
+    ],
+    "eps": [
+     "eps.io"
+    ],
+    "gamma": [
+     "gamma.org"
+    ]
+   },
+   "policies": [
+    {
+     "expires": 1801284000,
+     "label": "Acme",
+     "org": "acme",
+     "seq": 12,
+     "sharing": {
+      "external_conversations": [
+       "channel_private",
+       "dm"
+      ],
+      "external_orgs": {
+       "list": [
+        "beta",
+        "partner.com"
+       ],
+       "mode": "allow"
+      }
+     }
+    },
+    {
+     "expires": 1801284000,
+     "label": "Beta",
+     "org": "beta",
+     "seq": 4
+    },
+    {
+     "expires": 1796013600,
+     "label": "Gamma",
+     "org": "gamma",
+     "seq": 3,
+     "sharing": {
+      "external_orgs": {
+       "list": [
+        "acme",
+        "eps",
+        "spam.example"
+       ],
+       "mode": "block"
+      }
+     }
+    },
+    {
+     "expires": 1801284000,
+     "label": "Delta",
+     "org": "delta",
+     "seq": 2,
+     "sharing": {
+      "external_orgs": {
+       "list": [
+        "acme"
+       ],
+       "mode": "allow"
+      }
+     }
+    },
+    {
+     "expires": 1801284000,
+     "label": "Eps",
+     "org": "eps",
+     "seq": 1,
+     "sharing": {
+      "external_orgs": {
+       "list": [],
+       "mode": "all"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "error": null,
+   "kind": "group",
+   "members": [
+    "bob@beta.com",
+    "zed@gmail.com"
+   ],
+   "name": "nobody_has_rules",
+   "org_domains": {
+    "acme": [
+     "acme.com"
+    ],
+    "beta": [
+     "beta.com"
+    ],
+    "delta": [
+     "delta.net"
+    ],
+    "eps": [
+     "eps.io"
+    ],
+    "gamma": [
+     "gamma.org"
+    ]
+   },
+   "policies": [
+    {
+     "expires": 1801284000,
+     "label": "Acme",
+     "org": "acme",
+     "seq": 12,
+     "sharing": {
+      "external_conversations": [
+       "channel_private",
+       "dm"
+      ],
+      "external_orgs": {
+       "list": [
+        "beta",
+        "partner.com"
+       ],
+       "mode": "allow"
+      }
+     }
+    },
+    {
+     "expires": 1801284000,
+     "label": "Beta",
+     "org": "beta",
+     "seq": 4
+    },
+    {
+     "expires": 1796013600,
+     "label": "Gamma",
+     "org": "gamma",
+     "seq": 3,
+     "sharing": {
+      "external_orgs": {
+       "list": [
+        "acme",
+        "eps",
+        "spam.example"
+       ],
+       "mode": "block"
+      }
+     }
+    },
+    {
+     "expires": 1801284000,
+     "label": "Delta",
+     "org": "delta",
+     "seq": 2,
+     "sharing": {
+      "external_orgs": {
+       "list": [
+        "acme"
+       ],
+       "mode": "allow"
+      }
+     }
+    },
+    {
+     "expires": 1801284000,
+     "label": "Eps",
+     "org": "eps",
+     "seq": 1,
+     "sharing": {
+      "external_orgs": {
+       "list": [],
+       "mode": "all"
+      }
+     }
+    }
+   ]
+  }
+ ],
+ "v": 1
+}

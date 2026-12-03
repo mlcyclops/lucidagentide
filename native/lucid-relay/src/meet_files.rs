@@ -334,7 +334,10 @@ impl State {
 
     /// _files_where: the conversation a new file goes to, checked like a message to it.
     fn files_where(&mut self, who: &Identity, scope: &str, peer: Option<&str>, session: Option<&str>, with_: Option<&str>, channel: Option<&str>) -> R<Obj> {
-        Ok(match Hub::conversation(self, who, scope, peer, session, with_, channel, true)? {
+        let c = Hub::conversation(self, who, scope, peer, session, with_, channel, true)?;
+        // FE-1p 4.4: no new file in a read-only conversation
+        self.conv_read_only(who, &c)?;
+        Ok(match c {
             Conv::Room { room, .. } => obj([("scope", Value::from("room")), ("room", Value::from(room))]),
             Conv::Dm(other) => {
                 // PC-1: a person's DM with an app of a current policy (never an archive)
@@ -589,7 +592,7 @@ impl State {
                     ("from", Value::from(seat)),
                     ("name", Value::from(who.name.clone())),
                     ("principal", Value::from(who.principal.clone())),
-                    ("org", self.org(&who.principal)),
+                    ("org", self.effective_org(&who.principal)),
                     ("text", Value::from(text)),
                     ("ts", f(now)),
                     ("rts", Value::from((now * 1000.0) as i64)),
@@ -610,6 +613,8 @@ impl State {
                 let cid = self.member_channel(&pj::text_of(place, "channel"), &who.principal, true)?;
                 // a plain file goes only to a call with a guest or a bridgeable channel
                 self.ce_plain(None, Some(&cid))?;
+                // FE-1p 4.4: checked again at finish (the conversation may have become read-only during the upload)
+                self.channel_read_only(&cid)?;
                 self.session(&session, who)?;
                 let now = now.max(self.last_ts(&cid) + 1e-6);
                 let mut msg = obj([
@@ -617,7 +622,7 @@ impl State {
                     ("channel", Value::from(cid.clone())),
                     ("from", Value::from(who.principal.clone())),
                     ("from_name", Value::from(who.name.clone())),
-                    ("from_org", self.org(&who.principal)),
+                    ("from_org", self.effective_org(&who.principal)),
                     ("text", Value::from(text)),
                     ("ts", f(now)),
                     ("rts", Value::from((now * 1000.0) as i64)),
@@ -799,8 +804,17 @@ impl State {
         self.files.drop_upload(uid);
     }
 
-    /// bridge_c_file_done: `{file: {id, name, size, mime}}` once every byte arrived (for a following post).
-    pub(super) fn files_bridge_done(&self, uid: &str) -> R<Obj> {
+    /// bridge_c_file_done: `{file: {id, name, size, mime}}` once every byte arrived (for a following post). FE-1p 4.4:
+    /// checked again at completion, so an upload begun before its conversation became read-only is refused and
+    /// dropped.
+    pub(super) fn files_bridge_done(&mut self, uid: &str) -> R<Obj> {
+        let cid = self.files.uploads.get(uid).filter(|up| !up.bridge.is_empty()).map(|up| pj::text_of(&up.place, "channel"));
+        if let Some(cid) = cid {
+            if let Err(e) = self.channel_read_only(&cid) {
+                self.files.drop_upload(uid);
+                return Err(e);
+            }
+        }
         match self.files.uploads.get(uid) {
             Some(up) if up.received == up.size => Ok(obj([(
                 "file",
@@ -1447,5 +1461,43 @@ mod tests {
         h.files_delete(&ann, Some(&json!(uid)), None, Some(a)).unwrap();
         assert!(!dir.join("files").join(&uid).exists());
         let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn fe1p_files_are_refused_in_a_read_only_conversation_at_start_and_at_finish() {
+        use super::channels::fe1p_fixture as fx;
+        use super::channels::fe1p_fixture::{ANN, CID};
+        let (h, s) = fx::hub();
+        let ann = fx::person(ANN);
+        let data = b"plan";
+        let start = || h.files_start(&ann, "channel", Some(&json!("plan.txt")), Some(&json!(data.len())), Some(&json!("text/plain")), None, Some(s[ANN].clone()), None, Some(CID.to_string()), None, None);
+        let sha = crate::codec::sha256_hex(data);
+        // begun while allowed, the conversation turns read-only before it finishes
+        let uid = start().unwrap()["upload"].as_str().unwrap().to_string();
+        let part = h.files_chunk_begin(&ann, &uid, "0", data.len()).unwrap();
+        h.files_chunk_write(part, data).unwrap();
+        fx::block(&h, true);
+        assert!(fx::read_only(start()));
+        let finish = || h.files_finish(&ann, Some(&json!(uid)), Some(&json!(sha)), None, None, None, None, Some(s[ANN].clone()));
+        assert!(fx::read_only(finish()));
+        assert!(h.st.lock().channel_msgs.get(CID).map(Vec::is_empty).unwrap_or(true));
+        // allowed again: the same upload finishes
+        fx::block(&h, false);
+        let msg = finish().unwrap();
+        assert_eq!(msg["from_org"], json!({"id": "acme", "label": "Acme", "signed": true}));
+    }
+
+    #[test]
+    fn fe1p_a_connector_upload_is_refused_at_completion_once_its_conversation_is_read_only() {
+        use super::channels::fe1p_fixture as fx;
+        use super::channels::fe1p_fixture::CID;
+        let (h, _) = fx::hub();
+        let connector = Identity { principal: "bridge@beta.com".into(), connector: true, ..Default::default() };
+        let uid = h.st.lock().files_bridge_open(&connector, CID, "l1", "a.txt".into(), "text/plain".into(), 0, MB).unwrap();
+        assert!(h.st.lock().files_bridge_done(&uid).is_ok());
+        fx::block(&h, true);
+        assert!(fx::read_only(h.st.lock().files_bridge_done(&uid)));
+        // the upload is gone: it can never complete
+        assert!(matches!(h.st.lock().files_bridge_done(&uid), Err(E::NotFound(m)) if m == NO_UPLOAD));
     }
 }

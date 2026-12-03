@@ -112,6 +112,8 @@ pub static GATE: &[(&str, &str, Class)] = &[
     // TB-1 3.4: the rotation's readiness
     ("GET", "/v1/admin/trust", S),
     ("GET", "/v1/admin/organizations", S),
+    // FE-1p 3.1: the organization label migration's inventory
+    ("GET", "/v1/admin/organizations/inventory", S),
     // contact cards (meet_contact.rs)
     ("GET", "/v1/admin/profiles", S),
     // profile photos (meet_photos.rs)
@@ -157,6 +159,10 @@ pub static GATE: &[(&str, &str, Class)] = &[
     ("POST", "/v1/admin/seeded", S),
     ("POST", "/v1/admin/invite", S),
     ("POST", "/v1/admin/organizations", S),
+    // FE-1p 3.2, 3.3, 3.6: resolve, map and retire typed organization labels
+    ("POST", "/v1/admin/organizations/resolve", S),
+    ("POST", "/v1/admin/organizations/map", S),
+    ("POST", "/v1/admin/organizations/retire", S),
     // contact cards (meet_contact.rs)
     ("POST", "/v1/admin/organizations/settings", S),
     ("POST", "/v1/admin/profile", S),

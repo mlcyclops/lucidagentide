@@ -118,6 +118,8 @@ fn summary(action: &str, target: &str, params: &Value) -> String {
         "spokes.block" | "meet.block" => format!("Block {target} on this relay for {} hours", params.get("hours").and_then(Value::as_i64).unwrap_or(0)),
         "spokes.unblock" | "meet.unblock" => format!("Unblock {target}"),
         "meet.org.set" => format!("Change the organization of {target}"),
+        // FE-1p 3.6
+        "meet.org.retire" => "Retire organization labels on this relay".to_owned(),
         "meet.org.settings" if params.get("contact_card") == Some(&Value::Bool(true)) => format!("Turn on contact cards for {target}"),
         "meet.org.settings" => format!("Turn off contact cards for {target}"),
         "meet.profile.set" => format!("Change the title and department of {target}"),
