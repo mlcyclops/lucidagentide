@@ -27,8 +27,8 @@ param region string
 @description('Virtual machine size of the instances.')
 param vmSize string
 
-@description('Instance count at deployment: the capacity policy minimum of the pool.')
-@minValue(1)
+@description('Instance count at deployment: the capacity policy minimum of the pool (0: empty until the relay scales out).')
+@minValue(0)
 param capacity int
 
 @description('The capacity policy maximum of the pool; sizes the public IP prefix (at most 16 addresses).')

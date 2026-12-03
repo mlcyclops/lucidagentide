@@ -72,8 +72,8 @@ param clientAddressPrefixes array = [
 @description('Virtual machine size of the media nodes.')
 param mediaVmSize string = 'Standard_F8s_v2'
 
-@description('Media instance count at deployment: the capacity policy media.min (on a later redeploy, the current count).')
-@minValue(1)
+@description('Media instance count at deployment: the capacity policy media.min (on a later redeploy, the current count). 0 starts the pool empty; the relay scales it out.')
+@minValue(0)
 param mediaCapacity int = 2
 
 @description('The capacity policy media.max; sizes the media public IP prefix (at most 16).')
@@ -84,8 +84,8 @@ param mediaMaxCapacity int = 12
 @description('Virtual machine size of the TURN nodes.')
 param turnVmSize string = 'Standard_F4s_v2'
 
-@description('TURN instance count at deployment: the capacity policy turn.min (on a later redeploy, the current count).')
-@minValue(1)
+@description('TURN instance count at deployment: the capacity policy turn.min (on a later redeploy, the current count). 0 starts the pool empty.')
+@minValue(0)
 param turnCapacity int = 1
 
 @description('The capacity policy turn.max; sizes the TURN public IP prefix (at most 16).')
