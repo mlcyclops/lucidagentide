@@ -152,8 +152,10 @@ export const RARE_UNDER = 0.85;
 export const PERFECT_LO = 0.9;
 export const PERFECT_HI = 1.3;
 export const CHAR_OVER = 1.6;
+/** A sector past this is about to char: the cue warns (and, left alone, the world nudges: kgw_roast.ts). */
+export const BURN_WARN = 1.45;
 /** The longest step taken at once, and the sub-step it is cut into. */
-const DT_MAX = 0.25;
+export const DT_MAX = 0.25;
 const SUB = 0.05;
 const TAU = Math.PI * 2;
 const SECTOR = TAU / COOK_SECTORS;

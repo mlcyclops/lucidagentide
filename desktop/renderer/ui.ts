@@ -214,7 +214,7 @@ export function createPalette(getActions: () => Action[]) {
 // call `reposition()` afterwards; placePopover() also caps the height so a tall card scrolls, never clips.
 // P-ASKPLUS.1 (ADR-0632): the card opens in front of the layer its anchor lives in (a menu opened from Ask
 // Lucid, z 250, used to land behind the panel), and a prompt bar's menu passes `prefer: "above"`.
-export function popover(anchor: HTMLElement, inner: string, onClose?: () => void, opts: { prefer?: "above" | "below" } = {}): { node: HTMLElement; close: () => void; reposition: () => void } {
+export function popover(anchor: HTMLElement, inner: string, onClose?: () => void, opts: { prefer?: "above" | "below" } = {}): { node: HTMLElement; close: () => void; reposition: () => void; setPlacer: (fn: () => void) => void } {
   const node = el(`<div class="popover" role="dialog">${inner}</div>`);
   const zs: number[] = [];
   for (let a = anchor.parentElement; a; a = a.parentElement) zs.push(Number.parseInt(getComputedStyle(a).zIndex, 10));
@@ -242,10 +242,13 @@ export function popover(anchor: HTMLElement, inner: string, onClose?: () => void
   // dropdown inside it expands). The first pass measured the card before that, so its max-height would cap the
   // card at its empty size and cut off whatever sits below the list (Mode and Thinking in the model picker).
   // Refit whenever a section's size changes, at most once a frame.
+  // A caller that places the card itself (the Visualize game card) hands its placer over with setPlacer, so a
+  // refit never puts back the anchored cap it replaced.
   let refit = 0;
+  let placer = reposition;
   const grow = new ResizeObserver(() => {
     if (refit) return;
-    refit = requestAnimationFrame(() => { refit = 0; if (node.isConnected) reposition(); });
+    refit = requestAnimationFrame(() => { refit = 0; if (node.isConnected) placer(); });
   });
   for (const child of node.children) grow.observe(child);
   requestAnimationFrame(() => node.classList.add("show"));
@@ -263,7 +266,7 @@ export function popover(anchor: HTMLElement, inner: string, onClose?: () => void
   // defaultPrevented) stays open, so one Escape closes the topmost overlay only.
   const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") { e.preventDefault(); close(); } };
   setTimeout(() => { document.addEventListener("mousedown", outside, true); document.addEventListener("keydown", onKey, true); }, 0);
-  return { node, close, reposition };
+  return { node, close, reposition, setPlacer: (fn: () => void) => { placer = fn; } };
 }
 
 // ───────────────────────── toast / popover ─────────────────────────

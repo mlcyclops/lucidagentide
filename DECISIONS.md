@@ -29269,6 +29269,91 @@ Tests:
 
 **Consequences.** Installer sizes are compared against beta.4 when v2.7.2-beta.5 builds. `symbol_graph.ts` already degrades without TypeScript.
 
+## ADR-0731 -- P-BUDDY.OFF1: the floating Agent's red x turns floating Agents off (2026-12-03)
+
+**Status:** Accepted -- BUILT.
+
+**Context.** P-BUDDY.HIDE1 gave each floating Agent buddy a red x that hid that one buddy for one session (`lucid.buddies.hidden.v1`). The owner found the buddies annoying enough that hiding one at a time was not the answer: the next session, the next lane card and Agent Worlds brought them back, and the way to turn them off for good (Settings > Floating Agents) was only named in the toast text.
+
+**Decision.** The red x writes the existing Floating Agents setting (`lucid.buddies.settings.v1`, `show: false`, `auto` kept) through the pure `buddiesOff`, and syncs every surface at once: Main's composer, every Fleet lane card and every Agent Worlds node drop their buddy. A toast "Floating Agents are off." offers Undo (writes the settings back exactly as they were) and Settings (`openSettingsTo("floatingAgents")`: the card opens, scrolls into view and flashes with its "Show floating Agents" switch unchecked; an open Settings repaints the card first). The x's label says it turns them off. The per-session hide (`BUDDY_HIDDEN_KEY`, `hiddenKey`, `loadHidden`, `saveHidden`, `HIDDEN_MAX`, the `getMainSession` dep) is removed.
+
+**Consequences.** One click is enough and it survives a restart; Undo or the Settings switch brings them back. Hiding a single buddy is gone; the setting is all or nothing. Supersedes the per-session hide of P-BUDDY.HIDE1; `demo_p_buddy_hide_1.mjs` and its Makefile target `demo-P-BUDDY.HIDE1` were removed.
+
+**Proof.** `bun test desktop/renderer/agent_buddy.test.ts` 36 pass; `demo_p_buddy_off_1.mjs` passed wide and narrow on an isolated QA engine (x hit-tested, Undo, Settings card switched off, off after reload).
+
+## ADR-0732 -- P-WORLDS.KG17: Day mode: the Knowledge World by day, by night, or by the clock (2026-12-03)
+
+**Status:** Accepted -- BUILT.
+
+**Context.** The Knowledge World was night only (KG1, KG2). The owner asked for a Day mode for every cabin style (Florida, Ozarks, Island) and every perf tier, chosen in the View menu, with the night kept exactly as it is for everyone who does not choose. The graph's glowing leaves and veins must stay legible by day and nothing may wash out to white (ADR-0707). Other slices (the Sasquatch, the roast mark) need the time of day.
+
+**Decision.** `KgwSave.time: "night" | "day" | "auto"` in `lucid.kgw.v1`, default and fallback `"night"`; Auto is day from 07:00 to 19:00 local (`kgw_daylight.isDay`), rechecked every 20 s while drawing. A View menu Time of day row (Night | Day | Auto) applies live with no remount. Pure `kgw_daylight.ts` holds `NIGHT_LOOK` (the KG2 night's exact numbers) and `DAY_LOOK` (a clear sunny afternoon: blue zenith to a pale horizon, light haze, a warm sun about 24 degrees up over the lake lighting the cabin's face, porch and grove, tuned exposure and bloom). `kgw_daylight_gfx.ts` `createDaylight` writes a look into the renderer, fog, hemisphere, key light (moon or sun), sky gradient and glint, and re-prefilters the environment once per change; `DAY_SKY_GLSL` draws the day sky with a sun disc, aureole and soft procedural cumulus. The graph's shaders share uniform objects, so one write reaches every leaf, vein and halo. `kgw_scene.ts` `syncTime()` handles bloom, fireflies (off by day), mist, the flora light, the cabin windows, the treeline, the lake's fog and the island's sea and mountains; the night path writes the same values as before. Other modules get `scene.timeOfDay()` and `scene.onTimeOfDay(cb)`; fishing's night bite follows it. Sample-grove probe: `__kgwProbe.time()` / `setTime(mode)`.
+
+**Consequences.** All procedural, no assets, no network, no shadows. The minimal tier has no post-processing, so its day sky reads a little deeper. Ambient sound is unchanged by day. KG10's "the world is always night" now holds only in Night mode (or Auto after 19:00). The day look was retuned once after review for a clear sunny afternoon (the first stills read overcast).
+
+**Proof.** `kgw_daylight.test.ts` + `kgw_model.test.ts` 36 pass; `demo_p_worlds_kg17.mjs` passed wide and narrow (day stills measurably lighter, no clipping beyond 1.5%).
+
+## ADR-0733 -- P-WORLDS.KG18: the roast keeps going with the cook panel closed; its progress shows over the spit and in a chip (2026-12-03)
+
+**Status:** Accepted -- BUILT.
+
+**Context.** The owner asked to roast on the spit while playing the harmonica or walking around and come back to check on it, seeing its progress near the fire. In KG16 (ADR-0721) the roast lived inside the cook panel: closing it, standing up or opening the harmonica took the food off the spit.
+
+**Decision.** Food on the spit stays until taken off. The cook panel gains "Leave it roasting"; X, Esc and a walk key while cooking leave it roasting too. `kgw_roast_hud.ts` owns the roast; left alone, `kgw_roast.ts` `roastAlone` steps it by kgw_cook's own `stepCook` on the world's clock ("Turn it for me" keeps turning; by hand the down side keeps browning and charring), so the same timeline gives the same roast with the panel open or closed. The spit keeps turning, browning and steaming; the sizzle fades with distance (`earGain`). `roastStatus` gives the stage and the percent to perfect: within about 6 m of the fire a label floats over the spit ("Rare 62%", a bar, "Press E to check it"), elsewhere a chip says "Roasting: 62%" and a click walks the avatar back (`walkToSpot()`) to reopen the panel. Nudges at perfect and before it chars (notice line, `playRoastCue`, a pulse), once per roast. Saved under `lucid.kgw.roast.v1` every 3 s and on change and close, resumed when the world opens (the fire is out until relit). The panel's `revealActs` scrolls a phase's buttons into the panel's own scroller.
+
+**Consequences.** Pure rules in `kgw_roast.ts` with seeded tests (same timeline same roast, one long span equals frame by frame, nudge order, stages, save and resume). The scene gains `roastSight()` and `walkToSpot()`; the probe gains `__kgwProbe.roast()`. The roast does not advance while the world is closed. Relates to ADR-0721, ADR-0717, ADR-0720.
+
+**Proof.** `kgw_roast.test.ts`, `kgw_cook.test.ts`, `kgw_spit.test.ts` 41 pass; `demo_p_worlds_kg18.mjs` passed wide and narrow; the narrow run caught a real KG16 bug (the result card pushed Cook another / Done below the panel's scroll area) fixed by `revealActs`.
+
+## ADR-0734 -- P-WORLDS.KG19: the Sasquatch of the Knowledge World (2026-12-03)
+
+**Status:** Accepted -- BUILT.
+
+**Context.** The owner asked for a Sasquatch the avatar can find while hunting but never kill, only bother: footprints, peeks from cover, runs, drinks at the water, thuds on the house that shake it and startle the avatar, slightly faster than the avatar's run and loud like a draft horse. Shot at, it steals a few things and leaves warnings; after a Leviathan-class catch it joins the user at the campfire, shares the meal and smiles big with large blue eyes. Compelling, slightly scary, fun.
+
+**Decision.** Behavior in pure, seeded `kgw_sasquatch_model.ts`: hidden most of the time, a sighting every 150 to 330 s (sooner while hunting): a peek from trunks or the house's corners out of the camera's line of sight, a run past at `sqRunSpeed` (1.1x the avatar's fastest run, about 5 m/s), a drink at the shore, or, with the avatar at the house, three thuds on a wall. Arrows never hurt it (caught and snapped, glancing off, a duck; `kgw_hunt.ts` gains an optional `ward`). Being shot at sets a grudge: with the avatar away it borrows one or two placed finds or larder food (`pickLoot`), leaves muddy prints and a LEAVE ME BE board, and the notice line names what is missing; borrowed things go to a stash, never destroyed. Landing any Leviathan-class monster befriends it: no more thefts or thuds; with the fire lit and food on the spit it sits on the far bench, hands the stash back, shares the meal and beams with big blue eyes (points `sasquatch-friend`, 150, once). `kgw_sasquatch.ts` builds a procedural toon figure about 2.4 m tall with a coat of hanging locks (160 / 300 / 620 by tier) and a wary amber-eyed face or a friendly one. `kgw_sasquatch_world.ts` places it from the scene (cover, shore spots, house walls, porch, bench), draws instanced footprints and signs, and applies a thud's shake and the avatar's startle (no shake with reduced motion). `kgw_sound_sasquatch.ts` adds thumps, huffs, booms, whoops, wood knocks, growls and a hum. Save `lucid.kgw.sasquatch.v1`, parsed field by field.
+
+**Consequences.** All procedural, no assets, no network; five small hook-ins in `kgw_scene.ts`. Sample-grove probes `__kgwProbe.sasquatch()`, `sasquatchView()`, `sasquatchDo(kind)` and `sasquatchReset()`. The world only draws while its page is visible, so the demo needs a Chrome window that is not occluded.
+
+**Proof.** `kgw_sasquatch_model.test.ts` + `kgw_sasquatch.test.ts` 21 pass; `demo_p_worlds_kg19.mjs` passed wide and narrow (prints, peek, run, drink, thud, hunt, theft and warning, friendship after a Leviathan catch, the shared meal and the beam). The run caught a model bug (a run past could stall forever at a trunk) fixed with trunk skirting and a give-up timer.
+
+## ADR-0735 -- P-WORLDS.KG20: a picture tour of the Knowledge World for new and returning users (2026-12-03)
+
+**Status:** Accepted -- BUILT.
+
+**Context.** The owner asked for a walkthrough of screenshots showing new users what the Knowledge World can do and letting returning users see what is new or look back. It opens with the ultimate catches (the Leviathan-class monsters in a collage), then different avatars doing different things. The pictures must be real captures from the running app.
+
+**Decision.** Pure `kgw_tour_model.ts`: sixteen slides (title, caption, alt text, picture and thumbnail under `assets/kgw-tour/`, the release that introduced it, a tag), the collage always first; Knowledge World slides name `KGW_SINCE` (2.7.2-beta.3), this session's features name `KGW_NEXT` (2.7.2-beta.7). The seen record `lucid.kgw.tour.v1` is an engine-kept UI preference (`ui_pref_keys.ts`). `kgw_tour.ts` is a slideshow dialog over the stage: All | What's new, "3 of 16", Previous and Next, caption, dots and a filmstrip; arrow, Home, End and Esc keys; a focus trap that restores focus; no slide with reduced motion; a quiet placeholder for a missing picture; its key listener runs before the world's. `kgw_view.ts` adds a Tour button with a New dot and "Take the picture tour" in the View menu; the tour opens by itself once for a new user after the first frame, never over an ask, card, panel or menu (on the sample grove only with `kgwTour=1`). `capture_kgw_tour.mjs` stages each slide on an isolated QA engine at 1600x1000 through the real UI, landing the monsters through fishing's own path (`landFish`).
+
+**Consequences.** The pictures are real captures; a missing one shows the placeholder, so the UI can ship before the pictures. The capture changes the QA profile's world and refuses to run without `LUCID_DEMO_ISOLATED=1`. New sample-grove probes `tour()`, `landFish(species, lb)`, `shotMode(mode)`, `collectEggs(n)`. What's new (`release_notes.ts`) is unchanged; a release cut can reuse 2 or 3 pictures.
+
+Tests: `kgw_tour_model.test.ts` 20 pass.
+
+**Proof.** `capture_kgw_tour.mjs` against an isolated QA engine with eleven dev-signed world packages (the ten P-WORLDS.5 states and Arizona): sixteen slides and the collage, 929 KB of WEBP, a different world avatar per scene (the Alabama beach mouse plays the harmonica, an Iowa lead shares the meal with the beaming Sasquatch), `missing: []`, `failed: []`; the Sasquatch payoff shot was re-staged twice after review (card closed, camera on its face). `demo_p_worlds_kg20.mjs` passed wide and narrow (new user auto-open with `kgwTour=1`, buttons, keys, filmstrip, placeholder, focus return, returning user New dot and What's new filter). The sample grove opens the tour by itself only with `kgwTour=1`, so the other Knowledge World demos are not covered by it.
+
+## ADR-0736 -- P-WORLDS.5: the next ten state worlds by population, and the Knowledge World avatar check (2026-12-03)
+
+**Status:** Accepted -- BUILT.
+
+**Context.** P-WORLDS.4 (ADR-0704) put Census Vintage 2025 ranks 14 to 23 on the store as Coming next release. Ranks 24 to 33 (Alabama, Louisiana, Kentucky, Oregon, Oklahoma, Connecticut, Utah, Nevada, Iowa, Arkansas) are now written in the private add-on repo; 17 states remain. Every world's lead, crew, sidekick and helper is also a Knowledge World avatar whose arms, mouth and legs the host finds by structure alone (ADR-0718, ADR-0720); the 60-world sweeps that proved this needed signed packages, an engine and a browser and found failures late.
+
+**Decision.** Each of the ten is its own API v2 package `world-<key>` in the add-on's `worlds/<key>/`, forked from a shipped state world and rewritten end to end (cast, regions, three throws, storm, commit set piece, a playable sample game). The catalog gains ten Coming next release cards (`PLG-WORLD-<KEY>-OTF`; 70 world cards, 30 coming); `demo_p_worlds_5.mjs` is new and the P-WORLDS.3/.4 demos count 70; `docs/WORLDS.md` gains a "State worlds roadmap" for P-WORLDS.6/.7. `tools/world_kgw_check.ts` checks a world from its source folder headless: it bundles `src/index.ts` like the packer, calls `defineWorld` with the real host kit, and for every avatar `kgw_model.avatarRoster` offers, in four builds (seeds, appearances, tiers), runs the host's own searches: height and legs at rest, the idle, the arms and mouth as `kgw_scene` finds them, the hands on the harmonica, props put away, a ray test that nothing opaque covers both eyes and the mouth, and a walk and run measuring planted-foot slip against the KG15 bar of 0.25. A pure `judge` gives PASS, WARN or FAIL with an actionable reason; exit 1 on FAIL. Its first sweep found a host bug, fixed: `kgw_gait.carriedProps` hid limbs hanging from hips or shoulders (a crab's legs) while walking; nothing under a hip or a shoulder is a carried prop now. `docs/WORLDS.md` gains "Knowledge World avatars".
+
+**Consequences.** The store shows 30 coming state worlds; none can be bought, redeemed or picked until each is signed with the publisher key, uploaded, priced in Stripe and enabled, and their card media are cut from the filmed shorts. World authors catch avatar problems in seconds without packaging or signing; the check is required for every new world folder. It imports the scene's searches, but its frame order and stepHands replica are copied and must follow `kgw_scene.ts`. The tool and its test are excluded from the root TypeScript project and checked with `tools/tsconfig.world_kgw_check.json`.
+
+**Proof.** `tools/world_kgw_check.test.ts` 20 pass; the check over the 20 earlier state worlds plus christmas, farm and texas: 68 PASS, 24 WARN, 0 FAIL in 9.6 s, and it found a real host bug (kgw_gait `carriedProps` hid limbs hanging from hips/shoulders, e.g. a crab's legs, while walking; fixed with a kgw_gait test) and a latent Minnesota world NaN (fixed in the add-on source); the ten new worlds each type-check clean, pass the check with 0 FAIL, and build as dev-signed packages (54 to 58 KB); add-on PRs #281 (P-WORLDS.4 states) and #286 (polish) were merged into the add-on main.
+
+## ADR-0737 -- P-POPOVER.PLACER1: a refit no longer undoes a card's own placement (2026-12-03)
+
+**Status:** Accepted -- BUILT.
+
+**Context.** ADR-0725 (P-PICKER.FIT1) made every popover refit itself with the generic anchored placement whenever a section's size changes (a ResizeObserver in `ui.ts` `popover`). The Visualize game card (`viz_artifact_popup.ts`) places itself (a big 16:10 card may cover its anchor), and its first refit capped it to the room on one side of its anchor, so Play, Keep and Discard scrolled out of the card and sat over the node panel. In the real UI the sample mini games of every world could not be started without scrolling inside the card, and the P-WORLDS.2 package harness failed on every world (`Play is covered by span.viz-panel-game-l`).
+
+**Decision.** `popover()` returns `setPlacer(fn)`; the refit calls the caller's placer. The game card hands over its own `place()`, which now also runs before Play. The P-WORLDS.2 harness's click helper dismisses a stacked toast over its target and asserts the target is hit at its center, reporting what covers it. The demo scripts' toast gate selector was stale since P-TOAST.2 renamed the dismiss button to "Dismiss notification"; 15 scripts now match `[aria-label^=dismiss i]`.
+
+**Consequences.** Any future self-placing popover must call `setPlacer`.
+
+**Proof.** The P-WORLDS.2 harness passed Arizona (dev-signed) after the fix, failing before it in the same engine.
 ## ADR-0730 -- P-RUNTIME-PY.2: the bundled CPython moves to python-build-standalone 20261201 for OpenSSL 3.5.10 (2026-12-03)
 
 **Status:** Accepted -- BUILT. Closes what ADR-0548's Consequences left open.

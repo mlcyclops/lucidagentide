@@ -9,7 +9,7 @@ import { describe, expect, it } from "bun:test";
 import {
   askFraming, AUTO_GAP_MS, buddyTip, clampToCanvas, defaultSpot, GLOW_S, glowDelay, fromFraction, ideaCount, isStale, loadPositions,
   readBuddySettings, saveBuddySettings, savePositions, shouldAutoSuggest, STALE_MS, toFraction,
-  hiddenKey, HIDDEN_MAX, liftAnchor, loadHidden, saveHidden, sidestep,
+  BUDDY_OFF_TOAST, buddiesOff, liftAnchor, sidestep,
 } from "./agent_buddy.ts";
 
 const size = { w: 32, h: 24 };
@@ -206,23 +206,25 @@ describe("ideaCount / askFraming", () => {
   });
 });
 
-// P-BUDDY.HIDE1: a red x hides one buddy for one session; a new session brings it back.
-describe("hidden buddies", () => {
-  it("scopes Main to its session and a lane to its own session, not to each other", () => {
-    expect(hiddenKey("main", "s1", null)).not.toBe(hiddenKey("main", "s2", null));
-    expect(hiddenKey("main", null, null)).toBe("main:none");
-    expect(hiddenKey("lane", "ls1", "lane-a")).toBe("lane:ls1");
-    expect(hiddenKey("lane", "ls2", "lane-a")).not.toBe(hiddenKey("lane", "ls1", "lane-a")); // a respawned lane: new session
-    expect(hiddenKey("lane", null, "lane-a")).toBe("lane:id:lane-a");
-    expect(hiddenKey("main", "x", null)).not.toBe(hiddenKey("lane", "x", "lane-a"));
+// P-BUDDY.OFF1 (ADR-0731): the red x turns floating Agents off everywhere, persisted; Undo writes the old settings back.
+describe("turning floating Agents off", () => {
+  it("turns show off, keeps auto, and survives a save/read round trip (a restart)", () => {
+    for (const auto of [true, false]) {
+      const off = buddiesOff({ show: true, auto });
+      expect(off).toEqual({ show: false, auto });
+      expect(readBuddySettings(saveBuddySettings(off))).toEqual({ show: false, auto });
+    }
   });
-  it("round-trips, keeps the newest HIDDEN_MAX and reads anything malformed as nothing hidden", () => {
-    expect(loadHidden(saveHidden(["main:s1", "lane:ls1"]))).toEqual(["main:s1", "lane:ls1"]);
-    const many = Array.from({ length: HIDDEN_MAX + 5 }, (_, i) => `lane:s${i}`);
-    const kept = loadHidden(saveHidden(many));
-    expect(kept).toHaveLength(HIDDEN_MAX);
-    expect(kept[kept.length - 1]).toBe(`lane:s${HIDDEN_MAX + 4}`);
-    expect(kept).not.toContain("lane:s0");
-    for (const bad of [null, "", "{", "{\"a\":1}", "[1,null,\"\"]"]) expect(loadHidden(bad)).toEqual([]);
+  it("Undo restores the settings exactly as they were, and does not mutate them", () => {
+    const prev = readBuddySettings(saveBuddySettings({ show: true, auto: false }));
+    const stored = saveBuddySettings(buddiesOff(prev));
+    expect(prev).toEqual({ show: true, auto: false });
+    expect(readBuddySettings(stored).show).toBe(false);
+    expect(readBuddySettings(saveBuddySettings(prev))).toEqual({ show: true, auto: false });
+  });
+  it("reads old or missing data as on, and only an explicit false as off", () => {
+    for (const raw of [null, "", "{", "[]", "{}", "{\"auto\":false}"]) expect(readBuddySettings(raw).show).toBe(true);
+    expect(readBuddySettings("{\"show\":false}").show).toBe(false);
+    expect(BUDDY_OFF_TOAST).toBe("Floating Agents are off.");
   });
 });

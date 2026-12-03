@@ -14,6 +14,7 @@
 
 import type { GraphNode, PersonalGraphData } from "./bridge.ts";
 import { hash32 } from "./kg_orbit_layout.ts";
+import { isKgwTime, type KgwTime } from "./kgw_daylight.ts"; // P-WORLDS.KG17 (ADR-0732)
 import type { KgwBox, KgwCabinStyle, KgwRarity, KgwSurfaceKind } from "./kgw_parts.ts";
 import type { CastPin } from "./viz_cast_prefs.ts";
 import type { WorldRole } from "./viz_world_api.ts";
@@ -715,6 +716,8 @@ export interface KgwSave {
   readonly frames: Readonly<Record<string, readonly string[]>>;
   /** The digital frame's seconds per picture (one of FRAME_SECONDS). */
   readonly digitalSec: number;
+  /** P-WORLDS.KG17 (ADR-0732): the time of day (kgw_daylight): night (the default), day, or auto by the local clock. */
+  readonly time: KgwTime;
 }
 
 /** P-WORLDS.KG5: the frames a save may hang pictures in, how many the digital frame cycles, its paces. */
@@ -735,7 +738,7 @@ export const HUES: readonly { readonly value: string; readonly label: string }[]
 
 export const DEFAULT_SAVE: KgwSave = Object.freeze({
   v: 1, hue: HUES[0]!.value, byKind: false, style: "florida", flow: "gentle", fireflies: true, gators: true, hints: true, labels: false,
-  avatar: "lucid", look: Object.freeze({}), owned: Object.freeze({}), frames: Object.freeze({}), digitalSec: 15,
+  avatar: "lucid", look: Object.freeze({}), owned: Object.freeze({}), frames: Object.freeze({}), digitalSec: 15, time: "night",
 });
 
 const HEX_RE = /^#[0-9a-f]{6}$/;
@@ -790,6 +793,7 @@ export function parseSave(raw: string | null | undefined): KgwSave {
     owned: trimOwned(owned),
     frames: parseFrames(o.frames),
     digitalSec: typeof o.digitalSec === "number" && FRAME_SECONDS.includes(o.digitalSec) ? o.digitalSec : d.digitalSec,
+    time: isKgwTime(o.time) ? o.time : d.time, // KG17: a save from before it has none (night, as it was)
   };
 }
 

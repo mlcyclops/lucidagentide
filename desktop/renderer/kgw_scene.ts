@@ -51,6 +51,11 @@
 // out through it again is the porch. While it walks the figure's legs step (kgw_gait, found by structure once per
 // avatar), applied after its own update and before the KG13 hands; the camera's target follows it.
 //
+// P-WORLDS.KG17 (ADR-0732): Day mode. The save's time of day (night, day, or auto by the local clock) turns the world
+// live: kgw_daylight_gfx turns the sky (DAY_SKY_GLSL: a blue sky, the sun, drifting clouds), the moon light into the sun,
+// the fill, fog, exposure, environment and the graph's glow; syncTime() turns the rest (bloom, fireflies, mist, the
+// cabin's windows, the lake's fog, the island's sea and mountains). timeOfDay()/onTimeOfDay() tell other modules.
+//
 // Resource contract (Visualize's, ADR-0522): a DPR-capped canvas sized by a ResizeObserver, a frame loop that parks
 // while the page is hidden, and destroy() frees every geometry, material, texture, render target and the context.
 
@@ -90,8 +95,12 @@ import { createIsland, type KgwIsland } from "./kgw_island.ts"; // P-WORLDS.KG6 
 import { buildPalms, type KgwPalms } from "./kgw_palms.ts";
 import { createFollowCam, type FollowLimits } from "./kgw_follow_cam.ts"; // P-WORLDS.KG15
 import type { HuntArea, HuntView, SpitView } from "./kgw_camp_types.ts"; // P-WORLDS.KG16 (ADR-0721)
-import { createSpit, type KgwSpit } from "./kgw_spit.ts";
+import { createSpit, SPIT_ROD_Y, type KgwSpit } from "./kgw_spit.ts";
+import { createSasquatchWorld, type KgwSasquatchWorld } from "./kgw_sasquatch_world.ts"; // P-WORLDS.KG19 (ADR-0734)
+import type { RoastSight } from "./kgw_roast.ts"; // P-WORLDS.KG18 (ADR-0733)
 import { createHuntGfx, type KgwHuntGfx } from "./kgw_hunt_gfx.ts";
+import { isDay, type KgwTimeOfDay } from "./kgw_daylight.ts"; // P-WORLDS.KG17 (ADR-0732)
+import { createDaylight, DAY_SKY_GLSL } from "./kgw_daylight_gfx.ts";
 import type { WorldFigure, WorldKit } from "./viz_world_api.ts";
 import type { MiniActivity } from "./viz_mini_look.ts";
 
@@ -241,6 +250,11 @@ export interface KgwSceneHandle {
   spit(v: SpitView | null): void;
   /** While seated by the fire: frame the spit over the flames (true), or back to the fire seat's view. */
   cookCam(on: boolean): void;
+  /** P-WORLDS.KG18 (ADR-0733): the point over the spit's food on the stage and how far the avatar and the camera are
+   *  from the fire pit (Infinity in the Cabin); one object, reused every call. */
+  roastSight(): RoastSight;
+  /** P-WORLDS.KG18: walk to an outdoor spot as a click on it does (then onOutdoor), standing up first. */
+  walkToSpot(spot: KgwOutdoorSpot): void;
   /** The cooked food comes off the spit into the avatar's hands at its mouth and is eaten, bite by bite, over the
    *  seconds returned (0 when there is nothing on the spit or it is not seated by the fire). */
   eat(): number;
@@ -265,6 +279,13 @@ export interface KgwSceneHandle {
   /** Read-only, for the demo probe: screen points of leaves, eggs, the chest, the avatar, placed items. */
   probe(): KgwProbe;
   resize(): void;
+  /** P-WORLDS.KG17 (ADR-0732): the save's time of day and whether the world shows the day now (kgw_daylight.timeLook
+   *  gives the light and glow values a module draws with). */
+  timeOfDay(): KgwTimeOfDay;
+  /** Called on every change of the choice or of day and night (not at once); returns the unsubscribe. */
+  onTimeOfDay(f: (t: KgwTimeOfDay) => void): () => void;
+  /** P-WORLDS.KG19 (ADR-0734): the Sasquatch of the Grove (the view connects its save and hears its events). */
+  sasquatch(): KgwSasquatchWorld;
   destroy(): void;
 }
 
@@ -480,14 +501,14 @@ void main() {
   gl_Position = projectionMatrix * mv;
 }`;
 const VEIN_FS = /* glsl */`
-uniform vec3 color; uniform float time; uniform float speed; uniform float base; uniform float strength; uniform float fogDensity;
+uniform vec3 color; uniform float time; uniform float speed; uniform float base; uniform float strength; uniform float fogDensity; uniform float glow;
 varying float vD; varying float vSeed; varying float vRim; varying float vDepth;
 void main() {
   float s = fract((vD - time * speed) / 3.2 + vSeed);
   float packet = smoothstep(0.0, 0.1, s) * (1.0 - smoothstep(0.1, 0.42, s));
   float a = base * (0.3 + 0.7 * vRim) + packet * strength * (0.55 + 0.45 * vRim);
   float fogF = exp(-fogDensity * fogDensity * vDepth * vDepth);
-  gl_FragColor = vec4(color * a * fogF, 1.0);
+  gl_FragColor = vec4(color * a * fogF * glow, 1.0);
 }`;
 
 const LEAF_VS = /* glsl */`
@@ -505,15 +526,15 @@ void main() {
   gl_Position = projectionMatrix * mv;
 }`;
 const LEAF_FS = /* glsl */`
-uniform float fogDensity;
+uniform float fogDensity; uniform vec3 fogColor; uniform float glow;
 varying vec3 vColor; varying float vState; varying vec2 vUv; varying float vDepth; varying float vPulse;
 void main() {
   float rib = 1.0 - smoothstep(0.0, 0.07, abs(vUv.x - 0.5));
   float edge = smoothstep(0.0, 0.35, min(vUv.x, 1.0 - vUv.x) * 2.0);
   float lift = vState > 1.5 ? 1.55 : vState > 0.5 ? 1.3 : vState < -0.5 ? 0.25 : 1.0;
-  vec3 c = vColor * (0.7 + 0.5 * edge + 1.1 * rib) * (0.85 + 0.25 * vPulse) * lift;
+  vec3 c = vColor * (0.7 + 0.5 * edge + 1.1 * rib) * (0.85 + 0.25 * vPulse) * lift * glow;
   float fogF = exp(-fogDensity * fogDensity * vDepth * vDepth);
-  gl_FragColor = vec4(mix(vec3(0.043, 0.086, 0.188), c, fogF), 1.0);
+  gl_FragColor = vec4(mix(fogColor, c, fogF), 1.0);
 }`;
 
 /** Soft round glows (leaf halos, fireflies, treasure twinkles). aSize in world units; additive. */
@@ -534,6 +555,9 @@ void main() {
 }`;
 const GLOW_FS = /* glsl */`
 uniform float star;
+#ifdef KGW_GAIN
+uniform float gain; // P-WORLDS.KG17: the leaf halos dim by day
+#endif
 varying vec3 vColor; varying float vA;
 void main() {
   vec2 q = gl_PointCoord - 0.5;
@@ -541,6 +565,9 @@ void main() {
   float a = pow(max(0.0, 1.0 - r), 2.2);
   float spike = star * (max(0.0, 1.0 - abs(q.x) * 18.0) + max(0.0, 1.0 - abs(q.y) * 18.0)) * max(0.0, 1.0 - r);
   float k = (a + spike) * vA;
+#ifdef KGW_GAIN
+  k *= gain;
+#endif
   if (k < 0.004) discard;
   gl_FragColor = vec4(vColor * k, 1.0);
 }`;
@@ -554,9 +581,13 @@ const SKY_FS = /* glsl */`
 uniform vec3 moonDir;
 uniform float time;
 uniform float stars;
+uniform float day; // P-WORLDS.KG17 (ADR-0732): 1 draws the day sky (moonDir is then the sun's direction)
+uniform vec3 dayZenith;
+uniform vec3 dayHorizon;
 varying vec3 vDir;
 ${NOISE_GLSL}
 ${NOISE3_GLSL}
+${DAY_SKY_GLSL}
 float hash3(vec3 p) { p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
 // one star per lit cell, a gaussian dot off the cell's center (so the lattice never shows), twinkling
 vec3 starLayer(vec3 d, float scale, float density, float seed) {
@@ -575,6 +606,7 @@ vec3 starLayer(vec3 d, float scale, float density, float seed) {
 }
 void main() {
   vec3 d = normalize(vDir);
+  if (day > 0.5) { gl_FragColor = vec4(kgwDaySky(d, normalize(moonDir), time, stars, dayZenith, dayHorizon), 1.0); return; }
   float h = clamp(d.y, -1.0, 1.0);
   vec3 zenith = vec3(0.003, 0.006, 0.02), mid = vec3(0.012, 0.022, 0.055), horizon = vec3(0.045, 0.066, 0.12), below = vec3(0.012, 0.02, 0.04);
   vec3 c = h > 0.0 ? mix(mix(horizon, mid, smoothstep(0.0, 0.18, h)), zenith, smoothstep(0.12, 0.85, h)) : mix(horizon, below, min(1.0, -h * 4.0));
@@ -759,17 +791,17 @@ diffuseColor.rgb *= kgwTint;`)
  *  the lights (as gremlin-church's Pipeline composite), a little saturation, a soft vignette and fine film grain. */
 const GRADE_SHADER = {
   name: "KgwGrade",
-  uniforms: { tDiffuse: { value: null }, time: { value: 0 }, grain: { value: 0.018 } },
+  uniforms: { tDiffuse: { value: null }, time: { value: 0 }, grain: { value: 0.018 }, sat: { value: 1.08 } },
   vertexShader: /* glsl */`varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
   fragmentShader: /* glsl */`
-uniform sampler2D tDiffuse; uniform float time; uniform float grain;
+uniform sampler2D tDiffuse; uniform float time; uniform float grain; uniform float sat;
 varying vec2 vUv;
 void main() {
   vec3 c = texture2D(tDiffuse, vUv).rgb;
   vec3 lift = vec3(0.008, 0.009, 0.018), gain = vec3(1.0, 0.985, 0.95);
   c = c * (gain - lift) + lift;
   float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
-  c = mix(vec3(l), c, 1.08);
+  c = mix(vec3(l), c, sat); // 1.08; P-WORLDS.KG17: more by day (kgw_daylight saturation)
   vec2 q = vUv - 0.5;
   c *= mix(1.0, smoothstep(0.95, 0.25, length(q * vec2(1.1, 1.0))), 0.42);
   float n = fract(sin(dot(vUv * 1000.0 + time * 7.31, vec2(12.9898, 78.233))) * 43758.5453) - 0.5;
@@ -804,7 +836,8 @@ export function mountKgwScene(host: HTMLElement, init: KgwSceneInit, ev: KgwScen
   host.appendChild(canvas);
 
   const scene = new THREE.Scene();
-  scene.fog = new THREE.FogExp2(FOG_COLOR, FOG_DENSITY);
+  const fog = new THREE.FogExp2(FOG_COLOR, FOG_DENSITY);
+  scene.fog = fog;
   const camera = new THREE.PerspectiveCamera(48, 1, 0.1, 900);
   camera.position.set(10, 7.5, 36);
   const controls = new OrbitControls(camera, canvas);
@@ -829,33 +862,31 @@ export function mountKgwScene(host: HTMLElement, init: KgwSceneInit, ev: KgwScen
 
   // ---- light
   // the toon figures and props read this; the standard materials also get the sky's environment, so keep it low
-  scene.add(new THREE.HemisphereLight("#5a74b8", "#14261a", 0.6));
+  const hemi = new THREE.HemisphereLight("#5a74b8", "#14261a", 0.6);
+  scene.add(hemi);
   const moon = new THREE.DirectionalLight("#b8c8ff", 1.3);
   // low over the grove behind the cabin, so it hangs in the home view and its glint lands on the lake
+  // (P-WORLDS.KG17: by day the sun; kgw_daylight_gfx turns this vector and the light to it, and back)
   const moonDir = new THREE.Vector3(-0.4, 0.3, -0.87).normalize();
   moon.position.copy(moonDir).multiplyScalar(60);
   scene.add(moon);
+  // KG17: the key light's glint and the sky gradient the lake and the sea mirror, shared so they follow the time of day
+  const keyColor = new THREE.Color("#b8c8ff");
+  const skyHorizon = new THREE.Color(0.045, 0.066, 0.12), skyZenith = new THREE.Color(0.003, 0.006, 0.02);
 
   // ---- sky
   const skyMat = keepM(new THREE.ShaderMaterial({
     vertexShader: SKY_VS, fragmentShader: SKY_FS, side: THREE.BackSide, depthWrite: false, fog: false,
-    uniforms: { moonDir: { value: moonDir }, time: { value: 0 }, stars: { value: 1 } },
+    uniforms: { moonDir: { value: moonDir }, time: { value: 0 }, stars: { value: 1 }, day: { value: 0 }, dayZenith: { value: new THREE.Color() }, dayHorizon: { value: new THREE.Color() } },
   }));
   const sky = new THREE.Mesh(keepG(new THREE.SphereGeometry(SKY_R, 48, 24)), skyMat);
   sky.renderOrder = -10;
   scene.add(sky);
-  // The environment the standard materials reflect: the night sky alone (moon glow, horizon band), prefiltered once.
-  // The tin roof, wet mud, glossy leaves and the cabin's glass catch it; stars stay out (they would sparkle as noise).
-  const envScene = new THREE.Scene();
-  const envSkyMat = skyMat.clone();
-  envSkyMat.uniforms.stars!.value = 0;
-  envScene.add(new THREE.Mesh(sky.geometry, envSkyMat));
-  const pmrem = new THREE.PMREMGenerator(renderer);
-  const envRT = pmrem.fromScene(envScene, 0.02, 1, 1000);
-  pmrem.dispose();
-  envSkyMat.dispose();
-  scene.environment = envRT.texture;
-  scene.environmentIntensity = 0.38;
+  // The environment the standard materials reflect: the sky alone (the moon's glow and the horizon band by night; the
+  // day sky by day), prefiltered once per time of day (kgw_daylight_gfx). The tin roof, wet mud, glossy leaves and the
+  // cabin's glass catch it; stars and the sun's disc stay out (they would sparkle as noise).
+  const daylight = createDaylight({ renderer, scene, fog, hemi, key: moon, keyDir: moonDir, keyColor, skyHorizon, skyZenith, skyMat, skyGeometry: sky.geometry });
+  daylight.set(false, true); // the night first, so everything below is built as before; syncTime() then turns to day
 
   // ---- the ground with the lake cut out: a procedural forest floor (moss, grass, leaf litter under the crowns, wet mud
   // and a dark bank at the waterline, a trodden path from the porch to the dock)
@@ -876,11 +907,11 @@ export function mountKgwScene(host: HTMLElement, init: KgwSceneInit, ev: KgwScen
     lake = createLakeWater({
       lake: LAKE, waterY: WATER_Y, tier: init.tier, reflector: o.reflector,
       width: Math.max(1, host.clientWidth) * renderer.getPixelRatio(), height: Math.max(1, host.clientHeight) * renderer.getPixelRatio(),
-      moonDir, moonColor: new THREE.Color("#b8c8ff"), skyHorizon: new THREE.Color(0.045, 0.066, 0.12), skyZenith: new THREE.Color(0.003, 0.006, 0.02),
+      moonDir, moonColor: keyColor, skyHorizon, skyZenith, // KG17: shared, so the lake follows the time of day
     });
     scene.add(lake.mesh);
   } else {
-    island = createIsland({ tier: init.tier, motion, moonDir, moonColor: new THREE.Color("#b8c8ff"), fogColor: new THREE.Color(FOG_COLOR) });
+    island = createIsland({ tier: init.tier, motion, moonDir, moonColor: keyColor, fogColor: new THREE.Color(FOG_COLOR) });
     scene.add(island.group);
   }
 
@@ -921,6 +952,7 @@ void main() {
 
   // ---- the shore's furniture: a dock with a lantern, stepping stones from the porch, lily pads, cattails, a treeline
   const decor = new THREE.Group();
+  const treelineMat = keepM(new THREE.MeshLambertMaterial({ color: "#0e1a13" })); // KG17: greener by day (syncTime)
   if (!islandStyle) scene.add(decor); // KG6: the island brings its own pier, rocks and jungle
   const plank = keepM(detailMaterial("#7a6047", "wood", init.tier));
   const dark = keepM(detailMaterial("#3f3125", "wood", init.tier));
@@ -986,8 +1018,7 @@ void main() {
     for (let k = 0; k < 5; k++) oakParts.push(new THREE.IcosahedronGeometry(0.22 + (k % 2) * 0.06, 1).scale(1.3, 0.8, 1.3).translate(Math.sin(k * 1.9) * 0.22, 0.5 + (k % 3) * 0.08, Math.cos(k * 1.9) * 0.2));
     const oakG = keepG(kit.merge(oakParts)!);
     oakParts.forEach((g) => g.dispose());
-    const lineMat = keepM(new THREE.MeshLambertMaterial({ color: "#0e1a13" }));
-    const pines = new THREE.InstancedMesh(pineG, lineMat, 260), oaks = new THREE.InstancedMesh(oakG, lineMat, 160);
+    const pines = new THREE.InstancedMesh(pineG, treelineMat, 260), oaks = new THREE.InstancedMesh(oakG, treelineMat, 160);
     let pi = 0, oi = 0;
     for (let i = 0; i < 420; i++) {
       const a = (i / 420) * TAU + rnd() * 0.03, r = (i % 2 ? 98 : 118) + rnd() * 22;
@@ -1642,7 +1673,7 @@ void main() {
   const veinMaterial = (base: number, strength: number): THREE.ShaderMaterial => {
     const m = new THREE.ShaderMaterial({
       vertexShader: VEIN_VS, fragmentShader: VEIN_FS, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
-      uniforms: { color: { value: new THREE.Color(save.hue).multiplyScalar(1.2) }, time: { value: 0 }, speed: { value: FLOW_SPEED[save.flow] }, base: { value: base }, strength: { value: strength }, fogDensity: { value: FOG_DENSITY } },
+      uniforms: { color: { value: new THREE.Color(save.hue).multiplyScalar(1.2) }, time: { value: 0 }, speed: { value: FLOW_SPEED[save.flow] }, base: { value: base }, strength: { value: strength }, fogDensity: daylight.u.fogDensity, glow: daylight.u.veinGlow },
     });
     veinMats.push(m);
     groveMats.push(m);
@@ -1907,7 +1938,7 @@ void main() {
     groveGeos.push(leafG);
     const n = all.length;
     const aPhase = new Float32Array(n), aColor = new Float32Array(n * 3), aState = new Float32Array(n);
-    leafMat = new THREE.ShaderMaterial({ vertexShader: LEAF_VS, fragmentShader: LEAF_FS, side: THREE.DoubleSide, uniforms: { time: { value: 0 }, sway: { value: motion ? 1 : 0 }, fogDensity: { value: FOG_DENSITY } } });
+    leafMat = new THREE.ShaderMaterial({ vertexShader: LEAF_VS, fragmentShader: LEAF_FS, side: THREE.DoubleSide, uniforms: { time: { value: 0 }, sway: { value: motion ? 1 : 0 }, fogDensity: daylight.u.fogDensity, fogColor: daylight.u.leafFog, glow: daylight.u.leafGlow } });
     groveMats.push(leafMat);
     leafMesh = new THREE.InstancedMesh(leafG, leafMat, Math.max(1, n));
     const pickG = new THREE.SphereGeometry(1, 6, 4);
@@ -1947,8 +1978,8 @@ void main() {
     hg.setAttribute("aPhase", new THREE.BufferAttribute(hph, 1));
     groveGeos.push(hg);
     const hm = new THREE.ShaderMaterial({
-      vertexShader: GLOW_VS, fragmentShader: GLOW_FS, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
-      uniforms: { time: { value: 0 }, scale: { value: 600 }, blink: { value: 0 }, drift: { value: 0 }, star: { value: 0 } },
+      vertexShader: GLOW_VS, fragmentShader: GLOW_FS, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, defines: { KGW_GAIN: "" },
+      uniforms: { time: { value: 0 }, scale: { value: 600 }, blink: { value: 0 }, drift: { value: 0 }, star: { value: 0 }, gain: daylight.u.haloGlow },
     });
     groveMats.push(hm);
     halos = new THREE.Points(hg, hm);
@@ -3042,6 +3073,34 @@ void main() {
     composer.addPass(grade);
   }
 
+  // ---- P-WORLDS.KG17 (ADR-0732): the time of day. The save's choice (auto: the local clock, looked at again every
+  // TIME_CHECK_S while drawing) picks the day or the night; kgw_daylight_gfx turned the sky, lights, fog, exposure,
+  // environment and glow when it changed, and this turns the rest: the bloom, the fireflies, the mist, the cabin's warm
+  // light on the flora and its windows, the lake's fog and the island's sea and mountains. Listeners (onTimeOfDay) hear
+  // every change of the choice or of day and night.
+  const TIME_CHECK_S = 20;
+  let timeCheckAt = 0;
+  const timeListeners = new Set<(t: KgwTimeOfDay) => void>();
+  const warmNight = warmColor.clone();
+  function syncTime(force = false): void {
+    if (!daylight.set(isDay(Date.now(), save.time)) && !force) return;
+    const l = daylight.look();
+    if (bloom) { bloom.strength = l.bloom.strength; bloom.radius = l.bloom.radius; bloom.threshold = l.bloom.threshold; }
+    if (grade) grade.uniforms.sat!.value = l.saturation;
+    fireflies.pts.visible = save.fireflies && l.fireflies;
+    mist.visible = l.mist > 0;
+    mistMat.uniforms.strength!.value = l.mist;
+    (mistMat.uniforms.color!.value as THREE.Color).set(l.mistColor);
+    warmColor.copy(warmNight).multiplyScalar(l.warm);
+    flora.setLights(moonDir, warmPos, warmColor);
+    cabin.setDaylight(l.day);
+    treelineMat.color.set(l.treeline);
+    lake?.setFog(fog.color, l.fogDensity);
+    island?.setSky({ day: l.day ? 1 : 0, horizon: skyHorizon, zenith: skyZenith, fog: fog.color, fogDensity: l.fogDensity });
+    const t: KgwTimeOfDay = { mode: save.time, day: l.day };
+    for (const f of timeListeners) f(t);
+  }
+
   // ---- size
   // the pixel ratio for the load level (setLoad), times the CSS zoom on the view (the browser build's text zoom lays
   // the canvas out smaller and scales it up; this keeps it drawn at the screen's own resolution)
@@ -3281,6 +3340,19 @@ void main() {
     return from + d;
   };
 
+  // ---- P-WORLDS.KG19 (ADR-0734): the Sasquatch (kgw_sasquatch_world): stepped each frame, its startle over the
+  // avatar's pose and its camera shake around the render
+  const sasq = createSasquatchWorld({
+    scene, camera, kit, tier: init.tier, motion, island: islandStyle,
+    house: { minX: -HX_FOOT, maxX: CABIN_WING_X, minZ: -HZ_FOOT, maxZ: PORCH.stepZ }, grove: GROVE, fireAt: FIRE_AT,
+    roam: roamWorld, trunks: () => trunks.values(), ground: (x, z) => groundY(roamWorld(), x, z), seats: () => firePit.seats,
+    cabin: () => cabin,
+    avatarAt: (out) => { if (!avatar) return false; out.x = outdoor ? outdoor.x : av.x; out.z = outdoor ? outdoor.z : av.z; return true; },
+    inCabin: () => mode === "cabin", seated: () => !!outdoor, avatarGroup: () => avatar?.group ?? null,
+    startle: () => avatar?.react("stare", camera), avatarRun: () => gait.speeds.run,
+    fireLit: () => firePit.lit, spitFood: () => !!spit?.foodMesh(), hunting: () => hunt.on, day: () => daylight.day(),
+  });
+
   function frame(now: number): void {
     raf = requestAnimationFrame(frame);
     if (lost || document.hidden) { last = now; return; }
@@ -3342,6 +3414,7 @@ void main() {
     fireflies.mat.uniforms.time!.value = anim;
     skyMat.uniforms.time!.value = anim;
     mistMat.uniforms.time!.value = anim;
+    if (save.time === "auto" && t >= timeCheckAt) { timeCheckAt = t + TIME_CHECK_S; syncTime(); } // P-WORLDS.KG17
     if (grade) grade.uniforms.time!.value = t;
     lake?.update(t, motion);
     island?.update(t, dt, motion); // KG6
@@ -3364,6 +3437,7 @@ void main() {
     }
     fishGfx.update(t, dt, motion);
     spit?.update(t, dt, motion); // P-WORLDS.KG16
+    sasq.update(t, dt); // P-WORLDS.KG19
     if (huntGfx?.group.visible) huntGfx.update(t, dt, motion);
     if (firePit.lit) firePit.setCrackleVolume(Math.max(0, Math.min(1, 1.25 - camera.position.distanceTo(FIRE_AT) / 26)));
     gators?.update(t, dt, motion);
@@ -3371,10 +3445,13 @@ void main() {
     avatar?.update(t, dt, motion);
     applyGaitNow(); // P-WORLDS.KG15: the legs over the pose the figure just set
     stepHands(dt); // P-WORLDS.KG13: over the pose the figure just set, before the render
+    sasq.afterAvatar(); // P-WORLDS.KG19: a thud's startle over all of it
     flight?.(dt);
     stepBloom(dt); // P-WORLDS.KG4
     stepFrames(dt); // P-WORLDS.KG5
+    sasq.preRender(); // P-WORLDS.KG19: a thud's camera shake (motion only), taken off again after the render
     if (composer) composer.render(dt); else renderer.render(scene, camera);
+    sasq.postRender();
     frames++;
     if (frames === 2) { canvas.style.opacity = "1"; ev.onFirstFrame(); }
   }
@@ -3602,6 +3679,23 @@ void main() {
     tmpV.copy(p).project(camera);
     return { x: r.left + ((tmpV.x + 1) / 2) * r.width, y: r.top + ((1 - tmpV.y) / 2) * r.height, on: ahead && tmpV.z < 1 && Math.abs(tmpV.x) < 1 && Math.abs(tmpV.y) < 1 };
   };
+  /** P-WORLDS.KG18 (ADR-0733): roastSight's answer (reused) and the point it names: over the food on the spit. */
+  const roastOut: RoastSight = { x: 0, y: 0, on: false, avatar: Infinity, camera: Infinity, seated: false };
+  const roastAt = new THREE.Vector3(FIRE_AT.x, SPIT_ROD_Y + 0.42, FIRE_AT.z);
+  function roastSightNow(): RoastSight {
+    const o = roastOut;
+    if (mode !== "grove") { o.on = false; o.avatar = o.camera = Infinity; o.seated = false; return o; }
+    o.seated = atFire();
+    o.avatar = Math.hypot((outdoor ? outdoor.x : av.x) - FIRE_AT.x, (outdoor ? outdoor.z : av.z) - FIRE_AT.z);
+    o.camera = camera.position.distanceTo(roastAt);
+    const ahead = tmpV.copy(roastAt).applyMatrix4(camera.matrixWorldInverse).z < -camera.near;
+    tmpV.copy(roastAt).project(camera);
+    const r = canvas.getBoundingClientRect();
+    o.x = r.left + ((tmpV.x + 1) / 2) * r.width;
+    o.y = r.top + ((1 - tmpV.y) / 2) * r.height;
+    o.on = ahead && tmpV.z < 1 && Math.abs(tmpV.x) < 0.98 && Math.abs(tmpV.y) < 0.98;
+    return o;
+  }
 
   const handle: KgwSceneHandle = {
     setWorld(f, list) {
@@ -3625,6 +3719,7 @@ void main() {
         scene.add(cabin.group);
         drawRack();
         cabin.setCutaway(mode === "cabin");
+        cabin.setDaylight(daylight.day()); // P-WORLDS.KG17
         focused = null;
         // P-WORLDS.KG7: the fire pit's stones and benches follow the style; a lit fire stays lit
         const wasLit = firePit.lit;
@@ -3646,7 +3741,8 @@ void main() {
         placeAvatar();
       }
       if (prev.gators !== next.gators) syncGators();
-      fireflies.pts.visible = next.fireflies;
+      fireflies.pts.visible = next.fireflies && daylight.look().fireflies; // KG17: only by night
+      if (prev.time !== next.time) syncTime(true); // P-WORLDS.KG17 (ADR-0732)
       if (hints) hints.visible = next.hints;
       if (prev.flow !== next.flow) for (const m of veinMats) m.uniforms.speed!.value = FLOW_SPEED[next.flow];
       if (prev.style === next.style && (prev.hue !== next.hue || prev.byKind !== next.byKind)) recolor();
@@ -3844,6 +3940,7 @@ void main() {
     },
     harpNote(n, breath01) {
       if (!harp.on) return;
+      sasq.harp(n); // P-WORLDS.KG19: a friend at the fire hums along
       if (!n) { harp.hole = null; avatar?.setIntensity(0.3); return; }
       const hole = Math.round(n.hole);
       if (!(hole >= 1 && hole <= 10)) return;
@@ -3882,6 +3979,8 @@ void main() {
       const from = FIRE_AT.clone().addScaledVector(back, -2.2).addScaledVector(side, 0.45).setY(1.6);
       flyTo(from, FIRE_AT.clone().addScaledVector(back, 0.3).setY(0.92), 1.2);
     },
+    roastSight: roastSightNow, // P-WORLDS.KG18 (ADR-0733)
+    walkToSpot,
     eat() {
       if (!avatar || !atFire() || !spit || eat.on) return 0;
       const food = spit.detachFood();
@@ -4118,6 +4217,12 @@ void main() {
       };
     },
     resize,
+    timeOfDay: () => ({ mode: save.time, day: daylight.day() }), // P-WORLDS.KG17 (ADR-0732)
+    sasquatch: () => sasq, // P-WORLDS.KG19 (ADR-0734)
+    onTimeOfDay(f) {
+      timeListeners.add(f);
+      return () => { timeListeners.delete(f); };
+    },
     destroy() {
       cancelAnimationFrame(raf);
       ro.disconnect();
@@ -4139,6 +4244,7 @@ void main() {
       if (eat.obj) eatOff();
       huntGfx?.dispose();
       huntGfx = null;
+      sasq.dispose(); // P-WORLDS.KG19
       for (const s of frameState.values()) for (const t of s.tex) t?.dispose(); // P-WORLDS.KG5
       frameState.clear();
       clearGrove();
@@ -4157,7 +4263,8 @@ void main() {
       for (const t of texs) t.dispose();
       for (const obj of [decor]) obj.traverse((x) => { if (x instanceof THREE.InstancedMesh) x.dispose(); });
       if (studio) studio.rt.dispose();
-      envRT.dispose();
+      daylight.dispose(); // KG17: the prefiltered sky
+      timeListeners.clear();
       grade?.dispose();
       bloom?.dispose();
       composer?.dispose();
@@ -4168,5 +4275,6 @@ void main() {
   };
   syncPlaced();
   avatarHome();
+  syncTime(true); // P-WORLDS.KG17: the night stays as built; a day (or auto in the daytime) turns now
   return handle;
 }

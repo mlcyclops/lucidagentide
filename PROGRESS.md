@@ -6849,6 +6849,34 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped (2026-12-03):** v2.7.2-beta.6 = 2.7.2-beta.5 plus #737 (the Antigravity sign-in URL pattern escapes every regex metacharacter, LUCID Sketch escape tests use a tag tokenizer and catch injected tags, QA scripts upload only to a loopback engine; code scanning at 0 open) and the beta.5 README (#736); quiet in What's new; published as a GitHub prerelease by the beta_release dispatch.
 - **stubbed:** #735 (signed Windows builds refuse the MXC sandbox) is still open.
 - **next:** #735, then promote toward v2.7.2.
+## P-BUDDY.OFF1 (ADR-0731): the red x turns floating Agents off
+- **shipped (2026-12-03):** the floating Agent's red x turns floating Agents off everywhere (Main, every lane card, Agent Worlds; persisted in the Floating Agents setting) with an Undo + Settings toast; the per-session hide of P-BUDDY.HIDE1 and its demo are gone. 36 unit tests, `demo_p_buddy_off_1.mjs` wide and narrow.
+- **stubbed:** none.
+- **next:** none planned; revisit only if users ask for per-surface hiding back.
+## P-WORLDS.KG17 (ADR-0732): Day mode for the Knowledge World
+- **shipped (2026-12-03):** View menu Time of day (Night, Day, Auto by the local clock 07:00 to 19:00), live with no remount, saved in `lucid.kgw.v1` (old saves stay night); a clear sunny afternoon with a sun disc, procedural clouds, a day environment, the lake and sea mirroring the day, no fireflies, the graph's glow legible, tuned against washout; every cabin style and tier; `scene.timeOfDay()` / `onTimeOfDay()` for other modules. 36 unit tests, `demo_p_worlds_kg17.mjs` wide and narrow.
+- **stubbed:** none (no shadows were added: the world uses none; ambient sound is the same by day).
+- **next:** day ambience (birds instead of crickets) if the owner wants it.
+## P-WORLDS.KG18 (ADR-0733): the roast keeps going in the background
+- **shipped (2026-12-03):** "Leave it roasting" (and X, Esc or walking off) keeps the food on the spit, roasting on the world's clock by the same rules; a label over the spit near the fire, a "Roasting: 62%" chip elsewhere that walks you back, E or the spit reopens the cook panel at it, nudges at perfect and before it chars, saved in `lucid.kgw.roast.v1`; `revealActs` fixes Cook another / Done below the panel's fold. 41 unit tests, `demo_p_worlds_kg18.mjs` wide and narrow.
+- **stubbed:** none; the roast does not advance while the world is closed (by design: the fire pit is out when the world opens).
+- **next:** none.
+## P-WORLDS.KG19 (ADR-0734): the Sasquatch of the Knowledge World
+- **shipped (2026-12-03):** a rare 2.4 m Sasquatch: footprints and signs, peeks, runs past at 1.1x the avatar's run, drinks, thuds on the house that startle the avatar; arrows never hurt it; shot at, it borrows things and leaves LEAVE ME BE; a Leviathan-class catch makes it a friend who joins the fire, returns everything, shares the meal and beams (`lucid.kgw.sasquatch.v1`, points `sasquatch-friend`). 21 unit tests, `demo_p_worlds_kg19.mjs` wide and narrow.
+- **stubbed:** none.
+- **next:** none.
+## P-WORLDS.KG20 (ADR-0735): a picture tour of the Knowledge World
+- **shipped (2026-12-03):** a Tour button (New dot) and a View menu item open a slideshow: the ultimate catches collage first, then avatars fishing, climbing, hunting, roasting, playing the harmonica, the Sasquatch, day and night; opens once by itself for a new user, What's new for a returning one; pictures from `capture_kgw_tour.mjs`. 20 model tests, `demo_p_worlds_kg20.mjs`.
+- **stubbed:** none; the pictures are real QA captures (`capture_kgw_tour.mjs`), recapture them when the world's look changes.
+- **next:** a release cut's What's new entry can reuse 2 or 3 tour pictures; set `KGW_NEXT` in `kgw_tour_model.ts` if that release is not 2.7.2-beta.7.
+## P-WORLDS.5 (ADR-0736): ten more state worlds and the Knowledge World avatar check
+- **shipped (2026-12-03):** Alabama, Louisiana, Kentucky, Oregon, Oklahoma, Connecticut, Utah, Nevada, Iowa and Arkansas (Vintage 2025 ranks 24 to 33) as Coming next release cards (70 world cards, 30 coming), `demo_p_worlds_5.mjs`, docs/WORLDS.md roadmap; `tools/world_kgw_check.ts` headless avatar check (23 worlds: 68 PASS, 24 WARN, 0 FAIL in 9.6 s) and the `kgw_gait.carriedProps` limb fix; add-on PRs #281 and #286 merged.
+- **stubbed:** release needs the publisher key, Stripe products and store upload for thirty state worlds; card media for the ten new cards is cut from the filmed shorts by the integrator.
+- **next:** P-WORLDS.6 (Kansas to Montana, ranks 34 to 43) per the roadmap; run the KGW check in the add-on CI on every world folder.
+## P-POPOVER.PLACER1 (ADR-0737): a refit keeps a card's own placement
+- **shipped (2026-12-03):** `popover().setPlacer`; the Visualize game card keeps Play, Keep and Discard in view after a refit; the P-WORLDS.2 harness clears a stacked toast and asserts center hits; 15 demo scripts match the renamed "Dismiss notification" button. The harness passed Arizona after the fix.
+- **stubbed:** none.
+- **next:** any future self-placing popover calls `setPlacer`.
 ## P-RUNTIME-PY.2 (ADR-0730): OpenSSL 3.5.10 in the bundled CPython
 - **shipped (2026-12-03):** `fetch-runtimes.ts` pins python-build-standalone 20261201 (CPython 3.12.16, OpenSSL 3.5.10, expat 2.9.0) for all five platforms from the vendor SHA256SUMS; `PY_OPENSSL_MIN` 3.5.10 refuses a 20261026 tree; a real Windows fetch passed.
 - **stubbed:** none; the floor check runs only for the build machine's own platform and arch.

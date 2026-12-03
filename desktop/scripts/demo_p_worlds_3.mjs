@@ -19,8 +19,8 @@ const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 const assert = (ok, message) => { if (!ok) throw new Error(message); };
 const idFor = (name) => `world-${name.toLowerCase().replaceAll(" ", "-")}`;
 
-/** Proves `states` are Coming next release cards among `total` world cards. P-WORLDS.4 reuses it for its ten. */
-export async function verifyComingWorlds(page, base, outputDir, { states = STATES_3, total = 60 } = {}) {
+/** Proves `states` are Coming next release cards among `total` world cards. P-WORLDS.4 and P-WORLDS.5 reuse it for their ten. */
+export async function verifyComingWorlds(page, base, outputDir, { states = STATES_3, total = 70 } = {}) {
   const STATES = states;
   await mkdir(outputDir, { recursive: true });
   const results = [];

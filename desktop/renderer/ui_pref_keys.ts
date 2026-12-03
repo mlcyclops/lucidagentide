@@ -31,6 +31,9 @@ export const UI_PREF_KEYS = [
   "lucid.kgw.exports.v1",
   // The fish caught, per species (ADR-0713: count, best weight, first catch).
   "lucid.kgw.fish.v1",
+  // Its picture tour (ADR-0735): the newest slide version seen and the openings, so a new port neither opens it by
+  // itself again nor shows the New dot for pictures already seen.
+  "lucid.kgw.tour.v1",
   // First-run and suggestion memory (ADR-0698): the "Make LucidAgent yours" nudge was shown; Lucid's suggestions
   // (on or off, the holidays already asked about, the What's new notes seen, the holiday theme he pinned).
   "lucid.personalNudged",

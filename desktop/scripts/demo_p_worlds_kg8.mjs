@@ -24,7 +24,7 @@ import { join, resolve } from "node:path";
 import { auditBoxes, MIN_GAP } from "./demo_p_spacing_1.mjs";
 import { reachStation } from "./demo_p_worlds_kg3.mjs";
 
-const GATES = "#roleGateSkip, #emailGateSkip, #govGate [data-gov=no], #provChoice [data-prov=later], .coach-card [data-coach-skip], .toast .h button[aria-label=dismiss]";
+const GATES = "#roleGateSkip, #emailGateSkip, #govGate [data-gov=no], #provChoice [data-prov=later], .coach-card [data-coach-skip], .toast .h button[aria-label^=dismiss i]";
 const MARKERS = ["kgw-hud", "data-forge-go", "Bring in my chat history", "Your chat history is ready", "playForge"];
 const GRAPH = "Garden chats";
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));

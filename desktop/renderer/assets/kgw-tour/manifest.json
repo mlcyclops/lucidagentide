@@ -1,0 +1,463 @@
+{
+  "generated": "2026-12-03T20:19:06.663Z",
+  "engine": "http://127.0.0.1:7854/",
+  "viewport": "1600x1000",
+  "width": 1280,
+  "worlds": [
+    "world-alabama",
+    "world-arizona",
+    "world-arkansas",
+    "world-connecticut",
+    "world-iowa",
+    "world-kentucky",
+    "world-louisiana",
+    "world-nevada",
+    "world-oklahoma",
+    "world-oregon",
+    "world-utah"
+  ],
+  "avatars": [
+    {
+      "step": "dock",
+      "id": "w:alabama:hub",
+      "label": "Alabama lead"
+    },
+    {
+      "step": "hunt",
+      "id": "w:arizona:agent",
+      "label": "Arizona crew"
+    },
+    {
+      "step": "climb",
+      "id": "w:arkansas:sub-hub",
+      "label": "Arkansas sidekick"
+    },
+    {
+      "step": "harmonica",
+      "id": "w:connecticut:sub-agent",
+      "label": "Connecticut helper"
+    },
+    {
+      "step": "roast-eat-friend",
+      "id": "w:iowa:hub",
+      "label": "Iowa lead"
+    },
+    {
+      "step": "surfacing",
+      "id": "w:kentucky:agent",
+      "label": "Kentucky crew"
+    },
+    {
+      "step": "sq-peek",
+      "id": "w:louisiana:sub-hub",
+      "label": "Louisiana sidekick"
+    },
+    {
+      "step": "sq-drink",
+      "id": "w:nevada:sub-agent",
+      "label": "Nevada helper"
+    },
+    {
+      "step": "avatars",
+      "id": "w:oklahoma:hub",
+      "label": "Oklahoma lead"
+    },
+    {
+      "step": "workshop-chest",
+      "id": "lucid",
+      "label": "Mini Lucid"
+    },
+    {
+      "step": "reef",
+      "id": "w:oregon:agent",
+      "label": "Oregon crew"
+    }
+  ],
+  "slides": [
+    {
+      "slide": "catches",
+      "file": "catches.webp",
+      "thumb": "catches-t.webp",
+      "bytes": 66578,
+      "thumbBytes": 4404,
+      "quality": 0.76,
+      "size": [
+        1280,
+        800
+      ],
+      "overBudget": false,
+      "avatar": null,
+      "style": "florida, ozarks, island",
+      "time": "night, day, day, day",
+      "captured": "2026-12-03T20:14:31.095Z",
+      "note": "Collage drawn in the page (2D canvas) from the four monster captures below.",
+      "sources": [
+        {
+          "monster": "king-gator",
+          "name": "Old Bonesnap",
+          "avatar": {
+            "id": "w:alabama:hub",
+            "label": "Alabama lead"
+          },
+          "style": "florida",
+          "time": "night",
+          "captured": "2026-12-03T20:10:22.908Z"
+        },
+        {
+          "monster": "loch-ness",
+          "name": "The Loch Ness Monster",
+          "avatar": {
+            "id": "w:kentucky:agent",
+            "label": "Kentucky crew"
+          },
+          "style": "ozarks",
+          "time": "day",
+          "captured": "2026-12-03T20:12:56.661Z"
+        },
+        {
+          "monster": "goliath-grouper",
+          "name": "Goliath grouper",
+          "avatar": {
+            "id": "w:oregon:agent",
+            "label": "Oregon crew"
+          },
+          "style": "island",
+          "time": "day",
+          "captured": "2026-12-03T20:14:27.686Z"
+        },
+        {
+          "monster": "tiger-shark",
+          "name": "Tiger shark",
+          "avatar": {
+            "id": "w:oregon:agent",
+            "label": "Oregon crew"
+          },
+          "style": "island",
+          "time": "day",
+          "captured": "2026-12-03T20:14:29.536Z"
+        }
+      ]
+    },
+    {
+      "slide": "dock",
+      "file": "dock.webp",
+      "thumb": "dock-t.webp",
+      "bytes": 36132,
+      "thumbBytes": 2134,
+      "quality": 0.82,
+      "size": [
+        1280,
+        687
+      ],
+      "overBudget": false,
+      "avatar": {
+        "id": "w:alabama:hub",
+        "label": "Alabama lead"
+      },
+      "style": "florida",
+      "time": "night",
+      "captured": "2026-12-03T20:10:21.041Z",
+      "note": "Fishing panel shown; line out on the lake."
+    },
+    {
+      "slide": "surfacing",
+      "file": "surfacing.webp",
+      "thumb": "surfacing-t.webp",
+      "bytes": 59520,
+      "thumbBytes": 3822,
+      "quality": 0.76,
+      "size": [
+        1280,
+        687
+      ],
+      "overBudget": false,
+      "avatar": {
+        "id": "w:kentucky:agent",
+        "label": "Kentucky crew"
+      },
+      "style": "ozarks",
+      "time": "day",
+      "captured": "2026-12-03T20:12:57.521Z",
+      "note": "Landed through the catch path: the monster surfacing beside the dock, its catch card shown."
+    },
+    {
+      "slide": "harmonica",
+      "file": "harmonica.webp",
+      "thumb": "harmonica-t.webp",
+      "bytes": 56988,
+      "thumbBytes": 3820,
+      "quality": 0.82,
+      "size": [
+        1280,
+        687
+      ],
+      "overBudget": false,
+      "avatar": {
+        "id": "w:connecticut:sub-agent",
+        "label": "Connecticut helper"
+      },
+      "style": "florida",
+      "time": "night",
+      "captured": "2026-12-03T20:11:32.983Z",
+      "note": "Face close-up, hole 4 blown; the harmonica panel shown."
+    },
+    {
+      "slide": "climb",
+      "file": "climb.webp",
+      "thumb": "climb-t.webp",
+      "bytes": 31458,
+      "thumbBytes": 2114,
+      "quality": 0.82,
+      "size": [
+        1280,
+        687
+      ],
+      "overBudget": false,
+      "avatar": {
+        "id": "w:arkansas:sub-hub",
+        "label": "Arkansas sidekick"
+      },
+      "style": "florida",
+      "time": "night",
+      "captured": "2026-12-03T20:11:13.023Z",
+      "note": "High in a banyan, the climb guidance put away."
+    },
+    {
+      "slide": "hunt",
+      "file": "hunt.webp",
+      "thumb": "hunt-t.webp",
+      "bytes": 62542,
+      "thumbBytes": 3104,
+      "quality": 0.82,
+      "size": [
+        1280,
+        687
+      ],
+      "overBudget": false,
+      "avatar": {
+        "id": "w:arizona:agent",
+        "label": "Arizona crew"
+      },
+      "style": "florida",
+      "time": "night",
+      "captured": "2026-12-03T20:10:49.078Z",
+      "note": "Bow drawn at an animal; the hunt panel shown."
+    },
+    {
+      "slide": "roast",
+      "file": "roast.webp",
+      "thumb": "roast-t.webp",
+      "bytes": 69780,
+      "thumbBytes": 3694,
+      "quality": 0.82,
+      "size": [
+        1280,
+        720
+      ],
+      "overBudget": false,
+      "avatar": {
+        "id": "w:iowa:hub",
+        "label": "Iowa lead"
+      },
+      "style": "florida",
+      "time": "night",
+      "captured": "2026-12-03T20:11:51.881Z",
+      "note": "Left roasting: the label over the spit; the fire card shown."
+    },
+    {
+      "slide": "eat",
+      "file": "eat.webp",
+      "thumb": "eat-t.webp",
+      "bytes": 51950,
+      "thumbBytes": 2922,
+      "quality": 0.82,
+      "size": [
+        1280,
+        720
+      ],
+      "overBudget": false,
+      "avatar": {
+        "id": "w:iowa:hub",
+        "label": "Iowa lead"
+      },
+      "style": "florida",
+      "time": "night",
+      "captured": "2026-12-03T20:12:28.860Z",
+      "note": "Eating from the hands, the face close-up; the cook panel shown."
+    },
+    {
+      "slide": "sq-peek",
+      "file": "sq-peek.webp",
+      "thumb": "sq-peek-t.webp",
+      "bytes": 55794,
+      "thumbBytes": 3104,
+      "quality": 0.82,
+      "size": [
+        1280,
+        687
+      ],
+      "overBudget": false,
+      "avatar": {
+        "id": "w:louisiana:sub-hub",
+        "label": "Louisiana sidekick"
+      },
+      "style": "ozarks",
+      "time": "night",
+      "captured": "2026-12-03T20:13:22.308Z",
+      "note": "A peek from cover, forced by the sample grove's probe (sasquatchDo peek)."
+    },
+    {
+      "slide": "sq-drink",
+      "file": "sq-drink.webp",
+      "thumb": "sq-drink-t.webp",
+      "bytes": 40662,
+      "thumbBytes": 2476,
+      "quality": 0.82,
+      "size": [
+        1280,
+        687
+      ],
+      "overBudget": false,
+      "avatar": {
+        "id": "w:nevada:sub-agent",
+        "label": "Nevada helper"
+      },
+      "style": "ozarks",
+      "time": "night",
+      "captured": "2026-12-03T20:13:40.556Z",
+      "note": "Drinking at the shore, forced by the sample grove's probe (sasquatchDo drink)."
+    },
+    {
+      "slide": "sq-fire",
+      "file": "sq-fire.webp",
+      "thumb": "sq-fire-t.webp",
+      "bytes": 46770,
+      "thumbBytes": 2786,
+      "quality": 0.82,
+      "size": [
+        1280,
+        720
+      ],
+      "overBudget": false,
+      "avatar": {
+        "id": "w:iowa:hub",
+        "label": "Iowa lead"
+      },
+      "style": "florida",
+      "time": "night",
+      "captured": "2026-12-03T20:20:27.217Z",
+      "note": "The friend Sasquatch beaming across the fire after the shared meal (face beam, blue eyes); the Fire pit card closed; camera from across the fire framing both (the probe's shot)."
+    },
+    {
+      "slide": "day",
+      "file": "day.webp",
+      "thumb": "day-t.webp",
+      "bytes": 65014,
+      "thumbBytes": 3912,
+      "quality": 0.76,
+      "size": [
+        1280,
+        687
+      ],
+      "overBudget": false,
+      "avatar": {
+        "id": "w:kentucky:agent",
+        "label": "Kentucky crew"
+      },
+      "style": "ozarks",
+      "time": "day",
+      "captured": "2026-12-03T20:13:00.173Z",
+      "note": "Overview still (demo_p_worlds_kg17's camera), Day chosen in the View menu."
+    },
+    {
+      "slide": "night",
+      "file": "night.webp",
+      "thumb": "night-t.webp",
+      "bytes": 52242,
+      "thumbBytes": 2482,
+      "quality": 0.82,
+      "size": [
+        1280,
+        687
+      ],
+      "overBudget": false,
+      "avatar": {
+        "id": "w:kentucky:agent",
+        "label": "Kentucky crew"
+      },
+      "style": "ozarks",
+      "time": "night",
+      "captured": "2026-12-03T20:13:03.262Z",
+      "note": "The same overview still, Night chosen in the View menu."
+    },
+    {
+      "slide": "avatars",
+      "file": "avatars.webp",
+      "thumb": "avatars-t.webp",
+      "bytes": 56582,
+      "thumbBytes": 3090,
+      "quality": 0.82,
+      "size": [
+        1280,
+        687
+      ],
+      "overBudget": false,
+      "avatar": {
+        "id": "w:oklahoma:hub",
+        "label": "Oklahoma lead"
+      },
+      "style": "ozarks",
+      "time": "night",
+      "captured": "2026-12-03T20:13:50.975Z",
+      "note": "In front of the porch with the Avatar menu open (the menu overlaps the stage)."
+    },
+    {
+      "slide": "workshop",
+      "file": "workshop.webp",
+      "thumb": "workshop-t.webp",
+      "bytes": 65612,
+      "thumbBytes": 3718,
+      "quality": 0.82,
+      "size": [
+        1280,
+        720
+      ],
+      "overBudget": false,
+      "avatar": {
+        "id": "lucid",
+        "label": "Mini Lucid"
+      },
+      "style": "ozarks",
+      "time": "night",
+      "captured": "2026-12-03T20:13:59.139Z",
+      "note": "The Cabin view (the roof cut away)."
+    },
+    {
+      "slide": "chest",
+      "file": "chest.webp",
+      "thumb": "chest-t.webp",
+      "bytes": 58200,
+      "thumbBytes": 3992,
+      "quality": 0.76,
+      "size": [
+        1280,
+        720
+      ],
+      "overBudget": false,
+      "avatar": {
+        "id": "lucid",
+        "label": "Mini Lucid"
+      },
+      "style": "ozarks",
+      "time": "night",
+      "captured": "2026-12-03T20:14:01.663Z",
+      "note": "The Chest of Wonders open in the Cabin."
+    }
+  ],
+  "bundle": "http://127.0.0.1:7854/app.js",
+  "recaptured": [
+    "sq-fire"
+  ],
+  "missing": [],
+  "totalBytes": 927398
+}

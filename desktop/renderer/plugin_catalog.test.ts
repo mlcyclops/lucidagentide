@@ -18,6 +18,7 @@ const NOW = "2026-10-31T12:00:00.000Z";
 const COMING_WORLDS = [
   "world-new-york", "world-pennsylvania", "world-illinois", "world-ohio", "world-georgia", "world-north-carolina", "world-michigan", "world-new-jersey", "world-virginia", "world-washington",
   "world-arizona", "world-tennessee", "world-massachusetts", "world-indiana", "world-missouri", "world-maryland", "world-colorado", "world-wisconsin", "world-minnesota", "world-south-carolina",
+  "world-alabama", "world-louisiana", "world-kentucky", "world-oregon", "world-oklahoma", "world-connecticut", "world-utah", "world-nevada", "world-iowa", "world-arkansas",
 ];
 const facts = (over: Partial<CardFacts> = {}): CardFacts =>
   ({ signedIn: true, entitlement: null, gov: "none", installedVersion: null, busy: false, nowIso: NOW, ...over });
@@ -109,6 +110,17 @@ const CONTRACT: Record<string, { section: "civilian" | "government"; lookupKey: 
   "world-wisconsin": { section: "civilian", lookupKey: "PLG-WORLD-WISCONSIN-OTF" },
   "world-minnesota": { section: "civilian", lookupKey: "PLG-WORLD-MINNESOTA-OTF" },
   "world-south-carolina": { section: "civilian", lookupKey: "PLG-WORLD-SOUTHCAROLINA-OTF" },
+  // P-WORLDS.5 (ADR-0736): Census Vintage 2025 ranks 24 to 33, coming next release.
+  "world-alabama": { section: "civilian", lookupKey: "PLG-WORLD-ALABAMA-OTF" },
+  "world-louisiana": { section: "civilian", lookupKey: "PLG-WORLD-LOUISIANA-OTF" },
+  "world-kentucky": { section: "civilian", lookupKey: "PLG-WORLD-KENTUCKY-OTF" },
+  "world-oregon": { section: "civilian", lookupKey: "PLG-WORLD-OREGON-OTF" },
+  "world-oklahoma": { section: "civilian", lookupKey: "PLG-WORLD-OKLAHOMA-OTF" },
+  "world-connecticut": { section: "civilian", lookupKey: "PLG-WORLD-CONNECTICUT-OTF" },
+  "world-utah": { section: "civilian", lookupKey: "PLG-WORLD-UTAH-OTF" },
+  "world-nevada": { section: "civilian", lookupKey: "PLG-WORLD-NEVADA-OTF" },
+  "world-iowa": { section: "civilian", lookupKey: "PLG-WORLD-IOWA-OTF" },
+  "world-arkansas": { section: "civilian", lookupKey: "PLG-WORLD-ARKANSAS-OTF" },
   // P-WORLDS.STORE1: the two Lucid Agent World Packs, the backend's bundle catalog ids and Stripe lookup keys.
   "bundle-sponsor": { section: "civilian", lookupKey: "BND-WORLDS-SPONSOR-OTF" },
   "bundle-patron": { section: "civilian", lookupKey: "BND-WORLDS-PATRON-OTF" },
@@ -259,19 +271,21 @@ describe("Lucid Agent Worlds (ADR-0648)", () => {
     expect(priceLabel(sold.find((p) => p.id === "pathfinder")!)).toBe("One-time $29.99");
   });
 
-  test("sixty civilian world cards include forty released and twenty coming next release", () => {
+  test("seventy civilian world cards include forty released and thirty coming next release", () => {
     expect(worlds.filter((p) => p.available)).toHaveLength(40);
-    expect(worlds.filter((p) => !p.available)).toHaveLength(20);
+    expect(worlds.filter((p) => !p.available)).toHaveLength(30);
     expect(worlds.map((p) => p.id).sort()).toEqual([
-      "world-arizona", "world-baseball", "world-basketball", "world-boot-camp", "world-bowling", "world-california", "world-chef-showdown",
-      "world-christmas", "world-circus", "world-colorado", "world-construction", "world-cyber-ops", "world-dog-show", "world-esports",
-      "world-extreme-sports", "world-farm", "world-field-exercise", "world-figure-skating", "world-flight-deck", "world-flight-line",
-      "world-florida", "world-football", "world-georgia", "world-golf", "world-grand-prix", "world-hockey", "world-horse-racing",
-      "world-hospital", "world-illinois", "world-indiana", "world-magic-show", "world-maryland", "world-massachusetts", "world-michigan",
-      "world-minnesota", "world-missouri", "world-new-jersey", "world-new-york", "world-north-carolina", "world-ohio", "world-orbital-ops",
-      "world-pennsylvania", "world-sea-rescue", "world-soccer", "world-south-carolina", "world-special-operations", "world-st-patricks",
-      "world-summer-games", "world-swim-dive", "world-talent-show", "world-tennessee", "world-tennis", "world-texas", "world-university",
-      "world-valentines", "world-virginia", "world-washington", "world-wave-riders", "world-winter-games", "world-wisconsin",
+      "world-alabama", "world-arizona", "world-arkansas", "world-baseball", "world-basketball", "world-boot-camp", "world-bowling",
+      "world-california", "world-chef-showdown", "world-christmas", "world-circus", "world-colorado", "world-connecticut",
+      "world-construction", "world-cyber-ops", "world-dog-show", "world-esports", "world-extreme-sports", "world-farm",
+      "world-field-exercise", "world-figure-skating", "world-flight-deck", "world-flight-line", "world-florida", "world-football",
+      "world-georgia", "world-golf", "world-grand-prix", "world-hockey", "world-horse-racing", "world-hospital", "world-illinois",
+      "world-indiana", "world-iowa", "world-kentucky", "world-louisiana", "world-magic-show", "world-maryland", "world-massachusetts",
+      "world-michigan", "world-minnesota", "world-missouri", "world-nevada", "world-new-jersey", "world-new-york", "world-north-carolina",
+      "world-ohio", "world-oklahoma", "world-orbital-ops", "world-oregon", "world-pennsylvania", "world-sea-rescue", "world-soccer",
+      "world-south-carolina", "world-special-operations", "world-st-patricks", "world-summer-games", "world-swim-dive",
+      "world-talent-show", "world-tennessee", "world-tennis", "world-texas", "world-university", "world-utah", "world-valentines",
+      "world-virginia", "world-washington", "world-wave-riders", "world-winter-games", "world-wisconsin",
     ]);
     for (const p of worlds) {
       expect(p.group).toBe(WORLDS_GROUP);

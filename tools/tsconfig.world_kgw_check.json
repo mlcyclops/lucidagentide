@@ -1,0 +1,9 @@
+{
+  "extends": "../desktop/tsconfig.json",
+  "compilerOptions": {
+    "types": ["bun"]
+  },
+  "comment": "P-WORLDS.5 (ADR-0736): tools/world_kgw_check.ts imports renderer modules (DOM types, desktop's compiler options), so it is checked with the renderer's settings under Bun instead of the root config: tsc --noEmit -p tools/tsconfig.world_kgw_check.json",
+  "include": ["world_kgw_check.ts", "world_kgw_check.test.ts"],
+  "exclude": []
+}

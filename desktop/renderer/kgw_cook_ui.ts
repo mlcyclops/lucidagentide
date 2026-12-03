@@ -14,7 +14,10 @@
 // to lift the spit through flare-ups; "Take it off" or Enter any time), ready (the grade, "Eat it" or Enter, and for
 // raw food "Put it back in the basket"), eating (d.onEat says how long; bites crunch meanwhile, then d.onEaten tells
 // the find and the points) and result ("Delicious!", the find in its rarity color, "Cook another", "Done").
-// The food leaves the larder only when it is eaten, so closing mid-roast keeps it in the basket. The rules live in
+// P-WORLDS.KG18 (ADR-0733): food on the spit stays there until it is taken off. Closing the panel while it cooks
+// ("Leave it roasting", the X, Esc, or walking off) leaves it roasting: the world's roast (d.roast(), kept by
+// kgw_roast_hud.ts) keeps going, and the panel opens again at it, in the cooking phase, when the player comes back.
+// The food leaves the larder only when it is eaten, so closing after taking it off keeps it in the basket. The rules live in
 // kgw_cook.ts (the panel owns one CookState), the sounds in kgw_sound_camp.ts; the scene draws the spit from
 // d.view() every tick. Keys are captured on the window in the capture phase while the panel is open, never while
 // typing: Space turn (by hand), R raise, Enter take off or eat. Esc goes through the world's handler (escape()).
@@ -23,7 +26,7 @@ import { esc } from "./format.ts";
 import { icon } from "./icons.ts";
 import { COOK_SECTORS, type CookGrade, type GameSpecies, type LarderItem, type SpitView } from "./kgw_camp_types.ts";
 import {
-  doneness, facingSector, LARDER_MAX, newCook, PERFECT_HI, RAW_UNDER, spitView, stepCook, takeFood, takeOff,
+  BURN_WARN, doneness, facingSector, LARDER_MAX, newCook, PERFECT_HI, RAW_UNDER, spitView, stepCook, takeFood, takeOff,
   type CookPrefs, type CookState, type Doneness, type LarderSave,
 } from "./kgw_cook.ts";
 import { speciesById } from "./kgw_fishing_model.ts";
@@ -53,6 +56,10 @@ export interface KgwCookDeps {
   /** The auto-turn switch, as saved. */
   prefs(): CookPrefs;
   setPrefs(p: CookPrefs): void;
+  /** P-WORLDS.KG18: the roast already on the spit (the panel opens at it), or null. */
+  roast(): CookState | null;
+  /** Food went on the spit (the roast), or came off it (null); while the panel is closed the owner keeps it roasting. */
+  setRoast(c: CookState | null): void;
 }
 
 export type KgwCookPhase = "pick" | "cooking" | "ready" | "eating" | "result";
@@ -93,8 +100,6 @@ const GAME_COLOR: Readonly<Record<GameSpecies, number>> = { deer: 0x9a5a35, turk
 const EMPTY_TEXT = "Nothing to cook yet. Catch a fish or go hunting.";
 /** Seconds between bites while eating. */
 const BITE_S = 0.9;
-/** A sector past this is about to char: the cue warns. */
-const BURN_WARN = 1.45;
 /** The mean dose past which the cue says "Almost there". */
 const ALMOST = 0.8;
 
@@ -200,7 +205,7 @@ export function createCookPanel(d: KgwCookDeps): KgwCookPanel {
         <b class="kgw-cook-title" title="Campfire cooking">Campfire cooking</b>
         <span class="kgw-cook-sub" data-cook-sub></span>
         <button type="button" class="kgw-cook-switch" role="switch" aria-checked="true" data-cook-act="auto" title="Turn it for me: the spit turns itself and nothing flares up"><i aria-hidden="true"></i><span>Turn it for me</span></button>
-        <button type="button" class="viz-panel-btn" data-cook-act="close" aria-label="Stop cooking" title="Stop cooking (Esc)">${icon("close", 12)}</button>
+        <button type="button" class="viz-panel-btn" data-cook-act="close" aria-label="Close" title="Close (Esc). Food on the spit keeps roasting.">${icon("close", 12)}</button>
       </header>
       <div class="kgw-cook-grid">
         <div class="kgw-cook-basket">
@@ -295,8 +300,9 @@ export function createCookPanel(d: KgwCookDeps): KgwCookPanel {
         acts = (auto ? "" : btn("turn", "Turn", { hold: true, kbd: "Space", title: "Hold to turn the spit" }))
           + btn("raise", "Raise", { hold: true, kbd: "R", title: "Hold to lift the spit away from the coals" })
           + (lit ? "" : btn("light", "Light the fire"))
-          + btn("off", "Take it off", { primary: true, kbd: "Enter" });
-        keys = auto ? "Hold R to raise the spit. Enter: take it off. Esc: stop cooking." : "Hold Space to turn, R to raise. Enter: take it off. Esc: stop cooking.";
+          + btn("off", "Take it off", { primary: true, kbd: "Enter" })
+          + btn("leave", "Leave it roasting", { title: "Close this and let it roast. Come back to the fire to check on it." }); // P-WORLDS.KG18
+        keys = auto ? "Hold R to raise the spit. Enter: take it off. Esc: leave it roasting." : "Hold Space to turn, R to raise. Enter: take it off. Esc: leave it roasting.";
         break;
       case "ready":
         acts = btn("eat", "Eat it", { primary: true, kbd: "Enter" }) + (grade === "raw" ? btn("back", "Put it back in the basket") : "");
@@ -325,7 +331,20 @@ export function createCookPanel(d: KgwCookDeps): KgwCookPanel {
       text(u.grade, "");
     } else if (grade && phase !== "cooking") text(u.grade, GRADE_LABEL[grade]);
     u.grade.dataset.grade = phase === "pick" ? "" : grade ?? "";
-    if (focus) u.acts.querySelector<HTMLButtonElement>(".primary:not(:disabled)")?.focus({ preventScroll: true });
+    if (focus) {
+      u.acts.querySelector<HTMLButtonElement>(".primary:not(:disabled)")?.focus({ preventScroll: true });
+      revealActs(u);
+    }
+  }
+
+  /** P-WORLDS.KG18: a phase's actions are never left below the fold of the spit column (or, narrow, the grid) that
+   *  scrolls inside the panel: the scroller moves just enough to show them. Only the panel's own scrollers move. */
+  function revealActs(u: Ui): void {
+    for (let a = u.acts.parentElement; a && a !== u.panel; a = a.parentElement) {
+      if (a.scrollHeight <= a.clientHeight + 1) continue;
+      const over = u.acts.getBoundingClientRect().bottom - a.getBoundingClientRect().bottom;
+      if (over > 0) a.scrollTop += over + 4;
+    }
   }
 
   function setPhase(p: KgwCookPhase): void {
@@ -383,6 +402,7 @@ export function createCookPanel(d: KgwCookDeps): KgwCookPanel {
     turnKey = turnPtr = raiseKey = raisePtr = false;
     sizzle?.stop();
     sizzle = startSizzle();
+    d.setRoast(cook); // P-WORLDS.KG18: on the spit until it is taken off, the panel open or not
     setPhase("cooking");
   }
 
@@ -392,6 +412,7 @@ export function createCookPanel(d: KgwCookDeps): KgwCookPanel {
     cook.flare = 0;
     sizzle?.stop();
     sizzle = null;
+    d.setRoast(null);
     setPhase("ready");
   }
 
@@ -428,6 +449,7 @@ export function createCookPanel(d: KgwCookDeps): KgwCookPanel {
         </div>`
       : `<p class="kgw-cook-nofind">Nothing hidden inside this time.</p>`;
     u.result.innerHTML = `<p class="kgw-cook-head">${esc(head)}</p>${pts}${findHtml}`;
+    revealActs(u); // the find card pushed Cook another and Done down
     if (f) playFind(f.rarity);
   }
 
@@ -510,7 +532,7 @@ export function createCookPanel(d: KgwCookDeps): KgwCookPanel {
       const b = t.closest<HTMLButtonElement>("[data-cook-act]");
       if (!b || b.disabled) return;
       switch (b.dataset.cookAct) {
-        case "close": case "done": close(); break;
+        case "close": case "done": case "leave": close(); break;
         case "auto": toggleAuto(); break;
         case "light": d.light(); renderActs(); break;
         case "put": putOn(); break;
@@ -532,6 +554,17 @@ export function createCookPanel(d: KgwCookDeps): KgwCookPanel {
     cook = null;
     grade = null;
     sel = null;
+    // P-WORLDS.KG18: back at a roast left on the spit: the panel opens at it, as it is now
+    const left = d.roast();
+    if (left) {
+      cook = left;
+      phase = "cooking";
+      auto = !left.manual;
+      sel = left.food.id;
+      flaresSeen = left.flares;
+      sizzle?.stop();
+      sizzle = startSizzle();
+    }
     turnKey = turnPtr = raiseKey = raisePtr = false;
     lastTone = null;
     lastHot = -1;
@@ -562,11 +595,13 @@ export function createCookPanel(d: KgwCookDeps): KgwCookPanel {
     sizzle = null;
     const had = u.panel.contains(document.activeElement);
     u.panel.remove();
+    // P-WORLDS.KG18: still cooking, it is left roasting (the owner keeps stepping and drawing it); else the spit empties
+    const roasting = phase === "cooking" && cook !== null;
     cook = null;
     grade = null;
     phase = "pick";
     turnKey = turnPtr = raiseKey = raisePtr = false;
-    d.view(null, 0);
+    if (!roasting) d.view(null, 0);
     if (had && returnTo?.isConnected) returnTo.focus({ preventScroll: true });
     returnTo = null;
     d.onClose();

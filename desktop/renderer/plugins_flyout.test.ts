@@ -235,9 +235,9 @@ describe("Lucid Agent World Packs on the drawer (P-WORLDS.STORE1)", () => {
   test("the picker lists only released worlds, owned ones disabled as Owned, and Continue starts disabled", () => {
     const owned = new Set([worlds[1]!.id]);
     const sheet = sponsorPickerSheetHtml(worlds, owned);
-    expect(worlds.length).toBe(60);
+    expect(worlds.length).toBe(70);
     expect(available.length).toBe(40);
-    expect(coming.length).toBe(20);
+    expect(coming.length).toBe(30);
     expect(sheet.split("data-plg-pick=").length - 1).toBe(available.length);
     for (const w of available) expect(sheet).toContain(`src="assets/plugins/${w.id}-poster.webp"`);
     for (const w of coming) expect(sheet).not.toContain(`data-plg-pick="${w.id}"`);

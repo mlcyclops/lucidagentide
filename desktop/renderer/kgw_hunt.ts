@@ -21,7 +21,7 @@ import { esc } from "./format.ts";
 import { GAME_BODY, type AnimalState, type GameSpecies, type HuntArea, type HuntView, type Vec3 } from "./kgw_camp_types.ts";
 import type { FishStyle } from "./kgw_fishing_model.ts";
 import {
-  aimAssist, animalById, gameDef, huntView, loose, MIN_DRAW, newHunt, pathOf, seededRand, startDraw, stepHunt, stopDraw,
+  aimAssist, animalById, ARROW_FADE_S, gameDef, huntView, loose, MIN_DRAW, newHunt, pathOf, seededRand, startDraw, stepHunt, stopDraw,
   type HuntAnimal, type HuntEvent, type HuntOptions, type HuntState, type Rand,
 } from "./kgw_hunt_model.ts";
 import type { KgwRarity } from "./kgw_parts.ts";
@@ -48,6 +48,9 @@ export interface KgwHuntDeps {
   setOptions(o: HuntOptions): void;
   /** Seeds the woods (tests, the demo); a fresh hunt otherwise. */
   seed?: number;
+  /** P-WORLDS.KG19 (ADR-0734): something no arrow hurts (the Sasquatch) sees a flying arrow's next step: the cue line
+   *  to say when it reacts, and whether the arrow is used up (caught, glanced off); null when the arrow misses it. */
+  ward?(id: number, x0: number, y0: number, z0: number, x1: number, y1: number, z1: number): { cue: string; stop: boolean } | null;
 }
 
 export interface KgwHuntProbe {
@@ -342,12 +345,13 @@ export function createHunt(d: KgwHuntDeps): KgwHunt {
         // an arrow that flew out of range is gone without a sound
         const r = s.arrows.find((x) => x.id === e.arrow);
         if (r) playArrowHit("ground");
+        if (last === "sasquatch" && noteT < NOTE_S) break; // P-WORLDS.KG19: what it did to the arrow stays said
         last = "miss";
         say("Missed. Aim a little higher for far shots.", "warn");
         break;
       }
       case "flee":
-        if (!(note?.tone === "good" && noteT < NOTE_S)) say("It ran off. Wait for it to settle.", "warn");
+        if (!((note?.tone === "good" || last === "sasquatch") && noteT < NOTE_S)) say("It ran off. Wait for it to settle.", "warn");
         break;
       default:
         break;
@@ -602,6 +606,17 @@ export function createHunt(d: KgwHuntDeps): KgwHunt {
       if (cardT >= CARD_S) hideCard();
     }
     const aimed = aimNow();
+    if (d.ward) { // P-WORLDS.KG19: a used-up arrow fades out at once (stepHunt drops it)
+      for (let i = 0; i < s.arrows.length; i++) {
+        const r = s.arrows[i]!;
+        if (r.state !== "fly") continue;
+        const wd = d.ward(r.id, r.x, r.y, r.z, r.x + r.vx * h, r.y + r.vy * h, r.z + r.vz * h);
+        if (!wd) continue;
+        say(wd.cue, "warn");
+        last = "sasquatch";
+        if (wd.stop) { r.state = "stuck"; r.t = ARROW_FADE_S; }
+      }
+    }
     const ev = stepHunt(s, h, d.hunter(), rand);
     for (let i = 0; i < ev.length; i++) handle(ev[i]!);
     if (ui !== u) return;

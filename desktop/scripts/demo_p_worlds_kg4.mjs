@@ -27,7 +27,7 @@ const RUNS = [
   { name: "wide", width: 1600, height: 1000, auto: false, graph: "Reef ideas" },
   { name: "narrow", width: 1100, height: 800, auto: true, graph: "Reef ideas narrow" },
 ];
-const GATES = "#roleGateSkip, #emailGateSkip, #govGate [data-gov=no], #provChoice [data-prov=later], .coach-card [data-coach-skip], .toast .h button[aria-label=dismiss]";
+const GATES = "#roleGateSkip, #emailGateSkip, #govGate [data-gov=no], #provChoice [data-prov=later], .coach-card [data-coach-skip], .toast .h button[aria-label^=dismiss i]";
 const MARKERS = ["kgw-draft", "data-draft-commit", "playChime", "sprout", "Just my idea"];
 const GOAL = "How coral reefs bounce back after a hot summer";
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));

@@ -945,7 +945,8 @@ export function buildCabin(kit: WorldKit, o: KgwCabinOptions): KgwCabinBuilt {
   };
 
   const vcMat = std({ vertexColors: true, roughness: 0.8, metalness: 0 }, true);
-  const windowMat = basic({ color: hdr(1.4, 0.92, 0.46) });
+  const WINDOW_NIGHT = hdr(1.4, 0.92, 0.46), WINDOW_DAY = hdr(0.2, 0.15, 0.1); // KG17: lamplight, or a dim room by day
+  const windowMat = basic({ color: WINDOW_NIGHT.clone() });
   windowMat.onBeforeCompile = (shader) => {
     shader.vertexShader = shader.vertexShader
       .replace("#include <common>", "#include <common>\nvarying vec2 vKgwWin;")
@@ -2576,6 +2577,9 @@ export function buildCabin(kit: WorldKit, o: KgwCabinOptions): KgwCabinBuilt {
     rings: () => bellRings,
     setHue(hue: string): void {
       loomMat.color.set(hue).multiplyScalar(LOOM_GAIN);
+    },
+    setDaylight(day: boolean): void {
+      windowMat.color.copy(day ? WINDOW_DAY : WINDOW_NIGHT); // P-WORLDS.KG17 (ADR-0732)
     },
     setCutaway(on: boolean): void {
       front.visible = !on;

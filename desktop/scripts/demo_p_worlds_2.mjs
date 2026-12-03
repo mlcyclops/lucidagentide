@@ -242,8 +242,24 @@ async function onScreenNode(page, kind) {
 }
 
 async function clickSel(page, sel) {
-  const b = await page.$eval(sel, (n) => { const r = n.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2, w: r.width }; });
+  // A late first-run toast (the stacked toasts of P-TOAST.2) can land over the control: dismiss the ones over it.
+  await page.evaluate((s) => {
+    const n = document.querySelector(s); if (!n) return;
+    const r = n.getBoundingClientRect();
+    for (const t of document.querySelectorAll(".toast")) {
+      const q = t.getBoundingClientRect();
+      if (q.right > r.left && q.left < r.right && q.bottom > r.top && q.top < r.bottom) t.querySelector(".h button[aria-label^=dismiss i]")?.click();
+    }
+  }, sel);
+  await pause(400);
+  const b = await page.$eval(sel, (n) => {
+    const r = n.getBoundingClientRect(), x = r.x + r.width / 2, y = r.y + r.height / 2, at = document.elementFromPoint(x, y);
+    const box = (e) => e ? [e.left, e.top, e.width, e.height].map(Math.round) : null;
+    return { x, y, w: r.width, hit: !!at && n.contains(at), at: at ? `${at.tagName.toLowerCase()}${at.id ? `#${at.id}` : ""}.${[...at.classList].join(".")}` : null,
+      ctx: { view: [innerWidth, innerHeight], target: box(r), card: box(n.closest(".popover")?.getBoundingClientRect()) } };
+  });
   assert(b.w > 0, `${sel} is not laid out`);
+  assert(b.hit, `${sel} is covered by ${b.at} ${JSON.stringify(b.ctx)}`);
   await page.mouse.click(b.x, b.y);
 }
 

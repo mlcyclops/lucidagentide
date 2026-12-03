@@ -27,7 +27,7 @@ async function main() {
   const page = await browser.newPage();
   try {
     const out = resolve(process.env.LUCID_DEMO_OUTPUT_DIR || "out/demo-p-worlds-4");
-    console.log(JSON.stringify(await verifyComingWorlds(page, base, out, { states: STATES_4, total: 60 }), null, 2));
+    console.log(JSON.stringify(await verifyComingWorlds(page, base, out, { states: STATES_4, total: 70 }), null, 2));
   } finally { await page.close(); await browser.disconnect(); }
 }
 if (process.argv[1]?.endsWith("demo_p_worlds_4.mjs")) main().catch((error) => { console.error(error.stack); process.exitCode = 1; });

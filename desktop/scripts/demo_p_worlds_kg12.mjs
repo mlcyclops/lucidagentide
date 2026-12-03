@@ -20,7 +20,7 @@ import { join, resolve } from "node:path";
 import { auditBoxes, MIN_GAP } from "./demo_p_spacing_1.mjs";
 
 const SIZES = [{ name: "wide", width: 1600, height: 1000 }, { name: "narrow", width: 1100, height: 800 }];
-const GATES = "#roleGateSkip, #emailGateSkip, #govGate [data-gov=no], #provChoice [data-prov=later], .coach-card [data-coach-skip], .toast .h button[aria-label=dismiss]";
+const GATES = "#roleGateSkip, #emailGateSkip, #govGate [data-gov=no], #provChoice [data-prov=later], .coach-card [data-coach-skip], .toast .h button[aria-label^=dismiss i]";
 const MARKERS = ["kgw-harp", "Play harmonica", "Oh! Susanna", "Zoom away"];
 const BLOW_KEYS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"];
 const DRAW_KEYS = ["q", "w", "e", "r", "t", "y", "u", "i", "o", "p"];
