@@ -13,7 +13,7 @@ import { ACPClient } from "../acp.ts";
 import { fleetLaneArgv, interjectChildEnv } from "../acp_backend.ts";
 
 const HANDSHAKE_MS = 30_000;
-const plan = fleetLaneArgv();
+const plan = await fleetLaneArgv();
 console.log(`[probe] cmd=${plan.cmd}`);
 console.log(`[probe] args=${plan.args.join(" ")}`);
 

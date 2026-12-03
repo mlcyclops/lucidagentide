@@ -31,6 +31,9 @@
 // P-RS-SESSION.1 (ADR-0573): the per-spoke panel opens on a Session (the busiest task's, or the task row clicked) and
 // each Fleet lane card shows its task's session too, kept live by remote_session.ts like a local lane's output.
 //
+// P-SPOKE.WORKLOADS1 (ADR-0722): a DGX box's spoke card carries one more line, the box's own scheduler work
+// (workloadsLabel), and its tooltip lists the jobs and paused serves (workloadsDetail). Text only, like every line.
+//
 // Untrusted text rule: everything a spoke wrote reaches the DOM through textContent or esc(), never as markup.
 // Recalled entries arrive already scanned (a quarantined entry has no text at all); the only way recalled text
 // leaves this panel is "Copy for a prompt", which copies the engine's delimited UNTRUSTED_CONTENT envelope.
@@ -54,7 +57,7 @@ import { writeClipboard } from "./ctxmenu.ts"; // a copy that falls back when th
 import {
   approvalButtons, armClick, clockLabel, deployChoices, hostLabel, lanePolicyLabel, latencyLabel, mibLabel, modelCount, onOrbit, REMOTE_STATE_LABEL, REMOTE_TONE,
   remoteGlance, remoteLanes, remoteTotals, RESUME_TEXT, spokeActions, spokeAlerts, stateLabel, taskButtons, taskEnded, taskModelChoices, VIA_LABEL,
-  type DeployChoice, type HubActions, type RecallView, type RemoteAlertItem, type RemoteApprovalView, type RemoteClassification, type RemoteHubView, type RemoteLane,
+  workloadsDetail, workloadsLabel, type DeployChoice, type HubActions, type RecallView, type RemoteAlertItem, type RemoteApprovalView, type RemoteClassification, type RemoteHubView, type RemoteLane,
   type RemoteModelsView, type RemoteSpokeView, type RemoteTaskView, type RemoteTotals,
 } from "./remote_spokes_model.ts";
 
@@ -190,6 +193,7 @@ function buildRemoteNode(node: string): HTMLElement {
       <div class="orbit-node-card">
         <div class="orbit-node-head"><i class="orbit-led"></i><b class="orbit-name"></b><span class="orbit-remote-tag">${icon("link", 11)} remote</span></div>
         <div class="orbit-glance"></div>
+        <div class="orbit-work" hidden></div>
         <div class="orbit-alert" hidden></div>
         <div class="orbit-meta"><span class="orbit-model"></span></div>
         <div class="orbit-cta">${icon("arrowRight", 12)} open remote agent</div>
@@ -226,9 +230,17 @@ function paintRemoteNode(card: HTMLElement, s: RemoteSpokeView): void {
     setText(card, ".orbit-alert", alert?.text ?? "");
     line.dataset.kind = alert?.kind ?? "";
   }
+  // ADR-0722: the DGX box's own work, only when its spoke sent a feed the model could read.
+  const dgxLine = s.workloads ? workloadsLabel(s.workloads, now) : "";
+  const work = card.querySelector<HTMLElement>(".orbit-work");
+  if (work) {
+    work.hidden = !dgxLine;
+    setText(card, ".orbit-work", dgxLine);
+  }
   setText(card, ".orbit-model", s.models.default ?? "model not reported");
   const host = hostLabel(s.host);
-  setTip(card, `${s.label} (remote agent ${s.node})`, `${stateLabel(s, now)}\n${latencyLabel(s.latencyMs)}${s.via ? ` over ${VIA_LABEL[s.via]}` : ""}${host ? `\n${host}` : ""}${s.error ? `\n${s.error}` : ""}`);
+  const dgx = s.workloads ? [dgxLine, ...workloadsDetail(s.workloads)].join("\n") : "";
+  setTip(card, `${s.label} (remote agent ${s.node})`, `${stateLabel(s, now)}\n${latencyLabel(s.latencyMs)}${s.via ? ` over ${VIA_LABEL[s.via]}` : ""}${host ? `\n${host}` : ""}${dgx ? `\n${dgx}` : ""}${s.error ? `\n${s.error}` : ""}`);
 }
 
 /** ADR-0508: whether the orbit offers "Start a remote task": the hub may drive and has at least one spoke.

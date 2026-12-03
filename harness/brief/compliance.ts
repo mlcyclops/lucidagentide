@@ -97,11 +97,9 @@ const SECTION_LABEL: Record<string, string> = {
 /** Build the security compliance crosswalk rows from the update (only items that map to a control). */
 export function buildComplianceRows(u: EngineeringUpdate): ComplianceRow[] {
   const rows: ComplianceRow[] = [];
-  const order: (keyof EngineeringUpdate)[] = ["risks", "techDebt", "recentlyShipped", "upcomingDecisions", "loadBearingDependencies"];
+  const order = ["risks", "techDebt", "recentlyShipped", "upcomingDecisions", "loadBearingDependencies"] as const;
   for (const key of order) {
-    const items = u[key];
-    if (!Array.isArray(items)) continue;
-    for (const it of items) {
+    for (const it of u[key]) {
       const m = mapControls(it);
       if (!m) continue;
       rows.push({ item: it, section: SECTION_LABEL[key] ?? String(key), disposition: disposition(String(key), it), area: m.area, nist800171: m.n171, nist80053: m.n53, ccis: m.cci });

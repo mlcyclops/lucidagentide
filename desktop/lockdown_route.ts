@@ -122,8 +122,10 @@ export function lockdownEgressExempt(target: string | null | undefined, enclaveH
 
 // ── voice ────────────────────────────────────────────────────────────────────────────────────────
 
-/** Speech engines as settings_store names them. STT "elevenlabs" is ElevenLabs Scribe. */
-export type VoiceKind = "tts" | "stt";
+/** Speech engines as settings_store names them. STT "elevenlabs" is ElevenLabs Scribe. KG7: "music" is
+ *  ElevenLabs Music (a text prompt leaves for the cloud, like TTS); no local music engine exists, so under
+ *  lockdown it is always refused. */
+export type VoiceKind = "tts" | "stt" | "music";
 const CLOUD_VOICE: Record<string, string> = { elevenlabs: "ElevenLabs", "openai-tts": "OpenAI TTS" };
 const LOCAL_VOICE: Record<string, string> = { "local-tts": "Kokoro", "dots-tts": "dots.tts", whisper: "offline Whisper", whistle: "Whistle (in-process)" };
 /** CREATOR-WHISTLE (ADR-0432): engines that run inside the engine process. No URL exists to check, and
@@ -136,9 +138,11 @@ const IN_PROCESS_VOICE: Record<string, true> = { whistle: true };
 export function lockdownVoiceVerdict(locked: boolean, kind: VoiceKind, engine: string, url: string | null | undefined, enclaveHosts: ReadonlySet<string>): { allowed: boolean; reason: string } {
   if (!locked) return { allowed: true, reason: "" };
   const cloud = CLOUD_VOICE[engine];
-  const fallback = kind === "stt" ? "Switch speech-to-text to offline Whisper (Settings \u2192 Voice)." : "Switch read-aloud to Kokoro or your DGX dots.tts voice (Settings \u2192 Voice).";
+  const fallback = kind === "stt" ? "Switch speech-to-text to offline Whisper (Settings \u2192 Voice)."
+    : kind === "music" ? "Music generation has no local engine, so it is off while the lockdown is on."
+    : "Switch read-aloud to Kokoro or your DGX dots.tts voice (Settings \u2192 Voice).";
   if (cloud) {
-    return { allowed: false, reason: `CUI lockdown: ${cloud} is a cloud service that is not CUI-authorized, so ${kind === "stt" ? "your audio" : "this text"} is not sent to it. ${fallback}` };
+    return { allowed: false, reason: `CUI lockdown: ${cloud} is a cloud service that is not CUI-authorized, so ${kind === "stt" ? "your audio" : kind === "music" ? "this music prompt" : "this text"} is not sent to it. ${fallback}` };
   }
   const local = LOCAL_VOICE[engine];
   if (!local) return { allowed: false, reason: `CUI lockdown: the speech engine "${String(engine).slice(0, 40)}" is not recognized, so it is refused. ${fallback}` };

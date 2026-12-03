@@ -200,7 +200,9 @@ describe("Lucid Agent World Packs on the drawer (P-WORLDS.STORE1)", () => {
   const sponsor = sold.find((p) => p.id === SPONSOR_PACK_ID)!;
   const patron = sold.find((p) => p.id === PATRON_PACK_ID)!;
   const worlds = sold.filter(isWorldPlugin);
-  const picks = worlds.slice(0, 6).map((w) => w.id);
+  const available = worlds.filter((w) => w.available);
+  const coming = worlds.filter((w) => !w.available);
+  const picks = available.slice(0, 6).map((w) => w.id);
 
   test("every world and both packs play their own loop over their own poster", () => {
     for (const p of [...worlds, sponsor, patron]) {
@@ -212,6 +214,16 @@ describe("Lucid Agent World Packs on the drawer (P-WORLDS.STORE1)", () => {
     }
   });
 
+  test("coming worlds show next-release copy and disabled Coming soon buttons", () => {
+    for (const p of coming) {
+      const html = premiumCardHtml(p, { kind: "coming-soon" }, false, null);
+      expect(html).toContain("Coming next release");
+      expect(html).toContain(`data-kind="coming-soon" data-plg-act="${p.id}" disabled>Coming soon</button>`);
+      expect(html).not.toContain('data-kind="buy"');
+      expect(html).not.toContain('data-kind="redeem"');
+    }
+  });
+
   test("an owned pack is a disabled Owned button; Sponsor's foot says the credits left", () => {
     const s = premiumFootHtml(sponsor, { kind: "owned", credits: 4 }, false, null);
     expect(s).toContain("4 world credits left");
@@ -220,12 +232,15 @@ describe("Lucid Agent World Packs on the drawer (P-WORLDS.STORE1)", () => {
     expect(premiumFootHtml(worlds[0]!, { kind: "redeem" }, false, null)).toMatch(/data-kind="redeem"[^>]*>Use a credit</);
   });
 
-  test("the picker lists every world as a toggle, owned ones disabled as Owned, and Continue starts disabled", () => {
+  test("the picker lists only released worlds, owned ones disabled as Owned, and Continue starts disabled", () => {
     const owned = new Set([worlds[1]!.id]);
     const sheet = sponsorPickerSheetHtml(worlds, owned);
-    expect(sheet.split("data-plg-pick=").length - 1).toBe(worlds.length);
-    expect(worlds.length).toBe(40);
-    for (const w of worlds) expect(sheet).toContain(`src="assets/plugins/${w.id}-poster.webp"`);
+    expect(worlds.length).toBe(60);
+    expect(available.length).toBe(40);
+    expect(coming.length).toBe(20);
+    expect(sheet.split("data-plg-pick=").length - 1).toBe(available.length);
+    for (const w of available) expect(sheet).toContain(`src="assets/plugins/${w.id}-poster.webp"`);
+    for (const w of coming) expect(sheet).not.toContain(`data-plg-pick="${w.id}"`);
     expect(sheet).toMatch(new RegExp(`data-plg-pick="${worlds[1]!.id}" aria-pressed="false" disabled`));
     expect(sheet).toContain('<span class="plg-pick-tag">Owned</span>');
     expect(sheet).toContain(pickCountLabel(0));

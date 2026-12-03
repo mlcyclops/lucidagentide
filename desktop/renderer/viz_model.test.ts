@@ -11,8 +11,8 @@ import type { VizBusEvent } from "./viz_bus.ts";
 import { createDemo, DEMO_ASK_MS, DEMO_CYCLE_MS } from "./viz_demo.ts";
 import {
   ASK_POLL_GRACE_MS, askChoice, askTypeOf, drainNewApprovals, LANE_ASK_MS, MAIN_ASK_MS, pendingApprovals, resolveApproval, triage,
-  applyEvent, applyFleet, applyLaneStatus, applyRuns, census, COMMIT_HOLD_MS, COMMIT_MAX_MS, committing, createOutput, createVizState, cubeHalf, describeNode, drainEvents, edgesOf, fmtRate, foldOutput, frameInterval,
-  GONE_MS, HUB_ID, idleSeconds, OUT_CHARS, OUT_TURNS, layoutPositions, LOG_MAX, markAsked, personaFor, shortLabel, superviseText, teamOf, tick, vizTierOpts,
+  applyEvent, applyFleet, applyLaneStatus, applyRuns, census, COMMIT_HOLD_MS, COMMIT_MAX_MS, committing, createVizState, cubeHalf, describeNode, drainEvents, edgesOf, fmtRate, frameInterval,
+  GONE_MS, HUB_ID, idleSeconds, layoutPositions, LOG_MAX, markAsked, personaFor, shortLabel, superviseText, teamOf, tick, vizTierOpts,
   type PowerKind, type VizApproval, type VizEvent, type VizState,
 } from "./viz_model.ts";
 
@@ -221,35 +221,6 @@ describe("subagents", () => {
   });
 });
 
-describe("P-VIZ.4 node panel output", () => {
-  test("a watch seed, the live stream, a sent prompt and a turn end read like the card's transcript", () => {
-    const o = createOutput();
-    foldOutput(o, { type: "watch-seed", turns: [{ role: "user", text: "Fix app.py" }, { role: "assistant", text: "Done." }, { role: "system", text: "x" }] });
-    expect(o.seeded).toBe(true);
-    expect(o.turns).toEqual([{ role: "user", text: "Fix app.py" }, { role: "assistant", text: "Done." }]);
-    foldOutput(o, { type: "user", text: "Now add tests" });
-    foldOutput(o, { type: "token", text: "Reading" });
-    foldOutput(o, { type: "tool", id: "c1", name: "read", detail: "app.py", status: "open" });
-    foldOutput(o, { type: "tool", id: "c1", name: "read", detail: "app.py", status: "done" });
-    foldOutput(o, { type: "token", text: "Wrote them." });
-    expect(o.live).toBe("Reading\n> app.py\nWrote them.");
-    foldOutput(o, { type: "done" });
-    expect(o.live).toBe("");
-    expect(o.turns.slice(-2)).toEqual([{ role: "user", text: "Now add tests" }, { role: "assistant", text: "Reading\n> app.py\nWrote them." }]);
-    foldOutput(o, { type: "error", message: "boom" });
-    expect(o.turns.at(-1)).toEqual({ role: "assistant", text: "Error: boom" });
-  });
-  test("bounded: the newest turns and the newest text are kept", () => {
-    const o = createOutput();
-    for (let i = 0; i < OUT_TURNS + 3; i++) foldOutput(o, { type: "user", text: `p${i}` });
-    expect(o.turns).toHaveLength(OUT_TURNS);
-    expect(o.turns.at(-1)!.text).toBe(`p${OUT_TURNS + 2}`);
-    foldOutput(o, { type: "token", text: "a".repeat(OUT_CHARS) + "END" });
-    expect(o.live).toHaveLength(OUT_CHARS);
-    expect(o.live.endsWith("END")).toBe(true);
-  });
-});
-
 describe("P-VIZ.4 boss and idle clock", () => {
   test("Main not streaming while an agent works is supervising them; with nobody working it is just idle", () => {
     const s = createVizState(T0);
@@ -400,8 +371,10 @@ describe("perf budgets", () => {
     const u = vizTierOpts("ultra", false), c = vizTierOpts("cinematic", false);
     expect(c).toEqual({ ...u, tier: "cinematic", ssao: true, dof: true });
   });
-  test("full and below add none of the GPU extras", () => {
-    for (const t of ["full", "reduced", "minimal"] as const) expect(vizTierOpts(t, false)).toMatchObject({ msaa: 0, contactShadows: false, lightBloom: false, ssao: false, dof: false, tier: t });
+  // P-WORLDS.POLISH1 (ADR-0707): full multisamples and grounds figures; reduced and minimal stay bare.
+  test("full adds MSAA and contact shadows only; reduced and minimal add none of the GPU extras", () => {
+    expect(vizTierOpts("full", false)).toMatchObject({ msaa: 4, contactShadows: true, lightBloom: false, ssao: false, dof: false, tier: "full" });
+    for (const t of ["reduced", "minimal"] as const) expect(vizTierOpts(t, false)).toMatchObject({ msaa: 0, contactShadows: false, lightBloom: false, ssao: false, dof: false, tier: t });
   });
   test("v1 mapping: ultra and cinematic build figures at detail full (the tier rides beside it)", () => {
     expect((["ultra", "cinematic"] as const).map((t) => vizTierOpts(t, false).detail)).toEqual(["full", "full"]);

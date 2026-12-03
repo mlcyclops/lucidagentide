@@ -15,6 +15,15 @@ libraries bundled into the shipped renderer, listed under "Bundled libraries" be
 | `harness/creator/design/fit.ts` (algorithm) | Philip J. Schneider, "An Algorithm for Automatically Fitting Digitized Curves", Graphics Gems, Academic Press, 1990 | Graphics Gems EULA | Graphics Gems authors |
 | `harness/creator/design/trace.ts` | imagetracerjs 1.2.6, https://github.com/jankovicsandras/imagetracerjs (`imagetracer_v1.2.6.js`) | Unlicense (public domain) | András Jankovics (dedicated to the public domain) |
 | `harness/creator/img2threejs/*.ts` | img2threejs, https://github.com/img2threejs/img2threejs (`forge/_shared/workflow_state.py`, `forge/state.py`, `forge/next.py`, `forge/stage1_intake/probe_image.py`, `forge/stage2_spec/new_pre_spec_assessment.py`, `forge/stage2_spec/new_sculpt_spec.py`, `forge/stage2_spec/validate_sculpt_spec.py`, `forge/stage3_build/orchestrate_passes.py`, `forge/stage3_build/generate_threejs_factory.py`), re-expressed in TypeScript (ADR-0562); the license text is the Apache License 2.0 reproduced under "Whistle and Needle (Apache-2.0)" below | Apache-2.0 | Copyright 2026 hoainho |
+| `desktop/renderer/kgw_noise.ts` | webgl-noise, https://github.com/ashima/webgl-noise (`src/psrdnoise2D.glsl` srdnoise, `src/noise3D.glsl` snoise), re-expressed with renamed helpers | MIT | Copyright (C) 2011 Ashima Arts; Copyright (C) 2011-2016 Stefan Gustavson |
+| `desktop/renderer/kgw_water.ts` | realistic-forest, https://github.com/Token-Gremlin/realistic-forest (`src/world/Water.js`: ripple-normal octaves, ring ripples, shore foam and meniscus, moon lobe, Fresnel cap) | MIT | Copyright (c) 2026 Token Gremlin |
+| `desktop/renderer/kgw_water.ts` | Ultra-Water, https://github.com/Humpalumps/Ultra-Water (`src/water/OceanSurface.js`: geometric specular anti-aliasing, normal-tilt reflection offset) | MIT | Copyright (c) 2026 Humpalumps |
+| `desktop/renderer/kgw_flora.ts` | dryad, https://github.com/owenyuwono/dryad (`src/barkMaterial.js` furrows, cracks and lenticels; `src/leafTexture.js` leaf-cluster atlas and luminance normal map; `src/leafMesh.js` back-lit translucency) | MIT | Copyright (c) 2026 owenyuwono |
+| `desktop/renderer/kgw_flora.ts` | realistic-forest, https://github.com/Token-Gremlin/realistic-forest (`src/veg/treeMaterials.js` barkHeight) | MIT | Copyright (c) 2026 Token Gremlin |
+| `desktop/renderer/kgw_flora.ts` | jungle-trail, https://github.com/StarKnightt/jungle-trail (`src/world/vegetation.js` windOffset) | MIT | Copyright (c) 2026 Prasenjit (StarKnightt) |
+| `desktop/renderer/kgw_cabin.ts` | glsl-studies, https://github.com/gokayfem/glsl-studies (`construction/lib/04_tongue_and_groove_boards.glsl` wood(), `construction/lib/06_lapped_corrugated_sheet.glsl` wave() and crystal()) | MIT | Copyright (c) 2026 Gökay Aydoğan |
+| `desktop/renderer/kgw_cabin.ts` | threejs-sims-house-builder, https://github.com/ch-bas/threejs-sims-house-builder (`components/room-organizer/three/night-glow.ts` lit-window gradient) | MIT | Copyright (c) 2026 Bassem Chagra |
+| `desktop/renderer/kgw_cabin.ts`, `desktop/renderer/kgw_scene.ts` | gremlin-church, https://github.com/Token-Gremlin/gremlin-church (`src/fx/Flames.js` flame and halo shaders; `src/engine/Pipeline.js` lift/gain grade values) | MIT | Copyright (c) 2026 Token Gremlin |
 
 ### perfect-freehand (MIT)
 
@@ -108,6 +117,40 @@ ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
 OTHER DEALINGS IN THE SOFTWARE.
 
 For more information, please refer to http://unlicense.org/
+```
+
+### Knowledge World shader sources (MIT): webgl-noise, realistic-forest, Ultra-Water, dryad, jungle-trail, glsl-studies, threejs-sims-house-builder, gremlin-church
+
+Each of these projects is distributed under the MIT License with the copyright line shown; the permission notice
+below is the one every one of them carries.
+
+```
+Copyright (C) 2011 by Ashima Arts (Simplex noise)
+Copyright (C) 2011-2016 by Stefan Gustavson (Classic noise and others)
+Copyright (c) 2026 Token Gremlin (realistic-forest, gremlin-church)
+Copyright (c) 2026 Humpalumps (Ultra-Water)
+Copyright (c) 2026 owenyuwono (dryad)
+Copyright (c) 2026 Prasenjit (StarKnightt) (jungle-trail)
+Copyright (c) 2026 Gökay Aydoğan (glsl-studies)
+Copyright (c) 2026 Bassem Chagra (threejs-sims-house-builder)
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
 ```
 
 ## Bundled libraries

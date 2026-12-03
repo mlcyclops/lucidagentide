@@ -11,7 +11,8 @@
 A desktop AI coding agent with a security gate that cannot fail open, live AI spend tracking,<br/>
 and proof of which model wrote every line. It works with the models your teams already pay for.
 
-<a href="https://github.com/mlcyclops/lucidagentide/releases/latest"><img src="https://img.shields.io/github/v/release/mlcyclops/lucidagentide?sort=semver&display_name=tag&label=release&color=c64bd6&style=flat-square&cacheSeconds=3600" alt="Latest release" /></a>
+<a href="https://github.com/mlcyclops/lucidagentide/releases/tag/v2.7.2-beta.2"><img src="https://img.shields.io/badge/prerelease-v2.7.2--beta.2-c64bd6?style=flat-square" alt="Current prerelease v2.7.2-beta.2" /></a>
+<a href="https://github.com/mlcyclops/lucidagentide/releases/latest"><img src="https://img.shields.io/github/v/release/mlcyclops/lucidagentide?sort=semver&display_name=tag&label=stable&color=2ea44f&style=flat-square&cacheSeconds=3600" alt="Latest stable release" /></a>
 <a href="https://github.com/mlcyclops/lucidagentide/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/mlcyclops/lucidagentide/ci.yml?branch=master&label=CI&logo=github&logoColor=white&style=flat-square" alt="CI" /></a>
 <a href="https://github.com/mlcyclops/lucidagentide/actions/workflows/codeql.yml"><img src="https://img.shields.io/github/actions/workflow/status/mlcyclops/lucidagentide/codeql.yml?branch=master&label=CodeQL&logo=github&logoColor=white&style=flat-square" alt="CodeQL" /></a>
 <img src="https://img.shields.io/badge/tests-10%2C000%2B-46d27e?style=flat-square" alt="10,000+ tests" />
@@ -19,7 +20,13 @@ and proof of which model wrote every line. It works with the models your teams a
 
 <br/>
 
-<b>Download</b><br/>
+<b>Current prerelease: <a href="https://github.com/mlcyclops/lucidagentide/releases/tag/v2.7.2-beta.2">v2.7.2-beta.2</a></b><br/>
+<a href="https://github.com/mlcyclops/lucidagentide/releases/download/v2.7.2-beta.2/LucidAgent-Setup.exe">Windows installer</a> ·
+<a href="https://github.com/mlcyclops/lucidagentide/releases/download/v2.7.2-beta.2/LucidAgent-portable.exe">Windows portable</a> ·
+<a href="https://github.com/mlcyclops/lucidagentide/releases/tag/v2.7.2-beta.2">macOS Apple Silicon / Intel</a> ·
+<a href="https://github.com/mlcyclops/lucidagentide/releases/tag/v2.7.2-beta.2">Linux x64 / arm64</a><br/>
+<sub>Beta builds are prereleases. The stable downloads below remain separate.</sub><br/><br/>
+<b>Stable downloads: v2.7.1</b><br/>
 <a href="https://github.com/mlcyclops/lucidagentide/releases/latest/download/LucidAgent-Setup.exe"><img src="https://img.shields.io/badge/Windows-2ea44f?style=for-the-badge&logo=windows&logoColor=white" alt="Download for Windows" /></a>
 <a href="https://github.com/mlcyclops/lucidagentide/releases/latest/download/LucidAgent-mac-arm64.pkg"><img src="https://img.shields.io/badge/macOS%20Apple%20Silicon-000000?style=for-the-badge&logo=apple&logoColor=white" alt="Download for macOS Apple Silicon" /></a>
 <a href="https://github.com/mlcyclops/lucidagentide/releases/latest/download/LucidAgent-mac-x64.pkg"><img src="https://img.shields.io/badge/macOS%20Intel-555555?style=for-the-badge&logo=apple&logoColor=white" alt="Download for macOS Intel" /></a>
@@ -96,6 +103,59 @@ Sign in with the subscriptions you already have or bring an API key. Keys stay i
 <img src=".github/assets/remote-pwa-session.png" alt="LUCID Remote on a phone, driving the desktop agent with a live transcript and prompt box" height="250" />
 <img src="docs/images/readme/knowledge-graph.webp" alt="The personalization knowledge graph: preferences and decisions learned from imported chat history, each fact with a trust label" height="250" />
 <br/><sub><b>Spend per model</b> · <b>A first view for each role</b> · <b>Your agent on your phone</b> · <b>Memory with a trust label on every fact</b></sub>
+</div>
+
+## Current prerelease: v2.7.2-beta.2
+
+[Release notes and platform downloads](https://github.com/mlcyclops/lucidagentide/releases/tag/v2.7.2-beta.2). This is a beta, not the stable release. The screenshots below are actual application captures from this beta.
+
+<div align="center">
+<img src="desktop/renderer/assets/whatsnew/v272b2-reports.webp" alt="Reports in LUCID v2.7.2-beta.2" width="48%" />
+<img src="desktop/renderer/assets/whatsnew/v272b2-relay.webp" alt="Relay in LUCID v2.7.2-beta.2" width="48%" />
+<br/><sub><b>Reports</b> · <b>Relay</b></sub><br/><br/>
+<img src="desktop/renderer/assets/whatsnew/v272b2-plugins.webp" alt="Plugins in LUCID v2.7.2-beta.2" width="48%" />
+<img src="desktop/renderer/assets/whatsnew/v272b2-motion.webp" alt="Motion settings in LUCID v2.7.2-beta.2" width="48%" />
+<br/><sub><b>Plugins</b> · <b>Motion</b></sub>
+</div>
+
+## Coming next, not released
+
+- **Twenty more state worlds:** New York, Pennsylvania, Illinois, Michigan, Georgia, North Carolina, Virginia, Washington, Ohio and New Jersey, then the next ten by population: Arizona, Tennessee, Massachusetts, Indiana, Missouri, Maryland, Colorado, Wisconsin, Minnesota and South Carolina. These are in development for the next release and are not included in v2.7.2-beta.2.
+- **Comparison Shopping:** research offers with transparent, sourced prices and clearly labelled estimates. Shipping, taxes and availability uncertainties remain visible. No purchases or checkout. [Example report](https://lucid-agents.com/examples/comparison-shopping.html) · [Download the skill files](https://lucid-agents.com/downloads/comparison-shopping-skills.zip) · [Skill source](skills/builtin/comparison-shopping/). This preview does not claim the skill ships in the current beta.
+
+<div align="center">
+<img src="docs/images/readme/next/world-new-york.webp" alt="New York Agent World, actual application capture for the next release" width="48%" />
+<img src="docs/images/readme/next/world-pennsylvania.webp" alt="Pennsylvania Agent World, actual application capture for the next release" width="48%" />
+<br/><sub>New York · Pennsylvania: next-release previews, not included in v2.7.2-beta.2</sub><br/><br/>
+<img src="docs/images/readme/next/world-illinois.webp" alt="Illinois Agent World, actual application capture for the next release" width="48%" />
+<img src="docs/images/readme/next/world-ohio.webp" alt="Ohio Agent World, actual application capture for the next release" width="48%" />
+<br/><sub>Illinois · Ohio: next-release previews, not included in v2.7.2-beta.2</sub><br/><br/>
+<img src="docs/images/readme/next/world-georgia.webp" alt="Georgia Agent World, actual application capture for the next release" width="48%" />
+<img src="docs/images/readme/next/world-north-carolina.webp" alt="North Carolina Agent World, actual application capture for the next release" width="48%" />
+<br/><sub>Georgia · North Carolina: next-release previews, not included in v2.7.2-beta.2</sub><br/><br/>
+<img src="docs/images/readme/next/world-michigan.webp" alt="Michigan Agent World, actual application capture for the next release" width="48%" />
+<img src="docs/images/readme/next/world-new-jersey.webp" alt="New Jersey Agent World, actual application capture for the next release" width="48%" />
+<br/><sub>Michigan · New Jersey: next-release previews, not included in v2.7.2-beta.2</sub><br/><br/>
+<img src="docs/images/readme/next/world-virginia.webp" alt="Virginia Agent World, actual application capture for the next release" width="48%" />
+<img src="docs/images/readme/next/world-washington.webp" alt="Washington Agent World, actual application capture for the next release" width="48%" />
+<br/><sub>Virginia · Washington: next-release previews, not included in v2.7.2-beta.2</sub><br/><br/>
+<img src="docs/images/readme/next/world-arizona.webp" alt="Arizona Agent World, actual application capture for the next release" width="48%" />
+<img src="docs/images/readme/next/world-tennessee.webp" alt="Tennessee Agent World, actual application capture for the next release" width="48%" />
+<br/><sub>Arizona · Tennessee: next-release previews, not included in v2.7.2-beta.2</sub><br/><br/>
+<img src="docs/images/readme/next/world-massachusetts.webp" alt="Massachusetts Agent World, actual application capture for the next release" width="48%" />
+<img src="docs/images/readme/next/world-indiana.webp" alt="Indiana Agent World, actual application capture for the next release" width="48%" />
+<br/><sub>Massachusetts · Indiana: next-release previews, not included in v2.7.2-beta.2</sub><br/><br/>
+<img src="docs/images/readme/next/world-missouri.webp" alt="Missouri Agent World, actual application capture for the next release" width="48%" />
+<img src="docs/images/readme/next/world-maryland.webp" alt="Maryland Agent World, actual application capture for the next release" width="48%" />
+<br/><sub>Missouri · Maryland: next-release previews, not included in v2.7.2-beta.2</sub><br/><br/>
+<img src="docs/images/readme/next/world-colorado.webp" alt="Colorado Agent World, actual application capture for the next release" width="48%" />
+<img src="docs/images/readme/next/world-wisconsin.webp" alt="Wisconsin Agent World, actual application capture for the next release" width="48%" />
+<br/><sub>Colorado · Wisconsin: next-release previews, not included in v2.7.2-beta.2</sub><br/><br/>
+<img src="docs/images/readme/next/world-minnesota.webp" alt="Minnesota Agent World, actual application capture for the next release" width="48%" />
+<img src="docs/images/readme/next/world-south-carolina.webp" alt="South Carolina Agent World, actual application capture for the next release" width="48%" />
+<br/><sub>Minnesota · South Carolina: next-release previews, not included in v2.7.2-beta.2</sub><br/><br/>
+<img src="docs/images/readme/next/comparison-shopping-report.webp" alt="Generated Comparison Shopping report showing illustrative offers, not live prices" width="100%" />
+<br/><sub>Generated Comparison Shopping report, illustrative offers, not live prices</sub>
 </div>
 
 ## New in v2.7: Agents you can see, schedule and keep light

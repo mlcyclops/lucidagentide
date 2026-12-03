@@ -1,0 +1,19 @@
+{
+  "title": "A better desk, without the guesswork",
+  "summary": "An illustrative comparison of a task light and a compact keyboard. Fictional offers show how a clear recommendation can keep unknown costs visible.",
+  "recommendation": "For this fictional scenario, choose the task light from Example Home and the keyboard from Example Tech. This two-retailer plan favors clear return terms, not an unsupported lowest-cart claim. Confirm shipping and tax before deciding.",
+  "checkedAt": "2026-11-28T12:00:00Z",
+  "currency": "USD",
+  "illustrative": true,
+  "offers": [
+    { "product": "Adjustable task light", "retailer": "Example Home", "seller": "Example Home direct", "variant": "Warm white / matte finish", "quantity": 1, "price": 39, "shipping": 0, "tax": 3.12, "availability": "Fictional: in stock", "returns": "Fictional: 30-day returns", "notes": "Illustrative only. A lower fully known offer total and straightforward return terms make this the scenario's light pick.", "url": "https://example.com/task-light" },
+    { "product": "Adjustable task light", "retailer": "Example Tech", "seller": "Example Market seller", "variant": "Warm white / matte finish", "quantity": 1, "price": 35, "shipping": 6, "tax": null, "availability": "Fictional: limited stock", "returns": "Fictional: seller return policy", "notes": "The headline price is lower, but tax is unknown and shipping adds $6. Do not present this as cheaper delivered.", "url": "https://example.org/task-light" },
+    { "product": "Compact wireless keyboard", "retailer": "Example Tech", "seller": "Example Tech direct", "variant": "US layout / graphite", "quantity": 1, "price": 59, "shipping": 0, "tax": 4.72, "availability": "Fictional: in stock", "returns": "Fictional: 30-day returns", "notes": "Illustrative only. The exact keyboard layout matters more than a look-alike listing with a lower price.", "url": "https://example.com/keyboard" }
+  ],
+  "caveats": [
+    "ILLUSTRATIVE NON-LIVE DATA: every product, seller, price, stock status and return term is fictional. No retailer was queried.",
+    "example.com and example.org are reserved example domains, not product listings.",
+    "The lowest known total card compares individual offers across different products; it is not a basket total or a substitute-product recommendation.",
+    "No membership discounts, subscriptions, payment information, account details or personal identifiers are included."
+  ]
+}

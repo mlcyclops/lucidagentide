@@ -42,6 +42,9 @@
 // calls the figure's hit() on arrival; storm() plays the style's storm and hits every figure, staggered along
 // the storm front. A figure's `charge` (a drink, a bolt, absorbed energy balls) brightens its node's edges and
 // plate while it lasts. Reduced motion: no flight and no flashes, the hit lands at once.
+// P-VIZ.TRAY2 (ADR-0690): trayReact broadcasts a tray reaction (viz_tray_reactions) to every figure, staggered along
+// the same front (dance in sync): a built-in figure plays it as a hit turned to the camera, a world figure performs it
+// (or stares), each with a light effect from the shared pools; reduced motion flashes the cells' color only.
 //
 // P-WORLDS.1 (ADR-0648): setStyle(`world:<key>`, world) builds every node with an installed Lucid Agent World
 // (viz_world_api.WorldDefinition, loaded and validated by viz_worlds): its figures (hub, agent, subagent with its
@@ -77,6 +80,7 @@ import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
 import { BokehPass } from "three/examples/jsm/postprocessing/BokehPass.js"; // P-VIZ.GPU1 (ADR-0651): cinematic DOF
 import { Pass } from "three/examples/jsm/postprocessing/Pass.js";
+import { ShaderPass } from "three/examples/jsm/postprocessing/ShaderPass.js"; // P-VIZ.FLASH1: the HDR sanitize pass
 import { SSAOPass } from "three/examples/jsm/postprocessing/SSAOPass.js"; // P-VIZ.GPU1: cinematic SSAO
 import { createFrameGovernor, type GovernorStats, type PerfTier } from "./perf_tier.ts";
 import { angleDelta, createDirector, cue, directorStep, frameDistance, springStep } from "./viz_director.ts";
@@ -89,11 +93,16 @@ import { edgeBow, edgeLift, edgeStyleFor } from "./viz_plasma_math.ts";
 import { createThrowFx, skyAbove } from "./viz_throw.ts";
 import { isThrowKind } from "./viz_throw_kinds.ts";
 import { launchPx, stormSchedule, volley } from "./viz_throw_math.ts";
+import {
+  reactionFx, reactionSchedule, TRAY_REACTION_CUE, TRAY_REACTION_CUE_MS, TRAY_REACTION_MS, trayReactionOf, trayReactionsFor, type TrayReactionKind,
+} from "./viz_tray_reactions.ts"; // P-VIZ.TRAY2 (ADR-0690)
 import { CUBE, frameInterval, IDLE_FPS, isBuiltinStyle, KIND_SCALE, PERSONAS, type Persona, type PowerKind, type Vec3, type VizEvent, type VizKind, type VizStatus, type VizStyle, type VizTierOpts } from "./viz_model.ts";
 import type { WorldAmbient, WorldAppearance, WorldDefinition, WorldEdges, WorldEnvironment, WorldFigure, WorldOptionValues, WorldStage, WorldStorm } from "./viz_world_api.ts";
 import { mergeEnvironment, worldEnvironment } from "./viz_worlds.ts"; // P-WORLDS.FX1 (ADR-0652)
+import { setWorldRim } from "./viz_world_kit.ts"; // P-WORLDS.POLISH1 (ADR-0707)
 import { CastBook, castGroupOf, nodeSeed, worldSeed } from "./viz_cast.ts"; // P-WORLDS.CAST1 (ADR-0649)
 import type { CastPrefs } from "./viz_cast_prefs.ts"; // P-WORLDS.CAST2 (ADR-0650)
+import { builtinLook, type BackdropLook, type BuiltinLook } from "./viz_builtin_options.ts"; // P-VIZ.STYLEOPT1 (ADR-0688)
 
 export type VizViewMode = "2d" | "3d";
 
@@ -134,6 +143,9 @@ export interface VizQualityStats {
   /** How many 3D figures stand on a contact shadow. */
   contactShadows: number;
   particles: number; fps: number; governor: GovernorStats;
+  /** P-WORLDS.POLISH1 (ADR-0707): the drawn world's finish: tone mapping exposure, the key light's intensity, the
+   *  sky canvas size, and whether the world's sky is light (null with no world). */
+  exposure: number; keyLight: number; sky: { width: number; height: number }; lightSky: boolean | null;
 }
 
 export interface VizSceneHandle {
@@ -145,6 +157,13 @@ export interface VizSceneHandle {
    *  office cast in cubicles) and switch the edges with it (plasma or fiber, viz_plasma). P-WORLDS.1: a world
    *  style needs its `world` (ignored without it); calling it again with new options rebuilds the figures. */
   setStyle(style: VizStyle, world?: SceneWorld | null): void;
+  /** P-VIZ.STYLEOPT1 (ADR-0688): the built-in style's look (viz_builtin_options.builtinLook): the backdrop's stars
+   *  and drift, the lighting, the name tags, the accent on the edges, the floor plate or desk floor and the
+   *  Professional floor grid, applied live while a built-in style is drawn. What changes the scene theme (the
+   *  background, the accent) or the particle budget remounts in the view instead. */
+  setBuiltinLook(look: BuiltinLook): void;
+  /** P-VIZ.STYLEOPT1, for the demo probe: what the built-in look draws right now (null while a world is drawn). */
+  builtinInfo(): { style: VizStyle; background: string; stars: number; drift: boolean; grid: boolean; labels: string; lighting: string; accent: string | null; plate: string | null; desk: string; particles: number } | null;
   /** Re-frame the camera on every node (after a layout switch, or on demand). Leaves auto as it is. */
   fit(): void;
   /** Auto camera on (glides from the current view to the action) or off (the user's controls only). */
@@ -191,6 +210,17 @@ export interface VizSceneHandle {
   /** P-VIZ.6: the style's storm (anime: dark sky and lightning strikes; professional: a gust of papers) and every
    *  figure hit("storm") as the front reaches it. The caller rate limits it (viz_throw tray). */
   storm(): void;
+  /** P-VIZ.TRAY2 (ADR-0690): a tray reaction, broadcast to every figure, staggered left to right (dance in sync):
+   *  a built-in figure plays it as a hit layer turned to the viewer; a world's figure performs it (or stares at the
+   *  viewer without perform()); each gets a light effect. Reduced motion: the cells flash the reaction's color only.
+   *  False when `kind` is not one the tray offers for this style (viz_tray_reactions.trayReactionsFor) or there are
+   *  no nodes. The caller rate limits it (viz_throw tray). `elapsed` (ms, default 0): the broadcast was started that
+   *  long ago on a scene this one replaced (a remount): figures whose part is over are left out, the rest start on
+   *  their turn or at once; false when nobody is left. */
+  trayReact(kind: string, elapsed?: number): boolean;
+  /** P-VIZ.TRAY2, for the demo probe: node id -> the last tray reaction its figure started, when (performance.now ms)
+   *  and whether it still plays. Kept after it ends; a remount starts empty. Read-only. */
+  trayReactions(): Record<string, { kind: string; startedAt: number; playing: boolean }>;
   /** P-VIZ.7 (ADR-0641): a scripted camera shot for recorded demos (the view exposes it only with ?vizScript=1).
    *  The camera springs to `offset` in the node's own frame (its desk, its stapler, the cloud above it) at `dist`,
    *  `polar` and `az` (radians; az relative to the way the figure faces), drifting `azSpeed` radians a second; the
@@ -295,11 +325,20 @@ const SPARK = new THREE.Color("#ffae42");
 /** P-VIZ.6: an energized node's edges lean toward these (anime: electric cyan; professional: warm gold). */
 const CHARGE_ANIME = new THREE.Color("#8fe3ff");
 const CHARGE_PRO = new THREE.Color("#ffd166");
+/** P-VIZ.TRAY2 (ADR-0690): the tray reactions' effects: confetti, coffee steam, the dance's two beat colors. */
+const CONFETTI = [new THREE.Color("#ff5d8f"), new THREE.Color("#ffd166"), new THREE.Color("#5ee0ff"), new THREE.Color("#8dff6a")] as const;
+const STEAM = new THREE.Color("#e8eef5");
+const DANCE = [new THREE.Color("#f472b6"), new THREE.Color("#a78bfa")] as const;
 
 // KIND_SCALE and CUBE (the glass cube's side before the kind's scale) live in viz_model: the layout spaces
 // the cubes by them.
 const FLOOR_Y = -CUBE / 2;
 const PLATE_H = 0.045;
+/** P-VIZ.STYLEOPT1 (ADR-0688): the built-in look before the view sets one; the Professional floor grid's extent (one
+ *  cell per cube side); how far Backdrop drift pans the backdrop's window (a share of its width and height). */
+const DEFAULT_LOOK: BuiltinLook = builtinLook("anime", {});
+const GRID_SIZE = 40 * CUBE;
+const DRIFT = 0.04;
 /** The 2D tile's side (before the kind's scale). */
 const TILE = 1.5;
 /** The 2D figure fills about 80 percent of the tile's height, his feet a little above the caption. */
@@ -314,6 +353,8 @@ const FIG_2D_FEET_Z = 0.56;
 const TILE_Y = 0.1, FIG_2D_Y = 0.55, LABEL_2D_Y = 1.6;
 /** Camera-relative lights (the anime lab's sheet): key from the upper front right, rim from behind. */
 const KEY_DIR = new THREE.Vector3(2.5, 3, 3);
+/** P-WORLDS.POLISH1 (ADR-0707): the key, rim and fill under a light-sky world, as a share of the usual. */
+const WORLD_LIGHT_SKY_K = 0.84;
 const RIM_DIR = new THREE.Vector3(-2, 1.5, -3);
 /** A tool failure: the figure flinches this long, then goes back to its status. */
 const FAIL_MS = 900;
@@ -350,7 +391,8 @@ const BURST_MS = 650;
 /** The hub's own stream: a closed loop this far out from its center, lifted a little. */
 const LOOP_R = 1.55, LOOP_LIFT = 0.1;
 
-interface NodeFx { flickerUntil: number; shakeUntil: number; shakeAmp: number; implodeAt: number; colorUntil: number; failUntil: number }
+/** `cue`/`cueUntil` (P-VIZ.TRAY2): a tray reaction's color on the cell under reduced motion. */
+interface NodeFx { flickerUntil: number; shakeUntil: number; shakeAmp: number; implodeAt: number; colorUntil: number; failUntil: number; cueUntil: number; cue: THREE.Color }
 
 /** What drives a node's figure (both modes): the figure, the holder it rides, and what it was last told. The
  *  anime and office figures have the same surface as a world's (viz_world_api.WorldFigure). `stage`
@@ -373,7 +415,8 @@ interface NodeObj {
   look: MiniLook; base: THREE.Color; tileBase: THREE.Color;
   root: THREE.Group; pivot: THREE.Group;
   d3: Node3D | null; d2: Node2D | null;
-  label: THREE.Sprite; labelMat: THREE.SpriteMaterial; labelText: string;
+  /** labelText: what the tag was painted with (its text and look); labelRaw: its text alone (P-VIZ.STYLEOPT1 repaints it). */
+  label: THREE.Sprite; labelMat: THREE.SpriteMaterial; labelText: string; labelRaw: string;
   cracks: THREE.LineSegments | null;
   status: VizStatus; glow: number; power: number;
   cur: THREE.Vector3; target: THREE.Vector3; placed: boolean;
@@ -418,7 +461,9 @@ export function mountVizScene(host: HTMLElement, tier: VizTierOpts, theme: VizTh
   host.prepend(canvas);
 
   const scene = new THREE.Scene();
-  let bgTex = backdrop(theme); // P-WORLDS.1: a world's sky replaces it (applyWorldEnvironment)
+  /** P-VIZ.STYLEOPT1 (ADR-0688): the built-in style's look (setBuiltinLook; the defaults until the view sets it). */
+  let bLook: BuiltinLook = DEFAULT_LOOK;
+  let bgTex = backdrop(theme, bLook.backdrop); // P-WORLDS.1: a world's sky replaces it (applyWorldEnvironment)
   scene.background = bgTex;
   const pmrem = new THREE.PMREMGenerator(renderer);
   const room = new RoomEnvironment();
@@ -443,9 +488,12 @@ export function mountVizScene(host: HTMLElement, tier: VizTierOpts, theme: VizTh
     const flat = mode === "2d";
     sun.position.copy(lightDir.copy(KEY_DIR).applyQuaternion(camera.quaternion));
     rimLight.position.copy(lightDir.copy(RIM_DIR).applyQuaternion(camera.quaternion));
-    sun.intensity = flat ? 1.6 : 2.2;
-    rimLight.intensity = flat ? 0.6 : 1.6;
-    hemi.intensity = flat ? 1.0 : theme.light ? 1.1 : 0.95;
+    // P-VIZ.STYLEOPT1: the built-in Lighting option. P-WORLDS.POLISH1 (ADR-0707): a world under a light sky (snow, day
+    // stadiums, kitchens) takes a little less light, or its pale stages and costumes wash out against the sky.
+    const k = activeWorld ? (worldEnv?.light ? WORLD_LIGHT_SKY_K : 1) : bLook.light.intensity;
+    sun.intensity = (flat ? 1.6 : 2.2) * k;
+    rimLight.intensity = (flat ? 0.6 : 1.6) * k;
+    hemi.intensity = (flat ? 1.0 : theme.light ? 1.1 : 0.95) * k;
   }
   const world = new THREE.Group();
   scene.add(world);
@@ -514,6 +562,7 @@ export function mountVizScene(host: HTMLElement, tier: VizTierOpts, theme: VizTh
   let renderPass: RenderPass | null = null;
   let bloom: UnrealBloomPass | null = null;
   let outputPass: OutputPass | null = null;
+  let sanitize: ShaderPass | null = null; // P-VIZ.FLASH1 (ADR-0687)
   let ssao: SSAOPass | null = null;
   let bokeh: BokehPass | null = null;
   let bokehFocus: THREE.IUniform<number> | null = null;
@@ -556,6 +605,12 @@ export function mountVizScene(host: HTMLElement, tier: VizTierOpts, theme: VizTh
     composer = new EffectComposer(renderer, o.msaa ? new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: o.msaa }) : undefined);
     renderPass = new RenderPass(scene, camera);
     composer.addPass(renderPass);
+    // P-VIZ.FLASH1 (ADR-0687): additive particles, arcs and glows stacked in front of the auto camera can sum past
+    // half-float's max (65504) in the scene target. One Inf pixel becomes NaN in the bloom blur and the ACES tone map
+    // (Inf / Inf), which spreads over the whole frame: the canvas showed one empty frame, the "black flash" while
+    // agents work. Every pixel leaves this pass finite and bounded before bloom, SSAO, DOF and the tone map.
+    sanitize = new ShaderPass(HDR_SANITIZE_SHADER);
+    composer.addPass(sanitize);
     if (o.ssao) {
       ssao = new SSAOPass(scene, persp, 1, 1, 16);
       ssao.kernelRadius = 0.35; // world units: contact-scale occlusion (feet on a stage, a figure at a desk)
@@ -775,11 +830,11 @@ export function mountVizScene(host: HTMLElement, tier: VizTierOpts, theme: VizTh
       id: n.id, kind: n.kind, parentKind: n.parentKind, persona: n.persona, size, seed: nodeSeed(n.id),
       look: lookFor(color), base, tileBase: base.clone().lerp(bgColor, theme.light ? 0.8 : 0.74),
       root, pivot, d3: null, d2: null,
-      label, labelMat, labelText: "", cracks: null,
+      label, labelMat, labelText: "", labelRaw: "", cracks: null,
       status: n.status, glow: n.glow, power: n.glow,
       cur: new THREE.Vector3(...n.pos), target: new THREE.Vector3(...n.pos), placed: false,
       tone: { tint: 0, dim: 0, frost: 0 },
-      fx: { flickerUntil: 0, shakeUntil: 0, shakeAmp: 0, implodeAt: 0, colorUntil: 0, failUntil: 0 },
+      fx: { flickerUntil: 0, shakeUntil: 0, shakeAmp: 0, implodeAt: 0, colorUntil: 0, failUntil: 0, cueUntil: 0, cue: new THREE.Color() },
       team: n.team, idleSec: n.idleSec, idleTold: { fig: null, sec: -1 },
       brand: vizBrandFor(n.model), brandSig: "", committing: n.committing,
     };
@@ -840,7 +895,7 @@ export function mountVizScene(host: HTMLElement, tier: VizTierOpts, theme: VizTh
       obj.pivot.add(glass);
       hitMeshes.push(glass);
       // office carpet, with the same faint persona glow as the cube's plate
-      const plateMat = new THREE.MeshStandardMaterial({ color: new THREE.Color("#3b4250").lerp(obj.base, 0.08), metalness: 0, roughness: 0.95, emissive: obj.base.clone(), emissiveIntensity: 0.03, envMapIntensity: 0.1 });
+      const plateMat = new THREE.MeshStandardMaterial({ color: floorColor(obj, true, new THREE.Color()), metalness: 0, roughness: 0.95, emissive: obj.base.clone(), emissiveIntensity: 0.03, envMapIntensity: 0.1 });
       const plate = new THREE.Mesh(shared("cube-plate", () => new RoundedBoxGeometry(CUBE * 0.84, PLATE_H, CUBE * 0.84, 2, 0.016)), plateMat);
       plate.position.y = FLOOR_Y + PLATE_H / 2;
       obj.pivot.add(plate);
@@ -864,11 +919,18 @@ export function mountVizScene(host: HTMLElement, tier: VizTierOpts, theme: VizTh
     obj.pivot.add(rims);
 
     // A dark plate with a faint persona glow: bright enough to ground him, dim enough that he, not the floor, is lit.
-    const plateMat = new THREE.MeshStandardMaterial({ color: obj.base.clone().lerp(bgColor, 0.93), metalness: 0.2, roughness: 0.5, emissive: obj.base.clone(), emissiveIntensity: 0.03, envMapIntensity: 0.2 });
+    const plateMat = new THREE.MeshStandardMaterial({ color: floorColor(obj, false, new THREE.Color()), metalness: 0.2, roughness: 0.5, emissive: obj.base.clone(), emissiveIntensity: 0.03, envMapIntensity: 0.2 });
     const plate = new THREE.Mesh(shared("cube-plate", () => new RoundedBoxGeometry(CUBE * 0.84, PLATE_H, CUBE * 0.84, 2, 0.016)), plateMat);
     plate.position.y = FLOOR_Y + PLATE_H / 2;
     obj.pivot.add(plate);
     return { fig, holder, glass, glassMat, edgeMat, plateMat, office, activity: null, state: null, committing: false, stage: null };
+  }
+
+  /** P-VIZ.STYLEOPT1 (ADR-0688): the floor under a built-in figure, into `out`: the office carpet (Desk floor) or the
+   *  anime plate (the Floor plate swatch, else the backdrop's tone as before), each with its faint persona tint. */
+  function floorColor(obj: NodeObj, office: boolean, out: THREE.Color): THREE.Color {
+    if (office) return bLook.desk === "dark" ? out.set("#1b1f27").lerp(obj.base, 0.04) : out.set("#3b4250").lerp(obj.base, 0.08);
+    return bLook.plate ? out.set(bLook.plate).lerp(obj.base, 0.07) : out.copy(obj.base).lerp(bgColor, 0.93);
   }
 
   /** P-WORLDS.1: the world's figure for the node (the hub, an agent, or a subagent with its parent's role).
@@ -959,7 +1021,11 @@ export function mountVizScene(host: HTMLElement, tier: VizTierOpts, theme: VizTh
 
   function paintLabel(obj: NodeObj, text: string): void {
     const role = PERSONAS[obj.persona].label.toUpperCase();
-    const key = `${role}|${text}`;
+    // P-VIZ.STYLEOPT1 (ADR-0688): a built-in style's Name tags (pill, plain text, an outline) and accent rim
+    const tag = activeWorld ? "pill" : bLook.labels;
+    const rim = (activeWorld ? null : bLook.accent) ?? PERSONAS[obj.persona].color;
+    const key = `${role}|${tag}|${rim}|${text}`;
+    obj.labelRaw = text;
     if (obj.labelText === key) return;
     obj.labelText = key;
     // P-VIZ.UI1: the role is a solid chip in the persona's color with dark or light ink by contrast (a light-blue
@@ -986,14 +1052,21 @@ export function mountVizScene(host: HTMLElement, tier: VizTierOpts, theme: VizTh
     const w = Math.ceil(pad + chipW + (text ? gap + t.w + padEnd : pad));
     cv.width = w; cv.height = h;
     const c2 = cv.getContext("2d")!;
-    c2.fillStyle = theme.light ? "rgba(255,255,255,0.94)" : "rgba(10,12,20,0.84)";
-    roundRect(c2, 0, 0, w, h, h / 2);
-    c2.fill();
-    c2.strokeStyle = color;
-    c2.globalAlpha = 0.7; c2.lineWidth = 2 * scale;
-    roundRect(c2, scale, scale, w - 2 * scale, h - 2 * scale, h / 2 - scale);
-    c2.stroke();
-    c2.globalAlpha = 1;
+    if (tag === "pill") {
+      c2.fillStyle = theme.light ? "rgba(255,255,255,0.94)" : "rgba(10,12,20,0.84)";
+      roundRect(c2, 0, 0, w, h, h / 2);
+      c2.fill();
+    }
+    if (tag !== "plain") {
+      c2.strokeStyle = rim;
+      const inset = tag === "outline" ? scale * 1.5 : scale;
+      c2.globalAlpha = tag === "outline" ? 0.95 : 0.7; c2.lineWidth = (tag === "outline" ? 3 : 2) * scale;
+      roundRect(c2, inset, inset, w - 2 * inset, h - 2 * inset, h / 2 - inset);
+      c2.stroke();
+      c2.globalAlpha = 1;
+    }
+    // without the pill's fill, a shadow keeps the name readable on any backdrop
+    if (tag !== "pill") { c2.shadowColor = theme.light ? "rgba(255,255,255,0.9)" : "rgba(0,0,0,0.85)"; c2.shadowBlur = 4 * scale; }
     c2.fillStyle = color;
     roundRect(c2, pad, pad, chipW, chipH, chipH / 2);
     c2.fill();
@@ -1290,6 +1363,103 @@ export function mountVizScene(host: HTMLElement, tier: VizTierOpts, theme: VizTh
     kick();
   }
 
+  /** The way a storm front (and a tray reaction's stagger) sweeps: left to right across the screen, on the ground. */
+  function sweepDir(out: THREE.Vector3): THREE.Vector3 {
+    out.set(1, 0, 0).applyQuaternion(camera.quaternion).setY(0);
+    if (out.lengthSq() < 1e-6) out.set(1, 0, 0);
+    return out.normalize();
+  }
+
+  // ------------------------------------------------------------------ P-VIZ.TRAY2 (ADR-0690): tray reactions
+  /** A figure's turn in a broadcast reaction: `at` on the frame clock; `i` its place in the order (the dance's colors). */
+  /** `first`: when a retried turn was first due (a figure being rebuilt is retried, see drainReactions). */
+  interface ReactionStart { id: string; kind: string; base: TrayReactionKind; at: number; i: number; first?: number }
+  const reactQueue: ReactionStart[] = [];
+  /** How long a figure that is mid-rebuild (no figure on its node) keeps its turn before the broadcast lets it go. */
+  const REACT_RETRY_MS = 1500;
+  /** Node id -> the last tray reaction its figure started, when (frame clock, performance.now's timeline) and until
+   *  when it plays (the demo probe's read; kept after it ends, so a slow reader never misses a start). */
+  const reacting = new Map<string, { kind: string; at: number; until: number }>();
+  /** A hit "from" no point: the figure turns to the camera (viz_anime / viz_office hitAtCam). */
+  const AT_CAMERA = new THREE.Vector3(Number.NaN, Number.NaN, Number.NaN);
+  const reactColor = new THREE.Color();
+
+  /** Start the figure's part: its layer (a built-in figure's hit clip, a world figure's perform or a stare) and the
+   *  light effect over it; under reduced motion the cell's color cue only. */
+  /** False when the node's figure is not there right now (being rebuilt, e.g. a persona change mid-broadcast): the
+   *  caller retries it for a moment instead of dropping that figure's turn. */
+  function startReaction(r: ReactionStart, now: number): boolean {
+    const obj = nodes.get(r.id);
+    const slot = obj?.d3 ?? obj?.d2;
+    // (a turn that comes after a style switch plays only if the new style offers the reaction too)
+    if (!trayReactionOf(trayReactionsFor(activeWorld?.def ?? null), r.kind)) return true;
+    if (!obj || !slot) return false;
+    const plan = reactionFx(o.tier, o.motion);
+    if (plan.figure) {
+      if (!activeWorld) slot.fig.hit(r.base, AT_CAMERA, camera);
+      else if (slot.fig.perform) slot.fig.perform(r.kind, camera);
+      else slot.fig.react("stare", camera);
+      reactionEffect(obj, r.base, r.i, plan.particles, plan.ring);
+    }
+    if (plan.cue) { obj.fx.cueUntil = now + TRAY_REACTION_CUE_MS; obj.fx.cue.set(TRAY_REACTION_CUE[r.base]); }
+    const len = plan.figure ? TRAY_REACTION_MS[r.base] : TRAY_REACTION_CUE_MS;
+    reacting.set(r.id, { kind: r.kind, at: now, until: now + len });
+    effectsUntil = Math.max(effectsUntil, now + Math.max(len, plan.figure ? REACT_MS : 0) + 50);
+    return true;
+  }
+
+  /** The light effect over a figure, from the scene's own pools (the tier's particle budget covers it). */
+  function reactionEffect(obj: NodeObj, base: TrayReactionKind, i: number, particles: number, ring: boolean): void {
+    const s = obj.size;
+    nodeHead(obj, fxAt);
+    switch (base) {
+      case "celebrate": { // confetti popping up over the head and raining down
+        fxAt.y += 0.3 * s;
+        const per = Math.max(1, Math.round(particles / CONFETTI.length));
+        for (const c of CONFETTI) spawnFx(per, fxAt, c, { speed: 1.5 * s, up: 2.0 * s, spread: 0.25 * s, life: 1.3, size: 0.06, gravity: -4, drag: 1.2 });
+        if (ring) burstAt(fxAt, CONFETTI[1], 1.2 * s, 520);
+        return;
+      }
+      case "wave": // a soft greeting ring in the figure's color and a few sparkles
+        reactColor.copy(obj.base).lerp(WHITE, 0.5);
+        if (ring) burstAt(fxAt, reactColor, 1.3 * s, 600);
+        spawnFx(Math.ceil(particles / 2), fxAt, reactColor, { speed: 0.6 * s, up: 0.6 * s, spread: 0.3 * s, life: 0.9, size: 0.05, gravity: 0, drag: 1.5 });
+        return;
+      case "coffee": // steam rising slowly from the cup
+        fxAt.y += 0.2 * s;
+        spawnFx(particles, fxAt, STEAM, { speed: 0.12 * s, up: 0.45 * s, spread: 0.18 * s, life: 1.8, size: 0.08, gravity: 0.3, drag: 1.4 });
+        return;
+      case "dance": { // a beat pulse, the team in two alternating colors
+        const c = DANCE[i % DANCE.length]!;
+        if (ring) burstAt(fxAt, c, 1.5 * s, 450);
+        spawnFx(particles, fxAt, c, { speed: 1.0 * s, up: 0.8 * s, spread: 0.3 * s, life: 0.8, size: 0.06, gravity: -1.5, drag: 1.2 });
+        return;
+      }
+    }
+  }
+
+  /** Start every queued figure whose turn has come (called each frame and by trayReact). The due turns leave the
+   *  queue before any starts, so a figure that throws is reported once (frameFailed) and never stalls the rest, and
+   *  no turn ever starts twice. */
+  function drainReactions(t: number): void {
+    const due: ReactionStart[] = [];
+    let k = 0;
+    for (const r of reactQueue) if (r.at <= t) due.push(r); else reactQueue[k++] = r;
+    reactQueue.length = k;
+    let failed: unknown = null;
+    for (const r of due) {
+      try {
+        // a node whose figure is being rebuilt keeps its turn for REACT_RETRY_MS, then the broadcast lets it go
+        const first = r.first ?? r.at;
+        if (!startReaction(r, t) && t - first < REACT_RETRY_MS) {
+          reactQueue.push({ ...r, at: t + 50, first });
+          effectsUntil = Math.max(effectsUntil, t + 120); // keep frames coming until the retry is due
+        }
+      } catch (e) { failed ??= e; }
+    }
+    if (failed !== null) throw failed;
+  }
+
   /** Where a throw starting at stage px `px` begins in the world: along the view ray, a third of the way to the
    *  target (3D: from the viewer's side), or on a plane just above the target (2D). */
   function launchFrom(px: { x: number; y: number }, target: THREE.Vector3, out: THREE.Vector3): THREE.Vector3 {
@@ -1324,13 +1494,15 @@ export function mountVizScene(host: HTMLElement, tier: VizTierOpts, theme: VizTh
     bgTex.dispose();
     const env = worldEnv;
     if (!env) {
-      bgTex = backdrop(theme);
+      bgTex = backdrop(theme, bLook.backdrop); // P-VIZ.STYLEOPT1 (ADR-0688): the built-in Background, Stars and Drift
+      if (bLook.backdrop.drift && o.motion) { bgTex.repeat.setScalar(1 - 2 * DRIFT); bgTex.offset.setScalar(DRIFT); } // a window that pans (driftBackdrop)
       worldFog = null;
       scene.fog = null;
-      edgeFx.setPalette(null, null);
+      edgeFx.setPalette(null, bLook.accent ? new THREE.Color(bLook.accent) : null); // the fiber's light takes the Accent
       edgeFx.setTokens(null);
     } else {
-      bgTex = worldSky((c, width, height) => env.paintSky(c, width, height));
+      bgTex = worldSky((c, width, height) => env.paintSky(c, width, height), env.light);
+      setWorldRim(env.light); // P-WORLDS.POLISH1 (ADR-0707): the casts' rim follows the sky
       worldFog = env.fog.density > 0 ? new THREE.FogExp2(env.fog.color, env.fog.density) : null;
       scene.fog = mode === "3d" ? worldFog : null; // the flat map's camera sits 60 units up: fog would wash it out
       const e = env.edges;
@@ -1340,6 +1512,9 @@ export function mountVizScene(host: HTMLElement, tier: VizTierOpts, theme: VizTh
       chargeWorld.set(env.chargeColor);
     }
     scene.background = bgTex;
+    // P-WORLDS.POLISH1 (ADR-0707): exposure follows the drawn sky, not the app theme: a light world is brought down a
+    // touch (its whites stay white without swallowing the stages), a dark one keeps the dark theme's lift.
+    renderer.toneMappingExposure = env ? (env.light ? 0.9 : 1.1) : theme.light ? 1.0 : 1.1; // the lights follow per frame
     // P-VIZ.NOFLASH1: an undrawn canvas shows the sky's base color (the fog's, as sceneTheme picks it), not the last world's
     const base = env ? env.fog.color : theme.bg;
     canvas.style.backgroundColor = base;
@@ -1360,10 +1535,52 @@ export function mountVizScene(host: HTMLElement, tier: VizTierOpts, theme: VizTh
   function edgeColors(ed: EdgeObj): void {
     const env = activeWorld ? worldEnv : null;
     if (env) { ed.color.set(env.edges.colorA); ed.colorTo.set(env.edges.colorB); return; }
+    if (!activeWorld && bLook.accent && bLook.cyan) { ed.color.set(bLook.accent); ed.colorTo.set(ed.ring ? bLook.accent : bLook.cyan); return; } // P-VIZ.STYLEOPT1: the Accent pair
     if (ed.ring) { const hub = nodes.get(ed.from); if (hub) ed.color.set(PERSONAS[hub.persona].color); ed.colorTo.copy(ed.color); return; }
     const a = nodes.get(ed.from), b = nodes.get(ed.to);
     if (a) ed.color.copy(a.base);
     if (b) ed.colorTo.copy(b.base);
+  }
+
+  // ------------------------------------------------------------------ P-VIZ.STYLEOPT1 (ADR-0688): the built-in look
+  let grid: THREE.GridHelper | null = null;
+
+  /** The Professional floor grid: built on first use just under the lowest floor, 3D only, never under a world. It
+   *  lives in the scene, so destroy() frees it with everything else. */
+  function placeGrid(): void {
+    if (activeWorld || style !== "professional" || !bLook.grid || mode !== "3d") { if (grid) grid.visible = false; return; }
+    if (!grid) {
+      const ink = theme.light ? 0x3a4150 : 0xc8d2e6;
+      grid = new THREE.GridHelper(GRID_SIZE, Math.round(GRID_SIZE / CUBE), ink, ink);
+      const m = grid.material as THREE.LineBasicMaterial;
+      m.transparent = true; m.opacity = theme.light ? 0.22 : 0.16; m.depthWrite = false; m.toneMapped = false;
+      scene.add(grid);
+    }
+    let y = Infinity;
+    for (const n of nodes.values()) y = Math.min(y, n.cur.y + FLOOR_Y * n.size);
+    grid.position.y = (Number.isFinite(y) ? y : FLOOR_Y) - 0.01;
+    grid.visible = true;
+  }
+
+  /** Draw with `bLook`: the lights' tint, the floor colors, the name tags and the grid, and (`repaint`: the backdrop or
+   *  the accent changed) the backdrop and the edges. A world keeps the neutral lights and its own sky. */
+  function applyBuiltinLook(repaint: boolean): void {
+    const l = activeWorld ? DEFAULT_LOOK.light : bLook.light;
+    hemi.color.set(l.sky); hemi.groundColor.set(l.ground); sun.color.set(l.sun); rimLight.color.set(l.rim);
+    for (const obj of nodes.values()) {
+      if (obj.d3?.plateMat) floorColor(obj, obj.d3.office, obj.d3.plateMat.color);
+      paintLabel(obj, obj.labelRaw);
+    }
+    if (repaint && !activeWorld) paintWorldLook();
+    placeGrid();
+    kick();
+  }
+
+  /** Backdrop drift pans the backdrop's window slowly (a texture offset; nothing is repainted). */
+  function driftBackdrop(t: number): void {
+    if (activeWorld || !bLook.backdrop.drift || !o.motion) return;
+    const s = t / 1000;
+    bgTex.offset.set(DRIFT * (1 + Math.sin(s * 0.11)), DRIFT * (1 + Math.cos(s * 0.07)));
   }
 
   /** Start the world's storm over the nodes (its own effect; the figures are hit along the front separately). */
@@ -1443,6 +1660,7 @@ export function mountVizScene(host: HTMLElement, tier: VizTierOpts, theme: VizTh
     else if (st === "killed") level = 0.18;
     else if (st === "idle") level = 0.6;
     else level = 0.85 + 1.1 * obj.power;
+    if (t < obj.fx.cueUntil && !flicker) { tmpColor.copy(obj.fx.cue); level = 1.8; } // P-VIZ.TRAY2: a reaction under reduced motion (never over a failure)
     if (t < obj.fx.colorUntil) { tmpColor.copy(WHITE); level = 2; }
     const slot = obj.d3 ?? obj.d2;
     if (slot) {
@@ -1877,12 +2095,14 @@ export function mountVizScene(host: HTMLElement, tier: VizTierOpts, theme: VizTh
     busyCam = false;
     if ((auto || shot || flight) && !interacting && nodes.size) { driveCamera(t, dt); busyCam = !rig.settled || !!flight; }
     controls.update();
+    if (reactQueue.length) drainReactions(t); // P-VIZ.TRAY2: the figures whose turn has come start before they update
     busyNodes = false;
     for (const n of nodes.values()) {
       updateNode(n, t, dt);
       if (n.status === "active" || t < n.fx.failUntil) busyNodes = true;
     }
     updateFlow(t, dt);
+    driftBackdrop(t); // P-VIZ.STYLEOPT1 (ADR-0688)
     const throwLive = throwFx.update(t, dt); // before the sparks, so an impact's sparks move this frame
     const fxLive = updateFx(dt);
     const boltLive = updateBolts(t);
@@ -1984,7 +2204,7 @@ export function mountVizScene(host: HTMLElement, tier: VizTierOpts, theme: VizTh
         ed.intensity = e.intensity; ed.frozen = e.frozen; ed.dead = e.dead;
         ed.color.copy(nodes.get(e.from)!.base);
         ed.colorTo.copy(nodes.get(e.to)!.base);
-        if (activeWorld) edgeColors(ed); // P-WORLDS.1: the world's two edge colors
+        if (activeWorld || bLook.accent) edgeColors(ed); // P-WORLDS.1: the world's two edge colors (P-VIZ.STYLEOPT1: or the Accent pair)
         ed.conduit.set(ed.intensity, ed.frozen, ed.dead, ed.color, ed.colorTo);
       }
       // Main's own tokens swirl around the hub.
@@ -1996,10 +2216,11 @@ export function mountVizScene(host: HTMLElement, tier: VizTierOpts, theme: VizTh
         ring.frozen = hub.status === "paused";
         ring.dead = false;
         ring.color.set(PERSONAS[hub.persona].color);
-        if (activeWorld) { edgeColors(ring); ring.conduit.set(ring.intensity, ring.frozen, ring.dead, ring.color, ring.colorTo); }
+        if (activeWorld || bLook.accent) { edgeColors(ring); ring.conduit.set(ring.intensity, ring.frozen, ring.dead, ring.color, ring.colorTo); }
         else ring.conduit.set(ring.intensity, ring.frozen, ring.dead, ring.color, ring.color);
       }
       for (const ed of [...edges.values()]) if (!want.has(ed.key)) dropEdge(ed);
+      if (grid?.visible) placeGrid(); // P-VIZ.STYLEOPT1: under the lowest floor as nodes come and go
       const prev = focusId;
       focusId = directorStep(director, list.map((n) => ({ id: n.id, activity: n.glow })), performance.now());
       if (focusId !== prev && auto) rig.settled = false;
@@ -2022,6 +2243,7 @@ export function mountVizScene(host: HTMLElement, tier: VizTierOpts, theme: VizTh
       edgeFx.setFlat(mode === "2d");
       throwFx.setFlat(mode === "2d");
       if (activeWorld) { rebuildAmbient(); scene.fog = mode === "3d" ? worldFog : null; } // P-WORLDS.1: the ambient layer is built for the mode; fog in 3D only
+      placeGrid(); // P-VIZ.STYLEOPT1: the floor grid is a 3D floor
       fit();
     },
     setStyle(next, w = null) {
@@ -2042,7 +2264,19 @@ export function mountVizScene(host: HTMLElement, tier: VizTierOpts, theme: VizTh
         else applyWorldLook(); // P-WORLDS.FX1 (ADR-0652): new options re-resolve environmentFor (sky, fog, edges, charge)
       }
       for (const obj of nodes.values()) { drop3d(obj); drop2d(obj); ensureParts(obj); }
-      kick();
+      applyBuiltinLook(false); // P-VIZ.STYLEOPT1: the lights, name tags and grid follow the style (or the world)
+    },
+    setBuiltinLook(look) {
+      const prev = bLook;
+      bLook = look;
+      applyBuiltinLook(prev.accent !== look.accent || JSON.stringify(prev.backdrop) !== JSON.stringify(look.backdrop));
+    },
+    builtinInfo() {
+      if (activeWorld) return null;
+      return {
+        style, background: bLook.backdrop.background, stars: theme.light ? 0 : bLook.backdrop.stars, drift: bLook.backdrop.drift && o.motion,
+        grid: !!grid?.visible, labels: bLook.labels, lighting: bLook.lighting, accent: bLook.accent, plate: bLook.plate, desk: bLook.desk, particles: o.particles,
+      };
     },
     fit,
     setAuto(on) {
@@ -2193,9 +2427,7 @@ export function mountVizScene(host: HTMLElement, tier: VizTierOpts, theme: VizTh
       if (!nodes.size) return;
       clock.now = performance.now();
       // The front sweeps left to right across the screen: the camera's right vector, on the ground.
-      stormDir.set(1, 0, 0).applyQuaternion(camera.quaternion).setY(0);
-      if (stormDir.lengthSq() < 1e-6) stormDir.set(1, 0, 0);
-      stormDir.normalize();
+      sweepDir(stormDir);
       const hits = stormSchedule([...nodes.values()].map((n) => ({ id: n.id, x: n.cur.x, z: n.cur.z })), stormDir);
       if (!o.motion) { // reduced motion: no sky, no strikes, no papers; every figure hit at once
         for (const h of hits) {
@@ -2220,6 +2452,34 @@ export function mountVizScene(host: HTMLElement, tier: VizTierOpts, theme: VizTh
       const until = throwFx.storm(style, hits, stormDir, stormCenter, sceneRadius(), clock.now);
       effectsUntil = Math.max(effectsUntil, until + REACT_MS);
       kick();
+    },
+    trayReact(kind, elapsed = 0) {
+      // P-WORLDS.1's rule for throws, for reactions: a figure only hears what the tray offers for this style
+      const look = trayReactionOf(trayReactionsFor(activeWorld?.def ?? null), kind);
+      if (stopped || !look || !nodes.size) return false;
+      clock.now = performance.now(); // the loop may have been parked: the stagger starts now, on the rAF timeline
+      const cues = reactionSchedule(look.base, [...nodes.values()].map((n) => ({ id: n.id, x: n.cur.x, z: n.cur.z })), sweepDir(stormDir), o.motion);
+      // a broadcast handed over `elapsed` ms in (a remount): figures whose part is over are left out, the rest start
+      // on their turn, or now when it has passed
+      const len = reactionFx(o.tier, o.motion).figure ? TRAY_REACTION_MS[look.base] : TRAY_REACTION_CUE_MS;
+      const since = Number.isFinite(elapsed) ? Math.max(0, elapsed) : 0;
+      let last = -1;
+      cues.forEach((c, i) => {
+        if (c.at + len <= since) return;
+        const at = clock.now + Math.max(0, c.at - since);
+        reactQueue.push({ id: c.id, kind: look.kind, base: look.base, at, i });
+        last = Math.max(last, at);
+      });
+      if (last < 0) return false;
+      drainReactions(clock.now); // the first figure (every figure under reduced motion) starts at once
+      effectsUntil = Math.max(effectsUntil, last + 50);
+      kick();
+      return true;
+    },
+    trayReactions() {
+      const now = performance.now(), out: Record<string, { kind: string; startedAt: number; playing: boolean }> = {};
+      for (const [id, r] of reacting) if (nodes.has(id)) out[id] = { kind: r.kind, startedAt: r.at, playing: now < r.until };
+      return out;
     },
     nodeAt(x, y) {
       const hit = hitAt(x, y);
@@ -2259,6 +2519,9 @@ export function mountVizScene(host: HTMLElement, tier: VizTierOpts, theme: VizTh
         post: !!composer && mode === "3d" && !postOff, bloom: !!bloom?.enabled, bloomStrength: bloom?.enabled ? bloom.strength : 0, lightTheme: theme.light,
         ssao: !!ssao?.enabled, dof: !!bokeh && !dofOff, dofActive: !!bokeh?.enabled, contactShadows: shadows,
         particles: o.particles, fps: o.fps, governor: governor.stats(),
+        exposure: renderer.toneMappingExposure, keyLight: sun.intensity,
+        sky: { width: (bgTex.image as HTMLCanvasElement).width, height: (bgTex.image as HTMLCanvasElement).height },
+        lightSky: worldEnv ? worldEnv.light : null,
       };
     },
     destroy() {
@@ -2302,6 +2565,7 @@ export function mountVizScene(host: HTMLElement, tier: VizTierOpts, theme: VizTh
       if (ssao) { ssao.dispose(); ssao.ssaoMaterial.dispose(); ssao.noiseTexture.dispose(); }
       bokeh?.dispose();
       outputPass?.dispose();
+      sanitize?.dispose();
       contactMat?.dispose();
       contactTex?.dispose();
       composer?.dispose();
@@ -2313,6 +2577,30 @@ export function mountVizScene(host: HTMLElement, tier: VizTierOpts, theme: VizTh
 }
 
 // ------------------------------------------------------------------------------------------ helpers
+
+/** P-VIZ.FLASH1 (ADR-0687): the brightest HDR value kept. Far above the bloom threshold (0.93) and what ACES maps
+ *  to near white, so nothing visible changes; it only keeps a sum of additive glows from overflowing to Inf. */
+export const HDR_SANITIZE_MAX = 256;
+
+/** P-VIZ.FLASH1 (ADR-0687): NaN and Inf pixels become black, every other channel is clamped to [0, HDR_SANITIZE_MAX]
+ *  (the ADR-0652 safeRgb rule, applied once to the whole scene target instead of per material, because blending
+ *  overflow happens after every material's own clamp). */
+export const HDR_SANITIZE_SHADER = {
+  name: "LucidHdrSanitize",
+  uniforms: { tDiffuse: { value: null as THREE.Texture | null } },
+  vertexShader: /* glsl */ `
+varying vec2 vUv;
+void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+  fragmentShader: /* glsl */ `
+uniform sampler2D tDiffuse;
+varying vec2 vUv;
+void main() {
+  vec4 c = texture2D(tDiffuse, vUv);
+  vec3 rgb = (any(isnan(c.rgb)) || any(isinf(c.rgb))) ? vec3(0.0) : clamp(c.rgb, 0.0, ${HDR_SANITIZE_MAX.toFixed(1)});
+  float a = (isnan(c.a) || isinf(c.a)) ? 1.0 : clamp(c.a, 0.0, 1.0);
+  gl_FragColor = vec4(rgb, a);
+}`,
+};
 
 /** P-VIZ.GPU1 (ADR-0651): a pass that draws nothing and runs `fn` at its place in the chain (hide what an override
  *  render must not see before SSAO or the DOF depth, and put it back after). */
@@ -2380,31 +2668,61 @@ function roundRect(c: CanvasRenderingContext2D, x: number, y: number, w: number,
   c.closePath();
 }
 
-/** The scene's own backdrop (so a recording looks like the live view): the orbit's nebula, as a texture. */
-function backdrop(theme: VizTheme): THREE.CanvasTexture {
+/** The scene's own backdrop (so a recording looks like the live view), as a texture: the orbit's nebula by default;
+ *  P-VIZ.STYLEOPT1 (ADR-0688): the built-in Background's gradient, aurora bands, glows (the theme's accent pair) and
+ *  vignette over the theme's base color (builtinTheme already resolved it), and its stars on a dark backdrop. */
+function backdrop(theme: VizTheme, look: BackdropLook): THREE.CanvasTexture {
   const cv = document.createElement("canvas");
   cv.width = 1024; cv.height = 640;
+  const W = cv.width, H = cv.height;
   const c = cv.getContext("2d");
   if (c) {
     c.fillStyle = theme.bg;
-    c.fillRect(0, 0, cv.width, cv.height);
+    c.fillRect(0, 0, W, H);
+    if (look.gradient.length > 1) {
+      const g = c.createLinearGradient(0, 0, 0, H);
+      look.gradient.forEach((s, i) => g.addColorStop(i / (look.gradient.length - 1), s));
+      c.fillStyle = g;
+      c.fillRect(0, 0, W, H);
+    }
+    // aurora: soft wavy curtains across the upper sky, 16 px columns, each a vertical fade in and out
+    look.bands.forEach((color, i) => {
+      for (let x = 0; x < W; x += 16) {
+        const mid = H * (0.2 + 0.11 * i) + Math.sin((x / W) * Math.PI * 2 * (1 + i * 0.6) + i * 1.7) * H * 0.07;
+        const g = c.createLinearGradient(0, mid - 90, 0, mid + 60);
+        g.addColorStop(0, hexA(color, 0));
+        g.addColorStop(0.55, hexA(color, 0.26 - i * 0.05));
+        g.addColorStop(1, hexA(color, 0));
+        c.fillStyle = g;
+        c.fillRect(x, mid - 90, 16, 150);
+      }
+    });
     const glow = (x: number, y: number, r: number, color: string, a: number): void => {
       const g = c.createRadialGradient(x, y, 0, x, y, r);
       g.addColorStop(0, hexA(color, a));
       g.addColorStop(1, hexA(color, 0));
       c.fillStyle = g;
-      c.fillRect(0, 0, cv.width, cv.height);
+      c.fillRect(0, 0, W, H);
     };
-    const k = theme.light ? 0.5 : 1;
-    glow(512, 300, 520, theme.accent, 0.16 * k);
-    glow(180, 540, 420, theme.cyan, 0.08 * k);
-    glow(860, 90, 380, theme.accent, 0.07 * k);
-    if (!theme.light) { // a faint star field
+    const k = (theme.light ? 0.5 : 1) * look.glows;
+    if (k > 0) {
+      glow(512, 300, 520, theme.accent, 0.16 * k);
+      glow(180, 540, 420, theme.cyan, 0.08 * k);
+      glow(860, 90, 380, theme.accent, 0.07 * k);
+    }
+    if (look.vignette) {
+      const g = c.createRadialGradient(W / 2, H * 0.45, H * 0.2, W / 2, H * 0.45, W * 0.7);
+      g.addColorStop(0, theme.light ? "rgba(255,255,255,0.35)" : "rgba(255,255,255,0.05)");
+      g.addColorStop(1, theme.light ? "rgba(0,0,0,0.08)" : "rgba(0,0,0,0.22)");
+      c.fillStyle = g;
+      c.fillRect(0, 0, W, H);
+    }
+    if (!theme.light) { // a faint star field (a fixed seed, so a repaint never reshuffles it)
       let seed = 7;
       const rnd = (): number => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
-      for (let i = 0; i < 140; i++) {
+      for (let i = 0; i < look.stars; i++) {
         c.fillStyle = `rgba(255,255,255,${0.08 + rnd() * 0.25})`;
-        c.fillRect(rnd() * cv.width, rnd() * cv.height, 1.2, 1.2);
+        c.fillRect(rnd() * W, rnd() * H * look.starTop, 1.2, 1.2);
       }
     }
   }
@@ -2413,16 +2731,46 @@ function backdrop(theme: VizTheme): THREE.CanvasTexture {
   return tex;
 }
 
-/** P-WORLDS.1 (ADR-0648): a world's sky, painted by the world into the backdrop's canvas (no stars, no nebula). */
-function worldSky(paint: (ctx: CanvasRenderingContext2D, width: number, height: number) => void): THREE.CanvasTexture {
+/** P-WORLDS.1 (ADR-0648): a world's sky, painted by the world into the backdrop's canvas (no stars, no nebula).
+ *  P-WORLDS.POLISH1 (ADR-0707): every world's sky is finished the same way after the world paints it: half again the
+ *  old resolution (it is stretched over the whole view, so 1024 px went soft on a wide window), a soft vignette that
+ *  draws the eye to the stage (lighter on a light sky), and one pass of triangular dither so 8-bit gradients never
+ *  band. Painted once per world or option change, never per frame. */
+function worldSky(paint: (ctx: CanvasRenderingContext2D, width: number, height: number) => void, light: boolean): THREE.CanvasTexture {
   const cv = document.createElement("canvas");
-  cv.width = 1024; cv.height = 640;
-  const c = cv.getContext("2d");
-  if (c) paint(c, cv.width, cv.height);
+  cv.width = SKY_W; cv.height = SKY_H;
+  const W = cv.width, H = cv.height;
+  const c = cv.getContext("2d", { willReadFrequently: true });
+  if (c) {
+    paint(c, W, H);
+    c.save();
+    c.setTransform(1, 0, 0, 1, 0, 0);
+    c.globalAlpha = 1;
+    c.globalCompositeOperation = "source-over";
+    const g = c.createRadialGradient(W / 2, H * 0.48, H * 0.25, W / 2, H * 0.48, W * 0.72);
+    g.addColorStop(0, "rgba(0,0,0,0)");
+    g.addColorStop(1, light ? "rgba(20,24,40,0.12)" : "rgba(0,0,0,0.3)");
+    c.fillStyle = g;
+    c.fillRect(0, 0, W, H);
+    c.restore();
+    const img = c.getImageData(0, 0, W, H);
+    const px = img.data;
+    let s = 0x2545f491;
+    for (let i = 0; i < px.length; i += 4) {
+      // two uniform draws summed: a triangular +-1 LSB offset, the same on r, g and b so it never tints
+      s ^= s << 13; s ^= s >>> 17; s ^= s << 5;
+      const n = (((s >>> 0) & 255) + ((s >>> 8) & 255)) / 255 - 1;
+      px[i] = px[i]! + n; px[i + 1] = px[i + 1]! + n; px[i + 2] = px[i + 2]! + n; // a Uint8ClampedArray rounds and clamps
+    }
+    c.putImageData(img, 0, 0);
+  }
   const tex = new THREE.CanvasTexture(cv);
   tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
   return tex;
 }
+
+const SKY_W = 1536, SKY_H = 960;
 
 function hexA(hex: string, a: number): string {
   const n = parseInt(hex.replace("#", ""), 16);

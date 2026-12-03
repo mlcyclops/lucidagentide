@@ -144,16 +144,21 @@ import type { PerCallModelSetting, PerCallModelView } from "../per_call_model.ts
 export interface ResultWindowView { setting: ResultWindowSetting; model: string; contextTokens: number | null; window: ResultWindow | null }
 import type { AskExtrasView, AskReplyView, AskTurnView } from "./ask_lucid_panel.ts"; // P-ASKLUCID.1 (ADR-0581): types only
 import { pathFileName, type ImageModelsView } from "./ask_image_card.ts"; // P-ASKLUCID.9 (ADR-0600): pure
-/** P-BUDDY.1 (ADR-0667): the floating Agent buddy. `main` rides the main composer, `lane` a Fleet lane card. */
-export type BuddySurface = "main" | "lane";
-/** One recommendation: a one-line `title` (<= 80 chars) and a `prompt` (<= 600 chars) a parallel agent could run. */
-export interface BuddyIdea { id: string; title: string; prompt: string }
-/** POST /api/buddy/suggest's answer. `doing` (<= 140 chars) says what the agent is doing now; at most 3 `ideas`.
- *  `withheld` = the agent's recent work failed the security scan, so no model was called. */
-export interface BuddyReply { ok: boolean; error?: string; model?: string; doing: string; ideas: BuddyIdea[]; withheld: boolean }
+import type { BuddyReply, BuddySurface } from "../agent_buddy_service.ts";
+import type { TalkReply, TalkRequest } from "../agent_talk_service.ts"; // P-WORLDS.TALK1 (ADR-0708)
+import type { KgDraft, KgwCommitView, KgwReply, KgwTargets } from "../kgw_draft.ts"; // KG4 (ADR-0710): types only
+import type { KgwAsset, KgwAssetKind } from "../kgw_assets.ts"; // KG5/KG7: types only
+// KG11 (ADR-0716): the groom wire shapes, defined once in the engine module and re-exported here (imported, never
+// mirrored, so they cannot drift).
+import type { KgwGroomCommitView, KgwGroomProposals, KgwGroomStart, KgwGroomStatusView } from "../kgw_groom.ts";
+export type { KgwGroomCommitView, KgwGroomDepth, KgwGroomFact, KgwGroomLink, KgwGroomPage, KgwGroomProposals, KgwGroomSource, KgwGroomStart, KgwGroomStatusView } from "../kgw_groom.ts";
+import type { SystemLevel } from "../system_profile.ts"; // KG5: types only
+/** KG5: GET /api/kgw/system, the /api/system verdict without the process list. */
+export interface KgwSystemView { level: SystemLevel; cpuBusyPct: number | null; memFreeMB: number }
 /** P-ASKLUCID.9 (ADR-0600): POST /api/image/edit's answer. `path` is the saved file under ~/.omp/ask-lucid/images. */
 export type ImageEditView = { ok: true; path: string; mimeType: string; model: string; provider: string } | { ok: false; error: string };
 import type { NativePickResult } from "../native_dialog.ts"; // P-FS.2 (ADR-0265): backend-opened OS folder dialog
+import type { AuthView, RenewReply, TokenRecord } from "../market_token.ts"; // P-MARKET.AUTH2 (ADR-0684): types only
 import type { DeviceStatus } from "../kg_device_unlock.ts"; // P-KGBIO.1 (ADR-0454): Windows Hello / Touch ID unlock
 import type { RestoredTurn } from "../session_steps.ts"; // P-RESUME.1 (ADR-0171): restored agent activity
 import type { SessionLive } from "../session_owner.ts"; // P-SWITCH.2 (ADR-0404): where a listed session is live
@@ -229,16 +234,7 @@ export interface MemorySnapshot {
   aiLoc: AiLocSummary | null; // P-LOC.2 (ADR-0031): AI-authored lines per model/repo/identity
 }
 
-// P-LOC.2 (ADR-0031): AI-LOC attribution roll-up surfaced in the Memory tab.
-export interface AiLocModel { model: string; added: number; removed: number; edits: number }
-export interface AiLocRow { model: string; repo: string; identity: string; identitySource: string; edits: number; added: number; removed: number }
-export interface AiLocSummary {
-  totals: { added: number; removed: number; edits: number; models: number; repos: number };
-  byModel: AiLocModel[];
-  rows: AiLocRow[];
-  identities: string[];
-  generatedAt: string;
-}
+import type { AiLocSummary } from "../../tools/memory_data.ts";
 
 // P10.3: a live rate-limit reading probed from an API-key provider's response headers.
 export interface ProbedLimit { provider: string; label: string; used: number; remaining: number; limit: number; resetsAt: number | null }
@@ -553,7 +549,18 @@ export interface EvalReportResult { kind: string; id: string; rel: string | null
 export interface ModeOption { id: string; name: string; description?: string }
 export interface ModeState { available: ModeOption[]; current: string; ui?: "agent" | "creator" | "ask" | "plan"; permissionMode?: "auto" | "ask" }
 export interface OmpCommand { name: string; description?: string; hint?: string }
-export interface SessionInfo { id: string; title: string; model: string; updatedAt: number; turns: number; kind?: "chat" | "kg-ingest"; live?: SessionLive; spoke?: string; archived?: true }
+export interface SessionInfo { id: string; title: string; model: string; updatedAt: number; turns: number; kind?: "chat" | "kg-ingest"; live?: SessionLive; spoke?: string; archived?: true; imported?: true }
+/** P-SESSXFER.1 (ADR-0682): mirrors desktop/session_transfer.ts and session_transfer_routes.ts. */
+export interface HistoryTransferInfo { project: string; sessions: number; lanes: { id: string; name: string; sessions: number }[] }
+export type HistoryExportScope = { kind: "project" } | { kind: "lane"; laneId: string } | { kind: "sessions"; ids: string[] };
+export interface HistoryExportView {
+  ok: boolean; error?: string; stage: string; file?: string; filename?: string; payloadSha256?: string; exported: number; blocked: number;
+  report: { id: string; title: string; status: "exported" | "blocked" | "skipped"; reason?: string }[];
+}
+export interface HistoryImportView {
+  ok: boolean; error?: string; stage: string; imported: string[]; skipped: string[]; conflicts: string[];
+  blocked: { id: string; reason: string }[]; failed: { id: string; reason: string }[]; project?: string; marking?: string; createdAt?: string;
+}
 // P-KG-INGEST.1b (ADR-0076): chats, with throwaway extraction sessions split into a collapsible group.
 // P-SESS-SEARCH.1 (ADR-0515): `hiddenSpokes` = spoke sessions held back while the Spokes toggle is off.
 // P-SESS-ARCHIVE.1 (ADR-0517): `archived` = this workspace's archived chats (the Archived group's count).
@@ -613,7 +620,8 @@ export interface KbIngestStartView { ok: boolean; jobId?: string; kgId?: string;
 export interface KbIngestJobView {
   jobId: string; state: "running" | "done" | "failed" | "cancelled"; kgId: string; kgName: string;
   documents: number; totalDocuments: number; pagesCompiled: number; pagesQuarantined: number; documentsQuarantined: number; errored: number;
-  startedAt: number; updatedAt: number; result?: KbBatchResultView; error?: string;
+  // the finished job's counts (desktop/kb_ingest_job.ts KbIngestJobResult): no ok or error, a failure is `state`
+  startedAt: number; updatedAt: number; result?: Omit<KbBatchResultView, "ok" | "error">; error?: string;
 }
 // P-KGPACK.4 (ADR-0205): .lkgpack pack author (export) + gated import.
 export interface KbPackExportView { ok: boolean; error?: string; path?: string; signed?: boolean; pages?: number }
@@ -736,7 +744,7 @@ export interface GraphFact { id: string; entity_id: string; statement: string; s
 export interface PersonalGraphData { nodes: GraphNode[]; edges: GraphEdge[]; facts: GraphFact[] }
 /** P-KG-CODE.1: the workspace code graph (file → import edges) + ingest status. Nodes/edges reuse the graph shapes. */
 export interface CodeGraphView { level: "file" | "symbol"; ingested: boolean; root: string; fileCount: number; symbolCount: number; edgeCount: number; updatedAt: number; nodes: GraphNode[]; edges: GraphEdge[] }
-export interface PersonalImportResult { ok: boolean; error?: string; vendor?: "openai" | "anthropic" | "gemini"; conversations?: number; messages?: number; learned?: number; blocked?: number; skipped?: number; extractor?: "heuristic" | "model"; cancelled?: boolean }
+export interface PersonalImportResult { ok: boolean; error?: string; vendor?: "openai" | "anthropic" | "gemini" | "grok"; conversations?: number; messages?: number; learned?: number; blocked?: number; skipped?: number; extractor?: "heuristic" | "model"; cancelled?: boolean }
 // P-KG-INGEST.1 (ADR-0076): the background import job - start returns a jobId; status is polled for a live countdown.
 /** Options for the native folder dialog (P-KG-INGEST.5, ADR-0264). */
 export interface PickFolderOpts { title?: string; defaultPath?: string; buttonLabel?: string }
@@ -748,7 +756,7 @@ export interface PersonalImportJob {
   cancelRequestedAt?: number; // P-KG-INGEST.5: Stop pressed, run unwinding
   result?: PersonalImportResult; error?: string;
 }
-export interface PersonalImportEstimate { ok: boolean; error?: string; vendor?: "openai" | "anthropic" | "gemini"; conversations?: number; userMessages?: number; userChars?: number }
+export interface PersonalImportEstimate { ok: boolean; error?: string; vendor?: "openai" | "anthropic" | "gemini" | "grok"; conversations?: number; userMessages?: number; userChars?: number }
 // P-IDE.5 (ADR-0036): gated read/write for the in-app editor.
 export interface EditorReadResult { ok: boolean; error?: string; path?: string; content?: string; mtime?: number; sha256?: string }
 export interface EditorSaveResult { ok: boolean; error?: string; blocked?: boolean; conflict?: boolean; reason?: string; path?: string; mtime?: number; sha256?: string; currentSha?: string }
@@ -842,6 +850,8 @@ export interface ProfileSettings {
   // P-THEME.1: the chosen app theme id, or "" when never chosen (then the OS light/dark preference
   // decides). An opaque string on purpose: theme.ts's THEMES registry is the only place ids are defined.
   theme?: string;
+  // P-WHATSNEW.1 (ADR-0686): the version whose What's new notes were seen; null = never recorded.
+  whatsNewSeen?: string | null;
 }
 export interface ManagedPolicy {
   managed: boolean; orgName: string;
@@ -856,7 +866,8 @@ export interface ManagedPolicy {
 // P-COLLAB.3 (ADR-0192): the live-share surface. `CollabParticipantView` mirrors the host's roster entry;
 // `CollabShareStatus` is what the Share panel polls; `CollabRelay` is the authorized relay (null = none).
 export interface CollabParticipantView { peerId: number; name: string; role: "host" | "guest"; access: "view" | "edit" }
-export interface CollabRelay { wsBase: string; httpBase: string; label: string; source: "self-hosted" | "public" | "embedded"; pwaBase?: string; gated?: boolean }
+/** `source` "lucid" (P-SHARE.RELAY1, ADR-0700): the first-party hosted relay, run by TechLead 187 LLC on Google Cloud. */
+export interface CollabRelay { wsBase: string; httpBase: string; label: string; source: "lucid" | "self-hosted" | "public" | "embedded"; pwaBase?: string; gated?: boolean }
 /** P-COLLAB.7: the embedded-relay ("be the relay") status the toggle polls. `managed.locked` disables the
  *  control (+ "Managed by <org>"); `managed.allowServe:false` means the org forbids hosting a relay. */
 /** P-COLLAB.14: a bindable address the "be the relay" toggle can offer (loopback / LAN / VPN). */
@@ -932,11 +943,11 @@ export interface LucidBridge {
   securityDismissAll(): Promise<{ dismissed: number } | null>;
   /** P-SECACK.1 (ADR-0170): mark DB-backed security rows reviewed (GUI ack ledger; releases nothing). */
   securityAck(input: { ids?: string[]; findings?: boolean }): Promise<{ acked: number; findingsSeen: number | null } | null>;
-  /** P-BRIEF.3 (ADR-0072) / P-REPORT.1 (ADR-0116): the Engineering Update from the repo's own logs,
-   *  optionally tailored to a role and persisted (save) so the Reports panel lists it.
-   *  P-REPORT.9 (ADR-0162): pass `repos` to also aggregate recent commits + PRs across the selected repos
-   *  (fetched read-only) into a Cross-repo activity annex; that path POSTs. `window` = commits per branch. */
-  engineeringBrief(role?: string, save?: boolean, repos?: ReportRepoSelection[], window?: number): Promise<{ brief: string; scriptText: string; counts: Record<string, number>; role: string; savedRel: string | null } | null>;
+  /** P-BRIEF.3 (ADR-0072) / P-REPORT.1 (ADR-0116): the Engineering Update, optionally tailored to a role and
+   *  persisted (save) so the Reports panel lists it. P-REPORT.9 (ADR-0162): `repos` adds a Cross-repo activity
+   *  annex (fetched read-only); that path POSTs. P-REPORTS.FIT1 (ADR-0701): the brief is about the selected
+   *  repos (none: the current workspace) over `sinceDays`, 7, 14 or 30 days. */
+  engineeringBrief(role?: string, save?: boolean, repos?: ReportRepoSelection[], sinceDays?: number): Promise<{ brief: string; scriptText: string; counts: Record<string, number>; role: string; savedRel: string | null } | null>;
   /** P-REPORT.9: the candidate repos for a report (workspace ∪ recents ∪ report-only tracked) + gh-auth state. */
   reportRepos(): Promise<{ repos: ReportRepo[]; ghAuth: boolean } | null>;
   /** P-REPORT.9: add a report-target repo by local path or clone URL (does NOT change the active workspace). */
@@ -977,6 +988,9 @@ export interface LucidBridge {
   askLucidWarm(): Promise<unknown>;
   /** P-BUDDY.1 (ADR-0667): a buddy's short read of what its agent is doing, with up to 3 next-step ideas. Null = no answer. */
   buddySuggest(req: { surface: BuddySurface; laneId?: string; purpose?: "app" | "docs" | "analysis" | "other" | null }): Promise<BuddyReply | null>;
+  /** P-WORLDS.TALK1 (ADR-0708): ask the agent the user clicked in Agent World about its work. An unreachable engine
+   *  comes back as a refusal (`ok: false`), never null. */
+  agentTalk(req: TalkRequest): Promise<TalkReply>;
   /** P-ASKLUCID.9 (ADR-0600): the image models the engine's keys make usable, best first (or why none may be). */
   imageModels(): Promise<ImageModelsView | null>;
   /** P-ASKLUCID.9: edit one image the user attached, after they confirmed the card. Null = no answer. */
@@ -1356,6 +1370,36 @@ export interface LucidBridge {
   kbPackImport(input: { path: string }): Promise<KbPackImportView | null>;
   // P-KGMARKET.4 (ADR-0206): download a signed .lkgpack.zip URL and install it through the gate (read-only).
   kbPackInstallFromUrl(url: string): Promise<KbPackImportView | null>;
+  // KG4 (ADR-0710): the crafting table. targets = every KG with its page count (null = not known) and the active id;
+  // draft = new idea pages for the goal (typed, plus staged attachment ids), nothing stored; refine = the draft
+  // reshaped by the user's instruction; commit = the clean pages stored untrusted (slug -> page_id). A missing kgId
+  // means the active KG; a read-only KG is refused. A refusal carries the engine's reason.
+  kgwTargets(): Promise<KgwTargets | null>;
+  kgwDraft(input: { kgId?: string; goal: string; attachments?: string[] }): Promise<KgwReply<KgDraft>>;
+  kgwRefine(input: { kgId?: string; draft: KgDraft; instruction: string }): Promise<KgwReply<KgDraft>>;
+  kgwCommit(input: { kgId?: string; draft: KgDraft }): Promise<KgwReply<KgwCommitView>>;
+  // KG5/KG7: the Knowledge World's images and music. Upload sends the raw file bytes (typed by the engine from the
+  // bytes alone); assets lists them newest first ([] when the engine does not answer); assetUrl is an <img>/<audio>
+  // src carrying the UI token; music composes a track with ElevenLabs and stores it. A refusal carries the reason.
+  kgwAssetUpload(file: Blob, kind: KgwAssetKind, name: string, origin?: "upload" | "painted"): Promise<KgwReply<KgwAsset>>;
+  kgwAssets(kind?: KgwAssetKind): Promise<KgwAsset[]>;
+  kgwAssetUrl(id: string): string;
+  kgwAssetRemove(id: string): Promise<KgwReply<{ removed: boolean }>>;
+  kgwMusic(input: { prompt: string; seconds: number; instrumental: boolean }): Promise<KgwReply<KgwAsset>>;
+  // KG8: a chat export (.zip or .json) uploaded from the browser build; the reply is the saved path for kbIngestBatch.
+  kgwChatFile(file: Blob, name: string): Promise<KgwReply<{ path: string }>>;
+  // KG5: the /api/system load verdict alone, for cheap polling. Null when the engine does not answer.
+  kgwSystem(): Promise<KgwSystemView | null>;
+  // KG11 (ADR-0716): grooming while a lure or rod is forged. start = one background pass (refused with the engine's
+  // reason: unknown or read-only target, no source, a web page under CUI lockdown, a groom already running); status and
+  // result are null for an unknown or expired job; commit stores only the accepted proposal ids; active = the running
+  // job, else the newest finished one that still has finds to review (it survives a world reopen).
+  kgwGroomStart(req: KgwGroomStart): Promise<{ jobId: string } | { error: string }>;
+  kgwGroomStatus(jobId: string): Promise<KgwGroomStatusView | null>;
+  kgwGroomCancel(jobId: string): Promise<{ ok: boolean }>;
+  kgwGroomResult(jobId: string): Promise<KgwGroomProposals | null>;
+  kgwGroomCommit(req: { jobId: string; accept: string[] }): Promise<KgwGroomCommitView | { error: string }>;
+  kgwGroomActive(): Promise<KgwGroomStatusView | null>;
   // P-PLUGINS.2 (ADR-0462): install (every gate fail-closed), run, stop and remove `.lplugin` plugins.
   pluginsList(): Promise<PluginsListView | null>;
   pluginsInstallFromUrl(url: string, expectId: string): Promise<PluginInstallView | null>;
@@ -1374,6 +1418,15 @@ export interface LucidBridge {
   /** P-WORLDS.HEAL1: the engine restores one id (or, with none, every recorded one) from its backup, through every
    *  install gate, then answers the health report. */
   pluginsRestore(id?: string): Promise<PluginHealthView | null>;
+  /** P-MARKET.AUTH2 (ADR-0684): the engine custody of the store sign-in (market_auth.engineCustody). Null / false
+   *  when the engine does not answer or refuses. The refresh token goes in with marketAuthPut and never comes back. */
+  marketAuthGet(): Promise<{ view: AuthView | null } | null>;
+  marketAuthPut(record: TokenRecord): Promise<boolean>;
+  marketAuthClear(): Promise<boolean>;
+  marketAuthRenew(o: { apiKey: string; skewMs: number }): Promise<RenewReply | null>;
+  /** P-MARKET.AUTH2: the world receipts held by the engine (`{ [worldId]: at }`), null when it does not answer. */
+  marketReceipts(): Promise<Record<string, number> | null>;
+  marketReceiptsPut(patch: { set?: Record<string, number>; drop?: string[] }): Promise<boolean>;
   /** ADR-0648 (Lucid Agent Worlds): the installed worlds (empty when the engine does not answer). */
   worldsList(): Promise<InstalledWorld[]>;
   /** Install a SIGNED world package file the user picked (an export from another machine). */
@@ -1382,6 +1435,16 @@ export interface LucidBridge {
    *  as `?t=` (like previewServeUrl), because a download link cannot set a header. */
   worldExportUrl(id: string): string;
   worldUninstall(id: string): Promise<boolean>;
+  /** P-WORLDS.UPDATE1 (ADR-0685): the world updates already announced ("<id>@<version>", engine settings); null when
+   *  the engine did not answer. */
+  worldUpdateNotices(): Promise<string[] | null>;
+  /** Replace the announced keys (the engine sanitizes and bounds them). */
+  setWorldUpdateNotices(keys: string[]): Promise<string[] | null>;
+  /** P-VIZ.PREFS1 (ADR-0697), P-FIRSTRUN.1 (ADR-0698): the renderer preferences the engine keeps (key -> stored
+   *  string, ui_pref_keys.ts); null when the engine did not answer. */
+  uiPrefs(): Promise<Record<string, string> | null>;
+  /** Set one kept preference (`value` null removes it); the preferences now kept, or null when refused. */
+  setUiPref(key: string, value: string | null): Promise<Record<string, string> | null>;
   /** ADR-0542: the last dev-to-release cleanup the user has not seen yet (null when none), and marking it seen. */
   releaseCleanup(): Promise<ReleaseCleanupView | null>;
   releaseCleanupAck(): Promise<boolean | null>;
@@ -1419,6 +1482,10 @@ export interface LucidBridge {
   archivedSessions(): Promise<{ sessions: SessionInfo[] } | null>;
   archivePolicy(set?: ArchivePolicyView): Promise<ArchivePolicyState | null>;
   archiveNow(): Promise<ArchiveRunView | null>;
+  // P-SESSXFER.1 (ADR-0682): offline history export/import (UI token only). Null = the engine did not answer.
+  historyTransferInfo(): Promise<HistoryTransferInfo | null>;
+  exportHistory(scope: HistoryExportScope, marking: string, includeImages: boolean): Promise<HistoryExportView | null>;
+  importHistory(file: string): Promise<HistoryImportView | null>;
   /** Same refusal rule as resumeSession. */
   newSession(opts?: { force?: boolean }): Promise<SessionSwitchResult>;
   setZoom(factor: number): void;
@@ -1432,6 +1499,8 @@ export interface LucidBridge {
   // ADR-0088/0089 (P-ROLE.1/.1b): persist the onboarding role + the first-run-tour replay guard.
   saveRole(role: UserRole): Promise<ProfileSettings | null>;
   setTourSeen(seen: boolean): Promise<ProfileSettings | null>;
+  // P-WHATSNEW.1 (ADR-0686): record the version whose What's new notes were seen (engine settings, durable).
+  setWhatsNewSeen(version: string): Promise<ProfileSettings | null>;
   // P-GOVCUI.1: persist the first-run Government/CUI answer (so the gov onboarding step asks exactly once).
   setGovconCui(govconCui: boolean): Promise<ProfileSettings | null>;
   // P-THEME.1: persist the chosen app theme id ("" clears it back to following the OS preference).
@@ -1835,11 +1904,54 @@ const TOKEN = readToken();
 export const authHeaders = (extra?: Record<string, string>): Record<string, string> =>
   ({ ...(TOKEN ? { "x-lucid-token": TOKEN } : {}), ...extra });
 
+/** Persist native skill governance; unlike fail-soft reads, a failed save must block the caller. */
+export async function saveNativeSkillOverrides(overrides: Record<string, boolean>): Promise<void> {
+  const response = await fetch("/api/skills", { method: "POST", headers: authHeaders({ "content-type": "application/json" }), body: JSON.stringify({ overrides }) });
+  const result = await response.json() as { ok?: boolean; error?: string } | null;
+  if (!response.ok || !result?.ok) throw new Error(result?.error || "Could not save native skill settings");
+}
+
 async function getData(path: string): Promise<any> {
   try { return (await (await fetch(path, { cache: "no-store", headers: authHeaders() })).json())?.data ?? null; } catch { return null; }
 }
 async function post(path: string, body: unknown): Promise<any> {
   try { return (await (await fetch(path, { method: "POST", headers: authHeaders({ "content-type": "application/json" }), body: JSON.stringify(body) })).json())?.data ?? null; } catch { return null; }
+}
+/** KG4 (ADR-0710): a POST whose refusal reason must reach the user (post() keeps only `data`): the data on
+ *  `{ ok: true, data }`, else the engine's `error`, else a generic "no answer". */
+async function postReply<T>(path: string, body: unknown): Promise<KgwReply<T>> {
+  const noAnswer: KgwReply<T> = { ok: false, error: "The engine did not answer. Try again in a moment." };
+  try {
+    const r = await (await fetch(path, { method: "POST", headers: authHeaders({ "content-type": "application/json" }), body: JSON.stringify(body) })).json() as { ok?: unknown; data?: unknown; error?: unknown } | null;
+    if (r?.ok === true && r.data != null) return { ok: true, data: r.data as T };
+    return typeof r?.error === "string" && r.error ? { ok: false, error: r.error } : noAnswer;
+  } catch { return noAnswer; }
+}
+/** KG5/KG8: a raw-bytes POST (the /api/worlds/import convention: a JSON content type, because the origin guard admits
+ *  only that on a POST, and the route reads the body as bytes), answered like postReply. */
+async function postBytesReply<T>(path: string, body: Blob, headers: Record<string, string>): Promise<KgwReply<T>> {
+  const noAnswer: KgwReply<T> = { ok: false, error: "The engine did not answer. Try again in a moment." };
+  try {
+    const r = await (await fetch(path, { method: "POST", headers: authHeaders({ "content-type": "application/json", ...headers }), body })).json() as { ok?: unknown; data?: unknown; error?: unknown } | null;
+    if (r?.ok === true && r.data != null) return { ok: true, data: r.data as T };
+    return typeof r?.error === "string" && r.error ? { ok: false, error: r.error } : noAnswer;
+  } catch { return noAnswer; }
+}
+/** KG5/KG7: unwrap `{ asset }` from an asset route's reply. */
+function assetOf(r: KgwReply<{ asset: KgwAsset }>): KgwReply<KgwAsset> {
+  return r.ok ? { ok: true, data: r.data.asset } : r;
+}
+/** P-WORLDS.UPDATE1: `{ announced: string[] }` from /api/worlds/update-notices, or null when the engine did not answer. */
+function announcedOf(d: unknown): string[] | null {
+  const a = d && typeof d === "object" && "announced" in d ? d.announced : null;
+  return Array.isArray(a) ? a.filter((k): k is string => typeof k === "string") : null;
+}
+/** P-VIZ.PREFS1: `{ prefs: { [key]: string } }` from /api/ui/prefs (string values only), or null when the engine did
+ *  not answer or refused. */
+function prefsOf(d: unknown): Record<string, string> | null {
+  const p = d && typeof d === "object" && "prefs" in d ? d.prefs : null;
+  if (!p || typeof p !== "object" || Array.isArray(p)) return null;
+  return Object.fromEntries(Object.entries(p).filter((e): e is [string, string] => typeof e[1] === "string"));
 }
 /** P-ASKLUCID.SPEED1: one Ask Lucid question as NDJSON: `phase` lines go to `onPhase`, the `reply` line is the
  *  answer. A refusal before the stream (a bad question, a refused file) arrives as plain JSON and is returned as
@@ -2048,8 +2160,8 @@ export const bridge: LucidBridge = {
   securityDismiss: (id) => post("/api/security/dismiss", { id }),
   securityDismissAll: () => post("/api/security/dismiss-all", {}),
   securityAck: (input) => post("/api/security/ack", input),
-  engineeringBrief: (role, save, repos, window) => (repos && repos.length
-    ? post("/api/brief", { role, save, repos, window }) // P-REPORT.9: multi-repo path POSTs the selection
+  engineeringBrief: (role, save, repos, sinceDays) => ((repos && repos.length) || sinceDays
+    ? post("/api/brief", { role, save, repos: repos ?? [], sinceDays }) // P-REPORT.9 / P-REPORTS.FIT1: selection + period
     : getData(`/api/brief${role || save ? "?" : ""}${role ? `role=${encodeURIComponent(role)}` : ""}${save ? `${role ? "&" : ""}save=1` : ""}`)),
   reportRepos: () => getData("/api/report/repos"),
   addReportRepo: (input) => post("/api/report/repos/add", input),
@@ -2073,6 +2185,7 @@ export const bridge: LucidBridge = {
   askLucid: (text, history, extras, onPhase) => (onPhase ? askLucidStream({ text, history, ...(extras ?? {}) }, onPhase) : post("/api/ask-lucid", { text, history, ...(extras ?? {}) })), // P-ASKLUCID.1 (ADR-0581)
   askLucidWarm: () => post("/api/ask-lucid/warm", {}), // P-ASKLUCID.SPEED1
   buddySuggest: (req) => post("/api/buddy/suggest", req), // P-BUDDY.1 (ADR-0667)
+  agentTalk: async (req) => ((await post("/api/agent-talk", req)) as TalkReply | null) ?? { ok: false, error: "The engine did not answer. Try again in a moment.", actions: [], actionsDropped: 0, withheld: false }, // P-WORLDS.TALK1 (ADR-0708)
   imageModels: () => getData("/api/image/models"), // P-ASKLUCID.9 (ADR-0600)
   imageEdit: (req) => post("/api/image/edit", req), // P-ASKLUCID.9
   saveEditedImageAs: async (path) => {
@@ -2353,6 +2466,35 @@ export const bridge: LucidBridge = {
   kbPackExport: (input) => post("/api/kb/pack/export", input),
   kbPackImport: (input) => post("/api/kb/pack/import", input),
   kbPackInstallFromUrl: (url) => post("/api/kb/pack/install-from-url", { url }),
+  kgwTargets: () => getData("/api/kgw/targets"), // KG4 (ADR-0710)
+  kgwDraft: (input) => postReply<KgDraft>("/api/kgw/draft", input),
+  kgwRefine: (input) => postReply<KgDraft>("/api/kgw/draft/refine", input),
+  kgwCommit: (input) => postReply<KgwCommitView>("/api/kgw/draft/commit", input),
+  kgwAssetUpload: async (file, kind, name, origin) => assetOf(await postBytesReply<{ asset: KgwAsset }>("/api/kgw/asset", file, { "x-kgw-kind": kind, "x-lucid-filename": encodeURIComponent(name), ...(origin ? { "x-kgw-origin": origin } : {}) })), // KG5/KG7
+  kgwAssets: async (kind) => {
+    const d: unknown = await getData(`/api/kgw/assets${kind ? `?kind=${encodeURIComponent(kind)}` : ""}`);
+    return d && typeof d === "object" && "assets" in d && Array.isArray(d.assets) ? (d.assets as KgwAsset[]) : [];
+  },
+  kgwAssetUrl: (id) => `/api/kgw/asset?id=${encodeURIComponent(id)}${TOKEN ? `&t=${encodeURIComponent(TOKEN)}` : ""}`,
+  kgwAssetRemove: (id) => postReply<{ removed: boolean }>("/api/kgw/asset/remove", { id }),
+  kgwMusic: async (input) => assetOf(await postReply<{ asset: KgwAsset }>("/api/kgw/music", input)), // KG7
+  kgwChatFile: (file, name) => postBytesReply<{ path: string }>("/api/kgw/chat-file", file, { "x-lucid-filename": encodeURIComponent(name) }), // KG8
+  kgwSystem: () => getData("/api/kgw/system"), // KG5
+  kgwGroomStart: async (req) => { // KG11 (ADR-0716)
+    const r = await postReply<{ jobId: string }>("/api/kgw/groom", req);
+    return r.ok ? { jobId: r.data.jobId } : { error: r.error };
+  },
+  kgwGroomStatus: (jobId) => getData(`/api/kgw/groom/status?job=${encodeURIComponent(jobId)}`),
+  kgwGroomCancel: async (jobId) => {
+    const d: unknown = await post("/api/kgw/groom/cancel", { jobId });
+    return { ok: !!d && typeof d === "object" && "ok" in d && d.ok === true };
+  },
+  kgwGroomResult: (jobId) => getData(`/api/kgw/groom/result?job=${encodeURIComponent(jobId)}`),
+  kgwGroomCommit: async (req) => {
+    const r = await postReply<KgwGroomCommitView>("/api/kgw/groom/commit", req);
+    return r.ok ? r.data : { error: r.error };
+  },
+  kgwGroomActive: () => getData("/api/kgw/groom/active"),
   pluginsList: () => getData("/api/plugins"),
   pluginsInstallFromUrl: (url, expectId) => post("/api/plugins/install-from-url", { url, expectId }),
   pluginsInspectFile: (path) => post("/api/plugins/inspect-file", { path }),
@@ -2364,6 +2506,21 @@ export const bridge: LucidBridge = {
   pluginsLicense: (id) => getData(`/api/plugins/license?id=${encodeURIComponent(id)}`),
   pluginsHealth: () => getData("/api/plugins/health"),
   pluginsRestore: (id) => post("/api/plugins/restore", id ? { id } : {}),
+  marketAuthGet: async () => {
+    const d: unknown = await getData("/api/market/auth");
+    return d && typeof d === "object" && "view" in d ? (d as { view: AuthView | null }) : null;
+  },
+  marketAuthPut: async (record) => (await post("/api/market/auth", { record })) !== null,
+  marketAuthClear: async () => (await post("/api/market/auth/clear", {})) !== null,
+  marketAuthRenew: async (o) => {
+    const d: unknown = await post("/api/market/auth/renew", o);
+    return d && typeof d === "object" && "status" in d ? (d as RenewReply) : null;
+  },
+  marketReceipts: async () => {
+    const d: unknown = await getData("/api/market/receipts");
+    return d && typeof d === "object" && "receipts" in d && d.receipts && typeof d.receipts === "object" ? (d.receipts as Record<string, number>) : null;
+  },
+  marketReceiptsPut: async (patch) => (await post("/api/market/receipts", patch)) !== null,
   worldsList: async () => {
     const d: unknown = await getData("/api/worlds");
     return d && typeof d === "object" && "worlds" in d && Array.isArray(d.worlds) ? (d.worlds as InstalledWorld[]) : [];
@@ -2380,6 +2537,10 @@ export const bridge: LucidBridge = {
   },
   worldExportUrl: (id) => `/api/worlds/export?id=${encodeURIComponent(id)}${TOKEN ? `&t=${encodeURIComponent(TOKEN)}` : ""}`,
   worldUninstall: async (id) => ((await post("/api/worlds/uninstall", { id })) as { ok?: unknown } | null)?.ok === true,
+  worldUpdateNotices: async () => announcedOf(await getData("/api/worlds/update-notices")),
+  setWorldUpdateNotices: async (keys) => announcedOf(await post("/api/worlds/update-notices", { announced: keys })),
+  uiPrefs: async () => prefsOf(await getData("/api/ui/prefs")), // P-VIZ.PREFS1 (ADR-0697), P-FIRSTRUN.1 (ADR-0698)
+  setUiPref: async (key, value) => prefsOf(await post("/api/ui/prefs", { key, value })),
   releaseCleanup: () => getData("/api/release-cleanup"),
   releaseCleanupAck: () => post("/api/release-cleanup/ack", {}),
   setActiveSkill: (name, prompt) => post("/api/skill", { name, prompt }),
@@ -2412,6 +2573,9 @@ export const bridge: LucidBridge = {
   archivedSessions: () => getData("/api/sessions/archived"),
   archivePolicy: (set) => (set ? post("/api/sessions/archive-policy", set) : getData("/api/sessions/archive-policy")),
   archiveNow: () => post("/api/sessions/archive-now", {}),
+  historyTransferInfo: () => getData("/api/sessions/transfer"), // P-SESSXFER.1
+  exportHistory: (scope, marking, includeImages) => post("/api/sessions/export", { scope, marking, includeImages }),
+  importHistory: (file) => post("/api/sessions/import", { file }),
   newSession: (opts) => postSessionSwitch("/api/newSession", { force: opts?.force === true }),
   // P-COLLAB.3 (ADR-0192): live session sharing.
   collabStatus: () => getData("/api/collab/status"),
@@ -2478,6 +2642,7 @@ export const bridge: LucidBridge = {
   skipEmail: () => post("/api/settings", { skip: true }),
   saveRole: (role) => post("/api/settings", { role }),
   setTourSeen: (seen) => post("/api/settings", { tourSeen: seen }),
+  setWhatsNewSeen: (version) => post("/api/settings", { whatsNewSeen: version }),
   setGovconCui: (govconCui) => post("/api/settings", { govconCui }),
   setTheme: (theme) => post("/api/settings", { theme }), // P-THEME.1
   managed: () => getData("/api/managed"),
@@ -2975,5 +3140,7 @@ export const bridge: LucidBridge = {
     // exactly (so the layout reflows and the chat keeps its own scroll).
     const app = document.getElementById("app");
     if (app) { (app.style as any).zoom = String(f); app.style.height = `calc(100vh / ${f})`; }
+    // the full-screen views mounted on <body> outside #app (the Knowledge World) read the same factor
+    document.documentElement.style.setProperty("--ui-zoom", String(f));
   },
 };

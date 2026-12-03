@@ -236,17 +236,65 @@ describe("shipped fleet demo scripts", () => {
     expect(all.filter((s) => s.script.default)).toHaveLength(1);
   });
 
-  // P-BUDDY.1: a side completion (the buddy's ideas) answers at once with the JSON its caller parses.
+  // P-BUDDY.1: a side completion answers at once, in the shape its caller parses: the buddy's ideas JSON;
+  // P-WORLDS.TALK1: Talk's spoken text with one lucid-actions block (a prompt_lane) and one lucid-next block.
+  const fenced = (text: string, tag: string): unknown => {
+    const m = new RegExp("```" + tag + "\\n([\\s\\S]*?)\\n```").exec(text);
+    return m ? JSON.parse(m[1]!) : null;
+  };
+  const sideShapes: Record<string, (text: string) => void> = {
+    "buddy-ideas": (text) => {
+      const reply = JSON.parse(text.trim()) as { doing?: unknown; ideas?: { title?: unknown; prompt?: unknown }[] };
+      expect(typeof reply.doing).toBe("string");
+      expect(reply.ideas?.length).toBe(3);
+      for (const i of reply.ideas ?? []) { expect(typeof i.title).toBe("string"); expect(typeof i.prompt).toBe("string"); }
+    },
+    "agent-talk": (text) => {
+      expect(text.split("```")[0]!.trim().length).toBeGreaterThan(40); // the spoken answer comes first
+      const actions = fenced(text, "lucid-actions") as { kind?: unknown; params?: { laneId?: unknown; text?: unknown } }[];
+      expect(actions).toHaveLength(1);
+      expect(actions[0]!.kind).toBe("prompt_lane");
+      expect(actions[0]!.params?.laneId).toBe("demo-1"); // the demo figure demo_p_worlds_talk1.mjs talks to
+      expect(typeof actions[0]!.params?.text).toBe("string");
+      expect(fenced(text, "lucid-next")).toHaveLength(3);
+    },
+    // P-WORLDS.KG4: the crafting table's draft and refine (desktop/kgw_draft.ts parseDraft reads both)
+    "kgw-draft": (text) => craftShape(text, 5, 3),
+    "kgw-refine": (text) => craftShape(text, 6, 1),
+    // P-WORLDS.KG8: the knowledge-base compiler a chat-history import runs per conversation (harness/kb/compiler.ts)
+    "kb-compile": (text) => {
+      const d = JSON.parse(text.trim()) as { pages: { kind: string; slug: string }[]; links: { from: string; to: string }[] };
+      expect(d.pages.filter((p) => p.kind === "summary")).toHaveLength(1);
+      const slugs = new Set(d.pages.map((p) => p.slug));
+      for (const l of d.links) { expect(slugs.has(l.from)).toBe(true); expect(slugs.has(l.to)).toBe(true); }
+    },
+    // P-WORLDS.KG11: the groom pass (desktop/kgw_groom.ts parseGroom reads it)
+    "kgw-groom": (text) => {
+      const d = JSON.parse(text.trim()) as { links: { from: string; to: string }[]; facts: { statement: string }[]; pages: { key: string }[] };
+      const keys = new Set(d.pages.map((p) => p.key));
+      for (const l of d.links) { expect(keys.has(l.from)).toBe(true); expect(keys.has(l.to)).toBe(true); }
+      for (const f of d.facts) expect(f.statement.startsWith("You ")).toBe(true);
+      expect(d.pages.length).toBeGreaterThan(0);
+    },
+  };
+  function craftShape(text: string, pages: number, questions: number): void {
+    const d = JSON.parse(text.trim()) as { pages: { kind: string; slug: string; title: string; body_md: string }[]; links: { from: string; to: string }[]; questions: string[] };
+    expect(d.pages).toHaveLength(pages);
+    const slugs = new Set(d.pages.map((p) => p.slug));
+    expect(slugs.size).toBe(pages);
+    for (const p of d.pages) { expect(["summary", "concept", "entity"]).toContain(p.kind); expect(p.slug).toMatch(/^[a-z0-9]+(-[a-z0-9]+)*$/); }
+    for (const l of d.links) { expect(slugs.has(l.from)).toBe(true); expect(slugs.has(l.to)).toBe(true); }
+    expect(d.questions).toHaveLength(questions);
+  }
   for (const { file, script } of all.filter((s) => s.script.side)) {
     test(`${file}: a side answer, quick and parseable`, async () => {
       const h = harness(true);
       const res = await replay(h, script);
       expect(h.clock.now).toBeLessThan(10_000); // streamed prose takes a few virtual seconds; footage takes 40+
       expect(h.asks).toHaveLength(0);
-      const reply = JSON.parse(res.text.trim()) as { doing?: unknown; ideas?: { title?: unknown; prompt?: unknown }[] };
-      expect(typeof reply.doing).toBe("string");
-      expect(reply.ideas?.length).toBe(3);
-      for (const i of reply.ideas ?? []) { expect(typeof i.title).toBe("string"); expect(typeof i.prompt).toBe("string"); }
+      const shape = sideShapes[script.id];
+      expect(shape).toBeDefined(); // a new side script names the shape its caller parses here
+      shape!(res.text);
     });
   }
 

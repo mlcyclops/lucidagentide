@@ -142,6 +142,10 @@ float safeA(float a, float hi) {
   return clamp(a, 0.0, hi);
 }`;
 
+/** P-WORLDS.POLISH1 (ADR-0707): view depth (scene units) where streams and their packets fade in, from nothing at the
+ *  first to full at the second. A figure is 1.1 tall, so a stream between the lens and a close-up figure is gone. */
+const NEAR_FADE = [0.7, 2.6] as const;
+
 const CONDUIT_VS = /* glsl */ `
 attribute vec3 aDir;
 uniform float uRadius;
@@ -151,6 +155,7 @@ uniform float uFlat;
 uniform float uClosed;
 varying vec2 vUv;
 varying float vFres;
+varying float vNear;
 void main() {
   vUv = uv;
   float u = clamp(uv.x / max(uLen, 1e-4), 0.0, 1.0);
@@ -164,6 +169,9 @@ void main() {
   vec3 center = position - aDir * uRef;
   vec4 mv = modelViewMatrix * vec4(center + aDir * r, 1.0);
   gl_Position = projectionMatrix * mv;
+  // P-WORLDS.POLISH1 (ADR-0707): a stream passing right in front of the camera fades out, so a close look at a
+  // figure is never washed over by the light running past the lens (the 2D map's camera is far: never affected)
+  vNear = smoothstep(${NEAR_FADE[0].toFixed(2)}, ${NEAR_FADE[1].toFixed(2)}, -mv.z);
   float ndv;
   if (uFlat > 0.5) ndv = abs(sin(uv.y * 6.2831853)); // the flat ribbon: the round tube's fresnel, analytically
   else ndv = abs(dot(normalize(normalMatrix * aDir), normalize(-mv.xyz)));
@@ -188,6 +196,7 @@ uniform vec3 uColA;
 uniform vec3 uColB;
 varying vec2 vUv;
 varying float vFres;
+varying float vNear;
 float hash(vec2 p) {
   p = fract(p * vec2(0.1031, 0.1030));
   p += dot(p, p.yx + 33.33);
@@ -254,7 +263,7 @@ void main() {
   float a = 0.6 + 0.3 * uI + 0.1 * core + 0.2 * uFlare;
 #endif
   float ends = uClosed > 0.5 ? 1.0 : smoothstep(0.0, 0.04, u) * smoothstep(1.0, 0.96, u);
-  gl_FragColor = vec4(safeRgb(c), safeA(a * uGain * ends, 0.97));
+  gl_FragColor = vec4(safeRgb(c), safeA(a * uGain * ends * vNear, 0.97));
 #else
 #if HALO == 1
   float glow = core * core * (0.05 + 0.4 * uI + 0.9 * uFlare) * (0.6 + 0.6 * n);
@@ -277,7 +286,7 @@ void main() {
   float a = glow + fil + wave;
 #endif
   float ends = uClosed > 0.5 ? 1.0 : smoothstep(0.0, 0.04, u) * smoothstep(1.0, 0.96, u);
-  float g = uGain * ends;
+  float g = uGain * ends * vNear;
   if (uLight > 0.5) gl_FragColor = vec4(col * 0.85, clamp(a * g, 0.0, 0.95));
   else gl_FragColor = vec4(c * g, 1.0);
 #endif
@@ -304,10 +313,10 @@ varying float vKind;
 void main() {
   vQ = position.xy;
   vCol = iCol;
-  vA = iP.y;
   vSpin = iP.z;
   vKind = iP.w;
   vec4 c = modelViewMatrix * vec4(iPos, 1.0);
+  vA = iP.y * smoothstep(${NEAR_FADE[0].toFixed(2)}, ${NEAR_FADE[1].toFixed(2)}, -c.z); // ADR-0707: as the conduit
   vec4 c2 = modelViewMatrix * vec4(iPos + iTan, 1.0);
   vec2 d = c2.xy - c.xy;
   float dl = length(d);

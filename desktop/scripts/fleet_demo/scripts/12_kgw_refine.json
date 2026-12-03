@@ -1,0 +1,17 @@
+{
+  "id": "kgw-refine",
+  "title": "Crafting table refine (P-WORLDS.KG4 side completion)",
+  "prompt": "You are Mini Lucid at the crafting table of LUCID Agent IDE. The user is shaping a draft of new idea pages for their knowledge graph.",
+  "keywords": [
+    "return the FULL revised draft in the same shape",
+    "The user is shaping a draft of new idea pages"
+  ],
+  "side": true,
+  "steps": [
+    {
+      "type": "say",
+      "ms": 900,
+      "text": "{\"pages\": [{\"kind\": \"summary\", \"slug\": \"coral-reef-resilience\", \"title\": \"How coral reefs bounce back\", \"body_md\": \"Reefs bounce back when their partners and their water hold up.\"}, {\"kind\": \"concept\", \"slug\": \"coral-algae-partnership\", \"title\": \"Coral and algae partnership\", \"body_md\": \"Algae inside coral share food made from sunlight.\"}, {\"kind\": \"concept\", \"slug\": \"coral-bleaching\", \"title\": \"Coral bleaching\", \"body_md\": \"Warm water makes coral push its algae out and turn white.\"}, {\"kind\": \"concept\", \"slug\": \"reef-restoration\", \"title\": \"Reef restoration\", \"body_md\": \"Nurseries grow young coral and plant it back.\"}, {\"kind\": \"entity\", \"slug\": \"reef-nursery-team\", \"title\": \"Reef nursery team\", \"body_md\": \"A volunteer group (synthetic example).\"}, {\"kind\": \"concept\", \"slug\": \"reef-fish\", \"title\": \"Reef fish\", \"body_md\": \"Grazing fish keep seaweed off young coral.\"}], \"links\": [{\"from\": \"coral-reef-resilience\", \"to\": \"coral-algae-partnership\", \"relation\": \"depends_on\"}, {\"from\": \"coral-reef-resilience\", \"to\": \"coral-bleaching\", \"relation\": \"threatened_by\"}, {\"from\": \"coral-reef-resilience\", \"to\": \"reef-restoration\", \"relation\": \"helped_by\"}, {\"from\": \"coral-bleaching\", \"to\": \"coral-algae-partnership\", \"relation\": \"breaks\"}, {\"from\": \"reef-nursery-team\", \"to\": \"reef-restoration\", \"relation\": \"does\"}, {\"from\": \"reef-fish\", \"to\": \"coral-reef-resilience\", \"relation\": \"supports\"}], \"questions\": [\"Should the fish page name a few species?\"]}"
+    }
+  ]
+}
