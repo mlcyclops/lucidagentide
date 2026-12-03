@@ -1,0 +1,34 @@
+{
+  "title": "How a LUCID request flows",
+  "subtitle": "From a typed goal to a verified result, local by default",
+  "legend": true,
+  "nodes": [
+    { "id": "dev", "title": "Developer", "subtitle": "types a goal", "shape": "ellipse", "color": "client", "step": 1 },
+    { "id": "ide", "title": "Desktop IDE", "subtitle": "chat, editor, preview", "shape": "rect", "color": "client", "step": 2 },
+    { "id": "engine", "title": "Agent engine", "subtitle": "plans and calls tools", "shape": "rect", "color": "orchestrator", "fill": "hachure", "step": 3 },
+    { "id": "router", "title": "Router", "subtitle": "pick a model", "shape": "diamond", "color": "orchestrator" },
+    { "id": "tools", "title": "Tool runner", "subtitle": "files, shell, browser", "shape": "rect", "color": "compute" },
+    { "id": "verify", "title": "Verifier", "subtitle": "tests and checks", "shape": "rect", "color": "eval" },
+    { "id": "local", "title": "Local model", "subtitle": "llama.cpp, offline", "shape": "rect", "color": "compute" },
+    { "id": "cloud", "title": "Cloud model", "subtitle": "optional, off by default", "shape": "rect", "color": "carbon" },
+    { "id": "store", "title": "Session store", "subtitle": "JSONL transcripts", "shape": "database", "color": "cache" },
+    { "id": "air", "title": "Air-gapped by default", "subtitle": "cloud calls need approval", "shape": "note", "color": "alert" }
+  ],
+  "edges": [
+    { "from": "dev", "to": "ide", "label": "goal" },
+    { "from": "ide", "to": "engine", "label": "prompt" },
+    { "from": "engine", "to": "router", "label": "choose" },
+    { "from": "router", "to": "local", "label": "default" },
+    { "from": "router", "to": "cloud", "label": "opt-in", "style": "dashed" },
+    { "from": "local", "to": "engine", "label": "tokens", "style": "dashed" },
+    { "from": "cloud", "to": "engine", "style": "dashed" },
+    { "from": "engine", "to": "tools", "label": "act" },
+    { "from": "tools", "to": "verify", "label": "result" },
+    { "from": "verify", "to": "engine", "label": "retry", "style": "dashed" },
+    { "from": "engine", "to": "store", "label": "persist", "style": "dotted" }
+  ],
+  "zones": [
+    { "id": "core", "label": "Agent core", "nodes": ["engine", "router", "tools", "verify"] },
+    { "id": "models", "label": "Models", "nodes": ["local", "cloud"] }
+  ]
+}

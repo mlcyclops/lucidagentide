@@ -1,0 +1,212 @@
+{
+  "title": "LUCID Agent IDE under the hood",
+  "subtitle": "From the whole product down to processes, plus lockdown mode and private air-gapped models",
+  "diagrams": [
+    {
+      "id": "context",
+      "heading": "1. High level: what LUCID is",
+      "description": "You talk to one desktop app. Its engine runs the agent, and every tool call the agent makes passes LUCID's security gate before it touches your workspace, the web or a model. Models can be commercial clouds, a government gateway or your own hardware.",
+      "spec": {
+        "title": "LUCID at a glance",
+        "subtitle": "One app, one gated agent, your choice of models",
+        "direction": "LR",
+        "legend": true,
+        "nodes": [
+          { "id": "you", "title": "You", "subtitle": "Prompt, approve, review", "shape": "ellipse", "color": "blue" },
+          { "id": "app", "title": "LUCID desktop", "subtitle": "Chat, fleet, preview, worlds", "color": "blue" },
+          { "id": "engine", "title": "Engine", "subtitle": "Sessions, routing, policy", "color": "emerald", "hero": true },
+          { "id": "agent", "title": "Agent (omp)", "subtitle": "Plans and calls tools", "color": "purple" },
+          { "id": "gate", "title": "Security gate", "subtitle": "Scan, approve, fence", "shape": "diamond", "color": "rose" },
+          { "id": "work", "title": "Your workspace", "subtitle": "Files, git, terminal", "shape": "cylinder", "color": "cyan" },
+          { "id": "models", "title": "Models", "subtitle": "Cloud, gov, local", "color": "purple" },
+          { "id": "memory", "title": "Knowledge", "subtitle": "Graph, memory, skills", "shape": "cylinder", "color": "cyan" }
+        ],
+        "edges": [
+          { "from": "you", "to": "app", "label": "intent" },
+          { "from": "app", "to": "engine", "label": "HTTP + stream" },
+          { "from": "engine", "to": "agent", "label": "ACP over stdio" },
+          { "from": "agent", "to": "gate", "label": "every tool call" },
+          { "from": "gate", "to": "work", "label": "allowed" },
+          { "from": "agent", "to": "models", "label": "prompts" },
+          { "from": "engine", "to": "memory", "label": "scan-gated", "style": "dashed" }
+        ],
+        "zones": [
+          { "label": "On your machine", "nodes": ["app", "engine", "agent", "gate", "work", "memory"] }
+        ]
+      }
+    },
+    {
+      "id": "processes",
+      "heading": "2. Low level: processes and runtimes",
+      "description": "Electron's main process starts the engine (a compiled Bun server). The engine serves the interface, keeps your credentials in the OS-encrypted vault and spawns omp with LUCID's gate loaded in-process. The gate asks a Python scanner sidecar to scan text before anything runs. Fleet lanes run under lucid-holder so they survive an engine restart. Everything ships with its own bun, uv and Python, pinned by SHA-256.",
+      "spec": {
+        "title": "Processes and runtimes",
+        "subtitle": "What runs on your machine and how the parts talk",
+        "direction": "LR",
+        "nodes": [
+          { "id": "main", "title": "Electron main", "subtitle": "Window, single instance", "color": "blue" },
+          { "id": "ui", "title": "Renderer", "subtitle": "Served by the engine", "color": "blue" },
+          { "id": "engine", "title": "lucid-engine", "subtitle": "Bun server, /api routes", "color": "emerald", "hero": true },
+          { "id": "vault", "title": "Credential vault", "subtitle": "OS-encrypted keys", "shape": "cylinder", "color": "cyan" },
+          { "id": "holder", "title": "lucid-holder", "subtitle": "Keeps fleet lanes alive", "color": "emerald" },
+          { "id": "omp", "title": "omp agent", "subtitle": "ACP session per lane", "color": "purple" },
+          { "id": "gate", "title": "Gate extensions", "subtitle": "Tool call + MCP result", "shape": "diamond", "color": "rose" },
+          { "id": "scanner", "title": "Scanner sidecar", "subtitle": "Python, NDJSON", "color": "rose" },
+          { "id": "stores", "title": "DuckDB stores", "subtitle": "Audit log, knowledge graph", "shape": "cylinder", "color": "cyan" },
+          { "id": "runtimes", "title": "Bundled runtimes", "subtitle": "bun, uv, Python, pinned", "shape": "note", "color": "carbon" }
+        ],
+        "edges": [
+          { "from": "main", "to": "engine", "label": "spawns" },
+          { "from": "engine", "to": "ui", "label": "serves" },
+          { "from": "engine", "to": "vault", "label": "reads keys" },
+          { "from": "engine", "to": "omp", "label": "ACP stdio" },
+          { "from": "engine", "to": "holder", "label": "lanes" },
+          { "from": "holder", "to": "omp", "style": "dashed", "label": "owns lane" },
+          { "from": "omp", "to": "gate", "label": "in-process" },
+          { "from": "gate", "to": "scanner", "label": "scan, fail closed" },
+          { "from": "gate", "to": "stores", "label": "findings", "style": "dashed" },
+          { "from": "runtimes", "to": "omp", "style": "dotted", "label": "runs on" }
+        ],
+        "zones": [
+          { "label": "Desktop shell", "nodes": ["main", "ui"] },
+          { "label": "Engine", "nodes": ["engine", "vault", "holder"] },
+          { "label": "Agent process", "nodes": ["omp", "gate"] }
+        ]
+      }
+    },
+    {
+      "id": "features",
+      "heading": "3. Mid level: the features around the engine",
+      "description": "Every surface you see is a client of the same engine. They share one model connection, one security gate and one knowledge store, so a skill you add or a lockdown you switch on applies everywhere.",
+      "spec": {
+        "title": "Features on one engine",
+        "subtitle": "Each surface is a client of the same engine and gate",
+        "direction": "LR",
+        "nodes": [
+          { "id": "chat", "title": "Conversation", "subtitle": "Main agent chat", "color": "blue" },
+          { "id": "fleet", "title": "Fleet lanes", "subtitle": "Agents side by side", "color": "blue" },
+          { "id": "ask", "title": "Ask Lucid", "subtitle": "Side conversation", "color": "blue" },
+          { "id": "builder", "title": "Agent Builder", "subtitle": "Visual workflows", "color": "blue" },
+          { "id": "engine", "title": "Engine", "subtitle": "One gate, one model link", "color": "emerald", "hero": true },
+          { "id": "preview", "title": "Preview + Visualize", "subtitle": "Sandboxed app view", "color": "cyan" },
+          { "id": "kg", "title": "Knowledge graph", "subtitle": "And the Knowledge World", "shape": "cylinder", "color": "cyan" },
+          { "id": "skills", "title": "Skills", "subtitle": "Built-in, registry, yours", "color": "amber" },
+          { "id": "plugins", "title": "Plugins + Worlds", "subtitle": "Store, offline installs", "color": "amber" },
+          { "id": "spokes", "title": "Remote spokes", "subtitle": "Other machines' agents", "color": "carbon" }
+        ],
+        "edges": [
+          { "from": "chat", "to": "engine" },
+          { "from": "fleet", "to": "engine" },
+          { "from": "ask", "to": "engine" },
+          { "from": "builder", "to": "engine" },
+          { "from": "engine", "to": "preview" },
+          { "from": "engine", "to": "kg" },
+          { "from": "engine", "to": "skills" },
+          { "from": "engine", "to": "plugins" },
+          { "from": "engine", "to": "spokes", "style": "dashed", "label": "relay" }
+        ],
+        "zones": [
+          { "label": "Where you work", "nodes": ["chat", "fleet", "ask", "builder"] },
+          { "label": "What the engine serves", "nodes": ["preview", "kg", "skills", "plugins", "spokes"] }
+        ]
+      }
+    },
+    {
+      "id": "intent-loop",
+      "heading": "4. The intent loop: from a prompt to a verified result",
+      "description": "Each turn runs the same loop. The gate sits on three points: before a tool runs (scan), when a risky tool needs you (approval) and when a result comes back (result gate, which fences spilled outputs and labels their trust). Your feedback starts the next turn; knowledge is written only after a scan and only if you opted in.",
+      "spec": {
+        "title": "The intent loop",
+        "subtitle": "Three gate points on every turn",
+        "direction": "LR",
+        "nodes": [
+          { "id": "intent", "title": "Your intent", "subtitle": "Composer, Ask Lucid, /goal", "shape": "ellipse", "color": "blue", "step": 1 },
+          { "id": "prompt", "title": "Prompt assembly", "subtitle": "Policy, context, knowledge", "color": "purple", "step": 2 },
+          { "id": "plan", "title": "Model plans", "subtitle": "Picks the next tool", "color": "purple", "step": 3 },
+          { "id": "scan", "title": "Gate: scan", "subtitle": "Blocks high risk", "shape": "diamond", "color": "rose", "step": 4 },
+          { "id": "approve", "title": "Gate: approval", "subtitle": "bash, web, browser", "shape": "diamond", "color": "rose", "step": 5 },
+          { "id": "run", "title": "Tool runs", "subtitle": "Workspace, sandbox", "color": "emerald", "step": 6 },
+          { "id": "result", "title": "Gate: result", "subtitle": "Scan, fence, trust label", "shape": "diamond", "color": "rose", "step": 7 },
+          { "id": "verify", "title": "Preview + tests", "subtitle": "See it work", "color": "cyan", "step": 8 },
+          { "id": "feedback", "title": "Your feedback", "subtitle": "Approve, fix, continue", "shape": "ellipse", "color": "blue", "step": 9 },
+          { "id": "memory", "title": "Knowledge", "subtitle": "Opt-in, scan-gated", "shape": "cylinder", "color": "cyan" }
+        ],
+        "edges": [
+          { "from": "intent", "to": "prompt" },
+          { "from": "prompt", "to": "plan" },
+          { "from": "plan", "to": "scan", "label": "tool call" },
+          { "from": "scan", "to": "approve", "label": "risky tools" },
+          { "from": "approve", "to": "run", "label": "allowed" },
+          { "from": "run", "to": "result" },
+          { "from": "result", "to": "verify" },
+          { "from": "verify", "to": "feedback" },
+          { "from": "feedback", "to": "plan", "label": "next turn" },
+          { "from": "result", "to": "memory", "style": "dashed", "label": "facts" }
+        ]
+      }
+    },
+    {
+      "id": "lockdown",
+      "heading": "5. Lockdown mode (CUI)",
+      "description": "With CUI lockdown on, every model request is checked before it leaves the engine. Only the AskSage government gateway or a local provider marked as a DGX enclave host may answer. Commercial clouds, cloud voices and outside image hosts are refused, and network egress is allowed only to loopback or the enclave host. An administrator can lock this on for the whole organization through managed policy.",
+      "spec": {
+        "title": "CUI lockdown",
+        "subtitle": "Only authorized models answer; everything else is refused",
+        "direction": "LR",
+        "nodes": [
+          { "id": "policy", "title": "Managed policy", "subtitle": "HKLM or policy file", "shape": "note", "color": "carbon" },
+          { "id": "turn", "title": "Your turn", "subtitle": "Chat, lanes, Ask Lucid", "shape": "ellipse", "color": "blue" },
+          { "id": "route", "title": "Lockdown route", "subtitle": "Is this model allowed?", "shape": "diamond", "color": "rose", "hero": true },
+          { "id": "asksage", "title": "AskSage gateway", "subtitle": "CUI-authorized", "color": "purple" },
+          { "id": "enclave", "title": "DGX enclave host", "subtitle": "Local provider, marked", "color": "emerald" },
+          { "id": "refuse", "title": "Refused", "subtitle": "Clouds, cloud voice, images", "color": "rose" },
+          { "id": "egress", "title": "Egress", "subtitle": "Loopback or enclave only", "shape": "diamond", "color": "amber" }
+        ],
+        "edges": [
+          { "from": "policy", "to": "route", "style": "dashed", "label": "locks on" },
+          { "from": "turn", "to": "route" },
+          { "from": "route", "to": "asksage", "label": "allowed" },
+          { "from": "route", "to": "enclave", "label": "allowed" },
+          { "from": "route", "to": "refuse", "label": "anything else" },
+          { "from": "enclave", "to": "egress", "style": "dotted" }
+        ],
+        "zones": [
+          { "label": "Allowed", "nodes": ["asksage", "enclave"] }
+        ]
+      }
+    },
+    {
+      "id": "airgap",
+      "heading": "6. Private and air-gapped models",
+      "description": "The air-gap build carries everything it needs: bun, uv, Python, omp and its native addon, each pinned by SHA-256, and a smoke test proves it starts with no network. Models come from your own hardware through an OpenAI-compatible endpoint, one TLS port in front of llama.cpp, vLLM or Ollama bound to loopback. The bearer token lives in the OS-encrypted vault, never in a file.",
+      "spec": {
+        "title": "Private and air-gapped models",
+        "subtitle": "Nothing downloaded at run time, nothing leaves the enclave",
+        "direction": "LR",
+        "nodes": [
+          { "id": "bundle", "title": "Air-gap installer", "subtitle": "Runtimes pinned by SHA-256", "shape": "note", "color": "carbon" },
+          { "id": "lucid", "title": "LUCID", "subtitle": "Engine + gated agent", "color": "emerald", "hero": true },
+          { "id": "vault", "title": "Vault", "subtitle": "Bearer token", "shape": "cylinder", "color": "cyan" },
+          { "id": "local", "title": "Local provider", "subtitle": "OpenAI-compatible", "color": "purple" },
+          { "id": "proxy", "title": "Unified endpoint", "subtitle": "One TLS port", "shape": "diamond", "color": "amber" },
+          { "id": "llama", "title": "llama.cpp", "subtitle": "Loopback only", "color": "emerald" },
+          { "id": "vllm", "title": "vLLM", "subtitle": "Loopback only", "color": "emerald" },
+          { "id": "ollama", "title": "Ollama", "subtitle": "Loopback only", "color": "emerald" }
+        ],
+        "edges": [
+          { "from": "bundle", "to": "lucid", "label": "installs offline" },
+          { "from": "vault", "to": "lucid", "style": "dashed", "label": "token at spawn" },
+          { "from": "lucid", "to": "local", "label": "model calls" },
+          { "from": "local", "to": "proxy", "label": "https" },
+          { "from": "proxy", "to": "llama" },
+          { "from": "proxy", "to": "vllm" },
+          { "from": "proxy", "to": "ollama" }
+        ],
+        "zones": [
+          { "label": "Workstation", "nodes": ["bundle", "lucid", "vault", "local"] },
+          { "label": "Enclave GPU host", "nodes": ["proxy", "llama", "vllm", "ollama"] }
+        ]
+      }
+    }
+  ]
+}

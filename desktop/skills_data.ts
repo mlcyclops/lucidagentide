@@ -29,7 +29,7 @@ import { pathWithin } from "./path_guard.ts";
 import { recordBlock } from "./security_log.ts";
 import { recordScanVerdict, type ScanVerdict, scanVerdicts } from "./skills_scan_log.ts";
 import { REGISTRY_MARKER, rootRemovable, rootTrust, type SkillRoot, skillKey } from "./skills_gov.ts";
-import { builtinSkillsDir, SHOPPING_SKILLS, shoppingSkillsDir, shoppingSkillSettings } from "./shopping_skills.ts";
+import { BUILTIN_SKILLS, builtinSkillRoot, builtinSkillsDir, designSkillsDir, shoppingSkillSettings } from "./shopping_skills.ts";
 
 // The directory row for a DISCOVERED (on-disk) skill. Bundled skills are composed in the renderer and
 // carry the same shape minus the disk fields. `source` keeps omp's raw "provider:level" for reference.
@@ -87,7 +87,7 @@ async function discoverRaw(workspace: string): Promise<DirectorySkill[]> {
   try {
     const { discoverSkills } = await import("@oh-my-pi/pi-coding-agent");
     const enabled = await shoppingSkillSettings(workspace);
-    const builtinRoots = SHOPPING_SKILLS.map(name => join(shoppingSkillsDir(), name));
+    const builtinRoots = BUILTIN_SKILLS.map(builtinSkillRoot);
     const management = { ...enabled, customDirectories: [...(enabled.customDirectories ?? []).filter(p => !builtinRoots.includes(p)), ...builtinRoots] };
     const runtime = await discoverSkills(workspace, undefined, enabled);
     const directory = await discoverSkills(workspace, undefined, management);
@@ -191,7 +191,11 @@ function provenanceFor(root: SkillRoot, name: string, baseDir: string): string |
       return `from registry ${ref}${ver}${key}${at}`;
     } catch { return "from the enterprise skills registry"; }
   }
-  if (root === "builtin") return "Original first-party LUCID comparison-shopping skills v1.0.0, BUSL-1.1. Upstream unavailable; see skills/builtin/comparison-shopping/SOURCES.md.";
+  if (root === "builtin") {
+    return pathWithin(designSkillsDir(), baseDir)
+      ? "Original first-party LUCID design skill v1.0.0, BUSL-1.1: LUCID Sketch, drawn by LUCID's own engine (tools/sketch), nothing downloaded."
+      : "Original first-party LUCID comparison-shopping skills v1.0.0, BUSL-1.1. Upstream unavailable; see skills/builtin/comparison-shopping/SOURCES.md.";
+  }
   if (root !== "agents") return undefined;
   const sources = pathWithin(resolve(baseDir, ".."), join(resolve(baseDir, ".."), "SOURCES.md"));
   if (!sources) return undefined;
