@@ -426,6 +426,12 @@ pub fn signed_bytes(policy: &Value) -> Vec<u8> {
     op::lp(&[LABEL.as_bytes(), &json])
 }
 
+/// The hash a policy has once signed (`Verified::hash`): SHA-256 of its signed bytes, hex. The console's
+/// `meet.capacity.sign` request names the policy by it.
+pub fn hash(policy: &Value) -> String {
+    sha256_hex(&signed_bytes(policy))
+}
+
 /// A verified signed capacity policy.
 #[derive(Clone, Debug)]
 pub struct Verified {

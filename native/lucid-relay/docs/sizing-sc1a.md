@@ -40,12 +40,15 @@ Not run: the "before" build at 5,000 and 10,000 people (run A already shows it c
 
 | Limit | Value | Evidence |
 |---|---|---|
-| Organization size one relay holds (`ORG_PEOPLE_MAX`) | 10,000 (unchanged; NOT supported by this measurement) | run D failed on this machine |
+| Organization size one relay holds (`ORG_PEOPLE_MAX`) | 3,000 (owner accepted, contract Q4) | Linux VM 250, 8 vCPU / 8 GB, rounds 2 and 3 below |
 | Sessions per relay (`max_connections`) | 20,000 connections | default; refusal tested by unit tests, not under load |
 | Replication throughput | not measured | needs two relays |
 
-The license limit stays at 10,000 because the contract forbids lowering it without saying so: the measurement
-here does not support 10,000 people on one relay.
+The license format still parses `users` up to 10,000 (`USERS_FORMAT_MAX` in `license.rs`), so licenses already
+issued stay valid; seats are admitted up to min(license `users`, `ORG_PEOPLE_MAX`). A person past it is unseated at
+once (`relay-full`, no 14-day clock) and refused with the no-seat words and "This relay already serves as many people
+as one relay is measured to hold."; the relay logs `license.people` once at start when the license names more; the
+console's License and Seats pages show both numbers with that reason.
 
 ## What bounds it, and the recommended amendment
 
@@ -216,8 +219,8 @@ same way is the next step; (3) TLS handshakes are still about 40% of the relay's
   memory from 3.43 GB to 1.23 GB; the burst into an online organization with `people_since` is 0.88 s at 3,000.
 - What bounds it now is relay CPU through the single state lock, not memory: every request of every person passes
   the one hub lock, and at 5,000 people requests queue behind it until clients time out.
-- License: `ORG_PEOPLE_MAX` stays 10,000 only pending the owner's decision. It is above what one relay is measured
-  to hold (contract Q4 and P23 say the license limit should not exceed it).
+- License: `ORG_PEOPLE_MAX` is 3,000, what one relay is measured to hold (contract Q4 and P23, owner accepted); the
+  license format's bound stays 10,000 so issued licenses parse, and seats stop at the smaller of the two.
 - Round 2 (above) split the polls off the global lock (per-session mailboxes), cut the checks to one take per
   request, took the fold of saves off the lock and made `people_since` survive restarts: 3,000 people now run with
   no errors and DM p50 0.2 s; 5,000 complete without errors but with DM p95 about 10 s. Next: saves that cost what

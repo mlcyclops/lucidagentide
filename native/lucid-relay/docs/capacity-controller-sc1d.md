@@ -30,6 +30,16 @@ Signed by the organization root (or the signer's intermediate) like the org stor
   {session, signed}` (a relay admin, as `/v1/org/storage`), and `POST /v1/org/capacity/sign {session, policy, proof,
   ts}` (an org admin's device; the relay asks the certificate server `sign_org_capacity`). Kept in state.json
   `ext.pc.capacity` and verified again at every start.
+- Signing from the console (as the AI settings' `meet.ai.sign`): the Capacity page's Sign a policy from my device
+  (`POST meet/capacity/save {policy, reason}`, step-up, audited `meet.capacity.save`) checks the policy as
+  `/v1/org/capacity/sign` does (fields, license relays and edition) and as the relay keeps it (in date, newer than the
+  held one), then leaves a `meet.capacity.sign` request for the admin's own device, replacing a waiting one of the
+  same org. Target `{principal, org, op: "sign_org_capacity", policy, policy_sha256}` (`policy_sha256` = SHA-256 of
+  the signed bytes, the held policy's `hash`). The Meeting Hub app lists it from `GET /v1/admin/console/requests`
+  (only to that principal), signs with `POST /v1/org/capacity/sign {session, policy, proof, ts}` and reports
+  `POST /v1/admin/console/requests/sign {session, id}`; the request is done once the relay holds a policy with that
+  hash (409 and still waiting otherwise). The page shows the last five requests and their state (`signing` in
+  `GET meet/capacity`).
 
 ## 2. The controller (3)
 

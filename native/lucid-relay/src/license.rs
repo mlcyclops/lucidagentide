@@ -50,10 +50,13 @@ const MAX_GRACE_DAYS: i64 = 30;
 /// R42-2: the most grace the relay grants, whatever the token says: effective grace = min(graceDays, 2).
 pub const EFFECTIVE_MAX_GRACE_DAYS: i64 = 2;
 const STANDARD_MAX_USERS: i64 = 20;
-/// SC-1 Q4 and P23 (docs/capacity/contract-sc1-scale-out.md): the most people a license names is the organization
-/// size one relay is measured to hold, because every MR-2 relay holds the whole organization; it rises only in
-/// measured steps. Measured by SC-1a (native/lucid-relay/docs/sizing-sc1a.md).
-pub const ORG_PEOPLE_MAX: i64 = 10_000;
+/// The license format's bound on `users`: a license naming 1 to this many people parses, so licenses already issued
+/// for up to 10,000 people stay valid. Not a capacity figure: seats stop at `ORG_PEOPLE_MAX`.
+pub const USERS_FORMAT_MAX: i64 = 10_000;
+/// SC-1 Q4 and P23 (docs/capacity/contract-sc1-scale-out.md): the organization size one relay is measured to hold.
+/// Every MR-2 relay holds the whole organization, so seats are admitted up to min(license `users`, this); it rises
+/// only in measured steps. Measured by SC-1a on 8 vCPU and 8 GB (docs/sizing-sc1a.md): 3,000 people with no errors.
+pub const ORG_PEOPLE_MAX: i64 = 3_000;
 /// F2 (ADR-A100): what a licensed relay answers (403) a hub with no good seat for this relay's license (seat_problem
 /// says why, in its security line).
 pub const UNCOUNTED_REASON: &str = "this hub was not counted under this relay's license: the org root signs it a license seat (root seat, or root renew with the license installed)";
@@ -320,7 +323,7 @@ fn license_problem(p: Option<&Map<String, Value>>) -> Option<String> {
         return Some("root must be an org root node id (n_...)".into());
     }
     let Some(edition) = str_of(p.get("edition")).filter(|e| EDITIONS.contains(e)) else { return Some(format!("edition must be {}", EDITIONS.join(" or "))) };
-    let Some(users) = is_int(p.get("users")).filter(|u| (1..=ORG_PEOPLE_MAX).contains(u)) else { return Some(format!("users must be 1 to {ORG_PEOPLE_MAX}")) };
+    let Some(users) = is_int(p.get("users")).filter(|u| (1..=USERS_FORMAT_MAX).contains(u)) else { return Some(format!("users must be 1 to {USERS_FORMAT_MAX}")) };
     let Some(relays) = is_int(p.get("relays")).filter(|r| (1..=MAX_RELAYS).contains(r)) else { return Some(format!("relays must be 1 to {MAX_RELAYS}")) };
     if edition == "standard" && users > STANDARD_MAX_USERS {
         return Some(format!("a Standard license allows 1 to {STANDARD_MAX_USERS} users; more users need an Enterprise license"));
@@ -1000,10 +1003,11 @@ mod tests {
         assert_eq!(err(verify_meet_license(&token(&set("iat", json!(now + 3600))), &roots, &keys, now)), "license is not valid yet");
     }
 
-    /// SC-1 Q4: a license names 1 to ORG_PEOPLE_MAX people (the measured organization size of one relay), a Standard
-    /// one 1 to 20, on both products.
+    /// SC-1 Q4: a license names 1 to USERS_FORMAT_MAX people (the format's bound, so a 10,000-person license issued
+    /// before the measurement still parses; seats stop at ORG_PEOPLE_MAX, meet_seats.rs), a Standard one 1 to 20, on
+    /// both products.
     #[test]
-    fn the_people_limit_is_the_measured_organization_size() {
+    fn a_license_parses_up_to_the_format_bound() {
         use crate::codec::{b64u, stringify};
         use aws_lc_rs::signature::{Ed25519KeyPair, KeyPair};
         let pair = Ed25519KeyPair::from_seed_unchecked(&[9u8; 32]).unwrap();
@@ -1024,13 +1028,15 @@ mod tests {
         };
         let meet = |edition: &str, users: i64| verify_meet_license(&mint(edition, users, true), &[meet_root.as_str()], &keys, now).map(|v| v.license.users);
         let spokes = |edition: &str, users: i64| verify_license(&mint(edition, users, false), &org_root, &keys, now).map(|v| v.license.users);
-        assert!(ORG_PEOPLE_MAX >= 10_000, "never below 10,000 without the sizing table saying so");
+        assert_eq!(USERS_FORMAT_MAX, 10_000, "licenses issued for 10,000 people stay valid");
+        assert!(ORG_PEOPLE_MAX < USERS_FORMAT_MAX, "the measured relay size is a seat limit, not a parse bound");
         for edition in ["enterprise", "nonprofit"] {
-            assert_eq!(meet(edition, ORG_PEOPLE_MAX).unwrap(), ORG_PEOPLE_MAX);
-            assert_eq!(spokes(edition, ORG_PEOPLE_MAX).unwrap(), ORG_PEOPLE_MAX);
-            let over = format!("malformed license: users must be 1 to {ORG_PEOPLE_MAX}");
-            assert_eq!(meet(edition, ORG_PEOPLE_MAX + 1).unwrap_err(), over);
-            assert_eq!(spokes(edition, ORG_PEOPLE_MAX + 1).unwrap_err(), over);
+            assert_eq!(meet(edition, 10_000).unwrap(), 10_000);
+            assert_eq!(spokes(edition, 10_000).unwrap(), 10_000);
+            assert_eq!(meet(edition, ORG_PEOPLE_MAX + 1).unwrap(), ORG_PEOPLE_MAX + 1);
+            let over = "malformed license: users must be 1 to 10000";
+            assert_eq!(meet(edition, 10_001).unwrap_err(), over);
+            assert_eq!(spokes(edition, 10_001).unwrap_err(), over);
             assert_eq!(meet(edition, 0).unwrap_err(), over);
         }
         assert_eq!(meet("standard", 20).unwrap(), 20);
