@@ -2274,12 +2274,25 @@ fn serve(settings: Settings, config: &str) -> ! {
     };
     let links = Arc::new(LinkStats::new());
     let state_dir = (!settings.state_dir.is_empty()).then(|| PathBuf::from(&settings.state_dir));
-    let hub = Arc::new(Hub::new(state_dir.clone(), &settings.admins, settings.history_hours, settings.mail_days, settings.channel_days, signer.clone(), links.clone()));
-    // MR-1 2.1: the node's role before anything can save or answer
+    // MR-1 2.1: the node's role before anything can save or answer; MR-2a 9.2: opened before the hub, so a mesh node
+    // applies what its change log holds above the state before the hub loads it
     let cluster = settings.cluster.as_ref().map(|c| crate::meet_cluster::Cluster::open(c, Path::new(&settings.state_dir)).unwrap_or_else(|e| die(&e)));
+    let recovered = cluster.as_ref().filter(|c| c.is_mesh()).map(|c| crate::meet_mesh::recover_at_start(c, &settings).unwrap_or_else(|e| die(&e)));
+    let hub = Arc::new(Hub::new(state_dir.clone(), &settings.admins, settings.history_hours, settings.mail_days, settings.channel_days, signer.clone(), links.clone()));
     if let Some(c) = &cluster {
         hub.set_cluster(c.clone());
     }
+    // MR-2a 4.3: the mesh, and on the coordinator the change log every save commits through first
+    let mesh = match (&cluster, recovered) {
+        (Some(c), Some((log, fresh))) => {
+            let m = crate::meet_mesh::open(c, &settings, log, hub.mesh_applied(), fresh);
+            if c.role() != crate::meet_cluster::Role::Standby {
+                hub.set_change_sink(crate::meet_mesh::coordinator_sink(&m, c));
+            }
+            Some(m)
+        }
+        _ => None,
+    };
     {
         let mut st = hub.st.lock();
         st.recording_enabled = settings.recording_enabled;
@@ -2372,6 +2385,10 @@ fn serve(settings: Settings, config: &str) -> ! {
     // MR-1 2.3, 2.5: the peer, the witness (checked once now) and the pull and witness loops
     if let Some(c) = &cluster {
         crate::meet_cluster::start(c, &settings, &hub).unwrap_or_else(|e| die(&e));
+    }
+    // MR-2a 5.3: the probes, the tail of a replica, missing files and log pruning
+    if let Some(m) = &mesh {
+        crate::meet_mesh::start(m).unwrap_or_else(|e| die(&e));
     }
     hub.start();
     // AC-1 3.1: the Admin Console on its own port and host name (nothing when console_port is 0)
@@ -3595,7 +3612,7 @@ mod tests {
         std::fs::write(&file, json!({"cluster": cluster}).to_string()).unwrap();
         let c = Settings::load(&path(&file)).unwrap().cluster.unwrap();
         // MR-1 contract revision 2: lease_s defaults to 10 (meet_cluster.rs `whole(o, "lease_s", 10, 10, 50)`).
-        assert_eq!((c.node.as_str(), c.peer.node.as_str(), c.lease_s), ("lab", "azure", 10));
+        assert_eq!((c.node.as_str(), c.peer_node(), c.lease_s), ("lab", "azure", 10));
         let mut extra = cluster.clone();
         extra["peers"] = json!([]);
         std::fs::write(&file, json!({"cluster": extra}).to_string()).unwrap();

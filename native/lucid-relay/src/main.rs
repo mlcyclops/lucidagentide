@@ -205,6 +205,7 @@ mod meet_time;
 mod meet_org_policy;
 mod meet_relays;
 mod meet_witness;
+mod meet_mesh;
 mod meet_mesh_log;
 mod meet_relay_count;
 mod meet_routes;
