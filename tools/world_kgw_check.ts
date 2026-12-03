@@ -32,7 +32,7 @@
 //   bun tools/world_kgw_check.ts --root <worlds dir> --keys arizona,texas [--json]
 //   bun tools/world_kgw_check.ts --root <worlds dir> --states [--json]      (every U.S. state folder under it)
 
-import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -655,11 +655,13 @@ export async function loadWorld(dir: string): Promise<WorldDefinition> {
   const js = await out.outputs[0]!.text();
   const bare = findBareImports(js);
   if (bare.length) throw new Error(`the bundle imports ${bare.join(", ")}; a world must not import "three" or any package at runtime (use host.THREE and host.kit)`);
-  const file = join(tmpdir(), `lucid-kgw-check-${process.pid}-${basename(dir)}-${Date.now()}.mjs`);
-  writeFileSync(file, js);
+  // A private directory (mkdtemp: unique, owner-only), never a guessable name in the shared temp dir.
+  const tmp = mkdtempSync(join(tmpdir(), "lucid-kgw-check-"));
+  const file = join(tmp, `${basename(dir)}.mjs`);
+  writeFileSync(file, js, { flag: "wx", mode: 0o600 });
   let mod: Record<string, unknown>;
   // the world under check is chosen at run time (its freshly bundled source), so it cannot be a static import
-  try { mod = await import(pathToFileURL(file).href); } finally { rmSync(file, { force: true }); }
+  try { mod = await import(pathToFileURL(file).href); } finally { rmSync(tmp, { recursive: true, force: true }); }
   const define = mod.default;
   if (typeof define !== "function") throw new Error("src/index.ts has no default export defineWorld(host)");
   const def: unknown = define(host);
