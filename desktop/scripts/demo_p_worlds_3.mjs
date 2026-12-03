@@ -46,7 +46,7 @@ export async function verifyComingWorlds(page, base, outputDir, { states = STATE
         const r = e.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
         const top = document.elementFromPoint(x, y);
         const toast = top?.closest("#toasts .toast");
-        const dismiss = toast?.querySelector('.h button[aria-label="dismiss"]');
+        const dismiss = toast?.querySelector(".h button[aria-label^=dismiss i]"); // P-TOAST.2: "Dismiss notification"
         let notification = null;
         if (dismiss) {
           const box = dismiss.getBoundingClientRect(), dx = box.left + box.width / 2, dy = box.top + box.height / 2;

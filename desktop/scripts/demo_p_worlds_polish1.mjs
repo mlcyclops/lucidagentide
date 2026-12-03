@@ -79,7 +79,7 @@ export async function verifyPolish(page, base, outputDir, worldIds) {
     for (const m of MARKERS) assert(bundle.text.includes(m), `stale served bundle ${bundle.url}: missing ${m}. Rebuild the renderer (cd desktop && bun run build-renderer).`);
 
     // Open Visualize with its own button, hit at its center.
-    await page.evaluate(() => { for (const b of document.querySelectorAll('#toasts .toast .h button[aria-label="dismiss"]')) b.click(); });
+    await page.evaluate(() => { for (const b of document.querySelectorAll('#toasts .toast .h button[aria-label^=dismiss i]')) b.click(); });
     const hit = await page.$eval("#ctViz", (e) => { const r = e.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2; return { x, y, ok: e.contains(document.elementFromPoint(x, y)) }; });
     assert(hit.ok, "the Visualize button is covered at its center");
     await page.mouse.click(hit.x, hit.y);

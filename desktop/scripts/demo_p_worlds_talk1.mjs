@@ -148,7 +148,7 @@ export async function verifyTalk(page, base, outputDir, worldId, startVoices) {
       if (!t) { idle++; await pause(350); continue; }
       idle = 0; await page.mouse.click(t.x, t.y); await pause(350);
     }
-    await page.evaluate(() => { for (const b of document.querySelectorAll('#toasts .toast .h button[aria-label="dismiss"]')) b.click(); });
+    await page.evaluate(() => { for (const b of document.querySelectorAll('#toasts .toast .h button[aria-label^=dismiss i]')) b.click(); });
     await click("#ctViz");
     await until(() => probe("worlds").then((ws) => ws?.some((w) => w.id === worldId && !w.error)), `${worldId} did not load`, 30000);
     assert(await page.evaluate((k) => window.__vizProbe.style(`world:${k}`), key), `${label}: ${key} could not be drawn`);
