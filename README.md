@@ -11,7 +11,7 @@
 A desktop AI coding agent with a security gate that cannot fail open, live AI spend tracking,<br/>
 and proof of which model wrote every line. It works with the models your teams already pay for.
 
-<a href="https://github.com/mlcyclops/lucidagentide/releases/tag/v2.7.2-beta.6"><img src="https://img.shields.io/badge/prerelease-v2.7.2--beta.6-c64bd6?style=flat-square" alt="Current prerelease v2.7.2-beta.6" /></a>
+<a href="https://github.com/mlcyclops/lucidagentide/releases/tag/v2.7.2-beta.7"><img src="https://img.shields.io/badge/prerelease-v2.7.2--beta.7-c64bd6?style=flat-square" alt="Current prerelease v2.7.2-beta.7" /></a>
 <a href="https://github.com/mlcyclops/lucidagentide/releases/latest"><img src="https://img.shields.io/github/v/release/mlcyclops/lucidagentide?sort=semver&display_name=tag&label=stable&color=2ea44f&style=flat-square&cacheSeconds=3600" alt="Latest stable release" /></a>
 <a href="https://github.com/mlcyclops/lucidagentide/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/mlcyclops/lucidagentide/ci.yml?branch=master&label=CI&logo=github&logoColor=white&style=flat-square" alt="CI" /></a>
 <a href="https://github.com/mlcyclops/lucidagentide/actions/workflows/codeql.yml"><img src="https://img.shields.io/github/actions/workflow/status/mlcyclops/lucidagentide/codeql.yml?branch=master&label=CodeQL&logo=github&logoColor=white&style=flat-square" alt="CodeQL" /></a>
@@ -20,11 +20,11 @@ and proof of which model wrote every line. It works with the models your teams a
 
 <br/>
 
-<b>Current prerelease: <a href="https://github.com/mlcyclops/lucidagentide/releases/tag/v2.7.2-beta.6">v2.7.2-beta.6</a></b><br/>
-<a href="https://github.com/mlcyclops/lucidagentide/releases/download/v2.7.2-beta.6/LucidAgent-Setup.exe">Windows installer</a> ·
-<a href="https://github.com/mlcyclops/lucidagentide/releases/download/v2.7.2-beta.6/LucidAgent-portable.exe">Windows portable</a> ·
-<a href="https://github.com/mlcyclops/lucidagentide/releases/tag/v2.7.2-beta.6">macOS Apple Silicon / Intel</a> ·
-<a href="https://github.com/mlcyclops/lucidagentide/releases/tag/v2.7.2-beta.6">Linux x64 / arm64</a><br/>
+<b>Current prerelease: <a href="https://github.com/mlcyclops/lucidagentide/releases/tag/v2.7.2-beta.7">v2.7.2-beta.7</a></b><br/>
+<a href="https://github.com/mlcyclops/lucidagentide/releases/download/v2.7.2-beta.7/LucidAgent-Setup.exe">Windows installer</a> ·
+<a href="https://github.com/mlcyclops/lucidagentide/releases/download/v2.7.2-beta.7/LucidAgent-portable.exe">Windows portable</a> ·
+<a href="https://github.com/mlcyclops/lucidagentide/releases/tag/v2.7.2-beta.7">macOS Apple Silicon / Intel</a> ·
+<a href="https://github.com/mlcyclops/lucidagentide/releases/tag/v2.7.2-beta.7">Linux x64 / arm64</a><br/>
 <sub>Beta builds are prereleases. The stable downloads below remain separate.</sub><br/><br/>
 <b>Stable downloads: v2.7.1</b><br/>
 <a href="https://github.com/mlcyclops/lucidagentide/releases/latest/download/LucidAgent-Setup.exe"><img src="https://img.shields.io/badge/Windows-2ea44f?style=for-the-badge&logo=windows&logoColor=white" alt="Download for Windows" /></a>
@@ -105,9 +105,9 @@ Sign in with the subscriptions you already have or bring an API key. Keys stay i
 <br/><sub><b>Spend per model</b> · <b>A first view for each role</b> · <b>Your agent on your phone</b> · <b>Memory with a trust label on every fact</b></sub>
 </div>
 
-## Current prerelease: v2.7.2-beta.6
+## Current prerelease: v2.7.2-beta.7
 
-[Release notes and platform downloads](https://github.com/mlcyclops/lucidagentide/releases/tag/v2.7.2-beta.6). This is a beta, not the stable release; beta.6 adds security fixes from code scanning to beta.5. Everything below shipped in the 2.7.2 betas since v2.7.1, and every screenshot is a capture of the real application.
+[Release notes and platform downloads](https://github.com/mlcyclops/lucidagentide/releases/tag/v2.7.2-beta.7). This is a beta, not the stable release; beta.7 adds thirty state worlds on sale, a Knowledge World day mode, background roasting, the Sasquatch and a picture tour, and polish updates for the forty earlier worlds to beta.6. Everything below shipped in the 2.7.2 betas since v2.7.1, and every screenshot is a capture of the real application.
 
 | What's new | Why it matters |
 | :-- | :-- |
@@ -170,42 +170,67 @@ Also in the 2.7.2 betas:
 - **Engineering Reports** follow your week, the **LUCID relay** shares in one click, **Plugins** opens on Premium, and **Agent Worlds** can always animate.
 - **Agent Worlds** draw your whole fleet, lanes look like Fleet panels, and your session history comes with you.
 
-## Coming next, not released
+## Thirty state worlds, on sale now
 
-- **Twenty more state worlds:** New York, Pennsylvania, Illinois, Michigan, Georgia, North Carolina, Virginia, Washington, Ohio and New Jersey, then the next ten by population: Arizona, Tennessee, Massachusetts, Indiana, Missouri, Maryland, Colorado, Wisconsin, Minnesota and South Carolina. These are in development for the next release and are not included in v2.7.2-beta.6.
+- **Thirty state worlds** are included in v2.7.2-beta.7 and on sale for $9.99 each in the Plugins drawer and on the website: New York, Pennsylvania, Illinois, Ohio, Georgia, North Carolina, Michigan, New Jersey, Virginia and Washington; Arizona, Tennessee, Massachusetts, Indiana, Missouri, Maryland, Colorado, Wisconsin, Minnesota and South Carolina; Alabama, Louisiana, Kentucky, Oregon, Oklahoma, Connecticut, Utah, Nevada, Iowa and Arkansas. That makes seventy worlds in total, and the forty earlier worlds get polish updates.
 
 <div align="center">
-<img src="docs/images/readme/next/world-new-york.webp" alt="New York Agent World, actual application capture for the next release" width="48%" />
-<img src="docs/images/readme/next/world-pennsylvania.webp" alt="Pennsylvania Agent World, actual application capture for the next release" width="48%" />
-<br/><sub>New York · Pennsylvania: next-release previews, not included in v2.7.2-beta.6</sub><br/><br/>
-<img src="docs/images/readme/next/world-illinois.webp" alt="Illinois Agent World, actual application capture for the next release" width="48%" />
-<img src="docs/images/readme/next/world-ohio.webp" alt="Ohio Agent World, actual application capture for the next release" width="48%" />
-<br/><sub>Illinois · Ohio: next-release previews, not included in v2.7.2-beta.6</sub><br/><br/>
-<img src="docs/images/readme/next/world-georgia.webp" alt="Georgia Agent World, actual application capture for the next release" width="48%" />
-<img src="docs/images/readme/next/world-north-carolina.webp" alt="North Carolina Agent World, actual application capture for the next release" width="48%" />
-<br/><sub>Georgia · North Carolina: next-release previews, not included in v2.7.2-beta.6</sub><br/><br/>
-<img src="docs/images/readme/next/world-michigan.webp" alt="Michigan Agent World, actual application capture for the next release" width="48%" />
-<img src="docs/images/readme/next/world-new-jersey.webp" alt="New Jersey Agent World, actual application capture for the next release" width="48%" />
-<br/><sub>Michigan · New Jersey: next-release previews, not included in v2.7.2-beta.6</sub><br/><br/>
-<img src="docs/images/readme/next/world-virginia.webp" alt="Virginia Agent World, actual application capture for the next release" width="48%" />
-<img src="docs/images/readme/next/world-washington.webp" alt="Washington Agent World, actual application capture for the next release" width="48%" />
-<br/><sub>Virginia · Washington: next-release previews, not included in v2.7.2-beta.6</sub><br/><br/>
-<img src="docs/images/readme/next/world-arizona.webp" alt="Arizona Agent World, actual application capture for the next release" width="48%" />
-<img src="docs/images/readme/next/world-tennessee.webp" alt="Tennessee Agent World, actual application capture for the next release" width="48%" />
-<br/><sub>Arizona · Tennessee: next-release previews, not included in v2.7.2-beta.6</sub><br/><br/>
-<img src="docs/images/readme/next/world-massachusetts.webp" alt="Massachusetts Agent World, actual application capture for the next release" width="48%" />
-<img src="docs/images/readme/next/world-indiana.webp" alt="Indiana Agent World, actual application capture for the next release" width="48%" />
-<br/><sub>Massachusetts · Indiana: next-release previews, not included in v2.7.2-beta.6</sub><br/><br/>
-<img src="docs/images/readme/next/world-missouri.webp" alt="Missouri Agent World, actual application capture for the next release" width="48%" />
-<img src="docs/images/readme/next/world-maryland.webp" alt="Maryland Agent World, actual application capture for the next release" width="48%" />
-<br/><sub>Missouri · Maryland: next-release previews, not included in v2.7.2-beta.6</sub><br/><br/>
-<img src="docs/images/readme/next/world-colorado.webp" alt="Colorado Agent World, actual application capture for the next release" width="48%" />
-<img src="docs/images/readme/next/world-wisconsin.webp" alt="Wisconsin Agent World, actual application capture for the next release" width="48%" />
-<br/><sub>Colorado · Wisconsin: next-release previews, not included in v2.7.2-beta.6</sub><br/><br/>
-<img src="docs/images/readme/next/world-minnesota.webp" alt="Minnesota Agent World, actual application capture for the next release" width="48%" />
-<img src="docs/images/readme/next/world-south-carolina.webp" alt="South Carolina Agent World, actual application capture for the next release" width="48%" />
-<br/><sub>Minnesota · South Carolina: next-release previews, not included in v2.7.2-beta.6</sub><br/><br/>
+<img src="docs/images/readme/next/world-new-york.webp" alt="New York Agent World, actual application capture" width="48%" />
+<img src="docs/images/readme/next/world-pennsylvania.webp" alt="Pennsylvania Agent World, actual application capture" width="48%" />
+<br/><sub>New York · Pennsylvania</sub><br/><br/>
+<img src="docs/images/readme/next/world-illinois.webp" alt="Illinois Agent World, actual application capture" width="48%" />
+<img src="docs/images/readme/next/world-ohio.webp" alt="Ohio Agent World, actual application capture" width="48%" />
+<br/><sub>Illinois · Ohio</sub><br/><br/>
+<img src="docs/images/readme/next/world-georgia.webp" alt="Georgia Agent World, actual application capture" width="48%" />
+<img src="docs/images/readme/next/world-north-carolina.webp" alt="North Carolina Agent World, actual application capture" width="48%" />
+<br/><sub>Georgia · North Carolina</sub><br/><br/>
+<img src="docs/images/readme/next/world-michigan.webp" alt="Michigan Agent World, actual application capture" width="48%" />
+<img src="docs/images/readme/next/world-new-jersey.webp" alt="New Jersey Agent World, actual application capture" width="48%" />
+<br/><sub>Michigan · New Jersey</sub><br/><br/>
+<img src="docs/images/readme/next/world-virginia.webp" alt="Virginia Agent World, actual application capture" width="48%" />
+<img src="docs/images/readme/next/world-washington.webp" alt="Washington Agent World, actual application capture" width="48%" />
+<br/><sub>Virginia · Washington</sub><br/><br/>
+<img src="docs/images/readme/next/world-arizona.webp" alt="Arizona Agent World, actual application capture" width="48%" />
+<img src="docs/images/readme/next/world-tennessee.webp" alt="Tennessee Agent World, actual application capture" width="48%" />
+<br/><sub>Arizona · Tennessee</sub><br/><br/>
+<img src="docs/images/readme/next/world-massachusetts.webp" alt="Massachusetts Agent World, actual application capture" width="48%" />
+<img src="docs/images/readme/next/world-indiana.webp" alt="Indiana Agent World, actual application capture" width="48%" />
+<br/><sub>Massachusetts · Indiana</sub><br/><br/>
+<img src="docs/images/readme/next/world-missouri.webp" alt="Missouri Agent World, actual application capture" width="48%" />
+<img src="docs/images/readme/next/world-maryland.webp" alt="Maryland Agent World, actual application capture" width="48%" />
+<br/><sub>Missouri · Maryland</sub><br/><br/>
+<img src="docs/images/readme/next/world-colorado.webp" alt="Colorado Agent World, actual application capture" width="48%" />
+<img src="docs/images/readme/next/world-wisconsin.webp" alt="Wisconsin Agent World, actual application capture" width="48%" />
+<br/><sub>Colorado · Wisconsin</sub><br/><br/>
+<img src="docs/images/readme/next/world-minnesota.webp" alt="Minnesota Agent World, actual application capture" width="48%" />
+<img src="docs/images/readme/next/world-south-carolina.webp" alt="South Carolina Agent World, actual application capture" width="48%" />
+<br/><sub>Minnesota · South Carolina</sub><br/><br/>
+<img src="docs/images/readme/next/world-alabama.webp" alt="Alabama Agent World, actual application capture" width="48%" />
+<img src="docs/images/readme/next/world-louisiana.webp" alt="Louisiana Agent World, actual application capture" width="48%" />
+<br/><sub>Alabama · Louisiana</sub><br/><br/>
+<img src="docs/images/readme/next/world-kentucky.webp" alt="Kentucky Agent World, actual application capture" width="48%" />
+<img src="docs/images/readme/next/world-oregon.webp" alt="Oregon Agent World, actual application capture" width="48%" />
+<br/><sub>Kentucky · Oregon</sub><br/><br/>
+<img src="docs/images/readme/next/world-oklahoma.webp" alt="Oklahoma Agent World, actual application capture" width="48%" />
+<img src="docs/images/readme/next/world-connecticut.webp" alt="Connecticut Agent World, actual application capture" width="48%" />
+<br/><sub>Oklahoma · Connecticut</sub><br/><br/>
+<img src="docs/images/readme/next/world-utah.webp" alt="Utah Agent World, actual application capture" width="48%" />
+<img src="docs/images/readme/next/world-nevada.webp" alt="Nevada Agent World, actual application capture" width="48%" />
+<br/><sub>Utah · Nevada</sub><br/><br/>
+<img src="docs/images/readme/next/world-iowa.webp" alt="Iowa Agent World, actual application capture" width="48%" />
+<img src="docs/images/readme/next/world-arkansas.webp" alt="Arkansas Agent World, actual application capture" width="48%" />
+<br/><sub>Iowa · Arkansas</sub><br/><br/>
 </div>
+
+### The Knowledge World: day mode, roasting, the Sasquatch and a picture tour
+
+<div align="center">
+<img src="desktop/renderer/assets/kgw-tour/catches.webp" alt="A collage of Leviathan catches in the Knowledge World" width="49%" />
+<img src="desktop/renderer/assets/kgw-tour/sq-fire.webp" alt="The Sasquatch at the campfire in the Knowledge World" width="49%" />
+<br/><sub><b>The ultimate catches, from the picture tour</b> · <b>The Sasquatch at the campfire</b></sub>
+</div>
+
+The Knowledge World now has a day mode, roasts in the background with a progress label, has a Sasquatch to meet, and opens a picture tour from the Tour button.
 
 ## New in v2.7: Agents you can see, schedule and keep light
 

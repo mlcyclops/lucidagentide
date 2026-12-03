@@ -6877,3 +6877,11 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped (2026-12-03):** `popover().setPlacer`; the Visualize game card keeps Play, Keep and Discard in view after a refit; the P-WORLDS.2 harness clears a stacked toast and asserts center hits; 15 demo scripts match the renamed "Dismiss notification" button. The harness passed Arizona after the fix.
 - **stubbed:** none.
 - **next:** any future self-placing popover calls `setPlacer`.
+## P-WORLDS.RELEASE30 (ADR-0738): thirty state worlds on sale
+- **shipped (2026-12-03):** all seventy packs signed with the recovered publisher key; the thirty new worlds and the forty WORLDS-POLISH-1 updates (2.0.1 / 1.0.1) uploaded to the private bucket with version metadata; thirty live Stripe products with one-time USD 9.99 prices `PLG-WORLD-<KEY>-OTF`; catalog rows with releasedAt 2026-12-03 and crossSell; buy site ready with MIN_APP 2.7.2-beta.7; the IDE cards flip to available.
+- **stubbed:** the two World Pack collage videos (bundle-patron, bundle-sponsor) still show the forty earlier worlds.
+- **next:** film the twenty P-WORLDS.3/.4 worlds and recut the two collage videos; P-WORLDS.6 per the roadmap.
+## Release cut: v2.7.2-beta.7 (prerelease): thirty state worlds, the Sasquatch and day mode
+- **shipped (2026-12-03):** v2.7.2-beta.7 = 2.7.2-beta.6 plus the thirty state worlds on sale (ADR-0738) and the forty earlier worlds' updates; Knowledge World day mode (ADR-0732), background roasting with a progress label (ADR-0733), the Sasquatch (ADR-0734) and the picture tour (ADR-0735); the KGW avatar check `tools/world_kgw_check.ts` (ADR-0736); the floating Agent x turns them off with Undo/Settings (ADR-0731); the Visualize game card's Play back in reach (ADR-0737); python-build-standalone 20261201 with OpenSSL 3.5.10 (ADR-0730); seventy worlds in total; README moves to beta.7.
+- **stubbed:** the two World Pack collage videos (bundle-patron, bundle-sponsor) still show the forty earlier worlds (needs films of the twenty P-WORLDS.3/.4 worlds).
+- **next:** #735 (signed Windows builds refuse the MXC sandbox), then promote toward v2.7.2.

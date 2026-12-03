@@ -29354,3 +29354,13 @@ Tests: `kgw_tour_model.test.ts` 20 pass.
 **Consequences.** Any future self-placing popover must call `setPlacer`.
 
 **Proof.** The P-WORLDS.2 harness passed Arizona (dev-signed) after the fix, failing before it in the same engine.
+
+## ADR-0738 -- P-WORLDS.RELEASE30: the thirty state worlds go on sale in v2.7.2-beta.7 (2026-12-03)
+
+**Status:** Accepted -- BUILT.
+
+**Context.** The thirty state worlds of ADR-0703, ADR-0704 and ADR-0736 shipped as Coming next release previews because a sellable pack must be signed with the publisher key. That key was recovered from the old machine's copy on the F: drive and verified against the publisher key baked into the IDE.
+
+**Decision.** Sign all seventy packs with the publisher key. Upload the thirty new worlds and the forty WORLDS-POLISH-1 updates (2.0.1 / 1.0.1) to the private bucket with version metadata. Create thirty live Stripe products and one-time USD 9.99 prices by lookup key (`PLG-WORLD-<KEY>-OTF`). Add catalog rows with releasedAt 2026-12-03 and crossSell. The buy site is ready with MIN_APP 2.7.2-beta.7. The IDE cards flip from Coming next release to available. Release v2.7.2-beta.7.
+
+**Consequences.** Older apps keep showing Coming next release for the thirty until they update to beta.7. Patron Class covers the thirty, since releasedAt is inside every active window. The Sponsor picker lists seventy worlds.

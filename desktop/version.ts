@@ -871,4 +871,9 @@
 //            regex metacharacter of its host; LUCID Sketch escape tests use a tag tokenizer; QA scripts upload only
 //            to a loopback engine) and the README for beta.5 (#736). Quiet in What's new. PRERELEASE: never marked
 //            Latest; the Homebrew cask and stable installs stay on 2.7.1.
-export const APP_VERSION = "2.7.2-beta.6";
+// v2.7.2-beta.7 = 2.7.2-beta.6 plus (#740, #739): the thirty state worlds on sale (ADR-0738), the Knowledge World's
+//            day mode, background roasting, the Sasquatch and picture tour (ADR-0732 to ADR-0735), the Knowledge
+//            World avatar check (ADR-0736), the floating Agent x turns them off (ADR-0731), the game card's Play
+//            back in reach (ADR-0737) and python-build-standalone 20261201 with OpenSSL 3.5.10 (ADR-0730).
+//            PRERELEASE: never marked Latest; the Homebrew cask and stable installs stay on 2.7.1.
+export const APP_VERSION = "2.7.2-beta.7";
