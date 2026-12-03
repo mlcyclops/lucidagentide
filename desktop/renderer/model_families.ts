@@ -213,11 +213,22 @@ export function gptVersion(value: string): number | null {
   return m ? parseFloat(m[1]!) : null;
 }
 
+/** A catalog entry omp lists but the provider's own backend rejects for real accounts, so offering it only
+ *  produces a failed first turn. Issue #722: the Antigravity CLI (`agy`) answers `Unknown model ID` for
+ *  `antigravity-cli/gemini-3.8-flash` on a real AI Pro account (Gemini 4 Hydrogen, Carbon and Neon work).
+ *  Provider-scoped on purpose: the same id on the Gemini API key route (`google/gemini-3.8-flash`) is fine. */
+export function isRejectedByProvider(value: string): boolean {
+  return /^antigravity-cli\/gemini-3[-.]8-flash(?![\w.-])/i.test(value);
+}
+
 /** Deprecated/superseded model under the "moderate" policy (ADR-0029 P-IDE.1c):
  *  - dated-snapshot duplicates (…-20251001) and `-latest` aliases
  *  - clearly-legacy families: Claude 3.x and Claude 4.0/4.1 (keep 4.5+), Gemini 2.0 (keep 2.5+)
- *  - GPT below 5.4 everywhere (gov AND direct) - o-series and gpt-oss are version-less, kept. */
+ *  - GPT below 5.4 everywhere (gov AND direct) - o-series and gpt-oss are version-less, kept.
+ *  - a model its provider rejects (isRejectedByProvider), so the picker, the default ladder and the fallback
+ *    recommendations (all of which already filter on this) never offer it. */
 export function isDeprecatedModel(value: string): boolean {
+  if (isRejectedByProvider(value)) return true;
   const s = value.toLowerCase();
   if (/-\d{8}(\b|$)/.test(s) || /-latest(\b|$)/.test(s)) return true;     // dated snapshot / alias
   if (/claude-3(\b|[-.])/.test(s)) return true;                            // Claude 3.x

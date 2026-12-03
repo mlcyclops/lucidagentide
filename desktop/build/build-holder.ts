@@ -67,3 +67,18 @@ if (RUNNABLE) {
 mkdirSync(join(REPO, OUTDIR), { recursive: true });
 copyFileSync(built, join(REPO, OUTDIR, EXE));
 console.log(`build-holder: ${label} -> ${OUTDIR}/${EXE}`);
+
+// Issue #722: the Antigravity CLI's tool bridge runs `nc HOST PORT`, and Windows has no netcat. The same crate
+// builds lucid-nc; stage it alone in bin/netcat/ as nc.exe so desktop/runtime.ts can append just that folder to
+// the agent's PATH. macOS and Linux keep their system netcat.
+if (process.platform === "win32" && !TARGET) {
+  const nc = join(CRATE, "target", "release", "lucid-nc.exe");
+  const ncVersion = Bun.spawnSync([nc, "--version"], { stdout: "pipe" });
+  if (ncVersion.exitCode !== 0 || !ncVersion.stdout.toString().startsWith("lucid-nc ")) {
+    console.error("build-holder: lucid-nc.exe is missing or does not run (`--version` failed)");
+    process.exit(1);
+  }
+  mkdirSync(join(REPO, OUTDIR, "netcat"), { recursive: true });
+  copyFileSync(nc, join(REPO, OUTDIR, "netcat", "nc.exe"));
+  console.log(`build-holder: ${ncVersion.stdout.toString().trim()} -> ${OUTDIR}/netcat/nc.exe`);
+}

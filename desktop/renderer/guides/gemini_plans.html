@@ -96,8 +96,9 @@
 <header>
   <div class="brand">LUCID Agent IDE · Advisor Guide</div>
   <h1>Google Gemini plans for small businesses</h1>
-  <p class="sub">What still works, what Google quietly killed, when Gemini Enterprise is worth it, and exactly
-    which boxes to fill in LUCID's Settings to get Gemini models into your picker today.</p>
+  <p class="sub">What still works, what Google quietly killed, which LUCID card fits a personal AI Pro / Ultra
+    account, an API key or a Workspace / Enterprise account, and exactly what to fill in LUCID's Settings to
+    get Gemini models into your picker today.</p>
   <p class="stamp">Prices and policies verified September 2026. Google changes these often; the sources at the
     bottom are the places to re-check.</p>
   <ul class="toc">
@@ -114,12 +115,20 @@
 <h2 id="now"><span class="no">1</span>Do this in LUCID right now</h2>
 <div class="verdict">
   <div class="t">The short version</div>
-  <p>Paste a free <b>AI Studio API key</b> into the Gemini card today (zero dollars, full model catalog,
-     rate-limited). If you want a subscription sign-in on your Workspace account, buy
-     <b>Gemini Code Assist Standard</b> (about $19 per user per month, annual) and fill the GCP project ID
-     field. Do not buy Google AI Pro expecting the OAuth button to work, and do not buy Gemini Enterprise
-     for IDE access at all.</p>
+  <p>Pick the card that matches the account you have. A <b>personal Google AI Pro or Ultra</b> subscription
+     signs in on the <b>Google · Antigravity (AI Pro / Ultra)</b> card, with no Cloud project. A free
+     <b>AI Studio API key</b> goes on the <b>Google · Gemini</b> card (zero dollars, full model catalog,
+     rate-limited). A <b>Workspace or Enterprise</b> account uses the <b>Google Cloud · Gemini Enterprise</b>
+     card, billed per token against your own Cloud project. Gemini CLI sign-in no longer exists in LUCID.</p>
 </div>
+
+<h3>Which card is yours?</h3>
+<table>
+  <tr><th>You have</th><th>Use this card</th><th>Cloud project?</th></tr>
+  <tr><td>Personal Google AI Pro / Ultra</td><td>Google · Antigravity (AI Pro / Ultra)</td><td>No</td></tr>
+  <tr><td>An AI Studio API key</td><td>Google · Gemini</td><td>No</td></tr>
+  <tr><td>Workspace / Enterprise</td><td>Google Cloud · Gemini Enterprise</td><td>Yes, on that card</td></tr>
+</table>
 
 <h3>Path A: free, working in five minutes (recommended start)</h3>
 <p>Get an API key at <a href="https://aistudio.google.com/apikey">aistudio.google.com/apikey</a> with any
@@ -128,24 +137,32 @@
    The free tier has daily rate limits; add billing to the same key later and it becomes pay-as-you-go with
    no subscription.</p>
 
-<h3>Path B: subscription OAuth that still works in 2026</h3>
-<p>Since June 18, 2026 the <b>Connect via OAuth</b> button (the Gemini CLI / Code Assist flow) only accepts
-   accounts holding <b>Gemini Code Assist Standard or Enterprise</b> licenses, or the Workspace
-   <b>AI Ultra Access</b> add-on. To use it: buy Code Assist Standard for your Workspace user in Google
-   Cloud, enable the <b>Gemini for Google Cloud API</b> on a project, put that project's ID in the
-   <b>GCP project ID</b> field on the Gemini card, Save, then Connect via OAuth with your Workspace account.</p>
+<h3>Path B: a personal Google AI Pro or Ultra subscription</h3>
+<p>Open <b>Settings &gt; Providers &gt; Google · Antigravity (AI Pro / Ultra)</b> and click
+   <b>Sign in with Antigravity CLI</b>. This signs in through Google's official Antigravity CLI and needs
+   <b>no Google Cloud project</b>. LUCID first shows an account-risk warning and asks you to tick
+   <b>I accept the risk</b>; nothing starts, and no browser opens, until you do. Then sign in with the Google
+   account that holds AI Pro or Ultra, copy the authorization code (or the address the page ends on) and
+   paste it into the card. The models appear in the picker without a restart.</p>
+<div class="note warn">
+  <p class="t">Read the account-risk warning</p>
+  <p>Google supports ACP-compatible editors, but its guidance on third-party coding agents is inconsistent.
+     That is why LUCID never accepts the warning for you. If you would rather not take the risk, use an AI
+     Studio API key (Path A) instead. A few models in this catalog may be rejected by your account;
+     LUCID hides the one it knows about (Gemini 3.8 Flash on this route).</p>
+</div>
 <div class="note warn">
   <p class="t">Why your sign-in "succeeded" but nothing appeared</p>
-  <p>Google's consent page says Authentication Successful before it checks your entitlement. The rejection
-     happens one step later, during Code Assist onboarding. LUCID now surfaces that rejection as a red toast
-     and a note on the Gemini card, so a failed connect tells you which of these paths you are missing.</p>
+  <p>Google's consent page can say Authentication Successful before the later steps finish. LUCID surfaces a
+     rejection that happens one step later as a red toast and a note on the card. If Google asks for a Cloud
+     project, the account is a Workspace or Enterprise account: use Path C instead.</p>
 </div>
 
-<h3>Path C: pay-per-token under your own GCP governance</h3>
+<h3>Path C: Workspace or Enterprise, pay-per-token under your own GCP governance</h3>
 <p>The <b>Google Cloud · Gemini Enterprise</b> card (the backend formerly called Vertex AI) needs no
-   subscription at all: run <code>gcloud auth application-default login</code>, set project + location, and
-   you get every Gemini model billed per token against your GCP project. Best when you already live in
-   Google Cloud and want invoices, quotas, and IAM instead of a consumer plan.</p>
+   subscription at all: run <code>gcloud auth application-default login</code>, set project + location on
+   that card, and you get every Gemini model billed per token against your GCP project. Best when you
+   already live in Google Cloud and want invoices, quotas, and IAM instead of a consumer plan.</p>
 
 <h2 id="map"><span class="no">2</span>Google's Gemini products, untangled</h2>
 <p>Five different products sell "Gemini". They do not overlap, and buying the wrong one is the single most
@@ -158,19 +175,21 @@
       <td>Yes: paste into the Gemini card</td></tr>
   <tr><td>Google AI Plus / Pro / Ultra</td>
       <td>Consumer subscriptions (the Google One family): the Gemini app, NotebookLM, Flow, storage, and
-          Antigravity IDE quota. Since June 2026 they no longer unlock the Gemini CLI flow LUCID's OAuth uses.</td>
+          Antigravity IDE quota. Since June 2026 they no longer unlock the Gemini CLI sign-in, so LUCID signs
+          them in through Google's official Antigravity CLI instead.</td>
       <td class="price">$4.99 / $19.99 / $99.99+</td>
-      <td>No (Antigravity only)</td></tr>
+      <td>Yes: the Antigravity card (personal accounts; accept the risk warning)</td></tr>
   <tr><td>Workspace Business / Enterprise</td>
       <td>Your ntcgeo-style domain plans. Since January 2025 they bundle the Gemini app, Gems, and NotebookLM
           in the sidebar at no add-on cost. No IDE / CLI entitlement except the AI Ultra Access add-on.</td>
       <td class="price">$7 to $26+ /seat</td>
       <td>No (app only)</td></tr>
   <tr><td>Gemini Code Assist Std / Ent</td>
-      <td>Per-seat developer licenses in Google Cloud. The ONLY affordable tier that still authorizes the
-          Gemini CLI / Code Assist OAuth that LUCID's Connect button drives.</td>
+      <td>Per-seat developer licenses in Google Cloud for the Gemini CLI and IDE extensions. LUCID no longer
+          has a Gemini CLI sign-in, so the seat does nothing inside LUCID; Workspace work goes through the
+          Gemini Enterprise card, billed per token.</td>
       <td class="price">$19 or $45 /seat/mo annual</td>
-      <td>Yes: OAuth + GCP project ID</td></tr>
+      <td>No (not used by LUCID)</td></tr>
   <tr><td>Gemini Enterprise</td>
       <td>An org-wide agent platform (chat, agent builder, data governance, connectors) sold per seat. It is
           not an IDE entitlement and not an API plan.</td>
@@ -179,11 +198,11 @@
 </table>
 <div class="chips">
   <span class="chip ok">Works with LUCID: AI Studio key</span>
-  <span class="chip ok">Works: Code Assist Std/Ent OAuth</span>
+  <span class="chip ok">Works: AI Pro / Ultra via Antigravity</span>
   <span class="chip ok">Works: Vertex ADC, pay per token</span>
   <span class="chip dead">Gemini CLI free tier</span>
-  <span class="chip dead">Google AI Pro via OAuth</span>
-  <span class="chip warn">Antigravity: separate app</span>
+  <span class="chip dead">Gemini CLI sign-in</span>
+  <span class="chip warn">Antigravity: accept the risk warning</span>
 </div>
 
 <h2 id="history"><span class="no">3</span>How the pricing got this confusing</h2>
@@ -198,7 +217,7 @@
        $2/seat price bump. Good deal if you wanted the sidebar; irrelevant for IDE use.</p></div>
   <div class="tl-item"><div class="tl-date">Jun 2025</div>
     <p>Gemini CLI launches with a famously generous free tier (about 1,000 requests/day on a personal
-       Gmail). This is the tier LUCID's OAuth button was built on.</p></div>
+       Gmail). LUCID's old Gemini sign-in was built on this tier; it is gone from LUCID.</p></div>
   <div class="tl-item"><div class="tl-date">2025</div>
     <p>Google One AI Premium is rebranded Google AI Pro; AI Ultra appears at $249.99, later restructured.
        A $4.99 AI Plus tier arrives for light users.</p></div>
@@ -219,9 +238,9 @@
 </div>
 <div class="note bad">
   <p class="t">The lesson for a small business</p>
-  <p>Do not build a workflow on a Google free tier's continued existence. Anchor on the two things Google
-     has never clawed back: the pay-as-you-go API (AI Studio / Vertex) and per-seat developer licenses
-     with contracts behind them (Code Assist).</p>
+  <p>Do not build a workflow on a Google free tier's continued existence, or on a consumer sign-in route
+     that Google's own guidance treats inconsistently. Anchor on the thing Google has never clawed back:
+     the pay-as-you-go API (AI Studio / Vertex), which has a contract behind it.</p>
 </div>
 
 <h2 id="models"><span class="no">4</span>Model history and what each is good for</h2>
@@ -257,13 +276,13 @@
       <td>Start here. Real usage caps, but zero risk and instant.</td></tr>
   <tr><td>AI Studio key + billing</td><td class="price">usage, often $5 to $40</td>
       <td>Best value for solo/light agent use. Costs scale with actual work.</td></tr>
+  <tr><td>Google AI Pro / Ultra</td><td class="price">$19.99 / $99.99+</td>
+      <td>Already paying for it personally? Sign in on the Antigravity card, after you read and accept the
+          account-risk warning. It is a flat subscription, so heavy agent use can hit its allowance.</td></tr>
   <tr><td>Code Assist Standard</td><td class="price">$19/seat (annual)</td>
-      <td>The predictable-bill option, and the only cheap OAuth that survived June 2026. Buy per developer,
-          cancel annually.</td></tr>
-  <tr><td>Google AI Pro</td><td class="price">$19.99</td>
-      <td>Fine for the Gemini app and Antigravity. Useless for LUCID's OAuth; do not buy it for that.</td></tr>
+      <td>Not used by LUCID any more (the Gemini CLI sign-in is gone). Do not buy it for LUCID.</td></tr>
   <tr><td>Workspace AI Ultra Access</td><td class="price">premium add-on</td>
-      <td>Works but priced for enterprises; Code Assist Standard does the same IDE job for less.</td></tr>
+      <td>No LUCID sign-in uses it. Workspace users take the Gemini Enterprise card instead.</td></tr>
   <tr><td>Vertex / GCP pay-as-you-go</td><td class="price">usage</td>
       <td>Pick when you want IAM, quotas, and invoices under your GCP org. Same models, more governance.</td></tr>
 </table>
@@ -283,7 +302,7 @@
 <div class="note good">
   <p class="t">For your situation</p>
   <p>A solo or few-person shop doing development work gets nothing from Gemini Enterprise that an AI Studio
-     key, a Code Assist seat, or Vertex pay-as-you-go does not already provide cheaper. Revisit it the day
+     key, a personal AI Pro / Ultra sign-in, or Vertex pay-as-you-go does not already provide cheaper. Revisit it the day
      you have a team of non-developer users who need governed agents over shared company data. For defense
      or CUI-adjacent work, note that your existing gov-gateway route (AskSage) already covers the
      compliance-governed path in LUCID.</p>

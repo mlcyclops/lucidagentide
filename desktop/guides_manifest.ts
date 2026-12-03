@@ -13,6 +13,7 @@ export const GUIDE_FILES: Record<string, string> = {
   choosing: "choosing_a_provider.html",
   google: "gemini_plans.html",
   "google-vertex": "gemini_plans.html", // the Gemini guide's Path C covers the Vertex/ADC route
+  "antigravity-cli": "gemini_plans.html", // personal AI Pro / Ultra through the Antigravity CLI (issue #722)
   openai: "openai_plans.html",
   anthropic: "anthropic_plans.html",
   xai: "xai_plans.html",

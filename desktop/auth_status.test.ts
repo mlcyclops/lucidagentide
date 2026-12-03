@@ -10,7 +10,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AZURE_AUTH_MODE_ENV, AZURE_AUTH_MODES, AZURE_CLIENT_ID_ENV } from "../harness/omp/azure_entra.ts";
-import { MAJORS, providerAuth, type Provider } from "./auth_status.ts";
+import { ANTIGRAVITY_LOGIN_ID, isRiskGatedLogin, loginUrlPattern, loginWarningFor, MAJORS, providerAuth, resolveOauthPromptAnswer, RISK_GATED_LOGINS, type Provider } from "./auth_status.ts";
 
 const find = (id: string): Provider | undefined => MAJORS.find((m) => m.id === id);
 const fieldEnvs = (p: Provider | undefined): string[] => (p?.fields ?? []).map((f) => f.env);
@@ -62,6 +62,101 @@ describe("provider descriptors (ADR-0210)", () => {
     expect(g).toBeDefined();
     expect(g!.canOauth).toBe(false);
     expect(g!.oauthId).toBe("");
+  });
+
+  test("issue #722: personal AI Pro / Ultra has its own Antigravity card, distinct from the key and Enterprise cards", () => {
+    const ag = find("antigravity-cli");
+    expect(ag).toBeDefined();
+    expect(ag!.oauthId).toBe("antigravity-cli"); // omp's provider id, so the vault row and its models line up
+    expect(ag!.oauthId).toBe(ANTIGRAVITY_LOGIN_ID);
+    expect(ag!.canOauth).toBe(true);
+    expect(ag!.env).toBe(""); // OAuth-only: no key box
+    expect(ag!.fields ?? []).toHaveLength(0); // no Cloud project field for personal accounts
+    expect(ag!.name).toContain("Antigravity");
+    expect(ag!.name).toContain("AI Pro / Ultra");
+    expect(ag!.name).not.toContain("\n");
+    expect(ag!.name).not.toBe(find("google")!.name);
+    expect(ag!.name).not.toBe(find("google-vertex")!.name);
+    expect(find("google-vertex")).toBeDefined(); // Workspace / Enterprise keeps its own card
+  });
+});
+
+describe("risk-gated sign-in (issue #722)", () => {
+  const OMP_TEXT = "Google explicitly supports ACP-compatible editors, but its guidance is inconsistent.";
+  const reads = (text: string | undefined) => async () => text;
+  const throws = async (): Promise<string | undefined> => { throw new Error("module not found"); };
+
+  test("Antigravity is gated; ordinary providers are not", () => {
+    expect(isRiskGatedLogin("antigravity-cli")).toBe(true);
+    for (const id of ["openai-codex", "anthropic", "xai-oauth", "github-copilot", "toString", "__proto__"]) expect(isRiskGatedLogin(id)).toBe(false);
+  });
+
+  test("/api/auth marks exactly the gated card so the renderer needs no id list", () => {
+    const a = providerAuth();
+    const gated = [...a.gateway, ...a.majors, ...a.others].filter((p) => p.riskGated).map((p) => p.id);
+    expect(gated).toEqual(["antigravity-cli"]);
+  });
+
+  test("the card gets omp's own warning text, trimmed, and is told acceptance is required", async () => {
+    expect(await loginWarningFor("antigravity-cli", reads(`  ${OMP_TEXT}\n`))).toEqual({ required: true, warning: OMP_TEXT, source: "omp" });
+  });
+
+  test("when omp's text cannot be read the fixed copy is shown and labeled as the fallback", async () => {
+    const w = await loginWarningFor("antigravity-cli", throws);
+    expect(w.source).toBe("fallback");
+    expect(w.required).toBe(true);
+    expect(w.warning).toBe(RISK_GATED_LOGINS["antigravity-cli"]!.fallbackWarning);
+  });
+
+  test("when omp reports no warning, omp will not prompt: nothing is required", async () => {
+    expect(await loginWarningFor("antigravity-cli", reads(undefined))).toEqual({ required: false, warning: "", source: "omp" });
+  });
+
+  test("an ungated provider has no warning and the reader is never asked", async () => {
+    let asked = false;
+    const w = await loginWarningFor("openai-codex", async () => { asked = true; return OMP_TEXT; });
+    expect(asked).toBe(false);
+    expect(w).toEqual({ required: false, warning: "", source: "none" });
+    // The id comes from a query string: object-prototype names are not gated logins either.
+    expect(await loginWarningFor("__proto__", reads(OMP_TEXT))).toEqual({ required: false, warning: "", source: "none" });
+  });
+
+  test("consent gate: no acceptance means no login, whatever else the body carries", async () => {
+    for (const body of [{}, { acceptRisk: false }, { acceptRisk: "true" }, { acceptRisk: 1 }, { acceptRisk: undefined }, { promptAnswer: "yes" }, { promptAnswer: "yes", acceptRisk: "yes" }]) {
+      const r = await resolveOauthPromptAnswer("antigravity-cli", body, reads(OMP_TEXT));
+      expect(r.ok).toBe(false);
+      if (!r.ok) expect(r.error).toContain("acceptance");
+    }
+  });
+
+  test("consent gate: an explicit acceptance answers omp's risk prompt with exactly yes", async () => {
+    expect(await resolveOauthPromptAnswer("antigravity-cli", { acceptRisk: true }, reads(OMP_TEXT))).toEqual({ ok: true, answer: "yes" });
+    // The fallback copy is still a warning omp will ask about, so acceptance still answers it.
+    expect(await resolveOauthPromptAnswer("antigravity-cli", { acceptRisk: true }, throws)).toEqual({ ok: true, answer: "yes" });
+    // A client-sent promptAnswer never replaces the engine's own answer.
+    expect(await resolveOauthPromptAnswer("antigravity-cli", { acceptRisk: true, promptAnswer: "no" }, reads(OMP_TEXT))).toEqual({ ok: true, answer: "yes" });
+  });
+
+  test("consent gate: accepted, but omp asks nothing, so no stray line is written to its stdin", async () => {
+    expect(await resolveOauthPromptAnswer("antigravity-cli", { acceptRisk: true }, reads(undefined))).toEqual({ ok: true, answer: undefined });
+  });
+
+  test("other providers keep today's prompt answers (Copilot's domain defaults to blank)", async () => {
+    expect(await resolveOauthPromptAnswer("openai-codex", {})).toEqual({ ok: true, answer: undefined });
+    expect(await resolveOauthPromptAnswer("github-copilot", {})).toEqual({ ok: true, answer: "" });
+    expect(await resolveOauthPromptAnswer("github-copilot", { promptAnswer: "ghe.example.com" })).toEqual({ ok: true, answer: "ghe.example.com" });
+    // acceptRisk is meaningless for them and never turns into an answer.
+    expect(await resolveOauthPromptAnswer("anthropic", { acceptRisk: true })).toEqual({ ok: true, answer: undefined });
+  });
+
+  test("the Antigravity sign-in URL comes from accounts.google.com only, never from the warning prose", () => {
+    const re = loginUrlPattern("antigravity-cli");
+    const out = `⚠ Antigravity CLI: use at your own risk\n\nSee https://example.com/terms for details.\n\nOpen this URL in your browser:\nhttps://accounts.google.com/o/oauth2/v2/auth?client_id=x&state=y\n\n`;
+    expect(re.exec(out)?.[1]).toBe("https://accounts.google.com/o/oauth2/v2/auth?client_id=x&state=y");
+    expect(re.exec("Open https://evil.example/?u=https://accounts.google.com.evil.example/x \n")).toBeNull();
+    expect(re.exec("http://accounts.google.com/o/oauth2 \n")).toBeNull();
+    // Everyone else keeps the generic first-URL rule.
+    expect(loginUrlPattern("openai-codex").exec("go https://auth.openai.com/x \n")?.[1]).toBe("https://auth.openai.com/x");
   });
 });
 

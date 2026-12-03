@@ -60,8 +60,8 @@ describe("gemini guide covers the decisions its card links it for", () => {
       expect(html).toContain(anchor);
     }
     expect(html).toContain("GEMINI_API_KEY");           // the LUCID field it tells users to fill
-    expect(html).toContain("GCP project ID");           // the OAuth prerequisite it explains
-    expect(html).toContain("Code Assist Standard");     // the surviving cheap OAuth tier
+    expect(html).toContain("Antigravity (AI Pro / Ultra)"); // the card personal subscriptions sign in with (#722)
+    expect(html).not.toContain("GCP project ID");       // personal accounts are never sent to Cloud project setup
     expect(html).toContain("Jun 18, 2026");             // the consumer cutoff that motivated the guide
     expect(html).toContain("Gemini Enterprise");        // the product the user asked when to switch to
   });
