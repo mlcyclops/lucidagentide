@@ -133,6 +133,39 @@ perform(kind, camera) { /* a short layer over the activity that hands back by it
   already reacts. Under reduced motion the host calls neither: the cells flash the reaction's color instead.
 - The host only sends the kinds your tray offers (like throwables), so `perform` never hears another world's kind.
 
+### Knowledge World avatars (P-WORLDS.5, ADR-0736)
+
+The Knowledge World lets the user walk as any world's lead, crew, sidekick or helper: `createFigure` with the roles
+Visualize uses (hub, agent, subagent under a hub, subagent under an agent), in the idle state. The host finds the
+limbs in the figure's own tree by structure, never by name, to walk it, sit it by the fire and put the harmonica,
+the food or the bow in its hands. What it needs from a figure:
+
+- Feet at the group's origin, facing +Z with +X its left, about `kit.FIGURE_HEIGHT` tall (helpers may be smaller).
+- A jointed rig like the shared biped rig (`kit.character`): joints are non-mesh objects (groups), each limb a chain
+  of joints hanging along -Y, the meshes dressing them. Arms: two mirrored shoulder, elbow and hand chains under the
+  mouth. Legs: two mirrored hip, knee and foot chains reaching the ground. A four-legged creature: two such leg pairs
+  at the same height, the front pair at +Z. A creature without arms plays hands-free.
+- A face from the face kit (the 256 by 168 canvas on a mesh with texture coordinates) or a head joint rising above
+  the shoulders, so the mouth is found. Nothing opaque in front of both the painted eyes and the mouth (a hat brim
+  pulled down, a mask).
+- Props parented under the hand joint (a clipboard, a bat): the host puts them away while the hands hold something.
+- Companions and furniture (a dog on a lead, a bike, a desk, a jet) as separate branches of the group beside the
+  body, never hung from the body's joints: the host puts them away while the figure walks. A figure seated in its
+  rest or idle pose (both thighs forward over a seat mesh) rides along without a walk.
+
+Check a world while you write it, from its source folder (no package, engine or browser):
+
+```sh
+bun tools/world_kgw_check.ts --src path/to/worlds/<key> [--src ...] [--variants N] [--json]
+bun tools/world_kgw_check.ts --root path/to/worlds --states        # every U.S. state folder
+```
+
+It bundles `src/index.ts` like the packer, builds each avatar with the real host kit (several seeds, appearances and
+tiers), runs its idle, finds the arms, mouth and legs the way the scene does, solves the hands onto the harmonica and
+walks and runs it, then prints one row per avatar (legs, arms, mouth, height as a multiple of `FIGURE_HEIGHT`, the
+planted foot's slip) and a reason for every WARN or FAIL. It exits 1 when anything FAILs (a figure that throws,
+floats or sinks, faces -Z, hides its face or slides its feet).
+
 ## 2. Source layout
 
 ```
@@ -245,10 +278,49 @@ installs the new package through the same verified store path as a purchase, and
 
 A world is never started by the plugin runtime; starting one is refused.
 
-## Next-release state worlds (P-WORLDS.3, P-WORLDS.4)
+## Next-release state worlds (P-WORLDS.3, P-WORLDS.4, P-WORLDS.5)
 
-New York, Pennsylvania, Illinois, Ohio, Georgia, North Carolina, Michigan, New Jersey, Virginia and Washington (P-WORLDS.3), and Arizona, Tennessee, Massachusetts, Indiana, Missouri, Maryland, Colorado, Wisconsin, Minnesota and South Carolina (P-WORLDS.4, ADR-0704: Census Vintage 2025 ranks 14 to 23) have separate source folders in the private add-on repository. Their desktop and website cards say **Coming next release**. They are excluded from Sponsor picks and cannot be bought or redeemed until their packages are published and release availability is enabled. A successful local build or QA import is not a store launch.
+New York, Pennsylvania, Illinois, Ohio, Georgia, North Carolina, Michigan, New Jersey, Virginia and Washington (P-WORLDS.3), Arizona, Tennessee, Massachusetts, Indiana, Missouri, Maryland, Colorado, Wisconsin, Minnesota and South Carolina (P-WORLDS.4, ADR-0704: Census Vintage 2025 ranks 14 to 23), and Alabama, Louisiana, Kentucky, Oregon, Oklahoma, Connecticut, Utah, Nevada, Iowa and Arkansas (P-WORLDS.5, ADR-0736: ranks 24 to 33) have separate source folders in the private add-on repository. Their desktop and website cards say **Coming next release**. They are excluded from Sponsor picks and cannot be bought or redeemed until their packages are published and release availability is enabled. A successful local build or QA import is not a store launch.
 
-Build with `tools/build_world.ts`, then run `desktop/scripts/demo_p_worlds_2.mjs` with `LUCID_DEMO_WORLDS` listing the signed packages. It captures the actual scenes, exercises their options and sample games, and optionally films the source for their card media. `desktop/scripts/demo_p_worlds_3.mjs` and `demo_p_worlds_4.mjs` separately prove the upcoming drawer cards against an isolated engine, in wide/narrow and light/dark layouts. Without the publisher key, sign QA packages with a throwaway key (`bun tools/build_plugin.ts --init-key --key <tmp path>` inside a scratch worktree, which bakes that key into the worktree's trust root) and run the engine from that worktree; never commit the baked key.
+Build with `tools/build_world.ts`, then run `desktop/scripts/demo_p_worlds_2.mjs` with `LUCID_DEMO_WORLDS` listing the signed packages. It captures the actual scenes, exercises their options and sample games, and optionally films the source for their card media. `desktop/scripts/demo_p_worlds_3.mjs`, `demo_p_worlds_4.mjs` and `demo_p_worlds_5.mjs` separately prove the upcoming drawer cards against an isolated engine, in wide/narrow and light/dark layouts. Without the publisher key, sign QA packages with a throwaway key (`bun tools/build_plugin.ts --init-key --key <tmp path>` inside a scratch worktree, which bakes that key into the worktree's trust root) and run the engine from that worktree; never commit the baked key.
 
 The public site and README distinguish v2.7.2-beta.2 screenshots from these upcoming previews. Beta.2 downloads do not contain the new worlds or Comparison Shopping skill set. See ADR-0703 for release state and the original shopping implementation's provenance.
+
+### State worlds roadmap
+
+The remaining 17 states follow in Census Vintage 2025 order. Each seed below stays clear of the 33 state worlds and the themed packs already written (no surfing, skiing, rafting, wheat, bison, dinosaurs, diamonds, balloons, tall ships, northern lights or fall foliage again).
+
+P-WORLDS.6 (ranks 34 to 43):
+
+- Kansas: Air Capital hangar riveters building prop planes, sunflower fields and a Flint Hills prairie burn crew.
+- Mississippi: paddlewheel riverboat pilots, blues guitar luthiers and magnolia gardeners on the Gulf Coast.
+- New Mexico: green chile roasters, adobe plasterers, white-sand dune sledders and radio dish array technicians.
+- Idaho: potato harvesters, star garnet hunters, trout hatchery keepers and Sawtooth pack llama guides.
+- Nebraska: sandhill crane counters on the Platte, rail yard switch crews and center-pivot irrigation techs.
+- West Virginia: glass marble makers, gorge bridge riggers and spring ramp foragers in the hollows.
+- Hawaii: volcano observatory scientists, taro farmers, outrigger canoe paddlers and lei makers.
+- New Hampshire: summit weather observers in the wind, granite carvers and moose-crossing road crews.
+- Maine: lobster boat crews, wild blueberry rakers, wooden boatbuilders and a puffin island.
+- Montana: fly-fishing guides, glacier rangers, log cabin builders and bear-aware trail crews.
+
+P-WORLDS.7 (ranks 44 to 50):
+
+- Rhode Island: jewelry casters, cliff-walk mansion gardeners, a diner car grill and a harbor sail loft.
+- Delaware: pumpkin catapult builders, horseshoe crab beach counters and boardwalk chemists.
+- South Dakota: gold mine hoist operators, corn-mosaic muralists and Black Hills prairie dog towns.
+- North Dakota: honey beekeepers, sugar beet harvesters, durum pasta millers and lefse bakers.
+- Alaska: sled dog mushers, bush pilots on floats, salmon smokehouse keepers and glacier boat captains.
+- Vermont: maple sugar makers, dairy ice cream churners, cheddar cave agers and teddy bear stitchers.
+- Wyoming: geyser basin rangers, sheep wagon herders and elk refuge sleigh drivers.
+
+Per-world checklist:
+
+1. Fork the closest shipped state world in the add-on repo (`worlds/<key>/`, own `world-<key>` id).
+2. Rewrite every theme file: cast, regions, throws, storm, commit set piece, sample game.
+3. `tsc --noEmit -p worlds` clean.
+4. `bun tools/world_kgw_check.ts --src <add-on>/worlds/<key>` with 0 FAIL. The Knowledge World avatar check is required for every new pack, state or not (see "Knowledge World avatars").
+5. Dev-signed package build with `tools/build_world.ts`.
+6. `desktop/scripts/demo_p_worlds_2.mjs` scenes, options and sample game, then film the card source.
+7. KG13/KG15 avatar sweeps in the Knowledge World.
+8. Coming next release card in `desktop/renderer/plugin_catalog.ts` and `desktop/renderer/assets/plugins/world-<key>-loop.mp4` plus `-poster.webp`, with the catalog tests and a `demo_p_worlds_<n>.mjs` card proof.
+9. Release cut: sign with the publisher key, upload the package, create the Stripe price for `PLG-WORLD-<KEY>-OTF`, then enable availability.

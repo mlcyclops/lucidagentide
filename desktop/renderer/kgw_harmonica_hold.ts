@@ -284,18 +284,8 @@ export function snoutMouth(root: THREE.Object3D, ahead: number): { x: number; y:
  *  way down it): the mouth's height and front in the figure's frame, from the face mesh's own texture coordinates.
  *  Null when the figure has no such face (the mini Lucid, a creature); the caller falls back to measuring. */
 export function faceMouth(root: THREE.Object3D): { x: number; y: number; z: number; yaw: number } | null {
-  let face: THREE.Mesh | null = null;
-  root.traverse((o) => {
-    if (!(o instanceof THREE.Mesh) || !o.visible || !o.geometry.getAttribute("uv")) return;
-    const m = (Array.isArray(o.material) ? o.material[0] : o.material) as THREE.MeshBasicMaterial | undefined;
-    const img = m?.map?.image as { width?: number; height?: number } | undefined;
-    if (!img?.width || !img.height) return;
-    const aspect = img.width / img.height;
-    if (aspect < FACE_ASPECT - 0.06 || aspect > FACE_ASPECT + 0.06) return;
-    if (!face || o.geometry.getAttribute("position").count > face.geometry.getAttribute("position").count) face = o;
-  });
-  if (!face) return null;
-  const f = face as THREE.Mesh;
+  const f = paintedFace(root);
+  if (!f) return null;
   root.updateMatrixWorld(true);
   root.matrixWorld.decompose(_p, _q, _sc);
   _frame.compose(_p, _q, _one).invert();
@@ -316,6 +306,22 @@ export function faceMouth(root: THREE.Object3D): { x: number; y: number; z: numb
 }
 /** The world face kit's canvas (256 by 168) and its mouth line (about 127 px down). */
 const FACE_ASPECT = 256 / 168, FACE_MOUTH_V = 127 / 168;
+
+/** The mesh painted with the worlds' face kit (a visible mesh with texture coordinates whose map is a canvas of the
+ *  kit's 256 by 168 aspect; the most detailed of them), or null. Shared with tools/world_kgw_check.ts (P-WORLDS.5). */
+export function paintedFace(root: THREE.Object3D): THREE.Mesh | null {
+  let face: THREE.Mesh | null = null;
+  root.traverse((o) => {
+    if (!(o instanceof THREE.Mesh) || !o.visible || !o.geometry.getAttribute("uv")) return;
+    const m = (Array.isArray(o.material) ? o.material[0] : o.material) as THREE.MeshBasicMaterial | undefined;
+    const img = m?.map?.image as { width?: number; height?: number } | undefined;
+    if (!img?.width || !img.height) return;
+    const aspect = img.width / img.height;
+    if (aspect < FACE_ASPECT - 0.06 || aspect > FACE_ASPECT + 0.06) return;
+    if (!face || o.geometry.getAttribute("position").count > face.geometry.getAttribute("position").count) face = o;
+  });
+  return face;
+}
 
 function chain(sh: THREE.Object3D, side: 1 | -1): ArmChain {
   const { el, hand } = chainOf(sh);

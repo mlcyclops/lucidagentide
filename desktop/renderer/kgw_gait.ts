@@ -414,6 +414,7 @@ export function hipMiddle(rig: GaitRig, out: THREE.Vector3): THREE.Vector3 | nul
  *  crew member's jet): the branches of its tree that hold none of the rig's joints and stand away from its middle
  *  (their center more than a quarter of its height out, across the ground, from the middle of its hips or shoulders,
  *  not its origin). They would slide along beside a walking figure, so the scene puts them away while it walks.
+ *  Nothing under a hip or a shoulder is ever one: that is the limb and what it holds (P-WORLDS.5, ADR-0736).
  *  Allocates (called once per figure). */
 export function carriedProps(root: THREE.Object3D, rig: GaitRig, height: number): THREE.Object3D[] {
   // a quadruped's head and tail reach far out from its middle: they are its body, and it carries nothing
@@ -424,8 +425,9 @@ export function carriedProps(root: THREE.Object3D, rig: GaitRig, height: number)
   if (rig.kind === "biped" && rig.arms) joints.push(rig.arms.l.sh, rig.arms.r.sh);
   if (rig.kind === "none") { const arms = findArms(root, height); if (arms) joints.push(arms.l.sh, arms.r.sh); } // a seated rider
   if (!joints.length) return [];
-  // the body's path: every object from the root down to a joint
-  const path = new Set<THREE.Object3D>();
+  // the body's path: every object from the root down to a joint; what hangs under a hip or a shoulder is that limb
+  // (P-WORLDS.5: a small, wide figure's legs or claws reach out past a quarter of its height and were put away)
+  const path = new Set<THREE.Object3D>(), limbs = new Set<THREE.Object3D>(joints);
   for (const j of joints) for (let o: THREE.Object3D | null = j; o && o !== root.parent; o = o.parent) path.add(o);
   root.updateMatrixWorld(true);
   _po.set(0, 0, 0);
@@ -434,7 +436,7 @@ export function carriedProps(root: THREE.Object3D, rig: GaitRig, height: number)
   const out: THREE.Object3D[] = [];
   const visit = (o: THREE.Object3D): void => {
     for (const c of o.children) {
-      if (path.has(c)) { visit(c); continue; }
+      if (path.has(c)) { if (!limbs.has(c)) visit(c); continue; }
       // hidden branches count too: a figure may show its prop only from its first update (a crew member's jet);
       // the scene puts away only what is shown, and shows again only what it put away
       _pb.setFromObject(c);

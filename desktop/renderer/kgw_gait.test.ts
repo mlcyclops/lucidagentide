@@ -518,6 +518,36 @@ describe("carriedProps", () => {
     fig.add(blob);
     expect(carriedProps(fig, findGaitRig(fig, 1), 1)).toEqual([]);
   });
+
+  test("a small, wide figure (a crab) keeps its own far-reaching legs and claws while a crate beside it is carried", () => {
+    const fig = new THREE.Group();
+    const root = G(fig, 0, 0.17, 0);
+    const shell = new THREE.Mesh(new THREE.SphereGeometry(0.16, 12, 8), new THREE.MeshBasicMaterial());
+    shell.scale.set(1.75, 0.55, 1.05);
+    root.add(shell);
+    const limbs: THREE.Object3D[] = [];
+    for (const s of [1, -1]) {
+      // walking legs fanning far out from the hip, down to the ground
+      const hip = G(root, s * 0.12, 0, 0), knee = G(hip, 0, -0.06, 0);
+      G(knee, 0, -0.06, 0);
+      const fan = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.02, 0.1), new THREE.MeshBasicMaterial());
+      fan.position.set(s * 0.1, -0.1, 0);
+      hip.add(fan);
+      // claws on long arms at the front corners
+      const sh = G(root, s * 0.2, 0.1, 0.05), el = G(sh, 0, -0.06, 0), hand = G(el, 0, -0.06, 0); // held off the ground
+      mesh(hand, -0.03, 0.06).position.x = s * 0.05;
+      limbs.push(hip, sh);
+    }
+    const crate = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.15, 0.15), new THREE.MeshBasicMaterial());
+    crate.position.set(0.45, 0.075, 0);
+    fig.add(crate);
+    fig.updateMatrixWorld(true);
+    const rig = findGaitRig(fig, 0.38);
+    expect(rig.kind).toBe("biped");
+    const props = carriedProps(fig, rig, 0.38);
+    expect(props).toEqual([crate]);
+    for (const p of props) for (let n: THREE.Object3D | null = p; n; n = n.parent) expect(limbs).not.toContain(n);
+  });
 });
 
 describe("a seated rider", () => {
