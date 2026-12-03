@@ -16,7 +16,7 @@
 // RailAgentsPanel seam live below. The panel NEVER answers approval prompts: attach and cancel ride
 // the existing audited routes only.
 
-import { truncateToWidth } from "@oh-my-pi/pi-tui";
+import { truncateToWidth } from "@oh-my-pi/pi-tui-classic";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { HubOpError, leaves, type Space } from "./hub_spaces.ts";

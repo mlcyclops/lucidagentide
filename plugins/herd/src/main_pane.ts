@@ -30,7 +30,7 @@
 // Not here: "attachments by path through /api/chat/attach" (ADR-0495 item 1). That route attaches an
 // observer to a running turn (P-RECOVER); the engine has no attachment-by-path route to call.
 
-import { matchesKey, truncateToWidth } from "@oh-my-pi/pi-tui";
+import { matchesKey, truncateToWidth } from "@oh-my-pi/pi-tui-classic";
 import chalk from "@oh-my-pi/pi-utils/chalk";
 import { HubOpError } from "../../../harness/launcher/hub_spaces.ts";
 import type { HubOp } from "../../../harness/launcher/hub_tmux_verbs.ts";

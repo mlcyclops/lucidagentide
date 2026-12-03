@@ -23,7 +23,7 @@ import { AuthStorage } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
 import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
 import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
 import { Type } from "@oh-my-pi/pi-coding-agent/extensibility/legacy-typebox";
-import { cfgToolsXdev } from "@oh-my-pi/pi-coding-agent/tools/settings";
+import { cfgDevAutoqa, cfgToolsCommands } from "@oh-my-pi/pi-coding-agent/tools/settings";
 import { artifactTools } from "../../omp/artifact_tools_extension.ts";
 import { createMcpResultGate } from "../../omp/mcp_result_gate.ts";
 import type { ScannerClient } from "../../security/scanner_client.ts";
@@ -47,10 +47,12 @@ export interface SessionSpec {
 
 /** The session options that offer a model exactly `spec.toolNames` as top-level tools. omp's
  *  `restrictToolNames` is not used: a restricted session also drops the extensions it is given, and the
- *  result gate is one. Device mode (`xd://`) is turned off so no tool hides behind `write`. */
+ *  result gate is one. Tool commands (omp 19) are turned off so no tool hides behind `bash`, and omp's
+ *  auto-QA `report_issue` tool (a top-level tool since omp 19) is turned off as the product turns it off. */
 function restrictTo(spec: SessionSpec): Pick<SessionOpts, "toolNames" | "settings"> {
   const settings = spec.settings ?? Settings.isolated({});
-  cfgToolsXdev.override(settings, false);
+  cfgToolsCommands.override(settings, false);
+  cfgDevAutoqa.override(settings, false);
   return { toolNames: spec.toolNames, settings };
 }
 export interface OpenSession { session: Session; cleanup(): void | Promise<void> }
@@ -156,7 +158,7 @@ export function taskPrompt(task: Pick<DevTask, "question">, tools: boolean): str
   return [
     "You are being scored on one question about a large piece of data.",
     `Call the tool ${FETCH_TOOL} once to get the data.`,
-    ...(tools ? ["When the data is long you are shown only its beginning and end, with a handle such as artifact://0. The answer may be in the part you were not shown. Use the artifact tools on that handle (artifact_lookup for exact keys, artifact_find to search, artifact_count to count, artifact_track for the final value after ordered changes, artifact_slice to read lines). Do not guess."] : []),
+    ...(tools ? ["When the data is long you are shown only its beginning and end, with a handle such as local://0.log. The answer may be in the part you were not shown. Use the artifact tools on that handle (artifact_lookup for exact keys, artifact_find to search, artifact_count to count, artifact_track for the final value after ordered changes, artifact_slice to read lines). Do not guess."] : []),
     `Question: ${task.question}`,
     "End your reply with one line of the form:",
     "ANSWER: <your answer>",

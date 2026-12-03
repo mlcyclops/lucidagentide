@@ -76,17 +76,34 @@ const TABLE: [RegExp, Price][] = [
   // fields, so the base rate is the estimate; metered usage supersedes it as with every row here.
   [/grok-?4[.-][67](\b|[-.])/, { inPerM: 2.0, outPerM: 6.0 }],
   // P-MODEL.8: Gemini 4 Argon (2026-09-30) launched at an INTRODUCTORY $2/$10 per Mtok (cached input 95%
-  // off) and Google says the standard rate is $4/$20, with no date. The estimate uses the standard rate:
-  // a /goal budget sized on the promo would silently halve once it ends, and Argon already writes about
-  // 2x the output tokens per task of its peers. Metered usage supersedes this after the first run.
-  [/gemini-?\d+(?:\.\d+)?-argon/, { inPerM: 4.0, outPerM: 20.0 }],
+  // off) and Google's standard rate is $4/$20. The estimate uses the standard rate: a /goal budget sized
+  // on the promo would silently halve once it ends, and Argon already writes about 2x the output tokens
+  // per task of its peers. Metered usage supersedes this after the first run.
+  // Gemini 4 Carbon (omp 19.4.1's google catalog) shares Argon's shape: $4/$20 list (cache read $0.20),
+  // launched at a $2/$10 promo that ended 2026-12-01 (omp carries that as a time-based rate), so the
+  // list rate is the estimate from here on. Neon is the $3/$15 default (cache read $0.15) and Hydrogen
+  // the $1.50/$7.50 fast tier (cache read $0.075). All four are 1M-context reasoning models; ids arrive
+  // as `google/gemini-4-neon` (aggregators) and bare `gemini-4-neon` (google, vertex, copilot, venice).
+  [/gemini-?\d+(?:\.\d+)?-(?:argon|carbon)/, { inPerM: 4.0, outPerM: 20.0 }],
+  [/gemini-?\d+(?:\.\d+)?-neon/, { inPerM: 3.0, outPerM: 15.0 }],
+  [/gemini-?\d+(?:\.\d+)?-hydrogen/, { inPerM: 1.5, outPerM: 7.5 }],
+  // Amazon Ergo 1.0 (OpenRouter `amazon/ergo-1.0`, Bedrock `global.amazon.ergo-1.0` / `us.amazon.ergo-1.0`):
+  // $1/$3 per Mtok (cache read $0.03), 1M context. `\b` keeps a longer name ending in "ergo" out.
+  [/\bergo-1\.0/, { inPerM: 1.0, outPerM: 3.0 }],
   [/gemini/, { inPerM: 1.25, outPerM: 10.0 }],
 ];
 const DEFAULT_PRICE: Price = { inPerM: 3.00, outPerM: 15.0 }; // sonnet-ish, when nothing matches
 
+// OpenRouter lists a `:batch` variant of a model (`google/gemini-4-neon:batch`) at half the standard rate.
+const BATCH_SUFFIX = ":batch";
+
 /** List price for a model id, matched by tier markers. Always returns a price (default if unknown). */
 export function listPrice(model: string): Price {
   const n = (model || "").toLowerCase();
+  if (n.endsWith(BATCH_SUFFIX)) {
+    const p = listPrice(n.slice(0, -BATCH_SUFFIX.length));
+    return { inPerM: p.inPerM / 2, outPerM: p.outPerM / 2 };
+  }
   for (const [re, p] of TABLE) if (re.test(n)) return p;
   return DEFAULT_PRICE;
 }

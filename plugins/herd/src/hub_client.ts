@@ -16,7 +16,7 @@
 import { closeSync, mkdirSync, openSync } from "node:fs";
 import { spawn } from "node:child_process";
 import chalk from "@oh-my-pi/pi-utils/chalk";
-import { ProcessTerminal, TERMINAL, TUI, truncateToWidth, type Component } from "@oh-my-pi/pi-tui";
+import { ProcessTerminal, TERMINAL, TUI, truncateToWidth, type Component } from "@oh-my-pi/pi-tui-classic";
 import type { HubDiscovery } from "../../../harness/launcher/hub_control.ts";
 import { HubOpError } from "../../../harness/launcher/hub_spaces.ts";
 import { desktopEscape, terminalNotifyKind, type HerdAlert } from "./attention.ts";

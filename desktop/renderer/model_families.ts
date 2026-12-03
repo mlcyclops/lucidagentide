@@ -264,11 +264,11 @@ function bareId(value: string): string { return value.replace(/^[^/]*\//, "").to
  *  1..3 distillation scale); collapse it into this the next time it is touched. Never add a third. */
 export function capabilityTier(value: string): 0 | 1 | 2 {
   const s = bareId(value);
-  if (/\bmini|nano|lite|flash|haiku|oss|spark|-8b|-7b/.test(s)) return 0; // `spark` folded in from startup_model
+  if (/\bmini|nano|lite|flash|haiku|oss|spark|hydrogen|-8b|-7b/.test(s)) return 0; // `spark` folded in from startup_model; `hydrogen` = Gemini 4's fast tier
   const gv = gptVersion(s);
   if (gv !== null && gv >= 5) return 2;                                   // gpt-5/6/7… incl. tier codenames
   if (/opus|pro|max|fable|mythos|ultra|grok|gpt-o/.test(s)) return 2;     // `grok` folded in from startup_model
-  if (/gemini-\d+(?:\.\d+)?-argon/.test(s)) return 2;                     // P-MODEL.8: Gemini 4 Argon, Google's flagship (no "pro" in the id)
+  if (/gemini-\d+(?:\.\d+)?-(?:argon|neon)/.test(s)) return 2;            // Gemini 4 Argon (P-MODEL.8) and Neon, Google's flagships (no "pro" in the id); Carbon stays balanced (1)
   return 1;
 }
 /** Compare two model ids by LEVEL — highest capability first, then newest version, then alpha. Unlike
@@ -300,13 +300,13 @@ export function topModel<T extends { value: string }>(models: readonly T[], acce
 // than a decision. Landing a new flagship is now a deliberate one-line edit HERE, reviewed like any other
 // product choice, and can never be an emergent property of a number.
 
-/** P-MODEL.8: the ONE deliberate small-tier default. When Google is the provider on offer, the session
- *  opens on Gemini 3.8 Flash, not on a Pro and never on Gemini 4 Argon: Argon is the flagship
- *  (capabilityTier 2) but bills heavily (about 2x the output tokens per task of its peers, at an
- *  introductory rate Google says will double), so it is reserved for the heavy omp roles instead of every
- *  turn (desktop/model_roles.ts). Exact id, end-anchored: it admits `gemini-3.8-flash` / `gemini-3-8-flash`
- *  and nothing else (no -lite, -tts, -live), which is why preferredDefaultModel exempts it from the
- *  small-model guard. */
+/** P-MODEL.8: the ONE deliberate small-tier default, now the Google FALLBACK behind Gemini 4 Neon (the
+ *  first Google entry in DEFAULT_MODEL_PREFERENCE, omp 19.4.1's own default Google model). When Neon is not
+ *  on offer the session opens on Gemini 3.8 Flash, not on a Pro and never on Gemini 4 Argon: Argon is the
+ *  flagship (capabilityTier 2) but bills heavily (about 2x the output tokens per task of its peers, at a
+ *  $4/$20 rate), so it is reserved for the heavy omp roles instead of every turn (desktop/model_roles.ts).
+ *  Exact id, end-anchored: it admits `gemini-3.8-flash` / `gemini-3-8-flash` and nothing else (no -lite,
+ *  -tts, -live), which is why preferredDefaultModel exempts it from the small-model guard. */
 export const GEMINI_DEFAULT = /gemini-3[-.]8-flash(?![\w.-])/;
 
 /** P-MODEL.2: the ordered list of ids we deliberately want a FRESH install to open on, best first.
@@ -339,6 +339,7 @@ export const DEFAULT_MODEL_PREFERENCE: readonly RegExp[] = [
   /claude-sonnet-5(?![\w.-])/,
   /gpt-5[-.]6(?:-(?!mini|nano|lite|flash|oss)[a-z]+)?(?![\w.-])/,       // 5.6 + the gov tier codenames (luna/sol/terra)
   /claude-opus-4[-.]8(?![\w.-])/,
+  /gemini-4-neon(?![\w.-])/,                                            // Gemini 4 Neon (omp 19.4.1's default Google model, $3/$15): the Google pick, ahead of the 3.8 Flash fallback
   GEMINI_DEFAULT,
   /gemini-3[-.]1-pro(?:-(?!mini|nano|lite|flash|oss)[a-z]+)?(?![\w.-])/, // the gov gateway exposes it as …-pro-com
 ];

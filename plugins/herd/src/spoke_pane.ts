@@ -21,7 +21,7 @@
 // interpreted. There are no approve, deny or answer keys: a decision is a person's, in the IDE's
 // Remote Spokes panel (ADR-0549 item 4), so those keys are refused `human_only` and send nothing.
 
-import { matchesKey, truncateToWidth } from "@oh-my-pi/pi-tui";
+import { matchesKey, truncateToWidth } from "@oh-my-pi/pi-tui-classic";
 import { HubOpError, type Spaces } from "../../../harness/launcher/hub_spaces.ts";
 import { parseHubCommand, type HubOp } from "../../../harness/launcher/hub_tmux_verbs.ts";
 import { fitBlock, HUB_COLORS, wrapText, type HubHostLanes } from "../../../harness/launcher/hub_tui.ts";

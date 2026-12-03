@@ -5,11 +5,14 @@
 //
 // P-CTX.2a (ADR-0578): provenance for tool results that omp spilled to a session artifact.
 //
-// WHAT OMP DOES (confirmed against omp 18.18.6, tools/output-meta.ts `spillLargeResultToArtifact`). A tool
-// result over `tools.artifactSpillThreshold` (default 50 KB) is saved whole as `<artifactsDir>/<n>.<tool>.log`
-// and replaced inline by a head and tail view; `details.meta.truncation.artifactId` names the artifact and
-// the model reads the rest back with `read artifact://<n>:<from>-<to>`. This happens for every tool
-// (built-in, MCP, extension) and BEFORE any `tool_result` hook runs.
+// WHAT OMP DOES (confirmed against omp 19.4.1, tools/output-meta.ts and session/artifacts.ts). A tool result
+// over `tools.artifactSpillThreshold` (default 50 KB) is saved whole as `<spill root>/<n>.log` and replaced
+// inline by a head and tail view; `details.meta.truncation.artifactId` names the artifact and the model reads
+// the rest back with `read local://<n>.log:<from>-<to>`. The spill root is the session's `local://` root:
+// `<artifactsDir>/local`, or a short root under the temp directory when that path is too long on Windows.
+// omp 18 wrote `<artifactsDir>/<n>.<tool>.log` read as `artifact://<n>`; both spellings are still matched,
+// so a session written before the upgrade stays fenced. This happens for every tool (built-in, MCP,
+// extension) and BEFORE any `tool_result` hook runs.
 //
 // WHY THIS MODULE EXISTS. A hook therefore sees only the inline view. For a result from an MCP server that
 // left the elided middle unscanned and readable back through a local tool the gate does not touch. This
@@ -17,9 +20,9 @@
 // whole artifact, and keeps a ledger of which artifacts came from an external source and with what trust
 // label, so a later read of one can be recognised and fenced.
 //
-// THE LEDGER. One JSON line per external artifact in `<artifactsDir>/lucid-provenance.jsonl`, beside the
-// artifacts it describes (omp's id scan only matches `<n>.*.log`, so the file is ignored by omp and is
-// removed with the session). It is also held in memory, shared by every extension in the omp process. A
+// THE LEDGER. One JSON line per external artifact in `<artifactsDir>/lucid-provenance.jsonl`, outside the
+// spill root (so neither omp's id scan nor the model's own `local://` writes touch it) and removed with the
+// session. It is also held in memory, shared by every extension in the omp process. A
 // non-persistent session has no artifacts directory and keeps the ledger in memory only.
 //
 // FAIL-CLOSED (invariant 3). A ledger file that exists but cannot be read or parsed makes every artifact
@@ -33,7 +36,12 @@ import { isTrustLabel, type TrustLabel } from "../contracts.ts";
 
 export const LEDGER_FILE = "lucid-provenance.jsonl";
 
-/** What replaces a quarantined artifact's content on disk, so `artifact://<n>` returns this and not the payload. */
+/** The handle omp names a spilled artifact by in its note, and the one the model reads it back with. */
+export function spillHandle(ompArtifactId: string): string {
+  return `local://${ompArtifactId}.log`;
+}
+
+/** What replaces a quarantined artifact's content on disk, so `local://<n>.log` returns this and not the payload. */
 export const PURGED_NOTICE =
   "[WITHHELD by Lucid: this artifact held a quarantined tool result and its content was removed.]\n";
 
@@ -209,6 +217,8 @@ export function ledgerFor(artifactsDir: string | null, memoryKey: string): Spill
 export interface SpillAccess {
   sessionId: string;
   artifactsDir: string | null;
+  /** Where omp writes spill files (the session's `local://` root); null when omp does not say. */
+  spillDir: string | null;
   ledger: SpillLedger;
   /** The whole content of an artifact. Rejects when it cannot be read. */
   readFull(ompArtifactId: string): Promise<string>;
@@ -232,17 +242,24 @@ export function spillAccessFromContext(ctx: unknown): SpillAccess | null {
   const getArtifactsDir = method(sm, "getArtifactsDir");
   const getArtifactPath = method(sm, "getArtifactPath");
   const getArtifactContent = method(sm, "getArtifactContent"); // in-memory artifacts of a non-persistent session
+  const getArtifactManager = method(sm, "getArtifactManager"); // omp 19: `.dir` is the spill root
   if (!getSessionId || !getArtifactsDir || !getArtifactPath) return null;
   let sessionId: unknown;
   let dir: unknown;
+  let root: unknown = null;
   try {
     sessionId = getSessionId();
     dir = getArtifactsDir();
   } catch {
     return null;
   }
+  try {
+    const manager = getArtifactManager ? getArtifactManager() : null;
+    if (isRecord(manager)) root = manager.dir;
+  } catch { /* no spill root to match paths against; local:// handles still match */ }
   if (typeof sessionId !== "string" || sessionId === "") return null;
   const artifactsDir = typeof dir === "string" && dir !== "" ? dir : null;
+  const spillDir = typeof root === "string" && root !== "" ? root : null;
 
   const pathOf = async (id: string): Promise<string | null> => {
     const p = await getArtifactPath(id);
@@ -251,6 +268,7 @@ export function spillAccessFromContext(ctx: unknown): SpillAccess | null {
   return {
     sessionId,
     artifactsDir,
+    spillDir,
     ledger: ledgerFor(artifactsDir, sessionId),
     async readFull(id) {
       const p = await pathOf(id);
@@ -299,11 +317,20 @@ function stripTrailingSeps(p: string): string {
   return p.replace(/[\\/]+$/, "");
 }
 
-/** Find the artifacts a tool call's input refers to: `artifact://<n>` anywhere in any string, a path into
- *  the artifacts directory, the directory itself, or a string that is exactly one of its ancestors. A
- *  relative path or a shell variable that resolves into the directory is not seen; ADR-0578 names that
+/** A spill file directly under the artifacts directory (omp 18: `<n>.<tool>.log`) or in its `local` root
+ *  (omp 19: `local/<n>.log`). */
+const ARTIFACTS_DIR_FILE = /^[\\/](?:local[\\/])?(\d+)(?:\.[^\\/\s"']*)?\.log\b/;
+/** A spill file directly under omp 19's spill root. */
+const SPILL_DIR_FILE = /^[\\/](\d+)\.log\b/;
+/** A `local://` reference that can reach every spill at once: the root itself or a glob over it. */
+const LOCAL_ROOT_WIDE = /^[\\/]*(?:\.?[\\/]*)?(?:$|[:*?[{])|[*?[{]/;
+
+/** Find the artifacts a tool call's input refers to: `local://<n>.log` or `artifact://<n>` anywhere in any
+ *  string, a `local://` reference to the whole spill root (`local://`, a glob), a path into the artifacts
+ *  directory or the spill root, either directory itself, or a string that is exactly one of their ancestors.
+ *  A relative path or a shell variable that resolves into a directory is not seen; ADR-0578 names that
  *  limit and why the full scan at spill time, not this match, is the primary control. */
-export function artifactRefs(input: unknown, artifactsDir: string | null): ArtifactRefs {
+export function artifactRefs(input: unknown, artifactsDir: string | null, spillDir: string | null = null): ArtifactRefs {
   const strings: string[] = [];
   collectStrings(input, strings);
   const ids: string[] = [];
@@ -313,24 +340,33 @@ export function artifactRefs(input: unknown, artifactsDir: string | null): Artif
   let wholeDir = false;
   const foldCase = sep === "\\"; // Windows paths compare case-insensitively
   const fold = (s: string) => (foldCase ? s.toLowerCase() : s);
+  const dirs: [string, RegExp][] = [];
+  if (artifactsDir !== null) dirs.push([artifactsDir, ARTIFACTS_DIR_FILE]);
+  if (spillDir !== null) dirs.push([spillDir, SPILL_DIR_FILE]);
 
   for (const s of strings) {
     for (const m of s.matchAll(/artifact:\/\/(\d+)/g)) push(m[1]!);
-    if (artifactsDir === null) continue;
+    for (const m of s.matchAll(/local:\/\/([^\s"'`<>|;&()]*)/g)) {
+      const file = /^(\d+)\.log\b/.exec(m[1]!);
+      if (file) push(file[1]!);
+      else if (LOCAL_ROOT_WIDE.test(m[1]!)) wholeDir = true;
+    }
     const hay = fold(s);
-    for (const dir of spellings(stripTrailingSeps(artifactsDir))) {
-      const needle = fold(dir);
-      let at = hay.indexOf(needle);
-      while (at >= 0) {
-        const rest = s.slice(at + needle.length);
-        const file = /^[\\/](\d+)\.[^\\/\s"']*\.log\b/.exec(rest);
-        if (file) push(file[1]!);
-        else wholeDir = true;
-        at = hay.indexOf(needle, at + needle.length);
+    for (const [root, fileRe] of dirs) {
+      for (const dir of spellings(stripTrailingSeps(root))) {
+        const needle = fold(dir);
+        let at = hay.indexOf(needle);
+        while (at >= 0) {
+          const rest = s.slice(at + needle.length);
+          const file = fileRe.exec(rest);
+          if (file) push(file[1]!);
+          else wholeDir = true;
+          at = hay.indexOf(needle, at + needle.length);
+        }
+        // A string that is exactly an ancestor directory (a recursive search root, a directory read).
+        const whole = fold(stripTrailingSeps(s.trim()));
+        if (whole.length > 1 && (needle.startsWith(`${whole}/`) || needle.startsWith(`${whole}\\`))) wholeDir = true;
       }
-      // A string that is exactly an ancestor directory (a recursive search root, a directory read).
-      const whole = fold(stripTrailingSeps(s.trim()));
-      if (whole.length > 1 && (needle.startsWith(`${whole}/`) || needle.startsWith(`${whole}\\`))) wholeDir = true;
     }
   }
   return { ids, wholeDir };

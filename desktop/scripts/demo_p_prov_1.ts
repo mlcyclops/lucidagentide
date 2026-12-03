@@ -39,10 +39,9 @@ assert(vx && vx.env === "GOOGLE_CLOUD_API_KEY", "Gemini Enterprise uses omp's GO
 assert(envs(vx).includes("GOOGLE_CLOUD_PROJECT") && envs(vx).includes("GOOGLE_CLOUD_LOCATION"), "project + location fields for ADC");
 assert(envs(vx).includes("GOOGLE_APPLICATION_CREDENTIALS"), "service-account JSON (ADC) field present");
 
-console.log("\n[4] Gemini card — GOOGLE_CLOUD_PROJECT is what unblocks Workspace/Enterprise OAuth");
+console.log("\n[4] Gemini card - key-only since omp 19 removed the Gemini CLI OAuth (ADR-0723)");
 const g = find("google");
-assert(g && g.oauthId === "google-gemini-cli", "the existing Gemini OAuth card is intact");
-assert(envs(g).includes("GOOGLE_CLOUD_PROJECT"), "GOOGLE_CLOUD_PROJECT field added (omp requires it for non-personal accounts)");
+assert(g && g.env === "GEMINI_API_KEY" && !g.canOauth, "the Gemini card takes a Gemini API key and offers no OAuth");
 
 console.log("\n[5] field-status reporting — secret masked to last4, non-secret config echoed to pre-fill");
 process.env.AZURE_OPENAI_API_KEY = "sk-azure-SECRET-tail9x42";

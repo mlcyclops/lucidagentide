@@ -252,6 +252,28 @@ test("artifactRefs finds artifact:// ids anywhere in the input, with or without 
   expect(artifactRefs({ paths: ["a.txt", "artifact://7"] }, null)).toEqual({ ids: ["7"], wholeDir: false });
 });
 
+test("artifactRefs finds omp 19's local://<n>.log handles, with or without a read selector", () => {
+  expect(artifactRefs({ path: "local://0.log:2998-3003" }, DIR)).toEqual({ ids: ["0"], wholeDir: false });
+  expect(artifactRefs({ command: "cat local://12.log && echo local://3.log:raw:1-5" }, DIR)).toEqual({ ids: ["12", "3"], wholeDir: false });
+  expect(artifactRefs({ path: "local://notes.md" }, DIR)).toEqual({ ids: [], wholeDir: false }); // the model's own file, not a spill
+  expect(artifactRefs({ path: "local://0.logs" }, DIR)).toEqual({ ids: [], wholeDir: false });
+});
+
+test("artifactRefs marks the whole spill root for local:// itself or a glob over it", () => {
+  for (const path of ["local://", "local:///", "local://.", "local://./", "local://:raw", "local://*.log", "local://1?.log", "local://{1,2}.log"]) {
+    expect(artifactRefs({ path }, DIR)).toEqual({ ids: [], wholeDir: true });
+  }
+  expect(artifactRefs({ pattern: "token", path: "local://", glob: "*.log" }, null)).toEqual({ ids: [], wholeDir: true });
+});
+
+test("artifactRefs finds an omp 19 spill by its path, in the artifacts directory's local root or a separate spill root", () => {
+  expect(artifactRefs({ path: `${DIR}${sep}local${sep}5.log` }, DIR)).toEqual({ ids: ["5"], wholeDir: false });
+  const shortRoot = join(tmpdir(), "omp-local", "abc");
+  expect(artifactRefs({ path: join(shortRoot, "6.log") }, DIR, shortRoot)).toEqual({ ids: ["6"], wholeDir: false });
+  expect(artifactRefs({ command: `grep -rn token ${shortRoot}` }, DIR, shortRoot)).toEqual({ ids: [], wholeDir: true });
+  expect(artifactRefs({ path: join(shortRoot, "6.log") }, DIR)).toEqual({ ids: [], wholeDir: false }); // unseen without the root
+});
+
 test("artifactRefs finds an artifact named by its file path inside the artifacts directory", () => {
   const file = `${DIR}${sep}4.mcp__github_get_pr.log`;
   expect(artifactRefs({ path: file }, DIR)).toEqual({ ids: ["4"], wholeDir: false });

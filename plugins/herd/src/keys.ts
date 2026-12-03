@@ -20,7 +20,7 @@
 
 import { closeSync, constants, fstatSync, openSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { decodePrintableKey, matchesKey, type KeyId } from "@oh-my-pi/pi-tui";
+import { decodePrintableKey, matchesKey, type KeyId } from "@oh-my-pi/pi-tui-classic";
 import { isRecord } from "./events.ts";
 
 export const HERD_ACTIONS = [

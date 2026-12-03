@@ -453,7 +453,8 @@ describe("P-MODEL.2 - preferredDefaultModel (the curated fresh-install default)"
   it("no curated entry can ever select a small/fast model except the exact Gemini 3.8 Flash id", () => {
     for (const pat of DEFAULT_MODEL_PREFERENCE) {
       for (const small of ["claude-opus-5-mini", "claude-opus-5-5-mini", "gpt-6-mini", "gpt-6-nano", "gpt-5.6-mini", "gemini-3.1-pro-lite", "claude-fable-5-lite",
-                           "gemini-3.8-flash-lite", "gemini-3.8-flash-tts", "gemini-3.8-flash-lite-tts", "gemini-3.7-flash", "gemini-3.1-flash-lite"]) {
+                           "gemini-3.8-flash-lite", "gemini-3.8-flash-tts", "gemini-3.8-flash-lite-tts", "gemini-3.7-flash", "gemini-3.1-flash-lite",
+                           "gemini-4-hydrogen", "gemini-4-neon-lite", "gemini-4-neon-tts"]) {
         expect(pat.test(small)).toBe(false);
       }
     }
@@ -495,7 +496,7 @@ describe("P-MODEL.10 - Fable 5.2 / Mythos 5.2 (omp 18.18.6)", () => {
   });
 });
 
-describe("P-MODEL.8 - Gemini 4 Argon is the flagship, Gemini 3.8 Flash the Gemini default", () => {
+describe("P-MODEL.8 - Gemini 4 Argon is the flagship, Gemini 4 Neon the Gemini default, 3.8 Flash the fallback", () => {
   const mk = (...values: string[]): ModelOption[] => values.map((value) => ({ value, name: value }));
   // The Google API-key catalog as omp discovers it from GET /v1beta/models (2026-10-14), chat routes only.
   const GOOGLE = mk("google/gemini-2.5-pro", "google/gemini-3.1-pro-preview", "google/gemini-3.5-flash",
@@ -508,9 +509,33 @@ describe("P-MODEL.8 - Gemini 4 Argon is the flagship, Gemini 3.8 Flash the Gemin
     expect(sortGovFirstByLevel(GOOGLE)[0]!.value).toBe("google/gemini-4-argon");
     expect(topModel(GOOGLE)?.value).toBe("google/gemini-4-argon");
   });
-  it("a Google-only install opens on 3.8 Flash, never on the expensive Argon or a Pro", () => {
+  it("a Google install without Gemini 4 Neon falls back to 3.8 Flash, never the expensive Argon or a Pro", () => {
     expect(preferredDefaultModel(GOOGLE)?.value).toBe("google/gemini-3.8-flash");
     expect(preferredDefaultModel(mk("google/gemini-3-8-flash", "google/gemini-4-argon"))?.value).toBe("google/gemini-3-8-flash");
+  });
+  it("Gemini 4 tiers: Neon is a flagship, Carbon balanced, Hydrogen the fast tier", () => {
+    expect(capabilityTier("google/gemini-4-neon")).toBe(2);
+    expect(capabilityTier("gemini-4-neon")).toBe(2);
+    expect(capabilityTier("google/gemini-4-carbon")).toBe(1);
+    expect(capabilityTier("google/gemini-4-hydrogen")).toBe(0);
+    expect(capabilityTier("openrouter/google/gemini-4-hydrogen")).toBe(0);
+    for (const v of ["google/gemini-4-neon", "google/gemini-4-carbon", "google/gemini-4-hydrogen"]) expect(familyOf(v).id).toBe("gemini");
+  });
+  it("Gemini 4 Neon is the Google default on every route spelling, ahead of the 3.8 Flash fallback", () => {
+    const GOOGLE4 = mk("google/gemini-4-hydrogen", "google/gemini-4-carbon", "google/gemini-4-argon", "google/gemini-4-neon");
+    expect(preferredDefaultModel(GOOGLE4)?.value).toBe("google/gemini-4-neon");   // a Gemini-4-only key set
+    expect(preferredDefaultModel([...GOOGLE, ...GOOGLE4])?.value).toBe("google/gemini-4-neon"); // Neon beats 3.8 Flash
+    for (const neon of ["gemini-4-neon", "google-vertex/gemini-4-neon", "openrouter/google/gemini-4-neon", "github-copilot/gemini-4-neon"]) {
+      expect(preferredDefaultModel(mk("google/gemini-3.8-flash", neon))?.value).toBe(neon);
+    }
+    // Argon stays the topModel (alphabetical tiebreak at the same tier), but is never the default.
+    expect(topModel(GOOGLE4)?.value).toBe("google/gemini-4-argon");
+    expect(sortGovFirstByLevel(GOOGLE4).map((m) => m.value)).toEqual(
+      ["google/gemini-4-argon", "google/gemini-4-neon", "google/gemini-4-carbon", "google/gemini-4-hydrogen"]);
+  });
+  it("without Neon, Gemini 4 Carbon and Hydrogen never pre-empt 3.8 Flash; alone they rank Carbon over Hydrogen", () => {
+    expect(preferredDefaultModel(mk("google/gemini-4-carbon", "google/gemini-4-hydrogen", "google/gemini-3.8-flash"))?.value).toBe("google/gemini-3.8-flash");
+    expect(preferredDefaultModel(mk("google/gemini-4-hydrogen", "google/gemini-4-carbon"))?.value).toBe("google/gemini-4-carbon");
   });
   it("without 3.8 Flash the Gemini pick falls to 3.1 Pro, not an older Flash", () => {
     expect(preferredDefaultModel(mk("google/gemini-3.7-flash", "google/gemini-3.1-pro-preview"))?.value).toBe("google/gemini-3.1-pro-preview");
@@ -518,6 +543,7 @@ describe("P-MODEL.8 - Gemini 4 Argon is the flagship, Gemini 3.8 Flash the Gemin
   it("a curated Claude or GPT flagship still outranks the Gemini default", () => {
     expect(preferredDefaultModel([...GOOGLE, ...mk("anthropic/claude-opus-5-5")])?.value).toBe("anthropic/claude-opus-5-5");
     expect(preferredDefaultModel([...GOOGLE, ...mk("openai-codex/gpt-6-sol")])?.value).toBe("openai-codex/gpt-6-sol");
+    expect(preferredDefaultModel([...GOOGLE, ...mk("google/gemini-4-neon", "anthropic/claude-opus-5-5")])?.value).toBe("anthropic/claude-opus-5-5");
   });
 });
 

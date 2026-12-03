@@ -12,7 +12,7 @@
 //     QUARANTINED artifact is refused before a byte of it is read. Every result opens with the source and
 //     the label, so the model always knows whose words it is reading.
 //
-// THE ENVELOPE IS NOT ADDED HERE. A handle must be written `artifact://<n>`, and that string in a local
+// THE ENVELOPE IS NOT ADDED HERE. A handle must be written `local://<n>.log` (or omp 18's `artifact://<n>`), and that string in a local
 // tool's input is exactly what the re-entry gate (artifact_reentry.ts, in the tool_result chain) looks for:
 // when the artifact came from an external source, the gate scans this tool's output, wraps it in the
 // untrusted envelope and gives it the worse of the artifact's label and the scan's. The primitives cannot
@@ -22,7 +22,7 @@
 // failure never breaks omp launch; worst case the tools are absent and the model pages with `read`.
 
 import { PRIM_LIMITS, parseHandle, primHeader, runPrim, type PrimName } from "../tools/artifact_primitives.ts";
-import { PURGED_NOTICE, spillAccessFromContext, type SpillAccess } from "../security/spill_provenance.ts";
+import { PURGED_NOTICE, spillAccessFromContext, spillHandle, type SpillAccess } from "../security/spill_provenance.ts";
 
 export interface ToolText { content: { type: "text"; text: string }[]; isError?: boolean }
 
@@ -33,15 +33,16 @@ export async function executeArtifactTool(name: PrimName, params: unknown, acces
   const p = typeof params === "object" && params !== null ? (params as Record<string, unknown>) : {};
   if (access === null) return fail(name, "this session has no stored tool results to work on.");
   const id = parseHandle(p.artifact);
-  if (id === null) return fail(name, 'artifact must be written as "artifact://<number>", the handle a long tool result names in its note.');
+  if (id === null) return fail(name, 'artifact must be written as "local://<number>.log", the handle a long tool result names in its note.');
 
+  const handle = spillHandle(id);
   const known = access.ledger.lookup(id);
   if (known.state === "known" && (known.record.trust_label === "quarantined" || known.record.purged)) {
-    return fail(name, `artifact://${id} holds a tool result LUCID quarantined. It cannot be read or searched.`);
+    return fail(name, `${handle} holds a tool result LUCID quarantined. It cannot be read or searched.`);
   }
   let text: string;
-  try { text = await access.readFull(id); } catch { return fail(name, `artifact://${id} does not exist in this session. Use the handle a tool result names in its note.`); }
-  if (text === PURGED_NOTICE) return fail(name, `artifact://${id} holds a tool result LUCID quarantined. It cannot be read or searched.`);
+  try { text = await access.readFull(id); } catch { return fail(name, `${handle} does not exist in this session. Use the handle a tool result names in its note.`); }
+  if (text === PURGED_NOTICE) return fail(name, `${handle} holds a tool result LUCID quarantined. It cannot be read or searched.`);
 
   const source = known.state === "known" ? known.record.source : known.state === "unreadable" ? "unknown (the provenance ledger could not be read)" : "a local tool";
   const trust = known.state === "known" ? known.record.trust_label : known.state === "unreadable" ? "untrusted" : "not labeled (a local tool wrote it)";
@@ -51,7 +52,7 @@ export async function executeArtifactTool(name: PrimName, params: unknown, acces
   return { content: [{ type: "text", text: `${primHeader(id, text, source, trust)}\n${result.text}` }] };
 }
 
-const HANDLE = 'The stored result, written exactly as "artifact://<number>" (the handle named in a long tool result\'s note).';
+const HANDLE = 'The stored result, written exactly as "local://<number>.log" (the handle named in a long tool result\'s note).';
 
 /** The four tool definitions, built with omp's TypeBox (`pi.typebox.Type`). */
 export function artifactTools(T: any): { name: PrimName; label: string; description: string; approval: "read"; parameters: unknown; execute(id: string, params: unknown, signal: unknown, onUpdate: unknown, ctx: unknown): Promise<ToolText> }[] {

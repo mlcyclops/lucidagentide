@@ -59,7 +59,7 @@ function solveFromText(a: Ask, text: string): string {
 }
 
 const say = (answer: string): Step => ({ answer: `ANSWER: ${answer}` });
-const handleIn = (text: string): string | null => /artifact:\/\/(\d+)/.exec(text)?.[0] ?? null;
+const handleIn = (text: string): string | null => /local:\/\/\d+\.log|artifact:\/\/\d+/.exec(text)?.[0] ?? null;
 
 /** Reads what it is shown and never calls an artifact tool. */
 export const readsView: Policy = (t) => {

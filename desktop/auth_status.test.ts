@@ -57,11 +57,11 @@ describe("provider descriptors (ADR-0210)", () => {
     expect(envs).toContain("GOOGLE_APPLICATION_CREDENTIALS");
   });
 
-  test("the Gemini card exposes GOOGLE_CLOUD_PROJECT so Workspace/Enterprise OAuth works", () => {
+  test("the Gemini card is key-only: omp 19 has no Gemini CLI OAuth to offer", () => {
     const g = find("google");
     expect(g).toBeDefined();
-    expect(g!.oauthId).toBe("google-gemini-cli");
-    expect(fieldEnvs(g)).toContain("GOOGLE_CLOUD_PROJECT");
+    expect(g!.canOauth).toBe(false);
+    expect(g!.oauthId).toBe("");
   });
 });
 
@@ -99,13 +99,5 @@ describe("providerAuth() field reporting", () => {
     expect(az.fields?.find((f) => f.env === "AZURE_OPENAI_AUTH_MODE")?.value).toBe("managed-identity");
     expect(az.fields?.find((f) => f.env === "AZURE_OPENAI_CLIENT_ID")?.value).toBe("0b6f1a52-3c1d-4e8f-9a7b-2d4c6e8f0a1b");
     expect(az.fields?.some((f) => f.set)).toBe(true); // provStatusBadges: "configured", not "not set"
-  });
-
-  test("GOOGLE_CLOUD_PROJECT set → the Gemini card's field reports it", () => {
-    setEnv("GOOGLE_CLOUD_PROJECT", "my-enterprise-proj");
-    const g = providerAuth().majors.find((m) => m.id === "google");
-    const proj = g!.fields?.find((f) => f.env === "GOOGLE_CLOUD_PROJECT");
-    expect(proj?.set).toBe(true);
-    expect(proj?.value).toBe("my-enterprise-proj");
   });
 });

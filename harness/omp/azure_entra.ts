@@ -20,7 +20,7 @@
 // no log line, settings file, vault entry or error message ever carries it.
 
 import type { Api, AssistantMessage, Context, FetchImpl, Model, SimpleStreamOptions } from "@oh-my-pi/pi-ai";
-import { createInitialResponsesAssistantMessage } from "@oh-my-pi/pi-ai/providers/openai-shared";
+import { createInitialAssistantMessage } from "@oh-my-pi/pi-ai/providers/assistant-stream";
 import { streamSimple } from "@oh-my-pi/pi-ai/stream";
 import { AssistantMessageEventStream } from "@oh-my-pi/pi-ai/utils/event-stream";
 import { getProxyForUrl } from "@oh-my-pi/pi-ai/utils/proxy";
@@ -258,7 +258,7 @@ export function bearerFetch(token: string, source: EntraTokenSource, base: Fetch
 }
 
 function failure(model: Model<Api>, text: string): AssistantMessage {
-  const message = createInitialResponsesAssistantMessage(model.api, model.provider, model.id);
+  const message = createInitialAssistantMessage(model.api, model.provider, model.id);
   message.stopReason = "error";
   message.errorMessage = text;
   return message;

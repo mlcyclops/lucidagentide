@@ -27,6 +27,7 @@ import {
   MAX_DISCOVERY_BYTES,
   type LocalProviderDef,
 } from "./local_providers.ts";
+import { enrichModelFromCatalog } from "./renderer/local_presets.ts";
 
 function def(over: Partial<LocalProviderDef> = {}): LocalProviderDef {
   const now = 1_700_000_000_000;
@@ -380,5 +381,48 @@ describe("discoveryHeaders", () => {
     expect(discoveryHeaders({ authKind: "bearer" })).toEqual({});
     expect(discoveryHeaders({ authKind: "bearer" }, "")).toEqual({});
     expect(discoveryHeaders({ authKind: "none" }, "tok")).toEqual({});
+  });
+});
+
+// Amazon Ergo 1.0 (omp 19.4.1 does not carry it): the interim path is its OWN provider on OpenRouter's
+// OpenAI-compatible endpoint, never an edit of omp's built-in `openrouter` entry (a provider-level apiKey in
+// models.yml outranks the stored login for every model of that provider).
+describe("Amazon Ergo 1.0 as its own provider on OpenRouter's endpoint", () => {
+  const ergo = (over: Partial<LocalProviderDef> = {}): LocalProviderDef => def({
+    id: "lp_amazon_ergo_x",
+    name: "Amazon Ergo",
+    ompProvider: "amazon-ergo",
+    baseUrl: "https://openrouter.ai/api/v1",
+    zone: "external",
+    vaultRef: "cred_apikey_ergo",
+    models: [enrichModelFromCatalog({ id: "amazon/ergo-1.0" })],
+    ...over,
+  });
+
+  test("validates clean and emits an overlay entry under its own id, never `openrouter`", () => {
+    expect(validateLocalProvider(ergo())).toEqual([]);
+    const { overlay, included } = toOmpConfigOverlay([ergo()], () => "OR-KEY");
+    expect(included).toEqual(["amazon-ergo"]);
+    expect(Object.keys(overlay.providers)).toEqual(["amazon-ergo"]);
+    const p = overlay.providers["amazon-ergo"]!;
+    expect(p.baseUrl).toBe("https://openrouter.ai/api/v1");
+    expect(p.api).toBe("openai-completions");
+    expect(p.apiKey).toBe("OR-KEY");
+    expect(p.models[0]).toMatchObject({ id: "amazon/ergo-1.0", name: "Amazon Ergo 1.0", reasoning: true, supportsTools: true, contextWindow: 1048576, maxTokens: 131072 });
+  });
+
+  test("the runtime overlay references the key by env-var name under the same own id", () => {
+    const { overlay, env, included } = toOmpRuntimeOverlay([ergo()], new Set(["cred_apikey_ergo"]));
+    expect(included).toEqual(["amazon-ergo"]);
+    expect(Object.keys(overlay.providers)).toEqual(["amazon-ergo"]);
+    expect(overlay.providers["amazon-ergo"]!.apiKey).toBe("LUCID_LP_AMAZON_ERGO_KEY");
+    expect(env).toEqual({ LUCID_LP_AMAZON_ERGO_KEY: "cred_apikey_ergo" });
+  });
+
+  test("the same endpoint filed under the built-in `openrouter` id is refused", () => {
+    expect(validateLocalProvider(ergo({ ompProvider: "openrouter" })).join()).toContain("reserved");
+    const { included, skipped } = toOmpRuntimeOverlay([ergo({ ompProvider: "openrouter" })], new Set(["cred_apikey_ergo"]));
+    expect(included).toEqual([]);
+    expect(skipped[0]!.id).toBe("openrouter");
   });
 });
