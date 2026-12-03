@@ -19,7 +19,10 @@ import { fenceUntrusted } from "../harness/prompt/untrusted.ts";
 import { oneLine } from "./ask_lucid.ts";
 import { laneActivityContext, splitToolLines } from "./ask_lucid_briefing.ts";
 import { AGENT_PURPOSES, type AgentPurpose } from "./renderer/agents_store.ts"; // DOM-free pure model: the rail's closed purpose set
-import type { BuddyIdea, BuddyReply, BuddySurface } from "./renderer/bridge.ts"; // types only
+/** The buddy API contract is shared by the server and renderer, never owned by the DOM bridge. */
+export type BuddySurface = "main" | "lane";
+export interface BuddyIdea { id: string; title: string; prompt: string }
+export interface BuddyReply { ok: boolean; error?: string; model?: string; doing: string; ideas: BuddyIdea[]; withheld: boolean }
 
 export interface BuddyRequest { surface: BuddySurface; laneId?: string; purpose?: AgentPurpose | null }
 

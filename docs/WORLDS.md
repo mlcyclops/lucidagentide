@@ -197,8 +197,8 @@ In `lucidagentIDEaddon/entitlements` (see its README, "Lucid Agent Worlds"):
    `desktop/renderer/plugin_catalog.ts` (group "Lucid Agent Worlds", price "$9.99", the same lookup key).
 4. Card media: the card plays `desktop/renderer/assets/plugins/world-<key>-loop.mp4` over `world-<key>-poster.webp`
    (720x406 H.264, no audio, under 900 KB; poster 720x405 webp). Build both from the world's filmed short with
-   `plugin-media/_build/build_worlds.py build <key>` (outside the repo; tuning in `worlds.json`), then rebuild the two
-   pack collages (`build bundle-patron bundle-sponsor`), since they cut from every world.
+   `plugin-media/_build/build_worlds.py build <key>` (outside the repo; tuning in `worlds.json`). Rebuild the two
+   pack collages (`build bundle-patron bundle-sponsor`) when releasing worlds, not while preparing Coming next release previews. Live pack media must depict the released catalog.
 
 The two World Packs (Patron Class `bundle-patron`, Sponsor `bundle-sponsor`, ADR-0661) sit above the worlds on the
 Premium tab. A pack installs nothing: it unlocks worlds, which then install from their own cards. Sponsor's Buy asks
@@ -244,3 +244,11 @@ installs the new package through the same verified store path as a purchase, and
 | `POST /api/viz/artifact/discard` | `{ id }` drops a passed artifact (they also expire after 30 minutes) |
 
 A world is never started by the plugin runtime; starting one is refused.
+
+## Next-release state worlds (P-WORLDS.3, P-WORLDS.4)
+
+New York, Pennsylvania, Illinois, Ohio, Georgia, North Carolina, Michigan, New Jersey, Virginia and Washington (P-WORLDS.3), and Arizona, Tennessee, Massachusetts, Indiana, Missouri, Maryland, Colorado, Wisconsin, Minnesota and South Carolina (P-WORLDS.4, ADR-0704: Census Vintage 2025 ranks 14 to 23) have separate source folders in the private add-on repository. Their desktop and website cards say **Coming next release**. They are excluded from Sponsor picks and cannot be bought or redeemed until their packages are published and release availability is enabled. A successful local build or QA import is not a store launch.
+
+Build with `tools/build_world.ts`, then run `desktop/scripts/demo_p_worlds_2.mjs` with `LUCID_DEMO_WORLDS` listing the signed packages. It captures the actual scenes, exercises their options and sample games, and optionally films the source for their card media. `desktop/scripts/demo_p_worlds_3.mjs` and `demo_p_worlds_4.mjs` separately prove the upcoming drawer cards against an isolated engine, in wide/narrow and light/dark layouts. Without the publisher key, sign QA packages with a throwaway key (`bun tools/build_plugin.ts --init-key --key <tmp path>` inside a scratch worktree, which bakes that key into the worktree's trust root) and run the engine from that worktree; never commit the baked key.
+
+The public site and README distinguish v2.7.2-beta.2 screenshots from these upcoming previews. Beta.2 downloads do not contain the new worlds or Comparison Shopping skill set. See ADR-0703 for release state and the original shopping implementation's provenance.

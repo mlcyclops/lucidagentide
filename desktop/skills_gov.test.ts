@@ -73,6 +73,8 @@ describe("skillKey + isSkillRoot", () => {
   test("key is <root>:<name>", () => {
     expect(skillKey("project", "incident-triage")).toBe("project:incident-triage");
     expect(skillKey("bundled", "code-review")).toBe("bundled:code-review");
+    expect(skillKey("builtin", "installed-root/comparison-report~2")).toBe("builtin:comparison-report");
+    expect(skillKey("project", "project/comparison-report")).toBe("project:project/comparison-report");
   });
   test("isSkillRoot guards the closed set", () => {
     expect(isSkillRoot("project")).toBe(true);

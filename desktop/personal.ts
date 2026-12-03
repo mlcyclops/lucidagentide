@@ -649,7 +649,12 @@ export interface ImportResult {
 // Model-mode bounds cost: at most this many user messages get a model call per import. The
 // heuristic mode (default) is free + unbounded. No silent truncation — the summary reports skips.
 const MODEL_IMPORT_CAP = 500;
-const EXPORT_FILES = ["conversations.json", "MyActivity.json"]; // ChatGPT/Claude, then Gemini Takeout
+// ChatGPT/Claude, then Gemini Takeout, then Grok (xAI nests it under varying folders like
+// ttl/30d/export_data/<id>/; readZipEntry matches by basename, case-insensitive).
+const EXPORT_FILES = ["conversations.json", "MyActivity.json", "prod-grok-backend.json"];
+/** Folder-listing lookup for EXPORT_FILES: exact name first, then a case-insensitive match. */
+const findExportName = (names: string[], want: string): string | undefined =>
+  names.includes(want) ? want : names.find((n) => n.toLowerCase() === want.toLowerCase());
 
 /** Resolve the export's JSON text from a folder, a .json file, or a .zip (reads the entry
  *  in-memory — no extraction to disk). Returns a user-facing error when nothing usable is found.
@@ -658,7 +663,7 @@ export function loadExportText(raw: string): { ok: true; text: string } | { ok: 
   const fromZip = (buf: Buffer): { ok: true; text: string } | { ok: false; error: string } => {
     try {
       for (const c of EXPORT_FILES) { const e = readZipEntry(buf, c); if (e) return { ok: true, text: e.toString("utf8") }; }
-      return { ok: false, error: "That .zip has no conversations.json / MyActivity.json inside." };
+      return { ok: false, error: "That .zip has no conversations.json / MyActivity.json / prod-grok-backend.json inside." };
     } catch (e) { return { ok: false, error: `Couldn't read that .zip: ${String((e as Error)?.message ?? e)}` }; }
   };
   const errCode = (e: unknown): string => (e as { code?: string })?.code ?? "";
@@ -681,12 +686,12 @@ export function loadExportText(raw: string): { ok: true; text: string } | { ok: 
   const pick = (name: string): { ok: true; text: string } | null => {
     try { return { ok: true, text: readFileSync(join(raw, name), "utf8") }; } catch { return null; }
   };
-  for (const c of EXPORT_FILES) if (names.includes(c)) { const r = pick(c); if (r) return r; }
+  for (const c of EXPORT_FILES) { const hit = findExportName(names, c); if (hit) { const r = pick(hit); if (r) return r; } }
   const zip = names.find((n) => n.toLowerCase().endsWith(".zip"));
   if (zip) { try { return fromZip(readFileSync(join(raw, zip))); } catch (e) { return { ok: false, error: `Couldn't read that .zip: ${String((e as Error)?.message ?? e)}` }; } }
   const jsons = names.filter((n) => n.toLowerCase().endsWith(".json"));
   if (jsons.length === 1) { const r = pick(jsons[0]!); if (r) return r; }
-  return { ok: false, error: "No conversations.json / MyActivity.json (or an export .zip) found in that folder." };
+  return { ok: false, error: "No conversations.json / MyActivity.json / prod-grok-backend.json (or an export .zip) found in that folder." };
 }
 
 /** Decompress + merge every `conversations(-NNN).json` shard from a zip buffer into one
@@ -718,7 +723,7 @@ export function loadExportData(raw: string): { ok: true; data: unknown } | { ok:
       const shards = shardsFromZipBuf(buf);
       if (shards) return { ok: true, data: shards };
       for (const c of EXPORT_FILES) { const e = readZipEntry(buf, c); if (e) return parse(e.toString("utf8")); }
-      return { ok: false, error: "That .zip has no conversations(-NNN).json / MyActivity.json inside." };
+      return { ok: false, error: "That .zip has no conversations(-NNN).json / MyActivity.json / prod-grok-backend.json inside." };
     } catch (e) { return { ok: false, error: `Couldn't read that .zip: ${msg(e)}` }; }
   };
 
@@ -743,14 +748,14 @@ export function loadExportData(raw: string): { ok: true; data: unknown } | { ok:
     if (merged.length) return { ok: true, data: merged };
   }
   // 2b) legacy single named file.
-  for (const c of EXPORT_FILES) if (names.includes(c)) { try { return parse(readFileSync(join(raw, c), "utf8")); } catch { /* fall through */ } }
+  for (const c of EXPORT_FILES) { const hit = findExportName(names, c); if (hit) { try { return parse(readFileSync(join(raw, hit), "utf8")); } catch { /* fall through */ } } }
   // 2c) a .zip inside the folder (may itself hold shards).
   const zip = names.find((n) => n.toLowerCase().endsWith(".zip"));
   if (zip) { try { return fromZip(readFileSync(join(raw, zip))); } catch (e) { return { ok: false, error: `Couldn't read that .zip: ${msg(e)}` }; } }
   // 2d) a single lone .json.
   const jsons = names.filter((n) => n.toLowerCase().endsWith(".json"));
   if (jsons.length === 1) { try { return parse(readFileSync(join(raw, jsons[0]!), "utf8")); } catch { /* fall through */ } }
-  return { ok: false, error: "No conversations(-NNN).json / MyActivity.json (or an export .zip) found in that folder." };
+  return { ok: false, error: "No conversations(-NNN).json / MyActivity.json / prod-grok-backend.json (or an export .zip) found in that folder." };
 }
 
 // ── P-IMP.2 (ADR-0035): pre-import estimate for the AI-mode token/time warning ──────

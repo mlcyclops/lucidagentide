@@ -10,7 +10,7 @@
 // while a session is active; it shows DATA only when at least one edit was actually recorded, and an
 // explicit empty state otherwise. This module encodes that decision; the renderer just paints it.
 
-import type { AiLocSummary } from "./renderer/bridge.ts";
+import type { AiLocSummary } from "../tools/memory_data.ts";
 
 /** Does the AI-authored code section have real data to show (≥1 recorded edit)? When false, the renderer
  *  shows the empty state rather than nothing — so the section never silently vanishes. Pure, null-safe. */

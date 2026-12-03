@@ -26,11 +26,11 @@ import type { TrustLabel } from "../harness/contracts.ts";
 //   agents  — .agents/skills: operator-curated, vendor-trusted, provenance in SOURCES.md (immutable).
 //   plugin  — a third-party CLI provider's skills (claude/codex/…): not ours, not removable.
 //   registry— reserved for ADR-0098's enterprise registry reader (a remote source that installs locally).
-export const SKILL_ROOTS = ["bundled", "project", "user", "agents", "plugin", "registry"] as const;
+export const SKILL_ROOTS = ["bundled", "builtin", "project", "user", "agents", "plugin", "registry"] as const;
 export type SkillRoot = (typeof SKILL_ROOTS)[number];
 
 /** Display + grouping order for the directory view. */
-export const ROOT_ORDER: readonly SkillRoot[] = ["bundled", "project", "user", "agents", "plugin", "registry"];
+export const ROOT_ORDER: readonly SkillRoot[] = ["bundled", "builtin", "project", "user", "agents", "plugin", "registry"];
 
 // P-SKILLREG.1 (ADR-0098): a registry-installed skill lands in the project skills dir (so omp discovers
 // it natively) but carries this provenance marker file, which the directory uses to re-classify it as the
@@ -40,6 +40,7 @@ export const REGISTRY_MARKER = ".lucid-registry.json";
 
 export const ROOT_LABEL: Record<SkillRoot, string> = {
   bundled: "Built-in",
+  builtin: "Built-in",
   project: "Project · .omp/skills",
   user: "User · ~/.omp/agent/skills",
   agents: "Curated · .agents/skills",
@@ -54,7 +55,10 @@ export function isSkillRoot(v: unknown): v is SkillRoot {
 /** Stable per-skill governance key: `<root>:<name>`. Names are unique within a root (omp dedupes
  *  discovered skills by name), so this identifies a skill for the enable/disable ledger + directory. */
 export function skillKey(root: SkillRoot, name: string): string {
-  return `${root}:${name}`;
+  // Native custom-directory collisions namespace the display name. Built-in policy belongs to the
+  // installed source's stable raw id, not a namespace derived from the installation folder's name.
+  const id = root === "builtin" ? name.replace(/^.*\//, "").replace(/~\d+$/, "") : name;
+  return `${root}:${id}`;
 }
 
 /**
@@ -64,7 +68,7 @@ export function skillKey(root: SkillRoot, name: string): string {
  * PURE — invents no trust; just maps root + verdict onto the closed set.
  */
 export function rootTrust(root: SkillRoot, scanned?: TrustLabel | null): TrustLabel {
-  if (root === "bundled" || root === "agents") return "trusted";
+  if (root === "bundled" || root === "builtin" || root === "agents") return "trusted";
   return scanned ?? "untrusted";
 }
 

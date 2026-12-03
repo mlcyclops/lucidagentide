@@ -7,7 +7,7 @@
 import { test, expect, describe } from "bun:test";
 import {
   parseProgress, parseAdrs, buildEngineeringUpdate, renderEngineeringBrief,
-  buildPodcastScript, renderScript, ScriptOnlyBackend, speakable, type EngineeringUpdate,
+  buildPodcastScript, renderScript, ScriptOnlyBackend, speakable, mergeUpdates, type EngineeringUpdate,
 } from "./engineering_update.ts";
 
 describe("speakable() - TTS-friendly text (P-REPORT.7)", () => {
@@ -202,5 +202,89 @@ describe("role-tailored brief (ADR-0116)", () => {
     const exec = renderScript(buildPodcastScript(u, "executive"));
     expect(exec).not.toMatch(/\bADR-\d+\b/);
     expect(exec).not.toContain("P-NETWL");
+  });
+});
+
+// P-REPORTS.FIT1 (ADR-0701): the logs as this repo writes them today, and a brief that agrees with git.
+const PROGRESS_NOW = `# PROGRESS.md
+
+---
+**P-OLD.1 - an entry in the original format**
+- **shipped:** the old thing.
+
+## P-VIZ.PREFS1 (ADR-0697): the engine keeps Visualize's preferences
+- **shipped (2026-11-02):** the eight keys behind /api/viz/prefs.
+- **stubbed:** none.
+- **next:** the first-run toasts.
+## P-SHARE.RELAY1 (ADR-0700): the LUCID relay is the setup's main button
+- **shipped (2026-11-28):** a big centered button; the hosted relay reads as TechLead 187 LLC's.
+- **stubbed:** none.
+- **next:** a saved source for the hosted relay.
+`;
+const DECISIONS_NOW = `## ADR-0700 -- P-SHARE.RELAY1: the LUCID relay is the setup's main button (2026-11-28, Accepted)
+**Context.** x.
+
+## ADR-0701 -- P-NEXT.1: a plan not yet taken (2026-11-28, Proposed)
+**Context.** y.
+`;
+
+describe("P-REPORTS.FIT1: the current log formats", () => {
+  test("parseProgress reads `## ` entries with dated shipped bullets, and the original format beside them", () => {
+    const p = parseProgress(PROGRESS_NOW);
+    expect(p.map((e) => e.title)).toEqual([
+      "P-OLD.1 - an entry in the original format",
+      "P-VIZ.PREFS1 (ADR-0697): the engine keeps Visualize's preferences",
+      "P-SHARE.RELAY1 (ADR-0700): the LUCID relay is the setup's main button",
+    ]);
+    expect(p[2]!.shipped).toBe("a big centered button; the hosted relay reads as TechLead 187 LLC's.");
+    expect(p[2]!.date).toBe("2026-11-28");
+    expect(p[2]!.next).toBe("a saved source for the hosted relay.");
+    expect(p[0]!.date).toBeUndefined();
+  });
+  test("parseAdrs takes the status from a `-- title (date, status)` heading and leaves a clean title", () => {
+    const a = parseAdrs(DECISIONS_NOW);
+    expect(a.map((x) => [x.id, x.title, x.status])).toEqual([
+      ["ADR-0700", "P-SHARE.RELAY1: the LUCID relay is the setup's main button", "2026-11-28, Accepted"],
+      ["ADR-0701", "P-NEXT.1: a plan not yet taken", "2026-11-28, Proposed"],
+    ]);
+    const u = buildEngineeringUpdate({ label: "r", decisionsMd: DECISIONS_NOW });
+    expect(u.upcomingDecisions.map((i) => i.source)).toEqual(["ADR-0701"]); // Proposed is open; Accepted is not
+  });
+  test("with a period, recent work is every entry dated in it, newest first; older entries drop out", () => {
+    const u = buildEngineeringUpdate({ label: "r", progressMd: PROGRESS_NOW, sinceDate: "2026-11-21" });
+    expect(u.recentlyShipped.map((i) => i.title)).toEqual(["P-SHARE.RELAY1 (ADR-0700): the LUCID relay is the setup's main button"]);
+    const wide = buildEngineeringUpdate({ label: "r", progressMd: PROGRESS_NOW, sinceDate: "2026-11-01" });
+    expect(wide.recentlyShipped.map((i) => i.title.slice(0, 15))).toEqual(["P-SHARE.RELAY1 ", "P-VIZ.PREFS1 (A"]);
+  });
+});
+
+describe("P-REPORTS.FIT1: the headline agrees with measured activity", () => {
+  // The installed app's case: no PROGRESS.md / DECISIONS.md to read, but git saw a busy week.
+  const busy: EngineeringUpdate = {
+    ...buildEngineeringUpdate({ label: "01-LucidAgentIDE" }),
+    periodDays: 7,
+    activity: [{ repo: "01-LucidAgentIDE", commits: 42, branches: 3, prsMerged: 9, prsOpen: 2, prsKnown: true, added: 5120, removed: 830, files: 61 }],
+  };
+  test("every role's brief leads with the commits and merged PRs, and an Activity section", () => {
+    for (const role of ["developer", "security", "manager", "executive"] as const) {
+      const md = renderEngineeringBrief(busy, role);
+      expect(md).toContain("> 42 commits · 9 PRs merged · ");
+      expect(md).toContain("## Activity in the last 7 days");
+      expect(md).toContain("- **01-LucidAgentIDE**: 42 commits on 3 branches, 9 pull requests merged, 2 open, +5,120 / -830 lines in 61 files.");
+    }
+  });
+  test("the podcast never calls a busy period quiet", () => {
+    const spoken = buildPodcastScript(busy, "executive").turns.map((t) => t.text).join(" ");
+    expect(spoken).toContain("42 commits and 9 pull requests merged, with 2 still open");
+    expect(spoken).not.toMatch(/quiet cycle/i);
+    const idle = buildPodcastScript({ ...busy, activity: [{ ...busy.activity![0]!, commits: 0, prsMerged: 0, prsOpen: 0 }] }, "executive").turns.map((t) => t.text).join(" ");
+    expect(idle).toMatch(/quiet cycle/i);
+  });
+  test("mergeUpdates labels the report with every repo and tags items by repo when there are several", () => {
+    const one = buildEngineeringUpdate({ label: "a", progressMd: PROGRESS_NOW });
+    const m = mergeUpdates([{ repo: "a", u: one }, { repo: "b", u: buildEngineeringUpdate({ label: "b", progressMd: PROGRESS }) }]);
+    expect(m.label).toBe("a, b");
+    expect(m.recentlyShipped.every((i) => /^(a|b): /.test(i.title))).toBe(true);
+    expect(mergeUpdates([{ repo: "a", u: one }]).recentlyShipped[0]!.title).not.toMatch(/^a: /);
   });
 });

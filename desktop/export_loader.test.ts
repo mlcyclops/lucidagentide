@@ -9,6 +9,8 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { estimateChatExport, loadExportData, loadExportText } from "./personal.ts";
+import { readKbSources } from "./kb_sources.ts";
+import { parseExport } from "../harness/personal/import_adapters.ts";
 
 const root = mkdtempSync(join(tmpdir(), "lucid-export-"));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
@@ -87,6 +89,64 @@ describe("loadExportData (sharded ChatGPT export)", () => {
   test("a missing path reports doesn't-exist", () => {
     const r = loadExportData(join(root, "ghost.json"));
     expect(r.ok).toBe(false);
+  });
+});
+
+// Grok (xAI "Download account data"): a .zip whose prod-grok-backend.json sits under varying folders.
+describe("loadExportData (Grok export)", () => {
+  const grok = { conversations: [{ conversation: { id: "c", title: "Hi" }, responses: [{ response: { _id: "1", sender: "human", message: "hello grok", create_time: { $date: { $numberLong: "1" } } } }] }], projects: [], tasks: [], media_posts: [] };
+  // A stored (method 0) multi-entry zip; the reader ignores CRC, so it stays 0.
+  const storedZip = (entries: { name: string; content: string }[]): Buffer => {
+    const locals: Buffer[] = [], cens: Buffer[] = [];
+    let off = 0;
+    for (const { name, content } of entries) {
+      const n = Buffer.from(name, "utf8"), d = Buffer.from(content, "utf8");
+      const l = Buffer.alloc(30);
+      l.writeUInt32LE(0x04034b50, 0); l.writeUInt16LE(20, 4); l.writeUInt16LE(0, 8);
+      l.writeUInt32LE(d.length, 18); l.writeUInt32LE(d.length, 22); l.writeUInt16LE(n.length, 26);
+      const chunk = Buffer.concat([l, n, d]);
+      const c = Buffer.alloc(46);
+      c.writeUInt32LE(0x02014b50, 0); c.writeUInt16LE(20, 4); c.writeUInt16LE(20, 6); c.writeUInt16LE(0, 10);
+      c.writeUInt32LE(d.length, 20); c.writeUInt32LE(d.length, 24); c.writeUInt16LE(n.length, 28); c.writeUInt32LE(off, 42);
+      cens.push(Buffer.concat([c, n])); locals.push(chunk); off += chunk.length;
+    }
+    const la = Buffer.concat(locals), ca = Buffer.concat(cens), e = Buffer.alloc(22);
+    e.writeUInt32LE(0x06054b50, 0); e.writeUInt16LE(entries.length, 8); e.writeUInt16LE(entries.length, 10);
+    e.writeUInt32LE(ca.length, 12); e.writeUInt32LE(la.length, 16);
+    return Buffer.concat([la, ca, e]);
+  };
+  const zipPath = (): string => {
+    const p = join(root, "grok-export.zip");
+    writeFileSync(p, storedZip([
+      { name: "ttl/30d/export_data/abc123/readme.txt", content: "not json" },
+      { name: "ttl/30d/export_data/abc123/Prod-Grok-Backend.json", content: JSON.stringify(grok) },
+    ]));
+    return p;
+  };
+
+  test("finds prod-grok-backend.json nested inside the .zip (basename, case-insensitive)", () => {
+    const r = loadExportData(zipPath());
+    expect(r.ok).toBe(true);
+    if (r.ok) expect(parseExport(r.data).vendor).toBe("grok");
+  });
+
+  test("finds it loose in a folder, case-insensitively, and as a direct file path", () => {
+    const dir = join(root, "grok-folder"); mkdirSync(dir);
+    const f = join(dir, "PROD-GROK-BACKEND.json");
+    writeFileSync(f, JSON.stringify(grok));
+    writeFileSync(join(dir, "other.json"), "{}"); // two .json files: only the named lookup can pick
+    const fromDir = loadExportData(dir);
+    expect(fromDir.ok).toBe(true);
+    if (fromDir.ok) expect(parseExport(fromDir.data).conversations[0]!.messages[0]!.text).toBe("hello grok");
+    const direct = loadExportData(f);
+    expect(direct.ok).toBe(true);
+    if (direct.ok) expect(parseExport(direct.data).vendor).toBe("grok");
+  });
+
+  test("the KB batch reader accepts a Grok export .zip as a chat source", () => {
+    const r = readKbSources(zipPath());
+    expect(r.ok).toBe(true);
+    if (r.ok) { expect(r.scan.kind).toBe("chat"); expect(r.scan.vendor).toBe("grok"); expect(r.scan.docs[0]!.text).toContain("User: hello grok"); }
   });
 });
 

@@ -19,7 +19,7 @@
 // saved world not loaded yet holds the first mount (an opaque spinner on its last backdrop), so the scene never shows
 // anime first and then pops to the world.
 //
-// P-VIZ.2 (ADR-0623): the header's Auto camera checkbox (persisted in localStorage `lucid.viz.autoCamera`,
+// P-VIZ.2 (ADR-0623): the header's Auto camera checkbox (persisted as `lucid.viz.autoCamera` in uiPrefs,
 // on by default) hands the camera to the scene's director, which follows the action. The scene unchecks it
 // the moment the user drags, pans or zooms, and a short hint under it says how to hand the camera back.
 // Fit frames everything and takes the camera off auto.
@@ -95,6 +95,13 @@
 // While no Fleet dock polls (fleet_grid drains the queue then), the panel runs its open lane's next staged prompt.
 // The panel is user-sized: drag its outer edge, bottom edge or corner grip (pointer capture), or the grip's arrow
 // keys; double-click or Home goes back to the natural size; clamped to the stage, persisted (viz_panel_size).
+//
+// P-WORLDS.TALK1 (ADR-0708): the node panel has two tabs, Talk and Direct (the lane composer above). Talk (viz_talk.ts)
+// is a conversation with the figure about its own work, answered in first person and in simple words by
+// /api/agent-talk, spoken with the figure's voice (pinned, or picked to match its cast), with a mic for the question
+// and redirect cards that send through the panel's own prompt path (promptLane; a subagent's goes to its parent). A
+// world opens the panel on Talk, the built-in styles on Direct, until the user picks a tab (prefs.panelMode). The hover
+// card says a figure can be talked to and names its voice, or says voices are off.
 
 import { $, el } from "./dom.ts";
 import { esc } from "./format.ts";
@@ -113,7 +120,7 @@ import {
 } from "./lane_view.ts";
 import { laneStages, stagedChip } from "./lane_view_model.ts";
 import { clampPanelSize, dragPanelSize, loadPanelSize, savePanelSize, stepPanelSize, type PanelEdge, type PanelSize } from "./viz_panel_size.ts";
-import { mayStepDown, pollDelay, supportedTier, type GovernorStats, type PerfTierWatcher } from "./perf_tier.ts";
+import { mayStepDown, pollDelay, supportedTier, type GovernorStats, type PerfTierWatcher, type TierLens } from "./perf_tier.ts";
 import { vizBus, type VizBusEvent } from "./viz_bus.ts";
 import { createDemo, type VizDemo } from "./viz_demo.ts";
 import { artifactPopupState, closeArtifactPopup, mountArtifactChips, openArtifactPopup, type ArtifactChips } from "./viz_artifact_popup.ts"; // P-WORLDS.BUILD1 (ADR-0653)
@@ -126,13 +133,14 @@ import { adoptArtifact, armSample, armTemplate, artifactOf, buildEvent, buildSit
 import type { WorldDefinition, WorldScaffold } from "./viz_world_api.ts";
 import { vizBrandFor } from "./viz_brand.ts"; // P-VIZ.7 (ADR-0641): the demo probe reports each figure's sponsor
 import { mountLedger, type LedgerView } from "./viz_ledger.ts";
+import { uiPrefs } from "./ui_prefs.ts"; // P-VIZ.PREFS1 (ADR-0697): every Visualize preference reads and writes through it
 import { createLedger, ledgerEvent, ledgerFleet, ledgerFolder, ledgerHub, ledgerRows, ledgerSummary, syncLedger } from "./viz_ledger_model.ts";
 import {
   applyEvent, applyFleet, applyRuns, census, committing, createVizState, describeNode, drainEvents, drainNewApprovals, edgesOf, fmtRate, HUB_ID, idleSeconds,
   isBuiltinStyle, isTapped, layoutPositions, markAsked, nodeIntensity, PERSONAS, teamOf, tick, vizTierOpts,
   type BuiltinStyle, type Persona, type VizApproval, type VizAsk, type VizEvent, type VizLayout, type VizNode, type VizState, type VizStyle, type VizTurn,
 } from "./viz_model.ts";
-import { placePanel, type NodeBox, type PanelSide } from "./viz_panel_place.ts";
+import { panelCovers, placePanel, type NodeBox, type PanelSide } from "./viz_panel_place.ts";
 import { mountApprovals, type ApprovalsView } from "./viz_approvals.ts"; // P-VIZ.APPROVE1 (ADR-0655)
 import { mountVizScene, type SceneHit, type SceneNode, type SceneWorld, type VizSceneHandle, type VizTheme, type VizViewMode } from "./viz_scene.ts";
 import { mountThrowTray, type ThrowTray } from "./viz_throw.ts";
@@ -146,6 +154,7 @@ import { BUILTIN_OPTIONS, builtinLook, builtinTheme, scaleParticles, type Builti
 import { rowUpdate, type WorldUpdates } from "./world_updates.ts"; // P-WORLDS.UPDATE1 (ADR-0685)
 import { HAIR_STYLES, HAIR_SWATCHES, SKIN_NAMES, SKIN_RAMP, skinTone, UNDERTONES, type HairStyle, type Presentation, type Undertone } from "./viz_cast.ts"; // P-WORLDS.CAST2 (ADR-0650)
 import { loadCastPrefs, pinOf, PRESENTATIONS, saveCastPrefs, withFleet, withPin, type CastPin, type CastPrefs, type FleetCast } from "./viz_cast_prefs.ts";
+import { mountTalk, type TalkFigure, type TalkView } from "./viz_talk.ts"; // P-WORLDS.TALK1 (ADR-0708): the panel's Talk mode
 
 export interface VizDeps {
   fleetStatus: LucidBridge["fleetStatus"];
@@ -201,6 +210,8 @@ export interface VizDeps {
   attachBuddies: (stage: HTMLElement, src: WorldBuddySource) => () => void;
   /** P-SPINUP.1 (ADR-0668): a walking mini Lucid over each lane node still starting (agent_spinup.attachWorlds); returns the detach. */
   attachSpinup: (stage: HTMLElement, src: WorldSpinupSource) => () => void;
+  /** P-WORLDS.TALK1 (ADR-0708): Settings > Voice (it opens above this view), from Talk's Set up voices. */
+  openVoiceSettings: () => void;
 }
 
 const POLL_MS = 2500; // the orbit's fleet cadence
@@ -268,7 +279,7 @@ let tray: ThrowTray | null = null;
 let asks: ApprovalsView | null = null;
 const FLY_KEY = "lucid.viz.flyToApprovals.v1";
 const FLY_HOLD_MS = 2600;
-let flyAsks = ((): boolean => { try { return localStorage.getItem(FLY_KEY) !== "0"; } catch { return true; } })();
+let flyAsks = uiPrefs.getItem(FLY_KEY) !== "0";
 let flights = 0;
 const motionMq = typeof matchMedia === "function" ? matchMedia("(prefers-reduced-motion: reduce)") : null;
 
@@ -279,6 +290,8 @@ const LANE_RUNS_MAX = 4;
  *  its transcript pane shows; a different one empties the pane first). */
 interface Panel { id: string; raf: number; logSig: string; headSig: string; note: string; box: NodeBox | null; side: PanelSide | null; flipTimer: number }
 let panel: Panel | null = null;
+/** P-WORLDS.TALK1 (ADR-0708): the panel's Talk pane (viz_talk), built with the view. */
+let talk: TalkView | null = null;
 /** P-VIZ.LANE1 (ADR-0683): what the panel holds for one lane: the lane_view log the Fleet card's renderer draws
  *  (folded from the same events the model takes), the images pasted for its next prompt, its staged prompts as last
  *  polled (or as this panel changed them since), and the stage request in flight. */
@@ -296,7 +309,7 @@ const laneLogs = new Map<string, PanelLane>();
 /** Lanes with a prompt from the panel in flight (a second send stages instead). */
 const sending = new Set<string>();
 /** P-VIZ.LANE1: the panel's user size (null: its natural size), as saved; applied clamped to the stage. */
-let panelSize: PanelSize | null = loadPanelSize(localStorage);
+let panelSize: PanelSize | null = loadPanelSize(uiPrefs);
 /** How tall (px) the panel's prompt box grows with its text before it scrolls (a Fleet card's stops at 64). */
 const PANEL_INPUT_CAP = 120;
 let lastLanes: readonly LaneView[] = [];
@@ -308,17 +321,25 @@ let ledgerView: LedgerView | null = null;
 /** Main's folder (the current workspace), applied to Main's entry on every repaint. */
 let mainFolder: string | null = null;
 
-/** `reactions` (P-VIZ.TRAY2, ADR-0690): the throw tray's reactions group is folded out. */
-interface Prefs { view: VizViewMode; layout: VizLayout; style: VizStyle; reactions: boolean }
+/** `reactions` (P-VIZ.TRAY2, ADR-0690): the throw tray's reactions group is folded out. `motion` (P-VIZ.MOTION1,
+ *  ADR-0696): "system" follows the OS reduced-motion setting, "always" animates this view whatever it says.
+ *  `panelMode` (P-WORLDS.TALK1, ADR-0708): the node panel's tab as the user last picked it; unset, a world opens on
+ *  Talk and the built-in styles on Direct. */
+interface Prefs { view: VizViewMode; layout: VizLayout; style: VizStyle; reactions: boolean; motion: "system" | "always"; panelMode?: "talk" | "direct" }
 function loadPrefs(): Prefs {
   try {
-    const p = JSON.parse(localStorage.getItem(PREFS_KEY) ?? "{}") as Partial<Prefs>;
+    const p = JSON.parse(uiPrefs.getItem(PREFS_KEY) ?? "{}") as Partial<Prefs>;
     // P-WORLDS.1: a saved world style stays saved; until it loads (or if it is gone) the scene draws anime.
-    return { view: p.view === "2d" ? "2d" : "3d", layout: p.layout === "constellation" ? "constellation" : "orbit", style: parseStyle(p.style), reactions: parseReactionsOpen(p.reactions) };
-  } catch { return { view: "3d", layout: "orbit", style: "anime", reactions: false }; }
+    return { view: p.view === "2d" ? "2d" : "3d", layout: p.layout === "constellation" ? "constellation" : "orbit", style: parseStyle(p.style), reactions: parseReactionsOpen(p.reactions), motion: p.motion === "always" ? "always" : "system", ...(p.panelMode === "talk" || p.panelMode === "direct" ? { panelMode: p.panelMode } : {}) };
+  } catch { return { view: "3d", layout: "orbit", style: "anime", reactions: false, motion: "system" }; }
 }
 let prefs: Prefs = loadPrefs();
-function savePrefs(): void { try { localStorage.setItem(PREFS_KEY, JSON.stringify(prefs)); } catch { /* the choice still applies for this session */ } }
+function savePrefs(): void { uiPrefs.setItem(PREFS_KEY, JSON.stringify(prefs)); }
+/** P-VIZ.MOTION1 (ADR-0696): how this view reads the perf tier, and whether it holds its motion back. With Motion set
+ *  to Always animate, the OS reduced-motion setting neither lowers Auto here nor stops the figures; on "system" both
+ *  follow it, as before. Everything else in the app keeps following the OS. */
+const vizLens = (): TierLens => ({ animate: prefs.motion === "always" });
+const vizReduced = (): boolean => !!motionMq?.matches && prefs.motion !== "always";
 
 // ---------------------------------------------------------------------------------------------- P-WORLDS.1 (ADR-0648)
 // Lucid Agent Worlds: the installed worlds (viz_worlds.loadWorlds, refreshed on every open and after an import),
@@ -339,8 +360,8 @@ let worldsListed = false;
 
 /** P-VIZ.STYLEOPT1 (ADR-0688): each built-in style's option values, stored like a world's (ids builtin:<style>). */
 const builtinVals: Record<BuiltinStyle, WorldOptionValues> = {
-  anime: loadOptions(localStorage, BUILTIN_OPTIONS.anime),
-  professional: loadOptions(localStorage, BUILTIN_OPTIONS.professional),
+  anime: loadOptions(uiPrefs, BUILTIN_OPTIONS.anime),
+  professional: loadOptions(uiPrefs, BUILTIN_OPTIONS.professional),
 };
 
 /** The built-in style drawn (anime under a world, whose look is not drawn then) and its look. */
@@ -372,7 +393,7 @@ function activeEntry(): WorldEntry | null {
 function resolveWorld(): void {
   const def = activeEntry()?.def;
   if (!def) { curWorld = null; return; }
-  const options = loadOptions(localStorage, def);
+  const options = loadOptions(uiPrefs, def);
   const same = curWorld?.def === def && Object.keys(options).every((k) => curWorld?.options[k] === options[k]);
   if (!same) curWorld = { def, options };
 }
@@ -575,12 +596,12 @@ function setWorldOption(key: string, value: string | boolean | null): void {
   const w = curWorld;
   if (w) {
     if (value === null || !w.def.options.some((x) => x.key === key)) return;
-    curWorld = { def: w.def, options: saveOption(localStorage, w.def, key, value) };
+    curWorld = { def: w.def, options: saveOption(uiPrefs, w.def, key, value) };
   } else {
     // P-VIZ.STYLEOPT1 (ADR-0688): the built-in style's options, stored the same way
     const s = builtinOf(), def = BUILTIN_OPTIONS[s];
-    if (value === null) builtinVals[s] = resetOptions(localStorage, def);
-    else if (def.options.some((x) => x.key === key)) builtinVals[s] = saveOption(localStorage, def, key, value);
+    if (value === null) builtinVals[s] = resetOptions(uiPrefs, def);
+    else if (def.options.some((x) => x.key === key)) builtinVals[s] = saveOption(uiPrefs, def, key, value);
     else return;
   }
   if (!scene) return;
@@ -593,11 +614,11 @@ function setWorldOption(key: string, value: string | boolean | null): void {
 // ---------------------------------------------------------------------------------------------- P-WORLDS.CAST2 (ADR-0650)
 // Cast customization for world figures: the View menu's Cast section (the fleet mode, a skin ramp with its
 // undertone, a hair-color ramp and hair style chips) and a node's "Customize look" (its panel), which pins that
-// lane's (or the hub's) look. Both persist in viz_cast_prefs (localStorage lucid.viz.cast.v1) and reach the
+// lane's (or the hub's) look. Both persist in viz_cast_prefs (lucid.viz.cast.v1 in uiPrefs) and reach the
 // scene's CastBook through scene.setCast, which rebuilds the figures. Shown while a world is drawn: the built-in
 // Anime and Office casts do not read it.
 
-let castPrefs: CastPrefs = loadCastPrefs(localStorage);
+let castPrefs: CastPrefs = loadCastPrefs(uiPrefs);
 let lookPop: { id: string; node: HTMLElement; close: () => void; reposition: () => void } | null = null;
 
 /** Columns for `n` swatches: at most 10 a row (what fits the View menu), spread evenly over the rows so a ramp of
@@ -608,24 +629,24 @@ function balancedCols(n: number): number {
 
 /** A ramp of named swatch buttons (one pressed, or none). `attrs` marks each button for the click router, which
  *  reads the button's data-value; `k` keys them so a repaint keeps keyboard focus. */
-function swatchGrid(label: string, k: string, attrs: string, items: readonly { value: string; label: string; color: string }[], current: string | null, cols: number): string {
+export function swatchGrid(label: string, k: string, attrs: string, items: readonly { value: string; label: string; color: string }[], current: string | null, cols: number): string {
   return `<div class="viz-swatches" role="group" aria-label="${esc(label)}" style="--cols:${cols}">${items.map((s) =>
     `<button type="button" class="viz-swatch" ${attrs} data-value="${esc(s.value)}" data-k="${esc(`${k}:${s.value}`)}" aria-pressed="${s.value === current}" aria-label="${esc(s.label)}" data-tip="${tipAttr(s.label, label)}" style="--sw:${esc(s.color)}"></button>`).join("")}</div>`;
 }
 
 /** A row of text chips (one pressed, or none), the same contract as swatchGrid. */
-function chipRow(label: string, k: string, attrs: string, items: readonly { value: string; label: string }[], current: string | null, cls: "viz-seg" | "viz-chips"): string {
+export function chipRow(label: string, k: string, attrs: string, items: readonly { value: string; label: string }[], current: string | null, cls: "viz-seg" | "viz-chips"): string {
   return `<div class="${cls}" role="group" aria-label="${esc(label)}">${items.map((c) =>
     `<button type="button" class="${cls === "viz-seg" ? "" : "viz-chip"}${c.value === current ? " on" : ""}" ${attrs} data-value="${esc(c.value)}" data-k="${esc(`${k}:${c.value}`)}" aria-pressed="${c.value === current}">${esc(c.label)}</button>`).join("")}</div>`;
 }
 
 /** A one-line label with the current value at its end (and an optional control after it). */
-function castRowHead(label: string, value: string, extra = ""): string {
+export function castRowHead(label: string, value: string, extra = ""): string {
   return `<div class="viz-wopt"><span title="${esc(label)}">${esc(label)}</span><span class="viz-cast-val"><b title="${esc(value)}">${esc(value)}</b>${extra}</span></div>`;
 }
 
 /** Replace a section's markup; the focused control (by data-k) keeps focus. */
-function repaintKeepingFocus(root: HTMLElement, html: string): void {
+export function repaintKeepingFocus(root: HTMLElement, html: string): void {
   const a = document.activeElement instanceof HTMLElement && root.contains(document.activeElement) ? document.activeElement.dataset.k : undefined;
   root.innerHTML = html;
   if (a) root.querySelector<HTMLElement>(`[data-k="${CSS.escape(a)}"]`)?.focus({ preventScroll: true });
@@ -666,7 +687,7 @@ function paintCast(): void {
 /** Save, hand to the scene (it rebuilds the figures) and repaint whatever shows them. */
 function setCastPrefs(next: CastPrefs): void {
   castPrefs = next;
-  saveCastPrefs(localStorage, next);
+  saveCastPrefs(uiPrefs, next);
   scene?.setCast(next);
   paintCast();
   paintLook();
@@ -752,8 +773,25 @@ function sceneTheme(at: HTMLElement): VizTheme {
 /** P-VIZ.2 (ADR-0623): the auto camera (follows the action; on unless the user turned it off last time). */
 const AUTO_KEY = "lucid.viz.autoCamera";
 const AUTO_HINT_MS = 4500;
-let autoCam = ((): boolean => { try { return localStorage.getItem(AUTO_KEY) !== "0"; } catch { return true; } })();
+let autoCam = uiPrefs.getItem(AUTO_KEY) !== "0";
 let autoHintTimer = 0;
+
+/** P-VIZ.PREFS1 (ADR-0697): the engine answered with preferences the mirror did not have (a launch on a new port starts
+ *  with an empty one, or another window saved some): read them all again. The engine answers on loopback long before
+ *  anyone opens Visualize; should the view already be up, it rebuilds with them. */
+function reloadVizPrefs(): void {
+  flyAsks = uiPrefs.getItem(FLY_KEY) !== "0";
+  panelSize = loadPanelSize(uiPrefs);
+  prefs = loadPrefs();
+  builtinVals.anime = loadOptions(uiPrefs, BUILTIN_OPTIONS.anime);
+  builtinVals.professional = loadOptions(uiPrefs, BUILTIN_OPTIONS.professional);
+  castPrefs = loadCastPrefs(uiPrefs);
+  autoCam = uiPrefs.getItem(AUTO_KEY) !== "0";
+  if (!isOpen()) return;
+  paintToggles();
+  paintViewMenu();
+  remount();
+}
 
 /** A data-tip value escaped for an HTML attribute. */
 const tipAttr = (title: string, desc: string): string => esc(tipValue(title, desc));
@@ -768,6 +806,7 @@ let headRo: ResizeObserver | null = null;
 /** Called once from app.ts with the bridge seam. */
 export function initViz(d: VizDeps): void {
   deps = d;
+  void uiPrefs.ready.then((changed) => { if (changed) reloadVizPrefs(); }); // P-VIZ.PREFS1 (ADR-0697)
   // P-WORLDS.UPDATE1 (ADR-0685): the Worlds button's dot and the open menu follow the pending updates; a new version
   // on disk is loaded at once (its module URL names the version, so the world is rebuilt from it).
   d.worldUpdates.onChange((why) => {
@@ -777,10 +816,10 @@ export function initViz(d: VizDeps): void {
   });
   // P-VIZ.NOFLASH1: the scene on screen takes the new tier's lighter settings at once (live, same context) while the
   // new tier's scene builds beneath it; the swap happens on that scene's first whole frame.
-  d.perf.onChange((tier) => {
+  d.perf.onChange(() => {
     if (!isOpen()) return;
     paintQuality();
-    (outgoing ?? scene)?.relieve(vizTierOpts(tier, !!motionMq?.matches));
+    (outgoing ?? scene)?.relieve(vizTierOpts(d.perf.tier(vizLens()), vizReduced()));
     remount();
   });
 }
@@ -852,6 +891,7 @@ export function openViz(opts: { onClose?: () => void } = {}): void {
   onCloseCb = opts.onClose ?? null;
   if (!view) view = buildView();
   if (!view.isConnected) document.body.appendChild(view);
+  talk?.prime(); // P-WORLDS.TALK1: the hover card names each figure's voice
   view.hidden = false;
   view.classList.remove("open");
   requestAnimationFrame(() => view?.classList.add("open"));
@@ -892,14 +932,14 @@ export function openViz(opts: { onClose?: () => void } = {}): void {
     kitLineup: (o?: Parameters<typeof kitLineup>[0]): KitLineupReport => kitLineup(o),
     // P-VIZ.GPU1 (ADR-0651): the Quality mode and tier, the probed GPU, a governor step-down, and what the renderer
     // is doing (pixel ratio, MSAA, bloom, SSAO, DOF, contact shadows, the frame-time check). Read-only.
-    quality: () => (deps ? { mode: deps.perf.mode(), tier: deps.perf.tier(), gpu: deps.perf.gpu(), steppedFrom: deps.perf.steppedFrom(), scene: scene?.quality() ?? null } : null),
+    quality: () => (deps ? { mode: deps.perf.mode(), tier: deps.perf.tier(vizLens()), gpu: deps.perf.gpu(), steppedFrom: deps.perf.steppedFrom(vizLens()), scene: scene?.quality() ?? null } : null),
     // P-VIZ.NOFLASH1: a missed frame budget, through the very path the scene's governor takes (Auto only, spaced by
     // mayStepDown; no measured frames, so one step), so demo_p_viz_noflash_1.mjs can force the step-down remount.
     // True when the tier stepped down.
     governorMiss: (): boolean => {
-      const before = deps?.perf.tier();
+      const before = deps?.perf.tier(vizLens());
       onFrameBudget("miss", null);
-      return deps?.perf.tier() !== before;
+      return deps?.perf.tier(vizLens()) !== before;
     },
     // P-WORLDS.BUILD1 (ADR-0653): each node's build (the book and the scaffold drawn for it, with its chip's box)
     // and the artifact popup's state (gate verdict, iframe sandbox and src). Read-only.
@@ -920,6 +960,8 @@ export function openViz(opts: { onClose?: () => void } = {}): void {
     // P-VIZ.APPROVE1 (ADR-0655): the open asks with their badges, the strip and the pop-out, the Fly to approvals
     // setting, the flights it started and the node a flight is framing now. Read-only.
     approvals: () => (asks ? { ...asks.probe(), flyToApprovals: flyAsks, flights, flying: scene?.flying() ?? null } : null),
+    // P-WORLDS.TALK1 (ADR-0708): the panel's tab and the open conversation (turns, voice, speaking, listening). Read-only.
+    talk: () => ({ mode: panel ? panelMode() : null, ...(talk?.probe() ?? {}) }),
     // P-VIZ.TRAY2 (ADR-0690): the tray's reactions group (open, the kinds it offers, those cooling down, the saved
     // pref), the last tray reaction each figure started (node id -> { kind, startedAt } on performance.now's clock,
     // kept after it ends) and the one each is playing now (node id -> kind). Read-only.
@@ -942,7 +984,7 @@ export function openViz(opts: { onClose?: () => void } = {}): void {
     .finally(() => { if (seq === openSeq) endStyleWait(); });
   if (!!demo !== ledgerIsDemo) { ledger = createLedger(); ledgerIsDemo = !!demo; mainFolder = null; }
   loadMainFolder();
-  ledgerView = mountLedger($("[data-viz-stage]", view) as HTMLElement, () => !!motionMq?.matches);
+  ledgerView = mountLedger($("[data-viz-stage]", view) as HTMLElement, vizReduced, uiPrefs);
   builds = createBuildBook(); // P-WORLDS.BUILD1 (ADR-0653): builds live as long as the model
   chips = mountArtifactChips($("[data-viz-stage]", view) as HTMLElement, (id) => scene?.screenBoxOf(id) ?? null, openChip);
   const d = deps;
@@ -962,6 +1004,12 @@ export function openViz(opts: { onClose?: () => void } = {}): void {
     boxOf: (id) => scene?.screenBoxOf(id) ?? null,
     folderOf: (id) => laneOf(id)?.cwd || null,
     laneOf: (id) => laneOf(id)?.id ?? null,
+    // P-OVERLAP.1: the node's preview and artifact chips, one box, so its buddy stands beside them, never on them.
+    keepClear: (id) => {
+      const a = previewChips?.rectOf(id) ?? null, b = chips?.rectOf(id) ?? null;
+      if (!a || !b) return a ?? b;
+      return { left: Math.min(a.left, b.left), top: Math.min(a.top, b.top), right: Math.max(a.right, b.right), bottom: Math.max(a.bottom, b.bottom) };
+    },
   });
   // P-SPINUP.1 (ADR-0668): a mini Lucid paces over each lane node that is still starting, with a status bubble.
   detachSpinup = d.attachSpinup($("[data-viz-stage]", view) as HTMLElement, {
@@ -1071,6 +1119,11 @@ function buildView(): HTMLElement {
             <button type="button" class="viz-panel-btn" data-viz-panel-close aria-label="Close this panel" data-tip="${tipAttr("Close (Esc)", "The agent keeps working.")}">${icon("close", 12)}</button>
           </div>
           <div class="viz-panel-st" data-viz-panel-st></div>
+          <div class="viz-panel-tabs viz-seg" role="tablist" aria-label="Panel mode">
+            <button type="button" role="tab" data-viz-panel-tab="talk" data-tip="${tipAttr("Talk", "Ask this agent about its work. It explains in simple words, out loud when a voice is set up.")}">${icon("chat", 12)} Talk</button>
+            <button type="button" role="tab" data-viz-panel-tab="direct" data-tip="${tipAttr("Direct", "This agent's own output and a prompt box that sends it work.")}">${icon("terminal", 12)} Direct</button>
+          </div>
+          <div class="viz-talk" data-viz-talk role="tabpanel" aria-label="Talk"></div>
           ${laneOutHtml()}
           <div class="viz-panel-acts" data-viz-panel-acts></div>
           <div class="fleet-queue" data-fleet-queue data-viz-panel-queue hidden></div>
@@ -1148,6 +1201,7 @@ function buildView(): HTMLElement {
     open: prefs.reactions,
     onToggle(open) { prefs.reactions = open; savePrefs(); },
   });
+  talk = mountTalk($("[data-viz-talk]", v) as HTMLElement, { figure: talkFigure, redirect: redirectFromTalk, openVoiceSettings: () => deps?.openVoiceSettings() });
   return v;
 }
 
@@ -1171,6 +1225,8 @@ function onViewClick(ev: Event): void {
   if (t.closest("[data-viz-player-save]")) { const r = recordings.find((x) => x.id === playingId); if (r) saveRec(r); return; }
   if (t.closest("[data-viz-panel-close]")) { closePanel(); return; }
   if (t.closest("[data-viz-panel-expand]")) { expandPanel(); return; }
+  const tab = t.closest<HTMLElement>("[data-viz-panel-tab]");
+  if (tab) { prefs.panelMode = tab.dataset.vizPanelTab === "talk" ? "talk" : "direct"; savePrefs(); applyPanelMode(true); return; } // P-WORLDS.TALK1
   if (panel && t.closest("[data-viz-panel]") && onPanelLaneClick(ev, t)) return; // P-VIZ.LANE1 (ADR-0683)
   const act = t.closest("[data-viz-act]") as HTMLElement | null;
   if (act) { void runAction(act.dataset.vizNode ?? "", act.dataset.vizAct as VizAsk, act); return; }
@@ -1182,7 +1238,7 @@ function onViewClick(ev: Event): void {
   if (sample && !sample.disabled) { playSample(sample.dataset.vizNode ?? "", sample.dataset.vizGameSample ?? ""); return; } // P-WORLDS.BUILD2
 }
 
-/** Layout and Quality, folded out of the header so it stays one row (UX checklist: complexity budget). A narrow
+/** Layout, Quality and Motion, folded out of the header so it stays one row (UX checklist: complexity budget). A narrow
  *  header (P-VIZ.5) folds Record and Recordings in here too. */
 function openViewMenu(anchor: HTMLElement): void {
   if (viewPop) { viewPop.close(); viewPop = null; return; }
@@ -1199,6 +1255,12 @@ function openViewMenu(anchor: HTMLElement): void {
     </div>
     <div class="viz-vmenu-h">Quality</div>
     <button type="button" class="btn-mini orbit-btn" data-viz-quality></button>
+    <div class="viz-vmenu-h">Motion</div>
+    <div class="viz-seg" role="group" aria-label="Motion">
+      <button type="button" data-viz-motion="system" data-tip="${tipAttr("Follow system", "Moves less when your system asks apps to reduce motion (Windows: Animation effects off; macOS: Reduce motion on).")}">Follow system</button>
+      <button type="button" data-viz-motion="always" data-tip="${tipAttr("Always animate", "Figures, light streams and effects move whatever the system setting says. Only this view; the rest of LUCID still follows the system.")}">Always animate</button>
+    </div>
+    <p class="viz-vmenu-note" data-viz-motion-note hidden>Your system asks apps to reduce motion, so this view holds its animation back. Always animate turns it on here.</p>
     <div class="viz-vmenu-h">Approvals</div>
     <label class="viz-wopt" data-tip="${tipAttr("Fly to approvals", "When an agent asks for approval, the camera flies to it and its badge pulses. It never takes the keyboard from what you are typing.")}"><span>Fly to approvals</span><input type="checkbox" data-viz-flyask${flyAsks ? " checked" : ""}></label>
     <div data-viz-wopts-slot>${worldOptionsHtml()}</div>
@@ -1212,7 +1274,7 @@ function openViewMenu(anchor: HTMLElement): void {
     if (t.matches("input[data-viz-wopt], select[data-viz-wopt]")) onWorldOption(t as HTMLInputElement | HTMLSelectElement);
     if (t.matches("input[data-viz-flyask]")) { // P-VIZ.APPROVE1 (ADR-0655)
       flyAsks = (t as HTMLInputElement).checked;
-      try { localStorage.setItem(FLY_KEY, flyAsks ? "1" : "0"); } catch { /* still applies for this session */ }
+      uiPrefs.setItem(FLY_KEY, flyAsks ? "1" : "0");
     }
   });
   paintViewMenu();
@@ -1223,6 +1285,8 @@ function openViewMenu(anchor: HTMLElement): void {
     const lb = t.closest("[data-viz-layout]") as HTMLElement | null;
     if (lb) { prefs.layout = lb.dataset.vizLayout === "constellation" ? "constellation" : "orbit"; savePrefs(); paintViewMenu(); syncScene(); if (!autoCam) scene?.fit(); return; } // auto glides to the new layout itself
     if (t.closest("[data-viz-quality]")) { cycleQuality(); return; }
+    const mb = t.closest<HTMLElement>("[data-viz-motion]");
+    if (mb) { setMotion(mb.dataset.vizMotion === "always" ? "always" : "system"); p.reposition(); return; }
     if (t.closest("[data-viz-rec]")) { if (rec) stopRec("user"); else startRec(); return; }
     if (t.closest("[data-viz-recs]")) { p.close(); viewPop = null; openRecs(anchor); return; }
     // P-WORLDS.CAST2 (ADR-0650): a world's swatch option, and the Cast section.
@@ -1256,7 +1320,7 @@ function fitHead(): void {
 /** Turn the auto camera on or off (the checkbox, Fit, or the user grabbing the camera) and remember it. */
 function setAutoCamera(on: boolean, hint: boolean): void {
   autoCam = on;
-  try { localStorage.setItem(AUTO_KEY, on ? "1" : "0"); } catch { /* still applies for this session */ }
+  uiPrefs.setItem(AUTO_KEY, on ? "1" : "0");
   paintToggles();
   scene?.setAuto(on);
   if (on) hideAutoHint(); else if (hint) showAutoHint();
@@ -1315,26 +1379,41 @@ function paintViewMenu(): void {
   const menu = viewPop?.node;
   if (!menu) return;
   for (const b of menu.querySelectorAll<HTMLElement>("[data-viz-layout]")) { const on = b.dataset.vizLayout === prefs.layout; b.classList.toggle("on", on); b.setAttribute("aria-pressed", String(on)); }
+  // P-VIZ.MOTION1 (ADR-0696): the choice, and why the view moves less while it follows a reduced-motion system
+  for (const b of menu.querySelectorAll<HTMLElement>("[data-viz-motion]")) { const on = b.dataset.vizMotion === prefs.motion; b.classList.toggle("on", on); b.setAttribute("aria-pressed", String(on)); }
+  const note = menu.querySelector<HTMLElement>("[data-viz-motion-note]");
+  if (note) note.hidden = !vizReduced();
   paintQuality();
 }
 
 function paintQuality(): void {
   const b = viewPop ? ($("[data-viz-quality]", viewPop.node) as HTMLElement | null) : null;
   if (!b || !deps) return;
-  const m = deps.perf.mode(), tier = deps.perf.tier();
+  const m = deps.perf.mode(), tier = deps.perf.tier(vizLens());
   // P-VIZ.GPU1 (ADR-0651): Auto names the GPU it decided on ("Auto · ultra (RTX 4070)").
   const gpu = deps.perf.gpu();
-  const from = deps.perf.steppedFrom();
+  const from = deps.perf.steppedFrom(vizLens());
   b.innerHTML = `${icon("gauge", 13)}<span>${esc(m === "auto" ? `Auto \u00b7 ${tier}${gpu?.name ? ` (${gpu.name})` : ""}` : m[0]!.toUpperCase() + m.slice(1))}</span>`; // P-VIZ.UI1: a long GPU name ellipsizes; the tip names it
   const gpuLine = gpu?.cls ? ` GPU: ${gpu.name ?? "unknown"}, ${gpu.cls}.` : "";
   const stepLine = from ? ` Stepped down from ${from}: frames missed the budget.` : "";
   b.setAttribute("data-tip", tipValue("Quality", `Auto, Full, Reduced, Minimal, Ultra or Cinematic: the same Performance mode as the Knowledge Graph. Auto picks by GPU, battery and CPU, and steps down one level when frames miss the budget. Cinematic: ultra plus ambient occlusion and depth of field. Ultra: 12000 particles, sharper pixels, smoothed edges, contact shadows, bloom on light worlds too. Full: 6000 particles, 60 fps, glass refraction and bloom. Reduced: 2500 particles, 30 fps. Minimal: 600 particles, 20 fps, no lightning. Now: ${tier}.${gpuLine}${stepLine}`));
 }
 
+/** P-VIZ.MOTION1 (ADR-0696): Follow system or Always animate. Saved with the view's prefs; the scene on screen takes
+ *  the new settings at once and the new tier's scene builds beneath it (the same swap a Quality change makes). */
+function setMotion(m: Prefs["motion"]): void {
+  if (prefs.motion === m || !deps) return;
+  prefs.motion = m;
+  savePrefs();
+  paintViewMenu();
+  (outgoing ?? scene)?.relieve(vizTierOpts(deps.perf.tier(vizLens()), vizReduced()));
+  remount();
+}
+
 function cycleQuality(): void {
   if (!deps) return;
   const m = deps.perf.cycleMode(); // notifies onChange, which repaints and remounts
-  showToast({ title: `Quality: ${m}`, desc: m === "auto" ? `Following GPU, battery and CPU (now: ${deps.perf.tier()}). The Knowledge Graph uses the same mode.` : "The Knowledge Graph uses the same mode.", timeout: 2400 });
+  showToast({ title: `Quality: ${m}`, desc: m === "auto" ? `Following GPU, battery and CPU (now: ${deps.perf.tier(vizLens())}). The Knowledge Graph uses the same mode.` : "The Knowledge Graph uses the same mode.", timeout: 2400 });
 }
 
 /** P-VIZ.GPU1 (ADR-0651): the scene's 3 s frame-time check missed: Auto steps down (an explicit tier is the user's
@@ -1345,8 +1424,8 @@ function onFrameBudget(verdict: "ok" | "miss", stats: GovernorStats | null): voi
   const now = performance.now();
   if (!mayStepDown(now, lastStepAt)) return; // P-VIZ.NOFLASH1: at most one step per settle and checks
   // P-VIZ.NOFLASH1: straight to the tier the measured frame time supports (one remount, not one per tier)
-  const to = stats?.frames ? supportedTier(deps.perf.tier(), stats.meanMs, (t) => 1000 / vizTierOpts(t, false).fps) : undefined;
-  const next = deps.perf.stepDown(to);
+  const to = stats?.frames ? supportedTier(deps.perf.tier(vizLens()), stats.meanMs, (t) => 1000 / vizTierOpts(t, false).fps) : undefined;
+  const next = deps.perf.stepDown(to, vizLens());
   if (!next) return;
   lastStepAt = now;
   showToast({ title: `Quality: Auto \u00b7 ${next}`, desc: "Frames missed the budget, so Visualize stepped down one level. Pick a Quality level in View to choose your own.", timeout: 3200 });
@@ -1403,7 +1482,7 @@ function mount(failMsg: string | null = null): void {
   let s: VizSceneHandle;
   try {
     // P-VIZ.STYLEOPT1 (ADR-0688): a built-in style's Particles option scales the tier's budgets
-    s = mountVizScene(stage, scaleParticles(vizTierOpts(deps.perf.tier(), !!motionMq?.matches), curWorld ? 1 : curLook().particles), theme, prefs.view, autoCam);
+    s = mountVizScene(stage, scaleParticles(vizTierOpts(deps.perf.tier(vizLens()), vizReduced()), curWorld ? 1 : curLook().particles), theme, prefs.view, autoCam);
   } catch (e) {
     scene = null;
     retireOutgoing();
@@ -1459,7 +1538,7 @@ function endStyleWait(): void {
 /** P-VIZ.NOFLASH1: the saved style's backdrop color from the last time it was drawn, else null. */
 function savedBackdrop(): string | null {
   try {
-    const v = JSON.parse(localStorage.getItem(BACKDROP_KEY) ?? "null") as { style?: unknown; bg?: unknown } | null;
+    const v = JSON.parse(uiPrefs.getItem(BACKDROP_KEY) ?? "null") as { style?: unknown; bg?: unknown } | null;
     return v && v.style === prefs.style && typeof v.bg === "string" && /^#[0-9a-f]{6}$/i.test(v.bg) ? v.bg : null;
   } catch { return null; }
 }
@@ -1467,7 +1546,7 @@ function savedBackdrop(): string | null {
 /** P-VIZ.NOFLASH1: keep the drawn world's backdrop color for the next open's spinner (built-in styles need none). */
 function rememberBackdrop(bg: string): void {
   if (!curWorld) return;
-  try { localStorage.setItem(BACKDROP_KEY, JSON.stringify({ style: prefs.style, bg })); } catch { /* the next open starts on the theme's backdrop */ }
+  uiPrefs.setItem(BACKDROP_KEY, JSON.stringify({ style: prefs.style, bg }));
 }
 
 /** Rebuild the scene (a tier, theme or motion change, Try again). P-VIZ.NOFLASH1: the scene on screen becomes the
@@ -1691,7 +1770,7 @@ async function pollFleet(): Promise<void> {
   const m = model;
   if (!m || !deps || fleetBusy) return;
   window.clearTimeout(fleetTimer);
-  const tier = deps.perf.tier();
+  const tier = deps.perf.tier(vizLens());
   if (demo) {
     const now = Date.now(), lanes = demo.lanes(now);
     applyFleet(m, lanes, now, "anthropic/claude-opus-4.6");
@@ -1755,7 +1834,7 @@ async function pollRuns(): Promise<void> {
       if (lv?.runs) applyRuns(m, lv.runs, Date.now(), lane.id);
     }
   }
-  runsTimer = window.setTimeout(() => void pollRuns(), pollDelay(RUNS_MS, deps.perf.tier(), document.hidden));
+  runsTimer = window.setTimeout(() => void pollRuns(), pollDelay(RUNS_MS, deps.perf.tier(vizLens()), document.hidden));
 }
 
 /** Watch (read-only, owns no turn) the most recently active live lanes, so their streams show even when
@@ -1835,7 +1914,9 @@ function paintTip(hit: SceneHit, x: number, y: number): void {
     title = `${a.name} \u2192 ${b.name}`;
     lines = [a.kind === "subagent" ? `${a.status === "active" ? "live" : a.status}, ${a.tools} tool${a.tools === 1 ? "" : "s"}` : isTapped(a, now) ? fmtRate(a.rate) : a.status === "active" ? "working, token stream not tapped" : "no flow"];
   }
-  tip.innerHTML = `<b>${esc(title)}</b>${lines.map((l) => `<span>${esc(l)}</span>`).join("")}`;
+  // P-WORLDS.TALK1 (ADR-0708): a figure's card says it can be talked to, and with which voice
+  const talkLine = hit.kind === "node" ? (talk?.tipLine(hit.id) ?? "") : "";
+  tip.innerHTML = `<b>${esc(title)}</b>${lines.map((l) => `<span>${esc(l)}</span>`).join("")}${talkLine}`;
   tip.hidden = false;
   placeIn(tip, x + 14, y + 14);
 }
@@ -1889,12 +1970,12 @@ function openPanel(id: string): void {
     if (!laneLogs.get(id)?.seeded) void loadTranscript(id);
   }
   followPanel();
-  const input = panelEl("[data-viz-panel-input]") as HTMLTextAreaElement;
-  (input.disabled ? panelEl("[data-viz-panel-close]") : input).focus({ preventScroll: true });
+  applyPanelMode(true); // P-WORLDS.TALK1 (ADR-0708): Talk or Direct, focused
 }
 
 function closePanel(): void {
   closeLook(); // P-WORLDS.CAST2: the look menu belongs to the panel
+  talk?.close(); // P-WORLDS.TALK1: its audio, mic and voice menu too
   if (!panel || !view) { panel = null; return; }
   cancelAnimationFrame(panel.raf);
   window.clearTimeout(panel.flipTimer);
@@ -1903,6 +1984,7 @@ function closePanel(): void {
   const box = panelEl("[data-viz-panel]");
   box.hidden = true;
   box.classList.remove("flip", "resizing");
+  panelEl("[data-viz-legend]").classList.remove("under-panel"); // P-OVERLAP.1
   clearLaneOutput(panelEl("[data-viz-panel] [data-fleet-out]"));
   panelEl("[data-viz-panel-acts]").innerHTML = "";
   if (box.contains(document.activeElement)) scene?.canvas.focus({ preventScroll: true });
@@ -2197,6 +2279,9 @@ function followPanel(): void {
       box.style.setProperty("--viz-tail", `${at.tailY}px`);
       box.classList.toggle("lost", lost);
     }
+    // P-OVERLAP.1: the role legend steps aside while the panel (and its prompt box) sits over it.
+    const lg = panelEl("[data-viz-legend]");
+    lg.classList.toggle("under-panel", panelCovers({ left: at.left, top: at.top, w: box.offsetWidth, h: box.offsetHeight }, { left: lg.offsetLeft, top: lg.offsetTop, w: lg.offsetWidth, h: lg.offsetHeight }));
     p.raf = requestAnimationFrame(step);
   };
   step(); // placed before the first paint, not a frame late at the stage's corner
@@ -2215,7 +2300,7 @@ function applyPanelSize(box: HTMLElement, stage: { width: number; height: number
 /** A new user size (null: back to the natural size), saved for the next open and applied at once. */
 function setPanelSize(s: PanelSize | null): void {
   panelSize = s;
-  savePanelSize(localStorage, s);
+  savePanelSize(uiPrefs, s);
   if (view && panel) applyPanelSize(panelEl("[data-viz-panel]"), panelEl("[data-viz-stage]").getBoundingClientRect());
 }
 
@@ -2314,9 +2399,6 @@ async function sendFromPanel(images = true): Promise<void> {
   const lg = laneLog(id);
   const pics = images ? lg.attached.slice() : [];
   if (!text && !pics.length) return;
-  if (lg.staging) { setPanelNote("Still staging your last prompt. It stays in the box until the engine confirms it."); return; }
-  const key = stageKeyFor(lg.stageKey, stageSignature(text, pics, []));
-  lg.stageKey = key;
   // What went leaves the composer; text typed or images pasted meanwhile stay (and another agent's box is not touched).
   const clearSent = (): void => {
     lg.attached = lg.attached.filter((im) => !pics.includes(im));
@@ -2324,33 +2406,47 @@ async function sendFromPanel(images = true): Promise<void> {
     if (input.value.trim() === text) { input.value = ""; input.style.height = ""; }
     paintPanelAttach();
   };
+  const note = await promptLane(n, text, pics, { onSent: clearSent, fromBox: true });
+  if (panel?.id === id) setPanelNote(note);
+}
+
+/** Send `text` (and `pics`) to lane node `n` the Fleet card's way (P-VIZ.LANE1, ADR-0683): staged while it is busy,
+ *  else prompted. Resolves to the status line once staged or sent. `onSent` runs when the prompt has left (the box
+ *  clears what went); `fromBox` says the draft is still in the panel's box when it did not go. P-WORLDS.TALK1 (ADR-0708):
+ *  Talk's redirect cards send through here too. */
+async function promptLane(n: VizNode, text: string, pics: LaneImage[], o: { onSent?: () => void; fromBox?: boolean } = {}): Promise<string> {
+  const d = deps;
+  if (!d) return "Not sent: Visualize is closed.";
+  const id = n.id;
+  const lg = laneLog(id);
+  if (lg.staging) return o.fromBox ? "Still staging your last prompt. It stays in the box until the engine confirms it." : `Not sent: still staging the last prompt for ${n.name}. Try again in a moment.`;
+  const key = stageKeyFor(lg.stageKey, stageSignature(text, pics, []));
+  lg.stageKey = key;
   if (panelStages(n)) {
     lg.staging = true;
-    setPanelNote(`Staging for ${n.name}\u2026`);
+    if (panel?.id === id) setPanelNote(`Staging for ${n.name}\u2026`);
     paintPanel();
     const r = await d.fleetQueueAdd(id, text, pics, undefined, key.id).catch(() => null);
     lg.staging = false;
     if (panel?.id === id) panel.headSig = "";
     if (!r?.ok) {
       // Not a lane error: only this request failed. The draft stays and the next press reuses this stage id.
-      if (panel?.id === id) setPanelNote(r?.reason ? `Not staged: ${r.reason}. Your prompt is still in the box.` : "Not staged: the engine did not answer in time. Your prompt is still in the box; press Stage again and it is staged once.");
       paintPanel();
-      return;
+      const why = r?.reason ? `Not staged: ${r.reason}.` : "Not staged: the engine did not answer in time.";
+      return o.fromBox ? (r?.reason ? `${why} Your prompt is still in the box.` : `${why} Your prompt is still in the box; press Stage again and it is staged once.`) : why;
     }
     lg.stageKey = null;
     if (!r.duplicate) { lg.queued = [...lg.queued, stagedChip(text, pics.length, 0)]; lg.queuedAt = Date.now(); }
-    clearSent();
-    if (panel?.id === id) setPanelNote(`Staged: it runs when ${n.name} finishes this turn${r.queued ? ` (${r.queued} waiting)` : ""}.`);
+    o.onSent?.();
     paintPanel();
-    return;
+    return `Staged: it runs when ${n.name} finishes this turn${r.queued ? ` (${r.queued} waiting)` : ""}.`;
   }
-  clearSent();
+  o.onSent?.();
   const turnId = nextId(lg, "t");
   lg.turns.push({ id: turnId, role: "user", text, tools: [], ...(pics.length ? { images: pics.map((im) => `data:${im.mimeType};base64,${im.data}`) } : {}) });
   lg.streaming = true;
   sending.add(id);
-  panel.headSig = ""; // the box turns into Stage
-  setPanelNote(`Sent to ${n.name}.`);
+  if (panel?.id === id) panel.headSig = ""; // the box turns into Stage
   paintPanel();
   // The lane's own events reach the panel through its watch (the panel's lane is watched first, and the model keeps
   // one stream per lane, so a Fleet card following the same turn never makes it count twice); this stream reports a
@@ -2373,6 +2469,57 @@ async function sendFromPanel(images = true): Promise<void> {
     .catch((err: unknown) => fail(err instanceof Error ? err.message : "the engine did not answer"))
     .finally(() => { lg.streaming = false; sending.delete(id); if (panel?.id === id) { panel.headSig = ""; paintPanel(); } });
   void pollFleet();
+  return `Sent to ${n.name}.`;
+}
+
+/** P-WORLDS.TALK1 (ADR-0708): a Talk card's prompt, sent where the card says: an agent's own lane, a subagent's parent
+ *  (subagents take no prompts), Main through the composer's send path. Demo figures are simulated, so nothing goes. */
+async function redirectFromTalk(fig: TalkFigure, text: string): Promise<string> {
+  if (!deps || !model) return "Not sent: Visualize is closed.";
+  if (fig.demo) return "DEMO: prompts are not sent to simulated agents.";
+  const n = model.nodes.get(fig.kind === "subagent" ? (fig.parentId ?? "") : fig.id);
+  if (!n) return "Not sent: that agent has left.";
+  if (n.kind === "hub") return deps.sendMain(text) ?? "Sent to Main from the main composer.";
+  if (n.goneAt !== null || n.laneStatus === "stopped") return `Not sent: ${n.name} has ended. Respawn it from the Fleet panel first.`;
+  return promptLane(n, text, []);
+}
+
+/** P-WORLDS.TALK1: what the Talk pane knows about a figure (its name, family, whether it has ended, its cast). */
+function talkFigure(id: string): TalkFigure | null {
+  const n = model?.nodes.get(id);
+  if (!n || !model) return null;
+  const parent = n.parent ? model.nodes.get(n.parent) : undefined;
+  const d = describeNode(n, Date.now(), n.kind === "subagent" ? undefined : teamOf(model, id));
+  return {
+    id, kind: n.kind, name: n.kind === "hub" ? "Main" : n.name,
+    parentId: n.parent, parentName: parent ? (parent.kind === "hub" ? "Main" : parent.name) : null, parentKind: parent?.kind ?? null,
+    runName: n.runName, ended: n.goneAt !== null || n.laneStatus === "stopped" || n.status === "ended" || n.status === "killed",
+    demo: !!demo, sample: [d.title, ...d.lines, n.assignment ?? ""].filter(Boolean).join(". ").slice(0, 1500),
+    presentation: scene?.castOf(id)?.presentation ?? null,
+  };
+}
+
+/** P-WORLDS.TALK1: the panel's tab: the user's last pick, else Talk in a world and Direct in the built-in styles. */
+function panelMode(): "talk" | "direct" {
+  return prefs.panelMode ?? (curWorld ? "talk" : "direct");
+}
+
+/** Show the panel's tab (Talk or Direct) and move the focus into it. */
+function applyPanelMode(focus: boolean): void {
+  if (!view || !panel) return;
+  const mode = panelMode();
+  const box = panelEl("[data-viz-panel]");
+  box.classList.toggle("talk", mode === "talk");
+  for (const b of box.querySelectorAll<HTMLElement>("[data-viz-panel-tab]")) {
+    const on = b.dataset.vizPanelTab === mode;
+    b.classList.toggle("on", on);
+    b.setAttribute("aria-selected", String(on));
+    b.tabIndex = on ? 0 : -1;
+  }
+  if (mode === "talk") talk?.open(panel.id); else talk?.close();
+  if (!focus) return;
+  if (mode === "talk") (box.querySelector("[data-viz-talk-input]") as HTMLElement | null)?.focus({ preventScroll: true });
+  else { const input = panelEl("[data-viz-panel-input]") as HTMLTextAreaElement; (input.disabled ? panelEl("[data-viz-panel-close]") : input).focus({ preventScroll: true }); }
 }
 
 async function runAction(id: string, ask: VizAsk, btnEl: HTMLElement): Promise<void> {
@@ -2411,6 +2558,8 @@ function onKey(e: KeyboardEvent): void {
   if (e.key !== "Escape" || !view || view.hidden) return;
   const active = document.activeElement;
   if (active && active !== document.body && !view.contains(active)) return; // a layer above us owns this Esc
+  // P-WORLDS.TALK1 (ADR-0708): Settings opened above this view (Talk's Set up voices) owns Esc even with focus on body
+  if (document.body.classList.contains("set-open")) return;
   e.preventDefault(); e.stopPropagation();
   // P-PREVIEW.CHIP1: the Preview panel over this view goes first (with focus inside it, its own Esc closes it, since
   // the panel is the layer above us), then a preview chip's hover card; the next Esc is ours again.
@@ -2419,6 +2568,7 @@ function onKey(e: KeyboardEvent): void {
   if (ledgerView?.ownsFocus()) { ledgerView.collapse(); return; } // P-VIZ.6: Esc inside the ledger folds it back
   if (asks?.escape()) return; // P-VIZ.APPROVE1 (ADR-0655): the approval pop-out, then a strip holding focus
   if (lookPop) { closeLook(); return; } // P-WORLDS.CAST2 (ADR-0650)
+  if (talk?.escape()) return; // P-WORLDS.TALK1 (ADR-0708): the voice menu, then a recording in progress
   if (artifactPopupState().open) { closeArtifactPopup(); return; } // P-WORLDS.BUILD1 (ADR-0653)
   if (viewPop) { viewPop.close(); viewPop = null; return; }
   if (worldsPop) { worldsPop.close(); worldsPop = null; return; }
@@ -2631,7 +2781,7 @@ function scaffoldFor(id: string): WorldScaffold | null {
   const site = buildSiteFor(def, n.kind === "hub" ? "hub" : "agent", def ? def.environment.edges.colorA : effStyle() === "professional" ? "#ffd166" : "#8fe3ff");
   let seed = 7;
   for (let i = 0; i < id.length; i++) seed = (seed * 31 + id.charCodeAt(i)) | 0;
-  const sc = createScaffold({ style: site.style, color: site.color, tier: deps.perf.tier(), flat: prefs.view === "2d", seed });
+  const sc = createScaffold({ style: site.style, color: site.color, tier: deps.perf.tier(vizLens()), flat: prefs.view === "2d", seed });
   const ok = scene.anchor(id, "build", {
     object: sc.group, offset: site.anchor, update: sc.update,
     dispose: () => { sc.dispose(); if (scaffolds.get(id) === sc) scaffolds.delete(id); },
@@ -2680,7 +2830,7 @@ function noteBuild(source: string, e: { readonly type: string }): void {
  *  build whose node joined the scene late, and drop the build of a node that left. */
 function syncScaffolds(): void {
   if (!scene || !deps || !model) return;
-  const sig = `${effStyle()}|${buildWorld()?.id ?? ""}|${prefs.view}|${deps.perf.tier()}`;
+  const sig = `${effStyle()}|${buildWorld()?.id ?? ""}|${prefs.view}|${deps.perf.tier(vizLens())}`;
   if (sig !== scaffoldSig) {
     scaffoldSig = sig;
     for (const id of [...scaffolds.keys()]) scene.anchor(id, "build", null);

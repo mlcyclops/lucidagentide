@@ -99,6 +99,7 @@ import {
 import { CUBE, frameInterval, IDLE_FPS, isBuiltinStyle, KIND_SCALE, PERSONAS, type Persona, type PowerKind, type Vec3, type VizEvent, type VizKind, type VizStatus, type VizStyle, type VizTierOpts } from "./viz_model.ts";
 import type { WorldAmbient, WorldAppearance, WorldDefinition, WorldEdges, WorldEnvironment, WorldFigure, WorldOptionValues, WorldStage, WorldStorm } from "./viz_world_api.ts";
 import { mergeEnvironment, worldEnvironment } from "./viz_worlds.ts"; // P-WORLDS.FX1 (ADR-0652)
+import { setWorldRim } from "./viz_world_kit.ts"; // P-WORLDS.POLISH1 (ADR-0707)
 import { CastBook, castGroupOf, nodeSeed, worldSeed } from "./viz_cast.ts"; // P-WORLDS.CAST1 (ADR-0649)
 import type { CastPrefs } from "./viz_cast_prefs.ts"; // P-WORLDS.CAST2 (ADR-0650)
 import { builtinLook, type BackdropLook, type BuiltinLook } from "./viz_builtin_options.ts"; // P-VIZ.STYLEOPT1 (ADR-0688)
@@ -142,6 +143,9 @@ export interface VizQualityStats {
   /** How many 3D figures stand on a contact shadow. */
   contactShadows: number;
   particles: number; fps: number; governor: GovernorStats;
+  /** P-WORLDS.POLISH1 (ADR-0707): the drawn world's finish: tone mapping exposure, the key light's intensity, the
+   *  sky canvas size, and whether the world's sky is light (null with no world). */
+  exposure: number; keyLight: number; sky: { width: number; height: number }; lightSky: boolean | null;
 }
 
 export interface VizSceneHandle {
@@ -349,6 +353,8 @@ const FIG_2D_FEET_Z = 0.56;
 const TILE_Y = 0.1, FIG_2D_Y = 0.55, LABEL_2D_Y = 1.6;
 /** Camera-relative lights (the anime lab's sheet): key from the upper front right, rim from behind. */
 const KEY_DIR = new THREE.Vector3(2.5, 3, 3);
+/** P-WORLDS.POLISH1 (ADR-0707): the key, rim and fill under a light-sky world, as a share of the usual. */
+const WORLD_LIGHT_SKY_K = 0.84;
 const RIM_DIR = new THREE.Vector3(-2, 1.5, -3);
 /** A tool failure: the figure flinches this long, then goes back to its status. */
 const FAIL_MS = 900;
@@ -482,7 +488,9 @@ export function mountVizScene(host: HTMLElement, tier: VizTierOpts, theme: VizTh
     const flat = mode === "2d";
     sun.position.copy(lightDir.copy(KEY_DIR).applyQuaternion(camera.quaternion));
     rimLight.position.copy(lightDir.copy(RIM_DIR).applyQuaternion(camera.quaternion));
-    const k = activeWorld ? 1 : bLook.light.intensity; // P-VIZ.STYLEOPT1: the built-in Lighting option
+    // P-VIZ.STYLEOPT1: the built-in Lighting option. P-WORLDS.POLISH1 (ADR-0707): a world under a light sky (snow, day
+    // stadiums, kitchens) takes a little less light, or its pale stages and costumes wash out against the sky.
+    const k = activeWorld ? (worldEnv?.light ? WORLD_LIGHT_SKY_K : 1) : bLook.light.intensity;
     sun.intensity = (flat ? 1.6 : 2.2) * k;
     rimLight.intensity = (flat ? 0.6 : 1.6) * k;
     hemi.intensity = (flat ? 1.0 : theme.light ? 1.1 : 0.95) * k;
@@ -1493,7 +1501,8 @@ export function mountVizScene(host: HTMLElement, tier: VizTierOpts, theme: VizTh
       edgeFx.setPalette(null, bLook.accent ? new THREE.Color(bLook.accent) : null); // the fiber's light takes the Accent
       edgeFx.setTokens(null);
     } else {
-      bgTex = worldSky((c, width, height) => env.paintSky(c, width, height));
+      bgTex = worldSky((c, width, height) => env.paintSky(c, width, height), env.light);
+      setWorldRim(env.light); // P-WORLDS.POLISH1 (ADR-0707): the casts' rim follows the sky
       worldFog = env.fog.density > 0 ? new THREE.FogExp2(env.fog.color, env.fog.density) : null;
       scene.fog = mode === "3d" ? worldFog : null; // the flat map's camera sits 60 units up: fog would wash it out
       const e = env.edges;
@@ -1503,6 +1512,9 @@ export function mountVizScene(host: HTMLElement, tier: VizTierOpts, theme: VizTh
       chargeWorld.set(env.chargeColor);
     }
     scene.background = bgTex;
+    // P-WORLDS.POLISH1 (ADR-0707): exposure follows the drawn sky, not the app theme: a light world is brought down a
+    // touch (its whites stay white without swallowing the stages), a dark one keeps the dark theme's lift.
+    renderer.toneMappingExposure = env ? (env.light ? 0.9 : 1.1) : theme.light ? 1.0 : 1.1; // the lights follow per frame
     // P-VIZ.NOFLASH1: an undrawn canvas shows the sky's base color (the fog's, as sceneTheme picks it), not the last world's
     const base = env ? env.fog.color : theme.bg;
     canvas.style.backgroundColor = base;
@@ -2507,6 +2519,9 @@ export function mountVizScene(host: HTMLElement, tier: VizTierOpts, theme: VizTh
         post: !!composer && mode === "3d" && !postOff, bloom: !!bloom?.enabled, bloomStrength: bloom?.enabled ? bloom.strength : 0, lightTheme: theme.light,
         ssao: !!ssao?.enabled, dof: !!bokeh && !dofOff, dofActive: !!bokeh?.enabled, contactShadows: shadows,
         particles: o.particles, fps: o.fps, governor: governor.stats(),
+        exposure: renderer.toneMappingExposure, keyLight: sun.intensity,
+        sky: { width: (bgTex.image as HTMLCanvasElement).width, height: (bgTex.image as HTMLCanvasElement).height },
+        lightSky: worldEnv ? worldEnv.light : null,
       };
     },
     destroy() {
@@ -2716,16 +2731,46 @@ function backdrop(theme: VizTheme, look: BackdropLook): THREE.CanvasTexture {
   return tex;
 }
 
-/** P-WORLDS.1 (ADR-0648): a world's sky, painted by the world into the backdrop's canvas (no stars, no nebula). */
-function worldSky(paint: (ctx: CanvasRenderingContext2D, width: number, height: number) => void): THREE.CanvasTexture {
+/** P-WORLDS.1 (ADR-0648): a world's sky, painted by the world into the backdrop's canvas (no stars, no nebula).
+ *  P-WORLDS.POLISH1 (ADR-0707): every world's sky is finished the same way after the world paints it: half again the
+ *  old resolution (it is stretched over the whole view, so 1024 px went soft on a wide window), a soft vignette that
+ *  draws the eye to the stage (lighter on a light sky), and one pass of triangular dither so 8-bit gradients never
+ *  band. Painted once per world or option change, never per frame. */
+function worldSky(paint: (ctx: CanvasRenderingContext2D, width: number, height: number) => void, light: boolean): THREE.CanvasTexture {
   const cv = document.createElement("canvas");
-  cv.width = 1024; cv.height = 640;
-  const c = cv.getContext("2d");
-  if (c) paint(c, cv.width, cv.height);
+  cv.width = SKY_W; cv.height = SKY_H;
+  const W = cv.width, H = cv.height;
+  const c = cv.getContext("2d", { willReadFrequently: true });
+  if (c) {
+    paint(c, W, H);
+    c.save();
+    c.setTransform(1, 0, 0, 1, 0, 0);
+    c.globalAlpha = 1;
+    c.globalCompositeOperation = "source-over";
+    const g = c.createRadialGradient(W / 2, H * 0.48, H * 0.25, W / 2, H * 0.48, W * 0.72);
+    g.addColorStop(0, "rgba(0,0,0,0)");
+    g.addColorStop(1, light ? "rgba(20,24,40,0.12)" : "rgba(0,0,0,0.3)");
+    c.fillStyle = g;
+    c.fillRect(0, 0, W, H);
+    c.restore();
+    const img = c.getImageData(0, 0, W, H);
+    const px = img.data;
+    let s = 0x2545f491;
+    for (let i = 0; i < px.length; i += 4) {
+      // two uniform draws summed: a triangular +-1 LSB offset, the same on r, g and b so it never tints
+      s ^= s << 13; s ^= s >>> 17; s ^= s << 5;
+      const n = (((s >>> 0) & 255) + ((s >>> 8) & 255)) / 255 - 1;
+      px[i] = px[i]! + n; px[i + 1] = px[i + 1]! + n; px[i + 2] = px[i + 2]! + n; // a Uint8ClampedArray rounds and clamps
+    }
+    c.putImageData(img, 0, 0);
+  }
   const tex = new THREE.CanvasTexture(cv);
   tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
   return tex;
 }
+
+const SKY_W = 1536, SKY_H = 960;
 
 function hexA(hex: string, a: number): string {
   const n = parseInt(hex.replace("#", ""), 16);

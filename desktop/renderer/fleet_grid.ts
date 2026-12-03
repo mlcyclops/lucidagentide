@@ -1583,7 +1583,7 @@ function buildCard(run: LaneRun): HTMLElement {
     <div class="fleet-card-head">
       <span class="fleet-grip" data-fleet-grip data-tip="Drag to reorder this agent" aria-hidden="true"></span>
       <span class="fleet-led" aria-hidden="true"></span>
-      <span class="fleet-lane-name" data-fleet-name data-tip="Open in composer|Click the header to drive this agent from the full composer - the same takeover as clicking it in the orbit. Drag the grip to reorder."></span>
+      <span class="fleet-lane-name" data-fleet-name></span>
       <span class="fleet-cwd-chip spoke-repo-tag" data-fleet-cwd></span>
       <button class="fleet-grp-chip" data-fleet-grp data-tip="Group|File this agent under a named group on the grid. Presentation only - the agent's work is untouched."></button>
       <span class="fleet-usage" data-fleet-usage data-tone="ok" hidden></span>
@@ -1591,7 +1591,7 @@ function buildCard(run: LaneRun): HTMLElement {
       <span class="fleet-quiet" data-fleet-quiet hidden></span>
       <span class="hud-ring lane-ring" data-lane-ring hidden data-tip="Progress|Working."><svg viewBox="0 0 22 22" width="15" height="15" aria-hidden="true"><circle class="hud-ring-track" cx="11" cy="11" r="8"/><circle class="hud-ring-arc" pathLength="100" cx="11" cy="11" r="8"/></svg></span>
       <select class="fleet-model" data-fleet-model aria-label="Agent model"></select>
-      <button class="fleet-card-btn fleet-promote" data-fleet-promote aria-label="Drive this agent from the main composer" data-tip="Promote|Point the main composer at this agent" hidden>${icon("arrowRight", 12)}</button>
+      <button class="fleet-card-btn fleet-promote" data-fleet-promote aria-label="Talk to this agent from the main chat" data-tip="Talk to this agent from the main chat" hidden>${icon("arrowRight", 12)}</button>
       ${CARD_BOARDS_BTN}
       <button class="fleet-card-btn fleet-copy" data-fleet-copy aria-label="Copy this agent's transcript" data-tip="Copy the whole transcript as plain text">${icon("copy", 12)}</button>
       <button class="fleet-card-btn fleet-auto-btn" data-fleet-auto aria-label="Toggle full auto-mode" data-tip="Full auto-mode|Approve every ask automatically">${icon("bolt", 12)}</button>
@@ -1759,11 +1759,11 @@ function paintFrame(run: LaneRun): void {
       promote.dataset.on = on;
       promote.innerHTML = v.promoted ? icon("restore", 12) : icon("arrowRight", 12);
       const label = v.promoted
-        ? "Pull the main composer back off this agent"
-        : "Drive this agent from the main composer";
+        ? "Switch the main chat back to the master agent"
+        : "Talk to this agent from the main chat";
       promote.setAttribute("aria-label", label);
-      if (v.promoted) setTip(promote, "The main composer is typing into this agent. Click to pull it back to the master agent; this agent keeps running either way.");
-      else setTip(promote, "Promote", "Point the main composer at this agent, even mid-turn. This card stays fully usable.");
+      if (v.promoted) setTip(promote, "Main chat is talking to this agent", "What you type in the big composer at the bottom goes to this agent. Click to switch the main chat back to the master agent; this agent keeps running either way.");
+      else setTip(promote, "Talk to this agent from the main chat", "The big composer at the bottom then sends what you type to this agent instead of the master agent, even mid-turn. Click again to switch back. This card keeps working either way.");
     }
   }
   // P-FLEET.L10: the close button RELABELS with lane state, because the same glyph doing two different
@@ -1783,10 +1783,9 @@ function paintFrame(run: LaneRun): void {
   const name = $("[data-fleet-name]", card) as HTMLElement | null;
   if (name) {
     name.textContent = v.name || v.id;
-    // P-TIP.1 (ADR-0599): one premium tip carries both the old native title (name and state) and the
-    // header's "open in composer" explanation, which the native title used to hide.
-    setTip(name, `${v.name || v.id} \u00b7 ${v.status} \u00b7 ${v.turns} turns${v.respawns ? ` \u00b7 respawned ${v.respawns}\u00d7, memory carried` : ""}`,
-      "Click the header to drive this agent from the full composer - the same takeover as clicking it in the orbit. Drag the grip to reorder.");
+    // P-TIP.1 (ADR-0599): the name and state. A header click no longer takes the agent over (P-FLEET.HEAD3,
+    // ADR-0647), so the tip no longer says it does; the promote arrow is the way into the main chat.
+    setTip(name, `${v.name || v.id} \u00b7 ${v.status} \u00b7 ${v.turns} turns${v.respawns ? ` \u00b7 respawned ${v.respawns}\u00d7, memory carried` : ""}`);
   }
   const cwd = $("[data-fleet-cwd]", card) as HTMLElement | null;
   // P-HUB-PICK.1 (ADR-0516): the codebase, not just the folder, in the same color as on the orbit and in

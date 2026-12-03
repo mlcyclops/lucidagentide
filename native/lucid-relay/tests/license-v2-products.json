@@ -1,0 +1,1518 @@
+{
+  "about": "AC-1 I1 license products (contract 2.4), written by remote-spoke/scripts/license-products-vectors.ts; test keys only",
+  "now": 1800000000,
+  "devPub": "MCowBQYDK2VwAyEAZVTBQe84fYCPigqwRMPu0LGF/Rhcg0vq3YC082FV0DY=",
+  "devPubPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAZVTBQe84fYCPigqwRMPu0LGF/Rhcg0vq3YC082FV0DY=\n-----END PUBLIC KEY-----\n",
+  "spokesRoot": "n_260b1b557c61508234ed206766655f0b",
+  "spokesRootPub": "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEpW2xdSUs8OoxZc8D5/F48F/y6/ra\nAISMlBEqIY3Vloi6z7Wedk9B3JW3p/tImeVbwpajjzjPCaZGwjovMif9MQ==\n-----END PUBLIC KEY-----\n",
+  "meetRootCerts": [
+    {
+      "name": "root A",
+      "pem": "-----BEGIN CERTIFICATE-----\nMIIBPzCB5aADAgECAgJAATAKBggqhkjOPQQDAjAWMRQwEgYDVQQDDAtNZWV0IFJv\nb3QgQTAeFw0yNjEyMTYwODAwMDBaFw0zNzAxMTIwODAwMDBaMBYxFDASBgNVBAMM\nC01lZXQgUm9vdCBBMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEd0saZ2i/PL/A\n4OpwptfyW/GNeVaI4CNtQzRbBG7lpoBT5+9Q3hwMTSmKDqPz1EPtFX2bKwbAoZRI\ntDzmR/PrmaMjMCEwDwYDVR0TAQH/BAUwAwEB/zAOBgNVHQ8BAf8EBAMCAQYwCgYI\nKoZIzj0EAwIDSQAwRgIhALvPamnRHytvcELdfJUnXTLaX7eqmMkrYMGNFfW3afgf\nAiEApnU9FEsziujDsJ4GKce5GHaFWAcqOjW3qsIk+0VA8NI=\n-----END CERTIFICATE-----\n",
+      "id": "m_0b36afdc12a02427184728dfbca5402a"
+    },
+    {
+      "name": "root B",
+      "pem": "-----BEGIN CERTIFICATE-----\nMIIBPTCB5aADAgECAgJAAjAKBggqhkjOPQQDAjAWMRQwEgYDVQQDDAtNZWV0IFJv\nb3QgQjAeFw0yNjEyMTYwODAwMDBaFw0zNzAxMTIwODAwMDBaMBYxFDASBgNVBAMM\nC01lZXQgUm9vdCBCMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEbDXYHe45o5RZ\nuRAHE2O6S8ZBKqUpUWpOEEkwn90pY6g9QrTOmspldxMRtdsNqEqmQymBymV13c9O\nFixdrS0e+qMjMCEwDwYDVR0TAQH/BAUwAwEB/zAOBgNVHQ8BAf8EBAMCAQYwCgYI\nKoZIzj0EAwIDRwAwRAIgFVdp3ItxW+O2RSIdbvp/pu48bZXWPh53eL75zQqFMj8C\nID0th++jSi8KZfY8WtrqXCLS7yV4f5+eBBtieXAeLbzk\n-----END CERTIFICATE-----\n",
+      "id": "m_d80e4f7a39b1d95fcd1c1207c99a350e"
+    }
+  ],
+  "clientCas": [
+    {
+      "name": "zero",
+      "pem": "-----BEGIN CERTIFICATE-----\nMIIBQjCB6aADAgECAgJAAzAKBggqhkjOPQQDAjAWMRQwEgYDVQQDDAtNZWV0IFJv\nb3QgQTAeFw0yNjEyMTYwODAwMDBaFw0zNzAxMTIwODAwMDBaMBoxGDAWBgNVBAMM\nD01lZXQgSXNzdWluZyBDQTBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABG/N1Y3Y\nQ9N5O0j5rw/Zb0E/b10Eo0eUAoUJyFbAWbHva6MWHAD4u4Nlk29LmEYLKONtAR0U\nW7n/GTU25kVS5MOjIzAhMA8GA1UdEwEB/wQFMAMBAf8wDgYDVR0PAQH/BAQDAgEG\nMAoGCCqGSM49BAMCA0gAMEUCIQCZ66hglKLP0bdG53wGjU41Kt7KAgIWnZRFhnRF\n+hMYwgIgVzJgOSLQM2H3QQSPbKUCZ1fggxlgZ33rf1NwgSre/qU=\n-----END CERTIFICATE-----\n-----BEGIN CERTIFICATE-----\nMIIBPjCB5aADAgECAgJABDAKBggqhkjOPQQDAjAWMRQwEgYDVQQDDAtNZWV0IFJv\nb3QgQTAeFw0yNjEyMTYwODAwMDBaFw0zNzAxMTIwODAwMDBaMBYxFDASBgNVBAMM\nC01lZXQgUm9vdCBBMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEgGoyTiuWE/pw\n3XsFqXBS5Jhuew8ztSQenYEG1MFP8nuPyCIGknJfT3BAMk06nRTkn2rIW/Rz2+Ua\n/G3/nBKEMKMjMCEwDwYDVR0TAQH/BAUwAwEB/zAOBgNVHQ8BAf8EBAMCAQYwCgYI\nKoZIzj0EAwIDSAAwRQIhAJZXKcXehJ0BwNrw2iRahWK3tVDr/GQD9mLodkBKFb7r\nAiBNuvTJxeu6d3qqL3TdFsAa8tKG1aejTn8RmeVSvViftg==\n-----END CERTIFICATE-----\n",
+      "roots": []
+    },
+    {
+      "name": "one",
+      "pem": "-----BEGIN CERTIFICATE-----\nMIIBPzCB5aADAgECAgJAATAKBggqhkjOPQQDAjAWMRQwEgYDVQQDDAtNZWV0IFJv\nb3QgQTAeFw0yNjEyMTYwODAwMDBaFw0zNzAxMTIwODAwMDBaMBYxFDASBgNVBAMM\nC01lZXQgUm9vdCBBMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEd0saZ2i/PL/A\n4OpwptfyW/GNeVaI4CNtQzRbBG7lpoBT5+9Q3hwMTSmKDqPz1EPtFX2bKwbAoZRI\ntDzmR/PrmaMjMCEwDwYDVR0TAQH/BAUwAwEB/zAOBgNVHQ8BAf8EBAMCAQYwCgYI\nKoZIzj0EAwIDSQAwRgIhALvPamnRHytvcELdfJUnXTLaX7eqmMkrYMGNFfW3afgf\nAiEApnU9FEsziujDsJ4GKce5GHaFWAcqOjW3qsIk+0VA8NI=\n-----END CERTIFICATE-----\n-----BEGIN CERTIFICATE-----\nMIIBQjCB6aADAgECAgJAAzAKBggqhkjOPQQDAjAWMRQwEgYDVQQDDAtNZWV0IFJv\nb3QgQTAeFw0yNjEyMTYwODAwMDBaFw0zNzAxMTIwODAwMDBaMBoxGDAWBgNVBAMM\nD01lZXQgSXNzdWluZyBDQTBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABG/N1Y3Y\nQ9N5O0j5rw/Zb0E/b10Eo0eUAoUJyFbAWbHva6MWHAD4u4Nlk29LmEYLKONtAR0U\nW7n/GTU25kVS5MOjIzAhMA8GA1UdEwEB/wQFMAMBAf8wDgYDVR0PAQH/BAQDAgEG\nMAoGCCqGSM49BAMCA0gAMEUCIQCZ66hglKLP0bdG53wGjU41Kt7KAgIWnZRFhnRF\n+hMYwgIgVzJgOSLQM2H3QQSPbKUCZ1fggxlgZ33rf1NwgSre/qU=\n-----END CERTIFICATE-----\n",
+      "roots": [
+        "m_0b36afdc12a02427184728dfbca5402a"
+      ]
+    },
+    {
+      "name": "two",
+      "pem": "-----BEGIN CERTIFICATE-----\nMIIBPzCB5aADAgECAgJAATAKBggqhkjOPQQDAjAWMRQwEgYDVQQDDAtNZWV0IFJv\nb3QgQTAeFw0yNjEyMTYwODAwMDBaFw0zNzAxMTIwODAwMDBaMBYxFDASBgNVBAMM\nC01lZXQgUm9vdCBBMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEd0saZ2i/PL/A\n4OpwptfyW/GNeVaI4CNtQzRbBG7lpoBT5+9Q3hwMTSmKDqPz1EPtFX2bKwbAoZRI\ntDzmR/PrmaMjMCEwDwYDVR0TAQH/BAUwAwEB/zAOBgNVHQ8BAf8EBAMCAQYwCgYI\nKoZIzj0EAwIDSQAwRgIhALvPamnRHytvcELdfJUnXTLaX7eqmMkrYMGNFfW3afgf\nAiEApnU9FEsziujDsJ4GKce5GHaFWAcqOjW3qsIk+0VA8NI=\n-----END CERTIFICATE-----\n-----BEGIN CERTIFICATE-----\nMIIBPTCB5aADAgECAgJAAjAKBggqhkjOPQQDAjAWMRQwEgYDVQQDDAtNZWV0IFJv\nb3QgQjAeFw0yNjEyMTYwODAwMDBaFw0zNzAxMTIwODAwMDBaMBYxFDASBgNVBAMM\nC01lZXQgUm9vdCBCMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEbDXYHe45o5RZ\nuRAHE2O6S8ZBKqUpUWpOEEkwn90pY6g9QrTOmspldxMRtdsNqEqmQymBymV13c9O\nFixdrS0e+qMjMCEwDwYDVR0TAQH/BAUwAwEB/zAOBgNVHQ8BAf8EBAMCAQYwCgYI\nKoZIzj0EAwIDRwAwRAIgFVdp3ItxW+O2RSIdbvp/pu48bZXWPh53eL75zQqFMj8C\nID0th++jSi8KZfY8WtrqXCLS7yV4f5+eBBtieXAeLbzk\n-----END CERTIFICATE-----\n",
+      "roots": [
+        "m_0b36afdc12a02427184728dfbca5402a",
+        "m_d80e4f7a39b1d95fcd1c1207c99a350e"
+      ]
+    }
+  ],
+  "publisherCases": [
+    {
+      "name": "spokes standard by the publisher",
+      "token": "eyJlZGl0aW9uIjoic3RhbmRhcmQiLCJleHAiOjE4MDI1MDU2MDAsImZlYXR1cmVzIjpbInJlbGF5Iiwic3Bva2VzIl0sImdyYWNlRGF5cyI6MiwiaWF0IjoxNzk5OTEzNjAwLCJpZCI6ImxfMDAwMDAwMDAwMDAwMDBhMSIsIm9yZyI6IkFjbWUgUm9ib3RpY3MiLCJyZWxheXMiOjEsInJvb3QiOiJuXzI2MGIxYjU1N2M2MTUwODIzNGVkMjA2NzY2NjU1ZjBiIiwidHlwIjoibHVjaWQtcmVsYXktbGljZW5zZSIsInVzZXJzIjoyMCwidiI6Mn0.mLIb1k_EzvGj_Ll38N5HPR-M71yVQgw9xPF3Y2j7RMj4JpSjqOCp0cKZndpKK00hshMx7NiUS32zC4WZp0ZVDQ",
+      "product": "spokes",
+      "edition": "standard",
+      "signer": "stand-in",
+      "developmentOnly": {
+        "ok": false,
+        "reason": "license is not signed by the development key"
+      }
+    },
+    {
+      "name": "spokes enterprise by the publisher",
+      "token": "eyJlZGl0aW9uIjoiZW50ZXJwcmlzZSIsImV4cCI6MTgwMjUwNTYwMCwiZmVhdHVyZXMiOlsicmVsYXkiLCJzcG9rZXMiXSwiZ3JhY2VEYXlzIjoyLCJpYXQiOjE3OTk5MTM2MDAsImlkIjoibF8wMDAwMDAwMDAwMDAwMGExIiwib3JnIjoiQWNtZSBSb2JvdGljcyIsInJlbGF5cyI6Miwicm9vdCI6Im5fMjYwYjFiNTU3YzYxNTA4MjM0ZWQyMDY3NjY2NTVmMGIiLCJ0eXAiOiJsdWNpZC1yZWxheS1saWNlbnNlIiwidXNlcnMiOjUwMCwidiI6Mn0.uRdX7HPLxWxQ6Tkrx1sCBtk-Rbpi1Jz-0TVvg5kNcbMTZjaF0vSTd2dFCkNlYYA0yUM0JVrAyebNQOqj6N04Dw",
+      "product": "spokes",
+      "edition": "enterprise",
+      "signer": "stand-in",
+      "developmentOnly": {
+        "ok": false,
+        "reason": "license is not signed by the development key"
+      }
+    },
+    {
+      "name": "spokes nonprofit by the publisher",
+      "token": "eyJlZGl0aW9uIjoibm9ucHJvZml0IiwiZXhwIjoxODAyNTA1NjAwLCJmZWF0dXJlcyI6WyJyZWxheSIsInNwb2tlcyJdLCJncmFjZURheXMiOjIsImlhdCI6MTc5OTkxMzYwMCwiaWQiOiJsXzAwMDAwMDAwMDAwMDAwYTEiLCJvcmciOiJBY21lIFJvYm90aWNzIiwicmVsYXlzIjoyLCJyb290Ijoibl8yNjBiMWI1NTdjNjE1MDgyMzRlZDIwNjc2NjY1NWYwYiIsInR5cCI6Imx1Y2lkLXJlbGF5LWxpY2Vuc2UiLCJ1c2VycyI6NTAwLCJ2IjoyfQ._orVTv4nL7i0LMkH6OYbY0GdfwJEXtEqg9zvOamgrb0jvdk7RziJhzU2X-FrCR-LL1-9YxkjdHCAgJ2PckHpCA",
+      "product": "spokes",
+      "edition": "nonprofit",
+      "signer": "stand-in",
+      "developmentOnly": {
+        "ok": false,
+        "reason": "license is not signed by the development key"
+      }
+    },
+    {
+      "name": "meet standard by the publisher",
+      "token": "eyJlZGl0aW9uIjoic3RhbmRhcmQiLCJleHAiOjE4MzE0NDk2MDAsImZlYXR1cmVzIjpbIm1lZXQiXSwiZ3JhY2VEYXlzIjoyLCJpYXQiOjE3OTk5MTM2MDAsImlkIjoibF8wMDAwMDAwMDAwMDAwMGIxIiwib3JnIjoiQWNtZSBSb2JvdGljcyIsInJlbGF5cyI6MSwicm9vdCI6Im1fMGIzNmFmZGMxMmEwMjQyNzE4NDcyOGRmYmNhNTQwMmEiLCJ0eXAiOiJsdWNpZC1yZWxheS1saWNlbnNlIiwidXNlcnMiOjIwLCJ2IjoyfQ.eZqWdRDbXdbsPskbhnFXkPUpRCoWiVUYVNsmXmpoNv9WpyUb3DU5BQOX3OgiICl4VpvZN7cYFUvRG3AvnGnXAA",
+      "product": "meet",
+      "edition": "standard",
+      "signer": "stand-in",
+      "developmentOnly": {
+        "ok": false,
+        "reason": "license is not signed by the development key"
+      }
+    },
+    {
+      "name": "meet enterprise by the publisher",
+      "token": "eyJlZGl0aW9uIjoiZW50ZXJwcmlzZSIsImV4cCI6MTgzMTQ0OTYwMCwiZmVhdHVyZXMiOlsibWVldCJdLCJncmFjZURheXMiOjIsImlhdCI6MTc5OTkxMzYwMCwiaWQiOiJsXzAwMDAwMDAwMDAwMDAwYjEiLCJvcmciOiJBY21lIFJvYm90aWNzIiwicmVsYXlzIjoyLCJyb290IjoibV8wYjM2YWZkYzEyYTAyNDI3MTg0NzI4ZGZiY2E1NDAyYSIsInR5cCI6Imx1Y2lkLXJlbGF5LWxpY2Vuc2UiLCJ1c2VycyI6NTAwLCJ2IjoyfQ.1Pfh_k6-DQICdPlR0Q-hOviMSdhD2NeJHJai3g-Lgcx46np6mGeo0ytUi1gx_bJTGheY1ynuWuhquUSPlf_mDA",
+      "product": "meet",
+      "edition": "enterprise",
+      "signer": "stand-in",
+      "developmentOnly": {
+        "ok": false,
+        "reason": "license is not signed by the development key"
+      }
+    },
+    {
+      "name": "meet nonprofit by the publisher",
+      "token": "eyJlZGl0aW9uIjoibm9ucHJvZml0IiwiZXhwIjoxODMxNDQ5NjAwLCJmZWF0dXJlcyI6WyJtZWV0Il0sImdyYWNlRGF5cyI6MiwiaWF0IjoxNzk5OTEzNjAwLCJpZCI6ImxfMDAwMDAwMDAwMDAwMDBiMSIsIm9yZyI6IkFjbWUgUm9ib3RpY3MiLCJyZWxheXMiOjIsInJvb3QiOiJtXzBiMzZhZmRjMTJhMDI0MjcxODQ3MjhkZmJjYTU0MDJhIiwidHlwIjoibHVjaWQtcmVsYXktbGljZW5zZSIsInVzZXJzIjo1MDAsInYiOjJ9.NaAqZKiGUZhzomkGpNFz1zk8HjXqdKAh9JB3D4yqgJiFRST8Pbc-TpHFXHNItv221ABICVfl6-UGRam6Ue7-DQ",
+      "product": "meet",
+      "edition": "nonprofit",
+      "signer": "stand-in",
+      "developmentOnly": {
+        "ok": false,
+        "reason": "license is not signed by the development key"
+      }
+    }
+  ],
+  "cases": [
+    {
+      "name": "Remote Spokes",
+      "token": "eyJlZGl0aW9uIjoic3RhbmRhcmQiLCJleHAiOjE4MDI1MDU2MDAsImZlYXR1cmVzIjpbInJlbGF5Iiwic3Bva2VzIl0sImdyYWNlRGF5cyI6MiwiaWF0IjoxNzk5OTEzNjAwLCJpZCI6ImxfMDAwMDAwMDAwMDAwMDBhMSIsIm9yZyI6IkFjbWUgUm9ib3RpY3MiLCJyZWxheXMiOjEsInJvb3QiOiJuXzI2MGIxYjU1N2M2MTUwODIzNGVkMjA2NzY2NjU1ZjBiIiwidHlwIjoibHVjaWQtcmVsYXktbGljZW5zZSIsInVzZXJzIjo1LCJ2IjoyfQ.Rp-7ubTbfYILH5n_wCsQ8GOo1CSn5RNvH44x1xAYUoON9OHn0hX6bPguoJIwk_Fpt1iS7xXiZ5iSYuIrHEUqDQ",
+      "spokes": {
+        "ok": true,
+        "dev": true,
+        "product": "spokes",
+        "id": "l_00000000000000a1",
+        "root": "n_260b1b557c61508234ed206766655f0b",
+        "edition": "standard",
+        "users": 5,
+        "relays": 1,
+        "exp": 1802505600,
+        "graceDays": 2,
+        "state": "valid",
+        "daysLeft": 29
+      },
+      "meet": {
+        "zero": {
+          "ok": false,
+          "reason": "this license is for Remote Spokes, not Meeting Hub"
+        },
+        "one": {
+          "ok": false,
+          "reason": "this license is for Remote Spokes, not Meeting Hub"
+        },
+        "two": {
+          "ok": false,
+          "reason": "this license is for Remote Spokes, not Meeting Hub"
+        }
+      },
+      "meetStanding": {
+        "state": "none",
+        "graceEnd": null,
+        "users": 0
+      },
+      "production": {
+        "spokes": {
+          "ok": false,
+          "reason": "license is not signed by the license publisher"
+        },
+        "meet": {
+          "ok": false,
+          "reason": "license is not signed by the license publisher"
+        }
+      },
+      "developmentOnly": {
+        "spokes": {
+          "ok": true,
+          "dev": true,
+          "product": "spokes",
+          "id": "l_00000000000000a1",
+          "root": "n_260b1b557c61508234ed206766655f0b",
+          "edition": "standard",
+          "users": 5,
+          "relays": 1,
+          "exp": 1802505600,
+          "graceDays": 2,
+          "state": "valid",
+          "daysLeft": 29
+        },
+        "meet": {
+          "ok": false,
+          "reason": "this license is for Remote Spokes, not Meeting Hub"
+        }
+      },
+      "beforeAc1": null
+    },
+    {
+      "name": "Remote Spokes, features in the other order",
+      "token": "eyJlZGl0aW9uIjoic3RhbmRhcmQiLCJleHAiOjE4MDI1OTIwMDAsImZlYXR1cmVzIjpbInNwb2tlcyIsInJlbGF5Il0sImlhdCI6MTc5OTkxMzYwMCwiaWQiOiJsXzAwMDAwMDAwMDAwMDAwYzEiLCJvcmciOiJBY21lIFJvYm90aWNzIiwicmVsYXlzIjoxLCJyb290Ijoibl8yNjBiMWI1NTdjNjE1MDgyMzRlZDIwNjc2NjY1NWYwYiIsInR5cCI6Imx1Y2lkLXJlbGF5LWxpY2Vuc2UiLCJ1c2VycyI6NSwidiI6Mn0.cHT6HpvUxPQBDcjSSoFmbPjpwaGdsLETkpQkq8yqD4qunLUMSw0TDAEIJLRWQYdPVsRB4oZFPJK-lSrJWpnEBQ",
+      "spokes": {
+        "ok": true,
+        "dev": true,
+        "product": "spokes",
+        "id": "l_00000000000000c1",
+        "root": "n_260b1b557c61508234ed206766655f0b",
+        "edition": "standard",
+        "users": 5,
+        "relays": 1,
+        "exp": 1802592000,
+        "graceDays": 14,
+        "state": "valid",
+        "daysLeft": 30
+      },
+      "meet": {
+        "zero": {
+          "ok": false,
+          "reason": "this license is for Remote Spokes, not Meeting Hub"
+        },
+        "one": {
+          "ok": false,
+          "reason": "this license is for Remote Spokes, not Meeting Hub"
+        },
+        "two": {
+          "ok": false,
+          "reason": "this license is for Remote Spokes, not Meeting Hub"
+        }
+      },
+      "meetStanding": {
+        "state": "none",
+        "graceEnd": null,
+        "users": 0
+      },
+      "production": {
+        "spokes": {
+          "ok": false,
+          "reason": "license is not signed by the license publisher"
+        },
+        "meet": {
+          "ok": false,
+          "reason": "license is not signed by the license publisher"
+        }
+      },
+      "developmentOnly": {
+        "spokes": {
+          "ok": true,
+          "dev": true,
+          "product": "spokes",
+          "id": "l_00000000000000c1",
+          "root": "n_260b1b557c61508234ed206766655f0b",
+          "edition": "standard",
+          "users": 5,
+          "relays": 1,
+          "exp": 1802592000,
+          "graceDays": 14,
+          "state": "valid",
+          "daysLeft": 30
+        },
+        "meet": {
+          "ok": false,
+          "reason": "this license is for Remote Spokes, not Meeting Hub"
+        }
+      },
+      "beforeAc1": null
+    },
+    {
+      "name": "Meeting Hub, root A",
+      "token": "eyJlZGl0aW9uIjoiZW50ZXJwcmlzZSIsImV4cCI6MTgzMTQ0OTYwMCwiZmVhdHVyZXMiOlsibWVldCJdLCJncmFjZURheXMiOjIsImlhdCI6MTc5OTkxMzYwMCwiaWQiOiJsXzAwMDAwMDAwMDAwMDAwYjEiLCJvcmciOiJBY21lIFJvYm90aWNzIiwicmVsYXlzIjoyLCJyb290IjoibV8wYjM2YWZkYzEyYTAyNDI3MTg0NzI4ZGZiY2E1NDAyYSIsInR5cCI6Imx1Y2lkLXJlbGF5LWxpY2Vuc2UiLCJ1c2VycyI6NTAwLCJ2IjoyfQ.s0CVfrWcRT3tN4lyMJfE1fwZECw14YxfIIOgtfdKlQma4tHs-EP7rs_JVWEaoj2AvGeXMRUxRD0AEcC67wO0AQ",
+      "spokes": {
+        "ok": false,
+        "reason": "this license is for Meeting Hub, not Remote Spokes"
+      },
+      "meet": {
+        "zero": {
+          "ok": false,
+          "reason": "this relay's client_ca has no root certificate"
+        },
+        "one": {
+          "ok": true,
+          "dev": true,
+          "product": "meet",
+          "id": "l_00000000000000b1",
+          "root": "m_0b36afdc12a02427184728dfbca5402a",
+          "edition": "enterprise",
+          "users": 500,
+          "relays": 2,
+          "exp": 1831449600,
+          "graceDays": 2,
+          "state": "valid",
+          "daysLeft": 364
+        },
+        "two": {
+          "ok": true,
+          "dev": true,
+          "product": "meet",
+          "id": "l_00000000000000b1",
+          "root": "m_0b36afdc12a02427184728dfbca5402a",
+          "edition": "enterprise",
+          "users": 500,
+          "relays": 2,
+          "exp": 1831449600,
+          "graceDays": 2,
+          "state": "valid",
+          "daysLeft": 364
+        }
+      },
+      "meetStanding": {
+        "state": "valid",
+        "graceEnd": 1831622400,
+        "users": 500
+      },
+      "production": {
+        "spokes": {
+          "ok": false,
+          "reason": "license is not signed by the license publisher"
+        },
+        "meet": {
+          "ok": false,
+          "reason": "license is not signed by the license publisher"
+        }
+      },
+      "developmentOnly": {
+        "spokes": {
+          "ok": false,
+          "reason": "this license is for Meeting Hub, not Remote Spokes"
+        },
+        "meet": {
+          "ok": true,
+          "dev": true,
+          "product": "meet",
+          "id": "l_00000000000000b1",
+          "root": "m_0b36afdc12a02427184728dfbca5402a",
+          "edition": "enterprise",
+          "users": 500,
+          "relays": 2,
+          "exp": 1831449600,
+          "graceDays": 2,
+          "state": "valid",
+          "daysLeft": 364
+        }
+      },
+      "beforeAc1": "malformed license: root must be an org root node id (n_...)"
+    },
+    {
+      "name": "Remote Spokes, nonprofit",
+      "token": "eyJlZGl0aW9uIjoibm9ucHJvZml0IiwiZXhwIjoxODAyNTA1NjAwLCJmZWF0dXJlcyI6WyJyZWxheSIsInNwb2tlcyJdLCJncmFjZURheXMiOjIsImlhdCI6MTc5OTkxMzYwMCwiaWQiOiJsXzAwMDAwMDAwMDAwMDAwYTEiLCJvcmciOiJBY21lIFJvYm90aWNzIiwicmVsYXlzIjoyLCJyb290Ijoibl8yNjBiMWI1NTdjNjE1MDgyMzRlZDIwNjc2NjY1NWYwYiIsInR5cCI6Imx1Y2lkLXJlbGF5LWxpY2Vuc2UiLCJ1c2VycyI6NTAwLCJ2IjoyfQ.1VYQ7gUOq_yF08CBjH8CSlvD3ZGON1Q3LRv9C-tM8o8vvuLv2jxUdJwSsrcb98ABp0Vdw2QZqmSlVThVRJNMBg",
+      "spokes": {
+        "ok": true,
+        "dev": true,
+        "product": "spokes",
+        "id": "l_00000000000000a1",
+        "root": "n_260b1b557c61508234ed206766655f0b",
+        "edition": "nonprofit",
+        "users": 500,
+        "relays": 2,
+        "exp": 1802505600,
+        "graceDays": 2,
+        "state": "valid",
+        "daysLeft": 29
+      },
+      "meet": {
+        "zero": {
+          "ok": false,
+          "reason": "this license is for Remote Spokes, not Meeting Hub"
+        },
+        "one": {
+          "ok": false,
+          "reason": "this license is for Remote Spokes, not Meeting Hub"
+        },
+        "two": {
+          "ok": false,
+          "reason": "this license is for Remote Spokes, not Meeting Hub"
+        }
+      },
+      "meetStanding": {
+        "state": "none",
+        "graceEnd": null,
+        "users": 0
+      },
+      "production": {
+        "spokes": {
+          "ok": false,
+          "reason": "license is not signed by the license publisher"
+        },
+        "meet": {
+          "ok": false,
+          "reason": "license is not signed by the license publisher"
+        }
+      },
+      "developmentOnly": {
+        "spokes": {
+          "ok": true,
+          "dev": true,
+          "product": "spokes",
+          "id": "l_00000000000000a1",
+          "root": "n_260b1b557c61508234ed206766655f0b",
+          "edition": "nonprofit",
+          "users": 500,
+          "relays": 2,
+          "exp": 1802505600,
+          "graceDays": 2,
+          "state": "valid",
+          "daysLeft": 29
+        },
+        "meet": {
+          "ok": false,
+          "reason": "this license is for Remote Spokes, not Meeting Hub"
+        }
+      },
+      "beforeAc1": "malformed license: edition must be standard or enterprise"
+    },
+    {
+      "name": "Meeting Hub, root A, nonprofit",
+      "token": "eyJlZGl0aW9uIjoibm9ucHJvZml0IiwiZXhwIjoxODMxNDQ5NjAwLCJmZWF0dXJlcyI6WyJtZWV0Il0sImdyYWNlRGF5cyI6MiwiaWF0IjoxNzk5OTEzNjAwLCJpZCI6ImxfMDAwMDAwMDAwMDAwMDBkMSIsIm9yZyI6IkFjbWUgUm9ib3RpY3MiLCJyZWxheXMiOjIsInJvb3QiOiJtXzBiMzZhZmRjMTJhMDI0MjcxODQ3MjhkZmJjYTU0MDJhIiwidHlwIjoibHVjaWQtcmVsYXktbGljZW5zZSIsInVzZXJzIjo1MDAsInYiOjJ9.QQMFGKTvVf_oBjo6pyA0eUvVIPsCuC-5FxHmb2jQcq1zCwFy3L4Grq4QGc-bhiYiWiAc721wZY1zWs5tgPMpCg",
+      "spokes": {
+        "ok": false,
+        "reason": "this license is for Meeting Hub, not Remote Spokes"
+      },
+      "meet": {
+        "zero": {
+          "ok": false,
+          "reason": "this relay's client_ca has no root certificate"
+        },
+        "one": {
+          "ok": true,
+          "dev": true,
+          "product": "meet",
+          "id": "l_00000000000000d1",
+          "root": "m_0b36afdc12a02427184728dfbca5402a",
+          "edition": "nonprofit",
+          "users": 500,
+          "relays": 2,
+          "exp": 1831449600,
+          "graceDays": 2,
+          "state": "valid",
+          "daysLeft": 364
+        },
+        "two": {
+          "ok": true,
+          "dev": true,
+          "product": "meet",
+          "id": "l_00000000000000d1",
+          "root": "m_0b36afdc12a02427184728dfbca5402a",
+          "edition": "nonprofit",
+          "users": 500,
+          "relays": 2,
+          "exp": 1831449600,
+          "graceDays": 2,
+          "state": "valid",
+          "daysLeft": 364
+        }
+      },
+      "meetStanding": {
+        "state": "valid",
+        "graceEnd": 1831622400,
+        "users": 500
+      },
+      "production": {
+        "spokes": {
+          "ok": false,
+          "reason": "license is not signed by the license publisher"
+        },
+        "meet": {
+          "ok": false,
+          "reason": "license is not signed by the license publisher"
+        }
+      },
+      "developmentOnly": {
+        "spokes": {
+          "ok": false,
+          "reason": "this license is for Meeting Hub, not Remote Spokes"
+        },
+        "meet": {
+          "ok": true,
+          "dev": true,
+          "product": "meet",
+          "id": "l_00000000000000d1",
+          "root": "m_0b36afdc12a02427184728dfbca5402a",
+          "edition": "nonprofit",
+          "users": 500,
+          "relays": 2,
+          "exp": 1831449600,
+          "graceDays": 2,
+          "state": "valid",
+          "daysLeft": 364
+        }
+      },
+      "beforeAc1": "malformed license: root must be an org root node id (n_...)"
+    },
+    {
+      "name": "unknown edition",
+      "token": "eyJlZGl0aW9uIjoicHJvIiwiZXhwIjoxODAyNTkyMDAwLCJmZWF0dXJlcyI6WyJtZWV0Il0sImlhdCI6MTc5OTkxMzYwMCwiaWQiOiJsXzAwMDAwMDAwMDAwMDAwYzEiLCJvcmciOiJBY21lIFJvYm90aWNzIiwicmVsYXlzIjoxLCJyb290IjoibV8wYjM2YWZkYzEyYTAyNDI3MTg0NzI4ZGZiY2E1NDAyYSIsInR5cCI6Imx1Y2lkLXJlbGF5LWxpY2Vuc2UiLCJ1c2VycyI6NSwidiI6Mn0.17juoVPVA4-orPprHjkrFQrKeGiUSn2hYd2O88zU5FFBlzTCe47gYzDiamWB8YH2urJI-0dh5TOJxRZxNIl_BA",
+      "spokes": {
+        "ok": false,
+        "reason": "malformed license: edition must be standard or enterprise or nonprofit"
+      },
+      "meet": {
+        "zero": {
+          "ok": false,
+          "reason": "malformed license: edition must be standard or enterprise or nonprofit"
+        },
+        "one": {
+          "ok": false,
+          "reason": "malformed license: edition must be standard or enterprise or nonprofit"
+        },
+        "two": {
+          "ok": false,
+          "reason": "malformed license: edition must be standard or enterprise or nonprofit"
+        }
+      },
+      "meetStanding": {
+        "state": "none",
+        "graceEnd": null,
+        "users": 0
+      },
+      "production": {
+        "spokes": {
+          "ok": false,
+          "reason": "license is not signed by the license publisher"
+        },
+        "meet": {
+          "ok": false,
+          "reason": "license is not signed by the license publisher"
+        }
+      },
+      "developmentOnly": {
+        "spokes": {
+          "ok": false,
+          "reason": "malformed license: edition must be standard or enterprise or nonprofit"
+        },
+        "meet": {
+          "ok": false,
+          "reason": "malformed license: edition must be standard or enterprise or nonprofit"
+        }
+      },
+      "beforeAc1": "malformed license: root must be an org root node id (n_...)"
+    },
+    {
+      "name": "Meeting Hub, root B",
+      "token": "eyJlZGl0aW9uIjoic3RhbmRhcmQiLCJleHAiOjE4MzE0NDk2MDAsImZlYXR1cmVzIjpbIm1lZXQiXSwiZ3JhY2VEYXlzIjoyLCJpYXQiOjE3OTk5MTM2MDAsImlkIjoibF8wMDAwMDAwMDAwMDAwMGIxIiwib3JnIjoiQWNtZSBSb2JvdGljcyIsInJlbGF5cyI6MSwicm9vdCI6Im1fZDgwZTRmN2EzOWIxZDk1ZmNkMWMxMjA3Yzk5YTM1MGUiLCJ0eXAiOiJsdWNpZC1yZWxheS1saWNlbnNlIiwidXNlcnMiOjIwLCJ2IjoyfQ.CMiPN9E8V1Wl43Ub2xmQf-6CxLpAskHpraZJSNwoHaAVjo2J3XMtrNGFLkX6We3_N3884KGOlH4Mq8SKJc3BCQ",
+      "spokes": {
+        "ok": false,
+        "reason": "this license is for Meeting Hub, not Remote Spokes"
+      },
+      "meet": {
+        "zero": {
+          "ok": false,
+          "reason": "this relay's client_ca has no root certificate"
+        },
+        "one": {
+          "ok": false,
+          "reason": "license is for another root (m_d80e4f7a39b1d95fcd1c1207c99a350e, this relay trusts m_0b36afdc12a02427184728dfbca5402a)"
+        },
+        "two": {
+          "ok": true,
+          "dev": true,
+          "product": "meet",
+          "id": "l_00000000000000b1",
+          "root": "m_d80e4f7a39b1d95fcd1c1207c99a350e",
+          "edition": "standard",
+          "users": 20,
+          "relays": 1,
+          "exp": 1831449600,
+          "graceDays": 2,
+          "state": "valid",
+          "daysLeft": 364
+        }
+      },
+      "meetStanding": {
+        "state": "none",
+        "graceEnd": null,
+        "users": 0
+      },
+      "production": {
+        "spokes": {
+          "ok": false,
+          "reason": "license is not signed by the license publisher"
+        },
+        "meet": {
+          "ok": false,
+          "reason": "license is not signed by the license publisher"
+        }
+      },
+      "developmentOnly": {
+        "spokes": {
+          "ok": false,
+          "reason": "this license is for Meeting Hub, not Remote Spokes"
+        },
+        "meet": {
+          "ok": true,
+          "dev": true,
+          "product": "meet",
+          "id": "l_00000000000000b1",
+          "root": "m_d80e4f7a39b1d95fcd1c1207c99a350e",
+          "edition": "standard",
+          "users": 20,
+          "relays": 1,
+          "exp": 1831449600,
+          "graceDays": 2,
+          "state": "valid",
+          "daysLeft": 364
+        }
+      },
+      "beforeAc1": "malformed license: root must be an org root node id (n_...)"
+    },
+    {
+      "name": "Meeting Hub in grace",
+      "token": "eyJlZGl0aW9uIjoiZW50ZXJwcmlzZSIsImV4cCI6MTc5OTkxMzYwMCwiZmVhdHVyZXMiOlsibWVldCJdLCJncmFjZURheXMiOjE0LCJpYXQiOjE3OTkwNDk2MDAsImlkIjoibF8wMDAwMDAwMDAwMDAwMGIxIiwib3JnIjoiQWNtZSBSb2JvdGljcyIsInJlbGF5cyI6Miwicm9vdCI6Im1fMGIzNmFmZGMxMmEwMjQyNzE4NDcyOGRmYmNhNTQwMmEiLCJ0eXAiOiJsdWNpZC1yZWxheS1saWNlbnNlIiwidXNlcnMiOjUwMCwidiI6Mn0.kxBPPlrGT35W6dJ98Fvl-tANOn6RJtfa4NAbdabsc82_FdUiLQoeIIx1mcWxAYbtNnSN21Y7Gaep5e3YMKZEAA",
+      "spokes": {
+        "ok": false,
+        "reason": "this license is for Meeting Hub, not Remote Spokes"
+      },
+      "meet": {
+        "zero": {
+          "ok": false,
+          "reason": "this relay's client_ca has no root certificate"
+        },
+        "one": {
+          "ok": true,
+          "dev": true,
+          "product": "meet",
+          "id": "l_00000000000000b1",
+          "root": "m_0b36afdc12a02427184728dfbca5402a",
+          "edition": "enterprise",
+          "users": 500,
+          "relays": 2,
+          "exp": 1799913600,
+          "graceDays": 14,
+          "state": "grace",
+          "daysLeft": 1
+        },
+        "two": {
+          "ok": true,
+          "dev": true,
+          "product": "meet",
+          "id": "l_00000000000000b1",
+          "root": "m_0b36afdc12a02427184728dfbca5402a",
+          "edition": "enterprise",
+          "users": 500,
+          "relays": 2,
+          "exp": 1799913600,
+          "graceDays": 14,
+          "state": "grace",
+          "daysLeft": 1
+        }
+      },
+      "meetStanding": {
+        "state": "grace",
+        "graceEnd": 1800086400,
+        "users": 500
+      },
+      "production": {
+        "spokes": {
+          "ok": false,
+          "reason": "license is not signed by the license publisher"
+        },
+        "meet": {
+          "ok": false,
+          "reason": "license is not signed by the license publisher"
+        }
+      },
+      "developmentOnly": {
+        "spokes": {
+          "ok": false,
+          "reason": "this license is for Meeting Hub, not Remote Spokes"
+        },
+        "meet": {
+          "ok": true,
+          "dev": true,
+          "product": "meet",
+          "id": "l_00000000000000b1",
+          "root": "m_0b36afdc12a02427184728dfbca5402a",
+          "edition": "enterprise",
+          "users": 500,
+          "relays": 2,
+          "exp": 1799913600,
+          "graceDays": 14,
+          "state": "grace",
+          "daysLeft": 1
+        }
+      },
+      "beforeAc1": "malformed license: root must be an org root node id (n_...)"
+    },
+    {
+      "name": "Meeting Hub graceDays 14 treated as 2",
+      "token": "eyJlZGl0aW9uIjoiZW50ZXJwcmlzZSIsImV4cCI6MTc5OTc0MDgwMCwiZmVhdHVyZXMiOlsibWVldCJdLCJncmFjZURheXMiOjE0LCJpYXQiOjE3OTg4NzY4MDAsImlkIjoibF8wMDAwMDAwMDAwMDAwMGIxIiwib3JnIjoiQWNtZSBSb2JvdGljcyIsInJlbGF5cyI6Miwicm9vdCI6Im1fMGIzNmFmZGMxMmEwMjQyNzE4NDcyOGRmYmNhNTQwMmEiLCJ0eXAiOiJsdWNpZC1yZWxheS1saWNlbnNlIiwidXNlcnMiOjUwMCwidiI6Mn0.dNcfDxlcqn8tMiw03-qx4-MTFoqa3xyKlXVRwyZLc-T76h6SiIX1d-xyAsV_QzOJJQew42cpRWx8AN7ECkSCBw",
+      "spokes": {
+        "ok": false,
+        "reason": "this license is for Meeting Hub, not Remote Spokes"
+      },
+      "meet": {
+        "zero": {
+          "ok": false,
+          "reason": "this relay's client_ca has no root certificate"
+        },
+        "one": {
+          "ok": true,
+          "dev": true,
+          "product": "meet",
+          "id": "l_00000000000000b1",
+          "root": "m_0b36afdc12a02427184728dfbca5402a",
+          "edition": "enterprise",
+          "users": 500,
+          "relays": 2,
+          "exp": 1799740800,
+          "graceDays": 14,
+          "state": "expired",
+          "daysLeft": 0
+        },
+        "two": {
+          "ok": true,
+          "dev": true,
+          "product": "meet",
+          "id": "l_00000000000000b1",
+          "root": "m_0b36afdc12a02427184728dfbca5402a",
+          "edition": "enterprise",
+          "users": 500,
+          "relays": 2,
+          "exp": 1799740800,
+          "graceDays": 14,
+          "state": "expired",
+          "daysLeft": 0
+        }
+      },
+      "meetStanding": {
+        "state": "expired",
+        "graceEnd": 1799913600,
+        "users": 500
+      },
+      "production": {
+        "spokes": {
+          "ok": false,
+          "reason": "license is not signed by the license publisher"
+        },
+        "meet": {
+          "ok": false,
+          "reason": "license is not signed by the license publisher"
+        }
+      },
+      "developmentOnly": {
+        "spokes": {
+          "ok": false,
+          "reason": "this license is for Meeting Hub, not Remote Spokes"
+        },
+        "meet": {
+          "ok": true,
+          "dev": true,
+          "product": "meet",
+          "id": "l_00000000000000b1",
+          "root": "m_0b36afdc12a02427184728dfbca5402a",
+          "edition": "enterprise",
+          "users": 500,
+          "relays": 2,
+          "exp": 1799740800,
+          "graceDays": 14,
+          "state": "expired",
+          "daysLeft": 0
+        }
+      },
+      "beforeAc1": "malformed license: root must be an org root node id (n_...)"
+    },
+    {
+      "name": "Meeting Hub graceDays 0",
+      "token": "eyJlZGl0aW9uIjoiZW50ZXJwcmlzZSIsImV4cCI6MTc5OTkxMzYwMCwiZmVhdHVyZXMiOlsibWVldCJdLCJncmFjZURheXMiOjAsImlhdCI6MTc5OTA0OTYwMCwiaWQiOiJsXzAwMDAwMDAwMDAwMDAwYjEiLCJvcmciOiJBY21lIFJvYm90aWNzIiwicmVsYXlzIjoyLCJyb290IjoibV8wYjM2YWZkYzEyYTAyNDI3MTg0NzI4ZGZiY2E1NDAyYSIsInR5cCI6Imx1Y2lkLXJlbGF5LWxpY2Vuc2UiLCJ1c2VycyI6NTAwLCJ2IjoyfQ.kmMcPRvljjKFzPsqgJ31yDoBsx9rVN0g4vUCCWmezwqZKd4FiNQybMNaSw2b1pnsoPBd9qW3Kufj93QljJp9BQ",
+      "spokes": {
+        "ok": false,
+        "reason": "this license is for Meeting Hub, not Remote Spokes"
+      },
+      "meet": {
+        "zero": {
+          "ok": false,
+          "reason": "this relay's client_ca has no root certificate"
+        },
+        "one": {
+          "ok": true,
+          "dev": true,
+          "product": "meet",
+          "id": "l_00000000000000b1",
+          "root": "m_0b36afdc12a02427184728dfbca5402a",
+          "edition": "enterprise",
+          "users": 500,
+          "relays": 2,
+          "exp": 1799913600,
+          "graceDays": 0,
+          "state": "expired",
+          "daysLeft": 0
+        },
+        "two": {
+          "ok": true,
+          "dev": true,
+          "product": "meet",
+          "id": "l_00000000000000b1",
+          "root": "m_0b36afdc12a02427184728dfbca5402a",
+          "edition": "enterprise",
+          "users": 500,
+          "relays": 2,
+          "exp": 1799913600,
+          "graceDays": 0,
+          "state": "expired",
+          "daysLeft": 0
+        }
+      },
+      "meetStanding": {
+        "state": "expired",
+        "graceEnd": 1799913600,
+        "users": 500
+      },
+      "production": {
+        "spokes": {
+          "ok": false,
+          "reason": "license is not signed by the license publisher"
+        },
+        "meet": {
+          "ok": false,
+          "reason": "license is not signed by the license publisher"
+        }
+      },
+      "developmentOnly": {
+        "spokes": {
+          "ok": false,
+          "reason": "this license is for Meeting Hub, not Remote Spokes"
+        },
+        "meet": {
+          "ok": true,
+          "dev": true,
+          "product": "meet",
+          "id": "l_00000000000000b1",
+          "root": "m_0b36afdc12a02427184728dfbca5402a",
+          "edition": "enterprise",
+          "users": 500,
+          "relays": 2,
+          "exp": 1799913600,
+          "graceDays": 0,
+          "state": "expired",
+          "daysLeft": 0
+        }
+      },
+      "beforeAc1": "malformed license: root must be an org root node id (n_...)"
+    },
+    {
+      "name": "Meeting Hub graceDays 1",
+      "token": "eyJlZGl0aW9uIjoiZW50ZXJwcmlzZSIsImV4cCI6MTc5OTkxMzYwMCwiZmVhdHVyZXMiOlsibWVldCJdLCJncmFjZURheXMiOjEsImlhdCI6MTc5OTA0OTYwMCwiaWQiOiJsXzAwMDAwMDAwMDAwMDAwYjEiLCJvcmciOiJBY21lIFJvYm90aWNzIiwicmVsYXlzIjoyLCJyb290IjoibV8wYjM2YWZkYzEyYTAyNDI3MTg0NzI4ZGZiY2E1NDAyYSIsInR5cCI6Imx1Y2lkLXJlbGF5LWxpY2Vuc2UiLCJ1c2VycyI6NTAwLCJ2IjoyfQ.QJTZDf1zAAoKRd2Lb478QH2JM4wdd_4DEMK4XFpBhm9CTWUZOCPsgjjnQiWsGYRskKvDXJk9Ur8pVzfxBD1uBA",
+      "spokes": {
+        "ok": false,
+        "reason": "this license is for Meeting Hub, not Remote Spokes"
+      },
+      "meet": {
+        "zero": {
+          "ok": false,
+          "reason": "this relay's client_ca has no root certificate"
+        },
+        "one": {
+          "ok": true,
+          "dev": true,
+          "product": "meet",
+          "id": "l_00000000000000b1",
+          "root": "m_0b36afdc12a02427184728dfbca5402a",
+          "edition": "enterprise",
+          "users": 500,
+          "relays": 2,
+          "exp": 1799913600,
+          "graceDays": 1,
+          "state": "expired",
+          "daysLeft": 0
+        },
+        "two": {
+          "ok": true,
+          "dev": true,
+          "product": "meet",
+          "id": "l_00000000000000b1",
+          "root": "m_0b36afdc12a02427184728dfbca5402a",
+          "edition": "enterprise",
+          "users": 500,
+          "relays": 2,
+          "exp": 1799913600,
+          "graceDays": 1,
+          "state": "expired",
+          "daysLeft": 0
+        }
+      },
+      "meetStanding": {
+        "state": "expired",
+        "graceEnd": 1800000000,
+        "users": 500
+      },
+      "production": {
+        "spokes": {
+          "ok": false,
+          "reason": "license is not signed by the license publisher"
+        },
+        "meet": {
+          "ok": false,
+          "reason": "license is not signed by the license publisher"
+        }
+      },
+      "developmentOnly": {
+        "spokes": {
+          "ok": false,
+          "reason": "this license is for Meeting Hub, not Remote Spokes"
+        },
+        "meet": {
+          "ok": true,
+          "dev": true,
+          "product": "meet",
+          "id": "l_00000000000000b1",
+          "root": "m_0b36afdc12a02427184728dfbca5402a",
+          "edition": "enterprise",
+          "users": 500,
+          "relays": 2,
+          "exp": 1799913600,
+          "graceDays": 1,
+          "state": "expired",
+          "daysLeft": 0
+        }
+      },
+      "beforeAc1": "malformed license: root must be an org root node id (n_...)"
+    },
+    {
+      "name": "Meeting Hub graceDays 2",
+      "token": "eyJlZGl0aW9uIjoiZW50ZXJwcmlzZSIsImV4cCI6MTc5OTkxMzYwMCwiZmVhdHVyZXMiOlsibWVldCJdLCJncmFjZURheXMiOjIsImlhdCI6MTc5OTA0OTYwMCwiaWQiOiJsXzAwMDAwMDAwMDAwMDAwYjEiLCJvcmciOiJBY21lIFJvYm90aWNzIiwicmVsYXlzIjoyLCJyb290IjoibV8wYjM2YWZkYzEyYTAyNDI3MTg0NzI4ZGZiY2E1NDAyYSIsInR5cCI6Imx1Y2lkLXJlbGF5LWxpY2Vuc2UiLCJ1c2VycyI6NTAwLCJ2IjoyfQ.ht82YwwqLszEz1Fyr5qQ46F4sYWQLaf09Ea5fO6FVnloYXvfANdAJssEGH_2joE6KzQx5wNxXLup4e3trquCCg",
+      "spokes": {
+        "ok": false,
+        "reason": "this license is for Meeting Hub, not Remote Spokes"
+      },
+      "meet": {
+        "zero": {
+          "ok": false,
+          "reason": "this relay's client_ca has no root certificate"
+        },
+        "one": {
+          "ok": true,
+          "dev": true,
+          "product": "meet",
+          "id": "l_00000000000000b1",
+          "root": "m_0b36afdc12a02427184728dfbca5402a",
+          "edition": "enterprise",
+          "users": 500,
+          "relays": 2,
+          "exp": 1799913600,
+          "graceDays": 2,
+          "state": "grace",
+          "daysLeft": 1
+        },
+        "two": {
+          "ok": true,
+          "dev": true,
+          "product": "meet",
+          "id": "l_00000000000000b1",
+          "root": "m_0b36afdc12a02427184728dfbca5402a",
+          "edition": "enterprise",
+          "users": 500,
+          "relays": 2,
+          "exp": 1799913600,
+          "graceDays": 2,
+          "state": "grace",
+          "daysLeft": 1
+        }
+      },
+      "meetStanding": {
+        "state": "grace",
+        "graceEnd": 1800086400,
+        "users": 500
+      },
+      "production": {
+        "spokes": {
+          "ok": false,
+          "reason": "license is not signed by the license publisher"
+        },
+        "meet": {
+          "ok": false,
+          "reason": "license is not signed by the license publisher"
+        }
+      },
+      "developmentOnly": {
+        "spokes": {
+          "ok": false,
+          "reason": "this license is for Meeting Hub, not Remote Spokes"
+        },
+        "meet": {
+          "ok": true,
+          "dev": true,
+          "product": "meet",
+          "id": "l_00000000000000b1",
+          "root": "m_0b36afdc12a02427184728dfbca5402a",
+          "edition": "enterprise",
+          "users": 500,
+          "relays": 2,
+          "exp": 1799913600,
+          "graceDays": 2,
+          "state": "grace",
+          "daysLeft": 1
+        }
+      },
+      "beforeAc1": "malformed license: root must be an org root node id (n_...)"
+    },
+    {
+      "name": "Meeting Hub graceDays 30",
+      "token": "eyJlZGl0aW9uIjoiZW50ZXJwcmlzZSIsImV4cCI6MTc5OTkxMzYwMCwiZmVhdHVyZXMiOlsibWVldCJdLCJncmFjZURheXMiOjMwLCJpYXQiOjE3OTkwNDk2MDAsImlkIjoibF8wMDAwMDAwMDAwMDAwMGIxIiwib3JnIjoiQWNtZSBSb2JvdGljcyIsInJlbGF5cyI6Miwicm9vdCI6Im1fMGIzNmFmZGMxMmEwMjQyNzE4NDcyOGRmYmNhNTQwMmEiLCJ0eXAiOiJsdWNpZC1yZWxheS1saWNlbnNlIiwidXNlcnMiOjUwMCwidiI6Mn0.taEAQ8fRKfJ6RllWhzm_eKVA6NzcYX97GTsPRYzIpLn82AG-deg6zLCE35jmqEhGj9m8u71wKtx1gYixcJlvDg",
+      "spokes": {
+        "ok": false,
+        "reason": "this license is for Meeting Hub, not Remote Spokes"
+      },
+      "meet": {
+        "zero": {
+          "ok": false,
+          "reason": "this relay's client_ca has no root certificate"
+        },
+        "one": {
+          "ok": true,
+          "dev": true,
+          "product": "meet",
+          "id": "l_00000000000000b1",
+          "root": "m_0b36afdc12a02427184728dfbca5402a",
+          "edition": "enterprise",
+          "users": 500,
+          "relays": 2,
+          "exp": 1799913600,
+          "graceDays": 30,
+          "state": "grace",
+          "daysLeft": 1
+        },
+        "two": {
+          "ok": true,
+          "dev": true,
+          "product": "meet",
+          "id": "l_00000000000000b1",
+          "root": "m_0b36afdc12a02427184728dfbca5402a",
+          "edition": "enterprise",
+          "users": 500,
+          "relays": 2,
+          "exp": 1799913600,
+          "graceDays": 30,
+          "state": "grace",
+          "daysLeft": 1
+        }
+      },
+      "meetStanding": {
+        "state": "grace",
+        "graceEnd": 1800086400,
+        "users": 500
+      },
+      "production": {
+        "spokes": {
+          "ok": false,
+          "reason": "license is not signed by the license publisher"
+        },
+        "meet": {
+          "ok": false,
+          "reason": "license is not signed by the license publisher"
+        }
+      },
+      "developmentOnly": {
+        "spokes": {
+          "ok": false,
+          "reason": "this license is for Meeting Hub, not Remote Spokes"
+        },
+        "meet": {
+          "ok": true,
+          "dev": true,
+          "product": "meet",
+          "id": "l_00000000000000b1",
+          "root": "m_0b36afdc12a02427184728dfbca5402a",
+          "edition": "enterprise",
+          "users": 500,
+          "relays": 2,
+          "exp": 1799913600,
+          "graceDays": 30,
+          "state": "grace",
+          "daysLeft": 1
+        }
+      },
+      "beforeAc1": "malformed license: root must be an org root node id (n_...)"
+    },
+    {
+      "name": "Meeting Hub expired",
+      "token": "eyJlZGl0aW9uIjoiZW50ZXJwcmlzZSIsImV4cCI6MTc5ODI3MjAwMCwiZmVhdHVyZXMiOlsibWVldCJdLCJncmFjZURheXMiOjE0LCJpYXQiOjE3OTc0MDgwMDAsImlkIjoibF8wMDAwMDAwMDAwMDAwMGIxIiwib3JnIjoiQWNtZSBSb2JvdGljcyIsInJlbGF5cyI6Miwicm9vdCI6Im1fMGIzNmFmZGMxMmEwMjQyNzE4NDcyOGRmYmNhNTQwMmEiLCJ0eXAiOiJsdWNpZC1yZWxheS1saWNlbnNlIiwidXNlcnMiOjUwMCwidiI6Mn0.YQjZrSYan1rW7g2x0pkP1ZeeYs5t1MQ5k75vV4QX2hgcg5KPR2jDWmJZ3-5HFTjxHEHZ8-vB6xsEXylS0i_VCA",
+      "spokes": {
+        "ok": false,
+        "reason": "this license is for Meeting Hub, not Remote Spokes"
+      },
+      "meet": {
+        "zero": {
+          "ok": false,
+          "reason": "this relay's client_ca has no root certificate"
+        },
+        "one": {
+          "ok": true,
+          "dev": true,
+          "product": "meet",
+          "id": "l_00000000000000b1",
+          "root": "m_0b36afdc12a02427184728dfbca5402a",
+          "edition": "enterprise",
+          "users": 500,
+          "relays": 2,
+          "exp": 1798272000,
+          "graceDays": 14,
+          "state": "expired",
+          "daysLeft": 0
+        },
+        "two": {
+          "ok": true,
+          "dev": true,
+          "product": "meet",
+          "id": "l_00000000000000b1",
+          "root": "m_0b36afdc12a02427184728dfbca5402a",
+          "edition": "enterprise",
+          "users": 500,
+          "relays": 2,
+          "exp": 1798272000,
+          "graceDays": 14,
+          "state": "expired",
+          "daysLeft": 0
+        }
+      },
+      "meetStanding": {
+        "state": "expired",
+        "graceEnd": 1798444800,
+        "users": 500
+      },
+      "production": {
+        "spokes": {
+          "ok": false,
+          "reason": "license is not signed by the license publisher"
+        },
+        "meet": {
+          "ok": false,
+          "reason": "license is not signed by the license publisher"
+        }
+      },
+      "developmentOnly": {
+        "spokes": {
+          "ok": false,
+          "reason": "this license is for Meeting Hub, not Remote Spokes"
+        },
+        "meet": {
+          "ok": true,
+          "dev": true,
+          "product": "meet",
+          "id": "l_00000000000000b1",
+          "root": "m_0b36afdc12a02427184728dfbca5402a",
+          "edition": "enterprise",
+          "users": 500,
+          "relays": 2,
+          "exp": 1798272000,
+          "graceDays": 14,
+          "state": "expired",
+          "daysLeft": 0
+        }
+      },
+      "beforeAc1": "malformed license: root must be an org root node id (n_...)"
+    },
+    {
+      "name": "Meeting Hub issued tomorrow",
+      "token": "eyJlZGl0aW9uIjoiZW50ZXJwcmlzZSIsImV4cCI6MTgzMTYyMjQwMCwiZmVhdHVyZXMiOlsibWVldCJdLCJncmFjZURheXMiOjIsImlhdCI6MTgwMDA4NjQwMCwiaWQiOiJsXzAwMDAwMDAwMDAwMDAwYjEiLCJvcmciOiJBY21lIFJvYm90aWNzIiwicmVsYXlzIjoyLCJyb290IjoibV8wYjM2YWZkYzEyYTAyNDI3MTg0NzI4ZGZiY2E1NDAyYSIsInR5cCI6Imx1Y2lkLXJlbGF5LWxpY2Vuc2UiLCJ1c2VycyI6NTAwLCJ2IjoyfQ.fNScGSn-v4jk6yVbJmR_ybAb5NjzRV2qi-LBrgYFzf5YiqHx6cxFZeA1ngIjBG_a4AUT_R7r75k31D6itTntBw",
+      "spokes": {
+        "ok": false,
+        "reason": "this license is for Meeting Hub, not Remote Spokes"
+      },
+      "meet": {
+        "zero": {
+          "ok": false,
+          "reason": "this relay's client_ca has no root certificate"
+        },
+        "one": {
+          "ok": false,
+          "reason": "license is not valid yet"
+        },
+        "two": {
+          "ok": false,
+          "reason": "license is not valid yet"
+        }
+      },
+      "meetStanding": {
+        "state": "none",
+        "graceEnd": null,
+        "users": 0
+      },
+      "production": {
+        "spokes": {
+          "ok": false,
+          "reason": "license is not signed by the license publisher"
+        },
+        "meet": {
+          "ok": false,
+          "reason": "license is not signed by the license publisher"
+        }
+      },
+      "developmentOnly": {
+        "spokes": {
+          "ok": false,
+          "reason": "this license is for Meeting Hub, not Remote Spokes"
+        },
+        "meet": {
+          "ok": false,
+          "reason": "license is not valid yet"
+        }
+      },
+      "beforeAc1": "malformed license: root must be an org root node id (n_...)"
+    },
+    {
+      "name": "Meeting Hub by another development key",
+      "token": "eyJlZGl0aW9uIjoiZW50ZXJwcmlzZSIsImV4cCI6MTgzMTQ0OTYwMCwiZmVhdHVyZXMiOlsibWVldCJdLCJncmFjZURheXMiOjIsImlhdCI6MTc5OTkxMzYwMCwiaWQiOiJsXzAwMDAwMDAwMDAwMDAwYjEiLCJvcmciOiJBY21lIFJvYm90aWNzIiwicmVsYXlzIjoyLCJyb290IjoibV8wYjM2YWZkYzEyYTAyNDI3MTg0NzI4ZGZiY2E1NDAyYSIsInR5cCI6Imx1Y2lkLXJlbGF5LWxpY2Vuc2UiLCJ1c2VycyI6NTAwLCJ2IjoyfQ.B01G72Xc29Hgo6_n9G-MG6LpwygUoLDV3uYA7GDuLaCyCfzHCWqjZkrFkzD3ai7svcFtFAJUiAr6Bu0QlZQIDg",
+      "spokes": {
+        "ok": false,
+        "reason": "license is not signed by the license publisher"
+      },
+      "meet": {
+        "zero": {
+          "ok": false,
+          "reason": "license is not signed by the license publisher"
+        },
+        "one": {
+          "ok": false,
+          "reason": "license is not signed by the license publisher"
+        },
+        "two": {
+          "ok": false,
+          "reason": "license is not signed by the license publisher"
+        }
+      },
+      "meetStanding": {
+        "state": "none",
+        "graceEnd": null,
+        "users": 0
+      },
+      "production": {
+        "spokes": {
+          "ok": false,
+          "reason": "license is not signed by the license publisher"
+        },
+        "meet": {
+          "ok": false,
+          "reason": "license is not signed by the license publisher"
+        }
+      },
+      "developmentOnly": {
+        "spokes": {
+          "ok": false,
+          "reason": "license is not signed by the development key"
+        },
+        "meet": {
+          "ok": false,
+          "reason": "license is not signed by the development key"
+        }
+      },
+      "beforeAc1": "license is not signed by the license publisher"
+    },
+    {
+      "name": "features meet and spokes",
+      "token": "eyJlZGl0aW9uIjoic3RhbmRhcmQiLCJleHAiOjE4MDI1OTIwMDAsImZlYXR1cmVzIjpbIm1lZXQiLCJzcG9rZXMiXSwiaWF0IjoxNzk5OTEzNjAwLCJpZCI6ImxfMDAwMDAwMDAwMDAwMDBjMSIsIm9yZyI6IkFjbWUgUm9ib3RpY3MiLCJyZWxheXMiOjEsInJvb3QiOiJtXzBiMzZhZmRjMTJhMDI0MjcxODQ3MjhkZmJjYTU0MDJhIiwidHlwIjoibHVjaWQtcmVsYXktbGljZW5zZSIsInVzZXJzIjo1LCJ2IjoyfQ.H3fBj0JWUfKhWu6I3q_KhOSgKGaU8NtV2w3723O4BQmxsIXAQKAXtSpA2kSimu5Smmm6NwbHmelI2fzm4U8ZCQ",
+      "spokes": {
+        "ok": false,
+        "reason": "malformed license: features must be relay and spokes (Remote Spokes) or meet (Meeting Hub)"
+      },
+      "meet": {
+        "zero": {
+          "ok": false,
+          "reason": "malformed license: features must be relay and spokes (Remote Spokes) or meet (Meeting Hub)"
+        },
+        "one": {
+          "ok": false,
+          "reason": "malformed license: features must be relay and spokes (Remote Spokes) or meet (Meeting Hub)"
+        },
+        "two": {
+          "ok": false,
+          "reason": "malformed license: features must be relay and spokes (Remote Spokes) or meet (Meeting Hub)"
+        }
+      },
+      "meetStanding": {
+        "state": "none",
+        "graceEnd": null,
+        "users": 0
+      },
+      "production": {
+        "spokes": {
+          "ok": false,
+          "reason": "license is not signed by the license publisher"
+        },
+        "meet": {
+          "ok": false,
+          "reason": "license is not signed by the license publisher"
+        }
+      },
+      "developmentOnly": {
+        "spokes": {
+          "ok": false,
+          "reason": "malformed license: features must be relay and spokes (Remote Spokes) or meet (Meeting Hub)"
+        },
+        "meet": {
+          "ok": false,
+          "reason": "malformed license: features must be relay and spokes (Remote Spokes) or meet (Meeting Hub)"
+        }
+      },
+      "beforeAc1": "malformed license: root must be an org root node id (n_...)"
+    },
+    {
+      "name": "features meet twice",
+      "token": "eyJlZGl0aW9uIjoic3RhbmRhcmQiLCJleHAiOjE4MDI1OTIwMDAsImZlYXR1cmVzIjpbIm1lZXQiLCJtZWV0Il0sImlhdCI6MTc5OTkxMzYwMCwiaWQiOiJsXzAwMDAwMDAwMDAwMDAwYzEiLCJvcmciOiJBY21lIFJvYm90aWNzIiwicmVsYXlzIjoxLCJyb290IjoibV8wYjM2YWZkYzEyYTAyNDI3MTg0NzI4ZGZiY2E1NDAyYSIsInR5cCI6Imx1Y2lkLXJlbGF5LWxpY2Vuc2UiLCJ1c2VycyI6NSwidiI6Mn0.I5Mg7aeVakk9rxMNvPl5ErmvMPEUkX_3KxQrKB_3V10qZPtiWuz2t_Y4ILwggTKog8o2tkoa7G1gqaVC-Pq8BQ",
+      "spokes": {
+        "ok": false,
+        "reason": "malformed license: features must be relay and spokes (Remote Spokes) or meet (Meeting Hub)"
+      },
+      "meet": {
+        "zero": {
+          "ok": false,
+          "reason": "malformed license: features must be relay and spokes (Remote Spokes) or meet (Meeting Hub)"
+        },
+        "one": {
+          "ok": false,
+          "reason": "malformed license: features must be relay and spokes (Remote Spokes) or meet (Meeting Hub)"
+        },
+        "two": {
+          "ok": false,
+          "reason": "malformed license: features must be relay and spokes (Remote Spokes) or meet (Meeting Hub)"
+        }
+      },
+      "meetStanding": {
+        "state": "none",
+        "graceEnd": null,
+        "users": 0
+      },
+      "production": {
+        "spokes": {
+          "ok": false,
+          "reason": "license is not signed by the license publisher"
+        },
+        "meet": {
+          "ok": false,
+          "reason": "license is not signed by the license publisher"
+        }
+      },
+      "developmentOnly": {
+        "spokes": {
+          "ok": false,
+          "reason": "malformed license: features must be relay and spokes (Remote Spokes) or meet (Meeting Hub)"
+        },
+        "meet": {
+          "ok": false,
+          "reason": "malformed license: features must be relay and spokes (Remote Spokes) or meet (Meeting Hub)"
+        }
+      },
+      "beforeAc1": "malformed license: root must be an org root node id (n_...)"
+    },
+    {
+      "name": "no features",
+      "token": "eyJlZGl0aW9uIjoic3RhbmRhcmQiLCJleHAiOjE4MDI1OTIwMDAsImZlYXR1cmVzIjpbXSwiaWF0IjoxNzk5OTEzNjAwLCJpZCI6ImxfMDAwMDAwMDAwMDAwMDBjMSIsIm9yZyI6IkFjbWUgUm9ib3RpY3MiLCJyZWxheXMiOjEsInJvb3QiOiJtXzBiMzZhZmRjMTJhMDI0MjcxODQ3MjhkZmJjYTU0MDJhIiwidHlwIjoibHVjaWQtcmVsYXktbGljZW5zZSIsInVzZXJzIjo1LCJ2IjoyfQ.9b8B7biU1cVeIS1xSI2AwzxRd9gAy4_xt9tr8NuudiJ91XWkNZTZKr_01hABDzrFtf4B6izMPpJehNmH-txNAg",
+      "spokes": {
+        "ok": false,
+        "reason": "malformed license: features must be relay and spokes (Remote Spokes) or meet (Meeting Hub)"
+      },
+      "meet": {
+        "zero": {
+          "ok": false,
+          "reason": "malformed license: features must be relay and spokes (Remote Spokes) or meet (Meeting Hub)"
+        },
+        "one": {
+          "ok": false,
+          "reason": "malformed license: features must be relay and spokes (Remote Spokes) or meet (Meeting Hub)"
+        },
+        "two": {
+          "ok": false,
+          "reason": "malformed license: features must be relay and spokes (Remote Spokes) or meet (Meeting Hub)"
+        }
+      },
+      "meetStanding": {
+        "state": "none",
+        "graceEnd": null,
+        "users": 0
+      },
+      "production": {
+        "spokes": {
+          "ok": false,
+          "reason": "license is not signed by the license publisher"
+        },
+        "meet": {
+          "ok": false,
+          "reason": "license is not signed by the license publisher"
+        }
+      },
+      "developmentOnly": {
+        "spokes": {
+          "ok": false,
+          "reason": "malformed license: features must be relay and spokes (Remote Spokes) or meet (Meeting Hub)"
+        },
+        "meet": {
+          "ok": false,
+          "reason": "malformed license: features must be relay and spokes (Remote Spokes) or meet (Meeting Hub)"
+        }
+      },
+      "beforeAc1": "malformed license: root must be an org root node id (n_...)"
+    },
+    {
+      "name": "features relay, spokes and meet",
+      "token": "eyJlZGl0aW9uIjoic3RhbmRhcmQiLCJleHAiOjE4MDI1OTIwMDAsImZlYXR1cmVzIjpbInJlbGF5Iiwic3Bva2VzIiwibWVldCJdLCJpYXQiOjE3OTk5MTM2MDAsImlkIjoibF8wMDAwMDAwMDAwMDAwMGMxIiwib3JnIjoiQWNtZSBSb2JvdGljcyIsInJlbGF5cyI6MSwicm9vdCI6Im1fMGIzNmFmZGMxMmEwMjQyNzE4NDcyOGRmYmNhNTQwMmEiLCJ0eXAiOiJsdWNpZC1yZWxheS1saWNlbnNlIiwidXNlcnMiOjUsInYiOjJ9.G6V87IUBGBAwhQlP8DhvToofca3E2FZeFEYyAyIsGJzjmRGonv6KZwROBXbVHUQeF76P2cMCT2sNR4lChrQ1BA",
+      "spokes": {
+        "ok": false,
+        "reason": "malformed license: features must be relay and spokes (Remote Spokes) or meet (Meeting Hub)"
+      },
+      "meet": {
+        "zero": {
+          "ok": false,
+          "reason": "malformed license: features must be relay and spokes (Remote Spokes) or meet (Meeting Hub)"
+        },
+        "one": {
+          "ok": false,
+          "reason": "malformed license: features must be relay and spokes (Remote Spokes) or meet (Meeting Hub)"
+        },
+        "two": {
+          "ok": false,
+          "reason": "malformed license: features must be relay and spokes (Remote Spokes) or meet (Meeting Hub)"
+        }
+      },
+      "meetStanding": {
+        "state": "none",
+        "graceEnd": null,
+        "users": 0
+      },
+      "production": {
+        "spokes": {
+          "ok": false,
+          "reason": "license is not signed by the license publisher"
+        },
+        "meet": {
+          "ok": false,
+          "reason": "license is not signed by the license publisher"
+        }
+      },
+      "developmentOnly": {
+        "spokes": {
+          "ok": false,
+          "reason": "malformed license: features must be relay and spokes (Remote Spokes) or meet (Meeting Hub)"
+        },
+        "meet": {
+          "ok": false,
+          "reason": "malformed license: features must be relay and spokes (Remote Spokes) or meet (Meeting Hub)"
+        }
+      },
+      "beforeAc1": "malformed license: root must be an org root node id (n_...)"
+    },
+    {
+      "name": "meet with an org root",
+      "token": "eyJlZGl0aW9uIjoic3RhbmRhcmQiLCJleHAiOjE4MDI1OTIwMDAsImZlYXR1cmVzIjpbIm1lZXQiXSwiaWF0IjoxNzk5OTEzNjAwLCJpZCI6ImxfMDAwMDAwMDAwMDAwMDBjMSIsIm9yZyI6IkFjbWUgUm9ib3RpY3MiLCJyZWxheXMiOjEsInJvb3QiOiJuXzI2MGIxYjU1N2M2MTUwODIzNGVkMjA2NzY2NjU1ZjBiIiwidHlwIjoibHVjaWQtcmVsYXktbGljZW5zZSIsInVzZXJzIjo1LCJ2IjoyfQ.vy4ZpAuziOZZSjiolY5ufo5Xajvw_cNQeRLqOqDZTNPoNG2Zfkl1dVKJ1elB_y875kcHg5yovZuYxiFVQ7xRDg",
+      "spokes": {
+        "ok": false,
+        "reason": "malformed license: root must be a Meet root id (m_...)"
+      },
+      "meet": {
+        "zero": {
+          "ok": false,
+          "reason": "malformed license: root must be a Meet root id (m_...)"
+        },
+        "one": {
+          "ok": false,
+          "reason": "malformed license: root must be a Meet root id (m_...)"
+        },
+        "two": {
+          "ok": false,
+          "reason": "malformed license: root must be a Meet root id (m_...)"
+        }
+      },
+      "meetStanding": {
+        "state": "none",
+        "graceEnd": null,
+        "users": 0
+      },
+      "production": {
+        "spokes": {
+          "ok": false,
+          "reason": "license is not signed by the license publisher"
+        },
+        "meet": {
+          "ok": false,
+          "reason": "license is not signed by the license publisher"
+        }
+      },
+      "developmentOnly": {
+        "spokes": {
+          "ok": false,
+          "reason": "malformed license: root must be a Meet root id (m_...)"
+        },
+        "meet": {
+          "ok": false,
+          "reason": "malformed license: root must be a Meet root id (m_...)"
+        }
+      },
+      "beforeAc1": "malformed license: features must be relay and spokes"
+    },
+    {
+      "name": "relay and spokes with a Meet root",
+      "token": "eyJlZGl0aW9uIjoic3RhbmRhcmQiLCJleHAiOjE4MDI1OTIwMDAsImZlYXR1cmVzIjpbInJlbGF5Iiwic3Bva2VzIl0sImlhdCI6MTc5OTkxMzYwMCwiaWQiOiJsXzAwMDAwMDAwMDAwMDAwYzEiLCJvcmciOiJBY21lIFJvYm90aWNzIiwicmVsYXlzIjoxLCJyb290IjoibV8wYjM2YWZkYzEyYTAyNDI3MTg0NzI4ZGZiY2E1NDAyYSIsInR5cCI6Imx1Y2lkLXJlbGF5LWxpY2Vuc2UiLCJ1c2VycyI6NSwidiI6Mn0.xFzBtOOEmpe4sbMCbA8Q0NYOfqPlelrh7qJkh_7o6Z3yTS0FHGEhaLsAr_HVAGBcyXOfFmSvxwuKqJmZJ-z1Dw",
+      "spokes": {
+        "ok": false,
+        "reason": "malformed license: root must be an org root node id (n_...)"
+      },
+      "meet": {
+        "zero": {
+          "ok": false,
+          "reason": "malformed license: root must be an org root node id (n_...)"
+        },
+        "one": {
+          "ok": false,
+          "reason": "malformed license: root must be an org root node id (n_...)"
+        },
+        "two": {
+          "ok": false,
+          "reason": "malformed license: root must be an org root node id (n_...)"
+        }
+      },
+      "meetStanding": {
+        "state": "none",
+        "graceEnd": null,
+        "users": 0
+      },
+      "production": {
+        "spokes": {
+          "ok": false,
+          "reason": "license is not signed by the license publisher"
+        },
+        "meet": {
+          "ok": false,
+          "reason": "license is not signed by the license publisher"
+        }
+      },
+      "developmentOnly": {
+        "spokes": {
+          "ok": false,
+          "reason": "malformed license: root must be an org root node id (n_...)"
+        },
+        "meet": {
+          "ok": false,
+          "reason": "malformed license: root must be an org root node id (n_...)"
+        }
+      },
+      "beforeAc1": "malformed license: root must be an org root node id (n_...)"
+    }
+  ]
+}

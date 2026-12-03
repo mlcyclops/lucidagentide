@@ -17,7 +17,7 @@ import { ndjsonStream } from "./chat_stream.ts";
 import { ENGINE_EXIT_PORT_BUSY } from "./engine_boot.ts"; // P-PORTGUARD.2: the bind-failure exit code main classifies on
 import { discoveryDir, discoveryPath, nonceDir, noncePath, removeDiscovery, resolveNonceGroup, writeDiscovery, writeNonceRecord, type EngineNonceRecord } from "./engine_discovery.ts"; // P-TUI.0 (ADR-0419), ADR-0503
 import { parentAlive, parentWatchConfig } from "./parent_watch.ts"; // P-PORTGUARD.2: never outlive the Electron main
-import { buildEngineeringUpdate, renderEngineeringBrief, buildPodcastScript, renderScript, type PodcastBackend, type BriefRole } from "../harness/brief/engineering_update.ts";
+import { buildEngineeringUpdate, mergeUpdates, renderEngineeringBrief, buildPodcastScript, renderScript, activityTotals, type EngineeringUpdate, type PodcastBackend, type BriefRole } from "../harness/brief/engineering_update.ts";
 import { buildComplianceRows, renderPoamCsv, renderCkl } from "../harness/brief/compliance.ts"; // P-REPORT.6/.8: POA&M + CKL
 import { renderTurnEvalReport, evalMetricsForTurn, type ObservedTool, type ObservedTurn } from "../harness/brief/eval_report.ts"; // P-CHAT.C (ADR-0190): settled-turn Model-Evaluation report
 import { recordEvalMetrics, EVAL_METRICS_LOG_PATH } from "./eval_metrics_log.ts"; // P-EVAL.3 (ADR-0187): persist per-run eval metrics
@@ -31,8 +31,8 @@ import { appendFileSync, copyFileSync } from "node:fs"; // CREATOR-0 (ADR-0281):
 import { execFileSync } from "node:child_process"; // CREATOR-0 (ADR-0283): the fixed-argv GPU query
 import { tmpdir, totalmem, cpus, freemem } from "node:os";
 import { buildChangeGraph, buildSchemaChanges, renderAnnexes } from "../harness/brief/change_graph.ts"; // P-REPORT.8: report annexes
-import { renderRepoActivityAnnex } from "../harness/brief/repo_activity.ts"; // P-REPORT.9: cross-repo activity annex
-import { addReportRepo, collectRepoActivity, ghAvailable, listReportRepos, type RepoSelection } from "./repo_collect.ts"; // P-REPORT.9 (ADR-0162)
+import { foldActivity, renderRepoActivityAnnex } from "../harness/brief/repo_activity.ts"; // P-REPORT.9: cross-repo activity annex
+import { addReportRepo, collectRepoActivity, ghAvailable, listReportRepos, periodStart, reportPeriod, type RepoSelection } from "./repo_collect.ts"; // P-REPORT.9 (ADR-0162)
 import { loadChatBg, saveChatBg, type ChatBg } from "./chat_bg.ts"; // P-APPEAR.1: personalized chat background
 import { ingestCodeGraph, loadCodeGraph } from "./code_graph.ts"; // P-KG-CODE.1: workspace code graph
 import { ingestSymbolGraph, loadSymbolGraph } from "./symbol_graph.ts"; // P-KG-SYM.1: AST symbol graph
@@ -98,7 +98,7 @@ import { listTraces, loadTrace } from "../harness/agent/trace.ts"; // P-AGENT.13
 import { probeEnabledServers } from "./mcp_probe.ts"; // P-AGENT.12: MCP tool discovery for the Builder catalog
 import { archiveBrief, deleteBrief, listBriefs, readBrief, restoreBrief, saveBrief } from "./report_store.ts";
 import { OpenAiCompatibleTtsBackend } from "../harness/brief/tts_backend.ts";
-import { ElevenLabsTtsBackend, ElevenLabsSttBackend, elevenLabsSpeak, listElevenVoices } from "../harness/voice/elevenlabs.ts";
+import { ElevenLabsTtsBackend, ElevenLabsSttBackend, elevenLabsMusic, elevenLabsSpeak, listElevenVoices } from "../harness/voice/elevenlabs.ts";
 import { TTS_PROVIDERS, mapDotsVoices, normalizeTtsProvider, resolveVoice, ttsEngineStatus, voicesForProvider, type TtsProviderInfo } from "../harness/voice/catalog.ts"; // P-VOICE.2 (ADR-0247) + P-VOICE.6 dots
 import { digestSpokenReply } from "../harness/voice/spoken_digest.ts"; // P-VOICE.6: slow-engine spoken digest
 import { parseVoiceEndpointConfig } from "../harness/voice/voice_endpoint.ts"; // P-VOICE.7: portable endpoint contract
@@ -156,7 +156,7 @@ import { providerAuth, typesafeKeySet, vaultRows, type ProviderAuthSnapshot } fr
 import { parseJudgmentReport } from "../harness/judgment/trace_schema.ts"; // P-JEV.2 (ADR-0377): the loopback boundary for judgment traces
 import { openHubWindow } from "./hub_launch.ts"; // P-TUI.2: the Fleet view's Terminal hub button
 import { createLaneWorktree, removeLaneWorktree } from "./lane_worktree.ts"; // P-FLEET.WT1: a lane in its own git worktree
-import { cloneRepo, CLONE_ROOT, hostTokenForUrl, removeRecentWorkspace, setWorkspace, workspaceInfo } from "./workspace.ts";
+import { cloneRepo, CLONE_ROOT, hostTokenForUrl, removeRecentWorkspace, setWorkspace, workspaceInfo, wsName } from "./workspace.ts";
 import { ghToken, githubRepoChoices, localRepoChoices, observeToolCall, peekRepoContext, repoContext, type RepoChoiceSource } from "./repo_probe.ts"; // P-REPO.1 (ADR-0406)
 import { egressAllowAllManaged, egressDecision, egressDecisionDetailed, egressPosture } from "./egress_policy.ts"; // P-PREVIEW.3b + P-NETWL.5; P-ASKLUCID.9: image edits
 import { loadWhitelist, removeEntry, saveWhitelist, setPosture, upsertEntry, type WhitelistEntry } from "./network_whitelist.ts"; // P-NETWL.2/.5: whitelist CRUD + posture
@@ -194,13 +194,20 @@ import { bunProbeVerdict, isOmpSpawnFailure, OMP_PROBE_TIMEOUT_MS, ompUnavailabl
 import { listLocalProviders, upsertLocalProvider, removeLocalProvider, setLocalProviderEnabled } from "./settings_store.ts";
 import { oauthMemory, setOauthMemory } from "./settings_store.ts"; // P-AUTH.RELOGIN1 (ADR-0640)
 import { setWorldUpdatesAnnounced, worldUpdatesAnnounced } from "./settings_store.ts"; // P-WORLDS.UPDATE1 (ADR-0685)
+import { setUiPref, uiPrefs } from "./settings_store.ts"; // P-VIZ.PREFS1 (ADR-0697), P-FIRSTRUN.1 (ADR-0698)
 import { lastModel as lastChatModel, resultWindowSetting, setPerCallModelSetting, setResultWindowSetting } from "./settings_store.ts"; // P-CTX.2b (ADR-0579), P-MODEL.11 (ADR-0602)
 import { chatModelContextWindow, resolveResultWindow } from "./result_window.ts"; // P-CTX.2b (ADR-0579)
 import { parseQuestion, sanitizeHistory } from "./ask_lucid.ts"; // P-ASKLUCID.1 (ADR-0581)
 import { answerAskLucid, NOTHING_SEEN } from "./ask_lucid_service.ts"; // P-ASKLUCID.1 (ADR-0581)
 import { parseBuddyRequest, suggestForBuddy } from "./agent_buddy_service.ts"; // P-BUDDY.1 (ADR-0667)
 import { recommendBuddyModel } from "./checker_model.ts"; // P-BUDDY.1: the buddy's mid-tier model
-import type { BuddyReply } from "./renderer/bridge.ts"; // P-BUDDY.1: types only
+import type { BuddyReply } from "./agent_buddy_service.ts"; // P-BUDDY.1: shared API contract
+import { answerAgentTalk, parseTalkRequest } from "./agent_talk_service.ts"; // P-WORLDS.TALK1 (ADR-0708)
+import { buildDraft, commitDraft, existingPagesFrom, parseClientDraft, refineDraft, type ExistingPage, type KgwCommitView, type KgwTargets } from "./kgw_draft.ts"; // KG4 (ADR-0710): the crafting table
+import { KGW_ASSET_LIMITS, KGW_CHAT_FILE_MAX_BYTES, kgwImportsRoot, listAssets, readAsset, removeAsset, saveChatUpload, storeAsset } from "./kgw_assets.ts"; // KG5/KG7/KG8: world images, music, chat uploads
+import { commitGroom, GROOM_DOCS, GROOM_FILES_BYTES, GROOM_INDEX_MAX, groomPairKey, parseGroomStart, type GroomFactSink } from "./kgw_groom.ts"; // KG11 (ADR-0716): grooming while you forge
+import { dropGroomJob, groomActive, groomCancel, groomResult, groomRunning, groomStatus, resolveGroomSource, startGroom, type GroomSourceDeps } from "./kgw_groom_job.ts"; // KG11: the groom job slot
+import { safeFetchText } from "./kgw_url_fetch.ts"; // KG11: one public page, every guard fail-closed
 import { ATTACH_DISABLED, attachmentsPromptBlock, describeStaged, parseAttachmentIds, removeStagedAttachment, stageAttachment, sweepAttachments, withAttachmentBlock, withAttachmentReference, type AttachDeps } from "./attachments.ts"; // P-ATTACH.1 (ADR-0598)
 import { managedAttachmentPolicy } from "./managed_config.ts"; // P-ATTACH.1 (ADR-0598)
 import { scanAndDecideLarge } from "../harness/security/large_scan.ts"; // P-ATTACH.1: a whole file's text, chunked
@@ -482,10 +489,11 @@ import { asksageConfig, listDatasets, listPersonas, monthlyTokens, scanPersona, 
 import { NetProbe } from "./net_probe.ts"; // P-NETSTAT.1 (ADR-0423): the status-bar network indicator's probe
 import { probeTargetFor } from "./renderer/net_status.ts"; // P-NETSTAT.1: fixed model -> provider-host table (pure)
 import { inspectSkill, listSkills, removeSkill, rescanSkill } from "./skills_data.ts"
+import { builtinSkillOverrides, normalizeBuiltinSkillOverrides, setBuiltinSkillOverrides } from "./shopping_skills.ts";
 import { intelNews } from "./intel_news.ts"; // P-TRIV.3 (ADR-0176): the executive Trivia Wire's news feed
 import { seedTrivia } from "./trivia_seed.ts"; // P-TRIV.4 (ADR-0191): AI re-seed the Trivia Wire (scanned, tool-free)
 import { detectElectronApp, electronLaunchPlan } from "./preview_electron.ts"; // P-PREVIEW.7 (ADR-0179)
-import { listSubagentRuns, subagentPulse } from "./subagent_activity.ts"; // P-TASK.5 (ADR-0180): live delegation-card activity; P-LIVENESS.1 pulse read
+import { listSubagentRuns, readSubagentResult, subagentPulse } from "./subagent_activity.ts"; // P-TASK.5 (ADR-0180): live delegation-card activity; P-LIVENESS.1 pulse read; P-WORLDS.TALK1 run reports
 import { listProcesses } from "./leftover_reaper.ts"; // P-LIVENESS.1 (ADR-0418): one process-table look per pulse sample
 import { PULSE_SAMPLE_MS } from "./call_pulse.ts"; // P-LIVENESS.1
 import { emitSecurityEvent } from "./audit_export.ts"; // P-PREVIEW.7: audit the user-initiated external launch
@@ -632,7 +640,7 @@ import { PairingStore, type Pairing } from "./controller/store.ts"; // P-CTRL.2:
 import { handleRemoteSpokes, REMOTE_SPOKES_PLUGIN, remoteSpokesPanelUrl, type RemoteSpokesDeps } from "./remote_spokes.ts"; // P-IDE-SPOKES.1 (ADR-0506)
 import { recentTurns } from "./turns_log.ts";
 import { headroomStatus, setHeadroomEnabled, startHeadroom } from "./headroom.ts";
-import { addReportToKg, agentRecall, agentRetain, changePersonalPassphrase, destroyCui, enablePersonal, estimateChatExport, exportCuiArchive, exportHistory, exportVault, forgetFact, importChatExport, lockCui, lockPersonal, migrateCuiIntoStore, personalGraph, personalStatus, relateEntities, setScope, setupCui, setupPersonal, unlockCui, unlockPersonal, unlockPersonalWithKey, unrelateEntities } from "./personal.ts";
+import { addReportToKg, agentRecall, agentRetain, changePersonalPassphrase, currentStore, destroyCui, enablePersonal, estimateChatExport, exportCuiArchive, exportHistory, exportVault, forgetFact, importChatExport, lockCui, lockPersonal, migrateCuiIntoStore, personalGraph, personalStatus, relateEntities, setScope, setupCui, setupPersonal, unlockCui, unlockPersonal, unlockPersonalWithKey, unrelateEntities } from "./personal.ts";
 import { EXPLAIN_SYSTEM, explainCommand, explainUserPrompt } from "./explain_command.ts";
 import type { PersonalScope } from "../harness/personal/store.ts";
 import { readEditorFile, saveEditorFile } from "./editor.ts";
@@ -778,7 +786,9 @@ function effectiveRelay(): { wsBase: string; httpBase: string; label: string; so
   const hosted = /^wss?:\/\/relay\.aiworkshopapps\.com(?:[:/]|$)/i.test(r.wsBase);
   const pwaBase = envPwaBase ?? (hosted ? "https://lucid-agent.web.app/remote" : undefined);
   const gated = gatedEnv ? (gatedEnv === "1" || gatedEnv.toLowerCase() === "true") : (!!pwaBase || hosted);
-  return { wsBase: r.wsBase, httpBase: r.httpBase, label: r.label, source: r.source, pwaBase, gated };
+  // P-SHARE.RELAY1 (ADR-0700): the hosted relay is TechLead 187 LLC's (Google Cloud), never "self-hosted", however
+  // its URL was saved (the LUCID relay button or typed into the self-hosted field).
+  return { wsBase: r.wsBase, httpBase: r.httpBase, label: r.label, source: hosted ? "lucid" : r.source, pwaBase, gated };
 }
 
 // P-COLLAB.10 (ADR-0196): the one shared session this backend is WATCHING as a guest (Phase 1: one at a time).
@@ -1044,6 +1054,15 @@ function memorySnapshotMemo(path: string | undefined): ReturnType<typeof memoryS
 
 // 5s memo for /api/system — the process listing spawns one fixed-argv command (ADR-0182 P-SYSRES.1).
 let sysResCache: { at: number; data: { snap: SystemSnapshot; verdict: SystemVerdict; procs: ProcGroup[] } } | null = null;
+/** The memoized resource sample both /api/system and /api/kgw/system (KG5) read; `fresh` busts it. */
+async function systemResources(fresh: boolean): Promise<{ snap: SystemSnapshot; verdict: SystemVerdict; procs: ProcGroup[] }> {
+  const now = Date.now();
+  if (fresh || !sysResCache || now - sysResCache.at > 5000) {
+    const snap = await sampleSystem();
+    sysResCache = { at: now, data: { snap, verdict: assessSystem(snap), procs: topProcesses() } };
+  }
+  return sysResCache.data;
+}
 
 // ---- CREATOR-0: the Creator control-plane helpers (ADR-0281/0282/0283) ----
 // Every route below is Creator-build gated; these helpers are plumbing over the pure cores
@@ -1799,11 +1818,12 @@ const QUERY_TOKEN_ROUTES: ReadonlySet<string> = new Set([
   "/api/browser/snapshot", "/api/browser/act", // P-JEV.4 (ADR-0379): the browser_run policy loop
   "/api/worlds/export",      // ADR-0648: the drawer's Export is a plain download link, which cannot set a header
   "/api/viz/artifact/frame", // ADR-0653: the artifact popup's iframe src (an iframe GET cannot set a header)
+  "/api/kgw/asset",          // KG5/KG7: a world image or song as an <img>/<audio> src (cannot set a header)
 ]);
 // P-SANDBOX.15 (ADR-0396): the routes the AGENT token opens - every child-called route above. /api/preview/serve,
-// /api/worlds/export and /api/viz/artifact/frame are left out: the renderer loads them with the UI token, and no
-// child calls them.
-const AGENT_ROUTES: ReadonlySet<string> = new Set([...QUERY_TOKEN_ROUTES].filter((r) => r !== "/api/preview/serve" && r !== "/api/worlds/export" && r !== "/api/viz/artifact/frame"));
+// /api/worlds/export, /api/viz/artifact/frame and /api/kgw/asset are left out: the renderer loads them with the UI
+// token, and no child calls them.
+const AGENT_ROUTES: ReadonlySet<string> = new Set([...QUERY_TOKEN_ROUTES].filter((r) => r !== "/api/preview/serve" && r !== "/api/worlds/export" && r !== "/api/viz/artifact/frame" && r !== "/api/kgw/asset"));
 // LH-03 (ADR-0544 as amended): the routes a held lane's channel opens. lane_channel.ts CHANNEL_ROUTES lists them with
 // the speaker each one names; only agent routes count, so the channel never reaches a route the agent token cannot.
 const CHANNEL_AUTH_ROUTES: ReadonlySet<string> = new Set(Object.keys(CHANNEL_ROUTES).filter((r) => AGENT_ROUTES.has(r)));
@@ -2405,6 +2425,108 @@ function kgListView(error?: string) {
   };
 }
 
+// KG4 (ADR-0710): the crafting table's target KG: the named one, else the active one. A read-only KG (an imported
+// pack) is refused by every draft route, so a draft never ends in a refused commit.
+function kgwTarget(raw: unknown): { ok: true; kgId: string; kgName: string } | { ok: false; error: string } {
+  const kgId = typeof raw === "string" && raw ? raw : (activeKgId() ?? "");
+  const entry = kgId ? kgEntry(kgId) : undefined;
+  if (!entry) return { ok: false, error: "Unknown knowledge graph." };
+  if (entry.read_only) return { ok: false, error: `${entry.name} is read-only, so nothing can be added to it.` };
+  return { ok: true, kgId: entry.kg_id, kgName: entry.name };
+}
+
+/** KG4: the pages already in a KG (the most connected first, for the prompt) and every page id (for links). */
+async function kgwExisting(kgId: string): Promise<{ pages: ExistingPage[]; ids: Set<string> }> {
+  const store = await kbStore(kgId);
+  const pages = await store.listPages();
+  const links = await store.listLinks();
+  return { pages: existingPagesFrom(pages, links), ids: new Set(pages.map((p) => p.page_id)) };
+}
+
+/** KG4: the crafting table's scan: the KB scanner over text of any size, fail-closed; every block is audited. */
+async function kgwScan(text: string): Promise<{ block: boolean; reason: string }> {
+  const d = await scanAndDecideLarge(kbScanner(), text);
+  if (d.block) recordBlock({ tool: "kgw_craft", severity: "high", findings: String(d.findings.length), reason: `Crafting table blocked: ${d.reason}`.slice(0, 200) });
+  return { block: d.block, reason: d.reason };
+}
+
+/** KG4: the model call, pinned the way KB ingest pins it (the most-used model). */
+async function kgwComplete(signal: AbortSignal): Promise<(system: string, user: string) => Promise<string>> {
+  const model = (await usageLedger()).models[0]?.model;
+  return (system, user) => backend.complete(system, user, { ...(model ? { model } : {}), signal });
+}
+
+/** KG11 (ADR-0716): the groom's scan: the KB scanner over text of any size, fail-closed; every block is audited. */
+async function groomScan(text: string): Promise<{ block: boolean; reason: string }> {
+  const d = await scanAndDecideLarge(kbScanner(), text);
+  if (d.block) recordBlock({ tool: "kgw_groom", severity: "high", findings: String(d.findings.length), reason: `Grooming blocked: ${d.reason}`.slice(0, 200) });
+  return { block: d.block, reason: d.reason };
+}
+
+/** KG11: the CUI lockdown refusal for grooming a web page, on the same lock /api/kgw/music refuses under (the user's
+ *  AskSage flag or the org-managed one) and audited the same way (a blocked egress decision). A public page is never
+ *  loopback or an enclave host, so the lock refuses every URL. "" when the lock is off. */
+function groomUrlLockdown(url: string): string {
+  if (!asksageOnly() && !managedAsksageOnly()) return "";
+  emitSecurityEvent({ category: "egress", type: "egress_decision", decision: "block", severity: "high", tool: "kgw-groom-url", reason: `${httpHost(url) ?? "(invalid URL)"}: refused under CUI lockdown`.slice(0, 200), sessionId: backend.currentSessionId() ?? undefined });
+  return "Under CUI lockdown Lucid does not fetch web pages. Groom a folder, files or one of your graphs instead.";
+}
+
+/** KG11: where a groom's documents come from: readKbSources for a folder or an uploaded export, the attachment
+ *  extractors for picked files (one descriptor for the size check and the read), safeFetchText for a page, and the
+ *  KG store for a graph's own pages. */
+function groomSourceDeps(): GroomSourceDeps {
+  return {
+    readFolder: (path) => {
+      const r = readKbSources(path);
+      return r.ok ? { ok: true, docs: r.scan.docs.map((d) => ({ title: d.title, text: d.text })) } : r;
+    },
+    fileSize: (path) => { try { const s = statSync(path); return s.isFile() ? s.size : null; } catch { return null; } },
+    readBytes: (path) => {
+      const fd = openSync(path, "r");
+      try {
+        const st = fstatSync(fd);
+        if (!st.isFile() || st.size > GROOM_FILES_BYTES) throw new Error("the file changed or is over 25 MB");
+        return readFileSync(fd);
+      } finally { closeSync(fd); }
+    },
+    fetchUrl: (url) => safeFetchText(url),
+    kgPages: async (kgId) => {
+      const entry = kgEntry(kgId);
+      if (!entry) return null;
+      const pages = await (await kbStore(entry.kg_id)).listPages();
+      return { name: entry.name, pages: pages.map((pg) => ({ title: pg.title, body: pg.body_md })) };
+    },
+    uploadRoot: kgwImportsRoot(),
+  };
+}
+
+/** KG11: accepted facts go into the personal graph through the store's own write path (upsertEntity, addFact, save,
+ *  as addReportToKg does), labeled `untrusted` (derived from documents) with the groom job as provenance. The user's
+ *  tick on each fact is the approval; the personal store has no promotion gate of its own to record it in. */
+function groomFactSink(): GroomFactSink {
+  return {
+    ready: () => {
+      const s = loadSettings();
+      if (!s.personalizationEnabled) return "Facts about you go into your personal graph, and personalization is off. Turn it on in Settings, or untick the facts.";
+      if (!currentStore()) return "Your personal graph is locked. Unlock it in Settings, or untick the facts.";
+      if (s.personalScope === "cui") return "Groomed facts are not added to the CUI compartment. Switch to Work or Personal, or untick the facts.";
+      return null;
+    },
+    write: (facts) => {
+      const target = currentStore();
+      if (!target) throw new Error("the personal graph is locked");
+      const scope: PersonalScope = loadSettings().personalScope === "work" ? "work" : "personal";
+      for (const f of facts) {
+        const entityId = target.upsertEntity(f.entity, f.kind, "untrusted");
+        target.addFact({ entityId, statement: f.statement, trustLabel: "untrusted", scope, sourceRunId: f.runId, provenanceArtifactId: f.provenance });
+      }
+      target.save();
+      return facts.length;
+    },
+  };
+}
+
 // P-WORLDS.BUILD1 (ADR-0653): world-build artifacts that passed the gate, served only as the sandboxed popup frame.
 const vizArtifacts = new VizArtifactStore();
 
@@ -2509,11 +2631,33 @@ function gitOut(repo: string, args: string[]): string {
     return r.exitCode === 0 ? r.stdout.toString() : "";
   } catch { return ""; }
 }
-function gitChangeInputs(repo: string): { numstat: string; nameStatus: string; range: string } {
-  const cnt = Number(gitOut(repo, ["rev-list", "--count", "HEAD"]).trim());
-  const range = Number.isFinite(cnt) && cnt > 1 ? `HEAD~${Math.min(10, cnt - 1)}..HEAD` : "";
-  const args = range ? [range] : [];
-  return { numstat: gitOut(repo, ["diff", "--numstat", ...args]), nameStatus: gitOut(repo, ["diff", "--name-status", ...args]), range: range ? `the last ${Math.min(10, cnt - 1)} commits` : "the working tree" };
+/** P-REPORTS.FIT1 (ADR-0701): the brief's update from the repos it is about: each one's own PROGRESS.md and
+ *  DECISIONS.md, dated to the period. (It read the engine's own folder, which an installed app ships without
+ *  either file, so the installed brief said nothing shipped while its annex listed every commit.) */
+function repoLogsUpdate(paths: string[], sinceDays: number): EngineeringUpdate {
+  const sinceDate = periodStart(sinceDays);
+  return mergeUpdates(paths.map((repo) => {
+    const rd = (f: string) => { try { return readFileSync(join(repo, f), "utf8"); } catch { return ""; } };
+    return { repo: wsName(repo), u: buildEngineeringUpdate({ label: wsName(repo), progressMd: rd("PROGRESS.md"), decisionsMd: rd("DECISIONS.md"), sinceDate }) };
+  }));
+}
+/** The last generated brief's update + role: the podcast audio and the Security exports describe THAT report. */
+let lastBrief: { u: EngineeringUpdate; role?: BriefRole } | null = null;
+/** A file-name stem from a report label ("01-LucidAgentIDE, tools" -> "01-lucidagentide-tools"). */
+function exportSlug(label: string): string {
+  return label.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60) || "report";
+}
+/** The update for a route that follows a generated brief, or (none generated yet) the current workspace's. */
+function briefUpdateOrWorkspace(): EngineeringUpdate {
+  return lastBrief?.u ?? repoLogsUpdate([currentWorkspace()].filter((p) => p && existsSync(p)), 7);
+}
+
+/** The change graph's input: the diff of the report period (P-REPORTS.FIT1, ADR-0701; it was the last 10
+ *  commits), from the last commit before `since` (or the empty tree when all history is newer) to HEAD. */
+function gitChangeInputs(repo: string, sinceDays: number): { numstat: string; nameStatus: string; range: string } {
+  if (!gitOut(repo, ["rev-parse", "--verify", "-q", "HEAD"]).trim()) return { numstat: "", nameStatus: "", range: "the working tree" };
+  const base = gitOut(repo, ["rev-list", "-1", `--before=${periodStart(sinceDays)}`, "HEAD"]).trim() || "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
+  return { numstat: gitOut(repo, ["diff", "--numstat", base, "HEAD"]), nameStatus: gitOut(repo, ["diff", "--name-status", base, "HEAD"]), range: `the last ${sinceDays} days` };
 }
 
 /** providerAuth() + the last per-provider OAuth failure (oauth_failure.ts) merged onto inactive rows,
@@ -3120,34 +3264,36 @@ return Bun.serve({
       if (p === "/api/brief") {
         // P-REPORT.1 (ADR-0116): `?role=` tailors which sections lead + the framing; `?save=1` persists the
         // brief to the report store (so the Reports panel lists it). The goal-modal preview omits save.
-        // P-REPORT.9 (ADR-0162): a POST body `{ role, save, repos, window }` additionally aggregates recent
-        // commits + PRs across the SELECTED repos (fetched read-only) into a Cross-repo activity annex.
-        const body = req.method === "POST" ? await readBody<{ role?: unknown; save?: unknown; repos?: unknown; window?: unknown }>(req) : {};
+        // P-REPORT.9 (ADR-0162): a POST body `{ role, save, repos, sinceDays }` aggregates commits + PRs across
+        // the SELECTED repos (fetched read-only) into a Cross-repo activity annex.
+        // P-REPORTS.FIT1 (ADR-0701): the whole brief is about the selected repos (no selection: the current
+        // workspace, local history only) over the period (7, 14 or 30 days): their own logs, dated to the
+        // period, plus their measured commits and PRs, so the headline never says "quiet" above a busy annex.
+        const body = req.method === "POST" ? await readBody<{ role?: unknown; save?: unknown; repos?: unknown; sinceDays?: unknown }>(req) : {};
         const roleRaw = url.searchParams.get("role") ?? (body.role != null ? String(body.role) : null);
         const role: BriefRole | undefined = roleRaw === "developer" || roleRaw === "security" || roleRaw === "manager" || roleRaw === "executive" ? roleRaw : undefined;
-        const repo = REPO_DIR;
-        const rd = (f: string) => { try { return existsSync(join(repo, f)) ? readFileSync(join(repo, f), "utf8") : ""; } catch { return ""; } };
-        const u = buildEngineeringUpdate({ label: "LucidAgentIDE", progressMd: rd("PROGRESS.md"), decisionsMd: rd("DECISIONS.md") });
-        const counts = { shipped: u.recentlyShipped.length, loadBearing: u.loadBearingDependencies.length, techDebt: u.techDebt.length, decisions: u.upcomingDecisions.length, risks: u.risks.length };
-        let brief = renderEngineeringBrief(u, role);
-        // P-REPORT.8: technical audiences (developer/security) get the change-annotated dependency graph +
-        // schema-change annexes appended (page-broken in print). Non-technical roles skip them.
-        if (role === "developer" || role === "security") {
-          const gi = gitChangeInputs(repo);
-          brief += "\n\n" + renderAnnexes(buildChangeGraph(gi.numstat, gi.nameStatus, gi.range), buildSchemaChanges(gi.numstat, gi.nameStatus));
-        }
-        // P-REPORT.9: cross-repo activity annex, only when repos were selected (POST). Fetch is read-only;
-        // the annex is appended for ALL roles (it's the whole point of selecting extra repos).
+        const days = reportPeriod(body.sinceDays ?? url.searchParams.get("since"));
         const rawRepos = Array.isArray(body.repos) ? (body.repos as unknown[]) : [];
-        const sel: RepoSelection[] = rawRepos
+        const picked: RepoSelection[] = rawRepos
           .map((r) => (r && typeof r === "object" ? r as Record<string, unknown> : {}))
           .filter((r) => typeof r.path === "string" && r.path)
           .map((r) => ({ path: String(r.path), fetch: r.fetch !== false, prs: r.prs === true }));
-        if (sel.length) {
-          const window = Number(body.window) || 10;
-          const activities = await collectRepoActivity(sel, { fetch: true, prs: false, window });
-          brief += "\n\n" + renderRepoActivityAnnex(activities);
+        const ws = currentWorkspace();
+        const sel: RepoSelection[] = picked.length ? picked : ws && existsSync(ws) ? [{ path: ws, fetch: false, prs: false }] : [];
+        const activities = await collectRepoActivity(sel, { fetch: true, prs: false, sinceDays: days });
+        const u = foldActivity(repoLogsUpdate(sel.map((s) => s.path), days), activities, days);
+        lastBrief = { u, role };
+        const act = activityTotals(u);
+        const counts = { commits: act?.commits ?? 0, "PRs merged": act?.prsMerged ?? 0, shipped: u.recentlyShipped.length, loadBearing: u.loadBearingDependencies.length, techDebt: u.techDebt.length, decisions: u.upcomingDecisions.length, risks: u.risks.length };
+        let brief = renderEngineeringBrief(u, role);
+        // P-REPORT.8: technical audiences (developer/security) get the change-annotated dependency graph +
+        // schema-change annexes of the first selected repo appended (page-broken in print).
+        if ((role === "developer" || role === "security") && sel[0]) {
+          const gi = gitChangeInputs(sel[0].path, days);
+          brief += "\n\n" + renderAnnexes(buildChangeGraph(gi.numstat, gi.nameStatus, gi.range), buildSchemaChanges(gi.numstat, gi.nameStatus));
         }
+        // P-REPORT.9: the cross-repo activity annex, for ALL roles, when repos were selected.
+        if (picked.length) brief += "\n\n" + renderRepoActivityAnnex(activities, { periodDays: days });
         const doSave = url.searchParams.get("save") === "1" || body.save === true;
         const savedRel = doSave ? saveBrief(Date.now().toString(36), role ?? "executive", brief) : null;
         return json({ ok: true, data: { brief, scriptText: renderScript(buildPodcastScript(u, role)), counts, role: role ?? "", savedRel } });
@@ -3162,21 +3308,18 @@ return Bun.serve({
         return json({ ok: r.ok, data: { repos: await listReportRepos(), ghAuth: await ghAvailable(), error: r.error } });
       }
       // P-REPORT.8: STIG Viewer .ckl export of the security control crosswalk (native XML checklist).
+      // P-REPORTS.FIT1 (ADR-0701): both Security exports describe the last generated report's repos.
       if (p === "/api/brief/ckl") {
-        const repo = REPO_DIR;
-        const rd = (f: string) => { try { return existsSync(join(repo, f)) ? readFileSync(join(repo, f), "utf8") : ""; } catch { return ""; } };
-        const u = buildEngineeringUpdate({ label: "LucidAgentIDE", progressMd: rd("PROGRESS.md"), decisionsMd: rd("DECISIONS.md") });
-        const ckl = renderCkl(u, "LucidAgentIDE");
-        return json({ ok: true, data: { ckl, rows: buildComplianceRows(u).length, filename: "lucidagentide-crosswalk.ckl" } });
+        const u = briefUpdateOrWorkspace();
+        const ckl = renderCkl(u, u.label);
+        return json({ ok: true, data: { ckl, rows: buildComplianceRows(u).length, filename: `${exportSlug(u.label)}-crosswalk.ckl` } });
       }
       // P-REPORT.6: POA&M export - the security control crosswalk as an eMASS-aligned POA&M CSV.
       if (p === "/api/brief/poam") {
-        const repo = REPO_DIR;
-        const rd = (f: string) => { try { return existsSync(join(repo, f)) ? readFileSync(join(repo, f), "utf8") : ""; } catch { return ""; } };
-        const u = buildEngineeringUpdate({ label: "LucidAgentIDE", progressMd: rd("PROGRESS.md"), decisionsMd: rd("DECISIONS.md") });
-        const csv = renderPoamCsv(u, "LucidAgentIDE");
+        const u = briefUpdateOrWorkspace();
+        const csv = renderPoamCsv(u, u.label);
         const rows = buildComplianceRows(u).length;
-        return json({ ok: true, data: { csv, rows, filename: "lucidagentide-poam.csv" } });
+        return json({ ok: true, data: { csv, rows, filename: `${exportSlug(u.label)}-poam.csv` } });
       }
       // P-CHAT.C (ADR-0190): generate a Model-Evaluation engineering report for a just-settled chat turn.
       // The renderer POSTs what it OBSERVED that turn (tool calls + per-file diffstats + tokens/cost/
@@ -3740,9 +3883,8 @@ return Bun.serve({
         const lockdownRefusal = voiceLockdownRefusal("tts", provider, voiceSettings());
         if (lockdownRefusal) return json({ ok: false, data: { note: lockdownRefusal, audioB64: null, mime: "audio/wav", turns: 0, blocked: true }, error: lockdownRefusal });
         const pickedVoice = typeof b.voiceId === "string" && b.voiceId ? b.voiceId : "";
-        const repo = REPO_DIR;
-        const rd = (f: string) => { try { return existsSync(join(repo, f)) ? readFileSync(join(repo, f), "utf8") : ""; } catch { return ""; } };
-        const script = buildPodcastScript(buildEngineeringUpdate({ label: "LucidAgentIDE", progressMd: rd("PROGRESS.md"), decisionsMd: rd("DECISIONS.md") }));
+        // P-REPORTS.FIT1 (ADR-0701): the audio narrates the report just generated (its repos, period and role)
+        const script = buildPodcastScript(briefUpdateOrWorkspace(), lastBrief?.role);
         let backend: PodcastBackend;
         if (provider === "dots-tts") {
           // P-VOICE.6: the podcast through the user's own cloned voices. Host = the picked/stored voice;
@@ -4463,12 +4605,7 @@ return Bun.serve({
       // (?fresh=1 busts it - the panel's Refresh button). FAIL-OPEN: a failed sample reads as "ok"
       // with no evidence - this is a UX load guard, never the security gate (ADR-0182).
       if (p === "/api/system") {
-        const now = Date.now();
-        if (url.searchParams.get("fresh") === "1" || !sysResCache || now - sysResCache.at > 5000) {
-          const snap = await sampleSystem();
-          sysResCache = { at: now, data: { snap, verdict: assessSystem(snap), procs: topProcesses() } };
-        }
-        return json({ ok: true, data: sysResCache.data });
+        return json({ ok: true, data: await systemResources(url.searchParams.get("fresh") === "1") });
       }
       // CREATOR-0 (ADR-0279): this build's identity - flavor, ports, data roots, and which Creator
       // surfaces exist. Token-gated like the rest of /api (it names local paths); it NEVER carries a
@@ -5960,6 +6097,15 @@ return Bun.serve({
         );
         return json({ ok: true, data });
       }
+      if (p === "/api/skills" && req.method === "POST") {
+        const b = await readBody<{ overrides?: unknown }>(req);
+        const overrides = normalizeBuiltinSkillOverrides(b.overrides);
+        if (JSON.stringify(overrides) === JSON.stringify(builtinSkillOverrides())) return json({ ok: true, data: { changed: false } });
+        if (backend.turnStatus()?.running) return Response.json({ ok: false, error: "Stop the active turn before changing native skills." }, { status: 409 });
+        const changed = setBuiltinSkillOverrides(overrides);
+        if (changed) backend.restart(); // next master/util spawn reloads native discovery
+        return json({ ok: true, data: { changed } });
+      }
       if (p === "/api/skills") return json({ ok: true, data: await listSkills() });
       // P-SKILL.1 (ADR-0045): gated drop-import. Each dropped .md is scanned fail-closed; clean ones
       // are written under .omp/skills/<slug>/SKILL.md, flagged ones are held for Security-panel review.
@@ -6233,6 +6379,219 @@ return Bun.serve({
         if (!url) return json({ ok: true, data: { ok: false, error: "url is required" } });
         return json({ ok: true, data: await installPackFromUrl(url) });
       }
+      // KG4 (ADR-0710): the crafting table. UI token only (never AGENT_ROUTES): an agent must not be able to write
+      // pages into the user's knowledge graph through it. draft = scan the goal and the documents fail-closed, ask the
+      // model for NEW pages linked to the KG's pages, re-scan every page and question (desktop/kgw_draft.ts); nothing
+      // is stored until commit, which re-scans every page and stores only the clean ones, untrusted. A drafted or
+      // edited draft comes back from the renderer and is re-validated (parseClientDraft) before any use.
+      if (p === "/api/kgw/targets" && req.method === "GET") {
+        const data: KgwTargets = { active: activeKgId(), kgs: [] };
+        for (const kg of listKgs()) {
+          let pages: number | null = null;
+          try { pages = await (await kbStore(kg.kg_id)).pageCount(); }
+          catch { /* left null: "not known", never a wrong zero (same rule as /api/kb/counts) */ }
+          data.kgs.push({ kg_id: kg.kg_id, name: kg.name, read_only: kg.read_only, pages });
+        }
+        return json({ ok: true, data });
+      }
+      if (p === "/api/kgw/draft" && req.method === "POST") {
+        const b = await readBody<{ kgId?: unknown; goal?: unknown; attachments?: unknown }>(req);
+        const target = kgwTarget(b.kgId);
+        if (!target.ok) return json({ ok: false, error: target.error, data: null });
+        // P-ATTACH.1 (ADR-0598): the staged documents' text, built and scanned by the same helper as Ask Lucid's files.
+        const files = await promptWithAttachments("", b.attachments);
+        if (!files.ok) return json({ ok: false, error: files.error, data: null });
+        try {
+          const existing = await kgwExisting(target.kgId);
+          const r = await buildDraft({
+            kgId: target.kgId, kgName: target.kgName, goal: typeof b.goal === "string" ? b.goal : "", sources: files.block,
+            existing: existing.pages, complete: await kgwComplete(req.signal), scan: kgwScan,
+          });
+          return r.ok ? json({ ok: true, data: r.draft }) : json({ ok: false, error: r.error, data: null });
+        } catch (e) { return json({ ok: false, error: clientError(e, "could not draft the idea"), data: null }); }
+      }
+      if (p === "/api/kgw/draft/refine" && req.method === "POST") {
+        const b = await readBody<{ kgId?: unknown; draft?: unknown; instruction?: unknown }>(req);
+        const target = kgwTarget(b.kgId);
+        if (!target.ok) return json({ ok: false, error: target.error, data: null });
+        try {
+          const existing = await kgwExisting(target.kgId);
+          const draft = parseClientDraft(b.draft, existing.ids);
+          if (!draft) return json({ ok: false, error: "That draft could not be read. Start it again.", data: null });
+          const r = await refineDraft({
+            draft: { ...draft, kgId: target.kgId, kgName: target.kgName }, instruction: typeof b.instruction === "string" ? b.instruction : "",
+            existing: existing.pages, complete: await kgwComplete(req.signal), scan: kgwScan,
+          });
+          return r.ok ? json({ ok: true, data: r.draft }) : json({ ok: false, error: r.error, data: null });
+        } catch (e) { return json({ ok: false, error: clientError(e, "could not refine the draft"), data: null }); }
+      }
+      if (p === "/api/kgw/draft/commit" && req.method === "POST") {
+        const b = await readBody<{ kgId?: unknown; draft?: unknown }>(req);
+        const target = kgwTarget(b.kgId);
+        if (!target.ok) return json({ ok: false, error: target.error, data: null });
+        try {
+          const existing = await kgwExisting(target.kgId);
+          const draft = parseClientDraft(b.draft, existing.ids);
+          if (!draft) return json({ ok: false, error: "That draft could not be read. Start it again.", data: null });
+          const r = await commitDraft({ store: await kbStore(target.kgId), draft, existingIds: existing.ids, scan: kgwScan });
+          if (!r.ok) return json({ ok: false, error: r.error, data: null });
+          // ADR-0221: rebuild the KG's semantic index the way /api/kb/ingest-batch does, when an embeddings endpoint is
+          // configured. Best-effort and off the request: the pages are stored either way, and a failure leaves the KG
+          // lexical-only until the next index.
+          try {
+            const embedder = desktopEmbedder();
+            if (embedder) void syncVectorIndex(target.kgId, target.kgName, embedder).catch((e) => console.error("[EMBED] semantic index skipped:", (e as Error)?.message));
+          } catch (e) { console.error("[EMBED] semantic index skipped:", (e as Error)?.message); }
+          const data: KgwCommitView = { pageIds: r.pageIds, links: r.links, quarantined: r.quarantined, kgId: target.kgId, kgName: target.kgName };
+          return json({ ok: true, data });
+        } catch (e) { return json({ ok: false, error: clientError(e, "could not add the draft"), data: null }); }
+      }
+      // KG5/KG7: the Knowledge World's images and music (desktop/kgw_assets.ts, ~/.omp/kgw/assets). UI token only (never
+      // AGENT_ROUTES): an agent must not fill or empty the user's world. Upload takes the raw file bytes on a JSON content
+      // type (the origin guard admits only that on a POST; the /api/worlds/import convention) with the name, kind and
+      // origin in headers. The type comes from the bytes alone; svg, html and anything unrecognized is refused.
+      if (p === "/api/kgw/asset" && req.method === "POST") {
+        const kind = req.headers.get("x-kgw-kind");
+        if (kind !== "image" && kind !== "audio") return json({ ok: false, error: "Say whether this is an image or audio.", data: null });
+        const cap = kind === "image" ? KGW_ASSET_LIMITS.imageBytes : KGW_ASSET_LIMITS.audioBytes;
+        if (Number(req.headers.get("content-length") ?? "0") > cap) return json({ ok: false, error: `That ${kind} is over the ${Math.round(cap / (1024 * 1024))} MB limit.`, data: null });
+        let name = "";
+        try { name = decodeURIComponent(req.headers.get("x-lucid-filename") ?? ""); } catch { /* the store names it by kind */ }
+        const origin = req.headers.get("x-kgw-origin");
+        const r = storeAsset({ kind, name, data: new Uint8Array(await req.arrayBuffer()), origin: origin === "painted" ? "painted" : "upload" });
+        return r.ok ? json({ ok: true, data: { asset: r.asset } }) : json({ ok: false, error: r.error, data: null });
+      }
+      if (p === "/api/kgw/assets" && req.method === "GET") {
+        const kind = url.searchParams.get("kind");
+        return json({ ok: true, data: { assets: listAssets(kind === "image" || kind === "audio" ? kind : undefined) } });
+      }
+      // An <img>/<audio> src cannot set a header, so this GET also takes the UI token as ?t= (QUERY_TOKEN_ROUTES, and
+      // left out of AGENT_ROUTES). The bytes are re-sniffed on every read and served with the sniffed type, never
+      // sniffable as anything else, and never able to run script.
+      if (p === "/api/kgw/asset" && req.method === "GET") {
+        const a = readAsset(url.searchParams.get("id") ?? "");
+        if (!a) return new Response("not found", { status: 404, headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff" } });
+        return new Response(a.data, { headers: { "content-type": a.mime, "x-content-type-options": "nosniff", "content-security-policy": "default-src 'none'", "cache-control": "private, max-age=3600" } });
+      }
+      if (p === "/api/kgw/asset/remove" && req.method === "POST") {
+        const b = await readBody<{ id?: unknown }>(req);
+        const removed = removeAsset(typeof b.id === "string" ? b.id : "");
+        return removed ? json({ ok: true, data: { removed } }) : json({ ok: false, error: "That image or song is not in the world.", data: null });
+      }
+      // KG7: compose background music with ElevenLabs Music and keep it as an audio asset (origin elevenlabs-music). The
+      // prompt leaves the machine, so it is bounded, refused under CUI lockdown (audited, like /api/tts/speak) and
+      // scanned fail-closed before anything is sent.
+      if (p === "/api/kgw/music" && req.method === "POST") {
+        srv.timeout(req, 0); // a three-minute track can take longer to compose than the 60 s idle limit
+        const b = await readBody<{ prompt?: unknown; seconds?: unknown; instrumental?: unknown }>(req);
+        const prompt = typeof b.prompt === "string" ? b.prompt.trim() : "";
+        if (!prompt) return json({ ok: false, error: "Describe the music first.", data: null });
+        if (prompt.length > 600) return json({ ok: false, error: "Keep the music description under 600 characters.", data: null });
+        const key = process.env.ELEVENLABS_API_KEY;
+        if (!key) return json({ ok: false, error: "Music needs your ElevenLabs API key. Add it in Settings \u2192 Voice.", data: null });
+        const locked = voiceLockdownRefusal("music", "elevenlabs", voiceSettings());
+        if (locked) return json({ ok: false, error: locked, data: null });
+        let scan: { block: boolean; reason: string };
+        try { const d = await scanAndDecide(agentScanner(), prompt); scan = { block: d.block, reason: d.reason }; } catch { scan = { block: true, reason: "fail-closed: the scan could not run" }; }
+        if (scan.block) {
+          emitSecurityEvent({ category: "scanner", type: "scanner_block", decision: "block", severity: "high", tool: "kgw-music", reason: (scan.reason || "blocked").slice(0, 200), sessionId: backend.currentSessionId() ?? undefined });
+          return json({ ok: false, error: `The music description was blocked by the security scan: ${scan.reason || "blocked"}`.slice(0, 400), data: null });
+        }
+        const seconds = Number(b.seconds);
+        try {
+          const out = await elevenLabsMusic({ apiKey: key, prompt, lengthMs: (Number.isFinite(seconds) ? seconds : 30) * 1000, instrumental: b.instrumental === true });
+          const r = storeAsset({ kind: "audio", name: `${prompt.slice(0, 60)}.mp3`, data: out.audio, origin: "elevenlabs-music" });
+          return r.ok ? json({ ok: true, data: { asset: r.asset } }) : json({ ok: false, error: r.error, data: null });
+        } catch (e) { return json({ ok: false, error: clientError(e, "ElevenLabs could not compose that music. Check the key and your plan in Settings \u2192 Voice."), data: null }); }
+      }
+      // KG8: a chat export uploaded from the browser build, which has no path to hand /api/kb/ingest-batch. The raw
+      // bytes (.zip or .json, 120 MB at most, under the engine's request limit) stream to ~/.omp/kgw/imports/<random>.<ext>;
+      // the reply is that path. A larger export goes through the desktop app, which hands the ingest its path.
+      if (p === "/api/kgw/chat-file" && req.method === "POST") {
+        srv.timeout(req, 0); // a hundred MB from a slow disk can outlast the idle limit
+        if (Number(req.headers.get("content-length") ?? "0") > KGW_CHAT_FILE_MAX_BYTES) return json({ ok: false, error: "That export is over the 120 MB the browser can send. Open it from the LUCID desktop app instead.", data: null });
+        let filename = "";
+        try { filename = decodeURIComponent(req.headers.get("x-lucid-filename") ?? ""); } catch { /* refused as neither .zip nor .json */ }
+        const r = await saveChatUpload(req.body, filename);
+        return r.ok ? json({ ok: true, data: { path: r.path } }) : json({ ok: false, error: r.error, data: null });
+      }
+      // KG11 (ADR-0716): grooming while a lure or rod is forged. UI token only (never AGENT_ROUTES): an agent must not
+      // start a pass over the user's files or write into their graphs through it. Start validates the request, refuses
+      // an unknown or read-only target, a second groom, and a web page under CUI lockdown, resolves the source and
+      // returns a jobId at once (desktop/kgw_groom_job.ts); the world polls status, may cancel, reads the result, and
+      // commit stores only the accepted ids (desktop/kgw_groom.ts commitGroom), facts through the personal store.
+      if (p === "/api/kgw/groom" && req.method === "POST") {
+        const start = parseGroomStart(await readBody<unknown>(req));
+        if ("error" in start) return json({ ok: false, error: start.error, data: null });
+        const target = kgwTarget(start.kgId);
+        if (!target.ok) return json({ ok: false, error: target.error, data: null });
+        if (groomRunning()) return json({ ok: false, error: "Lucid is already grooming. Let it finish, or cancel it first.", data: null });
+        if (start.source.kind === "url") {
+          const locked = groomUrlLockdown(start.source.url);
+          if (locked) return json({ ok: false, error: locked, data: null });
+        }
+        try {
+          const src = await resolveGroomSource(start.source, GROOM_DOCS[start.depth], groomSourceDeps());
+          if (!src.ok) return json({ ok: false, error: src.error, data: null });
+          const store = await kbStore(target.kgId);
+          const pages = await store.listPages();
+          const links = await store.listLinks();
+          const model = (await usageLedger()).models[0]?.model; // the model /api/kgw/draft uses
+          const r = startGroom({
+            kgId: target.kgId, kgName: target.kgName, source: src.label,
+            run: {
+              docs: src.docs,
+              index: existingPagesFrom(pages, links).slice(0, GROOM_INDEX_MAX).map((pg) => ({ id: pg.page_id, title: pg.title })),
+              existingPairs: new Set(links.map((l) => groomPairKey(l.from_page_id, l.to_page_id))),
+              scan: groomScan,
+              complete: (system, user, signal) => backend.complete(system, user, { ...(model ? { model } : {}), signal }),
+            },
+          });
+          return r.ok ? json({ ok: true, data: { jobId: r.jobId } }) : json({ ok: false, error: r.error, data: null });
+        } catch (e) { return json({ ok: false, error: clientError(e, "could not start grooming"), data: null }); }
+      }
+      if (p === "/api/kgw/groom/status" && req.method === "GET") return json({ ok: true, data: groomStatus(url.searchParams.get("job") ?? "") });
+      if (p === "/api/kgw/groom/cancel" && req.method === "POST") {
+        const b = await readBody<{ jobId?: unknown }>(req);
+        return json({ ok: true, data: groomCancel(typeof b.jobId === "string" ? b.jobId : "") });
+      }
+      if (p === "/api/kgw/groom/result" && req.method === "GET") return json({ ok: true, data: groomResult(url.searchParams.get("job") ?? "") });
+      if (p === "/api/kgw/groom/active" && req.method === "GET") return json({ ok: true, data: groomActive() });
+      if (p === "/api/kgw/groom/commit" && req.method === "POST") {
+        const b = await readBody<{ jobId?: unknown; accept?: unknown }>(req);
+        const jobId = typeof b.jobId === "string" ? b.jobId : "";
+        const proposals = groomResult(jobId);
+        if (!proposals) return json({ ok: false, error: "Those finds are gone (they are kept for 24 hours). Groom again for new ones.", data: null });
+        const target = kgwTarget(proposals.kgId);
+        if (!target.ok) return json({ ok: false, error: target.error, data: null });
+        const accept = Array.isArray(b.accept) ? b.accept.filter((a): a is string => typeof a === "string").slice(0, 5000) : [];
+        try {
+          const store = await kbStore(target.kgId);
+          const pages = await store.listPages();
+          const links = await store.listLinks();
+          const r = await commitGroom({
+            proposals, accept, store,
+            existingIds: new Set(pages.map((pg) => pg.page_id)),
+            existingPairs: new Set(links.map((l) => groomPairKey(l.from_page_id, l.to_page_id))),
+            scan: groomScan, facts: groomFactSink(),
+          });
+          if (!r.ok) return json({ ok: false, error: r.error, data: null });
+          dropGroomJob(jobId); // unaccepted proposals are dropped with the job
+          // ADR-0221: rebuild the KG's semantic index the way /api/kgw/draft/commit does. Best-effort and off the request.
+          if (r.view.pages || r.view.links) {
+            try {
+              const embedder = desktopEmbedder();
+              if (embedder) void syncVectorIndex(target.kgId, target.kgName, embedder).catch((e) => console.error("[EMBED] semantic index skipped:", (e as Error)?.message));
+            } catch (e) { console.error("[EMBED] semantic index skipped:", (e as Error)?.message); }
+          }
+          return json({ ok: true, data: r.view });
+        } catch (e) { return json({ ok: false, error: clientError(e, "could not add the chosen finds"), data: null }); }
+      }
+      // KG5: the /api/system load verdict alone, for the world's cheap polling (same 5 s memo, no process list sent).
+      if (p === "/api/kgw/system" && req.method === "GET") {
+        const d = await systemResources(false);
+        return json({ ok: true, data: { level: d.verdict.level, cpuBusyPct: d.snap.cpuBusyPct, memFreeMB: d.snap.memFreeMB } });
+      }
       // P-PLUGINS.2 (ADR-0462): `.lplugin` plugins. Install runs every gate fail-closed (download, manifest,
       // hash, signature, authenticode, scan; desktop/plugins/install.ts) and stops a running copy before the
       // version pointer moves; start/stop drive desktop/plugins/runtime.ts; uninstall keeps the data dir
@@ -6335,6 +6694,18 @@ return Bun.serve({
           return json({ ok: true, data: { announced: setWorldUpdatesAnnounced(b.announced) } });
         }
         return json({ ok: true, data: { announced: worldUpdatesAnnounced() } });
+      }
+      // P-VIZ.PREFS1 (ADR-0697), P-FIRSTRUN.1 (ADR-0698): renderer preferences (ui_pref_keys.ts), kept in the engine
+      // settings so a port-rolled launch (a new renderer origin, an empty localStorage) keeps Visualize's choices, the
+      // first-run toasts already seen, Lucid's suggestion memory and the special theme. UI token only (not in
+      // AGENT_ROUTES). POST sets one known key (`value` null removes it); anything else is a 400.
+      if (p === "/api/ui/prefs") {
+        if (req.method === "POST") {
+          const b = await readBody<{ key?: unknown; value?: unknown }>(req);
+          const prefs = setUiPref(b.key, b.value ?? null);
+          return prefs ? json({ ok: true, data: { prefs } }) : Response.json({ ok: false, error: "unknown preference or malformed value" }, { status: 400 });
+        }
+        return json({ ok: true, data: { prefs: uiPrefs() } });
       }
       // ADR-0653 (P-WORLDS.BUILD1): a world build's HTML artifact passes the in-process gate (shape, then the scanner,
       // FAIL-CLOSED) before the Visualize popup may show it; a pass is held under a random id and served only as the
@@ -6803,6 +7174,28 @@ return Bun.serve({
           buddyCache.set(key, hit);
         }
         const reply = await hit.reply;
+        return json({ ok: reply.ok, data: reply, ...(reply.error ? { error: reply.error } : {}) });
+      }
+      // P-WORLDS.TALK1 (ADR-0708): talk with the agent the user clicked in Agent World. UI token only (never AGENT_ROUTES):
+      // an agent must not be able to hold a conversation with itself through it. Reads only: the agent's own work
+      // and its subagents', scanned and fenced (agent_talk_service.ts). A proposed prompt_lane runs only on the user's Send.
+      if (p === "/api/agent-talk" && req.method === "POST") {
+        const parsed = parseTalkRequest(await readBody<unknown>(req));
+        if (!parsed.ok) return json({ ok: false, error: parsed.error, data: { ok: false, error: parsed.error, actions: [], actionsDropped: 0, withheld: false } });
+        const talkSession = (id: string) => sessionPathById(id === "main" ? backend.currentSessionId() : fleet.laneSessionId(id));
+        const modelInfo = backend.checkerModelInfo();
+        const reply = await answerAgentTalk(parsed.req, {
+          fleetStatus: () => fleet.status(),
+          laneTranscript: (laneId) => fleet.laneTranscript(laneId),
+          subagentRuns: (laneId) => { try { return listSubagentRuns(talkSession(laneId)); } catch { return []; } },
+          subagentResult: (laneId, runName) => { try { return readSubagentResult(talkSession(laneId), runName, 4000); } catch { return null; } },
+          currentSessionId: () => backend.currentSessionId(),
+          sessionTail: (id) => sessionMessages(id, 12),
+          scan: async (text) => { const d = await scanAndDecide(agentScanner(), text); return { block: d.block, reason: d.reason }; },
+          pinModel: () => backend.completionModel(modelInfo.newest || undefined),
+          complete: (system, user, model) => backend.complete(system, user, { model, fallbackModel: modelInfo.recommended || undefined, idleMs: 45_000, noMcp: true }), // P-ASKLUCID.SPEED1: text only
+          now: () => Date.now(),
+        });
         return json({ ok: reply.ok, data: reply, ...(reply.error ? { error: reply.error } : {}) });
       }
       // P-AOS.1 (ADR-0452): the standing fleet goal. UI token only (never AGENT_ROUTES): criteria are verified

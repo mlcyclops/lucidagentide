@@ -9,7 +9,7 @@
 // user removes it. DOM-free on purpose - app.ts owns rendering; this module owns the ordering rules,
 // so they stay testable without a browser.
 
-import type { InterjectResult } from "./bridge.ts";
+import type { InterjectRefusal } from "../interject_store.ts";
 import type { Attachment } from "./composer_attachments.ts";
 
 export interface QueuedItem {
@@ -69,7 +69,7 @@ export interface PushRecovery { keep: "send" | "stage" | "composer"; title: stri
  *  `draft`: the composer holds text the user typed since (never clobbered, so the note stages instead).
  *  `ownTurnOpen`: this composer's own stream has not settled yet, so a staged "next turn" item fires the
  *  moment it does. */
-export function pushRecovery(code: Extract<InterjectResult, { ok: false }>["code"], reason: string, ctx: { draft: boolean; ownTurnOpen: boolean }): PushRecovery {
+export function pushRecovery(code: InterjectRefusal | "unreachable", reason: string, ctx: { draft: boolean; ownTurnOpen: boolean }): PushRecovery {
   const why = reason ? `${reason[0]!.toUpperCase()}${reason.slice(1)}.` : "The note was refused.";
   if (code === "idle") {
     if (ctx.ownTurnOpen) return { keep: "stage", title: "The turn was finishing", desc: `${why} Your note is staged and runs as the next prompt when this one settles.` };

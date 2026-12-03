@@ -3,7 +3,7 @@
 
 // desktop/kb_sources.ts — P-KGPACK.3 (ADR-0205): turn a folder into KB source documents.
 //
-// Two shapes seed a named KG: an AI-vendor chat export (ChatGPT/Claude/Gemini) or an Obsidian-style markdown
+// Two shapes seed a named KG: an AI-vendor chat export (ChatGPT/Claude/Gemini/Grok) or an Obsidian-style markdown
 // vault. This reader normalizes both to `KbSourceDoc[]` (sourcePath/title/text) for the fail-closed batch
 // compiler — it does NOT scan or trust anything (that is the pipeline's job). Vendor parsing reuses the
 // existing TOCTOU-safe `loadExportData` + `parseExport`; markdown reading walks the folder ONCE per
@@ -83,5 +83,5 @@ export function readKbSources(path: string): { ok: true; scan: KbSourceScan } | 
   const md = readMarkdownVault(p);
   if (md.length) return { ok: true, scan: { kind: "obsidian", docs: md } };
 
-  return { ok: false, error: "No chat export (ChatGPT/Claude/Gemini) or markdown (.md) files found in that folder." };
+  return { ok: false, error: "No chat export (ChatGPT/Claude/Gemini/Grok) or markdown (.md) files found in that folder." };
 }

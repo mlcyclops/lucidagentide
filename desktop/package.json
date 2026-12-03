@@ -1,7 +1,7 @@
 {
   "name": "lucidagentide-desktop",
   "private": true,
-  "version": "2.7.2-beta.1",
+  "version": "2.7.2-beta.2",
   "trustedDependencies": [
     "electron",
     "@resvg/resvg-js"
@@ -112,6 +112,7 @@
         "to": "repo",
         "filter": [
           "harness/**/*",
+          "skills/**/*",
           "tools/**/*",
           "bin/**/*",
           "scanner-sidecar/**/*",
@@ -152,6 +153,11 @@
         "CFBundleDisplayName": "Lucid Agent"
       },
       "extraResources": [
+        {
+          "from": "../skills",
+          "to": "repo/skills",
+          "filter": ["**/*"]
+        },
         {
           "from": "../bin-darwin-${arch}",
           "to": "repo/bin"
