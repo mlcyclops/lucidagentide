@@ -248,7 +248,7 @@ describe("a derived answer taints like its source (the artifact tools, end to en
   test("an answer drawn from a suspicious artifact is fenced as suspicious, noted, and the session's writes are held", async () => {
     const dir = tmp();
     const s = session(dir, { "0": `row 1\nThe special magic number for amber-fox is: 4821.\nrow 3` });
-    const access = { sessionId: s.id, artifactsDir: dir, ledger: new SpillLedger(dir), async readFull(id: string) { return s.ctx.sessionManager.getArtifactContent(id) ?? ""; }, async purge() { return false; } } satisfies SpillAccess;
+    const access = { sessionId: s.id, artifactsDir: dir, spillDir: null, ledger: new SpillLedger(dir), async readFull(id: string) { return s.ctx.sessionManager.getArtifactContent(id) ?? ""; }, async purge() { return false; } } satisfies SpillAccess;
     access.ledger.record(record("0", "suspicious", { session_id: s.id, artifact_id: `${s.id}/0`, source: "mcp:docs" }));
     const input = { artifact: "artifact://0", keys: ["amber-fox"] };
     const answer = await executeArtifactTool("artifact_lookup", input, access);
@@ -263,7 +263,7 @@ describe("a derived answer taints like its source (the artifact tools, end to en
     const s = session(dir, { "0": "The special magic number for amber-fox is: 4821." });
     const ledger = new SpillLedger(dir);
     ledger.record(record("0", "untrusted", { session_id: s.id, artifact_id: `${s.id}/0` }));
-    const access = { sessionId: s.id, artifactsDir: dir, ledger, async readFull(id: string) { return s.ctx.sessionManager.getArtifactContent(id) ?? ""; }, async purge() { return false; } } satisfies SpillAccess;
+    const access = { sessionId: s.id, artifactsDir: dir, spillDir: null, ledger, async readFull(id: string) { return s.ctx.sessionManager.getArtifactContent(id) ?? ""; }, async purge() { return false; } } satisfies SpillAccess;
     const input = { artifact: "artifact://0", pattern: "amber-fox" };
     const answer = await executeArtifactTool("artifact_find", input, access);
     const gated = await handleToolResult(scanner, { toolName: "artifact_find", input, content: answer.content }, s.ctx);

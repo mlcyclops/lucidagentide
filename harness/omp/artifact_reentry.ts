@@ -6,7 +6,7 @@
 // P-CTX.2a (ADR-0578): gate a LOCAL tool result that reads back an artifact an external source wrote.
 //
 // omp saves a large MCP result whole as a session artifact and tells the model to read the rest with
-// `read artifact://<n>:<from>-<to>`. That read is a local built-in tool, which the MCP result gate leaves
+// `read local://<n>.log:<from>-<to>` (omp 18: `artifact://<n>`). That read is a local built-in tool, which the MCP result gate leaves
 // untouched by design (ADR-0152). Without this module the page comes back with no envelope at all, which
 // breaks invariant 5: external text enters the prompt only inside UNTRUSTED_CONTENT_START / _END.
 //
@@ -59,7 +59,7 @@ export async function gateArtifactReentry(
   access: SpillAccess | null,
 ): Promise<GatedResult | undefined> {
   if (access === null || !access.ledger.hasExternal()) return undefined; // nothing external was ever spilled
-  const refs = artifactRefs(ev.input, access.artifactsDir);
+  const refs = artifactRefs(ev.input, access.artifactsDir, access.spillDir);
   if (refs.ids.length === 0 && !refs.wholeDir) return undefined;
 
   // Which named artifacts are external? An id the ledger cannot vouch for counts as external (fail-closed).

@@ -16,7 +16,7 @@
 // there is one, hub_client.ts). The text is what the pane shows, never more: decks keep secrets off
 // screen already, so copy mode cannot reach one. Pure state: no I/O, no clock.
 
-import { matchesKey } from "@oh-my-pi/pi-tui";
+import { matchesKey } from "@oh-my-pi/pi-tui-classic";
 
 export interface CopyPoint { row: number; col: number }
 export type CopyOutcome = { kind: "none" } | { kind: "exit" } | { kind: "yank"; text: string };

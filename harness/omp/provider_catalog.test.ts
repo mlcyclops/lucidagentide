@@ -73,22 +73,44 @@
 //   - nace: Nace Drex judge models (`drex-max-v1.1`, `drex-max-finance`, `drex-v2.0`, base
 //     `console.nace.ai`). Judge-only like liquid (tools off, NACE_API_KEY, not in the default chain).
 //     No gate.
+//
+// 18.21.0 -> 19.4.1 (P-OMP.1941, ADR-0723) ADDED six, REMOVED two, reviewed 2026-12-02:
+//   - arkanecloud: open-weight inference host (API key, discovered roster). Its default
+//     `deepseek-ai/DeepSeek-V4-Flash` and every DeepSeek / Qwen / GLM / Kimi id match `isChinaModel`, so
+//     they sit behind the ACKNOWLEDGE; gated per MODEL like every host.
+//   - bifrost: Bifrost, a self-hosted OpenAI-compatible gateway whose roster is the operator's own
+//     upstreams (discovered `<upstream>/<model>` ids). Same posture as litellm / otari: listed, per-model gate.
+//   - kimi-code-global: Moonshot's Kimi Code for accounts outside mainland China (`api.kimi.ai`, ids `k3`,
+//     `k3.1-pro`, `kimi-for-coding`). China-origin vendor: the picker tests the `provider/id` value, so
+//     every id (bare `k3` included) matches `isChinaModel` through the `kimi` provider prefix and sits
+//     behind the ACKNOWLEDGE; never a default, never resolvable in lockdown.
+//   - kiro: Amazon's (U.S.) Kiro, signed in through AWS Identity Center, Builder ID, Google or GitHub, with
+//     a discovered `kiro/<model>` roster. Allied first-party route, the same posture as github-copilot: no gate.
+//   - refuseless: a host of "abliterated" open-weight models (refusal training removed; ids such as
+//     `glm-5.3-abliterated`, `deepseek-v4.1-flash-abliterated`, `gemma-4-26b-storyteller`). Same posture as
+//     the `abliteration` provider pinned at 18.2.10: listed, China-origin ids gated per model. The
+//     scanner and approval gates do not depend on the model refusing anything.
+//   - verda: Verda inference (`inference.verda.com`, ids `kimi-k3-1-pro`, `deepseek-4-1-flash-1017`), every
+//     bundled id China-origin and behind the ACKNOWLEDGE.
+//   - REMOVED google-antigravity (paused upstream) and google-gemini-cli (the Gemini CLI / Code Assist OAuth):
+//     no LUCID allowlist or pack names them. The Gemini card in desktop/auth_status.ts lost its OAuth
+//     button and is key-only; an old stored `google-gemini-cli` login shows as an orphaned login to remove.
 
 import { expect, test } from "bun:test";
 import { DEFAULT_MODEL_PER_PROVIDER } from "@oh-my-pi/pi-catalog";
 
-// Pinned universe at @oh-my-pi/pi-catalog 18.21.0 (the exact version package.json pins). Sorted, 97 ids.
+// Pinned universe at @oh-my-pi/pi-catalog 19.4.1 (the exact version package.json pins). Sorted, 101 ids.
 const PINNED_PROVIDER_IDS = [
 	"abliteration", "aiand", "aimlapi", "alibaba-coding-plan", "alibaba-token-plan", "amazon-bedrock",
-	"anthropic", "antigravity-cli", "apple", "azure", "baseten", "bedrock-mantle", "cerebras", "charm-hyper", "chutes", "cline-pass",
+	"anthropic", "antigravity-cli", "apple", "arkanecloud", "azure", "baseten", "bedrock-mantle", "bifrost", "cerebras", "charm-hyper", "chutes", "cline-pass",
 	"cloudflare-ai-gateway", "cloudflare-workers-ai", "commandcode", "coralbricks", "coreweave", "cursor", "deepinfra", "deepseek", "devin",
 	"factory-droid", "firepass", "fireworks", "github-copilot", "gitlab-duo", "gitlab-duo-agent", "gmi-cloud", "google",
-	"google-antigravity", "google-gemini-cli", "google-vertex", "groq", "helmcode", "huggingface", "inception", "kilo",
-	"kimi-code", "liquid", "litellm", "lm-studio", "local", "meta", "minimax", "minimax-code", "minimax-code-cn",
+	"google-vertex", "groq", "helmcode", "huggingface", "inception", "kilo",
+	"kimi-code", "kimi-code-global", "kiro", "liquid", "litellm", "lm-studio", "local", "meta", "minimax", "minimax-code", "minimax-code-cn",
 	"mistral", "modal", "modular", "moonshot", "muse-code", "nace", "nanogpt", "novita", "nvidia", "ollama", "ollama-cloud", "openai",
-	"openai-codex", "opencode-go", "opencode-zen", "openrouter", "otari", "qianfan", "qwen-portal", "sakana",
+	"openai-codex", "opencode-go", "opencode-zen", "openrouter", "otari", "qianfan", "qwen-portal", "refuseless", "sakana",
 	"sambanova", "scaleway", "siliconflow", "siliconflow-cn", "singularityapi-dev", "singularityapi-tech", "snowflake", "stepfun", "synthetic", "together",
-	"typesafe", "umans", "venice", "vercel-ai-gateway", "vllm", "wafer-serverless", "web", "xai",
+	"typesafe", "umans", "venice", "vercel-ai-gateway", "verda", "vllm", "wafer-serverless", "web", "xai",
 	"xai-oauth", "xiaomi", "xiaomi-token-plan-ams", "xiaomi-token-plan-cn", "xiaomi-token-plan-sgp",
 	"yolo-auto", "zai", "zenmux", "zhipu-coding-plan",
 ] as const;

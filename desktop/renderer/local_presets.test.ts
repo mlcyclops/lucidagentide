@@ -7,7 +7,7 @@
 
 import { describe, expect, it } from "bun:test";
 import { draftFromForm } from "./local_providers_ui.ts";
-import { LOCAL_MODEL_PRESETS, localPresetChipsHtml, normalizeModelId, presetById, presetForServedId, presetsForPlatform, unifiedEndpointForm } from "./local_presets.ts";
+import { enrichModelFromCatalog, LOCAL_MODEL_PRESETS, localPresetChipsHtml, normalizeModelId, presetById, presetForServedId, presetsForPlatform, unifiedEndpointForm } from "./local_presets.ts";
 import { toOmpProviderEntry } from "../local_providers.ts";
 
 describe("local model presets", () => {
@@ -21,7 +21,9 @@ describe("local model presets", () => {
     for (const p of LOCAL_MODEL_PRESETS) {
       expect(p.id.length).toBeGreaterThan(0);
       expect(p.contextWindow).toBeGreaterThan(0);
-      expect(p.fits.length).toBeGreaterThan(0);
+      // A hosted cloud preset runs on the vendor's infrastructure, so it fits no box on purpose.
+      if (p.id === "amazon/ergo-1.0") expect(p.fits).toEqual([]);
+      else expect(p.fits.length).toBeGreaterThan(0);
     }
   });
 
@@ -139,6 +141,47 @@ describe("GLM-5.3-Flash preset", () => {
 
   it("has a chip in the add form", () => {
     expect(localPresetChipsHtml()).toContain('data-lp-preset="glm-5.3-flash"');
+  });
+});
+
+// ── Amazon Ergo 1.0: a hosted model omp 19.4.1 does not carry, added as its OWN provider ─────────
+// Upstream lists it as `amazon/ergo-1.0` on OpenRouter (1,048,576 context, 131,072 max output, reasoning).
+// Going through omp's built-in `openrouter` entry is unsafe (a provider-level apiKey in models.yml outranks
+// the stored login for every model of that provider), so the preset targets a separate provider id.
+
+describe("Amazon Ergo 1.0 preset", () => {
+  const ergoForm = (name: string) => ({ ...unifiedEndpointForm({ name, baseUrl: "https://openrouter.ai/api/v1", modelIds: ["amazon/ergo-1.0"] }), external: true });
+
+  it("carries upstream's metadata, fits no box, and has a chip", () => {
+    const p = presetById("amazon/ergo-1.0")!;
+    expect(p).toMatchObject({ name: "Amazon Ergo 1.0", contextWindow: 1048576, maxTokens: 131072, reasoning: true, fits: [] });
+    expect(presetsForPlatform("m3-ultra").map((x) => x.id)).not.toContain("amazon/ergo-1.0");
+    expect(presetsForPlatform("dgx-spark").map((x) => x.id)).not.toContain("amazon/ergo-1.0");
+    expect(localPresetChipsHtml()).toContain('data-lp-preset="amazon/ergo-1.0"');
+  });
+
+  it("validates as an external provider under its own id and carries the metadata to the omp entry", () => {
+    const { def, errors, needsKey } = draftFromForm(ergoForm("Amazon Ergo"), 1_700_000_000_000);
+    expect(errors).toEqual([]);
+    expect(needsKey).toBe(true);
+    expect(def!.ompProvider).toBe("amazon_ergo");
+    expect(def!.zone).toBe("external");
+    const entry = toOmpProviderEntry(def!, "tok");
+    expect(entry.baseUrl).toBe("https://openrouter.ai/api/v1");
+    expect(entry.apiKey).toBe("tok");
+    expect(entry.models).toHaveLength(1);
+    expect(entry.models[0]).toMatchObject({ id: "amazon/ergo-1.0", name: "Amazon Ergo 1.0", reasoning: true, contextWindow: 1048576, maxTokens: 131072, supportsTools: true });
+  });
+
+  it("cannot be filed under the built-in openrouter provider: that id is reserved", () => {
+    const { def, errors } = draftFromForm(ergoForm("OpenRouter"), 1_700_000_000_000);
+    expect(def).toBeUndefined();
+    expect(errors.join()).toContain("reserved");
+  });
+
+  it("keeps the curated metadata when the endpoint's own listing supplies the id", () => {
+    const m = enrichModelFromCatalog({ id: "amazon/ergo-1.0", contextWindow: 1048576 });
+    expect(m).toMatchObject({ name: "Amazon Ergo 1.0", reasoning: true, maxTokens: 131072, contextWindow: 1048576 });
   });
 });
 

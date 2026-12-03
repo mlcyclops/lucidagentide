@@ -34,11 +34,14 @@ export interface LocalModelPreset {
   name: string;
   family: string;
   contextWindow: number;
+  /** Max output tokens. Left unset, omp's 4096 default applies, which cuts a long-output model short. */
+  maxTokens?: number;
   reasoning?: boolean;
   vision?: boolean;
   /** Rough size label (editorial), e.g. "~120B MoE". */
   params: string;
-  /** Which of the user's boxes this comfortably fits (editorial guidance, quantized). */
+  /** Which of the user's boxes this comfortably fits (editorial guidance, quantized). Empty for a hosted
+   *  cloud model, which runs on the vendor's infrastructure and fits no box. */
   fits: LocalPlatform[];
   /** Wire-shape overrides omp cannot auto-detect from a LAN base URL (see LocalModelCompat). */
   compat?: LocalModelCompat;
@@ -79,6 +82,19 @@ export const LOCAL_MODEL_PRESETS: LocalModelPreset[] = [
   { id: "deepseek-v3.2", name: "DeepSeek V3.2", family: "DeepSeek", contextWindow: 131072, reasoning: true, params: "~671B MoE", fits: ["m3-ultra"], note: "Large MoE - run a quant that fits your memory budget." },
   { id: "qwen3-coder-30b", name: "Qwen3 Coder 30B", family: "Qwen", contextWindow: 262144, params: "~30B", fits: ["m3-ultra", "dgx-spark"], note: "Compact coder - comfortable on the DGX Spark." },
   { id: "llama-3.3-70b-instruct", name: "Llama 3.3 70B", family: "Llama", contextWindow: 131072, params: "~70B", fits: ["m3-ultra", "dgx-spark"], note: "Meta Llama - solid general-purpose baseline." },
+  // Amazon Ergo 1.0 is a HOSTED model that omp 19.4.1 does not carry (upstream added it to its catalog on
+  // 2026-12-02, unreleased). Until a release does, it is added as its OWN provider on OpenRouter's
+  // OpenAI-compatible endpoint (https://openrouter.ai/api/v1) rather than through omp's built-in `openrouter`
+  // entry: a provider-level apiKey in models.yml would outrank the stored login for EVERY model of that
+  // provider. Metadata is upstream's own for `amazon/ergo-1.0`: 1,048,576 context, 131,072 max output,
+  // reasoning ($1/$3 per Mtok, cache read $0.03; the price lives in desktop/model_pricing.ts because a
+  // Local Provider overlay entry carries no cost). The base URL, the provider name and the external zone are
+  // the add form's fields, not the chip's, so the note says what to enter.
+  {
+    id: "amazon/ergo-1.0", name: "Amazon Ergo 1.0", family: "Amazon", contextWindow: 1048576, maxTokens: 131072, reasoning: true,
+    params: "hosted via OpenRouter", fits: [],
+    note: "Runs on OpenRouter, not on your hardware. Set the base URL to https://openrouter.ai/api/v1, tick the public-internet box, paste an OpenRouter key, and name the provider something other than OpenRouter (for example Amazon Ergo) so your built-in OpenRouter login is untouched.",
+  },
 ];
 
 /** The presets that comfortably fit a given platform (drives the platform filter in the picker). */
@@ -145,6 +161,7 @@ export function enrichModelFromCatalog(m: LocalModelDef): LocalModelDef {
   const p = presetForServedId(m.id);
   if (!p) return { ...m, name: m.name?.trim() || m.id };
   const out: LocalModelDef = { ...m, name: m.name?.trim() || p.name, contextWindow: m.contextWindow ?? p.contextWindow };
+  if (p.maxTokens && out.maxTokens === undefined) out.maxTokens = p.maxTokens;
   if (p.reasoning) out.reasoning = true;
   if (p.vision) out.vision = true;
   if (p.compat) out.compat = p.compat;
@@ -179,7 +196,7 @@ export function unifiedEndpointForm(inp: UnifiedEndpointInput): LpFormInput {
 export function localPresetChipsHtml(platform?: LocalPlatform): string {
   const list = platform ? presetsForPlatform(platform) : LOCAL_MODEL_PRESETS;
   const chips = list.map((p) => {
-    const tags = [p.params, p.reasoning ? "reasoning" : "", p.vision ? "vision" : "", `${Math.round(p.contextWindow / 1024)}K ctx`].filter(Boolean).join(" \u00b7 ");
+    const tags = [p.params, p.reasoning ? "reasoning" : "", p.vision ? "vision" : "", p.contextWindow >= 1024 * 1024 ? `${Math.round(p.contextWindow / (1024 * 1024))}M ctx` : `${Math.round(p.contextWindow / 1024)}K ctx`].filter(Boolean).join(" \u00b7 ");
     return `<button type="button" class="lp-preset-chip" data-lp-preset="${esc(p.id)}" data-tip="${esc(tipEsc(p.name))}|${esc(tipEsc(tags))}. ${esc(tipEsc(p.note))}">${esc(p.family)} \u00b7 ${esc(p.name)}</button>`;
   }).join("");
   return `<div class="lp-presets"><div class="lp-presets-lbl">${icon("bolt", 11)} Quick-add a model (click several to serve them behind one endpoint):</div><div class="lp-preset-chips">${chips}</div></div>`;

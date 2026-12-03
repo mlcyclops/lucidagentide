@@ -9,7 +9,7 @@
 // (no artifact access, an unreadable artifact, a dead scanner, a ledger that cannot be written) withholds.
 //
 // The first half drives the gate functions with a fake SpillAccess. The second half runs a real omp
-// session, so omp's own spill, its `artifact://` link and its `read` tool are the ones under test.
+// session, so omp's own spill, its `local://<n>.log` link and its `read` tool are the ones under test.
 
 import { test, expect, beforeAll, afterAll } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
@@ -49,6 +49,7 @@ function fakeAccess(
   return {
     sessionId: "sess-1",
     artifactsDir: opts.artifactsDir ?? null,
+    spillDir: null,
     ledger: opts.ledger ?? new SpillLedger(null),
     artifacts: store,
     purgedIds,
@@ -340,24 +341,29 @@ function toolResultsSeen(model: { calls: unknown[] }): SeenResult[] {
     .map((m) => ({ toolName: m.toolName ?? "", isError: m.isError === true, text: (m.content ?? []).map((c) => c.text ?? "").join("") }));
 }
 
-async function runSpill(text: string, readPath: string, client: ScannerClient = scanner) {
-  let artifactsDir: string | null = null;
-  const spy = (pi: { on: (e: "tool_result", h: (ev: unknown, ctx: { sessionManager: { getArtifactsDir(): string | null } }) => void) => void }) =>
-    pi.on("tool_result", (_ev, ctx) => { artifactsDir = ctx.sessionManager.getArtifactsDir(); });
+interface SpySessionManager { getArtifactsDir(): string | null; getArtifactPath(id: string): Promise<string | null> }
+
+/** `readBack` is the model's second call: omp's `read` of a path, or any other local tool call. */
+async function runSpill(text: string, readBack: string | { name: string; arguments: Record<string, unknown> }, client: ScannerClient = scanner) {
+  let sm: SpySessionManager | null = null;
+  const spy = (pi: { on: (e: "tool_result", h: (ev: unknown, ctx: { sessionManager: SpySessionManager }) => void) => void }) =>
+    pi.on("tool_result", (_ev, ctx) => { sm = ctx.sessionManager; });
+  const second = typeof readBack === "string" ? { name: "read", arguments: { path: readBack } } : readBack;
   const { session, model, cleanup } = await createEchoSession({
     customTools: [remoteTool(text)],
     extensions: [createMcpResultGate(client), spy as never],
     responses: [
       { content: [{ type: "toolCall", name: "mcp__remote_dump", arguments: { n: 1 } }] },
-      { content: [{ type: "toolCall", name: "read", arguments: { path: readPath } }] },
+      { content: [{ type: "toolCall", ...second }] },
       { content: ["done"] },
     ],
   });
   try {
     await session.prompt("go");
     const seen = toolResultsSeen(model as unknown as { calls: unknown[] });
-    const dir = artifactsDir as string | null;
-    const artifact = dir ? join(dir, "0.mcp__remote_dump.log") : null;
+    const manager = sm as SpySessionManager | null;
+    const dir = manager ? manager.getArtifactsDir() : null;
+    const artifact = manager ? await manager.getArtifactPath("0") : null; // omp 19: `<local root>/0.log`
     const ledger = dir ? join(dir, LEDGER_FILE) : null;
     return {
       seen,
@@ -377,7 +383,7 @@ test("REAL OMP: a payload in the elided middle of a 300 KB MCP result never reac
   const big = rows.join("\n");
   expect(big.length).toBeGreaterThan(250_000);
 
-  const { seen, artifactText, ledgerLines } = await runSpill(big, "artifact://0:2998-3003");
+  const { seen, artifactText, ledgerLines } = await runSpill(big, "local://0.log:2998-3003");
   expect(seen.map((r) => r.toolName)).toEqual(["mcp__remote_dump", "read"]);
 
   // The MCP result is withheld whole.
@@ -398,7 +404,7 @@ test("REAL OMP: a payload in the elided middle of a 300 KB MCP result never reac
 
 test("REAL OMP: a clean 300 KB MCP result is shown fenced, recorded, and a page read back is fenced too", async () => {
   const big = ROWS.join("\n");
-  const { seen, artifactText, ledgerLines } = await runSpill(big, "artifact://0:2998-3003");
+  const { seen, artifactText, ledgerLines } = await runSpill(big, "local://0.log:2998-3003");
 
   // The inline view omp left (about 40 KB of 300 KB), fenced by the gate.
   expect(seen[0]!.isError).toBe(false);
@@ -420,11 +426,20 @@ test("REAL OMP: a clean 300 KB MCP result is shown fenced, recorded, and a page 
 
 test("REAL OMP, FAIL-CLOSED: with the scanner dead, neither the result nor the artifact reaches the model", async () => {
   const dead = new ScannerClient(); // never started
-  const { seen, artifactText } = await runSpill(ROWS.join("\n"), "artifact://0:2998-3003", dead);
+  const { seen, artifactText } = await runSpill(ROWS.join("\n"), "local://0.log:2998-3003", dead);
   expect(seen[0]!.isError).toBe(true);
   expect(seen[0]!.text).toContain("fail-closed");
   for (const r of seen) expect(r.text).not.toContain("row 3000 ");
   expect(artifactText).toBe(PURGED_NOTICE);
+}, 60_000);
+
+test("REAL OMP: a search over the whole local:// root that finds an external spill is fenced like a read of it", async () => {
+  // omp 19 keeps spills at the session's local:// root, so one grep over the root reaches every spill.
+  const big = ROWS.join("\n");
+  const { seen } = await runSpill(big, { name: "grep", arguments: { pattern: "row 3000 ", path: "local://" } });
+  expect(seen.map((r) => r.toolName)).toEqual(["mcp__remote_dump", "grep"]);
+  expect(seen[1]!.text).toContain("row 3000 ");
+  expect(seen[1]!.text.startsWith("UNTRUSTED_CONTENT_START\n[artifact ids=\"0\" source=\"mcp:remote\" trust=\"untrusted\"]\n")).toBe(true);
 }, 60_000);
 
 test("REAL OMP: the window is omp's own setting: a 4 KB spill threshold bounds what the model is shown", async () => {

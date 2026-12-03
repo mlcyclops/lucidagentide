@@ -35,6 +35,9 @@ export const CTX_WINDOW: Record<string, number> = {
   // P-MODEL.8: Gemini 4 Argon and 3.8 Flash on the API-key route (`google/…`): 1M input per Google's
   // /v1beta/models (outputTokenLimit 32,768 for Argon, 65,536 for Flash).
   "gemini-4-argon": 1_000_000, "gemini-3.8-flash": 1_000_000,
+  // Gemini 4 Neon / Hydrogen / Carbon (omp 19.4.1 google catalog): 1,048,576 context, 262,144 max output.
+  // Amazon Ergo 1.0 (OpenRouter `amazon/ergo-1.0`, its own Local Provider): 1,048,576 context, 131,072 max output.
+  "gemini-4-neon": 1_048_576, "gemini-4-hydrogen": 1_048_576, "gemini-4-carbon": 1_048_576, "amazon/ergo-1.0": 1_048_576,
   "rag": 256_000,
 };
 export const shortModelId = (m: string): string => m.replace(/^anthropic\//, "").replace(/^asksage-[a-z]+\//, "");

@@ -22,10 +22,12 @@ const text = (r: { ok: boolean; text?: string; error?: string }): string => (r.o
 const SIZES: [string, number][] = [["8K", 8_000], ["64K", 64_000], ["512K", 512_000]];
 
 describe("parseHandle and splitLines", () => {
-  test("only artifact://<number> is a handle", () => {
+  test("only local://<number>.log (omp 19) and artifact://<number> (omp 18) are handles", () => {
+    expect(parseHandle("local://12.log")).toBe("12");
+    expect(parseHandle("  local://0.log ")).toBe("0");
     expect(parseHandle("artifact://12")).toBe("12");
     expect(parseHandle("  artifact://0 ")).toBe("0");
-    for (const bad of ["12", 12, "artifact://", "artifact://x", "artifact://1:5-9", "artifact://-1", "ARTIFACT://1", "/tmp/artifacts/1.read.log", "artifact://1 artifact://2", null, undefined, {}, "artifact://1234567890"]) expect(parseHandle(bad)).toBeNull();
+    for (const bad of ["12", 12, "artifact://", "artifact://x", "artifact://1:5-9", "artifact://-1", "ARTIFACT://1", "/tmp/artifacts/1.read.log", "artifact://1 artifact://2", null, undefined, {}, "artifact://1234567890", "local://1", "local://1.log:5-9", "local://notes.md", "local://1.log local://2.log"]) expect(parseHandle(bad)).toBeNull();
   });
   test("lines: a trailing newline is not an empty line, and CRLF is one break", () => {
     expect(splitLines("a\nb\n")).toEqual(["a", "b"]);
@@ -240,7 +242,7 @@ describe("record identity, and determinism", () => {
     }
   });
   test("the header names the artifact, its size, its source and its trust label", () => {
-    expect(primHeader("3", "a\nb\nc", "mcp:github", "untrusted")).toBe("artifact://3: 3 lines, 5 characters. Source: mcp:github. Trust: untrusted.");
+    expect(primHeader("3", "a\nb\nc", "mcp:github", "untrusted")).toBe("local://3.log: 3 lines, 5 characters. Source: mcp:github. Trust: untrusted.");
   });
 });
 

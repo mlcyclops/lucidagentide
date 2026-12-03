@@ -15,7 +15,7 @@
 // closed list of layout and navigation actions (keys.ts HERD_ACTIONS).
 
 import chalk from "@oh-my-pi/pi-utils/chalk";
-import { matchesKey, parseSgrMouse, truncateToWidth } from "@oh-my-pi/pi-tui";
+import { matchesKey, parseSgrMouse, truncateToWidth } from "@oh-my-pi/pi-tui-classic";
 import type { PaletteItem } from "../../../harness/launcher/hub_palette.ts";
 import { dividerAt, HubOpError, type PaneDirection } from "../../../harness/launcher/hub_spaces.ts";
 import { fitBlock, HUB_COLORS, paneRects, type HubComponent } from "../../../harness/launcher/hub_tui.ts";

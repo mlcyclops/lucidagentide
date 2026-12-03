@@ -61,7 +61,7 @@ function captureStderr(): string[] {
   return lines;
 }
 
-const bash = (command: string, cwd?: string): unknown => ({ type: "tool_call", toolCallId: "1", toolName: "bash", input: { command, ...(cwd ? { cwd } : {}) } });
+const bash = (command: string): unknown => ({ type: "tool_call", toolCallId: "1", toolName: "bash", input: { command } });
 
 describe("pure helpers", () => {
   test("mentionsGit: whole-word git token only", () => {
@@ -103,19 +103,19 @@ describe("tool_call handler", () => {
     expect(urls).toEqual([]);
   });
 
-  test("asks the engine with target, cwd and the command; a block carries the reason behind the prefix", async () => {
+  test("asks the engine with target, the session cwd and the command; a block carries the reason behind the prefix", async () => {
     liveEnv();
     const reason = "lane-2 (Lane 2) owns uncommitted edits: src/a.ts\nStage explicit paths you own instead: git add src/b.ts";
     const urls = stubFetch({ ok: true, data: { block: true, reason } });
-    const r = await install()!(bash("git add -A && git commit -m x", "C:/w"));
+    const r = await install()!(bash("git add -A && git commit -m x"));
     expect(urls.length).toBe(1);
     expect(urls[0]).toBe(
-      "http://127.0.0.1:9/api/checkout/gate?t=tok&target=lane-1&cwd=C%3A%2Fw&command=git%20add%20-A%20%26%26%20git%20commit%20-m%20x",
+      `http://127.0.0.1:9/api/checkout/gate?t=tok&target=lane-1&cwd=${encodeURIComponent(process.cwd())}&command=git%20add%20-A%20%26%26%20git%20commit%20-m%20x`,
     );
     expect(r).toEqual({ block: true, reason: `${REFUSAL_PREFIX}${reason}` });
   });
 
-  test("falls back to process.cwd() when the call names no cwd; an allow is undefined", async () => {
+  test("an allow is undefined", async () => {
     liveEnv();
     const urls = stubFetch({ ok: true, data: { block: false } });
     const r = await install()!(bash("git status"));

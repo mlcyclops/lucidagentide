@@ -55,6 +55,17 @@ function orderedCompaction(version) {
 	return major > 17 || (major === 17 && (minor > 4 || (minor === 4 && patch >= 1)));
 }
 
+// ADR-0723: package.json `overrides` hold every shared @oh-my-pi package at the pinned version so the classic
+// terminal UI alias (`@oh-my-pi/pi-tui-classic`, an older pi-tui) runs on the same stack as omp instead of
+// pulling a second copy. A candidate must move those overrides with the pins, or it would test a mixed stack.
+export function retargetOverrides(manifest, target) {
+	exactVersion(target);
+	const names = Object.keys(manifest.overrides ?? {}).filter(name => name.startsWith("@oh-my-pi/"));
+	if (names.length === 0) throw new Error("package.json has no @oh-my-pi overrides; review ADR-0723 before probing");
+	for (const name of names) manifest.overrides[name] = target;
+	return manifest;
+}
+
 export function migrateCandidateSource(source, current, target) {
 	exactVersion(current);
 	exactVersion(target);
@@ -75,6 +86,10 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
 	const [mode, current, target] = process.argv.slice(2);
 	if (mode === "version") {
 		console.log(exactVersion(current));
+	} else if (mode === "overrides") {
+		const manifest = retargetOverrides(JSON.parse(readFileSync("package.json", "utf8")), current);
+		writeFileSync("package.json", `${JSON.stringify(manifest, null, 2)}\n`);
+		console.log(`@oh-my-pi overrides moved to ${current}`);
 	} else if (mode === "current" || mode === "migrate") {
 		const manifest = JSON.parse(readFileSync("package.json", "utf8"));
 		const source = readFileSync(REGRESSION, "utf8");
@@ -88,6 +103,6 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
 			console.log(`Candidate regression migrated from ${current} to ${target}; all assertions retained`);
 		}
 	} else {
-		throw new Error("Usage: node .github/scripts/omp-compat.mjs current | version VERSION | migrate CURRENT TARGET");
+		throw new Error("Usage: node .github/scripts/omp-compat.mjs current | version VERSION | overrides TARGET | migrate CURRENT TARGET");
 	}
 }

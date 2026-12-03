@@ -21,7 +21,7 @@
 //
 // SPILLED RESULTS (P-CTX.2a, ADR-0578). omp saves a result over its spill threshold (default 50 KB) whole
 // as a session artifact and hands this hook only a head and tail view; the model reads the rest back with
-// `read artifact://<n>`, a local tool. Scanning the view alone left the elided middle unscanned and
+// `read local://<n>.log` (omp 18: `artifact://<n>`), a local tool. Scanning the view alone left the elided middle unscanned and
 // readable. So for a spilled MCP result this gate (1) scans the WHOLE artifact, in chunks, and blocks when
 // it cannot be read; (2) on a block replaces the artifact's content, so the link returns a notice; (3)
 // records the artifact in the provenance ledger with its trust label BEFORE releasing the view, and
@@ -256,10 +256,15 @@ export async function handleToolResult(scanner: ScannerClient, event: ToolResult
     // gate's to rule on and passes as it always has.
     if (mcp) return { content: [{ type: "text", text: blockNotice(mcpServerName(event), "fail-closed: the result gate failed") }], isError: true };
     let dir: string | null = null;
-    try { dir = spillAccessFromContext(ctx)?.artifactsDir ?? null; } catch { /* no directory to match paths against; artifact:// links still match */ }
+    let spillDir: string | null = null;
+    try {
+      const access = spillAccessFromContext(ctx);
+      dir = access?.artifactsDir ?? null;
+      spillDir = access?.spillDir ?? null;
+    } catch { /* no directory to match paths against; local:// and artifact:// handles still match */ }
     let namesArtifact = true; // an input that cannot be read counts as naming one
     try {
-      const refs = artifactRefs(event.input, dir);
+      const refs = artifactRefs(event.input, dir, spillDir);
       namesArtifact = refs.ids.length > 0 || refs.wholeDir;
     } catch { /* keep true */ }
     if (!namesArtifact) return undefined;

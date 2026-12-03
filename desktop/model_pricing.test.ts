@@ -31,6 +31,29 @@ describe("listPrice tiers", () => {
     expect(listPrice("google/gemini-3.8-flash")).toEqual({ inPerM: 0.30, outPerM: 2.50 });
     expect(listPrice("google/gemini-3.1-pro-preview")).toEqual({ inPerM: 1.25, outPerM: 10 });
   });
+  test("Gemini 4 Neon and Hydrogen (omp 19.4.1) carry their cataloged rates on every route spelling", () => {
+    for (const id of ["google/gemini-4-neon", "gemini-4-neon", "openrouter/google/gemini-4-neon", "vercel-ai-gateway/google/gemini-4-neon"]) {
+      expect(listPrice(id)).toEqual({ inPerM: 3, outPerM: 15 });
+    }
+    for (const id of ["google/gemini-4-hydrogen", "gemini-4-hydrogen", "openrouter/google/gemini-4-hydrogen"]) {
+      expect(listPrice(id)).toEqual({ inPerM: 1.5, outPerM: 7.5 });
+    }
+  });
+  test("Gemini 4 Carbon is priced at its $4/$20 list rate (the $2/$10 promo ended 2026-12-01), same as Argon", () => {
+    for (const id of ["google/gemini-4-carbon", "gemini-4-carbon", "openrouter/google/gemini-4-carbon"]) {
+      expect(listPrice(id)).toEqual({ inPerM: 4, outPerM: 20 });
+    }
+  });
+  test("an OpenRouter :batch variant lists at half the standard rate", () => {
+    expect(listPrice("openrouter/google/gemini-4-neon:batch")).toEqual({ inPerM: 1.5, outPerM: 7.5 });
+    expect(listPrice("openrouter/google/gemini-4-hydrogen:batch")).toEqual({ inPerM: 0.75, outPerM: 3.75 });
+    expect(listPrice("openrouter/google/gemini-4-carbon:batch")).toEqual({ inPerM: 2, outPerM: 10 });
+  });
+  test("Amazon Ergo 1.0 carries its $1/$3 rate on the OpenRouter and Bedrock spellings, not the default", () => {
+    for (const id of ["amazon/ergo-1.0", "openrouter/amazon/ergo-1.0", "global.amazon.ergo-1.0", "us.amazon.ergo-1.0", "ergo-1.0"]) {
+      expect(listPrice(id)).toEqual({ inPerM: 1, outPerM: 3 });
+    }
+  });
   // P-MODEL.2: the three rows added for the current catalog. Each is order-sensitive, so these assertions
   // are really guarding TABLE's ordering: a future insert above them silently re-prices the flagships.
   test("Opus 5 is priced at its own halved rate, NOT the generic Opus row", () => {

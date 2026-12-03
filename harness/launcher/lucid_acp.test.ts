@@ -16,6 +16,7 @@ import {
   APPENDED_POLICY,
   assets,
   buildAcpArgs,
+  buildRpcArgs,
   buildTuiArgs,
   main,
   preflight,
@@ -23,6 +24,8 @@ import {
   resolveOmp,
   resolveScannerEnv,
   runAcp,
+  runRelayHost,
+  runRpc,
   runTui,
   type SpawnFn,
 } from "./lucid_acp.ts";
@@ -220,6 +223,61 @@ test("runAcp NEVER spawns omp when the scanner is down — returns 1, no ungated
   expect(code).toBe(1);
   expect(spy.calls.length).toBe(0); // omp was NOT launched
   expect(errOut).toMatch(/FAIL-CLOSED/);
+});
+
+// ── ADR-0724: the browser relay's native host and the side panel's gated RPC session ─────────────────
+test("buildRpcArgs is the ACP session's gated argv without `acp`, with the native host's args last", () => {
+  const args = buildRpcArgs({ gate: "/r/gate.ts", mcpResultGate: "/r/mcp.ts", acpConfig: "/r/acp.yml", passthru: ["--mode", "rpc", "--resume", "s1"] });
+  expect(args.slice(0, 2)).toEqual(["-e", "/r/gate.ts"]); // the gate is first
+  expect(args).not.toContain("acp");
+  expect(args).toContain("/r/mcp.ts");
+  expect(args[args.indexOf("--config") + 1]).toBe("/r/acp.yml");
+  expect(args).toContain(APPENDED_POLICY);
+  expect(args.slice(-4)).toEqual(["--mode", "rpc", "--resume", "s1"]);
+});
+
+test("runRpc FAIL-CLOSED: a dead scanner refuses and never spawns omp", async () => {
+  const spy = spawnSpy();
+  let errOut = "";
+  const code = await runRpc({ passthru: ["--mode", "rpc"], scannerProbe: deadProbe, spawnFn: spy.fn, stderr: (s) => (errOut += s) });
+  expect(code).toBe(1);
+  expect(spy.calls).toEqual([]);
+  expect(errOut).toContain("FAIL-CLOSED");
+});
+
+test("runRpc spawns the gated omp in RPC mode in the directory the panel chose", async () => {
+  const spy = spawnSpy({ exit: 0 });
+  const code = await runRpc({ passthru: ["--mode", "rpc"], scannerProbe: okProbe, spawnFn: spy.fn, cwd: "/panel/dir", env: {}, sandbox: NOOP_SANDBOX, stderr: () => {} });
+  expect(code).toBe(0);
+  const call = spy.calls[0]!;
+  expect(call.args[0]).toBe("-e");
+  expect(call.args.some((a) => a.endsWith("security_extension.ts"))).toBe(true);
+  expect(call.args.some((a) => a.endsWith("lucid_welcome_extension.ts") || a.endsWith("lucid_theme_extension.ts"))).toBe(false);
+  expect(call.args.slice(-2)).toEqual(["--mode", "rpc"]);
+  expect(call.cwd).toBe("/panel/dir");
+});
+
+test("runRelayHost FAIL-CLOSED: no gate or scanner means Chrome is not served at all", async () => {
+  const seen: string[] = [];
+  const modules = { declareWorkerHostEntry: () => void seen.push("declare"), runNativeHost: async () => void seen.push("serve") };
+  expect(await runRelayHost({ scannerProbe: deadProbe, modules, stderr: () => {} })).toBe(1);
+  expect(seen).toEqual([]);
+  expect(await runRelayHost({ scannerProbe: okProbe, modules, stderr: () => {} })).toBe(0);
+  expect(seen).toEqual(["declare", "serve"]); // the launcher is the worker host BEFORE the host can start a session
+});
+
+test("main routes the native host and the panel's RPC session; nothing else changes", async () => {
+  const boom = async () => { throw new Error("wrong route"); };
+  const rpcCalls: string[][] = [];
+  const rpc = async (o: { passthru: string[] }) => { rpcCalls.push(o.passthru); return 5; };
+  expect(await main(["browser-relay", "native-host"], {}, { tui: boom, acp: boom, rpc: boom, relayHost: async () => 6 })).toBe(6);
+  expect(await main(["--mode", "rpc", "--resume", "s1"], {}, { tui: boom, acp: boom, rpc, relayHost: boom })).toBe(5);
+  expect(rpcCalls).toEqual([["--mode", "rpc", "--resume", "s1"]]);
+  const tuiArgs: (string[] | undefined)[] = [];
+  const tui = async (o?: { passthru?: string[] }) => { tuiArgs.push(o?.passthru); return 0; };
+  expect(await main(["--mode", "json", "-p", "hi"], {}, { tui, acp: boom, rpc: boom, relayHost: boom })).toBe(0); // other modes stay the TUI passthru
+  expect(await main(["browser-relay", "install"], {}, { tui, acp: boom, rpc: boom, relayHost: boom })).toBe(0);
+  expect(tuiArgs).toEqual([["--mode", "json", "-p", "hi"], ["browser-relay", "install"]]);
 });
 
 test("runAcp spawns the gated omp when preflight passes, and threads the workspace as cwd", async () => {

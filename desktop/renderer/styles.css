@@ -11295,3 +11295,14 @@ textarea.kgw-harp-in{resize:vertical;min-height:44px;font-family:var(--mono);fon
   .kgw-fish-side-a[data-on="run"]{animation:none}
   .kgw-fish-mode-b,.kgw-fish-chip,.kgw-fish-side-a{transition:none}
 }
+/* Settings > Chrome browser relay (renderer/browser_relay_settings.ts) */
+.brh-lines{display:flex;flex-direction:column;gap:5px;margin:2px 0 10px}
+.brh-line{display:flex;align-items:flex-start;gap:8px;min-width:0;font-size:12px;line-height:1.5;color:var(--txt-2);overflow-wrap:anywhere}
+.brh-dot{flex:none;width:7px;height:7px;margin-top:6px;border-radius:50%;background:var(--txt-4)}
+.brh-line.t-ok .brh-dot{background:var(--green)}
+.brh-line.t-warn .brh-dot{background:var(--amber)}
+.brh-line.t-warn{color:var(--amber-txt)}
+.brh-idrow{display:flex;align-items:center;gap:8px;min-width:0;margin:0 0 10px}
+.brh-k{flex:none;font-size:11.5px;color:var(--txt-3)}
+.brh-id{flex:1;min-width:0;font-family:var(--mono);font-size:11.5px;color:var(--accent-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;user-select:all}
+.brh-actions{margin-bottom:10px}

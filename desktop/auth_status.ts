@@ -68,14 +68,10 @@ export interface Provider {
 // drive the OAuth path.
 export const MAJORS: Provider[] = [
   { id: "openai", name: "OpenAI · ChatGPT", env: "OPENAI_API_KEY", oauthId: "openai-codex", canOauth: true, deviceOauthId: "openai-codex-device" },
-  // Google consumer Gemini (AI Studio key) OR the Gemini-CLI / Code-Assist OAuth. omp's google-gemini-cli
-  // login ALREADY onboards Workspace/Enterprise (standard-tier) accounts — but only when GOOGLE_CLOUD_PROJECT
-  // is set; without it omp aborts non-personal accounts with "requires setting GOOGLE_CLOUD_PROJECT". So we
-  // expose that project field here to make Enterprise OAuth work (personal accounts leave it blank).
-  { id: "google", name: "Google · Gemini", env: "GEMINI_API_KEY", oauthId: "google-gemini-cli", canOauth: true,
-    fields: [
-      { env: "GOOGLE_CLOUD_PROJECT", label: "GCP project ID (Workspace / Enterprise OAuth)", placeholder: "my-project-123 (required for non-personal Google accounts)" },
-    ] },
+  // Google consumer Gemini (AI Studio key). omp 19 removed the Gemini CLI / Code Assist OAuth
+  // (`google-gemini-cli`, ADR-0723), so this card is key-only; Workspace / Enterprise accounts use the
+  // Google Cloud (Vertex AI) card below.
+  { id: "google", name: "Google · Gemini", env: "GEMINI_API_KEY", oauthId: "", canOauth: false },
   { id: "anthropic", name: "Anthropic · Claude", env: "ANTHROPIC_API_KEY", oauthId: "anthropic", canOauth: true },
   { id: "xai", name: "xAI · Grok", env: "XAI_API_KEY", oauthId: "xai-oauth", canOauth: true },
   // GitHub Copilot (ADR-0210): omp's `github-copilot` broker runs a device-code OAuth that signs in a

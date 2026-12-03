@@ -183,6 +183,14 @@ export function buildAcpArgs(o: BuildArgsOpts): string[] {
   return args;
 }
 
+/** ADR-0724: the omp argv for a gated RPC session, the session omp's Chrome side panel starts through the
+ *  browser relay's native host (`<launcher> --mode rpc [--resume <id>]`). The ACP session's gate, extensions,
+ *  `--config` overlay and appended policy, without the `acp` subcommand; `passthru` carries `--mode rpc` and
+ *  what the native host adds. No TUI-only extension: their output would corrupt the RPC stream. */
+export function buildRpcArgs(o: Omit<BuildArgsOpts, "isolate"> & { passthru: readonly string[] }): string[] {
+  return [...buildAcpArgs(o).slice(1), ...o.passthru];
+}
+
 export interface BuildTuiOpts {
   gate: string;
   /** Included when present; a missing asksage extension is not security-critical, so it's omitted, not fatal. */
@@ -414,11 +422,82 @@ export async function runTui(o: RunTuiOpts = {}): Promise<number> {
   return await execGated({ omp, args, cwd, env, spawnFn, sandbox: o.sandbox ?? liveSandboxResolution(), proxyStart: o.proxyStart, err, label: "lucid tui" });
 }
 
+export interface RunRpcOpts extends Omit<RunAcpOpts, "isolate"> {
+  /** `--mode rpc` and whatever the native host adds (`--resume <id>`). */
+  passthru: string[];
+}
+
+/**
+ * ADR-0724: run a gated omp RPC session over inherited stdio. omp's Chrome side panel asks the browser relay's
+ * native host for a session, and the host starts `<its own launcher> --mode rpc`; with LUCID's host that
+ * launcher is this file, so the panel's session gets the same fail-closed preflight, gate, MCP result gate,
+ * `--config` overlay and appended policy as `lucid acp`. A failed preflight returns 1 and never spawns omp.
+ */
+export async function runRpc(o: RunRpcOpts): Promise<number> {
+  const env = o.env ?? process.env;
+  const err = o.stderr ?? ((s) => void process.stderr.write(s));
+  const a = assets();
+  if (!o.scannerProbe) resolveScannerEnv(process.env, a.repo);
+  const pf = await preflight({ gate: a.gate, scannerProbe: o.scannerProbe });
+  if (!pf.ok) {
+    err(`[lucid rpc] FAIL-CLOSED: ${pf.reason}\n[lucid rpc] refusing to start: the Lucid security gate must be loaded (never an ungated agent).\n`);
+    return 1;
+  }
+  const omp = resolveOmp(env, a.repo);
+  const args = buildRpcArgs({
+    gate: a.gate,
+    asksage: existsSync(a.asksage) ? a.asksage : undefined,
+    azureEntra: existsSync(a.azureEntra) ? a.azureEntra : undefined,
+    acpConfig: existsSync(a.acpConfig) ? a.acpConfig : undefined,
+    mcpResultGate: existsSync(a.mcpResultGate) ? a.mcpResultGate : undefined,
+    passthru: o.passthru,
+  });
+  const cwd = o.cwd ?? process.cwd(); // the native host starts the child in the directory the panel chose
+  const spawnFn = o.spawnFn ?? ((c, ar, op) => nodeSpawn(c, ar, op as never) as unknown as SpawnedLike);
+  return await execGated({ omp, args, cwd, env, spawnFn, sandbox: o.sandbox ?? liveSandboxResolution(), proxyStart: o.proxyStart, err, label: "lucid rpc" });
+}
+
+/** The omp modules the native host needs, loaded at run time so `bun build --compile` (compile-lucid) never
+ *  bundles omp's relay into the launcher binary. Injectable for tests. */
+export interface RelayHostModules {
+  declareWorkerHostEntry(): void;
+  runNativeHost(): Promise<void>;
+}
+
+async function loadRelayHostModules(): Promise<RelayHostModules> {
+  const utils = "@oh-my-pi/pi-utils";
+  const host = "@oh-my-pi/pi-coding-agent/tools/browser/relay/native-host";
+  const [{ declareWorkerHostEntry }, { runNativeHost }] = await Promise.all([import(utils), import(host)]);
+  return { declareWorkerHostEntry, runNativeHost };
+}
+
+/**
+ * ADR-0724: `lucid browser-relay native-host`, the program Chrome starts for omp's native-messaging host
+ * (`sh.omp.browser`) when LUCID registered it. It runs omp's own host in this process after the fail-closed
+ * preflight. Declaring this file as the worker host entry makes omp's `resolveCliEntryCmd()` name
+ * `<bun> <this file>`, so every side-panel session the host starts comes back through `runRpc` gated, never as
+ * a bare omp. Returns 1 without serving Chrome when the gate or scanner is unavailable.
+ */
+export async function runRelayHost(o: { scannerProbe?: () => Promise<PreflightResult>; modules?: RelayHostModules; stderr?: (s: string) => void } = {}): Promise<number> {
+  const err = o.stderr ?? ((s) => void process.stderr.write(s));
+  const a = assets();
+  if (!o.scannerProbe) resolveScannerEnv(process.env, a.repo);
+  const pf = await preflight({ gate: a.gate, scannerProbe: o.scannerProbe });
+  if (!pf.ok) {
+    err(`[lucid browser-relay] FAIL-CLOSED: ${pf.reason}\n[lucid browser-relay] refusing to serve Chrome: the panel's sessions must be gated.\n`);
+    return 1;
+  }
+  const m = o.modules ?? (await loadRelayHostModules());
+  m.declareWorkerHostEntry();
+  await m.runNativeHost(); // exits the process itself once Chrome disconnects
+  return 0;
+}
+
 /** CLI entry. Bare `lucid` (no subcommand — optionally with omp passthru args like an initial prompt,
  *  `--model`, `-p`) starts the gated TUI, exactly like `lucid tui`; `lucid acp [--isolate]` starts the
  *  gated ACP session; `lucid check` runs the fail-closed preflight and exits (a diagnostic the IDE /
  *  installer can use); `-h`/`--help`/`help` prints usage. `deps` is an injection seam for tests. */
-export async function main(argv: string[], env: Env = process.env, deps?: { tui?: typeof runTui; acp?: typeof runAcp }): Promise<number> {
+export async function main(argv: string[], env: Env = process.env, deps?: { tui?: typeof runTui; acp?: typeof runAcp; rpc?: typeof runRpc; relayHost?: typeof runRelayHost }): Promise<number> {
   const tui = deps?.tui ?? runTui;
   const acp = deps?.acp ?? runAcp;
   const [sub, ...rest] = argv;
@@ -483,6 +562,9 @@ export async function main(argv: string[], env: Env = process.env, deps?: { tui?
   }
   if (sub === "tui") return tui({ passthru: rest, env });
   if (sub === "acp") return acp({ isolate: rest.includes("--isolate"), env });
+  // ADR-0724: the browser relay's native host, and the gated RPC session it starts for omp's Chrome side panel.
+  if (sub === "browser-relay" && rest[0] === "native-host") return (deps?.relayHost ?? runRelayHost)();
+  if (sub === "--mode" && rest[0] === "rpc") return (deps?.rpc ?? runRpc)({ passthru: argv, env });
 
   if (sub === "-h" || sub === "--help" || sub === "help") {
     process.stderr.write(

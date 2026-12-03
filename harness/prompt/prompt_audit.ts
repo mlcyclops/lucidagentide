@@ -37,12 +37,12 @@ import { createAgentSession } from "@oh-my-pi/pi-coding-agent";
 import { AuthStorage } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
 import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
 import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-// omp 18.2.5 moved the terminal UI modules (status line included) into @oh-my-pi/pi-tui and removed
-// the coding-agent subpaths; pi-tui is exact-pinned alongside the other four omp packages for that.
+// omp 19 moved the context-usage helpers back into the coding agent (session/context-usage) when pi-tui
+// became the TSP-first terminal library.
 // omp 18.21 removed estimateSkillsTokens (a name+description estimate): skills are now located in the
 // built prompt (session.systemPromptSources) and counted from their rendered bytes, which is what
 // /context shows. The audit reads the same claims, so the skills rows are measured, not estimated.
-import { claimPromptSources, computeNonMessageBreakdown, computeNonMessageTokens, estimateToolSchemaTokens } from "@oh-my-pi/pi-tui/status-line/context-usage";
+import { claimPromptSources, computeNonMessageBreakdown, computeNonMessageTokens, estimateToolSchemaTokens } from "@oh-my-pi/pi-coding-agent/session/context-usage";
 import type { Tool as AiTool } from "@oh-my-pi/pi-ai";
 import { loadProjectContextFiles } from "@oh-my-pi/pi-coding-agent/system-prompt";
 import { buildWorkspaceTree } from "@oh-my-pi/pi-coding-agent/workspace-tree";

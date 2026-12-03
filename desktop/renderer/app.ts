@@ -54,6 +54,7 @@ import { createTriviaGame, isTriviaQuestion, triviaExplainHtml, triviaQuestionHt
 import { bankForRole } from "./trivia_roles.ts"; // P-TRIV.2 (ADR-0175): role-aware banks
 import { isIntelNewsItem, newsLineHtml } from "./trivia_news.ts"; // P-TRIV.3 (ADR-0176): the executive INTEL WIRE
 import { hydrateVaultSettings } from "./vault_settings.ts"; // P-VAULT-UI.1 (ADR-0475): Settings > Credential vault
+import { BRH_SEC, BRH_SUB, BRH_TITLE, hydrateBrowserRelaySettings } from "./browser_relay_settings.ts"; // Settings > Chrome browser relay
 import { sectionizeAnswer, shouldSectionize, type AnswerSection } from "./answer_sections.ts"; // P-CHAT.A (ADR-0188): settled-turn collapsible sections
 import { interleaveChips, chipsInterleave, toolChip, type ToolMark, type ToolChip } from "./answer_chips.ts"; // P-CHAT.B (ADR-0189) + .B.1: inline tool-event chips (only when they interleave)
 import { describeTool } from "./tool_describe.ts"; // P-PROGRESS.1: what a tool call is doing, in plain words
@@ -442,6 +443,9 @@ const MODEL_CTX: Record<string, number> = {
   "google-gemini-2.5-pro": 1_000_000, "google-gemini-2.5-flash": 1_000_000,
   // P-MODEL.8: Gemini 4 Argon and 3.8 Flash on the API-key route: 1M input per Google's /v1beta/models.
   "gemini-4-argon": 1_000_000, "gemini-3.8-flash": 1_000_000,
+  // Gemini 4 Neon / Hydrogen / Carbon (omp 19.4.1 google catalog): 1,048,576 context, 262,144 max output.
+  // Amazon Ergo 1.0 (OpenRouter `amazon/ergo-1.0`, added as its own Local Provider): 1,048,576 context, 131,072 max output.
+  "gemini-4-neon": 1_048_576, "gemini-4-hydrogen": 1_048_576, "gemini-4-carbon": 1_048_576, "amazon/ergo-1.0": 1_048_576,
   "rag": 256_000,
 };
 // Provider-prefixed ids (`xai-oauth/grok-4.7`, `openai-codex/gpt-6-sol`) fall back to the bare id, the
@@ -7250,6 +7254,7 @@ const SET_SHELL: Record<SettingsSecId, () => string> = {
   mcpQuick: () => secMcpQuick(), // P-SETUX.1 (ADR-0616): official MCP servers, one click each
   mcp: () => setSkel("mcp", "MCP connectors", "model context protocol", true),
   agents: () => setSkel("agents", "Remote agents", "hermes · openclaw · ACP firewall", true), // P-AGENTFW.2 (ADR-0149)
+  [BRH_SEC]: () => setSkel(BRH_SEC, BRH_TITLE, BRH_SUB, true), // the omp Chrome browser relay host
   embeddings: () => setSkel("embeddings", "Semantic search", "knowledge RAG · your own embeddings", true), // ADR-0221; auto-collapsed
   vault: () => setSkel("vault", "Credential vault", "names only \u00b7 encrypted backup", true), // P-VAULT-UI.1 (ADR-0475)
   [VAULT_DEST_SEC]: () => setSkel(VAULT_DEST_SEC, VAULT_DEST_TITLE, VAULT_DEST_SUB, true), // P-VAULT-DEST.1 (ADR-0478); collapsed by default
@@ -7450,6 +7455,7 @@ function hydrateSettings(): void {
   void hydrateLocalProviders(); // P-LOCAL.3 (ADR-0135)
   hydrateWhitelist(); // P-NETWL.2 (ADR-0106)
   void hydrateVaultSettings(); // P-VAULT-UI.1 (ADR-0475)
+  void hydrateBrowserRelaySettings(); // the omp Chrome browser relay host
   void hydrateVaultDestinations(); // P-VAULT-DEST.1 (ADR-0478)
   void bridge.asksage().then(async (a) => {
     if (a) state.asksage = a;
@@ -22078,12 +22084,19 @@ const MODEL_INFO: Record<string, ModelInfo> = {
   "gemini-3-pro": { exp: 4, iq: 5, eff: "Gemini 3 Pro - top-tier reasoning, 1M context.", best: "Hard bugs, architecture, complex reasoning.", ctx: "1M" },
   "gemini-3-pro-preview": { exp: 4, iq: 5, eff: "Preview of Gemini 3 Pro - top-tier reasoning, 1M context.", best: "Complex reasoning + architecture (preview).", ctx: "1M" },
   // P-MODEL.8: Gemini 4 Argon (2026-09-30) is Google's flagship. `exp: 5` is the real bill, not the
-  // sticker: $2/$10 per Mtok is an introductory rate Google says rises to $4/$20 (undated), and Artificial
+  // sticker: the $2/$10 per Mtok launch promo is over and the list rate is $4/$20, and Artificial
   // Analysis measured about 62K output tokens per task against GPT-6 Astra's 27K. So it is never the
-  // default; a Gemini session opens on 3.8 Flash and hands Thinking / Architect / Subtask work to Argon
-  // (desktop/model_roles.ts). Output is capped at 32,768 tokens on the API today.
-  "gemini-4-argon": { exp: 5, iq: 5, eff: "Google's flagship Gemini 4 Argon, 1M context. Expensive: an introductory $2/$10 per Mtok that Google says will double, and about twice the output tokens per task of its peers.", best: "Hard engineering, deep research, architecture, and subagent work. LUCID routes those to it from a Gemini session.", ctx: "1M" },
-  "gemini-3.8-flash": { exp: 1, iq: 3, eff: "Fast, cost-efficient Gemini 3.8 Flash, the current Flash line and LUCID's Gemini default; 1M context.", best: "Everyday turns, quick edits, lookups, high-volume long-context tasks.", ctx: "1M" },
+  // default; a Gemini session opens on Gemini 4 Neon (3.8 Flash when Neon is not offered) and hands
+  // Thinking / Architect / Subtask work to Argon (desktop/model_roles.ts). Output is capped at 32,768
+  // tokens on the API today.
+  "gemini-4-argon": { exp: 5, iq: 5, eff: "Google's flagship Gemini 4 Argon, 1M context. Expensive: $4/$20 per Mtok now that the $2/$10 launch promo has ended, and about twice the output tokens per task of its peers.", best: "Hard engineering, deep research, architecture, and subagent work. LUCID routes those to it from a Gemini session.", ctx: "1M" },
+  // Gemini 4 Neon / Hydrogen / Carbon (omp 19.4.1 google catalog, all reasoning, 262,144 max output).
+  // Neon ($3/$15) is omp's own default Google model and LUCID's Gemini default; Hydrogen ($1.50/$7.50) is
+  // the fast tier; Carbon ($4/$20 list after its $2/$10 launch promo ended 2026-12-01) is the balanced one.
+  "gemini-4-neon": { exp: 4, iq: 5, eff: "Google's default Gemini 4 Neon, 1M context. Flagship-class reasoning at $3/$15 per Mtok, below Argon's price and LUCID's Gemini default.", best: "Everyday engineering, long-context analysis, and agent work.", ctx: "1M" },
+  "gemini-4-hydrogen": { exp: 2, iq: 4, eff: "Fast, low-cost Gemini 4 Hydrogen, 1M context. Reasoning at $1.50/$7.50 per Mtok, the cheapest Gemini 4.", best: "Quick edits, lookups, and high-volume long-context tasks.", ctx: "1M" },
+  "gemini-4-carbon": { exp: 4, iq: 4, eff: "Balanced Gemini 4 Carbon, 1M context. $4/$20 per Mtok at list now that its launch promo has ended.", best: "Steady coding and analysis between Hydrogen's speed and Neon's depth.", ctx: "1M" },
+  "gemini-3.8-flash": { exp: 1, iq: 3, eff: "Fast, cost-efficient Gemini 3.8 Flash, the current Flash line and LUCID's Gemini fallback when Neon is not offered; 1M context.", best: "Everyday turns, quick edits, lookups, high-volume long-context tasks.", ctx: "1M" },
   "gemini-3.5-flash": { exp: 1, iq: 3, eff: "Fast, cost-efficient Gemini 3.5 Flash; 1M context.", best: "Quick edits, lookups, high-volume long-context tasks.", ctx: "1M" },
   "gemini-3-flash": { exp: 1, iq: 3, eff: "Fast, cost-efficient Gemini 3 Flash; 1M context.", best: "Quick edits, lookups, high-volume tasks.", ctx: "1M" },
   "gemini-3-flash-preview": { exp: 1, iq: 3, eff: "Preview of Gemini 3 Flash - fast + cheap; 1M context.", best: "Quick edits + high-volume tasks (preview).", ctx: "1M" },
@@ -22092,6 +22105,9 @@ const MODEL_INFO: Record<string, ModelInfo> = {
   "gemini-3.1-flash-lite-preview": { exp: 1, iq: 3, eff: "Preview of the lightest, fastest Gemini; 1M context.", best: "High-volume, latency-sensitive tasks (preview).", ctx: "1M" },
   "gemini-2.5-pro": { exp: 3, iq: 4, eff: "Gemini 2.5 Pro - strong balanced reasoning; 1M context.", best: "Long-context reasoning and everyday Pro work.", ctx: "1M" },
   "gemini-2.5-flash": { exp: 1, iq: 3, eff: "Fast, cheap Gemini 2.5 Flash; 1M context.", best: "High-volume long-context work.", ctx: "1M" },
+  // Amazon Ergo 1.0 through OpenRouter, added as its own Local Provider (a custom endpoint, so the card key
+  // is the provider-stripped `amazon/ergo-1.0`). Reasoning, $1/$3 per Mtok, 131,072 max output.
+  "amazon/ergo-1.0": { exp: 2, iq: 4, eff: "Amazon Ergo 1.0 via OpenRouter, 1M context. Reasoning at $1/$3 per Mtok.", best: "Long-context agent work on a budget.", ctx: "1M" },
   // AskSage · RAG
   "rag": { exp: 3, iq: 4, eff: "Dataset-grounded answers with citations - only as good as your selected datasets.", best: "Questions over your selected knowledge bases.", ctx: "256K" },
 };

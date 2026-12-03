@@ -5,7 +5,7 @@
 // P-CAP.1b (ADR-0590) adds track: apply the artifact's events, in order, to a state.
 //
 // omp keeps any tool result over its window as a session artifact and shows the model a head and a tail
-// (ADR-0578, ADR-0579). To use the middle, a model had to page through it with `read artifact://N`, which
+// (ADR-0578, ADR-0579). To use the middle, a model had to page through it with `read local://N.log`, which
 // spends the context the window was meant to save, and a small model loses the thread long before the
 // needle. These four primitives do the mechanical part in code: the model names what it wants, the answer
 // comes back as a few lines with their line numbers, and the 500 KB never enters its context.
@@ -53,12 +53,13 @@ export const PRIM_LIMITS = {
 
 export type PrimResult = { ok: true; text: string } | { ok: false; error: string };
 
-/** PURE: the omp artifact id in a handle written as `artifact://<number>`, or null. Only that spelling is
- *  accepted, on purpose: the re-entry gate (ADR-0578) recognizes an external artifact by that string in a
- *  tool's input, so a handle it would not see is refused here instead of slipping past it. */
+/** PURE: the omp artifact id in a handle written as `local://<number>.log` (omp 19's spelling) or
+ *  `artifact://<number>` (omp 18's), or null. Only those spellings are accepted, on purpose: the re-entry
+ *  gate (ADR-0578) recognizes an external artifact by either string in a tool's input, so a handle it would
+ *  not see is refused here instead of slipping past it. */
 export function parseHandle(v: unknown): string | null {
-  const m = typeof v === "string" ? /^\s*artifact:\/\/(\d{1,9})\s*$/.exec(v) : null;
-  return m ? m[1]! : null;
+  const m = typeof v === "string" ? /^\s*(?:local:\/\/(\d{1,9})\.log|artifact:\/\/(\d{1,9}))\s*$/.exec(v) : null;
+  return m ? (m[1] ?? m[2])! : null;
 }
 
 /** PURE: the lines of an artifact. A trailing newline does not make an empty last line. */
@@ -381,5 +382,5 @@ export function runPrim(name: PrimName, text: string, params: Record<string, unk
 
 /** PURE: the first line of every result: which artifact, how big, where it came from and how far to trust it. */
 export function primHeader(id: string, text: string, source: string, trust: string): string {
-  return `artifact://${id}: ${fmt(splitLines(text).length)} lines, ${fmt(text.length)} characters. Source: ${source}. Trust: ${trust}.`;
+  return `local://${id}.log: ${fmt(splitLines(text).length)} lines, ${fmt(text.length)} characters. Source: ${source}. Trust: ${trust}.`;
 }

@@ -404,3 +404,46 @@ describe("managedMcpCatalog (P-SETUX.1)", () => {
     expect(managedMcpCatalog(merged).map((e) => e.name)).toEqual(["File"]);
   });
 });
+
+// ── The omp Chrome browser relay host: browserRelay + browserRelayExtensionDir ───────────────────────
+import { managedBrowserRelay } from "./managed_config.ts";
+import { isAbsolute } from "node:path";
+
+describe("managedBrowserRelay", () => {
+  const abs = process.platform === "win32" ? "C:\\ProgramData\\LucidAgentIDE\\relay-extension" : "/opt/lucid/relay-extension";
+
+  test("unmanaged, or a policy that does not mention it, leaves the user in charge", () => {
+    expect(managedBrowserRelay(null)).toEqual({ mode: "user", extensionDir: null, managed: false });
+    expect(managedBrowserRelay({ orgName: "Acme" })).toEqual({ mode: "user", extensionDir: null, managed: false });
+  });
+
+  test("off, user and auto are read case-insensitively", () => {
+    expect(managedBrowserRelay({ browserRelay: "off" })).toEqual({ mode: "off", extensionDir: null, managed: true });
+    expect(managedBrowserRelay({ browserRelay: " AUTO " }).mode).toBe("auto");
+    expect(managedBrowserRelay({ browserRelay: "user" }).mode).toBe("user");
+  });
+
+  test("a value it does not know fails CLOSED to off, never on", () => {
+    expect(managedBrowserRelay({ browserRelay: "disabled" }).mode).toBe("off");
+    expect(managedBrowserRelay({ browserRelay: 1 as never }).mode).toBe("user"); // not a string: not a decision
+  });
+
+  test("the extension folder must be absolute; a relative one is ignored", () => {
+    expect(isAbsolute(abs)).toBe(true);
+    expect(managedBrowserRelay({ browserRelayExtensionDir: abs })).toEqual({ mode: "user", extensionDir: abs, managed: true });
+    expect(managedBrowserRelay({ browserRelayExtensionDir: "relay\\extension" }).extensionDir).toBeNull();
+    expect(managedBrowserRelay({ browserRelayExtensionDir: "  " }).managed).toBe(false);
+  });
+
+  test("the registry channel carries both keys, and the policy file overrides them", () => {
+    const reg = [
+      "HKEY_LOCAL_MACHINE\\Software\\Policies\\LucidAgentIDE",
+      "    BrowserRelay    REG_SZ    auto",
+      `    BrowserRelayExtensionDir    REG_SZ    ${abs}`,
+    ].join("\r\n");
+    const parsed = parseRegistryPolicy(reg);
+    expect(parsed?.browserRelay).toBe("auto");
+    expect(parsed?.browserRelayExtensionDir).toBe(abs);
+    expect(managedBrowserRelay(mergeManaged(parsed, { browserRelay: "off" }))).toEqual({ mode: "off", extensionDir: abs, managed: true });
+  });
+});

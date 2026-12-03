@@ -112,8 +112,8 @@ const commitGateExtension: ExtensionFactory = (pi) => {
         const input = event.input;
         const command = input.command;
         if (typeof command !== "string" || !mentionsGit(command)) return undefined;
-        const cwd = typeof input.cwd === "string" && input.cwd.trim() ? input.cwd : process.cwd();
-        ask = `${gateUrl}&cwd=${encodeURIComponent(cwd)}&command=${encodeURIComponent(command)}`;
+        // omp 19's bash takes no `cwd`: a command that changes directory says so in its own text.
+        ask = `${gateUrl}&cwd=${encodeURIComponent(process.cwd())}&command=${encodeURIComponent(command)}`;
         timeoutMs = FETCH_TIMEOUT_MS;
         what = "command";
       }

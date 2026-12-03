@@ -19,7 +19,7 @@
 
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { execFileSync } from "node:child_process";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 import { ATTACH_LIMITS, type AttachPolicyView } from "./attach_kinds.ts"; // P-ATTACH.1 (ADR-0598)
 import { normalizeOrgCatalog, type McpCatalogEntry } from "./renderer/mcp_catalog.ts"; // P-SETUX.1 (ADR-0616): pure, DOM-free
 
@@ -221,6 +221,13 @@ export interface ManagedConfig {
    *  auth?: "oauth"|"token"|"none", docsUrl?, category?, note? }`. Untrusted JSON: managedMcpCatalog
    *  keeps only well-formed https entries. Absent or empty = the community catalog. */
   mcpCatalog?: unknown[];
+  /** The omp Chrome browser relay's native-messaging host (desktop/browser_relay_host.ts): "off" refuses
+   *  installing it, "user" (default) lets the user install it from Settings, "auto" registers it at engine
+   *  start. Read through managedBrowserRelay, which fails closed on a value it does not know. */
+  browserRelay?: string;
+  /** Absolute folder the relay's Chrome extension is installed to, so its path-derived extension id is the
+   *  same on every machine and an admin can allowlist it. Absent or not absolute = omp's per-user folder. */
+  browserRelayExtensionDir?: string;
   /** Reserved/extensible: pinned mcpServers, BI endpoint, etc. */
   [k: string]: unknown;
 }
@@ -461,6 +468,9 @@ export function parseRegistryPolicy(regOutput: string): ManagedConfig | null {
 
   const wsRoots = list("WorkspaceRoots"); if (wsRoots) cfg.workspaceRoots = wsRoots; // ADR-0103 (P-FS.1)
 
+  const brMode = str("BrowserRelay"); if (brMode) cfg.browserRelay = brMode; // the omp Chrome relay host
+  const brDir = str("BrowserRelayExtensionDir"); if (brDir) cfg.browserRelayExtensionDir = brDir;
+
   // ADR-0193 (P-COLLAB.6): embedded-relay governance.
   const collab: ManagedCollabPolicy = { ...(cfg.collab ?? {}) };
   const cServe = bool("CollabAllowServe"); if (cServe !== undefined) collab.allowServe = cServe;
@@ -612,6 +622,30 @@ export function managedSandboxFolders(mc: ManagedConfig | null = managedConfig()
 export function managedWorkspaceRoots(mc: ManagedConfig | null = managedConfig().config): string[] | null {
   const r = mc?.workspaceRoots;
   return Array.isArray(r) && r.length ? r.map(String).filter(Boolean) : null;
+}
+
+// ── The omp Chrome browser relay's native-messaging host (desktop/browser_relay_host.ts) ──────────
+
+export type BrowserRelayMode = "off" | "user" | "auto";
+
+export interface BrowserRelayPolicy {
+  mode: BrowserRelayMode;
+  /** The admin's fixed extension folder, or null for omp's per-user default. */
+  extensionDir: string | null;
+  /** True when the admin set either key (Settings says "Managed by <org>"). */
+  managed: boolean;
+}
+
+/** What the admin decided about the relay host. Unmanaged or `browserRelay` absent = "user". A value that is
+ *  present but not off/user/auto fails CLOSED to "off": the relay lets an agent drive the user's signed-in
+ *  Chrome, so a typo must never switch it on. An extension folder that is not absolute is ignored (a relative
+ *  path would resolve against whatever the engine's cwd is, so its extension id would differ per launch).
+ *  Pure when given `mc`. */
+export function managedBrowserRelay(mc: ManagedConfig | null = managedConfig().config): BrowserRelayPolicy {
+  const raw = typeof mc?.browserRelay === "string" ? mc.browserRelay.trim().toLowerCase() : "";
+  const mode: BrowserRelayMode = raw === "" ? "user" : raw === "off" || raw === "user" || raw === "auto" ? raw : "off";
+  const dir = typeof mc?.browserRelayExtensionDir === "string" ? mc.browserRelayExtensionDir.trim() : "";
+  return { mode, extensionDir: dir && isAbsolute(dir) ? dir : null, managed: raw !== "" || dir !== "" };
 }
 
 // ── ADR-0193 (P-COLLAB.6): embedded-relay governance (pure, tighten-only) ─────────────────────────

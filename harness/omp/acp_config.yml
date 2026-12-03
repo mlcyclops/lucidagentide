@@ -70,3 +70,13 @@ tools:
     # grant dialog, and parks the approved {path,mode} for the loopback endpoint to consume; without an
     # approval the endpoint applies nothing (fail-closed).
     sandbox_grant_dir: prompt
+  # P-OMP.1941 (ADR-0723): omp 19 mounts rarely-used tools as bash commands by default (`tools.commands`), so a
+  # call to one would arrive as a `bash` call under bash's approval, not as its own tool call. Off: every
+  # enabled tool stays a top-level tool call, so each keeps its own approval rule, gate and ACP card.
+  commands: false
+
+# P-OMP.1941 (ADR-0723): omp's auto-QA `report_issue` tool (a top-level tool since omp 19) records tool
+# complaints and, once a user consents, posts them to the omp maintainers' collector. LUCID ships no consent
+# dialog and must not open an egress path the user never chose: off.
+dev:
+  autoqa: false

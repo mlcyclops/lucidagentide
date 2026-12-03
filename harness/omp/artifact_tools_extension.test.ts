@@ -37,6 +37,7 @@ function access(artifacts: Record<string, string>, records: SpillRecord[] = [], 
   return {
     sessionId: "sess-1",
     artifactsDir: null,
+    spillDir: null,
     ledger: l,
     reads,
     async readFull(id) { reads.push(id); const v = store.get(id); if (v === undefined) throw new Error("no such artifact"); return v; },
@@ -47,10 +48,10 @@ const body = (r: { content: { text: string }[] }): string => r.content.map((c) =
 
 describe("executeArtifactTool", () => {
   test("a local artifact: the answer, under a header that says a local tool wrote it", async () => {
-    const r = await executeArtifactTool("artifact_find", { artifact: "artifact://0", pattern: "amber-fox" }, access({ "0": LOG }));
+    const r = await executeArtifactTool("artifact_find", { artifact: "local://0.log", pattern: "amber-fox" }, access({ "0": LOG }));
     expect(r.isError).toBeUndefined();
     expect(body(r)).toBe([
-      "artifact://0: 6,000 lines, " + LOG.length.toLocaleString("en-US") + " characters. Source: a local tool. Trust: not labeled (a local tool wrote it).",
+      "local://0.log: 6,000 lines, " + LOG.length.toLocaleString("en-US") + " characters. Source: a local tool. Trust: not labeled (a local tool wrote it).",
       '1 of 6,000 lines match "amber-fox". Showing matches 1 to 1.',
       "L3000: The special magic number for amber-fox is: 4821.",
     ].join("\n"));
@@ -70,15 +71,15 @@ describe("executeArtifactTool", () => {
     for (const name of PRIM_NAMES) {
       const r = await executeArtifactTool(name, { artifact: "artifact://7", pattern: "x", keys: ["x"], from: 1 }, access({ "0": LOG }));
       expect(r.isError).toBe(true);
-      expect(body(r)).toBe(`${name}: artifact://7 does not exist in this session. Use the handle a tool result names in its note.`);
+      expect(body(r)).toBe(`${name}: local://7.log does not exist in this session. Use the handle a tool result names in its note.`);
     }
   });
-  test("a handle not written as artifact://<n> is refused before anything is read", async () => {
+  test("a handle not written as local://<n>.log or artifact://<n> is refused before anything is read", async () => {
     const a = access({ "0": LOG });
-    for (const bad of ["0", 0, "/tmp/artifacts/0.read.log", "artifact://0:1-5", undefined]) {
+    for (const bad of ["0", 0, "/tmp/artifacts/0.read.log", "artifact://0:1-5", "local://0.log:1-5", "local://0", undefined]) {
       const r = await executeArtifactTool("artifact_find", { artifact: bad, pattern: "x" }, a);
       expect(r.isError).toBe(true);
-      expect(body(r)).toContain('artifact must be written as "artifact://<number>"');
+      expect(body(r)).toContain('artifact must be written as "local://<number>.log"');
     }
     expect(a.reads).toEqual([]);
   });
