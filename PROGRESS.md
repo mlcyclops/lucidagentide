@@ -6813,3 +6813,7 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped (2026-12-03):** `desktop/browser_relay_host.ts` (status, install, host-only registration, start-time repair, `browserRelay` and `browserRelayExtensionDir` policy), `lucid_acp.ts browser-relay native-host` and `--mode rpc` (side-panel sessions run gated), the Settings card and `docs/enterprise/browser-relay.md` for Intune.
 - **stubbed:** none.
 - **next:** confirm on a managed Windows machine with the Intune Chrome policies applied.
+## Release cut: v2.7.2-beta.4 (prerelease): omp 19.4.1, Gemini 4 and the gated Chrome relay host
+- **shipped (2026-12-03):** v2.7.2-beta.4 = 2.7.2-beta.3 plus #731: omp 19.4.1 with Gemini 4 Neon, Carbon and Hydrogen and an Amazon Ergo 1.0 Local Provider preset (ADR-0723), and omp's per-user Chrome relay host shipped gated with its Settings card and Intune guide (ADR-0724); the What's new entry has three cards with screenshots from a QA engine; published as a GitHub prerelease by the beta_release dispatch.
+- **stubbed:** Ergo through Bedrock waits for an omp release that carries it; stable installs do not auto-update to a beta.
+- **next:** owner verification on a managed Windows machine, then promote toward v2.7.2.

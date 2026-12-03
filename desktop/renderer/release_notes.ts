@@ -49,6 +49,37 @@ export interface ReleaseNotes {
 /** Newest first. Add the new APP_VERSION's entry (or a quiet marker) in the same change as the bump. */
 export const RELEASE_NOTES: readonly ReleaseNotes[] = [
   {
+    version: "2.7.2-beta.4",
+    date: "2026-12-03",
+    title: "Gemini 4 models and your own Chrome, safely",
+    highlights: [
+      {
+        id: "gemini-4",
+        kind: "feature",
+        title: "Gemini 4 Neon, Carbon and Hydrogen",
+        body: "Google's Gemini 4 family is in the model picker with prices, a 1M context and cards. With a Gemini key, LUCID opens on Neon. Gemini now signs in with a key or through Google Cloud; the old Gemini CLI sign-in is gone.",
+        image: "assets/whatsnew/v272b4-gemini4.webp",
+        alt: "The model picker filtered to Gemini 4: Argon, Neon, Carbon and Hydrogen, with Neon's card showing its price and 1M context.",
+      },
+      {
+        id: "chrome-relay",
+        kind: "feature",
+        title: "Let the agent use your Chrome",
+        body: "Settings, Connectors, Chrome browser relay installs a per-user Chrome host on a port the system picks, and shows the extension id your admin allows. Chats started from Chrome's side panel pass the same security gate as LUCID.",
+        image: "assets/whatsnew/v272b4-relay.webp",
+        alt: "The Chrome browser relay card: registered and gated, the extension id with Copy, Repair, and the Intune help line.",
+      },
+      {
+        id: "amazon-ergo",
+        kind: "feature",
+        title: "Try Amazon Ergo 1.0",
+        body: "Local Providers has an Amazon Ergo 1.0 preset: add it as its own provider on OpenRouter with your OpenRouter key, with its 1M context and reasoning set for you.",
+        image: "assets/whatsnew/v272b4-ergo.webp",
+        alt: "The Add a local provider form with the Amazon Ergo 1.0 preset chip and its note about OpenRouter.",
+      },
+    ],
+  },
+  {
     version: "2.7.2-beta.3",
     date: "2026-12-02",
     title: "The Knowledge World: your knowledge graph as a place to explore",
