@@ -24,7 +24,7 @@ import { basename, join, resolve } from "node:path";
 import { auditBoxes, MIN_GAP } from "./demo_p_spacing_1.mjs";
 
 const SIZES = [{ name: "wide", width: 1600, height: 1000 }, { name: "narrow", width: 1100, height: 800 }];
-const GATES = "#roleGateSkip, #emailGateSkip, #govGate [data-gov=no], #provChoice [data-prov=later], .coach-card [data-coach-skip], .toast .h button[aria-label=dismiss]";
+const GATES = "#roleGateSkip, #emailGateSkip, #govGate [data-gov=no], #provChoice [data-prov=later], .coach-card [data-coach-skip], .toast .h button[aria-label^=dismiss i]";
 const MARKERS = ["kgw-harp", "Play harmonica", "handGap"];
 /** Every world key with a package in `dir` (world-<key>-<semver>.lplugin.zip). */
 const allKeys = (dir) => [...new Set(readdirSync(dir).map((f) => /^world-(.+)-\d+\.\d+\.\d+\.lplugin\.zip$/.exec(f)?.[1]).filter(Boolean))].sort();

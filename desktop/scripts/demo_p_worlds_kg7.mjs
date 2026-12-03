@@ -22,7 +22,7 @@ import { join, resolve } from "node:path";
 import { auditBoxes, MIN_GAP } from "./demo_p_spacing_1.mjs";
 
 const SIZES = [{ name: "wide", width: 1600, height: 1000 }, { name: "narrow", width: 1100, height: 800 }];
-const GATES = "#roleGateSkip, #emailGateSkip, #govGate [data-gov=no], #provChoice [data-prov=later], .coach-card [data-coach-skip], .toast .h button[aria-label=dismiss]";
+const GATES = "#roleGateSkip, #emailGateSkip, #govGate [data-gov=no], #provChoice [data-prov=later], .coach-card [data-coach-skip], .toast .h button[aria-label^=dismiss i]";
 const MARKERS = ["kgw-fish", "data-music-compose", "kgw-firepit", "Fire pit", "Cut the line"];
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 const assert = (ok, message) => { if (!ok) throw new Error(message); };

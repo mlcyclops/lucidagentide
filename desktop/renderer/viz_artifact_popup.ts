@@ -136,8 +136,10 @@ export function openArtifactPopup(anchor: HTMLElement, a: BuildArtifact, deps: A
   };
   // A game card is too big for the anchored placement (one side of the anchor): below the anchor when it fits,
   // else above, else wherever it fits in the viewport (it may cover the anchor), centered on the anchor across.
+  // Also before Play (an empty stage): the anchored placement capped the card to the room on one side of the
+  // anchor, which scrolled Play and Keep out of the card (they sat over the node panel, unreachable).
   const place = (): void => {
-    if (!stage.isConnected || !stage.childElementCount) { p.reposition(); return; }
+    if (!stage.isConnected) { p.reposition(); return; }
     p.node.style.maxHeight = "";
     const a = anchor.getBoundingClientRect();
     const w = p.node.offsetWidth, h = p.node.offsetHeight, vw = window.innerWidth, vh = window.innerHeight;
@@ -149,6 +151,7 @@ export function openArtifactPopup(anchor: HTMLElement, a: BuildArtifact, deps: A
   const resize = (want: number): void => { artW = want; fit(artW); place(); artW = stage.offsetWidth || artW; };
   fit(artW);
   place();
+  p.setPlacer(place); // a refit after the card grows (the status line, the game frame) keeps this placement
   onWin = () => { fit(artW); place(); };
   window.addEventListener("resize", onWin);
 

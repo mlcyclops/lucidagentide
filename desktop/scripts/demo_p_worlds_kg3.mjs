@@ -22,7 +22,7 @@ import { auditBoxes, MIN_GAP } from "./demo_p_spacing_1.mjs";
 
 const SIZES = [{ name: "wide", width: 1600, height: 1000 }, { name: "narrow", width: 1100, height: 800 }];
 // first-run gates, and a fresh profile's one-time toasts (the personalization nudge lands over the world's mode switch)
-const GATES = "#roleGateSkip, #emailGateSkip, #govGate [data-gov=no], #provChoice [data-prov=later], .coach-card [data-coach-skip], .toast .h button[aria-label=dismiss]";
+const GATES = "#roleGateSkip, #emailGateSkip, #govGate [data-gov=no], #provChoice [data-prov=later], .coach-card [data-coach-skip], .toast .h button[aria-label^=dismiss i]";
 const MARKERS = ["kgwStation", "kgw-guide", "kgw-prompt", "Crafting table", "Ring the bell", "kgw-frame-tabs"];
 const STATIONS = ["craft", "bench", "bell", "frame-1", "frame-2", "frame-3", "digital"];
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
