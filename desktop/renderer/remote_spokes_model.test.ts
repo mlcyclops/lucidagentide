@@ -18,7 +18,7 @@ const NODE = `n_${"1".repeat(32)}`;
 const HUB = `n_${"f".repeat(32)}`;
 const task = (over: Record<string, unknown> = {}) => ({ id: "t_0123456789abcdef", name: "triage", state: "idle", turns: 3, updatedAt: 100, createdAt: 1, origin: HUB, ...over });
 const caps = { maxLanes: 2, liveLanes: 1, freeLanes: 1, busyTasks: 1, models: { default: "azure-openai/gpt-5.1", signedIn: [], local: [] } };
-/** ADR-0508's, ADR-0509's, ADR-0512's and ADR-0692's optional fields as an older hub plugin leaves them: every one unknown. */
+/** ADR-0508's, ADR-0509's, ADR-0512's and ADR-0722's optional fields as an older hub plugin leaves them: every one unknown. */
 const UNKNOWN = {
   latencyMs: null, via: null, region: null, classification: null, certExpires: null, engineVersion: null,
   host: null, lanePolicy: null, lastSeen: null, silentSince: null, alerts: [], deactivated: null, workloads: null,
@@ -406,7 +406,7 @@ describe("display rules", () => {
   });
 });
 
-describe("P-SPOKE.WORKLOADS1 (ADR-0692): a DGX box's own scheduler work on its spoke", () => {
+describe("P-SPOKE.WORKLOADS1 (ADR-0722): a DGX box's own scheduler work on its spoke", () => {
   const AT = Date.UTC(2026, 10, 27, 7, 0);
   const feed = (over: Record<string, unknown> = {}) => ({
     schema: "tl187-spoke-workloads/1", source: "dgx-loader", at: AT, queued: 3, running: 1, secret: "never carried",

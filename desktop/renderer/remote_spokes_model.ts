@@ -14,7 +14,7 @@
 // turn a restart interrupted (`RESUME_TEXT`, sent only on the human's click).
 // ADR-0512 adds the hub's optional `deactivated` mark: a spoke its owner took offline on purpose (shipped, lent,
 // unplugged) reads `deactivated`, in a dim tone, with no alert lines, and is never offered as a target.
-// P-SPOKE.WORKLOADS1 (ADR-0692) adds `capabilities.workloads`: what a DGX box's own scheduler is doing (running and
+// P-SPOKE.WORKLOADS1 (ADR-0722) adds `capabilities.workloads`: what a DGX box's own scheduler is doing (running and
 // staged jobs, model serves paused for a job, its gateway), as the box wrote it in the `tl187-spoke-workloads/1`
 // feed. A spoke with a running job or a paused serve reads `busy`; nothing about it can be driven from the IDE.
 //
@@ -123,7 +123,7 @@ export interface RemoteSpokeView {
   alerts: RemoteAlertView[];
   /** ADR-0512: from the hub; null unless the owner deactivated this spoke (and always null from an older plugin). */
   deactivated: RemoteDeactivatedView | null;
-  /** ADR-0692: the box's own scheduler work from `capabilities.workloads`; null when the spoke sent none, or a feed
+  /** ADR-0722: the box's own scheduler work from `capabilities.workloads`; null when the spoke sent none, or a feed
    *  the IDE cannot read (an older spoke, a box that is not a DGX box, a stale or malformed feed). */
   workloads: RemoteWorkloadsView | null;
   error?: string;
@@ -280,7 +280,7 @@ function mapAlerts(v: unknown): RemoteAlertView[] {
 
 /** The spoke's overall state from its reachability and tasks. Closed and stopped tasks hold no lane. ADR-0509: a
  *  spoke the hub reports silent is `silent` whatever it said last. ADR-0512: a deactivated spoke is `deactivated`
- *  whatever else the row says. ADR-0692: a spoke whose box is busy with its own scheduler work (workloadsBusy) is
+ *  whatever else the row says. ADR-0722: a spoke whose box is busy with its own scheduler work (workloadsBusy) is
  *  `busy` when its tasks would leave it idle; an approval or a failed task still says more. */
 export function spokeState(reachable: boolean | null, tasks: readonly RemoteTaskView[] | null, silentSince: number | null = null, deactivated = false, boxBusy = false): RemoteSpokeState {
   if (deactivated) return "deactivated";
@@ -301,7 +301,7 @@ function mapDeactivated(v: unknown): RemoteDeactivatedView | null {
   return since ? { since, reason: clip(d?.reason, 200) ?? "no reason given" } : null;
 }
 
-// -------------------------------------------------------------------- DGX box workloads (ADR-0692)
+// -------------------------------------------------------------------- DGX box workloads (ADR-0722)
 
 /** The feed a DGX box's agent writes and its spoke forwards as `capabilities.workloads` (add-on spoke, DGX
  *  `dgx/telemetry/agent.py`). Any other schema is not read at all. */
@@ -384,7 +384,7 @@ function mapGate(v: unknown): RemoteGateView | null {
   return mode ? { mode, lastRequestAt: isoMs(g?.lastRequestAt), requestsLastHour: count(g?.requestsLastHour) } : null;
 }
 
-/** ADR-0692: `capabilities.workloads` as the IDE shows it, or null. The whole feed is null unless it names
+/** ADR-0722: `capabilities.workloads` as the IDE shows it, or null. The whole feed is null unless it names
  *  WORKLOADS_SCHEMA and carries its time and both counts; a malformed job or serve is dropped on its own, a
  *  malformed optional fact reads as unknown. Jobs are running first, at most WORKLOAD_JOBS_MAX; serves at most
  *  WORKLOAD_SERVES_MAX. Unknown fields are never carried, and every word is clipped and shown only as text. */
@@ -402,7 +402,7 @@ export function mapWorkloads(raw: unknown): RemoteWorkloadsView | null {
   };
 }
 
-/** ADR-0692: whether the box is busy with its own work: a job running, or a model serve paused for one. A staged
+/** ADR-0722: whether the box is busy with its own work: a job running, or a model serve paused for one. A staged
  *  job alone leaves the box free until it starts. */
 export function workloadsBusy(w: RemoteWorkloadsView | null): boolean {
   return w !== null && (w.running > 0 || w.serves.some((s) => s.paused));
@@ -423,7 +423,7 @@ export function mapSpokeRow(raw: unknown): RemoteSpokeView | null {
   // ADR-0512: likewise optional. A mark without a positive `since` is no mark; a deactivated spoke is never silent.
   const deactivated = mapDeactivated(r.deactivated);
   const silentSince = deactivated ? null : count(r.silentSince) || null;
-  // ADR-0692: likewise optional; only a DGX box's spoke sends it. A deactivated spoke's last feed is stale news.
+  // ADR-0722: likewise optional; only a DGX box's spoke sends it. A deactivated spoke's last feed is stale news.
   const workloads = deactivated ? null : mapWorkloads(caps?.workloads);
   const view: RemoteSpokeView = {
     node: r.node,
@@ -596,14 +596,14 @@ export function lanePolicyLabel(p: RemoteLanePolicyView): string {
   return `up to ${p.max} ${p.max === 1 ? "agent" : "agents"}, limited by ${LANE_LIMIT_LABEL[p.limitedBy]}${p.why ? `: ${p.why}` : ""}`;
 }
 
-/** ADR-0692: a DGX schedule time in US Eastern (EST or EDT), as the DGX app shows it: "Nov 27, 3:00 AM EST". */
+/** ADR-0722: a DGX schedule time in US Eastern (EST or EDT), as the DGX app shows it: "Nov 27, 3:00 AM EST". */
 export function easternLabel(ms: number): string {
   return new Date(ms).toLocaleString("en-US", {
     timeZone: "America/New_York", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", hour12: true, timeZoneName: "short",
   }).replace(/[\u00a0\u202f]/g, " ");
 }
 
-/** ADR-0692: the box's own work in one line, for the orbit card and the Remote spokes row:
+/** ADR-0722: the box's own work in one line, for the orbit card and the Remote spokes row:
  *  "DGX: 1 running \u00b7 3 staged \u00b7 model paused". A gateway that is not serving says so unless a paused serve
  *  already does; a feed older than WORKLOADS_STALE_MS says when it was written. */
 export function workloadsLabel(w: RemoteWorkloadsView, now: number): string {
@@ -621,7 +621,7 @@ export function workloadsLabel(w: RemoteWorkloadsView, now: number): string {
 
 const TRIGGER_LABEL: Readonly<Record<RemoteWorkloadTrigger, string>> = { asap: "as soon as possible", at: "at a set time", low_volume: "when traffic is low" };
 
-/** ADR-0692: the box's work line by line, for a tooltip: each listed job (label, running or staged, when it starts
+/** ADR-0722: the box's work line by line, for a tooltip: each listed job (label, running or staged, when it starts
  *  and must finish, in US Eastern), how many more the box did not list, each paused serve and the gateway. */
 export function workloadsDetail(w: RemoteWorkloadsView): string[] {
   const lines = w.jobs.map((j) => {

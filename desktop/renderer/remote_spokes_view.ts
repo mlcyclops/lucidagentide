@@ -163,7 +163,7 @@ function paint(): void {
 }
 
 /** One spoke as a row. The node id is NODE_RE-checked by the model; every spoke-written word goes through esc().
- *  ADR-0692: a DGX box's spoke adds its own work as one line, and the tip lists the jobs and paused serves. */
+ *  ADR-0722: a DGX box's spoke adds its own work as one line, and the tip lists the jobs and paused serves. */
 function rowHtml(s: RemoteSpokeView, now: number): string {
   const on = detail?.kind === "spoke" && detail.node === s.node;
   const work = s.workloads ? workloadsLabel(s.workloads, now) : "";

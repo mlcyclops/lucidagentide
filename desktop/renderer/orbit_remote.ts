@@ -31,7 +31,7 @@
 // P-RS-SESSION.1 (ADR-0573): the per-spoke panel opens on a Session (the busiest task's, or the task row clicked) and
 // each Fleet lane card shows its task's session too, kept live by remote_session.ts like a local lane's output.
 //
-// P-SPOKE.WORKLOADS1 (ADR-0692): a DGX box's spoke card carries one more line, the box's own scheduler work
+// P-SPOKE.WORKLOADS1 (ADR-0722): a DGX box's spoke card carries one more line, the box's own scheduler work
 // (workloadsLabel), and its tooltip lists the jobs and paused serves (workloadsDetail). Text only, like every line.
 //
 // Untrusted text rule: everything a spoke wrote reaches the DOM through textContent or esc(), never as markup.
@@ -230,7 +230,7 @@ function paintRemoteNode(card: HTMLElement, s: RemoteSpokeView): void {
     setText(card, ".orbit-alert", alert?.text ?? "");
     line.dataset.kind = alert?.kind ?? "";
   }
-  // ADR-0692: the DGX box's own work, only when its spoke sent a feed the model could read.
+  // ADR-0722: the DGX box's own work, only when its spoke sent a feed the model could read.
   const dgxLine = s.workloads ? workloadsLabel(s.workloads, now) : "";
   const work = card.querySelector<HTMLElement>(".orbit-work");
   if (work) {
