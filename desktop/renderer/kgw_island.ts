@@ -26,12 +26,17 @@ export interface KgwIsland {
   group: THREE.Group;
   update(tSec: number, dt: number, motion: boolean): void;
   setTrees(trees: readonly { base: Vec3; crown: number }[]): void;
+  /** P-WORLDS.KG17 (ADR-0732): the time of day: `day` 0 the night (as built), 1 the day; the sky gradient the sea
+   *  mirrors, and the scene's fog (the mountains' haze leans toward the horizon from it). */
+  setSky(s: { day: number; horizon: THREE.Color; zenith: THREE.Color; fog: THREE.Color; fogDensity: number }): void;
   dispose(): void;
 }
 
 const TAU = Math.PI * 2;
 const MAX_CROWNS = 9;
 const OCEAN_R = 400;
+/** kgw_scene's night sky gradient (horizon band, zenith), the sea's mirror until setSky gives the day's. */
+const NIGHT_SKY_H = new THREE.Color(0.045, 0.066, 0.12), NIGHT_SKY_Z = new THREE.Color(0.003, 0.006, 0.02);
 /** The house's middle (kgw_scene's HOUSE centre): sand round it, the hills kept flat near it. */
 const HOUSE_X = (CABIN_WING_X + 0.35 - 3.9) / 2, HOUSE_Z = 1.05;
 
@@ -193,9 +198,11 @@ varying vec3 vW;
 #include <logdepthbuf_pars_fragment>
 ${NOISE_GLSL}
 ${SHORE_GLSL}
-// kgw_scene's sky: its horizon band and zenith
-const vec3 KGW_SKY_H = vec3(0.045, 0.066, 0.12);
-const vec3 KGW_SKY_Z = vec3(0.003, 0.006, 0.02);
+// kgw_scene's sky: its horizon band and zenith (P-WORLDS.KG17: the night's, or the day's; setSky)
+uniform vec3 uSkyH;
+uniform vec3 uSkyZ;
+#define KGW_SKY_H uSkyH
+#define KGW_SKY_Z uSkyZ
 
 // 1 while a wave is resolved, 0 once it nears Nyquist (cycles per pixel)
 float kgwLod(float cyclesPerPx) { return 1.0 - smoothstep(0.1, 0.4, cyclesPerPx); }
@@ -326,6 +333,7 @@ function oceanMaterial(tier: PerfTier, moonDir: THREE.Vector3, moonColor: THREE.
       {
         uTime: { value: 0 }, uFoamTime: { value: 0 }, uMoonDir: { value: moonDir.clone().normalize() }, uMoonColor: { value: moonColor.clone() },
         uIslets: { value: [...islets] },
+        uSkyH: { value: NIGHT_SKY_H.clone() }, uSkyZ: { value: NIGHT_SKY_Z.clone() },
       },
     ]),
   });
@@ -510,6 +518,7 @@ uniform vec3 uMoonDir;
 uniform vec3 uMoonColor;
 uniform vec3 uHaze;
 uniform float uFogDensity;
+uniform float uDay; // P-WORLDS.KG17: 0 the night as built, 1 the day (a sky-lit range, thin mist)
 uniform vec4 uFall; // the waterfall: x, the z its face starts at, the y it ends and starts
 varying vec3 vW;
 varying vec3 vN;
@@ -535,6 +544,11 @@ void main() {
   vec3 amb = mix(vec3(0.02, 0.025, 0.03), vec3(0.11, 0.14, 0.24), hemi);
   float wrap = max(dot(N, L) * 0.5 + 0.5, 0.0);
   vec3 col = alb * (amb + uMoonColor * wrap * wrap * 0.5);
+  if (uDay > 0.5) {
+    // by day: the jungle greener and lighter, lit by the sky and the sun's wrap
+    vec3 dayAlb = alb * vec3(2.4, 2.8, 2.2);
+    col = dayAlb * (mix(vec3(0.2, 0.22, 0.2), vec3(0.62, 0.72, 0.9), hemi) + uMoonColor * wrap * wrap * 1.6);
+  }
   // moonlit rims along the ridges
   float rim = pow(1.0 - max(dot(N, V), 0.0), 3.0) * smoothstep(-0.25, 0.45, dot(N, L));
   col += uMoonColor * rim * (0.05 + 0.1 * crown);
@@ -551,7 +565,8 @@ void main() {
   // mist lying at the feet of the range, drifting
   float mistN = kgwFbm(vW.xz * 0.018 + vec2(uTime * 0.008, uTime * 0.003), 3);
   float mist = (1.0 - smoothstep(1.5, 16.0 + mistN * 10.0, vW.y)) * (0.45 + 0.55 * mistN);
-  col = mix(col, vec3(0.075, 0.09, 0.13), clamp(mist * 0.85 + plume * 0.5, 0.0, 1.0));
+  if (uDay > 0.5) col = mix(col, uHaze * 1.05, clamp(mist * 0.3 + plume * 0.4, 0.0, 1.0));
+  else col = mix(col, vec3(0.075, 0.09, 0.13), clamp(mist * 0.85 + plume * 0.5, 0.0, 1.0));
   // haze toward the horizon (lighter than the scene's fog, so the ridges stand in layers against the sky)
   float haze = 1.0 - exp(-pow(dist * uFogDensity * 0.55, 2.0));
   col = mix(col, uHaze, haze);
@@ -745,6 +760,7 @@ export function createIsland(o: { tier: PerfTier; motion: boolean; moonDir: THRE
       uMoonColor: { value: o.moonColor.clone() },
       uHaze: { value: o.fogColor.clone().lerp(new THREE.Color(0.045, 0.066, 0.12), 0.55) },
       uFogDensity: { value: 0.0105 },
+      uDay: { value: 0 },
       uFall: { value: (() => { const [px, pz] = peakAt(PEAKS[0]!); return new THREE.Vector4(px - 7, pz + 10, 4, 30); })() },
     },
   });
@@ -817,6 +833,14 @@ export function createIsland(o: { tier: PerfTier; motion: boolean; moonDir: THRE
         jungle?.setMatrixAt(i, inGrove ? hidden : sp.m);
       });
       jungle.instanceMatrix.needsUpdate = true;
+    },
+    setSky(s): void {
+      (uOcean.uSkyH!.value as THREE.Color).copy(s.horizon);
+      (uOcean.uSkyZ!.value as THREE.Color).copy(s.zenith);
+      const mu = mountMat.uniforms;
+      mu.uDay!.value = s.day;
+      (mu.uHaze!.value as THREE.Color).copy(s.fog).lerp(s.horizon, 0.55); // the night's: as created above
+      mu.uFogDensity!.value = s.fogDensity;
     },
     dispose(): void {
       if (disposed) return;

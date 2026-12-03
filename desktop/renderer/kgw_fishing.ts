@@ -120,6 +120,10 @@ export interface KgwFishing {
   /** Step the trip (call every frame while open, with seconds since the last frame). */
   tick(dt: number): void;
   probe(): KgwFishingProbe;
+  /** P-WORLDS.KG20 (ADR-0735), the sample grove's probe only (the tour's capture): land a fish of this place now
+   *  through the same path a won fight takes (the catch card, the lift or a monster surfacing, onCatch). False when
+   *  fishing is closed, the species is not of this place or the weight is not positive. */
+  forceLand(speciesId: string, lb: number): boolean;
 }
 
 const PLACE: Readonly<Record<FishStyle, string>> = { florida: "Cypress lake", ozarks: "Spring hollow", island: "The reef" };
@@ -1228,6 +1232,16 @@ export function createFishing(d: KgwFishingDeps): KgwFishing {
         work: s.work,
         kept: keptChoice,
       };
+    },
+    forceLand(speciesId, lb) {
+      const f = [...SPECIES[s.style], ...MONSTERS[s.style]].find((x) => x.id === speciesId);
+      if (!ui || !f || !(lb > 0)) return false;
+      charging = null;
+      reelKey = reelPointer = false;
+      s = { ...s, phase: "landed", t: 0, species: f, lb, predator: null, loss: null, ev: [] };
+      land();
+      render();
+      return true;
     },
   };
 }

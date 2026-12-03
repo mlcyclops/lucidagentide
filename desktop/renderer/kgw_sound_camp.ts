@@ -185,3 +185,20 @@ export function playFind(rarity: KgwRarity): void {
   }
   if (rarity === "legendary") noise(a, t + n * 0.085, 0.8, { type: "highpass", f0: 5000, level: 0.05, attack: 0.2 });
 }
+
+/** P-WORLDS.KG18 (ADR-0733): the roast left on the spit calls (soft, never startling): "perfect" a warm rising two-note
+ *  chime, "burning" two low pips over a short hiss of fat. */
+export function playRoastCue(kind: "perfect" | "burning"): void {
+  const a = soundContext();
+  if (!a) return;
+  const t = a.ctx.currentTime;
+  if (kind === "perfect") {
+    glide(a, t, "sine", 659.25, 661, 0.55, 0.07);
+    glide(a, t + 0.16, "sine", 987.77, 990, 0.8, 0.07);
+    glide(a, t + 0.16, "triangle", 1975.5, 1975.5, 0.35, 0.015);
+    return;
+  }
+  glide(a, t, "triangle", 330, 300, 0.16, 0.08);
+  glide(a, t + 0.22, "triangle", 330, 290, 0.2, 0.08);
+  noise(a, t, 0.5, { type: "bandpass", f0: 3500, q: 0.8, level: 0.035, attack: 0.05 });
+}

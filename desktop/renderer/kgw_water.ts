@@ -21,7 +21,13 @@ import { NOISE_GLSL } from "./kgw_noise.ts";
 import type { KgwLake } from "./kgw_parts.ts";
 import type { PerfTier } from "./perf_tier.ts";
 
-export interface LakeWater { readonly mesh: THREE.Mesh; update(tSec: number, motion: boolean): void; dispose(): void }
+export interface LakeWater {
+  readonly mesh: THREE.Mesh;
+  update(tSec: number, motion: boolean): void;
+  /** P-WORLDS.KG17 (ADR-0732): the scene's fog changed with the time of day (the night's is the default). */
+  setFog(color: THREE.Color, density: number): void;
+  dispose(): void;
+}
 
 const FOG_COLOR = "#0b1630";
 const FOG_DENSITY = 0.0105;
@@ -323,6 +329,8 @@ export function createLakeWater(o: {
   const uMoonColor = need<THREE.Color>(live, "uMoonColor");
   const uSkyHorizon = need<THREE.Color>(live, "uSkyHorizon");
   const uSkyZenith = need<THREE.Color>(live, "uSkyZenith");
+  const uFogColor = need<THREE.Color>(live, "uFogColor");
+  const uFogDensity = need<number>(live, "uFogDensity");
 
   let time = 0;
   let last = Number.NaN;
@@ -339,6 +347,10 @@ export function createLakeWater(o: {
       uMoonColor.value.copy(o.moonColor);
       uSkyHorizon.value.copy(o.skyHorizon);
       uSkyZenith.value.copy(o.skyZenith);
+    },
+    setFog(color: THREE.Color, density: number): void {
+      uFogColor.value.copy(color);
+      uFogDensity.value = density;
     },
     dispose(): void {
       if (disposed) return;

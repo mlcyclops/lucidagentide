@@ -70,6 +70,8 @@ export interface KgwCabin extends KgwPart {
   rings(): number;
   /** The idea loom's glowing threads take the user's hue (a CSS color). */
   setHue(hue: string): void;
+  /** P-WORLDS.KG17 (ADR-0732): by day the windows show only a faint warm room behind the glass; by night they glow. */
+  setDaylight(day: boolean): void;
 }
 
 export interface KgwCabinOptions { style: KgwCabinStyle; tier: PerfTier }

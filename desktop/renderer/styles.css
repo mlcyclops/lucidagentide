@@ -11216,6 +11216,51 @@ textarea.kgw-harp-in{resize:vertical;min-height:44px;font-family:var(--mono);fon
   .kgw-cook,.kgw-cook-flare{animation:none}
 }
 
+/* P-WORLDS.KG18 (ADR-0733): the roast left on the spit (kgw_roast_hud.ts). Near the fire a label floats over the spit
+   (the stage and the percent on one line, a doneness bar, "Press E to check it"); anywhere else a compact chip sits at
+   the stage's top right. Stage colors match the cook panel's grade word; both pulse a few times on a nudge. */
+.kgw-roast-tag{position:absolute;left:0;top:0;z-index:3;display:flex;flex-direction:column;align-items:center;gap:4px;min-width:112px;max-width:220px;
+  box-sizing:border-box;padding:5px 10px 6px;border-radius:10px;border:1px solid rgb(var(--amber-rgb) / .45);background:rgb(10 20 40 / .84);
+  color:var(--txt);font:inherit;font-size:12px;line-height:1.3;cursor:pointer;box-shadow:0 6px 18px rgb(0 0 0 / .35);backdrop-filter:blur(6px);
+  transition:opacity 160ms linear,border-color 160ms var(--ease-out)}
+.kgw-roast-tag::after{content:"";position:absolute;left:50%;bottom:-6px;translate:-50% 0;border:6px solid transparent;border-top-color:rgb(var(--amber-rgb) / .45);border-bottom:0}
+.kgw-roast-tag[hidden],.kgw-roast-chip[hidden],.kgw-roast-k[hidden]{display:none}
+.kgw-roast-tag:hover{border-color:rgb(var(--amber-rgb) / .85)}
+.kgw-roast-tag:focus-visible,.kgw-roast-chip:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.kgw-roast-t{display:block;max-width:100%;font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.kgw-roast-bar{position:relative;display:block;width:100%;min-width:92px;height:6px;border-radius:999px;overflow:hidden;background:rgb(255 255 255 / .14)}
+.kgw-roast-fill{position:absolute;inset:0;border-radius:inherit;transform-origin:left center;transform:scaleX(0);background:#e9a0a0;transition:transform 300ms linear}
+.kgw-roast-k{display:block;max-width:100%;font-size:10.5px;font-weight:600;color:var(--txt-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.kgw-roast-chip{position:absolute;right:14px;top:14px;z-index:4;display:flex;align-items:center;gap:8px;max-width:min(240px,calc(100% - 28px));
+  box-sizing:border-box;padding:6px 12px 7px 10px;border-radius:999px;border:1px solid rgb(var(--amber-rgb) / .45);overflow:hidden;
+  background:color-mix(in srgb,var(--bg-1) 88%,transparent);color:var(--txt);font:inherit;font-size:12px;font-weight:700;cursor:pointer;
+  box-shadow:0 8px 22px rgb(0 0 0 / .35);backdrop-filter:blur(8px);animation:rise 220ms var(--ease-out)}
+.kgw-roast-chip:hover{border-color:rgb(var(--amber-rgb) / .85)}
+.kgw-roast-chip span{min-width:0;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.kgw-roast-mark{flex:none;width:10px;height:12px;border-radius:50% 50% 45% 45% / 60% 60% 40% 40%;
+  background:radial-gradient(circle at 50% 75%,#ffe08a 0 25%,#ff9a2e 45%,#d8452a 75%);box-shadow:0 0 6px rgb(255 140 40 / .55)}
+.kgw-roast-chip[data-lit="false"] .kgw-roast-mark{filter:grayscale(1);opacity:.55;box-shadow:none}
+.kgw-roast-cbar{position:absolute;left:14px;right:14px;bottom:3px;height:2px;border-radius:999px;transform-origin:left center;transform:scaleX(0);
+  background:#e9a0a0;opacity:.85;transition:transform 300ms linear}
+.kgw-roast-tag[data-stage="raw"] .kgw-roast-t{color:#e9a0a0}
+.kgw-roast-tag[data-stage="rare"] .kgw-roast-t{color:#e8b98a}
+.kgw-roast-tag[data-stage="rare"] .kgw-roast-fill,.kgw-roast-chip[data-stage="rare"] .kgw-roast-cbar{background:#e8b98a}
+.kgw-roast-tag[data-stage="done"] .kgw-roast-t{color:var(--green-txt,var(--green))}
+.kgw-roast-tag[data-stage="done"] .kgw-roast-fill,.kgw-roast-chip[data-stage="done"] .kgw-roast-cbar{background:var(--green)}
+.kgw-roast-tag[data-stage="perfect"] .kgw-roast-t{color:var(--amber-txt,var(--amber));text-shadow:0 0 10px rgb(var(--amber-rgb) / .45)}
+.kgw-roast-tag[data-stage="perfect"] .kgw-roast-fill,.kgw-roast-chip[data-stage="perfect"] .kgw-roast-cbar{background:var(--amber)}
+.kgw-roast-tag[data-stage="perfect"],.kgw-roast-chip[data-stage="perfect"]{border-color:rgb(var(--amber-rgb) / .85)}
+.kgw-roast-tag[data-stage="burning"] .kgw-roast-t,.kgw-roast-tag[data-stage="charred"] .kgw-roast-t{color:var(--red-txt,var(--red))}
+.kgw-roast-tag[data-stage="burning"] .kgw-roast-fill,.kgw-roast-chip[data-stage="burning"] .kgw-roast-cbar{background:var(--red)}
+.kgw-roast-tag[data-stage="charred"] .kgw-roast-fill,.kgw-roast-chip[data-stage="charred"] .kgw-roast-cbar{background:#7a2c1c}
+.kgw-roast-tag[data-stage="burning"],.kgw-roast-chip[data-stage="burning"]{border-color:rgb(var(--red-rgb) / .75)}
+.kgw-roast-tag.nudge,.kgw-roast-chip.nudge{animation:kgw-roast-pulse 900ms ease-in-out 4}
+@keyframes kgw-roast-pulse{0%,100%{box-shadow:0 6px 18px rgb(0 0 0 / .35)}50%{box-shadow:0 0 0 4px rgb(var(--amber-rgb) / .35),0 6px 18px rgb(0 0 0 / .35)}}
+@media (prefers-reduced-motion:reduce){
+  .kgw-roast-chip,.kgw-roast-tag.nudge,.kgw-roast-chip.nudge{animation:none}
+  .kgw-roast-fill,.kgw-roast-cbar{transition:none}
+}
+
 /* P-WORLDS.KG16 (ADR-0721): bow hunting's HUD (kgw_hunt.ts). The panel sits at the bottom center like the fishing panel
    (the same glass, cue tones and meter); the bag card at the top center like the catch card; the reticle follows the
    pointer over the world (the system cursor hides over the canvas while hunting) and tightens with --g as the bow draws,
@@ -11389,3 +11434,84 @@ textarea.kgw-harp-in{resize:vertical;min-height:44px;font-family:var(--mono);fon
 .brh-k{flex:none;font-size:11.5px;color:var(--txt-3)}
 .brh-id{flex:1;min-width:0;font-family:var(--mono);font-size:11.5px;color:var(--accent-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;user-select:all}
 .brh-actions{margin-bottom:10px}
+
+/* P-WORLDS.KG20 (ADR-0735): the Knowledge World's picture tour (kgw_tour.ts). The Tour button's New dot; the slideshow
+   over the whole stage: a header (title, All | What's new, the count, Close), the picture between Previous and Next
+   with its caption under it (tag, title, release, one line), a row of dots and the filmstrip. Every label is one line
+   and ellipsizes (AGENTS.md 11). A missing picture shows a quiet placeholder. The capture's shot modes hide HUD text. */
+.kgw-tour-btn{position:relative}
+.kgw-tour-new{position:absolute;top:2px;right:2px;width:7px;height:7px;border-radius:50%;background:var(--amber);pointer-events:none;
+  box-shadow:0 0 0 2px var(--bg-1),0 0 6px rgb(var(--amber-rgb) / .7)}
+.kgw-tour-new[hidden]{display:none}
+.kgw-tour{position:absolute;inset:0;z-index:11;display:flex;flex-direction:column;gap:10px;box-sizing:border-box;padding:12px 16px 10px;
+  background:rgb(6 12 26 / .95);color:var(--txt);outline:none;animation:kgw-tour-fade 180ms var(--ease-out)}
+.kgw-tour-h{flex:none;display:flex;align-items:center;gap:10px;min-width:0}
+.kgw-tour-title{flex:1 1 auto;min-width:0;font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.kgw-tour-filter{flex:none;display:inline-flex;align-items:center;gap:2px;padding:2px;border-radius:999px;background:var(--bg-2);border:1px solid var(--line)}
+.kgw-tour-filter[hidden]{display:none}
+.kgw-tour-chip{appearance:none;border:0;margin:0;padding:3px 12px;border-radius:999px;background:transparent;color:var(--txt-3);font:inherit;font-size:12px;
+  font-weight:600;line-height:1.5;white-space:nowrap;cursor:pointer;transition:background-color 120ms var(--ease-out),color 120ms var(--ease-out)}
+.kgw-tour-chip:hover{color:var(--txt)}
+.kgw-tour-chip[aria-pressed="true"]{background:rgb(var(--amber-rgb) / .2);color:var(--txt);box-shadow:inset 0 0 0 1px rgb(var(--amber-rgb) / .55)}
+.kgw-tour-count{flex:none;font-size:12px;font-variant-numeric:tabular-nums;color:var(--txt-3);white-space:nowrap}
+.kgw-tour-main{flex:1 1 auto;min-height:0;display:flex;align-items:center;gap:12px}
+.kgw-tour-nav{flex:none;display:grid;place-items:center;width:44px;height:44px;padding:0;border-radius:50%;border:1px solid var(--line);
+  background:color-mix(in srgb,var(--bg-1) 80%,transparent);color:var(--txt);cursor:pointer;transition:border-color 120ms var(--ease-out),opacity 120ms linear}
+.kgw-tour-nav:hover:not(:disabled){border-color:rgb(var(--amber-rgb) / .7)}
+.kgw-tour-nav:disabled{opacity:.3;cursor:default}
+.kgw-tour-prev svg{transform:scaleX(-1)}
+.kgw-tour-fig{flex:1 1 auto;min-width:0;height:100%;margin:0;display:flex;flex-direction:column;gap:8px}
+.kgw-tour-frame{position:relative;flex:1 1 auto;min-height:0;border-radius:12px;overflow:hidden;border:1px solid rgb(255 255 255 / .08);
+  background:radial-gradient(ellipse at 50% 60%,rgb(var(--accent-rgb) / .1),transparent 70%),#0b1630}
+.kgw-tour-img{position:absolute;inset:0;display:block;width:100%;height:100%;object-fit:contain}
+.kgw-tour-img[hidden]{display:none}
+.kgw-tour-ph{position:absolute;inset:0;display:grid;place-items:center;align-content:center;gap:6px;padding:16px;color:var(--txt-3);text-align:center}
+.kgw-tour-ph[hidden]{display:none}
+.kgw-tour-ph svg{opacity:.45}
+.kgw-tour-ph-t{display:block;max-width:100%;font-size:15px;color:var(--txt-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.kgw-tour-ph-k{display:block;max-width:100%;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.kgw-tour-cap{flex:none;display:flex;flex-direction:column;gap:3px;min-width:0}
+.kgw-tour-capline{display:flex;align-items:center;gap:8px;min-width:0}
+.kgw-tour-tag{flex:none;padding:1px 8px;border-radius:999px;font-size:10px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;white-space:nowrap;
+  color:#06170c;background:#9ff0b4}
+.kgw-tour-tag[data-tag="Catch"],.kgw-tour-thumb[data-tag="Catch"] .kgw-tour-tpic{--tag:#6ad7ff}
+.kgw-tour-tag[data-tag="Camp"],.kgw-tour-thumb[data-tag="Camp"] .kgw-tour-tpic{--tag:#ffc94a}
+.kgw-tour-tag[data-tag="Explore"],.kgw-tour-thumb[data-tag="Explore"] .kgw-tour-tpic{--tag:#9ff0b4}
+.kgw-tour-tag[data-tag="Avatars"],.kgw-tour-thumb[data-tag="Avatars"] .kgw-tour-tpic{--tag:#c8a8ff}
+.kgw-tour-tag[data-tag="New"],.kgw-tour-thumb[data-tag="New"] .kgw-tour-tpic{--tag:#ff9ec4}
+.kgw-tour-tag[data-tag]{background:var(--tag)}
+.kgw-tour-st{flex:0 1 auto;min-width:0;font-size:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.kgw-tour-ver{flex:none;font-size:11.5px;font-weight:600;color:var(--amber-txt,var(--amber));white-space:nowrap}
+.kgw-tour-line{display:block;margin:0;font-size:13px;line-height:1.45;color:var(--txt-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.kgw-tour-pips{flex:none;display:flex;justify-content:center;flex-wrap:wrap;gap:2px;min-width:0}
+.kgw-tour-pip{appearance:none;display:grid;place-items:center;width:18px;height:18px;padding:0;margin:0;border:0;border-radius:50%;background:transparent;cursor:pointer}
+.kgw-tour-pip::before{content:"";width:7px;height:7px;border-radius:50%;background:rgb(255 255 255 / .28);transition:background-color 120ms linear,transform 120ms var(--ease-out)}
+.kgw-tour-pip:hover::before{background:rgb(255 255 255 / .6)}
+.kgw-tour-pip.on::before{background:var(--amber);transform:scale(1.3);box-shadow:0 0 6px rgb(var(--amber-rgb) / .7)}
+.kgw-tour-strip{position:relative;flex:none;display:flex;gap:8px;min-width:0;overflow-x:auto;overflow-y:hidden;padding:3px 3px 6px;scrollbar-width:thin}
+.kgw-tour-thumb{flex:none;display:block;width:136px;padding:0;margin:0;border:1px solid var(--line);border-radius:10px;overflow:hidden;background:var(--bg-2);
+  color:var(--txt-2);font:inherit;text-align:left;cursor:pointer;transition:border-color 120ms var(--ease-out)}
+.kgw-tour-thumb:hover{border-color:rgb(var(--amber-rgb) / .55)}
+.kgw-tour-thumb.on{border-color:rgb(var(--amber-rgb) / .9);color:var(--txt);box-shadow:0 0 0 2px rgb(var(--amber-rgb) / .3)}
+.kgw-tour-tpic{display:block;width:100%;aspect-ratio:16 / 9;background:linear-gradient(135deg,color-mix(in srgb,var(--tag,#6ad7ff) 30%,#0b1630),#0b1630)}
+.kgw-tour-tpic img{display:block;width:100%;height:100%;object-fit:cover}
+.kgw-tour-tpic img[hidden]{display:none}
+.kgw-tour-tname{display:block;padding:4px 8px 5px;font-size:11.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.kgw-tour :is(.kgw-tour-chip,.kgw-tour-nav,.kgw-tour-pip,.kgw-tour-thumb):focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.kgw-tour-fig.kgw-tour-in .kgw-tour-frame{animation:kgw-tour-in 240ms var(--ease-out)}
+.kgw-tour-fig.kgw-tour-back .kgw-tour-frame{animation:kgw-tour-back 240ms var(--ease-out)}
+@keyframes kgw-tour-fade{from{opacity:0}to{opacity:1}}
+@keyframes kgw-tour-in{from{opacity:0;transform:translateX(28px)}to{opacity:1;transform:none}}
+@keyframes kgw-tour-back{from{opacity:0;transform:translateX(-28px)}to{opacity:1;transform:none}}
+@media (max-width:900px){
+  .kgw-tour{padding:10px 10px 8px;gap:8px}
+  .kgw-tour-nav{width:36px;height:36px}
+  .kgw-tour-thumb{width:112px}
+}
+@media (prefers-reduced-motion:reduce){
+  .kgw-tour,.kgw-tour-fig.kgw-tour-in .kgw-tour-frame,.kgw-tour-fig.kgw-tour-back .kgw-tour-frame{animation:none}
+  .kgw-tour-chip,.kgw-tour-nav,.kgw-tour-thumb,.kgw-tour-pip::before{transition:none}
+}
+/* the tour's capture (capture_kgw_tour.mjs, sample grove only): HUD text out of the picture */
+.kgw-view[data-kgw-shot="hint"] .kgw-hint,
+.kgw-view[data-kgw-shot="clean"] :is(.kgw-hint,.kgw-prompt,.kgw-fish,.kgw-fish-card,.kgw-roast-chip,.kgw-tip,.kgw-points-toasts){visibility:hidden}

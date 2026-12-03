@@ -17,6 +17,7 @@
 //   groom-done     20
 //   groom-accepted 5 per accepted find, at most 100 per award
 //   harmonica      P-WORLDS.KG12 (ADR-0717): 40 for a song's first mastery, 10 for a later run at acc >= 0.9, else 0
+//   sasquatch-friend P-WORLDS.KG19 (ADR-0734): 150, a meal shared with the Sasquatch at the fire (keyed once)
 // award() is idempotent by key: a key already in `seen` adds nothing. `seen` keeps the newest SEEN_MAX keys and `log`
 // the newest LOG_MAX awards, both newest last. Points never go down, so a reached tier stays reached and perks are
 // cumulative (a tier keeps every lower tier's perks). A tier's reward is claimed once (claimed ids in TIERS order); the
@@ -39,7 +40,9 @@ export type PointsEvent =
   | { kind: "find"; rarity: KgwRarity }
   | { kind: "hunt"; rarity: KgwRarity; first: boolean }
   // an Advanced fishing catch's bonus over its catch points (a perfect hook set adds to it)
-  | { kind: "catch-pro"; rarity: KgwRarity; perfect: boolean };
+  | { kind: "catch-pro"; rarity: KgwRarity; perfect: boolean }
+  // P-WORLDS.KG19 (ADR-0734): the Sasquatch shared a meal at the fire as a friend (the caller keys it once)
+  | { kind: "sasquatch-friend" };
 export type TierId = "deckhand" | "angler" | "guide" | "captain" | "legend" | "leviathan-master";
 export type PerkId = "pack-plus-one" | "bite-sense" | "climb-sense" | "deep-groom" | "leviathan-pair";
 export type TierReward = { kind: "lure"; design: LureDesign; count: number } | { kind: "rod"; design: RodDesign };
@@ -148,6 +151,7 @@ export function pointsFor(e: PointsEvent): { pts: number; label: string } {
       const half = Math.round((CATCH_PTS[e.rarity] ?? 0) / 2);
       return { pts: half + (e.perfect ? 5 : 0), label: e.perfect ? "Advanced catch, a perfect hook set" : "Advanced catch" };
     }
+    case "sasquatch-friend": return { pts: 150, label: "A meal shared with the Sasquatch" };
     default: return { pts: 0, label: "" };
   }
 }
