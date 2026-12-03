@@ -28,6 +28,12 @@ const RAW: Record<string, string> = {
   // knowledge graph (nodes + edges)
   graph: P("M8 8 17 7.5") + P("M8 8 10.5 17.5") + P("M17 7.5 16 16") + P("M10.5 17.5 16 16")
     + "<circle cx='8' cy='8' r='2.4' fill='currentColor' stroke='none'/><circle cx='17' cy='7.5' r='2' fill='currentColor' stroke='none'/><circle cx='10.5' cy='17.5' r='2.4' fill='currentColor' stroke='none'/><circle cx='16' cy='16' r='2' fill='currentColor' stroke='none'/>",
+  // P-WORLDS.KG1 (ADR-0705): the Knowledge World. A banyan (a wide crown on braided trunks with a hanging prop root),
+  // the cabin (a gabled house with a door), the Chest of Wonders (a domed chest with a clasp), a four-point sparkle.
+  grove: P("M4 10.5c0-3 3.4-5.5 8-5.5s8 2.5 8 5.5c0 1.6-1.6 2.5-3.4 2.5H7.4C5.6 13 4 12.1 4 10.5z") + P("M10 13v7") + P("M14 13v7") + P("M10 16.5l2 1.5 2-1.5") + P("M17.5 13v4.5") + P("M8 20h8"),
+  cabin: P("M3.5 11 12 4.5l8.5 6.5") + P("M5.5 9.5V19.5h13V9.5") + P("M10 19.5v-5h4v5") + P("M16 6.6V4.8h1.8v3.2"),
+  chest: P("M4 11h16v8H4z") + P("M4 11V9.5A4.5 3.5 0 0 1 8.5 6h7A4.5 3.5 0 0 1 20 9.5V11") + P("M11 11v3h2v-3") + P("M8 6v5") + P("M16 6v5"),
+  sparkle: P("M12 3.5l1.8 6.7 6.7 1.8-6.7 1.8-1.8 6.7-1.8-6.7-6.7-1.8 6.7-1.8z"),
   // settings (sliders)
   sliders: P("M5 8h7") + P("M16 8h3") + P("M5 16h3") + P("M12 16h7") + P("M14 6v4") + P("M8 14v4"),
   // search

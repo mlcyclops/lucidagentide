@@ -6,7 +6,7 @@
 
 import { expect, test } from "bun:test";
 import {
-  ElevenLabsSttBackend, ElevenLabsTtsBackend, elevenLabsSpeak, listElevenVoices, parseElevenVoices,
+  ElevenLabsSttBackend, ElevenLabsTtsBackend, elevenLabsMusic, elevenLabsSpeak, listElevenVoices, parseElevenVoices,
 } from "./elevenlabs.ts";
 import { parseWav } from "../brief/tts_backend.ts";
 import type { PodcastScript } from "../brief/engineering_update.ts";
@@ -70,4 +70,29 @@ test("ElevenLabsSttBackend fail-safes to empty text; empty audio is a no-op", as
 test("ElevenLabsSttBackend returns the transcript on success", async () => {
   const stt = new ElevenLabsSttBackend({ apiKey: "k", fetchImpl: (async () => okJson({ text: "  hello world  " })) as unknown as typeof fetch });
   expect((await stt.transcribe(new Uint8Array([1, 2, 3]))).text).toBe("hello world");
+});
+
+test("elevenLabsMusic posts music_v1 with a clamped length and returns the mp3", async () => {
+  const seen: { url: string; key: string; body: Record<string, unknown> }[] = [];
+  const fetchImpl = (async (url: string, init?: RequestInit) => {
+    seen.push({ url: String(url), key: (init?.headers as Record<string, string>)?.["xi-api-key"] ?? "", body: JSON.parse(String(init?.body)) as Record<string, unknown> });
+    return okAudio(new Uint8Array([0x49, 0x44, 0x33]));
+  }) as unknown as typeof fetch;
+  const out = await elevenLabsMusic({ apiKey: "xi-9", prompt: "calm piano", lengthMs: 999_999, instrumental: true, fetchImpl });
+  expect(out.mime).toBe("audio/mpeg");
+  expect([...out.audio]).toEqual([0x49, 0x44, 0x33]);
+  await elevenLabsMusic({ apiKey: "xi-9", prompt: "short", lengthMs: 3_000, fetchImpl });
+  expect(seen[0]!.url).toBe("https://api.elevenlabs.io/v1/music?output_format=mp3_44100_128");
+  expect(seen[0]!.key).toBe("xi-9");
+  expect(seen[0]!.body).toEqual({ prompt: "calm piano", music_length_ms: 180_000, model_id: "music_v1", force_instrumental: true });
+  expect(seen[1]!.body.music_length_ms).toBe(10_000);
+  expect(seen[1]!.body.force_instrumental).toBe(false);
+});
+
+test("elevenLabsMusic throws the status on a non-2xx and never the key", async () => {
+  const fetchImpl = (async () => new Response(JSON.stringify({ detail: { message: "bad key sk-secret-123" } }), { status: 401 })) as unknown as typeof fetch;
+  let msg = "";
+  try { await elevenLabsMusic({ apiKey: "sk-secret-123", prompt: "x", lengthMs: 30_000, fetchImpl }); } catch (e) { msg = (e as Error).message; }
+  expect(msg).toContain("401");
+  expect(msg).not.toContain("sk-secret-123");
 });

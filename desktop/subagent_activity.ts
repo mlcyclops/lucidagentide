@@ -188,3 +188,17 @@ export function listSubagentRuns(sessionFile: string | null | undefined, io: Sub
   }
   return runs.sort((a, b) => a.name.localeCompare(b.name));
 }
+
+/** P-WORLDS.TALK1 (ADR-0708): a finished run's report (`<name>.md` beside its transcript), keeping its LAST
+ *  `maxChars` characters. Path-confined: a name holding a path separator or `..` reads nothing. Null when the run
+ *  has not finished, the file cannot be read, or the name is refused. */
+export function readSubagentResult(sessionFile: string | null | undefined, name: string, maxChars: number, io: SubagentIo = REAL_IO): string | null {
+  const dir = subagentArtifactsDir(sessionFile);
+  if (!dir || !name || /[\\/]/.test(name) || name.includes("..")) return null;
+  const md = join(dir, `${name}.md`);
+  try {
+    if (!io.exists(md)) return null;
+    const text = io.readText(md);
+    return text.length > maxChars ? text.slice(text.length - maxChars) : text;
+  } catch { return null; }
+}

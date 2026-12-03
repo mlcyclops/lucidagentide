@@ -122,6 +122,39 @@ export async function elevenLabsSpeak(text: string, opts: ElevenSpeakOptions): P
   return { audio: bytes, mime: "audio/mpeg" };
 }
 
+// KG7: ElevenLabs Music (`music_v1`). The API takes 10 s to 3 min; out-of-range lengths are clamped here so a
+// caller never pays for a refused request.
+export const ELEVEN_MUSIC_MIN_MS = 10_000;
+export const ELEVEN_MUSIC_MAX_MS = 180_000;
+
+export interface ElevenMusicOptions extends ElevenClientOptions {
+  prompt: string;
+  lengthMs: number;
+  instrumental?: boolean;
+}
+
+/** Compose one music clip (MP3, 44.1 kHz, 128 kbps). Throws on a non-2xx with the status and the API's reason;
+ *  the key is never part of the message. */
+export async function elevenLabsMusic(opts: ElevenMusicOptions): Promise<{ audio: Uint8Array; mime: string }> {
+  const f = opts.fetchImpl ?? fetch;
+  const ms = Number.isFinite(opts.lengthMs) ? Math.round(opts.lengthMs) : ELEVEN_MUSIC_MIN_MS;
+  const res = await f(`${ELEVEN_BASE}/v1/music?output_format=mp3_44100_128`, {
+    method: "POST",
+    headers: { "xi-api-key": opts.apiKey, "content-type": "application/json", accept: "audio/mpeg" },
+    body: JSON.stringify({
+      prompt: opts.prompt,
+      music_length_ms: Math.min(ELEVEN_MUSIC_MAX_MS, Math.max(ELEVEN_MUSIC_MIN_MS, ms)),
+      model_id: "music_v1",
+      force_instrumental: opts.instrumental === true,
+    }),
+  });
+  if (!res.ok) {
+    const e = await elevenErr(res, "music");
+    throw opts.apiKey ? new Error(e.message.split(opts.apiKey).join("[key]")) : e;
+  }
+  return { audio: new Uint8Array(await res.arrayBuffer()), mime: "audio/mpeg" };
+}
+
 export interface ElevenTtsBackendOptions extends ElevenClientOptions {
   modelId?: string;
   /** Per-speaker voice ids for the podcast; `default` covers any speaker not listed. */

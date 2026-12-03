@@ -40,6 +40,8 @@ const ZMIN = 0.45, ZMAX = 5;
 const TWEEN_MS = 700;
 const DEFAULT_VIEW: OrbitView = { yaw: 0.55, pitch: 0.36, zoom: 1 };
 const UP_COLOR = "#5ec8f2", DOWN_COLOR = "#e8b23c";
+/** P-WORLDS.KG4: a draft's nodes and links (not yet in the graph); the same gold as the flat view's draft. */
+const DRAFT_COLOR = "#ffd76a";
 const MAX_ROWS = 6;
 
 interface Cam { yaw: number; pitch: number; zoom: number; tx: number; ty: number; tz: number }
@@ -97,6 +99,8 @@ export function mountOrbitGraph(host: HTMLElement, data: PersonalGraphData, onSe
   let vis = new Uint8Array(0);
   let lmask = new Uint8Array(0); // 1 upstream, 2 downstream (3 = both, possible through a cycle)
   let smask = new Uint8Array(0); // search matches
+  let dmask = new Uint8Array(0); // P-WORLDS.KG4: draft nodes (not yet in the graph)
+  let draftIds: ReadonlySet<string> | null = null;
   let upList: number[] = [], downList: number[] = [];
   let lens: "kind" | "trust" = "kind";
   let dir: LineageDir = "both";
@@ -128,7 +132,8 @@ export function mountOrbitGraph(host: HTMLElement, data: PersonalGraphData, onSe
     const n = nodes.length;
     wx = new Float32Array(n); wy = new Float32Array(n); wz = new Float32Array(n);
     sx = new Float32Array(n); sy = new Float32Array(n); sd = new Float32Array(n); sr = new Float32Array(n);
-    vis = new Uint8Array(n); lmask = new Uint8Array(n); smask = new Uint8Array(n);
+    vis = new Uint8Array(n); lmask = new Uint8Array(n); smask = new Uint8Array(n); dmask = new Uint8Array(n);
+    applyDraft();
     L.points.forEach((p, i) => { wx[i] = p.x; wy[i] = (p.y - 0.5) * HEIGHT; wz[i] = p.z; });
     for (const k of [...hiddenKinds]) if (!L.kinds.some((x) => x.kind === k)) hiddenKinds.delete(k);
     selIdx = keepSel ? L.index.get(keepSel) ?? -1 : -1;
@@ -219,6 +224,12 @@ export function mountOrbitGraph(host: HTMLElement, data: PersonalGraphData, onSe
     onSelect(null);
   };
 
+  function applyDraft(): void {
+    dmask.fill(0);
+    if (!draftIds) return;
+    for (const id of draftIds) { const i = L.index.get(id); if (i !== undefined) dmask[i] = 1; }
+  }
+
   const applySearch = () => {
     smask.fill(0);
     if (!searchIds) return;
@@ -285,6 +296,15 @@ export function mountOrbitGraph(host: HTMLElement, data: PersonalGraphData, onSe
       for (const w of L.out[v]!) { if (!vis[w]) continue; ctx.moveTo(sx[v]!, sy[v]!); ctx.lineTo(sx[w]!, sy[w]!); }
     }
     ctx.stroke();
+    if (draftIds) { // P-WORLDS.KG4: links touching a draft node, gold and dashed
+      ctx.lineWidth = 1.6; ctx.globalAlpha = 0.9; ctx.strokeStyle = DRAFT_COLOR; ctx.setLineDash([6, 4]);
+      ctx.beginPath();
+      for (let v = 0; v < n; v++) {
+        if (!vis[v]) continue;
+        for (const w of L.out[v]!) if (vis[w] && (dmask[v] || dmask[w])) { ctx.moveTo(sx[v]!, sy[v]!); ctx.lineTo(sx[w]!, sy[w]!); }
+      }
+      ctx.stroke(); ctx.setLineDash([]);
+    }
     if (selOn) {
       ctx.lineWidth = 1.4; ctx.globalAlpha = 0.8;
       if (dir !== "down") { // edges v -> w inside the upstream closure
@@ -313,6 +333,10 @@ export function mountOrbitGraph(host: HTMLElement, data: PersonalGraphData, onSe
       ctx.globalAlpha = dimmed(i) ? 0.1 : fog(i);
       ctx.fillStyle = colorOf(i);
       ctx.beginPath(); ctx.arc(sx[i]!, sy[i]!, sr[i]!, 0, Math.PI * 2); ctx.fill();
+      if (dmask[i]) { // P-WORLDS.KG4: a draft node wears a gold dashed ring
+        ctx.globalAlpha = 1; ctx.strokeStyle = DRAFT_COLOR; ctx.lineWidth = 2; ctx.setLineDash([3, 2]);
+        ctx.beginPath(); ctx.arc(sx[i]!, sy[i]!, sr[i]! + 3, 0, Math.PI * 2); ctx.stroke(); ctx.setLineDash([]);
+      }
       if ((searchOn && smask[i]) || i === hovered) {
         ctx.globalAlpha = 0.9; ctx.strokeStyle = theme.txt; ctx.lineWidth = 1.2;
         ctx.beginPath(); ctx.arc(sx[i]!, sy[i]!, sr[i]! + 2.5, 0, Math.PI * 2); ctx.stroke();
@@ -516,6 +540,7 @@ export function mountOrbitGraph(host: HTMLElement, data: PersonalGraphData, onSe
       kick();
     },
     setCalm(on) { calmForced = on; calm = on || !!mq?.matches; kick(); },
+    setDraft(ids) { draftIds = ids && ids.size ? ids : null; applyDraft(); kick(); }, // P-WORLDS.KG4
     select(id) {
       if (!id) { deselect(); kick(); return; }
       const i = L.index.get(id);

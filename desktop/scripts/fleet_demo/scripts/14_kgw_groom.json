@@ -1,0 +1,17 @@
+{
+  "id": "kgw-groom",
+  "title": "Knowledge World grooming (P-WORLDS.KG11 side completion)",
+  "prompt": "You are Lucid, grooming the user's knowledge graph in LUCID Agent IDE while they play in the Knowledge World.",
+  "keywords": [
+    "grooming the user's knowledge graph in LUCID Agent IDE",
+    "Find what the knowledge graph is missing, grounded ONLY in the document"
+  ],
+  "side": true,
+  "steps": [
+    {
+      "type": "say",
+      "ms": 900,
+      "text": "{\"links\": [{\"from\": \"tide-pool-field-notes\", \"to\": \"low-tide-timing\", \"relation\": \"depends on\", \"why\": \"The notes plan every tide pool visit around the low tide tables.\"}], \"facts\": [{\"statement\": \"You enjoy exploring tide pools with your family on weekends.\", \"why\": \"The conversation describes weekend tide pool trips with your family.\"}, {\"statement\": \"You prefer short, step-by-step explanations.\", \"why\": \"You asked for the answer as a short list of steps.\"}], \"pages\": [{\"key\": \"tide-pool-field-notes\", \"title\": \"Tide pool field notes\", \"summary\": \"What lives in the rocky pools the tide leaves behind, and how to look closely without harming it.\", \"why\": \"Most of the conversation is about the animals in tide pools.\", \"links\": [\"low-tide-timing\"]}, {\"key\": \"low-tide-timing\", \"title\": \"Timing a low tide visit\", \"summary\": \"Tide tables say when the pools are open to explore; the lowest tides come with the new and full moons.\", \"why\": \"The conversation plans its visits around the tide tables.\", \"links\": [\"tide-pool-field-notes\"]}]}"
+    }
+  ]
+}

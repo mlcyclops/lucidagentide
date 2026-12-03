@@ -1073,13 +1073,15 @@ const NO_GPU_EXTRAS = { msaa: 0, contactShadows: false, lightBloom: false, ssao:
 
 /** The perf tier (perf_tier.ts, the same Auto / Full / Reduced / Minimal the Knowledge Graph uses, plus the
  *  P-VIZ.GPU1 ultra and cinematic tiers) decides the budgets; prefers-reduced-motion removes all automatic motion
- *  and leaves effects as color changes. Ultra: dpr 2, MSAA, contact shadows, 12000 particles, bloom on light
- *  themes too. Cinematic: ultra plus SSAO and depth of field. */
+ *  and leaves effects as color changes. Full: MSAA and contact shadows (ADR-0707). Ultra: dpr 2, 12000 particles,
+ *  bloom on light themes too. Cinematic: ultra plus SSAO and depth of field. */
 export function vizTierOpts(tier: PerfTier, reducedMotion: boolean): VizTierOpts {
   const base: VizTierOpts = tier === "ultra" || tier === "cinematic"
     ? { particles: 12000, fx: 3200, fps: 60, dprCap: 2, antialias: true, bloom: true, lightning: 2, motion: true, detail: "full", tier, msaa: 4, contactShadows: true, lightBloom: true, ssao: tier === "cinematic", dof: tier === "cinematic" }
     : tier === "full"
-      ? { particles: 6000, fx: 1600, fps: 60, dprCap: 1.5, antialias: true, bloom: true, lightning: 2, motion: true, detail: "full", tier, ...NO_GPU_EXTRAS }
+      // P-WORLDS.POLISH1 (ADR-0707): full, the tier most machines run, also multisamples the bloom target (the canvas's
+      // antialias never reached it, so every figure edge stair-stepped) and grounds each figure with a contact shadow
+      ? { particles: 6000, fx: 1600, fps: 60, dprCap: 1.5, antialias: true, bloom: true, lightning: 2, motion: true, detail: "full", tier, ...NO_GPU_EXTRAS, msaa: 4, contactShadows: true }
       : tier === "reduced"
         ? { particles: 2500, fx: 600, fps: 30, dprCap: 1.25, antialias: false, bloom: false, lightning: 1, motion: true, detail: "reduced", tier, ...NO_GPU_EXTRAS }
         : { particles: 600, fx: 150, fps: 20, dprCap: 1, antialias: false, bloom: false, lightning: 0, motion: true, detail: "minimal", tier, ...NO_GPU_EXTRAS };

@@ -53,13 +53,13 @@ export const COMPILE_SYSTEM =
   "invent no facts, secrets, URLs, or credentials. If nothing is worth compiling, return " +
   '{"pages":[],"links":[]}.';
 
-/** Lower-kebab a slug; "" if nothing usable remains. */
-function slugify(s: string): string {
+/** Lower-kebab a slug; "" if nothing usable remains. Exported for the crafting table's drafts (desktop/kgw_draft.ts). */
+export function slugify(s: string): string {
   return s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 64);
 }
 
 /** Extract the first JSON object/array from model text (tolerating ```json fences + surrounding prose). */
-function extractJson(raw: string): string | null {
+export function extractJson(raw: string): string | null {
   const fence = raw.match(/```(?:json)?\s*([\s\S]*?)```/i);
   const text = (fence?.[1] ?? raw).trim();
   const start = text.search(/[[{]/);
@@ -78,6 +78,12 @@ export function parseCompiled(raw: string): CompiledOutput {
   if (!json) return { pages: [], links: [] };
   let parsed: unknown;
   try { parsed = JSON.parse(json); } catch { return { pages: [], links: [] }; }
+  return compiledFromValue(parsed);
+}
+
+/** The same validation as parseCompiled over an already-parsed value (a renderer's edited draft arrives as
+ *  JSON, not model text). PURE + never throws. */
+export function compiledFromValue(parsed: unknown): CompiledOutput {
   if (!parsed || typeof parsed !== "object") return { pages: [], links: [] };
 
   const rawPages = "pages" in parsed && Array.isArray(parsed.pages) ? parsed.pages : [];
