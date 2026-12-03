@@ -2990,7 +2990,7 @@ body.resizing .sidebar,body.resizing .inspector{transition:none}
   box-shadow:var(--shadow-lg),0 0 0 1px rgb(var(--tint-rgb) / .02) inset;
   opacity:0;transform:translateY(-6px) scale(.985);transform-origin:50% 0;
   /* P-IDE.1b: snappier open (no bouncy spring/overshoot) so the model picker feels instant */
-  transition:opacity var(--t-fast) var(--ease-out),transform var(--t) var(--ease-out);overflow:hidden}
+  transition:opacity var(--t-fast) var(--ease-out),transform var(--t) var(--ease-out);overflow-x:hidden}
 .popover.show{opacity:1;transform:none}
 .cfg-sec{padding:14px 16px;border-bottom:1px solid var(--line-soft)}
 .cfg-sec:last-child{border-bottom:0}
@@ -3070,10 +3070,19 @@ body.resizing .sidebar,body.resizing .inspector{transition:none}
 .seg button.on.acc{color:var(--accent-2)}
 
 /* ───────────────────────── toast / popover ───────────────────────── */
-/* P-OVERLAP.1: above every modal scrim (.modal-ov 200, Ask Lucid 250, About and What's new 300), so a toast a dialog
-   raises (Provider Hub: a key saved, a sign-in failed) is read, not dimmed behind its own backdrop; below context
-   menus (400), the markup popover (1000) and #tip (1200). */
-#toasts{position:fixed;right:18px;top:52px;z-index:310;display:flex;flex-direction:column;gap:10px;align-items:flex-end}
+/* P-OVERLAP.1 (#675): LAYER 310, above every modal scrim (.modal-ov 200 with the Provider Hub, Settings 97/98, Ask
+   Lucid 250, About and What's new 300), so a toast a dialog raises (Provider Hub: a key saved, a sign-in failed) is
+   read, not dimmed behind its own backdrop; below context menus (400), the markup popover (1000) and #tip (1200).
+   demo_p_toast_2.mjs proves it with document.elementFromPoint at a toast's center while the Provider Hub is open.
+   P-TOAST.2: #toasts is a zero-height anchor at the top right (so `html.ask-r` can still move it); each .toast is
+   absolutely placed in it by ui.ts from toast_stack.ts: newest on top, older ones tucked behind it, the whole stack
+   a column while it is hovered or focused. A toast is TWO layers so nothing fights over one property:
+   - .toast (the slot): `translate` (--ty), `scale` (--sc) and `opacity` (--op) from the stack layout, plus the
+     clip that cuts a tall toast tucked behind a short one (--clip). Only these animate.
+   - .toast-card (the look): the glass card, its entrance (toastIn) and its exit (a fade, never a slide).
+   --toast-fade, --toast-close and --toast-tick are set on #toasts by ui.ts from toast_stack.ts, so CSS and the
+   countdown share one set of durations. */
+#toasts{position:fixed;right:18px;top:52px;z-index:310;width:min(340px,calc(100vw - 36px));height:0;pointer-events:none}
 /* P-PREVIEW-PWA.4 (ADR-0335): `capturePage` photographs on-screen PIXELS, and this stack sits directly over
    the top-right of the right-edge preview panel, so any toast alive at capture time was baked into the
    snapshot a phone guest keeps forever (the field report's card carried an "Opening the preview" pill).
@@ -3083,27 +3092,98 @@ body.lucid-capturing #toasts{visibility:hidden}
 /* --tone: the toast's accent color; defaults to the positive (green) look - most toasts are
    confirmations. Error/failure callers opt into tone:"danger" (red); warnings into tone:"warn". */
 .toast{--tone:var(--green);--tone-tint:var(--green-dim);--tone-h:var(--green-txt-2);
-  width:340px;background:var(--bg-1);background-image:var(--emboss);
-  border:1px solid color-mix(in srgb,var(--tone) 42%,transparent);border-radius:13px;
-  box-shadow:var(--shadow-lg),0 0 0 1px rgb(var(--tint-rgb) / .02) inset;overflow:hidden;
-  transform:translateX(118%) scale(.98);opacity:0;transform-origin:right center;
-  transition:transform var(--t-slow) var(--spring,var(--ease-out)),opacity var(--t) var(--ease-out)}
-.toast.show{transform:none;opacity:1}
-.toast .bar{height:3px;background:linear-gradient(90deg,var(--tone),color-mix(in srgb,var(--tone) 40%,var(--accent)))}
-.toast .in{padding:12px 13px;display:flex;gap:11px}
-.toast .ic{color:var(--tone);margin-top:1px;filter:drop-shadow(0 0 6px color-mix(in srgb,var(--tone) 55%,transparent))}
+  position:absolute;top:0;right:0;width:100%;pointer-events:auto;transform-origin:50% 0;
+  translate:0 var(--ty,0px);scale:var(--sc,1);opacity:var(--op,1);
+  clip-path:inset(-28px -28px var(--clip,-28px) -28px);
+  transition:translate .38s var(--ease-out),scale .38s var(--ease-out),opacity .3s var(--ease-out),clip-path .38s var(--ease-out)}
+/* The 10px between two open toasts belongs to the toast above it, so the pointer crossing the gap keeps the stack open. */
+.toast::after{content:"";position:absolute;left:0;right:0;top:100%;height:10px}
+.toast[data-hidden],.toast.closing{pointer-events:none}
+/* The card: a layered glass slab in the Preview chip's family (.pchip): the tone's wash over --bg-1, a hairline
+   in the tone, a soft tone glow, and the entrance scaling and unblurring into place. */
+.toast-card{position:relative;display:flex;gap:12px;padding:12px 13px 14px 12px;border-radius:14px;overflow:hidden;
+  border:1px solid color-mix(in srgb,var(--tone) 40%,var(--line));
+  background:linear-gradient(135deg,color-mix(in srgb,var(--tone) 11%,transparent),transparent 55%),
+    linear-gradient(180deg,rgb(var(--tint-rgb) / .05),transparent 40%),color-mix(in srgb,var(--bg-1) 93%,transparent);
+  -webkit-backdrop-filter:blur(14px) saturate(1.2);backdrop-filter:blur(14px) saturate(1.2);
+  box-shadow:var(--shadow-lg),var(--emboss),0 0 0 1px color-mix(in srgb,var(--tone) 12%,transparent),0 0 26px -8px color-mix(in srgb,var(--tone) 50%,transparent);
+  animation:toastIn .42s var(--ease-out) backwards;
+  transition:opacity var(--t) var(--ease-out),filter var(--t) var(--ease-out),transform var(--t) var(--ease-out)}
+/* Leaving is a FADE in place (opacity, a little blur, a hair of scale), never a slide. An expired toast fades slowly
+   enough to reach for it; the pointer entering it drops .fading (ui.ts), which fades it back up at the base speed
+   above, and it turns .sticky. A dismissed toast (.closing) fades quickly. */
+.toast.fading .toast-card,.toast.closing .toast-card{opacity:0;filter:blur(3px);transform:scale(.965)}
+.toast.fading .toast-card{transition-duration:var(--toast-fade);transition-timing-function:ease-in-out}
+.toast.closing .toast-card{transition-duration:var(--toast-close)}
+/* The art tile: a small animated mark in the tone, like .pchip-art. Loops run three times, then rest (idle cost). */
+.toast-art{position:relative;flex:none;align-self:flex-start;display:grid;place-items:center;width:36px;height:36px;border-radius:11px;overflow:hidden;color:var(--tone);
+  background:radial-gradient(circle at 28% 22%,color-mix(in srgb,var(--tone) 30%,transparent),transparent 72%),color-mix(in srgb,var(--tone) 8%,var(--bg-0));
+  border:1px solid color-mix(in srgb,var(--tone) 36%,var(--line-soft));
+  box-shadow:0 0 14px -3px color-mix(in srgb,var(--tone) 50%,transparent),inset 0 0 10px -4px color-mix(in srgb,var(--tone) 60%,transparent)}
+.toast-art svg{position:absolute;inset:0;width:100%;height:100%;filter:drop-shadow(0 0 3px color-mix(in srgb,var(--tone) 60%,transparent))}
+.ta-draw{stroke-dasharray:1 2;stroke-dashoffset:1;animation:toastDraw .55s .12s var(--ease-out) forwards}
+.ta-ok circle{opacity:.6}
+.ta-tick{animation-delay:.3s}
+.ta-orbit{position:absolute;inset:0;transform:scaleY(.55);--ta-r:12px}
+.ta-orbit b{position:absolute;left:50%;top:50%;width:4px;height:4px;margin:-2px 0 0 -2px;border-radius:50%;background:var(--tone);box-shadow:0 0 6px var(--tone);animation:toastOrbit 2.4s linear 3}
+.ta-orbit b:nth-child(2){animation-delay:-1.2s;opacity:.55}
+.ta-shine{position:absolute;inset:0;background:linear-gradient(100deg,transparent 30%,color-mix(in srgb,var(--tone) 38%,transparent) 50%,transparent 70%);transform:translateX(-100%);animation:toastShine 2.6s ease-in-out .4s 3}
+.ta-warn{transform-origin:50% 62%;animation:toastPulse 2.2s ease-in-out 3}
+.ta-danger{transform-origin:50% 50%;animation:toastPulse 2.2s ease-in-out 3}
+.ta-halo{position:absolute;inset:5px;border-radius:50%;border:1px solid var(--tone);opacity:0;animation:toastHalo 2.2s ease-out 3}
+.toast-body{flex:1;min-width:0}
 .toast .h{font-size:13px;font-weight:700;color:var(--tone-h);display:flex;align-items:center;justify-content:space-between;gap:8px}
-.toast .h button{-webkit-app-region:no-drag;border:0;background:transparent;color:var(--txt-4);cursor:pointer;padding:0;display:grid;place-items:center;border-radius:5px;transition:color var(--t-fast),background var(--t-fast)}
+.toast .h button{-webkit-app-region:no-drag;flex:none;width:22px;height:22px;margin:-2px -3px -2px 0;border:0;background:transparent;color:var(--txt-4);cursor:pointer;padding:0;display:grid;place-items:center;border-radius:6px;transition:color var(--t-fast),background var(--t-fast)}
 .toast .h button:hover{color:var(--txt);background:var(--bg-3)}
-.toast .d{font-size:12px;color:var(--txt-2);margin-top:3px;line-height:1.5}
+.toast .h button:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.toast .d{font-size:12px;color:var(--txt-2);margin-top:3px;line-height:1.5;overflow-wrap:anywhere}
+.toast .d:empty{display:none}
 .toast .meta{font-family:var(--mono);font-size:11px;color:var(--txt-3);margin-top:6px}
 .toast .acts{display:flex;gap:7px;margin-top:10px}
+/* The remaining time: a hairline along the card's foot that drains (ui.ts scales it each tick, so it freezes with the
+   countdown while the stack is hovered) and clears once the toast fades or turns sticky. */
+.toast-prog{position:absolute;left:0;right:0;bottom:0;height:2px;transform-origin:left center;
+  background:linear-gradient(90deg,var(--tone),color-mix(in srgb,var(--tone) 40%,var(--accent)));box-shadow:0 0 8px color-mix(in srgb,var(--tone) 70%,transparent);
+  transition:transform var(--toast-tick) linear,opacity .25s var(--ease-out)}
+.toast.fading .toast-prog,.toast.sticky .toast-prog,.toast.closing .toast-prog{opacity:0}
 /* tone variants - success feels celebratory, info/warn calm, danger stays the default look. */
 .toast.danger{--tone:var(--red);--tone-tint:var(--red-dim);--tone-h:var(--red-txt-2)}
 .toast.ok{--tone:var(--green);--tone-tint:var(--green-dim);--tone-h:var(--green-txt-2)}
 .toast.info{--tone:var(--cyan);--tone-tint:var(--cyan-dim);--tone-h:var(--cyan-txt)}
 .toast.warn{--tone:var(--amber);--tone-tint:var(--amber-dim);--tone-h:var(--amber-txt-2)}
-.toast.ok .bar,.toast.info .bar,.toast.warn .bar{background:linear-gradient(90deg,var(--tone),color-mix(in srgb,var(--tone) 55%,var(--bg-4)))}
+@keyframes toastIn{from{opacity:0;transform:translateY(-8px) scale(.965);filter:blur(7px)}to{opacity:1;transform:none;filter:none}}
+@keyframes toastInFade{from{opacity:0}to{opacity:1}}
+@keyframes toastDraw{to{stroke-dashoffset:0}}
+@keyframes toastOrbit{from{transform:rotate(0deg) translateX(var(--ta-r))}to{transform:rotate(360deg) translateX(var(--ta-r))}}
+@keyframes toastShine{to{transform:translateX(100%)}}
+@keyframes toastPulse{0%,100%{transform:scale(1)}50%{transform:scale(1.08)}}
+@keyframes toastHalo{0%{opacity:.55;transform:scale(.7)}100%{opacity:0;transform:scale(1.3)}}
+/* Motion, the Preview chip's switch (html[data-pchip-motion], app.ts; prefers-reduced-motion too): calm drops the
+   orbiting dots and the halo; still and reduced animate OPACITY only: a toast fades in, the stack snaps into place
+   (no translate or scale motion, no blur), a toast fades out, and the art rests drawn. */
+html[data-pchip-motion="calm"] .ta-orbit,html[data-pchip-motion="calm"] .ta-halo{display:none}
+html[data-pchip-motion="still"] .toast{transition:opacity .2s linear}
+html[data-pchip-motion="still"] .toast-card{animation:toastInFade .2s linear backwards;transition:opacity var(--t) linear}
+html[data-pchip-motion="still"] .toast.fading .toast-card,html[data-pchip-motion="still"] .toast.closing .toast-card{filter:none;transform:none}
+html[data-pchip-motion="still"] .toast.fading .toast-card{transition-duration:var(--toast-fade);transition-timing-function:linear}
+html[data-pchip-motion="still"] .toast.closing .toast-card{transition-duration:var(--toast-close)}
+html[data-pchip-motion="still"] .toast-prog{transition:opacity .25s linear}
+html[data-pchip-motion="still"] .ta-draw{animation:none;stroke-dashoffset:0}
+html[data-pchip-motion="still"] .ta-warn,html[data-pchip-motion="still"] .ta-danger{animation:none}
+html[data-pchip-motion="still"] .ta-orbit,html[data-pchip-motion="still"] .ta-shine,html[data-pchip-motion="still"] .ta-halo{display:none}
+@media (prefers-reduced-motion: reduce){
+  /* The global reduced-motion rule makes every transition instant; the fade must keep its length or an expiring toast
+     would vanish before it can be reached. */
+  .toast{transition:opacity .2s linear !important}
+  .toast-card{animation:toastInFade .2s linear backwards !important;transition:opacity var(--t) linear !important}
+  .toast.fading .toast-card,.toast.closing .toast-card{filter:none;transform:none}
+  .toast.fading .toast-card{transition:opacity var(--toast-fade) linear !important}
+  .toast.closing .toast-card{transition:opacity var(--toast-close) linear !important}
+  .toast-prog{transition:opacity .25s linear !important}
+  .ta-draw{animation:none !important;stroke-dashoffset:0}
+  .ta-warn,.ta-danger{animation:none !important}
+  .ta-orbit,.ta-shine,.ta-halo{display:none}
+}
 
 /* ───────────────────────── sessions empty + active glow ───────────────────────── */
 .side-empty{padding:14px 12px;font-size:12px;color:var(--txt-4);line-height:1.6}
@@ -3250,6 +3330,9 @@ body.lucid-capturing #toasts{visibility:hidden}
 .voice-lbl{flex:none;width:82px;font-size:12px;color:var(--txt-3)}
 .voice-row .prov-key{flex:1}
 .voice-pick .btn-mini{flex:none}
+/* P-SPACING.1: the Whisper model select and its Install & start row, and an empty-list note and the card under
+   it (the whitelist), keep the standard 8 px gap instead of touching. */
+.voice-row + .whisper-actions,.empty + .prov{margin-top:8px}
 .voice-check{flex:1;display:flex;align-items:center;gap:8px;font-size:12px;color:var(--txt-2);cursor:pointer}
 .voice-check input{flex:none;accent-color:var(--accent-2);cursor:pointer}
 /* P-VOICE.2 (ADR-0247): the "a reply is being read aloud" chip - a breathing dot, a state label, and a
@@ -4162,8 +4245,8 @@ body.lucid-capturing #toasts{visibility:hidden}
 /* P-SETUX.1 (ADR-0615): Settings is an overlay, a window (default) or a right panel, never an in-flow aside.
    Stacking: above the fleet dock (55), the IDE (90), the orbit (92), the spoke banner (94), popovers (95) and
    the voice dock (96); BELOW everything Settings itself opens or that must stay on top of it: the palette
-   (100/101), the file browser (110/111), plugins (115), toasts (120), rich tips (130/135), the tour (140+),
-   modals (200), Ask Lucid (250), context menus (400), menus (1000) and tooltips (1200). A popover opened
+   (100/101), the file browser (110/111), plugins (115), rich tips (130/135), the tour (140+),
+   modals (200), Ask Lucid (250), toasts (310), context menus (400), menus (1000) and tooltips (1200). A popover opened
    from a card (KG picker, RAG persona, whitelist quick-add) is lifted over it by body.set-open below.
    The titlebar (40px) stays uncovered so the window can still be dragged, minimized and closed. */
 .set-scrim{position:fixed;inset:40px 0 0 0;z-index:97;background:rgb(var(--scrim-rgb) / .55);animation:fade var(--t) var(--ease)}
@@ -9100,8 +9183,8 @@ html[data-pchip-motion="still"] .pchip,html[data-pchip-motion="still"] .pchip .p
 
 /* ============================== P-VIZ.1 (ADR-0622): Visualize (#vizView, viz_view.ts) ==============================
    z 93: one above the Fleet orbit (92) it swaps in from, so it covers the orbit, the IDE panel (90), the fleet dock
-   (55) and the app; below .popover (95: the Recordings list), settings (97/98), the palette (100/101), toasts (120),
-   modals, Ask Lucid and tooltips, which all still stack over it. The header and nebula reuse the orbit's classes.
+   (55) and the app; below .popover (95: the Recordings list), settings (97/98), the palette (100/101), modals,
+   Ask Lucid, toasts (310) and tooltips, which all still stack over it. The header and nebula reuse the orbit's classes.
    The three.js canvas paints its own themed backdrop (so recordings match the live view); everything here is DOM
    chrome over it. Colors come from the theme variables; the role palette inside the canvas is viz_model.PERSONAS. */
 /* P-VIZ.4 (ADR-0625): below the 40px .titlebar (the app's drag region and its minimize / maximize / close stay
