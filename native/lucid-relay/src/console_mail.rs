@@ -75,7 +75,7 @@ const OID_RSA: &[u8] = &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x01];
 pub const FOOTER: &str = "\n\nThis message was sent by the Lucid Admin Console at <host>. It never asks for your password or a code.";
 
 /// Every 8.4 mail: (id, subject, body).
-pub const MAIL_WORDS: [(&str, &str, &str); 14] = [
+pub const MAIL_WORDS: [(&str, &str, &str); 15] = [
     (
         "mail.invite",
         "Your invite to the Lucid Admin Console at <host>",
@@ -91,6 +91,11 @@ pub const MAIL_WORDS: [(&str, &str, &str); 14] = [
         "mail.seats-over",
         "Meeting Hub on <host>: <seated> people, <users> seats",
         "<seated> people use Meeting Hub on <host>, and the license covers <users>.\n\nOn <date> (day 14), the relay takes seats from <n> people: first those an admin picked, then the newest. Relay admins keep their seats, and no certificate is revoked.\n\nTo keep everyone, request more seats: <console>#/meet/seats\nTo choose who gives up a seat, use the same page.",
+    ),
+    (
+        "mail.relays-over",
+        "More relays than your Meeting Hub license covers",
+        "<used> relays run for Meeting Hub on <host>, and the license covers <licensed>.\n\nOn <date> (day 14), the newest <n> relays are refused from the mesh. The relay that serves people keeps serving.\n\nTo keep every relay, ask for a license with more relays, or remove relays from the relay directory: <console>#/meet/relays",
     ),
     (
         "mail.seats-request",
@@ -1908,6 +1913,8 @@ mod tests {
             ("date and time", "2026-12-03 10:00 UTC"),
             ("why", "no license is installed"),
             ("section", "meet"),
+            ("used", "3"),
+            ("licensed", "2"),
         ]
         .iter()
         .map(|(k, v)| (k.to_string(), v.to_string()))

@@ -739,6 +739,9 @@ pub struct State {
     /// FE-1p 2.3: state.json part `orgs`, made once by `Hub::orgs_start` (None before: the relay acts as `migrating`
     /// with no baseline).
     orgs: Option<OrgsPart>,
+    /// MR-2a 4.2: state.json part `mesh` (`{"applied": {origin: gen}, "epoch": n}`), the change-log batches this state
+    /// holds; written by `snapshot_value`, read at load, never diffed by `journal_delta` (empty outside mesh mode).
+    mesh: Obj,
     /// FE-1p 2.1: the verified signer policy terms and each org's newest held policy, which `effective_org` and the 4.4
     /// checks read; rebuilt by `orgs_book_changed` when the signer policy or an org policy changes.
     org_book: op::OrgBook,
@@ -2918,6 +2921,9 @@ impl State {
         if let Some(o) = &self.orgs {
             out.insert("orgs".into(), o.to_value(true));
         }
+        if !self.mesh.is_empty() {
+            out.insert(journal::MESH_KEY.into(), Value::Object(self.mesh.clone()));
+        }
         Value::Object(out)
     }
 
@@ -3243,6 +3249,8 @@ pub struct Hub {
     state_dir: Option<PathBuf>,
     /// One save at a time; SC-1a: what state.json and its journal hold, so a save writes only what changed.
     save_lock: Mutex<journal::Journal>,
+    /// MR-2a 4.3: the mesh coordinator's change log, handed every save's operations (none outside mesh mode).
+    sink: Mutex<Option<Arc<dyn journal::ChangeSink>>>,
     stop: AtomicBool,
     /// AC-1: the Admin Console's hooks (anchor latching, request observation) and its device blocks.
     console_hooks: Mutex<Option<Arc<dyn ConsoleHooks>>>,
@@ -3333,6 +3341,7 @@ impl Hub {
             organizations: Obj::new(),
             org_edits: Obj::new(),
             orgs: None,
+            mesh: Obj::new(),
             org_book: op::OrgBook::default(),
             #[cfg(test)]
             org_book_test: false,
@@ -3381,7 +3390,7 @@ impl Hub {
             ont: Default::default(),
             onc: Default::default(),
         };
-        let hub = Hub { st: lock::TimedLock::new(st), cond: Condvar::new(), signer, links, state_dir, save_lock: Mutex::new(journal::Journal::default()), stop: AtomicBool::new(false), console_hooks: Mutex::new(None), denied_until: Mutex::new(HashMap::new()), gate: Mutex::new(None), cluster: std::sync::OnceLock::new(), plog, mailboxes };
+        let hub = Hub { st: lock::TimedLock::new(st), cond: Condvar::new(), signer, links, state_dir, save_lock: Mutex::new(journal::Journal::default()), sink: Mutex::new(None), stop: AtomicBool::new(false), console_hooks: Mutex::new(None), denied_until: Mutex::new(HashMap::new()), gate: Mutex::new(None), cluster: std::sync::OnceLock::new(), plog, mailboxes };
         if hub.state_dir.is_some() {
             hub.load();
         }
@@ -3470,6 +3479,8 @@ impl Hub {
         }
         // FE-1p 2.3: the migration part (made by orgs_start when absent)
         st.orgs = raw.get("orgs").and_then(OrgsPart::from_value);
+        // MR-2a 4.2: which change-log batches this state holds
+        st.mesh = section(journal::MESH_KEY);
         for (principal, row) in section("status") {
             let Some(row) = row.as_object() else { continue };
             if let Ok(Some(mut found)) = status(row.get("state"), row.get("text")) {
@@ -3573,13 +3584,47 @@ impl Hub {
             return Ok(());
         }
         let fold = !whole && j.fold_due();
-        if !whole && (!j.whole() || fold) {
-            // SC-1a: only what changed, hashed under the lock, written after it
-            let ops = {
+        let sink = self.sink.lock().clone();
+        // MR-2a 4.3: the mesh coordinator makes the delta at every save (also before a whole write) and commits it to
+        // the change log before anything is written here; the batch's mark rides in the same segment or whole write
+        let mut committed = None;
+        if let Some(sink) = &sink {
+            let (mut ops, was_dirty) = {
                 let mut st = self.st.lock();
+                let was_dirty = st.dirty;
                 st.dirty = false;
                 st.seen_lag = false;
-                st.journal_delta(&mut j)
+                let mut ops = j.take_pending();
+                ops.extend(st.journal_delta(&mut j));
+                (ops, was_dirty)
+            };
+            match sink.commit(&ops) {
+                Ok(Some(mark)) => {
+                    journal::note_mark(&mut self.st.lock().mesh, &mark);
+                    ops.extend(journal::mesh_ops(&mark));
+                }
+                Ok(None) => {}
+                Err(e) => {
+                    j.keep_pending(ops);
+                    self.st.lock().dirty = true;
+                    return Err(format!("cannot commit the state changes to the change log: {e}"));
+                }
+            }
+            if !whole && !fold && !was_dirty && ops.is_empty() {
+                return Ok(());
+            }
+            committed = Some(ops);
+        }
+        if !whole && (!j.whole() || fold) {
+            // SC-1a: only what changed, hashed under the lock, written after it
+            let ops = match committed {
+                Some(ops) => ops,
+                None => {
+                    let mut st = self.st.lock();
+                    st.dirty = false;
+                    st.seen_lag = false;
+                    st.journal_delta(&mut j)
+                }
             };
             if ops.is_empty() && !fold {
                 return Ok(());
@@ -3600,7 +3645,7 @@ impl Hub {
             // state under the lock held every request for 100 ms and more at 3,000 people. When that fails the
             // next save writes state.json whole from memory, as after a failed write.
             if fold {
-                if let Err(e) = self.fold_journal(&path, &dir, &mut j) {
+                if let Err(e) = self.fold_journal(&dir, &mut j) {
                     j.broken();
                     self.st.lock().dirty = true;
                     log_warn(&format!("state journal not folded into {} ({e}); the next save writes it whole", path.display()));
@@ -3668,26 +3713,29 @@ impl Hub {
     /// SC-1a round 2: state.json with every segment since it applied, written whole as the new state.json, the
     /// segments cleared and the marks following it; the hub's lock is not taken (the caller holds the save lock, so
     /// no segment is written meanwhile).
-    fn fold_journal(&self, path: &std::path::Path, dir: &std::path::Path, j: &mut journal::Journal) -> Result<(), String> {
-        let text = std::fs::read(path).map_err(|e| e.to_string())?;
-        let mut state = match serde_json::from_slice::<Value>(&text) {
-            Ok(Value::Object(o)) => o,
-            Ok(_) => return Err("not a JSON object".into()),
-            Err(e) => return Err(e.to_string()),
-        };
-        let replayed = journal::replay(dir, &text, &mut state, false);
-        if let Some((name, why)) = replayed.stopped {
-            return Err(format!("{name}: {why}"));
-        }
-        if replayed.segments as u64 != j.segments() {
-            return Err(format!("{} segments on disk, {} written", replayed.segments, j.segments()));
-        }
-        let value = Value::Object(state);
-        let data = pj::dumps(&value);
-        Self::write_whole(path, &data).map_err(|e| e.to_string())?;
-        journal::clear_segments(dir);
+    fn fold_journal(&self, dir: &std::path::Path, j: &mut journal::Journal) -> Result<(), String> {
+        let (data, value) = journal::fold(dir, Some(j.segments()))?;
         j.rebase(&data, &value);
         Ok(())
+    }
+
+    /// MR-2a 4.3: the mesh coordinator's change log; every save from now on commits its operations there first. The
+    /// marks are primed from the state on disk (after recovery), so the first delta is relative to what the log holds.
+    pub fn set_change_sink(&self, sink: Arc<dyn journal::ChangeSink>) {
+        let mut j = self.save_lock.lock();
+        // no state on disk: the log holds nothing yet, so everything in memory is a change
+        let on_disk = self.state_dir.as_deref().and_then(journal::read_state).unwrap_or_default();
+        j.prime(&Value::Object(on_disk));
+        let mut st = self.st.lock();
+        // whatever the load changed against the disk is in the first delta
+        st.journal_touch_all();
+        drop(st);
+        *self.sink.lock() = Some(sink);
+    }
+
+    /// MR-2a 4.2: per origin, the last change-log gen this state holds.
+    pub fn mesh_applied(&self) -> std::collections::BTreeMap<String, u64> {
+        journal::applied_in(&self.st.lock().mesh)
     }
 
     /// Tests: state.json is written whole only below `small` bytes (SC-1a's journal above), and again once the
@@ -3795,7 +3843,8 @@ impl Hub {
                     }
                     if pj::mono() - last_save >= SAVE_EVERY {
                         last_save = pj::mono();
-                        if hub.st.lock().dirty {
+                        // MR-2a 4.2: the mesh coordinator commits every tick, so file-only changes are batched too
+                        if hub.st.lock().dirty || hub.sink.lock().is_some() {
                             hub.save();
                         }
                         if let Some(c) = hub.cluster() {

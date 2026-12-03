@@ -116,6 +116,10 @@ impl Kept {
         self.touched.clear();
         self.all = false;
     }
+
+    fn touch_all(&mut self) {
+        self.all = true;
+    }
 }
 
 /// SC-1a round 3: an object section (person -> entry: `directory`, `read`, `receipts`) that records which entries a
@@ -185,6 +189,10 @@ impl KeptObj {
     fn forget_touched(&mut self) {
         self.touched.clear();
         self.all = false;
+    }
+
+    fn touch_all(&mut self) {
+        self.all = true;
     }
 }
 
@@ -373,6 +381,8 @@ pub struct Journal {
     /// next save whole (None: 1 / COMPACT_SHARE of state.json).
     pub(super) small: Option<usize>,
     pub(super) compact: Option<usize>,
+    /// MR-2a 4.2: operations the change log refused (`ChangeSink::commit` failed), committed first at the next save.
+    pending: Vec<Value>,
 }
 
 impl Journal {
@@ -403,10 +413,22 @@ impl Journal {
         self.seq = 0;
         self.snap_bytes = text.len();
         self.journal_bytes = 0;
+        self.mark_all(value);
+        self.ready = true;
+    }
+
+    /// MR-2a 4.4: the marks describe `value` (the state on disk after recovery, which the change log holds), so the
+    /// next delta is relative to it; what is on disk is not described (a first save still writes state.json whole).
+    pub(super) fn prime(&mut self, value: &Value) {
+        self.mark_all(value);
+    }
+
+    /// The marks of every section of `value` (state.json's form), `mesh` left out (never diffed).
+    fn mark_all(&mut self, value: &Value) {
         self.nodes.clear();
         self.lists.clear();
         if let Value::Object(o) = value {
-            for (name, v) in o {
+            for (name, v) in o.iter().filter(|(name, _)| name.as_str() != MESH_KEY) {
                 match v {
                     Value::Object(section) if LISTS.contains(&name.as_str()) => {
                         let saved = section.iter().map(|(k, list)| (k.clone(), list.as_array().map(|a| a.iter().map(|m| m.as_object().map_or(0, hash_obj)).collect()).unwrap_or_default())).collect();
@@ -419,7 +441,16 @@ impl Journal {
                 }
             }
         }
-        self.ready = true;
+    }
+
+    /// MR-2a 4.2: the operations a failed commit left, to go first in this save's batch.
+    pub(super) fn take_pending(&mut self) -> Vec<Value> {
+        std::mem::take(&mut self.pending)
+    }
+
+    /// MR-2a 4.2: the change log refused `ops`; they go first at the next save (the marks already follow them).
+    pub(super) fn keep_pending(&mut self, ops: Vec<Value>) {
+        self.pending = ops;
     }
 
     /// A write failed: the next save writes state.json whole.
@@ -453,6 +484,17 @@ impl State {
         }
     }
 
+    /// MR-2a 4.4: the marks were primed from another value than the one in memory: the next delta compares every
+    /// entry of the kept sections, not only the touched ones.
+    pub(super) fn journal_touch_all(&mut self) {
+        for kept in [&mut self.dms, &mut self.invites, &mut self.rooms, &mut self.channel_msgs] {
+            kept.touch_all();
+        }
+        for kept in [&mut self.directory, &mut self.read, &mut self.receipts] {
+            kept.touch_all();
+        }
+    }
+
     /// SC-1a: what changed since the save `j` describes, as journal operations (its marks follow them).
     pub(super) fn journal_delta(&mut self, j: &mut Journal) -> Vec<Value> {
         let mut ops = Vec::new();
@@ -482,6 +524,18 @@ impl State {
         for (name, o) in sections {
             let marks = j.nodes.entry(name.to_string()).or_default();
             diff_obj(&mut vec![name.to_string()], marks, o, 0, &mut ops);
+        }
+        // FE-1p 2.3 `orgs` (MR-2a S3: the change log may not miss a key), compared field by field; gone as a whole
+        match self.orgs.as_ref().map(|o| o.to_value(true)) {
+            Some(Value::Object(o)) => {
+                let marks = j.nodes.entry("orgs".to_string()).or_default();
+                diff_obj(&mut vec!["orgs".to_string()], marks, &o, 0, &mut ops);
+            }
+            _ => {
+                if j.nodes.remove("orgs").is_some() {
+                    ops.push(Value::Array(vec![Value::from("del"), path_value(&["orgs".to_string()])]));
+                }
+            }
         }
         // `ext` as `pr_ext` writes it (the API presence stores in its `presence` slice), compared without a copy
         let marks = j.nodes.entry("ext".to_string()).or_default();
@@ -908,6 +962,285 @@ mod tests {
             assert!(op_parts(&bad).is_none(), "{bad}");
         }
     }
+
+    // ── MR-2a S3: the save hook ──────────────────────────────────────────────────────────────────────────────
+
+    /// A change log that records every batch (gens 1, 2, ... of origin `n1`, epoch 1), or refuses while `fail`.
+    #[derive(Default)]
+    struct Rec {
+        batches: Mutex<Vec<Vec<Value>>>,
+        fail: AtomicBool,
+    }
+
+    impl ChangeSink for Rec {
+        fn commit(&self, ops: &[Value]) -> Result<Option<MeshMark>, String> {
+            if self.fail.load(Ordering::Relaxed) {
+                return Err("the log is down".into());
+            }
+            if ops.is_empty() {
+                return Ok(None);
+            }
+            let mut b = self.batches.lock();
+            b.push(ops.to_vec());
+            Ok(Some(MeshMark { origin: "n1".into(), gen: b.len() as u64, epoch: 1 }))
+        }
+    }
+
+    fn sink_on(h: &Hub) -> Arc<Rec> {
+        let rec = Arc::new(Rec::default());
+        h.set_change_sink(rec.clone());
+        rec
+    }
+
+    fn as_obj_of(v: Value) -> Obj {
+        match v {
+            Value::Object(o) => o,
+            _ => unreachable!(),
+        }
+    }
+
+    fn without_mesh(mut o: Obj) -> Obj {
+        o.shift_remove(MESH_KEY);
+        o
+    }
+
+    /// Step `i` of a scripted mix of writes over every kind of section.
+    fn script(h: &Hub, i: usize) {
+        if i % 7 == 0 {
+            h.hello(&who(&format!("p{i}@x"), &format!("{i:016}")), "", &Obj::new()).unwrap();
+        }
+        say(h, &format!("m{i}"), &format!("message {i}"));
+        let mut st = h.st.lock();
+        if i % 3 == 0 {
+            st.channels.insert("c1".into(), json!({"name": "c1", "at": i}));
+            st.channel_msgs.entry("c1".into()).or_default().push(message(&format!("c{i}"), "in the channel"));
+        }
+        if i % 4 == 0 {
+            st.read.insert("ann@x".into(), json!({"ann@x ben@x": i}));
+            st.channel_read.insert("ann@x".into(), json!({"c1": i}));
+        }
+        st.receipts.insert("ben@x".into(), json!({"m": i}));
+        st.prefs.insert("ann@x".into(), json!({"theme": i % 2}));
+        st.emoji.insert(format!("e{}", i % 3), json!({"by": "ann@x", "at": i}));
+        if i % 9 == 0 {
+            st.emoji.shift_remove("e0");
+        }
+        st.push_tokens.insert("ann@x".into(), json!([format!("tok{}", i % 5)]));
+        st.ext.insert("wa".into(), json!({"k": {"n": i, "fixed": "x"}}));
+        if i < 30 {
+            st.ext.insert("phone".into(), json!({"line": {"at": i}}));
+        } else {
+            st.ext.shift_remove("phone");
+        }
+        match i {
+            5 => st.orgs = Some(OrgsPart::migrating(1_796_100_000, vec!["ann@x".into()])),
+            20 => st.orgs = Some(OrgsPart::signed(1_796_100_000, 1_796_200_000)),
+            25 => {
+                st.directory.shift_remove("p7@x");
+            }
+            40 => st.dms.retain(|_, list| {
+                let cut = list.len().saturating_sub(3);
+                list.drain(..cut);
+                true
+            }),
+            45 => {
+                st.channel_msgs.shift_remove("c1");
+            }
+            _ => {}
+        }
+        st.dirty = true;
+    }
+
+    /// (a) Replay equivalence: the batches a hub commits over 50 saves (segments, folds and whole writes in between),
+    /// applied with `apply_op` to the first snapshot, give its state at the end; the state on disk names the last.
+    #[test]
+    fn the_committed_batches_replay_to_the_hubs_state() {
+        let dir = scratch();
+        let h = hub_with(&dir, Some(2_000));
+        let rec = sink_on(&h);
+        let mut state = as_obj_of(h.st.lock().snapshot_value());
+        for i in 0..50 {
+            script(&h, i);
+            if i % 10 == 9 {
+                h.save_as(true).unwrap();
+            } else {
+                h.save_synced().unwrap();
+            }
+        }
+        let batches = rec.batches.lock().clone();
+        assert_eq!(batches.len(), 50, "one batch per save that changed something");
+        for op in batches.iter().flatten() {
+            assert!(apply_op(&mut state, op), "{op}");
+        }
+        let now = without_mesh(as_obj_of(h.st.lock().snapshot_value()));
+        assert_eq!(differ(&pj::dumps(&Value::Object(state)), &pj::dumps(&Value::Object(now))), Vec::<String>::new());
+        let want: std::collections::BTreeMap<String, u64> = [("n1".to_string(), 50)].into();
+        assert_eq!(h.mesh_applied(), want);
+        // what is on disk (state.json and its segments) is what was committed, and names the last batch; compared as
+        // written, not through `Hub::load`, which drops the script's synthetic channels, prefs, emoji and push tokens
+        // (not valid entries of their kind) and reads receipt times as floats, exactly as it does in MR-1
+        let on_disk = read_state(&dir).unwrap();
+        assert_eq!(applied_of(&on_disk), want);
+        let now = as_obj_of(h.st.lock().snapshot_value());
+        assert_eq!(differ(&pj::dumps(&Value::Object(on_disk)), &pj::dumps(&Value::Object(now))), Vec::<String>::new());
+        let again = Hub::new(Some(dir.clone()), &[], 1e9, 1e9, 1e9, None, Arc::new(LinkStats::new()));
+        assert_eq!(again.mesh_applied(), want);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// (b) Every top-level key of state.json is covered by `journal_delta`: a state with every section filled, diffed
+    /// against nothing, rebuilds whole; and an `orgs` change alone makes an operation.
+    #[test]
+    fn every_state_json_key_is_in_the_delta() {
+        let dir = scratch();
+        let h = hub_on(&dir);
+        for i in 0..10 {
+            script(&h, i);
+        }
+        {
+            let mut guard = h.st.lock();
+            let st = &mut *guard;
+            let one = || json!({"x": 1});
+            for o in [&mut st.left, &mut st.renewals, &mut st.renewed, &mut st.enrollments, &mut st.seed_requests, &mut st.seeded, &mut st.denied, &mut st.org_edits, &mut st.statuses, &mut st.meetings, &mut st.attendance] {
+                o.insert("k@x".into(), one());
+            }
+            st.consumed_seeds.insert("seed".into(), json!(1.5));
+            st.invites.insert("i1".into(), vec![message("i1", "invite")]);
+            st.rooms.insert("r1".into(), vec![message("r1", "room")]);
+        }
+        let snapshot = without_mesh(as_obj_of(h.st.lock().snapshot_value()));
+        for (k, v) in &snapshot {
+            assert!(k == "v" || v.as_object().is_some_and(|o| !o.is_empty()), "the test fills every section: {k} is empty");
+        }
+        let mut j = Journal::default();
+        let ops = {
+            let mut st = h.st.lock();
+            st.journal_touch_all();
+            st.journal_delta(&mut j)
+        };
+        let mut rebuilt = obj([("v", Value::from(2))]);
+        for op in &ops {
+            assert!(apply_op(&mut rebuilt, op), "{op}");
+        }
+        assert_eq!(differ(&pj::dumps(&Value::Object(rebuilt)), &pj::dumps(&Value::Object(snapshot))), Vec::<String>::new());
+        // an `orgs` change alone (MR-1 mode too) is a segment of its own
+        h.save_synced().unwrap();
+        assert!(segments(&dir).is_empty());
+        {
+            let mut st = h.st.lock();
+            st.orgs = Some(OrgsPart::signed(1_796_100_000, 1_796_300_000));
+            st.dirty = true;
+        }
+        h.save_synced().unwrap();
+        let ops = ops_of(&dir, "0000000001.json");
+        assert!(!ops.is_empty() && ops.iter().all(|o| o[1][0] == json!("orgs")), "{ops:?}");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// (c) A refused commit keeps the operations: nothing is written, and the next save commits them first.
+    #[test]
+    fn a_refused_commit_is_committed_first_at_the_next_save() {
+        let dir = scratch();
+        let h = hub_on(&dir);
+        let rec = sink_on(&h);
+        h.hello(&who("ann@x", "aaaaaaaaaaaaaaaa"), "", &Obj::new()).unwrap();
+        h.save_synced().unwrap();
+        rec.fail.store(true, Ordering::Relaxed);
+        say(&h, "m1", "one");
+        assert!(h.save_synced().is_err());
+        assert!(segments(&dir).is_empty(), "nothing written before the log has it");
+        assert!(h.st.lock().dirty);
+        rec.fail.store(false, Ordering::Relaxed);
+        say(&h, "m2", "two");
+        h.save_synced().unwrap();
+        let batches = rec.batches.lock().clone();
+        assert_eq!(batches.len(), 2);
+        assert_eq!(batches[1].len(), 2, "{:?}", batches[1]);
+        assert_eq!((&batches[1][0][0], &batches[1][1][0]), (&json!("set"), &json!("tail")));
+        // the segment holds the batch and its mark
+        let ops = ops_of(&dir, "0000000001.json");
+        assert_eq!(ops.len(), 4);
+        assert_eq!(ops[2..], mesh_ops(&MeshMark { origin: "n1".into(), gen: 2, epoch: 1 }));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// (d) A crash after the log append, before the segment: the batch appended with `append_ops` (recovery) is all
+    /// the reloaded hub needs.
+    #[test]
+    fn a_crash_between_log_and_segment_loses_nothing() {
+        let dir = scratch();
+        let h = hub_on(&dir);
+        let rec = sink_on(&h);
+        h.hello(&who("ann@x", "aaaaaaaaaaaaaaaa"), "", &Obj::new()).unwrap();
+        h.save_synced().unwrap();
+        say(&h, "m1", "one");
+        let _ = std::fs::remove_dir_all(dir.join(DIR));
+        std::fs::write(dir.join(DIR), b"").unwrap();
+        assert!(h.save_synced().is_err(), "the segment cannot be written");
+        let batch = rec.batches.lock().last().cloned().unwrap();
+        drop(h);
+        std::fs::remove_file(dir.join(DIR)).unwrap();
+        let mark = MeshMark { origin: "n1".into(), gen: 2, epoch: 1 };
+        let mut ops = batch;
+        ops.extend(mesh_ops(&mark));
+        assert_eq!(append_ops(&dir, ops).unwrap(), 1);
+        let again = Hub::new(Some(dir.clone()), &[], 1e9, 1e9, 1e9, None, Arc::new(LinkStats::new()));
+        assert_eq!(again.st.lock().dms["ann@x ben@x"].len(), 1);
+        assert_eq!(again.mesh_applied(), std::collections::BTreeMap::from([("n1".to_string(), 2)]));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// (e) A `tail` batch appended with `append_ops` applies once however often the state is read; a damaged segment
+    /// is set aside and the next batch takes its place; `fold_files` keeps the state.
+    #[test]
+    fn appended_batches_apply_exactly_once() {
+        let dir = scratch();
+        std::fs::write(dir.join(STATE_FILE), pj::dumps(&json!({"v": 2, "dms": {"a b": [{"id": "1"}]}}))).unwrap();
+        let mark = |gen| MeshMark { origin: "n1".into(), gen, epoch: 1 };
+        let batch = |id: &str, gen| {
+            let mut ops = vec![json!(["tail", ["dms", "a b"], 0, 9, [{"id": id}]])];
+            ops.extend(mesh_ops(&mark(gen)));
+            ops
+        };
+        assert_eq!(append_ops(&dir, batch("2", 5)).unwrap(), 1);
+        for _ in 0..2 {
+            let state = read_state(&dir).unwrap();
+            assert_eq!(state["dms"]["a b"], json!([{"id": "1"}, {"id": "2"}]));
+            assert_eq!(applied_of(&state), std::collections::BTreeMap::from([("n1".to_string(), 5)]));
+        }
+        // a segment cut short (a crash mid write) is set aside, and a later stale one removed
+        std::fs::write(dir.join(DIR).join("0000000002.json"), b"{\"v\":1,").unwrap();
+        std::fs::write(dir.join(DIR).join("0000000003.json"), b"stale").unwrap();
+        assert_eq!(append_ops(&dir, batch("3", 6)).unwrap(), 2);
+        assert!(!dir.join(DIR).join("0000000003.json").exists());
+        let state = read_state(&dir).unwrap();
+        assert_eq!(state["dms"]["a b"], json!([{"id": "1"}, {"id": "2"}, {"id": "3"}]));
+        assert_eq!(applied_of(&state), std::collections::BTreeMap::from([("n1".to_string(), 6)]));
+        assert!(fold_due(&dir));
+        fold_files(&dir).unwrap();
+        assert!(!fold_due(&dir));
+        assert_eq!(read_state(&dir).unwrap(), state);
+        assert!(segments(&dir).iter().all(|n| n.starts_with('.')), "{:?}", segments(&dir));
+        // a malformed operation is refused whole
+        assert_eq!(append_ops(&dir, vec![json!(["put", ["a"], 1])]).unwrap_err().kind(), std::io::ErrorKind::InvalidInput);
+        assert!(!apply_op(&mut Obj::new(), &json!(["set", []])));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// (f) Without a sink nothing of the mesh is written.
+    #[test]
+    fn without_a_sink_state_json_has_no_mesh_part() {
+        let dir = scratch();
+        let h = hub_on(&dir);
+        h.hello(&who("ann@x", "aaaaaaaaaaaaaaaa"), "", &Obj::new()).unwrap();
+        h.save_synced().unwrap();
+        say(&h, "m1", "one");
+        h.save_synced().unwrap();
+        assert!(ops_of(&dir, "0000000001.json").iter().all(|o| o[1][0] != json!(MESH_KEY)));
+        assert!(read_state(&dir).unwrap().get(MESH_KEY).is_none());
+        assert!(h.mesh_applied().is_empty());
+        let _ = std::fs::remove_dir_all(dir);
+    }
 }
 
 /// state.json with its journal applied: the state the last save left (None when there is no readable state.json).
@@ -920,4 +1253,132 @@ pub fn read_state(state_dir: &Path) -> Option<Obj> {
     };
     replay(state_dir, &text, &mut state, false);
     Some(state)
+}
+
+// ── MR-2a: the change log's side of the journal (docs/multi-relay/plan-mr2a.md 4.2 to 4.4) ───────────────────
+
+/// state.json's top-level part naming the change-log batches the state holds: `{"applied": {origin: gen}, "epoch": n}`.
+pub const MESH_KEY: &str = "mesh";
+
+/// A batch made durable in the change log: its origin, its (last) gen and the term it was written in.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MeshMark {
+    pub origin: String,
+    pub gen: u64,
+    pub epoch: u64,
+}
+
+/// The mesh coordinator's change log, as the hub's save sees it.
+pub trait ChangeSink: Send + Sync {
+    /// Under the hub's save lock, every save tick: this save's state operations (maybe none). Ok(Some) once the batch
+    /// is durable in the change log; Ok(None) when nothing changed anywhere; Err keeps `ops` pending.
+    fn commit(&self, ops: &[Value]) -> Result<Option<MeshMark>, String>;
+}
+
+/// The two operations that record `mark` in the state, written in the same segment (or whole write) as its batch.
+pub fn mesh_ops(mark: &MeshMark) -> [Value; 2] {
+    [
+        Value::Array(vec![Value::from("set"), Value::Array(vec![Value::from(MESH_KEY), Value::from("applied"), Value::from(mark.origin.as_str())]), Value::from(mark.gen)]),
+        Value::Array(vec![Value::from("set"), Value::Array(vec![Value::from(MESH_KEY), Value::from("epoch")]), Value::from(mark.epoch)]),
+    ]
+}
+
+/// The state's `mesh` part after `mesh_ops(mark)`.
+pub(super) fn note_mark(mesh: &mut Obj, mark: &MeshMark) {
+    obj_mut(mesh, "applied").insert(mark.origin.clone(), Value::from(mark.gen));
+    mesh.insert("epoch".into(), Value::from(mark.epoch));
+}
+
+/// Per origin, the last gen a `mesh` part says the state holds.
+pub(super) fn applied_in(mesh: &Obj) -> std::collections::BTreeMap<String, u64> {
+    let Some(Value::Object(applied)) = mesh.get("applied") else { return Default::default() };
+    applied.iter().filter_map(|(origin, g)| Some((origin.clone(), g.as_u64()?))).collect()
+}
+
+/// Per origin, the last gen `state` (state.json's form) holds; empty when it has no `mesh` part.
+pub fn applied_of(state: &Obj) -> std::collections::BTreeMap<String, u64> {
+    match state.get(MESH_KEY) {
+        Some(Value::Object(mesh)) => applied_in(mesh),
+        _ => Default::default(),
+    }
+}
+
+/// One operation onto `state` (state.json's form), checked: false (nothing applied) when it is malformed.
+pub fn apply_op(state: &mut Obj, op: &Value) -> bool {
+    if op_parts(op).is_none() {
+        return false;
+    }
+    apply(state, op);
+    true
+}
+
+/// The segments of the current state.json that `replay` would apply: the number after the last one. A damaged segment
+/// is moved aside and every segment after it removed (none of them would ever apply), so the next one takes its place.
+fn next_segment(state_dir: &Path, base: &str) -> u64 {
+    let dir = state_dir.join(DIR);
+    for seq in 1.. {
+        let name = segment_name(seq);
+        let path = dir.join(&name);
+        let Ok(data) = std::fs::read(&path) else { return seq };
+        if read_segment(&data, base, seq).is_err() {
+            let _ = std::fs::rename(&path, dir.join(format!(".{name}.bad")));
+            for later in seq + 1.. {
+                if std::fs::remove_file(dir.join(segment_name(later))).is_err() {
+                    break;
+                }
+            }
+            return seq;
+        }
+    }
+    unreachable!()
+}
+
+/// MR-2a 4.4: a replica's batch (its `state` operations and the two `mesh_ops`) as one segment after the current
+/// state.json, so a crash leaves it applied whole or not at all. Its number.
+pub fn append_ops(state_dir: &Path, ops: Vec<Value>) -> std::io::Result<u64> {
+    if !ops.iter().all(|op| op_parts(op).is_some()) {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "a malformed operation"));
+    }
+    let base = base_of(&std::fs::read(state_dir.join(STATE_FILE))?);
+    let seq = next_segment(state_dir, &base);
+    write_segment(state_dir, &base, seq, ops)?;
+    Ok(seq)
+}
+
+/// state.json made whole from itself and its segments (`expect`: how many there must be), the segments cleared: the
+/// new text and value. The one fold, for the hub (under its save lock) and a replica (under its apply lock).
+pub(super) fn fold(state_dir: &Path, expect: Option<u64>) -> Result<(String, Value), String> {
+    let path = state_dir.join(STATE_FILE);
+    let text = std::fs::read(&path).map_err(|e| e.to_string())?;
+    let mut state = match serde_json::from_slice::<Value>(&text) {
+        Ok(Value::Object(o)) => o,
+        Ok(_) => return Err("not a JSON object".into()),
+        Err(e) => return Err(e.to_string()),
+    };
+    let replayed = replay(state_dir, &text, &mut state, false);
+    if let Some((name, why)) = replayed.stopped {
+        return Err(format!("{name}: {why}"));
+    }
+    if let Some(n) = expect.filter(|n| *n != replayed.segments) {
+        return Err(format!("{} segments on disk, {n} written", replayed.segments));
+    }
+    let value = Value::Object(state);
+    let data = pj::dumps(&value);
+    Hub::write_whole(&path, &data).map_err(|e| e.to_string())?;
+    clear_segments(state_dir);
+    Ok((data, value))
+}
+
+/// MR-2a 4.4: state.json whole from itself and its segments (a replica's fold).
+pub fn fold_files(state_dir: &Path) -> Result<(), String> {
+    fold(state_dir, None).map(drop)
+}
+
+/// MR-2a 4.4: the segments since state.json reach 1 / COMPACT_SHARE of its size (a replica folds then).
+pub fn fold_due(state_dir: &Path) -> bool {
+    let Ok(snap) = std::fs::metadata(state_dir.join(STATE_FILE)) else { return false };
+    let segments: u64 = std::fs::read_dir(state_dir.join(DIR))
+        .map(|names| names.flatten().filter(|e| !e.file_name().to_string_lossy().starts_with('.')).filter_map(|e| e.metadata().ok()).filter(|m| m.is_file()).map(|m| m.len()).sum())
+        .unwrap_or(0);
+    segments > 0 && segments > snap.len() / COMPACT_SHARE as u64
 }

@@ -789,10 +789,13 @@ impl MeetSection {
         let keeps = gate.as_ref().is_some_and(|g| g.keeps_period(l.grace_end()));
         json!({
             "id": l.id, "org": l.org, "product": l.product().as_str(), "edition": l.edition, "users": l.users, "used": Self::used(relay),
-            "relays": l.relays, "exp": l.exp, "state": standing.state_str(), "daysLeft": days_left, "dev": dev, "graceDays": l.effective_grace_days(),
+            // MR-2a 7.4: the relays in use beside the license's `relays` (the 24-hour count)
+            "relays": l.relays, "relaysUsed": gate.as_ref().map_or(1, |g| g.relay_counts().0), "exp": l.exp, "state": standing.state_str(), "daysLeft": days_left, "dev": dev, "graceDays": l.effective_grace_days(),
             "graceEnd": standing.grace_end.map(|g| g * 1000), "upgradePeriodEnds": upgrade.map(|e| e * 1000), "keepsUpgradePeriod": keeps,
             // SC-1 Q4: seats stop at min(users, relayHolds), the organization size one relay is measured to hold
             "relayHolds": gate.as_ref().map(|g| g.relay_holds()),
+            // MR-2a 7.4: the fleet report's `license.relays` (fleet_exec.rs `state_body`)
+            "relaysReport": gate.as_ref().map(|g| g.relays_report()),
         })
     }
 
@@ -1689,6 +1692,9 @@ impl ProductSection for MeetSection {
         let mut cards = vec![json!({"id": "health", "state": "ok", "n": summary.get("people_online"), "m": summary.get("participants")})];
         if admin {
             cards.push(json!({"id": "people", "state": warn(users > 0 && used * 10 >= users * 9), "n": used, "m": users}));
+            // MR-2a 7.4: relays used of licensed (the id `relays` is the Remote Spokes revocation card's)
+            let (relays_used, relays_licensed) = Self::gate(&relay).map(|g| g.relay_counts()).unwrap_or((1, 0));
+            cards.push(json!({"id": "relays-used", "state": warn(relays_licensed > 0 && relays_used > relays_licensed), "n": relays_used, "m": relays_licensed}));
             let configured = pj::truthy(headline.get("configured"));
             cards.push(json!({"id": "signer", "state": if !configured || pj::truthy(headline.get("healthy")) { "ok" } else { "bad" }, "n": headline.get("days_left"), "m": Value::Null}));
             let (sent, failed) = push::apns::counts();
@@ -4054,6 +4060,10 @@ mod tests {
         assert!(s.stepup && s.role == Role::Admin && s.action == "meet.capacity.save" && matches!(s.need, Need::Product));
         // the 500-person, 2-relay license: a relay holds ORG_PEOPLE_MAX, which the license and Seats views show
         assert_eq!(section.license(T0).license["relayHolds"], json!(crate::license::ORG_PEOPLE_MAX));
+        // MR-2a 7.4: one relay of the license's 2 in use, outside a mesh never on a clock
+        let lic = section.license(T0).license;
+        assert_eq!((lic["relays"].as_i64(), lic["relaysUsed"].as_i64()), (Some(2), Some(1)));
+        assert_eq!(lic["relaysReport"], json!({"used": 1, "licensed": 2, "state": "ok", "day": null}));
         let seats = match call(&section, "GET", "meet/seats", "", Value::Null, "ann@x.org", true, LicenseState::Valid, T0).unwrap() {
             SectionAnswer::Read(v) => v,
             _ => panic!("a read"),

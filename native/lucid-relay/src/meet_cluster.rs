@@ -13,13 +13,22 @@
 // The commands work on the state folder: with the relay stopped (no `cluster.lock` holder) they change the files
 // themselves; with it running they leave `cluster-command.json` for the running relay, which answers in
 // `cluster-command-result.json` (`status` reads `cluster-status.json`, written by the running relay every 10 s).
+//
+// MR-2a (docs/multi-relay/plan-mr2a.md, `cluster.mode = "mesh"`): N nodes of the signed v2 directory instead of one
+// peer. The witness lease is the coordinator lease (section 6): a replica takes it when the coordinator is silent, a
+// majority of the directory answers and none heard the coordinator, after a delay by its rank (freshest first, then
+// directory priority); a coordinator whose batches a majority has not acknowledged within `lease_s` fences itself and
+// stops renewing. The change log, the mesh routes and the probes live behind `MeshView` (meet_mesh.rs); the set files
+// behind `SetStore`. Pair mode (the default) is MR-1 unchanged.
+//
+//   lucid-relay meet cluster handover [--to <node>] --yes|directory --in <wire.json> --config <relay.json>   (mesh)
 
 use crate::meet::{kv, log_error, log_info, log_warn, Settings};
 use crate::meet_json::{self as pj, obj, Obj};
-use crate::meet_witness::{AzureWitness, Witness};
+use crate::meet_witness::Witness;
 use parking_lot::{Condvar, Mutex, MutexGuard};
 use serde_json::{json, Value};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -44,6 +53,13 @@ const BRAND_MAX: u64 = crate::meet_brand::LOGO_MAX as u64;
 /// The folders of the replica set: kept files, custom emoji images, profile photos (meet_photos.rs) and the state
 /// journal that follows state.json (SC-1a, meet_journal.rs: the standby copies each new segment, not the whole state).
 pub const SET_DIRS: [&str; 4] = ["files", "emoji", "photos", crate::meet_hub::journal::DIR];
+/// MR-2a 9.2: the top-level documents only a mesh replicates (the v2 directory and the relay book), beside TOP_FILES.
+pub const MESH_TOP: [&str; 2] = ["relays-v2.json", "meet-relay-book.json"];
+/// MR-2a 4: the folders of the mesh set. State travels in the change log, so neither `state.json` nor the journal is
+/// a set file in mesh mode.
+const MESH_DIRS: [&str; 3] = ["files", "emoji", "photos"];
+/// MR-2a 8: the largest document `SetStore::read` hands over inline.
+const DOC_MAX: u64 = 256 << 10;
 const RELAYS_FILE: &str = "relays.json";
 /// 2.3: the longest replica long-poll; a quiet relay answers this often.
 pub const WAIT_MAX: u64 = 25;
@@ -110,13 +126,21 @@ pub struct PeerSettings {
     pub spki_sha256: String,
 }
 
+/// MR-2a 2: relay.json `cluster.mode`. `pair` (the default) is MR-1 with its one `peer`; `mesh` takes its peers from
+/// the signed v2 directory.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Topology {
+    Pair(PeerSettings),
+    Mesh,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct ClusterSettings {
     pub id: String,
     pub node: String,
     /// Read only at the first start; `cluster-state.json` decides afterwards.
     pub role: Role,
-    pub peer: PeerSettings,
+    pub topology: Topology,
     pub client_cert: String,
     pub client_key: String,
     /// "" = no witness: no node changes role by itself.
@@ -126,7 +150,34 @@ pub struct ClusterSettings {
     pub auto_promote: bool,
 }
 
-const KEYS: [&str; 10] = ["id", "node", "role", "peer", "client_cert", "client_key", "witness_file", "lease_s", "promote_after_s", "auto_promote"];
+impl ClusterSettings {
+    /// The MR-1 peer; None in mesh mode.
+    pub fn peer(&self) -> Option<&PeerSettings> {
+        match &self.topology {
+            Topology::Pair(p) => Some(p),
+            Topology::Mesh => None,
+        }
+    }
+
+    pub fn is_mesh(&self) -> bool {
+        self.topology == Topology::Mesh
+    }
+
+    /// The MR-1 peer's node id; "" in mesh mode.
+    pub fn peer_node(&self) -> &str {
+        self.peer().map_or("", |p| p.node.as_str())
+    }
+
+    pub fn mode_word(&self) -> &'static str {
+        if self.is_mesh() {
+            "mesh"
+        } else {
+            "pair"
+        }
+    }
+}
+
+const KEYS: [&str; 11] = ["mode", "id", "node", "role", "peer", "client_cert", "client_key", "witness_file", "lease_s", "promote_after_s", "auto_promote"];
 const PEER_KEYS: [&str; 4] = ["node", "url", "address", "spki_sha256"];
 
 /// A cluster, node or region id: `^[a-z0-9][a-z0-9-]{0,31}$`.
@@ -197,6 +248,41 @@ pub fn parse(v: &Value) -> Result<ClusterSettings, String> {
         Some(Value::String(r)) if r == "standby" => Role::Standby,
         _ => return Err("relay settings: cluster.role must be active or standby".into()),
     };
+    let mesh = match o.get("mode") {
+        None => false,
+        Some(Value::String(m)) if m == "pair" => false,
+        Some(Value::String(m)) if m == "mesh" => true,
+        Some(_) => return Err("relay settings: cluster.mode must be pair or mesh".into()),
+    };
+    let topology = if mesh {
+        // MR-2a 2: the peers of a mesh are the signed directory's nodes
+        if o.contains_key("peer") {
+            return Err("relay settings: cluster.peer is not used in mesh mode (the peers are the nodes of the signed relay directory)".into());
+        }
+        Topology::Mesh
+    } else {
+        Topology::Pair(parse_peer(o, &node)?)
+    };
+    let client_cert = text(o, "client_cert", "cluster.client_cert")?;
+    let client_key = text(o, "client_key", "cluster.client_key")?;
+    if client_cert.is_empty() || client_key.is_empty() {
+        return Err("relay settings: cluster.client_cert and cluster.client_key are required".into());
+    }
+    let witness_file = text(o, "witness_file", "cluster.witness_file")?;
+    // the active fences itself `lease_s` after its last renewal, before its blob lease (2 x lease_s, at most 60 s)
+    // can pass to the standby
+    let lease_s = whole(o, "lease_s", 10, 10, 50)?;
+    let promote_after_s = whole(o, "promote_after_s", 20, 15, 3600)?;
+    let auto_promote = match o.get("auto_promote") {
+        None => false,
+        Some(Value::Bool(b)) => *b,
+        Some(_) => return Err("relay settings: cluster.auto_promote must be true or false".into()),
+    };
+    Ok(ClusterSettings { id, node, role, topology, client_cert, client_key, witness_file, lease_s, promote_after_s, auto_promote })
+}
+
+/// The MR-1 `cluster.peer`, required in pair mode.
+fn parse_peer(o: &Obj, node: &str) -> Result<PeerSettings, String> {
     let p = o.get("peer").and_then(Value::as_object).ok_or("relay settings: cluster.peer must be {node, url, address, spki_sha256}")?;
     unknown(p, &PEER_KEYS, "cluster.peer.")?;
     let peer_node = text(p, "node", "cluster.peer.node")?;
@@ -213,22 +299,7 @@ pub fn parse(v: &Value) -> Result<ClusterSettings, String> {
     if crate::codec::unb64u(&spki).map(|b| b.len()) != Some(32) {
         return Err("relay settings: cluster.peer.spki_sha256 must be the base64url SHA-256 of the peer's client certificate key".into());
     }
-    let client_cert = text(o, "client_cert", "cluster.client_cert")?;
-    let client_key = text(o, "client_key", "cluster.client_key")?;
-    if client_cert.is_empty() || client_key.is_empty() {
-        return Err("relay settings: cluster.client_cert and cluster.client_key are required".into());
-    }
-    let witness_file = text(o, "witness_file", "cluster.witness_file")?;
-    // the active fences itself `lease_s` after its last renewal, before its blob lease (2 x lease_s, at most 60 s)
-    // can pass to the standby
-    let lease_s = whole(o, "lease_s", 10, 10, 50)?;
-    let promote_after_s = whole(o, "promote_after_s", 20, 15, 3600)?;
-    let auto_promote = match o.get("auto_promote") {
-        None => false,
-        Some(Value::Bool(b)) => *b,
-        Some(_) => return Err("relay settings: cluster.auto_promote must be true or false".into()),
-    };
-    Ok(ClusterSettings { id, node, role, peer: PeerSettings { node: peer_node, url, host, port, address, spki_sha256: spki }, client_cert, client_key, witness_file, lease_s, promote_after_s, auto_promote })
+    Ok(PeerSettings { node: peer_node, url, host, port, address, spki_sha256: spki })
 }
 
 // ── cluster-state.json ───────────────────────────────────────────────────────────────────────────────────────
@@ -555,6 +626,21 @@ fn mtime_of(m: &std::fs::Metadata) -> i128 {
 /// What the replica set holds now (sizes and times only), by path. Links are no part of it, and neither is a set
 /// folder that is a link.
 fn listing(dir: &Path) -> Vec<Entry> {
+    listing_of(dir, &TOP_FILES, &SET_DIRS)
+}
+
+/// MR-2a 9.2: a path of the mesh set: TOP_FILES but `state.json`, MESH_TOP, and the files of `files/`, `emoji/`,
+/// `photos/` (state and its journal travel in the change log).
+pub fn in_mesh_set(path: &str) -> bool {
+    (TOP_FILES.contains(&path) && path != "state.json") || MESH_TOP.contains(&path) || path.split_once('/').is_some_and(|(d, n)| MESH_DIRS.contains(&d) && name_ok(n))
+}
+
+fn mesh_listing(dir: &Path) -> Vec<Entry> {
+    let tops: Vec<&str> = TOP_FILES.iter().copied().filter(|n| *n != "state.json").chain(MESH_TOP).collect();
+    listing_of(dir, &tops, &MESH_DIRS)
+}
+
+fn listing_of(dir: &Path, tops: &[&str], dirs: &[&str]) -> Vec<Entry> {
     let mut out = Vec::new();
     let Ok(base) = tree::Dir::open(dir, None, false) else { return out };
     let mut add = |d: &tree::Dir, prefix: &str, name: &str| {
@@ -562,10 +648,10 @@ fn listing(dir: &Path) -> Vec<Entry> {
             out.push(Entry { path: format!("{prefix}{name}"), size: m.len() });
         }
     };
-    for name in TOP_FILES {
+    for &name in tops {
         add(&base, "", name);
     }
-    for sub in SET_DIRS {
+    for &sub in dirs {
         let Ok(d) = tree::Dir::open(dir, Some(sub), false) else { continue };
         for name in d.names().iter().filter(|n| name_ok(n)) {
             add(&d, &format!("{sub}/"), name);
@@ -685,9 +771,16 @@ fn head_line(r: &mut impl BufRead, left: &mut usize) -> Result<String, String> {
 }
 
 impl HttpsPeer {
+    /// The MR-1 peer of `cluster.peer` (pair mode).
     pub fn new(s: &Settings, c: &ClusterSettings) -> HttpsPeer {
-        let address = if c.peer.address.is_empty() { c.peer.host.clone() } else { c.peer.address.clone() };
-        HttpsPeer { client_ca: s.client_ca.clone(), cert: c.client_cert.clone(), key: c.client_key.clone(), cfg: Mutex::new(None), host: c.peer.host.clone(), port: c.peer.port, address }
+        let p = c.peer();
+        HttpsPeer::to_node(s, c, p.map_or("", |p| p.host.as_str()), p.map_or(0, |p| p.port), p.map_or("", |p| p.address.as_str()))
+    }
+
+    /// MR-2a 4.8: one node of the mesh directory (TLS name `host`, connect target `address`, `host` when empty).
+    pub fn to_node(s: &Settings, c: &ClusterSettings, host: &str, port: u16, address: &str) -> HttpsPeer {
+        let address = if address.is_empty() { host } else { address };
+        HttpsPeer { client_ca: s.client_ca.clone(), cert: c.client_cert.clone(), key: c.client_key.clone(), cfg: Mutex::new(None), host: host.to_string(), port, address: address.to_string() }
     }
 
     fn config(&self) -> Result<Arc<rustls::ClientConfig>, String> {
@@ -710,7 +803,8 @@ impl HttpsPeer {
             .map_err(|e| format!("the peer {} did not answer ({})", self.host, e.unwrap_or_else(|w| w)))
     }
 
-    fn json(&self, target: &str, timeout: f64, cap: usize) -> Result<Value, String> {
+    /// One GET answered 200 with JSON (meet_mesh.rs asks its nodes through this too).
+    pub(crate) fn json(&self, target: &str, timeout: f64, cap: usize) -> Result<Value, String> {
         let (status, body) = self.get(target, timeout, cap)?;
         let v: Value = serde_json::from_slice(&body).map_err(|_| format!("the peer {} answered HTTP {status} without JSON", self.host))?;
         if status != 200 {
@@ -721,7 +815,7 @@ impl HttpsPeer {
 
     /// One GET whose 200 body (exactly `size` bytes by its Content-Length) is copied into `out` as it arrives; the
     /// status otherwise.
-    fn stream(&self, target: &str, size: u64, out: &mut dyn Write) -> Result<u16, String> {
+    pub(crate) fn stream(&self, target: &str, size: u64, out: &mut dyn Write) -> Result<u16, String> {
         use std::net::{TcpStream, ToSocketAddrs};
         let cfg = self.config()?;
         let fail = |w: String| format!("the peer {} did not answer ({w})", self.host);
@@ -798,6 +892,70 @@ impl Peer for HttpsPeer {
     fn ready(&self) -> Result<(), String> {
         self.config().map(|_| ())
     }
+}
+
+// ── the mesh (MR-2a), behind traits so the change log and the tests reach it alike ──────────────────────────────
+
+/// One file of the mesh set, as listed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SetFile {
+    pub path: String,
+    pub size: u64,
+    pub sha256: String,
+}
+
+/// MR-2a 4.8: the set files of this node (TOP_FILES but `state.json`, MESH_TOP, `files/`, `emoji/`, `photos/`): the
+/// MR-1 listing, hash cache and link-safe tree writes, shared by the change log and the mesh routes.
+pub trait SetStore: Send + Sync {
+    fn list(&self) -> Vec<SetFile>;
+    /// A document of the set, at most 256 KiB; None when absent or larger.
+    fn read(&self, path: &str) -> Option<Vec<u8>>;
+    fn hash(&self, path: &str) -> Option<String>;
+    /// Write `path` whole: `fill` writes the bytes into a temporary file of its folder (refused past `size`, hashed as
+    /// they arrive) and answers false when its source changed; the file replaces the old one only at that size and
+    /// hash. Ok(false): the source changed, nothing replaced.
+    fn put(&self, path: &str, size: u64, sha256: &str, fill: &mut dyn FnMut(&mut dyn Write) -> Result<bool, String>) -> Result<bool, String>;
+    /// Remove `path` (absent is fine).
+    fn remove(&self, path: &str) -> Result<(), String>;
+    /// The open file at that hash and its length; None when absent or changed.
+    fn open(&self, path: &str, sha256: &str) -> Option<(std::fs::File, u64)>;
+}
+
+/// MR-2a 6.2: a node as a candidate for the coordinator lease.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Candidate {
+    pub node: String,
+    /// The applied gen of the coordinator's origin.
+    pub applied: u64,
+    /// Its directory priority (lowest first).
+    pub priority: u64,
+}
+
+/// What the coordinator lease needs of the mesh (meet_mesh.rs): the change log, the probes and the mesh routes.
+pub trait MeshView: Send + Sync {
+    /// `/v1/mesh/*` for the pinned nodes; None: not a mesh route.
+    fn route(&self, method: &str, path: &str, query: &[(String, String)], der: Option<&[u8]>) -> Option<Answer>;
+    /// 6.5: the coordinator of the last `epoch` entry applied, else the node last heard as active.
+    fn coordinator(&self) -> Option<String>;
+    /// Monotonic seconds (this cluster's clock) of the last answer from the coordinator.
+    fn coordinator_heard(&self) -> Option<f64>;
+    /// 6.2 step 1 for this node: in the v2 directory, in the v1 one when held, not refused, caught up.
+    fn eligible(&self) -> bool;
+    /// 6.2 step 3, a fresh probe of every eligible node: the responders (this node counted), the directory's size, the
+    /// candidates among the responders (this node included), and whether any responder heard the coordinator within
+    /// the last 2 x tick.
+    fn probe(&self) -> (usize, usize, Vec<Candidate>, bool);
+    /// 6.3: the age of the oldest own batch a majority of the directory has not acknowledged; None when all are, or
+    /// the directory lists fewer than 3 nodes.
+    fn unacked_age(&self) -> Option<f64>;
+    /// 6.2 step 5: catch up the coordinator's origin from the freshest responder within `budget`.
+    fn catch_up(&self, budget: Duration) -> Result<BTreeMap<String, u64>, String>;
+    /// 6.7: whether this node's own head is at or below the `after` of term `epoch` (keep the state and tail).
+    fn rejoin_keeps_state(&self, epoch: u64) -> bool;
+    /// 6.7 handover: whether `to` acknowledged this node's last gen.
+    fn handover_acked(&self, to: &str) -> bool;
+    /// Merged into `Cluster::status()`.
+    fn status(&self) -> Obj;
 }
 
 // ── the node ─────────────────────────────────────────────────────────────────────────────────────────────────
@@ -889,6 +1047,12 @@ pub struct Cluster {
     client_ca: Mutex<String>,
     witness: OnceLock<Arc<dyn Witness>>,
     peer: OnceLock<Arc<dyn Peer>>,
+    /// MR-2a: the mesh (mesh mode only).
+    mesh: OnceLock<Arc<dyn MeshView>>,
+    /// MR-2a 6.5: the blob's `holder` at the last witness read.
+    holder: Mutex<Option<String>>,
+    /// MR-2a 6.7: the node a running handover hands the lease to.
+    handover_to: Mutex<Option<String>>,
     hooks: OnceLock<Hooks>,
     clock: OnceLock<Box<dyn Fn() -> f64 + Send + Sync>>,
     _lock: Option<crate::server::FleetLock>,
@@ -927,6 +1091,10 @@ const CALL_ROUTES: [&str; 5] = ["/v1/join", "/v1/events", "/v1/signal", "/v1/lin
 /// `fallback` when the directory gives one, else the next node after the owner in MR-1 order (priority, then id),
 /// wrapping to the first; "" without a directory, an owner it lists, or another node.
 pub fn fallback_of(state_dir: &Path, owner: &str) -> String {
+    // MR-2a 3.2: the v2 directory's `fallback` first, when one is held and names one
+    if let Some(f) = crate::meet_relays::fallback_node(state_dir, owner) {
+        return f;
+    }
     let held = crate::meet_relays::get(state_dir);
     let Some(wire) = held.get("directory").filter(|w| w.is_object()) else { return String::new() };
     let nodes = wire.get("directory").and_then(|d| d.get("nodes")).and_then(Value::as_array);
@@ -987,6 +1155,9 @@ impl Cluster {
             client_ca: Mutex::new(String::new()),
             witness: OnceLock::new(),
             peer: OnceLock::new(),
+            mesh: OnceLock::new(),
+            holder: Mutex::new(None),
+            handover_to: Mutex::new(None),
             hooks: OnceLock::new(),
             clock: OnceLock::new(),
             _lock: lock,
@@ -1005,6 +1176,24 @@ impl Cluster {
         let _ = self.hooks.set(h);
     }
 
+    /// MR-2a: the mesh of a mesh-mode node (meet_mesh.rs sets it at start).
+    pub fn set_mesh(&self, m: Arc<dyn MeshView>) {
+        let _ = self.mesh.set(m);
+    }
+
+    pub fn is_mesh(&self) -> bool {
+        self.cfg.is_mesh()
+    }
+
+    /// MR-2a 4.8: this node's set files.
+    pub fn set_store(&self) -> &dyn SetStore {
+        self
+    }
+
+    fn mesh(&self) -> Option<&Arc<dyn MeshView>> {
+        self.mesh.get().filter(|_| self.is_mesh())
+    }
+
     /// The org root file a replicated relay directory is checked against (relay.json `client_ca`).
     pub fn set_client_ca(&self, path: &str) {
         *self.client_ca.lock() = path.to_string();
@@ -1020,7 +1209,8 @@ impl Cluster {
         }
     }
 
-    fn now(&self) -> f64 {
+    /// The monotonic seconds of the witness logic (`MeshView::coordinator_heard` is on this clock).
+    pub fn now(&self) -> f64 {
         self.clock.get().map_or_else(pj::mono, |c| c())
     }
 
@@ -1103,12 +1293,26 @@ impl Cluster {
         crate::codec::now_ms() as i64 + (left * 1000.0) as i64
     }
 
+    /// MR-2a 6.5: who coordinates the mesh as this node knows it: this node while it is active, else the coordinator of
+    /// the last `epoch` entry applied (or last heard as active), else the blob's holder; None when unknown.
+    pub fn coordinator(&self) -> Option<String> {
+        if self.role() == Role::Active && !self.in_transit() {
+            return Some(self.cfg.node.clone());
+        }
+        self.mesh().and_then(|m| m.coordinator()).or_else(|| self.holder.lock().clone())
+    }
+
     fn refused_body(&self, path: &str) -> Obj {
         let (code, words) = self.not_serving();
         // a fenced node names the peer only once it has seen it active
-        let active = match self.role() {
-            Role::Fenced if self.now() - self.peer_seen.lock().0 > 3.0 * self.tick_s() => Value::Null,
-            _ => Value::from(self.cfg.peer.node.clone()),
+        let active = if self.is_mesh() {
+            // MR-2a 6.5: the coordinator, never this node itself while it does not serve
+            self.coordinator().filter(|c| *c != self.cfg.node).map_or(Value::Null, Value::from)
+        } else {
+            match self.role() {
+                Role::Fenced if self.now() - self.peer_seen.lock().0 > 3.0 * self.tick_s() => Value::Null,
+                _ => Value::from(self.cfg.peer_node().to_string()),
+            }
         };
         let mut out = obj([("ok", Value::Bool(false)), ("code", Value::from(code)), ("error", Value::from(words)), ("active", active)]);
         // SC-1c 10.2: the call routes name the call's fallback
@@ -1146,8 +1350,8 @@ impl Cluster {
     }
 
     fn peer_allowed(&self, der: Option<&[u8]>) -> bool {
-        let Some(cert) = der.and_then(crate::meet_x509::Cert::from_der) else { return false };
-        crate::codec::b64u(&crate::codec::sha256(&cert.spki)) == self.cfg.peer.spki_sha256
+        let (Some(peer), Some(cert)) = (self.cfg.peer(), der.and_then(crate::meet_x509::Cert::from_der)) else { return false };
+        crate::codec::b64u(&crate::codec::sha256(&cert.spki)) == peer.spki_sha256
     }
 
     // ── the active: generation and the replica routes (2.3) ──
@@ -1167,7 +1371,8 @@ impl Cluster {
 
     /// After a save of a file of the set (the Hub's save loop, `POST /v1/relays`): only the active lists.
     pub fn note_saved(&self) {
-        if self.role() == Role::Active {
+        // a mesh has no generation: its saves are batches of the change log
+        if self.role() == Role::Active && !self.is_mesh() {
             self.scan();
         }
     }
@@ -1238,7 +1443,17 @@ impl Cluster {
 
     /// MR-1 2.3: the cluster routes and the peer's `/healthz`, for the pinned peer certificate only (anyone else: the
     /// routes do not exist). None: not a cluster route, dispatch goes on.
+    /// MR-2a 2: in mesh mode `/v1/cluster/*` does not exist and the mesh answers its own routes.
     pub fn route(&self, method: &str, path: &str, query: &[(String, String)], der: Option<&[u8]>) -> Option<Answer> {
+        if self.is_mesh() {
+            if path.starts_with("/v1/cluster/") {
+                return Some(Answer::Json(404, obj([("error", Value::from("unknown path"))])));
+            }
+            if !path.starts_with("/v1/mesh/") {
+                return None;
+            }
+            return Some(self.mesh().and_then(|m| m.route(method, path, query, der)).unwrap_or_else(|| Answer::Json(404, obj([("error", Value::from("unknown path"))]))));
+        }
         let cluster_path = path.starts_with("/v1/cluster/");
         if !cluster_path && path != "/healthz" {
             return None;
@@ -1292,7 +1507,7 @@ impl Cluster {
         if a.get("ok") != Some(&Value::Bool(true)) {
             return Err(bad("is not ok"));
         }
-        if a.get("cluster").and_then(Value::as_str) != Some(self.cfg.id.as_str()) || a.get("node").and_then(Value::as_str) != Some(self.cfg.peer.node.as_str()) {
+        if self.is_mesh() || a.get("cluster").and_then(Value::as_str) != Some(self.cfg.id.as_str()) || a.get("node").and_then(Value::as_str) != Some(self.cfg.peer_node()) {
             return Err(bad("names another cluster or node"));
         }
         let (Some(epoch), Some(generation), Some(files)) = (a.get("epoch").and_then(Value::as_u64), a.get("generation").and_then(Value::as_u64), a.get("files").and_then(Value::as_array)) else {
@@ -1482,9 +1697,10 @@ impl Cluster {
         let epoch = blob.max(self.epoch()).max(self.peer_seen.lock().1) + 1;
         if let Some(w) = w {
             let sent = self.now();
-            if let Err(e) = w.set_epoch(&self.lease_id, epoch) {
+            if let Err(e) = w.set_term(&self.lease_id, epoch, &self.cfg.node) {
                 return Err(abort(e));
             }
+            *self.holder.lock() = Some(self.cfg.node.clone());
             let mut l = self.lease.lock();
             l.holding = true;
             l.last_renew = Some(sent);
@@ -1551,8 +1767,10 @@ impl Cluster {
 
     fn step_down(&self, w: &dyn Witness, epoch: u64) -> Step {
         log_warn(&format!("cluster.replaced node={} epoch={epoch} own={}", self.cfg.node, self.epoch()));
+        // MR-2a 6.7: a mesh node keeps its state when the new term adopted everything it wrote, else moves it aside
+        let aside = self.mesh().is_none_or(|m| !m.rejoin_keeps_state(epoch));
         let held = self.transition.lock();
-        if let Err(e) = self.become_standby(&held, epoch, true) {
+        if let Err(e) = self.become_standby(&held, epoch, aside) {
             log_error(&format!("cluster.step-down-failed why={}", kv(&e)));
             return Step::Stay;
         }
@@ -1561,13 +1779,27 @@ impl Cluster {
     }
 
     fn fence(&self, own: u64) {
+        self.fence_for(own, &format!("the witness lease was not renewed for {} s", self.cfg.lease_s));
+    }
+
+    fn fence_for(&self, own: u64, why: &str) {
         let _held = self.transition.lock();
         if self.role() == Role::Active && !self.in_transit() {
             if let Err(e) = self.persist(Role::Fenced, own) {
                 log_error(&e);
             }
-            log_warn(&format!("cluster.fenced node={} epoch={own} why=\"the witness lease was not renewed for {} s\"", self.cfg.node, self.cfg.lease_s));
+            log_warn(&format!("cluster.fenced node={} epoch={own} why={}", self.cfg.node, kv(why)));
         }
+    }
+
+    /// MR-2a 6.3: a mesh coordinator whose oldest batch a majority of the directory has not acknowledged within
+    /// `lease_s` (directories of 3 or more nodes; the mesh answers None otherwise).
+    fn majority_lost(&self) -> bool {
+        self.mesh().and_then(|m| m.unacked_age()).is_some_and(|age| age > self.cfg.lease_s as f64)
+    }
+
+    fn fence_unacked(&self, own: u64) {
+        self.fence_for(own, &format!("a majority of the mesh has not acknowledged a batch for {} s", self.cfg.lease_s));
     }
 
     /// The fence deadline on its own thread, every second: a witness call stuck on the `relay-cluster` thread (its
@@ -1596,6 +1828,8 @@ impl Cluster {
         };
         if self.now() - last >= self.cfg.lease_s as f64 {
             self.fence(self.epoch());
+        } else if self.majority_lost() {
+            self.fence_unacked(self.epoch());
         }
     }
 
@@ -1646,7 +1880,7 @@ impl Cluster {
         }
         let Some(w) = self.witness.get().cloned() else { return Step::Stay };
         if self.role() == Role::Standby {
-            return self.standby_tick(&*w);
+            return if self.is_mesh() { self.replica_tick(&*w) } else { self.standby_tick(&*w) };
         }
         self.holder_tick(&*w, peer_active)
     }
@@ -1661,9 +1895,22 @@ impl Cluster {
             let l = self.lease.lock();
             (l.holding, l.last_renew.unwrap_or(l.started))
         };
+        // MR-2a 6.3: without a majority's acknowledgment the coordinator fences and stops renewing, so the majority side
+        // can take the lease once it expires; it renews (and unfences) again when the acknowledgments return in time
+        let unacked = self.majority_lost();
+        if unacked {
+            self.fence_unacked(own);
+        }
         let sent = self.now();
-        let got = if holding { w.renew(&self.lease_id) } else { w.acquire(&self.lease_id) };
+        let got = if unacked {
+            Ok(false)
+        } else if holding {
+            w.renew(&self.lease_id)
+        } else {
+            w.acquire(&self.lease_id)
+        };
         let renewed = match got {
+            Ok(false) if unacked => false,
             Ok(true) => {
                 let mut l = self.lease.lock();
                 l.holding = true;
@@ -1686,6 +1933,9 @@ impl Cluster {
         }
         // a higher epoch in the blob or from the peer: this node was replaced while it could not renew
         let blob = w.read();
+        if let Ok(b) = &blob {
+            *self.holder.lock() = b.holder.clone();
+        }
         let higher = blob.as_ref().ok().map(|b| b.epoch).filter(|e| *e > own).or_else(|| peer_active.and_then(|h| h.get("epoch").and_then(Value::as_u64)).filter(|e| *e > own));
         if let Some(epoch) = higher {
             return self.step_down(w, epoch);
@@ -1697,8 +1947,13 @@ impl Cluster {
             return Step::Stay;
         }
         let Ok(b) = blob else { return Step::Stay };
-        // the witness holds this node's epoch: as found, or written now under the lease just renewed
-        let own_epoch = b.epoch == own || (b.epoch < own && w.set_epoch(&self.lease_id, own).inspect_err(|e| log_warn(&format!("cluster.witness-failed why={}", kv(e)))).is_ok());
+        // the witness holds this node's epoch: as found, or written now under the lease just renewed (with this node as
+        // the holder, MR-2a 6.6, also where an MR-1 blob has no holder yet)
+        let found = b.epoch == own && b.holder.as_deref() == Some(self.cfg.node.as_str());
+        let own_epoch = found
+            || (b.epoch <= own
+                && w.set_term(&self.lease_id, own, &self.cfg.node).inspect(|_| *self.holder.lock() = Some(self.cfg.node.clone())).inspect_err(|e| log_warn(&format!("cluster.witness-failed why={}", kv(e)))).is_ok())
+            || b.epoch == own;
         if own_epoch && !lapsed(self) && self.role() == Role::Fenced {
             self.unfence(own);
         }
@@ -1728,13 +1983,94 @@ impl Cluster {
         }
     }
 
+    /// MR-2a 6.2: a mesh replica's round. It follows the blob's epoch and holder; it takes the lease only when it is
+    /// eligible, the coordinator has been silent for `promote_after_s`, a fresh probe reaches a majority of the directory
+    /// (3 or more nodes) of which none heard the coordinator, and its rank (applied gen of the coordinator's origin
+    /// highest first, then priority, then id) times the tick has passed since the silence began. It catches up before
+    /// the acquire and once more after it.
+    fn replica_tick(&self, w: &dyn Witness) -> Step {
+        let own = self.epoch();
+        if let Ok(b) = w.read() {
+            *self.holder.lock() = b.holder.clone();
+            if b.epoch > own {
+                if let Err(e) = self.persist(Role::Standby, b.epoch) {
+                    log_error(&e);
+                }
+            }
+        }
+        let Some(m) = self.mesh().cloned() else { return Step::Stay };
+        if !self.cfg.auto_promote || !m.eligible() {
+            return Step::Stay;
+        }
+        let now = self.now();
+        let heard = m.coordinator_heard().unwrap_or(self.lease.lock().started);
+        let began = heard + self.cfg.promote_after_s as f64;
+        if now < began {
+            return Step::Stay;
+        }
+        let (rank, why) = match self.rank(&*m) {
+            Ok(r) => r,
+            Err(why) => {
+                log_info(&format!("cluster.mesh-wait node={} why={}", self.cfg.node, kv(&why)));
+                return Step::Stay;
+            }
+        };
+        if now < began + rank as f64 * self.tick_s() {
+            return Step::Stay;
+        }
+        self.mesh_take(w, &*m, &why)
+    }
+
+    /// 6.2 step 3 and 4: this node's rank among the responders of a fresh probe, or why it may not try.
+    fn rank(&self, m: &dyn MeshView) -> Result<(usize, String), String> {
+        let (responders, size, mut candidates, heard) = m.probe();
+        if heard {
+            return Err("a node of the mesh still hears the coordinator".into());
+        }
+        if size >= 3 && responders * 2 <= size {
+            return Err(format!("only {responders} of {size} relays answer, no majority"));
+        }
+        candidates.sort_by(|a, b| b.applied.cmp(&a.applied).then(a.priority.cmp(&b.priority)).then_with(|| a.node.cmp(&b.node)));
+        let rank = candidates.iter().position(|c| c.node == self.cfg.node).ok_or("this relay is not among the candidates")?;
+        Ok((rank, format!("the coordinator stopped answering; {responders} of {size} relays answer, this relay ranks {rank}")))
+    }
+
+    /// 6.2 step 5: catch up within `lease_s / 2`, acquire, catch up once more (2 s), take over.
+    fn mesh_take(&self, w: &dyn Witness, m: &dyn MeshView, why: &str) -> Step {
+        if let Err(e) = m.catch_up(Duration::from_secs_f64(self.cfg.lease_s as f64 / 2.0)) {
+            log_warn(&format!("cluster.catch-up-failed why={}", kv(&e)));
+            return Step::Stay;
+        }
+        match self.acquire(w) {
+            Ok(true) => {
+                if let Err(e) = m.catch_up(Duration::from_secs(2)) {
+                    log_warn(&format!("cluster.catch-up-failed why={}", kv(&e)));
+                }
+                match self.take_over(Some(w), why) {
+                    Ok(_) => Step::Exit,
+                    Err(e) => {
+                        log_error(&format!("cluster.promote-failed why={}", kv(&e)));
+                        Step::Stay
+                    }
+                }
+            }
+            Ok(false) => Step::Stay,
+            Err(e) => {
+                log_warn(&format!("cluster.witness-failed why={}", kv(&e)));
+                Step::Stay
+            }
+        }
+    }
+
     /// `cluster promote`: standby (or fenced) to active; refused while the peer answers as active, and before this
     /// node holds a complete copy, unless `force`.
     pub fn op_promote(&self, force: bool) -> Result<Obj, String> {
         if self.role() == Role::Active {
             return Err("This relay is already the active relay.".into());
         }
-        if !force {
+        if self.is_mesh() {
+            self.mesh_promote_checks(force)?;
+        } else if !force {
             if self.pulled.lock().is_none() {
                 return Err("This relay holds no complete copy of the active relay yet; force the promotion to go on without one.".into());
             }
@@ -1744,7 +2080,7 @@ impl Cluster {
             }
             if let Some(h) = self.peer.get().and_then(|p| p.health().ok()) {
                 if h.get("role").and_then(Value::as_str) == Some("active") {
-                    return Err(format!("The peer {} answers as the active relay. Make it standby first, or force the promotion if you are sure it is down.", self.cfg.peer.node));
+                    return Err(format!("The peer {} answers as the active relay. Make it standby first, or force the promotion if you are sure it is down.", self.cfg.peer_node()));
                 }
             }
         }
@@ -1763,6 +2099,31 @@ impl Cluster {
         };
         let epoch = self.take_over(if leased { w.as_deref() } else { None }, if force { "an operator forced the promotion" } else { "an operator promoted it" })?;
         Ok(obj([("ok", Value::Bool(true)), ("role", Value::from("active")), ("epoch", Value::from(epoch)), ("restart", Value::Bool(true))]))
+    }
+
+    /// MR-2a 6.7: `cluster promote` on a mesh replica runs 6.2 from step 3: refused while the coordinator answers, without
+    /// a majority, or for a node that may not coordinate, unless `force`; it catches up first (best effort when forced).
+    fn mesh_promote_checks(&self, force: bool) -> Result<(), String> {
+        let Some(m) = self.mesh().cloned() else {
+            return if force { Ok(()) } else { Err("This relay has not joined the mesh yet; force the promotion to go on without it.".into()) };
+        };
+        let budget = Duration::from_secs_f64(self.cfg.lease_s as f64 / 2.0);
+        if force {
+            if let Err(e) = m.catch_up(budget) {
+                log_warn(&format!("cluster.catch-up-failed why={}", kv(&e)));
+            }
+            return Ok(());
+        }
+        if !m.eligible() {
+            return Err("This relay may not coordinate the mesh: it is not listed in the relay directories, is refused by the license, or has not caught up. Force the promotion to go on anyway.".into());
+        }
+        if m.coordinator_heard().is_some_and(|h| self.now() - h < 2.0 * self.tick_s()) {
+            let who = self.coordinator().unwrap_or_else(|| "the coordinator".into());
+            return Err(format!("The coordinator {who} still answers. Hand over from it, or force the promotion if you are sure it is down."));
+        }
+        self.rank(&*m).map_err(|why| format!("{why}; force the promotion if you are sure the coordinator is down."))?;
+        m.catch_up(budget).map_err(|e| format!("This relay could not catch up ({e}); force the promotion to go on without it."))?;
+        Ok(())
     }
 
     /// `cluster demote`: active (or fenced) to standby; what it holds is saved first, its lease released.
@@ -1787,6 +2148,9 @@ impl Cluster {
     /// has the last generation, then let it promote and become standby. Nothing changes when the writers or the standby
     /// do not finish within `wait`.
     pub fn op_handover(&self, wait: Duration) -> Result<Obj, String> {
+        if self.is_mesh() {
+            return self.mesh_handover(wait, None);
+        }
         let held = self.transition.lock();
         if self.role() != Role::Active || self.in_transit() {
             return Err("Only the active relay can hand over.".into());
@@ -1836,10 +2200,80 @@ impl Cluster {
         Ok(obj([("ok", Value::Bool(true)), ("role", Value::from("standby")), ("epoch", Value::from(epoch)), ("generation", Value::from(generation)), ("restart", Value::Bool(true))]))
     }
 
+    /// MR-2a 6.7 `cluster handover [--to <node>]` on the coordinator: stop admitting writes, wait for the admitted ones,
+    /// save, wait until the target (default: the replica ranked first) acknowledged the last gen, then release the lease
+    /// for it (it acquires at once, seeing `handoverTo` in this node's status) and become a replica. Nothing changes when
+    /// the writers or the target do not finish within `wait`.
+    pub fn mesh_handover(&self, wait: Duration, to: Option<&str>) -> Result<Obj, String> {
+        let held = self.transition.lock();
+        if self.role() != Role::Active || self.in_transit() {
+            return Err("Only the coordinator can hand over.".into());
+        }
+        let m = self.mesh().cloned().ok_or("This relay has not joined the mesh yet; nothing was changed.")?;
+        let target = match to {
+            Some(t) => t.to_string(),
+            None => {
+                let (_, _, mut c, _) = m.probe();
+                c.sort_by(|a, b| b.applied.cmp(&a.applied).then(a.priority.cmp(&b.priority)).then_with(|| a.node.cmp(&b.node)));
+                c.into_iter().map(|c| c.node).find(|n| *n != self.cfg.node).ok_or("No replica answers; nothing was changed.")?
+            }
+        };
+        if target == self.cfg.node {
+            return Err("This relay is the coordinator; name a replica to hand over to.".into());
+        }
+        let deadline = Instant::now() + wait;
+        {
+            let mut r = self.repl.lock();
+            if r.handover != Handover::Idle {
+                return Err("A handover is already running.".into());
+            }
+            r.handover = Handover::Draining;
+            log_info(&format!("cluster.handover-started node={} to={} writers={}", self.cfg.node, kv(&target), r.writers));
+            while r.writers > 0 {
+                if self.changed.wait_until(&mut r, deadline).timed_out() {
+                    r.handover = Handover::Idle;
+                    return Err(format!("Requests still writing after {} s; this relay stays the coordinator.", wait.as_secs()));
+                }
+            }
+        }
+        if let Some(h) = self.hooks.get() {
+            (h.flush)();
+        }
+        // named in the status from now on: the target tries the lease (`handover_take`, 30 s) once it sees itself here
+        *self.handover_to.lock() = Some(target.clone());
+        while !m.handover_acked(&target) {
+            if Instant::now() >= deadline {
+                *self.handover_to.lock() = None;
+                self.repl.lock().handover = Handover::Idle;
+                return Err(format!("The relay {target} did not take the last change within {} s; this relay stays the coordinator.", wait.as_secs()));
+            }
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        let epoch = self.epoch();
+        self.become_standby(&held, epoch, false)?;
+        if let Some(w) = self.witness.get() {
+            self.release_lease(&**w);
+        }
+        log_info(&format!("cluster.handed-over node={} to={} epoch={epoch}", self.cfg.node, kv(&target)));
+        Ok(obj([("ok", Value::Bool(true)), ("role", Value::from("standby")), ("epoch", Value::from(epoch)), ("to", Value::from(target)), ("restart", Value::Bool(true))]))
+    }
+
+    /// MR-2a 6.7: the replica a finished handover released the lease for (it takes the lease at once, `handover_take`).
+    pub fn handover_target(&self) -> Option<String> {
+        self.handover_to.lock().clone()
+    }
+
     pub fn command(&self, cmd: &str, force: bool) -> Result<Obj, String> {
+        self.command_to(cmd, force, None)
+    }
+
+    /// A command with the handover target of `cluster handover --to <node>` (mesh mode).
+    pub fn command_to(&self, cmd: &str, force: bool, to: Option<&str>) -> Result<Obj, String> {
         match cmd {
             "promote" => self.op_promote(force),
             "demote" => self.op_demote(),
+            "handover" if self.is_mesh() => self.mesh_handover(HANDOVER_WAIT, to),
+            "handover" if to.is_some() => Err("A handover target is named in mesh mode only.".into()),
             "handover" => self.op_handover(HANDOVER_WAIT),
             _ => Err(format!("unknown cluster command {}", kv(cmd))),
         }
@@ -1847,7 +2281,11 @@ impl Cluster {
 
     /// A command of the console or the CLI: answered, then the relay restarts in its new role.
     pub fn command_and_restart(&self, cmd: &str, force: bool) -> Result<Obj, String> {
-        let r = self.command(cmd, force);
+        self.command_to_and_restart(cmd, force, None)
+    }
+
+    fn command_to_and_restart(&self, cmd: &str, force: bool, to: Option<&str>) -> Result<Obj, String> {
+        let r = self.command_to(cmd, force, to);
         if r.is_ok() {
             let why = format!("cluster {cmd}");
             let _ = std::thread::Builder::new().name("relay-cluster-restart".into()).spawn(move || {
@@ -1860,6 +2298,9 @@ impl Cluster {
 
     /// The console's `meet/cluster/status` and the fleet report's `cluster` (shared interface).
     pub fn status(&self) -> Value {
+        if self.is_mesh() {
+            return self.mesh_status();
+        }
         let st = self.state();
         let now = pj::now() as i64;
         let (generation, lag) = match st.role {
@@ -1873,12 +2314,49 @@ impl Cluster {
             }
         };
         json!({
-            "ok": true, "cluster": self.cfg.id, "node": self.cfg.node, "role": st.role.word(), "epoch": st.epoch,
-            "generation": generation, "lagS": lag, "peer": self.cfg.peer.node, "witness": !self.cfg.witness_file.is_empty(),
+            "ok": true, "cluster": self.cfg.id, "node": self.cfg.node, "mode": "pair", "role": st.role.word(), "epoch": st.epoch,
+            "generation": generation, "lagS": lag, "peer": self.cfg.peer_node(), "witness": !self.cfg.witness_file.is_empty(),
             "autoPromote": self.cfg.auto_promote, "directoryVersion": crate::meet_relays::version(&self.dir),
             "directoryExpires": crate::meet_relays::expires(&self.dir), "pullError": self.pull_error.lock().clone(),
             "relaysError": self.relays_error.lock().clone(),
         })
+    }
+
+    /// MR-2a 9.2: the mesh status, the MR-1 keys kept; the mesh fills `generation`, `lagS`, `meshDirectoryVersion`,
+    /// `applied`, `peers` and `filesMissing` (null before it joined).
+    fn mesh_status(&self) -> Value {
+        let st = self.state();
+        let mut o = obj([
+            ("ok", Value::Bool(true)),
+            ("cluster", Value::from(self.cfg.id.clone())),
+            ("node", Value::from(self.cfg.node.clone())),
+            ("mode", Value::from("mesh")),
+            ("role", Value::from(st.role.word())),
+            ("epoch", Value::from(st.epoch)),
+            ("coordinator", self.coordinator().map_or(Value::Null, Value::from)),
+            ("generation", Value::Null),
+            ("lagS", Value::Null),
+            ("witness", Value::Bool(!self.cfg.witness_file.is_empty())),
+            ("autoPromote", Value::Bool(self.cfg.auto_promote)),
+            ("directoryVersion", json!(crate::meet_relays::version(&self.dir))),
+            ("directoryExpires", json!(crate::meet_relays::expires(&self.dir))),
+            ("meshDirectoryVersion", Value::Null),
+            ("applied", Value::Null),
+            ("peers", Value::Array(Vec::new())),
+            ("filesMissing", Value::Null),
+            ("pullError", json!(self.pull_error.lock().clone())),
+            ("relaysError", json!(self.relays_error.lock().clone())),
+            ("handoverTo", self.handover_target().map_or(Value::Null, Value::from)),
+        ]);
+        if let Some(m) = self.mesh() {
+            for (k, v) in m.status() {
+                // the lease's own keys stay this node's
+                if !matches!(k.as_str(), "ok" | "cluster" | "node" | "mode" | "role" | "epoch" | "coordinator" | "handoverTo") {
+                    o.insert(k, v);
+                }
+            }
+        }
+        Value::Object(o)
     }
 
     // ── the running relay ──
@@ -1892,7 +2370,7 @@ impl Cluster {
         let c = self.clone();
         let _ = std::thread::Builder::new().name("relay-cluster-command".into()).spawn(move || {
             let id = v.get("id").cloned().unwrap_or(Value::Null);
-            let r = c.command_and_restart(v.get("cmd").and_then(Value::as_str).unwrap_or(""), v.get("force").and_then(Value::as_bool).unwrap_or(false));
+            let r = c.command_to_and_restart(v.get("cmd").and_then(Value::as_str).unwrap_or(""), v.get("force").and_then(Value::as_bool).unwrap_or(false), v.get("to").and_then(Value::as_str));
             let mut out = r.unwrap_or_else(|e| obj([("ok", Value::Bool(false)), ("error", Value::from(e))]));
             out.insert("id".into(), id);
             let _ = write_synced(&c.dir.join(RESULT_FILE), pj::dumps(&Value::Object(out)).as_bytes());
@@ -1916,7 +2394,8 @@ impl Cluster {
                 continue;
             }
             last = now;
-            let health = if self.role() == Role::Active { None } else { self.peer.get().and_then(|p| p.health().ok()) };
+            // a mesh hears its coordinator through the mesh probes (MeshView), not a peer's /healthz
+            let health = if self.role() == Role::Active || self.is_mesh() { None } else { self.peer.get().and_then(|p| p.health().ok()) };
             if self.witness_tick(health.as_ref()) == Step::Exit {
                 restart("the witness changed this node's role");
             }
@@ -1966,14 +2445,92 @@ impl Cluster {
     }
 }
 
+impl SetStore for Cluster {
+    fn list(&self) -> Vec<SetFile> {
+        mesh_listing(&self.dir).into_iter().filter_map(|e| Some(SetFile { sha256: self.hash_entry(&e.path)?, path: e.path, size: e.size })).collect()
+    }
+
+    fn read(&self, path: &str) -> Option<Vec<u8>> {
+        if !in_mesh_set(path) {
+            return None;
+        }
+        let (f, meta) = open_entry(&self.dir, path)?;
+        if meta.len() > DOC_MAX {
+            return None;
+        }
+        let mut data = Vec::with_capacity(meta.len() as usize);
+        f.take(DOC_MAX + 1).read_to_end(&mut data).ok()?;
+        (data.len() as u64 <= DOC_MAX).then_some(data)
+    }
+
+    fn hash(&self, path: &str) -> Option<String> {
+        in_mesh_set(path).then(|| self.hash_entry(path)).flatten()
+    }
+
+    fn put(&self, path: &str, size: u64, sha256: &str, fill: &mut dyn FnMut(&mut dyn Write) -> Result<bool, String>) -> Result<bool, String> {
+        if !in_mesh_set(path) || !sha_ok(sha256) {
+            return Err(format!("{path} is not a file of the mesh set"));
+        }
+        let (sub, name) = split(path);
+        let dir = tree::Dir::open(&self.dir, sub, true).map_err(|e| format!("cannot write {path}: {e}"))?;
+        let tmp = format!(".{name}.pull");
+        let mut sink = Sink::new(dir.create_temp(&tmp).map_err(|e| format!("cannot write {path}: {e}"))?, size);
+        let got = fill(&mut sink);
+        let done = (|| -> Result<bool, String> {
+            if !got? {
+                return Ok(false);
+            }
+            let (file, n, hash) = sink.finish();
+            if n != size || hash != sha256 {
+                return Err(format!("{path} arrived damaged"));
+            }
+            file.sync_all().map_err(|e| format!("cannot write {path}: {e}"))?;
+            dir.rename(&tmp, &dir, name).map_err(|e| format!("cannot write {path}: {e}"))?;
+            dir.sync();
+            Ok(true)
+        })();
+        if !matches!(done, Ok(true)) {
+            let _ = dir.unlink(&tmp);
+        }
+        self.hashes.lock().remove(path);
+        done
+    }
+
+    fn remove(&self, path: &str) -> Result<(), String> {
+        if !in_mesh_set(path) {
+            return Err(format!("{path} is not a file of the mesh set"));
+        }
+        let (sub, name) = split(path);
+        let dir = match tree::Dir::open(&self.dir, sub, false) {
+            Ok(d) => d,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(e) => return Err(format!("cannot remove {path}: {e}")),
+        };
+        match dir.unlink(name) {
+            Ok(()) => dir.sync(),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(format!("cannot remove {path}: {e}")),
+        }
+        self.hashes.lock().remove(path);
+        Ok(())
+    }
+
+    fn open(&self, path: &str, sha256: &str) -> Option<(std::fs::File, u64)> {
+        in_mesh_set(path).then(|| self.open_file(path, sha256)).flatten()
+    }
+}
+
 /// At start, before the listeners: the peer client, the witness, the Hub's save hooks; an active node with a witness
 /// holds off until the witness confirms it (checked once now, it may have been replaced while it was down), then the
 /// loops.
 pub fn start(c: &Arc<Cluster>, s: &Settings, hub: &Arc<crate::meet_hub::Hub>) -> Result<(), String> {
     c.set_client_ca(&s.client_ca);
-    c.set_peer(Arc::new(HttpsPeer::new(s, &c.cfg)));
+    // a mesh asks its nodes through meet_mesh.rs; only a pair has the one peer
+    if !c.is_mesh() {
+        c.set_peer(Arc::new(HttpsPeer::new(s, &c.cfg)));
+    }
     if !c.cfg.witness_file.is_empty() {
-        c.set_witness(Arc::new(AzureWitness::new(crate::meet_witness::read_url(Path::new(&c.cfg.witness_file))?, c.cfg.lease_s)));
+        c.set_witness(crate::meet_witness::open(Path::new(&c.cfg.witness_file), c.cfg.lease_s)?);
     }
     let (a, b) = (Arc::downgrade(hub), Arc::downgrade(hub));
     c.set_hooks(Hooks {
@@ -1991,12 +2548,13 @@ pub fn start(c: &Arc<Cluster>, s: &Settings, hub: &Arc<crate::meet_hub::Hub>) ->
     c.hold_until_renewed();
     let st = c.state();
     log_info(&format!(
-        "cluster: {} node={} role={} epoch={} peer={} witness={} auto_promote={}",
+        "cluster: {} node={} mode={} role={} epoch={} peer={} witness={} auto_promote={}",
         c.cfg.id,
         c.cfg.node,
+        c.cfg.mode_word(),
         st.role.word(),
         st.epoch,
-        c.cfg.peer.node,
+        kv(c.cfg.peer_node()),
         if c.witness.get().is_some() { "on" } else { "none" },
         c.cfg.auto_promote
     ));
@@ -2007,14 +2565,41 @@ pub fn start(c: &Arc<Cluster>, s: &Settings, hub: &Arc<crate::meet_hub::Hub>) ->
     let r = c.clone();
     std::thread::Builder::new().name("relay-cluster".into()).spawn(move || r.run()).map_err(|e| e.to_string())?;
     c.spawn_fence_timer()?;
-    let p = c.clone();
-    std::thread::Builder::new().name("relay-cluster-pull".into()).spawn(move || p.pull_loop()).map_err(|e| e.to_string())?;
+    // MR-2a 2: the whole-file pull is MR-1's; a mesh tails the change log (meet_mesh.rs)
+    if !c.is_mesh() {
+        let p = c.clone();
+        std::thread::Builder::new().name("relay-cluster-pull".into()).spawn(move || p.pull_loop()).map_err(|e| e.to_string())?;
+    }
     Ok(())
 }
 
 // ── `lucid-relay meet cluster ...` ───────────────────────────────────────────────────────────────────────────
 
-const USAGE: &str = "usage: lucid-relay meet cluster status|promote [--force] --yes|demote --yes|handover --yes --config <relay.json>";
+const USAGE: &str = "usage: lucid-relay meet cluster status|promote [--force] --yes|demote --yes|handover [--to <node>] --yes|directory --in <wire.json> --config <relay.json>";
+
+/// The words after the command: `--force`, `--yes`, `--to <node>` (handover), `--in <file>` (directory).
+#[derive(Debug, Default, PartialEq)]
+struct CliArgs {
+    force: bool,
+    yes: bool,
+    to: Option<String>,
+    input: Option<String>,
+}
+
+fn cli_args(cmd: &str, words: &[String]) -> Option<CliArgs> {
+    let mut a = CliArgs::default();
+    let mut it = words.iter();
+    while let Some(w) = it.next() {
+        match w.as_str() {
+            "--force" if cmd == "promote" => a.force = true,
+            "--yes" if cmd != "directory" => a.yes = true,
+            "--to" if cmd == "handover" && a.to.is_none() => a.to = Some(it.next().filter(|n| word_ok(n))?.clone()),
+            "--in" if cmd == "directory" && a.input.is_none() => a.input = Some(it.next()?.clone()),
+            _ => return None,
+        }
+    }
+    (["status", "promote", "demote", "handover", "directory"].contains(&cmd) && (cmd == "directory") == a.input.is_some()).then_some(a)
+}
 
 pub fn cli(argv: &[String]) -> ! {
     fn fail(code: i32, words: &str) -> ! {
@@ -2024,28 +2609,77 @@ pub fn cli(argv: &[String]) -> ! {
     let (config, rest) = crate::meet::split_config(argv);
     let Some(config) = config else { fail(2, USAGE) };
     let cmd = rest.first().cloned().unwrap_or_default();
-    if !["status", "promote", "demote", "handover"].contains(&cmd.as_str()) || rest[1..].iter().any(|a| a != "--force" && a != "--yes") || (cmd != "promote" && rest.iter().any(|a| a == "--force")) {
-        fail(2, USAGE);
-    }
-    let (force, yes) = (rest.iter().any(|a| a == "--force"), rest.iter().any(|a| a == "--yes"));
+    let Some(args) = cli_args(&cmd, rest.get(1..).unwrap_or_default()) else { fail(2, USAGE) };
     let s = Settings::load(&config).unwrap_or_else(|e| fail(1, &e));
     let Some(cfg) = s.cluster.clone() else { fail(1, "relay settings: this relay has no cluster") };
-    let code = run_cli(&s, &cfg, Path::new(&s.state_dir), &cmd, force, yes, &mut std::io::stdout());
+    let dir = Path::new(&s.state_dir);
+    let code = match args.input.as_deref() {
+        Some(input) => cli_directory(&s, &cfg, dir, Path::new(input), &mut std::io::stdout()),
+        None => run_cli_to(&s, &cfg, dir, &cmd, &args, &mut std::io::stdout()),
+    };
     std::process::exit(code)
+}
+
+/// MR-2a 2 `cluster directory --in <wire.json>`: a v2 relay directory verified against `client_ca` (this cluster, this
+/// node listed, newer than the one held) and stored as `relays-v2.json`; how a new replica gets its first one.
+fn cli_directory(s: &Settings, cfg: &ClusterSettings, dir: &Path, input: &Path, out: &mut dyn Write) -> i32 {
+    let answer = (|| -> Result<Value, String> {
+        if !cfg.is_mesh() {
+            return Err("This relay is not in mesh mode (cluster.mode); a v2 relay directory is for a mesh.".into());
+        }
+        let data = std::fs::read(input).map_err(|e| format!("cannot read {}: {e}", input.display()))?;
+        let wire: Value = serde_json::from_slice(&data).map_err(|_| format!("{} is not JSON", input.display()))?;
+        if wire.get("directory").and_then(|d| d.get("v")).and_then(Value::as_u64) != Some(2) {
+            return Err(format!("{} is not a v2 relay directory", input.display()));
+        }
+        let mut why = "the relay directory is not signed by this relay's organization root (client_ca)".to_string();
+        for root in org_roots(&s.client_ca) {
+            match crate::meet_relays::post(dir, &root, Some(&cfg.node), &wire, pj::now() as i64) {
+                Ok(v) => return Ok(v),
+                Err((_, "sig", _)) => continue,
+                Err((_, code, words)) => {
+                    why = format!("{words} ({code})");
+                    break;
+                }
+            }
+        }
+        Err(why)
+    })();
+    let v = answer.unwrap_or_else(|e| json!({"ok": false, "error": e}));
+    let _ = writeln!(out, "{}", pj::dumps_indent(&v, 2));
+    if v.get("ok") == Some(&Value::Bool(true)) {
+        0
+    } else {
+        1
+    }
 }
 
 /// The status of a stopped relay, from its files.
 fn offline_status(cfg: &ClusterSettings, dir: &Path) -> Value {
     let st = read_state(dir).ok().flatten();
     let pulled = read_pulled(dir);
-    json!({
-        "ok": true, "cluster": cfg.id, "node": cfg.node, "role": st.map_or(cfg.role, |s| s.role).word(), "epoch": st.map_or(1, |s| s.epoch),
-        "generation": pulled.map(|p| p.generation), "lagS": Value::Null, "peer": cfg.peer.node, "witness": !cfg.witness_file.is_empty(),
+    let mut v = json!({
+        "ok": true, "cluster": cfg.id, "node": cfg.node, "mode": cfg.mode_word(), "role": st.map_or(cfg.role, |s| s.role).word(), "epoch": st.map_or(1, |s| s.epoch),
+        "generation": pulled.map(|p| p.generation), "lagS": Value::Null, "peer": cfg.peer_node(), "witness": !cfg.witness_file.is_empty(),
         "autoPromote": cfg.auto_promote, "directoryVersion": crate::meet_relays::version(dir), "directoryExpires": crate::meet_relays::expires(dir),
-    })
+    });
+    if cfg.is_mesh() {
+        // a stopped mesh node knows no coordinator and pulls nothing whole-file
+        let o = v.as_object_mut().expect("an object");
+        o.remove("peer");
+        o.insert("generation".into(), Value::Null);
+        o.insert("coordinator".into(), Value::Null);
+    }
+    v
 }
 
+#[cfg(test)]
 fn run_cli(s: &Settings, cfg: &ClusterSettings, dir: &Path, cmd: &str, force: bool, yes: bool, out: &mut dyn Write) -> i32 {
+    run_cli_to(s, cfg, dir, cmd, &CliArgs { force, yes, ..CliArgs::default() }, out)
+}
+
+fn run_cli_to(s: &Settings, cfg: &ClusterSettings, dir: &Path, cmd: &str, args: &CliArgs, out: &mut dyn Write) -> i32 {
+    let (force, yes) = (args.force, args.yes);
     let lock = crate::server::file_lock(&dir.join(LOCK_FILE));
     let running = lock.is_err();
     let print = |out: &mut dyn Write, v: &Value| {
@@ -2069,7 +2703,11 @@ fn run_cli(s: &Settings, cfg: &ClusterSettings, dir: &Path, cmd: &str, force: bo
         // the running relay takes the command from its state folder and answers beside it
         let id = pj::token_hex(8);
         let _ = std::fs::remove_file(dir.join(RESULT_FILE));
-        if let Err(e) = write_synced(&dir.join(COMMAND_FILE), pj::dumps(&json!({"id": id, "cmd": cmd, "force": force})).as_bytes()) {
+        let mut command = json!({"id": id, "cmd": cmd, "force": force});
+        if let Some(to) = &args.to {
+            command["to"] = Value::from(to.clone());
+        }
+        if let Err(e) = write_synced(&dir.join(COMMAND_FILE), pj::dumps(&command).as_bytes()) {
             eprintln!("cannot write {COMMAND_FILE}: {e}");
             return 1;
         }
@@ -2093,11 +2731,13 @@ fn run_cli(s: &Settings, cfg: &ClusterSettings, dir: &Path, cmd: &str, force: bo
             }
             let c = Cluster::new(cfg.clone(), dir, None)?;
             c.set_client_ca(&s.client_ca);
-            c.set_peer(Arc::new(HttpsPeer::new(s, cfg)));
-            if !cfg.witness_file.is_empty() {
-                c.set_witness(Arc::new(AzureWitness::new(crate::meet_witness::read_url(Path::new(&cfg.witness_file))?, cfg.lease_s)));
+            if !cfg.is_mesh() {
+                c.set_peer(Arc::new(HttpsPeer::new(s, cfg)));
             }
-            c.command(cmd, force)
+            if !cfg.witness_file.is_empty() {
+                c.set_witness(crate::meet_witness::open(Path::new(&cfg.witness_file), cfg.lease_s)?);
+            }
+            c.command_to(cmd, force, args.to.as_deref())
         })();
         drop(lock);
         match r {
@@ -2116,11 +2756,190 @@ fn run_cli(s: &Settings, cfg: &ClusterSettings, dir: &Path, cmd: &str, force: bo
     }
 }
 
+/// The fakes the cluster, mesh and drill tests share: the witness blob on a fake clock and a scripted `MeshView`.
+#[cfg(test)]
+pub(crate) mod testkit {
+    use super::*;
+    use crate::meet_witness::BlobView;
+
+    /// The blob: one lease (holder, expiry on the fake clock), the epoch and holder metadata. Each call may take time
+    /// (`delay`, added to the clock) or fail (`set_epoch_fails`).
+    pub(crate) struct Blob {
+        pub clock: Mutex<f64>,
+        pub lease: Mutex<Option<(String, f64)>>,
+        pub epoch: Mutex<u64>,
+        pub holder: Mutex<Option<String>>,
+        pub delay: Mutex<f64>,
+        pub set_epoch_fails: AtomicBool,
+        /// The lease an acquire or renewal grants, as the real witness asks for it.
+        pub lease_len: f64,
+        /// Every call hangs (in real time) while set: a witness stuck past its tick.
+        pub stall: AtomicBool,
+    }
+
+    impl Blob {
+        /// A free blob at clock 1000 granting leases of `lease_len` seconds.
+        pub fn new(lease_len: f64) -> Arc<Blob> {
+            Arc::new(Blob {
+                clock: Mutex::new(1000.0),
+                lease: Mutex::new(None),
+                epoch: Mutex::new(0),
+                holder: Mutex::new(None),
+                delay: Mutex::new(0.0),
+                set_epoch_fails: AtomicBool::new(false),
+                lease_len,
+                stall: AtomicBool::new(false),
+            })
+        }
+
+        pub fn at(&self, t: f64) {
+            *self.clock.lock() = t;
+        }
+    }
+
+    /// One node's way to the blob; `down` cuts it off.
+    pub(crate) struct FakeWitness {
+        pub blob: Arc<Blob>,
+        pub down: AtomicBool,
+    }
+
+    impl FakeWitness {
+        pub fn new(blob: Arc<Blob>) -> Arc<FakeWitness> {
+            Arc::new(FakeWitness { blob, down: AtomicBool::new(false) })
+        }
+
+        fn reach(&self) -> Result<f64, String> {
+            while self.blob.stall.load(Ordering::SeqCst) {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            let mut c = self.blob.clock.lock();
+            *c += *self.blob.delay.lock();
+            if self.down.load(Ordering::SeqCst) {
+                return Err("unreachable".into());
+            }
+            Ok(*c)
+        }
+    }
+
+    impl Witness for FakeWitness {
+        fn acquire(&self, id: &str) -> Result<bool, String> {
+            let now = self.reach()?;
+            let mut l = self.blob.lease.lock();
+            if l.as_ref().is_some_and(|(h, exp)| *exp > now && h != id) {
+                return Ok(false);
+            }
+            *l = Some((id.to_string(), now + self.blob.lease_len));
+            Ok(true)
+        }
+        fn renew(&self, id: &str) -> Result<bool, String> {
+            let now = self.reach()?;
+            let mut l = self.blob.lease.lock();
+            match l.as_mut() {
+                Some((h, exp)) if h == id && *exp > now => {
+                    *exp = now + self.blob.lease_len;
+                    Ok(true)
+                }
+                _ => Ok(false),
+            }
+        }
+        fn release(&self, id: &str) -> Result<(), String> {
+            self.reach()?;
+            let mut l = self.blob.lease.lock();
+            if l.as_ref().is_some_and(|(h, _)| h == id) {
+                *l = None;
+            }
+            Ok(())
+        }
+        fn read(&self) -> Result<BlobView, String> {
+            let now = self.reach()?;
+            Ok(BlobView { epoch: *self.blob.epoch.lock(), leased: self.blob.lease.lock().as_ref().is_some_and(|(_, exp)| *exp > now), holder: self.blob.holder.lock().clone() })
+        }
+        fn set_term(&self, id: &str, epoch: u64, holder: &str) -> Result<(), String> {
+            let now = self.reach()?;
+            if self.blob.set_epoch_fails.load(Ordering::SeqCst) || !self.blob.lease.lock().as_ref().is_some_and(|(h, exp)| h == id && *exp > now) {
+                return Err("412".into());
+            }
+            *self.blob.epoch.lock() = epoch;
+            *self.blob.holder.lock() = Some(holder.to_string());
+            Ok(())
+        }
+    }
+
+    /// A scripted mesh: what the lease logic asks of it is set by the test, and the calls are counted.
+    pub(crate) struct FakeMesh {
+        pub coordinator: Mutex<Option<String>>,
+        pub heard: Mutex<Option<f64>>,
+        pub eligible: AtomicBool,
+        /// (responders, directory size, candidates, someone heard the coordinator)
+        pub probe: Mutex<(usize, usize, Vec<Candidate>, bool)>,
+        pub unacked: Mutex<Option<f64>>,
+        pub catch_up_fails: AtomicBool,
+        pub catch_ups: Mutex<Vec<Duration>>,
+        pub keeps_state: AtomicBool,
+        pub acked: AtomicBool,
+        pub status: Mutex<Obj>,
+    }
+
+    impl FakeMesh {
+        pub fn new() -> Arc<FakeMesh> {
+            Arc::new(FakeMesh {
+                coordinator: Mutex::new(None),
+                heard: Mutex::new(None),
+                eligible: AtomicBool::new(true),
+                probe: Mutex::new((1, 1, Vec::new(), false)),
+                unacked: Mutex::new(None),
+                catch_up_fails: AtomicBool::new(false),
+                catch_ups: Mutex::new(Vec::new()),
+                keeps_state: AtomicBool::new(false),
+                acked: AtomicBool::new(true),
+                status: Mutex::new(Obj::new()),
+            })
+        }
+    }
+
+    impl MeshView for FakeMesh {
+        fn route(&self, _method: &str, _path: &str, _query: &[(String, String)], _der: Option<&[u8]>) -> Option<Answer> {
+            None
+        }
+        fn coordinator(&self) -> Option<String> {
+            self.coordinator.lock().clone()
+        }
+        fn coordinator_heard(&self) -> Option<f64> {
+            *self.heard.lock()
+        }
+        fn eligible(&self) -> bool {
+            self.eligible.load(Ordering::SeqCst)
+        }
+        fn probe(&self) -> (usize, usize, Vec<Candidate>, bool) {
+            self.probe.lock().clone()
+        }
+        fn unacked_age(&self) -> Option<f64> {
+            *self.unacked.lock()
+        }
+        fn catch_up(&self, budget: Duration) -> Result<BTreeMap<String, u64>, String> {
+            self.catch_ups.lock().push(budget);
+            if self.catch_up_fails.load(Ordering::SeqCst) {
+                return Err("no node to catch up from".into());
+            }
+            Ok(BTreeMap::new())
+        }
+        fn rejoin_keeps_state(&self, _epoch: u64) -> bool {
+            self.keeps_state.load(Ordering::SeqCst)
+        }
+        fn handover_acked(&self, _to: &str) -> bool {
+            self.acked.load(Ordering::SeqCst)
+        }
+        fn status(&self) -> Obj {
+            self.status.lock().clone()
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use super::testkit::{Blob, FakeMesh, FakeWitness};
     use super::*;
     use crate::meet_tls::testpki::{dir, Ca, Key};
-    use crate::meet_witness::BlobView;
     use std::sync::atomic::AtomicU64;
 
     const ID: &str = "emertins-meet";
@@ -2134,7 +2953,7 @@ mod tests {
             id: ID.into(),
             node: node.into(),
             role,
-            peer: PeerSettings { node: peer.into(), url: format!("https://{peer}.example.org"), host: format!("{peer}.example.org"), port: 443, address: String::new(), spki_sha256: peer_pin.into() },
+            topology: Topology::Pair(PeerSettings { node: peer.into(), url: format!("https://{peer}.example.org"), host: format!("{peer}.example.org"), port: 443, address: String::new(), spki_sha256: peer_pin.into() }),
             client_cert: "/c.crt".into(),
             client_key: "/c.key".into(),
             witness_file: String::new(),
@@ -2219,7 +3038,8 @@ mod tests {
         let good = json!({"id": ID, "node": "lab", "role": "active", "peer": {"node": "azure", "url": "https://meet-azure.emertins.com:443", "address": "", "spki_sha256": pin},
             "client_cert": "/etc/lucid-meet/relay-client.crt", "client_key": "/etc/lucid-meet/relay-client.key", "witness_file": "/etc/lucid-meet/cluster-witness.url", "lease_s": 30, "promote_after_s": 90, "auto_promote": true});
         let c = parse(&good).unwrap();
-        assert_eq!((c.peer.host.as_str(), c.peer.port, c.role, c.auto_promote), ("meet-azure.emertins.com", 443, Role::Active, true));
+        let peer = c.peer().unwrap();
+        assert_eq!((peer.host.as_str(), peer.port, c.role, c.auto_promote), ("meet-azure.emertins.com", 443, Role::Active, true));
         let mut minimal = good.clone();
         for k in ["witness_file", "lease_s", "promote_after_s", "auto_promote"] {
             minimal.as_object_mut().unwrap().remove(k);
@@ -2259,7 +3079,30 @@ mod tests {
         // a padded pin reads as the same pin
         let mut padded = good.clone();
         padded["peer"]["spki_sha256"] = json!(format!("{pin}="));
-        assert_eq!(parse(&padded).unwrap().peer.spki_sha256, pin);
+        assert_eq!(parse(&padded).unwrap().peer().unwrap().spki_sha256, pin);
+        // MR-2a 2: `mode` pair (the default) needs the peer; mesh refuses it
+        let mut pair_mode = good.clone();
+        pair_mode["mode"] = json!("pair");
+        assert_eq!(parse(&pair_mode).unwrap(), c);
+        assert!(!c.is_mesh() && c.mode_word() == "pair");
+        let mut no_peer = good.clone();
+        no_peer.as_object_mut().unwrap().remove("peer");
+        assert!(parse(&no_peer).unwrap_err().contains("cluster.peer"));
+        let mut mesh = no_peer.clone();
+        mesh["mode"] = json!("mesh");
+        let m = parse(&mesh).unwrap();
+        assert_eq!((m.topology.clone(), m.peer(), m.peer_node(), m.mode_word(), m.lease_s), (Topology::Mesh, None, "", "mesh", 30));
+        assert!(refused(&|v| v["mode"] = json!("mesh")).contains("not used in mesh mode"));
+        for bad in [json!("ring"), json!(1), json!(null)] {
+            assert!(refused(&|v| v["mode"] = bad.clone()).contains("cluster.mode"), "{bad}");
+        }
+        // the other keys stay as strict in mesh mode
+        let mut extra = mesh.clone();
+        extra["extra"] = json!(1);
+        assert_eq!(parse(&extra).unwrap_err(), "unknown relay settings: cluster.extra");
+        let mut keyless = mesh.clone();
+        keyless["client_key"] = json!("");
+        assert!(parse(&keyless).unwrap_err().contains("client_key"));
     }
 
     #[test]
@@ -2442,87 +3285,10 @@ mod tests {
         assert!(p.lab.saves_allowed() && !p.azure.saves_allowed());
     }
 
-    /// The blob: one lease (holder, expiry on the fake clock) and the epoch metadata. Each call may take time
-    /// (`delay`, added to the clock) or fail (`set_epoch_fails`).
-    struct Blob {
-        clock: Mutex<f64>,
-        lease: Mutex<Option<(String, f64)>>,
-        epoch: Mutex<u64>,
-        delay: Mutex<f64>,
-        set_epoch_fails: AtomicBool,
-        /// The lease an acquire or renewal grants, as the real witness asks for it.
-        lease_len: f64,
-        /// Every call hangs (in real time) while set: a witness stuck past its tick.
-        stall: AtomicBool,
-    }
-
-    /// One node's way to the blob; `down` cuts it off.
-    struct FakeWitness {
-        blob: Arc<Blob>,
-        down: AtomicBool,
-    }
-
-    impl FakeWitness {
-        fn reach(&self) -> Result<f64, String> {
-            while self.blob.stall.load(Ordering::SeqCst) {
-                std::thread::sleep(Duration::from_millis(20));
-            }
-            let mut c = self.blob.clock.lock();
-            *c += *self.blob.delay.lock();
-            if self.down.load(Ordering::SeqCst) {
-                return Err("unreachable".into());
-            }
-            Ok(*c)
-        }
-    }
-
-    impl Witness for FakeWitness {
-        fn acquire(&self, id: &str) -> Result<bool, String> {
-            let now = self.reach()?;
-            let mut l = self.blob.lease.lock();
-            if l.as_ref().is_some_and(|(h, exp)| *exp > now && h != id) {
-                return Ok(false);
-            }
-            *l = Some((id.to_string(), now + self.blob.lease_len));
-            Ok(true)
-        }
-        fn renew(&self, id: &str) -> Result<bool, String> {
-            let now = self.reach()?;
-            let mut l = self.blob.lease.lock();
-            match l.as_mut() {
-                Some((h, exp)) if h == id && *exp > now => {
-                    *exp = now + self.blob.lease_len;
-                    Ok(true)
-                }
-                _ => Ok(false),
-            }
-        }
-        fn release(&self, id: &str) -> Result<(), String> {
-            self.reach()?;
-            let mut l = self.blob.lease.lock();
-            if l.as_ref().is_some_and(|(h, _)| h == id) {
-                *l = None;
-            }
-            Ok(())
-        }
-        fn read(&self) -> Result<BlobView, String> {
-            let now = self.reach()?;
-            Ok(BlobView { epoch: *self.blob.epoch.lock(), leased: self.blob.lease.lock().as_ref().is_some_and(|(_, exp)| *exp > now) })
-        }
-        fn set_epoch(&self, id: &str, epoch: u64) -> Result<(), String> {
-            let now = self.reach()?;
-            if self.blob.set_epoch_fails.load(Ordering::SeqCst) || !self.blob.lease.lock().as_ref().is_some_and(|(h, exp)| h == id && *exp > now) {
-                return Err("412".into());
-            }
-            *self.blob.epoch.lock() = epoch;
-            Ok(())
-        }
-    }
-
     /// Both nodes on one fake blob, each reading the blob's clock.
     fn witnessed(p: &Pair) -> (Arc<Blob>, Arc<FakeWitness>, Arc<FakeWitness>) {
-        let blob = Arc::new(Blob { clock: Mutex::new(1000.0), lease: Mutex::new(None), epoch: Mutex::new(0), delay: Mutex::new(0.0), set_epoch_fails: AtomicBool::new(false), lease_len: crate::meet_witness::blob_lease_s(p.lab.cfg.lease_s) as f64, stall: AtomicBool::new(false) });
-        let (wl, wa) = (Arc::new(FakeWitness { blob: blob.clone(), down: AtomicBool::new(false) }), Arc::new(FakeWitness { blob: blob.clone(), down: AtomicBool::new(false) }));
+        let blob = Blob::new(crate::meet_witness::blob_lease_s(p.lab.cfg.lease_s) as f64);
+        let (wl, wa) = (FakeWitness::new(blob.clone()), FakeWitness::new(blob.clone()));
         for (c, w) in [(&p.lab, wl.clone()), (&p.azure, wa.clone())] {
             c.set_witness(w);
             let b = blob.clone();
@@ -3077,8 +3843,10 @@ mod tests {
         let mut cfg = p.azure.cfg.clone();
         cfg.client_cert = d.join("relay-client.crt").display().to_string();
         cfg.client_key = d.join("relay-client.key").display().to_string();
-        cfg.peer.address = "127.0.0.1".into();
-        cfg.peer.port = 9;
+        if let Topology::Pair(peer) = &mut cfg.topology {
+            peer.address = "127.0.0.1".into();
+            peer.port = 9;
+        }
         let ca = Ca::new("Lucid Meet CA");
         std::fs::write(d.join("ca.crt"), ca.pem()).unwrap();
         let s = Settings { client_ca: d.join("ca.crt").display().to_string(), ..Settings::default() };
@@ -3129,5 +3897,391 @@ mod tests {
         assert_eq!((st.role, st.epoch), (Role::Active, 2));
         assert_eq!(run_cli(&s, &cfg, &dir, "demote", false, true, &mut Vec::new()), 0);
         assert_eq!(read_state(&dir).unwrap().unwrap().role, Role::Standby);
+    }
+
+    // ── MR-2a: the mesh lease ──
+
+    /// One mesh node on the shared blob, with its scripted mesh.
+    struct Node {
+        c: Arc<Cluster>,
+        m: Arc<FakeMesh>,
+        w: Arc<FakeWitness>,
+    }
+
+    fn mesh_nodes(blob: &Arc<Blob>, names: &[(&str, Role)], lease_s: u64, promote_after_s: u64) -> Vec<Node> {
+        names
+            .iter()
+            .map(|(name, role)| {
+                let cfg = ClusterSettings { topology: Topology::Mesh, lease_s, promote_after_s, ..settings(name, "peer", *role, "") };
+                let c = Cluster::open(&cfg, &dir(&format!("mesh-{name}"))).unwrap();
+                let (m, w) = (FakeMesh::new(), FakeWitness::new(blob.clone()));
+                c.set_witness(w.clone());
+                c.set_mesh(m.clone());
+                let b = blob.clone();
+                c.set_clock(Box::new(move || *b.clock.lock()));
+                Node { c, m, w }
+            })
+            .collect()
+    }
+
+    fn cand(node: &str, applied: u64, priority: u64) -> Candidate {
+        Candidate { node: node.into(), applied, priority }
+    }
+
+    /// 6.2: with 3 nodes the freshest replica (b, applied 7, priority 20) takes over before the one with the better
+    /// priority (c, applied 6, priority 10), within promote_after_s + 2 x lease_s + tick of the coordinator's death; c
+    /// takes over one tick after b's turn only when b answered the probe and then died too. The holder is written.
+    #[test]
+    fn mesh_the_freshest_replica_takes_over_and_rank_one_only_when_rank_zero_is_dead() {
+        let (lease_s, promote_after_s) = (10u64, 15u64);
+        for rank0_dead in [false, true] {
+            let blob = Blob::new(crate::meet_witness::blob_lease_s(lease_s) as f64);
+            let n = mesh_nodes(&blob, &[("a", Role::Active), ("b", Role::Standby), ("c", Role::Standby)], lease_s, promote_after_s);
+            let tick = n[0].c.tick_s();
+            let (t0, died) = (1000.0, 1100.0);
+            for x in &n[1..] {
+                *x.m.probe.lock() = (2, 3, vec![cand("c", 6, 10), cand("b", 7, 20)], false);
+            }
+            let mut last = [f64::MIN; 3];
+            let mut done = [false; 3];
+            let mut exits: Vec<(&str, f64)> = Vec::new();
+            for s in 0..300 {
+                let t = t0 + s as f64;
+                blob.at(t);
+                if t <= died {
+                    for x in &n[1..] {
+                        *x.m.heard.lock() = Some(t);
+                    }
+                }
+                for (i, (x, name)) in n.iter().zip(["a", "b", "c"]).enumerate() {
+                    let alive = match i {
+                        0 => t < died,
+                        1 => !rank0_dead || t < died,
+                        _ => true,
+                    };
+                    if !alive || done[i] {
+                        continue;
+                    }
+                    if i == 0 {
+                        x.c.fence_if_lapsed();
+                    }
+                    if t - last[i] >= tick {
+                        last[i] = t;
+                        if x.c.witness_tick(None) == Step::Exit {
+                            done[i] = true;
+                            exits.push((name, t));
+                        }
+                    }
+                    if i == 0 && t == t0 {
+                        assert_eq!((*blob.epoch.lock(), blob.holder.lock().as_deref()), (1, Some("a")), "the holder is written with the epoch");
+                    }
+                }
+                if exits.first().is_some_and(|(_, at)| t > at + 15.0) {
+                    break;
+                }
+            }
+            assert_eq!(exits.len(), 1, "one replica takes over: {exits:?}");
+            let (who, at) = exits[0];
+            let began = died + promote_after_s as f64;
+            let window = died + promote_after_s as f64 + 2.0 * lease_s as f64 + tick;
+            if rank0_dead {
+                assert_eq!(who, "c");
+                assert!(at >= began + tick && at <= window + tick, "rank 1 at {at}, window {window}");
+            } else {
+                assert_eq!(who, "b");
+                assert!(at >= began && at <= window, "rank 0 at {at}, window {window}");
+                // caught up before the acquire (lease_s / 2) and once more after it (2 s)
+                let ups = n[1].m.catch_ups.lock().clone();
+                assert_eq!((ups.first(), ups.last()), (Some(&Duration::from_secs(5)), Some(&Duration::from_secs(2))));
+                // the third node follows the new term and names its coordinator in the 503
+                assert_eq!(n[2].c.epoch(), 2);
+                let (status, body) = n[2].c.refusal("POST", "/v1/chat").unwrap();
+                assert_eq!((status, body["code"].as_str(), body["active"].as_str()), (503, Some("standby"), Some("b")));
+                assert_eq!(n[2].c.status()["coordinator"].as_str(), Some("b"));
+            }
+            let winner = &n[if rank0_dead { 2 } else { 1 }];
+            let st = read_state(&winner.c.dir).unwrap().unwrap();
+            assert_eq!((st.role, st.epoch), (Role::Active, 2));
+            assert_eq!((*blob.epoch.lock(), blob.holder.lock().clone()), (2, Some(who.to_string())));
+        }
+    }
+
+    /// 6.2: a replica does not try while a responder heard the coordinator, without a majority of a 3-node directory,
+    /// while it is not eligible (not in v1, refused, not caught up), or when it cannot catch up.
+    #[test]
+    fn mesh_a_replica_does_not_try_without_every_condition() {
+        for case in 0..4 {
+            let blob = Blob::new(20.0);
+            let n = mesh_nodes(&blob, &[("a", Role::Active), ("b", Role::Standby)], 10, 15);
+            blob.at(1000.0);
+            assert_eq!(n[0].c.witness_tick(None), Step::Stay);
+            let b = &n[1];
+            *b.m.heard.lock() = Some(1000.0);
+            *b.m.probe.lock() = (2, 3, vec![cand("b", 7, 20)], false);
+            match case {
+                0 => b.m.probe.lock().3 = true,
+                1 => b.m.probe.lock().0 = 1,
+                2 => b.m.eligible.store(false, Ordering::SeqCst),
+                _ => b.m.catch_up_fails.store(true, Ordering::SeqCst),
+            }
+            for s in 0..200 {
+                blob.at(1000.0 + s as f64);
+                assert_eq!(b.c.witness_tick(None), Step::Stay, "case {case}");
+            }
+            assert_eq!((*blob.epoch.lock(), b.c.role()), (1, Role::Standby), "case {case}");
+            assert_eq!(b.m.catch_ups.lock().is_empty(), case != 3, "case {case}");
+        }
+    }
+
+    /// 6.3 off with 2 nodes: the one replica takes over alone (1 of 2 answers), the MR-1 rule.
+    #[test]
+    fn mesh_two_nodes_skip_the_majority_rule() {
+        let blob = Blob::new(20.0);
+        let n = mesh_nodes(&blob, &[("a", Role::Active), ("b", Role::Standby)], 10, 15);
+        blob.at(1000.0);
+        n[0].c.witness_tick(None);
+        *n[1].m.heard.lock() = Some(1000.0);
+        *n[1].m.probe.lock() = (1, 2, vec![cand("b", 7, 20)], false);
+        let mut promoted = None;
+        for s in 0..100 {
+            blob.at(1000.0 + s as f64);
+            if n[1].c.witness_tick(None) == Step::Exit {
+                promoted = Some(1000.0 + s as f64);
+                break;
+            }
+        }
+        assert_eq!(promoted, Some(1020.0), "at the blob expiry");
+    }
+
+    /// 6.3: a coordinator whose batches a majority has not acknowledged within lease_s fences and stops renewing; it
+    /// unfences when the acknowledgments return while it still holds the lease; if they do not, a replica acquires
+    /// after the blob expiry. 6.7: the old coordinator then keeps its state when the new term adopted all it wrote, and
+    /// moves it aside otherwise.
+    #[test]
+    fn mesh_the_coordinator_fences_without_a_majority_and_rejoins_or_moves_aside() {
+        // acknowledgments return in time: unfenced at its own epoch
+        let blob = Blob::new(20.0);
+        let n = mesh_nodes(&blob, &[("a", Role::Active)], 10, 15);
+        let a = &n[0];
+        blob.at(1000.0);
+        a.c.witness_tick(None);
+        let expiry = blob.lease.lock().as_ref().unwrap().1;
+        *a.m.unacked.lock() = Some(11.0);
+        blob.at(1003.0);
+        a.c.fence_if_lapsed();
+        assert_eq!(a.c.role(), Role::Fenced);
+        assert!(!a.c.serving() && a.c.refusal("POST", "/v1/chat").unwrap().1["code"] == "fenced");
+        assert_eq!(a.c.witness_tick(None), Step::Stay);
+        assert_eq!(blob.lease.lock().as_ref().unwrap().1, expiry, "no renewal without a majority");
+        *a.m.unacked.lock() = Some(4.0);
+        blob.at(1006.0);
+        assert_eq!(a.c.witness_tick(None), Step::Stay);
+        assert_eq!(a.c.role(), Role::Active);
+        assert_eq!(blob.lease.lock().as_ref().unwrap().1, 1026.0, "renewing again");
+
+        for keeps in [true, false] {
+            let blob = Blob::new(20.0);
+            let n = mesh_nodes(&blob, &[("a", Role::Active), ("b", Role::Standby)], 10, 15);
+            let (a, b) = (&n[0], &n[1]);
+            put(&a.c.dir, "state.json", "{\"a\": 1}");
+            blob.at(1000.0);
+            a.c.witness_tick(None);
+            let expiry = blob.lease.lock().as_ref().unwrap().1;
+            // cut off from both replicas, not from the witness
+            *a.m.unacked.lock() = Some(11.0);
+            *b.m.heard.lock() = Some(1000.0);
+            *b.m.probe.lock() = (2, 3, vec![cand("b", 7, 20)], false);
+            let mut promoted = None;
+            for s in 1..100 {
+                let t = 1000.0 + s as f64;
+                blob.at(t);
+                a.c.fence_if_lapsed();
+                if s % 3 == 0 {
+                    a.c.witness_tick(None);
+                    if b.c.witness_tick(None) == Step::Exit {
+                        promoted = Some(t);
+                        break;
+                    }
+                }
+            }
+            assert_eq!(a.c.role(), Role::Fenced);
+            assert!(promoted.unwrap() >= expiry, "acquired only after the blob expiry");
+            // the old coordinator sees the higher epoch
+            a.m.keeps_state.store(keeps, Ordering::SeqCst);
+            blob.at(promoted.unwrap() + 3.0);
+            assert_eq!(a.c.witness_tick(None), Step::Exit);
+            let st = read_state(&a.c.dir).unwrap().unwrap();
+            assert_eq!((st.role, st.epoch), (Role::Standby, 2));
+            let aside = a.c.dir.join("state.before-epoch-2");
+            if keeps {
+                assert!(!aside.exists());
+                assert_eq!(read(&a.c.dir, "state.json").as_deref(), Some("{\"a\": 1}"));
+            } else {
+                assert_eq!(read(&aside, "state.json").as_deref(), Some("{\"a\": 1}"));
+                assert_eq!(read(&a.c.dir, "state.json"), None);
+            }
+        }
+    }
+
+    /// MR-2a 6.6: pair mode writes the holder too.
+    #[test]
+    fn the_holder_is_written_in_pair_mode_too() {
+        let p = pair();
+        let (blob, _, _) = witnessed(&p);
+        assert_eq!(p.lab.witness_tick(None), Step::Stay);
+        assert_eq!((*blob.epoch.lock(), blob.holder.lock().as_deref()), (1, Some("lab")));
+        let s = p.lab.status();
+        assert_eq!((s["mode"].as_str(), s["peer"].as_str()), (Some("pair"), Some("azure")));
+    }
+
+    /// MR-2a 2 and 9.2: no `/v1/cluster/*` in a mesh, `/v1/mesh/*` only there; the mesh status keeps the lease's keys.
+    #[test]
+    fn mesh_routes_and_status() {
+        let blob = Blob::new(20.0);
+        let n = mesh_nodes(&blob, &[("a", Role::Active), ("b", Role::Standby)], 10, 15);
+        let (a, b) = (&n[0], &n[1]);
+        let not_found = |r: Option<Answer>| matches!(r, Some(Answer::Json(404, ref o)) if o["error"] == "unknown path");
+        assert!(not_found(a.c.route("GET", "/v1/cluster/replica", &[], None)));
+        assert!(not_found(a.c.route("GET", "/v1/mesh/status", &[], None)), "the fake mesh answers nothing");
+        assert!(a.c.route("GET", "/healthz", &[], None).is_none());
+        let p = pair();
+        assert!(p.lab.route("GET", "/v1/mesh/status", &[], Some(&p.azure_der)).is_none(), "no mesh routes in pair mode");
+        a.m.status.lock().insert("applied".into(), json!({"a": 5}));
+        a.m.status.lock().insert("role".into(), json!("nonsense"));
+        let s = a.c.status();
+        assert_eq!((s["mode"].as_str(), s["role"].as_str(), s["coordinator"].as_str(), s["applied"]["a"].as_u64()), (Some("mesh"), Some("active"), Some("a"), Some(5)));
+        assert!(s.get("peer").is_none());
+        for k in ["generation", "lagS", "meshDirectoryVersion", "peers", "filesMissing", "pullError", "relaysError", "witness", "autoPromote", "directoryVersion"] {
+            assert!(s.get(k).is_some(), "{k}");
+        }
+        // a replica that knows no coordinator names none; then the mesh's
+        let (status, body) = b.c.refusal("POST", "/v1/hello").unwrap();
+        assert_eq!((status, body["code"].as_str(), body["active"].clone()), (503, Some("standby"), Value::Null));
+        *b.m.coordinator.lock() = Some("a".into());
+        assert_eq!(b.c.refusal("POST", "/v1/hello").unwrap().1["active"], "a");
+        assert!(b.c.refusal("GET", "/healthz").is_none());
+        let off = offline_status(&b.c.cfg, &b.c.dir);
+        assert_eq!((off["mode"].as_str(), off.get("peer")), (Some("mesh"), None));
+    }
+
+    /// MR-2a 6.7: promote on a replica runs 6.2 from step 3; handover waits for the target's acknowledgment, then
+    /// releases the lease for it.
+    #[test]
+    fn mesh_operator_promote_and_handover() {
+        let blob = Blob::new(20.0);
+        let n = mesh_nodes(&blob, &[("a", Role::Active), ("b", Role::Standby)], 10, 15);
+        let (a, b) = (&n[0], &n[1]);
+        blob.at(1000.0);
+        a.c.witness_tick(None);
+        *b.m.heard.lock() = Some(1000.0);
+        *b.m.coordinator.lock() = Some("a".into());
+        *b.m.probe.lock() = (2, 3, vec![cand("b", 7, 20)], true);
+        assert!(b.c.op_promote(false).unwrap_err().contains("still answers"));
+        blob.at(1030.0);
+        assert!(b.c.op_promote(false).unwrap_err().contains("hears the coordinator"));
+        b.m.eligible.store(false, Ordering::SeqCst);
+        assert!(b.c.op_promote(false).unwrap_err().contains("may not coordinate"));
+        // the handover: no acknowledgment, nothing changes
+        *a.m.probe.lock() = (2, 2, vec![cand("a", 9, 10), cand("b", 7, 20)], false);
+        a.m.acked.store(false, Ordering::SeqCst);
+        assert!(a.c.mesh_handover(Duration::from_millis(300), None).unwrap_err().contains("did not take"));
+        assert!(a.c.serving() && a.c.handover_target().is_none());
+        assert!(a.c.mesh_handover(Duration::from_millis(300), Some("a")).unwrap_err().contains("name a replica"));
+        a.m.acked.store(true, Ordering::SeqCst);
+        let o = a.c.command_to("handover", false, None).unwrap();
+        assert_eq!((o["role"].as_str(), o["to"].as_str()), (Some("standby"), Some("b")));
+        assert_eq!(a.c.handover_target().as_deref(), Some("b"));
+        assert_eq!(a.c.status()["handoverTo"].as_str(), Some("b"));
+        assert!(blob.lease.lock().is_none(), "the lease is released for the target");
+        assert_eq!(b.c.handover_take(1).unwrap(), 2);
+        assert_eq!(blob.holder.lock().as_deref(), Some("b"));
+        // pair mode takes no target
+        let p = pair();
+        assert!(p.lab.command_to("handover", false, Some("azure")).unwrap_err().contains("mesh mode only"));
+        let _ = &b.w;
+    }
+
+    /// MR-2a 4.8: the mesh set through `SetStore`: no state.json, no journal, no per-node file; documents at most
+    /// 256 KiB; writes whole, at the declared size and hash, never through a link.
+    #[test]
+    fn mesh_the_set_store_lists_reads_and_writes_safely() {
+        let blob = Blob::new(20.0);
+        let n = mesh_nodes(&blob, &[("a", Role::Active)], 10, 15);
+        let c = &n[0].c;
+        let d = c.dir.clone();
+        let s = c.set_store();
+        put(&d, "state.json", "{}");
+        put(&d, "license.lic", "per node");
+        put(&d, "relays-v2.json", "{\"v\": 2}");
+        put(&d, "meet-seats.json", "{}");
+        put(&d, "files/0123456789abcdef0123456789abcdef", "a file");
+        put(&d, &format!("{}/{}", crate::meet_hub::journal::DIR, "000001.seg"), "[]");
+        let listed: Vec<String> = s.list().into_iter().map(|f| f.path).collect();
+        assert_eq!(listed, vec!["files/0123456789abcdef0123456789abcdef", "meet-seats.json", "relays-v2.json"]);
+        assert_eq!(s.list()[2].sha256, crate::codec::sha256_hex(b"{\"v\": 2}"));
+        assert_eq!(s.read("relays-v2.json").as_deref(), Some(&b"{\"v\": 2}"[..]));
+        assert_eq!(s.read("state.json"), None);
+        put(&d, "releases.json", &"x".repeat(DOC_MAX as usize + 1));
+        assert_eq!(s.read("releases.json"), None, "larger than an inline document");
+        let sha = crate::codec::sha256_hex(b"hello");
+        let fill = |bytes: &'static [u8], same: bool| move |w: &mut dyn Write| -> Result<bool, String> {
+            w.write_all(bytes).map_err(|e| e.to_string())?;
+            Ok(same)
+        };
+        assert_eq!(s.put("emoji/abc", 5, &sha, &mut fill(b"hello", true)), Ok(true));
+        assert_eq!(read(&d, "emoji/abc").as_deref(), Some("hello"));
+        assert_eq!(s.hash("emoji/abc"), Some(sha.clone()));
+        assert!(s.put("emoji/abc", 5, &sha, &mut fill(b"jello", true)).unwrap_err().contains("damaged"));
+        assert!(s.put("emoji/abc", 3, &sha, &mut fill(b"hello", true)).is_err(), "longer than declared");
+        assert_eq!(s.put("emoji/abc", 5, &sha, &mut fill(b"hello", false)), Ok(false));
+        assert_eq!(read(&d, "emoji/abc").as_deref(), Some("hello"));
+        assert!(std::fs::read_dir(d.join("emoji")).unwrap().flatten().all(|e| !e.file_name().to_string_lossy().starts_with('.')), "no temporary file stays");
+        assert!(s.put("state.json", 5, &sha, &mut fill(b"hello", true)).is_err());
+        assert!(s.put("../x", 5, &sha, &mut fill(b"hello", true)).is_err());
+        assert!(s.open("emoji/abc", &sha).is_some_and(|(_, n)| n == 5));
+        assert!(s.open("emoji/abc", &"0".repeat(64)).is_none());
+        assert!(s.open("state.json", &crate::codec::sha256_hex(b"{}")).is_none());
+        s.remove("emoji/abc").unwrap();
+        s.remove("emoji/abc").unwrap();
+        assert_eq!(read(&d, "emoji/abc"), None);
+        assert!(s.remove("state.json").is_err());
+        // links: never listed, replaced by a write, their target untouched
+        let outside = dir("mesh-outside");
+        std::fs::write(outside.join("secret"), "outside").unwrap();
+        let target = "files/fedcba9876543210fedcba9876543210";
+        #[cfg(unix)]
+        let linked = {
+            std::os::unix::fs::symlink(outside.join("secret"), d.join("files/evil")).unwrap();
+            std::os::unix::fs::symlink(outside.join("secret"), d.join(target)).unwrap();
+            true
+        };
+        #[cfg(windows)]
+        let linked = std::os::windows::fs::symlink_file(outside.join("secret"), d.join("files/evil")).is_ok() && std::os::windows::fs::symlink_file(outside.join("secret"), d.join(target)).is_ok();
+        if !linked {
+            // this host does not let the test make links (Windows without the privilege)
+            return;
+        }
+        assert!(s.list().iter().all(|f| f.path != "files/evil" && f.path != target));
+        assert_eq!(s.put(target, 5, &sha, &mut fill(b"hello", true)), Ok(true));
+        assert_eq!(read(&outside, "secret").as_deref(), Some("outside"));
+        assert!(std::fs::symlink_metadata(d.join(target)).unwrap().file_type().is_file());
+        assert_eq!(read(&d, target).as_deref(), Some("hello"));
+    }
+
+    #[test]
+    fn cli_words_are_strict() {
+        let w = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(cli_args("promote", &w(&["--force", "--yes"])), Some(CliArgs { force: true, yes: true, ..CliArgs::default() }));
+        assert_eq!(cli_args("handover", &w(&["--to", "azure", "--yes"])), Some(CliArgs { yes: true, to: Some("azure".into()), ..CliArgs::default() }));
+        assert_eq!(cli_args("directory", &w(&["--in", "/tmp/w.json"])), Some(CliArgs { input: Some("/tmp/w.json".into()), ..CliArgs::default() }));
+        for (cmd, words) in [("demote", vec!["--force"]), ("handover", vec!["--to"]), ("handover", vec!["--to", "Bad Node"]), ("promote", vec!["--to", "b"]), ("directory", vec![]), ("directory", vec!["--in", "x", "--yes"]), ("status", vec!["--in", "x"]), ("other", vec![])] {
+            assert_eq!(cli_args(cmd, &w(&words)), None, "{cmd} {words:?}");
+        }
+        // a v2 directory is for a mesh only
+        let p = pair();
+        let s = Settings { state_dir: p.azure.dir.display().to_string(), ..Settings::default() };
+        let mut out = Vec::new();
+        assert_eq!(cli_directory(&s, &p.azure.cfg, &p.azure.dir, Path::new("/nonexistent"), &mut out), 1);
+        assert!(String::from_utf8(out).unwrap().contains("not in mesh mode"));
     }
 }

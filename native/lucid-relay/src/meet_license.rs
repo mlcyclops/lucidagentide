@@ -865,6 +865,7 @@ impl MeetGate {
         // R42-1: the seat clock's days count only while a fitting license is in force
         self.time.set_seat_paused(!s.active);
         self.seats_tick(t, &s);
+        self.relays_tick(t, &s);
     }
 
     fn upgrade_tick(&self, t: i64) {
@@ -961,6 +962,115 @@ impl MeetGate {
         if limit.is_none_or(|u| seated <= u) {
             *self.protected_short.lock() = false;
         }
+    }
+
+    // ── relays (MR-2a 7) ──
+
+    /// The license's `relays` while a fitting license is in force (`on` or `grace`), else None (no relay rule runs).
+    fn relays_licensed(&self, s: &Standing) -> Option<i64> {
+        if !s.active {
+            return None;
+        }
+        self.licensed.lock().as_ref().map(|l| l.license.relays)
+    }
+
+    /// This relay's cluster when it runs in mesh mode, with its state folder.
+    fn mesh_cluster(&self) -> Option<(Arc<crate::meet_cluster::Cluster>, PathBuf)> {
+        let dir = self.cfg.state_dir.clone()?;
+        let hub = self.hub.upgrade()?;
+        let c = hub.cluster().filter(|c| c.is_mesh())?.clone();
+        Some((c, dir))
+    }
+
+    /// The relay book while this relay runs in mesh mode (replicated from the coordinator; None without one or when
+    /// it does not read).
+    fn relay_book(&self) -> Option<crate::meet_relay_count::Book> {
+        let (_, dir) = self.mesh_cluster()?;
+        crate::meet_relay_count::Book::read(&dir).ok().flatten()
+    }
+
+    /// MR-2a 7.3: the over-limit rule, on the coordinator of a mesh only (pair mode reports, never enforces, 7.5).
+    fn relays_tick(&self, t: i64, s: &Standing) {
+        use crate::meet_relay_count::{Book, Event as R, Now as RelayNow};
+        let Some((cluster, dir)) = self.mesh_cluster() else { return };
+        if cluster.role() != crate::meet_cluster::Role::Active {
+            return;
+        }
+        let Some(directory) = crate::meet_relays::mesh(&dir) else { return };
+        let ids: Vec<String> = directory.nodes.iter().map(|n| n.id.clone()).collect();
+        let heard = crate::meet_relay_count::heard(&dir);
+        // fail closed: a book that does not read is never overwritten
+        let mut book = match Book::read(&dir) {
+            Ok(b) => b.unwrap_or_default(),
+            Err(e) => {
+                crate::meet::log_error(&e);
+                return;
+            }
+        };
+        let view = self.time.view();
+        let licensed = self.relays_licensed(s);
+        let now = RelayNow { t, seat_elapsed: view.seat_elapsed, day_ms: self.time.seat_day_ms(), uncertain: view.uncertain, licensed, coordinator: &cluster.cfg.node, directory: &ids, heard: &heard };
+        let (changed, events) = book.reconcile(&now);
+        if changed {
+            // written before anything is audited or mailed; the change log replicates it
+            if let Err(e) = book.save(&dir) {
+                crate::meet::log_error(&e);
+            }
+        }
+        let (used, lic) = (book.used, licensed.unwrap_or(0));
+        let date = book.refuse_date();
+        for e in events {
+            match e {
+                R::ClockStart => self.audit("meet.relays.clock", "-", json!({"state": "start", "used": used, "licensed": lic})),
+                R::ClockClear => self.audit("meet.relays.clock", "-", json!({"state": "clear", "used": used, "licensed": lic})),
+                R::Notice { day } => {
+                    let admins = self.admin_emails();
+                    for to in &admins {
+                        self.mail("mail.relays-over", to, &[("used", used.to_string()), ("licensed", lic.to_string()), ("n", (used - lic).max(0).to_string()), ("date", date.clone())]);
+                    }
+                    self.audit("meet.relays.notice", "-", json!({"day": day, "mailed": admins.len()}));
+                }
+                R::Refuse { node } => self.audit("meet.relays.refuse", &node, json!({"used": used, "licensed": lic})),
+                R::Rejoin { node } => self.audit("meet.relays.rejoin", &node, json!({"used": used, "licensed": lic})),
+            }
+        }
+    }
+
+    /// Relays in use and the license's `relays` (0 with no license in force). Mesh: the v2 directory's nodes heard in
+    /// 24 hours, this one included; pair: 2 while the peer was heard in 24 hours, else 1; no cluster: 1.
+    pub fn relay_counts(&self) -> (i64, i64) {
+        let t = self.time.now();
+        let licensed = self.relays_licensed(&self.standing_at(t)).unwrap_or(0);
+        let used = match (self.cfg.state_dir.as_deref(), self.hub.upgrade()) {
+            (Some(dir), Some(hub)) => match hub.cluster() {
+                Some(c) if c.is_mesh() => match crate::meet_relays::mesh(dir) {
+                    Some(d) => {
+                        let ids: Vec<String> = d.nodes.iter().map(|n| n.id.clone()).collect();
+                        crate::meet_relay_count::used_of(&ids, &crate::meet_relay_count::heard(dir), &c.cfg.node, t)
+                    }
+                    None => 1,
+                },
+                Some(c) => crate::meet_relay_count::pair_used(&c.status()),
+                None => 1,
+            },
+            _ => 1,
+        };
+        (used, licensed)
+    }
+
+    /// MR-2a 7.4: the fleet report's `license.relays`: `{used, licensed, state, day}`; `state` is `refused`, `over` or
+    /// `ok` (pair mode is report only: always `ok`), `day` the clock's day or null.
+    pub fn relays_report(&self) -> Value {
+        let (used, licensed) = self.relay_counts();
+        let mesh = self.mesh_cluster().is_some();
+        let book = self.relay_book();
+        let state = match &book {
+            Some(b) if !b.refused.is_empty() => "refused",
+            _ if mesh && licensed > 0 && used > licensed => "over",
+            _ => "ok",
+        };
+        let day = book.as_ref().and_then(|b| b.day(self.time.seat_elapsed(), self.time.seat_day_ms()));
+        json!({"used": used, "licensed": licensed, "state": state, "day": day})
     }
 
     /// The gate at main-port dispatch (2.4, 4.10): `exempt` routes always go on; while service is stopped every
@@ -1144,6 +1254,19 @@ impl MeetGate {
         }
         if *self.protected_short.lock() {
             out.push(item("seats-protected", "warn", json!({}), "#/meet/seats"));
+        }
+        drop(seats);
+        // MR-2a 7.3: the relay book's clock and refusals (mesh mode only; the book is replicated to every node)
+        if let Some(book) = self.relay_book() {
+            let licensed = book.licensed.unwrap_or(0);
+            if book.clock.is_some() && book.refused.is_empty() && licensed > 0 && book.used > licensed {
+                let day = book.day(self.time.seat_elapsed(), self.time.seat_day_ms()).unwrap_or(0);
+                let args = json!({"used": book.used, "licensed": licensed, "day": day, "n": book.used - licensed, "date": book.refuse_date()});
+                out.push(with_banner(item("relays-over", "warn", args, "#/meet/relays"), "banner.relays-over"));
+            }
+            if !book.refused.is_empty() {
+                out.push(item("relays-refused", "bad", json!({"n": book.refused.len(), "licensed": licensed}), "#/meet/relays"));
+            }
         }
         out
     }
@@ -1743,5 +1866,27 @@ mod tests {
         g.seats.lock().unseated.clear();
         g.seats.lock().held.push(("bob@x.org".into(), T0));
         assert_eq!(refused(g.admits("POST", "/v1/dm", Some(&bob))), format!("no-seat {NO_SEAT}"));
+    }
+
+    /// MR-2a 7.5: outside a mesh the relay count is reported only: one relay, the license's `relays`, no book, no clock
+    /// and no attention item, whatever the license allows.
+    #[test]
+    fn outside_a_mesh_relays_are_reported_and_never_put_on_a_clock() {
+        let v = products();
+        let d = dir("relays-report");
+        std::fs::write(d.join("client_ca.pem"), v["clientCas"][2]["pem"].as_str().unwrap()).unwrap();
+        std::fs::write(d.join(LICENSE_FILE), format!("{}\n", token(&v, "Meeting Hub, root A"))).unwrap();
+        let h = hub(&d);
+        let g = MeetGate::open(cfg(&d), &h, FakeClock::new(T0)).unwrap();
+        let relays = g.license().unwrap().0.relays;
+        assert_eq!(g.relay_counts(), (1, relays));
+        assert_eq!(g.relays_report(), json!({"used": 1, "licensed": relays, "state": "ok", "day": null}));
+        g.check(true);
+        assert!(!d.join(crate::meet_relay_count::BOOK_FILE).exists(), "no relay book outside a mesh");
+        assert!(!g.attention().iter().any(|a| a["kind"].as_str().is_some_and(|k| k.starts_with("relays-"))));
+        // no license in force: licensed 0, still reported
+        std::fs::remove_file(d.join(LICENSE_FILE)).unwrap();
+        g.installed();
+        assert_eq!(g.relay_counts(), (1, 0));
     }
 }
