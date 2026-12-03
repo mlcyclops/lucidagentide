@@ -1962,6 +1962,10 @@ demo-P-WORLDS.3: ## P-WORLDS.3 (ADR-0703): ten Coming next release cards, real s
 	$(BUN) test $(TEST_IGNORES) desktop/renderer/plugin_catalog.test.ts desktop/renderer/plugins_flyout.test.ts harness/adr_numbering.test.ts
 	node desktop/scripts/demo_p_worlds_3.mjs
 
+.PHONY: demo-P-WORLDS.4
+demo-P-WORLDS.4: ## P-WORLDS.4 (ADR-0704): the next ten state worlds by population (Arizona to South Carolina) as Coming next release cards among sixty, real served bytes, hit targets and spacing. Requires LUCID_DEMO_ISOLATED=1, LUCID_DEMO_BROWSER_URL and LUCID_DEMO_URL for an isolated QA engine. Package QA: demo-P-WORLDS.2 with LUCID_DEMO_WORLDS listing the ten signed packages.
+	$(BUN) test $(TEST_IGNORES) desktop/renderer/plugin_catalog.test.ts desktop/renderer/plugins_flyout.test.ts harness/adr_numbering.test.ts
+	node desktop/scripts/demo_p_worlds_4.mjs
 .PHONY: demo-P-WORLDS.KG1
 demo-P-WORLDS.KG1: ## P-WORLDS.KG1 (ADR-0705): the Knowledge World: the knowledge graph as glowing banyan trees around the agent's cabin by a lake (gators, fireflies, a Reflector lake), treasures on hubs and loners collected into the Chest of Wonders and placed in the cabin, avatars from installed Agent Worlds. Real-UI proof (QA engine: bun desktop/scripts/fleet_demo/start_qa_fleet.mjs 7871): LUCID_DEMO_ISOLATED=1 LUCID_DEMO_BROWSER_URL=http://127.0.0.1:<cdp> LUCID_DEMO_URL=http://127.0.0.1:7871/ [LUCID_DEMO_WORLDS=<zip>;<zip>] node desktop/scripts/demo_p_worlds_kg1.mjs
 	$(BUN) test $(TEST_IGNORES) desktop/renderer/kgw_model.test.ts desktop/renderer/ui_prefs_store.test.ts harness/adr_numbering.test.ts

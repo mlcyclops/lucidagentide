@@ -120,7 +120,7 @@ Sign in with the subscriptions you already have or bring an API key. Keys stay i
 
 ## Coming next, not released
 
-- **Ten more state worlds:** New York, Pennsylvania, Illinois, Michigan, Georgia, North Carolina, Virginia, Washington, Ohio and New Jersey. These are in development for the next release and are not included in v2.7.2-beta.2.
+- **Twenty more state worlds:** New York, Pennsylvania, Illinois, Michigan, Georgia, North Carolina, Virginia, Washington, Ohio and New Jersey, then the next ten by population: Arizona, Tennessee, Massachusetts, Indiana, Missouri, Maryland, Colorado, Wisconsin, Minnesota and South Carolina. These are in development for the next release and are not included in v2.7.2-beta.2.
 - **Comparison Shopping:** research offers with transparent, sourced prices and clearly labelled estimates. Shipping, taxes and availability uncertainties remain visible. No purchases or checkout. [Example report](https://lucid-agents.com/examples/comparison-shopping.html) · [Download the skill files](https://lucid-agents.com/downloads/comparison-shopping-skills.zip) · [Skill source](skills/builtin/comparison-shopping/). This preview does not claim the skill ships in the current beta.
 
 <div align="center">
@@ -139,6 +139,21 @@ Sign in with the subscriptions you already have or bring an API key. Keys stay i
 <img src="docs/images/readme/next/world-virginia.webp" alt="Virginia Agent World, actual application capture for the next release" width="48%" />
 <img src="docs/images/readme/next/world-washington.webp" alt="Washington Agent World, actual application capture for the next release" width="48%" />
 <br/><sub>Virginia · Washington: next-release previews, not included in v2.7.2-beta.2</sub><br/><br/>
+<img src="docs/images/readme/next/world-arizona.webp" alt="Arizona Agent World, actual application capture for the next release" width="48%" />
+<img src="docs/images/readme/next/world-tennessee.webp" alt="Tennessee Agent World, actual application capture for the next release" width="48%" />
+<br/><sub>Arizona · Tennessee: next-release previews, not included in v2.7.2-beta.2</sub><br/><br/>
+<img src="docs/images/readme/next/world-massachusetts.webp" alt="Massachusetts Agent World, actual application capture for the next release" width="48%" />
+<img src="docs/images/readme/next/world-indiana.webp" alt="Indiana Agent World, actual application capture for the next release" width="48%" />
+<br/><sub>Massachusetts · Indiana: next-release previews, not included in v2.7.2-beta.2</sub><br/><br/>
+<img src="docs/images/readme/next/world-missouri.webp" alt="Missouri Agent World, actual application capture for the next release" width="48%" />
+<img src="docs/images/readme/next/world-maryland.webp" alt="Maryland Agent World, actual application capture for the next release" width="48%" />
+<br/><sub>Missouri · Maryland: next-release previews, not included in v2.7.2-beta.2</sub><br/><br/>
+<img src="docs/images/readme/next/world-colorado.webp" alt="Colorado Agent World, actual application capture for the next release" width="48%" />
+<img src="docs/images/readme/next/world-wisconsin.webp" alt="Wisconsin Agent World, actual application capture for the next release" width="48%" />
+<br/><sub>Colorado · Wisconsin: next-release previews, not included in v2.7.2-beta.2</sub><br/><br/>
+<img src="docs/images/readme/next/world-minnesota.webp" alt="Minnesota Agent World, actual application capture for the next release" width="48%" />
+<img src="docs/images/readme/next/world-south-carolina.webp" alt="South Carolina Agent World, actual application capture for the next release" width="48%" />
+<br/><sub>Minnesota · South Carolina: next-release previews, not included in v2.7.2-beta.2</sub><br/><br/>
 <img src="docs/images/readme/next/comparison-shopping-report.webp" alt="Generated Comparison Shopping report showing illustrative offers, not live prices" width="100%" />
 <br/><sub>Generated Comparison Shopping report, illustrative offers, not live prices</sub>
 </div>
