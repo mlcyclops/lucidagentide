@@ -79,7 +79,7 @@ export async function verifyKnowledgeWorld(page, base, outputDir, worldIds) {
         e.scrollIntoView({ block: "nearest", inline: "nearest" });
         const r = e.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
         const top = document.elementFromPoint(x, y);
-        const close = top?.closest("#toasts .toast")?.querySelector('.h button[aria-label="dismiss"]');
+        const close = top?.closest("#toasts .toast")?.querySelector('.h button[aria-label^=dismiss i]');
         let dismiss = null;
         if (close) {
           const b = close.getBoundingClientRect(), dx = b.left + b.width / 2, dy = b.top + b.height / 2;

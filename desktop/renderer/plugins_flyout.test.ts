@@ -214,8 +214,9 @@ describe("Lucid Agent World Packs on the drawer (P-WORLDS.STORE1)", () => {
     }
   });
 
-  test("coming worlds show next-release copy and disabled Coming soon buttons", () => {
-    for (const p of coming) {
+  test("a coming world shows next-release copy and a disabled Coming soon button", () => {
+    // every shipped world is on sale since ADR-0738; the next batch's cards render like this one
+    for (const p of [{ ...worlds[0]!, available: false, kicker: "Coming next release" }]) {
       const html = premiumCardHtml(p, { kind: "coming-soon" }, false, null);
       expect(html).toContain("Coming next release");
       expect(html).toContain(`data-kind="coming-soon" data-plg-act="${p.id}" disabled>Coming soon</button>`);
@@ -236,8 +237,8 @@ describe("Lucid Agent World Packs on the drawer (P-WORLDS.STORE1)", () => {
     const owned = new Set([worlds[1]!.id]);
     const sheet = sponsorPickerSheetHtml(worlds, owned);
     expect(worlds.length).toBe(70);
-    expect(available.length).toBe(40);
-    expect(coming.length).toBe(30);
+    expect(available.length).toBe(70);
+    expect(coming.length).toBe(0);
     expect(sheet.split("data-plg-pick=").length - 1).toBe(available.length);
     for (const w of available) expect(sheet).toContain(`src="assets/plugins/${w.id}-poster.webp"`);
     for (const w of coming) expect(sheet).not.toContain(`data-plg-pick="${w.id}"`);

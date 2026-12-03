@@ -15,10 +15,20 @@ import {
 import type { Entitlement, GovAccessStatus } from "../../harness/market/entitlement.ts";
 
 const NOW = "2026-10-31T12:00:00.000Z";
-const COMING_WORLDS = [
-  "world-new-york", "world-pennsylvania", "world-illinois", "world-ohio", "world-georgia", "world-north-carolina", "world-michigan", "world-new-jersey", "world-virginia", "world-washington",
-  "world-arizona", "world-tennessee", "world-massachusetts", "world-indiana", "world-missouri", "world-maryland", "world-colorado", "world-wisconsin", "world-minnesota", "world-south-carolina",
-  "world-alabama", "world-louisiana", "world-kentucky", "world-oregon", "world-oklahoma", "world-connecticut", "world-utah", "world-nevada", "world-iowa", "world-arkansas",
+/** v2.7.2-beta.7 released the thirty state worlds (ADR-0738): no world is Coming next release now. */
+const COMING_WORLDS: string[] = [];
+const ALL_WORLDS = [
+  "world-alabama", "world-arizona", "world-arkansas", "world-baseball", "world-basketball", "world-boot-camp", "world-bowling",
+  "world-california", "world-chef-showdown", "world-christmas", "world-circus", "world-colorado", "world-connecticut",
+  "world-construction", "world-cyber-ops", "world-dog-show", "world-esports", "world-extreme-sports", "world-farm",
+  "world-field-exercise", "world-figure-skating", "world-flight-deck", "world-flight-line", "world-florida", "world-football",
+  "world-georgia", "world-golf", "world-grand-prix", "world-hockey", "world-horse-racing", "world-hospital", "world-illinois",
+  "world-indiana", "world-iowa", "world-kentucky", "world-louisiana", "world-magic-show", "world-maryland", "world-massachusetts",
+  "world-michigan", "world-minnesota", "world-missouri", "world-nevada", "world-new-jersey", "world-new-york", "world-north-carolina",
+  "world-ohio", "world-oklahoma", "world-orbital-ops", "world-oregon", "world-pennsylvania", "world-sea-rescue", "world-soccer",
+  "world-south-carolina", "world-special-operations", "world-st-patricks", "world-summer-games", "world-swim-dive",
+  "world-talent-show", "world-tennessee", "world-tennis", "world-texas", "world-university", "world-utah", "world-valentines",
+  "world-virginia", "world-washington", "world-wave-riders", "world-winter-games", "world-wisconsin",
 ];
 const facts = (over: Partial<CardFacts> = {}): CardFacts =>
   ({ signedIn: true, entitlement: null, gov: "none", installedVersion: null, busy: false, nowIso: NOW, ...over });
@@ -180,15 +190,8 @@ describe("decideCardAction", () => {
   const government = sold.filter((p) => p.section === "government");
 
   test("only the packaged and verified plugins are on sale", () => {
-    expect(sold.map((p) => p.id).sort()).toEqual([
-      "agentictrade187", "bundle-patron", "bundle-sponsor", "myhome", "pathfinder", "quantum-cloak", "world-baseball", "world-basketball",
-      "world-boot-camp", "world-bowling", "world-california", "world-chef-showdown", "world-christmas", "world-circus", "world-construction",
-      "world-cyber-ops", "world-dog-show", "world-esports", "world-extreme-sports", "world-farm", "world-field-exercise", "world-figure-skating",
-      "world-flight-deck", "world-flight-line", "world-florida", "world-football", "world-golf", "world-grand-prix",
-      "world-hockey", "world-horse-racing", "world-hospital", "world-magic-show", "world-orbital-ops", "world-sea-rescue", "world-soccer",
-      "world-special-operations", "world-st-patricks", "world-summer-games", "world-swim-dive", "world-talent-show", "world-tennis", "world-texas",
-      "world-university", "world-valentines", "world-wave-riders", "world-winter-games",
-    ]);
+    expect(sold.map((p) => p.id).sort()).toEqual(
+      ["agentictrade187", "bundle-patron", "bundle-sponsor", "myhome", "pathfinder", "quantum-cloak", ...ALL_WORLDS].sort());
     expect(unavailable.map((p) => p.id).sort()).toEqual(["homeschooltutor", "lucid-meeting-hub", "rapid-survey", "remote-spokes", "tactical-genai-trainer", ...COMING_WORLDS].sort());
   });
 
@@ -271,22 +274,10 @@ describe("Lucid Agent Worlds (ADR-0648)", () => {
     expect(priceLabel(sold.find((p) => p.id === "pathfinder")!)).toBe("One-time $29.99");
   });
 
-  test("seventy civilian world cards include forty released and thirty coming next release", () => {
-    expect(worlds.filter((p) => p.available)).toHaveLength(40);
-    expect(worlds.filter((p) => !p.available)).toHaveLength(30);
-    expect(worlds.map((p) => p.id).sort()).toEqual([
-      "world-alabama", "world-arizona", "world-arkansas", "world-baseball", "world-basketball", "world-boot-camp", "world-bowling",
-      "world-california", "world-chef-showdown", "world-christmas", "world-circus", "world-colorado", "world-connecticut",
-      "world-construction", "world-cyber-ops", "world-dog-show", "world-esports", "world-extreme-sports", "world-farm",
-      "world-field-exercise", "world-figure-skating", "world-flight-deck", "world-flight-line", "world-florida", "world-football",
-      "world-georgia", "world-golf", "world-grand-prix", "world-hockey", "world-horse-racing", "world-hospital", "world-illinois",
-      "world-indiana", "world-iowa", "world-kentucky", "world-louisiana", "world-magic-show", "world-maryland", "world-massachusetts",
-      "world-michigan", "world-minnesota", "world-missouri", "world-nevada", "world-new-jersey", "world-new-york", "world-north-carolina",
-      "world-ohio", "world-oklahoma", "world-orbital-ops", "world-oregon", "world-pennsylvania", "world-sea-rescue", "world-soccer",
-      "world-south-carolina", "world-special-operations", "world-st-patricks", "world-summer-games", "world-swim-dive",
-      "world-talent-show", "world-tennessee", "world-tennis", "world-texas", "world-university", "world-utah", "world-valentines",
-      "world-virginia", "world-washington", "world-wave-riders", "world-winter-games", "world-wisconsin",
-    ]);
+  test("seventy civilian world cards, every one on sale (ADR-0738 released the thirty state worlds)", () => {
+    expect(worlds.filter((p) => p.available)).toHaveLength(70);
+    expect(worlds.filter((p) => !p.available)).toHaveLength(0);
+    expect(worlds.map((p) => p.id).sort()).toEqual(ALL_WORLDS);
     for (const p of worlds) {
       expect(p.group).toBe(WORLDS_GROUP);
       expect(p.section).toBe("civilian");

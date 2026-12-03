@@ -19,8 +19,8 @@ const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 const assert = (ok, message) => { if (!ok) throw new Error(message); };
 const idFor = (name) => `world-${name.toLowerCase().replaceAll(" ", "-")}`;
 
-/** Proves `states` are Coming next release cards among `total` world cards. P-WORLDS.4 and P-WORLDS.5 reuse it for their ten. */
-export async function verifyComingWorlds(page, base, outputDir, { states = STATES_3, total = 70 } = {}) {
+/** Proves `states` are Coming next release cards among `total` world cards, or with `released` (ADR-0738) cards on sale. P-WORLDS.4 and P-WORLDS.5 reuse it for their ten. */
+export async function verifyComingWorlds(page, base, outputDir, { states = STATES_3, total = 70, released = true } = {}) {
   const STATES = states;
   await mkdir(outputDir, { recursive: true });
   const results = [];
@@ -46,7 +46,7 @@ export async function verifyComingWorlds(page, base, outputDir, { states = STATE
         const r = e.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
         const top = document.elementFromPoint(x, y);
         const toast = top?.closest("#toasts .toast");
-        const dismiss = toast?.querySelector('.h button[aria-label="dismiss"]');
+        const dismiss = toast?.querySelector(".h button[aria-label^=dismiss i]"); // P-TOAST.2: "Dismiss notification"
         let notification = null;
         if (dismiss) {
           const box = dismiss.getBoundingClientRect(), dx = box.left + box.width / 2, dy = box.top + box.height / 2;
@@ -124,7 +124,8 @@ export async function verifyComingWorlds(page, base, outputDir, { states = STATE
         const selector = `[data-plg-card="${idFor(state)}"]`;
         assert(await page.$(selector), `${label}: Show all missing ${state}`);
         const info = await page.$eval(selector, (e) => ({ name: e.querySelector(".plg-name")?.textContent.trim(), kicker: e.querySelector(".plg-kind")?.textContent.trim(), action: e.querySelector(".plg-act")?.textContent.trim(), disabled: e.querySelector(".plg-act")?.disabled, kind: e.querySelector(".plg-act")?.getAttribute("data-kind"), purchases: e.querySelectorAll('[data-plg-checkout], [data-plg-act]:not(:disabled), a[href]').length }));
-        assert(info.name === state && info.kicker === "Coming next release" && info.action === "Coming soon" && info.disabled && info.kind === "coming-soon" && info.purchases === 0, `${label}: ${state} is not safely coming soon: ${JSON.stringify(info)}`);
+        if (released) assert(info.name === state && info.kicker === "Lucid Agent World" && !info.disabled && info.kind !== "coming-soon", `${label}: ${state} is not on sale: ${JSON.stringify(info)}`);
+        else assert(info.name === state && info.kicker === "Coming next release" && info.action === "Coming soon" && info.disabled && info.kind === "coming-soon" && info.purchases === 0, `${label}: ${state} is not safely coming soon: ${JSON.stringify(info)}`);
         await center(`${selector} .plg-act`);
         await audit(selector);
       }

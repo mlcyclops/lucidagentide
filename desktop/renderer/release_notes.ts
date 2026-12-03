@@ -49,6 +49,53 @@ export interface ReleaseNotes {
 /** Newest first. Add the new APP_VERSION's entry (or a quiet marker) in the same change as the bump. */
 export const RELEASE_NOTES: readonly ReleaseNotes[] = [
   {
+    version: "2.7.2-beta.7",
+    date: "2026-12-03",
+    title: "Thirty state worlds, a Sasquatch and day mode",
+    highlights: [
+      {
+        id: "state-worlds",
+        kind: "world",
+        title: "Thirty new state worlds",
+        body: "New York to Arkansas: thirty U.S. state Lucid Agent Worlds are on sale in Plugins, each with its own cast, storm, commit celebration and playable mini game. Their figures are also avatars in your Knowledge World.",
+        image: "assets/plugins/world-louisiana-poster.webp",
+        alt: "The Louisiana world in Visualize: a grand marshal and agents on parade stages among cypress trees and lily pads under a blue sky.",
+      },
+      {
+        id: "sasquatch",
+        kind: "feature",
+        title: "A Sasquatch in the woods",
+        body: "Look for footprints, peeks between the trees and a drink at the shore. Arrows never hurt it, and shooting at it costs you. Land a Leviathan-class monster and it joins you at the campfire to share the meal.",
+        image: "assets/kgw-tour/sq-fire.webp",
+        alt: "The Sasquatch sits on a log bench by the campfire, grinning with large blue eyes.",
+      },
+      {
+        id: "day-roast",
+        kind: "feature",
+        title: "Day mode and slow roasting",
+        body: "View, Time of day turns the Knowledge World to a sunny afternoon (or follows your clock). The spit now keeps roasting while you walk or play the harmonica, with its progress shown over the fire.",
+        image: "assets/kgw-tour/day.webp",
+        alt: "The Knowledge World by day: the cabin, the banyan grove and the lake under a blue sky.",
+      },
+      {
+        id: "kgw-tour",
+        kind: "feature",
+        title: "A picture tour",
+        body: "The Tour button in the Knowledge World shows what you can do there, starting with the ultimate catches, and marks what is new since you last looked.",
+        image: "assets/kgw-tour/catches.webp",
+        alt: "A collage of the four Leviathan-class monsters: Old Bonesnap, the Loch Ness Monster, a Goliath grouper and a tiger shark.",
+      },
+      {
+        id: "buddy-off",
+        kind: "feature",
+        title: "Floating Agents off in one click",
+        body: "The red x on a floating Agent now turns them all off, and they stay off. Undo or Settings turns them back on.",
+        image: "assets/whatsnew/v272b7-buddy-off.webp",
+        alt: "A toast reading Floating Agents are off, with Undo and Settings buttons.",
+      },
+    ],
+  },
+  {
     version: "2.7.2-beta.6",
     date: "2026-12-03",
     title: "Security fixes from code scanning",
