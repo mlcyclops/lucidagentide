@@ -24,6 +24,8 @@ const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 const assert = (ok, message) => { if (!ok) throw new Error(message); };
 
 async function importWorlds(base, files) {
+  // The world packages are uploaded only to a QA engine on this machine, never to a remote host.
+  assert(["127.0.0.1", "localhost", "[::1]"].includes(new URL(base).hostname), `${base} is not a loopback QA engine; refusing to upload world packages`);
   const html = await (await fetch(base)).text();
   const token = /<meta name="lucid-token" content="([^"]+)"/.exec(html)?.[1];
   assert(token, "no lucid-token meta on the engine page");
