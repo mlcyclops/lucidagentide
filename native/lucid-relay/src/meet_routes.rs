@@ -1671,6 +1671,10 @@ fn hello(c: &mut Ctx) -> R<Obj> {
     if let Some(cp) = c.relay.hub.ont_checkpoint(None) {
         reply.insert("checkpoint".into(), cp);
     }
+    // REG-1 r2 B: the verbatim Meet license token in force (valid or in grace); absent without one
+    if let Some(token) = c.relay.hub.gate().and_then(|g| g.token_in_force()) {
+        reply.insert("license".into(), Value::from(token));
+    }
     if c.web.is_some() {
         // the web port writes its answers itself (with its own headers)
         return Ok(hello.value());
@@ -1843,6 +1847,56 @@ mod tests {
         assert_eq!((answer.get("node"), answer.get("directory_version")), (Some(&Value::from("lab")), Some(&Value::Null)));
         std::fs::write(state.join("relays.json"), r#"{"directory": {"version": 3}, "sig": "AA=="}"#).unwrap();
         assert_eq!(hello_of(&relay).get("directory_version"), Some(&Value::from(3)));
+    }
+
+    /// REG-1 r2 B: a relay whose Meet license is valid or in grace answers hello with the license token verbatim (Hubs
+    /// verify it themselves); with no license, one past its grace, or one removed, the field is absent.
+    #[test]
+    fn hello_carries_the_meet_license_token_in_force() {
+        use crate::meet_license::{GateConfig, MeetGate, Service, LICENSE_FILE, TEST_DEV_PUB};
+        use std::io::BufReader;
+        use std::net::{TcpListener, TcpStream};
+        // the development-signed fixtures (test keys only)
+        let v: Value = serde_json::from_str(include_str!("../tests/license-v2-products.json")).unwrap();
+        let _ = TEST_DEV_PUB.set(v["devPub"].as_str().unwrap().to_owned());
+        let token = |name: &str| v["cases"].as_array().unwrap().iter().find(|c| c["name"] == name).unwrap()["token"].as_str().unwrap().to_owned();
+        let hello_of = |relay: &std::sync::Arc<m::Relay>| -> Obj {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let tcp = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+            let conn = rustls::ServerConnection::new(relay.tls.read().clone()).unwrap();
+            let mut reader = BufReader::new(m::Tls::new(conn, tcp));
+            let head = m::Head { requestline: "POST /v1/hello HTTP/1.1".into(), method: "POST".into(), target: "/v1/hello".into(), close: false, headers: Vec::new() };
+            let who = m::Identity { principal: "ann@x.org".into(), device: "0123456789abcdef".into(), kind: "person".into(), ..Default::default() };
+            let mut c = Ctx::web(relay, &mut reader, &head, "198.51.100.1", "/v1/hello".into(), "", who, Some(Obj::new()));
+            hello(&mut c).unwrap()
+        };
+        let no_gate = m::test_relay(m::Settings { state_dir: String::new(), ..m::Settings::default() });
+        assert!(!hello_of(&no_gate).contains_key("license"), "a relay with no gate");
+        for (name, case, service) in [
+            ("valid", Some("Meeting Hub, root A"), Service::On),
+            ("grace", Some("Meeting Hub graceDays 2"), Service::Grace),
+            ("expired", Some("Meeting Hub expired"), Service::Stopped),
+            ("none", None, Service::Stopped),
+        ] {
+            let state = crate::meet_tls::testpki::dir(&format!("hello-license-{name}"));
+            std::fs::write(state.join("client_ca.pem"), v["clientCas"][2]["pem"].as_str().unwrap()).unwrap();
+            let tok = case.map(&token);
+            if let Some(t) = &tok {
+                std::fs::write(state.join(LICENSE_FILE), format!("{t}\n")).unwrap();
+            }
+            let relay = m::test_relay(m::Settings { state_dir: String::new(), ..m::Settings::default() });
+            let cfg = GateConfig { state_dir: Some(state.clone()), license_file: Some(state.join(LICENSE_FILE)), client_ca: state.join("client_ca.pem"), audit_by_deploy: false };
+            let gate = MeetGate::open(cfg, &relay.hub, crate::meet_time::testclock::FakeClock::new(v["now"].as_i64().unwrap() * 1000)).unwrap();
+            relay.hub.set_gate(gate.clone());
+            assert_eq!(gate.service(), service, "{name}");
+            let want = tok.filter(|_| service.serving()).map(Value::from);
+            assert_eq!(hello_of(&relay).get("license").cloned(), want, "{name}");
+            if want.is_some() {
+                std::fs::remove_file(state.join(LICENSE_FILE)).unwrap();
+                gate.check(true);
+                assert!(!hello_of(&relay).contains_key("license"), "{name}: the license file removed");
+            }
+        }
     }
 
     /// RR-1: a web port request of a device the console blocked is refused at dispatch with the main port's words.

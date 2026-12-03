@@ -710,6 +710,16 @@ impl MeetGate {
         self.licensed.lock().as_ref().map(|l| (l.license.clone(), l.dev))
     }
 
+    /// REG-1 r2 B: the verbatim token of the license in force while it is valid or in grace (hello's `license`), else
+    /// None. Hubs verify it themselves; the relay adds no key material.
+    pub fn token_in_force(&self) -> Option<String> {
+        let now = self.time.now().div_euclid(1000);
+        let cur = self.licensed.lock();
+        let l = cur.as_ref()?;
+        let active = matches!(license_standing(Some(&l.license), now).state, Some(LicenseStateName::Valid | LicenseStateName::Grace));
+        active.then(|| license_token_of(&l.text))
+    }
+
     /// Why there is no license in force ("" when there is one).
     pub fn problem(&self) -> String {
         self.problem.lock().clone()
