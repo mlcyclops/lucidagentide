@@ -232,7 +232,17 @@ try {
 // runtimes (RUNTIME_OS overrides — e.g. to pre-stage another OS's binaries). Filtering keeps a Windows
 // build from downloading the mac/linux binaries it would never bundle.
 const TARGET = (process.env.RUNTIME_OS ?? process.platform) as RuntimeSpec["platform"];
-const specs = SPECS.filter((s) => s.platform === TARGET);
+// Linux packages one arch per job (the x64 job and the native arm64 runner), and electron-builder copies the whole
+// runtimes/ folder, so the other arch's bun, uv and Python (about 480 MB unpacked) used to ride along in every
+// Linux package. Fetch only this build's arch there, and drop a cached copy of the other. macOS packs both arches
+// from one job and filters per app in desktop/package.json; Windows has one arch. Re-pinning (REFRESH) stays
+// whole so every hash can still be refreshed from one machine.
+const LINUX_ARCH = process.env.RUNTIME_ARCH ?? process.arch;
+const oneArch = (s: RuntimeSpec): boolean => REFRESH || s.platform !== "linux" || s.name.endsWith(`-${LINUX_ARCH}`);
+const specs = SPECS.filter((s) => s.platform === TARGET && oneArch(s));
+if (TARGET === "linux" && !REFRESH) {
+	for (const s of SPECS) if (s.platform === "linux" && !oneArch(s)) rmSync(join(OUT, s.name), { recursive: true, force: true });
+}
 if (specs.length === 0) {
 	console.warn(`fetch-runtimes: no runtime specs for platform "${TARGET}" — nothing to bundle.`);
 }
