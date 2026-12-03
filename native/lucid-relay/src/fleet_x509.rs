@@ -10,6 +10,8 @@
 // extensions in the order basicConstraints, keyUsage, extendedKeyUsage, subjectAltName, subjectKeyIdentifier,
 // authorityKeyIdentifier, each present only where 3.2 names it; basicConstraints and keyUsage critical. The subject
 // key identifier is the first 20 bytes of SHA-256 of the subjectPublicKey BIT STRING contents (RFC 7093 method 1).
+// Every certificate carries both key identifiers (strict verifiers such as Python 3.13's default refuse a chain
+// without them): the authority key identifier is the issuer's subject key identifier, the self-signed CA's its own.
 //
 // AC-2b-D 6.5, 8.4, 8.5 (vector `admin_console_meet_ca_v1.json`): the Meeting Hub organization CA's objects, signed
 // ecdsa-with-SHA256 by its P-256 key. A relay server certificate (`CN=<first name>`, SAN exactly the names recorded
@@ -344,6 +346,8 @@ pub fn tbs(spec: &Spec) -> Result<Vec<u8>, String> {
                 // keyCertSign (5) and cRLSign (6): 0000 0110, one unused bit
                 extension(OID_KU, true, bit_string(&[0x06], 1)),
                 extension(OID_SKI, false, der(0x04, &ski)),
+                // self-signed: its own key identifier (strict verifiers, such as Python's default, want both)
+                extension(OID_AKI, false, seq(&[der(0x80, &issuer_ski)])),
             ],
         ),
         Profile::Server { host, names } => {
@@ -361,6 +365,8 @@ pub fn tbs(spec: &Spec) -> Result<Vec<u8>, String> {
                     extension(OID_KU, true, bit_string(&[0x80], 7)),
                     extension(OID_EKU, false, seq(&[oid(OID_SERVER_AUTH)])),
                     extension(OID_SAN, false, seq(&san)),
+                    extension(OID_SKI, false, der(0x04, &ski)),
+                    extension(OID_AKI, false, seq(&[der(0x80, &issuer_ski)])),
                 ],
             )
         }
@@ -1219,6 +1225,29 @@ pub(crate) mod tests {
         let c = Cert::from_der(&relay).unwrap();
         assert_eq!(c.names.cns(), vec!["r_0123456789abcdef".to_owned()]);
         assert!(c.names.dns.is_empty() && c.names.emails.is_empty());
+    }
+
+    /// Strict verifiers (Python 3.13's default `VERIFY_X509_STRICT`) need both key identifiers: every certificate
+    /// written here has a subject key identifier of its own key and an authority key identifier equal to its issuer's
+    /// (the self-signed CA's is its own).
+    #[test]
+    fn every_certificate_has_subject_and_authority_key_identifiers() {
+        let ca_key = Key::generate(Curve::P384).unwrap();
+        let t = 1_800_000_000_000;
+        let ca_der = issue(&Spec { profile: Profile::Ca { host: "console.example.com".into() }, serial: &[1], not_before_ms: t, not_after_ms: t + CA_DAYS * DAY_MS, spki: &ca_key.spki(), issuer: None }, &ca_key).unwrap();
+        let ca = Cert::from_der(&ca_der).unwrap();
+        assert_eq!(ca.ski, key_id(&ca_key.spki()));
+        assert!(ca.ski.is_some() && ca.aki == ca.ski, "self-signed: the authority key identifier is its own");
+        let server_key = Key::generate(Curve::P256).unwrap();
+        let relay_key = Key::generate(Curve::P256).unwrap();
+        let server = issue(&Spec { profile: Profile::Server { host: "console.example.com".into(), names: vec!["api.example.com".into()] }, serial: &[2], not_before_ms: t, not_after_ms: t + LEAF_DAYS * DAY_MS, spki: &server_key.spki(), issuer: Some(&ca_der) }, &ca_key).unwrap();
+        let relay = issue(&Spec { profile: Profile::Relay { relay_id: "r_0123456789abcdef".into() }, serial: &[3], not_before_ms: t, not_after_ms: t + LEAF_DAYS * DAY_MS, spki: &relay_key.spki(), issuer: Some(&ca_der) }, &ca_key).unwrap();
+        for (der_bytes, spki) in [(&server, server_key.spki()), (&relay, relay_key.spki())] {
+            let c = Cert::from_der(der_bytes).unwrap();
+            assert!(c.ski.is_some() && c.ski == key_id(&spki), "its own key identifier");
+            assert_eq!(c.aki, ca.ski, "the issuer's key identifier");
+            assert!(c.issued_directly_by_root(&ca));
+        }
     }
 
     #[test]

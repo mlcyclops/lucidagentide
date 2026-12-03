@@ -429,7 +429,7 @@ impl SpokesApi {
         if !self.inner.lock().bound.has(org) {
             return Err(not_bound("This relay is not bound to that organization."));
         }
-        let edition = self.edition().ok_or_else(|| api_refusal(ApiMapError::new("map-edition", "the license edition is not known, so no api map is accepted")))?;
+        let edition = self.edition().ok_or_else(|| api_refusal(ApiMapError::new("map-edition", crate::api_map::EDITION_UNKNOWN)))?;
         let bad_trust = || Refusal::new(400, "bad-map", "trust must be {root, signer_policy, crl?}.");
         let trust = body.get("trust").and_then(Value::as_object).ok_or_else(bad_trust)?;
         if trust.keys().any(|k| !matches!(k.as_str(), "root" | "signer_policy" | "crl")) {

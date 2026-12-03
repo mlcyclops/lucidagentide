@@ -700,6 +700,10 @@
     "api.title": "API access",
     "api.org": "Organization",
     "api.no-orgs": "This console holds no organization yet.",
+    "api.org-start": "Start an organization",
+    "api.org-start-note": "Stage the first API client of an organization your relays serve. Saving it signs the organization's first API map.",
+    "api.f-org-id": "Organization id",
+    "api.check-org": "The organization id is 1 to 32 lowercase letters, digits and hyphens.",
     "api.state-none": "No API map is signed for this organization yet, so nothing can use the API.",
     "api.state-on": "The API is on.",
     "api.state-off": "The API is turned off: every API client and scrape token of this organization is refused. Exports continue.",
@@ -807,6 +811,7 @@
     "api.signing-waiting-other": "Waiting for the Hub device of <email> on <relay> to sign the map.",
     "api.signing-done": "The map was signed and sent to the relays.",
     "api.signing-failed": "The map was not signed: <why>",
+    "api.signing-unpublished": "The map was signed but not published: <why> The console tries again every minute, and the next save replaces it.",
     "api.signing-sending": "Asking the relay to send the signing request to your device.",
     "api.signing-cancel": "Cancel signing",
     "api.action-client-limit": "Client limits lowered",
@@ -9851,6 +9856,8 @@
         " ", code(sg.request || "")));
     } else if (sg && sg.state === "sending") kids.push(banner("info", MSG.sev.info, FW["api.signing-sending"]));
     else if (sg && sg.state === "done") kids.push(banner("info", MSG.sev.info, FW["api.signing-done"]));
+    // A failed save that holds its signed map: the console publishes it again; the next save is staged above it.
+    else if (sg && sg.state === "failed" && sg.unpublished) kids.push(banner("warn", MSG.sev.warn, fill(FW["api.signing-unpublished"], { why: sg.error || "" })));
     else if (sg && sg.state === "failed") kids.push(banner("bad", MSG.sev.bad, fill(FW["api.signing-failed"], { why: sg.error || "" })));
     // One signing at a time per organization: while one is in flight, Cancel signing takes the place of Save.
     const inFlight = !!sg && (sg.state === "waiting" || sg.state === "sending");
@@ -9889,7 +9896,7 @@
   pages.fleetApi = async (c) => {
     const [d] = await Promise.all([api("GET", "settings/api", null, { direct: true }), fleetRelays().catch(() => [])]);
     const orgs = d.orgs || [];
-    if (!orgs.length) return [head(FW["api.title"]), panel(null, emptyLine(FW["api.no-orgs"]))];
+    if (!orgs.length) return [head(FW["api.title"]), panel(null, emptyLine(FW["api.no-orgs"]), isAdmin() ? apiFirstOrg() : null)];
     const want = c && c.q ? c.q.get("org") : null;
     const o = orgs.find((x) => x.org === want) || orgs[0];
     const pick = orgs.length > 1 ? el("nav", { class: "chips", "aria-label": FW["api.org"] },
@@ -9923,6 +9930,17 @@
     kids.push(apiJournal(o, admin), apiExplain(o, view));
     return kids;
   };
+
+  // A console that holds no organization yet starts one by staging its first client (the step-up of Add a client).
+  function apiFirstOrg() {
+    const ctx = { o: { org: "" }, view: {} };
+    const orgField = { key: "org", label: FW["api.f-org-id"], value: "", maxlength: "32", required: true };
+    return el("div", null, el("p", { class: "note" }, FW["api.org-start-note"]), el("div", { class: "page-head" }, btn(FW["api.org-start"], () => confirmDialog({
+      spec: fspec("api-client"), vals: { name: "" }, vals2: (v) => ({ name: v.name }), fields: [orgField].concat(clientFields(null, ctx)),
+      check: (v) => (/^[a-z0-9-]{1,32}$/.test(v.org) ? clientCheck(v, null) : FW["api.check-org"]),
+      run: (v) => apiStep("settings/api/clients", { org: v.org, client: clientBody(v, null, ctx) }, "api.client.stage"),
+    }), "primary")));
+  }
 
   // API clients (4.1 to 4.3): the hints of their credentials only; a new secret is shown once.
   const SHOWN_TONE = { active: "ok", suspended: "warn", expired: "bad", "owner-gone": "bad" };

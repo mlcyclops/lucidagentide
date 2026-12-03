@@ -1741,6 +1741,11 @@ pub fn destination_view(x: &Value, source: &str, held: bool, rotate_by: Option<i
 /// One org's save in flight or ended: the relay asked, its request id (empty while `sending`), who saved and when
 /// (ms), `sending`, `waiting`, `done` or `failed`, the error sentence, the map's hash and seq. Written to disk before
 /// the relay is asked, so a restarted console keeps polling.
+///
+/// A device signature uses its seq in the signer's ledger, which never signs that seq (or a lower one) again. So a
+/// failed save whose map was signed but not published keeps `signed` (`{signed, signer_policy}`), published again by
+/// the minute tick until it pins, a newer map pins, it ends, or the next save replaces it; and `signer_seq`, the
+/// highest seq the signer signed for the org, outlives every later record of the org, so each save is staged above it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Signing {
     pub org: String,
@@ -1752,12 +1757,25 @@ pub struct Signing {
     pub error: Option<String>,
     pub map_sha256: String,
     pub seq: i64,
+    pub signed: Option<Value>,
+    pub signer_seq: i64,
 }
 
 impl Signing {
     pub fn to_json(&self) -> Value {
-        json!({"org": self.org, "relay": self.relay, "request": self.request, "by": self.by, "at": self.at, "state": self.state,
-               "error": self.error, "map_sha256": self.map_sha256, "seq": self.seq})
+        let mut v = json!({"org": self.org, "relay": self.relay, "request": self.request, "by": self.by, "at": self.at, "state": self.state,
+                           "error": self.error, "map_sha256": self.map_sha256, "seq": self.seq, "signer_seq": self.signer_seq});
+        if let Some(held) = &self.signed {
+            v["signed"] = held.clone();
+        }
+        v
+    }
+
+    /// The signed map this failed save holds for publication (`{signed, signer_policy}`), if any.
+    pub fn unpublished(&self) -> Option<(&Value, &Map<String, Value>)> {
+        let held = self.signed.as_ref().filter(|_| self.state == "failed")?;
+        let signed = held.get("signed").filter(|s| s.get("map").is_some_and(Value::is_object))?;
+        Some((signed, held.get("signer_policy")?.as_object()?))
     }
 
     /// `sending` (recorded before `api-sign-request` is sent; its request id unknown until the relay answers),
@@ -1777,14 +1795,20 @@ impl Signing {
             _ => return None,
         };
         let t = |k: &str| v.get(k).and_then(Value::as_str).map(str::to_string);
-        Some(Signing { org: t("org")?, relay: t("relay")?, request: t("request")?, by: t("by")?, at: v.get("at")?.as_i64()?, state, error: t("error"), map_sha256: t("map_sha256")?, seq: v.get("seq")?.as_i64()? })
+        let signed = v.get("signed").filter(|x| x.is_object()).cloned();
+        let signer_seq = v.get("signer_seq").and_then(Value::as_i64).unwrap_or(0);
+        Some(Signing { org: t("org")?, relay: t("relay")?, request: t("request")?, by: t("by")?, at: v.get("at")?.as_i64()?, state, error: t("error"), map_sha256: t("map_sha256")?, seq: v.get("seq")?.as_i64()?, signed, signer_seq })
     }
 
-    /// The `signing` key of the API access screen.
+    /// The `signing` key of the API access screen (`unpublished`: the failed save holds its signed map and publishes
+    /// it again).
     pub fn view(&self) -> Value {
         let mut v = json!({"request": self.request, "relay": self.relay, "by": self.by, "at": self.at, "state": self.state});
         if let Some(e) = &self.error {
             v["error"] = json!(e);
+        }
+        if self.unpublished().is_some() {
+            v["unpublished"] = json!(true);
         }
         if self.state == "done" {
             v["seq"] = json!(self.seq);
@@ -2142,8 +2166,17 @@ mod tests {
     #[test]
     fn a_signing_is_judged_by_the_hash_it_asked_for_and_given_up_after_a_day() {
         let p = pinned();
-        let sg = Signing { org: "acme".into(), relay: "r_01".into(), request: "rq_1".into(), by: OWNER.into(), at: T, state: "waiting", error: None, map_sha256: api_map::api_map_hash(&p), seq: 1 };
+        let sg = Signing { org: "acme".into(), relay: "r_01".into(), request: "rq_1".into(), by: OWNER.into(), at: T, state: "waiting", error: None, map_sha256: api_map::api_map_hash(&p), seq: 1, signed: None, signer_seq: 0 };
         assert_eq!(Signing::from_json(&sg.to_json()), Some(sg.clone()));
+        // a failed save that holds its signed map reads back with it and the signer's seq, and shows it is unpublished
+        let held = Signing { state: "failed", error: Some("x".into()), signed: Some(json!({"signed": {"map": p.clone(), "sig": "", "chain": []}, "signer_policy": {"v": 1}})), signer_seq: 1, ..sg.clone() };
+        assert_eq!(Signing::from_json(&held.to_json()), Some(held.clone()));
+        assert!(held.unpublished().is_some() && held.view()["unpublished"] == json!(true));
+        assert!(sg.unpublished().is_none() && sg.view().get("unpublished").is_none());
+        // a record written before `signed` and `signer_seq` reads with neither
+        let mut old = sg.to_json();
+        old.as_object_mut().unwrap().remove("signer_seq");
+        assert_eq!(Signing::from_json(&old), Some(sg.clone()));
         assert!(sg.judge(&json!({"state": "waiting"}), T + 1000).is_none());
         assert_eq!(sg.judge(&json!({"state": "waiting"}), T + SIGN_WAIT_MS), Some(Err(SIGN_TIMEOUT.into())));
         assert_eq!(sg.judge(&json!({"state": "gone"}), T), Some(Err(SIGN_GONE.into())));
