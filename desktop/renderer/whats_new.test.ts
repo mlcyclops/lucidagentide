@@ -100,9 +100,12 @@ describe("whatsNewHtml", () => {
     expect(evil).not.toContain('"><img>');
   });
 
-  test("the real manifest renders for the running version", () => {
-    const real = whatsNewHtml(latestNotes(APP_VERSION));
-    expect(real).toContain(`v${APP_VERSION}`);
+  test("the real manifest renders the newest release with highlights up to the running version", () => {
+    // A quiet release (a hotfix with nothing to show) is skipped: About shows the newest one that has highlights.
+    const notes = latestNotes(APP_VERSION);
+    expect(notes.length).toBeGreaterThan(0);
+    const real = whatsNewHtml(notes);
+    expect(real).toContain(`v${notes[0]!.version}`);
     expect(real).toContain("wn-card");
   });
 
