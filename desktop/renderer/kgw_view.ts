@@ -38,7 +38,7 @@ import {
   type KgwAvatar, type KgwEgg, type KgwForest, type KgwPoolItem, type KgwSave,
 } from "./kgw_model.ts";
 import type { KgwPart, KgwRarity } from "./kgw_parts.ts";
-import { buildProp, KGW_PROPS } from "./kgw_props.ts";
+import { buildProp, KGW_FIND_PROPS, KGW_PROPS } from "./kgw_props.ts";
 import { mountKgwScene, type KgwFigure, type KgwItemSource, type KgwOutdoorSpot, type KgwSceneHandle } from "./kgw_scene.ts";
 // P-WORLDS.KG3 (ADR-0709): the workshop wing's stations, the Mini Lucid guide, its voice and the world's sounds
 import { mountGuide, type KgwGuideHandle } from "./kgw_guide.ts";
@@ -48,7 +48,13 @@ import { createKgwVoice } from "./kgw_voice.ts";
 import { createFrames, type KgwFrames } from "./kgw_frames.ts"; // P-WORLDS.KG5 (ADR-0711)
 import { createMusic, type KgwMusic } from "./kgw_music.ts"; // P-WORLDS.KG7 (ADR-0713)
 import { createFishing, type KgwFishing } from "./kgw_fishing.ts";
-import { parseCatchLog, recordCatch } from "./kgw_fishing_model.ts";
+import { FISH_PREFS_KEY, parseCatchLog, parseFishPrefs, recordCatch, type FishCatch } from "./kgw_fishing_model.ts";
+// P-WORLDS.KG16 (ADR-0721): the larder, the spit roast and its finds, bow hunting
+import type { CookGrade, GameSpecies, LarderItem } from "./kgw_camp_types.ts";
+import { addFood, COOK_PREFS_KEY, eatFind, EMPTY_LARDER, fishFood, gameFood, LARDER_KEY, LARDER_MAX, parseCookPrefs, parseLarder, type LarderSave } from "./kgw_cook.ts";
+import { createCookPanel, type KgwCookPanel } from "./kgw_cook_ui.ts";
+import { createHunt, type KgwHunt } from "./kgw_hunt.ts";
+import { HUNT_PREFS_KEY, parseHuntOptions } from "./kgw_hunt_model.ts";
 import { createBench, showVisualize, type KgwBench } from "./kgw_bench.ts"; // P-WORLDS.KG8 (ADR-0714)
 import { forge } from "./kgw_forge.ts";
 import { LOAD_START, nextLoad, type KgwLoadState } from "./kgw_load.ts";
@@ -64,7 +70,7 @@ import { createRack, type KgwRack } from "./kgw_rack.ts";
 import { grantLure, grantRod } from "./kgw_tackle.ts";
 import { lureSvg, rodSvg } from "./kgw_tackle_meshes.ts";
 import { speciesById } from "./kgw_fishing_model.ts";
-import { award, claim, DEFAULT_POINTS, parsePoints, perks, POINTS_KEY, TIERS, type PerkId, type PointsEvent, type PointsSave, type TierDef, type TierId } from "./kgw_points.ts";
+import { award, claim, DEFAULT_POINTS, parsePoints, perks, pointsFor, POINTS_KEY, TIERS, type PerkId, type PointsEvent, type PointsSave, type TierDef, type TierId } from "./kgw_points.ts";
 import { createTiers, type KgwTiers } from "./kgw_tiers.ts";
 import { openGroomOffer, type KgwForged, type KgwGroomOffer } from "./kgw_groom_offer.ts";
 import { createGroomHud, type KgwGroomHud } from "./kgw_groom_hud.ts";
@@ -132,6 +138,14 @@ let music: KgwMusic | null = null;
 let outside: KgwOutdoorSpot | null = null;
 /** P-WORLDS.KG7: fishing off the dock (made per scene: it draws with the scene's line and bobber) and its catch log. */
 let fishing: KgwFishing | null = null;
+// P-WORLDS.KG16 (ADR-0721): the cook panel by the fire, the hunt HUD, what is kept for the fire, the animals bagged
+let cook: KgwCookPanel | null = null;
+let huntHud: KgwHunt | null = null;
+let larder: LarderSave = EMPTY_LARDER;
+/** Animals bagged per species (first of a species, and the hunter's horn at HORN_AT). */
+const HUNT_LOG_KEY = "lucid.kgw.huntlog.v1";
+const HORN_AT = 10;
+let huntLog: Record<string, number> = {};
 const FISH_KEY = "lucid.kgw.fish.v1";
 /** P-WORLDS.KG8: the workbench (forge, chat-history import) and the world's load level while the machine is busy. */
 let bench: KgwBench | null = null;
@@ -197,7 +211,7 @@ export const kgwIsOpen = (): boolean => opened;
 
 // ------------------------------------------------------------------------------------------------ items
 
-const PROPS = new Map(KGW_PROPS.map((p) => [p.id, p]));
+const PROPS = new Map([...KGW_PROPS, ...KGW_FIND_PROPS].map((p) => [p.id, p])); // KG16: the camp's finds too
 const usable = (): (WorldEntry & { def: WorldDefinition })[] => worlds.filter(worldUsable);
 
 interface ItemInfo { label: string; blurb: string; rarity: KgwRarity; from: string }
@@ -321,6 +335,7 @@ function buildView(): HTMLElement {
       <div class="viz-state" data-kgw-loading><span class="viz-spin" aria-hidden="true"></span><p>Growing your grove</p></div>
       <div class="viz-state viz-error" data-kgw-error hidden role="alert"><p data-kgw-error-msg></p><button type="button" class="btn-mini" data-kgw-retry>Try again</button></div>
       <p class="viz-caption kgw-caption" data-kgw-empty hidden></p>
+      <div class="kgw-labels" data-kgw-labels hidden></div>
       <div class="kgw-tip" data-kgw-tip hidden role="status"></div>
       <section class="kgw-leaf" data-kgw-leaf hidden aria-label="Leaf"></section>
       <section class="kgw-found" data-kgw-found hidden role="status" aria-live="polite"></section>
@@ -409,7 +424,130 @@ function buildView(): HTMLElement {
     onMastered: harmonicaMastered, onClose: harmonicaClosed,
     motion: !matchMedia("(prefers-reduced-motion: reduce)").matches,
   });
+  // P-WORLDS.KG16 (ADR-0721): the spit roast by the fire and the bow in the woods behind the cabin
+  cook = createCookPanel({
+    stage, larder: () => larder, setLarder,
+    lit: () => !!scene?.fireLit(), light: () => { scene?.fire(true); fireStory(); },
+    view: (sv) => scene?.spit(sv),
+    onEat: () => { const s = scene?.eat() ?? 0; if (s) scene?.faceCam("face"); return Math.max(1, s); }, // the face close-up while it eats
+    onEaten: (food, grade) => { scene?.cookCam(true); return mealEaten(food, grade); },
+    onClose: cookClosed,
+    prefs: () => parseCookPrefs(uiPrefs.getItem(COOK_PREFS_KEY)), setPrefs: (p) => uiPrefs.setItem(COOK_PREFS_KEY, JSON.stringify(p)),
+  });
+  huntHud = createHunt({
+    stage, style: () => save.style,
+    area: () => scene!.huntArea(), hunter: () => scene?.hunter() ?? { x: 0, z: 0, moving: false },
+    aim: (x, y) => scene?.huntAim(x, y) ?? null,
+    project: (p) => scene?.project3(p) ?? { x: 0, y: 0, on: false },
+    view: (hv) => scene?.huntView(hv),
+    onBag: bagged, onClose: huntClosed,
+    options: () => parseHuntOptions(uiPrefs.getItem(HUNT_PREFS_KEY)), setOptions: (o) => uiPrefs.setItem(HUNT_PREFS_KEY, JSON.stringify(o)),
+  });
   return v;
+}
+
+// ------------------------------------------------------------------------------------------------ camp (KG16)
+
+function setLarder(s: LarderSave): void {
+  larder = s;
+  uiPrefs.setItem(LARDER_KEY, JSON.stringify(s));
+}
+
+/** A landed fish kept for the fire (not a monster): into the larder, or "full". */
+function keepFish(c: FishCatch): "kept" | "full" {
+  const f = fishFood(c, save.style, Date.now());
+  if (!f) return "full";
+  const r = addFood(larder, f, Math.random);
+  if (!r.item) return "full";
+  setLarder(r.save);
+  return "kept";
+}
+
+/** An animal bagged: into the larder (or "full"), points (more for the first of a species), and at HORN_AT animals the
+ *  hunter's horn in the chest. */
+function bagged(a: { species: GameSpecies; name: string; lb: number; rarity: KgwRarity }): "kept" | "full" {
+  const first = !huntLog[a.species];
+  huntLog = { ...huntLog, [a.species]: (huntLog[a.species] ?? 0) + 1 };
+  uiPrefs.setItem(HUNT_LOG_KEY, JSON.stringify({ v: 1, bagged: huntLog }));
+  earn({ kind: "hunt", rarity: a.rarity, first }, `hunt:${Date.now()}:${a.species}`);
+  if (Object.values(huntLog).reduce((n, k) => n + k, 0) === HORN_AT) {
+    const g = grant(save, "hunt:hunters-horn", "p:hunters-horn", Date.now());
+    if (g.save !== save) { setSave(g.save); showNotice("Ten animals bagged: the Hunter's Horn is in your Chest of Wonders.", 6000); }
+  }
+  const r = addFood(larder, gameFood(a.species, a.lb, save.style, Date.now(), a.rarity), Math.random);
+  if (!r.item) return "full";
+  setLarder(r.save);
+  return "kept";
+}
+
+function parseHuntLog(raw: string | null): Record<string, number> {
+  try {
+    const o = raw ? (JSON.parse(raw) as { bagged?: unknown }) : null;
+    const b = o && o.bagged && typeof o.bagged === "object" ? (o.bagged as Record<string, unknown>) : {};
+    const out: Record<string, number> = {};
+    for (const [k, n] of Object.entries(b)) if (/^[a-z]{2,12}$/.test(k) && typeof n === "number" && Number.isInteger(n) && n > 0 && n < 1e6) out[k] = n;
+    return out;
+  } catch { return {}; }
+}
+
+/** The meal is eaten: points for the cooking, then the find inside it (if any) granted into the chest. */
+function mealEaten(food: LarderItem, grade: CookGrade): { find: { label: string; rarity: KgwRarity; blurb: string } | null; points: number } {
+  let pts = pointsFor({ kind: "cook", grade }).pts;
+  earn({ kind: "cook", grade }, `cook:${food.id}`);
+  const owned = new Set(Object.values(save.owned).map((o) => o.item));
+  const f = eatFind(food, grade, owned, Math.random);
+  if (!f) return { find: null, points: pts };
+  const g = grant(save, `meal:${food.id}:${food.at}`, f.item, Date.now());
+  setSave(g.save);
+  earn({ kind: "find", rarity: f.rarity }, `find:${g.id}`);
+  pts += pointsFor({ kind: "find", rarity: f.rarity }).pts;
+  const info = itemInfo(f.item);
+  return { find: { label: info.label, rarity: info.rarity, blurb: info.blurb }, points: pts };
+}
+
+/** Cook at the fire: the camera frames the spit and the panel opens with the basket. */
+function openCook(): void {
+  if (!scene || outside !== "fire" || !cook) return;
+  closeGuide();
+  scene.cookCam(true);
+  cook.open();
+}
+
+function cookClosed(): void {
+  scene?.spit(null);
+  scene?.cookCam(false);
+  if (outside === "fire") showFireCard();
+}
+
+/** The hunting stand: its card offers the hunt. */
+function showHuntCard(): void {
+  if (!scene || !guide) return;
+  const n = larder.items.length;
+  const game = save.style === "island" ? "Wild boar, jungle fowl and rabbits" : "Deer, turkeys, rabbits and wild boar";
+  guide.show("Hunting stand", [{
+    id: "hunt",
+    text: `${game} roam the woods behind the cabin. Take the bow and bring something back for the fire. Your basket holds ${n} of ${LARDER_MAX}.`,
+    actions: [
+      { id: "go", label: "Go hunting", primary: true },
+      { id: "stand", label: "Not now" },
+    ],
+  }], (_stepId, actionId) => {
+    if (actionId === "go") { startHunt(); return; }
+    closeGuide();
+  });
+}
+
+function startHunt(): void {
+  if (!scene || !huntHud) return;
+  closeGuide();
+  outside = "hunt";
+  scene.hunt(true);
+  huntHud.open();
+}
+
+function huntClosed(): void {
+  scene?.hunt(false);
+  if (outside === "hunt") outside = null;
 }
 
 // ------------------------------------------------------------------------------------------------ tackle (KG10)
@@ -471,7 +609,7 @@ function earn(e: PointsEvent, key: string): void {
 let tierUpPending: TierDef | null = null;
 function dialogOpen(): boolean {
   return !!(lureBench?.isOpen() || rodCraft?.isOpen() || rack?.isOpen() || groomOffer?.isOpen() || groomReview?.isOpen() || reveal?.isOpen()
-    || tiers?.isOpen() || frames?.isOpen() || music?.isOpen() || bench?.probe().forge.open || harp?.isOpen());
+    || tiers?.isOpen() || frames?.isOpen() || music?.isOpen() || bench?.probe().forge.open || harp?.isOpen() || cook?.isOpen() || huntHud?.isOpen());
 }
 
 /** Claim a reached tier's reward into the tackle and show it like a forged item. */
@@ -775,6 +913,9 @@ function tickFrames(): void {
   tickedAt = now;
   frames.tick(scene?.mode() === "cabin" ? "cabin" : "grove");
   if (fishing?.isOpen()) fishing.tick(dt); // P-WORLDS.KG7: the fight runs on the view's clock
+  if (cook?.isOpen()) cook.tick(dt); // P-WORLDS.KG16: the roast and the hunt run on the view's clock too
+  if (huntHud?.isOpen()) huntHud.tick(dt);
+  paintLabels(); // P-WORLDS.KG16
   if (groomPending && !scene?.climbing()) { const v = groomPending; groomPending = null; void groomEnded(v); } // KG11: a climb ended another way
   if (tierUpPending && !dialogOpen()) { const t = tierUpPending; tierUpPending = null; tiers?.tierUp(t); } // KG11: the tier card, when clear
   if (pendingForged && !dialogOpen()) { const f = pendingForged; pendingForged = null; showForged(f); } // KG12: a song reward, after the panel
@@ -815,6 +956,8 @@ function goOutside(spot: KgwOutdoorSpot): void {
   openLeaf(null);
   hideFound();
   closeGuide();
+  // P-WORLDS.KG16: at the hunting stand the avatar stays on its feet (it roams the woods with the bow)
+  if (spot === "hunt") { if (!huntHud?.isOpen()) showHuntCard(); return; }
   const at = scene.spot(spot);
   scene.goOut({ ...at, act: spot === "fire" ? "meditate" : "supervise" });
   outside = spot;
@@ -829,8 +972,15 @@ function goOutside(spot: KgwOutdoorSpot): void {
       const log = parseCatchLog(uiPrefs.getItem(FISH_KEY));
       uiPrefs.setItem(FISH_KEY, JSON.stringify(recordCatch(log, c, Date.now())));
       const f = speciesById(c.species); // P-WORLDS.KG11: points for the catch
-      if (f) earn({ kind: "catch", rarity: f.rarity, monster: f.monster === true, first: !log[c.species] }, `catch:${Date.now()}:${c.species}`);
+      const at = Date.now();
+      if (f) earn({ kind: "catch", rarity: f.rarity, monster: f.monster === true, first: !log[c.species] }, `catch:${at}:${c.species}`);
+      // P-WORLDS.KG16: an Advanced catch earns a bonus on top (more with a perfect hook set)
+      if (f && c.mode === "advanced") earn({ kind: "catch-pro", rarity: f.rarity, perfect: c.perfect === true }, `catch-pro:${at}:${c.species}`);
     },
+    // P-WORLDS.KG16 (ADR-0721): Easy or Advanced, the technique and the drag; a landed fish kept for the fire
+    prefs: () => parseFishPrefs(uiPrefs.getItem(FISH_PREFS_KEY)),
+    setPrefs: (p) => uiPrefs.setItem(FISH_PREFS_KEY, JSON.stringify(p)),
+    onKeep: keepFish,
     perks: playerPerks, // P-WORLDS.KG11: bite-sense
     onClose: () => { scene?.setRod(false); comeInside(); },
     // P-WORLDS.KG10: the tackle on the line and the notes found on the dock (the carving shows after a few catches)
@@ -855,12 +1005,14 @@ function fireStory(): void {
 
 function showFireCard(): void {
   if (!scene || !guide) return;
-  const lit = scene.fireLit();
+  const lit = scene.fireLit(), food = larder.items.length; // P-WORLDS.KG16: what waits in the basket for the spit
   guide.show("Fire pit", [{
     id: "fire",
-    text: lit ? "The fire crackles. Stay as long as you like." : "A quiet spot by the fire pit. Shall we light it?",
+    text: (lit ? "The fire crackles. Stay as long as you like." : "A quiet spot by the fire pit. Shall we light it?")
+      + (food ? ` There ${food === 1 ? "is 1 thing" : `are ${food} things`} in your basket to roast on the spit.` : ""),
     actions: [
       { id: lit ? "out" : "light", label: lit ? "Put it out" : "Light the fire", primary: !lit },
+      { id: "cook", label: "Cook", primary: lit && food > 0 }, // P-WORLDS.KG16
       { id: "harp", label: "Play harmonica" }, // P-WORLDS.KG12
       { id: "music", label: "Music" },
       { id: "stand", label: "Stand up" },
@@ -868,6 +1020,7 @@ function showFireCard(): void {
   }], (_stepId, actionId) => {
     if (actionId === "light" || actionId === "out") { scene?.fire(actionId === "light"); fireStory(); showFireCard(); return; }
     if (actionId === "harp") { openHarmonica(); return; }
+    if (actionId === "cook") { openCook(); return; }
     if (actionId === "music") { music?.open(); return; }
     comeInside();
   });
@@ -920,10 +1073,13 @@ function setHarpSave(s: HarmonicaSave): void {
 /** Up from the fire pit or the dock: the avatar stands where it is (KG15: no longer back to the porch). */
 function comeInside(): void {
   if (!outside) return;
+  const was = outside;
   outside = null;
   if (harp?.isOpen()) harp.close(); // P-WORLDS.KG12
+  if (cook?.isOpen()) cook.close(); // P-WORLDS.KG16
+  if (huntHud?.isOpen()) huntHud.close();
   closeGuide();
-  scene?.goOut(null);
+  if (was !== "hunt") scene?.goOut(null);
 }
 
 /** P-WORLDS.KG15: the avatar walks off from what it was doing: down from a tree, up from the fire, the rod put away. */
@@ -935,6 +1091,7 @@ function standUp(): void {
 
 /** P-WORLDS.KG15: the avatar walked through the front door by itself: the mode's chrome follows. */
 function modeChanged(mode: "grove" | "cabin"): void {
+  if (mode === "cabin" && huntHud?.isOpen()) huntHud.close(); // P-WORLDS.KG16: the bow stays outside
   openLeaf(null);
   hideFound();
   closeGuide(); // P-WORLDS.KG3: the guide belongs to the cabin's stations
@@ -1139,7 +1296,7 @@ function openViewMenu(anchor: HTMLElement): void {
     const t = e.target as HTMLInputElement;
     if (t.type !== "checkbox") return;
     const k = t.dataset.kgwOpt;
-    if (k === "byKind" || k === "fireflies" || k === "gators" || k === "hints") setSave({ ...save, [k]: t.checked });
+    if (k === "byKind" || k === "fireflies" || k === "gators" || k === "hints" || k === "labels") setSave({ ...save, [k]: t.checked });
   });
   p.reposition();
 }
@@ -1157,6 +1314,7 @@ function paintViewMenu(): void {
       ${swatchGrid("Leaf glow", "kgw-hue", `data-kgw-opt="hue"`, HUES.map((h) => ({ value: h.value, label: h.label, color: h.value })), hue?.value ?? null, HUES.length)}
     </div>
     ${check("byKind", "Tint leaves by kind", "Each kind of knowledge (decisions, tools, people...) glows a slightly different shade of your color.")}
+    ${check("labels", "Show labels", "Name the leaves in view, each tree's topic larger. Click a name to open its leaf.")}
     <div class="viz-vmenu-h">Veins</div>
     ${chipRow("Vein flow", "kgw-flow", `data-kgw-opt="flow"`, [{ value: "gentle", label: "Gentle" }, { value: "lively", label: "Lively" }, { value: "still", label: "Still" }], save.flow, "viz-seg")}
     <div class="viz-vmenu-h">Cabin</div>
@@ -1178,6 +1336,8 @@ function onClick(e: MouseEvent): void {
   const av = q("[data-kgw-avatar]");
   if (av) { openAvatarMenu(av); return; }
   if (q("[data-kgw-chest]")) { openChest(!chestOpen); return; }
+  const lab = q("[data-kgw-label]"); // P-WORLDS.KG16: a leaf's name opens the leaf
+  if (lab) { const id = lab.dataset.kgwLabel!; if (forest?.leaves.has(id)) { openLeaf(id); scene?.focusLeaf(id); } return; }
   if (q("[data-kgw-chest-close]")) { openChest(false); return; }
   const vm = q("[data-kgw-viewmenu]");
   if (vm) { openViewMenu(vm); return; }
@@ -1255,6 +1415,7 @@ function onKey(e: KeyboardEvent): void {
     if (frames?.escape()) return; // P-WORLDS.KG5: the frame dialog
     if (music?.escape()) return; // P-WORLDS.KG7: the music dialog (the music keeps playing)
     if (harp?.escape()) return; // P-WORLDS.KG12: stop the playing, then close the harmonica
+    if (cook?.escape() || huntHud?.escape()) return; // P-WORLDS.KG16: the cook panel, the hunt
     if (reveal?.isOpen()) { reveal.close(); return; } // P-WORLDS.KG11: the reveal card, the groom dialogs, the tiers
     if (groomReview?.escape() || groomOffer?.escape() || tiers?.escape()) return;
     if (lureBench?.escape() || rodCraft?.escape() || rack?.escape()) return; // P-WORLDS.KG10: a step back, then the dialog
@@ -1373,6 +1534,41 @@ function paintTip(id: string | null, x: number, y: number): void {
   tip.style.top = `${Math.round((y - r.top) / z + 14)}px`;
 }
 
+/** P-WORLDS.KG16 (ADR-0721): Show labels. The scene picks the names (leafLabels); this places a pooled button for each
+ *  just above its leaf (a click opens the leaf). Hidden in the Cabin, while an activity's panel is open, and off. */
+const labelEls: HTMLButtonElement[] = [];
+function paintLabels(): void {
+  const layer = $v<HTMLElement>("[data-kgw-labels]"), stage = $v<HTMLElement>("[data-kgw-stage]");
+  if (!layer || !stage) return;
+  const show = !!scene && save.labels && scene.mode() === "grove" && !activityOpen();
+  if (!show) { if (!layer.hidden) layer.hidden = true; return; }
+  layer.hidden = false;
+  if (labelEls.length && labelEls[0]!.parentElement !== layer) labelEls.length = 0; // the stage was rebuilt
+  const list = scene!.leafLabels();
+  const r = stage.getBoundingClientRect(), z = cssZoom(stage);
+  for (let i = 0; i < list.length; i++) {
+    const l = list[i]!;
+    let b = labelEls[i];
+    if (!b) {
+      b = document.createElement("button");
+      b.type = "button";
+      layer.appendChild(b);
+      labelEls.push(b);
+    }
+    if (b.dataset.kgwLabel !== l.id) { b.dataset.kgwLabel = l.id; b.textContent = l.name; b.setAttribute("aria-label", `Open ${l.name}`); }
+    b.className = l.root ? "kgw-label kgw-label-root" : "kgw-label";
+    b.hidden = false;
+    b.style.transform = `translate(${((l.x - r.left) / z).toFixed(1)}px, ${((l.y - r.top) / z).toFixed(1)}px) translate(-50%, calc(-100% - 6px))`;
+    b.style.opacity = l.alpha.toFixed(2);
+  }
+  for (let i = list.length; i < labelEls.length; i++) if (!labelEls[i]!.hidden) labelEls[i]!.hidden = true;
+}
+
+/** An activity's own panel is up (fishing, the harmonica, cooking, hunting): the world's names step aside. */
+function activityOpen(): boolean {
+  return !!(fishing?.isOpen() || harp?.isOpen() || dialogOpen());
+}
+
 async function refreshWorlds(): Promise<void> {
   worlds = await loadWorlds({
     list: () => bridge.worldsList(), importModule: (url) => import(/* @vite-ignore */ url), host: worldHost,
@@ -1400,6 +1596,8 @@ export function openKgw(): void {
   save = parseSave(uiPrefs.getItem(SAVE_KEY));
   tackle = parseTackle(uiPrefs.getItem(TACKLE_KEY)); // P-WORLDS.KG10
   points = parsePoints(uiPrefs.getItem(POINTS_KEY)); // P-WORLDS.KG11
+  larder = parseLarder(uiPrefs.getItem(LARDER_KEY)); // P-WORLDS.KG16
+  huntLog = parseHuntLog(uiPrefs.getItem(HUNT_LOG_KEY));
   harpSave = parseHarmonica(uiPrefs.getItem(HARMONICA_KEY)); // P-WORLDS.KG12
   asks?.start(); // P-WORLDS.KG14
   tiers?.paint();
@@ -1465,6 +1663,26 @@ export function openKgw(): void {
     harp: () => ({ ui: harp?.probe() ?? null, save: harpSave, scene: scene?.probe().harmonica ?? null }),
     // P-WORLDS.KG14 (ADR-0719): the agents' asks stack
     asks: () => asks?.probe() ?? null,
+    // P-WORLDS.KG16 (ADR-0721): the cook panel, the hunt HUD, the larder, the scene's spit, eating and bow, the labels
+    camp: () => ({
+      cook: cook?.probe() ?? null, hunt: huntHud?.probe() ?? null, larder: larder.items.map((i) => ({ id: i.id, kind: i.kind, species: i.species, lb: i.lb })),
+      scene: scene?.probe().camp ?? null, huntLog,
+      labels: [...document.querySelectorAll<HTMLElement>("[data-kgw-labels]:not([hidden]) .kgw-label:not([hidden])")].map((b) => ({ id: b.dataset.kgwLabel ?? "", text: b.textContent ?? "" })),
+    }),
+    // where an animal of the hunt is on the stage (its body's middle), for a demo to aim at it like a user
+    animalAt: (id: number) => {
+      const a = huntHud?.probe().animals.find((x) => x.id === id);
+      return a && scene ? scene.project3([a.x, 0.5, a.z]) : null;
+    },
+    // the sample grove only: an empty basket, so a demo run after many others still has room to keep its catch
+    emptyBasket: () => { setLarder(EMPTY_LARDER); return 0; },
+    // the sample grove only: put food in the basket, so a demo can roast without a catch first
+    stock: (kind: "fish" | "game", species: string, lb: number) => {
+      const f = kind === "fish" ? fishFood({ species, lb }, save.style, Date.now()) : gameFood(species as GameSpecies, lb, save.style, Date.now());
+      const r = f ? addFood(larder, f, Math.random) : null;
+      if (r?.item) setLarder(r.save);
+      return r?.item?.id ?? null;
+    },
     // the sample grove only: a points boost, so a demo can show a tier-up without hours of play
     addPoints: (n: number) => { earn({ kind: "groom-accepted", count: Math.max(1, Math.min(20, Math.floor(n / 5))) }, `demo:${Date.now()}`); return points.points; },
     // P-WORLDS.KG15 (ADR-0720): what a click on open Grove ground does (scene.probe().roam names the door, the fire and the dock's end)

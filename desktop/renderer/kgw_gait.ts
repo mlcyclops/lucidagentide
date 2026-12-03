@@ -254,10 +254,11 @@ export function findGaitRig(root: THREE.Object3D, height: number): GaitRig {
 
 const walkSpeed = (rig: GaitRig): number => Math.min(1.9, Math.max(0.8, 1.9 * rig.legLen));
 
-/** Walk and run speeds for a rig (m/s), from its leg length: walk = clamp(1.9 * legLen, 0.8, 1.9), run = 2.2 * walk. */
+/** Walk and run speeds for a rig (m/s), from its leg length: walk = clamp(1.9 * legLen, 0.8, 1.9), run = 2.4 * walk
+ *  (P-WORLDS.KG16: was 2.2; clicked walks run). */
 export function gaitSpeeds(rig: GaitRig): { walk: number; run: number } {
   const walk = walkSpeed(rig);
-  return { walk, run: 2.2 * walk };
+  return { walk, run: 2.4 * walk };
 }
 
 /** The hip swing amplitude A (rad) at a run blend; the stride is S = 4 * legLen * sin A. */

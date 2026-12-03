@@ -25,11 +25,17 @@
 // big splash, and sinks again (the Loch Ness Monster raises its neck). While a hooked fish is within 35% of the way
 // in, its darkened mesh swims just under the surface toward the rod with a slow tail sway. With `motion` false the
 // catch hangs still, a monster rests surfaced, and the lure hangs straight.
+//
+// P-WORLDS.KG16 (ADR-0721): Advanced fishing. `setAdvanced` (every frame from the HUD) gives the hot spots to mark
+// (null in Easy), the aim while the cast is charging and the hooked fish's side run. Each hot spot is two faint
+// ripple rings widening to its reach (HOT_R) and a small gold marker bobbing over it; while charging, a dotted arc
+// shows the cast's flight to where it would land (gold when that is on a hot spot) with a ring on the water; the side
+// run swings the hooked fish off the line's axis and bends the line toward it. `target` takes the aim too.
 
 import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { fishGeometry, fishLengthM } from "./kgw_fish_meshes.ts";
-import { speciesById, type FishStyle, type PredatorKind } from "./kgw_fishing_model.ts";
+import { AIM_RAD, HOT_R, hotSpotAt, speciesById, type FishStyle, type HotSpot, type PredatorKind } from "./kgw_fishing_model.ts";
 import type { LureBuild, RodBuild } from "./kgw_tackle.ts";
 import { lureGeometry, rodGeometry } from "./kgw_tackle_meshes.ts";
 import type { PerfTier } from "./perf_tier.ts";
@@ -49,8 +55,12 @@ export interface KgwFishingGfx {
   /** The rod tip (world), each frame while fishing; `butt` (the hands) draws the rod and sets the cast's heading
    *  (butt to tip, flattened; +z without it). null hides the rod. */
   setRod(tip: THREE.Vector3 | null, butt?: THREE.Vector3): void;
-  /** The water point `distance` m out from under the rod tip along its heading. */
-  target(distance: number, out?: THREE.Vector3): THREE.Vector3;
+  /** The water point `distance` m out from under the rod tip along its heading; KG16: `aim` (-1 left .. 1 right)
+   *  swings it AIM_RAD either way (kgw_fishing_model.ts hotSpotAt measures the same). */
+  target(distance: number, out?: THREE.Vector3, aim?: number): THREE.Vector3;
+  /** KG16, every frame while fishing: the hot spots to mark (null: none, as in Easy), the aim while the cast charges
+   *  (null: no aim line) and the distance it would reach (m), and the hooked fish's side run (-1..1, 0 in Easy). */
+  setAdvanced(spots: readonly HotSpot[] | null, aim: number | null, aimDist: number, run: number): void;
   /** Throw the bobber from the tip to `to` (on the water), landing after `ms` with a plop ripple. */
   cast(to: THREE.Vector3, ms: number): void;
   bobber(state: FishingBobber): void;
@@ -98,6 +108,17 @@ const LURE_DANGLE = 0.35;
 const SWIM_NEAR = 0.35;
 /** How deep a surfaced monster's middle rides, as a fraction of its length (the rest of the back shows). */
 const MONSTER_RIDE: Readonly<Record<string, number>> = { "king-gator": 0.02, "goliath-grouper": 0.07, "tiger-shark": 0.05, "loch-ness": 0.06 };
+/** KG16: the hot spots' ring tint, the most marked, rings per spot; the aim arc's dots and colors; how far (m) a full
+ *  side run swings the hooked fish and how much it bends the line. */
+const HOT_TINT = new THREE.Color(0.5, 0.82, 0.66);
+const HOT_MAX = 4;
+const HOT_RINGS = 2;
+const MARK_COLOR = new THREE.Color(1.6, 1.25, 0.45);
+const AIM_DOTS = 16;
+const AIM_COLOR = new THREE.Color(0.55, 0.75, 1.0);
+const AIM_HOT = new THREE.Color(1.3, 1.0, 0.35);
+const SIDE_SWING = 1.2;
+const SIDE_BEND = 0.2;
 
 const RIPPLE_VS = /* glsl */`
 varying vec2 vUv; varying float vK;
@@ -364,6 +385,42 @@ export function createFishingGfx(scene: THREE.Scene, o: KgwFishingGfxOptions): K
   group.add(drops);
   const dropList: Drop[] = [];
 
+  // ---- KG16: the hot spots (instanced faint rings in the ripple shader, instanced gold markers) and the aim arc
+  const hotMat = keepM(new THREE.ShaderMaterial({
+    vertexShader: RIPPLE_VS, fragmentShader: RIPPLE_FS, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+    uniforms: { tint: { value: HOT_TINT.clone() } },
+  }));
+  const hotMesh = new THREE.InstancedMesh(keepG(new THREE.PlaneGeometry(2, 2).rotateX(-Math.PI / 2)), hotMat, HOT_MAX * HOT_RINGS);
+  hotMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  hotMesh.frustumCulled = false;
+  hotMesh.renderOrder = 2;
+  hotMesh.visible = false;
+  for (let i = 0; i < HOT_MAX * HOT_RINGS; i++) { hotMesh.setMatrixAt(i, _m); hotMesh.setColorAt(i, _c.setRGB(0, 0, 0)); }
+  group.add(hotMesh);
+  const markMat = keepM(new THREE.MeshBasicMaterial({ color: MARK_COLOR, toneMapped: false }));
+  const markMesh = new THREE.InstancedMesh(keepG(new THREE.OctahedronGeometry(0.07, 0).scale(1, 1.5, 1)), markMat, HOT_MAX);
+  markMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  markMesh.frustumCulled = false;
+  markMesh.visible = false;
+  group.add(markMesh);
+  const dotMat = keepM(new THREE.MeshBasicMaterial({ color: AIM_COLOR, transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false }));
+  const dotMesh = new THREE.InstancedMesh(keepG(new THREE.SphereGeometry(0.03, 6, 4)), dotMat, AIM_DOTS);
+  dotMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  dotMesh.frustumCulled = false;
+  dotMesh.visible = false;
+  group.add(dotMesh);
+  const aimRingMat = keepM(new THREE.MeshBasicMaterial({
+    color: AIM_COLOR, transparent: true, opacity: 0.8, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, toneMapped: false,
+  }));
+  const aimRing = new THREE.Mesh(keepG(new THREE.RingGeometry(0.3, 0.38, low ? 20 : 32).rotateX(-Math.PI / 2)), aimRingMat);
+  aimRing.visible = false;
+  aimRing.renderOrder = 2;
+  group.add(aimRing);
+  let hotSpots: readonly HotSpot[] | null = null;
+  let aimOn = false, aimK = 0, aimDist = 0;
+  /** The side run as told (target) and as drawn (eased toward it). */
+  let runTo = 0, side = 0;
+
   // ---- KG10: the fish meshes, one geometry per species (built on first use; model +z is the head, +y the back)
   const fishGeos = new Map<string, THREE.BufferGeometry>();
   const fishGeo = (id: string): THREE.BufferGeometry => {
@@ -423,6 +480,7 @@ export function createFishingGfx(scene: THREE.Scene, o: KgwFishingGfxOptions): K
   const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _ctl = new THREE.Vector3();
   const _t = new THREE.Vector3(), _s1 = new THREE.Vector3(), _s2 = new THREE.Vector3(), _q = new THREE.Quaternion();
   const _rx = new THREE.Vector3(), _rz = new THREE.Vector3(), _rm = new THREE.Matrix4();
+  const _hp = new THREE.Vector3(), _side = new THREE.Vector3();
   const pts: THREE.Vector3[] = Array.from({ length: LINE_SEG + 1 }, () => new THREE.Vector3());
 
   /** The water point under the rod tip, a little out along the heading (where a reeled fish arrives). */
@@ -707,6 +765,8 @@ export function createFishingGfx(scene: THREE.Scene, o: KgwFishingGfxOptions): K
         _b.crossVectors(heading, UP).normalize();
         bobAt.addScaledVector(_b, Math.sin(clock * 1.7) * 0.5 * fishK + Math.sin(clock * 4.3) * 0.08);
       }
+      // KG16: the side run swings it off the line's axis (more the farther out it is)
+      if (side !== 0) bobAt.addScaledVector(_side.crossVectors(heading, UP).normalize(), side * SIDE_SWING * (0.3 + 0.7 * fishK));
       bobAt.y = water - 0.035 + Math.sin(tt * 9) * 0.01;
       bob.rotation.set(0.5 + Math.sin(tt * 7) * 0.2, 0, 0);
       if (motion) {
@@ -752,6 +812,8 @@ export function createFishingGfx(scene: THREE.Scene, o: KgwFishingGfxOptions): K
     const sag = span * (0.03 + 0.18 * (1 - taut)) + (flying ? 0 : 0.15 * (1 - taut));
     _ctl.addVectors(_a, _b).multiplyScalar(0.5);
     _ctl.y = Math.min(_a.y, _b.y) + (Math.max(_a.y, _b.y) - Math.min(_a.y, _b.y)) * 0.35 - sag;
+    // KG16: a side run bows the line toward the fish's side, more as it tightens
+    if (cast && side !== 0 && bobState === "hooked") _ctl.addScaledVector(_side.crossVectors(heading, UP).normalize(), side * span * SIDE_BEND * (0.4 + 0.6 * taut));
     for (let i = 0; i <= LINE_SEG; i++) {
       const u = i / LINE_SEG, iu = 1 - u;
       const p = pts[i]!;
@@ -911,6 +973,77 @@ export function createFishingGfx(scene: THREE.Scene, o: KgwFishingGfxOptions): K
     swim.scale.setScalar(L);
   }
 
+  /** The water point `distance` m out along the heading swung by `aim` (-1..1) x AIM_RAD toward the rod's right. */
+  function aimed(v: THREE.Vector3, distance: number, aim: number): THREE.Vector3 {
+    const d = Math.max(0, distance);
+    v.set(tip.x, water, tip.z);
+    if (!aim) return v.addScaledVector(heading, d);
+    const a = Math.max(-1, Math.min(1, aim)) * AIM_RAD;
+    return v.addScaledVector(heading, Math.cos(a) * d).addScaledVector(_side.crossVectors(heading, UP).normalize(), Math.sin(a) * d);
+  }
+
+  /** KG16: each hot spot's two widening rings and its bobbing marker (the one the aim is on brighter). */
+  function updateHot(motion: boolean): void {
+    const spots = hotSpots;
+    const on = !!spots && spots.length > 0 && rodOn;
+    hotMesh.visible = markMesh.visible = on;
+    if (!on || !spots) return;
+    const aimedAt = aimOn ? hotSpotAt(o.style, aimK, aimDist) : null;
+    const n = Math.min(HOT_MAX, spots.length);
+    for (let i = 0; i < HOT_MAX; i++) {
+      const h = i < n ? spots[i] : undefined;
+      if (!h) {
+        _m.makeScale(0, 0, 0);
+        markMesh.setMatrixAt(i, _m);
+        for (let k = 0; k < HOT_RINGS; k++) { hotMesh.setMatrixAt(i * HOT_RINGS + k, _m); hotMesh.setColorAt(i * HOT_RINGS + k, _c.setRGB(0, 0, 0)); }
+        continue;
+      }
+      aimed(_hp, h.dist, h.aim);
+      const lit = h === aimedAt ? 2.2 : 1;
+      for (let k = 0; k < HOT_RINGS; k++) {
+        const u = motion ? (clock * 0.3 + k / HOT_RINGS + i * 0.27) % 1 : 0.55 + 0.3 * k;
+        const rad = 0.35 + (HOT_R - 0.35) * u;
+        _m.makeScale(rad, 1, rad).setPosition(_hp.x, water + 0.006, _hp.z);
+        hotMesh.setMatrixAt(i * HOT_RINGS + k, _m);
+        const b = 0.3 * lit * Math.sin(Math.PI * u);
+        hotMesh.setColorAt(i * HOT_RINGS + k, _c.setRGB(b, b, b));
+      }
+      const bob = motion ? Math.sin(clock * 2 + i * 1.7) * 0.03 : 0;
+      _m.makeRotationY(motion ? clock * 1.2 + i : i).setPosition(_hp.x, water + 0.28 + bob, _hp.z);
+      if (lit > 1) _m.scale(_s1.set(1.4, 1.4, 1.4));
+      markMesh.setMatrixAt(i, _m);
+    }
+    hotMesh.instanceMatrix.needsUpdate = true;
+    if (hotMesh.instanceColor) hotMesh.instanceColor.needsUpdate = true;
+    markMesh.instanceMatrix.needsUpdate = true;
+  }
+
+  /** KG16: while the cast charges, the dotted flight arc from the tip to where it would land, and a ring there. */
+  function updateAim(motion: boolean): void {
+    const on = aimOn && rodOn && !flying && !out;
+    dotMesh.visible = aimRing.visible = on;
+    if (!on) return;
+    const to = aimed(_hp, aimDist, aimK);
+    const hot = hotSpotAt(o.style, aimK, aimDist) !== null;
+    dotMat.color.copy(hot ? AIM_HOT : AIM_COLOR);
+    aimRingMat.color.copy(hot ? AIM_HOT : AIM_COLOR);
+    const from = bentTip.lengthSq() > 0 ? bentTip : tip;
+    const lift = 0.8 + from.distanceTo(to) * 0.12;
+    // the dots march toward the landing point
+    const drift = motion ? (clock * 0.5) % (1 / AIM_DOTS) : 0;
+    for (let i = 0; i < AIM_DOTS; i++) {
+      const u = Math.min(1, i / AIM_DOTS + drift);
+      _a.lerpVectors(from, to, u);
+      _a.y += Math.sin(Math.PI * u) * lift;
+      _m.makeTranslation(_a.x, _a.y, _a.z);
+      dotMesh.setMatrixAt(i, _m);
+    }
+    dotMesh.instanceMatrix.needsUpdate = true;
+    const pulse = motion ? 1 + 0.12 * Math.sin(clock * 6) : 1;
+    aimRing.position.set(to.x, water + 0.012, to.z);
+    aimRing.scale.setScalar(pulse * (hot ? 1.25 : 1));
+  }
+
   return {
     group,
     setRod(t, b) {
@@ -926,8 +1059,15 @@ export function createFishingGfx(scene: THREE.Scene, o: KgwFishingGfxOptions): K
         if (rodGeo && span > 1e-3) tip.sub(b).multiplyScalar(rodLen / span).add(b);
       } else butt = null;
     },
-    target(distance, v = new THREE.Vector3()) {
-      return v.set(tip.x, water, tip.z).addScaledVector(heading, Math.max(0, distance));
+    target(distance, v = new THREE.Vector3(), aim = 0) {
+      return aimed(v, distance, Number.isFinite(aim) ? aim : 0);
+    },
+    setAdvanced(spots, aim, dist, run) {
+      hotSpots = spots;
+      aimOn = aim !== null && Number.isFinite(aim);
+      aimK = aimOn && aim !== null ? Math.max(-1, Math.min(1, aim)) : 0;
+      aimDist = Number.isFinite(dist) ? Math.max(0, dist) : 0;
+      runTo = Number.isFinite(run) ? Math.max(-1, Math.min(1, run)) : 0;
     },
     cast(to, ms) {
       castFrom.copy(bentTip.lengthSq() > 0 ? bentTip : tip);
@@ -1015,7 +1155,11 @@ export function createFishingGfx(scene: THREE.Scene, o: KgwFishingGfxOptions): K
       fishK = 1;
       hookedId = null;
       swim.visible = false;
+      runTo = side = 0;
       if (all) {
+        hotSpots = null;
+        aimOn = false;
+        hotMesh.visible = markMesh.visible = dotMesh.visible = aimRing.visible = false;
         hidePredator();
         liftT = -1;
         liftPivot.visible = false;
@@ -1030,6 +1174,9 @@ export function createFishingGfx(scene: THREE.Scene, o: KgwFishingGfxOptions): K
       const h = Math.min(Math.max(dt, 0), 0.1);
       clock = t;
       stateT += h;
+      // KG16: the drawn side run eases toward the told one (and settles at exactly 0 again in Easy)
+      side = motion ? side + (runTo - side) * (1 - Math.exp(-2.5 * h)) : runTo;
+      if (runTo === 0 && Math.abs(side) < 1e-3) side = 0;
       layoutRod();
       if (out) layoutBobber(h, motion);
       bob.visible = out && rodOn;
@@ -1042,6 +1189,8 @@ export function createFishingGfx(scene: THREE.Scene, o: KgwFishingGfxOptions): K
       updatePredator(h, motion);
       updateRipples(h, motion);
       updateDrops(h, motion);
+      updateHot(motion);
+      updateAim(motion);
     },
     dispose() {
       scene.remove(group);
@@ -1059,6 +1208,10 @@ export function createFishingGfx(scene: THREE.Scene, o: KgwFishingGfxOptions): K
       }
       looks.clear();
       rippleMesh.dispose();
+      hotMesh.dispose();
+      markMesh.dispose();
+      dotMesh.dispose();
+      hotSpots = null;
       pred = null;
     },
   };

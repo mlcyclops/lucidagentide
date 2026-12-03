@@ -9745,6 +9745,16 @@ html[data-pchip-motion="still"] .pchip,html[data-pchip-motion="still"] .pchip .p
 .kgw-tip{position:absolute;z-index:4;max-width:280px;padding:5px 10px;border-radius:8px;pointer-events:none;font-size:12px;font-weight:600;
   color:#eaf6ff;background:rgb(6 12 26 / .82);border:1px solid rgb(120 190 255 / .3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .kgw-tip[hidden]{display:none}
+/* P-WORLDS.KG16 (ADR-0721): Show labels. One pooled button per named leaf, placed by transform just above it; the
+   layer lets clicks through to the world except on a name. A tree's topic (its crown root) is larger and brighter. */
+.kgw-labels{position:absolute;inset:0;z-index:3;pointer-events:none;overflow:hidden}
+.kgw-labels[hidden]{display:none}
+.kgw-label{position:absolute;left:0;top:0;max-width:240px;padding:2px 8px;border-radius:999px;font-size:12px;font-weight:600;line-height:1.3;
+  color:#eaf6ff;background:rgb(6 12 26 / .78);border:1px solid rgb(120 190 255 / .32);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+  pointer-events:auto;cursor:pointer;will-change:transform;text-shadow:0 1px 2px rgb(0 0 0 / .6)}
+.kgw-label:hover,.kgw-label:focus-visible{background:rgb(14 28 54 / .95);border-color:rgb(var(--accent-rgb) / .8);opacity:1 !important}
+.kgw-label-root{font-size:13.5px;padding:3px 10px;color:#fff;border-color:rgb(var(--accent-rgb) / .6);background:rgb(10 20 40 / .86)}
+.kgw-label[hidden]{display:none}
 .kgw-hint{position:absolute;left:50%;bottom:14px;z-index:2;transform:translateX(-50%);max-width:calc(100% - 32px);margin:0;padding:7px 14px;
   border-radius:999px;font-size:12px;color:#c9d6f2;background:rgb(6 12 26 / .72);border:1px solid rgb(120 160 230 / .22);
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:none}
@@ -10740,7 +10750,10 @@ textarea.kgw-draft-in{resize:vertical;min-height:56px}
    and the harmonica facing the user (an SVG). Zoomed away it shrinks to a mini bar. Every label stays on one line and
    ellipsizes (invariant 11); prose is a block paragraph. Blow is blue, draw is amber. The centered panel uses
    `translate`, not `transform`, so the shared rise animation does not knock it off center. */
-.kgw-stage:has(.kgw-harp) .kgw-guide,.kgw-stage:has(.kgw-harp) .kgw-prompt,.kgw-stage:has(.kgw-harp) .kgw-hint{visibility:hidden}
+.kgw-stage:has(.kgw-harp) .kgw-guide,.kgw-stage:has(.kgw-harp) .kgw-prompt,.kgw-stage:has(.kgw-harp) .kgw-hint,
+.kgw-stage:has(.kgw-cook:not([hidden])) .kgw-guide,.kgw-stage:has(.kgw-cook:not([hidden])) .kgw-prompt,.kgw-stage:has(.kgw-cook:not([hidden])) .kgw-hint,
+.kgw-stage.kgw-hunting .kgw-guide,.kgw-stage.kgw-hunting .kgw-prompt,.kgw-stage.kgw-hunting .kgw-hint,
+.kgw-stage:has(.kgw-fish:not([hidden])) .kgw-hint{visibility:hidden}
 .kgw-harp{--harp-blow:#5aa9ff;--harp-blow-rgb:90 169 255;position:absolute;left:50%;bottom:44px;z-index:6;translate:-50% 0;
   width:min(980px,calc(100% - 28px));max-height:46%;min-height:0;display:flex;flex-direction:column;gap:8px;padding:10px 12px;
   color:var(--txt);outline:none;overflow:hidden;background:color-mix(in srgb,var(--bg-1) 90%,transparent);
@@ -10995,3 +11008,287 @@ textarea.kgw-harp-in{resize:vertical;min-height:44px;font-family:var(--mono);fon
 }
 @keyframes kgw-ask-in{from{opacity:0;transform:translateX(-12px)}to{opacity:1;transform:none}}
 @keyframes kgw-ask-pulse{0%,100%{box-shadow:0 0 0 3px rgb(var(--amber-rgb) / .22)}50%{box-shadow:0 0 0 6px rgb(var(--amber-rgb) / .08)}}
+
+/* P-WORLDS.KG16 (ADR-0721): the cook panel at the campfire (kgw_cook_ui.ts): the harmonica panel's place and size, two
+   columns (the basket, the spit), the doneness strip, the grade word, the cue line and its tones like the fishing panel */
+.kgw-cook{position:absolute;left:50%;bottom:44px;z-index:6;translate:-50% 0;width:min(820px,calc(100% - 28px));max-height:46%;min-height:0;
+  display:flex;flex-direction:column;gap:8px;padding:10px 12px;color:var(--txt);outline:none;overflow:hidden;
+  background:color-mix(in srgb,var(--bg-1) 90%,transparent);border:1px solid rgb(var(--amber-rgb) / .35);border-radius:14px;
+  box-shadow:0 18px 48px rgb(0 0 0 / .45);backdrop-filter:blur(10px);animation:rise 220ms var(--ease-out);
+  transition:border-color 160ms var(--ease-out),box-shadow 160ms var(--ease-out)}
+.kgw-cook [hidden]{display:none !important}
+.kgw-cook[data-tone="go"]{border-color:rgb(var(--green-rgb) / .55)}
+.kgw-cook[data-tone="warn"]{border-color:rgb(var(--amber-rgb) / .6)}
+.kgw-cook[data-tone="bad"]{border-color:rgb(var(--red-rgb) / .7);box-shadow:0 18px 48px rgb(0 0 0 / .45),0 0 0 3px rgb(var(--red-rgb) / .18)}
+.kgw-cook[data-tone="good"]{border-color:rgb(var(--amber-rgb) / .75)}
+
+/* the header: a little flame, the title, the fire's state, the Turn it for me switch, the close button */
+.kgw-cook-h{flex:none;display:flex;align-items:center;gap:8px;min-width:0}
+.kgw-cook-mark{flex:none;width:12px;height:14px;border-radius:50% 50% 45% 45% / 60% 60% 40% 40%;
+  background:radial-gradient(circle at 50% 75%,#ffe08a 0 25%,#ff9a2e 45%,#d8452a 75%);box-shadow:0 0 6px rgb(255 140 40 / .55)}
+.kgw-cook-title{flex:none;font-size:14px;white-space:nowrap}
+.kgw-cook-sub{flex:1 1 auto;min-width:0;font-size:11px;color:var(--txt-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.kgw-cook-switch{flex:none;display:inline-flex;align-items:center;gap:6px;max-width:180px;padding:3px 10px 3px 4px;border-radius:999px;
+  border:1px solid var(--line);background:var(--bg-2);color:var(--txt-2);font:inherit;font-size:11.5px;font-weight:600;cursor:pointer}
+.kgw-cook-switch span{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.kgw-cook-switch i{position:relative;flex:none;width:26px;height:14px;border-radius:999px;background:var(--bg-1);border:1px solid var(--line);
+  transition:background-color 140ms var(--ease-out)}
+.kgw-cook-switch i::after{content:"";position:absolute;top:1px;left:1px;width:10px;height:10px;border-radius:50%;background:var(--txt-3);
+  transition:translate 140ms var(--ease-out),background-color 140ms var(--ease-out)}
+.kgw-cook-switch[aria-checked="true"]{color:var(--txt);border-color:rgb(var(--amber-rgb) / .6)}
+.kgw-cook-switch[aria-checked="true"] i{background:rgb(var(--amber-rgb) / .35)}
+.kgw-cook-switch[aria-checked="true"] i::after{translate:12px 0;background:var(--amber)}
+.kgw-cook-switch:disabled{opacity:.45;cursor:default}
+.kgw-cook-switch:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+
+/* two columns on a wide stage: the basket scrolls, the spit keeps its size */
+.kgw-cook-grid{flex:1 1 auto;min-height:0;display:grid;grid-template-columns:minmax(240px,1fr) minmax(280px,1.1fr);grid-template-rows:minmax(0,1fr);gap:12px}
+.kgw-cook-basket{min-width:0;min-height:0;display:flex;flex-direction:column;gap:6px}
+.kgw-cook-lbl{flex:none;display:flex;align-items:center;gap:8px;margin:0;font-size:11px;font-weight:600;color:var(--txt-3);white-space:nowrap}
+.kgw-cook-lbl span{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.kgw-cook-lbl b{flex:none;font-variant-numeric:tabular-nums;color:var(--amber-txt,var(--amber))}
+.kgw-cook-list{flex:1 1 auto;min-height:0;overflow:auto;display:flex;flex-direction:column;gap:6px;padding-right:4px}
+.kgw-cook-empty{margin:0;padding:10px;border-radius:10px;border:1px dashed var(--line);font-size:12px;color:var(--txt-3);
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.kgw-cook-item{display:flex;align-items:center;gap:8px;width:100%;min-width:0;padding:4px 8px;border:1px solid transparent;border-radius:8px;
+  background:transparent;color:inherit;font:inherit;font-size:12.5px;text-align:left;cursor:pointer}
+.kgw-cook-item:hover:not(:disabled){background:rgb(255 255 255 / .05)}
+.kgw-cook-item[aria-checked="true"]{background:rgb(var(--amber-rgb) / .12);border-color:rgb(var(--amber-rgb) / .45)}
+.kgw-cook-item:disabled{cursor:default}
+.kgw-cook-item:disabled:not([aria-checked="true"]){opacity:.5}
+.kgw-cook-item:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+.kgw-cook-item .kgw-rar{flex:none;margin-top:0}
+.kgw-cook-glyph{flex:none;display:grid;place-items:center;width:44px;height:28px;border-radius:8px;
+  background:radial-gradient(circle at 50% 45%,rgb(120 190 255 / .16),transparent 70%),var(--bg-2);border:1px solid var(--line-soft,var(--line))}
+.kgw-cook-glyph.game{background:radial-gradient(circle at 50% 45%,rgb(255 170 90 / .16),transparent 70%),var(--bg-2)}
+.kgw-cook-glyph.rare{background:radial-gradient(circle at 50% 45%,rgb(var(--violet-rgb) / .22),transparent 70%),var(--bg-2)}
+.kgw-cook-glyph.legendary{background:radial-gradient(circle at 50% 45%,rgb(var(--amber-rgb) / .3),transparent 70%),var(--bg-2)}
+.kgw-cook-svg{width:36px;height:18px;display:block}
+.kgw-cook-name{flex:1 1 auto;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.kgw-cook-lb{flex:none;font-size:11.5px;font-variant-numeric:tabular-nums;color:var(--txt-2);white-space:nowrap}
+.kgw-cook-on{flex:none;padding:1px 8px;border-radius:999px;font-size:10px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;white-space:nowrap;
+  color:var(--amber-txt,var(--amber));border:1px solid rgb(var(--amber-rgb) / .5);background:rgb(var(--amber-rgb) / .12)}
+
+/* the spit: what is on it, the doneness strip (the sector over the coals marked), the grade, the cue, the actions */
+.kgw-cook-spit{min-width:0;min-height:0;overflow:auto;display:flex;flex-direction:column;gap:6px}
+.kgw-cook-food{flex:none;margin:0;font-size:12px;font-weight:600;color:var(--txt-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.kgw-cook-strip{flex:none;display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:3px;padding:3px;border-radius:9px;background:var(--bg-2);border:1px solid var(--line)}
+.kgw-cook-sec{position:relative;height:18px;border-radius:5px;background:var(--bg-1);transition:background-color 200ms linear}
+.kgw-cook-sec.hot{box-shadow:0 0 0 2px rgb(255 140 40 / .85),0 0 8px rgb(255 120 30 / .6)}
+.kgw-cook-sec.hot::after{content:"";position:absolute;left:50%;bottom:-6px;translate:-50% 0;border:4px solid transparent;border-top-color:#ff8c28;border-bottom:0}
+.kgw-cook-grade{flex:none;display:block;font-size:24px;font-weight:800;line-height:1.15;letter-spacing:.02em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-height:1.15em}
+.kgw-cook-grade[data-grade="raw"]{color:#e9a0a0}
+.kgw-cook-grade[data-grade="rare"]{color:#e8b98a}
+.kgw-cook-grade[data-grade="done"]{color:var(--green-txt,var(--green))}
+.kgw-cook-grade[data-grade="perfect"]{color:var(--amber-txt,var(--amber));text-shadow:0 0 12px rgb(var(--amber-rgb) / .45)}
+.kgw-cook-grade[data-grade="charred"]{color:var(--red-txt,var(--red))}
+.kgw-cook-cue{flex:none;display:block;margin:0;min-height:1.45em;font-size:13px;font-weight:600;line-height:1.45;color:var(--txt);
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.kgw-cook[data-tone="go"] .kgw-cook-cue{color:var(--green-txt,var(--green))}
+.kgw-cook[data-tone="warn"] .kgw-cook-cue{color:var(--amber-txt,var(--amber))}
+.kgw-cook[data-tone="bad"] .kgw-cook-cue{color:var(--red-txt,var(--red))}
+.kgw-cook[data-tone="good"] .kgw-cook-cue{color:var(--amber-txt,var(--amber))}
+.kgw-cook-flare{flex:none;margin:0;padding:6px 10px;border-radius:10px;font-size:12.5px;font-weight:700;color:var(--red-txt,var(--red));
+  background:rgb(var(--red-rgb) / .12);border:1px solid rgb(var(--red-rgb) / .5);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+  animation:kgw-fish-pulse 600ms ease-in-out infinite}
+
+/* the result: the headline, the points, the find in its rarity color */
+.kgw-cook-result{flex:none;display:flex;flex-direction:column;gap:4px;min-width:0}
+.kgw-cook-head{margin:0;font-size:16px;font-weight:800;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.kgw-cook-pts{margin:0;font-size:12px;font-weight:700;color:var(--amber-txt,var(--amber));white-space:nowrap}
+.kgw-cook-nofind{margin:0;font-size:12px;color:var(--txt-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.kgw-cook-find{display:flex;flex-direction:column;align-items:flex-start;gap:2px;min-width:0;padding:8px 10px;border-radius:10px;
+  border:1px solid var(--line);background:var(--bg-2)}
+.kgw-cook-find.uncommon{border-color:rgb(var(--green-rgb) / .45)}
+.kgw-cook-find.rare{border-color:rgb(var(--violet-rgb) / .5);background:radial-gradient(circle at 15% 30%,rgb(var(--violet-rgb) / .14),transparent 70%),var(--bg-2)}
+.kgw-cook-find.legendary{border-color:rgb(var(--amber-rgb) / .6);background:radial-gradient(circle at 15% 30%,rgb(var(--amber-rgb) / .2),transparent 70%),var(--bg-2)}
+.kgw-cook-find-t{margin:0;max-width:100%;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.kgw-cook-find.uncommon .kgw-cook-find-t b{color:var(--green-txt,var(--green))}
+.kgw-cook-find.rare .kgw-cook-find-t b{color:var(--violet-txt,var(--violet))}
+.kgw-cook-find.legendary .kgw-cook-find-t b{color:var(--amber-txt,var(--amber))}
+.kgw-cook-find-b{margin:0;font-size:11.5px;line-height:1.45;color:var(--txt-2)}
+.kgw-cook-find-c{margin:0;max-width:100%;font-size:11px;color:var(--txt-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+/* the actions: buttons keep their label on one line; Turn and Raise are held */
+.kgw-cook-acts{flex:none;display:flex;flex-wrap:wrap;align-items:center;gap:6px;min-width:0}
+.kgw-cook .btn-mini{display:inline-flex;align-items:center;gap:6px;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.kgw-cook .btn-mini span{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.kgw-cook .btn-mini kbd{flex:none;display:inline-grid;place-items:center;min-width:18px;height:16px;padding:0 4px;border-radius:4px;
+  font:inherit;font-size:10px;font-weight:700;color:var(--txt-3);border:1px solid var(--line);background:var(--bg-1)}
+.kgw-cook .btn-mini:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.kgw-cook-hold{touch-action:none;user-select:none}
+.kgw-cook-hold.held{transform:translateY(1px);filter:brightness(1.15);box-shadow:inset 0 2px 6px rgb(0 0 0 / .35);border-color:rgb(var(--amber-rgb) / .7)}
+.kgw-cook-keys{flex:none;display:block;margin:0;font-size:10.5px;color:var(--txt-4,var(--txt-3));white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+@media (max-width:900px){
+  .kgw-cook{max-height:58%}
+  .kgw-cook-grid{grid-template-columns:minmax(0,1fr);grid-template-rows:none;overflow:auto}
+  .kgw-cook-list{overflow:visible;padding-right:0}
+  .kgw-cook-spit{order:-1;overflow:visible}
+}
+@media (prefers-reduced-motion:reduce){
+  .kgw-cook,.kgw-cook-flare{animation:none}
+}
+
+/* P-WORLDS.KG16 (ADR-0721): bow hunting's HUD (kgw_hunt.ts). The panel sits at the bottom center like the fishing panel
+   (the same glass, cue tones and meter); the bag card at the top center like the catch card; the reticle follows the
+   pointer over the world (the system cursor hides over the canvas while hunting) and tightens with --g as the bow draws,
+   gold when easy aim locks on; edge arrows point at animals off the screen. The guide card and the station prompt hide
+   while hunting. */
+.kgw-stage:has(.kgw-hunt) .kgw-guide,.kgw-stage:has(.kgw-hunt) .kgw-prompt{visibility:hidden}
+.kgw-stage.kgw-hunting canvas{cursor:none}
+.kgw-hunt{position:absolute;left:50%;bottom:52px;z-index:6;translate:-50% 0;width:min(440px,calc(100% - 28px));
+  display:flex;flex-direction:column;gap:8px;padding:10px 12px 8px;color:var(--txt);outline:none;
+  background:color-mix(in srgb,var(--bg-1) 90%,transparent);border:1px solid rgb(var(--accent-rgb) / .35);border-radius:14px;
+  box-shadow:0 18px 48px rgb(0 0 0 / .45);backdrop-filter:blur(10px);animation:rise 220ms var(--ease-out);
+  transition:border-color 160ms var(--ease-out),box-shadow 160ms var(--ease-out)}
+.kgw-hunt[data-tone="go"]{border-color:rgb(var(--green-rgb) / .55)}
+.kgw-hunt[data-tone="warn"]{border-color:rgb(var(--amber-rgb) / .6)}
+.kgw-hunt[data-tone="good"]{border-color:rgb(var(--amber-rgb) / .7)}
+.kgw-hunt-h{display:flex;align-items:center;gap:8px;min-width:0}
+.kgw-hunt-mark{flex:none;width:12px;height:12px;border-radius:50%;background:radial-gradient(circle,#f2efe6 0 22%,#c8352b 23% 48%,#f2efe6 49% 70%,#c8352b 71%);
+  box-shadow:0 0 0 2px rgb(255 255 255 / .12)}
+.kgw-hunt-title{flex:none;font-size:14px;white-space:nowrap}
+.kgw-hunt-place{flex:1 1 auto;min-width:0;font-size:11px;color:var(--txt-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.kgw-hunt-tally{flex:none;font-size:11px;font-weight:700;font-variant-numeric:tabular-nums;color:var(--amber-txt,var(--amber));white-space:nowrap}
+.kgw-hunt-done{flex:none;display:inline-flex;align-items:center;max-width:120px;white-space:nowrap}
+.kgw-hunt-done span{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.kgw-hunt-done:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.kgw-hunt-cue{display:block;margin:0;min-height:1.45em;font-size:13px;font-weight:600;line-height:1.45;color:var(--txt);
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.kgw-hunt[data-tone="go"] .kgw-hunt-cue{color:var(--green-txt,var(--green))}
+.kgw-hunt[data-tone="warn"] .kgw-hunt-cue{color:var(--amber-txt,var(--amber))}
+.kgw-hunt[data-tone="good"] .kgw-hunt-cue{color:var(--amber-txt,var(--amber))}
+/* the draw meter: a label, a gauge, a value, on one line */
+.kgw-hunt-meter{display:flex;align-items:center;gap:8px;min-width:0}
+.kgw-hunt-ml{flex:none;width:42px;font-size:11px;font-weight:600;color:var(--txt-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.kgw-hunt-mv{flex:none;min-width:46px;font-size:11.5px;font-variant-numeric:tabular-nums;text-align:right;color:var(--txt-2);white-space:nowrap}
+.kgw-hunt-gauge{position:relative;flex:1 1 auto;min-width:60px;height:10px;border-radius:999px;overflow:hidden;background:var(--bg-2);border:1px solid var(--line)}
+.kgw-hunt-fill{position:absolute;left:0;top:0;bottom:0;width:0;border-radius:inherit;background:linear-gradient(90deg,rgb(var(--accent-rgb) / .7),var(--amber))}
+.kgw-hunt-fill.full{background:var(--green);box-shadow:0 0 8px rgb(var(--green-rgb) / .6)}
+/* the options: small switches in a row, like the harmonica's chips */
+.kgw-hunt-opts{display:flex;flex-wrap:wrap;align-items:center;gap:6px;min-width:0}
+.kgw-hunt-sw{display:inline-flex;align-items:center;gap:6px;min-width:0;max-width:100%;padding:4px 10px 4px 6px;border-radius:999px;border:1px solid var(--line);
+  background:var(--bg-2);color:var(--txt-2);font:inherit;font-size:11.5px;cursor:pointer;user-select:none;
+  transition:border-color 120ms var(--ease-out),background-color 120ms var(--ease-out),color 120ms var(--ease-out)}
+.kgw-hunt-sw::before{content:"";flex:none;width:20px;height:12px;border-radius:999px;background:var(--line);
+  box-shadow:inset 0 0 0 2px var(--bg-2);transition:background-color 120ms var(--ease-out)}
+.kgw-hunt-sw span{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.kgw-hunt-sw[aria-checked="true"]{color:var(--txt);border-color:rgb(var(--amber-rgb) / .7);background:rgb(var(--amber-rgb) / .14)}
+.kgw-hunt-sw[aria-checked="true"]::before{background:linear-gradient(90deg,var(--amber) 0 100%);
+  box-shadow:inset 8px 0 0 2px rgb(var(--amber-rgb) / .55),inset 0 0 0 2px var(--bg-2)}
+.kgw-hunt-sw.live{box-shadow:0 0 0 3px rgb(var(--accent-rgb) / .28)}
+.kgw-hunt-sw:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.kgw-hunt-keys{display:block;margin:0;font-size:10.5px;color:var(--txt-4,var(--txt-3));white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* the bag card: the catch card's glass at the top center */
+.kgw-hunt-card{position:absolute;left:50%;top:14px;z-index:6;translate:-50% 0;width:min(420px,calc(100% - 28px));
+  display:flex;align-items:center;gap:12px;padding:10px 14px;color:var(--txt);background:color-mix(in srgb,var(--bg-1) 92%,transparent);
+  border:1px solid rgb(var(--amber-rgb) / .45);border-radius:14px;box-shadow:0 18px 48px rgb(0 0 0 / .45);backdrop-filter:blur(10px);
+  animation:rise 260ms var(--ease-out)}
+.kgw-hunt-card[hidden]{display:none}
+.kgw-hunt-card.legendary{border-color:rgb(var(--amber-rgb) / .8);box-shadow:0 18px 48px rgb(0 0 0 / .45),0 0 28px rgb(var(--amber-rgb) / .3)}
+.kgw-hunt-card-pic{flex:none;display:grid;place-items:center;width:48px;height:48px;border-radius:12px;color:var(--txt-2);
+  background:radial-gradient(circle at 50% 45%,rgb(var(--green-rgb) / .2),transparent 70%),var(--bg-2);border:1px solid var(--line-soft,var(--line))}
+.kgw-hunt-card-pic.uncommon{color:var(--green-txt,var(--green))}
+.kgw-hunt-card-pic.rare{color:var(--violet-txt,var(--violet,var(--accent)));background:radial-gradient(circle at 50% 45%,rgb(var(--violet-rgb) / .22),transparent 70%),var(--bg-2)}
+.kgw-hunt-card-pic.legendary{color:var(--amber-txt,var(--amber));background:radial-gradient(circle at 50% 45%,rgb(var(--amber-rgb) / .3),transparent 70%),var(--bg-2)}
+.kgw-hunt-glyph{display:block;width:28px;height:28px;filter:drop-shadow(0 2px 4px rgb(0 0 0 / .4))}
+.kgw-hunt-card-t{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:4px}
+.kgw-hunt-card-line{display:flex;align-items:baseline;gap:8px;min-width:0;margin:0}
+.kgw-hunt-card-name{flex:0 1 auto;min-width:0;font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.kgw-hunt-card-lb{flex:none;font-size:13px;font-variant-numeric:tabular-nums;color:var(--amber-txt,var(--amber));white-space:nowrap}
+.kgw-hunt-card-tags{display:flex;align-items:center;gap:6px}
+.kgw-hunt-card-tags .kgw-rar{margin-top:0}
+.kgw-hunt-card-basket{display:block;margin:0;font-size:12px;color:var(--txt-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.kgw-hunt-card-basket.full{color:var(--amber-txt,var(--amber))}
+/* the reticle: four ticks spread by --g around a dot, at the pointer */
+.kgw-hunt-reticle{position:absolute;left:0;top:0;z-index:5;width:0;height:0;pointer-events:none;--g:18px;--c:rgb(255 255 255 / .92);
+  filter:drop-shadow(0 0 2px rgb(0 0 0 / .85))}
+.kgw-hunt-reticle[hidden]{display:none}
+.kgw-hunt-reticle i{position:absolute;left:0;top:0;background:var(--c);border-radius:1px;transition:translate 60ms linear,background-color 120ms linear}
+.kgw-hunt-reticle i:nth-child(1),.kgw-hunt-reticle i:nth-child(2){width:2px;height:9px}
+.kgw-hunt-reticle i:nth-child(3),.kgw-hunt-reticle i:nth-child(4){width:9px;height:2px}
+.kgw-hunt-reticle i:nth-child(1){translate:-1px calc(-9px - var(--g))}
+.kgw-hunt-reticle i:nth-child(2){translate:-1px var(--g)}
+.kgw-hunt-reticle i:nth-child(3){translate:calc(-9px - var(--g)) -1px}
+.kgw-hunt-reticle i:nth-child(4){translate:var(--g) -1px}
+.kgw-hunt-reticle b{position:absolute;left:-2px;top:-2px;width:4px;height:4px;border-radius:50%;background:var(--c)}
+.kgw-hunt-reticle.locked{--c:#ffc94a}
+.kgw-hunt-reticle.locked b{box-shadow:0 0 0 calc(var(--g) + 4px) rgb(255 201 74 / .14)}
+/* edge arrows: a small amber chevron pointing (rotated) at an animal off the screen */
+.kgw-hunt-edge{position:absolute;left:0;top:0;z-index:5;width:18px;height:18px;margin:-9px 0 0 -9px;pointer-events:none;
+  background:var(--amber);clip-path:polygon(100% 50%,0 0,28% 50%,0 100%);filter:drop-shadow(0 0 3px rgb(0 0 0 / .7));opacity:.9}
+.kgw-hunt-edge[hidden]{display:none}
+@media (prefers-reduced-motion:reduce){.kgw-hunt,.kgw-hunt-card{animation:none}.kgw-hunt-reticle i{transition:none}}
+
+/* P-WORLDS.KG16 (ADR-0721): Advanced fishing (kgw_fishing.ts). The Easy | Advanced switch in the header, the technique
+   chips and the drag control (Advanced only), the power bar's hot spot ticks and aim needle, the lure row (a pulse ring
+   for Twitch and Bottom, a pace band for Slow roll, how well the lure is worked), the side-pressure arrows during the
+   fight, the Twitch/Lift button's beat glow, and the catch card's Perfect strike tag and full basket line. Every label
+   is one line and ellipsizes (AGENTS.md 11). */
+.kgw-fish-h .kgw-fish-bookbtn{flex:0 1 auto;min-width:0}
+.kgw-fish-mode{flex:none;display:inline-flex;align-items:center;gap:2px;padding:2px;border-radius:999px;background:var(--bg-2);border:1px solid var(--line)}
+.kgw-fish-mode-b{appearance:none;border:0;margin:0;padding:2px 9px;border-radius:999px;background:transparent;color:var(--txt-3);font:inherit;font-size:11px;
+  font-weight:600;line-height:1.5;white-space:nowrap;cursor:pointer;transition:background-color 120ms var(--ease-out),color 120ms var(--ease-out)}
+.kgw-fish-mode-b:hover{color:var(--txt)}
+.kgw-fish-mode-b[aria-pressed="true"]{background:rgb(var(--accent-rgb) / .22);color:var(--txt);box-shadow:inset 0 0 0 1px rgb(var(--accent-rgb) / .5)}
+.kgw-fish-mode-b:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+/* the technique chips and the drag */
+.kgw-fish-adv{display:flex;align-items:center;gap:10px;min-width:0}
+.kgw-fish-adv[hidden]{display:none}
+.kgw-fish-techs{flex:1 1 auto;min-width:0;display:flex;gap:6px}
+.kgw-fish-chip{flex:1 1 0;min-width:0;padding:3px 8px;border-radius:999px;border:1px solid var(--line);background:var(--bg-2);color:var(--txt-2);font:inherit;
+  font-size:11.5px;font-weight:600;line-height:1.4;white-space:nowrap;cursor:pointer;transition:border-color 120ms var(--ease-out),background-color 120ms var(--ease-out)}
+.kgw-fish-chip span{display:block;overflow:hidden;text-overflow:ellipsis}
+.kgw-fish-chip:hover:not(:disabled){border-color:rgb(var(--accent-rgb) / .45);color:var(--txt)}
+.kgw-fish-chip[aria-pressed="true"]{border-color:rgb(var(--accent-rgb) / .65);background:rgb(var(--accent-rgb) / .2);color:var(--txt)}
+.kgw-fish-chip:focus-visible,.kgw-fish-drag-b:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.kgw-fish-drag{flex:none;display:inline-flex;align-items:center;gap:6px}
+.kgw-fish-drag-l{font-size:11px;font-weight:600;color:var(--txt-3);white-space:nowrap}
+.kgw-fish-drag-b{display:grid;place-items:center;width:20px;height:20px;padding:0;border-radius:6px;border:1px solid var(--line);background:var(--bg-2);
+  color:var(--txt);font:700 13px/1 var(--mono);cursor:pointer}
+.kgw-fish-drag-b:hover{border-color:rgb(var(--accent-rgb) / .5)}
+.kgw-fish-drag-v{min-width:14px;text-align:center;font-size:12.5px;font-variant-numeric:tabular-nums;color:var(--amber-txt,var(--amber))}
+/* the power bar's hot spot ticks and the aim needle */
+.kgw-fish-ticks{position:absolute;inset:0;pointer-events:none}
+.kgw-fish-tick{position:absolute;top:0;bottom:0;width:2px;margin-left:-1px;background:rgb(255 255 255 / .45)}
+.kgw-fish-tick.near{background:var(--amber);box-shadow:0 0 6px rgb(var(--amber-rgb) / .9)}
+.kgw-fish-aim{flex:none;position:relative;width:26px;height:14px;border-radius:26px 26px 0 0;border:1px solid var(--line);border-bottom:0;background:var(--bg-2);overflow:hidden}
+.kgw-fish-aim[hidden]{display:none}
+.kgw-fish-needle{position:absolute;left:calc(50% - 1px);bottom:0;width:2px;height:12px;border-radius:2px;background:var(--amber);transform-origin:50% 100%}
+/* the lure row: the pulse ring closes onto its circle on the beat; the pace dot rides in its green band */
+.kgw-fish-work .kgw-fish-gauge{min-width:40px}
+.kgw-fish-pulse{flex:none;position:relative;width:16px;height:16px;box-sizing:border-box;border-radius:50%;border:2px solid rgb(var(--green-rgb) / .55)}
+.kgw-fish-pulse[hidden]{display:none}
+.kgw-fish-pulse-r{position:absolute;inset:-10px;border-radius:50%;border:2px solid rgb(var(--accent-rgb) / .8);transform-origin:50% 50%;pointer-events:none}
+.kgw-fish-pulse.on{background:rgb(var(--green-rgb) / .6);border-color:var(--green);box-shadow:0 0 8px rgb(var(--green-rgb) / .8)}
+.kgw-fish-pulse.on .kgw-fish-pulse-r{border-color:var(--green)}
+.kgw-fish-pace[hidden]{display:none}
+.kgw-fish-pace-dot{position:absolute;top:0;bottom:0;left:0;width:8px;margin-left:-4px;border-radius:50%;background:var(--amber)}
+.kgw-fish-pace[data-zone="ok"] .kgw-fish-pace-dot{background:var(--green)}
+.kgw-fish-fill.work{background:linear-gradient(90deg,rgb(var(--green-rgb) / .55),var(--green))}
+/* the side-pressure arrows: the fish's run (amber), steering against it (green) */
+.kgw-fish-side{display:flex;align-items:center;gap:8px;min-width:0}
+.kgw-fish-side[hidden]{display:none}
+.kgw-fish-side-a{flex:none;width:0;height:0;border-top:7px solid transparent;border-bottom:7px solid transparent;opacity:.3;transition:opacity 120ms linear}
+.kgw-fish-side-a.l{border-right:12px solid var(--txt-3)}
+.kgw-fish-side-a.r{border-left:12px solid var(--txt-3)}
+.kgw-fish-side-a.l[data-on="run"]{opacity:1;border-right-color:var(--amber);animation:kgw-fish-run 700ms ease-in-out infinite}
+.kgw-fish-side-a.r[data-on="run"]{opacity:1;border-left-color:var(--amber);animation:kgw-fish-run 700ms ease-in-out infinite}
+.kgw-fish-side-a.l[data-on="good"]{opacity:1;border-right-color:var(--green)}
+.kgw-fish-side-a.r[data-on="good"]{opacity:1;border-left-color:var(--green)}
+.kgw-fish-side-a.l[data-on="steer"]{opacity:.8;border-right-color:var(--accent)}
+.kgw-fish-side-a.r[data-on="steer"]{opacity:.8;border-left-color:var(--accent)}
+.kgw-fish-side-t{flex:1 1 auto;min-width:0;text-align:center;font-size:12px;font-weight:600;color:var(--txt-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+@keyframes kgw-fish-run{0%,100%{opacity:1}50%{opacity:.45}}
+/* the Twitch / Lift button glows on the beat */
+.kgw-fish-acts [data-fish-tap].go{border-color:rgb(var(--green-rgb) / .75);box-shadow:0 0 0 3px rgb(var(--green-rgb) / .25)}
+/* the catch card: the Perfect strike tag and the full basket line */
+.kgw-fish-perfect{flex:none;padding:1px 8px;border-radius:999px;font-size:10px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;white-space:nowrap;
+  color:#06170c;background:linear-gradient(135deg,#9ff0b4,#6ad7ff)}
+.kgw-fish-full{display:block;margin:2px 0 0;font-size:12px;font-weight:600;line-height:1.45;color:var(--amber-txt,var(--amber));white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.kgw-fish-full[hidden]{display:none}
+@media (prefers-reduced-motion:reduce){
+  .kgw-fish-side-a[data-on="run"]{animation:none}
+  .kgw-fish-mode-b,.kgw-fish-chip,.kgw-fish-side-a{transition:none}
+}

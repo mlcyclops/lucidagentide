@@ -102,6 +102,21 @@ export const KGW_PROPS: readonly KgwPropDef[] = [
   def("microscope", "Brass Microscope", "uncommon", "knowledge", "For peeking at the tiny worlds hiding in a drop of lake water."),
 ];
 
+/** P-WORLDS.KG16 (ADR-0721): curios found while fishing and hunting. Kept apart from KGW_PROPS so the treasure eggs of
+ *  existing forests do not change. Ids are saved: never rename or reuse one. */
+export const KGW_FIND_PROPS: readonly KgwPropDef[] = [
+  def("gold-ring", "Old Gold Ring", "rare", "lake", "Somebody's sweetheart lost it off the dock, and a fish kept it safe all these years."),
+  def("silver-dollar", "Old Silver Dollar", "uncommon", "lake", "A heavy old coin that still rings true when you flip it."),
+  def("message-bottle", "Message in a Bottle", "rare", "lake", "A rolled-up note sealed tight, waiting a long time for someone to read it."),
+  def("golden-scale", "Golden Fish Scale", "legendary", "lake", "Shed by the golden fish they whisper about, it still shimmers like sunrise on the water."),
+  def("flint-arrowhead", "Flint Arrowhead", "uncommon", "forest", "Chipped by careful hands long ago, still sharp enough to tell its story."),
+  def("turkey-fan", "Turkey Feather Fan", "uncommon", "forest", "A proud gobbler's tail, fanned out and ready to strut."),
+  def("lucky-wishbone", "Lucky Wishbone", "common", "forest", "Saved from a campfire supper, waiting for two friends and one big wish."),
+  def("boar-tusk", "Boar Tusk Charm", "rare", "forest", "A curved tusk on a beaded cord, worn by the bravest of the woods."),
+  def("golden-arrow", "Golden Arrow", "legendary", "forest", "An arrow so true it is said to find its mark before you let it fly."),
+  def("hunters-horn", "Hunter's Horn", "rare", "forest", "One long note on this horn and the whole forest knows the hunt went well."),
+];
+
 const PI = Math.PI, TAU = PI * 2, H = PI / 2;
 const INK_W = 0.01;
 const MIN_SIDE = 0.28, MAX_SIDE = 0.55;
@@ -2152,6 +2167,219 @@ const BUILD: Record<string, Builder> = {
       b.add(brass, aim(xf(b.cyl(0.01, 0.006, 0.04, 8), 0, -0.02), dx, 0.225, 0.02 + dz, -dx * 4, -1, -dz * 4));
     }
     for (const s of [-1, 1]) b.add(brass, xf(b.cyl(0.025, 0.025, 0.012, 14), s * 0.03, 0.3, -0.045, 0, 0, H));
+  },
+
+  // ---------------- finds (P-WORLDS.KG16, ADR-0721) ----------------
+  "gold-ring": (b) => {
+    const vel = b.t("#6a1f3a"), velD = b.t("#4a1428"), gold = b.gold(), gem = b.t("#e0384f", "#801020", 0.7);
+    b.add(vel, xf(b.box(0.26, 0.07, 0.26, 0.03), 0, 0.035));
+    for (const [x, z] of [[-0.12, -0.12], [0.12, -0.12], [-0.12, 0.12], [0.12, 0.12]] as const) b.add(velD, xf(b.sph(0.016, 8), x, 0.06, z));
+    // The band stands in a slot in the pillow, its gem on top.
+    b.add(velD, xf(b.box(0.03, 0.01, 0.1), 0, 0.07));
+    b.add(gold, xf(b.tor(0.06, 0.011, 28, 8), 0, 0.12));
+    b.add(gold, xf(b.cyl(0.02, 0.014, 0.02, 10), 0, 0.185));
+    for (let k = 0; k < 4; k++) {
+      const a = (k * TAU) / 4 + PI / 4;
+      b.fine(gold, xf(b.cyl(0.003, 0.003, 0.02, 4), Math.cos(a) * 0.017, 0.2, Math.sin(a) * 0.017));
+    }
+    b.add(gem, xf(b.oct(0.022), 0, 0.205, 0, 0, PI / 4, 0, 1, 0.8, 1));
+    const sp = b.sparkle(0.03, 0.24, 0.03, 0.028);
+    return (t) => twinkle(sp, t, 0.7);
+  },
+
+  "silver-dollar": (b) => {
+    const silver = b.t("#c9d0d6", "#3a4048", 0.3), silverD = b.t("#9aa3ac"), wood = b.t(WOOD), woodD = b.t(WOOD_D);
+    b.add(wood, xf(b.box(0.3, 0.03, 0.16, 0.01), 0, 0.015));
+    b.add(woodD, xf(b.box(0.26, 0.02, 0.025, 0.006), 0, 0.04, 0.03));
+    b.add(woodD, xf(b.box(0.04, 0.16, 0.02, 0.006), 0, 0.09, -0.05, -0.3));
+    // The coin leans back on its stand; its face (local +Z) looks up and forward.
+    const c = b.pivot(0, 0.04 + 0.13 * Math.cos(0.3), 0.0);
+    c.rotation.x = -0.3;
+    b.add(silver, xf(b.cyl(0.13, 0.13, 0.02, 32), 0, 0, 0, H), c);
+    b.add(silverD, xf(b.tor(0.13, 0.006, 32, 5), 0, 0, 0), c);
+    b.fine(silverD, xf(b.tor(0.108, 0.003, 32, 4), 0, 0, 0.011), c);
+    b.add(silverD, xf(b.ext(starPts(5, 0.05, 0.022), 0.004, 0.001), 0, 0.01, 0.012), c);
+    if (!b.lo) for (let k = 0; k < 13; k++) {
+      const a = H + PI * 0.75 - (k * PI * 1.5) / 12;
+      b.fine(silverD, xf(b.sph(0.005, 5), Math.cos(a) * 0.092, Math.sin(a) * 0.092, 0.011, 0, 0, 0, 1, 1, 0.4), c);
+    }
+    b.fine(silverD, xf(b.box(0.07, 0.008, 0.004), 0, -0.065, 0.012), c);
+    const sp = b.sparkle(0.07, 0.07, 0.02, 0.026, c);
+    return (t) => twinkle(sp, t, 1.3);
+  },
+
+  "message-bottle": (b) => {
+    const glassM = b.glass("#3f9a5a", 0.42), cork = b.t("#b98a5a"), paper = b.t("#efe3c2"), twine = b.t("#a8743c"), wood = b.t(WOOD_L), sand = b.t("#e2cf9a");
+    b.add(sand, xf(b.sph(0.2, 18, 0, H), 0, 0, 0, 0, 0, 0, 1.1, 0.12, 0.6));
+    for (const x of [-0.1, 0.1]) b.add(wood, xf(b.box(0.04, 0.035, 0.12, 0.008), x, 0.03));
+    // Bottle profile along +Y, laid down along +X.
+    const prof = [0, 0, 0.08, 0, 0.085, 0.02, 0.085, 0.2, 0.06, 0.25, 0.028, 0.28, 0.028, 0.34, 0.033, 0.35, 0, 0.35];
+    b.add(glassM, xf(b.lathe(prof, 22), -0.17, 0.135, 0, 0, 0, -H));
+    b.add(cork, xf(b.cyl(0.027, 0.023, 0.06, 10), 0.18, 0.135, 0, 0, 0, -H));
+    b.add(paper, xf(b.cyl(0.032, 0.032, 0.17, 12), -0.04, 0.12, 0, 0, 0, H));
+    b.fine(twine, xf(b.tor(0.033, 0.004, 14, 4), -0.04, 0.12, 0, 0, H));
+    b.fine(b.t("#c0392b"), xf(b.sph(0.009, 6), -0.04, 0.12, 0.034));
+  },
+
+  "golden-scale": (b) => {
+    const gold = b.gold(1.1), goldD = b.t("#c8902a", "#6a4a10", 0.5), wood = b.t(WOOD_D), brass = b.brass();
+    b.add(wood, xf(b.cyl(0.11, 0.13, 0.04, 24), 0, 0.02));
+    b.add(brass, xf(b.cyl(0.01, 0.012, 0.1, 8), 0, 0.09));
+    b.add(brass, xf(b.box(0.06, 0.02, 0.03, 0.005), 0, 0.145));
+    const sc = b.pivot(0, 0.29, 0);
+    // A fish scale: a broad rounded fan with a pointed root, gently cupped.
+    const pts: number[] = [];
+    const n = b.lo ? 12 : 20;
+    for (let i = 0; i <= n; i++) {
+      const a = -0.2 * PI + (1.4 * PI * i) / n;
+      pts.push(Math.cos(a) * 0.13, Math.sin(a) * 0.13);
+    }
+    pts.push(0, -0.15);
+    const cupped = (v: THREE.Vector3): void => { v.z -= 1.2 * v.x * v.x; };
+    b.add(gold, warp(b.ext(pts, 0.012, 0.004), cupped), sc);
+    for (const r of [0.1, 0.075, 0.05]) b.fine(goldD, warp(xf(b.tor(r, 0.003, 24, 4, PI * 1.2), 0, 0, 0.01, 0, 0, -0.1 * PI), cupped), sc);
+    const sheen = b.halo("#b8ffe0", 0.16, "scale");
+    b.fine(sheen, warp(xf(b.ext(pts, 0.002, 0), 0, 0, 0.012), cupped), sc);
+    const sp = b.sparkle(0.06, 0.09, 0.03, 0.03, sc);
+    return (t) => {
+      sc.rotation.y = 0.3 * Math.sin(t * 0.7);
+      sheen.opacity = 0.1 + 0.12 * (0.5 + 0.5 * Math.sin(t * 1.6));
+      twinkle(sp, t, 0.4);
+    };
+  },
+
+  "flint-arrowhead": (b) => {
+    const flint = b.t("#6f6a66"), chip = b.t("#4d4946"), light = b.t("#9a948d"), leather = b.t("#8a5a34"), stitch = b.t("#e8d8b0");
+    b.add(leather, xf(b.box(0.32, 0.025, 0.24, 0.012), 0, 0.0125));
+    if (!b.lo) for (let k = 0; k < 10; k++) {
+      const x = -0.14 + (k * 0.28) / 9;
+      for (const z of [-0.105, 0.105]) b.fine(stitch, xf(b.box(0.016, 0.004, 0.004), x, 0.026, z));
+    }
+    // Knapped point: thin at the edges, thick down the spine, flaked facets on top.
+    const pts = [0, 0.2, 0.07, 0.03, 0.075, 0.0, 0.045, 0.02, 0.035, -0.03, -0.035, -0.03, -0.045, 0.02, -0.075, 0.0, -0.07, 0.03];
+    const head = warp(b.ext(pts, 0.018, 0.003), (v) => { v.z *= 1 - Math.min(0.75, Math.abs(v.x) / 0.1); });
+    const place = (g: Geo): Geo => xf(xf(g, 0, -0.085, 0), 0, 0.04, 0, -H, 0.5, 0);
+    b.add(flint, place(head));
+    const r = b.rand(16);
+    const nChips = b.lo ? 5 : 11;
+    for (let k = 0; k < nChips; k++) {
+      const s = r(), y = -0.01 + s * 0.17, w = 0.065 * (1 - (y - 0.03) / 0.17);
+      const x = (r() * 2 - 1) * Math.max(0.01, w * 0.7);
+      b.fine(k % 3 ? chip : light, place(xf(b.ico(0.016 + r() * 0.008), x, y, 0.008, 0, 0, r() * TAU, 1, 0.8, 0.2)));
+    }
+  },
+
+  "turkey-fan": (b) => {
+    const wood = b.t(WOOD), woodD = b.t(WOOD_D), bronze = b.t("#8a5a2c"), bar = b.t("#2e1f14"), tip = b.t("#e8dcc0"), cord = b.t("#b8402c");
+    b.add(woodD, xf(b.box(0.22, 0.03, 0.12, 0.01), 0, 0.015));
+    b.add(wood, xf(b.cyl(0.018, 0.022, 0.16, 10), 0, 0.11));
+    b.add(woodD, xf(b.sph(0.03, 10), 0, 0.2));
+    b.fine(cord, xf(b.tor(0.021, 0.004, 12, 4), 0, 0.17, 0, H));
+    const n = b.lo ? 7 : 9, len = 0.26, bars = b.lo ? 2 : 4;
+    for (let i = 0; i < n; i++) {
+      const a = -1.25 + (2.5 * i) / (n - 1), z = 0.006 * (i % 2) - 0.003;
+      const put = (g: Geo): Geo => xf(g, 0, 0.2, z, 0, 0, a);
+      b.add(bronze, put(b.ext(leafPts(len, 0.034, 0, 0, b.lo ? 6 : 10), 0.004, 0.001)));
+      for (let k = 1; k <= bars; k++) {
+        const s = 0.3 + (0.55 * k) / (bars + 1), w = 0.068 * Math.pow(Math.sin(PI * s), 0.8);
+        b.fine(bar, put(xf(b.box(w, 0.01, 0.007), 0, s * len, 0)));
+      }
+      b.fine(tip, put(xf(b.box(0.05 * Math.pow(Math.sin(PI * 0.9), 0.8), 0.018, 0.007), 0, 0.9 * len, 0)));
+      b.fine(bar, put(xf(b.cyl(0.002, 0.002, len * 0.95, 4), 0, len * 0.475, 0.004)));
+    }
+  },
+
+  "lucky-wishbone": (b) => {
+    const bone = b.t("#ecdcb8"), wood = b.t(WOOD_L), ribbon = b.t("#d0283a");
+    b.add(wood, xf(b.cyl(0.13, 0.14, 0.03, 24), 0, 0.015));
+    const arm = (s: number): void =>
+      b.add(bone, b.tube([s * 0.11, 0.035, 0, s * 0.085, 0.12, 0, s * 0.045, 0.22, 0, s * 0.012, 0.29, 0], 0.011, 20, 8));
+    arm(-1);
+    arm(1);
+    b.add(bone, xf(b.sph(0.022, 12), 0, 0.3, 0, 0, 0, 0, 1.3, 0.8, 0.7));
+    for (const s of [-1, 1]) b.add(bone, xf(b.sph(0.016, 8), s * 0.11, 0.04, 0));
+    // A red bow tied just below the joint.
+    b.add(ribbon, xf(b.tor(0.032, 0.006, 16, 5), 0, 0.255, 0, H, 0, 0, 1, 0.55, 1));
+    for (const s of [-1, 1]) {
+      b.add(ribbon, xf(b.sph(0.022, 10), s * 0.03, 0.265, 0.03, 0, 0, s * 0.4, 1.2, 0.6, 0.35));
+      b.add(ribbon, xf(b.box(0.016, 0.07, 0.004), s * 0.018, 0.22, 0.03, 0, 0, s * 0.35));
+    }
+    b.add(ribbon, xf(b.sph(0.011, 8), 0, 0.262, 0.033));
+  },
+
+  "boar-tusk": (b) => {
+    const ivory = b.t("#efe2c4"), root = b.t("#c8a878"), leather = b.t("#6b4423"), beads = ["#2f7fbf", "#d0283a", "#f3c24f", "#2a9a6a"];
+    // A cord loop on the table, beads threaded on it, the tusk lashed where it closes.
+    const loop: number[] = [];
+    const m = 10;
+    for (let i = 0; i < m; i++) {
+      const a = (i * TAU) / m;
+      loop.push(Math.cos(a) * 0.16, 0.008, Math.sin(a) * 0.1);
+    }
+    b.fine(leather, b.tube(loop, 0.006, 40, 5, true));
+    const nb = b.lo ? 4 : 8;
+    for (let i = 0; i < nb; i++) {
+      const a = PI * 0.25 + (i * PI * 1.5) / (nb - 1);
+      b.add(b.t(beads[i % beads.length]!), xf(b.sph(0.016, 10), Math.cos(a) * 0.16, 0.016, Math.sin(a) * 0.1));
+    }
+    const tusk = warp(xf(b.cone(0.042, 0.3, 14), 0, 0.15), (v) => { v.z += 1.3 * v.y * v.y; v.x *= 1.05; });
+    b.add(ivory, xf(tusk, -0.13, 0.045, -0.04, 0, 0, -H));
+    b.add(root, xf(b.cyl(0.043, 0.042, 0.03, 14), -0.145, 0.045, -0.04, 0, 0, H));
+    for (const x of [-0.11, -0.095]) b.add(leather, xf(b.tor(0.044, 0.006, 16, 5), x, 0.045, -0.04, 0, H));
+  },
+
+  "golden-arrow": (b) => {
+    const gold = b.gold(1), wood = b.t(WOOD), woodD = b.t(WOOD_D), fl = b.glow("#ffd86a", 1.9);
+    b.add(woodD, xf(b.box(0.5, 0.03, 0.12, 0.01), 0, 0.015));
+    for (const x of [-0.14, 0.14]) {
+      b.add(wood, xf(b.box(0.03, 0.15, 0.03), x, 0.1));
+      for (const z of [-0.018, 0.018]) b.add(wood, xf(b.box(0.03, 0.04, 0.008), x, 0.19, z));
+    }
+    const ar = b.pivot(0, 0.185, 0);
+    b.add(gold, xf(b.cyl(0.008, 0.008, 0.5, 10), 0, 0, 0, 0, 0, H), ar);
+    const headPts = [0.07, 0, 0, -0.022, 0, 0.022];
+    b.add(gold, xf(b.ext(headPts, 0.006, 0.002), 0.25, 0), ar);
+    b.add(gold, xf(b.ext(headPts, 0.006, 0.002), 0.25, 0, 0, H), ar);
+    b.add(gold, xf(b.sph(0.012, 8), -0.252, 0), ar);
+    const vane = [0, 0, 0.1, 0, 0.04, 0.038, 0, 0.038];
+    for (let k = 0; k < 3; k++) b.add(fl, xf(b.ext(vane, 0.003, 0), -0.245, 0, 0, (k * TAU) / 3), ar);
+    const glowM = b.halo("#ffd86a", 0.2, "arrow");
+    b.fine(glowM, xf(b.sph(0.06, 12), -0.2, 0, 0, 0, 0, 0, 1.4, 1, 1), ar);
+    const sp = b.sparkle(0.3, 0, 0, 0.03, ar);
+    return (t) => {
+      glowM.opacity = 0.12 + 0.12 * (0.5 + 0.5 * Math.sin(t * 2.1));
+      twinkle(sp, t, 2.2);
+    };
+  },
+
+  "hunters-horn": (b) => {
+    const horn = b.t("#e6d3a8"), hornD = b.ds("#3a2a1c"), brass = b.brass(0.4), leather = b.t("#7a4a26");
+    // A curved horn resting on the table: mouth at i = 0, mouthpiece at the end.
+    const n = 6, R = 0.24, r0 = 0.06, r1 = 0.014;
+    const pts: number[] = [];
+    for (let i = 0; i <= n; i++) {
+      const a = -0.15 + (1.5 * i) / n;
+      pts.push(R * Math.sin(a), r0 + ((r1 - r0) * i) / n, R * Math.cos(a));
+    }
+    b.limb(horn, pts, r0, r1, b.root, true, 14);
+    const px = (i: number): number => pts[i * 3]!, py = (i: number): number => pts[i * 3 + 1]!, pz = (i: number): number => pts[i * 3 + 2]!;
+    const dx = px(0) - px(1), dy = py(0) - py(1), dz = pz(0) - pz(1);
+    b.add(horn, aim(b.lathe([r0, 0, r0 * 1.25, 0.03, r0 * 1.32, 0.045], 20), px(0), py(0), pz(0), dx, dy, dz));
+    b.add(hornD, aim(xf(b.cyl(r0 * 1.26, r0 * 1.26, 0.002, 18), 0, 0.04), px(0), py(0), pz(0), dx, dy, dz));
+    b.add(brass, aim(xf(b.tor(r0 * 1.3, 0.008, 24, 6), 0, 0.045, 0, H), px(0), py(0), pz(0), dx, dy, dz));
+    for (const i of [2, 4]) {
+      const rr = r0 + ((r1 - r0) * i) / n + 0.004;
+      b.add(brass, aim(xf(b.cyl(rr, rr, 0.025, 14), 0, 0, 0), px(i), py(i), pz(i), px(i + 1) - px(i - 1), py(i + 1) - py(i - 1), pz(i + 1) - pz(i - 1)));
+    }
+    const ex = px(n) - px(n - 1), ey = py(n) - py(n - 1), ez = pz(n) - pz(n - 1);
+    b.add(brass, aim(b.lathe([0.016, 0, 0.012, 0.03, 0.013, 0.045, 0.02, 0.055, 0.006, 0.06], 12), px(n), py(n), pz(n), ex, ey, ez));
+    // The carrying strap arcs over from the mouth band to the second band.
+    const s0 = 1, s1 = 4;
+    b.add(leather, b.tube([
+      px(s0), py(s0) + r0, pz(s0),
+      (px(s0) + px(s1)) / 2, 0.2, (pz(s0) + pz(s1)) / 2 - 0.08,
+      px(s1), py(s1) + 0.03, pz(s1),
+    ], 0.007, 20, 5));
   },
 };
 

@@ -39,7 +39,7 @@ export interface GaitState {
   lean: number;     // this frame's forward pitch for the group (rad)
 }
 export function newGait(): GaitState;
-/** Walk and run speeds for a rig (m/s), from its leg length: walk = clamp(1.9 * legLen, 0.8, 1.9), run = 2.2 * walk. */
+/** Walk and run speeds for a rig (m/s), from its leg length: walk = clamp(1.9 * legLen, 0.8, 1.9), run = 2.4 * walk (P-WORLDS.KG16: was 2.2). */
 export function gaitSpeeds(rig: GaitRig): { walk: number; run: number };
 /** Advance: `dist` is the ground distance the group moved this frame (world m), `moving` whether it is under way,
  *  `run` 0..1. The phase advances by dist / stride, so the planted foot does not slide. */

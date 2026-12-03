@@ -176,12 +176,12 @@ describe("findGaitRig", () => {
 });
 
 describe("gaitSpeeds", () => {
-  test("walk = clamp(1.9 * legLen, 0.8, 1.9), run = 2.2 * walk, so they scale with the leg length", () => {
+  test("walk = clamp(1.9 * legLen, 0.8, 1.9), run = 2.4 * walk, so they scale with the leg length", () => {
     const at = (legLen: number) => gaitSpeeds({ kind: "none", legLen, height: 1 });
     expect(at(0.3).walk).toBeCloseTo(0.8, 9);
     expect(at(0.6).walk).toBeCloseTo(1.14, 9);
     expect(at(1.2).walk).toBeCloseTo(1.9, 9);
-    expect(at(0.6).run).toBeCloseTo(2.2 * 1.14, 9);
+    expect(at(0.6).run).toBeCloseTo(2.4 * 1.14, 9);
     expect(at(0.5).walk).toBeLessThan(at(0.8).walk);
     const small = findGaitRig(world().fig, 1.75), big = world();
     big.fig.scale.setScalar(1.5);

@@ -702,6 +702,8 @@ export interface KgwSave {
   readonly gators: boolean;
   /** A faint twinkle over leaves that still hide something. */
   readonly hints: boolean;
+  /** P-WORLDS.KG16 (ADR-0721): name the leaves the camera sees (off by default). */
+  readonly labels: boolean;
   /** An avatar id (avatarRoster). */
   readonly avatar: string;
   /** The avatar's look over its balanced cast (viz_cast.applyCastPrefs). */
@@ -732,7 +734,7 @@ export const HUES: readonly { readonly value: string; readonly label: string }[]
 ]);
 
 export const DEFAULT_SAVE: KgwSave = Object.freeze({
-  v: 1, hue: HUES[0]!.value, byKind: false, style: "florida", flow: "gentle", fireflies: true, gators: true, hints: true,
+  v: 1, hue: HUES[0]!.value, byKind: false, style: "florida", flow: "gentle", fireflies: true, gators: true, hints: true, labels: false,
   avatar: "lucid", look: Object.freeze({}), owned: Object.freeze({}), frames: Object.freeze({}), digitalSec: 15,
 });
 
@@ -782,6 +784,7 @@ export function parseSave(raw: string | null | undefined): KgwSave {
     fireflies: typeof o.fireflies === "boolean" ? o.fireflies : d.fireflies,
     gators: typeof o.gators === "boolean" ? o.gators : d.gators,
     hints: typeof o.hints === "boolean" ? o.hints : d.hints,
+    labels: typeof o.labels === "boolean" ? o.labels : d.labels,
     avatar: typeof o.avatar === "string" && AVATAR_RE.test(o.avatar) ? o.avatar : d.avatar,
     look: parseLook(o.look),
     owned: trimOwned(owned),

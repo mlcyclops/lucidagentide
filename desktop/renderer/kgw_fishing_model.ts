@@ -23,6 +23,18 @@
 // On a rod whose maxLb holds it, a monster tires: each run its pull and swim fall 0.6% (to a floor of 0.4), so a
 // patient angler lands it in a minute or two; on a weaker rod it never tires and runs the line out. A cut, snap or
 // taken line costs the lure (lostLure).
+//
+// P-WORLDS.KG16 (ADR-0721): Advanced mode (FishPrefs, saved by the owner under FISH_PREFS_KEY). Easy is exactly the
+// rules above: an easy state consumes the same random stream and steps to the same numbers, and every advanced input
+// (aim, taps, steering, drag) is ignored. Advanced adds, per the contract (docs/specs/kgw-kg16-camp.md section 4):
+// an aimed cast (`aim` -1..1, the HUD sweeps the power with sweep01) that lands near one of the style's three
+// HOT_SPOTS (named structure) for a shorter wait and doubled bites of the species that like it; a technique worked
+// while waiting (tap, below; Slow roll is the reel held through `step`) whose `work` 0..1 raises the favored species'
+// bites up to FAVOR_MAX and shortens the wait; a shorter bite window with a perfect strike in its first PERFECT_T
+// seconds; head shakes that throw the hook ("thrown", no lure lost) when the line is slack and the strike was not
+// perfect; drag 1..5 (reel speed and tension build, and below 5 the line slips out instead of snapping until the
+// tension is extreme); the fish's side runs (`run`) that steering against drains its stamina and steering with
+// raises the tension; heavier catches and likelier rare bites.
 
 import type { KgwRarity } from "./kgw_parts.ts";
 import { lureAffinity, NEUTRAL_LURE, type LureKind, type LureMods, type RodMods } from "./kgw_tackle.ts";
@@ -169,6 +181,165 @@ const MONSTER_STAMINA_MIN = 0.4;
 const clamp01 = (x: number): number => (x < 0 ? 0 : x > 1 ? 1 : Number.isFinite(x) ? x : 0);
 /** A positive finite multiplier, else 1. */
 const mul = (x: number): number => (Number.isFinite(x) && x > 0 ? x : 1);
+/** -1..1, junk 0. */
+const clampSigned = (x: number): number => (x < -1 ? -1 : x > 1 ? 1 : Number.isFinite(x) ? x : 0);
+
+// ------------------------------------------------------------------------------------------------ KG16: Advanced mode
+
+export type FishMode = "easy" | "advanced";
+export type Technique = "float" | "twitch" | "slow-roll" | "bottom";
+export type FishDrag = 1 | 2 | 3 | 4 | 5;
+export interface FishPrefs { readonly v: 1; readonly mode: FishMode; readonly technique: Technique; readonly drag: FishDrag }
+
+export const FISH_PREFS_KEY = "lucid.kgw.fishpro.v1";
+export const DEFAULT_FISH_PREFS: FishPrefs = Object.freeze({ v: 1, mode: "easy", technique: "float", drag: 3 });
+export const TECHNIQUES: readonly Technique[] = Object.freeze(["float", "twitch", "slow-roll", "bottom"]);
+export const TECHNIQUE_NAME: Readonly<Record<Technique, string>> = Object.freeze({ float: "Float", twitch: "Twitch", "slow-roll": "Slow roll", bottom: "Bottom" });
+
+/** Saved fishing prefs (an object or its JSON): each field kept when valid, else its default (never throws). */
+export function parseFishPrefs(raw: unknown): FishPrefs {
+  let o: unknown = raw;
+  if (typeof o === "string") {
+    try { o = JSON.parse(o); } catch { o = null; }
+  }
+  if (!o || typeof o !== "object" || Array.isArray(o)) return DEFAULT_FISH_PREFS;
+  const r = o as Record<string, unknown>;
+  const mode: FishMode = r.mode === "advanced" ? "advanced" : r.mode === "easy" ? "easy" : DEFAULT_FISH_PREFS.mode;
+  const technique: Technique = TECHNIQUES.find((t) => t === r.technique) ?? DEFAULT_FISH_PREFS.technique;
+  const d = r.drag;
+  const drag: FishDrag = d === 1 || d === 2 || d === 3 || d === 4 || d === 5 ? d : DEFAULT_FISH_PREFS.drag;
+  return Object.freeze({ v: 1, mode, technique, drag });
+}
+
+/** Each family's favored technique (bass twitch, catfish bottom, trout slow roll, panfish float, and so on; crappie
+ *  take a slow-rolled jig, so every place has a fish for every technique). */
+const FAVORED: Readonly<Record<FishFamily, Technique>> = Object.freeze({
+  bass: "twitch", sunfish: "float", crappie: "slow-roll", catfish: "bottom", gar: "float", trout: "slow-roll", walleye: "slow-roll",
+  snapper: "bottom", parrotfish: "float", grouper: "bottom", mahi: "twitch", bonefish: "slow-roll", tarpon: "twitch", marlin: "slow-roll",
+  gator: "float", shark: "bottom", nessie: "slow-roll",
+});
+export const favoredTechnique = (f: FishSpecies): Technique => FAVORED[f.family];
+
+/** The named structure a hot spot is. */
+export type Structure = "lily-pads" | "sunken-log" | "drop-off" | "weed-line" | "coral-head";
+export const STRUCTURE_NAME: Readonly<Record<Structure, string>> = Object.freeze({
+  "lily-pads": "lily pads", "sunken-log": "sunken log", "drop-off": "drop-off", "weed-line": "weed line", "coral-head": "coral head",
+});
+
+/** A hot spot at a fixed aim (-1..1) and distance (m) from the rod tip. */
+export interface HotSpot { readonly id: Structure; readonly name: string; readonly aim: number; readonly dist: number }
+
+const spot = (id: Structure, aim: number, dist: number): HotSpot => Object.freeze({ id, name: STRUCTURE_NAME[id], aim, dist });
+
+export const HOT_SPOTS: Readonly<Record<FishStyle, readonly HotSpot[]>> = Object.freeze({
+  florida: Object.freeze([spot("lily-pads", -0.55, 7), spot("sunken-log", 0.1, 11), spot("weed-line", 0.6, 8.5)]),
+  ozarks: Object.freeze([spot("sunken-log", -0.5, 8), spot("drop-off", 0.05, 12), spot("weed-line", 0.55, 6.5)]),
+  island: Object.freeze([spot("coral-head", -0.45, 9), spot("drop-off", 0.15, 12.5), spot("weed-line", 0.6, 7)]),
+});
+
+/** The structure each species likes (a hot spot of it doubles its bite weight); monsters like none. */
+const LIKES: Readonly<Record<string, readonly Structure[]>> = Object.freeze({
+  "largemouth-bass": ["lily-pads", "weed-line"], bluegill: ["lily-pads", "weed-line"], "redear-sunfish": ["weed-line"],
+  "black-crappie": ["sunken-log"], "channel-catfish": ["sunken-log", "drop-off"], "florida-gar": ["lily-pads"], "old-moss": ["sunken-log", "lily-pads"],
+  "smallmouth-bass": ["drop-off"], "rainbow-trout": ["drop-off", "weed-line"], "goggle-eye": ["sunken-log", "weed-line"], walleye: ["drop-off"],
+  "brown-trout": ["sunken-log"], "spring-ghost": ["drop-off"],
+  "red-snapper": ["coral-head"], parrotfish: ["coral-head"], grouper: ["coral-head", "drop-off"], "mahi-mahi": ["weed-line"],
+  bonefish: ["weed-line"], tarpon: ["drop-off"], "moon-marlin": ["drop-off"],
+});
+export const likesStructure = (f: FishSpecies, st: Structure): boolean => (LIKES[f.id] ?? []).includes(st);
+
+/** The aim's full swing either way (radians), a hot spot's reach (m) and its wait factor. */
+export const AIM_RAD = 0.55;
+export const HOT_R = 1.5;
+export const HOT_WAIT = 0.6;
+
+/** The hot spot a bobber landing at (aim, dist) is within HOT_R of, the nearest; null for none. Allocates nothing. */
+export function hotSpotAt(style: FishStyle, aim: number, dist: number): HotSpot | null {
+  const a = clampSigned(aim) * AIM_RAD;
+  const d = Number.isFinite(dist) ? dist : 0;
+  const x = Math.sin(a) * d, z = Math.cos(a) * d;
+  let best: HotSpot | null = null, bestD = HOT_R;
+  for (const h of HOT_SPOTS[style]) {
+    const b = h.aim * AIM_RAD;
+    const e = Math.hypot(Math.sin(b) * h.dist - x, Math.cos(b) * h.dist - z);
+    if (e <= bestD) { best = h; bestD = e; }
+  }
+  return best;
+}
+
+/** The hot spot to suggest for a technique: the one liked by the most species that favor it (the first on a tie). */
+export function suggestSpot(style: FishStyle, technique: Technique): HotSpot {
+  const spots = HOT_SPOTS[style];
+  let best = spots[0]!, bestN = -1;
+  for (const h of spots) {
+    let n = 0;
+    for (const f of SPECIES[style]) if (favoredTechnique(f) === technique && likesStructure(f, h.id)) n++;
+    if (n > bestN) { best = h; bestN = n; }
+  }
+  return best;
+}
+
+/** Seconds of one sweep of the power bar (up and down) while the cast is held in Advanced. */
+export const SWEEP_T = 1.4;
+/** The swept charge after `t` seconds held: 0 up to 1 at SWEEP_T / 2, back down to 0 at SWEEP_T. */
+export function sweep01(t: number): number {
+  const u = Number.isFinite(t) ? (((t / SWEEP_T) % 1) + 1) % 1 : 0;
+  return u < 0.5 ? u * 2 : 2 - u * 2;
+}
+
+/** Twitch and Bottom: a tap on the pulse (every `period` s, within `window` s) works the lure; `gain` toward 1 per
+ *  good tap; `tau` the seconds the work decays by e without one. */
+export interface Pulse { readonly period: number; readonly window: number; readonly gain: number; readonly tau: number }
+export const PULSE: Readonly<Record<"twitch" | "bottom", Pulse>> = Object.freeze({
+  twitch: Object.freeze({ period: 1.2, window: 0.18, gain: 0.55, tau: 6 }),
+  bottom: Object.freeze({ period: 3, window: 0.45, gain: 0.55, tau: 10 }),
+});
+/** Slow roll: the reel's pace (0..1, rising while held) must stay in this band. */
+export const PACE_LO = 0.4;
+export const PACE_HI = 0.75;
+const PACE_RATE = 1.4;
+/** The line creeps in this fast (m/s) at full pace, no nearer than SLOW_MIN. */
+const CREEP = 0.3;
+const SLOW_MIN = 2;
+/** Float: still water works it in about this many seconds; a tap spooks it to this share. */
+const FLOAT_TAU = 5;
+const SPOOK = 0.3;
+const OFFBEAT = 0.7;
+/** Work speeds the countdown to the bite by up to this share, and favored bites up to FAVOR_MAX. */
+const WORK_WAIT = 0.5;
+export const FAVOR_MAX = 2.5;
+/** Advanced: the bite window, the perfect strike's share of it, heavier fish and likelier rare and legendary bites. */
+export const ADV_BITE_WINDOW = 0.9;
+export const PERFECT_T = 0.35;
+export const ADV_WEIGHT = 1.15;
+export const ADV_RARE = 1.6;
+/** A head shake throws an unperfect hook when the line has been slack this long and its tension is under this. */
+export const THROW_SLACK = 1.5;
+export const THROW_TENSION = 0.2;
+/** Drag 1..5 (index drag - 1): the reel's speed, the tension's build rate and its pull. */
+const DRAG_REEL: readonly number[] = [0.72, 0.86, 1, 1.14, 1.28];
+const DRAG_RATE: readonly number[] = [0.7, 0.85, 1, 1.2, 1.4];
+const DRAG_PULL: readonly number[] = [0.88, 0.94, 1, 1.06, 1.12];
+/** Below drag 5 the line slips past SAFE_HI: m/s per unit over, and the relief rate per drag step under 5. */
+const SLIP_SPEED = 10;
+const SLIP_RELIEF = 2.2;
+/** With slipping drag the line snaps only past this tension. */
+export const SNAP_EXTREME = 1.1;
+/** A side run lasts RUN_MIN..RUN_MAX s; steering against it drains stamina x SIDE_DRAIN, with it the tension x SIDE_TENSION. */
+const RUN_MIN = 2;
+const RUN_MAX = 5;
+export const SIDE_DRAIN = 1.8;
+export const SIDE_TENSION = 1.3;
+/** Advanced: every fish tires this much a second of a run (0.4 x at rest), to MONSTER_STAMINA_MIN. */
+const STAMINA_DRAIN = 0.02;
+
+/** What a bite is weighed with in Advanced (pickSpecies). */
+export interface BiteBoost { readonly technique: Technique; readonly work: number; readonly hot: Structure | null }
+
+const rollRun = (rand: Rand): number => {
+  const side = rand() < 0.5 ? -1 : 1;
+  return side * (0.45 + 0.55 * clamp01(rand()));
+};
 
 // ------------------------------------------------------------------------------------------------ the tackle
 
@@ -186,8 +357,12 @@ export function lostLure(loss: FishLoss | null): boolean {
 // ------------------------------------------------------------------------------------------------ the state
 
 export type FishPhase = "idle" | "waiting" | "nibble" | "bite" | "hooked" | "landed" | "lost";
-export type FishLoss = "missed" | "snap" | "slack" | "cut" | "taken";
-export type FishEvent = "cast" | "reel-in" | "nibble" | "bite" | "early" | "hook" | "missed" | "burst" | "warn" | "near" | "snap" | "slack" | "cut" | "taken" | "land" | "overpowered";
+/** KG16: "thrown" (Advanced: a head shake threw the hook) costs no lure. */
+export type FishLoss = "missed" | "snap" | "slack" | "cut" | "taken" | "thrown";
+/** KG16 (Advanced only): "tap" a good twitch or lift, "offbeat" a tap off the pulse, "spook" a tap on a float, "perfect"
+ *  with "hook" for a perfect strike, "slip" the drag starting to give line, "thrown" the hook thrown. */
+export type FishEvent = "cast" | "reel-in" | "nibble" | "bite" | "early" | "hook" | "missed" | "burst" | "warn" | "near" | "snap" | "slack" | "cut" | "taken" | "land" | "overpowered"
+  | "tap" | "offbeat" | "spook" | "perfect" | "slip" | "thrown";
 export type PredatorPhase = "warn" | "near" | "leave" | "strike";
 
 export interface PredatorState { readonly kind: PredatorKind; readonly phase: PredatorPhase; readonly t: number }
@@ -226,15 +401,46 @@ export interface FishState {
   readonly tackle: FishTackle;
   /** Seconds after the bite the strike still hooks (BITE_WINDOW x the lure's biteWindowK). */
   readonly biteWindow: number;
+  /** KG16: the prefs of the last cast (DEFAULT_FISH_PREFS until a cast carries some); every field below stays at its
+   *  newFishing value in Easy. */
+  readonly mode: FishMode;
+  readonly technique: Technique;
+  readonly drag: FishDrag;
+  /** The cast's aim (-1 left .. 1 right) and the hot spot it landed near. */
+  readonly aim: number;
+  readonly hot: HotSpot | null;
+  /** How well the lure is worked, 0..1; seconds since the cast (the pulse's clock); the last pulse tapped (0: none). */
+  readonly work: number;
+  readonly workT: number;
+  readonly beat: number;
+  /** Slow roll: the reel's pace 0..1. */
+  readonly pace: number;
+  /** The strike was perfect: the fish cannot throw the hook. */
+  readonly perfect: boolean;
+  /** The hooked fish's side run (-1 left .. 1 right) and the seconds until it changes. */
+  readonly run: number;
+  readonly runLeft: number;
+  /** The drag is giving line. */
+  readonly slipping: boolean;
   /** What happened in the call that made this state. */
   readonly ev: readonly FishEvent[];
 }
 
-export function newFishing(style: FishStyle): FishState {
+export function newFishing(style: FishStyle, prefs: FishPrefs = DEFAULT_FISH_PREFS): FishState {
   return {
     style, phase: "idle", t: 0, charge: 0, cast: 0, wait: 0, nibbleAt: null, species: null, lb: 0, dist: 0, tension: 0, over: 0, slack: 0,
-    burst: false, left: 0, fightT: 0, stamina: 1, predatorAt: null, predator: null, loss: null, tackle: BARE, biteWindow: BITE_WINDOW, ev: [],
+    burst: false, left: 0, fightT: 0, stamina: 1, predatorAt: null, predator: null, loss: null, tackle: BARE, biteWindow: BITE_WINDOW,
+    mode: prefs.mode, technique: prefs.technique, drag: prefs.drag, aim: 0, hot: null, work: 0, workT: 0, beat: 0, pace: 0, perfect: false,
+    run: 0, runLeft: 0, slipping: false, ev: [],
   };
+}
+
+const prefsOf = (s: FishState): FishPrefs => ({ v: 1, mode: s.mode, technique: s.technique, drag: s.drag });
+
+/** New prefs from the HUD: the mode and technique change only while the line is in; the drag any time. */
+export function applyPrefs(s: FishState, p: FishPrefs): FishState {
+  if (canCast(s)) return p.mode === s.mode && p.technique === s.technique && p.drag === s.drag ? quiet(s) : { ...s, mode: p.mode, technique: p.technique, drag: p.drag, ev: [] };
+  return p.drag === s.drag ? quiet(s) : { ...s, drag: p.drag, ev: [] };
 }
 
 const quiet = (s: FishState): FishState => (s.ev.length ? { ...s, ev: [] } : s);
@@ -247,34 +453,64 @@ export const castDistance = (charge: number): number => CAST_MIN + clamp01(charg
 
 /**
  * Cast from the idle rod (or after a catch or a loss). `dusk`: the fish bite sooner; `night`: a glow finish shortens
- * the wait; `tackle`: the lure and rod for this cast (default: the last cast's, BARE at first).
+ * the wait; `tackle`: the lure and rod for this cast (default: the last cast's, BARE at first). KG16: `prefs` (default:
+ * the last cast's) and, in Advanced, `aim` (-1..1): landing near a hot spot shortens the wait (HOT_WAIT).
  */
-export function cast(s: FishState, charge: number, rand: Rand, o: { dusk?: boolean; night?: boolean; tackle?: FishTackle } = {}): FishState {
+export function cast(s: FishState, charge: number, rand: Rand, o: { dusk?: boolean; night?: boolean; tackle?: FishTackle; prefs?: FishPrefs; aim?: number } = {}): FishState {
   if (!canCast(s)) return quiet(s);
   const tackle = o.tackle ?? s.tackle;
+  const prefs = o.prefs ?? prefsOf(s);
+  const adv = prefs.mode === "advanced";
   const c = clamp01(charge);
-  const wait = (o.dusk ? 2 + rand() * 6 : WAIT_MIN + rand() * (WAIT_MAX - WAIT_MIN)) * mul(tackle.mods.waitK) * (tackle.mods.glow && o.night ? GLOW_NIGHT : 1);
-  const nibbleAt = rand() < NIBBLE_CHANCE ? Math.max(1.2, wait * (0.25 + rand() * 0.45)) : null;
   const d = Math.min(LINE_MAX - 2, castDistance(c) * mul(tackle.rod.castK));
+  const aim = adv ? clampSigned(o.aim ?? 0) : 0;
+  const hot = adv ? hotSpotAt(s.style, aim, d) : null;
+  let wait = (o.dusk ? 2 + rand() * 6 : WAIT_MIN + rand() * (WAIT_MAX - WAIT_MIN)) * mul(tackle.mods.waitK) * (tackle.mods.glow && o.night ? GLOW_NIGHT : 1);
+  if (hot) wait *= HOT_WAIT;
+  const nibbleAt = rand() < NIBBLE_CHANCE ? Math.max(1.2, wait * (0.25 + rand() * 0.45)) : null;
   // a leaving predator plays out under the new cast
   const p = s.predator && (s.predator.phase === "leave" || s.predator.phase === "strike") ? s.predator : null;
   return {
-    ...newFishing(s.style), phase: "waiting", charge: c, cast: d, dist: d, wait, nibbleAt: nibbleAt !== null && nibbleAt < wait ? nibbleAt : null, predator: p,
-    tackle, biteWindow: BITE_WINDOW * mul(tackle.mods.biteWindowK), ev: ["cast"],
+    ...newFishing(s.style, prefs), phase: "waiting", charge: c, cast: d, dist: d, wait, nibbleAt: nibbleAt !== null && nibbleAt < wait ? nibbleAt : null, predator: p,
+    tackle, biteWindow: (adv ? ADV_BITE_WINDOW : BITE_WINDOW) * mul(tackle.mods.biteWindowK), aim, hot, ev: ["cast"],
   };
 }
 
 /** Reel the bobber back in before anything bites. */
 export function reelIn(s: FishState): FishState {
   if (!isOut(s)) return quiet(s);
-  return { ...newFishing(s.style), predator: s.predator, tackle: s.tackle, ev: ["reel-in"] };
+  return { ...newFishing(s.style, prefsOf(s)), predator: s.predator, tackle: s.tackle, ev: ["reel-in"] };
+}
+
+/**
+ * KG16, Advanced, while the bobber is out: a tap of the lure. Twitch and Bottom: on the pulse (PULSE) the work rises,
+ * off it the work falls; Float: the tap spooks the fish (the work falls and the wait grows, like an early strike);
+ * Slow roll is worked with the reel (step's `reeling`), so a tap does nothing. Easy: nothing.
+ */
+export function tap(s: FishState, rand: Rand): FishState {
+  if (s.mode !== "advanced" || !(s.phase === "waiting" || s.phase === "nibble")) return quiet(s);
+  if (s.technique === "slow-roll") return quiet(s);
+  if (s.technique === "float") return { ...s, phase: "waiting", t: 0, wait: s.wait + 1 + rand(), nibbleAt: null, work: s.work * SPOOK, ev: ["spook"] };
+  const p = PULSE[s.technique];
+  if (onBeat(s)) return { ...s, work: s.work + (1 - s.work) * p.gain, beat: Math.round(s.workT / p.period), ev: ["tap"] };
+  return { ...s, work: s.work * OFFBEAT, ev: ["offbeat"] };
+}
+
+/** KG16: the pulse is on now (Twitch and Bottom, Advanced, bobber out): a tap now is good. */
+export function onBeat(s: FishState): boolean {
+  if (s.mode !== "advanced" || (s.technique !== "twitch" && s.technique !== "bottom")) return false;
+  const p = PULSE[s.technique];
+  const idx = Math.round(s.workT / p.period);
+  return idx >= 1 && idx !== s.beat && Math.abs(s.workT - idx * p.period) <= p.window;
 }
 
 /**
  * A species for a bite: by rarity weight (a far cast makes rare and legendary fish likelier), x the lure's affinity,
  * rare and legendary x (1 + rareBias). With the Leviathan lure a first roll under MONSTER_CHANCE is a monster.
+ * KG16 `adv` (Advanced): rare and legendary x ADV_RARE, the technique's favored species x up to FAVOR_MAX by the work,
+ * the species that like the hot spot's structure x2.
  */
-export function pickSpecies(style: FishStyle, rand: Rand, charge = 0.5, tackle: FishTackle = BARE): FishSpecies {
+export function pickSpecies(style: FishStyle, rand: Rand, charge = 0.5, tackle: FishTackle = BARE, adv?: BiteBoost): FishSpecies {
   if (tackle.lure === "leviathan") {
     const roll = clamp01(rand());
     const monsters = MONSTERS[style];
@@ -287,7 +523,13 @@ export function pickSpecies(style: FishStyle, rand: Rand, charge = 0.5, tackle: 
   for (const f of list) per[f.rarity]++;
   const w = (f: FishSpecies): number => {
     const k = f.rarity === "legendary" ? (0.5 + c) * rareK : f.rarity === "rare" ? (0.75 + 0.5 * c) * rareK : 1;
-    return (RARITY_W[f.rarity] * k * lureAffinity(tackle.lure, f.id)) / Math.max(1, per[f.rarity]);
+    let b = (RARITY_W[f.rarity] * k * lureAffinity(tackle.lure, f.id)) / Math.max(1, per[f.rarity]);
+    if (adv) {
+      if (f.rarity === "rare" || f.rarity === "legendary") b *= ADV_RARE;
+      if (favoredTechnique(f) === adv.technique) b *= 1 + (FAVOR_MAX - 1) * clamp01(adv.work);
+      if (adv.hot && likesStructure(f, adv.hot)) b *= 2;
+    }
+    return b;
   };
   let total = 0;
   for (const f of list) total += w(f);
@@ -316,21 +558,45 @@ const burstLen = (f: FishSpecies, rand: Rand): number => 0.6 + rand() * 0.8 + f.
 /** A monster rests half as long. */
 const restLen = (f: FishSpecies, rand: Rand): number => (1 + rand() * 1.6) * (1.3 - 0.5 * f.fight) * (f.monster ? 0.5 : 1);
 
-/** Hook a fish (the strike landed in the window). The fish runs first; a monster never draws a predator. */
+/** KG16: the species for this state's bite (pickSpecies with the cast's charge and tackle, and in Advanced its boost). */
+export function pickFor(s: FishState, rand: Rand): FishSpecies {
+  if (s.mode !== "advanced") return pickSpecies(s.style, rand, s.charge, s.tackle);
+  return pickSpecies(s.style, rand, s.charge, s.tackle, { technique: s.technique, work: s.work, hot: s.hot?.id ?? null });
+}
+
+/** KG16: the weight for this state's catch (weighFish with the lure's size bias; Advanced x ADV_WEIGHT, to 0.1 lb). */
+export function weighFor(s: FishState, f: FishSpecies, rand: Rand): number {
+  const lb = weighFish(f, rand, s.tackle.mods.sizeBias);
+  return s.mode === "advanced" ? Math.round(lb * ADV_WEIGHT * 10) / 10 : lb;
+}
+
+/**
+ * Hook a fish (the strike landed in the window). The fish runs first; a monster never draws a predator. KG16, Advanced:
+ * a strike in the bite's first PERFECT_T seconds is perfect (a "perfect" event), the fish starts from where the bobber
+ * crept to, and it picks its first side run.
+ */
 export function hook(s: FishState, f: FishSpecies, lb: number, rand: Rand): FishState {
   const predatorAt = !f.monster && rand() < predatorChance(f, lb) ? 2.5 + rand() * 5 : null;
   const ev: FishEvent[] = f.monster && lb > s.tackle.rod.maxLb ? ["hook", "overpowered"] : ["hook"];
+  const left = burstLen(f, rand);
+  const adv = s.mode === "advanced";
+  const perfect = adv && s.phase === "bite" && s.t < PERFECT_T;
+  if (perfect) ev.push("perfect");
+  const run = adv ? rollRun(rand) : 0;
+  const runLeft = adv ? RUN_MIN + rand() * (RUN_MAX - RUN_MIN) : 0;
+  const from = s.cast > 0 ? s.cast : castDistance(s.charge);
   return {
-    ...s, phase: "hooked", t: 0, wait: 0, nibbleAt: null, species: f, lb, dist: s.cast > 0 ? s.cast : castDistance(s.charge),
-    tension: 0.35, over: 0, slack: 0, burst: true, left: burstLen(f, rand), fightT: 0, stamina: 1, predatorAt, predator: null, loss: null, ev,
+    ...s, phase: "hooked", t: 0, wait: 0, nibbleAt: null, species: f, lb, dist: adv && s.dist > 0 ? s.dist : from,
+    tension: 0.35, over: 0, slack: 0, burst: true, left, fightT: 0, stamina: 1, predatorAt, predator: null, loss: null,
+    perfect, run, runLeft, slipping: false, ev,
   };
 }
 
 /** The strike (a click or Space): hooks the fish during the bite; too early and the fish gets shy (a longer wait). */
 export function strike(s: FishState, rand: Rand): FishState {
   if (s.phase === "bite") {
-    const f = pickSpecies(s.style, rand, s.charge, s.tackle);
-    return hook(s, f, weighFish(f, rand, s.tackle.mods.sizeBias), rand);
+    const f = pickFor(s, rand);
+    return hook(s, f, weighFor(s, f, rand), rand);
   }
   if (s.phase === "waiting" || s.phase === "nibble") return { ...s, phase: "waiting", t: 0, wait: s.wait + 1.5 + rand() * 1.5, nibbleAt: null, ev: ["early"] };
   return quiet(s);
@@ -344,20 +610,35 @@ export function cut(s: FishState): FishState {
 
 const leave = (p: PredatorState | null): PredatorState | null => (p ? { ...p, phase: "leave", t: 0 } : null);
 
-/** Advance the trip by dt seconds (clamped to 0.25). `reeling`: the reel is held. */
-export function step(s: FishState, dt: number, reeling: boolean, rand: Rand = Math.random): FishState {
+/**
+ * Advance the trip by dt seconds (clamped to 0.25). `reeling`: the reel is held. KG16, Advanced: while the bobber is
+ * out the lure is worked (Slow roll by `reeling`), and during the fight `steer` (-1 left .. 1 right, the rod's pull)
+ * meets the fish's side run. Easy ignores `steer` and the reel while waiting.
+ */
+export function step(s: FishState, dt: number, reeling: boolean, rand: Rand = Math.random, steer = 0): FishState {
   const h = Math.min(Math.max(Number.isFinite(dt) ? dt : 0, 0), 0.25);
   const aged = s.predator ? { ...s.predator, t: s.predator.t + h } : null;
   switch (s.phase) {
     case "waiting":
     case "nibble": {
       const ev: FishEvent[] = [];
-      const wait = s.wait - h;
+      let { work, workT, pace, dist } = s;
+      let wait = s.wait - h;
+      if (s.mode === "advanced") {
+        workT += h;
+        if (s.technique === "float") work += (1 - work) * (1 - Math.exp(-h / FLOAT_TAU));
+        else if (s.technique === "slow-roll") {
+          pace += ((reeling ? 1 : 0) - pace) * (1 - Math.exp(-PACE_RATE * h));
+          work = pace >= PACE_LO && pace <= PACE_HI ? work + (1 - work) * (1 - Math.exp(-h / 3)) : work * Math.exp(-h / 2.5);
+          dist = Math.max(Math.min(SLOW_MIN, dist), dist - pace * CREEP * h);
+        } else work *= Math.exp(-h / PULSE[s.technique].tau);
+        wait = s.wait - h * (1 + WORK_WAIT * work);
+      }
       let phase: FishPhase = s.phase, t = s.t + h, nibbleAt = s.nibbleAt;
       if (phase === "nibble" && t >= NIBBLE_T) { phase = "waiting"; t = 0; }
       if (nibbleAt !== null && wait <= nibbleAt) { phase = "nibble"; t = 0; nibbleAt = null; ev.push("nibble"); }
-      if (wait <= 0) { ev.push("bite"); return { ...s, phase: "bite", t: 0, wait: 0, nibbleAt: null, predator: afterAnim(aged), ev }; }
-      return { ...s, phase, t, wait, nibbleAt, predator: afterAnim(aged), ev };
+      if (wait <= 0) { ev.push("bite"); return { ...s, phase: "bite", t: 0, wait: 0, nibbleAt: null, predator: afterAnim(aged), work, workT, pace, dist, ev }; }
+      return { ...s, phase, t, wait, nibbleAt, predator: afterAnim(aged), work, workT, pace, dist, ev };
     }
     case "bite": {
       const t = s.t + h;
@@ -365,7 +646,7 @@ export function step(s: FishState, dt: number, reeling: boolean, rand: Rand = Ma
       return { ...s, t, predator: afterAnim(aged), ev: [] };
     }
     case "hooked":
-      return fight(s, h, reeling, rand, aged);
+      return fight(s, h, reeling, rand, aged, steer);
     default:
       return { ...s, t: s.t + h, predator: afterAnim(aged), ev: [] };
   }
@@ -376,37 +657,65 @@ function afterAnim(p: PredatorState | null): PredatorState | null {
   return p && (p.phase === "leave" || p.phase === "strike") && p.t > PRED_AFTER ? null : p;
 }
 
-function fight(s: FishState, h: number, reeling: boolean, rand: Rand, aged: PredatorState | null): FishState {
+function fight(s: FishState, h: number, reeling: boolean, rand: Rand, aged: PredatorState | null, steer: number): FishState {
   const f = s.species;
   if (!f) return { ...s, phase: "lost", t: 0, loss: "slack", ev: ["slack"] };
   const ev: FishEvent[] = [];
-  let { dist, tension, over, slack, burst, left, predatorAt, stamina } = s;
+  let { dist, tension, over, slack, burst, left, predatorAt, stamina, run, runLeft } = s;
   let pred = aged;
   const fightT = s.fightT + h;
   const { rod, mods } = s.tackle;
   const overpowered = !!f.monster && s.lb > rod.maxLb;
+  const adv = s.mode === "advanced";
+  /** A run began this step: the fish shakes its head. */
+  let shake = false;
   left -= h;
   if (left <= 0) {
     burst = !burst;
     left = burst ? burstLen(f, rand) : restLen(f, rand);
     if (burst) {
       ev.push("burst");
+      shake = true;
       // a monster on a rod strong enough for it tires a little with every run; on a weaker rod it never does
       if (f.monster && !overpowered) stamina = Math.max(MONSTER_STAMINA_MIN, stamina * MONSTER_TIRE);
     }
   }
+  // KG16, Advanced: the fish runs to one side; steering against the run tires it faster (every fish tires here),
+  // steering with it pulls the line tighter
+  let withRun = false;
+  if (adv) {
+    runLeft -= h;
+    if (runLeft <= 0) {
+      run = rollRun(rand);
+      runLeft = RUN_MIN + rand() * (RUN_MAX - RUN_MIN);
+    }
+    const side = clampSigned(steer) * run;
+    withRun = side > 0.1;
+    if (!overpowered) stamina = Math.max(MONSTER_STAMINA_MIN, stamina - STAMINA_DRAIN * h * (burst ? 1 : 0.4) * (side < -0.1 ? SIDE_DRAIN : 1));
+  }
   // the burst's pull on the line and the fish's swim (m/s) grow with its fight; a monster too heavy for the rod pulls
   // much harder (a normal fish never does, so the starter rod lands them all); a monster also swims 1.3x, and both
-  // fade with its stamina (always 1 for a normal fish)
+  // fade with its stamina (always 1 for a normal fish in Easy)
   const pull = (0.5 + 0.5 * f.fight) * stamina + (overpowered ? OVER_PULL_MONSTER : 0);
   const swim = (0.4 + 0.9 * f.fight) * (f.monster ? 1.3 : 1) * stamina;
-  const reel = REEL_SPEED * mul(rod.reelK);
+  const di = s.drag - 1;
+  const reel = adv ? REEL_SPEED * mul(rod.reelK) * DRAG_REEL[di]! : REEL_SPEED * mul(rod.reelK);
   // reeling against a burst climbs past the top; letting go hands line to the drag and the tension settles mid-band
-  const target = reeling ? (burst ? 0.42 + pull : 0.42) : (burst ? 0.2 + 0.4 * pull : 0);
-  tension += (target - tension) * (1 - Math.exp(-TENSION_RATE * mul(rod.tensionK) * h));
+  let target = reeling ? (burst ? 0.42 + pull : 0.42) : (burst ? 0.2 + 0.4 * pull : 0);
+  if (adv) target *= DRAG_PULL[di]! * (withRun ? SIDE_TENSION : 1);
+  const rate = adv ? TENSION_RATE * mul(rod.tensionK) * DRAG_RATE[di]! : TENSION_RATE * mul(rod.tensionK);
+  tension += (target - tension) * (1 - Math.exp(-rate * h));
   dist += (reeling ? (burst ? swim * 0.5 - reel * 0.35 : -reel) : (burst ? swim : 0.15)) * h;
+  // KG16, Advanced: under drag 5 the drag gives line past the safe band (the fish gains distance, the tension eases)
+  const slipping = adv && s.drag < 5 && tension > SAFE_HI;
+  if (slipping) {
+    const ex = tension - SAFE_HI;
+    dist += ex * SLIP_SPEED * h;
+    tension -= ex * (1 - Math.exp(-(5 - s.drag) * SLIP_RELIEF * h));
+    if (!s.slipping) ev.push("slip");
+  }
   dist = Math.max(0, dist);
-  over = tension >= 1 ? over + h : 0;
+  over = tension >= (adv && s.drag < 5 ? SNAP_EXTREME : 1) ? over + h : 0;
   slack = reeling ? 0 : slack + h;
 
   if (!pred && predatorAt !== null && fightT >= predatorAt) {
@@ -418,7 +727,7 @@ function fight(s: FishState, h: number, reeling: boolean, rand: Rand, aged: Pred
     ev.push("near");
   }
 
-  const base = { ...s, dist, tension: Math.min(1.25, tension), over, slack, burst, left, fightT, predatorAt, stamina };
+  const base = { ...s, dist, tension: Math.min(1.25, tension), over, slack, burst, left, fightT, predatorAt, stamina, run, runLeft, slipping };
   if (dist <= LAND_AT) {
     ev.push("land");
     return { ...base, phase: "landed", t: 0, dist: 0, tension: 0, burst: false, predator: leave(pred), ev };
@@ -431,6 +740,11 @@ function fight(s: FishState, h: number, reeling: boolean, rand: Rand, aged: Pred
     ev.push("snap");
     return { ...base, phase: "lost", t: 0, loss: "snap", tension: 0, burst: false, predator: leave(pred), ev };
   }
+  // KG16, Advanced: a head shake on a slack line throws a hook that was not set perfectly
+  if (adv && shake && !s.perfect && slack >= THROW_SLACK && tension < THROW_TENSION) {
+    ev.push("thrown");
+    return { ...base, phase: "lost", t: 0, loss: "thrown", tension: 0, burst: false, slipping: false, predator: leave(pred), ev };
+  }
   if (slack >= SLACK_MAX) {
     ev.push("slack");
     return { ...base, phase: "lost", t: 0, loss: "slack", tension: 0, burst: false, predator: leave(pred), ev };
@@ -442,7 +756,22 @@ function fight(s: FishState, h: number, reeling: boolean, rand: Rand, aged: Pred
 
 export interface CatchEntry { readonly count: number; readonly best: number; readonly first: number }
 export type CatchLog = Readonly<Record<string, CatchEntry>>;
-export interface FishCatch { readonly species: string; readonly lb: number }
+/** A landed fish. KG16: `mode`, and in Advanced the `technique` and a `perfect` strike (the log ignores them). */
+export interface FishCatch {
+  readonly species: string;
+  readonly lb: number;
+  readonly mode?: FishMode;
+  readonly technique?: Technique;
+  readonly perfect?: boolean;
+}
+
+/** KG16: the catch a landed state holds (null before a landing). */
+export function catchOf(s: FishState): FishCatch | null {
+  if (s.phase !== "landed" || !s.species) return null;
+  return s.mode === "advanced"
+    ? { species: s.species.id, lb: s.lb, mode: "advanced", technique: s.technique, perfect: s.perfect }
+    : { species: s.species.id, lb: s.lb, mode: "easy" };
+}
 
 /** The heaviest catch a log keeps (the monsters included). */
 const MAX_LB = 10000;

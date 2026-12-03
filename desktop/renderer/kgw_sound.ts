@@ -73,7 +73,7 @@ export function playChime(): void {
 let noiseBuf: AudioBuffer | null = null;
 
 /** A filtered white-noise burst: the filter sweeps f0 to f1, the level rises in `attack` and falls away by `dur`. */
-function noise(a: { ctx: AudioContext; out: GainNode }, at: number, dur: number, o: { type: BiquadFilterType; f0: number; f1?: number; q?: number; level: number; attack?: number }): void {
+export function noise(a: { ctx: AudioContext; out: GainNode }, at: number, dur: number, o: { type: BiquadFilterType; f0: number; f1?: number; q?: number; level: number; attack?: number }): void {
   if (!noiseBuf || noiseBuf.sampleRate !== a.ctx.sampleRate) {
     noiseBuf = a.ctx.createBuffer(1, a.ctx.sampleRate, a.ctx.sampleRate);
     const d = noiseBuf.getChannelData(0);
@@ -98,7 +98,7 @@ function noise(a: { ctx: AudioContext; out: GainNode }, at: number, dur: number,
 }
 
 /** A pitched tone that glides from f0 to f1 over `dur` (a plop's drop, a chirp, a snap's twang). */
-function glide(a: { ctx: AudioContext; out: GainNode }, at: number, type: OscillatorType, f0: number, f1: number, dur: number, level: number): void {
+export function glide(a: { ctx: AudioContext; out: GainNode }, at: number, type: OscillatorType, f0: number, f1: number, dur: number, level: number): void {
   const o = a.ctx.createOscillator();
   const g = a.ctx.createGain();
   o.type = type;

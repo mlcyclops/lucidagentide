@@ -33,7 +33,13 @@ export type PointsEvent =
   | { kind: "note" } | { kind: "secret" }
   | { kind: "treasure"; rarity: KgwRarity } | { kind: "cache" } | { kind: "crown"; tree: string }
   | { kind: "groom-done" } | { kind: "groom-accepted"; count: number }
-  | { kind: "harmonica"; acc: number; first: boolean };
+  | { kind: "harmonica"; acc: number; first: boolean }
+  // P-WORLDS.KG16 (ADR-0721): a meal off the spit (by how well it was cooked), a find inside it, an animal bagged
+  | { kind: "cook"; grade: "raw" | "rare" | "done" | "perfect" | "charred" }
+  | { kind: "find"; rarity: KgwRarity }
+  | { kind: "hunt"; rarity: KgwRarity; first: boolean }
+  // an Advanced fishing catch's bonus over its catch points (a perfect hook set adds to it)
+  | { kind: "catch-pro"; rarity: KgwRarity; perfect: boolean };
 export type TierId = "deckhand" | "angler" | "guide" | "captain" | "legend" | "leviathan-master";
 export type PerkId = "pack-plus-one" | "bite-sense" | "climb-sense" | "deep-groom" | "leviathan-pair";
 export type TierReward = { kind: "lure"; design: LureDesign; count: number } | { kind: "rod"; design: RodDesign };
@@ -128,6 +134,19 @@ export function pointsFor(e: PointsEvent): { pts: number; label: string } {
     case "harmonica": {
       if (e.first === true) return { pts: 40, label: "Mastered a song" };
       return Number.isFinite(e.acc) && e.acc >= 0.9 ? { pts: 10, label: "Played a song well" } : { pts: 0, label: "" };
+    }
+    case "cook": {
+      const pts = e.grade === "perfect" ? 15 : e.grade === "done" ? 8 : e.grade === "charred" || e.grade === "rare" ? 3 : 0;
+      return { pts, label: e.grade === "perfect" ? "A perfect roast" : pts ? "A meal by the fire" : "" };
+    }
+    case "find": return { pts: TREASURE_PTS[e.rarity] ?? 0, label: `${RARITY_LABEL[e.rarity] ?? "A"} find in a meal` };
+    case "hunt": {
+      const base = CATCH_PTS[e.rarity] ?? 0;
+      return e.first ? { pts: base + 10, label: "A new animal bagged" } : { pts: base, label: "An animal bagged" };
+    }
+    case "catch-pro": {
+      const half = Math.round((CATCH_PTS[e.rarity] ?? 0) / 2);
+      return { pts: half + (e.perfect ? 5 : 0), label: e.perfect ? "Advanced catch, a perfect hook set" : "Advanced catch" };
     }
     default: return { pts: 0, label: "" };
   }

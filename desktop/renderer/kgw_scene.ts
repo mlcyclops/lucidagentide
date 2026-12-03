@@ -89,11 +89,14 @@ import { createFishingGfx, type KgwFishingGfx } from "./kgw_fishing_gfx.ts";
 import { createIsland, type KgwIsland } from "./kgw_island.ts"; // P-WORLDS.KG6 (ADR-0712)
 import { buildPalms, type KgwPalms } from "./kgw_palms.ts";
 import { createFollowCam, type FollowLimits } from "./kgw_follow_cam.ts"; // P-WORLDS.KG15
+import type { HuntArea, HuntView, SpitView } from "./kgw_camp_types.ts"; // P-WORLDS.KG16 (ADR-0721)
+import { createSpit, type KgwSpit } from "./kgw_spit.ts";
+import { createHuntGfx, type KgwHuntGfx } from "./kgw_hunt_gfx.ts";
 import type { WorldFigure, WorldKit } from "./viz_world_api.ts";
 import type { MiniActivity } from "./viz_mini_look.ts";
 
 /** P-WORLDS.KG7: the Grove's spots outside the cabin. */
-export type KgwOutdoorSpot = "fire" | "fish";
+export type KgwOutdoorSpot = "fire" | "fish" | "hunt";
 /** P-WORLDS.KG12: the cameras around the harmonica player (faceCam). */
 export type KgwHarpCam = "face" | "fire" | "orbit";
 
@@ -233,11 +236,47 @@ export interface KgwSceneHandle {
   /** "face": a close-up of the face and the harmonica from in front, slightly below eye level; "fire": back to the
    *  fire seat's view; "orbit": a slow wide sweep around the fire (6 m out, 2.5 m up). Only while seated by the fire. */
   faceCam(mode: KgwHarpCam): void;
+  /** P-WORLDS.KG16 (ADR-0721): the spit over the fire pit draws this (the food, its turn and browning, the sizzle);
+   *  null takes the food off and leaves the empty spit standing. */
+  spit(v: SpitView | null): void;
+  /** While seated by the fire: frame the spit over the flames (true), or back to the fire seat's view. */
+  cookCam(on: boolean): void;
+  /** The cooked food comes off the spit into the avatar's hands at its mouth and is eaten, bite by bite, over the
+   *  seconds returned (0 when there is nothing on the spit or it is not seated by the fire). */
+  eat(): number;
+  /** The woods behind the house where the animals live. */
+  huntArea(): HuntArea;
+  /** Hunting on: the bow in the avatar's hands, the animals and arrows drawn, the left mouse button left to the hunt
+   *  HUD (the right still turns the camera); off puts it all away. */
+  hunt(on: boolean): void;
+  /** The shot through a point on the stage (client px): from the bow toward what is under the pointer (the ground, or
+   *  60 m out along the view); the hunter turns to it. Null when not hunting. */
+  huntAim(clientX: number, clientY: number): { origin: Vec3; dir: Vec3 } | null;
+  /** The hunt's animals, arrows, path and target ring this frame, and the bow's draw. */
+  huntView(v: HuntView | null): void;
+  /** Where the avatar is (the hunt's alert distance) and whether it is walking. */
+  hunter(): { x: number; z: number; moving: boolean };
+  /** A world point on the stage (client px), `on` when in front of the camera and on the canvas. */
+  project3(p: readonly [number, number, number]): { x: number; y: number; on: boolean };
+  /** P-WORLDS.KG16 (ADR-0721): the leaves to name now (Show labels), in the Grove only: in front of the camera and on
+   *  the canvas, within LABEL_FAR, each tree's crown root first then by connections and nearness, never overlapping
+   *  (estimated text boxes), at most LABEL_MAX. Client px; the array and its entries are reused every call. */
+  leafLabels(): readonly KgwLeafLabel[];
   /** Read-only, for the demo probe: screen points of leaves, eggs, the chest, the avatar, placed items. */
   probe(): KgwProbe;
   resize(): void;
   destroy(): void;
 }
+
+/** P-WORLDS.KG16: a leaf's name on screen (client px at the leaf; the label sits just above it). `root`: its tree's
+ *  crown root (the topic); `alpha` fades with distance. */
+export interface KgwLeafLabel { id: string; name: string; x: number; y: number; root: boolean; alpha: number }
+/** At most this many names at once, and none for leaves farther than LABEL_FAR (m) from the camera. */
+export const LABEL_MAX = 60, LABEL_FAR = 48;
+/** A tree's topic (its crown root) is named out to here (m): every tree from anywhere in the world. */
+const LABEL_FAR_ROOT = 140;
+/** A longer name is cut to this many characters with an ellipsis. */
+const LABEL_CHARS = 30;
 
 /** A cabin floor point on screen; `clear` when a click there walks the avatar to it. */
 export interface KgwFloorPoint { x: number; y: number; on: boolean; clear: boolean }
@@ -271,7 +310,13 @@ export interface KgwProbe {
   /** P-WORLDS.KG6: the scene was built as the island (sea, pier, palms) rather than the lake. */
   island: boolean;
   /** The fire pit's and the dock's end's screen points (Grove clicks there go outside). */
-  spots: { fire: { x: number; y: number; on: boolean }; fish: { x: number; y: number; on: boolean } };
+  spots: { fire: { x: number; y: number; on: boolean }; fish: { x: number; y: number; on: boolean }; hunt: { x: number; y: number; on: boolean } };
+  /** P-WORLDS.KG16: the spit, eating (0..1 through it, null when not eating) and the hunt (the bow held by both hands). */
+  camp: {
+    spit: ReturnType<KgwSpit["probe"]> | null;
+    eating: number | null;
+    hunt: { on: boolean; bow: boolean; draw: number; held: boolean; arms: boolean; gap: number; gfx: ReturnType<KgwHuntGfx["probe"]> | null };
+  };
   /** P-WORLDS.KG4: leaves growing in after a crafting commit now, and every leaf celebrate() was given so far. */
   sprout: { growing: number; total: number };
   /** P-WORLDS.KG5: each frame's pictures as the scene shows them (the picture on screen now for the digital frame). */
@@ -326,6 +371,18 @@ const HX_FOOT = 3.58, HZ_FOOT = 2.78;
 const DOOR_HX = 0.4;
 /** Heading in on the porch, in the doorway and this close to the front wall: through the door. */
 const DOOR_Z = PORCH.z0 + BODY_R + 0.1;
+/** P-WORLDS.KG16 (ADR-0721): a clicked walk is at a walk for its last ROUTE_WALK_M and runs fully from
+ *  ROUTE_WALK_M + ROUTE_EASE_M (3 m) of route left. */
+const ROUTE_WALK_M = 1.2, ROUTE_EASE_M = 1.8;
+/** P-WORLDS.KG16: the hunting stand behind the cabin; the woods the animals keep to (a disk behind it, only past
+ *  HUNT_BACK_Z); the seconds eating takes and its bites. */
+const HUNT_AT = { x: 2.2, z: -6.2 };
+const HUNT_AREA = { cx: 0, cz: -18, r: 13 };
+const HUNT_BACK_Z = -5.5;
+/** While hunting the camera starts this close behind the hunter (m). */
+const HUNT_CAM_D = 3.6;
+export const EAT_S = 3.6;
+const EAT_BITES = 4;
 /** The Grove's land: the grass disk buildGrass fills (the lake cut out by roamLand). */
 const GROVE = { cz: LAKE.cz * 0.4, r: 42 };
 /** The banyan trunk's fused strands stand on a ring this wide at the ground (buildGrove). */
@@ -1134,6 +1191,85 @@ void main() {
   let rodOn = false;
   const rodButt = new THREE.Vector3(), rodTip = new THREE.Vector3();
 
+  // ---- P-WORLDS.KG16 (ADR-0721): camp life. The spit over the fire pit (made on first use, rebuilt with the style),
+  // eating what came off it (held at the mouth by the KG13 hands, bitten smaller over EAT_S), the hunting stand behind
+  // the cabin (a stump, a straw target and a bow, picked as the "hunt" spot) and, while hunting, the animals, arrows
+  // and the bow in the avatar's hands (kgw_hunt_gfx, drawn only then).
+  let spit: KgwSpit | null = null;
+  const eat = { on: false, obj: null as THREE.Object3D | null, t: 0, len: 0, hh: 0, base: 1, fitIn: 0 };
+  let huntGfx: KgwHuntGfx | null = null;
+  const hunt = { on: false, yaw: 0, dir: new THREE.Vector3(0, 0, -1), draw: 0, armT: 0, armTries: 0 };
+  const huntStand = new THREE.Group();
+  huntStand.name = "kgw-hunt-stand";
+  {
+    const wood = keepM(kit.toon({ color: "#7a5233" }, false)), cut = keepM(kit.toon({ color: "#c99a62" }, false));
+    const straw = keepM(kit.toon({ color: "#d9b85c" }, false)), red = keepM(kit.toon({ color: "#c8372d" }, false));
+    const white = keepM(kit.toon({ color: "#f1eadb" }, false)), bowM = keepM(kit.toon({ color: "#5a3a22" }, false));
+    const add = (g: THREE.BufferGeometry, m: THREE.Material, x: number, y: number, z: number, rx = 0, ry = 0, rz = 0): THREE.Mesh => {
+      const mesh = new THREE.Mesh(keepG(g), m);
+      mesh.position.set(x, y, z);
+      mesh.rotation.set(rx, ry, rz);
+      kit.outline(mesh, 0.012);
+      huntStand.add(mesh);
+      return mesh;
+    };
+    add(new THREE.CylinderGeometry(0.3, 0.38, 0.46, 12), wood, 0, 0.23, 0);
+    add(new THREE.CylinderGeometry(0.29, 0.29, 0.02, 12), cut, 0, 0.465, 0);
+    // a straw bale with a painted target, a little to the side and facing the house
+    add(new THREE.BoxGeometry(0.95, 0.62, 0.5), straw, -1.35, 0.31, -0.25, 0, 0.25, 0);
+    for (const [r, m, dz] of [[0.26, white, 0.252], [0.19, red, 0.256], [0.12, white, 0.26], [0.06, red, 0.264]] as const) {
+      const disk = new THREE.Mesh(keepG(new THREE.CircleGeometry(r, 20)), m);
+      disk.position.set(-1.35 + Math.sin(0.25) * dz, 0.34, -0.25 + Math.cos(0.25) * dz);
+      disk.rotation.y = 0.25;
+      huntStand.add(disk);
+    }
+    // the bow leaning on the stump, its string, and a quiver of arrows beside it
+    const bow = add(new THREE.TorusGeometry(0.3, 0.016, 6, 16, 2.2), bowM, 0.33, 0.36, 0.2, 0, 0, Math.PI / 2 - 1.1 + 0.18);
+    bow.rotation.order = "ZYX";
+    add(new THREE.CylinderGeometry(0.003, 0.003, 0.54, 4), white, 0.29, 0.37, 0.21, 0, 0, 0.18);
+    add(new THREE.CylinderGeometry(0.07, 0.06, 0.42, 10), wood, -0.3, 0.33, 0.28, 0.12, 0, -0.1);
+    for (let k = 0; k < 4; k++) add(new THREE.CylinderGeometry(0.006, 0.006, 0.3, 4), cut, -0.31 + (k % 2) * 0.03, 0.62, 0.27 + (k > 1 ? 0.03 : 0), 0.15, 0, -0.1);
+    huntStand.traverse((x) => { x.userData.kgwOutdoor = "hunt"; });
+    huntStand.position.set(HUNT_AT.x, 0, HUNT_AT.z);
+    scene.add(huntStand);
+  }
+  /** Where the avatar stands at the hunting stand: on the woods' side of it, facing them, so the view past it is clear. */
+  function huntSpot(): { pos: Vec3; yaw: number; camera: { from: Vec3; to: Vec3 } } {
+    const [x, z] = freeSpot(HUNT_AT.x + 0.5, HUNT_AT.z - 1.3);
+    return { pos: [x, 0, z], yaw: Math.PI, camera: { from: [x + 1.2, 2.2, z + 3.4], to: [x, 1.0, z - 4] } };
+  }
+  /** The woods behind the house where the animals live (inside the Grove or the island, away from the house). */
+  function huntArea(): HuntArea {
+    const w = roamWorld();
+    return {
+      cx: HUNT_AREA.cx, cz: HUNT_AREA.cz, r: HUNT_AREA.r,
+      canStand: (x, z, r) => z < HUNT_BACK_Z && Math.hypot(x - HUNT_AT.x, z - HUNT_AT.z) > 2.5 && standable(w, x, z, r),
+    };
+  }
+  function ensureSpit(): KgwSpit {
+    if (spit) return spit;
+    spit = createSpit(kit, { tier: init.tier, style: save.style });
+    spit.group.position.copy(FIRE_AT);
+    spit.group.traverse((x) => { x.userData.kgwOutdoor = "fire"; });
+    scene.add(spit.group);
+    return spit;
+  }
+  function dropSpit(): void {
+    if (!spit) return;
+    scene.remove(spit.group);
+    spit.dispose();
+    spit = null;
+  }
+  function ensureHuntGfx(): KgwHuntGfx {
+    if (huntGfx) return huntGfx;
+    huntGfx = createHuntGfx(kit, { tier: init.tier, style: save.style });
+    huntGfx.group.visible = false;
+    huntGfx.bow.visible = false;
+    scene.add(huntGfx.group);
+    if (!huntGfx.bow.parent) scene.add(huntGfx.bow);
+    return huntGfx;
+  }
+
   let avatar: KgwFigure | null = null;
   // face: the yaw to turn to once the walk ends (a station's), else null. KG15: one walker for both modes: `y` the
   // ground it stands on (eased over a step up or down), `run` the walk-to-run blend 0..1 (Shift)
@@ -1350,6 +1486,8 @@ void main() {
       walkways.push({ minX: -0.85, maxX: 0.85, minZ: z0, maxZ: z1 + 0.26, y: 0.355 });
       for (const z of [z0 + 0.3, (z0 + z1) / 2, z1 - 0.2]) for (const x of [-0.8, 0.8]) circles.push({ x, z, r: 0.09 });
     }
+    // P-WORLDS.KG16: the hunting stand's stump and its straw target
+    circles.push({ x: HUNT_AT.x, z: HUNT_AT.z, r: 0.42 }, { x: HUNT_AT.x - 1.35, z: HUNT_AT.z - 0.25, r: 0.55 });
     // the fire pit's stone ring and benches
     for (const b of firePit.colliders) boxes.push({ minX: FIRE_AT.x + b.minX, maxX: FIRE_AT.x + b.maxX, minZ: FIRE_AT.z + b.minZ, maxZ: FIRE_AT.z + b.maxZ });
     // the trunks: a banyan's strands stand on trunkRing * 1.25 and are about 0.3 thick there, a palm's bole (the
@@ -1433,9 +1571,9 @@ void main() {
   }
   /** A click on the fire pit or the dock: walk there, then the spot's action (the owner sits or fishes). */
   function walkToSpot(spot: KgwOutdoorSpot): void {
-    if (outdoor && !climb && (spot === "fire") === atFire()) { ev.onOutdoor(spot); return; } // already there
-    const fish = fishSpot().pos;
-    const [x, z] = spot === "fire" ? fireStand() : [fish[0], fish[2]] as const;
+    if (spot !== "hunt" && outdoor && !climb && (spot === "fire") === atFire()) { ev.onOutdoor(spot); return; } // already there
+    const fish = fishSpot().pos, stand = huntSpot().pos; // KG16: the hunting stand behind the cabin
+    const [x, z] = spot === "fire" ? fireStand() : spot === "hunt" ? [stand[0], stand[2]] as const : [fish[0], fish[2]] as const;
     if (!roamNow(x, z, () => ev.onOutdoor(spot))) ev.onOutdoor(spot); // no way to walk there (the old way: straight there)
   }
   /** A click on a trunk: walk to its foot, then the climb (the owner starts it). */
@@ -2101,9 +2239,9 @@ void main() {
   };
   /** P-WORLDS.KG7: the fire pit or the dock under the ray (the Grove's two spots outside the cabin). */
   const pickOutdoor = (): KgwOutdoorSpot | null => {
-    for (const h of ray.intersectObjects([firePit.group, island ? island.group : decor], true)) {
+    for (const h of ray.intersectObjects([firePit.group, island ? island.group : decor, huntStand], true)) {
       const s = h.object.userData.kgwOutdoor;
-      if (s === "fire" || s === "fish") return s;
+      if (s === "fire" || s === "fish" || s === "hunt") return s;
     }
     return null;
   };
@@ -2133,6 +2271,7 @@ void main() {
   const onUp = (e: PointerEvent): void => {
     const d = down; down = null;
     if (!d || Math.hypot(e.clientX - d.x, e.clientY - d.y) > 5 || e.button !== 0) return; // a drag turned the camera
+    if (hunt.on) return; // P-WORLDS.KG16: while hunting the left button draws the bow (the hunt HUD)
     if (carry) {
       // resolve the spot under this very click (the hover pass runs per frame and may not have seen it yet)
       hoverAt = { x: e.clientX, y: e.clientY, dirty: true };
@@ -2198,6 +2337,7 @@ void main() {
       canvas.style.cursor = pickTagged() ? "pointer" : "default";
       return;
     }
+    if (hunt.on) { canvas.style.cursor = "none"; return; } // P-WORLDS.KG16: the hunt HUD draws the reticle
     const egg = pickEgg();
     const leaf = egg ? null : pickLeaf();
     canvas.style.cursor = egg || leaf || pickOutdoor() || (ev.onTree && pickTree() !== null) ? "pointer" : "grab";
@@ -2727,15 +2867,18 @@ void main() {
   function stepHands(dt: number): void {
     harp.held = false;
     harp.handGap = -1;
-    const rig = harp.arms, m = harpMesh;
+    // P-WORLDS.KG16: the same hands hold the food being eaten by the fire and, while hunting, the bow (the left at its
+    // grip, the right at the nock)
+    const kind = hunt.on && huntGfx?.bow.visible ? "bow" : eat.on && eat.obj ? "eat" : "harp";
+    const rig = harp.arms, m: THREE.Object3D | null = kind === "bow" ? huntGfx!.bow : kind === "eat" ? eat.obj : harpMesh;
     if (!rig || !avatar || harp.armsFor !== avatar || !m) { harp.grip = 0; propsBack(); return; }
-    if (!atFire()) { // gone from the fire: let go at once (the arms must not reach back for it)
+    if (kind !== "bow" && !atFire()) { // gone from the fire: let go at once (the arms must not reach back for it)
       if (harp.grip > 0) { cupHand(rig.l, m.position, 0); cupHand(rig.r, m.position, 0); }
       harp.grip = 0;
       propsBack();
       return;
     }
-    const want = harp.on && m.visible ? 1 : 0, was = harp.grip;
+    const want = kind !== "harp" || (harp.on && m.visible) ? 1 : 0, was = harp.grip;
     harp.grip = !motion ? want : want > was ? Math.min(want, was + dt / 0.35) : Math.max(want, was - dt / 0.35);
     if (harp.grip <= 0) {
       if (was > 0) { cupHand(rig.l, m.position, 0); cupHand(rig.r, m.position, 0); } // the wrists their own again
@@ -2744,14 +2887,20 @@ void main() {
     }
     // the hands set down what they carry (every frame: a figure may show its props again in its own update)
     for (const p of harp.props) if (p.visible) { p.visible = false; if (!harp.hidden.includes(p)) harp.hidden.push(p); }
-    // the harmonica's ends, where it is this frame (its last place while it is put away)
-    const len = HARMONICA_SIZE.x * m.scale.x, hh = HARMONICA_SIZE.y * m.scale.x;
-    handAx.set(1, 0, 0).applyQuaternion(m.quaternion);
-    handAz.set(0, 0, 1).applyQuaternion(m.quaternion); // the holes' side: toward the face
-    handA.copy(m.position).addScaledVector(handAx, 0.42 * len).addScaledVector(handAz, 0.25 * hh);
-    handB.copy(m.position).addScaledVector(handAx, -0.42 * len).addScaledVector(handAz, 0.25 * hh);
-    handA.y -= 0.25 * hh;
-    handB.y -= 0.25 * hh;
+    if (kind === "bow") {
+      huntGfx!.bowGrip(handA);
+      huntGfx!.bowNock(handB);
+    } else {
+      // the harmonica's (or the food's) ends, where it is this frame (its last place while it is put away)
+      const len = kind === "eat" ? eat.len * m.scale.x : HARMONICA_SIZE.x * m.scale.x;
+      const hh = kind === "eat" ? eat.hh * m.scale.x : HARMONICA_SIZE.y * m.scale.x;
+      handAx.set(1, 0, 0).applyQuaternion(m.quaternion);
+      handAz.set(0, 0, 1).applyQuaternion(m.quaternion); // the holes' side: toward the face
+      handA.copy(m.position).addScaledVector(handAx, 0.42 * len).addScaledVector(handAz, 0.25 * hh);
+      handB.copy(m.position).addScaledVector(handAx, -0.42 * len).addScaledVector(handAz, 0.25 * hh);
+      handA.y -= 0.25 * hh;
+      handB.y -= 0.25 * hh;
+    }
     // the figure's forward (+z) and left (+x) in the world
     avatar.group.updateMatrixWorld();
     figFwd.setFromMatrixColumn(avatar.group.matrixWorld, 2).setY(0).normalize();
@@ -2765,6 +2914,8 @@ void main() {
     const shortBy = Math.max((shL.distanceTo(swap ? handB : handA) - reachL) / reachL, (shR.distanceTo(swap ? handA : handB) - reachR) / reachR);
     if (shortBy > 0.6) {
       cupHand(rig.l, m.position, 0); cupHand(rig.r, m.position, 0);
+      // KG16: the bow out of reach for a moment (a sharp turn) lets go; the arms stay found for the next frame
+      if (kind === "bow") { harp.grip = 0; propsBack(); return; }
       harp.arms = null; harp.grip = 0;
       propsBack();
       if (harp.cam === "face") faceCamNow("face"); // now a hands-free creature: the close-up frames it whole
@@ -2774,6 +2925,82 @@ void main() {
     const gr = holdArm(rig.r, swap ? handA : handB, shR, m.position);
     harp.handGap = Math.max(gl, gr);
     harp.held = harp.grip >= 0.999;
+  }
+  /** P-WORLDS.KG13: the figure's arms, found once per avatar (for the harmonica in its seated pose; KG16: or standing,
+   *  for the bow), the shoulders under the mouth. */
+  function acquireArms(): void {
+    if (!avatar || harp.armsFor === avatar) return;
+    harp.armsFor = avatar;
+    const h = harp.standH > 0 ? harp.standH : harp.fit?.height ?? 0;
+    // a seated figure whose waist read as a neck has its "mouth" under its shoulders: look again without that
+    // limit and, with arms found, measure the face from the shoulders up
+    harp.arms = findArms(avatar.group, h, harp.fit?.mouthY);
+    harp.rigMouth = false;
+    if (!harp.arms) {
+      harp.arms = findArms(avatar.group, h);
+      harp.rigMouth = !!harp.arms; // the silhouette's "neck" was under the shoulders: the head joint finds the mouth
+    }
+    harp.props = harp.arms ? [...handProps(harp.arms.l), ...handProps(harp.arms.r)] : [];
+    if (harp.arms) { harp.atSet = false; harpMeasure(); }
+  }
+
+  // ---- P-WORLDS.KG16 (ADR-0721): eating by the fire and the bow while hunting
+  const eatQ = new THREE.Vector3();
+  /** One frame of eating: the food at the mouth (where the harmonica would be, a little lower and out), turned across
+   *  the face, a bite every EAT_S / EAT_BITES (a lean in, then shorter by a bite); gone at the end. */
+  function stepEat(dt: number): void {
+    const o = eat.obj;
+    if (!eat.on || !o) return;
+    if (!avatar || !atFire()) { eatOff(); return; }
+    eat.t += dt;
+    eat.fitIn -= dt;
+    if (eat.fitIn <= 0 || !harp.fit) { eat.fitIn = 0.5; harpMeasure(); }
+    const f = harp.fit;
+    if (!f) return;
+    harp.at.lerp(eatQ.set(f.x, f.mouthY, f.z), motion ? Math.min(1, dt * 6) : 1);
+    const p = Math.min(1, eat.t / EAT_S), steps = p * EAT_BITES;
+    const bites = Math.min(EAT_BITES, Math.floor(steps + 0.3));
+    const lean = motion ? Math.max(0, Math.sin(Math.min(1, (steps % 1) / 0.3) * Math.PI)) : 0;
+    o.scale.set(eat.base * (1 - (0.78 * bites) / EAT_BITES), eat.base, eat.base);
+    harpWorld(harp.at.x, harp.at.y - 0.25 * eat.hh * eat.base, harp.at.z + 0.5 * eat.hh * eat.base + (1 - lean) * 0.35 * f.faceW, 0, o.position);
+    o.rotation.set(0, (outdoor?.yaw ?? 0) + Math.PI + harp.yaw, 0, "YXZ");
+    o.visible = true;
+    if (avatar) { avatar.group.rotation.order = "YXZ"; avatar.group.rotation.x = 0.05 * lean; }
+    if (p >= 1) eatOff();
+  }
+  function eatOff(): void {
+    const o = eat.obj;
+    eat.on = false; eat.obj = null; eat.t = 0;
+    if (o) {
+      scene.remove(o);
+      // the spit's food frees its own geometry and material (its ink outline's material is the kit's, shared)
+      for (const c of o.children) (c.userData.dispose as (() => void) | undefined)?.();
+    }
+    if (avatar) avatar.group.rotation.x = 0;
+  }
+  const bowE = new THREE.Euler(0, 0, 0, "YXZ"), bowAt = new THREE.Vector3();
+  /** One frame of the hunt: the avatar turns to the aim while it stands (the walk keys still walk it), the bow in front
+   *  of its chest along the aim, held by the hands (stepHands), drawn by `hunt.draw`. */
+  function stepHuntPose(dt: number): void {
+    const g = huntGfx;
+    if (!hunt.on || !g || !avatar) return;
+    // the arms are looked for again (a few times, half a second apart) when the first look came mid-step
+    if (!harp.arms && hunt.armTries < 6 && (hunt.armT -= dt) <= 0) { hunt.armT = 0.5; hunt.armTries++; harp.armsFor = null; acquireArms(); }
+    if (!av.walking) av.yaw = turn(av.yaw, hunt.yaw, dt * 9);
+    const h = harp.standH > 0 ? harp.standH : 1.1, s = h / 1.1;
+    const fx = Math.sin(av.yaw), fz = Math.cos(av.yaw);
+    // the bow out in front at shoulder height, a little to the left (within the arms' reach: the KG13 hold lets go of
+    // what is farther than 1.6 arm lengths), pitched with the aim and canted a few degrees
+    const fit = harp.fit, shY = fit ? fit.shoulderY : 0.56 * h, fw = fit ? fit.faceW : 0.12 * s;
+    const out = Math.max(0.16 * s, 1.7 * fw), side = 0.45 * fw;
+    bowAt.set(av.x + fx * out + fz * side, av.y + shY + 0.25 * fw, av.z + fz * out - fx * side);
+    g.bow.position.copy(bowAt);
+    const pitch = Math.asin(Math.max(-0.6, Math.min(0.6, hunt.dir.y)));
+    bowE.set(-pitch, av.yaw, 0.12, "YXZ");
+    g.bow.quaternion.setFromEuler(bowE);
+    g.bow.scale.setScalar(0.55 * s);
+    g.setDraw(hunt.draw);
+    g.bow.visible = true;
   }
   function faceCamNow(m: KgwHarpCam): void {
     if (!avatar || !atFire()) return;
@@ -2867,7 +3094,10 @@ void main() {
       av.face = null; route.length = 0; routeAt = 0; focused = null; arrive = null;
     }
     const keyed = wantX !== 0 || wantZ !== 0;
-    av.run += ((keyed && walkRun ? 1 : 0) - av.run) * (motion ? Math.min(1, dt * 4) : 1);
+    // P-WORLDS.KG16 (ADR-0721): a clicked walk runs while more than 3 m of its route remain and slows to a walk over
+    // the last 1.2 m; the keys run only with Shift
+    const runTo = keyed ? (walkRun ? 1 : 0) : av.walking ? Math.max(0, Math.min(1, (routeLeft() - ROUTE_WALK_M) / ROUTE_EASE_M)) : 0;
+    av.run += (runTo - av.run) * (motion ? Math.min(1, dt * 4) : 1);
     let then: (() => void) | null = null;
     if (av.walking) {
       if (!keyed) { wantX = av.tx - av.x; wantZ = av.tz - av.z; }
@@ -2921,6 +3151,15 @@ void main() {
     placeAvatar();
     if (door) throughDoor(door);
     else then?.();
+  }
+  /** P-WORLDS.KG16: how much of the walk's route is left (m): to the waypoint it heads for, then the rest. */
+  function routeLeft(): number {
+    let d = Math.hypot(av.tx - av.x, av.tz - av.z), px = av.tx, pz = av.tz;
+    for (let i = routeAt; i + 1 < route.length; i += 2) {
+      d += Math.hypot(route[i]! - px, route[i + 1]! - pz);
+      px = route[i]!; pz = route[i + 1]!;
+    }
+    return d;
   }
   /** Off its feet (seated, fishing, climbing): the gait stops at once and the walk's lean comes off the group. */
   function gaitRest(): void {
@@ -3062,7 +3301,9 @@ void main() {
     }
     stepClimb(dt, anim); // P-WORLDS.KG11: before the avatar's step, which then only places it
     stepAvatar(dt);
+    stepHuntPose(dt); // P-WORLDS.KG16: the hunter turns to the aim, the bow before it
     stepHarp(dt, t); // P-WORLDS.KG12: after the avatar is placed, before the controls
+    stepEat(dt); // P-WORLDS.KG16
     if (spotsFor !== cabin) { spotsFor = cabin; spots = cabin.stations.map((s) => ({ id: s.id, x: s.stand.x, z: s.stand.z })); }
     avAt.x = av.x; avAt.z = av.z;
     const nowNear = mode === "cabin" ? nearestStation(avAt, spots) : null;
@@ -3072,6 +3313,7 @@ void main() {
     const onFeet = !!avatar && !outdoor && !climb && !harp.on && !fly.on && !(mode === "cabin" && focused);
     followHead.set(av.x, av.y + 0.78 * (harp.standH > 0 ? harp.standH : 1.2), av.z);
     follow.before(dt, followHead, mode === "cabin" ? FOLLOW_CABIN : FOLLOW_GROVE, onFeet, motion);
+    if (hunt.on && follow.on) controls.mouseButtons.LEFT = null; // P-WORLDS.KG16: the left button draws; the right turns
     if (mode === "cabin" && avatar && !fly.on && !focused && !follow.on) {
       // the camera keeps the avatar in view without taking the user's angle away (sideways into the wing too), unless
       // it frames a station
@@ -3121,6 +3363,8 @@ void main() {
       fishGfx.setRod(rodTip, rodButt);
     }
     fishGfx.update(t, dt, motion);
+    spit?.update(t, dt, motion); // P-WORLDS.KG16
+    if (huntGfx?.group.visible) huntGfx.update(t, dt, motion);
     if (firePit.lit) firePit.setCrackleVolume(Math.max(0, Math.min(1, 1.25 - camera.position.distanceTo(FIRE_AT) / 26)));
     gators?.update(t, dt, motion);
     flora.update(t, motion);
@@ -3346,6 +3590,9 @@ void main() {
     return url;
   }
 
+  /** P-WORLDS.KG16: leafLabels' reused candidates and answer. */
+  type LabelCand = KgwLeafLabel & { score: number; w: number; h: number };
+  const labelPool: LabelCand[] = [], labelOut: KgwLeafLabel[] = [], labelP = new THREE.Vector3(), aimFrom = new THREE.Vector3();
   /** stationPoint's occlusion answers, per station, with when they were taken. */
   const pointSeen = new Map<KgwStationId, { at: number; clear: boolean }>();
   const project = (p: THREE.Vector3): { x: number; y: number; on: boolean } => {
@@ -3386,6 +3633,8 @@ void main() {
         firePit = createFirePit({ tier: init.tier, style: next.style });
         placeFirePit();
         if (wasLit) firePit.light(true);
+        dropSpit(); // P-WORLDS.KG16: the spit and the animals follow the style (made again when next used)
+        if (huntGfx && !hunt.on) { scene.remove(huntGfx.group, huntGfx.bow); huntGfx.dispose(); huntGfx = null; }
         // the flora's bark, leaves and grass follow the style (Florida mossier and greener, Ozarks browner)
         const old = flora;
         flora = createFlora({ tier: init.tier, style: floraStyle(next.style), hue: next.hue });
@@ -3533,7 +3782,7 @@ void main() {
       return pointSeen.get(id)!.clear ? { x, y } : null;
     },
     frameSlots: () => cabin.frames.map((f) => ({ id: f.id, aspect: f.aspect, px: f.px })),
-    spot: (which) => (which === "fire" ? fireSeat() : fishSpot()),
+    spot: (which) => (which === "fire" ? fireSeat() : which === "hunt" ? huntSpot() : fishSpot()),
     fire(on) { firePit.light(on); },
     fireLit: () => firePit.lit,
     fishGfx: () => fishGfx,
@@ -3591,20 +3840,7 @@ void main() {
       harp.fitIn = 0.5;
       harpMeasure();
       ensureHarpMesh();
-      if (harp.armsFor !== avatar) { // P-WORLDS.KG13: once per avatar, in its seated pose, the shoulders under the mouth
-        harp.armsFor = avatar;
-        const h = harp.standH > 0 ? harp.standH : harp.fit?.height ?? 0;
-        // a seated figure whose waist read as a neck has its "mouth" under its shoulders: look again without that
-        // limit and, with arms found, measure the face from the shoulders up
-        harp.arms = findArms(avatar.group, h, harp.fit?.mouthY);
-        harp.rigMouth = false;
-        if (!harp.arms) {
-          harp.arms = findArms(avatar.group, h);
-          harp.rigMouth = !!harp.arms; // the silhouette's "neck" was under the shoulders: the head joint finds the mouth
-        }
-        harp.props = harp.arms ? [...handProps(harp.arms.l), ...handProps(harp.arms.r)] : [];
-        if (harp.arms) { harp.atSet = false; harpMeasure(); }
-      }
+      acquireArms();
     },
     harpNote(n, breath01) {
       if (!harp.on) return;
@@ -3632,6 +3868,149 @@ void main() {
       camera.position.set(pos[0], pos[1], pos[2]);
       controls.target.set(target[0], target[1], target[2]);
       controls.update();
+    },
+    spit(v) {
+      if (!v && !spit) return;
+      ensureSpit().set(v);
+    },
+    cookCam(on) {
+      if (!avatar || !atFire()) return;
+      harp.cam = null;
+      if (!on) { faceCamNow("fire"); harp.cam = null; return; }
+      // from across the fire, facing the cook: the spit and its food in front, the avatar seated behind the flames
+      const s = fireSeat(), w = v3(s.pos), back = w.clone().sub(FIRE_AT).setY(0).normalize(), side = new THREE.Vector3(back.z, 0, -back.x);
+      const from = FIRE_AT.clone().addScaledVector(back, -2.2).addScaledVector(side, 0.45).setY(1.6);
+      flyTo(from, FIRE_AT.clone().addScaledVector(back, 0.3).setY(0.92), 1.2);
+    },
+    eat() {
+      if (!avatar || !atFire() || !spit || eat.on) return 0;
+      const food = spit.detachFood();
+      if (!food) return 0;
+      // centered in a holder so it turns about its own middle; measured along the spit's axis (x) and across
+      food.position.set(0, 0, 0);
+      food.rotation.set(0, 0, 0);
+      food.scale.set(1, 1, 1);
+      food.updateMatrixWorld(true);
+      const box = new THREE.Box3().setFromObject(food), c = box.getCenter(new THREE.Vector3()), size = box.getSize(new THREE.Vector3());
+      food.position.copy(c).negate();
+      const holder = new THREE.Group();
+      holder.name = "kgw-eating";
+      holder.add(food);
+      scene.add(holder);
+      harp.fitIn = 0.5;
+      harpMeasure();
+      if (!harp.arms) harp.armsFor = null; // looked for standing, or not yet: look again in the seated pose
+      acquireArms();
+      eat.on = true; eat.obj = holder; eat.t = 0; eat.fitIn = 0.5;
+      eat.len = Math.max(0.05, size.x); eat.hh = Math.max(0.03, size.y);
+      // no longer than about two faces' width (a roast is eaten a piece at a time, held like a cob)
+      eat.base = Math.min(1, (2.1 * (harp.fit?.faceW ?? 0.12)) / eat.len);
+      holder.scale.setScalar(eat.base);
+      holder.visible = false;
+      return EAT_S;
+    },
+    huntArea,
+    hunt(on) {
+      if (on === hunt.on) return;
+      if (on) {
+        if (mode !== "grove" || !avatar) return;
+        if (outdoor) standUpNow();
+        const g = ensureHuntGfx();
+        hunt.on = true; hunt.draw = 0; hunt.yaw = av.yaw; hunt.armT = 0; hunt.armTries = 0;
+        g.group.visible = true;
+        if (!harp.fit) harpMeasure();
+        acquireArms();
+        follow.engage();
+        // closer in behind the hunter (the follow camera keeps the distance as the user's zoom from here)
+        const h = harp.standH > 0 ? harp.standH : 1.1;
+        tmpV.set(av.x, av.y + 0.78 * h, av.z);
+        const off = camera.position.clone().sub(tmpV), d = off.length();
+        if (d > HUNT_CAM_D) {
+          off.multiplyScalar(HUNT_CAM_D / d);
+          off.y = Math.max(0.9 * h, Math.min(off.y, 0.45 * HUNT_CAM_D));
+          camera.position.copy(tmpV).add(off);
+        }
+        return;
+      }
+      hunt.on = false; hunt.draw = 0;
+      const g = huntGfx;
+      if (g) {
+        const rig = harp.arms;
+        if (rig && harp.grip > 0) { cupHand(rig.l, g.bow.position, 0); cupHand(rig.r, g.bow.position, 0); }
+        g.sync(null);
+        g.group.visible = false;
+        g.bow.visible = false;
+      }
+      harp.grip = 0;
+      propsBack();
+      if (follow.on) controls.mouseButtons.LEFT = THREE.MOUSE.ROTATE;
+    },
+    huntAim(clientX, clientY) {
+      if (!hunt.on || !avatar) return null;
+      const r = canvas.getBoundingClientRect();
+      ndc.set(((clientX - r.left) / r.width) * 2 - 1, -((clientY - r.top) / r.height) * 2 + 1);
+      ray.setFromCamera(ndc, camera);
+      groundPlane.constant = 0;
+      const ground = !!ray.ray.intersectPlane(groundPlane, groundAt) && groundAt.distanceTo(ray.ray.origin) < 60;
+      // a point on the ground aims at the height of an animal standing there, not at its feet
+      if (ground) groundAt.y += 0.45;
+      else groundAt.copy(ray.ray.origin).addScaledVector(ray.ray.direction, 60);
+      const h = harp.standH > 0 ? harp.standH : 1.1;
+      aimFrom.set(av.x + Math.sin(av.yaw) * 0.3 * (h / 1.1), av.y + 0.66 * h, av.z + Math.cos(av.yaw) * 0.3 * (h / 1.1));
+      hunt.dir.copy(groundAt).sub(aimFrom).normalize();
+      hunt.yaw = Math.atan2(hunt.dir.x, hunt.dir.z);
+      return { origin: [aimFrom.x, aimFrom.y, aimFrom.z], dir: [hunt.dir.x, hunt.dir.y, hunt.dir.z] };
+    },
+    huntView(v) {
+      if (!huntGfx) return;
+      huntGfx.sync(hunt.on ? v : null);
+      hunt.draw = hunt.on && v ? v.draw : 0;
+    },
+    hunter: () => ({ x: av.x, z: av.z, moving: av.moving }),
+    project3: (p) => {
+      const behind = labelP.set(p[0], p[1], p[2]).applyMatrix4(camera.matrixWorldInverse).z >= -camera.near;
+      const q = project(labelP.set(p[0], p[1], p[2]));
+      const r = canvas.getBoundingClientRect(), cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+      // a point behind the camera projects mirrored: turn it back so its direction from the middle is the way to it
+      if (behind) return { x: 2 * cx - q.x, y: 2 * cy - q.y, on: false };
+      return { x: q.x, y: q.y, on: q.on && q.x >= r.left && q.x <= r.right && q.y >= r.top && q.y <= r.bottom };
+    },
+    leafLabels() {
+      labelOut.length = 0;
+      if (!forest || mode !== "grove" || !leafIds.length) return labelOut;
+      const r = canvas.getBoundingClientRect(), z = cssZoom(host);
+      let n = 0;
+      for (const id of leafIds) {
+        const l = forest.leaves.get(id);
+        if (!l) continue;
+        labelP.set(l.pos[0], l.pos[1], l.pos[2]);
+        const d = camera.position.distanceTo(labelP), root = l.depth === 0;
+        if (d > (root ? LABEL_FAR_ROOT : LABEL_FAR)) continue; // a tree's topic is named from anywhere in the world
+        const p = project(labelP);
+        if (!p.on) continue;
+        const c = labelPool[n] ??= { id: "", name: "", x: 0, y: 0, root: false, alpha: 1, score: 0, w: 0, h: 0 };
+        c.id = id; c.root = root;
+        c.name = l.name.length > LABEL_CHARS ? `${l.name.slice(0, LABEL_CHARS - 1)}\u2026` : l.name;
+        c.x = p.x; c.y = p.y;
+        c.alpha = root ? 1 : Math.max(0.85, Math.min(1, 1.4 - d / LABEL_FAR));
+        c.score = (c.root ? 10 : 0) + 3 * l.weight + 4 / (1 + d / 6);
+        const font = (c.root ? 13.5 : 12) * z; // the label CSS's sizes, in client px under the text zoom
+        c.w = c.name.length * font * 0.56 + 16 * z; c.h = (c.root ? 24 : 20) * z;
+        n++;
+      }
+      const cands = labelPool.slice(0, n).sort((a, b) => b.score - a.score);
+      for (const c of cands) {
+        if (labelOut.length >= LABEL_MAX) break;
+        const x0 = c.x - c.w / 2, y0 = c.y - c.h - 6 * z;
+        if (x0 < r.left || x0 + c.w > r.right || y0 < r.top) continue;
+        let clear = true;
+        for (const o of labelOut as LabelCand[]) {
+          const ox = o.x - o.w / 2, oy = o.y - o.h - 6 * z;
+          if (x0 < ox + o.w && x0 + c.w > ox && y0 < oy + o.h && y0 + c.h > oy) { clear = false; break; }
+        }
+        if (clear) labelOut.push(c);
+      }
+      return labelOut;
     },
     probe() {
       const r = canvas.getBoundingClientRect();
@@ -3698,8 +4077,13 @@ void main() {
         spots: (() => {
           const at = (w: THREE.Vector3): { x: number; y: number; on: boolean } => { const p = project(w); return { ...p, on: inView(p) }; };
           const fishAt = islandStyle ? new THREE.Vector3(ISLAND.pier.x, ISLAND.pier.y + 0.03, ISLAND.pier.z1 - 1.2) : new THREE.Vector3(0, 0.36, LAKE.cz - LAKE.rz + 2.6);
-          return { fire: at(FIRE_AT.clone().setY(0.35)), fish: at(fishAt) };
+          return { fire: at(FIRE_AT.clone().setY(0.35)), fish: at(fishAt), hunt: at(new THREE.Vector3(HUNT_AT.x, 0.3, HUNT_AT.z)) };
         })(),
+        camp: { // P-WORLDS.KG16
+          spit: spit ? spit.probe() : null,
+          eating: eat.on ? Math.min(1, eat.t / EAT_S) : null,
+          hunt: { on: hunt.on, bow: !!huntGfx?.bow.visible, draw: hunt.draw, held: hunt.on && harp.held, arms: !!harp.arms && harp.armsFor === avatar, gap: harp.handGap, gfx: huntGfx ? huntGfx.probe() : null },
+        },
         sprout: { growing: sprout ? sprout.idx.length : 0, total: bloomTotal },
         frameArt: cabin.frames.map((f) => { const s = frameState.get(f.id); return { id: f.id, pictures: s?.urls.length ?? 0, showing: s?.i ?? -1, loaded: !!s && !!s.tex[s.i] }; }),
         // P-WORLDS.KG11: the avatar's height (on the floor, a seat or a tree); x/z are where it is while climbing
@@ -3751,6 +4135,10 @@ void main() {
       endBloom(); // P-WORLDS.KG4
       firePit.dispose(); // P-WORLDS.KG7 (its crackle's audio context closes with it)
       fishGfx.dispose();
+      dropSpit(); // P-WORLDS.KG16
+      if (eat.obj) eatOff();
+      huntGfx?.dispose();
+      huntGfx = null;
       for (const s of frameState.values()) for (const t of s.tex) t?.dispose(); // P-WORLDS.KG5
       frameState.clear();
       clearGrove();
