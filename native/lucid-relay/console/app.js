@@ -4930,7 +4930,8 @@
       return;
     }
     const idp = v.idp || p.name;
-    const tok = textField(fillText(MA.ic.pushToken, { idp }), { type: "password", autocomplete: "off", maxlength: "12288" }, v.advice);
+    // IC-1c: the provider's admin token is never kept by a password manager, like the enrollment code (data-code)
+    const tok = textField(fillText(MA.ic.pushToken, { idp }), { type: "password", autocomplete: "off", "data-code": "idp-token", maxlength: "12288" }, v.advice);
     const res = el("div", { id: "meet-push-res-" + c.org });
     const plan = async () => {
       // the field is emptied before the request starts, so the page holds the credential only while it is sent

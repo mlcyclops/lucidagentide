@@ -525,8 +525,10 @@ fn password_and_code_fields_name_their_autocomplete() {
         for (n, line) in text.lines().enumerate() {
             if line.contains("type: \"password\"") || line.contains("type=\"password\"") {
                 // AC-2a 5.7: the relay's Join form takes the enrollment code in a password-type field that no password
-                // manager should keep, marked data-code="enroll" with autocomplete off.
-                let enroll_code = line.contains("autocomplete: \"off\"") && line.contains("\"data-code\": \"enroll\"");
+                // manager should keep, marked data-code="enroll" with autocomplete off; IC-1c's identity provider admin
+                // token is kept out of password managers the same way (data-code="idp-token").
+                let enroll_code = line.contains("autocomplete: \"off\"")
+                    && (line.contains("\"data-code\": \"enroll\"") || line.contains("\"data-code\": \"idp-token\""));
                 let named = ["autocomplete: \"current-password\"", "autocomplete: \"new-password\"", "autocomplete=\"current-password\"", "autocomplete=\"new-password\""]
                     .iter()
                     .any(|a| line.contains(a))
