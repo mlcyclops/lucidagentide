@@ -49,6 +49,45 @@ export interface ReleaseNotes {
 /** Newest first. Add the new APP_VERSION's entry (or a quiet marker) in the same change as the bump. */
 export const RELEASE_NOTES: readonly ReleaseNotes[] = [
   {
+    version: "2.7.2-beta.5",
+    date: "2026-12-03",
+    title: "Google AI Pro sign-in, hand-drawn diagrams and calmer toasts",
+    highlights: [
+      {
+        id: "antigravity",
+        kind: "feature",
+        title: "Google AI Pro sign-in",
+        body: "A personal Google AI Pro or Ultra plan now signs in on the Antigravity card, through Google's official Antigravity CLI, with no Cloud project. Read the account-risk notice, tick I accept the risk, finish in your browser and paste the code.",
+        image: "assets/whatsnew/v272b5-antigravity.webp",
+        alt: "The Antigravity card in the Provider Hub: the account-risk notice, an unticked I accept the risk box and Continue to Google sign-in.",
+      },
+      {
+        id: "lucid-sketch",
+        kind: "feature",
+        title: "Hand-drawn diagrams",
+        body: "Ask LUCID to draw how a repo works, a data flow or a user journey. The built-in LUCID Sketch skill draws it offline as an animated, hand-drawn page that opens in Preview, with light and dark, zoom, SVG and Excalidraw exports.",
+        image: "assets/whatsnew/v272b5-sketch.webp",
+        alt: "A LUCID Sketch diagram of a fleet: Add Agent fans out to three lanes in a Running in parallel zone, through the security gate to Approvals and the Fleet orbit.",
+      },
+      {
+        id: "toasts",
+        kind: "feature",
+        title: "Toasts that stack and fade",
+        body: "Notifications now stack neatly and fan out when you point at them. They fade away instead of sliding, and if you hover one while it fades, it stays until you close it.",
+        image: "assets/whatsnew/v272b5-toasts.webp",
+        alt: "Three warning toasts fanned out in a column with even gaps, each with an icon tile and a draining progress line.",
+      },
+      {
+        id: "picker-fit",
+        kind: "feature",
+        title: "Mode and Thinking fit",
+        body: "The model picker fits its Model, Mode and Thinking sections on any window, and scrolls when the window is short, so nothing is cut off.",
+        image: "assets/whatsnew/v272b5-picker.webp",
+        alt: "The model picker showing the model list, Add or manage providers, the Agent, Ask and Plan modes and the Thinking level.",
+      },
+    ],
+  },
+  {
     version: "2.7.2-beta.4",
     date: "2026-12-03",
     title: "Gemini 4 models and your own Chrome, safely",
