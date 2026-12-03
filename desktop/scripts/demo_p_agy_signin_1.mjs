@@ -22,7 +22,9 @@ const { default: puppeteer } = await import("puppeteer-core");
 const browser = await puppeteer.connect({ browserWSEndpoint: endpoint, defaultViewport: null });
 const failures = [];
 const check = (ok, what) => { console.log(`  ${ok ? "ok" : "x "} ${what}`); if (!ok) failures.push(what); };
-const closeGoogleTabs = async () => { for (const p of await browser.pages()) if (p.url().startsWith("https://accounts.google.com")) await p.close(); };
+/** Google's sign-in page, by parsed origin (a prefix test would also match accounts.google.com.example.net). */
+const isGoogleSignIn = (href) => { try { const u = new URL(href); return u.protocol === "https:" && u.hostname === "accounts.google.com"; } catch { return false; } };
+const closeGoogleTabs = async () => { for (const p of await browser.pages()) if (isGoogleSignIn(p.url())) await p.close(); };
 
 try {
   const page = (await browser.pages()).find((p) => p.url().startsWith(url));
@@ -57,7 +59,7 @@ try {
   await page.waitForSelector(".oauth-risk-code", { timeout: 240_000 }); // a first run fetches Google's agy CLI
   check(true, "after acceptance omp's login started and the card shows the paste box");
   await pause(1500);
-  const opened = (await browser.pages()).some((p) => p.url().startsWith("https://accounts.google.com"));
+  const opened = (await browser.pages()).some((p) => isGoogleSignIn(p.url()));
   check(opened, "Google's sign-in page opened");
   await closeGoogleTabs();
   await page.type(".oauth-risk-code", "not-a-real-code");

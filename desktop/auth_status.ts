@@ -118,7 +118,12 @@ export async function resolveOauthPromptAnswer(
  *  accepts only its own host, so the warning prose can never supply the page the browser opens. */
 export function loginUrlPattern(oauthId: string): RegExp {
   const host = RISK_GATED_LOGINS[oauthId]?.urlHost;
-  return host ? new RegExp(`(https://${host.replace(/\./g, "\\.")}/\\S*?)(?=\\s)`) : /(https?:\/\/\S+?)(?=\s)/;
+  return host ? new RegExp(`(https://${escapeRegExp(host)}/\\S*?)(?=\\s)`) : /(https?:\/\/\S+?)(?=\s)/;
+}
+
+/** `text` as a literal inside a RegExp: every metacharacter, the backslash included, is escaped. */
+function escapeRegExp(text: string): string {
+  return text.replace(/[\\^$.*+?()[\]{}|/-]/g, "\\$&");
 }
 
 // The AskSage gov gateway (ADR-0007): API-key only, key in keys.ASKSAGE_API_KEY. Surfaced ABOVE the

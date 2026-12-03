@@ -6841,3 +6841,7 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped (2026-12-03):** v2.7.2-beta.5 = 2.7.2-beta.4 plus #733: the Antigravity CLI sign-in for personal Google AI Pro / Ultra with lucid-nc (#722, ADR-0728), LUCID Sketch and its skill (ADR-0727), stacked toasts that fade in place (ADR-0726, #675), the model picker fit (ADR-0725) and smaller installers (ADR-0729); the What's new entry has four cards with screenshots from a QA engine; published as a GitHub prerelease by the beta_release dispatch.
 - **stubbed:** a full Antigravity sign-in with a personal AI Pro account was not run; stable installs do not auto-update to a beta.
 - **next:** the reporter confirms #722, then promote toward v2.7.2 with `docs/release-notes/2.7.2-candidates.md`.
+## P-CODESCAN.5: code-scanning alerts 181 to 195
+- **shipped (2026-12-03):** `loginUrlPattern` escapes every regex metacharacter of the login host (#191); `demo_p_agy_signin_1.mjs` matches Google's sign-in tab by parsed hostname (#189, #190); the LUCID Sketch escape tests walk tags with a tokenizer and extract the script with indexOf instead of regex tag filters, and now also fail on injected `script`, `img` or `iframe` tags (#192 to #195; a broken escaper fails 3 tests); the five world demo scripts refuse to upload world packages to anything but a loopback engine (#181 to #185).
+- **stubbed:** none.
+- **next:** dismiss what CodeQL still reports in the hand-run QA scripts (uploads to and results from the local engine are their purpose).

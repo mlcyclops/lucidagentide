@@ -37,8 +37,48 @@ const evil = () => normalizeSpec({
   legend: [{ color: "blue", label: EVIL }],
 }).spec;
 
-/** What remains after removing well-formed tags: it must hold no markup characters at all. */
-const strayMarkup = (markup: string): string => markup.replace(/<\/?[a-zA-Z][^<>]*>/g, "");
+/** Walk `markup` tag by tag (no regex filtering): the lowercase name of every tag, and how many `<` or `>`
+ *  sit outside a well-formed tag. Escaped document text adds to neither. */
+function scanMarkup(markup: string): { tags: string[]; stray: number } {
+  const tags: string[] = [];
+  let stray = 0;
+  let i = 0;
+  while (i < markup.length) {
+    const ch = markup[i]!;
+    if (ch === ">") { stray++; i++; continue; }
+    if (ch !== "<") { i++; continue; }
+    const end = markup.indexOf(">", i + 1);
+    const nextOpen = markup.indexOf("<", i + 1);
+    if (end < 0 || (nextOpen >= 0 && nextOpen < end)) { stray++; i++; continue; }
+    const name = markup.slice(i + 1, end).replace(/^\//, "").split(/[\s/>]/, 1)[0]!.toLowerCase();
+    if (/^[a-z!][\w:-]*$/.test(name)) tags.push(name);
+    else stray++;
+    i = end + 1;
+  }
+  return { tags, stray };
+}
+/** Tags an injected label would bring; the renderer itself never emits them outside its one script. */
+const FORBIDDEN_TAGS = ["script", "img", "iframe", "object", "embed", "a", "foreignobject"];
+/** The text between the first `open` and the next `close` (indexOf, not a regex). */
+function between(text: string, open: string, close: string): string {
+  const start = text.indexOf(open);
+  if (start < 0) throw new Error(`no ${open}`);
+  const end = text.indexOf(close, start + open.length);
+  if (end < 0) throw new Error(`no ${close} after ${open}`);
+  return text.slice(start + open.length, end);
+}
+/** `text` without each `open`...`close` block (indexOf, not a regex). */
+function withoutBlocks(text: string, open: string, close: string): string {
+  let out = "";
+  let at = 0;
+  for (let start = text.indexOf(open); start >= 0; start = text.indexOf(open, at)) {
+    const end = text.indexOf(close, start + open.length);
+    if (end < 0) break;
+    out += text.slice(at, start);
+    at = end + close.length;
+  }
+  return out + text.slice(at);
+}
 
 describe("seeded pen", () => {
   test("mulberry32 and hashString are stable", () => {
@@ -72,7 +112,9 @@ describe("renderSvg", () => {
     expect(svg).toContain("&lt;script&gt;");
     expect(svg).toContain("&quot;");
     expect(svg).not.toContain("javascript:");
-    expect(strayMarkup(svg)).not.toMatch(/[<>]/);
+    const scan = scanMarkup(svg);
+    expect(scan.stray).toBe(0);
+    expect(scan.tags.filter((t) => FORBIDDEN_TAGS.includes(t))).toEqual([]);
   });
 
   test("is self-contained: the only URL is the SVG namespace, internal references only", () => {
@@ -183,13 +225,15 @@ describe("renderHtml", () => {
   test("exactly one script, constant, free of document text", () => {
     const evilDoc = normalizeDoc({ title: EVIL, subtitle: EVIL, diagrams: [{ id: 'x"><script>', heading: EVIL, description: EVIL, spec: evil() }] }).doc;
     const html = renderHtml(evilDoc);
-    expect((html.match(/<script/gi) ?? []).length).toBe(1);
-    const script = /<script>([\s\S]*?)<\/script>/.exec(html)![1]!;
+    expect(scanMarkup(html).tags.filter((t) => t === "script")).toEqual(["script", "script"]); // one open, one close
+    const script = between(html, "<script>", "</script>");
     expect(script).not.toContain("alert");
     expect(script).not.toContain("onerror");
-    expect(script).toBe(/<script>([\s\S]*?)<\/script>/.exec(renderHtml(doc()))![1]!);
-    const outside = html.replace(/<script>[\s\S]*?<\/script>/, "").replace(/<style>[\s\S]*?<\/style>/g, "");
-    expect(strayMarkup(outside).replace(/<!doctype html>/i, "")).not.toMatch(/[<>]/);
+    expect(script).toBe(between(renderHtml(doc()), "<script>", "</script>"));
+    const outside = withoutBlocks(withoutBlocks(html, "<script>", "</script>"), "<style>", "</style>");
+    const scan = scanMarkup(outside);
+    expect(scan.stray).toBe(0);
+    expect(scan.tags.filter((t) => FORBIDDEN_TAGS.includes(t))).toEqual([]);
   });
 
   test("theme, static and a single untitled diagram", () => {
