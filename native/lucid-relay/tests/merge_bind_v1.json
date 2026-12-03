@@ -1,0 +1,1688 @@
+{
+ "bytes": {
+  "B": {
+   "fields": {
+    "holder": "csr:abababababababababababababababababababababababababababababababab",
+    "org": "acme",
+    "principal": "alice@acme.com",
+    "provider": "authentik",
+    "ts": 1764633600
+   },
+   "hex": "000000196c756369642d6d6565742d6d657267652d626567696e2d7631000000446373723a616261626162616261626162616261626162616261626162616261626162616261626162616261626162616261626162616261626162616261626162616261620000000461636d650000000961757468656e74696b0000000e616c6963654061636d652e636f6d0000000800000000692e2c00",
+   "sha256": "fcf23c3406122e6edb5d4ce1e71967a17ae1e921ef5db0143931d4a6c6dabf15"
+  },
+  "M": {
+   "hex": "000000176c756369642d6d6565742d73736f2d6d657267652d7631000001377b2265766964656e63655f736861323536223a2230643837633035306332336430363039363765376434333463633963313265333766646161306439303261303931323462326236616661653838383565623765222c22686f77223a2273656c66222c226964705f656d61696c223a22616c6963654061636d652e636f6d222c22697373223a2268747470733a2f2f617574682e61636d652e636f6d2f6170706c69636174696f6e2f6f2f6c756369642f222c226d61746368223a22656d61696c222c226f7267223a2261636d65222c227072696e636970616c223a22616c6963654061636d652e636f6d222c2270726f7669646572223a2261757468656e74696b222c22737562223a2235663363326139652d386431622d346337612d396532662d316132623363346435653666222c2276223a317d",
+   "object": {
+    "evidence_sha256": "0d87c050c23d060967e7d434cc9c12e37fdaa0d902a09124b2b6afae8885eb7e",
+    "how": "self",
+    "idp_email": "alice@acme.com",
+    "iss": "https://auth.acme.com/application/o/lucid/",
+    "match": "email",
+    "org": "acme",
+    "principal": "alice@acme.com",
+    "provider": "authentik",
+    "sub": "5f3c2a9e-8d1b-4c7a-9e2f-1a2b3c4d5e6f",
+    "v": 1
+   },
+   "sha256": "fe02b6f4996819a914e75963feec5cd55e45aa74873600c1dfc8527edfdc51be"
+  },
+  "N": {
+   "fields": {
+    "holder": "csr:abababababababababababababababababababababababababababababababab",
+    "provider": "authentik",
+    "req": "0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f"
+   },
+   "value": "qr4Z47CTFYYd3F8zUoKBuW68bcl2v1CVYPBFqFjSCEQ"
+  },
+  "P": {
+   "hex": "0000001c6c756369642d6d6565742d70617373776f72642d70726f6f662d7631000002117b22636f6e736f6c655f646576696365223a2275726e3a6c756369642d6d6565743a6465766963653a34623165346231653462316534623165222c22636f6e736f6c655f73706b695f736861323536223a2238333030613334323464356130333866386663353261346537303238393635366637366430363466303236333130303064376330633663386565343830663534222c22657870697265735f6174223a313736343633333637302c22697373223a2268747470733a2f2f617574682e61636d652e636f6d2f6170706c69636174696f6e2f6f2f6c756369642f222c226973737565645f6174223a313736343633333631302c226e6f6e6365223a223163316331633163316331633163316331633163316331633163316331633163222c226f7267223a2261636d65222c227072696e636970616c223a22616c6963654061636d652e636f6d222c2270726f7669646572223a2261757468656e74696b222c22726571223a223066306630663066306630663066306630663066306630663066306630663066222c22737562223a2235663363326139652d386431622d346337612d396532662d316132623363346435653666222c227469636b65745f736861323536223a2238383465333236323338346661366362363132323035663966363433366663353138396231323337396236666135333363313964373263663939323966396664222c2276223a317d",
+   "object": {
+    "console_device": "urn:lucid-meet:device:4b1e4b1e4b1e4b1e",
+    "console_spki_sha256": "8300a3424d5a038f8fc52a4e70289656f76d064f02631000d7c0c6c8ee480f54",
+    "expires_at": 1764633670,
+    "iss": "https://auth.acme.com/application/o/lucid/",
+    "issued_at": 1764633610,
+    "nonce": "1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c",
+    "org": "acme",
+    "principal": "alice@acme.com",
+    "provider": "authentik",
+    "req": "0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f",
+    "sub": "5f3c2a9e-8d1b-4c7a-9e2f-1a2b3c4d5e6f",
+    "ticket_sha256": "884e3262384fa6cb612205f9f6436fc5189b12379b6fa533c19d72cf9929f9fd",
+    "v": 1
+   },
+   "sha256": "0d87c050c23d060967e7d434cc9c12e37fdaa0d902a09124b2b6afae8885eb7e"
+  },
+  "S": {
+   "fields": {
+    "password_proof_sha256": "0d87c050c23d060967e7d434cc9c12e37fdaa0d902a09124b2b6afae8885eb7e",
+    "req": "0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f",
+    "ts": 1764633620
+   },
+   "hex": "0000001a6c756369642d6d6565742d6d657267652d7375626d69742d763100000020306630663066306630663066306630663066306630663066306630663066306600000040306438376330353063323364303630393637653764343334636339633132653337666461613064393032613039313234623262366166616538383835656237650000000800000000692e2c14",
+   "sha256": "30db10fa0d54582faec72cbce30ffe7e6944656f27bd1fcef12aebc4e7e1f758"
+  },
+  "T": {
+   "hex": "0000001a6c756369642d6d6565742d6d657267652d7469636b65742d7631000001487b22657870697265735f6174223a313736343633333930302c226964705f656d61696c223a22616c6963654061636d652e636f6d222c22697373223a2268747470733a2f2f617574682e61636d652e636f6d2f6170706c69636174696f6e2f6f2f6c756369642f222c226973737565645f6174223a313736343633333630302c226e6f6e6365223a223163316331633163316331633163316331633163316331633163316331633163222c226f7267223a2261636d65222c227072696e636970616c223a22616c6963654061636d652e636f6d222c2270726f7669646572223a2261757468656e74696b222c22726571223a223066306630663066306630663066306630663066306630663066306630663066222c22737562223a2235663363326139652d386431622d346337612d396532662d316132623363346435653666222c2276223a317d",
+   "object": {
+    "expires_at": 1764633900,
+    "idp_email": "alice@acme.com",
+    "iss": "https://auth.acme.com/application/o/lucid/",
+    "issued_at": 1764633600,
+    "nonce": "1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c",
+    "org": "acme",
+    "principal": "alice@acme.com",
+    "provider": "authentik",
+    "req": "0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f",
+    "sub": "5f3c2a9e-8d1b-4c7a-9e2f-1a2b3c4d5e6f",
+    "v": 1
+   },
+   "sha256": "884e3262384fa6cb612205f9f6436fc5189b12379b6fa533c19d72cf9929f9fd"
+  },
+  "holder_web": {
+   "spki_der_hex": "3059301306072a8648ce3d020106082a8648ce3d03010703420004808d801544f67944f00dec4db9caec607ca2008434ec99b4ed74de37a8dacf700326e310710daa59358614db6f268e34ba6fb231fac4f78b571f4b8bdf9aae07",
+   "value": "key:fjKcuDIxmtgeIgLHniiAy1c0n6b7X6xfq8Vlb8gB5gs"
+  }
+ },
+ "cases": [
+  {
+   "name": "self_valid",
+   "rust": false,
+   "steps": [
+    {
+     "at": 0,
+     "do": "cutover",
+     "expect": {
+      "state": "signed"
+     }
+    },
+    {
+     "at": 60,
+     "do": "merge",
+     "expect": {
+      "ledger": "sso_bind",
+      "state": "bound"
+     },
+     "principal": "alice",
+     "sub": "a"
+    }
+   ]
+  },
+  {
+   "name": "self_idempotent_repeat",
+   "rust": false,
+   "steps": [
+    {
+     "at": 0,
+     "do": "cutover",
+     "expect": {
+      "state": "signed"
+     }
+    },
+    {
+     "at": 60,
+     "do": "merge",
+     "expect": {
+      "state": "bound"
+     },
+     "principal": "alice",
+     "sub": "a"
+    },
+    {
+     "at": 90,
+     "do": "merge",
+     "expect": {
+      "ledger": "",
+      "state": "bound"
+     },
+     "principal": "alice",
+     "sub": "a"
+    }
+   ]
+  },
+  {
+   "name": "admin_valid",
+   "rust": false,
+   "steps": [
+    {
+     "at": 0,
+     "do": "cutover",
+     "expect": {
+      "state": "signed"
+     }
+    },
+    {
+     "approval": "ann",
+     "at": 60,
+     "do": "merge",
+     "expect": {
+      "state": "bound"
+     },
+     "how": "admin",
+     "principal": "carol",
+     "sub": "c"
+    }
+   ]
+  },
+  {
+   "name": "scim_merge_valid",
+   "rust": false,
+   "steps": [
+    {
+     "at": 0,
+     "do": "cutover",
+     "expect": {
+      "state": "signed"
+     }
+    },
+    {
+     "approval": "ann",
+     "at": 60,
+     "do": "merge",
+     "expect": {
+      "state": "bound"
+     },
+     "how": "scim",
+     "principal": "alice",
+     "sub": "a"
+    }
+   ]
+  },
+  {
+   "name": "admin_without_approval_waits",
+   "rust": false,
+   "steps": [
+    {
+     "at": 0,
+     "do": "cutover",
+     "expect": {
+      "state": "signed"
+     }
+    },
+    {
+     "at": 60,
+     "do": "merge",
+     "expect": {
+      "state": "waiting"
+     },
+     "how": "admin",
+     "principal": "carol",
+     "sub": "c"
+    }
+   ]
+  },
+  {
+   "name": "no_account_for_admin_merge",
+   "rust": false,
+   "steps": [
+    {
+     "at": 0,
+     "do": "cutover",
+     "expect": {
+      "state": "signed"
+     }
+    },
+    {
+     "approval": "ann",
+     "at": 60,
+     "do": "merge",
+     "expect": {
+      "refused": "erin@acme.com has no Lucid account to connect; they join with Acme sign-in."
+     },
+     "how": "admin",
+     "principal": "erin@acme.com",
+     "sub": "d"
+    }
+   ]
+  },
+  {
+   "name": "p_field_org_changed",
+   "rust": false,
+   "steps": [
+    {
+     "at": 0,
+     "do": "cutover",
+     "expect": {
+      "state": "signed"
+     }
+    },
+    {
+     "at": 60,
+     "do": "merge",
+     "expect": {
+      "refused": "This connection request is not valid any more. Start again."
+     },
+     "p_fields": {
+      "org": "beta"
+     },
+     "principal": "alice",
+     "sub": "a"
+    }
+   ]
+  },
+  {
+   "name": "p_field_principal_changed",
+   "rust": false,
+   "steps": [
+    {
+     "at": 0,
+     "do": "cutover",
+     "expect": {
+      "state": "signed"
+     }
+    },
+    {
+     "at": 60,
+     "do": "merge",
+     "expect": {
+      "refused": "This connection request is not valid any more. Start again."
+     },
+     "p_fields": {
+      "principal": "bob@acme.com"
+     },
+     "principal": "alice",
+     "sub": "a"
+    }
+   ]
+  },
+  {
+   "name": "p_field_provider_changed",
+   "rust": false,
+   "steps": [
+    {
+     "at": 0,
+     "do": "cutover",
+     "expect": {
+      "state": "signed"
+     }
+    },
+    {
+     "at": 60,
+     "do": "merge",
+     "expect": {
+      "refused": "This connection request is not valid any more. Start again."
+     },
+     "p_fields": {
+      "provider": "okta"
+     },
+     "principal": "alice",
+     "sub": "a"
+    }
+   ]
+  },
+  {
+   "name": "p_field_iss_changed",
+   "rust": false,
+   "steps": [
+    {
+     "at": 0,
+     "do": "cutover",
+     "expect": {
+      "state": "signed"
+     }
+    },
+    {
+     "at": 60,
+     "do": "merge",
+     "expect": {
+      "refused": "This connection request is not valid any more. Start again."
+     },
+     "p_fields": {
+      "iss": "https://acme.okta.com/oauth2/default"
+     },
+     "principal": "alice",
+     "sub": "a"
+    }
+   ]
+  },
+  {
+   "name": "p_field_sub_changed",
+   "rust": false,
+   "steps": [
+    {
+     "at": 0,
+     "do": "cutover",
+     "expect": {
+      "state": "signed"
+     }
+    },
+    {
+     "at": 60,
+     "do": "merge",
+     "expect": {
+      "refused": "This connection request is not valid any more. Start again."
+     },
+     "p_fields": {
+      "sub": "6a4d3b0f-9e2c-4d8b-8f30-2b3c4d5e6f70"
+     },
+     "principal": "alice",
+     "sub": "a"
+    }
+   ]
+  },
+  {
+   "name": "p_field_console_device_changed",
+   "rust": false,
+   "steps": [
+    {
+     "at": 0,
+     "do": "cutover",
+     "expect": {
+      "state": "signed"
+     }
+    },
+    {
+     "at": 60,
+     "do": "merge",
+     "expect": {
+      "refused": "This connection request is not valid any more. Start again."
+     },
+     "p_fields": {
+      "console_device": "urn:lucid-meet:device:a1a1a1a1a1a1a1a1"
+     },
+     "principal": "alice",
+     "sub": "a"
+    }
+   ]
+  },
+  {
+   "name": "p_field_console_spki_sha256_changed",
+   "rust": false,
+   "steps": [
+    {
+     "at": 0,
+     "do": "cutover",
+     "expect": {
+      "state": "signed"
+     }
+    },
+    {
+     "at": 60,
+     "do": "merge",
+     "expect": {
+      "refused": "This connection request is not valid any more. Start again."
+     },
+     "p_fields": {
+      "console_spki_sha256": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"
+     },
+     "principal": "alice",
+     "sub": "a"
+    }
+   ]
+  },
+  {
+   "name": "p_field_nonce_tampered",
+   "rust": false,
+   "steps": [
+    {
+     "at": 0,
+     "do": "cutover",
+     "expect": {
+      "state": "signed"
+     }
+    },
+    {
+     "at": 60,
+     "do": "merge",
+     "expect": {
+      "refused": "That proof is not from Acme's account console; nothing was connected."
+     },
+     "p_tamper": {
+      "nonce": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+     },
+     "principal": "alice",
+     "sub": "a"
+    }
+   ]
+  },
+  {
+   "name": "p_field_req_tampered",
+   "rust": false,
+   "steps": [
+    {
+     "at": 0,
+     "do": "cutover",
+     "expect": {
+      "state": "signed"
+     }
+    },
+    {
+     "at": 60,
+     "do": "merge",
+     "expect": {
+      "refused": "That proof is not from Acme's account console; nothing was connected."
+     },
+     "p_tamper": {
+      "req": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+     },
+     "principal": "alice",
+     "sub": "a"
+    }
+   ]
+  },
+  {
+   "name": "p_field_issued_at_tampered",
+   "rust": false,
+   "steps": [
+    {
+     "at": 0,
+     "do": "cutover",
+     "expect": {
+      "state": "signed"
+     }
+    },
+    {
+     "at": 60,
+     "do": "merge",
+     "expect": {
+      "refused": "That proof is not from Acme's account console; nothing was connected."
+     },
+     "p_tamper": {
+      "issued_at": 1764633655
+     },
+     "principal": "alice",
+     "sub": "a"
+    }
+   ]
+  },
+  {
+   "name": "p_expired",
+   "rust": false,
+   "steps": [
+    {
+     "at": 0,
+     "do": "cutover",
+     "expect": {
+      "state": "signed"
+     }
+    },
+    {
+     "at": 60,
+     "do": "merge",
+     "expect": {
+      "refused": "This connection took too long. Start again."
+     },
+     "p_issued": -200,
+     "p_life": 100,
+     "principal": "alice",
+     "sub": "a"
+    }
+   ]
+  },
+  {
+   "name": "p_lifetime_121",
+   "rust": false,
+   "steps": [
+    {
+     "at": 0,
+     "do": "cutover",
+     "expect": {
+      "state": "signed"
+     }
+    },
+    {
+     "at": 60,
+     "do": "merge",
+     "expect": {
+      "refused": "This connection took too long. Start again."
+     },
+     "p_issued": -10,
+     "p_life": 121,
+     "principal": "alice",
+     "sub": "a"
+    }
+   ]
+  },
+  {
+   "name": "p_issued_in_the_future",
+   "rust": false,
+   "steps": [
+    {
+     "at": 0,
+     "do": "cutover",
+     "expect": {
+      "state": "signed"
+     }
+    },
+    {
+     "at": 60,
+     "do": "merge",
+     "expect": {
+      "refused": "This connection took too long. Start again."
+     },
+     "p_issued": 301,
+     "p_life": 10,
+     "principal": "alice",
+     "sub": "a"
+    }
+   ]
+  },
+  {
+   "name": "replayed_nonce",
+   "rust": false,
+   "steps": [
+    {
+     "at": 0,
+     "do": "cutover",
+     "expect": {
+      "state": "signed"
+     }
+    },
+    {
+     "at": 60,
+     "do": "merge",
+     "expect": {
+      "state": "bound"
+     },
+     "nonce": "abababababababababababababababab",
+     "principal": "alice",
+     "sub": "a"
+    },
+    {
+     "at": 90,
+     "do": "merge",
+     "expect": {
+      "refused": "This connection was already used. Start again."
+     },
+     "nonce": "abababababababababababababababab",
+     "principal": "carol",
+     "sub": "c"
+    }
+   ]
+  },
+  {
+   "name": "p_from_device_not_named",
+   "rust": false,
+   "steps": [
+    {
+     "at": 0,
+     "do": "cutover",
+     "expect": {
+      "state": "signed"
+     }
+    },
+    {
+     "at": 60,
+     "do": "merge",
+     "expect": {
+      "refused": "That proof is not from Acme's account console; nothing was connected."
+     },
+     "p_by": "ann",
+     "principal": "alice",
+     "sub": "a"
+    }
+   ]
+  },
+  {
+   "name": "p_from_console_device_with_another_key",
+   "rust": false,
+   "steps": [
+    {
+     "at": 0,
+     "do": "cutover",
+     "expect": {
+      "state": "signed"
+     }
+    },
+    {
+     "at": 60,
+     "do": "merge",
+     "expect": {
+      "refused": "That proof is not from Acme's account console; nothing was connected."
+     },
+     "p_by": "console_other",
+     "principal": "alice",
+     "sub": "a"
+    }
+   ]
+  },
+  {
+   "name": "idp_email_differs_with_match_email",
+   "rust": false,
+   "steps": [
+    {
+     "at": 0,
+     "do": "cutover",
+     "expect": {
+      "state": "signed"
+     }
+    },
+    {
+     "at": 60,
+     "do": "merge",
+     "expect": {
+      "refused": "Your Acme account's email (alice.ames@acme.com) is not your Lucid address (alice@acme.com). Ask your administrator to connect them."
+     },
+     "idp_email": "alice.ames@acme.com",
+     "principal": "alice",
+     "sub": "a"
+    }
+   ]
+  },
+  {
+   "name": "privileged_without_second_admin",
+   "rust": false,
+   "steps": [
+    {
+     "at": 0,
+     "do": "cutover",
+     "expect": {
+      "state": "signed"
+     }
+    },
+    {
+     "at": 60,
+     "do": "merge",
+     "expect": {
+      "ledger": "merge_waiting",
+      "state": "waiting"
+     },
+     "principal": "ivy",
+     "sub": "b"
+    }
+   ]
+  },
+  {
+   "name": "privileged_with_second_admin",
+   "rust": false,
+   "steps": [
+    {
+     "at": 0,
+     "do": "cutover",
+     "expect": {
+      "state": "signed"
+     }
+    },
+    {
+     "at": 60,
+     "do": "merge",
+     "expect": {
+      "state": "waiting"
+     },
+     "principal": "ivy",
+     "sub": "b"
+    },
+    {
+     "approval": "ann",
+     "at": 600,
+     "do": "merge",
+     "evidence_of": 1,
+     "expect": {
+      "state": "bound"
+     },
+     "principal": "ivy",
+     "sub": "b"
+    }
+   ]
+  },
+  {
+   "name": "approval_by_the_principal_itself",
+   "rust": false,
+   "steps": [
+    {
+     "at": 0,
+     "do": "cutover",
+     "expect": {
+      "state": "signed"
+     }
+    },
+    {
+     "approval": "ivy",
+     "at": 60,
+     "do": "merge",
+     "expect": {
+      "refused": "An administrator cannot approve connecting their own account."
+     },
+     "principal": "ivy",
+     "sub": "b"
+    }
+   ]
+  },
+  {
+   "name": "approval_by_the_console_device_for_a_privileged_row",
+   "rust": false,
+   "steps": [
+    {
+     "at": 0,
+     "do": "cutover",
+     "expect": {
+      "state": "signed"
+     }
+    },
+    {
+     "approval": "console",
+     "at": 60,
+     "do": "merge",
+     "expect": {
+      "refused": "Connecting an administrator's account needs a second administrator."
+     },
+     "how": "admin",
+     "principal": "ivy",
+     "sub": "b"
+    }
+   ]
+  },
+  {
+   "name": "explicit_link_with_the_console_approval_only_refused",
+   "rust": false,
+   "steps": [
+    {
+     "at": 0,
+     "do": "cutover",
+     "expect": {
+      "state": "signed"
+     }
+    },
+    {
+     "approval": "console",
+     "at": 60,
+     "do": "merge",
+     "expect": {
+      "refused": "Connecting an administrator's account needs a second administrator."
+     },
+     "how": "admin",
+     "idp_email": "carol.diaz@acme.com",
+     "match": "explicit",
+     "principal": "carol",
+     "sub": "c"
+    }
+   ]
+  },
+  {
+   "name": "explicit_link_without_an_approval_waits",
+   "rust": false,
+   "steps": [
+    {
+     "at": 0,
+     "do": "cutover",
+     "expect": {
+      "state": "signed"
+     }
+    },
+    {
+     "at": 60,
+     "do": "merge",
+     "expect": {
+      "state": "waiting"
+     },
+     "how": "admin",
+     "idp_email": "carol.diaz@acme.com",
+     "match": "explicit",
+     "principal": "carol",
+     "sub": "c"
+    }
+   ]
+  },
+  {
+   "name": "explicit_held_then_settled",
+   "rust": false,
+   "steps": [
+    {
+     "at": 0,
+     "do": "cutover",
+     "expect": {
+      "state": "signed"
+     }
+    },
+    {
+     "approval": "ann",
+     "at": 60,
+     "do": "merge",
+     "expect": {
+      "ledger": "sso_bind",
+      "state": "held"
+     },
+     "how": "admin",
+     "idp_email": "carol.diaz@acme.com",
+     "match": "explicit",
+     "principal": "carol",
+     "sub": "c"
+    },
+    {
+     "at": 120,
+     "bound": {
+      "carol": null
+     },
+     "do": "check",
+     "expect": {
+      "state": "ok"
+     },
+     "held": {
+      "carol": true
+     }
+    },
+    {
+     "approval": "console",
+     "at": 86580,
+     "do": "merge",
+     "expect": {
+      "ledger_has": "merge_settled",
+      "state": "bound"
+     },
+     "how": "admin",
+     "idp_email": "carol.diaz@acme.com",
+     "match": "explicit",
+     "principal": "carol",
+     "sub": "c"
+    },
+    {
+     "at": 86590,
+     "bound": {
+      "carol": "c"
+     },
+     "do": "check",
+     "expect": {
+      "state": "ok"
+     }
+    }
+   ]
+  },
+  {
+   "name": "explicit_held_then_stopped_by_the_person",
+   "rust": false,
+   "steps": [
+    {
+     "at": 0,
+     "do": "cutover",
+     "expect": {
+      "state": "signed"
+     }
+    },
+    {
+     "approval": "ann",
+     "at": 60,
+     "do": "merge",
+     "expect": {
+      "ledger": "sso_bind",
+      "state": "held"
+     },
+     "how": "admin",
+     "idp_email": "carol.diaz@acme.com",
+     "match": "explicit",
+     "principal": "carol",
+     "sub": "c"
+    },
+    {
+     "at": 300,
+     "by": "carol",
+     "do": "stop",
+     "expect": {
+      "ledger": "merge_stopped",
+      "state": "stopped"
+     },
+     "held_of": 1
+    },
+    {
+     "at": 310,
+     "bound": {
+      "carol": null
+     },
+     "do": "check",
+     "expect": {
+      "state": "ok"
+     },
+     "held": {
+      "carol": false
+     }
+    }
+   ]
+  },
+  {
+   "name": "explicit_held_then_stopped_by_an_org_admin",
+   "rust": false,
+   "steps": [
+    {
+     "at": 0,
+     "do": "cutover",
+     "expect": {
+      "state": "signed"
+     }
+    },
+    {
+     "approval": "ann",
+     "at": 60,
+     "do": "merge",
+     "expect": {
+      "ledger": "sso_bind",
+      "state": "held"
+     },
+     "how": "admin",
+     "idp_email": "carol.diaz@acme.com",
+     "match": "explicit",
+     "principal": "carol",
+     "sub": "c"
+    },
+    {
+     "at": 300,
+     "by": "ivy",
+     "do": "stop",
+     "expect": {
+      "state": "stopped"
+     },
+     "held_of": 1
+    }
+   ]
+  },
+  {
+   "name": "explicit_held_stop_by_another_person_refused",
+   "rust": false,
+   "steps": [
+    {
+     "at": 0,
+     "do": "cutover",
+     "expect": {
+      "state": "signed"
+     }
+    },
+    {
+     "approval": "ann",
+     "at": 60,
+     "do": "merge",
+     "expect": {
+      "ledger": "sso_bind",
+      "state": "held"
+     },
+     "how": "admin",
+     "idp_email": "carol.diaz@acme.com",
+     "match": "explicit",
+     "principal": "carol",
+     "sub": "c"
+    },
+    {
+     "at": 300,
+     "by": "bob",
+     "do": "stop",
+     "expect": {
+      "refused": "only the person or an administrator of the organization can stop this connection, from their own device"
+     },
+     "held_of": 1
+    }
+   ]
+  },
+  {
+   "name": "explicit_held_stop_with_an_approve_proof_refused",
+   "rust": false,
+   "steps": [
+    {
+     "at": 0,
+     "do": "cutover",
+     "expect": {
+      "state": "signed"
+     }
+    },
+    {
+     "approval": "ann",
+     "at": 60,
+     "do": "merge",
+     "expect": {
+      "ledger": "sso_bind",
+      "state": "held"
+     },
+     "how": "admin",
+     "idp_email": "carol.diaz@acme.com",
+     "match": "explicit",
+     "principal": "carol",
+     "sub": "c"
+    },
+    {
+     "at": 300,
+     "by": "carol",
+     "decision": "approve",
+     "do": "stop",
+     "expect": {
+      "refused": "the proof does not verify (wrong key, wrong operation or a stale time)"
+     },
+     "held_of": 1
+    }
+   ]
+  },
+  {
+   "name": "held_then_competing_self_merge_principal_side",
+   "rust": false,
+   "steps": [
+    {
+     "at": 0,
+     "do": "cutover",
+     "expect": {
+      "state": "signed"
+     }
+    },
+    {
+     "approval": "ann",
+     "at": 60,
+     "do": "merge",
+     "expect": {
+      "ledger": "sso_bind",
+      "state": "held"
+     },
+     "how": "admin",
+     "idp_email": "carol.diaz@acme.com",
+     "match": "explicit",
+     "principal": "carol",
+     "sub": "c"
+    },
+    {
+     "at": 300,
+     "do": "merge",
+     "expect": {
+      "conflict": "Your Lucid account is already connected to another Acme account. Ask your administrator."
+     },
+     "principal": "carol",
+     "sub": "d"
+    }
+   ]
+  },
+  {
+   "name": "held_then_competing_admin_merge_principal_side",
+   "rust": false,
+   "steps": [
+    {
+     "at": 0,
+     "do": "cutover",
+     "expect": {
+      "state": "signed"
+     }
+    },
+    {
+     "approval": "ann",
+     "at": 60,
+     "do": "merge",
+     "expect": {
+      "ledger": "sso_bind",
+      "state": "held"
+     },
+     "how": "admin",
+     "idp_email": "carol.diaz@acme.com",
+     "match": "explicit",
+     "principal": "carol",
+     "sub": "c"
+    },
+    {
+     "approval": "ann",
+     "at": 300,
+     "do": "merge",
+     "expect": {
+      "conflict": "Your Lucid account is already connected to another Acme account. Ask your administrator."
+     },
+     "how": "admin",
+     "principal": "carol",
+     "sub": "d"
+    }
+   ]
+  },
+  {
+   "name": "held_then_competing_scim_principal_side",
+   "rust": false,
+   "steps": [
+    {
+     "at": 0,
+     "do": "cutover",
+     "expect": {
+      "state": "signed"
+     }
+    },
+    {
+     "approval": "ann",
+     "at": 60,
+     "do": "merge",
+     "expect": {
+      "ledger": "sso_bind",
+      "state": "held"
+     },
+     "how": "admin",
+     "idp_email": "carol.diaz@acme.com",
+     "match": "explicit",
+     "principal": "carol",
+     "sub": "c"
+    },
+    {
+     "at": 300,
+     "do": "scim",
+     "expect": {
+      "conflict": "carol@acme.com is already bound to another sign-in account"
+     },
+     "principal": "carol",
+     "sub": "d"
+    }
+   ]
+  },
+  {
+   "name": "held_then_competing_self_merge_account_side",
+   "rust": false,
+   "steps": [
+    {
+     "at": 0,
+     "do": "cutover",
+     "expect": {
+      "state": "signed"
+     }
+    },
+    {
+     "approval": "ann",
+     "at": 60,
+     "do": "merge",
+     "expect": {
+      "ledger": "sso_bind",
+      "state": "held"
+     },
+     "how": "admin",
+     "idp_email": "carol.diaz@acme.com",
+     "match": "explicit",
+     "principal": "carol",
+     "sub": "c"
+    },
+    {
+     "at": 300,
+     "do": "merge",
+     "expect": {
+      "conflict": "This Acme account is already connected to another Lucid account. Ask your administrator."
+     },
+     "principal": "alice",
+     "sub": "c"
+    }
+   ]
+  },
+  {
+   "name": "held_then_competing_admin_merge_account_side",
+   "rust": false,
+   "steps": [
+    {
+     "at": 0,
+     "do": "cutover",
+     "expect": {
+      "state": "signed"
+     }
+    },
+    {
+     "approval": "ann",
+     "at": 60,
+     "do": "merge",
+     "expect": {
+      "ledger": "sso_bind",
+      "state": "held"
+     },
+     "how": "admin",
+     "idp_email": "carol.diaz@acme.com",
+     "match": "explicit",
+     "principal": "carol",
+     "sub": "c"
+    },
+    {
+     "approval": "ann",
+     "at": 300,
+     "do": "merge",
+     "expect": {
+      "conflict": "This Acme account is already connected to another Lucid account. Ask your administrator."
+     },
+     "how": "admin",
+     "principal": "alice",
+     "sub": "c"
+    }
+   ]
+  },
+  {
+   "name": "held_then_competing_scim_account_side",
+   "rust": false,
+   "steps": [
+    {
+     "at": 0,
+     "do": "cutover",
+     "expect": {
+      "state": "signed"
+     }
+    },
+    {
+     "approval": "ann",
+     "at": 60,
+     "do": "merge",
+     "expect": {
+      "ledger": "sso_bind",
+      "state": "held"
+     },
+     "how": "admin",
+     "idp_email": "carol.diaz@acme.com",
+     "match": "explicit",
+     "principal": "carol",
+     "sub": "c"
+    },
+    {
+     "at": 300,
+     "do": "scim",
+     "expect": {
+      "conflict": "that sign-in account is already bound to another person"
+     },
+     "principal": "erin@acme.com",
+     "sub": "c"
+    }
+   ]
+  },
+  {
+   "name": "held_pair_bound_by_another_path_before_until",
+   "rust": false,
+   "steps": [
+    {
+     "at": 0,
+     "do": "cutover",
+     "expect": {
+      "state": "signed"
+     }
+    },
+    {
+     "approval": "ann",
+     "at": 60,
+     "do": "merge",
+     "expect": {
+      "ledger": "sso_bind",
+      "state": "held"
+     },
+     "how": "admin",
+     "idp_email": "carol.diaz@acme.com",
+     "match": "explicit",
+     "principal": "carol",
+     "sub": "c"
+    },
+    {
+     "at": 300,
+     "do": "raw_bind",
+     "expect": {
+      "state": "bound"
+     },
+     "principal": "carol",
+     "sub": "d"
+    },
+    {
+     "approval": "console",
+     "at": 86580,
+     "do": "merge",
+     "expect": {
+      "conflict": "Your Lucid account is already connected to another Acme account. Ask your administrator.",
+      "ledger_has": "merge_settle_conflict"
+     },
+     "how": "admin",
+     "idp_email": "carol.diaz@acme.com",
+     "match": "explicit",
+     "principal": "carol",
+     "sub": "c"
+    },
+    {
+     "at": 86590,
+     "bound": {
+      "carol": "d"
+     },
+     "do": "check",
+     "expect": {
+      "state": "ok"
+     },
+     "held": {
+      "carol": false
+     }
+    }
+   ]
+  },
+  {
+   "name": "restart_during_a_hold",
+   "rust": false,
+   "steps": [
+    {
+     "at": 0,
+     "do": "cutover",
+     "expect": {
+      "state": "signed"
+     }
+    },
+    {
+     "approval": "ann",
+     "at": 60,
+     "do": "merge",
+     "expect": {
+      "ledger": "sso_bind",
+      "state": "held"
+     },
+     "how": "admin",
+     "idp_email": "carol.diaz@acme.com",
+     "match": "explicit",
+     "principal": "carol",
+     "sub": "c"
+    },
+    {
+     "at": 300,
+     "do": "restart",
+     "expect": {
+      "state": "restarted"
+     }
+    },
+    {
+     "at": 310,
+     "do": "check",
+     "expect": {
+      "state": "ok"
+     },
+     "held": {
+      "carol": true
+     }
+    },
+    {
+     "at": 320,
+     "do": "merge",
+     "expect": {
+      "conflict": "Your Lucid account is already connected to another Acme account. Ask your administrator."
+     },
+     "principal": "carol",
+     "sub": "d"
+    }
+   ]
+  },
+  {
+   "name": "bound_to_another_account_principal_side",
+   "rust": false,
+   "steps": [
+    {
+     "at": 0,
+     "do": "cutover",
+     "expect": {
+      "state": "signed"
+     }
+    },
+    {
+     "at": 60,
+     "do": "merge",
+     "expect": {
+      "state": "bound"
+     },
+     "principal": "alice",
+     "sub": "a"
+    },
+    {
+     "at": 90,
+     "do": "merge",
+     "expect": {
+      "conflict": "Your Lucid account is already connected to another Acme account. Ask your administrator."
+     },
+     "principal": "alice",
+     "sub": "b"
+    }
+   ]
+  },
+  {
+   "name": "account_bound_to_another_principal",
+   "rust": false,
+   "steps": [
+    {
+     "at": 0,
+     "do": "cutover",
+     "expect": {
+      "state": "signed"
+     }
+    },
+    {
+     "at": 60,
+     "do": "merge",
+     "expect": {
+      "state": "bound"
+     },
+     "principal": "alice",
+     "sub": "a"
+    },
+    {
+     "at": 90,
+     "do": "merge",
+     "expect": {
+      "conflict": "This Acme account is already connected to another Lucid account. Ask your administrator."
+     },
+     "principal": "carol",
+     "sub": "a"
+    }
+   ]
+  },
+  {
+   "name": "authentik_subject_not_a_uuid",
+   "rust": false,
+   "steps": [
+    {
+     "at": 0,
+     "do": "cutover",
+     "expect": {
+      "state": "signed"
+     }
+    },
+    {
+     "at": 60,
+     "do": "merge",
+     "expect": {
+      "refused": "Authentik must send the user's UUID as the subject (subject mode user_uuid). Ask your administrator."
+     },
+     "principal": "alice",
+     "sub": "alice-username"
+    }
+   ]
+  },
+  {
+   "name": "gate_off",
+   "rust": false,
+   "steps": [
+    {
+     "at": 0,
+     "do": "cutover",
+     "expect": {
+      "state": "signed"
+     }
+    },
+    {
+     "at": 30,
+     "do": "gates_off",
+     "expect": {
+      "state": "off"
+     }
+    },
+    {
+     "at": 60,
+     "do": "merge",
+     "expect": {
+      "refused": "Connecting accounts to an identity provider is not enabled in this Lucid release; nothing was signed"
+     },
+     "principal": "alice",
+     "sub": "a"
+    }
+   ]
+  },
+  {
+   "name": "no_cutover",
+   "rust": false,
+   "steps": [
+    {
+     "at": 0,
+     "cancel": true,
+     "do": "cutover",
+     "expect": {
+      "state": "signed"
+     }
+    },
+    {
+     "at": 60,
+     "do": "merge",
+     "expect": {
+      "refused": "Acme has not started moving to Authentik sign-in; nothing was connected."
+     },
+     "principal": "alice",
+     "sub": "a"
+    }
+   ]
+  },
+  {
+   "name": "provider_not_in_the_cutover",
+   "rust": false,
+   "steps": [
+    {
+     "at": 0,
+     "do": "cutover",
+     "expect": {
+      "state": "signed"
+     }
+    },
+    {
+     "at": 60,
+     "do": "merge",
+     "expect": {
+      "refused": "Acme has not started moving to Okta sign-in; nothing was connected."
+     },
+     "principal": "alice",
+     "provider": "okta",
+     "sub": "a"
+    }
+   ]
+  },
+  {
+   "name": "self_merge_after_the_end",
+   "rust": false,
+   "steps": [
+    {
+     "at": 0,
+     "do": "cutover",
+     "expect": {
+      "state": "signed"
+     }
+    },
+    {
+     "at": 604860,
+     "do": "merge",
+     "expect": {
+      "refused": "Acme's move to Authentik sign-in ended on December 9, 2025. Ask your administrator to connect your account."
+     },
+     "principal": "alice",
+     "sub": "a"
+    }
+   ]
+  },
+  {
+   "name": "admin_merge_after_the_end",
+   "rust": false,
+   "steps": [
+    {
+     "at": 0,
+     "do": "cutover",
+     "expect": {
+      "state": "signed"
+     }
+    },
+    {
+     "approval": "ann",
+     "at": 604860,
+     "do": "merge",
+     "expect": {
+      "state": "bound"
+     },
+     "how": "admin",
+     "principal": "carol",
+     "sub": "c"
+    }
+   ]
+  }
+ ],
+ "material": {
+  "other_sso_cert_pem": "-----BEGIN CERTIFICATE-----\nMIICIjCCAcmgAwIBAgIQHDA/w/rFanjVCY151jmoTTAKBggqhkjOPQQDAjAoMRYw\nFAYDVQQDDA1MdWNpZCBNZWV0IENBMQ4wDAYDVQQKDAVMdWNpZDAeFw0yNTEyMDEy\nMzU1MDBaFw0yNjAzMDIwMDAwMDBaMCkxFzAVBgNVBAMMDkx1Y2lkIE1lZXQgU1NP\nMQ4wDAYDVQQKDAVMdWNpZDBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABOd6YDT9\nVq0WspCssEId5MWEjmYUn+z5TQVWeWQuK7h8nKc0alAhDiQ6p/iBEbQoZvUL6k83\nEjEnM8x2Jxqn5qejgdMwgdAwDAYDVR0TAQH/BAIwADAOBgNVHQ8BAf8EBAMCA4gw\nEwYDVR0lBAwwCgYIKwYBBQUHAwIwNgYDVR0RBC8wLYYSdXJuOmx1Y2lkLW1lZXQ6\nc3Nvhhd1cm46bHVjaWQtbWVldDpvcmc6YWNtZTAdBgNVHQ4EFgQUf8aOZ8yhe1P9\n+lx+srg9FXEB+JUwHwYDVR0jBBgwFoAU4PSmjL2+vAX9ySW3+bLlffqdX6QwIwYD\nVR0gBBwwGjAYBhZpgYXy0a7LkJqM6ZeqmfOW5azeLAECMAoGCCqGSM49BAMCA0cA\nMEQCIE+pwQUIpHJB9HEbIciFG64UUe+l6Qi3fTB55ov71z/HAiBwLNggVKsXMsEo\nfQyOaVQTu9Y58zmnracGw7nUr6HkpA==\n-----END CERTIFICATE-----\n",
+  "other_sso_key_pem": "-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgAAAAAAAAAAAAAAAA\nAAAAAAAAAAAAAAAAAAAAABwaAAOhRANCAATnemA0/VatFrKQrLBCHeTFhI5mFJ/s\n+U0FVnlkLiu4fJynNGpQIQ4kOqf4gRG0KGb1C+pPNxIxJzPMdicap+an\n-----END PRIVATE KEY-----\n",
+  "other_sso_serial": "1c303fc3fac56a78d5098d79d639a84d",
+  "people": {
+   "alice": {
+    "cert_pem": "-----BEGIN CERTIFICATE-----\nMIICXTCCAgKgAwIBAgIQce8tsPul5eVTW8aS5FBbYzAKBggqhkjOPQQDAjAoMRYw\nFAYDVQQDDA1MdWNpZCBNZWV0IENBMQ4wDAYDVQQKDAVMdWNpZDAeFw0yNTEyMDEy\nMzU1MDBaFw0yNjEyMDIwMDAwMDBaME0xEzARBgNVBAMMCkFsaWNlIEFtZXMxHTAb\nBgkqhkiG9w0BCQEWDmFsaWNlQGFjbWUuY29tMRcwFQYDVQQLDA5BbGljZSdzIGxh\ncHRvcDBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABJCqg88OPApQ7c4K+BKeHklG\nvOPhmMYOcq/l9zmSDdz6NVH1zdIsntVCWac6Pd7Z9j0A7i0/XuMzOD9rvDRODUej\ngegwgeUwDAYDVR0TAQH/BAIwADAOBgNVHQ8BAf8EBAMCA4gwHQYDVR0lBBYwFAYI\nKwYBBQUHAwIGCCsGAQUFBwMBMEEGA1UdEQQ6MDiBDmFsaWNlQGFjbWUuY29thiZ1\ncm46bHVjaWQtbWVldDpkZXZpY2U6YjJiMmIyYjJiMmIyYjJiMjAdBgNVHQ4EFgQU\nM/zNI2Wq2V0JLyc6jXo5kUF+SkgwHwYDVR0jBBgwFoAU4PSmjL2+vAX9ySW3+bLl\nffqdX6QwIwYDVR0gBBwwGjAYBhZpgYXy0a7LkJqM6ZeqmfOW5azeLAEBMAoGCCqG\nSM49BAMCA0kAMEYCIQDULKrQCZ5m9waResD/FmkyvYt+FJEdnwqjzyfmAcZO4AIh\nAMZr8geKooGT/J3yO0fATOrdqzuJQav40AoGwVg7Ghs9\n-----END CERTIFICATE-----\n",
+    "device": "b2b2b2b2b2b2b2b2",
+    "email": "alice@acme.com",
+    "key_pem": "-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgAAAAAAAAAAAAAAAA\nAAAAAAAAAAAAAAAAAAAAABwaABShRANCAASQqoPPDjwKUO3OCvgSnh5JRrzj4ZjG\nDnKv5fc5kg3c+jVR9c3SLJ7VQlmnOj3e2fY9AO4tP17jMzg/a7w0Tg1H\n-----END PRIVATE KEY-----\n",
+    "label": "Alice's laptop",
+    "name": "Alice Ames",
+    "spki_sha256": "07947cd9dfc1e1efb8913d677ad01b0890d01f6f0911d026e41cba427270e526"
+   },
+   "ann": {
+    "cert_pem": "-----BEGIN CERTIFICATE-----\nMIICUDCCAfagAwIBAgIQPzPX5gykW/EeDcC1X1nujzAKBggqhkjOPQQDAjAoMRYw\nFAYDVQQDDA1MdWNpZCBNZWV0IENBMQ4wDAYDVQQKDAVMdWNpZDAeFw0yNTEyMDEy\nMzU1MDBaFw0yNjEyMDIwMDAwMDBaMEMxETAPBgNVBAMMCEFubiBBYmxlMRswGQYJ\nKoZIhvcNAQkBFgxhbm5AYWNtZS5jb20xETAPBgNVBAsMCEFubidzIFBDMFkwEwYH\nKoZIzj0CAQYIKoZIzj0DAQcDQgAE+FkmGxdn6/PKbTFrc/nOBel3GgEdzrgRIKWM\nspZzyGmJfsdEw9skv5UzwK+CI8i13D77JQUa8SojqLVy1+Kio6OB5jCB4zAMBgNV\nHRMBAf8EAjAAMA4GA1UdDwEB/wQEAwIDiDAdBgNVHSUEFjAUBggrBgEFBQcDAgYI\nKwYBBQUHAwEwPwYDVR0RBDgwNoEMYW5uQGFjbWUuY29thiZ1cm46bHVjaWQtbWVl\ndDpkZXZpY2U6YTFhMWExYTFhMWExYTFhMTAdBgNVHQ4EFgQUVVceSigcF7+ls7Sb\ndVV1PvtHMg8wHwYDVR0jBBgwFoAU4PSmjL2+vAX9ySW3+bLlffqdX6QwIwYDVR0g\nBBwwGjAYBhZpgYXy0a7LkJqM6ZeqmfOW5azeLAEBMAoGCCqGSM49BAMCA0gAMEUC\nIQDW1OEKqTOmwBggJKgs4sfBNs1Ej6OaT5R9q3obEUvetAIgOho7ffYYctWh12Q8\nfKMjlsmtI8qdrWXnfCHlhYcF+kk=\n-----END CERTIFICATE-----\n",
+    "device": "a1a1a1a1a1a1a1a1",
+    "email": "ann@acme.com",
+    "key_pem": "-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgAAAAAAAAAAAAAAAA\nAAAAAAAAAAAAAAAAAAAAABwaABChRANCAAT4WSYbF2fr88ptMWtz+c4F6XcaAR3O\nuBEgpYyylnPIaYl+x0TD2yS/lTPAr4IjyLXcPvslBRrxKiOotXLX4qKj\n-----END PRIVATE KEY-----\n",
+    "label": "Ann's PC",
+    "name": "Ann Able",
+    "spki_sha256": "7579610fcd7d937ff7abb230cd5d156fde80d73241b202c61a6c9674374ba124"
+   },
+   "bob": {
+    "cert_pem": "-----BEGIN CERTIFICATE-----\nMIICVDCCAfugAwIBAgIQB04nSuNz15o5jH/msMl9ETAKBggqhkjOPQQDAjAoMRYw\nFAYDVQQDDA1MdWNpZCBNZWV0IENBMQ4wDAYDVQQKDAVMdWNpZDAeFw0yNTEyMDEy\nMzU1MDBaFw0yNjEyMDIwMDAwMDBaMEgxEjAQBgNVBAMMCUJvYiBCcm93bjEbMBkG\nCSqGSIb3DQEJARYMYm9iQGFjbWUuY29tMRUwEwYDVQQLDAxCb2IncyBsYXB0b3Aw\nWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAARec033BXheYrD9tYW5TLB84FeNZXjN\nOwlmIaNg3bRfFyyKJBLTeTeGdl3XlFZcJO+32lJxjBrJ7jdDRzIDS88Lo4HmMIHj\nMAwGA1UdEwEB/wQCMAAwDgYDVR0PAQH/BAQDAgOIMB0GA1UdJQQWMBQGCCsGAQUF\nBwMCBggrBgEFBQcDATA/BgNVHREEODA2gQxib2JAYWNtZS5jb22GJnVybjpsdWNp\nZC1tZWV0OmRldmljZTpkNGQ0ZDRkNGQ0ZDRkNGQ0MB0GA1UdDgQWBBRz8FEgLpQ2\n1mLIfTiMA9x4bNSxKDAfBgNVHSMEGDAWgBTg9KaMvb68Bf3JJbf5suV9+p1fpDAj\nBgNVHSAEHDAaMBgGFmmBhfLRrsuQmozpl6qZ85blrN4sAQEwCgYIKoZIzj0EAwID\nRwAwRAIgIvSvOZqUuUo0BpV/1+SB6dgA5ELp4T55AeA9OIwu/H4CIAgO4jtpLlLd\nwSUD45Qki+PUnoWn+BC/ZneLt+Om2G3I\n-----END CERTIFICATE-----\n",
+    "device": "d4d4d4d4d4d4d4d4",
+    "email": "bob@acme.com",
+    "key_pem": "-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgAAAAAAAAAAAAAAAA\nAAAAAAAAAAAAAAAAAAAAABwaABahRANCAARec033BXheYrD9tYW5TLB84FeNZXjN\nOwlmIaNg3bRfFyyKJBLTeTeGdl3XlFZcJO+32lJxjBrJ7jdDRzIDS88L\n-----END PRIVATE KEY-----\n",
+    "label": "Bob's laptop",
+    "name": "Bob Brown",
+    "spki_sha256": "d060509313751956982320af6a609a06d1b16f2b0061115bc72cbbe88f945d54"
+   },
+   "carol": {
+    "cert_pem": "-----BEGIN CERTIFICATE-----\nMIICXTCCAgKgAwIBAgIQMwNB6KMNMDR37MeSVO/JvzAKBggqhkjOPQQDAjAoMRYw\nFAYDVQQDDA1MdWNpZCBNZWV0IENBMQ4wDAYDVQQKDAVMdWNpZDAeFw0yNTEyMDEy\nMzU1MDBaFw0yNjEyMDIwMDAwMDBaME0xEzARBgNVBAMMCkNhcm9sIERpYXoxHTAb\nBgkqhkiG9w0BCQEWDmNhcm9sQGFjbWUuY29tMRcwFQYDVQQLDA5DYXJvbCdzIGxh\ncHRvcDBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABM9pkaI1Dof/tp4OEP6vy5QI\nbLuHvzkEaNJJ7d3L2rNIgru8xWRfUetyTsjgZDoEpQQwh8ZeUnFzNiJs4I1Xv72j\ngegwgeUwDAYDVR0TAQH/BAIwADAOBgNVHQ8BAf8EBAMCA4gwHQYDVR0lBBYwFAYI\nKwYBBQUHAwIGCCsGAQUFBwMBMEEGA1UdEQQ6MDiBDmNhcm9sQGFjbWUuY29thiZ1\ncm46bHVjaWQtbWVldDpkZXZpY2U6ZTVlNWU1ZTVlNWU1ZTVlNTAdBgNVHQ4EFgQU\nZc2nedMoVzoX9vVxDCcnQuO/KAAwHwYDVR0jBBgwFoAU4PSmjL2+vAX9ySW3+bLl\nffqdX6QwIwYDVR0gBBwwGjAYBhZpgYXy0a7LkJqM6ZeqmfOW5azeLAEBMAoGCCqG\nSM49BAMCA0kAMEYCIQCafD0w/egI6/FLFk5YdPV8RpgxNq6xZKLJ+2r6opqTuAIh\nAIHiMSPO3ETRi0VtB2VwOSR/LeEZP9V+KdMIPlgG/6fS\n-----END CERTIFICATE-----\n",
+    "device": "e5e5e5e5e5e5e5e5",
+    "email": "carol@acme.com",
+    "key_pem": "-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgAAAAAAAAAAAAAAAA\nAAAAAAAAAAAAAAAAAAAAABwaABWhRANCAATPaZGiNQ6H/7aeDhD+r8uUCGy7h785\nBGjSSe3dy9qzSIK7vMVkX1Hrck7I4GQ6BKUEMIfGXlJxczYibOCNV7+9\n-----END PRIVATE KEY-----\n",
+    "label": "Carol's laptop",
+    "name": "Carol Diaz",
+    "spki_sha256": "701578dc2b3dcb5360bafbb5e5c3f9648b99509ddaf3785e19dd707e1f8d30bf"
+   },
+   "console": {
+    "cert_pem": "-----BEGIN CERTIFICATE-----\nMIICYzCCAgmgAwIBAgIQbyXOIpgMKss8lreow9xcCTAKBggqhkjOPQQDAjAoMRYw\nFAYDVQQDDA1MdWNpZCBNZWV0IENBMQ4wDAYDVQQKDAVMdWNpZDAeFw0yNTEyMDEy\nMzU1MDBaFw0yNjEyMDIwMDAwMDBaMFIxFTATBgNVBAMMDEFjbWUgY29uc29sZTEf\nMB0GCSqGSIb3DQEJARYQY29uc29sZUBhY21lLmNvbTEYMBYGA1UECwwPQWNjb3Vu\ndCBjb25zb2xlMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAET5Zg0P7i6iXPgcDS\naPTdrMx746lmD/R17dLXrzxZwTDjxT+N/qkQSN59lvotFLVvh+EyJo9QuJQ75MSc\n7kV2jKOB6jCB5zAMBgNVHRMBAf8EAjAAMA4GA1UdDwEB/wQEAwIDiDAdBgNVHSUE\nFjAUBggrBgEFBQcDAgYIKwYBBQUHAwEwQwYDVR0RBDwwOoEQY29uc29sZUBhY21l\nLmNvbYYmdXJuOmx1Y2lkLW1lZXQ6ZGV2aWNlOjRiMWU0YjFlNGIxZTRiMWUwHQYD\nVR0OBBYEFIEj49J75LjsWWVQYiXbaXmLgjC5MB8GA1UdIwQYMBaAFOD0poy9vrwF\n/cklt/my5X36nV+kMCMGA1UdIAQcMBowGAYWaYGF8tGuy5CajOmXqpnzluWs3iwB\nATAKBggqhkjOPQQDAgNIADBFAiEAoyeetyFO6SPHoCdsU48Yx2X8PL719nnDpNe3\nqHe/2CACIFSUZoiwRKKOvektMPdBSBKIIaxlhmPBff9h92SvPd8P\n-----END CERTIFICATE-----\n",
+    "device": "4b1e4b1e4b1e4b1e",
+    "email": "console@acme.com",
+    "key_pem": "-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgAAAAAAAAAAAAAAAA\nAAAAAAAAAAAAAAAAAAAAABwaABKhRANCAARPlmDQ/uLqJc+BwNJo9N2szHvjqWYP\n9HXt0tevPFnBMOPFP43+qRBI3n2W+i0UtW+H4TImj1C4lDvkxJzuRXaM\n-----END PRIVATE KEY-----\n",
+    "label": "Account console",
+    "name": "Acme console",
+    "spki_sha256": "8300a3424d5a038f8fc52a4e70289656f76d064f02631000d7c0c6c8ee480f54"
+   },
+   "console_other": {
+    "cert_pem": "-----BEGIN CERTIFICATE-----\nMIICYjCCAgmgAwIBAgIQR6HDBmnNRpHUPH5w0k6pIzAKBggqhkjOPQQDAjAoMRYw\nFAYDVQQDDA1MdWNpZCBNZWV0IENBMQ4wDAYDVQQKDAVMdWNpZDAeFw0yNTEyMDEy\nMzU1MDBaFw0yNjEyMDIwMDAwMDBaMFIxFTATBgNVBAMMDEFjbWUgY29uc29sZTEf\nMB0GCSqGSIb3DQEJARYQY29uc29sZUBhY21lLmNvbTEYMBYGA1UECwwPQWNjb3Vu\ndCBjb25zb2xlMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEOGP0/RFooMnjvVvT\nfgXBnOxFb0i/rG1SZ9WNGor82nol69GQQVNYllw4Y+tbXt1WGWSLWqamGPAXLrDd\nY1yIxKOB6jCB5zAMBgNVHRMBAf8EAjAAMA4GA1UdDwEB/wQEAwIDiDAdBgNVHSUE\nFjAUBggrBgEFBQcDAgYIKwYBBQUHAwEwQwYDVR0RBDwwOoEQY29uc29sZUBhY21l\nLmNvbYYmdXJuOmx1Y2lkLW1lZXQ6ZGV2aWNlOjRiMWU0YjFlNGIxZTRiMWUwHQYD\nVR0OBBYEFGRpM7JvNHQCECilxnnd8a61wER/MB8GA1UdIwQYMBaAFOD0poy9vrwF\n/cklt/my5X36nV+kMCMGA1UdIAQcMBowGAYWaYGF8tGuy5CajOmXqpnzluWs3iwB\nATAKBggqhkjOPQQDAgNHADBEAiBMo8zY7HBUv/YghkkjaYYoPSGqJbdg1H4tQxlh\nR4aOgQIgD7JEX5sSZoRUftoJTqRWYHYpaxzo2Z6XaxlElGjMvao=\n-----END CERTIFICATE-----\n",
+    "device": "4b1e4b1e4b1e4b1e",
+    "email": "console@acme.com",
+    "key_pem": "-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgAAAAAAAAAAAAAAAA\nAAAAAAAAAAAAAAAAAAAAABwaABOhRANCAAQ4Y/T9EWigyeO9W9N+BcGc7EVvSL+s\nbVJn1Y0aivzaeiXr0ZBBU1iWXDhj61te3VYZZItapqYY8BcusN1jXIjE\n-----END PRIVATE KEY-----\n",
+    "label": "Account console",
+    "name": "Acme console",
+    "spki_sha256": "cc6e498682cd5e8a9f5229b41f37bfd07d1143f6ab4be50fed0ec04a9f3452fb"
+   },
+   "ivy": {
+    "cert_pem": "-----BEGIN CERTIFICATE-----\nMIICUTCCAfagAwIBAgIQQjiQeSv8sz1HqjvgXPGjSzAKBggqhkjOPQQDAjAoMRYw\nFAYDVQQDDA1MdWNpZCBNZWV0IENBMQ4wDAYDVQQKDAVMdWNpZDAeFw0yNTEyMDEy\nMzU1MDBaFw0yNjEyMDIwMDAwMDBaMEMxETAPBgNVBAMMCEl2eSBUcmFuMRswGQYJ\nKoZIhvcNAQkBFgxpdnlAYWNtZS5jb20xETAPBgNVBAsMCEl2eSdzIFBDMFkwEwYH\nKoZIzj0CAQYIKoZIzj0DAQcDQgAEUAJgAxtXSAvD/xKIbjSdNXdHBJUn1sYVv2Tl\nTK+cGH1yd+U6/qDM8AsPDwl9EtuomdlT4nueFow6iRmDhenzqqOB5jCB4zAMBgNV\nHRMBAf8EAjAAMA4GA1UdDwEB/wQEAwIDiDAdBgNVHSUEFjAUBggrBgEFBQcDAgYI\nKwYBBQUHAwEwPwYDVR0RBDgwNoEMaXZ5QGFjbWUuY29thiZ1cm46bHVjaWQtbWVl\ndDpkZXZpY2U6YzNjM2MzYzNjM2MzYzNjMzAdBgNVHQ4EFgQUu7ssWQ+tO96I8IrM\nIH9Dx5I+EmswHwYDVR0jBBgwFoAU4PSmjL2+vAX9ySW3+bLlffqdX6QwIwYDVR0g\nBBwwGjAYBhZpgYXy0a7LkJqM6ZeqmfOW5azeLAEBMAoGCCqGSM49BAMCA0kAMEYC\nIQCPZwJzdjpQOOTVgBmnCaaEPsHgYtvIuF5C3njnXoMrAwIhALH9WQ/y0SmP4Apz\n34vfDXczbWR0onxCAkIkKE/t+X1g\n-----END CERTIFICATE-----\n",
+    "device": "c3c3c3c3c3c3c3c3",
+    "email": "ivy@acme.com",
+    "key_pem": "-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgAAAAAAAAAAAAAAAA\nAAAAAAAAAAAAAAAAAAAAABwaABGhRANCAARQAmADG1dIC8P/EohuNJ01d0cElSfW\nxhW/ZOVMr5wYfXJ35Tr+oMzwCw8PCX0S26iZ2VPie54WjDqJGYOF6fOq\n-----END PRIVATE KEY-----\n",
+    "label": "Ivy's PC",
+    "name": "Ivy Tran",
+    "spki_sha256": "a702c2e86d21e13add6ac23f094020378f7a792504211d378c9bda97cfbf614c"
+   }
+  },
+  "root_key_pem": "-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgAAAAAAAAAAAAAAAA\nAAAAAAAAAAAAAAAAAAAAABwaAAGhRANCAASba6Bd8R7dCCYagON8TPoxl7ve1cBt\nTh1wJYFt8Qsq46EunBWptSCfHD34UeLkoAQQI0AI3KczVbX6tJibOPv/\n-----END PRIVATE KEY-----\n",
+  "root_pem": "-----BEGIN CERTIFICATE-----\nMIIBhDCCASugAwIBAgICHBowCgYIKoZIzj0EAwIwKDEWMBQGA1UEAwwNTHVjaWQg\nTWVldCBDQTEOMAwGA1UECgwFTHVjaWQwHhcNMjUxMjAxMjM1NTAwWhcNMzAxMjAx\nMDAwMDAwWjAoMRYwFAYDVQQDDA1MdWNpZCBNZWV0IENBMQ4wDAYDVQQKDAVMdWNp\nZDBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABJtroF3xHt0IJhqA43xM+jGXu97V\nwG1OHXAlgW3xCyrjoS6cFam1IJ8cPfhR4uSgBBAjQAjcpzNVtfq0mJs4+/+jRTBD\nMBIGA1UdEwEB/wQIMAYBAf8CAQEwDgYDVR0PAQH/BAQDAgGGMB0GA1UdDgQWBBTg\n9KaMvb68Bf3JJbf5suV9+p1fpDAKBggqhkjOPQQDAgNHADBEAiA65dGXEnRnyAxz\nYZSTgh5iTh3ly/yu86p/JjBdGnNnTgIgIx4fqaiZrcSI1r0R18Uoh0X7AH1UBYtG\no9pWcXSulY8=\n-----END CERTIFICATE-----\n",
+  "sso_cert_pem": "-----BEGIN CERTIFICATE-----\nMIICIzCCAcmgAwIBAgIQAmsmNF/neVfdexwOMO9sdzAKBggqhkjOPQQDAjAoMRYw\nFAYDVQQDDA1MdWNpZCBNZWV0IENBMQ4wDAYDVQQKDAVMdWNpZDAeFw0yNTEyMDEy\nMzU1MDBaFw0yNjAzMDIwMDAwMDBaMCkxFzAVBgNVBAMMDkx1Y2lkIE1lZXQgU1NP\nMQ4wDAYDVQQKDAVMdWNpZDBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABIMs3anb\nahXPtLd9RXfqmLQZ9dyrKYhXuLTMKKv7rUQvT/3R9khHzbNkd8hvXk1BWJNG1chB\nRZNo477+ET9ZImyjgdMwgdAwDAYDVR0TAQH/BAIwADAOBgNVHQ8BAf8EBAMCA4gw\nEwYDVR0lBAwwCgYIKwYBBQUHAwIwNgYDVR0RBC8wLYYSdXJuOmx1Y2lkLW1lZXQ6\nc3Nvhhd1cm46bHVjaWQtbWVldDpvcmc6YWNtZTAdBgNVHQ4EFgQUs0dREbQppUu/\nR4lJsUjgBc4pjcIwHwYDVR0jBBgwFoAU4PSmjL2+vAX9ySW3+bLlffqdX6QwIwYD\nVR0gBBwwGjAYBhZpgYXy0a7LkJqM6ZeqmfOW5azeLAECMAoGCCqGSM49BAMCA0gA\nMEUCIQCBzWonuv9oEzZ1fh2HgNaau5nAdtYk8CxRIfiEnYriYgIgA9Y3bds1RoH7\ndikpOSwT0GrMQkiZ8TcbZ/O/u9lh3NY=\n-----END CERTIFICATE-----\n",
+  "sso_key_pem": "-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgAAAAAAAAAAAAAAAA\nAAAAAAAAAAAAAAAAAAAAABwaAAKhRANCAASDLN2p22oVz7S3fUV36pi0GfXcqymI\nV7i0zCir+61EL0/90fZIR82zZHfIb15NQViTRtXIQUWTaOO+/hE/WSJs\n-----END PRIVATE KEY-----\n",
+  "sso_serial": "26b26345fe77957dd7b1c0e30ef6c77"
+ },
+ "subjects": [
+  {
+   "expect": "",
+   "kind": "authentik",
+   "name": "authentik_uuid",
+   "saml_persistent": true,
+   "sub": "5f3c2a9e-8d1b-4c7a-9e2f-1a2b3c4d5e6f"
+  },
+  {
+   "expect": "Authentik must send the user's UUID as the subject (subject mode user_uuid). Ask your administrator.",
+   "kind": "authentik",
+   "name": "authentik_not_uuid",
+   "saml_persistent": true,
+   "sub": "alice"
+  },
+  {
+   "expect": "SAML must send a persistent NameID for this account. Ask your administrator.",
+   "kind": "saml",
+   "name": "saml_transient_nameid",
+   "saml_persistent": false,
+   "sub": "_a1b2c3"
+  },
+  {
+   "expect": "",
+   "kind": "saml",
+   "name": "saml_persistent_nameid",
+   "saml_persistent": true,
+   "sub": "_a1b2c3"
+  }
+ ],
+ "v": 1
+}

@@ -15,6 +15,8 @@ use std::io::{Seek, SeekFrom};
 pub const FILES_PART: usize = 1024 * 1024;
 /// An unfinished upload with no part for this long is dropped.
 const UPLOAD_TTL: f64 = 3600.0;
+/// SC-1c 8.4: a finished own-network stream no committed message names yet is kept this long (seconds).
+const OWNNET_KEEP: f64 = 7.0 * 86400.0;
 const NAME_MAX: usize = 200;
 /// Unfinished uploads one person may hold at once.
 const UPLOADS_MAX: usize = 8;
@@ -123,7 +125,9 @@ fn bad_number(v: Option<&Value>) -> bool {
 fn stored(fid: &str, meta: &Value) -> bool {
     let Some(meta) = meta.as_object() else { return false };
     let scope = pj::text_of(meta, "scope");
-    if !is_id(fid) || meta.get("id").and_then(Value::as_str) != Some(fid) || !["dm", "channel", "room"].contains(&scope.as_str()) {
+    // SC-1c 8.4: an own-network stream no committed message names yet
+    let unnamed_ownnet = scope == "ownnet" && meta.get("ownnet").is_some_and(Value::is_object) && meta.get("message") == Some(&Value::Null);
+    if !is_id(fid) || meta.get("id").and_then(Value::as_str) != Some(fid) || !(["dm", "channel", "room"].contains(&scope.as_str()) || unnamed_ownnet) {
         return false;
     }
     if !["name", "type", "sha256", "from", "from_name"].iter().all(|k| meta.get(*k).map(Value::is_string).unwrap_or(false)) {
@@ -135,6 +139,9 @@ fn stored(fid: &str, meta: &Value) -> bool {
     }
     if bad_number(meta.get("size")) || bad_number(meta.get("ts")) {
         return false;
+    }
+    if unnamed_ownnet {
+        return true;
     }
     if scope == "dm" {
         let pair_ok = meta.get("pair").and_then(Value::as_array).map(|p| p.len() == 2 && p.iter().all(Value::is_string)).unwrap_or(false);
@@ -174,6 +181,9 @@ struct Upload {
     e2ee: bool,
     /// A plain voice or video clip's `clip` (contract PB-1 section 1), copied into the file at finish.
     clip: Option<Obj>,
+    /// SC-1c 8.4: an own-network stream `(cid, sha256)`: kept unnamed for OWNNET_KEEP until a committed own-network
+    /// message names it.
+    ownnet: Option<(String, String)>,
 }
 
 /// In memory: the unfinished uploads, the limits (relay.json file_max_mb, files_quota_gb) and the folder of the bytes.
@@ -356,7 +366,8 @@ impl State {
     /// goes now.
     fn files_alive(&mut self, fid: &str, meta: &Obj, now: f64) -> bool {
         if pj::truthy(meta.get("e2ee")) && meta.get("message") == Some(&Value::Null) {
-            if now - pj::num(meta, "ts") < UPLOAD_TTL {
+            let keep = if meta.contains_key("ownnet") { OWNNET_KEEP } else { UPLOAD_TTL };
+            if now - pj::num(meta, "ts") < keep {
                 return true;
             }
             self.files_purge(fid, None);
@@ -460,11 +471,12 @@ impl State {
             _ => {
                 let pair: Vec<String> = meta.get("pair").and_then(Value::as_array).into_iter().flatten().map(pj::py_str).collect();
                 let (a, b) = (pair.first().cloned().unwrap_or_default(), pair.get(1).cloned().unwrap_or_default());
-                for s in self.sessions.values_mut() {
-                    if s.who.principal == a || s.who.principal == b {
-                        let other = if s.who.principal == a { &b } else { &a };
-                        push(&mut s.seq, &mut s.events, &with(event, obj([("with", Value::from(other.clone()))])));
-                    }
+                // one copy for each side: `with` names the other person
+                let (mut to_a, mut to_b): (Option<Arc<Obj>>, Option<Arc<Obj>>) = (None, None);
+                for id in self.session_ids_of_all(&[a.clone(), b.clone()]) {
+                    let Some(s) = self.sessions.get_mut(&id) else { continue };
+                    let (one, other) = if s.who.principal == a { (&mut to_a, &b) } else { (&mut to_b, &a) };
+                    s.put(&self.plog, one.get_or_insert_with(|| Arc::new(with(event, obj([("with", Value::from(other.clone()))])))));
                 }
             }
         }
@@ -698,6 +710,32 @@ impl State {
         self.dirty = true;
         Ok(out)
     }
+
+    /// SC-1c 8.4: `fid` is a finished own-network stream of `sha256` that no message names yet.
+    pub(super) fn files_ownnet_ok(&mut self, fid: &str, sha256: &str) -> bool {
+        let now = pj::now();
+        match if is_id(fid) { self.files_meta(fid) } else { None } {
+            Some(meta) if meta.contains_key("ownnet") && meta.get("message") == Some(&Value::Null) && pj::text_of(&meta, "sha256") == sha256 => self.files_alive(fid, &meta, now),
+            _ => false,
+        }
+    }
+
+    /// SC-1c 8.4: a committed own-network message `mid` of conversation `place` (`{scope, with, pair}` or `{scope,
+    /// channel}`) names the unnamed stream `fid`: the file as the row names it (`e2ee: true`), None when it is gone.
+    pub(super) fn files_ownnet_attach(&mut self, fid: &str, sha256: &str, place: &Obj, mid: &str, now: f64) -> Option<Obj> {
+        if !self.files_ownnet_ok(fid, sha256) {
+            return None;
+        }
+        let Some(Value::Object(meta)) = self.files_store().get_mut(fid) else { return None };
+        meta.insert("message".into(), Value::from(mid));
+        meta.insert("ts".into(), f(now));
+        for (k, v) in place {
+            meta.insert(k.clone(), v.clone());
+        }
+        let out = with(&State::files_view(meta, ""), obj([("e2ee", Value::Bool(true))]));
+        self.dirty = true;
+        Some(out)
+    }
 }
 
 /// _files_name and _files_type of a connector's upload (`POST /v1/bridge/c/file?name=&mime=`), checked first.
@@ -750,6 +788,7 @@ impl State {
             bridge: link.to_string(),
             e2ee: false,
             clip: None,
+            ownnet: None,
         };
         self.files.uploads.insert(uid.clone(), upload);
         Ok(uid)
@@ -900,10 +939,76 @@ impl Hub {
             bridge: String::new(),
             e2ee,
             clip,
+            ownnet: None,
         };
         st.files.uploads.insert(uid.clone(), upload);
         drop(st);
         log_info(&format!("files_start upload={uid} scope={scope} principal={} size={size} e2ee={}", who.principal, if e2ee { "yes" } else { "no" }));
+        Ok(obj([("upload", Value::from(uid)), ("chunk", Value::from(FILES_PART)), ("expires", f(now + UPLOAD_TTL))]))
+    }
+
+    /// SC-1c 8.4: `POST /v1/files/start {session, e2ee: true, size, ownnet: {cid, sha256}}`: a stream an own-network
+    /// item names, from any person device with a session (the uploader need not be the sender). The finished stream
+    /// must hash to `ownnet.sha256`; it stays unnamed for OWNNET_KEEP until a committed own-network message names it
+    /// (the next upload's `files`).
+    pub fn files_start_ownnet(&self, who: &Identity, session: Option<String>, size: Body, e2ee: Body, ownnet: Body) -> R<Obj> {
+        if !m::flag(e2ee, "e2ee")? {
+            return bad("an own-network stream is end-to-end encrypted (e2ee: true)");
+        }
+        let Some(Value::Object(on)) = ownnet.filter(|v| v.as_object().is_some_and(|o| o.len() == 2)) else { return bad("ownnet must be {cid, sha256}") };
+        let cid = pj::text_of(on, "cid");
+        if !(ownnet_rec::stream_cid(&cid)) {
+            return bad("ownnet.cid must be a direct message or a group chat (dm: or ch:)");
+        }
+        let sha = pj::text_of(on, "sha256");
+        if !(sha.len() == 64 && sha.bytes().all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))) {
+            return bad("ownnet.sha256 must be the stream's SHA-256 in hex");
+        }
+        let size = file_size(size)?;
+        let mut st = self.st.lock();
+        let now = pj::now();
+        st.files.expire(now);
+        st.session(session.as_deref().unwrap_or_default(), who)?;
+        st.onr_caller(who)?;
+        if size > st.files.max {
+            return Err(E::Status(413, format!("files are limited to {} MB", st.files.max / MB), false));
+        }
+        if st.files.uploads.values().filter(|u| u.principal == who.principal).count() >= UPLOADS_MAX {
+            return Err(E::Conflict(format!("finish or cancel your other uploads first (at most {UPLOADS_MAX} at once)")));
+        }
+        if st.files_used() + size > st.files.quota {
+            log_warn(&format!("files_full principal={} size={size}", who.principal));
+            return Err(E::Status(507, FULL.into(), false));
+        }
+        let uid = pj::token_hex(16);
+        let path = st.files.path(&uid, true).map_err(io_error)?;
+        let mut opts = fs::OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        opts.open(&path).map_err(io_error)?;
+        let upload = Upload {
+            principal: who.principal.clone(),
+            name: "encrypted.bin".into(),
+            size,
+            kind: "application/octet-stream".into(),
+            place: obj([("scope", Value::from("ownnet"))]),
+            peer: String::new(),
+            received: 0,
+            sha: Some(digest::Context::new(&digest::SHA256)),
+            busy: false,
+            expires: now + UPLOAD_TTL,
+            bridge: String::new(),
+            e2ee: true,
+            clip: None,
+            ownnet: Some((cid, sha)),
+        };
+        st.files.uploads.insert(uid.clone(), upload);
+        drop(st);
+        log_info(&format!("files_start upload={uid} scope=ownnet principal={} size={size} e2ee=yes", who.principal));
         Ok(obj([("upload", Value::from(uid)), ("chunk", Value::from(FILES_PART)), ("expires", f(now + UPLOAD_TTL))]))
     }
 
@@ -993,6 +1098,39 @@ impl Hub {
                 st.files.drop_upload(&uid);
                 log_info(&format!("files_damaged upload={uid} principal={}", who.principal));
                 return bad("the file arrived damaged (its SHA-256 does not match); send it again");
+            }
+            // SC-1c 8.4: an own-network stream: the SHA-256 named at the start, kept unnamed for OWNNET_KEEP
+            if let Some((ocid, want)) = up.ownnet.clone() {
+                let size = up.size;
+                if got != want {
+                    st.files.drop_upload(&uid);
+                    return bad("the stream is not the one named at the start (ownnet.sha256); send it again");
+                }
+                if !text.is_empty() || reply_to.is_some() || thread.is_some() {
+                    return Err(E::Conflict(ce::PLAIN.into()));
+                }
+                let (part, kept) = (st.files.path(&uid, true).map_err(io_error)?, st.files.path(&uid, false).map_err(io_error)?);
+                fs::rename(&part, &kept).map_err(io_error)?;
+                st.files.uploads.shift_remove(&uid);
+                let own = Value::Object(obj([("cid", Value::from(ocid)), ("sha256", Value::from(sha.clone()))]));
+                let meta = obj([
+                    ("id", Value::from(uid.clone())),
+                    ("name", Value::from("encrypted.bin")),
+                    ("size", Value::from(size)),
+                    ("type", Value::from("application/octet-stream")),
+                    ("sha256", Value::from(sha.clone())),
+                    ("from", Value::from(who.principal.clone())),
+                    ("from_name", Value::from(who.name.clone())),
+                    ("scope", Value::from("ownnet")),
+                    ("ts", f(pj::now())),
+                    ("message", Value::Null),
+                    ("e2ee", Value::Bool(true)),
+                    ("ownnet", own.clone()),
+                ]);
+                let out = obj([("id", Value::from(uid.clone())), ("sha256", Value::from(sha.clone())), ("size", Value::from(size)), ("e2ee", Value::Bool(true)), ("ownnet", own)]);
+                st.files_store().insert(uid.clone(), Value::Object(meta));
+                st.dirty = true;
+                return Ok((out, "ownnet".into(), size, true));
             }
             let place = up.place.clone();
             let size = up.size;

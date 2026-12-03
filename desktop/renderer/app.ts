@@ -86,12 +86,14 @@ import { toolfailGroupHtml, type ToolFailEntry } from "./toolfail_group.ts"; // 
 import { APP_VERSION } from "../version.ts";
 import { renderMarkdown } from "./markdown.ts";
 import { type GraphHandle, type GraphHooks, type GraphPerfOpts, KIND_COLOR, kindColor, kindLabel, mountGraph } from "./graph.ts";
+import { kbToGraphData } from "./kb_graph_data.ts"; // P-KB.2b, shared with the Knowledge World's crafting draft (P-WORLDS.KG4)
 import { mountOrbitGraph, type OrbitView } from "./graph_orbit.ts"; // P-KG-ORBIT.1 (ADR-0470): the Orbit engine
 import { rankNodes, type RankedNode } from "./kg_search.ts"; // P-KG-ORBIT.1: ranked "Find a node" results
 import { qrSvg } from "../collab/qr.ts"; // P-REMOTE.4a (ADR-0226/0227): scannable QR of the invite link
 import { addEdgeOptimistic, applyForget, chainPairs, matchNodes, removeEdgeOptimistic, resolveRelationLabel } from "./kg_ops.ts";
 import { baseTier, capGraph, graphOpts, pollDelay, watchPerfTier } from "./perf_tier.ts";
 import { vizBus } from "./viz_bus.ts"; // P-VIZ.1 (ADR-0622): the Visualize tap
+import { closeKgw, initKgw, openKgw } from "./kgw_view.ts"; // P-WORLDS.KG1 (ADR-0705): the Knowledge World
 import { initViz, isOpen as vizIsOpen, openVizAgent, openVizWorld, paintVizPreview, setPendingWorldRestores, setVizPreviewCover, toggleViz } from "./viz_view.ts"; // P-VIZ.1 (ADR-0622): the Visualize overlay; P-WORLDS.1 (ADR-0648); P-WORLDS.HEAL1; P-PREVIEW.CHIP1
 import { kgDataMenuHtml, kgPickerHtml, kgPickerRowsHtml, kgViewActive, kgViewLabel, kgViewsMenuHtml, type KgListItem } from "./kg_header.ts"; // P-KGUI.1/.2 (ADR-0184/0185) + P-KGPACK.2 (ADR-0205)
 import { slowPhaseLabel, slowToastCopy, snapshotPhaseLabel, STARTING_AGENT_PHASE } from "./stall_notice.ts"; // P-STALL.1/P-STALL.2 (ADR-0186/0263)
@@ -180,7 +182,8 @@ import { ASKSAGE_FAMILY_ORDER, capabilityTier, familyOf, filterModels, groupByFa
 import { FAVS_KEY, offeredModels, parseFavs, starredOf, toggleFav } from "./model_favorites.ts"; // P-FAV.1 (ADR-0165) + P-REMOTE.11b (ADR-0238)
 import { enclaveProviderSet, isLockdownRoutable, LOCKDOWN_DETAIL, LOCKDOWN_LABEL, lockdownToggleDecision } from "../lockdown_route.ts"; // CUI lockdown: the ONE routing predicate the server clamp also uses
 import { CONFIG_WARM_POLL_MS, warmStep } from "./config_warm.ts"; // P-IDE.1d: model-picker cold-start warm-poll (per-cycle retry budget)
-import { DICTATION_DEFAULTS, dictationTick, downmixMono, encodeWavPcm16, mergeTranscript, newDictation, pushWave, resampleLinear, sttFailureMessage, waveClock, waveHeight, WHISPER_SAMPLE_RATE, type DictationState } from "./dictation.ts"; // P-STT.3/.4: fluid live dictation + visible mic feedback
+import { DICTATION_DEFAULTS, dictationTick, mergeTranscript, newDictation, pushWave, sttFailureMessage, waveClock, waveHeight, type DictationState } from "./dictation.ts"; // P-STT.3/.4: fluid live dictation + visible mic feedback
+import { clipToWav16kMono } from "./audio_clip.ts";
 import { buildHubSections, configuredProviderCount, credentialedProviderIds, HUB_NON_MODEL_EXCLUDE, providerConfigured, type HubSection } from "./provider_hub.ts"; // P-PROV.2: Provider Hub grouping + gate
 import { LOCAL_MODEL_PRESETS } from "./local_presets.ts"; // P-LOCAL.4: one-click local-model presets in the hub
 import { renderSandboxSection } from "./sandbox_panel.ts"; // P-SANDBOX.5 (ADR-0169)
@@ -687,6 +690,7 @@ function buildShell(): void {
             <div class="seg kg-lens" data-kg-engine data-tip="Graph view|Flat: the force-directed map. Orbit: a 3D view where height is the dependency layer; select a node to see what it depends on (upstream) and what depends on it (downstream).">
               <button class="on" data-engine="flat">Flat</button><button data-engine="orbit">Orbit</button>
             </div>
+            <button class="btn-mini" id="kgWorld" data-tip="Knowledge World|Walk into your graph: it grows as glowing banyan trees around your agent's cabin by the lake. Review leaves to find hidden treasures and set them in the cabin.">${icon("grove", 13)} World</button>
             <button class="btn-mini" id="kgPerf" data-tip="Performance mode|Auto adapts rendering to battery + CPU: on battery the graph goes calm (no particle flow, shorter settle, capped nodes); LOW battery pauses the visualization entirely - the agent still uses your knowledge. Click to cycle auto → full → reduced → minimal.">${icon("gauge", 13)} Auto</button>
             <button class="btn-mini" id="kgViews" data-tip="Graph views & tools · dropdown|Opens a menu with three options: Relate nodes (author your own relationships), Code graph (this workspace as a file/symbol graph), and Compiled KB (the knowledge base as a page graph). The label shows the graph you're viewing.">${icon("graph", 13)} <span id="kgViewsLbl">Personal</span> <span class="kgv-caret">▾</span></button>
             <button class="btn-mini btn-icon" id="kgCodeUpdate" data-tip="Re-sync the code graph|Re-ingest the workspace to pick up new files + import changes since the last build." hidden>${icon("refresh", 14)}</button>
@@ -1876,6 +1880,8 @@ const isAllowOpt = (kind?: string, optionId?: string) => /allow|approve|grant|ac
  *  answers through the card itself: the same option reading, the card's result line or toast, the voice approval
  *  disarmed. Left when the card is answered by any path. */
 const chatAsks = new Map<string, (oid: string | null) => void>();
+/** P-WORLDS.KG14 (ADR-0719): the main chat's permission asks still open, for a Knowledge World opened after they came. */
+const openMainPerms = new Map<string, Extract<ChatEvent, { type: "permission" }>>();
 /** A chat bubble's readable text for a summary surface (the Visualize hub panel): buttons, hidden parts and the
  *  stream cursor left out, one line per block so paragraphs and tool rows never glue into each other. */
 function chatProse(el: Element | null): string {
@@ -3216,10 +3222,12 @@ async function renderChatTurn(text: string, connect: (onEvent: (e: ChatEvent) =>
       const card = createPermissionCard(e, () => {
         answeredPermissions.add(e.id); if (voiceApproval?.id === e.id) voiceApproval = null;
         chatAsks.delete(e.id);
-        vizBus.emit("main", "chat", resolved); // answered anywhere (chat, voice, Visualize, turn end)
+        openMainPerms.delete(e.id); // P-WORLDS.KG14
+        vizBus.emit("main", "chat", resolved); // answered anywhere (chat, voice, Visualize, the Knowledge World, turn end)
       });
       permCards.set(e.id, card);
       chatAsks.set(e.id, card.pick);
+      openMainPerms.set(e.id, e); // P-WORLDS.KG14 (ADR-0719): the Knowledge World shows asks raised before it opened
       armVoiceApproval(e, card.respond); // P-AVATAR.5: hands-free sessions hear the request + can speak the verdict
       // P-EGRESS.1 / P-EXEC.1: egress + exec approvals dock directly above the prompt bar; normal tool
       // prompts stay inline.
@@ -7797,8 +7805,9 @@ let setCat: SettingsCatId = parseSettingsCat(readSetPref(SETTINGS_CAT_KEY)) ?? "
 let setLayout: SettingsLayout = parseSettingsLayout(readSetPref(SETTINGS_LAYOUT_KEY));
 let setOpener: HTMLElement | null = null; // focus goes back here on close
 let setRailBefore: HTMLElement | null = null; // the rail button that was lit before Settings took it
-/** A child overlay Settings can open (or one opened over it) owns Esc while it is up. */
-const SET_CHILD_OVERLAYS = ".popover, .modal-ov, .fb, .ctx-menu, .palette.show, .coach-card, .figma-scrim, .mkt-scrim, .goal-scrim";
+/** A child overlay Settings can open (or one opened over it) owns Esc while it is up. A popover counts only while shown:
+ *  the agents rail and the Agent buddy keep theirs in the DOM between openings (P-WORLDS.TALK1 found every Esc lost). */
+const SET_CHILD_OVERLAYS = ".popover.show, .modal-ov, .fb, .ctx-menu, .palette.show, .coach-card, .figma-scrim, .mkt-scrim, .goal-scrim";
 
 /** Open Settings on a category (the remembered one when none is named). */
 function openSettings(cat: SettingsCatId = setCat): void {
@@ -10301,7 +10310,7 @@ async function kgImportHistory(): Promise<void> {
   const totalFacts = status?.counts ? status.counts.work + status.counts.personal + status.counts.cui : 0;
   const aiDefault = totalFacts === 0 ? true : kgImportAiOn;
   const { tokens, secs, overCap } = estimateAiImport(est);
-  const vendorName = est.vendor === "openai" ? "ChatGPT" : est.vendor === "anthropic" ? "Claude" : "Gemini";
+  const vendorName = est.vendor === "openai" ? "ChatGPT" : est.vendor === "anthropic" ? "Claude" : est.vendor === "grok" ? "Grok" : "Gemini";
   const aiLine = `AI: ~${fmtNum(tokens)} tokens · ${fmtDur(secs)}${overCap ? ` (first ${AI_IMPORT_CAP} of ${fmtNum(est.userMessages ?? 0)} msgs)` : ""} · Quick: free + instant, lower quality. Estimate is approximate.`;
   const aiBtn = { label: `AI extraction (${fmtDur(secs)})`, run: () => void runPersonalImport(folder, true) };
   const quickBtn = { label: "Quick (free)", run: () => void runPersonalImport(folder, false) };
@@ -13157,16 +13166,7 @@ function syncKgSideOpen(): void {
 // Mirrors the code-graph path (renderCodeGraph): fetch pages+links (bridge.kbGraph), map into
 // PersonalGraphData, and mount into #kgCanvas via the shared mountGraph. A node click shows that page's
 // body as DATA (escaped, never executed - invariant #5). Reuses the handle + layout cache + center button;
-// mutually exclusive with the personal + code graphs (the guards mirror kgCodeMode).
-function kbToGraphData(g: KbGraphView): PersonalGraphData {
-  const degree = new Map<string, number>();
-  for (const l of g.links) { degree.set(l.from_page_id, (degree.get(l.from_page_id) ?? 0) + 1); degree.set(l.to_page_id, (degree.get(l.to_page_id) ?? 0) + 1); }
-  return {
-    nodes: g.pages.map((p) => ({ id: p.page_id, name: p.title || p.slug, kind: p.kind, trust: p.trust_label, count: degree.get(p.page_id) ?? 0 })),
-    edges: g.links.map((l) => ({ from: l.from_page_id, to: l.to_page_id, relation: l.relation })),
-    facts: [],
-  };
-}
+// mutually exclusive with the personal + code graphs (the guards mirror kgCodeMode). kbToGraphData: kb_graph_data.ts.
 function updateKbButton(active: boolean): void {
   kbGraphMode = active;
   updateKgViewsLabel(); // P-KGUI.1: the consolidated views button shows the active graph
@@ -16050,22 +16050,6 @@ function blobToBase64(blob: Blob): Promise<string> {
     r.readAsDataURL(blob);
   });
 }
-/** whisper.cpp's /inference (and OpenAI-compatible STT) decode WAV/PCM, not the WebM/Opus that MediaRecorder
- *  produces - a raw upload 400s and the mic looks "heard you, but nothing transcribed". Decode the clip with
- *  the Web Audio API (Chromium decodes its own WebM/Opus), downmix to mono, resample to 16 kHz, and re-encode
- *  as 16-bit PCM WAV. Returns null when the clip can't be decoded, so the caller falls back to the raw blob. */
-async function blobToWav16kMono(blob: Blob): Promise<Blob | null> {
-  try {
-    const bytes = await blob.arrayBuffer();
-    // A fresh OfflineAudioContext per clip just decodes (no playback) and avoids the live-AudioContext cap.
-    const decoded = await new OfflineAudioContext(1, 1, 48000).decodeAudioData(bytes);
-    const channels: Float32Array[] = [];
-    for (let c = 0; c < decoded.numberOfChannels; c++) channels.push(decoded.getChannelData(c));
-    const pcm = resampleLinear(downmixMono(channels), decoded.sampleRate, WHISPER_SAMPLE_RATE);
-    if (pcm.length === 0) return null;
-    return new Blob([encodeWavPcm16(pcm, WHISPER_SAMPLE_RATE)], { type: "audio/wav" });
-  } catch { return null; }
-}
 /** RMS level (0..~1) of the current mic frame - drives voice-activity detection. */
 function micRms(sess: DictationSession): number {
   sess.analyser.getFloatTimeDomainData(sess.data);
@@ -16174,7 +16158,7 @@ function startUtterance(sess: DictationSession): void {
     // whisper.cpp / OpenAI-compatible STT decode WAV, not MediaRecorder's WebM/Opus - transcode first, else
     // the server 400s the raw clip and the mic looks "heard, but nothing transcribed". Fall back to the raw
     // blob only if decoding fails (keeps the ElevenLabs cloud path, which accepts WebM, working).
-    const wav = (await blobToWav16kMono(blob)) ?? blob;
+    const wav = (await clipToWav16kMono(blob)) ?? blob;
     sess.pending++; // P-VOICE.3: conversation mode must not send the turn until this lands
     const r = await bridge.transcribe(await blobToBase64(wav), wav.type).catch(() => null);
     sess.pending--;
@@ -20101,8 +20085,39 @@ function wire(): void {
     },
     attachBuddies: (stage, src) => agentBuddies?.attachWorlds(stage, src) ?? (() => {}), // P-BUDDY.1 (ADR-0667)
     attachSpinup: (stage, src) => spinup?.attachWorlds(stage, src) ?? (() => {}), // P-SPINUP.1 (ADR-0668)
+    openVoiceSettings: () => openSettingsTo("voice"), // P-WORLDS.TALK1 (ADR-0708): Talk's Set up voices (Settings sits above Visualize)
   });
   $("#ctViz")?.addEventListener("click", () => toggleViz());
+  // P-WORLDS.KG1 (ADR-0705): the Knowledge World grows whichever graph the Knowledge panel shows.
+  initKgw({
+    perf: perfWatch,
+    // P-WORLDS.KG14 (ADR-0719): agents' asks float in the world's corner and are answered there, through the same
+    // routes as Visualize's pop-out (a lane by fleetAnswer, Main by its chat card or the engine route)
+    asks: {
+      fleetStatus: () => bridge.fleetStatus(),
+      fleetAnswer: (laneId, allow, scope) => bridge.fleetAnswer(laneId, allow, scope),
+      respondMain: (id, oid) => { const pick = chatAsks.get(id); if (pick) pick(oid); else void bridge.respondPermission(id, oid); },
+      explainCommand: (command) => bridge.explainCommand(command),
+      mainPending: () => [...openMainPerms.values()],
+    },
+    graph: () => ({ data: kgData, source: kbGraphMode ? "compiled knowledge base" : kgCodeMode ? "code graph" : "personal graph" }),
+    openStore: () => openPluginsDrawer("premium"),
+    // P-WORLDS.KG8 (ADR-0714): "See it flat / in orbit" after a chat-history import: the world closes and the
+    // Knowledge panel shows that graph in the chosen engine.
+    openGraph: (kgId, engine) => {
+      closeKgw();
+      if (engine !== kgEngine) {
+        kgEngine = engine;
+        try { localStorage.setItem("lucid.kgEngine", engine); } catch { /* the choice still applies for this session */ }
+        $$("[data-kg-engine] button").forEach((b) => b.classList.toggle("on", (b as HTMLElement).dataset.engine === kgEngine));
+      }
+      void (async () => {
+        if (!(kbGraphMode && activeKbId === kgId)) await pickKg(kgId); // re-picking the shown graph would leave it
+        openKnowledge();
+      })();
+    },
+  });
+  $("#kgWorld")?.addEventListener("click", () => openKgw());
 
   // settings page actions (delegated)
   initSettingsChrome(); // P-SETUX.1 (ADR-0615): close, layout, nav, search, scrim, Esc, focus trap

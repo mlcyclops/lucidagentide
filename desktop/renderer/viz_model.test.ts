@@ -371,8 +371,10 @@ describe("perf budgets", () => {
     const u = vizTierOpts("ultra", false), c = vizTierOpts("cinematic", false);
     expect(c).toEqual({ ...u, tier: "cinematic", ssao: true, dof: true });
   });
-  test("full and below add none of the GPU extras", () => {
-    for (const t of ["full", "reduced", "minimal"] as const) expect(vizTierOpts(t, false)).toMatchObject({ msaa: 0, contactShadows: false, lightBloom: false, ssao: false, dof: false, tier: t });
+  // P-WORLDS.POLISH1 (ADR-0707): full multisamples and grounds figures; reduced and minimal stay bare.
+  test("full adds MSAA and contact shadows only; reduced and minimal add none of the GPU extras", () => {
+    expect(vizTierOpts("full", false)).toMatchObject({ msaa: 4, contactShadows: true, lightBloom: false, ssao: false, dof: false, tier: "full" });
+    for (const t of ["reduced", "minimal"] as const) expect(vizTierOpts(t, false)).toMatchObject({ msaa: 0, contactShadows: false, lightBloom: false, ssao: false, dof: false, tier: t });
   });
   test("v1 mapping: ultra and cinematic build figures at detail full (the tier rides beside it)", () => {
     expect((["ultra", "cinematic"] as const).map((t) => vizTierOpts(t, false).detail)).toEqual(["full", "full"]);

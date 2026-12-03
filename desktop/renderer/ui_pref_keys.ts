@@ -20,7 +20,17 @@ export const UI_PREF_KEYS = [
   "lucid.viz.ledger.v1",
   "lucid.viz.panelSize.v1",
   "lucid.viz.autoCamera",
+  // Talk (P-WORLDS.TALK1): each figure's pinned voice and whether Talk replies are read aloud.
+  "lucid.viz.voice.v1",
   "lucid.worlds.options.v1",
+  // The Knowledge World (ADR-0705): its options, the avatar and its look, and every treasure found and where it stands.
+  "lucid.kgw.v1",
+  // Its music (ADR-0713: the playlist, volume, shuffle, repeat) and the chat exports asked for (ADR-0714: per vendor,
+  // when, so the workbench reminds until they are imported).
+  "lucid.kgw.music.v1",
+  "lucid.kgw.exports.v1",
+  // The fish caught, per species (ADR-0713: count, best weight, first catch).
+  "lucid.kgw.fish.v1",
   // First-run and suggestion memory (ADR-0698): the "Make LucidAgent yours" nudge was shown; Lucid's suggestions
   // (on or off, the holidays already asked about, the What's new notes seen, the holiday theme he pinned).
   "lucid.personalNudged",

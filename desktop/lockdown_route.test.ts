@@ -102,6 +102,13 @@ describe("lockdownVoiceVerdict", () => {
     expect(scribe.reason).toMatch(/audio/);
     expect(scribe.reason).toMatch(/Whisper/);
   });
+  test("lock on: ElevenLabs Music is refused and names the prompt, lock off it passes (KG7)", () => {
+    const m = lockdownVoiceVerdict(true, "music", "elevenlabs", undefined, hosts);
+    expect(m.allowed).toBe(false);
+    expect(m.reason).toMatch(/music prompt/);
+    expect(m.reason).toMatch(/no local engine/);
+    expect(lockdownVoiceVerdict(false, "music", "elevenlabs", undefined, hosts).allowed).toBe(true);
+  });
   test("lock on: loopback Whisper / Kokoro and an enclave-host dots.tts still work", () => {
     expect(lockdownVoiceVerdict(true, "stt", "whisper", "http://localhost:9000", hosts).allowed).toBe(true);
     expect(lockdownVoiceVerdict(true, "tts", "local-tts", "http://127.0.0.1:8880", hosts).allowed).toBe(true);

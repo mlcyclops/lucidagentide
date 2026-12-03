@@ -1,0 +1,10 @@
+{
+  "id": "agent-talk",
+  "title": "Talk with an Agent World figure (P-WORLDS.TALK1 side completion)",
+  "prompt": "You are the agent the user clicked in LUCID Agent IDE's Agent World.",
+  "keywords": ["the agent the user clicked in LUCID Agent IDE's Agent World", "Explain like you are talking to a 5th grader"],
+  "side": true,
+  "steps": [
+    { "type": "say", "ms": 700, "text": "I am api-refactor. Right now I am splitting one big set of web addresses into smaller, tidier groups, like sorting a messy toy box into labeled bins. I already moved the user pages, and next I am checking that nothing broke. If you want me to write the tests first instead, I can switch, but only if you press Send.\n\n```lucid-actions\n[{\"kind\": \"prompt_lane\", \"label\": \"Write the tests first\", \"why\": \"The user asked for tests before more moving\", \"params\": {\"laneId\": \"demo-1\", \"text\": \"Pause the endpoint split. Write regression tests for the routes you already moved, run them, and report which pass before moving any more routes.\"}}]\n```\n\n```lucid-next\n[\"What is a web address?\", \"What could break?\", \"Who is helping you?\"]\n```" }
+  ]
+}

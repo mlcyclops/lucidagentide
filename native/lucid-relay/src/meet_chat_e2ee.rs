@@ -22,6 +22,8 @@ const GUESTS_OFF: &str = "chat is off while guests are here, because this relay 
 const REQUIRED_LINKS: &str = "this relay requires end-to-end encryption, so conversations cannot be linked to Slack or Teams";
 const REQUIRED_BRIDGEABLE: &str = "this relay requires end-to-end encryption, so conversations that can be linked to Slack or Teams are off";
 const NO_BRIDGE_POLICY: &str = "your organization's policy does not allow conversations that can be linked to Slack or Teams";
+/// SC-1c 7.2: a live message route given an own-network envelope.
+pub(super) const OWNNET_LIVE: &str = "own-network messages are uploaded with /v1/chat/ownnet/upload";
 pub(super) const NOT_E2EE: &str = "this conversation is not end-to-end encrypted; send plain text in it";
 pub(super) const CREATE_OLD: &str = "conversations are end-to-end encrypted; update Lucid to start one";
 const NEEDS_LOG: &str = "this conversation is end-to-end encrypted; update Lucid to change who is in it";
@@ -143,6 +145,11 @@ fn is_serial(s: &str) -> bool {
     hex_of(s, 1, 64)
 }
 
+/// WA_GUEST_SR_RE: a web guest's sr, "f" + 64 hex (WA-1 4.4).
+fn is_guest_sr(s: &str) -> bool {
+    s.strip_prefix('f').is_some_and(|h| hex_of(h, 64, 64))
+}
+
 fn is_channel_id(s: &str) -> bool {
     s.len() == 18 && s.starts_with("c-") && hex_of(&s[2..], 16, 16)
 }
@@ -204,7 +211,9 @@ fn device_ref(v: Option<&Value>, what: &str, serial: bool) -> R<Obj> {
         ("device", Value::from(matched(o.get("device"), is_device, &format!("{what}.device must be a device id (16 hex)"))?)),
     ]);
     if serial {
-        out.insert("serial".into(), Value::from(matched(o.get("serial"), is_serial, &format!("{what}.serial must be a certificate serial (hex)"))?));
+        // WA-1 4.4: a guest's own sr
+        let guest = pj::text_of(&out, "principal").ends_with(m::GUEST_DOMAIN);
+        out.insert("serial".into(), Value::from(matched(o.get("serial"), if guest { is_guest_sr } else { is_serial }, &format!("{what}.serial must be a certificate serial (hex)"))?));
     }
     Ok(out)
 }
@@ -292,6 +301,10 @@ fn entry_hash(cid: &str, e: &Obj) -> Option<String> {
 /// serial, `k` one of `kinds`, `r` = `ref_`, the head (`head` None: a direct message or a call, `ls` 0 and `lh` zero;
 /// else `ls` from 1 to `head`), and the sizes. Nothing of the ciphertext or the signature is judged.
 pub(super) fn envelope(v: Option<&Value>, kinds: &[&str], ref_: &str, who: &Identity, head: Option<usize>) -> R<Obj> {
+    // SC-1c 7.2: own-network envelopes (v 2) reach the relay only through the upload route
+    if v.and_then(|e| e.get("v")).and_then(|n| pj::as_int(Some(n))) == Some(2) {
+        return bad(OWNNET_LIVE);
+    }
     let Some(Value::Object(e)) = v.filter(|v| v.as_object().map(|o| same_keys(o, &ENVELOPE)).unwrap_or(false)) else {
         return bad(format!("enc must be an envelope {{{}}}", ENVELOPE.join(", ")));
     };
@@ -302,7 +315,8 @@ pub(super) fn envelope(v: Option<&Value>, kinds: &[&str], ref_: &str, who: &Iden
     if who.own_device() && d != who.device {
         return forbidden("enc d must be your own device");
     }
-    let sr = matched(e.get("sr"), is_serial, "enc sr must be a certificate serial (hex)")?;
+    // a web guest's sr: "f" + the hex SHA-256 of its key (WA-1 4.4), from guests only
+    let sr = matched(e.get("sr"), if who.guest { is_guest_sr } else { is_serial }, "enc sr must be a certificate serial (hex)")?;
     if !who.serial.is_empty() && sr != who.serial {
         return forbidden("enc sr must be your certificate's serial");
     }
@@ -383,6 +397,7 @@ fn bundle_of(v: Option<&Value>, who: &Identity, now: f64) -> R<Obj> {
     Ok(b.clone())
 }
 
+/// The `pj` clock in milliseconds, so this module follows the same clock as the rest of the `pj` code.
 fn now_ms() -> i64 {
     (pj::now() * 1000.0) as i64
 }
@@ -655,9 +670,18 @@ impl State {
         self.peers.values().any(|p| p.room == room && p.who.guest && !p.admission_pending)
     }
 
-    /// _ce_room_open: new chat in a call: refused under "required" while a guest is in it.
-    pub(super) fn ce_room_open(&self, room: &str) -> R<()> {
-        if self.ce_required() && self.ce_guests(room) {
+    /// _ce_room_open: new chat in a call. Plain text: refused under "required" while a guest is in it, or while a
+    /// seated guest's rules say `chat: "e2ee"` (WA-1 4.4). Sealed: verified guests hold chat keys (WA-1 4.4 revision
+    /// 3), so only a guest outside encryption (not signed in, or not admitted by an app) turns it off, under
+    /// "required" or its own `chat: "e2ee"` rule.
+    pub(super) fn ce_room_open(&self, room: &str, sealed: bool) -> R<()> {
+        let off = if sealed {
+            let plain = self.wa_plain_guests(room);
+            !plain.is_empty() && (self.ce_required() || plain.iter().any(|e2ee| *e2ee))
+        } else {
+            (self.ce_required() && self.ce_guests(room)) || self.wa_any_rule(room, "chat", "e2ee")
+        };
+        if off {
             return Err(E::Conflict(GUESTS_OFF.into()));
         }
         Ok(())
@@ -668,7 +692,7 @@ impl State {
     pub(super) fn ce_plain(&mut self, room: Option<&str>, cid: Option<&str>) -> R<()> {
         self.ce_store();
         if let Some(room) = room {
-            self.ce_room_open(room)?;
+            self.ce_room_open(room, false)?;
             if !self.ce_guests(room) {
                 return Err(E::Conflict(PLAIN.into()));
             }
@@ -1032,7 +1056,7 @@ impl State {
     }
 
     /// _ce_wrap: a checked wrap (or share) from the caller's own device.
-    fn ce_wrap(&mut self, v: &Value, who: &Identity, share: bool) -> R<Obj> {
+    pub(super) fn ce_wrap(&mut self, v: &Value, who: &Identity, share: bool) -> R<Obj> {
         let keys: &[&str] = if share { &SHARE } else { &WRAP };
         let mut item = v.as_object().cloned();
         if let Some(o) = item.as_mut().filter(|o| o.contains_key("share")) {
@@ -1087,8 +1111,11 @@ impl State {
             if to_principal != who.principal {
                 return forbidden("a share goes to your own device");
             }
-            if !["dm:", "ch:", "room:"].iter().any(|p| cid.starts_with(p)) {
-                return bad("cid must be dm:, ch: or room:");
+            if !["dm:", "ch:", "room:", "ai:"].iter().any(|p| cid.starts_with(p)) {
+                return bad("cid must be dm:, ch:, room: or ai:");
+            }
+            if cid.starts_with("ai:") && cid != super::ai::ai_cid(&who.principal) {
+                return forbidden(super::ai::AI_NOT_YOURS);
             }
             out.insert("share".into(), Value::Bool(true));
         } else {
@@ -1097,16 +1124,65 @@ impl State {
             out.insert("log_hash".into(), Value::from(hash_of(w.get("log_hash"), "log_hash")?));
             let mut named: Vec<String> = Vec::new();
             if let Some(p) = &pols {
-                if !cid.starts_with("dm:") {
-                    return bad("pols is only for direct messages");
+                if !cid.starts_with("dm:") && !cid.starts_with("ai:") {
+                    return bad("pols is only for direct messages and AI history");
                 }
                 named = pc::pols(Some(p))?;
                 out.insert("pols".into(), Value::Array(named.iter().cloned().map(Value::from).collect()));
+            } else if cid.starts_with("ai:") {
+                return bad("an AI history wrap carries pols"); // CE-1 revision 8
             }
             let to = as_obj(out.get("to")).cloned().unwrap_or_default();
             self.pc_wrap_in_conv(&cid, &who.principal, &to, &named)?;
         }
         Ok(out)
+    }
+
+    /// _ce_keep_wraps: keep checked wraps for their recipient devices, each told `chat_keys`; a web guest (WA-1 4.4, no
+    /// presence session) hears them in its call's events with the wraps themselves. Answers the last `seq`.
+    pub(super) fn ce_keep_wraps(&mut self, rows: &[Obj]) -> i64 {
+        let rts = now_ms();
+        let mut seq = pj::as_int(self.ce_store().get("seq")).unwrap_or(0);
+        let mut told: IndexMap<(String, String), i64> = IndexMap::new();
+        let mut to_guests: IndexMap<String, Vec<Value>> = IndexMap::new();
+        for row in rows {
+            seq += 1;
+            let to = as_obj(row.get("to")).cloned().unwrap_or_default();
+            let key = (pj::text_of(&to, "principal"), pj::text_of(&to, "device"));
+            let wraps = self.ce_part("wraps");
+            let kept = wraps.entry(format!("{}|{}", key.0, key.1)).or_insert_with(|| Value::Array(Vec::new()));
+            if !kept.is_array() {
+                *kept = Value::Array(Vec::new());
+            }
+            let kept = kept.as_array_mut().expect("wrap rows");
+            let stored = Value::Object(with(row, obj([("seq", Value::from(seq)), ("rts", Value::from(rts))])));
+            kept.push(stored.clone());
+            if kept.len() > WRAPS_KEEP {
+                let cut = kept.len() - WRAPS_KEEP;
+                kept.drain(..cut);
+            }
+            if key.0.ends_with(m::GUEST_DOMAIN) {
+                to_guests.entry(key.0.clone()).or_default().push(stored);
+            }
+            told.insert(key, seq);
+        }
+        self.ce_store().insert("seq".into(), Value::from(seq));
+        self.dirty = true;
+        for ((principal, device), n) in told {
+            // `key_seq`: the session's event queue owns `seq`
+            self.tell_device(&principal, &device, &obj([("type", Value::from("chat_keys")), ("key_seq", Value::from(n))]));
+        }
+        for (principal, wraps) in to_guests {
+            if !wa::chat_guest(self.guests.rec.get(&guests::guest_id(&principal))) {
+                continue; // a guest outside encryption never sees principals
+            }
+            let seats: Vec<String> = self.peers.values().filter(|p| p.who.principal == principal).map(|p| p.peer_id.clone()).collect();
+            let event = Arc::new(obj([("type", Value::from("chat_keys")), ("wraps", Value::Array(wraps))]));
+            for p in seats {
+                self.push_peer(&p, Arc::clone(&event));
+            }
+        }
+        seq
     }
 
     // ── files ──
@@ -1117,7 +1193,7 @@ impl State {
         let plain_ok = match pj::text_of(place, "scope").as_str() {
             "room" => {
                 let room = pj::text_of(place, "room");
-                self.ce_room_open(&room)?;
+                self.ce_room_open(&room, e2ee)?;
                 self.ce_guests(&room)
             }
             "channel" => self.ce_bridgeable(&pj::text_of(place, "channel")),
@@ -1135,7 +1211,7 @@ impl State {
 }
 
 /// _ce_add_event: an edit, delete or event kept on its target (at most EVENTS_MAX).
-fn add_event(target: &mut Obj, eid: &str, who: &Identity, env: Obj, now: f64) -> R<Obj> {
+pub(super) fn add_event(target: &mut Obj, eid: &str, who: &Identity, env: Obj, now: f64) -> R<Obj> {
     let events = target.entry("events").or_insert_with(|| Value::Array(Vec::new()));
     if !events.is_array() {
         *events = Value::Array(Vec::new());
@@ -1390,32 +1466,15 @@ impl Hub {
                 return Err(E::Conflict(NO_SHARES.into()));
             }
             let rows = items.iter().map(|w| st.ce_wrap(w, who, share)).collect::<R<Vec<Obj>>>()?;
-            let rts = now_ms();
-            let mut seq = pj::as_int(st.ce_store().get("seq")).unwrap_or(0);
-            let mut told: IndexMap<(String, String), i64> = IndexMap::new();
-            for row in &rows {
-                seq += 1;
-                let to = as_obj(row.get("to")).cloned().unwrap_or_default();
-                let key = (pj::text_of(&to, "principal"), pj::text_of(&to, "device"));
-                let wraps = st.ce_part("wraps");
-                let kept = wraps.entry(format!("{}|{}", key.0, key.1)).or_insert_with(|| Value::Array(Vec::new()));
-                if !kept.is_array() {
-                    *kept = Value::Array(Vec::new());
-                }
-                let kept = kept.as_array_mut().expect("wrap rows");
-                kept.push(Value::Object(with(row, obj([("seq", Value::from(seq)), ("rts", Value::from(rts))]))));
-                if kept.len() > WRAPS_KEEP {
-                    let cut = kept.len() - WRAPS_KEEP;
-                    kept.drain(..cut);
-                }
-                told.insert(key, seq);
+            let web = |st: &State, r: &Obj| {
+                let to = as_obj(r.get("to")).cloned().unwrap_or_default();
+                as_obj(st.directory.get(&pj::text_of(&to, "principal"))).and_then(|e| as_obj(e.get("devices"))).and_then(|d| as_obj(d.get(&pj::text_of(&to, "device")))).is_some_and(|d| pj::truthy(d.get("web")))
+            };
+            if share && rows.iter().any(|r| web(&st, r)) {
+                return Err(E::Conflict("history is never shared with a browser".into())); // WA-1 4.5
             }
-            st.ce_store().insert("seq".into(), Value::from(seq));
-            st.dirty = true;
-            for ((principal, device), n) in told {
-                // `key_seq`: the session's event queue owns `seq`
-                st.tell_device(&principal, &device, &obj([("type", Value::from("chat_keys")), ("key_seq", Value::from(n))]));
-            }
+            st.ai_wrap_sets(who, &rows)?; // AI-1 7.6: the covering archives read ai:
+            let seq = st.ce_keep_wraps(&rows);
             Ok((seq, rows.len()))
         })();
         drop(st);
@@ -1435,6 +1494,8 @@ impl Hub {
         if !who.own_device() {
             return forbidden(DEVICE_ONLY);
         }
+        // NT-1 section 3.4: the push wrap rider names only epochs above what this device fetched
+        st.nt_keys_fetched(&who.principal, &who.device, after);
         let key = format!("{}|{}", who.principal, who.device);
         let out: Vec<Value> = st.ce_part("wraps").get(&key).and_then(Value::as_array).into_iter().flatten().filter(|r| pj::as_int(r.get("seq")).unwrap_or(0) > after).take(limit).cloned().collect();
         let next = out.last().and_then(|r| pj::as_int(r.get("seq"))).unwrap_or(after);
@@ -1458,12 +1519,15 @@ impl Hub {
                         return forbidden(ADMISSION_FIRST);
                     }
                     let room = st.peers[peer].room.clone();
-                    st.ce_room_open(&room)?;
+                    st.ce_room_open(&room, !p.plain)?;
                     Conv::Room { peer: peer.to_string(), room }
                 }
                 "dm" => {
                     st.session(p.session.as_deref().unwrap_or_default(), who)?;
                     let other = m::principal(p.to);
+                    if st.ai_is_ai_app(&who.principal) {
+                        return forbidden(super::ai::AI_APP_NEVER); // AI-1 6.1
+                    }
                     // PC-1: a person's own DM with an app of a current policy; never an archive
                     let entry = match st.directory.get(&other).filter(|e| pj::truthy(Some(*e))).cloned() {
                         Some(e) => Some(e.as_object().cloned().unwrap_or_default()),
@@ -1544,6 +1608,9 @@ impl Hub {
                     ("to_name", Value::from(to_name.clone())),
                 ]),
             };
+            if who.guest && matches!(c, Conv::Room { .. }) {
+                row.insert("guest".into(), Value::Bool(true)); // WA-1 4.4: a guest's sealed line
+            }
             row.insert("ts".into(), f(now));
             row.insert("rts".into(), Value::from((now * 1000.0) as i64));
             row.insert("enc".into(), Value::Object(env));
@@ -1598,6 +1665,8 @@ impl Hub {
                     st.pu_message(None, Some(other.as_str()), &row);
                 }
             }
+            // AC-2a 9.2: one chat message relayed (room, channel or direct).
+            crate::fleet_probe::counters().message(1);
             st.dirty = true;
             Ok((row, n_files))
         })();
@@ -1792,7 +1861,7 @@ mod tests {
         assert_eq!(refusal(st.ce_plain(Some(&room), None)), "ok");
         st.ce.mode = "required".into();
         assert_eq!(refusal(st.ce_plain(Some(&room), None)), format!("409 {GUESTS_OFF}"));
-        assert_eq!(refusal(st.ce_room_open(&room)), format!("409 {GUESTS_OFF}"));
+        assert_eq!(refusal(st.ce_room_open(&room, false)), format!("409 {GUESTS_OFF}"));
         assert_eq!(refusal(st.ce_linkable("c-2")), format!("409 {REQUIRED_LINKS}"));
         assert_eq!(refusal(st.ce_linkable("c-1")), format!("409 {NOT_LINKABLE}"));
         assert_eq!(refusal(st.ce_bridgeable_ok(&ann)), format!("409 {REQUIRED_BRIDGEABLE}"));
@@ -1869,5 +1938,10 @@ mod tests {
         later["c"] = json!(2);
         later["pe"] = json!(1);
         assert_eq!(refusal(envelope(Some(&later), &["post"], "", &ann, None)), "400 enc pe and pc are 0 except on the first envelope of an epoch");
+        // SC-1c 7.2: an own-network envelope is never taken on a live route, whatever else it holds
+        let mut own = ok.clone();
+        own["v"] = json!(2);
+        own["on"] = json!({"net": "00", "cp": "00", "oc": 1, "nn": "00"});
+        assert_eq!(refusal(envelope(Some(&own), &["post"], "", &ann, None)), format!("400 {OWNNET_LIVE}"));
     }
 }

@@ -1966,6 +1966,101 @@ demo-P-WORLDS.3: ## P-WORLDS.3 (ADR-0703): ten Coming next release cards, real s
 demo-P-WORLDS.4: ## P-WORLDS.4 (ADR-0704): the next ten state worlds by population (Arizona to South Carolina) as Coming next release cards among sixty, real served bytes, hit targets and spacing. Requires LUCID_DEMO_ISOLATED=1, LUCID_DEMO_BROWSER_URL and LUCID_DEMO_URL for an isolated QA engine. Package QA: demo-P-WORLDS.2 with LUCID_DEMO_WORLDS listing the ten signed packages.
 	$(BUN) test $(TEST_IGNORES) desktop/renderer/plugin_catalog.test.ts desktop/renderer/plugins_flyout.test.ts harness/adr_numbering.test.ts
 	node desktop/scripts/demo_p_worlds_4.mjs
+.PHONY: demo-P-WORLDS.KG1
+demo-P-WORLDS.KG1: ## P-WORLDS.KG1 (ADR-0705): the Knowledge World: the knowledge graph as glowing banyan trees around the agent's cabin by a lake (gators, fireflies, a Reflector lake), treasures on hubs and loners collected into the Chest of Wonders and placed in the cabin, avatars from installed Agent Worlds. Real-UI proof (QA engine: bun desktop/scripts/fleet_demo/start_qa_fleet.mjs 7871): LUCID_DEMO_ISOLATED=1 LUCID_DEMO_BROWSER_URL=http://127.0.0.1:<cdp> LUCID_DEMO_URL=http://127.0.0.1:7871/ [LUCID_DEMO_WORLDS=<zip>;<zip>] node desktop/scripts/demo_p_worlds_kg1.mjs
+	$(BUN) test $(TEST_IGNORES) desktop/renderer/kgw_model.test.ts desktop/renderer/ui_prefs_store.test.ts harness/adr_numbering.test.ts
+	node --check desktop/scripts/demo_p_worlds_kg1.mjs
+	@if [ "$$LUCID_DEMO_ISOLATED" = "1" ] && { [ -n "$$LUCID_DEMO_CDP_URL" ] || [ -n "$$LUCID_DEMO_BROWSER_URL" ]; } && [ -n "$$LUCID_DEMO_URL" ]; then node desktop/scripts/demo_p_worlds_kg1.mjs; else echo "demo-P-WORLDS.KG1: set LUCID_DEMO_ISOLATED=1, LUCID_DEMO_BROWSER_URL (or LUCID_DEMO_CDP_URL) and LUCID_DEMO_URL to run the real-UI proof"; fi
+
+.PHONY: demo-P-WORLDS.KG2
+demo-P-WORLDS.KG2: ## P-WORLDS.KG2 (ADR-0706): the Knowledge World's lake, banyan bark and leaf clusters, grass, forest floor, sky and cabin materials drawn with procedural shaders ported from MIT projects (webgl-noise, realistic-forest, Ultra-Water, dryad, jungle-trail, glsl-studies, threejs-sims-house-builder, gremlin-church). Same real-UI proof as KG1, which also fails on any WebGL shader error and on missing KG2 served-bundle markers.
+	$(BUN) test $(TEST_IGNORES) desktop/renderer/kgw_model.test.ts harness/adr_numbering.test.ts
+	node --check desktop/scripts/demo_p_worlds_kg1.mjs
+	@if [ "$$LUCID_DEMO_ISOLATED" = "1" ] && { [ -n "$$LUCID_DEMO_CDP_URL" ] || [ -n "$$LUCID_DEMO_BROWSER_URL" ]; } && [ -n "$$LUCID_DEMO_URL" ]; then node desktop/scripts/demo_p_worlds_kg1.mjs; else echo "demo-P-WORLDS.KG2: set LUCID_DEMO_ISOLATED=1, LUCID_DEMO_BROWSER_URL (or LUCID_DEMO_CDP_URL) and LUCID_DEMO_URL to run the real-UI proof"; fi
+
+.PHONY: demo-P-WORLDS.POLISH1
+demo-P-WORLDS.POLISH1: ## P-WORLDS.POLISH1 (ADR-0707): the host finish every Lucid Agent World inherits: streams fade near the camera, exposure and lights follow the world's sky, Full multisamples and grounds figures with contact shadows, a larger dithered and vignetted sky, a cel rim on every world figure. Real-UI proof (QA engine: bun desktop/scripts/fleet_demo/start_qa_fleet.mjs 7881): LUCID_DEMO_ISOLATED=1 LUCID_DEMO_BROWSER_URL=http://127.0.0.1:<cdp> LUCID_DEMO_URL=http://127.0.0.1:7881/ LUCID_DEMO_WORLDS="<light-sky zip>;<dark-sky zip>" node desktop/scripts/demo_p_worlds_polish1.mjs
+	$(BUN) test $(TEST_IGNORES) desktop/renderer/viz_model.test.ts desktop/renderer/viz_worlds.test.ts harness/adr_numbering.test.ts
+	node --check desktop/scripts/demo_p_worlds_polish1.mjs
+	@if [ "$$LUCID_DEMO_ISOLATED" = "1" ] && { [ -n "$$LUCID_DEMO_CDP_URL" ] || [ -n "$$LUCID_DEMO_BROWSER_URL" ]; } && [ -n "$$LUCID_DEMO_URL" ] && [ -n "$$LUCID_DEMO_WORLDS" ]; then node desktop/scripts/demo_p_worlds_polish1.mjs; else echo "demo-P-WORLDS.POLISH1: set LUCID_DEMO_ISOLATED=1, LUCID_DEMO_BROWSER_URL (or LUCID_DEMO_CDP_URL), LUCID_DEMO_URL and LUCID_DEMO_WORLDS to run the real-UI proof"; fi
+
+.PHONY: demo-P-WORLDS.TALK1
+demo-P-WORLDS.TALK1: ## P-WORLDS.TALK1 (ADR-0708): click an Agent World figure and talk with it about its work: first-person answers in 5th-grade words from that agent's own scanned work (/api/agent-talk), a voice per agent (pinned, or picked to match its cast) on any ready engine, the mic, redirect cards sent through the panel's prompt path, Set up voices when none is ready. Real-UI proof (QA engine without cloud voice keys: env -u ELEVENLABS_API_KEY -u OPENAI_API_KEY bun desktop/scripts/fleet_demo/start_qa_fleet.mjs 7881; a browser with --use-fake-ui-for-media-stream --use-fake-device-for-media-stream --autoplay-policy=no-user-gesture-required): LUCID_DEMO_ISOLATED=1 LUCID_DEMO_BROWSER_URL=http://127.0.0.1:<cdp> LUCID_DEMO_URL=http://127.0.0.1:7881/ LUCID_DEMO_WORLDS="<world zip>" node desktop/scripts/demo_p_worlds_talk1.mjs
+	$(BUN) test $(TEST_IGNORES) desktop/agent_talk_service.test.ts desktop/renderer/viz_voice.test.ts desktop/subagent_activity.test.ts harness/adr_numbering.test.ts
+	node --check desktop/scripts/demo_p_worlds_talk1.mjs
+	@if [ "$$LUCID_DEMO_ISOLATED" = "1" ] && { [ -n "$$LUCID_DEMO_CDP_URL" ] || [ -n "$$LUCID_DEMO_BROWSER_URL" ]; } && [ -n "$$LUCID_DEMO_URL" ] && [ -n "$$LUCID_DEMO_WORLDS" ]; then node desktop/scripts/demo_p_worlds_talk1.mjs; else echo "demo-P-WORLDS.TALK1: set LUCID_DEMO_ISOLATED=1, LUCID_DEMO_BROWSER_URL (or LUCID_DEMO_CDP_URL), LUCID_DEMO_URL and LUCID_DEMO_WORLDS to run the real-UI proof"; fi
+
+.PHONY: demo-P-WORLDS.KG3
+demo-P-WORLDS.KG3: ## P-WORLDS.KG3 (ADR-0709): the Knowledge World cabin's workshop wing: a crafting table, a workbench, a bell and four frames the avatar walks to (a click or E), Mini Lucid's one-step-at-a-time guide, WebAudio bell. Real-UI proof (QA engine: bun desktop/scripts/fleet_demo/start_qa_fleet.mjs 7881): LUCID_DEMO_ISOLATED=1 LUCID_DEMO_BROWSER_URL=http://127.0.0.1:<cdp> LUCID_DEMO_URL=http://127.0.0.1:7881/ node desktop/scripts/demo_p_worlds_kg3.mjs
+	$(BUN) test $(TEST_IGNORES) desktop/renderer/kgw_interact.test.ts desktop/renderer/kgw_model.test.ts harness/adr_numbering.test.ts
+	node --check desktop/scripts/demo_p_worlds_kg3.mjs
+	@if [ "$$LUCID_DEMO_ISOLATED" = "1" ] && { [ -n "$$LUCID_DEMO_CDP_URL" ] || [ -n "$$LUCID_DEMO_BROWSER_URL" ]; } && [ -n "$$LUCID_DEMO_URL" ]; then node desktop/scripts/demo_p_worlds_kg3.mjs; else echo "demo-P-WORLDS.KG3: set LUCID_DEMO_ISOLATED=1, LUCID_DEMO_BROWSER_URL (or LUCID_DEMO_CDP_URL) and LUCID_DEMO_URL to run the real-UI proof"; fi
+
+.PHONY: demo-P-WORLDS.KG4
+demo-P-WORLDS.KG4: ## P-WORLDS.KG4 (ADR-0710): crafting at the crafting table: a goal plus documents, a folder or just the idea becomes a reviewed draft (follow-up questions, a flat-graph draft window to inspect, add, delete, search and connect), added to a named knowledge graph (pre-checked auto-add), then the new leaves grow in, the camera flies to them and a reward lands in the chest. Same QA setup as KG3: node desktop/scripts/demo_p_worlds_kg4.mjs
+	$(BUN) test $(TEST_IGNORES) desktop/kgw_draft.test.ts desktop/renderer/kgw_draft_edit.test.ts desktop/renderer/kgw_model.test.ts harness/mcp/testing/fake_acp_script.test.ts harness/adr_numbering.test.ts
+	node --check desktop/scripts/demo_p_worlds_kg4.mjs
+	@if [ "$$LUCID_DEMO_ISOLATED" = "1" ] && { [ -n "$$LUCID_DEMO_CDP_URL" ] || [ -n "$$LUCID_DEMO_BROWSER_URL" ]; } && [ -n "$$LUCID_DEMO_URL" ]; then node desktop/scripts/demo_p_worlds_kg4.mjs; else echo "demo-P-WORLDS.KG4: set LUCID_DEMO_ISOLATED=1, LUCID_DEMO_BROWSER_URL (or LUCID_DEMO_CDP_URL) and LUCID_DEMO_URL to run the real-UI proof"; fi
+
+.PHONY: demo-P-WORLDS.KG5
+demo-P-WORLDS.KG5: ## P-WORLDS.KG5 (ADR-0711): pictures in the cabin's frames (open and crop, or paint, at the frame's own size), a digital frame's slideshow, and the world asset store (magic-byte typed, capped, served under a no-script CSP) with the music, chat-file and system routes and the Grok export adapter for KG7/KG8. Same QA setup as KG3: node desktop/scripts/demo_p_worlds_kg5.mjs
+	$(BUN) test $(TEST_IGNORES) desktop/kgw_assets.test.ts desktop/renderer/kgw_image_fit.test.ts desktop/renderer/kgw_model.test.ts desktop/renderer/kgw_exports.test.ts desktop/export_loader.test.ts desktop/lockdown_route.test.ts harness/personal/import_adapters.test.ts harness/voice/elevenlabs.test.ts harness/adr_numbering.test.ts
+	node --check desktop/scripts/demo_p_worlds_kg5.mjs
+	@if [ "$$LUCID_DEMO_ISOLATED" = "1" ] && { [ -n "$$LUCID_DEMO_CDP_URL" ] || [ -n "$$LUCID_DEMO_BROWSER_URL" ]; } && [ -n "$$LUCID_DEMO_URL" ]; then node desktop/scripts/demo_p_worlds_kg5.mjs; else echo "demo-P-WORLDS.KG5: set LUCID_DEMO_ISOLATED=1, LUCID_DEMO_BROWSER_URL (or LUCID_DEMO_CDP_URL) and LUCID_DEMO_URL to run the real-UI proof"; fi
+
+.PHONY: demo-P-WORLDS.KG6
+demo-P-WORLDS.KG6: ## P-WORLDS.KG6 (ADR-0712): the Knowledge World's Island style: a raised beach house on a crescent island around a moonlit bay, a pier, a jungle wall and volcanic mountains, the knowledge trees as palm groves linked by glowing lianas. Same QA setup as KG3: node desktop/scripts/demo_p_worlds_kg6.mjs
+	$(BUN) test $(TEST_IGNORES) desktop/renderer/kgw_model.test.ts harness/adr_numbering.test.ts
+	node --check desktop/scripts/demo_p_worlds_kg6.mjs
+	@if [ "$$LUCID_DEMO_ISOLATED" = "1" ] && { [ -n "$$LUCID_DEMO_CDP_URL" ] || [ -n "$$LUCID_DEMO_BROWSER_URL" ]; } && [ -n "$$LUCID_DEMO_URL" ]; then node desktop/scripts/demo_p_worlds_kg6.mjs; else echo "demo-P-WORLDS.KG6: set LUCID_DEMO_ISOLATED=1, LUCID_DEMO_BROWSER_URL (or LUCID_DEMO_CDP_URL) and LUCID_DEMO_URL to run the real-UI proof"; fi
+
+.PHONY: demo-P-WORLDS.KG7
+demo-P-WORLDS.KG7: ## P-WORLDS.KG7 (ADR-0713): fishing off the dock or pier (cast, strike, reel by the line, cut it when a predator comes; a catch book per place), a fire pit to light and sit by, and music (a playlist from files or a folder, or ElevenLabs Compose with your key). QA engine WITHOUT cloud voice keys (Compose must refuse): env -u ELEVENLABS_API_KEY -u OPENAI_API_KEY bun desktop/scripts/fleet_demo/start_qa_fleet.mjs 7881; then node desktop/scripts/demo_p_worlds_kg7.mjs
+	$(BUN) test $(TEST_IGNORES) desktop/renderer/kgw_fishing_model.test.ts harness/adr_numbering.test.ts
+	node --check desktop/scripts/demo_p_worlds_kg7.mjs
+	@if [ "$$LUCID_DEMO_ISOLATED" = "1" ] && { [ -n "$$LUCID_DEMO_CDP_URL" ] || [ -n "$$LUCID_DEMO_BROWSER_URL" ]; } && [ -n "$$LUCID_DEMO_URL" ]; then node desktop/scripts/demo_p_worlds_kg7.mjs; else echo "demo-P-WORLDS.KG7: set LUCID_DEMO_ISOLATED=1, LUCID_DEMO_BROWSER_URL (or LUCID_DEMO_CDP_URL) and LUCID_DEMO_URL to run the real-UI proof"; fi
+
+.PHONY: demo-P-WORLDS.KG8
+demo-P-WORLDS.KG8: ## P-WORLDS.KG8 (ADR-0714): the workbench forges three finds into one and brings ChatGPT, Claude, Gemini or Grok history in (a step-by-step walkthrough with copyable links or, in the desktop app, a Fleet agent in the agent browser; reminders until imported), a progress pill while the user plays, a lighter world while the machine is busy, the bell and See it flat / in orbit at the end. Same QA setup as KG7 (run demo_p_worlds_kg4 first for three chest finds): node desktop/scripts/demo_p_worlds_kg8.mjs
+	$(BUN) test $(TEST_IGNORES) desktop/renderer/kgw_forge.test.ts desktop/renderer/kgw_load.test.ts desktop/renderer/kgw_exports.test.ts harness/mcp/testing/fake_acp_script.test.ts harness/adr_numbering.test.ts
+	node --check desktop/scripts/demo_p_worlds_kg8.mjs
+	@if [ "$$LUCID_DEMO_ISOLATED" = "1" ] && { [ -n "$$LUCID_DEMO_CDP_URL" ] || [ -n "$$LUCID_DEMO_BROWSER_URL" ]; } && [ -n "$$LUCID_DEMO_URL" ]; then node desktop/scripts/demo_p_worlds_kg8.mjs; else echo "demo-P-WORLDS.KG8: set LUCID_DEMO_ISOLATED=1, LUCID_DEMO_BROWSER_URL (or LUCID_DEMO_CDP_URL) and LUCID_DEMO_URL to run the real-UI proof"; fi
+
+.PHONY: demo-P-WORLDS.KG10
+demo-P-WORLDS.KG10: ## P-WORLDS.KG10 (ADR-0715): lures forged, painted and named at the workbench (heat and hammer, an auto name you can change), packs lost with the line, lure kinds that catch different fish, rods crafted at the crafting table and kept in the cabin's rod rack, detailed 3D fish, and five old notes that unlock the Leviathan lure for the monsters (a giant alligator, a Goliath grouper, a tiger shark, the Loch Ness Monster). QA engine: bun desktop/scripts/fleet_demo/start_qa_fleet.mjs 7881; then node desktop/scripts/demo_p_worlds_kg10.mjs
+	$(BUN) test $(TEST_IGNORES) desktop/renderer/kgw_tackle.test.ts desktop/renderer/kgw_fishing_model.test.ts desktop/renderer/kgw_fish_meshes.test.ts desktop/renderer/kgw_tackle_meshes.test.ts desktop/renderer/kgw_interact.test.ts harness/adr_numbering.test.ts
+	node --check desktop/scripts/demo_p_worlds_kg10.mjs
+	@if [ "$$LUCID_DEMO_ISOLATED" = "1" ] && { [ -n "$$LUCID_DEMO_CDP_URL" ] || [ -n "$$LUCID_DEMO_BROWSER_URL" ]; } && [ -n "$$LUCID_DEMO_URL" ]; then node desktop/scripts/demo_p_worlds_kg10.mjs; else echo "demo-P-WORLDS.KG10: set LUCID_DEMO_ISOLATED=1, LUCID_DEMO_BROWSER_URL (or LUCID_DEMO_CDP_URL) and LUCID_DEMO_URL to run the real-UI proof"; fi
+
+.PHONY: demo-P-WORLDS.KG11
+demo-P-WORLDS.KG11: ## P-WORLDS.KG11 (ADR-0716): every forged lure or rod offers a grooming pass (an agent reads a chat export, folder, files, a public page or a graph for missed connections and facts about you while you play; then the item is revealed with a fanfare and the proposals are reviewed and added only when chosen), points and tiers with perks and reward tackle, climbing the grove's trees with the arrow keys for treasures and tackle caches, and rack rods that read from above. QA engine: bun desktop/scripts/fleet_demo/start_qa_fleet.mjs 7881; then node desktop/scripts/demo_p_worlds_kg11.mjs
+	$(BUN) test $(TEST_IGNORES) desktop/kgw_groom.test.ts desktop/kgw_groom_job.test.ts desktop/kgw_url_fetch.test.ts desktop/renderer/kgw_points.test.ts desktop/renderer/kgw_climb.test.ts desktop/renderer/kgw_tackle.test.ts desktop/renderer/kgw_tackle_meshes.test.ts harness/mcp/testing/fake_acp_script.test.ts harness/adr_numbering.test.ts
+	node --check desktop/scripts/demo_p_worlds_kg11.mjs
+	@if [ "$$LUCID_DEMO_ISOLATED" = "1" ] && { [ -n "$$LUCID_DEMO_CDP_URL" ] || [ -n "$$LUCID_DEMO_BROWSER_URL" ]; } && [ -n "$$LUCID_DEMO_URL" ]; then node desktop/scripts/demo_p_worlds_kg11.mjs; else echo "demo-P-WORLDS.KG11: set LUCID_DEMO_ISOLATED=1, LUCID_DEMO_BROWSER_URL (or LUCID_DEMO_CDP_URL) and LUCID_DEMO_URL to run the real-UI proof"; fi
+
+.PHONY: demo-P-WORLDS.KG12
+demo-P-WORLDS.KG12: ## P-WORLDS.KG12 (ADR-0717): the harmonica by the campfire: a face close-up of any avatar playing, Listen (public-domain country and folk, and pop culture classics; Zoom away while it plays), free play on the keyboard, lessons with notes gliding to the holes and a reward at 90%. QA engine: bun desktop/scripts/fleet_demo/start_qa_fleet.mjs 7881; then node desktop/scripts/demo_p_worlds_kg12.mjs
+	$(BUN) test $(TEST_IGNORES) desktop/renderer/kgw_harmonica.test.ts desktop/renderer/kgw_harmonica_audio.test.ts desktop/renderer/kgw_harmonica_mesh.test.ts desktop/renderer/kgw_points.test.ts harness/adr_numbering.test.ts
+	node --check desktop/scripts/demo_p_worlds_kg12.mjs
+	@if [ "$$LUCID_DEMO_ISOLATED" = "1" ] && { [ -n "$$LUCID_DEMO_CDP_URL" ] || [ -n "$$LUCID_DEMO_BROWSER_URL" ]; } && [ -n "$$LUCID_DEMO_URL" ]; then node desktop/scripts/demo_p_worlds_kg12.mjs; else echo "demo-P-WORLDS.KG12: set LUCID_DEMO_ISOLATED=1, LUCID_DEMO_BROWSER_URL (or LUCID_DEMO_CDP_URL) and LUCID_DEMO_URL to run the real-UI proof"; fi
+
+.PHONY: demo-P-WORLDS.KG13
+demo-P-WORLDS.KG13: ## P-WORLDS.KG13 (ADR-0718): the avatar's hands hold the harmonica, for the mini Lucid and every Agent World figure (arms found from the figure's own joint tree, a two-bone solve after its pose; creatures play hands-free). QA engine: bun desktop/scripts/fleet_demo/start_qa_fleet.mjs 7881; then node desktop/scripts/demo_p_worlds_kg13.mjs (imports signed worlds from ../lucidagentIDEaddon/worlds/dist or LUCID_DEMO_WORLDS)
+	$(BUN) test $(TEST_IGNORES) desktop/renderer/kgw_harmonica_hold.test.ts desktop/renderer/kgw_harmonica_mesh.test.ts harness/adr_numbering.test.ts
+	node --check desktop/scripts/demo_p_worlds_kg13.mjs
+	@if [ "$$LUCID_DEMO_ISOLATED" = "1" ] && { [ -n "$$LUCID_DEMO_CDP_URL" ] || [ -n "$$LUCID_DEMO_BROWSER_URL" ]; } && [ -n "$$LUCID_DEMO_URL" ]; then node desktop/scripts/demo_p_worlds_kg13.mjs; else echo "demo-P-WORLDS.KG13: set LUCID_DEMO_ISOLATED=1, LUCID_DEMO_BROWSER_URL (or LUCID_DEMO_CDP_URL) and LUCID_DEMO_URL to run the real-UI proof"; fi
+
+.PHONY: demo-P-WORLDS.KG14
+demo-P-WORLDS.KG14: ## P-WORLDS.KG14 (ADR-0719): agents' approval asks float in the Knowledge World's top-left corner (agent, model, kind, preview, reason, auto-deny countdown, Explain) and are answered there through the chat's and the Fleet's own routes. QA engine: bun desktop/scripts/fleet_demo/start_qa_fleet.mjs 7881; then node desktop/scripts/demo_p_worlds_kg14.mjs
+	$(BUN) test $(TEST_IGNORES) desktop/renderer/kgw_asks.test.ts desktop/renderer/viz_model.test.ts harness/adr_numbering.test.ts
+	node --check desktop/scripts/demo_p_worlds_kg14.mjs
+	@if [ "$$LUCID_DEMO_ISOLATED" = "1" ] && { [ -n "$$LUCID_DEMO_CDP_URL" ] || [ -n "$$LUCID_DEMO_BROWSER_URL" ]; } && [ -n "$$LUCID_DEMO_URL" ]; then node desktop/scripts/demo_p_worlds_kg14.mjs; else echo "demo-P-WORLDS.KG14: set LUCID_DEMO_ISOLATED=1, LUCID_DEMO_BROWSER_URL (or LUCID_DEMO_CDP_URL) and LUCID_DEMO_URL to run the real-UI proof"; fi
+
+.PHONY: demo-P-WORLDS.KG15
+demo-P-WORLDS.KG15: ## P-WORLDS.KG15 (ADR-0720): every avatar walks with a procedural gait (legs found in its own rig, planted feet, walk and run) and roams the whole grove (WASD, Shift runs, click to walk, the fire, the dock, the trees and the door walked to, no teleports), with the third-person follow camera (either mouse button turns it around the avatar, the wheel zooms, walls pull it in). QA engine: bun desktop/scripts/fleet_demo/start_qa_fleet.mjs 7881; then node desktop/scripts/demo_p_worlds_kg15.mjs (imports every world package in ../lucidagentIDEaddon/worlds/dist or LUCID_DEMO_WORLDS; LUCID_DEMO_SWEEP=0 skips the avatar sweep)
+	$(BUN) test $(TEST_IGNORES) desktop/renderer/kgw_gait.test.ts desktop/renderer/kgw_roam.test.ts desktop/renderer/kgw_follow_cam.test.ts desktop/renderer/kgw_harmonica_hold.test.ts harness/adr_numbering.test.ts
+	node --check desktop/scripts/demo_p_worlds_kg15.mjs
+	@if [ "$$LUCID_DEMO_ISOLATED" = "1" ] && { [ -n "$$LUCID_DEMO_CDP_URL" ] || [ -n "$$LUCID_DEMO_BROWSER_URL" ]; } && [ -n "$$LUCID_DEMO_URL" ]; then node desktop/scripts/demo_p_worlds_kg15.mjs; else echo "demo-P-WORLDS.KG15: set LUCID_DEMO_ISOLATED=1, LUCID_DEMO_BROWSER_URL (or LUCID_DEMO_CDP_URL) and LUCID_DEMO_URL to run the real-UI proof"; fi
 
 .PHONY: demo-P-WORLDS.HEAL1
 demo-P-WORLDS.HEAL1: ## P-WORLDS.HEAL1 (ADR-0662): purchased worlds and store plugins survive upgrades and glitches: an install ledger outside plugins/ plus a signed backup per package; at engine start (and GET /api/plugins/health, POST /api/plugins/restore) a missing or damaged install is moved to plugins-quarantine and reinstalled from its backup through every install gate (a tampered backup is refused); what is still missing reinstalls from the store when the account owns it, else the user is told how to restore it

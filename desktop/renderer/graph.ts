@@ -48,6 +48,9 @@ export interface GraphHandle {
   setSearch: (ids: Set<string> | null) => void; // P-KG-SEARCH.1: highlight + center matching nodes
   setCalm: (on: boolean) => void; // P-PERF.2: live calm toggle (plug/unplug) - no remount, layout preserved
   select: (id: string | null) => void; // P-KG-ORBIT.1: select + bring a node into view, firing onSelect (search dropdown)
+  /** P-WORLDS.KG4: mark DRAFT nodes (not yet in the graph): a gold dashed ring, and every link touching one draws as
+   *  moving gold dashes. null clears it. */
+  setDraft: (ids: ReadonlySet<string> | null) => void;
 }
 // P-PERF.2 (ADR-0129): per-mount fidelity knobs from the power/spec tier (see perf_tier.ts graphOpts).
 // P-PERF.3 (ADR-0130): layout continuity - `positions` seeds nodes from a previous mount (a fully seeded
@@ -86,6 +89,7 @@ export function mountGraph(host: HTMLElement, data: PersonalGraphData, onSelect:
   let relatePicks: string[] = [];
   let linkDrag: { from: SimNode; x: number; y: number } | null = null;
   let searchIds: Set<string> | null = null; // P-KG-SEARCH.1: matching nodes (null = no active search)
+  let draftIds: ReadonlySet<string> | null = null; // P-WORLDS.KG4: nodes of a draft not yet committed
 
   // P-PERF.3: seed from the previous layout when we have it - a returning node lands where the user
   // last saw it; only genuinely NEW nodes take the spiral seeding (and then only they need to settle).
@@ -205,6 +209,7 @@ export function mountGraph(host: HTMLElement, data: PersonalGraphData, onSelect:
       const [ccx, ccy] = ctrl(a, b);
       ed.path.setAttribute("d", `M${a.x.toFixed(1)} ${a.y.toFixed(1)} Q${ccx.toFixed(1)} ${ccy.toFixed(1)} ${b.x.toFixed(1)} ${b.y.toFixed(1)}`);
       ed.geom = { ax: a.x, ay: a.y, ccx, ccy, bx: b.x, by: b.y, col: colorOf(a) }; // source node → flow color
+      ed.path.classList.toggle("draft", !!draftIds && (draftIds.has(ed.e.from) || draftIds.has(ed.e.to))); // P-WORLDS.KG4
     }
     for (const n of nodes) {
       const e = elFor.get(n.id)!;
@@ -214,6 +219,7 @@ export function mountGraph(host: HTMLElement, data: PersonalGraphData, onSelect:
       e.g.classList.toggle("rel", relatePicks.includes(n.id)); // P-KG-REL.1 multi-select pick highlight
       e.g.classList.toggle("match", !!searchIds && searchIds.has(n.id)); // P-KG-SEARCH.1 highlight
       e.g.classList.toggle("dim", !!searchIds && !searchIds.has(n.id)); // ...and dim the rest
+      e.g.classList.toggle("draft", !!draftIds && draftIds.has(n.id)); // P-WORLDS.KG4: not yet in the graph
     }
     vp.setAttribute("transform", `translate(${tx.toFixed(1)},${ty.toFixed(1)}) scale(${scale.toFixed(3)})`);
     sizeNodes();
@@ -438,6 +444,7 @@ export function mountGraph(host: HTMLElement, data: PersonalGraphData, onSelect:
       if (!on) kick(); // particles need the loop running again (it may have parked while calm)
       paint();
     },
+    setDraft(ids) { draftIds = ids && ids.size ? ids : null; paint(); },
     select(id) { // P-KG-ORBIT.1: the search dropdown's pick - select, glide the node to the center, open its panel
       if (!id) { if (sel) { sel = null; onSelect(null); paint(); } return; }
       const n = byId.get(id);
