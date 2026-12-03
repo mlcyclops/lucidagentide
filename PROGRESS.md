@@ -6817,3 +6817,23 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped (2026-12-03):** v2.7.2-beta.4 = 2.7.2-beta.3 plus #731: omp 19.4.1 with Gemini 4 Neon, Carbon and Hydrogen and an Amazon Ergo 1.0 Local Provider preset (ADR-0723), and omp's per-user Chrome relay host shipped gated with its Settings card and Intune guide (ADR-0724); the What's new entry has three cards with screenshots from a QA engine; published as a GitHub prerelease by the beta_release dispatch.
 - **stubbed:** Ergo through Bedrock waits for an omp release that carries it; stable installs do not auto-update to a beta.
 - **next:** owner verification on a managed Windows machine, then promote toward v2.7.2.
+## P-PICKER.FIT1 (ADR-0725): Mode and Thinking never cut off in the model picker
+- **shipped (2026-12-03):** `popover()` refits when its sections resize and measures layout size; `.popover` scrolls instead of clipping; `demo_p_picker_fit_1.mjs`.
+- **stubbed:** none.
+- **next:** none.
+## P-TOAST.2 (ADR-0726): stacked toasts that fan out on hover and fade in place
+- **shipped (2026-12-03):** `toast_stack.ts` (layout and life rules), the glass Preview-chip look, fade with hover rescue, #675 layering proof in `demo_p_toast_2.mjs`.
+- **stubbed:** none.
+- **next:** none.
+## P-SKETCH.1 (ADR-0727): LUCID Sketch diagrams and the built-in lucid-sketch skill
+- **shipped (2026-12-03):** `tools/sketch/` engine (spec, layout, seeded rough pen, SVG, offline HTML, Excalidraw export, CLI), `skills/builtin/design/lucid-sketch`, and `docs/diagrams/` (LUCID under the hood and five feature flows).
+- **stubbed:** none.
+- **next:** a Preview card that renders a spec without leaving chat.
+## P-AGY.1 (ADR-0728): Antigravity CLI sign-in for personal Google AI Pro / Ultra (#722)
+- **shipped (2026-12-03):** the sign-in-only Antigravity card with omp's warning and an explicit accept, the deferred `yes`, the paste box, `lucid-nc` as `nc.exe` on Windows, the hints and the plan guide; `demo_p_agy_signin_1.mjs`.
+- **stubbed:** a full sign-in with a personal AI Pro account was not run.
+- **next:** confirm with the reporter's account.
+## P-SIZE.1 (ADR-0729): smaller installers
+- **shipped (2026-12-03):** no renderer copy in `app.asar`, per-arch runtimes on Linux and macOS, no TypeScript 7 in the repo folder.
+- **stubbed:** none.
+- **next:** compare v2.7.2-beta.5 installer sizes with beta.4.
