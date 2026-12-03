@@ -867,4 +867,8 @@
 //            LUCID Sketch hand-drawn diagrams and the lucid-sketch skill (ADR-0727); stacked toasts that fade in
 //            place (ADR-0726, #675); the model picker always shows Mode and Thinking (ADR-0725); smaller installers
 //            (ADR-0729). PRERELEASE: never marked Latest; the Homebrew cask and stable installs stay on 2.7.1.
-export const APP_VERSION = "2.7.2-beta.5";
+// v2.7.2-beta.6 = 2.7.2-beta.5 plus (#737): code-scanning fixes (the Antigravity sign-in URL pattern escapes every
+//            regex metacharacter of its host; LUCID Sketch escape tests use a tag tokenizer; QA scripts upload only
+//            to a loopback engine) and the README for beta.5 (#736). Quiet in What's new. PRERELEASE: never marked
+//            Latest; the Homebrew cask and stable installs stay on 2.7.1.
+export const APP_VERSION = "2.7.2-beta.6";
