@@ -6845,3 +6845,7 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped (2026-12-03):** `loginUrlPattern` escapes every regex metacharacter of the login host (#191); `demo_p_agy_signin_1.mjs` matches Google's sign-in tab by parsed hostname (#189, #190); the LUCID Sketch escape tests walk tags with a tokenizer and extract the script with indexOf instead of regex tag filters, and now also fail on injected `script`, `img` or `iframe` tags (#192 to #195; a broken escaper fails 3 tests); the five world demo scripts refuse to upload world packages to anything but a loopback engine (#181 to #185).
 - **stubbed:** none.
 - **next:** dismiss what CodeQL still reports in the hand-run QA scripts (uploads to and results from the local engine are their purpose).
+## Release cut: v2.7.2-beta.6 (prerelease): code-scanning fixes
+- **shipped (2026-12-03):** v2.7.2-beta.6 = 2.7.2-beta.5 plus #737 (the Antigravity sign-in URL pattern escapes every regex metacharacter, LUCID Sketch escape tests use a tag tokenizer and catch injected tags, QA scripts upload only to a loopback engine; code scanning at 0 open) and the beta.5 README (#736); quiet in What's new; published as a GitHub prerelease by the beta_release dispatch.
+- **stubbed:** #735 (signed Windows builds refuse the MXC sandbox) is still open.
+- **next:** #735, then promote toward v2.7.2.
