@@ -6877,3 +6877,7 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped (2026-12-03):** `popover().setPlacer`; the Visualize game card keeps Play, Keep and Discard in view after a refit; the P-WORLDS.2 harness clears a stacked toast and asserts center hits; 15 demo scripts match the renamed "Dismiss notification" button. The harness passed Arizona after the fix.
 - **stubbed:** none.
 - **next:** any future self-placing popover calls `setPlacer`.
+## P-RUNTIME-PY.2 (ADR-0730): OpenSSL 3.5.10 in the bundled CPython
+- **shipped (2026-12-03):** `fetch-runtimes.ts` pins python-build-standalone 20261201 (CPython 3.12.16, OpenSSL 3.5.10, expat 2.9.0) for all five platforms from the vendor SHA256SUMS; `PY_OPENSSL_MIN` 3.5.10 refuses a 20261026 tree; a real Windows fetch passed.
+- **stubbed:** none; the floor check runs only for the build machine's own platform and arch.
+- **next:** Tahiti's runtimes overlay follows at its next core pin.

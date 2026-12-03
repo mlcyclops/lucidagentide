@@ -29354,3 +29354,14 @@ Tests: `kgw_tour_model.test.ts` 20 pass.
 **Consequences.** Any future self-placing popover must call `setPlacer`.
 
 **Proof.** The P-WORLDS.2 harness passed Arizona (dev-signed) after the fix, failing before it in the same engine.
+## ADR-0730 -- P-RUNTIME-PY.2: the bundled CPython moves to python-build-standalone 20261201 for OpenSSL 3.5.10 (2026-12-03)
+
+**Status:** Accepted -- BUILT. Closes what ADR-0548's Consequences left open.
+
+**Context.** OpenSSL 3.5.10 (2026-11-10) fixes five Low CVEs. ADR-0548 pinned python-build-standalone `20261026` (CPython 3.12.16, OpenSSL 3.5.9) and noted that no release carried 3.5.10 yet. Release `20261201` now does, with the same CPython 3.12.16 and expat 2.9.0.
+
+**Decision.** `PY_TAG` 20261201; `PY_VERSION` stays 3.12.16; `PY_OPENSSL_MIN` 3.5.10. All five platform hashes come from that release's `SHA256SUMS`. Because the CPython version did not change, the OpenSSL floor is what refuses a stale 20261026 tree; the ADR-0547 pin record refetches it on the next build anyway.
+
+**Proof.** `make demo-P-RUNTIME-PY.2`: `python_floor.test.ts` (6, including the 20261026 tree refused for OpenSSL 3.5.9), then a real Windows fetch: the cached 20261026 tree was refetched, sha256 verified, and the bundled interpreter reported CPython 3.12.16, OpenSSL 3.5.10 (1 Dec 2026), expat 2.9.0.
+
+**Consequences.** The add-on's Tahiti overlay (`0010-runtimes.patch`, add-on ADR-A102) is dropped or moved to the same tag when Tahiti next pins core. The check still runs only for the build machine's own platform and arch. Relates to ADR-0225, ADR-0547, ADR-0548.
