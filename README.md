@@ -1,4 +1,4 @@
-<meta name="description" content="LUCID Agent IDE: the AI coding agent leadership can approve. A prompt-injection gate that cannot fail open, live AI spend showback, AI-authorship attribution, any model or provider, and Lucid Agent Worlds for Visualize." />
+<meta name="description" content="LUCID Agent IDE: the AI coding agent leadership can approve. A prompt-injection gate that cannot fail open, live AI spend showback, AI-authorship attribution, any model or provider, hand-drawn LUCID Sketch diagrams, the Knowledge World and Lucid Agent Worlds." />
 <meta name="keywords" content="AI agent security, prompt injection defense, fail-closed gate, AI governance, AI cost showback, AI code attribution, agentic coding, secure AI coding assistant, AskSage, CUI, FedRAMP, oh-my-pi, Lucid Agent Worlds" />
 <meta name="author" content="Nick Chadwick (TechLead187)" />
 
@@ -11,20 +11,20 @@
 A desktop AI coding agent with a security gate that cannot fail open, live AI spend tracking,<br/>
 and proof of which model wrote every line. It works with the models your teams already pay for.
 
-<a href="https://github.com/mlcyclops/lucidagentide/releases/tag/v2.7.2-beta.2"><img src="https://img.shields.io/badge/prerelease-v2.7.2--beta.2-c64bd6?style=flat-square" alt="Current prerelease v2.7.2-beta.2" /></a>
+<a href="https://github.com/mlcyclops/lucidagentide/releases/tag/v2.7.2-beta.5"><img src="https://img.shields.io/badge/prerelease-v2.7.2--beta.5-c64bd6?style=flat-square" alt="Current prerelease v2.7.2-beta.5" /></a>
 <a href="https://github.com/mlcyclops/lucidagentide/releases/latest"><img src="https://img.shields.io/github/v/release/mlcyclops/lucidagentide?sort=semver&display_name=tag&label=stable&color=2ea44f&style=flat-square&cacheSeconds=3600" alt="Latest stable release" /></a>
 <a href="https://github.com/mlcyclops/lucidagentide/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/mlcyclops/lucidagentide/ci.yml?branch=master&label=CI&logo=github&logoColor=white&style=flat-square" alt="CI" /></a>
 <a href="https://github.com/mlcyclops/lucidagentide/actions/workflows/codeql.yml"><img src="https://img.shields.io/github/actions/workflow/status/mlcyclops/lucidagentide/codeql.yml?branch=master&label=CodeQL&logo=github&logoColor=white&style=flat-square" alt="CodeQL" /></a>
-<img src="https://img.shields.io/badge/tests-10%2C000%2B-46d27e?style=flat-square" alt="10,000+ tests" />
+<img src="https://img.shields.io/badge/tests-19%2C000%2B-46d27e?style=flat-square" alt="19,000+ tests" />
 <a href="LICENSE"><img src="https://img.shields.io/badge/license-BUSL--1.1-555555?style=flat-square" alt="License BUSL-1.1" /></a>
 
 <br/>
 
-<b>Current prerelease: <a href="https://github.com/mlcyclops/lucidagentide/releases/tag/v2.7.2-beta.2">v2.7.2-beta.2</a></b><br/>
-<a href="https://github.com/mlcyclops/lucidagentide/releases/download/v2.7.2-beta.2/LucidAgent-Setup.exe">Windows installer</a> ·
-<a href="https://github.com/mlcyclops/lucidagentide/releases/download/v2.7.2-beta.2/LucidAgent-portable.exe">Windows portable</a> ·
-<a href="https://github.com/mlcyclops/lucidagentide/releases/tag/v2.7.2-beta.2">macOS Apple Silicon / Intel</a> ·
-<a href="https://github.com/mlcyclops/lucidagentide/releases/tag/v2.7.2-beta.2">Linux x64 / arm64</a><br/>
+<b>Current prerelease: <a href="https://github.com/mlcyclops/lucidagentide/releases/tag/v2.7.2-beta.5">v2.7.2-beta.5</a></b><br/>
+<a href="https://github.com/mlcyclops/lucidagentide/releases/download/v2.7.2-beta.5/LucidAgent-Setup.exe">Windows installer</a> ·
+<a href="https://github.com/mlcyclops/lucidagentide/releases/download/v2.7.2-beta.5/LucidAgent-portable.exe">Windows portable</a> ·
+<a href="https://github.com/mlcyclops/lucidagentide/releases/tag/v2.7.2-beta.5">macOS Apple Silicon / Intel</a> ·
+<a href="https://github.com/mlcyclops/lucidagentide/releases/tag/v2.7.2-beta.5">Linux x64 / arm64</a><br/>
 <sub>Beta builds are prereleases. The stable downloads below remain separate.</sub><br/><br/>
 <b>Stable downloads: v2.7.1</b><br/>
 <a href="https://github.com/mlcyclops/lucidagentide/releases/latest/download/LucidAgent-Setup.exe"><img src="https://img.shields.io/badge/Windows-2ea44f?style=for-the-badge&logo=windows&logoColor=white" alt="Download for Windows" /></a>
@@ -105,57 +105,106 @@ Sign in with the subscriptions you already have or bring an API key. Keys stay i
 <br/><sub><b>Spend per model</b> · <b>A first view for each role</b> · <b>Your agent on your phone</b> · <b>Memory with a trust label on every fact</b></sub>
 </div>
 
-## Current prerelease: v2.7.2-beta.2
+## Current prerelease: v2.7.2-beta.5
 
-[Release notes and platform downloads](https://github.com/mlcyclops/lucidagentide/releases/tag/v2.7.2-beta.2). This is a beta, not the stable release. The screenshots below are actual application captures from this beta.
+[Release notes and platform downloads](https://github.com/mlcyclops/lucidagentide/releases/tag/v2.7.2-beta.5). This is a beta, not the stable release. Everything below shipped in the 2.7.2 betas since v2.7.1, and every screenshot is a capture of the real application.
+
+| What's new | Why it matters |
+| :-- | :-- |
+| **LUCID Sketch**: ask for a diagram and get a hand-drawn, animated one | "How does this repo work?" becomes a picture you can read in seconds, made offline |
+| **Google AI Pro / Ultra sign-in** through Google's official Antigravity CLI | Use the Google subscription you already pay for, with no Cloud project |
+| **Gemini 4** Neon, Carbon and Hydrogen in the model picker | Google's newest models, priced and ready |
+| **The Knowledge World**: walk through what LUCID has learned | Review your knowledge graph, curate it and answer approval asks in one place |
+| **Your own Chrome**, safely: the agent can drive your browser through a gated relay | Signed-in web work without giving up the security gate |
+| **Smaller downloads**: every installer is now under 1 GB, 9 to 24% smaller than beta.4 | Faster installs and updates |
+
+### LUCID Sketch: diagrams with presence
+
+Ask LUCID to draw how a repository works, a data flow, a user journey, or what it saw in a screenshot or video. The built-in **lucid-sketch** skill surveys the source, writes a small structured spec and draws it: hand-drawn strokes, soft colors, labeled zones and flow particles moving along the arrows. It opens in Preview with a light and dark toggle, zoom and pan, and exports SVG and Excalidraw files. It needs no MCP server, no download and no extra dependency, so it also works air-gapped. These diagrams of LUCID itself were drawn with it; the full set is in [docs/diagrams](docs/diagrams/).
 
 <div align="center">
-<img src="desktop/renderer/assets/whatsnew/v272b2-reports.webp" alt="Reports in LUCID v2.7.2-beta.2" width="48%" />
-<img src="desktop/renderer/assets/whatsnew/v272b2-relay.webp" alt="Relay in LUCID v2.7.2-beta.2" width="48%" />
-<br/><sub><b>Reports</b> · <b>Relay</b></sub><br/><br/>
-<img src="desktop/renderer/assets/whatsnew/v272b2-plugins.webp" alt="Plugins in LUCID v2.7.2-beta.2" width="48%" />
-<img src="desktop/renderer/assets/whatsnew/v272b2-motion.webp" alt="Motion settings in LUCID v2.7.2-beta.2" width="48%" />
-<br/><sub><b>Plugins</b> · <b>Motion</b></sub>
+<img src="docs/images/readme/v272/sketch-processes.webp" alt="A LUCID Sketch diagram of LUCID's processes: Electron main and the renderer in a Desktop shell zone, lucid-engine, the credential vault and lucid-holder in an Engine zone, the omp agent and the gate extensions in an Agent process zone, then the scanner sidecar and the DuckDB stores" width="100%" />
+<br/><sub><b>What runs on your machine and how the parts talk</b></sub>
+<br/><br/>
+<img src="docs/images/readme/v272/sketch-lockdown.webp" alt="A LUCID Sketch diagram of CUI lockdown: managed policy locks on a lockdown route that allows only the AskSage gateway and a marked DGX enclave host, refuses clouds, cloud voice and images, and limits egress to loopback or the enclave" width="49%" />
+<img src="docs/images/readme/v272/sketch-fleet.webp" alt="A LUCID Sketch user flow with numbered steps: Add Agent fans out to Lanes A, B and C running in parallel, through the security gate to Approvals and the Fleet orbit" width="49%" />
+<br/><sub><b>CUI lockdown: only authorized models answer</b> · <b>A fleet of agents, step by step</b></sub>
 </div>
+
+### Sign in with the models you already pay for
+
+<div align="center">
+<img src="desktop/renderer/assets/whatsnew/v272b5-antigravity.webp" alt="The Antigravity card in the Provider Hub: who it is for, the account-risk notice, an unticked I accept the risk box and a Continue to Google sign-in button" width="56%" />
+<img src="desktop/renderer/assets/whatsnew/v272b4-gemini4.webp" alt="The model picker filtered to Gemini 4: Argon, Neon, Carbon and Hydrogen, with Neon's card showing its price and 1M context" width="42%" />
+<br/><sub><b>Personal Google AI Pro / Ultra: read the notice, accept, sign in, paste the code</b> · <b>Gemini 4 in the picker</b></sub>
+</div>
+
+A personal Google AI Pro or Ultra plan signs in on the **Google · Antigravity** card, through Google's official Antigravity CLI; nothing starts until you tick **I accept the risk**. A Gemini API key still goes on the Gemini card, and Workspace accounts use Gemini Enterprise. Amazon Ergo 1.0 is a one-click Local Provider preset on OpenRouter.
+
+### The Knowledge World
+
+<div align="center">
+<img src="docs/images/readme/v272/knowledge-world.webp" alt="The Knowledge World: a glowing grove of named trees and leaves around Lucid's cabin, with the Security gate leaf's card open showing its trust level and connections" width="100%" />
+<br/><sub><b>Your knowledge graph as a grove you can walk through; click any leaf to see its trust and connections</b></sub>
+<br/><br/>
+<img src="desktop/renderer/assets/whatsnew/v272b3-asks.webp" alt="Three approval asks stacked in the Knowledge World, each with its command, Allow once, Always allow and Deny" width="49%" />
+<img src="desktop/renderer/assets/whatsnew/v272b3-curate.webp" alt="What Lucid found: two facts about you, both unchecked, with Not now and Add the chosen ones" width="49%" />
+<br/><sub><b>Approval asks from every lane reach you in the world</b> · <b>Nothing is written until you accept</b></sub>
+</div>
+
+Open **World** in the Knowledge panel and your graph becomes a grove around Lucid's cabin. Approval asks from the main agent and your fleet lanes reach you there with a preview and a countdown. Draft ideas at the crafting table, bring in ChatGPT, Claude, Gemini or Grok history at the workbench, and walk as any avatar; nothing is written to your graph until you accept.
+
+### Smoother everyday work
+
+<div align="center">
+<img src="desktop/renderer/assets/whatsnew/v272b5-picker.webp" alt="The model picker showing the model list, Add or manage providers, the Agent, Ask and Plan modes and the Thinking level" height="300" />
+<img src="desktop/renderer/assets/whatsnew/v272b5-toasts.webp" alt="Three notifications fanned out in a column with even gaps, each with an icon tile and a draining progress line" height="200" />
+<br/><sub><b>Model, Mode and Thinking always fit</b> · <b>Notifications stack, fan out on hover and fade away</b></sub>
+<br/><br/>
+<img src="desktop/renderer/assets/whatsnew/v272b4-relay.webp" alt="The Chrome browser relay card in Settings, Connectors: registered and gated, the extension id with Copy, Repair, and the Intune help line" width="80%" />
+<br/><sub><b>Let the agent use your Chrome; chats from Chrome's side panel pass the same security gate</b></sub>
+</div>
+
+Also in the 2.7.2 betas:
+- **Comparison Shopping** ships as a built-in skill: sourced prices and clearly labeled estimates, with no purchases or checkout. [Example report](https://lucid-agents.com/examples/comparison-shopping.html).
+- **Engineering Reports** follow your week, the **LUCID relay** shares in one click, **Plugins** opens on Premium, and **Agent Worlds** can always animate.
+- **Agent Worlds** draw your whole fleet, lanes look like Fleet panels, and your session history comes with you.
 
 ## Coming next, not released
 
-- **Twenty more state worlds:** New York, Pennsylvania, Illinois, Michigan, Georgia, North Carolina, Virginia, Washington, Ohio and New Jersey, then the next ten by population: Arizona, Tennessee, Massachusetts, Indiana, Missouri, Maryland, Colorado, Wisconsin, Minnesota and South Carolina. These are in development for the next release and are not included in v2.7.2-beta.2.
-- **Comparison Shopping:** research offers with transparent, sourced prices and clearly labelled estimates. Shipping, taxes and availability uncertainties remain visible. No purchases or checkout. [Example report](https://lucid-agents.com/examples/comparison-shopping.html) · [Download the skill files](https://lucid-agents.com/downloads/comparison-shopping-skills.zip) · [Skill source](skills/builtin/comparison-shopping/). This preview does not claim the skill ships in the current beta.
+- **Twenty more state worlds:** New York, Pennsylvania, Illinois, Michigan, Georgia, North Carolina, Virginia, Washington, Ohio and New Jersey, then the next ten by population: Arizona, Tennessee, Massachusetts, Indiana, Missouri, Maryland, Colorado, Wisconsin, Minnesota and South Carolina. These are in development for the next release and are not included in v2.7.2-beta.5.
 
 <div align="center">
 <img src="docs/images/readme/next/world-new-york.webp" alt="New York Agent World, actual application capture for the next release" width="48%" />
 <img src="docs/images/readme/next/world-pennsylvania.webp" alt="Pennsylvania Agent World, actual application capture for the next release" width="48%" />
-<br/><sub>New York · Pennsylvania: next-release previews, not included in v2.7.2-beta.2</sub><br/><br/>
+<br/><sub>New York · Pennsylvania: next-release previews, not included in v2.7.2-beta.5</sub><br/><br/>
 <img src="docs/images/readme/next/world-illinois.webp" alt="Illinois Agent World, actual application capture for the next release" width="48%" />
 <img src="docs/images/readme/next/world-ohio.webp" alt="Ohio Agent World, actual application capture for the next release" width="48%" />
-<br/><sub>Illinois · Ohio: next-release previews, not included in v2.7.2-beta.2</sub><br/><br/>
+<br/><sub>Illinois · Ohio: next-release previews, not included in v2.7.2-beta.5</sub><br/><br/>
 <img src="docs/images/readme/next/world-georgia.webp" alt="Georgia Agent World, actual application capture for the next release" width="48%" />
 <img src="docs/images/readme/next/world-north-carolina.webp" alt="North Carolina Agent World, actual application capture for the next release" width="48%" />
-<br/><sub>Georgia · North Carolina: next-release previews, not included in v2.7.2-beta.2</sub><br/><br/>
+<br/><sub>Georgia · North Carolina: next-release previews, not included in v2.7.2-beta.5</sub><br/><br/>
 <img src="docs/images/readme/next/world-michigan.webp" alt="Michigan Agent World, actual application capture for the next release" width="48%" />
 <img src="docs/images/readme/next/world-new-jersey.webp" alt="New Jersey Agent World, actual application capture for the next release" width="48%" />
-<br/><sub>Michigan · New Jersey: next-release previews, not included in v2.7.2-beta.2</sub><br/><br/>
+<br/><sub>Michigan · New Jersey: next-release previews, not included in v2.7.2-beta.5</sub><br/><br/>
 <img src="docs/images/readme/next/world-virginia.webp" alt="Virginia Agent World, actual application capture for the next release" width="48%" />
 <img src="docs/images/readme/next/world-washington.webp" alt="Washington Agent World, actual application capture for the next release" width="48%" />
-<br/><sub>Virginia · Washington: next-release previews, not included in v2.7.2-beta.2</sub><br/><br/>
+<br/><sub>Virginia · Washington: next-release previews, not included in v2.7.2-beta.5</sub><br/><br/>
 <img src="docs/images/readme/next/world-arizona.webp" alt="Arizona Agent World, actual application capture for the next release" width="48%" />
 <img src="docs/images/readme/next/world-tennessee.webp" alt="Tennessee Agent World, actual application capture for the next release" width="48%" />
-<br/><sub>Arizona · Tennessee: next-release previews, not included in v2.7.2-beta.2</sub><br/><br/>
+<br/><sub>Arizona · Tennessee: next-release previews, not included in v2.7.2-beta.5</sub><br/><br/>
 <img src="docs/images/readme/next/world-massachusetts.webp" alt="Massachusetts Agent World, actual application capture for the next release" width="48%" />
 <img src="docs/images/readme/next/world-indiana.webp" alt="Indiana Agent World, actual application capture for the next release" width="48%" />
-<br/><sub>Massachusetts · Indiana: next-release previews, not included in v2.7.2-beta.2</sub><br/><br/>
+<br/><sub>Massachusetts · Indiana: next-release previews, not included in v2.7.2-beta.5</sub><br/><br/>
 <img src="docs/images/readme/next/world-missouri.webp" alt="Missouri Agent World, actual application capture for the next release" width="48%" />
 <img src="docs/images/readme/next/world-maryland.webp" alt="Maryland Agent World, actual application capture for the next release" width="48%" />
-<br/><sub>Missouri · Maryland: next-release previews, not included in v2.7.2-beta.2</sub><br/><br/>
+<br/><sub>Missouri · Maryland: next-release previews, not included in v2.7.2-beta.5</sub><br/><br/>
 <img src="docs/images/readme/next/world-colorado.webp" alt="Colorado Agent World, actual application capture for the next release" width="48%" />
 <img src="docs/images/readme/next/world-wisconsin.webp" alt="Wisconsin Agent World, actual application capture for the next release" width="48%" />
-<br/><sub>Colorado · Wisconsin: next-release previews, not included in v2.7.2-beta.2</sub><br/><br/>
+<br/><sub>Colorado · Wisconsin: next-release previews, not included in v2.7.2-beta.5</sub><br/><br/>
 <img src="docs/images/readme/next/world-minnesota.webp" alt="Minnesota Agent World, actual application capture for the next release" width="48%" />
 <img src="docs/images/readme/next/world-south-carolina.webp" alt="South Carolina Agent World, actual application capture for the next release" width="48%" />
-<br/><sub>Minnesota · South Carolina: next-release previews, not included in v2.7.2-beta.2</sub><br/><br/>
-<img src="docs/images/readme/next/comparison-shopping-report.webp" alt="Generated Comparison Shopping report showing illustrative offers, not live prices" width="100%" />
-<br/><sub>Generated Comparison Shopping report, illustrative offers, not live prices</sub>
+<br/><sub>Minnesota · South Carolina: next-release previews, not included in v2.7.2-beta.5</sub><br/><br/>
 </div>
 
 ## New in v2.7: Agents you can see, schedule and keep light
