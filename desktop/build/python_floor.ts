@@ -10,7 +10,7 @@
 // interpreter and refuses a tree that is not the pinned CPython or whose OpenSSL is below the floor.
 
 /** Lowest OpenSSL the bundled CPython may carry. Raise it with the PY_TAG that brings the fix. */
-export const PY_OPENSSL_MIN = "3.5.9";
+export const PY_OPENSSL_MIN = "3.5.10"; // P-RUNTIME-PY.2 (ADR-0730): with PY_TAG 20261201
 
 const DOTTED = /^\d+\.\d+\.\d+$/;
 

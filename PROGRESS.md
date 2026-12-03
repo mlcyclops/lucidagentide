@@ -6885,3 +6885,7 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped (2026-12-03):** v2.7.2-beta.7 = 2.7.2-beta.6 plus the thirty state worlds on sale (ADR-0738) and the forty earlier worlds' updates; Knowledge World day mode (ADR-0732), background roasting with a progress label (ADR-0733), the Sasquatch (ADR-0734) and the picture tour (ADR-0735); the KGW avatar check `tools/world_kgw_check.ts` (ADR-0736); the floating Agent x turns them off with Undo/Settings (ADR-0731); the Visualize game card's Play back in reach (ADR-0737); python-build-standalone 20261201 with OpenSSL 3.5.10 (ADR-0730); seventy worlds in total; README moves to beta.7.
 - **stubbed:** the two World Pack collage videos (bundle-patron, bundle-sponsor) still show the forty earlier worlds (needs films of the twenty P-WORLDS.3/.4 worlds).
 - **next:** #735 (signed Windows builds refuse the MXC sandbox), then promote toward v2.7.2.
+## P-RUNTIME-PY.2 (ADR-0730): OpenSSL 3.5.10 in the bundled CPython
+- **shipped (2026-12-03):** `fetch-runtimes.ts` pins python-build-standalone 20261201 (CPython 3.12.16, OpenSSL 3.5.10, expat 2.9.0) for all five platforms from the vendor SHA256SUMS; `PY_OPENSSL_MIN` 3.5.10 refuses a 20261026 tree; a real Windows fetch passed.
+- **stubbed:** none; the floor check runs only for the build machine's own platform and arch.
+- **next:** Tahiti's runtimes overlay follows at its next core pin.

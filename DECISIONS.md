@@ -29364,3 +29364,14 @@ Tests: `kgw_tour_model.test.ts` 20 pass.
 **Decision.** Sign all seventy packs with the publisher key. Upload the thirty new worlds and the forty WORLDS-POLISH-1 updates (2.0.1 / 1.0.1) to the private bucket with version metadata. Create thirty live Stripe products and one-time USD 9.99 prices by lookup key (`PLG-WORLD-<KEY>-OTF`). Add catalog rows with releasedAt 2026-12-03 and crossSell. The buy site is ready with MIN_APP 2.7.2-beta.7. The IDE cards flip from Coming next release to available. Release v2.7.2-beta.7.
 
 **Consequences.** Older apps keep showing Coming next release for the thirty until they update to beta.7. Patron Class covers the thirty, since releasedAt is inside every active window. The Sponsor picker lists seventy worlds.
+## ADR-0730 -- P-RUNTIME-PY.2: the bundled CPython moves to python-build-standalone 20261201 for OpenSSL 3.5.10 (2026-12-03)
+
+**Status:** Accepted -- BUILT. Closes what ADR-0548's Consequences left open.
+
+**Context.** OpenSSL 3.5.10 (2026-11-10) fixes five Low CVEs. ADR-0548 pinned python-build-standalone `20261026` (CPython 3.12.16, OpenSSL 3.5.9) and noted that no release carried 3.5.10 yet. Release `20261201` now does, with the same CPython 3.12.16 and expat 2.9.0.
+
+**Decision.** `PY_TAG` 20261201; `PY_VERSION` stays 3.12.16; `PY_OPENSSL_MIN` 3.5.10. All five platform hashes come from that release's `SHA256SUMS`. Because the CPython version did not change, the OpenSSL floor is what refuses a stale 20261026 tree; the ADR-0547 pin record refetches it on the next build anyway.
+
+**Proof.** `make demo-P-RUNTIME-PY.2`: `python_floor.test.ts` (6, including the 20261026 tree refused for OpenSSL 3.5.9), then a real Windows fetch: the cached 20261026 tree was refetched, sha256 verified, and the bundled interpreter reported CPython 3.12.16, OpenSSL 3.5.10 (1 Dec 2026), expat 2.9.0.
+
+**Consequences.** The add-on's Tahiti overlay (`0010-runtimes.patch`, add-on ADR-A102) is dropped or moved to the same tag when Tahiti next pins core. The check still runs only for the build machine's own platform and arch. Relates to ADR-0225, ADR-0547, ADR-0548.
