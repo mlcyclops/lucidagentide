@@ -49,6 +49,13 @@ export interface ReleaseNotes {
 /** Newest first. Add the new APP_VERSION's entry (or a quiet marker) in the same change as the bump. */
 export const RELEASE_NOTES: readonly ReleaseNotes[] = [
   {
+    version: "2.8.1",
+    date: "2026-12-04",
+    title: "The 2.7.2 betas, now stable",
+    highlights: [],
+    quiet: true,
+  },
+  {
     version: "2.7.2-beta.7",
     date: "2026-12-03",
     title: "Thirty state worlds, a Sasquatch and day mode",

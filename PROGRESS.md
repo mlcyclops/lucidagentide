@@ -6896,3 +6896,7 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped (2026-12-04):** P-MEET.ENDPOINT review fixes: preserve numeric proof ports including 80, prove the same resolved target that receives panel credentials; 61 focused endpoint/panel tests pass.
 - **stubbed:** no code stubs; PR #742 still requires review. No release, tag, deployment or live configuration changes.
 - **next:** obtain the required review; retain the shared-host release gate and Tahiti backport until its next core pin.
+## Release cut: v2.8.1 (stable): the 2.7.2 betas promoted
+- **shipped (2026-12-04):** v2.8.1 = 2.7.2-beta.7 plus #742 (the Meetings panel proves it reached this user's own Meeting Hub before it sends a bearer or pairing code, ADR-0739) and #745 (signed Windows builds keep Microsoft's MXC executors byte for byte, so MXC isolation is on again, #735); 2.7.2 and 2.8.0 skipped; quiet in What's new (a 2.7.1 install sees every beta's highlights); README rewritten for v2.8.1 in plain language; lucid-agents.com names v2.8.1.
+- **stubbed:** #735's final proof is the `[sandbox]` line of a signed v2.8.1 Windows install (needs the release build).
+- **next:** confirm the signed Windows build reports MXC isolated; merge the Homebrew cask pin PR the tag opens.
