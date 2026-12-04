@@ -540,7 +540,7 @@ export const PREMIUM_PLUGINS: PremiumPlugin[] = [
     id: "world-missouri", name: "Missouri", section: "civilian", group: WORLDS_GROUP, sale: "buy", lookupKey: "PLG-WORLD-MISSOURI-OTF", available: true, price: WORLD_PRICE,
     kicker: "Lucid Agent World",
     pitch: "A riverfront landing under the arch, an Ozark float stream or a jazz district at dusk: saxophonists, float outfitters, ravioli chefs and mule-team farmers, with a River Flood and a steamboat whistle on every commit.",
-    lucid: "Your main agent is the riverboat captain, every fleet lane a Missourian at work, and subagents arrive as deckhands and river otters. Toss toasted ravioli, gooey butter cake and burnt ends, or play Paddlewheel Pilot.",
+    lucid: "Your main agent is the riverboat captain, every fleet lane a Missourian at work, and subagents arrive as deckhands and river otters. Toss toasted ravioli, gooey butter cake and Kansas City barbecue, or play Paddlewheel Pilot.",
     media: { loop: true, poster: "webp", glyph: "loop", tone: "blue" },
   },
   {
