@@ -168,6 +168,31 @@ pub fn answered_report() -> Vec<String> {
     out
 }
 
+/// ADR-0353 Phase 4: which relay name each TLS connection asked for (SNI), so the old names retire only once no
+/// client dials them. The upkeep logs one `tls.names` line every NAMES_REPORT_EVERY seconds while there was traffic.
+pub const NAMES_REPORT_EVERY: f64 = 3600.0;
+/// A client chooses its SNI: at most this many distinct names are kept apart, the rest count as `other`.
+const NAMES_MAX: usize = 32;
+static NAMES: Mutex<std::collections::BTreeMap<String, u64>> = Mutex::new(std::collections::BTreeMap::new());
+
+/// One accepted TLS connection and the name it asked for (`none` without SNI, `other` for anything not a host name).
+pub fn dialed(sni: Option<&str>) {
+    let name = match sni {
+        None => "none".to_string(),
+        Some(s) if !s.is_empty() && s.len() <= 253 && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-') => s.to_ascii_lowercase(),
+        Some(_) => "other".to_string(),
+    };
+    let mut m = NAMES.lock();
+    let key = if m.contains_key(&name) || m.len() < NAMES_MAX { name } else { "other".to_string() };
+    *m.entry(key).or_insert(0) += 1;
+}
+
+/// The `tls.names` line for the connections since the last one (None when there were none); the counts start again.
+pub fn names_report() -> Option<String> {
+    let m = std::mem::take(&mut *NAMES.lock());
+    (!m.is_empty()).then(|| format!("tls.names {}", m.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join(" ")))
+}
+
 /// A lock that counts, per route, how long its takers waited for it and held it.
 pub struct TimedLock<T> {
     m: Mutex<T>,
@@ -327,5 +352,18 @@ mod tests {
         // other tests may answer requests meanwhile (the counts are the process's): each route has its line
         assert!(lines.iter().any(|l| l.starts_with("answered route=dm n=") && l.contains(" p95_ms=")), "{lines:?}");
         assert!(lines.iter().any(|l| l.starts_with("answered route=tls n=")), "{lines:?}");
+    }
+
+    /// The names clients dial are counted per name (case folded); a name a client made up is `other`, never logged
+    /// as sent. Other tests dial at the same time, so only these names are checked.
+    #[test]
+    fn dialed_names_are_counted_and_unsafe_ones_folded_into_other() {
+        dialed(Some("Relay1.LucidMeetingHub.com"));
+        dialed(Some("relay1.lucidmeetinghub.com"));
+        dialed(Some("names-check.example.test"));
+        dialed(Some("evil\u{1b}[31m name"));
+        let line = names_report().expect("a line");
+        assert!(line.starts_with("tls.names ") && line.contains(" relay1.lucidmeetinghub.com=2") && line.contains(" names-check.example.test=1"), "{line}");
+        assert!(line.contains(" other=") && !line.contains("evil"), "{line}");
     }
 }

@@ -3857,10 +3857,18 @@ impl Hub {
             let mut last_save = pj::mono();
             let mut last_trim = pj::mono();
             let mut last_report = pj::mono();
+            let mut last_names = pj::mono();
             loop {
                 std::thread::sleep(Duration::from_secs_f64(NT_TICK));
                 if hub.stop.load(Ordering::Relaxed) {
                     return;
+                }
+                // ADR-0353 Phase 4: which relay names clients still dial
+                if pj::mono() - last_names >= lock::NAMES_REPORT_EVERY {
+                    last_names = pj::mono();
+                    if let Some(line) = lock::names_report() {
+                        log_info(&line);
+                    }
                 }
                 if pj::mono() - last_trim >= TRIM_EVERY {
                     last_trim = pj::mono();

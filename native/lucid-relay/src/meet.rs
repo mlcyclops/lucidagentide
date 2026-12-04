@@ -2568,6 +2568,7 @@ fn serve_conn(relay: Arc<Relay>, mut tcp: TcpStream, peer: SocketAddr) {
     let _ = tcp.set_read_timeout(Some(idle));
     // SC-1a round 2: the relay's side of a load test (`answered route=tls` lines)
     crate::meet_hub::lock::answered(crate::meet_hub::lock::TLS, started.elapsed());
+    crate::meet_hub::lock::dialed(conn.server_name());
     let der = conn.peer_certificates().and_then(|c| c.first()).map(|c| c.to_vec());
     let chain = conn.peer_certificates().map(|c| chain_pem_of(c.iter().skip(1).map(|d| d.as_ref()))).unwrap_or_default();
     let mut reader = BufReader::new(Tls::new(conn, tcp));
