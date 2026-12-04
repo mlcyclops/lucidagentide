@@ -11,7 +11,6 @@
 A desktop AI coding agent with a security gate that cannot fail open, live AI spend tracking,<br/>
 and proof of which model wrote every line. It works with the models your teams already pay for.
 
-<a href="https://github.com/mlcyclops/lucidagentide/releases/tag/v2.7.2-beta.7"><img src="https://img.shields.io/badge/prerelease-v2.7.2--beta.7-c64bd6?style=flat-square" alt="Current prerelease v2.7.2-beta.7" /></a>
 <a href="https://github.com/mlcyclops/lucidagentide/releases/latest"><img src="https://img.shields.io/github/v/release/mlcyclops/lucidagentide?sort=semver&display_name=tag&label=stable&color=2ea44f&style=flat-square&cacheSeconds=3600" alt="Latest stable release" /></a>
 <a href="https://github.com/mlcyclops/lucidagentide/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/mlcyclops/lucidagentide/ci.yml?branch=master&label=CI&logo=github&logoColor=white&style=flat-square" alt="CI" /></a>
 <a href="https://github.com/mlcyclops/lucidagentide/actions/workflows/codeql.yml"><img src="https://img.shields.io/github/actions/workflow/status/mlcyclops/lucidagentide/codeql.yml?branch=master&label=CodeQL&logo=github&logoColor=white&style=flat-square" alt="CodeQL" /></a>
@@ -20,13 +19,7 @@ and proof of which model wrote every line. It works with the models your teams a
 
 <br/>
 
-<b>Current prerelease: <a href="https://github.com/mlcyclops/lucidagentide/releases/tag/v2.7.2-beta.7">v2.7.2-beta.7</a></b><br/>
-<a href="https://github.com/mlcyclops/lucidagentide/releases/download/v2.7.2-beta.7/LucidAgent-Setup.exe">Windows installer</a> ·
-<a href="https://github.com/mlcyclops/lucidagentide/releases/download/v2.7.2-beta.7/LucidAgent-portable.exe">Windows portable</a> ·
-<a href="https://github.com/mlcyclops/lucidagentide/releases/tag/v2.7.2-beta.7">macOS Apple Silicon / Intel</a> ·
-<a href="https://github.com/mlcyclops/lucidagentide/releases/tag/v2.7.2-beta.7">Linux x64 / arm64</a><br/>
-<sub>Beta builds are prereleases. The stable downloads below remain separate.</sub><br/><br/>
-<b>Stable downloads: v2.7.1</b><br/>
+<b>Download v2.8.1, the current stable release</b><br/>
 <a href="https://github.com/mlcyclops/lucidagentide/releases/latest/download/LucidAgent-Setup.exe"><img src="https://img.shields.io/badge/Windows-2ea44f?style=for-the-badge&logo=windows&logoColor=white" alt="Download for Windows" /></a>
 <a href="https://github.com/mlcyclops/lucidagentide/releases/latest/download/LucidAgent-mac-arm64.pkg"><img src="https://img.shields.io/badge/macOS%20Apple%20Silicon-000000?style=for-the-badge&logo=apple&logoColor=white" alt="Download for macOS Apple Silicon" /></a>
 <a href="https://github.com/mlcyclops/lucidagentide/releases/latest/download/LucidAgent-mac-x64.pkg"><img src="https://img.shields.io/badge/macOS%20Intel-555555?style=for-the-badge&logo=apple&logoColor=white" alt="Download for macOS Intel" /></a>
@@ -35,7 +28,7 @@ and proof of which model wrote every line. It works with the models your teams a
 <a href="https://lucid-agents.com"><b>Website</b></a> ·
 <a href="https://docs.lucid-agents.com"><b>Docs</b></a> ·
 <a href="https://store.lucid-agents.com"><b>Store</b></a> ·
-<a href="https://github.com/mlcyclops/lucidagentide/releases/tag/v2.7.1"><b>Release notes</b></a> ·
+<a href="https://github.com/mlcyclops/lucidagentide/releases/tag/v2.8.1"><b>Release notes</b></a> ·
 <a href="docs/guides/README.md"><b>Guides</b></a> ·
 <a href="docs/SUPPORT.md"><b>Support</b></a>
 
@@ -105,9 +98,15 @@ Sign in with the subscriptions you already have or bring an API key. Keys stay i
 <br/><sub><b>Spend per model</b> · <b>A first view for each role</b> · <b>Your agent on your phone</b> · <b>Memory with a trust label on every fact</b></sub>
 </div>
 
-## Current prerelease: v2.7.2-beta.7
+## New in v2.8.1
 
-[Release notes and platform downloads](https://github.com/mlcyclops/lucidagentide/releases/tag/v2.7.2-beta.7). This is a beta, not the stable release; beta.7 adds thirty state worlds on sale, a Knowledge World day mode, background roasting, the Sasquatch and a picture tour, and polish updates for the forty earlier worlds to beta.6. Everything below shipped in the 2.7.2 betas since v2.7.1, and every screenshot is a capture of the real application.
+**v2.8.1 is the current stable release.** [Release notes and every download](https://github.com/mlcyclops/lucidagentide/releases/tag/v2.8.1). It brings everything from the seven 2.7.2 test builds (betas) to everyone, plus two fixes. If you already run LUCID, it updates itself; on a Mac, run `brew upgrade --cask lucidagentide`.
+
+**The short version.** LUCID can now draw pictures of how your code works, sign in with the Google AI plan you already pay for, and let you walk through everything it has learned as a small world you can explore. Installers are smaller, and seventy Agent Worlds are now in the store. Every screenshot below is a capture of the real application.
+
+**Fixed in 2.8.1:**
+- **Signed Windows builds are isolated again.** Windows installs now keep Microsoft's sandbox (MXC) switched on for every command the agent runs ([#735](https://github.com/mlcyclops/lucidagentide/issues/735)).
+- **The Meetings panel talks only to your own Meeting Hub.** On a computer shared by several people, LUCID checks the Hub belongs to you before it sends your sign-in.
 
 | What's new | Why it matters |
 | :-- | :-- |
@@ -116,7 +115,7 @@ Sign in with the subscriptions you already have or bring an API key. Keys stay i
 | **Gemini 4** Neon, Carbon and Hydrogen in the model picker | Google's newest models, priced and ready |
 | **The Knowledge World**: walk through what LUCID has learned | Review your knowledge graph, curate it and answer approval asks in one place |
 | **Your own Chrome**, safely: the agent can drive your browser through a gated relay | Signed-in web work without giving up the security gate |
-| **Smaller downloads**: every installer is now under 1 GB, 9 to 24% smaller than beta.4 | Faster installs and updates |
+| **Smaller downloads**: every installer is now under 1 GB, 9 to 24% smaller than before | Faster installs and updates |
 
 ### LUCID Sketch: diagrams with presence
 
@@ -165,14 +164,14 @@ Open **World** in the Knowledge panel and your graph becomes a grove around Luci
 <br/><sub><b>Let the agent use your Chrome; chats from Chrome's side panel pass the same security gate</b></sub>
 </div>
 
-Also in the 2.7.2 betas:
+Also in 2.8.1:
 - **Comparison Shopping** ships as a built-in skill: sourced prices and clearly labeled estimates, with no purchases or checkout. [Example report](https://lucid-agents.com/examples/comparison-shopping.html).
 - **Engineering Reports** follow your week, the **LUCID relay** shares in one click, **Plugins** opens on Premium, and **Agent Worlds** can always animate.
 - **Agent Worlds** draw your whole fleet, lanes look like Fleet panels, and your session history comes with you.
 
 ## Thirty state worlds, on sale now
 
-- **Thirty state worlds** are included in v2.7.2-beta.7 and on sale for $9.99 each in the Plugins drawer and on the website: New York, Pennsylvania, Illinois, Ohio, Georgia, North Carolina, Michigan, New Jersey, Virginia and Washington; Arizona, Tennessee, Massachusetts, Indiana, Missouri, Maryland, Colorado, Wisconsin, Minnesota and South Carolina; Alabama, Louisiana, Kentucky, Oregon, Oklahoma, Connecticut, Utah, Nevada, Iowa and Arkansas. That makes seventy worlds in total, and the forty earlier worlds get polish updates.
+- **Thirty state worlds** are included in v2.8.1 and on sale for $9.99 each in the Plugins drawer and on the website: New York, Pennsylvania, Illinois, Ohio, Georgia, North Carolina, Michigan, New Jersey, Virginia and Washington; Arizona, Tennessee, Massachusetts, Indiana, Missouri, Maryland, Colorado, Wisconsin, Minnesota and South Carolina; Alabama, Louisiana, Kentucky, Oregon, Oklahoma, Connecticut, Utah, Nevada, Iowa and Arkansas. That makes seventy worlds in total, and the forty earlier worlds get polish updates.
 
 <div align="center">
 <img src="docs/images/readme/next/world-new-york.webp" alt="New York Agent World, actual application capture" width="48%" />
@@ -266,7 +265,7 @@ Also in 2.7:
 - One preview button now works the same in the composer, Fleet lanes and Agent Worlds.
 - The Visualize view and the rail stay accurate when four or more agents run at once.
 
-**v2.7.1 is the current stable release.** [Full release notes](https://github.com/mlcyclops/lucidagentide/releases/tag/v2.7.1).
+[2.7.1 release notes](https://github.com/mlcyclops/lucidagentide/releases/tag/v2.7.1).
 
 ## New in v2.6: Lucid Agent Worlds
 

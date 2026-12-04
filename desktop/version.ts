@@ -876,4 +876,9 @@
 //            World avatar check (ADR-0736), the floating Agent x turns them off (ADR-0731), the game card's Play
 //            back in reach (ADR-0737) and python-build-standalone 20261201 with OpenSSL 3.5.10 (ADR-0730).
 //            PRERELEASE: never marked Latest; the Homebrew cask and stable installs stay on 2.7.1.
-export const APP_VERSION = "2.7.2-beta.7";
+// v2.8.1 = 2.7.2-beta.7 promoted to stable (2.7.2 and 2.8.0 skipped) plus (#742, #745): the Meetings panel finds
+//            this user's Hub through its endpoint file and sends a bearer or pairing code only after the Hub proves
+//            its per-launch key (ADR-0739); signed Windows builds copy Microsoft's MXC executors outside the
+//            signing pass, so the mxc_runtime.ts pins hold and MXC isolation is on again (#735). Quiet in What's
+//            new: a 2.7.1 install sees every 2.7.2 beta's highlights. Marked Latest; the Homebrew cask moves.
+export const APP_VERSION = "2.8.1";
