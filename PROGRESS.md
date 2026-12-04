@@ -6889,3 +6889,10 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped (2026-12-03):** `fetch-runtimes.ts` pins python-build-standalone 20261201 (CPython 3.12.16, OpenSSL 3.5.10, expat 2.9.0) for all five platforms from the vendor SHA256SUMS; `PY_OPENSSL_MIN` 3.5.10 refuses a 20261026 tree; a real Windows fetch passed.
 - **stubbed:** none; the floor check runs only for the build machine's own platform and arch.
 - **next:** Tahiti's runtimes overlay follows at its next core pin.
+## P-MEET.ENDPOINT (ADR-0739): the Meetings panel finds and proves this user's Hub
+- **shipped (2026-12-03):** `meetings_hub.ts` reads `~/.lucid-meetings/hub-endpoint.json` and requires the `/ext/hello` HMAC proof before any bearer, pairing code or write; `LUCID_SHARED_HOST=1` with no file contacts nothing; legacy 5123 kept for older Hubs on single-user machines; 59 tests pass.
+- **stubbed:** none; needs a Meeting Hub with F2 (MeetingHubaddon `feat/f2-multisession`) to see the proven path live.
+- **next:** release with the Hub's F2; Tahiti carries it as an overlay patch until it pins this core.
+- **shipped (2026-12-04):** P-MEET.ENDPOINT review fixes: preserve numeric proof ports including 80, prove the same resolved target that receives panel credentials; 61 focused endpoint/panel tests pass.
+- **stubbed:** no code stubs; PR #742 still requires review. No release, tag, deployment or live configuration changes.
+- **next:** obtain the required review; retain the shared-host release gate and Tahiti backport until its next core pin.
