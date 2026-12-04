@@ -1102,6 +1102,17 @@ pub fn recover_at_start(c: &Cluster, s: &Settings) -> Result<(Arc<Log>, bool), S
         }
         Err(e) => return Err(format!("the change log cannot be applied: {e}")),
     }
+    // A replica whose state names more than its own log holds got that state outside the mesh (a pair-mode copy of a
+    // state that once had a mesh mark). Pulling on from it would skip what changed outside every batch: bootstrap.
+    if c.role() == Role::Standby {
+        let applied = crate::meet_hub::journal::read_state(&c.dir).map(|st| crate::meet_hub::journal::applied_of(&st)).unwrap_or_default();
+        let heads = log.heads();
+        if let Some((origin, gen)) = applied.iter().find(|(o, g)| heads.get(*o).copied().unwrap_or(0) < **g) {
+            log_warn(&format!("mesh.unlogged-state origin={origin} applied={gen} logged={}; bootstrapping", heads.get(origin).copied().unwrap_or(0)));
+            log.rebase(&BTreeMap::new())?;
+            return Ok((log, true));
+        }
+    }
     Ok((log, false))
 }
 
@@ -1273,6 +1284,37 @@ mod tests {
             json!({"v": 2, "typ": "lucid-meet-relay-directory", "cluster": ID, "version": version, "issued": "2026-11-26T04:00:00Z", "expires": "2027-11-26T04:00:00Z", "nodes": nodes}),
             &test_root_key(),
         )
+    }
+
+    /// A replica whose state names a gen its own log never held (a pair-mode copy of a state that once had a mesh mark)
+    /// bootstraps at start instead of pulling on from that gen, which would skip what changed outside every batch.
+    #[test]
+    fn a_replica_whose_state_was_copied_outside_the_mesh_bootstraps_at_start() {
+        let dir = scratch("unlogged");
+        let applied: BTreeMap<String, u64> = [("a".to_string(), mlog::gen_of(10, 33))].into();
+        std::fs::write(dir.join("state.json"), json!({"v": 2, "mesh": {"applied": applied, "epoch": 10}}).to_string()).unwrap();
+        let cfg = ClusterSettings {
+            id: ID.into(),
+            node: "b".into(),
+            role: Role::Standby,
+            topology: Topology::Mesh,
+            client_cert: "/c.crt".into(),
+            client_key: "/c.key".into(),
+            witness_file: String::new(),
+            lease_s: 10,
+            promote_after_s: 15,
+            auto_promote: true,
+        };
+        let c = Cluster::open(&cfg, &dir).unwrap();
+        let (log, bootstrap) = recover_at_start(&c, &Settings::default()).unwrap();
+        assert!(bootstrap, "the copied state is not trusted");
+        assert!(log.heads().is_empty());
+        // what a bootstrap leaves: the log rebased on the installed state, which the next start trusts
+        log.rebase(&applied).unwrap();
+        drop(log);
+        let (_, bootstrap) = recover_at_start(&c, &Settings::default()).unwrap();
+        assert!(!bootstrap, "a log that holds the state's gens is trusted");
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     struct Node {
