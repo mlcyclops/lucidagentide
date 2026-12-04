@@ -3597,7 +3597,16 @@ pub fn import_into(state_dir: &Path, files: &ImportFiles, book: &mut crate::cons
         return Err("the Meet root (--relay-ca) does not read".into());
     }
     relay_tls(&cert_pem, &key_pem, &ca_pem).map_err(|e| format!("the relay certificate, key and root do not make a TLS client: {e}"))?;
-    let settings = settings_of_old(&cfg, cert_pem, ca_pem)?;
+    let mut settings = settings_of_old(&cfg, cert_pem, ca_pem)?;
+    // A re-import keeps every sign-in host already accepted (the aliases, and the base it replaces): pages sent under
+    // them keep posting. Without this a re-import after a rename would break those links.
+    if let Some(prev) = AccountSettings::from_value(&book.settings.meet_accounts) {
+        for host in prev.base_aliases.into_iter().chain(std::iter::once(prev.account_base)) {
+            if !host.is_empty() && host != settings.account_base && !settings.base_aliases.contains(&host) {
+                settings.base_aliases.push(host);
+            }
+        }
+    }
     let asc = match (&settings.testflight, &files.asc_key) {
         (Some(ids), Some(p)) => {
             let raw = std::fs::read(p).map_err(|e| format!("cannot read {}: {e}", p.display()))?;
@@ -5703,6 +5712,25 @@ https://lucidhubmeeting.emertins.com:8443/meet/signin\n";
         // settings round-trip through console.json
         let back = crate::console_settings::Settings::from_value(&book.settings.to_value()).unwrap();
         assert_eq!(back.meet_accounts, book.settings.meet_accounts);
+        // a re-import after a rename keeps every sign-in host already accepted (aliases, then the base it replaces)
+        let mut renamed = AccountSettings::from_value(&book.settings.meet_accounts).unwrap();
+        renamed.account_base = "https://meet.lucidmeetinghub.com:8443".into();
+        renamed.base_aliases = vec!["https://old.example.com:8443".into()];
+        book.settings.meet_accounts = renamed.to_value();
+        let again = ImportFiles {
+            old_state: files.old_state.clone(),
+            old_config: files.old_config.clone(),
+            relay_cert: files.relay_cert.clone(),
+            relay_key: files.relay_key.clone(),
+            relay_ca: files.relay_ca.clone(),
+            asc_key: None,
+            files_secret: files.files_secret.clone(),
+            replace: true,
+        };
+        import_into(&dir, &again, &mut book, &mut MemSink::default(), now_ms).unwrap();
+        let s = AccountSettings::from_value(&book.settings.meet_accounts).unwrap();
+        assert_eq!(s.account_base, "https://lucidhubmeeting.emertins.com:8443");
+        assert_eq!(s.base_aliases, ["https://old.example.com:8443", "https://meet.lucidmeetinghub.com:8443"]);
         // any file there, even one that does not read, is refused without --replace, before anything is sealed
         for existing in ["not json", "{}"] {
             std::fs::write(dir.join(STATE_FILE), existing).unwrap();
