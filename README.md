@@ -169,9 +169,9 @@ Also in 2.8.1:
 - **Engineering Reports** follow your week, the **LUCID relay** shares in one click, **Plugins** opens on Premium, and **Agent Worlds** can always animate.
 - **Agent Worlds** draw your whole fleet, lanes look like Fleet panels, and your session history comes with you.
 
-## Thirty state worlds, on sale now
+## Thirty new state worlds
 
-- **Thirty state worlds** are included in v2.8.1 and on sale for $9.99 each in the Plugins drawer and on the website: New York, Pennsylvania, Illinois, Ohio, Georgia, North Carolina, Michigan, New Jersey, Virginia and Washington; Arizona, Tennessee, Massachusetts, Indiana, Missouri, Maryland, Colorado, Wisconsin, Minnesota and South Carolina; Alabama, Louisiana, Kentucky, Oregon, Oklahoma, Connecticut, Utah, Nevada, Iowa and Arkansas. That makes seventy worlds in total, and the forty earlier worlds get polish updates.
+- **Thirty state worlds** work in v2.8.1 and are optional add-ons in the Plugins drawer and the [LUCID store](https://store.lucid-agents.com): New York, Pennsylvania, Illinois, Ohio, Georgia, North Carolina, Michigan, New Jersey, Virginia and Washington; Arizona, Tennessee, Massachusetts, Indiana, Missouri, Maryland, Colorado, Wisconsin, Minnesota and South Carolina; Alabama, Louisiana, Kentucky, Oregon, Oklahoma, Connecticut, Utah, Nevada, Iowa and Arkansas. That makes seventy worlds in total, and the forty earlier worlds get polish updates.
 
 <div align="center">
 <img src="docs/images/readme/next/world-new-york.webp" alt="New York Agent World, actual application capture" width="48%" />

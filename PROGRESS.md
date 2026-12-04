@@ -6900,3 +6900,7 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped (2026-12-04):** v2.8.1 = 2.7.2-beta.7 plus #742 (the Meetings panel proves it reached this user's own Meeting Hub before it sends a bearer or pairing code, ADR-0739) and #745 (signed Windows builds keep Microsoft's MXC executors byte for byte, so MXC isolation is on again, #735); 2.7.2 and 2.8.0 skipped; quiet in What's new (a 2.7.1 install sees every beta's highlights); README rewritten for v2.8.1 in plain language; lucid-agents.com names v2.8.1.
 - **stubbed:** #735's final proof is the `[sandbox]` line of a signed v2.8.1 Windows install (needs the release build).
 - **next:** confirm the signed Windows build reports MXC isolated; merge the Homebrew cask pin PR the tag opens.
+## P-RELEASE.SITES: every release updates every site; no prices on marketing pages
+- **shipped (2026-12-04):** docs/RELEASING.md (this repo, lucid-agents.com and the store, docs.lucid-agents.com, techlead187.com, then the live check), AGENTS.md and CLAUDE.md point every release at it; tools/release_sites_check.ts fetches the live pages and the GitHub Latest release and fails on a page without APP_VERSION or a marketing page showing an add-on price (failed on techlead187.com at v2.7.1 with $9.99..$99.99 before its update); README drops the state-world price; the Missouri card says Kansas City barbecue (techlead187.com's American-English gate).
+- **stubbed:** none.
+- **next:** run `bun tools/release_sites_check.ts` after every stable release's deploys.

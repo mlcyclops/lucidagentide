@@ -56,6 +56,13 @@
    Settings changes run `make demo-P-SPACING.1` (both layouts, every card).
 1. Append exactly 3 lines to PROGRESS.md: shipped / stubbed / next.
 
+**RELEASES**
+
+Cutting a stable release? Follow `docs/RELEASING.md` end to end in the same session: this repo, lucid-agents.com and
+the store, docs.lucid-agents.com, and techlead187.com all move to the new version, and `bun tools/release_sites_check.ts`
+passes against the live sites. A release whose tag built but whose websites still name the old version is not done.
+No marketing page shows an add-on price; prices live only behind **Show price** on the store's Stripe sales pages.
+
 Do not start the next increment in the same session. A half-finished second
 increment is the exact failure this whole structure exists to prevent.
 
