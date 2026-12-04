@@ -6904,3 +6904,7 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped (2026-12-04):** docs/RELEASING.md (this repo, lucid-agents.com and the store, docs.lucid-agents.com, techlead187.com, then the live check), AGENTS.md and CLAUDE.md point every release at it; tools/release_sites_check.ts fetches the live pages and the GitHub Latest release and fails on a page without APP_VERSION or a marketing page showing an add-on price (failed on techlead187.com at v2.7.1 with $9.99..$99.99 before its update); README drops the state-world price; the Missouri card says Kansas City barbecue (techlead187.com's American-English gate).
 - **stubbed:** none.
 - **next:** run `bun tools/release_sites_check.ts` after every stable release's deploys.
+## P-SKETCH.COMPACT: LUCID Sketch drawings readable at phone width
+- **shipped (2026-12-04):** `compact` layout/render option and CLI `--compact` (no 720px minimum frame, 32-unit margin); the frame takes in overhanging edge routes and label pills; lucid-sketch skill documents the flag and the single-column phone spec rule (ADR-0740).
+- **stubbed:** none.
+- **next:** lucid-agents.com learn.html ships its sketches with compact phone drawings (add-on ADR-A185).

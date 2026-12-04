@@ -201,6 +201,32 @@ describe("layoutSpec", () => {
     expect(layoutSpec(labeled, { direction: "LR" }).contentW).toBeGreaterThan(layoutSpec(plain, { direction: "LR" }).contentW);
   });
 
+  test("compact drops the desktop minimum frame, so a phone-width chain keeps its labels near full size", () => {
+    const spec = normalizeSpec({ nodes: [{ id: "a" }, { id: "b" }, { id: "c" }], edges: [["a", "b"], ["b", "c"], { from: "c", to: "a", style: "dashed", label: "trust-labeled replies loop back" }] }).spec;
+    const desk = layoutSpec(spec, { direction: "TB" });
+    const phone = layoutSpec(spec, { direction: "TB", compact: true });
+    expect(desk.width).toBeGreaterThanOrEqual(720);
+    expect(phone.width).toBeLessThan(desk.width);
+    expect(phone.width).toBeLessThan(500);
+    // Still a frame around everything: every node, and the feedback arc, inside the canvas.
+    for (const n of phone.nodes) {
+      expect(phone.ox + n.x).toBeGreaterThan(0);
+      expect(phone.ox + n.x + n.w).toBeLessThan(phone.width);
+      expect(phone.oy + n.y + n.h).toBeLessThan(phone.height);
+    }
+    for (const e of phone.edges) {
+      for (const c of e.path) for (const pt of [c.a, c.b, c.c, c.d]) {
+        expect(phone.ox + pt.x).toBeGreaterThanOrEqual(0);
+        expect(phone.ox + pt.x).toBeLessThanOrEqual(phone.width);
+      }
+      // The feedback arc's label pill sits on its bow, outside the node box: still inside the frame.
+      if (e.label) {
+        expect(phone.ox + e.mid.x - e.label.w / 2).toBeGreaterThanOrEqual(0);
+        expect(phone.ox + e.mid.x + e.label.w / 2).toBeLessThanOrEqual(phone.width);
+      }
+    }
+  });
+
   test("empty and single-node specs lay out without throwing", () => {
     expect(layoutSpec(normalizeSpec({}).spec).nodes).toEqual([]);
     const one = layoutSpec(normalizeSpec({ nodes: [{ id: "solo" }] }).spec);

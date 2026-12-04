@@ -47,6 +47,7 @@ It writes `<topic>.html` (all diagrams on one page), `<topic>.svg` and `<topic>.
 | `--format html,svg,excalidraw` | Which files to write (default: all three). |
 | `--theme light\|dark\|auto` | Color theme (default: auto, follows the viewer; the page has a toggle). |
 | `--static` | No draw-in animation and no flow particles (use for print or a quiet page). |
+| `--compact` | SVG only: no minimum frame, tight margin. For a drawing embedded in a phone-width column. |
 | `--font hand\|clean` | Handwriting font stack, or clean type for dense diagrams. |
 
 The repo-level equivalent is `bun tools/sketch/cli.ts <spec.json> ...` from the repo root; the skill script just forwards to it.
@@ -62,6 +63,7 @@ The repo-level equivalent is `bun tools/sketch/cli.ts <spec.json> ...` from the 
 - Use `fill: "hachure"` on at most 1 or 2 hero nodes (the thing the diagram is about). Leave direction on `auto` unless the user wants a top-down flow.
 - Do not draw every file or every function. Pick what a new teammate needs to hold in their head.
 - Prefer the document form with 2 to 4 diagrams (context, containers, a key flow) over one crowded diagram. Give each a `heading` and a one or two sentence `description`.
+- Embedding in a web page phones read: a fan-out of 3 or more side by side shrinks below readable at phone width. Write a second, single-column spec (4 to 6 nodes in a top-down chain; fold the siblings into one node whose subtitle names them), render it with `--compact`, and swap it in with a CSS media query.
 
 ## Output etiquette
 - Keep specs and outputs in the workspace under `sketch/`; commit them only if the user asks.

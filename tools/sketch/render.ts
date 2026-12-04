@@ -27,6 +27,8 @@ export interface RenderOptions {
   showTitle?: boolean;
   /** Prefix for element ids, unique per diagram when several SVGs share one page. */
   idPrefix?: string;
+  /** No minimum frame and a tight margin, for a narrow column such as a phone (layout.ts LayoutOptions.compact). */
+  compact?: boolean;
   /** For inline use in an HTML page: leaves out the xmlns attribute (serialization adds it back on download). */
   embed?: boolean;
 }
@@ -224,7 +226,7 @@ export function renderSvg(spec: SketchSpec, opts: RenderOptions = {}): string {
   const live = opts.static !== true;
   const pre = sanitizeId(opts.idPrefix, "sk");
   const showTitle = opts.showTitle !== false;
-  const L = layoutSpec(spec, { font, direction: opts.direction, header: showTitle });
+  const L = layoutSpec(spec, { font, direction: opts.direction, header: showTitle, compact: opts.compact });
   const nodeColor = new Map(spec.nodes.map((n) => [n.id, n.color] as const));
   const label = showTitle && spec.title ? spec.title : "Diagram";
 

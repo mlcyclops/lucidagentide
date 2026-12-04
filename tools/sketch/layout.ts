@@ -21,6 +21,9 @@ export interface LayoutOptions {
   direction?: Direction;
   /** Reserve room for the title and subtitle (default true when the spec has a title). */
   header?: boolean;
+  /** For a narrow column (a phone): no minimum frame and a tight margin, so a top-down chain keeps its labels
+   *  near full size instead of being padded out to the desktop minimum and scaled down. */
+  compact?: boolean;
 }
 
 export const FRAME_RATIO = 1.6;
@@ -28,6 +31,8 @@ const LR_BIAS = 0.1;
 export const MARGIN = 56;
 const MIN_W = 720;
 const MIN_H = 360;
+/** The compact margin still clears a feedback arc's bow (BOW) and an edge label pill. */
+const COMPACT_MARGIN = 32;
 
 export const TITLE_PX = 17;
 export const SUB_PX = 12.5;
@@ -1084,17 +1089,35 @@ export function layoutSpec(spec: SketchSpec, opts: LayoutOptions = {}): Layout {
 
   const contentW = plan.w;
   const contentH = plan.h;
-  const innerW = Math.max(contentW, legendW);
-  const width = Math.max(MIN_W, Math.ceil(Math.max(innerW, headW) + 2 * MARGIN));
-  const legendH = legendItems.length ? 62 : 0;
-  let height = MARGIN + headH + contentH + legendH + MARGIN;
-  let extra = 0;
-  if (height < MIN_H) {
-    extra = (MIN_H - height) / 2;
-    height = MIN_H;
+  // A feedback arc and the label pill on it can bow past the node box; the frame takes them in (a compact frame
+  // has no slack to hide the overhang).
+  let minX = 0, maxX = contentW, minY = 0, maxY = contentH;
+  for (const e of edges) {
+    for (const c of e.path) {
+      for (const p of [c.a, c.b, c.c, c.d]) {
+        minX = Math.min(minX, p.x); maxX = Math.max(maxX, p.x); minY = Math.min(minY, p.y); maxY = Math.max(maxY, p.y);
+      }
+    }
+    if (e.label) {
+      minX = Math.min(minX, e.mid.x - e.label.w / 2); maxX = Math.max(maxX, e.mid.x + e.label.w / 2);
+      minY = Math.min(minY, e.mid.y - e.label.h / 2); maxY = Math.max(maxY, e.mid.y + e.label.h / 2);
+    }
   }
-  const ox = (width - contentW) / 2;
-  const oy = MARGIN + headH + extra;
+  const spanW = maxX - minX;
+  const spanH = maxY - minY;
+  const innerW = Math.max(spanW, legendW);
+  const margin = opts.compact ? COMPACT_MARGIN : MARGIN;
+  const minH = opts.compact ? 0 : MIN_H;
+  const width = Math.max(opts.compact ? 0 : MIN_W, Math.ceil(Math.max(innerW, headW) + 2 * margin));
+  const legendH = legendItems.length ? 62 : 0;
+  let height = margin + headH + spanH + legendH + margin;
+  let extra = 0;
+  if (height < minH) {
+    extra = (minH - height) / 2;
+    height = minH;
+  }
+  const ox = (width - spanW) / 2 - minX;
+  const oy = margin + headH + extra - minY;
   const legendStart = (width - legendW) / 2;
   const maxOrder = edges.reduce((mx, e) => Math.max(mx, e.order), 0);
 
@@ -1106,10 +1129,10 @@ export function layoutSpec(spec: SketchSpec, opts: LayoutOptions = {}): Layout {
     oy,
     contentW,
     contentH,
-    title: header ? { x: MARGIN, y: MARGIN + 26 } : null,
-    subtitle: header && spec.subtitle ? { x: MARGIN, y: MARGIN + 52 } : null,
+    title: header ? { x: margin, y: margin + 26 } : null,
+    subtitle: header && spec.subtitle ? { x: margin, y: margin + 52 } : null,
     legend: legendItems.length
-      ? { y: oy + contentH + 44, items: legendItems.map((it) => ({ ...it, x: it.x + legendStart })) }
+      ? { y: oy + maxY + 44, items: legendItems.map((it) => ({ ...it, x: it.x + legendStart })) }
       : null,
     nodes,
     edges,
