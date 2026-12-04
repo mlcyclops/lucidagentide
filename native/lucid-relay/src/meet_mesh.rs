@@ -50,6 +50,12 @@ const PRUNE_EVERY: Duration = Duration::from_secs(600);
 const FILE_MAX: u64 = 5 << 30;
 const BOOTSTRAP_DIR: &str = "mesh/bootstrap";
 const OVER_WORDS: &str = "This relay is refused from the mesh: the Meeting Hub license covers fewer relays.";
+
+/// A 403 is the relay book's refusal only with its code: a node not (yet, or no longer) in mesh mode answers a relay
+/// certificate 403 on every route, and that must not stop this replica for good (live test 2026-12-04).
+fn over_license(answer: &Value) -> bool {
+    answer.get("code").and_then(Value::as_str) == Some("over-license")
+}
 const SET_FOLDERS: [&str; 3] = ["files", "emoji", "photos"];
 
 fn now_ms() -> i64 {
@@ -561,7 +567,7 @@ impl Mesh {
         match status {
             200 => {}
             410 => return Err(PullErr::Snapshot(format!("the relay {node} no longer holds the changes of {origin} after {have}"))),
-            403 => {
+            403 if over_license(&v) => {
                 self.view.lock().refused = true;
                 return Err(PullErr::Refused);
             }
@@ -751,13 +757,15 @@ impl Mesh {
         let got = peer.get("/v1/mesh/status", &[], PROBE_TIMEOUT);
         let (status, v) = got.ok()?;
         self.heard(&n.id);
-        if status == 403 {
+        if status == 403 && over_license(&v) {
             self.view.lock().refused = true;
             return None;
         }
         if status != 200 || v.get("node").and_then(Value::as_str) != Some(n.id.as_str()) || v.get("cluster").and_then(Value::as_str) != Some(self.id.as_str()) {
             return None;
         }
+        // every node holds the replicated relay book: a node that answers does not refuse this one (any more)
+        self.view.lock().refused = false;
         let now = self.now();
         let own_epoch = self.cluster.upgrade().map_or(0, |c| c.epoch());
         // A fenced coordinator still leads its term: it fenced for want of acknowledgments (6.3) and unfences only when
@@ -1456,6 +1464,24 @@ mod tests {
         assert_eq!(w.n("a").m.unacked_age(), None);
         // handover_acked follows the same acknowledgments
         assert!(w.n("a").m.handover_acked("b") && !w.n("a").m.handover_acked("c"));
+    }
+
+    /// Live test 2026-12-04: a 403 from a node that was briefly back in pair mode (a relay certificate is refused on
+    /// every route there) stopped a replica for good. Only the coded refusal counts, and an answering node clears it.
+    #[test]
+    fn a_403_without_the_refusal_code_does_not_stop_a_replica() {
+        assert!(over_license(&json!({"ok": false, "code": "over-license"})));
+        assert!(!over_license(&json!({"error": "a relay certificate is accepted on no route of the main port"})));
+        let w = World::new(&[("a", Role::Active), ("b", Role::Standby)]);
+        let mark = w.commit("a", vec![set("ann", 1)]);
+        let b = &w.n("b").m;
+        b.fresh.store(false, Ordering::SeqCst);
+        b.view.lock().refused = true;
+        assert_eq!(b.pull_once(0).unwrap_err(), OVER_WORDS);
+        b.probe_round(true);
+        assert!(!b.refused_here(), "the coordinator answered: nothing refuses b");
+        assert_eq!(b.pull_once(0).unwrap(), 1);
+        assert_eq!(b.applied()["a"], mark.gen);
     }
 
     #[test]
