@@ -29385,3 +29385,13 @@ Tests: `kgw_tour_model.test.ts` 20 pass.
 **Proof.** `bun test desktop/meetings_hub.test.ts desktop/renderer/meetings_panel.test.ts`: 59 pass, including a proven Hub on the endpoint port getting the bearer, a listener without the key getting no bearer, code or write, and a shared host with no endpoint file contacting nothing. `typecheck:desktop` clean; `typecheck:desktop-server` only the earlier `kgw_url_fetch.ts` error.
 
 **Consequences.** A Hub that writes the endpoint file is always proven, on any host. An older Hub still works on a single-user machine through 5123. The add-on's Tahiti overlay carries this change until Tahiti pins a core that has it. Relates to P-MEET.1.
+
+## ADR-0740: P-SKETCH.COMPACT, a compact LUCID Sketch frame for drawings embedded at phone width (2026-12-04)
+
+**Context.** lucid-agents.com/learn.html now draws its diagrams with LUCID Sketch (add-on ADR-A185). Every layout was padded to a 720 by 360 desktop frame with a 56-unit margin, so a top-down chain three nodes wide still rendered 720 units wide and shrank to 0.43x in a 312px phone column: titles near 7px, subtitles near 5px. A feedback arc's label pill could also sit past the node box, hidden only by that wide margin.
+
+**Decision.** `LayoutOptions.compact` (and `renderSvg({ compact })`, CLI `--compact`, SVG only) drops the minimum frame and uses a 32-unit margin. The frame now always takes in edge routes and label pills that bow past the node box, in both modes, so the tighter margin never clips them. The lucid-sketch skill documents the flag and a design rule: a page phones read gets a second single-column spec rendered compact and swapped in by a media query.
+
+**Proof.** `bun test tools/sketch`: 63 pass, including a compact chain with a labeled feedback arc that stays inside its frame (fails against the margin change alone). On learn.html at 390px every diagram's node titles render at 12px or more and subtitles near 9 to 13px, up from 3 to 5px.
+
+**Consequences.** Default output is unchanged except when an edge or pill overhangs the node box, which now widens the frame instead of riding in the margin. Relates to ADR-0727.

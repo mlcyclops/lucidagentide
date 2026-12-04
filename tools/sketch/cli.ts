@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 // tools/sketch/cli.ts - `bun tools/sketch/cli.ts <file.json> [--out <dir>] [--format html,svg,excalidraw]
-// [--theme light|dark|auto] [--static] [--font hand|clean]`. The file is one diagram spec or
+// [--theme light|dark|auto] [--static] [--compact] [--font hand|clean]`. The file is one diagram spec or
 // `{ title, subtitle?, diagrams: [{ id, heading, description, spec }] }`. Prints the path of every file written.
 
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -24,6 +24,7 @@ export const USAGE = [
   "  --format html,svg,excalidraw   what to write (default: all three)",
   "  --theme light|dark|auto        color theme (default: auto, follows the viewer)",
   "  --static                       no draw-in animation and no flow particles",
+  "  --compact                      SVG only: no minimum frame, tight margin (for embedding in a narrow column)",
   "  --font hand|clean              handwriting or clean type (default: hand)",
   "",
   "The file is one diagram spec or { title, subtitle?, diagrams: [{ id, heading, description, spec }] }.",
@@ -31,10 +32,10 @@ export const USAGE = [
 
 export interface CliIo { out: (line: string) => void; err: (line: string) => void }
 
-interface Args { file: string; out: string | null; formats: Format[]; theme: Theme; static: boolean; font: FontMode }
+interface Args { file: string; out: string | null; formats: Format[]; theme: Theme; static: boolean; compact: boolean; font: FontMode }
 
 function parseArgs(argv: readonly string[]): Args | { help: true } | { error: string } {
-  const args: Args = { file: "", out: null, formats: [...FORMATS], theme: "auto", static: false, font: "hand" };
+  const args: Args = { file: "", out: null, formats: [...FORMATS], theme: "auto", static: false, compact: false, font: "hand" };
   for (let i = 0; i < argv.length; i++) {
     const raw = argv[i]!;
     if (raw === "--help" || raw === "-h") return { help: true };
@@ -45,6 +46,10 @@ function parseArgs(argv: readonly string[]): Args | { help: true } | { error: st
     }
     if (raw === "--static") {
       args.static = true;
+      continue;
+    }
+    if (raw === "--compact") {
+      args.compact = true;
       continue;
     }
     const eq = raw.indexOf("=");
@@ -117,7 +122,7 @@ export function runCli(argv: readonly string[], io: CliIo = { out: (l) => consol
         for (const d of doc.diagrams) {
           const stem = single ? base : `${base}.${d.id}`;
           if (format === "svg") {
-            const svg = renderSvg(d.spec, { theme: parsed.theme, static: parsed.static, font: parsed.font, idPrefix: d.id });
+            const svg = renderSvg(d.spec, { theme: parsed.theme, static: parsed.static, compact: parsed.compact, font: parsed.font, idPrefix: d.id });
             emit(`${stem}.svg`, `<?xml version="1.0" encoding="UTF-8"?>\n${svg}\n`);
           } else {
             const scene = toExcalidraw(d.spec, { font: parsed.font, theme: parsed.theme });
