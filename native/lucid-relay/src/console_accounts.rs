@@ -253,6 +253,9 @@ pub struct AccountSettings {
     pub auto_approve: Vec<String>,
     pub testflight: Option<TestFlightIds>,
     pub files_base: String,
+    /// Earlier values of `account_base` whose sign-in pages still post here (links already sent name them), accepted
+    /// as an origin beside `account_base` while a rename settles; everything shown names `account_base` alone.
+    pub base_aliases: Vec<String>,
 }
 
 impl AccountSettings {
@@ -271,6 +274,7 @@ impl AccountSettings {
             "autoApprove": self.auto_approve,
             "testflight": self.testflight.as_ref().map(|t| json!({ "keyId": t.key_id, "issuerId": t.issuer_id, "groupId": t.group_id })),
             "filesBase": self.files_base,
+            "baseAliases": self.base_aliases,
         })
     }
 
@@ -297,6 +301,11 @@ impl AccountSettings {
             auto_approve,
             testflight,
             files_base: s("filesBase")?,
+            // optional: books written before the rename have none
+            base_aliases: match o.get("baseAliases") {
+                None | Some(Value::Null) => Vec::new(),
+                Some(v) => v.as_array()?.iter().map(|x| x.as_str().and_then(|t| check_account_base(t).ok())).collect::<Option<Vec<_>>>()?,
+            },
         })
     }
 
@@ -2112,7 +2121,7 @@ impl Accounts {
     }
 
     fn public_post(self: &Arc<Self>, path: &str, r: &PublicRequest) -> ConsoleReply {
-        if r.origin.is_some_and(|o| o != self.base()) {
+        if r.origin.is_some_and(|o| o != self.base() && !self.settings.as_ref().is_some_and(|s| s.base_aliases.iter().any(|a| a == o))) {
             return closing(public_error(&refuse(403, "Refused: this request did not come from the Lucid Meet sign-in page.")));
         }
         let address = self.account_source(r.peer, r.forwarded);
@@ -3529,6 +3538,7 @@ pub fn settings_of_old(cfg: &Obj, cert_pem: String, ca_pem: String) -> Result<Ac
         auto_approve: people,
         testflight,
         files_base,
+        base_aliases: Vec::new(),
     };
     // Password sign-in and auto approval talk to the relay; invites also name it. No lab fallback: say what is missing.
     if s.enabled() || !s.auto_approve.is_empty() {
@@ -4001,6 +4011,7 @@ mod tests {
             auto_approve: vec!["enrique.mertins+appreview@gmail.com".into()],
             testflight: None,
             files_base: "https://lucidhubmeeting.emertins.com:8443".into(),
+            base_aliases: Vec::new(),
         }
     }
 
@@ -4707,6 +4718,26 @@ https://lucidhubmeeting.emertins.com:8443/meet/signin\n";
         // with password sign-in off the pages are not served, and neither is their brand
         let off = world_with("acct-brand-off", true, false);
         assert_eq!(call(&off.a, "GET", "/meet/api/brand", None, b"").unwrap().status, 404);
+    }
+
+    #[test]
+    fn a_renamed_sign_in_host_still_accepts_the_old_origin() {
+        let w = world("acct-alias");
+        let old = "https://lucidhubmeeting.emertins.com:8443";
+        let renamed = || AccountSettings { account_base: "https://meet.lucidmeetinghub.com:8443".into(), base_aliases: vec![old.into()], ..settings("") };
+        let a = Arc::new(Accounts::new(&w.dir, Parts { settings: Some(renamed()), ..Parts::default() }, w.host.clone(), Arc::new(crate::meet_json::now), None));
+        let origin_refusal = "Refused: this request did not come from the Lucid Meet sign-in page.";
+        for origin in [old, "https://meet.lucidmeetinghub.com:8443"] {
+            let r = call(&a, "POST", "/meet/api/join/info", Some(origin), br#"{"token": "x"}"#).unwrap();
+            assert_ne!(answer(&r)["error"].as_str(), Some(origin_refusal), "{origin}");
+        }
+        let evil = call(&a, "POST", "/meet/api/join/info", Some("https://evil.example"), b"{}").unwrap();
+        assert_eq!((evil.status, answer(&evil)["error"].as_str()), (403, Some(origin_refusal)));
+        // the book keeps the aliases, and one written before the rename reads with none
+        let mut v = renamed().to_value();
+        assert_eq!(AccountSettings::from_value(&v).unwrap().base_aliases, vec![old.to_string()]);
+        v.as_object_mut().unwrap().remove("baseAliases");
+        assert!(AccountSettings::from_value(&v).unwrap().base_aliases.is_empty());
     }
 
     #[test]
