@@ -60,7 +60,8 @@
 
 Cutting a stable release? Follow `docs/RELEASING.md` end to end in the same session: this repo, lucid-agents.com and
 the store, docs.lucid-agents.com, and techlead187.com all move to the new version, and `bun tools/release_sites_check.ts`
-passes against the live sites. A release whose tag built but whose websites still name the old version is not done.
+passes against the live sites. Lucid Tahiti is repinned to the new core and a new Intune package is built (step 5; also after any
+significant security fix, without asking first). A release whose tag built but whose websites still name the old version is not done.
 No marketing page shows an add-on price; prices live only behind **Show price** on the store's Stripe sales pages.
 
 Do not start the next increment in the same session. A half-finished second

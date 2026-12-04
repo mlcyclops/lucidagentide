@@ -59,7 +59,30 @@ Rules in that repo's AGENTS.md (invariant 12, ADR-0040).
 - `LUCID_STORE_DIR=<worktree of lucidagentIDEaddon main> node scripts/sync-plugins.mjs` to refresh the plugin drawer.
 - `bash scripts/check-style.sh` must pass. A merge to `main` deploys.
 
-## 5. Prove it on the live sites
+## 5. Lucid Tahiti and its Intune package (TechLead187/lucidagentIDEaddon)
+
+Standing owner decision: on every full new version, and after any significant security fix, repin Tahiti and build a
+new Intune package in the same session. Do not ask first; the answer is yes.
+
+1. In a worktree off `origin/main`: set `distro/tahiti/core.lock` to the new tag and `git rev-parse <tag>^{commit}`,
+   then `bun distro/src/cli.ts fetch|check|prepare tahiti <dir>` (`distro/README.md`, "Bump core"). Re-base any
+   patch that no longer applies (apply the earlier ones, fix the rejected hunk, regenerate that patch with
+   `git diff --cached`); delete a backport seam once core carries it.
+2. In the prepared tree: `bun install`, `cd desktop && bun install`, `bun test distro/ build_flavor.test.ts
+   build/electron-builder.creator.test.ts build/release_identity.test.ts`, `bun ../tools/typecheck.ts -p
+   tsconfig.json`. In the add-on: `cd distro && bun run test && bun run typecheck`.
+3. Name the release `tahiti-v<x.y.z>-<n>` in `docs/tahiti/deployment-manifest.json`,
+   `iac/compliance-island/Install-LucidTahiti.ps1` and `iac/compliance-island/managed-installers.psd1`; ADR and
+   PROGRESS entry. PR, green `distro-drift`, merge.
+4. Tag `tahiti-v<x.y.z>-<n>` on the merge commit and push it as mlcyclops: `build-tahiti.yml` signs and publishes
+   the GitHub Release.
+5. Build the Intune Win32 package from that release:
+   `pwsh -File iac/intune/win32/Build-LucidIntunePackage.ps1 -Tag tahiti-v<x.y.z>-<n> -IntuneWinAppUtil
+   "$env:LOCALAPPDATA\LucidIntune\tools\IntuneWinAppUtil.exe"`, then attach `LucidTahiti-Setup.intunewin`,
+   `Detect-LucidTahiti.ps1` and `app-definition.json` to the Tahiti GitHub Release so the owner pulls them from the
+   Tahiti environment and publishes with `Publish-LucidIntunePackage.ps1`.
+
+## 6. Prove it on the live sites
 
 ```bash
 bun tools/release_sites_check.ts
