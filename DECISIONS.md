@@ -29375,3 +29375,13 @@ Tests: `kgw_tour_model.test.ts` 20 pass.
 **Proof.** `make demo-P-RUNTIME-PY.2`: `python_floor.test.ts` (6, including the 20261026 tree refused for OpenSSL 3.5.9), then a real Windows fetch: the cached 20261026 tree was refetched, sha256 verified, and the bundled interpreter reported CPython 3.12.16, OpenSSL 3.5.10 (1 Dec 2026), expat 2.9.0.
 
 **Consequences.** The add-on's Tahiti overlay (`0010-runtimes.patch`, add-on ADR-A102) is dropped or moved to the same tag when Tahiti next pins core. The check still runs only for the build machine's own platform and arch. Relates to ADR-0225, ADR-0547, ADR-0548.
+
+## ADR-0739: P-MEET.ENDPOINT, the Meetings panel finds this user's Hub through its endpoint file and makes it prove itself (2026-12-03)
+
+**Context.** On a Windows multi-session host (Azure Virtual Desktop pooled hosts, the Tahiti deployment) every signed-in user shares 127.0.0.1. The Meetings panel sent its pairing bearer, and the 6-digit pairing code, to whatever listened on 127.0.0.1:5123, which there can be another user's Hub or any process another user started. Meeting Hub F2 (MeetingHubaddon `feat/f2-multisession`) moves each Hub to its own port on such hosts and writes `~/.lucid-meetings/hub-endpoint.json` (`v`, `port`, `pid`, a per-launch `key`) in the user's profile, with a public `GET /ext/hello?nonce=` answering HMAC-SHA256(key, `lucid-hub-hello|<port>|<nonce>`).
+
+**Decision.** `desktop/meetings_hub.ts` resolves the Hub per call: `LUCID_MEETING_HUB_URL` when set (unchanged validation); else the endpoint file's port, and the listener must answer `/ext/hello` with the right proof (constant-time compare, fresh nonce) before any bearer, pairing code or todo write is sent; else, when `LUCID_SHARED_HOST=1` (set by managed builds on multi-session hosts, add-on ADR-A181), no Hub and nothing contacted; else the legacy 127.0.0.1:5123 unproven, for Hubs older than the endpoint file. `LUCID_MEETING_HUB_ENDPOINT` moves the file (a relocated profile, tests). `hubOrigin()` is replaced by `resolveHub()`.
+
+**Proof.** `bun test desktop/meetings_hub.test.ts desktop/renderer/meetings_panel.test.ts`: 59 pass, including a proven Hub on the endpoint port getting the bearer, a listener without the key getting no bearer, code or write, and a shared host with no endpoint file contacting nothing. `typecheck:desktop` clean; `typecheck:desktop-server` only the earlier `kgw_url_fetch.ts` error.
+
+**Consequences.** A Hub that writes the endpoint file is always proven, on any host. An older Hub still works on a single-user machine through 5123. The add-on's Tahiti overlay carries this change until Tahiti pins a core that has it. Relates to P-MEET.1.

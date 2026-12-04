@@ -15,9 +15,13 @@
 
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
 import type { Server } from "bun";
+import { createHmac } from "node:crypto";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
-  claimPairing, hubOrigin, markTodo, meetingDetail, meetingsView, meetingHubPaired, probeHub, HUB_URL_REFUSED,
-  normalizeMeetingDetail, normalizeMeetingsPage, normalizeTodos, normalizeUpcoming, setMeetingHubToken,
+  claimPairing, markTodo, meetingDetail, meetingsView, meetingHubPaired, probeHub, resolveHub, HUB_NOT_FOUND, HUB_URL_REFUSED,
+  normalizeMeetingDetail, normalizeMeetingsPage, normalizeTodos, normalizeUpcoming, parseHubEndpoint, setMeetingHubToken,
 } from "./meetings_hub.ts";
 
 const ROW = {
@@ -38,11 +42,16 @@ const hub = {
   seenAuth: [] as string[],
   claimAuth: null as string | null,
   marked: null as { id: string; done: boolean } | null,
+  helloKey: "f".repeat(64),
+  claimed: false,
 };
 
 let server: Server;
 let hubUrl = ""; // the fake Hub's origin: an ephemeral port, never the default 5123
 const priorUrl = process.env.LUCID_MEETING_HUB_URL;
+const priorEndpoint = process.env.LUCID_MEETING_HUB_ENDPOINT;
+let endpointDir = "";
+let endpointFile = "";
 
 beforeAll(() => {
   server = Bun.serve({
@@ -53,7 +62,13 @@ beforeAll(() => {
       const auth = req.headers.get("authorization");
       hub.hits++;
       if (req.method === "HEAD" && p === "/") return new Response(null, { status: 501 }); // the real Hub has no do_HEAD
+      if (p === "/ext/hello") {
+        // F2: the proof a Hub gives for the key in its endpoint file; `helloKey` is the key this fake holds.
+        const nonce = url.searchParams.get("nonce") ?? "";
+        return Response.json({ v: 1, proof: createHmac("sha256", hub.helloKey).update(`lucid-hub-hello|${server.port}|${nonce}`).digest("hex") });
+      }
       if (p === "/ext/pair/claim") {
+        hub.claimed = true;
         hub.claimAuth = auth;
         return Response.json({ token: "hub-bearer-token", token_id: "abcd1234" });
       }
@@ -90,19 +105,28 @@ beforeAll(() => {
   });
   hubUrl = `http://127.0.0.1:${server.port}`;
   process.env.LUCID_MEETING_HUB_URL = hubUrl;
+  // Never the real ~/.lucid-meetings/hub-endpoint.json of a Hub running on the test machine.
+  endpointDir = mkdtempSync(join(tmpdir(), "meetings-hub-endpoint-"));
+  endpointFile = join(endpointDir, "hub-endpoint.json");
+  process.env.LUCID_MEETING_HUB_ENDPOINT = endpointFile;
 });
 
 afterAll(() => {
   server.stop(true);
   if (priorUrl === undefined) delete process.env.LUCID_MEETING_HUB_URL;
   else process.env.LUCID_MEETING_HUB_URL = priorUrl;
+  if (priorEndpoint === undefined) delete process.env.LUCID_MEETING_HUB_ENDPOINT;
+  else process.env.LUCID_MEETING_HUB_ENDPOINT = priorEndpoint;
+  rmSync(endpointDir, { recursive: true, force: true });
 });
 
 afterEach(() => {
   setMeetingHubToken("");
   process.env.LUCID_MEETING_HUB_URL = hubUrl;
+  delete process.env.LUCID_SHARED_HOST;
+  rmSync(endpointFile, { force: true });
   hub.locked = false; hub.revoked = false; hub.todosFail = false; hub.hits = 0;
-  hub.seenAuth = []; hub.claimAuth = null; hub.marked = null;
+  hub.seenAuth = []; hub.claimAuth = null; hub.marked = null; hub.helloKey = "f".repeat(64); hub.claimed = false;
 });
 
 describe("normalizers - the Hub ships on its own cadence, so every field is re-typed", () => {
@@ -143,7 +167,7 @@ describe("probe - dormancy is a normal state, detected fast", () => {
   test("a closed port reports not-installed inside the probe budget", async () => {
     const prior = process.env.LUCID_MEETING_HUB_URL;
     process.env.LUCID_MEETING_HUB_URL = "http://127.0.0.1:1";
-    expect(hubOrigin()).toBe("http://127.0.0.1:1");
+    expect(resolveHub()).toEqual({ origin: "http://127.0.0.1:1", key: null });
     const t0 = Date.now();
     expect(await probeHub()).toBe(false);
     expect(Date.now() - t0).toBeLessThan(1500);
@@ -154,7 +178,7 @@ describe("probe - dormancy is a normal state, detected fast", () => {
 describe("origin - the bearer only ever travels to an explicit loopback host", () => {
   test("unset means the default Hub; http on 127.0.0.1, localhost or [::1] is accepted on any port", () => {
     delete process.env.LUCID_MEETING_HUB_URL;
-    expect(hubOrigin()).toBe("http://127.0.0.1:5123");
+    expect(resolveHub()).toEqual({ origin: "http://127.0.0.1:5123", key: null });
     for (const [raw, origin] of [
       ["http://127.0.0.1:6123", "http://127.0.0.1:6123"],
       ["http://localhost:6123/", "http://localhost:6123"],
@@ -162,7 +186,7 @@ describe("origin - the bearer only ever travels to an explicit loopback host", (
       ["http://127.0.0.1", "http://127.0.0.1"],
     ] as const) {
       process.env.LUCID_MEETING_HUB_URL = raw;
-      expect(hubOrigin()).toBe(origin);
+      expect(resolveHub()).toEqual({ origin, key: null });
     }
   });
   test("any other scheme, host, credentials or path is refused outright, with no fallback", () => {
@@ -172,7 +196,7 @@ describe("origin - the bearer only ever travels to an explicit loopback host", (
       "file:///C:/hub", "not a url",
     ]) {
       process.env.LUCID_MEETING_HUB_URL = raw;
-      expect(hubOrigin()).toBeNull();
+      expect(resolveHub()).toBe("refused");
     }
   });
   test("a refused origin is contacted by NOTHING: no probe, no read, no write, no pairing claim", async () => {
@@ -186,6 +210,57 @@ describe("origin - the bearer only ever travels to an explicit loopback host", (
     expect(await markTodo(TODO.id, true)).toMatchObject({ ok: false, error: HUB_URL_REFUSED });
     expect(await meetingDetail(ROW.filename)).toMatchObject({ ok: false, error: HUB_URL_REFUSED });
     expect(await claimPairing("123456")).toMatchObject({ ok: false, error: HUB_URL_REFUSED });
+    expect(hub.hits).toBe(0);
+  });
+});
+
+describe("F2: this user's Hub, found through its endpoint file and proven before anything secret is sent", () => {
+  const KEY = "a1".repeat(32);
+  const writeEndpoint = (port: number, key = KEY): void => {
+    writeFileSync(endpointFile, JSON.stringify({ v: 1, port, pid: 4242, key, started: "2026-12-03T21:00:00Z" }));
+  };
+
+  test("the endpoint file names the port and key; anything malformed is no file", () => {
+    expect(parseHubEndpoint(JSON.stringify({ v: 1, port: 50123, pid: 1, key: KEY }))).toEqual({ port: 50123, key: KEY });
+    for (const bad of ["not json", "null", JSON.stringify({ v: 2, port: 50123, key: KEY }), JSON.stringify({ v: 1, port: 0, key: KEY }),
+      JSON.stringify({ v: 1, port: 70000, key: KEY }), JSON.stringify({ v: 1, port: 50123, key: "short" }), JSON.stringify({ v: 1, port: "50123", key: KEY })]) {
+      expect(parseHubEndpoint(bad)).toBeNull();
+    }
+  });
+
+  test("a Hub that proves the key gets the bearer, on the port its file names", async () => {
+    delete process.env.LUCID_MEETING_HUB_URL;
+    hub.helloKey = KEY;
+    writeEndpoint(server.port!);
+    expect(resolveHub()).toEqual({ origin: hubUrl, key: KEY });
+    setMeetingHubToken("hub-bearer-token");
+    const v = await meetingsView();
+    expect(v).toMatchObject({ installed: true, paired: true, total: 1 });
+    expect(hub.seenAuth).toContain("/ext/meetings:Bearer hub-bearer-token");
+  });
+
+  test("a listener without the key (another user's process on the port) gets no bearer and no pairing code", async () => {
+    delete process.env.LUCID_MEETING_HUB_URL;
+    writeEndpoint(server.port!); // the fake holds a different key: the proof fails
+    setMeetingHubToken("hub-bearer-token");
+    expect(await probeHub()).toBe(false);
+    expect(await meetingsView()).toMatchObject({ installed: false, rows: [] });
+    expect(await meetingDetail(ROW.filename)).toMatchObject({ ok: false, error: "unreachable" });
+    expect(await markTodo(TODO.id, true)).toMatchObject({ ok: false, error: "unreachable" });
+    expect(await claimPairing("123456")).toMatchObject({ ok: false, error: "The Meeting Hub did not answer." });
+    expect(hub.seenAuth).toEqual([]);
+    expect(hub.claimed).toBe(false);
+    expect(hub.marked).toBeNull();
+  });
+
+  test("on a multi-session host with no endpoint file nothing is contacted, never the shared port 5123", async () => {
+    delete process.env.LUCID_MEETING_HUB_URL;
+    process.env.LUCID_SHARED_HOST = "1";
+    setMeetingHubToken("hub-bearer-token");
+    expect(resolveHub()).toBe("none");
+    expect(await meetingsView()).toMatchObject({ installed: false, error: null, dashboardUrl: null });
+    expect(await probeHub()).toBe(false);
+    expect(await claimPairing("123456")).toMatchObject({ ok: false, error: HUB_NOT_FOUND });
     expect(hub.hits).toBe(0);
   });
 });
