@@ -87,7 +87,7 @@ export function parseHubEndpoint(text: string): HubEndpoint | null {
 
 /** Where the Hub is. `key` set: the listener must prove it holds it (`/ext/hello`) before anything secret
  *  is sent; null: an operator-set URL or an older Hub that writes no endpoint file. */
-export interface HubTarget { origin: string; key: string | null }
+export interface HubTarget { readonly origin: string; readonly port: number; readonly key: string | null }
 
 /** Resolve the Hub, read per call (no module cache):
  *  1. LUCID_MEETING_HUB_URL, when set, wins: an explicit loopback origin, or "refused". Fail-closed:
@@ -103,13 +103,13 @@ export function resolveHub(): HubTarget | "refused" | "none" {
     try { u = new URL(raw); } catch { return "refused"; }
     if (u.protocol !== "http:" || LOOPBACK_HOSTS[u.hostname] !== true) return "refused";
     if (u.username || u.password || u.pathname !== "/" || u.search || u.hash) return "refused";
-    return { origin: u.origin, key: null };
+    return { origin: u.origin, port: Number(u.port || 80), key: null };
   }
   let endpoint: HubEndpoint | null = null;
   try { endpoint = parseHubEndpoint(readFileSync(hubEndpointPath(), "utf8")); } catch { /* no running Hub wrote one */ }
-  if (endpoint) return { origin: `http://127.0.0.1:${endpoint.port}`, key: endpoint.key };
+  if (endpoint) return { origin: `http://127.0.0.1:${endpoint.port}`, port: endpoint.port, key: endpoint.key };
   if (process.env.LUCID_SHARED_HOST === "1") return "none";
-  return { origin: DEFAULT_HUB_ORIGIN, key: null };
+  return { origin: DEFAULT_HUB_ORIGIN, port: 5123, key: null };
 }
 
 /** Does the listener at `target` hold the endpoint key? It answers `/ext/hello` with
@@ -118,7 +118,7 @@ export function resolveHub(): HubTarget | "refused" | "none" {
 async function hubProvesKey(target: HubTarget, timeoutMs: number): Promise<boolean> {
   if (target.key === null) return true;
   const nonce = randomBytes(24).toString("base64url");
-  const port = new URL(target.origin).port;
+  const port = target.port;
   try {
     const res = await fetch(`${target.origin}/ext/hello?nonce=${nonce}`, { redirect: "error", signal: AbortSignal.timeout(timeoutMs) });
     if (!res.ok) return false;
@@ -156,6 +156,11 @@ export function meetingHubPaired(): boolean { return meetingHubToken().length > 
 export async function probeHub(timeoutMs = HUB_PROBE_TIMEOUT_MS): Promise<boolean> {
   const target = resolveHub();
   if (typeof target !== "object") return false;
+  return probeTarget(target, timeoutMs);
+}
+
+/** Probe exactly the snapshot whose origin will receive subsequent credentials. */
+async function probeTarget(target: HubTarget, timeoutMs: number): Promise<boolean> {
   if (target.key !== null) return hubProvesKey(target, timeoutMs);
   try {
     await fetch(`${target.origin}/`, { method: "HEAD", signal: AbortSignal.timeout(timeoutMs) });
@@ -334,7 +339,7 @@ export async function meetingsView(query: MeetingsQuery = {}): Promise<MeetingsV
   if (target === "none") return { ...DORMANT, installed: false, paired: meetingHubPaired(), dashboardUrl: null };
   const { origin } = target;
   const dashboardUrl = `${origin}/`;
-  if (!(await probeHub())) return { ...DORMANT, installed: false, paired: meetingHubPaired(), dashboardUrl };
+  if (!(await probeTarget(target, HUB_PROBE_TIMEOUT_MS))) return { ...DORMANT, installed: false, paired: meetingHubPaired(), dashboardUrl };
   if (!meetingHubPaired()) return { ...DORMANT, installed: true, paired: false, dashboardUrl };
 
   const params = new URLSearchParams();

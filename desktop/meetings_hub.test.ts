@@ -13,7 +13,8 @@
 //     credential yet by design), only ever to a loopback origin, and never to a spawned child.
 //   - a row the Hub sends without a filename is dropped: it could never be opened.
 
-import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, describe, expect, spyOn, test } from "bun:test";
+import * as fs from "node:fs";
 import type { Server } from "bun";
 import { createHmac } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -167,7 +168,7 @@ describe("probe - dormancy is a normal state, detected fast", () => {
   test("a closed port reports not-installed inside the probe budget", async () => {
     const prior = process.env.LUCID_MEETING_HUB_URL;
     process.env.LUCID_MEETING_HUB_URL = "http://127.0.0.1:1";
-    expect(resolveHub()).toEqual({ origin: "http://127.0.0.1:1", key: null });
+    expect(resolveHub()).toEqual({ origin: "http://127.0.0.1:1", port: 1, key: null });
     const t0 = Date.now();
     expect(await probeHub()).toBe(false);
     expect(Date.now() - t0).toBeLessThan(1500);
@@ -178,7 +179,7 @@ describe("probe - dormancy is a normal state, detected fast", () => {
 describe("origin - the bearer only ever travels to an explicit loopback host", () => {
   test("unset means the default Hub; http on 127.0.0.1, localhost or [::1] is accepted on any port", () => {
     delete process.env.LUCID_MEETING_HUB_URL;
-    expect(resolveHub()).toEqual({ origin: "http://127.0.0.1:5123", key: null });
+    expect(resolveHub()).toEqual({ origin: "http://127.0.0.1:5123", port: 5123, key: null });
     for (const [raw, origin] of [
       ["http://127.0.0.1:6123", "http://127.0.0.1:6123"],
       ["http://localhost:6123/", "http://localhost:6123"],
@@ -186,7 +187,7 @@ describe("origin - the bearer only ever travels to an explicit loopback host", (
       ["http://127.0.0.1", "http://127.0.0.1"],
     ] as const) {
       process.env.LUCID_MEETING_HUB_URL = raw;
-      expect(resolveHub()).toEqual({ origin, key: null });
+      expect(resolveHub()).toEqual({ origin, port: Number(new URL(origin).port || 80), key: null });
     }
   });
   test("any other scheme, host, credentials or path is refused outright, with no fallback", () => {
@@ -232,11 +233,73 @@ describe("F2: this user's Hub, found through its endpoint file and proven before
     delete process.env.LUCID_MEETING_HUB_URL;
     hub.helloKey = KEY;
     writeEndpoint(server.port!);
-    expect(resolveHub()).toEqual({ origin: hubUrl, key: KEY });
+    expect(resolveHub()).toEqual({ origin: hubUrl, port: server.port, key: KEY });
     setMeetingHubToken("hub-bearer-token");
     const v = await meetingsView();
     expect(v).toMatchObject({ installed: true, paired: true, total: 1 });
     expect(hub.seenAuth).toContain("/ext/meetings:Bearer hub-bearer-token");
+  });
+
+  test("port 80 proof authorizes consumer reads, writes, pairing and probes", async () => {
+    delete process.env.LUCID_MEETING_HUB_URL;
+    writeEndpoint(80);
+    setMeetingHubToken("hub-bearer-token");
+    const credentials: string[] = [];
+    const fetchSpy = spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = new URL(String(input));
+      expect(url.origin).toBe("http://127.0.0.1");
+      if (url.pathname === "/ext/hello") {
+        const nonce = url.searchParams.get("nonce");
+        return Response.json({ proof: createHmac("sha256", KEY).update(`lucid-hub-hello|80|${nonce}`).digest("hex") });
+      }
+      if (url.pathname === "/ext/pair/claim") {
+        expect(new Headers(init?.headers).has("authorization")).toBe(false);
+        return Response.json({ token: "hub-bearer-token" });
+      }
+      credentials.push(new Headers(init?.headers).get("authorization") ?? "");
+      if (url.pathname === "/ext/todos/mark") return Response.json({ todo: TODO });
+      if (url.pathname.startsWith("/ext/meeting/")) return Response.json({ locked: true, meeting: null });
+      return Response.json({ locked: false, total: 1, rows: [ROW], todos: [] });
+    });
+    try {
+      expect(await probeHub()).toBe(true);
+      expect(await meetingsView()).toMatchObject({ installed: true, paired: true, total: 1 });
+      expect(await meetingDetail(ROW.filename)).toMatchObject({ ok: true, locked: true });
+      expect(await markTodo(TODO.id, true)).toMatchObject({ ok: true });
+      expect(await claimPairing("123456")).toMatchObject({ ok: true });
+      expect(credentials).toHaveLength(5);
+      expect(credentials.every(value => value === "Bearer hub-bearer-token")).toBe(true);
+    } finally { fetchSpy.mockRestore(); }
+  });
+
+  test("endpoint replacement after resolution cannot prove a different origin for the panel", async () => {
+    delete process.env.LUCID_MEETING_HUB_URL;
+    // The initially resolved listener cannot prove KEY. The replacement can. Re-resolving in
+    // probeHub would vouch for the replacement and send the bearer to the unproven original.
+    writeEndpoint(server.port!);
+    setMeetingHubToken("hub-bearer-token");
+    const replacement = Bun.serve({ port: 0, fetch(req) {
+      const nonce = new URL(req.url).searchParams.get("nonce");
+      return Response.json({ proof: createHmac("sha256", KEY).update(`lucid-hub-hello|${replacement.port}|${nonce}`).digest("hex") });
+    } });
+    const readFile = fs.readFileSync;
+    let reads = 0;
+    const readSpy = spyOn(fs, "readFileSync").mockImplementation(((...args: Parameters<typeof fs.readFileSync>) => {
+      const result = readFile(...args);
+      if (String(args[0]) === endpointFile) {
+        reads++;
+        writeEndpoint(replacement.port!);
+      }
+      return result;
+    }) as typeof fs.readFileSync);
+    try {
+      expect(await meetingsView()).toMatchObject({ installed: false, rows: [] });
+      expect(reads).toBe(1);
+      expect(hub.seenAuth).toEqual([]);
+    } finally {
+      readSpy.mockRestore();
+      replacement.stop(true);
+    }
   });
 
   test("a listener without the key (another user's process on the port) gets no bearer and no pairing code", async () => {
