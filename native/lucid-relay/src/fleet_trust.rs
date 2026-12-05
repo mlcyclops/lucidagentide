@@ -489,6 +489,11 @@ pub const FLEET_SCOPES: &[ScopeRow] = &[
     row("GET", "meet/capacity", Health::Refused, CONFIG),
     row("POST", "meet/capacity/policy", Health::Write, CONFIG),
     row("POST", "meet/capacity/resume", Health::Write, CONFIG),
+    // The Organizations page's migration inventory (who belongs to which organization label), read like the list
+    row("GET", "meet/organizations/inventory", Health::Refused, PEOPLE),
+    // AP-1 9.2: mobile app protection is organization policy, configuration like the brand
+    row("GET", "meet/protect", Health::Refused, CONFIG),
+    row("POST", "meet/protect/policy", Health::Write, CONFIG),
 ];
 /// The SC-1b and SC-1d rows above, which the AC-2a step-up vector's 5.4 table does not list yet.
 #[cfg(test)]
@@ -508,6 +513,13 @@ const TH1_ROWS: [(&str, &str); 4] = [("GET", "meet/brand"), ("POST", "meet/brand
 /// 5.4 table does not list yet.
 #[cfg(test)]
 const CONTACT_ROWS: [(&str, &str, &[&str]); 3] = [("POST", "meet/organizations/settings", CONFIG_PEOPLE), ("POST", "meet/profile", PEOPLE), ("POST", "meet/profile/photo", PEOPLE)];
+/// The organization inventory and AP-1 rows above, which the AC-2a step-up vector's 5.4 table does not list yet.
+#[cfg(test)]
+const ORG_ROWS: [(&str, &str, &[&str], Health); 3] = [
+    ("GET", "meet/organizations/inventory", PEOPLE, Health::Refused),
+    ("GET", "meet/protect", CONFIG, Health::Refused),
+    ("POST", "meet/protect/policy", CONFIG, Health::Write),
+];
 
 pub fn scope_row(method: &str, path: &str) -> Option<&'static ScopeRow> {
     FLEET_SCOPES.iter().find(|r| r.method == method && r.path == path)
@@ -1971,7 +1983,12 @@ pub(crate) mod tests {
         // The 5.4 table: the relay's own copy equals the vector's, row for row, plus the TH-1 brand rows (which take
         // the `config` scope like every other Meeting Hub setting).
         let rows = v["routes"].as_array().unwrap();
-        assert_eq!(rows.len() + TH1_ROWS.len() + CONTACT_ROWS.len() + NODE_ROWS.len(), FLEET_SCOPES.len());
+        assert_eq!(rows.len() + TH1_ROWS.len() + CONTACT_ROWS.len() + NODE_ROWS.len() + ORG_ROWS.len(), FLEET_SCOPES.len());
+        for (m, p, scopes, health) in ORG_ROWS {
+            let row = scope_row(m, p).unwrap_or_else(|| panic!("{m} {p} missing"));
+            assert_eq!((row.scopes, row.health), (scopes, health), "{m} {p}");
+            assert!(rows.iter().all(|r| r["method"] != m || r["path"] != p), "{m} {p} is in the vector now: drop it from ORG_ROWS");
+        }
         for (m, p) in NODE_ROWS {
             let row = scope_row(m, p).unwrap_or_else(|| panic!("{m} {p} missing"));
             assert_eq!(row.scopes, CONFIG, "{m} {p}");
