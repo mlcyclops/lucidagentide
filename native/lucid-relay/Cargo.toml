@@ -27,6 +27,10 @@ dev-license = []
 # binary `lucid-relay-seatclock-check` (an accelerated seat day; development-key licenses only, no publisher key; its
 # own state folder only). With the release profile or `fips` it does not compile (src/meet_time.rs).
 live-check-clock = []
+# MR-2a 6.6: the mesh drills' witness, a lease file on a local folder (`witness_file` holding `file:///<path>`) in place
+# of the Azure Blob. Never enabled by release CI; with the release profile or `fips` it does not compile, and its binary
+# carries the marker `lucid-lab-witness` that the release artifact scan rejects (src/meet_witness.rs).
+lab-witness = []
 
 [[bin]]
 name = "lucid-relay"
@@ -38,6 +42,12 @@ path = "src/bin/lucid-relay-seatclock-check.rs"
 required-features = ["live-check-clock"]
 # the modules' tests run once, in the lucid-relay binary
 test = false
+
+# MR-2a 10: three relay processes on the lab lease file (`cargo test --features lab-witness --test mesh_drill -- --ignored`).
+[[test]]
+name = "mesh_drill"
+path = "tests/mesh_drill.rs"
+required-features = ["lab-witness"]
 
 [dependencies]
 aws-lc-rs = "1"

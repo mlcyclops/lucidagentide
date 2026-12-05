@@ -58,8 +58,8 @@ pub const ADMIN_KEY_LABEL: &str = "lucid-fleet-admin-key-v1";
 pub const SCOPES_LABEL: &str = "lucid-fleet-scopes-v1";
 pub const ENDORSE_LABEL: &str = "lucid-fleet-endorse-key-v1";
 
-/// The 15 attention kinds pushed and served under `read-health` alone (4.11).
-pub const ATTENTION_VIEWER: [&str; 15] = [
+/// The 17 attention kinds pushed and served under `read-health` alone (4.11; MR-2a 7.4 adds the relay count's two).
+pub const ATTENTION_VIEWER: [&str; 17] = [
     "license-none",
     "license-grace",
     "license-expired",
@@ -75,6 +75,8 @@ pub const ATTENTION_VIEWER: [&str; 15] = [
     "seats-over",
     "audit-broken",
     "clock-uncertain",
+    "relays-over",
+    "relays-refused",
 ];
 
 // ── Refusals (13.3) ─────────────────────────────────────────────────────────────────────────────────────────

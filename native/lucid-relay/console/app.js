@@ -105,6 +105,9 @@
     "license.why.codes": ["none", "wrong-product", "wrong-root", "invalid", "expired"],
     "banner.seats-over": "<seated> people use Meeting Hub; the license covers <users>. On <date> the relay takes seats from <n> people. Request more seats, or pick who gives up a seat.",
     "banner.seats-over.button": "Request more seats",
+    // MR-2a 7.4: more relays than the license covers (mesh mode only).
+    "banner.relays-over": "<used> relays run; the license covers <licensed>. On <date> the newest <n> relays stop. Ask for a license with more relays, or remove relays.",
+    "card.relays": "Relays",
     "locked.title": "<product> needs a license",
     "locked.body": "This relay's license does not include <product>, so its pages are not available. Security actions stay on the Security page. Install a license that includes <product>.",
     "locked.reason": "Why: <problem>",
@@ -165,6 +168,8 @@
     "attention.aaguids-relaxed": "Some approved security key models have no FIPS certificate in their metadata. Under the High profile they would not count.",
     "attention.seal-key-file": "Secrets are protected by a key file next to the state. Run lucid-relay console seal-setup to use the relay's service account or a systemd encrypted credential, as the High profile needs.",
     "attention.seal-lost": "Saved secrets could not be unlocked on this host. Email is off; enter its secrets again. Authenticator apps must be set up again.",
+    "attention.relays-over": "<used> relays run for this organization; the license covers <licensed>. Day <day> of 14: on <date> the newest <n> relays are refused from the mesh.",
+    "attention.relays-refused": "<n> relays are refused from the mesh: the license covers <licensed>.",
     "admins.unproven": "Not signed in since the upgrade",
     "meet.viewer-rights": "Signed in with a passkey that does not come from your Meeting Hub device, so admin actions are off. Sign out, then sign in with a passkey you added from your own Meeting Hub device.",
     "high.viewer-rights": "You signed in without an approved security key, so you have viewer rights. Under this console's High profile, admins and user managers sign in with a FIPS certified hardware security key. You can add one in Your account; another admin then approves it.",
@@ -1891,6 +1896,8 @@
       caState: { ok: "OK", lost: "Key cannot be opened", unreadable: "Records do not read back" }, confirms: "Confirms", disagrees: "Disagrees",
       certPem: "The ended certificate (PEM)", dismiss: "Dismiss", saveDays: "Save", open: "Open",
     },
+    // MR-2a 7.4: a relay's count of relays against its license.
+    relayCount: { over: "over the license", refused: "relays refused" },
     // MR-1 section 4: a Meeting Hub relay cluster (one active relay, one standby) and its signed relay directory.
     cluster: {
       col: "Cluster",
@@ -1909,6 +1916,16 @@
       seconds: "<n> s",
       directory: "Relay directory",
       directoryShort: "version <version>, ends <time>",
+      // MR-2a 7.4: a mesh shows `active` as coordinator and `standby` as replica.
+      mode: "Cluster mode",
+      modes: { pair: "Pair", mesh: "Mesh" },
+      meshRoles: { active: "Coordinator", standby: "Replica", fenced: "Fenced" },
+      coordinator: "Coordinator",
+      meshDirectory: "Mesh directory version",
+      peers: "Relays of the mesh",
+      heardAt: "Last heard",
+      lagGen: "Behind by",
+      refused: "Refused: over the license",
       promote: "Promote",
       demote: "Make standby",
       handover: "Hand over",
@@ -2125,6 +2142,7 @@
       ["license-upgrade-period", "The upgrade period is ending"], ["seats-high", "Most licensed seats are in use"], ["seats-over", "More people than the license covers"],
       ["seats-unseated", "Some people have no seat"], ["seats-protected", "Admins alone use more seats than the license covers"],
       ["seats-held", "People over the license are held without service"], ["uncounted", "Hubs were refused for want of a seat"],
+      ["relays-over", "More relays than the license covers"], ["relays-refused", "Relays are refused from the mesh"],
       ["relay-license-expiring", "A relay's license ends soon", "fleet"], ["relay-license-grace", "A relay's license ended", "fleet"],
       ["relay-license-stopped", "A relay stopped for want of a license", "fleet"]]],
     ["Certificates and revocation", [
@@ -3987,6 +4005,8 @@
     seats: { title: "Seats", go: "#/spokes/seats", line: (c) => [c.n + " of " + (c.m || 0) + " licensed people in use"] },
     relays: { title: "Relays and revocation", go: "#/spokes/relays", line: (c) => ["Revocation list version " + (c.n || 0), c.m != null ? "Issued " + c.m + " days ago" : null] },
     people: { title: "People", go: "#/meet/people", line: (c) => [c.n + " online now", c.m != null ? c.m + " in all" : null] },
+    // MR-2a 7.4: relays heard in the last 24 hours of those the license covers
+    "relays-used": { title: W["card.relays"], go: "#/meet/relays", line: (c) => [c.n + " of " + (c.m || 0) + " licensed relays in use"] },
     approvals: { title: "Waiting approvals", go: "#/meet/enrollments", line: (c) => [c.n + " enrollments, renewals and seeds waiting"] },
     signer: { title: "Signer", go: "#/meet/signer", line: (c) => [c.n != null ? c.n + " days left" : null] },
     release: { title: "Release", go: "#/meet/releases", line: (c) => [c.n != null ? "Latest " + c.n : null, c.m != null ? "Minimum " + c.m : null] },
@@ -4145,7 +4165,7 @@
     if (l) {
       kids.push(panel(null, pairs([
         ["Organization", l.org], ["Product", l.product === "meet" ? W["nav.meet"] : W["nav.spokes"]], ["Edition", editionLabel(l.edition)],
-        ["Users", l.used + " of " + l.users], ["Relays", l.relays], ["State", stateWord(l.state)], ["Days left", l.daysLeft],
+        ["Users", l.used + " of " + l.users], ["Relays", l.relaysUsed != null ? l.relaysUsed + " of " + l.relays : l.relays], ["State", stateWord(l.state)], ["Days left", l.daysLeft],
         ["Ends", daySec(l.exp)], ["Grace days", l.graceDays], [W["dialog.id"], code(l.id)], ["Development license", l.dev ? MSG.yes : undefined],
         ["People one relay holds", l.relayHolds != null ? String(l.relayHolds) : undefined],
       ]), l.relayHolds != null && l.users > l.relayHolds ? el("p", { class: "note" }, fill(W["seats.relay-holds"], { license: l.users, holds: l.relayHolds })) : null));
@@ -8100,7 +8120,8 @@
   const CLUSTER_TONE = { active: "ok", standby: "none", fenced: "warn" };
   const numText = (v) => (v == null ? undefined : String(v));
   function clusterRole(c) {
-    return c.role ? toneChip(FMSG.cluster.roles[c.role] || stateWord(c.role), CLUSTER_TONE[c.role]) : MSG.unknown;
+    const roles = c.mode === "mesh" ? FMSG.cluster.meshRoles : FMSG.cluster.roles;
+    return c.role ? toneChip(roles[c.role] || stateWord(c.role), CLUSTER_TONE[c.role]) : MSG.unknown;
   }
   const lagText = (c) => (c.lagS == null ? undefined : fillText(FMSG.cluster.seconds, { n: String(Math.round(c.lagS)) }));
   function clusterCell(r) {
@@ -8117,7 +8138,19 @@
       : fillText(FMSG.cluster.directoryShort, { version: String(c.directoryVersion), time: c.directoryExpires ? when(c.directoryExpires) : MSG.unknown });
     return [[FMSG.cluster.id, numText(c.cluster)], [FMSG.cluster.node, numText(c.node)], [FMSG.cluster.role, clusterRole(c)],
       [FMSG.cluster.epoch, numText(c.epoch)], [FMSG.cluster.generation, numText(c.generation)], [FMSG.cluster.lag, lagText(c)],
-      [FMSG.cluster.peer, numText(c.peer)], [FMSG.cluster.witness, yn(c.witness)], [FMSG.cluster.autoPromote, yn(c.autoPromote)], [FMSG.cluster.directory, dir]];
+      [FMSG.cluster.peer, numText(c.peer)], [FMSG.cluster.witness, yn(c.witness)], [FMSG.cluster.autoPromote, yn(c.autoPromote)], [FMSG.cluster.directory, dir],
+      // MR-2a 7.4: the mesh's coordinator, its directory and every relay of it (role, last heard, lag, refused)
+      [FMSG.cluster.mode, c.mode ? FMSG.cluster.modes[c.mode] || stateWord(c.mode) : undefined],
+      [FMSG.cluster.coordinator, c.mode === "mesh" ? numText(c.coordinator) || MSG.unknown : undefined],
+      [FMSG.cluster.meshDirectory, numText(c.meshDirectoryVersion)],
+      [FMSG.cluster.peers, Array.isArray(c.peers) && c.peers.length ? meshPeers(c) : undefined]];
+  }
+  function meshPeers(c) {
+    return el("ul", { class: "plain" }, c.peers.slice(0, 100).map((p) => el("li", null, u(p.node || ""), p.region ? " (" + clean(p.region) + ")" : null, " ",
+      clusterRole({ mode: "mesh", role: p.role }),
+      p.heardAt != null ? ", " + FMSG.cluster.heardAt + " " + whenAny(p.heardAt) : null,
+      p.lagGen != null ? ", " + FMSG.cluster.lagGen + " " + p.lagGen : null,
+      p.refused ? [" ", toneChip(FMSG.cluster.refused, "bad")] : null)));
   }
   // A standby or fenced relay can be promoted; the active one made a standby or handed over (contract 2.5).
   function clusterActions(r) {
@@ -9319,11 +9352,20 @@
     // leave the column empty (L-6).
     const users = (x) => (x.license && x.license.users != null ? (x.license.used != null ? x.license.used : (x.seats || {}).seated || 0) + " of " + x.license.users : "");
     const withUsers = rows.some((x) => users(x) !== "");
+    // MR-2a 7.4: relays used of licensed beside the seats (relays from before MR-2a report none)
+    const relaysOf = (x) => (x.relays && x.relays.used != null ? x.relays.used + " of " + x.relays.licensed : "");
+    const relaysCell = (x) => {
+      const said = relaysOf(x);
+      const st = x.relays ? x.relays.state : null;
+      return st === "over" || st === "refused" ? toneChip(said + ", " + FMSG.relayCount[st], st === "refused" ? "bad" : "warn") : said;
+    };
+    const withRelays = rows.some((x) => relaysOf(x) !== "");
     return [head(FW["nav.license"]), panel(null, dataTable({
       caption: FW["nav.license"], rows, empty: MSG.noneYet, name: (x) => relayName(x.relay),
       cols: [{ key: "relay", label: FMSG.cols.relay, cell: (x) => u(relayName(x.relay)) }, { key: "product", label: FMSG.cols.product, cell: (x) => productWord(x.product) },
         { key: "state", label: FMSG.cols.state, cell: (x) => stateWord((x.license || {}).state || "none"), sort: (x) => (x.license || {}).state },
         withUsers ? { key: "users", label: "Users", cell: users, sort: (x) => (x.license || {}).users } : null,
+        withRelays ? { key: "relays", label: W["card.relays"], cell: relaysCell, sort: (x) => (x.relays || {}).used } : null,
         { key: "days", label: FMSG.cols.days, cell: (x) => (x.license && x.license.daysLeft != null ? x.license.daysLeft : "") },
         { key: "service", label: MSG.serviceLabel, cell: (x) => {
           const s = serviceOf(x);
