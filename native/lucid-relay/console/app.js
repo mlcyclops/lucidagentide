@@ -5259,7 +5259,7 @@
     },
     allow: "Allow", block: "Block", wipe: "Wipe", off: "Off", minutes: "<n> minutes", hours: "<n> hours", days: "<n> days",
     hint: { lock: "Minutes, 1 to 240. Empty is Off.", block_h: "Hours, 1 to 720. Empty is Off.", wipe_d: "Days, 1 to 365, later than the hide. Empty is Off.", version: "Like 17 or 17.2. Empty is Off." },
-    dlg: { title: "Change the mobile app protection of <org>?", body: ["The organization's policy has the new rules once your Meeting Hub signs it. A second admin approves the change first."], button: ["Ask for approval"] },
+    dlg: { title: "Change the mobile app protection of <org>?", body: ["The organization's policy has the new rules once your Meeting Hub signs it."], button: ["Ask for approval"] },
   };
   const PROTECT_DATA = ["save", "send", "copy", "capture"];
   function protectWords(r) {
