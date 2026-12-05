@@ -337,7 +337,8 @@
     "unblock": { title: "Unblock <name>?", body: ["This relay serves it again."], button: ["Unblock", "Ask for approval"] },
     "crl": { title: "Use revocation list version <v>?", body: ["It revokes <n> certificates. Sessions of revoked certificates end now."], button: ["Use this list"] },
     "directory": { title: "Use relay directory version <v>?", body: ["It lists <n> relays."], button: ["Use this directory"] },
-    "request-revoke": { title: "Ask to revoke <name>?", body: ["The root holder (Remote Spokes) or an admin in the Meeting Hub app does the revocation. Until then, you can block it on this relay."], button: ["Send request"] },
+    "request-revoke": { title: "Ask to revoke <name>?", body: ["The root holder (Remote Spokes) or an admin in the Meeting Hub app does the revocation. Until then, you can block it on this relay."], button: ["Send request"],
+      protect: ["Their phones and Meeting Hubs will wipe Lucid's data for <label> the next time they connect."] },
     "request-renew": { title: "Ask the root to renew <name>?", body: ["The root holder renews it and installs the new certificate."], button: ["Send request"] },
     "request-seat": { title: "Ask the root for a license seat for <name>?", body: ["The root holder signs a seat; the hub installs it."], button: ["Send request"] },
     "request-approve": { title: "Ask an admin to approve <name>'s <device>?", body: ["Check code <check>. An admin approves it in the Meeting Hub app after checking the code with <name>."], button: ["Send request"] },
@@ -4511,6 +4512,15 @@
   // ---- Meeting Hub pages (7.4) ----
   const PERSON_STATES = [["online", "Online"], ["joined", "Joined"], ["waiting", "Waiting"], ["approved", "Approved"], ["invited", "Invited"], ["expired", "Expired"]];
   const lastSeenOf = (p) => Math.max(0, ...(p.devices || []).map((d) => d.lastSeenAt || 0)) || null;
+  // AP-1 6: while the person's organization's current policy has `protect`, "Ask to revoke" adds that their phones and
+  // Meeting Hubs wipe Lucid's data for the organization (`<label>` is the policy's label).
+  function revokeWipe(p, orgList) {
+    const o = p.org ? orgList.find((x) => x.id === p.org.id) : null;
+    const pol = o && o.policy;
+    if (!pol || !pol.protect) return null;
+    const spec = D["request-revoke"];
+    return { body: (v) => [fill(spec.body[0], v), fill(spec.protect[0], { label: pol.label || o.label || o.id })] };
+  }
   pages.meet_people = async (c) => {
     const [d, orgs] = await Promise.all([api("GET", "meet/people?limit=500"), isAdmin() ? api("GET", "meet/organizations").catch(() => ({ organizations: [] })) : { organizations: [] }]);
     const people = d.people || [];
@@ -4539,7 +4549,7 @@
           actions: (dv) => (!isAdmin() ? [] : [
             !dv.blocked && !dv.revoked ? { label: "Block this device on this relay", run: () => blockDialog(dv.label || dv.device, deviceId(dv), (v) => post("meet/block", { principal: p.principal, device: dv.device, hours: v.hours, reason: v.reason }, { action: "meet.block", target: deviceId(dv) })) } : null,
             dv.blocked ? { label: "Unblock", run: () => unblockDialog(dv.label || dv.device, deviceId(dv), dv.blocked, (v) => post("meet/unblock", { principal: p.principal, device: dv.device, reason: v.reason }, { action: "meet.unblock", target: deviceId(dv) })) } : null,
-            !dv.revoked ? { label: "Ask an admin to revoke this device", run: () => newRequest("request-revoke", { name: dv.label || dv.device }, dv.label || dv.device, deviceId(dv), "meet.revoke", { principal: p.principal, device: dv.device }) } : null,
+            !dv.revoked ? { label: "Ask an admin to revoke this device", run: () => newRequest("request-revoke", { name: dv.label || dv.device }, dv.label || dv.device, deviceId(dv), "meet.revoke", { principal: p.principal, device: dv.device }, revokeWipe(p, orgList)) } : null,
           ]),
         })));
       $("person-h").focus();
@@ -5230,10 +5240,92 @@
       blockers.length ? el("ol", { id: "org-retire-left" }, blockers.map((b) => el("li", null, u(b)))) : el("p", null, "Nothing blocks retirement."), retireBtn);
     return [people, ids, connectors, retire];
   }
+  // ---- Mobile app protection (AP-1 8, 9.2, 9.3): one card per organization this console serves. A change is the
+  // organization's next policy, approved by a second admin and signed on the requester's Meeting Hub; Allow and Off
+  // omit a field, Block writes "refuse" for the four data rules and "block" for rooted phones, and no rule at all
+  // removes `protect`. The relay's refusal (its validation or the 2.2 gate sentence) shows unchanged. ----
+  const PROTW = {
+    title: "Mobile app protection",
+    note: "The rules apply to the iPhone and Android apps and to the Meeting Hub on Windows and macOS.",
+    limits: "AP-1 runs inside the Lucid app. It keeps honest people from moving the organization's data out by accident or habit, and wipes lost and offline phones. It cannot stop a modified app or a determined attacker on a jailbroken or rooted phone, a camera pointed at the screen, or data the person already moved before the rule. The relay's minimum app versions keep apps older than AP-1 out once raised.",
+    waiting: "Waiting for an admin to approve on their Meeting Hub",
+    published: "Published as policy version <seq>.",
+    noPolicy: "This organization has no signed policy on this relay yet.",
+    change: "Change mobile app protection",
+    labels: {
+      save: "Save files on the phone", send: "Send to other apps", copy: "Copy out of Lucid", capture: "Screenshots and screen recording",
+      lock: "App lock after", block_h: "Offline: hide after", wipe_d: "Offline: wipe after", rooted: "Jailbroken or rooted phones",
+      ios: "Minimum iOS", android: "Minimum Android",
+    },
+    allow: "Allow", block: "Block", wipe: "Wipe", off: "Off", minutes: "<n> minutes", hours: "<n> hours", days: "<n> days",
+    hint: { lock: "Minutes, 1 to 240. Empty is Off.", block_h: "Hours, 1 to 720. Empty is Off.", wipe_d: "Days, 1 to 365, later than the hide. Empty is Off.", version: "Like 17 or 17.2. Empty is Off." },
+    dlg: { title: "Change the mobile app protection of <org>?", body: ["The organization's policy has the new rules once your Meeting Hub signs it. A second admin approves the change first."], button: ["Ask for approval"] },
+  };
+  const PROTECT_DATA = ["save", "send", "copy", "capture"];
+  function protectWords(r) {
+    const rules = r || {};
+    const off = rules.offline || {};
+    const mos = rules.min_os || {};
+    const n = (tpl, x) => (x == null ? PROTW.off : fillText(tpl, { n: x }));
+    return PROTECT_DATA.map((k) => [PROTW.labels[k], rules[k] === "refuse" ? PROTW.block : PROTW.allow]).concat([
+      [PROTW.labels.lock, n(PROTW.minutes, rules.lock)], [PROTW.labels.block_h, n(PROTW.hours, off.block_h)], [PROTW.labels.wipe_d, n(PROTW.days, off.wipe_d)],
+      [PROTW.labels.rooted, rules.rooted === "wipe" ? PROTW.wipe : rules.rooted === "block" ? PROTW.block : PROTW.allow],
+      [PROTW.labels.ios, mos.ios || PROTW.off], [PROTW.labels.android, mos.android || PROTW.off]]);
+  }
+  // The `protect` object the dialog's values ask for (null: no rule, so `protect` is removed). Whole numbers go as
+  // numbers; anything else goes as typed, for the relay to refuse with its own sentence.
+  function protectOf(v) {
+    const out = {};
+    for (const k of PROTECT_DATA) if (v[k] === "refuse") out[k] = "refuse";
+    const num = (x) => (/^\d+$/.test(x) ? parseInt(x, 10) : x);
+    if (v.lock) out.lock = num(v.lock);
+    const offline = {};
+    if (v.block_h) offline.block_h = num(v.block_h);
+    if (v.wipe_d) offline.wipe_d = num(v.wipe_d);
+    if (Object.keys(offline).length) out.offline = offline;
+    if (v.rooted === "block" || v.rooted === "wipe") out.rooted = v.rooted;
+    const mos = {};
+    if (v.ios) mos.ios = v.ios;
+    if (v.android) mos.android = v.android;
+    if (Object.keys(mos).length) out.min_os = mos;
+    return Object.keys(out).length ? out : null;
+  }
+  function protectChange(o) {
+    const rules = o.protect || {};
+    const off = rules.offline || {};
+    const mos = rules.min_os || {};
+    const org = o.label || o.id;
+    const allowBlock = (k) => ({ kind: "select", key: k, label: PROTW.labels[k], options: [["allow", PROTW.allow], ["refuse", PROTW.block]], value: rules[k] === "refuse" ? "refuse" : "allow" });
+    const text = (k, value, note) => ({ key: k, label: PROTW.labels[k], value: value == null ? "" : String(value), note, inputmode: k === "ios" || k === "android" ? "decimal" : "numeric" });
+    confirmDialog({
+      spec: PROTW.dlg, vals: { org }, name: org, id: o.id, two: true,
+      fields: PROTECT_DATA.map(allowBlock).concat([
+        text("lock", rules.lock, PROTW.hint.lock), text("block_h", off.block_h, PROTW.hint.block_h), text("wipe_d", off.wipe_d, PROTW.hint.wipe_d),
+        { kind: "select", key: "rooted", label: PROTW.labels.rooted, options: [["allow", PROTW.allow], ["block", PROTW.block], ["wipe", PROTW.wipe]], value: rules.rooted === "block" || rules.rooted === "wipe" ? rules.rooted : "allow" },
+        text("ios", mos.ios, PROTW.hint.version), text("android", mos.android, PROTW.hint.version), { kind: "reason" }]),
+      body: () => [el("p", null, PROTW.dlg.body[0]), el("p", null, PROTW.note)],
+      run: (v) => post("meet/protect/policy", { org: o.id, protect: protectOf(v), reason: v.reason }, { action: "meet.protect.policy", target: o.id }),
+    });
+  }
+  function protectCards(d) {
+    if (!d) return [];
+    const cards = (d.orgs || []).map((o) => {
+      const saving = o.saving || [];
+      const last = (o.results || []).slice(-1)[0];
+      return sub(o.label || o.id,
+        o.policy ? null : banner("warn", MSG.sev.warn, PROTW.noPolicy),
+        saving.length ? banner("info", MSG.sev.info, PROTW.waiting) : last ? el("p", null, fillText(PROTW.published, { seq: last.seq })) : null,
+        pairs(protectWords(o.protect)),
+        isAdmin() && o.policy ? btn(PROTW.change, () => protectChange(o), "primary") : null);
+    });
+    return [panel(PROTW.title, el("p", null, PROTW.note), el("p", null, PROTW.limits), d.needs ? banner("warn", MSG.sev.warn, u(d.needs)) : null,
+      ...(cards.length ? cards : [emptyLine(MSG.noneYet)]))];
+  }
   pages.meet_organizations = async () => {
-    const [d, inv] = await Promise.all([api("GET", "meet/organizations"), isAdmin() ? orgInventory().catch((e) => (String(e && e.message).includes("already retired") ? { retired: true } : { error: e })) : { error: null }]);
+    const [d, inv, protect] = await Promise.all([api("GET", "meet/organizations"), isAdmin() ? orgInventory().catch((e) => (String(e && e.message).includes("already retired") ? { retired: true } : { error: e })) : { error: null },
+      isAdmin() ? api("GET", "meet/protect").catch(() => null) : null]);
     const migration = inv.error !== undefined ? (inv.error ? [pageError(inv.error)] : []) : orgMigration(inv);
-    return [head(PAGE_LABEL.meet.organizations), help("help.meet-policies"), ...migration, panel(null, dataTable({
+    return [head(PAGE_LABEL.meet.organizations), help("help.meet-policies"), ...migration, ...protectCards(protect), panel(null, dataTable({
       caption: PAGE_LABEL.meet.organizations, rows: d.organizations || [], empty: W["empty.organizations"], text: (o) => [o.id, o.label].join(" "), name: (o) => o.label || o.id,
       cols: [{ key: "label", label: "Organization", cell: (o) => u(o.label || o.id) }, { key: "id", label: W["dialog.id"], cell: (o) => code(o.id) }, { key: "members", label: "Members" },
         { key: "bridgesOn", label: "Bridges", cell: (o) => onOff(o.bridgesOn) }, { key: "orgAdmins", label: "Org admins" },
