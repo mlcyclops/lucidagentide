@@ -16,11 +16,13 @@ pub fn blob_lease_s(lease_s: u64) -> u64 {
 const API_VERSION: &str = "2023-11-03";
 const TIMEOUT: Duration = Duration::from_secs(10);
 
-/// What `HEAD` of the blob says: its `epoch` metadata (0 when unset) and whether a lease is held now.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// What `HEAD` of the blob says: its `epoch` metadata (0 when unset), whether a lease is held now, and the node that
+/// wrote the epoch (`holder` metadata, MR-2a 6.6; None when unset).
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BlobView {
     pub epoch: u64,
     pub leased: bool,
+    pub holder: Option<String>,
 }
 
 /// The witness operations the cluster needs; tests use a fake.
@@ -31,8 +33,28 @@ pub trait Witness: Send + Sync {
     fn renew(&self, lease_id: &str) -> Result<bool, String>;
     fn release(&self, lease_id: &str) -> Result<(), String>;
     fn read(&self) -> Result<BlobView, String>;
-    /// Write `epoch` into the blob's metadata under the lease this id holds.
-    fn set_epoch(&self, lease_id: &str, epoch: u64) -> Result<(), String>;
+    /// Write `epoch` and the `holder` node into the blob's metadata (one call) under the lease this id holds.
+    fn set_term(&self, lease_id: &str, epoch: u64, holder: &str) -> Result<(), String>;
+}
+
+/// The witness `witness_file` names: an Azure Blob SAS URL, or (a `lab-witness` build only, MR-2a 6.6) `file:///<path>`
+/// of a lease file for the drills.
+pub fn open(path: &Path, lease_s: u64) -> Result<std::sync::Arc<dyn Witness>, String> {
+    let data = read_private(path).map_err(|e| format!("the witness file: {e}"))?;
+    let text = String::from_utf8_lossy(&data);
+    if let Some(rest) = text.trim().strip_prefix("file://") {
+        #[cfg(feature = "lab-witness")]
+        {
+            let rest = if cfg!(windows) { rest.trim_start_matches('/') } else { rest };
+            return Ok(std::sync::Arc::new(FileWitness::new(std::path::PathBuf::from(rest), lease_s)));
+        }
+        #[cfg(not(feature = "lab-witness"))]
+        {
+            let _ = rest;
+            return Err(format!("the witness file {} names a lab lease file, which only a lab-witness build takes", path.display()));
+        }
+    }
+    Ok(std::sync::Arc::new(AzureWitness::new(read_url(path)?, lease_s)))
 }
 
 /// The lease id of a node: a GUID (as Azure wants it) derived from the cluster and node ids, so a restarted node
@@ -96,6 +118,11 @@ fn with_query(url: &str, extra: &str) -> String {
 /// The epoch metadata of a `HEAD` answer (Azure answers `x-ms-meta-Epoch`; header names are case-insensitive).
 fn epoch_of(r: &HttpResponse) -> u64 {
     r.header("x-ms-meta-epoch").and_then(|v| v.trim().parse().ok()).unwrap_or(0)
+}
+
+/// The holder metadata of a `HEAD` answer: a node id, None when unset or not one.
+fn holder_of(r: &HttpResponse) -> Option<String> {
+    r.header("x-ms-meta-holder").map(str::trim).filter(|h| crate::meet_cluster::word_ok(h)).map(str::to_string)
 }
 
 /// The witness over the Azure Blob REST API.
@@ -175,18 +202,19 @@ impl Witness for AzureWitness {
     fn read(&self) -> Result<BlobView, String> {
         let r = self.call("HEAD", "", &[])?;
         match r.status {
-            200 => Ok(BlobView { epoch: epoch_of(&r), leased: r.header("x-ms-lease-state") == Some("leased") }),
+            200 => Ok(BlobView { epoch: epoch_of(&r), leased: r.header("x-ms-lease-state") == Some("leased"), holder: holder_of(&r) }),
             404 => {
                 self.create()?;
-                Ok(BlobView { epoch: 0, leased: false })
+                Ok(BlobView { epoch: 0, leased: false, holder: None })
             }
             s => Err(format!("the witness blob could not be read (HTTP {s})")),
         }
     }
 
-    fn set_epoch(&self, lease_id: &str, epoch: u64) -> Result<(), String> {
+    fn set_term(&self, lease_id: &str, epoch: u64, holder: &str) -> Result<(), String> {
         let n = epoch.to_string();
-        let r = self.call("PUT", "comp=metadata", &[("x-ms-meta-epoch", n.as_str()), ("x-ms-lease-id", lease_id)])?;
+        // Set Blob Metadata replaces the whole set: both values in the one call
+        let r = self.call("PUT", "comp=metadata", &[("x-ms-meta-epoch", n.as_str()), ("x-ms-meta-holder", holder), ("x-ms-lease-id", lease_id)])?;
         match r.status {
             200 => Ok(()),
             s => Err(format!("the witness refused the epoch (HTTP {s})")),
@@ -194,9 +222,212 @@ impl Witness for AzureWitness {
     }
 }
 
+// MR-2a 6.6: the lab drills' witness. Never in a production build: with the release profile or `fips` it does not
+// compile, and its marker lets the release artifact scan reject any binary that carries it.
+#[cfg(all(feature = "lab-witness", any(not(debug_assertions), feature = "fips")))]
+compile_error!("the lab-witness feature replaces the witness by a local file: never build it with the release profile or the fips feature");
+
+/// The marker the release artifact scan rejects: in every `lab-witness` binary, in none other.
+#[cfg(feature = "lab-witness")]
+#[used]
+static LAB_WITNESS_MARKER: [u8; 17] = *b"lucid-lab-witness";
+
+/// The witness as one JSON file `{"epoch", "holder", "lease": {"id", "until"} | null}` on a folder every lab node
+/// reaches, changed only under an exclusive lock on `<file>.lock`. `until` is wall seconds: the drill's nodes share one
+/// host clock.
+#[cfg(feature = "lab-witness")]
+pub struct FileWitness {
+    path: std::path::PathBuf,
+    lease_len: f64,
+    clock: Box<dyn Fn() -> f64 + Send + Sync>,
+}
+
+#[cfg(feature = "lab-witness")]
+impl FileWitness {
+    pub fn new(path: std::path::PathBuf, lease_s: u64) -> FileWitness {
+        // Read the marker so no linker drops it.
+        let _ = std::hint::black_box(&LAB_WITNESS_MARKER).first();
+        crate::meet::log_warn("cluster: the witness is a lab lease file (lab-witness build). Not for production.");
+        FileWitness { path, lease_len: blob_lease_s(lease_s) as f64, clock: Box::new(crate::meet_json::now) }
+    }
+
+    #[cfg(test)]
+    fn with_clock(path: std::path::PathBuf, lease_s: u64, clock: Box<dyn Fn() -> f64 + Send + Sync>) -> FileWitness {
+        FileWitness { clock, ..FileWitness::new(path, lease_s) }
+    }
+
+    /// One change of the lease file under its lock: `f` gets the current value (empty when there is none) and the time,
+    /// and the value it leaves is written whole when it changed.
+    fn locked<T>(&self, f: impl FnOnce(&mut serde_json::Value, f64) -> T) -> Result<T, String> {
+        let mut lock_path = self.path.clone().into_os_string();
+        lock_path.push(".lock");
+        let deadline = std::time::Instant::now() + TIMEOUT;
+        let _lock = loop {
+            match crate::server::file_lock(std::path::Path::new(&lock_path)) {
+                Ok(l) => break l,
+                Err(_) if std::time::Instant::now() < deadline => std::thread::sleep(Duration::from_millis(10)),
+                Err(e) => return Err(format!("the witness did not answer ({e})")),
+            }
+        };
+        let mut v: serde_json::Value = match std::fs::read(&self.path) {
+            Ok(d) => serde_json::from_slice(&d).map_err(|e| format!("the witness file is damaged ({e})"))?,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => serde_json::json!({"epoch": 0, "holder": null, "lease": null}),
+            Err(e) => return Err(format!("the witness did not answer ({e})")),
+        };
+        let before = v.clone();
+        let out = f(&mut v, (self.clock)());
+        if v != before {
+            crate::meet_cluster::write_synced(&self.path, crate::meet_json::dumps(&v).as_bytes()).map_err(|e| format!("the witness did not answer ({e})"))?;
+        }
+        Ok(out)
+    }
+}
+
+/// The live lease of a lease file value: its holder id and expiry, when one has not expired.
+#[cfg(feature = "lab-witness")]
+fn live_lease(v: &serde_json::Value, now: f64) -> Option<(String, f64)> {
+    let l = v.get("lease")?;
+    let until = l.get("until")?.as_f64()?;
+    (until > now).then(|| Some((l.get("id")?.as_str()?.to_string(), until))).flatten()
+}
+
+#[cfg(feature = "lab-witness")]
+impl Witness for FileWitness {
+    fn acquire(&self, lease_id: &str) -> Result<bool, String> {
+        let len = self.lease_len;
+        self.locked(|v, now| {
+            if live_lease(v, now).is_some_and(|(h, _)| h != lease_id) {
+                return false;
+            }
+            v["lease"] = serde_json::json!({"id": lease_id, "until": now + len});
+            true
+        })
+    }
+
+    fn renew(&self, lease_id: &str) -> Result<bool, String> {
+        let len = self.lease_len;
+        self.locked(|v, now| {
+            if !live_lease(v, now).is_some_and(|(h, _)| h == lease_id) {
+                return false;
+            }
+            v["lease"]["until"] = serde_json::json!(now + len);
+            true
+        })
+    }
+
+    fn release(&self, lease_id: &str) -> Result<(), String> {
+        self.locked(|v, _| {
+            if v.get("lease").and_then(|l| l.get("id")).and_then(serde_json::Value::as_str) == Some(lease_id) {
+                v["lease"] = serde_json::Value::Null;
+            }
+        })
+    }
+
+    fn read(&self) -> Result<BlobView, String> {
+        self.locked(|v, now| BlobView {
+            epoch: v.get("epoch").and_then(serde_json::Value::as_u64).unwrap_or(0),
+            leased: live_lease(v, now).is_some(),
+            holder: v.get("holder").and_then(serde_json::Value::as_str).map(str::to_string),
+        })
+    }
+
+    fn set_term(&self, lease_id: &str, epoch: u64, holder: &str) -> Result<(), String> {
+        self.locked(|v, now| {
+            if !live_lease(v, now).is_some_and(|(h, _)| h == lease_id) {
+                return Err("the witness refused the epoch (the lease is not held)".to_string());
+            }
+            v["epoch"] = serde_json::json!(epoch);
+            v["holder"] = serde_json::json!(holder);
+            Ok(())
+        })?
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_holder_is_written_with_the_epoch() {
+        // the shared fake (meet_cluster::testkit) keeps the holder beside the epoch, as the Azure metadata call does
+        let blob = crate::meet_cluster::testkit::Blob::new(20.0);
+        let w = crate::meet_cluster::testkit::FakeWitness::new(blob.clone());
+        assert_eq!(w.read().unwrap(), BlobView { epoch: 0, leased: false, holder: None });
+        assert!(w.set_term("a", 3, "lab").is_err(), "no lease, no metadata");
+        assert!(w.acquire("a").unwrap());
+        w.set_term("a", 3, "lab").unwrap();
+        assert_eq!(w.read().unwrap(), BlobView { epoch: 3, leased: true, holder: Some("lab".into()) });
+    }
+
+    #[cfg(feature = "lab-witness")]
+    #[test]
+    fn the_lab_file_witness_leases_renews_expires_and_keeps_the_term() {
+        use std::sync::Arc;
+        let d = crate::meet_tls::testpki::dir("file-witness");
+        let path = d.join("lease.json");
+        let clock = Arc::new(parking_lot::Mutex::new(1000.0f64));
+        let mk = |c: &Arc<parking_lot::Mutex<f64>>| {
+            let c = c.clone();
+            FileWitness::with_clock(path.clone(), 10, Box::new(move || *c.lock()))
+        };
+        let (a, b) = (mk(&clock), mk(&clock));
+        assert_eq!(a.read().unwrap(), BlobView { epoch: 0, leased: false, holder: None });
+        assert!(a.acquire("id-a").unwrap());
+        assert!(!b.acquire("id-b").unwrap(), "held by a");
+        assert!(a.acquire("id-a").unwrap(), "a takes back its own lease");
+        assert!(b.set_term("id-b", 2, "b").is_err());
+        a.set_term("id-a", 2, "a").unwrap();
+        assert_eq!(b.read().unwrap(), BlobView { epoch: 2, leased: true, holder: Some("a".into()) });
+        // renewal moves the expiry (20 s lease for lease_s 10)
+        *clock.lock() = 1015.0;
+        assert!(a.renew("id-a").unwrap());
+        assert!(!b.renew("id-b").unwrap());
+        *clock.lock() = 1034.0;
+        assert!(!b.acquire("id-b").unwrap(), "renewed at 1015, held until 1035");
+        // expiry: the other node acquires, the old holder cannot renew
+        *clock.lock() = 1036.0;
+        assert!(!b.read().unwrap().leased);
+        assert!(b.acquire("id-b").unwrap());
+        assert!(!a.renew("id-a").unwrap());
+        b.set_term("id-b", 3, "b").unwrap();
+        assert_eq!(a.read().unwrap(), BlobView { epoch: 3, leased: true, holder: Some("b".into()) });
+        // release frees it at once; a release by another id changes nothing
+        a.release("id-a").unwrap();
+        assert!(a.read().unwrap().leased);
+        b.release("id-b").unwrap();
+        assert!(!a.read().unwrap().leased);
+        assert!(a.acquire("id-a").unwrap());
+        // `witness_file` naming the lease file opens this witness
+        let url = d.join("w.url");
+        std::fs::write(&url, format!("file://{}", if cfg!(windows) { format!("/{}", path.display()) } else { path.display().to_string() })).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&url, std::fs::Permissions::from_mode(0o600)).unwrap();
+        }
+        // it runs on the wall clock, so the fake-clock lease above has long expired for it; the term is the file's
+        let real = open(&url, 10).unwrap();
+        let view = real.read().unwrap();
+        assert_eq!((view.epoch, view.holder.as_deref(), view.leased), (3, Some("b"), false));
+        assert!(real.acquire("id-real").unwrap());
+        assert!(real.read().unwrap().leased);
+        real.set_term("id-real", 4, "c").unwrap();
+        assert_eq!(real.read().unwrap(), BlobView { epoch: 4, leased: true, holder: Some("c".into()) });
+    }
+
+    #[cfg(not(feature = "lab-witness"))]
+    #[test]
+    fn a_lab_lease_file_is_refused_without_the_lab_build() {
+        let d = crate::meet_tls::testpki::dir("file-witness-off");
+        let url = d.join("w.url");
+        std::fs::write(&url, "file:///tmp/lease.json").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&url, std::fs::Permissions::from_mode(0o600)).unwrap();
+        }
+        assert!(open(&url, 10).err().unwrap().contains("lab-witness"));
+    }
 
     #[test]
     fn lease_ids_are_guids_per_node() {

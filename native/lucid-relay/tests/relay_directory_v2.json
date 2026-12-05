@@ -1,0 +1,2487 @@
+{
+  "root_cert_pem": "-----BEGIN CERTIFICATE-----\nMIIBhDCCASqgAwIBAgIBATAKBggqhkjOPQQDAjAwMRYwFAYDVQQDDA1MdWNpZCBN\nZWV0IENBMRYwFAYDVQQKDA1MdWNpZCB2ZWN0b3JzMB4XDTI2MDEwMTAwMDAwMFoX\nDTM1MTIzMDAwMDAwMFowMDEWMBQGA1UEAwwNTHVjaWQgTWVldCBDQTEWMBQGA1UE\nCgwNTHVjaWQgdmVjdG9yczBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABLTQOFiI\noywzj8zHtEWFMY/S23ELRH3pmAJnvFdVXy0+L0w1F1kRS/X3JSVqtTWXUSPZhMqW\ngvWmO9qmkFyKLwOjNTAzMBIGA1UdEwEB/wQIMAYBAf8CAQEwHQYDVR0OBBYEFD9d\nTy0n8iBihnlbpPMLyfOVe+pjMAoGCCqGSM49BAMCA0gAMEUCICSqn+7g+9VkKEYM\nk2vMC1RfsO8VNQF0dFY90pQBTWwoAiEAx6StjoeI6Jk2rl+g0bPX/WdlBbSDONfN\n/oBn1cZ1WXk=\n-----END CERTIFICATE-----\n",
+  "now": "2026-11-26T04:00:00Z",
+  "cases": [
+    {
+      "name": "valid three nodes",
+      "wire": {
+        "directory": {
+          "v": 2,
+          "typ": "lucid-meet-relay-directory",
+          "cluster": "emertins-meet",
+          "version": 7,
+          "issued": "2026-11-25T04:00:00Z",
+          "expires": "2027-11-25T04:00:00Z",
+          "nodes": [
+            {
+              "id": "lab",
+              "server": "meet.emertins.com",
+              "port": 443,
+              "address": "lucidhubmeeting.emertins.com",
+              "region": "home",
+              "priority": 10,
+              "spki_sha256": "YB3a2nK40YwBe5z8aoaomXE7RNLHAageJLgkuVWyToE",
+              "fallback": "azure"
+            },
+            {
+              "id": "azure",
+              "server": "meet-azure.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 20,
+              "spki_sha256": "E9C70NgbcDzHIj6JcLQt9cR0K2eNTB5tuGkwwYysxsQ"
+            },
+            {
+              "id": "azure-west",
+              "server": "meet-azw.emertins.com",
+              "port": 443,
+              "region": "azure-westus2",
+              "priority": 30,
+              "spki_sha256": "kUibFrCLLW_QmjRGcrH9WK6LzKOgGT5k-LTESKgPNsE"
+            }
+          ]
+        },
+        "sig": "MEUCIFMeOFklTzU3fSK4vOyxh74ueSgvGZvwJsj2eOrjgHmCAiEA/Eg271W5OUJSZqxO0SN3zcc69lW7o/qp8AtVOyC0CN8="
+      },
+      "held_version": null,
+      "held_cluster": null,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "name": "valid 100 nodes",
+      "wire": {
+        "directory": {
+          "v": 2,
+          "typ": "lucid-meet-relay-directory",
+          "cluster": "emertins-meet",
+          "version": 7,
+          "issued": "2026-11-25T04:00:00Z",
+          "expires": "2027-11-25T04:00:00Z",
+          "nodes": [
+            {
+              "id": "lab",
+              "server": "meet.emertins.com",
+              "port": 443,
+              "address": "lucidhubmeeting.emertins.com",
+              "region": "home",
+              "priority": 10,
+              "spki_sha256": "YB3a2nK40YwBe5z8aoaomXE7RNLHAageJLgkuVWyToE",
+              "fallback": "azure"
+            },
+            {
+              "id": "azure",
+              "server": "meet-azure.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 20,
+              "spki_sha256": "E9C70NgbcDzHIj6JcLQt9cR0K2eNTB5tuGkwwYysxsQ"
+            },
+            {
+              "id": "azure-west",
+              "server": "meet-azw.emertins.com",
+              "port": 443,
+              "region": "azure-westus2",
+              "priority": 30,
+              "spki_sha256": "kUibFrCLLW_QmjRGcrH9WK6LzKOgGT5k-LTESKgPNsE"
+            },
+            {
+              "id": "node-3",
+              "server": "meet-3.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 3,
+              "spki_sha256": "r_Np9Qx9Rxw97ZaP2kef52g8ccDXHvhkDAdqI8RWQq0"
+            },
+            {
+              "id": "node-4",
+              "server": "meet-4.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 4,
+              "spki_sha256": "9FrGf3BwESzBBOiHr6MrHRlFZvXW91phOdWrWdxeU0Y"
+            },
+            {
+              "id": "node-5",
+              "server": "meet-5.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 5,
+              "spki_sha256": "RVkeyN9xYeTgNsduaxA5vJjvEm4aRKJJBXnTIORX0UM"
+            },
+            {
+              "id": "node-6",
+              "server": "meet-6.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 6,
+              "spki_sha256": "yUsUbKbRWuekIS_GBJT7QysOLbREU_5g562oBNtKwuU"
+            },
+            {
+              "id": "node-7",
+              "server": "meet-7.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 7,
+              "spki_sha256": "D1w7TlGJv9UGImJ1cjLaDjtSazyLrfqoSl3zFey7xK8"
+            },
+            {
+              "id": "node-8",
+              "server": "meet-8.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 8,
+              "spki_sha256": "r1gbwO_0knfmhzKc8KbVkC1xB_rXVCN4OnLzXm43esI"
+            },
+            {
+              "id": "node-9",
+              "server": "meet-9.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 9,
+              "spki_sha256": "1CaPEZ3Wi01X3QhLSeVzgmgiD9vtQe0I1N9N4nYzgPk"
+            },
+            {
+              "id": "node-10",
+              "server": "meet-10.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 10,
+              "spki_sha256": "OhFyM49vh1H6s5BYgy-vbm6mgiAILfgdvpBYmdnZDrQ"
+            },
+            {
+              "id": "node-11",
+              "server": "meet-11.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 11,
+              "spki_sha256": "wLLlUr-6e6pV0XQlXVN7orVuaeJ2sGrnDEUCnOLwpes"
+            },
+            {
+              "id": "node-12",
+              "server": "meet-12.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 12,
+              "spki_sha256": "wSkSDOGqAzRnUGrfbskHhQJhTkufNY99fmyFVdGL6wk"
+            },
+            {
+              "id": "node-13",
+              "server": "meet-13.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 13,
+              "spki_sha256": "v7ti64eBep0ByZVnweasXsT8YDJ2tMqbRVfkBHvyBek"
+            },
+            {
+              "id": "node-14",
+              "server": "meet-14.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 14,
+              "spki_sha256": "nxaUeR5PA_uXMm7xY_rbscueBn09iUfhmGVwYdoYiaI"
+            },
+            {
+              "id": "node-15",
+              "server": "meet-15.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 15,
+              "spki_sha256": "E9D4kunDZuCNY5HPEFYEmyUddBKQYeqOElVN8AZ_CXw"
+            },
+            {
+              "id": "node-16",
+              "server": "meet-16.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 16,
+              "spki_sha256": "u6mv72d_bWpi7Y71-teEOcDbG1vPmGnRMrTC7BME_Is"
+            },
+            {
+              "id": "node-17",
+              "server": "meet-17.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 17,
+              "spki_sha256": "75kmGpjnRn7GUrwUQIcIuNi8dfxm-sZqqdYSpOWXGw0"
+            },
+            {
+              "id": "node-18",
+              "server": "meet-18.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 18,
+              "spki_sha256": "UuMu4HTKsczhXElaA4XA_K3YReydziDkNyM5P1f2WDY"
+            },
+            {
+              "id": "node-19",
+              "server": "meet-19.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 19,
+              "spki_sha256": "lx04pI-vlaHwvHjRT_pzZavBF0MroIixYrniIKjDP3c"
+            },
+            {
+              "id": "node-20",
+              "server": "meet-20.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 20,
+              "spki_sha256": "AG5P4PCQEty_48MbgmWoUh1aYwWLTfAocCEfw8j2r7E"
+            },
+            {
+              "id": "node-21",
+              "server": "meet-21.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 21,
+              "spki_sha256": "IeT0mrlAPzZptkIV5rTv0hHo9tBGN264LB0x_0amQk8"
+            },
+            {
+              "id": "node-22",
+              "server": "meet-22.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 22,
+              "spki_sha256": "5a_LctJkwpQnxkaQX2NxgvBBRUUfhI7r1n7zZgpaneg"
+            },
+            {
+              "id": "node-23",
+              "server": "meet-23.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 23,
+              "spki_sha256": "czKThsyRD8UfzwlaXOV3E2lnLIGMREiRnhInAB-BYwo"
+            },
+            {
+              "id": "node-24",
+              "server": "meet-24.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 24,
+              "spki_sha256": "pRah3hAgZq0MdP8VEN3gy7W70wnAi1mVZdCdwUQaQWE"
+            },
+            {
+              "id": "node-25",
+              "server": "meet-25.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 25,
+              "spki_sha256": "tcLTfEPN4e1PhZxQkh40EqYAqZuM68JvcyQCrgcHYe4"
+            },
+            {
+              "id": "node-26",
+              "server": "meet-26.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 26,
+              "spki_sha256": "Zb_ZHat-LkjjF4XCxIyYsbPPWevRw4zZ8mRtgZ5s0-g"
+            },
+            {
+              "id": "node-27",
+              "server": "meet-27.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 27,
+              "spki_sha256": "eUAMWUKGOBsifzerGH_3Lyx325W4PT3tEb6PQ50QdnA"
+            },
+            {
+              "id": "node-28",
+              "server": "meet-28.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 28,
+              "spki_sha256": "6t93GfCogq8OEZ5J2lL_izcoVswInjq8uWqNRpJFCeg"
+            },
+            {
+              "id": "node-29",
+              "server": "meet-29.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 29,
+              "spki_sha256": "6_OdOBIFYwZzgGLlLM7b8o79yiPVBxH-RaKgVJU-Nok"
+            },
+            {
+              "id": "node-30",
+              "server": "meet-30.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 30,
+              "spki_sha256": "sW9UMmhrK9VsPnlLIXq4gSHll1tUHqi1a_xjxLP0HdE"
+            },
+            {
+              "id": "node-31",
+              "server": "meet-31.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 31,
+              "spki_sha256": "UusMC8u9b0WQKDf_k3QYTODKfgXlK_184O5LkJa4T5A"
+            },
+            {
+              "id": "node-32",
+              "server": "meet-32.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 32,
+              "spki_sha256": "pf0X7N6gEdsEAo-TF2qexrzop2KVNuNc-mvdfFeNwe0"
+            },
+            {
+              "id": "node-33",
+              "server": "meet-33.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 33,
+              "spki_sha256": "TLsYSUi4V-Y3pqVguibwPD7xsPB2f8y8bbbKuNpR-XM"
+            },
+            {
+              "id": "node-34",
+              "server": "meet-34.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 34,
+              "spki_sha256": "iauMJORU65zaIwvVOuYv7CqhXIOcFNVV8-g4UtwgDXg"
+            },
+            {
+              "id": "node-35",
+              "server": "meet-35.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 35,
+              "spki_sha256": "ntBtzWRv6jgrIqeLheKp1S9qNm0QKpb0bWTuhiXOhWU"
+            },
+            {
+              "id": "node-36",
+              "server": "meet-36.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 36,
+              "spki_sha256": "Wfn8r0nYuPdQWeVH0Tr8B88iMiS5lGVgPvgAGKjQtDA"
+            },
+            {
+              "id": "node-37",
+              "server": "meet-37.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 37,
+              "spki_sha256": "oJtuhwTDcSKu8_N55APQ4zJ_nqQrv_j5vLII1h-Q9Yo"
+            },
+            {
+              "id": "node-38",
+              "server": "meet-38.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 38,
+              "spki_sha256": "8N8bKN_OY2bteZp7XjOQ65cJdwN7t68wL2mcmYPVPA8"
+            },
+            {
+              "id": "node-39",
+              "server": "meet-39.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 39,
+              "spki_sha256": "s0lO05GyXN3WIvUIDuqEeH6qasF2EzsWnxncC9ICKVI"
+            },
+            {
+              "id": "node-40",
+              "server": "meet-40.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 40,
+              "spki_sha256": "1gNI7w-qS2X9SlziLIzyxZdsIeO4b-XnKGnDL0O_aZo"
+            },
+            {
+              "id": "node-41",
+              "server": "meet-41.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 41,
+              "spki_sha256": "-klj0jvASES2ftfLag_vVtkEjULASSmz6dwq56XZq7s"
+            },
+            {
+              "id": "node-42",
+              "server": "meet-42.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 42,
+              "spki_sha256": "VGdhARdv212LzDuOFNM4GSnzSqAy8e1pVRjwTRhxL60"
+            },
+            {
+              "id": "node-43",
+              "server": "meet-43.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 43,
+              "spki_sha256": "OzQtCgdsSCkZmYF6h3vrHkhvn1ed635BHGdNnhaP2BM"
+            },
+            {
+              "id": "node-44",
+              "server": "meet-44.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 44,
+              "spki_sha256": "9-Vzc9ZmQXieLLHVm8eWJVz8Fqag72xvW3NqQIStN-E"
+            },
+            {
+              "id": "node-45",
+              "server": "meet-45.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 45,
+              "spki_sha256": "2s0zeYlnRUql2tmlin7wiryQFqF6lWnXZZ4_vwMYB64"
+            },
+            {
+              "id": "node-46",
+              "server": "meet-46.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 46,
+              "spki_sha256": "_jc1Ynv3IMEbLiI8iMQfE86ygBNyoyM7VTy3jw6M8Iw"
+            },
+            {
+              "id": "node-47",
+              "server": "meet-47.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 47,
+              "spki_sha256": "wCp81wqDVziwucqxRDWkWyvpzg2aQR310ky8TN3EgJA"
+            },
+            {
+              "id": "node-48",
+              "server": "meet-48.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 48,
+              "spki_sha256": "OJbZnDovPqo9QuAZLTccJLUYLAuo7dS5a878cVmE74Q"
+            },
+            {
+              "id": "node-49",
+              "server": "meet-49.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 49,
+              "spki_sha256": "Nrf5sFN5Cg0LuM0lqDUkotz6EZXmQ5ECw9wABSprjo4"
+            },
+            {
+              "id": "node-50",
+              "server": "meet-50.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 50,
+              "spki_sha256": "IcEUPLAz5L__JWUTjxPTb9W9Y0dsXOFLsCtNtAlDMws"
+            },
+            {
+              "id": "node-51",
+              "server": "meet-51.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 51,
+              "spki_sha256": "T_M25_vEbXAMGqu4iIkKNKLdqRwQGhGV-joi7ugYiJY"
+            },
+            {
+              "id": "node-52",
+              "server": "meet-52.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 52,
+              "spki_sha256": "P6NDPm9idAoitiUCvZyNJuvyVGkP7KUbIkQJMZ2XPus"
+            },
+            {
+              "id": "node-53",
+              "server": "meet-53.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 53,
+              "spki_sha256": "YkKvPjR2-JBup--b9y0qcozwnXqEjqLHeVhxKPFQATE"
+            },
+            {
+              "id": "node-54",
+              "server": "meet-54.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 54,
+              "spki_sha256": "Vy5C4aWzwoJ-ytUr2eghQTsZVXxGmBVQ2RvlQ8IjnN8"
+            },
+            {
+              "id": "node-55",
+              "server": "meet-55.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 55,
+              "spki_sha256": "Sd_7cPWzLV1Mx7qcnAx7qI7w0UTp4_BjmyQWrTzL00E"
+            },
+            {
+              "id": "node-56",
+              "server": "meet-56.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 56,
+              "spki_sha256": "1xIdLI98tEEi3lCH7agITWHoN3YfMaeP-YOLzG6-eGU"
+            },
+            {
+              "id": "node-57",
+              "server": "meet-57.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 57,
+              "spki_sha256": "C5vu0lSvBS7mf_d763KMqO3M2DQNmMhMsKw_vDdks0Y"
+            },
+            {
+              "id": "node-58",
+              "server": "meet-58.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 58,
+              "spki_sha256": "mWzeMJysdenCWBP71iMHzOtw_oY7a53b9PfqTpsiAn0"
+            },
+            {
+              "id": "node-59",
+              "server": "meet-59.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 59,
+              "spki_sha256": "Dy1AWKB2Vb8kSU3sHxZLgTmwI_XiJU7hDBqqczAwPZo"
+            },
+            {
+              "id": "node-60",
+              "server": "meet-60.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 60,
+              "spki_sha256": "9wW7tx0kYsbumI_Q12hf09pg18rWyECzAaWuRUgc7cE"
+            },
+            {
+              "id": "node-61",
+              "server": "meet-61.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 61,
+              "spki_sha256": "_ytklgLB1nxeovAni4X-gHNRclcHTC4YDh1qIV2Qcm8"
+            },
+            {
+              "id": "node-62",
+              "server": "meet-62.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 62,
+              "spki_sha256": "u1wwAGUw7jopc0n-onOlZBqJQHFsjzGtI_Ux6Kfxl9c"
+            },
+            {
+              "id": "node-63",
+              "server": "meet-63.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 63,
+              "spki_sha256": "rqXS7wSjBxcNk50AV1aeFW1tNtoWdqUc4VAWYBSC8Sw"
+            },
+            {
+              "id": "node-64",
+              "server": "meet-64.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 64,
+              "spki_sha256": "Ci16_qoNb8w-isfsRt0Ch20vb1g654EOaXxUQnZ0iks"
+            },
+            {
+              "id": "node-65",
+              "server": "meet-65.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 65,
+              "spki_sha256": "qJB6XDel1l4_c0bc-1pAVQ1KzeuDFFOzyjO-PjOkYMA"
+            },
+            {
+              "id": "node-66",
+              "server": "meet-66.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 66,
+              "spki_sha256": "MtNUdMwabKrjIyir9erpBkibVU8blD73fOwuufNSYGM"
+            },
+            {
+              "id": "node-67",
+              "server": "meet-67.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 67,
+              "spki_sha256": "HJi8IXMlzW1kJmQGA8fb99wRuNnDt6l3TScNhx7Cmt8"
+            },
+            {
+              "id": "node-68",
+              "server": "meet-68.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 68,
+              "spki_sha256": "MjZNN45LlsXYtwAGVBgTfGFxX5OA8VPoakY_VOh2SNo"
+            },
+            {
+              "id": "node-69",
+              "server": "meet-69.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 69,
+              "spki_sha256": "sETedWyq4AcBqLQ5YG-ma_M-N0ZlwuVrvV7UTXRHd8U"
+            },
+            {
+              "id": "node-70",
+              "server": "meet-70.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 70,
+              "spki_sha256": "HZv3lqTjew6UaV2iMMBVvGGrx_FoaFPoRZMQfrmtpQg"
+            },
+            {
+              "id": "node-71",
+              "server": "meet-71.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 71,
+              "spki_sha256": "bm_9FIpUoblsrxwS5VgcVnKEg-rrf-V6A5wG43jRBxs"
+            },
+            {
+              "id": "node-72",
+              "server": "meet-72.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 72,
+              "spki_sha256": "eGvF3EnvpMYX6QrmXNn2XrfIooYs7W194NPxrxKb64A"
+            },
+            {
+              "id": "node-73",
+              "server": "meet-73.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 73,
+              "spki_sha256": "XyXr66XIDbLyNgtxEzPolkfizwjBY5QUyWbP9HKJ01E"
+            },
+            {
+              "id": "node-74",
+              "server": "meet-74.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 74,
+              "spki_sha256": "6MuNj9lzE8vWnVefgQbVAnRGyzR8029qC_IvijFXpeY"
+            },
+            {
+              "id": "node-75",
+              "server": "meet-75.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 75,
+              "spki_sha256": "zAcvngvEJSPAPNbmipd-Ui6uQFJo68TinUEudsN17l8"
+            },
+            {
+              "id": "node-76",
+              "server": "meet-76.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 76,
+              "spki_sha256": "VXxqns7hqm62IiLyaYr2pgLoILtlcfNo82_geBif2gE"
+            },
+            {
+              "id": "node-77",
+              "server": "meet-77.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 77,
+              "spki_sha256": "92LLgUUzut25vjEzgiWwqPWfKUQQKzthryaL8pYblPU"
+            },
+            {
+              "id": "node-78",
+              "server": "meet-78.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 78,
+              "spki_sha256": "ICmZ9fZvYKrShvqTm6TYKz-V5yfDCahNLhcFlo7XyME"
+            },
+            {
+              "id": "node-79",
+              "server": "meet-79.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 79,
+              "spki_sha256": "HWfeEGdF1Fgicn4_C-m34dAI2kLxNjfBOeXL9y9A1ug"
+            },
+            {
+              "id": "node-80",
+              "server": "meet-80.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 80,
+              "spki_sha256": "gYyAbugdT7g-Uaqy5lvJxNFzOBCUUZnOG38iDvyAEXo"
+            },
+            {
+              "id": "node-81",
+              "server": "meet-81.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 81,
+              "spki_sha256": "dyMttBsrY-bySt0WT-gKwDP-vuxtF9st1S1BSiai6mk"
+            },
+            {
+              "id": "node-82",
+              "server": "meet-82.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 82,
+              "spki_sha256": "da50KlEpE_1QKHrrSkUVwus53h1G7GWlFulxXm17_Vs"
+            },
+            {
+              "id": "node-83",
+              "server": "meet-83.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 83,
+              "spki_sha256": "cMaCIS3GqxxXxIDIDljz_s-cbwFpjoK_BYt4wroT4V0"
+            },
+            {
+              "id": "node-84",
+              "server": "meet-84.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 84,
+              "spki_sha256": "c7IW8pNSgYM4zw1q96cbRogeKuCggPSgQJeVRyg7awo"
+            },
+            {
+              "id": "node-85",
+              "server": "meet-85.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 85,
+              "spki_sha256": "aBFZyZG0tBWja181wcIzEfdAgZyWekK_Y0Z7S3Dhucw"
+            },
+            {
+              "id": "node-86",
+              "server": "meet-86.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 86,
+              "spki_sha256": "hQyS9qQFkoIzkzmxJUO8ojEN2xVEodoTVbuNZgUkdV0"
+            },
+            {
+              "id": "node-87",
+              "server": "meet-87.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 87,
+              "spki_sha256": "oLgYXlu7gugqiwyYjFU8uCSe_6PivaOsdjiCcRd_Sl8"
+            },
+            {
+              "id": "node-88",
+              "server": "meet-88.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 88,
+              "spki_sha256": "YQxE0CcNvfiugbJ92gTfTL7LkmHtvk6EiBF2xz3yTBw"
+            },
+            {
+              "id": "node-89",
+              "server": "meet-89.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 89,
+              "spki_sha256": "j7Rore_pYGejZDWP5lhcmtBw4TWd3PbOak8vxAAW5Nw"
+            },
+            {
+              "id": "node-90",
+              "server": "meet-90.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 90,
+              "spki_sha256": "iYl5fdbzzDYs0lDy3aTXh5mWvc6m8-4O4CFVmgLT7H8"
+            },
+            {
+              "id": "node-91",
+              "server": "meet-91.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 91,
+              "spki_sha256": "FAMLyOMD3WGPXPW7lBlMvdwRKXGtojKi3maVJYqZaxw"
+            },
+            {
+              "id": "node-92",
+              "server": "meet-92.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 92,
+              "spki_sha256": "1o-t2pSU1a2hZrFZD1Kks_zzk1h1B2EjcOEbNL5DXgI"
+            },
+            {
+              "id": "node-93",
+              "server": "meet-93.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 93,
+              "spki_sha256": "LFPp16bR5Mt1k7CmCmk4GJFKeipgab5whCsew6RmFcw"
+            },
+            {
+              "id": "node-94",
+              "server": "meet-94.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 94,
+              "spki_sha256": "KV1upVOCoHFsaqRILgkQP-xVhJmw0U29gwM5nP2oW1w"
+            },
+            {
+              "id": "node-95",
+              "server": "meet-95.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 95,
+              "spki_sha256": "CbOoRureXvMbbciIH6FIsMgG3S9a_8REKn_JmTobO0E"
+            },
+            {
+              "id": "node-96",
+              "server": "meet-96.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 96,
+              "spki_sha256": "1LywHEcHm_ArVFk2dOXJNAqtfq0nIDQyDBnd95Gpjog"
+            },
+            {
+              "id": "node-97",
+              "server": "meet-97.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 97,
+              "spki_sha256": "aqc18G-wWcRpSece2CFFgDyvz-eah1F3_MHWC1fiaaA"
+            },
+            {
+              "id": "node-98",
+              "server": "meet-98.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 98,
+              "spki_sha256": "O4FDQwrRwVnR4CgBrOyMsGviMyw3A82Rld51rT_M1bA"
+            },
+            {
+              "id": "node-99",
+              "server": "meet-99.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 99,
+              "spki_sha256": "-zyz4Z54A_LtjDe12EIa8agI-6m6KrNwiB1Zs2DQjxs"
+            }
+          ]
+        },
+        "sig": "MEYCIQD/LOnCGCbQHa/FCLwOh8wA/XbL5lTXwAmsgmnPZWQVwQIhAOwzkHZBr4at4DfwPwZ+NT4OcpOrlKX2VLDKbS9+K7yH"
+      },
+      "held_version": null,
+      "held_cluster": null,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "name": "101 nodes",
+      "wire": {
+        "directory": {
+          "v": 2,
+          "typ": "lucid-meet-relay-directory",
+          "cluster": "emertins-meet",
+          "version": 7,
+          "issued": "2026-11-25T04:00:00Z",
+          "expires": "2027-11-25T04:00:00Z",
+          "nodes": [
+            {
+              "id": "lab",
+              "server": "meet.emertins.com",
+              "port": 443,
+              "address": "lucidhubmeeting.emertins.com",
+              "region": "home",
+              "priority": 10,
+              "spki_sha256": "YB3a2nK40YwBe5z8aoaomXE7RNLHAageJLgkuVWyToE",
+              "fallback": "azure"
+            },
+            {
+              "id": "azure",
+              "server": "meet-azure.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 20,
+              "spki_sha256": "E9C70NgbcDzHIj6JcLQt9cR0K2eNTB5tuGkwwYysxsQ"
+            },
+            {
+              "id": "azure-west",
+              "server": "meet-azw.emertins.com",
+              "port": 443,
+              "region": "azure-westus2",
+              "priority": 30,
+              "spki_sha256": "kUibFrCLLW_QmjRGcrH9WK6LzKOgGT5k-LTESKgPNsE"
+            },
+            {
+              "id": "node-3",
+              "server": "meet-3.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 3,
+              "spki_sha256": "r_Np9Qx9Rxw97ZaP2kef52g8ccDXHvhkDAdqI8RWQq0"
+            },
+            {
+              "id": "node-4",
+              "server": "meet-4.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 4,
+              "spki_sha256": "9FrGf3BwESzBBOiHr6MrHRlFZvXW91phOdWrWdxeU0Y"
+            },
+            {
+              "id": "node-5",
+              "server": "meet-5.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 5,
+              "spki_sha256": "RVkeyN9xYeTgNsduaxA5vJjvEm4aRKJJBXnTIORX0UM"
+            },
+            {
+              "id": "node-6",
+              "server": "meet-6.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 6,
+              "spki_sha256": "yUsUbKbRWuekIS_GBJT7QysOLbREU_5g562oBNtKwuU"
+            },
+            {
+              "id": "node-7",
+              "server": "meet-7.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 7,
+              "spki_sha256": "D1w7TlGJv9UGImJ1cjLaDjtSazyLrfqoSl3zFey7xK8"
+            },
+            {
+              "id": "node-8",
+              "server": "meet-8.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 8,
+              "spki_sha256": "r1gbwO_0knfmhzKc8KbVkC1xB_rXVCN4OnLzXm43esI"
+            },
+            {
+              "id": "node-9",
+              "server": "meet-9.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 9,
+              "spki_sha256": "1CaPEZ3Wi01X3QhLSeVzgmgiD9vtQe0I1N9N4nYzgPk"
+            },
+            {
+              "id": "node-10",
+              "server": "meet-10.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 10,
+              "spki_sha256": "OhFyM49vh1H6s5BYgy-vbm6mgiAILfgdvpBYmdnZDrQ"
+            },
+            {
+              "id": "node-11",
+              "server": "meet-11.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 11,
+              "spki_sha256": "wLLlUr-6e6pV0XQlXVN7orVuaeJ2sGrnDEUCnOLwpes"
+            },
+            {
+              "id": "node-12",
+              "server": "meet-12.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 12,
+              "spki_sha256": "wSkSDOGqAzRnUGrfbskHhQJhTkufNY99fmyFVdGL6wk"
+            },
+            {
+              "id": "node-13",
+              "server": "meet-13.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 13,
+              "spki_sha256": "v7ti64eBep0ByZVnweasXsT8YDJ2tMqbRVfkBHvyBek"
+            },
+            {
+              "id": "node-14",
+              "server": "meet-14.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 14,
+              "spki_sha256": "nxaUeR5PA_uXMm7xY_rbscueBn09iUfhmGVwYdoYiaI"
+            },
+            {
+              "id": "node-15",
+              "server": "meet-15.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 15,
+              "spki_sha256": "E9D4kunDZuCNY5HPEFYEmyUddBKQYeqOElVN8AZ_CXw"
+            },
+            {
+              "id": "node-16",
+              "server": "meet-16.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 16,
+              "spki_sha256": "u6mv72d_bWpi7Y71-teEOcDbG1vPmGnRMrTC7BME_Is"
+            },
+            {
+              "id": "node-17",
+              "server": "meet-17.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 17,
+              "spki_sha256": "75kmGpjnRn7GUrwUQIcIuNi8dfxm-sZqqdYSpOWXGw0"
+            },
+            {
+              "id": "node-18",
+              "server": "meet-18.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 18,
+              "spki_sha256": "UuMu4HTKsczhXElaA4XA_K3YReydziDkNyM5P1f2WDY"
+            },
+            {
+              "id": "node-19",
+              "server": "meet-19.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 19,
+              "spki_sha256": "lx04pI-vlaHwvHjRT_pzZavBF0MroIixYrniIKjDP3c"
+            },
+            {
+              "id": "node-20",
+              "server": "meet-20.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 20,
+              "spki_sha256": "AG5P4PCQEty_48MbgmWoUh1aYwWLTfAocCEfw8j2r7E"
+            },
+            {
+              "id": "node-21",
+              "server": "meet-21.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 21,
+              "spki_sha256": "IeT0mrlAPzZptkIV5rTv0hHo9tBGN264LB0x_0amQk8"
+            },
+            {
+              "id": "node-22",
+              "server": "meet-22.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 22,
+              "spki_sha256": "5a_LctJkwpQnxkaQX2NxgvBBRUUfhI7r1n7zZgpaneg"
+            },
+            {
+              "id": "node-23",
+              "server": "meet-23.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 23,
+              "spki_sha256": "czKThsyRD8UfzwlaXOV3E2lnLIGMREiRnhInAB-BYwo"
+            },
+            {
+              "id": "node-24",
+              "server": "meet-24.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 24,
+              "spki_sha256": "pRah3hAgZq0MdP8VEN3gy7W70wnAi1mVZdCdwUQaQWE"
+            },
+            {
+              "id": "node-25",
+              "server": "meet-25.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 25,
+              "spki_sha256": "tcLTfEPN4e1PhZxQkh40EqYAqZuM68JvcyQCrgcHYe4"
+            },
+            {
+              "id": "node-26",
+              "server": "meet-26.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 26,
+              "spki_sha256": "Zb_ZHat-LkjjF4XCxIyYsbPPWevRw4zZ8mRtgZ5s0-g"
+            },
+            {
+              "id": "node-27",
+              "server": "meet-27.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 27,
+              "spki_sha256": "eUAMWUKGOBsifzerGH_3Lyx325W4PT3tEb6PQ50QdnA"
+            },
+            {
+              "id": "node-28",
+              "server": "meet-28.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 28,
+              "spki_sha256": "6t93GfCogq8OEZ5J2lL_izcoVswInjq8uWqNRpJFCeg"
+            },
+            {
+              "id": "node-29",
+              "server": "meet-29.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 29,
+              "spki_sha256": "6_OdOBIFYwZzgGLlLM7b8o79yiPVBxH-RaKgVJU-Nok"
+            },
+            {
+              "id": "node-30",
+              "server": "meet-30.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 30,
+              "spki_sha256": "sW9UMmhrK9VsPnlLIXq4gSHll1tUHqi1a_xjxLP0HdE"
+            },
+            {
+              "id": "node-31",
+              "server": "meet-31.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 31,
+              "spki_sha256": "UusMC8u9b0WQKDf_k3QYTODKfgXlK_184O5LkJa4T5A"
+            },
+            {
+              "id": "node-32",
+              "server": "meet-32.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 32,
+              "spki_sha256": "pf0X7N6gEdsEAo-TF2qexrzop2KVNuNc-mvdfFeNwe0"
+            },
+            {
+              "id": "node-33",
+              "server": "meet-33.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 33,
+              "spki_sha256": "TLsYSUi4V-Y3pqVguibwPD7xsPB2f8y8bbbKuNpR-XM"
+            },
+            {
+              "id": "node-34",
+              "server": "meet-34.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 34,
+              "spki_sha256": "iauMJORU65zaIwvVOuYv7CqhXIOcFNVV8-g4UtwgDXg"
+            },
+            {
+              "id": "node-35",
+              "server": "meet-35.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 35,
+              "spki_sha256": "ntBtzWRv6jgrIqeLheKp1S9qNm0QKpb0bWTuhiXOhWU"
+            },
+            {
+              "id": "node-36",
+              "server": "meet-36.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 36,
+              "spki_sha256": "Wfn8r0nYuPdQWeVH0Tr8B88iMiS5lGVgPvgAGKjQtDA"
+            },
+            {
+              "id": "node-37",
+              "server": "meet-37.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 37,
+              "spki_sha256": "oJtuhwTDcSKu8_N55APQ4zJ_nqQrv_j5vLII1h-Q9Yo"
+            },
+            {
+              "id": "node-38",
+              "server": "meet-38.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 38,
+              "spki_sha256": "8N8bKN_OY2bteZp7XjOQ65cJdwN7t68wL2mcmYPVPA8"
+            },
+            {
+              "id": "node-39",
+              "server": "meet-39.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 39,
+              "spki_sha256": "s0lO05GyXN3WIvUIDuqEeH6qasF2EzsWnxncC9ICKVI"
+            },
+            {
+              "id": "node-40",
+              "server": "meet-40.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 40,
+              "spki_sha256": "1gNI7w-qS2X9SlziLIzyxZdsIeO4b-XnKGnDL0O_aZo"
+            },
+            {
+              "id": "node-41",
+              "server": "meet-41.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 41,
+              "spki_sha256": "-klj0jvASES2ftfLag_vVtkEjULASSmz6dwq56XZq7s"
+            },
+            {
+              "id": "node-42",
+              "server": "meet-42.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 42,
+              "spki_sha256": "VGdhARdv212LzDuOFNM4GSnzSqAy8e1pVRjwTRhxL60"
+            },
+            {
+              "id": "node-43",
+              "server": "meet-43.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 43,
+              "spki_sha256": "OzQtCgdsSCkZmYF6h3vrHkhvn1ed635BHGdNnhaP2BM"
+            },
+            {
+              "id": "node-44",
+              "server": "meet-44.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 44,
+              "spki_sha256": "9-Vzc9ZmQXieLLHVm8eWJVz8Fqag72xvW3NqQIStN-E"
+            },
+            {
+              "id": "node-45",
+              "server": "meet-45.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 45,
+              "spki_sha256": "2s0zeYlnRUql2tmlin7wiryQFqF6lWnXZZ4_vwMYB64"
+            },
+            {
+              "id": "node-46",
+              "server": "meet-46.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 46,
+              "spki_sha256": "_jc1Ynv3IMEbLiI8iMQfE86ygBNyoyM7VTy3jw6M8Iw"
+            },
+            {
+              "id": "node-47",
+              "server": "meet-47.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 47,
+              "spki_sha256": "wCp81wqDVziwucqxRDWkWyvpzg2aQR310ky8TN3EgJA"
+            },
+            {
+              "id": "node-48",
+              "server": "meet-48.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 48,
+              "spki_sha256": "OJbZnDovPqo9QuAZLTccJLUYLAuo7dS5a878cVmE74Q"
+            },
+            {
+              "id": "node-49",
+              "server": "meet-49.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 49,
+              "spki_sha256": "Nrf5sFN5Cg0LuM0lqDUkotz6EZXmQ5ECw9wABSprjo4"
+            },
+            {
+              "id": "node-50",
+              "server": "meet-50.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 50,
+              "spki_sha256": "IcEUPLAz5L__JWUTjxPTb9W9Y0dsXOFLsCtNtAlDMws"
+            },
+            {
+              "id": "node-51",
+              "server": "meet-51.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 51,
+              "spki_sha256": "T_M25_vEbXAMGqu4iIkKNKLdqRwQGhGV-joi7ugYiJY"
+            },
+            {
+              "id": "node-52",
+              "server": "meet-52.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 52,
+              "spki_sha256": "P6NDPm9idAoitiUCvZyNJuvyVGkP7KUbIkQJMZ2XPus"
+            },
+            {
+              "id": "node-53",
+              "server": "meet-53.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 53,
+              "spki_sha256": "YkKvPjR2-JBup--b9y0qcozwnXqEjqLHeVhxKPFQATE"
+            },
+            {
+              "id": "node-54",
+              "server": "meet-54.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 54,
+              "spki_sha256": "Vy5C4aWzwoJ-ytUr2eghQTsZVXxGmBVQ2RvlQ8IjnN8"
+            },
+            {
+              "id": "node-55",
+              "server": "meet-55.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 55,
+              "spki_sha256": "Sd_7cPWzLV1Mx7qcnAx7qI7w0UTp4_BjmyQWrTzL00E"
+            },
+            {
+              "id": "node-56",
+              "server": "meet-56.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 56,
+              "spki_sha256": "1xIdLI98tEEi3lCH7agITWHoN3YfMaeP-YOLzG6-eGU"
+            },
+            {
+              "id": "node-57",
+              "server": "meet-57.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 57,
+              "spki_sha256": "C5vu0lSvBS7mf_d763KMqO3M2DQNmMhMsKw_vDdks0Y"
+            },
+            {
+              "id": "node-58",
+              "server": "meet-58.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 58,
+              "spki_sha256": "mWzeMJysdenCWBP71iMHzOtw_oY7a53b9PfqTpsiAn0"
+            },
+            {
+              "id": "node-59",
+              "server": "meet-59.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 59,
+              "spki_sha256": "Dy1AWKB2Vb8kSU3sHxZLgTmwI_XiJU7hDBqqczAwPZo"
+            },
+            {
+              "id": "node-60",
+              "server": "meet-60.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 60,
+              "spki_sha256": "9wW7tx0kYsbumI_Q12hf09pg18rWyECzAaWuRUgc7cE"
+            },
+            {
+              "id": "node-61",
+              "server": "meet-61.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 61,
+              "spki_sha256": "_ytklgLB1nxeovAni4X-gHNRclcHTC4YDh1qIV2Qcm8"
+            },
+            {
+              "id": "node-62",
+              "server": "meet-62.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 62,
+              "spki_sha256": "u1wwAGUw7jopc0n-onOlZBqJQHFsjzGtI_Ux6Kfxl9c"
+            },
+            {
+              "id": "node-63",
+              "server": "meet-63.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 63,
+              "spki_sha256": "rqXS7wSjBxcNk50AV1aeFW1tNtoWdqUc4VAWYBSC8Sw"
+            },
+            {
+              "id": "node-64",
+              "server": "meet-64.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 64,
+              "spki_sha256": "Ci16_qoNb8w-isfsRt0Ch20vb1g654EOaXxUQnZ0iks"
+            },
+            {
+              "id": "node-65",
+              "server": "meet-65.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 65,
+              "spki_sha256": "qJB6XDel1l4_c0bc-1pAVQ1KzeuDFFOzyjO-PjOkYMA"
+            },
+            {
+              "id": "node-66",
+              "server": "meet-66.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 66,
+              "spki_sha256": "MtNUdMwabKrjIyir9erpBkibVU8blD73fOwuufNSYGM"
+            },
+            {
+              "id": "node-67",
+              "server": "meet-67.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 67,
+              "spki_sha256": "HJi8IXMlzW1kJmQGA8fb99wRuNnDt6l3TScNhx7Cmt8"
+            },
+            {
+              "id": "node-68",
+              "server": "meet-68.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 68,
+              "spki_sha256": "MjZNN45LlsXYtwAGVBgTfGFxX5OA8VPoakY_VOh2SNo"
+            },
+            {
+              "id": "node-69",
+              "server": "meet-69.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 69,
+              "spki_sha256": "sETedWyq4AcBqLQ5YG-ma_M-N0ZlwuVrvV7UTXRHd8U"
+            },
+            {
+              "id": "node-70",
+              "server": "meet-70.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 70,
+              "spki_sha256": "HZv3lqTjew6UaV2iMMBVvGGrx_FoaFPoRZMQfrmtpQg"
+            },
+            {
+              "id": "node-71",
+              "server": "meet-71.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 71,
+              "spki_sha256": "bm_9FIpUoblsrxwS5VgcVnKEg-rrf-V6A5wG43jRBxs"
+            },
+            {
+              "id": "node-72",
+              "server": "meet-72.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 72,
+              "spki_sha256": "eGvF3EnvpMYX6QrmXNn2XrfIooYs7W194NPxrxKb64A"
+            },
+            {
+              "id": "node-73",
+              "server": "meet-73.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 73,
+              "spki_sha256": "XyXr66XIDbLyNgtxEzPolkfizwjBY5QUyWbP9HKJ01E"
+            },
+            {
+              "id": "node-74",
+              "server": "meet-74.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 74,
+              "spki_sha256": "6MuNj9lzE8vWnVefgQbVAnRGyzR8029qC_IvijFXpeY"
+            },
+            {
+              "id": "node-75",
+              "server": "meet-75.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 75,
+              "spki_sha256": "zAcvngvEJSPAPNbmipd-Ui6uQFJo68TinUEudsN17l8"
+            },
+            {
+              "id": "node-76",
+              "server": "meet-76.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 76,
+              "spki_sha256": "VXxqns7hqm62IiLyaYr2pgLoILtlcfNo82_geBif2gE"
+            },
+            {
+              "id": "node-77",
+              "server": "meet-77.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 77,
+              "spki_sha256": "92LLgUUzut25vjEzgiWwqPWfKUQQKzthryaL8pYblPU"
+            },
+            {
+              "id": "node-78",
+              "server": "meet-78.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 78,
+              "spki_sha256": "ICmZ9fZvYKrShvqTm6TYKz-V5yfDCahNLhcFlo7XyME"
+            },
+            {
+              "id": "node-79",
+              "server": "meet-79.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 79,
+              "spki_sha256": "HWfeEGdF1Fgicn4_C-m34dAI2kLxNjfBOeXL9y9A1ug"
+            },
+            {
+              "id": "node-80",
+              "server": "meet-80.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 80,
+              "spki_sha256": "gYyAbugdT7g-Uaqy5lvJxNFzOBCUUZnOG38iDvyAEXo"
+            },
+            {
+              "id": "node-81",
+              "server": "meet-81.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 81,
+              "spki_sha256": "dyMttBsrY-bySt0WT-gKwDP-vuxtF9st1S1BSiai6mk"
+            },
+            {
+              "id": "node-82",
+              "server": "meet-82.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 82,
+              "spki_sha256": "da50KlEpE_1QKHrrSkUVwus53h1G7GWlFulxXm17_Vs"
+            },
+            {
+              "id": "node-83",
+              "server": "meet-83.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 83,
+              "spki_sha256": "cMaCIS3GqxxXxIDIDljz_s-cbwFpjoK_BYt4wroT4V0"
+            },
+            {
+              "id": "node-84",
+              "server": "meet-84.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 84,
+              "spki_sha256": "c7IW8pNSgYM4zw1q96cbRogeKuCggPSgQJeVRyg7awo"
+            },
+            {
+              "id": "node-85",
+              "server": "meet-85.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 85,
+              "spki_sha256": "aBFZyZG0tBWja181wcIzEfdAgZyWekK_Y0Z7S3Dhucw"
+            },
+            {
+              "id": "node-86",
+              "server": "meet-86.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 86,
+              "spki_sha256": "hQyS9qQFkoIzkzmxJUO8ojEN2xVEodoTVbuNZgUkdV0"
+            },
+            {
+              "id": "node-87",
+              "server": "meet-87.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 87,
+              "spki_sha256": "oLgYXlu7gugqiwyYjFU8uCSe_6PivaOsdjiCcRd_Sl8"
+            },
+            {
+              "id": "node-88",
+              "server": "meet-88.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 88,
+              "spki_sha256": "YQxE0CcNvfiugbJ92gTfTL7LkmHtvk6EiBF2xz3yTBw"
+            },
+            {
+              "id": "node-89",
+              "server": "meet-89.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 89,
+              "spki_sha256": "j7Rore_pYGejZDWP5lhcmtBw4TWd3PbOak8vxAAW5Nw"
+            },
+            {
+              "id": "node-90",
+              "server": "meet-90.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 90,
+              "spki_sha256": "iYl5fdbzzDYs0lDy3aTXh5mWvc6m8-4O4CFVmgLT7H8"
+            },
+            {
+              "id": "node-91",
+              "server": "meet-91.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 91,
+              "spki_sha256": "FAMLyOMD3WGPXPW7lBlMvdwRKXGtojKi3maVJYqZaxw"
+            },
+            {
+              "id": "node-92",
+              "server": "meet-92.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 92,
+              "spki_sha256": "1o-t2pSU1a2hZrFZD1Kks_zzk1h1B2EjcOEbNL5DXgI"
+            },
+            {
+              "id": "node-93",
+              "server": "meet-93.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 93,
+              "spki_sha256": "LFPp16bR5Mt1k7CmCmk4GJFKeipgab5whCsew6RmFcw"
+            },
+            {
+              "id": "node-94",
+              "server": "meet-94.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 94,
+              "spki_sha256": "KV1upVOCoHFsaqRILgkQP-xVhJmw0U29gwM5nP2oW1w"
+            },
+            {
+              "id": "node-95",
+              "server": "meet-95.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 95,
+              "spki_sha256": "CbOoRureXvMbbciIH6FIsMgG3S9a_8REKn_JmTobO0E"
+            },
+            {
+              "id": "node-96",
+              "server": "meet-96.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 96,
+              "spki_sha256": "1LywHEcHm_ArVFk2dOXJNAqtfq0nIDQyDBnd95Gpjog"
+            },
+            {
+              "id": "node-97",
+              "server": "meet-97.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 97,
+              "spki_sha256": "aqc18G-wWcRpSece2CFFgDyvz-eah1F3_MHWC1fiaaA"
+            },
+            {
+              "id": "node-98",
+              "server": "meet-98.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 98,
+              "spki_sha256": "O4FDQwrRwVnR4CgBrOyMsGviMyw3A82Rld51rT_M1bA"
+            },
+            {
+              "id": "node-99",
+              "server": "meet-99.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 99,
+              "spki_sha256": "-zyz4Z54A_LtjDe12EIa8agI-6m6KrNwiB1Zs2DQjxs"
+            },
+            {
+              "id": "node-100",
+              "server": "meet-100.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 100,
+              "spki_sha256": "u0Rdc5YnJYFC_2w5KbayE-xtJhaYA8lqDapyHENFjE0"
+            }
+          ]
+        },
+        "sig": "MEYCIQCdFK/pKlQNqw7U1mDJN/CeuPKt5HFfVI61EqU5lhO/RgIhAIEzf5tnZvGJJlVnxv9MZljwmAVLKoExaPv/+DtEPXbC"
+      },
+      "held_version": null,
+      "held_cluster": null,
+      "ok": false,
+      "error": "schema"
+    },
+    {
+      "name": "missing spki_sha256",
+      "wire": {
+        "directory": {
+          "v": 2,
+          "typ": "lucid-meet-relay-directory",
+          "cluster": "emertins-meet",
+          "version": 7,
+          "issued": "2026-11-25T04:00:00Z",
+          "expires": "2027-11-25T04:00:00Z",
+          "nodes": [
+            {
+              "id": "lab",
+              "server": "meet.emertins.com",
+              "port": 443,
+              "address": "lucidhubmeeting.emertins.com",
+              "region": "home",
+              "priority": 10,
+              "spki_sha256": "YB3a2nK40YwBe5z8aoaomXE7RNLHAageJLgkuVWyToE",
+              "fallback": "azure"
+            },
+            {
+              "id": "azure",
+              "server": "meet-azure.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 20
+            },
+            {
+              "id": "azure-west",
+              "server": "meet-azw.emertins.com",
+              "port": 443,
+              "region": "azure-westus2",
+              "priority": 30,
+              "spki_sha256": "kUibFrCLLW_QmjRGcrH9WK6LzKOgGT5k-LTESKgPNsE"
+            }
+          ]
+        },
+        "sig": "MEUCIBwxKVpRVXH1icuqH9jOw9DekWh+wNer8HGR61nSf+5UAiEA5DF434EZqW1clUM0rFdCCxz4nJn6h04MooljzqMxbLI="
+      },
+      "held_version": null,
+      "held_cluster": null,
+      "ok": false,
+      "error": "schema"
+    },
+    {
+      "name": "duplicate pin",
+      "wire": {
+        "directory": {
+          "v": 2,
+          "typ": "lucid-meet-relay-directory",
+          "cluster": "emertins-meet",
+          "version": 7,
+          "issued": "2026-11-25T04:00:00Z",
+          "expires": "2027-11-25T04:00:00Z",
+          "nodes": [
+            {
+              "id": "lab",
+              "server": "meet.emertins.com",
+              "port": 443,
+              "address": "lucidhubmeeting.emertins.com",
+              "region": "home",
+              "priority": 10,
+              "spki_sha256": "YB3a2nK40YwBe5z8aoaomXE7RNLHAageJLgkuVWyToE",
+              "fallback": "azure"
+            },
+            {
+              "id": "azure",
+              "server": "meet-azure.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 20,
+              "spki_sha256": "E9C70NgbcDzHIj6JcLQt9cR0K2eNTB5tuGkwwYysxsQ"
+            },
+            {
+              "id": "azure-west",
+              "server": "meet-azw.emertins.com",
+              "port": 443,
+              "region": "azure-westus2",
+              "priority": 30,
+              "spki_sha256": "YB3a2nK40YwBe5z8aoaomXE7RNLHAageJLgkuVWyToE"
+            }
+          ]
+        },
+        "sig": "MEUCIDSmZD/3rER1fOyJ+9OUOaqa0je80An7dEeu3o87q+D8AiEArS4uoe5h7RV9t9OSXd27LkjlKM8C/psKl3OtOlbQwdg="
+      },
+      "held_version": null,
+      "held_cluster": null,
+      "ok": false,
+      "error": "schema"
+    },
+    {
+      "name": "pin of 42 characters",
+      "wire": {
+        "directory": {
+          "v": 2,
+          "typ": "lucid-meet-relay-directory",
+          "cluster": "emertins-meet",
+          "version": 7,
+          "issued": "2026-11-25T04:00:00Z",
+          "expires": "2027-11-25T04:00:00Z",
+          "nodes": [
+            {
+              "id": "lab",
+              "server": "meet.emertins.com",
+              "port": 443,
+              "address": "lucidhubmeeting.emertins.com",
+              "region": "home",
+              "priority": 10,
+              "spki_sha256": "YB3a2nK40YwBe5z8aoaomXE7RNLHAageJLgkuVWyTo",
+              "fallback": "azure"
+            },
+            {
+              "id": "azure",
+              "server": "meet-azure.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 20,
+              "spki_sha256": "E9C70NgbcDzHIj6JcLQt9cR0K2eNTB5tuGkwwYysxsQ"
+            },
+            {
+              "id": "azure-west",
+              "server": "meet-azw.emertins.com",
+              "port": 443,
+              "region": "azure-westus2",
+              "priority": 30,
+              "spki_sha256": "kUibFrCLLW_QmjRGcrH9WK6LzKOgGT5k-LTESKgPNsE"
+            }
+          ]
+        },
+        "sig": "MEYCIQD8XWuy0XjT7ukikYGWxec8rPtZuhXQ+5EGOA4iLmPIkgIhAKrGiXV5GG2/lCHAx0VQSLE6vJSbno7fs31041RWsdvM"
+      },
+      "held_version": null,
+      "held_cluster": null,
+      "ok": false,
+      "error": "schema"
+    },
+    {
+      "name": "pin of 44 characters",
+      "wire": {
+        "directory": {
+          "v": 2,
+          "typ": "lucid-meet-relay-directory",
+          "cluster": "emertins-meet",
+          "version": 7,
+          "issued": "2026-11-25T04:00:00Z",
+          "expires": "2027-11-25T04:00:00Z",
+          "nodes": [
+            {
+              "id": "lab",
+              "server": "meet.emertins.com",
+              "port": 443,
+              "address": "lucidhubmeeting.emertins.com",
+              "region": "home",
+              "priority": 10,
+              "spki_sha256": "YB3a2nK40YwBe5z8aoaomXE7RNLHAageJLgkuVWyToEA",
+              "fallback": "azure"
+            },
+            {
+              "id": "azure",
+              "server": "meet-azure.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 20,
+              "spki_sha256": "E9C70NgbcDzHIj6JcLQt9cR0K2eNTB5tuGkwwYysxsQ"
+            },
+            {
+              "id": "azure-west",
+              "server": "meet-azw.emertins.com",
+              "port": 443,
+              "region": "azure-westus2",
+              "priority": 30,
+              "spki_sha256": "kUibFrCLLW_QmjRGcrH9WK6LzKOgGT5k-LTESKgPNsE"
+            }
+          ]
+        },
+        "sig": "MEUCIHNlAGAtqDEukU6g6TFjZHQAEzojpjD4a4kRpLvHxDnqAiEAl36VGgWLzH3lV4mQs/9OTRZN3wCH3eXRnKO4CLFe6Es="
+      },
+      "held_version": null,
+      "held_cluster": null,
+      "ok": false,
+      "error": "schema"
+    },
+    {
+      "name": "fallback to itself",
+      "wire": {
+        "directory": {
+          "v": 2,
+          "typ": "lucid-meet-relay-directory",
+          "cluster": "emertins-meet",
+          "version": 7,
+          "issued": "2026-11-25T04:00:00Z",
+          "expires": "2027-11-25T04:00:00Z",
+          "nodes": [
+            {
+              "id": "lab",
+              "server": "meet.emertins.com",
+              "port": 443,
+              "address": "lucidhubmeeting.emertins.com",
+              "region": "home",
+              "priority": 10,
+              "spki_sha256": "YB3a2nK40YwBe5z8aoaomXE7RNLHAageJLgkuVWyToE",
+              "fallback": "lab"
+            },
+            {
+              "id": "azure",
+              "server": "meet-azure.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 20,
+              "spki_sha256": "E9C70NgbcDzHIj6JcLQt9cR0K2eNTB5tuGkwwYysxsQ"
+            },
+            {
+              "id": "azure-west",
+              "server": "meet-azw.emertins.com",
+              "port": 443,
+              "region": "azure-westus2",
+              "priority": 30,
+              "spki_sha256": "kUibFrCLLW_QmjRGcrH9WK6LzKOgGT5k-LTESKgPNsE"
+            }
+          ]
+        },
+        "sig": "MEUCIGd6MuD45wk7+xJV8/JA9EI8fKbRmJaR10Y4gPo2slI3AiEA1COneSiFZPgBG5sKfm9QvDmJ8dssULwuNSNFhdZ0Md4="
+      },
+      "held_version": null,
+      "held_cluster": null,
+      "ok": false,
+      "error": "schema"
+    },
+    {
+      "name": "fallback to an unknown id",
+      "wire": {
+        "directory": {
+          "v": 2,
+          "typ": "lucid-meet-relay-directory",
+          "cluster": "emertins-meet",
+          "version": 7,
+          "issued": "2026-11-25T04:00:00Z",
+          "expires": "2027-11-25T04:00:00Z",
+          "nodes": [
+            {
+              "id": "lab",
+              "server": "meet.emertins.com",
+              "port": 443,
+              "address": "lucidhubmeeting.emertins.com",
+              "region": "home",
+              "priority": 10,
+              "spki_sha256": "YB3a2nK40YwBe5z8aoaomXE7RNLHAageJLgkuVWyToE",
+              "fallback": "mars"
+            },
+            {
+              "id": "azure",
+              "server": "meet-azure.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 20,
+              "spki_sha256": "E9C70NgbcDzHIj6JcLQt9cR0K2eNTB5tuGkwwYysxsQ"
+            },
+            {
+              "id": "azure-west",
+              "server": "meet-azw.emertins.com",
+              "port": 443,
+              "region": "azure-westus2",
+              "priority": 30,
+              "spki_sha256": "kUibFrCLLW_QmjRGcrH9WK6LzKOgGT5k-LTESKgPNsE"
+            }
+          ]
+        },
+        "sig": "MEYCIQCYl8+djpcCR0yGgxSdGTEZGsjxRjPVMAwomm2ySnRn6QIhAN6hYk9tpMBubh4i+YjM5JfwYoTj6mdYXng0bF7D7U88"
+      },
+      "held_version": null,
+      "held_cluster": null,
+      "ok": false,
+      "error": "schema"
+    },
+    {
+      "name": "v1 label on a v2 body",
+      "wire": {
+        "directory": {
+          "v": 2,
+          "typ": "lucid-meet-relay-directory",
+          "cluster": "emertins-meet",
+          "version": 7,
+          "issued": "2026-11-25T04:00:00Z",
+          "expires": "2027-11-25T04:00:00Z",
+          "nodes": [
+            {
+              "id": "lab",
+              "server": "meet.emertins.com",
+              "port": 443,
+              "address": "lucidhubmeeting.emertins.com",
+              "region": "home",
+              "priority": 10,
+              "spki_sha256": "YB3a2nK40YwBe5z8aoaomXE7RNLHAageJLgkuVWyToE",
+              "fallback": "azure"
+            },
+            {
+              "id": "azure",
+              "server": "meet-azure.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 20,
+              "spki_sha256": "E9C70NgbcDzHIj6JcLQt9cR0K2eNTB5tuGkwwYysxsQ"
+            },
+            {
+              "id": "azure-west",
+              "server": "meet-azw.emertins.com",
+              "port": 443,
+              "region": "azure-westus2",
+              "priority": 30,
+              "spki_sha256": "kUibFrCLLW_QmjRGcrH9WK6LzKOgGT5k-LTESKgPNsE"
+            }
+          ]
+        },
+        "sig": "MEQCIBRU6LzQWmsmTbynhb1NcRzAKP68c5eJ64oGNZ7kcDBOAiA5SbPvfbrMIttMSxipbv0xl5A5x6+tu0H8ekhJ7LMAvA=="
+      },
+      "held_version": null,
+      "held_cluster": null,
+      "ok": false,
+      "error": "sig"
+    },
+    {
+      "name": "v 1 body under the v2 label",
+      "wire": {
+        "directory": {
+          "v": 1,
+          "typ": "lucid-meet-relay-directory",
+          "cluster": "emertins-meet",
+          "version": 7,
+          "issued": "2026-11-25T04:00:00Z",
+          "expires": "2027-11-25T04:00:00Z",
+          "nodes": [
+            {
+              "id": "lab",
+              "server": "meet.emertins.com",
+              "port": 443,
+              "address": "lucidhubmeeting.emertins.com",
+              "region": "home",
+              "priority": 10,
+              "spki_sha256": "YB3a2nK40YwBe5z8aoaomXE7RNLHAageJLgkuVWyToE",
+              "fallback": "azure"
+            },
+            {
+              "id": "azure",
+              "server": "meet-azure.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 20,
+              "spki_sha256": "E9C70NgbcDzHIj6JcLQt9cR0K2eNTB5tuGkwwYysxsQ"
+            },
+            {
+              "id": "azure-west",
+              "server": "meet-azw.emertins.com",
+              "port": 443,
+              "region": "azure-westus2",
+              "priority": 30,
+              "spki_sha256": "kUibFrCLLW_QmjRGcrH9WK6LzKOgGT5k-LTESKgPNsE"
+            }
+          ]
+        },
+        "sig": "MEYCIQCN6KQ0hPh8Nm7dEetHHV2Zj72WDEU61kq7mQ2pygiGdQIhAKKGYXEz4Cx3CCgijRBVDAH/hCUtJMCJmcyL3L2h3B1j"
+      },
+      "held_version": null,
+      "held_cluster": null,
+      "ok": false,
+      "error": "schema"
+    },
+    {
+      "name": "extra node key",
+      "wire": {
+        "directory": {
+          "v": 2,
+          "typ": "lucid-meet-relay-directory",
+          "cluster": "emertins-meet",
+          "version": 7,
+          "issued": "2026-11-25T04:00:00Z",
+          "expires": "2027-11-25T04:00:00Z",
+          "nodes": [
+            {
+              "id": "lab",
+              "server": "meet.emertins.com",
+              "port": 443,
+              "address": "lucidhubmeeting.emertins.com",
+              "region": "home",
+              "priority": 10,
+              "spki_sha256": "YB3a2nK40YwBe5z8aoaomXE7RNLHAageJLgkuVWyToE",
+              "fallback": "azure"
+            },
+            {
+              "id": "azure",
+              "server": "meet-azure.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 20,
+              "spki_sha256": "E9C70NgbcDzHIj6JcLQt9cR0K2eNTB5tuGkwwYysxsQ",
+              "weight": 1
+            },
+            {
+              "id": "azure-west",
+              "server": "meet-azw.emertins.com",
+              "port": 443,
+              "region": "azure-westus2",
+              "priority": 30,
+              "spki_sha256": "kUibFrCLLW_QmjRGcrH9WK6LzKOgGT5k-LTESKgPNsE"
+            }
+          ]
+        },
+        "sig": "MEQCIAdS0oKWv7NPdZ6hd8iXEoOskhncFhGOHl7uDCsyjsGqAiBwUoUiYVJddNvzNGesVtauEFVQ6b/wiIfRWhz3JBYPkg=="
+      },
+      "held_version": null,
+      "held_cluster": null,
+      "ok": false,
+      "error": "schema"
+    },
+    {
+      "name": "extra top-level key",
+      "wire": {
+        "directory": {
+          "v": 2,
+          "typ": "lucid-meet-relay-directory",
+          "cluster": "emertins-meet",
+          "version": 7,
+          "issued": "2026-11-25T04:00:00Z",
+          "expires": "2027-11-25T04:00:00Z",
+          "nodes": [
+            {
+              "id": "lab",
+              "server": "meet.emertins.com",
+              "port": 443,
+              "address": "lucidhubmeeting.emertins.com",
+              "region": "home",
+              "priority": 10,
+              "spki_sha256": "YB3a2nK40YwBe5z8aoaomXE7RNLHAageJLgkuVWyToE",
+              "fallback": "azure"
+            },
+            {
+              "id": "azure",
+              "server": "meet-azure.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 20,
+              "spki_sha256": "E9C70NgbcDzHIj6JcLQt9cR0K2eNTB5tuGkwwYysxsQ"
+            },
+            {
+              "id": "azure-west",
+              "server": "meet-azw.emertins.com",
+              "port": 443,
+              "region": "azure-westus2",
+              "priority": 30,
+              "spki_sha256": "kUibFrCLLW_QmjRGcrH9WK6LzKOgGT5k-LTESKgPNsE"
+            }
+          ],
+          "note": "hi"
+        },
+        "sig": "MEUCIQCmE6nC8JEVS5lP1AHBg0tghja6Cr3WyTEpBOIrWa4cBQIgTxjK0F0Ef/tziyyT5rpEz2xWhS1N1zywoEv9BNzt450="
+      },
+      "held_version": null,
+      "held_cluster": null,
+      "ok": false,
+      "error": "schema"
+    },
+    {
+      "name": "expired",
+      "wire": {
+        "directory": {
+          "v": 2,
+          "typ": "lucid-meet-relay-directory",
+          "cluster": "emertins-meet",
+          "version": 7,
+          "issued": "2026-10-17T04:00:00Z",
+          "expires": "2026-11-25T04:00:00Z",
+          "nodes": [
+            {
+              "id": "lab",
+              "server": "meet.emertins.com",
+              "port": 443,
+              "address": "lucidhubmeeting.emertins.com",
+              "region": "home",
+              "priority": 10,
+              "spki_sha256": "YB3a2nK40YwBe5z8aoaomXE7RNLHAageJLgkuVWyToE",
+              "fallback": "azure"
+            },
+            {
+              "id": "azure",
+              "server": "meet-azure.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 20,
+              "spki_sha256": "E9C70NgbcDzHIj6JcLQt9cR0K2eNTB5tuGkwwYysxsQ"
+            },
+            {
+              "id": "azure-west",
+              "server": "meet-azw.emertins.com",
+              "port": 443,
+              "region": "azure-westus2",
+              "priority": 30,
+              "spki_sha256": "kUibFrCLLW_QmjRGcrH9WK6LzKOgGT5k-LTESKgPNsE"
+            }
+          ]
+        },
+        "sig": "MEUCIDVDSGKKUZBcG0vFtPWnvt3f+t0g7xCZ2sp+s3RqryLiAiEA2WPL4lsn+gIIxz2+u0rPCDcQnPDMFEtWMqq5wpoaucc="
+      },
+      "held_version": null,
+      "held_cluster": null,
+      "ok": false,
+      "error": "expired"
+    },
+    {
+      "name": "not yet valid",
+      "wire": {
+        "directory": {
+          "v": 2,
+          "typ": "lucid-meet-relay-directory",
+          "cluster": "emertins-meet",
+          "version": 7,
+          "issued": "2026-11-26T04:05:01Z",
+          "expires": "2026-12-26T04:00:00Z",
+          "nodes": [
+            {
+              "id": "lab",
+              "server": "meet.emertins.com",
+              "port": 443,
+              "address": "lucidhubmeeting.emertins.com",
+              "region": "home",
+              "priority": 10,
+              "spki_sha256": "YB3a2nK40YwBe5z8aoaomXE7RNLHAageJLgkuVWyToE",
+              "fallback": "azure"
+            },
+            {
+              "id": "azure",
+              "server": "meet-azure.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 20,
+              "spki_sha256": "E9C70NgbcDzHIj6JcLQt9cR0K2eNTB5tuGkwwYysxsQ"
+            },
+            {
+              "id": "azure-west",
+              "server": "meet-azw.emertins.com",
+              "port": 443,
+              "region": "azure-westus2",
+              "priority": 30,
+              "spki_sha256": "kUibFrCLLW_QmjRGcrH9WK6LzKOgGT5k-LTESKgPNsE"
+            }
+          ]
+        },
+        "sig": "MEUCIQD/lRRvwAGf2v0OX4tUjPekn8BAZNoY0XOE+zDR9+DfmQIgdS1yTOiilcq81W5cuWZRRQ4wBPiSub+UY7YazLehBag="
+      },
+      "held_version": null,
+      "held_cluster": null,
+      "ok": false,
+      "error": "not-yet"
+    },
+    {
+      "name": "older version",
+      "wire": {
+        "directory": {
+          "v": 2,
+          "typ": "lucid-meet-relay-directory",
+          "cluster": "emertins-meet",
+          "version": 7,
+          "issued": "2026-11-25T04:00:00Z",
+          "expires": "2027-11-25T04:00:00Z",
+          "nodes": [
+            {
+              "id": "lab",
+              "server": "meet.emertins.com",
+              "port": 443,
+              "address": "lucidhubmeeting.emertins.com",
+              "region": "home",
+              "priority": 10,
+              "spki_sha256": "YB3a2nK40YwBe5z8aoaomXE7RNLHAageJLgkuVWyToE",
+              "fallback": "azure"
+            },
+            {
+              "id": "azure",
+              "server": "meet-azure.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 20,
+              "spki_sha256": "E9C70NgbcDzHIj6JcLQt9cR0K2eNTB5tuGkwwYysxsQ"
+            },
+            {
+              "id": "azure-west",
+              "server": "meet-azw.emertins.com",
+              "port": 443,
+              "region": "azure-westus2",
+              "priority": 30,
+              "spki_sha256": "kUibFrCLLW_QmjRGcrH9WK6LzKOgGT5k-LTESKgPNsE"
+            }
+          ]
+        },
+        "sig": "MEUCIFMeOFklTzU3fSK4vOyxh74ueSgvGZvwJsj2eOrjgHmCAiEA/Eg271W5OUJSZqxO0SN3zcc69lW7o/qp8AtVOyC0CN8="
+      },
+      "held_version": 7,
+      "held_cluster": "emertins-meet",
+      "ok": false,
+      "error": "older"
+    },
+    {
+      "name": "valid, held older version",
+      "wire": {
+        "directory": {
+          "v": 2,
+          "typ": "lucid-meet-relay-directory",
+          "cluster": "emertins-meet",
+          "version": 7,
+          "issued": "2026-11-25T04:00:00Z",
+          "expires": "2027-11-25T04:00:00Z",
+          "nodes": [
+            {
+              "id": "lab",
+              "server": "meet.emertins.com",
+              "port": 443,
+              "address": "lucidhubmeeting.emertins.com",
+              "region": "home",
+              "priority": 10,
+              "spki_sha256": "YB3a2nK40YwBe5z8aoaomXE7RNLHAageJLgkuVWyToE",
+              "fallback": "azure"
+            },
+            {
+              "id": "azure",
+              "server": "meet-azure.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 20,
+              "spki_sha256": "E9C70NgbcDzHIj6JcLQt9cR0K2eNTB5tuGkwwYysxsQ"
+            },
+            {
+              "id": "azure-west",
+              "server": "meet-azw.emertins.com",
+              "port": 443,
+              "region": "azure-westus2",
+              "priority": 30,
+              "spki_sha256": "kUibFrCLLW_QmjRGcrH9WK6LzKOgGT5k-LTESKgPNsE"
+            }
+          ]
+        },
+        "sig": "MEUCIFMeOFklTzU3fSK4vOyxh74ueSgvGZvwJsj2eOrjgHmCAiEA/Eg271W5OUJSZqxO0SN3zcc69lW7o/qp8AtVOyC0CN8="
+      },
+      "held_version": 6,
+      "held_cluster": "emertins-meet",
+      "ok": true,
+      "error": ""
+    },
+    {
+      "name": "wrong cluster",
+      "wire": {
+        "directory": {
+          "v": 2,
+          "typ": "lucid-meet-relay-directory",
+          "cluster": "emertins-meet",
+          "version": 7,
+          "issued": "2026-11-25T04:00:00Z",
+          "expires": "2027-11-25T04:00:00Z",
+          "nodes": [
+            {
+              "id": "lab",
+              "server": "meet.emertins.com",
+              "port": 443,
+              "address": "lucidhubmeeting.emertins.com",
+              "region": "home",
+              "priority": 10,
+              "spki_sha256": "YB3a2nK40YwBe5z8aoaomXE7RNLHAageJLgkuVWyToE",
+              "fallback": "azure"
+            },
+            {
+              "id": "azure",
+              "server": "meet-azure.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 20,
+              "spki_sha256": "E9C70NgbcDzHIj6JcLQt9cR0K2eNTB5tuGkwwYysxsQ"
+            },
+            {
+              "id": "azure-west",
+              "server": "meet-azw.emertins.com",
+              "port": 443,
+              "region": "azure-westus2",
+              "priority": 30,
+              "spki_sha256": "kUibFrCLLW_QmjRGcrH9WK6LzKOgGT5k-LTESKgPNsE"
+            }
+          ]
+        },
+        "sig": "MEUCIFMeOFklTzU3fSK4vOyxh74ueSgvGZvwJsj2eOrjgHmCAiEA/Eg271W5OUJSZqxO0SN3zcc69lW7o/qp8AtVOyC0CN8="
+      },
+      "held_version": 1,
+      "held_cluster": "other-meet",
+      "ok": false,
+      "error": "cluster"
+    },
+    {
+      "name": "signed by another key",
+      "wire": {
+        "directory": {
+          "v": 2,
+          "typ": "lucid-meet-relay-directory",
+          "cluster": "emertins-meet",
+          "version": 7,
+          "issued": "2026-11-25T04:00:00Z",
+          "expires": "2027-11-25T04:00:00Z",
+          "nodes": [
+            {
+              "id": "lab",
+              "server": "meet.emertins.com",
+              "port": 443,
+              "address": "lucidhubmeeting.emertins.com",
+              "region": "home",
+              "priority": 10,
+              "spki_sha256": "YB3a2nK40YwBe5z8aoaomXE7RNLHAageJLgkuVWyToE",
+              "fallback": "azure"
+            },
+            {
+              "id": "azure",
+              "server": "meet-azure.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 20,
+              "spki_sha256": "E9C70NgbcDzHIj6JcLQt9cR0K2eNTB5tuGkwwYysxsQ"
+            },
+            {
+              "id": "azure-west",
+              "server": "meet-azw.emertins.com",
+              "port": 443,
+              "region": "azure-westus2",
+              "priority": 30,
+              "spki_sha256": "kUibFrCLLW_QmjRGcrH9WK6LzKOgGT5k-LTESKgPNsE"
+            }
+          ]
+        },
+        "sig": "MEQCIE71JpG4X9fB5sJBadOtJTk516mO+JbM7s819pB+T4I4AiBMCaphNbN4yO/lSSQykEQGHuf14vOlJ/ctaMOnTIofIw=="
+      },
+      "held_version": null,
+      "held_cluster": null,
+      "ok": false,
+      "error": "sig"
+    },
+    {
+      "name": "over 64 KiB",
+      "wire": {
+        "directory": {
+          "v": 2,
+          "typ": "lucid-meet-relay-directory",
+          "cluster": "emertins-meet",
+          "version": 7,
+          "issued": "2026-11-25T04:00:00Z",
+          "expires": "2027-11-25T04:00:00Z",
+          "nodes": [
+            {
+              "id": "lab",
+              "server": "meet.emertins.com",
+              "port": 443,
+              "address": "lucidhubmeeting.emertins.com",
+              "region": "home",
+              "priority": 10,
+              "spki_sha256": "YB3a2nK40YwBe5z8aoaomXE7RNLHAageJLgkuVWyToE",
+              "fallback": "azure"
+            },
+            {
+              "id": "azure",
+              "server": "meet-azure.emertins.com",
+              "port": 443,
+              "region": "azure-eastus2",
+              "priority": 20,
+              "spki_sha256": "E9C70NgbcDzHIj6JcLQt9cR0K2eNTB5tuGkwwYysxsQ"
+            },
+            {
+              "id": "azure-west",
+              "server": "meet-azw.emertins.com",
+              "port": 443,
+              "region": "azure-westus2",
+              "priority": 30,
+              "spki_sha256": "kUibFrCLLW_QmjRGcrH9WK6LzKOgGT5k-LTESKgPNsE"
+            }
+          ]
+        },
+        "sig": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+      },
+      "held_version": null,
+      "held_cluster": null,
+      "ok": false,
+      "error": "size"
+    }
+  ]
+}

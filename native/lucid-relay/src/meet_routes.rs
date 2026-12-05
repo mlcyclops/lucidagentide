@@ -1111,6 +1111,8 @@ fn gate_who(web: Option<&m::Identity>, der: Option<&[u8]>) -> Option<m::Identity
 }
 
 /// MR-1 2.3: `/v1/cluster/*` and the peer's `/healthz` answered by the cluster node (Some), or None to go on.
+/// MR-2a 5.1: in mesh mode `/v1/mesh/*` instead (pinned directory nodes only; exempt from the standby refusal and the
+/// license gate, which come after).
 fn cluster_route(ctx: &mut Ctx, method: &str) -> Option<Option<(u16, Obj)>> {
     if ctx.web.is_some() {
         return None;
@@ -1124,7 +1126,13 @@ fn cluster_route(ctx: &mut Ctx, method: &str) -> Option<Option<(u16, Obj)>> {
         crate::meet_cluster::Answer::File(file, count) => {
             let id = ctx.q("path", "");
             let headers = vec![("Content-Type", "application/octet-stream".to_string()), ("Content-Length", count.to_string()), ("Cache-Control", "no-store".to_string())];
-            ctx.raw = Some(m::Raw::File(m::RawFile { headers, file, offset: 0, count, id, principal: format!("cluster-peer:{}", cluster.cfg.peer.node) }));
+            // MR-2a 5.1: a mesh file answer names the pinned node that asked
+            let principal = if ctx.path.starts_with("/v1/mesh/") {
+                format!("mesh-peer:{}", crate::meet_mesh::caller(&cluster.dir, ctx.der).map(|n| n.id).unwrap_or_default())
+            } else {
+                format!("cluster-peer:{}", cluster.cfg.peer_node())
+            };
+            ctx.raw = Some(m::Raw::File(m::RawFile { headers, file, offset: 0, count, id, principal }));
             Some((200, Obj::new()))
         }
     })
