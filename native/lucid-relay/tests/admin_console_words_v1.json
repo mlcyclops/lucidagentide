@@ -742,6 +742,10 @@
    "button": [
     "Send request"
    ],
+   "protect": [
+    "Their phones and Meeting Hubs will wipe Lucid's data for <label> the next time they connect."
+   ],
+   "note": "AP-1 6: the 'protect' line follows the body only on a Meeting Hub relay when the person's organization's current policy has protect; <label> is that policy's label.",
    "second": false
   },
   "request-renew": {

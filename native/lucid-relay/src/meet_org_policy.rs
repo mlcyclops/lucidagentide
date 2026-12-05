@@ -3576,9 +3576,9 @@ pub const WA_TOO_SOON: &str = "Guest and web rules can be set by policy once eve
 const WA_CLIENTS: &[(&str, &str)] = &[("hub", "0.98.3"), ("ios", "0.98.3")];
 pub const GIFS_TOO_SOON: &str = "GIPHY can be set by policy once every Hub and iPhone runs 0.99.7.1 or later";
 /// AP-1 section 2.2: the AP-1 release of each app (older apps refuse a policy with `protect`).
-pub const PROTECT_CLIENTS: &[(&str, &str)] = &[("hub", "0.99.8"), ("ios", "0.99.8"), ("android", "0.99.8")];
+pub const PROTECT_CLIENTS: &[(&str, &str)] = &[("hub", "0.99.7.5"), ("ios", "0.99.7.5"), ("android", "0.99.7.5")];
 pub const PROTECT_NEEDS: &str =
-    "Mobile app protection can be set by policy once every Meeting Hub, iPhone and Android app runs 0.99.8 or later. Raise the relay's minimum app versions first.";
+    "Mobile app protection can be set by policy once every Meeting Hub, iPhone and Android app runs 0.99.7.5 or later. Raise the relay's minimum app versions first.";
 /// NT-1 section 3.9, BG-1 section 2.2, LS-1 section 2, AW-1 section 2.2, WA-1 sections 3.5 and 7.1, GF-1 section 3,
 /// FE-1p 3.4 and AP-1 section 2.2: each gated key, the app releases that first read it (older devices refuse unknown
 /// keys), and the refusal. Each row names its own apps.
@@ -5181,15 +5181,15 @@ mod tests {
         let mut g = base.clone();
         g.insert("protect".into(), json!({"save": "refuse"}));
         let gated = Value::Object(g);
-        for good in [json!({"hub": "0.99.8", "ios": "0.99.8", "android": "0.99.8"}), json!({"hub": "1.0.0", "ios": "0.99.9", "android": "1.2.0"})] {
+        for good in [json!({"hub": "0.99.7.5", "ios": "0.99.7.5", "android": "0.99.7.5"}), json!({"hub": "1.0.0", "ios": "0.99.9", "android": "1.2.0"})] {
             assert_eq!(client_gate(Some(&gated), &mins(good)), Ok(()));
         }
         for early in [
             json!({}),
             json!({"hub": "0.99.8", "ios": "0.99.8"}),
-            json!({"hub": "0.99.7.1", "ios": "0.99.8", "android": "0.99.8"}),
+            json!({"hub": "0.99.7.4", "ios": "0.99.8", "android": "0.99.8"}),
             json!({"hub": "0.99.8", "ios": "0.99.7", "android": "0.99.8"}),
-            json!({"hub": "0.99.8", "ios": "0.99.8", "android": "0.99.7.9"}),
+            json!({"hub": "0.99.8", "ios": "0.99.8", "android": "0.99.7.1"}),
         ] {
             assert_eq!(client_gate(Some(&gated), &mins(early)).unwrap_err(), PROTECT_NEEDS);
         }
