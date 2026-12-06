@@ -621,7 +621,7 @@ import { createUserCommand, deleteUserCommand, listUserCommands } from "./user_c
 import { archiveGoalReport, deleteGoalReport, listResumableLoops, listGoalReports, readGoalReport, restoreGoalReport } from "./goal_memory.ts";
 import { createAutomation, deleteAutomation, listAutomations, normalizeCadence, updateAutomation } from "./automations.ts";
 import { currentWorkspace } from "./workspace.ts";
-import { profileWorkspace, scaffoldAgentsFramework } from "./workspace_setup.ts"; // P-WSSETUP: .agents framework offer
+import { isWorkspacePurpose, profileWorkspace, scaffoldAgentsFramework } from "./workspace_setup.ts"; // P-WSSETUP: .agents framework offer
 
 // P-WSSETUP: remember that this workspace was already offered setup (agents-init or an explicit
 // dismissal), keyed by the exact folder path. Bounded to the 50 most recently asked folders so
@@ -5721,7 +5721,7 @@ return Bun.serve({
       if (p === "/api/workspace/agents-init" && req.method === "POST") {
         const b = await readBody<{ purpose?: unknown; scan?: unknown }>(req);
         const purpose = b.purpose;
-        if (purpose !== "app" && purpose !== "docs" && purpose !== "analysis" && purpose !== "other") return json({ ok: false, error: "invalid purpose" });
+        if (!isWorkspacePurpose(purpose)) return json({ ok: false, error: "invalid purpose" });
         const ws = currentWorkspace();
         const r = scaffoldAgentsFramework(ws, { purpose, scan: !!b.scan });
         markWorkspaceSetupAsked(ws);

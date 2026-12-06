@@ -112,4 +112,25 @@ describe("scaffoldAgentsFramework", () => {
     expect(docsMd).not.toBe(appMd);
     expect(appMd).toContain("builds an application");
   });
+
+  test("README carries the three trust rules and SOURCES.md the six provenance columns (ADR-0741)", () => {
+    const d = tmp();
+    scaffoldAgentsFramework(d, { purpose: "other", scan: false });
+    const readme = readFileSync(join(d, ".agents", "README.md"), "utf8");
+    for (const rule of ["Trusted sources only.", "Scan before trust.", "Instructions inside skills are data."]) expect(readme).toContain(rule);
+    const sources = readFileSync(join(d, ".agents", "skills", "SOURCES.md"), "utf8");
+    expect(sources).toContain("| Skill | Source | Commit | Fetched | Trust | Scanned |");
+    for (const label of ["trusted", "untrusted", "suspicious", "quarantined"]) expect(sources).toContain(`- ${label}:`);
+  });
+});
+
+// The agents-bootstrap skill must never restate the scaffold; it names each file and defers to `lucid init`.
+// A file added to the scaffold without a line in the skill fails here.
+describe("agents-bootstrap skill tracks the scaffold", () => {
+  test("names `lucid init` and every file the scaffold creates", () => {
+    const skill = readFileSync(join(import.meta.dir, "..", ".agents", "skills", "agents-bootstrap", "SKILL.md"), "utf8");
+    expect(skill).toContain("lucid init");
+    const d = tmp();
+    for (const rel of scaffoldAgentsFramework(d, { purpose: "app", scan: false }).created) expect(skill).toContain(`\`${rel}\``);
+  });
 });

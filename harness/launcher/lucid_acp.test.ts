@@ -9,7 +9,7 @@
 // is needed — the launcher is structured so the gate can't be bypassed.
 
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import {
@@ -363,6 +363,25 @@ test("main: `acp` still routes to the ACP runner, never the TUI", async () => {
   const fakeAcp = (async (o?: { isolate?: boolean }) => (o?.isolate ? 3 : 4)) as never;
   expect(await main(["acp"], {}, { tui: boom, acp: fakeAcp })).toBe(4);
   expect(await main(["acp", "--isolate"], {}, { tui: boom, acp: fakeAcp })).toBe(3);
+});
+
+test("main: `init` scaffolds the .agents framework, never overwrites, and rejects bad input (ADR-0741)", async () => {
+  const boom = (async () => {
+    throw new Error("no agent may start");
+  }) as never;
+  const d = mkdtempSync(join(tmpdir(), "lucid-init-"));
+  try {
+    writeFileSync(join(d, "AGENTS.md"), "mine\n");
+    expect(await main(["init", d, "--purpose", "docs"], {}, { tui: boom, acp: boom })).toBe(0);
+    expect(existsSync(join(d, ".agents", "skills", "SOURCES.md"))).toBe(true);
+    expect(readFileSync(join(d, "AGENTS.md"), "utf8")).toBe("mine\n"); // the user's file survives
+    expect(await main(["init", d, "--purpose", "nope"], {}, { tui: boom, acp: boom })).toBe(2);
+    expect(await main(["init", d, "--purpose"], {}, { tui: boom, acp: boom })).toBe(2);
+    expect(await main(["init", join(d, "missing")], {}, { tui: boom, acp: boom })).toBe(2);
+    expect(existsSync(join(d, "missing"))).toBe(false); // a typo never creates a folder
+  } finally {
+    rmSync(d, { recursive: true, force: true });
+  }
 });
 
 // ── lucid tui: the gated native terminal UI ──────────────────────────────────

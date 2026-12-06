@@ -6908,3 +6908,7 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped (2026-12-04):** `compact` layout/render option and CLI `--compact` (no 720px minimum frame, 32-unit margin); the frame takes in overhanging edge routes and label pills; lucid-sketch skill documents the flag and the single-column phone spec rule (ADR-0740).
 - **stubbed:** none.
 - **next:** lucid-agents.com learn.html ships its sketches with compact phone drawings (add-on ADR-A185).
+## P-AGENTS-INIT.1: governed .agents scaffold, `lucid init`, agents-bootstrap skill (ADR-0741)
+- **shipped (2026-12-06):** the scaffold's README carries the three trust rules and skill layout, SOURCES.md the six provenance columns; `lucid init [dir] [--purpose] [--scan]` runs it from a terminal; `.agents/skills/agents-bootstrap` defers to it, pinned by a test that fails when the scaffold adds a file the skill does not name.
+- **stubbed:** nothing; folders initialized before this keep their old README/SOURCES.md (never overwritten by design).
+- **next:** after the next release ships `lucid init` in the installed binary, re-run the skill's eval 1 from a non-repo folder.

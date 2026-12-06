@@ -19,8 +19,9 @@
 // └─────────────────────────────────────────────────────────────────────────┘
 
 import { spawn as nodeSpawn } from "node:child_process";
-import { existsSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, statSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { isWorkspacePurpose, scaffoldAgentsFramework, WORKSPACE_PURPOSES } from "../../desktop/workspace_setup.ts";
 import { homedir } from "node:os";
 import { BUILD_POLICY, DELEGATION_POLICY } from "../prompt/assembler.ts";
 import { ScannerClient, ScanUnavailableError } from "../security/scanner_client.ts";
@@ -560,6 +561,22 @@ export async function main(argv: string[], env: Env = process.env, deps?: { tui?
     const { runHerd } = await import("./herd_cli.ts");
     return runHerd(rest, env, repoRoot());
   }
+  if (sub === "init") {
+    // P-AGENTS-INIT.1 (ADR-0741): the same governed .agents scaffold the app's workspace-setup offer
+    // writes, from a terminal. Pure filesystem, no agent and no tool calls, so no fail-closed preflight.
+    // Never overwrites: existing files are reported as skipped.
+    const usage = `usage: lucid init [dir] [--purpose ${WORKSPACE_PURPOSES.join("|")}] [--scan]\n`;
+    const pi = rest.indexOf("--purpose");
+    const purpose = pi >= 0 ? rest[pi + 1] : "other";
+    const positional = rest.filter((a, i) => !a.startsWith("--") && (pi < 0 || i !== pi + 1));
+    if (!isWorkspacePurpose(purpose) || positional.length > 1) { process.stderr.write(usage); return 2; }
+    const dir = resolve(positional[0] ?? process.cwd());
+    if (!existsSync(dir) || !statSync(dir).isDirectory()) { process.stderr.write(`[lucid init] not a directory: ${dir}\n`); return 2; }
+    const r = scaffoldAgentsFramework(dir, { purpose, scan: rest.includes("--scan") });
+    process.stdout.write(r.created.map((f) => `created ${f}\n`).join("") + r.skipped.map((f) => `skipped ${f} (exists)\n`).join(""));
+    if (!r.ok) { process.stderr.write(`[lucid init] ${r.error}\n`); return 1; }
+    return 0;
+  }
   if (sub === "tui") return tui({ passthru: rest, env });
   if (sub === "acp") return acp({ isolate: rest.includes("--isolate"), env });
   // ADR-0724: the browser relay's native host, and the gated RPC session it starts for omp's Chrome side panel.
@@ -568,13 +585,14 @@ export async function main(argv: string[], env: Env = process.env, deps?: { tui?
 
   if (sub === "-h" || sub === "--help" || sub === "help") {
     process.stderr.write(
-      "usage: lucid [omp args…] | lucid acp [--isolate] | lucid tui [omp args…] | lucid hub [--headless | --skill | --help | <command>] | lucid herd [args…] | lucid kb [list|pages|show|search] | lucid stats [--json] | lucid check | lucid agent-firewall --conn <id>\n" +
+      "usage: lucid [omp args…] | lucid acp [--isolate] | lucid tui [omp args…] | lucid hub [--headless | --skill | --help | <command>] | lucid herd [args…] | lucid init [dir] [--purpose …] [--scan] | lucid kb [list|pages|show|search] | lucid stats [--json] | lucid check | lucid agent-firewall --conn <id>\n" +
         "  (default)       Bare `lucid` starts the gated TUI — same as `lucid tui`. Non-subcommand args pass through to omp (initial prompt, --model, -p, …).\n" +
         "  acp             Start the gated Lucid ACP agent (omp + the in-process security gate) for an IDE client.\n" +
         "  tui             Start the gated Lucid agent in omp's native terminal UI (explicit alias of the default).\n" +
         "  hub             The terminal hub: pane multiplexer over the running engine (split/focus/zoom panes; Security, Fleet, Sessions, Audit, Usage decks).\n" +
         "                  With a command it drives the RUNNING hub (JSON out): status | space … | pane … | agent … | tmux verbs (split-window, send-keys, …). --skill prints the agent guide.\n" +
         "  herd            Herd, the optional free add-on: a hub server that outlives the terminal (Q detaches, `lucid herd` reattaches). Install it in the IDE: Plugins, Free, Herd.\n" +
+        "  init            Lay down the .agents framework (AGENTS.md + .agents/ context, progress, decisions, skill provenance) in a folder. Never overwrites.\n" +
         "  stats           Print session spend + KV-cache + context metrics (--json for editors; --budgets adds rate limits).\n" +
         "  kb              Browse the knowledge graph(s): list | pages | show <id|slug> | search <query> (--json for editors, --kg <id> to target a KG).\n" +
         "  check           Run the fail-closed preflight (gate + scanner) and exit 0 (ready) / 1 (unavailable).\n" +
