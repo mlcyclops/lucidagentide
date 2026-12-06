@@ -118,7 +118,7 @@ if (IDENTITY_PORT !== DEFAULT_PORT) app.setPath("userData", `${app.getPath("user
 // Dev builds can prove it with LUCID_DEV_FORCE_CRASH=1.
 {
   delete process.env.LUCID_CRASH_DUMP_DIR;
-  const dumps = crashDumpDirFor(app.getPath("userData"));
+  const dumps = crashDumpDirFor(app.getPath("userData"), process.platform, process.env.LOCALAPPDATA);
   if (!dumps) console.error("[main] crash reporter off: LOCALAPPDATA or userData unset or relative");
   else {
     try {
