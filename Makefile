@@ -724,6 +724,9 @@ demo-P-CAP.1b: ## P-CAP.1b (ADR-0590): state tracking, and a derived fact never 
 	$(BUN) run harness/scripts/demo_pcap1b.ts
 
 .PHONY: demo-P-SCANLIVE.3
+demo-P-UPDATE.2: ## P-UPDATE.2 (ADR-0742, issue #753): nothing the app writes lives in the install folder - packaged gate DB resolves under LUCID_DATA_ROOT, legacy DB moved by rename (target wins, failed move fails closed), simulated packaged install folder hashed byte-identical after one gated tool call, fail-closed gate test still green
+	$(BUN) test ./harness/memory/obs_path.test.ts ./harness/omp/install_folder_untouched.test.ts ./harness/security/gate.failclosed.test.ts
+
 demo-P-SCANLIVE.3: ## P-SCANLIVE.3 (ADR-0605, issue #632): one scanner sidecar per omp process - a stand-in sidecar records every spawn: the MCP gate's factory run 8 times starts one; 3 session imports and 3 subagent rebinds of both extensions through omp's own loader start one; a re-evaluated module graph finds the same client and its scan errors still match instanceof; with the shared sidecar dead every binding withholds its MCP result (fail-closed), the exit reaches stderr and one respawn serves them all
 	$(BUN) test ./harness/omp/shared_scanner.test.ts
 

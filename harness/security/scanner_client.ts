@@ -211,7 +211,8 @@ export class ScannerClient {
       return;
     }
     const py = resolvePython(sidecar.dir);
-    const proc = spawn(py, ["server.py"], {
+    // -B: no __pycache__ beside server.py; in a packaged build that dir is the install folder (P-UPDATE.2).
+    const proc = spawn(py, ["-B", "server.py"], {
       cwd: sidecar.dir,
       stdio: ["pipe", "pipe", "pipe"],
     });
