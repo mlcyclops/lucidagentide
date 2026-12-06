@@ -29395,3 +29395,13 @@ Tests: `kgw_tour_model.test.ts` 20 pass.
 **Proof.** `bun test tools/sketch`: 63 pass, including a compact chain with a labeled feedback arc that stays inside its frame (fails against the margin change alone). On learn.html at 390px every diagram's node titles render at 12px or more and subtitles near 9 to 13px, up from 3 to 5px.
 
 **Consequences.** Default output is unchanged except when an edge or pill overhangs the node box, which now widens the frame instead of riding in the margin. Relates to ADR-0727.
+
+## ADR-0741: P-SEARCH.1, global fuzzy search from the title bar and the / key (2026-12-06)
+
+**Context.** Reaching a view, a Settings card, a model or an old session meant clicking through the rail and Settings menus. The command palette (Ctrl/Cmd+K) already existed but listed a fixed set of actions, matched only by substring, and had no visible entry point in the window chrome.
+
+**Decision.** The palette becomes the global search. A `Search LUCID` pill (`#tbSearch`, with a `/` hint) sits in the title bar spacer, absolutely positioned so titlebar_fit.ts still measures the same slack; container queries shrink it to an icon at 150px and hide it at 40px. Pressing `/` opens it unless focus is in an input, textarea, select or contenteditable, or a modifier is held; Ctrl/Cmd+K still toggles it. Sources: visible rail views, composer tools and Ask Lucid (live DOM, clicking the real button), actions, every model, omp slash commands, skills, every Settings card as `Settings: <title>` deep-linked via openSettingsTo, and recent sessions. `palette_rank.ts` ranks with `kg_search.scoreNode` over the title, then hint and keywords, then an in-order subsequence of the title; a multi-word query needs every word to match. Typing resets the selection to the top row, so Enter opens the best match. No new dependency, no edit-distance matching, no highlighting.
+
+**Proof.** `bun test desktop/renderer/palette_rank.test.ts`: 6 pass. `make demo-P-SEARCH.1` runs the ranking, kg_search, UX gate and ADR numbering tests and syntax-checks `desktop/scripts/demo_p_search_1.mjs`, which drives a QA instance over CDP: `/` opens and focuses the palette, `dark theme` then Enter opens the Theme card, `/` in the composer types a slash, the pill hits at 1440 and about 900 wide, and auditBoxes passes on the title bar and the open palette.
+
+**Consequences.** Duplicate Security, Memory and Plugins palette entries are gone, since the rail views now come from the DOM. A `/` keystroke outside a text field no longer reaches the page. Relates to ADR-0632 and ADR-0633.

@@ -6908,3 +6908,7 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped (2026-12-04):** `compact` layout/render option and CLI `--compact` (no 720px minimum frame, 32-unit margin); the frame takes in overhanging edge routes and label pills; lucid-sketch skill documents the flag and the single-column phone spec rule (ADR-0740).
 - **stubbed:** none.
 - **next:** lucid-agents.com learn.html ships its sketches with compact phone drawings (add-on ADR-A185).
+## P-SEARCH.1: global fuzzy search
+- **shipped (2026-12-06):** title bar `Search LUCID` pill and `/` hotkey open the palette as global fuzzy search over views, composer tools, actions, models, commands, skills, every Settings card and recent sessions; Enter opens the best match; palette_rank.ts ranks via kg_search.scoreNode with subsequence fallback (ADR-0741).
+- **stubbed:** none.
+- **next:** match highlighting in palette rows if users ask for it.
