@@ -178,7 +178,13 @@ export function createPalette(getActions: () => Action[], getMore?: () => Promis
     render(); open = true;
     const mine = ++opened;
     // Sources that need a round trip (Fleet agents, running plugins) join the list when they answer.
-    void getMore?.().then((more) => { if (open && mine === opened && more.length) { actions = actions.concat(more); render(); } });
+    void getMore?.().then((more) => {
+      if (!open || mine !== opened || !more.length) return;
+      const cur = filtered[sel]?.id; // the highlighted row stays highlighted, so Enter never runs a row that slid under it
+      actions = actions.concat(more); render();
+      const keep = filtered.findIndex((a) => a.id === cur);
+      if (keep > 0) { sel = keep; render(); }
+    });
     scrim.classList.add("show"); node.classList.add("show");
     input.focus(); // synchronous, so the keys typed right after "/" land in the field
   };

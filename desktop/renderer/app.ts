@@ -21403,7 +21403,9 @@ const palette = createPalette(() => {
   // Fleet agents (drive one from the composer, as clicking it in the Orbit does) and running plugin apps (their Preview tab).
   const [fleet, plg] = await Promise.all([bridge.fleetStatus().catch(() => null), bridge.pluginsList().catch(() => null)]);
   const more: Action[] = [];
-  for (const l of fleet?.lanes ?? []) if (l.status !== "stopped") more.push({ id: "lane:" + l.id, title: `Agent: ${l.name}`, icon: "bolt", hint: l.status, keywords: l.cwd, run: () => void promoteLane(l.id) });
+  const attached = isLaneTarget(state.composerTarget) ? state.composerTarget.laneId : null;
+  // Only lanes the engine would let the composer attach to (promoteRefusal), so a hit never flickers out of the thread and back.
+  for (const l of fleet?.lanes ?? []) if (promoteRefusal(l.status) === null) more.push({ id: "lane:" + l.id, title: `Agent: ${l.name}`, icon: "bolt", hint: l.id === attached ? "current" : l.status, keywords: l.cwd, run: () => void promoteLane(l.id) });
   for (const p of plg?.plugins ?? []) {
     const url = p.url;
     if (p.state !== "running" || !url || (p.kind !== "web" && p.kind !== "server") || p.id === REMOTE_SPOKES_PLUGIN) continue;
