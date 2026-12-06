@@ -32,6 +32,11 @@ describe("rankPalette (P-SEARCH.1)", () => {
     expect(titles("dark theme")[0]).toBe("Settings: Theme");
     expect(titles("dark zebra")).toEqual([]);
   });
+  test("per-word prefixes beat a loose whole-query subsequence", () => {
+    // "set the" is only a scattered subsequence of "Settings: Theme" (144) but both words start its words (590);
+    // "Reset theater" holds it as a mid-word substring (398).
+    expect(rankPalette([{ title: "Reset theater" }, { title: "Settings: Theme" }], "set the")[0]!.title).toBe("Settings: Theme");
+  });
   test("nothing matching returns nothing", () => {
     expect(titles("zzzq")).toEqual([]);
   });

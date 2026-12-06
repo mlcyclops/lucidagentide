@@ -493,7 +493,7 @@ function buildShell(): void {
       </div>
       <!-- P-SEARCH.1 (ADR-0741): global search. The pill sits out of flow inside the spacer, so the spacer still
            measures the bar's slack for titlebar_fit.ts; it narrows to an icon, then hides, as that room runs out. -->
-      <div class="tb-spacer"><button class="tb-search" id="tbSearch" type="button" aria-label="Search LUCID" aria-keyshortcuts="/ Control+K Meta+K" data-tip="Search everything|Views, settings, sessions, models and commands. Press / or ${modCombo("K")} from anywhere." data-tip-side="bottom">${icon("search", 14)}<span class="tb-search-l">Search LUCID</span><kbd>/</kbd></button></div>
+      <div class="tb-spacer"><button class="tb-search" id="tbSearch" type="button" aria-label="Search LUCID" aria-keyshortcuts="/ Control+K Meta+K" data-tip="Search everything|Views, settings, sessions, agents, plugins, models and commands. Press / or ${modCombo("K")} from anywhere." data-tip-side="bottom">${icon("search", 14)}<span class="tb-search-l">Search LUCID</span><kbd>/</kbd></button></div>
       <!-- P-SETUX.1 (ADR-0620): text zoom is one magnifier icon; hovering (or focusing / clicking) it drops the
            zoom out / reset / zoom in controls down beneath it. -->
       <div class="zoom-wrap" id="zoomWrap">
@@ -21355,7 +21355,7 @@ function runCommand(c: OmpCommand): void {
 
 // P-SEARCH.1 (ADR-0741): the palette is global search. Views and tools come first, read from the live DOM so a
 // control a role, build or plugin hides is not offered either; then actions, models, commands and skills; then
-// every Settings card (deep-linked) and the recent sessions.
+// every Settings card (deep-linked) and the recent sessions. Fleet agents and running plugins arrive a moment later.
 const palette = createPalette(() => {
   const acts: Action[] = $$(".rail-btn[data-tip]:not([hidden]):not(#railCmd), #composerTools .ctool[data-tip]:not([hidden]), #tbAskLucid").map((b) => {
     const tip = parseTip((b as HTMLElement).dataset.tip!);
@@ -21399,6 +21399,20 @@ const palette = createPalette(() => {
   }
   for (const s of lastSessionList?.sessions ?? []) acts.push({ id: "sess:" + s.id, title: s.title || "Untitled session", icon: "chat", hint: "session", run: () => void openSession(s.id) });
   return acts;
+}, async () => {
+  // Fleet agents (drive one from the composer, as clicking it in the Orbit does) and running plugin apps (their Preview tab).
+  const [fleet, plg] = await Promise.all([bridge.fleetStatus().catch(() => null), bridge.pluginsList().catch(() => null)]);
+  const more: Action[] = [];
+  for (const l of fleet?.lanes ?? []) if (l.status !== "stopped") more.push({ id: "lane:" + l.id, title: `Agent: ${l.name}`, icon: "bolt", hint: l.status, keywords: l.cwd, run: () => void promoteLane(l.id) });
+  for (const p of plg?.plugins ?? []) {
+    const url = p.url;
+    if (p.state !== "running" || !url || (p.kind !== "web" && p.kind !== "server") || p.id === REMOTE_SPOKES_PLUGIN) continue;
+    const tab = pluginTabId(p.id);
+    // An already-open tab is only switched to: openPluginTab reloads its frame, which would lose the app's state.
+    more.push({ id: "plg:" + p.id, title: `Plugin: ${p.name}`, icon: "plugins", hint: "running",
+      run: () => { if (!laneTabFrames.get(tab)?.isConnected) openPluginTab(p.id, p.name, url); else if (previewOpen) switchPrevLane(tab); else openPreview({ reveal: tab }); } });
+  }
+  return more;
 });
 
 // ───────────────────────── session config (model / mode / thinking) ─────────────────────────

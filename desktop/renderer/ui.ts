@@ -147,10 +147,10 @@ export function attachRichTip(trigger: HTMLElement, html: string): void {
 // `iconHtml` reuses a control's own glyph when the action mirrors an on-screen button.
 export interface Action { id: string; title: string; icon: string; iconHtml?: string; hint?: string; keywords?: string; run: () => void }
 
-export function createPalette(getActions: () => Action[]) {
+export function createPalette(getActions: () => Action[], getMore?: () => Promise<Action[]>) {
   const scrim = $("#scrim")!;
   const node = el(`<div class="palette" role="dialog" aria-label="Search LUCID">
-    <div class="pal-input">${icon("search", 17)}<input type="text" name="command-search" aria-label="Search views, settings, sessions and commands" placeholder="Search views, settings, sessions, commands…" spellcheck="false" autocomplete="off" /></div>
+    <div class="pal-input">${icon("search", 17)}<input type="text" name="command-search" aria-label="Search views, settings, sessions, agents and commands" placeholder="Search views, settings, sessions, agents, commands…" spellcheck="false" autocomplete="off" /></div>
     <div class="pal-list"></div>
     <div class="pal-foot" aria-hidden="true"><span><kbd>↑</kbd><kbd>↓</kbd> move</span><span><kbd>Enter</kbd> open</span><span><kbd>Esc</kbd> close</span></div></div>`);
   document.body.appendChild(node);
@@ -161,6 +161,7 @@ export function createPalette(getActions: () => Action[]) {
   let sel = 0;
   let open = false;
   let back: HTMLElement | null = null; // focus returns here on close, so a hidden input never keeps the keyboard
+  let opened = 0; // which opening a late `getMore` answer belongs to
 
   const render = () => {
     filtered = rankPalette(actions, input.value);
@@ -175,6 +176,9 @@ export function createPalette(getActions: () => Action[]) {
     back = f instanceof HTMLElement && f !== document.body && !node.contains(f) ? f : null;
     actions = getActions(); sel = 0; input.value = "";
     render(); open = true;
+    const mine = ++opened;
+    // Sources that need a round trip (Fleet agents, running plugins) join the list when they answer.
+    void getMore?.().then((more) => { if (open && mine === opened && more.length) { actions = actions.concat(more); render(); } });
     scrim.classList.add("show"); node.classList.add("show");
     input.focus(); // synchronous, so the keys typed right after "/" land in the field
   };
