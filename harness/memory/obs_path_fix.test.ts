@@ -5,10 +5,10 @@
 // with a lock, and a logged "failed" result.
 
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { migrateLegacyObsDb, moveLegacyObsDb, OBS_DB_FILE, obsDbPath } from "./obs_path.ts";
+import { migrateLegacyObsDb, moveLegacyObsDb, OBS_DB_FILE, obsDbPath, PENDING_FILE } from "./obs_path.ts";
 
 let root = "", install = "", data = "", home = "";
 beforeEach(() => {
@@ -123,5 +123,72 @@ describe("migrateLegacyObsDb: the engine's single mover", () => {
     plantLegacy();
     expect(migrateLegacyObsDb({ LUCID_DATA_ROOT: data }, install, () => {})).toBe("absent");
     expect(existsSync(join(install, OBS_DB_FILE))).toBe(true);
+  });
+});
+
+// Fix round 2 (#753): cross-volume move, busy wait, pending marker, lock token, data-root mkdir failure.
+describe("migrateLegacyObsDb: round 2", () => {
+  const env = () => ({ LUCID_RESOURCES: join(root, "resources"), LUCID_DATA_ROOT: data });
+  const exdev = () => { const e = new Error("EXDEV") as NodeJS.ErrnoException; e.code = "EXDEV"; return e; };
+
+  test("cross-volume (EXDEV on link and rename): copy + unlink moves DB and WAL, source gone", () => {
+    plantLegacy();
+    const fs = {
+      existsSync,
+      renameSync: () => { throw exdev(); },
+      linkSync: () => { throw exdev(); },
+      unlinkSync: (p: string) => rmSync(p),
+      copyNoReplace: (a: string, b: string) => { if (existsSync(b)) throw new Error("EEXIST"); writeFileSync(b, readFileSync(a)); },
+    };
+    expect(migrateLegacyObsDb(env(), install, () => {}, fs)).toBe("moved");
+    expect(readFileSync(join(data, OBS_DB_FILE), "utf8")).toBe("legacy-db");
+    expect(readFileSync(join(data, `${OBS_DB_FILE}.wal`), "utf8")).toBe("legacy-wal");
+    expect(existsSync(join(install, OBS_DB_FILE))).toBe(false);
+  });
+
+  test("busy leaves a pending marker; next launch sets the gate's fresh DB aside and moves legacy in", () => {
+    plantLegacy();
+    const lock = join(data, ".agent_obs.move.lock");
+    writeFileSync(lock, "other");
+    expect(migrateLegacyObsDb(env(), install, () => {})).toBe("busy");
+    expect(existsSync(join(data, PENDING_FILE))).toBe(true);
+    rmSync(lock);
+    writeFileSync(join(data, OBS_DB_FILE), "fresh-gate-db"); // the gate created a fresh DB meanwhile
+    expect(migrateLegacyObsDb(env(), install, () => {})).toBe("moved");
+    expect(readFileSync(join(data, OBS_DB_FILE), "utf8")).toBe("legacy-db");
+    const aside = readdirSync(data).filter((f) => f.startsWith(`${OBS_DB_FILE}.pre-move-`));
+    expect(aside.length).toBe(1);
+    expect(readFileSync(join(data, aside[0]!), "utf8")).toBe("fresh-gate-db");
+    expect(existsSync(join(data, PENDING_FILE))).toBe(false);
+    expect(existsSync(join(install, OBS_DB_FILE))).toBe(false);
+  }, 10_000);
+
+  test("without a pending marker an existing target still wins (kept-target, nothing set aside)", () => {
+    plantLegacy();
+    writeFileSync(join(data, OBS_DB_FILE), "real-target");
+    expect(migrateLegacyObsDb(env(), install, () => {})).toBe("kept-target");
+    expect(readFileSync(join(data, OBS_DB_FILE), "utf8")).toBe("real-target");
+    expect(readdirSync(data).some((f) => f.includes("pre-move"))).toBe(false);
+  });
+
+  test("a young lock released within the wait is acquired instead of returning busy", async () => {
+    plantLegacy();
+    const lock = join(data, ".agent_obs.move.lock");
+    writeFileSync(lock, "other");
+    const mod = join(import.meta.dir, "obs_path.ts");
+    const script = `const m = await import(${JSON.stringify(mod)}); console.log(m.migrateLegacyObsDb(${JSON.stringify(env())}, ${JSON.stringify(install)}, () => {}));`;
+    const p = Bun.spawn([process.execPath, "-e", script], { stdout: "pipe" });
+    await Bun.sleep(500);
+    rmSync(lock);
+    expect((await new Response(p.stdout).text()).trim()).toBe("moved");
+  }, 10_000);
+
+  test("a data root that cannot be created is logged and returns failed", () => {
+    writeFileSync(join(root, "blocker"), "");
+    const lines: string[] = [];
+    const r = migrateLegacyObsDb({ LUCID_RESOURCES: join(root, "resources"), LUCID_DATA_ROOT: join(root, "blocker", "sub") }, install, (l) => lines.push(l));
+    expect(r).toBe("failed");
+    expect(lines.length).toBe(1);
+    expect(lines[0]).toContain("cannot create the data root");
   });
 });
