@@ -152,7 +152,7 @@ on any machine with LUCID installed can load it without the repo.
 
 Herd is a free, optional add-on that makes the hub a server that outlives its terminal,
 in the Herdr and tmux idiom. It is not part of the default install: `lucid hub` stays the
-classic hub (one process, `q` quits, no server, no OSC 7501). Install Herd in the IDE:
+terminal view (one process, `q` quits, no server, no OSC 7501). Install Herd in the IDE:
 Plugins, Free, Herd, Install (the package is offered inside the app and signed; nothing
 installs it for you). Without it, `lucid herd` prints how to install it and exits 2.
 
@@ -160,7 +160,7 @@ installs it for you). Without it, `lucid herd` prints how to install it and exit
   starting it (detached) when none runs. `Q` (also `q`, `ctrl+c`) detaches: the server,
   the engine it spawned and every lane keep running. `lucid herd` again reattaches to the
   same panes. Any number of terminals can attach; they share one layout, rendered at the
-  smallest attached size. Herd uses the classic hub's keymap, decks and `:` commands.
+  smallest attached size. Herd uses the terminal view's keymap, decks and `:` commands.
 - **Server verbs.** `lucid herd server list`, `lucid herd server start [--name <n>]` (in
   this terminal), `lucid herd server stop [--name <n>]` (an engine the server spawned stops
   with it; one it only attached to is left alone). `lucid herd [--name <n>] <command>` takes
@@ -179,7 +179,7 @@ installs it for you). Without it, `lucid herd` prints how to install it and exit
   browser Origin, a timing-safe compare, and the nonce handshake before the token leaves
   a client. A terminal client holds the hub token only, never the engine's UI token. The
   Security deck's `a` (release) and `i` (dismiss) are refused in Herd and send nothing:
-  security decisions are made in the IDE (ADR-0563; the classic hub keeps them). A parked
+  security decisions are made in the IDE (ADR-0563; the terminal view keeps them). A parked
   ask (Main's or a lane's) is answered in the IDE, never in Herd: an attached client holds
   the same token any same-user script does, so `y`, `s` and `d` are refused there and send
   nothing; the pane shows the ask's kind and summary and points at the IDE. Engine text
@@ -212,7 +212,7 @@ installs it for you). Without it, `lucid herd` prints how to install it and exit
   `!` pane to a new tab, `n`/`p` next and previous tab, `1`-`9` a tab, `T`/`X` rename and close
   the tab, `N`/`W`/`D` new, rename and close space, `w` the spaces panel, `g` the palette, `b`
   the rail, `space` the next layout, `a` the next lane waiting on you, `q` detach, `?` the live
-  bindings. Bare keys without the prefix work as in the classic hub.
+  bindings. Bare keys without the prefix work as in the terminal view.
 - **`hub-keys.json`** in the data folder: `{ v: 1, prefix, bindings: { <action>: [<key>, ...] },
   direct: { <action>: [...] }, mouse, notify }`. `direct` keys act without the prefix and need
   `ctrl` or `alt`. Unknown actions and unreadable keys are skipped and named in the status line

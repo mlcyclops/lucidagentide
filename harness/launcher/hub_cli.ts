@@ -24,11 +24,11 @@ const fail = (body: Record<string, unknown>): number => {
 
 /** `lucid hub --help`. The last line points at Herd, the optional add-on (ADR-0541). */
 export const HUB_HELP =
-  "lucid hub                the terminal hub over the running engine; q quits (a hub-spawned engine exits too)\n" +
-  "lucid hub --headless     the same hub with no terminal, for agents and CI\n" +
+  "lucid hub                the terminal view over the running engine; q quits (a hub-spawned engine exits too)\n" +
+  "lucid hub --headless     the same terminal view with no terminal, for agents and CI\n" +
   "lucid hub --skill        print the agent guide\n" +
   `${HUB_USAGE}\n` +
-  "A hub that outlives its terminal (detach, reattach, named instances) is Herd, an optional free add-on: install it in the IDE (Plugins, Free, Herd), then run `lucid herd`.\n";
+  "A terminal view that outlives its terminal (detach, reattach, named instances) is Herd, an optional free add-on: install it in the IDE (Plugins, Free, Herd), then run `lucid herd`.\n";
 
 export async function runHub(argv: readonly string[], env: Env, repoRoot: string): Promise<number> {
   if (argv.length === 0 || (argv.length === 1 && argv[0] === "--headless")) {

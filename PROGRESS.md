@@ -6908,3 +6908,6 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped (2026-12-04):** `compact` layout/render option and CLI `--compact` (no 720px minimum frame, 32-unit margin); the frame takes in overhanging edge routes and label pills; lucid-sketch skill documents the flag and the single-column phone spec rule (ADR-0740).
 - **stubbed:** none.
 - **next:** lucid-agents.com learn.html ships its sketches with compact phone drawings (add-on ADR-A185).
+## P-HUBNAME.1: one meaning for "hub" in UI text (#610)
+- **shipped (2026-12-06):** Orbit picker/panel say "Main sessions" / "Other Main sessions", `lucid hub` presents as the "terminal view", Remote Spokes keeps "hub"; wire values untouched (ADR-0749).
+- **stubbed:** Herd verbs and MCP route (#449) as thin controller-API clients are a decision only, not built. **next:** move Herd verbs onto /api/controller/*.

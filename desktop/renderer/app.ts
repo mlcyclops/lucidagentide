@@ -606,7 +606,7 @@ function buildShell(): void {
             <button class="ctool ctool-icon" id="ctVoice" data-tip="Voice - read aloud|Choose the speech engine and voice, and switch on auto-speak to have replies read to you as they stream.">${icon("volume", 15)}</button>
             <!-- P-FLEET.L1/L17: the fleet - headless local engine lanes. Opens the hub-and-spoke ORBIT map;
                  the classic grid of mini agent windows is one click away inside it. -->
-            <button class="ctool ctool-icon" id="ctFleet" data-tip="LUCID Fleet - hub and agents|Your agents around the Main hub. Click an agent to drive it from the full composer; the classic grid is one click away.">${icon("bolt", 15)}</button>
+            <button class="ctool ctool-icon" id="ctFleet" data-tip="LUCID Fleet - Main and agents|Your agents around Main. Click an agent to drive it from the full composer; the classic grid is one click away.">${icon("bolt", 15)}</button>
             <!-- P-CONNUI.1 (ADR-0368): the connection affordance for a session with NOTHING at stake.
                  A failed startup status probe used to paint a paragraph into an empty thread ("Connection
                  unavailable: signal timed out. Reconnect to check session status before sending."), which
@@ -2441,8 +2441,8 @@ function renderStartupFailed(container: HTMLElement, reason?: string): void {
  *  app; only a refusal needs words here, with the engine's own reason. */
 async function openTerminalHub(): Promise<void> {
   const r = await bridge.hubOpen().catch(() => null);
-  if (r?.ok) showToast({ title: "Terminal hub opened", desc: "It is attached to this app: the Fleet deck shows these same agents. Next time you can also type lucid hub in any terminal.", timeout: 4200 });
-  else showToast({ tone: "warn", title: "Terminal hub not opened", desc: r?.reason ?? "The engine did not answer.", timeout: 8000 });
+  if (r?.ok) showToast({ title: "Terminal view opened", desc: "It is attached to this app: the Fleet deck shows these same agents. Next time you can also type lucid hub in any terminal.", timeout: 4200 });
+  else showToast({ tone: "warn", title: "Terminal view not opened", desc: r?.reason ?? "The engine did not answer.", timeout: 8000 });
 }
 
 /** P-HEALTH.1/.3: the harness acted on this session by itself. The phase line shows the self-heal while it

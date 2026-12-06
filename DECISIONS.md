@@ -29395,3 +29395,22 @@ Tests: `kgw_tour_model.test.ts` 20 pass.
 **Proof.** `bun test tools/sketch`: 63 pass, including a compact chain with a labeled feedback arc that stays inside its frame (fails against the margin change alone). On learn.html at 390px every diagram's node titles render at 12px or more and subtitles near 9 to 13px, up from 3 to 5px.
 
 **Consequences.** Default output is unchanged except when an edge or pill overhangs the node box, which now widens the frame instead of riding in the margin. Relates to ADR-0727.
+
+## ADR-0749: P-HUBNAME.1, one meaning for "hub" in what users read (2026-12-06)
+
+**Context.** Issue #610: "hub" named four things. (1) `lucid hub`, the P-TUI pane multiplexer in a terminal; (2) the Remote Spokes hub, the engine that holds certificates for agents on other machines; (3) Herd, the add-on that keeps a terminal session alive as a server; (4) the Fleet Orbit center and its "Hubs" / "Other hubs" picker. The #610 owner comment asked that concept 4 say "machines". ADR-0410 settles what concept 4 is: each session on THIS engine is its own hub, and its lanes stay with the session that started them (`hubSessionId`). Every row in that picker is a session on the local engine, never another machine, so "machines" would mislabel it.
+
+**Decision.** Display names only:
+- Concept 1: "terminal view" (`lucid hub --help`, `lucid --help`, Orbit and grid buttons, toasts, docs/TUI.md). The command stays `lucid hub`; no new primary command.
+- Concept 2: keeps "hub" (Remote Spokes row, admin panel, certificates). This is the only remaining user-facing "hub" for LUCID's own concepts.
+- Concept 3: stays "Herd". "Machines" is reserved for real other machines (Herd machine verbs, Remote Spokes).
+- Concept 4: "Main sessions" (Orbit picker and panel), "Other Main sessions" (spoke switcher section), "Main and agents" (Orbit subtitle and tips). This deliberately corrects the #610 wording "machines" on the ADR-0410 evidence above; the sidebar already owns plain "Sessions".
+- Unrelated "Hub" names (Lucid Meeting Hub, Provider Hub, knowledge-graph hub nodes) are other products/terms and stay.
+
+The controller API (`/api/controller/*`, OpenAPI at `/api/controller/schema`) is the one scripting contract; Herd's verbs and the planned MCP route (#449) are to be thin clients of it.
+
+**Not renamed.** Wire values: API paths, `data-*` attributes, CSS classes, event names, CLI verbs (`lucid hub ...`, `lucid herd ...`), config keys, identifiers (`hubSessionId`, `HUB_HELP`), certificate fields and remote-spoke error strings.
+
+**Proof.** `harness/launcher/hub_naming.test.ts` (tester-owned) checks the new labels and diffs wire tokens in the touched files against origin/master. `make demo-P-HUBNAME.1` runs it.
+
+**Consequences.** Code comments still say hub for concept 4 (the ADR-0410 model term); only reader-facing text changed.

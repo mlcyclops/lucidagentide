@@ -572,7 +572,7 @@ export async function main(argv: string[], env: Env = process.env, deps?: { tui?
         "  (default)       Bare `lucid` starts the gated TUI — same as `lucid tui`. Non-subcommand args pass through to omp (initial prompt, --model, -p, …).\n" +
         "  acp             Start the gated Lucid ACP agent (omp + the in-process security gate) for an IDE client.\n" +
         "  tui             Start the gated Lucid agent in omp's native terminal UI (explicit alias of the default).\n" +
-        "  hub             The terminal hub: pane multiplexer over the running engine (split/focus/zoom panes; Security, Fleet, Sessions, Audit, Usage decks).\n" +
+        "  hub             The terminal view: pane multiplexer over the running engine (split/focus/zoom panes; Security, Fleet, Sessions, Audit, Usage decks).\n" +
         "                  With a command it drives the RUNNING hub (JSON out): status | space … | pane … | agent … | tmux verbs (split-window, send-keys, …). --skill prints the agent guide.\n" +
         "  herd            Herd, the optional free add-on: a hub server that outlives the terminal (Q detaches, `lucid herd` reattaches). Install it in the IDE: Plugins, Free, Herd.\n" +
         "  stats           Print session spend + KV-cache + context metrics (--json for editors; --budgets adds rate limits).\n" +

@@ -388,13 +388,13 @@ function paintHubsBadge(): void {
   const cur = hubList.find((h) => h.current);
   for (const b of view.querySelectorAll("[data-orbit-hubs]")) {
     const label = b.querySelector("[data-orbit-hubl]") as HTMLElement | null;
-    const t = cur ? hubTitle(cur.sessionId) : "Hubs";
+    const t = cur ? hubTitle(cur.sessionId) : "Main sessions";
     if (label && label.textContent !== t) label.textContent = t;
     const badge = b.querySelector("[data-orbit-hubsn]") as HTMLElement | null;
     if (badge) {
       // ADR-0509: alert lines not dismissed yet (a remote spoke gone silent, crashed, restarted, a turn cut off).
       const bt = elsewhere
-        ? [`${elsewhere + 1} hubs`, waiting ? `${waiting} waiting` : "", remote.alerts ? `${remote.alerts} ${remote.alerts === 1 ? "alert" : "alerts"}` : ""].filter(Boolean).join(" \u00b7 ")
+        ? [`${elsewhere + 1} sessions`, waiting ? `${waiting} waiting` : "", remote.alerts ? `${remote.alerts} ${remote.alerts === 1 ? "alert" : "alerts"}` : ""].filter(Boolean).join(" \u00b7 ")
         : "";
       if (badge.textContent !== bt) badge.textContent = bt;
       badge.hidden = elsewhere === 0;
@@ -406,7 +406,7 @@ function paintHubsBadge(): void {
   // An empty ring with spokes elsewhere must say so, or a new session reads as "my spokes are gone".
   const msg = $("[data-orbit-empty-msg]", view) as HTMLElement | null;
   const text = n === 0
-    ? "No agents yet. The hub is all alone out here."
+    ? "No agents yet. Main is all alone out here."
     : `No agents under this session yet. ${spokes} ${spokes === 1 ? "agent keeps" : "agents keep"} running under ${n === 1 ? "your other session" : `${n} other sessions`}.`;
   if (msg && msg.textContent !== text) msg.textContent = text;
   if (openedPanel === "hubs") paintHubsPanel();
@@ -418,15 +418,15 @@ function paintHubsPanel(): void {
   if (!box) return;
   // P-IDE-SPOKES.1 (ADR-0506): the add-on's remote hub is listed first, with its spokes as pips.
   const remote = remoteHubSectionHtml();
-  const head = `<div class="orbit-panel-h">${icon("share", 14)}<b>Hubs</b><span>${hubList.length + (remote ? 1 : 0)}</span><button class="orbit-ghost-x" data-orbit-panel-close>${icon("close", 12)}</button></div>`;
+  const head = `<div class="orbit-panel-h">${icon("share", 14)}<b>Main sessions</b><span>${hubList.length + (remote ? 1 : 0)}</span><button class="orbit-ghost-x" data-orbit-panel-close>${icon("close", 12)}</button></div>`;
   const note = hubList.length < 2
-    ? `<div class="orbit-ghosts-empty">Every running local agent belongs to this hub. A new session starts its own hub; agents started there stay with it and show up here.</div>`
+    ? `<div class="orbit-ghosts-empty">Every running local agent belongs to this Main session. A new session starts empty; agents started there stay with it and show up here.</div>`
     : "";
   box.innerHTML = head + remote + hubList.map((h, i) => `<div class="orbit-hubrow${h.current ? " current" : ""}" data-hub-i="${i}" data-tip="${esc(tipEsc(h.sessionId))}">
       <span class="orbit-ghost-id"><b>${esc(hubTitle(h.sessionId))}</b><small>${h.lanes.length} ${h.lanes.length === 1 ? "agent" : "agents"}${h.waiting ? ` \u00b7 ${h.waiting} waiting on you` : ""}</small></span>
       ${h.current
-        ? `<i class="spoke-sw-here">this hub</i>`
-        : `<button class="btn-mini orbit-btn" data-hub-open data-tip="Open this hub|Makes this session Main and shows its agents on the orbit. Nothing here stops: if Main is busy you get the choice first.">${icon("restore", 12)} Open</button>`}
+        ? `<i class="spoke-sw-here">this session</i>`
+        : `<button class="btn-mini orbit-btn" data-hub-open data-tip="Open this session|Makes this session Main and shows its agents on the orbit. Nothing here stops: if Main is busy you get the choice first.">${icon("restore", 12)} Open</button>`}
     </div>
     ${h.repos.length ? `<div class="orbit-hubrow-repos">${h.repos.map(repoTag).join("")}</div>` : ""}
     <div class="orbit-hubrow-lanes">${h.lanes.map((l) => `<span class="fleet-pip lane-${esc(l.status)}" style="--repo-hue:${l.repo.hue}" data-tip="${esc(l.name)}|${esc(l.status)} \u00b7 ${esc(l.repo.name)}"><i></i>${esc(l.name)}</span>`).join("")}</div>`).join("") + note;
@@ -824,19 +824,19 @@ function buildView(): HTMLElement {
   const v = el(`<div id="orbitView" class="orbit-view" hidden>
     <div class="orbit-nebula" aria-hidden="true"></div>
     <header class="orbit-head">
-      <div class="orbit-title">${icon("share", 17)}<b>LUCID Fleet</b><span class="orbit-sub">hub and agents</span></div>
+      <div class="orbit-title">${icon("share", 17)}<b>LUCID Fleet</b><span class="orbit-sub">Main and agents</span></div>
       <div class="orbit-census" data-orbit-census></div>
       <div class="orbit-hud" data-orbit-hud data-tip="Fleet pressure|CPU and memory right now. A metric sustained over the line refuses NEW agents; running ones are never touched."></div>
       <span class="orbit-headgap"></span>
-      <button class="btn-mini orbit-btn orbit-hubpick" data-orbit-hubs hidden data-tip="Hubs|The hub on screen, and every other hub with agents running. Each session is its own hub: a new session starts empty, and the agents you started before stay with the session that started them. Pick a hub to make that session Main and see its agents here.">${icon("share", 13)}<span class="orbit-hubpick-l" data-orbit-hubl>Hubs</span><b class="orbit-ghost-n" data-orbit-hubsn hidden></b>${icon("chevron", 10)}</button>
+      <button class="btn-mini orbit-btn orbit-hubpick" data-orbit-hubs hidden data-tip="Main sessions|The session on screen as Main, and every other session with agents running. A new session starts empty, and the agents you started before stay with the session that started them. Pick one to make that session Main and see its agents here.">${icon("share", 13)}<span class="orbit-hubpick-l" data-orbit-hubl>Main sessions</span><b class="orbit-ghost-n" data-orbit-hubsn hidden></b>${icon("chevron", 10)}</button>
       <button class="btn-mini orbit-btn" data-orbit-deploy hidden data-tip="Start a task on a remote agent|Every remote agent with how fast it answers, its models, free agent slots and certificate region; pick one and start a task there.">${icon("bolt", 13)} Remote task</button>
       <button class="btn-mini orbit-btn" data-orbit-recover hidden data-tip="Past agents|Every agent that ever ran, remembered by the durable ledger. Recover one and it rejoins the orbit under its old name, folder and model, with its conversation loaded; hide one and it waits in the Hidden section.">${icon("restore", 13)} Recover <b class="orbit-ghost-n" data-orbit-ghostn></b></button>
       <button class="btn-mini orbit-btn orbit-goal-btn" data-orbit-goal></button>
       <button class="btn-mini orbit-btn" data-orbit-spawn data-tip="New agent|Create it right here: name, folder (real OS browser) and model, or paste a repo URL to clone it first.">${icon("plus", 13)} Agent</button>
-      <button class="btn-mini orbit-btn" data-orbit-mode data-tip="Motion vs Lite|Lite is the SAME hub and agents as a still page: no motion, no blur - for machines without GPU compositing. Auto-picked (reduced-motion, software renderer, low memory, or a measured frame rate under 30); your click here overrules the probe both ways."></button>
-      <button class="btn-mini orbit-btn" data-orbit-hubterm data-tip="Open in terminal (classic hub)|Opens the classic hub in a new terminal window: your agents as panes (Fleet, Security, Sessions, Audit, Usage and a live agent), linked to this app. You can also type lucid hub in any terminal.">${icon("terminal", 13)} Classic hub</button>
+      <button class="btn-mini orbit-btn" data-orbit-mode data-tip="Motion vs Lite|Lite is the SAME Main and agents as a still page: no motion, no blur - for machines without GPU compositing. Auto-picked (reduced-motion, software renderer, low memory, or a measured frame rate under 30); your click here overrules the probe both ways."></button>
+      <button class="btn-mini orbit-btn" data-orbit-hubterm data-tip="Open in terminal view|Opens the terminal view in a new terminal window: your agents as panes (Fleet, Security, Sessions, Audit, Usage and a live agent), linked to this app. You can also type lucid hub in any terminal.">${icon("terminal", 13)} Terminal view</button>
       <button class="btn-mini orbit-btn" data-ask-lucid data-tip="Ask Lucid (Ctrl+Shift+L)|Ask about anything on this map. He can read what is on your screen, every agent and the orbit goal, and he opens on top of this view.">${icon("spark", 13)} Ask Lucid</button>
-      <button class="btn-mini orbit-btn" data-orbit-viz data-tip="Visualize|This same hub and its agents in 2D or 3D, with their subagents and estimated tokens flowing between them. Close it to come back to this map.">${icon("visualize", 13)} Visualize</button>
+      <button class="btn-mini orbit-btn" data-orbit-viz data-tip="Visualize|This same Main and its agents in 2D or 3D, with their subagents and estimated tokens flowing between them. Close it to come back to this map.">${icon("visualize", 13)} Visualize</button>
       <button class="btn-mini orbit-btn" data-orbit-grid data-tip="Grid view|The classic fleet dashboard: streaming mini agent windows with their own composers, queues and transcripts.">${icon("layout", 13)} Grid</button>
       <button class="btn-mini orbit-btn orbit-pin" data-orbit-pin data-tip="Default view|Make ORBIT what the Fleet button opens instead of the grid. The grid header has the same pin to switch back."></button>
       <button class="btn-mini orbit-btn orbit-x" data-orbit-close data-tip="Close (Esc)|The agents keep running; this view is a map, not a lifecycle owner.">${icon("close", 13)}</button>
@@ -855,9 +855,9 @@ function buildView(): HTMLElement {
         </div>
       </div>
       <div class="orbit-empty" data-orbit-empty hidden>
-        <p data-orbit-empty-msg>No agents yet. The hub is all alone out here.</p>
+        <p data-orbit-empty-msg>No agents yet. Main is all alone out here.</p>
         <button class="btn-mini orbit-btn" data-orbit-spawn>${icon("plus", 13)} Start your first agent</button>
-        <button class="btn-mini orbit-btn orbit-hubpick" data-orbit-hubs hidden>${icon("share", 13)}<span class="orbit-hubpick-l" data-orbit-hubl>Hubs</span><b class="orbit-ghost-n" data-orbit-hubsn hidden></b>${icon("chevron", 10)}</button>
+        <button class="btn-mini orbit-btn orbit-hubpick" data-orbit-hubs hidden>${icon("share", 13)}<span class="orbit-hubpick-l" data-orbit-hubl>Main sessions</span><b class="orbit-ghost-n" data-orbit-hubsn hidden></b>${icon("chevron", 10)}</button>
         <button class="btn-mini orbit-btn" data-orbit-recover hidden>${icon("restore", 13)} Recover a past agent <b class="orbit-ghost-n" data-orbit-ghostn></b></button>
       </div>
       <aside class="orbit-panel" data-orbit-panel hidden><div class="orbit-panel-body" data-orbit-panel-body></div></aside>
@@ -1552,7 +1552,7 @@ async function openSwitchMenu(): Promise<void> {
   const repoById = new Map(mine.map((l) => [l.id, spokeRepo(l)]));
   const others = s ? hubEntries(s.lanes, s.hub).filter((h) => !h.current) : [];
   const hubRows = others.length
-    ? `<div class="spoke-sw-div" aria-hidden="true"></div><div class="spoke-sw-sec">Other hubs</div>${others.map((h) => `<button class="spoke-sw-row" data-sw="hub" data-hub-id="${esc(h.sessionId)}" data-tip="Open this hub|Makes this session Main and shows its agents. If Main is busy you get the choice first.">${icon("share", 14)}<span>${esc(hubTitle(h.sessionId))}</span><i class="spoke-sw-st">${h.lanes.length} ${h.lanes.length === 1 ? "agent" : "agents"}${h.waiting ? ` \u00b7 ${h.waiting} waiting` : ""}</i></button>${h.repos.length ? `<div class="spoke-sw-repos">${h.repos.map(repoTag).join("")}</div>` : ""}`).join("")}`
+    ? `<div class="spoke-sw-div" aria-hidden="true"></div><div class="spoke-sw-sec">Other Main sessions</div>${others.map((h) => `<button class="spoke-sw-row" data-sw="hub" data-hub-id="${esc(h.sessionId)}" data-tip="Open this session|Makes this session Main and shows its agents. If Main is busy you get the choice first.">${icon("share", 14)}<span>${esc(hubTitle(h.sessionId))}</span><i class="spoke-sw-st">${h.lanes.length} ${h.lanes.length === 1 ? "agent" : "agents"}${h.waiting ? ` \u00b7 ${h.waiting} waiting` : ""}</i></button>${h.repos.length ? `<div class="spoke-sw-repos">${h.repos.map(repoTag).join("")}</div>` : ""}`).join("")}`
     : "";
   const html = `<div class="spoke-switch">${rows.map((r) => rowHtml(r, repoById)).join("")}${hubRows}
     <div class="spoke-sw-div" aria-hidden="true"></div>
