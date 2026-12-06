@@ -17,7 +17,7 @@
 
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative, sep } from "node:path";
 
@@ -72,7 +72,7 @@ function runGateChild(env: Record<string, string>, waitFor: string): { code: num
 }
 
 beforeAll(() => {
-  root = mkdtempSync(join(tmpdir(), "p-update-2-install-"));
+  root = realpathSync(mkdtempSync(join(tmpdir(), "p-update-2-install-"))); // macOS: /var -> /private/var
   resources = join(root, "resources");
   install = join(resources, "repo");
   mkdirSync(install, { recursive: true });
