@@ -62,9 +62,27 @@
 # in C++ before any app code, so only the installer can fix it. The grant is the one Electron names and
 # the read/execute access Windows already gives every AppContainer on Program Files. It runs on every
 # install and update, because an NSIS update recreates the folder.
+
+# P-CRASHDUMP.1 (ADR-0748): WER LocalDumps so fast-fail crashes (/GS, 0xc0000409) that bypass Electron 44's
+# in-process crashpad handler still leave a minidump. Windows reads LocalDumps from HKLM only (Microsoft Learn,
+# "Collecting User-Mode Dumps"), so only a per-machine install registers it; per-user installs rely on
+# crashReporter alone. Values mirror werLocalDumps() in desktop/crash_dumps.ts: mini dump, 5 kept, under the
+# app's userData (the Creator flavor's userData is its product name, the standard build's its package name).
+# REG_EXPAND_SZ so %APPDATA% expands for the user whose process crashed.
+!define LUCID_WER_KEY "SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps\${APP_EXECUTABLE_FILENAME}"
+!if "${PRODUCT_FILENAME}" == "LucidCreator"
+  !define LUCID_DATA_DIR_NAME "${PRODUCT_FILENAME}"
+!else
+  !define LUCID_DATA_DIR_NAME "${APP_PACKAGE_NAME}"
+!endif
 !macro customInstall
   nsExec::ExecToLog '"$SYSDIR\icacls.exe" "$INSTDIR" /grant *S-1-15-2-1:(OI)(CI)(RX) /Q'
   Pop $0
+  ${if} $installMode == "all"
+    WriteRegExpandStr HKLM "${LUCID_WER_KEY}" "DumpFolder" "%APPDATA%\${LUCID_DATA_DIR_NAME}\crash-dumps"
+    WriteRegDWORD HKLM "${LUCID_WER_KEY}" "DumpCount" 5
+    WriteRegDWORD HKLM "${LUCID_WER_KEY}" "DumpType" 1
+  ${endif}
 !macroend
 
 !macro customUnInstall
@@ -79,6 +97,7 @@
     !insertmacro lucidRemoveAgentManifest "${PRODUCT_FILENAME}"
     !insertmacro lucidRemoveCliForwarder
     ${if} $installMode == "all"
+      DeleteRegKey HKLM "${LUCID_WER_KEY}"
       SetShellVarContext all
     ${endif}
   ${endif}
