@@ -229,7 +229,10 @@ export interface ManagedConfig {
    *  same on every machine and an admin can allowlist it. Absent or not absolute = omp's per-user folder. */
   browserRelayExtensionDir?: string;
   /** ADR-0483 (P-WAKE.1): scheduled-job policy, tighten-only. Read through managedJobsPolicy. */
-  jobs?: { enabled?: boolean; allowExternalWake?: boolean; allowLoggedOffWake?: boolean; maxArmed?: number };
+  jobs?: { enabled?: boolean; allowExternalWake?: boolean; maxAutoTier?: RiskTier; maxArmed?: number; lock?: boolean };
+  /** ADR-0483 (P-WAKE.1): `maxLanes` caps concurrent Fleet lanes, scheduled and interactive alike. Read through
+   *  managedFleetMaxLanes. */
+  fleet?: { maxLanes?: number };
   /** Reserved/extensible: pinned mcpServers, BI endpoint, etc. */
   [k: string]: unknown;
 }
@@ -650,17 +653,42 @@ export function managedBrowserRelay(mc: ManagedConfig | null = managedConfig().c
   return { mode, extensionDir: dir && isAbsolute(dir) ? dir : null, managed: raw !== "" || dir !== "" };
 }
 
-export interface JobsPolicy { enabled: boolean; allowExternalWake: boolean; allowLoggedOffWake: boolean; maxArmed: number | null }
+export interface JobsPolicy { enabled: boolean; allowExternalWake: boolean; maxAutoTier: RiskTier | null; maxArmed: number | null; lock: boolean }
+
+/** A managed count: unset = no cap (null); anything but a finite number >= 0 fails CLOSED to 0. */
+const managedCount = (v: unknown): number | null => (v === undefined ? null : typeof v === "number" && Number.isFinite(v) && v >= 0 ? Math.floor(v) : 0);
 
 /** ADR-0483 item 6: `jobs.enabled: false` refuses arming (and the scheduler fires nothing); `allowExternalWake:
- *  false` registers no OS task and the wake route refuses; `allowLoggedOffWake: false` removes the logged-off
- *  opt-in; `maxArmed` caps armed jobs. Unset = today's behavior. A switch set to anything but a boolean fails
- *  CLOSED (off). Pure when given `mc`. */
+ *  false` registers no OS task and the wake route refuses; `maxAutoTier` caps what a job may auto-approve
+ *  (jobAutoAllowed); `maxArmed` caps armed jobs; `lock: true` refuses creating, editing, arming and deleting jobs
+ *  (disarming stays allowed). Unset = today's behavior. A value of the wrong type fails CLOSED: a switch reads
+ *  off, a tier reads T0, a count reads 0, a lock reads locked. Pure when given `mc`. */
 export function managedJobsPolicy(mc: ManagedConfig | null = managedConfig().config): JobsPolicy {
   const j: Record<string, unknown> = mc?.jobs && typeof mc.jobs === "object" ? mc.jobs : {};
   const on = (v: unknown) => v === undefined || v === true;
-  const max = Number(j.maxArmed);
-  return { enabled: on(j.enabled), allowExternalWake: on(j.allowExternalWake), allowLoggedOffWake: on(j.allowLoggedOffWake), maxArmed: j.maxArmed === undefined ? null : Number.isFinite(max) && max >= 0 ? Math.floor(max) : 0 };
+  return {
+    enabled: on(j.enabled),
+    allowExternalWake: on(j.allowExternalWake),
+    maxAutoTier: j.maxAutoTier === undefined ? null : isRiskTier(j.maxAutoTier) ? j.maxAutoTier : "T0",
+    maxArmed: managedCount(j.maxArmed),
+    lock: j.lock !== undefined && j.lock !== false,
+  };
+}
+
+/** ADR-0483 item 6: may a scheduled job turn its lane's auto-approve on? Lane auto-approve grants every tier, so
+ *  it is allowed only when the ceiling (the lower of `jobs.maxAutoTier` and `security.loop.maxAutoTier`) is unset
+ *  or T4. Pure when given `mc`. */
+export function jobAutoAllowed(mc: ManagedConfig | null = managedConfig().config): boolean {
+  const jobs = managedJobsPolicy(mc).maxAutoTier;
+  const loop = mc?.security?.loop?.maxAutoTier;
+  const ceiling = jobs === null ? (isRiskTier(loop) ? loop : null) : clampToManaged(jobs, loop);
+  return ceiling === null || ceiling === "T4";
+}
+
+/** ADR-0483 item 6: the managed cap on concurrent Fleet lanes, or null when unset (fails closed to 0). */
+export function managedFleetMaxLanes(mc: ManagedConfig | null = managedConfig().config): number | null {
+  const f: Record<string, unknown> = mc?.fleet && typeof mc.fleet === "object" ? mc.fleet : {};
+  return managedCount(f.maxLanes);
 }
 
 // ── ADR-0193 (P-COLLAB.6): embedded-relay governance (pure, tighten-only) ─────────────────────────

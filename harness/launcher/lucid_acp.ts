@@ -577,7 +577,7 @@ export async function main(argv: string[], env: Env = process.env, deps?: { tui?
         "  (default)       Bare `lucid` starts the gated TUI — same as `lucid tui`. Non-subcommand args pass through to omp (initial prompt, --model, -p, …).\n" +
         "  acp             Start the gated Lucid ACP agent (omp + the in-process security gate) for an IDE client.\n" +
         "  tui             Start the gated Lucid agent in omp's native terminal UI (explicit alias of the default).\n" +
-        "  job wake        Wake an ARMED scheduled job (what an OS task or cloud agent runs): `lucid job wake <jobId> --trigger <name> --nonce <nonce>`.\n" +
+        "  job wake        Wake an ARMED scheduled job (what an OS task or cloud agent runs): `lucid job wake <jobId> [--trigger <name>]`.\n" +
         "  herd            Herd, the optional free add-on: a hub server that outlives the terminal (Q detaches, `lucid herd` reattaches). Install it in the IDE: Plugins, Free, Herd.\n" +
         "  stats           Print session spend + KV-cache + context metrics (--json for editors; --budgets adds rate limits).\n" +
         "  kb              Browse the knowledge graph(s): list | pages | show <id|slug> | search <query> (--json for editors, --kg <id> to target a KG).\n" +

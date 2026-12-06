@@ -6932,6 +6932,6 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **next:** let Talk's one-question mic use dictation_mic's waveform so every mic in LUCID looks the same.
 
 ## P-WAKE.1: an OS or cloud scheduler wakes LUCID for armed jobs only
-- **shipped (2026-12-06):** `lucid job wake` + `POST /api/jobs/<id>/wake` (arm-time nonce, snapshot, wake window, already-running claim, audited refusals), OS task per armed job (launchd, systemd, Task Scheduler) registered on arm and removed on delete, cloud templates, managed `jobs.enabled/allowExternalWake/allowLoggedOffWake/maxArmed` (ADR-0483).
-- **stubbed:** managed `jobs.maxAutoTier`, `jobs.lock`, `fleet.maxLanes`; Electron-only wake path (needs P-WAKE.2's brief); no UI for `externalTriggers` or the logged-off opt-in yet.
+- **shipped (2026-12-06):** `lucid job wake` + `POST /api/jobs/<id>/wake` (arm-time nonce read from the 0600 job store, never argv; snapshot, wake window, synchronous fire claim, fire-time re-check, audited refusals), OS task per armed job (launchd, systemd, Task Scheduler via task XML without a shell) registered on arm and removed on delete, secret-free cloud templates, managed `jobs.enabled/allowExternalWake/maxArmed/maxAutoTier/lock` and `fleet.maxLanes`, all failing closed on junk (ADR-0483).
+- **stubbed:** Electron-only wake path (needs P-WAKE.2's brief); the logged-off opt-in and `jobs.allowLoggedOffWake` (P-WAKE.2+, password through secret intake); no UI for `externalTriggers`; Task Scheduler XML not yet run on a real Windows host.
 - **next:** P-WAKE.2 (ADR-0484): the confirmed job brief and the setup interview.

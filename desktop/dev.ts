@@ -151,7 +151,7 @@ import { JobScheduler, type LedgerHit } from "./job_scheduler.ts"; // P-SCHED.1 
 import { createJob as createScheduledJob, jobTargetRepo, loadJobs, normalizeJobSpec, saveJobs, updateJob, nextFireAt } from "./scheduled_jobs.ts"; // P-SCHED.1 (aliased: creator_jobs.ts exports a createJob too, and the second import silently replaced the first at runtime)
 import { armJob, armSnapshot, wakeJob } from "./job_wake.ts"; // P-WAKE.1 (ADR-0483): external wake
 import { applyWakeTask, wakeTaskPlan, type Platform as OsPlatform, type WakeTaskAction } from "./os_schedule.ts"; // P-WAKE.1: one OS task per armed job
-import { managedJobsPolicy } from "./managed_config.ts"; // P-WAKE.1: jobs.enabled / allowExternalWake / maxArmed
+import { jobAutoAllowed, managedFleetMaxLanes, managedJobsPolicy } from "./managed_config.ts"; // P-WAKE.1 (ADR-0483 item 6): jobs.* and fleet.maxLanes
 import type { ScheduledJob } from "./scheduled_jobs.ts";
 import { firesBetween } from "./cron.ts"; // P-SCHED.1
 import { LIVE_HEARTBEAT_MS, otherEnginesSessions, publishLiveSessions, withdrawLiveSessions } from "./live_sessions.ts"; // P-SESS-ARCHIVE.1: sessions other engines hold
@@ -1868,6 +1868,7 @@ const laneHolders = process.env.LUCID_LANE_HOLDERS === "0" ? null : HolderPool.f
 console.log(laneHolders ? `[fleet] lane holders on (${laneHolders.binary})` : "[fleet] lane holders off: lanes end with this engine");
 const fleet: FleetLaneManager = new FleetLaneManager({
   holders: laneHolders,
+  maxLanes: () => managedFleetMaxLanes(), // P-WAKE.1 (ADR-0483 item 6)
   argv: fleetLaneArgv, masterModel: () => backend.activeModelName(), recordLaneSession: appendLaneLedger,
   masterSessionId: () => backend.currentSessionId(), // P-SWITCH.2 (ADR-0404): one session, one owner
   claims: backend.writeClaims, history: backend.durations, // P-WAIT.1: one set of file claims, P-PROGRESS.1: one estimate history, with the master
@@ -1948,6 +1949,11 @@ function syncJobOsTask(job: ScheduledJob, action: WakeTaskAction): NonNullable<S
 }
 /** The job as the renderer sees it: never the wake nonce (it opens the wake route; only the OS task needs it). */
 function publicJob<J extends ScheduledJob>(j: J): J { return { ...j, wakeNonce: undefined }; }
+/** P-WAKE.1: set once a desktop window loads the app from this engine, so a `lucid job wake` that started the
+ *  engine headless leaves it running instead of stopping it under the window. */
+let uiAttached = false;
+/** ADR-0483 item 6: managed `jobs.lock` refuses every job change except disarming. */
+const JOBS_LOCKED = "your organization manages scheduled jobs (jobs.lock): they cannot be created, changed or deleted here";
 /** ADR-0483 item 6: why arming this job is refused by managed policy, or null. */
 function armRefusal(id: string): string | null {
   const policy = managedJobsPolicy();
@@ -1982,6 +1988,8 @@ const jobScheduler = new JobScheduler({
     emitSecurityEvent({ category: "exec", type: "scheduled_job", decision: e.outcome === "error" || e.outcome === "timeout" || e.outcome === "suspended" ? "block" : "allow", severity: e.outcome === "started" || e.outcome === "ok" ? "info" : "medium", tool: "scheduled_job", reason: `${e.name} [${e.jobId}] ${e.outcome}${e.laneId ? ` lane ${e.laneId}` : ""}${e.note ? `: ${e.note}` : ""}`.slice(0, 200) });
   },
   enabled: () => managedJobsPolicy().enabled,
+  wakeAllowed: () => { const p = managedJobsPolicy(); return p.enabled && p.allowExternalWake; },
+  autoAllowed: () => jobAutoAllowed(),
 });
 /** P-SESS-ARCHIVE.1 (ADR-0517): sessions archiving must never move: Main's, and every spoke's (a stopped spoke
  *  resumes its session on respawn). Moving a file omp appends to would split the session in two. */
@@ -2956,6 +2964,7 @@ return Bun.serve({
       const ma = await handleMarketAuthRoutes(req, p, { uiToken: TOKEN }); if (ma) return ma; // P-MARKET.AUTH2 (ADR-0684)
       const sr = await handleSecretRoutes(req, p, { uiToken: TOKEN, srv, emit: (r) => backend.requestSecretDialog(r), destinations: { upsert: upsertVaultDestination } }); if (sr) return sr; // P-SECRET-INTAKE.1 (ADR-0476)
       if (p === "/app.js") {
+        uiAttached = true;
         const { js } = await bundleApp();
         return new Response(js, { headers: { "content-type": "text/javascript; charset=utf-8", "cache-control": "no-store" } });
       }
@@ -7010,9 +7019,10 @@ return Bun.serve({
         const jobs = loadJobs().map((j) => ({ ...j, nextFireAt: j.armed && !j.suspended ? nextFireAt(j, now) : null }));
         const upcoming = jobs.flatMap((j) => (j.armed && !j.suspended ? firesBetween(j.cron, new Date(now), new Date(now + 7 * 86_400_000), 64).map((d) => ({ at: d.getTime(), jobId: j.id, name: j.name, lane: j.target.name, repo: j.target.repo ?? j.target.cwd.split(/[\\/]/).filter(Boolean).pop() ?? "" })) : []))
           .sort((a, b) => a.at - b.at).slice(0, 200);
-        return json({ ok: true, data: { jobs: jobs.map(publicJob), running: jobScheduler.running(), upcoming } });
+        return json({ ok: true, data: { jobs: jobs.map(publicJob), running: jobScheduler.running(), upcoming, uiAttached } });
       }
       if (p === "/api/jobs" && req.method === "POST") {
+        if (managedJobsPolicy().lock) return json({ ok: false, error: JOBS_LOCKED });
         const v = normalizeJobSpec(await readBody<unknown>(req));
         if (!v.ok) return json({ ok: false, error: v.reason });
         let job = createScheduledJob({ ...v.spec, armed: false });
@@ -7030,6 +7040,7 @@ return Bun.serve({
         const b = await readBody<{ id?: unknown; patch?: unknown }>(req);
         const id = String(b.id ?? "");
         const patch = (b.patch && typeof b.patch === "object" ? b.patch : {}) as Record<string, unknown>;
+        if (managedJobsPolicy().lock && !(Object.keys(patch).length === 1 && patch.armed === false)) return json({ ok: false, error: JOBS_LOCKED });
         const current = loadJobs().find((j) => j.id === id);
         if (!current) return json({ ok: false, error: "no such job" });
         const merged = normalizeJobSpec({ name: current.name, prompt: current.prompt, target: current.target, cron: current.cron, armed: current.armed, autoApprove: current.autoApprove, maxMinutes: current.maxMinutes, missed: current.missed, once: current.once === true, ...patch });
@@ -7053,6 +7064,7 @@ return Bun.serve({
       if (p === "/api/jobs/delete" && req.method === "POST") {
         const b = await readBody<{ id?: unknown }>(req);
         const id = String(b.id ?? "");
+        if (managedJobsPolicy().lock) return json({ ok: false, error: JOBS_LOCKED });
         const before = loadJobs();
         const after = before.filter((j) => j.id !== id);
         if (after.length === before.length) return json({ ok: false, error: "no such job" });

@@ -210,7 +210,7 @@ export function loadJobs(): ScheduledJob[] {
 export function saveJobs(jobs: ScheduledJob[]): void {
   const file = storeFile();
   try { mkdirSync(dirname(file), { recursive: true }); } catch { /* exists */ }
-  const fd = openSync(file, "w");
+  const fd = openSync(file, "w", 0o600); // created private: the store holds each armed job's wake nonce
   try {
     writeFileSync(fd, JSON.stringify({ jobs }, null, 2), "utf8");
     try { fchmodSync(fd, 0o600); } catch { /* best-effort on Windows */ }

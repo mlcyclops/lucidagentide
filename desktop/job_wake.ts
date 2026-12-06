@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 // desktop/job_wake.ts - P-WAKE.1 (ADR-0483 items 1-2): what an external wake may do. PURE except wakeJob's
-// injected edges. An OS task or a cloud agent runs `lucid job wake <id> --trigger <name> --nonce <nonce>`;
+// injected edges. An OS task or a cloud agent runs `lucid job wake <id> --trigger <name>`, which reads the job's nonce;
 // the launcher finds (or starts) the engine and calls POST /api/jobs/<id>/wake; the engine runs wakeJob,
 // whose `fire` is the JobScheduler fire path, so the in-process gate, the egress allowlist, lockdown clamps
 // and the audit trail are the ones every interactive turn uses. No scheduler ever starts omp.
@@ -12,9 +12,9 @@
 // prompt, cron or the unattended knobs after arming needs a re-arm), is not already running, and has a
 // scheduled fire inside the wake window. Nothing else travels on the command line: no prompt, model or target.
 //
-// Replay: the nonce is a static bearer value written into the OS task (same-user boundary, ADR-0022). A
-// replayed wake is bounded by the window: once a fire has been acted on, the job's cursor moves past it, so
-// the same nonce outside the next fire's window is `stale`.
+// Replay: the nonce is a static bearer value kept in the 0600 job store, never on a command line (same-user
+// boundary, ADR-0022, ADR-0483 build addendum 9). A replayed wake is bounded by the window: once a fire has been
+// acted on, the job's cursor moves past it, so the same nonce outside the next fire's window is `stale`.
 
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { dueVerdict, nextFireAt, type ScheduledJob } from "./scheduled_jobs.ts";
@@ -39,7 +39,7 @@ export function armSnapshot(job: ScheduledJob): string {
   return createHash("sha256").update(canon).digest("hex");
 }
 
-/** Arm (or re-arm) a job: a fresh nonce every time, so an older OS task's nonce stops working. */
+/** Arm (or re-arm) a job: a fresh nonce every time, so a nonce read before the re-arm stops working. */
 export function armJob(job: ScheduledJob, _now = Date.now()): ScheduledJob {
   const j = { ...job, armed: true };
   return { ...j, wakeNonce: mintWakeNonce(), armedSnapshot: armSnapshot(j) };

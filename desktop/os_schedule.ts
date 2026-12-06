@@ -7,14 +7,16 @@
 // the one place that writes the unit file and runs a command, and the engine calls it only when the user arms,
 // disarms or deletes a job.
 //
-// Every registered command is `<lucid launcher> job wake <id> --trigger <name> --nonce <nonce>`: never omp,
-// never a prompt. The task fires WAKE_LEAD_MS before each fire. A cron that a platform cannot express EXACTLY
-// as at most MAX_TRIGGERS explicit triggers is refused (ScheduleRefusedError), never approximated: the job
-// stays armed in-app and the sheet says LUCID must stay open.
+// Every registered command is `<lucid launcher> job wake <id> --trigger os`: never omp, never a prompt, never the
+// wake nonce (argv is readable by every local user through `ps`; `lucid job wake` reads the nonce from the 0600
+// job store, ADR-0483). The task fires WAKE_LEAD_MS before each fire. A cron that a platform cannot express
+// EXACTLY as at most MAX_TRIGGERS explicit triggers is refused (ScheduleRefusedError), never approximated: the
+// job stays armed in-app and the sheet says LUCID must stay open. Windows tasks are registered from a task XML
+// file with schtasks run WITHOUT a shell, so no cmd.exe string ever carries a path.
 
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { parseCron, type CronFields } from "./cron.ts";
 import type { ScheduledJob } from "./scheduled_jobs.ts";
@@ -31,15 +33,21 @@ export class ScheduleRefusedError extends Error {
 
 export interface WakeTaskPlan {
   platform: Platform;
+  /** Shell commands (darwin, linux), or the display form of `argv` (win32). */
   register: string;
   disable: string;
   remove: string;
   /** Reads the task back (`launchctl print`, `systemctl --user list-timers`, `schtasks /Query`). */
   query: string;
+  /** win32: the exact argv per action, run without a shell. `register` names the task XML as TASK_XML. */
+  argv?: Record<WakeTaskAction, string[]>;
   unitPath?: string;
   unitText?: string;
   note: string;
 }
+
+/** The placeholder in a win32 `register` argv that applyWakeTask replaces with the temp task XML path. */
+export const TASK_XML = "{task.xml}";
 
 interface Slot { minute: number; hour: number }
 interface Days { months: number[] | null; dom: number[] | null; dow: number[] | null }
@@ -69,16 +77,19 @@ function wakeSlots(f: CronFields): { slots: Slot[]; days: Days } {
 
 const pad = (n: number) => String(n).padStart(2, "0");
 const xml = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
-const sd = (s: string) => (/[\s"'\\]/.test(s) ? `"${s.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"` : s);
+// systemd: `%` starts a specifier and `$` a variable in ExecStart, so both are doubled before quoting.
+const sd = (raw: string) => {
+  const s = raw.replace(/%/g, "%%").replace(/\$/g, "$$$$");
+  return /[\s"'\\]/.test(s) ? `"${s.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"` : s;
+};
 const DOW_NAMES = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-const MON_NAMES = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"];
 const ID_OK = /^[A-Za-z0-9_-]{1,64}$/;
 
 function wakeArgv(job: ScheduledJob, exe: string, exeArgs: string[], trigger: string): string[] {
   if (!job.wakeNonce) throw new ScheduleRefusedError("the job has no wake nonce: arm it first");
   if (!ID_OK.test(job.id)) throw new ScheduleRefusedError(`job id ${JSON.stringify(job.id)} is not safe in a task name`);
   if (!exe.trim()) throw new ScheduleRefusedError("no lucid launcher path");
-  return [exe, ...exeArgs, "job", "wake", job.id, "--trigger", trigger, "--nonce", job.wakeNonce];
+  return [exe, ...exeArgs, "job", "wake", job.id, "--trigger", trigger];
 }
 
 function darwinPlan(job: ScheduledJob, argv: string[]): WakeTaskPlan {
@@ -127,7 +138,8 @@ function linuxPlan(job: ScheduledJob, argv: string[]): WakeTaskPlan {
   const mo = days.months ? days.months.map(pad).join(",") : "*";
   const lines: string[] = [];
   const cronLines: string[] = [];
-  const cmd = argv.map((a) => (/^[A-Za-z0-9._\-/=:+@,]+$/.test(a) ? a : `'${a.replace(/'/g, `'\\''`)}'`)).join(" ");
+  // crontab turns an unescaped % into a newline.
+  const cmd = argv.map((a) => (/^[A-Za-z0-9._\-/=:+@,]+$/.test(a) ? a : `'${a.replace(/'/g, `'\\''`)}'`)).join(" ").replace(/%/g, "\\%");
   for (const s of slots) {
     const hm = `${pad(s.hour)}:${pad(s.minute)}:00`;
     if (!days.dom && !days.dow) lines.push(`OnCalendar=*-${mo}-* ${hm}`);
@@ -151,40 +163,64 @@ function linuxPlan(job: ScheduledJob, argv: string[]): WakeTaskPlan {
   };
 }
 
-function winPlan(job: ScheduledJob, argv: string[], loggedOff: boolean): WakeTaskPlan {
+const WIN_DOW = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+const WIN_MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+
+function winPlan(job: ScheduledJob, argv: string[]): WakeTaskPlan {
   const { slots, days } = wakeSlots(parseCron(job.cron)!);
-  if (slots.length !== 1) throw new ScheduleRefusedError("Task Scheduler's command line registers one time of day per task; this schedule has several, so LUCID must stay open for it");
-  const s = slots[0]!;
-  let sc: string;
-  if (!days.dom && !days.dow && !days.months) sc = "/SC DAILY";
-  else if (days.dow && !days.dom && !days.months) sc = `/SC WEEKLY /D ${days.dow.map((d) => DOW_NAMES[d]!.toUpperCase()).join(",")}`;
-  else if (days.dom && !days.dow) sc = `/SC MONTHLY /D ${days.dom.join(",")}${days.months ? ` /M ${days.months.map((m) => MON_NAMES[m - 1]).join(",")}` : ""}`;
-  else throw new ScheduleRefusedError("Task Scheduler's command line cannot express this combination of days; LUCID must stay open for this job");
-  for (const a of argv) if (a.includes('"')) throw new ScheduleRefusedError(`a task argument cannot contain a double quote: ${JSON.stringify(a)}`);
-  const tr = `"${argv.map((a, i) => (i === 0 || /\s/.test(a) ? `\\"${a}\\"` : a)).join(" ")}"`;
-  const tn = `"LUCID Job ${job.id}"`;
-  // /IT: run only when the user is logged on (default). The opt-in stores the user's password with Task Scheduler.
-  const who = loggedOff ? `/RU "%USERDOMAIN%\\%USERNAME%" /RP` : "/IT";
-  const wake = `powershell -NoProfile -Command "Set-ScheduledTask -TaskName 'LUCID Job ${job.id}' -Settings (New-ScheduledTaskSettingsSet -WakeToRun -StartWhenAvailable)"`;
+  // Task Scheduler expands %VAR% in Command and Arguments, and CreateProcess cannot quote a `"` or an argument
+  // ending in a backslash; refuse those instead of encoding them. Everything else (& | ^ < > spaces) is literal
+  // here: no shell parses the task, and the XML escapes it.
+  for (const a of argv) if (/["%]|\\$/.test(a)) throw new ScheduleRefusedError(`Task Scheduler cannot carry this argument exactly: ${JSON.stringify(a)}; LUCID must stay open for this job`);
+  if (days.dow && days.months) throw new ScheduleRefusedError("Task Scheduler cannot express weekdays limited to some months; LUCID must stay open for this job");
+  const months = (days.months ?? Array.from({ length: 12 }, (_, i) => i + 1)).map((m) => `<${WIN_MONTHS[m - 1]}/>`).join("");
+  // Cron's day-of-month OR weekday rule: one trigger for each, so either one fires the task.
+  const rules: string[] = [];
+  if (days.dow) rules.push(`<ScheduleByWeek><WeeksInterval>1</WeeksInterval><DaysOfWeek>${days.dow.map((d) => `<${WIN_DOW[d]}/>`).join("")}</DaysOfWeek></ScheduleByWeek>`);
+  if (days.dom || days.months) {
+    const dom = days.dom ?? Array.from({ length: 31 }, (_, i) => i + 1);
+    rules.push(`<ScheduleByMonth><DaysOfMonth>${dom.map((d) => `<Day>${d}</Day>`).join("")}</DaysOfMonth><Months>${months}</Months></ScheduleByMonth>`);
+  }
+  if (!rules.length) rules.push("<ScheduleByDay><DaysInterval>1</DaysInterval></ScheduleByDay>");
+  if (slots.length * rules.length > MAX_TRIGGERS) throw new ScheduleRefusedError(`the schedule needs more than ${MAX_TRIGGERS} Task Scheduler triggers; LUCID must stay open for this job`);
+  const triggers = slots.flatMap((s) => rules.map((r) => `    <CalendarTrigger><StartBoundary>2026-01-01T${pad(s.hour)}:${pad(s.minute)}:00</StartBoundary><Enabled>true</Enabled>${r}</CalendarTrigger>`));
+  const args = argv.slice(1).map((a) => (/\s/.test(a) ? `"${a}"` : a)).join(" ");
+  // InteractiveToken: runs only while the user is logged on (a locked screen is fine). No stored password.
+  const unitText =
+    `<?xml version="1.0" encoding="UTF-16"?>\n` +
+    `<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">\n` +
+    `  <RegistrationInfo><Description>LUCID scheduled job wake (${job.id})</Description></RegistrationInfo>\n` +
+    `  <Triggers>\n${triggers.join("\n")}\n  </Triggers>\n` +
+    `  <Principals><Principal id="Author"><LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal></Principals>\n` +
+    `  <Settings><MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy><DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries><StopIfGoingOnBatteries>false</StopIfGoingOnBatteries><StartWhenAvailable>true</StartWhenAvailable><Enabled>true</Enabled><WakeToRun>true</WakeToRun></Settings>\n` +
+    `  <Actions Context="Author"><Exec><Command>${xml(argv[0]!)}</Command><Arguments>${xml(args)}</Arguments></Exec></Actions>\n` +
+    `</Task>\n`;
+  const tn = `LUCID Job ${job.id}`;
+  const run: Record<WakeTaskAction, string[]> = {
+    register: ["schtasks", "/Create", "/F", "/TN", tn, "/XML", TASK_XML],
+    disable: ["schtasks", "/Change", "/TN", tn, "/DISABLE"],
+    remove: ["schtasks", "/Delete", "/TN", tn, "/F"],
+  };
+  const show = (a: string[]) => a.map((x) => (/\s/.test(x) ? `"${x}"` : x)).join(" ");
   return {
     platform: "win32",
-    register: `schtasks /Create /F /RL LIMITED ${who} /TN ${tn} /TR ${tr} ${sc} /ST ${pad(s.hour)}:${pad(s.minute)} && ${wake}`,
-    disable: `schtasks /Change /TN ${tn} /DISABLE`,
-    remove: `schtasks /Delete /TN ${tn} /F`,
-    query: `schtasks /Query /TN ${tn} /V /FO LIST`,
-    note: loggedOff
-      ? "Runs whether the user is logged on or not: Task Scheduler stores the user's password to do that (schtasks prompts for it)."
-      : "Runs only when the user is logged on (a locked screen is fine); WakeToRun wakes the machine from sleep.",
+    register: show(run.register),
+    disable: show(run.disable),
+    remove: show(run.remove),
+    query: show(["schtasks", "/Query", "/TN", tn, "/V", "/FO", "LIST"]),
+    argv: run,
+    unitText,
+    note: "Runs only when the user is logged on (a locked screen is fine); WakeToRun wakes the machine from sleep.",
   };
 }
 
 /** PURE: the OS task for one armed job. Throws ScheduleRefusedError when it cannot be expressed exactly. */
-export function wakeTaskPlan(o: { platform: Platform; job: ScheduledJob; exe: string; exeArgs?: string[]; loggedOff?: boolean }): WakeTaskPlan {
+export function wakeTaskPlan(o: { platform: Platform; job: ScheduledJob; exe: string; exeArgs?: string[] }): WakeTaskPlan {
   const argv = wakeArgv(o.job, o.exe, o.exeArgs ?? [], "os");
   if (!parseCron(o.job.cron)) throw new ScheduleRefusedError(`"${o.job.cron}" is not a schedule`);
   if (o.platform === "darwin") return darwinPlan(o.job, argv);
   if (o.platform === "linux") return linuxPlan(o.job, argv);
-  if (o.platform === "win32") return winPlan(o.job, argv, o.loggedOff === true);
+  if (o.platform === "win32") return winPlan(o.job, argv);
   throw new ScheduleRefusedError(`no OS scheduler mapping for ${String(o.platform)}`);
 }
 
@@ -192,10 +228,12 @@ export function wakeTaskPlan(o: { platform: Platform; job: ScheduledJob; exe: st
 
 /** PURE: the template for one provider; every one runs the same `lucid job wake` command. LUCID holds no
  *  cloud credentials: the provider's agent on the machine (Hybrid Runbook Worker, SSM Agent, OS Config)
- *  runs the command as the signed-in user. */
-export function cloudWakeTemplate(provider: CloudProvider, o: { jobId: string; nonce: string; exe?: string }): string {
+ *  runs the command as the signed-in user. No secret is embedded: the command reads the job's wake nonce from
+ *  the user's own 0600 job store on that machine, so no credential sits at the provider and a re-arm does not
+ *  break the template. */
+export function cloudWakeTemplate(provider: CloudProvider, o: { jobId: string; exe?: string }): string {
   const exe = o.exe ?? "lucid";
-  const cmd = `job wake ${o.jobId} --trigger ${provider} --nonce ${o.nonce}`;
+  const cmd = `job wake ${o.jobId} --trigger ${provider}`;
   if (provider === "azure") {
     return `# Azure Automation runbook (PowerShell) for a Hybrid Runbook Worker on the machine running LUCID.\n` +
       `# Run it as the LUCID user (worker run-as). Link it to an Automation schedule two minutes before the job's time.\n` +
@@ -223,6 +261,7 @@ const expandHome = (p: string) => (p.startsWith("~/") ? join(homedir(), p.slice(
  *  `LUCID_JOB_OS_TASKS=0` turns it into a no-op that reports "not registered" (QA engines, CI). */
 export function applyWakeTask(plan: WakeTaskPlan, action: WakeTaskAction, env: Readonly<Record<string, string | undefined>> = process.env): { ok: boolean; output: string } {
   if (env.LUCID_JOB_OS_TASKS === "0") return { ok: false, output: "OS tasks are off (LUCID_JOB_OS_TASKS=0)" };
+  let tmp: string | null = null;
   try {
     if (action === "register" && plan.unitPath && plan.unitText) {
       if (plan.platform === "linux") {
@@ -235,17 +274,25 @@ export function applyWakeTask(plan: WakeTaskPlan, action: WakeTaskAction, env: R
         const path = expandHome(plan.unitPath);
         mkdirSync(dirname(path), { recursive: true });
         writeFileSync(path, plan.unitText, { mode: 0o600 });
-        chmodSync(path, 0o600); // the plist carries the wake nonce
+        chmodSync(path, 0o600);
       }
     }
-    const cmd = plan[action];
-    const r = plan.platform === "win32"
-      ? spawnSync("cmd.exe", ["/d", "/s", "/c", cmd], { encoding: "utf8", timeout: 30_000, windowsVerbatimArguments: true })
-      : spawnSync("/bin/sh", ["-c", cmd], { encoding: "utf8", timeout: 30_000 });
+    // win32: schtasks straight from argv (no cmd.exe). The task XML goes through a private temp file, UTF-16LE
+    // with a BOM as Task Scheduler exports it, deleted afterwards. Elsewhere: the plan's shell command.
+    let argv = plan.argv ? plan.argv[action] : ["/bin/sh", "-c", plan[action]];
+    if (plan.argv && action === "register" && plan.unitText) {
+      tmp = mkdtempSync(join(tmpdir(), "lucid-task-"));
+      const file = join(tmp, "task.xml");
+      writeFileSync(file, Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(plan.unitText, "utf16le")]), { mode: 0o600 });
+      argv = argv.map((a) => (a === TASK_XML ? file : a));
+    }
+    const r = spawnSync(argv[0]!, argv.slice(1), { encoding: "utf8", timeout: 30_000 });
     if (action === "remove" && plan.unitPath && plan.platform !== "linux") rmSync(expandHome(plan.unitPath), { force: true });
     const output = `${r.stdout ?? ""}${r.stderr ?? ""}`.trim().slice(0, 400);
     return { ok: r.status === 0, output: output || (r.error ? r.error.message : "") };
   } catch (e) {
     return { ok: false, output: e instanceof Error ? e.message : String(e) };
+  } finally {
+    if (tmp) rmSync(tmp, { recursive: true, force: true });
   }
 }

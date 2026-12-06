@@ -19,6 +19,7 @@
 
 import { existsSync } from "node:fs";
 import { dueVerdict, loadJobs, saveJobs, withRun, type JobRun, type RunOutcome, type ScheduledJob } from "./scheduled_jobs.ts";
+import { armSnapshot } from "./job_wake.ts";
 
 export interface SchedulerLaneView { id: string; name: string; cwd: string; model: string; status: string; autoApprove: boolean }
 export interface LedgerHit { laneId: string; name: string; cwd: string; model?: string; sessionId?: string }
@@ -36,6 +37,11 @@ export interface JobSchedulerDeps {
   cancel: (laneId: string) => void;
   /** P-WAKE.1 (ADR-0483 item 6): managed `jobs.enabled: false` stops the scheduler firing anything. */
   enabled?: () => boolean;
+  /** P-WAKE.1: managed `jobs.allowExternalWake` (and `enabled`), re-read when a claimed wake reaches its fire time. */
+  wakeAllowed?: () => boolean;
+  /** P-WAKE.1: managed `jobs.maxAutoTier` with `security.loop.maxAutoTier`: false = a job may not turn its lane's
+   *  auto-approve on (lane auto-approve grants every tier, so any ceiling below T4 forbids it). Absent = allowed. */
+  autoAllowed?: () => boolean;
   audit: (e: { jobId: string; name: string; outcome: RunOutcome | "started"; laneId?: string; note?: string }) => void;
   now?: () => number;
   exists?: (path: string) => boolean;
@@ -53,6 +59,9 @@ export class JobScheduler {
   #ticking = false;
   /** P-WAKE.1: jobs an external wake has claimed, waiting for their fire time (count as running). */
   #woken = new Set<string>();
+  /** Jobs whose fire() has started and not finished, claimed synchronously before fire's first await, so a
+   *  tick and a wake (or two ticks' worth of callers) can never fire the same job twice. */
+  #firing = new Set<string>();
   constructor(private readonly deps: JobSchedulerDeps) {}
 
   start(): void {
@@ -63,19 +72,24 @@ export class JobScheduler {
   stop(): void { if (this.#timer) { clearInterval(this.#timer); this.#timer = null; } }
 
   /** Jobs with a run in progress right now (for the tile's `attn` and the sheet). */
-  running(): string[] { return [...new Set([...this.#inFlight.keys(), ...this.#woken])]; }
+  running(): string[] { return [...new Set([...this.#inFlight.keys(), ...this.#woken, ...this.#firing])]; }
 
   /** P-WAKE.1 (ADR-0483): an accepted external wake. Claims the job at once (a second wake or the tick sees it
-   *  running), waits until the fire time (the OS task fires WAKE_LEAD_MS early), re-reads the job and fires it
-   *  through the same path as the tick only if it is still armed and unsuspended. Resolves once claimed. */
+   *  running), waits until the fire time (the OS task fires WAKE_LEAD_MS early), then re-checks everything that
+   *  could have changed meanwhile (managed policy, armed, suspended, the arm-time nonce and snapshot) and fires
+   *  it through the same path as the tick only if all still hold. Resolves once claimed. */
   async wake(job: ScheduledJob, fireAt: number, now = this.#now()): Promise<void> {
-    if (this.#woken.has(job.id) || this.#inFlight.has(job.id)) return;
+    if (this.#woken.has(job.id) || this.#inFlight.has(job.id) || this.#firing.has(job.id)) return;
     this.#woken.add(job.id);
     const t = setTimeout(() => {
       const current = this.#load().find((j) => j.id === job.id);
-      const go = current && current.armed && !current.suspended
-        ? this.fire(current, fireAt, this.#now()).catch(() => { /* fire records its own errors */ })
-        : Promise.resolve();
+      const why = this.deps.enabled?.() === false || this.deps.wakeAllowed?.() === false ? "managed policy turned external wake off"
+        : !current ? "the job was deleted"
+        : !current.armed || current.suspended ? "the job was disarmed or suspended"
+        : current.wakeNonce !== job.wakeNonce || !current.armedSnapshot || current.armedSnapshot !== armSnapshot(current) ? "the job changed after the wake was accepted"
+        : null;
+      if (why) this.deps.audit({ jobId: job.id, name: job.name, outcome: "cancelled", note: `wake dropped at fire time: ${why}` });
+      const go = why || !current ? Promise.resolve() : this.fire(current, fireAt, this.#now()).catch(() => { /* fire records its own errors */ });
       void go.finally(() => { this.#woken.delete(job.id); });
     }, Math.max(0, fireAt - now));
     if (typeof t.unref === "function") t.unref();
@@ -87,7 +101,7 @@ export class JobScheduler {
     try {
       const jobs = this.#load();
       for (const job of jobs) {
-        if (this.#inFlight.has(job.id) || this.#woken.has(job.id)) continue;
+        if (this.#inFlight.has(job.id) || this.#woken.has(job.id) || this.#firing.has(job.id)) continue;
         const v = dueVerdict(job, now);
         if (!v.due) {
           if ("skippedFireAt" in v) this.#patch(job.id, (j) => withRun(j, { startedAt: now, endedAt: now, outcome: "cancelled", note: `missed fire at ${new Date(v.skippedFireAt).toLocaleString()} skipped (policy: skip)` }, v.skippedFireAt));
@@ -98,8 +112,14 @@ export class JobScheduler {
     } finally { this.#ticking = false; }
   }
 
-  /** Fire one job now (the tick, or the sheet's Run now, which passes `manual`). */
+  /** Fire one job now (the tick, or the sheet's Run now, which passes `manual`). A job already firing is a no-op. */
   async fire(job: ScheduledJob, fireAt: number, now = this.#now(), manual = false): Promise<void> {
+    if (this.#firing.has(job.id) || this.#inFlight.has(job.id)) return;
+    this.#firing.add(job.id); // synchronous claim, before the first await
+    try { await this.#fire(job, fireAt, now, manual); } finally { this.#firing.delete(job.id); }
+  }
+
+  async #fire(job: ScheduledJob, fireAt: number, now: number, manual: boolean): Promise<void> {
     const target = job.target;
     const exists = this.deps.exists ?? existsSync;
     if (!exists(target.cwd)) {
@@ -129,8 +149,9 @@ export class JobScheduler {
       lane = r.lane;
     }
     const laneId = lane.id;
-    const restoreAuto = lane.autoApprove === job.autoApprove ? null : lane.autoApprove;
-    if (restoreAuto !== null) this.deps.setAuto(laneId, job.autoApprove);
+    const auto = job.autoApprove && this.deps.autoAllowed?.() !== false;
+    const restoreAuto = lane.autoApprove === auto ? null : lane.autoApprove;
+    if (restoreAuto !== null) this.deps.setAuto(laneId, auto);
     const startedAt = now;
     this.#patch(job.id, (j) => withRun(j, { startedAt, outcome: "ok", laneId, note: "running" }, fireAt));
     this.deps.audit({ jobId: job.id, name: job.name, outcome: "started", laneId });
