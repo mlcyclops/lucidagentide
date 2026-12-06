@@ -8,9 +8,17 @@
 // keywords (joined with "/" so each one counts as a path segment), then an in-order subsequence of the title
 // ("osp" finds "Open Security panel"). A query of several words that does not match as a whole still matches
 // when EVERY word matches somewhere ("dark theme" finds the Theme card through its keywords); the weakest word
-// sets the score. Ties keep the caller's order.
+// sets the score.
+//
+// Like fzf, where a word-start or substring match sits inside the title does not matter, only its kind: scoreNode's
+// position penalty is folded away (band) and equal kinds go to the shorter title, so "vault" lands on "Credential
+// vault" before "Vault destinations (Enterprise)". The subsequence tier keeps its tightness order. Then caller order.
 
 import { scoreNode } from "./kg_search.ts";
+
+/** scoreNode's word-start (501-600), substring (301-400) and id path (201-300) tiers without their position penalty. */
+const band = (s: number | null): number | null =>
+  s === null ? null : s > 500 && s <= 600 ? 600 : s > 300 && s <= 400 ? 400 : s > 200 && s <= 300 ? 300 : s;
 
 export interface Rankable { title: string; hint?: string; keywords?: string }
 
@@ -22,11 +30,11 @@ export function rankPalette<T extends Rankable>(items: readonly T[], query: stri
   const hits: Array<{ item: T; score: number }> = [];
   for (const item of items) {
     const alt = [item.hint, item.keywords].filter(Boolean).join("/");
-    let score = scoreNode(item.title, alt, q);
+    let score = band(scoreNode(item.title, alt, q));
     if (words.length > 1) {
       let weakest = Number.POSITIVE_INFINITY;
       for (const w of words) {
-        const s = scoreNode(item.title, alt, w);
+        const s = band(scoreNode(item.title, alt, w));
         if (s === null) { weakest = -1; break; }
         weakest = Math.min(weakest, s);
       }
@@ -34,5 +42,5 @@ export function rankPalette<T extends Rankable>(items: readonly T[], query: stri
     }
     if (score !== null) hits.push({ item, score });
   }
-  return hits.sort((a, b) => b.score - a.score).map((h) => h.item);
+  return hits.sort((a, b) => b.score - a.score || a.item.title.length - b.item.title.length).map((h) => h.item);
 }

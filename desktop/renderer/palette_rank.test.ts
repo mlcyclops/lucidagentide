@@ -33,9 +33,13 @@ describe("rankPalette (P-SEARCH.1)", () => {
     expect(titles("dark zebra")).toEqual([]);
   });
   test("per-word prefixes beat a loose whole-query subsequence", () => {
-    // "set the" is only a scattered subsequence of "Settings: Theme" (144) but both words start its words (590);
-    // "Reset theater" holds it as a mid-word substring (398).
+    // "set the" is only a scattered subsequence of "Settings: Theme" (144) but both words start its words (600);
+    // "Reset theater" holds it as a mid-word substring (400).
     expect(rankPalette([{ title: "Reset theater" }, { title: "Settings: Theme" }], "set the")[0]!.title).toBe("Settings: Theme");
+  });
+  test("equal match kinds go to the shorter title, wherever the word sits", () => {
+    const cards = [{ title: "Settings: Vault destinations (Enterprise)" }, { title: "Settings: Credential vault" }];
+    expect(rankPalette(cards, "vault")[0]!.title).toBe("Settings: Credential vault");
   });
   test("nothing matching returns nothing", () => {
     expect(titles("zzzq")).toEqual([]);
