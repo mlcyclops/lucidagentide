@@ -113,6 +113,7 @@ export async function verifySearch(page) {
       await page.waitForSelector(".palette.show", { visible: true, timeout: 3000 })
         .catch(() => { throw new Error(`${where}: "/" with focus on the page did not open search (.palette.show)`); });
       assert(await page.evaluate(() => document.activeElement === document.querySelector(".palette.show input")), `${where}: the search input is not document.activeElement after "/"`);
+      assert(await page.evaluate(() => document.querySelector(".palette.show input").value === ""), `${where}: the "/" that opened search was typed into the search box`);
       assert(await fieldValues() === before, `${where}: a "/" was typed into a field`);
       await page.waitForFunction(() => document.querySelectorAll(".palette.show .pal-item").length > 0, { timeout: 3000 });
       await audit(".palette.show", `${where} open search`);
