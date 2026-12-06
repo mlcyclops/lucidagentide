@@ -2231,5 +2231,6 @@ demo-P-MARKET.AUTH2: ## P-MARKET.AUTH2 (ADR-0684): a store sign-in and its world
 	@if { [ -n "$$LUCID_DEMO_CDP_URL" ] || [ -n "$$LUCID_DEMO_BROWSER_URL" ]; } && [ -n "$$LUCID_DEMO_URL" ]; then node desktop/scripts/demo_p_market_auth_2.mjs; else echo "demo-P-MARKET.AUTH2: set LUCID_DEMO_BROWSER_URL (or LUCID_DEMO_CDP_URL) and LUCID_DEMO_URL to run the real-UI proof"; fi
 
 .PHONY: demo-P-HUBNAME.1
-demo-P-HUBNAME.1: ## P-HUBNAME.1 (ADR-0749): user-facing hub names (Main sessions, terminal view), wire values unchanged vs origin/master
+demo-P-HUBNAME.1: ## P-HUBNAME.1 (ADR-0749): user-facing hub names (Main sessions, terminal view), wire values unchanged vs origin/master. Real UI: LUCID_DEMO_CDP_URL=ws://... LUCID_DEMO_URL=http://127.0.0.1:<port>/ node desktop/scripts/demo_p_hubname_1.mjs
 	bun test harness/launcher/hub_naming.test.ts desktop/renderer/orbit_layout.test.ts
+	node --check desktop/scripts/demo_p_hubname_1.mjs
