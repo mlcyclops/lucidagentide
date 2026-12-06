@@ -111,17 +111,23 @@ app.commandLine.appendSwitch("ignore-connections-limit", "127.0.0.1,localhost");
 const CANONICAL_USER_DATA = app.getPath("userData"); // the unsuffixed install identity - owns the one true safeStorage key
 if (IDENTITY_PORT !== DEFAULT_PORT) app.setPath("userData", `${app.getPath("userData")}-${IDENTITY_PORT}`);
 // P-CRASHDUMP.1 (ADR-0748, issue #764): keep a local minidump when a process dies, under <userData>/crash-dumps
-// (Windows: %LOCALAPPDATA%\<userData name>\crash-dumps, never the Roaming profile), owner-only (0700), capped at CRASH_DUMP_KEEP. Local only: uploadToServer false, no submitURL. Must follow the userData suffix above
-// and precede app-ready so every child process is monitored. Dev builds can prove it with LUCID_DEV_FORCE_CRASH=1.
+// (Windows: %LOCALAPPDATA%\<userData name>\crash-dumps, never the Roaming profile), owner-only (0700),
+// capped at CRASH_DUMP_KEEP. Local only: uploadToServer false, no submitURL. Must follow the userData suffix
+// above and precede app-ready so every child process is monitored. LUCID_CRASH_DUMP_DIR reaches the engine
+// (inherited env) only when the reporter really started, so Settings never names a folder nothing writes to.
+// Dev builds can prove it with LUCID_DEV_FORCE_CRASH=1.
 {
+  delete process.env.LUCID_CRASH_DUMP_DIR;
   const dumps = crashDumpDirFor(app.getPath("userData"));
-  if (dumps) {
+  if (!dumps) console.error("[main] crash reporter off: LOCALAPPDATA or userData unset or relative");
+  else {
     try {
       mkdirSync(dumps, { recursive: true, mode: 0o700 });
       if (process.platform !== "win32") chmodSync(dumps, 0o700); // mkdir leaves an existing folder's mode alone
       pruneCrashDumps(dumps);
       app.setPath("crashDumps", dumps);
       crashReporter.start({ uploadToServer: false });
+      process.env.LUCID_CRASH_DUMP_DIR = dumps;
     } catch (err) { console.error("[main] crash reporter not started:", err); }
   }
   if (!app.isPackaged && process.env.LUCID_DEV_FORCE_CRASH === "1") process.crash();

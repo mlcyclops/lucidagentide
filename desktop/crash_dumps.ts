@@ -28,6 +28,12 @@ export function crashDumpDirFor(userData: string | undefined, platform: string =
   return win32.join(localAppData, win32.basename(userData), CRASH_DUMP_DIR_NAME);
 }
 
+/** What /api/build-info shows: the folder main set in LUCID_CRASH_DUMP_DIR after crashReporter.start()
+ *  succeeded (QA engines may set it by hand), or "" so the Settings note stays hidden. Relative is ignored. */
+export function reportedCrashDumpDir(env: string | undefined): string {
+  return env && (isAbsolute(env) || win32.isAbsolute(env)) ? env : "";
+}
+
 const isDump = (p: string): boolean => /\.dmp$/i.test(p);
 
 /** Paths to delete so at most `keep` minidumps remain, oldest first out. Non-dump files are never listed. */

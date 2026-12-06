@@ -8,7 +8,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { crashDumpDirFor, werLocalDumps } from "./crash_dumps.ts";
+import { crashDumpDirFor, reportedCrashDumpDir, werLocalDumps } from "./crash_dumps.ts";
 
 const nsh = readFileSync(join(import.meta.dir, "build", "installer.nsh"), "utf8");
 
@@ -25,6 +25,12 @@ describe("installer.nsh WER LocalDumps", () => {
   test("the key path matches werLocalDumps()", () => {
     expect(werLocalDumps("X.exe", "C:\\r").key.replace(/X\.exe$/, "${APP_EXECUTABLE_FILENAME}"))
       .toBe(`HKLM\\${nsh.match(/!define LUCID_WER_KEY "([^"]+)"/)![1]}`);
+  });
+  test("only per-machine installs write HKLM", () => {
+    expect(nsh).toMatch(/\$\{if\} \$installMode == "all"\s+WriteRegExpandStr HKLM "\$\{LUCID_WER_KEY\}" "DumpFolder"/);
+  });
+  test("the dump folder name follows Electron's userData name per flavor", () => {
+    expect(nsh).toMatch(/!if "\$\{PRODUCT_FILENAME\}" == "LucidCreator"\s+!define LUCID_DATA_DIR_NAME "\$\{PRODUCT_FILENAME\}"\s+!else\s+!define LUCID_DATA_DIR_NAME "\$\{APP_PACKAGE_NAME\}"/);
   });
   test("the installer never writes a Roaming dump folder", () => {
     expect(nsh).not.toMatch(/DumpFolder"\s+"%APPDATA%/);
@@ -46,5 +52,17 @@ describe("crashDumpDirFor", () => {
     expect(crashDumpDirFor("/Users/a/Library/Application Support/LucidAgentIDE", "darwin", "C:\\x"))
       .toBe("/Users/a/Library/Application Support/LucidAgentIDE/crash-dumps");
     expect(crashDumpDirFor("/home/a/.config/LucidAgentIDE", "linux")).toBe("/home/a/.config/LucidAgentIDE/crash-dumps");
+  });
+});
+
+describe("reportedCrashDumpDir", () => {
+  test("shows the folder main started the reporter with", () => {
+    expect(reportedCrashDumpDir("/u/LucidAgentIDE/crash-dumps")).toBe("/u/LucidAgentIDE/crash-dumps");
+    expect(reportedCrashDumpDir("C:\\Users\\a\\AppData\\Local\\LucidAgentIDE\\crash-dumps")).toBe("C:\\Users\\a\\AppData\\Local\\LucidAgentIDE\\crash-dumps");
+  });
+  test("hides the note when main did not start it (unset, empty, relative)", () => {
+    expect(reportedCrashDumpDir(undefined)).toBe("");
+    expect(reportedCrashDumpDir("")).toBe("");
+    expect(reportedCrashDumpDir("crash-dumps")).toBe("");
   });
 });
