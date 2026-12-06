@@ -126,7 +126,7 @@ export const TOUR_STEPS: Record<string, TourStep> = {
   commands: {
     id: "commands", target: "#railCmd", side: "left", icon: "command",
     title: "Everything is a keystroke away",
-    body: `Press ${modCombo("K")} for the command palette - every panel and action, searchable. Nothing your role hides is ever truly gone.`,
+    body: `Press / (or ${modCombo("K")}), or click Search in the title bar, to fuzzy-search every view, setting, session and command, then Enter to go. Nothing your role hides is ever truly gone.`,
   },
   about: {
     id: "about", target: "#railAbout", side: "left", icon: "info",
