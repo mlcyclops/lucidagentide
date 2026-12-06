@@ -16,9 +16,10 @@
 
 import { scoreNode } from "./kg_search.ts";
 
-/** scoreNode's word-start (501-600), substring (301-400) and id path (201-300) tiers without their position penalty. */
+/** scoreNode's word-start (501-600), substring (301-400), id path (201-300) and id substring (101-200) tiers without
+ *  their position penalty. Only a title subsequence (100-150) keeps its raw, tightness-ordered score. */
 const band = (s: number | null): number | null =>
-  s === null ? null : s > 500 && s <= 600 ? 600 : s > 300 && s <= 400 ? 400 : s > 200 && s <= 300 ? 300 : s;
+  s === null || s >= 800 ? s : s > 500 ? 600 : s > 300 ? 400 : s > 200 ? 300 : s > 150 ? 200 : s;
 
 export interface Rankable { title: string; hint?: string; keywords?: string }
 
