@@ -146,12 +146,14 @@ describe("in-process gate (invariants 3/4)", () => {
 
 describe("OS task plans (golden)", () => {
   const exe = "/Applications/LUCID.app/Contents/MacOS/lucid";
-  test("launchd: plist fires 02:58 and calls lucid job wake with the nonce", () => {
+  test("launchd: plist fires 02:58 and calls lucid job wake with no nonce on argv", () => {
     const j = armed();
     const p = wakeTaskPlan({ platform: "darwin", job: j, exe });
     expect(p.unitPath).toBe(`~/Library/LaunchAgents/com.techlead187.lucid.job.${j.id}.plist`);
     const t = p.unitText!;
-    for (const a of [exe, "job", "wake", j.id, "--trigger", "os", "--nonce", j.wakeNonce!]) expect(t).toContain(`<string>${a}</string>`);
+    for (const a of [exe, "job", "wake", j.id, "--trigger", "os"]) expect(t).toContain(`<string>${a}</string>`);
+    expect(t).not.toContain("--nonce");
+    expect(t).not.toContain(j.wakeNonce!);
     expect(t).toMatch(/<key>Hour<\/key>\s*<integer>2<\/integer>/);
     expect(t).toMatch(/<key>Minute<\/key>\s*<integer>58<\/integer>/);
     expect(t).not.toContain(j.prompt);
@@ -165,20 +167,29 @@ describe("OS task plans (golden)", () => {
     const t = p.unitText!;
     expect(t).toContain(`lucid-job-${j.id}.service`);
     expect(t).toContain(`lucid-job-${j.id}.timer`);
-    expect(t).toContain(`ExecStart=/usr/bin/lucid job wake ${j.id} --trigger os --nonce ${j.wakeNonce}`);
+    expect(t).toContain(`ExecStart=/usr/bin/lucid job wake ${j.id} --trigger os`);
+    expect(t).not.toContain("--nonce");
+    expect(t).not.toContain(j.wakeNonce!);
+    expect(`${p.register}\n${p.disable}\n${p.remove}`).not.toContain(j.wakeNonce!);
     expect(t).toContain("02:58");
     expect(t).not.toContain("omp");
     expect(p.register).toContain(`systemctl --user enable --now lucid-job-${j.id}.timer`);
     expect(p.disable).toContain(`systemctl --user disable`);
     expect(p.remove).toContain(`lucid-job-${j.id}`);
   });
-  test("Task Scheduler: schtasks under the user, 02:58, calls lucid job wake", () => {
+  test("Task Scheduler: schtasks /XML under the user, 02:58, calls lucid job wake", () => {
     const j = armed();
     const p = wakeTaskPlan({ platform: "win32", job: j, exe: "C:\\Program Files\\LUCID\\lucid.exe" });
     expect(p.register).toContain("schtasks /Create");
     expect(p.register).toContain(`"LUCID Job ${j.id}"`);
-    expect(p.register).toContain(`job wake ${j.id} --trigger os --nonce ${j.wakeNonce}`);
-    expect(p.register).toContain("02:58");
+    expect(p.register).toContain("/XML");
+    expect(p.register).not.toContain("/TR");
+    const t = p.unitText!;
+    expect(t).toContain("C:\\Program Files\\LUCID\\lucid.exe");
+    expect(t).toContain(`job wake ${j.id} --trigger os`);
+    expect(t).toContain("T02:58:00");
+    for (const s of [t, p.register, p.disable, p.remove]) { expect(s).not.toContain("--nonce"); expect(s).not.toContain(j.wakeNonce!); }
+    expect(Object.values(p.argv!).flat().join(" ")).not.toContain(j.wakeNonce!);
     expect(p.register).not.toMatch(/\/RU\s+SYSTEM/i);
     expect(p.disable).toContain("/Change");
     expect(p.disable).toContain("/DISABLE");
@@ -193,8 +204,9 @@ describe("OS task plans (golden)", () => {
 describe("cloud templates call the same command", () => {
   for (const provider of ["azure", "aws", "gcp"] as const) {
     test(provider, () => {
-      const t = cloudWakeTemplate(provider, { jobId: "job_wake1", nonce: "NONCE123" });
-      expect(t).toContain(`job wake job_wake1 --trigger ${provider} --nonce NONCE123`);
+      const t = cloudWakeTemplate(provider, { jobId: "job_wake1" });
+      expect(t).toContain(`job wake job_wake1 --trigger ${provider}`);
+      expect(t).not.toContain("--nonce");
       expect(t).not.toMatch(/\bomp\b/);
       expect(t).not.toMatch(/(secret|password|access[_-]?key)\s*[:=]/i);
     });
