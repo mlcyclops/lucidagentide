@@ -13,7 +13,7 @@
 import { app, BrowserWindow, clipboard, crashReporter, dialog, ipcMain, Menu, powerMonitor, safeStorage, screen, shell } from "electron";
 import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { appendFileSync, copyFileSync, createWriteStream, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, copyFileSync, createWriteStream, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { connect, createServer } from "node:net";
 import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
@@ -28,7 +28,7 @@ import { credDeleteEverywhere, credListMerged, credRotateEngine, credStoreEngine
 import { credEnvPlan } from "./cred_env.ts"; // P-VAULT-V2.1 (ADR-0474): the one credential -> env plan
 import { bestEngineLine, classifyEngineFailure, isProtectedInstallRoot, probeDirWritable, type WriteProbe } from "./engine_boot.ts";
 import { resolveEngineSpawn } from "./engine_launch.ts"; // P-WINBOOT.2 (ADR-0260): prefer the compiled engine binary
-import { crashDumpDir, pruneCrashDumps } from "./crash_dumps.ts"; // P-CRASHDUMP.1 (ADR-0748)
+import { crashDumpDirFor, pruneCrashDumps } from "./crash_dumps.ts"; // P-CRASHDUMP.1 (ADR-0748)
 import { materializeLocalProviders, registerLocalProviderEgress } from "./local_providers_runtime.ts";
 import { GPU_SANDBOX_FLAG_FILE, GPU_SANDBOX_SWITCH, decideGpuAction, gpuDeathLogLine, relaunchArgs } from "./gpu_watchdog.ts";
 import { decideReloadRetry, decideRendererAction, engineAppUrl, freshRendererWatch, reloadFailedLogLine, rendererGoneLogLine, rendererResponsivenessLogLine } from "./renderer_watchdog.ts";
@@ -110,13 +110,15 @@ let PORT = IDENTITY_PORT;
 app.commandLine.appendSwitch("ignore-connections-limit", "127.0.0.1,localhost");
 const CANONICAL_USER_DATA = app.getPath("userData"); // the unsuffixed install identity - owns the one true safeStorage key
 if (IDENTITY_PORT !== DEFAULT_PORT) app.setPath("userData", `${app.getPath("userData")}-${IDENTITY_PORT}`);
-// P-CRASHDUMP.1 (ADR-0748, issue #764): keep a local minidump when a process dies, under <userData>/crash-dumps,
-// capped at CRASH_DUMP_KEEP. Local only: uploadToServer false, no submitURL. Must follow the userData suffix above
+// P-CRASHDUMP.1 (ADR-0748, issue #764): keep a local minidump when a process dies, under <userData>/crash-dumps
+// (Windows: %LOCALAPPDATA%\<userData name>\crash-dumps, never the Roaming profile), owner-only (0700), capped at CRASH_DUMP_KEEP. Local only: uploadToServer false, no submitURL. Must follow the userData suffix above
 // and precede app-ready so every child process is monitored. Dev builds can prove it with LUCID_DEV_FORCE_CRASH=1.
 {
-  const dumps = crashDumpDir(app.getPath("userData"));
+  const dumps = crashDumpDirFor(app.getPath("userData"));
   if (dumps) {
     try {
+      mkdirSync(dumps, { recursive: true, mode: 0o700 });
+      if (process.platform !== "win32") chmodSync(dumps, 0o700); // mkdir leaves an existing folder's mode alone
       pruneCrashDumps(dumps);
       app.setPath("crashDumps", dumps);
       crashReporter.start({ uploadToServer: false });

@@ -6,7 +6,7 @@
 // uploads: Electron's crashReporter runs with uploadToServer:false and WER LocalDumps is a local-only feature.
 
 import { readdirSync, statSync, unlinkSync } from "node:fs";
-import { isAbsolute, join, resolve } from "node:path";
+import { isAbsolute, join, resolve, win32 } from "node:path";
 
 export const CRASH_DUMP_DIR_NAME = "crash-dumps";
 /** Dumps kept after a startup prune. Also the WER DumpCount, so both writers honor the same cap. */
@@ -16,6 +16,16 @@ export const CRASH_DUMP_KEEP = 5;
 export function crashDumpDir(dataRoot: string | undefined): string | null {
   if (!dataRoot || !isAbsolute(dataRoot)) return null;
   return join(resolve(dataRoot), CRASH_DUMP_DIR_NAME);
+}
+
+/** The folder this instance's crash reporter writes to. macOS/Linux: `<userData>/crash-dumps`. Windows:
+ *  `%LOCALAPPDATA%\\<userData folder name>\\crash-dumps`, because userData sits in the Roaming profile and a
+ *  roaming or redirected profile would copy dumps (which can hold secrets) off the machine. Null when the
+ *  inputs are missing or relative: no reporter beats a cwd-relative or roaming folder. */
+export function crashDumpDirFor(userData: string | undefined, platform: string = process.platform, localAppData: string | undefined = process.env.LOCALAPPDATA): string | null {
+  if (platform !== "win32") return crashDumpDir(userData);
+  if (!userData || !localAppData || !win32.isAbsolute(userData) || !win32.isAbsolute(localAppData)) return null;
+  return win32.join(localAppData, win32.basename(userData), CRASH_DUMP_DIR_NAME);
 }
 
 const isDump = (p: string): boolean => /\.dmp$/i.test(p);

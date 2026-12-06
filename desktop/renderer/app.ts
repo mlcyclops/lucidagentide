@@ -6305,10 +6305,9 @@ function secDeveloper(): string {
 }
 // P-CRASHDUMP.1 (ADR-0748): where crash dumps are kept, and the honest caveat about what is in them.
 function crashDumpNote(): string {
-  const root = state.buildInfo?.dataRoot;
-  if (!root) return "";
-  const sep = state.buildInfo?.platform === "win32" ? "\\" : "/";
-  return `<div class="set-note" id="crashDumpNote">${icon("info", 12)} <span>Crash dumps are kept in <code>${esc(root.replace(/[\\/]+$/, "") + sep + "crash-dumps")}</code> (the newest 5). They stay on this machine and are never uploaded, but a dump can hold prompt text and secrets that were in memory, so share one only with someone you trust.</span></div>`;
+  const dir = state.buildInfo?.crashDumpDir;
+  if (!dir) return "";
+  return `<div class="set-note" id="crashDumpNote">${icon("info", 12)} <span>Crash dumps are kept in <code>${esc(dir)}</code> (the newest 5). They stay on this machine and are never uploaded, but a dump can hold prompt text and secrets that were in memory, so share one only with someone you trust.</span></div>`;
 }
 // "More providers" = third-party / non-U.S. / custom aggregators. The list is HIDDEN behind a typed
 // ACKNOWLEDGE gate (mirrors the China-origin unlock) because these route outside U.S. jurisdiction or

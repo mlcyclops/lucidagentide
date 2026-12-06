@@ -155,6 +155,8 @@ export interface BuildInfoView {
   readonly port: number;
   readonly authProtocol: string;
   readonly dataRoot: string;
+  /** P-CRASHDUMP.1 (ADR-0748): the real crash dump folder ("" when unknown). On Windows it is NOT under dataRoot. */
+  readonly crashDumpDir: string;
   readonly settingsFile: string;
   readonly personalDir: string;
   readonly vaultScope: BuildFlavor;
@@ -172,6 +174,7 @@ export interface BuildRuntimeInfo {
   readonly version: string;
   readonly port: number;
   readonly dataRoot: string;
+  readonly crashDumpDir?: string;
   readonly settingsFile: string;
   readonly personalDir: string;
   readonly platform: string;
@@ -191,6 +194,7 @@ export function buildInfoView(info: BuildFlavorInfo, runtime: BuildRuntimeInfo):
     port: runtime.port,
     authProtocol: info.authProtocol,
     dataRoot: runtime.dataRoot,
+    crashDumpDir: runtime.crashDumpDir ?? "",
     settingsFile: runtime.settingsFile,
     personalDir: runtime.personalDir,
     vaultScope: info.flavor,

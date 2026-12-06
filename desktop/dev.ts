@@ -38,6 +38,7 @@ import { ingestCodeGraph, loadCodeGraph } from "./code_graph.ts"; // P-KG-CODE.1
 import { ingestSymbolGraph, loadSymbolGraph } from "./symbol_graph.ts"; // P-KG-SYM.1: AST symbol graph
 import { assessSystem, sampleSystem, topProcesses, type ProcGroup, type ProfileIo, type SystemSnapshot, type SystemVerdict } from "./system_profile.ts"; // P-SYSRES.1: resource guard
 import { flavorInfo, buildInfoView, normalizeUiMode, resolveBuildFlavor, uiModePosture, type UiMode } from "./build_flavor.ts"; // CREATOR-0 (ADR-0279)
+import { crashDumpDirFor } from "./crash_dumps.ts"; // P-CRASHDUMP.1 (ADR-0748)
 import { buildLocalAgentManifest, writeLocalAgentManifest } from "./local_agent_manifest.ts"; // P-LEGIBLE.1 (ADR-0384)
 import { mcpServersForAcp } from "./settings_store.ts"; // P-LEGIBLE.1: the configured MCP servers the manifest declares
 import { APP_VERSION } from "./version.ts"; // CREATOR-0: /api/build-info reports the single-sourced version
@@ -4646,6 +4647,7 @@ return Bun.serve({
           version: APP_VERSION,
           port: ENGINE_PORT,
           dataRoot: process.env.LUCID_DATA_ROOT || "",
+          crashDumpDir: crashDumpDirFor(process.env.LUCID_DATA_ROOT) ?? "",
           settingsFile: process.env.LUCID_GUI_SETTINGS_FILE || join(homedir(), ".omp", "lucid-gui.json"),
           personalDir: personalBaseDir(),
           platform: process.platform,

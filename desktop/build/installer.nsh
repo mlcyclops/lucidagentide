@@ -67,8 +67,12 @@
 # in-process crashpad handler still leave a minidump. Windows reads LocalDumps from HKLM only (Microsoft Learn,
 # "Collecting User-Mode Dumps"), so only a per-machine install registers it; per-user installs rely on
 # crashReporter alone. Values mirror werLocalDumps() in desktop/crash_dumps.ts: mini dump, 5 kept, under the
-# app's userData (the Creator flavor's userData is its product name, the standard build's its package name).
-# REG_EXPAND_SZ so %APPDATA% expands for the user whose process crashed.
+# folder name of the app's userData (the Creator flavor's is its product name, the standard build's its package
+# name), under %LOCALAPPDATA%, never the Roaming profile: a roaming or redirected profile would copy dumps, which
+# can hold secrets, off the machine. REG_EXPAND_SZ so %LOCALAPPDATA% expands for the user whose process crashed.
+# The key is per executable, so it names the DEFAULT-port folder: WER dumps from an instance on another
+# LUCID_PORT also land there, not in that instance's <name>-<port> folder (its crashpad dumps do go there).
+# desktop/crash_dumps_installer.test.ts pins these lines to werLocalDumps().
 !define LUCID_WER_KEY "SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps\${APP_EXECUTABLE_FILENAME}"
 !if "${PRODUCT_FILENAME}" == "LucidCreator"
   !define LUCID_DATA_DIR_NAME "${PRODUCT_FILENAME}"
@@ -79,7 +83,7 @@
   nsExec::ExecToLog '"$SYSDIR\icacls.exe" "$INSTDIR" /grant *S-1-15-2-1:(OI)(CI)(RX) /Q'
   Pop $0
   ${if} $installMode == "all"
-    WriteRegExpandStr HKLM "${LUCID_WER_KEY}" "DumpFolder" "%APPDATA%\${LUCID_DATA_DIR_NAME}\crash-dumps"
+    WriteRegExpandStr HKLM "${LUCID_WER_KEY}" "DumpFolder" "%LOCALAPPDATA%\${LUCID_DATA_DIR_NAME}\crash-dumps"
     WriteRegDWORD HKLM "${LUCID_WER_KEY}" "DumpCount" 5
     WriteRegDWORD HKLM "${LUCID_WER_KEY}" "DumpType" 1
   ${endif}
