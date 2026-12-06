@@ -160,7 +160,7 @@ export function createPalette(getActions: () => Action[], getMore?: () => Promis
   let filtered: Action[] = [];
   let sel = 0;
   let open = false;
-  let back: HTMLElement | null = null; // focus returns here on close, so a hidden input never keeps the keyboard
+  let back: HTMLElement | null = null; // a text field focus returns to on close (the composer); never a button, whose tooltip would pin
   let opened = 0; // which opening a late `getMore` answer belongs to
 
   const render = () => {
@@ -173,7 +173,7 @@ export function createPalette(getActions: () => Action[], getMore?: () => Promis
   };
   const show = () => {
     const f = document.activeElement;
-    back = f instanceof HTMLElement && f !== document.body && !node.contains(f) ? f : null;
+    back = f instanceof HTMLElement && !node.contains(f) && (f.isContentEditable || f.matches("input, textarea")) ? f : null;
     actions = getActions(); sel = 0; input.value = "";
     render(); open = true;
     const mine = ++opened;
