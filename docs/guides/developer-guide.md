@@ -19,7 +19,7 @@ enable developer mode.
 > [!NOTE]
 > A role only changes **what is foregrounded** — never what is enforced. The
 > fail-closed security gate is identical for every role, nothing is ever hidden for
-> good (any panel is one `⌘K` / `Ctrl+K` away, or **Settings → Show all panels**),
+> good (any panel is one `⌘K`, `Ctrl+K` or `/` away, or **Settings → Show all panels**),
 > and a real security block surfaces the Security panel even for a Developer.[1][2]
 
 ## Getting started

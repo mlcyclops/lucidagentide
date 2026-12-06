@@ -20,7 +20,7 @@ brief; everything operational is hidden (but reachable).
 > [!NOTE]
 > A role changes only **what is foregrounded**, never what is enforced.[1] The same
 > fail-closed security gate protects every session; you see its result as one posture
-> light instead of a queue. Anything hidden is one `⌘K` / `Ctrl+K` away.
+> light instead of a queue. Anything hidden is one `⌘K`, `Ctrl+K` or `/` away.
 
 ## Read the posture and spend tiles
 
