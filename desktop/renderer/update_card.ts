@@ -17,7 +17,15 @@ export interface UpdateCardState {
   eta: string | null;
   detail?: string;
   choices: { label: string }[];
+  /** The person asked for this check (About, menu): only then does the Ready card take focus. */
+  manual?: boolean;
 }
+
+/** Blocking dialogs the card waits behind (the same set app.ts maybeSuggest waits for): it never covers their controls. */
+export const BLOCKING_OVERLAY = ".modal-ov, .coach-card, .palette.show, .goal-scrim";
+/** Ask Lucid (z 250) in any dock mode; the card moves clear of it instead of sitting under it. */
+const ASK_LUCID = ".ald, .ald-pill";
+const EDGE = 18;
 
 const PHASES: readonly [UpdateCardPhase, string][] = [["download", "Download"], ["verify", "Verify"], ["ready", "Ready"]];
 
@@ -29,13 +37,13 @@ export function updateCardHtml(s: UpdateCardState): string {
     `<li class="upd-phase${p === s.phase ? " on" : ""}" data-phase="${p}"${p === s.phase ? ` aria-current="step"` : ""}>${label}</li>`).join("");
   const choices = s.choices.map((c, i) =>
     `<button type="button" class="btn-mini upd-choice${i === 0 ? " ok" : ""}" data-choice="${i}" title="${esc(c.label)}">${esc(c.label)}</button>`).join("");
-  return `<div id="updateCard" class="upd-card toast-card" role="dialog" aria-labelledby="updTitle">
+  return `<div id="updateCard" class="upd-card toast-card" role="dialog" aria-modal="false" aria-labelledby="updTitle"${s.detail ? ` aria-describedby="updDetail"` : ""}>
     <div class="upd-body">
       <div class="upd-title" id="updTitle">${esc(title)}</div>
       <ol class="upd-phases">${steps}</ol>
       <div class="upd-bar" role="progressbar" aria-label="Update progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}"><i style="width:${pct}%"></i></div>
       <div class="upd-meta"><span>${pct}%</span>${s.eta ? `<span class="upd-eta">${esc(s.eta)}</span>` : ""}</div>
-      ${s.detail ? `<p class="upd-detail">${esc(s.detail)}</p>` : ""}
+      ${s.detail ? `<p class="upd-detail" id="updDetail">${esc(s.detail)}</p>` : ""}
       ${choices ? `<div class="upd-choices">${choices}</div>` : ""}
     </div>
   </div>`;
@@ -53,19 +61,74 @@ export function updateBridge(): UpdateBridge | undefined {
   return w.lucid;
 }
 
-/** Show, repaint or (null) hide the card. */
+type Box = { left: number; top: number; right: number; bottom: number };
+const overlaps = (a: Box, b: Box): boolean => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+
+/** Hold the card while a blocking dialog is up, and park it at the first bottom corner spot clear of Ask Lucid:
+ *  bottom right, left of Ask Lucid, above it, then bottom left. Returns whether the card is shown. */
+function place(card: HTMLElement): boolean {
+  card.hidden = !!document.querySelector(BLOCKING_OVERLAY);
+  if (card.hidden) return false;
+  const asks = [...document.querySelectorAll<HTMLElement>(ASK_LUCID)].map((n) => n.getBoundingClientRect()).filter((r) => r.width > 0 && r.height > 0);
+  const w = card.offsetWidth, h = card.offsetHeight, vw = innerWidth, vh = innerHeight;
+  const spots: { right?: number; left?: number; bottom: number }[] = [{ right: EDGE, bottom: EDGE }];
+  for (const a of asks) {
+    spots.push({ right: vw - a.left + EDGE, bottom: EDGE }, { right: EDGE, bottom: vh - a.top + EDGE }, { right: vw - a.left + EDGE, bottom: vh - a.top + EDGE });
+  }
+  spots.push({ left: EDGE, bottom: EDGE });
+  const box = (p: (typeof spots)[number]): Box => {
+    const left = p.left ?? vw - p.right! - w, top = vh - p.bottom - h;
+    return { left, top, right: left + w, bottom: top + h };
+  };
+  const fits = (b: Box): boolean => b.left >= 0 && b.top >= 0 && b.right <= vw && b.bottom <= vh && !asks.some((a) => overlaps(a, b));
+  let spot = spots.find((p) => fits(box(p)));
+  // Ask Lucid leaves no room (docked right in a narrow window): the card rises above it, over the transcript just
+  // above its composer, so neither the composer nor its header controls are covered.
+  const composer = [...document.querySelectorAll<HTMLElement>(".ald .al-quick, .ald .al-input")].map((n) => n.getBoundingClientRect().top).filter((t) => t > 0);
+  card.classList.toggle("upd-over", !spot);
+  spot ??= { right: EDGE, bottom: composer.length ? vh - Math.min(...composer) + EDGE : EDGE };
+  card.style.right = spot.right === undefined ? "auto" : `${spot.right}px`;
+  card.style.left = spot.left === undefined ? "" : `${spot.left}px`;
+  card.style.bottom = `${spot.bottom}px`;
+  return true;
+}
+
+let follow: ReturnType<typeof setInterval> | undefined;
+
+/** Show, repaint or (null) hide the card. A repaint keeps focus on the same choice; a new card takes focus only
+ *  when the person asked for the check, so a background Ready card never catches a keystroke meant elsewhere. */
 export function renderUpdateCard(s: UpdateCardState | null): void {
-  document.querySelector("#updateCard")?.remove();
+  const old = document.querySelector<HTMLElement>("#updateCard");
+  const had = old?.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.choice ?? "" : null;
+  old?.remove();
+  clearInterval(follow);
   if (!s) return;
   const card = el(updateCardHtml(s));
+  const choose = (i: number): void => {
+    clearInterval(follow);
+    card.remove();
+    updateBridge()?.updateChoice?.(i);
+  };
   card.addEventListener("click", (ev) => {
     const b = (ev.target as Element).closest<HTMLElement>("[data-choice]");
-    if (!b) return;
-    card.remove();
-    updateBridge()?.updateChoice?.(Number(b.dataset.choice));
+    if (b) choose(Number(b.dataset.choice));
+  });
+  // Esc picks the last choice, the ADR-0574 Later slot (the old dialog's cancelId).
+  card.addEventListener("keydown", (ev) => {
+    if (ev.key !== "Escape" || !s.choices.length) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    choose(s.choices.length - 1);
   });
   document.body.append(card);
-  card.querySelector<HTMLElement>(".upd-choice")?.focus();
+  let focus = had !== null ? had : s.manual && s.choices.length ? "0" : null;
+  const tick = (): void => {
+    if (!place(card) || focus === null) return;
+    (card.querySelector<HTMLElement>(`[data-choice="${focus}"]`) ?? card.querySelector<HTMLElement>(".upd-choice"))?.focus();
+    focus = null;
+  };
+  tick();
+  follow = setInterval(tick, 250); // dialogs open and close, Ask Lucid docks and floats: the card follows
 }
 
 /** Listen for main's update states and notices ("You have the latest version"). */

@@ -24,7 +24,8 @@ import { autoUpdater } from "electron-updater";
 import { cpus } from "node:os";
 import { updatePolicy } from "./managed_config.ts";
 import type { UpdateLaneDeps } from "./update_lanes.ts";
-import { runUpdateLoop } from "./update_loop.ts";
+import { chooseOverIpc, runUpdateLoop } from "./update_loop.ts";
+import type { UpdateCardState } from "./renderer/update_card.ts";
 
 /** Add "Check for Updates" to the app menu's Help menu (Electron's default menu, or a Help menu of its own). */
 function addMenuItem(run: () => void): void {
@@ -69,29 +70,14 @@ export function initAutoUpdate(getWindow: () => BrowserWindow | null, lanes?: Up
     }
   }
 
+  let lastCard: UpdateCardState | null = null; // re-sent when the renderer reloads under an open card
   const loop = runUpdateLoop(autoUpdater, {
     now: Date.now,
     version: app.getVersion(),
     every: (ms, fn) => { setInterval(fn, ms).unref?.(); },
     onResume: (fn) => powerMonitor.on("resume", fn),
-    show: (s) => getWindow()?.webContents.send("lucid:updateCard", s),
-    choose: () => {
-      const { promise, resolve } = Promise.withResolvers<number | null>();
-      const win = getWindow();
-      if (!win) { resolve(null); return promise; }
-      const done = (i: number | null): void => {
-        ipcMain.removeListener("lucid:updateChoice", onChoice);
-        win.removeListener("closed", onGone);
-        resolve(i);
-      };
-      const onChoice = (e: Electron.IpcMainEvent, i: unknown): void => {
-        if (e.sender === win.webContents) done(typeof i === "number" && Number.isInteger(i) ? i : null);
-      };
-      const onGone = (): void => done(null);
-      ipcMain.on("lucid:updateChoice", onChoice);
-      win.once("closed", onGone);
-      return promise;
-    },
+    show: (s) => { lastCard = s; getWindow()?.webContents.send("lucid:updateCard", s); },
+    choose: () => chooseOverIpc(ipcMain, getWindow() ?? null, () => getWindow()?.webContents.send("lucid:updateCard", lastCard)),
     notice,
     waits: (text) => { void dialog.showMessageBox(getWindow() ?? undefined!, { type: "warning", buttons: ["OK"], title: "Update waits", message: "The update did not install.", detail: text }); },
     install: () => setImmediate(() => autoUpdater.quitAndInstall()),

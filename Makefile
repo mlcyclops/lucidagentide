@@ -1717,10 +1717,11 @@ demo-799: ## #799: Knowledge graph and Agent Builder keep a chat floor at 1440/9
 	node --check desktop/scripts/demo_799_chat_floor.mjs
 
 .PHONY: demo-P-UPDATE.1
-demo-P-UPDATE.1: ## P-UPDATE.1 (ADR-0741): update check schedule and snooze, forward-only progress and ETA, a timer check against a local generic feed finds a release published while the app runs; with LUCID_DEMO_CDP_URL and LUCID_DEMO_URL set, the update card is driven in a QA instance (dark and light, wide and narrow)
+demo-P-UPDATE.1: ## P-UPDATE.1 (ADR-0741): update check schedule and snooze, forward-only progress and ETA, a timer check against a local generic feed finds a release published while the app runs; with LUCID_DEMO_CDP_URL and LUCID_DEMO_URL set, the update card is driven in a QA instance (dark and light, wide and narrow, Ask Lucid docked right, bottom and floating, held behind blocking dialogs, focus and Esc)
 	$(BUN) test $(TEST_IGNORES) desktop/update_schedule.test.ts desktop/update_progress.test.ts desktop/update_loop.test.ts desktop/update_lanes.test.ts desktop/about.test.ts harness/adr_numbering.test.ts
 	node --check desktop/scripts/demo_p_update_1.mjs
-	@if [ -n "$$LUCID_DEMO_CDP_URL" ]; then node desktop/scripts/demo_p_update_1.mjs; else echo "demo-P-UPDATE.1: set LUCID_DEMO_CDP_URL and LUCID_DEMO_URL to drive the card in a QA instance"; fi
+	node --check desktop/scripts/demo_p_update_1_layouts.mjs
+	@if [ -n "$$LUCID_DEMO_CDP_URL" ]; then node desktop/scripts/demo_p_update_1.mjs && node desktop/scripts/demo_p_update_1_layouts.mjs; else echo "demo-P-UPDATE.1: set LUCID_DEMO_CDP_URL and LUCID_DEMO_URL to drive the card in a QA instance"; fi
 
 .PHONY: demo-P-FLEET.HEAD2
 demo-P-FLEET.HEAD2: ## P-FLEET.HEAD2 (ADR-0634): the Fleet header keeps one window control (Minimize); pill restore; Escape closes the More menu before the panel; header spacing clean. Needs LUCID_DEMO_CDP_URL and LUCID_DEMO_URL for a running QA instance

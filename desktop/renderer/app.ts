@@ -154,7 +154,7 @@ import { webrtcLoopbackSelfTest, webrtcRelaySelfTest, webrtcP2PModuleSelfTest } 
 // P-UPDATE.1 (ADR-0741): the update card. Main's updater sends each state over IPC; demo_p_update_1.mjs calls the
 // same function through this hook on a QA engine.
 (window as unknown as { __lucidUpdateCard?: typeof renderUpdateCard }).__lucidUpdateCard = renderUpdateCard;
-import { initUpdateCard, renderUpdateCard, updateBridge } from "./update_card.ts";
+import { BLOCKING_OVERLAY, initUpdateCard, renderUpdateCard, updateBridge } from "./update_card.ts";
 initUpdateCard((text) => showToast({ title: "Updates", desc: text, tone: "info", timeout: 6000 }));
 import { docsUrl, docsLinkHtml } from "./docs_links.ts"; // P-DOCS.2 (ADR-0681): docs.lucid-agents.com, single source
 // P-COLLAB.17 (ADR-0202): renderer-side direct-P2P share/join (RTCPeerConnection is renderer-only) - the "prefer
@@ -5873,7 +5873,7 @@ function maybeSuggest(): void {
     enabled,
     shownThisLaunch: suggestionsShown,
     streaming: state.streaming,
-    overlayOpen: !!document.querySelector(".modal-ov, .coach-card, .palette.show, .goal-scrim"),
+    overlayOpen: !!document.querySelector(BLOCKING_OVERLAY),
     tourSeen: state.tourSeen,
     holiday: holidayOffer({ now: new Date(), enabled, memory: readHolidayMemory(store), followsCalendar: prefs.auto, pinned: prefs.pick }),
     news: nextNews(readSeenNews(store)),

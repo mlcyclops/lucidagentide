@@ -75,3 +75,94 @@ test("a timer check 4 hours later finds a release published while the app runs",
     feed.stop(true);
   }
 });
+
+// Fix round 1 (P1Review): the loop's prompt bookkeeping, driven through a fake AppUpdater's events.
+import { EventEmitter } from "node:events";
+import type { UpdateCardState } from "./renderer/update_card.ts";
+import { chooseOverIpc } from "./update_loop.ts";
+
+function fakeLoop(found: string | null) {
+  const u = Object.assign(new EventEmitter(), {
+    autoDownload: true, autoInstallOnAppQuit: false,
+    checkForUpdates: async () => (found ? { isUpdateAvailable: true, updateInfo: { version: found } } : null),
+  });
+  const shown: (UpdateCardState | null)[] = [];
+  let answer: (i: number | null) => void = () => {};
+  const installs: number[] = [];
+  const loop = runUpdateLoop(u as never, {
+    now: () => 0, version: "2.8.0", every: () => {}, onResume: () => {}, show: (s) => shown.push(s),
+    choose: () => new Promise((r) => { answer = r; }), notice: () => {}, waits: () => {}, install: () => installs.push(1), cpus: () => [],
+  });
+  const flush = () => new Promise((r) => setTimeout(r, 0));
+  return { u, shown, loop, flush, answer: (i: number | null) => answer(i), installs };
+}
+
+test("a background download shows no progress card; a manual one does", async () => {
+  const f = fakeLoop(null);
+  await f.flush();
+  f.u.emit("update-available", { version: "2.9.0" });
+  f.u.emit("download-progress", { transferred: 5, total: 10 });
+  expect(f.shown).toEqual([]);
+  f.u.emit("update-downloaded", { version: "2.9.0" });
+  await f.flush();
+  expect(f.shown.at(-1)?.phase).toBe("ready");
+  expect(f.shown.at(-1)?.manual).toBe(false); // a background Ready card never takes focus
+  f.answer(2);
+  await f.flush();
+
+  const m = fakeLoop("2.9.0");
+  await m.loop.check("manual");
+  m.u.emit("update-available", { version: "2.9.0" });
+  m.u.emit("download-progress", { transferred: 5, total: 10 });
+  expect(m.shown.at(-1)?.phase).toBe("download");
+});
+
+test("a failed manual download does not let a later background one prompt through the snooze", async () => {
+  const f = fakeLoop("2.9.0");
+  await f.flush();
+  f.u.emit("update-downloaded", { version: "2.9.0" }); // the launch download: prompt, then Later (snooze)
+  await f.flush();
+  f.answer(null);
+  await f.flush();
+  const before = f.shown.length;
+  await f.loop.check("manual");
+  f.u.emit("update-available", { version: "3.0.0" });
+  f.u.emit("error", new Error("network"));
+  f.u.emit("update-available", { version: "3.0.0" }); // a timer download later
+  f.u.emit("update-downloaded", { version: "3.0.0" });
+  await f.flush();
+  expect(f.shown.slice(before).some((s) => s?.phase === "ready")).toBe(false);
+});
+
+test("a newer release downloaded under the open card renames the card to the version that installs", async () => {
+  const f = fakeLoop(null);
+  await f.flush();
+  f.u.emit("update-downloaded", { version: "2.9.0" });
+  await f.flush();
+  expect(f.shown.at(-1)?.version).toBe("2.9.0");
+  f.u.emit("update-available", { version: "3.0.0" });
+  f.u.emit("update-downloaded", { version: "3.0.0" });
+  await f.flush();
+  expect(f.shown.at(-1)).toMatchObject({ phase: "ready", version: "3.0.0" });
+  f.u.emit("update-downloaded", { version: "2.9.5" }); // an older one never renames it back
+  await f.flush();
+  expect(f.shown.at(-1)?.version).toBe("3.0.0");
+});
+
+test("chooseOverIpc settles when the renderer crashes and re-sends the card when it reloads", async () => {
+  const ipc = new EventEmitter();
+  const win = Object.assign(new EventEmitter(), { webContents: new EventEmitter() });
+  let resent = 0;
+  const p = chooseOverIpc(ipc, win, () => resent++);
+  win.webContents.emit("did-finish-load");
+  expect(resent).toBe(1);
+  ipc.emit("lucid:updateChoice", { sender: {} }, 0); // another window's message is ignored
+  win.webContents.emit("render-process-gone", {}, { reason: "crashed" });
+  expect(await p).toBeNull();
+  expect(ipc.listenerCount("lucid:updateChoice") + win.listenerCount("closed") + win.webContents.listenerCount("did-finish-load")).toBe(0);
+
+  const q = chooseOverIpc(ipc, win, () => {});
+  ipc.emit("lucid:updateChoice", { sender: win.webContents }, 1);
+  expect(await q).toBe(1);
+  expect(await chooseOverIpc(ipc, null, () => {})).toBeNull();
+});

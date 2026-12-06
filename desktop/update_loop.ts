@@ -10,6 +10,36 @@ import { decideInstall, updatePrompt, type UpdateLaneDeps } from "./update_lanes
 import { cpuBusy, UpdateProgress } from "./update_progress.ts";
 import { compareVersions, createUpdateSchedule, type CheckTrigger } from "./update_schedule.ts";
 
+/** The slices of Electron's ipcMain and BrowserWindow that chooseOverIpc listens on. */
+// any: Electron types each listener per event; any lets one slice cover them
+type Listener = (...a: any[]) => void;
+interface Emitter { on(event: string, fn: Listener): unknown; removeListener(event: string, fn: Listener): unknown }
+export interface ChoiceWindow extends Emitter { webContents: Emitter }
+
+/** Wait for the card's choice from `win`. Always settles: a closed window or a crashed renderer is null ("Later"),
+ *  and a reloaded renderer gets the card again through `resend`, so the prompt never stays open with no card. */
+export function chooseOverIpc(ipc: Emitter, win: ChoiceWindow | null, resend: () => void): Promise<number | null> {
+  const { promise, resolve } = Promise.withResolvers<number | null>();
+  if (!win) { resolve(null); return promise; }
+  const wc = win.webContents;
+  const onChoice = (e: { sender: unknown }, i: unknown): void => {
+    if (e.sender === wc) done(typeof i === "number" && Number.isInteger(i) ? i : null);
+  };
+  const onGone = (): void => done(null);
+  const done = (i: number | null): void => {
+    ipc.removeListener("lucid:updateChoice", onChoice);
+    win.removeListener("closed", onGone);
+    wc.removeListener("render-process-gone", onGone);
+    wc.removeListener("did-finish-load", resend);
+    resolve(i);
+  };
+  ipc.on("lucid:updateChoice", onChoice);
+  win.on("closed", onGone);
+  wc.on("render-process-gone", onGone);
+  wc.on("did-finish-load", resend);
+  return promise;
+}
+
 /** How often the timer asks the schedule whether 4 hours have passed (resume and sleep make a long timer drift). */
 export const TICK_MS = 15 * 60_000;
 /** Verify (electron-updater's sha512 over the download) weighs this share of the download's bytes. */
@@ -48,6 +78,7 @@ export function runUpdateLoop(u: Updater, deps: UpdateLoopDeps): { check(trigger
   let progress: UpdateProgress | null = null;
   let cpuPrev = deps.cpus();
   let version = "";
+  let openCard: UpdateCardState | null = null; // the Ready card while it waits for a choice
 
   const busy = (): number => { const next = deps.cpus(); const b = cpuBusy(cpuPrev, next); cpuPrev = next; return b; };
   const paint = (phase: "download" | "verify", done: number, total: number): void => {
@@ -58,7 +89,8 @@ export function runUpdateLoop(u: Updater, deps: UpdateLoopDeps): { check(trigger
   u.on("update-available", ((info: { version: string }) => {
     version = info.version;
     progress = null;
-    visible = schedule.canPrompt(manual);
+    // ADR-0741: only a check the person asked for shows its download; a background download stays silent until Ready.
+    visible = manual && schedule.canPrompt(true);
     schedule.downloadStarted();
   }) as never);
 
@@ -70,9 +102,10 @@ export function runUpdateLoop(u: Updater, deps: UpdateLoopDeps): { check(trigger
 
   u.on("update-downloaded", (async (info: { version: string }) => {
     schedule.downloadEnded();
-    const pending = schedule.pending();
-    if (pending !== null && compareVersions(info.version, pending) < 0) return; // an older release never replaces a newer one
-    schedule.offerPending(info.version);
+    // An older release never replaces a newer one; the same version again (after a snooze) is offered again.
+    if (!schedule.offerPending(info.version) && schedule.pending() !== info.version) return;
+    // A newer release downloaded under the open card: quitAndInstall installs the newest file, so the card names it.
+    if (openCard && compareVersions(info.version, openCard.version) > 0) { openCard = { ...openCard, version: info.version }; deps.show(openCard); }
     const asked = manual;
     if (!schedule.canPrompt(asked)) { if (visible) deps.show(null); visible = false; return; }
     manual = false;
@@ -82,8 +115,10 @@ export function runUpdateLoop(u: Updater, deps: UpdateLoopDeps): { check(trigger
     try {
       // A fleet that cannot be read is "unavailable", never "no lanes" (fail-closed: the update waits).
       const p = updatePrompt(info.version, deps.lanes ? ((await deps.lanes.check().catch(() => null)) ?? "unavailable") : null);
-      deps.show({ phase: "ready", version: info.version, fraction: 1, eta: null, detail: p.detail, choices: p.choices.map((c) => ({ label: c.label })) });
+      openCard = { phase: "ready", version: info.version, fraction: 1, eta: null, detail: p.detail, choices: p.choices.map((c) => ({ label: c.label })), manual: asked };
+      deps.show(openCard);
       const i = await deps.choose();
+      openCard = null;
       deps.show(null);
       const choice = i === null ? undefined : p.choices[i];
       label = !choice || i === p.choices.length - 1 ? "later" : choice.install ? "install" : "dismiss";
@@ -93,6 +128,7 @@ export function runUpdateLoop(u: Updater, deps: UpdateLoopDeps): { check(trigger
       if (!d.install) { if (d.waits) deps.waits(d.waits); return; }
       deps.install();
     } finally {
+      openCard = null;
       schedule.promptClosed(label);
     }
   }) as never);
@@ -100,6 +136,7 @@ export function runUpdateLoop(u: Updater, deps: UpdateLoopDeps): { check(trigger
   u.on("error", ((err: Error) => {
     console.warn("[updater] ", err?.message ?? err);
     schedule.downloadEnded();
+    manual = false; // a failed manual download never lets a later background one prompt through the snooze
     if (visible) deps.show(null);
     visible = false;
   }) as never);

@@ -1,0 +1,151 @@
+// Copyright (c) 2026 TechLead 187 LLC
+// SPDX-License-Identifier: BUSL-1.1
+
+// desktop/scripts/demo_p_update_1_layouts.mjs
+//
+// P-UPDATE.1 fix round 1 (ADR-0741), beside the tester's demo_p_update_1.mjs (left unchanged). With real input in
+// a QA instance it proves:
+//   1. with Ask Lucid docked right, docked bottom and floating, in a wide and a narrow window, the Ready card's
+//      Install and Later buttons are the topmost element at their centers and the card covers none of Ask Lucid's
+//      controls (it sits beside Ask Lucid, or over its transcript when a narrow window leaves no room);
+//   2. a background Ready card leaves focus where it was (the composer); a manual one focuses its first choice;
+//      a repaint keeps focus on the same choice; Esc inside the card sends the last (Later) choice;
+//   3. while a blocking dialog (.modal-ov, .coach-card, .palette.show, .goal-scrim) is open the card is held and
+//      covers none of its controls; it shows once the dialog closes.
+//
+// Run: LUCID_DEMO_CDP_URL=ws://... LUCID_DEMO_URL=http://127.0.0.1:<port>/ node desktop/scripts/demo_p_update_1_layouts.mjs
+
+const READY = {
+  phase: "ready", version: "2.9.0", fraction: 1, eta: null,
+  detail: "2 agents are idle or stuck. A working agent keeps running and picks up the new version when it next starts.",
+  choices: [{ label: "Stop 2 idle or stuck agents and restart" }, { label: "Restart and keep every agent" }, { label: "Later" }],
+};
+const WINDOWS = [{ name: "wide", width: 1440, height: 900 }, { name: "narrow", width: 480, height: 820 }];
+
+export async function verifyUpdateCardLayouts(page) {
+  const assert = (c, m) => { if (!c) throw new Error(m); };
+  const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+  const show = (s) => page.evaluate((x) => window.__lucidUpdateCard(x), s);
+  const results = [];
+  await page.evaluate(() => {
+    window.__updChose = [];
+    try { window.lucid = Object.assign(window.lucid ?? {}, { updateChoice: (i) => window.__updChose.push(i) }); } catch { /* read-only bridge */ }
+  });
+  const probe = () => page.evaluate(() => {
+    const card = document.querySelector("#updateCard");
+    const ald = [...document.querySelectorAll(".ald, .ald-pill")].map((n) => n.getBoundingClientRect()).filter((r) => r.width > 0);
+    const r = card?.getBoundingClientRect();
+    const covered = [...(card?.querySelectorAll("button") ?? [])].map((b) => {
+      const q = b.getBoundingClientRect();
+      const hit = document.elementFromPoint(q.left + q.width / 2, q.top + q.height / 2);
+      return b === hit || b.contains(hit) ? null : `${b.textContent.trim()} under ${hit ? `${hit.tagName}.${hit.className}` : "nothing"}`;
+    }).filter(Boolean);
+    const overlap = r ? ald.some((a) => a.left < r.right && r.left < a.right && a.top < r.bottom && r.top < a.bottom) : false;
+    // Ask Lucid's header and composer controls the card sits on. When nothing else fits (narrow window, docked
+    // right) the card may rise over Ask Lucid's transcript, never over its header or composer; elsewhere over nothing.
+    const askCtl = (over) => over ? ".ald-head button, .al-quick button, .al-quick textarea, .al-input, .ald-pill" : ".ald button, .ald textarea, .ald input, .ald-pill";
+    const hidesAsk = [...document.querySelectorAll(askCtl(card?.classList.contains("upd-over")))].filter((n) => n.getBoundingClientRect().width > 0).map((n) => {
+      const q = n.getBoundingClientRect();
+      const hit = document.elementFromPoint(q.left + q.width / 2, q.top + q.height / 2);
+      return card?.contains(hit) ? (n.getAttribute("aria-label") || n.textContent.trim() || n.className).slice(0, 30) : null;
+    }).filter(Boolean);
+    return { hidesAsk, over: !!card?.classList.contains("upd-over"), shown: !!card && !card.hidden && r.width > 0, covered, overlap, inside: r && r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight };
+  });
+
+  const panelOpen = () => page.evaluate(() => { const d = document.querySelector(".ald"); return !!d && d.getBoundingClientRect().width > 0; });
+  const startMode = await (async () => {
+    if (!(await panelOpen())) await page.click("#tbAskLucid");
+    await page.waitForFunction(() => document.querySelector(".ald")?.getBoundingClientRect().width > 0, { timeout: 5000 });
+    return page.evaluate(() => document.querySelector(".ald [aria-pressed=\"true\"].ald-tool")?.getAttribute("aria-label") ?? null);
+  })();
+  try {
+    // 1. Ask Lucid in every dock mode
+    for (const win of WINDOWS) {
+      await page.setViewport({ width: win.width, height: win.height });
+      for (const mode of ["Dock right", "Dock bottom", "Float"]) {
+        await page.click(`.ald .ald-tool[aria-label="${mode}"]`);
+        await pause(450);
+        await show(READY);
+        await pause(400);
+        const c = await probe();
+        const where = `${win.name} ${mode}`;
+        assert(c.shown, `${where}: the card is not shown`);
+        assert(c.inside, `${where}: the card runs off the window`);
+        assert(c.covered.length === 0, `${where}: covered: ${c.covered.join("; ")}`);
+        assert(c.hidesAsk.length === 0, `${where}: the card covers Ask Lucid controls: ${c.hidesAsk.join("; ")}`);
+        assert(!c.overlap || c.over, `${where}: the card overlaps Ask Lucid without rising above it`);
+        results.push(`${where}${c.overlap ? " (over Ask Lucid's transcript)" : ""}`);
+      }
+    }
+    await page.setViewport({ width: 1440, height: 900 });
+    if (startMode) await page.click(`.ald .ald-tool[aria-label="${startMode}"]`).catch(() => {});
+    await show(null);
+
+    // 2. focus: background card leaves it, manual card takes it, repaint keeps it, Esc means Later
+    await page.evaluate(() => { const t = document.createElement("textarea"); t.id = "__updFocusProbe"; t.style.cssText = "position:fixed;left:0;top:0;width:40px;height:20px"; document.body.append(t); t.focus(); });
+    await show(READY);
+    await pause(400);
+    const bg = await page.evaluate(() => document.activeElement?.id);
+    assert(bg === "__updFocusProbe", `a background Ready card moved focus to ${bg}`);
+    await page.keyboard.press("Enter"); // the keystroke meant for the composer must not choose anything
+    assert((await page.evaluate(() => window.__updChose.length)) === 0, "Enter in the composer chose an update option");
+    await show({ ...READY, manual: true });
+    await pause(400);
+    const manual = await page.evaluate(() => document.activeElement?.dataset.choice);
+    assert(manual === "0", `a manual Ready card did not focus its first choice (${manual})`);
+    await page.focus('#updateCard [data-choice="1"]');
+    await show({ ...READY, manual: true, detail: "repaint" });
+    await pause(400);
+    const kept = await page.evaluate(() => document.activeElement?.dataset.choice);
+    assert(kept === "1", `a repaint moved focus off the second choice (${kept})`);
+    await page.keyboard.press("Escape");
+    await pause(100);
+    const esc = await page.evaluate(() => ({ chose: window.__updChose.at(-1), card: !!document.querySelector("#updateCard") }));
+    assert(esc.chose === READY.choices.length - 1 && !esc.card, `Esc sent ${esc.chose} (want ${READY.choices.length - 1}) card=${esc.card}`);
+    const described = await page.evaluate((s) => { window.__lucidUpdateCard(s); const c = document.querySelector("#updateCard"); const d = document.getElementById(c.getAttribute("aria-describedby") ?? ""); return d?.classList.contains("upd-detail"); }, READY);
+    assert(described, "the card is not aria-describedby its detail");
+    results.push("focus and Esc");
+
+    // 3. held behind every blocking dialog, shown once it closes
+    for (const cls of ["modal-ov", "coach-card show", "palette show", "goal-scrim"]) {
+      await page.evaluate((k) => {
+        const d = document.createElement("div");
+        d.id = "__updBlock"; d.className = k;
+        d.style.cssText = "position:fixed;right:0;bottom:0;width:420px;height:400px;z-index:255;display:block;visibility:visible;opacity:1;pointer-events:auto;background:#888";
+        d.innerHTML = '<button type="button" style="position:absolute;right:30px;bottom:30px;width:200px;height:40px">Next</button>';
+        document.body.append(d);
+      }, cls);
+      await pause(400);
+      const held = await page.evaluate(() => {
+        const b = document.querySelector("#__updBlock button").getBoundingClientRect();
+        const hit = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2);
+        const card = document.querySelector("#updateCard");
+        return { what: hit ? `${hit.tagName}.${hit.className}` : "nothing", top: !!hit?.closest("#__updBlock"), hidden: !card || card.hidden || card.getBoundingClientRect().width === 0 };
+      });
+      assert(held.hidden && held.top, `.${cls}: card hidden=${held.hidden}, dialog button on top=${held.top} (${held.what})`);
+      await page.evaluate(() => document.querySelector("#__updBlock").remove());
+      await pause(400);
+      const back = await probe();
+      assert(back.shown && back.covered.length === 0, `.${cls}: the card did not come back after the dialog closed`);
+      results.push(`held behind .${cls}`);
+    }
+  } finally {
+    await page.evaluate(() => { window.__lucidUpdateCard?.(null); document.querySelector("#__updFocusProbe")?.remove(); document.querySelector("#__updBlock")?.remove(); }).catch(() => {});
+    await page.setViewport(null).catch(() => {});
+  }
+  return results;
+}
+
+if (process.argv[1]?.endsWith("demo_p_update_1_layouts.mjs")) {
+  const endpoint = process.env.LUCID_DEMO_CDP_URL;
+  const url = process.env.LUCID_DEMO_URL;
+  if (!endpoint || !url) throw new Error("Set LUCID_DEMO_CDP_URL and LUCID_DEMO_URL to an already-running isolated QA browser and engine.");
+  const { default: puppeteer } = await import("puppeteer-core");
+  const browser = await puppeteer.connect({ browserWSEndpoint: endpoint, defaultViewport: null });
+  try {
+    const page = (await browser.pages()).find((p) => p.url() === url);
+    if (!page) throw new Error(`No existing QA page at ${url}`);
+    const r = await verifyUpdateCardLayouts(page);
+    console.log(`P-UPDATE.1 layouts passed: ${r.join(", ")}.`);
+  } finally { await browser.disconnect(); }
+}

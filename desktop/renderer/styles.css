@@ -3171,6 +3171,8 @@ body.lucid-capturing #toasts{visibility:hidden}
 .upd-card{--tone:var(--cyan);--tone-tint:var(--cyan-dim);--tone-h:var(--cyan-txt);position:fixed;right:18px;bottom:18px;z-index:190;
   width:min(380px,calc(100vw - 36px));display:block;padding:14px 14px 16px;
   background-color:var(--bg-1)} /* opaque: a dialog that asks to restart must read cleanly over any panel */
+.upd-card[hidden]{display:none}
+.upd-card.upd-over{z-index:251} /* no room beside Ask Lucid: above it, over its transcript (update_card.ts place) */ /* held while a blocking dialog is up (update_card.ts place) */
 .upd-title{font-size:13px;font-weight:700;color:var(--tone-h);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .upd-phases{list-style:none;margin:10px 0 0;padding:0;display:flex;gap:8px}
 .upd-phase{flex:1;min-width:0;text-align:center;font-size:11px;font-weight:600;color:var(--txt-3);padding:3px 6px;border-radius:6px;
