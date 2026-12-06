@@ -99,7 +99,7 @@ while (!(existsSync(waitFor) && existsSync(waitFor + ".mirror.json")) && Date.no
 console.log("RESULT " + JSON.stringify({ dbPath: mod.DB_PATH ?? null, blocked: !!decision?.block, dbSeen: existsSync(waitFor) }));
 process.exit(0);
 `);
-});
+}, 120_000); // copying desktop/ into the simulated install can exceed bun's 5s hook default on a cold cache
 afterAll(() => {
   if (root) rmSync(root, { recursive: true, force: true });
 });
