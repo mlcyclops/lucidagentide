@@ -23,7 +23,7 @@ export interface UpdateCardState {
 
 /** Blocking dialogs the card waits behind (the same set app.ts maybeSuggest waits for): it never covers their controls. */
 export const BLOCKING_OVERLAY = ".modal-ov, .coach-card, .palette.show, .goal-scrim";
-/** Ask Lucid (z 250) in any dock mode; the card moves clear of it instead of sitting under it. */
+/** Ask Lucid (z 250) in any dock mode; the card moves clear of it, or is held, never under or over it. */
 const ASK_LUCID = ".ald, .ald-pill";
 const EDGE = 18;
 
@@ -64,9 +64,15 @@ export function updateBridge(): UpdateBridge | undefined {
 type Box = { left: number; top: number; right: number; bottom: number };
 const overlaps = (a: Box, b: Box): boolean => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
 
+/** Mark the About rail button while the card is held for lack of room beside Ask Lucid. */
+function heldFlag(on: boolean): void {
+  document.querySelector("#railAbout")?.toggleAttribute("data-upd-held", on);
+}
+
 /** Hold the card while a blocking dialog is up, and park it at the first bottom corner spot clear of Ask Lucid:
- *  bottom right, left of Ask Lucid, above it, then bottom left. Returns whether the card is shown. */
+ *  bottom right, left of Ask Lucid, above it, then bottom left; with no clear spot it is held too. Returns whether shown. */
 function place(card: HTMLElement): boolean {
+  heldFlag(false);
   card.hidden = !!document.querySelector(BLOCKING_OVERLAY);
   if (card.hidden) return false;
   const asks = [...document.querySelectorAll<HTMLElement>(ASK_LUCID)].map((n) => n.getBoundingClientRect()).filter((r) => r.width > 0 && r.height > 0);
@@ -81,12 +87,12 @@ function place(card: HTMLElement): boolean {
     return { left, top, right: left + w, bottom: top + h };
   };
   const fits = (b: Box): boolean => b.left >= 0 && b.top >= 0 && b.right <= vw && b.bottom <= vh && !asks.some((a) => overlaps(a, b));
-  let spot = spots.find((p) => fits(box(p)));
-  // Ask Lucid leaves no room (docked right in a narrow window): the card rises above it, over the transcript just
-  // above its composer, so neither the composer nor its header controls are covered.
-  const composer = [...document.querySelectorAll<HTMLElement>(".ald .al-quick, .ald .al-input")].map((n) => n.getBoundingClientRect().top).filter((t) => t > 0);
-  card.classList.toggle("upd-over", !spot);
-  spot ??= { right: EDGE, bottom: composer.length ? vh - Math.min(...composer) + EDGE : EDGE };
+  const spot = spots.find((p) => fits(box(p)));
+  // No spot clears Ask Lucid (docked right or floating in a narrow window): hold the card like a blocking dialog
+  // until Ask Lucid moves, closes or the window widens, and flag About in the rail so a held card is findable.
+  heldFlag(!spot);
+  card.hidden = !spot;
+  if (!spot) return false;
   card.style.right = spot.right === undefined ? "auto" : `${spot.right}px`;
   card.style.left = spot.left === undefined ? "" : `${spot.left}px`;
   card.style.bottom = `${spot.bottom}px`;
@@ -102,10 +108,12 @@ export function renderUpdateCard(s: UpdateCardState | null): void {
   const had = old?.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.choice ?? "" : null;
   old?.remove();
   clearInterval(follow);
+  heldFlag(false);
   if (!s) return;
   const card = el(updateCardHtml(s));
   const choose = (i: number): void => {
     clearInterval(follow);
+    heldFlag(false);
     card.remove();
     updateBridge()?.updateChoice?.(i);
   };

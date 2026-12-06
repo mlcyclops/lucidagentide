@@ -7,7 +7,8 @@
 // a QA instance it proves:
 //   1. with Ask Lucid docked right, docked bottom and floating, in a wide and a narrow window, the Ready card's
 //      Install and Later buttons are the topmost element at their centers and the card covers none of Ask Lucid's
-//      controls (it sits beside Ask Lucid, or over its transcript when a narrow window leaves no room);
+//      controls, transcript chips included (it sits beside Ask Lucid; in a narrow window docked right or floating no
+//      spot is clear, so the card is held and the About rail button is flagged until there is room);
 //   2. a background Ready card leaves focus where it was (the composer); a manual one focuses its first choice;
 //      a repaint keeps focus on the same choice; Esc inside the card sends the last (Later) choice;
 //   3. while a blocking dialog (.modal-ov, .coach-card, .palette.show, .goal-scrim) is open the card is held and
@@ -41,20 +42,19 @@ export async function verifyUpdateCardLayouts(page) {
       return b === hit || b.contains(hit) ? null : `${b.textContent.trim()} under ${hit ? `${hit.tagName}.${hit.className}` : "nothing"}`;
     }).filter(Boolean);
     const overlap = r ? ald.some((a) => a.left < r.right && r.left < a.right && a.top < r.bottom && r.top < a.bottom) : false;
-    // Ask Lucid's header and composer controls the card sits on. When nothing else fits (narrow window, docked
-    // right) the card may rise over Ask Lucid's transcript, never over its header or composer; elsewhere over nothing.
-    const askCtl = (over) => over ? ".ald-head button, .al-quick button, .al-quick textarea, .al-input, .ald-pill" : ".ald button, .ald textarea, .ald input, .ald-pill";
-    const hidesAsk = [...document.querySelectorAll(askCtl(card?.classList.contains("upd-over")))].filter((n) => n.getBoundingClientRect().width > 0).map((n) => {
+    // Every Ask Lucid control, transcript chips included: the card covers none of them, ever.
+    const hidesAsk = [...document.querySelectorAll(".ald button, .ald textarea, .ald input, .ald a, .ald [role=button], .ald-pill")].filter((n) => n.getBoundingClientRect().width > 0).map((n) => {
       const q = n.getBoundingClientRect();
       const hit = document.elementFromPoint(q.left + q.width / 2, q.top + q.height / 2);
       return card?.contains(hit) ? (n.getAttribute("aria-label") || n.textContent.trim() || n.className).slice(0, 30) : null;
     }).filter(Boolean);
-    return { hidesAsk, over: !!card?.classList.contains("upd-over"), shown: !!card && !card.hidden && r.width > 0, covered, overlap, inside: r && r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight };
+    return { hidesAsk, held: document.querySelector("#railAbout")?.hasAttribute("data-upd-held") ?? false, shown: !!card && !card.hidden && r.width > 0, covered, overlap, inside: r && r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight };
   });
 
   const panelOpen = () => page.evaluate(() => { const d = document.querySelector(".ald"); return !!d && d.getBoundingClientRect().width > 0; });
+  const wasOpen = await panelOpen();
   const startMode = await (async () => {
-    if (!(await panelOpen())) await page.click("#tbAskLucid");
+    if (!wasOpen) await page.click("#tbAskLucid");
     await page.waitForFunction(() => document.querySelector(".ald")?.getBoundingClientRect().width > 0, { timeout: 5000 });
     return page.evaluate(() => document.querySelector(".ald [aria-pressed=\"true\"].ald-tool")?.getAttribute("aria-label") ?? null);
   })();
@@ -69,12 +69,18 @@ export async function verifyUpdateCardLayouts(page) {
         await pause(400);
         const c = await probe();
         const where = `${win.name} ${mode}`;
-        assert(c.shown, `${where}: the card is not shown`);
+        assert(c.hidesAsk.length === 0, `${where}: the card covers Ask Lucid controls: ${c.hidesAsk.join("; ")}`);
+        if (win.name === "narrow" && mode !== "Dock bottom") {
+          // no spot clears Ask Lucid here: the card is held (About flagged) instead of drawn over it
+          assert(!c.shown && c.held, `${where}: want the card held with About flagged, got shown=${c.shown} held=${c.held}`);
+          results.push(`${where} (held)`);
+          continue;
+        }
+        assert(c.shown && !c.held, `${where}: the card is not shown (held=${c.held})`);
         assert(c.inside, `${where}: the card runs off the window`);
         assert(c.covered.length === 0, `${where}: covered: ${c.covered.join("; ")}`);
-        assert(c.hidesAsk.length === 0, `${where}: the card covers Ask Lucid controls: ${c.hidesAsk.join("; ")}`);
-        assert(!c.overlap || c.over, `${where}: the card overlaps Ask Lucid without rising above it`);
-        results.push(`${where}${c.overlap ? " (over Ask Lucid's transcript)" : ""}`);
+        assert(!c.overlap, `${where}: the card overlaps Ask Lucid`);
+        results.push(where);
       }
     }
     await page.setViewport({ width: 1440, height: 900 });
@@ -132,6 +138,7 @@ export async function verifyUpdateCardLayouts(page) {
   } finally {
     await page.evaluate(() => { window.__lucidUpdateCard?.(null); document.querySelector("#__updFocusProbe")?.remove(); document.querySelector("#__updBlock")?.remove(); }).catch(() => {});
     await page.setViewport(null).catch(() => {});
+    if (!wasOpen && (await panelOpen().catch(() => false))) await page.click("#tbAskLucid").catch(() => {}); // leave Ask Lucid as found
   }
   return results;
 }
