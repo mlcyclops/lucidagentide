@@ -6930,3 +6930,8 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped (2026-12-07):** a Dictate button with the live waveform on every lane card, the Agent Worlds panel and Ask Lucid; one shared session module (dictation_mic.ts) behind them and the main composer; Ctrl+D dictates into the focused bar; demo_p_promptbars_1.mjs dictates into every bar with a stub engine and a fake mic (ADR-0754).
 - **stubbed:** none.
 - **next:** let Talk's one-question mic use dictation_mic's waveform so every mic in LUCID looks the same.
+
+## P-WAKE.1: an OS or cloud scheduler wakes LUCID for armed jobs only
+- **shipped (2026-12-06):** `lucid job wake` + `POST /api/jobs/<id>/wake` (arm-time nonce, snapshot, wake window, already-running claim, audited refusals), OS task per armed job (launchd, systemd, Task Scheduler) registered on arm and removed on delete, cloud templates, managed `jobs.enabled/allowExternalWake/allowLoggedOffWake/maxArmed` (ADR-0483).
+- **stubbed:** managed `jobs.maxAutoTier`, `jobs.lock`, `fleet.maxLanes`; Electron-only wake path (needs P-WAKE.2's brief); no UI for `externalTriggers` or the logged-off opt-in yet.
+- **next:** P-WAKE.2 (ADR-0484): the confirmed job brief and the setup interview.

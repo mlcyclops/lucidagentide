@@ -228,6 +228,8 @@ export interface ManagedConfig {
   /** Absolute folder the relay's Chrome extension is installed to, so its path-derived extension id is the
    *  same on every machine and an admin can allowlist it. Absent or not absolute = omp's per-user folder. */
   browserRelayExtensionDir?: string;
+  /** ADR-0483 (P-WAKE.1): scheduled-job policy, tighten-only. Read through managedJobsPolicy. */
+  jobs?: { enabled?: boolean; allowExternalWake?: boolean; allowLoggedOffWake?: boolean; maxArmed?: number };
   /** Reserved/extensible: pinned mcpServers, BI endpoint, etc. */
   [k: string]: unknown;
 }
@@ -646,6 +648,19 @@ export function managedBrowserRelay(mc: ManagedConfig | null = managedConfig().c
   const mode: BrowserRelayMode = raw === "" ? "user" : raw === "off" || raw === "user" || raw === "auto" ? raw : "off";
   const dir = typeof mc?.browserRelayExtensionDir === "string" ? mc.browserRelayExtensionDir.trim() : "";
   return { mode, extensionDir: dir && isAbsolute(dir) ? dir : null, managed: raw !== "" || dir !== "" };
+}
+
+export interface JobsPolicy { enabled: boolean; allowExternalWake: boolean; allowLoggedOffWake: boolean; maxArmed: number | null }
+
+/** ADR-0483 item 6: `jobs.enabled: false` refuses arming (and the scheduler fires nothing); `allowExternalWake:
+ *  false` registers no OS task and the wake route refuses; `allowLoggedOffWake: false` removes the logged-off
+ *  opt-in; `maxArmed` caps armed jobs. Unset = today's behavior. A switch set to anything but a boolean fails
+ *  CLOSED (off). Pure when given `mc`. */
+export function managedJobsPolicy(mc: ManagedConfig | null = managedConfig().config): JobsPolicy {
+  const j: Record<string, unknown> = mc?.jobs && typeof mc.jobs === "object" ? mc.jobs : {};
+  const on = (v: unknown) => v === undefined || v === true;
+  const max = Number(j.maxArmed);
+  return { enabled: on(j.enabled), allowExternalWake: on(j.allowExternalWake), allowLoggedOffWake: on(j.allowLoggedOffWake), maxArmed: j.maxArmed === undefined ? null : Number.isFinite(max) && max >= 0 ? Math.floor(max) : 0 };
 }
 
 // ── ADR-0193 (P-COLLAB.6): embedded-relay governance (pure, tighten-only) ─────────────────────────

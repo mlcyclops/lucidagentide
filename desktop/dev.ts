@@ -149,6 +149,10 @@ import { addAgents, createBoard, dropAgents, moveBoard, openBoards, parseAgentsB
 import { appendLaneLedger, isTimelineKind, laneSessionNames, listTimeline, readLaneLedger } from "./timeline.ts"; // P-FLEET.L5: lane-session ledger + the reviewable timeline; P-SCHED.1 reads it to recover a job's lane; P-SESS-SEARCH.1 tags spoke sessions
 import { JobScheduler, type LedgerHit } from "./job_scheduler.ts"; // P-SCHED.1 (ADR-0443): scheduled lane jobs
 import { createJob as createScheduledJob, jobTargetRepo, loadJobs, normalizeJobSpec, saveJobs, updateJob, nextFireAt } from "./scheduled_jobs.ts"; // P-SCHED.1 (aliased: creator_jobs.ts exports a createJob too, and the second import silently replaced the first at runtime)
+import { armJob, armSnapshot, wakeJob } from "./job_wake.ts"; // P-WAKE.1 (ADR-0483): external wake
+import { applyWakeTask, wakeTaskPlan, type Platform as OsPlatform, type WakeTaskAction } from "./os_schedule.ts"; // P-WAKE.1: one OS task per armed job
+import { managedJobsPolicy } from "./managed_config.ts"; // P-WAKE.1: jobs.enabled / allowExternalWake / maxArmed
+import type { ScheduledJob } from "./scheduled_jobs.ts";
 import { firesBetween } from "./cron.ts"; // P-SCHED.1
 import { LIVE_HEARTBEAT_MS, otherEnginesSessions, publishLiveSessions, withdrawLiveSessions } from "./live_sessions.ts"; // P-SESS-ARCHIVE.1: sessions other engines hold
 import { archivedSessions, archivePolicy, archiveSession, autoArchive, clearAskLucidSessions, clearIngestSessions, deleteSession, flushSessionIndex, listSessions, restoreSession, searchSessions, sessionMessages, type ArchiveRun, type SpokeFilter } from "./sessions.ts";
@@ -1919,6 +1923,38 @@ function ledgerLookup(target: { laneId?: string; name: string; cwd: string }): L
   }
   return null;
 }
+/** P-WAKE.1 (ADR-0483 item 3): the launcher an OS task runs. The packaged engine sits at <repo>/bin/lucid-engine
+ *  beside the compiled `lucid`; a dev run has no compiled launcher, so the task runs bun on lucid_acp.ts. */
+function wakeLauncher(): { exe: string; exeArgs: string[] } {
+  if (process.env.LUCID_LAUNCHER) return { exe: process.env.LUCID_LAUNCHER, exeArgs: [] };
+  const repo = join(engineDesktopDir(import.meta.dir, process.execPath, existsSync), "..");
+  const bin = join(repo, "bin", process.platform === "win32" ? "lucid.exe" : "lucid");
+  return existsSync(bin) ? { exe: bin, exeArgs: [] } : { exe: process.execPath, exeArgs: [join(repo, "harness", "launcher", "lucid_acp.ts")] };
+}
+/** Register, disable or remove a job's OS task. Never throws; the result is stored on the job so the sheet can
+ *  say "LUCID must stay open" instead of a silent "scheduled". */
+function syncJobOsTask(job: ScheduledJob, action: WakeTaskAction): NonNullable<ScheduledJob["osTask"]> {
+  const platform = process.platform as OsPlatform;
+  if (action === "register" && !managedJobsPolicy().allowExternalWake) return { platform, registered: false, reason: "your organization keeps scheduled jobs in-app (jobs.allowExternalWake is off): LUCID must stay open" };
+  let reason: string;
+  try {
+    const r = applyWakeTask(wakeTaskPlan({ platform, job, ...wakeLauncher() }), action);
+    if (action !== "register") return { platform, registered: false, ...(r.ok ? {} : { reason: r.output }) };
+    if (r.ok) return { platform, registered: true };
+    reason = r.output || "the OS refused the task";
+  } catch (e) { reason = e instanceof Error ? e.message : String(e); }
+  emitSecurityEvent({ category: "exec", type: "scheduled_job", decision: "allow", severity: "medium", tool: "scheduled_job", reason: `os task ${action} failed for [${job.id}]: ${reason}`.slice(0, 200) });
+  return { platform, registered: false, reason: `${reason}; LUCID must stay open for this job` };
+}
+/** The job as the renderer sees it: never the wake nonce (it opens the wake route; only the OS task needs it). */
+function publicJob<J extends ScheduledJob>(j: J): J { return { ...j, wakeNonce: undefined }; }
+/** ADR-0483 item 6: why arming this job is refused by managed policy, or null. */
+function armRefusal(id: string): string | null {
+  const policy = managedJobsPolicy();
+  if (!policy.enabled) return "your organization has turned scheduled jobs off (jobs.enabled is false)";
+  if (policy.maxArmed !== null && loadJobs().filter((j) => j.armed && j.id !== id).length >= policy.maxArmed) return `your organization allows at most ${policy.maxArmed} armed jobs`;
+  return null;
+}
 const jobScheduler = new JobScheduler({
   lanes: async () => (await fleet.status()).lanes.map((l) => ({ id: l.id, name: l.name, cwd: l.cwd, model: l.model, status: l.status, autoApprove: l.autoApprove })),
   laneBusy: (id) => fleet.laneRunning(id),
@@ -1945,6 +1981,7 @@ const jobScheduler = new JobScheduler({
   audit: (e) => {
     emitSecurityEvent({ category: "exec", type: "scheduled_job", decision: e.outcome === "error" || e.outcome === "timeout" || e.outcome === "suspended" ? "block" : "allow", severity: e.outcome === "started" || e.outcome === "ok" ? "info" : "medium", tool: "scheduled_job", reason: `${e.name} [${e.jobId}] ${e.outcome}${e.laneId ? ` lane ${e.laneId}` : ""}${e.note ? `: ${e.note}` : ""}`.slice(0, 200) });
   },
+  enabled: () => managedJobsPolicy().enabled,
 });
 /** P-SESS-ARCHIVE.1 (ADR-0517): sessions archiving must never move: Main's, and every spoke's (a stopped spoke
  *  resumes its session on respawn). Moving a file omp appends to would split the session in two. */
@@ -6973,15 +7010,21 @@ return Bun.serve({
         const jobs = loadJobs().map((j) => ({ ...j, nextFireAt: j.armed && !j.suspended ? nextFireAt(j, now) : null }));
         const upcoming = jobs.flatMap((j) => (j.armed && !j.suspended ? firesBetween(j.cron, new Date(now), new Date(now + 7 * 86_400_000), 64).map((d) => ({ at: d.getTime(), jobId: j.id, name: j.name, lane: j.target.name, repo: j.target.repo ?? j.target.cwd.split(/[\\/]/).filter(Boolean).pop() ?? "" })) : []))
           .sort((a, b) => a.at - b.at).slice(0, 200);
-        return json({ ok: true, data: { jobs, running: jobScheduler.running(), upcoming } });
+        return json({ ok: true, data: { jobs: jobs.map(publicJob), running: jobScheduler.running(), upcoming } });
       }
       if (p === "/api/jobs" && req.method === "POST") {
         const v = normalizeJobSpec(await readBody<unknown>(req));
         if (!v.ok) return json({ ok: false, error: v.reason });
-        const job = createScheduledJob(v.spec);
+        let job = createScheduledJob({ ...v.spec, armed: false });
+        if (v.spec.armed) {
+          const refused = armRefusal(job.id);
+          if (refused) return json({ ok: false, error: refused });
+          job = armJob(job);
+          job = { ...job, osTask: syncJobOsTask(job, "register") };
+        }
         saveJobs([job, ...loadJobs()]);
         emitSecurityEvent({ category: "exec", type: "scheduled_job", decision: "allow", severity: "info", tool: "scheduled_job", reason: `created ${job.name} [${job.id}] ${job.cron}${job.armed ? " armed" : " disarmed"}`.slice(0, 200) });
-        return json({ ok: true, data: job });
+        return json({ ok: true, data: publicJob(job) });
       }
       if (p === "/api/jobs/update" && req.method === "POST") {
         const b = await readBody<{ id?: unknown; patch?: unknown }>(req);
@@ -6994,9 +7037,18 @@ return Bun.serve({
         // Arming a suspended job is the user saying "I fixed it": the suspension clears and the cursor
         // restarts from now, so the fires missed while suspended are not owed.
         const rearmed = merged.spec.armed && (!current.armed || current.suspended);
-        const job = updateJob(id, (j) => ({ ...j, ...merged.spec, ...(rearmed ? { suspended: undefined, lastFireAt: Date.now() } : {}) }));
+        if (rearmed) { const refused = armRefusal(id); if (refused) return json({ ok: false, error: refused }); }
+        let job = updateJob(id, (j) => ({ ...j, ...merged.spec, ...(rearmed ? { suspended: undefined, lastFireAt: Date.now() } : {}) }));
+        // P-WAKE.1: arming (or a user edit of an armed job) mints a new nonce and snapshot and re-registers the OS
+        // task; disarming disables it. A file edit that bypasses this route leaves the snapshot stale: wakes refuse.
+        if (job && job.armed && (rearmed || job.armedSnapshot !== armSnapshot(job))) {
+          const armed = armJob(job);
+          job = updateJob(id, () => ({ ...armed, osTask: syncJobOsTask(armed, "register") }));
+        } else if (job && !job.armed && current.armed && current.wakeNonce) {
+          job = updateJob(id, (j) => ({ ...j, osTask: syncJobOsTask(current, "disable") }));
+        }
         emitSecurityEvent({ category: "exec", type: "scheduled_job", decision: "allow", severity: "info", tool: "scheduled_job", reason: `updated ${merged.spec.name} [${id}]${"armed" in patch ? (merged.spec.armed ? " armed" : " disarmed") : ""}`.slice(0, 200) });
-        return json({ ok: true, data: job });
+        return json({ ok: true, data: job && publicJob(job) });
       }
       if (p === "/api/jobs/delete" && req.method === "POST") {
         const b = await readBody<{ id?: unknown }>(req);
@@ -7005,6 +7057,8 @@ return Bun.serve({
         const after = before.filter((j) => j.id !== id);
         if (after.length === before.length) return json({ ok: false, error: "no such job" });
         saveJobs(after);
+        const gone = before.find((j) => j.id === id)!;
+        if (gone.wakeNonce) syncJobOsTask(gone, "remove");
         emitSecurityEvent({ category: "exec", type: "scheduled_job", decision: "allow", severity: "info", tool: "scheduled_job", reason: `deleted [${id}]` });
         return json({ ok: true, data: { deleted: true } });
       }
@@ -7016,6 +7070,22 @@ return Bun.serve({
         // Run now is a manual fire: it does not move the schedule's cursor past a future fire.
         void jobScheduler.fire(job, job.lastFireAt ?? job.createdAt, Date.now(), true);
         return json({ ok: true, data: { started: true } });
+      }
+      // P-WAKE.1 (ADR-0483 item 2): an OS or cloud trigger, through `lucid job wake`. UI token only. It fires only an
+      // armed, unedited job presenting its arm-time nonce, inside the wake window; everything else is refused,
+      // audited, and runs nothing. An accepted wake goes through the scheduler's own fire path (the gate in-process).
+      const wakeM = /^\/api\/jobs\/([A-Za-z0-9_-]{1,64})\/wake$/.exec(p);
+      if (wakeM && req.method === "POST") {
+        const b = await readBody<{ trigger?: unknown; nonce?: unknown }>(req);
+        const trigger = String(b.trigger ?? "os").replace(/[^A-Za-z0-9._-]/g, "").slice(0, 32) || "os";
+        const policy = managedJobsPolicy();
+        const r = await wakeJob(wakeM[1]!, { nonce: typeof b.nonce === "string" ? b.nonce : undefined, trigger, now: Date.now(), allowExternalWake: policy.allowExternalWake && policy.enabled }, {
+          load: loadJobs,
+          running: () => jobScheduler.running(),
+          fire: (job, fireAt, now) => jobScheduler.wake(job, fireAt, now),
+          audit: (e) => emitSecurityEvent({ category: "exec", type: "scheduled_job", decision: e.outcome === "woken" ? "allow" : "block", severity: e.outcome === "woken" ? "info" : "medium", tool: "scheduled_job", reason: `wake [${e.jobId}] via ${e.trigger ?? "?"}: ${e.outcome}`.slice(0, 200) }),
+        });
+        return json(r.ok ? { ok: true, data: { fireAt: r.fireAt } } : { ok: false, refused: r.reason, error: `wake refused: ${r.reason}` });
       }
       // The lanes a job can target: live lanes first, then every lane the ledger remembers (newest line
       // per lane id), so a job can name a lane that is not running right now.

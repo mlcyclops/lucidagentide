@@ -65,6 +65,14 @@ export interface ScheduledJob {
   lastOutcome?: RunOutcome;
   /** Why the job was suspended (disarmed by the scheduler), if it was. */
   suspended?: string;
+  /** P-WAKE.1 (ADR-0483): minted at arm time; the OS task carries it, and a wake must present it. */
+  wakeNonce?: string;
+  /** P-WAKE.1: armSnapshot() when armed; a wake is refused once the job was edited after arming. */
+  armedSnapshot?: string;
+  /** P-WAKE.1: the job's OS task. `registered: false` with a reason means LUCID must stay open for it. */
+  osTask?: { platform: string; registered: boolean; reason?: string };
+  /** P-WAKE.1: cloud triggers the user says they created (for P-SCHED.6 to name when the job changes). */
+  externalTriggers?: { provider: string; resourceId: string; schedule: string; addedAt: number }[];
   history: JobRun[];
 }
 

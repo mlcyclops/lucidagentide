@@ -1,0 +1,89 @@
+// Copyright (c) 2026 TechLead 187 LLC
+// SPDX-License-Identifier: BUSL-1.1
+
+// desktop/job_wake.ts - P-WAKE.1 (ADR-0483 items 1-2): what an external wake may do. PURE except wakeJob's
+// injected edges. An OS task or a cloud agent runs `lucid job wake <id> --trigger <name> --nonce <nonce>`;
+// the launcher finds (or starts) the engine and calls POST /api/jobs/<id>/wake; the engine runs wakeJob,
+// whose `fire` is the JobScheduler fire path, so the in-process gate, the egress allowlist, lockdown clamps
+// and the audit trail are the ones every interactive turn uses. No scheduler ever starts omp.
+//
+// A wake fires ONLY a job that exists, is armed, is not suspended, presents the nonce minted when the user
+// armed it (constant-time compare), still matches the snapshot taken at arm time (an edit to name, target,
+// prompt, cron or the unattended knobs after arming needs a re-arm), is not already running, and has a
+// scheduled fire inside the wake window. Nothing else travels on the command line: no prompt, model or target.
+//
+// Replay: the nonce is a static bearer value written into the OS task (same-user boundary, ADR-0022). A
+// replayed wake is bounded by the window: once a fire has been acted on, the job's cursor moves past it, so
+// the same nonce outside the next fire's window is `stale`.
+
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { dueVerdict, nextFireAt, type ScheduledJob } from "./scheduled_jobs.ts";
+export { cloudWakeTemplate, wakeTaskPlan } from "./os_schedule.ts";
+
+/** The OS task fires this long before the job's fire, so the engine is up in time (ADR-0483 item 3). */
+export const WAKE_LEAD_MS = 2 * 60_000;
+/** Slack after the lead for a slow OS scheduler or a slow machine wake. */
+export const WAKE_SLACK_MS = 60_000;
+
+export type WakeRefusal = "unknown" | "disarmed" | "suspended" | "edited" | "stale" | "forged" | "already-running" | "external-wake-disabled";
+
+/** 192 random bits, base64url (no quotes or shell metacharacters, safe in every OS task argv). */
+export function mintWakeNonce(): string {
+  return randomBytes(24).toString("base64url");
+}
+
+/** A hash of everything that decides what an unattended run does. */
+export function armSnapshot(job: ScheduledJob): string {
+  const t = job.target;
+  const canon = JSON.stringify([job.name, [t.laneId ?? null, t.name, t.cwd, t.model ?? null, t.repo ?? null], job.prompt, job.cron, job.autoApprove, job.maxMinutes, job.missed, job.once === true]);
+  return createHash("sha256").update(canon).digest("hex");
+}
+
+/** Arm (or re-arm) a job: a fresh nonce every time, so an older OS task's nonce stops working. */
+export function armJob(job: ScheduledJob, _now = Date.now()): ScheduledJob {
+  const j = { ...job, armed: true };
+  return { ...j, wakeNonce: mintWakeNonce(), armedSnapshot: armSnapshot(j) };
+}
+
+function nonceMatches(stored: string | undefined, presented: string | undefined): boolean {
+  if (!stored || !presented) return false;
+  const a = Buffer.from(stored), b = Buffer.from(presented);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
+export interface WakeRequest { nonce?: string; now: number; running: string[]; allowExternalWake?: boolean }
+
+/** PURE: may this wake fire this job, and which fire does it act on. */
+export function wakeVerdict(job: ScheduledJob | undefined, req: WakeRequest): { ok: true; fireAt: number } | { ok: false; reason: WakeRefusal } {
+  if (!job) return { ok: false, reason: "unknown" };
+  if (req.allowExternalWake === false) return { ok: false, reason: "external-wake-disabled" };
+  if (!job.armed) return { ok: false, reason: "disarmed" };
+  if (job.suspended) return { ok: false, reason: "suspended" };
+  if (!nonceMatches(job.wakeNonce, req.nonce)) return { ok: false, reason: "forged" };
+  if (!job.armedSnapshot || job.armedSnapshot !== armSnapshot(job)) return { ok: false, reason: "edited" };
+  if (req.running.includes(job.id)) return { ok: false, reason: "already-running" };
+  // A fire still owed (inside the minute, or a run-once catch-up within grace), else the next fire if it is
+  // inside the lead window and after the last fire already acted on.
+  const due = dueVerdict(job, req.now);
+  if (due.due) return { ok: true, fireAt: due.fireAt };
+  const next = nextFireAt(job, req.now);
+  if (next !== null && next - req.now <= WAKE_LEAD_MS + WAKE_SLACK_MS && next > (job.lastFireAt ?? -Infinity)) return { ok: true, fireAt: next };
+  return { ok: false, reason: "stale" };
+}
+
+export interface WakeDeps {
+  load: () => ScheduledJob[];
+  running: () => string[];
+  fire: (job: ScheduledJob, fireAt: number, now: number) => Promise<void>;
+  audit: (e: { jobId: string; outcome: "woken" | WakeRefusal; trigger?: string }) => void;
+}
+
+/** The route's body: one audit row per wake, and `fire` only on an accepted wake. */
+export async function wakeJob(id: string, req: { nonce?: string; trigger?: string; now: number; allowExternalWake?: boolean }, deps: WakeDeps): Promise<{ ok: true; fireAt: number } | { ok: false; reason: WakeRefusal }> {
+  const job = deps.load().find((j) => j.id === id);
+  const v = wakeVerdict(job, { nonce: req.nonce, now: req.now, running: deps.running(), allowExternalWake: req.allowExternalWake });
+  deps.audit({ jobId: id, outcome: v.ok ? "woken" : v.reason, trigger: req.trigger });
+  if (!v.ok) return v;
+  await deps.fire(job!, v.fireAt, req.now);
+  return v;
+}

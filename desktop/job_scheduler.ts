@@ -34,6 +34,8 @@ export interface JobSchedulerDeps {
   ledgerLookup: (target: { laneId?: string; name: string; cwd: string }) => LedgerHit | null;
   setAuto: (laneId: string, on: boolean) => void;
   cancel: (laneId: string) => void;
+  /** P-WAKE.1 (ADR-0483 item 6): managed `jobs.enabled: false` stops the scheduler firing anything. */
+  enabled?: () => boolean;
   audit: (e: { jobId: string; name: string; outcome: RunOutcome | "started"; laneId?: string; note?: string }) => void;
   now?: () => number;
   exists?: (path: string) => boolean;
@@ -49,6 +51,8 @@ export class JobScheduler {
   #timer: Timer | null = null;
   #inFlight = new Map<string, InFlight>();
   #ticking = false;
+  /** P-WAKE.1: jobs an external wake has claimed, waiting for their fire time (count as running). */
+  #woken = new Set<string>();
   constructor(private readonly deps: JobSchedulerDeps) {}
 
   start(): void {
@@ -59,16 +63,31 @@ export class JobScheduler {
   stop(): void { if (this.#timer) { clearInterval(this.#timer); this.#timer = null; } }
 
   /** Jobs with a run in progress right now (for the tile's `attn` and the sheet). */
-  running(): string[] { return [...this.#inFlight.keys()]; }
+  running(): string[] { return [...new Set([...this.#inFlight.keys(), ...this.#woken])]; }
 
+  /** P-WAKE.1 (ADR-0483): an accepted external wake. Claims the job at once (a second wake or the tick sees it
+   *  running), waits until the fire time (the OS task fires WAKE_LEAD_MS early), re-reads the job and fires it
+   *  through the same path as the tick only if it is still armed and unsuspended. Resolves once claimed. */
+  async wake(job: ScheduledJob, fireAt: number, now = this.#now()): Promise<void> {
+    if (this.#woken.has(job.id) || this.#inFlight.has(job.id)) return;
+    this.#woken.add(job.id);
+    const t = setTimeout(() => {
+      const current = this.#load().find((j) => j.id === job.id);
+      const go = current && current.armed && !current.suspended
+        ? this.fire(current, fireAt, this.#now()).catch(() => { /* fire records its own errors */ })
+        : Promise.resolve();
+      void go.finally(() => { this.#woken.delete(job.id); });
+    }, Math.max(0, fireAt - now));
+    if (typeof t.unref === "function") t.unref();
+  }
   /** One tick: fire every job that is due. Overlapping ticks are refused, never queued. */
   async tick(now = this.#now()): Promise<void> {
-    if (this.#ticking) return;
+    if (this.#ticking || this.deps.enabled?.() === false) return;
     this.#ticking = true;
     try {
       const jobs = this.#load();
       for (const job of jobs) {
-        if (this.#inFlight.has(job.id)) continue;
+        if (this.#inFlight.has(job.id) || this.#woken.has(job.id)) continue;
         const v = dueVerdict(job, now);
         if (!v.due) {
           if ("skippedFireAt" in v) this.#patch(job.id, (j) => withRun(j, { startedAt: now, endedAt: now, outcome: "cancelled", note: `missed fire at ${new Date(v.skippedFireAt).toLocaleString()} skipped (policy: skip)` }, v.skippedFireAt));

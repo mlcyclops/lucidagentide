@@ -553,6 +553,12 @@ export async function main(argv: string[], env: Env = process.env, deps?: { tui?
     process.stderr.write("lucid: the terminal hub was removed (ADR-0803); use the desktop app or lucid herd.\n");
     return 2;
   }
+  if (sub === "job") {
+    // P-WAKE.1 (ADR-0483): the one command an OS or cloud scheduler runs. It never starts omp: it wakes an
+    // armed job on LUCID's own engine (starting the headless engine when none answers).
+    const { runJobCli, attachEngine } = await import("./job_cli.ts");
+    return runJobCli(rest, env, { attach: attachEngine });
+  }
   if (sub === "herd") {
     // ADR-0541: Herd is an optional add-on; core only launches its INSTALLED client, or says how to
     // install it. Lazy for the hub's reason: nothing Herd-related loads for any other subcommand.
@@ -571,6 +577,7 @@ export async function main(argv: string[], env: Env = process.env, deps?: { tui?
         "  (default)       Bare `lucid` starts the gated TUI — same as `lucid tui`. Non-subcommand args pass through to omp (initial prompt, --model, -p, …).\n" +
         "  acp             Start the gated Lucid ACP agent (omp + the in-process security gate) for an IDE client.\n" +
         "  tui             Start the gated Lucid agent in omp's native terminal UI (explicit alias of the default).\n" +
+        "  job wake        Wake an ARMED scheduled job (what an OS task or cloud agent runs): `lucid job wake <jobId> --trigger <name> --nonce <nonce>`.\n" +
         "  herd            Herd, the optional free add-on: a hub server that outlives the terminal (Q detaches, `lucid herd` reattaches). Install it in the IDE: Plugins, Free, Herd.\n" +
         "  stats           Print session spend + KV-cache + context metrics (--json for editors; --budgets adds rate limits).\n" +
         "  kb              Browse the knowledge graph(s): list | pages | show <id|slug> | search <query> (--json for editors, --kg <id> to target a KG).\n" +
