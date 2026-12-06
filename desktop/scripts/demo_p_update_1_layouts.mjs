@@ -60,10 +60,17 @@ export async function verifyUpdateCardLayouts(page) {
   });
 
   const panelOpen = () => page.evaluate(() => { const d = document.querySelector(".ald"); return !!d && d.getBoundingClientRect().width > 0; });
+  // Open means laid out AND slid in: docked bottom, the panel animates up from below the window, and a click on a
+  // dock tool while it is still off-screen fails ("Node is either not clickable").
+  const panelSettled = () => page.waitForFunction(() => {
+    const t = document.querySelector(".ald .ald-tool");
+    const r = t?.getBoundingClientRect();
+    return !!r && r.width > 0 && r.top >= 0 && r.bottom <= innerHeight && r.left >= 0 && r.right <= innerWidth;
+  }, { timeout: 5000 });
   const wasOpen = await panelOpen();
   const startMode = await (async () => {
     if (!wasOpen) await page.click("#tbAskLucid");
-    await page.waitForFunction(() => document.querySelector(".ald")?.getBoundingClientRect().width > 0, { timeout: 5000 });
+    await panelSettled();
     return page.evaluate(() => document.querySelector(".ald [aria-pressed=\"true\"].ald-tool")?.getAttribute("aria-label") ?? null);
   })();
   try {
@@ -75,7 +82,7 @@ export async function verifyUpdateCardLayouts(page) {
           if (await panelOpen()) await page.click("#tbAskLucid");
         } else {
           if (!(await panelOpen())) await page.click("#tbAskLucid");
-          await page.waitForFunction(() => document.querySelector(".ald")?.getBoundingClientRect().width > 0, { timeout: 5000 });
+          await panelSettled();
           await page.click(`.ald .ald-tool[aria-label="${mode}"]`);
         }
         await pause(450);
