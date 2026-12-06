@@ -1,7 +1,7 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-// desktop/renderer/palette_rank.ts - P-SEARCH.1 (ADR-0741): the fuzzy ranking behind global search (the command
+// desktop/renderer/palette_rank.ts - P-SEARCH.1 (ADR-0746): the fuzzy ranking behind global search (the command
 // palette). Pure and DOM-free so the order is unit-tested.
 //
 // Each item is scored with kg_search.scoreNode: exact title, prefix, word start, substring, then the hint and

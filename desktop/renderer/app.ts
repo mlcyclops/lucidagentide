@@ -491,7 +491,7 @@ function buildShell(): void {
         <button class="mode-seg" data-mode="cui" type="button">${icon("shield", 12)} CUI</button>
         <button class="mode-seg" data-mode="search" type="button">${icon("search", 12)} Search</button>
       </div>
-      <!-- P-SEARCH.1 (ADR-0741): global search. The pill sits out of flow inside the spacer, so the spacer still
+      <!-- P-SEARCH.1 (ADR-0746): global search. The pill sits out of flow inside the spacer, so the spacer still
            measures the bar's slack for titlebar_fit.ts; it narrows to an icon, then hides, as that room runs out. -->
       <div class="tb-spacer"><button class="tb-search" id="tbSearch" type="button" aria-label="Search LUCID" aria-keyshortcuts="/ Control+K Meta+K" data-tip="Search everything|Views, settings, sessions, agents, plugins, models and commands. Press / or ${modCombo("K")} from anywhere." data-tip-side="bottom">${icon("search", 14)}<span class="tb-search-l">Search LUCID</span><kbd>/</kbd></button></div>
       <!-- P-SETUX.1 (ADR-0620): text zoom is one magnifier icon; hovering (or focusing / clicking) it drops the
@@ -19403,7 +19403,7 @@ function wire(): void {
     }
   });
   $("#railCmd")!.addEventListener("click", () => palette.show());
-  $("#tbSearch")!.addEventListener("click", () => palette.show()); // P-SEARCH.1 (ADR-0741)
+  $("#tbSearch")!.addEventListener("click", () => palette.show()); // P-SEARCH.1 (ADR-0746)
   $("#railAbout")?.addEventListener("click", () => openAbout());
   $("#railMarket")?.addEventListener("click", () => openPluginsDrawer()); // P-PLUGINS.1 (ADR-0461); P-PLUGINS.PREMIUM2 (ADR-0699): lands on Premium
   $("#prevPlugins")?.addEventListener("click", (e) => pluginsFlyout.toggle(e.currentTarget as HTMLElement)); // P-PLUGINS.1
@@ -21353,7 +21353,7 @@ function runCommand(c: OmpCommand): void {
   showToast({ title: `/${c.name}`, desc: `${c.description ?? "omp command"} - press Enter to run${c.hint ? ` (args: ${c.hint})` : ""}.`, actions: [{ label: "OK" }], timeout: 3400 });
 }
 
-// P-SEARCH.1 (ADR-0741): the palette is global search. Views and tools come first, read from the live DOM so a
+// P-SEARCH.1 (ADR-0746): the palette is global search. Views and tools come first, read from the live DOM so a
 // control a role, build or plugin hides is not offered either; then actions, models, commands and skills; then
 // every Settings card (deep-linked) and the recent sessions. Fleet agents and running plugins arrive a moment later.
 const palette = createPalette(() => {

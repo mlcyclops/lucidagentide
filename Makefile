@@ -1736,7 +1736,7 @@ demo-P-SPACING.1: ## P-SPACING.1 (ADR-0633): Settings spacing audit in a running
 	node desktop/scripts/demo_p_spacing_1.mjs
 
 .PHONY: demo-P-SEARCH.1
-demo-P-SEARCH.1: ## P-SEARCH.1 (ADR-0741): global fuzzy search; / or the title bar pill opens it, Enter opens the best match. Real-UI proof: LUCID_DEMO_CDP_URL=ws://... LUCID_DEMO_URL=http://127.0.0.1:<port>/ node desktop/scripts/demo_p_search_1.mjs against a QA instance
+demo-P-SEARCH.1: ## P-SEARCH.1 (ADR-0746): global fuzzy search; / or the title bar pill opens it, Enter opens the best match. Real-UI proof: LUCID_DEMO_CDP_URL=ws://... LUCID_DEMO_URL=http://127.0.0.1:<port>/ node desktop/scripts/demo_p_search_1.mjs against a QA instance
 	$(BUN) test $(TEST_IGNORES) desktop/renderer/palette_rank.test.ts desktop/renderer/kg_search.test.ts tools/ux_pr_gate.test.ts harness/adr_numbering.test.ts
 	node --check desktop/scripts/demo_p_search_1.mjs
 

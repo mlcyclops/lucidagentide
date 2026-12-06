@@ -1037,7 +1037,7 @@ button{font-family:inherit}
 @keyframes piGlow{0%,100%{filter:drop-shadow(0 0 4px rgb(var(--cyan-rgb) / .4));opacity:.92}
   50%{filter:drop-shadow(0 0 10px rgb(var(--cyan-rgb) / .95)) drop-shadow(0 0 20px rgb(var(--cyan-rgb) / .45));opacity:1}}
 .tb-spacer{flex:1}
-/* P-SEARCH.1 (ADR-0741): the global search pill, centered in the bar's free room. Out of flow, so the spacer's own
+/* P-SEARCH.1 (ADR-0746): the global search pill, centered in the bar's free room. Out of flow, so the spacer's own
    width still measures the slack titlebar_fit.ts folds by; the container queries narrow it to an icon, then hide it
    (/ and Ctrl/Cmd+K still open search). */
 .titlebar .tb-spacer{position:relative;align-self:stretch;container-type:inline-size}

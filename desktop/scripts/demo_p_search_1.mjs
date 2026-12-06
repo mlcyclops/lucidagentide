@@ -3,7 +3,7 @@
 
 // desktop/scripts/demo_p_search_1.mjs
 //
-// P-SEARCH.1 (ADR-0741): real-browser proof of global fuzzy search. Drives real keyboard and mouse input and
+// P-SEARCH.1 (ADR-0746): real-browser proof of global fuzzy search. Drives real keyboard and mouse input and
 // asserts what the user sees, at 1440x900 and at a narrow window (900x800, then narrower until the titlebar pill
 // collapses to its icon):
 //   1. "/" with focus on the page opens the palette, its input has focus, no "/" lands anywhere;

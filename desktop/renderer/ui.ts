@@ -9,7 +9,7 @@ import { icon } from "./icons.ts";
 import { esc } from "./format.ts";
 import { placePopover, popoverLayer } from "./popover_place.ts"; // P-VOICE.2 (ADR-0247): flip + height-cap math, testable
 import { parseTip, tipValue } from "./tip_text.ts"; // P-TIP.1 (ADR-0599): the data-tip text format
-import { rankPalette } from "./palette_rank.ts"; // P-SEARCH.1 (ADR-0741)
+import { rankPalette } from "./palette_rank.ts"; // P-SEARCH.1 (ADR-0746)
 import { advance, CLOSE_MS, closeLife, collapsedSlots, expandedSlots, FADE_MS, fraction, overflow, startLife, TICK_MS, ticking, touch, type Life } from "./toast_stack.ts"; // P-TOAST.2: stack layout + life rules
 
 // ───────────────────────── tooltip ─────────────────────────
@@ -142,7 +142,7 @@ export function attachRichTip(trigger: HTMLElement, html: string): void {
 }
 
 // ───────────────────────── command palette ─────────────────────────
-// P-SEARCH.1 (ADR-0741): this is also global search. It opens from the titlebar search pill, Ctrl/Cmd+K, or "/"
+// P-SEARCH.1 (ADR-0746): this is also global search. It opens from the titlebar search pill, Ctrl/Cmd+K, or "/"
 // when focus is not in a text field, and ranks fuzzily (palette_rank.ts). `keywords` are searched, never shown;
 // `iconHtml` reuses a control's own glyph when the action mirrors an on-screen button.
 export interface Action { id: string; title: string; icon: string; iconHtml?: string; hint?: string; keywords?: string; run: () => void }

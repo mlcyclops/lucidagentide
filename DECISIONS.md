@@ -29396,7 +29396,7 @@ Tests: `kgw_tour_model.test.ts` 20 pass.
 
 **Consequences.** Default output is unchanged except when an edge or pill overhangs the node box, which now widens the frame instead of riding in the margin. Relates to ADR-0727.
 
-## ADR-0741: P-SEARCH.1, global fuzzy search from the title bar and the / key (2026-12-06)
+## ADR-0746: P-SEARCH.1, global fuzzy search from the title bar and the / key (2026-12-06)
 
 **Context.** Reaching a view, a Settings card, a model or an old session meant clicking through the rail and Settings menus. The command palette (Ctrl/Cmd+K) already existed but listed a fixed set of actions, matched only by substring, and had no visible entry point in the window chrome.
 
