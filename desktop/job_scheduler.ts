@@ -93,7 +93,10 @@ export class JobScheduler {
           : null;
         if (why) this.deps.audit({ jobId: job.id, name: job.name, outcome: "cancelled", note: `wake dropped at fire time: ${why}` });
         else if (current) go = this.fire(current, fireAt, this.#now()).catch(() => { /* fire records its own errors */ });
-      } catch { /* load or audit threw: nothing runs */ } finally {
+      } catch (err) {
+        // load or audit threw: nothing runs (fail-closed), but the operator can see the wake was dropped.
+        console.error(`[jobs] wake for ${job.id} dropped: ${err instanceof Error ? err.message : String(err)}`);
+      } finally {
         void go.finally(() => { this.#woken.delete(job.id); });
       }
     }, Math.max(0, fireAt - now));
