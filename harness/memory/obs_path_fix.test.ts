@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { migrateLegacyObsDb, moveLegacyObsDb, OBS_DB_FILE, obsDbPath, PENDING_FILE } from "./obs_path.ts";
+import { copyNoReplace, migrateLegacyObsDb, moveLegacyObsDb, OBS_DB_FILE, obsDbPath, PENDING_FILE } from "./obs_path.ts";
 
 let root = "", install = "", data = "", home = "";
 beforeEach(() => {
@@ -190,5 +190,100 @@ describe("migrateLegacyObsDb: round 2", () => {
     expect(r).toBe("failed");
     expect(lines.length).toBe(1);
     expect(lines[0]).toContain("cannot create the data root");
+  });
+});
+
+// Fix round 3 (#753): all-or-nothing aside, tmp copy, live lock, no marker over stranded files.
+describe("migrateLegacyObsDb: round 3", () => {
+  const env = () => ({ LUCID_RESOURCES: join(root, "resources"), LUCID_DATA_ROOT: data });
+  const lock = () => join(data, ".agent_obs.move.lock");
+
+  test("aside renames the DB, then the WAL rename throws: both restored, nothing hidden", () => {
+    plantLegacy();
+    writeFileSync(join(data, PENDING_FILE), "");
+    writeFileSync(join(data, OBS_DB_FILE), "interim-db");
+    writeFileSync(join(data, `${OBS_DB_FILE}.wal`), "interim-wal");
+    const fs = {
+      existsSync,
+      renameSync: (a: string, b: string) => { if (a === join(data, `${OBS_DB_FILE}.wal`)) throw new Error("wal locked"); renameSync(a, b); },
+    };
+    expect(migrateLegacyObsDb(env(), install, () => {}, fs)).toBe("kept-target");
+    expect(readFileSync(join(data, OBS_DB_FILE), "utf8")).toBe("interim-db");
+    expect(readFileSync(join(data, `${OBS_DB_FILE}.wal`), "utf8")).toBe("interim-wal");
+    expect(readdirSync(data).some((f) => f.includes("pre-move"))).toBe(false);
+    expect(readFileSync(join(install, OBS_DB_FILE), "utf8")).toBe("legacy-db");
+  });
+
+  test("crash mid-copy (tmp left, no dst): next launch removes the tmp and moves", () => {
+    plantLegacy();
+    writeFileSync(join(data, `${OBS_DB_FILE}.tmp-123-abc`), "legacy-d"); // truncated copy of a dead engine
+    expect(migrateLegacyObsDb(env(), install, () => {})).toBe("moved");
+    expect(readFileSync(join(data, OBS_DB_FILE), "utf8")).toBe("legacy-db");
+    expect(readFileSync(join(data, `${OBS_DB_FILE}.wal`), "utf8")).toBe("legacy-wal");
+    expect(readdirSync(data).some((f) => f.includes(".tmp-"))).toBe(false);
+  });
+
+  test("copyNoReplace publishes through a tmp: content intact, ticks, no tmp left; an existing dst is never replaced", () => {
+    plantLegacy();
+    const src = join(install, OBS_DB_FILE), dst = join(data, OBS_DB_FILE);
+    let ticks = 0;
+    copyNoReplace(src, dst, () => { ticks++; });
+    expect(readFileSync(dst, "utf8")).toBe("legacy-db");
+    expect(ticks).toBeGreaterThan(0);
+    writeFileSync(dst, "other");
+    expect(() => copyNoReplace(src, dst)).toThrow();
+    expect(readFileSync(dst, "utf8")).toBe("other");
+    expect(readdirSync(data).some((f) => f.includes(".tmp-"))).toBe(false);
+  });
+
+  test("a long copy refreshes its lock: a second engine started mid-copy is busy, not a takeover", () => {
+    plantLegacy();
+    const exdev = () => { const e = new Error("EXDEV") as NodeJS.ErrnoException; e.code = "EXDEV"; return e; };
+    const results: string[] = [];
+    const fs = {
+      existsSync,
+      renameSync: () => { throw exdev(); },
+      linkSync: () => { throw exdev(); },
+      unlinkSync: (p: string) => rmSync(p),
+      copyNoReplace: (a: string, b: string, tick?: () => void) => {
+        const old = new Date(Date.now() - 10 * 60_000);
+        utimesSync(lock(), old, old); // this copy has been running for ten minutes
+        tick?.();
+        results.push(migrateLegacyObsDb(env(), install, () => {}));
+        writeFileSync(b, readFileSync(a));
+      },
+    };
+    expect(migrateLegacyObsDb(env(), install, () => {}, fs)).toBe("moved");
+    expect(results.every((r) => r === "busy")).toBe(true);
+    expect(readFileSync(join(data, OBS_DB_FILE), "utf8")).toBe("legacy-db");
+    expect(existsSync(lock())).toBe(false);
+  }, 20_000);
+
+  test("a lock whose holder pid is dead is taken over at once even when fresh", () => {
+    plantLegacy();
+    const dead = Bun.spawnSync(["true"]).pid;
+    writeFileSync(lock(), `${dead}:tok`);
+    expect(migrateLegacyObsDb(env(), install, () => {})).toBe("moved");
+  });
+
+  test("a fresh lock held by a live pid stays busy", () => {
+    plantLegacy();
+    writeFileSync(lock(), `${process.ppid}:tok`);
+    expect(migrateLegacyObsDb(env(), install, () => {})).toBe("busy");
+    expect(readFileSync(lock(), "utf8")).toBe(`${process.ppid}:tok`);
+  }, 10_000);
+
+  test("rollback fails with legacy files stranded in the target: no pending marker", () => {
+    plantLegacy();
+    const fs = {
+      existsSync,
+      renameSync: (a: string, b: string) => {
+        if (a.endsWith(".wal")) throw new Error("wal locked");
+        if (a.startsWith(data)) throw new Error("rollback refused");
+        renameSync(a, b);
+      },
+    };
+    expect(migrateLegacyObsDb(env(), install, () => {}, fs)).toBe("failed");
+    expect(existsSync(join(data, PENDING_FILE))).toBe(false);
   });
 });
