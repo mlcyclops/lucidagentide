@@ -177,7 +177,7 @@ the budget cap before a run starts.*
 
 1. Press `⌘K` (macOS) or `Ctrl+K` (Windows/Linux) to open the palette, or press `/` (outside a text field) or click
    **Search LUCID** in the title bar. It fuzzy-searches views, settings, sessions,
-   models and commands; Enter opens the top match.
+   models, commands, Fleet agents and running plugin apps; Enter opens the top match.
 2. Jump to any panel, command, or setting — including surfaces your role doesn't
    foreground by default.
 3. To seed your context from elsewhere, run a **one-command import** of your
