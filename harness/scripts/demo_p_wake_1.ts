@@ -122,8 +122,9 @@ if (process.env.LUCID_WAKE_LIVE_LAUNCHD === "1" && process.platform === "darwin"
 
 if (process.env.LUCID_WAKE_LIVE_ENGINE === "1") {
   console.log(`\n[live] lucid job wake with LUCID stopped (isolated engine on ${process.env.LUCID_WAKE_PORT ?? "7888"}, fake agent)`);
-  const root = join(process.env.LUCID_WAKE_ROOT ?? tmpdir(), "p-wake-live");
-  rmSync(root, { recursive: true, force: true });
+  // A fresh private dir (mkdtemp, 0700) unless the caller names a root it owns; never a predictable shared /tmp path.
+  const root = process.env.LUCID_WAKE_ROOT ? join(process.env.LUCID_WAKE_ROOT, "p-wake-live") : mkdtempSync(join(tmpdir(), "p-wake-live-"));
+  if (process.env.LUCID_WAKE_ROOT) rmSync(root, { recursive: true, force: true });
   const home = join(root, "home"), data = join(root, "data"), ws = join(root, "ws");
   for (const d of [join(home, ".omp"), data, ws]) mkdirSync(d, { recursive: true });
   const shim = buildFakeOmp(join(root, "shim"), REPO);
