@@ -2989,21 +2989,20 @@ body.resizing .sidebar,body.resizing .inspector{transition:none}
 .pal-input input{flex:1;background:transparent;border:0;outline:none;color:var(--txt);font-size:15px;font-family:inherit}
 .pal-input input::placeholder{color:var(--txt-4)}
 .pal-list{max-height:min(380px,56vh);overflow:auto;padding:8px;scroll-behavior:smooth}
-.pal-item>svg{flex:none;width:17px;height:17px} /* a glyph cloned from a rail button keeps its 20px size attributes */
+.pal-item>svg{flex:none;width:17px;height:17px;color:var(--txt-3);transition:color var(--t-fast)} /* cloned rail glyphs keep their 20px size attributes */
 .pal-item{position:relative;display:flex;align-items:center;gap:11px;padding:10px 13px;border-radius:10px;cursor:pointer;color:var(--txt-2);
   transition:background var(--t-fast) var(--ease),color var(--t-fast) var(--ease)}
-.pal-item .ic{color:var(--txt-3);transition:color var(--t-fast)}
 .pal-item .t{flex:1;min-width:0;font-size:13.5px;color:var(--txt);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .pal-item .hint{flex:none;max-width:40%;font-size:11px;color:var(--txt-4);font-family:var(--mono);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;transition:color var(--t-fast)}
 .pal-item.sel{background:linear-gradient(90deg,var(--accent-dim),color-mix(in srgb,var(--accent-dim) 55%,transparent));
   color:var(--txt);box-shadow:0 1px 2px rgb(var(--sh-rgb) / .18)}
 .pal-item.sel::before{content:"";position:absolute;left:4px;top:50%;transform:translateY(-50%);
   width:3px;height:18px;border-radius:3px;background:var(--accent);box-shadow:0 0 8px var(--accent)}
-.pal-item.sel .ic{color:var(--accent-2)}
+.pal-item.sel>svg{color:var(--accent-2)}
 .pal-item.sel .hint{color:var(--accent-2)}
 .pal-empty{padding:18px;text-align:center;color:var(--txt-4);font-size:13px}
 .pal-foot{display:flex;gap:16px;padding:9px 17px;border-top:1px solid var(--line-soft);color:var(--txt-4);font-size:11px}
-.pal-foot span{display:inline-flex;align-items:center;gap:4px;white-space:nowrap}
+.pal-foot span{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
 
 /* ───────────────────────── config popover (model / mode / thinking) ───────────────────────── */
 /* P-VOICE.2 (ADR-0247): placePopover() sets an inline max-height when the card is taller than the room on

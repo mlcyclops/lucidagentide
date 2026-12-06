@@ -160,6 +160,7 @@ export function createPalette(getActions: () => Action[]) {
   let filtered: Action[] = [];
   let sel = 0;
   let open = false;
+  let back: HTMLElement | null = null; // focus returns here on close, so a hidden input never keeps the keyboard
 
   const render = () => {
     filtered = rankPalette(actions, input.value);
@@ -170,12 +171,18 @@ export function createPalette(getActions: () => Action[]) {
       : `<div class="pal-empty">Nothing matches \u201c${esc(input.value.trim())}\u201d</div>`;
   };
   const show = () => {
+    const f = document.activeElement;
+    back = f instanceof HTMLElement && f !== document.body && !node.contains(f) ? f : null;
     actions = getActions(); sel = 0; input.value = "";
     render(); open = true;
     scrim.classList.add("show"); node.classList.add("show");
     input.focus(); // synchronous, so the keys typed right after "/" land in the field
   };
-  const hide = () => { open = false; scrim.classList.remove("show"); node.classList.remove("show"); };
+  const hide = () => {
+    open = false; scrim.classList.remove("show"); node.classList.remove("show");
+    if (node.contains(document.activeElement)) { input.blur(); if (back?.isConnected) back.focus({ preventScroll: true }); }
+    back = null;
+  };
   const exec = (i: number) => { const a = filtered[i]; if (a) { hide(); a.run(); } };
 
   input.addEventListener("input", () => { sel = 0; list.scrollTop = 0; render(); }); // Enter always takes the best match
@@ -189,7 +196,7 @@ export function createPalette(getActions: () => Action[]) {
   });
   scrim.addEventListener("click", hide);
   node.addEventListener("keydown", (e) => {
-    if (e.key === "Escape") hide();
+    if (e.key === "Escape") { e.stopPropagation(); hide(); } // closes only the palette, not Settings under it
     else if (e.key === "ArrowDown") { e.preventDefault(); sel = Math.min(sel + 1, filtered.length - 1); render(); scrollSel(); }
     else if (e.key === "ArrowUp") { e.preventDefault(); sel = Math.max(sel - 1, 0); render(); scrollSel(); }
     else if (e.key === "Enter") { e.preventDefault(); exec(sel); }
@@ -200,7 +207,8 @@ export function createPalette(getActions: () => Action[]) {
   window.addEventListener("keydown", (e) => {
     const t = e.target;
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { e.preventDefault(); open ? hide() : show(); }
-    else if (e.key === "/" && !open && !e.ctrlKey && !e.metaKey && !e.altKey
+    else if (e.key === "Escape" && open) hide(); // focus was pulled out of the palette: Esc still closes it
+    else if (e.key === "/" && !open && !e.isComposing && !e.ctrlKey && !e.metaKey && !e.altKey
       && !(t instanceof HTMLElement && (t.isContentEditable || t.closest("input, textarea, select")))) { e.preventDefault(); show(); }
   });
   return { show, hide };

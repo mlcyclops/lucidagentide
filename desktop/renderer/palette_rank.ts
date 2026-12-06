@@ -23,14 +23,14 @@ export function rankPalette<T extends Rankable>(items: readonly T[], query: stri
   for (const item of items) {
     const alt = [item.hint, item.keywords].filter(Boolean).join("/");
     let score = scoreNode(item.title, alt, q);
-    if (score === null && words.length > 1) {
+    if (words.length > 1) {
       let weakest = Number.POSITIVE_INFINITY;
       for (const w of words) {
         const s = scoreNode(item.title, alt, w);
         if (s === null) { weakest = -1; break; }
         weakest = Math.min(weakest, s);
       }
-      if (weakest >= 0) score = weakest;
+      if (weakest >= 0 && weakest > (score ?? -1)) score = weakest; // the stronger of whole-query and per-word
     }
     if (score !== null) hits.push({ item, score });
   }

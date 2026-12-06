@@ -7865,7 +7865,8 @@ function openSettingsTo(target: string): void {
     card.scrollIntoView({ behavior: "smooth", block: "start" });
     card.classList.add("set-flash");
     setTimeout(() => card.classList.remove("set-flash"), 1600);
-    (card.querySelector(".set-coll-h, [data-set-jump], button") as HTMLElement | null)?.focus({ preventScroll: true });
+    // Not while search is open again: the user is typing a new query (P-SEARCH.1).
+    if (!document.querySelector(".palette.show")) (card.querySelector(".set-coll-h, [data-set-jump], button") as HTMLElement | null)?.focus({ preventScroll: true });
   }, 140);
 }
 function closeSettings(): void {
@@ -21385,7 +21386,8 @@ const palette = createPalette(() => {
     { id: "stage", title: state.immersive ? "Leave the immersive stage" : "Enter the immersive stage", icon: "spark", hint: "Esc exits", run: () => setImmersive(!state.immersive) },
   );
   const model = state.config.find((c) => c.id === "model");
-  if (model) for (const o of model.options) acts.push({ id: "m:" + o.value, title: `Model: ${o.name}`, icon: "spark", hint: o.value === model.currentValue ? "current" : "", run: () => applyConfig("model", o.value) });
+  // The picker's own gates (curatedModels: lockdown, gov, data sovereignty; unavailableReason: ITAR, Claude auth) apply here too.
+  if (model) for (const o of curatedModels(model)) if (!unavailableReason(o.value)) acts.push({ id: "m:" + o.value, title: `Model: ${o.name}`, icon: "spark", hint: o.value === model.currentValue ? "current" : "", run: () => applyConfig("model", o.value) });
   for (const c of state.commands) acts.push({ id: "cmd:" + c.name, title: `/${c.name}${c.hint ? " " + c.hint : ""}`, icon: "command", hint: (c.description ?? "omp").slice(0, 26), run: () => runCommand(c) });
   // P-IDE.2: bundled skills + /task proforma, then project (omp-native) skills.
   acts.push({ id: "task", title: "/task - delegate to subagents", icon: "bolt", hint: "proforma", run: () => insertTaskProforma() });
