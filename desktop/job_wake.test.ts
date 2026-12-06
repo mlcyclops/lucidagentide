@@ -212,3 +212,48 @@ describe("cloud templates call the same command", () => {
     });
   }
 });
+
+// Review round 1 additions (WakeReview 1, 5). Cases already pinned by job_wake_fix.test.ts and os_schedule.test.ts
+// (tick-first double fire, edited/re-armed/disarmed/policy drops, CLI waiting/uiAttached, managed junk values) are not repeated.
+describe("a claimed wake and the tick, review round 1", () => {
+  const AT_0300 = new Date(2026, 11, 7, 3, 0).getTime();
+  function rig(store: ScheduledJob[]) {
+    const prompts: string[] = [];
+    const audits: string[] = [];
+    const settled = Promise.withResolvers<void>();
+    const lane = { id: "lane-1", name: "lane-a", cwd: "/tmp", model: "m", status: "awaiting-input" as const, autoApprove: false };
+    const sched = new JobScheduler({
+      lanes: async () => [lane], laneBusy: () => false,
+      prompt: async (id) => { prompts.push(id); settled.resolve(); },
+      recover: async () => ({ ok: true, lane }), ledgerLookup: () => null, setAuto: () => {}, cancel: () => {},
+      audit: (e) => { audits.push(`${e.outcome}: ${e.note ?? ""}`); if (e.outcome === "cancelled") settled.resolve(); },
+      exists: () => true, now: () => AT_0300,
+      load: () => store.map((j) => ({ ...j })), save: (js) => { store.splice(0, store.length, ...js); },
+    });
+    return { sched, prompts, audits, settled: settled.promise };
+  }
+  test("wake first, then the tick in the same minute: the job fires once", async () => {
+    const store = [armed()];
+    const r = rig(store);
+    await r.sched.wake(store[0]!, AT_0300, AT_0300);
+    await r.sched.tick(AT_0300); // the claimed job is skipped by the tick
+    await r.settled;
+    await r.sched.tick(AT_0300); // after the run, lastFireAt makes it not due again
+    expect(r.prompts).toEqual(["lane-1"]);
+  });
+  const drops: [string, (s: ScheduledJob[]) => void, string][] = [
+    ["suspended while waiting", (s) => { s[0] = { ...s[0]!, suspended: "folder gone" }; }, "suspended"],
+    ["deleted while waiting", (s) => { s.splice(0, 1); }, "deleted"],
+  ];
+  for (const [name, change, note] of drops) {
+    test(`claimed wake, job ${name}: nothing runs and the drop is audited`, async () => {
+      const store = [armed()];
+      const r = rig(store);
+      await r.sched.wake(store[0]!, AT_0300, AT_0300);
+      change(store);
+      await r.settled;
+      expect(r.prompts).toEqual([]);
+      expect(r.audits.some((a) => a.startsWith("cancelled") && a.includes(note))).toBe(true);
+    });
+  }
+});
