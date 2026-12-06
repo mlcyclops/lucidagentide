@@ -5,9 +5,9 @@
 //
 // P-UPDATE.1 fix round 1 (ADR-0741), beside the tester's demo_p_update_1.mjs (left unchanged). With real input in
 // a QA instance it proves:
-//   1. with Ask Lucid docked right, docked bottom and floating, in a wide and a narrow window, the Ready card's
+//   1. with Ask Lucid closed, docked right, docked bottom and floating, in a wide and a narrow window, the Ready card's
 //      Install and Later buttons are the topmost element at their centers and the card covers none of Ask Lucid's
-//      controls, transcript chips included (it sits beside Ask Lucid; in a narrow window docked right or floating no
+//      controls (transcript chips included) nor the composer's #input, #send and tools (it sits beside Ask Lucid; in a narrow window with Ask Lucid open no
 //      spot is clear, so the card is held and the About rail button is flagged until there is room);
 //   2. a background Ready card leaves focus where it was (the composer); a manual one focuses its first choice;
 //      a repaint keeps focus on the same choice; Esc inside the card sends the last (Later) choice;
@@ -48,7 +48,15 @@ export async function verifyUpdateCardLayouts(page) {
       const hit = document.elementFromPoint(q.left + q.width / 2, q.top + q.height / 2);
       return card?.contains(hit) ? (n.getAttribute("aria-label") || n.textContent.trim() || n.className).slice(0, 30) : null;
     }).filter(Boolean);
-    return { hidesAsk, held: document.querySelector("#railAbout")?.hasAttribute("data-upd-held") ?? false, shown: !!card && !card.hidden && r.width > 0, covered, overlap, inside: r && r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight };
+    // The composer row: #input, #send and every composer tool; the card never sits over any of them.
+    const hidesComposer = [...document.querySelectorAll("#input, #send, #composerTools button")].filter((n) => n.getBoundingClientRect().width > 0).map((n) => {
+      const q = n.getBoundingClientRect();
+      const hit = document.elementFromPoint(q.left + q.width / 2, q.top + q.height / 2);
+      const r2 = card && !card.hidden ? card.getBoundingClientRect() : null;
+      const under = r2 && q.left < r2.right && r2.left < q.right && q.top < r2.bottom && r2.top < q.bottom;
+      return card?.contains(hit) || under ? n.id || (n.getAttribute("aria-label") || n.textContent.trim()).slice(0, 30) : null;
+    }).filter(Boolean);
+    return { hidesAsk, hidesComposer, held: document.querySelector("#railAbout")?.hasAttribute("data-upd-held") ?? false, heldName: document.querySelector("#railAbout")?.getAttribute("aria-label") ?? "", shown: !!card && !card.hidden && r.width > 0, covered, overlap, inside: r && r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight };
   });
 
   const panelOpen = () => page.evaluate(() => { const d = document.querySelector(".ald"); return !!d && d.getBoundingClientRect().width > 0; });
@@ -62,17 +70,25 @@ export async function verifyUpdateCardLayouts(page) {
     // 1. Ask Lucid in every dock mode
     for (const win of WINDOWS) {
       await page.setViewport({ width: win.width, height: win.height });
-      for (const mode of ["Dock right", "Dock bottom", "Float"]) {
-        await page.click(`.ald .ald-tool[aria-label="${mode}"]`);
+      for (const mode of ["Closed", "Dock right", "Dock bottom", "Float"]) {
+        if (mode === "Closed") {
+          if (await panelOpen()) await page.click("#tbAskLucid");
+        } else {
+          if (!(await panelOpen())) await page.click("#tbAskLucid");
+          await page.waitForFunction(() => document.querySelector(".ald")?.getBoundingClientRect().width > 0, { timeout: 5000 });
+          await page.click(`.ald .ald-tool[aria-label="${mode}"]`);
+        }
         await pause(450);
         await show(READY);
         await pause(400);
         const c = await probe();
         const where = `${win.name} ${mode}`;
+        assert(c.hidesComposer.length === 0, `${where}: the card covers composer controls: ${c.hidesComposer.join("; ")}`);
         assert(c.hidesAsk.length === 0, `${where}: the card covers Ask Lucid controls: ${c.hidesAsk.join("; ")}`);
-        if (win.name === "narrow" && mode !== "Dock bottom") {
-          // no spot clears Ask Lucid here: the card is held (About flagged) instead of drawn over it
+        if (win.name === "narrow" && mode !== "Closed") {
+          // no spot clears Ask Lucid and the composer here: the card is held (About flagged) instead of drawn over it
           assert(!c.shown && c.held, `${where}: want the card held with About flagged, got shown=${c.shown} held=${c.held}`);
+          assert(/update ready/i.test(c.heldName), `${where}: the held About button has no accessible name for the update ("${c.heldName}")`);
           results.push(`${where} (held)`);
           continue;
         }
@@ -84,6 +100,7 @@ export async function verifyUpdateCardLayouts(page) {
       }
     }
     await page.setViewport({ width: 1440, height: 900 });
+    if (!(await panelOpen())) await page.click("#tbAskLucid");
     if (startMode) await page.click(`.ald .ald-tool[aria-label="${startMode}"]`).catch(() => {});
     await show(null);
 
@@ -92,6 +109,8 @@ export async function verifyUpdateCardLayouts(page) {
     await show(READY);
     await pause(400);
     const bg = await page.evaluate(() => document.activeElement?.id);
+    const said = await page.evaluate(() => document.querySelector("[aria-live=polite]#updLive")?.textContent ?? "");
+    assert(said.includes(READY.version), `a background Ready card was not announced in a polite live region ("${said}")`);
     assert(bg === "__updFocusProbe", `a background Ready card moved focus to ${bg}`);
     await page.keyboard.press("Enter"); // the keystroke meant for the composer must not choose anything
     assert((await page.evaluate(() => window.__updChose.length)) === 0, "Enter in the composer chose an update option");
@@ -99,6 +118,17 @@ export async function verifyUpdateCardLayouts(page) {
     await pause(400);
     const manual = await page.evaluate(() => document.activeElement?.dataset.choice);
     assert(manual === "0", `a manual Ready card did not focus its first choice (${manual})`);
+    // a manual card held behind a dialog shows later while the person types: it must not take focus then
+    await show(null);
+    await page.evaluate(() => { const d = document.createElement("div"); d.id = "__updBlock"; d.className = "modal-ov"; document.body.append(d); document.querySelector("#__updFocusProbe").focus(); });
+    await show({ ...READY, manual: true });
+    await pause(300);
+    await page.evaluate(() => document.querySelector("#__updBlock").remove());
+    await pause(400);
+    const typing = await page.evaluate(() => ({ id: document.activeElement?.id, shown: !document.querySelector("#updateCard").hidden }));
+    assert(typing.shown && typing.id === "__updFocusProbe", `a held manual card took focus from typing when it showed (${typing.id}, shown=${typing.shown})`);
+    await show({ ...READY, manual: true });
+    await pause(400);
     await page.focus('#updateCard [data-choice="1"]');
     await show({ ...READY, manual: true, detail: "repaint" });
     await pause(400);

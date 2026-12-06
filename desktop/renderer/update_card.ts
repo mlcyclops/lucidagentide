@@ -23,8 +23,9 @@ export interface UpdateCardState {
 
 /** Blocking dialogs the card waits behind (the same set app.ts maybeSuggest waits for): it never covers their controls. */
 export const BLOCKING_OVERLAY = ".modal-ov, .coach-card, .palette.show, .goal-scrim";
-/** Ask Lucid (z 250) in any dock mode; the card moves clear of it, or is held, never under or over it. */
-const ASK_LUCID = ".ald, .ald-pill";
+/** Primary controls the card never covers: Ask Lucid (z 250) in any dock mode, the composer row (#input, #send)
+ *  with its tools, and the rail. The card moves clear of them all, or is held. */
+const AVOID = ".ald, .ald-pill, .composer-row, #composerTools, nav.rail";
 const EDGE = 18;
 
 const PHASES: readonly [UpdateCardPhase, string][] = [["download", "Download"], ["verify", "Verify"], ["ready", "Ready"]];
@@ -64,42 +65,55 @@ export function updateBridge(): UpdateBridge | undefined {
 type Box = { left: number; top: number; right: number; bottom: number };
 const overlaps = (a: Box, b: Box): boolean => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
 
-/** Mark the About rail button while the card is held for lack of room beside Ask Lucid. */
+/** Mark the About rail button (dot plus accessible name) while the card is held for lack of room. Only on change. */
 function heldFlag(on: boolean): void {
-  document.querySelector("#railAbout")?.toggleAttribute("data-upd-held", on);
+  const about = document.querySelector("#railAbout");
+  if (!about || about.hasAttribute("data-upd-held") === on) return;
+  about.toggleAttribute("data-upd-held", on);
+  if (on) about.setAttribute("aria-label", "About, update ready");
+  else about.removeAttribute("aria-label");
 }
 
-/** Hold the card while a blocking dialog is up, and park it at the first bottom corner spot clear of Ask Lucid:
- *  bottom right, left of Ask Lucid, above it, then bottom left; with no clear spot it is held too. Returns whether shown. */
-function place(card: HTMLElement): boolean {
-  heldFlag(false);
-  card.hidden = !!document.querySelector(BLOCKING_OVERLAY);
-  if (card.hidden) return false;
-  const asks = [...document.querySelectorAll<HTMLElement>(ASK_LUCID)].map((n) => n.getBoundingClientRect()).filter((r) => r.width > 0 && r.height > 0);
-  const w = card.offsetWidth, h = card.offsetHeight, vw = innerWidth, vh = innerHeight;
-  const spots: { right?: number; left?: number; bottom: number }[] = [{ right: EDGE, bottom: EDGE }];
-  for (const a of asks) {
-    spots.push({ right: vw - a.left + EDGE, bottom: EDGE }, { right: EDGE, bottom: vh - a.top + EDGE }, { right: vw - a.left + EDGE, bottom: vh - a.top + EDGE });
+/** Say a line to screen readers through one polite live region. */
+function announce(text: string): void {
+  let live = document.querySelector<HTMLElement>("#updLive");
+  if (!live) {
+    live = el(`<div id="updLive" aria-live="polite" style="position:fixed;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap"></div>`);
+    document.body.append(live);
   }
-  spots.push({ left: EDGE, bottom: EDGE });
-  const box = (p: (typeof spots)[number]): Box => {
-    const left = p.left ?? vw - p.right! - w, top = vh - p.bottom - h;
-    return { left, top, right: left + w, bottom: top + h };
-  };
-  const fits = (b: Box): boolean => b.left >= 0 && b.top >= 0 && b.right <= vw && b.bottom <= vh && !asks.some((a) => overlaps(a, b));
-  const spot = spots.find((p) => fits(box(p)));
-  // No spot clears Ask Lucid (docked right or floating in a narrow window): hold the card like a blocking dialog
-  // until Ask Lucid moves, closes or the window widens, and flag About in the rail so a held card is findable.
-  heldFlag(!spot);
-  card.hidden = !spot;
+  live.textContent = text;
+}
+
+/** Hold the card while a blocking dialog is up, else park it at the lowest spot, right side first, that clears
+ *  every AVOID rect: beside or above each one. With no clear spot it is held too. Returns whether shown. */
+function place(card: HTMLElement): boolean {
+  let spot: { right?: number; left?: number; bottom: number } | undefined;
+  if (!document.querySelector(BLOCKING_OVERLAY)) {
+    const avoid = [...document.querySelectorAll<HTMLElement>(AVOID)].map((n) => n.getBoundingClientRect()).filter((r) => r.width > 0 && r.height > 0);
+    const w = card.offsetWidth, h = card.offsetHeight, vw = innerWidth, vh = innerHeight;
+    const bottoms = [...new Set([EDGE, ...avoid.map((a) => vh - a.top + EDGE)])].sort((x, y) => x - y);
+    const sides = [EDGE, ...avoid.map((a) => vw - a.left + EDGE)].map((right) => ({ right }) as { right?: number; left?: number })
+      .concat([EDGE, ...avoid.map((a) => a.right + EDGE)].map((left) => ({ left })));
+    const fits = (p: { right?: number; left?: number; bottom: number }): boolean => {
+      const left = p.left ?? vw - p.right! - w, top = vh - p.bottom - h;
+      const b = { left, top, right: left + w, bottom: top + h };
+      return b.left >= 0 && b.top >= 0 && b.right <= vw && b.bottom <= vh && !avoid.some((a) => overlaps(a, b));
+    };
+    for (const bottom of bottoms) { spot = sides.map((x) => ({ ...x, bottom })).find(fits); if (spot) break; }
+  }
+  // No clear spot (Ask Lucid docked right or floating in a narrow window): hold the card like a blocking dialog
+  // until there is room, and flag About in the rail so a held card is findable.
+  heldFlag(!spot && !document.querySelector(BLOCKING_OVERLAY));
+  if (card.hidden !== !spot) card.hidden = !spot;
   if (!spot) return false;
-  card.style.right = spot.right === undefined ? "auto" : `${spot.right}px`;
-  card.style.left = spot.left === undefined ? "" : `${spot.left}px`;
-  card.style.bottom = `${spot.bottom}px`;
+  const css = { right: spot.right === undefined ? "auto" : `${spot.right}px`, left: spot.left === undefined ? "auto" : `${spot.left}px`, bottom: `${spot.bottom}px` };
+  for (const [k, v] of Object.entries(css)) if (card.style.getPropertyValue(k) !== v) card.style.setProperty(k, v);
   return true;
 }
 
-let follow: ReturnType<typeof setInterval> | undefined;
+const editable = (n: Element | null): boolean => !!n && (n.matches("input, textarea, select") || (n as HTMLElement).isContentEditable);
+
+let stop: (() => void) | undefined;
 
 /** Show, repaint or (null) hide the card. A repaint keeps focus on the same choice; a new card takes focus only
  *  when the person asked for the check, so a background Ready card never catches a keystroke meant elsewhere. */
@@ -107,12 +121,12 @@ export function renderUpdateCard(s: UpdateCardState | null): void {
   const old = document.querySelector<HTMLElement>("#updateCard");
   const had = old?.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.choice ?? "" : null;
   old?.remove();
-  clearInterval(follow);
+  stop?.();
   heldFlag(false);
   if (!s) return;
   const card = el(updateCardHtml(s));
   const choose = (i: number): void => {
-    clearInterval(follow);
+    stop?.();
     heldFlag(false);
     card.remove();
     updateBridge()?.updateChoice?.(i);
@@ -130,13 +144,26 @@ export function renderUpdateCard(s: UpdateCardState | null): void {
   });
   document.body.append(card);
   let focus = had !== null ? had : s.manual && s.choices.length ? "0" : null;
+  if (!old && !s.manual && s.phase === "ready") announce(`Update ${s.version} ready`);
+  let first = true;
   const tick = (): void => {
+    const now = first;
+    first = false;
     if (!place(card) || focus === null) return;
-    (card.querySelector<HTMLElement>(`[data-choice="${focus}"]`) ?? card.querySelector<HTMLElement>(".upd-choice"))?.focus();
+    // A held card that shows later never steals typing focus: the next Enter must not pick Install now.
+    if (now || !editable(document.activeElement) || card.contains(document.activeElement)) {
+      (card.querySelector<HTMLElement>(`[data-choice="${focus}"]`) ?? card.querySelector<HTMLElement>(".upd-choice"))?.focus();
+    }
     focus = null;
   };
   tick();
-  follow = setInterval(tick, 250); // dialogs open and close, Ask Lucid docks and floats: the card follows
+  // Dialogs open and close, Ask Lucid docks and floats, the window resizes: the card follows, at most once a frame.
+  let raf = 0;
+  const soon = (): void => { if (!raf) raf = requestAnimationFrame(() => { raf = 0; tick(); }); };
+  const mo = new MutationObserver((recs) => { if (recs.some((r) => !card.contains(r.target) && r.target !== card)) soon(); });
+  mo.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["class", "hidden", "style"] });
+  addEventListener("resize", soon);
+  stop = (): void => { mo.disconnect(); removeEventListener("resize", soon); cancelAnimationFrame(raf); stop = undefined; };
 }
 
 /** Listen for main's update states and notices ("You have the latest version"). */
