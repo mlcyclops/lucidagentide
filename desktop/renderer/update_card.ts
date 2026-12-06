@@ -90,8 +90,13 @@ function announce(text: string): void {
 function place(card: HTMLElement): boolean {
   let spot: { right?: number; left?: number; bottom: number } | undefined;
   if (!document.querySelector(BLOCKING_OVERLAY)) {
+    // A held card is display:none and measures 0x0, which would place it as if it were a point (D4: it showed over
+    // Send at the default spot, then jumped). Lay it out invisibly to measure; nothing paints before the end of this call.
+    const wasHidden = card.hidden;
+    if (wasHidden) { card.style.visibility = "hidden"; card.hidden = false; }
     const avoid = [...document.querySelectorAll<HTMLElement>(AVOID)].map((n) => n.getBoundingClientRect()).filter((r) => r.width > 0 && r.height > 0);
     const w = card.offsetWidth, h = card.offsetHeight, vw = innerWidth, vh = innerHeight;
+    if (wasHidden) { card.hidden = true; card.style.visibility = ""; }
     const bottoms = [...new Set([EDGE, ...avoid.map((a) => vh - a.top + EDGE)])].sort((x, y) => x - y);
     const sides = [EDGE, ...avoid.map((a) => vw - a.left + EDGE)].map((right) => ({ right }) as { right?: number; left?: number })
       .concat([EDGE, ...avoid.map((a) => a.right + EDGE)].map((left) => ({ left })));
