@@ -66,9 +66,11 @@ function lexists(p: string): boolean {
 const TMP_MARK = ".tmp-";
 const isCopyTmp = (f: string) => f.startsWith(OBS_DB_FILE) && f.includes(TMP_MARK);
 
+/** Make dst's directory entry durable. Windows has no directory fsync from Node: opening a directory may work, but
+ *  fsync on that handle fails with EPERM (CI, windows-latest), and NTFS journals the metadata itself. */
 function fsyncDir(dir: string): void {
-  let fd: number;
-  try { fd = openSync(dir, "r"); } catch (e) { if (process.platform === "win32") return; throw e; }
+  if (process.platform === "win32") return;
+  const fd = openSync(dir, "r");
   try { fsyncSync(fd); } finally { closeSync(fd); }
 }
 
