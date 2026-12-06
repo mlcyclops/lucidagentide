@@ -55,6 +55,7 @@ import { remoteLanes, type RemoteSpokeState } from "./remote_spokes_model.ts";
 import { agentsOn, BOARD_AGENTS_MAX, BOARD_LAYOUTS, BOARD_NAME_MAX, boardHasNeeds, boardLayoutOf, boardNameProblem, BOARDS_MAX, EVERYTHING, findBoard, liveForPrune, needsYou, nextBoardName, nextNeedingYou, type LiveAgent, type NextJump } from "./fleet_boards_view.ts";
 // P-FLEET.L18: named lane groups - pure model; this file owns only chips, dividers and storage.
 import { assignLane, createGroup, groupSections, laneCollapsed, loadGroups, pruneLanes, removeGroup, saveGroups, toggleCollapsed, type LaneGroups } from "./lane_groups.ts";
+import { genie, genieAllowed, type MachineLoad } from "./dock_genie.ts"; // P-FLEET.MIN1 (ADR-0741): the minimize animation
 import { clampToViewport, DOCK_MIN_H, DOCK_MIN_W, loadDockState, saveDockState, snapDecision, type DockShape, type DockState, type DockStorage } from "./share_dock.ts";
 import { isAutoPreviewPath } from "./preview_tabs.ts";
 import { fleetModelOptions, rememberedSpokeModel, rememberSpokeModel, spawnModelDefault } from "./spoke_prefs.ts"; // P-SCROLL.1: new lanes open on the last lane's model; colliding names show the route
@@ -201,6 +202,8 @@ let deps: FleetGridDeps | null = null;
 let dock: HTMLElement | null = null;
 let dockState: DockState | null = null;
 let pill: HTMLElement | null = null;
+/** P-FLEET.MIN1 (ADR-0741): the last CPU and memory the poll read; the genie skips itself while either is high. */
+let lastLoad: MachineLoad | null = null;
 let pollTimer: number | null = null;
 const runs = new Map<string, LaneRun>();
 /** P-FLEET.L9: card order + per-card size, persisted apart from the dock shape. A corrupt payload loads as
@@ -1017,22 +1020,41 @@ const onKey = (e: KeyboardEvent): void => {
   if (e.key === "Escape" && !e.defaultPrevented && dock && !dock.hidden && dock.contains(document.activeElement)) { e.preventDefault(); minimize(); }
 };
 
+/** P-FLEET.MIN1 (ADR-0741): animate the dock into or out of its pill? Not under OS reduced motion, and not while
+ *  the last poll saw CPU or memory high. */
+function genieOn(): boolean {
+  return genieAllowed(lastLoad, window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false);
+}
+
 function minimize(): void {
   if (!dock || !dockState) return;
   dockState.minimized = true; persist();
-  dock.hidden = true;
   if (!pill) {
     pill = el(`<button id="fleetDockPill" class="share-dock-pill" aria-label="Restore the fleet panel">${icon("bolt", 12)}<span class="fleet-pips" data-fleet-pips></span>${UP_ARROW}</button>`);
     pill.addEventListener("click", restore);
+    // the landing pop is one-shot: a status-bar repaint re-adopts the pill, which would replay a class left on it
+    pill.addEventListener("animationend", (e) => { if (e.animationName === "genie-land") pill?.classList.remove("genie-land"); });
   }
   mountPill();
   paintPill();
+  // P-FLEET.MIN1: the dock pours into the pill, then hides; the pill pops as it lands. Instant when the gate says no.
+  const target = pill;
+  const animate = genieOn();
+  genie(dock, target.getBoundingClientRect(), "out", animate, () => {
+    if (dock) dock.hidden = true;
+    if (!animate) return;
+    target.classList.remove("genie-land");
+    void target.offsetWidth; // restart the pop when minimize is pressed twice in a row
+    target.classList.add("genie-land");
+  });
 }
 function restore(): void {
   if (!dock || !dockState) return;
   dockState.minimized = false; persist();
+  const from = pill?.isConnected ? pill.getBoundingClientRect() : null; // before the pill leaves the status bar
   removePill();
   dock.hidden = false;
+  genie(dock, from, "in", genieOn()); // grows back out of where the pill was; a minimize still running turns around
 }
 function removePill(): void { pill?.remove(); pill = null; }
 /** The pill lives in the status bar, beside the share/join pills. `contains` first: re-appending an
@@ -1517,6 +1539,7 @@ async function refresh(): Promise<void> {
     if (run.seedAgain && run.card && !run.streaming && !run.seeding) { run.seedAgain = false; void backfill(run); } // P-FLEET.DOCK1: a read deferred past the card's own turn
   }
   paintRemoteSection();
+  lastLoad = st.resources;
   if (hr) paintHeadroom(hr, st.resources, st.lanes.length);
   paintEmpty();
   paintPill();

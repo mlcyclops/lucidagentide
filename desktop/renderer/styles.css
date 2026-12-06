@@ -6267,7 +6267,13 @@ td.row-act .btn-mini{padding:3px 8px;font-size:10.5px}
 /* ───────── P-SHARE.1 (ADR-0232): the floating Session Share DOCK (drag / resize / snap / minimize) ───────── */
 .share-dock{position:fixed;z-index:55;display:flex;flex-direction:column;min-width:296px;min-height:200px;
   background:var(--bg-1);border:1px solid var(--line);border-radius:12px;overflow:hidden;
-  box-shadow:0 18px 48px rgb(var(--sh-rgb) / .5),0 2px 0 rgb(var(--tint-rgb) / .02) inset;animation:fade .12s ease}
+  box-shadow:0 18px 48px rgb(var(--sh-rgb) / .5),0 2px 0 rgb(var(--tint-rgb) / .02) inset;animation:fade .12s ease;
+  -webkit-app-region:no-drag}
+/* P-FLEET.MIN1 (ADR-0741): a dock dragged to the top of the window sits over the titlebar, which is
+   -webkit-app-region:drag. The OS hit-tests drag regions before the page does, so every control of the dock that
+   overlapped the titlebar and did not opt out itself (Minimize, Close) only answered on its strip below the titlebar.
+   no-drag on the whole dock carves it out; its header still drags the DOCK through the pointer handlers. */
+.share-dock.genie-anim{pointer-events:none;will-change:transform,clip-path,opacity}
 .share-dock.snap-right{border-right-width:2px;border-right-color:var(--accent)}
 .share-dock.snap-left{border-left-width:2px;border-left-color:var(--accent)}
 .share-dock.dragging{opacity:.94;box-shadow:0 26px 60px rgb(var(--sh-rgb) / .6);cursor:grabbing;user-select:none}
@@ -6299,7 +6305,10 @@ td.row-act .btn-mini{padding:3px 8px;font-size:10.5px}
 .sd-live-dot{width:8px;height:8px;border-radius:50%;background:var(--txt-4);flex:none;transition:background .2s}
 .sd-live-dot.on{background:var(--green);box-shadow:0 0 7px var(--green);animation:sharePulse 1.8s ease-in-out infinite}
 .share-dock-btn{display:inline-flex;align-items:center;justify-content:center;width:26px;height:26px;flex:none;
-  border-radius:7px;color:var(--txt-3);background:transparent;cursor:pointer}
+  border-radius:7px;color:var(--txt-3);background:transparent;cursor:pointer;
+  /* P-FLEET.MIN1: above the corner resize handle (z 3), whose 15px square reached over the button's top-right
+     corner; the corner still resizes from the 8px band outside the button. */
+  position:relative;z-index:4}
 .share-dock-btn:hover{background:var(--bg-0);color:var(--txt)}
 .share-dock-btn .sd-up{transform:rotate(0)}
 /* participant dropdown (by email) under the count badge */
@@ -6346,9 +6355,12 @@ td.row-act .btn-mini{padding:3px 8px;font-size:10.5px}
 .share-dock-rz.sw{left:0;bottom:0;width:15px;height:15px;cursor:nesw-resize}
 /* minimized pill (P-REMOTE.11: lives INSIDE the status bar, to the right of the trivia ticker - not floating
    above it). Re-adopted after every renderStatus innerHTML swap, like the ticker, so no fade-flicker. */
-.share-dock-pill{flex:none;margin-left:8px;display:inline-flex;align-items:center;gap:6px;
+.share-dock-pill{flex:none;margin-left:8px;display:inline-flex;align-items:center;gap:6px;position:relative;
   height:22px;padding:0 10px;border-radius:20px;background:var(--bg-2);border:1px solid var(--line);color:var(--txt);
   font-size:11.5px;font-weight:700;cursor:pointer;transition:border-color var(--t-fast) var(--ease),background var(--t-fast) var(--ease)}
+/* P-FLEET.MIN1: the hit area runs past the pill's edges to most of the status bar's height, so the pill is easy to
+   hit; the 8px between pills keeps neighbors from overlapping. */
+.share-dock-pill::before{content:"";position:absolute;inset:-4px -3px}
 .share-dock-pill:hover{border-color:var(--accent);background:var(--bg-1)}
 .share-dock-pill.live{border-color:color-mix(in srgb,var(--green) 45%,var(--line))}
 .share-dock-pill .sd-up{color:var(--accent-2)}
@@ -6817,7 +6829,13 @@ td.row-act .btn-mini{padding:3px 8px;font-size:10.5px}
    blocked on me?" without reopening the panel. Each pip owns its own hover naming the lanes.
    The dot colors are taken from the SAME lane-<status> custom properties the cards use (--lane), so the
    two surfaces can never drift apart. */
-#fleetDockPill.attn{border-color:var(--red);position:relative}
+#fleetDockPill.attn{border-color:var(--red)}
+/* P-FLEET.MIN1 (ADR-0741): a bigger target than the share pills (it is the way back to every agent), and a pop
+   as the minimizing dock lands in it (only added when the dock animated; dock_genie.ts gates that). */
+#fleetDockPill{height:24px;padding:0 12px;gap:7px}
+#fleetDockPill.genie-land{animation:genie-land .4s cubic-bezier(.3,1.5,.5,1)}
+@keyframes genie-land{0%{transform:scale(.86);border-color:var(--accent)}55%{transform:scale(1.12)}100%{transform:scale(1)}}
+@media (prefers-reduced-motion:reduce){#fleetDockPill.genie-land{animation:none}}
 .fleet-pips{display:inline-flex;align-items:center;gap:6px;flex:none;white-space:nowrap}
 .fleet-pip{--lane:var(--txt-4);--lane-dim:color-mix(in srgb,var(--txt-4) 30%,transparent);display:inline-flex;align-items:center;gap:3px;flex:none;cursor:pointer}
 .fleet-pip i{width:7px;height:7px;border-radius:50%;flex:none;background:var(--lane);box-shadow:0 0 6px var(--lane-dim)}
