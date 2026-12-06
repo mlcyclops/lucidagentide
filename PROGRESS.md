@@ -6930,3 +6930,7 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped (2026-12-07):** a Dictate button with the live waveform on every lane card, the Agent Worlds panel and Ask Lucid; one shared session module (dictation_mic.ts) behind them and the main composer; Ctrl+D dictates into the focused bar; demo_p_promptbars_1.mjs dictates into every bar with a stub engine and a fake mic (ADR-0754).
 - **stubbed:** none.
 - **next:** let Talk's one-question mic use dictation_mic's waveform so every mic in LUCID looks the same.
+## P-UPDATE.1: periodic update check, in-app update card, forward-only progress
+- **shipped (2026-12-06):** the updater checks on launch, every 4 h, on resume and from Check for Updates (Help menu, About); Later snoozes 24 h or until next launch; a newer release replaces a pending older one; the native prompt is an in-app card (Download, Verify, Ready) with a bar that never moves back and an ETA gated on 5 s and 3 samples (ADR-0741 items 1 to 3).
+- **stubbed:** none; ADR-0741 item 4 (silent NSIS plus filesystem splash) left out, Windows-only and unprovable here.
+- **next:** a live Windows update between two local builds with sampled frames, then P-UPDATE.2.

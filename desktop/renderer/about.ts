@@ -50,7 +50,7 @@ export function techLeadLogo(): string {
 }
 
 /** Full inner HTML for the About panel. `version` is APP_VERSION (single source of truth). */
-export function aboutHtml(version: string): string {
+export function aboutHtml(version: string, canUpdate = false): string {
   const v = e(version);
   return `<div class="about-modal" role="dialog" aria-modal="true" aria-labelledby="aboutTitle">
     <button class="about-x" data-about-close aria-label="Close">
@@ -98,6 +98,10 @@ export function aboutHtml(version: string): string {
         <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M8 5.5v13l11-6.5z"/></svg>
         Take the tour
       </button>
+      ${canUpdate ? `<button class="btn-mini" data-about-update data-tip="Look for a newer LUCID release now">
+        <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12a8 8 0 1 1-2.3-5.6"/><path d="M20 4v5h-5"/></svg>
+        Check for updates
+      </button>` : ""}
       <button class="btn-mini" data-about-whatsnew data-tip="Review the latest release notes">
         <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.5l2.3 5.2 5.2 2.3-5.2 2.3L12 18.5l-2.3-5.2L4.5 11l5.2-2.3z"/></svg>
         What's new

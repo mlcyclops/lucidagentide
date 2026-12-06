@@ -29398,7 +29398,7 @@ Tests: `kgw_tour_model.test.ts` 20 pass.
 
 ## ADR-0741 -- P-UPDATE.1: the updater checks every few hours and shows its progress in an in-app card that only moves forward (2026-12-05, Proposed)
 
-**Status:** Proposed. For consideration; nothing here is built. Tracking issue: #752. Epic: #757 (ADR-0741 to ADR-0745).
+**Status:** Proposed; items 1 to 3 built in P-UPDATE.1 (2026-12-06): `desktop/update_schedule.ts`, `desktop/update_progress.ts`, `desktop/update_loop.ts`, the in-app card `desktop/renderer/update_card.ts`, Check for Updates in the Help menu and About. Item 4 (silent NSIS plus a splash from filesystem state) is not built: it runs only inside a Windows install and cannot be proven without one. Tracking issue: #752. Epic: #757 (ADR-0741 to ADR-0745).
 
 **Context.** Found 2026-12-05 on the owner's Windows machine: the installed app was `2.7.2-beta.6` after `v2.8.1` shipped, so the Sasquatch (ADR-0734), background roasting (ADR-0733) and the thirty state worlds (ADR-0738) looked missing from 2.8.1. The app launched 2026-12-04 08:04:39; `desktop/updater.ts` calls `autoUpdater.checkForUpdates()` once, in `initAutoUpdate`; at 08:04 the newest release was `v2.7.2-beta.7`, which downloaded into `%LOCALAPPDATA%\lucidagentide-desktop-updater\pending\` (its sha512 matches beta.7's `latest.yml`) and was never installed. `v2.8.1` was published at 08:32 and never seen. ADR-0246 named the same one-shot check on macOS.
 

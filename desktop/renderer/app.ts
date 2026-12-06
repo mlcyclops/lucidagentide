@@ -151,6 +151,11 @@ import { webrtcLoopbackSelfTest, webrtcRelaySelfTest, webrtcP2PModuleSelfTest } 
 // P-DOCS.2 (ADR-0681): shows the onboarding Connect a provider modal regardless of the configured-provider gate, so
 // demo_p_docs_2.mjs can prove its docs link on a QA engine that already has a provider. Cosmetic, never gates.
 (window as unknown as { __lucidShowProviderPrompt?: () => void }).__lucidShowProviderPrompt = () => showProviderPrompt();
+// P-UPDATE.1 (ADR-0741): the update card. Main's updater sends each state over IPC; demo_p_update_1.mjs calls the
+// same function through this hook on a QA engine.
+(window as unknown as { __lucidUpdateCard?: typeof renderUpdateCard }).__lucidUpdateCard = renderUpdateCard;
+import { initUpdateCard, renderUpdateCard, updateBridge } from "./update_card.ts";
+initUpdateCard((text) => showToast({ title: "Updates", desc: text, tone: "info", timeout: 6000 }));
 import { docsUrl, docsLinkHtml } from "./docs_links.ts"; // P-DOCS.2 (ADR-0681): docs.lucid-agents.com, single source
 // P-COLLAB.17 (ADR-0202): renderer-side direct-P2P share/join (RTCPeerConnection is renderer-only) - the "prefer
 // direct connection" toggle runs the share peer-to-peer over WebRTC, with the relay used only to signal + fall back.
@@ -17643,12 +17648,13 @@ function openFolderBrowser(opts: { title?: string; confirm?: string } = {}): Pro
 // Single instance; closes on the X / Close button, a backdrop click, or Escape.
 function openAbout(): void {
   if ($("#aboutModal")) return; // already open - don't stack
-  const ov = el(`<div id="aboutModal" class="modal-ov about-ov">${aboutHtml(APP_VERSION)}</div>`);
+  const ov = el(`<div id="aboutModal" class="modal-ov about-ov">${aboutHtml(APP_VERSION, !!updateBridge()?.checkForUpdates)}</div>`);
   const close = () => { ov.remove(); document.removeEventListener("keydown", onKey); };
   const onKey = (ev: KeyboardEvent) => { if (ev.key === "Escape") { ev.preventDefault(); close(); } };
   ov.addEventListener("click", (ev) => {
     const t = ev.target as HTMLElement;
     if (t.closest("[data-about-tour]")) { close(); startTour(state.userRole ?? "developer"); return; } // ADR-0089: replay
+    if (t.closest("[data-about-update]")) { close(); void updateBridge()?.checkForUpdates?.(); return; } // ADR-0741: manual check
     if (t.closest("[data-about-whatsnew]")) { close(); openWhatsNew(latestNotes(APP_VERSION), false); return; } // ADR-0686: read-only replay
     if (t === ov || t.closest("[data-about-close]")) close(); // backdrop or a close control
   });

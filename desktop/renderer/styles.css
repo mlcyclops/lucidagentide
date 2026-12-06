@@ -3165,6 +3165,22 @@ body.lucid-capturing #toasts{visibility:hidden}
 .toast.ok{--tone:var(--green);--tone-tint:var(--green-dim);--tone-h:var(--green-txt-2)}
 .toast.info{--tone:var(--cyan);--tone-tint:var(--cyan-dim);--tone-h:var(--cyan-txt)}
 .toast.warn{--tone:var(--amber);--tone-tint:var(--amber-dim);--tone-h:var(--amber-txt-2)}
+/* P-UPDATE.1 (ADR-0741): the in-app update card. The toast card's slab (.toast-card) in the info tone, bottom right,
+   so it never sits on the toast stack. Choices stack full width so the longest ADR-0574 label stays on one line. */
+.upd-card{--tone:var(--cyan);--tone-tint:var(--cyan-dim);--tone-h:var(--cyan-txt);position:fixed;right:18px;bottom:18px;z-index:305;
+  width:min(380px,calc(100vw - 36px));display:block;padding:14px 14px 16px;
+  background-color:var(--bg-1)} /* opaque: a dialog that asks to restart must read cleanly over any panel */
+.upd-title{font-size:13px;font-weight:700;color:var(--tone-h);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.upd-phases{list-style:none;margin:10px 0 0;padding:0;display:flex;gap:8px}
+.upd-phase{flex:1;min-width:0;text-align:center;font-size:11px;font-weight:600;color:var(--txt-3);padding:3px 6px;border-radius:6px;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.upd-phase.on{color:var(--tone-h);background:var(--tone-tint)}
+.upd-bar{margin-top:10px;height:6px;border-radius:3px;background:var(--bg-3);overflow:hidden}
+.upd-bar i{display:block;height:100%;background:var(--tone);border-radius:inherit;transition:width .3s var(--ease-out)}
+.upd-meta{display:flex;justify-content:space-between;gap:8px;margin-top:6px;font-size:11px;color:var(--txt-3);white-space:nowrap}
+.upd-detail{margin:10px 0 0;font-size:12px;line-height:1.5;color:var(--txt-2)}
+.upd-choices{display:flex;flex-direction:column;gap:8px;margin-top:12px}
+.upd-choice{display:block;text-align:center;padding:7px 12px;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 @keyframes toastIn{from{opacity:0;transform:translateY(-8px) scale(.965);filter:blur(7px)}to{opacity:1;transform:none;filter:none}}
 @keyframes toastInFade{from{opacity:0}to{opacity:1}}
 @keyframes toastDraw{to{stroke-dashoffset:0}}
