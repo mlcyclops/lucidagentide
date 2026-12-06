@@ -149,7 +149,7 @@ import { addAgents, createBoard, dropAgents, moveBoard, openBoards, parseAgentsB
 import { appendLaneLedger, isTimelineKind, laneSessionNames, listTimeline, readLaneLedger } from "./timeline.ts"; // P-FLEET.L5: lane-session ledger + the reviewable timeline; P-SCHED.1 reads it to recover a job's lane; P-SESS-SEARCH.1 tags spoke sessions
 import { JobScheduler, type LedgerHit } from "./job_scheduler.ts"; // P-SCHED.1 (ADR-0443): scheduled lane jobs
 import { createJob as createScheduledJob, jobTargetRepo, loadJobs, normalizeJobSpec, saveJobs, updateJob, nextFireAt } from "./scheduled_jobs.ts"; // P-SCHED.1 (aliased: creator_jobs.ts exports a createJob too, and the second import silently replaced the first at runtime)
-import { armJob, armSnapshot, wakeJob } from "./job_wake.ts"; // P-WAKE.1 (ADR-0483): external wake
+import { armJob, armSnapshot, CLI_CLIENT_HEADER, isUiHeartbeat, uiAttachedAt, wakeJob } from "./job_wake.ts"; // P-WAKE.1 (ADR-0483): external wake
 import { applyWakeTask, wakeTaskPlan, type Platform as OsPlatform, type WakeTaskAction } from "./os_schedule.ts"; // P-WAKE.1: one OS task per armed job
 import { jobAutoAllowed, managedFleetMaxLanes, managedJobsPolicy } from "./managed_config.ts"; // P-WAKE.1 (ADR-0483 item 6): jobs.* and fleet.maxLanes
 import type { ScheduledJob } from "./scheduled_jobs.ts";
@@ -1949,9 +1949,9 @@ function syncJobOsTask(job: ScheduledJob, action: WakeTaskAction): NonNullable<S
 }
 /** The job as the renderer sees it: never the wake nonce (it opens the wake route; only the OS task needs it). */
 function publicJob<J extends ScheduledJob>(j: J): J { return { ...j, wakeNonce: undefined }; }
-/** P-WAKE.1: set once a desktop window loads the app from this engine, so a `lucid job wake` that started the
- *  engine headless leaves it running instead of stopping it under the window. */
-let uiAttached = false;
+/** P-WAKE.1: when a desktop window last made an authenticated API call (isUiHeartbeat), so a `lucid job wake` that
+ *  started the engine headless leaves it running while a window is attached, and not after it closes. */
+let uiSeenAt = 0;
 /** ADR-0483 item 6: managed `jobs.lock` refuses every job change except disarming. */
 const JOBS_LOCKED = "your organization manages scheduled jobs (jobs.lock): they cannot be created, changed or deleted here";
 /** ADR-0483 item 6: why arming this job is refused by managed policy, or null. */
@@ -2938,6 +2938,7 @@ return Bun.serve({
       const channelAuthorized = channel !== null && channelAdmits(channel, url, (laneId) => fleet.owners().find((o) => o.id === laneId)?.sessionId ?? null);
       const authorized = apiAuthorized({ path: p, headerToken, queryToken: url.searchParams.get("t"), uiToken: TOKEN, agentToken: AGENT_TOKEN, queryRoutes: QUERY_TOKEN_ROUTES, agentRoutes: AGENT_ROUTES, controllerRoutes: CONTROLLER_ROUTES, controllerAuthorized: ctrlPairing !== null, channelAuthorized, channelRoutes: CHANNEL_AUTH_ROUTES });
       if (!authorized) return new Response("forbidden", { status: 403 });
+      if (isUiHeartbeat(p, tokenValid(headerToken, TOKEN), req.headers.get(CLI_CLIENT_HEADER))) uiSeenAt = Date.now();
     }
     try {
       if (p.startsWith("/api/controller/")) return await handleController(req, p, ctrlPairing, controllerDeps);
@@ -2964,7 +2965,6 @@ return Bun.serve({
       const ma = await handleMarketAuthRoutes(req, p, { uiToken: TOKEN }); if (ma) return ma; // P-MARKET.AUTH2 (ADR-0684)
       const sr = await handleSecretRoutes(req, p, { uiToken: TOKEN, srv, emit: (r) => backend.requestSecretDialog(r), destinations: { upsert: upsertVaultDestination } }); if (sr) return sr; // P-SECRET-INTAKE.1 (ADR-0476)
       if (p === "/app.js") {
-        uiAttached = true;
         const { js } = await bundleApp();
         return new Response(js, { headers: { "content-type": "text/javascript; charset=utf-8", "cache-control": "no-store" } });
       }
@@ -7019,7 +7019,7 @@ return Bun.serve({
         const jobs = loadJobs().map((j) => ({ ...j, nextFireAt: j.armed && !j.suspended ? nextFireAt(j, now) : null }));
         const upcoming = jobs.flatMap((j) => (j.armed && !j.suspended ? firesBetween(j.cron, new Date(now), new Date(now + 7 * 86_400_000), 64).map((d) => ({ at: d.getTime(), jobId: j.id, name: j.name, lane: j.target.name, repo: j.target.repo ?? j.target.cwd.split(/[\\/]/).filter(Boolean).pop() ?? "" })) : []))
           .sort((a, b) => a.at - b.at).slice(0, 200);
-        return json({ ok: true, data: { jobs: jobs.map(publicJob), running: jobScheduler.running(), upcoming, uiAttached } });
+        return json({ ok: true, data: { jobs: jobs.map(publicJob), running: jobScheduler.running(), upcoming, uiAttached: uiAttachedAt(uiSeenAt, now) } });
       }
       if (p === "/api/jobs" && req.method === "POST") {
         if (managedJobsPolicy().lock) return json({ ok: false, error: JOBS_LOCKED });
@@ -7076,6 +7076,7 @@ return Bun.serve({
       }
       if (p === "/api/jobs/run" && req.method === "POST") {
         const b = await readBody<{ id?: unknown }>(req);
+        if (managedJobsPolicy().lock) return json({ ok: false, error: JOBS_LOCKED });
         const job = loadJobs().find((j) => j.id === String(b.id ?? ""));
         if (!job) return json({ ok: false, error: "no such job" });
         if (jobScheduler.running().includes(job.id)) return json({ ok: false, error: "this job is running right now" });

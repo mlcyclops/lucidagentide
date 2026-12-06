@@ -87,3 +87,17 @@ export async function wakeJob(id: string, req: { nonce?: string; trigger?: strin
   await deps.fire(job!, v.fireAt, req.now);
   return v;
 }
+
+/** P-WAKE.1: a desktop window counts as attached this long after its last authenticated API call. The app polls
+ *  /api/jobs every 60 s, so two missed polls (a closed window) let a CLI-started engine stop again. */
+export const UI_ATTACH_TTL_MS = 120_000;
+/** The header `lucid job wake` sends, so its own token-bearing calls never count as a window. */
+export const CLI_CLIENT_HEADER = "x-lucid-client";
+/** Whether a request is the app's heartbeat: a valid UI token in the header (never `?t=`, never a bare asset like
+ *  /app.js, which loopback serves without a token) on an /api/ route, not sent by the wake CLI. */
+export function isUiHeartbeat(path: string, headerTokenValid: boolean, client: string | null): boolean {
+  return headerTokenValid && path.startsWith("/api/") && client !== "job-wake";
+}
+export function uiAttachedAt(seenAt: number, now: number): boolean {
+  return seenAt > 0 && now - seenAt <= UI_ATTACH_TTL_MS;
+}

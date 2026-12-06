@@ -82,15 +82,20 @@ export class JobScheduler {
     if (this.#woken.has(job.id) || this.#inFlight.has(job.id) || this.#firing.has(job.id)) return;
     this.#woken.add(job.id);
     const t = setTimeout(() => {
-      const current = this.#load().find((j) => j.id === job.id);
-      const why = this.deps.enabled?.() === false || this.deps.wakeAllowed?.() === false ? "managed policy turned external wake off"
-        : !current ? "the job was deleted"
-        : !current.armed || current.suspended ? "the job was disarmed or suspended"
-        : current.wakeNonce !== job.wakeNonce || !current.armedSnapshot || current.armedSnapshot !== armSnapshot(current) ? "the job changed after the wake was accepted"
-        : null;
-      if (why) this.deps.audit({ jobId: job.id, name: job.name, outcome: "cancelled", note: `wake dropped at fire time: ${why}` });
-      const go = why || !current ? Promise.resolve() : this.fire(current, fireAt, this.#now()).catch(() => { /* fire records its own errors */ });
-      void go.finally(() => { this.#woken.delete(job.id); });
+      // try/finally: a throw from load or audit must still release the claim, or the job counts as running forever.
+      let go: Promise<void> = Promise.resolve();
+      try {
+        const current = this.#load().find((j) => j.id === job.id);
+        const why = this.deps.enabled?.() === false || this.deps.wakeAllowed?.() === false ? "managed policy turned external wake off"
+          : !current ? "the job was deleted"
+          : !current.armed || current.suspended ? "the job was disarmed or suspended"
+          : current.wakeNonce !== job.wakeNonce || !current.armedSnapshot || current.armedSnapshot !== armSnapshot(current) ? "the job changed after the wake was accepted"
+          : null;
+        if (why) this.deps.audit({ jobId: job.id, name: job.name, outcome: "cancelled", note: `wake dropped at fire time: ${why}` });
+        else if (current) go = this.fire(current, fireAt, this.#now()).catch(() => { /* fire records its own errors */ });
+      } catch { /* load or audit threw: nothing runs */ } finally {
+        void go.finally(() => { this.#woken.delete(job.id); });
+      }
     }, Math.max(0, fireAt - now));
     if (typeof t.unref === "function") t.unref();
   }
@@ -102,6 +107,14 @@ export class JobScheduler {
       const jobs = this.#load();
       for (const job of jobs) {
         if (this.#inFlight.has(job.id) || this.#woken.has(job.id) || this.#firing.has(job.id)) continue;
+        // A store edit that bypassed the routes (which re-arm and re-snapshot) leaves the arm-time snapshot stale:
+        // the job is suspended, not run, until the user re-arms it.
+        if (job.armed && !job.suspended && job.armedSnapshot && job.armedSnapshot !== armSnapshot(job)) {
+          const note = "the job changed outside LUCID after it was armed; re-arm it to run it";
+          this.#patch(job.id, (j) => ({ ...j, armed: false, suspended: note }));
+          this.deps.audit({ jobId: job.id, name: job.name, outcome: "suspended", note });
+          continue;
+        }
         const v = dueVerdict(job, now);
         if (!v.due) {
           if ("skippedFireAt" in v) this.#patch(job.id, (j) => withRun(j, { startedAt: now, endedAt: now, outcome: "cancelled", note: `missed fire at ${new Date(v.skippedFireAt).toLocaleString()} skipped (policy: skip)` }, v.skippedFireAt));

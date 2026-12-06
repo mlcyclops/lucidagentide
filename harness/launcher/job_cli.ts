@@ -13,6 +13,7 @@
 // Exit codes: 0 woken (and, when this command started the engine, the run ended), 2 usage, 3 refused, 1 no engine.
 
 import { loadJobs } from "../../desktop/scheduled_jobs.ts";
+import { CLI_CLIENT_HEADER } from "../../desktop/job_wake.ts";
 
 type Env = Readonly<Record<string, string | undefined>>;
 
@@ -53,7 +54,8 @@ export async function runJobCli(argv: readonly string[], env: Env, deps: JobCliD
   const attached = await deps.attach(env);
   if (!attached) { out(JSON.stringify({ ok: false, error: "no engine: none running and starting one failed" })); return 1; }
   const base = `http://127.0.0.1:${attached.engine.port}`;
-  const headers = { "x-lucid-token": attached.engine.token, "content-type": "application/json" };
+  // The client header keeps these token-bearing calls from counting as an attached window (isUiHeartbeat).
+  const headers = { "x-lucid-token": attached.engine.token, "content-type": "application/json", [CLI_CLIENT_HEADER]: "job-wake" };
   let leave = false;
   try {
     const res = await f(`${base}/api/jobs/${encodeURIComponent(args.id)}/wake`, { method: "POST", headers, body: JSON.stringify({ trigger: args.trigger, nonce }) });

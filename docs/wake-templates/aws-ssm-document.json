@@ -7,7 +7,7 @@
       "name": "lucidJobWake",
       "inputs": {
         "runCommand": [
-          "sudo -u \"$LUCID_USER\" lucid job wake REPLACE_JOB_ID --trigger aws"
+          "sudo -H -u \"$LUCID_USER\" lucid job wake REPLACE_JOB_ID --trigger aws"
         ]
       }
     }

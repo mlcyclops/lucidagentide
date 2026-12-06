@@ -89,7 +89,11 @@ function wakeArgv(job: ScheduledJob, exe: string, exeArgs: string[], trigger: st
   if (!job.wakeNonce) throw new ScheduleRefusedError("the job has no wake nonce: arm it first");
   if (!ID_OK.test(job.id)) throw new ScheduleRefusedError(`job id ${JSON.stringify(job.id)} is not safe in a task name`);
   if (!exe.trim()) throw new ScheduleRefusedError("no lucid launcher path");
-  return [exe, ...exeArgs, "job", "wake", job.id, "--trigger", trigger];
+  const argv = [exe, ...exeArgs, "job", "wake", job.id, "--trigger", trigger];
+  // A newline ends a systemd directive or a crontab entry; no control character is legitimate in any argument.
+  const bad = argv.find((a) => /[\x00-\x1f]/.test(a));
+  if (bad !== undefined) throw new ScheduleRefusedError(`the wake command argument ${JSON.stringify(bad)} contains a control character`);
+  return argv;
 }
 
 function darwinPlan(job: ScheduledJob, argv: string[]): WakeTaskPlan {
@@ -243,12 +247,12 @@ export function cloudWakeTemplate(provider: CloudProvider, o: { jobId: string; e
     return JSON.stringify({
       schemaVersion: "2.2",
       description: `LUCID: wake scheduled job ${o.jobId}. Associate with a State Manager cron two minutes before the job's time.`,
-      mainSteps: [{ action: "aws:runShellScript", name: "lucidJobWake", inputs: { runCommand: [`sudo -u "$LUCID_USER" ${exe} ${cmd}`] } }],
+      mainSteps: [{ action: "aws:runShellScript", name: "lucidJobWake", inputs: { runCommand: [`sudo -H -u "$LUCID_USER" ${exe} ${cmd}`] } }],
     }, null, 2) + "\n";
   }
   return `#!/bin/sh\n# Google Cloud: deliver with an OS Config guest policy or a Pub/Sub pull subscriber on the VM, triggered by\n` +
     `# a Cloud Scheduler job two minutes before the job's time. Runs as the LUCID user.\n` +
-    `exec sudo -u "$LUCID_USER" ${exe} ${cmd}\n`;
+    `exec sudo -H -u "$LUCID_USER" ${exe} ${cmd}\n`;
 }
 
 // ── applying a plan (the one side-effecting part) ─────────────────────────────────────────────────
