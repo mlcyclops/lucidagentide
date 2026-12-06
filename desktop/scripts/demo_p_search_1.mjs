@@ -88,8 +88,10 @@ export async function verifySearch(page) {
       const ctl = [...document.querySelectorAll(".win-ctrls button")].filter((b) => b.getBoundingClientRect().width > 0);
       const name = document.querySelector("#modelName");
       return { vw: innerWidth, ctlRight: Math.max(0, ...ctl.map((b) => b.getBoundingClientRect().right)), ctl: ctl.length,
+        overflow: bar.scrollWidth - bar.clientWidth,
         nameCut: !!name && name.scrollWidth > name.clientWidth + 1, lastLevel: bar.classList.contains("tb-fold-name") };
     });
+    assert(f.overflow <= 1, `${where}: the titlebar overflows by ${f.overflow}px`);
     assert(f.ctl === 0 || f.ctlRight <= f.vw, `${where}: window controls run off screen (${f.ctlRight} > ${f.vw})`);
     assert(!f.nameCut || f.lastLevel, `${where}: the model name is cut before the optional chips and zoom folded`);
     return f;
@@ -120,9 +122,30 @@ export async function verifySearch(page) {
       await pause(150);
       entry.darkTheme = (await titles()).slice(0, 3);
       await page.keyboard.press("Enter");
-      // Settled: the Theme card is open and holds focus (openSettingsTo focuses its header after a beat).
-      await page.waitForFunction(() => !document.querySelector("#settings")?.hidden && document.querySelector('#setBody [data-sec="theme"]')?.classList.contains("open") && !!document.activeElement?.closest('#setBody [data-sec="theme"]'), { timeout: 4000 })
+
+      // D2: "/" pressed ~50 ms after Enter on a Settings result, while that result is still settling (it opens the card
+      // and used to move focus there in a deferred step), keeps every typed key in search.
+      await pause(50);
+      await page.keyboard.press("/");
+      await page.keyboard.type("sttngs thm", { delay: 25 });
+      await page.waitForFunction(() => !document.querySelector("#settings")?.hidden && document.querySelector('#setBody [data-sec="theme"]')?.classList.contains("open"), { timeout: 4000 })
         .catch(() => { throw new Error(`${where}: "dark theme" + Enter did not open Settings with the Theme card open (top: ${entry.darkTheme.join(" | ")})`); });
+      await pause(400);
+      const raced = await page.evaluate(() => { const i = document.querySelector(".palette.show input"); return { open: !!i, focused: !!i && document.activeElement === i, value: i?.value ?? "" }; });
+      assert(raced.open && raced.focused && raced.value === "sttngs thm", `${where}: "/" right after opening Settings lost the search field: ${JSON.stringify(raced)}`);
+      // Esc closes only search, never Settings under it.
+      await page.keyboard.press("Escape");
+      await page.waitForFunction(() => !document.querySelector(".palette.show"), { timeout: 2000 })
+        .catch(() => { throw new Error(`${where}: Esc did not close search over Settings`); });
+      assert(await page.evaluate(() => !document.querySelector("#settings")?.hidden), `${where}: Esc in search also closed Settings`);
+
+      // Edge: in the Settings search box "/" is a character.
+      await page.click("#setSearch");
+      await page.keyboard.press("/");
+      await pause(200);
+      const setSearch = await page.evaluate(() => ({ value: document.querySelector("#setSearch").value, open: !!document.querySelector(".palette.show") }));
+      assert(setSearch.value.endsWith("/") && !setSearch.open, `${where}: "/" in the Settings search gave "${setSearch.value}", search open ${setSearch.open}`);
+      await page.keyboard.press("Backspace");
 
       // 3. Fuzzy subsequences rank the intended item in the top 3.
       for (const [query, want] of [["sttngs thm", /^Settings: Theme$/], ["secrty", /Security/]]) {
@@ -137,10 +160,29 @@ export async function verifySearch(page) {
       const empty = await page.evaluate(() => document.querySelector(".palette.show .pal-empty")?.textContent.trim() ?? "");
       assert(/^Nothing matches ["\u201c]zzqxjvq["\u201d]$/.test(empty), `${where}: a query with no match shows "${empty}"`);
 
-      // 6. Esc closes; Ctrl+K toggles.
+      // 6. Esc closes; with no blur in between, "/" opens it again right away (focus went back where it was), types
+      // nothing anywhere, and after running an action (one that moves no focus) "/" still opens it; Ctrl+K toggles.
       await page.keyboard.press("Escape");
       await page.waitForFunction(() => !document.querySelector(".palette.show"), { timeout: 2000 })
         .catch(() => { throw new Error(`${where}: Esc did not close search`); });
+      const reopen = async (step) => {
+        const fields = await fieldValues();
+        await page.keyboard.press("/");
+        await page.waitForSelector(".palette.show", { visible: true, timeout: 2000 })
+          .catch(() => { throw new Error(`${where}: "/" ${step} did not open search again`); });
+        assert(await page.evaluate(() => document.activeElement === document.querySelector(".palette.show input")), `${where}: "/" ${step}: the search input is not focused`);
+        assert(await fieldValues() === fields, `${where}: "/" ${step} typed into a field`);
+      };
+      await reopen("right after Esc");
+      await page.keyboard.type("Refresh dashboards now", { delay: 15 });
+      await pause(150);
+      assert((await titles())[0] === "Refresh dashboards now", `${where}: "Refresh dashboards now" is not the top result: ${(await titles()).slice(0, 3).join(" | ")}`);
+      await page.keyboard.press("Enter");
+      await page.waitForFunction(() => !document.querySelector(".palette.show"), { timeout: 2000 });
+      await pause(200);
+      await reopen("after running an action");
+      await page.keyboard.press("Escape");
+      await page.waitForFunction(() => !document.querySelector(".palette.show"), { timeout: 2000 });
       for (const want of [true, false]) {
         await page.keyboard.down("Control"); await page.keyboard.press("k"); await page.keyboard.up("Control");
         await pause(150);
@@ -184,6 +226,28 @@ export async function verifySearch(page) {
       await page.keyboard.press("Enter");
       await page.waitForFunction((sid, t) => !!document.querySelector(`#sessList .sess.active[data-sid="${sid}"]`) && [...document.querySelectorAll("#thread .msg")].some((m) => m.textContent.includes(t)), { timeout: 6000 }, sess.sid, sess.title)
         .catch(() => { throw new Error(`${where}: Enter on session "${sess.title}" did not open it`); });
+
+      // Fleet agents join the list a round trip after search opens ("Agent: <name>"); Enter attaches the composer
+      // to that lane. With no attachable lane the list simply has none and search works as above.
+      await search("agent:");
+      await pause(1500);
+      const agents = (await titles()).filter((t) => t.startsWith("Agent: "));
+      entry.agents = agents.length;
+      if (agents.length) {
+        const name = agents[0].slice("Agent: ".length);
+        await page.click(".palette.show input", { count: 3 }); // select the query, then type the exact title
+        await page.keyboard.type(agents[0], { delay: 10 });
+        await pause(300);
+        assert((await titles())[0] === agents[0], `${where}: "${agents[0]}" is not the top result for its own title`);
+        await page.keyboard.press("Enter");
+        await page.waitForFunction((n) => document.querySelector(".composer-wrap")?.classList.contains("on-lane") && (document.querySelector(".composer-target-label")?.textContent ?? "").includes(n), { timeout: 6000 }, name)
+          .catch(() => { throw new Error(`${where}: Enter on "${agents[0]}" did not attach the composer to that lane`); });
+        await page.click(".composer-target-back");
+        await page.waitForFunction(() => !document.querySelector(".composer-wrap")?.classList.contains("on-lane"), { timeout: 4000 })
+          .catch(() => { throw new Error(`${where}: leaving lane "${name}" did not return the composer to the main chat`); });
+      } else {
+        await closePalette();
+      }
 
       // 5 and 9. The pill is on top and opens search; the titlebar and open search pass the spacing audit.
       await focusPage();
