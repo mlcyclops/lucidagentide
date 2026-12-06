@@ -24,8 +24,9 @@ export interface UpdateCardState {
 /** Blocking dialogs the card waits behind (the same set app.ts maybeSuggest waits for): it never covers their controls. */
 export const BLOCKING_OVERLAY = ".modal-ov, .coach-card, .palette.show, .goal-scrim";
 /** Primary controls the card never covers: Ask Lucid (z 250) in any dock mode, the composer row (#input, #send)
- *  with its tools, and the rail. The card moves clear of them all, or is held. */
-const AVOID = ".ald, .ald-pill, .composer-row, #composerTools, nav.rail";
+ *  with its tools, the rail, and the chat's scroll-down buttons while they show. The card moves clear of them
+ *  all, or is held. */
+const AVOID = ".ald, .ald-pill, .composer-row, #composerTools, nav.rail, .jump-down.show";
 const EDGE = 18;
 
 const PHASES: readonly [UpdateCardPhase, string][] = [["download", "Download"], ["verify", "Verify"], ["ready", "Ready"]];
