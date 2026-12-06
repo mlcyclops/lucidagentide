@@ -73,7 +73,7 @@ export function attachHub(d: HubDiscovery, opts: { cols: number; rows: number; o
   };
   ws.onclose = () => {
     clearInterval(keepalive);
-    if (!isOpen) opened.reject(new Error("the hub refused the attach"));
+    if (!isOpen) opened.reject(new Error("the Herd server refused the attach"));
     closed.resolve(reason);
   };
   return opened.promise;

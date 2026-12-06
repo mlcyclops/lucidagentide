@@ -60,7 +60,7 @@ export const HERD_HELP =
   "  list, show, delete, export and import work on the files, server or no server; presets are read-only\n" +
   `lucid herd ${HERD_PANE_USAGE}\n` +
   "lucid herd --default-keys                 print the default hub-keys.json (prefix ctrl+b, then one key)\n" +
-  "Herd is an optional free add-on (Plugins, Free, Herd); the classic `lucid hub` is unchanged.\n";
+  "Herd is an optional free add-on (Plugins, Free, Herd); the terminal view (`lucid hub`) is unchanged.\n";
 
 const fail = (body: Record<string, unknown>): number => {
   process.stderr.write(JSON.stringify(body) + "\n");

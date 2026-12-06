@@ -29398,12 +29398,12 @@ Tests: `kgw_tour_model.test.ts` 20 pass.
 
 ## ADR-0749: P-HUBNAME.1, one meaning for "hub" in what users read (2026-12-06)
 
-**Context.** Issue #610: "hub" named four things. (1) `lucid hub`, the P-TUI pane multiplexer in a terminal; (2) the Remote Spokes hub, the engine that holds certificates for agents on other machines; (3) Herd, the add-on that keeps a terminal session alive as a server; (4) the Fleet Orbit center and its "Hubs" / "Other hubs" picker. The #610 owner comment asked that concept 4 say "machines". ADR-0410 settles what concept 4 is: each session on THIS engine is its own hub, and its lanes stay with the session that started them (`hubSessionId`). Every row in that picker is a session on the local engine, never another machine, so "machines" would mislabel it.
+**Context.** Issue #610: "hub" named four things. (1) `lucid hub`, the P-TUI pane multiplexer in a terminal; (2) Herd, the add-on that keeps a terminal session alive as a server; (3) the Remote Spokes hub, the engine that holds certificates for agents on other machines; (4) the Fleet Orbit center and its "Hubs" / "Other hubs" picker. The #610 owner comment asked that concept 4 say "machines". ADR-0410 settles what concept 4 is: each session on THIS engine is its own hub, and its lanes stay with the session that started them (`hubSessionId`). Every row in that picker is a session on the local engine, never another machine, so "machines" would mislabel it.
 
 **Decision.** Display names only:
 - Concept 1: "terminal view" (`lucid hub --help`, `lucid --help`, Orbit and grid buttons, toasts, docs/TUI.md). The command stays `lucid hub`; no new primary command.
-- Concept 2: keeps "hub" (Remote Spokes row, admin panel, certificates). This is the only remaining user-facing "hub" for LUCID's own concepts.
-- Concept 3: stays "Herd". "Machines" is reserved for real other machines (Herd machine verbs, Remote Spokes).
+- Concept 2: stays "Herd"; its own server is "this Herd server" in its messages, Read only page and help. "Machines" is reserved for real other machines (Herd machine verbs, Remote Spokes).
+- Concept 3: keeps "hub" (Remote Spokes row, admin panel, certificates, and Herd messages that name the Remote Spokes hub). After this change it is the only user-facing "hub" left for LUCID's own concepts, apart from the `lucid hub` command word and the `hub-keys.json` file name. The Orbit "Main sessions" count no longer includes it.
 - Concept 4: "Main sessions" (Orbit picker and panel), "Other Main sessions" (spoke switcher section), "Main and agents" (Orbit subtitle and tips). This deliberately corrects the #610 wording "machines" on the ADR-0410 evidence above; the sidebar already owns plain "Sessions".
 - Unrelated "Hub" names (Lucid Meeting Hub, Provider Hub, knowledge-graph hub nodes) are other products/terms and stay.
 

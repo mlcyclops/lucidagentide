@@ -85,7 +85,7 @@ export function machinesPath(data: string, instance: string): string {
 /** A machine name, or HubOpError("bad_name"). `local` is the server's own engine, never added. */
 export function machineName(raw: string | undefined): string {
   if (raw === undefined || !MACHINE_NAME_RE.test(raw)) throw new HubOpError("bad_name", "a machine name is 1-32 lowercase letters, digits, - or _, starting with a letter or digit");
-  if (raw === DEFAULT_MACHINE) throw new HubOpError("bad_name", `"${DEFAULT_MACHINE}" is this hub's own engine`);
+  if (raw === DEFAULT_MACHINE) throw new HubOpError("bad_name", `"${DEFAULT_MACHINE}" is this Herd server's own engine`);
   return raw;
 }
 
@@ -129,15 +129,15 @@ export function addMachine(list: readonly MachineSpec[], name: string, discovery
   const n = machineName(name);
   if (n === SPOKES_MACHINE) throw new HubOpError("usage", "`machine add spokes` (no flags) lists the Remote Spokes hub's spokes; name an engine on this box anything else");
   if (!isAbsolute(discoveryDir)) throw new HubOpError("usage", "machine add <name> --dir <absolute path of that engine's discovery folder>");
-  if (list.some((m) => m.name === n)) throw new HubOpError("exists", `machine "${n}" is already in this hub`);
-  if (list.length >= MAX_MACHINES) throw new HubOpError("refused", `a hub holds at most ${MAX_MACHINES} machines`);
+  if (list.some((m) => m.name === n)) throw new HubOpError("exists", `machine "${n}" is already in this Herd server`);
+  if (list.length >= MAX_MACHINES) throw new HubOpError("refused", `a Herd server holds at most ${MAX_MACHINES} machines`);
   return [...list, { name: n, kind: "local", discoveryDir }];
 }
 
 /** ADR-0549: the list with the `spokes` machine, or a refusal naming why. */
 export function addSpokes(list: readonly MachineSpec[]): MachineSpec[] {
-  if (list.some((m) => m.name === SPOKES_MACHINE)) throw new HubOpError("exists", `machine "${SPOKES_MACHINE}" is already in this hub`);
-  if (list.length >= MAX_MACHINES) throw new HubOpError("refused", `a hub holds at most ${MAX_MACHINES} machines`);
+  if (list.some((m) => m.name === SPOKES_MACHINE)) throw new HubOpError("exists", `machine "${SPOKES_MACHINE}" is already in this Herd server`);
+  if (list.length >= MAX_MACHINES) throw new HubOpError("refused", `a Herd server holds at most ${MAX_MACHINES} machines`);
   return [...list, { name: SPOKES_MACHINE, kind: "spokes" }];
 }
 
@@ -186,7 +186,7 @@ export function routeAgentArgv(argv: readonly string[], machines: readonly strin
   if (op.op === "agent.spawn") return { machine: named ?? DEFAULT_MACHINE, op };
   if (!("lane" in op) || op.lane === undefined) return null;
   const { machine, lane } = splitLaneRef(op.lane, machines);
-  if (op.op === "agent.priority" && machine !== DEFAULT_MACHINE) throw new HubOpError("usage", "priority is display order in this hub's agents panel and applies to this machine's lanes only");
+  if (op.op === "agent.priority" && machine !== DEFAULT_MACHINE) throw new HubOpError("usage", "priority is display order in this Herd server's agents panel and applies to this machine's lanes only");
   return { machine, op: { ...op, lane } };
 }
 
@@ -613,7 +613,7 @@ export class MachineSet {
       spaces: new Spaces(),
       engine: { base: `http://127.0.0.1:${e.port}`, token: e.token, port: e.port, version: e.version, flavor: e.flavor },
       isDeck: () => false,
-      paneText: () => { throw new HubOpError("usage", "panes belong to this hub, not to a machine"); },
+      paneText: () => { throw new HubOpError("usage", "panes belong to this Herd server, not to a machine"); },
       refresh: async () => {},
       changed: () => {},
       setAgentPriority: () => { throw new HubOpError("usage", "priority applies to this machine's lanes only"); },

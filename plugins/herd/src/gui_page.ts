@@ -25,9 +25,9 @@ export const MIRROR_HTML = `<!doctype html>
 <b class="title">Herd</b>
 <span class="chip inst" id="inst"></span>
 <span class="counts" id="counts" role="status" aria-live="polite"></span>
-<span class="chip ro" title="This view cannot approve, prompt or change the hub">Read only</span>
+<span class="chip ro" title="This view cannot approve, prompt or change the Herd server">Read only</span>
 </header>
-<nav class="tabs" id="tabs" role="tablist" aria-label="Hub tabs"></nav>
+<nav class="tabs" id="tabs" role="tablist" aria-label="Herd tabs"></nav>
 <main class="stage" id="stage"></main>
 <footer class="foot">To act on an agent, run <code>lucid herd</code> in a terminal.</footer>
 </body>
@@ -172,17 +172,17 @@ export const MIRROR_JS = `"use strict";
     tabs.textContent = "";
     stage.textContent = "";
     if (!state) { stage.appendChild(el("p", "empty", "Connecting to Herd.")); return; }
-    if (!state.up) { stage.appendChild(el("p", "empty", "The Herd hub named " + state.instance + " is not running. Start it in a terminal with lucid herd.")); return; }
+    if (!state.up) { stage.appendChild(el("p", "empty", "The Herd server named " + state.instance + " is not running. Start it in a terminal with lucid herd.")); return; }
     var list = [];
     state.spaces.forEach(function (s) { s.tabs.forEach(function (t) { list.push({ space: s, tab: t }); }); });
-    if (!list.length) { stage.appendChild(el("p", "empty", "This hub has no saved layout yet.")); return; }
+    if (!list.length) { stage.appendChild(el("p", "empty", "This Herd server has no saved layout yet.")); return; }
     var multi = state.spaces.length > 1;
     var current = list.find(function (x) { return x.tab.id === picked; }) || list.find(function (x) { return x.tab.id === state.focusedTab; }) || list[0];
     list.forEach(function (x) {
       var text = (multi ? x.space.name + " / " : "") + x.tab.name;
       var b = el("button", "tab" + (x.tab.id === state.focusedTab ? " hub-focus" : ""));
       b.type = "button";
-      b.title = text + (x.tab.id === state.focusedTab ? " (on screen in the hub)" : "");
+      b.title = text + (x.tab.id === state.focusedTab ? " (on screen in Herd)" : "");
       b.setAttribute("role", "tab");
       b.setAttribute("aria-selected", x === current ? "true" : "false");
       b.appendChild(el("span", "label", text));

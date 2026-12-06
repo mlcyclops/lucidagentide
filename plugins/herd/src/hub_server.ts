@@ -170,7 +170,7 @@ export function startHubServer(opts: { data: string; classic: string | null; nam
     prioritiesPath: paths.priorities,
     server: { name, clients: () => clients.size },
     detach: () => { if (typing) bye(typing, "detached"); },
-    notice: restored ? `layout file did not parse: restored ${restored}` : seed ? "started from the classic hub's layout (read only)" : keysProblem === undefined ? undefined : `hub-keys.json: ${keysProblem}`,
+    notice: restored ? `layout file did not parse: restored ${restored}` : seed ? "started from the terminal view's layout (read only)" : keysProblem === undefined ? undefined : `hub-keys.json: ${keysProblem}`,
     attention: (laneId) => attention.attention(laneId), // P-HERD.5: rail order, hues, ◎ badges
     onFleet: (lanes) => {
       // ADR-0490 item 5: a pane whose lane came back under a new id follows it by name. A spoke pane

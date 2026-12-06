@@ -418,7 +418,8 @@ function paintHubsPanel(): void {
   if (!box) return;
   // P-IDE-SPOKES.1 (ADR-0506): the add-on's remote hub is listed first, with its spokes as pips.
   const remote = remoteHubSectionHtml();
-  const head = `<div class="orbit-panel-h">${icon("share", 14)}<b>Main sessions</b><span>${hubList.length + (remote ? 1 : 0)}</span><button class="orbit-ghost-x" data-orbit-panel-close>${icon("close", 12)}</button></div>`;
+  // The count is Main sessions only; the Remote Spokes hub section above the rows is not one.
+  const head = `<div class="orbit-panel-h">${icon("share", 14)}<b>Main sessions</b><span>${hubList.length}</span><button class="orbit-ghost-x" data-orbit-panel-close>${icon("close", 12)}</button></div>`;
   const note = hubList.length < 2
     ? `<div class="orbit-ghosts-empty">Every running local agent belongs to this Main session. A new session starts empty; agents started there stay with it and show up here.</div>`
     : "";
@@ -834,7 +835,7 @@ function buildView(): HTMLElement {
       <button class="btn-mini orbit-btn orbit-goal-btn" data-orbit-goal></button>
       <button class="btn-mini orbit-btn" data-orbit-spawn data-tip="New agent|Create it right here: name, folder (real OS browser) and model, or paste a repo URL to clone it first.">${icon("plus", 13)} Agent</button>
       <button class="btn-mini orbit-btn" data-orbit-mode data-tip="Motion vs Lite|Lite is the SAME Main and agents as a still page: no motion, no blur - for machines without GPU compositing. Auto-picked (reduced-motion, software renderer, low memory, or a measured frame rate under 30); your click here overrules the probe both ways."></button>
-      <button class="btn-mini orbit-btn" data-orbit-hubterm data-tip="Open in terminal view|Opens the terminal view in a new terminal window: your agents as panes (Fleet, Security, Sessions, Audit, Usage and a live agent), linked to this app. You can also type lucid hub in any terminal.">${icon("terminal", 13)} Terminal view</button>
+      <button class="btn-mini orbit-btn" data-orbit-hubterm data-tip="Open the terminal view|Opens the terminal view in a new terminal window: your agents as panes (Fleet, Security, Sessions, Audit, Usage and a live agent), linked to this app. You can also type lucid hub in any terminal.">${icon("terminal", 13)} Terminal view</button>
       <button class="btn-mini orbit-btn" data-ask-lucid data-tip="Ask Lucid (Ctrl+Shift+L)|Ask about anything on this map. He can read what is on your screen, every agent and the orbit goal, and he opens on top of this view.">${icon("spark", 13)} Ask Lucid</button>
       <button class="btn-mini orbit-btn" data-orbit-viz data-tip="Visualize|This same Main and its agents in 2D or 3D, with their subagents and estimated tokens flowing between them. Close it to come back to this map.">${icon("visualize", 13)} Visualize</button>
       <button class="btn-mini orbit-btn" data-orbit-grid data-tip="Grid view|The classic fleet dashboard: streaming mini agent windows with their own composers, queues and transcripts.">${icon("layout", 13)} Grid</button>
