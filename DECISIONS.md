@@ -29417,9 +29417,9 @@ The owner also reports the update progress bar is slow and jumps to the end, the
 
 **Consequences if accepted.** An app left open sees every release within hours. The user never sees the NSIS window or a bar that moves backward. The reinstall stays as slow as today until ADR-0744; this increment makes it honest, not fast. Proof would be `desktop/update_progress.test.ts` (monotonic under a rate collapse and a phase restart, ETA gating, rounding), a periodic check proven against a local generic feed serving a higher version while the app runs, `desktop/scripts/demo_p_update_1.mjs` driving the card in wide and narrow windows (`elementFromPoint`, `auditBoxes`, ADR-0632 and ADR-0633), and a live Windows update between two local builds whose sampled frames show the bar never decreasing.
 
-## ADR-0742 -- P-UPDATE.2: nothing the app writes lives in the install folder (2026-12-05, Proposed)
+## ADR-0742 -- P-UPDATE.2: nothing the app writes lives in the install folder (2026-12-05, Accepted)
 
-**Status:** Proposed. For consideration; nothing here is built. Tracking issue: #753. Prerequisite for ADR-0744.
+**Status:** Accepted -- BUILT. Tracking issue: #753. Prerequisite for ADR-0744.
 
 **Context.** `harness/omp/security_extension.ts` sets `DB_PATH = join(HERE, "..", "..", "agent_obs.duckdb")`, which in a packaged install resolves to `resources/repo/agent_obs.duckdb`. Found there on 2026-12-05 with its `.wal` and `.mirror.json`. Every NSIS update deletes the install folder, so this database is wiped on every update; with side-by-side versions (ADR-0744) it would fork into one database per version. It also rules out a read-only install root.
 
@@ -29430,6 +29430,12 @@ The owner also reports the update progress bar is slow and jumps to the end, the
 4. The packaged smoke (`desktop/build/pf-boot-smoke.ts`) hashes the install folder before and after a boot plus one gated tool call, and fails on any change.
 
 **Consequences if accepted.** Telemetry and gate history survive updates, and the install folder becomes something an updater may replace or switch without losing data. Proof would be unit tests for the path (packaged and source) and the one-time move (target absent, target present), the packaged smoke failing against the old build and passing against the new one, and the fail-closed gate test (sidecar killed mid-run) unchanged.
+
+**What shipped.** `harness/memory/obs_path.ts` resolves the DB for the gate and the Memory panel reader. A packaged run whose `LUCID_DATA_ROOT` is missing or relative falls back to `~/.omp` with a stderr notice, never the install folder. The one-time move runs in the engine at startup (`desktop/dev.ts`, before any omp child is spawned) under an exclusive lock file in the data root, so gate children never race it; it moves by hard link plus unlink, so an entry already at the target (a dangling symlink included) is never replaced, and a `failed` result goes to stderr. The scanner sidecar runs with `PYTHONDONTWRITEBYTECODE=1`, so no `__pycache__` lands beside `server.py`. Item 4 is proven on a simulated packaged layout (`harness/omp/install_folder_untouched.test.ts`); extending `desktop/build/pf-boot-smoke.ts` is still open.
+
+**Contained runs.** An AppContainer/MXC agent's only read-write grant is `~/.omp` (`sandbox_exec.ts`), and userData is not under it, so a contained gate child cannot open the data-root DB. The open is best-effort and the gate stays fail-closed, but gate history is not persisted for contained runs. That was already true before (the install folder is read-execute for them); widening the grant would need its own ADR.
+
+**Accepted risk.** The audit DB now lives in the user-writable data root. For an admin Program Files install that is one step down from before, when a non-admin could not write it. Gate audit rows were never an integrity control: the block decision does not read the DB.
 
 ## ADR-0743 -- P-UPDATE.3: measure an updater that switches versions instead of reinstalling (spike: Velopack, a native/ crate, today's NSIS) (2026-12-05, Proposed)
 

@@ -23,7 +23,7 @@ import { sharedScanner } from "./shared_scanner.ts";
 import { scanAndDecide, type GatePolicy } from "../security/gate.ts";
 import { buildNotification, summarizeNotification } from "../security/notification.ts";
 import { writeHarnessMirror } from "../memory/obs_mirror.ts"; // fs-only (no DuckDB addon), safe to load statically
-import { moveLegacyObsDb, obsDbPath } from "../memory/obs_path.ts"; // P-UPDATE.2 (ADR-0742)
+import { obsDbPath } from "../memory/obs_path.ts"; // P-UPDATE.2 (ADR-0742)
 import { writeStderrNotice } from "./stderr_notice.ts"; // P-RECOVER.1 (ADR-0385): a closed stderr never crashes omp
 import type { Db } from "../memory/db.ts";
 
@@ -31,7 +31,6 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = join(HERE, "..", "..");
 // P-UPDATE.2 (ADR-0742): packaged -> <LUCID_DATA_ROOT>/agent_obs.duckdb, never the install folder.
 export const DB_PATH = obsDbPath(process.env, REPO_ROOT);
-const LEGACY_DB_PATH = join(REPO_ROOT, "agent_obs.duckdb");
 const LIVE_RUN = "omp-live";
 
 // P-SCANLIVE.3 (ADR-0605): the process's one scanner client, shared with mcp_result_gate.ts. omp evaluates
@@ -60,9 +59,8 @@ async function getDb(): Promise<Db | null> {
       try {
         const { Db } = await import("../memory/db.ts");
         const { startRun } = await import("../runs/lineage.ts");
-        // First launch after the update: rename an install-folder DB into the data root. The outcome never
-        // changes DB_PATH; a failed move just opens a fresh DB there (the block decision never reads it).
-        if (DB_PATH !== LEGACY_DB_PATH) moveLegacyObsDb(LEGACY_DB_PATH, DB_PATH);
+        // The one-time move of an install-folder DB runs in the engine before it spawns any omp child
+        // (obs_path.ts migrateLegacyObsDb), so this child only opens DB_PATH and never races it.
         const db = await Db.open(DB_PATH);
         await startRun(db, { runId: LIVE_RUN, kind: "root", mode: "build", sandboxProfile: "trusted-local" }).catch(() => {});
         dbHandle = db;
