@@ -167,7 +167,7 @@ describe("prompt bars (P-PROMPTBARS.1, invariant #13)", () => {
       .filter((f) => /\b(createAttachTray|plusMenuItems|toggleDictation)\(/.test(readFileSync(join(dir, f), "utf8")))
       .map((f) => `desktop/renderer/${f}`);
     expect(builders.filter((f) => !known.has(f))).toEqual([]);
-  });
+  }, 30_000); // reads every renderer module (app.ts alone is ~23k lines); bun's 5s default timed out under a loaded full run
 });
 
 describe("pull_request_template.md stays in sync with the gate", () => {
