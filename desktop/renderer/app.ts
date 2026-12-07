@@ -19084,6 +19084,18 @@ async function getPackFlow(pack: KgPack): Promise<void> {
   await installPackFlow(() => bridge.kbPackInstallFromUrl(dl));
 }
 
+/** Close every docked right-edge view except `keep` (a rail id). The rail handler and the palette's
+ *  inspector commands share it, so a command never lights a rail button under a view still covering it (#803). */
+function closeDockedViews(keep?: string): void {
+  if (keep !== "knowledge") closeKnowledge();
+  if (keep !== "meetings") closeMeetings(); // P-MEET.1
+  if (keep !== "remote") closeRemoteView(); // P-RS-VIEW.1
+  if (keep !== "preview") closePreview(); // P-PREVIEW.1: right-edge surfaces are mutually exclusive
+  if (keep !== "agentBuilder") closeAgentBuilder(); // P-AGENT.2b
+  if (keep !== "skills") closeSkills(); // P-SKILL.4
+  if (keep !== "trainer") closeTrainer(); // P-TRAINER.7
+}
+
 function wire(): void {
   // rail
   $$(".rail-btn[data-rail]").forEach((b) => b.addEventListener("click", () => {
@@ -19099,13 +19111,7 @@ function wire(): void {
     if (r === "skills" && skillsOpen) return closeSkills(); // P-SKILL.4
     if (r === "trainer" && trainerOpen) return closeTrainer(); // P-TRAINER.7
     if (r === "settings") return openSettings(); // P-SETUX.1: an overlay, so whatever is open stays open beneath it
-    if (r !== "knowledge") closeKnowledge();
-    if (r !== "meetings") closeMeetings(); // P-MEET.1
-    if (r !== "remote") closeRemoteView(); // P-RS-VIEW.1
-    if (r !== "preview") closePreview(); // P-PREVIEW.1: right-edge surfaces are mutually exclusive
-    if (r !== "agentBuilder") closeAgentBuilder(); // P-AGENT.2b
-    if (r !== "skills") closeSkills(); // P-SKILL.4
-    if (r !== "trainer") closeTrainer(); // P-TRAINER.7
+    closeDockedViews(r);
     if (r === "security" || r === "memory") focusInspector(r);
     else if (r === "dev") { focusInspector("dev"); void loadDev(); } // ADR-0009 Phase D
     else if (r === "chat") { closeSettings(); $("#input")?.focus(); $$(".rail-btn").forEach((x) => x.classList.toggle("active", x === b)); }
@@ -21356,15 +21362,15 @@ const palette = createPalette(() => {
     { id: "cfg", title: "Choose model · mode · thinking…", icon: "spark", hint: "config", run: () => openConfigPopover($("#modelBadge")!) },
     { id: "prov", title: "Connect a provider…", icon: "plug", hint: "providers", run: () => openProviderHub() }, // P-PROV.2: Provider Hub
     { id: "docs", title: "Help: open the documentation", icon: "info", hint: "docs.lucid-agents.com", run: () => void openAuthUrl(docsUrl()) }, // P-DOCS.2 (ADR-0681)
-    { id: "sec", title: "Open Security panel", icon: "shield", hint: "panel", run: () => focusInspector("security") },
-    { id: "mem", title: "Open Memory & context panel", icon: "layers", hint: "panel", run: () => focusInspector("memory") },
+    { id: "sec", title: "Open Security panel", icon: "shield", hint: "panel", run: () => { closeDockedViews(); focusInspector("security"); } },
+    { id: "mem", title: "Open Memory & context panel", icon: "layers", hint: "panel", run: () => { closeDockedViews(); focusInspector("memory"); } },
     { id: "mkt", title: "Open Plugins", icon: "plugins", hint: "drawer", run: () => openPluginsDrawer() }, // P-PLUGINS.1 (ADR-0461)
     { id: "kgpacks", title: "Browse Role KG Packs", icon: "package", hint: "popup", run: () => openKgPacks() }, // P-KGPACK.5 (ADR-0205)
     { id: "sysres", title: "Open System resources", icon: "gauge", hint: "popup", run: () => void openResourcePanelLive() }, // P-SYSRES.1
     { id: "jobs", title: "Scheduled jobs", icon: "calendar", hint: "wake a Fleet agent while you are away", run: () => void openJobsSheet() }, // P-SCHED.2 (ADR-0443)
     // P-LOC.3 (ADR-0095): a discoverable entry point for the AI-authored code ledger — opens Memory with
     // the section expanded, so it no longer has to be hunted for inside the panel.
-    { id: "ailoc", title: "Open AI-authored code ledger", icon: "savings", hint: "panel", run: () => { OPEN.add("mem.ailoc"); focusInspector("memory"); } },
+    { id: "ailoc", title: "Open AI-authored code ledger", icon: "savings", hint: "panel", run: () => { OPEN.add("mem.ailoc"); closeDockedViews(); focusInspector("memory"); } },
     { id: "zin", title: "Zoom in", icon: "plus", hint: modSymbol("+"), run: () => nudgeZoom(0.1) },
     { id: "zout", title: "Zoom out", icon: "minus", hint: modSymbol("−"), run: () => nudgeZoom(-0.1) },
     { id: "zreset", title: "Reset text zoom to 100%", icon: "refresh", hint: modSymbol("0"), run: () => resetZoom() },
