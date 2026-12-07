@@ -7,8 +7,9 @@
 
 import { DOCK_ESC_OVERLAYS, dockEscapes, restackDocks } from "./share_dock.ts";
 
-/** The floating docks that share the Dock tier's band. A `.side-panel` dock (Outside agents, ADR-0791) wears the dock's
- *  look but sits on the Side panel tier (90, docs/UX-REVIEW.md), so it is never renumbered into the band. */
+/** The floating docks that share the Dock tier's band. A `.side-panel` dock (Outside agents, ADR-0791; Terminal,
+ *  ADR-0800) wears the dock's look but sits on the Side panel tier (90, docs/UX-REVIEW.md), so it is never renumbered
+ *  into the band. */
 const BAND = ".share-dock:not(.side-panel)";
 
 let raiseHooked = false;

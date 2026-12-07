@@ -183,7 +183,7 @@ export function hideTerminalPanel(): void {
 
 function build(): void {
   if (dock) return;
-  dock = el(`<div id="termDock" class="share-dock term-dock" role="dialog" aria-label="Terminal" tabindex="-1" hidden>
+  dock = el(`<div id="termDock" class="share-dock term-dock side-panel" role="dialog" aria-label="Terminal" tabindex="-1" hidden>
     <div class="term-rz" data-term-rz aria-hidden="true"></div>
     <div class="share-dock-head term-head">
       <span class="share-dock-grip">${icon("terminal", 14)}</span>
