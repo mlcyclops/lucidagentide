@@ -7,10 +7,11 @@
 // fix it stacked onto two lines and squeezed the search box. For each theme x window size this opens Meetings,
 // forces each scope label the app can show, and asserts:
 //   1. #meetScopeLbl is one line (one client rect, height under 1.5 line-heights) and ellipsizes if it cannot fit;
-//   2. .set-head is one row; the search box shows its whole placeholder or is no narrower than at 1440x900;
+//   2. .set-head is one row; search >= 120px; at 960/940 default width "Hub not running" / "Hub address refused"
+//      are shown whole (scrollWidth <= clientWidth, no ellipsis);
 //   3. #meetRefresh and #meetClose are the topmost element at their centers;
 //   4. auditBoxes (demo_p_spacing_1.mjs) finds nothing in #meetings .set-head.
-// Also re-checks a narrow panel (--meetings-w: 360px).
+// Also re-checks a narrow panel (--meetings-w: 300px, the resizer minimum).
 //
 // Run: LUCID_DEMO_URL=http://127.0.0.1:8062/ [LUCID_DEMO_SHOTS=/tmp/dir] node desktop/scripts/demo_p_804.mjs
 //      (LUCID_DEMO_CDP_URL=ws://... reuses a browser; else Chrome is launched headless via CHROME_PATH)
@@ -41,9 +42,9 @@ export async function verifyMeetingsHeader(page, shots) {
         await x.click(); await pause(450);
       }
       for (const narrow of [false, true]) {
-        await page.evaluate((n) => { const m = document.querySelector("#meetings"); if (n) m.style.setProperty("--meetings-w", "360px"); else m.style.removeProperty("--meetings-w"); }, narrow);
+        await page.evaluate((n) => { const m = document.querySelector("#meetings"); if (n) m.style.setProperty("--meetings-w", "300px"); else m.style.removeProperty("--meetings-w"); }, narrow);
         for (const label of LABELS) {
-          const tag = `${theme || "default"} ${w}x${h}${narrow ? " w360" : ""} "${label}"`;
+          const tag = `${theme || "default"} ${w}x${h}${narrow ? " w300" : ""} "${label}"`;
           const r = await page.evaluate((lbl) => {
             const s = document.querySelector("#meetScopeLbl");
             s.textContent = lbl;
@@ -55,10 +56,12 @@ export async function verifyMeetingsHeader(page, shots) {
             const hit = (sel) => { const b = document.querySelector(sel).getBoundingClientRect(); const e = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2); return e && e.closest(sel) && b.width > 0 && b.right <= innerWidth ? true : `hit ${e ? [e, e.parentElement, e.parentElement?.parentElement, e.closest("[id]")].map((n) => n && `${n.tagName}#${n.id}.${n.className?.baseVal ?? n.className}`).join(" < ") : "nothing"} at ${Math.round(b.left)},${Math.round(b.top)} ${Math.round(b.width)}w`; };
             return {
               rects: s.getClientRects().length, h: s.getBoundingClientRect().height, lh,
+              sw: s.scrollWidth, cw: s.clientWidth,
               ellipsis: s.scrollWidth > s.clientWidth + 1 ? cs.textOverflow : "fits",
               oneRow: Math.max(...tops) - Math.min(...tops) < 8,
               search: Math.round(document.querySelector("#meetSearch").getBoundingClientRect().width),
               placeholderFits: (() => { const i = document.querySelector("#meetSearch"), c = getComputedStyle(i), x = document.createElement("canvas").getContext("2d"); x.font = `${c.fontWeight} ${c.fontSize} ${c.fontFamily}`; return x.measureText(i.placeholder).width <= i.clientWidth - parseFloat(c.paddingLeft) - parseFloat(c.paddingRight) + 1; })(),
+              overlap: (() => { const t = head.querySelector(".set-title").getBoundingClientRect(), q = document.querySelector("#meetSearch").getBoundingClientRect(), c = document.querySelector("#meetClose").getBoundingClientRect(), p = document.querySelector("#meetings").getBoundingClientRect(); return q.left < t.right - 0.5 ? `#meetSearch left ${Math.round(q.left)} overlaps .set-title right ${Math.round(t.right)}` : c.right > p.right + 0.5 ? `#meetClose right ${Math.round(c.right)} past panel ${Math.round(p.right)}` : ""; })(),
               refresh: hit("#meetRefresh"), close: hit("#meetClose"),
             };
           }, label);
@@ -68,6 +71,9 @@ export async function verifyMeetingsHeader(page, shots) {
           if (r.rects !== 1 || r.h >= r.lh * 1.5) bad.push(`label ${r.rects} rects, ${r.h}px tall (line ${r.lh}px)`);
           if (r.ellipsis !== "fits" && r.ellipsis !== "ellipsis") bad.push(`overflowing label not ellipsized (${r.ellipsis})`);
           if (!r.oneRow) bad.push("header not one row");
+          if (!narrow && r.search < 120) bad.push(`search ${r.search}px < 120px`);
+          if (!narrow && w <= 960 && /^Hub (not running|address refused)$/.test(label) && r.sw > r.cw) bad.push(`label ellipsized (scrollWidth ${r.sw} > clientWidth ${r.cw})`);
+          if (r.overlap) bad.push(r.overlap);
           if (r.refresh !== true) bad.push(`#meetRefresh ${r.refresh}`);
           if (r.close !== true) bad.push(`#meetClose ${r.close}`);
           for (const a of audit) bad.push(`auditBoxes: ${a}`);
@@ -79,14 +85,7 @@ export async function verifyMeetingsHeader(page, shots) {
           }
         }
       }
-      // search must not be narrower than the 1440 baseline for the same theme ("Hub not running")
     }
-  }
-  for (const theme of THEMES) {
-    const t = theme || "default";
-    const base = rows.find((x) => x.tag === `${t} 1440x900 "Hub not running"`)?.search ?? 0;
-    for (const x of rows.filter((y) => y.tag.startsWith(`${t} `) && !y.tag.includes("w360") && y.tag.includes('"Hub not running"')))
-      if (x.search + 1 < base && !x.placeholderFits) fails.push(`${x.tag}: search ${x.search}px clips its placeholder and is narrower than the 1440 baseline ${base}px`);
   }
   await page.evaluate(() => document.querySelector("#meetings").style.removeProperty("--meetings-w"));
   return { fails, rows };
@@ -109,7 +108,7 @@ if (import.meta.main ?? process.argv[1]?.endsWith("demo_p_804.mjs")) {
     await btn.asElement().click();
   }
   const { fails, rows } = await verifyMeetingsHeader(page, process.env.LUCID_DEMO_SHOTS);
-  for (const r of rows.filter((x) => !x.tag.includes("w360") && x.tag.includes('"Hub not running"'))) console.log(`  ${r.tag}: rects=${r.rects} h=${r.h} search=${r.search}px placeholderFits=${r.placeholderFits} refresh=${r.refresh} close=${r.close}`);
+  for (const r of rows.filter((x) => !x.tag.includes("w300") && x.tag.includes('"Hub not running"'))) console.log(`  ${r.tag}: rects=${r.rects} h=${r.h} search=${r.search}px sw/cw=${r.sw}/${r.cw} placeholderFits=${r.placeholderFits} refresh=${r.refresh} close=${r.close}`);
   if (process.env.LUCID_DEMO_CDP_URL) await page.close(); else await browser.close();
   if (fails.length) { console.error(`FAIL #804 (${fails.length}/${rows.length} states)\n  ${fails.join("\n  ")}`); process.exit(1); }
   console.log(`PASS #804: ${rows.length} states (3 themes x 3 sizes x 2 widths x ${LABELS.length} labels)`);
