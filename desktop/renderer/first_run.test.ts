@@ -2,22 +2,49 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, expect, test } from "bun:test";
-import { firstRunEscAction, providerPromptNeeded } from "./first_run.ts";
+import { firstRunEsc } from "./first_run.ts";
 
-describe("first-run onboarding (#778)", () => {
-  test("provider prompt: lockdown, a connected provider, or a stored later skip it", () => {
-    const base = { lockdown: false, configured: 0, later: null as string | null };
-    expect(providerPromptNeeded(base)).toBe(true);
-    expect(providerPromptNeeded({ ...base, lockdown: true })).toBe(false);
-    expect(providerPromptNeeded({ ...base, configured: 1 })).toBe(false);
-    expect(providerPromptNeeded({ ...base, later: "1" })).toBe(false);
+/** A keydown-shaped event; `stopped` records whether a handler consumed it. */
+function press(target: EventTarget, key: string): { stopped: boolean; prevented: boolean } {
+  const e = new Event("keydown", { cancelable: true }) as Event & { key: string };
+  e.key = key;
+  let stopped = false;
+  const stop = e.stopImmediatePropagation.bind(e);
+  e.stopImmediatePropagation = () => { stopped = true; stop(); };
+  target.dispatchEvent(e);
+  return { stopped, prevented: e.defaultPrevented };
+}
+
+describe("firstRunEsc (#778)", () => {
+  test("Esc runs the skip choice once, consumes the press, and removes itself", () => {
+    const t = new EventTarget();
+    let runs = 0;
+    firstRunEsc(() => runs++, () => false, t);
+    expect(press(t, "Enter")).toEqual({ stopped: false, prevented: false });
+    expect(runs).toBe(0);
+    expect(press(t, "Escape")).toEqual({ stopped: true, prevented: true });
+    expect(press(t, "Escape")).toEqual({ stopped: false, prevented: false });
+    expect(runs).toBe(1);
   });
 
-  test("Esc maps to the skip choice, never on CUI or a no-skip email", () => {
-    expect(firstRunEscAction("provider", true)).toBe("later");
-    expect(firstRunEscAction("role", true)).toBe("developer");
-    expect(firstRunEscAction("email", true)).toBe("skip");
-    expect(firstRunEscAction("email", false)).toBeNull();
-    expect(firstRunEscAction("cui", true)).toBeNull();
+  test("while another surface covers the modal (boot cinematic), Esc is left for it", () => {
+    const t = new EventTarget();
+    let covered = true;
+    let runs = 0;
+    firstRunEsc(() => runs++, () => covered, t);
+    expect(press(t, "Escape")).toEqual({ stopped: false, prevented: false });
+    expect(runs).toBe(0);
+    covered = false; // cinematic gone: the modal is on top now
+    expect(press(t, "Escape").stopped).toBe(true);
+    expect(runs).toBe(1);
+  });
+
+  test("the remover detaches the listener (button close paths)", () => {
+    const t = new EventTarget();
+    let runs = 0;
+    const off = firstRunEsc(() => runs++, () => false, t);
+    off();
+    expect(press(t, "Escape").stopped).toBe(false);
+    expect(runs).toBe(0);
   });
 });
