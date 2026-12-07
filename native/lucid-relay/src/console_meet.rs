@@ -31,6 +31,9 @@ mod console_ai_mcp;
 // Own network (SC-1c wire contract 8.10): a child module, so the policy change shares the AI save's signing.
 #[path = "console_ownnet.rs"]
 mod console_ownnet;
+// Mobile app protection (AP-1 9.2): a child module, so the policy change shares the AI save's signing.
+#[path = "console_protect.rs"]
+mod console_protect;
 
 pub const BLOCKS_FILE: &str = "console-blocks.json";
 pub const LICENSE_FILE: &str = "license.lic";
@@ -62,7 +65,7 @@ const PEOPLE_STATES: [&str; 6] = ["online", "joined", "waiting", "approved", "in
 /// The 4.9 routes, each with its role (L1). GETs check the license themselves: the section reads in every state but
 /// none; CRL uploads, blocks, unblocks and hold placement are security actions that work in every state (2.4); bridge
 /// changes check the product themselves (turning a bridge off works in every state).
-pub static ROUTES: [RouteSpec; 77] = [
+pub static ROUTES: [RouteSpec; 79] = [
     // SC-1d (contract SC-1 2.4, 3, 7): the Capacity page (pools, nodes, the controller's decisions and recommendations,
     // the capacity policy); a signed policy is stored after a step-up (refused above the license's relays), a policy
     // the console cannot sign is saved after a step-up and signed from the admin's device (`meet.capacity.sign`, as
@@ -81,6 +84,10 @@ pub static ROUTES: [RouteSpec; 77] = [
     // device, as the AI settings are
     RouteSpec { method: "GET", path: "meet/ownnet", role: Role::Admin, action: "", target: "-", stepup: false, need: Need::Any, security: false, keys: &[], body_max: 0 },
     RouteSpec { method: "POST", path: "meet/ownnet/policy", role: Role::Admin, action: "meet.ownnet.policy", target: "org", stepup: true, need: Need::Product, security: false, keys: &["org", "own_network_chat", "lan_scope", "reason"], body_max: 16 * 1024 },
+    // AP-1 9.2 (console_protect.rs): the organization page's Mobile app protection card; the rules are an org policy
+    // change signed from the admin's device, as the own-network setting is
+    RouteSpec { method: "GET", path: "meet/protect", role: Role::Admin, action: "", target: "-", stepup: false, need: Need::Any, security: false, keys: &[], body_max: 0 },
+    RouteSpec { method: "POST", path: "meet/protect/policy", role: Role::Admin, action: "meet.protect.policy", target: "org", stepup: true, need: Need::Product, security: false, keys: &["org", "protect", "reason"], body_max: 8192 },
     // TH-1 6: the organization's brand for the guest portal and the web sign-in (meet_brand.rs); setting it needs the
     // product license, going back to the standard theme works in every state. The logo comes as JSON {type, data
     // (base64), remove}: console POSTs are JSON.
@@ -789,10 +796,13 @@ impl MeetSection {
         let keeps = gate.as_ref().is_some_and(|g| g.keeps_period(l.grace_end()));
         json!({
             "id": l.id, "org": l.org, "product": l.product().as_str(), "edition": l.edition, "users": l.users, "used": Self::used(relay),
-            "relays": l.relays, "exp": l.exp, "state": standing.state_str(), "daysLeft": days_left, "dev": dev, "graceDays": l.effective_grace_days(),
+            // MR-2a 7.4: the relays in use beside the license's `relays` (the 24-hour count)
+            "relays": l.relays, "relaysUsed": gate.as_ref().map_or(1, |g| g.relay_counts().0), "exp": l.exp, "state": standing.state_str(), "daysLeft": days_left, "dev": dev, "graceDays": l.effective_grace_days(),
             "graceEnd": standing.grace_end.map(|g| g * 1000), "upgradePeriodEnds": upgrade.map(|e| e * 1000), "keepsUpgradePeriod": keeps,
             // SC-1 Q4: seats stop at min(users, relayHolds), the organization size one relay is measured to hold
             "relayHolds": gate.as_ref().map(|g| g.relay_holds()),
+            // MR-2a 7.4: the fleet report's `license.relays` (fleet_exec.rs `state_body`)
+            "relaysReport": gate.as_ref().map(|g| g.relays_report()),
         })
     }
 
@@ -936,6 +946,7 @@ impl MeetSection {
         for o in orgs.get("organizations").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_object) {
             let id = pj::s(o, "id");
             let (on, admins) = Self::org_facts(relay, &who, &id)?;
+            let signed = ai_policy(relay, &id);
             let policy = relay.hub.pc_policy_get(&id, "").ok().filter(|p| !p.is_empty()).map(|p| {
                 let inner = p.get("policy").and_then(Value::as_object).cloned().unwrap_or_else(|| p.clone());
                 json!({
@@ -944,6 +955,9 @@ impl MeetSection {
                     "sha256": p.get("hash").or_else(|| p.get("sha256")).cloned().unwrap_or(Value::Null),
                     "pending_lowering": p.get("pending_lowering").cloned().unwrap_or(Value::Null),
                     "watch": crate::meet_org_policy::watch(Some(&inner)),
+                    // AP-1 6: the people page's "Ask to revoke" names the wipe while the policy has `protect`
+                    "label": signed.get("label").cloned().unwrap_or(Value::Null),
+                    "protect": signed.get("protect").is_some(),
                 })
             });
             let count = members.iter().filter(|m| m.get("id").and_then(Value::as_str) == Some(id.as_str())).count();
@@ -1578,6 +1592,7 @@ impl MeetSection {
             "meet.ai.save" => Self::ai_save_run(&relay, &p, &who.principal, t),
             "meet.ai.approve" => Self::ai_approve_run(&relay, &p, &who.principal),
             "meet.ownnet.policy" => Self::ownnet_policy_run(&relay, &p, &who.principal, t),
+            "meet.protect.policy" => Self::protect_policy_run(&relay, &p, &who.principal, t),
             "meet.files.start" => {
                 relay.console.start_files_now().map_err(|why| stale(&why))?;
                 let f = relay.console.files();
@@ -1689,6 +1704,9 @@ impl ProductSection for MeetSection {
         let mut cards = vec![json!({"id": "health", "state": "ok", "n": summary.get("people_online"), "m": summary.get("participants")})];
         if admin {
             cards.push(json!({"id": "people", "state": warn(users > 0 && used * 10 >= users * 9), "n": used, "m": users}));
+            // MR-2a 7.4: relays used of licensed (the id `relays` is the Remote Spokes revocation card's)
+            let (relays_used, relays_licensed) = Self::gate(&relay).map(|g| g.relay_counts()).unwrap_or((1, 0));
+            cards.push(json!({"id": "relays-used", "state": warn(relays_licensed > 0 && relays_used > relays_licensed), "n": relays_used, "m": relays_licensed}));
             let configured = pj::truthy(headline.get("configured"));
             cards.push(json!({"id": "signer", "state": if !configured || pj::truthy(headline.get("healthy")) { "ok" } else { "bad" }, "n": headline.get("days_left"), "m": Value::Null}));
             let (sent, failed) = push::apns::counts();
@@ -1959,6 +1977,8 @@ impl ProductSection for MeetSection {
             ("POST", "meet/ai/mcp/test") => self.ai_mcp_test(&relay, call),
             ("GET", "meet/ownnet") => read(Self::ownnet_view(&relay, call)),
             ("POST", "meet/ownnet/policy") => Self::ownnet_policy(&relay, call),
+            ("GET", "meet/protect") => read(Self::protect_view(&relay, call)),
+            ("POST", "meet/protect/policy") => Self::protect_policy(&relay, call),
             _ => Err(not_found("page")),
         }
     }
@@ -2083,8 +2103,37 @@ struct AiSave {
     principal: String,
     step: ai::SignStep,
     request: String,
-    /// Which page's save it is: `ai` (map, then policy) or `ownnet` (the policy alone, console_ownnet.rs).
+    /// Which page's save it is: `ai` (map, then policy), or the policy alone (`policy_save_start`): `ownnet`
+    /// (console_ownnet.rs) or `protect` (console_protect.rs).
     what: &'static str,
+}
+
+/// A save of the policy alone (`ownnet`, `protect`): `next`, built on the org's `current` signed policy, is asked of
+/// `principal`'s device as the AI save's policy step (naming the AI map `current` names, none when it names none),
+/// and the save is done once the relay holds it (`ai_request_signed`). It replaces any save of the org in flight.
+#[allow(clippy::too_many_arguments)]
+fn policy_save_start(relay: &Relay, org: &str, current: Value, next: Value, principal: &str, reason: &str, what: &'static str, t: i64) -> Result<Value, ApiError> {
+    let book = request_book(relay).ok_or_else(|| ApiError::of("state-unreadable"))?;
+    let hash = ai_policy_hash(&current);
+    let staged = ai::Staged {
+        id: format!("{what}_{}", &crate::codec::sha256_hex(next.to_string().as_bytes())[..16]),
+        org: org.into(),
+        by: principal.into(),
+        at: t,
+        base: ai_base(relay, org),
+        map: ai_map(relay, org, &hash).unwrap_or(Value::Null),
+        policy: next,
+        map_sha256: hash,
+        before: current,
+    };
+    let target = ai::sign_target(&staged, principal, ai::SignStep::Policy).ok_or_else(|| ApiError::of("state-unreadable"))?;
+    let r = book.new_request(principal, AI_SIGN_KIND, target, reason, t)?;
+    let id = pj::py_str(r.get("id").unwrap_or(&Value::Null));
+    let st = ai_state(relay);
+    let mut s = st.lock();
+    s.saves.retain(|x| x.staged.org != org);
+    s.saves.push(AiSave { staged, principal: principal.into(), step: ai::SignStep::Policy, request: id.clone(), what });
+    Ok(json!({"ok": true, "request": id, "step": "policy"}))
 }
 
 struct ReviewerAsk {
@@ -2692,8 +2741,8 @@ pub fn ai_request_signed(relay: &Relay, who: &Identity, id: Option<&Value>, sig:
         close();
         if next == ai::SignStep::Done {
             let save = s.saves.remove(i);
-            let op = if save.what == "ownnet" { "ownnet" } else { "save" };
-            s.result(json!({"org": save.staged.org, "at": t, "op": op, "ok": true, "map_sha256": save.staged.map_sha256}));
+            let op = if save.what == "ai" { "save" } else { save.what };
+            s.result(json!({"org": save.staged.org, "at": t, "op": op, "ok": true, "map_sha256": save.staged.map_sha256, "seq": save.staged.policy.get("seq")}));
             return Ok(obj([("ok", Value::Bool(true)), ("step", Value::from("done"))]));
         }
         let principal = s.saves[i].principal.clone();
@@ -3804,6 +3853,34 @@ mod tests {
         assert!(ai_state(&relay).lock().saves.is_empty());
     }
 
+    /// AP-1 9.2: the Mobile app protection card reads for an admin; a change needs the step-up, the rules (null to
+    /// remove them) and an organization with a signed policy, and an approved change whose policy moved is refused.
+    #[test]
+    fn protect_reads_and_changes_the_rules_through_a_second_admin() {
+        let (relay, section) = fixture(&["ann@x.org", "bob@x.org"]);
+        let v = match call(&section, "GET", "meet/protect", "", Value::Null, "ann@x.org", true, LicenseState::Valid, T0).unwrap() {
+            SectionAnswer::Read(v) => v,
+            _ => panic!("a read"),
+        };
+        assert_eq!((v["ok"].as_bool(), v["orgs"].clone()), (Some(true), json!([])));
+        assert_eq!(v["needs"].as_str(), Some(crate::meet_org_policy::PROTECT_NEEDS), "no minimum app versions yet: the gate sentence");
+        assert_eq!(call(&section, "GET", "meet/protect", "org=acme", Value::Null, "ann@x.org", true, LicenseState::Valid, T0).err().unwrap().code, "invalid");
+        assert_eq!((spec("GET", "meet/protect").role, spec("POST", "meet/protect/policy").role), (Role::Admin, Role::Admin));
+        assert!(spec("POST", "meet/protect/policy").stepup && matches!(spec("POST", "meet/protect/policy").need, Need::Product));
+        assert_eq!(spec("POST", "meet/protect/policy").action, "meet.protect.policy");
+        // the rules are required (null removes them), and the organization needs a signed policy on this relay
+        let missing = call(&section, "POST", "meet/protect/policy", "", json!({"org": "acme", "reason": "phones"}), "ann@x.org", true, LicenseState::Valid, T0).err().unwrap();
+        assert_eq!((missing.code, missing.message), ("invalid", console_protect::PROTECT_FIELD.to_string()));
+        let change = json!({"org": "acme", "protect": {"save": "refuse"}, "reason": "phones"});
+        let refused = call(&section, "POST", "meet/protect/policy", "", change, "ann@x.org", true, LicenseState::Valid, T0).err().unwrap();
+        assert_eq!((refused.code, refused.message), ("stale", stale(console_ownnet::NO_POLICY).message));
+        // an approved change whose policy moved (here: gone) since it was asked is refused, nothing asked of a device
+        let params = json!({"org": "acme", "protect": {"save": "refuse"}, "reason": "phones", "base": 4});
+        let run = Approved { action: "meet.protect.policy", target: "acme", params: &params, requested_by: "ann@x.org", approved_by: Some("bob@x.org"), t: T0 };
+        assert_eq!(section.execute(&run).err().unwrap().message, stale(console_ownnet::MOVED).message);
+        assert!(ai_state(&relay).lock().saves.is_empty());
+    }
+
     /// SC-1d: the Capacity page reads for an admin; the controller's minute turns the held policy into a decision that
     /// is audited, shown and mailed; a policy needs the license and the step-up; resume needs a stopped region.
     #[test]
@@ -4054,6 +4131,10 @@ mod tests {
         assert!(s.stepup && s.role == Role::Admin && s.action == "meet.capacity.save" && matches!(s.need, Need::Product));
         // the 500-person, 2-relay license: a relay holds ORG_PEOPLE_MAX, which the license and Seats views show
         assert_eq!(section.license(T0).license["relayHolds"], json!(crate::license::ORG_PEOPLE_MAX));
+        // MR-2a 7.4: one relay of the license's 2 in use, outside a mesh never on a clock
+        let lic = section.license(T0).license;
+        assert_eq!((lic["relays"].as_i64(), lic["relaysUsed"].as_i64()), (Some(2), Some(1)));
+        assert_eq!(lic["relaysReport"], json!({"used": 1, "licensed": 2, "state": "ok", "day": null}));
         let seats = match call(&section, "GET", "meet/seats", "", Value::Null, "ann@x.org", true, LicenseState::Valid, T0).unwrap() {
             SectionAnswer::Read(v) => v,
             _ => panic!("a read"),

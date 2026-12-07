@@ -55,7 +55,9 @@ import { remoteLanes, type RemoteSpokeState } from "./remote_spokes_model.ts";
 import { agentsOn, BOARD_AGENTS_MAX, BOARD_LAYOUTS, BOARD_NAME_MAX, boardHasNeeds, boardLayoutOf, boardNameProblem, BOARDS_MAX, EVERYTHING, findBoard, liveForPrune, needsYou, nextBoardName, nextNeedingYou, type LiveAgent, type NextJump } from "./fleet_boards_view.ts";
 // P-FLEET.L18: named lane groups - pure model; this file owns only chips, dividers and storage.
 import { assignLane, createGroup, groupSections, laneCollapsed, loadGroups, pruneLanes, removeGroup, saveGroups, toggleCollapsed, type LaneGroups } from "./lane_groups.ts";
+import { genie, genieAllowed, type MachineLoad } from "./dock_genie.ts"; // P-FLEET.MIN1 (ADR-0751): the minimize animation
 import { clampToViewport, DOCK_MIN_H, DOCK_MIN_W, loadDockState, saveDockState, snapDecision, type DockShape, type DockState, type DockStorage } from "./share_dock.ts";
+import { liveDockEscapes, showDock } from "./share_dock_dom.ts";
 import { isAutoPreviewPath } from "./preview_tabs.ts";
 import { fleetModelOptions, rememberedSpokeModel, rememberSpokeModel, spawnModelDefault } from "./spoke_prefs.ts"; // P-SCROLL.1: new lanes open on the last lane's model; colliding names show the route
 import type { ApprovalScope, BoardLayout, BoardsView, FleetStatusView, LaneEvent, LaneImage, LaneView, LucidBridge } from "./bridge.ts";
@@ -136,7 +138,7 @@ export interface FleetGridDeps extends FleetFns {
 const FLEET_DOCK_KEY = "lucid.fleetDock.v1";
 const FLEET_LAYOUT_KEY = "lucid.fleetLayout.v1";
 const POLL_MS = 2500;
-const UP_ARROW = `<svg class="sd-up" viewBox="0 0 24 24" width="13" height="13" aria-hidden="true"><path d="M12 8l-6 7h12z" fill="currentColor"/></svg>`;
+const upArrow = (px: number): string => `<svg class="sd-up" viewBox="0 0 24 24" width="${px}" height="${px}" aria-hidden="true"><path d="M12 8l-6 7h12z" fill="currentColor"/></svg>`;
 
 /** Per-lane render state: the LATEST server view + the locally accumulated stream transcript (lane_view.LaneLog,
  *  the shape the one lane renderer draws). Kept in the module (not the DOM) so a close/reopen of the panel repaints
@@ -201,6 +203,8 @@ let deps: FleetGridDeps | null = null;
 let dock: HTMLElement | null = null;
 let dockState: DockState | null = null;
 let pill: HTMLElement | null = null;
+/** P-FLEET.MIN1 (ADR-0751): the last CPU and memory the poll read; the genie skips itself while either is high. */
+let lastLoad: MachineLoad | null = null;
 let pollTimer: number | null = null;
 const runs = new Map<string, LaneRun>();
 /** P-FLEET.L9: card order + per-card size, persisted apart from the dock shape. A corrupt payload loads as
@@ -334,7 +338,7 @@ export function openFleetGrid(): void {
       <button class="btn-mini fleet-add-btn" data-ask-lucid data-tip="Ask Lucid (Ctrl+Shift+L)|Ask about anything in this panel. He can read what is on your screen and every agent, and he opens on top of this panel.">${icon("spark", 12)} Ask</button>
       <button class="btn-mini fleet-add-btn" data-fleet-add data-tip="New agent|Start a new local agent in this grid. The Orbit map's + Agent does the same thing.">${icon("plus", 12)} Agent</button>
       <button class="btn-mini fleet-add-btn fleet-more-btn" data-fleet-more type="button" data-tip="More|Orbit view, layouts, boards, group by repo, the default view and the classic hub">More<span class="fleet-more-chev">${icon("chevron", 11)}</span></button>
-      <button class="share-dock-btn" data-dock-min aria-label="Minimize to pill" data-tip="Minimize (agents keep running)">${UP_ARROW}</button>
+      <button class="share-dock-btn" data-dock-min aria-label="Minimize to pill" data-tip="Minimize (Esc, agents keep running)">${upArrow(16)}</button>
     </div>
     <div class="fleet-boards" data-fleet-boards role="tablist" aria-label="Boards"></div>
     <button class="fleet-boards-handle" data-fleet-boards-toggle type="button" hidden aria-expanded="false" aria-label="Show boards"><span class="fleet-boards-handle-chev">${icon("chevron", 9)}</span><i class="fleet-board-dot" data-board-handle-dot hidden></i></button>
@@ -349,6 +353,7 @@ export function openFleetGrid(): void {
     <div class="share-dock-rz sw" data-dock-rz="sw" aria-hidden="true"></div>
   </div>`);
   document.body.appendChild(dock);
+  showDock(dock);
   const more = $("[data-fleet-more]", dock) as HTMLElement | null;
   if (more) mountPlusMenu(more, moreMenuItems, "Fleet options", "below");
   applyShape();
@@ -1010,29 +1015,49 @@ const onWinResize = (): void => {
   applySizes();
   persist();
 };
-// Escape MINIMIZES (non-destructive - the lanes keep running), and only when focus is inside this dock,
-// mirroring the join dock's convention. An Escape a menu already consumed (ui.ts popover(), ADR-0632) closes
-// only that menu.
+// Escape MINIMIZES (non-destructive - the lanes keep running) when focus is inside this dock, or focus is on the
+// page and this dock is on top (#806: one Escape, one dock). An Escape a menu already consumed (ui.ts popover(),
+// ADR-0632) closes only that menu.
 const onKey = (e: KeyboardEvent): void => {
-  if (e.key === "Escape" && !e.defaultPrevented && dock && !dock.hidden && dock.contains(document.activeElement)) { e.preventDefault(); minimize(); }
+  if (dock && liveDockEscapes(dock, e)) { e.preventDefault(); minimize(); }
 };
+
+/** P-FLEET.MIN1 (ADR-0751): animate the dock into or out of its pill? Not under OS reduced motion, and not while
+ *  the last poll saw CPU or memory high. */
+function genieOn(): boolean {
+  return genieAllowed(lastLoad, window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false);
+}
 
 function minimize(): void {
   if (!dock || !dockState) return;
   dockState.minimized = true; persist();
-  dock.hidden = true;
   if (!pill) {
-    pill = el(`<button id="fleetDockPill" class="share-dock-pill" aria-label="Restore the fleet panel">${icon("bolt", 12)}<span class="fleet-pips" data-fleet-pips></span>${UP_ARROW}</button>`);
+    pill = el(`<button id="fleetDockPill" class="share-dock-pill" aria-label="Restore the fleet panel">${icon("bolt", 12)}<span class="fleet-pips" data-fleet-pips></span>${upArrow(13)}</button>`);
     pill.addEventListener("click", restore);
+    // the landing pop is one-shot: a status-bar repaint re-adopts the pill, which would replay a class left on it
+    pill.addEventListener("animationend", (e) => { if (e.animationName === "genie-land") pill?.classList.remove("genie-land"); });
   }
   mountPill();
   paintPill();
+  // P-FLEET.MIN1: the dock pours into the pill, then hides; the pill pops as it lands. Instant when the gate says no.
+  const target = pill;
+  const animate = genieOn();
+  genie(dock, target.getBoundingClientRect(), "out", animate, () => {
+    if (dock) dock.hidden = true;
+    if (!animate) return;
+    target.classList.remove("genie-land");
+    void target.offsetWidth; // restart the pop when minimize is pressed twice in a row
+    target.classList.add("genie-land");
+  });
 }
 function restore(): void {
   if (!dock || !dockState) return;
   dockState.minimized = false; persist();
+  const from = pill?.isConnected ? pill.getBoundingClientRect() : null; // before the pill leaves the status bar
   removePill();
   dock.hidden = false;
+  genie(dock, from, "in", genieOn()); // grows back out of where the pill was; a minimize still running turns around
+  showDock(dock);
 }
 function removePill(): void { pill?.remove(); pill = null; }
 /** The pill lives in the status bar, beside the share/join pills. `contains` first: re-appending an
@@ -1517,6 +1542,7 @@ async function refresh(): Promise<void> {
     if (run.seedAgain && run.card && !run.streaming && !run.seeding) { run.seedAgain = false; void backfill(run); } // P-FLEET.DOCK1: a read deferred past the card's own turn
   }
   paintRemoteSection();
+  lastLoad = st.resources;
   if (hr) paintHeadroom(hr, st.resources, st.lanes.length);
   paintEmpty();
   paintPill();

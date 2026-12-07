@@ -243,7 +243,11 @@ pub struct AccountSettings {
     pub account_proxy: String,
     pub relay_address: String,
     pub relay_port: u16,
+    /// The relay's name as the console's identity (`console@` this name, an admin on the relays).
     pub relay_name: String,
+    /// The name the console dials the relay by (the TLS server name its certificate is checked for); "" means
+    /// `relay_name`. Lets the relay's public name change without changing who the console is.
+    pub relay_server: String,
     /// The console's Meet device certificate and the Meet root (PEM; the device key is sealed).
     pub relay_cert_pem: String,
     pub relay_ca_pem: String,
@@ -253,6 +257,9 @@ pub struct AccountSettings {
     pub auto_approve: Vec<String>,
     pub testflight: Option<TestFlightIds>,
     pub files_base: String,
+    /// Earlier values of `account_base` whose sign-in pages still post here (links already sent name them), accepted
+    /// as an origin beside `account_base` while a rename settles; everything shown names `account_base` alone.
+    pub base_aliases: Vec<String>,
 }
 
 impl AccountSettings {
@@ -263,6 +270,7 @@ impl AccountSettings {
             "relayAddress": self.relay_address,
             "relayPort": self.relay_port,
             "relayName": self.relay_name,
+            "relayServer": self.relay_server,
             "relayCertPem": self.relay_cert_pem,
             "relayCaPem": self.relay_ca_pem,
             "inviteServer": self.invite_server,
@@ -271,6 +279,7 @@ impl AccountSettings {
             "autoApprove": self.auto_approve,
             "testflight": self.testflight.as_ref().map(|t| json!({ "keyId": t.key_id, "issuerId": t.issuer_id, "groupId": t.group_id })),
             "filesBase": self.files_base,
+            "baseAliases": self.base_aliases,
         })
     }
 
@@ -289,6 +298,8 @@ impl AccountSettings {
             relay_address: s("relayAddress")?,
             relay_port: port("relayPort")?,
             relay_name: s("relayName")?,
+            // optional: books written before it have none
+            relay_server: s("relayServer").unwrap_or_default(),
             relay_cert_pem: s("relayCertPem")?,
             relay_ca_pem: s("relayCaPem")?,
             invite_server: s("inviteServer")?,
@@ -297,6 +308,11 @@ impl AccountSettings {
             auto_approve,
             testflight,
             files_base: s("filesBase")?,
+            // optional: books written before the rename have none
+            base_aliases: match o.get("baseAliases") {
+                None | Some(Value::Null) => Vec::new(),
+                Some(v) => v.as_array()?.iter().map(|x| x.as_str().and_then(|t| check_account_base(t).ok())).collect::<Option<Vec<_>>>()?,
+            },
         })
     }
 
@@ -307,6 +323,11 @@ impl AccountSettings {
     /// The console's own Meet address, `console@` the relay's name; "" when no relay name is set.
     pub fn console_email(&self) -> String {
         if self.relay_name.is_empty() { String::new() } else { format!("console@{}", self.relay_name.to_lowercase()) }
+    }
+
+    /// The name the console dials its relay by: `relay_server`, else `relay_name`.
+    pub fn relay_server(&self) -> &str {
+        if self.relay_server.is_empty() { &self.relay_name } else { &self.relay_server }
     }
 
     /// What a person types as the organization in the app: the public host and port.
@@ -1392,7 +1413,7 @@ pub fn attach(console: &Arc<Console>) {
             parts.device_key = device_key_of(k);
             match relay_tls(&s.relay_cert_pem, k, &s.relay_ca_pem) {
                 Ok(tls) => {
-                    parts.relay = Some(Box::new(MtlsRelay { tls: tls.clone(), address: s.relay_address.clone(), port: s.relay_port, name: s.relay_name.clone() }));
+                    parts.relay = Some(Box::new(MtlsRelay { tls: tls.clone(), address: s.relay_address.clone(), port: s.relay_port, name: s.relay_server().to_owned() }));
                     parts.open = Some(Box::new(move |r: &crate::meet_relays::Route| -> Box<dyn RelayTransport> {
                         Box::new(MtlsRelay { tls: tls.clone(), address: r.address.clone(), port: r.port, name: r.server.clone() })
                     }));
@@ -1426,7 +1447,7 @@ pub fn attach(console: &Arc<Console>) {
 impl Accounts {
     pub fn new(state_dir: &Path, parts: Parts, host: Arc<dyn Host>, clock: Clock, runtime: Option<tokio::runtime::Handle>) -> Accounts {
         let root = parts.settings.as_ref().and_then(|s| Cert::from_pem(&s.relay_ca_pem));
-        let relay_name = parts.settings.as_ref().map(|s| s.relay_name.clone()).unwrap_or_default();
+        let home_name = parts.settings.as_ref().map(|s| s.relay_server().to_owned()).unwrap_or_default();
         let root_der = parts.settings.as_ref().and_then(|s| certs_of(&s.relay_ca_pem)).and_then(|v| v.into_iter().next()).map(|h| h.der).unwrap_or_default();
         Accounts {
             host,
@@ -1434,7 +1455,7 @@ impl Accounts {
             store: Store { path: state_dir.join(STATE_FILE), mu: Mutex::new(()) },
             brand_dir: state_dir.to_path_buf(),
             limits: Limiter::default(),
-            relay: parts.relay.map(|home| Relay::new(home, &relay_name, parts.open, root_der, state_dir.join(RELAYS_FILE))),
+            relay: parts.relay.map(|home| Relay::new(home, &home_name, parts.open, root_der, state_dir.join(RELAYS_FILE))),
             device_key: parts.device_key,
             root,
             testflight: parts.testflight,
@@ -2112,7 +2133,7 @@ impl Accounts {
     }
 
     fn public_post(self: &Arc<Self>, path: &str, r: &PublicRequest) -> ConsoleReply {
-        if r.origin.is_some_and(|o| o != self.base()) {
+        if r.origin.is_some_and(|o| o != self.base() && !self.settings.as_ref().is_some_and(|s| s.base_aliases.iter().any(|a| a == o))) {
             return closing(public_error(&refuse(403, "Refused: this request did not come from the Lucid Meet sign-in page.")));
         }
         let address = self.account_source(r.peer, r.forwarded);
@@ -3521,6 +3542,7 @@ pub fn settings_of_old(cfg: &Obj, cert_pem: String, ca_pem: String) -> Result<Ac
         relay_address: text("relay_address", ""),
         relay_port: port_of(cfg.get("relay_port"), 443, "relay_port")?,
         relay_name,
+        relay_server: text("relay_server", ""),
         relay_cert_pem: cert_pem,
         relay_ca_pem: ca_pem,
         invite_server: text("invite_server", ""),
@@ -3529,6 +3551,7 @@ pub fn settings_of_old(cfg: &Obj, cert_pem: String, ca_pem: String) -> Result<Ac
         auto_approve: people,
         testflight,
         files_base,
+        base_aliases: Vec::new(),
     };
     // Password sign-in and auto approval talk to the relay; invites also name it. No lab fallback: say what is missing.
     if s.enabled() || !s.auto_approve.is_empty() {
@@ -3587,7 +3610,20 @@ pub fn import_into(state_dir: &Path, files: &ImportFiles, book: &mut crate::cons
         return Err("the Meet root (--relay-ca) does not read".into());
     }
     relay_tls(&cert_pem, &key_pem, &ca_pem).map_err(|e| format!("the relay certificate, key and root do not make a TLS client: {e}"))?;
-    let settings = settings_of_old(&cfg, cert_pem, ca_pem)?;
+    let mut settings = settings_of_old(&cfg, cert_pem, ca_pem)?;
+    // A re-import keeps every sign-in host already accepted (the aliases, and the base it replaces): pages sent under
+    // them keep posting. Without this a re-import after a rename would break those links. It keeps the name the
+    // console dials its relay by too, unless the old config names one.
+    if let Some(prev) = AccountSettings::from_value(&book.settings.meet_accounts) {
+        if settings.relay_server.is_empty() {
+            settings.relay_server = prev.relay_server;
+        }
+        for host in prev.base_aliases.into_iter().chain(std::iter::once(prev.account_base)) {
+            if !host.is_empty() && host != settings.account_base && !settings.base_aliases.contains(&host) {
+                settings.base_aliases.push(host);
+            }
+        }
+    }
     let asc = match (&settings.testflight, &files.asc_key) {
         (Some(ids), Some(p)) => {
             let raw = std::fs::read(p).map_err(|e| format!("cannot read {}: {e}", p.display()))?;
@@ -3642,7 +3678,7 @@ pub fn import_into(state_dir: &Path, files: &ImportFiles, book: &mut crate::cons
 fn summary_lines(s: &AccountSettings, asc: bool, files: bool) -> Vec<String> {
     vec![
         if s.enabled() { format!("password sign-in: on at {} (organization {}), proxy {}", s.account_base, s.org(), if s.account_proxy.is_empty() { "none" } else { s.account_proxy.as_str() }) } else { "password sign-in: off (no account_base)".into() },
-        format!("relay: {} at {}:{}; invites name {}:{}{}", s.relay_name, s.relay_address, s.relay_port, s.invite_server, s.invite_port, if s.invite_address.is_empty() { String::new() } else { format!(" via {}", s.invite_address) }),
+        format!("relay: {} at {}:{}; invites name {}:{}{}", s.relay_server(), s.relay_address, s.relay_port, s.invite_server, s.invite_port, if s.invite_address.is_empty() { String::new() } else { format!(" via {}", s.invite_address) }),
         format!("auto approve: {}", if s.auto_approve.is_empty() { "nobody".into() } else { s.auto_approve.join(", ") }),
         format!("TestFlight: {}", if s.testflight.is_some() && asc { "on" } else { "off" }),
         format!(
@@ -3993,6 +4029,7 @@ mod tests {
             relay_address: "10.42.42.10".into(),
             relay_port: 443,
             relay_name: "meet.emertins.com".into(),
+            relay_server: String::new(),
             relay_cert_pem: String::new(),
             relay_ca_pem: ca_pem.into(),
             invite_server: "meet.emertins.com".into(),
@@ -4001,6 +4038,7 @@ mod tests {
             auto_approve: vec!["enrique.mertins+appreview@gmail.com".into()],
             testflight: None,
             files_base: "https://lucidhubmeeting.emertins.com:8443".into(),
+            base_aliases: Vec::new(),
         }
     }
 
@@ -4707,6 +4745,40 @@ https://lucidhubmeeting.emertins.com:8443/meet/signin\n";
         // with password sign-in off the pages are not served, and neither is their brand
         let off = world_with("acct-brand-off", true, false);
         assert_eq!(call(&off.a, "GET", "/meet/api/brand", None, b"").unwrap().status, 404);
+    }
+
+    #[test]
+    fn a_renamed_sign_in_host_still_accepts_the_old_origin() {
+        let w = world("acct-alias");
+        let old = "https://lucidhubmeeting.emertins.com:8443";
+        let renamed = || AccountSettings { account_base: "https://meet.lucidmeetinghub.com:8443".into(), base_aliases: vec![old.into()], ..settings("") };
+        let a = Arc::new(Accounts::new(&w.dir, Parts { settings: Some(renamed()), ..Parts::default() }, w.host.clone(), Arc::new(crate::meet_json::now), None));
+        let origin_refusal = "Refused: this request did not come from the Lucid Meet sign-in page.";
+        for origin in [old, "https://meet.lucidmeetinghub.com:8443"] {
+            let r = call(&a, "POST", "/meet/api/join/info", Some(origin), br#"{"token": "x"}"#).unwrap();
+            assert_ne!(answer(&r)["error"].as_str(), Some(origin_refusal), "{origin}");
+        }
+        let evil = call(&a, "POST", "/meet/api/join/info", Some("https://evil.example"), b"{}").unwrap();
+        assert_eq!((evil.status, answer(&evil)["error"].as_str()), (403, Some(origin_refusal)));
+        // the book keeps the aliases, and one written before the rename reads with none
+        let mut v = renamed().to_value();
+        assert_eq!(AccountSettings::from_value(&v).unwrap().base_aliases, vec![old.to_string()]);
+        v.as_object_mut().unwrap().remove("baseAliases");
+        assert!(AccountSettings::from_value(&v).unwrap().base_aliases.is_empty());
+    }
+
+    #[test]
+    fn a_relay_server_changes_the_name_dialed_not_the_consoles_identity() {
+        let s = settings("");
+        assert_eq!((s.relay_server(), s.console_email().as_str()), ("meet.emertins.com", "console@meet.emertins.com"));
+        let moved = AccountSettings { relay_server: "relay1.lucidmeetinghub.com".into(), ..settings("") };
+        assert_eq!((moved.relay_server(), moved.console_email().as_str()), ("relay1.lucidmeetinghub.com", "console@meet.emertins.com"));
+        assert!(summary_lines(&moved, false, false)[1].starts_with("relay: relay1.lucidmeetinghub.com at 10.42.42.10:443;"));
+        // the book keeps it, and one written before it reads as dialing relay_name
+        let mut v = moved.to_value();
+        assert_eq!(AccountSettings::from_value(&v).unwrap(), moved);
+        v.as_object_mut().unwrap().remove("relayServer");
+        assert_eq!(AccountSettings::from_value(&v).unwrap().relay_server(), "meet.emertins.com");
     }
 
     #[test]
@@ -5672,6 +5744,27 @@ https://lucidhubmeeting.emertins.com:8443/meet/signin\n";
         // settings round-trip through console.json
         let back = crate::console_settings::Settings::from_value(&book.settings.to_value()).unwrap();
         assert_eq!(back.meet_accounts, book.settings.meet_accounts);
+        // a re-import after a rename keeps every sign-in host already accepted (aliases, then the base it replaces)
+        let mut renamed = AccountSettings::from_value(&book.settings.meet_accounts).unwrap();
+        renamed.account_base = "https://meet.lucidmeetinghub.com:8443".into();
+        renamed.base_aliases = vec!["https://old.example.com:8443".into()];
+        renamed.relay_server = "relay1.lucidmeetinghub.com".into();
+        book.settings.meet_accounts = renamed.to_value();
+        let again = ImportFiles {
+            old_state: files.old_state.clone(),
+            old_config: files.old_config.clone(),
+            relay_cert: files.relay_cert.clone(),
+            relay_key: files.relay_key.clone(),
+            relay_ca: files.relay_ca.clone(),
+            asc_key: None,
+            files_secret: files.files_secret.clone(),
+            replace: true,
+        };
+        import_into(&dir, &again, &mut book, &mut MemSink::default(), now_ms).unwrap();
+        let s = AccountSettings::from_value(&book.settings.meet_accounts).unwrap();
+        assert_eq!(s.account_base, "https://lucidhubmeeting.emertins.com:8443");
+        assert_eq!(s.base_aliases, ["https://old.example.com:8443", "https://meet.lucidmeetinghub.com:8443"]);
+        assert_eq!((s.relay_server(), s.relay_name.as_str()), ("relay1.lucidmeetinghub.com", "meet.emertins.com"));
         // any file there, even one that does not read, is refused without --replace, before anything is sealed
         for existing in ["not json", "{}"] {
             std::fs::write(dir.join(STATE_FILE), existing).unwrap();

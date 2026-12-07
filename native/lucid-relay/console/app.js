@@ -105,6 +105,9 @@
     "license.why.codes": ["none", "wrong-product", "wrong-root", "invalid", "expired"],
     "banner.seats-over": "<seated> people use Meeting Hub; the license covers <users>. On <date> the relay takes seats from <n> people. Request more seats, or pick who gives up a seat.",
     "banner.seats-over.button": "Request more seats",
+    // MR-2a 7.4: more relays than the license covers (mesh mode only).
+    "banner.relays-over": "<used> relays run; the license covers <licensed>. On <date> the newest <n> relays stop. Ask for a license with more relays, or remove relays.",
+    "card.relays": "Relays",
     "locked.title": "<product> needs a license",
     "locked.body": "This relay's license does not include <product>, so its pages are not available. Security actions stay on the Security page. Install a license that includes <product>.",
     "locked.reason": "Why: <problem>",
@@ -165,6 +168,8 @@
     "attention.aaguids-relaxed": "Some approved security key models have no FIPS certificate in their metadata. Under the High profile they would not count.",
     "attention.seal-key-file": "Secrets are protected by a key file next to the state. Run lucid-relay console seal-setup to use the relay's service account or a systemd encrypted credential, as the High profile needs.",
     "attention.seal-lost": "Saved secrets could not be unlocked on this host. Email is off; enter its secrets again. Authenticator apps must be set up again.",
+    "attention.relays-over": "<used> relays run for this organization; the license covers <licensed>. Day <day> of 14: on <date> the newest <n> relays are refused from the mesh.",
+    "attention.relays-refused": "<n> relays are refused from the mesh: the license covers <licensed>.",
     "admins.unproven": "Not signed in since the upgrade",
     "meet.viewer-rights": "Signed in with a passkey that does not come from your Meeting Hub device, so admin actions are off. Sign out, then sign in with a passkey you added from your own Meeting Hub device.",
     "high.viewer-rights": "You signed in without an approved security key, so you have viewer rights. Under this console's High profile, admins and user managers sign in with a FIPS certified hardware security key. You can add one in Your account; another admin then approves it.",
@@ -337,7 +342,8 @@
     "unblock": { title: "Unblock <name>?", body: ["This relay serves it again."], button: ["Unblock", "Ask for approval"] },
     "crl": { title: "Use revocation list version <v>?", body: ["It revokes <n> certificates. Sessions of revoked certificates end now."], button: ["Use this list"] },
     "directory": { title: "Use relay directory version <v>?", body: ["It lists <n> relays."], button: ["Use this directory"] },
-    "request-revoke": { title: "Ask to revoke <name>?", body: ["The root holder (Remote Spokes) or an admin in the Meeting Hub app does the revocation. Until then, you can block it on this relay."], button: ["Send request"] },
+    "request-revoke": { title: "Ask to revoke <name>?", body: ["The root holder (Remote Spokes) or an admin in the Meeting Hub app does the revocation. Until then, you can block it on this relay."], button: ["Send request"],
+      protect: ["Their phones and Meeting Hubs will wipe Lucid's data for <label> the next time they connect."] },
     "request-renew": { title: "Ask the root to renew <name>?", body: ["The root holder renews it and installs the new certificate."], button: ["Send request"] },
     "request-seat": { title: "Ask the root for a license seat for <name>?", body: ["The root holder signs a seat; the hub installs it."], button: ["Send request"] },
     "request-approve": { title: "Ask an admin to approve <name>'s <device>?", body: ["Check code <check>. An admin approves it in the Meeting Hub app after checking the code with <name>."], button: ["Send request"] },
@@ -1891,6 +1897,8 @@
       caState: { ok: "OK", lost: "Key cannot be opened", unreadable: "Records do not read back" }, confirms: "Confirms", disagrees: "Disagrees",
       certPem: "The ended certificate (PEM)", dismiss: "Dismiss", saveDays: "Save", open: "Open",
     },
+    // MR-2a 7.4: a relay's count of relays against its license.
+    relayCount: { over: "over the license", refused: "relays refused" },
     // MR-1 section 4: a Meeting Hub relay cluster (one active relay, one standby) and its signed relay directory.
     cluster: {
       col: "Cluster",
@@ -1909,6 +1917,16 @@
       seconds: "<n> s",
       directory: "Relay directory",
       directoryShort: "version <version>, ends <time>",
+      // MR-2a 7.4: a mesh shows `active` as coordinator and `standby` as replica.
+      mode: "Cluster mode",
+      modes: { pair: "Pair", mesh: "Mesh" },
+      meshRoles: { active: "Coordinator", standby: "Replica", fenced: "Fenced" },
+      coordinator: "Coordinator",
+      meshDirectory: "Mesh directory version",
+      peers: "Relays of the mesh",
+      heardAt: "Last heard",
+      lagGen: "Behind by",
+      refused: "Refused: over the license",
       promote: "Promote",
       demote: "Make standby",
       handover: "Hand over",
@@ -2125,6 +2143,7 @@
       ["license-upgrade-period", "The upgrade period is ending"], ["seats-high", "Most licensed seats are in use"], ["seats-over", "More people than the license covers"],
       ["seats-unseated", "Some people have no seat"], ["seats-protected", "Admins alone use more seats than the license covers"],
       ["seats-held", "People over the license are held without service"], ["uncounted", "Hubs were refused for want of a seat"],
+      ["relays-over", "More relays than the license covers"], ["relays-refused", "Relays are refused from the mesh"],
       ["relay-license-expiring", "A relay's license ends soon", "fleet"], ["relay-license-grace", "A relay's license ended", "fleet"],
       ["relay-license-stopped", "A relay stopped for want of a license", "fleet"]]],
     ["Certificates and revocation", [
@@ -3987,6 +4006,8 @@
     seats: { title: "Seats", go: "#/spokes/seats", line: (c) => [c.n + " of " + (c.m || 0) + " licensed people in use"] },
     relays: { title: "Relays and revocation", go: "#/spokes/relays", line: (c) => ["Revocation list version " + (c.n || 0), c.m != null ? "Issued " + c.m + " days ago" : null] },
     people: { title: "People", go: "#/meet/people", line: (c) => [c.n + " online now", c.m != null ? c.m + " in all" : null] },
+    // MR-2a 7.4: relays heard in the last 24 hours of those the license covers
+    "relays-used": { title: W["card.relays"], go: "#/meet/relays", line: (c) => [c.n + " of " + (c.m || 0) + " licensed relays in use"] },
     approvals: { title: "Waiting approvals", go: "#/meet/enrollments", line: (c) => [c.n + " enrollments, renewals and seeds waiting"] },
     signer: { title: "Signer", go: "#/meet/signer", line: (c) => [c.n != null ? c.n + " days left" : null] },
     release: { title: "Release", go: "#/meet/releases", line: (c) => [c.n != null ? "Latest " + c.n : null, c.m != null ? "Minimum " + c.m : null] },
@@ -4145,7 +4166,7 @@
     if (l) {
       kids.push(panel(null, pairs([
         ["Organization", l.org], ["Product", l.product === "meet" ? W["nav.meet"] : W["nav.spokes"]], ["Edition", editionLabel(l.edition)],
-        ["Users", l.used + " of " + l.users], ["Relays", l.relays], ["State", stateWord(l.state)], ["Days left", l.daysLeft],
+        ["Users", l.used + " of " + l.users], ["Relays", l.relaysUsed != null ? l.relaysUsed + " of " + l.relays : l.relays], ["State", stateWord(l.state)], ["Days left", l.daysLeft],
         ["Ends", daySec(l.exp)], ["Grace days", l.graceDays], [W["dialog.id"], code(l.id)], ["Development license", l.dev ? MSG.yes : undefined],
         ["People one relay holds", l.relayHolds != null ? String(l.relayHolds) : undefined],
       ]), l.relayHolds != null && l.users > l.relayHolds ? el("p", { class: "note" }, fill(W["seats.relay-holds"], { license: l.users, holds: l.relayHolds })) : null));
@@ -4511,6 +4532,15 @@
   // ---- Meeting Hub pages (7.4) ----
   const PERSON_STATES = [["online", "Online"], ["joined", "Joined"], ["waiting", "Waiting"], ["approved", "Approved"], ["invited", "Invited"], ["expired", "Expired"]];
   const lastSeenOf = (p) => Math.max(0, ...(p.devices || []).map((d) => d.lastSeenAt || 0)) || null;
+  // AP-1 6: while the person's organization's current policy has `protect`, "Ask to revoke" adds that their phones and
+  // Meeting Hubs wipe Lucid's data for the organization (`<label>` is the policy's label).
+  function revokeWipe(p, orgList) {
+    const o = p.org ? orgList.find((x) => x.id === p.org.id) : null;
+    const pol = o && o.policy;
+    if (!pol || !pol.protect) return null;
+    const spec = D["request-revoke"];
+    return { body: (v) => [fill(spec.body[0], v), fill(spec.protect[0], { label: pol.label || o.label || o.id })] };
+  }
   pages.meet_people = async (c) => {
     const [d, orgs] = await Promise.all([api("GET", "meet/people?limit=500"), isAdmin() ? api("GET", "meet/organizations").catch(() => ({ organizations: [] })) : { organizations: [] }]);
     const people = d.people || [];
@@ -4539,7 +4569,7 @@
           actions: (dv) => (!isAdmin() ? [] : [
             !dv.blocked && !dv.revoked ? { label: "Block this device on this relay", run: () => blockDialog(dv.label || dv.device, deviceId(dv), (v) => post("meet/block", { principal: p.principal, device: dv.device, hours: v.hours, reason: v.reason }, { action: "meet.block", target: deviceId(dv) })) } : null,
             dv.blocked ? { label: "Unblock", run: () => unblockDialog(dv.label || dv.device, deviceId(dv), dv.blocked, (v) => post("meet/unblock", { principal: p.principal, device: dv.device, reason: v.reason }, { action: "meet.unblock", target: deviceId(dv) })) } : null,
-            !dv.revoked ? { label: "Ask an admin to revoke this device", run: () => newRequest("request-revoke", { name: dv.label || dv.device }, dv.label || dv.device, deviceId(dv), "meet.revoke", { principal: p.principal, device: dv.device }) } : null,
+            !dv.revoked ? { label: "Ask an admin to revoke this device", run: () => newRequest("request-revoke", { name: dv.label || dv.device }, dv.label || dv.device, deviceId(dv), "meet.revoke", { principal: p.principal, device: dv.device }, revokeWipe(p, orgList)) } : null,
           ]),
         })));
       $("person-h").focus();
@@ -5230,10 +5260,92 @@
       blockers.length ? el("ol", { id: "org-retire-left" }, blockers.map((b) => el("li", null, u(b)))) : el("p", null, "Nothing blocks retirement."), retireBtn);
     return [people, ids, connectors, retire];
   }
+  // ---- Mobile app protection (AP-1 8, 9.2, 9.3): one card per organization this console serves. A change is the
+  // organization's next policy, approved by a second admin and signed on the requester's Meeting Hub; Allow and Off
+  // omit a field, Block writes "refuse" for the four data rules and "block" for rooted phones, and no rule at all
+  // removes `protect`. The relay's refusal (its validation or the 2.2 gate sentence) shows unchanged. ----
+  const PROTW = {
+    title: "Mobile app protection",
+    note: "The rules apply to the iPhone and Android apps and to the Meeting Hub on Windows and macOS.",
+    limits: "AP-1 runs inside the Lucid app. It keeps honest people from moving the organization's data out by accident or habit, and wipes lost and offline phones. It cannot stop a modified app or a determined attacker on a jailbroken or rooted phone, a camera pointed at the screen, or data the person already moved before the rule. The relay's minimum app versions keep apps older than AP-1 out once raised.",
+    waiting: "Waiting for an admin to approve on their Meeting Hub",
+    published: "Published as policy version <seq>.",
+    noPolicy: "This organization has no signed policy on this relay yet.",
+    change: "Change mobile app protection",
+    labels: {
+      save: "Save files on the phone", send: "Send to other apps", copy: "Copy out of Lucid", capture: "Screenshots and screen recording",
+      lock: "App lock after", block_h: "Offline: hide after", wipe_d: "Offline: wipe after", rooted: "Jailbroken or rooted phones",
+      ios: "Minimum iOS", android: "Minimum Android",
+    },
+    allow: "Allow", block: "Block", wipe: "Wipe", off: "Off", minutes: "<n> minutes", hours: "<n> hours", days: "<n> days",
+    hint: { lock: "Minutes, 1 to 240. Empty is Off.", block_h: "Hours, 1 to 720. Empty is Off.", wipe_d: "Days, 1 to 365, later than the hide. Empty is Off.", version: "Like 17 or 17.2. Empty is Off." },
+    dlg: { title: "Change the mobile app protection of <org>?", body: ["The organization's policy has the new rules once your Meeting Hub signs it."], button: ["Ask for approval"] },
+  };
+  const PROTECT_DATA = ["save", "send", "copy", "capture"];
+  function protectWords(r) {
+    const rules = r || {};
+    const off = rules.offline || {};
+    const mos = rules.min_os || {};
+    const n = (tpl, x) => (x == null ? PROTW.off : fillText(tpl, { n: x }));
+    return PROTECT_DATA.map((k) => [PROTW.labels[k], rules[k] === "refuse" ? PROTW.block : PROTW.allow]).concat([
+      [PROTW.labels.lock, n(PROTW.minutes, rules.lock)], [PROTW.labels.block_h, n(PROTW.hours, off.block_h)], [PROTW.labels.wipe_d, n(PROTW.days, off.wipe_d)],
+      [PROTW.labels.rooted, rules.rooted === "wipe" ? PROTW.wipe : rules.rooted === "block" ? PROTW.block : PROTW.allow],
+      [PROTW.labels.ios, mos.ios || PROTW.off], [PROTW.labels.android, mos.android || PROTW.off]]);
+  }
+  // The `protect` object the dialog's values ask for (null: no rule, so `protect` is removed). Whole numbers go as
+  // numbers; anything else goes as typed, for the relay to refuse with its own sentence.
+  function protectOf(v) {
+    const out = {};
+    for (const k of PROTECT_DATA) if (v[k] === "refuse") out[k] = "refuse";
+    const num = (x) => (/^\d+$/.test(x) ? parseInt(x, 10) : x);
+    if (v.lock) out.lock = num(v.lock);
+    const offline = {};
+    if (v.block_h) offline.block_h = num(v.block_h);
+    if (v.wipe_d) offline.wipe_d = num(v.wipe_d);
+    if (Object.keys(offline).length) out.offline = offline;
+    if (v.rooted === "block" || v.rooted === "wipe") out.rooted = v.rooted;
+    const mos = {};
+    if (v.ios) mos.ios = v.ios;
+    if (v.android) mos.android = v.android;
+    if (Object.keys(mos).length) out.min_os = mos;
+    return Object.keys(out).length ? out : null;
+  }
+  function protectChange(o) {
+    const rules = o.protect || {};
+    const off = rules.offline || {};
+    const mos = rules.min_os || {};
+    const org = o.label || o.id;
+    const allowBlock = (k) => ({ kind: "select", key: k, label: PROTW.labels[k], options: [["allow", PROTW.allow], ["refuse", PROTW.block]], value: rules[k] === "refuse" ? "refuse" : "allow" });
+    const text = (k, value, note) => ({ key: k, label: PROTW.labels[k], value: value == null ? "" : String(value), note, inputmode: k === "ios" || k === "android" ? "decimal" : "numeric" });
+    confirmDialog({
+      spec: PROTW.dlg, vals: { org }, name: org, id: o.id, two: true,
+      fields: PROTECT_DATA.map(allowBlock).concat([
+        text("lock", rules.lock, PROTW.hint.lock), text("block_h", off.block_h, PROTW.hint.block_h), text("wipe_d", off.wipe_d, PROTW.hint.wipe_d),
+        { kind: "select", key: "rooted", label: PROTW.labels.rooted, options: [["allow", PROTW.allow], ["block", PROTW.block], ["wipe", PROTW.wipe]], value: rules.rooted === "block" || rules.rooted === "wipe" ? rules.rooted : "allow" },
+        text("ios", mos.ios, PROTW.hint.version), text("android", mos.android, PROTW.hint.version), { kind: "reason" }]),
+      body: () => [el("p", null, PROTW.dlg.body[0]), el("p", null, PROTW.note)],
+      run: (v) => post("meet/protect/policy", { org: o.id, protect: protectOf(v), reason: v.reason }, { action: "meet.protect.policy", target: o.id }),
+    });
+  }
+  function protectCards(d) {
+    if (!d) return [];
+    const cards = (d.orgs || []).map((o) => {
+      const saving = o.saving || [];
+      const last = (o.results || []).slice(-1)[0];
+      return sub(o.label || o.id,
+        o.policy ? null : banner("warn", MSG.sev.warn, PROTW.noPolicy),
+        saving.length ? banner("info", MSG.sev.info, PROTW.waiting) : last ? el("p", null, fillText(PROTW.published, { seq: last.seq })) : null,
+        pairs(protectWords(o.protect)),
+        isAdmin() && o.policy ? btn(PROTW.change, () => protectChange(o), "primary") : null);
+    });
+    return [panel(PROTW.title, el("p", null, PROTW.note), el("p", null, PROTW.limits), d.needs ? banner("warn", MSG.sev.warn, u(d.needs)) : null,
+      ...(cards.length ? cards : [emptyLine(MSG.noneYet)]))];
+  }
   pages.meet_organizations = async () => {
-    const [d, inv] = await Promise.all([api("GET", "meet/organizations"), isAdmin() ? orgInventory().catch((e) => (String(e && e.message).includes("already retired") ? { retired: true } : { error: e })) : { error: null }]);
+    const [d, inv, protect] = await Promise.all([api("GET", "meet/organizations"), isAdmin() ? orgInventory().catch((e) => (String(e && e.message).includes("already retired") ? { retired: true } : { error: e })) : { error: null },
+      isAdmin() ? api("GET", "meet/protect").catch(() => null) : null]);
     const migration = inv.error !== undefined ? (inv.error ? [pageError(inv.error)] : []) : orgMigration(inv);
-    return [head(PAGE_LABEL.meet.organizations), help("help.meet-policies"), ...migration, panel(null, dataTable({
+    return [head(PAGE_LABEL.meet.organizations), help("help.meet-policies"), ...migration, ...protectCards(protect), panel(null, dataTable({
       caption: PAGE_LABEL.meet.organizations, rows: d.organizations || [], empty: W["empty.organizations"], text: (o) => [o.id, o.label].join(" "), name: (o) => o.label || o.id,
       cols: [{ key: "label", label: "Organization", cell: (o) => u(o.label || o.id) }, { key: "id", label: W["dialog.id"], cell: (o) => code(o.id) }, { key: "members", label: "Members" },
         { key: "bridgesOn", label: "Bridges", cell: (o) => onOff(o.bridgesOn) }, { key: "orgAdmins", label: "Org admins" },
@@ -8100,7 +8212,8 @@
   const CLUSTER_TONE = { active: "ok", standby: "none", fenced: "warn" };
   const numText = (v) => (v == null ? undefined : String(v));
   function clusterRole(c) {
-    return c.role ? toneChip(FMSG.cluster.roles[c.role] || stateWord(c.role), CLUSTER_TONE[c.role]) : MSG.unknown;
+    const roles = c.mode === "mesh" ? FMSG.cluster.meshRoles : FMSG.cluster.roles;
+    return c.role ? toneChip(roles[c.role] || stateWord(c.role), CLUSTER_TONE[c.role]) : MSG.unknown;
   }
   const lagText = (c) => (c.lagS == null ? undefined : fillText(FMSG.cluster.seconds, { n: String(Math.round(c.lagS)) }));
   function clusterCell(r) {
@@ -8117,7 +8230,19 @@
       : fillText(FMSG.cluster.directoryShort, { version: String(c.directoryVersion), time: c.directoryExpires ? when(c.directoryExpires) : MSG.unknown });
     return [[FMSG.cluster.id, numText(c.cluster)], [FMSG.cluster.node, numText(c.node)], [FMSG.cluster.role, clusterRole(c)],
       [FMSG.cluster.epoch, numText(c.epoch)], [FMSG.cluster.generation, numText(c.generation)], [FMSG.cluster.lag, lagText(c)],
-      [FMSG.cluster.peer, numText(c.peer)], [FMSG.cluster.witness, yn(c.witness)], [FMSG.cluster.autoPromote, yn(c.autoPromote)], [FMSG.cluster.directory, dir]];
+      [FMSG.cluster.peer, numText(c.peer)], [FMSG.cluster.witness, yn(c.witness)], [FMSG.cluster.autoPromote, yn(c.autoPromote)], [FMSG.cluster.directory, dir],
+      // MR-2a 7.4: the mesh's coordinator, its directory and every relay of it (role, last heard, lag, refused)
+      [FMSG.cluster.mode, c.mode ? FMSG.cluster.modes[c.mode] || stateWord(c.mode) : undefined],
+      [FMSG.cluster.coordinator, c.mode === "mesh" ? numText(c.coordinator) || MSG.unknown : undefined],
+      [FMSG.cluster.meshDirectory, numText(c.meshDirectoryVersion)],
+      [FMSG.cluster.peers, Array.isArray(c.peers) && c.peers.length ? meshPeers(c) : undefined]];
+  }
+  function meshPeers(c) {
+    return el("ul", { class: "plain" }, c.peers.slice(0, 100).map((p) => el("li", null, u(p.node || ""), p.region ? " (" + clean(p.region) + ")" : null, " ",
+      clusterRole({ mode: "mesh", role: p.role }),
+      p.heardAt != null ? ", " + FMSG.cluster.heardAt + " " + whenAny(p.heardAt) : null,
+      p.lagGen != null ? ", " + FMSG.cluster.lagGen + " " + p.lagGen : null,
+      p.refused ? [" ", toneChip(FMSG.cluster.refused, "bad")] : null)));
   }
   // A standby or fenced relay can be promoted; the active one made a standby or handed over (contract 2.5).
   function clusterActions(r) {
@@ -9319,11 +9444,20 @@
     // leave the column empty (L-6).
     const users = (x) => (x.license && x.license.users != null ? (x.license.used != null ? x.license.used : (x.seats || {}).seated || 0) + " of " + x.license.users : "");
     const withUsers = rows.some((x) => users(x) !== "");
+    // MR-2a 7.4: relays used of licensed beside the seats (relays from before MR-2a report none)
+    const relaysOf = (x) => (x.relays && x.relays.used != null ? x.relays.used + " of " + x.relays.licensed : "");
+    const relaysCell = (x) => {
+      const said = relaysOf(x);
+      const st = x.relays ? x.relays.state : null;
+      return st === "over" || st === "refused" ? toneChip(said + ", " + FMSG.relayCount[st], st === "refused" ? "bad" : "warn") : said;
+    };
+    const withRelays = rows.some((x) => relaysOf(x) !== "");
     return [head(FW["nav.license"]), panel(null, dataTable({
       caption: FW["nav.license"], rows, empty: MSG.noneYet, name: (x) => relayName(x.relay),
       cols: [{ key: "relay", label: FMSG.cols.relay, cell: (x) => u(relayName(x.relay)) }, { key: "product", label: FMSG.cols.product, cell: (x) => productWord(x.product) },
         { key: "state", label: FMSG.cols.state, cell: (x) => stateWord((x.license || {}).state || "none"), sort: (x) => (x.license || {}).state },
         withUsers ? { key: "users", label: "Users", cell: users, sort: (x) => (x.license || {}).users } : null,
+        withRelays ? { key: "relays", label: W["card.relays"], cell: relaysCell, sort: (x) => (x.relays || {}).used } : null,
         { key: "days", label: FMSG.cols.days, cell: (x) => (x.license && x.license.daysLeft != null ? x.license.daysLeft : "") },
         { key: "service", label: MSG.serviceLabel, cell: (x) => {
           const s = serviceOf(x);
