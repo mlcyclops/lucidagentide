@@ -8,7 +8,7 @@
 import { describe, expect, test } from "bun:test";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { agentTableLines, clickTarget, deckLines, deckStrip, deckStripEntries, fmtElapsed, HubComponent, kgPages, modelCatalog, fitBlock, paneRects, railLine, railRows, spaceTableLines, type HubData, type HubGeometry, type HubHostLanes, type HubSpace } from "./hub_tui.ts";
+import { agentTableLines, clickTarget, deckLines, deckStrip, deckStripEntries, fmtElapsed, HubComponent, kgPages, modelCatalog, fitBlock, fitHint, paneRects, railLine, railRows, spaceTableLines, type HubData, type HubGeometry, type HubHostLanes, type HubSpace } from "./hub_tui.ts";
 import { Spaces } from "./hub_spaces.ts";
 
 describe("fitBlock", () => {
@@ -435,4 +435,25 @@ describe("sidebar divider (#809)", () => {
       expect(hub.render(width).map(plain).slice(1, 6).every((r) => [...r][19] === "│")).toBe(true);
     });
   }
+});
+
+describe("fitHint (#811)", () => {
+  const hint = " j/k select · ⏎ open · n new · x kill · ⌃k palette · ? help";
+  test("returns the hint unchanged when it fits", () => {
+    expect(fitHint(hint, 200)).toBe(hint);
+  });
+  test("drops whole items from the end, never cuts mid-item", () => {
+    const out = fitHint(hint, 50);
+    expect(out).not.toContain("…");
+    expect(Bun.stringWidth(out)).toBeLessThanOrEqual(50);
+    expect(out).toBe(" j/k select · ⏎ open · n new · x kill");
+  });
+  test("falls back to char truncation when the first item alone does not fit", () => {
+    const out = fitHint(hint, 6);
+    expect(out.length).toBeGreaterThan(0);
+    expect(Bun.stringWidth(out)).toBeLessThanOrEqual(6);
+  });
+  test("measures wide chars", () => {
+    expect(Bun.stringWidth(fitHint(" 漢字漢字 · 漢字漢字", 10))).toBeLessThanOrEqual(10);
+  });
 });
