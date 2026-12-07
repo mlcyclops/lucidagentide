@@ -63,9 +63,12 @@ export interface RemoteSpokesDeps {
   fetch?: typeof fetch;
 }
 
-type PluginReply = { ok: true; status: number; data: unknown } | { ok: false; error: string };
+export type PluginReply = { ok: true; status: number; data: unknown } | { ok: false; error: string };
+/** What reaching the plugin needs. */
+export type PluginDeps = Pick<RemoteSpokesDeps, "endpoint" | "installed" | "fetch">;
 
-async function callPlugin(deps: RemoteSpokesDeps, method: "GET" | "POST", path: string, body: Record<string, unknown> | undefined, timeoutMs: number): Promise<PluginReply> {
+/** One /host/* call on the hub plugin. P-REMOTECHG.1 (ADR-0799, remote_changes.ts) calls it too. */
+export async function callPlugin(deps: PluginDeps, method: "GET" | "POST", path: string, body: Record<string, unknown> | undefined, timeoutMs: number): Promise<PluginReply> {
   const ep = deps.endpoint();
   if (!ep) return { ok: false, error: deps.installed() ? "The Remote Agents plugin is not running." : "The Remote Agents plugin is not installed." };
   try {
@@ -83,12 +86,12 @@ async function callPlugin(deps: RemoteSpokesDeps, method: "GET" | "POST", path: 
 }
 
 /** The plugin's error text from a non-2xx reply. */
-function pluginError(r: { status: number; data: unknown }): string {
+export function pluginError(r: { status: number; data: unknown }): string {
   return field(asRecord(r.data), "error", 500) || `the Remote Agents plugin answered ${r.status}`;
 }
 
 /** The hub as the IDE shows it. Never throws: every failure is an unavailable view with the reason. */
-export async function loadHub(deps: RemoteSpokesDeps): Promise<RemoteHubView> {
+export async function loadHub(deps: PluginDeps): Promise<RemoteHubView> {
   if (!deps.endpoint()) {
     return deps.installed()
       ? { available: false, plugin: "stopped", reason: "The Remote Agents plugin is not running. Start it to see your remote agents here." }
@@ -117,7 +120,7 @@ export async function remoteSpokesPanelUrl(deps: RemoteSpokesDeps, ideOrigin: st
 }
 
 /** A plain JSON object from the plugin, or null. */
-function asRecord(v: unknown): Record<string, unknown> | null {
+export function asRecord(v: unknown): Record<string, unknown> | null {
   return typeof v === "object" && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
 }
 
@@ -336,7 +339,7 @@ export async function handleRemoteSpokes(req: Request, path: string, deps: Remot
 
 /** Why this hub may not act on `node` with `scope`, or null when it may. ADR-0512: nothing at all goes to a spoke the
  *  hub marks deactivated (it is unplugged or elsewhere on purpose), recall and deny included. */
-function checkHub(hub: RemoteHubView, node: string, scope: "recall" | "drive" | "approve" | "deny"): string | null {
+export function checkHub(hub: RemoteHubView, node: string, scope: "recall" | "drive" | "approve" | "deny"): string | null {
   if (!hub.available) return hub.reason;
   const spoke = NODE_RE.test(node) ? hub.spokes.find((s) => s.node === node) : undefined;
   if (!spoke) return "this hub does not know that agent";
@@ -345,6 +348,6 @@ function checkHub(hub: RemoteHubView, node: string, scope: "recall" | "drive" | 
   return null;
 }
 
-function labelOf(hub: RemoteHubView, node: string): string {
+export function labelOf(hub: RemoteHubView, node: string): string {
   return (hub.available ? hub.spokes.find((s) => s.node === node)?.label : undefined) ?? node.slice(0, 12);
 }

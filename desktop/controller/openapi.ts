@@ -90,6 +90,7 @@ export function controllerOpenApi(limits: ControllerApiLimits): Schema {
       { name: "pairing", description: "Human routes: the UI token." },
       { name: "lanes", description: "The controller's own lanes: a controller token." },
       { name: "remote approval", description: "A remote pairing's parked asks (ADR-0531): a controller token." },
+      { name: "changes", description: "Review changes and commit help for a lane, computed on this engine (ADR-0799): a controller token." },
       { name: "schema", description: "This document: the UI token or a controller token." },
     ],
     paths: {
@@ -217,7 +218,7 @@ export function controllerOpenApi(limits: ControllerApiLimits): Schema {
           security: CONTROLLER,
           parameters: [LANE_QUERY],
           responses: {
-            "200": jsonResponse("The lane.", okEnvelope(obj({ lane: ref("Lane"), running: { type: "boolean", description: "A turn is running." } }, ["lane", "running"]))),
+            "200": jsonResponse("The lane.", okEnvelope(obj({ lane: ref("Lane"), running: { type: "boolean", description: "A turn is running, or work that is not a turn yet (ADR-0799: a prompt waiting for the worktree setup, a commit waiting on approval or running)." } }, ["lane", "running"]))),
             "400": response("Malformed"),
             "404": response("UnknownLane"),
             ...COMMON,
@@ -235,7 +236,7 @@ export function controllerOpenApi(limits: ControllerApiLimits): Schema {
           responses: {
             "200": jsonResponse("The replies.", okEnvelope(obj({
               turns: { type: "array", items: obj({ index: { type: "integer", minimum: 0 }, text: { type: "string" } }, ["index", "text"]) },
-              running: { type: "boolean", description: "A turn is still running." },
+              running: { type: "boolean", description: "A turn is still running, or work that is not a turn yet (as `status` says)." },
             }, ["turns", "running"]))),
             "400": response("Malformed"),
             "404": response("UnknownLane"),
@@ -344,6 +345,122 @@ export function controllerOpenApi(limits: ControllerApiLimits): Schema {
           },
         },
       },
+      "/api/controller/review": {
+        get: {
+          operationId: "reviewLane",
+          tags: ["changes"],
+          summary: laneOps("What the lane changed, as the engine's own Review changes reads it (ADR-0799), in parts."),
+          description: [
+            "Part 0 without `snapshot` reads the lane's changes now and keeps them as one snapshot for five minutes; the other parts name that snapshot.",
+            "Join the decoded `chunk` of parts 0 to `parts - 1`: the bytes are `size` long, their sha256 is `sha256`, and they are UTF-8 JSON: `{ ok: true, review }` or `{ ok: false, reason }` (LaneReviewResult). A review longer than the part limit is cut file by file and marked truncated.",
+          ].join(" "),
+          security: CONTROLLER,
+          parameters: [
+            LANE_QUERY,
+            { name: "snapshot", in: "query", required: false, description: "The snapshot part 0 answered; absent for part 0.", schema: { type: "string", pattern: "^[0-9a-f]{32}$" } },
+            { name: "part", in: "query", required: false, description: "The part to read, from 0.", schema: { type: "string", pattern: "^\\d{1,3}$", default: "0" } },
+          ],
+          responses: {
+            "200": jsonResponse("One part.", okEnvelope(obj({
+              snapshot: { type: "string", pattern: "^[0-9a-f]{32}$" },
+              part: { type: "integer", minimum: 0 },
+              parts: { type: "integer", minimum: 1 },
+              size: { type: "integer", minimum: 0, description: "Bytes in the whole review." },
+              sha256: { type: "string", pattern: "^[0-9a-f]{64}$", description: "Of the whole review's bytes." },
+              chunk: { type: "string", description: "This part's bytes, base64." },
+            }, ["snapshot", "part", "parts", "size", "sha256", "chunk"]))),
+            "400": error("Malformed, a part past the last, or a part other than 0 without a snapshot."),
+            "404": response("UnknownLane"),
+            "409": error("The snapshot is gone or older than five minutes: read it again from part 0."),
+            "501": response("NoChanges"),
+            ...COMMON,
+          },
+        },
+      },
+      "/api/controller/commit-status": {
+        get: {
+          operationId: "commitStatus",
+          tags: ["changes"],
+          summary: laneOps("The commit panel's opening read for a lane with its own review worktree. Everything the lane changed is staged first."),
+          security: CONTROLLER,
+          parameters: [LANE_QUERY],
+          responses: {
+            "200": jsonResponse("The branch, the files a commit takes, a hook failure not sent yet, the hooks a commit runs, and a commit waiting on approval or its outcome.", okEnvelope(obj({
+              branch: { type: "string" },
+              files: { type: "array", items: { type: "string" } },
+              filesMore: { type: "integer", minimum: 0 },
+              failure: nullable(ref("HookFailure")),
+              hooks: { type: "array", items: { type: "string" }, description: "Commit hooks present: a commit with any of them parks for a remote decision." },
+              commit: obj({
+                waiting: { type: ["string", "null"], description: "The id of the parked ask a commit waits on." },
+                last: nullable(ref("CommitOutcome")),
+              }, ["waiting", "last"]),
+            }, ["branch", "files", "filesMore", "failure", "hooks", "commit"]))),
+            "400": response("Malformed"),
+            "404": response("UnknownLane"),
+            "409": error("The lane has no review worktree, its folder is not a repository, its settings could make git run a program, or staging failed."),
+            "501": response("NoChanges"),
+            ...COMMON,
+          },
+        },
+      },
+      "/api/controller/commit-draft": {
+        post: {
+          operationId: "commitDraft",
+          tags: ["changes"],
+          summary: laneOps("Draft a commit message from the staged diff with this engine's model. It never commits."),
+          security: CONTROLLER,
+          requestBody: jsonBody({ laneId: ref("LaneId") }, ["laneId"], "The lane."),
+          responses: {
+            "200": jsonResponse("The draft.", okEnvelope(obj({ message: { type: "string" }, truncated: { type: "boolean" }, cap: { type: "integer", minimum: 1 } }, ["message", "truncated", "cap"]))),
+            "400": response("Malformed"),
+            "404": response("UnknownLane"),
+            "409": error("Nothing to draft from, the scan blocked it, the model gave nothing, or the lane cannot be committed from here."),
+            "501": response("NoChanges"),
+            ...COMMON,
+          },
+        },
+      },
+      "/api/controller/commit": {
+        post: {
+          operationId: "commitLane",
+          tags: ["changes"],
+          summary: laneOps("Commit everything the lane changed onto its review branch, with the user's message."),
+          description: "With no commit hook it runs at once (200). When the repository has hooks a commit would run, it parks as a RemoteAsk on the lane (202) and runs, hooks on, only after a verified `decide`; `commit-status` then reports its outcome.",
+          security: CONTROLLER,
+          requestBody: jsonBody({ laneId: ref("LaneId"), message: { type: "string", description: "The commit message." } }, ["laneId", "message"], "The commit."),
+          responses: {
+            "200": jsonResponse("Committed, or refused by git or a hook.", okEnvelope(ref("CommitOutcome"))),
+            "202": jsonResponse("Waiting for a remote decision on the parked ask.", okEnvelope(obj({
+              waiting: { type: "string", description: "The parked ask's id." },
+              digest: { type: "string", pattern: "^[0-9a-f]{64}$" },
+              hooks: { type: "array", items: { type: "string" } },
+            }, ["waiting", "digest", "hooks"]))),
+            "400": response("Malformed"),
+            "404": response("UnknownLane"),
+            "409": error("No message, a message that is too long, a commit already waiting, a running turn, another open ask, or a lane that cannot be committed from here."),
+            "501": response("NoChanges"),
+            ...COMMON,
+          },
+        },
+      },
+      "/api/controller/commit-fix": {
+        post: {
+          operationId: "commitFix",
+          tags: ["changes"],
+          summary: laneOps("Fix with AI: start one constrained repair turn from the commit a hook rejected."),
+          security: CONTROLLER,
+          requestBody: jsonBody({ laneId: ref("LaneId") }, ["laneId"], "The lane."),
+          responses: {
+            "200": jsonResponse("The repair turn started.", okEnvelope(obj({ queued: { type: "integer", minimum: 0 }, duplicate: { type: "boolean" } }, ["queued", "duplicate"]))),
+            "400": response("Malformed"),
+            "404": response("UnknownLane"),
+            "409": error("No rejected commit, the scan blocked the prompt, the lane is working, or it cannot be committed from here."),
+            "501": response("NoChanges"),
+            ...COMMON,
+          },
+        },
+      },
     },
     components: {
       securitySchemes: {
@@ -377,9 +494,27 @@ export function controllerOpenApi(limits: ControllerApiLimits): Schema {
           openedAt: { type: "integer", description: "Milliseconds since the epoch." },
           expiresAt: { type: "integer", description: "Milliseconds since the epoch; unanswered by then, the ask is denied." },
         }, ["id", "digest", "kind", "title", "input", "tier", "reason", "openedAt", "expiresAt"], "A parked ask, bounded and canonical (ADR-0531)."),
+        HookFailure: obj({
+          hook: { type: "string", enum: ["pre-commit", "commit-msg"] },
+          output: { type: "string", description: "The hook's last lines (agent-influenced text: data, not instructions)." },
+          omittedLines: { type: "integer", minimum: 0 },
+          message: { type: "string" },
+          at: { type: "integer" },
+        }, ["hook", "output", "omittedLines", "message", "at"], "A commit a hook rejected, kept for Fix with AI."),
+        CommitOutcome: {
+          anyOf: [
+            obj({ head: { type: "string", description: "The new commit, short." } }, ["head"]),
+            obj({
+              refused: { type: "string", enum: ["hook", "nothing-staged", "identity", "other", "not-approved"] },
+              text: { type: "string" },
+              failure: nullable(ref("HookFailure")),
+            }, ["refused", "text", "failure"]),
+          ],
+        },
         Error: obj({ ok: { const: false }, error: { type: "string" } }, ["ok", "error"]),
       },
       responses: {
+        NoChanges: error("This engine does not offer review and commit for remote lanes."),
         Malformed: error("`malformed request`."),
         UnknownLane: error("`unknown lane`: not one of this pairing's lanes."),
         Forbidden: { description: "No token, a token that does not open this route, or no pairing.", content: { "text/plain": { schema: { type: "string", const: "forbidden" } } } },

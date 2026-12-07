@@ -51,6 +51,7 @@ Settings as it exists on master and say which ones the rework closes.
 | First-run gates before the first prompt | up to 4 modals (role, email, gov/CUI, provider) + a 4 to 7 step tour | `app.ts:4774-4780`, `tour.ts` |
 | Fleet dock header controls | 5 + headroom readout at baseline; 4 after ADR-0634 (Ask, Agent, More, Minimize, plus Next only when an agent needs you: Close removed, it hid the panel like Minimize but left no pill); 9 more behind "More", 11 after the Orca parity set (+2: Outside agents, Issues; Issues left the rail and is also in the palette) | `fleet_grid.ts:311-321`, `251-262` |
 | Fleet agent card header buttons | +1 after the Orca parity set: one "Changes" button (justified: review and commit an agent's work without leaving Lucid); review notes and commit live inside its dialog, not as more header buttons | `fleet_grid.ts` |
+| Remote agent card header buttons | +1 after ADR-0799: the same one "Changes" button on a remote agent's card (justified: the same review and commit as a local card, done on the agent's own machine); it opens the same dialog, no new overlay, which says "runs on <machine>" | `orbit_remote.ts` `buildLaneCard` |
 | Preview header controls | +1 after ADR-0786: Pick (justified: point at an element in the page and hand it to the agent instead of describing it) | `preview_pick_ui.ts` |
 | Left rail buttons after the Orca parity set | unchanged (Issues lives in Fleet More and the palette, not the rail) | `app.ts` rail markup |
 | Plugins flyout tabs | 3 (Premium, Free, Installed) | `plugins_flyout.ts:293` |

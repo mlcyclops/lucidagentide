@@ -2303,3 +2303,8 @@ demo-P-PWAPUSH.1: ## P-PWAPUSH.1 (ADR-0793): "ping my phone when an agent needs 
 	$(BUN) run tools/remote-pwa/build.ts
 	node --check desktop/scripts/demo_p_pwapush_1_ui.mjs
 	@if { [ -n "$$LUCID_DEMO_CDP_URL" ] || [ -n "$$LUCID_DEMO_BROWSER_URL" ]; } && [ -n "$$LUCID_DEMO_URL" ]; then node desktop/scripts/demo_p_pwapush_1_ui.mjs; else echo "demo-P-PWAPUSH.1: set LUCID_DEMO_BROWSER_URL (or LUCID_DEMO_CDP_URL) and LUCID_DEMO_URL to run the real-UI proof"; fi
+
+.PHONY: demo-P-REMOTECHG.1
+demo-P-REMOTECHG.1: ## P-REMOTECHG.1 (ADR-0799): Review changes, commit help and worktree setup for a remote agent, computed by the spoke's own engine (controller routes review, commit-status, commit-draft, commit, commit-fix) and shown on the remote card's Changes button; a hooked commit and an unapproved worktree setup list park for a verified decision. The add-on half is docs/addon-patches/p-remotechg-1.patch. Hub and spoke on one machine, then the real-UI proof when LUCID_DEMO_BROWSER_URL and LUCID_DEMO_URL are set (QA engine: bun desktop/scripts/fleet_demo/start_qa_fleet.mjs 7856, browser on CDP 9366)
+	$(BUN) test $(TEST_IGNORES) desktop/controller/changes.test.ts desktop/remote_changes.test.ts desktop/controller/openapi.test.ts desktop/controller/controller.test.ts desktop/controller/lane_lifecycle.test.ts tools/ux_pr_gate.test.ts harness/adr_numbering.test.ts
+	$(BUN) run desktop/scripts/demo_p_remotechg_1.ts
