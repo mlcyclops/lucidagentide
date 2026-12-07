@@ -3848,8 +3848,8 @@ html[data-pchip-motion="still"] .ta-orbit,html[data-pchip-motion="still"] .ta-sh
    `#app-inner.sidebar-collapsed .rail` rule, which also matches this panel (both carry .rail). */
 #app-inner .inspector.rail.agents-view{opacity:1}
 .inspector.rail.agents-view .rail-head{transition:opacity var(--t) var(--ease)}
-/* #776: an idle Agent box dims its art, never its caption, so the name keeps >= 4.5:1 at rest */
-.inspector.rail.agents-view:not(:hover) :is(.rail-head,.agr-arrow.agr-on,.agr-tile:not(.work):not(.hot):not(:focus-visible) > :not(.l)){opacity:.55}
+/* #776: an idle Agent box dims its art, never its caption, so the name keeps >= 4.5:1 at rest; the LED keeps its own opacity:0 */
+.inspector.rail.agents-view:not(:hover) :is(.rail-head,.agr-arrow.agr-on,.agr-tile:not(.work):not(.hot):not(:focus-visible) > :not(.l):not(.agr-led)){opacity:.55}
 .inspector.rail.agents-view .metrics-rail{overflow:hidden}
 .inspector.agents-view .rail-tiles{display:none}
 .agr-view{display:flex;flex-direction:column;gap:6px;flex:1;min-height:0}
