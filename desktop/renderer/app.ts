@@ -730,7 +730,7 @@ function buildShell(): void {
         <div class="set-head">
           <div class="set-title" data-tip="Meetings|Notes, decisions and open action items from your Lucid Meeting Hub. Nothing is stored in the IDE: the Hub's encrypted vault stays the single source of truth, and marking an action item done updates the Hub itself.">${icon("calendar", 17)} Meetings <span class="set-sub" id="meetScopeLbl"></span></div>
           <div class="kg-tools">
-            <input id="meetSearch" class="kg-search" aria-label="Search meetings" type="search" placeholder="Search meetings…" spellcheck="false" autocomplete="off" data-tip="Search|Find a meeting by title, person or content. Needs the Hub vault unlocked." />
+            <input id="meetSearch" class="kg-search" aria-label="Search meetings" type="search" placeholder="Search" spellcheck="false" autocomplete="off" data-tip="Search|Find a meeting by title, person or content. Needs the Hub vault unlocked." />
             <button class="btn-mini btn-icon" id="meetRefresh" data-tip="Refresh|Re-read the Hub. The panel never polls on a timer.">${icon("refresh", 14)}</button>
             <button class="set-close" id="meetClose" data-tip="Close">${icon("close", 16)}</button>
           </div>
@@ -10545,10 +10545,12 @@ async function renderMeetings(): Promise<void> {
     meetSig = sig;
     $("#meetBody")!.innerHTML = meetingsPanelHtml(view);
   }
-  $("#meetScopeLbl")!.textContent = !view.installed ? (view.error ? "Hub address refused" : "Hub not running")
+  const scopeLbl = $("#meetScopeLbl")!;
+  scopeLbl.textContent = !view.installed ? (view.error ? "Hub address refused" : "Hub not running")
     : !view.paired ? "not paired"
     : view.locked ? "locked - metadata only"
     : `${view.total} meeting${view.total === 1 ? "" : "s"}`;
+  scopeLbl.dataset.tip = scopeLbl.textContent; // #804: the label ellipsizes in a narrow header; the tip keeps it whole
   if (!view.paired || !view.rows.some((r) => r.filename === meetSelected)) {
     meetSelected = null;
     $("#meetDetail")!.innerHTML = meetingDetailHtml(null, []);
