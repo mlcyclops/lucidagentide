@@ -3914,6 +3914,7 @@ html[data-pchip-motion="still"] .ta-orbit,html[data-pchip-motion="still"] .ta-sh
 @keyframes agrLed{0%,100%{opacity:1}50%{opacity:.35}}
 .agr-tile.work .agr-art{filter:drop-shadow(0 0 4px color-mix(in srgb,var(--G) 40%,transparent))}
 .agr-add{--tc:var(--accent-2);border-style:dashed;background:transparent;box-shadow:none}
+.agr-add .l{color:var(--txt-2)}
 .agr-add-art rect{fill:none;stroke:var(--txt-4);stroke-dasharray:3 2.4}
 .agr-add-art path{fill:none;stroke:var(--txt-3);stroke-width:1.8;stroke-linecap:round}
 .agr-add:hover .agr-add-art path{stroke:var(--accent-2)}

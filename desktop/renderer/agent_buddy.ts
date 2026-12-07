@@ -423,7 +423,7 @@ export function mountAgentBuddies(d: AgentBuddiesDeps): AgentBuddies {
       b.name = name;
       b.btn.setAttribute("aria-label", `${name}: ideas`);
       const label = b.host.querySelector<HTMLElement>(".abd-name");
-      if (label) { label.textContent = name; label.title = name; }
+      if (label) label.textContent = name;
     }
     // The app's own tooltip (ui.ts setTip), not the browser's: who it is, what it is doing, and what a click does.
     const tip = buddyTip(whereLine(b), ideasOf(b.agent));
