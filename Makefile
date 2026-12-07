@@ -2331,3 +2331,7 @@ demo-P-PERSIST.1: ## P-PERSIST.1 (ADR-0796): what survives a restart. Unsent Rev
 	$(BUN) test $(TEST_IGNORES) desktop/attention_center.test.ts desktop/worktree_setup.test.ts desktop/worktree_routes.test.ts desktop/renderer/review_notes_store.test.ts desktop/renderer/ui_prefs_store.test.ts harness/adr_numbering.test.ts
 	node --check desktop/scripts/demo_p_persist_1.mjs
 	@if [ "$$LUCID_DEMO_UI" = "1" ]; then $(BUN) desktop/scripts/demo_p_persist_1.mjs; else echo "demo-P-PERSIST.1: set LUCID_DEMO_UI=1 to boot the isolated QA engine (7853) and browser (9363) and run the real-UI proof"; fi
+.PHONY: demo-P-REMOTECHG.1
+demo-P-REMOTECHG.1: ## P-REMOTECHG.1 (ADR-0799): Review changes, commit help and worktree setup for a remote agent, computed by the spoke's own engine (controller routes review, commit-status, commit-draft, commit, commit-fix) and shown on the remote card's Changes button; a hooked commit and an unapproved worktree setup list park for a verified decision. The add-on half is docs/addon-patches/p-remotechg-1.patch. Hub and spoke on one machine, then the real-UI proof when LUCID_DEMO_BROWSER_URL and LUCID_DEMO_URL are set (QA engine: bun desktop/scripts/fleet_demo/start_qa_fleet.mjs 7856, browser on CDP 9366)
+	$(BUN) test $(TEST_IGNORES) desktop/controller/changes.test.ts desktop/remote_changes.test.ts desktop/controller/openapi.test.ts desktop/controller/controller.test.ts desktop/controller/lane_lifecycle.test.ts tools/ux_pr_gate.test.ts harness/adr_numbering.test.ts
+	$(BUN) run desktop/scripts/demo_p_remotechg_1.ts

@@ -18,16 +18,19 @@ import { tipValue } from "./tip_text.ts";
 import { popover } from "./ui.ts";
 import { PR_BLOCK, PUSH_SECTION, mountGitPush } from "./git_push_panel.ts"; // P-GITPUSH.1 (ADR-0794)
 import type { CommitFailureKind, FailureView, PrView, SentView, StatusView } from "../git_ai.ts";
+import type { RemoteReviewTarget } from "./lane_review_panel.ts";
 
 type Reply<T> = { ok: true; data: T } | { ok: false; error: string };
-type CommitData = { head: string } | { refused: CommitFailureKind; text: string; failure: FailureView | null };
+type CommitData = { head: string } | { refused: CommitFailureKind | "not-approved"; text: string; failure: FailureView | null };
+/** ADR-0799: a remote agent's commit status adds the hooks a commit runs and a commit waiting on approval. */
+type RemoteStatus = StatusView & { hooks?: string[]; commit?: { waiting: string | null; last: CommitData | null } };
 type Tone = "ok" | "bad" | "busy";
 
 const NO_ANSWER = "The engine did not answer. Try again in a moment.";
 
-async function call<T>(action: string, body: Record<string, unknown>): Promise<Reply<T>> {
+async function call<T>(action: string, body: Record<string, unknown>, base = "/api/git-ai/"): Promise<Reply<T>> {
   try {
-    const res = await fetch(`/api/git-ai/${action}`, { method: "POST", headers: authHeaders({ "content-type": "application/json" }), body: JSON.stringify(body) });
+    const res = await fetch(`${base}${action}`, { method: "POST", headers: authHeaders({ "content-type": "application/json" }), body: JSON.stringify(body) });
     const j = await res.json() as { ok?: unknown; data?: unknown; error?: unknown } | null;
     if (j?.ok === true && j.data != null) return { ok: true, data: j.data as T };
     return { ok: false, error: typeof j?.error === "string" && j.error ? j.error : NO_ANSWER };
@@ -53,6 +56,19 @@ export function sentText(agent: string, d: SentView): string {
   return `Sent to ${agent}. It runs when the agent is free (${d.queued} waiting).`;
 }
 
+/** PURE: the files line for a remote agent (ADR-0799): its machine stages everything the agent changed. */
+export function remoteFilesLine(files: number): string {
+  if (files === 0) return "This agent has not changed anything to commit.";
+  return files === 1 ? "1 changed file" : `${files} changed files`;
+}
+
+/** PURE: where a remote agent's commit runs, and whether it waits for the user's approval (commit hooks). */
+export function remoteWhere(spoke: string, hooks: readonly string[]): string {
+  return hooks.length
+    ? `Runs on ${spoke}, in the agent's own worktree. This repository has commit hooks (${hooks.join(", ")}), so a commit waits for your approval under Parked actions on the agent's card.`
+    : `Runs on ${spoke}, in the agent's own worktree (a separate copy of the repository), on its review branch.`;
+}
+
 /** PURE: the note after a draft. */
 export function draftNote(truncated: boolean, cap: number): string {
   return truncated
@@ -63,6 +79,7 @@ export function draftNote(truncated: boolean, cap: number): string {
 const PANEL = (laneId: string): string => `<div class="gitai" data-gitai="${esc(laneId)}">
   <div class="cfg-sec">
     <div class="cfg-lbl"><span>Commit</span><span class="cur gitai-branch" data-gitai-branch></span></div>
+    <p class="gitai-text gitai-hint" data-gitai-where hidden></p>
     <p class="gitai-text" data-gitai-staged>Reading the staged files\u2026</p>
     <ul class="gitai-files" data-gitai-files hidden></ul>
     <textarea class="gitai-msg" data-gitai-msg rows="4" maxlength="4000" spellcheck="true" placeholder="Commit message" aria-label="Commit message"></textarea>
@@ -101,7 +118,7 @@ export function gitAiPanelOpen(): boolean { return openPanel !== null; }
 
 /** Open the commit panel for one agent, anchored to the button that opened it. A second press closes it (one panel at
  *  a time, like any menu). */
-export function openGitAiPanel(anchor: HTMLElement, lane: { id: string; name: string }): void {
+export function openGitAiPanel(anchor: HTMLElement, lane: { id: string; name: string }, remote: RemoteReviewTarget | null = null): void {
   const wasHere = openPanel !== null && anchor.dataset.gitaiOpen === "1";
   openPanel?.close();
   if (wasHere) return;
@@ -125,6 +142,15 @@ export function openGitAiPanel(anchor: HTMLElement, lane: { id: string; name: st
     n.dataset.tone = tone;
     n.hidden = !text;
   };
+  // ADR-0799: a remote agent's commit help is its own machine's, through /api/remote-changes/* (the agent is named by
+  // its spoke and task there, never by a local lane id).
+  const ask = <T>(action: string, body: Record<string, unknown>): Promise<Reply<T>> => {
+    if (!remote) return call<T>(action, body);
+    const rest: Record<string, unknown> = { ...body };
+    delete rest.laneId;
+    return call<T>(action, { node: remote.node, task: remote.task, ...rest }, "/api/remote-changes/");
+  };
+  let waitTimer: ReturnType<typeof setTimeout> | null = null;
   // With nothing staged, Draft and Commit cannot succeed: they stay disabled and the staged line says why.
   let nothingStaged = false;
   const syncActs = (): void => { for (const sel of ["[data-gitai-draft]", "[data-gitai-commit]"]) q<HTMLButtonElement>(sel).disabled = nothingStaged; };
@@ -135,9 +161,26 @@ export function openGitAiPanel(anchor: HTMLElement, lane: { id: string; name: st
     q<HTMLElement>("[data-gitai-fail-title]").textContent = `${f.hook} hook output`;
     q<HTMLElement>("[data-gitai-out]").textContent = (f.omittedLines ? `[${f.omittedLines} earlier lines not shown]\n` : "") + f.output;
   };
-  const paintStatus = (s: StatusView): void => {
+  /** A remote commit's outcome, in the note line. */
+  const showOutcome = (d: CommitData): void => {
+    if ("head" in d) { msg.value = ""; say("[data-gitai-note]", `Committed ${d.head}.`, "ok"); return; }
+    say("[data-gitai-note]", d.text, "bad");
+    showFailure(d.failure);
+  };
+  let waitingFor: string | null = null;
+  const paintStatus = (s: RemoteStatus): void => {
     q<HTMLElement>("[data-gitai-branch]").textContent = s.branch;
-    q<HTMLElement>("[data-gitai-staged]").textContent = stagedLine(s.files.length + s.filesMore);
+    q<HTMLElement>("[data-gitai-staged]").textContent = remote ? remoteFilesLine(s.files.length + s.filesMore) : stagedLine(s.files.length + s.filesMore);
+    if (remote) { const where = q<HTMLElement>("[data-gitai-where]"); where.textContent = remoteWhere(remote.spoke, s.hooks ?? []); where.hidden = false; }
+    // ADR-0799: a commit waiting on the user's approval on the agent's card: keep reading until it ends.
+    const waiting = s.commit?.waiting ?? null;
+    if (waitingFor && !waiting && s.commit?.last) showOutcome(s.commit.last);
+    waitingFor = waiting;
+    if (waiting) {
+      say("[data-gitai-note]", "Waiting for your approval under Parked actions on the agent's card. The commit runs this repository's hooks there.", "busy");
+      clearTimeout(waitTimer ?? undefined);
+      waitTimer = setTimeout(() => { waitTimer = null; if (root.isConnected) void refresh(); }, 4000);
+    }
     nothingStaged = s.files.length + s.filesMore === 0;
     syncActs();
     const list = q<HTMLElement>("[data-gitai-files]");
@@ -148,7 +191,7 @@ export function openGitAiPanel(anchor: HTMLElement, lane: { id: string; name: st
     pop.reposition();
   };
   const refresh = async (): Promise<void> => {
-    const s = await call<StatusView>("status", { laneId: lane.id });
+    const s = await ask<RemoteStatus>("status", { laneId: lane.id });
     if (!root.isConnected) return;
     if (s.ok) paintStatus(s.data);
     else say("[data-gitai-staged]", s.error, "bad");
@@ -157,25 +200,28 @@ export function openGitAiPanel(anchor: HTMLElement, lane: { id: string; name: st
     const v = prSection(r.ok ? r.data : { gh: "ready", pr: null, note: r.error });
     q<HTMLElement>("[data-gitai-pr]").textContent = v.text;
     q<HTMLElement>("[data-gitai-pr-acts]").hidden = !v.sends;
-    gitPush.setPr(r.ok ? r.data : null);
+    gitPush?.setPr(r.ok ? r.data : null);
     pop.reposition();
   };
   const readPr = async (): Promise<void> => {
     const r = await call<PrView>("pr", { laneId: lane.id });
     if (root.isConnected) paintPr(r);
   };
-  // P-GITPUSH.1 (ADR-0794): Push and Create PR live in the same panel.
-  const gitPush = mountGitPush(root, { laneId: lane.id, reposition: () => pop.reposition(), refreshPr: readPr });
+  // P-GITPUSH.1 (ADR-0794): Push and Create PR live in the same panel, for an agent on this computer. A remote agent's
+  // branch is on its own machine (ADR-0799), so the section is hidden there rather than offering a push that cannot run.
+  const gitPush = remote ? null : mountGitPush(root, { laneId: lane.id, reposition: () => pop.reposition(), refreshPr: readPr });
+  if (remote) { q<HTMLElement>("[data-gitpush]").hidden = true; q<HTMLElement>("[data-gitpr-acts]").hidden = true; }
 
   void refresh();
-  void readPr();
+  if (remote) paintPr({ ok: true, data: { gh: "missing", pr: null, note: `Pull request checks and review comments are read for agents on this computer only, not for an agent on ${remote.spoke}.` } });
+  else void readPr();
 
   root.addEventListener("click", (ev) => {
     const t = ev.target as HTMLElement;
     if (t.closest("[data-gitai-draft]")) {
       busy(true);
-      say("[data-gitai-note]", "Drafting from the staged diff\u2026", "busy");
-      void call<{ message: string; truncated: boolean; cap: number }>("draft", { laneId: lane.id }).then((r) => {
+      say("[data-gitai-note]", remote ? `Drafting on ${remote.spoke} from the agent's changes\u2026` : "Drafting from the staged diff\u2026", "busy");
+      void ask<{ message: string; truncated: boolean; cap: number }>("draft", { laneId: lane.id }).then((r) => {
         busy(false);
         if (!r.ok) { say("[data-gitai-note]", r.error, "bad"); return; }
         msg.value = r.data.message;
@@ -187,27 +233,22 @@ export function openGitAiPanel(anchor: HTMLElement, lane: { id: string; name: st
     }
     if (t.closest("[data-gitai-commit]")) {
       busy(true);
-      say("[data-gitai-note]", "Committing. Your hooks run first\u2026", "busy");
-      void call<CommitData>("commit", { laneId: lane.id, message: msg.value }).then(async (r) => {
+      say("[data-gitai-note]", remote ? `Committing on ${remote.spoke}\u2026` : "Committing. Your hooks run first\u2026", "busy");
+      void ask<CommitData | { waiting: string; hooks: string[] }>("commit", { laneId: lane.id, message: msg.value }).then(async (r) => {
         busy(false);
         if (!r.ok) { say("[data-gitai-note]", r.error, "bad"); return; }
-        if ("head" in r.data) {
-          msg.value = "";
-          say("[data-gitai-note]", `Committed ${r.data.head}.`, "ok");
-          void gitPush.refresh(); // Push appears with the new commit
-        } else {
-          say("[data-gitai-note]", r.data.text, "bad");
-          showFailure(r.data.failure);
-        }
+        // ADR-0799: a remote commit that runs hooks waits for the user's approval; refresh() follows it to its end.
+        if (!("waiting" in r.data)) showOutcome(r.data);
+        if ("head" in r.data) void gitPush?.refresh(); // P-GITPUSH.1: Push appears with the new commit (local agents only)
         await refresh();
       });
       return;
     }
     if (t.closest("[data-gitai-fix]")) {
       busy(true);
-      void call<SentView>("fix", { laneId: lane.id }).then((r) => {
+      void ask<SentView>("fix", { laneId: lane.id }).then((r) => {
         busy(false);
-        say("[data-gitai-note]", r.ok ? sentText(lane.name, r.data) : r.error, r.ok ? "ok" : "bad");
+        say("[data-gitai-note]", r.ok ? (remote ? `Sent to ${lane.name} on ${remote.spoke}. It works on the fix now.` : sentText(lane.name, r.data)) : r.error, r.ok ? "ok" : "bad");
         if (r.ok) showFailure(null);
         pop.reposition();
       });

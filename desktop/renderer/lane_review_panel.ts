@@ -23,7 +23,7 @@
 // it, or it is removed and the dialog says how many were. Sent notes are removed, and so are the notes of a lane the
 // fleet no longer has (pruneLaneReviewNotes, from the Fleet poll once the engine brought its lanes back).
 
-import type { LucidBridge } from "./bridge.ts";
+import { authHeaders, type LucidBridge } from "./bridge.ts";
 import { esc } from "./format.ts";
 import { gitAiPanelOpen, openGitAiPanel } from "./git_ai_panel.ts";
 import { icon } from "./icons.ts";
@@ -31,7 +31,7 @@ import { newStageId } from "./queue_model.ts";
 import { showToast } from "./ui.ts";
 import { uiPrefs } from "./ui_prefs.ts";
 import { keepLiveLanes, parseReviewNotes, rematchNotes, REVIEW_NOTES_KEY, serializeReviewNotes, type HeldNote, type NoteAnchor } from "./review_notes_store.ts";
-import { noteLocation, rangeLabel, selectInHunk, type LaneReviewView, type ReviewFile, type ReviewRow } from "../lane_review_model.ts";
+import { findRows, noteLocation, rangeLabel, selectInHunk, type LaneReviewResult, type LaneReviewView, type ReviewFile, type ReviewRow } from "../lane_review_model.ts";
 
 export interface LaneReviewDeps {
   bridge: Pick<LucidBridge, "fleetReview" | "fleetReviewSend">;
@@ -75,9 +75,27 @@ export function pruneLaneReviewNotes(liveLaneIds: readonly string[]): void {
   if (keepLiveLanes(notesByLane, live)) saveNotes();
 }
 
+/** P-REMOTECHG.1 (ADR-0799): a remote agent (a spoke task) whose changes its own machine reads; the dialog asks the
+ *  engine's /api/remote-changes/* routes instead of the fleet's, and says where the agent runs. */
+export interface RemoteReviewTarget { node: string; task: string; spoke: string }
+
+/** The key a remote agent's dialog and notes go under (never a local lane id). */
+export const remoteReviewKey = (node: string, task: string): string => `remote:${node}:${task}`;
+
+/** POST /api/remote-changes/<action> for a remote agent: `{ ok, data }` or `{ ok: false, error }`, never a throw. */
+export async function remoteCall<T>(action: string, t: RemoteReviewTarget, body: Record<string, unknown>): Promise<{ ok: true; data: T } | { ok: false; error: string }> {
+  try {
+    const res = await fetch(`/api/remote-changes/${action}`, { method: "POST", headers: authHeaders({ "content-type": "application/json" }), body: JSON.stringify({ node: t.node, task: t.task, ...body }) });
+    const j = await res.json() as { ok?: unknown; data?: unknown; error?: unknown } | null;
+    if (j?.ok === true && j.data != null) return { ok: true, data: j.data as T };
+    return { ok: false, error: typeof j?.error === "string" && j.error ? j.error : `${t.spoke} did not answer. Try again in a moment.` };
+  } catch { return { ok: false, error: "The engine did not answer. Try again in a moment." }; }
+}
+
 interface Open {
   laneId: string;
   name: string;
+  remote: RemoteReviewTarget | null;
   ov: HTMLElement;
   review: LaneReviewView | null;
   sel: Selection | null;
@@ -111,8 +129,9 @@ const notesOf = (laneId: string): DraftNote[] => {
 
 const plural = (n: number, one: string): string => `${n} ${one}${n === 1 ? "" : "s"}`;
 
-/** Open the review of lane `laneId` (named `name` in the dialog). A second open of the same lane focuses it. */
-export function openLaneReview(laneId: string, name: string): void {
+/** Open the review of lane `laneId` (named `name` in the dialog). A second open of the same lane focuses it. A
+ *  remote agent passes `remote` and a `laneId` of its own (remoteReviewKey), so its notes are kept apart. */
+export function openLaneReview(laneId: string, name: string, remote: RemoteReviewTarget | null = null): void {
   if (!deps) return;
   if (cur?.laneId === laneId) { focusPanel(); return; }
   const opener = document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : null;
@@ -124,6 +143,7 @@ export function openLaneReview(laneId: string, name: string): void {
     <div class="dnr-head">
       <span class="dnr-title">Review changes</span>
       <span class="dnr-lane" title="${esc(name)}">${esc(name)}</span>
+      ${remote ? `<span class="dnr-where" data-dnr-where title="${esc(`This agent works in its own git worktree (a separate copy of the repository) on ${remote.spoke}. Its changes are read and committed there.`)}">runs on ${esc(remote.spoke)}</span>` : ""}
       <button class="dnr-icon-btn" type="button" data-dnr-reload aria-label="Reload the changes" data-tip="Reload|Read the agent's changes again. Your notes stay.">${icon("refresh", 13)}</button>
       <button class="dnr-icon-btn" type="button" data-dnr-close aria-label="Close the review" data-tip="Close|Your notes stay until you send them.">${icon("close", 13)}</button>
     </div>
@@ -138,11 +158,11 @@ export function openLaneReview(laneId: string, name: string): void {
     </div>
     <div class="dnr-foot">
       <span class="dnr-msg" data-dnr-msg></span>
-      <button class="btn-mini dnr-commit" type="button" data-dnr-commit aria-haspopup="dialog" aria-expanded="false" data-tip="Commit|Opens the commit panel: commit this agent's staged files, draft the message with AI, push the branch and open a pull request, or send it failing checks and review comments">${icon("git", 11)} Commit</button>
+      <button class="btn-mini dnr-commit" type="button" data-dnr-commit aria-haspopup="dialog" aria-expanded="false" data-tip="${remote ? `Commit|Opens the commit panel: commit everything this agent changed onto its review branch on ${esc(remote.spoke)}, or draft the message with AI` : "Commit|Opens the commit panel: commit this agent's staged files, draft the message with AI, push the branch and open a pull request, or send it failing checks and review comments"}">${icon("git", 11)} Commit</button>
       <button class="btn-mini ok dnr-send" type="button" data-dnr-send disabled>Send 0 notes to agent</button>
     </div>
   </div>`;
-  cur = { laneId, name, ov, review: null, sel: null, drag: null, box: null, sending: false, stage: null, downBackdrop: false, opener };
+  cur = { laneId, name, remote, ov, review: null, sel: null, drag: null, box: null, sending: false, stage: null, downBackdrop: false, opener };
   ov.addEventListener("click", onClick);
   ov.addEventListener("pointerdown", onPointerDown);
   // A note drag (begun on pointerdown, which fires first) must not also drag out a text selection.
@@ -185,8 +205,8 @@ async function load(): Promise<void> {
   const me = cur;
   const diff = q("[data-dnr-diff]");
   const base = q("[data-dnr-base]");
-  if (base) base.textContent = "Reading the agent's changes...";
-  const r = await deps.bridge.fleetReview(me.laneId).catch(() => null);
+  if (base) base.textContent = me.remote ? `Reading the agent's changes on ${me.remote.spoke}...` : "Reading the agent's changes...";
+  const r = me.remote ? await remoteCall<LaneReviewResult>("review", me.remote, {}).then((x) => (x.ok ? x.data : { ok: false as const, reason: x.error })) : await deps.bridge.fleetReview(me.laneId).catch(() => null);
   if (cur !== me || !diff || !base) return;
   me.sel = null;
   me.box = me.box?.kind === "edit" ? me.box : null;
@@ -451,7 +471,7 @@ function onClick(e: MouseEvent): void {
   if (t.closest("[data-dnr-cancel]")) { closeBox(); return; }
   if (t.closest("[data-dnr-send]")) { void send(); return; }
   const commit = t.closest("[data-dnr-commit]") as HTMLElement | null;
-  if (commit) { openGitAiPanel(commit, { id: cur.laneId, name: cur.name }); return; }
+  if (commit) { openGitAiPanel(commit, { id: cur.laneId, name: cur.name }, cur.remote); return; }
   const item = t.closest(".dnr-note") as HTMLElement | null;
   const id = item?.dataset.note;
   if (!id) return;
@@ -494,7 +514,10 @@ async function send(): Promise<void> {
   me.sending = true;
   setMsg("");
   paintNotes();
-  const r = await deps.bridge.fleetReviewSend(me.laneId, payload, stage.id).catch(() => null);
+  // A remote agent's notes go as its task's follow-up (the hub composes and scans them; the spoke scans again).
+  const r = me.remote
+    ? await remoteCall<{ notes: number }>("notes", me.remote, { notes: payload }).then((x) => (x.ok ? { ok: true, reason: undefined } : { ok: false, reason: x.error }))
+    : await deps.bridge.fleetReviewSend(me.laneId, payload, stage.id).catch(() => null);
   me.sending = false;
   if (!r?.ok) {
     if (cur === me) {
@@ -514,8 +537,8 @@ async function send(): Promise<void> {
   showToast({
     tone: "ok",
     title: `Sent ${plural(notes.length, "note")} to ${me.name}`,
-    desc: "They went as one prompt on the agent's queue and run when it is free.",
+    desc: me.remote ? `They went as one follow-up to the agent on ${me.remote.spoke}.` : "They went as one prompt on the agent's queue and run when it is free.",
     timeout: 6000,
   });
-  deps.revealLane(me.laneId);
+  if (!me.remote) deps.revealLane(me.laneId);
 }

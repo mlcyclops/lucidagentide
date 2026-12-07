@@ -1096,6 +1096,21 @@ export class FleetLaneManager {
     return this.#lanes.get(laneId)?.pending?.ask ?? null;
   }
 
+  /** P-REMOTECHG.1 (ADR-0799): the ENGINE asks the remote human before it runs something on a remote lane's behalf
+   *  that the tier policy would park (a commit whose hooks run, worktree setup commands the repository chose). The
+   *  ask is a RemoteAsk like an agent's, so only a verified decision (`decide`) allows it; a deny, a cancel or the
+   *  pairing's approval window ending refuses it. Null, asking nothing, for an unknown or non-remote lane, an input
+   *  too large to show, a lane that already has an open ask (that ask is the agent's, never replaced), or an audit
+   *  line that cannot be written. */
+  parkEngineAsk(laneId: string, a: { kind: string; title: string; input: string; reason: string }): { ask: RemoteAsk; decided: Promise<boolean> } | null {
+    const lane = this.#lanes.get(laneId);
+    if (!lane?.remote || lane.pending || a.input.length > MAX_REMOTE_INPUT) return null;
+    try { this.#deps.remoteAudit?.(lane.id, { ruling: "parked", tier: "T3", reason: a.reason }); } catch { return null; }
+    const now = this.#deps.now();
+    const ask: RemoteAsk = { id: randomUUID().replace(/-/g, ""), digest: askDigest(a.kind, a.title, a.input), kind: a.kind, title: a.title, input: a.input, tier: "T3", reason: a.reason, openedAt: now, expiresAt: now + lane.remote.approvalMs };
+    return { ask, decided: this.#askUser(lane, a.title, a.kind, { ask, timeoutMs: lane.remote.approvalMs }) };
+  }
+
   /** P-CTRL-REMOTE.1: answer ONE specific remote ask. An answer for an ask that is no longer open (answered,
    *  timed out, replaced by a newer ask) changes nothing, so a late or replayed decision never lands on a
    *  different action. Remote asks never build session grants. */

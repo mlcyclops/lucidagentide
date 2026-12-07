@@ -229,7 +229,7 @@ import { managedAttachmentPolicy } from "./managed_config.ts"; // P-ATTACH.1 (AD
 import { managedBrowserRelay } from "./managed_config.ts"; // the omp Chrome browser relay policy
 import { autoRegisterRelayHost, installRelayHost, lucidLauncherCommand, realRelayHostDeps, RelayInstallRefused, relayHostStatus, type RelayHostDeps } from "./browser_relay_host.ts"; // the omp 19 Chrome relay's per-user native-messaging host
 import { scanAndDecideLarge } from "../harness/security/large_scan.ts"; // P-ATTACH.1: a whole file's text, chunked
-import { GitAi, handleGitAiRoute, realGitAiIo } from "./git_ai.ts"; // P-GITAI.1 (ADR-0783): Draft with AI, Fix with AI, PR checks and reviews to an agent
+import { GitAi, handleGitAiRoute, realGitAiIo, type GitAiDeps } from "./git_ai.ts"; // P-GITAI.1 (ADR-0783): Draft with AI, Fix with AI, PR checks and reviews to an agent
 import { GitPush, handleGitPushRoute } from "./git_push.ts"; // P-GITPUSH.1 (ADR-0794): Push and Create PR for an agent's branch
 import { ARTIFACT_GONE_DOC, artifactFrameDoc, artifactFrameHeaders, gateVizArtifact, VizArtifactStore } from "./viz_artifact_gate.ts"; // P-WORLDS.BUILD1 (ADR-0653)
 import { IMAGE_EDIT_LIMITS, availableImageModels, editImage, saveEditedImage } from "./image_edit.ts"; // P-ASKLUCID.9 (ADR-0600)
@@ -658,6 +658,8 @@ import { ControllerLaneStore } from "./controller/lane_store.ts"; // ADR-0501: c
 import { OFF_TASK_SYSTEM, offTaskPrompt, parseOffTask } from "./controller/remote_policy.ts"; // P-CTRL-REMOTE.1 (ADR-0531)
 import { PairingStore, type Pairing } from "./controller/store.ts"; // P-CTRL.2: the hashed pairing store
 import { handleRemoteSpokes, REMOTE_SPOKES_PLUGIN, remoteSpokesPanelUrl, type RemoteSpokesDeps } from "./remote_spokes.ts"; // P-IDE-SPOKES.1 (ADR-0506)
+import { handleRemoteChanges, type RemoteChangesDeps } from "./remote_changes.ts"; // P-REMOTECHG.1 (ADR-0799): Review changes and commit on a remote agent
+import { ControllerChanges } from "./controller/changes.ts"; // P-REMOTECHG.1 (ADR-0799): the spoke half, on this engine's controller routes
 import { recentTurns } from "./turns_log.ts";
 import { headroomStatus, setHeadroomEnabled, startHeadroom } from "./headroom.ts";
 import { addReportToKg, agentRecall, agentRetain, changePersonalPassphrase, currentStore, destroyCui, enablePersonal, estimateChatExport, exportCuiArchive, exportHistory, exportVault, forgetFact, importChatExport, lockCui, lockPersonal, migrateCuiIntoStore, personalGraph, personalStatus, relateEntities, setScope, setupCui, setupPersonal, unlockCui, unlockPersonal, unlockPersonalWithKey, unrelateEntities } from "./personal.ts";
@@ -2544,7 +2546,7 @@ async function kgwComplete(signal: AbortSignal): Promise<(system: string, user: 
 /** P-GITAI.1 (ADR-0783): commit help for an agent's repo. The model call is Ask Lucid's (backend.complete on the newest
  *  small-tier model, the recommended one as fallback, text only); the scan is the KB scanner, fail-closed and audited;
  *  repair prompts are staged on the agent (fleet enqueue) and run when it is idle. */
-const gitAi = new GitAi({
+const gitAiDeps: GitAiDeps = {
   ...realGitAiIo,
   complete: (system, user) => {
     const info = backend.checkerModelInfo();
@@ -2558,7 +2560,8 @@ const gitAi = new GitAi({
   laneCwd: async (laneId) => (await fleet.status()).lanes.find((l) => l.id === laneId)?.cwd ?? null,
   stage: (laneId, text, stageId) => fleet.enqueue(laneId, text, [], [], stageId),
   egress: (reason) => emitSecurityEvent({ category: "egress", type: "egress_decision", decision: "allow", severity: "info", tool: "gh", reason: `commit help: ${reason}` }),
-});
+};
+const gitAi = new GitAi(gitAiDeps);
 
 /** KG11 (ADR-0716): the groom's scan: the KB scanner over text of any size, fail-closed; every block is audited. */
 async function groomScan(text: string): Promise<{ block: boolean; reason: string }> {
@@ -2662,6 +2665,21 @@ const controllerDeps: ControllerDeps = {
   scan: (text) => scanAndDecide(agentScanner(), text),
   sink: EVENTS_LOG_PATH,
   restoring: controllerRestore.promise,
+  // P-REMOTECHG.1 (ADR-0799): a remote lane's review, commit help and worktree setup, on this engine: the commit help's
+  // model call and scan, the worktree setup's store, env, scan and activity, engine-raised asks on the lane.
+  changes: new ControllerChanges({
+    git: gitAiDeps.git, hookExists: gitAiDeps.hookExists, complete: gitAiDeps.complete, scan: gitAiDeps.scan,
+    laneCwd: gitAiDeps.laneCwd, parkAsk: (laneId, a) => fleet.parkEngineAsk(laneId, a),
+    setup: { store: worktreeSetupStore, env: laneChildEnv, scan: async (text) => { const d = await scanAndDecide(agentScanner(), text); return { block: d.block, reason: d.reason }; }, note: (laneId, e) => fleet.noteActivity(laneId, { type: "tool", ...e }) },
+  }),
+};
+
+// P-REMOTECHG.1 (ADR-0799): the hub half, Review changes and commit help on a remote agent's card through the plugin.
+const remoteChangesDeps: RemoteChangesDeps = {
+  endpoint: () => plugins.hostEndpoint(REMOTE_SPOKES_PLUGIN),
+  installed: () => plugins.list().some((p) => p.id === REMOTE_SPOKES_PLUGIN),
+  scan: gitAiDeps.scan,
+  record: recordBlock,
 };
 
 // P-IDE-SPOKES.1 (ADR-0506): the remote-spokes hub plugin, reached over its /host/* routes with the token the
@@ -2999,6 +3017,7 @@ return Bun.serve({
         srv.timeout(req, 0); // a recall pages the journal over the relay, and a decision may wait on a presence gesture
         return await handleRemoteSpokes(req, p, remoteSpokesDeps);
       }
+      if (p.startsWith("/api/remote-changes/")) { srv.timeout(req, 0); const rc = await handleRemoteChanges(req, p, remoteChangesDeps); if (rc) return rc; } // P-REMOTECHG.1 (ADR-0799): UI token only; a review reads parts over the relay
       const vr = await handleVaultRoutes(req, p, { uiToken: TOKEN }); if (vr) return vr; // P-VAULT-V2.1 (ADR-0474)
       const vb = await handleVaultBackupRoutes(req, p, { uiToken: TOKEN }); if (vb) return vb; // P-VAULT-UI.1 (ADR-0475)
       if (p.startsWith("/api/git-ai/")) { srv.timeout(req, 0); const ga = await handleGitAiRoute(req, p, gitAi); if (ga) return ga; } // P-GITAI.1 (ADR-0783): UI token only; a hook or a draft can outlast the idle timeout

@@ -13,7 +13,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { GateDecision } from "../../harness/security/gate.ts";
 import type { LaneView } from "../fleet_lanes.ts";
+import { realGitAiIo } from "../git_ai.ts";
 import { apiAuthorized } from "../origin_guard.ts";
+import { ControllerChanges } from "./changes.ts";
 import { ControllerLaneStore } from "./lane_store.ts";
 import { askDigest, type RemoteAsk } from "./remote_policy.ts";
 import { CONTROLLER_ROUTES, handleController, type ControllerDeps } from "./routes.ts";
@@ -83,6 +85,11 @@ function rig(models?: string[]) {
     ...(models ? { models: () => models } : {}),
     scan: async () => CLEAN,
     sink: () => {},
+    // ADR-0799: the review and commit routes over real git (the workspace is not a repository).
+    changes: new ControllerChanges({
+      git: realGitAiIo.git, hookExists: realGitAiIo.hookExists, complete: async () => "", scan: async () => ({ block: false, reason: "" }),
+      laneCwd: async (id) => lanes.get(id)?.cwd ?? null, parkAsk: () => null,
+    }),
   };
   const openAsk = (laneId: string): RemoteAsk => {
     const input = JSON.stringify({ command: "bun test" });
@@ -361,6 +368,15 @@ describe("the published controller API schema (ADR-0537)", () => {
     await run("promptLane", pairing, { body: { laneId, text: "hello" } }, 202);
     await run("cancelTurn", pairing, { body: { laneId } }, 200);
     await run("laneStatus", pairing, { query: { laneId: "lane-00000000" } }, 404);
+    // ADR-0799: the review reads in parts; the commit actions need a review worktree this local pairing's lane lacks.
+    const part = dataOf(await run("reviewLane", pairing, { query: { laneId } }, 200));
+    expect(JSON.parse(Buffer.from(String(part.chunk), "base64").toString("utf8")).ok).toBe(false); // not a repository
+    await run("reviewLane", pairing, { query: { laneId, snapshot: String(part.snapshot), part: "0" } }, 200);
+    await run("reviewLane", pairing, { query: { laneId, snapshot: "0".repeat(32), part: "0" } }, 409);
+    await run("commitStatus", pairing, { query: { laneId } }, 409);
+    await run("commitDraft", pairing, { body: { laneId } }, 409);
+    await run("commitLane", pairing, { body: { laneId, message: "m" } }, 409);
+    await run("commitFix", pairing, { body: { laneId } }, 409);
     await run("closeLane", pairing, { body: { laneId } }, 200);
     await run("unpair", null, { body: { name: "hermes" } }, 200);
     await run("unpair", null, { body: { name: "hermes" } }, 404);
