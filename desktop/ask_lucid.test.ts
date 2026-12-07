@@ -395,9 +395,13 @@ describe("dock geometry (renderer/dock.ts)", () => {
     expect(normalizeDockState({ mode: "sideways", minimized: "yes" }, VP)).toMatchObject({ mode: "right", minimized: false });
   });
 
-  test("a float stored before fp existed keeps its position and size; only a never-placed float is unplaced", () => {
+  test("a float stored before fp keeps a rect the user moved; one at master's default spot is placed afresh", () => {
     const old = normalizeDockState({ v: 1, mode: "floating", minimized: false, w: 420, hb: 320, fx: 300, fy: 120, fw: 600, fh: 500 }, VP);
     expect(old).toMatchObject({ fx: 300, fy: 120, fw: 600, fh: 500, fp: true });
+    const def = clampFloat({}, VP);
+    expect(normalizeDockState({ v: 1, mode: "floating", minimized: false, w: 420, hb: 320, fx: def.x, fy: def.y, fw: def.w, fh: def.h }, VP).fp).toBe(false);
+    expect(normalizeDockState({ v: 1, mode: "floating", fx: def.x + 2, fy: def.y - 1, fw: def.w, fh: def.h + 1 }, VP).fp).toBe(false);
+    expect(normalizeDockState({ v: 1, mode: "floating", fx: def.x - 40, fy: def.y, fw: def.w, fh: def.h }, VP)).toMatchObject({ fx: def.x - 40, fp: true });
     expect(normalizeDockState({ mode: "floating" }, VP).fp).toBe(false);
     expect(normalizeDockState({ mode: "floating", fx: 300, fy: 120, fw: 600, fh: 500, fp: false }, VP).fp).toBe(false);
   });
