@@ -61,6 +61,7 @@ export async function verifyMeetingsHeader(page, shots) {
               oneRow: Math.max(...tops) - Math.min(...tops) < 8,
               search: Math.round(document.querySelector("#meetSearch").getBoundingClientRect().width),
               placeholderFits: (() => { const i = document.querySelector("#meetSearch"), c = getComputedStyle(i), x = document.createElement("canvas").getContext("2d"); x.font = `${c.fontWeight} ${c.fontSize} ${c.fontFamily}`; return x.measureText(i.placeholder).width <= i.clientWidth - parseFloat(c.paddingLeft) - parseFloat(c.paddingRight) + 1; })(),
+              searchOverflow: getComputedStyle(document.querySelector("#meetSearch")).textOverflow,
               overlap: (() => { const t = head.querySelector(".set-title").getBoundingClientRect(), q = document.querySelector("#meetSearch").getBoundingClientRect(), c = document.querySelector("#meetClose").getBoundingClientRect(), p = document.querySelector("#meetings").getBoundingClientRect(); return q.left < t.right - 0.5 ? `#meetSearch left ${Math.round(q.left)} overlaps .set-title right ${Math.round(t.right)}` : c.right > p.right + 0.5 ? `#meetClose right ${Math.round(c.right)} past panel ${Math.round(p.right)}` : ""; })(),
               refresh: hit("#meetRefresh"), close: hit("#meetClose"),
             };
@@ -72,6 +73,7 @@ export async function verifyMeetingsHeader(page, shots) {
           if (r.ellipsis !== "fits" && r.ellipsis !== "ellipsis") bad.push(`overflowing label not ellipsized (${r.ellipsis})`);
           if (!r.oneRow) bad.push("header not one row");
           if (!narrow && r.search < 76) bad.push(`search ${r.search}px < 76px`);
+          if (r.searchOverflow !== "ellipsis") bad.push(`#meetSearch placeholder clips mid-letter (text-overflow ${r.searchOverflow}; stale CSS?)`);
           if (!narrow && w <= 960 && label === "Hub not running" && r.sw > r.cw) bad.push(`label ellipsized (scrollWidth ${r.sw} > clientWidth ${r.cw})`);
           if (r.overlap) bad.push(r.overlap);
           if (r.refresh !== true) bad.push(`#meetRefresh ${r.refresh}`);
