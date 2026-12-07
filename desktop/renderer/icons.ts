@@ -20,7 +20,7 @@ const RAW: Record<string, string> = {
     P("M12 4.5v14.5"),
   // P-CHAT.1: a plain right arrow (→) for "Open in editor" (the old `expand` glyph is double LEFT chevrons).
   arrowRight: P("M5 12h13") + P("M13 6l6 6-6 6"),
-  // ROI / cost-savings ($ in a circle), for money only; Memory & context uses brain (#798).
+  // ROI / cost-savings ($ in a circle), for money only; Memory & context uses layers (#798).
   savings: P("M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17z") + P("M12 6.6v10.8")
     + P("M14.6 9.2a2.5 2.5 0 0 0-2.6-1.6c-1.4 0-2.5.8-2.5 2s1 1.7 2.5 2 2.6.9 2.6 2.1-1.2 2.1-2.6 2.1a2.6 2.6 0 0 1-2.6-1.7"),
   // runs / lineage (branch)
