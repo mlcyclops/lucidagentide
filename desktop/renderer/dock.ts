@@ -313,9 +313,10 @@ export function createDock(opts: DockOptions): DockHandle {
     mounted = true;
     document.body.append(snap, root, pill);
     window.addEventListener("resize", onResize);
-    // The right panel collapses to a rail, expands, or hides: a right dock follows its left edge at once.
+    // The right panel collapses to a rail, expands, or hides: a right dock follows its left edge at once, and an
+    // unplaced float (#781) re-places itself clear of it.
     const host = opts.rightOf ? document.querySelector<HTMLElement>(opts.rightOf) : null;
-    if (host && typeof ResizeObserver !== "undefined") new ResizeObserver(() => { if (laid === "right") apply(); }).observe(host);
+    if (host && typeof ResizeObserver !== "undefined") new ResizeObserver(() => { if (laid === "right" || (state.mode === "floating" && !state.fp)) apply(); }).observe(host);
     // #781: an unplaced float settles against live content; suggestion chips or composer thumbs arriving after
     // open resize the log or the composer, so it settles again (idempotent: same content, same rect, no loop).
     if (typeof ResizeObserver !== "undefined") {

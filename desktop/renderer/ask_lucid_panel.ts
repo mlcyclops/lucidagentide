@@ -354,6 +354,7 @@ export function createAskLucid(deps: AskLucidDeps): AskLucidHandle {
       quick.appendChild(more);
     }
     fillWelcome(shown);
+    dock.reflow(); // #781: new chips and rec labels change the content an unplaced float settles against
   };
   async function refreshRecs(): Promise<void> {
     if (!deps.recSignals) return;
