@@ -37,11 +37,15 @@ test("a held lane stages its first prompt, refuses to drain, and drains it once 
   expect(refused).toEqual([{ type: "error", message: "staged prompts wait: the worktree setup is running" }]);
   expect((await live.status()).lanes[0]!.queued.length).toBe(2);
 
+  // P-HOLDDRAIN.1 (ADR-0795): the release itself runs the first staged prompt, in the engine; the rest stay staged.
+  const ran: LaneEvent[] = [];
+  const done = Promise.withResolvers<void>();
+  const off = live.observe((laneId, e) => { if (laneId !== id) return; ran.push(e); if (e.type === "done") done.resolve(); });
   live.setHold(id, null);
   lane = (await live.status()).lanes[0]!;
   expect(lane.held).toBeUndefined();
-  const ran: LaneEvent[] = [];
-  await live.drain(id, (e) => ran.push(e));
+  await done.promise;
+  off();
   expect(ran.flatMap((e) => (e.type === "token" ? [e.text] : [])).join("")).toContain("run the tests");
   expect((await live.status()).lanes[0]!).toMatchObject({ turns: 1 });
   expect((await live.status()).lanes[0]!.queued.map((q) => q.text)).toEqual(["and lint"]);
