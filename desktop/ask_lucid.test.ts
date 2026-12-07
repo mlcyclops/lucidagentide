@@ -395,6 +395,13 @@ describe("dock geometry (renderer/dock.ts)", () => {
     expect(normalizeDockState({ mode: "sideways", minimized: "yes" }, VP)).toMatchObject({ mode: "right", minimized: false });
   });
 
+  test("a float stored before fp existed keeps its position and size; only a never-placed float is unplaced", () => {
+    const old = normalizeDockState({ v: 1, mode: "floating", minimized: false, w: 420, hb: 320, fx: 300, fy: 120, fw: 600, fh: 500 }, VP);
+    expect(old).toMatchObject({ fx: 300, fy: 120, fw: 600, fh: 500, fp: true });
+    expect(normalizeDockState({ mode: "floating" }, VP).fp).toBe(false);
+    expect(normalizeDockState({ mode: "floating", fx: 300, fy: 120, fw: 600, fh: 500, fp: false }, VP).fp).toBe(false);
+  });
+
   test("snapZone: within 48 px of the right or bottom edge, the nearer edge winning the corner", () => {
     expect(snapZone(1380, 400, VP)).toBe("right");
     expect(snapZone(700, 880, VP)).toBe("bottom");
