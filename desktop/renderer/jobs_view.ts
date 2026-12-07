@@ -166,10 +166,10 @@ export function jobsSheetHtml(data: JobsData, targets: JobTargetView[], now: num
         <div class="job-next" data-job-next></div>
       </div>
       <div class="job-f"><span>Options</span><div class="job-opts">
-        <label><input type="checkbox" name="autoApprove" /> Full auto-mode for the run (the gate still scans every call; without it, an ask parks the run until you answer)</label>
+        <label><input type="checkbox" name="autoApprove" /><span>Full auto-mode for the run (the gate still scans every call; without it, an ask parks the run until you answer)</span></label>
         <label>Cap <input class="prov-key job-num" name="maxMinutes" type="number" min="1" max="720" value="60" /> min</label>
         <label>If missed <select class="prov-key" name="missed"><option value="run-once">run once within 2 h</option><option value="skip">skip</option></select></label>
-        <label><input type="checkbox" name="armed" /> Arm now</label>
+        <label><input type="checkbox" name="armed" /><span>Arm now</span></label>
       </div></div>
       <div class="job-form-acts"><button class="btn-mini ok" type="submit">${icon("check", 12)} Save job</button><span class="job-form-err" data-job-err></span></div>
     </form>

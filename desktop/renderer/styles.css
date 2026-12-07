@@ -3473,9 +3473,9 @@ html[data-pchip-motion="still"] .ta-orbit,html[data-pchip-motion="still"] .ta-sh
 .jn-lane,.jn-repo{color:var(--txt-3)}
 /* The Jobs sheet (the mkt-scrim modal family). */
 .jobs-card{position:relative;width:min(760px,94vw);max-height:86vh;overflow:auto;background:var(--bg-1);border:1px solid var(--line-strong);border-radius:var(--r-lg);padding:16px 18px 18px;box-shadow:0 20px 60px rgb(var(--sh-rgb) / .5);animation:rise var(--t-slow,.24s) var(--ease-out)}
-.jobs-head{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:10px;align-items:center;margin-bottom:12px}
+.jobs-head{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:10px;align-items:start;margin-bottom:12px}
 .jobs-title{display:inline-flex;align-items:center;gap:7px;font-size:15px;font-weight:650;color:var(--txt);white-space:nowrap}
-.jobs-sub{font-size:12px;color:var(--txt-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.jobs-sub{font-size:12px;color:var(--txt-3);white-space:normal;line-height:1.4;min-width:0}
 .jobs-body{display:flex;flex-direction:column;gap:14px}
 .jobs-list{display:flex;flex-direction:column;gap:8px}
 .job-row{border:1px solid var(--line);border-radius:10px;background:var(--bg-2);padding:9px 11px;display:flex;flex-direction:column;gap:5px;min-width:0}
@@ -3500,8 +3500,11 @@ html[data-pchip-motion="still"] .ta-orbit,html[data-pchip-motion="still"] .ta-sh
 .job-days{display:inline-flex;gap:8px;flex-wrap:wrap;font-size:11.5px}
 .job-days label{display:inline-flex;align-items:center;gap:3px;white-space:nowrap}
 .job-next{grid-column:2;font-size:11.5px;color:var(--txt-3);font-family:var(--mono);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:4px}
-.job-opts{display:flex;flex-direction:column;gap:4px;min-width:0}
-.job-opts label{display:block;font-size:12px;color:var(--txt-2);line-height:1.6}
+.job-opts{display:flex;flex-direction:column;gap:8px;min-width:0}
+.job-opts label{display:flex;align-items:center;gap:6px;min-height:30px;font-size:12px;color:var(--txt-2);line-height:1.6}
+.job-opts label:has(>input[type=checkbox]){align-items:flex-start;min-height:0;padding-top:5px}
+.job-opts label>input[type=checkbox]{flex:none;margin:3px 0 0}
+.job-opts label>span{min-width:0}
 .job-num{width:70px}
 .job-form-acts{display:flex;gap:10px;align-items:center}
 .job-form-err{font-size:12px;color:var(--red-txt);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
