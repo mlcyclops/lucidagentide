@@ -11688,3 +11688,50 @@ textarea.kgw-harp-in{resize:vertical;min-height:44px;font-family:var(--mono);fon
   .dnr-side{border-left:0;border-top:1px solid var(--line)}
 }
 @media (prefers-reduced-motion:reduce){.dnr-panel{animation:none}.dnr-plus{transition:none}}
+
+/* ───────── P-XCLI.1 (ADR-0791): the Outside agents panel (third-party ACP agents outside the LUCID gate) ───────── */
+.xa-dock{right:16px;top:56px;width:min(460px,calc(100vw - 32px));height:min(680px,calc(100vh - 80px));z-index:60}
+.xa-dock .share-dock-head{cursor:default}
+.xa-body{flex:1;min-height:0;overflow:auto;padding:10px 12px 12px;display:flex;flex-direction:column;gap:10px}
+.xa-body .set-note,.xa-body .set-toggle{margin:0}
+.xa-policy,.xa-agents,.xa-lanes{display:flex;flex-direction:column;gap:8px}
+.xa-lanes:empty,.xa-lane>div:empty{display:none}
+.xa-agent{border:1px solid var(--line-soft);border-radius:9px;padding:8px 10px;background:var(--bg-2)}
+.xa-agent-row,.xa-lane-head{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:8px;align-items:center}
+.xa-agent-name,.xa-lane-name{font-weight:650;font-size:12.5px;color:var(--txt);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.xa-agent-detail{margin-top:6px;font-size:11.5px;line-height:1.5;color:var(--txt-3);overflow-wrap:anywhere}
+.xa-chip{white-space:nowrap;font-size:10.5px;font-weight:600;padding:1px 8px;border-radius:20px;border:1px solid var(--line);color:var(--txt-3)}
+.xa-found-ready,.xa-st-ready{color:var(--green-txt);border-color:color-mix(in srgb,var(--green) 45%,var(--line))}
+.xa-st-working{color:var(--accent-2);border-color:color-mix(in srgb,var(--accent) 45%,var(--line))}
+.xa-st-needs-approval,.xa-st-error{color:var(--red-txt);border-color:color-mix(in srgb,var(--red) 45%,var(--line))}
+.xa-start{white-space:nowrap}
+.xa-lane{display:flex;flex-direction:column;gap:8px;padding:10px;border-radius:10px;background:var(--bg-1);
+  border:1px solid color-mix(in srgb,var(--amber) 45%,var(--line))}
+.xa-gate{display:inline-flex;align-items:center;gap:4px;white-space:nowrap;font-size:10.5px;font-weight:700;color:var(--amber);
+  background:color-mix(in srgb,var(--amber-dim) 60%,var(--bg-2));border:1px solid color-mix(in srgb,var(--amber) 50%,var(--line));border-radius:20px;padding:1px 8px}
+.xa-gate .ic{flex:none}
+.xa-lane-meta{font-size:11px;color:var(--txt-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.xa-log{max-height:280px;overflow:auto;display:flex;flex-direction:column;gap:8px;font-size:12.5px;line-height:1.55}
+.xa-empty{color:var(--txt-3);font-size:12px}
+.xa-turn{display:flex;flex-direction:column;gap:4px}
+.xa-pre{white-space:pre-wrap;overflow-wrap:anywhere}
+.xa-you{color:var(--txt);background:var(--bg-2);border-radius:8px;padding:6px 8px}
+.xa-reply{color:var(--txt-2)}
+.xa-thinking{color:var(--txt-3);font-size:11.5px}
+.xa-thinking summary{cursor:pointer}
+.xa-steps,.xa-plan{list-style:none;margin:0;padding:0;font-size:11.5px;color:var(--txt-3)}
+.xa-steps li,.xa-plan li{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.xa-step-refused{color:var(--amber)}
+.xa-step-failed{color:var(--red-txt)}
+.xa-plan-completed{text-decoration:line-through}
+.xa-turn-error{color:var(--red-txt);font-size:11.5px}
+.xa-turn-note{color:var(--txt-3);font-size:11.5px}
+.xa-ask{border:1px solid var(--accent);border-radius:9px;padding:8px 10px;background:var(--bg-2);font-size:12px;color:var(--txt)}
+.xa-ask-btns{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+.xa-opt-deny{color:var(--red-txt)}
+.xa-bar{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:end}
+.xa-input{resize:vertical;min-height:44px;border:1px solid var(--line);border-radius:8px;background:var(--bg-0);color:var(--txt);
+  padding:6px 8px;font:inherit;font-size:12.5px}
+.xa-input:focus-visible{outline:2px solid var(--accent-2);outline-offset:1px}
+.xa-send{white-space:nowrap}
+.xa-actions{display:flex;justify-content:flex-end;gap:8px}

@@ -1745,6 +1745,11 @@ demo-P-FLEET.HEAD2: ## P-FLEET.HEAD2 (ADR-0634): the Fleet header keeps one wind
 	$(BUN) test $(TEST_IGNORES) harness/adr_numbering.test.ts
 	node desktop/scripts/demo_p_fleet_head_2.mjs
 
+.PHONY: demo-P-XCLI.1
+demo-P-XCLI.1: ## P-XCLI.1 (ADR-0791): outside-agent lanes - Claude Code, Gemini CLI or Codex over ACP from PATH, off by default, blocked by any managed policy that requires the gate, each in its own worktree with a scrubbed environment and labeled "Outside the Lucid gate". Real-UI proof boots its own QA engine (port 7841) and browser (CDP 9351) with a fake ACP agent on PATH
+	$(BUN) test $(TEST_IGNORES) desktop/external_agents.test.ts desktop/external_lanes.test.ts desktop/external_lane_routes.test.ts harness/adr_numbering.test.ts
+	node desktop/scripts/demo_p_xcli_1.mjs
+
 .PHONY: demo-P-VIZ.6
 demo-P-VIZ.6: ## P-VIZ.6 (ADR-0635..0638): Visualize session ledger, throwables and Storm, a mixed cast, email and calendar connectors. Real-UI proof: LUCID_DEMO_CDP_URL=ws://... LUCID_DEMO_URL=http://127.0.0.1:<port>/?vizDemo=1 node desktop/scripts/demo_p_viz_6.mjs
 	$(BUN) test $(TEST_IGNORES) desktop/renderer/viz_ledger_model.test.ts desktop/renderer/viz_throw_math.test.ts desktop/renderer/viz_anime_pose.test.ts desktop/renderer/viz_office_pose.test.ts desktop/renderer/viz_mini_look.test.ts desktop/renderer/viz_model.test.ts desktop/renderer/mcp_catalog.test.ts harness/adr_numbering.test.ts

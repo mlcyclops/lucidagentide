@@ -155,7 +155,11 @@ export class ACPClient {
   // console when there is one (console_host.ts), so omp sees a console and spawns ITS children, the visible
   // browser above all, without SW_HIDE. Passing `true` keeps the child console-less (CREATE_NO_WINDOW), the
   // AppContainer helper's contract.
-  constructor(private cmd: string, private args: string[], private cwd: string, private env: Record<string, string> = {}, private spawnOpts: { windowsHide?: boolean } = {}) {}
+  // `spawnOpts.inheritEnv: false` (P-XCLI.1, ADR-0791): `env` is the child's WHOLE environment instead of an overlay,
+  // so a third-party agent outside the gate never inherits the provider keys and LUCID_* tokens in process.env.
+  // `spawnOpts.verbatimArgs` passes the Windows command line untouched (the `cmd.exe /d /s /c ""<shim>" ..."` form
+  // an npm .cmd shim needs); ignored elsewhere.
+  constructor(private cmd: string, private args: string[], private cwd: string, private env: Record<string, string> = {}, private spawnOpts: { windowsHide?: boolean; inheritEnv?: boolean; verbatimArgs?: boolean } = {}) {}
 
   /** Newest stderr bytes from THIS child (bounded). A non-zero exit quotes the last line so the UI
    *  error names the actual failure instead of a bare exit code. */
@@ -163,7 +167,8 @@ export class ACPClient {
 
   start(): void {
     const windowsHide = this.spawnOpts.windowsHide ?? defaultWindowsHide();
-    this.proc = spawn(this.cmd, this.args, { cwd: this.cwd, stdio: ["pipe", "pipe", "pipe"], windowsHide, env: { ...process.env, ...this.env } });
+    const env = this.spawnOpts.inheritEnv === false ? { ...this.env } : { ...process.env, ...this.env };
+    this.proc = spawn(this.cmd, this.args, { cwd: this.cwd, stdio: ["pipe", "pipe", "pipe"], windowsHide, env, windowsVerbatimArguments: this.spawnOpts.verbatimArgs === true });
     acpLog(`\n[acp spawn ${new Date().toISOString()} cmd=${this.cmd} cwd=${this.cwd}]\n`);
     this.proc.stdout!.on("data", (d) => this.onData(String(d)));
     this.proc.stderr!.on("data", (d) => {
