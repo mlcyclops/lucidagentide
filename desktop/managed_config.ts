@@ -228,6 +228,11 @@ export interface ManagedConfig {
   /** Absolute folder the relay's Chrome extension is installed to, so its path-derived extension id is the
    *  same on every machine and an admin can allowlist it. Absent or not absolute = omp's per-user folder. */
   browserRelayExtensionDir?: string;
+  /** P-XCLI.1 (ADR-0791): third-party ACP agents (Claude Code, Gemini CLI, Codex) in lanes OUTSIDE the LUCID gate.
+   *  Under ANY managed config they stay blocked unless `allow` is literally true, and even then every knob that
+   *  requires the gate (isolation, sandbox lock, AskSage-only, model or egress allowlists, FIPS) still blocks them.
+   *  GPO flat value: `ExternalAgentsAllow` (DWORD). */
+  externalAgents?: { allow?: boolean };
   /** Reserved/extensible: pinned mcpServers, BI endpoint, etc. */
   [k: string]: unknown;
 }
@@ -470,6 +475,7 @@ export function parseRegistryPolicy(regOutput: string): ManagedConfig | null {
 
   const brMode = str("BrowserRelay"); if (brMode) cfg.browserRelay = brMode; // the omp Chrome relay host
   const brDir = str("BrowserRelayExtensionDir"); if (brDir) cfg.browserRelayExtensionDir = brDir;
+  const xAllow = bool("ExternalAgentsAllow"); if (xAllow !== undefined) cfg.externalAgents = { ...(cfg.externalAgents ?? {}), allow: xAllow }; // P-XCLI.1 (ADR-0791)
 
   // ADR-0193 (P-COLLAB.6): embedded-relay governance.
   const collab: ManagedCollabPolicy = { ...(cfg.collab ?? {}) };

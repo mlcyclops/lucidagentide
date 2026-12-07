@@ -6908,3 +6908,7 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped (2026-12-04):** `compact` layout/render option and CLI `--compact` (no 720px minimum frame, 32-unit margin); the frame takes in overhanging edge routes and label pills; lucid-sketch skill documents the flag and the single-column phone spec rule (ADR-0740).
 - **stubbed:** none.
 - **next:** lucid-agents.com learn.html ships its sketches with compact phone drawings (add-on ADR-A185).
+## P-XCLI.1: outside-agent lanes (Claude Code, Gemini CLI, Codex over ACP), outside the LUCID gate
+- **shipped (2026-12-07):** Fleet > More > Outside agents: agents found on PATH (`claude-agent-acp`, `gemini --acp`, `codex-acp`), off by default behind "Allow outside agents", blocked under any managed config unless `externalAgents.allow` and always under a gate-requiring knob; each lane runs in its own git worktree with an allowlisted environment (no LUCID keys, tokens, tools, MCP or client fs), is labeled "Outside the Lucid gate", asks Allow once or Deny, refuses paths outside its worktree, and Stop keeps its branch (ADR-0791).
+- **stubbed:** none; a CLI without its ACP adapter is listed as "Adapter missing" with the install command, since LUCID has no in-app terminal for a terminal lane.
+- **next:** run `make demo-P-XCLI.1` against real installs of the three adapters, then decide whether outside lanes join the Fleet grid and boards.

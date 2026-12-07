@@ -19,6 +19,7 @@ import { canAdoptTurn, canonicalTurnAnswer, priorTurnContext, shouldReprobeStatu
 import { afterProbe, afterRemedy, doneText, giveUpText, incidentHeadline, mayStartRun, progressText, startRecovery, type IncidentView, type RecoveryStep, type RecoveryTrigger } from "./recovery_supervisor.ts";
 import { REPORT_SAVED, clearRecoveryNotice, openIncidentSubmit, showIncidentNotice, showRecoveryNotice, type NoticeAction } from "./incident_notice.ts";
 import { openHistoryMenu } from "./session_transfer_ui.ts"; // P-SESSXFER.1 (ADR-0682): Export / Import history
+import { openOutsideAgents } from "./outside_agents.ts"; // P-XCLI.1 (ADR-0791): outside-agent lanes (Fleet > More > Outside agents)
 import { mountSecretIntake, showSecretRequest } from "./secret_intake.ts"; // P-SECRET-INTAKE.1 (ADR-0476): the agent's secret dialog
 import { ROLE_META, USER_ROLE_LIST, coachHtml, roleDefaultTab, stepsForRole, type TourStep } from "./tour.ts";
 import { externalHttpUrl } from "../navigation_policy.ts";
@@ -19937,6 +19938,7 @@ function wire(): void {
     // fire-and-forget; the card's own promoted look comes from LaneView.promoted on the fleet poll.
     promoteLane: (laneId) => void promoteLane(laneId),
     demoteLane: () => demoteLane(),
+    openOutsideAgents, // P-XCLI.1 (ADR-0791): More > Outside agents
   });
   // P-FLEET.L17: the hub-and-spoke Orbit map over the SAME lanes. It reuses the grid's promote/demote
   // pair (attach is app.ts-owned either way) and opens the grid dock for spawning and per-lane work,

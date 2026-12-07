@@ -131,6 +131,8 @@ export interface FleetGridDeps extends FleetFns {
   openKnowledge?: (anchor: HTMLElement) => void;
   openSkills?: (anchor: HTMLElement) => void;
   openConnectors?: () => void;
+  /** P-XCLI.1 (ADR-0791): the More menu's Outside agents row opens the outside-agent lanes panel. */
+  openOutsideAgents?: () => void;
 }
 
 const FLEET_DOCK_KEY = "lucid.fleetDock.v1";
@@ -271,6 +273,7 @@ function moreMenuItems(): PlusItem[] {
     { id: "board", label: "New board", icon: icon("plus", 15), tip: tipValue("New board", "A named set of agents with its own layout. Board tabs appear once you have one."), run: () => { void addBoard(); } },
     { id: "home", label: "Open the grid first", icon: icon("star", 15), kbd: check(fleetHome() === "grid"), tip: tipValue("Open the grid first", "Make the grid what the Fleet button opens. The orbit has the same setting."), run: () => setFleetHome("grid") },
     { id: "hub", label: "Classic hub in a terminal", icon: icon("terminal", 15), tip: tipValue("Classic hub", "Opens the classic hub in a new terminal window: your agents and boards as panes, linked to this app. You can also type lucid hub in any terminal."), run: (a) => { if (a instanceof HTMLButtonElement) void openHubFrom(a, () => deps?.hubOpen()); } },
+    ...(deps?.openOutsideAgents ? [{ id: "outside", label: "Outside agents", icon: icon("shield", 15), tip: tipValue("Outside agents", "Claude Code, Gemini CLI or Codex on your own subscription, each in its own worktree. They run outside the LUCID gate, so they are off until you turn them on."), run: () => deps?.openOutsideAgents?.() } satisfies PlusItem] : []),
   ];
 }
 
