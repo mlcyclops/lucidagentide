@@ -64,7 +64,8 @@ function trimRepoChip(chip: HTMLElement | null): void {
   if (!chip) return;
   chip.classList.remove(NO_PUSH, NO_BRANCH);
   if (chip.hidden) return;
-  piece(chip, ".rc-push", NO_PUSH, 16);
+  // The ellipsis lives on .rc-slug, not its .rc-push wrapper, so measure the slug; the whole push (arrow too) hides.
+  piece(chip, ".rc-slug", NO_PUSH, 0);
   piece(chip, ".rc-branch", NO_BRANCH, 0);
 }
 

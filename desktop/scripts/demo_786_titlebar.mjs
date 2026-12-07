@@ -20,7 +20,7 @@
 
 import { auditBoxes, MIN_GAP } from "./demo_p_spacing_1.mjs";
 
-export const SIZES = [[1440, 900], [960, 640], [940, 600]];
+export const SIZES = [[1440, 900], [1200, 750], [1100, 700], [1000, 650], [960, 640], [940, 600]];
 export const THEMES = { default: null, light: "lucid-light", contrast: "contrast" };
 
 export const NAMES = {
