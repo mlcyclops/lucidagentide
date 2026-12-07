@@ -3837,11 +3837,12 @@ html[data-pchip-motion="still"] .ta-orbit,html[data-pchip-motion="still"] .ta-sh
 
 /* ───────── P-RAIL.AGENTS1: rail header toggle + the Agents view (agents_rail.ts, agents_rail_art.ts) ─────────
    Ported from mockups/agents-rail/a-glass-brick.html (Direction A). The header holds the expand button and, to
-   its right, the mini Lucid toggle. The Agents view keeps the width the metrics view measured (--agr-w, set by
-   agents_rail.ts) and shows at full opacity; the metrics rail keeps its .55 rest opacity. Each Agent box IS the
+   its right, the mini Lucid toggle. The Agents view keeps the metric tiles in flow, invisible and zero height, so
+   the rail's fit-content width is identical in both views and a flip never moves the center column (#790). It
+   shows at full opacity; the metrics rail keeps its .55 rest opacity. Each Agent box IS the
    metric .tile (same shape and size); the art takes the number's slot and the name the label's. */
 .rail-head{display:flex;align-items:center;justify-content:center;gap:6px;flex:none}
-.inspector.rail.agents-view{opacity:1;width:var(--agr-w,96px)}
+.inspector.rail.agents-view{opacity:1}
 /* P-RAIL.AGENTS1d: the rail's resting dim moves from the whole panel to its parts, so an Agent with an agent
    working in its folder (.work), or one whose module is open (.hot), stays at full opacity while the rest rest at
    .55; hovering the rail lifts everything, as before. The id selector beats the left nav's
@@ -3851,6 +3852,7 @@ html[data-pchip-motion="still"] .ta-orbit,html[data-pchip-motion="still"] .ta-sh
 .inspector.rail.agents-view:not(:hover) :is(.rail-head,.agr-arrow.agr-on,.agr-tile:not(.work):not(.hot):not(:focus-visible)){opacity:.55}
 .inspector.rail.agents-view .metrics-rail{overflow:hidden}
 .inspector.agents-view .rail-tiles{display:none}
+.inspector.rail.agents-view .rail-tiles{display:flex;visibility:hidden;height:0;overflow:hidden;margin-bottom:-6px}
 .agr-view{display:flex;flex-direction:column;gap:6px;flex:1;min-height:0}
 .agr-view[hidden]{display:none}
 /* contain:inline-size: names never widen the rail; they ellipsize inside the box instead (invariant 11). */

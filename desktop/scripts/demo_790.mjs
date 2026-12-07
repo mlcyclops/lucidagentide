@@ -11,8 +11,8 @@
 //   3. the toggle is the topmost element at its center, and once the pointer leaves it no tooltip is showing;
 //   4. the main column keeps the same left/right edges in the metrics view and the Agents view;
 //   5. auditBoxes (demo_p_spacing_1.mjs) passes on #railTiles.
-// Before the fix the Agents view pinned the rail to the ZOOMED rect width (getBoundingClientRect) read back as
-// CSS px, floored at 96px, so the main column jumped about 8px on every flip.
+// Before the fix the Agents view pinned the rail to a width read in JS, which jumped about 8px (zoomed rect read
+// back as CSS px), then 1.5px plus layout rounding jitter; now the hidden metric tiles stay in flow at zero height.
 //
 // Run against an isolated QA engine, never a user's working session:
 //   node desktop/scripts/demo_790.mjs                       (launches Chrome, http://127.0.0.1:8034/)
@@ -57,18 +57,20 @@ export async function verify790(page) {
     const toggleHit = await hits("#railAgents");
     check(toggleHit === true, `${at}: the toggle is covered: ${toggleHit}`);
 
+    // Several flips: each view must land on the metrics view's edges every time, not just the first round trip.
     const before = await mainEdges();
-    await flip();
-    check(await agentsView(), `${at}: the toggle did not open the Agents view`);
-    const inAgents = await mainEdges();
-    check(!(await tipShowing()), `${at}: a tooltip is still showing after leaving the toggle (Agents view)`);
-    await flip();
-    const after = await mainEdges();
-    check(!(await tipShowing()), `${at}: a tooltip is still showing after leaving the toggle (metrics view)`);
-    // 0.1px: computed widths round to the 1/64px layout unit, far below one device pixel; the old bug moved ~8px.
-    const same = (a, b) => Math.abs(a[0] - b[0]) < 0.1 && Math.abs(a[1] - b[1]) < 0.1;
-    check(same(before, inAgents) && same(before, after), `${at}: main column moved: metrics ${before} agents ${inAgents} back ${after}`);
-    console.log(`${at}: lines "${lines}", quarantine ${JSON.stringify(q?.text)}, main ${before} / ${inAgents} / ${after}`);
+    const seen = [];
+    for (let k = 0; k < 4; k++) {
+      await flip();
+      const want = k % 2 === 0;
+      check((await agentsView()) === want, `${at}: flip ${k + 1} did not open the ${want ? "Agents" : "metrics"} view`);
+      check(!(await tipShowing()), `${at}: a tooltip is still showing after leaving the toggle (flip ${k + 1})`);
+      seen.push(await mainEdges());
+    }
+    // Exact (spec: +-0px). The old JS width pin moved 1.5px to 8px, then jittered 0.016px from layout rounding.
+    const same = (a, b) => Math.abs(a[0] - b[0]) < 0.001 && Math.abs(a[1] - b[1]) < 0.001;
+    check(seen.every((e) => same(before, e)), `${at}: main column moved: metrics ${before} then ${seen.map((e) => e.join(",")).join(" / ")}`);
+    console.log(`${at}: lines "${lines}", quarantine ${JSON.stringify(q?.text)}, main right ${before[1]} -> ${seen.map((e) => e[1]).join(" -> ")}`);
   }
   return fails;
 }
