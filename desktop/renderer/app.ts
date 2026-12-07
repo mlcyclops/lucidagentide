@@ -22503,7 +22503,7 @@ function openProviderHub(onClose?: () => void, focusId?: string): void {
         <div class="modal-icon">${icon("spark", 22)}</div>
         <div class="provhub-head-tx"><h2 class="modal-title" id="provHubTitle">Connect a provider</h2>
           <p class="modal-desc">Sign in with a subscription (OAuth) or paste an API key. Models appear in the picker automatically.</p></div>
-        <button class="icon-btn provhub-x" id="provHubClose" aria-label="Close">${icon("close", 16)}</button>
+        <button class="set-close provhub-x" id="provHubClose" aria-label="Close" data-tip="Close">${icon("close", 16)}</button>
       </div>
       <div class="provhub-body" id="provHubBody"></div>
     </div></div>`);
