@@ -21,6 +21,10 @@ export const DOCK_DEF_H = 496;
 /** How close (px) a dragged edge must get to a frame to snap to it. */
 export const SNAP_PX = 40;
 const MARGIN = 12;
+/** P-FLEET.MIN1 (ADR-0741): the app titlebar's height (styles.css `.titlebar`, height:40px). It is how the user moves
+ *  the window (-webkit-app-region:drag), so no dock ever covers it: every dock's top stays a margin below it. */
+export const TITLEBAR_H = 40;
+const TOP = TITLEBAR_H + MARGIN;
 
 function num(v: unknown, fallback: number): number { const n = Number(v); return Number.isFinite(n) ? n : fallback; }
 
@@ -28,15 +32,16 @@ function num(v: unknown, fallback: number): number { const n = Number(v); return
 export function defaultShape(vw: number, vh: number): DockShape {
   const w = Math.min(DOCK_DEF_W, Math.max(DOCK_MIN_W, vw - 2 * MARGIN));
   const h = Math.min(DOCK_DEF_H, Math.max(DOCK_MIN_H, vh - 96));
-  return { x: Math.max(MARGIN, vw - w - MARGIN), y: Math.max(MARGIN, vh - h - 56), w, h };
+  return { x: Math.max(MARGIN, vw - w - MARGIN), y: Math.max(TOP, vh - h - 56), w, h };
 }
 
-/** Keep the dock fully on-screen at its minimum size (used after every move/resize + on viewport resize). */
+/** Keep the dock fully on-screen at its minimum size and below the titlebar (used after every move/resize + on
+ *  viewport resize). */
 export function clampToViewport(s: DockShape, vw: number, vh: number): DockShape {
   const w = Math.max(DOCK_MIN_W, Math.min(Math.round(s.w), Math.max(DOCK_MIN_W, vw - 2 * MARGIN)));
-  const h = Math.max(DOCK_MIN_H, Math.min(Math.round(s.h), Math.max(DOCK_MIN_H, vh - 2 * MARGIN)));
+  const h = Math.max(DOCK_MIN_H, Math.min(Math.round(s.h), Math.max(DOCK_MIN_H, vh - TOP - MARGIN)));
   const x = Math.max(MARGIN, Math.min(Math.round(s.x), Math.max(MARGIN, vw - w - MARGIN)));
-  const y = Math.max(MARGIN, Math.min(Math.round(s.y), Math.max(MARGIN, vh - h - MARGIN)));
+  const y = Math.max(TOP, Math.min(Math.round(s.y), Math.max(TOP, vh - h - MARGIN)));
   return { x, y, w, h };
 }
 

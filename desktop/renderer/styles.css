@@ -6267,12 +6267,8 @@ td.row-act .btn-mini{padding:3px 8px;font-size:10.5px}
 /* ───────── P-SHARE.1 (ADR-0232): the floating Session Share DOCK (drag / resize / snap / minimize) ───────── */
 .share-dock{position:fixed;z-index:55;display:flex;flex-direction:column;min-width:296px;min-height:200px;
   background:var(--bg-1);border:1px solid var(--line);border-radius:12px;overflow:hidden;
-  box-shadow:0 18px 48px rgb(var(--sh-rgb) / .5),0 2px 0 rgb(var(--tint-rgb) / .02) inset;animation:fade .12s ease;
-  -webkit-app-region:no-drag}
-/* P-FLEET.MIN1 (ADR-0741): a dock dragged to the top of the window sits over the titlebar, which is
-   -webkit-app-region:drag. The OS hit-tests drag regions before the page does, so every control of the dock that
-   overlapped the titlebar and did not opt out itself (Minimize, Close) only answered on its strip below the titlebar.
-   no-drag on the whole dock carves it out; its header still drags the DOCK through the pointer handlers. */
+  box-shadow:0 18px 48px rgb(var(--sh-rgb) / .5),0 2px 0 rgb(var(--tint-rgb) / .02) inset;animation:fade .12s ease}
+/* P-FLEET.MIN1 (ADR-0741): the genie (dock_genie.ts) takes no clicks while it runs. */
 .share-dock.genie-anim{pointer-events:none;will-change:transform,clip-path,opacity}
 .share-dock.snap-right{border-right-width:2px;border-right-color:var(--accent)}
 .share-dock.snap-left{border-left-width:2px;border-left-color:var(--accent)}

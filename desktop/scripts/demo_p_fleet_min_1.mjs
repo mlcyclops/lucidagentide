@@ -4,10 +4,10 @@
 // desktop/scripts/demo_p_fleet_min_1.mjs
 //
 // P-FLEET.MIN1 (ADR-0741): real-browser proof for the Fleet dock's Minimize button and its pill. Before, a dock
-// dragged to the top of the window sat over the titlebar's -webkit-app-region:drag, and the desktop shell ate every
-// click on the button except the strip below the titlebar. For a wide and a narrow window, and the dock floating,
-// dragged against the top and snapped left, with real mouse input:
-//   1. the dock opts out of the titlebar's drag region (computed app-region no-drag), and elementFromPoint at every
+// dragged to the top of the window sat over the titlebar: the desktop shell's window drag ate every click on the
+// button except the strip below the titlebar, and the dock hid the handle that moves the window. For a wide and a
+// narrow window, and the dock floating, dragged hard against the top and snapped left, with real mouse input:
+//   1. the dock never covers the titlebar (its top stays at least MIN_GAP below it), and elementFromPoint at every
 //      point of the Minimize button hits the button;
 //   2. a click on a CORNER of the button (not the arrow) minimizes; the dock pours into the pill (genie running),
 //      then hides, and the pill is in the status bar;
@@ -68,7 +68,7 @@ export async function verifyFleetMin(page) {
     await page.mouse.up();
     await pause(250);
   };
-  /** 1. the button is on top everywhere, and the dock is out of any drag region. */
+  /** 1. the button is on top everywhere, and the dock sits below the titlebar. */
   const probeButton = () => page.evaluate(() => {
     const d = document.getElementById("fleetDock");
     const b = d.querySelector("[data-dock-min]");
@@ -87,8 +87,8 @@ export async function verifyFleetMin(page) {
         if (!at || !b.contains(at)) missed.push(`${Math.round(x - r.left)},${Math.round(y - r.top)} -> ${at ? `${at.tagName}.${at.className}` : "nothing"}`);
       }
     }
-    const tb = document.querySelector(".titlebar")?.getBoundingClientRect();
-    return { region: getComputedStyle(d).getPropertyValue("app-region").trim() || getComputedStyle(d).webkitAppRegion, missed, overTitlebar: !!tb && r.top < tb.bottom, rect: { left: r.left, top: r.top, width: r.width, height: r.height } };
+    const tb = document.querySelector(".titlebar").getBoundingClientRect();
+    return { dockTop: d.getBoundingClientRect().top, titlebarBottom: tb.bottom, missed, rect: { left: r.left, top: r.top, width: r.width, height: r.height } };
   });
   const corners = (r) => [[r.left + 3, r.top + 3], [r.right - 3, r.top + 3], [r.left + 3, r.bottom - 3], [r.right - 3, r.bottom - 3]];
   /** 2 + 3: minimize from a corner of the button, restore from just outside the pill's border. */
@@ -145,9 +145,8 @@ export async function verifyFleetMin(page) {
         await place();
         const label = `${size.name}, ${where}`;
         const p = await probeButton();
-        assert(p.region === "no-drag", `${label}: the dock is app-region "${p.region}", so the desktop shell's titlebar drag can eat its clicks`);
+        assert(p.dockTop >= p.titlebarBottom + MIN_GAP, `${label}: the dock (top ${p.dockTop}) covers the titlebar (bottom ${p.titlebarBottom}), the handle that moves the window`);
         assert(!p.missed.length, `${label}: points of the Minimize button are covered: ${p.missed.slice(0, 6).join(" | ")}`);
-        if (where === "against the top") assert(p.overTitlebar, `${label}: the drag did not bring the button over the titlebar, so this case proves nothing`);
         const head = await page.evaluate(auditBoxes, "#fleetDock .share-dock-head", MIN_GAP);
         assert(!head.length, `${label}: spacing in the dock header: ${head.join(" | ")}`);
         results.push(await cycle(label, n++, true));
@@ -209,6 +208,6 @@ if (import.meta.main || (typeof process !== "undefined" && process.argv[1]?.ends
     const page = (await browser.pages()).find((p) => p.url().startsWith(url));
     if (!page) throw new Error(`No page at ${url}`);
     console.log(JSON.stringify(await verifyFleetMin(page), null, 2));
-    console.log("P-FLEET.MIN1 passed: the Fleet dock's Minimize button answers on every pixel, also over the titlebar; the dock pours into its pill and grows back out of it; the pill's padded edge restores it; reduced motion and a busy machine get the instant swap.");
+    console.log("P-FLEET.MIN1 passed: the Fleet dock's Minimize button answers on every pixel and the dock never covers the titlebar; the dock pours into its pill and grows back out of it; the pill's padded edge restores it; reduced motion and a busy machine get the instant swap.");
   } finally { await browser.disconnect(); }
 }
