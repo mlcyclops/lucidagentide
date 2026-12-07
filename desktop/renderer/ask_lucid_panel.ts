@@ -125,16 +125,18 @@ const PREP_SCREEN_MS = 2500;
 const PREP_EXTRAS_MS = 1500;
 const PREP_SHOT_MS = 2000;
 
-export const ASK_SUGGESTIONS: readonly string[] = [
-  "What are my fleet agents doing right now?",
-  "Is anything waiting on me?",
-  "Where does the Fleet Orbit goal stand?",
-  "What does the knowledge graph say about this project?",
+/** #783: each fixed question names the topic (rec kind) it covers, so a chip on that topic replaces it. Short, so
+ *  each fits on one line in the welcome grid. */
+export const ASK_SUGGESTIONS: readonly { question: string; kind: Rec["kind"] }[] = [
+  { question: "What are my agents doing?", kind: "lane" },
+  { question: "Is anything waiting on me?", kind: "approval" },
+  { question: "Where is the orbit goal?", kind: "orbit" },
+  { question: "What does the graph know?", kind: "knowledge" },
 ];
 
-/** PURE (#783): the welcome list's questions, leaving out any the suggestion chips already ask. */
-export function welcomeSuggestions(chipQuestions: readonly string[]): string[] {
-  return ASK_SUGGESTIONS.filter((s) => !chipQuestions.includes(s));
+/** PURE (#783): the welcome list's questions, leaving out any whose topic or wording a chip already covers. */
+export function welcomeSuggestions(chips: readonly Pick<Rec, "kind" | "question">[]): string[] {
+  return ASK_SUGGESTIONS.filter((s) => !chips.some((c) => c.kind === s.kind || c.question === s.question)).map((s) => s.question);
 }
 
 const plural = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`;
@@ -296,10 +298,10 @@ export function createAskLucid(deps: AskLucidDeps): AskLucidHandle {
   );
   const sugs = el("div", "al-sugs");
   // #783: the recommendations live in the chip row above the composer; the welcome list holds only the
-  // fixed questions, minus any a chip already asks, so no suggestion shows twice.
+  // fixed questions whose topic no chip covers, so no suggestion shows twice.
   const fillWelcome = (recs: readonly Rec[]): void => {
     sugs.replaceChildren();
-    for (const s of welcomeSuggestions(recs.map((r) => r.question)).slice(0, REC_LIMITS.welcome)) {
+    for (const s of welcomeSuggestions(recs).slice(0, REC_LIMITS.welcome)) {
       const b = el("button", "al-sug", s);
       b.type = "button";
       b.dataset.tip = tipValue(s); // P-TIP.1 (ADR-0599): premium tooltip, never a native title
