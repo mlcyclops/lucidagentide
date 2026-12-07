@@ -173,7 +173,9 @@ export async function verify776(page, base = null) {
     const same = (a, c) => a.every((v, i) => Math.abs(v - c[i]) <= 1);
     if (h) check(!(same(f.border, h.border) && same(f.bg, h.bg)), `A7 idle tile "${f.text.slice(0, 16)}" frame not dimmed at rest (border ${f.border} bg ${f.bg} = hovered ${h.border} / ${h.bg})`);
     if (base) check(Array.isArray(base.frame), "A7 LUCID_776_BASE has no frame samples; produce it with this script on master");
-    const b = base?.frame?.find((x) => x.text === f.text);
+    // match by name, else by position: master served from a differently named folder gives the tile another name
+    const b = base?.frame?.find((x) => x.text === f.text) ?? base?.frame?.[frame.indexOf(f)];
+    if (base?.frame) check(!!b, `A7 idle tile "${f.text.slice(0, 16)}" has no master frame sample to compare with`);
     if (b) check(near(f.border, b.border) && near(f.bg, b.bg), `A7 idle tile "${f.text.slice(0, 16)}" frame at rest border ${f.border} bg ${f.bg}, master ${b.border} / ${b.bg}`);
   }
   if (base) {
