@@ -24,7 +24,8 @@ Reach a running desktop LUCID from your phone's browser. A standalone static app
 | `firebase_auth.js` | Google sign-in bridge — CDN Firebase → `window.__lucidAuth` (kept out of the bundle) |
 | `index.html` | Mobile-first shell (self-contained CSS; sign-in / session / fatal views) |
 | `pwa_view` (in `desktop/collab/`) | The pure, tested ChatEvent→HTML reducer + renderers |
-| `manifest.webmanifest`, `sw.js`, `icon.svg` | PWA install + offline shell (shell only — never session data) |
+| `push_client.ts` | P-PWAPUSH.1 (ADR-0793): the Notify me row; subscribes with the desktop's VAPID key and hands the subscription over the sealed collab channel |
+| `manifest.webmanifest`, `sw.js`, `icon.svg` | PWA install + offline shell (shell only, never session data); `sw.js` also shows the push notification and focuses or opens the app on a tap |
 | `config.example.js` | PUBLIC deploy config (relay wss base + Firebase web config); copy to `config.js` |
 | `build.ts` | `bun build` → `dist/` (browser bundle + static shell) |
 
@@ -44,3 +45,10 @@ The whole app trusts nothing it can avoid: the room key is fragment-only (never 
 relay URL are public, the service worker caches only the static shell (no tokens, no session), and every host
 string is escaped before it renders (the phone never turns host/echoed content into markup). Admission (Google
 OAuth) is only the first of four gates — room key, write token, and the desktop's own gate still apply.
+
+Phone notifications (P-PWAPUSH.1, ADR-0793): on a full link, Notify me asks for permission from the tap, subscribes
+with the desktop's VAPID key and sends the subscription inside a sealed collab frame (never to the relay in clear).
+The desktop engine sends Web Push straight to the phone's push service; the payload is `{ kind, lane }` only,
+encrypted for the phone (RFC 8291). A tap focuses the open app or opens its start page; no secret rides a
+notification. iPhone needs the app on the Home Screen (iOS 16.4 or later); a notice only comes while the desktop is
+running and online.

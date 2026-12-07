@@ -195,7 +195,10 @@ import { listLocalProviders, upsertLocalProvider, removeLocalProvider, setLocalP
 import { oauthMemory, setOauthMemory } from "./settings_store.ts"; // P-AUTH.RELOGIN1 (ADR-0640)
 import { setWorldUpdatesAnnounced, worldUpdatesAnnounced } from "./settings_store.ts"; // P-WORLDS.UPDATE1 (ADR-0685)
 import { setUiPref, uiPrefs } from "./settings_store.ts"; // P-VIZ.PREFS1 (ADR-0697), P-FIRSTRUN.1 (ADR-0698)
-import { ATTENTION_PREFS_KEY } from "./attention.ts"; // P-ATTN.1 (ADR-0781)
+import { ATTENTION_PREFS_KEY, parseAttentionPrefs } from "./attention.ts"; // P-ATTN.1 (ADR-0781)
+import { PhonePush } from "./phone_push.ts"; // P-PWAPUSH.1 (ADR-0793): Web Push to paired phones
+import { handlePhonePushRoutes } from "./phone_push_routes.ts"; // P-PWAPUSH.1 (ADR-0793): /api/phone-push, /api/phone-push/revoke
+import { vaultDelete, vaultGet, vaultPut } from "./vault_store.ts"; // P-PWAPUSH.1: the VAPID key and the subscriptions
 import { AttentionCenter } from "./attention_center.ts"; // P-ATTN.1 (ADR-0781): the "Needs you" inbox
 import { handleAttentionRoutes } from "./attention_routes.ts"; // P-ATTN.1 (ADR-0781): /api/attention, /api/attention/ack
 import { lastModel as lastChatModel, resultWindowSetting, setPerCallModelSetting, setResultWindowSetting } from "./settings_store.ts"; // P-CTX.2b (ADR-0579), P-MODEL.11 (ADR-0602)
@@ -871,6 +874,20 @@ function buildCollabOptions(): CollabOptions {
 // for non-gated relays; a gated relay refuses, never a silent unauthenticated session).
 const relayTokenCache = new RelayTokenCache();
 
+// P-PWAPUSH.1 (ADR-0793): "ping my phone when an agent needs me". The VAPID key pair and the paired phones'
+// subscriptions live in the engine vault (fail-closed: no vault, no phone push); an EDIT guest hands a subscription
+// over through the sealed collab channel (CollabHost `push` frames); every attention event the user's switches allow
+// goes out as Web Push straight from this engine to the phone's push service, payload `{ kind, lane }` only.
+const phonePush = new PhonePush({
+  store: {
+    read: (ref) => vaultGet(ref),
+    write: (ref, value, label) => { vaultPut({ ref, value, kind: "json", label, source: "typed" }); },
+    remove: (ref) => { vaultDelete(ref); },
+  },
+  prefs: () => parseAttentionPrefs(uiPrefs()[ATTENTION_PREFS_KEY]),
+});
+phonePush.attach();
+
 const collabManager = new CollabManager({
   resolveRelay: () => effectiveRelay(),
   sessionInfo: () => {
@@ -970,6 +987,7 @@ const collabManager = new CollabManager({
     const meta = { transport: "relay" as const, access: guest.access, roomId: collabManager.status().roomId, guest: guest.name };
     if (kind === "join") recordCollabGuestJoined(meta); else recordCollabGuestLeft(meta);
   },
+  push: phonePush.sink(), // P-PWAPUSH.1 (ADR-0793): an EDIT guest's phone push subscription
 });
 
 // P-PWA-FLEET.1: the fleet-status + process-list broadcasters. While a share is ACTIVE, poll the lane
@@ -2921,6 +2939,7 @@ return Bun.serve({
       if (sx) return sx;
       const ma = await handleMarketAuthRoutes(req, p, { uiToken: TOKEN }); if (ma) return ma; // P-MARKET.AUTH2 (ADR-0684)
       const attnr = await handleAttentionRoutes(req, p, { uiToken: TOKEN, center: attention, viewing: () => fleet.promotedLane()?.id ?? null, prefs: () => uiPrefs()[ATTENTION_PREFS_KEY] }); if (attnr) return attnr; // P-ATTN.1 (ADR-0781)
+      const ppr = await handlePhonePushRoutes(req, p, { uiToken: TOKEN, push: phonePush }); if (ppr) return ppr; // P-PWAPUSH.1 (ADR-0793)
       const sr = await handleSecretRoutes(req, p, { uiToken: TOKEN, srv, emit: (r) => backend.requestSecretDialog(r), destinations: { upsert: upsertVaultDestination } }); if (sr) return sr; // P-SECRET-INTAKE.1 (ADR-0476)
       if (p === "/app.js") {
         const { js } = await bundleApp();

@@ -1,0 +1,212 @@
+// Copyright (c) 2026 TechLead 187 LLC
+// SPDX-License-Identifier: BUSL-1.1
+
+// desktop/phone_push.test.ts - P-PWAPUSH.1 (ADR-0793): the engine's paired phones and what reaches them.
+//   - the payload is the kind and the lane name only (decrypted from what the fake push service received);
+//   - the master switch, Phone push and the per-kind switches filter (the P-ATTN.1 preferences);
+//   - subscriptions are validated, bounded per guest and in guests, kept in the store, and pruned on 404/410, on
+//     unsubscribe and on revoke;
+//   - the VAPID key pair is created once and kept; a store that refuses means no phone push, never a plaintext key;
+//   - /api/phone-push is UI-token only and never shows an endpoint.
+
+import { afterEach, describe, expect, it } from "bun:test";
+import { DEFAULT_ATTENTION_PREFS, wantsPhonePush, type AttentionEvent, type AttentionPrefs } from "./attention.ts";
+import { memoryPhonePushStore, parsePairedPhones, PHONE_PUSH_MAX_DEVICES, PHONE_PUSH_MAX_GUESTS, phonePushPayload, PhonePush, PUSH_SUBS_REF, PUSH_VAPID_REF } from "./phone_push.ts";
+import { handlePhonePushRoutes } from "./phone_push_routes.ts";
+import { _allowPushOriginForTest, b64uEncode, decryptPushPayload, generateEcdhKeyPair, type EcdhKeyPair } from "./web_push.ts";
+
+const ORIGIN = "http://127.0.0.1:7843";
+const dec = new TextDecoder();
+afterEach(() => _allowPushOriginForTest(null));
+
+const ev = (kind: AttentionEvent["kind"], extra: Partial<AttentionEvent> = {}): AttentionEvent => ({ lane_id: "lane-1", lane_name: "Refactor auth", kind, at: 1, notify: true, ...extra });
+const prefs = (p: Partial<AttentionPrefs> = {}): AttentionPrefs => ({ ...DEFAULT_ATTENTION_PREFS, kinds: { ...DEFAULT_ATTENTION_PREFS.kinds }, ...p });
+
+interface Phone { keys: EcdhKeyPair; auth: Uint8Array; sub: { endpoint: string; keys: { p256dh: string; auth: string } } }
+async function phone(endpoint: string): Promise<Phone> {
+  const keys = await generateEcdhKeyPair();
+  const auth = crypto.getRandomValues(new Uint8Array(16));
+  return { keys, auth, sub: { endpoint, keys: { p256dh: b64uEncode(keys.publicRaw), auth: b64uEncode(auth) } } };
+}
+
+/** A fake push service: records every POST, answers with `status(url)`. */
+function fakeService(status: (url: string) => number = () => 201) {
+  const posts: { url: string; body: Uint8Array; headers: Record<string, string> }[] = [];
+  const fetchImpl = (async (url: string, init: RequestInit) => {
+    posts.push({ url, body: init.body as Uint8Array, headers: init.headers as Record<string, string> });
+    return new Response(null, { status: status(url) });
+  }) as unknown as typeof fetch;
+  return { posts, fetchImpl };
+}
+
+describe("payload policy", () => {
+  it("is the kind and the lane name, nothing else", () => {
+    const withExtras = { ...ev("needs-input"), transcript: "SECRET", cwd: "C:/work" } as AttentionEvent;
+    expect(JSON.parse(phonePushPayload(withExtras))).toEqual({ kind: "needs-input", lane: "Refactor auth" });
+    expect(JSON.parse(phonePushPayload(ev("done", { lane_name: "a\u0007b\n  c".padEnd(200, "x") }))).lane).toBe(`a b c${"x".repeat(75)}`);
+  });
+});
+
+describe("wantsPhonePush (P-ATTN.1 preferences)", () => {
+  it("follows the master switch, Phone push, the per-kind switches and the event", () => {
+    expect(wantsPhonePush(ev("needs-input"), prefs())).toBe(true);
+    expect(wantsPhonePush(ev("needs-input"), prefs({ enabled: false }))).toBe(false);
+    expect(wantsPhonePush(ev("needs-input"), prefs({ phone: false }))).toBe(false);
+    const p = prefs();
+    p.kinds.done = false;
+    expect(wantsPhonePush(ev("done"), p)).toBe(false);
+    expect(wantsPhonePush(ev("needs-approval"), p)).toBe(true);
+    expect(wantsPhonePush(ev("needs-input", { notify: false }), prefs())).toBe(false); // a canceled turn: unread mark only
+    expect(wantsPhonePush(ev("failed", { notify: true }), prefs())).toBe(false);
+  });
+});
+
+describe("PhonePush subscriptions", () => {
+  it("validates, keeps in the store and reloads", async () => {
+    const store = memoryPhonePushStore();
+    const push = new PhonePush({ store, prefs: () => prefs(), now: () => 5 });
+    const p = await phone("https://fcm.googleapis.com/fcm/send/one");
+    expect(await push.subscribe("rick@example.com", p.sub, "iPhone")).toEqual({ ok: true });
+    expect(push.has("rick@example.com", p.sub.endpoint)).toBe(true);
+    expect(push.has("someone@example.com", p.sub.endpoint)).toBe(false);
+    expect(push.phones()).toEqual([{ guest: "rick@example.com", devices: [{ device: "iPhone", addedAt: 5 }] }]);
+    expect(store.values.get(PUSH_SUBS_REF)).toContain(p.sub.endpoint);
+    const reloaded = new PhonePush({ store, prefs: () => prefs() });
+    expect(reloaded.has("rick@example.com", p.sub.endpoint)).toBe(true);
+    // refused: not a known push service, unusable keys, not a subscription
+    expect((await push.subscribe("rick@example.com", { ...p.sub, endpoint: "https://evil.example/push" }, "x")).ok).toBe(false);
+    expect((await push.subscribe("rick@example.com", { endpoint: "https://fcm.googleapis.com/fcm/send/two", keys: { p256dh: "AAAA", auth: p.sub.keys.auth } }, "x")).ok).toBe(false);
+    expect((await push.subscribe("rick@example.com", "nope", "x")).ok).toBe(false);
+    expect((await push.subscribe("", p.sub, "x")).ok).toBe(false);
+    expect(push.phones()[0]!.devices).toHaveLength(1);
+  });
+
+  it("is bounded per guest (newest kept) and in guests (a new guest is refused when full)", async () => {
+    const push = new PhonePush({ store: memoryPhonePushStore(), prefs: () => prefs() });
+    const subs: Phone[] = [];
+    for (let i = 0; i < PHONE_PUSH_MAX_DEVICES + 2; i++) {
+      subs.push(await phone(`https://fcm.googleapis.com/fcm/send/d${i}`));
+      expect((await push.subscribe("rick@example.com", subs[i]!.sub, `Device ${i}`)).ok).toBe(true);
+    }
+    expect(push.phones()[0]!.devices.map((d) => d.device)).toEqual(["Device 2", "Device 3", "Device 4", "Device 5"]);
+    expect(push.has("rick@example.com", subs[0]!.sub.endpoint)).toBe(false);
+    for (let g = 1; g < PHONE_PUSH_MAX_GUESTS; g++) expect((await push.subscribe(`guest${g}@example.com`, (await phone(`https://fcm.googleapis.com/fcm/send/g${g}`)).sub, "x")).ok).toBe(true);
+    const full = await push.subscribe("one-too-many@example.com", (await phone("https://fcm.googleapis.com/fcm/send/late")).sub, "x");
+    expect(full.ok).toBe(false);
+    expect(push.phones()).toHaveLength(PHONE_PUSH_MAX_GUESTS);
+    // an existing guest can still add a device
+    expect((await push.subscribe("guest1@example.com", (await phone("https://fcm.googleapis.com/fcm/send/g1b")).sub, "x")).ok).toBe(true);
+  });
+
+  it("moves an endpoint to the guest that hands it over, and drops it on unsubscribe and on revoke", async () => {
+    const store = memoryPhonePushStore();
+    const push = new PhonePush({ store, prefs: () => prefs() });
+    const p = await phone("https://web.push.apple.com/abc");
+    await push.subscribe("a@example.com", p.sub, "iPhone");
+    await push.subscribe("b@example.com", p.sub, "iPhone");
+    expect(push.has("a@example.com", p.sub.endpoint)).toBe(false);
+    expect(push.has("b@example.com", p.sub.endpoint)).toBe(true);
+    expect(push.unsubscribe("a@example.com", p.sub.endpoint)).toBe(false); // not a's to drop
+    expect(push.unsubscribe("b@example.com", p.sub.endpoint)).toBe(true);
+    expect(push.phones()).toEqual([]);
+    expect(store.values.has(PUSH_SUBS_REF)).toBe(false);
+    await push.subscribe("b@example.com", p.sub, "iPhone");
+    expect(push.revoke("b@example.com")).toBe(true);
+    expect(push.revoke("b@example.com")).toBe(false);
+    expect(push.phones()).toEqual([]);
+  });
+
+  it("refuses when the store refuses, and holds nothing it could not keep", async () => {
+    const store = memoryPhonePushStore();
+    const refusing = { ...store, write: () => { throw new Error("vault unavailable"); } };
+    const push = new PhonePush({ store: refusing, prefs: () => prefs() });
+    const r = await push.subscribe("rick@example.com", (await phone("https://fcm.googleapis.com/fcm/send/x")).sub, "iPhone");
+    expect(r.ok).toBe(false);
+    expect(push.phones()).toEqual([]);
+  });
+
+  it("reads a stored list leniently and bounded", () => {
+    expect(parsePairedPhones("not json")).toEqual([]);
+    expect(parsePairedPhones(JSON.stringify([{ guest: "x", subs: [{ endpoint: "https://evil.example/p", p256dh: "a", auth: "b" }] }]))).toEqual([]);
+  });
+});
+
+describe("PhonePush VAPID key", () => {
+  it("is created once and kept", async () => {
+    const store = memoryPhonePushStore();
+    const a = await new PhonePush({ store, prefs: () => prefs() }).vapidKeys();
+    expect(a).not.toBeNull();
+    const kept = store.values.get(PUSH_VAPID_REF);
+    const b = await new PhonePush({ store, prefs: () => prefs() }).vapidKeys();
+    expect(b?.publicKey).toBe(a!.publicKey);
+    expect(store.values.get(PUSH_VAPID_REF)).toBe(kept!);
+  });
+
+  it("is null (no phone push) when the store refuses or holds something unreadable, which is never replaced", async () => {
+    const store = memoryPhonePushStore();
+    const refusing = { ...store, write: () => { throw new Error("vault unavailable"); } };
+    expect(await new PhonePush({ store: refusing, prefs: () => prefs(), log: () => {} }).vapidKeys()).toBeNull();
+    store.values.set(PUSH_VAPID_REF, "garbage");
+    expect(await new PhonePush({ store, prefs: () => prefs(), log: () => {} }).vapidKeys()).toBeNull();
+    expect(store.values.get(PUSH_VAPID_REF)).toBe("garbage");
+  });
+});
+
+describe("PhonePush.notify", () => {
+  it("sends { kind, lane } encrypted for each phone, filters by preferences, and prunes 404/410", async () => {
+    _allowPushOriginForTest(ORIGIN);
+    const a = await phone(`${ORIGIN}/push/alive`);
+    const g = await phone(`${ORIGIN}/push/gone`);
+    const m = await phone(`${ORIGIN}/push/missing`);
+    const e = await phone(`${ORIGIN}/push/error`);
+    const svc = fakeService((url) => (url.endsWith("/gone") ? 410 : url.endsWith("/missing") ? 404 : url.endsWith("/error") ? 500 : 201));
+    let current = prefs();
+    const push = new PhonePush({ store: memoryPhonePushStore(), prefs: () => current, fetchImpl: svc.fetchImpl, log: () => {} });
+    await push.subscribe("rick@example.com", a.sub, "iPhone");
+    await push.subscribe("rick@example.com", g.sub, "iPad");
+    await push.subscribe("other@example.com", m.sub, "Android phone");
+    await push.subscribe("other@example.com", e.sub, "Browser");
+
+    const round = await push.notify(ev("needs-approval"));
+    expect(round).toEqual({ sent: 1, pruned: 2, failed: 1 });
+    const alive = svc.posts.find((x) => x.url.endsWith("/alive"))!;
+    expect(alive.headers["content-encoding"]).toBe("aes128gcm");
+    const plain = JSON.parse(dec.decode(await decryptPushPayload(alive.body, { ...a.keys, auth: a.auth })));
+    expect(plain).toEqual({ kind: "needs-approval", lane: "Refactor auth" });
+    expect(push.has("rick@example.com", g.sub.endpoint)).toBe(false);
+    expect(push.has("other@example.com", m.sub.endpoint)).toBe(false);
+    expect(push.has("other@example.com", e.sub.endpoint)).toBe(true); // a 500 is kept: the next event tries again
+
+    svc.posts.length = 0;
+    current = prefs();
+    current.kinds.done = false;
+    expect(await push.notify(ev("done"))).toEqual({ sent: 0, pruned: 0, failed: 0 });
+    current = prefs({ phone: false });
+    expect(await push.notify(ev("needs-input"))).toEqual({ sent: 0, pruned: 0, failed: 0 });
+    current = prefs({ enabled: false });
+    expect(await push.notify(ev("needs-input"))).toEqual({ sent: 0, pruned: 0, failed: 0 });
+    expect(svc.posts).toHaveLength(0);
+  });
+});
+
+describe("/api/phone-push", () => {
+  const req = (path: string, init: { token?: string; method?: string; body?: string } = {}): Request =>
+    new Request(`http://127.0.0.1${path}`, { method: init.method ?? "GET", headers: { "x-lucid-token": init.token ?? "ui-token", "content-type": "application/json" }, ...(init.body ? { body: init.body } : {}) });
+
+  it("is UI-token only, lists guests and devices but never an endpoint, and revokes", async () => {
+    const push = new PhonePush({ store: memoryPhonePushStore(), prefs: () => prefs() });
+    const p = await phone("https://fcm.googleapis.com/fcm/send/secret-endpoint");
+    await push.subscribe("rick@example.com", p.sub, "iPhone");
+    const ctx = { uiToken: "ui-token", push };
+    expect((await handlePhonePushRoutes(req("/api/phone-push", { token: "agent-token" }), "/api/phone-push", ctx))!.status).toBe(403);
+    expect(await handlePhonePushRoutes(req("/api/other"), "/api/other", ctx)).toBeNull();
+    const list = await handlePhonePushRoutes(req("/api/phone-push"), "/api/phone-push", ctx);
+    const text = await list!.text();
+    expect(text).not.toContain("secret-endpoint");
+    expect(text).not.toContain(p.sub.keys.auth);
+    expect(JSON.parse(text).data.phones[0].guest).toBe("rick@example.com");
+    expect((await handlePhonePushRoutes(req("/api/phone-push/revoke", { method: "POST", body: "{}" }), "/api/phone-push/revoke", ctx))!.status).toBe(400);
+    const r = await handlePhonePushRoutes(req("/api/phone-push/revoke", { method: "POST", body: JSON.stringify({ guest: "rick@example.com" }) }), "/api/phone-push/revoke", ctx);
+    expect((await r!.json()).data).toEqual({ revoked: true, phones: [] });
+  });
+});

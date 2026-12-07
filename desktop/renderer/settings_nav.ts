@@ -68,7 +68,7 @@ export const SETTINGS_SECTIONS = [
   { sec: "appearance", cat: "appearance", title: "Chat background", sub: "personalize", keywords: ["background", "image", "wallpaper", "ambient", "flashlight"] },
   { sec: "chatScroll", cat: "appearance", title: "Chat scrolling", sub: "follow, agent switching", keywords: ["scroll", "follow", "spoke", "switch"] },
   { sec: "workingStatus", cat: "appearance", title: "Working status", sub: "one line, details, estimate", keywords: ["status", "progress", "estimate", "eta", "footer"] },
-  { sec: "notifications", cat: "appearance", title: "Notifications", sub: "needs you, sound, per kind", keywords: ["notifications", "notify", "needs you", "bell", "sound", "approval", "stuck", "finished", "done", "alert"] }, // P-ATTN.1 (ADR-0781)
+  { sec: "notifications", cat: "appearance", title: "Notifications", sub: "needs you, sound, per kind, phone", keywords: ["notifications", "notify", "needs you", "bell", "sound", "approval", "stuck", "finished", "done", "alert", "phone push", "web push"] }, // P-ATTN.1 (ADR-0781); P-PWAPUSH.1 (ADR-0793): phone push
   { sec: "miniLucid", cat: "appearance", title: "Mini Lucid", sub: "the prompt-bar mascot", keywords: ["mascot", "mini", "lucid", "suggestions", "sight"] },
   { sec: "floatingAgents", cat: "appearance", title: "Floating Agents", sub: "buddies over the composers", keywords: ["buddy", "floating", "agents", "ideas", "suggestions"] }, // P-BUDDY.1 (ADR-0667)
   { sec: "trivia", cat: "appearance", title: "Trivia Wire", sub: "status-bar game", keywords: ["trivia", "game", "ticker", "points"] },

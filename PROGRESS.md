@@ -6912,3 +6912,7 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped (2026-12-07):** `attention.ts` (shared rules and `onAttention` hook), `attention_center.ts` inbox over `FleetLaneManager.laneViews()`, `GET /api/attention` and `POST /api/attention/ack`, Electron OS notifications that open the lane (`attention_notifier.ts`), the title bar bell with count and dropdown, Settings -> Notifications (on, sound, per kind) kept as `lucid.attention.v1`.
 - **stubbed:** none; OS notifications exist only in the desktop app (a browser view shows the bell alone).
 - **next:** the remote PWA web push attaches to `onAttention`.
+## P-PWAPUSH.1 (ADR-0793): phone push for "needs you"
+- **shipped (2026-12-07):** `web_push.ts` (RFC 8030 send, VAPID RFC 8292, aes128gcm RFC 8291 in WebCrypto, push service allow list), `phone_push.ts` (VAPID key and paired phones in the engine vault, bounded, pruned on 404/410, Turn off and Remove; `{ kind, lane }` payload behind the Notifications switches), `push`/`push-info` collab frames (EDIT guests only, sealed), `/api/phone-push` + revoke, Settings "Phone push" switch and paired phones, the LUCID Remote Notify me row and `sw.js` push + notificationclick.
+- **stubbed:** none; pushes need the desktop running and online, iPhone needs the Home Screen app (iOS 16.4+), and the paired phone rows have no real-UI proof (unit-tested routes).
+- **next:** a tap on a phone notice opens the named lane in LUCID Remote.

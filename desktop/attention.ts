@@ -124,11 +124,15 @@ export interface AttentionPrefs {
   enabled: boolean;
   /** The OS notification sound. */
   sound: boolean;
+  /** P-PWAPUSH.1 (ADR-0793): Web Push to the phones paired through LUCID Remote (phone_push.ts). A phone only
+   *  gets one after it asked (Notify me), so this is on by default; `enabled` and `kinds` still apply. */
+  phone: boolean;
   kinds: Record<NotifyKind, boolean>;
 }
 export const DEFAULT_ATTENTION_PREFS: AttentionPrefs = {
   enabled: true,
   sound: false,
+  phone: true,
   kinds: { "needs-approval": true, "needs-input": true, stuck: true, done: true },
 };
 
@@ -144,16 +148,23 @@ export function parseAttentionPrefs(raw: unknown): AttentionPrefs {
   const k = rec.kinds && typeof rec.kinds === "object" && !Array.isArray(rec.kinds) ? (rec.kinds as Record<string, unknown>) : {};
   const kinds = { ...d.kinds };
   for (const kind of NOTIFY_KINDS) kinds[kind] = bool(k[kind], d.kinds[kind]);
-  return { enabled: bool(rec.enabled, d.enabled), sound: bool(rec.sound, d.sound), kinds };
+  return { enabled: bool(rec.enabled, d.enabled), sound: bool(rec.sound, d.sound), phone: bool(rec.phone, d.phone), kinds };
 }
 
-export const serializeAttentionPrefs = (p: AttentionPrefs): string => JSON.stringify({ enabled: p.enabled, sound: p.sound, kinds: p.kinds });
+export const serializeAttentionPrefs = (p: AttentionPrefs): string => JSON.stringify({ enabled: p.enabled, sound: p.sound, phone: p.phone, kinds: p.kinds });
 
 /** Whether an event becomes an OS notification: the event allows it, the user's settings allow it, and it is not about
  *  the lane the user is looking at in a focused window. */
 export function wantsOsNotification(ev: AttentionEvent, prefs: AttentionPrefs, ctx: { focused: boolean; viewingLaneId: string | null }): boolean {
   if (!ev.notify || ev.kind === "failed" || !prefs.enabled || !prefs.kinds[ev.kind]) return false;
   return !(ctx.focused && ctx.viewingLaneId === ev.lane_id);
+}
+
+/** P-PWAPUSH.1 (ADR-0793): whether an event becomes a phone push. The same event and per-kind rules as the OS
+ *  notification, behind the master switch AND the Phone push switch. The engine cannot see which lane a desktop
+ *  window shows, so there is no viewed-lane exception here. */
+export function wantsPhonePush(ev: AttentionEvent, prefs: AttentionPrefs): boolean {
+  return ev.notify && ev.kind !== "failed" && prefs.enabled && prefs.phone && prefs.kinds[ev.kind];
 }
 
 // ── wording, shared by the OS notification and the bell ───────────────────────────────────────────────────

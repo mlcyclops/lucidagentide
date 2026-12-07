@@ -211,6 +211,10 @@
     #botstrip-panel #controls { padding: 0; border-top: none; background: transparent; }
     .bs-account { display: flex; align-items: center; gap: 12px; font-size: 13px; color: var(--txt2); }
     .bs-account #account-email { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    /* P-PWAPUSH.1 (ADR-0793): the Notify me row. ONE text child (the note paragraph, a normal block) beside the button. */
+    .bs-push { display: flex; align-items: center; gap: 12px; }
+    .bs-push-note { flex: 1; min-width: 0; margin: 0; font-size: 12px; line-height: 1.45; color: var(--txt2); }
+    #push-btn { flex: none; width: auto; max-width: max-content; min-height: 36px; padding: 0 14px; font-size: 13px; white-space: nowrap; }
 
     /* P-REMOTE.11: reconnect catch-up - an auto-collapsed summary of what completed while the phone was locked */
     #catchup { flex-shrink: 0; border-bottom: 1px solid var(--line); background: rgba(45, 212, 191, 0.06); }
@@ -630,6 +634,12 @@
       <div id="botstrip-panel" hidden>
         <div class="hdr" id="hdr"></div>
         <div id="controls" hidden></div>
+        <!-- P-PWAPUSH.1 (ADR-0793): phone notifications. push_client.ts writes the note and the button from the
+             desktop's push-info answer; a view-only link or an older desktop keeps the row hidden. -->
+        <div class="bs-push" id="push-row" hidden>
+          <p class="bs-push-note" id="push-note"></p>
+          <button type="button" id="push-btn" class="btn-ghost" hidden>Notify me</button>
+        </div>
         <div class="bs-account">
           <span id="account-email"></span>
           <button id="report-btn" class="btn-ghost" hidden>Report</button>

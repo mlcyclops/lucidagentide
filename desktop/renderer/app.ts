@@ -14,7 +14,7 @@ import { currentSwitchPreflight, liveBadge, planSessionSwitch, spokeNameFor, swi
 import { markTerms } from "./session_search.ts"; // P-SESS-SEARCH.1 (ADR-0515)
 import { stopClickIntent } from "./stop_guard.ts"; // P-STOP-GUARD.1 (ADR-0518): a press aimed at Send never stops a turn
 import { newlyStuck } from "../collab/fleet_status.ts"; // P-STUCK-SHOW.1 (ADR-0519): one alert per stalled spoke
-import { attentionSettingChange, attentionSettingsHtml, initAttentionBell } from "./attention_bell.ts"; // P-ATTN.1 (ADR-0781): the "Needs you" bell
+import { attentionSettingChange, attentionSettingsHtml, initAttentionBell, loadPairedPhones, phoneRevokeTarget, revokePairedPhone } from "./attention_bell.ts"; // P-ATTN.1 (ADR-0781): the "Needs you" bell; P-PWAPUSH.1 (ADR-0793): paired phones
 import { canAdoptTurn, canonicalTurnAnswer, priorTurnContext, shouldReprobeStatus } from "./turn_restore.ts";
 // P-RECOVER.1 (ADR-0385): the pure recovery supervisor + the thread-tail recovery notice / incident Submit dialog.
 import { afterProbe, afterRemedy, doneText, giveUpText, incidentHeadline, mayStartRun, progressText, startRecovery, type IncidentView, type RecoveryStep, type RecoveryTrigger } from "./recovery_supervisor.ts";
@@ -6863,7 +6863,7 @@ function secWorkingStatus(): string {
 }
 /** P-ATTN.1 (ADR-0781): the "Needs you" notification switches (attention_bell.ts). Rendered from the preference mirror. */
 function secNotifications(): string {
-  return setCard("notifications", "Notifications", "needs you · sound · per kind", attentionSettingsHtml(bridge.isElectron), true);
+  return setCard("notifications", "Notifications", "needs you · sound · per kind · phone", attentionSettingsHtml(bridge.isElectron), true);
 }
 
 // ── P-MINI.1 (ADR-0580): Settings -> Mini Lucid ──────────────────────────────────────────────────────
@@ -7457,6 +7457,7 @@ function hydrateSettings(): void {
     renderStatus(); // a just-added/removed key flips the OAuth-vs-key budget-pill gate
   });
   fillSec("sovereignty", secSovereignty()); // P-IDE.1c: only renders a card when China-origin models exist
+  void loadPairedPhones().then(() => fillSec("notifications", secNotifications())); // P-PWAPUSH.1 (ADR-0793): the paired phones
   void bridge.headroom().then((h) => fillSec("compression", secCompression(h)));
   fillSec("developer", secDeveloper()); // ADR-0059: render from state.developerMode (loaded by loadDev)
   void hydratePersonal();
@@ -20336,6 +20337,9 @@ function wire(): void {
   });
   $("#setBody")!.addEventListener("click", async (e) => {
     const t = e.target as HTMLElement;
+    // P-PWAPUSH.1 (ADR-0793): Settings -> Notifications -> a paired phone's Remove (the engine forgets its subscriptions).
+    const revokeGuest = phoneRevokeTarget(t);
+    if (revokeGuest !== null) { await revokePairedPhone(revokeGuest); fillSec("notifications", secNotifications()); return; }
     const head = t.closest("[data-acc-toggle]") as HTMLElement | null;
     if (head) { const k = head.dataset.accToggle!; (head.closest(".acc")!.classList.toggle("open")) ? OPEN.add(k) : OPEN.delete(k); return; }
     // P-THEME.1: a theme tile. `data-theme-pick=""` is the "Match system" tile, which CLEARS the stored

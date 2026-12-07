@@ -48,7 +48,7 @@ export const UI_PREF_KEYS = [
   "lucid.season.scene",
   "lucid.season.where",
   // P-ATTN.1 (ADR-0781): the "Needs you" notifications (on, sound, per kind). The engine reads it too: the desktop
-  // notifier gets it with /api/attention.
+  // notifier gets it with /api/attention. P-PWAPUSH.1 (ADR-0793) adds `phone` (Phone push), which phone_push.ts reads.
   "lucid.attention.v1",
 ] as const;
 export type UiPrefKey = (typeof UI_PREF_KEYS)[number];
