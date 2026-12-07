@@ -132,6 +132,11 @@ export const ASK_SUGGESTIONS: readonly string[] = [
   "What does the knowledge graph say about this project?",
 ];
 
+/** PURE (#783): the welcome list's questions, leaving out any the suggestion chips already ask. */
+export function welcomeSuggestions(chipQuestions: readonly string[]): string[] {
+  return ASK_SUGGESTIONS.filter((s) => !chipQuestions.includes(s));
+}
+
 const plural = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`;
 
 /** PURE: one line under a reply saying what Lucid was shown, and what was kept from him. */
@@ -290,18 +295,17 @@ export function createAskLucid(deps: AskLucidDeps): AskLucidHandle {
     el("div", "al-welcome-d", "A side conversation that does not interrupt your session. Lucid can see what is on your screen, every fleet agent and what it last did, your recent sessions, the Fleet Orbit and the knowledge graph. He can propose things, and nothing changes until you confirm it."),
   );
   const sugs = el("div", "al-sugs");
+  // #783: the recommendations live in the chip row above the composer; the welcome list holds only the
+  // fixed questions, minus any a chip already asks, so no suggestion shows twice.
   const fillWelcome = (recs: readonly Rec[]): void => {
     sugs.replaceChildren();
-    const add = (label: string, run: () => void): void => {
-      const b = el("button", "al-sug", label);
+    for (const s of welcomeSuggestions(recs.map((r) => r.question)).slice(0, REC_LIMITS.welcome)) {
+      const b = el("button", "al-sug", s);
       b.type = "button";
-      b.dataset.tip = tipValue(label); // P-TIP.1 (ADR-0599): premium tooltip, never a native title
-      b.addEventListener("click", run);
+      b.dataset.tip = tipValue(s); // P-TIP.1 (ADR-0599): premium tooltip, never a native title
+      b.addEventListener("click", () => send(s));
       sugs.appendChild(b);
-    };
-    // What is going on first, then the fixed questions to fill the grid.
-    for (const r of recs.slice(0, REC_LIMITS.welcome)) add(r.question.length <= 90 ? r.question : r.label, () => useRec(r));
-    for (const s of ASK_SUGGESTIONS) { if (sugs.children.length < REC_LIMITS.welcome) add(s, () => send(s)); }
+    }
   };
   fillWelcome([]);
   welcome.appendChild(sugs);
