@@ -6908,3 +6908,7 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped (2026-12-04):** `compact` layout/render option and CLI `--compact` (no 720px minimum frame, 32-unit margin); the frame takes in overhanging edge routes and label pills; lucid-sketch skill documents the flag and the single-column phone spec rule (ADR-0740).
 - **stubbed:** none.
 - **next:** lucid-agents.com learn.html ships its sketches with compact phone drawings (add-on ADR-A185).
+## P-GITAI.1: an agent card's commit panel: Draft with AI, Fix with AI, failing checks and review comments to the agent
+- **shipped (2026-12-07):** a git button on each local agent card opens a commit panel (desktop/renderer/git_ai_panel.ts, engine desktop/git_ai.ts, POST /api/git-ai/*): Draft with AI fills the message from the staged diff (cut at 40,000 characters, stated) through Ask Lucid's one-shot model call; Commit runs the user's hooks; a hook's rejection offers Fix with AI, which stages one constrained repair prompt (fix only the findings, never --no-verify, never commit or push) with the hook output scanned and fenced; with a signed-in gh and a pull request, failing checks (log tails capped) and review comments go to the agent the same way, and a missing or signed-out gh is said instead (ADR-0783).
+- **stubbed:** none.
+- **next:** a Push button beside Commit for an agent's branch, with the same pre-push hook handling.

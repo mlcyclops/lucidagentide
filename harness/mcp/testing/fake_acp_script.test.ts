@@ -8,6 +8,7 @@ import { describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { listSubagentRuns, type SubagentIo } from "../../../desktop/subagent_activity.ts";
+import { cleanDraft } from "../../../desktop/git_ai.ts";
 import { BUILTIN_DEFAULT_SCRIPT, chunkDelay, chunkProse, parseScript, permissionAllowed, pickScript, replayScript, type FleetScript, type ReplayIo, type ReplayResult } from "./fake_acp_script.ts";
 
 const SCRIPT_DIR = join(import.meta.dir, "..", "..", "..", "desktop", "scripts", "fleet_demo", "scripts");
@@ -267,6 +268,15 @@ describe("shipped fleet demo scripts", () => {
       expect(d.pages.filter((p) => p.kind === "summary")).toHaveLength(1);
       const slugs = new Set(d.pages.map((p) => p.slug));
       for (const l of d.links) { expect(slugs.has(l.from)).toBe(true); expect(slugs.has(l.to)).toBe(true); }
+    },
+    // P-GITAI.1: Draft with AI's commit message (desktop/git_ai.ts cleanDraft reads it): a short subject, a body
+    "commit-draft": (text) => {
+      const msg = cleanDraft(text);
+      const [subject, blank, ...body] = msg.split("\n");
+      expect(subject!.length).toBeGreaterThan(10);
+      expect(subject!.length).toBeLessThanOrEqual(72);
+      expect(blank).toBe("");
+      expect(body.join(" ").length).toBeGreaterThan(20);
     },
     // P-WORLDS.KG11: the groom pass (desktop/kgw_groom.ts parseGroom reads it)
     "kgw-groom": (text) => {

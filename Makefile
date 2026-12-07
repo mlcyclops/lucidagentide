@@ -2229,3 +2229,9 @@ demo-P-MARKET.AUTH2: ## P-MARKET.AUTH2 (ADR-0684): a store sign-in and its world
 	$(BUN) run harness/scripts/demo_premote2b.ts
 	node --check desktop/scripts/demo_p_market_auth_2.mjs
 	@if { [ -n "$$LUCID_DEMO_CDP_URL" ] || [ -n "$$LUCID_DEMO_BROWSER_URL" ]; } && [ -n "$$LUCID_DEMO_URL" ]; then node desktop/scripts/demo_p_market_auth_2.mjs; else echo "demo-P-MARKET.AUTH2: set LUCID_DEMO_BROWSER_URL (or LUCID_DEMO_CDP_URL) and LUCID_DEMO_URL to run the real-UI proof"; fi
+
+.PHONY: demo-P-GITAI.1
+demo-P-GITAI.1: ## P-GITAI.1 (ADR-0783): an agent card's commit panel. Draft with AI fills the message from the staged diff and never commits; a failing pre-commit hook blocks the commit and Fix with AI stages exactly one constrained, fenced repair prompt on the agent; failing PR checks and review comments go to the agent through gh, whose missing or signed-out state is shown instead. Real-UI proof in a temp repo with a failing hook (QA engine: bun desktop/scripts/fleet_demo/start_qa_fleet.mjs 7833): LUCID_DEMO_BROWSER_URL=http://127.0.0.1:9343 LUCID_DEMO_URL=http://127.0.0.1:7833/ node desktop/scripts/demo_p_gitai_1.mjs
+	$(BUN) test $(TEST_IGNORES) desktop/git_ai.test.ts harness/mcp/testing/fake_acp_script.test.ts tools/ux_pr_gate.test.ts
+	node --check desktop/scripts/demo_p_gitai_1.mjs
+	@if { [ -n "$$LUCID_DEMO_CDP_URL" ] || [ -n "$$LUCID_DEMO_BROWSER_URL" ]; } && [ -n "$$LUCID_DEMO_URL" ]; then node desktop/scripts/demo_p_gitai_1.mjs; else echo "demo-P-GITAI.1: set LUCID_DEMO_BROWSER_URL (or LUCID_DEMO_CDP_URL) and LUCID_DEMO_URL to run the real-UI proof"; fi

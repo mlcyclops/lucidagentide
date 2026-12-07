@@ -11515,3 +11515,21 @@ textarea.kgw-harp-in{resize:vertical;min-height:44px;font-family:var(--mono);fon
 /* the tour's capture (capture_kgw_tour.mjs, sample grove only): HUD text out of the picture */
 .kgw-view[data-kgw-shot="hint"] .kgw-hint,
 .kgw-view[data-kgw-shot="clean"] :is(.kgw-hint,.kgw-prompt,.kgw-fish,.kgw-fish-card,.kgw-roast-chip,.kgw-tip,.kgw-points-toasts){visibility:hidden}
+/* P-GITAI.1 (ADR-0783): an agent card's commit panel (desktop/renderer/git_ai_panel.ts) inside the anchored popover.
+   Every section is one column with one even gap; the message box and the hook output share the full width. */
+.gitai .cfg-sec{display:flex;flex-direction:column;gap:10px}
+.gitai [hidden]{display:none}
+.gitai .cfg-lbl{margin-bottom:0}
+.gitai .cfg-lbl .gitai-branch{max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.gitai-text{margin:0;font-size:12px;line-height:1.45;color:var(--txt-2)}
+.gitai-text[data-tone="bad"]{color:var(--red-txt)}
+.gitai-text[data-tone="ok"]{color:var(--green-txt)}
+.gitai-hint{font-size:11px;color:var(--txt-3)}
+.gitai-files{list-style:none;margin:0;padding:0;max-height:96px;overflow-y:auto;font:11px/1.6 var(--mono);color:var(--txt-2)}
+.gitai-files li{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.gitai-msg{width:100%;box-sizing:border-box;min-height:84px;resize:vertical;font:12px/1.45 var(--mono);color:var(--txt);
+  background:var(--bg-2);border:1px solid var(--line);border-radius:8px;padding:8px 10px}
+.gitai-msg:focus{outline:none;border-color:var(--line-strong)}
+.gitai-out{margin:0;width:100%;box-sizing:border-box;max-height:180px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;
+  font:11px/1.45 var(--mono);color:var(--txt-2);background:var(--bg-2);border:1px solid var(--line);border-radius:8px;padding:8px 10px}
+.gitai-acts{display:flex;justify-content:flex-end;flex-wrap:wrap;gap:8px}

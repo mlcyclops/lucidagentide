@@ -213,6 +213,7 @@ import { managedAttachmentPolicy } from "./managed_config.ts"; // P-ATTACH.1 (AD
 import { managedBrowserRelay } from "./managed_config.ts"; // the omp Chrome browser relay policy
 import { autoRegisterRelayHost, installRelayHost, lucidLauncherCommand, realRelayHostDeps, RelayInstallRefused, relayHostStatus, type RelayHostDeps } from "./browser_relay_host.ts"; // the omp 19 Chrome relay's per-user native-messaging host
 import { scanAndDecideLarge } from "../harness/security/large_scan.ts"; // P-ATTACH.1: a whole file's text, chunked
+import { GitAi, handleGitAiRoute, realGitAiIo } from "./git_ai.ts"; // P-GITAI.1 (ADR-0783): Draft with AI, Fix with AI, PR checks and reviews to an agent
 import { ARTIFACT_GONE_DOC, artifactFrameDoc, artifactFrameHeaders, gateVizArtifact, VizArtifactStore } from "./viz_artifact_gate.ts"; // P-WORLDS.BUILD1 (ADR-0653)
 import { IMAGE_EDIT_LIMITS, availableImageModels, editImage, saveEditedImage } from "./image_edit.ts"; // P-ASKLUCID.9 (ADR-0600)
 import { askLucidDataRoot, askLucidImagesDir, imageEgressVerdict, imageModelOptions, insideDir, saveAsSource, type SaveAsSource } from "./ask_lucid_images.ts"; // P-ASKLUCID.9
@@ -2458,6 +2459,25 @@ async function kgwComplete(signal: AbortSignal): Promise<(system: string, user: 
   return (system, user) => backend.complete(system, user, { ...(model ? { model } : {}), signal });
 }
 
+/** P-GITAI.1 (ADR-0783): commit help for an agent's repo. The model call is Ask Lucid's (backend.complete on the newest
+ *  small-tier model, the recommended one as fallback, text only); the scan is the KB scanner, fail-closed and audited;
+ *  repair prompts are staged on the agent (fleet enqueue) and run when it is idle. */
+const gitAi = new GitAi({
+  ...realGitAiIo,
+  complete: (system, user) => {
+    const info = backend.checkerModelInfo();
+    return backend.complete(system, user, { model: info.newest || undefined, fallbackModel: info.recommended || undefined, idleMs: 45_000, noMcp: true });
+  },
+  scan: async (text) => {
+    const d = await scanAndDecideLarge(kbScanner(), text);
+    if (d.block) recordBlock({ tool: "git_ai", severity: "high", findings: String(d.findings.length), reason: `Commit help blocked: ${d.reason}`.slice(0, 200) });
+    return { block: d.block, reason: d.reason };
+  },
+  laneCwd: async (laneId) => (await fleet.status()).lanes.find((l) => l.id === laneId)?.cwd ?? null,
+  stage: (laneId, text, stageId) => fleet.enqueue(laneId, text, [], [], stageId),
+  egress: (reason) => emitSecurityEvent({ category: "egress", type: "egress_decision", decision: "allow", severity: "info", tool: "gh", reason: `commit help: ${reason}` }),
+});
+
 /** KG11 (ADR-0716): the groom's scan: the KB scanner over text of any size, fail-closed; every block is audited. */
 async function groomScan(text: string): Promise<{ block: boolean; reason: string }> {
   const d = await scanAndDecideLarge(kbScanner(), text);
@@ -2899,6 +2919,7 @@ return Bun.serve({
       }
       const vr = await handleVaultRoutes(req, p, { uiToken: TOKEN }); if (vr) return vr; // P-VAULT-V2.1 (ADR-0474)
       const vb = await handleVaultBackupRoutes(req, p, { uiToken: TOKEN }); if (vb) return vb; // P-VAULT-UI.1 (ADR-0475)
+      if (p.startsWith("/api/git-ai/")) { srv.timeout(req, 0); const ga = await handleGitAiRoute(req, p, gitAi); if (ga) return ga; } // P-GITAI.1 (ADR-0783): UI token only; a hook or a draft can outlast the idle timeout
       // P-SESSXFER.1 (ADR-0682): history export/import, UI token only (not in AGENT_ROUTES). A lane's sessions are
       // every session the ledger says it ran plus the one it holds now.
       const sx = await handleSessionTransferRoutes(req, p, {

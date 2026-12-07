@@ -1,0 +1,15 @@
+test (ubuntu-latest)	Run tests	2026-12-01T09:20:01.1021934Z ##[group]Run bun test
+test (ubuntu-latest)	Run tests	2026-12-01T09:20:01.1023110Z bun test
+test (ubuntu-latest)	Run tests	2026-12-01T09:20:01.1050012Z shell: /usr/bin/bash -e {0}
+test (ubuntu-latest)	Run tests	2026-12-01T09:20:01.1051200Z ##[endgroup]
+test (ubuntu-latest)	Run tests	2026-12-01T09:20:02.4410021Z bun test v1.3.4
+test (ubuntu-latest)	Run tests	2026-12-01T09:20:02.9910032Z src/greet.test.ts:
+test (ubuntu-latest)	Run tests	2026-12-01T09:20:03.0010043Z (pass) greet > greets a name
+test (ubuntu-latest)	Run tests	2026-12-01T09:20:03.0020054Z (fail) greet > trims the name
+test (ubuntu-latest)	Run tests	2026-12-01T09:20:03.0030065Z error: expect(received).toBe(expected)
+test (ubuntu-latest)	Run tests	2026-12-01T09:20:03.0040076Z Expected: "Hello, Ada"
+test (ubuntu-latest)	Run tests	2026-12-01T09:20:03.0050087Z Received: "Hello,  Ada "
+test (ubuntu-latest)	Run tests	2026-12-01T09:20:03.0060098Z       at src/greet.test.ts:9:31
+test (ubuntu-latest)	Run tests	2026-12-01T09:20:03.0410109Z  1 pass
+test (ubuntu-latest)	Run tests	2026-12-01T09:20:03.0420110Z  1 fail
+test (ubuntu-latest)	Run tests	2026-12-01T09:20:03.0590121Z ##[error]Process completed with exit code 1.
