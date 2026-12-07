@@ -248,8 +248,12 @@ export function dockEscapes(d: DockLike, e: { key: string; defaultPrevented: boo
   if (d.contains(active)) return true;
   return !overlayOpen && (active === body || active == null) && topDock(docks) === d;
 }
-/** dockEscapes against the live page; the overlay test mirrors app.ts immersiveEsc (body.set-open = Settings; the palette stays in the DOM, .show = open). */
+/** Overlays that own a body-focus Escape. Matches only the open state: body.set-open = Settings; the palette stays in the
+ *  DOM (.show = open); every scrim dialog (.scrim, .cst-scrim, .mkt-scrim, .goal-scrim, .fb-scrim) and .figma-modal is
+ *  appended on open and removed on close, so its presence means open. */
+export const DOCK_ESC_OVERLAYS = "body.set-open, .modal-ov, .coach-card, .palette.show, .scrim, .cst-scrim, .mkt-scrim, .goal-scrim, .fb-scrim, .figma-modal";
+/** dockEscapes against the live page. */
 export function liveDockEscapes(d: HTMLElement, e: KeyboardEvent): boolean {
-  const overlay = !!document.querySelector("body.set-open, .modal-ov, .coach-card, .palette.show");
+  const overlay = !!document.querySelector(DOCK_ESC_OVERLAYS);
   return dockEscapes(d, e, document.activeElement, document.body, document.querySelectorAll<HTMLElement>(".share-dock"), overlay);
 }

@@ -4,7 +4,7 @@
 // desktop/renderer/dock_806.test.ts - #806: the dock used last is on top, and one Escape acts on the top dock only.
 
 import { describe, expect, test } from "bun:test";
-import { DOCK_Z, dockEscapes, restackDocks, topDock, type DockLike } from "./share_dock.ts";
+import { DOCK_Z, DOCK_ESC_OVERLAYS, dockEscapes, restackDocks, topDock, type DockLike } from "./share_dock.ts";
 
 const mk = (z = "", hidden = false): DockLike => ({ hidden, style: { zIndex: z }, contains: () => false });
 
@@ -44,6 +44,11 @@ describe("dockEscapes", () => {
     expect(dockEscapes(d, { key: "Escape", defaultPrevented: false }, body, body, [d], true)).toBe(false);
     const f: DockLike = { hidden: false, style: { zIndex: "" }, contains: (n) => n === "in" };
     expect(dockEscapes(f, { key: "Escape", defaultPrevented: false }, "in", body, [f], true)).toBe(true);
+  });
+  test("scrim dialogs own Escape; the always-present palette only when shown", () => {
+    const sels = DOCK_ESC_OVERLAYS.split(",").map((x) => x.trim());
+    for (const s of [".cst-scrim", ".goal-scrim", ".fb-scrim", ".figma-modal", ".scrim", ".palette.show"]) expect(sels).toContain(s);
+    expect(sels).not.toContain(".palette");
   });
 });
 
