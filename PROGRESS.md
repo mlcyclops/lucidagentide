@@ -6964,3 +6964,7 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped (2026-12-07):** Edit on every Jobs sheet row turns the one job form (`jobFormHtml`) into Edit job, prefilled with every field; Save sends only the changed fields to `/api/jobs/update` after the create path's checks (`jobSpecFrom`); Cancel restores New job and focus; a changed schedule restarts the fire cursor so it applies from its next fire.
 - **stubbed:** none.
 - **next:** duplicate a job from its row (the same prefilled form, saved as new).
+## P-HOLDDRAIN.1 (ADR-0795): the engine runs a released worktree hold's first staged prompt
+- **shipped (2026-12-07):** `FleetLaneManager.setHold(laneId, null)` drains the first prompt staged during a worktree setup from the engine, with no card or panel open: the card's drain rules, files built and scanned at run time through the `/api/fleet/drain` expander, stage ids kept, held until a running turn ends; `drain()` refuses a second drain of a lane while one runs, so a racing card drain cannot send it twice, and a card Send in that window is staged.
+- **stubbed:** none; only the first staged prompt runs from the engine, the rest drain by the card as before (ADR-0795).
+- **next:** show "started by the engine after setup" on the agent's card turn so a user who was away sees why it began.

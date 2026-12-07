@@ -1917,6 +1917,7 @@ const fleet: FleetLaneManager = new FleetLaneManager({
   offTask: async (lane, action) => parseOffTask(await backend.complete(OFF_TASK_SYSTEM, offTaskPrompt(lane.assignment, action), { model: lane.model, idleMs: 20_000 })),
   // Throws when the line cannot be written; the fleet then refuses the action instead of running it unaudited.
   remoteAudit: (laneId, v) => auditTierVerdict(controllerDeps, laneId, v),
+  expandAttachments: promptWithAttachments, // P-HOLDDRAIN.1 (ADR-0795): a released hold's first prompt drains in the engine, files built like /api/fleet/drain
 });
 // P-FLEET.L6: NEW lanes inherit the persisted full-auto default. The risk-ack gate lives in the
 // /api/fleet/auto route; by the time this flag is true, the user already accepted the warning once.

@@ -1707,6 +1707,11 @@ demo-P-ENDPOINT.1: ## P-ENDPOINT.1 (ADR-0789): a held lane's calls back (interje
 	$(BUN) run desktop/scripts/demo_p_endpoint_1.ts
 	$(BUN) test $(TEST_IGNORES) desktop/lane_endpoint.test.ts desktop/lane_channel.test.ts desktop/lane_holder.test.ts harness/adr_numbering.test.ts
 
+.PHONY: demo-P-HOLDDRAIN.1
+demo-P-HOLDDRAIN.1: ## P-HOLDDRAIN.1 (ADR-0795): a prompt staged while a worktree agent waits for its setup runs when the setup succeeds, started by the engine, with no Fleet card, panel or browser open: once, after any running turn, never beside a card's own drain; the rest stay staged. Unit tests on the real lane manager and the fake agent, then an isolated QA engine on 7852 (LUCID_DEMO_PORT) over HTTP only: a setup that pauses about 3 s, two staged prompts, no drain call
+	$(BUN) test $(TEST_IGNORES) desktop/fleet_lanes_holddrain.test.ts desktop/fleet_lanes_hold.test.ts desktop/fleet_lanes.test.ts harness/adr_numbering.test.ts
+	$(BUN) run desktop/scripts/demo_p_holddrain_1.ts
+
 .PHONY: demo-P-RECOVER.4
 demo-P-RECOVER.4: ## P-RECOVER.4 (ADR-0481): the main window recovers its own renderer. A render-process-gone that is not a clean exit is logged with reason + exit code and the app is loaded again after a backoff (250ms to 10s), at most 5 reloads per 60s sliding window; past the cap the window is left as it is and the log says to relaunch; a clean exit is ignored; an unresponsive renderer is logged, never reloaded. Wiring lives in main.ts createWindow (proven on a real Electron launch, ADR-0481 Consequences)
 	$(BUN) test $(TEST_IGNORES) desktop/renderer_watchdog.test.ts desktop/gpu_watchdog.test.ts desktop/navigation_policy.test.ts harness/adr_numbering.test.ts

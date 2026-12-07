@@ -346,6 +346,9 @@ export interface FleetLaneDeps {
    *  closing the window leaves it running and a later engine reattaches (reattach()). Absent or null: lanes are
    *  this engine's own children and end with it, as before. */
   holders?: HolderPool | null;
+  /** P-HOLDDRAIN.1 (ADR-0795): the expander the engine's own drain of a released hold builds a staged prompt's files
+   *  with (dev.ts passes the one /api/fleet/drain uses). Absent: a released first prompt with files stays staged. */
+  expandAttachments?: LaneAttachmentExpander;
 }
 
 /** P-CTRL-REMOTE.1: a remote lane's policy, fixed at spawn from its pairing. */
@@ -498,6 +501,15 @@ export class FleetLaneManager {
   readonly #unreached = new Map<string, string>();
   /** P-WTSETUP.1 (ADR-0787): lanes whose prompts wait (staged, never run) until their worktree setup is over, with why. */
   readonly #holds = new Map<string, string>();
+  /** P-HOLDDRAIN.1 (ADR-0795): lanes with a drain() between its checks and its turn's end. A second drain of the same
+   *  lane (the card's and the engine's after a release) is refused while one runs, so one staged prompt runs once. */
+  readonly #draining = new Set<string>();
+  /** P-HOLDDRAIN.1: lanes whose hold was released while a turn ran; the engine drains their first staged prompt when
+   *  that turn ends. */
+  readonly #releaseDrain = new Set<string>();
+  /** P-HOLDDRAIN.1: builds a staged prompt's files when the ENGINE drains a released hold (null: such a prompt is
+   *  left staged for the card). */
+  readonly #expand: LaneAttachmentExpander | null;
   readonly #deps: Required<Pick<FleetLaneDeps, "argv" | "masterModel">> & Pick<FleetLaneDeps, "recordLaneSession" | "env" | "interject" | "carriedNotes" | "onWrite" | "preface" | "repo" | "offTask" | "remoteAudit"> & { masterSessionId?: () => string | null; sample: () => Promise<SystemSnapshot>; statDir: (path: string) => Promise<boolean>; statDirMs?: number; now: () => number };
   /** The rolling pressure window admission reads. Fed by #sampler (and by any status poll that arrives
    *  between ticks), trimmed by pushSample - never a full session's history. */
@@ -511,6 +523,7 @@ export class FleetLaneManager {
 
   constructor(deps: FleetLaneDeps) {
     this.#holders = deps.holders ?? null;
+    this.#expand = deps.expandAttachments ?? null;
     this.#claims = deps.claims ?? new WriteClaims({ now: deps.now ?? Date.now });
     this.#durations = deps.history ?? new DurationHistory();
     this.#deps = { argv: deps.argv, masterModel: deps.masterModel, ...(deps.masterSessionId ? { masterSessionId: deps.masterSessionId } : {}), sample: deps.sample ?? (() => sampleSystem()), statDir: deps.statDir ?? (async (p) => (await stat(p)).isDirectory()), ...(deps.statDirMs ? { statDirMs: deps.statDirMs } : {}), now: deps.now ?? Date.now, ...(deps.recordLaneSession ? { recordLaneSession: deps.recordLaneSession } : {}), ...(deps.env ? { env: deps.env } : {}), ...(deps.interject ? { interject: deps.interject } : {}), ...(deps.carriedNotes ? { carriedNotes: deps.carriedNotes } : {}), ...(deps.onWrite ? { onWrite: deps.onWrite } : {}), ...(deps.preface ? { preface: deps.preface } : {}), ...(deps.repo ? { repo: deps.repo } : {}), ...(deps.offTask ? { offTask: deps.offTask } : {}), ...(deps.remoteAudit ? { remoteAudit: deps.remoteAudit } : {}) };
@@ -742,7 +755,7 @@ export class FleetLaneManager {
     const lane = this.#lanes.get(laneId);
     if (!lane) { sink({ type: "error", message: `unknown agent "${laneId}"` }); return; }
     // P-WTSETUP.1 (ADR-0787): while the worktree setup holds the lane, a prompt is staged, never run; the release
-    // lets the queue drain it like any staged prompt.
+    // runs the first one from the engine (P-HOLDDRAIN.1, ADR-0795) and the rest drain like any staged prompt.
     if (this.#holds.has(laneId)) {
       const r = this.enqueue(laneId, text, images);
       sink(r.ok ? { type: "staged", queued: r.queued ?? lane.queue.length } : { type: "error", message: r.reason ?? "could not stage the prompt" });
@@ -848,6 +861,7 @@ export class FleetLaneManager {
         this.#saveHeld(lane);
         lane.client.holdFor(HELD_IDLE_KEEP_MS, true);
       }
+      this.#releaseDrainNow(lane.id); // P-HOLDDRAIN.1: a hold released while this turn ran
     }
   }
 
@@ -948,7 +962,8 @@ export class FleetLaneManager {
    *  Synchronous, so the caller can hand off to prompt() with no await between this check and prompt()'s own. */
   stageIfBusy(laneId: string, text: string, images: LaneImage[], attachments: string[], stageId: string): { ok: boolean; queued?: number; reason?: string; duplicate?: boolean } | null {
     const lane = this.#lanes.get(laneId);
-    if (!lane?.busy && !this.#holds.has(laneId)) return null; // P-WTSETUP.1: a held lane stages too
+    // P-WTSETUP.1: a held lane stages too; P-HOLDDRAIN.1: so does one whose drain is building its files.
+    if (!lane?.busy && !this.#holds.has(laneId) && !this.#draining.has(laneId)) return null;
     return this.enqueue(laneId, text, images, attachments, stageId);
   }
 
@@ -1004,22 +1019,51 @@ export class FleetLaneManager {
    *  a human and a card to glow in. Busy or empty is a quiet, explained refusal.
    *  P-ATTACH.1 (ADR-0598): an item with staged files runs only through `expand`, which builds and scans
    *  their text now; no expander, or a refusal, drops the item with the reason (fail-closed: never sent
-   *  without the files, never retried in a loop). */
+   *  without the files, never retried in a loop).
+   *  P-HOLDDRAIN.1 (ADR-0795): the engine also calls this itself once, when a worktree setup releases a lane's hold
+   *  (#releaseDrainNow). A drain already running on the lane (from its pop through its turn's end) refuses a second
+   *  one as busy, so a card's drain racing the engine's runs the staged prompt exactly once. */
   async drain(laneId: string, sink: (e: LaneEvent) => void, expand?: LaneAttachmentExpander): Promise<void> {
     const lane = this.#lanes.get(laneId);
     if (!lane) { sink({ type: "error", message: `unknown agent "${laneId}"` }); return; }
-    if (lane.busy) { sink({ type: "error", message: "agent is busy - the queue drains when the turn ends" }); return; }
+    if (lane.busy || this.#draining.has(laneId)) { sink({ type: "error", message: "agent is busy - the queue drains when the turn ends" }); return; }
     const hold = this.#holds.get(laneId);
     if (hold !== undefined) { sink({ type: "error", message: `staged prompts wait: ${hold}` }); return; } // P-WTSETUP.1
     const next = lane.queue.shift();
     if (!next) { sink({ type: "error", message: "queue is empty" }); return; }
-    let text = next.text;
-    if (next.attachments?.length) {
-      const r = expand ? await expand(next.text, next.attachments) : { ok: false as const, error: "the attached files could not be read" };
-      if (!r.ok) { sink({ type: "error", message: `The staged prompt was not sent: ${r.error}` }); return; }
-      text = r.text;
+    this.#releaseDrain.delete(laneId); // the first staged prompt runs now, whoever drained it
+    this.#draining.add(laneId);
+    try {
+      let text = next.text;
+      if (next.attachments?.length) {
+        const r = expand ? await expand(next.text, next.attachments) : { ok: false as const, error: "the attached files could not be read" };
+        if (!r.ok) { sink({ type: "error", message: `The staged prompt was not sent: ${r.error}` }); return; }
+        text = r.text;
+      }
+      await this.prompt(laneId, text, sink, next.images);
+    } finally {
+      this.#draining.delete(laneId);
+      this.#releaseDrainNow(laneId); // a release that came while this drain's turn ran
     }
-    await this.prompt(laneId, text, sink, next.images);
+  }
+
+  /** P-HOLDDRAIN.1 (ADR-0795): drain a released lane's first staged prompt from the engine, so it runs with no card
+   *  open. The card's rule (queue_model laneDrainReady) applies: idle (no turn, no drain), not held, something
+   *  staged, and awaiting input or done. A running turn keeps the release pending until it ends (#runTurn and drain
+   *  call this again); anything else (an error or stopped agent, an empty queue) ends it, and the card drains as
+   *  before. A first prompt with files waits for the card when the engine has no expander. Events reach every
+   *  watcher through the lane's own stream; an error before the turn opened (files refused, recovery failed) is
+   *  sent to them too, because no card asked for this drain. */
+  #releaseDrainNow(laneId: string): void {
+    const lane = this.#lanes.get(laneId);
+    if (!lane || !this.#releaseDrain.has(laneId)) return;
+    if (lane.busy || this.#draining.has(laneId) || this.#holds.has(laneId)) return; // still pending
+    this.#releaseDrain.delete(laneId);
+    const head = lane.queue[0];
+    if (!head || (lane.status !== "awaiting-input" && lane.status !== "done")) return;
+    if (head.attachments?.length && !this.#expand) return;
+    const sink = (e: LaneEvent): void => { if (e.type === "error" && !lane.sinks.has(sink)) this.#emit(lane, e); };
+    void this.drain(laneId, sink, this.#expand ?? undefined);
   }
 
   /** Explicit revive: works on error AND stopped lanes (the button, not the automatic path). */
@@ -1160,6 +1204,7 @@ export class FleetLaneManager {
     for (const obs of this.#observers) obs.sinks.delete(lane.id);
     this.#lanes.delete(lane.id);
     this.#holds.delete(lane.id);
+    this.#releaseDrain.delete(lane.id);
     return { ok: true, ended };
   }
 
@@ -1242,11 +1287,15 @@ export class FleetLaneManager {
   }
 
   /** P-WTSETUP.1 (ADR-0787): hold the lane's prompts (`reason`: why, shown on its card) or release them (null).
-   *  Held prompts are staged; the card drains them once released. An unknown lane is ignored. */
+   *  Held prompts are staged. An unknown lane is ignored.
+   *  P-HOLDDRAIN.1 (ADR-0795): releasing a hold drains the first staged prompt from the engine (now, or when the turn
+   *  running at release ends), so it runs with no card open; the rest drain like any staged prompt. */
   setHold(laneId: string, reason: string | null): void {
     if (!this.#lanes.has(laneId)) return;
-    if (reason === null) this.#holds.delete(laneId);
-    else this.#holds.set(laneId, reason);
+    if (reason !== null) { this.#holds.set(laneId, reason); this.#releaseDrain.delete(laneId); return; }
+    if (!this.#holds.delete(laneId)) return; // not held: nothing was released
+    this.#releaseDrain.add(laneId);
+    this.#releaseDrainNow(laneId);
   }
 
   // ── P-PWA-FOCUS.1: watching a lane's CONVERSATION, not just its status ────────────────────────────
