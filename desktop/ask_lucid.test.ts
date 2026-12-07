@@ -41,6 +41,7 @@ import {
   snapZone,
 } from "./renderer/dock.ts";
 import { ASK_SUGGESTIONS, historyToSend, seenLine, stateLine, welcomeSuggestions } from "./renderer/ask_lucid_panel.ts";
+import type { Rec } from "./renderer/lucid_recs.ts";
 
 const NOW = 1_800_000_000_000;
 const lane = (over: Record<string, unknown> = {}): Record<string, unknown> => ({
@@ -457,13 +458,19 @@ describe("the panel's pure helpers (renderer/ask_lucid_panel.ts)", () => {
 });
 
 describe("#783 welcome suggestions never repeat the chips", () => {
-  test("no recommendation shown as a chip comes back in the welcome list", () => {
-    const chips = ["What does the knowledge graph hold about this project?", "Try: Fleet agents", ASK_SUGGESTIONS[1]!];
-    const w = welcomeSuggestions(chips);
-    for (const q of chips) expect(w).not.toContain(q);
-    expect(w).toEqual(ASK_SUGGESTIONS.filter((s) => s !== ASK_SUGGESTIONS[1]));
+  const chip = (kind: Rec["kind"], question: string): Pick<Rec, "kind" | "question"> => ({ kind, question });
+  test("a chip on a topic drops the fixed question on that topic, even worded differently", () => {
+    const w = welcomeSuggestions([chip("knowledge", "What does the knowledge graph hold about this project?"), chip("approval", 'What is agent "a" waiting for?')]);
+    expect(w.some((q) => /graph/i.test(q))).toBe(false);
+    expect(w.some((q) => /waiting/i.test(q))).toBe(false);
+    expect(w.length).toBe(ASK_SUGGESTIONS.length - 2);
   });
-  test("with no chips the fixed questions fill the list", () => {
-    expect(welcomeSuggestions([])).toEqual([...ASK_SUGGESTIONS]);
+  test("an exact question a chip asks is dropped too", () => {
+    const s = ASK_SUGGESTIONS[0]!.question;
+    expect(welcomeSuggestions([chip("followup", s)])).not.toContain(s);
+  });
+  test("with no chips the fixed questions fill the list, each short enough for one line", () => {
+    expect(welcomeSuggestions([])).toEqual(ASK_SUGGESTIONS.map((s) => s.question));
+    for (const s of ASK_SUGGESTIONS) expect(s.question.length).toBeLessThanOrEqual(26);
   });
 });
