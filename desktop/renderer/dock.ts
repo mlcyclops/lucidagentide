@@ -98,12 +98,13 @@ export function settleRows(r: Rect, rows: { t: number; b: number }[], logBottom:
 }
 
 /** Sanitized state from anything (stored JSON, partial objects); unknown modes fall back to the default. */
-// Old blobs without `fp` reset to the default once: base persisted the bad default too, so an old fx/fy cannot be told from a drag.
+// A blob from before `fp` with any stored float rect is honoured exactly as on master (placed); only a never-placed float gets the default.
 export function normalizeDockState(raw: unknown, vp: Viewport): DockState {
   const s = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
   const mode: DockMode = DOCK_MODES.includes(s.mode as DockMode) ? (s.mode as DockMode) : "right";
   const f = clampFloat({ x: s.fx ?? undefined, y: s.fy ?? undefined, w: s.fw ?? 420, h: s.fh ?? 560 }, vp);
-  return { mode, minimized: s.minimized === true, w: clampRight(s.w ?? 420, vp), hb: clampBottom(s.hb ?? 320, vp), fx: f.x, fy: f.y, fw: f.w, fh: f.h, fp: s.fp === true };
+  const legacy = s.fp === undefined && [s.fx, s.fy, s.fw, s.fh].some((n) => typeof n === "number");
+  return { mode, minimized: s.minimized === true, w: clampRight(s.w ?? 420, vp), hb: clampBottom(s.hb ?? 320, vp), fx: f.x, fy: f.y, fw: f.w, fh: f.h, fp: s.fp === true || legacy };
 }
 
 export function parseDockState(text: string | null, vp: Viewport): DockState {
