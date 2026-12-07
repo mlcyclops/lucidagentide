@@ -28,7 +28,7 @@ export async function verifyDocks806(page) {
   await page.waitForSelector("#timelineDock", { visible: true, timeout: 5000 });
   // A minimized Fleet comes back from its status-bar pill (the Timeline can cover the chip at small sizes).
   if (!(await shown("fleetDock"))) await page.click((await page.$("#fleetDockPill")) ? "#fleetDockPill" : "#ctFleet");
-  await page.waitForFunction(() => { const d = document.getElementById("fleetDock"); return d && !d.hidden; }, { timeout: 5000 })
+  await page.waitForFunction(() => { const d = document.getElementById("fleetDock"); return d && !d.hidden && !d.classList.contains("genie-anim"); }, { timeout: 5000 }) // a pill restore grows the dock back first (P-FLEET.MIN1)
     .catch(() => { throw new Error("Fleet grid did not open (is the Fleet home set to Orbit or its chip covered?)"); });
   await pause(250);
 
