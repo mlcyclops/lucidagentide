@@ -209,3 +209,27 @@ export function classifyInviteLink(browserLink: string | null | undefined, deskt
   const phoneReach: PhoneReach = phoneLink ? (isPrivateHost(hostOf(phoneLink)) ? "lan" : "public") : "none";
   return { phoneLink, desktopLink: desk, phoneReach, showQr: phoneLink !== "" };
 }
+
+// ---------------------------------------------------------------- #806: shared dock stacking + Escape
+
+/** The slice of a dock element the stacking rules read (an HTMLElement fits). */
+export interface DockLike { hidden: boolean | string; style: { zIndex: string }; contains(n: unknown): boolean }
+/** .share-dock's base z-index. Docks stack in a fixed band DOCK_Z..DOCK_Z+n-1, below popovers (95). */
+export const DOCK_Z = 55;
+const zOf = (d: DockLike): number => Number(d.style.zIndex) || DOCK_Z;
+/** Renumber the docks DOCK_Z.. in last-used order with `d` on top. Ties keep DOM order (how CSS stacks them). */
+export function restackDocks<T extends DockLike>(docks: Iterable<T>, d: T): void {
+  const order = [...docks].filter((x) => x !== d).sort((a, b) => zOf(a) - zOf(b));
+  order.push(d);
+  order.forEach((x, i) => { const z = String(DOCK_Z + i); if (x.style.zIndex !== z) x.style.zIndex = z; });
+}
+/** Escape acts on a dock only when nothing consumed it, no overlay (Settings, modal, tour card, palette, scrim dialog)
+ *  is open, and focus is inside the dock. Docks take focus when opened or restored, so one Escape reaches one dock. */
+export function dockEscapes(d: DockLike, e: { key: string; defaultPrevented: boolean }, active: unknown, overlayOpen = false): boolean {
+  if (e.key !== "Escape" || e.defaultPrevented || d.hidden || overlayOpen) return false;
+  return d.contains(active);
+}
+/** Overlays that own a body-focus Escape. Matches only the open state: body.set-open = Settings; the palette stays in the
+ *  DOM (.show = open); every scrim dialog (.scrim, .cst-scrim, .mkt-scrim, .goal-scrim, .fb-scrim) and .figma-modal is
+ *  appended on open and removed on close, so its presence means open. */
+export const DOCK_ESC_OVERLAYS = "body.set-open, .modal-ov, .coach-card, .palette.show, .scrim, .cst-scrim, .mkt-scrim, .goal-scrim, .fb-scrim, .figma-modal";

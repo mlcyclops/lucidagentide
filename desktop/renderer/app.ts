@@ -157,6 +157,7 @@ import { docsUrl, docsLinkHtml } from "./docs_links.ts"; // P-DOCS.2 (ADR-0681):
 import { startP2PHost, stopP2PHost, p2pHostActive, p2pHostStatus, setP2PHostOptions, teeEvent as p2pTeeEvent, teeUserTurn as p2pTeeUserTurn, startP2PGuest, stopP2PGuest, p2pGuestActive, p2pGuestSendPrompt, p2pLinkEndpoint } from "./collab_p2p.ts";
 import type { CollabOptions } from "../collab/frames.ts"; // P-COLLAB.14 (ADR-0228): edit-guest model+folder pickers
 import { loadDockState, saveDockState, clampToViewport, snapDecision, participantSummary, isCollapsed, orderBindAddresses, redactShareSnapshot, classifyInviteLink, defaultShape, JOIN_DOCK_KEY, type DockShape, type DockState, type DockStorage, type ShareSnapshot } from "./share_dock.ts"; // P-SHARE.1/2/3 + P-COLLAB.20 (ADR-0242) + P-VOICE.4 (ADR-0248): the floating Share / Join / Voice docks
+import { dockHoldsFocus, showDock } from "./share_dock_dom.ts"; // #806: dock stacking (DOM half)
 import { autoRiskModal, closeFleetGrid, fleetGridState, initFleetGrid, mountFleetPill, openFleetGrid, paintLanePreview, pushToNewLane, revealFleetLane } from "./fleet_grid.ts"; // P-FLEET.L1/L2: local engine lanes as a movable fleet grid; P-PUSH.PAR1: Push now spawns a worktree lane
 import { closeFleetOrbit, fleetHome, fleetOrbitShown, initFleetOrbit, noteSpokeAsk, openFleetOrbit, paintSpokePreview, renderSpokeBanner } from "./fleet_orbit.ts"; // P-FLEET.L17: the hub-and-spoke Fleet Orbit view + the spoke takeover banner
 import { fleetButtonAction } from "./fleet_dock_model.ts"; // P-FLEET.DOCK1: what a Fleet button press does (pure)
@@ -10822,7 +10823,7 @@ function closePreview(): void {
 // self-contained trainer experience; mutually exclusive with the other right-edge surfaces. It covers the
 // main work area but leaves the left rail + titlebar live, so re-clicking the rail icon (or Esc) closes it.
 let trainerOpen = false;
-function onTrainerEsc(e: KeyboardEvent): void { if (e.key === "Escape" && trainerOpen) closeTrainer(); }
+function onTrainerEsc(e: KeyboardEvent): void { if (e.key === "Escape" && trainerOpen && !e.defaultPrevented && !dockHoldsFocus()) closeTrainer(); }
 function openTrainer(): void {
   trainerOpen = true;
   closeSettings(); closeKnowledge(); closePreview(); closeAgentBuilder(); closeSkills();
@@ -17770,7 +17771,7 @@ function promptText(opts: { title: string; label?: string; value?: string; place
   return new Promise((resolve) => {
     const scrim = el(`<div class="fb-scrim"></div>`);
     const box = el(`<div class="fb prompt" role="dialog" aria-label="${esc(opts.title)}">
-      <div class="fb-head"><span class="fb-title">${icon("download", 15)} ${esc(opts.title)}</span><button class="fb-x" data-x data-tip="Close">${icon("close", 15)}</button></div>
+      <div class="fb-head"><span class="fb-title">${icon("download", 15)} ${esc(opts.title)}</span><button class="fb-x" data-x data-tip="Close">${icon("close", 16)}</button></div>
       <div class="prompt-body">${opts.label ? `<label class="prompt-lbl">${esc(opts.label)}</label>` : ""}<input class="prompt-in" type="text" value="${esc(opts.value ?? "")}" placeholder="${esc(opts.placeholder ?? "")}" /></div>
       <div class="fb-foot"><div class="fb-hint"></div><div class="fb-actions"><button class="btn-mini" data-x>Cancel</button><button class="btn-mini ok" data-ok>${icon("check", 12)} Save</button></div></div>
     </div>`);
@@ -17806,7 +17807,7 @@ function openFolderBrowser(opts: { title?: string; confirm?: string } = {}): Pro
     let cur = "", parent: string | null = null, home = "";
     const scrim = el(`<div class="fb-scrim"></div>`);
     const box = el(`<div class="fb" role="dialog" aria-label="${esc(title)}">
-      <div class="fb-head"><span class="fb-title">${icon("folder", 15)} ${esc(title)}</span><button class="fb-x" data-fb="cancel" data-tip="Close">${icon("close", 15)}</button></div>
+      <div class="fb-head"><span class="fb-title">${icon("folder", 15)} ${esc(title)}</span><button class="fb-x" data-fb="cancel" data-tip="Close">${icon("close", 16)}</button></div>
       <div class="fb-bar"><button class="btn-mini" data-fb="up">${icon("expand", 12)} Up</button><button class="btn-mini" data-fb="home">${icon("folder", 12)} Home</button><span class="fb-path" id="fbPath"></span></div>
       <div class="fb-list" id="fbList"></div>
       <div class="fb-foot"><div class="fb-hint" id="fbHint"></div><div class="fb-actions"><button class="btn-mini" data-fb="cancel">Cancel</button><button class="btn-mini ok" data-fb="open">${icon("check", 12)} ${esc(confirm)}</button></div></div>
@@ -18228,6 +18229,8 @@ function dockStorage(): DockStorage {
 }
 // A small custom up-arrow (minimize-to-pill / restore glyph) - inline SVG so it needs no icon-set entry.
 const SHARE_UP_ARROW = `<svg class="sd-up" viewBox="0 0 24 24" width="13" height="13" aria-hidden="true"><path d="M12 8l-6 7h12z" fill="currentColor"/></svg>`;
+/** #806: every .share-dock-btn glyph is 16px (Fleet, Timeline, Share, Join); the 13px arrow stays on the pills. */
+const SHARE_DOCK_BTN_ARROW = SHARE_UP_ARROW.replace(/"13"/g, '"16"');
 function applyDockShape(node: HTMLElement, s: { x: number; y: number; w: number; h: number }): void {
   node.style.left = `${s.x}px`; node.style.top = `${s.y}px`; node.style.width = `${s.w}px`; node.style.height = `${s.h}px`;
 }
@@ -18336,8 +18339,8 @@ function openSharePanel(): void {
       <span class="share-dock-title">Session Share</span>
       <span class="share-dock-updating" id="shareUpdating" hidden>${icon("refresh", 11)} updating\u2026</span>
       <button class="share-dock-count" data-dock-people aria-haspopup="true" aria-expanded="false" data-tip="Connected participants"><span class="sd-live-dot"></span><span id="shareDockCount">0</span></button>
-      <button class="share-dock-btn" data-dock-min aria-label="Minimize to pill" data-tip="Minimize">${SHARE_UP_ARROW}</button>
-      <button class="share-dock-btn" data-share-close aria-label="Close" data-tip="Close">${icon("close", 15)}</button>
+      <button class="share-dock-btn" data-dock-min aria-label="Minimize to pill" data-tip="Minimize">${SHARE_DOCK_BTN_ARROW}</button>
+      <button class="share-dock-btn" data-share-close aria-label="Close" data-tip="Close">${icon("close", 16)}</button>
     </div>
     <div class="share-dock-people" id="shareDockPeople" hidden></div>
     <div id="shareBody" class="share-body share-dock-body"><div class="share-loading">${icon("refresh", 14)} Loading\u2026</div></div>
@@ -18351,7 +18354,8 @@ function openSharePanel(): void {
   let pill: HTMLElement | null = null;
   const removePill = () => { pill?.remove(); pill = null; sharePillEl = null; };
   const close = () => { clearInterval(poll); removePill(); ov.remove(); restoreShareDock = null; document.removeEventListener("keydown", onKey); window.removeEventListener("focus", onFocus); window.removeEventListener("resize", onResize); };
-  const onKey = (ev: KeyboardEvent) => { if (ev.key === "Escape") { ev.preventDefault(); close(); } };
+  // #806: an Escape another dock holds focus for (or already consumed) is not the Share dock's.
+  const onKey = (ev: KeyboardEvent) => { if (ev.key === "Escape" && !ev.defaultPrevented && !dockHoldsFocus(ov)) { ev.preventDefault(); close(); } };
   document.addEventListener("keydown", onKey);
   // P-REMOTE.2c: re-render when the user returns from the browser sign-in (lucid://auth deep link) so the
   // panel reflects the new auth state without a manual reopen. Idle only (a live share keeps its own roster).
@@ -18407,7 +18411,7 @@ function openSharePanel(): void {
     const dot = $(".sd-live-dot", ov) as HTMLElement | null; if (dot) dot.classList.toggle("on", !!s?.active);
     if (pill) pill.classList.toggle("live", !!s?.active);
   };
-  const restore = () => { dockState.minimized = false; persist(); removePill(); ov.hidden = false; };
+  const restore = () => { dockState.minimized = false; persist(); removePill(); ov.hidden = false; showDock(ov); };
   restoreShareDock = restore; // P-SHARE.3: let a rail-glyph re-click reveal this dock (restore from the pill)
   const minimize = () => {
     dockState.minimized = true; persist(); ov.hidden = true; togglePeople(false);
@@ -18692,7 +18696,7 @@ function openSharePanel(): void {
       return;
     }
   });
-  document.body.append(ov);
+  document.body.append(ov); showDock(ov); // #806: the dock opened last is on top and holds focus
   // P-SHARE.3: an explicit open (the rail glyph is the only caller) always REVEALS the dock. If the user left
   // it minimized in a prior session, clear that stale flag + persist the correction rather than opening
   // straight to a hidden pill - the whole point of clicking the glyph is to see the module.
@@ -18720,8 +18724,8 @@ function openJoinPanel(): void {
       <span class="share-dock-grip">${icon("eye", 14)}</span>
       <span class="share-dock-title" id="joinDockTitle">Join a shared session</span>
       <span class="sd-live-dot" id="joinDockDot"></span>
-      <button class="share-dock-btn" data-dock-min aria-label="Minimize to pill" data-tip="Minimize (keeps watching)">${SHARE_UP_ARROW}</button>
-      <button class="share-dock-btn" data-join-close aria-label="Close and leave" data-tip="Close (leaves the session)">${icon("close", 15)}</button>
+      <button class="share-dock-btn" data-dock-min aria-label="Minimize to pill" data-tip="Minimize (keeps watching)">${SHARE_DOCK_BTN_ARROW}</button>
+      <button class="share-dock-btn" data-join-close aria-label="Close and leave" data-tip="Close (leaves the session)">${icon("close", 16)}</button>
     </div>
     <div id="joinBody" class="join-body share-dock-body"></div>
     <div class="share-dock-rz e" data-dock-rz="e" aria-hidden="true"></div>
@@ -18741,7 +18745,7 @@ function openJoinPanel(): void {
   };
   const leaveSession = () => { if (direct) stopP2PGuest(); else void bridge.collabLeave().catch(() => {}); };
   const close = () => { if (joined) leaveSession(); joined = false; removePill(); ov.remove(); document.removeEventListener("keydown", onKey); window.removeEventListener("resize", onResize); };
-  const restore = () => { dockState.minimized = false; persist(); removePill(); ov.hidden = false; };
+  const restore = () => { dockState.minimized = false; persist(); removePill(); ov.hidden = false; showDock(ov); };
   const minimize = () => {
     dockState.minimized = true; persist(); ov.hidden = true;
     if (!pill) {
@@ -18895,7 +18899,7 @@ function openJoinPanel(): void {
     }
   });
   renderConnect();
-  document.body.append(ov);
+  document.body.append(ov); showDock(ov); // #806: the dock opened last is on top and holds focus
   if (dockState.minimized) { dockState.minimized = false; persist(); } // a fresh open always SHOWS the dock
 }
 
