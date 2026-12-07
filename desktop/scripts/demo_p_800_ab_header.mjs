@@ -41,7 +41,7 @@ export async function verifyAbHeader(page, sizes = SIZES) {
       const title = h.querySelector(".set-title");
       const range = document.createRange(); range.selectNodeContents(title);
       const lineTops = new Set([...range.getClientRects()].filter((r) => r.width > 0).map((r) => Math.round(r.top)));
-      const bar = [...h.querySelectorAll("button, select")].filter((b) => shown(b) && b !== title && !title.contains(b));
+      const bar = [...h.querySelectorAll("button, select")].filter((b) => shown(b) && b !== title && !title.contains(b) && !b.closest("[role=menu], .markup-pop"));
       const rows = new Set(bar.map((b) => { const r = b.getBoundingClientRect(); return Math.round((r.top + r.bottom) / 2 / 6); }));
       const visibleIds = ids.filter((id) => { const e = document.getElementById(id); return e && shown(e) && h.contains(e); });
       const hiddenActions = [...ids.map((id) => document.getElementById(id)).filter((e) => e && !(shown(e) && h.contains(e))), ...h.querySelectorAll("[data-ab-add]")].filter((e) => !shown(e))
@@ -92,7 +92,7 @@ export async function verifyAbHeader(page, sizes = SIZES) {
           await page.keyboard.press("Escape");
           await pause(250);
           const still = await page.evaluate(() => [...document.querySelectorAll(".popover.show, .markup-pop, [role=menu]")].some((p) => p.getBoundingClientRect().width > 0 && getComputedStyle(p).visibility !== "hidden"));
-          if (still) fail("Escape did not close the More menu");
+          if (still) { fail("Escape did not close the More menu"); await page.mouse.click(box.x, box.y); await pause(250); }
         }
       }
     }
