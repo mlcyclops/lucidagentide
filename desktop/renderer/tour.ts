@@ -194,3 +194,22 @@ export function coachHtml(step: TourStep, idx: number, total: number): string {
       <button class="coach-skip" type="button" data-coach-skip>Skip tour</button>
     </div>`;
 }
+
+export interface Box { left: number; top: number; right: number; bottom: number }
+
+/** Where the coach card goes (viewport px). Beside the target (prefer `side`, flip on overflow), then
+ *  lifted above anything it would cover: its own target and every `keepOut` box (the composer, #779). */
+export function coachCardPos(r: Box, card: { width: number; height: number }, vw: number, vh: number,
+  side: TourStep["side"], keepOut: Box[]): { x: number; y: number } {
+  const { width: w, height: h } = card;
+  const wantLeft = side === "left";
+  let x = wantLeft ? r.left - w - 14 : r.right + 14;
+  if (!wantLeft && x + w > vw - 8) x = r.left - w - 14;
+  if (x < 8) x = Math.min(r.right + 14, vw - w - 8);
+  x = Math.max(8, x);
+  let y = Math.max(8, Math.min(r.top - 4, vh - h - 8));
+  const spot = { left: r.left - 6, top: r.top - 6, right: r.right + 6, bottom: r.bottom + 6 };
+  const covered = [spot, ...keepOut].filter((b) => x < b.right && b.left < x + w && y < b.bottom && b.top < y + h);
+  if (covered.length) y = Math.max(8, Math.min(...covered.map((b) => b.top)) - h - 12);
+  return { x, y };
+}
