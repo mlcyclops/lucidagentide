@@ -4931,11 +4931,12 @@ function provCard(p: ProviderAuth): string {
     const val = !f.secret && f.value ? ` value="${esc(f.value)}"` : "";
     // ADR-0504: a closed-choice field (Azure's sign-in mode) is a select on the same data-env/data-savekey
     // path; an unset one shows its first option, which is the default the engine applies.
+    const fid = esc(`prov-${p.id}-${f.env}`);
     const control = f.options
-      ? `<select class="prov-key" data-env="${esc(f.env)}" aria-label="${esc(f.label)}">${f.options.map((o) => `<option value="${esc(o.value)}"${o.value === f.value ? " selected" : ""}>${esc(o.label)}</option>`).join("")}</select>`
-      : `<input type="${f.secret ? "password" : "text"}" class="prov-key" data-env="${esc(f.env)}" aria-label="${esc(f.label)}" placeholder="${fill}"${val} />`;
+      ? `<select class="prov-key" id="${fid}" data-env="${esc(f.env)}">${f.options.map((o) => `<option value="${esc(o.value)}"${o.value === f.value ? " selected" : ""}>${esc(o.label)}</option>`).join("")}</select>`
+      : `<input type="${f.secret ? "password" : "text"}" class="prov-key" id="${fid}" data-env="${esc(f.env)}" placeholder="${fill}"${val} />`;
     return `<div class="prov-row prov-field">
-        <label class="prov-field-label" data-tip="${esc(tipEsc(f.env))}">${esc(f.label)}</label>
+        <label class="prov-field-label" for="${fid}" data-tip="${esc(tipEsc(f.env))}">${esc(f.label)}</label>
         ${control}
         <button class="btn-mini ok" data-savekey="${esc(f.env)}">${icon("check", 12)} Save</button>
         ${f.set ? `<button class="btn-mini" data-clearkey="${esc(f.env)}">Clear</button>` : ""}
@@ -6547,9 +6548,9 @@ function secMcp(servers: import("./bridge.ts").McpServerStatus[]): string {
       <div class="prov-body">
         <div class="prov-grid">
         <div class="prov-row prov-field"><label class="prov-field-label" for="mcpName">Name</label><input id="mcpName" class="prov-key" placeholder="Name (e.g. Linear, internal-tools)" /></div>
-        <div class="prov-row"><input id="mcpUrl" class="prov-key" aria-label="Server URL" placeholder="https://mcp.example.com/mcp (or /sse)" />
+        <div class="prov-row prov-field"><label class="prov-field-label" for="mcpUrl">Server URL</label><input id="mcpUrl" class="prov-key" placeholder="https://mcp.example.com/mcp (or /sse)" />
           <select id="mcpTransport" class="prov-key" aria-label="Transport"><option value="http">HTTP</option><option value="sse">SSE</option></select></div>
-        <div class="prov-row"><input id="mcpToken" class="prov-key" aria-label="Bearer token" type="password" placeholder="Bearer token (optional)" />
+        <div class="prov-row prov-field"><label class="prov-field-label" for="mcpToken">Bearer token</label><input id="mcpToken" class="prov-key" type="password" placeholder="Bearer token (optional)" />
           <button class="btn-mini ok" id="mcpAdd">${icon("check", 12)} Connect</button></div>
         </div>
       </div></div>`;
@@ -7165,7 +7166,7 @@ function secEmbeddings(cfg: import("./bridge.ts").EmbeddingsConfigView | null, a
     <div class="prov-row prov-field"><label class="prov-field-label" for="embBaseUrl">Base URL</label><input class="prov-key" id="embBaseUrl" placeholder="Base URL - e.g. http://localhost:11434/v1" value="${esc(c.baseUrl)}" autocomplete="off" spellcheck="false"/></div>
     <div class="prov-row prov-field"><label class="prov-field-label" for="embModel">Embedding model</label><input class="prov-key" id="embModel" placeholder="Embedding model - e.g. nomic-embed-text" value="${esc(c.model)}"/><input class="prov-key" id="embDim" type="number" min="1" placeholder="dim" aria-label="Dimension" value="${c.dim || ""}" style="width:90px"/></div>
     </div>
-    <div class="prov-row prov-field"><label class="prov-field-label" for="embKey">API key</label>
+    <div class="prov-row prov-field"><label class="prov-field-label" for="embKey">Auth and API key</label>
       <select class="prov-key" id="embAuth" aria-label="Embedding auth" style="max-width:160px">${opt("none", "No auth (local)")}${opt("bearer", "Bearer key")}${opt("apikey", "API-key header")}</select>
       <input class="prov-key" id="embKey" type="password" placeholder="${c.vaultRef ? "Key saved - blank keeps it" : "API key (stored in the OS vault)"}" autocomplete="off"/>
       <button class="btn-mini" id="embTest">${icon("bolt", 13)} Test</button>
