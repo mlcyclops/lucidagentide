@@ -20,10 +20,11 @@ import { closeSync, fchmodSync, mkdirSync, openSync, readFileSync, writeFileSync
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { nextFire, parseCron } from "./cron.ts";
+import { PRECHECK_COMMAND_MAX, PRECHECK_TIMEOUT_CAP_S, PRECHECK_TIMEOUT_DEFAULT_S } from "./job_precheck.ts";
 import type { RepoView } from "./repo_identity.ts";
 
 export type MissedPolicy = "run-once" | "skip";
-export type RunOutcome = "ok" | "error" | "timeout" | "waiting" | "suspended" | "cancelled";
+export type RunOutcome = "ok" | "error" | "timeout" | "waiting" | "suspended" | "cancelled" | "skipped_precheck";
 
 export interface JobTarget {
   /** The lane's id when it was live at creation (may be gone later). */
@@ -58,6 +59,12 @@ export interface ScheduledJob {
   missed: MissedPolicy;
   /** P-SCHED.AGENT1: a one-time run on a date: the scheduler disarms the job once it acts on that fire. */
   once?: boolean;
+  /** P-JOBPRE.1 (ADR-0788): a shell command run in the lane's folder before a SCHEDULED fire; exit 0 runs the
+   *  job, anything else records `skipped_precheck`. Empty = no precheck. Run now never runs it. */
+  precheck?: string;
+  precheckTimeoutSec?: number;
+  /** P-JOBPRE.1: how late (minutes) a fire missed while the app was off may still run once at start. */
+  graceMinutes?: number;
   createdAt: number;
   /** The last fire the scheduler ACTED on (started, skipped, or suspended), as the scheduled instant. */
   lastFireAt?: number;
@@ -78,13 +85,28 @@ export interface JobSpec {
   maxMinutes?: number;
   missed?: MissedPolicy;
   once?: boolean;
+  precheck?: string;
+  precheckTimeoutSec?: number;
+  graceMinutes?: number;
 }
 
 export const HISTORY_MAX = 50;
 /** P-SCHED.AGENT1: a one-time run is a date and a time, at most this far ahead (cron has no year, so a date more than
  *  a year out would fire on its earlier anniversary). */
 export const ONCE_MAX_AHEAD_MS = 366 * 86_400_000;
-export const MISSED_GRACE_MS = 2 * 3600_000;
+export const GRACE_MINUTES_DEFAULT = 120;
+export const GRACE_MINUTES_CAP = 24 * 60;
+
+/** PURE: a grace window in whole minutes, 0 (never catch up) to a day. */
+export function clampGraceMinutes(v: unknown): number {
+  const n = Math.round(Number(v ?? GRACE_MINUTES_DEFAULT));
+  return Number.isFinite(n) ? Math.min(GRACE_MINUTES_CAP, Math.max(0, n)) : GRACE_MINUTES_DEFAULT;
+}
+/** PURE: a precheck timeout in whole seconds, 1 to PRECHECK_TIMEOUT_CAP_S. */
+export function clampPrecheckTimeout(v: unknown): number {
+  const n = Math.round(Number(v ?? PRECHECK_TIMEOUT_DEFAULT_S));
+  return Number.isFinite(n) && n > 0 ? Math.min(PRECHECK_TIMEOUT_CAP_S, n) : PRECHECK_TIMEOUT_DEFAULT_S;
+}
 export const MAX_MINUTES_DEFAULT = 60;
 export const MAX_MINUTES_CAP = 12 * 60;
 
@@ -120,7 +142,10 @@ export function normalizeJobSpec(raw: unknown): { ok: true; spec: Required<JobSp
     const at = nextFire(cron, new Date());
     if (!at || at.getTime() - Date.now() > ONCE_MAX_AHEAD_MS) return { ok: false, reason: "a one-time run must be within the next year" };
   }
-  return { ok: true, spec: { name, prompt, target, cron, armed: o.armed === true, autoApprove: o.autoApprove === true, maxMinutes, missed, once } };
+  const precheck = String(o.precheck ?? "").trim();
+  if (precheck.length > PRECHECK_COMMAND_MAX) return { ok: false, reason: `the precheck is longer than ${PRECHECK_COMMAND_MAX} characters` };
+  if (/[\r\n]/.test(precheck)) return { ok: false, reason: "the precheck must be one line" };
+  return { ok: true, spec: { name, prompt, target, cron, armed: o.armed === true, autoApprove: o.autoApprove === true, maxMinutes, missed, once, precheck, precheckTimeoutSec: clampPrecheckTimeout(o.precheckTimeoutSec), graceMinutes: clampGraceMinutes(o.graceMinutes) } };
 }
 
 /** A lane's repo as the Jobs sheet shows it (JobTarget.repo, display only): the push target's web page, else
@@ -149,7 +174,7 @@ export type DueVerdict =
  *  fire the scheduler acted on (or the job's creation), so a sleep that swallowed several fires owes at
  *  most ONE catch-up run under `run-once` (within the grace window) and none under `skip`; either way the
  *  job's cursor moves to the latest missed fire so the same fire is never owed twice. */
-export function dueVerdict(job: ScheduledJob, now: number, graceMs = MISSED_GRACE_MS): DueVerdict {
+export function dueVerdict(job: ScheduledJob, now: number, graceMs = clampGraceMinutes(job.graceMinutes) * 60_000): DueVerdict {
   if (!job.armed || job.suspended) return { due: false };
   let cursor = job.lastFireAt ?? job.createdAt;
   let latest: number | null = null;
@@ -195,7 +220,7 @@ export function loadJobs(): ScheduledJob[] {
     let list: unknown[] = [];
     if (Array.isArray(raw)) list = raw;
     else if (raw && typeof raw === "object" && "jobs" in raw && Array.isArray(raw.jobs)) list = raw.jobs;
-    return list.filter(isJob).map((j) => ({ ...j, history: Array.isArray(j.history) ? j.history : [], armed: j.armed === true, autoApprove: j.autoApprove === true, missed: j.missed === "skip" ? "skip" : "run-once", maxMinutes: Number(j.maxMinutes) || MAX_MINUTES_DEFAULT, once: j.once === true }));
+    return list.filter(isJob).map((j) => ({ ...j, history: Array.isArray(j.history) ? j.history : [], armed: j.armed === true, autoApprove: j.autoApprove === true, missed: j.missed === "skip" ? "skip" : "run-once", maxMinutes: Number(j.maxMinutes) || MAX_MINUTES_DEFAULT, once: j.once === true, precheck: typeof j.precheck === "string" ? j.precheck : "", precheckTimeoutSec: clampPrecheckTimeout(j.precheckTimeoutSec), graceMinutes: clampGraceMinutes(j.graceMinutes) }));
   } catch { return []; }
 }
 

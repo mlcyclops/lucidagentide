@@ -6908,3 +6908,7 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped (2026-12-04):** `compact` layout/render option and CLI `--compact` (no 720px minimum frame, 32-unit margin); the frame takes in overhanging edge routes and label pills; lucid-sketch skill documents the flag and the single-column phone spec rule (ADR-0740).
 - **stubbed:** none.
 - **next:** lucid-agents.com learn.html ships its sketches with compact phone drawings (add-on ADR-A185).
+## P-JOBPRE.1: scheduled job precheck and per-job missed-run grace
+- **shipped (2026-12-07):** a job's optional precheck runs in the lane's folder under the lane's exec policy before a scheduled fire; non-zero exit, timeout or refusal records `skipped_precheck` with the output tail; Run now bypasses it; per-job grace window with one catch-up at start; editor fields and History rows (ADR-0788).
+- **stubbed:** none (session reuse already existed: a recovered lane resumes its ledger session).
+- **next:** edit a saved job's precheck and grace in the sheet (today set at creation, or via `/api/jobs/update`).

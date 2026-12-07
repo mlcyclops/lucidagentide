@@ -18,6 +18,7 @@
 // overnight work sits in the same audit as daytime work.
 
 import { existsSync } from "node:fs";
+import type { PrecheckResult } from "./job_precheck.ts";
 import { dueVerdict, loadJobs, saveJobs, withRun, type JobRun, type RunOutcome, type ScheduledJob } from "./scheduled_jobs.ts";
 
 export interface SchedulerLaneView { id: string; name: string; cwd: string; model: string; status: string; autoApprove: boolean }
@@ -35,6 +36,9 @@ export interface JobSchedulerDeps {
   setAuto: (laneId: string, on: boolean) => void;
   cancel: (laneId: string) => void;
   audit: (e: { jobId: string; name: string; outcome: RunOutcome | "started"; laneId?: string; note?: string }) => void;
+  /** P-JOBPRE.1 (ADR-0788): run the job's precheck under the lane's containment (job_precheck.runPrecheck).
+   *  Absent: a job with a precheck is skipped (fail-closed), never run unchecked. */
+  precheck?: (job: ScheduledJob) => Promise<PrecheckResult>;
   now?: () => number;
   exists?: (path: string) => boolean;
   load?: () => ScheduledJob[];
@@ -55,6 +59,8 @@ export class JobScheduler {
     if (this.#timer) return;
     this.#timer = setInterval(() => { void this.tick(); }, JOB_TICK_MS);
     if (typeof this.#timer.unref === "function") this.#timer.unref();
+    // P-JOBPRE.1: a fire missed while the app was off runs (once, within its grace window) at start, not a tick later.
+    void this.tick();
   }
   stop(): void { if (this.#timer) { clearInterval(this.#timer); this.#timer = null; } }
 
@@ -87,6 +93,17 @@ export class JobScheduler {
       this.#patch(job.id, (j) => ({ ...withRun(j, { startedAt: now, endedAt: now, outcome: "suspended", note: `folder not found: ${target.cwd}` }, fireAt), armed: false, suspended: `the agent's folder no longer exists: ${target.cwd}` }));
       this.deps.audit({ jobId: job.id, name: job.name, outcome: "suspended", note: `folder not found: ${target.cwd}` });
       return;
+    }
+    // P-JOBPRE.1 (ADR-0788): a scheduled fire runs the precheck first; Run now (`manual`) bypasses it. A failed,
+    // timed-out or refused precheck consumes the fire (recorded skipped_precheck) without waking the lane.
+    if (!manual && job.precheck?.trim()) {
+      const r: PrecheckResult = this.deps.precheck ? await this.deps.precheck(job) : { pass: false, reason: "no precheck runner in this engine", tail: "" };
+      if (!r.pass) {
+        const note = `${r.reason}${r.tail ? `\n${r.tail}` : ""}`;
+        this.#patch(job.id, (j) => withRun(j, { startedAt: now, endedAt: this.#now(), outcome: "skipped_precheck", note }, fireAt));
+        this.deps.audit({ jobId: job.id, name: job.name, outcome: "skipped_precheck", note: r.reason });
+        return;
+      }
     }
     // Live lane first: by id, then by the durable name + folder pair.
     const live = await this.deps.lanes();

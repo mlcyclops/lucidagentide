@@ -2223,6 +2223,12 @@ demo-P-SCHED.AGENT1: ## P-SCHED.AGENT1: an Agent's module on the right rail gets
 	node --check desktop/scripts/demo_p_sched_agent_1.mjs
 	@if { [ -n "$$LUCID_DEMO_CDP_URL" ] || [ -n "$$LUCID_DEMO_BROWSER_URL" ]; } && [ -n "$$LUCID_DEMO_URL" ]; then node desktop/scripts/demo_p_sched_agent_1.mjs; else echo "demo-P-SCHED.AGENT1: set LUCID_DEMO_BROWSER_URL (or LUCID_DEMO_CDP_URL) and LUCID_DEMO_URL to run the real-UI proof"; fi
 
+.PHONY: demo-P-JOBPRE.1
+demo-P-JOBPRE.1: ## P-JOBPRE.1 (ADR-0788): a scheduled job's optional precheck command (exit 0 runs the job; any other exit, a timeout or an exec-policy refusal records skipped_precheck with the output tail; Run now bypasses it) and a per-job missed-run grace window (one catch-up at start, never more). Real-UI proof (QA engine: bun desktop/scripts/fleet_demo/start_qa_fleet.mjs 7838, browser CDP 9348): LUCID_DEMO_BROWSER_URL=http://127.0.0.1:9348 LUCID_DEMO_URL=http://127.0.0.1:7838/ node desktop/scripts/demo_p_jobpre_1.mjs
+	$(BUN) test $(TEST_IGNORES) desktop/job_precheck.test.ts desktop/scheduled_jobs.test.ts desktop/renderer/jobs_view.test.ts
+	node --check desktop/scripts/demo_p_jobpre_1.mjs
+	@if { [ -n "$$LUCID_DEMO_CDP_URL" ] || [ -n "$$LUCID_DEMO_BROWSER_URL" ]; } && [ -n "$$LUCID_DEMO_URL" ]; then node desktop/scripts/demo_p_jobpre_1.mjs; else echo "demo-P-JOBPRE.1: set LUCID_DEMO_BROWSER_URL (or LUCID_DEMO_CDP_URL) and LUCID_DEMO_URL to run the real-UI proof"; fi
+
 .PHONY: demo-P-MARKET.AUTH2
 demo-P-MARKET.AUTH2: ## P-MARKET.AUTH2 (ADR-0684): a store sign-in and its world receipts live in the engine vault (not the renderer origin's localStorage), the ID token renews silently before and after it lapses (only Google refusing the refresh token signs out; offline never does), and a fresh receipt keeps an owned world unlocked offline. Real-UI proof (QA engine: bun desktop/scripts/fleet_demo/start_qa_fleet.mjs 7811, fresh browser profile): LUCID_DEMO_BROWSER_URL=http://127.0.0.1:<cdp> LUCID_DEMO_URL=http://127.0.0.1:7811/ node desktop/scripts/demo_p_market_auth_2.mjs
 	$(BUN) test $(TEST_IGNORES) desktop/renderer/market_auth.test.ts desktop/renderer/market_boot.test.ts desktop/renderer/viz_worlds.test.ts desktop/market_auth_routes.test.ts desktop/market_config.test.ts harness/adr_numbering.test.ts

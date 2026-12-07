@@ -148,6 +148,7 @@ import { FleetGoal } from "./fleet_goal.ts"; // P-AOS.1 (ADR-0452): the standing
 import { addAgents, createBoard, dropAgents, moveBoard, openBoards, parseAgentsBody, parsePruneBody, pruneBoards, removeBoard, renameBoard, setLayout } from "./fleet_boards.ts"; // P-FLEET-BOARDS.1 (ADR-0601): the Fleet window's boards
 import { appendLaneLedger, isTimelineKind, laneSessionNames, listTimeline, readLaneLedger } from "./timeline.ts"; // P-FLEET.L5: lane-session ledger + the reviewable timeline; P-SCHED.1 reads it to recover a job's lane; P-SESS-SEARCH.1 tags spoke sessions
 import { JobScheduler, type LedgerHit } from "./job_scheduler.ts"; // P-SCHED.1 (ADR-0443): scheduled lane jobs
+import { runPrecheck } from "./job_precheck.ts"; // P-JOBPRE.1 (ADR-0788): job precheck under the lane's containment
 import { createJob as createScheduledJob, jobTargetRepo, loadJobs, normalizeJobSpec, saveJobs, updateJob, nextFireAt } from "./scheduled_jobs.ts"; // P-SCHED.1 (aliased: creator_jobs.ts exports a createJob too, and the second import silently replaced the first at runtime)
 import { firesBetween } from "./cron.ts"; // P-SCHED.1
 import { LIVE_HEARTBEAT_MS, otherEnginesSessions, publishLiveSessions, withdrawLiveSessions } from "./live_sessions.ts"; // P-SESS-ARCHIVE.1: sessions other engines hold
@@ -652,7 +653,7 @@ import { homedir } from "node:os";
 import { readdirSync, statSync, openSync, fstatSync, closeSync } from "node:fs";
 import { listDir } from "./fs_browse.ts";
 import { pickFolderNative } from "./native_dialog.ts"; // P-FS.2 (ADR-0265): real OS folder dialog for the browser build
-import { DIAL_TYPES, type LoopDial } from "./exec_policy.ts";
+import { DIAL_TYPES, execStore, type LoopDial } from "./exec_policy.ts";
 import { audit } from "./audit_export.ts";
 import { handleComplianceRoutes } from "./compliance_routes.ts"; // P-COMPLY.1 (ADR-0479)
 import { isRiskTier, managedWorkspaceRoots } from "./managed_config.ts";
@@ -1937,6 +1938,11 @@ const jobScheduler = new JobScheduler({
     return r.ok && r.lane ? { ok: true, lane: { id: r.lane.id, name: r.lane.name, cwd: r.lane.cwd, model: r.lane.model, status: r.lane.status, autoApprove: r.lane.autoApprove } } : { ok: false, reason: r.reason };
   },
   ledgerLookup,
+  // P-JOBPRE.1 (ADR-0788): the lane's folder, the lane child's env overlay, and the lane's exec policy.
+  precheck: (job) => runPrecheck({ precheck: job.precheck ?? "", precheckTimeoutSec: job.precheckTimeoutSec ?? 60, autoApprove: job.autoApprove, target: job.target }, {
+    store: execStore,
+    env: (cwd) => ({ ...workspaceSecretEnv(cwd), ...(process.platform === "win32" ? prependPathOverlay(process.env, gitCmdDir()) : {}) }),
+  }),
   setAuto: (laneId, on) => { fleet.setAuto(laneId, on); },
   cancel: (laneId) => { fleet.cancel(laneId); },
   audit: (e) => {
@@ -6986,7 +6992,7 @@ return Bun.serve({
         const patch = (b.patch && typeof b.patch === "object" ? b.patch : {}) as Record<string, unknown>;
         const current = loadJobs().find((j) => j.id === id);
         if (!current) return json({ ok: false, error: "no such job" });
-        const merged = normalizeJobSpec({ name: current.name, prompt: current.prompt, target: current.target, cron: current.cron, armed: current.armed, autoApprove: current.autoApprove, maxMinutes: current.maxMinutes, missed: current.missed, once: current.once === true, ...patch });
+        const merged = normalizeJobSpec({ name: current.name, prompt: current.prompt, target: current.target, cron: current.cron, armed: current.armed, autoApprove: current.autoApprove, maxMinutes: current.maxMinutes, missed: current.missed, once: current.once === true, precheck: current.precheck, precheckTimeoutSec: current.precheckTimeoutSec, graceMinutes: current.graceMinutes, ...patch });
         if (!merged.ok) return json({ ok: false, error: merged.reason });
         // Arming a suspended job is the user saying "I fixed it": the suspension clears and the cursor
         // restarts from now, so the fires missed while suspended are not owed.
