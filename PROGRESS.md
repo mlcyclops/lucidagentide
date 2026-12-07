@@ -6911,3 +6911,7 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped (2026-12-06):** P-UPDATE.2 (ADR-0742, #753): packaged gate DB (agent_obs.duckdb + .wal + .mirror.json) lives under LUCID_DATA_ROOT with a one-time rename out of the install folder; the scanner sidecar runs `python -B` so no __pycache__ lands in resources/repo; `make demo-P-UPDATE.2`.
 - **stubbed:** install-folder hash check runs against a simulated packaged layout, not a real NSIS/dmg build (none buildable on this mac).
 - **next:** P-UPDATE.3 per ADR-0743.
+## P-FLEET.MIN1: docks stay below the titlebar; the Fleet Minimize button works everywhere; the dock pours into its pill
+- **shipped (2026-12-06):** no dock covers the titlebar (clampToViewport keeps every dock below it, so the window stays easy to move and Minimize never falls in its drag region), the button sits above the corner resize handle, a genie minimize/restore into the status-bar pill (instant under reduced motion or CPU/memory at 80%+), and a bigger padded pill hit area (ADR-0741).
+- **stubbed:** none.
+- **next:** give the share and join docks the genie once they have a load signal.
