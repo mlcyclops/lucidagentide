@@ -21,6 +21,10 @@ export interface CockpitLaunchPlan {
   args: string[];
   /** Windows needs the command line passed through untouched so the nested quotes survive. */
   verbatim: boolean;
+  /** The lucid argv travels here (LUCID_COCKPIT_ARG0..n), never inside `args`: the command line is a constant
+   *  per platform and the terminal's shell or AppleScript expands the paths as data, so no env-derived path
+   *  is ever parsed as shell, AppleScript or cmd.exe syntax. */
+  env: Record<string, string>;
 }
 
 /** A path that may go onto the cockpit command line: absolute, existing, and made only of characters no shell,
@@ -39,19 +43,22 @@ export function lucidArgv(repo: string, platform: string, bun: string, exists: (
 }
 
 /** The command that opens a terminal running `<lucid> cockpit`. Pure. Null when this platform has no known
- *  terminal program. */
+ *  terminal program. Only the argv COUNT shapes the command line; the values go through `env`. */
 export function cockpitLaunchPlan(platform: string, lucid: readonly string[], hasLinuxTerminal: boolean): CockpitLaunchPlan | null {
-  const line = [...lucid.map((a) => `"${a}"`), "cockpit"].join(" ");
+  const names = lucid.map((_, i) => `LUCID_COCKPIT_ARG${i}`);
+  const env = Object.fromEntries(names.map((n, i) => [n, lucid[i]!]));
   if (platform === "win32") {
-    // `start` opens a new console; `cmd /s /k "<line>"` strips exactly the outer quotes and keeps the window
-    // open if the cockpit exits with an error, so the user can read it instead of watching a window vanish.
-    return { cmd: "cmd.exe", args: ["/d", "/c", "start", "\"LUCID Cockpit\"", "cmd.exe", "/s", "/k", `"${line}"`], verbatim: true };
+    // `start` opens a new console that inherits env; `cmd /s /k "<line>"` strips exactly the outer quotes and keeps
+    // the window open if the cockpit exits with an error, so the user can read it instead of watching it vanish.
+    const line = [...names.map((n) => `"%${n}%"`), "cockpit"].join(" ");
+    return { cmd: "cmd.exe", args: ["/d", "/c", "start", "\"LUCID Cockpit\"", "cmd.exe", "/s", "/k", `"${line}"`], verbatim: true, env };
   }
   if (platform === "darwin") {
-    const script = line.replace(/\\/g, "\\\\").replace(/"/g, "\\\"");
-    return { cmd: "osascript", args: ["-e", `tell application "Terminal" to do script "${script}"`, "-e", "tell application \"Terminal\" to activate"], verbatim: false };
+    // Terminal's new shell does not inherit osascript's env, so AppleScript reads it and quotes it for the shell.
+    const parts = names.map((n) => `quoted form of (system attribute "${n}")`).join(" & \" \" & ");
+    return { cmd: "osascript", args: ["-e", `tell application "Terminal" to do script (${parts} & " cockpit")`, "-e", "tell application \"Terminal\" to activate"], verbatim: false, env };
   }
-  if (hasLinuxTerminal) return { cmd: "x-terminal-emulator", args: ["-e", "sh", "-c", line], verbatim: false };
+  if (hasLinuxTerminal) return { cmd: "x-terminal-emulator", args: ["-e", "sh", "-c", [...names.map((n) => `"$${n}"`), "cockpit"].join(" ")], verbatim: false, env };
   return null;
 }
 
@@ -66,7 +73,7 @@ export async function openCockpitWindow(repo: string, resources: string): Promis
   if (!plan) return { ok: false, reason: "No terminal program was found to open Cockpit in. Run `lucid cockpit` in a terminal yourself." };
   const { promise, resolve } = Promise.withResolvers<{ ok: boolean; reason?: string }>();
   try {
-    const child = spawn(plan.cmd, plan.args, { detached: true, stdio: "ignore", windowsHide: false, windowsVerbatimArguments: plan.verbatim });
+    const child = spawn(plan.cmd, plan.args, { detached: true, stdio: "ignore", env: { ...process.env, ...plan.env }, windowsHide: false, windowsVerbatimArguments: plan.verbatim });
     child.once("error", (e) => resolve({ ok: false, reason: `Could not open a terminal: ${e.message}` }));
     child.once("spawn", () => { child.unref(); resolve({ ok: true }); });
   } catch (e) {

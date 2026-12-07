@@ -2,18 +2,19 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 // docs/tui screenshot source: drives the REAL CockpitComponent against an in-process fixture engine
-// through every view, and writes each frame as a styled HTML page under /tmp/cockpit-shots. A headless
+// through every view, and writes each frame as a styled HTML page under .omp/tmp/cockpit-shots (gitignored). A headless
 // browser then screenshots those pages into docs/tui/*.png (see the PR that introduced them).
 // Fixtures, not a live model: the frames must be reproducible byte-for-byte for future re-captures.
 //
 // Run with: bun run desktop/scripts/cockpit_screenshots.ts
 
-import { mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { CockpitComponent } from "../../harness/launcher/cockpit_tui.ts";
 
-const OUT = mkdtempSync(join(tmpdir(), "cockpit-shots-"));
+// Repo-local, owner-only, not the shared OS temp dir (CodeQL js/insecure-temporary-file).
+const OUT = join(import.meta.dir, "..", "..", ".omp", "tmp", "cockpit-shots");
+mkdirSync(OUT, { recursive: true, mode: 0o700 });
 const W = 120, ROWS = 34;
 
 // ---- fixture engine ----------------------------------------------------------------------------

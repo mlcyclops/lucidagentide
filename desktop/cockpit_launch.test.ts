@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { expect, test } from "bun:test";
-import { safeLaunchPath } from "./cockpit_launch.ts";
+import { cockpitLaunchPlan, safeLaunchPath } from "./cockpit_launch.ts";
 
 const yes = () => true;
 
@@ -16,4 +16,15 @@ test("safeLaunchPath rejects relative, missing, and shell-active env paths", () 
   expect(safeLaunchPath("", yes)).toBeNull();
   expect(safeLaunchPath("/opt/lucid", () => false)).toBeNull();
   for (const bad of ['/x"; rm -rf ~; "', "/x$(id)", "/x`id`", "/x;id", "/x&calc", "/x|sh", "/x\nid", "/x%PATH%"]) expect(safeLaunchPath(bad, yes)).toBeNull();
+});
+
+test("cockpitLaunchPlan keeps env-derived paths off the command line on every platform", () => {
+  const argv = ["/opt/lucid app/bun", "/opt/lucid app/harness/launcher/lucid_acp.ts"];
+  for (const platform of ["win32", "darwin", "linux"]) {
+    const plan = cockpitLaunchPlan(platform, argv, true)!;
+    expect(plan.args.join(" ")).not.toContain("/opt/lucid");
+    expect(plan.env).toEqual({ LUCID_COCKPIT_ARG0: argv[0]!, LUCID_COCKPIT_ARG1: argv[1]! });
+  }
+  expect(cockpitLaunchPlan("linux", ["/a/lucid"], true)!.args).toEqual(["-e", "sh", "-c", '"$LUCID_COCKPIT_ARG0" cockpit']);
+  expect(cockpitLaunchPlan("linux", ["/a/lucid"], false)).toBeNull();
 });
