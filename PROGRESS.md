@@ -6920,3 +6920,7 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped (2026-12-07):** a job's optional precheck runs in the lane's folder under the lane's exec policy before a scheduled fire; non-zero exit, timeout or refusal records `skipped_precheck` with the output tail; Run now bypasses it; per-job grace window with one catch-up at start; editor fields and History rows (ADR-0788).
 - **stubbed:** none (session reuse already existed: a recovered lane resumes its ledger session).
 - **next:** edit a saved job's precheck and grace in the sheet (today set at creation, or via `/api/jobs/update`).
+## P-USAGE.1: per-provider rate-limit usage in the status bar
+- **shipped (2026-12-07):** harness/omp/usage_capture_extension.ts forwards only the rate-limit headers of each provider response (omp `after_provider_response`, no extra request) to the engine; the status bar reads "Claude 82% · Codex 40%", amber from 80%, red at the limit, with a popover of each window's percent, reset time, auth kind, model and age (ADR-0790).
+- **stubbed:** none; the account and any header a provider does not send show as not reported.
+- **next:** offer a one-time toast when a window first crosses 80%, if users ask for more than the amber meter.

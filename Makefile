@@ -2240,3 +2240,9 @@ demo-P-MARKET.AUTH2: ## P-MARKET.AUTH2 (ADR-0684): a store sign-in and its world
 	$(BUN) run harness/scripts/demo_premote2b.ts
 	node --check desktop/scripts/demo_p_market_auth_2.mjs
 	@if { [ -n "$$LUCID_DEMO_CDP_URL" ] || [ -n "$$LUCID_DEMO_BROWSER_URL" ]; } && [ -n "$$LUCID_DEMO_URL" ]; then node desktop/scripts/demo_p_market_auth_2.mjs; else echo "demo-P-MARKET.AUTH2: set LUCID_DEMO_BROWSER_URL (or LUCID_DEMO_CDP_URL) and LUCID_DEMO_URL to run the real-UI proof"; fi
+
+.PHONY: demo-P-USAGE.1
+demo-P-USAGE.1: ## P-USAGE.1 (ADR-0790): the status bar shows each provider's rate-limit usage from the headers of the user's own model calls (harness/omp/usage_capture_extension.ts on omp's after_provider_response, no extra request): "Claude 82% · Codex 40%", amber from 80%, red at the limit; the popover gives each window's percent, reset time, auth kind, model and age, and "not reported" for anything the headers did not carry. Real-UI proof with recorded header fixtures fed through the capture extension (QA engine: bun desktop/scripts/fleet_demo/start_qa_fleet.mjs 7840): LUCID_DEMO_BROWSER_URL=http://127.0.0.1:9350 LUCID_DEMO_URL=http://127.0.0.1:7840/ node desktop/scripts/demo_p_usage_1.mjs
+	$(BUN) test $(TEST_IGNORES) desktop/usage_meter.test.ts harness/omp/usage_capture_extension.test.ts desktop/ratelimit_probe.test.ts desktop/lane_channel.test.ts tools/ux_pr_gate.test.ts harness/adr_numbering.test.ts
+	node --check desktop/scripts/demo_p_usage_1.mjs
+	@if { [ -n "$$LUCID_DEMO_CDP_URL" ] || [ -n "$$LUCID_DEMO_BROWSER_URL" ]; } && [ -n "$$LUCID_DEMO_URL" ]; then node desktop/scripts/demo_p_usage_1.mjs; else echo "demo-P-USAGE.1: set LUCID_DEMO_BROWSER_URL (or LUCID_DEMO_CDP_URL) and LUCID_DEMO_URL to run the real-UI proof"; fi

@@ -127,6 +127,7 @@ import { approveBlock, dismissAllBlocks, dismissBlock, liveBlocks } from "./secu
 import { ackArtifact, ackFindings, ackView } from "./security_ack.ts"; // P-SECACK.1 (ADR-0170)
 import { deleteSteps, readTurnSteps, syncStepTurns } from "./session_steps.ts"; // P-RESUME.1 (ADR-0171)
 import { probeRateLimits } from "./ratelimit_probe.ts";
+import { UsageMeterStore } from "./usage_meter.ts"; // P-USAGE.1 (ADR-0790): status-bar usage meter from captured rate-limit headers
 import { OBS_DB_PATH, obsKey, cachedCodeActivity, codeActivity, setCodeActivityStore, setUsageLedgerStore, memorySnapshot, rateLimits, sessionPathById, usageLedger, type CodeActivity, type UsageLedger } from "../tools/memory_data.ts";
 import { backend, fleetLaneArgv, interjectChildEnv, judgePlan, perCallModelView, TURN_ALREADY_RUNNING, type JudgePlan } from "./acp_backend.ts";
 import { incidentView, lastSessionPath, parseIncidentIdBody, parseIncidentUpdate, parseResumeBody, readLastSession, writeLastSession } from "./engine_recovery.ts"; // P-RECOVER.1 (ADR-0385)
@@ -1791,6 +1792,8 @@ new HeadedBrowserRevealer().start();
 // never TOKEN, and the engine accepts it only on AGENT_ROUTES (below), so the agent cannot reach human-only
 // routes such as /api/security/approve or the sandbox switch.
 const AGENT_TOKEN = randomBytes(32).toString("hex");
+// P-USAGE.1 (ADR-0790): the latest rate-limit reading per provider and auth kind, fed by usage_capture_extension.
+const usageMeter = new UsageMeterStore();
 // Routes the OMP CHILD (or the Electron main) calls directly. They cannot set an `x-lucid-token` header,
 // so each inherits a ready URL with `?t=<TOKEN>` and these paths additionally accept the query token.
 // Everything else stays header-only. Hoisted to module scope (was a 17-clause `||` chain rebuilt on every
@@ -1806,6 +1809,7 @@ const QUERY_TOKEN_ROUTES: ReadonlySet<string> = new Set([
   "/api/checkout/write",     // P-WAIT.1: the checkout gate hook claims a write's file (waits only on the same file)
   "/api/tool/meta",          // P-EVAL.4 (ADR-0318): the tool_meta extension reports real tool names
   "/api/agent/beat",         // P-HEALTH.3: the stream_beat extension says a tool call is still being written
+  "/api/usage/limits/report", // P-USAGE.1 (ADR-0790): the usage_capture extension forwards rate-limit headers
   "/api/judgment/trace",     // P-JEV.2 (ADR-0377): the judgment extension reports each typed judgment
   "/api/kg/recall", "/api/kg/retain", // P-KG.3: the memory_recall / memory_retain tools
   // Design suite: design_read / design_apply / design_request. The agent reads a manifest REBUILT from the
@@ -3254,6 +3258,10 @@ return Bun.serve({
       }
       // P10.2: cross-model usage & cost ledger (per-model totals + estimated cache savings).
       if (p === "/api/usage") return json({ ok: true, data: await usageLedgerMemo() }); // P-PERF.3 memo
+      // P-USAGE.1 (ADR-0790): the status-bar usage meter. GET is the per-provider view; POST is the usage_capture
+      // extension forwarding one response's rate-limit headers (re-validated in UsageMeterStore.record).
+      if (p === "/api/usage/limits") return json({ ok: true, data: usageMeter.view(Date.now()) });
+      if (p === "/api/usage/limits/report" && req.method === "POST") return json({ ok: true, data: { recorded: usageMeter.record(await readBody<unknown>(req), Date.now()) } });
       // ADR-0030 P-CODE.1: per-workspace git diffstat for the current month (repo
       // activity, not AI authorship). Read-only, metadata-only, fail-closed per workspace.
       // P-PERF.IDLE1: the dashboard poll reads the remembered counts and spawns nothing; `?count=1` (the user clicked
@@ -8142,6 +8150,8 @@ process.env.LUCID_TOOL_META_URL = `http://127.0.0.1:${server.port}/api/tool/meta
 // extension self-skips and the chat draws no judgment row.
 // P-HEALTH.3: stream_beat_extension (master and lanes) POSTs { session } here while a tool call streams.
 process.env.LUCID_STREAM_BEAT_URL = `http://127.0.0.1:${server.port}/api/agent/beat?t=${AGENT_TOKEN}`;
+// P-USAGE.1 (ADR-0790): usage_capture_extension (master and lanes) POSTs each response's rate-limit headers here.
+process.env.LUCID_USAGE_REPORT_URL = `http://127.0.0.1:${server.port}/api/usage/limits/report?t=${AGENT_TOKEN}`;
 process.env.LUCID_JUDGMENT_URL = `http://127.0.0.1:${server.port}/api/judgment/trace?t=${AGENT_TOKEN}`;
 // P-KG.3: the agent's memory_recall / memory_retain tools reach the UNLOCKED personal knowledge graph
 // through these. Both fail closed when the vault is locked: recall returns no hits and retain refuses,

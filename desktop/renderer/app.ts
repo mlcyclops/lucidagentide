@@ -176,6 +176,7 @@ import { hostedRepo, pushLabel, repoChip } from "../repo_identity.ts";
 import type { RepoContext } from "./bridge.ts";
 import { formatImportLine } from "./import_progress.ts";
 import { mountNetSeg, netBooting, netSnapshot, onNetChange, renderNetStandby, setNetReady, startNetMonitor } from "./net_monitor.ts"; // P-NETSTAT.1 (ADR-0423)
+import { hasUsageReadings, mountUsageSeg, startUsageMeter } from "./usage_meter_seg.ts"; // P-USAGE.1 (ADR-0790): status-bar usage meter
 import { classifyTurnFailure, effectiveState, type FailureCause } from "./net_status.ts"; // P-NETSTAT.1: pure verdicts
 import { fitWithin, MAX_SNAPSHOT_EDGE } from "../collab/preview_snapshot.ts"; // P-PREVIEW-PWA.1 (ADR-0237): scaled-down preview snapshot to phone guests
 import { accessCounts } from "../collab/share_awareness.ts"; // P-PREVIEW-PWA.3 (ADR-0240): agent share-awareness counts
@@ -14607,11 +14608,12 @@ function renderStatus(): void {
         <circle class="ctx-arc" pathLength="100" cx="11" cy="11" r="8" style="stroke:${loadColor(ctx)};stroke-dashoffset:${100 - Math.min(100, Math.max(0, ctxPct))}"/>
       </svg><b>${noSample ? "--" : `${ctxPct}%`}</b></div>
     <div class="seg-mid">
-      ${budget && currentProviderHasApiKey() ? `<div class="seg seg-btn${budget.used >= 0.9 ? " warn" : ""}" data-budget-refresh data-tip="${esc(budget.label)} cached usage|Last reported subscription usage, not API-key billing or live rate-limit headers. Sample time and account identity are unknown. Click to re-read the cache; confirm current allowance on the provider usage page.">${esc(budget.label)} <b style="color:${loadColor(budget.used)}">${Math.round(budget.used * 100)}%</b> ${icon("refresh", 11)}</div>` : ""}
+      ${budget && currentProviderHasApiKey() && !hasUsageReadings() ? `<div class="seg seg-btn${budget.used >= 0.9 ? " warn" : ""}" data-budget-refresh data-tip="${esc(budget.label)} cached usage|Last reported subscription usage, not API-key billing or live rate-limit headers. Sample time and account identity are unknown. Click to re-read the cache; confirm current allowance on the provider usage page.">${esc(budget.label)} <b style="color:${loadColor(budget.used)}">${Math.round(budget.used * 100)}%</b> ${icon("refresh", 11)}</div>` : ""}
       ${asksageChip()}
     </div>
     <div class="triv-slot" id="trivSlot"></div>`;
   mountNetSeg(); // P-NETSTAT.1 (ADR-0423): re-adopt the network indicator, right of the context ring
+  mountUsageSeg(); // P-USAGE.1 (ADR-0790): re-adopt the live usage meter (it replaces the cached budget pill above once a provider reports)
   mountTrivia(); // P-TRIV.1: re-adopt the persistent ticker after the innerHTML swap
   mountSharePill(); // P-REMOTE.11: re-adopt the minimized Share pill (it lives in the bar, right of the ticker)
   mountJoinPill(); // P-COLLAB.20: re-adopt the minimized Join pill (watching continues while minimized)
@@ -22917,6 +22919,7 @@ void loadConfig().then(renderStatus);
 // cycle (at most every 15s): a cold start on a bad connection spends loadConfig's retry budget while the
 // network is down, and without this the picker stayed on the cached list until a manual refresh.
 startNetMonitor(() => state.model);
+startUsageMeter(); // P-USAGE.1 (ADR-0790)
 void bridge.judgment().then((j) => { if (j) judgeBackend = j.effective; }); // P-JEV.7: label the effort pick under None
 let netModelKickAt = Date.now(); // the boot loadConfig above gets the first 15s to itself
 onNetChange(() => {
