@@ -3373,7 +3373,7 @@ function onBlock(e: Extract<ChatEvent, { type: "block" }>): void {
     addToolFailure({ tool: e.tool, reason: e.reason, command: e.command, detail: e.detail });
     return;
   }
-  const review = () => { OPEN.add("sec.live"); focusInspector("security"); void refresh(); };
+  const review = () => { OPEN.add("sec.live"); closeDockedViews(); focusInspector("security"); void refresh(); };
   addEvent(`<div class="evt block" data-tip="Quarantined|Click to review in the Security panel" data-tip-icon="shield">
     ${icon("shield", 15)}<span>Blocked <b>${esc(e.tool)}</b> ·</span><span class="reason">${esc(e.reason)}</span></div>`)
     .addEventListener("click", review);
@@ -19084,7 +19084,7 @@ async function getPackFlow(pack: KgPack): Promise<void> {
   await installPackFlow(() => bridge.kbPackInstallFromUrl(dl));
 }
 
-/** Close every docked right-edge view except `keep` (a rail id). The rail handler and the palette's
+/** Close every docked view (Skills, Trainer, Knowledge and the rest) except `keep` (a rail id). The rail handler and the palette's
  *  inspector commands share it, so a command never lights a rail button under a view still covering it (#803). */
 function closeDockedViews(keep?: string): void {
   if (keep !== "knowledge") closeKnowledge();
