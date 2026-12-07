@@ -9,8 +9,8 @@
 //   1. the Fleet minimize glyph and the Timeline close glyph are 16x16, centered in a 26px button, and topmost;
 //   2. the dock opened or clicked last is on top where the two overlap (open Timeline then Fleet, click Timeline,
 //      click Fleet). Timeline opens first because the open Fleet dock covers the composer's Timeline chip at <=960px;
-//   3. one Escape acts on the top dock only: Fleet focused -> Fleet minimizes, Timeline stays; Escape in the
-//      Timeline search first only blurs, the next Escape closes the Timeline.
+//   3. one Escape acts on the dock that holds focus, straight after a chip open or pill restore; an open scrim
+//      dialog owns Escape over a focused dock; Escape in the Timeline search clears it, the next closes the Timeline.
 // Needs the Fleet grid (not Orbit) as the Fleet home. Run against an isolated QA engine, never a working session.
 //
 // Run: LUCID_DEMO_CDP_URL=ws://... LUCID_DEMO_URL=http://127.0.0.1:8066/ node desktop/scripts/demo_806_docks.mjs
@@ -26,7 +26,8 @@ export async function verifyDocks806(page) {
   await page.evaluate(() => localStorage.removeItem("lucid.timelineDock.v1"));
   await page.click("#ctTimeline");
   await page.waitForSelector("#timelineDock", { visible: true, timeout: 5000 });
-  if (!(await shown("fleetDock"))) await page.click("#ctFleet");
+  // A minimized Fleet comes back from its status-bar pill (the Timeline can cover the chip at small sizes).
+  if (!(await shown("fleetDock"))) await page.click((await page.$("#fleetDockPill")) ? "#fleetDockPill" : "#ctFleet");
   await page.waitForFunction(() => { const d = document.getElementById("fleetDock"); return d && !d.hidden; }, { timeout: 5000 })
     .catch(() => { throw new Error("Fleet grid did not open (is the Fleet home set to Orbit or its chip covered?)"); });
   await pause(250);
@@ -78,22 +79,52 @@ export async function verifyDocks806(page) {
   assert(fl.hit, "Fleet minimize button is covered");
   out.fleetGlyph = fl;
 
-  // 3. Escape: focus in Fleet -> only Fleet minimizes
-  await page.focus("#fleetDock [data-dock-min]");
-  await page.keyboard.press("Escape");
+  // 3. Escape straight after a chip open, no page.focus(): the dock the chip opened owns the next Escape.
+  await page.keyboard.press("Escape"); // focus is wherever the last click left it (inside Fleet)
   await pause(100);
-  assert(!(await shown("fleetDock")), "Escape with focus in Fleet did not minimize it");
+  assert(!(await shown("fleetDock")), "Escape after clicking into Fleet did not minimize it");
   assert(await shown("timelineDock"), "one Escape also closed the Timeline");
-  // Escape in the search blurs first, the next one closes the Timeline
-  await page.focus("#tlSearch");
+  await page.click("#fleetDockPill");
+  await pause(150);
+  assert(await shown("fleetDock"), "the Fleet pill did not restore the dock");
+  await page.keyboard.press("Escape"); // restore from the pill moves focus into the dock
+  await pause(100);
+  assert(!(await shown("fleetDock")), "Escape straight after a pill restore did not minimize Fleet");
+  await page.click("#ctTimeline"); await pause(100); // close
+  await page.click("#ctTimeline"); // reopen from the chip: focus is on the chip button
+  await page.waitForSelector("#timelineDock", { visible: true, timeout: 5000 });
   await page.keyboard.press("Escape");
   await pause(100);
-  assert(await shown("timelineDock"), "Escape in the search closed the Timeline instead of blurring");
+  assert(!(await shown("timelineDock")), "Escape straight after the Timeline chip did not close it (#806)");
+
+  // 4. A scrim dialog owns Escape even with focus inside a dock: one Escape closes the sheet, the dock stays.
+  await page.click("#ctTimeline");
+  await page.waitForSelector("#timelineDock", { visible: true, timeout: 5000 });
+  await page.keyboard.down("Control");
+  try { await page.keyboard.press("k"); } finally { await page.keyboard.up("Control"); }
+  const pal = await page.waitForSelector('.palette input[name="command-search"]', { visible: true });
+  await pal.type("Scheduled jobs");
+  await pause(200);
+  await page.keyboard.press("Enter");
+  await page.waitForSelector("#jobsModal.mkt-scrim", { timeout: 5000 });
+  await page.focus("#tlSearch"); // the reviewer's case: focus in the dock under the scrim
+  await page.keyboard.press("Escape");
+  await pause(150);
+  assert(!(await page.$("#jobsModal")), "Escape did not close the jobs sheet");
+  assert(await shown("timelineDock"), "Escape under an open scrim dialog closed the Timeline too");
+
+  // 5. Escape in the search clears the filter first, the next one closes the Timeline.
+  await page.focus("#tlSearch");
+  await page.keyboard.type("zz");
+  await page.keyboard.press("Escape");
+  await pause(100);
+  assert(await shown("timelineDock"), "Escape in the search closed the Timeline instead of clearing it");
+  assert((await page.$eval("#tlSearch", (i) => i.value)) === "", "Escape in the search left the filter text");
   await page.keyboard.press("Escape");
   await pause(100);
   assert(!(await page.$("#timelineDock")), "second Escape did not close the Timeline");
-  out.escape = "fleet minimized alone; search blur then close";
-  await page.click("#fleetDockPill").catch(() => {});
+  out.escape = "chip open, pill restore, scrim dialog, search clear then close: one Escape, one surface";
+  // Fleet stays minimized: a restored dock would cover the chips the next size starts from.
   return out;
 }
 

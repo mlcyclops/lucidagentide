@@ -6301,6 +6301,7 @@ td.row-act .btn-mini{padding:3px 8px;font-size:10.5px}
 .share-dock-btn{display:inline-flex;align-items:center;justify-content:center;width:26px;height:26px;flex:none;padding:0;
   border-radius:7px;color:var(--txt-3);background:transparent;cursor:pointer}
 .share-dock-btn:hover{background:var(--bg-0);color:var(--txt)}
+.share-dock:focus{outline:none} /* #806: a dock takes focus on open so Esc reaches it; the dialog itself draws no ring */
 .share-dock-btn .sd-up{transform:rotate(0)}
 /* participant dropdown (by email) under the count badge */
 .share-dock-people{position:absolute;top:42px;right:8px;left:8px;z-index:2;max-height:200px;overflow:auto;

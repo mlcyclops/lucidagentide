@@ -56,7 +56,7 @@ import { agentsOn, BOARD_AGENTS_MAX, BOARD_LAYOUTS, BOARD_NAME_MAX, boardHasNeed
 // P-FLEET.L18: named lane groups - pure model; this file owns only chips, dividers and storage.
 import { assignLane, createGroup, groupSections, laneCollapsed, loadGroups, pruneLanes, removeGroup, saveGroups, toggleCollapsed, type LaneGroups } from "./lane_groups.ts";
 import { clampToViewport, DOCK_MIN_H, DOCK_MIN_W, loadDockState, saveDockState, snapDecision, type DockShape, type DockState, type DockStorage } from "./share_dock.ts";
-import { liveDockEscapes, raiseDock } from "./share_dock_dom.ts";
+import { liveDockEscapes, showDock } from "./share_dock_dom.ts";
 import { isAutoPreviewPath } from "./preview_tabs.ts";
 import { fleetModelOptions, rememberedSpokeModel, rememberSpokeModel, spawnModelDefault } from "./spoke_prefs.ts"; // P-SCROLL.1: new lanes open on the last lane's model; colliding names show the route
 import type { ApprovalScope, BoardLayout, BoardsView, FleetStatusView, LaneEvent, LaneImage, LaneView, LucidBridge } from "./bridge.ts";
@@ -350,7 +350,7 @@ export function openFleetGrid(): void {
     <div class="share-dock-rz sw" data-dock-rz="sw" aria-hidden="true"></div>
   </div>`);
   document.body.appendChild(dock);
-  raiseDock(dock);
+  showDock(dock);
   const more = $("[data-fleet-more]", dock) as HTMLElement | null;
   if (more) mountPlusMenu(more, moreMenuItems, "Fleet options", "below");
   applyShape();
@@ -1035,7 +1035,7 @@ function restore(): void {
   dockState.minimized = false; persist();
   removePill();
   dock.hidden = false;
-  raiseDock(dock);
+  showDock(dock);
 }
 function removePill(): void { pill?.remove(); pill = null; }
 /** The pill lives in the status bar, beside the share/join pills. `contains` first: re-appending an

@@ -20,8 +20,21 @@ export function raiseDock(d: HTMLElement): void {
   }
   restackDocks(document.querySelectorAll<HTMLElement>(".share-dock"), d);
 }
+/** Raise a dock and move focus into it (it is role="dialog"), so its Escape works straight after an open or restore
+ *  from a chip, rail glyph or pill. */
+export function showDock(d: HTMLElement): void {
+  raiseDock(d);
+  d.tabIndex = -1;
+  d.focus({ preventScroll: true });
+}
 /** dockEscapes against the live page. */
 export function liveDockEscapes(d: HTMLElement, e: KeyboardEvent): boolean {
-  const overlay = !!document.querySelector(DOCK_ESC_OVERLAYS);
-  return dockEscapes(d, e, document.activeElement, document.body, document.querySelectorAll<HTMLElement>(".share-dock"), overlay);
+  return dockEscapes(d, e, document.activeElement, !!document.querySelector(DOCK_ESC_OVERLAYS));
+}
+/** True when focus sits inside a visible dock other than `self`: a page-wide Escape handler (Share, Trainer, IDE
+ *  panel) leaves that Escape to the dock, whatever order the listeners were added in. */
+export function dockHoldsFocus(self?: Element): boolean {
+  const a = document.activeElement;
+  const d = a instanceof Element ? a.closest<HTMLElement>(".share-dock") : null;
+  return !!d && d !== self && !d.hidden;
 }

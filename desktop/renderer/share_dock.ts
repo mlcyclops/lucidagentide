@@ -218,22 +218,11 @@ export function restackDocks<T extends DockLike>(docks: Iterable<T>, d: T): void
   order.push(d);
   order.forEach((x, i) => { const z = String(DOCK_Z + i); if (x.style.zIndex !== z) x.style.zIndex = z; });
 }
-/** The visible dock on top: highest z-index, later in the DOM on a tie. */
-export function topDock<T extends DockLike>(docks: Iterable<T>): T | null {
-  let top: T | null = null, topZ = -Infinity;
-  for (const d of docks) {
-    if (d.hidden) continue;
-    const z = zOf(d);
-    if (z >= topZ) { top = d; topZ = z; }
-  }
-  return top;
-}
-/** Escape acts on a dock when nothing consumed it and focus is inside the dock, or focus is on the page body,
- *  no overlay (Settings, modal, tour card, palette) owns Esc, and this dock is on top. One Escape reaches one dock. */
-export function dockEscapes(d: DockLike, e: { key: string; defaultPrevented: boolean }, active: unknown, body: unknown, docks: Iterable<DockLike>, overlayOpen = false): boolean {
-  if (e.key !== "Escape" || e.defaultPrevented || d.hidden) return false;
-  if (d.contains(active)) return true;
-  return !overlayOpen && (active === body || active == null) && topDock(docks) === d;
+/** Escape acts on a dock only when nothing consumed it, no overlay (Settings, modal, tour card, palette, scrim dialog)
+ *  is open, and focus is inside the dock. Docks take focus when opened or restored, so one Escape reaches one dock. */
+export function dockEscapes(d: DockLike, e: { key: string; defaultPrevented: boolean }, active: unknown, overlayOpen = false): boolean {
+  if (e.key !== "Escape" || e.defaultPrevented || d.hidden || overlayOpen) return false;
+  return d.contains(active);
 }
 /** Overlays that own a body-focus Escape. Matches only the open state: body.set-open = Settings; the palette stays in the
  *  DOM (.show = open); every scrim dialog (.scrim, .cst-scrim, .mkt-scrim, .goal-scrim, .fb-scrim) and .figma-modal is

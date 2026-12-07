@@ -15,7 +15,7 @@ import { esc } from "./format.ts";
 import { icon } from "./icons.ts";
 import { tipEsc } from "./tip_text.ts";
 import { clampToViewport, loadDockState, saveDockState, snapDecision, type DockShape, type DockState, type DockStorage } from "./share_dock.ts";
-import { liveDockEscapes, raiseDock } from "./share_dock_dom.ts";
+import { liveDockEscapes, raiseDock, showDock } from "./share_dock_dom.ts";
 import type { LucidBridge, TimelineEntry, TimelineKind } from "./bridge.ts";
 
 export interface TimelineDeps {
@@ -62,19 +62,20 @@ const tlFallback = (vw: number, vh: number): DockShape => {
 
 export function initTimelineDock(d: TimelineDeps): void {
   deps = d;
-  if (storage().get(TL_DOCK_OPEN_KEY) === "1") openTimelineDock();
+  if (storage().get(TL_DOCK_OPEN_KEY) === "1") openTimelineDock(false); // a boot restore leaves focus alone
 }
 
 export function toggleTimelineDock(): void {
   if (!dock) { openTimelineDock(); return; }
-  if (dockState?.minimized) { dockState.minimized = false; persist(); dock.hidden = false; raiseDock(dock); return; }
+  if (dockState?.minimized) { dockState.minimized = false; persist(); dock.hidden = false; showDock(dock); return; }
   closeTimelineDock();
 }
 
-export function openTimelineDock(): void {
+/** `focus` (an explicit open) moves focus into the dock so Escape closes it. */
+export function openTimelineDock(focus = true): void {
   if (!deps) return;
   storage().set(TL_DOCK_OPEN_KEY, "1");
-  if (dock) { dockState!.minimized = false; persist(); dock.hidden = false; raiseDock(dock); return; }
+  if (dock) { dockState!.minimized = false; persist(); dock.hidden = false; if (focus) showDock(dock); else raiseDock(dock); return; }
   dockState = loadDockState(storage(), window.innerWidth, window.innerHeight, TL_DOCK_KEY, tlFallback(window.innerWidth, window.innerHeight));
   dockState.minimized = false;
   dock = el(`<div id="timelineDock" class="share-dock tl-dock side-${dockState.side}" role="dialog" aria-label="Timeline - every session, reviewable">
@@ -105,7 +106,7 @@ export function openTimelineDock(): void {
   wireResize();
   dock.addEventListener("click", onClick);
   dock.addEventListener("keydown", onKeydown);
-  raiseDock(dock);
+  if (focus) showDock(dock); else raiseDock(dock);
   document.addEventListener("keydown", onDocKey);
   const search = $("#tlSearch", dock) as HTMLInputElement | null;
   search?.addEventListener("input", () => {
@@ -396,7 +397,12 @@ function onKeydown(ev: KeyboardEvent): void {
   if (!dock) return;
   const t = ev.target as HTMLElement;
   if (t.id === "tlSearch") {
-    if (ev.key === "Escape") { ev.preventDefault(); (t as HTMLInputElement).blur(); } // first Esc blurs, the next one closes
+    if (ev.key === "Escape") { // first Esc clears the filter and hands focus to the dock, the next one closes
+      ev.preventDefault();
+      const input = t as HTMLInputElement;
+      if (input.value) { input.value = ""; input.dispatchEvent(new Event("input")); }
+      showDock(dock);
+    }
     return;
   }
   const row = t.closest("[data-tl-id]") as HTMLElement | null;
