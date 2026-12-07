@@ -131,7 +131,7 @@ export function toggleTerminalPanel(): void {
 
 /** Show the panel and open a terminal: in an agent's folder (`laneId`), a given folder (`cwd`), or the workspace.
  *  `choose` opens the folder menu instead; `reveal` only shows the panel (a new terminal when there is none); `show`
- *  brings up a terminal the engine already opened (P-TERM.2, ADR-0801: an outside agent's CLI, the classic hub). */
+ *  brings up a terminal the engine already opened (P-TERM.2, ADR-0801: an outside agent's CLI). */
 export function openTerminalPanel(opts: { laneId?: string; cwd?: string; choose?: boolean; reveal?: boolean; show?: string; opener?: HTMLElement | null } = {}): void {
   const at = opts.opener ?? (document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : null);
   if ((!dock || dock.hidden) && at && !dock?.contains(at)) opener = at;

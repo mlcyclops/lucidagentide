@@ -10,7 +10,6 @@ import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, s
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { CONTROLLER_ROUTES } from "./controller/routes.ts";
-import { hubTerminalArgv, openHub } from "./hub_launch.ts";
 import { CHANNEL_ROUTES } from "./lane_channel.ts";
 import type { ManagedConfig } from "./managed_config.ts";
 import { encodeFrame, FRAME, TerminalHost, UNAVAILABLE, type PtyProcess } from "./terminal_host.ts";
@@ -218,13 +217,9 @@ describe("the engine API for P-TERM.2", () => {
     deps.host!.killAll();
   });
 
-  test("extraEnv lands after the scrub (the hub's data root); `enforce` runs before every request", async () => {
+  test("`enforce` runs before every request", async () => {
     let enforced = 0;
-    const { deps, spawned } = harness();
-    const r = openTerminal(deps, { command: process.execPath, extraEnv: { LUCID_DATA_ROOT: "/data/root" } });
-    expect(r.ok).toBe(true);
-    expect(spawned[0]!.env.LUCID_DATA_ROOT).toBe("/data/root");
-    expect("LUCID_TOKEN" in spawned[0]!.env).toBe(false);
+    const { deps } = harness();
     await call({ ...deps, enforce: () => { enforced++; } }, "/api/terminal");
     expect(enforced).toBe(1);
     deps.host!.killAll();
@@ -246,41 +241,3 @@ describe("the engine API for P-TERM.2", () => {
   });
 });
 
-describe("the classic hub in a built-in terminal (P-TERM.2)", () => {
-  const noWindow = async () => { throw new Error("the external window must not open"); };
-
-  test("argv: the compiled launcher, else a lucid on PATH, else Bun on the launcher source", () => {
-    const repo = join(root, "src-repo");
-    const exe = join(repo, "bin", process.platform === "win32" ? "lucid.exe" : "lucid");
-    const onPath = join(root, "bin-x", "lucid");
-    expect(hubTerminalArgv(repo, process.platform, "/b/bun", (p) => p === exe, onPath)).toEqual([exe]);
-    expect(hubTerminalArgv(repo, process.platform, "/b/bun", () => false, onPath)).toEqual([onPath]);
-    expect(hubTerminalArgv(repo, process.platform, "/b/bun", () => false, null)).toEqual(["/b/bun", join(repo, "harness", "launcher", "lucid_acp.ts")]);
-  });
-
-  test("it runs `lucid hub` in a tab labeled Classic hub, scrubbed, with this engine's data root so it attaches here", async () => {
-    const { deps, spawned } = harness();
-    const lucid = fakeProgram("lucid");
-    const env = { ...process.env, LUCID_TOKEN: "lucid-secret", LUCID_DATA_ROOT: join(root, "data") };
-    for (const k of Object.keys(env)) if (k.toLowerCase() === "path") delete env[k];
-    const r = await openHub(join(root, "no-launcher"), "", { ...deps, env: () => ({ ...env, PATH: [lucid.dir, process.env.PATH ?? process.env.Path ?? ""].join(delimiter) }) }, noWindow);
-    expect(r.ok && "terminal" in r && r.terminal).toMatchObject({ label: "Classic hub", cwd: WS, origin: "handoff" });
-    const s = spawned[0]!;
-    expect(s.argv).toContain(lucid.path);
-    expect(s.argv.at(-1)).toBe("hub");
-    expect(s.env.LUCID_DATA_ROOT).toBe(join(root, "data"));
-    expect("LUCID_TOKEN" in s.env).toBe(false);
-    deps.host!.killAll();
-  });
-
-  test("managed policy off refuses it with the reason, never moving it to a window; no helper falls back to the window", async () => {
-    const off = harness({ managed: { orgName: "Acme", terminal: { allow: false } } });
-    const refused = await openHub(join(root, "no-launcher"), "", off.deps, noWindow);
-    expect(refused).toEqual({ ok: false, reason: "Acme turned the built-in terminal off. The classic hub opens in the built-in terminal, so it is off too." });
-    let windows = 0;
-    const none = harness({ binary: null });
-    expect(await openHub(join(root, "no-launcher"), "", none.deps, async () => { windows++; return { ok: true }; })).toEqual({ ok: true, window: true });
-    expect(windows).toBe(1);
-    expect(none.spawned).toEqual([]);
-  });
-});

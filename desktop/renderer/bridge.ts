@@ -1289,9 +1289,6 @@ export interface LucidBridge {
    *  freshly-typed token used ONLY to spawn that git process - it is redacted from errors and never
    *  persisted by the server (the encrypted copy is written separately through the OS vault). */
   /** P-FLEET.WT1: `worktree` runs the lane in its own git worktree on a new branch (the user accepted the merge risk). */
-  /** P-TUI.2: open `lucid hub` attached to this engine. P-TERM.2 (ADR-0801): `terminal` names the built-in terminal
-   *  tab it runs in; `window` says it opened in a new terminal window instead (no built-in terminal). */
-  hubOpen(): Promise<{ ok: boolean; reason?: string; terminal?: { id: string }; window?: boolean } | null>;
   /** P-PUSH.PAR1 (ADR-pending): `code: "no-repo"` marks a worktree refusal because the folder is not a git
    *  repo with a commit, so the composer's Push now can fall back to steering the running turn. */
   /** P-ISSUE.1 (ADR-0784): `branch` names the worktree's branch (used with `worktree`); an existing one is checked out. */
@@ -2428,7 +2425,6 @@ export const bridge: LucidBridge = {
   repoChoices: () => getData("/api/repo/choices"),
   repoGithub: (refresh) => getData(`/api/repo/github${refresh ? "?refresh=1" : ""}`),
   fleetSpawn: (opts) => post("/api/fleet/spawn", opts),
-  hubOpen: () => post("/api/hub/open", {}),
   timelineList: (limit = 100, offset = 0, includeSelfTest = false, kind) => getData(`/api/timeline?limit=${limit}&offset=${offset}${includeSelfTest ? "&selfTest=1" : ""}${kind ? `&kind=${kind}` : ""}`), // P-FLEET.L5
   timelineSession: (id, limit = 40) => post("/api/timeline/session", { id, limit }), // P-FLEET.L5
   fleetPrompt: (laneId, text, onEvent, images, attachments, stageId) => {

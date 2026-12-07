@@ -19,7 +19,7 @@
 //
 // Engine API (P-TERM.2, chat-to-terminal handoff and the outside-agent terminal fallback; engine-internal, no route
 // exposes `command`):
-//   openTerminal(ctx, { cwd? | laneId?, command?, args?, cols?, rows?, label?, origin?, env?, extraEnv?, outsideGate? })
+//   openTerminal(ctx, { cwd? | laneId?, command?, args?, cols?, rows?, label?, origin?, env?, outsideGate? })
 //     -> { ok, terminal } | { ok: false, status, error }
 //   terminalBlocked(ctx) -> { reason, managed } | null      (managed off, or no lucid-pty helper)
 //   attachTerminal(id, from, onEvent) -> detach | null      (replay from a byte offset, then live; then an exit event)
@@ -27,7 +27,7 @@
 // openTerminal applies exactly the panel's policy: the managed switch, the allowed folders, the scrubbed environment;
 // `command` resolves to an absolute path or a PATH entry (terminal_policy.resolveCommand), never through a shell.
 // P-TERM.2 (ADR-0801) uses it for an outside agent's CLI (external_lanes.ts, `env` = its allowlist, tab labeled
-// "Outside the Lucid gate") and for the classic hub (hub_launch.ts, `extraEnv` = LUCID_DATA_ROOT).
+// "Outside the Lucid gate").
 
 import { basename } from "node:path";
 import { providerConfigEnvs } from "./env_name_policy.ts";
@@ -103,8 +103,6 @@ export interface OpenTerminalRequest {
   /** P-TERM.2 (ADR-0801), engine-internal only: the base environment instead of the engine's (an outside agent's
    *  allowlist, external_agents.externalAgentEnv). It is still scrubbed, and `command` is resolved on its PATH. */
   env?: Record<string, string | undefined>;
-  /** Engine-internal only: names set AFTER the scrub (the classic hub's LUCID_DATA_ROOT, a folder, never a token). */
-  extraEnv?: Readonly<Record<string, string>>;
   /** Its tab says "Outside the Lucid gate" (an outside agent's CLI). */
   outsideGate?: boolean;
 }
@@ -147,7 +145,7 @@ export function openTerminal(c: TerminalCtx, r: OpenTerminalRequest): OpenTermin
     return { ok: false, status: 422, error: r.command ? `${r.command} was not found, or its arguments cannot be passed safely.` : "No shell was found on this computer to run in the terminal." };
   }
   const opened = hostOf(c).open({
-    cwd, program: plan.program, args: plan.args, env: { ...terminalEnv(env, (c.providerNames ?? providerNames)()), ...r.extraEnv },
+    cwd, program: plan.program, args: plan.args, env: terminalEnv(env, (c.providerNames ?? providerNames)()),
     cols: r.cols ?? 80, rows: r.rows ?? 24, label: (r.label ?? label).slice(0, 80), programLabel: plan.label,
     ...(r.laneId ? { laneId: r.laneId } : {}), origin: r.origin ?? "user", ...(r.outsideGate ? { outsideGate: true } : {}),
   });

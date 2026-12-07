@@ -3,19 +3,19 @@
 
 // desktop/scripts/demo_p_term_2.mjs
 //
-// P-TERM.2 (ADR-0801): real-UI proof of outside agents in the built-in terminal and the classic hub in a tab, against
-// an ISOLATED QA engine, the REAL lucid-pty sidecar and fakes on PATH (desktop/scripts/fixtures/xagent):
-//   `claude-agent-acp` the fake ACP agent (session id xagent-session-1), `claude`, `codex` and `lucid` the fake
-//   interactive CLI, which prints `fake-<name> ready`, its argv, whether any LUCID secret reached it and whether the
-//   data root did. Codex has no adapter on PATH, so its row reads "Adapter missing". With real mouse and keyboard input:
+// P-TERM.2 (ADR-0801): real-UI proof of outside agents in the built-in terminal, against an ISOLATED QA engine, the
+// REAL lucid-pty sidecar and fakes on PATH (desktop/scripts/fixtures/xagent): `claude-agent-acp` the fake ACP agent
+// (session id xagent-session-1), `claude` and `codex` the fake interactive CLI, which prints `fake-<name> ready`, its
+// argv and whether any LUCID secret reached it. Codex has no adapter on PATH, so its row reads "Adapter missing".
+// With real mouse and keyboard input:
 //   1. wide window: Fleet > More > Outside agents, the switch on; Codex's Start in terminal opens a Terminal panel tab
 //      whose label "Outside the Lucid gate" is topmost at its center; the xterm DOM shows the fake's banner with
 //      `--sandbox workspace-write` and a clean environment, in the agent's own worktree (not the workspace); typed input
 //      reaches it; auditBoxes on both panels; Stop ends the terminal and keeps the branch;
 //   2. Claude Code over ACP: Start, a message and its reply, then Continue in terminal stops the chat and opens a tab
 //      running `claude --resume xagent-session-1` (the fake prints that argv) in the same worktree; Stop;
-//   3. Fleet > More > Classic hub in a terminal opens a built-in tab labeled Classic hub running `lucid hub` (the fake
-//      prints `argv: hub` and `data-root: set`), not an external window;
+//   3. Fleet > More > New terminal opens the user's own shell in a tab with no gate label, and the composer stays the
+//      topmost thing at its center (ADR-0801);
 //   4. narrow window: Start in terminal again (label topmost, tab name on one line, auditBoxes), then the Allow outside
 //      agents switch turned off ends that terminal at once and the card says why; Stop closes the worktree.
 // Every control is clicked at its center after elementFromPoint proves it is the topmost thing there.
@@ -418,22 +418,14 @@ async function run(page, ws) {
   await stopLane(page, "claude", "Claude Code");
   log("Continue in terminal stopped the chat and ran `claude --resume xagent-session-1` in the same worktree; Show terminal and Stop work");
 
-  // 3. Classic hub in a built-in tab
-  const compiled = existsSync(join(REPO, "bin", process.platform === "win32" ? "lucid.exe" : "lucid"));
+  // 3. the user's own terminal (Fleet > More > New terminal): no gate label, the composer stays usable
   await clickTop(page, "[data-xa-close]");
-  await fleetMore(page, "Classic hub in a terminal");
-  await page.waitForFunction(() => document.querySelector(".term-tab.on .term-tab-nm")?.textContent === "Classic hub", { timeout: 15000 })
-    .catch(() => { throw new Error("Classic hub did not open a built-in terminal tab"); });
-  if (compiled) log("a compiled bin/lucid exists, so the real hub runs: banner checks skipped");
-  else {
-    await waitRow(page, "fake-lucid ready", "the hub's launcher");
-    await waitRow(page, "argv: hub", "the launcher runs `hub`");
-    await waitRow(page, "data-root: set", "the hub gets this engine's data root, so it attaches here");
-    await waitRow(page, "env: clean", "no LUCID token reached the hub's terminal");
-  }
-  assert(!(await page.$(".term-tab.on .term-tab-gate")), "the classic hub's tab must not say it is outside the gate");
-  await audit(page, "#termDock", "wide, the classic hub tab");
-  log("Fleet > More > Classic hub in a terminal opened `lucid hub` in a built-in tab");
+  await fleetMore(page, "New terminal");
+  await page.waitForFunction(() => !!document.querySelector(".term-tab.on") && !document.querySelector("#termDock")?.hidden, { timeout: 15000 })
+    .catch(() => { throw new Error("New terminal did not open a built-in terminal tab"); });
+  assert(!(await page.$(".term-tab.on .term-tab-gate")), "the user's own terminal must not say it is outside the gate");
+  await audit(page, "#termDock", "wide, the user's terminal");
+  log("Fleet > More > New terminal opened the user's own shell in a built-in tab");
   await composerOnTop(page, "wide");
   await clickTop(page, ".term-tab.on .term-tab-x");
   await page.waitForFunction(() => document.querySelector("#termDock")?.hidden === true, { timeout: 5000 });
@@ -464,10 +456,10 @@ async function run(page, ws) {
   // ADR-0801: the composer stays usable with a terminal open, narrow too.
   await clickTop(page, "[data-xa-close]");
   if (await page.$("#termDock:not([hidden])")) await hideTerminal(page);
-  await fleetMore(page, "Classic hub in a terminal");
-  await page.waitForFunction(() => document.querySelector(".term-tab.on .term-tab-nm")?.textContent === "Classic hub" && !document.querySelector("#termDock")?.hidden, { timeout: 15000 });
+  await fleetMore(page, "New terminal");
+  await page.waitForFunction(() => !!document.querySelector(".term-tab.on") && !document.querySelector("#termDock")?.hidden, { timeout: 15000 });
   await composerOnTop(page, "narrow");
-  await audit(page, "#termDock", "narrow, the classic hub tab");
+  await audit(page, "#termDock", "narrow, the user's terminal");
   await clickTop(page, ".term-tab.on .term-tab-x");
 }
 
@@ -481,7 +473,7 @@ try {
   ensureRendererBundle();
   ensurePty();
   writeAgentShim(bin, "claude-agent-acp", process.execPath);
-  for (const name of ["claude", "codex", "lucid"]) writeCliShim(bin, name, process.execPath);
+  for (const name of ["claude", "codex"]) writeCliShim(bin, name, process.execPath);
   log(`starting the isolated QA engine on ${ENGINE_PORT} with the fakes on PATH (${bin})`);
   engine = await startEngine(envWithPath(bin));
   const fleet = JSON.parse(readFileSync(join(tmpdir(), `lucid-qa-fleet-${ENGINE_PORT}`, "fleet.json"), "utf8"));

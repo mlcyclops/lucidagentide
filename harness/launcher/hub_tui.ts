@@ -1,14 +1,15 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-// P-TUI.1 (part) - `lucid hub`: the terminal hub as a PANE MULTIPLEXER (docs/TUI.md, ADR-0420).
+// P-TUI.1 (part) - the terminal hub as a PANE MULTIPLEXER (docs/TUI.md, ADR-0420). The classic
+// `lucid hub` command is gone (ADR-0803); this module stays because Herd (plugins/herd) renders it.
 //
 // The operator's model is herdr/cmux, not a page switcher: a branded chrome (top bar, deck sidebar
 // with live badges, status bar), panes split out of a binary tree, any capability deck in any pane.
 // Every deck is a thin renderer over the SAME engine /api the desktop renderer calls (capability
 // parity by construction). The engine is found and proven through the P-TUI.0 discovery seam
 // (ADR-0419) - and when none is running the hub SPAWNS its own headless engine and owns its
-// lifetime, so `lucid hub` is one command with no setup. The gate stays in the engine's omp child:
+// lifetime (attachOrSpawnEngine), so Herd needs no setup. The gate stays in the engine's omp child:
 // this client scans nothing and releases nothing by itself; the Security deck's a/i call the same
 // audited human-only routes as the GUI panel.
 //
@@ -17,9 +18,8 @@
 // Chat deck, palette and directional focus/resize are the rest of P-TUI.1.
 //
 // P-TUI.3 (ADR-0436): the layout lives in SPACES (hub_spaces.ts: named root layouts, stable pane ids
-// s1:p2), `:` opens a command prompt running the same tmux/hub verbs as `lucid hub <cmd>`, and a
-// loopback control server (hub_control.ts) lets an agent drive this hub. `lucid hub --headless` is
-// this same hub with no terminal attached.
+// s1:p2), `:` opens a command prompt running the same tmux/hub verbs as `lucid herd <cmd>`, and a
+// loopback control server (hub_control.ts) lets an agent drive this hub.
 //
 // P-TUI.5 (ADR-0433): spaces hold TABS (hub_spaces.ts v2), and a persistent left RAIL lists every
 // space with its tabs beneath (focus marker, pane counts, live lane badges), with an AGENTS region
@@ -44,13 +44,13 @@
 // gated `lucid tui` read as one product: LUCID magenta chrome, cyan focus, the styles.css status hues.
 
 import chalk from "@oh-my-pi/pi-utils/chalk";
-import { matchesKey, parseSgrMouse, ProcessTerminal, TUI, truncateToWidth, type Component } from "@oh-my-pi/pi-tui-classic";
+import { matchesKey, parseSgrMouse, truncateToWidth, type Component } from "@oh-my-pi/pi-tui-classic";
 import { join } from "node:path";
 import { discoveryDir, listDiscoveries, pruneStaleDiscovery, verifyDiscovery, type EngineDiscovery } from "../../desktop/engine_discovery.ts";
 import { agentPrioritiesPath, agentRailLine, HubAgentsPanel, laneLocations, statusGlyph, type AgentRow, type AgentsPanelRow, type GlyphHue, type LaneAttention } from "./hub_agents_panel.ts";
-import { createHubExecutor, startHubControl } from "./hub_control.ts";
+import { createHubExecutor } from "./hub_control.ts";
 import { buildPaletteItems, filterPalette, type PaletteItem } from "./hub_palette.ts";
-import { HubOpError, leaves, loadSpaces, saveSpaces, slotLabel, Spaces, spacePanes, spacesPath, type PaneDeck, type PaneLeaf, type PaneNode } from "./hub_spaces.ts";
+import { HubOpError, leaves, slotLabel, Spaces, spacePanes, type PaneDeck, type PaneLeaf, type PaneNode } from "./hub_spaces.ts";
 import { parseHubCommand, tokenize, type HubOp } from "./hub_tmux_verbs.ts";
 
 // styles.css palette (desktop/renderer/styles.css) - the single source of the brand.
@@ -2053,43 +2053,5 @@ export async function attachOrSpawnEngine(env: Readonly<Record<string, string | 
   }
   try { child.kill(); } catch { /* already gone */ }
   return null;
-}
-
-/** `lucid hub` - attach or spawn, then run the pane multiplexer until quit. Headless = the same hub,
- *  control plane and all, with no terminal (an agent's or CI's hub); SIGTERM/SIGINT quit it cleanly. */
-export async function runHubCli(env: Readonly<Record<string, string | undefined>> = process.env, opts: { headless?: boolean } = {}): Promise<number> {
-  const attached = await attachOrSpawnEngine(env);
-  if (!attached) {
-    process.stderr.write("[lucid hub] no engine: none running, and spawning one failed (port busy or missing deps). Try `bun desktop/dev.ts` to see why.\n");
-    return 1;
-  }
-  const dir = discoveryDir(env);
-  const layoutFile = spacesPath(dir);
-  const spaces = loadSpaces(layoutFile, (d) => DECKS.some((x) => x.id === d)) ?? new Spaces();
-  spaces.onChange = () => { try { saveSpaces(layoutFile, spaces); } catch { /* layout is convenience, never fatal */ } };
-  const tui = opts.headless ? null : new TUI(new ProcessTerminal());
-  const ui: HubUi = tui ?? { requestRender() { /* no terminal */ }, terminal: { rows: 40 } };
-  const component = new HubComponent(ui, attached.engine, { spawned: attached.spawned, spaces });
-  const control = startHubControl({ dir, exec: (op) => component.exec(op) });
-  const quit = () => component.quit();
-  for (const sig of ["SIGTERM", "SIGINT", "SIGHUP"] as const) process.on(sig, quit);
-  // mouseTracking: pi-tui turns SGR click reporting on while this fullscreen overlay holds the screen
-  // and off again on hide/stop (and its terminal teardown resets it on a crash), so the parent shell
-  // gets its native selection back on quit.
-  const overlay = tui?.showOverlay(component, { anchor: "top-left", width: "100%", maxHeight: "100%", margin: 0, fullscreen: true, mouseTracking: true });
-  if (tui) { tui.setFocus(component); tui.start(); }
-  else process.stdout.write(JSON.stringify({ hub: "ready", pid: process.pid, port: control.discovery.port, engine: attached.engine.port }) + "\n");
-  try {
-    await component.run();
-  } finally {
-    for (const sig of ["SIGTERM", "SIGINT", "SIGHUP"] as const) process.off(sig, quit);
-    control.stop();
-    component.dispose();
-    spaces.onChange();
-    overlay?.hide();
-    tui?.stop();
-    if (attached.child) { try { attached.child.kill("SIGTERM"); } catch { /* gone */ } await attached.child.exited; }
-  }
-  return 0;
 }
 

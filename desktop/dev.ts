@@ -156,7 +156,6 @@ import { LIVE_HEARTBEAT_MS, otherEnginesSessions, publishLiveSessions, withdrawL
 import { archivedSessions, archivePolicy, archiveSession, autoArchive, clearAskLucidSessions, clearIngestSessions, deleteSession, flushSessionIndex, listSessions, restoreSession, searchSessions, sessionMessages, type ArchiveRun, type SpokeFilter } from "./sessions.ts";
 import { isRiskGatedLogin, loginUrlPattern, loginWarningFor, providerAuth, resolveOauthPromptAnswer, typesafeKeySet, vaultRows, type ProviderAuthSnapshot } from "./auth_status.ts";
 import { parseJudgmentReport } from "../harness/judgment/trace_schema.ts"; // P-JEV.2 (ADR-0377): the loopback boundary for judgment traces
-import { openHub } from "./hub_launch.ts"; // P-TUI.2: the Fleet view's Terminal hub button; P-TERM.2 (ADR-0801): in a built-in terminal tab first
 import { createLaneWorktree, removeLaneWorktree, worktreeDiffstat, worktreeHead } from "./lane_worktree.ts"; // P-FLEET.WT1: a lane in its own git worktree
 import { readLaneReview, sendReviewNotes } from "./lane_review.ts"; // P-DIFFNOTE.1 (ADR-0782): Review changes on a lane
 import { SETUP_RUNS_FILE, WorktreeSetupRuns, WorktreeSetupStore } from "./worktree_setup.ts"; // P-WTSETUP.1 (ADR-0787): setup commands in a lane's new worktree; P-PERSIST.1 (ADR-0796) saves the runs
@@ -7468,10 +7467,6 @@ return Bun.serve({
         const { live } = b.value;
         return json(fleetBoards.update((s) => ({ ok: true, data: pruneBoards(s, live) })));
       }
-      // P-TUI.2: open `lucid hub` attached to THIS engine. UI token only (never in AGENT_ROUTES): one fixed command, no
-      // argument from the request, never inside the agent sandbox. P-TERM.2 (ADR-0801): in a built-in terminal tab,
-      // else a new terminal window; refused when managed policy turned the terminal off.
-      if (p === "/api/hub/open" && req.method === "POST") return json({ ok: true, data: await openHub(resolvedRepo().root, process.env.LUCID_RESOURCES ?? "", { lanes: () => fleet.sessionsView() }) });
       if (p === "/api/fleet/spawn" && req.method === "POST") {
         const b = await readBody<{ cwd?: unknown; model?: unknown; name?: unknown; repoUrl?: unknown; pat?: unknown; sessionId?: unknown; worktree?: unknown; branch?: unknown }>(req);
         // P-FLEET.L2: a lane can be spawned straight from a GitHub / GitLab / Azure DevOps remote. The clone
@@ -8253,7 +8248,7 @@ return Bun.serve({
 }
 }
 
-// P-TUI.0 (ADR-0419): publish this launch's coordinates for terminal clients (`lucid hub`, docs/TUI.md).
+// P-TUI.0 (ADR-0419): publish this launch's coordinates for terminal clients (Herd, `lucid herd`).
 // One 0600 file per bound port under userData (or ~/.omp standalone): port, per-launch nonce, UI token,
 // pid, version, flavor. A client must still win the ADR-0305 health handshake against the file's nonce
 // before trusting anything, so a stale or squatted-over file is inert. Standalone runs (no Electron main)

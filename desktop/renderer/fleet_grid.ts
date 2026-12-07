@@ -33,6 +33,8 @@ import { popover, setTip, showToast } from "./ui.ts"; // P-FLEET.L18: the per-ca
 import { tipEsc, tipValue } from "./tip_text.ts"; // P-TIP.1 (ADR-0599): premium tooltips, never a native title
 import { adoptStagedIds, bindFileDrop, clipboardFiles, createAttachTray, folderDropNote, isAttachShortcut, missingFilesNote, mountPlusMenu, pickFiles, plusButtonTip, plusMenuItems, sentFileMeta, syncPlusButton, type AttachBridge, type AttachTray, type PlusItem } from "./attach_ui.ts"; // P-ATTACH.1 (ADR-0598): files on the lane bars
 import { MAX_ATTACHMENTS } from "./composer_attachments.ts";
+import { mergeTranscript } from "./dictation.ts";
+import { dictatingBar, isDictateShortcut, micButtonTip, stopDictation, toggleDictation, waveChipHtml, type MicBar } from "./dictation_mic.ts"; // P-STT.LANE1 (ADR-0754): the lane bar's mic
 // P-PUSH.PAR1 (ADR-pending): Push now runs a staged prompt in a new worktree lane (the decision rules are pure, in
 // queue_model); the boards' menus are the shared context menu.
 import { openCtxMenu, type CtxMenuEntry } from "./ctxmenu.ts";
@@ -80,7 +82,6 @@ import type { WaitView } from "../write_claims.ts"; // P-WAIT.1 (types only)
 import { autofitPlan, CARD_DEF_W, CARD_GAP, CARD_MIN_H, CARD_MIN_W, clampSize, defaultCardW, focusPlan, gridFourPlan, heightFromDrag, loadLayout, maxCardW, reconcile, reorder, resizeShape, saveLayout, shareResize, sharesOf, snapSlot, widthFromDrag, type CardRect, type CardSize, type FitPlan, type FitWeight, type LaneLayout } from "./lane_layout.ts";
 // P-TOKENS.1: the lane's context-fill chip escalates on the SAME thresholds as the composer's token button.
 import { fmtTokens, fmtUsd, meterBadge, newMeter, onUsage, type MeterState } from "./token_meter.ts";
-import { openHubFrom } from "./hub_button.ts"; // P-TUI.2
 import { onSetupChipClick, paintSetupChip } from "./worktree_settings.ts"; // P-WTSETUP.1 (ADR-0787): the worktree setup chip
 import { laneChipHostHtml, paintPreviewChip } from "./preview_chip.ts"; // P-PREVIEW.CHIP1: the one preview chip
 import type { ChipState } from "./preview_curtain.ts"; // P-PREVIEW-CURTAIN.1 (ADR-0621)
@@ -94,8 +95,6 @@ type FleetFns = Pick<LucidBridge, "fleetStatus" | "fleetSpawn" | "fleetPrompt" |
 type FleetResources = FleetStatusView["resources"];
 
 export interface FleetGridDeps extends FleetFns {
-  /** P-TUI.2: open `lucid hub` in a new terminal window (app.ts toasts a refusal). */
-  hubOpen: () => Promise<unknown>;
   /** The master agent's current model - a new lane's default until a lane model is remembered (P-SCROLL.1). */
   getMasterModel: () => string;
   /** The model catalog for the per-lane pickers. */
@@ -171,6 +170,9 @@ interface LaneRun extends LaneLog {
   /** P-ATTACH.1 (ADR-0598): files added to THIS lane's bar. Lives with the run, so a card rebuilt on reopen
    *  shows the same chips. Null until the first card is built (or when deps.attach is absent). */
   files: AttachTray | null;
+  /** P-STT.LANE1 (ADR-0754): this lane's Dictate button (dictation_mic), made with the run so a card rebuilt
+   *  mid-session keeps receiving the words. */
+  mic: MicBar;
   /** P-TOKENS.1: this lane's OWN measured context fill / window / cost, folded by token_meter. */
   meter: MeterState;
   /** P-HEALTH.1: the last self-action STREAMED for this lane (the poll's `lastHealth` says the same thing,
@@ -206,14 +208,26 @@ interface LaneRun extends LaneLog {
 }
 
 function newRun(view: LaneView): LaneRun {
-  return {
+  const run: LaneRun = {
     ...newLaneLog(), view,
     collapsed: false, card: null, attached: [], files: null,
+    mic: {
+      button: () => (run.card ? ($("[data-fleet-mic]", run.card) as HTMLElement | null) : null),
+      wave: () => (run.card ? ($("[data-fleet-wave]", run.card) as HTMLElement | null) : null),
+      // The words land in this lane's box for review, as on the main composer; a card that is not on screen keeps none.
+      onText: (text) => {
+        const t = run.card ? ($("[data-fleet-input]", run.card) as HTMLTextAreaElement | null) : null;
+        if (!t) return;
+        t.value = mergeTranscript(t.value, text);
+        autosizeLaneInput(t, 64);
+      },
+    },
     meter: newMeter(Date.now()), follow: null,
     progress: null, progressAt: 0, waiting: null,
     staging: false, stageKey: null, drainAt: 0,
     seeding: false, seedAgain: false, followed: false, followEnded: false,
   };
+  return run;
 }
 
 let deps: FleetGridDeps | null = null;
@@ -291,7 +305,6 @@ function moreMenuItems(): PlusItem[] {
     { id: "byrepo", label: "Group by repo", icon: icon("git", 15), kbd: check(groupByRepo), tip: tipValue("Group by repo", "Section the cards by the codebase each agent works on, in the same colors as the orbit. Your named groups come back when this is off."), run: () => toggleByRepo() },
     { id: "board", label: "New board", icon: icon("plus", 15), tip: tipValue("New board", "A named set of agents with its own layout. Board tabs appear once you have one."), run: () => { void addBoard(); } },
     { id: "home", label: "Open the grid first", icon: icon("star", 15), kbd: check(fleetHome() === "grid"), tip: tipValue("Open the grid first", "Make the grid what the Fleet button opens. The orbit has the same setting."), run: () => setFleetHome("grid") },
-    { id: "hub", label: "Classic hub in a terminal", icon: icon("terminal", 15), tip: tipValue("Classic hub", "Opens the classic hub in a tab of the Terminal panel (a new terminal window when the built-in terminal cannot run it): your agents and boards as panes, linked to this app. You can also type lucid hub in any terminal."), run: (a) => { if (a instanceof HTMLButtonElement) void openHubFrom(a, () => deps?.hubOpen()); } },
     ...(deps?.openTerminal ? [{ id: "terminal", label: "New terminal", icon: icon("terminal", 15), tip: tipValue("New terminal", "Your own shell in a panel along the bottom of the window, in your workspace. Its + opens one in an agent's folder. Ctrl+` shows and hides it."), run: (a) => deps?.openTerminal?.({ opener: a }) } satisfies PlusItem] : []),
     ...(deps?.openOutsideAgents ? [{ id: "outside", label: "Outside agents", icon: icon("shield", 15), tip: tipValue("Outside agents", "Claude Code, Gemini CLI or Codex on your own subscription, each in its own copy of your project. They run outside the LUCID gate, so they are off until you turn them on."), run: () => deps?.openOutsideAgents?.() } satisfies PlusItem] : []),
     ...(deps?.openIssues ? [{ id: "issues", label: "Issues", icon: icon("issues", 15), tip: tipValue("Issues", "GitHub issues and pull requests for this repo, and your Linear issues. Start an agent on one: it works on its own branch in its own copy of the repo."), run: (a) => deps?.openIssues?.(a) } satisfies PlusItem] : []),
@@ -357,7 +370,7 @@ export function openFleetGrid(): void {
       <button class="btn-mini fleet-add-btn fleet-next" data-fleet-next hidden data-tip="Next that needs you|Jumps to the next agent waiting for your approval or likely stuck: this board first, then your other boards, then Everything. Press again for the one after."></button>
       <button class="btn-mini fleet-add-btn" data-ask-lucid data-tip="Ask Lucid (Ctrl+Shift+L)|Ask about anything in this panel. He can read what is on your screen and every agent, and he opens on top of this panel.">${icon("spark", 12)} Ask</button>
       <button class="btn-mini fleet-add-btn" data-fleet-add data-tip="New agent|Start a new local agent in this grid. The Orbit map's + Agent does the same thing.">${icon("plus", 12)} Agent</button>
-      <button class="btn-mini fleet-add-btn fleet-more-btn" data-fleet-more type="button" data-tip="More|Orbit view, layouts, boards, group by repo, the default view, the classic hub, a new terminal, Issues and Outside agents">More<span class="fleet-more-chev">${icon("chevron", 11)}</span></button>
+      <button class="btn-mini fleet-add-btn fleet-more-btn" data-fleet-more type="button" data-tip="More|Orbit view, Visualize, layouts, boards, group by repo, the default view, a new terminal, Issues and Outside agents">More<span class="fleet-more-chev">${icon("chevron", 11)}</span></button>
       <button class="share-dock-btn" data-dock-min aria-label="Minimize to pill" data-tip="Minimize (Esc, agents keep running)">${upArrow(16)}</button>
     </div>
     <div class="fleet-boards" data-fleet-boards role="tablist" aria-label="Boards"></div>
@@ -1543,7 +1556,11 @@ async function refresh(): Promise<void> {
     maybeDrain(run); // P-FLEET.L3: an idle lane with staged prompts runs the next one, streamed visibly
   }
   for (const [id, run] of [...runs]) {
-    if (!seen.has(id)) { run.follow?.stop(); run.follow = null; run.card?.remove(); runs.delete(id); } // lane fully gone (stopped lanes still list, dimmed)
+    if (!seen.has(id)) { // lane fully gone (stopped lanes still list, dimmed)
+      run.follow?.stop(); run.follow = null;
+      if (dictatingBar() === run.mic) void stopDictation();
+      run.card?.remove(); runs.delete(id);
+    }
   }
   // P-FLEET.L9: a spawned lane APPENDS to the saved order and a vanished one releases its size entry, so
   // the store can neither grow forever nor hold a slot for a lane that is gone.
@@ -1681,9 +1698,12 @@ function buildCard(run: LaneRun): HTMLElement {
       <div class="fleet-attach" data-fleet-attach hidden></div>
       <!-- P-ATTACH.1 (ADR-0598): this lane's file chips, and the "+" menu at the start of its bar. -->
       <div class="att-tray fleet-files" data-fleet-files hidden></div>
+      <!-- P-STT.LANE1 (ADR-0754): the mic's live waveform while this lane's bar is dictating. -->
+      ${waveChipHtml("data-fleet-wave")}
       <div class="fleet-compose">
         <button class="fleet-card-btn fleet-plus" data-fleet-plus type="button" hidden aria-label="Add files and more" data-tip="${esc(plusButtonTip(true))}">${icon("plus", 13)}</button>
         <textarea class="fleet-input" rows="1" data-fleet-input placeholder="Prompt this agent\u2026" spellcheck="false"></textarea>
+        <button class="fleet-card-btn fleet-mic${dictatingBar() === run.mic ? " recording" : ""}" data-fleet-mic type="button" data-tip="${esc(micButtonTip())}">${icon("mic", 13)}</button>
         <button class="fleet-card-btn fleet-send" data-fleet-send aria-label="Send to this agent" data-tip="Send">${icon("send", 13)}</button>
         <button class="btn-mini danger fleet-cancel" data-fleet-cancel hidden>${icon("close", 11)} Cancel</button>
       </div>
@@ -1965,6 +1985,8 @@ function paintFrame(run: LaneRun): void {
     send.classList.toggle("staging", staging);
   }
   const input = $("[data-fleet-input]", card) as HTMLTextAreaElement | null;
+  const mic = $("[data-fleet-mic]", card) as HTMLButtonElement | null;
+  if (mic) mic.disabled = v.status === "stopped" && dictatingBar() !== run.mic; // a running session can still be stopped
   if (input) {
     input.disabled = v.status === "stopped";
     input.placeholder = run.streaming || v.status === "working" ? "Stage the next prompt\u2026" : "Prompt this agent\u2026";
@@ -2578,6 +2600,7 @@ async function dismissLane(run: LaneRun): Promise<void> {
   }
   run.follow?.stop();
   run.follow = null;
+  if (dictatingBar() === run.mic) void stopDictation(); // its box is going away
   run.card?.remove();
   run.card = null;
   runs.delete(id);
@@ -2889,8 +2912,8 @@ function openGroupMenu(run: LaneRun, anchor: HTMLElement): void {
 function onClick(ev: Event): void {
   const t = ev.target as HTMLElement;
   if (t.closest("[data-dock-min]")) { minimize(); return; }
-  // P-FLEET-BOARDS.1: Next that needs you, and the board tabs. Orbit, layouts, By repo, the default view and the
-  // classic hub live in the More menu (P-FLEET.HEAD1), which handles its own clicks.
+  // P-FLEET-BOARDS.1: Next that needs you, and the board tabs. Orbit, layouts, By repo and the default view
+  // live in the More menu (P-FLEET.HEAD1), which handles its own clicks.
   if (t.closest("[data-fleet-next]")) { jumpNext(); return; }
   if (t.closest("[data-fleet-boards-toggle]")) { toggleBoardsOpen(); return; }
   const boardTab = t.closest<HTMLElement>("[data-board-tab]");
@@ -3001,6 +3024,7 @@ function onClick(ev: Event): void {
     return;
   }
   if (t.closest("[data-fleet-send]")) { sendPrompt(run); return; }
+  if (t.closest("[data-fleet-mic]")) { void toggleDictation(run.mic); return; } // P-STT.LANE1 (ADR-0754)
   if (t.closest("[data-fleet-cancel]")) { void deps.fleetCancel(run.view.id).catch(() => { /* stream end resolves the state */ }); return; }
   if (t.closest("[data-fleet-allow-session]")) { answer(run, true, "session"); return; }
   if (t.closest("[data-fleet-auto]")) { toggleAuto(run); return; }
@@ -3085,6 +3109,14 @@ function onDockKey(ev: KeyboardEvent): void {
     const run = card ? runs.get(card.dataset.lane ?? "") : null;
     const plus = card ? ($("[data-fleet-plus]", card) as HTMLElement | null) : null;
     if (run?.files && plus && !plus.hidden) pickIntoLane(run, false);
+    return;
+  }
+  // P-STT.LANE1 (ADR-0754): Ctrl+D in a lane's box dictates into THAT box (the window's Ctrl+D is the main composer's).
+  if (isDictateShortcut(ev) && t instanceof HTMLTextAreaElement && t.matches("[data-fleet-input]")) {
+    ev.preventDefault();
+    ev.stopPropagation();
+    const run = runs.get((t.closest(".fleet-card[data-lane]") as HTMLElement | null)?.dataset.lane ?? "");
+    if (run && !t.disabled) void toggleDictation(run.mic);
     return;
   }
   if (ev.key !== "Enter") return;

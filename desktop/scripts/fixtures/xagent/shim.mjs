@@ -5,7 +5,7 @@
 // agent's command name, the way an npm global install does (a `.cmd` shim on Windows, an executable sh script
 // elsewhere), so tests and the demo exercise the same PATH detection and launch path a real install takes.
 // Written at runtime into a temp folder, so no executable bit has to live in git. P-TERM.2 (ADR-0801) puts the fake
-// interactive CLI (fake_cli.mjs) on PATH the same way, as an agent's plain CLI or as `lucid`.
+// interactive CLI (fake_cli.mjs) on PATH the same way, as an agent's plain CLI.
 
 import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";

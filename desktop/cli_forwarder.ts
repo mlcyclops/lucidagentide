@@ -1,7 +1,7 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-// desktop/cli_forwarder.ts - P-TUI.2: `lucid hub` (and the rest of the `lucid` command) from any terminal
+// desktop/cli_forwarder.ts - P-TUI.2: the `lucid` command (lucid herd, lucid kb, ...) from any terminal
 // on a machine that only has the installed app, no source checkout.
 //
 // The real command is bin\lucid.exe, the compiled launcher every desktop dist already ships in
