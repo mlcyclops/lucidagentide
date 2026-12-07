@@ -6908,3 +6908,7 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped (2026-12-04):** `compact` layout/render option and CLI `--compact` (no 720px minimum frame, 32-unit margin); the frame takes in overhanging edge routes and label pills; lucid-sketch skill documents the flag and the single-column phone spec rule (ADR-0740).
 - **stubbed:** none.
 - **next:** lucid-agents.com learn.html ships its sketches with compact phone drawings (add-on ADR-A185).
+## P-ENDPOINT.1: a held lane follows its engine to a new port
+- **shipped (2026-12-07):** the engine writes `lane-holders/engine-endpoint.json` (port, pid; 0600, temp then rename) once bound; held lanes get its path in `LUCID_ENGINE_ENDPOINT` and `engineFetch` re-reads it on every call back, so the commit gate, notes, check-ins and agent-route tools reach an engine that came back on another port, still behind the channel proof (ADR-0789).
+- **stubbed:** none.
+- **next:** run `make demo-P-ENDPOINT.1` on Windows and Linux with the release holder build.

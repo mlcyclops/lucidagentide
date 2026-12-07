@@ -35,13 +35,15 @@
 //
 // Every mode: session/new mints "fake-session-1", "-2", ... per process (a closed-and-reopened master session
 // changes id, as with a real agent), and a prompt containing "[slow Ns]" is answered after N seconds ("[then Ns]":
-// N seconds after its permission ask was answered).
+// N seconds after its permission ask was answered). "[drain]" calls the engine's interject drain the way a lane's
+// extension does and appends "(engine callback: <status or error>)" to the reply (P-ENDPOINT.1).
 //
 // stdout is reserved for ACP JSON-RPC; logs go to stderr.
 
 import { appendFileSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { engineFetch } from "../../omp/engine_channel.ts";
 import { BUILTIN_DEFAULT_SCRIPT, DEFAULT_MODEL, parseScript, permissionAllowed, pickScript, replayScript, type FleetScript } from "./fake_acp_script.ts";
 
 const MODE = process.env.FAKE_ACP_MODE ?? "clean";
@@ -75,6 +77,21 @@ function requestPermission(sessionId: string, toolCall: unknown = { title: "rm -
   pending.set(id, resolve);
   write({ jsonrpc: "2.0", id, method: "session/request_permission", params: { sessionId, toolCall, options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }, { optionId: "deny", name: "Deny", kind: "reject_once" }] } });
   return promise;
+}
+
+/** P-ENDPOINT.1: "[drain]" makes the lane's interject drain call back to the engine exactly as interject_extension
+ *  does (engineFetch, the URL and target the engine handed over), and reports how it went: the HTTP status, or the
+ *  error's name when no engine answered or the answer was unproven. */
+async function engineCallback(): Promise<string> {
+  const base = (process.env.LUCID_INTERJECT_URL ?? "").trim();
+  const target = (process.env.LUCID_INTERJECT_TARGET ?? "").trim();
+  if (!base || !target) return "(engine callback: no engine URL)";
+  try {
+    const res = await engineFetch(`${base}${base.includes("?") ? "&" : "?"}target=${encodeURIComponent(target)}`, { signal: AbortSignal.timeout(5000) });
+    return `(engine callback: ${res.status})`;
+  } catch (e) {
+    return `(engine callback: ${e instanceof Error ? e.name : "error"})`;
+  }
 }
 
 function replyText(mode: string, promptText: string, permissionOutcome: unknown): string {
@@ -259,7 +276,8 @@ async function handle(line: string): Promise<void> {
       write({ jsonrpc: "2.0", method: "session/update", params: { sessionId, update: { sessionUpdate: "usage_update", used: 4200, size: 200_000, cost: { amount: 0.0731 } } } });
     }
     const imgs = countImages(params?.prompt);
-    const echoed = `${replyText(MODE, promptText, outcome)}${imgs ? ` [images: ${imgs}]` : ""}${LOAD_SESSION ? ` [session ${sessionId}]` : ""}`;
+    const callback = promptText.includes("[drain]") ? ` ${await engineCallback()}` : "";
+    const echoed = `${replyText(MODE, promptText, outcome)}${imgs ? ` [images: ${imgs}]` : ""}${LOAD_SESSION ? ` [session ${sessionId}]` : ""}${callback}`;
     write({ jsonrpc: "2.0", method: "session/update", params: { sessionId, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: echoed } } } });
     write({ jsonrpc: "2.0", id, result: { stopReason: "end_turn" } });
     return;
