@@ -2536,7 +2536,11 @@ body.resizing .sidebar,body.resizing .inspector{transition:none}
 .rp-past{display:flex;flex-direction:column;gap:8px;min-width:0;min-height:0;border-left:1px solid var(--line);padding-left:14px}
 /* P-REPORTS.FIT1: the report period picker under the repo list */
 .rp-period{display:flex;align-items:center;gap:10px;margin-top:6px}
-.rp-period .rp-repo-sort{margin-left:0}
+/* #802: one label column for the Reports form; every select starts at the same x. The period row sits inside
+   .rp-repos (1px border + 9px padding), so its label track is 10px narrower to keep the select edge aligned. */
+.rp-gen>.goal-row>.goal-lbl{flex:0 0 136px}
+.rp-period>.goal-lbl{flex:0 0 126px;margin:0}
+.rp-period>.prov-key{flex:1}
 .rp-past-h{display:flex;align-items:center;gap:7px;font-size:12px;color:var(--txt-2)}
 .rp-past-h .gs-sum{margin-left:auto;font-size:11px;color:var(--txt-4)}
 .rp-list{display:flex;flex-direction:column;gap:4px;overflow:auto;flex:1;min-height:0}
