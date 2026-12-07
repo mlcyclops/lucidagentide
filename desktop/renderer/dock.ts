@@ -70,6 +70,19 @@ export function defaultFloat(free: Rect, vp: Viewport, gap: number = 16): Rect {
   return clampFloat({ x: free.x + free.w - gap - w, y: free.y + Math.max(gap, (free.h - h) / 2), w, h }, vp);
 }
 
+/** #781 rework: the unplaced float's rect when its content needs at least `minH` px (header, welcome text and
+ *  one whole suggestion row). Roomy `free` area: exactly `defaultFloat`. Too short: the float grows down to
+ *  `extBottom - 8` (the top of the composer's controls, never past it), 8px under the title bar. Still too
+ *  short: null, and the caller shows the dock docked right for this open. */
+export function placeFloat(free: Rect, extBottom: number, vp: Viewport, minH: number, gap: number = 16): Rect | null {
+  const r = defaultFloat(free, vp, gap);
+  if (r.h >= minH && r.y >= free.y && r.y + r.h <= free.y + free.h) return r;
+  const y = free.y + 8;
+  const room = extBottom - 8 - y;
+  if (room < minH || room < DOCK_LIMITS.floatMinH) return null;
+  return clampFloat({ x: r.x, y, w: r.w, h: Math.min(560, Math.max(minH, DOCK_LIMITS.floatMinH)) }, vp);
+}
+
 /** Sanitized state from anything (stored JSON, partial objects); unknown modes fall back to the default. */
 // Old blobs without `fp` reset to the default once: base persisted the bad default too, so an old fx/fy cannot be told from a drag.
 export function normalizeDockState(raw: unknown, vp: Viewport): DockState {
@@ -190,6 +203,10 @@ export interface DockOptions {
   rightOf?: string;
   /** #781: selector of a bottom region (the composer) a floating dock opens above until it is placed. */
   above?: string;
+  /** #781 rework: selector(s) of the composer controls an unplaced float may grow down to but never cover. */
+  clear?: string;
+  /** #781 rework: the unplaced float is at least tall enough to show `row` (first match) whole inside `scroll`. */
+  fit?: { scroll: string; row: string };
   headerStart?: Node;
   body?: Node;
   pillContent?: Node;
@@ -323,19 +340,40 @@ export function createDock(opts: DockOptions): DockHandle {
     put("--ask-b", r.bottom, state.hb);
   };
 
+  /** #781 rework: px the float needs to show its header, welcome text and the first whole `fit.row`, measured
+   *  from the live content at the float's current width; 0 when nothing is measurable (hidden, row gone). */
+  const fitHeight = (): number => {
+    const sc = opts.fit ? root.querySelector<HTMLElement>(opts.fit.scroll) : null;
+    const row = sc && opts.fit ? sc.querySelector<HTMLElement>(opts.fit.row) : null;
+    const rr = root.getBoundingClientRect();
+    if (!sc || !row || rr.height === 0) return 0;
+    const s = sc.getBoundingClientRect();
+    const pad = Number.parseFloat(getComputedStyle(sc).paddingBottom) || 0;
+    return Math.ceil(row.getBoundingClientRect().bottom + sc.scrollTop - rr.top + (rr.bottom - s.bottom) + pad);
+  };
+
   const apply = (): void => {
     const vp = viewport();
     state = normalizeDockState(state, vp);
+    // Layout mode for this apply: an unplaced float with no room for a whole suggestion row shows docked right,
+    // but state.mode stays "floating" (not persisted as a change), so a roomier window floats it again.
+    let mode: DockMode = state.mode;
+    const st = root.style;
     if (state.mode === "floating" && !state.fp) {
       const ab = opts.above ? document.querySelector<HTMLElement>(opts.above) : null;
       const bottom = ab && ab.offsetParent !== null ? Math.min(vp.h, Math.round(ab.getBoundingClientRect().top)) : vp.h;
+      const clears = opts.clear ? [...document.querySelectorAll<HTMLElement>(opts.clear)].filter((e) => e.offsetParent !== null) : [];
+      const extBottom = clears.length ? Math.min(vp.h, ...clears.map((e) => Math.round(e.getBoundingClientRect().top))) : bottom;
       const top = topOffset();
-      const f = defaultFloat({ x: 0, y: top, w: vp.w - rightInset(), h: bottom - top }, vp);
-      state.fx = f.x; state.fy = f.y; state.fw = f.w; state.fh = f.h;
+      const free = { x: 0, y: top, w: vp.w - rightInset(), h: bottom - top };
+      const d = defaultFloat(free, vp);
+      st.left = `${d.x}px`; st.top = `${d.y}px`; st.width = `${d.w}px`; st.height = `${d.h}px`; st.right = st.bottom = "";
+      root.dataset.mode = "floating"; // measure the content as it lays out floating
+      const f = placeFloat(free, Math.max(bottom, extBottom), vp, fitHeight());
+      if (f) { state.fx = f.x; state.fy = f.y; state.fw = f.w; state.fh = f.h; } else mode = "right";
     }
-    const st = root.style;
     st.left = st.top = st.right = st.bottom = st.width = st.height = "";
-    if (state.mode === "right") {
+    if (mode === "right") {
       st.top = `${topOffset()}px`;
       st.right = `${rightInset()}px`;
       st.bottom = "0px";
@@ -344,7 +382,7 @@ export function createDock(opts: DockOptions): DockHandle {
       edge.setAttribute("aria-valuemin", String(DOCK_LIMITS.rightMin));
       edge.setAttribute("aria-valuemax", String(DOCK_LIMITS.rightMax));
       edge.setAttribute("aria-valuenow", String(state.w));
-    } else if (state.mode === "bottom") {
+    } else if (mode === "bottom") {
       st.left = "0px";
       st.right = "0px";
       st.bottom = "0px";
@@ -359,10 +397,10 @@ export function createDock(opts: DockOptions): DockHandle {
       st.width = `${state.fw}px`;
       st.height = `${state.fh}px`;
     }
-    root.dataset.mode = state.mode;
-    pill.dataset.edge = state.mode === "bottom" ? "bottom" : "right";
-    edge.hidden = state.mode === "floating";
-    for (const hd of handles) hd.hidden = state.mode !== "floating";
+    root.dataset.mode = mode;
+    pill.dataset.edge = mode === "bottom" ? "bottom" : "right";
+    edge.hidden = mode === "floating";
+    for (const hd of handles) hd.hidden = mode !== "floating";
     for (const b of modeBtns) b.setAttribute("aria-pressed", String(b.dataset.mode === state.mode));
     reserve();
   };

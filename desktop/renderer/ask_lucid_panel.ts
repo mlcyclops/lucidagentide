@@ -480,6 +480,8 @@ export function createAskLucid(deps: AskLucidDeps): AskLucidHandle {
     zoomOf: deps.zoomOf,
     rightOf: deps.rightOf, // P-ASKLUCID.SPEED1b: docked right, he flies out left of the inspector rail
     above: ".composer-wrap", // #781: an unplaced float opens above the composer, clear of Send and the tools
+    clear: ".composer-thumbs:not([hidden]), .composer-files:not([hidden]), .composer-row", // #781: may grow to here, never over them
+    fit: { scroll: ".al-log", row: ".al-sug" }, // #781: tall enough for the welcome and one whole suggestion row
     headerStart: head,
     body: panel,
     pillContent: pillIn,
