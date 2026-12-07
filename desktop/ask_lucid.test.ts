@@ -36,6 +36,7 @@ import {
   parseDockState,
   reservedInside,
   reservesSpace,
+  rightReserve,
   resizeFloat,
   serializeDockState,
   snapZone,
@@ -426,6 +427,11 @@ describe("dock geometry (renderer/dock.ts)", () => {
     expect(reservesSpace("floating", true, VP)).toEqual({ right: false, bottom: false });
     expect(reservesSpace("right", false, VP)).toEqual({ right: false, bottom: false });
     expect(reservesSpace("right", true, { w: 800, h: 900 })).toEqual({ right: false, bottom: false }); // overlays a narrow window
+  });
+  test("a right dock beside the inspector reflows the chat column; the inspector stays put (#780)", () => {
+    expect(rightReserve(true, 0, 420)).toEqual({ page: true, column: false, edge: 420, col: 420 });
+    expect(rightReserve(true, 56, 420)).toEqual({ page: false, column: true, edge: 476, col: 420 });
+    expect(rightReserve(false, 56, 420)).toEqual({ page: false, column: false, edge: 0, col: 0 });
   });
 });
 
