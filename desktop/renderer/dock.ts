@@ -342,6 +342,8 @@ export function createDock(opts: DockOptions): DockHandle {
     state = normalizeDockState(state, vp);
     const st = root.style;
     st.left = st.top = st.right = st.bottom = st.width = st.height = "";
+    const bb = bottomOffset();
+    document.documentElement.style.setProperty("--ask-bb", `${bb}px`); // #784: the pill and full views clear the status bar
     if (state.mode === "right") {
       st.top = `${topOffset()}px`;
       st.right = `${rightInset()}px`;
@@ -354,7 +356,7 @@ export function createDock(opts: DockOptions): DockHandle {
     } else if (state.mode === "bottom") {
       st.left = "0px";
       st.right = "0px";
-      st.bottom = `${bottomOffset()}px`;
+      st.bottom = `${bb}px`;
       st.height = `${state.hb}px`;
       edge.setAttribute("aria-orientation", "horizontal");
       edge.setAttribute("aria-valuemin", String(DOCK_LIMITS.bottomMin));

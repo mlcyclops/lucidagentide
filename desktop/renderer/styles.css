@@ -8833,7 +8833,7 @@ html.ask-r #toasts,html.ask-rc #toasts{right:calc(var(--ask-r,0px) + 18px)}
 /* P-ASKPLUS.1: the full-window views (Visualize, Fleet Orbit) give way too, so a docked Ask Lucid never covers
    their header controls (Close, View, the style switch). */
 html.ask-r .viz-view,html.ask-r .orbit-view,html.ask-rc .viz-view,html.ask-rc .orbit-view{right:var(--ask-r-app,0px)}
-html.ask-b .viz-view,html.ask-b .orbit-view{bottom:calc(var(--ask-b-app,0px) + 30px)} /* + the status bar under the dock */
+html.ask-b .viz-view,html.ask-b .orbit-view{bottom:calc(var(--ask-b,0px) + var(--ask-bb,0px))} /* fixed views take viewport px; + the status bar under the dock */
 body.ald-dragging{user-select:none;-webkit-user-select:none}
 body.ald-dragging iframe{pointer-events:none}
 
@@ -8895,8 +8895,8 @@ body.ald-dragging .ald-head{cursor:grabbing}
   background:linear-gradient(180deg,var(--bg-2),var(--bg-1));color:var(--txt);font-size:13px;font-weight:650;box-shadow:var(--shadow-lg),0 0 22px -6px rgb(var(--accent-rgb) / .55);
   transition:border-color var(--t),box-shadow var(--t)}
 .ald-pill:hover{border-color:var(--accent-2);box-shadow:var(--shadow-lg),0 0 28px -4px rgb(var(--accent-rgb) / .7)}
-.ald-pill[data-edge="right"]{right:18px;bottom:22px}
-.ald-pill[data-edge="bottom"]{left:50%;bottom:14px;transform:translateX(-50%)}
+.ald-pill[data-edge="right"]{right:18px;bottom:calc(var(--ask-bb,0px) + 22px)} /* #784: above the status bar */
+.ald-pill[data-edge="bottom"]{left:50%;bottom:calc(var(--ask-bb,0px) + 14px);transform:translateX(-50%)}
 .ald-pill.working{animation:alBreath 1.6s ease-in-out infinite}
 .al-pill-in{display:inline-flex;align-items:center;gap:8px}
 .al-pill-state{font-size:11.5px;font-weight:600;color:var(--accent-2)}
