@@ -17134,7 +17134,16 @@ function openReportsPanel(): void {
     </div>
   </div></div>`);
   document.body.appendChild(ov);
-  const close = () => { if (ttsAudio && !ttsAudio.paused) { ttsAudio.pause(); ttsAudio = null; } ov.remove(); };
+  const close = () => { document.removeEventListener("keydown", onKey); if (ttsAudio && !ttsAudio.paused) { ttsAudio.pause(); ttsAudio = null; } ov.remove(); };
+  // #801: Esc closes the panel; only when it is the topmost goal-scrim (a report viewer on top keeps it).
+  const onKey = (ev: KeyboardEvent) => {
+    if (!ov.isConnected) { document.removeEventListener("keydown", onKey); return; } // rail toggle removed the node
+    if (ev.key !== "Escape" || ev.defaultPrevented) return;
+    const scrims = document.querySelectorAll(".goal-scrim");
+    if (scrims[scrims.length - 1] !== ov) return;
+    ev.preventDefault(); close();
+  };
+  document.addEventListener("keydown", onKey);
   $("#rpClose", ov)?.addEventListener("click", close);
   ov.addEventListener("mousedown", (e) => { if (e.target === ov) close(); });
 
