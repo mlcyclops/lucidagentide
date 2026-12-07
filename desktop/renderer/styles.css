@@ -4687,6 +4687,26 @@ body.preview-open .thread{font-size:.9em}
   padding:3px 7px;font:600 16px/1.2 ui-sans-serif,system-ui,"Segoe UI",sans-serif;outline:none;box-shadow:0 4px 16px -6px rgb(var(--sh-rgb) / .7)}
 .prev-textin::placeholder{color:rgb(var(--tint-rgb) / .4);font-weight:400}
 #prevMarkup.on{border-color:var(--accent-2);color:var(--accent-2);background:color-mix(in srgb,var(--accent-2) 12%,transparent)}
+/* P-PICK.1 (ADR-0786): Pick element. The layer covers the preview body and never takes the pointer, so the page
+   under it gets the hover and the click; only the picked-element card does. Hidden while LUCID captures. */
+#prevPick[aria-pressed="true"]{color:var(--accent);border-color:var(--accent);background:color-mix(in srgb,var(--accent) 12%,transparent)}
+@container (max-width:640px){.preview-panel #prevPick .bl{display:none}} /* the header stays one row (P-PREVIEW.20); the tooltip names it */
+.pick-layer{position:absolute;inset:0;z-index:3;pointer-events:none;overflow:hidden}
+.pick-layer[hidden],.pick-layer [hidden]{display:none}
+body.lucid-capturing .pick-layer{visibility:hidden}
+.pick-box{position:absolute;box-sizing:border-box;border:2px solid var(--accent);border-radius:3px;background:color-mix(in srgb,var(--accent) 14%,transparent)}
+.pick-tag{position:absolute;max-width:min(360px,calc(100% - 8px));padding:2px 7px;border-radius:5px;background:var(--bg-1);color:var(--accent-2);box-shadow:0 0 0 1px var(--accent),0 4px 12px -6px rgb(var(--sh-rgb) / .6);font:600 11px/16px ui-monospace,SFMono-Regular,Consolas,monospace;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pick-hint{position:absolute;left:50%;bottom:10px;transform:translateX(-50%);max-width:calc(100% - 24px);padding:5px 12px;border-radius:999px;background:color-mix(in srgb,var(--accent) 22%,var(--bg-1));color:var(--txt);font-size:12px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;box-shadow:0 4px 14px -6px rgb(var(--sh-rgb) / .5)}
+.pick-card{position:absolute;width:300px;max-width:calc(100% - 16px);box-sizing:border-box;display:flex;flex-direction:column;gap:8px;padding:12px;pointer-events:auto;background:var(--bg-1);border:1px solid var(--line-strong);border-radius:11px;box-shadow:0 16px 40px -14px rgb(var(--sh-rgb) / .7)}
+.pick-card-title{font-size:12.5px;font-weight:600;color:var(--txt);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pick-card-sel{display:block;font:12px/18px ui-monospace,SFMono-Regular,Consolas,monospace;color:var(--accent-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pick-card-shot{display:block;max-width:100%;max-height:120px;object-fit:contain;align-self:flex-start;border-radius:6px}
+.pick-card-muted{font-size:11.5px;line-height:1.45;color:var(--txt-2)}
+.pick-card-note{width:100%;box-sizing:border-box;padding:6px 9px;border:1px solid var(--line);border-radius:7px;background:var(--bg-2);color:var(--txt);font:inherit;font-size:12.5px;outline:none}
+.pick-card-note:focus{border-color:var(--accent)}
+.pick-card-actions{display:flex;justify-content:flex-end;gap:8px}
+.pick-card-actions .btn-mini{flex:none;white-space:nowrap}
+.pick-card-go{color:var(--accent);border-color:color-mix(in srgb,var(--accent) 45%,transparent)}
 /* the markup tools dropdown */
 @keyframes popfade{from{opacity:0;transform:translateY(-4px)}to{opacity:1;transform:none}}
 .markup-pop{position:fixed;z-index:1000;min-width:190px;background:var(--bg-1);border:1px solid var(--line-strong);border-radius:11px;

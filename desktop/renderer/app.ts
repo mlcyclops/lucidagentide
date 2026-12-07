@@ -120,6 +120,7 @@ import { installTitlebarFit } from "./titlebar_fit.ts"; // P-TITLEBAR.1 (ADR-060
 import type { PerCallModelSetting, PerCallModelView } from "../per_call_model.ts"; // P-MODEL.11 (ADR-0602): types only
 import { createAskLucid, type AskActionContext, type AskActionResult, type AskExtrasView, type AskLucidHandle } from "./ask_lucid_panel.ts"; // P-ASKLUCID.1 (ADR-0581): the Ask Lucid fly-out
 import { bindFileDrop, clipboardFiles, createAttachTray, folderDropNote, isAttachShortcut, mountPlusMenu, pickFiles, plusButtonTip, plusMenuItems, sentFilesEl, syncPlusButton, type AttachTray } from "./attach_ui.ts"; // P-ATTACH.1 (ADR-0598): files on the prompt bars
+import { mountPreviewPick, pickButtonHtml } from "./preview_pick_ui.ts"; // P-PICK.1 (ADR-0786): Pick element in the Preview panel
 import type { StagedAttachment } from "../attach_kinds.ts";
 import { collectScreen, surfaceKinds } from "./screen_digest.ts";
 import { captureScreen, pictureEnabled, pictureToggleHtml, setPictureEnabled } from "./screen_shot.ts"; // P-ASKLUCID.7 (ADR-0588): a picture of the screen
@@ -762,6 +763,7 @@ function buildShell(): void {
             <button class="btn-mini" id="prevReload" data-tip="Reload the preview">${icon("refresh", 13)}<span class="bl">Reload</span></button>
             <button class="btn-mini" id="prevDevice" data-tip="Device viewport|Preview at phone or tablet size (portrait / landscape) - for reviewing a PWA or a mobile / responsive layout.">${devSvg("phone-portrait", 14)}<span class="bl">Device</span>${icon("chevron", 10)}</button>
             <button class="btn-mini" id="prevExternal" hidden data-tip="Open in your browser|Pop the file shown here out into your default browser, full size. It runs there as an ordinary local file, outside this sandbox and with normal network access, so use it for pages you trust (your own, or the bundled games). Desktop app only.">${icon("link", 13)}<span class="bl">Browser</span></button>
+            ${pickButtonHtml()}
             <button class="btn-mini" id="prevShot" data-tip="Send a screenshot to chat|Capture the preview (with your markup) and attach it to the composer for the agent to react to. Desktop app only.">${icon("eye", 13)}<span class="bl">Screenshot \u2192 chat</span></button>
             <button class="btn-mini" id="prevMoreBtn" aria-haspopup="menu" aria-expanded="false" aria-controls="prevMore" data-tip="More|Browse, markup, capture, send to phone, games, wheel zoom.">${icon("more", 14)}</button>
             <button class="set-close" id="prevClose" data-tip="Close">${icon("close", 16)}</button>
@@ -19237,6 +19239,18 @@ function wire(): void {
   $("#prevMarkup")?.addEventListener("click", (e) => openMarkupMenu(menuAnchor(e))); // P-PREVIEW.5: markup tools
   $("#prevCapture")?.addEventListener("click", () => void captureCurrentPreview()); // CREATOR-3b: deterministic frame capture
   $("#prevShot")?.addEventListener("click", () => void screenshotPreviewToChat());
+  // P-PICK.1 (ADR-0786): Pick element. Picks land on the main composer's tray (staged, scanned, fenced at send).
+  mountPreviewPick({
+    button: $("#prevPick") as HTMLButtonElement | null,
+    panel: $("#preview") as HTMLElement | null,
+    body: $("#prevBody") as HTMLElement | null,
+    frame: () => laneFrame(),
+    page: () => prevPathByLane[prevLane] ?? "",
+    beforeStart: () => { setDrawTool("off"); setPreviewPan(false); },
+    inspect: runInspectOnFrame,
+    capture: bridge.isElectron ? (rect) => captureWithoutOverlays(rect) : null,
+    attach: async (files, display) => { await composerTray?.add(files, { display }); },
+  });
   $("#prevToPhone")?.addEventListener("click", () => void sendPreviewToPhone()); // P-PREVIEW-PWA.1 (ADR-0237)
   // Knowledge graph: close, lens toggle, forget-fact, export (P9.4)
   $("#kgClose")!.addEventListener("click", () => closeKnowledge());
