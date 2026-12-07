@@ -124,7 +124,7 @@ export async function verifyVizLane(page, base) {
     assert(await page.$(`${PANEL} [data-fleet-out] [data-lane-live]`), "the node panel has no lane transcript pane ([data-fleet-out] with [data-lane-live]): it is not the Fleet lane renderer");
     await topmost(`${PANEL} [data-viz-panel-input]`, "the panel's prompt box");
     await topmost(`${PANEL} [data-viz-panel-send]`, "the panel's send button");
-    await topmost(`${PANEL} [data-viz-panel-img]`, "the panel's Add images button");
+    await topmost(`${PANEL} [data-viz-panel-plus]`, "the panel's Add (+) button");
 
     // 2. a prompt from the panel: live thinking and tool chips stream in
     await page.click(`${PANEL} [data-viz-panel-input]`);

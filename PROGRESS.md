@@ -6918,3 +6918,11 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - shipped: #853 (ADR-0803) the classic terminal hub is removed: `lucid hub` prints a removal note and exits 2; no Fleet/Orbit hub button, no /api/hub/open, no lucid-hub bin, demos, Makefile targets or skill; Herd keeps hub_tui/control/spaces/tmux_verbs/agents_panel/palette.
 - stubbed: nothing; plugins/herd text still says "the classic lucid hub is unchanged" (Herd untouched by owner rule).
 - next: Herd help text follow-up; #851 author decides on its Classic hub tab.
+## P-PROMPTBARS.1: a PDF from any prompt bar is read; the Agent Worlds panel takes files; a prompt-bar fix lands on every bar
+- **shipped (2026-12-07):** PDFs no longer come back Blocked on the composer, lanes and Ask Lucid (pdf.js got a Node Buffer); the Agent Worlds panel's "+" adds files and folders like the lane card; tools/prompt_bars.json lists the bars, AGENTS.md #13 and the PR gate require every prompt-bar PR to name them, and demo_p_promptbars_1.mjs drives each bar's "+" (ADR-0753).
+- **stubbed:** none.
+- **next:** give the Worlds panel's "+" Knowledge and Skills once their pickers open above the Agent Worlds overlay.
+## P-STT.LANE1: the Fleet lane cards, the Agent Worlds panel and Ask Lucid dictate like the main composer
+- **shipped (2026-12-07):** a Dictate button with the live waveform on every lane card, the Agent Worlds panel and Ask Lucid; one shared session module (dictation_mic.ts) behind them and the main composer; Ctrl+D dictates into the focused bar; demo_p_promptbars_1.mjs dictates into every bar with a stub engine and a fake mic (ADR-0754).
+- **stubbed:** none.
+- **next:** let Talk's one-question mic use dictation_mic's waveform so every mic in LUCID looks the same.

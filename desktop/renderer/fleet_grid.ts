@@ -31,6 +31,8 @@ import { popover, setTip, showToast } from "./ui.ts"; // P-FLEET.L18: the per-ca
 import { tipEsc, tipValue } from "./tip_text.ts"; // P-TIP.1 (ADR-0599): premium tooltips, never a native title
 import { adoptStagedIds, bindFileDrop, clipboardFiles, createAttachTray, folderDropNote, isAttachShortcut, missingFilesNote, mountPlusMenu, pickFiles, plusButtonTip, plusMenuItems, sentFileMeta, syncPlusButton, type AttachBridge, type AttachTray, type PlusItem } from "./attach_ui.ts"; // P-ATTACH.1 (ADR-0598): files on the lane bars
 import { MAX_ATTACHMENTS } from "./composer_attachments.ts";
+import { mergeTranscript } from "./dictation.ts";
+import { dictatingBar, isDictateShortcut, micButtonTip, stopDictation, toggleDictation, waveChipHtml, type MicBar } from "./dictation_mic.ts"; // P-STT.LANE1 (ADR-0754): the lane bar's mic
 // P-PUSH.PAR1 (ADR-pending): Push now runs a staged prompt in a new worktree lane (the decision rules are pure, in
 // queue_model); the boards' menus are the shared context menu.
 import { openCtxMenu, type CtxMenuEntry } from "./ctxmenu.ts";
@@ -151,6 +153,9 @@ interface LaneRun extends LaneLog {
   /** P-ATTACH.1 (ADR-0598): files added to THIS lane's bar. Lives with the run, so a card rebuilt on reopen
    *  shows the same chips. Null until the first card is built (or when deps.attach is absent). */
   files: AttachTray | null;
+  /** P-STT.LANE1 (ADR-0754): this lane's Dictate button (dictation_mic), made with the run so a card rebuilt
+   *  mid-session keeps receiving the words. */
+  mic: MicBar;
   /** P-TOKENS.1: this lane's OWN measured context fill / window / cost, folded by token_meter. */
   meter: MeterState;
   /** P-HEALTH.1: the last self-action STREAMED for this lane (the poll's `lastHealth` says the same thing,
@@ -186,14 +191,26 @@ interface LaneRun extends LaneLog {
 }
 
 function newRun(view: LaneView): LaneRun {
-  return {
+  const run: LaneRun = {
     ...newLaneLog(), view,
     collapsed: false, card: null, attached: [], files: null,
+    mic: {
+      button: () => (run.card ? ($("[data-fleet-mic]", run.card) as HTMLElement | null) : null),
+      wave: () => (run.card ? ($("[data-fleet-wave]", run.card) as HTMLElement | null) : null),
+      // The words land in this lane's box for review, as on the main composer; a card that is not on screen keeps none.
+      onText: (text) => {
+        const t = run.card ? ($("[data-fleet-input]", run.card) as HTMLTextAreaElement | null) : null;
+        if (!t) return;
+        t.value = mergeTranscript(t.value, text);
+        autosizeLaneInput(t, 64);
+      },
+    },
     meter: newMeter(Date.now()), follow: null,
     progress: null, progressAt: 0, waiting: null,
     staging: false, stageKey: null, drainAt: 0,
     seeding: false, seedAgain: false, followed: false, followEnded: false,
   };
+  return run;
 }
 
 let deps: FleetGridDeps | null = null;
@@ -1517,7 +1534,11 @@ async function refresh(): Promise<void> {
     maybeDrain(run); // P-FLEET.L3: an idle lane with staged prompts runs the next one, streamed visibly
   }
   for (const [id, run] of [...runs]) {
-    if (!seen.has(id)) { run.follow?.stop(); run.follow = null; run.card?.remove(); runs.delete(id); } // lane fully gone (stopped lanes still list, dimmed)
+    if (!seen.has(id)) { // lane fully gone (stopped lanes still list, dimmed)
+      run.follow?.stop(); run.follow = null;
+      if (dictatingBar() === run.mic) void stopDictation();
+      run.card?.remove(); runs.delete(id);
+    }
   }
   // P-FLEET.L9: a spawned lane APPENDS to the saved order and a vanished one releases its size entry, so
   // the store can neither grow forever nor hold a slot for a lane that is gone.
@@ -1653,9 +1674,12 @@ function buildCard(run: LaneRun): HTMLElement {
       <div class="fleet-attach" data-fleet-attach hidden></div>
       <!-- P-ATTACH.1 (ADR-0598): this lane's file chips, and the "+" menu at the start of its bar. -->
       <div class="att-tray fleet-files" data-fleet-files hidden></div>
+      <!-- P-STT.LANE1 (ADR-0754): the mic's live waveform while this lane's bar is dictating. -->
+      ${waveChipHtml("data-fleet-wave")}
       <div class="fleet-compose">
         <button class="fleet-card-btn fleet-plus" data-fleet-plus type="button" hidden aria-label="Add files and more" data-tip="${esc(plusButtonTip(true))}">${icon("plus", 13)}</button>
         <textarea class="fleet-input" rows="1" data-fleet-input placeholder="Prompt this agent\u2026" spellcheck="false"></textarea>
+        <button class="fleet-card-btn fleet-mic${dictatingBar() === run.mic ? " recording" : ""}" data-fleet-mic type="button" data-tip="${esc(micButtonTip())}">${icon("mic", 13)}</button>
         <button class="fleet-card-btn fleet-send" data-fleet-send aria-label="Send to this agent" data-tip="Send">${icon("send", 13)}</button>
         <button class="btn-mini danger fleet-cancel" data-fleet-cancel hidden>${icon("close", 11)} Cancel</button>
       </div>
@@ -1935,6 +1959,8 @@ function paintFrame(run: LaneRun): void {
     send.classList.toggle("staging", staging);
   }
   const input = $("[data-fleet-input]", card) as HTMLTextAreaElement | null;
+  const mic = $("[data-fleet-mic]", card) as HTMLButtonElement | null;
+  if (mic) mic.disabled = v.status === "stopped" && dictatingBar() !== run.mic; // a running session can still be stopped
   if (input) {
     input.disabled = v.status === "stopped";
     input.placeholder = run.streaming || v.status === "working" ? "Stage the next prompt\u2026" : "Prompt this agent\u2026";
@@ -2533,6 +2559,7 @@ async function dismissLane(run: LaneRun): Promise<void> {
   }
   run.follow?.stop();
   run.follow = null;
+  if (dictatingBar() === run.mic) void stopDictation(); // its box is going away
   run.card?.remove();
   run.card = null;
   runs.delete(id);
@@ -2947,6 +2974,7 @@ function onClick(ev: Event): void {
     return;
   }
   if (t.closest("[data-fleet-send]")) { sendPrompt(run); return; }
+  if (t.closest("[data-fleet-mic]")) { void toggleDictation(run.mic); return; } // P-STT.LANE1 (ADR-0754)
   if (t.closest("[data-fleet-cancel]")) { void deps.fleetCancel(run.view.id).catch(() => { /* stream end resolves the state */ }); return; }
   if (t.closest("[data-fleet-allow-session]")) { answer(run, true, "session"); return; }
   if (t.closest("[data-fleet-auto]")) { toggleAuto(run); return; }
@@ -3029,6 +3057,14 @@ function onDockKey(ev: KeyboardEvent): void {
     const run = card ? runs.get(card.dataset.lane ?? "") : null;
     const plus = card ? ($("[data-fleet-plus]", card) as HTMLElement | null) : null;
     if (run?.files && plus && !plus.hidden) pickIntoLane(run, false);
+    return;
+  }
+  // P-STT.LANE1 (ADR-0754): Ctrl+D in a lane's box dictates into THAT box (the window's Ctrl+D is the main composer's).
+  if (isDictateShortcut(ev) && t instanceof HTMLTextAreaElement && t.matches("[data-fleet-input]")) {
+    ev.preventDefault();
+    ev.stopPropagation();
+    const run = runs.get((t.closest(".fleet-card[data-lane]") as HTMLElement | null)?.dataset.lane ?? "");
+    if (run && !t.disabled) void toggleDictation(run.mic);
     return;
   }
   if (ev.key !== "Enter") return;

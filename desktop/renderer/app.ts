@@ -186,8 +186,8 @@ import { ASKSAGE_FAMILY_ORDER, capabilityTier, familyOf, filterModels, groupByFa
 import { FAVS_KEY, offeredModels, parseFavs, starredOf, toggleFav } from "./model_favorites.ts"; // P-FAV.1 (ADR-0165) + P-REMOTE.11b (ADR-0238)
 import { enclaveProviderSet, isLockdownRoutable, LOCKDOWN_DETAIL, LOCKDOWN_LABEL, lockdownToggleDecision } from "../lockdown_route.ts"; // CUI lockdown: the ONE routing predicate the server clamp also uses
 import { CONFIG_WARM_MAX_TRIES, CONFIG_WARM_POLL_MS, warmStep } from "./config_warm.ts"; // P-IDE.1d: model-picker cold-start warm-poll (per-cycle retry budget)
-import { DICTATION_DEFAULTS, dictationTick, mergeTranscript, newDictation, pushWave, sttFailureMessage, waveClock, waveHeight, type DictationState } from "./dictation.ts"; // P-STT.3/.4: fluid live dictation + visible mic feedback
-import { clipToWav16kMono } from "./audio_clip.ts";
+import { mergeTranscript } from "./dictation.ts"; // P-STT.3: an utterance joins the prompt bar's text
+import { configureDictation, dictatingBar, micButtonTip, stopDictation, toggleDictation, type MicBar } from "./dictation_mic.ts"; // P-STT.LANE1 (ADR-0754): every bar's mic
 import { buildHubSections, configuredProviderCount, credentialedProviderIds, HUB_NON_MODEL_EXCLUDE, providerConfigured, type HubSection } from "./provider_hub.ts"; // P-PROV.2: Provider Hub grouping + gate
 import { LOCAL_MODEL_PRESETS } from "./local_presets.ts"; // P-LOCAL.4: one-click local-model presets in the hub
 import { renderSandboxSection } from "./sandbox_panel.ts"; // P-SANDBOX.5 (ADR-0169)
@@ -599,7 +599,7 @@ function buildShell(): void {
             <!-- P-ATTACH.1 (ADR-0598): add files, photos or a folder, plus Knowledge, Skills and Connectors.
                  Hidden while the managed policy turns attachments off. -->
             <button class="ctool ctool-icon ct-plus" id="ctPlus" type="button" hidden aria-label="Add files and more" data-tip="${esc(plusButtonTip(true))}">${icon("plus", 15)}</button>
-            <button class="ctool ctool-icon" id="ctMic" data-tip="Dictate \u00b7 ${modCombo("D")}|Click (or ${modCombo("D")}) for hands-free dictation - your words land as you pause, and it stops on a longer silence. Click again to stop early. (Settings \u2192 Voice sets the engine.)">${icon("mic", 15)}</button>
+            <button class="ctool ctool-icon" id="ctMic" data-tip="${esc(micButtonTip())}">${icon("mic", 15)}</button>
             <!-- P-STT.4: live mic waveform - scrolling level history (newest at the right) + elapsed clock,
                  shown only while dictation runs so the user SEES the mic hearing them. -->
             <div class="ct-wave" id="ctWave" hidden aria-hidden="true"><canvas id="ctWaveCanvas"></canvas><span class="ct-wave-time" id="ctWaveTime">0:00</span></div>
@@ -5425,7 +5425,7 @@ function setImmersive(on: boolean): void {
 const runnerInputs: MascotInputs = { speaking: false, listening: false, working: false };
 function composerMascotInputs(): MascotInputs {
   runnerInputs.speaking = !!document.querySelector("#ctSpeak:not([hidden])");
-  runnerInputs.listening = !!dictation;
+  runnerInputs.listening = dictatingBar() !== null;
   runnerInputs.working = state.streaming;
   return runnerInputs;
 }
@@ -5951,7 +5951,7 @@ function armVoiceApproval(e: Extract<ChatEvent, { type: "permission" }>, respond
   voiceApproval = { id: e.id, danger: !!e.danger, options: e.options, respond, reprompts: 0 };
   void speakText(approvalPrompt(e));
   // Open the mic for the verdict if conversation isn't already listening (streaming blocks maybeListen).
-  window.setTimeout(() => { if (voiceApproval?.id === e.id && !dictation) void toggleMicRecording(true); }, 800);
+  window.setTimeout(() => { if (voiceApproval?.id === e.id && !dictatingBar()) void toggleMicRecording(true); }, 800);
 }
 /** Route a transcript to a pending approval. True = consumed (never reaches the composer). */
 function consumeApprovalUtterance(text: string): boolean {
@@ -15629,7 +15629,7 @@ async function toggleConversationMode(): Promise<void> {
  *  up listening to the agent's own voice, and never grabs the microphone in plain auto-speak mode. */
 function maybeListen(): void {
   if (!state.voice?.ttsAutoSpeak || !state.voice?.ttsConversation) return;
-  if (state.streaming || speech.busy || dictation) return;
+  if (state.streaming || speech.busy || dictatingBar()) return; // any bar's session holds the one mic
   if (document.hidden) return; // the window isn't in front; don't take the mic behind the user's back
   void toggleMicRecording(true);
 }
@@ -15942,7 +15942,7 @@ function enforceReadAloud(before: { auto: boolean; conv: boolean }): void {
     // ended handler restores the button and frees the clip.
     if (ttsAudio) { ttsAudio.pause(); ttsAudio.dispatchEvent(new Event("ended")); }
   }
-  if (before.conv && !state.voice?.ttsConversation) { stopThinkingCues(); if (dictation) void endDictation(); }
+  if (before.conv && !state.voice?.ttsConversation) { stopThinkingCues(); if (dictatingBar() === mainMic) void stopDictation(); }
 }
 
 /** Every read-aloud surface shows state.voice: the chip, the popover, and the Settings card's checkboxes. */
@@ -16047,225 +16047,28 @@ async function openVoiceDropdown(anchor: HTMLElement): Promise<void> {
 }
 
 // ── P-VOICE.1 (ADR-0115): mic → speech-to-text into the composer ──────────────
-// Click the mic to record, click again to stop. The blob is sent to /api/transcribe (ElevenLabs Scribe
-// or an offline Whisper server, per Settings → Voice) and the transcript is INSERTED into the composer for
-// review before you send — it's ordinary user input, scanned on send like anything typed.
-// P-STT.3: fluid dictation - a live session (continuous VAD -> per-utterance transcribe -> the words land in
-// the composer as you pause) that auto-stops on a longer silence. The timing brain is the tested pure state
-// machine (dictation.ts); this drives the mic. The transcript is ordinary user input, scanned on send.
-interface DictationSession {
-  stream: MediaStream; ctx: AudioContext; analyser: AnalyserNode;
-  rec: MediaRecorder | null; chunks: Blob[]; mime: string;
-  timer: number; state: DictationState; active: boolean;
-  // P-VOICE.3: conversation mode. `pending` counts in-flight transcriptions; `autoSend` is set when the
-  // session ended by SILENCE (not by a click), so the turn is sent once the last utterance has landed.
-  pending: number; autoSend: boolean;
-  data: Float32Array<ArrayBuffer>; // reused VAD frame buffer (explicit ArrayBuffer for getFloatTimeDomainData)
-  // P-STT.4: live waveform + visible-failure state.
-  wave: number[]; waveCount: number; raf: number; startedAt: number; bucketAt: number; bucketPeak: number;
-  failWarned: boolean; // one engine-failure toast per session (reset when the user starts local Whisper)
-}
-let dictation: DictationSession | null = null;
-const DICTATION_TICK_MS = 100;
-const WAVE_BUCKET_MS = 90; // one waveform bar per bucket; ~4s of history across the strip
-function blobToBase64(blob: Blob): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const r = new FileReader();
-    r.onerror = () => reject(new Error("read failed"));
-    r.onload = () => resolve(String(r.result).replace(/^data:[^,]*,/, "")); // strip the data: prefix
-    r.readAsDataURL(blob);
-  });
-}
-/** RMS level (0..~1) of the current mic frame - drives voice-activity detection. */
-function micRms(sess: DictationSession): number {
-  sess.analyser.getFloatTimeDomainData(sess.data);
-  let sum = 0;
-  for (let i = 0; i < sess.data.length; i++) { const v = sess.data[i]!; sum += v * v; }
-  return Math.sqrt(sum / sess.data.length);
-}
-// P-STT.4: the live waveform chip next to the mic - a scrolling level history (newest at the right,
-// seconds sliding left) + an elapsed clock, so the user SEES the mic hearing them while they speak.
-const WAVE_CAP = 64; // ring-buffer bound; wider than any strip at 3px pitch
-let waveColors = { voiced: "#e05a5a", quiet: "#8a93a5", grid: "rgba(255,255,255,.1)" };
-/** Show + size the chip (DPR-crisp), cache theme colors, and start the paint loop. */
-function startWaveChip(sess: DictationSession): void {
-  const chip = $("#ctWave") as HTMLElement | null;
-  const cv = $("#ctWaveCanvas") as HTMLCanvasElement | null;
-  if (!chip || !cv) return;
-  chip.hidden = false;
-  const dpr = window.devicePixelRatio || 1;
-  cv.width = Math.max(1, Math.round(cv.clientWidth * dpr));
-  cv.height = Math.max(1, Math.round(cv.clientHeight * dpr));
-  const cs = getComputedStyle(document.documentElement);
-  waveColors = {
-    voiced: cs.getPropertyValue("--red").trim() || "#e05a5a",
-    quiet: cs.getPropertyValue("--txt-3").trim() || "#8a93a5",
-    grid: cs.getPropertyValue("--line-soft").trim() || "rgba(255,255,255,.1)",
-  };
-  sess.raf = requestAnimationFrame(() => waveFrame(sess));
-}
-/** Per-frame: sample the mic, roll completed buckets into the history ring, repaint, tick the clock. */
-function waveFrame(sess: DictationSession): void {
-  if (!sess.active) return;
-  const now = performance.now();
-  const level = micRms(sess);
-  sess.bucketPeak = Math.max(sess.bucketPeak, level);
-  while (now - sess.bucketAt >= WAVE_BUCKET_MS) {
-    pushWave(sess.wave, sess.bucketPeak, WAVE_CAP);
-    sess.waveCount++; sess.bucketAt += WAVE_BUCKET_MS; sess.bucketPeak = level;
-  }
-  drawWave(sess, now);
-  const t = $("#ctWaveTime");
-  if (t) t.textContent = waveClock(now - sess.startedAt);
-  sess.raf = requestAnimationFrame(() => waveFrame(sess));
-}
-/** Paint the strip: history bars slide left as buckets age; the in-progress bucket grows at the right
- *  edge. Bars at/above the VAD voice threshold use the recording red (so the user sees what counts as
- *  speech); quieter bars are muted. Faint gridlines mark whole seconds. */
-function drawWave(sess: DictationSession, now: number): void {
-  const cv = $("#ctWaveCanvas") as HTMLCanvasElement | null;
-  const g = cv?.getContext("2d");
-  if (!cv || !g) return;
-  const dpr = window.devicePixelRatio || 1;
-  const w = cv.width / dpr, h = cv.height / dpr;
-  g.setTransform(dpr, 0, 0, dpr, 0, 0);
-  g.clearRect(0, 0, w, h);
-  const pitch = 3, bw = 2; // 2px bar + 1px gap
-  const frac = Math.min(1, (now - sess.bucketAt) / WAVE_BUCKET_MS);
-  const bar = (x: number, level: number, absIdx: number) => {
-    if ((absIdx * WAVE_BUCKET_MS) % 1000 < WAVE_BUCKET_MS) { g.fillStyle = waveColors.grid; g.fillRect(x, 0, 1, h); } // whole-second tick
-    const bh = Math.max(2, waveHeight(level) * (h - 2));
-    g.fillStyle = level >= DICTATION_DEFAULTS.voiceLevel ? waveColors.voiced : waveColors.quiet;
-    g.fillRect(x, (h - bh) / 2, bw, bh);
-  };
-  bar(w - bw, sess.bucketPeak, sess.waveCount); // the live bucket, pinned to the right edge
-  for (let j = 0; j < sess.wave.length; j++) {
-    const x = w - bw - (j + frac) * pitch;
-    if (x < -bw) break;
-    bar(x, sess.wave[sess.wave.length - 1 - j]!, sess.waveCount - 1 - j);
-  }
-}
-/** P-STT.4: one visible warning per session when an utterance transcribed to NOTHING because the engine
- *  failed (server down / missing key) - with one-click recovery. Genuine silence stays silent. */
-async function warnSttFailure(sess: DictationSession, r: { text: string; note: string } | null): Promise<void> {
-  const msg = sttFailureMessage(r);
-  if (!msg || sess.failWarned) return;
-  sess.failWarned = true;
-  const [v, ws] = await Promise.all([bridge.voiceSettings().catch(() => null), bridge.whisperStatus().catch(() => null)]);
-  const actions: { label: string; kind?: "ok" | "danger"; run?: () => void }[] = [];
-  if (v?.sttProvider !== "elevenlabs" && ws && !ws.running && ws.capable && ws.binAvailable) {
-    actions.push({ label: "Start local Whisper", kind: "ok", run: () => { void startManagedWhisperFromMic(); } });
-  }
-  actions.push({ label: "Voice settings", run: () => { openSettingsTo("voice"); } });
-  showToast({ tone: "warn", title: "Heard you, but nothing transcribed", desc: msg, actions, timeout: 12000 });
-}
-/** Start the managed offline Whisper from the dictation-failure toast (same flow as the Voice card's
- *  button). Dictation keeps listening; once the server is up the next utterance lands normally. */
-async function startManagedWhisperFromMic(): Promise<void> {
-  showToast({ title: "Starting local Whisper\u2026", desc: "Downloading the model if needed and starting the offline server; dictation keeps listening meanwhile.", timeout: 4000 });
-  const wr = await bridge.whisperStart(undefined).catch(() => null);
-  if (wr?.ok) {
-    if (dictation) dictation.failWarned = false; // re-arm: a later failure should warn again
-    showToast({ tone: "ok", title: "Local Whisper is running", desc: "Speak again - your words will land in the prompt bar.", timeout: 4000 });
-  } else showToast({ tone: "warn", title: "Couldn't start local Whisper", desc: wr?.reason || "See Settings \u2192 Voice.", timeout: 5000 });
-}
-/** Record ONE utterance; on stop, transcribe it and append to the composer, then - if the session is still
- *  live - immediately start the next utterance's recorder so no words are dropped between utterances. */
-function startUtterance(sess: DictationSession): void {
-  sess.chunks = [];
-  sess.rec = new MediaRecorder(sess.stream, sess.mime ? { mimeType: sess.mime } : undefined);
-  sess.rec.ondataavailable = (e) => { if (e.data.size) sess.chunks.push(e.data); };
-  sess.rec.onstop = async () => {
-    const type = sess.rec?.mimeType || "audio/webm";
-    const blob = new Blob(sess.chunks, { type });
-    sess.rec = null;
-    if (sess.active) startUtterance(sess); // keep listening for the next utterance right away
-    if (blob.size < 1400) { maybeSendSpokenTurn(sess); return; } // essentially silence - nothing to transcribe
-    // whisper.cpp / OpenAI-compatible STT decode WAV, not MediaRecorder's WebM/Opus - transcode first, else
-    // the server 400s the raw clip and the mic looks "heard, but nothing transcribed". Fall back to the raw
-    // blob only if decoding fails (keeps the ElevenLabs cloud path, which accepts WebM, working).
-    const wav = (await clipToWav16kMono(blob)) ?? blob;
-    sess.pending++; // P-VOICE.3: conversation mode must not send the turn until this lands
-    const r = await bridge.transcribe(await blobToBase64(wav), wav.type).catch(() => null);
-    sess.pending--;
-    if (r?.text) {
-      // P-AVATAR.5: a pending voice approval eats a matching verdict; anything else is dictation.
-      if (!consumeApprovalUtterance(r.text)) {
-        const ta = $("#input") as HTMLTextAreaElement;
-        ta.value = mergeTranscript(ta.value, r.text); autosize(ta); setSendEnabled();
-      }
-    } else void warnSttFailure(sess, r); // P-STT.4: a dead engine is VISIBLE, not a silent nothing
-    maybeSendSpokenTurn(sess);
-  };
-  sess.rec.start();
-}
-/** P-VOICE.3: the spoken turn is complete - the session ended on SILENCE and every utterance has been
- *  transcribed - so send it, closing the conversation loop. A session the user stopped by CLICKING never
- *  sets `autoSend`: a manual stop means "let me read it first". Consumes the flag so a late second
- *  transcription can't double-send. */
-function maybeSendSpokenTurn(sess: DictationSession): void {
-  if (!sess.autoSend || sess.pending > 0 || sess.active) return; // still listening, or still transcribing
-  sess.autoSend = false;
-  const ta = $("#input") as HTMLTextAreaElement | null;
-  if (!ta?.value.trim() || state.streaming) return; // heard nothing usable, or a turn is already running
-  void send();
-}
-
-/** End the fluid dictation session: stop the ticker + the final recorder (its onstop transcribes the last
- *  utterance), release the mic, and clear the UI. Idempotent. */
-async function endDictation(): Promise<void> {
-  const sess = dictation; if (!sess) return;
-  dictation = null; sess.active = false; // active=false BEFORE stop so onstop won't restart the recorder
-  clearInterval(sess.timer);
-  cancelAnimationFrame(sess.raf); // P-STT.4: stop + hide the waveform chip
-  const chip = $("#ctWave") as HTMLElement | null;
-  if (chip) chip.hidden = true;
-  const tlab = $("#ctWaveTime");
-  if (tlab) tlab.textContent = "0:00";
-  ($("#ctMic") as HTMLElement | null)?.classList.remove("recording");
-  try { if (sess.rec && sess.rec.state === "recording") sess.rec.stop(); } catch { /* already stopped */ }
-  // Ending BETWEEN utterances leaves no recorder to fire onstop, so nothing would ever close the loop.
-  if (!sess.rec) maybeSendSpokenTurn(sess);
-  setTimeout(() => { sess.stream.getTracks().forEach((t) => t.stop()); void sess.ctx.close().catch(() => {}); }, 60);
-}
-/** Toggle fluid dictation: click to start hands-free live dictation (utterances land as you pause; it
- *  auto-stops after a longer silence), click again to stop early. Built on the tested dictation.ts core. */
-async function toggleMicRecording(auto = false): Promise<void> {
-  if (dictation) { void endDictation(); return; } // click during a session = stop
-  const btn = $("#ctMic") as HTMLElement | null;
-  if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined" || typeof AudioContext === "undefined") {
-    showToast({ tone: "warn", title: "No microphone", desc: "This environment can't capture audio.", timeout: 2600 }); return;
-  }
-  let stream: MediaStream;
-  // P-VOICE.3: echo cancellation is explicit, not left to the UA default - in conversation mode the mic is
-  // open while the speakers may still be settling, and without it the agent's own voice feeds back in.
-  try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } }); }
-  catch { showToast({ tone: "warn", title: "Microphone blocked", desc: "Allow microphone access to use voice input.", timeout: 2800 }); return; }
-  const ctx = new AudioContext();
-  try { await ctx.resume(); } catch { /* best-effort under autoplay policy */ }
-  const source = ctx.createMediaStreamSource(stream);
-  const analyser = ctx.createAnalyser();
-  analyser.fftSize = 1024;
-  source.connect(analyser);
-  const mime = MediaRecorder.isTypeSupported("audio/webm") ? "audio/webm" : "";
-  const t0 = performance.now();
-  const sess: DictationSession = { stream, ctx, analyser, data: new Float32Array(new ArrayBuffer(analyser.fftSize * Float32Array.BYTES_PER_ELEMENT)), rec: null, chunks: [], mime, timer: 0, state: newDictation(), active: true, wave: [], waveCount: 0, raf: 0, startedAt: t0, bucketAt: t0, bucketPeak: 0, failWarned: false, pending: 0, autoSend: false };
-  dictation = sess;
-  startUtterance(sess);
-  sess.timer = window.setInterval(() => {
-    if (!dictation || !dictation.active) return;
-    const r = dictationTick(dictation.state, micRms(dictation), DICTATION_TICK_MS, DICTATION_DEFAULTS);
-    dictation.state = r.state;
-    if (r.action === "flush") { try { dictation.rec?.stop(); } catch { /* between utterances */ } } // onstop transcribes + restarts
-    // A longer silence = "I'm done talking". In conversation mode that ENDS THE TURN and sends it (a click
-    // stop deliberately does not, so a manual dictation is still reviewed before sending).
-    else if (r.action === "stop") { dictation.autoSend = !!state.voice?.ttsConversation; void endDictation(); }
-  }, DICTATION_TICK_MS);
-  btn?.classList.add("recording");
-  startWaveChip(sess); // P-STT.4: live waveform + elapsed clock while the session runs
-  // The conversation loop opens the mic every single turn; the waveform chip already says "listening", so a
-  // toast each round would be noise. Only an explicit click explains itself.
-  if (!auto) showToast({ title: "Listening\u2026", desc: "Speak naturally - your words land as you pause. It stops on a longer silence, or click the mic to stop.", timeout: 2800 });
+// P-STT.LANE1 (ADR-0754): the session itself (VAD, per-utterance transcribe, the waveform chip, the failure toast) is
+// dictation_mic.ts, shared by every prompt bar. This is the main composer's bar: its words land in #input for review;
+// in conversation mode (P-VOICE.3) a session that ended on SILENCE sends the turn once its last words have landed. A
+// session the user stopped by CLICKING never sends: a manual stop means "let me read it first".
+const mainMic: MicBar = {
+  button: () => $("#ctMic") as HTMLElement | null,
+  wave: () => $("#ctWave") as HTMLElement | null,
+  onText: (text) => {
+    if (consumeApprovalUtterance(text)) return; // P-AVATAR.5: a pending voice approval eats a matching verdict
+    const ta = $("#input") as HTMLTextAreaElement;
+    ta.value = mergeTranscript(ta.value, text); autosize(ta); setSendEnabled();
+  },
+  onDone: (bySilence) => {
+    if (!bySilence || !state.voice?.ttsConversation) return;
+    const ta = $("#input") as HTMLTextAreaElement | null;
+    if (!ta?.value.trim() || state.streaming) return; // heard nothing usable, or a turn is already running
+    void send();
+  },
+};
+/** Toggle dictation on the main composer (`auto`: the conversation loop opened it, so no "Listening" toast). */
+function toggleMicRecording(auto = false): Promise<void> {
+  return toggleDictation(mainMic, { quiet: auto });
 }
 
 function openGoalForm(): void {
@@ -19871,6 +19674,7 @@ function wire(): void {
     if (seg?.dataset.mode) void applySessionMode(seg.dataset.mode as "cui" | "search");
   });
   $("#ctMic")?.addEventListener("click", () => void toggleMicRecording()); // P-VOICE.1 (ADR-0115)
+  configureDictation({ openVoiceSettings: () => openSettingsTo("voice") }); // P-STT.LANE1: the failure toast's button
   // P-VOICE.2 (ADR-0247): the read-aloud control - the picker, and a one-click stop while a reply is spoken.
   $("#ctVoice")?.addEventListener("click", () => void openVoiceDropdown($("#ctVoice")!));
   $("#ctSpeakStop")?.addEventListener("click", () => speech.stop());
@@ -20092,6 +19896,7 @@ function wire(): void {
     fleetStatus: bridge.fleetStatus, fleetWatch: bridge.fleetWatch, fleetCancel: bridge.fleetCancel, fleetStop: bridge.fleetStop,
     fleetRemove: bridge.fleetRemove, subagents: bridge.subagents, perf: perfWatch, stopMain: stopTurn, mainBusy: () => state.streaming,
     fleetTranscript: bridge.fleetTranscript, fleetPrompt: bridge.fleetPrompt, fleetQueueAdd: bridge.fleetQueueAdd,
+    attach: bridge, // P-ATTACH.1 (ADR-0598): the panel's prompt box stages files like every other prompt bar
     // P-VIZ.LANE1 (ADR-0683): the node panel's staged strip and drain are the grid card's calls; the open (or
     // minimized) Fleet dock drains the queues itself, so the panel only drains while there is none.
     fleetQueuePeek: bridge.fleetQueuePeek, fleetQueueRemove: bridge.fleetQueueRemove, fleetQueueMove: bridge.fleetQueueMove,
