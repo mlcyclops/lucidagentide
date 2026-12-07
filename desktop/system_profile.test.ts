@@ -119,6 +119,12 @@ describe("process listing", () => {
     expect(parseCpuTime("3-00:00:00")).toBe(259200);
     expect(parseCpuTime("abc")).toBeNull();
   });
+  test("unix names never leak argv (secrets in flags, odd bracket names)", () => {
+    const rows = parseUnixProcesses("1024 0:01 /usr/bin/tool --token=sk-SECRET --out=x.app\n1024 0:01 [kworker --pass=1]\n1024 0:01 /usr/bin/x --cfg=/a/Evil.app/y");
+    expect(rows.map((r) => r.name)).toEqual(["tool", "[kworker", "x"]);
+    expect(JSON.stringify(rows)).not.toContain("SECRET");
+    expect(JSON.stringify(rows)).not.toContain("pass");
+  });
   test("aggregateProcs groups by name, sums, sorts by memory and caps", () => {
     const g = aggregateProcs([
       { name: "chrome", memMB: 500, cpuSec: 120 },

@@ -158,7 +158,7 @@ export function parsePsProcesses(jsonText: string): { name: string; memMB: numbe
   } catch { return []; }
 }
 
-/** Parse `ps axo comm,pid,pcpu,rss` (rss in KB). Header line skipped; torn lines contribute nothing. */
+/** Parse `ps -axo rss=,time=,command=` (rss in KB, no header). Non-matching/torn lines contribute nothing. */
 export function parseUnixProcesses(text: string): { name: string; memMB: number; cpuSec: number | null }[] {
   const out: { name: string; memMB: number; cpuSec: number | null }[] = [];
   for (const ln of text.split("\n")) {
@@ -171,12 +171,15 @@ export function parseUnixProcesses(text: string): { name: string; memMB: number;
   return out;
 }
 
-/** Display name from a full ps command line: the OUTERMOST `Foo.app` bundle (so helpers group under
- *  their app, spaces allowed), a bracketed kernel thread as-is, else the executable's basename. */
+/** Display name from a full ps command line, never including arguments (they can carry secrets):
+ *  the OUTERMOST `Foo.app/` bundle directory in the executable path (helpers group under their app,
+ *  spaces allowed), a bare `[kthread]` name, else the executable's basename. */
 export function unixProcName(cmd: string): string {
-  const app = cmd.match(/\/([^/]+?)\.app(?:\/|\s|$)/);
+  const dash = cmd.search(/\s-/);
+  const exePath = dash < 0 ? cmd : cmd.slice(0, dash);
+  const app = exePath.match(/^\/(?:[^/]+?\/)*?([^/]+?)\.app\//);
   if (app) return app[1]!;
-  if (cmd.startsWith("[")) return cmd;
+  if (/^\[[^\]\s]*\]$/.test(cmd)) return cmd;
   const exe = cmd.split(/\s+/)[0]!;
   return exe.slice(exe.lastIndexOf("/") + 1) || exe;
 }
