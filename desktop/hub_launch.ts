@@ -36,7 +36,7 @@ export function hubLaunchPlan(platform: string, lucid: readonly string[], hasLin
   if (platform === "win32") {
     // `start` opens a new console; `cmd /s /k "<line>"` strips exactly the outer quotes and keeps the window
     // open if the hub exits with an error, so the user can read it instead of watching a window vanish.
-    return { cmd: "cmd.exe", args: ["/d", "/c", "start", "\"LUCID hub\"", "cmd.exe", "/s", "/k", `"${line}"`], verbatim: true };
+    return { cmd: "cmd.exe", args: ["/d", "/c", "start", "\"LUCID Cockpit\"", "cmd.exe", "/s", "/k", `"${line}"`], verbatim: true };
   }
   if (platform === "darwin") {
     const script = line.replace(/\\/g, "\\\\").replace(/"/g, "\\\"");
@@ -51,7 +51,7 @@ export async function openHubWindow(repo: string, resources: string): Promise<{ 
   const bundled = resources ? join(resources, "runtimes", process.platform === "win32" ? "bun.exe" : "bun") : "";
   const bun = bundled && existsSync(bundled) ? bundled : "bun";
   const plan = hubLaunchPlan(process.platform, lucidArgv(repo, process.platform, bun, existsSync), existsSync("/usr/bin/x-terminal-emulator"));
-  if (!plan) return { ok: false, reason: "No terminal program was found to open the hub in. Run `lucid hub` in a terminal yourself." };
+  if (!plan) return { ok: false, reason: "No terminal program was found to open Cockpit in. Run `lucid cockpit` in a terminal yourself." };
   const { promise, resolve } = Promise.withResolvers<{ ok: boolean; reason?: string }>();
   try {
     const child = spawn(plan.cmd, plan.args, { detached: true, stdio: "ignore", windowsHide: false, windowsVerbatimArguments: plan.verbatim });

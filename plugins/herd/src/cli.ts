@@ -40,7 +40,7 @@ export const HERD_HELP =
   "lucid herd server start|stop [--name n]  run the server here, or end it (a spawned engine stops with it)\n" +
   "lucid herd server list                   every running instance\n" +
   "lucid herd [--name <name>] <command>     drive the running server, as `lucid hub <command>`:\n" +
-  `  ${HUB_USAGE.replace(/^lucid hub /, "")}\n` +
+  `  ${HUB_USAGE.replace(/^lucid cockpit /, "")}\n` +
   "lucid herd main prompt <text> [--wait]   prompt Main as typed (refused agent_blocked while it waits on you)\n" +
   "  a parked ask (Main's or a lane's) is answered in the IDE, never in Herd: no key or verb answers it\n" +
   "lucid herd session list | open <id> [--as main|lane]   open as Main is refused busy while Main works\n" +

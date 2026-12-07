@@ -2229,3 +2229,6 @@ demo-P-MARKET.AUTH2: ## P-MARKET.AUTH2 (ADR-0684): a store sign-in and its world
 	$(BUN) run harness/scripts/demo_premote2b.ts
 	node --check desktop/scripts/demo_p_market_auth_2.mjs
 	@if { [ -n "$$LUCID_DEMO_CDP_URL" ] || [ -n "$$LUCID_DEMO_BROWSER_URL" ]; } && [ -n "$$LUCID_DEMO_URL" ]; then node desktop/scripts/demo_p_market_auth_2.mjs; else echo "demo-P-MARKET.AUTH2: set LUCID_DEMO_BROWSER_URL (or LUCID_DEMO_CDP_URL) and LUCID_DEMO_URL to run the real-UI proof"; fi
+
+demo-P-COCKPIT.1: ## P-COCKPIT.1 (ADR-0750, #610): the terminal view is `lucid cockpit`; `lucid hub` stays an alias with identical output and the unchanged no_hub code. Display strings and docs only.
+	$(BUN) test $(TEST_IGNORES) harness/launcher/cockpit_cli.test.ts harness/launcher/lucid_acp.test.ts harness/launcher/hub_tmux_verbs.test.ts harness/launcher/hub_control.test.ts harness/launcher/hub_tui.test.ts plugins/herd/test/cli.test.ts harness/adr_numbering.test.ts

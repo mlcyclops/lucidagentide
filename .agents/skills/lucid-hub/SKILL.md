@@ -1,71 +1,73 @@
 ---
 name: lucid-hub
-description: "Control LUCID's terminal hub (`lucid hub`) from a coding agent: check that a hub is running, list and arrange its spaces, tabs, and panes, put decks in panes, spawn and prompt fleet agents, poll their status, and read their output, all through the JSON control CLI. Use this skill whenever the user mentions lucid hub, lucid-hub, the LUCID hub, hub panes, hub spaces, hub tabs, the hub sidebar, agent priority, the spaces panel, the agents panel, fleet lanes or the Fleet deck, tmux-style verbs aimed at LUCID (split-window, send-keys, list-panes, new-window), or asks you to drive, watch, or script LUCID from a terminal or from a herdr pane, even if they never say 'skill'. Also use it for Herd, the optional add-on (`lucid herd`): hub servers, named instances, layouts, agent waits and events, the next lane that needs a person, other machines and Remote Spokes tasks. Read it before running any `lucid hub ...` or `lucid herd ...` command, because bare `lucid hub` and bare `lucid herd` launch an interactive TUI instead of answering, and because the hub has hard rules about approvals and the engine that you must not break."
+description: "Control LUCID Cockpit, the terminal view (`lucid cockpit`; `lucid hub` is its alias) from a coding agent: check that a hub is running, list and arrange its spaces, tabs, and panes, put decks in panes, spawn and prompt fleet agents, poll their status, and read their output, all through the JSON control CLI. Use this skill whenever the user mentions Cockpit, lucid cockpit, lucid hub, lucid-hub, the LUCID hub, hub panes, hub spaces, hub tabs, the hub sidebar, agent priority, the spaces panel, the agents panel, fleet lanes or the Fleet deck, tmux-style verbs aimed at LUCID (split-window, send-keys, list-panes, new-window), or asks you to drive, watch, or script LUCID from a terminal or from a herdr pane, even if they never say 'skill'. Also use it for Herd, the optional add-on (`lucid herd`): hub servers, named instances, layouts, agent waits and events, the next lane that needs a person, other machines and Remote Spokes tasks. Read it before running any `lucid cockpit ...` or `lucid herd ...` command, because bare `lucid cockpit` and bare `lucid herd` launch an interactive TUI instead of answering, and because the hub has hard rules about approvals and the engine that you must not break."
 metadata:
   contract: "v3"
 ---
 
-# LUCID hub
+# LUCID Cockpit
 
-Contract v3: the classic `lucid hub` control CLI (v2) plus the optional Herd add-on (`lucid herd`, last section).
+Cockpit (`lucid cockpit`) is the terminal view that used to be called the hub (ADR-0750). `lucid hub` is a permanent alias: every command below works with either name, and JSON fields, error codes (`no_hub`) and file names (`hub-discovery-<pid>.json`) keep their old spelling.
 
-`lucid hub` is LUCID's terminal UI. It is a client of the LUCID engine, the same loopback, token-gated engine the desktop app talks to. The hub arranges the terminal into **spaces**, each space holds **tabs**, each tab splits into **panes**, and each pane shows one **deck**: overview, security, fleet, sessions, audit, usage, network, kg. A persistent **sidebar** (toggle `b`) holds a spaces panel and an agents panel. **Agents** are fleet lanes run by the engine. Every lane is an omp child with LUCID's security gate loaded in-process, so the gate applies to an agent you start from the CLI exactly as it does to one started from the GUI.
+Contract v3: the Cockpit control CLI, `lucid cockpit` (v2) plus the optional Herd add-on (`lucid herd`, last section).
 
-The control CLI, `lucid hub <command>`, talks to a running hub and prints JSON on stdout. Use it to inspect what the human is looking at, lay out panes, start agents, hand them work, and read what they produced.
+`lucid cockpit` is LUCID's terminal UI. It is a client of the LUCID engine, the same loopback, token-gated engine the desktop app talks to. The hub arranges the terminal into **spaces**, each space holds **tabs**, each tab splits into **panes**, and each pane shows one **deck**: overview, security, fleet, sessions, audit, usage, network, kg. A persistent **sidebar** (toggle `b`) holds a spaces panel and an agents panel. **Agents** are fleet lanes run by the engine. Every lane is an omp child with LUCID's security gate loaded in-process, so the gate applies to an agent you start from the CLI exactly as it does to one started from the GUI.
+
+The control CLI, `lucid cockpit <command>`, talks to a running hub and prints JSON on stdout. Use it to inspect what the human is looking at, lay out panes, start agents, hand them work, and read what they produced.
 
 ## Verify before you control
 
 Before any other hub command, check that a live hub answers:
 
 ```bash
-lucid hub status
+lucid cockpit status
 ```
 
 Exit status 0 with a JSON object that has no `error` field means a verified hub is listening. `{"error":"no_hub"}` with exit status 1 means there is no hub to control: say so and stop.
 
 `status` is the only check that counts. The CLI finds the hub through a `hub-discovery-<pid>.json` file and then proves the hub behind it with a nonce handshake. A file left behind by a crashed hub fails that handshake and is ignored. So a discovery file on disk proves nothing on its own, and you have no reason to open it: it holds a secret token (see the safety rules).
 
-If there is no hub, tell the user and ask whether they want one. Do not launch bare `lucid hub` from your own tool shell. It is a full-screen interactive TUI that needs a real terminal, and when it has to spawn its own engine, that engine lives and dies with that terminal. If you are running inside herdr (`test "${HERDR_ENV:-}" = 1`) and the user says yes, start it in a sibling herdr pane so it gets a real terminal without taking the user's focus:
+If there is no hub, tell the user and ask whether they want one. Do not launch bare `lucid cockpit` from your own tool shell. It is a full-screen interactive TUI that needs a real terminal, and when it has to spawn its own engine, that engine lives and dies with that terminal. If you are running inside herdr (`test "${HERDR_ENV:-}" = 1`) and the user says yes, start it in a sibling herdr pane so it gets a real terminal without taking the user's focus:
 
 ```bash
 herdr pane split --current --direction right --cwd "$PWD" --no-focus
-herdr pane run <returned-herdr-pane-id> "lucid hub"
+herdr pane run <returned-herdr-pane-id> "lucid cockpit"
 ```
 
-Then poll `lucid hub status` a bounded number of times (about ten tries, a second apart) until it answers. Outside herdr, ask the user to run `lucid hub` in a terminal of their own.
+Then poll `lucid cockpit status` a bounded number of times (about ten tries, a second apart) until it answers. Outside herdr, ask the user to run `lucid cockpit` in a terminal of their own.
 
 ## Learn the CLI first
 
 The installed binary is the authority on flags and response fields. This file describes the shared contract; if the two disagree, believe the binary. Start with:
 
 ```bash
-lucid hub --help
-lucid hub status --help
-lucid hub space --help
-lucid hub tab --help
-lucid hub pane --help
-lucid hub agent --help
+lucid cockpit --help
+lucid cockpit status --help
+lucid cockpit space --help
+lucid cockpit tab --help
+lucid cockpit pane --help
+lucid cockpit agent --help
 ```
 
-Do not run bare `lucid hub` to discover anything; it launches the TUI. Do not probe a mutating command by leaving off its arguments either. `split-window`, `new-window`, `new-session`, `tab create` and `space create` are valid with defaults and will change the human's layout.
+Do not run bare `lucid cockpit` to discover anything; it launches the TUI. Do not probe a mutating command by leaving off its arguments either. `split-window`, `new-window`, `new-session`, `tab create` and `space create` are valid with defaults and will change the human's layout.
 
-`lucid hub --skill` prints this file, so you can reload it from any machine where LUCID is installed.
+`lucid cockpit --skill` prints this file, so you can reload it from any machine where LUCID is installed.
 
 ### Command groups
 
 ```text
-lucid hub                 launch the TUI (attach to an engine, or spawn one)
-lucid hub status          is a verified hub running, and what is it attached to
-lucid hub space  list | create | rename | close | focus
-lucid hub tab    list | create | rename | close | focus [-t s1:t2]
-lucid hub pane   list | split | close | focus | zoom | rebind | read
-lucid hub agent  list | spawn | prompt | status | read | cancel | priority
-lucid hub --skill         print this skill
+lucid cockpit                 launch the TUI (attach to an engine, or spawn one)
+lucid cockpit status          is a verified hub running, and what is it attached to
+lucid cockpit space  list | create | rename | close | focus
+lucid cockpit tab    list | create | rename | close | focus [-t s1:t2]
+lucid cockpit pane   list | split | close | focus | zoom | rebind | read
+lucid cockpit agent  list | spawn | prompt | status | read | cancel | priority
+lucid cockpit --skill         print this skill
 ```
 
 ### tmux verbs
 
-The hub also accepts bare tmux verbs as top-level aliases, so `lucid hub list-panes` works. The mapping is: a tmux **session** is a hub space, and a tmux **window** is a hub tab. The window verbs act on tabs in the current space; the session verbs act on spaces. Pane verbs are unchanged.
+The hub also accepts bare tmux verbs as top-level aliases, so `lucid cockpit list-panes` works. The mapping is: a tmux **session** is a hub space, and a tmux **window** is a hub tab. The window verbs act on tabs in the current space; the session verbs act on spaces. Pane verbs are unchanged.
 
 Pane verbs:
 
@@ -114,7 +116,7 @@ IDs are opaque handles. Read them from JSON responses; never predict them from s
 - pane: `s1:p4`, stable for the life of that pane; space-scoped, and every pane belongs to exactly one tab
 - agent: the id the engine's fleet assigns, returned by `agent spawn` and `agent list`
 
-Spaces contain tabs and tabs contain panes, but the levels are not chained into the id: a pane id names its space and its own number, not its tab. To find which tab holds a pane, read the tab's pane list (`lucid hub tab list`, or `lucid hub list-panes`), never guess it from the id.
+Spaces contain tabs and tabs contain panes, but the levels are not chained into the id: a pane id names its space and its own number, not its tab. To find which tab holds a pane, read the tab's pane list (`lucid cockpit tab list`, or `lucid cockpit list-panes`), never guess it from the id.
 
 There is no caller context. Herdr injects the calling pane's ID into your shell; the hub does not, because you are not inside a hub pane. Hub panes hold decks, not shells, so you are always an outside client. A command without `-t` or an explicit id acts on whatever the hub has focused, and that focus belongs to the human. Pass explicit ids every time.
 
@@ -122,7 +124,7 @@ Focus is the human's. `select-pane`, `select-window` (a tab), `switch-client` (a
 
 Herdr ids and hub ids are different namespaces on different servers. `w1:p1` is a herdr terminal pane; `s1:p1` is a hub pane. Never pass one where the other belongs.
 
-Decks are named by id: `overview`, `security`, `fleet`, `sessions`, `audit`, `usage`, `network`, `kg`. `lucid hub pane --help` lists the set the installed build knows. Rebinding a pane changes only what it displays; it never starts or stops anything.
+Decks are named by id: `overview`, `security`, `fleet`, `sessions`, `audit`, `usage`, `network`, `kg`. `lucid cockpit pane --help` lists the set the installed build knows. Rebinding a pane changes only what it displays; it never starts or stops anything.
 
 ## Start and coordinate an agent
 
@@ -131,33 +133,33 @@ The default is one new agent in the user's current repository, with the human's 
 1. Verify the hub:
 
    ```bash
-   lucid hub status
+   lucid cockpit status
    ```
 
 2. See what is already running. If the user named an existing agent, use it. Do not take over a lane someone else started without being asked.
 
    ```bash
-   lucid hub agent list
+   lucid cockpit agent list
    ```
 
-3. Spawn the agent. Run `lucid hub agent spawn --help` for the options (working directory, model, and so on), pass the user's current directory and any model they asked for, and read the new agent id from the response.
+3. Spawn the agent. Run `lucid cockpit agent spawn --help` for the options (working directory, model, and so on), pass the user's current directory and any model they asked for, and read the new agent id from the response.
 
    ```bash
-   lucid hub agent spawn --help
-   lucid hub agent spawn <options from help>
+   lucid cockpit agent spawn --help
+   lucid cockpit agent spawn <options from help>
    ```
 
 4. Give it the work. Write the prompt as a complete task: the agent has none of your conversation.
 
    ```bash
-   lucid hub agent prompt <agent-id> "Add unit tests for closeLeaf in harness/launcher/hub_tui.ts. Run bun test on that file and report the result."
+   lucid cockpit agent prompt <agent-id> "Add unit tests for closeLeaf in harness/launcher/hub_tui.ts. Run bun test on that file and report the result."
    ```
 
 5. Poll its status until it settles. Look at one real response first to confirm the field name, then loop with a bound so a stuck agent cannot hang you:
 
    ```bash
    for i in $(seq 1 120); do
-     s=$(lucid hub agent status <agent-id> | jq -r '.status')
+     s=$(lucid cockpit agent status <agent-id> | jq -r '.status')
      case "$s" in starting|working) sleep 5 ;; *) break ;; esac
    done
    echo "$s"
@@ -166,7 +168,7 @@ The default is one new agent in the user's current repository, with the human's 
 6. Read what it produced:
 
    ```bash
-   lucid hub agent read <agent-id>
+   lucid cockpit agent read <agent-id>
    ```
 
 Lane statuses are a closed set, the same seven the GUI's Fleet shows:
@@ -182,37 +184,37 @@ Lane statuses are a closed set, the same seven the GUI's Fleet shows:
 If the user wants to watch the agent work, split a pane and show the fleet deck in it, then return focus to where the human was:
 
 ```bash
-lucid hub split-window -h -t <their-pane-id>
-lucid hub pane rebind <new-pane-id> fleet
+lucid cockpit split-window -h -t <their-pane-id>
+lucid cockpit pane rebind <new-pane-id> fleet
 ```
 
-Use `lucid hub agent cancel <agent-id>` to stop an agent's current work only when the user asks, or for an agent you started that is clearly off course. A status that has not moved, or a poll that hit its bound, does not prove the prompt was lost. Read the agent's output before sending the prompt again; a duplicate prompt means duplicate work and possibly duplicate edits to the same files.
+Use `lucid cockpit agent cancel <agent-id>` to stop an agent's current work only when the user asks, or for an agent you started that is clearly off course. A status that has not moved, or a poll that hit its bound, does not prove the prompt was lost. Read the agent's output before sending the prompt again; a duplicate prompt means duplicate work and possibly duplicate edits to the same files.
 
-If the hub spawned its own engine (the TUI's status line reads "spawned by hub"), quitting the hub ends that engine and every lane on it. Long agent work is safer on an engine the desktop app started; mention this to the user if they plan to close the hub mid-run.
+If the hub spawned its own engine (the TUI's status line reads "spawned by Cockpit"), quitting the hub ends that engine and every lane on it. Long agent work is safer on an engine the desktop app started; mention this to the user if they plan to close the hub mid-run.
 
 ## Sidebar and priority
 
 Pressing `b` in the TUI toggles a persistent left rail with two panels. The **SPACES** panel lists every space with its tabs indented under it: click an entry to focus it, `r` renames the selected space or tab, `n` creates a space. The **AGENTS** panel lists every fleet lane in one row each: a status glyph, the lane's name, its model, where it sits as space:tab, how long the current turn has run, and its priority badge. Click a lane to select it, Enter attaches the selected lane into the focused pane, `c` cancels its current turn, and a digit key sets its priority on the selected row.
 
-The sidebar is the human's keyboard and mouse; you use the CLI routes for the same moves. `c` is `lucid hub agent cancel <agent-id>` under the same rule as before: only when the user asks, or for an agent you started that is clearly off course. A digit is `lucid hub agent priority <name-or-id> <1-9>`.
+The sidebar is the human's keyboard and mouse; you use the CLI routes for the same moves. `c` is `lucid cockpit agent cancel <agent-id>` under the same rule as before: only when the user asks, or for an agent you started that is clearly off course. A digit is `lucid cockpit agent priority <name-or-id> <1-9>`.
 
 **Priority is display order only.** It is a number 1-9 the user sets per lane, persisted across restarts. The fleet table and the AGENTS panel sort lanes by priority descending, then blocked lanes first, then name. That is all it does: priority never changes when or how the engine schedules a lane, never gives a lane more engine time, and never answers an approval for one. Approvals stay human-only whatever a lane's badge says.
 
 Worked example: two agents in one tab. The user asks for two agents on the flaky tests, side by side in a new tab of their current space, with the one they care about sorting first in the fleet:
 
 ```bash
-lucid hub status                             # verified hub; {"error":"no_hub"} stops you
-lucid hub tab create --help                  # learn the flags, pass the space id
-lucid hub tab create ...                     # read the new tab id from the JSON, say s1:t2
-lucid hub list-panes                         # the new tab starts with one pane; read its id
-lucid hub split-window -h -t <that-pane-id>
-lucid hub pane rebind <new-pane-id> fleet    # the human can watch both lanes from this tab
-lucid hub agent spawn --help                 # learn the flags, pass the repo and model
-lucid hub agent spawn ...                    # twice; read each agent id from the JSON
-lucid hub agent prompt <agent-1> "Fix the flaky closeLeaf test in desktop/collab. Run bun test on that file and report the result."
-lucid hub agent prompt <agent-2> "Audit harness/launcher for unbounded retry loops. Report findings only."
-lucid hub agent priority <agent-1> 1         # sorts first: priority desc, then blocked, then name
-lucid hub agent priority <agent-2> 4
+lucid cockpit status                             # verified hub; {"error":"no_hub"} stops you
+lucid cockpit tab create --help                  # learn the flags, pass the space id
+lucid cockpit tab create ...                     # read the new tab id from the JSON, say s1:t2
+lucid cockpit list-panes                         # the new tab starts with one pane; read its id
+lucid cockpit split-window -h -t <that-pane-id>
+lucid cockpit pane rebind <new-pane-id> fleet    # the human can watch both lanes from this tab
+lucid cockpit agent spawn --help                 # learn the flags, pass the repo and model
+lucid cockpit agent spawn ...                    # twice; read each agent id from the JSON
+lucid cockpit agent prompt <agent-1> "Fix the flaky closeLeaf test in desktop/collab. Run bun test on that file and report the result."
+lucid cockpit agent prompt <agent-2> "Audit harness/launcher for unbounded retry loops. Report findings only."
+lucid cockpit agent priority <agent-1> 1         # sorts first: priority desc, then blocked, then name
+lucid cockpit agent priority <agent-2> 4
 ```
 
 The AGENTS panel now shows both lanes with their glyphs, models, `s1:t2` location, elapsed time, and priority badges, and the fleet table lists `agent-1` above `agent-2`. If the tab create or a split moved focus, put it back on the pane the human had.
@@ -221,9 +223,9 @@ The AGENTS panel now shows both lanes with their glyphs, models, `s1:t2` locatio
 
 Pick the surface that matches the question:
 
-- `lucid hub agent read <agent-id>`: an agent's transcript and replies. Use this for anything an agent said or did.
-- `lucid hub pane read <pane-id>`: the text a deck is showing the human right now, such as the security block list or the fleet table. Use it to answer "what am I looking at".
-- `lucid hub list-panes`, `lucid hub list-windows` and `lucid hub list-sessions`: layout only, no content (panes, tabs, spaces in that order).
+- `lucid cockpit agent read <agent-id>`: an agent's transcript and replies. Use this for anything an agent said or did.
+- `lucid cockpit pane read <pane-id>`: the text a deck is showing the human right now, such as the security block list or the fleet table. Use it to answer "what am I looking at".
+- `lucid cockpit list-panes`, `lucid cockpit list-windows` and `lucid cockpit list-sessions`: layout only, no content (panes, tabs, spaces in that order).
 
 If a long reply does not come back whole, ask the agent to write it as Markdown to a file in the repository or a temp directory and reply only with the path, then read that file. Use this as a fallback; do not ask for file output in the first prompt.
 
@@ -252,14 +254,14 @@ The same goes for the fail-closed gate. When the scanner is down or a scan resul
 
 Herdr and the hub stack cleanly: herdr owns terminal layout and the hub owns LUCID. A common setup is the hub TUI in one herdr pane and you in another.
 
-- Control LUCID with `lucid hub ...` from your own pane. Herdr sees the hub's pane as an ordinary terminal; it will not recognize the hub as an agent.
+- Control LUCID with `lucid cockpit ...` from your own pane. Herdr sees the hub's pane as an ordinary terminal; it will not recognize the hub as an agent.
 - Use herdr commands only for herdr layout, such as starting the hub in a new pane as shown above. Do not use `herdr pane run` or `herdr pane send-keys` to type into the hub TUI. That reaches the human's keyboard surface, including the approval keys, and bypasses the control plane's refusals.
 - Keep the two id spaces apart: herdr `w1:p1`, hub `s1:p1`.
 - The herdr skill's own rules still apply to the herdr side: `--no-focus`, explicit pane ids, and no closing panes you did not create.
 
 ## Herd (optional add-on)
 
-Herd is a free, optional add-on (in the IDE: Plugins, Free, Herd) that turns the hub into a Herdr-style server: the hub keeps running when its terminal closes, several terminals attach to one hub, and named instances keep separate layouts. It is never installed for the user. Without it, `lucid herd` prints that it is not installed and exits 2; say so and use the classic `lucid hub` above, which is unchanged either way. Everything above applies to Herd too, with `lucid herd` in place of `lucid hub`. A failed `lucid herd` command prints its JSON error on stderr and exits 1.
+Herd is a free, optional add-on (in the IDE: Plugins, Free, Herd) that turns the hub into a Herdr-style server: the hub keeps running when its terminal closes, several terminals attach to one hub, and named instances keep separate layouts. It is never installed for the user. Without it, `lucid herd` prints that it is not installed and exits 2; say so and use the classic `lucid cockpit` above, which is unchanged either way. Everything above applies to Herd too, with `lucid herd` in place of `lucid cockpit`. A failed `lucid herd` command prints its JSON error on stderr and exits 1.
 
 ```text
 lucid herd server list                         every running instance (start here: no instance, no control)

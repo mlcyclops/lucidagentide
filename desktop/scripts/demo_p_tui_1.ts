@@ -58,7 +58,7 @@ try {
   const frame = hub.render(100).join("\n");
   assert(frame.includes("Overview"), "the single pane is titled Overview");
   assert(frame.includes(`:${enginePort}`), `the deck names the real port :${enginePort}`);
-  assert(frame.includes("lucid hub"), "the status line names the client and its engine");
+  assert(frame.includes("lucid cockpit"), "the status line names the client and its engine");
 
   console.log("\n[3] split and rebind: two capability views side by side");
   hub.handleInput("|");

@@ -49,7 +49,7 @@ export type HubOp =
   | { op: "agent.priority"; lane: string; n: number };
 
 export const HUB_USAGE =
-  "lucid hub [status | space list|create|rename|close|focus | tab list|create|rename|close|focus | " +
+  "lucid cockpit [status | space list|create|rename|close|focus | tab list|create|rename|close|focus | " +
   "pane list|split|close|focus|zoom|rebind|swap|resize|read|send | agent list|spawn|prompt|status|read|cancel|priority | " +
   "split-window|select-pane|kill-pane|swap-pane|resize-pane|list-panes|send-keys | " +
   "new-window|kill-window|rename-window|select-window|list-windows (tabs) | " +

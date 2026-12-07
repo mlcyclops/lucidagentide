@@ -15,5 +15,5 @@ import { runHubCli } from "./hub_tui.ts";
 if (import.meta.main) {
   runHubCli(process.env)
     .then((code) => process.exit(code))
-    .catch((e) => { process.stderr.write(`[lucid hub] fatal: ${String(e)}\n`); process.exit(1); });
+    .catch((e) => { process.stderr.write(`[lucid cockpit] fatal: ${String(e)}\n`); process.exit(1); });
 }

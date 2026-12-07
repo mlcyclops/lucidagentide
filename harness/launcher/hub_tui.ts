@@ -1684,14 +1684,14 @@ export class HubComponent implements Component {
       ["  ?", "this help · any key closes it"],
       ...(this.#detach
         ? [["  q / Q", "detach: hub, engine and lanes keep running"], ["  lucid herd", "reattaches · `server stop` ends the hub"]] as [string, string][]
-        : [["  q", "quit (a hub-spawned engine exits too)"]] as [string, string][]),
+        : [["  q", "quit (an engine Cockpit spawned exits too)"]] as [string, string][]),
     ];
     const boxW = Math.min(64, w - 4);
     const lines = entries.map(([k, v]) =>
       v === "" ? ACCENT_2.bold(` ${k}`) : `  ${CYAN(k.padEnd(18))}${TXT(truncateToWidth(v, boxW - 24))}`,
     );
     const inner = fitBlock([""].concat(lines.map((l) => l), [""]), boxW - 2, Math.min(lines.length + 2, h - 2));
-    const top = ACCENT("╭─") + ACCENT_2.bold(" ◆ LUCID HUB · keys ") + ACCENT("─".repeat(Math.max(0, boxW - 23)) + "╮");
+    const top = ACCENT("╭─") + ACCENT_2.bold(" ◆ LUCID COCKPIT · keys ") + ACCENT("─".repeat(Math.max(0, boxW - 27)) + "╮");
     const box = [top, ...inner.map((l) => ACCENT("│") + l + ACCENT("│")), ACCENT("╰" + "─".repeat(boxW - 2) + "╯")];
     const padTop = Math.max(0, Math.floor((h - box.length) / 2));
     const padLeft = " ".repeat(Math.max(0, Math.floor((w - boxW) / 2)));
@@ -1898,8 +1898,8 @@ export class HubComponent implements Component {
     // edge belongs to the alert alone. A bare ":5319" floating after a field of padding reads as
     // debris (operator report 2026-09-28), so the port never appears without its label.
     const brand =
-      ACCENT.bold(" ◆ LUCID ") + TXT("HUB") +
-      TXT_3(`  ·  engine 127.0.0.1:${this.#engine.port} · v${this.#engine.version}${this.#spawned ? " · spawned by hub" : ""}`);
+      ACCENT.bold(" ◆ LUCID ") + TXT("COCKPIT") +
+      TXT_3(`  ·  engine 127.0.0.1:${this.#engine.port} · v${this.#engine.version}${this.#spawned ? " · spawned by Cockpit" : ""}`);
     const right = q > 0 ? RED.bold(`⛨ ${q} blocked `) : "";
     // The active space and its tabs, tmux-status style: the tab on screen bracketed in the focus color.
     const cur = this.#spaces.current;
@@ -1968,7 +1968,7 @@ export class HubComponent implements Component {
     // ADR-0541: a Herd server names its instance and how many terminals are on it right now.
     const rightPlain = this.#server
       ? `${this.#engine.flavor} engine · herd ${this.#server.name} · ${this.#server.clients()} attached `
-      : `${this.#engine.flavor} engine · lucid hub `;
+      : `${this.#engine.flavor} engine · lucid cockpit `;
     // P-HERD.6 (Herd only): while the host's composer, picker or choice holds the keys, it speaks here.
     // ADR-0559 (Herd only): a host-owned agent pane's composer and keys speak here the same way.
     const hostLane = this.#focusedHostLane();
@@ -2037,7 +2037,7 @@ export async function attachOrSpawnEngine(env: Readonly<Record<string, string | 
 export async function runHubCli(env: Readonly<Record<string, string | undefined>> = process.env, opts: { headless?: boolean } = {}): Promise<number> {
   const attached = await attachOrSpawnEngine(env);
   if (!attached) {
-    process.stderr.write("[lucid hub] no engine: none running, and spawning one failed (port busy or missing deps). Try `bun desktop/dev.ts` to see why.\n");
+    process.stderr.write("[lucid cockpit] no engine: none running, and spawning one failed (port busy or missing deps). Try `bun desktop/dev.ts` to see why.\n");
     return 1;
   }
   const dir = discoveryDir(env);

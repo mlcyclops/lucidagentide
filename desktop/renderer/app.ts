@@ -2441,8 +2441,8 @@ function renderStartupFailed(container: HTMLElement, reason?: string): void {
  *  app; only a refusal needs words here, with the engine's own reason. */
 async function openTerminalHub(): Promise<void> {
   const r = await bridge.hubOpen().catch(() => null);
-  if (r?.ok) showToast({ title: "Terminal hub opened", desc: "It is attached to this app: the Fleet deck shows these same agents. Next time you can also type lucid hub in any terminal.", timeout: 4200 });
-  else showToast({ tone: "warn", title: "Terminal hub not opened", desc: r?.reason ?? "The engine did not answer.", timeout: 8000 });
+  if (r?.ok) showToast({ title: "Cockpit opened", desc: "It is attached to this app: the Fleet deck shows these same agents. Next time you can also type lucid cockpit in any terminal.", timeout: 4200 });
+  else showToast({ tone: "warn", title: "Cockpit not opened", desc: r?.reason ?? "The engine did not answer.", timeout: 8000 });
 }
 
 /** P-HEALTH.1/.3: the harness acted on this session by itself. The phase line shows the self-heal while it
