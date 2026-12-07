@@ -7,8 +7,8 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-/// The activities of the table in 4.1.
-pub const ACTIVITIES: [&str; 6] = ["search", "catch_up", "notes", "summary", "brief", "assist"];
+/// The activities of the table in 4.1 (shared with the AI map's MCP rules).
+pub use lucid_meet_core::ai_mcp::ACTIVITIES;
 
 /// `max_output` of an activity (4.1), None for an unknown activity.
 pub fn max_output(activity: &str) -> Option<u64> {

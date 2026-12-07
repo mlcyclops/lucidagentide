@@ -38,6 +38,10 @@
 //   lucid-relay console serve ... [--fleet-serve-dev]   a `dev-license` build hands out its own program too (AC-2b-D
 //               4.2; default off).
 
+// The Lucid Meet rules shared with the Rust Meeting Hub live in native/lucid-meet-core; imported here under their own
+// names, so `crate::codec::...` and the other paths keep resolving.
+use lucid_meet_core::{ai_mcp, codec, der, meet_json, meet_org_policy, meet_x509};
+
 mod a2a_card;
 mod ai_gateway;
 mod ai_gateway_admit;
@@ -53,7 +57,6 @@ mod ai_gateway_policy;
 mod ai_gateway_seal;
 mod ai_gateway_suite;
 mod ai_gateway_tools;
-mod ai_mcp;
 mod ai_sealed_relay;
 mod api_audit;
 mod api_catalog;
@@ -101,7 +104,6 @@ mod ce_device_log;
 mod ce_device_vectors;
 #[cfg(test)]
 mod meet_ownnet_vectors;
-mod codec;
 mod collab;
 mod collab_auth;
 mod collab_presence;
@@ -159,7 +161,6 @@ mod console_spokes;
 mod console_webauthn;
 mod console_wizard;
 mod license_reminders;
-mod der;
 mod deploy_scripts;
 mod fleet_agent;
 mod fleet_ca;
@@ -194,7 +195,6 @@ mod meet_console_port;
 mod meet_guest_port;
 mod meet_web_port;
 mod meet_hub;
-mod meet_json;
 mod meet_license;
 mod meet_merge;
 mod meet_ops;
@@ -202,7 +202,6 @@ mod meet_ownnet;
 mod meet_seats;
 mod meet_support;
 mod meet_time;
-mod meet_org_policy;
 mod meet_relays;
 mod meet_witness;
 mod meet_mesh;
@@ -212,7 +211,6 @@ mod meet_mesh_log;
 mod meet_relay_count;
 mod meet_routes;
 mod meet_tls;
-mod meet_x509;
 mod otlp_proto;
 mod presence;
 mod prompt_fence;

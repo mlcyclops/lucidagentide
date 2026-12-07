@@ -13,10 +13,10 @@ name: Meet relay conformance
 on:
   push:
     branches: [master]
-    paths: ["native/lucid-relay/**", ".github/workflows/meet-relay-conformance.yml"]
+    paths: ["native/lucid-relay/**", "native/lucid-meet-core/**", ".github/workflows/meet-relay-conformance.yml"]
   pull_request:
     branches: [master]
-    paths: ["native/lucid-relay/**", ".github/workflows/meet-relay-conformance.yml"]
+    paths: ["native/lucid-relay/**", "native/lucid-meet-core/**", ".github/workflows/meet-relay-conformance.yml"]
   workflow_dispatch:
     inputs:
       meet_ref:

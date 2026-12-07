@@ -18,7 +18,7 @@ default = []
 # The AWS-LC FIPS module for every primitive the relay uses: TLS (listener and outbound client), ECDSA P-256 and
 # Ed25519 verification, SHA-256, the gate's RS256 check and the random bytes (needs CMake and Go at build time, see
 # aws-lc-rs). A fips build refuses to start unless AWS-LC reports FIPS mode.
-fips = ["rustls/fips", "aws-lc-rs/fips"]
+fips = ["rustls/fips", "aws-lc-rs/fips", "lucid-meet-core/fips"]
 # AC-1 2.4 "Development licenses" (R4-H1): accept licenses signed by a development key (LUCID_LICENSE_DEV=1 and
 # LUCID_LICENSE_DEV_PUB, read only in this build), logging "This build accepts development licenses. Not for
 # production." at every start. Never enabled by release CI; with the release profile or `fips` it does not compile.
@@ -67,6 +67,8 @@ indexmap = "2"
 # The Meet listener: raise the open-file soft limit to the hard limit at start (one descriptor per long-poll; systemd's
 # default soft limit of 1024 capped a relay near 500 to 1000 people) and listen with a 4096 backlog (socket2).
 libc = "0.2"
+# The Lucid Meet rules shared with the Rust Meeting Hub (org policy, X.509, canonical JSON, encoding, MCP map rules).
+lucid-meet-core = { path = "../lucid-meet-core" }
 parking_lot = "0.13"
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12", "logging"] }
 rustls-pemfile = "2"
@@ -80,6 +82,8 @@ unicode-normalization = "0.1"
 webpki-roots = "1"
 
 [dev-dependencies]
+# The core crate's test fixtures (p256 key conversion, MCP test maps, policy_hash).
+lucid-meet-core = { path = "../lucid-meet-core", features = ["test-support"] }
 # Tests sign certificates, tokens and passkey answers with fixed P-256 keys; the relay itself only verifies, on AWS-LC.
 p256 = { version = "0.14", features = ["ecdsa"] }
 

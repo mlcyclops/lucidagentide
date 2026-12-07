@@ -344,7 +344,7 @@ pub fn signed_bytes(policy: &Obj) -> Vec<u8> {
 }
 
 /// Hex SHA-256 of the signed bytes (`verify` computes it from the bytes it already holds).
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub fn policy_hash(policy: &Obj) -> String {
     sha256_hex(&signed_bytes(policy))
 }
@@ -1661,7 +1661,7 @@ pub fn check_merge_result(result: &Value) -> Result<(), String> {
             ic_email(&o["principal"])
                 && ic_text(&o["sub"], SUB_MAX)
                 && o["state"].as_str().is_some_and(|s| RESULT_STATES.contains(&s))
-                && o["words"].as_str().is_some_and(|w| w.chars().count() <= crate::meet::REASON_MAX)
+                && o["words"].as_str().is_some_and(|w| w.chars().count() <= crate::meet_common::REASON_MAX)
         });
         if !fine {
             return Err(RESULT_SHAPE.into());
@@ -2380,7 +2380,7 @@ pub fn local_mcp_gate(policy: Option<&Value>, minimums: &Obj) -> Result<(), Stri
 
 fn version_ready(clients: &[(&str, &str)], minimums: &Obj) -> bool {
     clients.iter().all(|(app, least)| {
-        minimums.get(*app).map(|v| crate::meet::version_key(&pj::py_str(v)) >= crate::meet::version_key(least)).unwrap_or(false)
+        minimums.get(*app).map(|v| crate::meet_common::version_key(&pj::py_str(v)) >= crate::meet_common::version_key(least)).unwrap_or(false)
     })
 }
 
@@ -3049,7 +3049,7 @@ pub fn check_storage(storage: &Value) -> Result<(), PolicyError> {
 /// both the Hub and the iPhone (older apps refuse the whole policy for its unknown top key).
 pub fn storage_gate(policy: Option<&Value>, minimums: &Obj) -> Result<(), String> {
     let wants = policy.and_then(Value::as_object).is_some_and(|p| p.contains_key("storage"));
-    let ready = STORAGE_CLIENTS.iter().all(|(app, least)| minimums.get(*app).map(|v| crate::meet::version_key(&pj::py_str(v)) >= crate::meet::version_key(least)).unwrap_or(false));
+    let ready = STORAGE_CLIENTS.iter().all(|(app, least)| minimums.get(*app).map(|v| crate::meet_common::version_key(&pj::py_str(v)) >= crate::meet_common::version_key(least)).unwrap_or(false));
     if wants && !ready {
         return Err(STORAGE_TOO_SOON.into());
     }
@@ -3599,7 +3599,7 @@ const CLIENT_GATES: [(&str, &[(&str, &str)], &str); 9] = [
 pub fn client_gate(policy: Option<&Value>, minimums: &Obj) -> Result<(), String> {
     let Some(p) = policy.and_then(Value::as_object) else { return Ok(()) };
     for (key, clients, needs) in CLIENT_GATES {
-        let ready = clients.iter().all(|(app, least)| minimums.get(*app).map(|v| crate::meet::version_key(&pj::py_str(v)) >= crate::meet::version_key(least)).unwrap_or(false));
+        let ready = clients.iter().all(|(app, least)| minimums.get(*app).map(|v| crate::meet_common::version_key(&pj::py_str(v)) >= crate::meet_common::version_key(least)).unwrap_or(false));
         if p.contains_key(key) && !ready {
             return Err(needs.into());
         }
@@ -4091,7 +4091,7 @@ pub struct Verified {
     pub signer: String,
 }
 
-pub(crate) fn check_intermediate(
+pub fn check_intermediate(
     inter: &Cert,
     root: &Cert,
     terms: &SignerTerms,
@@ -4632,11 +4632,11 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    const VECTORS: &str = include_str!("../tests/org_policy_v1.json");
+    const VECTORS: &str = include_str!("../../lucid-relay/tests/org_policy_v1.json");
     // ID-1 shared vectors (copied byte for byte from the Meeting Hub's tests/vectors/)
-    const IDENTITY_RULES: &str = include_str!("../tests/identity_rules_v2.json");
-    const METHOD_MATCH: &str = include_str!("../tests/method_match_v1.json");
-    const LOWERING: &str = include_str!("../tests/identity_lowering_v1.json");
+    const IDENTITY_RULES: &str = include_str!("../../lucid-relay/tests/identity_rules_v2.json");
+    const METHOD_MATCH: &str = include_str!("../../lucid-relay/tests/method_match_v1.json");
+    const LOWERING: &str = include_str!("../../lucid-relay/tests/identity_lowering_v1.json");
 
     const ORG: &str = "acme";
 
@@ -4700,9 +4700,9 @@ mod tests {
     }
 
     // IC-1 shared vectors (copied byte for byte from the Meeting Hub's tests/vectors/)
-    const CUTOVER: &str = include_str!("../tests/identity_cutover_v1.json");
-    const DIRECTORY: &str = include_str!("../tests/merge_directory_v1.json");
-    const MERGE_HOLD: &str = include_str!("../tests/merge_hold_v1.json");
+    const CUTOVER: &str = include_str!("../../lucid-relay/tests/identity_cutover_v1.json");
+    const DIRECTORY: &str = include_str!("../../lucid-relay/tests/merge_directory_v1.json");
+    const MERGE_HOLD: &str = include_str!("../../lucid-relay/tests/merge_hold_v1.json");
 
     fn rust_case(case: &Value) -> bool {
         case.get("rust").and_then(Value::as_bool) != Some(false)
@@ -5294,7 +5294,7 @@ mod tests {
 
     // ---- AI-1: tests/vectors/ai_policy_v1.json of Meeting Hub (copied here as tests/ai_policy_v1.json) ----
 
-    const AI_VECTORS: &str = include_str!("../tests/ai_policy_v1.json");
+    const AI_VECTORS: &str = include_str!("../../lucid-relay/tests/ai_policy_v1.json");
 
     fn verdict<T, E: std::fmt::Display>(r: Result<T, E>) -> String {
         r.err().map(|e| e.to_string()).unwrap_or_else(|| "ok".into())
@@ -5608,7 +5608,7 @@ mod tests {
 
     // ---- SD-1b: tests/vectors/org_storage_v1.json of the add-on (copied here as tests/org_storage_v1.json) ----
 
-    const STORAGE_VECTORS: &str = include_str!("../tests/org_storage_v1.json");
+    const STORAGE_VECTORS: &str = include_str!("../../lucid-relay/tests/org_storage_v1.json");
 
     fn storage_doc() -> Doc {
         let doc: Value = serde_json::from_str(STORAGE_VECTORS).unwrap();
@@ -5736,27 +5736,14 @@ mod tests {
         }
     }
 
-    /// DOD-1 6: a government P-384 root signs its signer policy with SHA-384, and the relay verifies it.
-    #[test]
-    fn a_p384_root_signs_a_version_4_policy() {
-        use crate::fleet_x509::{meet_test_ca_with, Curve, Key, DAY_MS};
-        let t = 1_800_000_000_000;
-        let root_key = Key::generate(Curve::P384).unwrap();
-        let root = Cert::from_der(&meet_test_ca_with(&root_key, "Lucid Meet CA", Some(1), t - DAY_MS, t + 400 * DAY_MS, &[])).unwrap();
-        let mut policy = json!({"v": 4, "government": true, "intermediate_serial": "1a"}).as_object().unwrap().clone();
-        let sig = root_key.sign(signer_policy_body(&policy).as_bytes()).unwrap();
-        policy.insert("policy_sig".into(), json!(pj::b64(&sig)));
-        assert!(verify_signer_policy(&root, &policy));
-        assert!(signer_policy_government(&Value::Object(policy.clone())));
-        policy.insert("government".into(), json!(false));
-        assert!(!verify_signer_policy(&root, &policy));
-    }
+    // DOD-1 6, a P-384 root signing a version 4 policy, needs the relay's test CA: native/lucid-relay/src/fleet_x509.rs,
+    // module meet_core_tests.
 
     /// The shared DOD-1 signer policy vectors (`tests/dod_profile_v1.json`, copied byte for byte from the Meeting
     /// Hub's tests/vectors/): the root's signature (hash by its curve), the shape words and `government`.
     #[test]
     fn the_dod_signer_policy_vectors() {
-        let path = format!("{}/tests/dod_profile_v1.json", env!("CARGO_MANIFEST_DIR"));
+        let path = format!("{}/../lucid-relay/tests/dod_profile_v1.json", env!("CARGO_MANIFEST_DIR"));
         let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e} (copy it from the Meeting Hub repository's tests/vectors/)"));
         let doc: Value = serde_json::from_str(&text).unwrap();
         let mut seen = 0;
@@ -5850,9 +5837,9 @@ mod tests {
 
     // ---- FE-1p: tests/vectors/{signed_org,sharing,org_inventory}_v1.json of the add-on (copied byte for byte) ----
 
-    const SIGNED_ORG_VECTORS: &str = include_str!("../tests/signed_org_v1.json");
-    const SHARING_VECTORS: &str = include_str!("../tests/sharing_v1.json");
-    const INVENTORY_VECTORS: &str = include_str!("../tests/org_inventory_v1.json");
+    const SIGNED_ORG_VECTORS: &str = include_str!("../../lucid-relay/tests/signed_org_v1.json");
+    const SHARING_VECTORS: &str = include_str!("../../lucid-relay/tests/sharing_v1.json");
+    const INVENTORY_VECTORS: &str = include_str!("../../lucid-relay/tests/org_inventory_v1.json");
 
     /// A case's org book: `org_domains`, `sso_services` and `policies` (`{org, label, seq, expires, sharing?}`, the
     /// highest `seq` of each org held; expired ones count).

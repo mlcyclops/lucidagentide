@@ -14,6 +14,7 @@ use crate::meet_hub::{pc, Hub};
 use crate::meet_json::{self as pj, obj, Obj};
 use crate::meet_tls::{tls_config, RefusalLog, SignerClient};
 use crate::meet_x509::{der_to_pem, Cert};
+pub use lucid_meet_core::meet_common::{version_key, REASON_MAX};
 use parking_lot::{Mutex, RwLock};
 use rustls::ServerConfig;
 use serde_json::Value;
@@ -30,7 +31,6 @@ pub const BODY_MAX: usize = 64 * 1024;
 pub const TEXT_MAX: usize = 4000;
 pub const CAPTIONS_LIMIT_MAX: i64 = 500;
 pub const LABEL_MAX: usize = 64;
-pub const REASON_MAX: usize = 500;
 pub const FINISH_SETUP: &str = "finish setting up this device first";
 pub const DEVICE_URI_PREFIX: &str = "urn:lucid-meet:device:";
 pub const SEED_URI_PREFIX: &str = "urn:lucid-meet:enroll:";
@@ -1450,28 +1450,6 @@ pub fn client(v: Option<&Value>) -> Obj {
         }
     }
     out
-}
-
-/// version_key: the integers in a version, trailing zeros dropped; (0,) without digits.
-pub fn version_key(v: &str) -> Vec<u128> {
-    let mut parts: Vec<u128> = Vec::new();
-    let mut cur = String::new();
-    for c in v.chars().chain(std::iter::once(' ')) {
-        if c.is_ascii_digit() {
-            cur.push(c);
-        } else if !cur.is_empty() {
-            parts.push(cur.parse().unwrap_or(u128::MAX));
-            cur.clear();
-        }
-    }
-    while parts.len() > 1 && parts.last() == Some(&0) {
-        parts.pop();
-    }
-    if parts.is_empty() {
-        vec![0]
-    } else {
-        parts
-    }
 }
 
 fn version_like(t: &str) -> bool {

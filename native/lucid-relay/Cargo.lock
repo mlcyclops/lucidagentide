@@ -681,6 +681,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
+name = "lucid-meet-core"
+version = "0.1.0"
+dependencies = [
+ "aws-lc-rs",
+ "indexmap",
+ "p256",
+ "serde_json",
+]
+
+[[package]]
 name = "lucid-relay"
 version = "0.1.0"
 dependencies = [
@@ -696,6 +706,7 @@ dependencies = [
  "hyper-util",
  "indexmap",
  "libc",
+ "lucid-meet-core",
  "p256",
  "parking_lot",
  "rustls",

@@ -65,6 +65,12 @@ jobs:
         working-directory: native/lucid-holder
         run: cargo test --release --locked
 
+      # The Lucid Meet rules shared by the relay and the Rust Meeting Hub; its tests read the shared vectors in
+      # native/lucid-relay/tests/.
+      - name: lucid-meet-core (Rust) tests
+        working-directory: native/lucid-meet-core
+        run: cargo test --release --locked
+
       - name: Install + typecheck (desktop)
         working-directory: desktop
         run: |

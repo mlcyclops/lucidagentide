@@ -16,12 +16,16 @@ on:
     paths:
       - "native/lucid-relay/Cargo.toml"
       - "native/lucid-relay/Cargo.lock"
+      - "native/lucid-meet-core/Cargo.toml"
+      - "native/lucid-meet-core/Cargo.lock"
       - ".github/workflows/lucid-relay-audit.yml"
   pull_request:
     branches: [master]
     paths:
       - "native/lucid-relay/Cargo.toml"
       - "native/lucid-relay/Cargo.lock"
+      - "native/lucid-meet-core/Cargo.toml"
+      - "native/lucid-meet-core/Cargo.lock"
       - ".github/workflows/lucid-relay-audit.yml"
   schedule:
     - cron: "0 7 * * 1"   # Mondays 07:00 UTC
@@ -51,4 +55,9 @@ jobs:
 
       - name: Audit Cargo.lock against the RustSec database
         working-directory: native/lucid-relay
+        run: cargo audit --deny unsound --deny yanked
+
+      # The shared Lucid Meet rules crate: its own lock is what the Rust Meeting Hub resolves against.
+      - name: Audit lucid-meet-core's Cargo.lock
+        working-directory: native/lucid-meet-core
         run: cargo audit --deny unsound --deny yanked

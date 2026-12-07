@@ -1,0 +1,38 @@
+# Copyright (c) 2026 TechLead 187 LLC
+# SPDX-License-Identifier: BUSL-1.1
+#
+# lucid-meet-core (Meeting Hub workspace ADR-0405, step 0): the Lucid Meet rules that the relay and the devices must
+# compute byte for byte the same: the encoding helpers, DER and X.509 verification, CE-1 canonical JSON, the org
+# policy (every key, the signer terms, the client gates, `protect`) and the AI map's MCP rules. One implementation for
+# the relay (native/lucid-relay) and the Rust Meeting Hub. Pure functions: no I/O, no clock reads beyond what the
+# callers pass in, no async runtime.
+#
+# The tests read the shared vectors from ../lucid-relay/tests/, where the Meeting Hub's copies are compared.
+
+[package]
+name = "lucid-meet-core"
+version = "0.1.0"
+edition = "2021"
+license = "BUSL-1.1"
+publish = false
+
+[features]
+default = []
+# The relay's `fips` build puts every primitive on the AWS-LC FIPS module; lucid-relay's `fips` turns this on.
+fips = ["aws-lc-rs/fips"]
+# Test fixtures for the crates that test against these rules (the relay's dev-dependency turns it on): the p256 key
+# conversion, the MCP test maps and `policy_hash`. Never in a shipped build.
+test-support = ["dep:p256"]
+
+[dependencies]
+# prebuilt-nasm: Windows builds use AWS-LC's checked-in NASM objects instead of needing NASM installed (the relay gets
+# the same through rustls's aws_lc_rs feature).
+aws-lc-rs = { version = "1", features = ["prebuilt-nasm"] }
+indexmap = "2"
+p256 = { version = "0.14", features = ["ecdsa"], optional = true }
+# preserve_order and float_roundtrip are part of the byte contract (CE-1 canonical JSON, Python's float repr): every
+# crate that links lucid-meet-core must resolve serde_json with them, which the relay does.
+serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
+
+[dev-dependencies]
+p256 = { version = "0.14", features = ["ecdsa"] }

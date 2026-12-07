@@ -80,8 +80,11 @@ fn group_ok(v: &Value) -> bool {
     ascii(Some(v), 128, true) && !v.as_str().is_some_and(|s| s.starts_with("name:"))
 }
 
+/// The AI activities of the API-1 table in 4.1.
+pub const ACTIVITIES: [&str; 6] = ["search", "catch_up", "notes", "summary", "brief", "assist"];
+
 pub fn activity_ok(v: &Value) -> bool {
-    v.as_str().is_some_and(|s| crate::ai_gateway_admit::ACTIVITIES.contains(&s))
+    v.as_str().is_some_and(|s| ACTIVITIES.contains(&s))
 }
 
 fn tool_name_ok(v: Option<&Value>) -> bool {
@@ -618,8 +621,9 @@ pub fn token_form(assertion: &str, resource: &str, scope: &str) -> Vec<(&'static
     ]
 }
 
-#[cfg(test)]
-pub(crate) mod testmaps {
+/// Fixtures for the MCP rules' tests here and in the relay (feature `test-support`).
+#[cfg(any(test, feature = "test-support"))]
+pub mod testmaps {
     use super::*;
 
     pub const SERVER_A: &str = "m_3f2e1d0c9b8a7f6e";
@@ -779,7 +783,7 @@ mod tests {
     /// `tests/ai_mcp_v1.json`, copied from the Meeting Hub's `tests/vectors` (written by `make_ai_mcp_v1.py`).
     #[test]
     fn shared_vectors_agree() {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests").join("ai_mcp_v1.json");
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../lucid-relay/tests/ai_mcp_v1.json");
         let raw = std::fs::read(&path).unwrap_or_else(|e| panic!("{} is needed (copy tests/vectors/ai_mcp_v1.json): {e}", path.display()));
         let doc: Value = serde_json::from_slice(&raw).unwrap();
         let policy = doc["policy"].as_object().cloned().unwrap();

@@ -36,7 +36,7 @@ impl P256Key {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 impl From<&p256::ecdsa::VerifyingKey> for P256Key {
     fn from(k: &p256::ecdsa::VerifyingKey) -> P256Key {
         use p256::elliptic_curve::sec1::ToSec1Point;

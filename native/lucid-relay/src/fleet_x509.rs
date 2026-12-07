@@ -1356,3 +1356,96 @@ pub(crate) mod tests {
         assert!(!src.contains('\u{2014}') && !src.contains('\u{2013}'));
     }
 }
+
+/// lucid-meet-core's X.509 and signer policy checks against certificates this module issues (the core crate has no
+/// issuer of its own, so these tests live beside the test CA).
+#[cfg(test)]
+mod meet_core_tests {
+    use super::{meet_issue, meet_test_ca_with, spki_curve, Curve, Key, MeetProfile, MeetSpec, DAY_MS, ONLY_P256_P384};
+    use crate::meet_json as pj;
+    use crate::meet_org_policy::{signer_policy_body, signer_policy_government, verify_signer_policy};
+    use crate::meet_x509::{card_sha256, cert_policy_oids, ecdsa_sha256_verified, pem_blocks, Cert, GOV_DEVICE, GOV_SERVICE, LUCID_MEET_CP_GOV};
+    use serde_json::{json, Value};
+
+    /// DOD-1 6 and 7: a P-384 root (SHA-384) certifies directly; its policies read back; a root without the
+    /// extension has none; ECDSA over data verifies by the key's curve.
+    #[test]
+    fn p384_roots_verify_and_policies_read() {
+        let t = 1_800_000_000_000;
+        let root_key = Key::generate(Curve::P384).unwrap();
+        let root_der = meet_test_ca_with(&root_key, "Lucid Meet CA", Some(1), t - DAY_MS, t + 400 * DAY_MS, &[LUCID_MEET_CP_GOV]);
+        let root = Cert::from_der(&root_der).unwrap();
+        assert_eq!(root.policies, vec![LUCID_MEET_CP_GOV.to_owned()]);
+        assert_eq!(cert_policy_oids(&root_der), root.policies);
+        assert!(root.has_policy(LUCID_MEET_CP_GOV) && !root.has_policy(GOV_DEVICE));
+        let leaf_key = Key::generate(Curve::P256).unwrap();
+        let profile = MeetProfile::SignerClient;
+        let leaf_der = meet_issue(&MeetSpec { profile: &profile, serial: &[7], not_before_ms: t, not_after_ms: t + DAY_MS, spki: &leaf_key.spki(), ca_der: &root_der }, &root_key).unwrap();
+        let leaf = Cert::from_der(&leaf_der).unwrap();
+        assert!(leaf.verify_chain(&[], &root, t / 1000 + 60));
+        assert_eq!(leaf.policies, vec![GOV_SERVICE.to_owned()]);
+        let plain = meet_test_ca_with(&Key::generate(Curve::P256).unwrap(), "Old CA", Some(0), t - DAY_MS, t + DAY_MS, &[]);
+        assert!(cert_policy_oids(&plain).is_empty());
+        assert!(cert_policy_oids(b"not a certificate").is_empty());
+        let data = b"signed bytes";
+        assert!(ecdsa_sha256_verified(&root.spki, data, &root_key.sign(data).unwrap()));
+        assert!(ecdsa_sha256_verified(&leaf_key.spki(), data, &leaf_key.sign(data).unwrap()));
+        assert!(!ecdsa_sha256_verified(&root.spki, b"other bytes", &root_key.sign(data).unwrap()));
+    }
+
+    /// The shared DOD-1 vectors (`tests/vectors/dod_profile_v1.json` of the Meeting Hub, copied byte for byte):
+    /// policy OIDs, card hashes, chains with the hash of each signer's curve, and the certifiable key curves.
+    #[test]
+    fn the_dod_profile_vectors() {
+        let path = format!("{}/tests/dod_profile_v1.json", env!("CARGO_MANIFEST_DIR"));
+        let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e} (copy it from the Meeting Hub repository's tests/vectors/)"));
+        let doc: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(doc["now"], "2026-11-28T12:00:00Z");
+        let now = 1_795_867_200;
+        let s = |v: &Value| v.as_str().unwrap().to_owned();
+        let mut seen = 0;
+        for c in doc["cases"].as_array().unwrap() {
+            let name = s(&c["name"]);
+            match c["kind"].as_str().unwrap() {
+                "cert" => {
+                    let cert = Cert::from_pem(&s(&c["pem"])).unwrap();
+                    let want: Vec<String> = c["policy_oids"].as_array().unwrap().iter().map(s).collect();
+                    assert_eq!(cert.policies, want, "{name}");
+                    assert_eq!(card_sha256(&cert), c["card_sha256"].as_str().map(str::to_owned), "{name}");
+                    assert_eq!(cert.has_policy(GOV_DEVICE), c["is_government_device"].as_bool().unwrap(), "{name}");
+                }
+                "chain" => {
+                    let root = Cert::from_pem(&s(&c["root_pem"])).unwrap();
+                    let inter = Cert::from_pem(&s(&c["chain_pem"])).unwrap();
+                    let leaf = Cert::from_pem(&s(&c["leaf_pem"])).unwrap();
+                    assert_eq!(leaf.verify_chain(&[inter], &root, now), c["valid"].as_bool().unwrap(), "{name}");
+                }
+                "leaf_key" => {
+                    let spki = pem_blocks(s(&c["public_key_pem"]).as_bytes(), "PUBLIC KEY").into_iter().next().unwrap().1;
+                    assert_eq!(spki_curve(&spki).is_some(), c["accepted"].as_bool().unwrap(), "{name}");
+                    if !c["error"].is_null() {
+                        assert_eq!(c["error"], ONLY_P256_P384, "{name}");
+                    }
+                }
+                _ => continue,
+            }
+            seen += 1;
+        }
+        assert!(seen >= 30, "the vectors hold the cert, chain and key cases");
+    }
+
+    /// DOD-1 6: a government P-384 root signs its signer policy with SHA-384, and the relay verifies it.
+    #[test]
+    fn a_p384_root_signs_a_version_4_policy() {
+        let t = 1_800_000_000_000;
+        let root_key = Key::generate(Curve::P384).unwrap();
+        let root = Cert::from_der(&meet_test_ca_with(&root_key, "Lucid Meet CA", Some(1), t - DAY_MS, t + 400 * DAY_MS, &[])).unwrap();
+        let mut policy = json!({"v": 4, "government": true, "intermediate_serial": "1a"}).as_object().unwrap().clone();
+        let sig = root_key.sign(signer_policy_body(&policy).as_bytes()).unwrap();
+        policy.insert("policy_sig".into(), json!(pj::b64(&sig)));
+        assert!(verify_signer_policy(&root, &policy));
+        assert!(signer_policy_government(&Value::Object(policy.clone())));
+        policy.insert("government".into(), json!(false));
+        assert!(!verify_signer_policy(&root, &policy));
+    }
+}
