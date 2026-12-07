@@ -2965,7 +2965,7 @@ body.resizing .sidebar,body.resizing .inspector{transition:none}
 .pal-input{display:flex;align-items:center;gap:10px;padding:14px 17px;border-bottom:1px solid var(--line-soft)}
 .pal-input .ic{color:var(--txt-3);transition:color var(--t)}
 .palette.show .pal-input:focus-within .ic{color:var(--accent-2)}
-.pal-input input{flex:1;background:transparent;border:0;outline:none;color:var(--txt);font-size:15px;font-family:inherit}
+.pal-input input{flex:1;background:transparent;border:0;outline:none;box-shadow:none;color:var(--txt);font-size:15px;font-family:inherit}
 .pal-input input::placeholder{color:var(--txt-4)}
 .pal-list{max-height:340px;overflow:auto;padding:8px;scroll-behavior:smooth}
 .pal-item{position:relative;display:flex;align-items:center;gap:11px;padding:10px 13px;border-radius:10px;cursor:pointer;color:var(--txt-2);
