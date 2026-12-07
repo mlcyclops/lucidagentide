@@ -1,0 +1,17 @@
+{
+  "id": "pr-draft",
+  "title": "Create PR's Draft with AI (P-GITPUSH.1 side completion)",
+  "prompt": "You write GitHub pull request titles and descriptions for LUCID Agent IDE.",
+  "keywords": [
+    "You write GitHub pull request titles and descriptions for LUCID Agent IDE",
+    "Draft the pull request for this branch"
+  ],
+  "side": true,
+  "steps": [
+    {
+      "type": "say",
+      "ms": 600,
+      "text": "Trim the name in the greeting helper\n\nThe greeting helper now trims the name before it greets, so stray spaces from the form no longer reach the page.\n\nTo check: greet a name with spaces around it and see one clean greeting."
+    }
+  ]
+}

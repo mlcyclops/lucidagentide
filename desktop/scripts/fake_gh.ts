@@ -4,14 +4,14 @@
 // desktop/scripts/fake_gh.ts - P-ISSUE.1 (ADR-0784): build an executable `gh` that runs fake_gh_cli.ts, for the
 // Issues demo's QA engine. Same technique as demo_fake_omp.ts: on Windows, bun's own launcher (omp.exe and its
 // .bunx, renamed gh.exe / gh.bunx) runs a dist/cli.js that imports the fake; elsewhere a `#!/usr/bin/env bun`
-// script. Returns the folder to put FIRST on PATH.
+// script. Returns the folder to put FIRST on PATH. `cliFile` picks the fake (P-GITPUSH.1 passes fake_gh_pr_cli.ts).
 
 import { chmodSync, copyFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
-export function buildFakeGh(root: string, repo: string): string {
-  const cli = pathToFileURL(join(repo, "desktop", "scripts", "fake_gh_cli.ts")).href;
+export function buildFakeGh(root: string, repo: string, cliFile = "fake_gh_cli.ts"): string {
+  const cli = pathToFileURL(join(repo, "desktop", "scripts", cliFile)).href;
   const body = `await import(${JSON.stringify(cli)});\n`;
   if (process.platform === "win32") {
     const bin = join(root, "node_modules", ".bin");

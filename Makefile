@@ -2295,6 +2295,12 @@ demo-P-GITAI.1: ## P-GITAI.1 (ADR-0783): an agent card's commit panel. Draft wit
 	node --check desktop/scripts/demo_p_gitai_1.mjs
 	@if { [ -n "$$LUCID_DEMO_CDP_URL" ] || [ -n "$$LUCID_DEMO_BROWSER_URL" ]; } && [ -n "$$LUCID_DEMO_URL" ]; then node desktop/scripts/demo_p_gitai_1.mjs; else echo "demo-P-GITAI.1: set LUCID_DEMO_BROWSER_URL (or LUCID_DEMO_CDP_URL) and LUCID_DEMO_URL to run the real-UI proof"; fi
 
+.PHONY: demo-P-GITPUSH.1
+demo-P-GITPUSH.1: ## P-GITPUSH.1 (ADR-0794): Push and Create PR in an agent's commit panel. Push sets the upstream on the first push (git push -u), shows ahead/behind and refuses a branch behind its upstream with "Pull first"; force push is a confirmed secondary action, always --force-with-lease pinned to the commit shown, never to the default branch; Create PR (signed-in gh, no PR) drafts title and description with AI from the branch's scanned, fenced commits, base picker on the default branch, Draft on, then gh pr create and the link. Real-UI proof (boots its own isolated QA engine on 7851 with a stubbed gh on PATH and a temp repo with a bare local remote, and a fresh browser on CDP 9361): LUCID_DEMO_UI=1
+	$(BUN) test $(TEST_IGNORES) desktop/git_push.test.ts desktop/renderer/git_push_panel.test.ts desktop/git_ai.test.ts harness/mcp/testing/fake_acp_script.test.ts tools/ux_pr_gate.test.ts harness/adr_numbering.test.ts
+	node --check desktop/scripts/demo_p_gitpush_1.mjs
+	@if [ "$$LUCID_DEMO_UI" = "1" ]; then $(BUN) desktop/scripts/demo_p_gitpush_1.mjs; else echo "demo-P-GITPUSH.1: set LUCID_DEMO_UI=1 to boot the isolated QA engine (7851) and browser (9361) and run the real-UI proof"; fi
+
 .PHONY: demo-P-ISSUE.1
 demo-P-ISSUE.1: ## P-ISSUE.1 (ADR-0784): the Issues panel lists the workspace repo's GitHub issues and pull requests (gh) and Linear issues (personal API key in the OS vault), filtered by assigned to me, state, team and has lane; Start lane spawns a worktree lane on the issue's branch whose first prompt fences the scanned ticket as untrusted. Real-UI proof (boots its own isolated QA engine on 7834 with a stubbed gh on PATH, and a fresh browser on CDP 9344): LUCID_DEMO_UI=1
 	$(BUN) test $(TEST_IGNORES) desktop/issue_tracker.test.ts desktop/issue_routes.test.ts desktop/lane_worktree.test.ts tools/ux_pr_gate.test.ts harness/adr_numbering.test.ts
