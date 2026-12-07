@@ -2973,11 +2973,11 @@ body.resizing .sidebar,body.resizing .inspector{transition:none}
   border:0;border-left:1px solid var(--line-strong);border-bottom:1px solid var(--line-strong)}
 
 /* ───────────────────────── command palette ───────────────────────── */
-#scrim{position:fixed;inset:0;z-index:100;background:radial-gradient(120% 90% at 50% 0%,rgb(var(--scrim-2-rgb) / .5),rgb(var(--scrim-rgb) / .62));
+#scrim{position:fixed;inset:0;z-index:255;background:radial-gradient(120% 90% at 50% 0%,rgb(var(--scrim-2-rgb) / .5),rgb(var(--scrim-rgb) / .62));
   backdrop-filter:blur(5px) saturate(115%);-webkit-backdrop-filter:blur(5px) saturate(115%);
   opacity:0;pointer-events:none;transition:opacity var(--t) var(--ease-out)}
 #scrim.show{opacity:1;pointer-events:auto}
-.palette{position:fixed;z-index:101;left:50%;top:16%;transform:translate(-50%,-14px) scale(.97);
+.palette{position:fixed;z-index:256;left:50%;top:16%;transform:translate(-50%,-14px) scale(.97);
   width:min(580px,92vw);background:var(--bg-1);background-image:var(--emboss);
   border:1px solid var(--line-strong);border-radius:16px;
   box-shadow:var(--shadow-lg),0 0 0 1px rgb(var(--tint-rgb) / .02) inset;

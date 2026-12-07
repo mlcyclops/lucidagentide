@@ -530,12 +530,19 @@ export async function verifySearchOverlays(page, base) {
 
   const startVp = await page.evaluate(() => ({ width: innerWidth, height: innerHeight }));
   const startTheme = await page.evaluate(() => localStorage.getItem("lucid.theme"));
+  // The theme is persisted server-side and wins over the localStorage mirror on boot, so set both, as Settings does.
+  const putTheme = (t) => page.evaluate(async (t) => {
+    if (t) localStorage.setItem("lucid.theme", t); else localStorage.removeItem("lucid.theme");
+    const token = document.querySelector('meta[name="lucid-token"]')?.content ?? "";
+    await fetch("/api/settings", { method: "POST", headers: { "content-type": "application/json", "x-lucid-token": token }, body: JSON.stringify({ theme: t ?? "" }) });
+  }, t);
   try {
     const only = (process.env.LUCID_DEMO_STEPS ?? "").split(",").filter(Boolean); // optional: run a subset of steps
     for (const theme of process.env.LUCID_DEMO_STEPS ? THEMES.slice(0, 1) : THEMES) {
-      await page.evaluate((t) => localStorage.setItem("lucid.theme", t), theme);
+      await putTheme(theme);
       await repaint(); await gates();
       const applied = await page.evaluate(() => document.documentElement.dataset.theme);
+      assert(applied === theme, `theme ${theme} did not apply (page shows ${applied})`);
       for (const vp of (only.length ? VIEWPORTS.slice(0, 1) : VIEWPORTS)) {
         await page.setViewport(vp); await pause(500);
         for (const [name, fn] of Object.entries(steps)) {
@@ -549,7 +556,7 @@ export async function verifySearchOverlays(page, base) {
       }
     }
   } finally {
-    if (startTheme == null) await page.evaluate(() => localStorage.removeItem("lucid.theme")); else await page.evaluate((t) => localStorage.setItem("lucid.theme", t), startTheme);
+    await putTheme(startTheme);
     await page.setViewport(startVp).catch(() => {});
     rmSync(seedDir, { recursive: true, force: true }); rmSync(dl, { recursive: true, force: true });
     await cdp.detach().catch(() => {});

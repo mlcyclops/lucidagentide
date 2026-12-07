@@ -184,7 +184,7 @@ the budget cap before a run starts.*
    ChatGPT / Claude / Gemini history (every message scanned, then distilled).
 
 ![Global search open over the IDE](images/developer-command-palette.png)
-*Figure 8 — Global search. Capture it open with a search query resolving to a
+*Figure 8: Global search. Capture it open with a search query resolving to a
 panel and a command.*
 
 > [!TIP]

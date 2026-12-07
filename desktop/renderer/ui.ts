@@ -147,7 +147,7 @@ export function attachRichTip(trigger: HTMLElement, html: string): void {
 // `iconHtml` reuses a control's own glyph when the action mirrors an on-screen button.
 export interface Action { id: string; title: string; icon: string; iconHtml?: string; hint?: string; keywords?: string; run: () => void }
 
-/** Overlays painted above the palette (z 101): "/" must not open search beneath them. */
+/** Dialogs that own the keyboard: "/" there must not pull focus out into search (the palette, z 256, would paint over them). */
 const ABOVE_PALETTE = ".modal-ov, .mkt-scrim, .goal-scrim, .figma-scrim, .coach-card.show";
 /** Where "/" is typed text or belongs to a surface above the palette (Ask Lucid holding focus). */
 export function slashBlocked(t: EventTarget | null, doc: Pick<Document, "querySelector"> = document): boolean {
@@ -194,7 +194,7 @@ export function createPalette(getActions: () => Action[], getMore?: () => Promis
       actions = actions.concat(more); render();
       const keep = filtered.findIndex((a) => a.id === cur);
       if (keep > 0) { sel = keep; render(); }
-    });
+    }).catch(() => {}); // a late source that throws adds nothing; the list already shown stays
     scrim.classList.add("show"); node.classList.add("show");
     input.focus(); // synchronous, so the keys typed right after "/" land in the field
   };
@@ -232,7 +232,9 @@ export function createPalette(getActions: () => Action[], getMore?: () => Promis
   // "/" is the search key everywhere except while typing, where it is a character (the composer's slash commands,
   // the IDE's monaco editor), and except under an overlay that sits above the palette: search would open under it.
   window.addEventListener("keydown", (e) => {
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { e.preventDefault(); open ? hide() : show(); }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { // a dialog that owns the keyboard keeps it
+      if (open) { e.preventDefault(); hide(); } else if (!document.querySelector(ABOVE_PALETTE)) { e.preventDefault(); show(); }
+    }
     else if (e.key === "/" && !open && !e.isComposing && !e.ctrlKey && !e.metaKey && !e.altKey
       && !slashBlocked(e.target)) { e.preventDefault(); show(); }
   });
