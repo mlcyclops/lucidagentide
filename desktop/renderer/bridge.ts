@@ -306,6 +306,7 @@ export interface ConfigOption {
 import type { ProgressView } from "../turn_progress.ts"; // P-PROGRESS.1 (DOM-free, types only)
 import type { SeedRecord } from "./fleet_dock_model.ts"; // P-FLEET.DOCK1: a lane transcript record (types only, owned there)
 import type { NetView } from "./net_status.ts"; // P-NETSTAT.1 (ADR-0423): the network indicator's view (owned there)
+import type { UsageMeterView } from "../usage_meter.ts"; // P-USAGE.1 (ADR-0790): the usage meter's view (owned there)
 import type { JobsData, JobTargetView, JobView } from "./jobs_view.ts"; // P-SCHED.1 (ADR-0443): scheduled lane jobs (owned there)
 export type { NetView };
 import type { WaitView } from "../write_claims.ts"; // P-WAIT.1 (types only)
@@ -1133,6 +1134,8 @@ export interface LucidBridge {
   // `setRateLimitProbe` flips the opt-in.
   rateLimits(force?: boolean): Promise<{ enabled: boolean; limits: ProbedLimit[] } | null>;
   setRateLimitProbe(enabled: boolean): Promise<unknown>;
+  /** P-USAGE.1 (ADR-0790): per-provider usage from captured rate-limit headers (no extra provider call). */
+  usageLimits(): Promise<UsageMeterView | null>;
   // ADR-0009 Phase D: developer Logs view + its opt-in toggle.
   dev(): Promise<DevView | null>;
   setDeveloperMode(enabled: boolean): Promise<unknown>;
@@ -2319,6 +2322,7 @@ export const bridge: LucidBridge = {
   budget: () => getData("/api/budget"),
   rateLimits: (force) => getData(`/api/ratelimits${force ? "?force=1" : ""}`),
   setRateLimitProbe: (enabled) => post("/api/ratelimits", { enabled }),
+  usageLimits: () => getData("/api/usage/limits"),
   dev: () => getData("/api/dev"),
   setDeveloperMode: (enabled) => post("/api/dev", { enabled }),
   mcpList: () => getData("/api/mcp"),

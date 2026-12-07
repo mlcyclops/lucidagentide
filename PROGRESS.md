@@ -6908,3 +6908,7 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped (2026-12-04):** `compact` layout/render option and CLI `--compact` (no 720px minimum frame, 32-unit margin); the frame takes in overhanging edge routes and label pills; lucid-sketch skill documents the flag and the single-column phone spec rule (ADR-0740).
 - **stubbed:** none.
 - **next:** lucid-agents.com learn.html ships its sketches with compact phone drawings (add-on ADR-A185).
+## P-USAGE.1: per-provider rate-limit usage in the status bar
+- **shipped (2026-12-07):** harness/omp/usage_capture_extension.ts forwards only the rate-limit headers of each provider response (omp `after_provider_response`, no extra request) to the engine; the status bar reads "Claude 82% · Codex 40%", amber from 80%, red at the limit, with a popover of each window's percent, reset time, auth kind, model and age (ADR-0790).
+- **stubbed:** none; the account and any header a provider does not send show as not reported.
+- **next:** offer a one-time toast when a window first crosses 80%, if users ask for more than the amber meter.
