@@ -6908,3 +6908,7 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped (2026-12-04):** `compact` layout/render option and CLI `--compact` (no 720px minimum frame, 32-unit margin); the frame takes in overhanging edge routes and label pills; lucid-sketch skill documents the flag and the single-column phone spec rule (ADR-0740).
 - **stubbed:** none.
 - **next:** lucid-agents.com learn.html ships its sketches with compact phone drawings (add-on ADR-A185).
+## P-ATTN.1 (ADR-0781): "Needs you" attention notifications
+- **shipped (2026-12-07):** `attention.ts` (shared rules and `onAttention` hook), `attention_center.ts` inbox over `FleetLaneManager.laneViews()`, `GET /api/attention` and `POST /api/attention/ack`, Electron OS notifications that open the lane (`attention_notifier.ts`), the title bar bell with count and dropdown, Settings -> Notifications (on, sound, per kind) kept as `lucid.attention.v1`.
+- **stubbed:** none; OS notifications exist only in the desktop app (a browser view shows the bell alone).
+- **next:** the remote PWA web push attaches to `onAttention`.

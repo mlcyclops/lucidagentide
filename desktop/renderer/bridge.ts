@@ -1919,6 +1919,8 @@ interface NativeShell {
   kgDeviceAuto?(on: boolean): Promise<boolean>;
   kgDeviceForget?(): Promise<boolean>;
   onKgDeviceUnlocked?(cb: (r: KgDeviceReply & { label?: string | null }) => void): void;
+  // P-ATTN.1 (ADR-0781): a "Needs you" OS notification was clicked (main already focused the window).
+  onAttentionOpen?(cb: (laneId: string) => void): void;
 }
 declare global { interface Window { lucid?: NativeShell } }
 const shell: NativeShell | undefined = typeof window !== "undefined" ? window.lucid : undefined;
