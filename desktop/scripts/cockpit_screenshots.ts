@@ -8,10 +8,12 @@
 //
 // Run with: bun run desktop/scripts/cockpit_screenshots.ts
 
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { CockpitComponent } from "../../harness/launcher/cockpit_tui.ts";
 
-const OUT = "/tmp/cockpit-shots";
+const OUT = mkdtempSync(join(tmpdir(), "cockpit-shots-"));
 const W = 120, ROWS = 34;
 
 // ---- fixture engine ----------------------------------------------------------------------------
@@ -140,7 +142,6 @@ function page(title: string, rows: readonly string[]): string {
 
 // ---- drive the cockpit through every view ----------------------------------------------------------
 
-mkdirSync(OUT, { recursive: true });
 const ui = { requestRender() { /* frames are pulled explicitly */ }, terminal: { rows: ROWS } };
 const engine = { v: 1 as const, pid: 1, port: srv.port!, nonce: "shot-nonce", token: "shot-token", version: "2.5.3", flavor: "agent", startedAt: new Date().toISOString() };
 const cockpit = new CockpitComponent(ui, engine, { spawned: true });
