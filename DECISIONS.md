@@ -29396,7 +29396,7 @@ Tests: `kgw_tour_model.test.ts` 20 pass.
 
 **Consequences.** Default output is unchanged except when an edge or pill overhangs the node box, which now widens the frame instead of riding in the margin. Relates to ADR-0727.
 
-## ADR-0794: #778, Esc picks "later" on first-run modals and the provider "later" is remembered (2026-12-07)
+## ADR-0802: #778, Esc picks "later" on first-run modals and the provider "later" is remembered (2026-12-07)
 
 **Context.** A first launch stacks the role, email, CUI and Connect an AI provider modals. None answered Esc, and "I'll do it later" on the provider modal was forgotten, so it came back on every launch for anyone who works through the picker or a gateway.
 
