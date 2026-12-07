@@ -30,7 +30,8 @@ const RESERVE_MIN_H = 560;
 
 export interface Viewport { w: number; h: number }
 export interface Rect { x: number; y: number; w: number; h: number }
-export interface DockState { mode: DockMode; minimized: boolean; w: number; hb: number; fx: number; fy: number; fw: number; fh: number }
+/** `fp`: the floating rect was placed (by the user or the default placement); false = open at `defaultFloat`. */
+export interface DockState { mode: DockMode; minimized: boolean; w: number; hb: number; fx: number; fy: number; fw: number; fh: number; fp: boolean }
 
 const clamp = (v: number, lo: number, hi: number): number => Math.min(Math.max(v, lo), Math.max(lo, hi));
 const num = (v: unknown, d: number): number => (typeof v === "number" && Number.isFinite(v) ? v : d);
@@ -59,12 +60,22 @@ export function clampFloat(rect: { x?: unknown; y?: unknown; w?: unknown; h?: un
   return { x, y, w, h };
 }
 
+/** #781: where a floating dock opens when it has not been placed yet: right-aligned and vertically centred in
+ *  `free` (the area clear of the title bar, the right rail and the composer), shrunk to fit but never below the
+ *  minimum size, and always kept inside the viewport. */
+export function defaultFloat(free: Rect, vp: Viewport, gap: number = 16): Rect {
+  const L = DOCK_LIMITS;
+  const w = Math.min(420, Math.max(L.floatMinW, free.w - 2 * gap));
+  const h = Math.min(560, Math.max(L.floatMinH, free.h - 2 * gap));
+  return clampFloat({ x: free.x + free.w - gap - w, y: free.y + Math.max(gap, (free.h - h) / 2), w, h }, vp);
+}
+
 /** Sanitized state from anything (stored JSON, partial objects); unknown modes fall back to the default. */
 export function normalizeDockState(raw: unknown, vp: Viewport): DockState {
   const s = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
   const mode: DockMode = DOCK_MODES.includes(s.mode as DockMode) ? (s.mode as DockMode) : "right";
   const f = clampFloat({ x: s.fx ?? undefined, y: s.fy ?? undefined, w: s.fw ?? 420, h: s.fh ?? 560 }, vp);
-  return { mode, minimized: s.minimized === true, w: clampRight(s.w ?? 420, vp), hb: clampBottom(s.hb ?? 320, vp), fx: f.x, fy: f.y, fw: f.w, fh: f.h };
+  return { mode, minimized: s.minimized === true, w: clampRight(s.w ?? 420, vp), hb: clampBottom(s.hb ?? 320, vp), fx: f.x, fy: f.y, fw: f.w, fh: f.h, fp: s.fp === true };
 }
 
 export function parseDockState(text: string | null, vp: Viewport): DockState {
@@ -74,7 +85,7 @@ export function parseDockState(text: string | null, vp: Viewport): DockState {
 }
 
 export function serializeDockState(s: DockState): string {
-  return JSON.stringify({ v: 1, mode: s.mode, minimized: s.minimized, w: s.w, hb: s.hb, fx: s.fx, fy: s.fy, fw: s.fw, fh: s.fh });
+  return JSON.stringify({ v: 1, mode: s.mode, minimized: s.minimized, w: s.w, hb: s.hb, fx: s.fx, fy: s.fy, fw: s.fw, fh: s.fh, fp: s.fp });
 }
 
 /** Snap target for a pointer at (px, py): "right", "bottom" or null; the nearer edge wins in the corner. */
@@ -176,6 +187,8 @@ export interface DockOptions {
    *  then flies out to its LEFT, over the page and its popups, instead of taking the window's edge and pushing
    *  that panel inward; it reserves no page space. Absent: the right dock takes the edge and reserves space. */
   rightOf?: string;
+  /** #781: selector of a bottom region (the composer) a floating dock opens above until it is placed. */
+  above?: string;
   headerStart?: Node;
   body?: Node;
   pillContent?: Node;
@@ -312,6 +325,13 @@ export function createDock(opts: DockOptions): DockHandle {
   const apply = (): void => {
     const vp = viewport();
     state = normalizeDockState(state, vp);
+    if (state.mode === "floating" && !state.fp) {
+      const ab = opts.above ? document.querySelector<HTMLElement>(opts.above) : null;
+      const bottom = ab && ab.offsetParent !== null ? Math.min(vp.h, Math.round(ab.getBoundingClientRect().top)) : vp.h;
+      const top = topOffset();
+      const f = defaultFloat({ x: 0, y: top, w: vp.w - rightInset(), h: bottom - top }, vp);
+      state.fx = f.x; state.fy = f.y; state.fw = f.w; state.fh = f.h; state.fp = true;
+    }
     const st = root.style;
     st.left = st.top = st.right = st.bottom = st.width = st.height = "";
     if (state.mode === "right") {
@@ -488,6 +508,7 @@ export function createDock(opts: DockOptions): DockHandle {
       const gx = clamp(e.clientX - drag.rect.x, 24, fw.w - 120);
       const f = clampFloat({ x: e.clientX - gx, y: e.clientY - 18, w: fw.w, h: fw.h }, vp);
       state.mode = "floating";
+      state.fp = true;
       state.fx = f.x;
       state.fy = f.y;
       apply();

@@ -479,6 +479,7 @@ export function createAskLucid(deps: AskLucidDeps): AskLucidHandle {
     topBar: deps.topBar,
     zoomOf: deps.zoomOf,
     rightOf: deps.rightOf, // P-ASKLUCID.SPEED1b: docked right, he flies out left of the inspector rail
+    above: ".composer-wrap", // #781: an unplaced float opens above the composer, clear of Send and the tools
     headerStart: head,
     body: panel,
     pillContent: pillIn,
