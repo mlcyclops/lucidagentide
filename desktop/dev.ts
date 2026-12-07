@@ -888,7 +888,7 @@ const relayTokenCache = new RelayTokenCache();
 // P-PWAPUSH.1 (ADR-0793): "ping my phone when an agent needs me". The VAPID key pair and the paired phones'
 // subscriptions live in the engine vault (fail-closed: no vault, no phone push); an EDIT guest hands a subscription
 // over through the sealed collab channel (CollabHost `push` frames); every attention event the user's switches allow
-// goes out as Web Push straight from this engine to the phone's push service, payload `{ kind, lane }` only.
+// goes out as Web Push straight from this engine to the phone's push service, payload `{ kind, lane, laneId }` only.
 const phonePush = new PhonePush({
   store: {
     read: (ref) => vaultGet(ref),

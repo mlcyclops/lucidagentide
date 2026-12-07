@@ -2314,3 +2314,9 @@ demo-P-JOBEDIT.1: ## P-JOBEDIT.1 (ADR-0798): Edit on every scheduled job row ope
 	$(BUN) test $(TEST_IGNORES) desktop/renderer/jobs_view.test.ts desktop/scheduled_jobs.test.ts harness/adr_numbering.test.ts
 	node --check desktop/scripts/demo_p_jobedit_1.mjs
 	@if [ "$$LUCID_DEMO_UI" = "1" ]; then $(BUN) desktop/scripts/demo_p_jobedit_1.mjs; else echo "demo-P-JOBEDIT.1: set LUCID_DEMO_UI=1 to boot the isolated QA engine (7855) and browser (9365) and run the real-UI proof"; fi
+.PHONY: demo-P-PUSHOPEN.1
+demo-P-PUSHOPEN.1: ## P-PUSHOPEN.1 (ADR-0797): a tap on a phone push opens that agent in LUCID Remote. The encrypted payload carries the lane's opaque id ({ kind, lane, laneId }); sw.js focuses the open window and posts it the id, or opens the start page with ?lane=<id> (never the room key); the PWA keeps the lane until the invite is open and selects it once the connected guest's fleet lists it.
+	$(BUN) test $(TEST_IGNORES) desktop/collab/push_open.test.ts tools/remote-pwa/sw.test.ts desktop/phone_push.test.ts desktop/web_push.test.ts desktop/collab/push_frames.test.ts desktop/collab/pwa_view.test.ts harness/adr_numbering.test.ts
+	$(BUN) run desktop/scripts/demo_p_pushopen_1.ts
+	$(BUN) run desktop/scripts/demo_p_pwapush_1.ts
+	$(BUN) run tools/remote-pwa/build.ts

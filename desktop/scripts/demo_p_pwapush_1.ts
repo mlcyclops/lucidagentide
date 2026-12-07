@@ -14,7 +14,7 @@
 //      The center publishes a needs-input event; the PhonePush listener (what attach() installs) sends Web Push.
 //   5. The fake service received one POST: aes128gcm, TTL, Urgency, a VAPID JWT whose signature verifies with the key
 //      the phone subscribed with. The demo DECRYPTS the body with the phone's private key and asserts the payload is
-//      exactly { kind, lane }: no transcript, no id, nothing else.
+//      exactly { kind, lane, laneId } (laneId: the opaque id a tap opens, P-PUSHOPEN.1): no transcript, no path.
 //   6. The per-kind switch: with "Finished" off, the lane finishing sends nothing.
 //   7. Pruning: the push service answers 410 for the next notice (needs-approval), and the engine drops the
 //      subscription; the phone's next status shows it is no longer held.
@@ -127,9 +127,9 @@ try {
   assert(!Buffer.from(got.body).toString("latin1").includes(LANE), "the body on the wire is ciphertext");
   const plaintext = dec.decode(await decryptPushPayload(got.body, { ...phoneKeys, auth: phoneAuth }));
   const payload = JSON.parse(plaintext);
-  assert(JSON.stringify(Object.keys(payload).sort()) === JSON.stringify(["kind", "lane"]), `the payload has only kind and lane (got ${plaintext})`);
-  assert(payload.kind === "needs-input" && payload.lane === LANE, "kind needs-input, lane named");
-  assert(!plaintext.includes("SECRET") && !plaintext.includes("secret-project") && !plaintext.includes("lane-demo"), "no transcript, path or id in the payload");
+  assert(JSON.stringify(Object.keys(payload).sort()) === JSON.stringify(["kind", "lane", "laneId"]), `the payload has only kind, lane and laneId (got ${plaintext})`);
+  assert(payload.kind === "needs-input" && payload.lane === LANE && payload.laneId === "lane-demo-0001", "kind needs-input, lane named, its opaque id (P-PUSHOPEN.1)");
+  assert(!plaintext.includes("SECRET") && !plaintext.includes("secret-project"), "no transcript or path in the payload");
   step(5, `push service got ${got.body.byteLength} bytes (aes128gcm, VAPID verified); decrypted with the phone's key: ${plaintext}`);
 
   // ── 6. the per-kind switch ──────────────────────────────────────────────────────────────────────────────
@@ -155,7 +155,7 @@ try {
 
   detach();
   host.stop();
-  console.log("P-PWAPUSH.1 passed: a phone paired over the sealed collab channel gets an encrypted Web Push ({ kind, lane } only, VAPID signed) when a lane enters awaiting-input; the per-kind switch holds a notice back; 410 Gone prunes the subscription.");
+  console.log("P-PWAPUSH.1 passed: a phone paired over the sealed collab channel gets an encrypted Web Push ({ kind, lane, laneId } only, VAPID signed) when a lane enters awaiting-input; the per-kind switch holds a notice back; 410 Gone prunes the subscription.");
 } finally {
   _allowPushOriginForTest(null);
   service.stop(true);

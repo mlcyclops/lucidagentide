@@ -29,6 +29,7 @@ import { decideSttMode, type SttCapability, type SttDecision } from "../../deskt
 import { installSttLanguage, probeSttCapability, startDictation } from "./device_stt.ts"; // P-REMOTE.14: the typed Web Speech wrapper
 import type { PushInfoFrame, SttSource } from "../../desktop/collab/frames.ts";
 import { currentSubscription, disablePush, enablePush, pushRow, pushSupport } from "./push_client.ts"; // P-PWAPUSH.1 (ADR-0793): Notify me
+import { laneFromMessage, laneFromSearch, openLaneStep, parsePendingLane, PENDING_LANE_KEY, searchWithoutLane, serializePendingLane, type OpenLaneAction, type OpenLaneState } from "../../desktop/collab/push_open.ts"; // P-PUSHOPEN.1 (ADR-0797): a push tap opens that agent
 
 /** The auth bridge firebase_auth.js publishes on window - a Firebase ID token for the gated relay. */
 interface LucidAuth {
@@ -127,6 +128,47 @@ function reconnectFlow(auth: LucidAuth): void {
   if (auth.getDriveToken()) void attempt();
 }
 
+// P-PUSHOPEN.1 (ADR-0797): the agent a push tap asked for. sw.js opens the start page with `?lane=<id>` (no window
+// open) or posts the id to the open window. The pending lane is kept in localStorage (an opaque id and a time, never a
+// secret) so it survives the start page, a Drive reconnect and the user opening the invite again; the session applies
+// it once its fleet snapshot lists the lane (push_open.ts openLaneStep). Storage can be absent or throwing (private
+// mode): then the lane is held for this page only.
+let openLane: OpenLaneState = { pending: null };
+/** Set by the session once it can switch views; before that a request is only kept. */
+let applyOpenLane: () => void = () => {};
+
+function stepOpenLane(action: OpenLaneAction): string | null {
+  const r = openLaneStep(openLane, action);
+  if (r.state !== openLane) {
+    openLane = r.state;
+    try {
+      if (openLane.pending) localStorage.setItem(PENDING_LANE_KEY, serializePendingLane(openLane.pending));
+      else localStorage.removeItem(PENDING_LANE_KEY);
+    } catch { /* no storage: held for this page only */ }
+  }
+  return r.select;
+}
+
+function requestOpenLane(lane: string): void {
+  stepOpenLane({ type: "requested", lane, at: Date.now() });
+  applyOpenLane();
+}
+
+/** Read the stored pending lane, take `?lane=` off the URL (a reload must not re-open it; the fragment stays as it
+ *  was), and listen for the worker's tap on an already open window. */
+function captureOpenLane(): void {
+  try { openLane = { pending: parsePendingLane(localStorage.getItem(PENDING_LANE_KEY), Date.now()) }; } catch { /* no storage */ }
+  const lane = laneFromSearch(location.search);
+  const rest = searchWithoutLane(location.search);
+  if (rest !== location.search) history.replaceState(history.state, "", `${location.pathname}${rest}${location.hash}`);
+  if (lane) requestOpenLane(lane);
+  let sw: ServiceWorkerContainer | null = null;
+  try { sw = navigator.serviceWorker || null; } catch { sw = null; } // a sandboxed frame throws on the read
+  if (!sw) return;
+  sw.addEventListener("message", (ev) => { const l = laneFromMessage(ev.data); if (l) requestOpenLane(l); });
+  sw.startMessages();
+}
+
 function main(): void {
   const checkout = new URLSearchParams(location.search).get("checkout");
   if (checkout === "success" || checkout === "cancel") {
@@ -147,6 +189,7 @@ function main(): void {
     return;
   }
 
+  captureOpenLane(); // P-PUSHOPEN.1: kept even when this page cannot connect (no invite, no sign-in yet)
   const auth = window.__lucidAuth;
   const cfg = window.__LUCID_REMOTE__;
   if (!auth) return fatal("Sign-in is unavailable (firebase_auth.js failed to load).");
@@ -543,11 +586,22 @@ function main(): void {
     const next = target && target !== "master" ? target : "master";
     if (next === focus || !guest || !guest.watch(next)) return;
     focus = next;
+    stepOpenLane({ type: "focused" }); // P-PUSHOPEN.1: any switch (the user's own too) settles a pending push tap
     markFrom = -1; // P-PWA-FOCUS.2: a boundary belongs to ONE conversation; never carry it across a switch
     closeMenu(); // a menu opened against the old target must not act on the new one
     render(guest.view());
   };
   $("focus-back").addEventListener("click", () => setFocus("master"));
+  // P-PUSHOPEN.1 (ADR-0797): a push tap's lane, applied once this connected guest's fleet snapshot lists it: the same
+  // switch a tap on the lane's card makes.
+  applyOpenLane = (): void => {
+    if (!openLane.pending || !guest) return;
+    const snap = items.find((i) => i.kind === "fleet-lanes");
+    const select = stepOpenLane({ type: "lanes", ids: snap?.kind === "fleet-lanes" ? snap.lanes.map((l) => l.id) : [], now: Date.now() });
+    if (!select) return;
+    setFocus(select);
+    if (focus === select) stepOpenLane({ type: "focused" }); // already showing it: settled all the same
+  };
   // P-PWA-FLEET.2: the strip is a double-decker whose bar carries the same count pips as the DESKTOP's
   // minimized dock pill (shared order/wording/counting via fleet_status.ts, shared colors via the
   // `lane-<status>` class), and which stays COLLAPSED until the user opens it - a fleet must not cost the
@@ -1394,6 +1448,7 @@ function main(): void {
             if (turnStart > items.length) turnStart = items.length;
             historyDirty = true;
             render(guest!.view());
+            applyOpenLane(); // P-PUSHOPEN.1: a push tap's lane, if the welcome already lists it
             // P-PWAPUSH.1 (ADR-0793): a full-link session asks the desktop for its VAPID key and whether it holds
             // this phone's subscription. The answer (push-info) shows the Notify me row.
             if (!w.readOnly) {
@@ -1407,6 +1462,7 @@ function main(): void {
             // P-REMOTE.9: on turn end, build the report from this turn's items, then start the next segment.
             if (e.type === "done") { lastReport = buildTurnReport(items.slice(turnStart), guest!.view()); turnStart = items.length; }
             render(guest!.view());
+            applyOpenLane(); // P-PUSHOPEN.1: a fleet snapshot may now list a push tap's lane
           },
           // P-COLLAB.15: a live user turn from the host or ANOTHER guest. The sender already echoed its own
           // optimistically, so a matching pending self-echo is TAGGED with the host's seq (P-REMOTE.16: the

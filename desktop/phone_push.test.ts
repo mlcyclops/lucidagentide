@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 // desktop/phone_push.test.ts - P-PWAPUSH.1 (ADR-0793): the engine's paired phones and what reaches them.
-//   - the payload is the kind and the lane name only (decrypted from what the fake push service received);
+//   - the payload is the kind, the lane name and the lane's opaque id only (P-PUSHOPEN.1, ADR-0797; decrypted from
+//     what the fake push service received);
 //   - the master switch, Phone push and the per-kind switches filter (the P-ATTN.1 preferences);
 //   - subscriptions are validated, bounded per guest and in guests, kept in the store, and pruned on 404/410, on
 //     unsubscribe and on revoke;
@@ -40,10 +41,16 @@ function fakeService(status: (url: string) => number = () => 201) {
 }
 
 describe("payload policy", () => {
-  it("is the kind and the lane name, nothing else", () => {
+  it("is the kind, the lane name and the lane's opaque id, nothing else", () => {
     const withExtras = { ...ev("needs-input"), transcript: "SECRET", cwd: "C:/work" } as AttentionEvent;
-    expect(JSON.parse(phonePushPayload(withExtras))).toEqual({ kind: "needs-input", lane: "Refactor auth" });
+    expect(JSON.parse(phonePushPayload(withExtras))).toEqual({ kind: "needs-input", lane: "Refactor auth", laneId: "lane-1" });
     expect(JSON.parse(phonePushPayload(ev("done", { lane_name: "a\u0007b\n  c".padEnd(200, "x") }))).lane).toBe(`a b c${"x".repeat(75)}`);
+  });
+
+  it("leaves out an id that is not a plain opaque id (P-PUSHOPEN.1)", () => {
+    for (const lane_id of ["", "lane 1", "lane#key", "../lane", "lane?x=1", "x".repeat(65)]) {
+      expect(JSON.parse(phonePushPayload(ev("stuck", { lane_id })))).toEqual({ kind: "stuck", lane: "Refactor auth" });
+    }
   });
 });
 
@@ -153,7 +160,7 @@ describe("PhonePush VAPID key", () => {
 });
 
 describe("PhonePush.notify", () => {
-  it("sends { kind, lane } encrypted for each phone, filters by preferences, and prunes 404/410", async () => {
+  it("sends { kind, lane, laneId } encrypted for each phone, filters by preferences, and prunes 404/410", async () => {
     _allowPushOriginForTest(ORIGIN);
     const a = await phone(`${ORIGIN}/push/alive`);
     const g = await phone(`${ORIGIN}/push/gone`);
@@ -172,7 +179,7 @@ describe("PhonePush.notify", () => {
     const alive = svc.posts.find((x) => x.url.endsWith("/alive"))!;
     expect(alive.headers["content-encoding"]).toBe("aes128gcm");
     const plain = JSON.parse(dec.decode(await decryptPushPayload(alive.body, { ...a.keys, auth: a.auth })));
-    expect(plain).toEqual({ kind: "needs-approval", lane: "Refactor auth" });
+    expect(plain).toEqual({ kind: "needs-approval", lane: "Refactor auth", laneId: "lane-1" });
     expect(push.has("rick@example.com", g.sub.endpoint)).toBe(false);
     expect(push.has("other@example.com", m.sub.endpoint)).toBe(false);
     expect(push.has("other@example.com", e.sub.endpoint)).toBe(true); // a 500 is kept: the next event tries again
