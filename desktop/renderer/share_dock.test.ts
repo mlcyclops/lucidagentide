@@ -9,7 +9,7 @@ import { describe, expect, it } from "bun:test";
 import {
   defaultShape, clampToViewport, snapDecision, loadDockState, saveDockState, participantSummary, isCollapsed,
   orderBindAddresses, redactShareSnapshot, classifyInviteLink, JOIN_DOCK_KEY,
-  DOCK_MIN_W, DOCK_MIN_H, type DockStorage, type DockState,
+  DOCK_MIN_W, DOCK_MIN_H, DOCK_Z, dockEscapes, restackDocks, type DockLike, type DockStorage, type DockState,
 } from "./share_dock.ts";
 
 type Fam = "IPv4" | "IPv6";
@@ -240,5 +240,36 @@ describe("classifyInviteLink (P-SHARE.3): feature the https phone link, demote t
     const empty = classifyInviteLink("", "");
     expect(empty).toEqual({ phoneLink: "", desktopLink: "", phoneReach: "none", showQr: false });
     expect(classifyInviteLink(null, null).phoneReach).toBe("none");
+  });
+});
+
+// #806: the dock used last is on top, and one Escape acts on the focused dock only.
+describe("restackDocks", () => {
+  const mk = (): DockLike => ({ hidden: false, style: { zIndex: "" }, contains: () => false });
+  it("raising many times keeps z in a fixed band in last-used order", () => {
+    const a = mk(), b = mk(), c = mk(), all = [a, b, c];
+    for (let i = 0; i < 50; i++) for (const d of all) restackDocks(all, d);
+    restackDocks(all, b);
+    expect([a, b, c].map((d) => Number(d.style.zIndex))).toEqual([DOCK_Z, DOCK_Z + 2, DOCK_Z + 1]);
+  });
+});
+
+describe("dockEscapes", () => {
+  const esc = { key: "Escape", defaultPrevented: false };
+  const dock = (hidden = false): DockLike => ({ hidden, style: { zIndex: "" }, contains: (n) => n === "in" });
+  it("acts when focus is inside the dock", () => {
+    expect(dockEscapes(dock(), esc, "in")).toBe(true);
+  });
+  it("never acts for focus outside the dock, even on the page body", () => {
+    expect(dockEscapes(dock(), esc, "body")).toBe(false);
+    expect(dockEscapes(dock(), esc, null)).toBe(false);
+  });
+  it("an open overlay owns Escape even with focus inside the dock", () => {
+    expect(dockEscapes(dock(), esc, "in", true)).toBe(false);
+  });
+  it("a consumed Escape, another key, or a hidden dock does nothing", () => {
+    expect(dockEscapes(dock(), { key: "Escape", defaultPrevented: true }, "in")).toBe(false);
+    expect(dockEscapes(dock(), { key: "Enter", defaultPrevented: false }, "in")).toBe(false);
+    expect(dockEscapes(dock(true), esc, "in")).toBe(false);
   });
 });
