@@ -1,16 +1,18 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-// desktop/renderer/issues_panel.ts - P-ISSUE.1 (ADR-0784): the Issues panel behind the rail's ticket button.
+// desktop/renderer/issues_panel.ts - P-ISSUE.1 (ADR-0784): the Issues panel, opened from the Fleet dock's More menu
+// or the command palette's Issues action. A Modal-tier scrim (.goal-scrim, 200): focus moves into it, Esc closes
+// it alone, and closing hands focus back to the opener.
 //
 // Two sources: GitHub (the workspace repo's issues and pull requests, read by the engine through the user's own
 // `gh` sign-in) and Linear (issues read with a personal API key the engine keeps in its OS vault). Filters:
-// assigned to me, state, Linear team, and "has lane". A source that is not set up shows why, in place of the
-// list, never as an error toast.
+// assigned to me, state, Linear team, and "Has agent" (a lane the fleet still runs). A source that is not set up
+// shows why, in place of the list, never as an error toast. Visible text says "agent", the Fleet's word for a lane.
 //
-// Start lane asks the engine to `prepare` (re-read the ticket, scan it fail-closed, fence it as untrusted, name the
+// Start agent asks the engine to `prepare` (re-read the ticket, scan it fail-closed, fence it as untrusted, name the
 // lane and branch), spawns through the existing worktree spawn path (fleet_grid.startWorktreeLane, which streams
-// the first turn into the new card), then records the issue-to-lane link so the row shows the lane and Open lane
+// the first turn into the new card), then records the issue-to-lane link so the row shows the lane and Open agent
 // jumps to it. The panel holds no ticket text of its own beyond what it paints, and never the Linear key after
 // the Save press sends it.
 
@@ -59,11 +61,11 @@ export function visibleIssueRows(rows: readonly IssueRow[], hasLane: boolean): I
 export function issueRowHtml(r: IssueRow): string {
   const kind = r.kind === "pr" ? "PR" : "Issue";
   const lane = r.lane?.live
-    ? `<span class="iss-chip lane" title="${esc(`${r.lane.name} on ${r.lane.branch}`)}">Has lane</span>`
-    : r.lane ? `<span class="iss-chip" title="${esc(`${r.lane.name} on ${r.lane.branch}`)}">Lane ended</span>` : "";
+    ? `<span class="iss-chip lane" title="${esc(`${r.lane.name} on ${r.lane.branch}`)}">Has agent</span>`
+    : r.lane ? `<span class="iss-chip" title="${esc(`${r.lane.name} on ${r.lane.branch}`)}">Agent ended</span>` : "";
   const action = r.lane?.live
-    ? `<button type="button" class="btn-mini iss-act" data-iss-open="${esc(r.lane.id)}">${icon("arrowRight", 12)}<span>Open lane</span></button>`
-    : `<button type="button" class="btn-mini ok iss-act" data-iss-start="${esc(r.mapKey)}">${icon("bolt", 12)}<span>Start lane</span></button>`;
+    ? `<button type="button" class="btn-mini iss-act" data-iss-open="${esc(r.lane.id)}">${icon("arrowRight", 12)}<span>Open agent</span></button>`
+    : `<button type="button" class="btn-mini ok iss-act" data-iss-start="${esc(r.mapKey)}">${icon("bolt", 12)}<span>Start agent</span></button>`;
   return `<div class="iss-row" data-iss-row="${esc(r.mapKey)}">`
     + `<span class="iss-chip kind">${kind}</span>`
     + `<span class="iss-key">${esc(r.key)}</span>`
@@ -88,7 +90,7 @@ export function issueListHtml(reply: IssueListReply | null, f: IssueFilters): st
   const rows = visibleIssueRows(reply.items, f.hasLane);
   if (!rows.length) {
     const what = reply.source === "github" ? "issues or pull requests" : "issues";
-    return noteHtml(f.hasLane ? `No ${what} here have a running lane. Clear Has lane to see the rest.` : `No ${what} match these filters.`);
+    return noteHtml(f.hasLane ? `No ${what} here have a running agent. Clear Has agent to see the rest.` : `No ${what} match these filters.`);
   }
   return rows.map(issueRowHtml).join("");
 }
@@ -115,16 +117,17 @@ async function call<T>(path: string, body?: unknown): Promise<Answer<T>> {
   } catch { return { ok: false, error: NO_ANSWER }; }
 }
 
-/** Open the Issues panel, or close it when it is already open (the rail button toggles, like Reports). */
-export function toggleIssuesPanel(deps: IssuesPanelDeps): void {
-  const open = document.querySelector(".iss-modal")?.closest(".goal-scrim");
-  if (open) { open.remove(); return; }
+/** Open the Issues panel (Fleet > More > Issues, or the palette's Issues action). `opener` gets focus back on close;
+ *  omitted, the element focused at open time does; null, nothing does. Already open: focus moves into it. */
+export function openIssuesPanel(deps: IssuesPanelDeps, opener?: HTMLElement | null): void {
+  const existing = document.querySelector<HTMLElement>(".iss-modal");
+  if (existing) { existing.focus(); return; }
+  const back = opener !== undefined ? opener : document.activeElement instanceof HTMLElement ? document.activeElement : null;
   const f = readIssueFilters(localStorage.getItem(FILTERS_KEY));
-  // `iss-scrim` lifts the panel above the toast layer: a toast at the top right used to sit on its Close button.
-  // While it is open, its own messages show in `#issMsg` instead of as toasts.
-  const ov = el(`<div class="goal-scrim iss-scrim"><div class="goal-modal iss-modal" role="dialog" aria-modal="true" aria-label="Issues">
+  // The Modal tier (.goal-scrim, 200). While it is open, its own messages show in `#issMsg` instead of as toasts.
+  const ov = el(`<div class="goal-scrim"><div class="goal-modal iss-modal" role="dialog" aria-modal="true" aria-label="Issues" tabindex="-1">
     <div class="goal-modal-h"><span class="goal-h-title">${icon("issues", 15)} Issues</span><button type="button" class="btn-mini" id="issClose">Close</button></div>
-    <div class="goal-modal-sub">Start a lane on a ticket: it gets its own worktree and branch, and the ticket becomes its first task.</div>
+    <div class="goal-modal-sub">Start an agent on a ticket: it works on its own branch in its own copy of the repo (a worktree), and the ticket becomes its first task.</div>
     <div class="iss-bar">
       <div class="iss-tabs" role="tablist" aria-label="Issue source" data-joined>
         <button type="button" role="tab" data-iss-src="github">GitHub</button><button type="button" role="tab" data-iss-src="linear">Linear</button>
@@ -132,7 +135,7 @@ export function toggleIssuesPanel(deps: IssuesPanelDeps): void {
       <label class="iss-check"><input type="checkbox" id="issMine" /><span>Assigned to me</span></label>
       <select class="prov-key iss-select" id="issState" aria-label="State"><option value="open">Open</option><option value="closed">Closed</option><option value="all">All states</option></select>
       <select class="prov-key iss-select" id="issTeam" aria-label="Linear team" hidden><option value="">All teams</option></select>
-      <label class="iss-check"><input type="checkbox" id="issHasLane" /><span>Has lane</span></label>
+      <label class="iss-check"><input type="checkbox" id="issHasLane" /><span>Has agent</span></label>
       <button type="button" class="btn-mini iss-refresh" id="issRefresh">${icon("refresh", 12)}<span>Refresh</span></button>
     </div>
     <div class="iss-scope"><span class="iss-scope-t" id="issScope"></span><button type="button" class="btn-mini" id="issForget" hidden>Forget Linear key</button></div>
@@ -155,9 +158,21 @@ export function toggleIssuesPanel(deps: IssuesPanelDeps): void {
   let generation = 0;
   let starting = false;
 
-  const close = (): void => { ov.remove(); document.removeEventListener("keydown", onKey, true); };
-  const onKey = (e: KeyboardEvent): void => { if (e.key === "Escape" && ov.isConnected) { e.stopPropagation(); close(); } };
-  document.addEventListener("keydown", onKey, true);
+  const close = (): void => {
+    ov.remove();
+    window.removeEventListener("keydown", onKey, true);
+    if (back?.isConnected) back.focus();
+  };
+  // Esc closes the panel alone, and only while it is the focused layer (Ask Lucid, z 250, can sit above it). Window
+  // capture + stopPropagation, like the Fleet's auto-risk modal: the dock's own Escape-minimizes handler must not fire.
+  const onKey = (e: KeyboardEvent): void => {
+    const at = document.activeElement;
+    if (e.key !== "Escape" || !ov.isConnected || (at && at !== document.body && !ov.contains(at))) return;
+    e.preventDefault();
+    e.stopPropagation();
+    close();
+  };
+  window.addEventListener("keydown", onKey, true);
 
   const paint = (): void => {
     for (const b of ov.querySelectorAll<HTMLElement>("[data-iss-src]")) b.setAttribute("aria-selected", String(b.dataset.issSrc === f.source));
@@ -197,17 +212,17 @@ export function toggleIssuesPanel(deps: IssuesPanelDeps): void {
     starting = false;
     if (!plan.ok) {
       btn.disabled = false;
-      btn.lastElementChild!.textContent = "Start lane";
+      btn.lastElementChild!.textContent = "Start agent";
       say(`${row.key} was not started: ${plan.error}`);
       return;
     }
     const p = plan.data;
     close();
-    deps.toast({ tone: "info", title: `Starting ${p.name}`, desc: `A new lane on branch ${p.branch}, in its own worktree.`, timeout: 6000 });
+    deps.toast({ tone: "info", title: `Starting ${p.name}`, desc: `A new agent on branch ${p.branch}, in its own copy of the repo.`, timeout: 6000 });
     const r = await deps.startLane({ cwd: p.cwd, name: p.name, branch: p.branch, prompt: () => p.prompt });
     if (!r.ok) { deps.toast({ tone: "warn", title: `${p.key} did not start`, desc: r.reason, timeout: 9000 }); return; }
     const linked = await call<{ linked: boolean }>("/api/issues/link", { mapKey: p.mapKey, laneId: r.laneId, name: r.name, branch: r.branch });
-    if (!linked.ok) deps.toast({ tone: "warn", title: `${r.name} is running`, desc: `The Issues list will not show its lane: ${linked.error}`, timeout: 9000 });
+    if (!linked.ok) deps.toast({ tone: "warn", title: `${r.name} is running`, desc: `The Issues list will not show it as this issue's agent: ${linked.error}`, timeout: 9000 });
   };
 
   const saveKey = async (): Promise<void> => {
@@ -249,7 +264,7 @@ export function toggleIssuesPanel(deps: IssuesPanelDeps): void {
     if (openBtn) {
       const id = openBtn.dataset.issOpen ?? "";
       close();
-      void deps.revealLane(id).then((shown) => { if (!shown) deps.toast({ tone: "warn", title: "That lane is gone", desc: "The Fleet no longer has it. Start a new lane on the issue from the Issues panel.", timeout: 7000 }); });
+      void deps.revealLane(id).then((shown) => { if (!shown) deps.toast({ tone: "warn", title: "That agent is gone", desc: "The Fleet no longer has it. Start a new agent on the issue from the Issues panel.", timeout: 7000 }); });
     }
   });
   ov.addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.target as HTMLElement).id === "issLinearKey") { e.preventDefault(); void saveKey(); } });
@@ -260,5 +275,6 @@ export function toggleIssuesPanel(deps: IssuesPanelDeps): void {
   laneBox.addEventListener("change", () => { f.hasLane = laneBox.checked; localStorage.setItem(FILTERS_KEY, JSON.stringify(f)); paint(); });
 
   paint();
+  q<HTMLElement>(`[data-iss-src="${f.source}"]`).focus(); // focus moves into the panel, on the selected source
   void load();
 }
