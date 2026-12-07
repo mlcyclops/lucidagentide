@@ -1059,14 +1059,20 @@ button{font-family:inherit}
    .tb-fold-name) may the name end in an ellipsis. The titlebar is a grid item of #app: min-width:0 keeps its
    content from widening the page and pushing the window controls off-screen. */
 .titlebar{min-width:0}
-.titlebar .model-badge{flex:none;min-width:0;white-space:nowrap}
+.titlebar .model-badge{flex:none;min-width:0;white-space:nowrap;padding:4px 10px;font-size:12px}
 .titlebar.tb-fold-name .model-badge{flex:0 .01 auto}
 .titlebar .model-badge>.dot,.titlebar .model-badge>.ic{flex:none}
 .titlebar .model-badge #modelName{min-width:0;overflow:hidden;text-overflow:ellipsis}
 .titlebar .tb-chip.tb-folded{display:none}
 .titlebar.tb-fold-zoom .zoom-wrap{display:none}
 .titlebar.tb-fold-zoom{gap:8px}
-.titlebar .repo-chip .rc-branch{flex:0 .5 auto;min-width:3ch}
+/* #786: the name (with its icon) never gives way; the remote shrinks first, then the branch, and titlebar_fit.ts
+   hides a piece whole (rc-no-push, rc-no-branch) once it would show under about 6ch, so the chip hugs what is left. */
+.titlebar .repo-chip .rc-name{flex:0 0 auto;min-width:0;max-width:calc(100% - 18px)}
+.titlebar .repo-chip .rc-branch{flex:0 1 auto;min-width:0}
+.titlebar .repo-chip .rc-push{flex:0 1000 auto;min-width:0}
+.titlebar .repo-chip .rc-slug{min-width:0}
+.titlebar .repo-chip.rc-no-push .rc-push,.titlebar .repo-chip.rc-no-branch .rc-branch{display:none}
 /* Persona + Skills pills in the titlebar (moved out of the composer so they never squish). Match the model-badge family. */
 .titlebar .tb-chip{-webkit-app-region:no-drag;display:inline-flex;align-items:center;gap:5px;flex:none;white-space:nowrap;
   background:linear-gradient(180deg,var(--bg-3),var(--bg-2));border:1px solid var(--line);border-radius:999px;
@@ -8732,8 +8738,9 @@ td.row-act .btn-mini{padding:3px 8px;font-size:10.5px}
 .repo-chip .rc-branch{flex:none;max-width:16ch;overflow:hidden;text-overflow:ellipsis;font-family:var(--mono);font-size:.92em;
   color:var(--txt-2);background:var(--bg-1);border:1px solid var(--line-soft);border-radius:5px;padding:0 5px}
 .repo-chip .rc-slug{flex:0 1 auto;min-width:6ch;overflow:hidden;text-overflow:ellipsis;color:var(--green)}
-.repo-chip>.ic:nth-of-type(2){color:var(--green)}
-.titlebar .tb-chip.repo-chip{max-width:min(460px,34vw);gap:6px;flex:0 1 auto;min-width:7rem}
+.repo-chip .rc-push{display:inline-flex;align-items:center;gap:5px;flex:0 1 auto;min-width:0;overflow:hidden}
+.repo-chip .rc-push>.ic{flex:none;color:var(--green)}
+.titlebar .tb-chip.repo-chip{max-width:min(460px,34vw);column-gap:6px;flex:0 1 auto;min-width:7rem}
 .titlebar .tb-chip.repo-chip.rc-on-lane{border-color:color-mix(in srgb,var(--accent) 55%,var(--line))}
 /* sidebar workspace bar: the workspace on top, the repo + push target under it */
 .ws-bar{flex-direction:column;align-items:stretch;gap:3px}
