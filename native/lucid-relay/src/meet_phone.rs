@@ -68,9 +68,10 @@ pub(super) const REPLAYED: &str = "this webhook was already received";
 const NO_LENGTH: &str = "the webhook needs a Content-Length";
 const BAD_EVENT: &str = "the webhook body must be a JSON object with its event id";
 // relay.json `phone` (section 2)
-const SHAPE: &str = "relay settings: phone must be {webhook_listen, webhook_from, lines, outbound_trunk, conference, sms, routes}";
+const SHAPE: &str = "relay settings: phone must be {webhook_listen, webhook_from, lines, outbound_trunk, dial_format, conference, sms, routes}";
 // `sms` (revision 2, section 10.1) is checked by meet_sms
-const FIELDS: [&str; 7] = ["webhook_listen", "webhook_from", "lines", "outbound_trunk", "conference", "sms", "routes"];
+const FIELDS: [&str; 8] = ["webhook_listen", "webhook_from", "lines", "outbound_trunk", "dial_format", "conference", "sms", "routes"];
+const DIAL_FORMAT: &str = "relay settings: phone.dial_format must be \"e164\" or \"nanp\"";
 const ROUTES: &str = "relay settings: phone.routes must map E.164 numbers to this node's voip.ms routing (like \"sip:88104\"), and needs phone.sms";
 const LISTEN: &str = "relay settings: phone.webhook_listen must be host:port (where the media server's webhooks arrive)";
 const FROM: &str = "relay settings: phone.webhook_from must list the media servers' address ranges (CIDR)";
@@ -90,6 +91,9 @@ pub struct Cfg {
     lines: Vec<(String, String)>,
     /// The LiveKit outbound trunk ("" = no calls out).
     outbound: String,
+    /// `dial_format` "nanp": the trunk's provider takes North American dialing (voip.ms answers 404 to `+`), so a
+    /// number goes out as `dial_number` writes it; false: E.164 as it is.
+    nanp: bool,
     /// The conference numbers and their LiveKit inbound trunk ("" = no conference number).
     numbers: Vec<String>,
     trunk: String,
@@ -110,6 +114,17 @@ impl Cfg {
     fn conference(&self) -> bool {
         !self.trunk.is_empty()
     }
+
+    /// The numbers whose texts may arrive here: every line, then the conference numbers, each once.
+    fn sms_numbers(&self) -> Vec<String> {
+        let mut out: Vec<String> = self.lines.iter().map(|(n, _)| n.clone()).collect();
+        for n in &self.numbers {
+            if !out.contains(n) {
+                out.push(n.clone());
+            }
+        }
+        out
+    }
 }
 
 /// One phone participant of a stay (the contract's phone record).
@@ -128,7 +143,8 @@ struct Caller {
     line: String,
     /// Whose phone call it is ("" for a conference caller).
     owner: String,
-    /// The invite that rings for it (an inbound personal call), and whether it was answered.
+    /// The invite that rings for it (an inbound personal call), and whether the call was answered: an inbound
+    /// personal call's invite was, an outbound call's number picked up (`sip_answered`), a conference caller always.
     invite: String,
     answered: bool,
 }
@@ -233,6 +249,63 @@ fn status_of(status: Option<u16>) -> String {
     status.map(|s| s.to_string()).unwrap_or_else(|| "failed".into())
 }
 
+/// An E.164 number as the outbound trunk dials it (`sip_call_to`): as it is, or with `nanp` (a provider in North
+/// American dialing mode, like voip.ms) `+1` and 10 digits as `1` and the 10 digits, any other number as `011` and
+/// its digits.
+fn dial_number(number: &str, nanp: bool) -> String {
+    match number.strip_prefix('+').filter(|_| nanp) {
+        Some(digits) if digits.len() == 11 && digits.starts_with('1') => digits.to_string(),
+        Some(digits) => format!("011{digits}"),
+        None => number.to_string(),
+    }
+}
+
+/// A SIP participant's attribute `sip.callStatus` (LiveKit SIP: `dialing`, `ringing`, `automation`, `active`, then
+/// `hangup`; a call that fails keeps the status it had).
+fn call_status(p: &Obj) -> String {
+    as_obj(p.get("attributes")).map(|a| pj::text_of(a, "sip.callStatus")).unwrap_or_default()
+}
+
+/// LiveKit SIP says the number picked up: `sip.callStatus` reached `active` (then `hangup` when it ends), or the
+/// answer time `lk.sip.answerTime` is set.
+fn sip_answered(p: &Obj) -> bool {
+    let answered_at = as_obj(p.get("attributes")).is_some_and(|a| !pj::text_of(a, "lk.sip.answerTime").is_empty());
+    answered_at || matches!(call_status(p).as_str(), "active" | "hangup")
+}
+
+/// The participant's `disconnect_reason` (protojson: its name, or its number with enum numbers), "" when absent.
+fn disconnect_reason(p: &Obj) -> String {
+    let v = p.get("disconnectReason").or_else(|| p.get("disconnect_reason"));
+    match (v.and_then(Value::as_str), pj::as_int(v)) {
+        (Some(name), _) => name.to_string(),
+        (None, Some(0)) => "UNKNOWN_REASON".into(),
+        (None, Some(1)) => "CLIENT_INITIATED".into(),
+        (None, Some(11)) => "USER_UNAVAILABLE".into(),
+        (None, Some(12)) => "USER_REJECTED".into(),
+        (None, Some(13)) => "SIP_TRUNK_FAILURE".into(),
+        (None, Some(n)) => n.to_string(),
+        (None, None) => String::new(),
+    }
+}
+
+/// An outbound leg that left (`participant_left`) without its number ever picking up: the `reason` its seats hear
+/// (`unreachable`, `declined` or `failed`). LiveKit SIP names why in `disconnect_reason`: USER_UNAVAILABLE for SIP
+/// 404, 408, 480 and other 4xx and for no answer, USER_REJECTED for 486, 488 and 6xx, SIP_TRUNK_FAILURE for 5xx and
+/// the network; a leg that left still dialing or ringing without a reason was never answered. None: it was answered
+/// (or LiveKit gives no sign it was not).
+fn out_failure(answered: bool, p: &Obj) -> Option<&'static str> {
+    if answered || sip_answered(p) {
+        return None;
+    }
+    let unanswered = matches!(call_status(p).as_str(), "dialing" | "ringing");
+    match disconnect_reason(p).as_str() {
+        "USER_UNAVAILABLE" => Some("unreachable"),
+        "USER_REJECTED" => Some("declined"),
+        "" | "UNKNOWN_REASON" | "CLIENT_INITIATED" => unanswered.then_some("unreachable"),
+        _ => Some("failed"),
+    }
+}
+
 /// `host:port` of `webhook_listen` (and of `sms.callback_listen`; an IPv6 host in brackets).
 pub(super) fn listen_parts(text: &str) -> Option<(String, u16)> {
     let (host, port) = text.rsplit_once(':')?;
@@ -279,6 +352,14 @@ fn parse(v: &Value) -> Result<Cfg, String> {
         Some(Value::String(t)) if !t.trim().is_empty() && pj::printable(t) => t.trim().to_string(),
         Some(_) => return Err(OUTBOUND.into()),
     };
+    // voip.ms answers 404 to a `+` number (its accounts dial North American style): it is the default with its texts
+    let voipms = o.get("sms").and_then(|s| s.get("provider")).and_then(Value::as_str).is_some_and(|p| p.trim() == "voipms");
+    let nanp = match o.get("dial_format") {
+        None | Some(Value::Null) => voipms,
+        Some(Value::String(f)) if f.trim() == "e164" => false,
+        Some(Value::String(f)) if f.trim() == "nanp" => true,
+        Some(_) => return Err(DIAL_FORMAT.into()),
+    };
     let (numbers, trunk) = match o.get("conference") {
         None | Some(Value::Null) => (Vec::new(), String::new()),
         Some(Value::Object(c)) if c.len() == 2 => {
@@ -311,7 +392,7 @@ fn parse(v: &Value) -> Result<Cfg, String> {
         }
         Some(_) => return Err(ROUTES.into()),
     }
-    Ok(Cfg { host, port, from, lines, outbound, numbers, trunk, routes })
+    Ok(Cfg { host, port, from, lines, outbound, nanp, numbers, trunk, routes })
 }
 
 /// The id of a dispatch rule LiveKit answered (protojson's proto name or its camel case).
@@ -433,11 +514,12 @@ impl State {
         }
         let yes = |b: bool| if b { "yes" } else { "no" };
         log_info(&format!(
-            "phone configured webhook={}:{} lines={} outbound={} conference={} routes={}",
+            "phone configured webhook={}:{} lines={} outbound={} dial={} conference={} routes={}",
             cfg.host,
             cfg.port,
             cfg.lines.len(),
             yes(!cfg.outbound.is_empty()),
+            if cfg.nanp { "nanp" } else { "e164" },
             yes(cfg.conference()),
             cfg.routes.len()
         ));
@@ -622,7 +704,7 @@ impl State {
         }
         match pj::text_of(event, "event").as_str() {
             "participant_joined" => self.phone_joined(&lk_room, &identity, p),
-            "participant_left" => self.phone_left(&lk_room, &identity),
+            "participant_left" => self.phone_left(&lk_room, &identity, p),
             _ => {}
         }
     }
@@ -640,7 +722,13 @@ impl State {
             let switch = !stay.switched;
             stay.switched = true;
             match stay.callers.iter_mut().find(|c| c.identity == identity) {
-                Some(c) => c.state = CONNECTED,
+                Some(c) => {
+                    c.state = CONNECTED;
+                    // an outbound leg joins while it dials: answered only once LiveKit SIP says the number picked up
+                    if c.kind == "out" && sip_answered(p) {
+                        c.answered = true;
+                    }
+                }
                 None => {
                     let owner = if stay.kind == PERSONAL { stay.owner.clone() } else { String::new() };
                     stay.callers.push(Caller { identity: identity.to_string(), number, name, kind: "in", state: CONNECTED, line, owner, invite: String::new(), answered: true });
@@ -747,9 +835,10 @@ impl State {
         log_info(&format!("phone ring room={room} principal={owner} sessions={} push={}", capable.len(), if rows { "yes" } else { "no" }));
     }
 
-    /// `participant_left` of a SIP participant: its record ends. Hanging up while it rings settles the invite
-    /// `cancelled`; a personal call whose last phone participant left ends (section 7).
-    fn phone_left(&mut self, lk_room: &str, identity: &str) {
+    /// `participant_left` of a SIP participant (`p`): its record ends. Hanging up while it rings settles the invite
+    /// `cancelled`; a personal call whose last phone participant left ends (section 7), with a `reason` when that was
+    /// an outbound call whose number never picked up.
+    fn phone_left(&mut self, lk_room: &str, identity: &str, p: &Obj) {
         let Some(room) = self.phone_room_of(lk_room) else { return };
         let Some(stay) = self.ph.stays.get_mut(&room) else { return };
         let Some(i) = stay.callers.iter().position(|c| c.identity == identity) else { return };
@@ -762,19 +851,29 @@ impl State {
             self.nt_settle(&caller.owner, &caller.invite, "cancelled", "", now);
         }
         if kind == PERSONAL && empty {
-            self.phone_hangup(&room);
+            let failed = if caller.kind == "out" { out_failure(caller.answered, p) } else { None };
+            let status = format!("{}/{}", kv(&disconnect_reason(p)), kv(&call_status(p)));
+            self.phone_hangup(&room, failed.map(|reason| (reason, status)));
         } else {
             self.phone_tell(&room);
         }
     }
 
     /// Section 7: the last phone participant of a personal call left: its seats hear `phone` with no callers, then
-    /// `ended` (`why: "phone_hangup"`), and are dropped (the last one ends the stay and deletes its LiveKit room).
-    fn phone_hangup(&mut self, room: &str) {
+    /// `ended` (`why: "phone_hangup"`, and its `reason` when `failed`, an outbound call that never connected, with
+    /// LiveKit's disconnect reason and call status for the log; released apps know only this `why`, and a newer one
+    /// tells the failure from the `reason`), and are dropped (the last one ends the stay and deletes its LiveKit
+    /// room).
+    fn phone_hangup(&mut self, room: &str, failed: Option<(&'static str, String)>) {
+        let why = "phone_hangup";
         let seats: Vec<String> = self.peers.values().filter(|p| p.room == room).map(|p| p.peer_id.clone()).collect();
         if !seats.is_empty() {
             self.phone_tell(room);
-            let ended = Arc::new(obj([("type", Value::from("ended")), ("room", Value::from(room)), ("why", Value::from("phone_hangup"))]));
+            let mut ended = obj([("type", Value::from("ended")), ("room", Value::from(room)), ("why", Value::from(why))]);
+            if let Some((reason, _)) = &failed {
+                ended.insert("reason".into(), Value::from(*reason));
+            }
+            let ended = Arc::new(ended);
             for id in &seats {
                 self.push_peer(id, Arc::clone(&ended));
             }
@@ -784,11 +883,14 @@ impl State {
                     let moved = super::Moved { principal: p.who.principal.clone(), event: p.events.back().map(Queued::answer).unwrap_or_default(), at: pj::mono() };
                     self.moved.insert(id.clone(), moved);
                 }
-                self.drop_peer(id, "phone_hangup", true, true, "");
+                self.drop_peer(id, why, true, true, "");
             }
         }
         self.ph.stays.remove(room);
-        log_info(&format!("phone ended room={room} why=phone_hangup seats={}", seats.len()));
+        match &failed {
+            Some((reason, status)) => log_info(&format!("phone ended room={room} why={why} reason={reason} status={status} seats={}", seats.len())),
+            None => log_info(&format!("phone ended room={room} why={why} seats={}", seats.len())),
+        }
     }
 
     /// nt_settle of a phone call's invite (section 5.1): answered marks the call answered; declined and missed remove
@@ -871,7 +973,7 @@ impl State {
     /// Tests of other hub modules (meet_contact.rs): only `principal` holds the line `number`, nothing else set up.
     #[cfg(test)]
     pub(super) fn phone_test_line(&mut self, number: &str, principal: &str) {
-        let cfg = Cfg { host: String::new(), port: 0, from: Vec::new(), lines: vec![(number.to_string(), principal.to_string())], outbound: String::new(), numbers: Vec::new(), trunk: String::new(), routes: Vec::new() };
+        let cfg = Cfg { host: String::new(), port: 0, from: Vec::new(), lines: vec![(number.to_string(), principal.to_string())], outbound: String::new(), nanp: false, numbers: Vec::new(), trunk: String::new(), routes: Vec::new() };
         self.ph.cfg = Some(Arc::new(cfg));
     }
 
@@ -961,7 +1063,7 @@ impl Hub {
             Some(_) => return bad(BAD_ROOM),
         };
         let identity = format!("sip_out_{}", pj::token_hex(4));
-        let caller = Caller { identity: identity.clone(), number: to.clone(), name: String::new(), kind: "out", state: RINGING, line: line.clone(), owner: who.principal.clone(), invite: String::new(), answered: true };
+        let caller = Caller { identity: identity.clone(), number: to.clone(), name: String::new(), kind: "out", state: RINGING, line: line.clone(), owner: who.principal.clone(), invite: String::new(), answered: false };
         let view = caller.view();
         let Some(stay) = st.ph.stays.get_mut(&room) else { return Err(E::Internal("the phone stay went".into())) };
         stay.callers.push(caller);
@@ -973,7 +1075,7 @@ impl Hub {
         self.wake();
         let body = obj([
             ("sip_trunk_id", Value::from(cfg.outbound.clone())),
-            ("sip_call_to", Value::from(to.clone())),
+            ("sip_call_to", Value::from(dial_number(&to, cfg.nanp))),
             ("sip_number", Value::from(line.clone())),
             ("room_name", Value::from(lk_room.clone())),
             ("participant_identity", Value::from(identity.clone())),
@@ -1037,15 +1139,19 @@ struct Port {
 const ROUTES_RETRY_S: u64 = 60;
 const ROUTES_WAIT_S: u64 = 5;
 
-/// Failover (`phone.routes`): calls follow the node that serves people. Once this node serves (a promotion or a
-/// handover restarts it, and it may start fenced and unfence a moment later), voip.ms's routing of each number is
-/// pointed at this node's media server, tried each minute until voip.ms takes it, once per start. A standby never
-/// changes the routing.
+/// Failover (`phone.routes`, `phone.sms.callback_url`): calls and texts follow the node that serves people. Once
+/// this node serves (a promotion or a handover restarts it, and it may start fenced and unfence a moment later),
+/// voip.ms's routing of each number is pointed at this node's media server, and the SMS callback of every line and
+/// conference number at this node's callback listener, each tried each minute until voip.ms takes it, once per
+/// start. A standby never changes either.
 fn spawn_routes(cfg: &Cfg, hub: Arc<Hub>) -> Result<(), String> {
-    if cfg.routes.is_empty() {
+    let api = hub.st.lock().sms_api();
+    let numbers = if api.as_ref().is_some_and(|a| a.has_callback_url()) { cfg.sms_numbers() } else { Vec::new() };
+    let (mut routed, mut called) = (cfg.routes.is_empty(), numbers.is_empty());
+    if routed && called {
         return Ok(());
     }
-    let Some(api) = hub.st.lock().sms_api() else { return Err(ROUTES.into()) };
+    let Some(api) = api else { return Err(ROUTES.into()) };
     let routes = cfg.routes.clone();
     std::thread::Builder::new()
         .name("relay-phone-routes".into())
@@ -1054,16 +1160,34 @@ fn spawn_routes(cfg: &Cfg, hub: Arc<Hub>) -> Result<(), String> {
                 std::thread::sleep(std::time::Duration::from_secs(ROUTES_WAIT_S));
                 continue;
             }
-            match api.route_numbers(&routes) {
-                Ok(changed) if changed.is_empty() => {
-                    log_info(&format!("phone routes already here numbers={}", routes.len()));
-                    return;
+            if !routed {
+                match api.route_numbers(&routes) {
+                    Ok(changed) if changed.is_empty() => {
+                        log_info(&format!("phone routes already here numbers={}", routes.len()));
+                        routed = true;
+                    }
+                    Ok(changed) => {
+                        log_info(&format!("phone routes moved here: {}", changed.join(", ")));
+                        routed = true;
+                    }
+                    Err(e) => log_warn(&format!("phone routes not set: {e} (again in {ROUTES_RETRY_S} s)")),
                 }
-                Ok(changed) => {
-                    log_info(&format!("phone routes moved here: {}", changed.join(", ")));
-                    return;
+            }
+            if !called {
+                match api.callback_numbers(&numbers) {
+                    Ok((here, changed)) if changed.is_empty() => {
+                        log_info(&format!("sms callback already here numbers={here}"));
+                        called = true;
+                    }
+                    Ok((_, changed)) => {
+                        log_info(&format!("sms callback set numbers={}: {}", changed.len(), changed.join(", ")));
+                        called = true;
+                    }
+                    Err(e) => log_warn(&format!("sms callback not set: {e} (again in {ROUTES_RETRY_S} s)")),
                 }
-                Err(e) => log_warn(&format!("phone routes not set: {e} (again in {ROUTES_RETRY_S} s)")),
+            }
+            if routed && called {
+                return;
             }
             std::thread::sleep(std::time::Duration::from_secs(ROUTES_RETRY_S));
         })
@@ -1462,6 +1586,138 @@ mod tests {
         // phone off: 404
         h.st.lock().ph.cfg = None;
         assert_eq!(refusal(h.phone_call(&sa, &ann, Some(&json!(CALLER)), None)), UNKNOWN);
+    }
+
+    /// A LiveKit SIP service on 127.0.0.1 that answers every call `{}`; each call's method and JSON body.
+    fn fake_sip() -> (u16, Arc<Mutex<Vec<(String, Value)>>>) {
+        use std::io::BufRead;
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let calls = seen.clone();
+        std::thread::spawn(move || {
+            for conn in listener.incoming() {
+                let Ok(mut tcp) = conn else { continue };
+                let mut reader = BufReader::new(tcp.try_clone().unwrap());
+                let mut request = String::new();
+                let _ = reader.read_line(&mut request);
+                let mut length = 0usize;
+                loop {
+                    let mut line = String::new();
+                    if reader.read_line(&mut line).unwrap_or(0) == 0 || line.trim_end().is_empty() {
+                        break;
+                    }
+                    if let Some((k, v)) = line.trim_end().split_once(':') {
+                        if k.eq_ignore_ascii_case("content-length") {
+                            length = v.trim().parse().unwrap_or(0);
+                        }
+                    }
+                }
+                let mut body = vec![0u8; length];
+                let _ = reader.read_exact(&mut body);
+                let method = request.split_whitespace().nth(1).unwrap_or_default().rsplit('/').next().unwrap_or_default().to_string();
+                calls.lock().push((method, serde_json::from_slice(&body).unwrap_or(Value::Null)));
+                let _ = tcp.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}");
+            }
+        });
+        (port, seen)
+    }
+
+    /// A webhook about an outbound call's SIP participant: its `sip.callStatus` ("" = no attributes) and, unless
+    /// null, its `disconnectReason`.
+    fn out_event(kind: &str, lk_room: &str, identity: &str, status: &str, reason: Value) -> Vec<u8> {
+        let mut participant = json!({"sid": "PA_2", "identity": identity, "name": "+19546637669", "kind": "SIP", "state": "ACTIVE"});
+        if !status.is_empty() {
+            participant["attributes"] = json!({"sip.phoneNumber": "+19546637669", "sip.trunkPhoneNumber": LINE, "sip.trunkID": "ST_out", "sip.callStatus": status});
+        }
+        if !reason.is_null() {
+            participant["disconnectReason"] = reason;
+        }
+        serde_json::to_vec(&json!({"event": kind, "id": format!("EV_{}", pj::token_hex(6)), "createdAt": "1700000000", "room": {"sid": "RM_2", "name": lk_room}, "participant": participant})).unwrap()
+    }
+
+    #[test]
+    fn calls_out_dial_the_number_as_the_trunk_takes_it() {
+        // nanp: North America as 1 and its 10 digits, any other number after 011; e164: as it is
+        assert_eq!(dial_number("+19546637669", true), "19546637669");
+        assert_eq!(dial_number("+447911123456", true), "011447911123456");
+        assert_eq!(dial_number("+1941555", true), "0111941555");
+        assert_eq!(dial_number("+19546637669", false), "+19546637669");
+        // absent: nanp with voip.ms texts, e164 otherwise; dial_format decides when set
+        let nanp = |dial: Value, sms: bool| {
+            let mut s = settings(false);
+            s["dial_format"] = dial;
+            if sms {
+                s["sms"] = json!({"provider": "voipms"});
+            }
+            parse(&s).map(|c| c.nanp)
+        };
+        assert_eq!(nanp(Value::Null, true), Ok(true));
+        assert_eq!(nanp(Value::Null, false), Ok(false));
+        assert_eq!(nanp(json!("e164"), true), Ok(false));
+        assert_eq!(nanp(json!("nanp"), false), Ok(true));
+        for bad in [json!("E.164"), json!(""), json!(true)] {
+            assert_eq!(nanp(bad.clone(), false), Err(DIAL_FORMAT.to_string()), "{bad}");
+        }
+        // the call goes out as the trunk dials it; its record, view and LiveKit name keep E.164
+        let (port, seen) = fake_sip();
+        let h = hub();
+        {
+            let mut st = h.st.lock();
+            st.sfu_test_server_at(port);
+            let mut s = settings(false);
+            s["dial_format"] = json!("nanp");
+            st.ph.cfg = Some(Arc::new(parse(&s).unwrap()));
+        }
+        let ann = person("ann@x", "aaaaaaaaaaaaaaaa");
+        let (sa, _) = hello(&h, &ann, json!(["phone"]));
+        for (to, dialed) in [("+19546637669", "19546637669"), ("+447911123456", "011447911123456")] {
+            let placed = h.phone_call(&sa, &ann, Some(&json!(to)), None).unwrap();
+            assert_eq!(placed["phone"]["number"], json!(to));
+            let (method, body) = seen.lock().last().cloned().unwrap();
+            assert_eq!(method, "CreateSIPParticipant");
+            assert_eq!((&body["sip_call_to"], &body["participant_name"], &body["sip_number"]), (&json!(dialed), &json!(to), &json!(LINE)));
+        }
+        // e164: as it is
+        h.st.lock().ph.cfg = Some(Arc::new(parse(&settings(false)).unwrap()));
+        h.phone_call(&sa, &ann, Some(&json!("+19546637669")), None).unwrap();
+        assert_eq!(seen.lock().last().unwrap().1["sip_call_to"], json!("+19546637669"));
+    }
+
+    #[test]
+    fn an_outbound_call_that_never_connects_ends_with_its_reason() {
+        let (port, _) = fake_sip();
+        let h = hub();
+        h.st.lock().sfu_test_server_at(port);
+        let ann = person("ann@x", "aaaaaaaaaaaaaaaa");
+        let (sa, _) = hello(&h, &ann, json!(["phone"]));
+        // (sip.callStatus when it joined, when it left, LiveKit's disconnect reason, the seat's reason); the `why` is
+        // always `phone_hangup` (released apps end the call screen on no other)
+        let cases = [
+            ("dialing", "dialing", json!("USER_UNAVAILABLE"), Some("unreachable")),
+            ("dialing", "ringing", json!("USER_REJECTED"), Some("declined")),
+            ("dialing", "dialing", json!(13), Some("failed")),
+            ("dialing", "ringing", json!("CLIENT_INITIATED"), Some("unreachable")),
+            // it picked up, then hung up (or LiveKit said so when it joined): an ordinary hang-up, no reason
+            ("dialing", "hangup", json!("CLIENT_INITIATED"), None),
+            ("active", "", json!("SIP_TRUNK_FAILURE"), None),
+        ];
+        for (joined, left, reason, failure) in cases {
+            let placed = h.phone_call(&sa, &ann, Some(&json!("+19546637669")), None).unwrap();
+            let room = placed["room"].as_str().unwrap().to_string();
+            let identity = placed["phone"]["identity"].as_str().unwrap().to_string();
+            let lk_room = h.st.lock().ph.stays[&room].lk_room.clone();
+            let seat = h.join(&room, &ann, "", false, Some(&caps(json!(["peer_identity", "phone"])))).unwrap();
+            let peer = seat["peer"].as_str().unwrap().to_string();
+            h.st.lock().peers.get_mut(&peer).unwrap().polls = 1; // a poll waits: the seat's last events stay readable
+            h.phone_webhook(&out_event("participant_joined", &lk_room, &identity, joined, Value::Null)).unwrap();
+            h.phone_webhook(&out_event("participant_left", &lk_room, &identity, left, reason.clone())).unwrap();
+            let st = h.st.lock();
+            assert!(!st.peers.contains_key(&peer) && !st.ph.stays.contains_key(&room), "{reason}");
+            let ended = st.gone[&peer].events.back().unwrap().answer();
+            let want = failure.map(|r| json!(r));
+            assert_eq!((&ended["type"], &ended["room"], &ended["why"], ended.get("reason")), (&json!("ended"), &json!(room), &json!("phone_hangup"), want.as_ref()), "{reason}");
+        }
     }
 
     #[test]

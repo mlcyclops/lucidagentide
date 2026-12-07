@@ -19,7 +19,7 @@ Settings as it exists on master and say which ones the rework closes.
 - Every `z-index` on a fixed or overlay selector in `desktop/renderer/styles.css`.
 - The user's reports: Workspace opens Settings behind the Fleet window; Settings is a 540px flyout of
   about 30 collapsed cards including a headerless "Semantic search" blob; the right rail shows 8 tiles of
-  zeros; composer placeholder "Ask the agent...  every tool call is scanned before it runs".
+  zeros; composer placeholder "Ask the agent... every tool call is scanned".
 - Line numbers are from master at the start of P-SETUX.1. The concurrent Settings rework shifts
   `app.ts` lines, so every citation also names its function, id or selector: that name is the stable
   anchor; the line is where it was on master.
@@ -65,7 +65,7 @@ Every overlay a PR adds names its tier here. Settings currently has no tier: it 
 | Tier | z-index | Selectors (styles.css line) |
 |---|---|---|
 | Content | auto, 26 | Skills/Knowledge/Meetings asides, inspector; `#prevCurtain` composer preview chip at 26 inside `main.center` (ADR-0621). P-PREVIEW.CHIP1: the same chip (`.pchip`) floats in a fleet lane's transcript corner (`.pchip-host`, 4 inside `.fleet-out-wrap`, under the lane's jump pair at 5), just above an orbit spoke card (inside the card), and beside agent nodes in Visualize (3 inside `.viz-stage`, hover card `.pchip-pop` at 6) |
-| Dock | 55 | `.share-dock` / `#fleetDock.fleet-dock` (5471) |
+| Dock | 55..55+n-1 (last used on top) | `.share-dock` / `#fleetDock.fleet-dock` (5471) |
 | Side panel | 90 | `.ide-panel` (5052); `#preview` Preview fly-out (3801), above a floating Fleet dock (ADR-0645) |
 | Full-screen view | 92, 93 | `.orbit-view` Fleet Orbit (7005); `#vizView` Visualize (93, ADR-0622) |
 | Panel over Visualize | 94 | `#preview.over-viz`: the Preview fly-out opened while Visualize is up (an Agent Worlds preview chip, P-PREVIEW.CHIP1). Same column, resize edge and `lucid.preview-w` width; Visualize keeps running behind it and is not modal meanwhile. Its X, Esc (focus in the panel, or a first Esc anywhere in Visualize) or a press on the world slide it back to the chip. Shares 94 with the titlebar callout, which comes later in the DOM and stays on top |

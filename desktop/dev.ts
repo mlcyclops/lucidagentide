@@ -675,6 +675,7 @@ import { buildRecall } from "../harness/memory/recall.ts";
 import { Db } from "../harness/memory/db.ts";
 import type { ImportVendor } from "../harness/personal/import_adapters.ts";
 import type { CuiDesignation } from "../harness/export/vault_export.ts";
+import { migrateLegacyObsDb } from "../harness/memory/obs_path.ts"; // P-UPDATE.2 (ADR-0742)
 
 vaultStartupCleanup(); // security review: re-blank a `.env` and wipe secret temp folders a killed or crashed engine left, before anything else
 applyEnv(mayHoldGlobalEnv); // make stored API keys available to a spawned omp acp (never under a reserved env name)
@@ -1749,6 +1750,9 @@ function ompBin(): string {
 // process.execPath (the on-disk binary at <repo>/bin/lucid-engine); a dev run uses import.meta.dir as-is.
 const DESKTOP_DIR = engineDesktopDir(import.meta.dir, process.execPath, existsSync);
 const REPO_DIR = join(DESKTOP_DIR, "..");
+// P-UPDATE.2 (ADR-0742): move a pre-update install-folder gate DB into the data root once, here, before any
+// omp child exists, so no gate child races the move and the Memory panel sees the history at once.
+migrateLegacyObsDb(process.env, REPO_DIR);
 // ADR-0541: the offered add-ons, <resources>/addons in a packaged app and desktop/addons in a dev run.
 const ADDONS_DIR = addonsDir(process.env.LUCID_RESOURCES || DESKTOP_DIR);
 const ROOT = join(DESKTOP_DIR, "renderer");

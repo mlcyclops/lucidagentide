@@ -200,6 +200,9 @@ pub struct Staged {
     /// The whole unsigned policy, its `ai.map_sha256` naming `map`.
     pub policy: Value,
     pub map_sha256: String,
+    /// The signed policy this was built on (unsigned body): the policy step carries it as `base`, so the signing
+    /// device shows what changes and refuses a change to anything else (AP-1 9.2).
+    pub before: Value,
 }
 
 impl Staged {
@@ -230,7 +233,7 @@ pub fn stage(org: &str, by: &str, current_policy: &Value, current_map: Option<&V
     check(&policy, &map).map_err(invalid)?;
     let base_map = current_map.and_then(|m| m.get("seq")).and_then(Value::as_i64).unwrap_or(0);
     let digest = sha256_hex(&canonical_json(&json!({"policy": policy, "map": map})).map_err(invalid)?);
-    Ok(Staged { id: format!("st_{}", &digest[..16]), org: org.into(), by: by.into(), at: t, base: (base_seq, base_map), map, policy, map_sha256: hash })
+    Ok(Staged { id: format!("st_{}", &digest[..16]), org: org.into(), by: by.into(), at: t, base: (base_seq, base_map), map, policy, map_sha256: hash, before: current_policy.clone() })
 }
 
 /// The staged changes of this console (memory only: a restart drops them, as a staged email setting).
@@ -285,11 +288,12 @@ impl SignStep {
 }
 
 /// The `meet.ai.sign` request target for `step` of a save by `principal`: the map step carries only the map; the
-/// policy step carries only the policy (naming the map's hash). Nothing for `Done`.
+/// policy step carries the policy (naming the map's hash) and, as `base`, the signed policy it was built on. Nothing
+/// for `Done`.
 pub fn sign_target(s: &Staged, principal: &str, step: SignStep) -> Option<Value> {
     match step {
         SignStep::Map => Some(json!({"principal": principal, "org": s.org, "step": "map", "op": "sign_org_ai", "map": s.map, "map_sha256": s.map_sha256})),
-        SignStep::Policy => Some(json!({"principal": principal, "org": s.org, "step": "policy", "op": "sign_org_policy", "policy": s.policy, "map_sha256": s.map_sha256})),
+        SignStep::Policy => Some(json!({"principal": principal, "org": s.org, "step": "policy", "op": "sign_org_policy", "policy": s.policy, "map_sha256": s.map_sha256, "base": s.before})),
         SignStep::Done => None,
     }
 }
@@ -756,6 +760,7 @@ mod tests {
         assert_eq!(second["op"], json!("sign_org_policy"));
         assert_eq!(second["policy"]["ai"]["map_sha256"], json!(s.map_sha256));
         assert!(second.get("map").is_none());
+        assert_eq!(second["base"], policy(), "the policy step carries the policy it was built on");
         // done only when the current policy names the staged map at a newer seq
         assert_eq!(after_signed(&s, SignStep::Policy, &stored).unwrap_err().message, POLICY_OTHER_MAP);
         let old_seq = Observed { map_stored: true, policy: Some((s.map_sha256.clone(), 7)) };

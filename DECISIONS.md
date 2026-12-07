@@ -29405,3 +29405,115 @@ Tests: `kgw_tour_model.test.ts` 20 pass.
 **Proof.** `bun test desktop/renderer/palette_rank.test.ts`: 6 pass. `make demo-P-SEARCH.1` runs the ranking, kg_search, UX gate and ADR numbering tests and syntax-checks `desktop/scripts/demo_p_search_1.mjs`, which drives a QA instance over CDP: `/` opens and focuses the palette, `dark theme` then Enter opens the Theme card, `/` in the composer types a slash, the pill hits at 1440 and about 900 wide, and auditBoxes passes on the title bar and the open palette.
 
 **Consequences.** Duplicate Security, Memory and Plugins palette entries are gone, since the rail views now come from the DOM. A `/` keystroke outside a text field no longer reaches the page. Relates to ADR-0632 and ADR-0633.
+## ADR-0741 -- P-UPDATE.1: the updater checks every few hours and shows its progress in an in-app card that only moves forward (2026-12-05, Proposed)
+
+**Status:** Proposed. For consideration; nothing here is built. Tracking issue: #752. Epic: #757 (ADR-0741 to ADR-0745).
+
+**Context.** Found 2026-12-05 on the owner's Windows machine: the installed app was `2.7.2-beta.6` after `v2.8.1` shipped, so the Sasquatch (ADR-0734), background roasting (ADR-0733) and the thirty state worlds (ADR-0738) looked missing from 2.8.1. The app launched 2026-12-04 08:04:39; `desktop/updater.ts` calls `autoUpdater.checkForUpdates()` once, in `initAutoUpdate`; at 08:04 the newest release was `v2.7.2-beta.7`, which downloaded into `%LOCALAPPDATA%\lucidagentide-desktop-updater\pending\` (its sha512 matches beta.7's `latest.yml`) and was never installed. `v2.8.1` was published at 08:32 and never seen. ADR-0246 named the same one-shot check on macOS.
+
+The owner also reports the update progress bar is slow and jumps to the end, then back to the start or middle. Cause, in the electron-builder 25.1.8 NSIS templates: the old uninstaller runs `/S` and deletes the whole install folder (`installUtil.nsh:224`, then `RMDir /r`); `Nsis7z::Extract` unpacks the 683 MB archive into `$PLUGINSDIR\7z-out` and drives the bar itself to the end (`extractAppPackage.nsh:97`); `CopyFiles /SILENT` then copies every file into place and NSIS takes the bar back at its own instruction count, around the middle; a locked file restarts the copy up to five times, then re-extracts in place, so the bar starts over. The download is already blockmap-differential (`current.blockmap`); the time goes into deleting and rewriting about 17,000 files (2.1 GB).
+
+**Proposal.**
+1. Check on launch, every 4 hours, on resume from sleep (`powerMonitor` `resume`), and from a **Check for updates** item in the Help menu and About. A newer release replaces an older one already in `pending`. No new prompt while a prompt or a download is open. **Later** snoozes the prompt until the next launch or 24 hours.
+2. An in-app update card replaces `dialog.showMessageBox` (dark theme, SVG buttons, no em dashes). Phases: Download, Verify, Ready. The lane choices of `updatePrompt` and every install path through `decideInstall` (ADR-0574) are unchanged.
+3. Pure `desktop/update_progress.ts`: each phase has a weight in work units (download bytes from electron-updater's `download-progress` `total`, which is already the differential size); the bar is `max(previous, computed)` and never decreases. ETA = remaining units divided by a smoothed rate (EWMA over 1 s samples), shown only after 5 s and 3 samples, rounded to "under a minute" or "about N min". CPU load comes from `os.cpus()` deltas (`os.loadavg()` is always 0 on Windows); while the machine is busy the estimate uses the slower of the recent and smoothed rates, so it does not promise and then slip.
+4. Until ADR-0744 replaces reinstall-on-update, the install step runs NSIS silently (`quitAndInstall(true, true)`) so its window and its broken bar never show. A small splash run from the data root (the ADR-0574 lane-runtime copy already has Bun and the holder there, so the uninstall step cannot delete it) shows progress read from the filesystem: the old install's file count falling, `7z-out` growing, the new install's count rising to the build's known file count, which the release publishes beside `latest.yml`. The install-phase ETA uses this machine's previous update duration per file (kept in userData), else the disk throughput measured while staging the download.
+
+**Open questions (to settle before building).**
+- The interval (4 hours?) and whether a metered connection skips the background check.
+- Silent NSIS answers its "app cannot be closed" box with Retry (`/SD IDRETRY`); the splash must name the locked file and the process holding it.
+- Whether the splash stays a separate process or the relaunched app picks the card up where the splash left it.
+
+**Consequences if accepted.** An app left open sees every release within hours. The user never sees the NSIS window or a bar that moves backward. The reinstall stays as slow as today until ADR-0744; this increment makes it honest, not fast. Proof would be `desktop/update_progress.test.ts` (monotonic under a rate collapse and a phase restart, ETA gating, rounding), a periodic check proven against a local generic feed serving a higher version while the app runs, `desktop/scripts/demo_p_update_1.mjs` driving the card in wide and narrow windows (`elementFromPoint`, `auditBoxes`, ADR-0632 and ADR-0633), and a live Windows update between two local builds whose sampled frames show the bar never decreasing.
+
+## ADR-0742 -- P-UPDATE.2: nothing the app writes lives in the install folder (2026-12-05, Accepted)
+
+**Status:** Accepted -- BUILT. Tracking issue: #753. Prerequisite for ADR-0744.
+
+**Context.** `harness/omp/security_extension.ts` sets `DB_PATH = join(HERE, "..", "..", "agent_obs.duckdb")`, which in a packaged install resolves to `resources/repo/agent_obs.duckdb`. Found there on 2026-12-05 with its `.wal` and `.mirror.json`. Every NSIS update deletes the install folder, so this database is wiped on every update; with side-by-side versions (ADR-0744) it would fork into one database per version. It also rules out a read-only install root.
+
+**Proposal.**
+1. The gate child resolves the database under the data root, passed in its environment by the engine. A source checkout keeps today's repo-root path.
+2. The first launch of the new version moves an existing install-folder database to the data root: a rename; if the target already exists, the target wins and the old file stays where it is. Never a merge. The schema does not change (invariant 10).
+3. Audit every write relative to `import.meta.dir` or `__dirname` under `harness/` and `desktop/`, and move each one to the data root.
+4. The packaged smoke (`desktop/build/pf-boot-smoke.ts`) hashes the install folder before and after a boot plus one gated tool call, and fails on any change.
+
+**Consequences if accepted.** Telemetry and gate history survive updates, and the install folder becomes something an updater may replace or switch without losing data. Proof would be unit tests for the path (packaged and source) and the one-time move (target absent, target present), the packaged smoke failing against the old build and passing against the new one, and the fail-closed gate test (sidecar killed mid-run) unchanged.
+
+**What shipped.** `harness/memory/obs_path.ts` resolves the DB for the gate and the Memory panel reader. A packaged run whose `LUCID_DATA_ROOT` is missing or relative falls back to `~/.omp` with a stderr notice, never the install folder. The one-time move runs in the engine at startup (`desktop/dev.ts`, before any omp child is spawned) under an exclusive lock file in the data root, so gate children never race it; it moves by hard link plus unlink, so an entry already at the target (a dangling symlink included) is never replaced, and a `failed` result goes to stderr. The scanner sidecar runs with `PYTHONDONTWRITEBYTECODE=1`, so no `__pycache__` lands beside `server.py`. Item 4 is proven on a simulated packaged layout (`harness/omp/install_folder_untouched.test.ts`); extending `desktop/build/pf-boot-smoke.ts` is still open.
+
+**When the move cannot happen on a launch.** A cross-volume layout (install and userData on different volumes) moves by copy, fsync, size check, then unlink of the source, still never replacing a target entry. A lock held by another engine is waited on for up to 2 s; a lock older than 10 s is a crashed engine's and is taken over, and the takeover is confirmed by reading back a per-process token. A launch that still cannot move ("busy" or "failed", for example a Windows file still held open by an old engine) writes `.agent_obs.move.pending` in the data root. The gate then creates a fresh DB at the target; on the next launch the marker makes the engine rename that interim DB set aside as `agent_obs.duckdb.pre-move-<ms>` (never deleted, never merged) and move the legacy DB in. An unusable data root (mkdir fails) is logged as failed. Remaining loss cases: gate rows written between a failed launch and the next one live only in the set-aside file; and if an update replaces the install folder before any launch manages the move, the legacy DB is gone. Without a pending marker an existing target always wins.
+
+**Contained runs.** An AppContainer/MXC agent's only read-write grant is `~/.omp` (`sandbox_exec.ts`), and userData is not under it, so a contained gate child cannot open the data-root DB. The open is best-effort and the gate stays fail-closed, but gate history is not persisted for contained runs. That was already true before (the install folder is read-execute for them); widening the grant would need its own ADR.
+
+**Accepted risk.** The audit DB now lives in the user-writable data root. For an admin Program Files install that is one step down from before, when a non-admin could not write it. Gate audit rows were never an integrity control: the block decision does not read the DB.
+
+## ADR-0743 -- P-UPDATE.3: measure an updater that switches versions instead of reinstalling (spike: Velopack, a native/ crate, today's NSIS) (2026-12-05, Proposed)
+
+**Status:** Proposed. For consideration; a spike with no shipping change. Tracking issue: #754.
+
+**Context.** The owner asked whether in-place updates need a Rust rewrite. They do not: the cost is the payload and the delete-and-copy, which any language would pay. Measured 2026-12-05 on the installed app: 2.1 GB and about 17,000 files; `repo/bin` 537 MB (compiled engines, each embedding Bun), `repo/node_modules` 409 MB in 10,938 files, `runtimes` 430 MB in 3,391 files, `repo/desktop` 151 MB; the installer is 683 MB. Rust fits only the small launcher and updater, as ADR-0533 already allows under `native/`.
+
+**Proposal.** Build 2.8.1 and two test versions: one changed file in `repo/desktop`, and a `node_modules` bump. On the owner's machine and a clean Windows VM with Defender real-time protection on, measure:
+1. Today's electron-builder NSIS update.
+2. Velopack: a Rust updater with delta packages, a versioned `current` folder and a Node SDK.
+3. A minimal `native/lucid-update` crate prototype doing the ADR-0744 switch with hardlinks.
+
+Record for each: bytes downloaded; wall time from accept to the app back; files written; behavior with a locked file; rollback; Azure Artifact Signing (ADR-0447) and SmartScreen; the per-user install path; the AppContainer ACL grant `installer.nsh` applies in `customInstall` (ADR-0458); shortcuts, Start menu and the uninstall registry entry. MSI and MSIX stay untouched.
+
+**Decision rule.** Velopack if it meets the numbers and our signing and ACL needs without a fork (invariant 1 applies in spirit to any vendored updater); otherwise the native crate. The results table is added to this ADR as an amendment and fixes the mechanism for ADR-0744 and ADR-0745.
+
+**Consequences if accepted.** One session of measurement before any installer change, so the mechanism is chosen on this payload's numbers. Prototype code stays on a branch.
+
+## ADR-0744 -- P-UPDATE.4: versions install side by side and an update is a switch at restart, with one-click rollback (2026-12-05, Proposed)
+
+**Status:** Proposed. For consideration; nothing here is built. Tracking issue: #755. Depends on ADR-0742 and the mechanism ADR-0743 picks. Would amend ADR-0574.
+
+**Context.** ADR-0741 and ADR-0743 above. ADR-0574 already proves the pattern for held lanes: a per-version copy of the runtime (`<data root>/lane-runtime/<version>-<hash>/`, about 650 MB and 15,000 files) that outlives an update, made because an installer cannot replace files a running process holds.
+
+**Proposal.**
+1. Layout: `%LOCALAPPDATA%\Programs\LucidAgentIDE\` holds a small stable launcher `LucidAgentIDE.exe`, one `app-<version>-<hash>\` folder per installed version, and `current.json` (the version to start and the previous one). Shortcuts and the uninstall entry point at the launcher, so they never change on update.
+2. Update: download into `app-<new>.partial\`, verify (the ADR-0745 manifest; every file's hash until then), rename the folder, then write `current.json` atomically (a temp file and a rename). Restart starts the new folder; target about 2 seconds. Running processes keep their own folder and nothing is overwritten, so locked-file retries cannot happen.
+3. Rollback: the new version reports healthy (engine `/api/health` answered and the window loaded) within 60 seconds, or the next launch starts the previous folder and the update card says why. Help menu **Go back to <previous version>**. Keep the current and previous folders; delete older ones that no holder record names (the ADR-0574 cleanup rule).
+4. Retire ADR-0574 items 1 and 2: a held lane runs from its version folder, which already outlives an update, so the per-version copy goes away.
+5. The ADR-0458 ACL grant is applied once to the install root and inherited by every version folder.
+6. MSI, MSIX and the managed channel are unchanged (IT owns the version, ADR-A009). macOS and Linux are unchanged in this increment.
+
+**Fail-closed.** A verify failure deletes the partial folder, leaves `current.json` alone and says why in the card. The launcher holds no policy (ADR-0533).
+
+**Consequences if accepted.** An update costs a background download and verify while the user works, then a restart of seconds. No uninstall step, no backward bar, no lost install when a copy fails halfway (the 2026-11-10 failure ADR-0574 cites). Disk holds two versions at a time instead of one install plus one lane-runtime copy. Proof would be unit tests (an atomic pointer under a crash between steps, rollback after a failed health check, cleanup never deleting a folder a holder record names), a live Windows run updating while a held lane is mid-turn (the lane keeps working on the old folder, the restart lands on the new version in seconds, rollback works), and `demo_p_update_4.mjs` for the card states in wide and narrow windows.
+
+## ADR-0745 -- P-UPDATE.5: releases ship as signed, content-addressed layers, and an update fetches only what changed (2026-12-05, Proposed)
+
+**Status:** Proposed. For consideration; nothing here is built. Tracking issue: #756. Depends on ADR-0744.
+
+**Context.** The install splits by how often it changes: the Electron shell and `runtimes` rarely, `node_modules` when a dependency moves, `repo/bin`, `harness`, `desktop` and the renderer every release. Today every release ships and rewrites all of it.
+
+**Proposal.**
+1. Layers: `shell` (Electron and `app.asar`), `runtimes` (Bun, Python, whisper, whistle, mxc), `deps` (`repo/node_modules`), `app` (`repo/bin`, `harness`, `desktop`, the renderer, `tools`, `skills`, `scanner-sidecar`). A layer's id is the hash of its file list (path, size, sha256).
+2. `release-manifest.json` per platform, signed with Ed25519 in CI (the private key in CI secrets, the public key compiled into the launcher and the app). A missing, unknown or bad signature, or any file hash mismatch, means no update (invariant 3).
+3. Staging hardlinks unchanged files from the current version folder (same NTFS volume; a copy across volumes) and downloads only changed files (per-file zstd; binary deltas for large executables if ADR-0743 chose them).
+4. The manifest states the bytes to fetch and the files to write before the download starts, so the ADR-0741 card shows an estimate from the first second, calibrated by this machine's measured rates.
+5. Payload diet, measured in the same increment: replace the compiled engines in `repo/bin` (537 MB, each embedding Bun) with one shared `runtimes/bun` running a prebuilt JS bundle (ADR-0260 forbids module-loading `.ts` from a protected install folder, not a bundle); drop dev-only packages from `node_modules`.
+
+**Consequences if accepted.** A release that touches only `app` downloads that layer's changed bytes and writes only its changed files. Release CI publishes the manifest beside `latest.yml` and `release-identity-gate.ts` checks it. Proof would be builder and verifier tests (a tampered file, a tampered manifest, a wrong key and a missing layer each refuse the update) and the measured bytes and files for the ADR-0743 test versions, recorded here.
+## ADR-0751: P-FLEET.MIN1, docks stay below the titlebar, the Fleet Minimize button answers everywhere, and the dock pours into its pill (2026-12-06)
+
+**Context.** A Fleet dock dragged to the top of the window overlaps the titlebar, which is `-webkit-app-region: drag`. The desktop shell hit-tests drag regions in the OS before the page sees the click, so a dock control that did not opt out itself (Minimize, the share docks' Close) only answered on the strip below the titlebar: users could click it only "under the little arrow". Ask, + Agent and More worked because `.btn-mini` carries `no-drag`. The corner resize handle (15px, z 3) also reached over the button's top-right corner. Minimize itself was an instant swap to a small 22px pill.
+
+A dock over the titlebar also hid the handle that moves the window.
+
+**Decision.** No dock covers the titlebar: `share_dock.clampToViewport` (every dock: Fleet, Share, Join, Voice, Timeline) keeps a dock's top 12px below it (`TITLEBAR_H`, 40px), on every drag, resize, viewport resize and restore of a saved shape, so a dock dragged up stops there and the whole titlebar stays the window's drag handle. With no overlap, no dock control can fall in the drag region either. `.share-dock-btn` sits above the resize handles (z 4 inside the dock's stacking context). Minimize runs a genie (`dock_genie.ts`, Web Animations): the dock's bottom narrows toward the pill, then the dock slides and shrinks into it and the pill pops; restore plays it backwards out of the pill, and a press mid-animation turns it around. It is skipped (instant swap) under OS reduced motion and while the last fleet poll saw CPU or memory at or above 80% (`GENIE_MAX_LOAD_PCT`); unknown load never blocks. The Fleet pill is 24px tall, and every dock pill's hit area extends 4px above and below and 3px to each side.
+
+**Proof.** `bun test desktop/renderer/dock_genie.test.ts`. `desktop/scripts/demo_p_fleet_min_1.mjs` (wide and narrow; floating, dragged hard against the top, snapped left): the dock's top stays below the titlebar, elementFromPoint on every point of the button, a corner click minimizes animated, a click just outside the pill restores, instant under reduced motion and with the engine's CPU stubbed to 95%, auditBoxes on the header and status bar. `share_dock.test.ts` pins the titlebar bound. In a frameless Electron 44 window over the QA engine, before: WM_NCHITTEST on the button's row inside the titlebar returned HTCAPTION (the click was a window drag); after: the dock dragged to the top stops below the titlebar and every titlebar point above it returns HTCAPTION (the window moves from anywhere on it).
+
+**Consequences.** The Share, Join, Voice and Timeline docks get the same titlebar bound (and the share docks the bigger pill hit area); a dock can no longer use the top 52px of the window; only the Fleet dock animates, because only it has the load signal. Relates to ADR-0232, ADR-0273, ADR-0659.
+## ADR-0752: #778, Esc picks "later" on first-run modals and the provider "later" is remembered (2026-12-07)
+
+**Context.** A first launch stacks the role, email, CUI and Connect an AI provider modals. None answered Esc, and "I'll do it later" on the provider modal was forgotten, so it came back on every launch for anyone who works through the picker or a gateway.
+
+**Decision.** Esc runs the skip choice on the role (Developer), email (Skip, only when the policy allows a skip) and provider (later) modals. CUI is a security posture question: Esc never answers it. The listener sits on `window` in the capture phase and stops the press, so one Esc never also skips the tour; it stands aside while the boot cinematic (`#bootCine`) covers the modal, so the cinematic's own Esc-to-skip wins. "Later" on the provider modal is stored in the engine-kept uiPrefs key `lucid.provPromptLater` (registered with the ADR-0698 first-run keys) and is permanent by design: the issue asked for at least the session, and a provider is still one click away in the model picker and Settings. Gateway lockdown keeps its synchronous skip.
+
+**Proof.** `bun test desktop/renderer/first_run.test.ts` (Esc consumed once, left alone under the cinematic, remover detaches). `desktop/scripts/demo_p_firstrun_778.mjs` walks the real modals with real key presses at 1440x900, 960x640 and 940x600, runs `auditBoxes` on each modal, and reloads to prove the provider modal stays away.
+
+**Consequences.** A user who chose "later" is not asked again; clearing `lucid.provPromptLater` restores the prompt. Relates to ADR-0698.
