@@ -6916,3 +6916,7 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped (2026-12-07):** the engine writes `lane-holders/engine-endpoint.json` (port, pid; 0600, temp then rename) once bound; held lanes get its path in `LUCID_ENGINE_ENDPOINT` and `engineFetch` re-reads it on every call back, so the commit gate, notes, check-ins and agent-route tools reach an engine that came back on another port, still behind the channel proof (ADR-0789).
 - **stubbed:** none.
 - **next:** run `make demo-P-ENDPOINT.1` on Windows and Linux with the release holder build.
+## P-JOBPRE.1: scheduled job precheck and per-job missed-run grace
+- **shipped (2026-12-07):** a job's optional precheck runs in the lane's folder under the lane's exec policy before a scheduled fire; non-zero exit, timeout or refusal records `skipped_precheck` with the output tail; Run now bypasses it; per-job grace window with one catch-up at start; editor fields and History rows (ADR-0788).
+- **stubbed:** none (session reuse already existed: a recovered lane resumes its ledger session).
+- **next:** edit a saved job's precheck and grace in the sheet (today set at creation, or via `/api/jobs/update`).

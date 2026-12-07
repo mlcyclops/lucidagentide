@@ -1,0 +1,98 @@
+// Copyright (c) 2026 TechLead 187 LLC
+// SPDX-License-Identifier: BUSL-1.1
+
+// desktop/job_precheck.ts - P-JOBPRE.1 (ADR-0788): the optional precheck command a scheduled job runs before
+// it wakes its lane (Orca's automation precheck). Exit 0 runs the job; any other exit, a timeout, or a policy
+// refusal records the run as `skipped_precheck` with the reason and the tail of the command's output.
+//
+// Containment is the lane's own: the command runs in the lane's folder, with the env overlay the lane's
+// child gets (dev.ts supplies it), and it passes the same exec policy an unattended lane command passes
+// (exec_policy.ts: classifyCommand + execVerdict with `unattended`, so a risky command the operator never
+// allowed is refused, not run; a managed denylisted program is refused even for an auto-approve job).
+// Fail-closed: a command that cannot be spawned is a skip with the spawn error, never a pass.
+
+import { classifyCommand, execVerdict, type ExecStore } from "./exec_policy.ts";
+
+export const PRECHECK_TIMEOUT_DEFAULT_S = 60;
+export const PRECHECK_TIMEOUT_CAP_S = 600;
+export const PRECHECK_COMMAND_MAX = 2000;
+/** The output tail kept on the history row. */
+export const PRECHECK_TAIL_MAX = 600;
+
+export type PrecheckResult =
+  | { pass: true; exitCode: 0; tail: string }
+  | { pass: false; reason: string; tail: string; exitCode?: number | null; timedOut?: boolean };
+
+export interface PrecheckIo {
+  /** The live exec policy store (exec_policy.execStore in production). */
+  store: () => ExecStore;
+  /** The env overlay the lane's child gets for this folder. */
+  env: (cwd: string) => Record<string, string>;
+  platform?: NodeJS.Platform;
+}
+
+/** PURE: the shell argv a precheck runs through on this platform. On Windows the command line is passed
+ *  verbatim as `/s /c "<command>"` (node's `shell: true` form), so cmd.exe sees the user's quotes unchanged. */
+export function precheckArgv(command: string, platform: NodeJS.Platform = process.platform): string[] {
+  return platform === "win32" ? ["cmd.exe", "/d", "/s", "/c", `"${command}"`] : ["/bin/sh", "-c", command];
+}
+
+/** PURE: the last `max` characters of the combined output, trimmed, on whole lines where possible. */
+export function outputTail(text: string, max = PRECHECK_TAIL_MAX): string {
+  const t = text.replace(/\r\n/g, "\n").trim();
+  if (t.length <= max) return t;
+  const cut = t.slice(t.length - max);
+  const nl = cut.indexOf("\n");
+  return nl >= 0 && nl < cut.length - 1 ? cut.slice(nl + 1) : cut;
+}
+
+/** PURE: may this precheck run unattended under the lane's exec policy? A reason when it may not. */
+export function precheckRefusal(command: string, store: ExecStore, autoApprove: boolean): string | null {
+  const cls = classifyCommand(command);
+  if (cls.key && (store.denyPrograms ?? []).includes(cls.key)) return `blocked by exec policy: ${cls.key} is on the denylist`;
+  if (autoApprove) return null;
+  return execVerdict(store, cls, { unattended: true }) === "allow" ? null : `blocked by exec policy (${cls.reason}); allow the program in Security or turn on auto-approve for this job`;
+}
+
+/** Run one precheck. Never throws. */
+export async function runPrecheck(job: { precheck: string; precheckTimeoutSec: number; autoApprove: boolean; target: { cwd: string } }, io: PrecheckIo): Promise<PrecheckResult> {
+  const refused = precheckRefusal(job.precheck, io.store(), job.autoApprove);
+  if (refused) return { pass: false, reason: refused, tail: "" };
+  let child: Bun.Subprocess<"ignore", "pipe", "pipe">;
+  const platform = io.platform ?? process.platform;
+  try {
+    child = Bun.spawn(precheckArgv(job.precheck, platform), {
+      windowsVerbatimArguments: platform === "win32",
+      cwd: job.target.cwd,
+      env: { ...process.env, ...io.env(job.target.cwd) },
+      stdin: "ignore", stdout: "pipe", stderr: "pipe", windowsHide: true,
+    });
+  } catch (e) {
+    return { pass: false, reason: `the precheck could not start: ${e instanceof Error ? e.message : String(e)}`, tail: "" };
+  }
+  // Output is collected as it arrives, so a timeout reports what the command printed so far; the wait never
+  // depends on the pipes closing (a grandchild can hold them open after the shell is killed).
+  const text = { out: "", err: "" };
+  const pump = async (s: ReadableStream<Uint8Array>, key: "out" | "err") => {
+    const dec = new TextDecoder();
+    try { for await (const c of s) text[key] = (text[key] + dec.decode(c, { stream: true })).slice(-PRECHECK_TAIL_MAX * 4); } catch { /* closed */ }
+  };
+  const done = Promise.all([pump(child.stdout, "out"), pump(child.stderr, "err"), child.exited]).then(() => false);
+  const late = Promise.withResolvers<boolean>();
+  const timer = setTimeout(() => late.resolve(true), job.precheckTimeoutSec * 1000);
+  const timedOut = await Promise.race([done, late.promise]);
+  clearTimeout(timer);
+  if (timedOut) killTree(child, platform);
+  const tail = outputTail([text.out, text.err].filter((s) => s.trim()).join("\n"));
+  if (timedOut) return { pass: false, reason: `the precheck timed out after ${job.precheckTimeoutSec} s`, tail, timedOut: true, exitCode: null };
+  if (child.exitCode === 0) return { pass: true, exitCode: 0, tail };
+  return { pass: false, reason: `the precheck exited ${child.exitCode ?? `on signal ${child.signalCode ?? "unknown"}`}`, tail, exitCode: child.exitCode };
+}
+
+function killTree(child: Bun.Subprocess, platform: NodeJS.Platform): void {
+  if (platform === "win32") {
+    try { Bun.spawn(["taskkill", "/pid", String(child.pid), "/T", "/F"], { stdin: "ignore", stdout: "ignore", stderr: "ignore", windowsHide: true }); } catch { /* fall through to kill */ }
+  }
+  try { child.kill(); } catch { /* already gone */ }
+}
+

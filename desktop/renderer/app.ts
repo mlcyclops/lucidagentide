@@ -4729,6 +4729,8 @@ async function openJobsSheet(): Promise<void> {
       target: { laneId: t.laneId, name: t.name, cwd: t.cwd, model: t.model, repo: t.repo },
       autoApprove: fd.get("autoApprove") === "on", armed: fd.get("armed") === "on",
       maxMinutes: Number(fd.get("maxMinutes") ?? 60), missed: String(fd.get("missed") ?? "run-once"),
+      // P-JOBPRE.1 (ADR-0788)
+      graceMinutes: Number(fd.get("graceMinutes") ?? 120), precheck: String(fd.get("precheck") ?? ""), precheckTimeoutSec: Number(fd.get("precheckTimeoutSec") ?? 60),
     };
     void (async () => {
       const r = await bridge.jobsCreate(spec);
