@@ -2303,3 +2303,9 @@ demo-P-PWAPUSH.1: ## P-PWAPUSH.1 (ADR-0793): "ping my phone when an agent needs 
 	$(BUN) run tools/remote-pwa/build.ts
 	node --check desktop/scripts/demo_p_pwapush_1_ui.mjs
 	@if { [ -n "$$LUCID_DEMO_CDP_URL" ] || [ -n "$$LUCID_DEMO_BROWSER_URL" ]; } && [ -n "$$LUCID_DEMO_URL" ]; then node desktop/scripts/demo_p_pwapush_1_ui.mjs; else echo "demo-P-PWAPUSH.1: set LUCID_DEMO_BROWSER_URL (or LUCID_DEMO_CDP_URL) and LUCID_DEMO_URL to run the real-UI proof"; fi
+
+.PHONY: demo-P-JOBEDIT.1
+demo-P-JOBEDIT.1: ## P-JOBEDIT.1 (ADR-0798): Edit on every scheduled job row opens the same form as New job, prefilled; Save sends only the changed fields to /api/jobs/update with the create path's validation; Cancel leaves the job unchanged; a new schedule applies from its next fire. Real-UI proof (boots its own isolated QA engine on 7855 and a fresh browser on CDP 9365): LUCID_DEMO_UI=1
+	$(BUN) test $(TEST_IGNORES) desktop/renderer/jobs_view.test.ts desktop/scheduled_jobs.test.ts harness/adr_numbering.test.ts
+	node --check desktop/scripts/demo_p_jobedit_1.mjs
+	@if [ "$$LUCID_DEMO_UI" = "1" ]; then $(BUN) desktop/scripts/demo_p_jobedit_1.mjs; else echo "demo-P-JOBEDIT.1: set LUCID_DEMO_UI=1 to boot the isolated QA engine (7855) and browser (9365) and run the real-UI proof"; fi

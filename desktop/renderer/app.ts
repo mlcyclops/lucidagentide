@@ -141,7 +141,7 @@ import { imageFileName } from "./chat_images.ts"; // P-IMG.1 (ADR-0208): inline 
 import type { AgentSpec, NodeKind } from "../../harness/agent/spec.ts"; // P-AGENT.2b
 import { expandCommandBody, expandInlineCommands, slashTokenBeforeCaret, type UserCommand } from "../../harness/commands/spec.ts"; // P-CMD.1/.2: user "/" commands, body-wide
 import { type Action, type ToastAction, attachRichTip, createPalette, initTooltips, popover, setTip, showToast } from "./ui.ts";
-import { cadenceToCron, jobRowHtml, jobsHoverHtml, jobsSheetHtml, jobsTile, nextThree, type CadenceKind, type JobsData } from "./jobs_view.ts"; // P-SCHED.2 (ADR-0443)
+import { cadenceToCron, jobFormHtml, jobFormRead, jobFormValues, jobPatch, jobRowHtml, jobSpecFrom, jobsHoverHtml, jobsSheetHtml, jobsTile, nextThree, type JobsData } from "./jobs_view.ts"; // P-SCHED.2 (ADR-0443), P-JOBEDIT.1 (ADR-0798)
 import { describeCron } from "../cron.ts"; // P-SCHED.1: the same cron math the engine runs
 import { exportActionPlan } from "./kg_export.ts";
 import { webrtcLoopbackSelfTest, webrtcRelaySelfTest, webrtcP2PModuleSelfTest } from "../collab/webrtc_session.ts"; // P-COLLAB.15/.16/.17: WebRTC diagnostics
@@ -4695,6 +4695,7 @@ async function openJobsSheet(): Promise<void> {
   const [data, targets] = await Promise.all([bridge.jobsList().catch(() => null), bridge.jobsTargets().catch(() => null)]);
   if (!data) { showToast({ tone: "warn", title: "Scheduled jobs", desc: "The engine did not answer.", actions: [{ label: "OK" }], timeout: 4000 }); return; }
   const tlist = targets?.targets ?? [];
+  state.jobs = data; // P-JOBEDIT.1: Edit prefills from the list the sheet shows
   const ov = el(`<div id="jobsModal" class="mkt-scrim"><div class="jobs-card" role="dialog" aria-label="Scheduled jobs">${jobsSheetHtml(data, tlist, Date.now())}</div></div>`);
   const close = () => { ov.remove(); document.removeEventListener("keydown", onKey); void refreshJobs(); };
   const onKey = (ev: KeyboardEvent) => { if (ev.key === "Escape") { ev.preventDefault(); close(); } };
@@ -4706,55 +4707,76 @@ async function openJobsSheet(): Promise<void> {
     if (list) list.innerHTML = fresh.jobs.map((j) => jobRowHtml(j, Date.now(), fresh.running.includes(j.id))).join("") || `<div class="cfg-empty">No jobs yet. Add one below; it starts disarmed.</div>`;
     lastRailSig = ""; renderMetricsRail();
   };
-  const form = ov.querySelector("[data-job-form]") as HTMLFormElement | null;
-  const nextOut = ov.querySelector("[data-job-next]") as HTMLElement | null;
-  const readCron = (): string | null => {
-    if (!form) return null;
-    const fd = new FormData(form);
-    const kind = String(fd.get("kind") ?? "daily") as CadenceKind;
-    const days = fd.getAll("day").map((d) => Number(d));
-    return cadenceToCron(kind, String(fd.get("hhmm") ?? ""), days, String(fd.get("cron") ?? ""));
-  };
+  // P-JOBEDIT.1 (ADR-0798): one form (jobFormHtml) serves New job and Edit; Edit swaps it in prefilled,
+  // Cancel or a save swaps the blank New job form back. Listeners are delegated so the swap needs no rebinding.
+  const curForm = () => ov.querySelector("[data-job-form]") as HTMLFormElement | null;
+  let editOpener: HTMLElement | null = null;
   const paintNext = () => {
+    const form = curForm(); const nextOut = form?.querySelector("[data-job-next]") as HTMLElement | null;
     if (!form || !nextOut) return;
-    const kind = String(new FormData(form).get("kind") ?? "daily");
-    (form.querySelector("[data-job-days]") as HTMLElement).hidden = kind !== "weekly";
-    (form.querySelector('[name="cron"]') as HTMLElement).hidden = kind !== "cron";
-    (form.querySelector('[name="hhmm"]') as HTMLElement).hidden = kind === "cron";
-    const cron = readCron();
+    const v = jobFormRead(new FormData(form));
+    (form.querySelector("[data-job-days]") as HTMLElement).hidden = v.kind !== "weekly";
+    (form.querySelector('[name="cron"]') as HTMLElement).hidden = v.kind !== "cron";
+    (form.querySelector('[name="hhmm"]') as HTMLElement).hidden = v.kind === "cron";
+    const cron = cadenceToCron(v.kind, v.hhmm, v.days, v.cron);
     nextOut.textContent = cron ? `Next: ${nextThree(cron, Date.now()).join(" · ") || "never"}` : "Pick a time (and at least one day).";
   };
-  form?.addEventListener("input", paintNext);
-  form?.addEventListener("change", paintNext);
+  const swapForm = (html: string, focus: boolean) => {
+    const form = curForm(); if (!form) return;
+    form.outerHTML = html; paintNext();
+    const fresh = curForm();
+    if (focus && fresh) { fresh.scrollIntoView({ block: "nearest" }); (fresh.querySelector('[name="name"]') as HTMLInputElement | null)?.focus(); }
+  };
+  const endEdit = () => {
+    swapForm(jobFormHtml(tlist), false);
+    const id = editOpener?.dataset.jobEdit;
+    const back = id ? ov.querySelector(`[data-job-edit="${CSS.escape(id)}"]`) as HTMLElement | null : null;
+    editOpener = null; back?.focus();
+  };
+  ov.addEventListener("input", paintNext);
+  ov.addEventListener("change", paintNext);
   paintNext();
-  form?.addEventListener("submit", (ev) => {
+  ov.addEventListener("submit", (ev) => {
     ev.preventDefault();
-    const fd = new FormData(form);
-    const err = ov.querySelector("[data-job-err]") as HTMLElement | null;
-    const cron = readCron();
-    if (!cron) { if (err) err.textContent = "Pick a valid time, day set, or cron expression."; return; }
-    const t = tlist.find((x) => x.laneId === String(fd.get("target")));
-    if (!t) { if (err) err.textContent = "Pick an agent (start one in Fleet first)."; return; }
-    const spec = {
-      name: String(fd.get("name") ?? ""), prompt: String(fd.get("prompt") ?? ""), cron,
-      target: { laneId: t.laneId, name: t.name, cwd: t.cwd, model: t.model, repo: t.repo },
-      autoApprove: fd.get("autoApprove") === "on", armed: fd.get("armed") === "on",
-      maxMinutes: Number(fd.get("maxMinutes") ?? 60), missed: String(fd.get("missed") ?? "run-once"),
-      // P-JOBPRE.1 (ADR-0788)
-      graceMinutes: Number(fd.get("graceMinutes") ?? 120), precheck: String(fd.get("precheck") ?? ""), precheckTimeoutSec: Number(fd.get("precheckTimeoutSec") ?? 60),
-    };
+    const form = curForm(); if (!form) return;
+    const err = form.querySelector("[data-job-err]") as HTMLElement | null;
+    const editId = form.dataset.jobEditing;
+    const editing = editId ? state.jobs?.jobs.find((j) => j.id === editId) : undefined;
+    if (editId && !editing) { if (err) err.textContent = "This job no longer exists."; return; }
+    const v = jobSpecFrom(jobFormRead(new FormData(form)), tlist, editing);
+    if (!v.ok) { if (err) err.textContent = v.error; return; }
+    const spec = v.spec;
     void (async () => {
+      if (editing) {
+        const patch = jobPatch(editing, spec);
+        if (Object.keys(patch).length) {
+          const r = await bridge.jobsUpdate(editing.id, patch);
+          if (!r) { if (err) err.textContent = "The engine refused the change (see the toast)."; return; }
+        }
+        await redraw(); endEdit();
+        showToast({ title: "Job updated", desc: `${spec.name} now fires ${describeCron(spec.cron)}. A run in progress finishes as it started.`, actions: [{ label: "OK" }], timeout: 5000 });
+        return;
+      }
       const r = await bridge.jobsCreate(spec);
       if (!r) { if (err) err.textContent = "The engine refused the job (see the toast)."; return; }
       if (err) err.textContent = "";
       form.reset(); paintNext();
       await redraw();
-      showToast({ title: spec.armed ? "Job armed" : "Job saved (disarmed)", desc: spec.armed ? `${spec.name} fires ${describeCron(cron)}. LUCID must stay open.` : `Arm ${spec.name} when you are ready; it never fires until then.`, actions: [{ label: "OK" }], timeout: 5000 });
+      showToast({ title: spec.armed ? "Job armed" : "Job saved (disarmed)", desc: spec.armed ? `${spec.name} fires ${describeCron(spec.cron)}. LUCID must stay open.` : `Arm ${spec.name} when you are ready; it never fires until then.`, actions: [{ label: "OK" }], timeout: 5000 });
     })();
   });
   ov.addEventListener("click", (ev) => {
     const t = ev.target as HTMLElement;
     if (t === ov || t.closest("[data-jobs-close]")) { close(); return; }
+    if (t.closest("[data-job-edit-cancel]")) { endEdit(); return; }
+    const edit = t.closest("[data-job-edit]") as HTMLElement | null;
+    if (edit) {
+      const j = state.jobs?.jobs.find((x) => x.id === edit.dataset.jobEdit);
+      if (!j) return;
+      editOpener = edit;
+      swapForm(jobFormHtml(tlist, jobFormValues(j), j), true);
+      return;
+    }
     const arm = t.closest("[data-job-arm]") as HTMLElement | null;
     if (arm) { void bridge.jobsUpdate(arm.dataset.jobArm!, { armed: arm.dataset.armTo === "1" }).then(redraw); return; }
     const run = t.closest("[data-job-run]") as HTMLElement | null;

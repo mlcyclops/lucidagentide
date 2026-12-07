@@ -6960,3 +6960,7 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped (2026-12-07):** `web_push.ts` (RFC 8030 send, VAPID RFC 8292, aes128gcm RFC 8291 in WebCrypto, push service allow list), `phone_push.ts` (VAPID key and paired phones in the engine vault, bounded, pruned on 404/410, Turn off and Remove; `{ kind, lane }` payload behind the Notifications switches), `push`/`push-info` collab frames (EDIT guests only, sealed), `/api/phone-push` + revoke, Settings "Phone push" switch and paired phones, the LUCID Remote Notify me row and `sw.js` push + notificationclick.
 - **stubbed:** none; pushes need the desktop running and online, iPhone needs the Home Screen app (iOS 16.4+), and the paired phone rows have no real-UI proof (unit-tested routes).
 - **next:** a tap on a phone notice opens the named lane in LUCID Remote.
+## P-JOBEDIT.1 (ADR-0798): edit a saved scheduled job
+- **shipped (2026-12-07):** Edit on every Jobs sheet row turns the one job form (`jobFormHtml`) into Edit job, prefilled with every field; Save sends only the changed fields to `/api/jobs/update` after the create path's checks (`jobSpecFrom`); Cancel restores New job and focus; a changed schedule restarts the fire cursor so it applies from its next fire.
+- **stubbed:** none.
+- **next:** duplicate a job from its row (the same prefilled form, saved as new).

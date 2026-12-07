@@ -148,6 +148,7 @@ export function jobRowHtml(j: JobView, now: number, running: boolean): string {
     <div class="job-acts">
       <button class="btn-mini ${j.armed && !j.suspended ? "" : "ok"}" data-job-arm="${esc(j.id)}" data-arm-to="${j.armed && !j.suspended ? "0" : "1"}">${j.armed && !j.suspended ? `${icon("close", 11)} Disarm` : `${icon("check", 11)} Arm`}</button>
       <button class="btn-mini" data-job-run="${esc(j.id)}"${running ? " disabled" : ""}>${icon("bolt", 11)} Run now</button>
+      <button class="btn-mini" data-job-edit="${esc(j.id)}">${icon("pen", 11)} Edit</button>
       <button class="btn-mini" data-job-hist="${esc(j.id)}" aria-expanded="false">${icon("clock", 11)} History</button>
       <button class="btn-mini danger" data-job-del="${esc(j.id)}">${icon("trash", 11)} Delete</button>
     </div>
@@ -158,38 +159,130 @@ export function jobRowHtml(j: JobView, now: number, running: boolean): string {
 /** The whole sheet body: the list, then the add form. */
 export function jobsSheetHtml(data: JobsData, targets: JobTargetView[], now: number): string {
   const rows = data.jobs.map((j) => jobRowHtml(j, now, data.running.includes(j.id))).join("");
-  const opts = targets.map((t) => `<option value="${esc(t.laneId)}">${esc(`${t.name} · ${repoLabel(t)}${t.live ? "" : " (remembered)"}`)}</option>`).join("");
   return `<div class="jobs-head"><span class="jobs-title">${icon("calendar", 16)} Scheduled jobs</span><span class="jobs-sub">Wake a Fleet agent while you are away. LUCID must stay open; a job runs with the agent's model and folder.</span><button class="set-close" data-jobs-close aria-label="Close">${icon("close", 16)}</button></div>
   <div class="jobs-body">
     <div class="jobs-list">${rows || `<div class="cfg-empty">No jobs yet. Add one below; it starts disarmed.</div>`}</div>
-    <form class="job-form" data-job-form>
-      <div class="job-form-h">${icon("plus", 13)} New job</div>
-      <label class="job-f"><span>Name</span><input class="prov-key" name="name" required maxlength="80" placeholder="Nightly ticket triage" /></label>
+    ${jobFormHtml(targets)}
+  </div>`;
+}
+
+// P-JOBEDIT.1 (ADR-0798): ONE form for New job and Edit. `values` prefill it; `editing` (a saved job) turns
+// the heading, the arm label and the actions into the edit variant and carries the job id on the form.
+
+export interface JobFormValues {
+  name: string; targetLaneId: string; prompt: string;
+  kind: CadenceKind; hhmm: string; days: number[]; cron: string;
+  autoApprove: boolean; armed: boolean; maxMinutes: number; missed: "run-once" | "skip"; graceMinutes: number;
+  precheck: string; precheckTimeoutSec: number;
+}
+export const NEW_JOB_VALUES: JobFormValues = {
+  name: "", targetLaneId: "", prompt: "", kind: "daily", hhmm: "02:00", days: [1, 2, 3, 4, 5], cron: "",
+  autoApprove: false, armed: false, maxMinutes: 60, missed: "run-once", graceMinutes: 120, precheck: "", precheckTimeoutSec: 60,
+};
+
+/** PURE: the inverse of cadenceToCron. A plain "m h * * *" is daily, "m h * * d,d" weekly, anything else stays a cron expression. */
+export function cronToCadence(cron: string): { kind: CadenceKind; hhmm: string; days: number[]; cron: string } {
+  const c = cron.trim();
+  const m = /^(\d{1,2}) (\d{1,2}) \* \* (\*|[0-6](?:,[0-6])*)$/.exec(c);
+  const [, min, hour, dow] = m ?? [];
+  if (min !== undefined && hour !== undefined && dow !== undefined && Number(min) <= 59 && Number(hour) <= 23) {
+    const hhmm = `${hour.padStart(2, "0")}:${min.padStart(2, "0")}`;
+    if (dow === "*") return { kind: "daily", hhmm, days: NEW_JOB_VALUES.days, cron: "" };
+    return { kind: "weekly", hhmm, days: [...new Set(dow.split(",").map(Number))].sort((a, b) => a - b), cron: "" };
+  }
+  return { kind: "cron", hhmm: NEW_JOB_VALUES.hhmm, days: NEW_JOB_VALUES.days, cron: c };
+}
+
+/** PURE: a saved job to the form's prefill. */
+export function jobFormValues(j: JobView): JobFormValues {
+  return {
+    name: j.name, targetLaneId: j.target.laneId ?? "", prompt: j.prompt, ...cronToCadence(j.cron),
+    autoApprove: j.autoApprove, armed: j.armed, maxMinutes: j.maxMinutes, missed: j.missed,
+    graceMinutes: j.graceMinutes ?? 120, precheck: j.precheck ?? "", precheckTimeoutSec: j.precheckTimeoutSec ?? 60,
+  };
+}
+
+/** PURE: the form's fields (FormData-shaped) to values. */
+export function jobFormRead(fd: { get(k: string): unknown; getAll(k: string): unknown[] }): JobFormValues {
+  const s = (k: string, d = "") => { const v = fd.get(k); return v == null ? d : String(v); };
+  const n = (k: string, d: number) => { const v = fd.get(k); return v == null || v === "" ? d : Number(v); };
+  return {
+    name: s("name"), targetLaneId: s("target"), prompt: s("prompt"),
+    kind: s("kind", "daily") as CadenceKind, hhmm: s("hhmm"), days: fd.getAll("day").map((d) => Number(d)), cron: s("cron"),
+    autoApprove: fd.get("autoApprove") === "on", armed: fd.get("armed") === "on",
+    maxMinutes: n("maxMinutes", 60), missed: s("missed", "run-once") === "skip" ? "skip" : "run-once", graceMinutes: n("graceMinutes", 120),
+    precheck: s("precheck"), precheckTimeoutSec: n("precheckTimeoutSec", 60),
+  };
+}
+
+export interface JobSpecOut {
+  name: string; prompt: string; cron: string; target: { laneId?: string; name: string; cwd: string; model?: string; repo?: string };
+  autoApprove: boolean; armed: boolean; maxMinutes: number; missed: "run-once" | "skip"; graceMinutes: number; precheck: string; precheckTimeoutSec: number;
+}
+/** PURE: the client-side checks shared by create and edit (the engine's normalizeJobSpec checks the rest).
+ *  Editing keeps the saved target when its agent is no longer in the list and the pick is unchanged. */
+export function jobSpecFrom(v: JobFormValues, targets: JobTargetView[], editing?: JobView): { ok: true; spec: JobSpecOut } | { ok: false; error: string } {
+  const cron = cadenceToCron(v.kind, v.hhmm, v.days, v.cron);
+  if (!cron) return { ok: false, error: "Pick a valid time, day set, or cron expression." };
+  const t = targets.find((x) => x.laneId === v.targetLaneId);
+  const target = t ? { laneId: t.laneId, name: t.name, cwd: t.cwd, model: t.model, repo: t.repo }
+    : editing && (editing.target.laneId ?? "") === v.targetLaneId ? editing.target : null;
+  if (!target) return { ok: false, error: "Pick an agent (start one in Fleet first)." };
+  return { ok: true, spec: {
+    name: v.name, prompt: v.prompt, cron, target, autoApprove: v.autoApprove, armed: v.armed,
+    maxMinutes: v.maxMinutes, missed: v.missed, graceMinutes: v.graceMinutes, precheck: v.precheck, precheckTimeoutSec: v.precheckTimeoutSec,
+  } };
+}
+
+/** PURE: only the fields an edit changed, for /api/jobs/update's `patch` (the engine merges it onto the saved job). */
+export function jobPatch(j: JobView, spec: JobSpecOut): Record<string, unknown> {
+  const before: JobSpecOut = {
+    name: j.name, prompt: j.prompt, cron: j.cron, target: j.target, autoApprove: j.autoApprove, armed: j.armed, maxMinutes: j.maxMinutes,
+    missed: j.missed, graceMinutes: j.graceMinutes ?? 120, precheck: j.precheck ?? "", precheckTimeoutSec: j.precheckTimeoutSec ?? 60,
+  };
+  const out: Record<string, unknown> = {};
+  for (const k of Object.keys(spec) as (keyof JobSpecOut)[]) {
+    const a = before[k], b = spec[k];
+    const same = k === "target" ? (before.target.laneId ?? "") === (spec.target.laneId ?? "") && before.target.cwd === spec.target.cwd : a === b;
+    if (!same) out[k] = b;
+  }
+  return out;
+}
+
+/** The New job / Edit job form (one implementation). */
+export function jobFormHtml(targets: JobTargetView[], values: JobFormValues = NEW_JOB_VALUES, editing?: JobView): string {
+  const v = values;
+  const sel = (a: string, b: string) => (a === b ? " selected" : "");
+  const known = targets.some((t) => t.laneId === v.targetLaneId);
+  const keep = editing && !known ? `<option value="${esc(v.targetLaneId)}" selected>${esc(`${editing.target.name} · ${repoLabel(editing.target)} (saved)`)}</option>` : "";
+  const opts = keep + targets.map((t) => `<option value="${esc(t.laneId)}"${sel(t.laneId, v.targetLaneId)}>${esc(`${t.name} · ${repoLabel(t)}${t.live ? "" : " (remembered)"}`)}</option>`).join("");
+  return `<form class="job-form" data-job-form${editing ? ` data-job-editing="${esc(editing.id)}"` : ""}>
+      <div class="job-form-h">${editing ? `${icon("pen", 13)} Edit job <span class="job-form-sub">Changes apply from the next run; a run in progress finishes as it started.</span>` : `${icon("plus", 13)} New job`}</div>
+      <label class="job-f"><span>Name</span><input class="prov-key" name="name" required maxlength="80" placeholder="Nightly ticket triage" value="${esc(v.name)}" /></label>
       <label class="job-f"><span>Agent</span><select class="prov-key" name="target" required>${opts || `<option value="">no agents yet (spawn one in Fleet)</option>`}</select></label>
-      <label class="job-f"><span>Prompt</span><textarea class="prov-key" name="prompt" rows="3" required placeholder="What the agent should do when the job fires"></textarea></label>
+      <label class="job-f"><span>Prompt</span><textarea class="prov-key" name="prompt" rows="3" required placeholder="What the agent should do when the job fires">${esc(v.prompt)}</textarea></label>
       <div class="job-f"><span>When</span>
         <div class="job-when">
-          <select class="prov-key" name="kind"><option value="daily">Every day at</option><option value="weekly">Weekly at</option><option value="cron">Cron expression</option></select>
-          <input class="prov-key job-time" name="hhmm" type="time" value="02:00" />
-          <span class="job-days" data-job-days hidden>${DOW.map((d, i) => `<label><input type="checkbox" name="day" value="${i}"${i >= 1 && i <= 5 ? " checked" : ""} /> ${d}</label>`).join("")}</span>
-          <input class="prov-key job-cron" name="cron" placeholder="0 2 * * 1-5" hidden />
+          <select class="prov-key" name="kind"><option value="daily"${sel(v.kind, "daily")}>Every day at</option><option value="weekly"${sel(v.kind, "weekly")}>Weekly at</option><option value="cron"${sel(v.kind, "cron")}>Cron expression</option></select>
+          <input class="prov-key job-time" name="hhmm" type="time" value="${esc(v.hhmm)}"${v.kind === "cron" ? " hidden" : ""} />
+          <span class="job-days" data-job-days${v.kind === "weekly" ? "" : " hidden"}>${DOW.map((d, i) => `<label><input type="checkbox" name="day" value="${i}"${v.days.includes(i) ? " checked" : ""} /> ${d}</label>`).join("")}</span>
+          <input class="prov-key job-cron" name="cron" placeholder="0 2 * * 1-5" value="${esc(v.cron)}"${v.kind === "cron" ? "" : " hidden"} />
         </div>
         <div class="job-next" data-job-next></div>
       </div>
       <div class="job-f"><span>Options</span><div class="job-opts">
-        <label><input type="checkbox" name="autoApprove" /> Full auto-mode for the run (the gate still scans every call; without it, an ask parks the run until you answer)</label>
+        <label><input type="checkbox" name="autoApprove"${v.autoApprove ? " checked" : ""} /> Full auto-mode for the run (the gate still scans every call; without it, an ask parks the run until you answer)</label>
         <div class="job-inline">
-          <label>Cap <input class="prov-key job-num" name="maxMinutes" type="number" min="1" max="720" value="60" /> min</label>
-          <label>If missed <select class="prov-key" name="missed"><option value="run-once">run once if within</option><option value="skip">skip</option></select></label>
-          <label>Grace <input class="prov-key job-num" name="graceMinutes" type="number" min="0" max="1440" value="120" /> min</label>
+          <label>Cap <input class="prov-key job-num" name="maxMinutes" type="number" min="1" max="720" value="${v.maxMinutes}" /> min</label>
+          <label>If missed <select class="prov-key" name="missed"><option value="run-once"${sel(v.missed, "run-once")}>run once if within</option><option value="skip"${sel(v.missed, "skip")}>skip</option></select></label>
+          <label>Grace <input class="prov-key job-num" name="graceMinutes" type="number" min="0" max="1440" value="${v.graceMinutes}" /> min</label>
         </div>
-        <label><input type="checkbox" name="armed" /> Arm now</label>
+        <label><input type="checkbox" name="armed"${v.armed ? " checked" : ""} /> ${editing ? "Armed" : "Arm now"}</label>
       </div></div>
       <div class="job-f"><span>Precheck</span><div class="job-opts">
-        <input class="prov-key" name="precheck" maxlength="2000" placeholder="Optional: a command run in the agent's folder first; exit 0 runs the job" data-job-precheck-input />
-        <label>Time limit <input class="prov-key job-num" name="precheckTimeoutSec" type="number" min="1" max="600" value="60" /> s</label>
+        <input class="prov-key" name="precheck" maxlength="2000" placeholder="Optional: a command run in the agent's folder first; exit 0 runs the job" value="${esc(v.precheck)}" data-job-precheck-input />
+        <label>Time limit <input class="prov-key job-num" name="precheckTimeoutSec" type="number" min="1" max="600" value="${v.precheckTimeoutSec}" /> s</label>
       </div></div>
-      <div class="job-form-acts"><button class="btn-mini ok" type="submit">${icon("check", 12)} Save job</button><span class="job-form-err" data-job-err></span></div>
-    </form>
-  </div>`;
+      <div class="job-form-acts"><button class="btn-mini ok" type="submit">${icon("check", 12)} ${editing ? "Save changes" : "Save job"}</button>${editing ? `<button class="btn-mini" type="button" data-job-edit-cancel>${icon("close", 12)} Cancel</button>` : ""}<span class="job-form-err" data-job-err></span></div>
+    </form>`;
 }
