@@ -20,7 +20,7 @@ import { afterProbe, afterRemedy, doneText, giveUpText, incidentHeadline, maySta
 import { REPORT_SAVED, clearRecoveryNotice, openIncidentSubmit, showIncidentNotice, showRecoveryNotice, type NoticeAction } from "./incident_notice.ts";
 import { openHistoryMenu } from "./session_transfer_ui.ts"; // P-SESSXFER.1 (ADR-0682): Export / Import history
 import { mountSecretIntake, showSecretRequest } from "./secret_intake.ts"; // P-SECRET-INTAKE.1 (ADR-0476): the agent's secret dialog
-import { ROLE_META, USER_ROLE_LIST, coachHtml, roleDefaultTab, stepsForRole, type TourStep } from "./tour.ts";
+import { ROLE_META, USER_ROLE_LIST, coachCardPos, coachHtml, roleDefaultTab, stepsForRole, type TourStep } from "./tour.ts";
 import { externalHttpUrl } from "../navigation_policy.ts";
 import type { MascotInputs } from "./mascot.ts"; // One session-reactive sprite: composer or Arcade.
 import { mountComposerRunner, type RunnerHandle } from "./mascot_runner.ts"; // P-MASCOT.2, P-MINI.3 (ADR-0596): the prompt-bar ninja in the bar's right corner
@@ -6161,28 +6161,20 @@ function startTour(role: UserRole): void {
     card.innerHTML = coachHtml(step, idx, steps.length);
     const target = step.target ? (document.querySelector(step.target) as HTMLElement | null) : null;
     const cr = card.getBoundingClientRect();
-    if (!target) {
-      spot.hidden = true;
-      card.style.left = `${Math.round((window.innerWidth - cr.width) / 2)}px`;
-      card.style.top = `${Math.round((window.innerHeight - cr.height) / 2)}px`;
-    } else {
-      const r = target.getBoundingClientRect();
+    const r = target?.getBoundingClientRect() ?? null;
+    spot.hidden = !r;
+    if (r) {
       const pad = 6;
-      spot.hidden = false;
       spot.style.left = `${Math.round(r.left - pad)}px`;
       spot.style.top = `${Math.round(r.top - pad)}px`;
       spot.style.width = `${Math.round(r.width + pad * 2)}px`;
       spot.style.height = `${Math.round(r.height + pad * 2)}px`;
-      // Place the card beside the target (prefer the step's side; flip on overflow) - same idea as showModelTip.
-      const wantLeft = step.side === "left";
-      let x = wantLeft ? r.left - cr.width - 14 : r.right + 14;
-      if (!wantLeft && x + cr.width > window.innerWidth - 8) x = r.left - cr.width - 14;
-      if (x < 8) x = Math.min(r.right + 14, window.innerWidth - cr.width - 8);
-      x = Math.max(8, x);
-      const y = Math.max(8, Math.min(r.top - 4, window.innerHeight - cr.height - 8));
-      card.style.left = `${Math.round(x)}px`;
-      card.style.top = `${Math.round(y)}px`;
     }
+    // Beside the target (or centered), lifted clear of the composer and the mascot tile (#779).
+    const keepOut = [...document.querySelectorAll(".composer-wrap, .abd-host")].map((n) => n.getBoundingClientRect());
+    const p = coachCardPos(r, cr, window.innerWidth, window.innerHeight, step.side, keepOut);
+    card.style.left = `${Math.round(p.x)}px`;
+    card.style.top = `${Math.round(p.y)}px`;
     requestAnimationFrame(() => card.classList.add("show"));
   };
 
