@@ -13,7 +13,8 @@
 //      (below RESERVE_MIN_H the dock floats over the body but still sits above the status bar);
 //   A4 elementFromPoint hits the status bar, a rail button and the dock header at their centers;
 //   A5 docked right and floating keep the status bar at the bottom and the right reserve;
-//   auditBoxes (demo_p_spacing_1.mjs) passes on the dock and on the status bar.
+//   auditBoxes (demo_p_spacing_1.mjs) passes on the dock and on the status bar;
+//   with Visualize open the view ends at the dock's top edge; the minimized pill (bottom and right) clears the status bar.
 // The caller owns the page, engine and browser lifecycle; run it against an isolated QA engine, never a user's
 // working session. Ask Lucid's dock mode and the viewport are restored afterwards.
 //
@@ -106,6 +107,27 @@ export async function verifyBottomDock(page, sizes = SIZES) {
       for (const root of [".ald", ".statusbar"]) {
         const found = await page.evaluate(auditBoxes, root, MIN_GAP);
         check(found.length === 0, `${tag} auditBoxes ${root}: ${found.slice(0, 4).join("; ")}`);
+      }
+      // Visualize (a fixed full view) ends at the dock's top edge, never under it (round 2, D1).
+      const vizBtn = await page.$("#ctViz");
+      if (h >= RESERVE_MIN_H && check(!!vizBtn, `${tag} viz: #ctViz not found`)) { // below RESERVE_MIN_H the dock floats over every view by design
+        await vizBtn.click();
+        await pause(700);
+        const v = await page.evaluate(() => { const e = document.querySelector(".viz-view"), d = document.querySelector(".ald"); const r = e?.getBoundingClientRect(); return r && r.height > 0 ? { vizBottom: r.bottom, dockTop: d.getBoundingClientRect().top } : null; });
+        if (check(!!v, `${tag} viz: Visualize view did not open`)) check(v.vizBottom <= v.dockTop + 1, `${tag} viz: .viz-view bottom ${v.vizBottom} runs under dock top ${v.dockTop}`);
+        await page.click("[data-viz-close]").catch(() => {}); // the open view covers #ctViz; close it with its own button
+        await pause(400);
+      }
+      // The minimized pill sits above the status bar in bottom and right modes (round 2, D2).
+      for (const mode of ["Dock bottom", "Dock right"]) {
+        await page.click(`.ald .ald-tool[aria-label="${mode}"]`);
+        await pause(400);
+        await page.click(`.ald .ald-tool[aria-label="Minimize"]`);
+        await pause(500);
+        const p = await page.evaluate(() => { const e = document.querySelector(".ald-pill"); const r = e?.getBoundingClientRect(); return r && r.height > 0 ? { pillBottom: r.bottom, sbTop: document.querySelector(".statusbar").getBoundingClientRect().top, edge: e.dataset.edge } : null; });
+        if (check(!!p, `${tag} pill ${mode}: no visible pill after Minimize`)) check(p.pillBottom <= p.sbTop + 1, `${tag} pill ${mode} (edge ${p.edge}): pill bottom ${p.pillBottom} covers status bar top ${p.sbTop}`);
+        await page.click(".ald-pill").catch(() => {});
+        await pause(500);
       }
       results.push({ size: tag, zoom: bot.zoom, pitch: bot.pitches[0], heights: [...new Set(bot.heights)], railScroll: bot.railScroll, sbBottom: bot.sb.bottom, sbTop: bot.sb.top, dockBottom: bot.dock.bottom, dockTop: bot.dock.top, bodyBottom: bot.body.bottom,
         right: { reserveR: right.reserveR, dock: right.dock, bodyRight: right.body.right, sbBottom: right.sb.bottom }, float: { dock: base.dock, sbBottom: base.sb.bottom } });
