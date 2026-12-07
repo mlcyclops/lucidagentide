@@ -706,6 +706,7 @@ canvas#fx{position:fixed;inset:0;pointer-events:none;z-index:60}
 .role-in:focus,.role-ta:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-dim)}
 .role-ta{resize:vertical;min-height:76px;line-height:1.5}
 .role-file{display:flex;align-items:center;gap:9px;margin-top:9px;font-size:12px;color:var(--txt-3)}
+.role-file span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .role-err{margin-top:12px;color:var(--red);font-size:12.5px;background:var(--red-dim);border:1px solid rgb(var(--red-rgb) / .3);border-radius:8px;padding:9px 12px}
 .role-err[hidden]{display:none}
 .role-actions{display:flex;gap:10px;margin-top:18px}
@@ -807,7 +808,7 @@ canvas#fx{position:fixed;inset:0;pointer-events:none;z-index:60}
     <textarea id="roleTasksIn" class="role-ta" placeholder="Triage incoming patients by acuity&#10;Coordinate bed assignments with the floor&#10;Escalate critical labs to the attending"></textarea>
     <label class="role-lbl">...or paste a Position Description <span>we'll pull the duties</span></label>
     <textarea id="rolePdIn" class="role-ta" placeholder="Paste the PD text - bulleted duties work best..."></textarea>
-    <div class="role-file"><input type="file" id="rolePdFile" accept=".txt,.md,.markdown,text/plain" /><span>or upload a .txt / .md</span></div>
+    <div class="role-file"><input type="file" id="rolePdFile" accept=".txt,.md,.markdown,text/plain" hidden /><button class="btn btn-ghost" id="rolePdPick" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 16V4M7 9l5-5 5 5M5 20h14"/></svg>Upload a .txt / .md</button><span id="rolePdName" aria-live="polite"></span></div>
     <div class="role-err" id="roleErr" hidden></div>
     <div class="role-actions"><button class="btn btn-primary" id="roleBuild"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M5 13l4 4L19 7"/></svg>Build my trainer</button><button class="btn btn-ghost" id="roleCancel">Cancel</button></div>
     <label class="role-lbl">No role handy? <span>see the trainer in action on sample data first</span></label>
@@ -1131,7 +1132,8 @@ if($("#roleSample")) $("#roleSample").onclick=useSample;
 if($("#roleClose")) $("#roleClose").onclick=closeRoleSetup;
 if($("#roleCancel")) $("#roleCancel").onclick=closeRoleSetup;
 if($("#roleBuild")) $("#roleBuild").onclick=buildRole;
-if($("#rolePdFile")) $("#rolePdFile").addEventListener("change",async e=>{ const f=e.target.files&&e.target.files[0]; if(f){ try{ $("#rolePdIn").value=await f.text(); }catch(_){} } });
+if($("#rolePdPick")) $("#rolePdPick").onclick=()=>$("#rolePdFile").click();
+if($("#rolePdFile")) $("#rolePdFile").addEventListener("change",async e=>{ const f=e.target.files&&e.target.files[0]; if(f){ const n=$("#rolePdName"); n.textContent=n.title=f.name; try{ $("#rolePdIn").value=await f.text(); }catch(_){} } });
 
 // ---------- boot ----------
 $("#submitBtn").onclick=submit;
