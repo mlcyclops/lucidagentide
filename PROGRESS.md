@@ -6908,7 +6908,7 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped (2026-12-04):** `compact` layout/render option and CLI `--compact` (no 720px minimum frame, 32-unit margin); the frame takes in overhanging edge routes and label pills; lucid-sketch skill documents the flag and the single-column phone spec rule (ADR-0740).
 - **stubbed:** none.
 - **next:** lucid-agents.com learn.html ships its sketches with compact phone drawings (add-on ADR-A185).
-## P-FLEET.MIN1: the Fleet Minimize button works over the titlebar; the dock pours into its pill
-- **shipped (2026-12-06):** docks are app-region no-drag so Minimize answers on every pixel over the titlebar, the button sits above the corner resize handle, a genie minimize/restore into the status-bar pill (instant under reduced motion or CPU/memory at 80%+), and a bigger padded pill hit area (ADR-0741).
+## P-FLEET.MIN1: docks stay below the titlebar; the Fleet Minimize button works everywhere; the dock pours into its pill
+- **shipped (2026-12-06):** no dock covers the titlebar (clampToViewport keeps every dock below it, so the window stays easy to move and Minimize never falls in its drag region), the button sits above the corner resize handle, a genie minimize/restore into the status-bar pill (instant under reduced motion or CPU/memory at 80%+), and a bigger padded pill hit area (ADR-0741).
 - **stubbed:** none.
 - **next:** give the share and join docks the genie once they have a load signal.
