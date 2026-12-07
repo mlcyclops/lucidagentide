@@ -122,6 +122,9 @@ export interface FleetGridDeps extends FleetFns {
   /** P-DIFFNOTE.1 (ADR-0782): the card's Changes button opens Review changes (lane_review_panel.ts), which holds
    *  Commit. Absent, the button opens the commit panel directly. */
   openLaneReview?: (laneId: string, laneName: string) => void;
+  /** P-PERSIST.1 (ADR-0796): each poll's lane ids once the engine brought its lanes back; Review changes drops the
+   *  saved notes of every other lane. */
+  pruneReviewNotes?: (laneIds: string[]) => void;
   /** P-FLEET.L8: attach / release the MAIN composer on this lane, mid-turn. Optional and threaded from
    *  app.ts (like previewLaneFile) so this module never imports the app shell; absent, the promote button
    *  simply does not appear. `demoteLane` takes the id for symmetry - the server demotes whichever lane
@@ -1477,6 +1480,7 @@ async function refresh(): Promise<void> {
   if (dockState?.minimized) mountPill();
   const hr = dock ? $("#fleetHeadroom", dock) : null;
   if (!st) { if (hr) hr.innerHTML = `<span class="fleet-hr-off">fleet offline</span>`; return; }
+  if (!st.restoring) deps.pruneReviewNotes?.(st.lanes.map((l) => l.id)); // P-PERSIST.1: a missing lane is gone for good
   const grid = dock ? ($("#fleetGrid", dock) as HTMLElement | null) : null;
   const seen = new Set<string>();
   for (const lane of st.lanes) {

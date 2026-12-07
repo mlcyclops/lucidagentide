@@ -72,6 +72,7 @@ export function setupChipView(s: LaneSetupSummary | undefined): { text: string; 
   if (!s || s.state === "ok") return null;
   const wait = s.holding ? " Your prompts to this agent are staged and run when it finishes, or when you choose Start anyway." : "";
   if (s.state === "running") return { text: `setup ${s.done}/${s.total}`, title: "Worktree setup is running", desc: `${s.done} of ${s.total} setup commands finished in this agent's worktree.${wait} Click for Start anyway and the log.` };
+  if (s.state === "interrupted") return { text: "setup interrupted", title: "Worktree setup was interrupted", desc: `LUCID restarted while the setup was running, so it stopped partway.${s.holding ? " Your prompts to this agent are staged until a Retry succeeds, or until you choose Start anyway." : ""} Click for the options.` }; // P-PERSIST.1 (ADR-0796)
   if (s.state === "blocked") return { text: "setup needs approval", title: "Worktree setup did not run", desc: `The repository's setup commands need your approval (or a fix) in Settings, Workspace, Agent worktrees, then Retry.${s.holding ? " Your prompts to this agent are staged until then, or until you choose Start anyway." : ""} Click for the options.` };
   return { text: "setup failed", title: "Worktree setup failed", desc: `${s.reason ?? "A setup command failed"}.${s.holding ? " Your prompts to this agent are staged until a Retry succeeds, or until you choose Start anyway." : ""} Click for the options.` };
 }
@@ -90,7 +91,7 @@ let openSettingsTo: (target: string) => void = () => {};
 /** PURE: the chip menu's actions for a setup state. */
 export function setupChipActions(s: LaneSetupSummary | undefined): ("retry" | "start" | "settings")[] {
   if (!s) return ["settings"];
-  return [...(s.state === "failed" || s.state === "blocked" ? ["retry" as const] : []), ...(s.holding ? ["start" as const] : []), "settings"];
+  return [...(s.state === "failed" || s.state === "blocked" || s.state === "interrupted" ? ["retry" as const] : []), ...(s.holding ? ["start" as const] : []), "settings"];
 }
 
 const CHIP_ACTION_LABEL = { retry: "Retry setup", start: "Start anyway", settings: "Open Settings, Agent worktrees" } as const;
@@ -217,10 +218,11 @@ function setupLine(w: WorktreeRowView): string {
   const text = s.state === "running" ? `Setup running: ${s.done} of ${s.total} done${s.current ? `, now ${s.current}` : ""}`
     : s.state === "ok" ? `Setup finished: ${plural(s.total, "command")}`
     : s.state === "blocked" ? `Setup did not run: ${s.blocked ?? "needs approval"}`
+    : s.state === "interrupted" ? `Setup interrupted when LUCID restarted, after ${s.done} of ${s.total}`
     : `Setup failed: ${s.failure ?? s.reason ?? "a command failed"}`;
   const tone = s.state === "ok" ? "ok" : s.state === "running" ? "off" : "warn";
   const laneId = w.lane?.id ?? "";
-  const retry = (s.state === "failed" || s.state === "blocked") && laneId ? `<button class="btn-mini" type="button" data-wts-retry="${esc(laneId)}">${icon("refresh", 12)} Retry</button>` : "";
+  const retry = (s.state === "failed" || s.state === "blocked" || s.state === "interrupted") && laneId ? `<button class="btn-mini" type="button" data-wts-retry="${esc(laneId)}">${icon("refresh", 12)} Retry</button>` : "";
   const start = s.holding && laneId ? `<button class="btn-mini" type="button" data-wts-start="${esc(laneId)}" data-tip="Start anyway|The agent's staged prompts run now, without waiting for the setup. Its worktree may be missing what the setup installs.">${icon("play", 12)} Start anyway</button>` : "";
   const logBtn = laneId ? `<button class="btn-mini" type="button" data-wts-log="${esc(laneId)}">${icon("logs", 12)} ${logs.has(w.path) ? "Hide log" : "Log"}</button>` : "";
   const waiting = s.holding ? " Its prompts are staged until the setup finishes." : "";

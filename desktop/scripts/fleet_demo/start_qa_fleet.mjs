@@ -4,16 +4,21 @@
 // desktop/scripts/fleet_demo/start_qa_fleet.mjs - an ISOLATED engine over the scripted fake agent, for QA and
 // video footage. Never used by the product at runtime.
 //
-//   bun desktop/scripts/fleet_demo/start_qa_fleet.mjs [port]      (default port 7811)
+//   bun desktop/scripts/fleet_demo/start_qa_fleet.mjs [port] [--keep]      (default port 7811)
 //
-// Everything lives under <tmp>/lucid-qa-fleet-<port>/ (wiped at start): a temp HOME (HOME and USERPROFILE, so
+// --keep (P-PERSIST.1, ADR-0796): an engine RESTART over the same folder. When an earlier run on this port left its
+// folder, nothing is wiped or rewritten (home, settings, data root, workspace stay as that engine left them), so a demo
+// can kill the engine (fleet.json's enginePid) and start it again to see what survives. Without an earlier folder it
+// starts fresh, as without the flag.
+//
+// Everything lives under <tmp>/lucid-qa-fleet-<port>/ (wiped at start unless --keep): a temp HOME (HOME and USERPROFILE, so
 // os.homedir() moves on Windows too), the engine data root, the omp shim, and a sample git workspace the lanes
 // and the main chat work in. Every LUCID_*, PI_*, OMP_* and FAKE_* variable of the caller is dropped; only the
 // ones set here reach the engine. LUCID_OMP_BIN names a shim (bun's omp.exe launcher on Windows, a bun shebang
 // script on POSIX; see demo_fake_omp.ts) that runs harness/mcp/testing/fake_acp_agent.ts in FAKE_ACP_MODE=script
 // over the JSON scripts beside this file. Ctrl+C stops every lane and the engine.
 
-import { mkdirSync, openSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, openSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { buildFakeOmp } from "../demo_fake_omp.ts";
@@ -25,17 +30,23 @@ if (typeof Bun === "undefined") {
 
 const REPO = join(import.meta.dir, "..", "..", "..");
 const SCRIPT_DIR = join(import.meta.dir, "scripts");
-const port = Number(process.argv[2] ?? 7811);
+const args = process.argv.slice(2);
+const portArg = args.find((a) => a !== "--keep");
+const port = Number(portArg ?? 7811);
 if (!Number.isInteger(port) || port < 1024 || port > 65535) {
-  console.error(`Bad port ${process.argv[2]}: give a number from 1024 to 65535.`);
+  console.error(`Bad port ${portArg}: give a number from 1024 to 65535.`);
   process.exit(2);
 }
 
 const ROOT = join(tmpdir(), `lucid-qa-fleet-${port}`);
-try { rmSync(ROOT, { recursive: true, force: true }); }
-catch (e) {
-  console.error(`Could not clear ${ROOT}. Is a previous QA engine on port ${port} still running? (${e.message})`);
-  process.exit(1);
+// --keep: an earlier run's folder (its fleet.json) is reused as it is.
+const KEPT = args.includes("--keep") && existsSync(join(ROOT, "fleet.json"));
+if (!KEPT) {
+  try { rmSync(ROOT, { recursive: true, force: true }); }
+  catch (e) {
+    console.error(`Could not clear ${ROOT}. Is a previous QA engine on port ${port} still running? (${e.message})`);
+    process.exit(1);
+  }
 }
 const HOME = join(ROOT, "home");
 const DATA = join(ROOT, "data");
@@ -62,32 +73,35 @@ const SAMPLE = {
   "docs/compliance/soc2-controls.md": "CC6.1 Logical access: production deploy requires an approver distinct from the author.\nCC7.1 Vulnerability monitoring: SAST, dependency and secret scans gate every merge.\nCC8.1 Change management: every production change has a reviewed PR and passing checks.\n",
   "games/README.md": "# Mini games\n\nEach game is one HTML file under games/<name>/index.html.\nRules: no external scripts, no network, no storage, must fit 480x320, pointer input only.\n",
 };
-for (const [rel, body] of Object.entries(SAMPLE)) {
-  const p = join(WS, rel);
-  mkdirSync(dirname(p), { recursive: true });
-  writeFileSync(p, body);
-}
-// The scripts' HTML deliverables (the mini game) exist on disk, so the Preview panel a write opens can render them.
-for (const f of readdirSync(SCRIPT_DIR).filter((n) => n.endsWith(".json"))) {
-  const steps = JSON.parse(readFileSync(join(SCRIPT_DIR, f), "utf8")).steps ?? [];
-  for (const s of steps) {
-    if (s.type !== "create" || !/\.html$/i.test(s.path)) continue;
-    mkdirSync(dirname(join(WS, s.path)), { recursive: true });
-    writeFileSync(join(WS, s.path), s.content);
-  }
-}
 const git = (...args) => {
   const r = Bun.spawnSync(["git", "-c", "user.name=QA Fleet", "-c", "user.email=qa-fleet@example.invalid", "-c", "commit.gpgsign=false", ...args], { cwd: WS, stdout: "pipe", stderr: "pipe", windowsHide: true });
   if (r.exitCode !== 0) { console.error(`git ${args.join(" ")} failed: ${r.stderr.toString().trim()}`); process.exit(1); }
 };
-git("init", "-q", "-b", "main");
-git("add", "-A");
-git("commit", "-q", "-m", "sample-platform 2.3.0");
+if (!KEPT) {
+  for (const [rel, body] of Object.entries(SAMPLE)) {
+    const p = join(WS, rel);
+    mkdirSync(dirname(p), { recursive: true });
+    writeFileSync(p, body);
+  }
+  // The scripts' HTML deliverables (the mini game) exist on disk, so the Preview panel a write opens can render them.
+  for (const f of readdirSync(SCRIPT_DIR).filter((n) => n.endsWith(".json"))) {
+    const steps = JSON.parse(readFileSync(join(SCRIPT_DIR, f), "utf8")).steps ?? [];
+    for (const s of steps) {
+      if (s.type !== "create" || !/\.html$/i.test(s.path)) continue;
+      mkdirSync(dirname(join(WS, s.path)), { recursive: true });
+      writeFileSync(join(WS, s.path), s.content);
+    }
+  }
+  git("init", "-q", "-b", "main");
+  git("add", "-A");
+  git("commit", "-q", "-m", "sample-platform 2.3.0");
+}
 
 // ── the engine ──────────────────────────────────────────────────────────────────────────────────────────
 
-writeFileSync(SETTINGS, JSON.stringify({ workspace: WS }));
-const shim = buildFakeOmp(join(ROOT, "shim"), REPO);
+if (!KEPT) writeFileSync(SETTINGS, JSON.stringify({ workspace: WS })); // a kept run keeps its settings (renderer preferences too)
+// A kept run reuses its shim: agents a holder kept running still run it, and Windows refuses to overwrite it then.
+const shim = (KEPT ? JSON.parse(readFileSync(join(ROOT, "fleet.json"), "utf8")).shim : null) ?? buildFakeOmp(join(ROOT, "shim"), REPO);
 const env = {};
 for (const [k, v] of Object.entries(process.env)) if (v !== undefined && !/^(LUCID_|PI_|OMP_|FAKE_)/i.test(k)) env[k] = v;
 Object.assign(env, {
@@ -125,7 +139,7 @@ if (!token) {
   engine.kill();
   process.exit(1);
 }
-writeFileSync(join(ROOT, "fleet.json"), JSON.stringify({ url, workspace: WS, root: ROOT }, null, 2));
+writeFileSync(join(ROOT, "fleet.json"), JSON.stringify({ url, workspace: WS, root: ROOT, enginePid: engine.pid, shim }, null, 2));
 
 console.log(`QA fleet engine ready (scripted fake agent, isolated home)
 

@@ -101,7 +101,9 @@ function laneIn(path: string, lanes: readonly LaneRef[]): { id: string; name: st
 
 function setupView(run: SetupRun | undefined, summary: LaneSetupSummary | undefined): WorktreeRowView["setup"] {
   if (!run || !summary) return null;
-  return { ...summary, failure: run.failure ? `${run.failure.command}: ${run.failure.reason}` : null, blocked: run.blocked, current: run.current };
+  // P-PERSIST.1: a run read back after a restart has no command text.
+  const failure = run.failure ? (run.failure.command ? `${run.failure.command}: ${run.failure.reason}` : run.failure.reason) : null;
+  return { ...summary, failure, blocked: run.blocked, current: run.current };
 }
 
 /** The repositories to list: every workspace's, every configured one's and every running lane's main checkout. */

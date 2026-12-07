@@ -16,8 +16,12 @@
 //                the dialog (focus back on the button that opened it).
 //
 // A selection never leaves its hunk and never covers more than NOTE_MAX_ROWS rows (lane_review_model.selectInHunk).
-// Notes are kept per lane while the app runs, so closing the dialog loses nothing; Reload re-finds each note's rows
-// (findRows) and a note whose lines changed since keeps the quote the user saw. Every diff text goes in through esc().
+// Notes are kept per lane, so closing the dialog loses nothing; Reload re-finds each note's rows (findRows) and a note
+// whose lines changed since keeps the quote the user saw. Every diff text goes in through esc().
+// P-PERSIST.1 (ADR-0796): every change is saved in the renderer preference store (review_notes_store.ts), so the notes
+// come back after the app restarts. A note read back that way must still match the diff when the dialog first loads
+// it, or it is removed and the dialog says how many were. Sent notes are removed, and so are the notes of a lane the
+// fleet no longer has (pruneLaneReviewNotes, from the Fleet poll once the engine brought its lanes back).
 
 import type { LucidBridge } from "./bridge.ts";
 import { esc } from "./format.ts";
@@ -25,7 +29,9 @@ import { gitAiPanelOpen, openGitAiPanel } from "./git_ai_panel.ts";
 import { icon } from "./icons.ts";
 import { newStageId } from "./queue_model.ts";
 import { showToast } from "./ui.ts";
-import { findRows, noteLocation, rangeLabel, selectInHunk, type LaneReviewView, type ReviewFile, type ReviewRow } from "../lane_review_model.ts";
+import { uiPrefs } from "./ui_prefs.ts";
+import { keepLiveLanes, parseReviewNotes, rematchNotes, REVIEW_NOTES_KEY, serializeReviewNotes, type HeldNote, type NoteAnchor } from "./review_notes_store.ts";
+import { noteLocation, rangeLabel, selectInHunk, type LaneReviewView, type ReviewFile, type ReviewRow } from "../lane_review_model.ts";
 
 export interface LaneReviewDeps {
   bridge: Pick<LucidBridge, "fleetReview" | "fleetReviewSend">;
@@ -33,13 +39,41 @@ export interface LaneReviewDeps {
   revealLane(laneId: string): void;
 }
 
-type Anchor = { file: number; hunk: number; from: number; to: number };
-interface DraftNote { id: string; path: string; rows: ReviewRow[]; text: string; at: Anchor | null }
+type Anchor = NoteAnchor;
+interface DraftNote extends HeldNote { id: string }
 interface Selection extends Anchor { anchor: number }
 
-/** Each lane's unsent notes, kept while the app runs (closing the dialog loses none). */
+/** Each lane's unsent notes (closing the dialog loses none), least recently changed lane first. */
 const notesByLane = new Map<string, DraftNote[]>();
 let noteSeq = 0;
+/** This window changed the notes: what the engine's copy says when it answers no longer replaces them. */
+let notesTouched = false;
+
+/** P-PERSIST.1: read the saved notes back. Each comes back unanchored and `restored` until a diff matches it. */
+function hydrateNotes(): void {
+  notesByLane.clear();
+  for (const [lane, list] of parseReviewNotes(uiPrefs.getItem(REVIEW_NOTES_KEY))) {
+    notesByLane.set(lane, list.map((n) => ({ ...n, id: `n${++noteSeq}`, at: null, restored: true })));
+  }
+}
+
+/** P-PERSIST.1: save every lane's notes (the lane `laneId` just changed moves to the newest place). */
+function saveNotes(laneId?: string): void {
+  notesTouched = true;
+  if (laneId !== undefined) {
+    const list = notesByLane.get(laneId);
+    notesByLane.delete(laneId);
+    if (list?.length) notesByLane.set(laneId, list);
+  }
+  const text = serializeReviewNotes(notesByLane);
+  if (text === null) uiPrefs.removeItem(REVIEW_NOTES_KEY); else uiPrefs.setItem(REVIEW_NOTES_KEY, text);
+}
+
+/** P-PERSIST.1: the Fleet poll's lane ids once the engine brought its lanes back: notes of every other lane go. */
+export function pruneLaneReviewNotes(liveLaneIds: readonly string[]): void {
+  const live = cur ? [...liveLaneIds, cur.laneId] : liveLaneIds; // never under the open dialog
+  if (keepLiveLanes(notesByLane, live)) saveNotes();
+}
 
 interface Open {
   laneId: string;
@@ -62,7 +96,12 @@ interface Open {
 let deps: LaneReviewDeps | null = null;
 let cur: Open | null = null;
 
-export function initLaneReview(d: LaneReviewDeps): void { deps = d; }
+export function initLaneReview(d: LaneReviewDeps): void {
+  deps = d;
+  hydrateNotes(); // the local mirror, at once
+  // The engine's copy wins (a launch on a new port has an empty mirror) unless this window changed the notes since.
+  void uiPrefs.ready.then((changed) => { if (changed && !notesTouched && !cur) hydrateNotes(); });
+}
 
 const notesOf = (laneId: string): DraftNote[] => {
   let list = notesByLane.get(laneId);
@@ -158,7 +197,14 @@ async function load(): Promise<void> {
   const line = `${plural(changed, "file")}: ${r.review.baseLabel}${r.review.truncated ? ". The diff is long; only its first part is shown." : "."}`;
   base.textContent = line;
   base.title = line;
-  for (const n of notesOf(me.laneId)) n.at = findRows(r.review.files, n.path, n.rows);
+  // P-PERSIST.1: a note read back after a restart whose lines are gone is removed, and the dialog says so.
+  const removed = rematchNotes(r.review.files, notesOf(me.laneId), r.review.truncated);
+  if (removed) {
+    const box = me.box;
+    if (box?.kind === "edit" && !notesOf(me.laneId).some((n) => n.id === box.id)) me.box = null;
+    saveNotes(me.laneId);
+    setMsg(removed === 1 ? "1 note no longer matches the changes and was removed." : `${removed} notes no longer match the changes and were removed.`, "warn");
+  }
   diff.innerHTML = changed ? r.review.files.map(fileHtml).join("") : `<p class="dnr-empty">This agent has not changed anything yet.</p>`;
   paintMarks();
   paintNotes();
@@ -278,7 +324,8 @@ function saveBox(): void {
   if (!text) { setMsg("Write the note first, or press Esc to cancel.", "warn"); return; }
   const at = cur.box.at;
   const path = cur.review?.files[at.file]?.path ?? "";
-  notesOf(cur.laneId).push({ id: `n${++noteSeq}`, path, rows: rowsAt(at), text, at });
+  notesOf(cur.laneId).push({ id: `n${++noteSeq}`, path, rows: rowsAt(at), text, at, restored: false });
+  saveNotes(cur.laneId);
   cur.sel = null;
   setMsg("");
   closeBox();
@@ -292,7 +339,7 @@ function saveEdit(): void {
   const text = ta?.value.trim() ?? "";
   if (!text) { setMsg("A note cannot be empty. Delete it instead.", "warn"); return; }
   const n = notesOf(cur.laneId).find((x) => x.id === id);
-  if (n) n.text = text;
+  if (n) { n.text = text; saveNotes(cur.laneId); }
   cur.box = null;
   setMsg("");
   paintNotes();
@@ -413,6 +460,7 @@ function onClick(e: MouseEvent): void {
   if (!n) return;
   if (t.closest("[data-dnr-del]")) {
     notes.splice(notes.indexOf(n), 1);
+    saveNotes(cur.laneId);
     if (cur.box?.kind === "edit" && cur.box.id === id) cur.box = null;
     paintNotes(); paintMarks();
     return;
@@ -460,7 +508,7 @@ async function send(): Promise<void> {
   // The lane took the prompt: only now do the notes go.
   const list = notesOf(me.laneId);
   for (const n of notes) { const i = list.indexOf(n); if (i >= 0) list.splice(i, 1); }
-  if (!list.length) notesByLane.delete(me.laneId);
+  saveNotes(me.laneId); // an emptied lane leaves the store
   me.stage = null;
   if (cur === me) closeLaneReview();
   showToast({

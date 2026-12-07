@@ -11572,7 +11572,7 @@ textarea.kgw-harp-in{resize:vertical;min-height:44px;font-family:var(--mono);fon
 .fleet-setup{flex:none;font-family:var(--mono);font-size:9.5px;white-space:nowrap;border-radius:5px;padding:0 4px;max-width:180px;overflow:hidden;
   text-overflow:ellipsis;cursor:pointer;color:var(--txt-3);border:1px solid var(--line);background:var(--bg-1)}
 .fleet-setup[hidden]{display:none}
-.fleet-setup[data-setup-state="failed"],.fleet-setup[data-setup-state="blocked"]{color:var(--amber);border-color:color-mix(in srgb,var(--amber) 40%,var(--line));
+.fleet-setup[data-setup-state="failed"],.fleet-setup[data-setup-state="blocked"],.fleet-setup[data-setup-state="interrupted"]{color:var(--amber);border-color:color-mix(in srgb,var(--amber) 40%,var(--line));
   background:color-mix(in srgb,var(--amber) 9%,transparent)}
 .fleet-setup:hover{border-color:var(--line-strong);color:var(--txt)}
 .wts-chip-menu{min-width:210px}

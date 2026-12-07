@@ -439,6 +439,9 @@ export interface FleetStatusView {
   masterModel: string;
   /** P-SWITCH.3 (ADR-0410): the master session that is the hub right now; null before the first session. */
   hub: string | null;
+  /** P-PERSIST.1 (ADR-0796): present (true) while the engine is still bringing back its previous run's lanes, so a lane
+   *  missing from `lanes` may still come back. */
+  restoring?: boolean;
 }
 // P-ACCT.1 (ADR-0375): the account list per provider. AccountView is single-sourced from the pure
 // policy module (never a secret in it - keys are last4-masked server-side).
