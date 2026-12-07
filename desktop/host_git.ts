@@ -24,9 +24,10 @@
 //            which the allowlist refuses.
 //   forced   the broker's own `-c` set (git_broker.forcedConfig: hooks from an empty host-only folder, fsmonitor off,
 //            https-only protocols, no submodule recursion, no pager) and its environment (git_broker.brokerEnv: no
-//            inherited GIT_*, no prompts, a no-op editor). The one exception is `repoHooks`, for the commit panel's
-//            Commit: hooks run from the repository's own folder, `<common dir>/hooks`, named on the command line so
-//            no config can point them anywhere else.
+//            inherited GIT_*, no prompts, a no-op editor). Two exceptions. `repoHooks`, for the commit panel's Commit
+//            and Push: hooks run from the repository's own folder, `<common dir>/hooks`, named on the command line
+//            so no config can point them anywhere else. `push`, for the Push button (ADR-0794): the user's own
+//            transports (every protocol but `ext`) and the engine's proxy and ssh variables.
 //
 // Diff-like callers add `--no-textconv --no-ext-diff`, so a driver the user defined globally never runs on
 // agent-written files either.
@@ -59,6 +60,23 @@ export interface HostGitOptions {
   writesConfig?: boolean;
   /** Extra environment. GIT_DIR, GIT_COMMON_DIR and GIT_WORK_TREE are always the ones found. */
   env?: Record<string, string>;
+  /** A `git push` the user pressed (git_push.ts, ADR-0794): it goes over the user's own transports, so every protocol
+   *  but `ext` keeps the user's setting (ssh and local remotes work) and the engine's proxy and ssh variables pass
+   *  through. Implies `writesConfig`: `push -u` records the upstream. */
+  push?: boolean;
+}
+
+/** The engine's own variables a push keeps: how the user reaches a remote (proxy, ssh command, askpass). */
+const PUSH_ENV = /^(https?_proxy|all_proxy|no_proxy|GIT_SSH|GIT_SSH_COMMAND|GIT_SSH_VARIANT|GIT_ASKPASS)$/i;
+
+/** PURE: the broker's forced `-c` set for a push: its protocol lines become `protocol.ext.allow=never` alone. */
+function pushConfig(forcedArgs: readonly string[]): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < forcedArgs.length; i++) {
+    if (forcedArgs[i] === "-c" && /^protocol\./.test(forcedArgs[i + 1] ?? "")) { i++; continue; }
+    out.push(forcedArgs[i]!);
+  }
+  return ["-c", "protocol.ext.allow=never", ...out];
 }
 
 export interface HostRepoPaths { gitDir: string; commonDir: string; top: string }
@@ -131,7 +149,7 @@ export async function hostGit(dir: string, args: readonly string[], o: HostGitOp
     if (process.platform === "win32") {
       const pins: [string, { dir?: boolean }][] = [[found.commonDir, { dir: true }]];
       if (found.gitDir.toLowerCase() !== found.commonDir.toLowerCase()) pins.push([found.gitDir, { dir: true }]);
-      if (!o.writesConfig) pins.push([config, {}]);
+      if (!o.writesConfig && !o.push) pins.push([config, {}]);
       for (const [path, how] of pins) {
         const h = hold(path, how);
         if (!h) return refuse(`LUCID could not hold ${path} while git runs (another program has it open or it is gone), so it did not run git. Try again.`);
@@ -140,9 +158,11 @@ export async function hostGit(dir: string, args: readonly string[], o: HostGitOp
     }
     const bad = await configRefusal(config);
     if (bad) return refuse(bad);
-    const env = { ...baseEnv(), ...o.env, GIT_DIR: found.gitDir, GIT_COMMON_DIR: found.commonDir, GIT_WORK_TREE: found.top };
+    const reach = o.push ? Object.fromEntries(Object.entries(process.env).filter((e): e is [string, string] => e[1] !== undefined && PUSH_ENV.test(e[0]))) : {};
+    const env = { ...baseEnv(), ...reach, ...o.env, GIT_DIR: found.gitDir, GIT_COMMON_DIR: found.commonDir, GIT_WORK_TREE: found.top };
     const hooksDir = o.repoHooks ? join(found.commonDir, "hooks") : emptyHooksDir();
-    return { ...(await run([...forced(hooksDir), "-C", dir, ...args], env, o.timeoutMs ?? TIMEOUT_MS, o.cap ?? OUT_CAP)), refused: null };
+    const cfg = o.push ? pushConfig(forced(hooksDir)) : forced(hooksDir);
+    return { ...(await run([...cfg, "-C", dir, ...args], env, o.timeoutMs ?? TIMEOUT_MS, o.cap ?? OUT_CAP)), refused: null };
   } finally {
     for (const h of held) h.close();
   }

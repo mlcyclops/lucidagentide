@@ -13,7 +13,7 @@ const SHA = "b".repeat(40);
 const ready: PrView = { gh: "ready", pr: null, note: "" };
 const pushed: PushView = {
   state: "ready", branch: "feat/x", remote: "origin", upstream: { remote: "origin", branch: "feat/x", gone: false, sha: SHA },
-  ahead: 0, behind: 0, defaultBranch: "main", url: "https://github.com/a/b.git", urlKey: "k", urlWas: "", canPush: false, canForce: false, text: "",
+  ahead: 0, behind: 0, defaultBranch: "main", url: "https://github.com/a/b.git", urlKey: "k", urlWas: "", prePush: false, canPush: false, canForce: false, text: "",
 };
 
 describe("Create PR offer", () => {

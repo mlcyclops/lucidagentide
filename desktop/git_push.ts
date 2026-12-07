@@ -15,11 +15,12 @@
 //                  default first), a title and body the user writes or drafts with AI, Draft on by default, then
 //                  `gh pr create`. The draft only fills the form; only the user's Create click submits.
 //
-// CONFIG. Like the agent's brokered git and Review changes (ADR-0399, ADR-0782), a repository whose local config holds
-// a key outside git_broker's allowlist (hooks path, fsmonitor, credential helpers, ssh commands, drivers, includes) is
-// refused before git pushes or diffs it: the agent can write that file, and here git runs as the user. `ext::` remote
-// URLs are off on every push (`-c protocol.ext.allow=never`). The user's own pre-push hook runs, as the commit's hooks
-// do (ADR-0783). The Create PR form is refused the same way, since gh runs git in the folder too.
+// CONFIG. Every git call goes through host_git.ts (the deps' git): a repository whose config holds a key outside
+// git_broker's allowlist (hooks path, fsmonitor, credential helpers, ssh commands, drivers, includes) is refused with the
+// key named, before anything else and so before gh runs in the folder too; the agent can write that file, and here git
+// runs as the user. A push goes over the user's own transports except `ext::` (`-c protocol.ext.allow=never`), and
+// runs the repository's own pre-push hook from `<common git dir>/hooks` only, which the section names before the press
+// (as Commit names its hooks, ADR-0783).
 //
 // ADDRESS. `remote.<name>.url` and `pushurl` are allowed keys, so an agent can repoint where Push sends the user's
 // commits and credentials. The panel shows the push address, and Push, force push and Create PR send back a digest of
@@ -36,13 +37,12 @@
 import { createHash } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { fenceUntrusted } from "../harness/prompt/untrusted.ts";
 import {
   STAT_CAP, capHead, capTail, laneRepo, plainText, probeGh, safeScan, viewPr,
   type GhState, type GitAiDeps, type PrInfo, type Reply, type RunResult,
 } from "./git_ai.ts";
-import { refusedConfigKey } from "./git_broker.ts";
 
 // ── caps ──────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -139,6 +139,8 @@ export interface PushFacts {
   /** The address of the last push from this panel (or the first one it showed) when the remote's address is different
    *  now, else "". */
   urlWas: string;
+  /** The repository's own pre-push hook is there, so Push runs it first (said before the press: an agent can write it). */
+  prePush: boolean;
 }
 export interface PushView extends PushFacts { canPush: boolean; canForce: boolean; text: string }
 
@@ -325,16 +327,15 @@ export class GitPush {
     return { ok: r.code === 0, out: r.out };
   }
 
-  /** The refusal for a repository whose local config holds a key git_broker does not allow, or null. */
-  async #configRefusal(cwd: string): Promise<string | null> {
-    const r = await this.#git(cwd, ["config", "--local", "--list", "--name-only", "-z"]);
-    if (!r.ok) return "git could not read this repository's config, so LUCID does not run git on it. Push from a terminal.";
-    const bad = refusedConfigKey(r.out.split("\0").map((k) => k.trim()).filter(Boolean));
-    return bad ? `This repository's .git/config sets ${bad}, which could make git run a program when it runs as you, so LUCID does not run git on it. Remove the key (git config --unset ${bad}) or push from a terminal.` : null;
+  /** Whether the repository's own pre-push hook (`<common git dir>/hooks/pre-push`, the only one a push runs) is there. */
+  async #prePush(cwd: string): Promise<boolean> {
+    const r = await this.#git(cwd, ["rev-parse", "--path-format=absolute", "--git-common-dir"]);
+    const common = r.ok ? r.out.trim() : "";
+    return !!common && this.#d.hookExists(join(common, "hooks", "pre-push"));
   }
 
   async #facts(cwd: string): Promise<PushFacts> {
-    const none: PushFacts = { state: "ready", branch: "", remote: "", upstream: null, ahead: 0, behind: 0, defaultBranch: "", url: "", urlKey: "", urlWas: "" };
+    const none: PushFacts = { state: "ready", branch: "", remote: "", upstream: null, ahead: 0, behind: 0, defaultBranch: "", url: "", urlKey: "", urlWas: "", prePush: false };
     const head = await this.#git(cwd, ["symbolic-ref", "--short", "-q", "HEAD"]);
     const branch = head.ok ? plainText(head.out).trim() : "";
     if (!branch) return { ...none, state: "detached" };
@@ -350,17 +351,18 @@ export class GitPush {
     const remote = up?.remote ?? pickRemote(remotes);
     if (!remote) return { ...none, state: "pick-remote", branch };
     if (!safeRefName(remote) || (up && !safeRefName(up.branch))) return { ...none, state: "bad-name", branch: up ? `${remote}/${up.branch}` : remote };
-    const [fetchUrls, pushUrls, headRef] = await Promise.all([
+    const [fetchUrls, pushUrls, headRef, prePush] = await Promise.all([
       this.#git(cwd, ["remote", "get-url", "--all", remote]),
       this.#git(cwd, ["remote", "get-url", "--push", "--all", remote]),
       this.#git(cwd, ["symbolic-ref", "-q", `refs/remotes/${remote}/HEAD`]),
+      this.#prePush(cwd),
     ]);
     if (!fetchUrls.ok || !pushUrls.ok || !pushUrls.out.trim()) return { ...none, state: "no-remote", branch };
     const url = pushUrls.out.split("\n").map(shownUrl).filter(Boolean).join(", ");
     const urlKey = remoteUrlKey(fetchUrls.out, pushUrls.out);
     const known = this.#known.get(cwd);
     if (!known) this.#known.set(cwd, { key: urlKey, url });
-    const addr = { url, urlKey, urlWas: known && known.key !== urlKey ? known.url : "" };
+    const addr = { url, urlKey, urlWas: known && known.key !== urlKey ? known.url : "", prePush };
     const prefix = `refs/remotes/${remote}/`;
     const headName = plainText(headRef.out).trim();
     const defaultBranch = headRef.ok && headName.startsWith(prefix) ? headName.slice(prefix.length) : "";
@@ -399,12 +401,12 @@ export class GitPush {
   }
 
   async #run(cwd: string, args: string[], success: string): Promise<Reply<PushOutcome>> {
-    const r = await this.#d.git(cwd, args, PUSH_MS);
+    // The pre-push hook runs from the repository's own hooks folder only (the section named it before this press).
+    const r = await this.#d.git(cwd, args, PUSH_MS, { repoHooks: true, push: true });
+    if (r.refused) return refuse(r.refused);
     if (r.code === 0) return { ok: true, data: { pushed: true, text: success, detail: "", view: await this.#view(cwd) } };
     const output = plainText([r.err, r.out].filter((s) => s.trim()).join("\n")).trim();
-    const hookPath = await this.#git(cwd, ["rev-parse", "--git-path", "hooks/pre-push"]);
-    const hook = hookPath.ok && !!hookPath.out.trim() && this.#d.hookExists(resolve(cwd, hookPath.out.trim()));
-    const why = classifyPushFailure(output, hook);
+    const why = classifyPushFailure(output, await this.#prePush(cwd));
     return { ok: true, data: { pushed: false, text: why.text, detail: capTail(output, DETAIL_CHARS, DETAIL_LINES).text, view: await this.#view(cwd) } };
   }
 
@@ -414,8 +416,6 @@ export class GitPush {
     const repo = await laneRepo(this.#d, laneId);
     if (!repo.ok) return repo;
     const cwd = repo.data;
-    const cfg = await this.#configRefusal(cwd);
-    if (cfg) return refuse(cfg);
     const v = await this.#view(cwd);
     if (!v.canPush) return refuse(v.text);
     const moved = this.#addressRefusal(v, urlKey);
@@ -437,8 +437,6 @@ export class GitPush {
     const repo = await laneRepo(this.#d, laneId);
     if (!repo.ok) return repo;
     const cwd = repo.data;
-    const cfg = await this.#configRefusal(cwd);
-    if (cfg) return refuse(cfg);
     const v = await this.#view(cwd);
     if (v.state !== "ready") return refuse(v.text);
     if (!v.upstream) return refuse("This branch has no upstream to replace. Use Push.");
@@ -454,8 +452,6 @@ export class GitPush {
 
   /** Whether a pull request can be opened now, and the form's base branches. */
   async #form(cwd: string): Promise<Reply<PrForm>> {
-    const cfg = await this.#configRefusal(cwd); // gh runs git in this folder too
-    if (cfg) return refuse(cfg);
     const gh = await probeGh(this.#d.gh, cwd);
     if (gh !== "ready") return refuse(GH_TEXT[gh]);
     const existing = await viewPr(this.#d, cwd);
@@ -487,8 +483,6 @@ export class GitPush {
     const repo = await laneRepo(this.#d, laneId);
     if (!repo.ok) return repo;
     const cwd = repo.data;
-    const cfg = await this.#configRefusal(cwd);
-    if (cfg) return refuse(cfg);
     const v = await this.#view(cwd);
     if (v.state !== "ready") return refuse(v.text);
     const ref = `refs/remotes/${v.upstream?.remote ?? v.remote}/${base}`;

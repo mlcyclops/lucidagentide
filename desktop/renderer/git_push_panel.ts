@@ -58,7 +58,7 @@ export const PUSH_SECTION = `<div class="cfg-sec" data-gitpush>
     <p class="gitai-text gitai-hint gitpush-where" data-gitpush-where hidden></p>
     <div class="gitai-acts" data-gitpush-acts hidden>
       <button class="btn-mini danger" type="button" data-gitpush-force hidden data-tip="Force push|Replace the remote branch with this one. Asks first, and is refused if the remote moved since it was read. Never offered for the default branch.">Force push\u2026</button>
-      <button class="btn-mini ok" type="button" data-gitpush-push data-tip="Push|Send this branch's commits to the remote. Your pre-push hook runs first.">${icon("send", 11)} Push</button>
+      <button class="btn-mini ok" type="button" data-gitpush-push data-tip="Push|Send this branch's commits to the address shown. This repository's own pre-push hook runs first.">${icon("send", 11)} Push</button>
     </div>
     <div class="gitpush-confirm" data-gitpush-confirm role="group" aria-label="Confirm force push" hidden>
       <p class="gitai-text" data-gitpush-confirm-text></p>
@@ -149,7 +149,7 @@ export function mountGitPush(root: HTMLElement, host: GitPushHost): { refresh():
     const up = v.upstream && !v.upstream.gone ? `${v.upstream.remote}/${v.upstream.branch}` : v.remote;
     q<HTMLElement>("[data-gitpush-target]").textContent = up;
     say("[data-gitpush-state]", v.text, v.urlWas ? "bad" : undefined);
-    say("[data-gitpush-where]", v.url ? `Pushes to ${v.url}` : "");
+    say("[data-gitpush-where]", v.url ? `Pushes to ${v.url}.${v.prePush ? " Runs this repository's pre-push hook first." : ""}` : "");
     q<HTMLElement>("[data-gitpush-push]").hidden = !v.canPush;
     q<HTMLElement>("[data-gitpush-force]").hidden = !v.canForce;
     if (!v.canForce) hideConfirm(false);

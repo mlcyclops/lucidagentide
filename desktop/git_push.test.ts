@@ -6,7 +6,7 @@
 // and its parser, gh argument building, then real repositories with a bare local remote and a stubbed gh.
 
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { UNTRUSTED_END, UNTRUSTED_START } from "../harness/prompt/assembler.ts";
@@ -126,7 +126,7 @@ describe("git output", () => {
 
 describe("what the Push section offers", () => {
   const facts = (over: Partial<PushFacts>): PushFacts => ({
-    state: "ready", branch: "feat/x", remote: "origin", upstream: { remote: "origin", branch: "feat/x", gone: false, sha: SHA }, ahead: 0, behind: 0, defaultBranch: "main", url: "https://github.com/a/b.git", urlKey: "k", urlWas: "", ...over,
+    state: "ready", branch: "feat/x", remote: "origin", upstream: { remote: "origin", branch: "feat/x", gone: false, sha: SHA }, ahead: 0, behind: 0, defaultBranch: "main", url: "https://github.com/a/b.git", urlKey: "k", urlWas: "", prePush: false, ...over,
   });
   test("no upstream: Push, which sets it", () => {
     const v = describePush(facts({ upstream: null, ahead: 2 }));
@@ -205,10 +205,16 @@ describe("Create PR", () => {
 
 // ── real repositories with a bare local remote ────────────────────────────────────────────────────────────
 
-async function git(cwd: string, ...args: string[]): Promise<string> {
-  const r = await realGitAiIo.git(cwd, args);
-  if (r.code !== 0) throw new Error(`git ${args.join(" ")}: ${r.err}`);
-  return r.out.trim();
+/** Plain git for the test's own setup and checks (an agent's or a teammate's git, not the panel's). */
+function git(cwd: string, ...args: string[]): string {
+  const r = Bun.spawnSync(["git", ...args], { cwd, stdout: "pipe", stderr: "pipe" });
+  if (r.exitCode !== 0) throw new Error(`git ${args.join(" ")}: ${r.stderr.toString()}`);
+  return r.stdout.toString().trim();
+}
+
+/** Whether `ref` exists in the bare remote `bare`. */
+function hasRef(bare: string, ref: string): boolean {
+  return Bun.spawnSync(["git", "rev-parse", "--verify", "-q", ref], { cwd: bare, stdout: "pipe", stderr: "pipe" }).exitCode === 0;
 }
 
 async function commitFile(cwd: string, name: string, text: string, message: string): Promise<string> {
@@ -375,6 +381,25 @@ describe("real git: push", () => {
     } finally { rmSync(r.root, { recursive: true, force: true }); }
   }, 60_000);
 
+  test("the repository's own pre-push hook is named before the press, runs, and its refusal is told apart", async () => {
+    const r = await repos();
+    try {
+      const gp = new GitPush(deps(r.work));
+      await commitFile(r.work, "b.txt", "two\n", "Add b");
+      const hook = join(r.work, ".git", "hooks", "pre-push");
+      writeFileSync(hook, "#!/bin/sh\necho 'tests failed' >&2\nexit 1\n");
+      chmodSync(hook, 0o755);
+      const s = await gp.state("lane");
+      expect(s.ok && s.data.prePush).toBe(true);
+      const p = await pushNow(gp);
+      expect(p.ok && [p.data.pushed, p.data.text]).toEqual([false, classifyPushFailure("", true).text]);
+      expect(p.ok && p.data.detail).toContain("tests failed");
+      expect(hasRef(r.bare, "refs/heads/feat/x")).toBe(false);
+      rmSync(hook);
+      expect((await pushNow(gp)).ok).toBe(true);
+    } finally { rmSync(r.root, { recursive: true, force: true }); }
+  }, 60_000);
+
   test("a remote repointed after the panel read it is refused; it goes to the new address only once that was shown", async () => {
     const r = await repos();
     try {
@@ -386,9 +411,7 @@ describe("real git: push", () => {
       await git(r.work, "config", "remote.origin.pushurl", elsewhere); // what an agent can write to .git/config
       expect((await gp.push("lane", shown)).ok).toBe(false);
       expect((await gp.push("lane", undefined)).ok).toBe(false);
-      for (const bare of [r.bare, elsewhere]) {
-        expect((await realGitAiIo.git(bare, ["rev-parse", "--verify", "-q", "refs/heads/feat/x"])).code).not.toBe(0);
-      }
+      for (const bare of [r.bare, elsewhere]) expect(hasRef(bare, "refs/heads/feat/x")).toBe(false);
       const now = await gp.state("lane");
       expect(now.ok && now.data.url).toContain("elsewhere.git");
       expect(now.ok && now.data.urlWas).not.toBe("");
@@ -407,7 +430,7 @@ describe("real git: push", () => {
       await git(r.work, "config", "core.hooksPath", ".git/hooks");
       const refused = await pushNow(gp);
       expect(refused.ok).toBe(false);
-      expect((await realGitAiIo.git(r.bare, ["rev-parse", "--verify", "-q", "refs/heads/feat/x"])).code).not.toBe(0);
+      expect(hasRef(r.bare, "refs/heads/feat/x")).toBe(false);
       await git(r.work, "config", "--unset", "core.hooksPath");
       await git(r.work, "checkout", "-q", "--detach");
       const d = await gp.state("lane");
