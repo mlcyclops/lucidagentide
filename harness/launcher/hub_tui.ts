@@ -1995,14 +1995,18 @@ export class HubComponent implements Component {
   }
 }
 
-/** #811: fit a ` a · b · c` hint into `max` cells by dropping whole items from the end; char-truncates only when the first item alone is too wide. */
+/** #811: fit a ` a · b · c` hint into `max` cells. The last item (`? help`) always stays last: items
+ *  before it drop from the end until it fits; then the last item alone (with its leading space);
+ *  char-truncates only when that is too wide. A single-item hint just char-truncates. */
 export function fitHint(hint: string, max: number): string {
   const items = hint.split(" · ");
-  for (let n = items.length; n > 0; n--) {
-    const s = items.slice(0, n).join(" · ");
+  if (items.length === 1) return truncateToWidth(hint, max);
+  const last = items.at(-1)!;
+  for (let n = items.length - 1; n > 0; n--) {
+    const s = [...items.slice(0, n), last].join(" · ");
     if (Bun.stringWidth(s) <= max) return s;
   }
-  return truncateToWidth(items[0]!, max);
+  return truncateToWidth(` ${last}`, max);
 }
 
 // ---- entry -------------------------------------------------------------------------------------
