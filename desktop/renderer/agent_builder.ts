@@ -499,9 +499,11 @@ export function wireAbToolbarOverflow(): void {
   const close = () => { pop.hidden = true; btn.setAttribute("aria-expanded", "false"); document.removeEventListener("mousedown", outside, true); document.removeEventListener("keydown", onKey, true); };
   const outside = (e: MouseEvent) => { if (!pop.contains(e.target as Node) && !btn.contains(e.target as Node)) close(); };
   const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") { e.preventDefault(); close(); btn.focus(); } };
+  let prev = "";
   const split = () => {
     if (!bar.clientWidth) return;
-    if (!pop.hidden) close();
+    const wasOpen = !pop.hidden;
+    const focused = document.activeElement;
     btn.hidden = false;
     for (const b of buttons) bar.insertBefore(b, btn);
     const moreW = btn.offsetWidth;
@@ -512,7 +514,12 @@ export function wireAbToolbarOverflow(): void {
     const out = abOverflow(buttons.map((b) => b.offsetWidth), avail, moreW, parseFloat(cs.columnGap) || 0, pinned);
     for (const i of out) pop.appendChild(buttons[i]);
     btn.hidden = out.length === 0;
-    if (!out.length) close();
+    // Opening the popover resizes the moved buttons and fires the observer; only an actual change in
+    // which buttons overflow may close the menu, otherwise More opens and shuts at once (#800).
+    const key = out.join(",");
+    if (key !== prev || !out.length) close();
+    else if (wasOpen && focused instanceof HTMLElement && focused !== document.activeElement) focused.focus();
+    prev = key;
   };
   btn.addEventListener("click", () => {
     if (!pop.hidden) { close(); return; }
