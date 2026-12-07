@@ -8,7 +8,7 @@ import { $, cssZoom, el } from "./dom.ts";
 import { icon } from "./icons.ts";
 import { esc } from "./format.ts";
 import { placePopover, popoverLayer } from "./popover_place.ts"; // P-VOICE.2 (ADR-0247): flip + height-cap math, testable
-import { parseTip, tipValue } from "./tip_text.ts"; // P-TIP.1 (ADR-0599): the data-tip text format
+import { parseTip, tipName, tipValue } from "./tip_text.ts"; // P-TIP.1 (ADR-0599): the data-tip text format
 import { advance, CLOSE_MS, closeLife, collapsedSlots, expandedSlots, FADE_MS, fraction, overflow, startLife, TICK_MS, ticking, touch, type Life } from "./toast_stack.ts"; // P-TOAST.2: stack layout + life rules
 
 // ───────────────────────── tooltip ─────────────────────────
@@ -108,6 +108,36 @@ export function initTooltips(): void {
   // A click means the user has moved on from reading the hint: a menu or panel is about to open under
   // the pointer, and a tooltip lingering beside (or behind) it reads as a stray card.
   document.addEventListener("pointerdown", hide, true);
+
+  // #773: an icon-only [data-tip] control has no accessible name of its own, so screen readers say
+  // just "button". Mirror the tip title into aria-label, marked data-tip-named so we only ever
+  // update names we set, and keep them in sync as data-tip changes or new controls appear.
+  const nameIt = (n: Element) => {
+    const raw = n.getAttribute("data-tip");
+    if (n.hasAttribute("data-tip-named")) {
+      const v = raw ? tipName(raw) : "";
+      if (v) n.setAttribute("aria-label", v);
+      else { n.removeAttribute("aria-label"); n.removeAttribute("data-tip-named"); }
+      return;
+    }
+    if (!raw || n.hasAttribute("aria-label") || n.hasAttribute("aria-labelledby") || n.hasAttribute("title")) return;
+    if ((n.textContent || "").trim() || n.querySelector("img[alt]:not([alt=''])")) return;
+    const v = tipName(raw);
+    if (!v) return;
+    n.setAttribute("aria-label", v);
+    n.setAttribute("data-tip-named", "");
+  };
+  const nameAll = (root: Element | Document) => {
+    if (root instanceof Element && root.hasAttribute("data-tip")) nameIt(root);
+    root.querySelectorAll("[data-tip]").forEach(nameIt);
+  };
+  nameAll(document);
+  new MutationObserver((recs) => {
+    for (const r of recs) {
+      if (r.type === "attributes") nameIt(r.target as Element);
+      else r.addedNodes.forEach((n) => { if (n instanceof Element) nameAll(n); });
+    }
+  }).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["data-tip"] });
 }
 
 // ───────────────────────── rich (hoverable) tooltip ─────────────────────────
