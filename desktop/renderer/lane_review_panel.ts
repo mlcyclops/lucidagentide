@@ -99,7 +99,7 @@ export function openLaneReview(laneId: string, name: string): void {
     </div>
     <div class="dnr-foot">
       <span class="dnr-msg" data-dnr-msg></span>
-      <button class="btn-mini dnr-commit" type="button" data-dnr-commit aria-haspopup="dialog" aria-expanded="false" data-tip="Commit|Opens the commit panel: commit this agent's staged files, draft the message with AI, or send it failing checks and review comments">${icon("git", 11)} Commit</button>
+      <button class="btn-mini dnr-commit" type="button" data-dnr-commit aria-haspopup="dialog" aria-expanded="false" data-tip="Commit|Opens the commit panel: commit this agent's staged files, draft the message with AI, push the branch and open a pull request, or send it failing checks and review comments">${icon("git", 11)} Commit</button>
       <button class="btn-mini ok dnr-send" type="button" data-dnr-send disabled>Send 0 notes to agent</button>
     </div>
   </div>`;

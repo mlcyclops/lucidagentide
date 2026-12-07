@@ -9,6 +9,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { listSubagentRuns, type SubagentIo } from "../../../desktop/subagent_activity.ts";
 import { cleanDraft } from "../../../desktop/git_ai.ts";
+import { parsePrDraft } from "../../../desktop/git_push.ts";
 import { BUILTIN_DEFAULT_SCRIPT, chunkDelay, chunkProse, parseScript, permissionAllowed, pickScript, replayScript, type FleetScript, type ReplayIo, type ReplayResult } from "./fake_acp_script.ts";
 
 const SCRIPT_DIR = join(import.meta.dir, "..", "..", "..", "desktop", "scripts", "fleet_demo", "scripts");
@@ -314,6 +315,13 @@ describe("shipped fleet demo scripts", () => {
       expect(subject!.length).toBeLessThanOrEqual(72);
       expect(blank).toBe("");
       expect(body.join(" ").length).toBeGreaterThan(20);
+    },
+    // P-GITPUSH.1: Create PR's Draft with AI (desktop/git_push.ts parsePrDraft reads it): a short title, a body
+    "pr-draft": (text) => {
+      const d = parsePrDraft(text);
+      expect(d.title.length).toBeGreaterThan(10);
+      expect(d.title.length).toBeLessThanOrEqual(72);
+      expect(d.body.length).toBeGreaterThan(20);
     },
     // P-WORLDS.KG11: the groom pass (desktop/kgw_groom.ts parseGroom reads it)
     "kgw-groom": (text) => {

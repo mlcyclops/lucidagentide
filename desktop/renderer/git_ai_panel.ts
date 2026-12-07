@@ -8,13 +8,15 @@
 // and when a hook rejects the commit, Fix with AI stages one constrained repair prompt on that agent. For an agent
 // whose branch has a GitHub pull request, failing checks and review comments can be sent to it the same way; a
 // missing or signed-out GitHub CLI is said in place of those buttons. The engine does the work (desktop/git_ai.ts,
-// POST /api/git-ai/*); this module only draws and asks.
+// POST /api/git-ai/*); this module only draws and asks. Push and Create PR (P-GITPUSH.1, ADR-0794) are drawn and
+// wired by git_push_panel.ts inside the same panel.
 
 import { authHeaders } from "./bridge.ts";
 import { esc } from "./format.ts";
 import { icon } from "./icons.ts";
 import { tipValue } from "./tip_text.ts";
 import { popover } from "./ui.ts";
+import { PR_BLOCK, PUSH_SECTION, mountGitPush } from "./git_push_panel.ts"; // P-GITPUSH.1 (ADR-0794)
 import type { CommitFailureKind, FailureView, PrView, SentView, StatusView } from "../git_ai.ts";
 
 type Reply<T> = { ok: true; data: T } | { ok: false; error: string };
@@ -78,6 +80,7 @@ const PANEL = (laneId: string): string => `<div class="gitai" data-gitai="${esc(
     </div>
     <p class="gitai-text gitai-hint">The agent fixes only what the hook reports, keeps every hook on, and never commits or pushes. You commit after.</p>
   </div>
+  ${PUSH_SECTION}
   <div class="cfg-sec">
     <div class="cfg-lbl"><span>GitHub</span></div>
     <p class="gitai-text" data-gitai-pr>Checking GitHub\u2026</p>
@@ -85,6 +88,7 @@ const PANEL = (laneId: string): string => `<div class="gitai" data-gitai="${esc(
       <button class="btn-mini" type="button" data-gitai-checks data-tip="Send failing checks|Send this agent the failing checks with the end of their logs, to fix only those.">Send failing checks</button>
       <button class="btn-mini" type="button" data-gitai-reviews data-tip="Send review comments|Send this agent the pull request's review comments, to address only those.">Send review comments</button>
     </div>
+    ${PR_BLOCK}
     <p class="gitai-text" data-gitai-pr-note role="status" hidden></p>
   </div>
 </div>`;
@@ -153,11 +157,18 @@ export function openGitAiPanel(anchor: HTMLElement, lane: { id: string; name: st
     const v = prSection(r.ok ? r.data : { gh: "ready", pr: null, note: r.error });
     q<HTMLElement>("[data-gitai-pr]").textContent = v.text;
     q<HTMLElement>("[data-gitai-pr-acts]").hidden = !v.sends;
+    gitPush.setPr(r.ok ? r.data : null);
     pop.reposition();
   };
+  const readPr = async (): Promise<void> => {
+    const r = await call<PrView>("pr", { laneId: lane.id });
+    if (root.isConnected) paintPr(r);
+  };
+  // P-GITPUSH.1 (ADR-0794): Push and Create PR live in the same panel.
+  const gitPush = mountGitPush(root, { laneId: lane.id, reposition: () => pop.reposition(), refreshPr: readPr });
 
   void refresh();
-  void call<PrView>("pr", { laneId: lane.id }).then((r) => { if (root.isConnected) paintPr(r); });
+  void readPr();
 
   root.addEventListener("click", (ev) => {
     const t = ev.target as HTMLElement;
@@ -183,6 +194,7 @@ export function openGitAiPanel(anchor: HTMLElement, lane: { id: string; name: st
         if ("head" in r.data) {
           msg.value = "";
           say("[data-gitai-note]", `Committed ${r.data.head}.`, "ok");
+          void gitPush.refresh(); // Push appears with the new commit
         } else {
           say("[data-gitai-note]", r.data.text, "bad");
           showFailure(r.data.failure);

@@ -230,6 +230,7 @@ import { managedBrowserRelay } from "./managed_config.ts"; // the omp Chrome bro
 import { autoRegisterRelayHost, installRelayHost, lucidLauncherCommand, realRelayHostDeps, RelayInstallRefused, relayHostStatus, type RelayHostDeps } from "./browser_relay_host.ts"; // the omp 19 Chrome relay's per-user native-messaging host
 import { scanAndDecideLarge } from "../harness/security/large_scan.ts"; // P-ATTACH.1: a whole file's text, chunked
 import { GitAi, handleGitAiRoute, realGitAiIo } from "./git_ai.ts"; // P-GITAI.1 (ADR-0783): Draft with AI, Fix with AI, PR checks and reviews to an agent
+import { GitPush, handleGitPushRoute } from "./git_push.ts"; // P-GITPUSH.1 (ADR-0794): Push and Create PR for an agent's branch
 import { ARTIFACT_GONE_DOC, artifactFrameDoc, artifactFrameHeaders, gateVizArtifact, VizArtifactStore } from "./viz_artifact_gate.ts"; // P-WORLDS.BUILD1 (ADR-0653)
 import { IMAGE_EDIT_LIMITS, availableImageModels, editImage, saveEditedImage } from "./image_edit.ts"; // P-ASKLUCID.9 (ADR-0600)
 import { askLucidDataRoot, askLucidImagesDir, imageEgressVerdict, imageModelOptions, insideDir, saveAsSource, type SaveAsSource } from "./ask_lucid_images.ts"; // P-ASKLUCID.9
@@ -2989,6 +2990,7 @@ return Bun.serve({
       const vr = await handleVaultRoutes(req, p, { uiToken: TOKEN }); if (vr) return vr; // P-VAULT-V2.1 (ADR-0474)
       const vb = await handleVaultBackupRoutes(req, p, { uiToken: TOKEN }); if (vb) return vb; // P-VAULT-UI.1 (ADR-0475)
       if (p.startsWith("/api/git-ai/")) { srv.timeout(req, 0); const ga = await handleGitAiRoute(req, p, gitAi); if (ga) return ga; } // P-GITAI.1 (ADR-0783): UI token only; a hook or a draft can outlast the idle timeout
+      if (p.startsWith("/api/git-push/")) { srv.timeout(req, 0); const gp = await handleGitPushRoute(req, p, new GitPush(gitAi.deps)); if (gp) return gp; } // P-GITPUSH.1 (ADR-0794): Push and Create PR, UI token only (never in AGENT_ROUTES); a pre-push hook can outlast the idle timeout
       // P-WTSETUP.1 (ADR-0787): Settings > Repository (setup commands, approval, the worktrees list). UI token only.
       const wtr = await handleWorktreeRoutes(req, p, {
         uiToken: TOKEN, runs: worktreeSetup, store: worktreeSetupStore,
