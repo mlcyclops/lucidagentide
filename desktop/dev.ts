@@ -158,6 +158,7 @@ import { isRiskGatedLogin, loginUrlPattern, loginWarningFor, providerAuth, resol
 import { parseJudgmentReport } from "../harness/judgment/trace_schema.ts"; // P-JEV.2 (ADR-0377): the loopback boundary for judgment traces
 import { openHubWindow } from "./hub_launch.ts"; // P-TUI.2: the Fleet view's Terminal hub button
 import { createLaneWorktree, removeLaneWorktree } from "./lane_worktree.ts"; // P-FLEET.WT1: a lane in its own git worktree
+import { readLaneReview, sendReviewNotes } from "./lane_review.ts"; // P-DIFFNOTE.1 (ADR-0782): Review changes on a lane
 import { cloneRepo, CLONE_ROOT, hostTokenForUrl, removeRecentWorkspace, setWorkspace, workspaceInfo, wsName } from "./workspace.ts";
 import { ghToken, githubRepoChoices, localRepoChoices, observeToolCall, peekRepoContext, repoContext, type RepoChoiceSource } from "./repo_probe.ts"; // P-REPO.1 (ADR-0406)
 import { egressAllowAllManaged, egressDecision, egressDecisionDetailed, egressPosture } from "./egress_policy.ts"; // P-PREVIEW.3b + P-NETWL.5; P-ASKLUCID.9: image edits
@@ -7419,6 +7420,23 @@ return Bun.serve({
         if (ids.length && !managedAttachmentPolicy().enabled) return json({ ok: true, data: { ok: false, reason: ATTACH_DISABLED } });
         // P-FLEET.STAGE1 (ADR-0609): the client's stage id makes a retried or doubled request stage once.
         return json({ ok: true, data: fleet.enqueue(String(b.laneId ?? ""), String(b.text ?? ""), laneImages(b.images), ids, parseStageId(b.stageId)) });
+      }
+      // P-DIFFNOTE.1 (ADR-0782): Review changes on a lane (lane_review.ts): its diff against its base, and the user's
+      // line notes staged back on it as ONE prompt through the queue above. UI token only (never AGENT_ROUTES).
+      if (p === "/api/fleet/review" && req.method === "GET") {
+        const laneId = url.searchParams.get("laneId") ?? "";
+        const lane = (await fleet.status()).lanes.find((l) => l.id === laneId);
+        return json({ ok: true, data: lane ? await readLaneReview(lane.cwd) : { ok: false, reason: `unknown agent "${laneId}"` } });
+      }
+      if (p === "/api/fleet/review/send" && req.method === "POST") {
+        const read = await readJsonCapped(req, 2 * 1024 * 1024);
+        if (!read.ok) return json({ ok: true, data: { ok: false, reason: read.error } });
+        const b = read.body && typeof read.body === "object" ? read.body as Record<string, unknown> : {};
+        return json({ ok: true, data: await sendReviewNotes(String(b.laneId ?? ""), b.notes, parseStageId(b.stageId), {
+          scan: async (text) => { const d = await scanAndDecideLarge(agentScanner(), text); return { block: d.block, reason: d.reason }; },
+          enqueue: (laneId, text, stageId) => fleet.enqueue(laneId, text, [], [], stageId),
+          audit: (reason) => emitSecurityEvent({ category: "scanner", type: "scanner_block", decision: "block", severity: "high", tool: "lane-review", reason: reason.slice(0, 200), sessionId: backend.currentSessionId() ?? undefined }),
+        }) });
       }
       if (p === "/api/fleet/queue/remove" && req.method === "POST") {
         const b = await readBody<{ laneId?: unknown; index?: unknown; expect?: unknown }>(req);

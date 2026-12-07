@@ -2204,6 +2204,12 @@ demo-P-PREVIEW.CHIPX1: ## P-PREVIEW.CHIPX1 (ADR-0678): hovering a Fleet lane's p
 	node --check desktop/scripts/demo_p_preview_chip_x1.mjs
 	@if { [ -n "$$LUCID_DEMO_CDP_URL" ] || [ -n "$$LUCID_DEMO_BROWSER_URL" ]; } && [ -n "$$LUCID_DEMO_URL" ]; then node desktop/scripts/demo_p_preview_chip_x1.mjs; else echo "demo-P-PREVIEW.CHIPX1: set LUCID_DEMO_BROWSER_URL (or LUCID_DEMO_CDP_URL) and LUCID_DEMO_URL to run the real-UI proof"; fi
 
+.PHONY: demo-P-DIFFNOTE.1
+demo-P-DIFFNOTE.1: ## P-DIFFNOTE.1 (ADR-0782): Review changes on a Fleet lane: its worktree diff as hunks, line notes by the gutter + or Shift-drag and c (Enter saves, Shift+Enter newline, Esc cancels), and "Send N notes to lane" staging ONE scanned prompt with every note. Real-UI proof (QA engine: bun desktop/scripts/fleet_demo/start_qa_fleet.mjs 7832, a browser with --remote-debugging-port=9342): LUCID_DEMO_BROWSER_URL=http://127.0.0.1:9342 LUCID_DEMO_URL=http://127.0.0.1:7832/ node desktop/scripts/demo_p_diffnote_1.mjs
+	$(BUN) test $(TEST_IGNORES) desktop/lane_review_model.test.ts desktop/lane_review.test.ts harness/adr_numbering.test.ts tools/ux_pr_gate.test.ts
+	node --check desktop/scripts/demo_p_diffnote_1.mjs
+	@if { [ -n "$$LUCID_DEMO_CDP_URL" ] || [ -n "$$LUCID_DEMO_BROWSER_URL" ]; } && [ -n "$$LUCID_DEMO_URL" ]; then node desktop/scripts/demo_p_diffnote_1.mjs; else echo "demo-P-DIFFNOTE.1: set LUCID_DEMO_BROWSER_URL (or LUCID_DEMO_CDP_URL) and LUCID_DEMO_URL to run the real-UI proof"; fi
+
 .PHONY: demo-P-OVERLAP.1
 demo-P-OVERLAP.1: ## P-OVERLAP.1 (ADR-0693): the four #677 overlaps: a toast raised in the Provider Hub is topmost over its backdrop; a lane's floating Agent sits above its approval bar, off the ask's text; a world buddy steps off its node's preview chip; the role legend steps aside under the Agent Worlds node panel. Real-UI proof, wide and narrow (QA engine: bun desktop/scripts/fleet_demo/start_qa_fleet.mjs 7811): LUCID_DEMO_BROWSER_URL=http://127.0.0.1:<cdp> LUCID_DEMO_URL=http://127.0.0.1:7811/ node desktop/scripts/demo_p_overlap_1.mjs
 	$(BUN) test $(TEST_IGNORES) desktop/renderer/agent_buddy.test.ts desktop/renderer/viz_panel_place.test.ts tools/ux_pr_gate.test.ts harness/adr_numbering.test.ts
