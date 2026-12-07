@@ -4349,12 +4349,12 @@ body.preview-open .thread{font-size:.9em}
 #meetings{width:var(--meetings-w,min(520px,40vw))}
 #meetings .set-head{padding-top:6px;padding-bottom:6px}
 /* #804: the scope label ("Hub not running") stays on one line and ellipsizes; the search gives way first (down to
-   120px) so the Hub status stays readable at the 940px minimum window. */
+   80px, never past its own box) so the Hub status stays readable at the 940px minimum window. */
 #meetings .set-title{min-width:0;flex:1 1 auto;overflow:hidden;white-space:nowrap}
 #meetings .set-title .set-sub{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #meetings .set-title .ic{flex:none}
-#meetings .kg-tools{flex:0 100 auto;min-width:0;flex-wrap:nowrap}
-#meetings .kg-tools .kg-search{min-width:120px}
+#meetings .kg-tools{flex:0 100 auto;flex-wrap:nowrap}
+#meetings .kg-tools .kg-search{min-width:80px}
 .meet-main{flex:1;min-height:0;display:flex;flex-direction:column;overflow:hidden}
 .meet-body{padding:10px 12px;overflow:auto;flex:0 0 auto;max-height:52%}
 .meet-detail{border-top:1px solid var(--line-soft);padding:10px 12px;overflow:auto;flex:1;min-height:0}
