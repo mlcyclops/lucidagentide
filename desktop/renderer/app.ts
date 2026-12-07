@@ -5237,12 +5237,11 @@ function runOnboarding(): void {
 // Provider Hub. Gov-lockdown users route through the accredited gateway, so we skip the direct-provider nudge.
 // Cosmetic + skippable - never gates or weakens the security path (invariant #3).
 async function promptForProviderIfNeeded(onDone?: () => void): Promise<void> {
-  if (state.managed?.asksageOnly || state.asksage?.only) { onDone?.(); return; } // gateway lockdown: not applicable
   if (document.getElementById("provChoice")) { onDone?.(); return; }
   let auth = state.auth;
   try { const a = await bridge.auth(); if (a) { auth = a; state.auth = a; } } catch { /* offline: still offer */ }
   await uiPrefs.ready; // #778: a stored "I'll do it later" survives a reload (engine-kept)
-  if (!providerPromptNeeded({ lockdown: false, configured: configuredProviderCount(auth), later: uiPrefs.getItem(PROV_LATER_KEY) })) { onDone?.(); return; }
+  if (!providerPromptNeeded({ lockdown: !!(state.managed?.asksageOnly || state.asksage?.only), configured: configuredProviderCount(auth), later: uiPrefs.getItem(PROV_LATER_KEY) })) { onDone?.(); return; }
   showProviderPrompt(onDone);
 }
 
@@ -5266,10 +5265,10 @@ function showProviderPrompt(onDone?: () => void): void {
     offEsc();
     ov.remove();
     if (choice === "yes") { openProviderHub(onDone); return; }
-    uiPrefs.setItem(PROV_LATER_KEY, "1"); // #778: "later" is remembered; picker/Settings still connect one
+    if (choice === "later") uiPrefs.setItem(PROV_LATER_KEY, "1"); // #778: "later" is remembered; picker/Settings still connect one
     onDone?.();
   };
-  const offEsc = firstRunEsc(() => pick(firstRunEscAction("provider", true) ?? undefined));
+  const offEsc = firstRunEsc(() => pick(firstRunEscAction("provider", true)!));
   $$("[data-prov]", ov).forEach((b) => b.addEventListener("click", () => {
     pick((b as HTMLElement).dataset.prov);
   }));
@@ -5397,7 +5396,7 @@ function promptForRole(): Promise<void> {
         <div class="modal-actions"><button class="btn-mini" id="roleGateSkip" type="button">Skip - use Developer</button></div>
       </div></div>`);
     document.body.appendChild(ov);
-    const offEsc = firstRunEsc(() => void finish("developer"));
+    const offEsc = firstRunEsc(() => void finish(firstRunEscAction("role", true) as UserRole));
     const finish = async (role: UserRole) => {
       offEsc();
       state.userRole = role;
@@ -9951,10 +9950,10 @@ async function maybeOnboardPersonal(): Promise<void> {
   // nudge again. Its answer arrives before anything here would show.
   await uiPrefs.ready;
   if (uiPrefs.getItem("lucid.personalNudged") === "1") return; // the toast is one-time; the expanded section persists until they configure
-  uiPrefs.setItem("lucid.personalNudged", "1");
   // #778: hold the toast while onboarding owns the screen (same signal as maybeWhatsNew), re-checking every 1500ms.
   const show = (): void => {
     if (onboardingBusy({ settled: onboardingSettled, tourActive, overlayOpen: !!document.querySelector(".modal-ov, .coach-card, .goal-scrim, #bootCine") })) { window.setTimeout(show, 1500); return; }
+    uiPrefs.setItem("lucid.personalNudged", "1"); // #778: set on show, so a reload mid-onboarding keeps the nudge
     showToast({
       title: "Make LucidAgent yours",
       desc: "Import your ChatGPT, Claude, or Gemini history to tailor replies. It's encrypted on this device, scanned by the security gate, and you can forget or export anything anytime.",

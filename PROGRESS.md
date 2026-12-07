@@ -6908,3 +6908,6 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped (2026-12-04):** `compact` layout/render option and CLI `--compact` (no 720px minimum frame, 32-unit margin); the frame takes in overhanging edge routes and label pills; lucid-sketch skill documents the flag and the single-column phone spec rule (ADR-0740).
 - **stubbed:** none.
 - **next:** lucid-agents.com learn.html ships its sketches with compact phone drawings (add-on ADR-A185).
+- **shipped (2026-12-07, #778 first-run modals):** personalization nudge held until onboarding settles (flag set on show); Esc picks the skip choice on role, email (when allowed) and provider; provider "later" remembered in `lucid.provPromptLater`; CUI never answered by Esc.
+- **stubbed:** none.
+- **next:** tester's `desktop/scripts/demo_p_firstrun_778.mjs` proves Esc and nudge hold at three window sizes.
