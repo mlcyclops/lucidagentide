@@ -22,6 +22,9 @@
 //
 // Run: LUCID_DEMO_CDP_URL=ws://... LUCID_DEMO_URL=http://127.0.0.1:<port>/ node desktop/scripts/demo_p_search_1.mjs
 
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { auditBoxes, MIN_GAP } from "./demo_p_spacing_1.mjs";
 
 export async function verifySearch(page) {
@@ -206,7 +209,7 @@ export async function verifySearch(page) {
       await page.waitForFunction(() => document.querySelector(".rail-btn.active")?.dataset.rail === "knowledge" && document.querySelector("#kgCanvas")?.getBoundingClientRect().width > 0, { timeout: 4000 })
         .catch(() => { throw new Error(`${where}: "knowledge" + Enter did not open the Knowledge graph (top: ${entry.knowledge.join(" | ")})`); });
       await backToChat();
-      const sess = await page.evaluate(() => { const s = document.querySelector("#sessList .sess[data-sid]"); return s ? { sid: s.dataset.sid, title: s.querySelector(".t").textContent.trim() } : null; });
+      const sess = await page.evaluate(() => { const s = document.querySelector("#sessList .sess[data-sid]:not([data-imported])"); return s ? { sid: s.dataset.sid, title: s.querySelector(".t").textContent.trim() } : null; });
       assert(sess, `${where}: no session in the sidebar to search for (send one prompt first)`);
       await focusPage();
       // Leave it first (through search too: the sidebar may be collapsed), so opening it again is visible: the
@@ -285,6 +288,275 @@ export async function verifySearch(page) {
   return results;
 }
 
+// Review round (PR #763): overlays, imported-session consent, titlebar drag margin. Real input only. Every cell
+// (step x theme x viewport) is recorded pass/fail with its reason; nothing throws, so one defect does not hide the rest.
+// Needs the isolated QA engine's fleet.json (LUCID_DEMO_QA_ROOT or <tmp>/lucid-qa-fleet-<port>) to seed an imported session.
+export const THEMES = ["lucid-dark", "lucid-light", "contrast"];
+export const VIEWPORTS = [{ width: 1440, height: 900 }, { width: 960, height: 640 }, { width: 940, height: 600 }];
+
+export async function verifySearchOverlays(page, base) {
+  const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  const assert = (c, m) => { if (!c) throw new Error(m); };
+  const cells = [];
+  const until = async (read, what, ms = 8000) => {
+    for (const end = Date.now() + ms; ; await pause(150)) { const v = await read(); if (v) return v; assert(Date.now() < end, what); }
+  };
+  const paletteOpen = () => page.evaluate(() => !!document.querySelector(".palette.show"));
+  const blur = () => page.evaluate(() => { if (document.activeElement instanceof HTMLElement) document.activeElement.blur(); });
+  const dismissToasts = () => page.evaluate(() => document.querySelectorAll("#toasts .toast .h button").forEach((b) => b.click()));
+  const center = (sel) => page.evaluate((s) => {
+    const n = document.querySelector(s); if (!n) return null;
+    const r = n.getBoundingClientRect(); if (r.width === 0) return null;
+    const at = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2, top: !!at && (at === n || n.contains(at)), under: at ? `${at.tagName}.${at.className}` : "nothing" };
+  }, sel);
+  const clickReal = async (sel, what) => {
+    let c = await until(() => center(sel), `${what}: not on screen (${sel})`);
+    if (!c.top) { await dismissToasts(); await pause(400); c = await center(sel); }
+    assert(c?.top, `${what}: covered at its center by ${c?.under}`);
+    await page.mouse.click(c.x, c.y); await pause(250);
+  };
+  const closePalette = async () => { if (await paletteOpen()) await page.keyboard.press("Escape"); await page.waitForFunction(() => !document.querySelector(".palette.show"), { timeout: 3000 }); };
+  const token = await page.$eval('meta[name="lucid-token"]', (m) => m.content);
+  const port = new URL(base).port;
+  const fleet = JSON.parse(readFileSync(join(process.env.LUCID_DEMO_QA_ROOT ?? join(tmpdir(), `lucid-qa-fleet-${port}`), "fleet.json"), "utf8"));
+  const sessRoot = join(fleet.root, "home", ".omp", "agent", "sessions");
+  const ws = await page.evaluate(async (t) => { const j = await (await fetch("/api/workspace", { headers: { "x-lucid-token": t } })).json(); return (j?.data ?? j)?.current; }, token);
+  const stamp = Date.now().toString(36);
+  const sid = `srchdemo-${stamp}`;
+  const title = `Srch consent demo ${stamp}`;
+  const seedDir = join(sessRoot, "srchdemo-seed");
+  mkdirSync(seedDir, { recursive: true });
+  const seedFile = join(seedDir, `${sid}.jsonl`);
+  const ln = (o) => JSON.stringify(o);
+  writeFileSync(seedFile, [
+    ln({ type: "session", version: 3, id: sid, timestamp: new Date().toISOString(), cwd: ws }),
+    ln({ type: "message", message: { role: "user", content: [{ type: "text", text: title }], timestamp: Date.now() } }),
+    ln({ type: "message", message: { role: "assistant", provider: "anthropic", model: "claude-demo", usage: { input: 1, output: 1 }, content: [{ type: "text", text: "Imported reply." }], timestamp: Date.now() } }),
+  ].join("\n"));
+  const dl = mkdtempSync(join(tmpdir(), "lucid-srchdemo-dl-"));
+  const cdp = await page.target().createCDPSession();
+  let exported = null; // path of the history file, made once through the real Export dialog
+  let wiped = false;
+  const sessRow = () => page.evaluate((id) => !!document.querySelector(`#sessList .sess[data-sid="${id}"]`), sid);
+  const repaint = async () => { await page.goto(base, { waitUntil: "domcontentloaded" }); await page.waitForSelector("#sessList", { timeout: 30000 }); await pause(500); };
+  const gates = async () => { // first-run gates of a fresh profile appear a beat after load; clear until none shows for 2 s
+    for (let quiet = 0; quiet < 8; await pause(250)) {
+      const skip = await page.$("#roleGateSkip, #emailGateSkip, #govGate [data-gov=no], #provChoice [data-prov=later], .coach-card [data-coach-skip]");
+      if (!skip) { quiet++; continue; }
+      quiet = 0; await skip.click().catch(() => {});
+    }
+  };
+  const reset = async () => { // leave nothing from the last cell: palette, Orbit, IDE, toasts
+    await closePalette().catch(() => {});
+    await page.evaluate(() => { document.querySelector("#orbitView [data-orbit-close]")?.click(); document.querySelector("#idePanel.open #ideClose")?.click(); document.querySelectorAll("#toasts .toast .h button").forEach((b) => b.click()); });
+    await pause(500); await gates();
+    await page.click('.rail-btn[data-rail="chat"]').catch(() => {});
+  };
+
+  const ensureSidebar = async () => { // the Sessions list is collapsed at narrow widths and after some overlays
+    if (await page.evaluate(() => document.querySelector("#sidebar")?.getBoundingClientRect().width > 50)) return;
+    await clickReal("#sideToggle", "Sessions panel toggle");
+    await until(() => page.evaluate(() => document.querySelector("#sidebar")?.getBoundingClientRect().width > 50), "the Sessions panel did not open");
+  };
+  /** Seed -> Export dialog -> wipe -> Import via the file chooser; leaves the result dialog OPEN (step 1 uses it). */
+  const importOpen = async () => {
+    await dismissToasts(); await ensureSidebar();
+    if (!exported) {
+      await until(() => sessRow(), "the seeded session never appeared in the Sessions list", 20000);
+      await cdp.send("Browser.setDownloadBehavior", { behavior: "allow", downloadPath: dl }).catch(() => cdp.send("Page.setDownloadBehavior", { behavior: "allow", downloadPath: dl }));
+      await clickReal("#sessHistory", "History button");
+      await until(() => page.$(".popover.sx-pop.show"), "the History menu did not open");
+      await clickReal('.popover.sx-pop [data-sx="export"]', "Export history...");
+      await until(() => page.$("#sxExport .modal"), "the export dialog did not open");
+      await clickReal("#sxExport [data-sx-act='export']", "Export");
+      const name = await until(() => readdirSync(dl).find((n) => n.endsWith(".lucidhistory.json")), "no .lucidhistory.json was downloaded", 30000);
+      exported = join(dl, name);
+      await until(() => { try { return readFileSync(exported, "utf8").endsWith("\n"); } catch { return false; } }, "the download never completed", 10000);
+    }
+    if (!wiped) { rmSync(seedFile, { force: true }); wiped = true; await repaint(); await gates(); }
+    await ensureSidebar();
+    await clickReal("#sessHistory", "History button");
+    await until(() => page.$(".popover.sx-pop.show"), "the History menu did not open");
+    const [chooser] = await Promise.all([page.waitForFileChooser({ timeout: 10000 }), clickReal('.popover.sx-pop [data-sx="import"]', "Import history...")]);
+    await chooser.accept([exported]);
+    await until(() => page.$("#sxImport .modal"), "the import result dialog did not open", 30000);
+  };
+  const okDialog = async () => { await clickReal("#sxImport [data-sx-act='ok']", "import OK"); await until(async () => !(await page.$("#sxImport")), "the import dialog stayed open"); };
+  const openSearch = async () => { await page.keyboard.press("/"); await page.waitForSelector(".palette.show", { visible: true, timeout: 3000 }); };
+  const toastBtn = (label) => page.evaluateHandle((l) => [...document.querySelectorAll(".toast button")].find((b) => b.textContent.trim() === l && b.getBoundingClientRect().width > 0) ?? null, label);
+
+  const steps = {
+    // 1. a real .modal-ov dialog: "/" opens nothing, focus stays in it.
+    async modal() {
+      await importOpen();
+      try {
+        const inDialog = () => page.evaluate(() => !!document.activeElement?.closest?.("#sxImport"));
+        await page.focus("#sxImport [data-sx-act='ok']");
+        assert(await page.evaluate(() => !!document.querySelector(".modal-ov")), "the import dialog is not a .modal-ov");
+        await page.keyboard.press("/"); await pause(250);
+        assert(!(await paletteOpen()), '"/" opened search over a modal dialog');
+        assert(await inDialog(), "focus left the dialog after \"/\"");
+      } finally { await okDialog().catch(() => {}); }
+    },
+    // 2. Fleet Orbit: "/" opens search over it; Esc closes only search.
+    async orbit() {
+      await page.evaluate(() => localStorage.setItem("lucid.fleetHome.v1", "orbit"));
+      await closePalette().catch(() => {});
+      const orbitUp = () => page.evaluate(() => { const o = document.getElementById("orbitView"); return !!o && !o.hidden && o.classList.contains("open"); });
+      let note = "";
+      try {
+        await clickReal("#ctFleet", "Fleet button");
+        await until(orbitUp, "the Fleet Orbit did not open");
+        const x = await page.evaluate(() => { const r = document.querySelector("#orbitView [data-orbit-close]")?.getBoundingClientRect(); return r ? { right: Math.round(r.right), vw: innerWidth } : null; });
+        if (x && x.right > x.vw) note = `PRODUCT DEFECT (not search): Orbit close button right edge ${x.right}px is past the ${x.vw}px viewport; `;
+        await blur();
+        await openSearch();
+        assert(await page.evaluate(() => document.activeElement === document.querySelector(".palette.show input")), "search input not focused over the Orbit");
+        await page.keyboard.press("Escape"); await pause(300);
+        assert(!(await paletteOpen()), "Esc did not close search");
+        assert(await orbitUp(), "Esc closed the Fleet Orbit along with search");
+        return `${note}Esc closed only search`;
+      } finally {
+        if (await orbitUp()) { await page.evaluate(() => document.querySelector("#orbitView [data-orbit-close]")?.click()); await pause(450); }
+        await page.evaluate(() => localStorage.removeItem("lucid.fleetHome.v1"));
+      }
+    },
+    // 3. imported session: consent toast, Cancel opens nothing, Open opens it.
+    async consent() {
+      await importOpen(); await okDialog();
+      await until(() => sessRow(), "the imported session is not listed");
+      assert(await page.evaluate((id) => document.querySelector(`#sessList .sess[data-sid="${id}"]`)?.hasAttribute("data-imported"), sid), "the session is not labeled imported");
+      const opened = () => page.evaluate((id, t) => !!document.querySelector(`#sessList .sess.active[data-sid="${id}"]`) && [...document.querySelectorAll("#thread .msg")].some((m) => m.textContent.includes(t)), sid, title);
+      await dismissToasts(); await blur();
+      if (await opened()) { // an earlier cell left it open: leave it through search, so Cancel can be seen to open nothing
+        await openSearch(); await page.keyboard.type("new session", { delay: 15 }); await pause(200); await page.keyboard.press("Enter");
+        const c = await page.waitForFunction(() => [...document.querySelectorAll(".toast button, .sheet button")].find((b) => b.textContent.trim() === "New session" && b.getBoundingClientRect().width > 0), { timeout: 1500 }).catch(() => null);
+        const cb = await c?.asElement()?.boundingBox();
+        if (cb) await page.mouse.click(cb.x + cb.width / 2, cb.y + cb.height / 2);
+        await until(async () => !(await opened()), "could not leave the imported session before the consent check", 5000);
+        await dismissToasts(); await blur();
+      }
+      for (const choice of ["Cancel", "Open"]) {
+        await closePalette().catch(() => {}); await blur();
+        await openSearch();
+        await page.keyboard.type(title, { delay: 15 }); await pause(200);
+        const top = await page.evaluate(() => document.querySelector(".palette.show .pal-item .t")?.textContent.trim());
+        assert(top === title, `the imported session is not the top result (got "${top}")`);
+        await page.keyboard.press("Enter");
+        const h = await until(async () => { const x = await toastBtn(choice); return x.asElement() ? x : null; }, `no "${choice}" in the consent toast`, 3000);
+        assert(await page.evaluate(() => [...document.querySelectorAll(".toast")].some((t) => t.textContent.includes("Open an imported session?"))), "toast title is not \"Open an imported session?\"");
+        assert(!(await opened()), "the imported session opened before consent");
+        const b = await h.asElement().boundingBox();
+        await page.mouse.click(b.x + b.width / 2, b.y + b.height / 2); await pause(500);
+        if (choice === "Cancel") assert(!(await opened()), "Cancel still opened the session");
+        else await until(opened, "Open did not open the imported session", 5000);
+      }
+    },
+    // 4. IDE panel Monaco editor focused: "/" is typed into it.
+    async ide() {
+      let btn = await page.$("#thread .code-ide-btn");
+      if (!btn) { // no code block in this QA thread: a fixture block drives the app's own delegated click handler
+        await page.evaluate(() => { const t = document.querySelector("#thread"); const pre = document.createElement("pre"); pre.id = "srchFixturePre"; pre.innerHTML = '<code>const a = 1;\nconst b = 2;\n</code><button class="code-ide-btn" type="button" data-lang="ts">View in IDE</button>'; t.appendChild(pre); });
+        btn = await page.$("#srchFixturePre .code-ide-btn");
+      }
+      try {
+        await btn.evaluate((n) => n.scrollIntoView({ block: "center" })); await pause(150);
+        const b = await btn.boundingBox(); await page.mouse.click(b.x + b.width / 2, b.y + b.height / 2);
+        await until(() => page.evaluate(() => document.querySelector("#idePanel.open .monaco-editor")), "the IDE Monaco editor did not load", 20000);
+        await clickReal("#ideEdit", "IDE Edit");
+        const ed = await page.$("#idePanel .monaco-editor .view-lines");
+        const eb = await ed.boundingBox(); await page.mouse.click(eb.x + 40, eb.y + 10); await pause(200);
+        assert(await page.evaluate(() => !!document.activeElement?.closest?.(".monaco-editor")), "the Monaco editor did not take focus");
+        await page.keyboard.press("/"); await pause(250);
+        assert(!(await paletteOpen()), '"/" opened search from the focused Monaco editor');
+        const got = await page.evaluate(() => document.querySelector("#idePanel .view-lines")?.textContent.includes("/"));
+        assert(got, 'the "/" was not typed into the editor');
+        await page.keyboard.press("Backspace");
+      } finally {
+        await page.click("#ideClose").catch(() => {}); await pause(300);
+        await page.evaluate(() => document.querySelector("#srchFixturePre")?.remove());
+      }
+    },
+    // 5. Ask Lucid in each dock mode.
+    async askLucid() {
+      const panelOpen = () => page.evaluate(() => { const d = document.querySelector(".ald"); return !!d && !d.hidden && getComputedStyle(d).display !== "none" && d.getBoundingClientRect().width > 0; });
+      if (!(await panelOpen())) await clickReal("#tbAskLucid", "Ask Lucid button");
+      await until(panelOpen, "Ask Lucid did not open");
+      const startMode = await page.evaluate(() => document.querySelector('.ald [aria-pressed="true"].ald-tool')?.getAttribute("aria-label") ?? null);
+      const notes = []; const bad = [];
+      try {
+        for (const mode of ["Dock right", "Dock bottom", "Float"]) {
+          await page.click(`.ald .ald-tool[aria-label="${mode}"]`); await pause(500);
+          await closePalette().catch(() => {});
+          const f = await page.$('.ald .al-input');
+          assert(f, `${mode}: no Ask Lucid input`);
+          const fb = await f.boundingBox(); await page.mouse.click(fb.x + fb.width / 2, fb.y + fb.height / 2); await pause(150);
+          await page.keyboard.press("/"); await pause(250);
+          assert(!(await paletteOpen()), `${mode}: "/" with focus in Ask Lucid opened search`);
+          assert(await page.evaluate(() => document.querySelector('.ald .al-input').value.endsWith("/")), `${mode}: "/" was not typed into Ask Lucid`);
+          await page.keyboard.press("Backspace");
+          await blur();
+          await openSearch();
+          const hit = await page.evaluate(() => { const i = document.querySelector(".palette.show input"); const r = i.getBoundingClientRect(); const at = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+            const d = document.querySelector(".ald")?.getBoundingClientRect(); return { ok: at === i, under: at ? `${at.tagName}.${at.className}` : "nothing", input: [r.left, r.top, r.right, r.bottom].map(Math.round), ald: d ? [d.left, d.top, d.right, d.bottom].map(Math.round) : null }; });
+          notes.push(`${mode}: ${hit.ok ? "input topmost" : `COVERED by ${hit.under}; input ${hit.input}, ald ${hit.ald}`}`);
+          if (!hit.ok) bad.push(`${mode}: the search input is covered by ${hit.under} (input ${hit.input}, Ask Lucid ${hit.ald})`);
+          await closePalette();
+        }
+      } finally {
+        await closePalette().catch(() => {});
+        if (startMode) await page.click(`.ald .ald-tool[aria-label="${startMode}"]`).catch(() => {});
+        await page.click("#tbAskLucid").catch(() => {}); await pause(250);
+      }
+      assert(bad.length === 0, bad.join(" | "));
+      return notes.join("; ");
+    },
+    // 6. titlebar drag margin at 900 wide.
+    async drag() {
+      const v = await page.viewport();
+      await page.setViewport({ width: 900, height: v?.height ?? 800 }); await pause(400);
+      try {
+        const r = await page.evaluate(() => {
+          const p = document.querySelector("#tbSearch"); const b = p.getBoundingClientRect(); const y = b.top + b.height / 2;
+          const region = (x) => { let n = document.elementFromPoint(x, y); const chain = []; for (; n; n = n.parentElement) { const v = getComputedStyle(n).getPropertyValue("-webkit-app-region"); chain.push(v); if (v === "drag" || v === "no-drag") return { v, el: n.tagName + "." + n.className }; } return { v: "none", el: "" }; };
+          return { left: region(b.left - 40), right: region(b.right + 40), w: b.width, spacer: p.parentElement?.getBoundingClientRect().width };
+        });
+        assert(r.left.v === "drag" && r.right.v === "drag", `drag margin: left ${JSON.stringify(r.left)}, right ${JSON.stringify(r.right)} (pill ${Math.round(r.w)}px of spacer ${Math.round(r.spacer)}px)`);
+        return `pill ${Math.round(r.w)}px of spacer ${Math.round(r.spacer)}px`;
+      } finally { await page.setViewport(v ?? null); await pause(300); }
+    },
+  };
+
+  const startVp = await page.evaluate(() => ({ width: innerWidth, height: innerHeight }));
+  const startTheme = await page.evaluate(() => localStorage.getItem("lucid.theme"));
+  try {
+    const only = (process.env.LUCID_DEMO_STEPS ?? "").split(",").filter(Boolean); // optional: run a subset of steps
+    for (const theme of process.env.LUCID_DEMO_STEPS ? THEMES.slice(0, 1) : THEMES) {
+      await page.evaluate((t) => localStorage.setItem("lucid.theme", t), theme);
+      await repaint(); await gates();
+      const applied = await page.evaluate(() => document.documentElement.dataset.theme);
+      for (const vp of (only.length ? VIEWPORTS.slice(0, 1) : VIEWPORTS)) {
+        await page.setViewport(vp); await pause(500);
+        for (const [name, fn] of Object.entries(steps)) {
+          if (only.length && !only.includes(name)) continue;
+          if (name === "drag" && vp.width !== VIEWPORTS[1].width) continue; // sets its own 900px width: once per theme
+          const cell = { step: name, theme, applied, viewport: `${vp.width}x${vp.height}` };
+          try { await reset(); cell.note = (await fn()) ?? ""; cell.pass = true; }
+          catch (e) { cell.pass = false; cell.error = String(e.message ?? e).slice(0, 400); await reset().catch(() => {}); }
+          cells.push(cell);
+        }
+      }
+    }
+  } finally {
+    if (startTheme == null) await page.evaluate(() => localStorage.removeItem("lucid.theme")); else await page.evaluate((t) => localStorage.setItem("lucid.theme", t), startTheme);
+    await page.setViewport(startVp).catch(() => {});
+    rmSync(seedDir, { recursive: true, force: true }); rmSync(dl, { recursive: true, force: true });
+    await cdp.detach().catch(() => {});
+  }
+  return cells;
+}
+
 if (import.meta.main || (typeof process !== "undefined" && process.argv[1]?.endsWith("demo_p_search_1.mjs"))) {
   const endpoint = process.env.LUCID_DEMO_CDP_URL;
   const url = process.env.LUCID_DEMO_URL;
@@ -295,6 +567,10 @@ if (import.meta.main || (typeof process !== "undefined" && process.argv[1]?.ends
     const page = (await browser.pages()).find((p) => p.url() === url);
     if (!page) throw new Error(`No existing QA page at ${url}`);
     console.log(JSON.stringify(await verifySearch(page), null, 2));
+    const cells = await verifySearchOverlays(page, url);
+    console.log(JSON.stringify(cells, null, 2));
+    const bad = cells.filter((c) => !c.pass);
+    if (bad.length) throw new Error(`${bad.length} of ${cells.length} overlay cells failed: ${bad.map((c) => `${c.step}/${c.theme}/${c.viewport}: ${c.error}`).join(" | ")}`);
     console.log("P-SEARCH.1 passed: \"/\" and the titlebar pill open search, Enter goes to the best fuzzy match (settings card, view, session), \"/\" still types in the composer, and the pill stays clickable down to its icon.");
   } finally { await browser.disconnect(); }
 }
