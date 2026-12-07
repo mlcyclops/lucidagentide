@@ -44,4 +44,11 @@ describe("rankPalette (P-SEARCH.1)", () => {
   test("nothing matching returns nothing", () => {
     expect(titles("zzzq")).toEqual([]);
   });
+  test("a late keyword substring outranks a title subsequence (windows hello)", () => {
+    const rows = [
+      { title: "Help with local logs", hint: "command" },
+      { title: "Settings: Personalization", hint: "Appearance", keywords: "accent color/wallpaper/background image/display name/avatar/greeting/windows hello" },
+    ];
+    expect(rankPalette(rows, "hello").map((r) => r.title)).toEqual(["Settings: Personalization", "Help with local logs"]);
+  });
 });

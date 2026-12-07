@@ -11,15 +11,25 @@
 // sets the score.
 //
 // Like fzf, where a word-start or substring match sits inside the title does not matter, only its kind: scoreNode's
-// position penalty is folded away (band) and equal kinds go to the shorter title, so "vault" lands on "Credential
+// position penalty is folded away (scoreItem) and equal kinds go to the shorter title, so "vault" lands on "Credential
 // vault" before "Vault destinations (Enterprise)". The subsequence tier keeps its tightness order. Then caller order.
 
 import { scoreNode } from "./kg_search.ts";
 
-/** scoreNode's word-start (501-600), substring (301-400), id path (201-300) and id substring (101-200) tiers without
- *  their position penalty. Only a title subsequence (100-150) keeps its raw, tightness-ordered score. */
-const band = (s: number | null): number | null =>
-  s === null || s >= 800 ? s : s > 500 ? 600 : s > 300 ? 400 : s > 200 ? 300 : s > 150 ? 200 : s;
+/** Exact (1000), prefix (800), word start (600), substring (400), hint/keyword segment start (300), hint/keyword
+ *  substring (200), then a title subsequence (100-150, tightness-ordered). The title and the hint/keywords are
+ *  scored apart, so a late keyword hit can never fall into the subsequence range ("hello" in "windows hello"). */
+function scoreItem(title: string, alt: string, q: string): number | null {
+  const t = scoreNode(title, "", q);
+  if (t !== null && t > 150) return t >= 800 ? t : t > 500 ? 600 : 400;
+  const la = alt.toLowerCase();
+  let at = la.indexOf(q);
+  if (at !== -1) {
+    for (; at !== -1; at = la.indexOf(q, at + 1)) if (at === 0 || "/#.\\_- ".includes(la[at - 1]!)) return 300;
+    return 200;
+  }
+  return t;
+}
 
 export interface Rankable { title: string; hint?: string; keywords?: string }
 
@@ -31,11 +41,11 @@ export function rankPalette<T extends Rankable>(items: readonly T[], query: stri
   const hits: Array<{ item: T; score: number }> = [];
   for (const item of items) {
     const alt = [item.hint, item.keywords].filter(Boolean).join("/");
-    let score = band(scoreNode(item.title, alt, q));
+    let score = scoreItem(item.title, alt, q);
     if (words.length > 1) {
       let weakest = Number.POSITIVE_INFINITY;
       for (const w of words) {
-        const s = band(scoreNode(item.title, alt, w));
+        const s = scoreItem(item.title, alt, w);
         if (s === null) { weakest = -1; break; }
         weakest = Math.min(weakest, s);
       }

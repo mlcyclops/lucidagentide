@@ -147,6 +147,16 @@ export function attachRichTip(trigger: HTMLElement, html: string): void {
 // `iconHtml` reuses a control's own glyph when the action mirrors an on-screen button.
 export interface Action { id: string; title: string; icon: string; iconHtml?: string; hint?: string; keywords?: string; run: () => void }
 
+/** Overlays painted above the palette (z 101): "/" must not open search beneath them. */
+const ABOVE_PALETTE = ".modal-ov, .mkt-scrim, .goal-scrim, .figma-scrim, .coach-card.show";
+/** Where "/" is typed text or belongs to a surface above the palette (Ask Lucid holding focus). */
+export function slashBlocked(t: EventTarget | null, doc: Pick<Document, "querySelector"> = document): boolean {
+  if (doc.querySelector(ABOVE_PALETTE)) return true;
+  const el = t as (Element & { isContentEditable?: boolean }) | null;
+  if (!el?.closest) return false;
+  return !!el.isContentEditable || !!el.closest("input, textarea, select, [contenteditable]:not([contenteditable=\"false\"]), [role=\"textbox\"], .monaco-editor, .ald");
+}
+
 export function createPalette(getActions: () => Action[], getMore?: () => Promise<Action[]>) {
   const scrim = $("#scrim")!;
   const node = el(`<div class="palette" role="dialog" aria-label="Search LUCID">
@@ -206,20 +216,25 @@ export function createPalette(getActions: () => Action[], getMore?: () => Promis
   });
   scrim.addEventListener("click", hide);
   node.addEventListener("keydown", (e) => {
-    if (e.key === "Escape") { e.stopPropagation(); hide(); } // closes only the palette, not Settings under it
-    else if (e.key === "ArrowDown") { e.preventDefault(); sel = Math.min(sel + 1, filtered.length - 1); render(); scrollSel(); }
+    if (e.key === "ArrowDown") { e.preventDefault(); sel = Math.min(sel + 1, filtered.length - 1); render(); scrollSel(); }
     else if (e.key === "ArrowUp") { e.preventDefault(); sel = Math.max(sel - 1, 0); render(); scrollSel(); }
     else if (e.key === "Enter") { e.preventDefault(); exec(sel); }
   });
   const scrollSel = () => list.querySelector(".sel")?.scrollIntoView({ block: "nearest" });
 
-  // "/" is the search key everywhere except while typing, where it is a character (the composer's slash commands).
+  // Esc on an open palette closes the palette and nothing under it. Window capture, registered at boot (before the
+  // Fleet Orbit or a modal adds its own Esc listener), with stopImmediatePropagation, the Ask Lucid pattern. Esc
+  // typed inside Ask Lucid (z 250, above the palette) stays Ask Lucid's.
   window.addEventListener("keydown", (e) => {
-    const t = e.target;
+    if (e.key !== "Escape" || !open || e.isComposing || (e.target as Element | null)?.closest?.(".ald")) return;
+    e.preventDefault(); e.stopImmediatePropagation(); hide();
+  }, true);
+  // "/" is the search key everywhere except while typing, where it is a character (the composer's slash commands,
+  // the IDE's monaco editor), and except under an overlay that sits above the palette: search would open under it.
+  window.addEventListener("keydown", (e) => {
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { e.preventDefault(); open ? hide() : show(); }
-    else if (e.key === "Escape" && open) hide(); // focus was pulled out of the palette: Esc still closes it
     else if (e.key === "/" && !open && !e.isComposing && !e.ctrlKey && !e.metaKey && !e.altKey
-      && !(t instanceof HTMLElement && (t.isContentEditable || t.closest("input, textarea, select")))) { e.preventDefault(); show(); }
+      && !slashBlocked(e.target)) { e.preventDefault(); show(); }
   });
   return { show, hide };
 }

@@ -27,7 +27,7 @@ enable developer mode.
 1. Launch LUCID. On first run, **Step 1** is the role picker — choose **Developer**.
 2. **Step 2** captures your email (or skips to workstation attribution).
 3. **Step 3** runs a one-time guided tour that spotlights your composer, the model
-   picker, the Memory inspector, the Knowledge rail, and the Command palette. Press
+   picker, the Memory inspector, the Knowledge rail, and global search. Press
    **Skip** any time; replay it later from **About → Take the tour**.
 4. Change your mind later? Switch roles in **Settings → Profile**.
 
@@ -173,7 +173,7 @@ the budget cap before a run starts.*
 > Spend a sentence on the **stop condition** — "tests pass and `tsc` is clean" beats
 > "make it work." The checker is only as good as the criterion you give it.
 
-## Move fast with the Command palette
+## Move fast with global search
 
 1. Press `⌘K` (macOS) or `Ctrl+K` (Windows/Linux) to open the palette, or press `/` (outside a text field) or click
    **Search LUCID** in the title bar. It fuzzy-searches views, settings, sessions,
@@ -183,8 +183,8 @@ the budget cap before a run starts.*
 3. To seed your context from elsewhere, run a **one-command import** of your
    ChatGPT / Claude / Gemini history (every message scanned, then distilled).
 
-![The Command palette open over the IDE](images/developer-command-palette.png)
-*Figure 8 — The Command palette. Capture it open with a search query resolving to a
+![Global search open over the IDE](images/developer-command-palette.png)
+*Figure 8 — Global search. Capture it open with a search query resolving to a
 panel and a command.*
 
 > [!TIP]

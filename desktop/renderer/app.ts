@@ -135,6 +135,7 @@ import { acceptAttachment, promptImageBlocks, thumbStripHtml, MAX_ATTACHMENT_BYT
 import { imageFileName } from "./chat_images.ts"; // P-IMG.1 (ADR-0208): inline render + download of tool images
 import type { AgentSpec, NodeKind } from "../../harness/agent/spec.ts"; // P-AGENT.2b
 import { expandCommandBody, expandInlineCommands, slashTokenBeforeCaret, type UserCommand } from "../../harness/commands/spec.ts"; // P-CMD.1/.2: user "/" commands, body-wide
+import { openSessionWithConsent } from "./session_consent.ts";
 import { type Action, type ToastAction, attachRichTip, createPalette, initTooltips, popover, setTip, showToast } from "./ui.ts";
 import { cadenceToCron, jobRowHtml, jobsHoverHtml, jobsSheetHtml, jobsTile, nextThree, type CadenceKind, type JobsData } from "./jobs_view.ts"; // P-SCHED.2 (ADR-0443)
 import { describeCron } from "../cron.ts"; // P-SCHED.1: the same cron math the engine runs
@@ -493,7 +494,7 @@ function buildShell(): void {
       </div>
       <!-- P-SEARCH.1 (ADR-0746): global search. The pill sits out of flow inside the spacer, so the spacer still
            measures the bar's slack for titlebar_fit.ts; it narrows to an icon, then hides, as that room runs out. -->
-      <div class="tb-spacer"><button class="tb-search" id="tbSearch" type="button" aria-label="Search LUCID" aria-keyshortcuts="/ Control+K Meta+K" data-tip="Search everything|Views, settings, sessions, agents, plugins, models and commands. Press / or ${modCombo("K")} from anywhere." data-tip-side="bottom">${icon("search", 14)}<span class="tb-search-l">Search LUCID</span><kbd>/</kbd></button></div>
+      <div class="tb-spacer"><button class="tb-search" id="tbSearch" type="button" aria-label="Search LUCID" aria-keyshortcuts="/ Control+K Meta+K" data-tip="Search everything|Views, settings, sessions, agents, plugins, models and commands. Press / (outside a text field) or ${modCombo("K")} from anywhere." data-tip-side="bottom">${icon("search", 14)}<span class="tb-search-l">Search LUCID</span><kbd>/</kbd></button></div>
       <!-- P-SETUX.1 (ADR-0620): text zoom is one magnifier icon; hovering (or focusing / clicking) it drops the
            zoom out / reset / zoom in controls down beneath it. -->
       <div class="zoom-wrap" id="zoomWrap">
@@ -21209,19 +21210,8 @@ function wire(): void {
     const s = t.closest(".sess") as HTMLElement | null;
     if (!s?.dataset.sid) return;
     const sid = s.dataset.sid;
-    // P-SESSXFER.1 (ADR-0682): an imported session came from a file; opening it hands its turns to the model as
-    // context, so the user says yes first (the import already scanned it, fail-closed).
-    if (s.hasAttribute("data-imported")) {
-      showToast({
-        tone: "warn",
-        title: "Open an imported session?",
-        desc: "It came from a history file, so its content is untrusted. It passed the scanner, but opening it gives its turns to the model as context.",
-        actions: [{ label: "Cancel" }, { label: "Open", run: () => void openSession(sid) }],
-        timeout: 0,
-      });
-      return;
-    }
-    void openSession(sid); // P-SWITCH.1: asks first when Main is working
+    // P-SESSXFER.1 (ADR-0682): an imported session asks first (session_consent.ts). P-SWITCH.1: so does a busy Main.
+    openSessionWithConsent({ id: sid, imported: s.hasAttribute("data-imported") || undefined }, (id) => void openSession(id), showToast);
   });
   $("#sessHistory")?.addEventListener("click", (e) => openHistoryMenu(e.currentTarget as HTMLElement, () => void renderSessions()));
   // P-SESS-SEARCH.1 (ADR-0515): search box (debounced; Esc clears) and the persisted Spokes toggle.
@@ -21397,7 +21387,7 @@ const palette = createPalette(() => {
     const cat = settingsCategory(s.cat);
     if (!s.unlisted) acts.push({ id: "set:" + s.sec, title: `Settings: ${s.title}`, icon: cat?.icon ?? "sliders", hint: cat?.label, keywords: [s.sub, cat?.blurb, ...s.keywords].join("/"), run: () => openSettingsTo(s.sec) });
   }
-  for (const s of lastSessionList?.sessions ?? []) acts.push({ id: "sess:" + s.id, title: s.title || "Untitled session", icon: "chat", hint: "session", run: () => void openSession(s.id) });
+  for (const s of lastSessionList?.sessions ?? []) acts.push({ id: "sess:" + s.id, title: s.title || "Untitled session", icon: "chat", hint: s.imported ? "imported session" : "session", run: () => openSessionWithConsent(s, (id) => void openSession(id), showToast) });
   return acts;
 }, async () => {
   // Fleet agents (drive one from the composer, as clicking it in the Orbit does) and running plugin apps (their Preview tab).
