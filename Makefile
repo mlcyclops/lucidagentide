@@ -1859,6 +1859,12 @@ demo-P-VIZ.STYLEOPT1: ## P-VIZ.STYLEOPT1 (ADR-0688): the built-in Anime and Prof
 	node --check desktop/scripts/demo_p_viz_styleopt_1.mjs
 	@if { [ -n "$$LUCID_DEMO_CDP_URL" ] || [ -n "$$LUCID_DEMO_BROWSER_URL" ]; } && [ -n "$$LUCID_DEMO_URL" ]; then node desktop/scripts/demo_p_viz_styleopt_1.mjs; else echo "demo-P-VIZ.STYLEOPT1: set LUCID_DEMO_BROWSER_URL (or LUCID_DEMO_CDP_URL) and LUCID_DEMO_URL to run the real-UI proof"; fi
 
+.PHONY: demo-P-VIZ.IDLE1
+demo-P-VIZ.IDLE1: ## P-VIZ.IDLE1: the Agent Worlds panel reads an idle agent as idle (the lane's own status word, as on the Fleet card): Send says Send, Stop turn is off, the prompt is sent at once instead of staged. Real-UI proof (QA engine: bun desktop/scripts/fleet_demo/start_qa_fleet.mjs 7851): LUCID_DEMO_BROWSER_URL=http://127.0.0.1:<cdp> LUCID_DEMO_URL=http://127.0.0.1:7851/ node desktop/scripts/demo_p_viz_idle_1.mjs
+	$(BUN) test $(TEST_IGNORES) desktop/renderer/lane_view_model.test.ts desktop/renderer/viz_model.test.ts
+	node --check desktop/scripts/demo_p_viz_idle_1.mjs
+	@if { [ -n "$$LUCID_DEMO_CDP_URL" ] || [ -n "$$LUCID_DEMO_BROWSER_URL" ]; } && [ -n "$$LUCID_DEMO_URL" ]; then node desktop/scripts/demo_p_viz_idle_1.mjs; else echo "demo-P-VIZ.IDLE1: set LUCID_DEMO_BROWSER_URL (or LUCID_DEMO_CDP_URL) and LUCID_DEMO_URL to run the real-UI proof"; fi
+
 .PHONY: demo-P-PROMPTBARS.1
 demo-P-PROMPTBARS.1: ## P-PROMPTBARS.1 (ADR-0753, invariant #13): a prompt-bar fix lands on every prompt bar. tools/prompt_bars.json lists the bars; the PR gate asks a prompt-bar PR to name each one; a PDF staged from a Node Buffer is read (it used to be Blocked on every bar); the Agent Worlds panel takes files. P-STT.LANE1 (ADR-0754): the lane cards, the Agent Worlds panel and Ask Lucid get the main composer's Dictate button (one shared mic, dictation_mic.ts). Real-UI proof, every bar that carries files driven through its own "+" with a PDF and a PNG and every bar that carries dictation dictated into with Ctrl+D or its button (QA engine: bun desktop/scripts/fleet_demo/start_qa_fleet.mjs 7831; Chrome with --use-fake-ui-for-media-stream --use-fake-device-for-media-stream): LUCID_DEMO_BROWSER_URL=http://127.0.0.1:<cdp> LUCID_DEMO_URL=http://127.0.0.1:7831/ node desktop/scripts/demo_p_promptbars_1.mjs
 	$(BUN) test $(TEST_IGNORES) tools/ux_pr_gate.test.ts harness/knowledge/pdf.test.ts desktop/attachments.test.ts desktop/renderer/attach_ui.test.ts desktop/renderer/dictation.test.ts harness/adr_numbering.test.ts
