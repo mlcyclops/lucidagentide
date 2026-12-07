@@ -4329,8 +4329,13 @@ body.set-open .popover{z-index:99}
 .mcpq-foot .prov-key+.btn-mini{margin-left:0}
 /* knowledge graph view (P9.3) */
 .kg{position:relative;width:var(--kg-w,min(900px,70vw));background:var(--bg-1);border-left:1px solid var(--line-soft);display:flex;flex-direction:column;overflow:hidden;animation:slideInR var(--t-slow) var(--ease-out)}
-/* #799: cap Knowledge graph and Agent Builder so the 1fr chat track keeps about 450px. */
-#knowledge,#agentBuilder{max-width:calc(100vw - 580px)}
+/* #799: cap Knowledge graph and Agent Builder so the 1fr chat track keeps about 450px (--chat-reserve covers the
+   chat floor plus the rail), net of a right-docked Ask Lucid and an expanded sessions sidebar. Never under the
+   panel's 360px drag minimum: on a window too narrow for both, the panel the user opened stays usable. 100vw is
+   divided by --ui-zoom (set only by the browser fallback's CSS zoom on #app) to stay in the panel's own px. */
+:root{--chat-reserve:580px}
+#knowledge,#agentBuilder{max-width:max(360px,calc(100vw / var(--ui-zoom,1) - var(--chat-reserve) - var(--ask-r-app,0px)))}
+#app-inner:not(.sidebar-collapsed) :is(#knowledge,#agentBuilder){max-width:max(360px,calc(100vw / var(--ui-zoom,1) - var(--chat-reserve) - var(--ask-r-app,0px) - var(--sidebar-w,236px)))}
 /* P-PREVIEW.1 (ADR-0096): in-app browser preview fly-out — reuses the .kg shell but its own width var. */
 /* The preview is HARD-capped at 50vw so the chat + the Electron frame controls always keep at least half the
    window — even if an old saved --preview-w or a drag tried to make it bigger. (P-PREVIEW fly-out cap fix.) */
@@ -5926,10 +5931,7 @@ pre:hover .code-copy-btn,pre:focus-within .code-copy-btn{opacity:1}
 .import-pill.stalled .import-pill-text{color:var(--amber)}
 
 /* P-AGENT.2b (ADR-0129): the Agent Builder workflow canvas. Reuses .kg layout (aside + header + canvas). */
-/* #799: the capped panel is narrow at 940-960, so the title keeps one line and the tools drop to a full-width row under it. */
-.ab-panel .set-head{flex-wrap:wrap;gap:8px}
-.ab-panel .set-title{flex:none;white-space:nowrap}
-.ab-panel .ab-tools{display:flex;flex-wrap:wrap;gap:6px;align-items:center;flex:1 1 300px}
+.ab-panel .ab-tools{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
 .ab-add,.ab-btn{font:inherit;font-size:12px;color:var(--txt-2);background:var(--bg-2);border:1px solid var(--line);border-radius:var(--r-sm);padding:4px 9px;cursor:pointer;transition:background var(--t-fast),color var(--t-fast),border-color var(--t-fast)}
 .ab-add:hover,.ab-btn:hover{background:var(--bg-3);color:var(--txt)}
 .ab-add{color:var(--txt-3)}

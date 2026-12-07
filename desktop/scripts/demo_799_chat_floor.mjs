@@ -32,8 +32,10 @@ export async function verifyChatFloor(page, sizes = [[1440, 900], [960, 640], [9
           if (await page.evaluate(() => document.getElementById("sidebar").classList.contains("collapsed")) !== wantCollapsed) await page.click("#sideToggle");
           await pause(450);
           const m = await page.evaluate((id) => {
+            // Headless falls back to CSS zoom on #app (the Electron shell zooms natively, zoom 1 there): report CSS px.
+            const z = parseFloat(getComputedStyle(document.getElementById("app")).zoom) || 1;
             const p = document.getElementById(id).getBoundingClientRect(), c = document.getElementById("chat").getBoundingClientRect();
-            return { panel: Math.round(p.width), chat: Math.round(c.width) };
+            return { panel: Math.round(p.width / z), chat: Math.round(c.width / z), zoom: z };
           }, panel);
           const entry = { width, height, panel, ask, sidebar, ...m };
           results.push(entry);
