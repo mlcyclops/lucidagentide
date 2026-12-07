@@ -12,6 +12,7 @@
 //   <repo>/bin-darwin-<arch>/lucid          bun build --compile --target=bun-darwin-<arch>  (as compile-lucid)
 //   <repo>/bin-darwin-<arch>/lucid-engine   bun build --compile --target=bun-darwin-<arch>  (as compile-engine)
 //   <repo>/bin-darwin-<arch>/lucid-holder   cargo build --target <arch>-apple-darwin        (build-holder.ts)
+//   <repo>/bin-darwin-<arch>/lucid-pty      cargo build --target <arch>-apple-darwin        (build-pty.ts, ADR-0800)
 //   <repo>/bin-darwin-<arch>/pi_natives.darwin-<arch>*.node  links into node_modules     (copy-natives.ts)
 //
 // and installs the other arch's `*-darwin-<arch>` addon packages next to the host's, pinned by bun.lock
@@ -126,11 +127,12 @@ for (const arch of MAC_ARCHS) {
   run([BUN, "build", "--compile", target, "../harness/launcher/lucid_acp.ts", "--outfile", join(out, "lucid")], DESKTOP);
   run([BUN, "build", "--compile", target, "dev.ts", "--outfile", join(out, "lucid-engine"), "--external", "*.node", "--external", "omp-legacy-pi-modules"], DESKTOP);
   run([BUN, "run", "build/build-holder.ts", `--target=${RUST_TRIPLE[arch]}`, `--outdir=${rel}`], DESKTOP);
+  run([BUN, "run", "build/build-pty.ts", `--target=${RUST_TRIPLE[arch]}`, `--outdir=${rel}`], DESKTOP); // P-TERM.1 (ADR-0800)
   run([BUN, "run", "build/copy-natives.ts", "--platform=darwin", `--arch=${arch}`, `--outdir=${rel}`], DESKTOP);
 
   const natives = readdirSync(out).filter((f) => f.startsWith(`pi_natives.darwin-${arch}`) && f.endsWith(".node"));
   if (!natives.length) fail(`no pi_natives.darwin-${arch}*.node in ${rel}/`);
-  for (const name of ["lucid", "lucid-engine", "lucid-holder", ...natives]) {
+  for (const name of ["lucid", "lucid-engine", "lucid-holder", "lucid-pty", ...natives]) {
     console.log(`  ${arch.padEnd(5)} ${rel}/${name}  ${expectArch(join(out, name), arch)}`);
   }
 }
@@ -141,7 +143,7 @@ for (const arch of MAC_ARCHS) {
 const BIN = join(REPO, "bin");
 if (existsSync(BIN)) {
   for (const name of readdirSync(BIN)) {
-    const perArch = ["lucid", "lucid-engine", "lucid-holder"].includes(name) || (name.startsWith("pi_natives.darwin-") && name.endsWith(".node"));
+    const perArch = ["lucid", "lucid-engine", "lucid-holder", "lucid-pty"].includes(name) || (name.startsWith("pi_natives.darwin-") && name.endsWith(".node"));
     if (!perArch) continue;
     const p = join(BIN, name);
     if (lstatSync(p).isDirectory()) continue;

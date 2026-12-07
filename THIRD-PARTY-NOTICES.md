@@ -161,6 +161,7 @@ built by `bun build`), so their notices travel with it.
 | LUCID file | Upstream | License | Copyright |
 |---|---|---|---|
 | `desktop/renderer/viz_scene.ts` (imports `three` and `three/examples/jsm/*`: OrbitControls, RoomEnvironment, RoundedBoxGeometry, EffectComposer, RenderPass, UnrealBloomPass, OutputPass) | three.js 0.187.0, https://github.com/mrdoob/three.js (npm `three`) | MIT | Copyright (c) 2010-2026 three.js authors |
+| `desktop/renderer/terminal_panel.ts` (imports `@xterm/xterm` and `@xterm/addon-fit`); `desktop/renderer/styles.css` carries the layout rules of `@xterm/xterm/css/xterm.css` with theme colors (P-TERM.1, ADR-0800) | xterm.js 5.5.0 and addon-fit 0.10.0, https://github.com/xtermjs/xterm.js (npm `@xterm/xterm`, `@xterm/addon-fit`) | MIT | Copyright (c) 2017-2019, The xterm.js authors; Copyright (c) 2014-2016, SourceLair Private Company; Copyright (c) 2012-2013, Christopher Jeffrey |
 
 ### three.js (MIT)
 
@@ -186,6 +187,69 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
+```
+
+### xterm.js and @xterm/addon-fit (MIT)
+
+```
+The MIT License (MIT)
+
+Copyright (c) 2017-2019, The xterm.js authors (https://github.com/xtermjs/xterm.js)
+Copyright (c) 2014-2016, SourceLair Private Company (https://www.sourcelair.com)
+Copyright (c) 2012-2013, Christopher Jeffrey (https://github.com/chjj/)
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+```
+
+## Native sidecar crates
+
+Compiled into a shipped native sidecar (`bin/lucid-pty`, built from `native/lucid-pty` by
+`desktop/build/build-pty.ts`). The crate's `Cargo.lock` pins every version, including the crates these pull in.
+
+| LUCID file | Upstream | License | Copyright |
+|---|---|---|---|
+| `native/lucid-pty` (P-TERM.1, ADR-0800: ConPTY on Windows, openpty elsewhere) | portable-pty 0.9, https://github.com/wezterm/wezterm/tree/main/pty (crate `portable-pty`) | MIT | Copyright (c) 2018-Present Wez Furlong |
+
+### portable-pty (MIT)
+
+```
+MIT License
+
+Copyright (c) 2018-Present Wez Furlong
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
 ```
 
 ## Bundled models and runtimes
