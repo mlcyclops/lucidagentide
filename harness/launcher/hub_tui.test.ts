@@ -450,10 +450,28 @@ describe("fitHint (#811)", () => {
   });
   test("falls back to char truncation when the first item alone does not fit", () => {
     const out = fitHint(hint, 6);
-    expect(out.length).toBeGreaterThan(0);
+    expect(out).toBe(" j/k …");
     expect(Bun.stringWidth(out)).toBeLessThanOrEqual(6);
   });
   test("measures wide chars", () => {
-    expect(Bun.stringWidth(fitHint(" 漢字漢字 · 漢字漢字", 10))).toBeLessThanOrEqual(10);
+    expect(fitHint(" 漢字漢字 · 漢字漢字", 10)).toBe(" 漢字漢字");
   });
+  const bottom = (cols: number) => {
+    const engine = { v: 1 as const, pid: 1, port: 1, nonce: "n", token: "t", version: "9.9", flavor: "agent", startedAt: "2026-11-11T00:00:00.000Z" };
+    const ui = { requestRender() { /* headless */ }, terminal: { rows: 24 } };
+    const hub = new HubComponent(ui, engine, { spaces: new Spaces(), prioritiesPath: join(tmpdir(), "hub-811-none.json") });
+    return Bun.stripANSI(hub.render(cols).at(-1)!);
+  };
+  for (const cols of [80, 120]) {
+    test(`the rendered status bar at ${cols} cols keeps whole items and a 2-space gap`, () => {
+      const line = bottom(cols);
+      expect(Bun.stringWidth(line)).toBeLessThanOrEqual(cols);
+      const m = /^(.*?\S)( {2,})(\S.*)$/.exec(line.trimEnd());
+      expect(m).not.toBeNull();
+      const [, left, , right] = m!;
+      expect(left).not.toContain("…");
+      expect(right).toBe("agent engine · lucid hub");
+      expect(left!.endsWith(cols === 120 ? "⌃k palette · ? help" : "⌃k palette")).toBe(true);
+    });
+  }
 });
