@@ -74,6 +74,11 @@ same lane run as already approved.
 | `join` | | waits for the background subagents (omp's hub wait) |
 | `usage` | `used`, `size`, `cost` | `usage_update` |
 | `pause` | `ms` | nothing |
+| `coord` | `op` (spawn, send, wait, stop, branches), `args`, `i?` | a `coord_<op>` tool call that really calls the engine's coord route as this agent (P-COORD.1); the envelope is its output, a refusal fails the call |
+
+The coordinator demo's own scripts live in `desktop/scripts/coord_demo/`, outside `scripts/` so the seeder never
+rotates them onto a lane; `QA_EXTRA_SCRIPTS=<dir>` on `start_qa_fleet.mjs` loads them beside these, picked only by
+their `[script <id>]` marker.
 
 Each shipped script runs 40 to 90 seconds on either approval path; the test enforces it on a virtual clock.
 

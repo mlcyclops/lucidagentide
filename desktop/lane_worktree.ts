@@ -25,6 +25,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { gitExe } from "../harness/runs/sandbox_exec.ts";
 import { isSafeBranchName } from "./git_url.ts";
+import { parseNumstat } from "./loop_report.ts"; // P-COORD.1: the desktop's one numstat reader
 
 const GIT_TIMEOUT_MS = 60_000;
 const FORCED = ["-c", "safe.directory=*", "-c", "core.fsmonitor=false"];
@@ -319,4 +320,46 @@ export async function pruneLaneWorktrees(root: string): Promise<{ ok: true; prun
   const r = await git(root, ["worktree", "prune", "--verbose"]);
   if (!r.ok) return { ok: false, reason: lastLine(r.err) };
   return { ok: true, pruned: `${r.out}\n${r.err}`.split(/\r?\n/).filter((l) => /^Removing /i.test(l)).map((l) => l.replace(/^Removing\s+/i, "")) };
+}
+
+/** P-COORD.1 (ADR-0785): the commit a worktree's HEAD points at, or null when git cannot say. A coordinator's
+ *  worker records it right after its worktree is made: that commit is the base its branch is measured from. */
+export async function worktreeHead(path: string): Promise<string | null> {
+  const head = await git(path, ["rev-parse", "--verify", "--quiet", "HEAD"]);
+  return head.ok && /^[0-9a-f]{40,64}$/.test(head.out) ? head.out : null;
+}
+
+/** P-COORD.1: what a worker's branch holds against `base`, counted the way a reviewer merging it would. */
+export interface WorktreeDiffstat {
+  /** Whether the worktree folder is still there (a closed one is measured from its branch alone). */
+  exists: boolean;
+  /** Commits on the branch since `base`. */
+  commitsAhead: number;
+  /** Tracked files changed since `base`, committed or not (numstat; binary files count as files only). */
+  files: number;
+  insertions: number;
+  deletions: number;
+  /** New files not yet added to git (ignored files are not work). */
+  untracked: number;
+}
+
+/** P-COORD.1: the branch's diffstat against `base`. A live worktree counts its working tree too, since a worker
+ *  that has not committed yet still has work; a removed one is measured branch against base. Read-only: nothing
+ *  here commits, merges or touches the branch. */
+export async function worktreeDiffstat(wt: { root: string; path: string; branch: string }, base: string): Promise<{ ok: true; stat: WorktreeDiffstat } | { ok: false; reason: string }> {
+  const exists = existsSync(wt.path);
+  const dir = exists ? wt.path : wt.root;
+  const tip = exists ? "HEAD" : wt.branch;
+  const [ahead, numstat, others] = await Promise.all([
+    git(dir, ["rev-list", "--count", `${base}..${tip}`]),
+    git(dir, exists ? ["diff", "--numstat", base] : ["diff", "--numstat", base, tip]),
+    exists ? git(dir, ["ls-files", "--others", "--exclude-standard"]) : Promise.resolve({ ok: true, out: "", err: "" }),
+  ]);
+  const failed = [ahead, numstat, others].find((r) => !r.ok);
+  if (failed) return { ok: false, reason: `git could not measure ${wt.branch}: ${failed.err.split(/\r?\n/).pop() || "unknown error"}` };
+  const loc = parseNumstat(numstat.out);
+  return {
+    ok: true,
+    stat: { exists, commitsAhead: Number(ahead.out) || 0, files: loc.files, insertions: loc.added, deletions: loc.removed, untracked: others.out ? others.out.split(/\r?\n/).filter(Boolean).length : 0 },
+  };
 }

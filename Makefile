@@ -658,6 +658,13 @@ demo-P-AOS.2: ## P-AOS.2 (ADR-0453): tasks under the fleet goal - a deliverable 
 	$(BUN) run harness/scripts/demo_paos2.ts
 	$(BUN) test $(TEST_IGNORES) desktop/aos.test.ts desktop/fleet_goal.test.ts
 
+.PHONY: demo-P-COORD.1
+demo-P-COORD.1: ## P-COORD.1 (ADR-0785): coordinator lanes - a lane's coord_* tools start worker lanes in their own worktrees, message them, wait for and collect their results into the fleet goal's task list and list their branches with diffstats, all in one { ok, result | error } envelope; the engine refuses a fifth nesting level and a stopped coordinator stops every worker under it. Harness demo: real lane subprocesses (fake ACP agent), real worktrees, the route on an OS-assigned loopback port (LUCID_DEMO_PORT pins one); needs git and nothing else (no lane holder). Real-UI proof of the Settings depth picker and the fleet card badge (QA engine: QA_EXTRA_SCRIPTS=desktop/scripts/coord_demo bun desktop/scripts/fleet_demo/start_qa_fleet.mjs 7835, the page past first run in a browser on CDP port 9345): LUCID_DEMO_BROWSER_URL=http://127.0.0.1:9345 LUCID_DEMO_URL=http://127.0.0.1:7835/ node desktop/scripts/demo_p_coord_ui_1.mjs
+	$(BUN) run desktop/scripts/demo_p_coord_1.ts
+	$(BUN) test $(TEST_IGNORES) desktop/coord.test.ts harness/omp/coord_extension.test.ts desktop/renderer/coord_cards.test.ts desktop/renderer/settings_nav.test.ts harness/mcp/testing/fake_acp_script.test.ts
+	node --check desktop/scripts/demo_p_coord_ui_1.mjs
+	@if { [ -n "$$LUCID_DEMO_CDP_URL" ] || [ -n "$$LUCID_DEMO_BROWSER_URL" ]; } && [ -n "$$LUCID_DEMO_URL" ]; then node desktop/scripts/demo_p_coord_ui_1.mjs; else echo "demo-P-COORD.1: set LUCID_DEMO_BROWSER_URL (or LUCID_DEMO_CDP_URL) and LUCID_DEMO_URL to run the real-UI proof"; fi
+
 .PHONY: demo-P-KGBIO.1
 demo-P-KGBIO.1: ## P-KGBIO.1 (ADR-0454): unlock the knowledge graph with Windows Hello (face, fingerprint, PIN) or Touch ID / Apple Watch as Lucid Vault Protector Spec v1 entries (the Hub's protectors.json format, pinned by a Hub-written fixture) - an existing store migrates with zero re-encryption, the passphrase is needed to turn it on and still opens the store, one OS check releases the key to the engine, an unknown protector-file version fails closed. LUCID_DEMO_REAL_HELLO=1 on Windows uses the real Hello prompt; LUCID_DEMO_REAL_SEP=1 on a Mac (after `cd desktop && bun run compile-sep`) uses real Touch ID.
 	$(BUN) run desktop/scripts/demo_p_kgbio_1.ts

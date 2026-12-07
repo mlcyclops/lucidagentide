@@ -25,6 +25,7 @@
 // agents waiting on the user across boards.
 
 import { $, el } from "./dom.ts";
+import { paintCoordBadge } from "./coord_badge.ts"; // P-COORD.1 (ADR-0785): a coordinator's worker lane says so
 import { esc } from "./format.ts";
 import { icon } from "./icons.ts";
 import { openGitAiPanel } from "./git_ai_panel.ts"; // P-GITAI.1 (ADR-0783): the agent card's commit panel
@@ -1500,6 +1501,7 @@ async function refresh(): Promise<void> {
       void backfill(run);
     }
     paintFrame(run);
+    if (run.card) paintCoordBadge(run.card, lane.coord); // P-COORD.1 (ADR-0785): "worker of <coordinator>, depth N"
     maybeDrain(run); // P-FLEET.L3: an idle lane with staged prompts runs the next one, streamed visibly
   }
   for (const [id, run] of [...runs]) {

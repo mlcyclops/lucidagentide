@@ -40,7 +40,13 @@ export type ScriptStep =
   /** Wait for every background subagent started so far (omp's hub wait). */
   | { type: "join" }
   | { type: "usage"; used: number; size: number; cost: number }
-  | { type: "pause"; ms: number };
+  | { type: "pause"; ms: number }
+  /** P-COORD.1 (ADR-0785): a coord_* tool call made for real. The agent calls the engine's coord route as itself
+   *  (the LUCID_COORD_* env the engine gave it), so a QA engine gets real worker lanes; the envelope is the output. */
+  | { type: "coord"; op: CoordOp; args: Record<string, unknown>; i?: string };
+
+export const COORD_OPS = ["spawn", "send", "wait", "stop", "branches"] as const;
+export type CoordOp = (typeof COORD_OPS)[number];
 
 export interface FleetScript {
   id: string;
@@ -69,6 +75,9 @@ export interface ReplayIo {
   cwd: string;
   /** A session/cancel arrived: stop at the next step boundary. */
   cancelled(): boolean;
+  /** P-COORD.1: run one coord op against the engine and answer its envelope as JSON text. Absent: the step's call
+   *  fails with an `unavailable` envelope (no engine to call). */
+  coord?(op: CoordOp, args: Record<string, unknown>): Promise<string>;
 }
 
 export interface ReplayResult { text: string; tools: number; usage: { used: number; size: number; cost: number } | null; cancelled: boolean; allowed: boolean | null }
@@ -157,6 +166,7 @@ function checkStep(s: unknown, at: string): void {
       case "join": return true;
       case "usage": return isNum(o.used) && isNum(o.size) && isNum(o.cost);
       case "pause": return isNum(o.ms);
+      case "coord": return COORD_OPS.some((op) => op === o.op) && !!o.args && typeof o.args === "object" && !Array.isArray(o.args);
       default: return false;
     }
   })();
@@ -309,6 +319,18 @@ export async function replayScript(script: FleetScript, io: ReplayIo, opts: { id
         }
         case "usage": res.usage = { used: s.used, size: s.size, cost: s.cost }; io.emit({ sessionUpdate: "usage_update", used: s.used, size: s.size, cost: { amount: s.cost, currency: "USD" } }); break;
         case "pause": await io.sleep(s.ms); break;
+        case "coord": {
+          const toolCallId = nextId();
+          res.tools++;
+          io.emit({ sessionUpdate: "tool_call", toolCallId, title: `coord_${s.op}`, kind: "other", status: "pending", rawInput: withIntent(s.i, s.args) });
+          const output = io.coord
+            ? await io.coord(s.op, s.args)
+            : JSON.stringify({ ok: false, error: { code: "unavailable", message: "no engine to coordinate through" } });
+          let reply: unknown = null;
+          try { reply = JSON.parse(output); } catch { /* not an envelope: the call failed */ }
+          result(toolCallId, output, rec(reply).ok === true ? "completed" : "failed");
+          break;
+        }
       }
     }
   };

@@ -1,0 +1,16 @@
+{
+  "id": "coord-demo",
+  "title": "Coordinator: two workers",
+  "prompt": "[script coord-demo] Split the config work between two workers and report back.",
+  "keywords": [],
+  "steps": [
+    { "type": "think", "text": "Two independent parts: the parser notes and the docs outline. Each worker gets its own worktree." },
+    { "type": "say", "text": "I will split this between two workers, each in its own worktree.\n\n" },
+    { "type": "coord", "op": "spawn", "args": { "task": "[script coord-worker] Draft the config parser notes.", "name": "parser" }, "i": "Starting the parser worker" },
+    { "type": "coord", "op": "spawn", "args": { "task": "[script coord-worker] Draft the config docs outline.", "name": "docs" }, "i": "Starting the docs worker" },
+    { "type": "coord", "op": "wait", "args": { "timeout_ms": 60000 }, "i": "Waiting for both workers" },
+    { "type": "coord", "op": "branches", "args": {}, "i": "Listing the workers' branches" },
+    { "type": "say", "text": "Both workers reported back. Their branches are listed above for your review; merging them is your call." },
+    { "type": "usage", "used": 6400, "size": 200000, "cost": 0.03 }
+  ]
+}

@@ -110,6 +110,9 @@ export interface GuiSettings {
   // asking the human for permission.
   fleetAutoApprove?: boolean;
   fleetAutoRiskAcceptedAt?: number;
+  // P-COORD.1 (ADR-0785): how many levels of coordinator workers may nest (1 to 8). Absent or out of range = 4.
+  // Enforced by the engine (coord.ts), never by the prompt.
+  coordMaxDepth?: number;
   // P-WSINIT.1: workspaces already offered the init/.agents-framework popup (path -> epoch ms of the
   // offer). Bounded to the 50 most recent so the map can never grow without limit.
   workspaceSetupAsked?: Record<string, number>;
@@ -373,6 +376,13 @@ export function setResultWindowSetting(v: unknown): ResultWindowSetting {
   if (next === "auto") delete s.resultWindow; else s.resultWindow = next;
   save(s);
   return next;
+}
+/** P-COORD.1 (ADR-0785): persist the coordinator worker depth cap (already validated, 1 to 8). The default (4) is
+ *  stored as absence, so a settings file that never chose stays untouched. */
+export function setCoordMaxDepth(depth: number, defaultDepth: number): void {
+  const s = load();
+  if (depth === defaultDepth) delete s.coordMaxDepth; else s.coordMaxDepth = depth;
+  save(s);
 }
 /** P-MODEL.11 (ADR-0602): the stored per-call model choice. Anything unrecognized reads as "off". */
 export function perCallModelSetting(): PerCallModelSetting { return parsePerCallModelSetting(load().perCallModel); }

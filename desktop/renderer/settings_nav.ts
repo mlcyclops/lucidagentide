@@ -53,6 +53,7 @@ export const SETTINGS_SECTIONS = [
   { sec: "others", cat: "models", title: "More providers", sub: "third-party, non-U.S., custom", keywords: ["third-party", "openrouter", "mistral", "deepseek", "custom", "open models"] },
   { sec: "sovereignty", cat: "models", title: "Restricted-origin models", sub: "data sovereignty", keywords: ["china", "sovereignty", "restricted", "qwen", "deepseek", "acknowledge"] },
   { sec: "subagents", cat: "models", title: "Subagents", sub: "per-call model", keywords: ["subagent", "task", "delegate", "per call", "model"] },
+  { sec: "coordWorkers", cat: "models", title: "Coordinator workers", sub: "nesting depth", keywords: ["coordinator", "worker", "nesting", "depth", "orchestration", "dispatch", "fleet", "lane", "worktree"] }, // P-COORD.1 (ADR-0785)
   { sec: "judgment", cat: "models", title: "Judgment", sub: "Jev and your models", keywords: ["judge", "judgment", "jev", "typesafe", "verdict", "ban list"] },
   { sec: "compression", cat: "models", title: "Token compression", sub: "headroom, on-device", keywords: ["headroom", "compression", "tokens", "context", "savings"] },
   { sec: "mcpQuick", cat: "connectors", title: "Quick connect", sub: "official MCP servers", keywords: ["mcp", "connect", "catalog", "github", "slack", "notion", "linear", "cloud", "saas", "social", "official", "oauth"] },
