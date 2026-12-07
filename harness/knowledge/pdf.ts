@@ -39,8 +39,10 @@ export async function extractPdfText(data: Uint8Array): Promise<PdfText> {
     throw new Error(`not a PDF: missing %PDF- header`);
   }
   // pdf.js TRANSFERS (detaches) the typed array it is handed, which would corrupt the caller's buffer
-  // and make a second extract throw. Copy so extractPdfText is non-destructive and idempotent.
-  const pdf = await getDocumentProxy(data.slice());
+  // and make a second extract throw, and it refuses a Node Buffer outright. Copy into a plain Uint8Array:
+  // `data.slice()` keeps a Buffer a Buffer (and Buffer#slice is a view, not a copy), which is how the engine's
+  // Buffer.from(base64) attachments failed with "provide binary data as `Uint8Array`, rather than `Buffer`".
+  const pdf = await getDocumentProxy(new Uint8Array(data));
   const { totalPages, text } = await extractText(pdf, { mergePages: false });
   return { totalPages, pages: text };
 }

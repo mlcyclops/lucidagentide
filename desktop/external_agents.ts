@@ -166,8 +166,7 @@ export interface AgentDetection {
   caps: ExternalAgentCaps;
 }
 
-/** LUCID has no in-app terminal or PTY surface (hub_launch.ts only opens an external window for `lucid hub`), so an
- *  agent without ACP support has no terminal-lane fallback. Shown verbatim on its row. */
+/** LUCID has no in-app terminal or PTY surface, so an agent without ACP support has no terminal-lane fallback. Shown verbatim on its row. */
 export const NO_TERMINAL_LANE = "Lucid has no built-in terminal to run it as an agent without that add-on.";
 
 export function detectAgents(env: PathEnv, isExec: IsExec = isExecutable): AgentDetection[] {
