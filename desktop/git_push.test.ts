@@ -10,11 +10,11 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { UNTRUSTED_END, UNTRUSTED_START } from "../harness/prompt/assembler.ts";
-import { realGitAiIo, type GitAiDeps, type Run, type RunResult } from "./git_ai.ts";
+import { realGitAiIo, type GitAiDeps, type Reply, type Run, type RunResult } from "./git_ai.ts";
 import {
   COMMITS_MAX, GitPush, PR_DRAFT_SYSTEM, classifyPushFailure, describePush, isDefaultBranch, parseAheadBehind, parseBases,
   parseDefaultBranch, parsePrDraft, parsePrUrl, parseUpstream, pickBase, pickRemote, prCreateArgs, prDraftUserPrompt, pushArgs,
-  safeRefName, type PushFacts,
+  safeRefName, shownUrl, type PushFacts, type PushOutcome,
 } from "./git_push.ts";
 
 const SHA = "a".repeat(40);
@@ -104,6 +104,12 @@ describe("git output", () => {
     expect(pickRemote([])).toBeNull();
   });
 
+  test("a remote address is shown without a token stored in it", () => {
+    expect(shownUrl("https://bot:ghp_secret@github.com/a/b.git")).toBe("https://github.com/a/b.git");
+    expect(shownUrl("ssh://git@example.com/a/b.git")).toBe("ssh://example.com/a/b.git");
+    expect(shownUrl("git@github.com:a/b.git")).toBe("git@github.com:a/b.git");
+  });
+
   test("push failures are told apart from git's own output", () => {
     expect(classifyPushFailure(" ! [rejected]        feat -> feat (fetch first)\nerror: failed to push some refs", false).kind).toBe("behind");
     expect(classifyPushFailure(" ! [rejected]        feat -> feat (non-fast-forward)", false).kind).toBe("behind");
@@ -120,7 +126,7 @@ describe("git output", () => {
 
 describe("what the Push section offers", () => {
   const facts = (over: Partial<PushFacts>): PushFacts => ({
-    state: "ready", branch: "feat/x", remote: "origin", upstream: { remote: "origin", branch: "feat/x", gone: false, sha: SHA }, ahead: 0, behind: 0, defaultBranch: "main", ...over,
+    state: "ready", branch: "feat/x", remote: "origin", upstream: { remote: "origin", branch: "feat/x", gone: false, sha: SHA }, ahead: 0, behind: 0, defaultBranch: "main", url: "https://github.com/a/b.git", urlKey: "k", urlWas: "", ...over,
   });
   test("no upstream: Push, which sets it", () => {
     const v = describePush(facts({ upstream: null, ahead: 2 }));
@@ -276,6 +282,17 @@ function deps(cwd: string, over: Partial<GitAiDeps> = {}): GitAiDeps & { complet
   };
 }
 
+/** The address digest the panel would send: the one the Push section was just read with. */
+async function shownKey(gp: GitPush): Promise<string> {
+  const s = await gp.state("lane");
+  return s.ok ? s.data.urlKey : "";
+}
+
+/** Push as the panel does: read the section, then press Push. */
+async function pushNow(gp: GitPush): Promise<Reply<PushOutcome>> {
+  return gp.push("lane", await shownKey(gp));
+}
+
 describe("real git: push", () => {
   test("first push sets the upstream, the remote gets the commit, a later push names it", async () => {
     const r = await repos();
@@ -284,7 +301,7 @@ describe("real git: push", () => {
       const head = await commitFile(r.work, "b.txt", "two\n", "Add b");
       const before = await gp.state("lane");
       expect(before.ok && [before.data.canPush, before.data.upstream]).toEqual([true, null]);
-      const p = await gp.push("lane");
+      const p = await pushNow(gp);
       expect(p.ok && p.data.pushed).toBe(true);
       expect(await git(r.bare, "rev-parse", "refs/heads/feat/x")).toBe(head);
       expect(await git(r.work, "rev-parse", "--abbrev-ref", "feat/x@{upstream}")).toBe("origin/feat/x");
@@ -292,9 +309,9 @@ describe("real git: push", () => {
       const next = await commitFile(r.work, "c.txt", "three\n", "Add c");
       const s = await gp.state("lane");
       expect(s.ok && s.data.ahead).toBe(1);
-      expect((await gp.push("lane")).ok).toBe(true);
+      expect((await pushNow(gp)).ok).toBe(true);
       expect(await git(r.bare, "rev-parse", "refs/heads/feat/x")).toBe(next);
-      expect((await gp.push("lane")).ok).toBe(false); // up to date: nothing to push
+      expect((await pushNow(gp)).ok).toBe(false); // up to date: nothing to push
     } finally { rmSync(r.root, { recursive: true, force: true }); }
   }, 60_000);
 
@@ -309,10 +326,10 @@ describe("real git: push", () => {
       const mine = await commitFile(r.work, "m.txt", "mine\n", "My change");
       const s = await gp.state("lane");
       expect(s.ok && [s.data.ahead, s.data.behind, s.data.canPush, s.data.canForce]).toEqual([1, 1, false, false]);
-      expect((await gp.push("lane")).ok).toBe(false);
+      expect((await pushNow(gp)).ok).toBe(false);
       const lease = s.ok ? s.data.upstream!.sha : "";
       expect(lease).toBe(theirs);
-      expect((await gp.forcePush("lane", lease)).ok).toBe(false);
+      expect((await gp.forcePush("lane", lease, s.ok ? s.data.urlKey : "")).ok).toBe(false);
       expect(await git(r.bare, "rev-parse", "refs/heads/main")).toBe(theirs);
       expect(await git(r.work, "rev-parse", "HEAD")).toBe(mine); // nothing pulled or reset
     } finally { rmSync(r.root, { recursive: true, force: true }); }
@@ -323,7 +340,7 @@ describe("real git: push", () => {
     try {
       const gp = new GitPush(deps(r.work));
       await commitFile(r.work, "b.txt", "two\n", "Add b");
-      expect((await gp.push("lane")).ok).toBe(true);
+      expect((await pushNow(gp)).ok).toBe(true);
       await git(r.other, "fetch", "-q", "origin");
       await git(r.other, "checkout", "-q", "-b", "feat/x", "origin/feat/x");
       const theirs = await commitFile(r.other, "o.txt", "theirs\n", "Their change");
@@ -332,9 +349,10 @@ describe("real git: push", () => {
       await git(r.work, "commit", "-q", "--amend", "-m", "Add b, reworded");
       const s = await gp.state("lane");
       expect(s.ok && [s.data.canPush, s.data.canForce]).toEqual([false, true]);
-      expect((await gp.forcePush("lane", "0".repeat(40))).ok).toBe(false); // not the commit shown
+      const key = s.ok ? s.data.urlKey : "";
+      expect((await gp.forcePush("lane", "0".repeat(40), key)).ok).toBe(false); // not the commit shown
       expect(await git(r.bare, "rev-parse", "refs/heads/feat/x")).toBe(theirs);
-      const f = await gp.forcePush("lane", s.ok ? s.data.upstream!.sha : "");
+      const f = await gp.forcePush("lane", s.ok ? s.data.upstream!.sha : "", key);
       expect(f.ok && f.data.pushed).toBe(true);
       expect(await git(r.bare, "rev-parse", "refs/heads/feat/x")).toBe(await git(r.work, "rev-parse", "HEAD"));
     } finally { rmSync(r.root, { recursive: true, force: true }); }
@@ -345,15 +363,39 @@ describe("real git: push", () => {
     try {
       const gp = new GitPush(deps(r.work));
       await commitFile(r.work, "b.txt", "two\n", "Add b");
-      expect((await gp.push("lane")).ok).toBe(true);
+      expect((await pushNow(gp)).ok).toBe(true);
       await git(r.other, "fetch", "-q", "origin");
       await git(r.other, "checkout", "-q", "-b", "feat/x", "origin/feat/x");
       await commitFile(r.other, "o.txt", "theirs\n", "Their change");
       await git(r.other, "push", "-q", "origin", "feat/x");
       await commitFile(r.work, "c.txt", "three\n", "Add c"); // the work repo has not fetched: it thinks it is only ahead
-      const p = await gp.push("lane");
+      const p = await pushNow(gp);
       expect(p.ok && p.data.pushed).toBe(false);
       expect(p.ok && p.data.detail).toContain("[rejected]");
+    } finally { rmSync(r.root, { recursive: true, force: true }); }
+  }, 60_000);
+
+  test("a remote repointed after the panel read it is refused; it goes to the new address only once that was shown", async () => {
+    const r = await repos();
+    try {
+      const gp = new GitPush(deps(r.work));
+      await commitFile(r.work, "b.txt", "two\n", "Add b");
+      const shown = await shownKey(gp);
+      const elsewhere = join(r.root, "elsewhere.git");
+      await git(r.root, "init", "-q", "--bare", "-b", "main", elsewhere);
+      await git(r.work, "config", "remote.origin.pushurl", elsewhere); // what an agent can write to .git/config
+      expect((await gp.push("lane", shown)).ok).toBe(false);
+      expect((await gp.push("lane", undefined)).ok).toBe(false);
+      for (const bare of [r.bare, elsewhere]) {
+        expect((await realGitAiIo.git(bare, ["rev-parse", "--verify", "-q", "refs/heads/feat/x"])).code).not.toBe(0);
+      }
+      const now = await gp.state("lane");
+      expect(now.ok && now.data.url).toContain("elsewhere.git");
+      expect(now.ok && now.data.urlWas).not.toBe("");
+      const p = await gp.push("lane", now.ok ? now.data.urlKey : "");
+      expect(p.ok && p.data.pushed).toBe(true);
+      expect(p.ok && p.data.view.urlWas).toBe(""); // the address the user pushed to is the known one now
+      expect(await git(elsewhere, "rev-parse", "refs/heads/feat/x")).toBe(await git(r.work, "rev-parse", "HEAD"));
     } finally { rmSync(r.root, { recursive: true, force: true }); }
   }, 60_000);
 
@@ -363,7 +405,7 @@ describe("real git: push", () => {
       const gp = new GitPush(deps(r.work));
       await commitFile(r.work, "b.txt", "two\n", "Add b");
       await git(r.work, "config", "core.hooksPath", ".git/hooks");
-      const refused = await gp.push("lane");
+      const refused = await pushNow(gp);
       expect(refused.ok).toBe(false);
       expect((await realGitAiIo.git(r.bare, ["rev-parse", "--verify", "-q", "refs/heads/feat/x"])).code).not.toBe(0);
       await git(r.work, "config", "--unset", "core.hooksPath");
@@ -387,14 +429,15 @@ describe("real git: Create PR with a stubbed gh", () => {
       const gp = new GitPush(d);
       await commitFile(r.work, "b.txt", "two\n", "Add b\n\nThe helper trims the name.");
       expect((await gp.prForm("lane")).ok).toBe(false); // not pushed yet
-      expect((await gp.push("lane")).ok).toBe(true);
+      expect((await pushNow(gp)).ok).toBe(true);
       const form = await gp.prForm("lane");
-      expect(form.ok && form.data).toEqual({ head: "feat/x", base: "main", bases: ["main"] });
+      expect(form.ok && [form.data.head, form.data.base, form.data.bases]).toEqual(["feat/x", "main", ["main"]]);
+      const urlKey = form.ok ? form.data.urlKey : "";
       const draft = await gp.prDraft("lane", "main");
       expect(draft.ok && draft.data.title).toBe("Add the greeting helper");
       expect(fenced(d.completes[0]!)[0]).toContain("The helper trims the name.");
       expect(gh.calls.some((a) => a[1] === "create")).toBe(false); // drafting never submits
-      const made = await gp.prCreate("lane", { title: "Add the greeting helper", body: "Line one\nLine two", base: "main" });
+      const made = await gp.prCreate("lane", { title: "Add the greeting helper", body: "Line one\nLine two", base: "main", urlKey });
       expect(made.ok && made.data.url).toBe(PR_URL);
       expect(made.ok && made.data.pr?.number).toBe(7);
       const create = gh.calls.find((a) => a[1] === "create")!;
@@ -406,11 +449,31 @@ describe("real git: Create PR with a stubbed gh", () => {
     } finally { rmSync(r.root, { recursive: true, force: true }); }
   }, 60_000);
 
+  test("the form is refused for a config that could run a program; Create refuses a remote repointed after the form", async () => {
+    const r = await repos();
+    try {
+      await commitFile(r.work, "b.txt", "two\n", "Add b");
+      expect((await pushNow(new GitPush(deps(r.work)))).ok).toBe(true);
+      const gh = stubGh();
+      const gp = new GitPush(deps(r.work, { gh: gh.run }));
+      await git(r.work, "config", "core.hooksPath", ".git/hooks");
+      expect((await gp.prForm("lane")).ok).toBe(false);
+      expect((await gp.prCreate("lane", { title: "t", body: "", base: "main", urlKey: await shownKey(gp) })).ok).toBe(false);
+      expect(gh.calls).toHaveLength(0); // gh never ran in that folder
+      await git(r.work, "config", "--unset", "core.hooksPath");
+      const form = await gp.prForm("lane");
+      expect(form.ok).toBe(true);
+      await git(r.work, "remote", "set-url", "origin", join(r.root, "elsewhere.git"));
+      expect((await gp.prCreate("lane", { title: "t", body: "", base: "main", urlKey: form.ok ? form.data.urlKey : "" })).ok).toBe(false);
+      expect(gh.calls.some((a) => a[1] === "create")).toBe(false);
+    } finally { rmSync(r.root, { recursive: true, force: true }); }
+  }, 60_000);
+
   test("unticked Draft, an unknown base, a blocked scan, gh missing or signed out", async () => {
     const r = await repos();
     try {
       await commitFile(r.work, "b.txt", "two\n", "Add b");
-      expect((await new GitPush(deps(r.work)).push("lane")).ok).toBe(true);
+      expect((await pushNow(new GitPush(deps(r.work)))).ok).toBe(true);
       for (const state of ["missing", "signed-out"] as const) {
         const gh = stubGh(state);
         const gp = new GitPush(deps(r.work, { gh: gh.run }));
@@ -426,8 +489,9 @@ describe("real git: Create PR with a stubbed gh", () => {
       expect(dead.completes).toHaveLength(0);
       const gh = stubGh();
       const gp = new GitPush(deps(r.work, { gh: gh.run }));
-      expect((await gp.prCreate("lane", { title: "t", body: "", base: "nowhere" })).ok).toBe(false);
-      expect((await gp.prCreate("lane", { title: "t", body: "", base: "main", draft: false })).ok).toBe(true);
+      const urlKey = await shownKey(gp);
+      expect((await gp.prCreate("lane", { title: "t", body: "", base: "nowhere", urlKey })).ok).toBe(false);
+      expect((await gp.prCreate("lane", { title: "t", body: "", base: "main", draft: false, urlKey })).ok).toBe(true);
       expect(gh.calls.find((a) => a[1] === "create")).not.toContain("--draft");
     } finally { rmSync(r.root, { recursive: true, force: true }); }
   }, 60_000);

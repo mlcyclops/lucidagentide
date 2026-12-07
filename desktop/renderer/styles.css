@@ -11782,6 +11782,7 @@ textarea.kgw-harp-in{resize:vertical;min-height:44px;font-family:var(--mono);fon
 .gitpr-form .prov-key,.gitpr-form .gitai-msg{flex:none;width:100%;box-sizing:border-box}
 .gitpr-check{display:flex;align-items:center;gap:6px;min-width:0;font-size:12px;color:var(--txt-2);cursor:pointer}
 .gitpr-check input{flex:none;margin:0}
+.gitpush-where{overflow-wrap:anywhere}
 .gitpr-check span{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .gitai-text a{color:var(--accent);overflow-wrap:anywhere}
 

@@ -19,7 +19,12 @@
 // a key outside git_broker's allowlist (hooks path, fsmonitor, credential helpers, ssh commands, drivers, includes) is
 // refused before git pushes or diffs it: the agent can write that file, and here git runs as the user. `ext::` remote
 // URLs are off on every push (`-c protocol.ext.allow=never`). The user's own pre-push hook runs, as the commit's hooks
-// do (ADR-0783).
+// do (ADR-0783). The Create PR form is refused the same way, since gh runs git in the folder too.
+//
+// ADDRESS. `remote.<name>.url` and `pushurl` are allowed keys, so an agent can repoint where Push sends the user's
+// commits and credentials. The panel shows the push address, and Push, force push and Create PR send back a digest of
+// the remote's URLs as read: a different address now is refused. The address of the last push from the panel (or the
+// first one shown, per engine run) is remembered, and a later change is called out in red until the user pushes again.
 //
 // WHAT IS UNTRUSTED (invariant 5). The branch's commit messages and file summary are the agent's work: they reach the
 // model only scanned (fail-closed) and inside fenceUntrusted, after the rules; the draft is scanned again before it is
@@ -28,6 +33,7 @@
 // USER ONLY. Every action is a UI-token route (POST /api/git-push/*, never in AGENT_ROUTES) pressed by the user; no
 // agent tool or route can push or open a pull request. The folder comes from the engine's own lane record.
 
+import { createHash } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -93,6 +99,18 @@ export function pickRemote(remotes: readonly string[]): string | null {
   return remotes.length === 1 ? remotes[0]! : null;
 }
 
+/** PURE: a remote URL as the panel shows it: the user info of a URL (`https://user:token@host/...`) is cut, so a token
+ *  stored in the address never reaches the screen. */
+export function shownUrl(url: string): string {
+  return plainText(url).trim().replace(/^([a-z][a-z0-9+.-]*:\/\/)[^/@]*@/i, "$1");
+}
+
+/** PURE: the digest Push and Create PR send back: the remote's fetch URLs (gh resolves the repository from them) and
+ *  its push URLs (where git sends the commits). */
+export function remoteUrlKey(fetchUrls: string, pushUrls: string): string {
+  return createHash("sha256").update(`${fetchUrls.trim()}\0${pushUrls.trim()}`).digest("hex").slice(0, 32);
+}
+
 /** PURE: whether a remote branch is the repository's default: main, master, or the one the remote's HEAD names. */
 export function isDefaultBranch(branch: string, remoteHead: string): boolean {
   return DEFAULT_BRANCHES.includes(branch) || (!!remoteHead && branch === remoteHead);
@@ -113,13 +131,22 @@ export interface PushFacts {
   behind: number;
   /** The branch the remote's HEAD names, or "" when unknown. */
   defaultBranch: string;
+  /** Where a push goes: `remote`'s push URLs as shown (sign-in details cut), or "" before there is a remote. */
+  url: string;
+  /** A digest of `remote`'s fetch and push URLs. Push, force push and Create PR send back the one they were shown, and
+   *  the engine refuses when the remote's address changed since (an agent can rewrite .git/config). */
+  urlKey: string;
+  /** The address of the last push from this panel (or the first one it showed) when the remote's address is different
+   *  now, else "". */
+  urlWas: string;
 }
 export interface PushView extends PushFacts { canPush: boolean; canForce: boolean; text: string }
 
 /** PURE: what the Push section offers and says. Push needs a branch, a remote and nothing to pull; force push needs an
  *  upstream the branch diverged from, and never the default branch. */
 export function describePush(f: PushFacts): PushView {
-  const v = (canPush: boolean, canForce: boolean, text: string): PushView => ({ ...f, canPush, canForce, text });
+  const moved = f.state === "ready" && f.urlWas ? `${f.remote}'s address changed (it was ${f.urlWas}). Check the address below before you push. ` : "";
+  const v = (canPush: boolean, canForce: boolean, text: string): PushView => ({ ...f, canPush, canForce, text: moved + text });
   if (f.state === "detached") return v(false, false, "No branch is checked out (detached HEAD), so there is nothing to push. Check out a branch first.");
   if (f.state === "bad-name") return v(false, false, `LUCID does not push a branch or remote whose name it cannot pass to git safely (${f.branch}). Push it from a terminal.`);
   if (f.state === "no-remote") return v(false, false, "This repository has no remote, so there is nowhere to push. Add one in a terminal (git remote add origin <url>).");
@@ -275,7 +302,8 @@ export function pickBase(bases: readonly string[], ghDefault: string, remoteHead
 // ── the engine side ───────────────────────────────────────────────────────────────────────────────────────
 
 export interface PushOutcome { pushed: boolean; text: string; detail: string; view: PushView }
-export interface PrForm { head: string; base: string; bases: string[] }
+/** `url`/`urlKey`: the remote the pull request is opened from, as in PushView; Create sends `urlKey` back. */
+export interface PrForm { head: string; base: string; bases: string[]; url: string; urlKey: string }
 export interface PrDraft { title: string; body: string; truncated: boolean; commits: number; total: number }
 export interface PrCreated { url: string; pr: PrInfo | null }
 
@@ -287,6 +315,9 @@ const GH_TEXT: Record<Exclude<GhState, "ready">, string> = {
 /** Push and Create PR for every agent. Stateless: each call reads the repository again. */
 export class GitPush {
   readonly #d: GitAiDeps;
+  /** Per folder, for this engine run: the remote address of the last push or pull request from the panel, else the
+   *  first one it showed. A different address now is called out in the Push section's text. */
+  readonly #known = new Map<string, { key: string; url: string }>();
   constructor(deps: GitAiDeps) { this.#d = deps; }
 
   async #git(cwd: string, args: string[]): Promise<{ ok: boolean; out: string }> {
@@ -303,7 +334,7 @@ export class GitPush {
   }
 
   async #facts(cwd: string): Promise<PushFacts> {
-    const none: PushFacts = { state: "ready", branch: "", remote: "", upstream: null, ahead: 0, behind: 0, defaultBranch: "" };
+    const none: PushFacts = { state: "ready", branch: "", remote: "", upstream: null, ahead: 0, behind: 0, defaultBranch: "", url: "", urlKey: "", urlWas: "" };
     const head = await this.#git(cwd, ["symbolic-ref", "--short", "-q", "HEAD"]);
     const branch = head.ok ? plainText(head.out).trim() : "";
     if (!branch) return { ...none, state: "detached" };
@@ -319,7 +350,17 @@ export class GitPush {
     const remote = up?.remote ?? pickRemote(remotes);
     if (!remote) return { ...none, state: "pick-remote", branch };
     if (!safeRefName(remote) || (up && !safeRefName(up.branch))) return { ...none, state: "bad-name", branch: up ? `${remote}/${up.branch}` : remote };
-    const headRef = await this.#git(cwd, ["symbolic-ref", "-q", `refs/remotes/${remote}/HEAD`]);
+    const [fetchUrls, pushUrls, headRef] = await Promise.all([
+      this.#git(cwd, ["remote", "get-url", "--all", remote]),
+      this.#git(cwd, ["remote", "get-url", "--push", "--all", remote]),
+      this.#git(cwd, ["symbolic-ref", "-q", `refs/remotes/${remote}/HEAD`]),
+    ]);
+    if (!fetchUrls.ok || !pushUrls.ok || !pushUrls.out.trim()) return { ...none, state: "no-remote", branch };
+    const url = pushUrls.out.split("\n").map(shownUrl).filter(Boolean).join(", ");
+    const urlKey = remoteUrlKey(fetchUrls.out, pushUrls.out);
+    const known = this.#known.get(cwd);
+    if (!known) this.#known.set(cwd, { key: urlKey, url });
+    const addr = { url, urlKey, urlWas: known && known.key !== urlKey ? known.url : "" };
     const prefix = `refs/remotes/${remote}/`;
     const headName = plainText(headRef.out).trim();
     const defaultBranch = headRef.ok && headName.startsWith(prefix) ? headName.slice(prefix.length) : "";
@@ -329,12 +370,23 @@ export class GitPush {
         this.#git(cwd, ["rev-list", "--left-right", "--count", `${branch}@{upstream}...refs/heads/${branch}`]),
       ]);
       const ab = counts.ok ? parseAheadBehind(counts.out) : null;
-      if (sha.ok && ab) return { state: "ready", branch, remote, upstream: { ...up, sha: sha.out.trim() }, ...ab, defaultBranch };
+      if (sha.ok && ab) return { state: "ready", branch, remote, upstream: { ...up, sha: sha.out.trim() }, ...ab, defaultBranch, ...addr };
       up = { ...up, gone: true }; // configured, but its remote-tracking branch is not there
     }
     const count = await this.#git(cwd, ["rev-list", "--count", `refs/heads/${branch}`, "--not", `--remotes=${remote}`]);
     const ahead = count.ok ? Number(count.out.trim()) || 0 : 0;
-    return { state: "ready", branch, remote, upstream: up ? { ...up, sha: "" } : null, ahead, behind: 0, defaultBranch };
+    return { state: "ready", branch, remote, upstream: up ? { ...up, sha: "" } : null, ahead, behind: 0, defaultBranch, ...addr };
+  }
+
+  /** The refusal when the remote's address is not the one the panel showed (`urlKey` from the view), or null. */
+  #addressRefusal(v: Pick<PushView, "url" | "urlKey">, rawKey: unknown): string | null {
+    if (typeof rawKey === "string" && rawKey && rawKey === v.urlKey) return null;
+    return `The remote's address changed since the panel read it. It now points at ${v.url || "nothing"}. Check it, then press the button again.`;
+  }
+
+  /** After a push or pull request the user pressed: the address they sent to is the one later changes are told from. */
+  #remember(cwd: string, v: Pick<PushView, "url" | "urlKey">): void {
+    if (v.urlKey) this.#known.set(cwd, { key: v.urlKey, url: v.url });
   }
 
   async #view(cwd: string): Promise<PushView> { return describePush(await this.#facts(cwd)); }
@@ -356,8 +408,9 @@ export class GitPush {
     return { ok: true, data: { pushed: false, text: why.text, detail: capTail(output, DETAIL_CHARS, DETAIL_LINES).text, view: await this.#view(cwd) } };
   }
 
-  /** Push: the first push sets the upstream; a branch behind its upstream is refused with "Pull first". */
-  async push(laneId: string): Promise<Reply<PushOutcome>> {
+  /** Push: the first push sets the upstream; a branch behind its upstream is refused with "Pull first". `urlKey` is the
+   *  remote address the panel showed. */
+  async push(laneId: string, urlKey: unknown): Promise<Reply<PushOutcome>> {
     const repo = await laneRepo(this.#d, laneId);
     if (!repo.ok) return repo;
     const cwd = repo.data;
@@ -365,17 +418,21 @@ export class GitPush {
     if (cfg) return refuse(cfg);
     const v = await this.#view(cwd);
     if (!v.canPush) return refuse(v.text);
+    const moved = this.#addressRefusal(v, urlKey);
+    if (moved) return refuse(moved);
     const first = !v.upstream || v.upstream.gone;
     const plan = pushArgs({ kind: "push", remote: v.remote, branch: v.branch, upstream: v.upstream });
     if (!plan.ok) return refuse(plan.error);
+    this.#remember(cwd, v);
     const success = first
       ? `Pushed ${v.branch} to ${v.upstream?.remote ?? v.remote} and made it the branch's upstream.`
       : `Pushed ${plural(v.ahead, "commit")} to ${v.upstream!.remote}/${v.upstream!.branch}.`;
     return this.#run(cwd, plan.args, success);
   }
 
-  /** Force push, after the user confirmed: `lease` is the commit the panel showed for the upstream. */
-  async forcePush(laneId: string, rawLease: unknown): Promise<Reply<PushOutcome>> {
+  /** Force push, after the user confirmed: `lease` is the commit the panel showed for the upstream, `urlKey` the remote
+   *  address it showed. */
+  async forcePush(laneId: string, rawLease: unknown, urlKey: unknown): Promise<Reply<PushOutcome>> {
     const lease = typeof rawLease === "string" ? rawLease.trim() : "";
     const repo = await laneRepo(this.#d, laneId);
     if (!repo.ok) return repo;
@@ -389,11 +446,16 @@ export class GitPush {
     if (!plan.ok) return refuse(plan.error);
     if (!v.canForce) return refuse(v.text);
     if (lease !== v.upstream.sha) return refuse("The remote branch moved since you looked. Reopen the panel to see where it is now.");
+    const moved = this.#addressRefusal(v, urlKey);
+    if (moved) return refuse(moved);
+    this.#remember(cwd, v);
     return this.#run(cwd, plan.args, `Force-pushed ${v.branch} over ${v.upstream.remote}/${v.upstream.branch}; the lease held.`);
   }
 
   /** Whether a pull request can be opened now, and the form's base branches. */
   async #form(cwd: string): Promise<Reply<PrForm>> {
+    const cfg = await this.#configRefusal(cwd); // gh runs git in this folder too
+    if (cfg) return refuse(cfg);
     const gh = await probeGh(this.#d.gh, cwd);
     if (gh !== "ready") return refuse(GH_TEXT[gh]);
     const existing = await viewPr(this.#d, cwd);
@@ -408,7 +470,7 @@ export class GitPush {
     this.#d.egress?.("gh repo view api.github.com");
     const repoView = await this.#d.gh(cwd, ["repo", "view", "--json", "defaultBranchRef"], GH_MS);
     const ghDefault = repoView.code === 0 ? parseDefaultBranch(repoView.out) : "";
-    return { ok: true, data: { head: v.upstream.branch, base: pickBase(bases, ghDefault, v.defaultBranch), bases } };
+    return { ok: true, data: { head: v.upstream.branch, base: pickBase(bases, ghDefault, v.defaultBranch), bases, url: v.url, urlKey: v.urlKey } };
   }
 
   /** Create PR's form: the head branch, the base picker, the default base. */
@@ -478,6 +540,9 @@ export class GitPush {
     const form = await this.#form(cwd);
     if (!form.ok) return form;
     if (!form.data.bases.includes(base)) return refuse("Pick a base branch from the list.");
+    const moved = this.#addressRefusal(form.data, input.urlKey);
+    if (moved) return refuse(moved);
+    this.#remember(cwd, form.data);
     const r = await this.#create(cwd, body, (bodyFile) => prCreateArgs({ title, bodyFile, base, head: form.data.head, draft }));
     if (r.code !== 0) {
       const why = capTail(plainText([r.err, r.out].filter((s) => s.trim()).join("\n")).trim(), 600, 8).text;
@@ -503,8 +568,8 @@ export async function handleGitPushRoute(req: Request, path: string, gp: GitPush
   const reply = (): Promise<Reply<unknown>> | null => {
     switch (path) {
       case "/api/git-push/state": return gp.state(laneId);
-      case "/api/git-push/push": return gp.push(laneId);
-      case "/api/git-push/force": return gp.forcePush(laneId, body.lease);
+      case "/api/git-push/push": return gp.push(laneId, body.urlKey);
+      case "/api/git-push/force": return gp.forcePush(laneId, body.lease, body.urlKey);
       case "/api/git-push/pr-form": return gp.prForm(laneId);
       case "/api/git-push/pr-draft": return gp.prDraft(laneId, body.base);
       case "/api/git-push/pr-create": return gp.prCreate(laneId, body);

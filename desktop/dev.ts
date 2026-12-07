@@ -2567,6 +2567,8 @@ const gitAiDeps: GitAiDeps = {
   egress: (reason) => emitSecurityEvent({ category: "egress", type: "egress_decision", decision: "allow", severity: "info", tool: "gh", reason: `commit help: ${reason}` }),
 };
 const gitAi = new GitAi(gitAiDeps);
+/** One instance for the engine run: it remembers each folder's last push address (ADR-0794 amendment). */
+const gitPush = new GitPush(gitAiDeps);
 
 /** KG11 (ADR-0716): the groom's scan: the KB scanner over text of any size, fail-closed; every block is audited. */
 async function groomScan(text: string): Promise<{ block: boolean; reason: string }> {
@@ -3026,7 +3028,7 @@ return Bun.serve({
       const vr = await handleVaultRoutes(req, p, { uiToken: TOKEN }); if (vr) return vr; // P-VAULT-V2.1 (ADR-0474)
       const vb = await handleVaultBackupRoutes(req, p, { uiToken: TOKEN }); if (vb) return vb; // P-VAULT-UI.1 (ADR-0475)
       if (p.startsWith("/api/git-ai/")) { srv.timeout(req, 0); const ga = await handleGitAiRoute(req, p, gitAi); if (ga) return ga; } // P-GITAI.1 (ADR-0783): UI token only; a hook or a draft can outlast the idle timeout
-      if (p.startsWith("/api/git-push/")) { srv.timeout(req, 0); const gp = await handleGitPushRoute(req, p, new GitPush(gitAi.deps)); if (gp) return gp; } // P-GITPUSH.1 (ADR-0794): Push and Create PR, UI token only (never in AGENT_ROUTES); a pre-push hook can outlast the idle timeout
+      if (p.startsWith("/api/git-push/")) { srv.timeout(req, 0); const gp = await handleGitPushRoute(req, p, gitPush); if (gp) return gp; } // P-GITPUSH.1 (ADR-0794): Push and Create PR, UI token only (never in AGENT_ROUTES); a pre-push hook can outlast the idle timeout
       // P-WTSETUP.1 (ADR-0787): Settings > Repository (setup commands, approval, the worktrees list). UI token only.
       const wtr = await handleWorktreeRoutes(req, p, {
         uiToken: TOKEN, runs: worktreeSetup, store: worktreeSetupStore,

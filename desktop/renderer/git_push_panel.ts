@@ -55,6 +55,7 @@ export function prDraftNote(d: Pick<PrDraft, "truncated" | "commits" | "total">)
 export const PUSH_SECTION = `<div class="cfg-sec" data-gitpush>
     <div class="cfg-lbl"><span>Push</span><span class="cur gitai-branch" data-gitpush-target></span></div>
     <p class="gitai-text" data-gitpush-state>Reading the branch\u2026</p>
+    <p class="gitai-text gitai-hint gitpush-where" data-gitpush-where hidden></p>
     <div class="gitai-acts" data-gitpush-acts hidden>
       <button class="btn-mini danger" type="button" data-gitpush-force hidden data-tip="Force push|Replace the remote branch with this one. Asks first, and is refused if the remote moved since it was read. Never offered for the default branch.">Force push\u2026</button>
       <button class="btn-mini ok" type="button" data-gitpush-push data-tip="Push|Send this branch's commits to the remote. Your pre-push hook runs first.">${icon("send", 11)} Push</button>
@@ -80,6 +81,7 @@ export const PR_BLOCK = `<div class="gitai-acts" data-gitpr-acts hidden>
       <label class="gitpr-field"><span class="gitpr-lbl">Description</span><textarea class="gitai-msg" data-gitpr-body rows="6" maxlength="20000" spellcheck="true" placeholder="What changed and why"></textarea></label>
       <label class="gitpr-field"><span class="gitpr-lbl">Merge into</span><select class="prov-key" data-gitpr-base></select></label>
       <label class="gitpr-check"><input type="checkbox" data-gitpr-draft checked /><span>Open as a draft (not ready for review yet)</span></label>
+      <p class="gitai-text gitai-hint gitpush-where" data-gitpr-where hidden></p>
       <div class="gitai-acts">
         <button class="btn-mini" type="button" data-gitpr-ai data-tip="Draft with AI|Write a title and description from this branch's commits. It only fills the form; nothing is sent to GitHub.">${icon("sparkle", 11)} Draft with AI</button>
         <button class="btn-mini" type="button" data-gitpr-cancel>Cancel</button>
@@ -106,6 +108,8 @@ export function mountGitPush(root: HTMLElement, host: GitPushHost): { refresh():
   const confirm = q<HTMLElement>("[data-gitpush-confirm]");
   let push: PushView | null = null;
   let pr: PrView | null = null;
+  /** The remote address the open pull request form was read with; Create sends it back. */
+  let formKey = "";
   const say = (sel: string, text: string, tone?: Tone): void => {
     const n = q<HTMLElement>(sel);
     n.textContent = text;
@@ -144,7 +148,8 @@ export function mountGitPush(root: HTMLElement, host: GitPushHost): { refresh():
     push = v;
     const up = v.upstream && !v.upstream.gone ? `${v.upstream.remote}/${v.upstream.branch}` : v.remote;
     q<HTMLElement>("[data-gitpush-target]").textContent = up;
-    say("[data-gitpush-state]", v.text);
+    say("[data-gitpush-state]", v.text, v.urlWas ? "bad" : undefined);
+    say("[data-gitpush-where]", v.url ? `Pushes to ${v.url}` : "");
     q<HTMLElement>("[data-gitpush-push]").hidden = !v.canPush;
     q<HTMLElement>("[data-gitpush-force]").hidden = !v.canForce;
     if (!v.canForce) hideConfirm(false);
@@ -162,11 +167,12 @@ export function mountGitPush(root: HTMLElement, host: GitPushHost): { refresh():
 
   const runPush = async (action: "push" | "force"): Promise<void> => {
     const lease = push?.upstream?.sha ?? "";
+    const urlKey = push?.urlKey ?? "";
     hideConfirm(false);
     setBusy(true);
     say("[data-gitpush-note]", action === "force" ? "Force pushing with a lease\u2026" : "Pushing. Your pre-push hook runs first\u2026", "busy");
     q<HTMLElement>("[data-gitpush-out]").hidden = true;
-    const r = await call<PushOutcome>(action, { laneId: host.laneId, ...(action === "force" ? { lease } : {}) });
+    const r = await call<PushOutcome>(action, { laneId: host.laneId, urlKey, ...(action === "force" ? { lease } : {}) });
     if (!root.isConnected) return;
     setBusy(false);
     if (!r.ok) { say("[data-gitpush-note]", r.error, "bad"); await refresh(); return; }
@@ -194,6 +200,8 @@ export function mountGitPush(root: HTMLElement, host: GitPushHost): { refresh():
     if (!r.ok) { say("[data-gitpr-note]", r.error, "bad"); host.reposition(); return; }
     say("[data-gitpr-note]", "");
     base.innerHTML = r.data.bases.map((b) => `<option value="${esc(b)}"${b === r.data.base ? " selected" : ""}>${esc(b)}</option>`).join("");
+    formKey = r.data.urlKey;
+    say("[data-gitpr-where]", r.data.url ? `The branch is on ${r.data.url}` : "");
     form.hidden = false;
     q<HTMLElement>("[data-gitpr-open]").setAttribute("aria-expanded", "true");
     paintOffer();
@@ -216,7 +224,7 @@ export function mountGitPush(root: HTMLElement, host: GitPushHost): { refresh():
     const draft = draftBox.checked;
     setBusy(true);
     say("[data-gitpr-note]", "Creating the pull request on GitHub\u2026", "busy");
-    const r = await call<PrCreated>("pr-create", { laneId: host.laneId, title: title.value, body: body.value, base: base.value, draft });
+    const r = await call<PrCreated>("pr-create", { laneId: host.laneId, title: title.value, body: body.value, base: base.value, draft, urlKey: formKey });
     if (!root.isConnected) return;
     setBusy(false);
     if (!r.ok) { say("[data-gitpr-note]", r.error, "bad"); host.reposition(); return; }

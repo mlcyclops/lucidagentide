@@ -11,7 +11,10 @@
 //   1. an agent is started on branch feat/greet-<size> with one staged change; the card's Changes button, the dialog's
 //      Commit button and every control below are the topmost element at their centers (elementFromPoint) and pressed
 //      with real mouse input; auditBoxes passes on the panel at each step;
-//   2. the commit message is typed and committed; the Push section says the branch is not on origin yet;
+//   2. the commit message is typed and committed; the Push section says the branch is not on origin yet and shows the
+//      push address; 2b. origin's pushurl is set to another bare repository after the panel read it (what an agent can
+//      write): Push is refused naming the new address, the section shows it in the error tone, neither remote gets the
+//      branch; the key is removed and the panel reopened (ADR-0794 amendment);
 //   3. Push: the bare remote has the commit and the branch's upstream is origin/feat/greet-<size>;
 //   4. the GitHub section offers Create PR (gh signed in, no PR): the form opens with focus in the title, base main,
 //      Draft ticked; Draft with AI fills title and description from the scripted model and sends nothing to gh; the
@@ -254,7 +257,30 @@ async function run(page, base, ghState) {
       const before = await text("[data-gitpush-state]");
       assert(before.includes(repo.branch) && /not on origin yet/.test(before), `${label}: the Push section does not say the branch is not on origin: ${before}`);
       assert(!(await shown("[data-gitpush-force]")), `${label}: Force push is offered for a branch with no upstream`);
+      const where = await text("[data-gitpush-where]");
+      assert(/^Pushes to /.test(where) && where.includes("remote.git"), `${label}: the Push section does not show where the push goes: ${where}`);
       await audit(label, "committed");
+
+      // 2b. an agent repoints origin's push address after the panel read it: Push is refused, nothing goes anywhere
+      const elsewhere = join(repo.root, "elsewhere.git");
+      repo.git(repo.root, "init", "-q", "--bare", "-b", "main", elsewhere);
+      repo.git(repo.dir, "config", "remote.origin.pushurl", elsewhere);
+      await press(label, ".gitai [data-gitpush-push]");
+      const moved = await until(async () => { const t = await text("[data-gitpush-note]"); return /address changed/.test(t) ? t : null; }, `${label}: a push to a repointed remote was not refused`, 30_000);
+      assert(moved.includes("elsewhere.git"), `${label}: the refusal does not name the new address: ${moved}`);
+      await until(async () => (await text("[data-gitpush-where]")).includes("elsewhere.git"), `${label}: the section does not show the new address`);
+      const warn = await page.evaluate(() => { const n = document.querySelector(".gitai [data-gitpush-state]"); return { t: (n?.textContent ?? "").trim(), tone: n?.getAttribute("data-tone") ?? "" }; });
+      assert(/address changed/.test(warn.t) && warn.tone === "bad", `${label}: the section does not call out the changed address: ${JSON.stringify(warn)}`);
+      for (const b of [repo.bare, elsewhere]) assert(spawnSync("git", ["rev-parse", "--verify", "-q", `refs/heads/${repo.branch}`], { cwd: b }).status !== 0, `${label}: the refused push reached ${b}`);
+      await audit(label, "address changed");
+      await page.screenshot({ path: `${OUT}/${label}-1b-address-changed.png` });
+      repo.git(repo.dir, "config", "--unset", "remote.origin.pushurl");
+      await page.$eval(".gitai [data-gitai-msg]", (m) => m.focus());
+      await page.keyboard.press("Escape");
+      await until(async () => !(await page.$(".popover .gitai")), `${label}: Escape did not close the panel`, 3000);
+      await press(label, ".dnr-panel [data-dnr-commit]");
+      await until(() => page.$(`.popover .gitai[data-gitai="${laneId}"]`), `${label}: Commit did not reopen the panel`, 5000);
+      await until(async () => (await text("[data-gitpush-where]")).includes("remote.git") && (await shown("[data-gitpush-push]")), `${label}: the section did not return to origin's own address`);
 
       // 3. Push sets the upstream; the remote has the commit
       await press(label, ".gitai [data-gitpush-push]");
