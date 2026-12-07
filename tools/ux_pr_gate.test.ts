@@ -4,9 +4,9 @@
 // P-SETUX.1 (ADR-0617): the UX PR gate decision. Pure inputs only: no git, no network.
 
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { UX_CHECKLIST, checkboxes, evaluateUxGate, isUiPath, naReason, parseAddedLines, uxSection } from "./ux_pr_gate.ts";
+import { UX_CHECKLIST, checkboxes, evaluateUxGate, isUiPath, loadPromptBars, naReason, parseAddedLines, promptBarsLine, uxSection } from "./ux_pr_gate.ts";
 
 const EM = "\u2014";
 const TEMPLATE = readFileSync(join(import.meta.dir, "..", ".github", "pull_request_template.md"), "utf8");
@@ -123,6 +123,50 @@ describe("em dash scan", () => {
     expect(r.mode).toBe("na");
     expect(r.errors).toHaveLength(1);
     expect(r.errors[0]).toStartWith("desktop/renderer/app.ts:11:");
+  });
+});
+
+describe("prompt bars (P-PROMPTBARS.1, invariant #13)", () => {
+  const reg = loadPromptBars();
+  const ids = reg.bars.map((b) => b.id);
+  const ROOT = join(import.meta.dir, "..");
+  const added = (file: string, text: string) => [{ file, line: 7, text }];
+  const gate = (changedFiles: string[], prBody: string, addedLines = [] as { file: string; line: number; text: string }[]) =>
+    evaluateUxGate({ changedFiles, prBody: `UX: N/A (engine only)\n${prBody}`, addedLines, promptBars: reg });
+
+  test("a shared attach file with no Prompt bars line fails and names the file", () => {
+    const r = gate(["harness/knowledge/pdf.ts"], "## Summary\nfix");
+    expect(r.ok).toBe(false);
+    expect(r.promptBars).toEqual(["harness/knowledge/pdf.ts (shared by every prompt bar)"]);
+    expect(r.errors[0]).toContain("no \"Prompt bars:\" line");
+  });
+  test("a fix on one bar's own controls must account for every other bar", () => {
+    const lines = added("desktop/renderer/fleet_grid.ts", "  const plus = $(\"[data-fleet-plus]\", card);");
+    const one = gate(["desktop/renderer/fleet_grid.ts"], "Prompt bars: fleet-lane (fixed)", lines);
+    expect(one.ok).toBe(false);
+    expect(one.errors[0]).toContain(ids.filter((id) => id !== "fleet-lane").join(", "));
+    const each = gate(["desktop/renderer/fleet_grid.ts"], `Prompt bars: ${ids.map((id) => `${id} (covered)`).join("; ")}`, lines);
+    expect(each.ok).toBe(true);
+    expect(gate(["desktop/renderer/fleet_grid.ts"], "- **Prompt bars:** all, each one checked", lines).ok).toBe(true);
+  });
+  test("a bar module change that is not prompt-bar code, or a commented-out line, does not count", () => {
+    expect(gate(["desktop/renderer/app.ts"], "", added("desktop/renderer/app.ts", "  paintRail();")).promptBars).toEqual([]);
+    expect(promptBarsLine("<!-- Prompt bars: all -->\nPrompt bars:")).toBeNull();
+  });
+  test("the registry matches the code: modules and shared files exist, each bar's controls are in its module", () => {
+    for (const f of [...reg.bars.map((b) => b.module), ...reg.shared]) expect(existsSync(join(ROOT, f))).toBe(true);
+    for (const bar of reg.bars) {
+      const src = readFileSync(join(ROOT, bar.module), "utf8");
+      for (const sel of Object.values(bar.ui)) expect(src.includes(sel.replace(/^[#.[]|]$/g, ""))).toBe(true);
+    }
+  });
+  test("every renderer module that builds a file tray, a + menu or a Dictate button is a registered bar (a new bar must be added)", () => {
+    const dir = join(ROOT, "desktop", "renderer");
+    const known = new Set([...reg.bars.map((b) => b.module), ...reg.shared]);
+    const builders = readdirSync(dir).filter((f) => f.endsWith(".ts") && !f.endsWith(".test.ts"))
+      .filter((f) => /\b(createAttachTray|plusMenuItems|toggleDictation)\(/.test(readFileSync(join(dir, f), "utf8")))
+      .map((f) => `desktop/renderer/${f}`);
+    expect(builders.filter((f) => !known.has(f))).toEqual([]);
   });
 });
 

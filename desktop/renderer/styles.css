@@ -3338,6 +3338,18 @@ html[data-pchip-motion="still"] .ta-orbit,html[data-pchip-motion="still"] .ta-sh
   background:linear-gradient(180deg,var(--bg-3),var(--bg-2))}
 .ct-wave canvas{width:132px;height:18px;display:block}
 .ct-wave-time{font-size:10.5px;font-variant-numeric:tabular-nums;color:var(--txt-3);white-space:nowrap}
+/* P-STT.LANE1 (ADR-0754): the Dictate button on the lane bars, the Agent Worlds panel and Ask Lucid wears the
+   composer's recording look, and its waveform chip sits above the bar, left-aligned, while a session runs. */
+.fleet-mic{width:26px;height:26px}
+.fleet-mic:hover{color:var(--accent-2)}
+.al-mic{flex:none;display:inline-flex;align-items:center;justify-content:center;width:38px;height:38px;padding:0;
+  border:1px solid var(--line);border-radius:10px;background:var(--bg-1);color:var(--txt-3);cursor:pointer;
+  transition:border-color var(--t-fast),color var(--t-fast),background var(--t-fast)}
+.al-mic:hover{border-color:var(--line-strong);color:var(--accent-2)}
+.fleet-mic.recording,.al-mic.recording{border-color:var(--red);color:var(--red);background:color-mix(in srgb,var(--red) 16%,var(--bg-2));animation:micpulse 1.2s ease-in-out infinite}
+.fleet-card .ct-wave,.viz-panel .ct-wave,.ald .ct-wave{align-self:flex-start}
+.fleet-card .ct-wave{margin:6px 7px 0}
+.ald .ct-wave{margin:0 12px 8px}
 @keyframes micpulse{0%,100%{box-shadow:0 0 0 0 color-mix(in srgb,var(--red) 45%,transparent)}50%{box-shadow:0 0 0 4px transparent}}
 /* P-VOICE.1: Voice settings-card rows (label + control). */
 .voice-row{display:flex;align-items:center;gap:8px;margin-top:8px}
@@ -9416,6 +9428,7 @@ html[data-pchip-motion="still"] .pchip,html[data-pchip-motion="still"] .pchip .p
 .viz-panel .fleet-jump{right:12px}
 .viz-panel .fleet-queue{padding:5px 8px;border:1px solid var(--line-soft);border-radius:8px}
 .viz-panel .fleet-attach{gap:8px;padding:8px 6px 2px;border-top:0}
+.viz-panel .fleet-files{padding:2px 0;border-top:0}
 .viz-panel .fleet-compose{align-items:flex-end;gap:6px;padding:0;border-top:0;margin:0}
 .viz-panel .fleet-input{min-height:30px;max-height:120px;font-size:12px}
 .viz-panel .fleet-compose .fleet-card-btn{width:28px;height:28px}
@@ -9443,7 +9456,7 @@ html[data-pchip-motion="still"] .pchip,html[data-pchip-motion="still"] .pchip .p
 .viz-panel-tabs{align-self:flex-start}
 .viz-panel-tabs button{display:inline-flex;align-items:center;gap:5px}
 .viz-panel:not(.talk) .viz-talk{display:none}
-.viz-panel.talk .fleet-out-wrap,.viz-panel.talk [data-viz-panel-queue],.viz-panel.talk [data-viz-panel-attach],.viz-panel.talk [data-viz-panel-form]{display:none}
+.viz-panel.talk .fleet-out-wrap,.viz-panel.talk [data-viz-panel-queue],.viz-panel.talk [data-viz-panel-attach],.viz-panel.talk [data-viz-panel-files],.viz-panel.talk [data-viz-panel-wave],.viz-panel.talk [data-viz-panel-form]{display:none}
 .viz-talk{display:flex;flex-direction:column;gap:8px;min-height:0}
 .viz-panel.sized .viz-panel-card>.viz-talk{flex:1 1 0;min-height:0}
 .viz-talk-voice{display:flex;align-items:center;gap:8px;min-width:0}
