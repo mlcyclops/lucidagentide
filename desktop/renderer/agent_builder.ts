@@ -496,8 +496,9 @@ export function wireAbToolbarOverflow(): void {
   const pop = document.getElementById("abMore");
   if (!bar || !btn || !pop) return;
   const buttons = [...bar.querySelectorAll<HTMLButtonElement>(":scope > button:not(#abMoreBtn)")];
-  const close = () => { pop.hidden = true; btn.setAttribute("aria-expanded", "false"); document.removeEventListener("mousedown", outside, true); };
+  const close = () => { pop.hidden = true; btn.setAttribute("aria-expanded", "false"); document.removeEventListener("mousedown", outside, true); document.removeEventListener("keydown", onKey, true); };
   const outside = (e: MouseEvent) => { if (!pop.contains(e.target as Node) && !btn.contains(e.target as Node)) close(); };
+  const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") { e.preventDefault(); close(); btn.focus(); } };
   const split = () => {
     if (!bar.clientWidth) return;
     btn.hidden = false;
@@ -519,8 +520,9 @@ export function wireAbToolbarOverflow(): void {
     pop.style.right = `${Math.max(8, window.innerWidth - r.right)}px`;
     pop.style.top = `${r.bottom + 6}px`;
     setTimeout(() => document.addEventListener("mousedown", outside, true), 0);
+    document.addEventListener("keydown", onKey, true);
+    pop.querySelector<HTMLButtonElement>("button")?.focus();
   });
   pop.addEventListener("click", (e) => { if ((e.target as HTMLElement).closest("button")) close(); });
-  pop.addEventListener("keydown", (e) => { if (e.key === "Escape") { close(); btn.focus(); } });
   new ResizeObserver(split).observe(bar);
 }
