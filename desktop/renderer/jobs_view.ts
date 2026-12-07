@@ -156,12 +156,12 @@ export function jobsSheetHtml(data: JobsData, targets: JobTargetView[], now: num
       <label class="job-f"><span>Name</span><input class="prov-key" name="name" required maxlength="80" placeholder="Nightly ticket triage" /></label>
       <label class="job-f"><span>Agent</span><select class="prov-key" name="target" required>${opts || `<option value="">no agents yet (spawn one in Fleet)</option>`}</select></label>
       <label class="job-f"><span>Prompt</span><textarea class="prov-key" name="prompt" rows="3" required placeholder="What the agent should do when the job fires"></textarea></label>
-      <div class="job-f"><span>When</span>
+      <div class="job-f"><span id="jobWhenLbl">When</span>
         <div class="job-when">
-          <select class="prov-key" name="kind"><option value="daily">Every day at</option><option value="weekly">Weekly at</option><option value="cron">Cron expression</option></select>
-          <input class="prov-key job-time" name="hhmm" type="time" value="02:00" />
+          <select class="prov-key" name="kind" aria-labelledby="jobWhenLbl"><option value="daily">Every day at</option><option value="weekly">Weekly at</option><option value="cron">Cron expression</option></select>
+          <input class="prov-key job-time" name="hhmm" type="time" aria-labelledby="jobWhenLbl" value="02:00" />
           <span class="job-days" data-job-days hidden>${DOW.map((d, i) => `<label><input type="checkbox" name="day" value="${i}"${i >= 1 && i <= 5 ? " checked" : ""} /> ${d}</label>`).join("")}</span>
-          <input class="prov-key job-cron" name="cron" placeholder="0 2 * * 1-5" hidden />
+          <input class="prov-key job-cron" name="cron" aria-labelledby="jobWhenLbl" placeholder="0 2 * * 1-5" hidden />
         </div>
         <div class="job-next" data-job-next></div>
       </div>

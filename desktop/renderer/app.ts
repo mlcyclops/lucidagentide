@@ -587,7 +587,7 @@ function buildShell(): void {
           <div class="att-tray composer-files" id="composerFiles" hidden></div>
           <div class="composer-row">
             <div class="composer">
-              <textarea id="input" rows="1" spellcheck="true" placeholder="Ask the agent…  every tool call is scanned before it runs"></textarea>
+              <textarea id="input" aria-label="Message the agent" rows="1" spellcheck="true" placeholder="Ask the agent…  every tool call is scanned before it runs"></textarea>
             </div>
             <button class="send-btn" id="send" data-tip="Send|Enter" disabled>${icon("send", 18)}</button>
           </div>
@@ -688,7 +688,7 @@ function buildShell(): void {
         <div class="set-head">
           <div class="set-title" data-tip="Knowledge Graph|Your private, encrypted personalization graph - nodes, edges, drill-down.">KG <span class="set-sub" id="kgScopeLbl"></span></div>
           <div class="kg-tools">
-            <input id="kgSearch" class="kg-search" type="search" placeholder="Find a node…" spellcheck="false" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="kgResults" data-tip="Find a node|Type to highlight + center matching nodes and list the best matches. Arrow keys + Enter open one. Esc clears." />
+            <input id="kgSearch" class="kg-search" aria-label="Find a node" type="search" placeholder="Find a node…" spellcheck="false" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="kgResults" data-tip="Find a node|Type to highlight + center matching nodes and list the best matches. Arrow keys + Enter open one. Esc clears." />
             <div class="seg kg-lens" data-kg-lens>
               <button class="on" data-lens="kind">Kind</button><button data-lens="trust">Trust</button>
             </div>
@@ -728,7 +728,7 @@ function buildShell(): void {
         <div class="set-head">
           <div class="set-title" data-tip="Meetings|Notes, decisions and open action items from your Lucid Meeting Hub. Nothing is stored in the IDE: the Hub's encrypted vault stays the single source of truth, and marking an action item done updates the Hub itself.">${icon("calendar", 17)} Meetings <span class="set-sub" id="meetScopeLbl"></span></div>
           <div class="kg-tools">
-            <input id="meetSearch" class="kg-search" type="search" placeholder="Search meetings…" spellcheck="false" autocomplete="off" data-tip="Search|Find a meeting by title, person or content. Needs the Hub vault unlocked." />
+            <input id="meetSearch" class="kg-search" aria-label="Search meetings" type="search" placeholder="Search meetings…" spellcheck="false" autocomplete="off" data-tip="Search|Find a meeting by title, person or content. Needs the Hub vault unlocked." />
             <button class="btn-mini btn-icon" id="meetRefresh" data-tip="Refresh|Re-read the Hub. The panel never polls on a timer.">${icon("refresh", 14)}</button>
             <button class="set-close" id="meetClose" data-tip="Close">${icon("close", 16)}</button>
           </div>
@@ -779,7 +779,7 @@ function buildShell(): void {
             <button type="button" class="prev-tab" data-lane="agent" data-tip="The agent's preview|What the agent is building or reviewing. It updates here without stealing your tab.">Agent <span class="prev-tab-dot" id="prevAgentDot" hidden aria-label="new update"></span></button>
           </div>
           <div class="preview-pathbar">
-            <input id="prevPath" class="prev-pathin" type="text" placeholder="Open a local file… (path or file://)" spellcheck="false" autocomplete="off" />
+            <input id="prevPath" class="prev-pathin" aria-label="Open a local file" type="text" placeholder="Open a local file… (path or file://)" spellcheck="false" autocomplete="off" />
             <button class="btn-mini" id="prevOpen" data-tip="Open|Load the path in the field into this preview tab.">${icon("download", 13)} Open</button>
             <button class="btn-mini prev-reveal" id="prevReveal" hidden data-tip="Show in folder|Open the containing folder in your file manager with this file selected.">${icon("folder", 13)}</button>
             <!-- P-ASKLUCID.9 (ADR-0600): on the Ask Lucid tab only, beside Show in folder. -->
@@ -4915,7 +4915,7 @@ function provCard(p: ProviderAuth): string {
   // OAuth-only providers (e.g. GitHub Copilot) carry no primary key env — omit the key row entirely.
   const keyRow = p.env
     ? `<div class="prov-row">
-        <input type="password" class="prov-key" data-env="${esc(p.env)}" placeholder="${p.keySet ? `saved ••${last4} - type to replace` : `Paste ${esc(p.env)}…`}" />
+        <input type="password" class="prov-key" data-env="${esc(p.env)}" aria-label="${esc(p.env)}" placeholder="${p.keySet ? `saved ••${last4} - type to replace` : `Paste ${esc(p.env)}…`}" />
         <button class="btn-mini ok" data-savekey="${esc(p.env)}">${icon("check", 12)} Save</button>
         ${p.keySet ? `<button class="btn-mini" data-clearkey="${esc(p.env)}">Clear</button>` : ""}
       </div>`
@@ -4932,8 +4932,8 @@ function provCard(p: ProviderAuth): string {
     // ADR-0504: a closed-choice field (Azure's sign-in mode) is a select on the same data-env/data-savekey
     // path; an unset one shows its first option, which is the default the engine applies.
     const control = f.options
-      ? `<select class="prov-key" data-env="${esc(f.env)}">${f.options.map((o) => `<option value="${esc(o.value)}"${o.value === f.value ? " selected" : ""}>${esc(o.label)}</option>`).join("")}</select>`
-      : `<input type="${f.secret ? "password" : "text"}" class="prov-key" data-env="${esc(f.env)}" placeholder="${fill}"${val} />`;
+      ? `<select class="prov-key" data-env="${esc(f.env)}" aria-label="${esc(f.label)}">${f.options.map((o) => `<option value="${esc(o.value)}"${o.value === f.value ? " selected" : ""}>${esc(o.label)}</option>`).join("")}</select>`
+      : `<input type="${f.secret ? "password" : "text"}" class="prov-key" data-env="${esc(f.env)}" aria-label="${esc(f.label)}" placeholder="${fill}"${val} />`;
     return `<div class="prov-row prov-field">
         <label class="prov-field-label" data-tip="${esc(tipEsc(f.env))}">${esc(f.label)}</label>
         ${control}
@@ -4976,8 +4976,8 @@ function accountsBlock(p: ProviderAuth): string {
   }).join("");
   const addRow = p.env
     ? `<div class="acct-add">
-        <input id="acctName-${esc(p.id)}" class="prov-key acct-add-name" placeholder="Name, e.g. Work" autocomplete="off" spellcheck="false" />
-        <input id="acctKey-${esc(p.id)}" class="prov-key" type="password" placeholder="Paste ${esc(p.env)}\u2026" />
+        <input id="acctName-${esc(p.id)}" class="prov-key acct-add-name" aria-label="Account name" placeholder="Name, e.g. Work" autocomplete="off" spellcheck="false" />
+        <input id="acctKey-${esc(p.id)}" class="prov-key" type="password" aria-label="${esc(p.env)}" placeholder="Paste ${esc(p.env)}\u2026" />
         <button class="btn-mini ok" type="button" data-acct-add="${esc(p.id)}">${icon("plus", 12)} Add account</button>
       </div>`
     : "";
@@ -5173,7 +5173,7 @@ function promptForEmailIfMissing(onDone?: () => void): void {
       <h2 class="modal-title" id="emailGateTitle">Set your work email${allowSkip ? " (optional)" : ""}</h2>
       <p class="modal-desc">LucidAgentIDE attributes code activity - how many lines each model wrote, per repository - so it can roll up to your dashboard.${allowSkip ? ` Add your corporate email, or skip and we'll attribute to this workstation (<b>${esc(ws)}</b>) instead.` : " Enter your corporate email to continue."} Stored on this machine only.</p>
       ${managedLine}
-      <div class="modal-field"><input id="emailGateInput" class="prov-key" type="email" inputmode="email" autocomplete="email" spellcheck="false" placeholder="${domains.length ? "you@" + esc(domains[0]!) : "you@company.com"}" /></div>
+      <div class="modal-field"><input id="emailGateInput" class="prov-key" type="email" aria-label="Work email" inputmode="email" autocomplete="email" spellcheck="false" placeholder="${domains.length ? "you@" + esc(domains[0]!) : "you@company.com"}" /></div>
       <div id="emailGateErr" class="modal-err" hidden></div>
       <div class="modal-actions">
         ${allowSkip ? `<button class="btn-mini" id="emailGateSkip" type="button">Skip - use ${esc(ws)}</button>` : ""}
@@ -6211,8 +6211,8 @@ function secProfile(s: { username: string; email?: string; attribution?: import(
     <div class="role-seg-row">${chips}</div>
     ${hero}
     <div class="set-note">${icon("info", 12)} Shapes what you see first; nothing is ever locked away. <button class="btn-link" id="replayTour" type="button">Take the tour</button></div>`;
-  return setCard("profile", "Profile", "", `<div class="prov-grid"><div class="prov-row"><input id="setUsername" class="prov-key" placeholder="Your name" value="${esc(s?.username ?? "")}" /></div>
-    <div class="prov-row"><input id="setEmail" class="prov-key" type="email" inputmode="email" autocomplete="email" placeholder="Corporate email (optional - for code-activity attribution)" value="${esc(s?.email ?? "")}" />
+  return setCard("profile", "Profile", "", `<div class="prov-grid"><div class="prov-row prov-field"><label class="prov-field-label" for="setUsername">Name</label><input id="setUsername" class="prov-key" placeholder="Your name" value="${esc(s?.username ?? "")}" /></div>
+    <div class="prov-row prov-field"><label class="prov-field-label" for="setEmail">Email</label><input id="setEmail" class="prov-key" type="email" inputmode="email" autocomplete="email" placeholder="Corporate email (optional - for code-activity attribution)" value="${esc(s?.email ?? "")}" />
       <button class="btn-mini ok" id="saveUsername">${icon("check", 12)} Save</button></div></div>
     ${managedLine}${idLine}
     ${roleRow}`, true);
@@ -6546,10 +6546,10 @@ function secMcp(servers: import("./bridge.ts").McpServerStatus[]): string {
       <div class="prov-h"><span class="prov-name">${icon("plus", 13)} Add an MCP server</span></div>
       <div class="prov-body">
         <div class="prov-grid">
-        <div class="prov-row"><input id="mcpName" class="prov-key" placeholder="Name (e.g. Linear, internal-tools)" /></div>
-        <div class="prov-row"><input id="mcpUrl" class="prov-key" placeholder="https://mcp.example.com/mcp (or /sse)" />
+        <div class="prov-row prov-field"><label class="prov-field-label" for="mcpName">Name</label><input id="mcpName" class="prov-key" placeholder="Name (e.g. Linear, internal-tools)" /></div>
+        <div class="prov-row"><input id="mcpUrl" class="prov-key" aria-label="Server URL" placeholder="https://mcp.example.com/mcp (or /sse)" />
           <select id="mcpTransport" class="prov-key" aria-label="Transport"><option value="http">HTTP</option><option value="sse">SSE</option></select></div>
-        <div class="prov-row"><input id="mcpToken" class="prov-key" type="password" placeholder="Bearer token (optional)" />
+        <div class="prov-row"><input id="mcpToken" class="prov-key" aria-label="Bearer token" type="password" placeholder="Bearer token (optional)" />
           <button class="btn-mini ok" id="mcpAdd">${icon("check", 12)} Connect</button></div>
         </div>
       </div></div>`;
@@ -6580,13 +6580,13 @@ function secAgents(agents: import("./bridge.ts").RemoteAgentStatus[]): string {
       <div class="prov-h"><span class="prov-name">${icon("plus", 13)} Add a remote agent</span></div>
       <div class="prov-body">
         <div class="prov-grid">
-        <div class="prov-row"><input id="agentName" class="prov-key" placeholder="Name (e.g. Hermes prod)" />
+        <div class="prov-row"><input id="agentName" class="prov-key" aria-label="Agent name" placeholder="Name (e.g. Hermes prod)" />
           <select id="agentKind" class="prov-key" aria-label="Agent kind"><option value="hermes">hermes</option><option value="openclaw">openclaw</option><option value="acp">acp</option></select></div>
-        <div class="prov-row"><input id="agentCommand" class="prov-key" placeholder="Command (e.g. hermes, openclaw, uvx)" /></div>
-        <div class="prov-row"><input id="agentArgs" class="prov-key" placeholder="Args (e.g. acp --url wss://host:18789 --token-file /abs/path)" /></div>
+        <div class="prov-row"><input id="agentCommand" class="prov-key" aria-label="Command" placeholder="Command (e.g. hermes, openclaw, uvx)" /></div>
+        <div class="prov-row"><input id="agentArgs" class="prov-key" aria-label="Args" placeholder="Args (e.g. acp --url wss://host:18789 --token-file /abs/path)" /></div>
         </div>
         <div class="prov-row">
-          <select id="agentPerm" class="prov-key" style="flex:none;width:160px"><option value="deny">permissions: deny</option><option value="allow">permissions: allow</option></select>
+          <select id="agentPerm" class="prov-key" aria-label="Permissions" style="flex:none;width:160px"><option value="deny">permissions: deny</option><option value="allow">permissions: allow</option></select>
           <button class="btn-mini ok" id="agentAdd">${icon("check", 12)} Connect</button></div>
       </div></div>`;
   const note = `<div class="set-note">${icon("shield", 12)} Remote agents (hermes/openclaw) are reached through the <b>Lucid agent-firewall</b>: every prompt is scanned before it leaves and every reply is scanned + returned as <code>UNTRUSTED_CONTENT</code>; the remote's permission asks default to <b>deny</b>. Prefer <code>--token-file</code> (absolute path) so no secret is stored here. See <code>docs/AGENT-FIREWALL.md</code>.</div>`;
@@ -6649,24 +6649,24 @@ function secWhitelist(entries: import("./bridge.ts").WhitelistEntryView[], creds
   const form = `<div class="prov" style="border-style:dashed">
       <div class="prov-h"><span class="prov-name">${icon("plus", 13)} Add to whitelist</span></div>
       <div class="prov-body">
-        <div class="prov-row"><input id="wlPattern" class="prov-key" placeholder="*.example.com  ·  api.example.com  ·  10.0.0.0/8" spellcheck="false" data-tip="Pattern|A domain wildcard (*.com), an exact host (api.example.com), or an IP / CIDR range (10.0.0.0/8)." /></div>
+        <div class="prov-row"><input id="wlPattern" class="prov-key" aria-label="Pattern" placeholder="*.example.com  ·  api.example.com  ·  10.0.0.0/8" spellcheck="false" data-tip="Pattern|A domain wildcard (*.com), an exact host (api.example.com), or an IP / CIDR range (10.0.0.0/8)." /></div>
         <div class="prov-row wl-controls">
-          <select id="wlKind" class="prov-key" data-tip="Kind|A domain pattern, or a single IP / CIDR range."><option value="domain">Domain</option><option value="ip">IP / CIDR</option></select>
-          <select id="wlZone" class="prov-key" data-tip="Network zone|Internal = your intranet; External = the public internet."><option value="external">External</option><option value="internal">Internal</option></select>
-          <select id="wlScope" class="prov-key" data-tip="Trust scope|Always = every session; Project = only this workspace; This loop = only during a /goal run."><option value="always">Always</option><option value="project">Project</option><option value="loop">This loop</option></select>
-          <input id="wlBudget" class="prov-key wl-budget" type="number" min="0" placeholder="calls/loop" data-tip="Call budget|Max calls to this host per loop (enforced by the loop in P-NETWL.3)." />
+          <select id="wlKind" class="prov-key" aria-label="Kind" data-tip="Kind|A domain pattern, or a single IP / CIDR range."><option value="domain">Domain</option><option value="ip">IP / CIDR</option></select>
+          <select id="wlZone" class="prov-key" aria-label="Network zone" data-tip="Network zone|Internal = your intranet; External = the public internet."><option value="external">External</option><option value="internal">Internal</option></select>
+          <select id="wlScope" class="prov-key" aria-label="Trust scope" data-tip="Trust scope|Always = every session; Project = only this workspace; This loop = only during a /goal run."><option value="always">Always</option><option value="project">Project</option><option value="loop">This loop</option></select>
+          <input id="wlBudget" class="prov-key wl-budget" aria-label="Call budget" type="number" min="0" placeholder="calls/loop" data-tip="Call budget|Max calls to this host per loop (enforced by the loop in P-NETWL.3)." />
         </div>
         <details class="wl-auth">
           <summary>Requires an auth token? (optional)</summary>
           <div class="prov-row">
-            <select id="wlAuthKind" class="prov-key" style="flex:none;width:120px"><option value="">No auth</option><option value="jwt">JWT</option><option value="oauth">OAuth</option><option value="saml">SAML</option><option value="pem">PEM</option><option value="apikey">API key</option><option value="basic">User / Pass</option></select>
-            <input id="wlAuthLabel" class="prov-key" placeholder="Label (e.g. prod-gateway)" />
+            <select id="wlAuthKind" class="prov-key" aria-label="Auth kind" style="flex:none;width:120px"><option value="">No auth</option><option value="jwt">JWT</option><option value="oauth">OAuth</option><option value="saml">SAML</option><option value="pem">PEM</option><option value="apikey">API key</option><option value="basic">User / Pass</option></select>
+            <input id="wlAuthLabel" class="prov-key" aria-label="Auth label" placeholder="Label (e.g. prod-gateway)" />
           </div>
           <div class="prov-grid">
-          <div class="prov-row"><input id="wlAuthUser" class="prov-key" placeholder="Username (User/Pass only, optional)" spellcheck="false" /></div>
-          <div class="prov-row"><input id="wlAuthRotate" class="prov-key" type="number" min="0" placeholder="Rotate every N days (optional)" data-tip="Rotation reminder|Flags the key as due N days after it's set. Visibility only - nothing auto-rotates; use the Rotate button to replace it." /></div>
+          <div class="prov-row"><input id="wlAuthUser" class="prov-key" aria-label="Username" placeholder="Username (User/Pass only, optional)" spellcheck="false" /></div>
+          <div class="prov-row"><input id="wlAuthRotate" class="prov-key" aria-label="Rotate every N days" type="number" min="0" placeholder="Rotate every N days (optional)" data-tip="Rotation reminder|Flags the key as due N days after it's set. Visibility only - nothing auto-rotates; use the Rotate button to replace it." /></div>
           <div class="prov-row">
-            <input id="wlAuthSecret" class="prov-key" type="password" placeholder="Paste token / password / API key" />
+            <input id="wlAuthSecret" class="prov-key" aria-label="Token, password or API key" type="password" placeholder="Paste token / password / API key" />
             <button class="btn-mini" id="wlAuthFile" data-tip="Upload file|Pick a token / PEM / API-key / config file. It's read + encrypted in the vault; the secret never enters this window.">${icon("folder", 12)} Upload file</button>
           </div>
           </div>
@@ -7162,11 +7162,11 @@ function secEmbeddings(cfg: import("./bridge.ts").EmbeddingsConfigView | null, a
     <div class="set-note">${icon("search", 12)} Ground the agent on your own notes with SEMANTIC search. Point at a LOCAL Ollama (offline / air-gap: <code>http://localhost:11434/v1</code> · <code>nomic-embed-text</code> · dim 768) or a cloud endpoint (OpenAI <code>text-embedding-3-small</code> · dim 1536). Off = lexical search only. ${pill}</div>
     <label class="set-toggle"><input type="checkbox" id="embEnabled" ${c.enabled ? "checked" : ""}/><span><b>Enable semantic search</b> - embed ingested knowledge for meaning-based retrieval.</span></label>
     <div class="prov-grid">
-    <div class="prov-row"><input class="prov-key" id="embBaseUrl" placeholder="Base URL - e.g. http://localhost:11434/v1" value="${esc(c.baseUrl)}" autocomplete="off" spellcheck="false"/></div>
-    <div class="prov-row"><input class="prov-key" id="embModel" placeholder="Embedding model - e.g. nomic-embed-text" value="${esc(c.model)}"/><input class="prov-key" id="embDim" type="number" min="1" placeholder="dim" aria-label="Dimension" value="${c.dim || ""}" style="width:90px"/></div>
+    <div class="prov-row prov-field"><label class="prov-field-label" for="embBaseUrl">Base URL</label><input class="prov-key" id="embBaseUrl" placeholder="Base URL - e.g. http://localhost:11434/v1" value="${esc(c.baseUrl)}" autocomplete="off" spellcheck="false"/></div>
+    <div class="prov-row prov-field"><label class="prov-field-label" for="embModel">Embedding model</label><input class="prov-key" id="embModel" placeholder="Embedding model - e.g. nomic-embed-text" value="${esc(c.model)}"/><input class="prov-key" id="embDim" type="number" min="1" placeholder="dim" aria-label="Dimension" value="${c.dim || ""}" style="width:90px"/></div>
     </div>
-    <div class="prov-row">
-      <select class="prov-key" id="embAuth" style="max-width:160px">${opt("none", "No auth (local)")}${opt("bearer", "Bearer key")}${opt("apikey", "API-key header")}</select>
+    <div class="prov-row prov-field"><label class="prov-field-label" for="embKey">API key</label>
+      <select class="prov-key" id="embAuth" aria-label="Embedding auth" style="max-width:160px">${opt("none", "No auth (local)")}${opt("bearer", "Bearer key")}${opt("apikey", "API-key header")}</select>
       <input class="prov-key" id="embKey" type="password" placeholder="${c.vaultRef ? "Key saved - blank keeps it" : "API key (stored in the OS vault)"}" autocomplete="off"/>
       <button class="btn-mini" id="embTest">${icon("bolt", 13)} Test</button>
       <button class="btn-mini ok" id="embSave">${icon("check", 13)} Save</button>
@@ -13531,16 +13531,16 @@ function workspaceSection(ws: WorkspaceInfo): string {
       <div class="ws-path">${esc(ws.current)}</div>
     </div>
     <div class="prov-grid" style="--prov-trail:2">
-    <div class="prov-row">
+    <div class="prov-row prov-field"><label class="prov-field-label" for="wsPath">Folder path</label>
       <input class="prov-key" id="wsPath" placeholder="Paste a folder path…" />
       <button class="btn-mini ok" id="wsBrowse">${icon("folder", 13)} Browse</button>
       <button class="btn-mini" id="wsSet">Open</button>
     </div>
-    <div class="prov-row">
+    <div class="prov-row prov-field"><label class="prov-field-label" for="wsCloneUrl">Clone a git repo</label>
       <input class="prov-key" id="wsCloneUrl" placeholder="Clone a git repo - https://github.com/… or gitlab.com/…" />
       <button class="btn-mini ok" id="wsClone">${icon("git", 13)} Clone</button>
     </div>
-    <div class="prov-row">
+    <div class="prov-row prov-field"><label class="prov-field-label" for="wsGitPat">Git access token</label>
       <input class="prov-key" id="wsGitPat" type="password" placeholder="Git access token - for private repo clones" autocomplete="off" spellcheck="false" />
       <button class="btn-mini ok" id="wsGitPatSave">${icon("shield", 13)} Save</button>
       ${gitPatSaved ? `<button class="btn-mini danger" id="wsGitPatClear">Remove</button>` : ""}
@@ -22658,7 +22658,7 @@ function openConfigPopover(anchor: HTMLElement): void {
   const modelSec = showModel ? `<div class="cfg-sec">
       <div class="cfg-lbl">Model <span class="cur">${esc(modelCur)}</span><span class="cfg-loading" id="cfgLoading"${modelsPending ? "" : " hidden"}><span class="cfg-spin"></span>updating…</span></div>
       ${loginRowHtml()}
-      <div class="cfg-search">${icon("search", 15)}<input id="cfgModelSearch" placeholder="${esc(modelPh)}" /></div>
+      <div class="cfg-search">${icon("search", 15)}<input id="cfgModelSearch" aria-label="Search models" placeholder="${esc(modelPh)}" /></div>
       <div class="cfg-list" id="cfgModelList"></div>
       <button class="cfg-provhub" id="cfgAddProv" type="button" data-tip="Connect a provider|Open the Provider Hub - sign in (OAuth) or paste a key. New providers' models show up here." data-tip-side="top">${icon("expand", 13)} Add or manage providers</button></div>` : "";
   const modeSec = `<div class="cfg-sec"><div class="cfg-lbl">Mode</div>
