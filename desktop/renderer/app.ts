@@ -14225,7 +14225,7 @@ function securityHtml(d: SecuritySnapshot | null): string {
   // interpolated is artifact_id, esc()'d - the action cell adds no injection surface.
   const ackSection = (cols: Col[], split: { active: Record<string, unknown>[]; reviewed: Record<string, unknown>[] }, kind: string): string => {
     const ackBtn = (r: Record<string, unknown>) => `<button class="btn-mini dismiss" data-ack="${esc(String(r.artifact_id ?? ""))}" data-tip="Mark reviewed|Removes this row from the active queue and the counters. Nothing is released - the artifact stays isolated in the provenance DB and every audit record is kept.">${icon("check", 12)} Reviewed</button>`;
-    let out = table(cols, split.active, ackBtn);
+    let out = table(cols, split.active, ackBtn, kind === "quarantine" ? "Nothing quarantined" : "No approvals waiting");
     if (split.active.length > 1) out += `<div class="row-actions"><button class="btn-mini" data-ack-all="${kind}">${icon("check", 13)} Mark all ${split.active.length} reviewed</button></div>`;
     if (split.reviewed.length) out += `<details class="sec-reviewed"><summary>${split.reviewed.length} reviewed \u00b7 still isolated \u00b7 audit kept</summary>${table(cols, split.reviewed)}</details>`;
     return out;
