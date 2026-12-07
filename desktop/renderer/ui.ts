@@ -8,7 +8,7 @@ import { $, cssZoom, el } from "./dom.ts";
 import { icon } from "./icons.ts";
 import { esc } from "./format.ts";
 import { placePopover, popoverLayer } from "./popover_place.ts"; // P-VOICE.2 (ADR-0247): flip + height-cap math, testable
-import { parseTip, tipValue } from "./tip_text.ts"; // P-TIP.1 (ADR-0599): the data-tip text format
+import { parseTip, tipName, tipValue } from "./tip_text.ts"; // P-TIP.1 (ADR-0599): the data-tip text format
 import { advance, CLOSE_MS, closeLife, collapsedSlots, expandedSlots, FADE_MS, fraction, overflow, startLife, TICK_MS, ticking, touch, type Life } from "./toast_stack.ts"; // P-TOAST.2: stack layout + life rules
 
 // ───────────────────────── tooltip ─────────────────────────
@@ -108,6 +108,71 @@ export function initTooltips(): void {
   // A click means the user has moved on from reading the hint: a menu or panel is about to open under
   // the pointer, and a tooltip lingering beside (or behind) it reads as a stray card.
   document.addEventListener("pointerdown", hide, true);
+
+  // #773: an icon-only [data-tip] control has no accessible name of its own, so screen readers say
+  // just "button". Mirror the tip title into aria-label. data-tip-named holds the last value we
+  // wrote, so we only ever update names we set; if the app replaced the label, it owns it now.
+  const INTERACTIVE = "button,a[href],input,select,textarea,[role]:not([role=presentation]):not([role=none]),[tabindex]";
+  // Count badges and hidden or aria-hidden text are not the control's name (the Security rail holds
+  // a hidden "0" badge), so only visible own text counts.
+  const SKIP = "[hidden],[aria-hidden=true],.badge";
+  const ownText = (n: Element) => {
+    const w = document.createTreeWalker(n, NodeFilter.SHOW_TEXT);
+    for (let t = w.nextNode(); t; t = w.nextNode()) {
+      if (!(t.nodeValue || "").trim()) continue;
+      const p = t.parentElement;
+      let skip = false;
+      for (let e = p; e && e !== n; e = e.parentElement) if (e.matches(SKIP)) { skip = true; break; }
+      if (!skip) return true;
+    }
+    return false;
+  };
+  const drop = (n: Element) => { n.removeAttribute("aria-label"); n.removeAttribute("data-tip-named"); };
+  const nameIt = (n: Element) => {
+    const raw = n.getAttribute("data-tip");
+    const ours = n.getAttribute("data-tip-named");
+    if (ours !== null) {
+      if (n.getAttribute("aria-label") !== ours) { n.removeAttribute("data-tip-named"); return; }
+      const v = raw ? tipName(raw) : "";
+      if (!v || ownText(n)) { drop(n); return; }
+      n.setAttribute("aria-label", v);
+      n.setAttribute("data-tip-named", v);
+      return;
+    }
+    if (!raw || !n.matches(INTERACTIVE)) return;
+    if (n.hasAttribute("aria-label") || n.hasAttribute("aria-labelledby") || n.hasAttribute("title")) return;
+    if (ownText(n) || n.querySelector("img[alt]:not([alt=''])")) return;
+    const v = tipName(raw);
+    if (!v) return;
+    n.setAttribute("aria-label", v);
+    n.setAttribute("data-tip-named", v);
+  };
+  const nameAll = (root: Element | Document) => {
+    if (root instanceof Element && root.hasAttribute("data-tip")) nameIt(root);
+    root.querySelectorAll("[data-tip]").forEach(nameIt);
+  };
+  nameAll(document);
+  // Coalesce: collect touched nodes, process each once per frame.
+  const roots = new Set<Element>(), targets = new Set<Element>();
+  let raf = 0;
+  const flush = () => {
+    raf = 0;
+    roots.forEach((n) => { if (n.isConnected) nameAll(n); });
+    targets.forEach((n) => { if (n.isConnected) nameIt(n); });
+    roots.clear(); targets.clear();
+  };
+  new MutationObserver((recs) => {
+    for (const r of recs) {
+      const t = r.target as Element;
+      if (r.type === "attributes") targets.add(t);
+      else {
+        r.addedNodes.forEach((n) => { if (n instanceof Element) roots.add(n); });
+        const tipped = t.closest("[data-tip]");
+        if (tipped) targets.add(tipped);
+      }
+    }
+    if (!raf && (roots.size || targets.size)) raf = requestAnimationFrame(flush);
+  }).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["data-tip"] });
 }
 
 // ───────────────────────── rich (hoverable) tooltip ─────────────────────────
