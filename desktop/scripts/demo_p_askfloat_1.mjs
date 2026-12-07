@@ -11,6 +11,7 @@
 //      (the chips grow the quick row after open, so the float must settle again);
 //   3. drag the header (docked-right fallback included): it lays out floating where it was dropped;
 //   4. reload and reopen: the dragged rect is kept.
+//   5. seed a blob saved before `fp` (master): at master's default it is placed like step 1; moved, it is kept.
 //
 // Run: LUCID_DEMO_URL=http://localhost:8016/ [LUCID_DEMO_SHOTS=dir] [LUCID_DEMO_THEME=lucid-light]
 //   node desktop/scripts/demo_p_askfloat_1.mjs   (LUCID_DEMO_CHROME overrides the browser). Exit 1 on any violation.
@@ -136,6 +137,30 @@ export async function verifyOpenDragPersist(page) {
   return { mode: again.mode, out };
 }
 
+/** 5. A blob saved before `fp` existed (master): at master's default spot it is placed afresh; moved by the user it is kept. */
+export async function verifyLegacyBlob(page) {
+  const out = [];
+  const seed = (dx) => page.evaluate((dx) => {
+    const vw = innerWidth, vh = innerHeight, w = Math.min(420, vw), h = Math.min(560, vh);
+    const b = { v: 1, mode: "floating", minimized: false, w: 420, hb: 320, fx: Math.max(0, vw - w - 24) - dx, fy: Math.round(Math.max(0, (vh - h) / 2)), fw: w, fh: h };
+    localStorage.setItem("lucid.asklucid.dock.v1", JSON.stringify(b));
+    return b;
+  }, dx);
+  await seed(0);
+  await page.reload({ waitUntil: "load" });
+  await openAsk(page);
+  await page.waitForSelector(".al-dock .al-chip-rec", { timeout: 8000 }).catch(() => {});
+  const fresh = await probeFloat(page);
+  out.push(...fresh.out.map((o) => `legacy default blob: ${o}`));
+  const moved = await seed(200);
+  await page.reload({ waitUntil: "load" });
+  await openAsk(page);
+  await pause(600);
+  const kept = await rectOf(page);
+  if (Math.abs(kept.x - moved.fx) > 1 || Math.abs(kept.y - moved.fy) > 1) out.push(`legacy moved blob: reopened at ${JSON.stringify(kept)}, saved at ${moved.fx},${moved.fy}`);
+  return { out };
+}
+
 if (process.argv[1]?.endsWith("demo_p_askfloat_1.mjs")) {
   const url = process.env.LUCID_DEMO_URL, shotDir = process.env.LUCID_DEMO_SHOTS, theme = process.env.LUCID_DEMO_THEME;
   if (!url) throw new Error("set LUCID_DEMO_URL (e.g. http://localhost:8016/)");
@@ -153,7 +178,7 @@ if (process.argv[1]?.endsWith("demo_p_askfloat_1.mjs")) {
       if (theme) { await page.evaluate((t) => { document.documentElement.dataset.theme = t; }, theme); await pause(400); }
       if (shotDir) await page.screenshot({ path: `${shotDir}/${theme ?? "default"}-${w}x${h}.png` });
       const more = await verifyOpenDragPersist(page);
-      const all = [...res.out, ...more.out];
+      const all = [...res.out, ...more.out, ...(h >= 600 ? (await verifyLegacyBlob(page)).out : [])];
       console.log(`${w}x${h} mode=${res.mode}/${more.mode} float=${JSON.stringify(res.rect)} rail=${JSON.stringify(res.rail)} ${all.length ? "FAIL" : "ok"}`);
       for (const o of all) console.log(`  - ${o}`);
       failed += all.length;

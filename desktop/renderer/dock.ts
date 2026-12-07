@@ -98,12 +98,15 @@ export function settleRows(r: Rect, rows: { t: number; b: number }[], logBottom:
 }
 
 /** Sanitized state from anything (stored JSON, partial objects); unknown modes fall back to the default. */
-// A blob from before `fp` with any stored float rect is honoured exactly as on master (placed); only a never-placed float gets the default.
+// A blob from before `fp` counts as placed only when its rect is off master's default `clampFloat({}, vp)` by more than a few px
+// (zoom rounding): master persisted that default as soon as Float was clicked, so it says nothing about the user's intent.
 export function normalizeDockState(raw: unknown, vp: Viewport): DockState {
   const s = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
   const mode: DockMode = DOCK_MODES.includes(s.mode as DockMode) ? (s.mode as DockMode) : "right";
   const f = clampFloat({ x: s.fx ?? undefined, y: s.fy ?? undefined, w: s.fw ?? 420, h: s.fh ?? 560 }, vp);
-  const legacy = s.fp === undefined && [s.fx, s.fy, s.fw, s.fh].some((n) => typeof n === "number");
+  const def = clampFloat({}, vp);
+  const legacy = s.fp === undefined && [s.fx, s.fy, s.fw, s.fh].some((n) => typeof n === "number")
+    && Math.max(Math.abs(f.x - def.x), Math.abs(f.y - def.y), Math.abs(f.w - def.w), Math.abs(f.h - def.h)) > 4;
   return { mode, minimized: s.minimized === true, w: clampRight(s.w ?? 420, vp), hb: clampBottom(s.hb ?? 320, vp), fx: f.x, fy: f.y, fw: f.w, fh: f.h, fp: s.fp === true || legacy };
 }
 
