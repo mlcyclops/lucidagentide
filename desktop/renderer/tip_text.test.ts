@@ -29,3 +29,21 @@ describe("tip text", () => {
     expect(parseTip(tipValue("C:\\Users\\me\\repo"))).toEqual({ title: "", desc: "C:\\Users\\me\\repo" });
   });
 });
+
+// #773: icon-only controls take their accessible name from the tip.
+import { tipName } from "./tip_text.ts";
+describe("tipName", () => {
+  test("uses the title when there is one", () => {
+    expect(tipName("Security|Scan findings")).toBe("Security");
+  });
+  test("falls back to the body when there is no title", () => {
+    expect(tipName("  Send  ")).toBe("Send");
+  });
+  test("escaped pipes read as literal pipes", () => {
+    expect(tipName("A \\| B|desc")).toBe("A | B");
+  });
+  test("empty in, empty out", () => {
+    expect(tipName("")).toBe("");
+    expect(tipName("   |  ")).toBe("");
+  });
+});
