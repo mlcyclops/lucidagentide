@@ -2540,7 +2540,6 @@ body.resizing .sidebar,body.resizing .inspector{transition:none}
    .rp-repos (1px border + 9px padding), so its label track is 10px narrower to keep the select edge aligned. */
 .rp-gen>.goal-row>.goal-lbl{flex:0 0 136px}
 .rp-period>.goal-lbl{flex:0 0 126px;margin:0}
-.rp-period>.prov-key{flex:1}
 .rp-past-h{display:flex;align-items:center;gap:7px;font-size:12px;color:var(--txt-2)}
 .rp-past-h .gs-sum{margin-left:auto;font-size:11px;color:var(--txt-4)}
 .rp-list{display:flex;flex-direction:column;gap:4px;overflow:auto;flex:1;min-height:0}
