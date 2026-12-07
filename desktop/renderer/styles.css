@@ -1059,14 +1059,16 @@ button{font-family:inherit}
    .tb-fold-name) may the name end in an ellipsis. The titlebar is a grid item of #app: min-width:0 keeps its
    content from widening the page and pushing the window controls off-screen. */
 .titlebar{min-width:0}
-.titlebar .model-badge{flex:none;min-width:0;white-space:nowrap}
+.titlebar .model-badge{flex:none;min-width:0;white-space:nowrap;padding:4px 10px;font-size:12px}
 .titlebar.tb-fold-name .model-badge{flex:0 .01 auto}
 .titlebar .model-badge>.dot,.titlebar .model-badge>.ic{flex:none}
 .titlebar .model-badge #modelName{min-width:0;overflow:hidden;text-overflow:ellipsis}
 .titlebar .tb-chip.tb-folded{display:none}
 .titlebar.tb-fold-zoom .zoom-wrap{display:none}
 .titlebar.tb-fold-zoom{gap:8px}
-.titlebar .repo-chip .rc-branch{flex:0 .5 auto;min-width:3ch}
+/* #786: the repo name keeps its width; branch/hash and remote shrink away first (1000x weight), name ellipsizes last. */
+.titlebar .repo-chip .rc-name{flex:0 1 auto;min-width:0}
+.titlebar .repo-chip .rc-branch,.titlebar .repo-chip .rc-slug{flex:0 1000 auto;min-width:0}
 /* Persona + Skills pills in the titlebar (moved out of the composer so they never squish). Match the model-badge family. */
 .titlebar .tb-chip{-webkit-app-region:no-drag;display:inline-flex;align-items:center;gap:5px;flex:none;white-space:nowrap;
   background:linear-gradient(180deg,var(--bg-3),var(--bg-2));border:1px solid var(--line);border-radius:999px;
