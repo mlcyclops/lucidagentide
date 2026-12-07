@@ -1,7 +1,7 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-// P-TUI.3 (ADR-0436): the hub CONTROL PLANE - what lets an agent drive `lucid hub` the way the herdr
+// P-TUI.3 (ADR-0436): the hub CONTROL PLANE - what lets an agent drive `lucid cockpit` the way the herdr
 // CLI drives herdr. A loopback HTTP server inside the hub process, found through the same discovery +
 // nonce handshake house pattern as the engine (ADR-0419, desktop/engine_discovery.ts):
 //
@@ -170,7 +170,7 @@ export function startHubControl(opts: {
       const host = req.headers.get("host");
       if ((host !== `127.0.0.1:${server.port}` && host !== `localhost:${server.port}`) || req.headers.has("origin")) return reply(403, { error: "forbidden" });
       const url = new URL(req.url);
-      if (url.pathname === "/health" && req.method === "GET") return reply(200, { ok: true, service: "lucid-hub", nonce });
+      if (url.pathname === "/health" && req.method === "GET") return reply(200, { ok: true, service: "lucid-cockpit", nonce });
       if (url.pathname === "/cmd" && req.method === "POST") return authed(req) ? cmd(req) : reply(403, { error: "forbidden" });
       if (url.pathname === "/attach" && req.method === "GET" && opts.attach) {
         if (!authed(req)) return reply(403, { error: "forbidden" });
@@ -353,7 +353,7 @@ export function createHubExecutor(host: HubHost): (op: HubOp) => Promise<unknown
       case "pane.read": return host.paneText(op.target, op.width, op.lines);
       case "pane.keys": {
         const { leaf } = spaces.pane(op.target);
-        if (leaf.deck !== "agent" || !leaf.lane) throw new HubOpError("not_agent", "send-keys types into an AGENT pane's composer only; the hub keymap is not scriptable");
+        if (leaf.deck !== "agent" || !leaf.lane) throw new HubOpError("not_agent", "send-keys types into an AGENT pane's composer only; the Cockpit keymap is not scriptable");
         let draft = drafts.get(leaf.id) ?? "";
         const sent: string[] = [];
         for (const k of op.keys) {
@@ -391,7 +391,7 @@ export function createHubExecutor(host: HubHost): (op: HubOp) => Promise<unknown
       case "agent.priority": {
         const l = await lane(op.lane);
         const name = String(l.name ?? l.id);
-        return { lane: l.id, name, priority: host.setAgentPriority(name, op.n), note: "display order in the hub's agents panel, not scheduling" };
+        return { lane: l.id, name, priority: host.setAgentPriority(name, op.n), note: "display order in Cockpit's agents panel, not scheduling" };
       }
     }
   }

@@ -1,7 +1,7 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-// P-TUI.3 (ADR-0436): `lucid hub <args>`. Bare `lucid hub` launches the TUI; `--headless` runs the same
+// P-TUI.3 (ADR-0436): `lucid cockpit <args>`. Bare `lucid cockpit` launches the TUI; `--headless` runs the same
 // hub with no terminal (an agent's or CI's hub); `--skill` prints the agent-facing skill doc; `--help`
 // prints the usage; anything else is a control command (hub_tmux_verbs.ts) sent to the RUNNING hub
 // through its discovery file. Contract for scripts: JSON on stdout + exit 0, or JSON
@@ -22,12 +22,11 @@ const fail = (body: Record<string, unknown>): number => {
   return 1;
 };
 
-/** `lucid cockpit --help` (`lucid hub` is its alias, ADR-0750). The last line points at Herd, the optional add-on (ADR-0541). */
+/** `lucid cockpit --help` (ADR-0750). The last line points at Herd, the optional add-on (ADR-0541). */
 export const HUB_HELP =
   "lucid cockpit            Cockpit, the terminal view over the running engine; q quits (an engine it spawned exits too)\n" +
   "lucid cockpit --headless the same Cockpit with no terminal, for agents and CI\n" +
   "lucid cockpit --skill    print the agent guide\n" +
-  "lucid hub ...            the same command (alias, kept for scripts)\n" +
   `${HUB_USAGE}\n` +
   "A Cockpit that outlives its terminal (detach, reattach, named instances) is Herd, an optional free add-on: install it in the IDE (Plugins, Free, Herd), then run `lucid herd`.\n";
 
@@ -42,9 +41,9 @@ export async function runHub(argv: readonly string[], env: Env, repoRoot: string
     return 0;
   }
   if (argv.length === 1 && argv[0] === "--skill") {
-    // Another increment authors skills/lucid-hub/SKILL.md; until it lands this is a one-line pointer.
+    // Another increment authors skills/lucid-cockpit/SKILL.md; until it lands this is a one-line pointer.
     let doc: string;
-    try { doc = readFileSync(join(repoRoot, "skills", "lucid-hub", "SKILL.md"), "utf8"); }
+    try { doc = readFileSync(join(repoRoot, "skills", "lucid-cockpit", "SKILL.md"), "utf8"); }
     catch { doc = "lucid cockpit skill: not installed yet; run `lucid cockpit status` or see docs/TUI.md (control plane) and DECISIONS.md ADR-0436.\n"; }
     process.stdout.write(doc.endsWith("\n") ? doc : `${doc}\n`);
     return 0;

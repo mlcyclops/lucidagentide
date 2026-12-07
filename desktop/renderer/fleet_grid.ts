@@ -89,7 +89,7 @@ type FleetFns = Pick<LucidBridge, "fleetStatus" | "fleetSpawn" | "fleetPrompt" |
 type FleetResources = FleetStatusView["resources"];
 
 export interface FleetGridDeps extends FleetFns {
-  /** P-TUI.2: open `lucid hub` in a new terminal window (app.ts toasts a refusal). */
+  /** P-TUI.2: open `lucid cockpit` in a new terminal window (app.ts toasts a refusal). */
   hubOpen: () => Promise<unknown>;
   /** The master agent's current model - a new lane's default until a lane model is remembered (P-SCROLL.1). */
   getMasterModel: () => string;

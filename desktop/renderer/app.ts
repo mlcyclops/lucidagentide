@@ -2437,7 +2437,7 @@ function renderStartupFailed(container: HTMLElement, reason?: string): void {
   });
 }
 
-/** P-TUI.2: the Fleet views' Terminal button. The engine opens `lucid hub` in a new terminal attached to this
+/** P-TUI.2: the Fleet views' Terminal button. The engine opens `lucid cockpit` in a new terminal attached to this
  *  app; only a refusal needs words here, with the engine's own reason. */
 async function openTerminalHub(): Promise<void> {
   const r = await bridge.hubOpen().catch(() => null);

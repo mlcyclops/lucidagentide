@@ -1,11 +1,11 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-// Increment P-TUI.3 - the hub CONTROL PLANE (ADR-0436): an agent drives `lucid hub` the way the herdr
+// Increment P-TUI.3 - the hub CONTROL PLANE (ADR-0436): an agent drives `lucid cockpit` the way the herdr
 // CLI drives herdr.
 //
-// Drives the REAL hub (`lucid hub --headless`, the same HubComponent with no terminal) attached to the
-// REAL dev.ts engine, only through the real `lucid hub <cmd>` CLI:
+// Drives the REAL hub (`lucid cockpit --headless`, the same HubComponent with no terminal) attached to the
+// REAL dev.ts engine, only through the real `lucid cockpit <cmd>` CLI:
 //   [1] no hub -> {"error":"no_hub"} exit 1; a stale file and a squatter's file are inert, and the
 //       squatter never receives a token
 //   [2] the headless hub publishes hub-discovery-<pid>.json (0600) and wins the nonce handshake
@@ -32,7 +32,7 @@ function assert(cond: unknown, msg: string): void {
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
-console.log("== #ADR-0436 P-TUI.3: the lucid hub control plane ==\n");
+console.log("== #ADR-0436 P-TUI.3: the lucid cockpit control plane ==\n");
 
 const dataRoot = mkdtempSync(join(tmpdir(), "lucid-tui3-"));
 const home = mkdtempSync(join(tmpdir(), "lucid-tui3-home-"));
@@ -48,9 +48,9 @@ interface HubErr { error?: string; message?: string }
 interface PaneRow { id: string; deck: string }
 interface SpaceRow { id: string; name: string; active: boolean }
 
-/** One real `lucid hub <args>` invocation: exit code + parsed stdout (typed by the caller) / stderr JSON. */
+/** One real `lucid cockpit <args>` invocation: exit code + parsed stdout (typed by the caller) / stderr JSON. */
 async function hub<T = Record<string, never>>(...args: string[]): Promise<{ code: number; out: T; err: HubErr }> {
-  const p = Bun.spawn(["bun", lucid, "hub", ...args], { cwd: repo, env, stdout: "pipe", stderr: "pipe" });
+  const p = Bun.spawn(["bun", lucid, "cockpit", ...args], { cwd: repo, env, stdout: "pipe", stderr: "pipe" });
   const [out, err, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
   const parse = (s: string): unknown => { try { return JSON.parse(s); } catch { return { message: s.trim() }; } };
   // Demo-only unchecked cast: the CLI's JSON shape per command is exactly what each step asserts on.
@@ -62,7 +62,7 @@ const engineProc = Bun.spawn(["bun", join(repo, "desktop", "dev.ts")], {
 });
 let hubProc: Bun.Subprocess | null = null;
 const startHub = async () => {
-  hubProc = Bun.spawn(["bun", lucid, "hub", "--headless"], { cwd: repo, env, stdout: "ignore", stderr: "ignore" });
+  hubProc = Bun.spawn(["bun", lucid, "cockpit", "--headless"], { cwd: repo, env, stdout: "ignore", stderr: "ignore" });
   for (let i = 0; i < 150 && !(await connectHub(dataRoot)); i++) await sleep(200);
 };
 

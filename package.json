@@ -8,13 +8,13 @@
   "type": "module",
   "bin": {
     "lucid": "harness/launcher/lucid_acp.ts",
-    "lucid-hub": "harness/launcher/lucid_hub_bin.ts"
+    "lucid-cockpit": "harness/launcher/lucid_cockpit_bin.ts"
   },
   "engines": {
     "bun": ">=1.3.0"
   },
   "scripts": {
-    "hub": "bun harness/launcher/lucid_acp.ts hub",
+    "cockpit": "bun harness/launcher/lucid_acp.ts cockpit",
     "typecheck": "tsc --noEmit && tsc --noEmit -p desktop/tsconfig.json && tsc --noEmit -p desktop/tsconfig.server.json",
     "typecheck:desktop": "tsc --noEmit -p desktop/tsconfig.json",
     "typecheck:desktop-server": "tsc --noEmit -p desktop/tsconfig.server.json",

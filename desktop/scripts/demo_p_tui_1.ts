@@ -1,7 +1,7 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-// Increment P-TUI.1 (part) - `lucid hub`, the pane-multiplexer terminal hub (ADR-0420).
+// Increment P-TUI.1 (part) - `lucid cockpit`, the pane-multiplexer terminal hub (ADR-0420).
 //
 // Proves the hub against the REAL engine, headless (the component renders rows; no tty needed):
 //   [1] findEngine attaches through the P-TUI.0 discovery seam (ADR-0419), never a guessed port
@@ -22,7 +22,7 @@ function assert(cond: unknown, msg: string): void {
   console.log("  \u2713 " + msg);
 }
 
-console.log("== #ADR-0420 P-TUI.1 (part): the lucid hub pane multiplexer ==\n");
+console.log("== #ADR-0420 P-TUI.1 (part): the lucid cockpit pane multiplexer ==\n");
 
 const dataRoot = mkdtempSync(join(tmpdir(), "lucid-tui1-"));
 const home = mkdtempSync(join(tmpdir(), "lucid-tui1-home-"));

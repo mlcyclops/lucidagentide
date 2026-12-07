@@ -29396,7 +29396,7 @@ Tests: `kgw_tour_model.test.ts` 20 pass.
 
 **Consequences.** Default output is unchanged except when an edge or pill overhangs the node box, which now widens the frame instead of riding in the margin. Relates to ADR-0727.
 
-## ADR-0750: P-COCKPIT.1, the terminal view is named Cockpit; `lucid hub` stays an alias (2026-12-06)
+## ADR-0750: P-COCKPIT.1, the terminal view is named Cockpit and `lucid hub` is retired (2026-12-06)
 
 **Context.** Issue #610 (from the P-HERD review) found that "hub" means four things in LUCID:
 1. "`lucid hub`: the classic terminal multiplexer over the engine (P-TUI)."
@@ -29406,20 +29406,22 @@ Tests: `kgw_tour_model.test.ts` 20 pass.
 
 It also found three ways for a script to drive agents: Herd's command protocol (ADR-0493), the controller API (`/api/controller/*`, ADR-0503) and the planned MCP route (#449, ADR-0425). The issue proposed "terminal view" for meaning 1. PR #770 (ADR-0749, open) implements the issue's proposal with its own choices for meanings 1 and 4.
 
-**Decision (owner, 2026-12-06).** Meaning 1 is named **Cockpit**. The command is `lucid cockpit`. `lucid hub` stays a permanent alias with identical behavior, output and exit codes, so no script, skill or muscle memory breaks. The owner rejected "herd" for it, because it reads too close to the separate tool herdr. Only display strings and docs change: the `lucid-hub` bin, the `hub_*` source files, JSON fields, error codes (`no_hub`, `hub_unreachable`), the `hub-discovery-<pid>.json`, `hub-spaces.json` and `hub-agent-priorities.json` files, the engine route the IDE calls to open the window, and the argv it launches (`<lucid> hub`, which the alias serves) are unchanged.
+**Decision (owner, 2026-12-06).** Meaning 1 is named **Cockpit** and the command is `lucid cockpit`. "Lucid Hub" is the name of a separate LUCID product, so the old name leaves the terminal view entirely; it is not kept as an alias. The owner rejected "herd" for it, because it reads too close to the separate tool herdr.
+- `lucid hub` is no longer a command. It prints one line pointing at `lucid cockpit` and exits 2. It does not fall through to the default gated TUI, which would otherwise start omp with "hub" as a prompt.
+- The `lucid-hub` bin and the Homebrew `lucid-hub` wrapper become `lucid-cockpit`. The `hub` package script becomes `cockpit`. The Windows launcher menu and window title, the IDE's open-in-terminal argv and the agent skill (`.agents/skills/lucid-cockpit`) all use the new name.
+- Every user-facing string in Cockpit, its help, the IDE's Fleet buttons, toasts and docs says Cockpit. Herd's own keys box says "Herd server" where it meant the terminal server.
+- Kept, as internal protocol: the `no_hub`, `hub_unreachable` and `hub_running` error codes, the `x-lucid-hub-token` header, the `hub-discovery-<pid>.json`, `hub-spaces.json`, `hub-agent-priorities.json` and Herd's `hub-keys.json` files, the `hub_*` source file and type names, and the engine route the IDE calls. Renaming the files would need a data migration and renaming the codes would break Herd's shared contract; either is its own increment if wanted.
 
-**Name collision.** Cockpit is also the Linux server admin web console (cockpit-project.org), shipped as the `cockpit` package and the `cockpit.socket` service on Fedora, RHEL and Debian. We accept it: ours is only ever a subcommand of `lucid` and a label inside LUCID, never a standalone binary, package, service or domain name, so the two never meet on a PATH or in a package manager. Docs say "LUCID Cockpit" or `lucid cockpit` where the context is not already LUCID.
+**Name collision.** Cockpit is also the Linux server admin web console (cockpit-project.org), shipped as the `cockpit` package and the `cockpit.socket` service on Fedora, RHEL and Debian. We accept it: ours is a subcommand of `lucid`, a `lucid-cockpit` wrapper and a label inside LUCID, never a bare `cockpit` binary, package, service or domain, so the two never meet on a PATH or in a package manager. Docs say "LUCID Cockpit" or `lucid cockpit` where the context is not already LUCID.
 
-**Proposed, not decided.** The owner has not decided these yet; they are recorded here as the issue proposed them, for the reviewers, and this increment does not implement any of them:
-- (2) Herd's server stays **Herd** (today Herd's own messages call it a hub).
-- (3) **hub** stays the name of the Remote Spokes hub, the one user-facing "hub" (it is in certificates, CLI verbs and docs).
+**Proposed, not decided.** The owner has not decided these; they are recorded as the issue proposed them, and this increment implements none of them:
+- (2) Herd's server stays **Herd**.
+- (3) **hub** stays the name of the Remote Spokes hub (it is in certificates, CLI verbs and docs). Given the Lucid Hub product, this may need its own name too.
 - (4) "Hubs" in the Fleet Orbit and the Other hubs panel become **machines**. PR #770 argues those rows are sessions on one engine (ADR-0410), not machines, and proposes "Main sessions" instead.
 - Scripting contract: the controller API (versioned, OpenAPI, token scoped) becomes the one contract; Herd's verbs and the MCP tools become thin clients of it.
 
-Note for reviewers: the owner comment on #610 records the issue's proposal as accepted, including "terminal view" for meaning 1. This ADR's Cockpit decision is newer and replaces "terminal view" for meaning 1 only; whether that comment also settles (2) to (4) and the contract is the open question.
+The owner comment on #610 records the issue's proposal as accepted, including "terminal view" for meaning 1. Cockpit replaces "terminal view"; whether that comment settles (2) to (4) and the contract is open.
 
-**Migration (this increment).** `lucid cockpit` dispatches to the same `runHub` as `lucid hub`. Renamed: `lucid --help`, `lucid cockpit --help` (with an alias line), the `no_hub` message text, the usage string (Herd strips the new prefix), Cockpit's status line, quit hint and engine-spawned marker, the Windows window title "LUCID Cockpit", the open-window refusal, the Fleet Orbit button "Cockpit" and its tooltip, the fleet grid More menu item and tooltip, the open toasts, docs/TUI.md and the lucid-hub skill (folder name kept, so `lucid cockpit --skill` still finds it). Herd's strings and every Remote Spokes, Meetings Hub, Provider hub and Orbit hub-core string stay.
+**Proof.** `make demo-P-COCKPIT.1`: harness/launcher/cockpit_cli.test.ts (Cockpit help never names the old command; `lucid hub`, with or without arguments, exits 2 with the pointer and prints nothing on stdout; `no_hub` unchanged; `lucid --help` lists cockpit and no hub), the CLI, verbs, control and TUI tests, Herd's CLI test and ADR numbering. `bun desktop/scripts/demo_p_tui_3.ts` drives the real `lucid cockpit` CLI against a real engine.
 
-**Proof.** `make demo-P-COCKPIT.1`: harness/launcher/cockpit_cli.test.ts (both names print the same help and the same `no_hub` refusal; `lucid --help` lists cockpit and the alias), the hub CLI, verbs and TUI tests, Herd's CLI test and ADR numbering.
-
-**Consequences.** New docs and UI say Cockpit; old scripts keep working through the alias forever, and removing the alias would need its own ADR. Meanings 2 to 4 and the contract remain open in #610. Relates to ADR-0420, ADR-0436, ADR-0541 and ADR-0749 (proposed).
+**Consequences.** Scripts, shell aliases and agent prompts that call `lucid hub` or `lucid-hub` break with a clear message and must switch to `lucid cockpit` or `lucid-cockpit`. Homebrew users get the new wrapper on the next cask upgrade. The home copy of the skill (`~/.agents/skills/lucid-hub`) is outside this repo and must be refreshed separately. Relates to ADR-0420, ADR-0436, ADR-0541 and ADR-0749 (proposed).

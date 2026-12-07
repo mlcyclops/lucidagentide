@@ -1,14 +1,14 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-// P-TUI.1 (part) - `lucid hub`: the terminal hub as a PANE MULTIPLEXER (docs/TUI.md, ADR-0420).
+// P-TUI.1 (part) - `lucid cockpit`: the terminal hub as a PANE MULTIPLEXER (docs/TUI.md, ADR-0420).
 //
 // The operator's model is herdr/cmux, not a page switcher: a branded chrome (top bar, deck sidebar
 // with live badges, status bar), panes split out of a binary tree, any capability deck in any pane.
 // Every deck is a thin renderer over the SAME engine /api the desktop renderer calls (capability
 // parity by construction). The engine is found and proven through the P-TUI.0 discovery seam
 // (ADR-0419) - and when none is running the hub SPAWNS its own headless engine and owns its
-// lifetime, so `lucid hub` is one command with no setup. The gate stays in the engine's omp child:
+// lifetime, so `lucid cockpit` is one command with no setup. The gate stays in the engine's omp child:
 // this client scans nothing and releases nothing by itself; the Security deck's a/i call the same
 // audited human-only routes as the GUI panel.
 //
@@ -17,8 +17,8 @@
 // Chat deck, palette and directional focus/resize are the rest of P-TUI.1.
 //
 // P-TUI.3 (ADR-0436): the layout lives in SPACES (hub_spaces.ts: named root layouts, stable pane ids
-// s1:p2), `:` opens a command prompt running the same tmux/hub verbs as `lucid hub <cmd>`, and a
-// loopback control server (hub_control.ts) lets an agent drive this hub. `lucid hub --headless` is
+// s1:p2), `:` opens a command prompt running the same tmux/hub verbs as `lucid cockpit <cmd>`, and a
+// loopback control server (hub_control.ts) lets an agent drive this hub. `lucid cockpit --headless` is
 // this same hub with no terminal attached.
 //
 // P-TUI.5 (ADR-0433): spaces hold TABS (hub_spaces.ts v2), and a persistent left RAIL lists every
@@ -1301,7 +1301,7 @@ export class HubComponent implements Component {
         return;
       }
       if (kind === "command") {
-        // Same parser + executor as `lucid hub <cmd>`: what works typed works scripted. A Herd host
+        // Same parser + executor as `lucid cockpit <cmd>`: what works typed works scripted. A Herd host
         // answers its own verbs first (P-HERD.2); the classic hub passes no `commands`.
         const argv = tokenize(text);
         const r = await (this.#commands?.(argv) ?? this.exec(parseHubCommand(argv)));
@@ -1683,7 +1683,7 @@ export class HubComponent implements Component {
       ["  r", "refresh now (auto-refreshes every 2s)"],
       ["  ?", "this help · any key closes it"],
       ...(this.#detach
-        ? [["  q / Q", "detach: hub, engine and lanes keep running"], ["  lucid herd", "reattaches · `server stop` ends the hub"]] as [string, string][]
+        ? [["  q / Q", "detach: Herd server, engine and lanes keep running"], ["  lucid herd", "reattaches · `server stop` ends the Herd server"]] as [string, string][]
         : [["  q", "quit (an engine Cockpit spawned exits too)"]] as [string, string][]),
     ];
     const boxW = Math.min(64, w - 4);
@@ -2032,7 +2032,7 @@ export async function attachOrSpawnEngine(env: Readonly<Record<string, string | 
   return null;
 }
 
-/** `lucid hub` - attach or spawn, then run the pane multiplexer until quit. Headless = the same hub,
+/** `lucid cockpit` - attach or spawn, then run the pane multiplexer until quit. Headless = the same hub,
  *  control plane and all, with no terminal (an agent's or CI's hub); SIGTERM/SIGINT quit it cleanly. */
 export async function runHubCli(env: Readonly<Record<string, string | undefined>> = process.env, opts: { headless?: boolean } = {}): Promise<number> {
   const attached = await attachOrSpawnEngine(env);

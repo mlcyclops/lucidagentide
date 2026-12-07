@@ -3,9 +3,9 @@
 
 // harness/launcher/cockpit_cli.test.ts
 //
-// P-COCKPIT.1 (ADR-0750): the terminal view is `lucid cockpit`, and `lucid hub` keeps working as an
-// alias. A script written against `lucid hub` must get the same answer, byte for byte, including the
-// wire error code `no_hub`, which the rename does not touch.
+// P-COCKPIT.1 (ADR-0750): the terminal view is `lucid cockpit`, and its old name is retired, not
+// aliased, because Lucid Hub is a separate product. `lucid hub` must refuse and point at the new
+// command, never fall through to the default gated TUI with "hub" as a prompt.
 
 import { afterEach, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -27,30 +27,35 @@ async function run(argv: string[], env: Record<string, string | undefined> = pro
   finally { process.stdout.write = o; process.stderr.write = e; }
 }
 
-test("`lucid cockpit --help` and the `lucid hub --help` alias print the same Cockpit help", async () => {
-  const cockpit = await run(["cockpit", "--help"]);
-  const hub = await run(["hub", "--help"]);
-  expect(cockpit.code).toBe(0);
-  expect(cockpit.out).toBe(HUB_HELP);
-  expect(hub).toEqual(cockpit);
+test("`lucid cockpit --help` prints the Cockpit help, which never names the retired command", async () => {
+  const r = await run(["cockpit", "--help"]);
+  expect(r.code).toBe(0);
+  expect(r.out).toBe(HUB_HELP);
   expect(HUB_HELP).toContain("lucid cockpit --headless");
-  expect(HUB_HELP).toContain("lucid hub ...            the same command (alias");
+  expect(HUB_HELP).not.toMatch(/lucid hub|\bhub\b/i);
 });
 
-test("with nothing running, both names refuse with the unchanged wire code no_hub", async () => {
+test("`lucid hub` refuses with a pointer to `lucid cockpit` and starts nothing", async () => {
+  for (const argv of [["hub"], ["hub", "status"], ["hub", "--help"]]) {
+    const r = await run(argv);
+    expect(r.code).toBe(2);
+    expect(r.out).toBe("");
+    expect(r.err).toContain("`lucid cockpit`");
+  }
+});
+
+test("with nothing running, `lucid cockpit status` refuses with the unchanged protocol code no_hub", async () => {
   const dir = mkdtempSync(join(tmpdir(), "cockpit-"));
   dirs.push(dir);
-  const env = { ...process.env, LUCID_DATA_ROOT: dir };
-  const cockpit = await run(["cockpit", "status"], env);
-  const hub = await run(["hub", "status"], env);
-  expect(cockpit.code).toBe(1);
-  expect(JSON.parse(cockpit.err)).toEqual({ error: "no_hub", message: expect.stringContaining("lucid cockpit --headless") });
-  expect(hub).toEqual(cockpit);
+  const r = await run(["cockpit", "status"], { ...process.env, LUCID_DATA_ROOT: dir });
+  expect(r.code).toBe(1);
+  expect(JSON.parse(r.err)).toEqual({ error: "no_hub", message: expect.stringContaining("lucid cockpit --headless") });
 });
 
-test("`lucid --help` lists cockpit and names hub as its alias", async () => {
+test("`lucid --help` lists cockpit and no hub subcommand", async () => {
   const r = await run(["--help"]);
   expect(r.err).toContain("lucid cockpit [--headless");
-  expect(r.err).toContain("  cockpit         Cockpit, the terminal view");
-  expect(r.err).toContain("`lucid hub` is the same command (alias)");
+  expect(r.err).toMatch(/^  cockpit +Cockpit, the terminal view/m);
+  expect(r.err).not.toMatch(/^  hub /m);
+  expect(r.err).not.toContain("lucid hub");
 });

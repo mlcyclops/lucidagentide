@@ -548,11 +548,17 @@ export async function main(argv: string[], env: Env = process.env, deps?: { tui?
       return await new Promise<number>((res) => proc.on("close", (c) => res(c ?? 1)));
     }
   }
-  if (sub === "cockpit" || sub === "hub") {
+  if (sub === "cockpit") {
     // P-TUI.1/P-TUI.3: bare `lucid cockpit` is the pane-multiplexer TUI; with args it is its control
-    // CLI (ADR-0436). ADR-0750: Cockpit is the name, `lucid hub` stays a permanent alias. Lazy import: pi-tui and the discovery client stay out of every other subcommand.
+    // CLI (ADR-0436). Lazy import: pi-tui and the discovery client stay out of every other subcommand.
     const { runHub } = await import("./hub_cli.ts");
     return runHub(rest, env, repoRoot());
+  }
+  if (sub === "hub") {
+    // ADR-0750: the old name is retired, not aliased (Lucid Hub is a separate product). Refuse with the
+    // new command instead of falling through to the default, which would start omp with "hub" as a prompt.
+    process.stderr.write("lucid: `hub` is not a lucid command. The terminal view is `lucid cockpit`.\n");
+    return 2;
   }
   if (sub === "herd") {
     // ADR-0541: Herd is an optional add-on; core only launches its INSTALLED client, or says how to
@@ -573,8 +579,8 @@ export async function main(argv: string[], env: Env = process.env, deps?: { tui?
         "  acp             Start the gated Lucid ACP agent (omp + the in-process security gate) for an IDE client.\n" +
         "  tui             Start the gated Lucid agent in omp's native terminal UI (explicit alias of the default).\n" +
         "  cockpit         Cockpit, the terminal view: pane multiplexer over the running engine (split/focus/zoom panes; Security, Fleet, Sessions, Audit, Usage decks).\n" +
-        "                  `lucid hub` is the same command (alias). With a command it drives the RUNNING Cockpit (JSON out): status | space … | pane … | agent … | tmux verbs (split-window, send-keys, …). --skill prints the agent guide.\n" +
-        "  herd            Herd, the optional free add-on: a hub server that outlives the terminal (Q detaches, `lucid herd` reattaches). Install it in the IDE: Plugins, Free, Herd.\n" +
+        "                  With a command it drives the RUNNING Cockpit (JSON out): status | space … | pane … | agent … | tmux verbs (split-window, send-keys, …). --skill prints the agent guide.\n" +
+        "  herd            Herd, the optional free add-on: a Cockpit server that outlives the terminal (Q detaches, `lucid herd` reattaches). Install it in the IDE: Plugins, Free, Herd.\n" +
         "  stats           Print session spend + KV-cache + context metrics (--json for editors; --budgets adds rate limits).\n" +
         "  kb              Browse the knowledge graph(s): list | pages | show <id|slug> | search <query> (--json for editors, --kg <id> to target a KG).\n" +
         "  check           Run the fail-closed preflight (gate + scanner) and exit 0 (ready) / 1 (unavailable).\n" +

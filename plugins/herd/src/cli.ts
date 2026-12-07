@@ -12,7 +12,7 @@
 //   anything else   a hub control command (the classic hub's grammar, hub_tmux_verbs.ts) sent to the
 //                   RUNNING server of <name>.
 // `--name <name>` leads (`lucid herd --name work split-window -h`); `server start|stop` also take it
-// after the verb. Contract for scripts, as `lucid hub`: JSON on stdout and exit 0, or JSON
+// after the verb. Contract for scripts, as `lucid cockpit`: JSON on stdout and exit 0, or JSON
 // {"error":code,"message"} on stderr and exit 1. No server running is {"error":"no_hub"}.
 
 import { callHub, type HubDiscovery, type HubReply } from "../../../harness/launcher/hub_control.ts";
@@ -39,7 +39,7 @@ export const HERD_HELP =
   "lucid herd [--name <name>]               attach this terminal (starting the server if none runs); Q detaches\n" +
   "lucid herd server start|stop [--name n]  run the server here, or end it (a spawned engine stops with it)\n" +
   "lucid herd server list                   every running instance\n" +
-  "lucid herd [--name <name>] <command>     drive the running server, as `lucid hub <command>`:\n" +
+  "lucid herd [--name <name>] <command>     drive the running server, as `lucid cockpit <command>`:\n" +
   `  ${HUB_USAGE.replace(/^lucid cockpit /, "")}\n` +
   "lucid herd main prompt <text> [--wait]   prompt Main as typed (refused agent_blocked while it waits on you)\n" +
   "  a parked ask (Main's or a lane's) is answered in the IDE, never in Herd: no key or verb answers it\n" +
@@ -60,7 +60,7 @@ export const HERD_HELP =
   "  list, show, delete, export and import work on the files, server or no server; presets are read-only\n" +
   `lucid herd ${HERD_PANE_USAGE}\n` +
   "lucid herd --default-keys                 print the default hub-keys.json (prefix ctrl+b, then one key)\n" +
-  "Herd is an optional free add-on (Plugins, Free, Herd); the classic `lucid hub` is unchanged.\n";
+  "Herd is an optional free add-on (Plugins, Free, Herd); the classic `lucid cockpit` is unchanged.\n";
 
 const fail = (body: Record<string, unknown>): number => {
   process.stderr.write(JSON.stringify(body) + "\n");

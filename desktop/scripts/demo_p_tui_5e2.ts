@@ -3,10 +3,10 @@
 
 // Increment P-TUI.5 E2 (ADR-0434) - the rail's AGENTS panel + per-lane priority.
 //
-// Part A drives the REAL headless hub (`lucid hub --headless`) on the REAL dev.ts engine (over the
-// house fake ACP agent) through the REAL `lucid hub <cmd>` CLI; part B runs the same HubComponent
+// Part A drives the REAL headless hub (`lucid cockpit --headless`) on the REAL dev.ts engine (over the
+// house fake ACP agent) through the REAL `lucid cockpit <cmd>` CLI; part B runs the same HubComponent
 // in-process (no tty) and feeds it the exact SGR mouse bytes a terminal sends:
-//   [1] two real lanes spawn; `lucid hub agent priority <name> <1-9>` answers with the display-order
+//   [1] two real lanes spawn; `lucid cockpit agent priority <name> <1-9>` answers with the display-order
 //       note and round-trips hub-agent-priorities.json (v1, 0600, keyed by lane NAME); a lane the
 //       engine does not know is not_found; a non-numeric priority is a usage error with no hub call
 //   [2] the rail renders the AGENTS header with the row count and one row per lane - status glyph,
@@ -51,7 +51,7 @@ const env = { ...process.env, LUCID_DATA_ROOT: dataRoot, ...isolatedHome(home), 
 interface HubErr { error?: string; message?: string }
 
 async function hub<T = Record<string, never>>(...args: string[]): Promise<{ code: number; out: T; err: HubErr }> {
-  const p = Bun.spawn(["bun", lucid, "hub", ...args], { cwd: repo, env, stdout: "pipe", stderr: "pipe" });
+  const p = Bun.spawn(["bun", lucid, "cockpit", ...args], { cwd: repo, env, stdout: "pipe", stderr: "pipe" });
   const [out, err, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
   const parse = (s: string): unknown => { try { return JSON.parse(s); } catch { return { message: s.trim() }; } };
   // Demo-only unchecked cast: the CLI's JSON shape per command is exactly what each step asserts on.
@@ -69,7 +69,7 @@ try {
   if (!engine) throw new Error("the demo engine did not come up");
 
   console.log("[1] the CLI verb: priority round-trips the store; refusals are named");
-  hubProc = Bun.spawn(["bun", lucid, "hub", "--headless"], { cwd: repo, env, stdout: "ignore", stderr: "ignore" });
+  hubProc = Bun.spawn(["bun", lucid, "cockpit", "--headless"], { cwd: repo, env, stdout: "ignore", stderr: "ignore" });
   for (let i = 0; i < 150 && !(await connectHub(dataRoot)); i++) await sleep(200);
   const sa = await hub<{ lane: { id: string; name: string } }>("agent", "spawn", "--cwd", repo, "--name", "api");
   const sb = await hub<{ lane: { id: string; name: string } }>("agent", "spawn", "--cwd", repo, "--name", "web");

@@ -37,13 +37,13 @@ cask "lucidagentide" do
   app "LucidAgentIDE.app"
   # The compiled fail-closed launcher ships INSIDE the app bundle: desktop/build/stage-mac-arch.ts
   # writes ../bin-darwin-<arch>/lucid for each arch and the mac extraResources pack that arch's set
-  # into Contents/Resources/repo/bin (#614). Put it on PATH for Homebrew installs, plus a lucid-hub command
-  # wrapper that execs `lucid hub "$@"`, so the terminal hub runs from any terminal
+  # into Contents/Resources/repo/bin (#614). Put it on PATH for Homebrew installs, plus a lucid-cockpit command
+  # wrapper that execs `lucid cockpit "$@"`, so Cockpit runs from any terminal
   # (including inside herdr) without typing the bundle path.
   binary "#{appdir}/LucidAgentIDE.app/Contents/Resources/repo/bin/lucid"
-  command_wrapper "lucid-hub",
+  command_wrapper "lucid-cockpit",
                   executable: "#{appdir}/LucidAgentIDE.app/Contents/Resources/repo/bin/lucid",
-                  args:       ["hub"]
+                  args:       ["cockpit"]
 
   # Homebrew quarantines the downloaded zip and the copied app inherits the flag,
   # which would make Gatekeeper refuse the unsigned build on first launch. Strip it

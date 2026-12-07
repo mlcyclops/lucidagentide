@@ -50,7 +50,7 @@ export function herdDataRoot(env: Env, platform: string = process.platform, home
 /** The client command for the installed package at `dir`, pure. The client gets the IDE's data root
  *  (`root`, so it finds the running engine's discovery), the add-on's data dir (where every Herd file
  *  lives, never the classic hub's), its own package root, this checkout (to spawn an engine when none
- *  runs, as `lucid hub` does), and this checkout's node_modules on NODE_PATH: client.js keeps its npm
+ *  runs, as `lucid cockpit` does), and this checkout's node_modules on NODE_PATH: client.js keeps its npm
  *  packages (pi-tui and its native addon) external and loads the IDE's own copies, the ones the classic
  *  hub runs on. */
 export function herdLaunch(dir: string, argv: readonly string[], env: Env, repo: string, bun: string, root: string): HerdLaunch {

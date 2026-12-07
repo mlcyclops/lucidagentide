@@ -2,12 +2,12 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-// harness/launcher/lucid_hub_bin.ts - the `lucid-hub` bin entry (package.json "bin"), a thin
-// forwarder equivalent to running `lucid hub <argv...>`: the `sub === "hub"` branch in
+// harness/launcher/lucid_cockpit_bin.ts - the `lucid-cockpit` bin entry (package.json "bin"), a thin
+// forwarder equivalent to running `lucid cockpit <argv...>`: the `sub === "cockpit"` branch in
 // lucid_acp.ts (which lazy-imports runHubCli so pi-tui and the discovery client stay out of
-// the OTHER subcommands' startup paths; this bin runs nothing but the hub, so a static import
+// the OTHER subcommands' startup paths; this bin runs nothing but Cockpit, so a static import
 // has no path to keep it out of). runHubCli takes env only today, so bare-launch parity is
-// the contract: argv is not interpreted here, exactly as `lucid hub` ignores its rest in
+// the contract: argv is not interpreted here, exactly as `lucid cockpit` ignores its rest in
 // lucid_acp.ts.
 
 import { runHubCli } from "./hub_tui.ts";

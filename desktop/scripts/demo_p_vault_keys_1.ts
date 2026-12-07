@@ -89,7 +89,7 @@ try {
     for (const f of vaultFiles) if (plaintextIn(join(vault, f)).length) fail(`${f} in the vault dir holds a plaintext secret`);
     ok(`first engine start sealed 4 secret fields into the ${first.status.custody} vault (${vaultFiles.join(", ")}); lucid-gui.json and .bak hold none; keys load unchanged and reach process.env`);
 
-    // 2) another engine (lucid hub, a fleet lane, the dev port) shares the directory
+    // 2) another engine (lucid cockpit, a fleet lane, the dev port) shares the directory
     const second = await engine();
     if (!Bun.deepEquals(second.settings, LEGACY)) fail("a second engine must read the same keys");
     ok("a second engine process reads the same keys from the shared vault: no re-entry");

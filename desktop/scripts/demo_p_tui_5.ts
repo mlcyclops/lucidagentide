@@ -3,8 +3,8 @@
 
 // Increment P-TUI.5 (ADR-0433) - tabs inside spaces, and the spaces RAIL.
 //
-// Part A drives the REAL headless hub (`lucid hub --headless`) on the REAL dev.ts engine through the
-// REAL `lucid hub <cmd>` CLI; part B runs the same HubComponent in-process (no tty) to read the rail
+// Part A drives the REAL headless hub (`lucid cockpit --headless`) on the REAL dev.ts engine through the
+// REAL `lucid cockpit <cmd>` CLI; part B runs the same HubComponent in-process (no tty) to read the rail
 // and feed it the exact SGR mouse bytes a terminal sends:
 //   [1] a P-TUI.3 v1 hub-spaces.json migrates on boot: each space's tree becomes tab t1, pane ids kept
 //   [2] grouped `tab` verbs: create / rename / focus / last-tab refusal
@@ -50,9 +50,9 @@ interface HubErr { error?: string; message?: string }
 interface TabRow { id: string; space: string; name: string; active: boolean; focused: boolean; panes: number; layout: string }
 interface PaneRow { id: string; tab: string }
 
-/** One real `lucid hub <args>` invocation: exit code + parsed stdout (typed by the caller) / stderr JSON. */
+/** One real `lucid cockpit <args>` invocation: exit code + parsed stdout (typed by the caller) / stderr JSON. */
 async function hub<T = Record<string, never>>(...args: string[]): Promise<{ code: number; out: T; err: HubErr }> {
-  const p = Bun.spawn(["bun", lucid, "hub", ...args], { cwd: repo, env, stdout: "pipe", stderr: "pipe" });
+  const p = Bun.spawn(["bun", lucid, "cockpit", ...args], { cwd: repo, env, stdout: "pipe", stderr: "pipe" });
   const [out, err, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
   const parse = (s: string): unknown => { try { return JSON.parse(s); } catch { return { message: s.trim() }; } };
   // Demo-only unchecked cast: the CLI's JSON shape per command is exactly what each step asserts on.
@@ -72,7 +72,7 @@ const engineProc = Bun.spawn(["bun", join(repo, "desktop", "dev.ts")], {
 });
 let hubProc: Bun.Subprocess | null = null;
 const startHub = async () => {
-  hubProc = Bun.spawn(["bun", lucid, "hub", "--headless"], { cwd: repo, env, stdout: "ignore", stderr: "ignore" });
+  hubProc = Bun.spawn(["bun", lucid, "cockpit", "--headless"], { cwd: repo, env, stdout: "ignore", stderr: "ignore" });
   for (let i = 0; i < 150 && !(await connectHub(dataRoot)); i++) await sleep(200);
 };
 const stopHub = async () => {

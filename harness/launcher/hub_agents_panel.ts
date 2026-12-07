@@ -173,7 +173,7 @@ export function agentPrioritiesPath(dir: string): string {
 /** 1-9 or a refusal that names the contract. Display order only - never scheduling. */
 export function normalizePriority(n: number): number {
   if (!Number.isInteger(n) || n < 1 || n > 9) {
-    throw new HubOpError("usage", "priority is an integer 1-9 (display order in the hub's agents panel, not scheduling)");
+    throw new HubOpError("usage", "priority is an integer 1-9 (display order in Cockpit's agents panel, not scheduling)");
   }
   return n;
 }

@@ -7297,7 +7297,7 @@ return Bun.serve({
         const { live } = b.value;
         return json(fleetBoards.update((s) => ({ ok: true, data: pruneBoards(s, live) })));
       }
-      // P-TUI.2: open `lucid hub` in a new terminal window, attached to THIS engine. UI token only (never in
+      // P-TUI.2: open `lucid cockpit` in a new terminal window, attached to THIS engine. UI token only (never in
       // AGENT_ROUTES): one fixed command, no argument from the request, never inside the agent sandbox.
       if (p === "/api/hub/open" && req.method === "POST") return json({ ok: true, data: await openHubWindow(resolvedRepo().root, process.env.LUCID_RESOURCES ?? "") });
       if (p === "/api/fleet/spawn" && req.method === "POST") {
@@ -8059,7 +8059,7 @@ return Bun.serve({
 }
 }
 
-// P-TUI.0 (ADR-0419): publish this launch's coordinates for terminal clients (`lucid hub`, docs/TUI.md).
+// P-TUI.0 (ADR-0419): publish this launch's coordinates for terminal clients (`lucid cockpit`, docs/TUI.md).
 // One 0600 file per bound port under userData (or ~/.omp standalone): port, per-launch nonce, UI token,
 // pid, version, flavor. A client must still win the ADR-0305 health handshake against the file's nonce
 // before trusting anything, so a stale or squatted-over file is inert. Standalone runs (no Electron main)

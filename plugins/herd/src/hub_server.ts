@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 // Herd (ADR-0541; P-HERD.1, ADR-0490 items 1 to 6): the hub SERVER. One process owns what dies with
-// the terminal in the classic `lucid hub`: the Spaces model and its layout file, the engine
+// the terminal in the classic `lucid cockpit`: the Spaces model and its layout file, the engine
 // attachment (and the engine it spawned, ADR-0420), the per-lane /api/fleet/watch streams, the poll,
 // and the control plane. TUI CLIENTS (hub_client.ts) attach over the control server's /attach
 // WebSocket (hub_control.ts `attach`), tmux and Herdr style:

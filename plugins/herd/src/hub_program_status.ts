@@ -4,7 +4,7 @@
 // P-HERD-OSC.1 (ADR-0536, moved into the Herd add-on by ADR-0541) - the Herd client reports the
 // fleet to its terminal with OSC 7501, so a terminal that speaks the Program Status Protocol (Herdr,
 // Ghostty, Rex) shows what LUCID's fleet is doing without scraping the screen. The classic
-// `lucid hub` writes none of this.
+// `lucid cockpit` writes none of this.
 //
 // One ROOT record for the whole fleet plus one CHILD record per lane (id = the lane id cut to the
 // segment grammar, title = the lane name, app=lucid). The LaneStatus vocabulary (fleet_lanes.ts)

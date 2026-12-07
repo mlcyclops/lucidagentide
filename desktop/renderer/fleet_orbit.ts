@@ -39,7 +39,7 @@ import { beatLine, goalButtonHtml, goalButtonTip, goalPanelHtml, goalSnapshot, o
 import { openViz } from "./viz_view.ts"; // P-VIZ.1 (ADR-0622): the header's Visualize swaps to the 3D view
 
 export interface FleetOrbitDeps extends OrbitGoalDeps, OrbitRemoteDeps {
-  /** P-TUI.2: open `lucid hub` in a new terminal window (app.ts toasts a refusal). */
+  /** P-TUI.2: open `lucid cockpit` in a new terminal window (app.ts toasts a refusal). */
   hubOpen: () => Promise<unknown>;
   fleetStatus: LucidBridge["fleetStatus"];
   fleetAnswer: LucidBridge["fleetAnswer"];

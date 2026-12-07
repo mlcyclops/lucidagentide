@@ -3,7 +3,7 @@
 
 // Increment P-TUI.0 - the engine discovery seam (ADR-0419).
 //
-// A terminal client (`lucid hub`, docs/TUI.md) must find a running engine without guessing ports,
+// A terminal client (`lucid cockpit`, docs/TUI.md) must find a running engine without guessing ports,
 // and must never trust a file alone: the ADR-0305 health handshake (nonce echo) decides. This demo
 // drives the REAL engine, not a stand-in - it boots desktop/dev.ts headless with a scratch data
 // root, then proves end to end:
@@ -110,7 +110,7 @@ try {
       .then(async (r) => ({ n, ok: r.ok, body: (await r.json()) as { ok: boolean } }));
   const [a, b] = await Promise.all([info("client A"), info("client B")]);
   assert(a.ok && a.body.ok, "client A (the would-be GUI) reads /api/build-info with the file's token");
-  assert(b.ok && b.body.ok, "client B (the would-be lucid hub) reads it concurrently - same engine, shared state");
+  assert(b.ok && b.body.ok, "client B (the would-be lucid cockpit) reads it concurrently - same engine, shared state");
   const noToken = await fetch(`http://127.0.0.1:${discovery.port}/api/build-info`);
   assert(noToken.status === 403, "without the token the same route stays forbidden (the file is the handshake, not a bypass)");
 

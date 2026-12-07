@@ -6908,6 +6908,6 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped (2026-12-04):** `compact` layout/render option and CLI `--compact` (no 720px minimum frame, 32-unit margin); the frame takes in overhanging edge routes and label pills; lucid-sketch skill documents the flag and the single-column phone spec rule (ADR-0740).
 - **stubbed:** none.
 - **next:** lucid-agents.com learn.html ships its sketches with compact phone drawings (add-on ADR-A185).
-- **shipped (2026-12-06):** P-COCKPIT.1 (ADR-0750, #610): the terminal view is named Cockpit, `lucid cockpit` added with `lucid hub` as a permanent alias; UI strings, help, docs/TUI.md and the lucid-hub skill renamed, wire values unchanged.
+- **shipped (2026-12-06):** P-COCKPIT.1 (ADR-0750, #610): the terminal view is named Cockpit and `lucid hub` is retired (refuses with a pointer; Lucid Hub is a separate product); lucid-cockpit bin, Homebrew wrapper, Windows launcher, UI strings, docs/TUI.md and the lucid-cockpit skill renamed; protocol names unchanged.
 - **stubbed:** none; #610 meanings 2 to 4 and the scripting contract are proposed only, awaiting the owner.
 - **next:** owner decides #610 meanings 2 to 4 and the controller API contract; reconcile with PR #770.

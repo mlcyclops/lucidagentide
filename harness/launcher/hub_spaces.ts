@@ -265,7 +265,7 @@ export class Spaces {
   /** Close a space and every tab and pane in it. The hub always keeps one: closing the last refuses. */
   close(ref?: string): Space {
     const s = this.space(ref);
-    if (this.spaces.length === 1) throw new HubOpError("last_space", "the hub keeps at least one space");
+    if (this.spaces.length === 1) throw new HubOpError("last_space", "Cockpit keeps at least one space");
     const i = this.spaces.indexOf(s);
     this.spaces.splice(i, 1);
     if (this.active === s.id) this.active = this.spaces[Math.min(i, this.spaces.length - 1)]!.id;

@@ -1,7 +1,7 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-// desktop/hub_launch.ts - P-TUI.2: open `lucid hub` (the terminal hub, P-TUI.1) in a NEW terminal window from
+// desktop/hub_launch.ts - P-TUI.2: open `lucid cockpit` (Cockpit, P-TUI.1) in a NEW terminal window from
 // the app, so the Fleet view and the launcher can offer it without the user knowing it is a CLI.
 //
 // The hub attaches to THIS engine through the P-TUI.0 discovery file, so the window it opens is a second
@@ -29,10 +29,10 @@ export function lucidArgv(repo: string, platform: string, bun: string, exists: (
   return exists(exe) ? [exe] : [bun, join(repo, "harness", "launcher", "lucid_acp.ts")];
 }
 
-/** The command that opens a terminal running `<lucid> hub`. Pure. Null when this platform has no known
+/** The command that opens a terminal running `<lucid> cockpit`. Pure. Null when this platform has no known
  *  terminal program. */
 export function hubLaunchPlan(platform: string, lucid: readonly string[], hasLinuxTerminal: boolean): HubLaunchPlan | null {
-  const line = [...lucid.map((a) => `"${a}"`), "hub"].join(" ");
+  const line = [...lucid.map((a) => `"${a}"`), "cockpit"].join(" ");
   if (platform === "win32") {
     // `start` opens a new console; `cmd /s /k "<line>"` strips exactly the outer quotes and keeps the window
     // open if the hub exits with an error, so the user can read it instead of watching a window vanish.

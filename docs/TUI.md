@@ -1,6 +1,6 @@
 # LUCID in the terminal: Cockpit (`lucid cockpit`)
 
-Cockpit is the terminal view over the engine. It was called the hub until ADR-0750; `lucid hub` still runs it and stays a permanent alias, and file names such as `hub-spaces.json`, the `lucid-hub` bin and the `no_hub` error code are unchanged.
+Cockpit is the terminal view over the engine (ADR-0750). Its old name and command are gone, because Lucid Hub is a separate LUCID product. Internal protocol names keep their old spelling: the `no_hub` error code, the `x-lucid-hub-token` header and on-disk files such as `hub-spaces.json`.
 
 Design document. Nothing here is built yet; each increment below ships with its own
 ADR and demo per AGENTS.md. This is the map.
@@ -42,7 +42,7 @@ TUI calls the route.
   it. No new dependency, no second widget toolkit, and the look matches omp's own
   terminal UI that `lucid tui` users already know.
 
-The gap between `lucid tui` and the desktop app is the hub: dashboards, fleet,
+The gap between `lucid tui` and the desktop app is Cockpit: dashboards, fleet,
 sessions, settings, approvals, reports, KB/KG management, and everything else the
 engine serves. `lucid cockpit` closes that gap.
 
@@ -52,7 +52,7 @@ Two modes, decided by whether an engine is already running:
 
 1. **Attach.** The desktop app (or a previous `lucid cockpit`) already runs an engine.
    The engine writes a discovery file at boot (userData dir, mode 0600): port, the
-   `/api/health` nonce, and a hub token. `lucid cockpit` reads it, verifies
+   `/api/health` nonce, and a Cockpit token. `lucid cockpit` reads it, verifies
    `/api/health` answers with the matching nonce, and connects. Two clients on one
    engine is already the daily reality (Electron window + browser build), so shared
    state costs nothing new. The discovery file is a new engine seam and gets its own
@@ -66,13 +66,13 @@ Everything security-relevant is unchanged: loopback bind, Origin/Host checks whe
 they apply, `x-lucid-token` on every request, and the omp child still loads the gate
 in-process (invariant 4). The TUI holds the UI token, never the agent token.
 
-On a Homebrew install, `lucid` and `lucid-hub` are both on PATH (`lucid-hub` execs
-`lucid cockpit`), so the hub starts from any terminal, including inside herdr, with no
+On a Homebrew install, `lucid` and `lucid-cockpit` are both on PATH (`lucid-cockpit` execs
+`lucid cockpit`), so Cockpit starts from any terminal, including inside herdr, with no
 bundle path and no `bun` invocation.
 
 ## Interaction model
 
-- **Panes, not pages.** The hub is a pane multiplexer in the herdr/tmux idiom: split
+- **Panes, not pages.** Cockpit is a pane multiplexer in the herdr/tmux idiom: split
   the terminal into panes, put any capability deck in any pane, move focus between
   them, zoom one, close one. Layout is a binary split tree; `|` splits right, `-`
   splits down, `tab` walks the focus ring, `z` zooms the focused pane, `x` closes
@@ -87,7 +87,7 @@ bundle path and no `bun` invocation.
   subsequence matcher (hub_palette.ts): rank by consecutive-run length, then word-boundary hits,
   then the shorter target; case-insensitive. Arrows or `ctrl+n`/`ctrl+p` move, Enter acts, Esc
   closes, and the palette only opens from hub-owned focus (the same guard as the `:` prompt), so
-  a composer never loses keystrokes to it. The GUI's omp slash commands and hub actions ("spawn
+  a composer never loses keystrokes to it. The GUI's omp slash commands and Cockpit actions ("spawn
   lane", "start goal run", "export brief as POA&M") are a later increment of this same surface.
 - **Approvals interrupt everywhere.** A gate block, a chat permission request, or a
   lane's pending approval raises a modal on whatever deck is open, with the same
@@ -99,18 +99,18 @@ bundle path and no `bun` invocation.
 - **`$EDITOR` replaces Monaco.** Anywhere the GUI opens the embedded editor (design
   doc, agent specs, skill studio drafts), the TUI writes a temp file, opens
   `$EDITOR`, and posts the result back through the same save route.
-- **Spaces, tabs and the control plane (P-TUI.3, ADR-0436; P-TUI.5, ADR-0433).** The hub
+- **Spaces, tabs and the control plane (P-TUI.3, ADR-0436; P-TUI.5, ADR-0433).** Cockpit
   holds named spaces (tmux sessions); each space holds named tabs (tmux windows), and each tab
   has its own split tree. Ids never come back meaning something else: spaces `s1`, tabs
   `s1:t2`, panes `s1:p2` (pane ids are per space, not per tab). `:` opens a command prompt.
-  The same commands drive a running hub from outside: `lucid cockpit split-window -h`,
+  The same commands drive a running Cockpit from outside: `lucid cockpit split-window -h`,
   `lucid cockpit pane read -t s1:p2`, `lucid cockpit new-window -n logs` (a tab),
   `lucid cockpit new-session -s work` (a space), `lucid cockpit agent prompt <lane> <text>`, and the
   rest of the grouped (`status`, `space`, `tab`, `pane`, `agent`) and tmux vocabularies.
   Output is JSON; errors are JSON on stderr with exit 1,
-  and `{"error":"no_hub"}` when nothing is running. The hub publishes `hub-discovery-<pid>.json`
+  and `{"error":"no_hub"}` when nothing is running. Cockpit publishes `hub-discovery-<pid>.json`
   (0600) and a client must win the same nonce handshake as P-TUI.0 before it sends the token.
-  `lucid cockpit --headless` runs the hub with no terminal for agents and CI. Agent commands call
+  `lucid cockpit --headless` runs Cockpit with no terminal for agents and CI. Agent commands call
   a fixed set of engine fleet routes; nothing on the control plane approves, dismisses,
   answers asks, or changes the whitelist, and `send-keys` only types into agent panes.
 - **The rail (P-TUI.5).** A left column lists every space with its tabs indented beneath:
@@ -138,13 +138,13 @@ bundle path and no `bun` invocation.
   then counts - the digits stay. With the rail open the strip is the one deck surface (the deck
   sidebar only renders while the rail is closed), so the decks live in one consistent place.
 
-## Driving the hub from a coding agent
+## Driving Cockpit from a coding agent
 
 `lucid cockpit` also has a JSON control CLI (P-TUI.3): `lucid cockpit status | space | tab |
 pane | agent ...`, plus the tmux verbs (`split-window`, `list-panes`, `send-keys`,
-`new-session`, ...) as top-level aliases, where a tmux session is a hub space and a
-tmux window is a hub tab. The agent skill at
-[`.agents/skills/lucid-hub/SKILL.md`](../.agents/skills/lucid-hub/SKILL.md) teaches any
+`new-session`, ...) as top-level aliases, where a tmux session is a Cockpit space and a
+tmux window is a Cockpit tab. The agent skill at
+[`.agents/skills/lucid-cockpit/SKILL.md`](../.agents/skills/lucid-cockpit/SKILL.md) teaches any
 coding agent to use it the way the herdr skill teaches herdr: verify with `lucid cockpit
 status` first, learn flags from `--help`, pass explicit ids, and leave approvals, the
 engine, and the UI token alone. `lucid cockpit --skill` prints the same file, so an agent
@@ -152,9 +152,9 @@ on any machine with LUCID installed can load it without the repo.
 
 ## Herd, the optional add-on (P-HERD, ADR-0541)
 
-Herd is a free, optional add-on that makes the hub a server that outlives its terminal,
+Herd is a free, optional add-on that makes Cockpit a server that outlives its terminal,
 in the Herdr and tmux idiom. It is not part of the default install: `lucid cockpit` stays the
-classic hub (one process, `q` quits, no server, no OSC 7501). Install Herd in the IDE:
+classic Cockpit (one process, `q` quits, no server, no OSC 7501). Install Herd in the IDE:
 Plugins, Free, Herd, Install (the package is offered inside the app and signed; nothing
 installs it for you). Without it, `lucid herd` prints how to install it and exits 2.
 
@@ -162,7 +162,7 @@ installs it for you). Without it, `lucid herd` prints how to install it and exit
   starting it (detached) when none runs. `Q` (also `q`, `ctrl+c`) detaches: the server,
   the engine it spawned and every lane keep running. `lucid herd` again reattaches to the
   same panes. Any number of terminals can attach; they share one layout, rendered at the
-  smallest attached size. Herd uses the classic hub's keymap, decks and `:` commands.
+  smallest attached size. Herd uses the classic Cockpit's keymap, decks and `:` commands.
 - **Server verbs.** `lucid herd server list`, `lucid herd server start [--name <n>]` (in
   this terminal), `lucid herd server stop [--name <n>]` (an engine the server spawned stops
   with it; one it only attached to is left alone). `lucid herd [--name <n>] <command>` takes
@@ -177,11 +177,11 @@ installs it for you). Without it, `lucid herd` prints how to install it and exit
   read, once, to seed `main` the first time it starts; it is never moved or written.
 - **In the IDE.** The Herd card's Open starts the add-on through the plugin runtime (instance
   `main`, health at `/healthz`) and shows the `lucid herd` command to run in a terminal.
-- **Security.** The same control plane as the hub: the hub token, a loopback Host, no
+- **Security.** The same control plane as Cockpit: Cockpit token, a loopback Host, no
   browser Origin, a timing-safe compare, and the nonce handshake before the token leaves
-  a client. A terminal client holds the hub token only, never the engine's UI token. The
+  a client. A terminal client holds Cockpit token only, never the engine's UI token. The
   Security deck's `a` (release) and `i` (dismiss) are refused in Herd and send nothing:
-  security decisions are made in the IDE (ADR-0563; the classic hub keeps them). A parked
+  security decisions are made in the IDE (ADR-0563; the classic Cockpit keeps them). A parked
   ask (Main's or a lane's) is answered in the IDE, never in Herd: an attached client holds
   the same token any same-user script does, so `y`, `s` and `d` are refused there and send
   nothing; the pane shows the ask's kind and summary and points at the IDE. Engine text
@@ -208,13 +208,13 @@ installs it for you). Without it, `lucid herd` prints how to install it and exit
   takes a new name (`-2`, `-3`) when its name is taken. Over the control plane an agent can
   save and apply, but not export or import (they name files).
 - **The prefix.** `ctrl+b`, then one key, works from a composer too, and a composer never
-  loses a printed key to the hub. Defaults: `c` new tab, `v` split right, `-` split down,
+  loses a printed key to Cockpit. Defaults: `c` new tab, `v` split right, `-` split down,
   `h j k l` focus by geometry, `H J K L` swap, `z` zoom, `x` close, `r` resize mode (`h j k l`
   move the divider one cell, capitals five, `esc` ends), `[` copy mode, `,` name the pane,
   `!` pane to a new tab, `n`/`p` next and previous tab, `1`-`9` a tab, `T`/`X` rename and close
   the tab, `N`/`W`/`D` new, rename and close space, `w` the spaces panel, `g` the palette, `b`
   the rail, `space` the next layout, `a` the next lane waiting on you, `q` detach, `?` the live
-  bindings. Bare keys without the prefix work as in the classic hub.
+  bindings. Bare keys without the prefix work as in the classic Cockpit.
 - **`hub-keys.json`** in the data folder: `{ v: 1, prefix, bindings: { <action>: [<key>, ...] },
   direct: { <action>: [...] }, mouse, notify }`. `direct` keys act without the prefix and need
   `ctrl` or `alt`. Unknown actions and unreadable keys are skipped and named in the status line
@@ -267,7 +267,7 @@ route" means zero engine work.
 | Audit stream | Scrolling audit tail with sink status | `/api/audit` |
 | Memory & context dashboard | Memory deck: gauges, snapshot, subagent runs, timeline | `/api/memory`, `/api/subagents`, `/api/timeline*` |
 | Usage / budget / rate limits | Usage deck; also already partly `lucid stats` | `/api/usage`, `/api/budget`, `/api/ratelimits`, `/api/headroom` |
-| Fleet (orbit + grid) | Fleet deck: lane table (status, cwd, turns, pending approval), attach-to-lane chat, queue reorder, spawn/promote/demote/stop/retry/respawn, hub grouping (ADR-0410) | `/api/fleet/*` |
+| Fleet (orbit + grid) | Fleet deck: lane table (status, cwd, turns, pending approval), attach-to-lane chat, queue reorder, spawn/promote/demote/stop/retry/respawn, Cockpit grouping (ADR-0410) | `/api/fleet/*` |
 | Sessions + recovery | Session deck: list, load, delete, ingest timeline, recovery flow | `/api/sessions*`, `/api/session*`, `/api/recovery/*` |
 | Goal loop | Goal deck: preflight, launch, live run log, cancel, budget kill switch state | `/api/goal*` |
 | Reports / briefs / AAR | Reports deck: list, read (markdown to ANSI), archive/restore/delete, POA&M CSV and STIG .ckl export to a path | `/api/reports`, `/api/report*`, `/api/brief*` |
@@ -327,24 +327,24 @@ Everything else is the same route the GUI calls today.
   same UI-token/agent-token split (P-SANDBOX.15).
 - Secrets: prompted with echo off, sent only to existing vault-backed routes, never
   written to TUI state or logs.
-- The fail-closed demo for the hub is the same as the GUI's: kill the sidecar
+- The fail-closed demo for Cockpit is the same as the GUI's: kill the sidecar
   mid-run, watch the block modal appear, assert nothing released.
 
 ## Increment plan
 
 One per session, each with its own ADR and `make demo-*`:
 
-- **P-TUI.0** Engine discovery seam: the discovery file (port + nonce + hub token,
+- **P-TUI.0** Engine discovery seam: the discovery file (port + nonce + Cockpit token,
   0600), written by `dev.ts`, honored by Electron boot and standalone boot. Demo:
   two clients, one engine, both healthy.
 - **P-TUI.1** `lucid cockpit` shell: pi-tui app, attach/spawn, status line, palette,
   chat deck end to end (stream, cancel, permission modal, model picker).
 - **P-TUI.2** Security deck + global approval modal + audit tail. Includes the
   sidecar-kill demo.
-- **P-TUI.3** Hub control plane: spaces, stable pane ids, the `lucid cockpit <cmd>` CLI with
+- **P-TUI.3** Cockpit control plane: spaces, stable pane ids, the `lucid cockpit <cmd>` CLI with
   tmux verbs, the `:` prompt, and the loopback control server (shipped, ADR-0436). The
   fleet-deck work first planned under this number (table, attach, spawn, pending approvals)
-  shipped with the P-TUI.1 hub; queue reorder and stop are still open.
+  shipped with the P-TUI.1 Cockpit; queue reorder and stop are still open.
 - **P-TUI.4** Sessions, timeline, memory, usage decks.
 - **P-TUI.5** Settings decks (providers, MCP, agents, whitelist, voice, whisper).
 - **P-TUI.6** The deck strip + the fuzzy palette (shipped, ADR-0435; the numbers drifted from
@@ -361,9 +361,9 @@ Ship order is negotiable; the P-TUI.0 seam and the P-TUI.2 fail-closed demo are 
 
 ## Herdr parity roadmap (P-HERD, ADR-0489)
 
-The hub borrows Herdr's idiom on purpose, and ADR-0489 maps what Herdr still has
-that the hub does not. Eight increments, each its own ADR and session, in build
-order: P-HERD.1 the hub as a server that outlives its terminal, with attach,
+Cockpit borrows Herdr's idiom on purpose, and ADR-0489 maps what Herdr still has
+that Cockpit does not. Eight increments, each its own ADR and session, in build
+order: P-HERD.1 Cockpit as a server that outlives its terminal, with attach,
 detach, several clients and named instances (ADR-0490); P-HERD.2 named layouts
 as files with presets and agent slots (ADR-0491); P-HERD.3 the prefix key model,
 three modes, a bindings file, directional focus and resize, copy mode, pane move
@@ -371,9 +371,9 @@ and rename (ADR-0492); P-HERD.4 `agent wait`, `agent prompt --wait`, the
 `agent_blocked` refusal and `agent events` (ADR-0493); P-HERD.5 attention: done
 means not yet seen, `prefix+a` for the next lane waiting on you, notifications
 (ADR-0494); P-HERD.6 Main as a pane beside its spokes and sessions opened into
-panes (ADR-0495); P-HERD.7 machines: several engines in one hub (ADR-0496);
+panes (ADR-0495); P-HERD.7 machines: several engines in one Cockpit (ADR-0496);
 P-HERD.8 the GUI Fleet dock mirroring the same layouts and attention
-(ADR-0497). Vocabulary: a Herdr "session" is a hub INSTANCE (`--name`) here,
+(ADR-0497). Vocabulary: a Herdr "session" is a Cockpit INSTANCE (`--name`) here,
 because a LUCID session is a conversation on disk.
 
 All eight are built in Herd, the optional add-on (`lucid herd`, ADR-0541,
