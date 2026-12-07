@@ -27,4 +27,6 @@ test("cockpitLaunchPlan keeps env-derived paths off the command line on every pl
   }
   expect(cockpitLaunchPlan("linux", ["/a/lucid"], true)!.args).toEqual(["-e", "sh", "-c", '"$LUCID_COCKPIT_ARG0" cockpit']);
   expect(cockpitLaunchPlan("linux", ["/a/lucid"], false)).toBeNull();
+  expect(cockpitLaunchPlan("win32", ["C:\\a\\lucid.exe"], true)!.args.at(-1)).toBe('"\"%LUCID_COCKPIT_ARG0%\" cockpit"');
+  expect(cockpitLaunchPlan("darwin", ["/a/lucid"], true)!.args[1]).toBe('tell application "Terminal" to do script (quoted form of (system attribute "LUCID_COCKPIT_ARG0") & " cockpit")');
 });

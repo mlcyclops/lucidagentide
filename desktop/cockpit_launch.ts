@@ -32,6 +32,8 @@ export interface CockpitLaunchPlan {
  *  the probed repo root), so anything else is refused rather than quoted. Null when refused. */
 export function safeLaunchPath(p: string, exists: (p: string) => boolean): string | null {
   if (!p || (!isAbsolute(p) && !/^[A-Za-z]:\\/.test(p))) return null;
+  // Keep this allow-list tight: on Windows the value is expanded by cmd.exe as %VAR% in parse phase 1, BEFORE quotes
+  // or & | ^ < > ( ) ! % are handled, so widening it (for example for "Program Files (x86)") re-opens injection.
   if (!/^[A-Za-z0-9 _.\/\\:+@-]+$/.test(p)) return null;
   return exists(p) ? p : null;
 }
