@@ -23,6 +23,6 @@ describe("icons", () => {
   });
 
   test("Role KG Packs, Memory and Connect a provider do not share the info glyph", () => {
-    for (const n of ["package", "brain", "link"]) expect(icon(n)).not.toBe(icon("info"));
+    for (const n of ["package", "layers", "plug"]) expect(icon(n)).not.toBe(icon("info"));
   });
 });
