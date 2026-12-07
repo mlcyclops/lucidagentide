@@ -161,14 +161,31 @@ export function parsePsProcesses(jsonText: string): { name: string; memMB: numbe
 /** Parse `ps axo comm,pid,pcpu,rss` (rss in KB). Header line skipped; torn lines contribute nothing. */
 export function parseUnixProcesses(text: string): { name: string; memMB: number; cpuSec: number | null }[] {
   const out: { name: string; memMB: number; cpuSec: number | null }[] = [];
-  for (const ln of text.split("\n").slice(1)) {
-    const m = ln.trim().match(/^(.+?)\s+(\d+)\s+([\d.]+)\s+(\d+)$/);
+  for (const ln of text.split("\n")) {
+    const m = ln.trim().match(/^(\d+)\s+(\S+)\s+(.+)$/);
     if (!m) continue;
-    const memMB = Math.round(Number(m[4]) / 1024);
+    const memMB = Math.round(Number(m[1]) / 1024);
     if (memMB <= 0) continue;
-    out.push({ name: m[1]!.trim(), memMB, cpuSec: null });
+    out.push({ name: unixProcName(m[3]!.trim()), memMB, cpuSec: parseCpuTime(m[2]!) });
   }
   return out;
+}
+
+/** Display name from a full ps command line: the OUTERMOST `Foo.app` bundle (so helpers group under
+ *  their app, spaces allowed), a bracketed kernel thread as-is, else the executable's basename. */
+export function unixProcName(cmd: string): string {
+  const app = cmd.match(/\/([^/]+?)\.app(?:\/|\s|$)/);
+  if (app) return app[1]!;
+  if (cmd.startsWith("[")) return cmd;
+  const exe = cmd.split(/\s+/)[0]!;
+  return exe.slice(exe.lastIndexOf("/") + 1) || exe;
+}
+
+/** ps `time`: [[dd-]hh:]mm:ss[.xx] → whole seconds; anything else → null. */
+export function parseCpuTime(s: string): number | null {
+  const m = s.match(/^(?:(\d+)-)?(?:(\d+):)?(\d+):(\d+(?:\.\d+)?)$/);
+  if (!m) return null;
+  return Math.round(Number(m[1] ?? 0) * 86400 + Number(m[2] ?? 0) * 3600 + Number(m[3]) * 60 + Number(m[4]));
 }
 
 /** Aggregate rows by process name (chrome × 40 is one line), sort by memory desc, keep the top N. */
@@ -197,7 +214,7 @@ export function topProcesses(platform: NodeJS.Platform = process.platform, exec:
         "Get-Process | Sort-Object WorkingSet64 -Descending | Select-Object -First 40 ProcessName,CPU,WorkingSet64 | ConvertTo-Json -Compress"]);
       return aggregateProcs(parsePsProcesses(out), top);
     }
-    const out = exec(["ps", "axo", "comm,pid,pcpu,rss"]);
+    const out = exec(["ps", "-axo", "rss=,time=,command="]);
     return aggregateProcs(parseUnixProcesses(out), top);
   } catch { return []; }
 }
