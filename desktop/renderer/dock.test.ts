@@ -5,7 +5,7 @@
 // (below the title bar, left of the right rail, above the composer), never over them.
 
 import { describe, expect, it } from "bun:test";
-import { DOCK_LIMITS, defaultFloat, placeFloat, type Rect } from "./dock";
+import { DOCK_LIMITS, defaultFloat, placeFloat, settleRows, type Rect } from "./dock";
 
 const inside = (r: Rect, f: Rect): boolean => r.x >= f.x && r.y >= f.y && r.x + r.w <= f.x + f.w && r.y + r.h <= f.y + f.h;
 
@@ -54,5 +54,26 @@ describe("placeFloat", () => {
 
   it("returns null (dock right) when even the extension cannot hold a suggestion row", () => {
     expect(placeFloat({ x: 0, y: 43, w: 834, h: 397 }, 451, { w: 940, h: 600 }, 420)).toBeNull();
+  });
+});
+
+describe("settleRows", () => {
+  const r = { x: 400, y: 100, w: 420, h: 300 };
+  const rows = [{ t: 300, b: 330 }, { t: 340, b: 370 }, { t: 380, b: 410 }];
+
+  it("leaves the rect alone when no row is cut by the log bottom", () => {
+    expect(settleRows(r, rows, 375, 0, 600, 200)).toEqual(r);
+  });
+
+  it("grows to show the cut row whole when it stays above maxBottom", () => {
+    expect(settleRows(r, rows, 355, 4, 600, 200)).toEqual({ ...r, h: 300 + (370 + 4 - 355) });
+  });
+
+  it("shrinks to end just below the last whole row when growing would cross maxBottom, keeping x and y", () => {
+    expect(settleRows(r, rows, 355, 4, 405, 200)).toEqual({ ...r, h: 300 - (355 - 334) });
+  });
+
+  it("never shrinks below minH", () => {
+    expect(settleRows(r, rows, 355, 4, 405, 290).h).toBe(290);
   });
 });

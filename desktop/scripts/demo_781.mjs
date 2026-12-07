@@ -73,8 +73,9 @@ export async function verifyFloat781(page) {
     const sugs = [...ald.querySelectorAll(".al-sug")].map(box).filter(Boolean);
     if (!log || !sugs.length) out.push("welcome suggestions not found");
     else {
-      const cut = sugs.filter((s) => s.t < log.b - 0.5 && s.t < body.b - 0.5 && s.b > body.b + 0.5);
-      if (cut.length) out.push(`${cut.length} suggestion row(s) cut by the body bottom ${body.b}: first ${JSON.stringify(cut[0])}`);
+      const edge = Math.min(log.b, body.b);
+      const cut = sugs.filter((s) => s.t < edge - 0.5 && s.b > edge + 0.5);
+      if (cut.length) out.push(`${cut.length} suggestion row(s) cut by the log's visible bottom ${edge}: first ${JSON.stringify(cut[0])}`);
       if (!sugs.some((s) => s.b <= log.b + 0.5 && s.b <= body.b + 0.5)) out.push(`no whole suggestion row visible (log bottom ${log.b}, first row ${JSON.stringify(sugs[0])})`);
     }
     if (mode !== "floating" && mode !== "right") out.push(`unexpected mode ${mode}`);
