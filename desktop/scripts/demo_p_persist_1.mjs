@@ -171,6 +171,34 @@ async function clickTop(page, sel) {
   await page.mouse.click(p.x, p.y);
 }
 
+/** Toasts sit above every popover and scrim (ADR-0693), so one stacked at the top right can cover a control. Do what a
+ *  user does: wait for it to expire, and after a few seconds dismiss it with its own button (topmost). The pattern of
+ *  demo_p_issue_1.mjs. */
+async function clearToastsOver(page, sel) {
+  for (let i = 0; i < 60; i++) {
+    const under = await page.evaluate((s) => {
+      const b = document.querySelector(s)?.getBoundingClientRect();
+      const hit = b ? document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2) : null;
+      return !!hit?.closest("#toasts");
+    }, sel);
+    if (!under) return;
+    if (i >= 10) {
+      const x = await page.evaluate(() => {
+        for (const btn of document.querySelectorAll('#toasts .toast .h button[aria-label="Dismiss notification"]')) {
+          const r = btn.getBoundingClientRect();
+          const p = { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+          const hit = r.width > 0 ? document.elementFromPoint(p.x, p.y) : null;
+          if (hit && (hit === btn || btn.contains(hit))) return p;
+        }
+        return null;
+      });
+      if (x) await page.mouse.click(x.x, x.y);
+    }
+    await pause(500);
+  }
+  throw new Error(`a toast still covers ${sel} after 30 s`);
+}
+
 async function audit(page, sel, label) {
   const bad = await page.evaluate(auditBoxes, sel, MIN_GAP);
   assert(bad.length === 0, `auditBoxes (${label}):\n  ${bad.join("\n  ")}`);
@@ -206,6 +234,7 @@ async function openReview(page, laneId) {
   await page.waitForSelector(card, { timeout: 60_000 });
   await page.$eval(card, (c) => c.scrollIntoView({ block: "nearest" }));
   await pause(300);
+  await clearToastsOver(page, `${card} [data-fleet-changes]`);
   await clickTop(page, `${card} [data-fleet-changes]`);
   await page.waitForSelector(".dnr-panel .dnr-file", { visible: true, timeout: 20_000 });
   await pause(300);
@@ -323,10 +352,24 @@ async function run(page, restart) {
   await until(() => page2.$eval("#tbAttn", (b) => !b.hidden && b.getBoundingClientRect().width > 0).catch(() => false), "the bell shows after the restart");
   const count = await page2.$eval("#tbAttn .attn-count", (c) => (c.hidden ? 0 : Number(c.textContent)));
   assert(count >= 1, `the bell counts ${count} after the restart`);
-  await clickTop(page2, "#tbAttn");
-  await until(() => page2.evaluate(() => !!document.querySelector(".popover.attn-pop.show")), "the bell's dropdown opens", 3000);
-  await pause(250);
-  await topmost(page2, `.attn-pop [data-attn-lane="${bellId}"]`);
+  const toasts = await page2.$$eval("#toasts .toast", (t) => t.length);
+  log(`${toasts} toast${toasts === 1 ? "" : "s"} up after the restart`);
+  const bellRow = `.attn-pop [data-attn-lane="${bellId}"]`;
+  const popOpen = () => page2.evaluate(() => !!document.querySelector(".popover.attn-pop.show"));
+  for (let attempt = 0; ; attempt++) {
+    await clearToastsOver(page2, "#tbAttn");
+    if (!(await popOpen())) {
+      await clickTop(page2, "#tbAttn");
+      await until(popOpen, "the bell's dropdown opens", 3000);
+      await pause(250);
+    }
+    // A toast over the row expires or is dismissed with its own button; a dismiss click outside the dropdown may
+    // close it, so it is opened again with the bell.
+    await clearToastsOver(page2, bellRow);
+    if (await popOpen()) break;
+    assert(attempt < 3, "the bell's dropdown kept closing while toasts were cleared");
+  }
+  await topmost(page2, bellRow);
   await audit(page2, ".popover.attn-pop", "the bell's dropdown after the restart");
   await page2.keyboard.press("Escape");
   log(`after the engine restart the bell counts ${count} and lists Bell QA`);
