@@ -80,7 +80,6 @@ import type { WaitView } from "../write_claims.ts"; // P-WAIT.1 (types only)
 import { autofitPlan, CARD_DEF_W, CARD_GAP, CARD_MIN_H, CARD_MIN_W, clampSize, defaultCardW, focusPlan, gridFourPlan, heightFromDrag, loadLayout, maxCardW, reconcile, reorder, resizeShape, saveLayout, shareResize, sharesOf, snapSlot, widthFromDrag, type CardRect, type CardSize, type FitPlan, type FitWeight, type LaneLayout } from "./lane_layout.ts";
 // P-TOKENS.1: the lane's context-fill chip escalates on the SAME thresholds as the composer's token button.
 import { fmtTokens, fmtUsd, meterBadge, newMeter, onUsage, type MeterState } from "./token_meter.ts";
-import { openHubFrom } from "./hub_button.ts"; // P-TUI.2
 import { laneChipHostHtml, paintPreviewChip } from "./preview_chip.ts"; // P-PREVIEW.CHIP1: the one preview chip
 import type { ChipState } from "./preview_curtain.ts"; // P-PREVIEW-CURTAIN.1 (ADR-0621)
 import { vizBus } from "./viz_bus.ts"; // P-VIZ.1 (ADR-0622): the lane sink's Visualize tap
@@ -93,8 +92,6 @@ type FleetFns = Pick<LucidBridge, "fleetStatus" | "fleetSpawn" | "fleetPrompt" |
 type FleetResources = FleetStatusView["resources"];
 
 export interface FleetGridDeps extends FleetFns {
-  /** P-TUI.2: open `lucid hub` in a new terminal window (app.ts toasts a refusal). */
-  hubOpen: () => Promise<unknown>;
   /** The master agent's current model - a new lane's default until a lane model is remembered (P-SCROLL.1). */
   getMasterModel: () => string;
   /** The model catalog for the per-lane pickers. */
@@ -291,7 +288,6 @@ function moreMenuItems(): PlusItem[] {
     { id: "byrepo", label: "Group by repo", icon: icon("git", 15), kbd: check(groupByRepo), tip: tipValue("Group by repo", "Section the cards by the codebase each agent works on, in the same colors as the orbit. Your named groups come back when this is off."), run: () => toggleByRepo() },
     { id: "board", label: "New board", icon: icon("plus", 15), tip: tipValue("New board", "A named set of agents with its own layout. Board tabs appear once you have one."), run: () => { void addBoard(); } },
     { id: "home", label: "Open the grid first", icon: icon("star", 15), kbd: check(fleetHome() === "grid"), tip: tipValue("Open the grid first", "Make the grid what the Fleet button opens. The orbit has the same setting."), run: () => setFleetHome("grid") },
-    { id: "hub", label: "Classic hub in a terminal", icon: icon("terminal", 15), tip: tipValue("Classic hub", "Opens the classic hub in a new terminal window: your agents and boards as panes, linked to this app. You can also type lucid hub in any terminal."), run: (a) => { if (a instanceof HTMLButtonElement) void openHubFrom(a, () => deps?.hubOpen()); } },
   ];
 }
 
@@ -354,7 +350,7 @@ export function openFleetGrid(): void {
       <button class="btn-mini fleet-add-btn fleet-next" data-fleet-next hidden data-tip="Next that needs you|Jumps to the next agent waiting for your approval or likely stuck: this board first, then your other boards, then Everything. Press again for the one after."></button>
       <button class="btn-mini fleet-add-btn" data-ask-lucid data-tip="Ask Lucid (Ctrl+Shift+L)|Ask about anything in this panel. He can read what is on your screen and every agent, and he opens on top of this panel.">${icon("spark", 12)} Ask</button>
       <button class="btn-mini fleet-add-btn" data-fleet-add data-tip="New agent|Start a new local agent in this grid. The Orbit map's + Agent does the same thing.">${icon("plus", 12)} Agent</button>
-      <button class="btn-mini fleet-add-btn fleet-more-btn" data-fleet-more type="button" data-tip="More|Orbit view, layouts, boards, group by repo, the default view and the classic hub">More<span class="fleet-more-chev">${icon("chevron", 11)}</span></button>
+      <button class="btn-mini fleet-add-btn fleet-more-btn" data-fleet-more type="button" data-tip="More|Orbit view, Visualize, layouts, boards, group by repo and the default view">More<span class="fleet-more-chev">${icon("chevron", 11)}</span></button>
       <button class="share-dock-btn" data-dock-min aria-label="Minimize to pill" data-tip="Minimize (Esc, agents keep running)">${upArrow(16)}</button>
     </div>
     <div class="fleet-boards" data-fleet-boards role="tablist" aria-label="Boards"></div>
@@ -2875,8 +2871,8 @@ function openGroupMenu(run: LaneRun, anchor: HTMLElement): void {
 function onClick(ev: Event): void {
   const t = ev.target as HTMLElement;
   if (t.closest("[data-dock-min]")) { minimize(); return; }
-  // P-FLEET-BOARDS.1: Next that needs you, and the board tabs. Orbit, layouts, By repo, the default view and the
-  // classic hub live in the More menu (P-FLEET.HEAD1), which handles its own clicks.
+  // P-FLEET-BOARDS.1: Next that needs you, and the board tabs. Orbit, layouts, By repo and the default view
+  // live in the More menu (P-FLEET.HEAD1), which handles its own clicks.
   if (t.closest("[data-fleet-next]")) { jumpNext(); return; }
   if (t.closest("[data-fleet-boards-toggle]")) { toggleBoardsOpen(); return; }
   const boardTab = t.closest<HTMLElement>("[data-board-tab]");
