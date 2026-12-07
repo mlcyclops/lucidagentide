@@ -51,6 +51,7 @@ import { icon, piMark } from "./icons.ts";
 import { aboutHtml, readmeMark } from "./about.ts";
 import { latestNotes, notesSince, type ReleaseNotes } from "./release_notes.ts"; // P-WHATSNEW.1 (ADR-0686)
 import { shouldShowWhatsNew, WHATS_NEW_HINT, whatsNewHtml } from "./whats_new.ts";
+import { firstRunEscAction, onboardingBusy, PROV_LATER_KEY, providerPromptNeeded } from "./first_run.ts"; // #778
 import { createTriviaGame, isTriviaQuestion, triviaExplainHtml, triviaQuestionHtml, triviaVisible, type TriviaGame, type TriviaQuestion } from "./trivia.ts"; // P-TRIV.1 (ADR-0174)
 import { bankForRole } from "./trivia_roles.ts"; // P-TRIV.2 (ADR-0175): role-aware banks
 import { isIntelNewsItem, newsLineHtml } from "./trivia_news.ts"; // P-TRIV.3 (ADR-0176): the executive INTEL WIRE
@@ -5157,6 +5158,18 @@ function emailDomainOk(em: string): boolean {
   const e = em.trim().toLowerCase();
   return domains.some((d) => e.endsWith("@" + d.toLowerCase().replace(/^@/, "")));
 }
+/** #778: Esc on a first-run modal runs its skip choice. Window capture + stopImmediatePropagation, so the same press
+ *  never also reaches the tour's Esc-to-skip. Returns the remover; every close path calls it (no leaked listener). */
+function firstRunEsc(run: () => void): () => void {
+  const onKey = (e: KeyboardEvent) => {
+    if (e.key !== "Escape") return;
+    e.preventDefault(); e.stopImmediatePropagation();
+    off(); run();
+  };
+  const off = () => window.removeEventListener("keydown", onKey, true);
+  window.addEventListener("keydown", onKey, true);
+  return off;
+}
 function promptForEmailIfMissing(onDone?: () => void): void {
   if (state.attribution?.decided || document.getElementById("emailGate")) { onDone?.(); return; }
   const a = state.attribution;
@@ -5183,7 +5196,8 @@ function promptForEmailIfMissing(onDone?: () => void): void {
   document.body.appendChild(ov);
   const input = $("#emailGateInput", ov) as HTMLInputElement;
   const err = $("#emailGateErr", ov) as HTMLElement;
-  const apply = (r: import("./bridge.ts").ProfileSettings | null) => { if (r?.attribution) state.attribution = r.attribution; state.email = r?.email ?? state.email; if (state.settingsOpen) fillSec("profile", secProfile({ username: state.username, email: state.email, attribution: state.attribution ?? undefined })); ov.remove(); };
+  let offEsc = () => {};
+  const apply = (r: import("./bridge.ts").ProfileSettings | null) => { offEsc(); if (r?.attribution) state.attribution = r.attribution; state.email = r?.email ?? state.email; if (state.settingsOpen) fillSec("profile", secProfile({ username: state.username, email: state.email, attribution: state.attribution ?? undefined })); ov.remove(); };
   const save = async () => {
     const em = input.value.trim();
     if (!isValidEmail(em)) { err.textContent = `Enter a valid email address${allowSkip ? ", or Skip to use this workstation" : ""}.`; err.hidden = false; input.focus(); return; }
@@ -5199,6 +5213,7 @@ function promptForEmailIfMissing(onDone?: () => void): void {
   };
   $("#emailGateSave", ov)!.addEventListener("click", () => void save());
   $("#emailGateSkip", ov)?.addEventListener("click", () => void skip());
+  if (firstRunEscAction("email", allowSkip)) offEsc = firstRunEsc(() => void skip()); // managed no-skip: Esc does nothing
   input.addEventListener("input", () => { err.hidden = true; });
   input.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); void save(); } });
   setTimeout(() => input.focus(), 30);
@@ -5226,7 +5241,8 @@ async function promptForProviderIfNeeded(onDone?: () => void): Promise<void> {
   if (document.getElementById("provChoice")) { onDone?.(); return; }
   let auth = state.auth;
   try { const a = await bridge.auth(); if (a) { auth = a; state.auth = a; } } catch { /* offline: still offer */ }
-  if (configuredProviderCount(auth) > 0) { onDone?.(); return; } // already has a provider connected
+  await uiPrefs.ready; // #778: a stored "I'll do it later" survives a reload (engine-kept)
+  if (!providerPromptNeeded({ lockdown: false, configured: configuredProviderCount(auth), later: uiPrefs.getItem(PROV_LATER_KEY) })) { onDone?.(); return; }
   showProviderPrompt(onDone);
 }
 
@@ -5246,10 +5262,16 @@ function showProviderPrompt(onDone?: () => void): void {
       ${docsLinkHtml("connect", "How to connect your AI ↗", "modal-docs", "Step-by-step guide in your browser")}
     </div></div>`);
   document.body.appendChild(ov);
-  $$("[data-prov]", ov).forEach((b) => b.addEventListener("click", () => {
-    const choice = (b as HTMLElement).dataset.prov;
+  const pick = (choice: string | undefined) => {
+    offEsc();
     ov.remove();
-    if (choice === "yes") openProviderHub(onDone); else onDone?.();
+    if (choice === "yes") { openProviderHub(onDone); return; }
+    uiPrefs.setItem(PROV_LATER_KEY, "1"); // #778: "later" is remembered; picker/Settings still connect one
+    onDone?.();
+  };
+  const offEsc = firstRunEsc(() => pick(firstRunEscAction("provider", true) ?? undefined));
+  $$("[data-prov]", ov).forEach((b) => b.addEventListener("click", () => {
+    pick((b as HTMLElement).dataset.prov);
   }));
 }
 
@@ -5375,7 +5397,9 @@ function promptForRole(): Promise<void> {
         <div class="modal-actions"><button class="btn-mini" id="roleGateSkip" type="button">Skip - use Developer</button></div>
       </div></div>`);
     document.body.appendChild(ov);
+    const offEsc = firstRunEsc(() => void finish("developer"));
     const finish = async (role: UserRole) => {
+      offEsc();
       state.userRole = role;
       applyRoleDefault(role);
       syncImmersiveWithRole(role); // P-AVATAR.1: lucid-agent enters the stage right away
@@ -9928,14 +9952,19 @@ async function maybeOnboardPersonal(): Promise<void> {
   await uiPrefs.ready;
   if (uiPrefs.getItem("lucid.personalNudged") === "1") return; // the toast is one-time; the expanded section persists until they configure
   uiPrefs.setItem("lucid.personalNudged", "1");
-  setTimeout(() => showToast({
-    title: "Make LucidAgent yours",
-    desc: "Import your ChatGPT, Claude, or Gemini history to tailor replies. It's encrypted on this device, scanned by the security gate, and you can forget or export anything anytime.",
-    meta: "Private · on-device · opt-in",
-    tone: "info",
-    actions: [{ label: "Set up personalization", kind: "ok", run: () => openSettingsTo("personal") }, { label: "Later" }],
-    timeout: 0,
-  }), 1500);
+  // #778: hold the toast while onboarding owns the screen (same signal as maybeWhatsNew), re-checking every 1500ms.
+  const show = (): void => {
+    if (onboardingBusy({ settled: onboardingSettled, tourActive, overlayOpen: !!document.querySelector(".modal-ov, .coach-card, .goal-scrim, #bootCine") })) { window.setTimeout(show, 1500); return; }
+    showToast({
+      title: "Make LucidAgent yours",
+      desc: "Import your ChatGPT, Claude, or Gemini history to tailor replies. It's encrypted on this device, scanned by the security gate, and you can forget or export anything anytime.",
+      meta: "Private · on-device · opt-in",
+      tone: "info",
+      actions: [{ label: "Set up personalization", kind: "ok", run: () => openSettingsTo("personal") }, { label: "Later" }],
+      timeout: 0,
+    });
+  };
+  window.setTimeout(show, 1500);
 }
 
 // ───────────────────────── Knowledge graph (P9.3) ─────────────────────────
