@@ -21,8 +21,13 @@
 
 import { auditBoxes, MIN_GAP } from "./demo_p_spacing_1.mjs";
 
-const THEMES = ["lucid-dark", "midnight", "slate", "ember", "contrast", "lucid-light", "paper", "evergreen", "liberty", "honor", "gilded",
-  "dawn", "rosewood", "shamrock", "blossom", "harbor", "jubilee", "heritage", "nightshade", "gridiron", "pitch", "podium", "pastel"];
+import { readFileSync } from "node:fs";
+
+// Every theme id in desktop/renderer/theme.ts, read from the source so a theme added later is covered.
+const THEMES = [...readFileSync(new URL("../renderer/theme.ts", import.meta.url), "utf8")
+  .split("export const THEMES")[1].matchAll(/^ {4}id: "([a-z0-9-]+)"/gm)].map((m) => m[1]);
+if (THEMES.length < 2) throw new Error(`demo_p_776: read ${THEMES.length} themes from theme.ts`);
+const SIZES = [[1440, 900], [960, 640], [940, 600]];
 
 /** Runs in the page: size, contrast, fit and hit-test facts for every caption under test. */
 function measure() {
@@ -90,7 +95,7 @@ function measure() {
   return {
     theme: document.documentElement.dataset.theme, vw: innerWidth, vh: innerHeight,
     rail: rail ? { x: Math.round(rail.left), w: Math.round(rail.width), h: Math.round(rail.height) } : null,
-    tiles: tiles.map((t) => ({ add: t.matches(".agr-add"), work: t.matches(".work"), ...caption(t.querySelector(".l"), t) })),
+    tiles: tiles.map((t) => ({ add: t.matches(".agr-add"), work: t.matches(".work"), led: t.querySelector(".agr-led") ? Number(getComputedStyle(t.querySelector(".agr-led")).opacity) : null, ...caption(t.querySelector(".l"), t) })),
     composer: abd.map((n) => caption(n, n.closest(".abd-host")?.querySelector(".abd"))),
   };
 }
@@ -109,6 +114,8 @@ export async function verify776(page, base = null) {
   } finally {
     await page.evaluate((t) => { document.documentElement.dataset.theme = t; }, startTheme);
   }
+  await page.mouse.move(1, 1); // rest: the rail is not hovered
+  await new Promise((r) => setTimeout(r, 250));
   const now = await page.evaluate(measure);
   const audit = await page.evaluate(auditBoxes, ".agr-view", MIN_GAP);
 
@@ -129,6 +136,7 @@ export async function verify776(page, base = null) {
     check(c.nowrap && c.ellipsis, `A5 "${c.text.slice(0, 16)}" is not nowrap + ellipsis (${c.nowrap}/${c.ellipsis})`);
     if (c.chars < c.text.length) check(c.title === c.text, `A3 "${c.text.slice(0, 16)}" is truncated to ${c.chars} chars with no full-name title`);
   }
+  for (const t of now.tiles.filter((x) => !x.work && x.led !== null)) check(t.led === 0, `A6 idle tile "${t.text.slice(0, 16)}" shows its working LED at rest (opacity ${t.led})`);
   for (const t of now.tiles) check(t.hit, `A5 elementFromPoint at the center of tile "${t.text.slice(0, 16)}" does not hit the tile`);
   check(audit.length === 0, `A5 auditBoxes: ${audit.join("; ")}`);
   if (base) {
@@ -157,10 +165,17 @@ if (import.meta.main || (typeof process !== "undefined" && process.argv[1]?.ends
   try {
     const page = (await browser.pages()).find((p) => p.url().startsWith(url));
     if (!page) throw new Error(`No existing QA page at ${url}`);
-    const res = await verify776(page, base);
-    if (process.env.LUCID_776_OUT) fs.writeFileSync(process.env.LUCID_776_OUT, JSON.stringify(res, null, 2));
-    console.log(JSON.stringify({ now: res.now, audit: res.audit }, null, 2));
-    if (res.fails.length) { console.error(`#776 FAILED (${res.fails.length}):\n- ${res.fails.join("\n- ")}`); process.exitCode = 1; }
-    else console.log("#776 passed: Agents rail and composer Agent captions are >= 10px, >= 4.5:1 on 23 themes, one line, and show as much of the name as before.");
+    const all = {}, fails = [];
+    for (const [width, height] of SIZES) {
+      await page.setViewport({ width, height });
+      await new Promise((r) => setTimeout(r, 300));
+      const res = await verify776(page, base?.[`${width}x${height}`] ?? null);
+      all[`${width}x${height}`] = res;
+      fails.push(...res.fails.map((f) => `${width}x${height} ${f}`));
+      console.log(JSON.stringify({ size: `${width}x${height}`, now: res.now, audit: res.audit }, null, 2));
+    }
+    if (process.env.LUCID_776_OUT) fs.writeFileSync(process.env.LUCID_776_OUT, JSON.stringify(all, null, 2));
+    if (fails.length) { console.error(`#776 FAILED (${fails.length}):\n- ${fails.join("\n- ")}`); process.exitCode = 1; }
+    else console.log(`#776 passed: Agents rail and composer Agent captions are >= 10px, >= 4.5:1 on ${THEMES.length} themes at 3 sizes, idle LEDs off at rest, one line, and show as much of the name as before.`);
   } finally { await browser.disconnect(); }
 }
