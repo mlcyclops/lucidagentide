@@ -519,7 +519,7 @@ function buildShell(): void {
         <button class="rail-btn" id="sideToggle" data-tip="Sessions panel|Show / hide" data-tip-side="right">${icon("sidebar", 20)}</button>
         <button class="rail-btn active" data-rail="chat" data-tip="Conversation" data-tip-icon="chat">${icon("chat", 20)}</button>
         <button class="rail-btn" data-rail="security" data-tip="Security|Findings, quarantine & approvals" data-tip-icon="shield">${icon("shield", 20)}<span class="badge" id="railBadge" hidden>0</span></button>
-        <button class="rail-btn" data-rail="memory" data-tip="Memory & context|Context window, prompt-cache savings, semantic memory" data-tip-icon="savings">${icon("savings", 20)}</button>
+        <button class="rail-btn" data-rail="memory" data-tip="Memory & context|Context window, prompt-cache savings, semantic memory" data-tip-icon="layers">${icon("layers", 20)}</button>
         <button class="rail-btn" data-rail="knowledge" data-tip="Knowledge graph|Your private, encrypted personalization graph - nodes, edges, drill-down" data-tip-icon="graph">${icon("graph", 20)}</button>
         <button class="rail-btn" data-rail="meetings" data-tip="Meetings|What was decided, and what you owe - read live from your Lucid Meeting Hub. Nothing is stored here" data-tip-icon="calendar">${icon("calendar", 20)}</button>
         <!-- P-RS-VIEW.1 (ADR-0539): shown once the Remote Spokes plugin is installed; the badge counts parked approvals and open alerts. -->
@@ -633,7 +633,7 @@ function buildShell(): void {
         <div class="resizer resizer-l" data-resize="inspector" data-tip="Drag to resize" data-tip-side="left"></div>
         <div class="insp-tabs">
           <button class="insp-tab sec" data-insp="security">${icon("shield", 15)} Security</button>
-          <button class="insp-tab mem active" data-insp="memory">${icon("savings", 15)} Memory</button>
+          <button class="insp-tab mem active" data-insp="memory">${icon("layers", 15)} Memory</button>
           <!-- CREATOR-0 (ADR-0283): CPU + GPU pressure odometers. Creator build only. -->
           <button class="insp-tab res" data-insp="resources" id="inspResTab" hidden>${icon("gauge", 15)} Resources</button>
           <button class="insp-collapse" id="inspCollapse" data-tip="Collapse to metrics|Slide into a live quick-metrics rail" data-tip-side="bottom">${icon("collapse", 16)}</button>
@@ -5246,7 +5246,7 @@ function showProviderPrompt(onDone?: () => void): void {
       <h2 class="modal-title" id="provChoiceTitle">Connect an AI provider</h2>
       <p class="modal-desc">LUCID needs at least one model provider to chat. Sign in with a subscription you already have (Claude, ChatGPT, Gemini, Grok, Copilot) or paste an API key - it takes a few seconds and you can add more any time.</p>
       <div class="gov-choices">
-        <button class="gov-choice ok" type="button" data-prov="yes">${icon("expand", 18)}<span class="gov-choice-tx"><b>Connect a provider</b><span class="gov-choice-sub">Open the provider list - OAuth or API key.</span></span></button>
+        <button class="gov-choice ok" type="button" data-prov="yes">${icon("plug", 18)}<span class="gov-choice-tx"><b>Connect a provider</b><span class="gov-choice-sub">Open the provider list - OAuth or API key.</span></span></button>
         <button class="gov-choice" type="button" data-prov="later">${icon("clock", 18)}<span class="gov-choice-tx"><b>I'll do it later</b><span class="gov-choice-sub">Add one from the model picker or Settings any time.</span></span></button>
       </div>
       ${docsLinkHtml("connect", "How to connect your AI ↗", "modal-docs", "Step-by-step guide in your browser")}
@@ -6234,7 +6234,7 @@ function secProviders(auth: import("./bridge.ts").AuthStatus | null): string {
   const signoutAll = `<div class="prov-signout"><button class="btn-mini danger" data-oauth-logout-all data-tip="Delete EVERY saved OAuth login - all providers, including stale or orphaned ones. Your API keys are kept. Use this to fully reset provider logins (e.g. after reinstalling).">${icon("trash", 12)} Sign out of all providers</button></div>`;
   // P-PROV.2: a prominent jump to the dedicated Provider Hub (every provider omp offers, with logos, in one
   // discoverable popup) so providers aren't buried in this collapsed card.
-  const hubBtn = `<div class="prov-hubopen"><button class="btn-mini ok" id="openProvHub">${icon("expand", 12)} Open the Provider Hub</button><span class="set-note">All providers in one place - native logos, OAuth or API key, open-weight &amp; regional behind an acknowledgment.</span></div>`;
+  const hubBtn = `<div class="prov-hubopen"><button class="btn-mini ok" id="openProvHub">${icon("plug", 12)} Open the Provider Hub</button><span class="set-note">All providers in one place - native logos, OAuth or API key, open-weight &amp; regional behind an acknowledgment.</span></div>`;
   return setCard("providers", "Providers", "U.S. frontier \u00b7 key or OAuth", hubBtn + keyCustodyNote(auth?.vault) + providerQuotaNotice() + cards + signoutAll, true);
 }
 // P-VAULT-KEYS.1 (ADR-0472): one quiet line on where saved keys live. `.set-note` is block prose (icon
@@ -21369,10 +21369,10 @@ function runCommand(c: OmpCommand): void {
 const palette = createPalette(() => {
   const acts: Action[] = [
     { id: "cfg", title: "Choose model · mode · thinking…", icon: "spark", hint: "config", run: () => openConfigPopover($("#modelBadge")!) },
-    { id: "prov", title: "Connect a provider…", icon: "expand", hint: "providers", run: () => openProviderHub() }, // P-PROV.2: Provider Hub
+    { id: "prov", title: "Connect a provider…", icon: "plug", hint: "providers", run: () => openProviderHub() }, // P-PROV.2: Provider Hub
     { id: "docs", title: "Help: open the documentation", icon: "info", hint: "docs.lucid-agents.com", run: () => void openAuthUrl(docsUrl()) }, // P-DOCS.2 (ADR-0681)
     { id: "sec", title: "Open Security panel", icon: "shield", hint: "panel", run: () => focusInspector("security") },
-    { id: "mem", title: "Open Memory & context panel", icon: "savings", hint: "panel", run: () => focusInspector("memory") },
+    { id: "mem", title: "Open Memory & context panel", icon: "layers", hint: "panel", run: () => focusInspector("memory") },
     { id: "mkt", title: "Open Plugins", icon: "plugins", hint: "drawer", run: () => openPluginsDrawer() }, // P-PLUGINS.1 (ADR-0461)
     { id: "kgpacks", title: "Browse Role KG Packs", icon: "package", hint: "popup", run: () => openKgPacks() }, // P-KGPACK.5 (ADR-0205)
     { id: "sysres", title: "Open System resources", icon: "gauge", hint: "popup", run: () => void openResourcePanelLive() }, // P-SYSRES.1
@@ -22686,7 +22686,7 @@ function openConfigPopover(anchor: HTMLElement): void {
       ${loginRowHtml()}
       <div class="cfg-search">${icon("search", 15)}<input id="cfgModelSearch" placeholder="${esc(modelPh)}" /></div>
       <div class="cfg-list" id="cfgModelList"></div>
-      <button class="cfg-provhub" id="cfgAddProv" type="button" data-tip="Connect a provider|Open the Provider Hub - sign in (OAuth) or paste a key. New providers' models show up here." data-tip-side="top">${icon("expand", 13)} Add or manage providers</button></div>` : "";
+      <button class="cfg-provhub" id="cfgAddProv" type="button" data-tip="Connect a provider|Open the Provider Hub - sign in (OAuth) or paste a key. New providers' models show up here." data-tip-side="top">${icon("plug", 13)} Add or manage providers</button></div>` : "";
   const modeSec = `<div class="cfg-sec"><div class="cfg-lbl">Mode</div>
       <div class="seg" data-cfg="mode">${modeUiOptions(!!state.buildInfo?.creatorBuild).map((o) =>
         `<button class="${o.value === state.uiMode ? "on" : ""}" data-val="${esc(o.value)}" data-tip="${esc(o.name)}|${esc(MODE_DESC[o.value] ?? "")}" data-tip-side="top">${esc(o.name)}</button>`).join("")}</div></div>`;
