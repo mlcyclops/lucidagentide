@@ -120,8 +120,9 @@ describe("process listing", () => {
     expect(parseCpuTime("abc")).toBeNull();
   });
   test("unix names never leak argv (secrets in flags, odd bracket names)", () => {
-    const rows = parseUnixProcesses("1024 0:01 /usr/bin/tool --token=sk-SECRET --out=x.app\n1024 0:01 [kworker --pass=1]\n1024 0:01 /usr/bin/x --cfg=/a/Evil.app/y");
-    expect(rows.map((r) => r.name)).toEqual(["tool", "[kworker", "x"]);
+    const rows = parseUnixProcesses("1024 0:01 /usr/bin/tool --token=sk-SECRET --out=x.app\n1024 0:01 [kworker --pass=1]\n1024 0:01 /usr/bin/x --cfg=/a/Evil.app/y\n1024 0:01 /usr/bin/tool secretpos foo.app/z");
+    expect(rows.map((r) => r.name)).toEqual(["tool", "[kworker", "x", "tool"]);
+    expect(JSON.stringify(rows)).not.toContain("secretpos");
     expect(JSON.stringify(rows)).not.toContain("SECRET");
     expect(JSON.stringify(rows)).not.toContain("pass");
   });

@@ -177,7 +177,7 @@ export function parseUnixProcesses(text: string): { name: string; memMB: number;
 export function unixProcName(cmd: string): string {
   const dash = cmd.search(/\s-/);
   const exePath = dash < 0 ? cmd : cmd.slice(0, dash);
-  const app = exePath.match(/^\/(?:[^/]+?\/)*?([^/]+?)\.app\//);
+  const app = exePath.match(/^\/(?:[^/]+?\/)*?([^/]+?)\.app\/Contents\//);
   if (app) return app[1]!;
   if (/^\[[^\]\s]*\]$/.test(cmd)) return cmd;
   const exe = cmd.split(/\s+/)[0]!;
