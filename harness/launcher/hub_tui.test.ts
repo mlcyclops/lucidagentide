@@ -8,7 +8,7 @@
 import { describe, expect, test } from "bun:test";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { agentTableLines, clickTarget, deckLines, deckStrip, deckStripEntries, fmtElapsed, HubComponent, kgPages, modelCatalog, fitBlock, paneRects, railLine, railRows, spaceTableLines, type HubData, type HubGeometry, type HubHostLanes, type HubSpace } from "./hub_tui.ts";
+import { agentTableLines, clickTarget, deckLines, deckStrip, deckStripEntries, fmtElapsed, HubComponent, kgPages, modelCatalog, fitBlock, fitHint, paneRects, railLine, railRows, spaceTableLines, type HubData, type HubGeometry, type HubHostLanes, type HubSpace } from "./hub_tui.ts";
 import { Spaces } from "./hub_spaces.ts";
 
 describe("fitBlock", () => {
@@ -433,6 +433,65 @@ describe("sidebar divider (#809)", () => {
       }
       hub.handleInput("?"); // help replaces the pane boxes: the deck list (20 cols) keeps its own rule in its last cell
       expect(hub.render(width).map(plain).slice(1, 6).every((r) => [...r][19] === "│")).toBe(true);
+    });
+  }
+});
+
+describe("fitHint (#811)", () => {
+  const hint = " j/k select · ⏎ open · n new · x kill · ⌃k palette · ? help";
+  test("returns the hint unchanged when it fits", () => {
+    expect(fitHint(hint, 200)).toBe(hint);
+  });
+  test("drops whole items before the last, keeping ? help last", () => {
+    const out = fitHint(hint, 45);
+    expect(out).not.toContain("…");
+    expect(Bun.stringWidth(out)).toBeLessThanOrEqual(45);
+    expect(out).toBe(" j/k select · ⏎ open · n new · ? help");
+  });
+  test("keeps the last item alone when first and last do not fit", () => {
+    expect(fitHint(hint, 12)).toBe(" ? help");
+  });
+  test("falls back to char truncation when the last item alone does not fit", () => {
+    const out = fitHint(hint, 6);
+    expect(out).toBe(" ? he…");
+    expect(Bun.stringWidth(out)).toBeLessThanOrEqual(6);
+  });
+  test("measures wide chars and keeps the first item, not the last", () => {
+    expect(fitHint(" 漢字 · 漢字漢字漢字 · 字", 12)).toBe(" 漢字 · 字");
+  });
+  test("keeps a long host notice truncated instead of dropping it", () => {
+    const notice = " prompt failed: engine unreachable while sending the ask to the main lane";
+    const out = fitHint(`${notice} · ⌃k palette · ? help`, 40);
+    expect(out.startsWith(" prompt failed:")).toBe(true);
+    expect(out).toContain("…");
+    expect(out.endsWith(" · ? help")).toBe(true);
+    expect(Bun.stringWidth(out)).toBeLessThanOrEqual(40);
+  });
+  test("skips a middle item that does not fit and keeps later ones", () => {
+    const out = fitHint(" rail: j/k select · a middle item that is far too long to fit · esc back · ? help", 40);
+    expect(out).toBe(" rail: j/k select · esc back · ? help");
+  });
+  test("the status bar never exceeds the terminal width just past the right segment", () => {
+    const cols = Bun.stringWidth("agent engine · lucid hub ") + 1;
+    expect(Bun.stringWidth(bottom(cols))).toBeLessThanOrEqual(cols);
+  });
+  const bottom = (cols: number) => {
+    const engine = { v: 1 as const, pid: 1, port: 1, nonce: "n", token: "t", version: "9.9", flavor: "agent", startedAt: "2026-11-11T00:00:00.000Z" };
+    const ui = { requestRender() { /* headless */ }, terminal: { rows: 24 } };
+    const hub = new HubComponent(ui, engine, { spaces: new Spaces(), prioritiesPath: join(tmpdir(), "hub-811-none.json") });
+    return Bun.stripANSI(hub.render(cols).at(-1)!);
+  };
+  for (const cols of [80, 120]) {
+    test(`the rendered status bar at ${cols} cols keeps whole items and a 2-space gap`, () => {
+      const line = bottom(cols);
+      expect(Bun.stringWidth(line)).toBeLessThanOrEqual(cols);
+      const m = /^(.*?\S)( {2,})(\S.*)$/.exec(line.trimEnd());
+      expect(m).not.toBeNull();
+      const [, left, , right] = m!;
+      expect(left).not.toContain("…");
+      expect(right).toBe("agent engine · lucid hub");
+      expect(left!.endsWith(cols === 120 ? "⌃k palette · ? help" : "? help")).toBe(true);
+      if (cols === 80) expect(left).not.toContain("⌃k palette");
     });
   }
 });
