@@ -10,7 +10,7 @@
 
 import { describe, expect, test } from "bun:test";
 import {
-  aggregateProcs, assessSystem, busyPct, cpuTotals, fmtMB, parsePsProcesses, parseUnixProcesses,
+  aggregateProcs, assessSystem, busyPct, cpuTotals, fmtMB, parseCpuTime, parsePsProcesses, parseUnixProcesses,
   sampleSystem, topProcesses, CPU_CRIT_PCT, CPU_HIGH_PCT, MEM_CRIT_MB, type ProfileIo, type SystemSnapshot,
 } from "./system_profile.ts";
 
@@ -95,10 +95,29 @@ describe("process listing", () => {
     expect(parsePsProcesses(JSON.stringify({ ProcessName: "one", WorkingSet64: 1024 ** 2 }))).toHaveLength(1);
     expect(parsePsProcesses("{torn")).toEqual([]);
   });
-  test("unix ps parses comm/pid/pcpu/rss; the header and torn lines contribute nothing", () => {
-    const rows = parseUnixProcesses("COMMAND PID %CPU RSS\nnode 100 12.5 2048000\nnot a row\nbash 7 0.0 4096");
-    expect(rows[0]).toEqual({ name: "node", memMB: 2000, cpuSec: null });
+  test("unix ps parses rss/time/command (no header); torn lines contribute nothing", () => {
+    const rows = parseUnixProcesses("RSS TIME COMMAND\n2048000 1:02.50 /usr/bin/node server.js --x\nnot a row\n4096 0:00.00 bash");
+    expect(rows[0]).toEqual({ name: "node", memMB: 2000, cpuSec: 63 });
     expect(rows).toHaveLength(2);
+    expect(parseUnixProcesses("")).toEqual([]);
+  });
+  test("unix names: .app bundles (incl. helpers, spaces) map to the app name; linux plain names kept", () => {
+    const rows = parseUnixProcesses([
+      "409600 10:00.00 /Applications/Google Chrome.app/Contents/MacOS/Google Chrome --flag",
+      "204800 01:00:00 /Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Framework.framework/Helpers/Google Chrome Helper (Renderer).app/Contents/MacOS/Google Chrome Helper (Renderer) --type=renderer",
+      "102400 2-01:00:00 firefox-esr -P default",
+      "10240 00:00:01 [kworker/0:1]",
+    ].join("\n"));
+    expect(rows.map((r) => r.name)).toEqual(["Google Chrome", "Google Chrome", "firefox-esr", "[kworker/0:1]"]);
+    expect(rows.map((r) => r.cpuSec)).toEqual([600, 3600, 176400, 1]);
+    expect(aggregateProcs(rows)[0]).toMatchObject({ name: "Google Chrome", count: 2, cpuSec: 4200 });
+  });
+  test("parseCpuTime reads [[dd-]hh:]mm:ss[.xx]; junk is null", () => {
+    expect(parseCpuTime("0:05.40")).toBe(5);
+    expect(parseCpuTime("12:34")).toBe(754);
+    expect(parseCpuTime("01:02:03")).toBe(3723);
+    expect(parseCpuTime("3-00:00:00")).toBe(259200);
+    expect(parseCpuTime("abc")).toBeNull();
   });
   test("aggregateProcs groups by name, sums, sorts by memory and caps", () => {
     const g = aggregateProcs([
@@ -115,8 +134,9 @@ describe("process listing", () => {
     expect(seen[0]).toBe("powershell");
     expect(seen).toContain("-NoProfile");
     expect(win).toHaveLength(1);
-    const unix = topProcesses("linux", (argv) => { seen = argv; return "H\nnode 1 1.0 1024"; });
+    const unix = topProcesses("linux", (argv) => { seen = argv; return "1024 0:01 node"; });
     expect(seen[0]).toBe("ps");
+    expect(seen.join(" ")).toContain("command=");
     expect(unix[0]!.name).toBe("node");
     expect(topProcesses("win32", () => { throw new Error("denied"); })).toEqual([]);
   });
