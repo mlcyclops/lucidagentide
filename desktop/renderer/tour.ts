@@ -197,19 +197,28 @@ export function coachHtml(step: TourStep, idx: number, total: number): string {
 
 export interface Box { left: number; top: number; right: number; bottom: number }
 
-/** Where the coach card goes (viewport px). Beside the target (prefer `side`, flip on overflow), then
- *  lifted above anything it would cover: its own target and every `keepOut` box (the composer, #779). */
-export function coachCardPos(r: Box, card: { width: number; height: number }, vw: number, vh: number,
+/** Where the coach card goes (viewport px). Beside the target (prefer `side`, flip on overflow), or centered
+ *  when there is none, then lifted above anything it would cover: its own target and every `keepOut` box
+ *  (the composer and the mascot tile, #779). */
+export function coachCardPos(r: Box | null, card: { width: number; height: number }, vw: number, vh: number,
   side: TourStep["side"], keepOut: Box[]): { x: number; y: number } {
   const { width: w, height: h } = card;
-  const wantLeft = side === "left";
-  let x = wantLeft ? r.left - w - 14 : r.right + 14;
-  if (!wantLeft && x + w > vw - 8) x = r.left - w - 14;
-  if (x < 8) x = Math.min(r.right + 14, vw - w - 8);
-  x = Math.max(8, x);
-  let y = Math.max(8, Math.min(r.top - 4, vh - h - 8));
-  const spot = { left: r.left - 6, top: r.top - 6, right: r.right + 6, bottom: r.bottom + 6 };
-  const covered = [spot, ...keepOut].filter((b) => x < b.right && b.left < x + w && y < b.bottom && b.top < y + h);
-  if (covered.length) y = Math.max(8, Math.min(...covered.map((b) => b.top)) - h - 12);
+  let x = (vw - w) / 2, y = (vh - h) / 2;
+  const avoid = [...keepOut];
+  if (r) {
+    const wantLeft = side === "left";
+    x = wantLeft ? r.left - w - 14 : r.right + 14;
+    if (!wantLeft && x + w > vw - 8) x = r.left - w - 14;
+    if (x < 8) x = Math.min(r.right + 14, vw - w - 8);
+    x = Math.max(8, x);
+    y = Math.max(8, Math.min(r.top - 4, vh - h - 8));
+    avoid.push({ left: r.left - 6, top: r.top - 6, right: r.right + 6, bottom: r.bottom + 6 });
+  }
+  // Each lift clears at least one box, so this settles within avoid.length passes (or pins at the 8px margin).
+  for (let i = 0; i < avoid.length && y > 8; i++) {
+    const covered = avoid.filter((b) => x < b.right && b.left < x + w && y < b.bottom && b.top < y + h);
+    if (!covered.length) break;
+    y = Math.max(8, Math.min(...covered.map((b) => b.top)) - h - 12);
+  }
   return { x, y };
 }

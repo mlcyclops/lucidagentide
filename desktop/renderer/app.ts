@@ -6147,24 +6147,20 @@ function startTour(role: UserRole): void {
     card.innerHTML = coachHtml(step, idx, steps.length);
     const target = step.target ? (document.querySelector(step.target) as HTMLElement | null) : null;
     const cr = card.getBoundingClientRect();
-    if (!target) {
-      spot.hidden = true;
-      card.style.left = `${Math.round((window.innerWidth - cr.width) / 2)}px`;
-      card.style.top = `${Math.round((window.innerHeight - cr.height) / 2)}px`;
-    } else {
-      const r = target.getBoundingClientRect();
+    const r = target?.getBoundingClientRect() ?? null;
+    spot.hidden = !r;
+    if (r) {
       const pad = 6;
-      spot.hidden = false;
       spot.style.left = `${Math.round(r.left - pad)}px`;
       spot.style.top = `${Math.round(r.top - pad)}px`;
       spot.style.width = `${Math.round(r.width + pad * 2)}px`;
       spot.style.height = `${Math.round(r.height + pad * 2)}px`;
-      // Beside the target, lifted clear of the composer (#779) - same idea as showModelTip.
-      const keepOut = [...document.querySelectorAll(".composer-wrap")].map((n) => n.getBoundingClientRect());
-      const p = coachCardPos(r, cr, window.innerWidth, window.innerHeight, step.side, keepOut);
-      card.style.left = `${Math.round(p.x)}px`;
-      card.style.top = `${Math.round(p.y)}px`;
     }
+    // Beside the target (or centered), lifted clear of the composer and the mascot tile (#779).
+    const keepOut = [...document.querySelectorAll(".composer-wrap, .abd-host")].map((n) => n.getBoundingClientRect());
+    const p = coachCardPos(r, cr, window.innerWidth, window.innerHeight, step.side, keepOut);
+    card.style.left = `${Math.round(p.x)}px`;
+    card.style.top = `${Math.round(p.y)}px`;
     requestAnimationFrame(() => card.classList.add("show"));
   };
 

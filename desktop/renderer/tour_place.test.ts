@@ -33,4 +33,24 @@ describe("coachCardPos (#779)", () => {
     const target = box(10, 100, 36, 36);
     expect(coachCardPos(target, card, VW, VH, "right", [composer])).toEqual({ x: 60, y: 96 });
   });
+
+  test("lift rechecks: clearing the composer must not land on the mascot tile above it", () => {
+    const mascot = box(40, 700, 120, 40);
+    const target = box(10, 820, 36, 36);
+    const p = coachCardPos(target, card, VW, VH, "right", [composer, mascot]);
+    const c = box(p.x, p.y, card.width, card.height);
+    expect(hits(c, composer) || hits(c, mascot)).toBe(false);
+  });
+
+  test("target-less step is centered, then lifted off a keep-out box", () => {
+    expect(coachCardPos(null, card, VW, VH, undefined, [])).toEqual({ x: 560, y: 340 });
+    const mascot = box(600, 500, 120, 40);
+    const p = coachCardPos(null, card, VW, VH, undefined, [mascot]);
+    expect(hits(box(p.x, p.y, card.width, card.height), mascot)).toBe(false);
+  });
+
+  test("side left flips right of the target when there is no room", () => {
+    const p = coachCardPos(box(10, 100, 36, 36), card, VW, VH, "left", []);
+    expect(p.x).toBe(60);
+  });
 });
