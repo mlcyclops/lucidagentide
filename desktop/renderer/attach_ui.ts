@@ -605,14 +605,23 @@ export function mountPlusMenu(button: HTMLElement, items: PlusItem[] | (() => Pl
     button.classList.add("on");
     const opts = [...p.node.querySelectorAll<HTMLElement>("[data-att-menu]")];
     const focusAt = (i: number): void => { opts[(i + opts.length) % opts.length]?.focus(); };
+    // A closed menu stays in the DOM for its fade-out (popover removes it 160 ms later). Chrome sends a mousemove to
+    // whatever is under a still pointer when the layout changes, so without this guard the fading row would take
+    // focus back from the dialog the pick just opened (Fleet > More > Issues lost its Esc that way).
+    let picked = false;
     const pick = (row: HTMLElement | null): void => {
-      const it = row ? rows[Number(row.dataset.attMenu)] : undefined;
+      const it = row && !picked ? rows[Number(row.dataset.attMenu)] : undefined;
       if (!it) return;
+      picked = true;
       p.close();
       it.run(button);
     };
     p.node.addEventListener("click", (e) => pick((e.target as HTMLElement).closest<HTMLElement>("[data-att-menu]")));
-    p.node.addEventListener("mousemove", (e) => { const row = (e.target as HTMLElement).closest<HTMLElement>("[data-att-menu]"); if (row && document.activeElement !== row) row.focus(); });
+    p.node.addEventListener("mousemove", (e) => {
+      if (picked || cur !== p) return;
+      const row = (e.target as HTMLElement).closest<HTMLElement>("[data-att-menu]");
+      if (row && document.activeElement !== row) row.focus();
+    });
     p.node.addEventListener("keydown", (e) => {
       const at = opts.indexOf(document.activeElement as HTMLElement);
       if (e.key === "ArrowDown") { e.preventDefault(); focusAt(at + 1); }
@@ -622,7 +631,7 @@ export function mountPlusMenu(button: HTMLElement, items: PlusItem[] | (() => Pl
       else if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pick(opts[at] ?? null); }
       else if (e.key === "Tab") { e.preventDefault(); p.close(); }
     });
-    requestAnimationFrame(() => focusAt(0));
+    requestAnimationFrame(() => { if (cur === p) focusAt(0); });
   };
   button.addEventListener("click", (e) => { e.preventDefault(); e.stopPropagation(); if (cur) close(); else open(); });
   button.addEventListener("keydown", (e) => {

@@ -158,10 +158,14 @@ export function openIssuesPanel(deps: IssuesPanelDeps, opener?: HTMLElement | nu
   let generation = 0;
   let starting = false;
 
+  // The Fleet header can repaint while the panel is open, replacing the More button it was opened from; focus then
+  // goes to the live one, so the user lands back where they started instead of on the page body.
+  const backIsMore = !!back?.matches("[data-fleet-more]");
   const close = (): void => {
     ov.remove();
     window.removeEventListener("keydown", onKey, true);
-    if (back?.isConnected) back.focus();
+    const target = back?.isConnected ? back : backIsMore ? document.querySelector<HTMLElement>("[data-fleet-more]") : null;
+    target?.focus();
   };
   // Esc closes the panel alone, and only while it is the focused layer (Ask Lucid, z 250, can sit above it). Window
   // capture + stopPropagation, like the Fleet's auto-risk modal: the dock's own Escape-minimizes handler must not fire.

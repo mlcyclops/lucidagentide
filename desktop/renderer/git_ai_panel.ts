@@ -121,7 +121,10 @@ export function openGitAiPanel(anchor: HTMLElement, lane: { id: string; name: st
     n.dataset.tone = tone;
     n.hidden = !text;
   };
-  const busy = (on: boolean): void => { for (const b of buttons) b.disabled = on; };
+  // With nothing staged, Draft and Commit cannot succeed: they stay disabled and the staged line says why.
+  let nothingStaged = false;
+  const syncActs = (): void => { for (const sel of ["[data-gitai-draft]", "[data-gitai-commit]"]) q<HTMLButtonElement>(sel).disabled = nothingStaged; };
+  const busy = (on: boolean): void => { for (const b of buttons) b.disabled = on; if (!on) syncActs(); };
   const showFailure = (f: FailureView | null): void => {
     q<HTMLElement>("[data-gitai-fail]").hidden = !f;
     if (!f) return;
@@ -131,6 +134,8 @@ export function openGitAiPanel(anchor: HTMLElement, lane: { id: string; name: st
   const paintStatus = (s: StatusView): void => {
     q<HTMLElement>("[data-gitai-branch]").textContent = s.branch;
     q<HTMLElement>("[data-gitai-staged]").textContent = stagedLine(s.files.length + s.filesMore);
+    nothingStaged = s.files.length + s.filesMore === 0;
+    syncActs();
     const list = q<HTMLElement>("[data-gitai-files]");
     list.innerHTML = s.files.map((f) => `<li data-tip="${esc(tipValue(f))}">${esc(f)}</li>`).join("") + (s.filesMore ? `<li>and ${s.filesMore} more</li>` : "");
     list.hidden = !s.files.length;

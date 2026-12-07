@@ -65,21 +65,32 @@ export function openOutsideAgents(): void {
       <div class="xa-lanes" data-xa-lanes></div>
     </div>
   </div>`);
+  // Checklist 7: focus moves into the panel (so Esc reaches it) and goes back to the opener on close. The opener is
+  // usually Fleet > More, whose button the Fleet header can repaint meanwhile: then the live one takes focus.
+  const at = document.activeElement;
+  opener = at instanceof HTMLElement && at !== document.body ? at : null;
   document.body.appendChild(dock);
   dock.addEventListener("click", (e) => void onClick(e));
   dock.addEventListener("change", (e) => void onChange(e));
   dock.addEventListener("keydown", onKey);
+  dock.focus();
   regionSigs.clear();
   void refresh();
   timer = setInterval(() => void refresh(), POLL_MS);
 }
 
+let opener: HTMLElement | null = null;
+
 export function closeOutsideAgents(): void {
   clearInterval(timer ?? undefined);
   timer = null;
+  const hadFocus = !!dock?.contains(document.activeElement);
   dock?.remove();
   dock = null;
   regionSigs.clear();
+  const back = opener?.isConnected ? opener : opener?.matches("[data-fleet-more]") ? document.querySelector<HTMLElement>("[data-fleet-more]") : null;
+  opener = null;
+  if (hadFocus) back?.focus();
 }
 
 async function refresh(): Promise<void> {

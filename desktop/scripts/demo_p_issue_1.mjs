@@ -186,10 +186,19 @@ async function openPanel(page) {
   if (!(await page.$("#fleetGrid"))) await clickTop(page, "#ctFleet");
   await page.waitForSelector("#fleetGrid", { visible: true, timeout: 10000 });
   await page.waitForSelector("[data-fleet-more]", { visible: true, timeout: 10000 });
+  // After a window resize the floating Fleet dock is clamped back inside the window; a user clicks More once it is
+  // there. Never settling is a failure of its own.
+  await page.waitForFunction(() => {
+    const r = document.querySelector("[data-fleet-more]")?.getBoundingClientRect();
+    return !!r && r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight;
+  }, { timeout: 5000 }).catch(() => { throw new Error("Fleet > More stayed outside the window after the resize"); });
   await clickTop(page, "[data-fleet-more]");
   await page.waitForSelector(".att-menu-opt", { visible: true, timeout: 5000 });
   const tagged = await page.evaluate(() => {
-    const row = [...document.querySelectorAll(".att-menu-opt")].find((r) => r.querySelector(".nm")?.textContent === "Issues" && r.getClientRects().length > 0);
+    // A menu closed a moment ago can still be in the DOM while it fades out: untag its row and take the live
+    // (last opened) menu's row, or the check measures the old menu sitting under the new one.
+    for (const old of document.querySelectorAll("[data-demo-iss-row]")) old.removeAttribute("data-demo-iss-row");
+    const row = [...document.querySelectorAll(".att-menu-opt")].reverse().find((r) => r.querySelector(".nm")?.textContent === "Issues" && r.getClientRects().length > 0);
     row?.setAttribute("data-demo-iss-row", "1");
     return !!row;
   });
