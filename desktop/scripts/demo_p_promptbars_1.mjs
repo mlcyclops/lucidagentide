@@ -247,6 +247,7 @@ export async function verifyPromptBars(page, base) {
       if (bar.carries.includes("dictation")) results[bar.id].dictated = await dictate(bar, root);
       if (!bar.carries.includes("files")) continue;
       const plus = `${root} ${bar.ui.plus}`;
+      await clearGates(); // a cold engine can raise a first-run gate late, over the menu
       await topmost(plus, `${bar.name}'s "+"`);
       const p = await box(plus);
       await page.mouse.click(p.x, p.y);
@@ -287,12 +288,14 @@ export async function verifyPromptBars(page, base) {
         await page.click(`${root} ${bar.ui.input}`);
         await page.keyboard.type("Read the attached check and say how many pages it has");
         await page.keyboard.press("Enter");
+        // A staged prompt can also be drained at once by the panel (the lane went idle): its turn then reads "[1 file]".
         const went = await until(async () => ({
           sent: await page.evaluate((sel, name) => [...document.querySelectorAll(`${sel} [data-lane-turn] .att-sent .att-name`)].some((n) => n.textContent === name), root, PDF_NAME),
           staged: ((await laneView(laneId))?.queued ?? []).some((q) => q.files === 1),
-        }), (v) => v.sent || v.staged, 15_000, `${bar.name}: the prompt went without its PDF (no chip on the sent turn, no file on a staged prompt)`);
+          drained: await page.evaluate((sel) => [...document.querySelectorAll(`${sel} [data-lane-turn]`)].some((t) => /\[[^\]]*1 file[^\]]*\]/.test(t.textContent ?? "")), root),
+        }), (v) => v.sent || v.staged || v.drained, 15_000, `${bar.name}: the prompt went without its PDF (no chip on the sent turn, no file on a staged or drained prompt)`);
         await until(() => page.$$eval(`${root} ${bar.ui.files} .att-chip`, (n) => n.length), (n) => n === 0, 15_000, `${bar.name}: the PDF stayed on the bar after the send`);
-        results[bar.id].sent = went.sent ? "sent with the file" : "staged with the file";
+        results[bar.id].sent = went.sent ? "sent with the file" : went.staged ? "staged with the file" : "staged with the file, then run";
       }
       if (laneId) { // done with this bar's lane: one lane on screen keeps the next bar's node clickable
         await api("/api/fleet/cancel", { laneId });
