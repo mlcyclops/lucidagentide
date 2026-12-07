@@ -4111,7 +4111,8 @@ html[data-pchip-motion="still"] .ta-orbit,html[data-pchip-motion="still"] .ta-sh
 .spw-bubble::after{content:"";position:absolute;left:50%;bottom:-5px;width:9px;height:9px;margin-left:-4.5px;transform:rotate(45deg);
   background:color-mix(in srgb,var(--bg-2) 92%,transparent);border-right:1px solid color-mix(in srgb,var(--G) 55%,var(--line));border-bottom:1px solid color-mix(in srgb,var(--G) 55%,var(--line))}
 .spw-text{flex:1 1 auto;min-width:0;font-size:12px;font-weight:600;line-height:1.35;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;transition:opacity .18s var(--ease-out)}
-.spw-text.spw-swap{opacity:0}
+/* #805: the swap dims the line, never blanks it (a frame at opacity 0 showed an empty pill with only the timer) */
+.spw-text.spw-swap{opacity:.45}
 .spw-time{flex:none;padding:1px 6px;border-radius:7px;font-size:10.5px;font-weight:600;line-height:1.4;font-variant-numeric:tabular-nums;white-space:nowrap;
   color:var(--txt-3);background:color-mix(in srgb,var(--G) 10%,var(--bg-3))}
 .spw-check{display:none;flex:none;width:13px;height:13px;fill:none;stroke:var(--G);stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
