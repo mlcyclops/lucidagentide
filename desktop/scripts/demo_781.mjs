@@ -74,7 +74,8 @@ export async function verifyFloat781(page) {
     if (!log || !sugs.length) out.push("welcome suggestions not found");
     else {
       const edge = Math.min(log.b, body.b);
-      const cut = sugs.filter((s) => s.t < edge - 0.5 && s.b > edge + 0.5);
+      // Floating only: docked right the log spans the window and rows past its edge are ordinary scrolled content.
+      const cut = mode === "floating" ? sugs.filter((s) => s.t < edge - 0.5 && s.b > edge + 0.5) : [];
       if (cut.length) out.push(`${cut.length} suggestion row(s) cut by the log's visible bottom ${edge}: first ${JSON.stringify(cut[0])}`);
       if (!sugs.some((s) => s.b <= log.b + 0.5 && s.b <= body.b + 0.5)) out.push(`no whole suggestion row visible (log bottom ${log.b}, first row ${JSON.stringify(sugs[0])})`);
     }

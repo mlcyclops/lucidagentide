@@ -83,6 +83,20 @@ export function placeFloat(free: Rect, extBottom: number, vp: Viewport, minH: nu
   return clampFloat({ x: r.x, y, w: r.w, h: Math.min(560, Math.max(minH, DOCK_LIMITS.floatMinH)) }, vp);
 }
 
+/** #781 rework 2: the unplaced float's rect once no `rows` entry (viewport tops/bottoms) is cut by the log's
+ *  visible bottom `logBottom`. A cut row: grow h to show it whole (plus the log's bottom padding `pad`) when the
+ *  float still ends at or above `maxBottom`; otherwise shrink h so the log ends just below the last whole row,
+ *  never below `minH`. x, y and w never change. */
+export function settleRows(r: Rect, rows: { t: number; b: number }[], logBottom: number, pad: number, maxBottom: number, minH: number): Rect {
+  const cut = rows.find((s) => s.t < logBottom - 0.5 && s.b > logBottom + 0.5);
+  if (!cut) return r;
+  const grow = Math.ceil(cut.b + pad - logBottom);
+  if (r.y + r.h + grow <= maxBottom) return { ...r, h: r.h + grow };
+  const whole = rows.filter((s) => s.b <= logBottom + 0.5).reduce((m, s) => Math.max(m, s.b), -Infinity);
+  const drop = whole === -Infinity ? 0 : Math.max(0, Math.floor(logBottom - (whole + pad)));
+  return { ...r, h: Math.max(minH, r.h - drop) };
+}
+
 /** Sanitized state from anything (stored JSON, partial objects); unknown modes fall back to the default. */
 // Old blobs without `fp` reset to the default once: base persisted the bad default too, so an old fx/fy cannot be told from a drag.
 export function normalizeDockState(raw: unknown, vp: Viewport): DockState {
@@ -369,8 +383,16 @@ export function createDock(opts: DockOptions): DockHandle {
       const d = defaultFloat(free, vp);
       st.left = `${d.x}px`; st.top = `${d.y}px`; st.width = `${d.w}px`; st.height = `${d.h}px`; st.right = st.bottom = "";
       root.dataset.mode = "floating"; // measure the content as it lays out floating
-      const f = placeFloat(free, Math.max(bottom, extBottom), vp, fitHeight());
-      if (f) { state.fx = f.x; state.fy = f.y; state.fw = f.w; state.fh = f.h; } else mode = "right";
+      const minH = fitHeight();
+      const f = placeFloat(free, Math.max(bottom, extBottom), vp, minH);
+      if (f) {
+        st.top = `${f.y}px`; st.height = `${f.h}px`;
+        const sc = opts.fit ? root.querySelector<HTMLElement>(opts.fit.scroll) : null;
+        const rows = sc && opts.fit ? [...sc.querySelectorAll<HTMLElement>(opts.fit.row)].map((e) => e.getBoundingClientRect()) : [];
+        const pad = sc ? Number.parseFloat(getComputedStyle(sc).paddingBottom) || 0 : 0;
+        const s = sc ? settleRows(f, rows.map((b) => ({ t: b.top, b: b.bottom })), sc.getBoundingClientRect().bottom, pad, Math.max(bottom, extBottom) - 8, minH) : f;
+        state.fx = s.x; state.fy = s.y; state.fw = s.w; state.fh = s.h;
+      } else mode = "right";
     }
     st.left = st.top = st.right = st.bottom = st.width = st.height = "";
     if (mode === "right") {
