@@ -8820,7 +8820,8 @@ td.row-act .btn-mini{padding:3px 8px;font-size:10.5px}
 .q-pill,.fleet-q-chip{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
 
 /* ── P-ASKLUCID.1 (ADR-0581): the dock window (ported from LUCID Tradepass ui/css/app.css, TP-010) ──
-   Geometry (left/top/width/height) and the reserved space (--ask-r, --ask-b on <html>) are set through CSSOM. */
+   Geometry (left/top/width/height) and the reserved space (--ask-r, --ask-b on <html>) are set through CSSOM.
+   --ask-r is the px kept clear at the window edge: dock width + the inset of a right panel beside it (#780). */
 /* The title bar keeps the whole window; the body and the status bar give way. The app root is drawn at a
    CSS zoom, so the margins use the zoom-corrected lengths (--ask-r-app, --ask-b-app) the dock publishes. */
 html.ask-r .body,html.ask-r .statusbar{margin-right:var(--ask-r-app,0px)}

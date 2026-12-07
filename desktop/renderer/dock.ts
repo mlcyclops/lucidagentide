@@ -26,6 +26,8 @@ const EASE_OUT = "cubic-bezier(.16,1,.3,1)";
 const EASE_IN = "cubic-bezier(.5,0,.75,0)";
 /** Below these viewport sizes a docked panel overlays instead of squeezing the page. */
 const RESERVE_MIN_W = 900;
+/** #780: the narrowest chat column a column reserve may leave; below it the dock flies out over the column. */
+const MIN_COLUMN_W = 480;
 const RESERVE_MIN_H = 560;
 
 export interface Viewport { w: number; h: number }
@@ -114,9 +116,11 @@ export function reservesSpace(mode: DockMode, shown: boolean, vp: Viewport): { r
 
 /** PURE (#780): where a reserving right dock takes its width from. At the window edge (`inset` 0) the whole page
  *  gives way; beside a right panel (`inset` = that panel's width) only the chat column does, so the panel stays at
- *  the edge. `edge` is the px kept clear from the window's right edge, `col` the px the column gives up. */
-export function rightReserve(reserves: boolean, inset: number, w: number): { page: boolean; column: boolean; edge: number; col: number } {
-  if (!reserves) return { page: false, column: false, edge: 0, col: 0 };
+ *  the edge. `edge` is the px kept clear from the window's right edge, `col` the px the column gives up. `avail` is
+ *  the column's width without the reserve; a reserve (page or column) that would leave under MIN_COLUMN_W falls back to the
+ *  fly-out (no reserve). */
+export function rightReserve(reserves: boolean, inset: number, w: number, avail: number): { page: boolean; column: boolean; edge: number; col: number } {
+  if (!reserves || avail - w < MIN_COLUMN_W) return { page: false, column: false, edge: 0, col: 0 };
   return { page: inset <= 0, column: inset > 0, edge: w + Math.max(0, inset), col: w };
 }
 
@@ -291,7 +295,7 @@ export function createDock(opts: DockOptions): DockHandle {
   };
 
   /** Px a right dock keeps clear at the window's right edge: the width of the `rightOf` panel when it is shown,
-   *  else 0. Its width, not its position: the column reserve (#780) reflows the grid, and a position read mid-reflow
+   *  else 0. The `rightOf` host is assumed to be the right-most grid track (at the window edge). Its width, not its position: the column reserve (#780) reflows the grid, and a position read mid-reflow
    *  would flip the reserve between page and column. */
   const rightInset = (): number => {
     const host = opts.rightOf ? document.querySelector<HTMLElement>(opts.rightOf) : null;
@@ -301,10 +305,15 @@ export function createDock(opts: DockOptions): DockHandle {
   /** The viewport a right dock sizes itself in: the window minus the inset. */
   const rightViewport = (vp: Viewport): Viewport => ({ w: Math.max(0, vp.w - rightInset()), h: vp.h });
 
+  let colReserved = 0; // px the column reserve currently takes (#780)
   const reserve = (): void => {
     const de = document.documentElement;
     const r = reservesSpace(state.mode, open && !state.minimized, viewport());
-    const rr = rightReserve(r.right, rightInset(), clampRight(state.w, rightViewport(viewport())));
+    // The column's width without our reserve (current width + current reserve), so the reserve cannot flip-flop.
+    const center = opts.rightOf ? document.querySelector<HTMLElement>(".body>.center") : null;
+    const avail = center ? center.getBoundingClientRect().width + (de.classList.contains("ask-rc") || de.classList.contains("ask-r") ? colReserved : 0) : Infinity;
+    const rr = rightReserve(r.right, rightInset(), clampRight(state.w, rightViewport(viewport())), avail);
+    colReserved = rr.col;
     de.classList.toggle("ask-r", rr.page);
     de.classList.toggle("ask-rc", rr.column);
     de.classList.toggle("ask-b", r.bottom);
