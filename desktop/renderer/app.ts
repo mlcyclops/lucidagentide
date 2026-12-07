@@ -22903,10 +22903,10 @@ function initResize(): void {
   window.addEventListener("mousemove", (e) => {
     if (!active) return;
     const rect = active.el.getBoundingClientRect();
-    // KG can widen up to 80% of the window; the PREVIEW is capped at 50% so the chat always keeps >=50%.
+    // KG stops at its CSS max-width (#799 chat floor, styles.css --chat-reserve); the PREVIEW is capped at 50% so the chat always keeps >=50%.
     const [min, max] = active.which === "sidebar" ? [180, 520]
       : active.which === "preview" ? [360, Math.round(window.innerWidth * 0.5)]
-      : active.which === "kg" ? [360, Math.round(window.innerWidth * 0.8)]
+      : active.which === "kg" ? [360, Math.max(360, parseFloat(getComputedStyle(active.el).maxWidth) || window.innerWidth)]
       : active.which === "kgside" ? [200, Math.round(window.innerWidth * 0.6)] // P-KG-CODE.1b: the KG side flyout
       : active.which === "remoteSpokes" ? [420, Math.round(window.innerWidth * 0.8)] // P-RS-VIEW.1: room for the Admin panel
       : [300, 720];
