@@ -3502,6 +3502,7 @@ html[data-pchip-motion="still"] .ta-orbit,html[data-pchip-motion="still"] .ta-sh
 .job-next{grid-column:2;font-size:11.5px;color:var(--txt-3);font-family:var(--mono);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:4px}
 .job-opts{display:flex;flex-direction:column;gap:8px;min-width:0}
 .job-opts label{display:flex;align-items:center;gap:6px;min-height:30px;font-size:12px;color:var(--txt-2);line-height:1.6}
+/* checkbox-row padding-top:5px pairs with .job-f>span padding-top:7px so the rows line up */
 .job-opts label:has(>input[type=checkbox]){align-items:flex-start;min-height:0;padding-top:5px}
 .job-opts label>input[type=checkbox]{flex:none;margin:3px 0 0}
 .job-opts label>span{min-width:0}

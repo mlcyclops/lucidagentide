@@ -131,8 +131,9 @@ export async function verify794(page, url) {
       for (const f of [...facts, ...audit.map((a) => `5 audit: ${a}`)]) failures.push(`${tag}: ${f}`);
       await page.select("#jobsModal select[name=kind]", "weekly");
       await new Promise((r) => setTimeout(r, 200));
-      for (const f of [...(await page.evaluate(measureDays)), ...(await page.evaluate(measure))]) failures.push(`${tag} weekly: ${f}`);
-      console.log(`${tag}: ${facts.length + audit.length ? "FAIL" : "ok"}`);
+      const weekly = [...(await page.evaluate(measureDays)), ...(await page.evaluate(measure))];
+      for (const f of weekly) failures.push(`${tag} weekly: ${f}`);
+      console.log(`${tag}: ${facts.length + audit.length + weekly.length ? "FAIL" : "ok"}`);
     }
   }
   return failures;
