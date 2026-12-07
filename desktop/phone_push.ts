@@ -13,11 +13,13 @@
 // A subscription arrives only through CollabHost (a sealed `push` frame from an EDIT guest) and leaves when the phone
 // turns it off, when the user removes the guest in Settings -> Notifications, or when its push service answers 404 or
 // 410 (gone). attach() listens on attention.ts's onAttention: an event the user's switches allow (wantsPhonePush: the
-// master switch, Phone push, the per-kind switches) is sent to every held subscription as `{ kind, lane }` and nothing
-// else, encrypted for the phone. Never transcript text, never a path, never the room key.
+// master switch, Phone push, the per-kind switches) is sent to every held subscription as `{ kind, lane, laneId }` and
+// nothing else, encrypted for the phone (laneId, P-PUSHOPEN.1 ADR-0797: the opaque id a tap opens). Never transcript
+// text, never a path, never the room key.
 
 import { onAttention, wantsPhonePush, type AttentionEvent, type AttentionKind, type AttentionPrefs } from "./attention.ts";
 import type { CollabPushSink } from "./collab/host.ts";
+import { pushLaneId } from "./collab/push_open.ts";
 import { generateVapidKeys, importVapidKeys, isAllowedPushEndpoint, sendWebPush, subscriptionKeysUsable, subscriptionKeysShaped, type PushOutcome, type VapidKeys } from "./web_push.ts";
 
 export const PUSH_VAPID_REF = "push:vapid";
@@ -52,9 +54,11 @@ function clean(s: unknown, max: number): string {
   return typeof s === "string" ? s.replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim().slice(0, max) : "";
 }
 
-/** The whole payload a phone receives: the kind and the lane's name, nothing else (the PAYLOAD POLICY). */
-export function phonePushPayload(ev: Pick<AttentionEvent, "kind" | "lane_name">): string {
-  return JSON.stringify({ kind: ev.kind, lane: clean(ev.lane_name, MAX_LANE_NAME) || "agent" });
+/** The whole payload a phone receives: the kind, the lane's name and (P-PUSHOPEN.1, ADR-0797) its opaque id so a tap
+ *  opens that agent; nothing else (the PAYLOAD POLICY). An id that is not a plain opaque id is left out. */
+export function phonePushPayload(ev: Pick<AttentionEvent, "kind" | "lane_name" | "lane_id">): string {
+  const laneId = pushLaneId(ev.lane_id);
+  return JSON.stringify({ kind: ev.kind, lane: clean(ev.lane_name, MAX_LANE_NAME) || "agent", ...(laneId ? { laneId } : {}) });
 }
 
 const URGENCY: Readonly<Record<AttentionKind, "high" | "normal">> = { "needs-approval": "high", "needs-input": "high", stuck: "high", done: "normal", failed: "normal" };

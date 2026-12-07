@@ -25,7 +25,8 @@ Reach a running desktop LUCID from your phone's browser. A standalone static app
 | `index.html` | Mobile-first shell (self-contained CSS; sign-in / session / fatal views) |
 | `pwa_view` (in `desktop/collab/`) | The pure, tested ChatEvent→HTML reducer + renderers |
 | `push_client.ts` | P-PWAPUSH.1 (ADR-0793): the Notify me row; subscribes with the desktop's VAPID key and hands the subscription over the sealed collab channel |
-| `manifest.webmanifest`, `sw.js`, `icon.svg` | PWA install + offline shell (shell only, never session data); `sw.js` also shows the push notification and focuses or opens the app on a tap |
+| `manifest.webmanifest`, `sw.js`, `icon.svg` | PWA install + offline shell (shell only, never session data); `sw.js` also shows the push notification and, on a tap, focuses the open app and tells it the agent, or opens the start page with `?lane=<id>` (P-PUSHOPEN.1) |
+| `sw_harness.ts`, `sw.test.ts` | Runs the real `sw.js` in a fake worker scope for the tests and `desktop/scripts/demo_p_pushopen_1.ts` |
 | `config.example.js` | PUBLIC deploy config (relay wss base + Firebase web config); copy to `config.js` |
 | `build.ts` | `bun build` → `dist/` (browser bundle + static shell) |
 
@@ -48,7 +49,9 @@ OAuth) is only the first of four gates — room key, write token, and the deskto
 
 Phone notifications (P-PWAPUSH.1, ADR-0793): on a full link, Notify me asks for permission from the tap, subscribes
 with the desktop's VAPID key and sends the subscription inside a sealed collab frame (never to the relay in clear).
-The desktop engine sends Web Push straight to the phone's push service; the payload is `{ kind, lane }` only,
-encrypted for the phone (RFC 8291). A tap focuses the open app or opens its start page; no secret rides a
-notification. iPhone needs the app on the Home Screen (iOS 16.4 or later); a notice only comes while the desktop is
+The desktop engine sends Web Push straight to the phone's push service; the payload is `{ kind, lane, laneId }` only
+(laneId: the agent's opaque id), encrypted for the phone (RFC 8291). A tap focuses the open app and switches it to that
+agent, or opens the start page with `?lane=<id>`; the app keeps the id (localStorage, one hour) and switches to the
+agent once the invite is open and the desktop lists it (P-PUSHOPEN.1, ADR-0797). No secret rides a notification or
+its URL. iPhone needs the app on the Home Screen (iOS 16.4 or later); a notice only comes while the desktop is
 running and online.

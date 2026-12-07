@@ -2303,3 +2303,10 @@ demo-P-PWAPUSH.1: ## P-PWAPUSH.1 (ADR-0793): "ping my phone when an agent needs 
 	$(BUN) run tools/remote-pwa/build.ts
 	node --check desktop/scripts/demo_p_pwapush_1_ui.mjs
 	@if { [ -n "$$LUCID_DEMO_CDP_URL" ] || [ -n "$$LUCID_DEMO_BROWSER_URL" ]; } && [ -n "$$LUCID_DEMO_URL" ]; then node desktop/scripts/demo_p_pwapush_1_ui.mjs; else echo "demo-P-PWAPUSH.1: set LUCID_DEMO_BROWSER_URL (or LUCID_DEMO_CDP_URL) and LUCID_DEMO_URL to run the real-UI proof"; fi
+
+.PHONY: demo-P-PUSHOPEN.1
+demo-P-PUSHOPEN.1: ## P-PUSHOPEN.1 (ADR-0797): a tap on a phone push opens that agent in LUCID Remote. The encrypted payload carries the lane's opaque id ({ kind, lane, laneId }); sw.js focuses the open window and posts it the id, or opens the start page with ?lane=<id> (never the room key); the PWA keeps the lane until the invite is open and selects it once the connected guest's fleet lists it.
+	$(BUN) test $(TEST_IGNORES) desktop/collab/push_open.test.ts tools/remote-pwa/sw.test.ts desktop/phone_push.test.ts desktop/web_push.test.ts desktop/collab/push_frames.test.ts desktop/collab/pwa_view.test.ts harness/adr_numbering.test.ts
+	$(BUN) run desktop/scripts/demo_p_pushopen_1.ts
+	$(BUN) run desktop/scripts/demo_p_pwapush_1.ts
+	$(BUN) run tools/remote-pwa/build.ts
