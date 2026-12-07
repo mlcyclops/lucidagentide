@@ -51,11 +51,17 @@ export async function verifyDocks806(page) {
   const first = await overlap();
   if (first) {
     assert(first === "timeline", `Timeline opened last but ${first} is on top`);
-    const title = await page.$("#fleetDock .share-dock-title");
-    const tb = await title.boundingBox();
-    const titleHit = await page.evaluate((x, y) => !!document.elementFromPoint(x, y)?.closest("#fleetDock"), tb.x + tb.width / 2, tb.y + tb.height / 2);
-    assert(titleHit, "Fleet title is covered, no visible part to click with the mouse");
-    await page.mouse.click(tb.x + tb.width / 2, tb.y + tb.height / 2);
+    // Any visible, non-interactive point of Fleet (scan its box) takes a real mouse click.
+    const spot = await page.evaluate(() => {
+      const r = document.getElementById("fleetDock").getBoundingClientRect();
+      for (let y = r.top + 6; y < r.bottom - 6; y += 12) for (let x = r.left + 6; x < r.right - 6; x += 12) {
+        const hit = document.elementFromPoint(x, y);
+        if (hit?.closest("#fleetDock") && !hit.closest("button, a, input, select, textarea, [data-dock-rz], [data-dock-drag] button")) return { x, y };
+      }
+      return null;
+    });
+    assert(spot, "Fleet is fully covered, no visible part to click with the mouse");
+    await page.mouse.click(spot.x, spot.y);
     await pause(100);
     assert((await overlap()) === "fleet", "clicking Fleet did not bring it to the front");
     out.zOrder = "timeline then fleet";

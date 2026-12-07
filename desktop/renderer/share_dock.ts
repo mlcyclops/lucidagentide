@@ -248,8 +248,8 @@ export function dockEscapes(d: DockLike, e: { key: string; defaultPrevented: boo
   if (d.contains(active)) return true;
   return !overlayOpen && (active === body || active == null) && topDock(docks) === d;
 }
-/** dockEscapes against the live page; the overlay test mirrors app.ts immersiveEsc (body.set-open = Settings). */
+/** dockEscapes against the live page; the overlay test mirrors app.ts immersiveEsc (body.set-open = Settings; the palette stays in the DOM, .show = open). */
 export function liveDockEscapes(d: HTMLElement, e: KeyboardEvent): boolean {
-  const overlay = !!document.querySelector("body.set-open, .modal-ov, .coach-card, .palette");
+  const overlay = !!document.querySelector("body.set-open, .modal-ov, .coach-card, .palette.show");
   return dockEscapes(d, e, document.activeElement, document.body, document.querySelectorAll<HTMLElement>(".share-dock"), overlay);
 }
