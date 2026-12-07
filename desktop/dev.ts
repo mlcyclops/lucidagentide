@@ -197,6 +197,9 @@ import { listLocalProviders, upsertLocalProvider, removeLocalProvider, setLocalP
 import { oauthMemory, setOauthMemory } from "./settings_store.ts"; // P-AUTH.RELOGIN1 (ADR-0640)
 import { setWorldUpdatesAnnounced, worldUpdatesAnnounced } from "./settings_store.ts"; // P-WORLDS.UPDATE1 (ADR-0685)
 import { setUiPref, uiPrefs } from "./settings_store.ts"; // P-VIZ.PREFS1 (ADR-0697), P-FIRSTRUN.1 (ADR-0698)
+import { ATTENTION_PREFS_KEY } from "./attention.ts"; // P-ATTN.1 (ADR-0781)
+import { AttentionCenter } from "./attention_center.ts"; // P-ATTN.1 (ADR-0781): the "Needs you" inbox
+import { handleAttentionRoutes } from "./attention_routes.ts"; // P-ATTN.1 (ADR-0781): /api/attention, /api/attention/ack
 import { lastModel as lastChatModel, resultWindowSetting, setPerCallModelSetting, setResultWindowSetting } from "./settings_store.ts"; // P-CTX.2b (ADR-0579), P-MODEL.11 (ADR-0602)
 import { chatModelContextWindow, resolveResultWindow } from "./result_window.ts"; // P-CTX.2b (ADR-0579)
 import { parseQuestion, sanitizeHistory } from "./ask_lucid.ts"; // P-ASKLUCID.1 (ADR-0581)
@@ -2172,6 +2175,9 @@ fleet.observe((laneId, e) => {
   if (!ev) return; // deliberately untranslatable (permission/status already ride the lane card)
   collabManager.tapEvent(ev, laneId); // scoped: only the guests watching THIS lane
 });
+// P-ATTN.1 (ADR-0781): the "Needs you" inbox looks at every lane each 1.5 s (attention_center.ts).
+const attention = new AttentionCenter();
+attention.start(() => fleet.laneViews());
 
 // P-INTERJECT.1: the unified Processes list - everything "running" in this app right now, assembled
 // from the live sources this server already holds. One builder, two consumers: GET /api/processes
@@ -2924,6 +2930,7 @@ return Bun.serve({
       });
       if (sx) return sx;
       const ma = await handleMarketAuthRoutes(req, p, { uiToken: TOKEN }); if (ma) return ma; // P-MARKET.AUTH2 (ADR-0684)
+      const attnr = await handleAttentionRoutes(req, p, { uiToken: TOKEN, center: attention, viewing: () => fleet.promotedLane()?.id ?? null, prefs: () => uiPrefs()[ATTENTION_PREFS_KEY] }); if (attnr) return attnr; // P-ATTN.1 (ADR-0781)
       const sr = await handleSecretRoutes(req, p, { uiToken: TOKEN, srv, emit: (r) => backend.requestSecretDialog(r), destinations: { upsert: upsertVaultDestination } }); if (sr) return sr; // P-SECRET-INTAKE.1 (ADR-0476)
       if (p === "/app.js") {
         const { js } = await bundleApp();

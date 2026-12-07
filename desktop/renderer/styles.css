@@ -11550,3 +11550,26 @@ textarea.kgw-harp-in{resize:vertical;min-height:44px;font-family:var(--mono);fon
 /* the tour's capture (capture_kgw_tour.mjs, sample grove only): HUD text out of the picture */
 .kgw-view[data-kgw-shot="hint"] .kgw-hint,
 .kgw-view[data-kgw-shot="clean"] :is(.kgw-hint,.kgw-prompt,.kgw-fish,.kgw-fish-card,.kgw-roast-chip,.kgw-tip,.kgw-points-toasts){visibility:hidden}
+/* P-ATTN.1 (ADR-0781): the "Needs you" bell in the title bar and its dropdown (attention_bell.ts). The count is one
+   nowrap pill; the dropdown reuses the .cfg-opt rows (name ellipsizes, kind and age stay one line). */
+.titlebar .tb-attn{padding:4px 8px;gap:4px}
+.titlebar .tb-attn.has-attn{border-color:color-mix(in srgb,var(--amber) 55%,transparent);color:var(--txt)}
+.titlebar .tb-attn.has-attn .ic{color:var(--amber);opacity:1}
+.tb-attn .attn-count{flex:none;min-width:16px;padding:0 5px;border-radius:999px;background:var(--amber);color:#1a1300;
+  font-size:10.5px;font-weight:700;line-height:16px;text-align:center;white-space:nowrap;font-variant-numeric:tabular-nums}
+.tb-attn .attn-count[hidden]{display:none}
+.attn-pop .attn-menu{padding:12px 12px 10px}
+.attn-pop .attn-menu .cfg-lbl{margin-bottom:8px}
+.attn-pop .cfg-list{display:flex;flex-direction:column;gap:2px}
+.attn-pop .attn-row .tick{opacity:.9}
+.attn-pop .attn-row[data-kind="needs-approval"] .tick{color:var(--amber)}
+.attn-pop .attn-row[data-kind="needs-input"] .tick{color:var(--cyan)}
+.attn-pop .attn-row[data-kind="stuck"] .tick,.attn-pop .attn-row[data-kind="failed"] .tick{color:var(--red)}
+.attn-pop .attn-row[data-kind="done"] .tick{color:var(--green)}
+.attn-pop .attn-row .id{max-width:48%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.attn-pop .attn-row:focus-visible{outline:2px solid var(--accent-2);outline-offset:-2px}
+.attn-pop .attn-empty{padding:10px;color:var(--txt-3);font-size:12.5px}
+.attn-pop .attn-foot{display:flex;justify-content:flex-end;margin-top:10px;padding-top:10px;border-top:1px solid var(--line-soft)}
+.attn-pop .attn-clear{border:1px solid var(--line);background:var(--bg-2);color:var(--txt-2);border-radius:999px;padding:4px 12px;
+  font-size:12px;cursor:pointer;white-space:nowrap}
+.attn-pop .attn-clear:hover{color:var(--txt);border-color:var(--line-strong)}
