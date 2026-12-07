@@ -3,7 +3,7 @@
 
 // desktop/scripts/demo_p_fleet_min_1.mjs
 //
-// P-FLEET.MIN1 (ADR-0741): real-browser proof for the Fleet dock's Minimize button and its pill. Before, a dock
+// P-FLEET.MIN1 (ADR-0751): real-browser proof for the Fleet dock's Minimize button and its pill. Before, a dock
 // dragged to the top of the window sat over the titlebar: the desktop shell's window drag ate every click on the
 // button except the strip below the titlebar, and the dock hid the handle that moves the window. For a wide and a
 // narrow window, and the dock floating, dragged hard against the top and snapped left, with real mouse input:

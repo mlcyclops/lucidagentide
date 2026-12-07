@@ -6322,7 +6322,7 @@ td.row-act .btn-mini{padding:3px 8px;font-size:10.5px}
 .share-dock{position:fixed;z-index:55;display:flex;flex-direction:column;min-width:296px;min-height:200px;
   background:var(--bg-1);border:1px solid var(--line);border-radius:12px;overflow:hidden;
   box-shadow:0 18px 48px rgb(var(--sh-rgb) / .5),0 2px 0 rgb(var(--tint-rgb) / .02) inset;animation:fade .12s ease}
-/* P-FLEET.MIN1 (ADR-0741): the genie (dock_genie.ts) takes no clicks while it runs. */
+/* P-FLEET.MIN1 (ADR-0751): the genie (dock_genie.ts) takes no clicks while it runs. */
 .share-dock.genie-anim{pointer-events:none;will-change:transform,clip-path,opacity}
 .share-dock.snap-right{border-right-width:2px;border-right-color:var(--accent)}
 .share-dock.snap-left{border-left-width:2px;border-left-color:var(--accent)}
@@ -6881,7 +6881,7 @@ td.row-act .btn-mini{padding:3px 8px;font-size:10.5px}
    The dot colors are taken from the SAME lane-<status> custom properties the cards use (--lane), so the
    two surfaces can never drift apart. */
 #fleetDockPill.attn{border-color:var(--red)}
-/* P-FLEET.MIN1 (ADR-0741): a bigger target than the share pills (it is the way back to every agent), and a pop
+/* P-FLEET.MIN1 (ADR-0751): a bigger target than the share pills (it is the way back to every agent), and a pop
    as the minimizing dock lands in it (only added when the dock animated; dock_genie.ts gates that). */
 #fleetDockPill{height:24px;padding:0 12px;gap:7px}
 #fleetDockPill.genie-land{animation:genie-land .4s cubic-bezier(.3,1.5,.5,1)}

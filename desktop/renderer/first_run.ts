@@ -1,7 +1,7 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-// desktop/renderer/first_run.ts - #778 (ADR-0794): first-run onboarding helpers (provider "later", Esc).
+// desktop/renderer/first_run.ts - #778 (ADR-0752): first-run onboarding helpers (provider "later", Esc).
 
 /** The uiPrefs key that remembers "I'll do it later" on Connect an AI provider. */
 export const PROV_LATER_KEY = "lucid.provPromptLater";

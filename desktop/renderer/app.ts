@@ -51,7 +51,7 @@ import { icon, piMark } from "./icons.ts";
 import { aboutHtml, readmeMark } from "./about.ts";
 import { latestNotes, notesSince, type ReleaseNotes } from "./release_notes.ts"; // P-WHATSNEW.1 (ADR-0686)
 import { shouldShowWhatsNew, WHATS_NEW_HINT, whatsNewHtml } from "./whats_new.ts";
-import { firstRunEsc, PROV_LATER_KEY } from "./first_run.ts"; // #778 (ADR-0794)
+import { firstRunEsc, PROV_LATER_KEY } from "./first_run.ts"; // #778 (ADR-0752)
 import { createTriviaGame, isTriviaQuestion, triviaExplainHtml, triviaQuestionHtml, triviaVisible, type TriviaGame, type TriviaQuestion } from "./trivia.ts"; // P-TRIV.1 (ADR-0174)
 import { bankForRole } from "./trivia_roles.ts"; // P-TRIV.2 (ADR-0175): role-aware banks
 import { isIntelNewsItem, newsLineHtml } from "./trivia_news.ts"; // P-TRIV.3 (ADR-0176): the executive INTEL WIRE
@@ -5160,7 +5160,7 @@ function emailDomainOk(em: string): boolean {
   const e = em.trim().toLowerCase();
   return domains.some((d) => e.endsWith("@" + d.toLowerCase().replace(/^@/, "")));
 }
-/** #778 (ADR-0794): the boot cinematic sits above a first-run modal; its Esc-to-skip wins until it is gone. */
+/** #778 (ADR-0752): the boot cinematic sits above a first-run modal; its Esc-to-skip wins until it is gone. */
 const underBootCine = () => !!document.getElementById("bootCine");
 function promptForEmailIfMissing(onDone?: () => void): void {
   if (state.attribution?.decided || document.getElementById("emailGate")) { onDone?.(); return; }
@@ -14229,7 +14229,7 @@ function securityHtml(d: SecuritySnapshot | null): string {
   // interpolated is artifact_id, esc()'d - the action cell adds no injection surface.
   const ackSection = (cols: Col[], split: { active: Record<string, unknown>[]; reviewed: Record<string, unknown>[] }, kind: string): string => {
     const ackBtn = (r: Record<string, unknown>) => `<button class="btn-mini dismiss" data-ack="${esc(String(r.artifact_id ?? ""))}" data-tip="Mark reviewed|Removes this row from the active queue and the counters. Nothing is released - the artifact stays isolated in the provenance DB and every audit record is kept.">${icon("check", 12)} Reviewed</button>`;
-    let out = table(cols, split.active, ackBtn, kind === "quarantine" ? "Nothing quarantined" : "No approvals waiting");
+    let out = table(cols, split.active, ackBtn, kind === "quarantine" ? "Nothing awaiting review" : "No approvals waiting");
     if (split.active.length > 1) out += `<div class="row-actions"><button class="btn-mini" data-ack-all="${kind}">${icon("check", 13)} Mark all ${split.active.length} reviewed</button></div>`;
     if (split.reviewed.length) out += `<details class="sec-reviewed"><summary>${split.reviewed.length} reviewed \u00b7 still isolated \u00b7 audit kept</summary>${table(cols, split.reviewed)}</details>`;
     return out;

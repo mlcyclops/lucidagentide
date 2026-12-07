@@ -1,7 +1,7 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-// desktop/renderer/dock_genie.ts - P-FLEET.MIN1 (ADR-0741): the Fleet dock pours into its status-bar pill on
+// desktop/renderer/dock_genie.ts - P-FLEET.MIN1 (ADR-0751): the Fleet dock pours into its status-bar pill on
 // Minimize and grows back out of it on restore, like a macOS window going to the Dock.
 //
 //   - genieAllowed : pure gate. Never under OS reduced motion; never while CPU or memory is at or above

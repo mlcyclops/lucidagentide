@@ -81,14 +81,14 @@ export async function verifyDocks806(page) {
 
   // 3. Escape straight after a chip open, no page.focus(): the dock the chip opened owns the next Escape.
   await page.keyboard.press("Escape"); // focus is wherever the last click left it (inside Fleet)
-  await pause(100);
+  await page.waitForFunction(() => document.getElementById("fleetDock")?.hidden === true, { timeout: 3000 }).catch(() => {}); // the Fleet dock hides when its minimize animation ends (P-FLEET.MIN1)
   assert(!(await shown("fleetDock")), "Escape after clicking into Fleet did not minimize it");
   assert(await shown("timelineDock"), "one Escape also closed the Timeline");
   await page.click("#fleetDockPill");
   await pause(150);
   assert(await shown("fleetDock"), "the Fleet pill did not restore the dock");
   await page.keyboard.press("Escape"); // restore from the pill moves focus into the dock
-  await pause(100);
+  await page.waitForFunction(() => document.getElementById("fleetDock")?.hidden === true, { timeout: 3000 }).catch(() => {}); // the Fleet dock hides when its minimize animation ends (P-FLEET.MIN1)
   assert(!(await shown("fleetDock")), "Escape straight after a pill restore did not minimize Fleet");
   await page.click("#ctTimeline"); await pause(100); // close
   await page.click("#ctTimeline"); // reopen from the chip: focus is on the chip button

@@ -21,7 +21,7 @@ export const DOCK_DEF_H = 496;
 /** How close (px) a dragged edge must get to a frame to snap to it. */
 export const SNAP_PX = 40;
 const MARGIN = 12;
-/** P-FLEET.MIN1 (ADR-0741): the app titlebar's height (styles.css `.titlebar`, height:40px). It is how the user moves
+/** P-FLEET.MIN1 (ADR-0751): the app titlebar's height (styles.css `.titlebar`, height:40px). It is how the user moves
  *  the window (-webkit-app-region:drag), so no dock ever covers it: every dock's top stays a margin below it. */
 export const TITLEBAR_H = 40;
 const TOP = TITLEBAR_H + MARGIN;

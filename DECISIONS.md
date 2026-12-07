@@ -29488,7 +29488,7 @@ Record for each: bytes downloaded; wall time from accept to the app back; files 
 5. Payload diet, measured in the same increment: replace the compiled engines in `repo/bin` (537 MB, each embedding Bun) with one shared `runtimes/bun` running a prebuilt JS bundle (ADR-0260 forbids module-loading `.ts` from a protected install folder, not a bundle); drop dev-only packages from `node_modules`.
 
 **Consequences if accepted.** A release that touches only `app` downloads that layer's changed bytes and writes only its changed files. Release CI publishes the manifest beside `latest.yml` and `release-identity-gate.ts` checks it. Proof would be builder and verifier tests (a tampered file, a tampered manifest, a wrong key and a missing layer each refuse the update) and the measured bytes and files for the ADR-0743 test versions, recorded here.
-## ADR-0741: P-FLEET.MIN1, docks stay below the titlebar, the Fleet Minimize button answers everywhere, and the dock pours into its pill (2026-12-06)
+## ADR-0751: P-FLEET.MIN1, docks stay below the titlebar, the Fleet Minimize button answers everywhere, and the dock pours into its pill (2026-12-06)
 
 **Context.** A Fleet dock dragged to the top of the window overlaps the titlebar, which is `-webkit-app-region: drag`. The desktop shell hit-tests drag regions in the OS before the page sees the click, so a dock control that did not opt out itself (Minimize, the share docks' Close) only answered on the strip below the titlebar: users could click it only "under the little arrow". Ask, + Agent and More worked because `.btn-mini` carries `no-drag`. The corner resize handle (15px, z 3) also reached over the button's top-right corner. Minimize itself was an instant swap to a small 22px pill.
 
@@ -29499,7 +29499,7 @@ A dock over the titlebar also hid the handle that moves the window.
 **Proof.** `bun test desktop/renderer/dock_genie.test.ts`. `desktop/scripts/demo_p_fleet_min_1.mjs` (wide and narrow; floating, dragged hard against the top, snapped left): the dock's top stays below the titlebar, elementFromPoint on every point of the button, a corner click minimizes animated, a click just outside the pill restores, instant under reduced motion and with the engine's CPU stubbed to 95%, auditBoxes on the header and status bar. `share_dock.test.ts` pins the titlebar bound. In a frameless Electron 44 window over the QA engine, before: WM_NCHITTEST on the button's row inside the titlebar returned HTCAPTION (the click was a window drag); after: the dock dragged to the top stops below the titlebar and every titlebar point above it returns HTCAPTION (the window moves from anywhere on it).
 
 **Consequences.** The Share, Join, Voice and Timeline docks get the same titlebar bound (and the share docks the bigger pill hit area); a dock can no longer use the top 52px of the window; only the Fleet dock animates, because only it has the load signal. Relates to ADR-0232, ADR-0273, ADR-0659.
-## ADR-0794: #778, Esc picks "later" on first-run modals and the provider "later" is remembered (2026-12-07)
+## ADR-0752: #778, Esc picks "later" on first-run modals and the provider "later" is remembered (2026-12-07)
 
 **Context.** A first launch stacks the role, email, CUI and Connect an AI provider modals. None answered Esc, and "I'll do it later" on the provider modal was forgotten, so it came back on every launch for anyone who works through the picker or a gateway.
 

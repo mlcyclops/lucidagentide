@@ -55,7 +55,7 @@ import { remoteLanes, type RemoteSpokeState } from "./remote_spokes_model.ts";
 import { agentsOn, BOARD_AGENTS_MAX, BOARD_LAYOUTS, BOARD_NAME_MAX, boardHasNeeds, boardLayoutOf, boardNameProblem, BOARDS_MAX, EVERYTHING, findBoard, liveForPrune, needsYou, nextBoardName, nextNeedingYou, type LiveAgent, type NextJump } from "./fleet_boards_view.ts";
 // P-FLEET.L18: named lane groups - pure model; this file owns only chips, dividers and storage.
 import { assignLane, createGroup, groupSections, laneCollapsed, loadGroups, pruneLanes, removeGroup, saveGroups, toggleCollapsed, type LaneGroups } from "./lane_groups.ts";
-import { genie, genieAllowed, type MachineLoad } from "./dock_genie.ts"; // P-FLEET.MIN1 (ADR-0741): the minimize animation
+import { genie, genieAllowed, type MachineLoad } from "./dock_genie.ts"; // P-FLEET.MIN1 (ADR-0751): the minimize animation
 import { clampToViewport, DOCK_MIN_H, DOCK_MIN_W, loadDockState, saveDockState, snapDecision, type DockShape, type DockState, type DockStorage } from "./share_dock.ts";
 import { liveDockEscapes, showDock } from "./share_dock_dom.ts";
 import { isAutoPreviewPath } from "./preview_tabs.ts";
@@ -203,7 +203,7 @@ let deps: FleetGridDeps | null = null;
 let dock: HTMLElement | null = null;
 let dockState: DockState | null = null;
 let pill: HTMLElement | null = null;
-/** P-FLEET.MIN1 (ADR-0741): the last CPU and memory the poll read; the genie skips itself while either is high. */
+/** P-FLEET.MIN1 (ADR-0751): the last CPU and memory the poll read; the genie skips itself while either is high. */
 let lastLoad: MachineLoad | null = null;
 let pollTimer: number | null = null;
 const runs = new Map<string, LaneRun>();
@@ -1022,7 +1022,7 @@ const onKey = (e: KeyboardEvent): void => {
   if (dock && liveDockEscapes(dock, e)) { e.preventDefault(); minimize(); }
 };
 
-/** P-FLEET.MIN1 (ADR-0741): animate the dock into or out of its pill? Not under OS reduced motion, and not while
+/** P-FLEET.MIN1 (ADR-0751): animate the dock into or out of its pill? Not under OS reduced motion, and not while
  *  the last poll saw CPU or memory high. */
 function genieOn(): boolean {
   return genieAllowed(lastLoad, window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false);
