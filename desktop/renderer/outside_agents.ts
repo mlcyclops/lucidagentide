@@ -66,7 +66,7 @@ function warnToast(title: string, desc?: string): void {
 
 export function openOutsideAgents(): void {
   if (dock) { dock.focus(); return; }
-  dock = el(`<div id="xagentsDock" class="share-dock xa-dock" role="dialog" aria-label="Outside agents" tabindex="-1">
+  dock = el(`<div id="xagentsDock" class="share-dock xa-dock side-panel" role="dialog" aria-label="Outside agents" tabindex="-1">
     <div class="share-dock-head">
       <span class="share-dock-grip">${icon("shield", 14)}</span>
       <span class="share-dock-title">Outside agents</span>
