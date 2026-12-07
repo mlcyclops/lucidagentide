@@ -12,6 +12,9 @@
 //   A4  the composer Agent name (.abd-name) passes the same size and contrast bar;
 //   A5  each caption is one line with an ellipsis, elementFromPoint at each tile hits that tile, auditBoxes from
 //       demo_p_spacing_1.mjs finds no touching boxes in the rail, and the rail and tile boxes match the base.
+//   A6  an idle tile's working LED is off at rest;
+//   A7  an idle tile's frame (border, background) is dimmed at rest versus hovered, and with LUCID_776_BASE from
+//       master it matches master's dimmed frame within 6/255 per channel, sampled from a real screenshot.
 // Contrast is measured with ancestor opacity off (hovered rail) and also reported at rest (the dimmed idle rail).
 // Themes are switched by setting <html data-theme>, the attribute applyTheme() writes; the original is restored.
 //
@@ -100,6 +103,25 @@ function measure() {
   };
 }
 
+/** A7: the idle tiles' painted frame (top border centre, left padding at mid height) read from a real screenshot. */
+async function frameSample(page) {
+  const rects = await page.evaluate(() => [...document.querySelectorAll(".agr-list .agr-tile:not(.work):not(.hot):not(.agr-add)")]
+    .map((t) => { const r = t.getBoundingClientRect(); return { text: t.querySelector(".l")?.textContent.trim() ?? "", x: r.left, y: r.top, w: r.width, h: r.height }; })
+    .filter((r) => r.w > 0));
+  const out = [];
+  for (const r of rects) {
+    const png = await page.screenshot({ encoding: "base64", clip: { x: r.x, y: r.y, width: r.w, height: r.h, scale: 1 } });
+    const px = await page.evaluate(async (src, pts) => {
+      const img = new Image(); img.src = `data:image/png;base64,${src}`; await img.decode();
+      const c = document.createElement("canvas"); c.width = img.width; c.height = img.height;
+      const g = c.getContext("2d"); g.drawImage(img, 0, 0);
+      return pts.map(([x, y]) => [...g.getImageData(x, y, 1, 1).data.slice(0, 3)]);
+    }, png, [[Math.floor(r.w / 2), 0], [2, Math.floor(r.h / 2)]]);
+    out.push({ text: r.text, border: px[0], bg: px[1] });
+  }
+  return out;
+}
+
 export async function verify776(page, base = null) {
   const fails = [];
   const check = (ok, msg) => { if (!ok) fails.push(msg); };
@@ -118,6 +140,10 @@ export async function verify776(page, base = null) {
   await new Promise((r) => setTimeout(r, 250));
   const now = await page.evaluate(measure);
   const audit = await page.evaluate(auditBoxes, ".agr-view", MIN_GAP);
+  const frame = await frameSample(page);
+  const railBox = await page.evaluate(() => { const r = document.querySelector(".agr-view")?.getBoundingClientRect(); return r ? [r.left + r.width / 2, r.bottom - 4] : null; });
+  let frameHover = [];
+  if (railBox) { await page.mouse.move(...railBox); await new Promise((r) => setTimeout(r, 400)); frameHover = await frameSample(page); await page.mouse.move(1, 1); await new Promise((r) => setTimeout(r, 400)); }
 
   check(now.tiles.length >= 2, `A0 expected an Agent tile and the add tile, found ${now.tiles.length}`);
   const add = now.tiles.find((t) => t.add);
@@ -139,6 +165,14 @@ export async function verify776(page, base = null) {
   for (const t of now.tiles.filter((x) => !x.work && x.led !== null)) check(t.led === 0, `A6 idle tile "${t.text.slice(0, 16)}" shows its working LED at rest (opacity ${t.led})`);
   for (const t of now.tiles) check(t.hit, `A5 elementFromPoint at the center of tile "${t.text.slice(0, 16)}" does not hit the tile`);
   check(audit.length === 0, `A5 auditBoxes: ${audit.join("; ")}`);
+  const near = (a, b) => a.every((v, i) => Math.abs(v - b[i]) <= 6);
+  check(frame.length >= 1, "A7 no idle Agent tile to sample");
+  for (const f of frame) {
+    const h = frameHover.find((x) => x.text === f.text);
+    if (h) check(!near(f.border, h.border), `A7 idle tile "${f.text.slice(0, 16)}" frame not dimmed at rest (border ${f.border} = hovered ${h.border})`);
+    const b = base?.frame?.find((x) => x.text === f.text);
+    if (b) check(near(f.border, b.border) && near(f.bg, b.bg), `A7 idle tile "${f.text.slice(0, 16)}" frame at rest border ${f.border} bg ${f.bg}, master ${b.border} / ${b.bg}`);
+  }
   if (base) {
     for (const t of now.tiles.filter((x) => !x.add)) {
       const b = base.now.tiles.find((x) => !x.add && x.text === t.text);
@@ -151,7 +185,7 @@ export async function verify776(page, base = null) {
     if (base.now.rail && now.rail && base.now.vw === now.vw) check(base.now.rail.w === now.rail.w && base.now.rail.x === now.rail.x, `A5 rail moved: base ${JSON.stringify(base.now.rail)} now ${JSON.stringify(now.rail)}`);
     if (base.now.vw === now.vw) now.tiles.forEach((t, i) => { const b = base.now.tiles[i]; if (b && t.tile && b.tile) check(t.tile.x === b.tile.x && t.tile.w === b.tile.w, `A5 tile ${i} moved or resized horizontally: base ${JSON.stringify(b.tile)} now ${JSON.stringify(t.tile)}`); });
   }
-  return { fails, now, audit, perTheme: perTheme.map((m) => ({ theme: m.theme, captions: [...m.tiles, ...m.composer].map((c) => ({ text: c.text.slice(0, 20), px: c.px, hover: c.contrast.hover, rest: c.contrast.rest })) })) };
+  return { fails, now, audit, frame, frameHover, perTheme: perTheme.map((m) => ({ theme: m.theme, captions: [...m.tiles, ...m.composer].map((c) => ({ text: c.text.slice(0, 20), px: c.px, hover: c.contrast.hover, rest: c.contrast.rest })) })) };
 }
 
 if (import.meta.main || (typeof process !== "undefined" && process.argv[1]?.endsWith("demo_p_776.mjs"))) {
