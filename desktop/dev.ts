@@ -159,6 +159,8 @@ import { parseJudgmentReport } from "../harness/judgment/trace_schema.ts"; // P-
 import { openHubWindow } from "./hub_launch.ts"; // P-TUI.2: the Fleet view's Terminal hub button
 import { createLaneWorktree, removeLaneWorktree } from "./lane_worktree.ts"; // P-FLEET.WT1: a lane in its own git worktree
 import { readLaneReview, sendReviewNotes } from "./lane_review.ts"; // P-DIFFNOTE.1 (ADR-0782): Review changes on a lane
+import { WorktreeSetupRuns, WorktreeSetupStore } from "./worktree_setup.ts"; // P-WTSETUP.1 (ADR-0787): setup commands in a lane's new worktree
+import { handleWorktreeRoutes } from "./worktree_routes.ts"; // P-WTSETUP.1 (ADR-0787): /api/worktrees*, Settings > Repository
 import { cloneRepo, CLONE_ROOT, hostTokenForUrl, removeRecentWorkspace, setWorkspace, workspaceInfo, wsName } from "./workspace.ts";
 import { ghToken, githubRepoChoices, localRepoChoices, observeToolCall, peekRepoContext, repoContext, type RepoChoiceSource } from "./repo_probe.ts"; // P-REPO.1 (ADR-0406)
 import { egressAllowAllManaged, egressDecision, egressDecisionDetailed, egressPosture } from "./egress_policy.ts"; // P-PREVIEW.3b + P-NETWL.5; P-ASKLUCID.9: image edits
@@ -1871,15 +1873,17 @@ backend.carriedNotes = () => carryPendingNotes("master"); // ADR-0414: same carr
 // closed window leaves their agents running. LUCID_LANE_HOLDERS=0 turns it off (lanes are this engine's children).
 const laneHolders = process.env.LUCID_LANE_HOLDERS === "0" ? null : HolderPool.forEngine();
 console.log(laneHolders ? `[fleet] lane holders on (${laneHolders.binary})` : "[fleet] lane holders off: lanes end with this engine");
+// A lane's child env overlay. P-WTSETUP.1 (ADR-0787): its worktree setup commands run with the same overlay.
+const laneChildEnv = (laneId: string, cwd: string): Record<string, string> => {
+  const wsSecrets = workspaceSecretEnv(cwd); // P-VAULT-ENV.1; vaultRedactEnv: the lane's tool results hide them (security review)
+  return { ...wsSecrets, ...(process.platform === "win32" ? prependPathOverlay(process.env, gitCmdDir()) : {}), ...interjectChildEnv(laneId), ...vaultRedactEnv(wsSecrets) };
+};
 const fleet: FleetLaneManager = new FleetLaneManager({
   holders: laneHolders,
   argv: fleetLaneArgv, masterModel: () => backend.activeModelName(), recordLaneSession: appendLaneLedger,
   masterSessionId: () => backend.currentSessionId(), // P-SWITCH.2 (ADR-0404): one session, one owner
   claims: backend.writeClaims, history: backend.durations, // P-WAIT.1: one set of file claims, P-PROGRESS.1: one estimate history, with the master
-  env: (laneId, cwd) => {
-    const wsSecrets = workspaceSecretEnv(cwd); // P-VAULT-ENV.1; vaultRedactEnv: the lane's tool results hide them (security review)
-    return { ...wsSecrets, ...(process.platform === "win32" ? prependPathOverlay(process.env, gitCmdDir()) : {}), ...interjectChildEnv(laneId), ...vaultRedactEnv(wsSecrets) };
-  },
+  env: laneChildEnv,
   interject: (laneId, text) => { addInterject(laneId, text); },
   carriedNotes: carryPendingNotes, // ADR-0414: notes no tool step picked up ride the lane's next prompt
   // P-OWN.1: a spoke's authored path lands in the ledger; its prompts open with the checkout briefing.
@@ -1898,6 +1902,17 @@ fleet.setAutoDefault(!!loadSettings().fleetAutoApprove);
 // P-FLEET-BOARDS.1 (ADR-0601): boards live in the engine, in fleet-boards.json under the data root, so every
 // window of this engine shows the same boards.
 const fleetBoards = openBoards(process.env.LUCID_DATA_ROOT || join(homedir(), ".omp"));
+// P-WTSETUP.1 (ADR-0787): per-repository worktree setup commands (Settings > Repository; a repository's own list runs
+// only once approved) run in each new lane worktree with the lane's env overlay, each command scanned first
+// (fail-closed), its steps on the lane's activity.
+const worktreeSetupStore = new WorktreeSetupStore(join(process.env.LUCID_DATA_ROOT || join(homedir(), ".omp"), "worktree-setup.json"));
+const worktreeSetup = new WorktreeSetupRuns({
+  store: worktreeSetupStore,
+  env: laneChildEnv,
+  scan: async (text) => { const d = await scanAndDecide(agentScanner(), text); return { block: d.block, reason: d.reason }; },
+  note: (laneId, e) => fleet.noteActivity(laneId, { type: "tool", ...e }),
+  hold: (laneId, reason) => fleet.setHold(laneId, reason), // the lane's prompts are staged until its setup is over
+});
 // P-AOS.1 (ADR-0452): the AOS-1 orchestrator state. Its heartbeat is this engine's own pulse: an orbit that
 // sees it age past 1.5x / 3x the interval is looking at a frozen or dead engine.
 const fleetGoal = new FleetGoal({
@@ -2939,6 +2954,15 @@ return Bun.serve({
       const vr = await handleVaultRoutes(req, p, { uiToken: TOKEN }); if (vr) return vr; // P-VAULT-V2.1 (ADR-0474)
       const vb = await handleVaultBackupRoutes(req, p, { uiToken: TOKEN }); if (vb) return vb; // P-VAULT-UI.1 (ADR-0475)
       if (p.startsWith("/api/git-ai/")) { srv.timeout(req, 0); const ga = await handleGitAiRoute(req, p, gitAi); if (ga) return ga; } // P-GITAI.1 (ADR-0783): UI token only; a hook or a draft can outlast the idle timeout
+      // P-WTSETUP.1 (ADR-0787): Settings > Repository (setup commands, approval, the worktrees list). UI token only.
+      const wtr = await handleWorktreeRoutes(req, p, {
+        uiToken: TOKEN, runs: worktreeSetup, store: worktreeSetupStore,
+        workspaces: () => { const w = workspaceInfo(); return [w.current, ...w.recent.map((r) => r.path)]; },
+        lanes: () => fleet.sessionsView(),
+        endLane: async (laneId) => { const r = fleet.remove(laneId, true); if (r.ok) { await r.ended; await forgetControllerLane(controllerDeps, laneId); } },
+        holdOpen: (r) => srv.timeout(r, 0),
+      });
+      if (wtr) return wtr;
       // P-SESSXFER.1 (ADR-0682): history export/import, UI token only (not in AGENT_ROUTES). A lane's sessions are
       // every session the ledger says it ran plus the one it holds now.
       const sx = await handleSessionTransferRoutes(req, p, {
@@ -7082,7 +7106,7 @@ return Bun.serve({
         }
         return json({ ok: true, data: { targets: [...live, ...remembered] } });
       }
-      if (p === "/api/fleet/status") return json({ ok: true, data: await fleet.status() });
+      if (p === "/api/fleet/status") return json({ ok: true, data: worktreeSetup.decorate(await fleet.status()) }); // P-WTSETUP.1: each lane's setup summary
       // P-ATTACH.1 (ADR-0598): stage one file a prompt bar received (copy, extract, scan fail-closed), drop one,
       // and read the policy. UI token only (never AGENT_ROUTES): the agent must not be able to stage text into
       // the user's next message.
@@ -7395,7 +7419,10 @@ return Bun.serve({
         }
         const r = await fleet.spawn({ cwd, model: typeof b.model === "string" && b.model ? b.model : undefined, name: typeof b.name === "string" && b.name ? b.name : undefined, ...(resume ? { resume } : {}) });
         if (lane?.ok && !r.ok) await removeLaneWorktree(lane);
-        return json({ ok: true, data: lane?.ok && r.ok ? { ...r, worktree: { path: lane.path, branch: lane.branch } } : r });
+        // P-WTSETUP.1 (ADR-0787): the repository's setup commands run in the new worktree in the background; the lane
+        // is up already, and a failure or a missing approval shows on its card with Retry.
+        const setup = lane?.ok && r.ok && r.lane ? worktreeSetup.start({ laneId: r.lane.id, root: lane.root, path: lane.path, branch: lane.branch }) : null;
+        return json({ ok: true, data: lane?.ok && r.ok ? { ...r, worktree: { path: lane.path, branch: lane.branch, ...(setup ? { setup: worktreeSetup.summary(setup.laneId) } : {}) } } : r });
       }
       // P-FLEET.L3: lane prompts carry P-VISION.1 image blocks like /api/chat (defensively filtered,
       // capped at 6). The same filter guards the queue and its drain below.

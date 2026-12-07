@@ -58,6 +58,7 @@ import { bankForRole } from "./trivia_roles.ts"; // P-TRIV.2 (ADR-0175): role-aw
 import { isIntelNewsItem, newsLineHtml } from "./trivia_news.ts"; // P-TRIV.3 (ADR-0176): the executive INTEL WIRE
 import { hydrateVaultSettings } from "./vault_settings.ts"; // P-VAULT-UI.1 (ADR-0475): Settings > Credential vault
 import { BRH_SEC, BRH_SUB, BRH_TITLE, hydrateBrowserRelaySettings } from "./browser_relay_settings.ts"; // Settings > Chrome browser relay
+import { hydrateWorktreeSettings, mountWorktreeSettings, WTS_SEC, WTS_SUB, WTS_TITLE } from "./worktree_settings.ts"; // P-WTSETUP.1 (ADR-0787): Settings > Repository
 import { sectionizeAnswer, shouldSectionize, type AnswerSection } from "./answer_sections.ts"; // P-CHAT.A (ADR-0188): settled-turn collapsible sections
 import { interleaveChips, chipsInterleave, toolChip, type ToolMark, type ToolChip } from "./answer_chips.ts"; // P-CHAT.B (ADR-0189) + .B.1: inline tool-event chips (only when they interleave)
 import { describeTool } from "./tool_describe.ts"; // P-PROGRESS.1: what a tool call is doing, in plain words
@@ -7256,6 +7257,7 @@ let setVoice: VoiceSettingsView | null = null;
 const SET_SHELL: Record<SettingsSecId, () => string> = {
   overview: () => secOverview(),
   workspace: () => setSkel("workspace", "Workspace", "folder \u00b7 clone \u00b7 git", true),
+  [WTS_SEC]: () => setSkel(WTS_SEC, WTS_TITLE, WTS_SUB, true), // P-WTSETUP.1 (ADR-0787): worktree setup commands + the worktrees list
   // Profile is just the local name we already hold in state - render it instantly (no skeleton /
   // no fetch wait; the first /api/settings call pays a ~0.6s cold cost that made this lag).
   profile: () => secProfile({ username: state.username, email: state.email, attribution: state.attribution ?? undefined }),
@@ -7475,6 +7477,7 @@ function hydrateSettings(): void {
   hydrateWhitelist(); // P-NETWL.2 (ADR-0106)
   void hydrateVaultSettings(); // P-VAULT-UI.1 (ADR-0475)
   void hydrateBrowserRelaySettings(); // the omp Chrome browser relay host
+  void hydrateWorktreeSettings(); // P-WTSETUP.1 (ADR-0787)
   void hydrateVaultDestinations(); // P-VAULT-DEST.1 (ADR-0478)
   void bridge.asksage().then(async (a) => {
     if (a) state.asksage = a;
@@ -22943,6 +22946,7 @@ seedThread();
 void recoverMasterTurn();
 void startupRecovery(); // P-RECOVER.1 (ADR-0385): resume the previous session after an unclean exit, report either way
 mountSecretIntake(); // P-SECRET-INTAKE.1 (ADR-0476): re-open a secret request still waiting after a reload
+mountWorktreeSettings({ openSettingsTo }); // P-WTSETUP.1 (ADR-0787): a Fleet card's setup chip opens Settings > Repository
 // Sessions panel: remember your choice across launches; default OPEN so a past
 // conversation is one click away (it used to start collapsed → expand-then-click felt like
 // a double-click). Collapse it once and it stays collapsed.

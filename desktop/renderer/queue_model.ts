@@ -197,8 +197,8 @@ export function canSteer(ctx: { hold: boolean; running: boolean; images: number 
  *  awaiting input or done) with something staged, and NOT while a push from it is in flight: the drain
  *  pops the queue head, and the pushed prompt belongs to the parallel lane. Measured with a real lane
  *  before this rule: a source that finished first ran the pushed prompt on its own checkout too. */
-export function laneDrainReady(ctx: { streaming: boolean; queued: number; status: string; pushing: boolean }): boolean {
-  return !ctx.streaming && ctx.queued > 0 && !ctx.pushing && (ctx.status === "awaiting-input" || ctx.status === "done");
+export function laneDrainReady(ctx: { streaming: boolean; queued: number; status: string; pushing: boolean; /** P-WTSETUP.1 (ADR-0787): the worktree setup holds its prompts */ held?: boolean }): boolean {
+  return !ctx.streaming && ctx.queued > 0 && !ctx.pushing && !ctx.held && (ctx.status === "awaiting-input" || ctx.status === "done");
 }
 
 /** P-FLEET.DRAIN1 (ADR-0644): the lane view to keep from a status poll. A poll ASKED before this lane's last

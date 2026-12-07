@@ -78,6 +78,7 @@ import { autofitPlan, CARD_DEF_W, CARD_GAP, CARD_MIN_H, CARD_MIN_W, clampSize, d
 // P-TOKENS.1: the lane's context-fill chip escalates on the SAME thresholds as the composer's token button.
 import { fmtTokens, fmtUsd, meterBadge, newMeter, onUsage, type MeterState } from "./token_meter.ts";
 import { openHubFrom } from "./hub_button.ts"; // P-TUI.2
+import { onSetupChipClick, paintSetupChip } from "./worktree_settings.ts"; // P-WTSETUP.1 (ADR-0787): the worktree setup chip
 import { laneChipHostHtml, paintPreviewChip } from "./preview_chip.ts"; // P-PREVIEW.CHIP1: the one preview chip
 import type { ChipState } from "./preview_curtain.ts"; // P-PREVIEW-CURTAIN.1 (ADR-0621)
 import { vizBus } from "./viz_bus.ts"; // P-VIZ.1 (ADR-0622): the lane sink's Visualize tap
@@ -1594,6 +1595,7 @@ function buildCard(run: LaneRun): HTMLElement {
       <button class="fleet-grp-chip" data-fleet-grp data-tip="Group|File this agent under a named group on the grid. Presentation only - the agent's work is untouched."></button>
       <span class="fleet-usage" data-fleet-usage data-tone="ok" hidden></span>
       <span class="fleet-health" data-fleet-health data-health-action="quiet" hidden></span>
+      <button class="fleet-setup" type="button" data-fleet-setup data-setup-state="running" hidden></button>
       <span class="fleet-quiet" data-fleet-quiet hidden></span>
       <span class="hud-ring lane-ring" data-lane-ring hidden data-tip="Progress|Working."><svg viewBox="0 0 22 22" width="15" height="15" aria-hidden="true"><circle class="hud-ring-track" cx="11" cy="11" r="8"/><circle class="hud-ring-arc" pathLength="100" cx="11" cy="11" r="8"/></svg></span>
       <select class="fleet-model" data-fleet-model aria-label="Agent model"></select>
@@ -1842,6 +1844,8 @@ function paintFrame(run: LaneRun): void {
         : `The harness canceled and resumed this agent in place: ${h.reason}`);
     }
   }
+  const setupChip = $("[data-fleet-setup]", card) as HTMLElement | null;
+  if (setupChip) paintSetupChip(setupChip, v.setup); // P-WTSETUP.1 (ADR-0787): the worktree setup, running / failed / waiting
   paintProgress(run); // P-PROGRESS.1
   // P-FLEET.L4: lanes have NO turn clock, so a long silent stretch must be LEGIBLE instead of fatal.
   // P-HEALTH.1: `openCalls` is WHY a silent lane is only quiet and not probed - a tool call is still out.
@@ -2286,7 +2290,7 @@ export async function startWorktreeLane(o: { cwd: string; model?: string; name: 
 function maybeDrain(run: LaneRun): void {
   // P-PUSH.PAR1: the queue holds while a push from this lane is in flight; the push's settle (refresh)
   // resumes it.
-  if (!deps || !laneDrainReady({ streaming: run.streaming, queued: run.view.queued.length, status: run.view.status, pushing: pushingLanes.has(run.view.id) })) return;
+  if (!deps || !laneDrainReady({ streaming: run.streaming, queued: run.view.queued.length, status: run.view.status, pushing: pushingLanes.has(run.view.id), held: !!run.view.held })) return;
   const id = run.view.id;
   const next = run.view.queued[0]!;
   beginOwnTurn(run); // P-FLEET.DOCK1: the drained turn streams here, never also on a follow
@@ -2952,6 +2956,8 @@ function onClick(ev: Event): void {
   if (t.closest("[data-fleet-auto]")) { toggleAuto(run); return; }
   if (t.closest("[data-fleet-allow]")) { answer(run, true); return; }
   if (t.closest("[data-fleet-deny]")) { answer(run, false); return; }
+  const setupChip = t.closest<HTMLElement>("[data-fleet-setup]");
+  if (setupChip) { onSetupChipClick(run.view.id, run.view.setup, setupChip); return; } // P-WTSETUP.1 (ADR-0787): Retry, Start anyway, Settings
   if (t.closest("[data-fleet-retry]")) { runRetry(run); return; }
   if (t.closest("[data-fleet-respawn]")) { runRespawn(run); return; }
   // P-LIVENESS.1 (ADR-0418): the user's Stop command on a call marked likely stuck.

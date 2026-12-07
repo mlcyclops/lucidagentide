@@ -11520,6 +11520,44 @@ textarea.kgw-harp-in{resize:vertical;min-height:44px;font-family:var(--mono);fon
 .brh-k{flex:none;font-size:11.5px;color:var(--txt-3)}
 .brh-id{flex:1;min-width:0;font-family:var(--mono);font-size:11.5px;color:var(--accent-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;user-select:all}
 .brh-actions{margin-bottom:10px}
+/* P-WTSETUP.1 (ADR-0787): Settings > Repository (renderer/worktree_settings.ts) and the Fleet card's setup chip. Every
+   label is one line and ellipsizes (AGENTS.md 11); chips never wrap; prose sits in one block element. */
+.wts-h{margin:14px 0 7px;font-size:11.5px;font-weight:650;color:var(--txt-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.wts-h:first-child{margin-top:2px}
+.wts-h code{font-family:var(--mono);font-size:11px;color:var(--accent-2)}
+.wts-row{display:flex;align-items:center;gap:10px;min-width:0;margin:0 0 10px}
+.wts-k{flex:none;font-size:11.5px;color:var(--txt-3);white-space:nowrap}
+.wts-v{flex:1;min-width:0;font-size:12px;color:var(--txt);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.wts-repo{flex:1;min-width:0}
+.wts-num{flex:none;width:110px}
+.wts-cmds{display:block;width:100%;box-sizing:border-box;min-height:66px;margin:0 0 10px;resize:vertical;font-family:var(--mono);font-size:11.5px;line-height:1.5}
+.wts-acts{margin:0 0 10px}
+.wts-muted{margin:0 0 10px;font-size:12px;color:var(--txt-3)}
+.wts-muted code{font-family:var(--mono);font-size:11px;color:var(--accent-2)}
+.wts-cmds-list{margin:0 0 8px;padding:0 0 0 20px;font-size:11.5px;color:var(--txt-2)}
+.wts-cmds-list li{margin:0 0 3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.wts-cmds-list code{font-family:var(--mono);color:var(--txt)}
+[data-sec="repository"] .set-note{margin:0 0 10px}
+.set-note.wts-warn{margin:0 0 8px;text-align:left}
+.wts-wts{display:flex;flex-direction:column;gap:10px}
+.wts-wt{min-width:0;padding:10px 11px 0;border:1px solid var(--line-soft);border-radius:10px;background:var(--bg-1)}
+.wts-wt-name{font-size:12.5px;font-weight:650;color:var(--txt);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin:0 0 7px}
+.wts-chips{display:flex;flex-wrap:wrap;gap:6px;min-width:0;margin:0 0 9px}
+.wts-chip{flex:none;max-width:100%;box-sizing:border-box;padding:1px 7px;border-radius:999px;font-size:10.5px;line-height:1.6;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+  color:var(--txt-2);background:var(--bg-2)}
+.wts-chip.t-warn{color:var(--amber-txt,var(--amber));background:color-mix(in srgb,var(--amber) 11%,var(--bg-2))}
+.wts-chip.t-ok{color:var(--green-txt,var(--green));background:color-mix(in srgb,var(--green) 11%,var(--bg-2))}
+[data-sec="repository"] .brh-line{margin:0 0 9px}
+.wts-log{margin:0 0 10px;max-height:220px;overflow:auto;padding:8px 10px;border-radius:8px;background:var(--bg-0);color:var(--txt-2);
+  font-family:var(--mono);font-size:11px;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere}
+.fleet-setup{flex:none;font-family:var(--mono);font-size:9.5px;white-space:nowrap;border-radius:5px;padding:0 4px;max-width:180px;overflow:hidden;
+  text-overflow:ellipsis;cursor:pointer;color:var(--txt-3);border:1px solid var(--line);background:var(--bg-1)}
+.fleet-setup[hidden]{display:none}
+.fleet-setup[data-setup-state="failed"],.fleet-setup[data-setup-state="blocked"]{color:var(--amber);border-color:color-mix(in srgb,var(--amber) 40%,var(--line));
+  background:color-mix(in srgb,var(--amber) 9%,transparent)}
+.fleet-setup:hover{border-color:var(--line-strong);color:var(--txt)}
+.wts-chip-menu{min-width:210px}
+.wts-chip-menu .nm{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 
 /* P-WORLDS.KG20 (ADR-0735): the Knowledge World's picture tour (kgw_tour.ts). The Tour button's New dot; the slideshow
    over the whole stage: a header (title, All | What's new, the count, Close), the picture between Previous and Next
