@@ -442,15 +442,18 @@ describe("fitHint (#811)", () => {
   test("returns the hint unchanged when it fits", () => {
     expect(fitHint(hint, 200)).toBe(hint);
   });
-  test("drops whole items from the end, never cuts mid-item", () => {
+  test("drops whole items before the last, keeping ? help last", () => {
     const out = fitHint(hint, 45);
     expect(out).not.toContain("…");
     expect(Bun.stringWidth(out)).toBeLessThanOrEqual(45);
-    expect(out).toBe(" j/k select · ⏎ open · n new · x kill");
+    expect(out).toBe(" j/k select · ⏎ open · n new · ? help");
   });
-  test("falls back to char truncation when the first item alone does not fit", () => {
+  test("keeps the last item alone when first and last do not fit", () => {
+    expect(fitHint(hint, 12)).toBe(" ? help");
+  });
+  test("falls back to char truncation when the last item alone does not fit", () => {
     const out = fitHint(hint, 6);
-    expect(out).toBe(" j/k …");
+    expect(out).toBe(" ? he…");
     expect(Bun.stringWidth(out)).toBeLessThanOrEqual(6);
   });
   test("measures wide chars", () => {
@@ -471,7 +474,8 @@ describe("fitHint (#811)", () => {
       const [, left, , right] = m!;
       expect(left).not.toContain("…");
       expect(right).toBe("agent engine · lucid hub");
-      expect(left!.endsWith(cols === 120 ? "⌃k palette · ? help" : "⌃k palette")).toBe(true);
+      expect(left!.endsWith(cols === 120 ? "⌃k palette · ? help" : "? help")).toBe(true);
+      if (cols === 80) expect(left).not.toContain("⌃k palette");
     });
   }
 });
