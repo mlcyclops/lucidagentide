@@ -2610,7 +2610,10 @@ body.resizing .sidebar,body.resizing .inspector{transition:none}
 .composer textarea{flex:1;background:transparent;border:0;resize:none;color:var(--txt);
   font-family:inherit;font-size:15px;line-height:1.5;padding:7px 0 7px 4px;max-height:82px;outline:none;user-select:text;
   scrollbar-width:thin;caret-color:var(--accent-2)}
-.composer textarea::placeholder{color:var(--txt-4);transition:color var(--t) var(--ease)}
+.composer textarea::placeholder{color:var(--txt-4);transition:color var(--t) var(--ease);
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* #788: an empty textarea keeps its placeholder on one line, ellipsized, instead of wrapping into a sliced second line */
+.composer textarea:placeholder-shown{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .composer:focus-within textarea::placeholder{color:var(--txt-3)}
 .send-btn{flex:none;width:36px;height:36px;border:0;border-radius:10px;cursor:pointer;display:grid;place-items:center;
   background:linear-gradient(180deg,var(--accent-2),var(--accent));color:var(--on-fill);
