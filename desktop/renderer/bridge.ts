@@ -357,7 +357,11 @@ export interface LaneView {
   waiting?: WaitView;
   /** P-REPO.1 (ADR-0406): the repo this lane works on and where its commits go; absent until probed. */
   repo?: RepoContext;
+  /** P-WTSETUP.1 (ADR-0787): the lane's worktree setup run; absent when nothing ran for it. */
+  setup?: LaneSetupSummary;
 }
+import type { LaneSetupSummary } from "../worktree_setup.ts";
+export type { LaneSetupSummary };
 // P-REPO.1 (ADR-0406): repo identity + the spoke picker's lists. Shapes owned by the engine modules.
 import type { RepoContext, RepoView } from "../repo_identity.ts";
 import type { GithubRepoList, LocalRepoChoice, RemoteRepoChoice } from "../repo_probe.ts";

@@ -43,6 +43,7 @@ export interface SettingsSectionDef {
 export const SETTINGS_SECTIONS = [
   { sec: "overview", cat: "overview", title: "What's connected", sub: "status at a glance", keywords: ["status", "connected", "overview", "health", "summary"] },
   { sec: "workspace", cat: "workspace", title: "Workspace", sub: "folder, clone, git", keywords: ["folder", "project", "repo", "repository", "clone", "git", "token", "pat", "recent", "browse", "directory"] },
+  { sec: "repository", cat: "workspace", title: "Repository", sub: "worktree setup, worktrees", keywords: ["worktree", "worktrees", "setup", "bun install", "npm install", "lane", "branch", "remove", "prune", "approve", "lucid-worktrees"] }, // P-WTSETUP.1 (ADR-0787)
   { sec: "profile", cat: "workspace", title: "Profile", sub: "name and work email", keywords: ["name", "username", "email", "attribution", "identity", "role", "account"] },
   { sec: "personal", cat: "workspace", title: "Personalization", sub: "private, encrypted, opt-in", keywords: ["memory", "knowledge graph", "kg", "passphrase", "import", "history", "chatgpt", "claude", "gemini", "cui", "unlock", "windows hello", "touch id"] },
   { sec: "providers", cat: "models", title: "Providers", sub: "U.S. frontier, key or OAuth", keywords: ["api key", "oauth", "sign in", "login", "anthropic", "claude", "openai", "chatgpt", "gemini", "google", "grok", "xai", "copilot", "azure", "bedrock", "vertex", "model", "account"] },

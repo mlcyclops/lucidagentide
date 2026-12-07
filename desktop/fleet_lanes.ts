@@ -1211,6 +1211,16 @@ export class FleetLaneManager {
     return holder ? `its session is already running in agent "${holder.name}".` : null;
   }
 
+  /** P-WTSETUP.1 (ADR-0787): a step the ENGINE ran for this lane outside its agent (a worktree setup command)
+   *  reaches the lane's open stream and every observer as a tool step, and counts as the lane's activity. The
+   *  agent's own state (status, open calls, health) is untouched. An unknown lane is ignored. */
+  noteActivity(laneId: string, e: Extract<LaneEvent, { type: "tool" }>): void {
+    const lane = this.#lanes.get(laneId);
+    if (!lane) return;
+    lane.lastActivityAt = this.#deps.now();
+    this.#emit(lane, e);
+  }
+
   // ── P-PWA-FOCUS.1: watching a lane's CONVERSATION, not just its status ────────────────────────────
 
   /** Register a PERSISTENT event observer across every lane, present and future, and get back its
