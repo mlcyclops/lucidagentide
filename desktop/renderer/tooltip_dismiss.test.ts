@@ -42,8 +42,6 @@ const { initTooltips } = await import("./ui.ts");
 initTooltips();
 // Real timers: the 340ms hover delay is a window.setTimeout on the fake window; a short real wait
 // keeps the fake DOM free of a clock shim (about 2s total).
-const { initTooltips } = await import("./ui.ts");
-initTooltips();
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 test("tooltip stays hidden after a click, returns after leave and re-enter", async () => {
