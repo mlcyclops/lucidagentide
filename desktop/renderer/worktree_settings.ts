@@ -1,10 +1,10 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-// desktop/renderer/worktree_settings.ts - P-WTSETUP.1 (ADR-0787): the Settings "Repository" card (Workspace) and the
-// setup chip on a Fleet card.
+// desktop/renderer/worktree_settings.ts - P-WTSETUP.1 (ADR-0787): the "Agent worktrees" disclosure inside the Settings
+// "Workspace" card (collapsed by default: advanced controls, UX checklist item 9) and the setup chip on a Fleet card.
 //
-// The card, per repository LUCID knows (the workspace, the recent ones, any repository with a running agent):
+// The disclosure, per repository LUCID knows (the workspace, the recent ones, any repository with a running agent):
 //   Setup commands      the user's own commands for each new agent worktree, one per line, and the per-command
 //                       timeout. Saving them is the approval.
 //   From the repository the repository's .lucid/worktree-setup.json list, with Approve (the exact list, by its
@@ -13,10 +13,12 @@
 //                       changed files, the agent in it, its setup state (Retry, Log); Remove (confirmed, warns on
 //                       unmerged commits and changed files), Force remove when git refuses, Prune stale entries.
 // The Fleet card chip (fleet_grid.ts): "setup 1/2" while it runs, "setup failed" (click: Retry) or "setup needs
-// approval" (click: this card). Hidden when the setup finished or never ran.
+// approval" (click: a menu whose Open Settings lands on this disclosure, open). Hidden when the setup finished or never
+// ran.
 //
-// app.ts paints the skeleton (setSkel(WTS_SEC, ...)) and calls hydrateWorktreeSettings() from hydrateSettings(); this
-// module fetches /api/worktrees (UI token, worktree_routes.ts) and swaps the card in place, keeping its open state.
+// app.ts workspaceSection() paints the disclosure through worktreeDisclosureHtml() (from what this module last fetched,
+// so a Workspace card repaint never loses it) and calls hydrateWorktreeSettings() from hydrateSettings(); this module
+// fetches /api/worktrees (UI token, worktree_routes.ts) and swaps the disclosure in place, keeping its open state.
 // Every string from the engine, the repository or git reaches the DOM through esc() or textContent.
 
 import { authHeaders, type LaneSetupSummary } from "./bridge.ts";
@@ -27,9 +29,11 @@ import { tipValue } from "./tip_text.ts";
 import { popover, setTip, showToast } from "./ui.ts";
 import type { RepoView, WorktreeRowView } from "../worktree_routes.ts";
 
-export const WTS_SEC = "repository";
-export const WTS_TITLE = "Repository";
-export const WTS_SUB = "worktree setup \u00b7 worktrees";
+/** The Settings card that holds the disclosure (settings_nav.ts). */
+const HOST_SEC = "workspace";
+const TITLE = "Agent worktrees";
+/** The one place the surface says what a worktree is (UX checklist item 9: jargon explained in the surface). */
+const EXPLAIN = "An agent that works on its own can get a worktree: a separate folder of this repository on its own branch, so its edits never touch yours. Choose what runs in each new one, and review or remove them here.";
 
 const POLL_MS = 1500;
 const IDLE_POLL_MS = 8000;
@@ -68,7 +72,7 @@ export function setupChipView(s: LaneSetupSummary | undefined): { text: string; 
   if (!s || s.state === "ok") return null;
   const wait = s.holding ? " Your prompts to this agent are staged and run when it finishes, or when you choose Start anyway." : "";
   if (s.state === "running") return { text: `setup ${s.done}/${s.total}`, title: "Worktree setup is running", desc: `${s.done} of ${s.total} setup commands finished in this agent's worktree.${wait} Click for Start anyway and the log.` };
-  if (s.state === "blocked") return { text: "setup needs approval", title: "Worktree setup did not run", desc: `The repository's setup commands need your approval (or a fix) in Settings, Repository, then Retry.${s.holding ? " Your prompts to this agent are staged until then, or until you choose Start anyway." : ""} Click for the options.` };
+  if (s.state === "blocked") return { text: "setup needs approval", title: "Worktree setup did not run", desc: `The repository's setup commands need your approval (or a fix) in Settings, Workspace, Agent worktrees, then Retry.${s.holding ? " Your prompts to this agent are staged until then, or until you choose Start anyway." : ""} Click for the options.` };
   return { text: "setup failed", title: "Worktree setup failed", desc: `${s.reason ?? "A setup command failed"}.${s.holding ? " Your prompts to this agent are staged until a Retry succeeds, or until you choose Start anyway." : ""} Click for the options.` };
 }
 
@@ -89,10 +93,29 @@ export function setupChipActions(s: LaneSetupSummary | undefined): ("retry" | "s
   return [...(s.state === "failed" || s.state === "blocked" ? ["retry" as const] : []), ...(s.holding ? ["start" as const] : []), "settings"];
 }
 
-const CHIP_ACTION_LABEL = { retry: "Retry setup", start: "Start anyway", settings: "Open Settings, Repository" } as const;
+const CHIP_ACTION_LABEL = { retry: "Retry setup", start: "Start anyway", settings: "Open Settings, Agent worktrees" } as const;
+
+/** The deep link to this disclosure (UX checklist item 2): Settings on Workspace & profile, the Workspace card open,
+ *  the disclosure open, scrolled to the top of the view and its summary focused. openSettingsTo lands on the card; the
+ *  disclosure arrives with the card's hydration, so this waits for it (up to 4 s). */
+export function openWorktreeSettings(): void {
+  discOpen = true;
+  openSettingsTo(HOST_SEC);
+  const until = Date.now() + 4000;
+  const land = (): void => {
+    const d = disc();
+    if (!d?.closest(".set-coll.open")) { if (Date.now() < until) setTimeout(land, 100); return; }
+    d.open = true;
+    d.scrollIntoView({ behavior: "smooth", block: "start" });
+    d.querySelector<HTMLElement>("summary")?.focus({ preventScroll: true });
+    void hydrateWorktreeSettings();
+  };
+  // After openSettingsTo's own scroll to the card (140 ms), so this scroll is the one that stays.
+  setTimeout(land, 200);
+}
 
 /** The chip's click: a small menu with Retry (a failed or blocked setup), Start anyway (while prompts wait) and the
- *  Settings card with the log. */
+ *  Agent worktrees disclosure with the log. */
 export function onSetupChipClick(laneId: string, s: LaneSetupSummary | undefined, anchor: HTMLElement): void {
   const items = setupChipActions(s).map((a) => `<div class="cfg-opt" role="menuitem" tabindex="0" data-wts-chip="${a}"><span class="nm">${CHIP_ACTION_LABEL[a]}</span></div>`).join("");
   const p = popover(anchor, `<div class="wts-chip-menu" role="menu" aria-label="Worktree setup">${items}</div>`);
@@ -102,7 +125,7 @@ export function onSetupChipClick(laneId: string, s: LaneSetupSummary | undefined
     p.close();
     if (a === "retry") void retrySetup(laneId);
     else if (a === "start") void startAnyway(laneId);
-    else openSettingsTo(WTS_SEC);
+    else openWorktreeSettings();
   };
   const actionOf = (ev: Event): string | undefined => (ev.target instanceof Element ? ev.target.closest<HTMLElement>("[data-wts-chip]")?.dataset.wtsChip : undefined);
   p.node.addEventListener("click", (ev) => pick(actionOf(ev)));
@@ -124,12 +147,12 @@ async function retrySetup(laneId: string): Promise<void> {
   const r = await call<{ summary: LaneSetupSummary | null }>("/api/worktrees/setup/retry", { laneId });
   if (!r.ok) showToast({ tone: "danger", title: "Setup did not start", desc: r.error, timeout: 7000 });
   else if (!r.data.summary) showToast({ tone: "info", title: "Nothing to set up", desc: "This repository has no setup commands now.", timeout: 5000 });
-  else if (r.data.summary.state === "blocked") showToast({ tone: "warn", title: "Setup still needs approval", desc: "Review the repository's commands in Settings, Repository.", actions: [{ label: "Open", kind: "ok", run: () => openSettingsTo(WTS_SEC) }, { label: "Later" }], timeout: 8000 });
+  else if (r.data.summary.state === "blocked") showToast({ tone: "warn", title: "Setup still needs approval", desc: "Review the repository's commands in Settings, Workspace, Agent worktrees.", actions: [{ label: "Open", kind: "ok", run: openWorktreeSettings }, { label: "Later" }], timeout: 8000 });
   else showToast({ tone: "ok", title: "Setup started again", desc: "The setup commands run in the agent's worktree.", timeout: 4000 });
   await hydrateWorktreeSettings(true);
 }
 
-// ------------------------------------------------------------------------------------------- the card
+// ------------------------------------------------------------------------------------------- the disclosure
 
 let repos: RepoView[] | null = null;
 let loadError = "";
@@ -142,10 +165,14 @@ const forceable = new Set<string>();
 const logs = new Map<string, string>();
 let pollTimer: ReturnType<typeof setTimeout> | null = null;
 let mounted = false;
-/** What the card last painted, so an idle refresh with nothing new leaves the DOM alone. */
+/** What the disclosure last painted, so an idle refresh with nothing new leaves the DOM alone. */
 let lastSig = "";
+/** The disclosure's open state, kept across every repaint of it and of the Workspace card around it. Closed at first. */
+let discOpen = false;
 
-const section = (): HTMLElement | null => document.querySelector<HTMLElement>(`#setBody [data-sec="${WTS_SEC}"]`);
+const disc = (): HTMLDetailsElement | null => document.querySelector<HTMLDetailsElement>("#setBody details[data-wts-disc]");
+/** Open and on screen: the disclosure and the Workspace card around it are both open. */
+const live = (): boolean => { const d = disc(); return !!d?.open && !!d.closest(".set-coll.open"); };
 const current = (): RepoView | null => repos?.find((r) => r.root === selected) ?? repos?.[0] ?? null;
 const plural = (n: number, one: string, many = `${one}s`): string => `${n} ${n === 1 ? one : many}`;
 const slug = (p: string): string => p.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || p;
@@ -225,7 +252,7 @@ function worktreeHtml(w: WorktreeRowView, base: string | null): string {
 function body(): string {
   if (!repos) return loadError ? `<div class="set-note warn">${icon("info", 12)} <span>${esc(loadError)}</span></div>` : `<div class="set-skel"></div><div class="set-skel short"></div>`;
   const r = current();
-  if (!r) return `<div class="set-note">${icon("info", 12)} <span>No git repository yet. Open a folder inside a repository under Workspace to set up its agent worktrees.</span></div>`;
+  if (!r) return `<div class="set-note">${icon("info", 12)} <span>No git repository yet. Open a folder inside one above to set up its agent worktrees.</span></div>`;
   const picker = repos.length > 1
     ? `<div class="wts-row"><span class="wts-k">Repository</span><select class="prov-key wts-repo" data-wts-repo aria-label="Repository">${repos.map((x) => `<option value="${esc(x.root)}"${x.root === r.root ? " selected" : ""}>${esc(x.name)}</option>`).join("")}</select></div>`
     : `<div class="wts-row"><span class="wts-k">Repository</span><span class="wts-v" data-tip="${esc(tipValue(r.name, r.root))}">${esc(r.name)}</span></div>`;
@@ -239,43 +266,46 @@ function body(): string {
     <div class="wts-wts">${list}</div>`;
 }
 
-function sub(): string {
+/** The summary's status badge: what needs the user first, then the count. None until the first fetch lands. */
+function badge(): string {
   const r = current();
-  if (!r) return WTS_SUB;
+  if (!r) return "";
   const n = r.setup.commands.length + (r.setup.repo.approval === "approved" ? r.setup.repo.commands.length : 0);
   const blocked = r.setup.repo.approval === "unapproved" || r.setup.repo.approval === "changed" || r.setup.repo.approval === "invalid";
-  return `${blocked ? "setup needs approval" : `${plural(n, "setup command")}`} \u00b7 ${plural(r.worktrees.length, "worktree")}`;
+  return `<span class="abadge${blocked ? " warn" : ""}">${blocked ? "setup needs approval" : plural(n, "setup command")} \u00b7 ${plural(r.worktrees.length, "worktree")}</span>`;
 }
 
-export function worktreeSectionHtml(open: boolean): string {
-  return `<div class="set-sec set-coll${open ? " open" : ""}" data-sec="${WTS_SEC}">
-    <button class="set-coll-h" data-setcard="${WTS_SEC}"><span class="set-lbl">${WTS_TITLE} <span class="set-sub">${esc(sub())}</span></span><span class="set-coll-chev">${icon("chevron", 15)}</span></button>
-    <div class="set-coll-body">${body()}</div></div>`;
+/** The disclosure inside the Workspace card, in the provider-accordion markup Settings already uses (`.prov-acc`):
+ *  collapsed until the user opens it or a deep link does. app.ts workspaceSection() embeds it. */
+export function worktreeDisclosureHtml(): string {
+  return `<details class="prov-acc wts-disc" data-wts-disc${discOpen ? " open" : ""}>
+    <summary>${icon("chevron", 12)}<span class="prov-acc-nm">${TITLE}</span><span class="prov-acc-badges">${badge()}</span></summary>
+    <div class="prov-acc-b"><div class="set-note">${icon("info", 12)} <span>${EXPLAIN}</span></div>${body()}</div></details>`;
 }
 
 function paint(): void {
-  const cur = section();
-  if (cur) cur.outerHTML = worktreeSectionHtml(cur.classList.contains("open"));
+  const cur = disc();
+  if (cur) cur.outerHTML = worktreeDisclosureHtml();
   schedulePoll();
 }
 
-/** Keep the card live while it is open: quickly while a setup runs, slowly otherwise (new agents' worktrees appear). */
+/** Keep the list live while it is open: quickly while a setup runs, slowly otherwise (new agents' worktrees appear). */
 function schedulePoll(): void {
   if (pollTimer) { clearTimeout(pollTimer); pollTimer = null; }
-  if (!section()?.classList.contains("open")) return;
+  if (!live()) return;
   const running = repos?.some((r) => r.worktrees.some((w) => w.setup?.state === "running")) ?? false;
   pollTimer = setTimeout(() => { pollTimer = null; void hydrateWorktreeSettings(); }, running ? POLL_MS : IDLE_POLL_MS);
 }
 
-/** Fetch the repositories and swap the card in place. A background refresh never repaints over unsaved edits or a
- *  field the user is in; this module's own refreshes after an action pass `force`. */
+/** Fetch the repositories and swap the disclosure in place. A background refresh never repaints over unsaved edits or
+ *  a field the user is in; this module's own refreshes after an action pass `force`. */
 export async function hydrateWorktreeSettings(force = false): Promise<void> {
   mount();
   const r = await call<{ repos: RepoView[] }>("/api/worktrees");
   if (r.ok) { repos = r.data.repos; loadError = ""; } else if (!repos) loadError = r.error;
   if (selected && !repos?.some((x) => x.root === selected)) selected = "";
   for (const [path, laneId] of openLogLanes()) await loadLog(path, laneId);
-  const card = section();
+  const card = disc();
   // Nothing changed since the last paint (the idle refresh): leave the DOM alone so nothing under the pointer moves.
   const sig = JSON.stringify({ repos, loadError, logs: [...logs] });
   const same = sig === lastSig && !!card && !card.querySelector(".set-skel");
@@ -310,7 +340,7 @@ async function busy(btn: HTMLButtonElement, label: string, run: () => Promise<vo
 
 async function save(btn: HTMLButtonElement): Promise<void> {
   const r = current();
-  const card = section();
+  const card = disc();
   if (!r || !card) return;
   const text = card.querySelector<HTMLTextAreaElement>("#wtsCmds")?.value ?? "";
   const commands = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
@@ -432,8 +462,17 @@ function mount(): void {
   mounted = true;
   document.addEventListener("input", (ev) => {
     const t = ev.target instanceof Element ? ev.target : null;
-    if (t?.closest(`[data-sec="${WTS_SEC}"]`) && t.matches("#wtsCmds, #wtsTimeout")) dirty = true;
+    if (t?.closest("[data-wts-disc]") && t.matches("#wtsCmds, #wtsTimeout")) dirty = true;
   });
+  // The user opening or closing the disclosure (`toggle` does not bubble, so capture). A repaint that keeps the state
+  // also fires it; only a change of state refreshes or stops the live refresh.
+  document.addEventListener("toggle", (ev) => {
+    const d = ev.target instanceof HTMLDetailsElement && ev.target.matches("[data-wts-disc]") ? ev.target : null;
+    if (!d || d.open === discOpen) return;
+    discOpen = d.open;
+    if (discOpen) void hydrateWorktreeSettings();
+    else schedulePoll();
+  }, true);
   document.addEventListener("change", (ev) => {
     const t = ev.target instanceof HTMLSelectElement ? ev.target : null;
     if (!t?.matches("[data-wts-repo]")) return;
@@ -444,9 +483,10 @@ function mount(): void {
   document.addEventListener("click", (ev) => {
     const t = ev.target instanceof Element ? ev.target : null;
     if (!t) return;
-    // Opening the card refreshes it and starts the live refresh (app.ts toggles `.open` in its own handler first or next).
-    if (t.closest(`[data-setcard="${WTS_SEC}"]`)) { setTimeout(() => { if (section()?.classList.contains("open")) void hydrateWorktreeSettings(); else schedulePoll(); }, 0); return; }
-    if (!t.closest(`#setBody [data-sec="${WTS_SEC}"]`)) return;
+    // Opening the Workspace card with the disclosure open refreshes it and restarts the live refresh; closing the card
+    // stops it (app.ts toggles `.open` in its own handler first or next).
+    if (t.closest(`[data-setcard="${HOST_SEC}"]`)) { setTimeout(() => { if (live()) void hydrateWorktreeSettings(); else schedulePoll(); }, 0); return; }
+    if (!t.closest("#setBody [data-wts-disc]")) return;
     const btn = t.closest<HTMLButtonElement>("button");
     if (!btn || btn.disabled) return;
     if (btn.hasAttribute("data-wts-save")) { void save(btn); return; }

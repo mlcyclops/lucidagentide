@@ -223,8 +223,8 @@ export function setupPlan(cfg: RepoSetupConfig, file: RepoSetupFile): SetupPlan 
   const n = file.commands.length;
   const what = `${n} setup command${n === 1 ? "" : "s"}`;
   return cfg.approvedHash === null
-    ? { ...base, commands: [], repo: { ...repo, approval: "unapproved" }, blocked: `the repository's ${REPO_SETUP_FILE} lists ${what} you have not approved. Review them in Settings, Repository, then Retry.` }
-    : { ...base, commands: [], repo: { ...repo, approval: "changed" }, blocked: `the repository's ${REPO_SETUP_FILE} changed since you approved it (${what} now). Review the new list in Settings, Repository, then Retry.` };
+    ? { ...base, commands: [], repo: { ...repo, approval: "unapproved" }, blocked: `the repository's ${REPO_SETUP_FILE} lists ${what} you have not approved. Review them in Settings, Workspace, Agent worktrees, then Retry.` }
+    : { ...base, commands: [], repo: { ...repo, approval: "changed" }, blocked: `the repository's ${REPO_SETUP_FILE} changed since you approved it (${what} now). Review the new list in Settings, Workspace, Agent worktrees, then Retry.` };
 }
 
 // ------------------------------------------------------------------------------------------- running commands
@@ -507,7 +507,7 @@ export class WorktreeSetupRuns {
     const r = this.#runs.get(laneId);
     if (!r) return undefined;
     const total = r.commands.length;
-    const reason = r.state === "blocked" ? "needs approval or a fix in Settings, Repository"
+    const reason = r.state === "blocked" ? "needs approval or a fix in Settings, Workspace, Agent worktrees"
       : r.state === "failed" && r.failure ? `command ${r.failure.index + 1} of ${total} failed${r.failure.timedOut ? " (timed out)" : r.failure.gated ? " (blocked by the security gate)" : r.failure.exitCode !== null ? ` (exit code ${r.failure.exitCode})` : ""}`
       : undefined;
     return { state: r.state, done: r.done, total, ...(reason ? { reason } : {}), holding: setupHold(r) !== null };
@@ -543,7 +543,7 @@ export class WorktreeSetupRuns {
     this.#syncHold(run);
     if (plan.blocked) {
       this.#log(run, "info", `Setup did not run: ${plan.blocked}`);
-      this.#deps.note?.(wt.laneId, { id: `wtsetup-${attempt}-blocked`, name: "worktree setup", detail: "needs approval or a fix in Settings, Repository", status: "failed" });
+      this.#deps.note?.(wt.laneId, { id: `wtsetup-${attempt}-blocked`, name: "worktree setup", detail: "needs approval or a fix in Settings, Workspace, Agent worktrees", status: "failed" });
       this.#settled.set(wt.laneId, Promise.resolve());
       return run;
     }

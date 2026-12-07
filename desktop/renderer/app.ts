@@ -58,8 +58,8 @@ import { bankForRole } from "./trivia_roles.ts"; // P-TRIV.2 (ADR-0175): role-aw
 import { isIntelNewsItem, newsLineHtml } from "./trivia_news.ts"; // P-TRIV.3 (ADR-0176): the executive INTEL WIRE
 import { hydrateVaultSettings } from "./vault_settings.ts"; // P-VAULT-UI.1 (ADR-0475): Settings > Credential vault
 import { BRH_SEC, BRH_SUB, BRH_TITLE, hydrateBrowserRelaySettings } from "./browser_relay_settings.ts"; // Settings > Chrome browser relay
-import { hydrateWorktreeSettings, mountWorktreeSettings, WTS_SEC, WTS_SUB, WTS_TITLE } from "./worktree_settings.ts"; // P-WTSETUP.1 (ADR-0787): Settings > Repository
-import { COORD_SEC, COORD_SUB, COORD_TITLE } from "./coord_cards.ts"; import { hydrateCoordSettings } from "./coord_settings.ts"; // P-COORD.1 (ADR-0785): Settings > Coordinator workers
+import { hydrateWorktreeSettings, mountWorktreeSettings, worktreeDisclosureHtml } from "./worktree_settings.ts"; // P-WTSETUP.1 (ADR-0787): Settings > Workspace > Agent worktrees
+import { coordRowHtml, hydrateCoordSettings } from "./coord_settings.ts"; // P-COORD.1 (ADR-0785): the worker depth row in Settings > Subagents
 import { sectionizeAnswer, shouldSectionize, type AnswerSection } from "./answer_sections.ts"; // P-CHAT.A (ADR-0188): settled-turn collapsible sections
 import { interleaveChips, chipsInterleave, toolChip, type ToolMark, type ToolChip } from "./answer_chips.ts"; // P-CHAT.B (ADR-0189) + .B.1: inline tool-event chips (only when they interleave)
 import { describeTool } from "./tool_describe.ts"; // P-PROGRESS.1: what a tool call is doing, in plain words
@@ -6421,7 +6421,7 @@ function secJudgment(auth: AuthStatus | null, j: JudgmentView | null): string {
 // turns `task.perCallModel` on, and never from a repository setting, so the agent cannot enable it and this card is
 // the one place that does. The SERVER owns the clamps: AskSage lockdown and any managed model restriction keep it
 // off (the select is disabled with the reason), and the stored choice is shown so lifting the clamp restores it.
-const PER_CALL_SUB = "Per-call model choice";
+const PER_CALL_SUB = "Per-call model choice \u00b7 worker depth";
 function secSubagents(v: PerCallModelView | null): string {
   const stored = v?.stored ?? "off";
   const sel = (x: PerCallModelSetting) => (stored === x ? " selected" : "");
@@ -6439,7 +6439,8 @@ function secSubagents(v: PerCallModelView | null): string {
         <option value="on"${sel("on")}>On - the agent picks per subagent</option>
       </select></div>
     ${clampNote}
-    <div class="set-note" id="perCallModelEffective">${icon("check", 12)} <span>omp is told <b>${esc(v?.effective ?? "off")}</b>${locked ? " (clamped)" : ""}.</span></div>`;
+    <div class="set-note" id="perCallModelEffective">${icon("check", 12)} <span>omp is told <b>${esc(v?.effective ?? "off")}</b>${locked ? " (clamped)" : ""}.</span></div>
+    ${coordRowHtml()}`; // P-COORD.1 (ADR-0785): how deep worker agents may nest (was its own card; merged, UX checklist item 1)
   return setCard("subagents", "Subagents", PER_CALL_SUB, body, true);
 }
 // P-STT.2b: the no-code "Local Whisper" block inside the Voice card - hardware readout + a capable-tier
@@ -7258,7 +7259,6 @@ let setVoice: VoiceSettingsView | null = null;
 const SET_SHELL: Record<SettingsSecId, () => string> = {
   overview: () => secOverview(),
   workspace: () => setSkel("workspace", "Workspace", "folder \u00b7 clone \u00b7 git", true),
-  [WTS_SEC]: () => setSkel(WTS_SEC, WTS_TITLE, WTS_SUB, true), // P-WTSETUP.1 (ADR-0787): worktree setup commands + the worktrees list
   // Profile is just the local name we already hold in state - render it instantly (no skeleton /
   // no fetch wait; the first /api/settings call pays a ~0.6s cold cost that made this lag).
   profile: () => secProfile({ username: state.username, email: state.email, attribution: state.attribution ?? undefined }),
@@ -7270,7 +7270,6 @@ const SET_SHELL: Record<SettingsSecId, () => string> = {
   others: () => setSkel("others", "More providers", "", true),
   sovereignty: () => `<div data-sec="sovereignty"></div>`, // P-IDE.1c: China-origin unlock (renders only when such models exist)
   subagents: () => setSkel("subagents", "Subagents", PER_CALL_SUB, true), // P-MODEL.11 (ADR-0602)
-  [COORD_SEC]: () => setSkel(COORD_SEC, COORD_TITLE, COORD_SUB, true), // P-COORD.1 (ADR-0785): worker nesting depth
   judgment: () => setSkel("judgment", "Judgment", "None by default \u00b7 Jev \u00b7 your models", true), // P-JEV.1 (ADR-0374) + P-JEV.5
   compression: () => setSkel("compression", "Token compression", "headroom · on-device · opt-in", true),
   mcpQuick: () => secMcpQuick(), // P-SETUX.1 (ADR-0616): official MCP servers, one click each
@@ -7480,8 +7479,8 @@ function hydrateSettings(): void {
   hydrateWhitelist(); // P-NETWL.2 (ADR-0106)
   void hydrateVaultSettings(); // P-VAULT-UI.1 (ADR-0475)
   void hydrateBrowserRelaySettings(); // the omp Chrome browser relay host
-  void hydrateWorktreeSettings(); // P-WTSETUP.1 (ADR-0787)
-  void hydrateCoordSettings(); // P-COORD.1 (ADR-0785): worker nesting depth
+  void hydrateWorktreeSettings(); // P-WTSETUP.1 (ADR-0787): the Agent worktrees disclosure in the Workspace card
+  void hydrateCoordSettings(); // P-COORD.1 (ADR-0785): the worker depth row in the Subagents card
   void hydrateVaultDestinations(); // P-VAULT-DEST.1 (ADR-0478)
   void bridge.asksage().then(async (a) => {
     if (a) state.asksage = a;
@@ -13574,7 +13573,8 @@ function workspaceSection(ws: WorkspaceInfo): string {
       ? `${icon("check", 11)} A token is saved in the OS-encrypted vault - used only to clone private repos, never sent to the agent.`
       : `Optional. A GitHub/GitLab personal access token for private-repo clones. Stored in the OS-encrypted vault; never sent to the agent.`}</div>
     ${ws.recent.length ? `<div class="ws-recent">${ws.recent.map((r) => `<span class="ws-recent-item" data-tip="${esc(tipEsc(r.path))}"><button class="ws-recent-open" data-ws="${esc(r.path)}">${icon(r.isGit ? "git" : "folder", 12)}<span class="ws-recent-name">${esc(r.name)}</span></button><button class="ws-recent-rm" data-ws-remove="${esc(r.path)}" data-tip="Remove from recents" aria-label="Remove ${esc(r.name)} from recents">${icon("close", 10)}</button></span>`).join("")}</div>` : ""}
-  `, true);
+    ${worktreeDisclosureHtml()}
+  `, true); // P-WTSETUP.1 (ADR-0787): Agent worktrees, collapsed (was its own card; merged, UX checklist items 1 and 9)
 }
 // ADR-0216: persist a git PAT into the OS-encrypted vault (ref "git_pat"). Kept in `sessionGitPat` too so it
 // authenticates a clone THIS session (passed inline) before the next-launch env injection; the field is cleared
@@ -22953,7 +22953,7 @@ seedThread();
 void recoverMasterTurn();
 void startupRecovery(); // P-RECOVER.1 (ADR-0385): resume the previous session after an unclean exit, report either way
 mountSecretIntake(); // P-SECRET-INTAKE.1 (ADR-0476): re-open a secret request still waiting after a reload
-mountWorktreeSettings({ openSettingsTo }); // P-WTSETUP.1 (ADR-0787): a Fleet card's setup chip opens Settings > Repository
+mountWorktreeSettings({ openSettingsTo }); // P-WTSETUP.1 (ADR-0787): a Fleet card's setup chip opens Settings > Workspace with Agent worktrees open
 // Sessions panel: remember your choice across launches; default OPEN so a past
 // conversation is one click away (it used to start collapsed → expand-then-click felt like
 // a double-click). Collapse it once and it stays collapsed.

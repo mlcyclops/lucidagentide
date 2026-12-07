@@ -1,30 +1,34 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-// desktop/renderer/coord_settings.ts - P-COORD.1 (ADR-0785): the Settings "Coordinator workers" card (Models &
-// providers, beside Subagents) sets how many levels deep coordinator workers may nest. The engine enforces the cap
-// (desktop/coord.ts); its route is UI-token only, so no agent can raise its own cap.
+// desktop/renderer/coord_settings.ts - P-COORD.1 (ADR-0785): the worker depth row inside the Settings "Subagents" card
+// (Models & providers) sets how many levels deep worker agents may nest. The engine enforces the cap (desktop/coord.ts);
+// its route is UI-token only, so no agent can raise its own cap.
 //
-// app.ts paints the skeleton (setSkel(COORD_SEC, ...)) and calls hydrateCoordSettings() from hydrateSettings(); this
-// module fetches the setting, swaps the card in place keeping its open state, and saves a pick through one delegated
-// listener. The markup is coord_cards.ts's (pure, tested).
+// app.ts secSubagents() paints the row through coordRowHtml() (from what this module last fetched, so a Subagents
+// repaint never loses it) and calls hydrateCoordSettings() from hydrateSettings(); this module fetches the setting,
+// swaps the row in place and saves a pick through one delegated listener. The markup is coord_cards.ts's (pure, tested).
 
 import { bridge, type CoordSettingsView } from "./bridge.ts";
-import { COORD_SEC, coordSectionHtml } from "./coord_cards.ts";
+import { coordDepthRowHtml } from "./coord_cards.ts";
 import { showToast } from "./ui.ts";
 
-const section = (): HTMLElement | null => document.querySelector(`#setBody [data-sec="${COORD_SEC}"]`);
+const HOST = "[data-coord-host]";
 
-let last: CoordSettingsView | null = null;
+/** `undefined` until the first fetch lands, `null` when it failed. */
+let last: CoordSettingsView | null | undefined = undefined;
 let saving = false;
 let mounted = false;
 
+/** The row as it should look now, for app.ts's Subagents card. */
+export const coordRowHtml = (): string => coordDepthRowHtml(last, saving);
+
 function paint(): void {
-  const cur = section();
-  if (cur) cur.outerHTML = coordSectionHtml(last, cur.classList.contains("open"), saving);
+  const cur = document.querySelector(`#setBody ${HOST}`);
+  if (cur) cur.outerHTML = coordRowHtml();
 }
 
-/** Fetch the setting and swap the card in place (never under a save in progress). */
+/** Fetch the setting and swap the row in place (never under a save in progress). */
 export async function hydrateCoordSettings(): Promise<void> {
   mount();
   const view = await bridge.coordSettings().catch(() => null);
@@ -53,7 +57,7 @@ function mount(): void {
   mounted = true;
   document.addEventListener("change", (ev) => {
     const t = ev.target instanceof HTMLSelectElement ? ev.target : null;
-    if (!t || !t.matches("[data-coord-depth]") || !t.closest(`[data-sec="${COORD_SEC}"]`)) return;
+    if (!t || !t.matches("[data-coord-depth]") || !t.closest(HOST)) return;
     void save(Number(t.value));
   });
 }
