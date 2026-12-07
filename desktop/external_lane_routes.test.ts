@@ -84,7 +84,24 @@ describe("outside-agent routes", () => {
     expect(spawn.json.error).toBe(view.reason);
   });
 
+  test("P-TERM.2: Start in terminal is refused while outside agents are off, and with the reason when the org turned the terminal off", async () => {
+    const off = await call("/api/xagents/terminal", { agentId: "codex" });
+    expect(off.status).toBe(409);
+    expect(off.json.error).toContain("off");
+    const policy = join(root, "managed-config.json");
+    writeFileSync(policy, JSON.stringify({ orgName: "Acme", externalAgents: { allow: true }, terminal: { allow: false } }));
+    process.env.LUCID_MANAGED_CONFIG = policy;
+    __resetManagedCache();
+    expect((await call("/api/xagents/enabled", { enabled: true })).json.data.policy).toMatchObject({ allowed: true });
+    const view = (await call("/api/xagents")).json.data;
+    expect(view.terminal).toBe("Acme turned the built-in terminal off.");
+    const start = await call("/api/xagents/terminal", { agentId: "codex" });
+    expect(start.status).toBe(409);
+    expect(start.json.error).toBe("Acme turned the built-in terminal off.");
+  });
+
   test("lane actions need a well-formed lane id", async () => {
+    expect((await call("/api/xagents/handoff", { laneId: "../x" })).status).toBe(400);
     expect((await call("/api/xagents/prompt", { laneId: "../x", text: "hi" })).status).toBe(400);
     const gone = await call("/api/xagents/stop", { laneId: "xlane-00000000" });
     expect(gone.json.ok).toBe(false);

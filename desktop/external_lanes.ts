@@ -16,10 +16,16 @@
 //     action is asked once, and an unanswered ask is denied after APPROVAL_MS (fail-closed).
 // The agent's text is shown to the user as plain text and never enters an omp prompt, memory or the fleet_status
 // tool, so it never needs the untrusted-content fences (invariant 5): it reaches no model through LUCID.
+//
+// P-TERM.2 (ADR-0801): a lane can also run the agent's plain CLI interactively in a Terminal panel tab, under the same
+// policy gate, worktree and environment allowlist: `startInTerminal` for a CLI whose ACP adapter is missing, and
+// `toTerminal` to stop the ACP session and continue (or, when the CLI cannot resume it, start afresh) in a terminal in
+// the same worktree. LUCID sees nothing of what happens in that terminal; the tab says "Outside the Lucid gate", and
+// outside-agent policy turning off ends the terminal (`enforcePolicy`). Stop ends it, then commits and closes as usual.
 
 import { randomBytes } from "node:crypto";
 import { ACPClient, type RequestOpts } from "./acp.ts";
-import { agentSpec, externalAgentEnv, insideWorktree, launchPlan, systemShell, toolCallPaths, type AgentDetection, type LaunchPlan, type PolicyView } from "./external_agents.ts";
+import { agentSpec, cliTerminalLaunch, externalAgentEnv, insideWorktree, launchPlan, systemShell, toolCallPaths, type AgentDetection, type IsExec, type LaunchPlan, type PolicyView } from "./external_agents.ts";
 import type { XAsk, XAskOption, XLaneView, XStep, XStepStatus, XTurn } from "./external_lane_view.ts";
 import { closeLaneWorktree, createLaneWorktree, removeLaneWorktree, type WorktreeResult } from "./lane_worktree.ts";
 
@@ -37,6 +43,19 @@ export interface AcpConn {
 
 type Worktree = Extract<WorktreeResult, { ok: true }>;
 
+/** What a lane needs from the Terminal panel (terminal_routes.ts; external_lane_routes.ts wires it). A test seam. */
+export interface XTerminal {
+  /** Why no terminal can open now (managed policy turned it off, or no lucid-pty helper); null when one can. */
+  blocked: () => string | null;
+  /** Open a tab in the lane's worktree running `command` with exactly `env` (scrubbed again by the terminal), labeled
+   *  "Outside the Lucid gate". */
+  open: (r: { cwd: string; laneId: string; label: string; command: string; args: string[]; env: Record<string, string> }) => { ok: true; id: string } | { ok: false; error: string };
+  /** Its program still runs. */
+  alive: (id: string) => boolean;
+  /** End it and wait for its program to go (false: not confirmed in time). */
+  end: (id: string) => Promise<boolean>;
+}
+
 export interface XLaneDeps {
   detect: () => AgentDetection[];
   policy: () => PolicyView;
@@ -51,6 +70,9 @@ export interface XLaneDeps {
   platform?: string;
   comspec?: string;
   approvalMs?: number;
+  /** P-TERM.2: the Terminal panel. Without it nothing runs in a terminal. */
+  terminal?: XTerminal;
+  isExec?: IsExec;
 }
 
 /** An unanswered approval ask is denied after this long (the fleet lane's APPROVAL_TIMEOUT_MS). */
@@ -117,6 +139,8 @@ function refusal(options: XAskOption[]): unknown {
   return reject ? { outcome: { outcome: "selected", optionId: reject.optionId } } : { outcome: { outcome: "cancelled" } };
 }
 
+const NO_REPO = "Outside agents run only in their own git worktree. Open a folder inside a git repository that has at least one commit, then start one.";
+
 function titleOf(tc: unknown): string {
   const t = tc && typeof tc === "object" && "title" in tc && typeof tc.title === "string" ? tc.title.trim() : "";
   return (t || "An action").slice(0, 200);
@@ -129,7 +153,16 @@ export class ExternalLaneManager {
 
   constructor(deps: XLaneDeps) { this.#deps = deps; }
 
-  list(): XLaneView[] { return [...this.#lanes.values()].map((l) => structuredClone(l.view)); }
+  list(): XLaneView[] {
+    // A terminal lane whose program ended (the CLI quit, its tab was closed, the terminal was turned off) waits for
+    // Stop, which commits its work and closes the worktree.
+    for (const lane of this.#lanes.values()) {
+      if (lane.view.status !== "terminal" || this.#deps.terminal?.alive(lane.view.terminalId)) continue;
+      lane.view.status = "ended";
+      lane.view.note = `${lane.view.label} ended in its terminal. Stop keeps its work on branch ${lane.view.branch}.`;
+    }
+    return [...this.#lanes.values()].map((l) => structuredClone(l.view));
+  }
 
   /** Start an agent in a new worktree of the workspace. Refusals (policy, not installed, no repo) create no lane;
    *  past them the lane exists at once as "starting" and the handshake runs in the background. */
@@ -149,12 +182,10 @@ export class ExternalLaneManager {
         : `LUCID will not start ${found.launch.path}: its path is not a full path, or has characters cmd.exe would read as commands.` };
     }
     const made = await (this.#deps.createWorktree ?? createLaneWorktree)(this.#deps.workspace(), `${spec.id}-agent`);
-    if (!made.ok) {
-      return { ok: false, reason: made.code === "no-repo" ? "Outside agents run only in their own git worktree. Open a folder inside a git repository that has at least one commit, then start one." : made.reason };
-    }
+    if (!made.ok) return { ok: false, reason: made.code === "no-repo" ? NO_REPO : made.reason };
     const id = `xlane-${randomBytes(4).toString("hex")}`;
     const lane: XLane = {
-      view: { id, agentId: spec.id, label: spec.label, outsideGate: true, status: "starting", cwd: made.laneCwd, worktree: made.path, branch: made.branch, caps: spec.caps, turns: [], ask: null, error: "", closed: false, note: "" },
+      view: { id, agentId: spec.id, label: spec.label, outsideGate: true, status: "starting", mode: "acp", terminalId: "", cwd: made.laneCwd, worktree: made.path, branch: made.branch, caps: spec.caps, turns: [], ask: null, error: "", closed: false, note: "" },
       conn: null, sessionId: "", wt: made, asks: [], stopping: false,
     };
     this.#lanes.set(id, lane);
@@ -192,11 +223,123 @@ export class ExternalLaneManager {
     }
   }
 
+  /** The Terminal panel, or why nothing can run in it now. */
+  #terminal(): { ok: true; term: XTerminal } | { ok: false; reason: string } {
+    const term = this.#deps.terminal;
+    if (!term) return { ok: false, reason: "The built-in terminal is not available in this engine." };
+    const blocked = term.blocked();
+    return blocked ? { ok: false, reason: blocked } : { ok: true, term };
+  }
+
+  /** P-TERM.2 (ADR-0801): run an agent's plain CLI interactively in a Terminal panel tab, in a new worktree of the
+   *  workspace: the fallback for a CLI whose ACP adapter is missing. The same refusals as spawn (outside-agent policy,
+   *  not installed, no repository) plus the terminal's own (managed off, no helper); a refusal makes no worktree. */
+  async startInTerminal(agentId: string): Promise<{ ok: true; lane: XLaneView } | { ok: false; reason: string }> {
+    const policy = this.#deps.policy();
+    if (!policy.allowed) return { ok: false, reason: policy.reason };
+    const spec = agentSpec(agentId);
+    if (!spec) return { ok: false, reason: "Unknown agent." };
+    const t = this.#terminal();
+    if (!t.ok) return t;
+    const env = externalAgentEnv(this.#deps.env(), spec);
+    const launch = cliTerminalLaunch(spec, env, this.#deps.platform ?? process.platform, this.#deps.isExec);
+    if (!launch.ok) return launch;
+    const made = await (this.#deps.createWorktree ?? createLaneWorktree)(this.#deps.workspace(), `${spec.id}-agent`);
+    if (!made.ok) return { ok: false, reason: made.code === "no-repo" ? NO_REPO : made.reason };
+    const id = `xlane-${randomBytes(4).toString("hex")}`;
+    // Policy again: making the worktree took a while, and a switch turned off meanwhile must win (fail-closed).
+    const now = this.#deps.policy();
+    const opened = now.allowed
+      ? t.term.open({ cwd: made.laneCwd, laneId: id, label: spec.label, command: launch.command, args: launch.args, env })
+      : { ok: false as const, error: now.reason };
+    if (!opened.ok) {
+      // Nothing ran in the worktree, so it goes without a snapshot.
+      await (this.#deps.removeWorktree ?? removeLaneWorktree)(made);
+      return { ok: false, reason: now.allowed ? `The terminal did not open: ${opened.error}` : opened.error };
+    }
+    const lane: XLane = {
+      view: { id, agentId: spec.id, label: spec.label, outsideGate: true, status: "terminal", mode: "terminal", terminalId: opened.id, cwd: made.laneCwd, worktree: made.path, branch: made.branch, caps: spec.caps, turns: [], ask: null, error: "", closed: false, note: "" },
+      conn: null, sessionId: "", wt: made, asks: [], stopping: false,
+    };
+    this.#lanes.set(id, lane);
+    return { ok: true, lane: structuredClone(lane.view) };
+  }
+
+  /** P-TERM.2 (ADR-0801): the chat to terminal hand-off. Stops the lane's ACP session (its process tree ends first)
+   *  and opens a Terminal panel tab in the same worktree running the CLI's own resume of that conversation, when the
+   *  CLI resumes by the adapter's session id and there is a conversation to resume; otherwise a fresh CLI session.
+   *  Every check runs before the chat is stopped, so a refusal leaves the chat as it was. */
+  async toTerminal(laneId: string): Promise<{ ok: true; lane: XLaneView } | { ok: false; reason: string }> {
+    const lane = this.#lanes.get(laneId);
+    if (!lane) return { ok: false, reason: "That agent is gone." };
+    if (lane.view.mode !== "acp" || !lane.wt || lane.view.closed || lane.stopping) return { ok: false, reason: "That agent is not in a chat any more." };
+    if (lane.view.status === "starting") return { ok: false, reason: "The agent is still starting." };
+    if (lane.view.status === "working" || lane.view.status === "needs-approval") return { ok: false, reason: "Wait for its turn to end, or Cancel it, then move it to the terminal." };
+    const policy = this.#deps.policy();
+    if (!policy.allowed) return { ok: false, reason: policy.reason };
+    const spec = agentSpec(lane.view.agentId);
+    if (!spec) return { ok: false, reason: "Unknown agent." };
+    const t = this.#terminal();
+    if (!t.ok) return t;
+    const env = externalAgentEnv(this.#deps.env(), spec);
+    const resumeId = spec.cliResume && lane.sessionId && lane.view.turns.length > 0 ? lane.sessionId : undefined;
+    const launch = cliTerminalLaunch(spec, env, this.#deps.platform ?? process.platform, this.#deps.isExec, resumeId);
+    if (!launch.ok) return launch;
+    lane.stopping = true;
+    this.#dropAsks(lane, { outcome: { outcome: "cancelled" } });
+    const conn = lane.conn;
+    if (conn) {
+      conn.onExit = () => {};
+      if (!(await conn.stop())) {
+        conn.onExit = (code: number | null) => this.#onExit(lane, code);
+        lane.stopping = false;
+        return { ok: false, reason: "The agent's processes could not be confirmed stopped, so it was not moved to the terminal. Try again." };
+      }
+    }
+    lane.conn = null;
+    lane.stopping = false;
+    lane.view.mode = "terminal";
+    const now = this.#deps.policy();
+    const opened = now.allowed
+      ? t.term.open({ cwd: lane.view.cwd, laneId: lane.view.id, label: spec.label, command: launch.command, args: launch.args, env })
+      : { ok: false as const, error: now.reason };
+    if (!opened.ok) {
+      lane.view.status = "ended";
+      lane.view.error = `The chat was stopped, but the terminal did not open: ${opened.error} Stop keeps its work on branch ${lane.view.branch}.`;
+      return { ok: false, reason: lane.view.error };
+    }
+    lane.view.status = "terminal";
+    lane.view.terminalId = opened.id;
+    lane.view.error = "";
+    lane.view.note = launch.resumed
+      ? `Continued in the terminal: ${spec.cli} resumed this conversation there.`
+      : lane.view.turns.length > 0
+        ? `Opened in the terminal: ${spec.label} cannot pick up this conversation from its own CLI, so a new session started in the same copy of your project.`
+        : `Opened in the terminal: a new ${spec.cli} session in the same copy of your project.`;
+    return { ok: true, lane: structuredClone(lane.view) };
+  }
+
+  /** Outside-agent policy for agents running in a terminal: a switch turned off, or a managed policy that arrived,
+   *  ends their terminals at once (an ACP agent's next prompt is refused the same way). Called before every terminal
+   *  request and every poll of the panel; cheap when no agent runs in a terminal. */
+  enforcePolicy(): void {
+    const running = [...this.#lanes.values()].filter((l) => l.view.status === "terminal");
+    if (running.length === 0) return;
+    const policy = this.#deps.policy();
+    if (policy.allowed) return;
+    for (const lane of running) {
+      void this.#deps.terminal?.end(lane.view.terminalId);
+      lane.view.status = "ended";
+      lane.view.error = `${policy.reason} Its terminal was ended. Stop keeps its work on branch ${lane.view.branch}.`;
+    }
+  }
+
   /** Send one prompt. Refused unless policy still allows outside agents and the lane is idle. The turn runs in
    *  the background; the view shows it as it streams. */
   prompt(laneId: string, text: string): { ok: true } | { ok: false; reason: string } {
     const lane = this.#lanes.get(laneId);
     if (!lane) return { ok: false, reason: "That agent is gone." };
+    if (lane.view.mode === "terminal") return { ok: false, reason: "This agent runs in the Terminal panel now: type to it there." };
     const policy = this.#deps.policy();
     if (!policy.allowed) return { ok: false, reason: policy.reason };
     const body = text.trim();
@@ -248,6 +391,14 @@ export class ExternalLaneManager {
     if (!ended) {
       lane.view.error = "The agent's processes could not be confirmed stopped, so its worktree stays open. Try Stop again.";
       return { ok: true, lane: structuredClone(lane.view) };
+    }
+    // P-TERM.2: its CLI in a terminal tab ends (and is gone) before its worktree is committed and removed.
+    if (lane.view.terminalId) {
+      if ((await this.#deps.terminal?.end(lane.view.terminalId)) === false) {
+        lane.view.error = "Its terminal did not end in time, so nothing was committed and its worktree stays open. Try Stop again.";
+        return { ok: true, lane: structuredClone(lane.view) };
+      }
+      lane.view.terminalId = "";
     }
     if (lane.wt) {
       const closed = await (this.#deps.closeWorktree ?? closeLaneWorktree)(lane.wt, `${lane.view.label} lane ${lane.view.id}: work at stop (outside the LUCID gate)`);

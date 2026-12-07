@@ -22,6 +22,8 @@
 //   Gemini CLI   native: `gemini --acp` (`--experimental-acp` is the deprecated alias)
 //   Codex        @agentclientprotocol/codex-acp, bin `codex-acp` (was @zed-industries/codex-acp); its
 //                INITIAL_AGENT_MODE=workspace-write starts Codex's own sandbox in workspace-write mode.
+// P-TERM.2 (ADR-0801): the plain CLI can also run interactively in the Terminal panel (cliTerminalLaunch), in the
+// same worktree, policy and environment, as the fallback when its adapter is missing and as the hand-off from a chat.
 
 import { realpathSync, statSync } from "node:fs";
 import { dirname, isAbsolute, join, posix, relative, resolve, win32 } from "node:path";
@@ -66,6 +68,13 @@ export interface ExternalAgentSpec {
   passEnv: string[];
   /** Variables LUCID sets to narrow the agent's own sandbox, when the agent has one. */
   confineEnv: Record<string, string>;
+  /** P-TERM.2 (ADR-0801): fixed constants the plain CLI starts with in a terminal, the terminal twin of
+   *  `confineEnv` (Codex's own workspace-write sandbox). */
+  cliArgs: string[];
+  /** The arguments, after `cliArgs`, that make the CLI resume a conversation by its id, which is then appended. Set
+   *  only when the CLI's own session id IS the id its ACP adapter reports (checked upstream on 2026-12-07); null
+   *  when it is not, so LUCID offers a fresh session in the same worktree instead. */
+  cliResume: string[] | null;
   caps: ExternalAgentCaps;
 }
 
@@ -82,6 +91,10 @@ export const EXTERNAL_AGENTS: readonly ExternalAgentSpec[] = [
     signIn: "Run claude in a terminal and sign in with /login, then start the agent again.",
     passEnv: ["CLAUDE_CONFIG_DIR", "CLAUDE_CODE_GIT_BASH_PATH"],
     confineEnv: {},
+    cliArgs: [],
+    // claude-agent-acp makes a new session's id with randomUUID() and hands it to the Claude Agent SDK as the
+    // session id, so the transcript is <id>.jsonl and `claude --resume <id>` opens it.
+    cliResume: ["--resume"],
     caps: { thinking: true, toolSteps: true, approvals: true, cancel: true, plan: true, ...OUTSIDE_CAPS },
   },
   {
@@ -91,6 +104,10 @@ export const EXTERNAL_AGENTS: readonly ExternalAgentSpec[] = [
     signIn: "Run gemini in a terminal and choose Sign in with Google, then start the agent again.",
     passEnv: ["GEMINI_CLI_HOME"],
     confineEnv: {},
+    cliArgs: [],
+    // `gemini --acp` records a new session under its randomUUID() id in the project's session storage, the same
+    // storage its session/load resolves that id from, and `gemini --resume <uuid>` opens it.
+    cliResume: ["--resume"],
     caps: { thinking: true, toolSteps: true, approvals: true, cancel: true, plan: true, ...OUTSIDE_CAPS },
   },
   {
@@ -100,6 +117,9 @@ export const EXTERNAL_AGENTS: readonly ExternalAgentSpec[] = [
     signIn: "Run codex login in a terminal, then start the agent again.",
     passEnv: ["CODEX_HOME"],
     confineEnv: { INITIAL_AGENT_MODE: "workspace-write" },
+    cliArgs: ["--sandbox", "workspace-write"],
+    // codex-acp reports the Codex thread id as the ACP session id, and `codex resume <SESSION_ID>` takes that id.
+    cliResume: ["resume"],
     caps: { thinking: true, toolSteps: true, approvals: true, cancel: true, plan: true, ...OUTSIDE_CAPS },
   },
 ];
@@ -164,23 +184,28 @@ export interface AgentDetection {
   /** One sentence for the agent's row: what was found, or what is missing and how to install it. */
   detail: string;
   caps: ExternalAgentCaps;
+  /** P-TERM.2 (ADR-0801): the plain CLI is on PATH, so it can run in the Terminal panel. */
+  cli: boolean;
+  /** Its CLI resumes an ACP conversation by the adapter's session id (`ExternalAgentSpec.cliResume`). */
+  resume: boolean;
 }
 
-/** An agent without ACP support has no terminal-lane fallback yet: the built-in Terminal panel (P-TERM.1, ADR-0800)
- *  runs the user's own shell, and running an outside agent in it is P-TERM.2. Shown verbatim on its row. */
-export const NO_TERMINAL_LANE = "Lucid cannot run it as an agent without that add-on yet. You can still start it yourself in the Terminal panel (Fleet > More > New terminal).";
+/** What an agent without its ACP adapter can still do (P-TERM.2, ADR-0801). Shown verbatim on its row. */
+export const TERMINAL_FALLBACK = "Start in terminal runs it in the Terminal panel instead, in its own copy of your project, outside the Lucid gate. Lucid then shows none of its messages or approvals: you use it there as you would in any terminal.";
 
 export function detectAgents(env: PathEnv, isExec: IsExec = isExecutable): AgentDetection[] {
   return EXTERNAL_AGENTS.map((spec): AgentDetection => {
+    const cli = findOnPath(spec.cli, env, isExec) !== null;
+    const base = { id: spec.id, label: spec.label, caps: spec.caps, cli, resume: spec.cliResume !== null };
     for (const l of spec.acp) {
       const path = findOnPath(l.bin, env, isExec);
-      if (path) return { id: spec.id, label: spec.label, status: "ready", launch: { path, args: l.args }, detail: `Found ${l.bin}${l.args.length ? ` ${l.args.join(" ")}` : ""} at ${path}.`, caps: spec.caps };
+      if (path) return { ...base, status: "ready", launch: { path, args: l.args }, detail: `Found ${l.bin}${l.args.length ? ` ${l.args.join(" ")}` : ""} at ${path}.` };
     }
     const install = spec.acp[0]!.install;
-    if (findOnPath(spec.cli, env, isExec)) {
-      return { id: spec.id, label: spec.label, status: "no-adapter", detail: `${spec.cli} is installed but its ACP adapter (a small add-on that lets Lucid talk to it) is not. Install it with: ${install}. ${NO_TERMINAL_LANE}`, caps: spec.caps };
+    if (cli) {
+      return { ...base, status: "no-adapter", detail: `${spec.cli} is installed but its ACP adapter (a small add-on that lets Lucid talk to it) is not. Install it with: ${install}. ${TERMINAL_FALLBACK}` };
     }
-    return { id: spec.id, label: spec.label, status: "missing", detail: `Not found on PATH. Install it with: ${install}`, caps: spec.caps };
+    return { ...base, status: "missing", detail: `Not found on PATH. Install it with: ${install}` };
   });
 }
 
@@ -213,6 +238,36 @@ export function launchPlan(path: string, args: readonly string[], platform: stri
     return { cmd: shell, args: ["/d", "/s", "/c", `""${path}"${args.map((a) => ` ${a}`).join("")}"`], verbatim: true };
   }
   return { cmd: path, args: [...args], verbatim: false };
+}
+
+/** A conversation id LUCID passes to a CLI's resume. It comes from the agent's own wire, so beyond SAFE_ARG it must
+ *  start with a letter or digit: an id like `--dangerously-skip-permissions` would be read as a flag. */
+export const RESUME_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+
+export type CliTerminalLaunch = { ok: true; command: string; args: string[]; resumed: boolean } | { ok: false; reason: string };
+
+/** P-TERM.2 (ADR-0801): how the Terminal panel runs an outside agent's plain CLI interactively. The same rules as an
+ *  ACP launch: the CLI is found on the agent's own PATH (`findOnPath`: absolute entries only), and `launchPlan` must
+ *  accept the absolute path and every argument (SAFE_ARG; a .cmd shim needs an absolute cmd.exe, `systemShell`, and a
+ *  path cmd.exe cannot misread). `resumeId` resumes that conversation (`cliResume`, refused when the CLI has none or
+ *  the id fails RESUME_ID); without it the CLI starts a fresh session. The terminal itself resolves `command` again
+ *  (terminal_policy.resolveCommand) and runs a .cmd through cmd.exe by absolute path. Pure apart from `isExec`. */
+export function cliTerminalLaunch(spec: Pick<ExternalAgentSpec, "label" | "cli" | "cliArgs" | "cliResume">, env: Record<string, string | undefined>, platform: string = process.platform, isExec: IsExec = isExecutable, resumeId?: string): CliTerminalLaunch {
+  const path = findOnPath(spec.cli, pathEnvFrom(env, platform), isExec);
+  if (!path) return { ok: false, reason: `${spec.cli} was not found on PATH, so ${spec.label} cannot run in a terminal. Install it, then try again.` };
+  let args = [...spec.cliArgs];
+  if (resumeId !== undefined) {
+    if (!spec.cliResume) return { ok: false, reason: `${spec.label} cannot resume this conversation from its own CLI.` };
+    if (!RESUME_ID.test(resumeId)) return { ok: false, reason: `${spec.label} reported a conversation id LUCID will not pass to a command line.` };
+    args = [...args, ...spec.cliResume, resumeId];
+  }
+  const shell = platform === "win32" ? systemShell(envValue(env, "ComSpec"), envValue(env, "SystemRoot")) : null;
+  if (!launchPlan(path, args, platform, shell)) {
+    return { ok: false, reason: platform === "win32" && /\.(cmd|bat)$/i.test(path) && !shell
+      ? `LUCID will not start ${path}: it needs cmd.exe, and neither ComSpec nor SystemRoot names it by full path.`
+      : `LUCID will not start ${path}: its path or an argument has characters a command line would read as commands.` };
+  }
+  return { ok: true, command: path, args, resumed: resumeId !== undefined };
 }
 
 // ── environment ─────────────────────────────────────────────────────────────────────────────────────

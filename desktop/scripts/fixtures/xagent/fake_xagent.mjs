@@ -14,10 +14,13 @@
 //   [fs]       call the client's fs/read_text_file (a client that offers no file system refuses it)
 //   [hang]     do not answer until session/cancel arrives, then stop with "cancelled"
 // Argument `--need-auth`: session/new fails with ACP's auth_required error (-32000, "Authentication required").
+// Argument `--session-id=<id>`: the session id session/new reports (default xagent-session-1); P-TERM.2 (ADR-0801)
+// uses it to prove an id that is not a plain token never reaches a command line.
 
 import { join, parse } from "node:path";
 
 const NEED_AUTH = process.argv.includes("--need-auth");
+const SESSION_ID = process.argv.find((a) => a.startsWith("--session-id="))?.slice("--session-id=".length) || "xagent-session-1";
 const LEAK = /^(LUCID_|OMP_|PI_)|_API_KEY$|_TOKEN$|SECRET|^HTTPS?_PROXY$/i;
 let session = null;
 let nextId = 9000;
@@ -73,7 +76,7 @@ async function handle(msg) {
       return reply({ protocolVersion: 1, agentCapabilities: { loadSession: false, promptCapabilities: { image: false, audio: false, embeddedContext: false } }, authMethods: [] });
     case "session/new":
       if (NEED_AUTH) return fail(-32000, "Authentication required");
-      session = { id: "xagent-session-1", cwd: String(msg.params?.cwd ?? "") };
+      session = { id: SESSION_ID, cwd: String(msg.params?.cwd ?? "") };
       return reply({ sessionId: session.id });
     case "session/prompt":
       if (!session || msg.params?.sessionId !== session.id) return fail(-32602, "unknown session");

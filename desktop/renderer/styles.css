@@ -11783,6 +11783,7 @@ textarea.kgw-harp-in{resize:vertical;min-height:44px;font-family:var(--mono);fon
 .xa-chip{white-space:nowrap;font-size:10.5px;font-weight:600;padding:1px 8px;border-radius:20px;border:1px solid var(--line);color:var(--txt-3)}
 .xa-found-ready,.xa-st-ready{color:var(--green-txt);border-color:color-mix(in srgb,var(--green) 45%,var(--line))}
 .xa-st-working{color:var(--accent-2);border-color:color-mix(in srgb,var(--accent) 45%,var(--line))}
+.xa-st-terminal{color:var(--amber);border-color:color-mix(in srgb,var(--amber) 45%,var(--line))}
 .xa-st-needs-approval,.xa-st-error{color:var(--red-txt);border-color:color-mix(in srgb,var(--red) 45%,var(--line))}
 .xa-start{white-space:nowrap}
 .xa-lane{display:flex;flex-direction:column;gap:8px;padding:10px;border-radius:10px;background:var(--bg-1);
@@ -11810,11 +11811,13 @@ textarea.kgw-harp-in{resize:vertical;min-height:44px;font-family:var(--mono);fon
 .xa-ask-btns{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
 .xa-opt-deny{color:var(--red-txt)}
 .xa-bar{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:end}
+.xa-bar[hidden]{display:none}
 .xa-input{resize:vertical;min-height:44px;border:1px solid var(--line);border-radius:8px;background:var(--bg-0);color:var(--txt);
   padding:6px 8px;font:inherit;font-size:12.5px}
 .xa-input:focus-visible{outline:2px solid var(--accent-2);outline-offset:1px}
 .xa-send{white-space:nowrap}
-.xa-actions{display:flex;justify-content:flex-end;gap:8px}
+.xa-actions{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px}
+.xa-actions .btn-mini{white-space:nowrap}
 /* P-PWAPUSH.1 (ADR-0793): Settings -> Notifications -> the paired phones. ONE text child per row (the label ellipsizes,
    AGENTS.md rule 11) beside its Remove button. */
 .attn-phones{display:flex;flex-direction:column;gap:8px;margin-top:10px}
@@ -11837,6 +11840,12 @@ textarea.kgw-harp-in{resize:vertical;min-height:44px;font-family:var(--mono);fon
 .term-tab.on .term-tab-btn{color:var(--txt)}
 .term-tab-ic{flex:none;display:inline-flex;color:var(--txt-3)}
 .term-tab-nm{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* P-TERM.2 (ADR-0801): a tab running an outside agent's CLI carries the same amber label as its card; the label never
+   shrinks, the name ellipsizes beside it. */
+.term-tab.gate{max-width:380px;border-color:color-mix(in srgb,var(--amber) 50%,var(--line))}
+.term-tab-gate{flex:none;display:inline-flex;align-items:center;gap:3px;white-space:nowrap;font-size:10px;font-weight:700;color:var(--amber);
+  background:color-mix(in srgb,var(--amber-dim) 60%,var(--bg-2));border:1px solid color-mix(in srgb,var(--amber) 50%,var(--line));border-radius:20px;padding:0 6px}
+.term-tab-gate .ic{flex:none}
 .term-tab-x{flex:none;display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;margin-right:2px;
   border:0;border-radius:6px;background:transparent;color:var(--txt-3);cursor:pointer}
 .term-tab-x:hover{background:var(--bg-3);color:var(--txt)}

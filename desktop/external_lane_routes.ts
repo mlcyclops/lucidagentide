@@ -5,9 +5,11 @@
 // (external_lanes.ts). dev.ts chains this after the market routes:
 //   const xa = await handleExternalLaneRoutes(req, p, { uiToken: TOKEN }); if (xa) return xa;
 //
-//   GET  /api/xagents                                  -> { policy, agents, lanes }
+//   GET  /api/xagents                                  -> { policy, terminal, agents, lanes }  (terminal: why none can open, or "")
 //   POST /api/xagents/enabled  { enabled }             -> { policy }      (refused while managed policy decides)
 //   POST /api/xagents/spawn    { agentId }             -> { lane }
+//   POST /api/xagents/terminal { agentId }             -> { lane }        (P-TERM.2: its CLI in a terminal tab, own worktree)
+//   POST /api/xagents/handoff  { laneId }              -> { lane }        (P-TERM.2: stop the chat, continue in a terminal)
 //   POST /api/xagents/prompt   { laneId, text }        -> {}              (the turn streams into GET's lanes)
 //   POST /api/xagents/answer   { laneId, askId, optionId } -> {}
 //   POST /api/xagents/cancel   { laneId }              -> {}
@@ -20,12 +22,13 @@
 
 import { currentWorkspace } from "./workspace.ts";
 import { detectAgents, externalAgentPolicy, pathEnvFrom, type AgentDetection, type PolicyView } from "./external_agents.ts";
-import { ExternalLaneManager, MAX_PROMPT } from "./external_lanes.ts";
+import { ExternalLaneManager, MAX_PROMPT, type XTerminal } from "./external_lanes.ts";
 import { managedConfig, managedRequireFipsBy } from "./managed_config.ts";
 import { tokenValid } from "./origin_guard.ts";
 import { load as loadSettings, setExternalAgentsEnabled } from "./settings_store.ts";
+import { endTerminal, openTerminal, terminalBlocked, terminalHost } from "./terminal_routes.ts";
 
-export const EXTERNAL_LANE_ROUTES: readonly string[] = ["/api/xagents", "/api/xagents/enabled", "/api/xagents/spawn", "/api/xagents/prompt", "/api/xagents/answer", "/api/xagents/cancel", "/api/xagents/stop", "/api/xagents/remove"];
+export const EXTERNAL_LANE_ROUTES: readonly string[] = ["/api/xagents", "/api/xagents/enabled", "/api/xagents/spawn", "/api/xagents/terminal", "/api/xagents/handoff", "/api/xagents/prompt", "/api/xagents/answer", "/api/xagents/cancel", "/api/xagents/stop", "/api/xagents/remove"];
 const MAX_BODY = MAX_PROMPT * 2 + 4096;
 
 export interface ExternalLaneRouteCtx {
@@ -66,6 +69,20 @@ function detectNow(): AgentDetection[] {
   return agents;
 }
 
+/** The Terminal panel as an outside agent uses it (P-TERM.2, ADR-0801): the panel's own policy, host and scrub; the
+ *  one folder it may open in is that agent's worktree, and its tab says "Outside the Lucid gate". */
+const XLANE_TERMINAL: XTerminal = {
+  blocked: () => terminalBlocked({ lanes: () => [] })?.reason ?? null,
+  open: (r) => {
+    const res = openTerminal({ lanes: () => [{ id: r.laneId, name: r.label, cwd: r.cwd }] }, {
+      cwd: r.cwd, laneId: r.laneId, label: r.label, command: r.command, args: r.args, env: r.env, origin: "handoff", outsideGate: true,
+    });
+    return res.ok ? { ok: true, id: res.terminal.id } : { ok: false, error: res.error };
+  },
+  alive: (id) => terminalHost().info(id)?.status === "running",
+  end: (id) => endTerminal(id),
+};
+
 let manager: ExternalLaneManager | null = null;
 /** The engine's one manager, made on first use; its agents end with the engine. */
 export function externalLanes(): ExternalLaneManager {
@@ -75,6 +92,7 @@ export function externalLanes(): ExternalLaneManager {
     policy: livePolicy,
     workspace: currentWorkspace,
     env: () => process.env,
+    terminal: XLANE_TERMINAL,
   });
   process.on("exit", () => { try { m.stopAll(); } catch { /* dying anyway */ } });
   manager = m;
@@ -88,7 +106,9 @@ export async function handleExternalLaneRoutes(req: Request, p: string, ctx: Ext
   if (p === "/api/xagents") {
     if (req.method !== "GET") return fail(405, "method not allowed");
     const agents = detected && Date.now() - detected.at < DETECT_TTL_MS ? detected.agents : detectNow();
-    return ok({ policy: livePolicy(), agents, lanes: externalLanes().list() });
+    const m = externalLanes();
+    m.enforcePolicy();
+    return ok({ policy: livePolicy(), terminal: XLANE_TERMINAL.blocked() ?? "", agents, lanes: m.list() });
   }
   if (req.method !== "POST") return fail(405, "method not allowed");
   const b = await jsonBody(req);
@@ -98,16 +118,22 @@ export async function handleExternalLaneRoutes(req: Request, p: string, ctx: Ext
     const now = livePolicy();
     if (now.managed) return fail(403, now.reason);
     setExternalAgentsEnabled(b.enabled === true);
+    externalLanes().enforcePolicy();
     return ok({ policy: livePolicy() });
   }
   const m = externalLanes();
-  if (p === "/api/xagents/spawn" || p === "/api/xagents/stop") ctx.holdOpen?.(req);
-  if (p === "/api/xagents/spawn") {
-    const r = await m.spawn(typeof b.agentId === "string" ? b.agentId : "");
+  if (p === "/api/xagents/spawn" || p === "/api/xagents/terminal" || p === "/api/xagents/handoff" || p === "/api/xagents/stop") ctx.holdOpen?.(req);
+  if (p === "/api/xagents/spawn" || p === "/api/xagents/terminal") {
+    const agentId = typeof b.agentId === "string" ? b.agentId : "";
+    const r = p === "/api/xagents/spawn" ? await m.spawn(agentId) : await m.startInTerminal(agentId);
     return r.ok ? ok({ lane: r.lane }) : fail(409, r.reason);
   }
   const laneId = b.laneId;
   if (!ExternalLaneManager.validId(laneId)) return fail(400, "laneId is required");
+  if (p === "/api/xagents/handoff") {
+    const r = await m.toTerminal(laneId);
+    return r.ok ? ok({ lane: r.lane }) : fail(409, r.reason);
+  }
   if (p === "/api/xagents/prompt") {
     const r = m.prompt(laneId, typeof b.text === "string" ? b.text : "");
     return r.ok ? ok({}) : fail(409, r.reason);
@@ -121,7 +147,10 @@ export async function handleExternalLaneRoutes(req: Request, p: string, ctx: Ext
     return r.ok ? ok({}) : fail(409, r.reason);
   }
   if (p === "/api/xagents/stop") {
+    // One line each way in engine.out.log, so a Stop that never finishes shows where it stopped (ADR-0801).
+    console.log(`[xagents] ${laneId} stop requested`);
     const r = await m.stop(laneId);
+    console.log(`[xagents] ${laneId} stop: ${r.ok ? `${r.lane.status}${r.lane.error ? `, ${r.lane.error}` : ""}${r.lane.note ? `, ${r.lane.note}` : ""}` : r.reason}`);
     return r.ok ? ok({ lane: r.lane }) : fail(409, r.reason);
   }
   const r = m.remove(laneId);

@@ -2449,11 +2449,17 @@ function renderStartupFailed(container: HTMLElement, reason?: string): void {
   });
 }
 
-/** P-TUI.2: the Fleet views' Terminal button. The engine opens `lucid hub` in a new terminal attached to this
- *  app; only a refusal needs words here, with the engine's own reason. */
+/** P-TUI.2: the Fleet views' Terminal button. The engine opens `lucid hub` attached to this app. P-TERM.2 (ADR-0801):
+ *  in a built-in Terminal panel tab, which the panel then shows; in a new terminal window when the built-in terminal
+ *  cannot run it. A refusal (managed policy turned the terminal off) shows the engine's own reason. */
 async function openTerminalHub(): Promise<void> {
   const r = await bridge.hubOpen().catch(() => null);
-  if (r?.ok) showToast({ title: "Terminal hub opened", desc: "It is attached to this app: the Fleet deck shows these same agents. Next time you can also type lucid hub in any terminal.", timeout: 4200 });
+  if (r?.ok && r.terminal) {
+    // The Orbit (full-screen view, z 92) would cover the panel (Side panel tier, 90): it is a map, so it steps aside.
+    if (fleetOrbitShown()) closeFleetOrbit();
+    openTerminalPanel({ show: r.terminal.id });
+  }
+  else if (r?.ok) showToast({ title: "Terminal hub opened in a new window", desc: "The built-in terminal could not run it here, so the hub opened in its own window, attached to this app: the Fleet deck shows these same agents.", timeout: 5200 });
   else showToast({ tone: "warn", title: "Terminal hub not opened", desc: r?.reason ?? "The engine did not answer.", timeout: 8000 });
 }
 

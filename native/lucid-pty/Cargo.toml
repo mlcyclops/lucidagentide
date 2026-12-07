@@ -15,6 +15,14 @@ publish = false
 # ConPTY on Windows, openpty elsewhere (MIT, wezterm).
 portable-pty = "0.9"
 
+# P-TERM.2 (ADR-0801): ending the program's whole process tree (src/tree.rs). Both are already in the lock through
+# portable-pty; only winapi features are added.
+[target.'cfg(windows)'.dependencies]
+winapi = { version = "0.3", features = ["handleapi", "jobapi2", "minwindef", "processenv", "processthreadsapi", "winbase", "winnt"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 [profile.release]
 opt-level = "s"
 lto = true
