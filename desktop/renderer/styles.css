@@ -4351,9 +4351,9 @@ body.preview-open .thread{font-size:.9em}
 /* #804: the title keeps its natural width (the scope label, "Hub not running", stays on one line); the tools take
    what is left and the search shrinks to 76px first. Past that, the label ellipsizes. width:0 drops the input's
    intrinsic placeholder width so it never holds the tools wider than the floor. */
-#meetings .set-title{min-width:0;flex:0 1 auto;overflow:hidden;white-space:nowrap}
-#meetings .set-title .set-sub{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-#meetings .set-title .ic{flex:none}
+#meetings .set-title{min-width:0;flex:0 1 auto;overflow:hidden;white-space:nowrap;align-items:baseline}
+#meetings .set-title .set-sub{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin:0}
+#meetings .set-title .ic{flex:none;align-self:center}
 #meetings .kg-tools{flex:1 1 0;flex-wrap:nowrap;gap:6px;margin-left:8px}
 #meetings .kg-tools .kg-search{flex:1 1 0;width:0;min-width:76px;text-overflow:ellipsis}
 .meet-main{flex:1;min-height:0;display:flex;flex-direction:column;overflow:hidden}
