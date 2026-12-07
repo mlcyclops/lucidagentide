@@ -73,8 +73,13 @@ export function initTooltips(): void {
 
   document.addEventListener("mouseover", (e) => {
     const t = (e.target as HTMLElement).closest("[data-tip]") as HTMLElement | null;
+    // A dismissed trigger that detached was re-rendered or removed by its own click. Hand the dismissal
+    // to its replacement (same tip text) when the pointer reaches it; any other trigger tips as normal.
+    if (t && dismissed && !dismissed.isConnected) {
+      if (t.getAttribute("data-tip") === dismissed.getAttribute("data-tip")) { dismissed = t; return; }
+      dismissed = null;
+    }
     if (!t || t === cur || t === dismissed) return;
-    if (dismissed && !dismissed.isConnected) { dismissed = t; return; }
     dismissed = null;
     cur = t;
     clearTimeout(timer);
