@@ -347,17 +347,21 @@ export function deckStripEntries(data: HubData | null, spacesCount: number): Str
 /** A strip cell as rendered: plain text plus its exact screen column span (paint never moves it). */
 export interface StripCell { id: DeckId; text: string; x: number; w: number }
 
-/** Lay the strip out at `width`: the first LEVEL that fits wins (0 full, 1 names dropped, 2 glyphs
- *  dropped, 3 counts dropped - digits always stay), then trailing cells that STILL overflow are
- *  dropped whole (never clipped mid-cell). One leading space; two spaces between cells. */
+/** Lay the strip out at `width`: the first LEVEL that fits wins (0 full, 1 names dropped one cell
+ *  at a time from the tail (#810), 2 glyphs dropped, 3 counts dropped - digits always stay), then
+ *  trailing cells that STILL overflow are dropped whole (never clipped mid-cell). One leading
+ *  space; two spaces between cells. */
 export function deckStrip(entries: readonly StripEntry[], width: number): { level: number; cells: StripCell[] } {
-  for (let level = 0; ; level++) {
-    const texts = entries.map((e) => {
-      const head = level === 0 ? `${e.key} ${e.icon} ${e.title}` : level === 1 ? `${e.key} ${e.icon}` : e.key;
+  for (let level = 0, named = entries.length; ; ) {
+    const texts = entries.map((e, i) => {
+      const head = level < 2 && i < named ? `${e.key} ${e.icon} ${e.title}` : level < 2 ? `${e.key} ${e.icon}` : e.key;
       return level < 3 && e.count !== null ? `${head} ${e.count}` : head;
     });
     const total = 1 + texts.reduce((n, t) => n + Bun.stringWidth(t), 0) + 2 * Math.max(0, texts.length - 1);
-    if (total > width && level < 3) continue;
+    if (total > width && level < 3) {
+      if (level < 2 && named > 0) { named--; level = 1; } else level++;
+      continue;
+    }
     const cells: StripCell[] = [];
     let x = 1;
     for (const [i, e] of entries.entries()) {

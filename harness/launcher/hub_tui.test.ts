@@ -335,8 +335,8 @@ describe("deck strip (P-TUI.6)", () => {
   test("narrowing drops names, then glyphs, then counts - digits never leave", () => {
     const entries = deckStripEntries(data, 4);
     const at = (w: number) => deckStrip(entries, w);
-    expect(at(90).level).toBe(1); // names gone, glyphs + counts stay
-    expect(at(90).cells[1]!.text).toBe("2 ⛨ 2");
+    expect(at(90).level).toBe(1); // tail names gone, glyphs + counts stay
+    expect(at(90).cells[8]!.text).toBe("9 ◎ 3");
     expect(at(50).level).toBe(2); // glyphs gone, counts stay
     expect(at(50).cells[1]!.text).toBe("2 2");
     expect(at(30).level).toBe(3); // counts gone, digits stand
