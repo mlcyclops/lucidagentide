@@ -176,7 +176,7 @@ export function waitClock(ms: number): string {
 
 /** PURE: the header's status line for each state. */
 export function stateLine(state: MiniState): string {
-  return state === "working" ? "Reading your screen, the fleet and the knowledge graph" : state === "error" ? "Something went wrong" : state === "done" ? "Answered" : "A side conversation. He can see your screen and your fleet.";
+  return state === "working" ? "Reading screen, fleet and graph" : state === "error" ? "Something went wrong" : state === "done" ? "Answered" : "Sees your screen and fleet.";
 }
 
 /** What goes to the engine with a question besides its text and the earlier turns. */
