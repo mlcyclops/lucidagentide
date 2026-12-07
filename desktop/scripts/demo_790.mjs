@@ -6,7 +6,7 @@
 // #790: real-browser regression for the collapsed inspector rail's metrics/Agents toggle. For each theme
 // (default, light, contrast) and window size (1440x900, 960x640, 940x600) it drives the toggle with real mouse
 // input and asserts what the user sees:
-//   1. the uncounted lines tile reads "-" and is the topmost element at its center (still clickable);
+//   1. the uncounted lines tile reads "count" (a click-to-count call to action, owner ruling 2026-12-07) and is the topmost element at its center (still clickable);
 //   2. the quarantine tile label reads "quarantined" on one line, not clipped;
 //   3. the toggle is the topmost element at its center, and once the pointer leaves it no tooltip is showing;
 //   4. the main column keeps the same left/right edges in the metrics view and the Agents view;
@@ -46,8 +46,8 @@ export async function verify790(page) {
     await away();
 
     const lines = await page.$eval('#railTiles [data-tile="lines"] .n', (n) => n.textContent);
-    check(lines === "-" || lines.startsWith("+"), `${at}: lines tile value is "${lines}", want "-" (or a counted "+N")`);
-    if (lines !== "-") console.log(`!!! ${at}: lines tile shows counted "${lines}", the "-" placeholder was NOT exercised`);
+    check(lines === "count" || lines.startsWith("+"), `${at}: lines tile value is "${lines}", want "count" (or a counted "+N")`);
+    if (lines !== "count") console.log(`!!! ${at}: lines tile shows counted "${lines}", the "count" call to action was NOT exercised`);
     const linesHit = await hits('#railTiles [data-tile="lines"]');
     check(linesHit === true, `${at}: lines tile is covered: ${linesHit}`);
     const q = await page.$eval('#railTiles [data-tile="quarantined"] .l', (n) => ({ text: n.textContent, clipped: n.scrollWidth > n.clientWidth + 0.5 || n.scrollWidth > n.parentElement.clientWidth })).catch(() => null);
