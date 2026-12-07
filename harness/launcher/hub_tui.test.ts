@@ -456,8 +456,24 @@ describe("fitHint (#811)", () => {
     expect(out).toBe(" ? he…");
     expect(Bun.stringWidth(out)).toBeLessThanOrEqual(6);
   });
-  test("measures wide chars", () => {
-    expect(fitHint(" 漢字漢字 · 漢字漢字", 10)).toBe(" 漢字漢字");
+  test("measures wide chars and keeps the first item, not the last", () => {
+    expect(fitHint(" 漢字 · 漢字漢字漢字 · 字", 12)).toBe(" 漢字 · 字");
+  });
+  test("keeps a long host notice truncated instead of dropping it", () => {
+    const notice = " prompt failed: engine unreachable while sending the ask to the main lane";
+    const out = fitHint(`${notice} · ⌃k palette · ? help`, 40);
+    expect(out.startsWith(" prompt failed:")).toBe(true);
+    expect(out).toContain("…");
+    expect(out.endsWith(" · ? help")).toBe(true);
+    expect(Bun.stringWidth(out)).toBeLessThanOrEqual(40);
+  });
+  test("skips a middle item that does not fit and keeps later ones", () => {
+    const out = fitHint(" rail: j/k select · a middle item that is far too long to fit · esc back · ? help", 40);
+    expect(out).toBe(" rail: j/k select · esc back · ? help");
+  });
+  test("the status bar never exceeds the terminal width just past the right segment", () => {
+    const cols = Bun.stringWidth("agent engine · lucid hub ") + 1;
+    expect(Bun.stringWidth(bottom(cols))).toBeLessThanOrEqual(cols);
   });
   const bottom = (cols: number) => {
     const engine = { v: 1 as const, pid: 1, port: 1, nonce: "n", token: "t", version: "9.9", flavor: "agent", startedAt: "2026-11-11T00:00:00.000Z" };
