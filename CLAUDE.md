@@ -201,11 +201,11 @@ goal includes it. Each bar uses the shared pipeline (`attach_ui.ts`, POST
 - A PR that changes prompt-bar code carries one `Prompt bars:` line naming every
   bar id, with what the PR did for it or why it is outside that bar's goal (or
   `Prompt bars: all`). CI (`tools/ux_pr_gate.ts`) fails the PR without it.
-- A change to attaching runs `make demo-P-PROMPTBARS.1`, which drives the "+" of
-  every bar that carries files with real input.
+- A change to attaching or dictation runs `make demo-P-PROMPTBARS.1`, which drives
+  the "+" and the Dictate button of every bar that carries them with real input.
 - A new prompt bar is added to `tools/prompt_bars.json` in the PR that adds it. A
-  test fails when a renderer module builds a file tray or a "+" menu and is not
-  listed (ADR-0753).
+  test fails when a renderer module builds a file tray, a "+" menu or a Dictate
+  button and is not listed (ADR-0753, ADR-0754).
 
 -----
 

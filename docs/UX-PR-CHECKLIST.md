@@ -98,10 +98,12 @@ controls (`ui`), carries one line that names every bar id:
 Prompt bars: composer, fleet-lane, worlds-panel, ask-lucid fixed; worlds-talk N/A (text only by goal)
 ```
 
-or `Prompt bars: all` when the change covers each one. A change to attaching also runs
+or `Prompt bars: all` when the change covers each one. A change to attaching or dictation also runs
 `make demo-P-PROMPTBARS.1`, which drives the "+" of every bar that carries files with a PDF and an
-image. A new prompt bar goes into the registry in the PR that adds it; `tools/ux_pr_gate.test.ts` fails
-when a renderer module builds a file tray or a "+" menu and is not listed.
+image, and the Dictate button of every bar that carries dictation (a stub speech-to-text engine and the
+browser's fake microphone). A new prompt bar goes into the registry in the PR that adds it;
+`tools/ux_pr_gate.test.ts` fails when a renderer module builds a file tray, a "+" menu or a Dictate
+button and is not listed.
 
 ## Reviewer notes
 

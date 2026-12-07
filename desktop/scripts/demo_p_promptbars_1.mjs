@@ -17,12 +17,21 @@
 //   5. runs auditBoxes on the bar's panel (the lane card, the Worlds panel, Ask Lucid);
 //   6. on a lane's bars (the card and the Worlds panel, each with its own fresh lane) sends a prompt: the user turn
 //      carries the PDF's chip and the bar's tray empties.
+// P-STT.LANE1 (ADR-0754): every bar that carries dictation is dictated into, before the files step: a stub
+// whisper.cpp started here is the speech-to-text engine (Settings > Voice is pointed at it and restored after) and the
+// browser's fake microphone is the voice. The Dictate button is topmost; Ctrl+D in the bar's own box starts THAT bar's
+// session (the main composer's mic stays off; on the main composer the button is clicked); the button wears
+// .recording and the waveform chip shows; a click on the button stops it; the stub's words land in the bar's box and
+// the button and chip go back to rest. Before ADR-0754 only the main composer had a Dictate button.
 // The caller owns the engine and browser; run it against an isolated QA engine, never a user's working session.
 //
-// Run (QA engine: bun desktop/scripts/fleet_demo/start_qa_fleet.mjs 7831, and a Chrome with a CDP port):
+// Run (QA engine: bun desktop/scripts/fleet_demo/start_qa_fleet.mjs 7831, and a Chrome with a CDP port and a fake
+// microphone: --remote-debugging-port=<cdp> --user-data-dir=<temp> --use-fake-ui-for-media-stream
+// --use-fake-device-for-media-stream):
 //   LUCID_DEMO_BROWSER_URL=http://127.0.0.1:<cdp> LUCID_DEMO_URL=http://127.0.0.1:7831/ node desktop/scripts/demo_p_promptbars_1.mjs
 
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { auditBoxes, MIN_GAP } from "./demo_p_spacing_1.mjs";
@@ -32,6 +41,21 @@ const assert = (c, m) => { if (!c) throw new Error(m); };
 const REGISTRY = JSON.parse(readFileSync(new URL("../../tools/prompt_bars.json", import.meta.url), "utf8"));
 const PNG_B64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
 const PDF_NAME = "prompt-bars-check.pdf";
+const SPOKEN = "dictated into this bar";
+
+/** A stub whisper.cpp (POST /inference answers SPOKEN) on a free port; `heard()` counts the clips it was sent. */
+async function startSttStub() {
+  let heard = 0;
+  const server = createServer((req, res) => {
+    req.resume();
+    req.on("end", () => {
+      if (req.method === "POST" && req.url?.startsWith("/inference")) { heard++; res.writeHead(200, { "content-type": "application/json" }); res.end(JSON.stringify({ text: SPOKEN })); return; }
+      res.writeHead(404); res.end();
+    });
+  });
+  await new Promise((ok, bad) => { server.once("error", bad); server.listen(0, "127.0.0.1", ok); });
+  return { url: `http://127.0.0.1:${server.address().port}`, heard: () => heard, close: () => server.close() };
+}
 
 /** A minimal valid PDF, one Helvetica line per page (the harness/knowledge/pdf_fixture.ts writer, in plain JS). */
 function textPdf(pages) {
@@ -171,15 +195,57 @@ export async function verifyPromptBars(page, base) {
     },
   };
 
+  // P-STT.LANE1: the bar's Dictate button, driven with real input against the stub engine and the fake microphone.
+  const dictate = async (bar, root) => {
+    const mic = `${root} ${bar.ui.mic}`;
+    const wave = `${root} ${bar.ui.wave}`;
+    const input = `${root} ${bar.ui.input}`;
+    assert(await page.$(mic), `${bar.name} has no Dictate button (${bar.ui.mic}); before ADR-0754 only the main composer had one`);
+    await topmost(mic, `${bar.name}'s Dictate button`);
+    const name = await page.$eval(mic, (b) => b.getAttribute("aria-label") ?? "");
+    assert(name.startsWith("Dictate"), `${bar.name}'s Dictate button has no accessible name from its tooltip (#773): "${name}"`);
+    const heardBefore = stt.heard();
+    await page.$eval(input, (t) => { t.value = ""; });
+    if (bar.id === "composer") {
+      const m = await box(mic);
+      await page.mouse.click(m.x, m.y);
+    } else {
+      await page.click(input);
+      await page.keyboard.down("Control"); await page.keyboard.press("d"); await page.keyboard.up("Control");
+    }
+    await until(() => page.evaluate((m, w) => ({ rec: !!document.querySelector(m)?.classList.contains("recording"), wave: !!document.querySelector(w) && !document.querySelector(w).hidden, main: !!document.querySelector("#ctMic")?.classList.contains("recording") }), mic, wave),
+      (v) => v.rec && v.wave, 8000, `${bar.name}: dictation did not start (the button is not recording or the waveform is hidden)`);
+    if (bar.id !== "composer") assert(!(await page.$eval("#ctMic", (b) => b.classList.contains("recording"))), `${bar.name}: Ctrl+D in its box started the main composer's mic`);
+    await pause(2600); // the fake microphone speaks
+    await page.mouse.move(2, 2); // the toast and tooltips settle away from the button
+    await topmost(mic, `${bar.name}'s Dictate button while listening`);
+    if (process.env.LUCID_DEMO_SHOTS) await (await page.$(root))?.screenshot({ path: join(process.env.LUCID_DEMO_SHOTS, `promptbars-${bar.id}-dictating.png`) });
+    const m = await box(mic);
+    await page.mouse.click(m.x, m.y);
+    const after = await until(() => page.evaluate((i, m, w) => ({ text: document.querySelector(i)?.value ?? "", rec: !!document.querySelector(m)?.classList.contains("recording"), wave: !!document.querySelector(w) && !document.querySelector(w).hidden }), input, mic, wave),
+      (v) => v.text.includes(SPOKEN) && !v.rec && !v.wave, 15_000, `${bar.name}: the dictated words did not land in its box, or the mic did not come to rest`);
+    assert(stt.heard() > heardBefore, `${bar.name}: the speech-to-text engine was never called`);
+    await page.$eval(input, (t) => { t.value = ""; t.dispatchEvent(new Event("input", { bubbles: true })); });
+    for (const t of await page.$$("#toasts .toast .h button")) await t.click().catch(() => {}); // the Listening toast
+    await pause(400);
+    return after.text.trim();
+  };
+
   const results = {};
+  const voice = (await api("/api/voice-settings")).data;
+  const stt = await startSttStub();
   try {
-    const bars = REGISTRY.bars.filter((b) => b.carries.includes("files"));
-    assert(bars.length > 0, "tools/prompt_bars.json lists no bar that carries files");
+    await api("/api/voice-settings", { sttProvider: "whisper", sttUrl: stt.url });
+    const bars = REGISTRY.bars.filter((b) => b.carries.includes("files") || b.carries.includes("dictation"));
+    assert(bars.length > 0, "tools/prompt_bars.json lists no bar that carries files or dictation");
     for (const bar of bars) {
       const open = OPEN[bar.id];
       assert(open, `no driver for prompt bar "${bar.id}" (${bar.name}): add one to OPEN in demo_p_promptbars_1.mjs`);
       await load();
       const root = await open();
+      results[bar.id] = {};
+      if (bar.carries.includes("dictation")) results[bar.id].dictated = await dictate(bar, root);
+      if (!bar.carries.includes("files")) continue;
       const plus = `${root} ${bar.ui.plus}`;
       await topmost(plus, `${bar.name}'s "+"`);
       const p = await box(plus);
@@ -194,7 +260,10 @@ export async function verifyPromptBars(page, base) {
       });
       assert(row, `${bar.name}'s "+" menu has no "Add files or photos" row`);
       assert(row.top, `${bar.name}'s "Add files or photos" row is covered`);
-      const [chooser] = await Promise.all([page.waitForFileChooser({ timeout: 5000 }), page.mouse.click(row.x, row.y)]);
+      const [chooser] = await Promise.all([
+        page.waitForFileChooser({ timeout: 10_000 }).catch(() => { throw new Error(`${bar.name}: "Add files or photos" opened no file chooser`); }),
+        page.mouse.click(row.x, row.y),
+      ]);
       await chooser.accept([pdfPath, pngPath]);
       const chip = await until(() => page.evaluate((sel, name) => {
         const c = [...document.querySelectorAll(`${sel} .att-chip`)].find((x) => x.querySelector(".att-name")?.textContent === name);
@@ -210,7 +279,7 @@ export async function verifyPromptBars(page, base) {
         const bad = await page.evaluate(auditBoxes, root, MIN_GAP);
         assert(bad.length === 0, `${bar.name}: auditBoxes: ${bad.join(" | ")}`);
       }
-      results[bar.id] = { pdf: chip.state, pages: 2, image: true };
+      Object.assign(results[bar.id], { pdf: chip.state, pages: 2, image: true });
       if (laneId && (bar.id === "fleet-lane" || bar.id === "worlds-panel")) {
         // A lane's bar sends the file with the prompt, either way the bar chooses: sent (the user turn carries the PDF's
         // chip) or staged while the bar reads the lane as busy (the engine's queued prompt carries the file). The tray
@@ -236,6 +305,8 @@ export async function verifyPromptBars(page, base) {
     return results;
   } finally {
     page.off("pageerror", onError);
+    stt.close();
+    if (voice) await api("/api/voice-settings", { sttProvider: voice.sttProvider, sttUrl: voice.sttUrl ?? "" }).catch(() => {});
     rmSync(dir, { recursive: true, force: true });
     for (const id of lanes) await api("/api/fleet/remove", { laneId: id, force: true }).catch(() => {});
   }
@@ -257,7 +328,7 @@ async function main() {
     await page.setViewport({ width: 1400, height: 900 });
     const r = await verifyPromptBars(page, base);
     console.log(JSON.stringify(r, null, 2));
-    console.log(`P-PROMPTBARS.1 passed: ${Object.keys(r).join(", ")} each took a PDF (read, 2 pages) and an image through their own "+".`);
+    console.log(`P-PROMPTBARS.1 passed: ${Object.keys(r).join(", ")} each took a PDF (read, 2 pages) and an image through their own "+", and dictated words into their own box.`);
   } finally {
     browser.disconnect();
   }
