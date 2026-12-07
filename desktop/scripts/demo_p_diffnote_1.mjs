@@ -6,17 +6,18 @@
 // P-DIFFNOTE.1 (ADR-0782): real-UI proof of Review changes on a Fleet lane, driven with real mouse and keyboard input
 // against an isolated QA engine:
 //   1. a lane spawned in its OWN git worktree (P-FLEET.WT1) gets a real change: a tracked file edited and a new
-//      untracked file; its card's Review button is topmost at its center and a real click opens the dialog, which
-//      lists both files as hunks;
+//      untracked file; its card's one Changes button is topmost at its center and a real click opens the dialog,
+//      which lists both files as hunks;
 //   2. note 1 by the gutter: hovering a row shows its "+" (topmost at its center); a drag from it over three rows
 //      opens the note box; Shift+Enter adds a line, Enter saves;
 //   3. note 2 by the keyboard: a Shift-drag selects two rows of the untracked file, `c` opens the box, Enter saves;
 //      a third draft is typed and Esc cancels it; Edit changes note 2 in the list;
 //   4. a Shift-drag that runs into the next file stays inside its own hunk;
-//   5. auditBoxes is clean on the dialog in a wide (1600x1000) and a narrow (900x760) window, and the Send button is
-//      topmost at its center in both;
-//   6. "Send 2 notes to lane" is clicked: the dialog closes, and EXACTLY ONE new user turn reaches the lane, holding
-//      both notes (file, range, the fenced quote, the note text). Reopening the dialog shows no notes left.
+//   5. auditBoxes is clean on the dialog in a wide (1600x1000) and a narrow (900x760) window, and the Commit and Send
+//      buttons are topmost at their centers in both;
+//   6. "Send 2 notes to agent" is clicked: the dialog closes, and EXACTLY ONE new user turn reaches the lane, holding
+//      both notes (file, range, the fenced quote, the note text). Reopening the dialog shows no notes left, and Esc
+//      closes it with focus back on the Changes button.
 // The lane is stopped and removed at the end.
 //
 // Setup (never a user's session): bun desktop/scripts/fleet_demo/start_qa_fleet.mjs 7832, then a Chrome or Edge
@@ -128,16 +129,16 @@ export async function verifyDiffNotes(page) {
     }, "the QA lane never went idle", 120_000);
     const usersBefore = (await transcriptUsers(laneId)).length;
 
-    const reviewBtn = `${cardSel} [data-fleet-review]`;
+    const reviewBtn = `${cardSel} [data-fleet-changes]`;
     await page.$eval(cardSel, (c) => c.scrollIntoView({ block: "nearest" }));
     await pause(300);
-    let h = await expectHit(reviewBtn, "the card's Review button");
+    let h = await expectHit(reviewBtn, "the card's Changes button");
     await page.mouse.click(h.x, h.y);
     await page.waitForSelector(".dnr-panel .dnr-file", { visible: true, timeout: 20_000 });
     const sFile = await fileIndex("src/auth/session.ts");
     const rFile = await fileIndex("src/audit/retention.ts");
     assert(sFile >= 0 && rFile >= 0, "the review does not list both changed files");
-    results.push({ opened: "Review button topmost, dialog lists session.ts (tracked) and retention.ts (untracked)" });
+    results.push({ opened: "Changes button topmost, dialog lists session.ts (tracked) and retention.ts (untracked)" });
 
     // 2. note 1 by the gutter "+": hover, drag over three rows, Shift+Enter, Enter
     const first = await firstRowOf(sFile, "del");
@@ -228,15 +229,16 @@ export async function verifyDiffNotes(page) {
       await pause(250);
       const boxes = await page.evaluate(auditBoxes, ".dnr-panel", MIN_GAP);
       assert(boxes.length === 0, `${size.name}: auditBoxes on the review dialog: ${boxes.join(" | ")}`);
+      await expectHit("[data-dnr-commit]", `${size.name}: the Commit button`);
       await expectHit("[data-dnr-send]", `${size.name}: the Send button`);
-      results.push({ size: size.name, audit: "clean", send: "topmost" });
+      results.push({ size: size.name, audit: "clean", commit: "topmost", send: "topmost" });
     }
     await cdp.send("Emulation.setDeviceMetricsOverride", { width: SIZES[0].width, height: SIZES[0].height, deviceScaleFactor: 0, mobile: false });
     await pause(400);
 
     // 6. one send, one prompt, both notes
     const label = await page.$eval("[data-dnr-send]", (b) => b.textContent.trim());
-    assert(label === "Send 2 notes to lane", `the Send button reads "${label}"`);
+    assert(label === "Send 2 notes to agent", `the Send button reads "${label}"`);
     h = await expectHit("[data-dnr-send]", "the Send button");
     await page.mouse.click(h.x, h.y);
     await until(async () => !(await shown(".dnr-panel")), "the dialog did not close after the lane took the notes (see its footer line)", 40_000);
@@ -256,12 +258,14 @@ export async function verifyDiffNotes(page) {
     void users;
     // the notes were cleared only now: reopening shows none
     await page.$eval(cardSel, (c) => c.scrollIntoView({ block: "nearest" }));
-    h = await expectHit(reviewBtn, "the card's Review button (again)");
+    h = await expectHit(reviewBtn, "the card's Changes button (again)");
     await page.mouse.click(h.x, h.y);
     await page.waitForSelector(".dnr-panel", { visible: true, timeout: 10_000 });
     assert((await notesList()).length === 0, "notes were left after the lane took them");
     await page.keyboard.press("Escape");
-    results.push({ sent: "one click, one user turn on the lane with both notes fenced; the list is empty after" });
+    await until(async () => !(await shown(".dnr-panel")), "Esc did not close the dialog", 3000);
+    assert(await page.$eval(reviewBtn, (b) => document.activeElement === b), "closing the dialog did not return focus to the Changes button");
+    results.push({ sent: "one click, one user turn on the lane with both notes fenced; the list is empty after; Esc returns focus to Changes" });
   } finally {
     if (await shown(".dnr-panel").catch(() => false)) await page.keyboard.press("Escape").catch(() => {});
     for (const id of lanes) { await api("/api/fleet/stop", { laneId: id }).catch(() => {}); await api("/api/fleet/remove", { laneId: id }).catch(() => {}); }

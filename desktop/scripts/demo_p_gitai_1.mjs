@@ -3,19 +3,22 @@
 
 // desktop/scripts/demo_p_gitai_1.mjs
 //
-// P-GITAI.1 (ADR-0783): real-UI proof of an agent card's commit panel, in a temp git repository whose pre-commit hook
+// P-GITAI.1 (ADR-0783): real-UI proof of an agent's commit panel, in a temp git repository whose pre-commit hook
 // always fails. Real mouse input against an isolated QA engine (its model is the scripted fake agent, so Draft with AI
 // answers with fleet_demo/scripts/15_commit_draft.json: the model stub sits at the engine's model boundary), wide
 // (1600x1000) and narrow (1100x800):
-//   1. an agent is started in the temp repo; its card's git button is the topmost element at its center (elementFromPoint)
-//      and opens the panel, which lists the one staged file;
+//   1. an agent is started in the temp repo; its card's one Changes button is the topmost element at its center
+//      (elementFromPoint) and opens Review changes; the dialog's Commit button is topmost too and opens the panel in
+//      front of the dialog, which lists the one staged file; auditBoxes passes on the dialog and the panel;
 //   2. Draft with AI fills the message box with the scripted draft and commits nothing (HEAD unchanged);
 //   3. Commit runs the hook: the panel shows its output and Fix with AI, HEAD is still unchanged; auditBoxes passes;
 //   4. Fix with AI stages the repair prompt on that agent: across the whole run the engine holds EXACTLY ONE prompt
 //      carrying the constraints (never --no-verify, no commit, no push) and the hook output inside the untrusted
 //      fence, whether still queued or already run; the narrow pass's second Fix is reported as already sent;
-//   5. the GitHub section states why it offers no sends (no gh, gh signed out, or no pull request for this branch).
-// Against a build without P-GITAI.1 step 1 fails (no git button on the card).
+//   5. the GitHub section states why it offers no sends (no gh, gh signed out, or no pull request for this branch);
+//   6. Esc closes the panel only (the dialog stays, focus back on Commit), a second Esc closes the dialog (focus back
+//      on the card's Changes button).
+// Against a build without the single Changes entry step 1 fails (no Changes button on the card, no Commit in the dialog).
 // Stills: out/demo-p-gitai-1/<size>-*.png. The agent is stopped and the temp repo removed at the end.
 //
 // Setup (never a user's session): bun desktop/scripts/fleet_demo/start_qa_fleet.mjs 7833, a disposable Chrome/Edge
@@ -126,9 +129,12 @@ export async function verifyGitAi(page, base) {
   };
   const panelText = (sel) => page.evaluate((s) => { const n = document.querySelector(`.gitai ${s}`); return n && !n.closest("[hidden]") ? (n.textContent || "").trim() : ""; }, sel);
   const audit = async (label, stage) => {
-    const boxes = await page.evaluate(auditBoxes, ".popover .gitai", MIN_GAP);
-    assert(boxes.length === 0, `${label} ${stage}: auditBoxes on the commit panel:\n${boxes.join("\n")}`);
+    for (const [root, what] of [[".dnr-panel", "the Review changes dialog"], [".popover .gitai", "the commit panel"]]) {
+      const boxes = await page.evaluate(auditBoxes, root, MIN_GAP);
+      assert(boxes.length === 0, `${label} ${stage}: auditBoxes on ${what}:\n${boxes.join("\n")}`);
+    }
   };
+  const focused = (sel) => page.evaluate((s) => { const e = document.querySelector(s); return !!e && document.activeElement === e; }, sel);
 
   const cdp = await page.target().createCDPSession();
   const results = [];
@@ -149,9 +155,17 @@ export async function verifyGitAi(page, base) {
       const gridShown = await page.evaluate(() => (document.querySelector("#fleetGrid")?.getBoundingClientRect().width ?? 0) > 0);
       if (!gridShown) await press(label, "#ctFleet");
       await until(() => page.$(card), `${label}: the agent's card never showed`);
-      // 1. the card's git button opens the panel with the staged file
-      await press(label, `${card} [data-fleet-git]`);
-      await until(() => page.$(`.popover .gitai[data-gitai="${laneId}"]`), `${label}: the commit panel did not open`, 5000);
+      // 1. the card's one Changes button opens Review changes; its Commit button opens the panel with the staged file
+      const changes = `${card} [data-fleet-changes]`;
+      await press(label, changes);
+      await until(() => page.$(".dnr-panel"), `${label}: the Changes button did not open Review changes`, 5000);
+      await press(label, ".dnr-panel [data-dnr-commit]");
+      await until(() => page.$(`.popover .gitai[data-gitai="${laneId}"]`), `${label}: Commit in the dialog did not open the commit panel`, 5000);
+      const layers = await page.evaluate(() => ({
+        panel: Number(getComputedStyle(document.querySelector(".popover .gitai").closest(".popover")).zIndex),
+        dialog: Number(getComputedStyle(document.querySelector(".dnr-panel").closest(".modal-ov")).zIndex),
+      }));
+      assert(layers.panel > layers.dialog, `${label}: the commit panel (z ${layers.panel}) is not in front of the dialog (z ${layers.dialog})`);
       await until(async () => (await panelText("[data-gitai-staged]")) === "1 staged file", `${label}: the panel does not list the staged file`);
       await until(async () => !/^Checking GitHub/.test(await panelText("[data-gitai-pr]")), `${label}: the GitHub section never settled`, 40_000);
       await audit(label, "open");
@@ -190,8 +204,15 @@ export async function verifyGitAi(page, base) {
       await audit(label, "sent");
       await page.screenshot({ path: `${OUT}/${label}-4-sent.png` });
       results.push({ size: label, draft: drafted.split("\n")[0], hook: HOOK_LINE, fix: note, prompts: prompts.length, github: pr });
+      // 6. Esc closes the topmost layer only, and focus goes back to whatever opened it
+      await page.$eval(".gitai [data-gitai-msg]", (m) => m.focus());
       await page.keyboard.press("Escape");
       await until(async () => !(await page.$(".popover .gitai")), `${label}: Escape did not close the panel`, 3000);
+      assert(await page.$(".dnr-panel"), `${label}: the first Escape closed the dialog too`);
+      assert(await focused(".dnr-panel [data-dnr-commit]"), `${label}: closing the panel did not return focus to Commit`);
+      await page.keyboard.press("Escape");
+      await until(async () => !(await page.$(".dnr-panel")), `${label}: the second Escape did not close the dialog`, 3000);
+      assert(await focused(changes), `${label}: closing the dialog did not return focus to the Changes button`);
     }
     assert(errors.length === 0, `page errors:\n${errors.join("\n")}`);
   } finally {
