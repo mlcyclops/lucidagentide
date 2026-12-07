@@ -9,7 +9,10 @@
 //   A2 at 1440 wide the whole chip (name, branch, remote) shows untruncated;
 //   A3 the model chip, the repo chip, Ask Lucid and every other visible .tb-chip share one height;
 //   A4 the title bar does not overflow, elementFromPoint at the repo chip's center hits #tbRepo, and
-//      auditBoxes (demo_p_spacing_1.mjs) finds no touching boxes in the title bar.
+//      auditBoxes (demo_p_spacing_1.mjs) finds no touching boxes in the title bar;
+//   A5 a branch/hash or remote piece is either hidden whole or shows about 6 characters (never a 1-3 char
+//      stub), and the arrow icon shows exactly when the remote slug shows. Run with the fixture's names, then
+//      with long and short names written into the chip (the layout is what is under test, not the data).
 // Needs an isolated engine whose workspace is a git repo (dev-from-source defaults to the checkout itself).
 //
 // Run: LUCID_DEMO_URL=http://127.0.0.1:<port>/ [LUCID_DEMO_SHOTS=/dir] [CHROME=/path/to/chromium] \
@@ -19,6 +22,12 @@ import { auditBoxes, MIN_GAP } from "./demo_p_spacing_1.mjs";
 
 export const SIZES = [[1440, 900], [960, 640], [940, 600]];
 export const THEMES = { default: null, light: "lucid-light", contrast: "contrast" };
+
+export const NAMES = {
+  fixture: null,
+  long: { ".rc-name": "lucid-agent-ide-enterprise-monorepo", ".rc-branch": "feature/786-very-long-branch-name-here", ".rc-slug": "TechLead187/lucidagentIDEaddon-enterprise" },
+  short: { ".rc-name": "ab", ".rc-branch": "main", ".rc-slug": "a/b" },
+};
 
 export async function verifyTitlebar(page, { shots } = {}) {
   const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -38,12 +47,25 @@ export async function verifyTitlebar(page, { shots } = {}) {
   if (await modalUp()) throw new Error(`a modal still covers the window: ${await page.evaluate(() => [...document.querySelectorAll(".modal-ov")].filter((o) => o.getBoundingClientRect().width > 0).map((o) => o.innerText.slice(0, 80)).join(" | "))}`);
   for (const [theme, attr] of Object.entries(THEMES)) {
     await page.evaluate((a) => { if (a) document.documentElement.dataset.theme = a; else delete document.documentElement.dataset.theme; }, attr);
-    for (const [w, h] of SIZES) {
+    for (const [w, h] of SIZES) for (const [names, text] of Object.entries(NAMES)) {
       await page.setViewport({ width: w, height: h });
+      await page.evaluate((t) => {
+        const repo = document.querySelector("#tbRepo");
+        repo.dataset.demoOrig ??= repo.innerHTML;
+        repo.innerHTML = repo.dataset.demoOrig;
+        if (t) for (const [sel, v] of Object.entries(t)) repo.querySelector(sel).textContent = v;
+      }, text);
       await pause(600); // the title bar re-fits on resize
-      const where = `${theme} ${w}x${h}`;
+      const where = `${theme} ${w}x${h} ${names}`;
       const m = await page.evaluate(() => {
-        const vis = (e) => e && !e.hidden && getComputedStyle(e).display !== "none" && e.getBoundingClientRect().width > 0;
+        const repoEl = document.querySelector("#tbRepo"), rs = getComputedStyle(repoEl), rb = repoEl.getBoundingClientRect();
+        // the chip's content box: a piece wrapped below it is clipped away (overflow-clip-margin:content-box)
+        const repoBox = { top: rb.top + parseFloat(rs.borderTopWidth) + parseFloat(rs.paddingTop), bottom: rb.bottom - parseFloat(rs.borderBottomWidth) - parseFloat(rs.paddingBottom) };
+        // Shown means laid out AND inside the chip's one clipped line (a piece wrapped to the clipped 2nd line is hidden).
+        const vis = (e) => { if (!e || e.hidden || getComputedStyle(e).display === "none") return false; const q = e.getBoundingClientRect(); return q.width > 0 && q.top < repoBox.bottom - 1 && q.bottom > repoBox.top + 1; };
+        const ctx = document.createElement("canvas").getContext("2d");
+        const sixCh = (e) => { ctx.font = getComputedStyle(e).font; return ctx.measureText("000000").width; };
+        const inner = (e) => { const s = getComputedStyle(e); return e.getBoundingClientRect().width - parseFloat(s.paddingLeft) - parseFloat(s.paddingRight) - parseFloat(s.borderLeftWidth) - parseFloat(s.borderRightWidth); };
         // scrollWidth rounds to whole pixels, so a 0.2px overflow ellipsizes the text yet reads as "fits": compare
         // the text's real width (a Range) to the element's content box instead.
         const cut = (e) => {
@@ -53,7 +75,7 @@ export async function verifyTitlebar(page, { shots } = {}) {
           return rg.getBoundingClientRect().width > e.getBoundingClientRect().width - parseFloat(s.paddingLeft) - parseFloat(s.paddingRight) - parseFloat(s.borderLeftWidth) - parseFloat(s.borderRightWidth) + 0.01;
         };
         const repo = document.querySelector("#tbRepo");
-        const part = (s) => { const e = repo?.querySelector(s); return { shown: vis(e), cut: cut(e), w: e ? Math.round(e.getBoundingClientRect().width) : 0, text: e?.textContent ?? "" }; };
+        const part = (s) => { const e = repo?.querySelector(s); return { shown: vis(e), cut: cut(e), w: e ? Math.round(e.getBoundingClientRect().width) : 0, text: e?.textContent ?? "", stub: !!e && vis(e) && cut(e) && inner(e) < sixCh(e) - 0.5 }; };
         const bar = document.querySelector(".titlebar");
         const chips = [...new Set([document.querySelector("#modelBadge"), repo, ...document.querySelectorAll(".titlebar .tb-chip")])]
           .filter(vis).map((e) => ({ id: e.id || e.className, h: Math.round(e.getBoundingClientRect().height * 100) / 100 }));
@@ -61,7 +83,7 @@ export async function verifyTitlebar(page, { shots } = {}) {
         const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
         const offscreen = [...bar.querySelectorAll("button")].filter(vis).filter((b) => { const q = b.getBoundingClientRect(); return q.right > innerWidth + 0.5 || q.left < -0.5; }).map((b) => b.id || b.className);
         return {
-          repoShown: vis(repo), name: part(".rc-name"), branch: part(".rc-branch"), slug: part(".rc-slug"), chips,
+          repoShown: vis(repo), name: part(".rc-name"), branch: part(".rc-branch"), slug: part(".rc-slug"), arrow: vis(repo.querySelector(".rc-push>.ic, .rc-slug ~ .ic, .ic:nth-of-type(2)")), chips,
           hitRepo: !!hit && repo.contains(hit), hitWhat: hit ? `${hit.tagName}.${hit.className}` : "nothing",
           barOverflow: bar.scrollWidth > bar.clientWidth + 0.5, offscreen,
           clip: { x: 0, y: bar.getBoundingClientRect().top, width: innerWidth, height: bar.getBoundingClientRect().height },
@@ -72,7 +94,10 @@ export async function verifyTitlebar(page, { shots } = {}) {
         bad(m.name.cut && (m.branch.shown || m.slug.shown), `A1 repo name "${m.name.text}" ellipsized (${m.name.w}px) while branch ${m.branch.shown ? `${m.branch.w}px` : "hidden"} / remote ${m.slug.shown ? `${m.slug.w}px` : "hidden"} still show`);
         // A2: wide window keeps the whole chip readable: name whole, branch and remote still shown with real room
         // (base a602f06a showed 115px / 117px for the fixture; a long fixture may ellipsize them inside the chip cap).
-        if (w >= 1440) bad(m.name.cut || !m.branch.shown || !m.slug.shown || m.branch.w < 60 || m.slug.w < 60, `A2 wide layout lost chip content (name cut ${m.name.cut}, branch ${m.branch.shown ? `${m.branch.w}px` : "hidden"}, remote ${m.slug.shown ? `${m.slug.w}px` : "hidden"})`);
+        if (w >= 1440) bad(m.name.cut || !m.branch.shown || !m.slug.shown || (names === "fixture" && (m.branch.w < 60 || m.slug.w < 60)) || (names === "short" && (m.branch.cut || m.slug.cut)), `A2 wide layout lost chip content (name cut ${m.name.cut}, branch ${m.branch.shown ? `${m.branch.w}px` : "hidden"}, remote ${m.slug.shown ? `${m.slug.w}px` : "hidden"})`);
+        bad(m.branch.stub, `A5 branch is a stub: "${m.branch.text}" in ${m.branch.w}px`);
+        bad(m.slug.stub, `A5 remote is a stub: "${m.slug.text}" in ${m.slug.w}px`);
+        bad(m.arrow !== m.slug.shown, `A5 arrow ${m.arrow ? "shown" : "hidden"} but remote ${m.slug.shown ? "shown" : "hidden"}`);
         bad(!m.hitRepo, `A4 elementFromPoint at #tbRepo center hits ${m.hitWhat}`);
       } else bad(true, "A1 repo chip hidden");
       const hs = [...new Set(m.chips.map((c) => c.h))];
@@ -80,7 +105,7 @@ export async function verifyTitlebar(page, { shots } = {}) {
       bad(m.barOverflow, "A4 title bar overflows");
       bad(m.offscreen.length > 0, `A4 off screen: ${m.offscreen.join(", ")}`);
       for (const f of await page.evaluate(auditBoxes, ".titlebar", MIN_GAP)) problems.push(`${where}: A4 auditBoxes ${f}`);
-      if (shots) await page.screenshot({ path: `${shots}/titlebar-${theme}-${w}x${h}.png`, clip: m.clip });
+      if (shots) await page.screenshot({ path: `${shots}/titlebar-${theme}-${w}x${h}-${names}.png`, clip: m.clip });
       rows.push({ where, name: `${m.name.text}${m.name.cut ? " (cut)" : ""}`, branch: m.branch.shown ? `${m.branch.w}px${m.branch.cut ? " cut" : ""}` : "hidden", remote: m.slug.shown ? `${m.slug.w}px${m.slug.cut ? " cut" : ""}` : "hidden", heights: hs.join("/") });
     }
   }
