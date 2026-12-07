@@ -18,7 +18,7 @@
 //   error -> error
 //   stopped -> idle, msg "Stopped"               (still in the fleet, revivable and dismissable on the
 //                                                 Agents deck; a record is CLEARED only when the lane
-//                                                 leaves the fleet, so the terminal's count is the hub's)
+//                                                 leaves the fleet, so the terminal's count is the cockpit's)
 // Root: blocked (kind of the first blocked lane) if any lane is blocked, else working if any works,
 // else done if any is done, else idle; msg counts lanes ("2 lanes need you", plus "1 lane failed").
 //

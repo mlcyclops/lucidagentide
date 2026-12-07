@@ -1,21 +1,21 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-// Herd (ADR-0541; P-HERD.1, ADR-0490 items 1 to 6): the hub SERVER. One process owns what dies with
+// Herd (ADR-0541; P-HERD.1, ADR-0490 items 1 to 6): the cockpit SERVER. One process owns what dies with
 // the terminal in the classic `lucid cockpit`: the Spaces model and its layout file, the engine
 // attachment (and the engine it spawned, ADR-0420), the per-lane /api/fleet/watch streams, the poll,
-// and the control plane. TUI CLIENTS (hub_client.ts) attach over the control server's /attach
-// WebSocket (hub_control.ts `attach`), tmux and Herdr style:
+// and the control plane. TUI CLIENTS (cockpit_client.ts) attach over the control server's /attach
+// WebSocket (cockpit_control.ts `attach`), tmux and Herdr style:
 //
-//   server -> client  {t:"frame",lines}  the whole hub as rendered, every row one physical line
+//   server -> client  {t:"frame",lines}  the whole cockpit as rendered, every row one physical line
 //                     {t:"lanes",lanes}  {id,name,status} per lane, for the client's own OSC 7501
 //                     {t:"bye",reason}   "detached" (that client's q/Q) or "stopped" (server stop)
 //   client -> server  {t:"input",data}   raw terminal input: keys, pastes, SGR mouse reports
 //                     {t:"resize",cols,rows}
 //                     {t:"detach"}  {t:"ping"} (keepalive)
 //
-// There is ONE keymap and ONE executor: a client's bytes go to the same HubComponent.handleInput the
-// classic hub uses, so the `:` prompt, the palette, clicks and every deck key mean the same thing from
+// There is ONE keymap and ONE executor: a client's bytes go to the same CockpitComponent.handleInput the
+// classic cockpit uses, so the `:` prompt, the palette, clicks and every deck key mean the same thing from
 // any client. Layout, focus, zoom and the open overlay are server state; every client sees the same
 // frame, rendered at the SMALLEST attached size so no client sees a cropped pane. Per-client focus is
 // out of scope (ADR-0490 item 3).
@@ -24,18 +24,18 @@
 // stay up. Only `lucid herd server stop` (the `server stop` verb over /cmd, which this server owns
 // through the control plane's `commands` seam, or SIGTERM/SIGINT to a foreground `server start`) ends
 // it: clients get "stopped", the layout is saved, a spawned engine is stopped and awaited, and only
-// then does the discovery file go, so "the hub answers no more" means its engine is down too. An
+// then does the discovery file go, so "the cockpit answers no more" means its engine is down too. An
 // engine the server only attached to is never touched.
 //
-// Security (ADR-0490 item 6): the client holds the hub token only; the engine UI token never leaves
+// Security (ADR-0490 item 6): the client holds the cockpit token only; the engine UI token never leaves
 // this process. The human-only keys (a, i, y, s, d) act only through an attached client's keystrokes,
 // never through /cmd, whose parser has no op for them and whose send-keys reaches agent composers only.
 
 import { discoveryDir } from "../../../desktop/engine_discovery.ts";
-import { startHubControl, type HubClientSocket, type HubControl } from "../../../harness/launcher/hub_control.ts";
-import { HubOpError, Spaces, type PaneDeck } from "../../../harness/launcher/hub_spaces.ts";
-import { parseHubCommand } from "../../../harness/launcher/hub_tmux_verbs.ts";
-import { attachOrSpawnEngine, DECKS, HubComponent, type AttachedEngine } from "../../../harness/launcher/hub_tui.ts";
+import { startCockpitControl, type CockpitClientSocket, type CockpitControl } from "../../../harness/launcher/cockpit_control.ts";
+import { CockpitOpError, Spaces, type PaneDeck } from "../../../harness/launcher/cockpit_spaces.ts";
+import { parseCockpitCommand } from "../../../harness/launcher/cockpit_tmux_verbs.ts";
+import { attachOrSpawnEngine, DECKS, CockpitComponent, type AttachedEngine } from "../../../harness/launcher/cockpit_tui.ts";
 import { HerdAttention, MAIN_TARGET, type HerdAlert } from "./attention.ts";
 import { MachineSet, machinesPath } from "./engines.ts";
 import { engineFeedDeps, LaneFeed, REAL_TIMERS } from "./events.ts";
@@ -47,14 +47,14 @@ import { MainPane } from "./main_pane.ts";
 import { spokePaneCommand, SpokePanes } from "./spoke_pane.ts";
 import { herdWaitCommands } from "./waits.ts";
 
-export type HubServerMsg =
+export type CockpitServerMsg =
   | { t: "frame"; lines: string[] }
   | { t: "lanes"; lanes: { id: string; name: string; status: string }[] }
   | { t: "bye"; reason: "detached" | "stopped" }
   | { t: "yank"; text: string } // P-HERD.3 (ADR-0492 item 5): copy mode's yank, to the yanking client only
   | HerdAlert; // P-HERD.5 (ADR-0494): BEL and/or a desktop notification, lane name and status only
 
-export type HubClientMsg =
+export type CockpitClientMsg =
   | { t: "input"; data: string }
   | { t: "resize"; cols: number; rows: number }
   | { t: "detach" }
@@ -80,13 +80,13 @@ export function renderSize(clients: Iterable<{ cols: number; rows: number }>): {
   return cols === Infinity ? IDLE_SIZE : { cols, rows };
 }
 
-export interface HubServer {
+export interface CockpitServer {
   readonly name: string;
-  readonly control: HubControl;
-  readonly component: HubComponent;
+  readonly control: CockpitControl;
+  readonly component: CockpitComponent;
   /** Where the layout came from when the layout file itself did not parse (null = it did). */
   readonly restored: string | null;
-  /** True when instance main began from the classic hub's layout (read only). */
+  /** True when instance main began from the classic cockpit's layout (read only). */
   readonly seeded: boolean;
   clients(): number;
   /** Ask the server to stop; `done` settles once it has. */
@@ -95,8 +95,8 @@ export interface HubServer {
 }
 
 /** Start a server for instance `name` on an engine that is already attached (attachOrSpawnEngine).
- *  `data` is the add-on's data dir; `classic` the classic hub's data root, read once to seed main. */
-export function startHubServer(opts: { data: string; classic: string | null; name?: string; attached: AttachedEngine }): HubServer {
+ *  `data` is the add-on's data dir; `classic` the classic cockpit's data root, read once to seed main. */
+export function startCockpitServer(opts: { data: string; classic: string | null; name?: string; attached: AttachedEngine }): CockpitServer {
   const { data, attached } = opts;
   const name = instanceName(opts.name);
   const paths = instancePaths(data, name);
@@ -107,21 +107,21 @@ export function startHubServer(opts: { data: string; classic: string | null; nam
   spaces.onChange = () => store.save(spaces);
   if (restored || seed) spaces.onChange(); // the instance's own file parses from here on
 
-  const clients = new Map<number, { sock: HubClientSocket; last: string }>();
-  let typing: HubClientSocket | null = null; // whose input handleInput is running for right now
+  const clients = new Map<number, { sock: CockpitClientSocket; last: string }>();
+  let typing: CockpitClientSocket | null = null; // whose input handleInput is running for right now
   let lanesMsg = "";
   let timer: NodeJS.Timeout | undefined;
   let stopping = false;
 
-  const bye = (c: HubClientSocket, reason: "detached" | "stopped") => {
-    try { c.send(JSON.stringify({ t: "bye", reason } satisfies HubServerMsg)); c.close(1000, reason); } catch { /* already gone */ }
+  const bye = (c: CockpitClientSocket, reason: "detached" | "stopped") => {
+    try { c.send(JSON.stringify({ t: "bye", reason } satisfies CockpitServerMsg)); c.close(1000, reason); } catch { /* already gone */ }
   };
   const size = () => renderSize([...clients.values()].map((c) => c.sock));
   const flush = () => {
     timer = undefined;
     if (clients.size === 0) return;
     const cols = size().cols;
-    const body = JSON.stringify({ t: "frame", lines: [...keys.decorate(component.render(cols), cols)] } satisfies HubServerMsg);
+    const body = JSON.stringify({ t: "frame", lines: [...keys.decorate(component.render(cols), cols)] } satisfies CockpitServerMsg);
     for (const c of clients.values()) if (c.last !== body) { c.last = body; try { c.sock.send(body); } catch { /* closing */ } }
   };
   const schedule = () => { timer ??= setTimeout(flush, FRAME_MS); };
@@ -150,7 +150,7 @@ export function startHubServer(opts: { data: string; classic: string | null; nam
   // typed line runs the very `agent prompt` verb a script does.
   const spokePanes = new SpokePanes({
     machines,
-    run: (argv) => commands(argv) ?? component.exec(parseHubCommand(argv)),
+    run: (argv) => commands(argv) ?? component.exec(parseCockpitCommand(argv)),
     changed: () => ui.requestRender(),
   });
   const spokePaneLanes = () => spaces.paneList({}).flatMap((p) => (p.deck === "agent" && p.lane && spokePanes.owns(p.lane) ? [p.lane] : []));
@@ -159,7 +159,7 @@ export function startHubServer(opts: { data: string; classic: string | null; nam
   const keysProblem = keysFile.current().cfg.problems[0];
   const library = new LayoutLibrary(data, isPaneDeck);
   library.writeBuiltins();
-  const component = new HubComponent(ui, attached.engine, {
+  const component = new CockpitComponent(ui, attached.engine, {
     commands: (argv) => keys.command(argv, "prompt") ?? commands(argv), // P-HERD.2: `:layout ...`
     palette: { items: () => keys.paletteItems(), act: (id) => keys.paletteAct(id) }, // P-HERD.2
     hostDeck: mainPane,
@@ -170,7 +170,7 @@ export function startHubServer(opts: { data: string; classic: string | null; nam
     prioritiesPath: paths.priorities,
     server: { name, clients: () => clients.size },
     detach: () => { if (typing) bye(typing, "detached"); },
-    notice: restored ? `layout file did not parse: restored ${restored}` : seed ? "started from the classic hub's layout (read only)" : keysProblem === undefined ? undefined : `hub-keys.json: ${keysProblem}`,
+    notice: restored ? `layout file did not parse: restored ${restored}` : seed ? "started from the classic Cockpit's layout (read only)" : keysProblem === undefined ? undefined : `cockpit-keys.json: ${keysProblem}`,
     attention: (laneId) => attention.attention(laneId), // P-HERD.5: rail order, hues, ◎ badges
     onFleet: (lanes) => {
       // ADR-0490 item 5: a pane whose lane came back under a new id follows it by name. A spoke pane
@@ -188,7 +188,7 @@ export function startHubServer(opts: { data: string; classic: string | null; nam
       const body = JSON.stringify({
         t: "lanes",
         lanes: lanes.map((l) => ({ id: String(l.id ?? ""), name: String(l.name ?? ""), status: String(l.status ?? "") })),
-      } satisfies HubServerMsg);
+      } satisfies CockpitServerMsg);
       if (body === lanesMsg) return;
       lanesMsg = body;
       for (const c of clients.values()) {
@@ -204,23 +204,23 @@ export function startHubServer(opts: { data: string; classic: string | null; nam
     keys: keysFile,
     size,
     detach: (id) => { const c = clients.get(id); if (c) bye(c.sock, "detached"); },
-    yank: (id, text) => { try { clients.get(id)?.sock.send(JSON.stringify({ t: "yank", text } satisfies HubServerMsg)); } catch { /* closing */ } },
+    yank: (id, text) => { try { clients.get(id)?.sock.send(JSON.stringify({ t: "yank", text } satisfies CockpitServerMsg)); } catch { /* closing */ } },
     forward: (data) => component.handleInput(data),
     render: schedule,
     mainReady: () => isDeck("main"),
   });
   keys.register("next", () => attention.focusNext()); // P-HERD.5 (ADR-0494): prefix+a
 
-  /** The verbs this server owns ahead of the hub parser. Nothing here reaches an approval route. */
+  /** The verbs this server owns ahead of the cockpit parser. Nothing here reaches an approval route. */
   const commands = (argv: readonly string[]): Promise<unknown> | undefined => {
     const [verb, sub, ...rest] = argv;
     if (verb === "server" && sub === "stop" && rest.length === 0) {
       stop();
       return Promise.resolve({ stopping: name, pid: process.pid });
     }
-    if (verb === "server") throw new HubOpError("usage", "server list|start run from the shell (lucid herd server list|start); a running server only answers `server stop`");
+    if (verb === "server") throw new CockpitOpError("usage", "server list|start run from the shell (lucid herd server list|start); a running server only answers `server stop`");
     if (verb === "status" && sub === undefined) {
-      return component.exec({ op: "status" }).then((s) => ({ ...(typeof s === "object" && s !== null ? s : {}), hub: { pid: process.pid, name, clients: clients.size } }));
+      return component.exec({ op: "status" }).then((s) => ({ ...(typeof s === "object" && s !== null ? s : {}), cockpit: { pid: process.pid, name, clients: clients.size } }));
     }
     // P-HERD.2 / P-HERD.3 (ADR-0491, ADR-0492): layouts, directional and cell-sized pane ops, move,
     // rename. Over /cmd, layout export and import refuse (they name files; the shell runs them).
@@ -255,7 +255,7 @@ export function startHubServer(opts: { data: string; classic: string | null; nam
       await component.refresh();
     },
     alert: (a) => {
-      const body = JSON.stringify(a satisfies HubServerMsg);
+      const body = JSON.stringify(a satisfies CockpitServerMsg);
       for (const c of clients.values()) { try { c.sock.send(body); } catch { /* closing */ } }
     },
     settings: () => notifySettings(loadKeysConfig(data)),
@@ -277,7 +277,7 @@ export function startHubServer(opts: { data: string; classic: string | null; nam
   const herdWaits = herdWaitCommands({
     feed,
     attention,
-    run: (argv) => commands(argv) ?? component.exec(parseHubCommand(argv)),
+    run: (argv) => commands(argv) ?? component.exec(parseCockpitCommand(argv)),
     paneDeck: (ref) => spaces.pane(ref).leaf.deck,
     paneLines: (ref, width, lines) => component.paneText(ref, width, lines).lines,
     onChange: (fn) => {
@@ -291,7 +291,7 @@ export function startHubServer(opts: { data: string; classic: string | null; nam
   // P-HERD.2 (ADR-0491 item 3): the first tab of a fresh instance opens on the `solo` preset.
   if (!loaded && !seed) void keys.command(["layout", "apply", "solo"], "control");
 
-  const control = startHubControl({
+  const control = startCockpitControl({
     dir: paths.run,
     exec: (op) => component.exec(op),
     commands: (argv) => herdWaits(argv) ?? commands(argv),
@@ -356,10 +356,10 @@ const fail = (body: Record<string, unknown>): number => {
  *  per instance name: a second start of a running name is refused. An engine is spawned only from the
  *  checkout `lucid herd` names (LUCID_HERD_REPO); the plugin runtime passes none, so there it attaches
  *  to the IDE's own engine or fails. */
-export async function runHubServer(env: Env, opts: { name?: string } = {}): Promise<number> {
+export async function runCockpitServer(env: Env, opts: { name?: string } = {}): Promise<number> {
   let name: string;
   try { name = instanceName(opts.name); } catch (e) {
-    if (e instanceof HubOpError) return fail({ error: e.code, message: e.message });
+    if (e instanceof CockpitOpError) return fail({ error: e.code, message: e.message });
     throw e;
   }
   const data = herdDataDir(env);
@@ -367,12 +367,12 @@ export async function runHubServer(env: Env, opts: { name?: string } = {}): Prom
   // ADR-0563: the lock comes before the check and is held for the server's life, so two launches at
   // once cannot both start.
   const lock = acquireInstanceLock(data, name);
-  if ("heldBy" in lock) return fail({ error: "hub_running", message: `Herd instance "${name}" is already running or starting (pid ${lock.heldBy}); ${attach}` });
+  if ("heldBy" in lock) return fail({ error: "cockpit_running", message: `Herd instance "${name}" is already running or starting (pid ${lock.heldBy}); ${attach}` });
   const release = () => lock.release();
   process.once("exit", release);
   try {
     const running = await connectInstance(data, name);
-    if (running) return fail({ error: "hub_running", message: `Herd instance "${name}" is already running (pid ${running.pid}); ${attach}` });
+    if (running) return fail({ error: "cockpit_running", message: `Herd instance "${name}" is already running (pid ${running.pid}); ${attach}` });
     return await serveLocked(env, data, name);
   } finally {
     release();
@@ -381,17 +381,17 @@ export async function runHubServer(env: Env, opts: { name?: string } = {}): Prom
 }
 
 async function serveLocked(env: Env, data: string, name: string): Promise<number> {
-  // A client that started this server forced its own color level for the frames (hub_client.ts);
+  // A client that started this server forced its own color level for the frames (cockpit_client.ts);
   // that is the server's rendering business, not the engine's or its lanes'.
   const engineEnv = { ...env };
-  if (env.LUCID_HUB_FORCED_COLOR === "1") { delete engineEnv.FORCE_COLOR; delete engineEnv.LUCID_HUB_FORCED_COLOR; }
+  if (env.LUCID_COCKPIT_FORCED_COLOR === "1") { delete engineEnv.FORCE_COLOR; delete engineEnv.LUCID_COCKPIT_FORCED_COLOR; }
   const attached = await attachOrSpawnEngine(engineEnv, env.LUCID_HERD_REPO || null);
   if (!attached) return fail({ error: "no_engine", message: env.LUCID_HERD_REPO ? "none running, and spawning one failed (port busy or missing deps); try `bun desktop/dev.ts` to see why" : "the LUCID IDE is not running. Open the LUCID IDE, then try again." });
-  const hub = startHubServer({ data, classic: discoveryDir(env), name, attached });
-  const quit = () => hub.stop();
+  const cockpit = startCockpitServer({ data, classic: discoveryDir(env), name, attached });
+  const quit = () => cockpit.stop();
   for (const sig of ["SIGTERM", "SIGINT", "SIGHUP"] as const) process.on(sig, quit);
-  process.stdout.write(JSON.stringify({ herd: "ready", name, pid: process.pid, port: hub.control.discovery.port, engine: attached.engine.port, spawnedEngine: attached.spawned }) + "\n");
-  try { await hub.done; } finally {
+  process.stdout.write(JSON.stringify({ herd: "ready", name, pid: process.pid, port: cockpit.control.discovery.port, engine: attached.engine.port, spawnedEngine: attached.spawned }) + "\n");
+  try { await cockpit.done; } finally {
     for (const sig of ["SIGTERM", "SIGINT", "SIGHUP"] as const) process.off(sig, quit);
   }
   return 0;

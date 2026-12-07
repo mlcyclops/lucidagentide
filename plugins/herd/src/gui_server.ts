@@ -23,7 +23,7 @@
 
 import { timingSafeEqual } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { callHub } from "../../../harness/launcher/hub_control.ts";
+import { callCockpit } from "../../../harness/launcher/cockpit_control.ts";
 import { projectMirror, parseMirrorSpaces, type MirrorState } from "./gui_mirror.ts";
 import { MIRROR_CSS, MIRROR_HTML, MIRROR_JS } from "./gui_page.ts";
 import { connectInstance, instancePaths } from "./instance.ts";
@@ -104,13 +104,13 @@ export const MIRROR_ASSETS: Record<"page" | "script" | "style", { type: string; 
 };
 
 /** Instance `instance` as the mirror shows it: down when it does not answer its handshake; else its
- *  layout file and its `agent list` (null lanes when the hub could not list them). */
+ *  layout file and its `agent list` (null lanes when the cockpit could not list them). */
 export async function readMirror(data: string, instance: string): Promise<MirrorState> {
-  const hub = await connectInstance(data, instance);
-  if (!hub) return projectMirror({ instance, up: false, layout: null, lanes: null });
+  const cockpit = await connectInstance(data, instance);
+  if (!cockpit) return projectMirror({ instance, up: false, layout: null, lanes: null });
   let raw: string | null = null;
   try { raw = readFileSync(instancePaths(data, instance).spaces, "utf8"); } catch { /* no layout yet */ }
-  const reply = await callHub(hub, ["agent", "list"]).catch(() => null);
+  const reply = await callCockpit(cockpit, ["agent", "list"]).catch(() => null);
   const listed: unknown = reply?.status === 200 ? reply.body.data : null;
   const lanes: readonly unknown[] | null = Array.isArray(listed) ? listed : null;
   return projectMirror({ instance, up: true, layout: raw === null ? null : parseMirrorSpaces(raw), lanes });

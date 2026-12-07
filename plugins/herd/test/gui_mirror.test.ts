@@ -60,7 +60,7 @@ describe("projectMirror", () => {
     expect([root.dir, root.ratio]).toEqual(["v", 0.6]);
     expect(root.a).toEqual({ id: "s1:p2", deck: "agent", focused: false, agent: { name: "alpha", status: "needs-approval", attention: "needs-you" } });
     if (!isSplit(root.b)) throw new Error("expected a nested split");
-    expect([root.b.dir, root.b.ratio]).toEqual(["h", 0.5]); // no ratio saved: the hub's default share
+    expect([root.b.dir, root.b.ratio]).toEqual(["h", 0.5]); // no ratio saved: the cockpit's default share
     expect(root.b.a).toEqual({ id: "s1:p3", deck: "agent", focused: true, agent: { name: "beta", status: "done", attention: "unseen" } });
     expect(root.b.b).toEqual({ id: "s1:p4", deck: "main", focused: false });
     // Every lane counts, shown in a pane or not.
@@ -72,13 +72,13 @@ describe("projectMirror", () => {
     for (const leak of ["L1", "L2", "secret", "PROMPT-TEXT", "cwd", "model", "lastText"]) expect(json).not.toContain(leak);
   });
 
-  test("a hub that is down shows nothing else, whatever the other inputs say", () => {
+  test("a cockpit that is down shows nothing else, whatever the other inputs say", () => {
     expect(projectMirror({ instance: "main", up: false, layout: layout(), lanes: LANES })).toEqual({
       v: 1, instance: "main", up: false, focusedTab: null, spaces: [], counts: { agents: 0, needsYou: 0, unseen: 0 },
     });
   });
 
-  test("a hub that cannot list lanes reads unknown; a lane that left the engine reads gone", () => {
+  test("a cockpit that cannot list lanes reads unknown; a lane that left the engine reads gone", () => {
     const unknown = projectMirror({ instance: "main", up: true, layout: layout(), lanes: null });
     const pane = unknown.spaces[0]!.tabs[1]!.tree;
     if (!isSplit(pane)) throw new Error("expected a split");
@@ -112,7 +112,7 @@ describe("projectMirror", () => {
     expect(cleanName("  a\u2066b\u0000  ")).toBe("ab");
   });
 
-  test("an up hub with no layout yet lists no tabs but still counts lanes", () => {
+  test("an up cockpit with no layout yet lists no tabs but still counts lanes", () => {
     expect(projectMirror({ instance: "main", up: true, layout: null, lanes: LANES })).toMatchObject({ up: true, spaces: [], focusedTab: null, counts: { agents: 3, needsYou: 1 } });
   });
 

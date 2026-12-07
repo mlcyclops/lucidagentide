@@ -11,7 +11,7 @@ import { describe, expect, test } from "bun:test";
 import {
   diffReports, fleetRecords, fleetReports, laneProgramState, laneRecordId, programStatusEnabled,
   ProgramStatusEmitter, ROOT_RECORD,
-} from "../src/hub_program_status.ts";
+} from "../src/cockpit_program_status.ts";
 
 const lane = (name: string, status: string, extra: Record<string, unknown> = {}): Record<string, unknown> =>
   ({ id: `lane-${name}`, name, status, model: "anthropic/claude-sonnet-4-20250514", createdAt: 0, ...extra });

@@ -1,19 +1,19 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-// Herd (ADR-0541): a hub INSTANCE and the files it owns. Every one of them lives under the add-on's
+// Herd (ADR-0541): a cockpit INSTANCE and the files it owns. Every one of them lives under the add-on's
 // data dir (LUCID_PLUGIN_DATA when the IDE's plugin runtime or `lucid herd` starts Herd), never beside
-// the classic hub's files:
+// the classic cockpit's files:
 //
-//   hub-<name>-spaces.json            the layout (+ .bak, the write before it)       ADR-0490 items 4, 5
-//   hub-snapshots/<name>/             the last SNAPSHOTS_KEPT layout writes           ADR-0490 item 5
-//   hub-<name>-agent-priorities.json  the AGENTS panel's display order                ADR-0490 item 4
-//   run/<name>/hub-discovery-<pid>.json  the control server's discovery file (0600)   ADR-0490 item 6
-//   hub-<name>-server.log             a detached server's output (0600)
+//   cockpit-<name>-spaces.json            the layout (+ .bak, the write before it)       ADR-0490 items 4, 5
+//   cockpit-snapshots/<name>/             the last SNAPSHOTS_KEPT layout writes           ADR-0490 item 5
+//   cockpit-<name>-agent-priorities.json  the AGENTS panel's display order                ADR-0490 item 4
+//   run/<name>/cockpit-discovery-<pid>.json  the control server's discovery file (0600)   ADR-0490 item 6
+//   cockpit-<name>-server.log             a detached server's output (0600)
 //
-// One discovery folder per instance means the core control client (hub_control.ts connectHub) finds
+// One discovery folder per instance means the core control client (cockpit_control.ts connectCockpit) finds
 // exactly that instance's server, through the same nonce handshake, with no name in the file format.
-// The classic `hub-spaces.json` is only READ, once, to seed instance `main` when it has nothing yet.
+// The classic `cockpit-spaces.json` is only READ, once, to seed instance `main` when it has nothing yet.
 //
 // Pure apart from the file reads and writes it names; no Bun-only API, so the Node-side runtime host
 // (runtime_host.ts) can use it too.
@@ -22,8 +22,8 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, w
 import { dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { pluginDataDir } from "../../../desktop/plugins/installed.ts";
-import { callHub, connectHub, verifyHub, type HubDiscovery, type HubReply } from "../../../harness/launcher/hub_control.ts";
-import { HubOpError, loadSpaces, Spaces, spacesPath } from "../../../harness/launcher/hub_spaces.ts";
+import { callCockpit, connectCockpit, verifyCockpit, type CockpitDiscovery, type CockpitReply } from "../../../harness/launcher/cockpit_control.ts";
+import { adoptLegacy, CockpitOpError, loadSpaces, Spaces, spacesPath } from "../../../harness/launcher/cockpit_spaces.ts";
 
 export const HERD_ID = "herd";
 export const DEFAULT_INSTANCE = "main";
@@ -34,10 +34,10 @@ export const INSTANCE_NAME_RE = /^[a-z0-9][a-z0-9_-]{0,31}$/;
 
 type Env = Readonly<Record<string, string | undefined>>;
 
-/** The instance name, or HubOpError("bad_name"). Undefined is the default instance. */
+/** The instance name, or CockpitOpError("bad_name"). Undefined is the default instance. */
 export function instanceName(raw: string | undefined): string {
   if (raw === undefined) return DEFAULT_INSTANCE;
-  if (!INSTANCE_NAME_RE.test(raw)) throw new HubOpError("bad_name", `an instance name is 1-32 of a-z 0-9 - _, starting with a letter or digit (got "${raw}")`);
+  if (!INSTANCE_NAME_RE.test(raw)) throw new CockpitOpError("bad_name", `an instance name is 1-32 of a-z 0-9 - _, starting with a letter or digit (got "${raw}")`);
   return raw;
 }
 
@@ -52,17 +52,17 @@ export interface InstancePaths { name: string; spaces: string; priorities: strin
 export function instancePaths(data: string, name: string): InstancePaths {
   return {
     name,
-    spaces: join(data, `hub-${name}-spaces.json`),
-    priorities: join(data, `hub-${name}-agent-priorities.json`),
-    snapshots: join(data, "hub-snapshots", name),
+    spaces: adoptLegacy(join(data, `cockpit-${name}-spaces.json`), [".bak"]),
+    priorities: adoptLegacy(join(data, `cockpit-${name}-agent-priorities.json`)),
+    snapshots: join(adoptLegacy(join(data, "cockpit-snapshots")), name),
     run: join(data, "run", name),
-    log: join(data, `hub-${name}-server.log`),
+    log: join(data, `cockpit-${name}-server.log`),
   };
 }
 
 /** The newest server of instance `name` that wins the nonce handshake, or null. */
-export async function connectInstance(data: string, name: string, fetchImpl: typeof fetch = fetch): Promise<HubDiscovery | null> {
-  return connectHub(instancePaths(data, name).run, fetchImpl);
+export async function connectInstance(data: string, name: string, fetchImpl: typeof fetch = fetch): Promise<CockpitDiscovery | null> {
+  return connectCockpit(instancePaths(data, name).run, fetchImpl);
 }
 
 /** `lucid herd server list`: every instance with a verified server, by name. */
@@ -138,18 +138,18 @@ export const STOP_WAIT_MS = 60_000;
 
 export type StopResult = { ok: true } | { ok: false; error: string; message: string };
 
-/** `lucid herd server stop`: ask the verified server `hub` to stop, then wait until it no longer
+/** `lucid herd server stop`: ask the verified server `cockpit` to stop, then wait until it no longer
  *  answers its handshake (at most `waitMs`), so the next command never races the shutdown. */
-export async function stopInstance(hub: HubDiscovery, name: string, waitMs = STOP_WAIT_MS): Promise<StopResult> {
-  let r: HubReply;
-  try { r = await callHub(hub, ["server", "stop"]); }
-  catch (e) { return { ok: false, error: "hub_unreachable", message: e instanceof Error ? e.message : String(e) }; }
+export async function stopInstance(cockpit: CockpitDiscovery, name: string, waitMs = STOP_WAIT_MS): Promise<StopResult> {
+  let r: CockpitReply;
+  try { r = await callCockpit(cockpit, ["server", "stop"]); }
+  catch (e) { return { ok: false, error: "cockpit_unreachable", message: e instanceof Error ? e.message : String(e) }; }
   if (r.status !== 200 || r.body.ok !== true) {
     return { ok: false, error: typeof r.body.error === "string" ? r.body.error : "refused", message: typeof r.body.message === "string" ? r.body.message : `server stop -> ${r.status}` };
   }
   const deadline = Date.now() + waitMs;
-  while (Date.now() < deadline && (await verifyHub(hub))) await sleep(200);
-  if (await verifyHub(hub)) return { ok: false, error: "stop_timeout", message: `Herd instance "${name}" (pid ${hub.pid}) still answers after ${waitMs / 1000}s` };
+  while (Date.now() < deadline && (await verifyCockpit(cockpit))) await sleep(200);
+  if (await verifyCockpit(cockpit)) return { ok: false, error: "stop_timeout", message: `Herd instance "${name}" (pid ${cockpit.pid}) still answers after ${waitMs / 1000}s` };
   return { ok: true };
 }
 
@@ -157,8 +157,8 @@ export async function stopInstance(hub: HubDiscovery, name: string, waitMs = STO
  *  in parallel, each awaited with `waitMs`. `failed` names each one that would not stop. */
 export async function stopAllInstances(data: string, waitMs = STOP_WAIT_MS): Promise<{ stopped: string[]; failed: { name: string; error: string; message: string }[] }> {
   const results = await Promise.all((await liveInstances(data)).map(async ({ name }) => {
-    const hub = await connectInstance(data, name);
-    return { name, r: hub ? await stopInstance(hub, name, waitMs) : ({ ok: true } as const) };
+    const cockpit = await connectInstance(data, name);
+    return { name, r: cockpit ? await stopInstance(cockpit, name, waitMs) : ({ ok: true } as const) };
   }));
   return {
     stopped: results.filter((x) => x.r.ok).map((x) => x.name),
@@ -230,8 +230,8 @@ export class LayoutStore {
   }
 }
 
-/** Instance `main` on its very first start (no layout, no snapshot) begins from the classic hub's
- *  layout in `classicDir`, READ only: the classic file is never moved or written. Null when the
+/** Instance `main` on its very first start (no layout, no snapshot) begins from the classic cockpit's
+ *  layout in `classicDir`, READ only: the classic file is never written (spacesPath may move a pre-ADR-0750 `hub-spaces.json` to its new name first, as core itself would). Null when the
  *  instance has history, is not `main`, or the classic layout is missing or off-shape. */
 export function classicSeed(store: LayoutStore, name: string, classicDir: string | null, isDeck: (deck: string) => boolean): Spaces | null {
   if (name !== DEFAULT_INSTANCE || classicDir === null || !store.fresh()) return null;

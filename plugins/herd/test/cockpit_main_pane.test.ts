@@ -15,13 +15,13 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { EngineDiscovery } from "../../../desktop/engine_discovery.ts";
-import { callHub } from "../../../harness/launcher/hub_control.ts";
-import { HubOpError } from "../../../harness/launcher/hub_spaces.ts";
-import type { HubOp } from "../../../harness/launcher/hub_tmux_verbs.ts";
-import { attachHub } from "../src/hub_client.ts";
-import { startHubServer, type HubServer } from "../src/hub_server.ts";
+import { callCockpit } from "../../../harness/launcher/cockpit_control.ts";
+import { CockpitOpError } from "../../../harness/launcher/cockpit_spaces.ts";
+import type { CockpitOp } from "../../../harness/launcher/cockpit_tmux_verbs.ts";
+import { attachCockpit } from "../src/cockpit_client.ts";
+import { startCockpitServer, type CockpitServer } from "../src/cockpit_server.ts";
 import { connectInstance } from "../src/instance.ts";
-import { HERD_ASK_IN_IDE, HERD_SECURITY_IN_IDE } from "../../../harness/launcher/hub_tui.ts";
+import { HERD_ASK_IN_IDE, HERD_SECURITY_IN_IDE } from "../../../harness/launcher/cockpit_tui.ts";
 import { foldMainEvent, idleTurn, MainPane, mainRows, pickerItems } from "../src/main_pane.ts";
 
 const rec = (v: unknown): Record<string, unknown> => (typeof v === "object" && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
@@ -150,7 +150,7 @@ interface Fake {
 
 let fake: Fake;
 let data: string;
-const servers: HubServer[] = [];
+const servers: CockpitServer[] = [];
 
 function fakeEngine(): Fake {
   const state: Fake["state"] = { sid: "s1", busy: null, running: false, ask: false, title: "Release work" };
@@ -236,7 +236,7 @@ function pane(): { p: MainPane; until(pred: () => boolean): Promise<void> } {
 
 const plain = (rows: string[]) => rows.map((r) => Bun.stripANSI(r)).join("\n");
 const codeOf = async (f: () => Promise<unknown>): Promise<string> => {
-  try { await f(); return "ok"; } catch (e) { return e instanceof HubOpError ? e.code : `?${String(e)}`; }
+  try { await f(); return "ok"; } catch (e) { return e instanceof CockpitOpError ? e.code : `?${String(e)}`; }
 };
 
 beforeEach(() => {
@@ -318,8 +318,8 @@ describe("the Main pane on an engine", () => {
     await p.refresh();
     expect(plain(p.pane(80, 20, false))).toContain("› first question");
     fake.state.busy = "a turn is running";
-    const lane: HubOp[] = [];
-    const local = async (op: HubOp) => { lane.push(op); return { lane: { id: "lane_9" } }; };
+    const lane: CockpitOp[] = [];
+    const local = async (op: CockpitOp) => { lane.push(op); return { lane: { id: "lane_9" } }; };
     expect(await codeOf(() => p.sessionCommand(["session", "open", "s2", "--as", "main"], local))).toBe("busy");
     expect(p.sessionId).toBe("s1");
     fake.state.busy = null;
@@ -375,14 +375,14 @@ describe("in a running server", () => {
   test("an attached client's y, s and d with a parked ask reach no answer route; the pane points at the IDE", async () => {
     fake.state.running = true;
     fake.state.ask = true;
-    const s = startHubServer({ data, classic: null, attached: { engine: fake.record, spawned: false, child: null } });
+    const s = startCockpitServer({ data, classic: null, attached: { engine: fake.record, spawned: false, child: null } });
     servers.push(s);
     const d = await connectInstance(data, "main");
     if (!d) throw new Error("no handshake");
-    expect((await callHub(d, ["pane", "rebind", "main"])).status).toBe(200);
+    expect((await callCockpit(d, ["pane", "rebind", "main"])).status).toBe(200);
     const frames: string[] = [];
     const waiters: (() => void)[] = [];
-    const att = await attachHub(d, { cols: 200, rows: 40, onFrame: (lines) => { frames.push(lines.map((l) => Bun.stripANSI(l)).join("\n")); for (const w of waiters.splice(0)) w(); } });
+    const att = await attachCockpit(d, { cols: 200, rows: 40, onFrame: (lines) => { frames.push(lines.map((l) => Bun.stripANSI(l)).join("\n")); for (const w of waiters.splice(0)) w(); } });
     const until = async (pred: (f: string) => boolean) => {
       while (!pred(frames.at(-1) ?? "")) {
         const n = Promise.withResolvers<void>();
@@ -403,14 +403,14 @@ describe("in a running server", () => {
   }, 20_000);
 
   test("an attached client's a and i on the Security deck reach no security route", async () => {
-    const s = startHubServer({ data, classic: null, attached: { engine: fake.record, spawned: false, child: null } });
+    const s = startCockpitServer({ data, classic: null, attached: { engine: fake.record, spawned: false, child: null } });
     servers.push(s);
     const d = await connectInstance(data, "main");
     if (!d) throw new Error("no handshake");
-    expect((await callHub(d, ["pane", "rebind", "security"])).status).toBe(200);
+    expect((await callCockpit(d, ["pane", "rebind", "security"])).status).toBe(200);
     const frames: string[] = [];
     const waiters: (() => void)[] = [];
-    const att = await attachHub(d, { cols: 200, rows: 40, onFrame: (lines) => { frames.push(lines.map((l) => Bun.stripANSI(l)).join("\n")); for (const w of waiters.splice(0)) w(); } });
+    const att = await attachCockpit(d, { cols: 200, rows: 40, onFrame: (lines) => { frames.push(lines.map((l) => Bun.stripANSI(l)).join("\n")); for (const w of waiters.splice(0)) w(); } });
     const until = async (pred: (f: string) => boolean) => {
       while (!pred(frames.at(-1) ?? "")) {
         const n = Promise.withResolvers<void>();
@@ -432,11 +432,11 @@ describe("in a running server", () => {
     fake.state.running = true;
     fake.state.ask = true;
     const attached = { engine: fake.record, spawned: false, child: null };
-    const s = startHubServer({ data, classic: null, attached });
+    const s = startCockpitServer({ data, classic: null, attached });
     servers.push(s);
     const d = await connectInstance(data, "main");
     if (!d) throw new Error("no handshake");
-    const cmd = async (...argv: string[]) => callHub(d, argv);
+    const cmd = async (...argv: string[]) => callCockpit(d, argv);
 
     const rebound = await cmd("pane", "rebind", "main");
     expect(rebound.status).toBe(200);
@@ -455,11 +455,11 @@ describe("in a running server", () => {
     s.stop();
     await s.done;
     servers.splice(0);
-    const again = startHubServer({ data, classic: null, attached });
+    const again = startCockpitServer({ data, classic: null, attached });
     servers.push(again);
     const d2 = await connectInstance(data, "main");
     if (!d2) throw new Error("no handshake");
-    const panes = await callHub(d2, ["pane", "list"]);
+    const panes = await callCockpit(d2, ["pane", "list"]);
     expect((Array.isArray(panes.body.data) ? panes.body.data : []).map((x) => rec(x).deck)).toContain("main");
   }, 20_000);
 });

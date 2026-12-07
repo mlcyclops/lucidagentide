@@ -9,8 +9,8 @@
 // terminal escapes carry no control characters; scripts are held to one notification per 10 s.
 
 import { beforeEach, describe, expect, test } from "bun:test";
-import { buildAgentRows } from "../../../harness/launcher/hub_agents_panel.ts";
-import { HubOpError } from "../../../harness/launcher/hub_spaces.ts";
+import { buildAgentRows } from "../../../harness/launcher/cockpit_agents_panel.ts";
+import { CockpitOpError } from "../../../harness/launcher/cockpit_spaces.ts";
 import {
   cleanNotifyText, desktopEscape, HerdAttention, laneAttention, MAIN_TARGET, nextTarget, NotifyLimiter, notificationText, settleKey,
   terminalNotifyKind, type HerdAlert, type NotifySettings,
@@ -140,7 +140,7 @@ describe("HerdAttention", () => {
   test("notify is one per lane per 10 s, and follows the user's settings", () => {
     settings = { bell: true, desktop: true, sound: false };
     expect(att.notify({ title: "built", body: "ok", lane: "x" })).toEqual({ bell: true, desktop: true, clients: 1 });
-    expect(() => att.notify({ title: "again", body: "", lane: "x" })).toThrow(HubOpError);
+    expect(() => att.notify({ title: "again", body: "", lane: "x" })).toThrow(CockpitOpError);
     expect(att.notify({ title: "other", body: "", lane: "y" }).bell).toBe(true);
     now = 10_000;
     expect(att.notify({ title: "later", body: "", lane: "x" }).desktop).toBe(true);

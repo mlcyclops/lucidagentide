@@ -1,13 +1,13 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-// P-TUI.1 (part) - `lucid cockpit`: the terminal hub as a PANE MULTIPLEXER (docs/TUI.md, ADR-0420).
+// P-TUI.1 (part) - `lucid cockpit`: the terminal cockpit as a PANE MULTIPLEXER (docs/TUI.md, ADR-0420).
 //
 // The operator's model is herdr/cmux, not a page switcher: a branded chrome (top bar, deck sidebar
 // with live badges, status bar), panes split out of a binary tree, any capability deck in any pane.
 // Every deck is a thin renderer over the SAME engine /api the desktop renderer calls (capability
 // parity by construction). The engine is found and proven through the P-TUI.0 discovery seam
-// (ADR-0419) - and when none is running the hub SPAWNS its own headless engine and owns its
+// (ADR-0419) - and when none is running the cockpit SPAWNS its own headless engine and owns its
 // lifetime, so `lucid cockpit` is one command with no setup. The gate stays in the engine's omp child:
 // this client scans nothing and releases nothing by itself; the Security deck's a/i call the same
 // audited human-only routes as the GUI panel.
@@ -16,12 +16,12 @@
 // 1-9,0 rebind the focused pane, j/k select rows, a approve / i dismiss (Security), r refresh, q quit.
 // Chat deck, palette and directional focus/resize are the rest of P-TUI.1.
 //
-// P-TUI.3 (ADR-0436): the layout lives in SPACES (hub_spaces.ts: named root layouts, stable pane ids
-// s1:p2), `:` opens a command prompt running the same tmux/hub verbs as `lucid cockpit <cmd>`, and a
-// loopback control server (hub_control.ts) lets an agent drive this hub. `lucid cockpit --headless` is
-// this same hub with no terminal attached.
+// P-TUI.3 (ADR-0436): the layout lives in SPACES (cockpit_spaces.ts: named root layouts, stable pane ids
+// s1:p2), `:` opens a command prompt running the same tmux/cockpit verbs as `lucid cockpit <cmd>`, and a
+// loopback control server (cockpit_control.ts) lets an agent drive this cockpit. `lucid cockpit --headless` is
+// this same cockpit with no terminal attached.
 //
-// P-TUI.5 (ADR-0433): spaces hold TABS (hub_spaces.ts v2), and a persistent left RAIL lists every
+// P-TUI.5 (ADR-0433): spaces hold TABS (cockpit_spaces.ts v2), and a persistent left RAIL lists every
 // space with its tabs beneath (focus marker, pane counts, live lane badges), with an AGENTS region
 // under it for the sibling increment to fill (RailAgentsPanel). Clicks are live: pi-tui's fullscreen
 // overlay turns on SGR mouse reporting, a click on a rail row focuses that space or tab, a click on a
@@ -32,26 +32,26 @@
 // focused pane's deck highlighted, names then glyphs then counts dropping as the terminal narrows
 // (invariant 11: truncate, never wrap). With the rail open the strip is the ONE deck surface; a
 // click on an entry rebinds the focused pane. And the FUZZY PALETTE (ctrl+k or `:palette`,
-// hub_palette.ts): one fused, scored list of spaces, tabs, agents and decks; Enter acts, Esc
-// closes, and it only ever opens from hub-owned focus (the same guard as the `:` prompt).
+// cockpit_palette.ts): one fused, scored list of spaces, tabs, agents and decks; Enter acts, Esc
+// closes, and it only ever opens from cockpit-owned focus (the same guard as the `:` prompt).
 //
 // ADR-0541: the optional Herd add-on (plugins/herd) runs this same component inside its server and
 // renders it for attached terminals. The constructor's `server`, `detach` and `notice` options are
-// its seams; the classic hub passes none of them, so `q` quits, nothing detaches and the status line
-// reads as before. The classic hub writes no OSC 7501 (the Herd client does, ADR-0536 as amended).
+// its seams; the classic cockpit passes none of them, so `q` quits, nothing detaches and the status line
+// reads as before. The classic cockpit writes no OSC 7501 (the Herd client does, ADR-0536 as amended).
 //
-// The colors are the desktop design system (styles.css → the P-THEME.1 palette), so the hub and the
+// The colors are the desktop design system (styles.css → the P-THEME.1 palette), so the cockpit and the
 // gated `lucid tui` read as one product: LUCID magenta chrome, cyan focus, the styles.css status hues.
 
 import chalk from "@oh-my-pi/pi-utils/chalk";
 import { matchesKey, parseSgrMouse, ProcessTerminal, TUI, truncateToWidth, type Component } from "@oh-my-pi/pi-tui-classic";
 import { join } from "node:path";
 import { discoveryDir, listDiscoveries, pruneStaleDiscovery, verifyDiscovery, type EngineDiscovery } from "../../desktop/engine_discovery.ts";
-import { agentPrioritiesPath, agentRailLine, HubAgentsPanel, laneLocations, statusGlyph, type AgentRow, type AgentsPanelRow, type GlyphHue, type LaneAttention } from "./hub_agents_panel.ts";
-import { createHubExecutor, startHubControl } from "./hub_control.ts";
-import { buildPaletteItems, filterPalette, type PaletteItem } from "./hub_palette.ts";
-import { HubOpError, leaves, loadSpaces, saveSpaces, slotLabel, Spaces, spacePanes, spacesPath, type PaneDeck, type PaneLeaf, type PaneNode } from "./hub_spaces.ts";
-import { parseHubCommand, tokenize, type HubOp } from "./hub_tmux_verbs.ts";
+import { agentPrioritiesPath, agentRailLine, CockpitAgentsPanel, laneLocations, statusGlyph, type AgentRow, type AgentsPanelRow, type GlyphHue, type LaneAttention } from "./cockpit_agents_panel.ts";
+import { createCockpitExecutor, startCockpitControl } from "./cockpit_control.ts";
+import { buildPaletteItems, filterPalette, type PaletteItem } from "./cockpit_palette.ts";
+import { CockpitOpError, leaves, loadSpaces, saveSpaces, slotLabel, Spaces, spacePanes, spacesPath, type PaneDeck, type PaneLeaf, type PaneNode } from "./cockpit_spaces.ts";
+import { parseCockpitCommand, tokenize, type CockpitOp } from "./cockpit_tmux_verbs.ts";
 
 // styles.css palette (desktop/renderer/styles.css) - the single source of the brand.
 const ACCENT = chalk.hex("#c64bd6");   // --accent: LUCID magenta
@@ -63,8 +63,8 @@ const LINE = chalk.hex("#252a3a");     // --line: unfocused borders
 const GREEN = chalk.hex("#46d27e");
 const AMBER = chalk.hex("#e8b23c");
 const RED = chalk.hex("#ef5f5f");
-/** The same painters, for a host deck (HubHostDeck) that draws its own pane in the hub's colors. */
-export const HUB_COLORS = { ACCENT, ACCENT_2, CYAN, TXT, TXT_3, LINE, GREEN, AMBER, RED } as const;
+/** The same painters, for a host deck (CockpitHostDeck) that draws its own pane in the cockpit's colors. */
+export const COCKPIT_COLORS = { ACCENT, ACCENT_2, CYAN, TXT, TXT_3, LINE, GREEN, AMBER, RED } as const;
 
 // ---- decks -------------------------------------------------------------------------------------
 
@@ -84,8 +84,8 @@ export const DECKS: readonly { id: DeckId; key: string; title: string; icon: str
 ];
 
 /** The engine payload slices the decks draw. Fetched as unknown, narrowed field by field:
- *  a hub must render an older/newer engine's answer or say "?", never crash on it. */
-export interface HubData {
+ *  a cockpit must render an older/newer engine's answer or say "?", never crash on it. */
+export interface CockpitData {
   build: Record<string, unknown>;
   security: Record<string, unknown>;
   fleet: Record<string, unknown>;
@@ -107,22 +107,22 @@ const arr = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
 const rec = (v: unknown): Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
 
-export function quarantineOf(data: HubData | null): Record<string, unknown>[] {
+export function quarantineOf(data: CockpitData | null): Record<string, unknown>[] {
   return data ? arr(rec(data.security.live).quarantined).map(rec) : [];
 }
 
 /** The Knowledge deck's selectable page rows: the graph's pages under the type-to-filter. */
-export function kgPages(data: HubData | null, filter: string): Record<string, unknown>[] {
+export function kgPages(data: CockpitData | null, filter: string): Record<string, unknown>[] {
   const pages = arr(rec(data?.kgGraph).pages).map(rec);
   const f = filter.trim().toLowerCase();
   return f ? pages.filter((p) => str(p.title).toLowerCase().includes(f) || str(p.slug).toLowerCase().includes(f)) : pages;
 }
 
 // ---- P-TUI.4: the Spaces deck's row shape ------------------------------------------------------
-// The deck renders a PROJECTION of the P-TUI.3 Spaces model (hub_spaces.ts): one row per space,
+// The deck renders a PROJECTION of the P-TUI.3 Spaces model (cockpit_spaces.ts): one row per space,
 // pane count derived from its tree, focus derived from the model's active id. The pure builder
 // below sees only this shape, so it stays testable without the model.
-export interface HubSpace { id: string; name: string; panes: number; focused: boolean }
+export interface CockpitSpace { id: string; name: string; panes: number; focused: boolean }
 
 /** Elapsed-since for the Agents table: how long an agent has been alive, herdr-style. */
 export function fmtElapsed(startMs: number, now = Date.now()): string {
@@ -155,7 +155,7 @@ export function agentTableLines(lanes: Record<string, unknown>[], selected: numb
 }
 
 /** The Spaces deck's rows (pure): focus marker, name, pane count. */
-export function spaceTableLines(spaces: readonly HubSpace[], selected: number): string[] {
+export function spaceTableLines(spaces: readonly CockpitSpace[], selected: number): string[] {
   if (spaces.length === 0) return ["", "  no spaces yet - n creates one"];
   const rows = spaces.map((s, i) => {
     const panes = Number.isFinite(s.panes) ? s.panes : 0;
@@ -183,12 +183,12 @@ export type RailMachineState = "connected" | "reconnecting" | "down";
 /** One other machine's lanes under its own header. Rows of a machine that is not connected are drawn
  *  dimmed with their last status. Their ids are control-plane refs (`<machine>/<lane>`). */
 export interface RailMachineGroup { name: string; state: RailMachineState; rows: readonly (AgentsPanelRow & Partial<AgentRow>)[] }
-/** The Herd seam that groups the AGENTS region by machine: `local` names this hub's own engine. */
+/** The Herd seam that groups the AGENTS region by machine: `local` names this cockpit's own engine. */
 export interface RailMachines { local: string; groups: readonly RailMachineGroup[] }
 
 /** The seam for the rail's AGENTS region (P-TUI.5 E2, branch feat/p-tui.5-agents-panel): rows are
- *  drawn under the AGENTS header, clicks and priority keys route here. The hub binds its own
- *  HubAgentsPanel (hub_agents_panel.ts) at construction; the seam stays the narrow contract. */
+ *  drawn under the AGENTS header, clicks and priority keys route here. The cockpit binds its own
+ *  CockpitAgentsPanel (cockpit_agents_panel.ts) at construction; the seam stays the narrow contract. */
 export interface RailAgentsPanel {
   rows(): AgentsPanelRow[];
   onClick(id: string): void;
@@ -224,7 +224,7 @@ export function railRows(spaces: Spaces, agents: number | readonly (AgentsPanelR
   return rows;
 }
 
-/** Painters for the parts of a rail line. Identity = plain text (tests); the hub passes colors. */
+/** Painters for the parts of a rail line. Identity = plain text (tests); the cockpit passes colors. */
 export interface RailPaint {
   head(s: string, row: RailRow): string;
   mark(s: string, row: RailRow): string;
@@ -285,9 +285,9 @@ export function paneRects(node: PaneNode, w: number, h: number, x = 0, y = 0, ri
 
 /** The frame's clickable geometry as last rendered: a left column `left` cells wide (the rail when
  *  `rail` is set, else the deck list), body rows from screen row `top` for `height` rows. */
-export interface HubGeometry { left: number; rail: RailRow[] | null; top: number; height: number; panes: PaneRect[]; strip?: { row: number; cells: readonly StripCell[] } | null }
+export interface CockpitGeometry { left: number; rail: RailRow[] | null; top: number; height: number; panes: PaneRect[]; strip?: { row: number; cells: readonly StripCell[] } | null }
 
-export type HubClick =
+export type CockpitClick =
   | { kind: "space"; id: string; row: number }
   | { kind: "tab"; id: string; row: number }
   | { kind: "spaces-head"; row: number }
@@ -298,7 +298,7 @@ export type HubClick =
 /** What a left click at 0-based screen (col,row) means. Rail rows map to their space/tab; anything
  *  right of the rail falls through to the pane under it; chrome, gaps and headers-without-action are
  *  null (a click there does nothing). */
-export function clickTarget(g: HubGeometry, col: number, row: number): HubClick | null {
+export function clickTarget(g: CockpitGeometry, col: number, row: number): CockpitClick | null {
   // The strip row (below the pane region, above the status line): a cell rebinds the focused pane.
   if (g.strip && row === g.strip.row && col >= 0) {
     const cell = g.strip.cells.find((c) => col >= c.x && col < c.x + c.w);
@@ -319,8 +319,8 @@ export function clickTarget(g: HubGeometry, col: number, row: number): HubClick 
 }
 
 // ---- P-TUI.6: the deck strip ---------------------------------------------------------------------
-// One line, bottom of the hub, directly above the status line: every deck as `digit glyph name
-// count`, the same live counts the sidebar badges carry. Pure: entries from HubData, cells with
+// One line, bottom of the cockpit, directly above the status line: every deck as `digit glyph name
+// count`, the same live counts the sidebar badges carry. Pure: entries from CockpitData, cells with
 // exact column geometry (the click seam reads them), truncation by LEVEL - names drop first, then
 // glyphs, then counts, so a narrow terminal keeps the digits that still rebind panes.
 
@@ -330,7 +330,7 @@ export interface StripEntry { id: DeckId; key: string; icon: string; title: stri
 
 /** The entries with the SAME counts the sidebar badges show: Security quarantined (alert when > 0),
  *  Fleet/Agents lanes, Sessions on disk, Spaces client-side (visible before the first answer). */
-export function deckStripEntries(data: HubData | null, spacesCount: number): StripEntry[] {
+export function deckStripEntries(data: CockpitData | null, spacesCount: number): StripEntry[] {
   return DECKS.map((d) => {
     let count: string | null = null;
     let alert = false;
@@ -371,7 +371,7 @@ export function deckStrip(entries: readonly StripEntry[], width: number): { leve
 }
 
 /** Pure deck bodies: plain rows (no ANSI - styling is a later pass), each row one physical line. */
-export function deckLines(deck: DeckId, data: HubData | null, width: number, selected: number, filter = "", spaces: readonly HubSpace[] = []): string[] {
+export function deckLines(deck: DeckId, data: CockpitData | null, width: number, selected: number, filter = "", spaces: readonly CockpitSpace[] = []): string[] {
   if (!data) return ["loading from the engine…"];
   const w = Math.max(8, width);
   // One row is ONE physical line: engine strings (session titles, findings) can carry newlines,
@@ -594,19 +594,19 @@ export function fitBlock(lines: readonly string[], w: number, h: number): string
 
 // ---- the component -----------------------------------------------------------------------------
 
-interface HubUi { requestRender(): void; terminal: { rows: number } }
+interface CockpitUi { requestRender(): void; terminal: { rows: number } }
 
 /** ADR-0541: what the status line shows when a Herd server runs this component. */
-export interface HubServerInfo { readonly name: string; clients(): number }
+export interface CockpitServerInfo { readonly name: string; clients(): number }
 
 /** P-HERD.2 (ADR-0491; Herd only): palette rows a host adds (kind "host"), and Enter on one. */
-export interface HubHostPalette { items(): PaletteItem[]; act(id: string): void }
+export interface CockpitHostPalette { items(): PaletteItem[]; act(id: string): void }
 
 /** P-HERD.6 (ADR-0495; Herd only, ADR-0541): the `main` deck, owned by the host (Herd's Main pane:
- *  the engine's own conversation). Inert in the classic hub: it passes none, and its isDeck never
+ *  the engine's own conversation). Inert in the classic cockpit: it passes none, and its isDeck never
  *  accepts "main". Keys reach the host only as an attached client's keystrokes (handleInput), and
  *  no key answers a Main ask (ADR-0563): an attached client holds the same token a script does. */
-export interface HubHostDeck {
+export interface CockpitHostDeck {
   /** A pane of this deck, framed, exactly w x h rows. */
   pane(w: number, h: number, focused: boolean): string[];
   /** True while the host's composer, picker or choice owns the keyboard. */
@@ -622,12 +622,12 @@ export interface HubHostDeck {
 }
 
 /** ADR-0559 (Herd only, ADR-0541): AGENT panes bound to a lane ref the HOST owns (a lane this
- *  engine does not run), drawn and keyed by the host. Inert in the classic hub: it passes none, and
- *  every agent pane draws and keys exactly as before. The hub never fetches a transcript for or
- *  watches an owned lane, and a key the host does not take falls to the hub keymap as on any pane; a
+ *  engine does not run), drawn and keyed by the host. Inert in the classic cockpit: it passes none, and
+ *  every agent pane draws and keys exactly as before. The cockpit never fetches a transcript for or
+ *  watches an owned lane, and a key the host does not take falls to the cockpit keymap as on any pane; a
  *  rail ⏎ on an owned row binds the focused pane to it. The control plane's verbs on such a pane are
  *  the host's to answer (its `commands` seam), ahead of the executor. */
-export interface HubHostLanes {
+export interface CockpitHostLanes {
   /** True for a lane ref the host draws. */
   owns(lane: string): boolean;
   /** An agent pane on owned `lane`, framed, exactly w x h rows. */
@@ -644,17 +644,17 @@ const POLL_MS = 2000;
 const SIDEBAR_W = 20;
 const RAIL_W = 28;
 
-export class HubComponent implements Component {
-  readonly #ui: HubUi;
+export class CockpitComponent implements Component {
+  readonly #ui: CockpitUi;
   readonly #base: string;
   readonly #token: string;
   readonly #engine: EngineDiscovery;
   readonly #spawned: boolean;
   readonly #done = Promise.withResolvers<void>();
   readonly #spaces: Spaces;
-  readonly #exec: (op: HubOp) => Promise<unknown>;
+  readonly #exec: (op: CockpitOp) => Promise<unknown>;
   /** The concrete AGENTS panel behind the agentsPanel seam (attach/cancel/priority verbs). */
-  readonly #agents: HubAgentsPanel;
+  readonly #agents: CockpitAgentsPanel;
   // The focused tab's tree/focus/zoom: every pane key below reads and writes the tab on screen.
   get #tree(): PaneNode { return this.#spaces.tab.tree; }
   get #focus(): number { return this.#spaces.tab.focus; }
@@ -665,7 +665,7 @@ export class HubComponent implements Component {
   #railFocus = false;
   #railSel = 0; // rail row index (railRows), meaningful while #railFocus
   /** Clickable geometry of the last rendered frame (null before the first render). */
-  #geom: HubGeometry | null = null;
+  #geom: CockpitGeometry | null = null;
   /** The rail's AGENTS region (P-TUI.5 E2 attaches it); null renders the header alone. */
   agentsPanel: RailAgentsPanel | null = null;
   #help = false;
@@ -683,7 +683,7 @@ export class HubComponent implements Component {
   #promptKind: "agent" | "wl-add" | "kg-filter" | "command" | "space-rename" | "tab-rename" = "agent";
   #kgFilter = "";
   #reader: { title: string; rows: string[] } | null = null;
-  #data: HubData | null = null;
+  #data: CockpitData | null = null;
   #status = "";
   #timer: NodeJS.Timeout | undefined;
   #disposed = false;
@@ -691,25 +691,25 @@ export class HubComponent implements Component {
    *  and streams lanes from here). */
   readonly #onFleet: ((lanes: Record<string, unknown>[]) => void) | undefined;
   /** ADR-0541: set when this component runs inside a Herd server (the status line names it). */
-  readonly #server: HubServerInfo | undefined;
+  readonly #server: CockpitServerInfo | undefined;
   /** ADR-0541: in a Herd server q, Q and ctrl+c detach the client whose key it was. Unset (the
-   *  classic hub, the demos) q and ctrl+c end run() and Q is an ordinary key. */
+   *  classic cockpit, the demos) q and ctrl+c end run() and Q is an ordinary key. */
   readonly #detach: (() => void) | undefined;
   /** P-HERD.2 (ADR-0491; Herd only): verbs the host answers in the `:` prompt ahead of the parser. */
   readonly #commands: ((argv: readonly string[]) => Promise<unknown> | undefined) | undefined;
   /** P-HERD.2 (ADR-0491; Herd only): extra palette rows (kind "host") and what Enter on one does. */
-  readonly #hostPalette: HubHostPalette | undefined;
-  /** P-HERD.6 (ADR-0495; Herd only): the host-owned `main` deck; undefined in the classic hub. */
-  readonly #hostDeck: HubHostDeck | undefined;
-  /** ADR-0559 (Herd only): agent panes on lanes the host owns; undefined in the classic hub. */
-  readonly #hostLanes: HubHostLanes | undefined;
-  /** P-HERD.7 (ADR-0496; Herd only): other machines' lanes for the rail; undefined in the classic hub. */
+  readonly #hostPalette: CockpitHostPalette | undefined;
+  /** P-HERD.6 (ADR-0495; Herd only): the host-owned `main` deck; undefined in the classic cockpit. */
+  readonly #hostDeck: CockpitHostDeck | undefined;
+  /** ADR-0559 (Herd only): agent panes on lanes the host owns; undefined in the classic cockpit. */
+  readonly #hostLanes: CockpitHostLanes | undefined;
+  /** P-HERD.7 (ADR-0496; Herd only): other machines' lanes for the rail; undefined in the classic cockpit. */
   readonly #machines: (() => RailMachines | null) | undefined;
   /** P-HERD.5 (ADR-0494; Herd only): a lane's attention for the rail (order, hues, ◎ badges);
-   *  undefined in the classic hub, which paints and sorts exactly as before. */
+   *  undefined in the classic cockpit, which paints and sorts exactly as before. */
   readonly #attention: ((laneId: string) => LaneAttention) | undefined;
 
-  constructor(ui: HubUi, engine: EngineDiscovery, opts: { spawned?: boolean; spaces?: Spaces; prioritiesPath?: string; onFleet?: (lanes: Record<string, unknown>[]) => void; server?: HubServerInfo; detach?: () => void; notice?: string; commands?: (argv: readonly string[]) => Promise<unknown> | undefined; palette?: HubHostPalette; hostDeck?: HubHostDeck; hostLanes?: HubHostLanes; machines?: () => RailMachines | null; attention?: (laneId: string) => LaneAttention } = {}) {
+  constructor(ui: CockpitUi, engine: EngineDiscovery, opts: { spawned?: boolean; spaces?: Spaces; prioritiesPath?: string; onFleet?: (lanes: Record<string, unknown>[]) => void; server?: CockpitServerInfo; detach?: () => void; notice?: string; commands?: (argv: readonly string[]) => Promise<unknown> | undefined; palette?: CockpitHostPalette; hostDeck?: CockpitHostDeck; hostLanes?: CockpitHostLanes; machines?: () => RailMachines | null; attention?: (laneId: string) => LaneAttention } = {}) {
     this.#ui = ui;
     this.#attention = opts.attention;
     this.#hostDeck = opts.hostDeck;
@@ -728,7 +728,7 @@ export class HubComponent implements Component {
     this.#spaces = opts.spaces ?? new Spaces();
     // P-TUI.5 E2: the AGENTS panel rides the same lane snapshot the decks render; attach and cancel
     // are the EXISTING mechanisms (ADR-0420 bind; /api/fleet/cancel). Approvals are never answered here.
-    this.#agents = new HubAgentsPanel({
+    this.#agents = new CockpitAgentsPanel({
       lanes: () => arr(this.#data?.fleet.lanes).map(rec),
       locations: () => laneLocations(this.#spaces.spaces),
       attach: (id, name) => {
@@ -741,7 +741,7 @@ export class HubComponent implements Component {
       ...(opts.attention ? { attention: opts.attention } : {}),
     });
     this.agentsPanel = this.#agents;
-    this.#exec = createHubExecutor({
+    this.#exec = createCockpitExecutor({
       spaces: this.#spaces,
       engine: { base: this.#base, token: engine.token, port: engine.port, version: engine.version, flavor: engine.flavor },
       isDeck: (d) => DECKS.some((x) => x.id === d) || (d === "main" && this.#hostDeck !== undefined),
@@ -757,10 +757,10 @@ export class HubComponent implements Component {
   }
 
   // ---- P-HERD.2 / P-HERD.3 (ADR-0491, ADR-0492): seams the Herd add-on's key layer drives; the
-  // classic hub never calls them. ----
+  // classic cockpit never calls them. ----
 
   /** The clickable geometry of the last rendered frame (null before the first render). */
-  get geometry(): HubGeometry | null {
+  get geometry(): CockpitGeometry | null {
     return this.#geom;
   }
 
@@ -785,7 +785,7 @@ export class HubComponent implements Component {
   }
 
   /** Run one control op (the control server and the `:` prompt both land here). */
-  exec(op: HubOp): Promise<unknown> {
+  exec(op: CockpitOp): Promise<unknown> {
     return this.#exec(op);
   }
 
@@ -794,13 +794,13 @@ export class HubComponent implements Component {
   }
 
   /** q and ctrl+c (and Q in a Herd server): a Herd client detaches (its server, the engine and
-   *  every lane stay up); the classic hub quits. */
+   *  every lane stay up); the classic cockpit quits. */
   #leave(): void {
     if (this.#detach) this.#detach();
     else this.#done.resolve();
   }
 
-  /** A pane as the hub draws it: ANSI stripped, frame removed, trailing blank rows dropped. */
+  /** A pane as the cockpit draws it: ANSI stripped, frame removed, trailing blank rows dropped. */
   paneText(ref: string | undefined, width: number, lines: number): { id: string; title: string; lines: string[] } {
     const { leaf } = this.#spaces.pane(ref);
     const rows = this.#pane(leaf, width, lines + 2, false).map((r) => Bun.stripANSI(r));
@@ -977,7 +977,7 @@ export class HubComponent implements Component {
       return;
     }
     // The palette (P-TUI.6): owns the keyboard until Enter (act) or Esc (close). It only ever
-    // OPENS from hub-owned focus (the ctrl+k branch below, the same guard as the `:` prompt), so
+    // OPENS from cockpit-owned focus (the ctrl+k branch below, the same guard as the `:` prompt), so
     // input meant for an attached agent pane's composer never lands here.
     if (this.#palette) {
       const pal = this.#palette;
@@ -1076,7 +1076,7 @@ export class HubComponent implements Component {
     }
     // P-HERD.6 (Herd only): a focused Main pane takes its own keys first (⏎ compose, y/s/d refused
     // while an ask is parked (ADR-0563), c cancel, m/M pickers, scrolling); the rest fall through
-    // to the hub keymap.
+    // to the cockpit keymap.
     if (this.#hostDeck && this.#focusedDeck() === "main" && this.#hostDeck.input(data, isEnter)) { this.#ui.requestRender(); return; }
     // ADR-0559 (Herd only): a focused pane on a host-owned lane takes its own keys first, the same way.
     const hostLane = this.#focusedHostLane();
@@ -1095,7 +1095,7 @@ export class HubComponent implements Component {
     else if (data === "x" && this.#focusedDeck() === "agents") { void this.#dismissLane(); return; }
     else if (data === "x" && this.#focusedDeck() === "spaces") { this.#closeSpace(); return; }
     else if (data === "x") {
-      try { sp.closePane(); } catch (e) { if (!(e instanceof HubOpError)) throw e; this.#status = this.#detach ? "last pane - q detaches" : "last pane - q quits"; }
+      try { sp.closePane(); } catch (e) { if (!(e instanceof CockpitOpError)) throw e; this.#status = this.#detach ? "last pane - q detaches" : "last pane - q quits"; }
     } else if (DECKS.some((d) => d.key === data)) {
       sp.rebind(undefined, DECKS.find((d) => d.key === data)!.id);
       this.#selected = 0; this.#scroll = 0;
@@ -1294,7 +1294,7 @@ export class HubComponent implements Component {
     if (!text) { this.#ui.requestRender(); return; }
     try {
       if (kind === "command" && text === "palette") {
-        // The TUI-only alias: `:palette` opens the same overlay as ctrl+k (a headless hub has no
+        // The TUI-only alias: `:palette` opens the same overlay as ctrl+k (a headless cockpit has no
         // palette, so this never reaches the shared executor's vocabulary).
         this.#palette = { query: "", sel: 0 };
         this.#ui.requestRender();
@@ -1302,12 +1302,12 @@ export class HubComponent implements Component {
       }
       if (kind === "command") {
         // Same parser + executor as `lucid cockpit <cmd>`: what works typed works scripted. A Herd host
-        // answers its own verbs first (P-HERD.2); the classic hub passes no `commands`.
+        // answers its own verbs first (P-HERD.2); the classic cockpit passes no `commands`.
         const argv = tokenize(text);
-        const r = await (this.#commands?.(argv) ?? this.exec(parseHubCommand(argv)));
+        const r = await (this.#commands?.(argv) ?? this.exec(parseCockpitCommand(argv)));
         this.#status = `:${text} → ${truncateToWidth(JSON.stringify(r) ?? "ok", 120)}`;
       } else if (kind === "space-rename" || kind === "tab-rename") {
-        // p.lane carries the SPACE or TAB id here; a refused rename (HubOpError) surfaces verbatim in the catch.
+        // p.lane carries the SPACE or TAB id here; a refused rename (CockpitOpError) surfaces verbatim in the catch.
         if (kind === "space-rename") this.#spaces.rename(p.lane, text);
         else this.#spaces.renameTab(p.lane, text);
         this.#status = `${kind === "space-rename" ? "space" : "tab"} renamed → ${text}`;
@@ -1324,7 +1324,7 @@ export class HubComponent implements Component {
         this.#status = "prompt sent";
       }
     } catch (err) {
-      this.#status = kind === "command" ? `:${text} → ${err instanceof HubOpError ? err.code : "error"}: ${err instanceof Error ? err.message : String(err)}` : kind === "space-rename" || kind === "tab-rename" ? `rename refused: ${err instanceof Error ? err.message : String(err)}` : `${kind === "wl-add" ? "whitelist" : "prompt"} failed: ${err instanceof Error ? err.message : String(err)}`;
+      this.#status = kind === "command" ? `:${text} → ${err instanceof CockpitOpError ? err.code : "error"}: ${err instanceof Error ? err.message : String(err)}` : kind === "space-rename" || kind === "tab-rename" ? `rename refused: ${err instanceof Error ? err.message : String(err)}` : `${kind === "wl-add" ? "whitelist" : "prompt"} failed: ${err instanceof Error ? err.message : String(err)}`;
     }
     await this.refresh();
   }
@@ -1376,15 +1376,15 @@ export class HubComponent implements Component {
     await this.refresh();
   }
 
-  // -- P-TUI.4: Spaces deck verbs over the P-TUI.3 model (hub_spaces.ts). Every refusal is the
-  // model's own HubOpError message, surfaced verbatim - never a local guess. ------------------------
+  // -- P-TUI.4: Spaces deck verbs over the P-TUI.3 model (cockpit_spaces.ts). Every refusal is the
+  // model's own CockpitOpError message, surfaced verbatim - never a local guess. ------------------------
 
   /** The deck's rows: a projection of the model (pane count from each tree, focus from `active`). */
-  #spaceRows(): HubSpace[] {
+  #spaceRows(): CockpitSpace[] {
     return this.#spaces.spaces.map((s) => ({ id: s.id, name: s.name, panes: spacePanes(s), focused: s.id === this.#spaces.active }));
   }
 
-  #selectedSpace(): HubSpace | null {
+  #selectedSpace(): CockpitSpace | null {
     const rows = this.#spaceRows();
     return rows[Math.min(this.#selected, rows.length - 1)] ?? null;
   }
@@ -1444,7 +1444,7 @@ export class HubComponent implements Component {
 
   #railDo(f: () => string): void {
     try { this.#status = f(); } catch (err) {
-      if (!(err instanceof HubOpError)) throw err;
+      if (!(err instanceof CockpitOpError)) throw err;
       this.#status = `refused: ${err.message}`;
     }
     this.#ui.requestRender();
@@ -1504,7 +1504,7 @@ export class HubComponent implements Component {
       return;
     }
     // Agent rows (P-TUI.5 E2): the first click selects, a click on the selected row attaches - the
-    // panel's own toggle (HubAgentsPanel.onClick). Never an approval answer.
+    // panel's own toggle (CockpitAgentsPanel.onClick). Never an approval answer.
     if (hit.kind === "agent") {
       this.#railFocus = true;
       this.#railSel = hit.row;
@@ -1523,7 +1523,7 @@ export class HubComponent implements Component {
     const lanes = arr(this.#data?.fleet.lanes).map(rec);
     // P-HERD.5 (ADR-0494; Herd only): a lane waiting on you is amber, a finished turn you have not
     // looked at is bold green (Herdr's done), one you have seen is dim green (idle). A tab's ◎ counts
-    // needs-you (amber), else unseen (green), else its lanes as before. Unset in the classic hub.
+    // needs-you (amber), else unseen (green), else its lanes as before. Unset in the classic cockpit.
     const att = this.#attention;
     // A tab's ◎ badge is live: amber while one of its agents waits on you, green while one works.
     const laneHue = (ids: string[]) => {
@@ -1799,7 +1799,7 @@ export class HubComponent implements Component {
     return fitBlock([...Array(padTop).fill(""), ...box.map((l) => padLeft + l)], w, h);
   }
 
-  // -- P-TUI.6: the palette (hub_palette.ts holds the pure scorer and builders) ---------------------
+  // -- P-TUI.6: the palette (cockpit_palette.ts holds the pure scorer and builders) ---------------------
 
   /** The fused list under the current query: spaces, tabs, agents (live lanes), decks. */
   #paletteMatches(): PaletteItem[] {
@@ -1810,7 +1810,7 @@ export class HubComponent implements Component {
 
   /** Enter: act on the selected row and close. Space/tab focus, agent attaches into the focused
    *  pane (the existing ADR-0420 bind via the panel, which also selects its rail row), deck rebinds.
-   *  A model refusal (HubOpError) surfaces verbatim, like every other hub verb. */
+   *  A model refusal (CockpitOpError) surfaces verbatim, like every other cockpit verb. */
   #paletteEnter(): void {
     const pick = this.#paletteMatches()[this.#palette!.sel];
     this.#palette = null;
@@ -1822,7 +1822,7 @@ export class HubComponent implements Component {
       else if (pick.kind === "host") { this.#hostPalette?.act(pick.id); this.#ui.requestRender(); return; }
       else { this.#spaces.rebind(undefined, pick.id as DeckId); this.#selected = 0; this.#scroll = 0; this.#status = `deck → ${pick.label}`; }
     } catch (err) {
-      if (!(err instanceof HubOpError)) throw err;
+      if (!(err instanceof CockpitOpError)) throw err;
       this.#status = `refused: ${err.message}`;
     }
     this.#ui.requestRender();
@@ -1894,7 +1894,7 @@ export class HubComponent implements Component {
 
   #topBar(width: number): string {
     const q = this.#data ? quarantineOf(this.#data).length : 0;
-    // Everything that names THIS hub's engine lives in one labeled cluster on the left; the right
+    // Everything that names THIS cockpit's engine lives in one labeled cluster on the left; the right
     // edge belongs to the alert alone. A bare ":5319" floating after a field of padding reads as
     // debris (operator report 2026-09-28), so the port never appears without its label.
     const brand =
@@ -2006,7 +2006,7 @@ export async function findEngine(env: Readonly<Record<string, string | undefined
 export interface AttachedEngine { engine: EngineDiscovery; spawned: boolean; child: Bun.Subprocess | null }
 
 /** Attach to a running engine, or SPAWN a headless one and wait for its discovery file. The spawned
- *  child belongs to the hub: quit the hub, the engine goes with it (and removes its own file).
+ *  child belongs to the cockpit: quit the cockpit, the engine goes with it (and removes its own file).
  *  `repo` is the checkout whose desktop/dev.ts is spawned; null attaches only (the Herd add-on when
  *  the IDE's plugin runtime started it, ADR-0541, where the IDE's engine is the one to find). */
 export async function attachOrSpawnEngine(env: Readonly<Record<string, string | undefined>>, repo: string | null = join(import.meta.dir, "..", "..")): Promise<AttachedEngine | null> {
@@ -2032,9 +2032,9 @@ export async function attachOrSpawnEngine(env: Readonly<Record<string, string | 
   return null;
 }
 
-/** `lucid cockpit` - attach or spawn, then run the pane multiplexer until quit. Headless = the same hub,
- *  control plane and all, with no terminal (an agent's or CI's hub); SIGTERM/SIGINT quit it cleanly. */
-export async function runHubCli(env: Readonly<Record<string, string | undefined>> = process.env, opts: { headless?: boolean } = {}): Promise<number> {
+/** `lucid cockpit` - attach or spawn, then run the pane multiplexer until quit. Headless = the same cockpit,
+ *  control plane and all, with no terminal (an agent's or CI's cockpit); SIGTERM/SIGINT quit it cleanly. */
+export async function runCockpitCli(env: Readonly<Record<string, string | undefined>> = process.env, opts: { headless?: boolean } = {}): Promise<number> {
   const attached = await attachOrSpawnEngine(env);
   if (!attached) {
     process.stderr.write("[lucid cockpit] no engine: none running, and spawning one failed (port busy or missing deps). Try `bun desktop/dev.ts` to see why.\n");
@@ -2045,9 +2045,9 @@ export async function runHubCli(env: Readonly<Record<string, string | undefined>
   const spaces = loadSpaces(layoutFile, (d) => DECKS.some((x) => x.id === d)) ?? new Spaces();
   spaces.onChange = () => { try { saveSpaces(layoutFile, spaces); } catch { /* layout is convenience, never fatal */ } };
   const tui = opts.headless ? null : new TUI(new ProcessTerminal());
-  const ui: HubUi = tui ?? { requestRender() { /* no terminal */ }, terminal: { rows: 40 } };
-  const component = new HubComponent(ui, attached.engine, { spawned: attached.spawned, spaces });
-  const control = startHubControl({ dir, exec: (op) => component.exec(op) });
+  const ui: CockpitUi = tui ?? { requestRender() { /* no terminal */ }, terminal: { rows: 40 } };
+  const component = new CockpitComponent(ui, attached.engine, { spawned: attached.spawned, spaces });
+  const control = startCockpitControl({ dir, exec: (op) => component.exec(op) });
   const quit = () => component.quit();
   for (const sig of ["SIGTERM", "SIGINT", "SIGHUP"] as const) process.on(sig, quit);
   // mouseTracking: pi-tui turns SGR click reporting on while this fullscreen overlay holds the screen
@@ -2055,7 +2055,7 @@ export async function runHubCli(env: Readonly<Record<string, string | undefined>
   // gets its native selection back on quit.
   const overlay = tui?.showOverlay(component, { anchor: "top-left", width: "100%", maxHeight: "100%", margin: 0, fullscreen: true, mouseTracking: true });
   if (tui) { tui.setFocus(component); tui.start(); }
-  else process.stdout.write(JSON.stringify({ hub: "ready", pid: process.pid, port: control.discovery.port, engine: attached.engine.port }) + "\n");
+  else process.stdout.write(JSON.stringify({ cockpit: "ready", pid: process.pid, port: control.discovery.port, engine: attached.engine.port }) + "\n");
   try {
     await component.run();
   } finally {

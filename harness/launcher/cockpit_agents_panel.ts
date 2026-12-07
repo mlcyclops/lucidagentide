@@ -11,18 +11,18 @@
 // or the gate; it only decides which row sits higher in the rail.
 //
 // Pure row-building and line-painting functions live up top (unit-tested, no I/O); the priority
-// store (hub-agent-priorities.json beside hub-spaces.json, keyed by LANE NAME so a priority
-// survives a lane restart under a new id) and the stateful panel bound into hub_tui's
+// store (cockpit-agent-priorities.json beside cockpit-spaces.json, keyed by LANE NAME so a priority
+// survives a lane restart under a new id) and the stateful panel bound into cockpit_tui's
 // RailAgentsPanel seam live below. The panel NEVER answers approval prompts: attach and cancel ride
 // the existing audited routes only.
 
 import { truncateToWidth } from "@oh-my-pi/pi-tui-classic";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { HubOpError, leaves, type Space } from "./hub_spaces.ts";
-import { fmtElapsed } from "./hub_tui.ts";
+import { adoptLegacy, CockpitOpError, leaves, type Space } from "./cockpit_spaces.ts";
+import { fmtElapsed } from "./cockpit_tui.ts";
 
-/** The seam's row shape (hub_tui.RailAgentsPanel.rows()): what the rail is promised. */
+/** The seam's row shape (cockpit_tui.RailAgentsPanel.rows()): what the rail is promised. */
 export interface AgentsPanelRow {
   id: string;
   name: string;
@@ -33,7 +33,7 @@ export interface AgentsPanelRow {
   /** 1-9 user-set display order; 0 = unset. */
   priority: number;
   /** P-HERD.5 (ADR-0494; set only when a Herd server supplies attention): needs-you sorts first,
-   *  unseen second among equal priorities. Absent in the classic hub. */
+   *  unseen second among equal priorities. Absent in the classic cockpit. */
   attention?: LaneAttention;
 }
 
@@ -53,7 +53,7 @@ const rec = (v: unknown): Record<string, unknown> =>
 
 // ---- status: glyph, hue, sort rank ---------------------------------------------------------------
 
-/** How a status paints: the hub maps hues onto the styles.css palette. */
+/** How a status paints: the cockpit maps hues onto the styles.css palette. */
 export type GlyphHue = "attention" | "busy" | "ok" | "error" | "off" | "unknown";
 
 /** Glyph + hue per LaneStatus. "Blocked" = the engine's attention states (needs-approval,
@@ -132,7 +132,7 @@ export function buildAgentRows(
 
 // ---- line painting (pure) ------------------------------------------------------------------------
 
-/** Painters for an agent rail line. Identity = plain text (tests); the hub passes colors. */
+/** Painters for an agent rail line. Identity = plain text (tests); the cockpit passes colors. */
 export interface AgentPaint {
   glyph(s: string, row: AgentsPanelRow): string;
   name(s: string, row: AgentsPanelRow): string;
@@ -162,18 +162,18 @@ export function agentRailLine(row: AgentRow | (AgentsPanelRow & Partial<AgentRow
 }
 
 // ---- the priority store --------------------------------------------------------------------------
-// Its own file beside hub-spaces.json: the Spaces store (hub_spaces.ts) validates strictly and
-// serializes a FIXED shape, so a foreign key riding hub-spaces.json would be dropped on the next
+// Its own file beside cockpit-spaces.json: the Spaces store (cockpit_spaces.ts) validates strictly and
+// serializes a FIXED shape, so a foreign key riding cockpit-spaces.json would be dropped on the next
 // save. Keyed by lane NAME (operator direction): a priority survives the lane's id changing.
 
 export function agentPrioritiesPath(dir: string): string {
-  return join(dir, "hub-agent-priorities.json");
+  return adoptLegacy(join(dir, "cockpit-agent-priorities.json"));
 }
 
 /** 1-9 or a refusal that names the contract. Display order only - never scheduling. */
 export function normalizePriority(n: number): number {
   if (!Number.isInteger(n) || n < 1 || n > 9) {
-    throw new HubOpError("usage", "priority is an integer 1-9 (display order in Cockpit's agents panel, not scheduling)");
+    throw new CockpitOpError("usage", "priority is an integer 1-9 (display order in Cockpit's agents panel, not scheduling)");
   }
   return n;
 }
@@ -193,7 +193,7 @@ export function loadPriorities(path: string): Record<string, number> {
   return out;
 }
 
-/** tmp + rename, 0600, like hub-spaces.json: a crash mid-write leaves the previous store. */
+/** tmp + rename, 0600, like cockpit-spaces.json: a crash mid-write leaves the previous store. */
 export function savePriorities(path: string, priorities: Readonly<Record<string, number>>): void {
   mkdirSync(dirname(path), { recursive: true });
   const tmp = `${path}.tmp-${process.pid}`;
@@ -203,7 +203,7 @@ export function savePriorities(path: string, priorities: Readonly<Record<string,
 
 // ---- the panel -----------------------------------------------------------------------------------
 
-/** What the panel needs from the hub. attach/cancel are the EXISTING audited mechanisms (the
+/** What the panel needs from the cockpit. attach/cancel are the EXISTING audited mechanisms (the
  *  ADR-0420 live-agent-pane bind; /api/fleet/cancel); the panel itself never talks to the engine
  *  and never answers an approval prompt. */
 export interface AgentsPanelHost {
@@ -219,7 +219,7 @@ export interface AgentsPanelHost {
 
 /** The RailAgentsPanel seam, implemented. Click once = select; click the selected row (or Enter on
  *  it) = attach into the focused pane. Priorities round-trip the store on every set. */
-export class HubAgentsPanel {
+export class CockpitAgentsPanel {
   readonly #host: AgentsPanelHost;
   #priorities: Record<string, number>;
   /** The click-selected lane id (first click selects, the second attaches); null = none. */
@@ -263,7 +263,7 @@ export class HubAgentsPanel {
     if (row) this.setPriorityByName(row.name, n);
   }
 
-  /** The CLI verb lands here (agent priority <name|id> <1-9>). Throws HubOpError on a bad n. */
+  /** The CLI verb lands here (agent priority <name|id> <1-9>). Throws CockpitOpError on a bad n. */
   setPriorityByName(name: string, n: number): number {
     const v = normalizePriority(n);
     this.#priorities[name] = v;

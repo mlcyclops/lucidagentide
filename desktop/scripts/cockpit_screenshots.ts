@@ -1,17 +1,17 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-// docs/tui screenshot source: drives the REAL HubComponent against an in-process fixture engine
-// through every view, and writes each frame as a styled HTML page under /tmp/hub-shots. A headless
+// docs/tui screenshot source: drives the REAL CockpitComponent against an in-process fixture engine
+// through every view, and writes each frame as a styled HTML page under /tmp/cockpit-shots. A headless
 // browser then screenshots those pages into docs/tui/*.png (see the PR that introduced them).
 // Fixtures, not a live model: the frames must be reproducible byte-for-byte for future re-captures.
 //
-// Run with: bun run desktop/scripts/hub_screenshots.ts
+// Run with: bun run desktop/scripts/cockpit_screenshots.ts
 
 import { mkdirSync, writeFileSync } from "node:fs";
-import { HubComponent } from "../../harness/launcher/hub_tui.ts";
+import { CockpitComponent } from "../../harness/launcher/cockpit_tui.ts";
 
-const OUT = "/tmp/hub-shots";
+const OUT = "/tmp/cockpit-shots";
 const W = 120, ROWS = 34;
 
 // ---- fixture engine ----------------------------------------------------------------------------
@@ -138,17 +138,17 @@ function page(title: string, rows: readonly string[]): string {
 <pre id="term" style="margin:0;font:13px/1.35 'SF Mono','JetBrains Mono',Menlo,monospace;background:#0a0b0f;">${rows.map(ansiToHtml).join("\n")}</pre>`;
 }
 
-// ---- drive the hub through every view ----------------------------------------------------------
+// ---- drive the cockpit through every view ----------------------------------------------------------
 
 mkdirSync(OUT, { recursive: true });
 const ui = { requestRender() { /* frames are pulled explicitly */ }, terminal: { rows: ROWS } };
 const engine = { v: 1 as const, pid: 1, port: srv.port!, nonce: "shot-nonce", token: "shot-token", version: "2.5.3", flavor: "agent", startedAt: new Date().toISOString() };
-const hub = new HubComponent(ui, engine, { spawned: true });
-await hub.refresh();
+const cockpit = new CockpitComponent(ui, engine, { spawned: true });
+await cockpit.refresh();
 
 const sleep = (ms: number) => { const { promise, resolve } = Promise.withResolvers<void>(); setTimeout(resolve, ms); return promise; };
-const keys = (s: string[]) => { for (const k of s) hub.handleInput(k); };
-const shot = (name: string, title: string) => writeFileSync(`${OUT}/${name}.html`, page(title, hub.render(W)));
+const keys = (s: string[]) => { for (const k of s) cockpit.handleInput(k); };
+const shot = (name: string, title: string) => writeFileSync(`${OUT}/${name}.html`, page(title, cockpit.render(W)));
 
 shot("01-overview", "Overview");
 keys(["2"]); shot("02-security", "Security");
@@ -156,10 +156,10 @@ keys(["3"]); shot("03-fleet", "Fleet");
 keys(["|", "\t", "2"]); shot("04-split", "Split panes");   // fleet | security, right focused
 keys(["x"]);                                                // back to one pane (fleet remains)
 keys(["3", "\r"]);                                          // open lane-1 as the agent pane
-await hub.refresh(); await sleep(500);                      // the watch stream delivers thinking/tool/tokens
+await cockpit.refresh(); await sleep(500);                      // the watch stream delivers thinking/tool/tokens
 shot("05-agent-live", "Agent pane, streaming");
 keys(["3", "j", "j", "\r"]);                                // fleet again, select lane-3 (parked ask), open it
-await hub.refresh();
+await cockpit.refresh();
 shot("06-agent-ask", "Agent pane, parked approval");
 keys(["m"]);                                                // model picker over the agent pane
 shot("07-model-picker", "Model picker");
@@ -167,11 +167,11 @@ keys(["\u001b", "4"]); shot("08-sessions", "Sessions");
 keys(["5"]); shot("09-audit", "Audit");
 keys(["6"]); shot("10-usage", "Usage");
 keys(["7"]); shot("11-network", "Network");
-keys(["8"]); await hub.refresh(); shot("12-knowledge", "Knowledge graph");
+keys(["8"]); await cockpit.refresh(); shot("12-knowledge", "Knowledge graph");
 keys(["/"]); keys([..."prefix"]); shot("13-kg-filter", "Knowledge filter");
 keys(["\u001b"]);                                           // close the filter composer (filter cleared)
 keys(["\r"]); await sleep(300); shot("14-kg-reader", "Knowledge page reader");
 keys(["\u001b", "?"]); shot("15-help", "Help overlay");
 keys(["\u001b"]);
-hub.dispose(); srv.stop(true);
+cockpit.dispose(); srv.stop(true);
 console.log(`frames written to ${OUT}`);

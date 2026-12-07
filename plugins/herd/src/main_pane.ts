@@ -1,8 +1,8 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-// Herd (ADR-0541; P-HERD.6, ADR-0495): MAIN IS A PANE. The engine's own conversation (Main, the hub of
-// the GUI's hub-and-spoke) drawn in a hub pane beside its spokes, over the same routes the desktop
+// Herd (ADR-0541; P-HERD.6, ADR-0495): MAIN IS A PANE. The engine's own conversation (Main, the cockpit of
+// the GUI's hub-and-spoke) drawn in a cockpit pane beside its spokes, over the same routes the desktop
 // renderer uses:
 //
 //   GET  /api/session/busy          Main's session id and why a switch would stop work (P-SWITCH.1)
@@ -32,12 +32,12 @@
 
 import { matchesKey, truncateToWidth } from "@oh-my-pi/pi-tui-classic";
 import chalk from "@oh-my-pi/pi-utils/chalk";
-import { HubOpError } from "../../../harness/launcher/hub_spaces.ts";
-import type { HubOp } from "../../../harness/launcher/hub_tmux_verbs.ts";
-import { fitBlock, HERD_ASK_IN_IDE, HUB_COLORS, pickerMatches, wrapText, type HubHostDeck, type ModelOption } from "../../../harness/launcher/hub_tui.ts";
+import { CockpitOpError } from "../../../harness/launcher/cockpit_spaces.ts";
+import type { CockpitOp } from "../../../harness/launcher/cockpit_tmux_verbs.ts";
+import { fitBlock, HERD_ASK_IN_IDE, COCKPIT_COLORS, pickerMatches, wrapText, type CockpitHostDeck, type ModelOption } from "../../../harness/launcher/cockpit_tui.ts";
 import { spokeBody } from "./spoke_pane.ts";
 
-const { ACCENT, ACCENT_2, AMBER, CYAN, LINE, TXT, TXT_3 } = HUB_COLORS;
+const { ACCENT, ACCENT_2, AMBER, CYAN, LINE, TXT, TXT_3 } = COCKPIT_COLORS;
 
 const rec = (v: unknown): Record<string, unknown> => (typeof v === "object" && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
 const str = (v: unknown): string => (typeof v === "string" ? v : typeof v === "number" ? String(v) : "");
@@ -176,7 +176,7 @@ const HELP: readonly [string, string][] = [
   ["  ⏎ on Sessions", "l resume as a lane · m open as Main"],
 ];
 
-export class MainPane implements HubHostDeck {
+export class MainPane implements CockpitHostDeck {
   readonly help = HELP;
   readonly #engine: MainEngine;
   readonly #changed: () => void;
@@ -230,7 +230,7 @@ export class MainPane implements HubHostDeck {
     if (this.#running) this.#cancelTimer = this.#schedule(() => void this.#tick(), MAIN_POLL_MS);
   }
 
-  /** The hub's lane snapshot: Main's spokes, counted the way the GUI sidebar counts them. */
+  /** The cockpit's lane snapshot: Main's spokes, counted the way the GUI sidebar counts them. */
   setLanes(lanes: readonly unknown[]): void {
     if (lanes.length !== this.#spokes) { this.#spokes = lanes.length; this.#changed(); }
   }
@@ -275,7 +275,7 @@ export class MainPane implements HubHostDeck {
     });
     if (!res.ok || !res.body) {
       const body = rec(await res.json().catch(() => null));
-      throw new HubOpError(res.status === 409 ? "busy" : "engine", `${path} -> ${res.status}${typeof body.error === "string" ? `: ${body.error}` : ""}`);
+      throw new CockpitOpError(res.status === 409 ? "busy" : "engine", `${path} -> ${res.status}${typeof body.error === "string" ? `: ${body.error}` : ""}`);
     }
     const reader = res.body.getReader();
     const dec = new TextDecoder();
@@ -419,10 +419,10 @@ export class MainPane implements HubHostDeck {
       got.first = e;
       return true;
     }).catch((e: unknown) => {
-      if (e instanceof HubOpError) throw e;
-      throw new HubOpError("engine", `/api/chat: ${e instanceof Error ? e.message : String(e)}`);
+      if (e instanceof CockpitOpError) throw e;
+      throw new CockpitOpError("engine", `/api/chat: ${e instanceof Error ? e.message : String(e)}`);
     });
-    if (!got.first) throw new HubOpError("engine", "the engine closed the prompt stream without an answer");
+    if (!got.first) throw new CockpitOpError("engine", "the engine closed the prompt stream without an answer");
     return got.first;
   }
 
@@ -434,7 +434,7 @@ export class MainPane implements HubHostDeck {
     const [, sub, ...rest] = argv;
     const wait = rest.includes("--wait");
     const text = rest.filter((a) => a !== "--wait").join(" ").trim();
-    if (sub !== "prompt" || !text) throw new HubOpError("usage", "main prompt <text> [--wait]");
+    if (sub !== "prompt" || !text) throw new CockpitOpError("usage", "main prompt <text> [--wait]");
     // Not yet observing a running turn (it began since the last poll): observe it now, so an ask it
     // has parked is known before the prompt goes anywhere.
     if (this.#observing === null && !this.#sending) {
@@ -442,10 +442,10 @@ export class MainPane implements HubHostDeck {
       if (s.running === true && str(s.turnId)) await this.#observe(str(s.turnId));
     }
     const ask = this.ask();
-    if (ask) throw new HubOpError("agent_blocked", `Main is waiting on the human (${ask.kind}); a person answers it in the IDE`);
+    if (ask) throw new CockpitOpError("agent_blocked", `Main is waiting on the human (${ask.kind}); a person answers it in the IDE`);
     if (!wait) {
       const first = await this.#first(text);
-      if (first.type === "error") throw new HubOpError("refused", str(first.message) || "the engine refused the prompt");
+      if (first.type === "error") throw new CockpitOpError("refused", str(first.message) || "the engine refused the prompt");
       void this.refresh(); // the pane observes the turn from here
       return { main: true, accepted: true, event: str(first.type) };
     }
@@ -461,18 +461,18 @@ export class MainPane implements HubHostDeck {
     }).catch((e: unknown) => {
       // Past the window the turn runs on and the pane keeps showing it; anything else is a failure.
       if (e instanceof DOMException && e.name === "TimeoutError") return;
-      if (e instanceof HubOpError) throw e;
-      throw new HubOpError("engine", `/api/chat: ${e instanceof Error ? e.message : String(e)}`);
+      if (e instanceof CockpitOpError) throw e;
+      throw new CockpitOpError("engine", `/api/chat: ${e instanceof Error ? e.message : String(e)}`);
     });
-    if (got.error !== undefined) throw new HubOpError("refused", got.error);
-    if (got.blocked !== undefined) throw new HubOpError("agent_blocked", `Main's turn is waiting on the human (${got.blocked}); a person answers it in the IDE`);
+    if (got.error !== undefined) throw new CockpitOpError("refused", got.error);
+    if (got.blocked !== undefined) throw new CockpitOpError("agent_blocked", `Main's turn is waiting on the human (${got.blocked}); a person answers it in the IDE`);
     if (got.done === undefined) return { main: true, accepted: true, done: false, note: "still running; the Main pane shows it" };
     return { main: true, accepted: true, done: true, text: got.done };
   }
 
   /** `session list | session open <id> [--as main|lane]`. As a lane is the classic resume (`local`
    *  runs `agent spawn --session`); as Main is /api/session/load, refused `busy` while Main works. */
-  async sessionCommand(argv: readonly string[], local: (op: HubOp) => Promise<unknown>): Promise<unknown> {
+  async sessionCommand(argv: readonly string[], local: (op: CockpitOp) => Promise<unknown>): Promise<unknown> {
     const [, sub, ...rest] = argv;
     if (sub === "list" && rest.length === 0) {
       const list = rec(await this.#get("/api/sessions"));
@@ -480,20 +480,20 @@ export class MainPane implements HubHostDeck {
     }
     if (sub === "open") {
       const [id, flag, as, ...extra] = rest;
-      if (!id || extra.length || (flag !== undefined && (flag !== "--as" || (as !== "main" && as !== "lane")))) throw new HubOpError("usage", "session open <id> [--as main|lane]");
+      if (!id || extra.length || (flag !== undefined && (flag !== "--as" || (as !== "main" && as !== "lane")))) throw new CockpitOpError("usage", "session open <id> [--as main|lane]");
       if (as === "main") return this.openAsMain(id);
       return local({ op: "agent.spawn", session: id });
     }
-    throw new HubOpError("usage", "session list | session open <id> [--as main|lane]");
+    throw new CockpitOpError("usage", "session list | session open <id> [--as main|lane]");
   }
 
   /** Load session `id` into Main: never stops the running work (P-SWITCH.1). The GUI's refusals
    *  surface with their codes: `busy` (Main works) and `held` (a spoke runs that session). */
   async openAsMain(id: string): Promise<unknown> {
     const { status, body } = await this.#post("/api/session/load", { id });
-    if (status === 409 && typeof body.busy === "string") throw new HubOpError("busy", `Main is busy (${body.busy}); opening a session here never stops it`);
-    if (status === 409 && body.heldBy) throw new HubOpError("held", str(body.error) || "a spoke runs that session");
-    if (status >= 400 || body.ok === false) throw new HubOpError("engine", `/api/session/load -> ${status}${typeof body.error === "string" ? `: ${body.error}` : ""}`);
+    if (status === 409 && typeof body.busy === "string") throw new CockpitOpError("busy", `Main is busy (${body.busy}); opening a session here never stops it`);
+    if (status === 409 && body.heldBy) throw new CockpitOpError("held", str(body.error) || "a spoke runs that session");
+    if (status >= 400 || body.ok === false) throw new CockpitOpError("engine", `/api/session/load -> ${status}${typeof body.error === "string" ? `: ${body.error}` : ""}`);
     await this.refresh();
     return { main: true, session: this.#sessionId };
   }
@@ -544,7 +544,7 @@ export class MainPane implements HubHostDeck {
     this.#changed();
   }
 
-  // -- HubHostDeck --------------------------------------------------------------------------------
+  // -- CockpitHostDeck --------------------------------------------------------------------------------
 
   modal(): boolean {
     return this.#composer !== null || this.#picker !== null || this.#choice !== null;
@@ -574,7 +574,7 @@ export class MainPane implements HubHostDeck {
         this.#notice = `opening "${c.title || c.id}" as Main…`;
         void this.openAsMain(c.id).then(
           () => { this.#notice = `Main → ${c.title || c.id}`; this.#changed(); },
-          (e: unknown) => { this.#notice = e instanceof HubOpError ? `${e.code}: ${e.message}` : `open failed: ${e instanceof Error ? e.message : String(e)}`; this.#changed(); },
+          (e: unknown) => { this.#notice = e instanceof CockpitOpError ? `${e.code}: ${e.message}` : `open failed: ${e instanceof Error ? e.message : String(e)}`; this.#changed(); },
         );
       }
       return true;
@@ -594,7 +594,7 @@ export class MainPane implements HubHostDeck {
       if (matchesKey(data, "escape")) { this.#composer = null; return true; }
       if (matchesKey(data, "backspace")) { this.#composer = this.#composer.slice(0, -1); return true; }
       // A pasted chunk with a newline submits what came before it (terminal paste semantics); an empty
-      // enter keeps the composer open so the next keys never fall onto the hub keymap.
+      // enter keeps the composer open so the next keys never fall onto the cockpit keymap.
       for (const ch of data) {
         if (ch === "\r" || ch === "\n") {
           const text = this.#composer.trim();
@@ -607,7 +607,7 @@ export class MainPane implements HubHostDeck {
       }
       return true;
     }
-    // The pane is focused and nothing is open: its own keys first, the rest go to the hub.
+    // The pane is focused and nothing is open: its own keys first, the rest go to the cockpit.
     this.#notice = "";
     if (enter) {
       // A parked ask owns the pane: a person answers it in the IDE (an Enter must never become a

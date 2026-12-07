@@ -8,9 +8,9 @@
 // space's tabs as "space › tab", agents with the LaneStatus verbatim in the hint, then the decks.
 
 import { describe, expect, test } from "bun:test";
-import { buildPaletteItems, compareScore, filterPalette, fuzzyScore } from "./hub_palette.ts";
-import { Spaces } from "./hub_spaces.ts";
-import { DECKS } from "./hub_tui.ts";
+import { buildPaletteItems, compareScore, filterPalette, fuzzyScore } from "./cockpit_palette.ts";
+import { Spaces } from "./cockpit_spaces.ts";
+import { DECKS } from "./cockpit_tui.ts";
 
 describe("fuzzyScore", () => {
   test("a query that is not a subsequence is null, never a low score", () => {
@@ -42,7 +42,7 @@ describe("fuzzyScore", () => {
 
   test("ordering: longer consecutive run beats more boundary hits", () => {
     const run2 = fuzzyScore("ht", "light")!; // h,t adjacent: run 2, no boundaries
-    const bounds2 = fuzzyScore("ht", "hub tab")!; // h@0, t after space: run 1, bounds 2
+    const bounds2 = fuzzyScore("ht", "hot tab")!; // h@0, t after space: run 1, bounds 2
     expect(run2.run).toBe(2);
     expect(bounds2.bounds).toBe(2);
     expect(compareScore(run2, bounds2)).toBeLessThan(0);

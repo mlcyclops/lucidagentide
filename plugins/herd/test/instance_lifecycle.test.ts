@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 // Herd (ADR-0563): one server per instance name, and no instance outlives the add-on. A held lock
-// refuses a second server hub_running before anything else runs; a lock whose pid is dead is
+// refuses a second server cockpit_running before anything else runs; a lock whose pid is dead is
 // reclaimed; the runtime host's stop stops every verified instance through the same path as `lucid
 // herd server stop` and names one that will not stop.
 
@@ -10,13 +10,13 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { startHubControl, type HubControl } from "../../../harness/launcher/hub_control.ts";
-import { runHubServer } from "../src/hub_server.ts";
+import { startCockpitControl, type CockpitControl } from "../../../harness/launcher/cockpit_control.ts";
+import { runCockpitServer } from "../src/cockpit_server.ts";
 import { acquireInstanceLock, connectInstance, instancePaths } from "../src/instance.ts";
 import { stopHerdInstances } from "../src/runtime_host.ts";
 
 let data: string;
-const controls: HubControl[] = [];
+const controls: CockpitControl[] = [];
 
 beforeEach(() => { data = mkdtempSync(join(tmpdir(), "herd-life-")); });
 afterEach(() => {
@@ -25,8 +25,8 @@ afterEach(() => {
 });
 
 /** A verified instance on loopback. `stops`: whether `server stop` really ends it. */
-function fakeInstance(name: string, stops: boolean, seen: string[][]): HubControl {
-  const ctl: HubControl = startHubControl({
+function fakeInstance(name: string, stops: boolean, seen: string[][]): CockpitControl {
+  const ctl: CockpitControl = startCockpitControl({
     dir: instancePaths(data, name).run,
     exec: async () => null,
     commands: (argv) => {
@@ -45,7 +45,7 @@ function fakeInstance(name: string, stops: boolean, seen: string[][]): HubContro
 const lockPath = (name: string) => join(instancePaths(data, name).run, "server.lock");
 
 describe("one server per name", () => {
-  test("a second server for the same name refuses hub_running while the first holds the lock", async () => {
+  test("a second server for the same name refuses cockpit_running while the first holds the lock", async () => {
     const first = acquireInstanceLock(data, "work");
     if ("heldBy" in first) throw new Error("the first lock was refused");
     expect(readFileSync(lockPath("work"), "utf8").trim()).toBe(String(process.pid));
@@ -55,10 +55,10 @@ describe("one server per name", () => {
     const write = process.stderr.write;
     process.stderr.write = ((chunk: string) => { errors.push(String(chunk)); return true; }) as typeof process.stderr.write;
     let code: number;
-    try { code = await runHubServer({ LUCID_PLUGIN_DATA: data }, { name: "work" }); }
+    try { code = await runCockpitServer({ LUCID_PLUGIN_DATA: data }, { name: "work" }); }
     finally { process.stderr.write = write; }
     expect(code).toBe(1);
-    expect(JSON.parse(errors.join("").trim()).error).toBe("hub_running");
+    expect(JSON.parse(errors.join("").trim()).error).toBe("cockpit_running");
     // The refused launch never touched the holder's lock.
     expect(readFileSync(lockPath("work"), "utf8").trim()).toBe(String(process.pid));
 

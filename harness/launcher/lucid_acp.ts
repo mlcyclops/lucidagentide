@@ -551,8 +551,8 @@ export async function main(argv: string[], env: Env = process.env, deps?: { tui?
   if (sub === "cockpit") {
     // P-TUI.1/P-TUI.3: bare `lucid cockpit` is the pane-multiplexer TUI; with args it is its control
     // CLI (ADR-0436). Lazy import: pi-tui and the discovery client stay out of every other subcommand.
-    const { runHub } = await import("./hub_cli.ts");
-    return runHub(rest, env, repoRoot());
+    const { runCockpit } = await import("./cockpit_cli.ts");
+    return runCockpit(rest, env, repoRoot());
   }
   if (sub === "hub") {
     // ADR-0750: the old name is retired, not aliased (Lucid Hub is a separate product). Refuse with the
@@ -562,7 +562,7 @@ export async function main(argv: string[], env: Env = process.env, deps?: { tui?
   }
   if (sub === "herd") {
     // ADR-0541: Herd is an optional add-on; core only launches its INSTALLED client, or says how to
-    // install it. Lazy for the hub's reason: nothing Herd-related loads for any other subcommand.
+    // install it. Lazy for Cockpit's reason: nothing Herd-related loads for any other subcommand.
     const { runHerd } = await import("./herd_cli.ts");
     return runHerd(rest, env, repoRoot());
   }

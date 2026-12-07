@@ -1,6 +1,6 @@
 # LUCID in the terminal: Cockpit (`lucid cockpit`)
 
-Cockpit is the terminal view over the engine (ADR-0750). Its old name and command are gone, because Lucid Hub is a separate LUCID product. Internal protocol names keep their old spelling: the `no_hub` error code, the `x-lucid-hub-token` header and on-disk files such as `hub-spaces.json`.
+Cockpit is the terminal view over the engine (ADR-0750). The old name is gone from everything terminal-side (commands, error codes such as `no_cockpit`, the `x-lucid-cockpit-token` header, files such as `cockpit-spaces.json`), because Lucid Hub is a separate LUCID product. Layout, priority, key and saved-layout files written by older builds are moved to their new names on first use.
 
 Design document. Nothing here is built yet; each increment below ships with its own
 ADR and demo per AGENTS.md. This is the map.
@@ -84,9 +84,9 @@ bundle path and no `bun` invocation.
 - **Palette (P-TUI.6, ADR-0435).** `Ctrl+K` (or `:palette`) opens a centered fuzzy finder over
   ONE fused list: spaces (switch), tabs shown as `space › tab` (focus), agents (Enter attaches
   the lane into the focused pane), and decks (rebind the focused pane). The scorer is a pure
-  subsequence matcher (hub_palette.ts): rank by consecutive-run length, then word-boundary hits,
+  subsequence matcher (cockpit_palette.ts): rank by consecutive-run length, then word-boundary hits,
   then the shorter target; case-insensitive. Arrows or `ctrl+n`/`ctrl+p` move, Enter acts, Esc
-  closes, and the palette only opens from hub-owned focus (the same guard as the `:` prompt), so
+  closes, and the palette only opens from cockpit-owned focus (the same guard as the `:` prompt), so
   a composer never loses keystrokes to it. The GUI's omp slash commands and Cockpit actions ("spawn
   lane", "start goal run", "export brief as POA&M") are a later increment of this same surface.
 - **Approvals interrupt everywhere.** A gate block, a chat permission request, or a
@@ -108,7 +108,7 @@ bundle path and no `bun` invocation.
   `lucid cockpit new-session -s work` (a space), `lucid cockpit agent prompt <lane> <text>`, and the
   rest of the grouped (`status`, `space`, `tab`, `pane`, `agent`) and tmux vocabularies.
   Output is JSON; errors are JSON on stderr with exit 1,
-  and `{"error":"no_hub"}` when nothing is running. Cockpit publishes `hub-discovery-<pid>.json`
+  and `{"error":"no_cockpit"}` when nothing is running. Cockpit publishes `cockpit-discovery-<pid>.json`
   (0600) and a client must win the same nonce handshake as P-TUI.0 before it sends the token.
   `lucid cockpit --headless` runs Cockpit with no terminal for agents and CI. Agent commands call
   a fixed set of engine fleet routes; nothing on the control plane approves, dismisses,
@@ -121,12 +121,12 @@ bundle path and no `bun` invocation.
   working green, error red), name, model short-name, the `space:tab` hosting its live pane,
   elapsed, and a `p<n>` badge - sorted by priority (highest first), then status (a lane
   waiting on a human outranks its equals), then name. Priority is a user-set 1-9 per lane
-  NAME, saved in `hub-agent-priorities.json`: select a row and press a digit, or
+  NAME, saved in `cockpit-agent-priorities.json`: select a row and press a digit, or
   `lucid cockpit agent priority <name|id> <1-9>`. It is DISPLAY ORDER only, never scheduling -
   the engine and the lanes never see it. Click a row once to select it, click again (or `⏎`)
   to attach that agent into the focused pane; `c` cancels its running turn via the existing
   route. Approval prompts are never answered from the panel. `b` opens or closes the
-  rail (closed, the deck list is back; the choice is saved in `hub-spaces.json`). Clicks work:
+  rail (closed, the deck list is back; the choice is saved in `cockpit-spaces.json`). Clicks work:
   a space or tab row focuses it, a pane focuses the pane. `B` puts the keyboard on the rail
   (`j`/`k`, `⏎` focus, `r` rename inline, `n` new tab, or a new space on the SPACES header,
   `esc` back to the panes).
@@ -170,10 +170,10 @@ installs it for you). Without it, `lucid herd` prints how to install it and exit
 - **Named instances.** `--name <n>` picks an instance (default `main`); each has its own
   server, layout, agent priorities and discovery file.
 - **Files.** Everything Herd writes lives in the add-on's data folder
-  (`<data root>/plugin-data/herd/`): `hub-<name>-spaces.json` with a `.bak` and the last
-  ten writes under `hub-snapshots/<name>/` (a truncated or corrupt layout restores from the
-  newest snapshot that parses, and the status line says so), `hub-<name>-agent-priorities.json`,
-  and `run/<name>/hub-discovery-<pid>.json` (0600). The classic `hub-spaces.json` is only
+  (`<data root>/plugin-data/herd/`): `cockpit-<name>-spaces.json` with a `.bak` and the last
+  ten writes under `cockpit-snapshots/<name>/` (a truncated or corrupt layout restores from the
+  newest snapshot that parses, and the status line says so), `cockpit-<name>-agent-priorities.json`,
+  and `run/<name>/cockpit-discovery-<pid>.json` (0600). The classic `cockpit-spaces.json` is only
   read, once, to seed `main` the first time it starts; it is never moved or written.
 - **In the IDE.** The Herd card's Open starts the add-on through the plugin runtime (instance
   `main`, health at `/healthz`) and shows the `lucid herd` command to run in a terminal.
@@ -191,7 +191,7 @@ installs it for you). Without it, `lucid herd` prints how to install it and exit
 
 ### Layouts and keys (P-HERD.2 and P-HERD.3, ADR-0491 and ADR-0492)
 
-- **Layouts are files.** `hub-layouts/<name>.json` in the add-on's data folder:
+- **Layouts are files.** `cockpit-layouts/<name>.json` in the add-on's data folder:
   `{ v: 1, name, tree, rail? }`, where `tree` is a split tree of `{ dir: "h"|"v", ratio, a, b }`
   and panes `{ deck }` or `{ deck: "agent", slot }`. A slot is `{ by: "priority", index }` (that
   place in the rail's agents list) or `{ by: "name", pattern }` (a `*`/`?` glob on the lane
@@ -199,7 +199,7 @@ installs it for you). Without it, `lucid herd` prints how to install it and exit
   lane appears. A layout never carries a lane id, a cwd, a model or a prompt: such a file is
   refused, as is one over 32 panes or 64 KiB. Names are 1-40 of `a-z 0-9 - _`.
 - **Presets.** `solo`, `columns-3`, `columns-4`, `review`, `orbit` and `command` (Main beside
-  two agents) are read-only and copied under `hub-layouts/builtin/`. A new instance opens on
+  two agents) are read-only and copied under `cockpit-layouts/builtin/`. A new instance opens on
   `solo`.
 - **Verbs.** `lucid herd layout list | show <name> | save <name> [-t <tab>] | apply <name>
   [-t <tab>] | delete <name> | tree [-t <tab>] | export <name> <path> | import <path> [--as
@@ -215,7 +215,7 @@ installs it for you). Without it, `lucid herd` prints how to install it and exit
   the tab, `N`/`W`/`D` new, rename and close space, `w` the spaces panel, `g` the palette, `b`
   the rail, `space` the next layout, `a` the next lane waiting on you, `q` detach, `?` the live
   bindings. Bare keys without the prefix work as in the classic Cockpit.
-- **`hub-keys.json`** in the data folder: `{ v: 1, prefix, bindings: { <action>: [<key>, ...] },
+- **`cockpit-keys.json`** in the data folder: `{ v: 1, prefix, bindings: { <action>: [<key>, ...] },
   direct: { <action>: [...] }, mouse, notify }`. `direct` keys act without the prefix and need
   `ctrl` or `alt`. Unknown actions and unreadable keys are skipped and named in the status line
   and in `ctrl+b ?`, which shows the table as the file has it now. `lucid herd --default-keys`

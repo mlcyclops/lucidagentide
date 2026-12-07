@@ -17,7 +17,7 @@
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { findEngine } from "../../harness/launcher/hub_tui.ts";
+import { findEngine } from "../../harness/launcher/cockpit_tui.ts";
 import { holderBinary, type HeldLaneRecord } from "../lane_holder.ts";
 import { buildFakeOmp, isolatedHome } from "./demo_fake_omp.ts";
 

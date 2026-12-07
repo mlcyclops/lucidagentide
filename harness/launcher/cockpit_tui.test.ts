@@ -1,15 +1,15 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-// P-TUI.1 (part): the hub's pure keystones. fitBlock must hold exact geometry (one sheared row breaks
+// P-TUI.1 (part): the cockpit's pure keystones. fitBlock must hold exact geometry (one sheared row breaks
 // every pane to its right), and deck rows must survive hostile engine strings. The pane tree's own
-// keystones (no lost or duplicated leaf, stable ids) live in hub_spaces.test.ts (P-TUI.3).
+// keystones (no lost or duplicated leaf, stable ids) live in cockpit_spaces.test.ts (P-TUI.3).
 
 import { describe, expect, test } from "bun:test";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { agentTableLines, clickTarget, deckLines, deckStrip, deckStripEntries, fmtElapsed, HubComponent, kgPages, modelCatalog, fitBlock, paneRects, railLine, railRows, spaceTableLines, type HubData, type HubGeometry, type HubHostLanes, type HubSpace } from "./hub_tui.ts";
-import { Spaces } from "./hub_spaces.ts";
+import { agentTableLines, clickTarget, deckLines, deckStrip, deckStripEntries, fmtElapsed, CockpitComponent, kgPages, modelCatalog, fitBlock, paneRects, railLine, railRows, spaceTableLines, type CockpitData, type CockpitGeometry, type CockpitHostLanes, type CockpitSpace } from "./cockpit_tui.ts";
+import { Spaces } from "./cockpit_spaces.ts";
 
 describe("fitBlock", () => {
   test("pads and clips to exact geometry, including overlong and missing rows", () => {
@@ -23,7 +23,7 @@ describe("fitBlock", () => {
 
 describe("deck rows", () => {
   const WL_HOST = "glm-box.tailnet-test.ts.net";
-  const data: HubData = {
+  const data: CockpitData = {
     build: { productName: "LucidAgentIDE", version: "9.9", flavor: "agent", port: 5319 },
     security: { live: { quarantined: [{ id: "b1", tool: "write", severity: "high", findings: "zero-width×2", at: "2026-09-28T10:00:00Z" }], dismissed: [] } },
     fleet: { lanes: [{ name: "lane-1", status: "running", turns: 2, model: "haiku" }] },
@@ -61,7 +61,7 @@ describe("deck rows", () => {
   });
 
   test("an off-shape engine answer degrades to '?' rows, never a crash", () => {
-    const weird = { ...data, fleet: { lanes: [{}] }, build: {} } as HubData;
+    const weird = { ...data, fleet: { lanes: [{}] }, build: {} } as CockpitData;
     expect(deckLines("overview", weird, 40, -1)[1]).toContain("?");
     expect(deckLines("fleet", weird, 40, -1)).toHaveLength(1);
     expect(deckLines("overview", null, 40, -1)).toEqual(["loading from the engine…"]);
@@ -93,7 +93,7 @@ describe("knowledge deck", () => {
       pages: [{ page_id: "p1", title: "Fail-closed gate", slug: "gate", degree: 1, trust_label: "trusted" }, { page_id: "p2", title: "Prompt prefix", slug: "prefix", degree: 1, trust_label: "untrusted" }],
       links: [{ from_page_id: "p1", to_page_id: "p2", relation: "links" }],
     },
-  } as unknown as HubData; // fixture: only the kg slices matter here
+  } as unknown as CockpitData; // fixture: only the kg slices matter here
 
   test("lists KGs with the active marker, pages with outgoing links, and filters live", () => {
     const rows = deckLines("kg", kgData, 100, 0);
@@ -144,7 +144,7 @@ describe("agents deck (P-TUI.4)", () => {
   });
 
   test("a hostile lane name (newline, tab) still renders as ONE physical row via deckLines", () => {
-    const data = { fleet: { lanes: [lane({ name: "evil\nname\ttab" })] }, build: {}, security: {}, sessions: [], audit: {}, usage: {}, whitelist: [], posture: {}, config: [], kg: {}, kgGraph: null } as unknown as HubData;
+    const data = { fleet: { lanes: [lane({ name: "evil\nname\ttab" })] }, build: {}, security: {}, sessions: [], audit: {}, usage: {}, whitelist: [], posture: {}, config: [], kg: {}, kgGraph: null } as unknown as CockpitData;
     const rows = deckLines("agents", data, 60, 0);
     expect(rows.every((l) => !l.includes("\n") && !l.includes("\t"))).toBe(true);
   });
@@ -175,7 +175,7 @@ describe("fmtElapsed (P-TUI.4)", () => {
 });
 
 describe("spaces deck (P-TUI.4)", () => {
-  const spaces: HubSpace[] = [
+  const spaces: CockpitSpace[] = [
     { id: "sp1", name: "main", panes: 3, focused: true },
     { id: "sp2", name: "review", panes: 1, focused: false },
   ];
@@ -191,7 +191,7 @@ describe("spaces deck (P-TUI.4)", () => {
 
   test("no spaces teaches the create key; a hostile name stays one row via deckLines", () => {
     expect(spaceTableLines([], 0).join("\n")).toContain("n creates one");
-    const data = { fleet: { lanes: [] }, build: {}, security: {}, sessions: [], audit: {}, usage: {}, whitelist: [], posture: {}, config: [], kg: {}, kgGraph: null } as unknown as HubData;
+    const data = { fleet: { lanes: [] }, build: {}, security: {}, sessions: [], audit: {}, usage: {}, whitelist: [], posture: {}, config: [], kg: {}, kgGraph: null } as unknown as CockpitData;
     const rows = deckLines("spaces", data, 60, 0, "", [{ id: "s", name: "two\nline", panes: 2, focused: false }]);
     expect(rows.every((l) => !l.includes("\n"))).toBe(true);
     expect(rows.some((l) => l.includes("two line"))).toBe(true);
@@ -252,7 +252,7 @@ describe("rail (P-TUI.5)", () => {
   test("click routing: rail rows act on their space/tab, the rest falls through to the pane below", () => {
     const h = model();
     const rail = railRows(h);
-    const g: HubGeometry = { left: 28, rail, top: 1, height: 38, panes: paneRects(h.tab.tree, 112, 38) };
+    const g: CockpitGeometry = { left: 28, rail, top: 1, height: 38, panes: paneRects(h.tab.tree, 112, 38) };
     expect(clickTarget(g, 5, 1 + 2)).toEqual({ kind: "space", id: "s1", row: 2 });
     expect(clickTarget(g, 20, 1 + 3)).toEqual({ kind: "tab", id: "s1:t1", row: 3 });
     expect(clickTarget(g, 0, 1 + 6)).toEqual({ kind: "tab", id: "s2:t1", row: 6 });
@@ -265,7 +265,7 @@ describe("rail (P-TUI.5)", () => {
     expect(clickTarget(g, 50, 0)).toBeNull(); // the top bar
     expect(clickTarget(g, 50, 39)).toBeNull(); // the status bar
     // Rail closed: the deck list column takes no clicks; panes still do.
-    const closed: HubGeometry = { ...g, left: 20, rail: null };
+    const closed: CockpitGeometry = { ...g, left: 20, rail: null };
     expect(clickTarget(closed, 5, 3)).toBeNull();
     expect(clickTarget(closed, 20, 3)).toEqual({ kind: "pane", index: 0 });
   });
@@ -285,7 +285,7 @@ describe("rail (P-TUI.5)", () => {
     expect(lines.at(-2)).toContain("4m p5 ");
     expect(lines.at(-1)).toContain("◉ b"); // blocked-on-a-human glyph, no badge when unset
     expect(lines.at(-1)).not.toContain("p0");
-    const g: HubGeometry = { left: 28, rail: rows, top: 1, height: 38, panes: paneRects(model().tab.tree, 112, 38) };
+    const g: CockpitGeometry = { left: 28, rail: rows, top: 1, height: 38, panes: paneRects(model().tab.tree, 112, 38) };
     expect(clickTarget(g, 5, 1 + 9)).toEqual({ kind: "agent", id: "lane-a", row: 9 });
     expect(clickTarget(g, 5, 1 + 10)).toEqual({ kind: "agent", id: "lane-b", row: 10 });
   });
@@ -296,7 +296,7 @@ describe("rail (P-TUI.5)", () => {
 // glyphs, then counts - the digits that rebind panes are the last thing standing (invariant 11:
 // cells drop whole, nothing shears or wraps).
 describe("deck strip (P-TUI.6)", () => {
-  const data: HubData = {
+  const data: CockpitData = {
     build: {}, audit: {}, usage: {}, whitelist: [], posture: {}, config: [], kg: {}, kgGraph: null,
     security: { live: { quarantined: [{ id: "b1" }, { id: "b2" }] } },
     fleet: { lanes: [{ name: "a" }, { name: "b" }, { name: "c" }] },
@@ -354,7 +354,7 @@ describe("deck strip (P-TUI.6)", () => {
   test("a click on a strip cell is that deck; the separator and the status row are nothing", () => {
     const entries = deckStripEntries(data, 4);
     const { cells } = deckStrip(entries, 200);
-    const g: HubGeometry = { left: 0, rail: null, top: 1, height: 37, panes: [], strip: { row: 38, cells } };
+    const g: CockpitGeometry = { left: 0, rail: null, top: 1, height: 37, panes: [], strip: { row: 38, cells } };
     expect(clickTarget(g, cells[1]!.x, 38)).toEqual({ kind: "deck", id: "security" });
     expect(clickTarget(g, cells[1]!.x + cells[1]!.w - 1, 38)).toEqual({ kind: "deck", id: "security" });
     expect(clickTarget(g, cells[1]!.x + cells[1]!.w, 38)).toBeNull(); // the gap between cells
@@ -366,18 +366,18 @@ describe("deck strip (P-TUI.6)", () => {
 // Nothing here reaches an engine: no key below refreshes, spawns or sends.
 describe("host lanes (ADR-0559)", () => {
   const engine = { v: 1 as const, pid: 1, port: 1, nonce: "n", token: "t", version: "9.9", flavor: "agent", startedAt: "2026-11-11T00:00:00.000Z" };
-  const make = (hostLanes?: HubHostLanes) => {
+  const make = (hostLanes?: CockpitHostLanes) => {
     const spaces = new Spaces();
     spaces.split(undefined, "right");
     spaces.rebind(undefined, "agent", { id: "lane_1", name: "scout" });
     const ui = { requestRender() { /* headless */ }, terminal: { rows: 30 } };
-    const hub = new HubComponent(ui, engine, { spaces, prioritiesPath: join(tmpdir(), "hub-host-lanes-none.json"), ...(hostLanes ? { hostLanes } : {}) });
-    return { spaces, hub, frame: () => hub.render(120).join("\n") };
+    const cockpit = new CockpitComponent(ui, engine, { spaces, prioritiesPath: join(tmpdir(), "cockpit-host-lanes-none.json"), ...(hostLanes ? { hostLanes } : {}) });
+    return { spaces, cockpit, frame: () => cockpit.render(120).join("\n") };
   };
 
-  test("with no hostLanes, or one that owns no lane on screen, the pane tree, keys and frames are the classic hub's", () => {
+  test("with no hostLanes, or one that owns no lane on screen, the pane tree, keys and frames are the classic cockpit's", () => {
     const calls: string[] = [];
-    const idle: HubHostLanes = {
+    const idle: CockpitHostLanes = {
       owns: (lane) => lane.startsWith("elsewhere/"),
       pane: () => { calls.push("pane"); return []; },
       modal: () => false,
@@ -388,8 +388,8 @@ describe("host lanes (ADR-0559)", () => {
     const seamed = make(idle);
     expect(seamed.frame()).toBe(classic.frame());
     for (const key of ["\r", "hi", "\u001b", "k", "j", "|", "\t", "m", "-"]) {
-      classic.hub.handleInput(key);
-      seamed.hub.handleInput(key);
+      classic.cockpit.handleInput(key);
+      seamed.cockpit.handleInput(key);
       expect(seamed.frame()).toBe(classic.frame());
       expect(JSON.stringify(seamed.spaces)).toBe(JSON.stringify(classic.spaces));
     }
@@ -398,20 +398,20 @@ describe("host lanes (ADR-0559)", () => {
 
   test("an agent pane on a lane the host owns is drawn, hinted and keyed by the host first", () => {
     const keys: string[] = [];
-    const host: HubHostLanes = {
+    const host: CockpitHostLanes = {
       owns: (lane) => lane.startsWith("elsewhere/"),
       pane: (lane, w, h) => fitBlock([`host draws ${lane}`], w, h),
       modal: () => false,
       input: (lane, data) => { keys.push(`${lane} ${JSON.stringify(data)}`); return data === "\r"; },
       hint: (lane) => `host hint ${lane}`,
     };
-    const { spaces, hub, frame } = make(host);
+    const { spaces, cockpit, frame } = make(host);
     spaces.rebind(undefined, "agent", { id: "elsewhere/x", name: "x" });
     expect(Bun.stripANSI(frame())).toContain("host draws elsewhere/x");
     expect(Bun.stripANSI(frame())).toContain("host hint elsewhere/x");
-    hub.handleInput("\r"); // the host's: no hub composer opens over it
+    cockpit.handleInput("\r"); // the host's: no cockpit composer opens over it
     expect(Bun.stripANSI(frame())).toContain("host hint elsewhere/x");
-    hub.handleInput("|"); // not the host's: the hub keymap splits
+    cockpit.handleInput("|"); // not the host's: the cockpit keymap splits
     expect(keys).toEqual(['elsewhere/x "\\r"', 'elsewhere/x "|"']);
     expect(spaces.paneList({}).length).toBe(3);
   });

@@ -10,7 +10,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { HubOpError, leaves, Spaces, type PaneDeck } from "../../../harness/launcher/hub_spaces.ts";
+import { CockpitOpError, leaves, Spaces, type PaneDeck } from "../../../harness/launcher/cockpit_spaces.ts";
 import {
   applyLayout,
   BUILTIN_LAYOUTS,
@@ -33,7 +33,7 @@ import {
 const DECK_IDS = ["overview", "security", "fleet", "sessions", "audit", "usage", "network", "kg", "agents", "spaces"];
 const isDeck = (d: string): d is PaneDeck => DECK_IDS.includes(d);
 const code = (f: () => unknown): string => {
-  try { f(); } catch (e) { return e instanceof HubOpError ? e.code : String(e); }
+  try { f(); } catch (e) { return e instanceof CockpitOpError ? e.code : String(e); }
   return "no error";
 };
 const message = (f: () => unknown): string => {
@@ -265,7 +265,7 @@ describe("the verbs", () => {
   test("save and apply need a server; the file verbs do not", () => {
     const lib = new LayoutLibrary(data, isDeck);
     const shell: LayoutHost = { library: lib, mainReady: () => false, lanes: () => [] };
-    expect(code(() => runLayoutOp(shell, { op: "layout.apply", name: "solo" }, "shell"))).toBe("no_hub");
+    expect(code(() => runLayoutOp(shell, { op: "layout.apply", name: "solo" }, "shell"))).toBe("no_cockpit");
     expect(runLayoutOp(shell, { op: "layout.show", name: "review" }, "shell")).toMatchObject({ name: "review" });
   });
 

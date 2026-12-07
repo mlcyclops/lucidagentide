@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { startHubControl, type HubControl } from "../../../harness/launcher/hub_control.ts";
+import { startCockpitControl, type CockpitControl } from "../../../harness/launcher/cockpit_control.ts";
 import { splitName } from "../src/cli.ts";
 import { herdDataDir, instanceName, instancePaths, liveInstances } from "../src/instance.ts";
 
@@ -33,10 +33,10 @@ describe("instance names and files", () => {
     expect(instanceName(undefined)).toBe("main");
     expect(instanceName("work_2-b")).toBe("work_2-b");
   });
-  test("every file of an instance is under the add-on data dir, none is a classic hub file", () => {
+  test("every file of an instance is under the add-on data dir, none is a classic cockpit file", () => {
     const p = instancePaths(join("/d", "plugin-data", "herd"), "work");
     for (const f of [p.spaces, p.priorities, p.snapshots, p.run, p.log]) expect(f.startsWith(join("/d", "plugin-data", "herd"))).toBe(true);
-    expect([p.spaces, p.priorities].some((f) => f.endsWith("hub-spaces.json") || f.endsWith("hub-agent-priorities.json"))).toBe(false);
+    expect([p.spaces, p.priorities].some((f) => f.endsWith("cockpit-spaces.json") || f.endsWith("cockpit-agent-priorities.json"))).toBe(false);
   });
   test("the data dir is the runtime's LUCID_PLUGIN_DATA when set", () => {
     expect(herdDataDir({ LUCID_PLUGIN_DATA: "/x/herd" })).toBe("/x/herd");
@@ -45,16 +45,16 @@ describe("instance names and files", () => {
 
 describe("liveInstances", () => {
   let data: string;
-  let controls: HubControl[] = [];
+  let controls: CockpitControl[] = [];
   beforeEach(() => { data = mkdtempSync(join(tmpdir(), "herd-live-")); controls = []; });
   afterEach(() => { for (const c of controls) c.stop(); rmSync(data, { recursive: true, force: true }); });
 
   test("only instances whose server wins the handshake, by name; stale files and odd folders are ignored", async () => {
-    controls.push(startHubControl({ dir: instancePaths(data, "main").run, exec: async () => null }));
-    controls.push(startHubControl({ dir: instancePaths(data, "work").run, exec: async () => null }));
+    controls.push(startCockpitControl({ dir: instancePaths(data, "main").run, exec: async () => null }));
+    controls.push(startCockpitControl({ dir: instancePaths(data, "work").run, exec: async () => null }));
     const stale = instancePaths(data, "gone").run;
     mkdirSync(stale, { recursive: true });
-    writeFileSync(join(stale, "hub-discovery-4242.json"), JSON.stringify({ v: 1, pid: 4242, port: 1, nonce: "n", token: "t" }));
+    writeFileSync(join(stale, "cockpit-discovery-4242.json"), JSON.stringify({ v: 1, pid: 4242, port: 1, nonce: "n", token: "t" }));
     mkdirSync(join(data, "run", "Not.A.Name"), { recursive: true });
     expect((await liveInstances(data)).map((h) => h.name)).toEqual(["main", "work"]);
   });

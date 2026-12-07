@@ -14,7 +14,7 @@
 //     poll snapshot disagrees with the feed (a lane appeared or vanished). A read applies to a lane
 //     only when no status event arrived after the read STARTED (a monotonic tick, no clock), because
 //     an event the engine emitted before answering the read could otherwise be undone by it.
-//   - the hub's own poll snapshot (onFleet): only learns lanes and names, and asks for a read when it
+//   - the cockpit's own poll snapshot (onFleet): only learns lanes and names, and asks for a read when it
 //     disagrees. A lane absent from a read that started after the lane was known is gone (`to: null`).
 // A stream that drops is reopened after a pause, never in a tight loop.
 //
@@ -22,8 +22,8 @@
 // after it (the last 1000); a cursor from an earlier server replays everything retained.
 
 import { randomBytes } from "node:crypto";
-import type { HubDiscovery } from "../../../harness/launcher/hub_control.ts";
-import { HubOpError } from "../../../harness/launcher/hub_spaces.ts";
+import type { CockpitDiscovery } from "../../../harness/launcher/cockpit_control.ts";
+import { CockpitOpError } from "../../../harness/launcher/cockpit_spaces.ts";
 
 export interface LaneTransition {
   ts: number;
@@ -106,7 +106,7 @@ export class LaneFeed {
     this.#boot = boot;
   }
 
-  /** The hub's poll snapshot: learns new lanes (and opens their streams) and names; a disagreement
+  /** The cockpit's poll snapshot: learns new lanes (and opens their streams) and names; a disagreement
    *  about a known lane's status or presence asks for a read instead of trusting a stale snapshot. */
   snapshot(lanes: readonly Record<string, unknown>[]): void {
     if (this.#closed) return;
@@ -156,7 +156,7 @@ export class LaneFeed {
    *  server replays everything retained; a malformed one is a usage error. */
   since(cursor: string, lane: string | null): LaneTransition[] {
     const m = CURSOR_RE.exec(cursor);
-    if (!m) throw new HubOpError("usage", `--since takes a cursor from an earlier event (like "${this.#boot}-1")`);
+    if (!m) throw new CockpitOpError("usage", `--since takes a cursor from an earlier event (like "${this.#boot}-1")`);
     const after = m[1] === this.#boot ? Number(m[2]) : 0;
     return this.#log.filter((x) => x.seq > after && (lane === null || x.t.lane === lane)).map((x) => x.t);
   }
@@ -281,7 +281,7 @@ export async function readNdjson(body: ReadableStream<Uint8Array>, onLine: (line
   }
 }
 
-/** The feed bound to the server's engine: the same routes and token the hub already uses. */
+/** The feed bound to the server's engine: the same routes and token the cockpit already uses. */
 export function engineFeedDeps(engine: { base: string; token: string }): FeedDeps {
   const headers = { "x-lucid-token": engine.token };
   return {
@@ -319,7 +319,7 @@ export function engineFeedDeps(engine: { base: string; token: string }): FeedDep
 
 /** A failure as the control plane words it: `{ error: code, message }`. */
 export function errorBody(e: unknown): { error: string; message: string } {
-  if (e instanceof HubOpError) return { error: e.code, message: e.message };
+  if (e instanceof CockpitOpError) return { error: e.code, message: e.message };
   return { error: "internal", message: e instanceof Error ? e.message : String(e) };
 }
 
@@ -355,12 +355,12 @@ export function ndjsonResponse(run: (write: (line: string) => void, signal: Abor
   return new Response(stream, { status: 200, headers: { "content-type": "application/x-ndjson", "cache-control": "no-store" } });
 }
 
-/** Client side: send one argv to a verified hub and read its reply line by line, with no deadline
+/** Client side: send one argv to a verified cockpit and read its reply line by line, with no deadline
  *  (a wait may last as long as the script wants). Resolves with the HTTP status. */
-export async function streamHub(d: HubDiscovery, argv: readonly string[], onLine: (line: string) => void, signal?: AbortSignal): Promise<number> {
+export async function streamCockpit(d: CockpitDiscovery, argv: readonly string[], onLine: (line: string) => void, signal?: AbortSignal): Promise<number> {
   const res = await fetch(`http://127.0.0.1:${d.port}/cmd`, {
     method: "POST",
-    headers: { "x-lucid-hub-token": d.token, "content-type": "application/json" },
+    headers: { "x-lucid-cockpit-token": d.token, "content-type": "application/json" },
     body: JSON.stringify({ argv }),
     ...(signal ? { signal } : {}),
   });

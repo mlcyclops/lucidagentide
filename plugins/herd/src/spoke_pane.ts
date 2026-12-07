@@ -3,8 +3,8 @@
 
 // Herd (ADR-0541; P-HERD.7b, ADR-0559): A SPOKE TASK IN A PANE. An agent pane bound to a
 // `spokes/<node>:<task>` ref (the same `pane rebind <pane> agent <ref>` verb, the same rail ⏎ and the
-// same prefix+a jump that bind a pane to one of this engine's lanes) is drawn here, through the hub's
-// host-lanes seam (hub_tui.ts HubHostLanes), as a READ-ONLY view of that task:
+// same prefix+a jump that bind a pane to one of this engine's lanes) is drawn here, through the cockpit's
+// host-lanes seam (cockpit_tui.ts CockpitHostLanes), as a READ-ONLY view of that task:
 //
 //   header    the spoke's label, the task's name, its state and turns, from the machine poll
 //             (ADR-0549); `stale` with the hub's reason while the spokes machine is not connected
@@ -22,12 +22,12 @@
 // Remote Spokes panel (ADR-0549 item 4), so those keys are refused `human_only` and send nothing.
 
 import { matchesKey, truncateToWidth } from "@oh-my-pi/pi-tui-classic";
-import { HubOpError, type Spaces } from "../../../harness/launcher/hub_spaces.ts";
-import { parseHubCommand, type HubOp } from "../../../harness/launcher/hub_tmux_verbs.ts";
-import { fitBlock, HUB_COLORS, wrapText, type HubHostLanes } from "../../../harness/launcher/hub_tui.ts";
+import { CockpitOpError, type Spaces } from "../../../harness/launcher/cockpit_spaces.ts";
+import { parseCockpitCommand, type CockpitOp } from "../../../harness/launcher/cockpit_tmux_verbs.ts";
+import { fitBlock, COCKPIT_COLORS, wrapText, type CockpitHostLanes } from "../../../harness/launcher/cockpit_tui.ts";
 import { spokeTaskRef, SPOKES_MACHINE, spokeText, type MachineLane, type MachineSet } from "./engines.ts";
 
-const { ACCENT, ACCENT_2, AMBER, CYAN, LINE, TXT, TXT_3 } = HUB_COLORS;
+const { ACCENT, ACCENT_2, AMBER, CYAN, LINE, TXT, TXT_3 } = COCKPIT_COLORS;
 
 const str = (v: unknown): string => (typeof v === "string" ? v : typeof v === "number" ? String(v) : "");
 
@@ -100,7 +100,7 @@ export function spokeRows(v: { task: MachineLane | undefined; entries: readonly 
 }
 
 /** One error or reason on one line, terminal-safe. */
-const oneLine = (e: unknown): string => spokeBody(e instanceof HubOpError ? `${e.code}: ${e.message}` : e instanceof Error ? e.message : String(e)).replace(/\s+/g, " ").trim();
+const oneLine = (e: unknown): string => spokeBody(e instanceof CockpitOpError ? `${e.code}: ${e.message}` : e instanceof Error ? e.message : String(e)).replace(/\s+/g, " ").trim();
 
 export interface SpokePaneDeps {
   machines: Pick<MachineSet, "spokeLanes" | "spokesConn" | "spokeRecall">;
@@ -126,7 +126,7 @@ interface PaneState {
   scroll: number;
 }
 
-export class SpokePanes implements HubHostLanes {
+export class SpokePanes implements CockpitHostLanes {
   readonly #deps: SpokePaneDeps;
   readonly #now: () => number;
   readonly #panes = new Map<string, PaneState>();
@@ -210,7 +210,7 @@ export class SpokePanes implements HubHostLanes {
     this.#deps.changed();
   }
 
-  // -- HubHostLanes -------------------------------------------------------------------------------
+  // -- CockpitHostLanes -------------------------------------------------------------------------------
 
   modal(): boolean {
     return this.#composer !== null;
@@ -297,23 +297,23 @@ export class SpokePanes implements HubHostLanes {
   }
 }
 
-/** The control verbs Herd answers for spoke panes ahead of the hub parser: `pane rebind [-t <pane>]
- *  agent spokes/<node>:<task>` binds a pane to a task in the last listing (the hub's own rebind looks
+/** The control verbs Herd answers for spoke panes ahead of the cockpit parser: `pane rebind [-t <pane>]
+ *  agent spokes/<node>:<task>` binds a pane to a task in the last listing (the cockpit's own rebind looks
  *  in this engine's lanes only), and send-keys into a spoke pane is refused (a follow-up is `agent
  *  prompt`). Undefined for everything else. */
 export function spokePaneCommand(argv: readonly string[], spaces: Spaces, lanes: () => readonly MachineLane[]): Promise<unknown> | undefined {
   if (argv[0] !== "pane" && argv[0] !== "send-keys") return undefined;
-  let op: HubOp;
-  try { op = parseHubCommand(argv); } catch { return undefined; } // the hub parser answers its own usage
+  let op: CockpitOp;
+  try { op = parseCockpitCommand(argv); } catch { return undefined; } // the cockpit parser answers its own usage
   if (op.op === "pane.rebind" && op.deck === "agent" && op.lane?.startsWith(PREFIX)) {
     const lane = op.lane;
     spokeTaskRef(lane.slice(PREFIX.length));
     const task = lanes().find((l) => l.id === lane);
-    if (!task) throw new HubOpError("not_found", `no spoke task "${lane}" in the last listing; see \`agent list --machine ${SPOKES_MACHINE}\``);
+    if (!task) throw new CockpitOpError("not_found", `no spoke task "${lane}" in the last listing; see \`agent list --machine ${SPOKES_MACHINE}\``);
     return Promise.resolve(spaces.rebind(op.target, "agent", { id: lane, name: str(task.name) || lane }));
   }
   if (op.op === "pane.keys" && spaces.pane(op.target).leaf.lane?.startsWith(PREFIX)) {
-    throw new HubOpError("not_supported", `send-keys types into this engine's agent panes; a spoke task is followed up with \`agent prompt ${SPOKES_MACHINE}/<node>:<task> <text>\` (or ⏎ in its pane)`);
+    throw new CockpitOpError("not_supported", `send-keys types into this engine's agent panes; a spoke task is followed up with \`agent prompt ${SPOKES_MACHINE}/<node>:<task> <text>\` (or ⏎ in its pane)`);
   }
   return undefined;
 }

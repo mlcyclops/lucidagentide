@@ -14,9 +14,9 @@ import { mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { discoveryPath, writeDiscovery, type EngineDiscovery } from "../../../desktop/engine_discovery.ts";
-import { HubOpError, Spaces } from "../../../harness/launcher/hub_spaces.ts";
-import type { HubOp } from "../../../harness/launcher/hub_tmux_verbs.ts";
-import { railLine, railRows } from "../../../harness/launcher/hub_tui.ts";
+import { CockpitOpError, Spaces } from "../../../harness/launcher/cockpit_spaces.ts";
+import type { CockpitOp } from "../../../harness/launcher/cockpit_tmux_verbs.ts";
+import { railLine, railRows } from "../../../harness/launcher/cockpit_tui.ts";
 import {
   addMachine, BACKOFF_MS, connFail, connOk, DEFAULT_MACHINE, DOWN_AFTER, freshConn, laneRef, loadMachines, MACHINE_POLL_MS,
   MachineSet, machinesPath, nextDelay, parseMachines, removeMachine, routeAgentArgv, routeSpokesArgv, splitLaneRef,
@@ -73,8 +73,8 @@ function publish(e: FakeEngine, folder: string): string {
 
 const local = (): EngineDiscovery => ({ v: 1, pid: process.pid, port: 1, nonce: "n", version: "9.9", flavor: "agent", startedAt: new Date().toISOString(), token: "local-token" });
 
-/** The hub's own executor: records what reached it and answers agent.list with one lane. */
-function localExec(log: HubOp[]): (op: HubOp) => Promise<unknown> {
+/** The cockpit's own executor: records what reached it and answers agent.list with one lane. */
+function localExec(log: CockpitOp[]): (op: CockpitOp) => Promise<unknown> {
   return async (op) => {
     log.push(op);
     if (op.op === "agent.list") return [{ id: "lane_a", name: "scout", status: "working" }];
@@ -106,7 +106,7 @@ describe("the machine list is untrusted input", () => {
 
   test("add refuses a bad or reserved name, a duplicate and a relative folder; remove refuses an unknown name", () => {
     const one = addMachine([], "b", join(dir, "b"));
-    const code = (f: () => unknown) => { try { f(); return "ok"; } catch (e) { return e instanceof HubOpError ? e.code : "?"; } };
+    const code = (f: () => unknown) => { try { f(); return "ok"; } catch (e) { return e instanceof CockpitOpError ? e.code : "?"; } };
     expect(code(() => addMachine(one, "local", join(dir, "x")))).toBe("bad_name");
     expect(code(() => addMachine(one, "../b", join(dir, "x")))).toBe("bad_name");
     expect(code(() => addMachine(one, "b", join(dir, "x")))).toBe("exists");
@@ -122,7 +122,7 @@ describe("the machine list is untrusted input", () => {
     expect(loadMachines(path)).toEqual([{ name: "b", kind: "local", discoveryDir: join(dir, "b") }]);
     if (process.platform !== "win32") expect(statSync(path).mode & 0o777).toBe(0o600);
     expect(new MachineSet(path, local()).names()).toEqual([DEFAULT_MACHINE, "b"]);
-    const code = (argv: string[]) => { try { set.machineCommand(argv); return "ok"; } catch (e) { return e instanceof HubOpError ? e.code : "?"; } };
+    const code = (argv: string[]) => { try { set.machineCommand(argv); return "ok"; } catch (e) { return e instanceof CockpitOpError ? e.code : "?"; } };
     expect(code(["machine", "add", "far", "--ssh", "far.example"])).toBe("not_supported");
     expect(code(["machine", "add", "p", "--profile", "repo-a"])).toBe("not_supported");
   });
@@ -147,7 +147,7 @@ describe("lane ids on the control plane", () => {
     expect(routeAgentArgv(["agent", "list"], known)).toEqual({ machine: null, op: { op: "agent.list" } });
     expect(routeAgentArgv(["agent", "wait", "b/lane_3"], known)).toBeNull(); // another owner's verb
     expect(routeAgentArgv(["pane", "list"], known)).toBeNull();
-    const code = (argv: string[]) => { try { routeAgentArgv(argv, known); return "ok"; } catch (e) { return e instanceof HubOpError ? e.code : "?"; } };
+    const code = (argv: string[]) => { try { routeAgentArgv(argv, known); return "ok"; } catch (e) { return e instanceof CockpitOpError ? e.code : "?"; } };
     expect(code(["agent", "spawn", "--machine", "nope"])).toBe("not_found");
     expect(code(["agent", "status", "x", "--machine", "b"])).toBe("usage");
     expect(code(["agent", "priority", "b/lane_3", "2"])).toBe("usage");
@@ -244,7 +244,7 @@ describe("a MachineSet", () => {
     expect(delays.sort((x, y) => x - y)).toEqual([BACKOFF_MS[0]!, MACHINE_POLL_MS].sort((x, y) => x - y));
   });
 
-  test("agent list names every row's machine; a verb on b/<lane> reaches only engine b, unprefixed refs only the hub's own", async () => {
+  test("agent list names every row's machine; a verb on b/<lane> reaches only engine b, unprefixed refs only the cockpit's own", async () => {
     const b = fakeEngine({ lanes: [{ id: "lane_b", name: "builder", status: "working" }] });
     const fb = join(dir, "b");
     publish(b, fb);
@@ -252,7 +252,7 @@ describe("a MachineSet", () => {
     const set = new MachineSet(null, local(), { annotate: (l) => { annotated.push(String(l.id)); return { ...l, attention: "none" }; } });
     set.add("b", fb);
     await set.tick("b");
-    const log: HubOp[] = [];
+    const log: CockpitOp[] = [];
     const exec = localExec(log);
 
     const list = await set.command(["agent", "list"], exec);
@@ -268,7 +268,7 @@ describe("a MachineSet", () => {
     expect(await set.command(["agent", "spawn", "--machine", "b"], exec)).toMatchObject({ lane: { id: "b/lane_new", machine: "b" } });
     expect(b.seen.map((s) => s.path)).toContain("/api/fleet/cancel");
     expect(b.seen.every((s) => s.token === b.record.token)).toBe(true);
-    expect(log.map((op) => op.op)).toEqual(["agent.list"]); // nothing for b reached the hub's own engine
+    expect(log.map((op) => op.op)).toEqual(["agent.list"]); // nothing for b reached the cockpit's own engine
 
     await set.command(["agent", "status", "local/lane_a"], exec);
     await set.command(["agent", "cancel", "lane_a"], exec);
@@ -280,7 +280,7 @@ describe("a MachineSet", () => {
     set.add("b", join(dir, "empty"));
     await set.tick("b");
     let code = "";
-    try { await set.command(["agent", "status", "b/lane_b"], localExec([])); } catch (e) { code = e instanceof HubOpError ? e.code : "?"; }
+    try { await set.command(["agent", "status", "b/lane_b"], localExec([])); } catch (e) { code = e instanceof CockpitOpError ? e.code : "?"; }
     expect(code).toBe("machine_down");
     expect(set.list().map((m) => [m.name, m.state])).toEqual([["local", "connected"], ["b", "down"]]);
   });
@@ -303,9 +303,9 @@ const TASK_2 = `t_${"2".repeat(16)}`;
 const TASK_3 = `t_${"3".repeat(16)}`;
 const TASK_NEW = `t_${"9".repeat(16)}`;
 
-interface FakeHub { record: EngineDiscovery; seen: { method: string; path: string; token: string | null; body: unknown }[]; view: Record<string, unknown>; reply: Record<string, unknown>; stop(): void }
+interface FakeCockpit { record: EngineDiscovery; seen: { method: string; path: string; token: string | null; body: unknown }[]; view: Record<string, unknown>; reply: Record<string, unknown>; stop(): void }
 
-const hubs: FakeHub[] = [];
+const cockpits: FakeCockpit[] = [];
 
 const spokesView = (): Record<string, unknown> => ({
   available: true,
@@ -326,10 +326,10 @@ const spokesView = (): Record<string, unknown> => ({
 const UNAVAILABLE = { available: false, plugin: "missing", reason: "Install the Remote Spokes plugin to see remote spokes here." };
 
 /** This server's own engine, answering the remote-spokes routes only. */
-function fakeHub(view: Record<string, unknown> = spokesView()): FakeHub {
+function fakeCockpit(view: Record<string, unknown> = spokesView()): FakeCockpit {
   const nonce = crypto.randomUUID();
   const token = `token-${nonce}`;
-  const seen: FakeHub["seen"] = [];
+  const seen: FakeCockpit["seen"] = [];
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
@@ -338,35 +338,35 @@ function fakeHub(view: Record<string, unknown> = spokesView()): FakeHub {
       const body: unknown = req.method === "POST" ? await req.json() : undefined;
       seen.push({ method: req.method, path: pathname, token: req.headers.get("x-lucid-token"), body });
       if (req.headers.get("x-lucid-token") !== token) return Response.json({ ok: false, error: "forbidden" }, { status: 403 });
-      if (pathname === "/api/remote-spokes" && req.method === "GET") return Response.json({ ok: true, data: hub.view });
-      if ((pathname === "/api/remote-spokes/submit" || pathname === "/api/remote-spokes/followup") && req.method === "POST") return Response.json({ ok: true, data: hub.reply });
+      if (pathname === "/api/remote-spokes" && req.method === "GET") return Response.json({ ok: true, data: cockpit.view });
+      if ((pathname === "/api/remote-spokes/submit" || pathname === "/api/remote-spokes/followup") && req.method === "POST") return Response.json({ ok: true, data: cockpit.reply });
       return new Response("not found", { status: 404 });
     },
   });
-  const hub: FakeHub = {
+  const cockpit: FakeCockpit = {
     record: { v: 1, pid: process.pid, port: server.port!, nonce, version: "9.9", flavor: "agent", startedAt: new Date().toISOString(), token },
     seen,
     view,
     reply: { ok: true, data: { task: TASK_NEW } },
     stop: () => { void server.stop(true); },
   };
-  hubs.push(hub);
-  return hub;
+  cockpits.push(cockpit);
+  return cockpit;
 }
 
-async function spokesSet(hub: FakeHub): Promise<MachineSet> {
-  const set = new MachineSet(null, hub.record);
+async function spokesSet(cockpit: FakeCockpit): Promise<MachineSet> {
+  const set = new MachineSet(null, cockpit.record);
   set.machineCommand(["machine", "add", SPOKES_MACHINE]);
   await set.tick(SPOKES_MACHINE);
   return set;
 }
 
 async function codeOf(f: () => Promise<unknown> | unknown): Promise<string> {
-  try { await f(); return "ok"; } catch (e) { return e instanceof HubOpError ? e.code : String(e); }
+  try { await f(); return "ok"; } catch (e) { return e instanceof CockpitOpError ? e.code : String(e); }
 }
 
 describe("the spokes machine (ADR-0549)", () => {
-  afterEach(() => { for (const h of hubs.splice(0)) h.stop(); });
+  afterEach(() => { for (const h of cockpits.splice(0)) h.stop(); });
 
   test("the list file keeps `spokes` only under its own name and kind; add takes no flags and no SSH", async () => {
     const raw = JSON.stringify({ v: 1, machines: [
@@ -399,11 +399,11 @@ describe("the spokes machine (ADR-0549)", () => {
   });
 
   test("listing: the poll reads /api/remote-spokes with this engine's token; agent list and the rail name the spoke and the task state", async () => {
-    const hub = fakeHub();
-    const set = await spokesSet(hub);
+    const cockpit = fakeCockpit();
+    const set = await spokesSet(cockpit);
     expect(set.state(SPOKES_MACHINE)).toBe("connected");
-    expect(hub.seen.map((s) => [s.method, s.path, s.token])).toEqual([["GET", "/api/remote-spokes", hub.record.token]]);
-    expect(set.list().at(-1)).toMatchObject({ name: "spokes", kind: "spokes", state: "connected", lanes: 3, port: hub.record.port });
+    expect(cockpit.seen.map((s) => [s.method, s.path, s.token])).toEqual([["GET", "/api/remote-spokes", cockpit.record.token]]);
+    expect(set.list().at(-1)).toMatchObject({ name: "spokes", kind: "spokes", state: "connected", lanes: 3, port: cockpit.record.port });
 
     const list = await set.command(["agent", "list"], localExec([]));
     expect(list).toEqual([
@@ -422,14 +422,14 @@ describe("the spokes machine (ADR-0549)", () => {
     for (const r of rail) expect(Bun.stringWidth(railLine(r, 27))).toBe(27);
   });
 
-  test("an unavailable hub is down with its reason; rows it had stay, dimmed and stale", async () => {
-    const missing = fakeHub(UNAVAILABLE);
+  test("an unavailable cockpit is down with its reason; rows it had stay, dimmed and stale", async () => {
+    const missing = fakeCockpit(UNAVAILABLE);
     const down = await spokesSet(missing);
     expect(down.list().at(-1)).toMatchObject({ name: "spokes", state: "down", error: UNAVAILABLE.reason, lanes: 0 });
 
-    const hub = fakeHub();
-    const set = await spokesSet(hub);
-    hub.view = UNAVAILABLE;
+    const cockpit = fakeCockpit();
+    const set = await spokesSet(cockpit);
+    cockpit.view = UNAVAILABLE;
     await set.tick(SPOKES_MACHINE);
     expect(set.state(SPOKES_MACHINE)).toBe("reconnecting");
     const rows = await set.command(["agent", "list", "--machine", "spokes"], localExec([]));
@@ -441,7 +441,7 @@ describe("the spokes machine (ADR-0549)", () => {
   test("refs: spokes/<node>:<task> parses; anything else is a usage refusal", () => {
     expect(spokeTaskRef(`${NODE_A}:${TASK_1}`)).toEqual({ node: NODE_A, task: TASK_1 });
     for (const bad of [NODE_A, `${NODE_A}:t_bad`, `n_bad:${TASK_1}`, `${NODE_A}:${TASK_1}:x`, ""]) {
-      expect(() => spokeTaskRef(bad)).toThrow(HubOpError);
+      expect(() => spokeTaskRef(bad)).toThrow(CockpitOpError);
     }
     expect(routeSpokesArgv(["agent", "list", "--machine", "spokes"])).toEqual({ kind: "list" });
     expect(routeSpokesArgv(["agent", "spawn", "--machine", "spokes", "--spoke", NODE_A, "--text", "run the eval", "--name", "eval"])).toEqual({ kind: "submit", node: NODE_A, text: "run the eval", name: "eval" });
@@ -452,9 +452,9 @@ describe("the spokes machine (ADR-0549)", () => {
   });
 
   test("refusals: a decision is human_only, every other verb not_supported, malformed spawns usage; nothing is sent", async () => {
-    const hub = fakeHub();
-    const set = await spokesSet(hub);
-    hub.seen.length = 0;
+    const cockpit = fakeCockpit();
+    const set = await spokesSet(cockpit);
+    cockpit.seen.length = 0;
     const ref = `spokes/${NODE_A}:${TASK_2}`;
     const run = (argv: string[]) => codeOf(() => set.command(argv, localExec([])));
     for (const verb of ["approve", "deny", "decide", "answer"]) expect(await run(["agent", verb, ref])).toBe("human_only");
@@ -468,31 +468,31 @@ describe("the spokes machine (ADR-0549)", () => {
     // A follow-up to a task parked on a person's approval is refused before anything is sent: the one
     // request is the fresh read of the task's state (ADR-0559).
     expect(await run(["agent", "prompt", ref, "go on"])).toBe("agent_blocked");
-    expect(hub.seen.map((s) => [s.method, s.path])).toEqual([["GET", "/api/remote-spokes"]]);
+    expect(cockpit.seen.map((s) => [s.method, s.path])).toEqual([["GET", "/api/remote-spokes"]]);
     // Without a spokes machine, `--machine spokes` names no machine.
-    expect(await codeOf(() => new MachineSet(null, hub.record).command(["agent", "spawn", "--machine", "spokes"], localExec([])))).toBe("not_found");
+    expect(await codeOf(() => new MachineSet(null, cockpit.record).command(["agent", "spawn", "--machine", "spokes"], localExec([])))).toBe("not_found");
   });
 
-  test("spawn submits and prompt follows up through the remote-spokes routes; the hub's refusal comes back verbatim", async () => {
-    const hub = fakeHub();
-    const set = await spokesSet(hub);
-    hub.seen.length = 0;
-    const log: HubOp[] = [];
+  test("spawn submits and prompt follows up through the remote-spokes routes; the cockpit's refusal comes back verbatim", async () => {
+    const cockpit = fakeCockpit();
+    const set = await spokesSet(cockpit);
+    cockpit.seen.length = 0;
+    const log: CockpitOp[] = [];
     expect(await set.command(["agent", "spawn", "--machine", "spokes", "--spoke", NODE_A, "--text", "run the eval", "--model", "local/qwen"], localExec(log)))
       .toEqual({ lane: { id: `spokes/${NODE_A}:${TASK_NEW}`, machine: "spokes", node: NODE_A, task: TASK_NEW } });
-    hub.reply = { ok: true, data: { task: TASK_1 } };
+    cockpit.reply = { ok: true, data: { task: TASK_1 } };
     expect(await set.command(["agent", "prompt", `spokes/${NODE_A}:${TASK_1}`, "and", "then"], localExec(log)))
       .toEqual({ lane: `spokes/${NODE_A}:${TASK_1}`, machine: "spokes", accepted: true, task: TASK_1 });
-    expect(hub.seen.map((s) => [s.method, s.path, s.token, s.body])).toEqual([
-      ["POST", "/api/remote-spokes/submit", hub.record.token, { node: NODE_A, text: "run the eval", model: "local/qwen" }],
-      ["GET", "/api/remote-spokes", hub.record.token, undefined], // ADR-0559: the task's state, read fresh
-      ["POST", "/api/remote-spokes/followup", hub.record.token, { node: NODE_A, task: TASK_1, text: "and then" }],
+    expect(cockpit.seen.map((s) => [s.method, s.path, s.token, s.body])).toEqual([
+      ["POST", "/api/remote-spokes/submit", cockpit.record.token, { node: NODE_A, text: "run the eval", model: "local/qwen" }],
+      ["GET", "/api/remote-spokes", cockpit.record.token, undefined], // ADR-0559: the task's state, read fresh
+      ["POST", "/api/remote-spokes/followup", cockpit.record.token, { node: NODE_A, task: TASK_1, text: "and then" }],
     ]);
-    expect(log).toEqual([]); // nothing reached the hub's own agent verbs
+    expect(log).toEqual([]); // nothing reached the cockpit's own agent verbs
 
-    hub.reply = { ok: false, error: "this hub's certificate does not carry the drive scope" };
+    cockpit.reply = { ok: false, error: "this hub's certificate does not carry the drive scope" };
     let message = "";
-    try { await set.command(["agent", "prompt", `spokes/${NODE_B}:${TASK_3}`, "more"], localExec(log)); } catch (e) { message = e instanceof HubOpError ? `${e.code}: ${e.message}` : String(e); }
+    try { await set.command(["agent", "prompt", `spokes/${NODE_B}:${TASK_3}`, "more"], localExec(log)); } catch (e) { message = e instanceof CockpitOpError ? `${e.code}: ${e.message}` : String(e); }
     expect(message).toBe("refused: this hub's certificate does not carry the drive scope");
   });
 });

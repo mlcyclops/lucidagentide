@@ -1,7 +1,7 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-// ADR-0541: `lucid herd [args]`. Herd (a hub server that outlives its terminal: attach, detach,
+// ADR-0541: `lucid herd [args]`. Herd (a cockpit server that outlives its terminal: attach, detach,
 // reattach, named instances, OSC 7501) is an OPTIONAL free add-on, not part of core. Core only finds
 // the INSTALLED add-on (desktop/plugins/installed.ts, the same reader the plugin runtime uses) and runs
 // its terminal client with the IDE's bundled bun; everything Herd does lives in the package
@@ -20,8 +20,8 @@ export const HERD_ID = "herd";
 export const HERD_NOT_INSTALLED = "Herd is an optional add-on and is not installed. Install it in the IDE: Plugins, Free, Herd.";
 
 /** The bun that runs the client: the IDE's bundled runtime beside the packaged repo
- *  (`<resources>/runtimes/bun[.exe]`), else `bun` on PATH. The same lookup `lucid kb` and the hub
- *  window (desktop/hub_launch.ts) use. */
+ *  (`<resources>/runtimes/bun[.exe]`), else `bun` on PATH. The same lookup `lucid kb` and the cockpit
+ *  window (desktop/cockpit_launch.ts) use. */
 export function herdBun(repo: string, platform: string = process.platform, exists: (p: string) => boolean = existsSync): string {
   const exe = platform === "win32" ? "bun.exe" : "bun";
   const bundled = join(repo, "..", "runtimes", exe);
@@ -49,10 +49,10 @@ export function herdDataRoot(env: Env, platform: string = process.platform, home
 
 /** The client command for the installed package at `dir`, pure. The client gets the IDE's data root
  *  (`root`, so it finds the running engine's discovery), the add-on's data dir (where every Herd file
- *  lives, never the classic hub's), its own package root, this checkout (to spawn an engine when none
+ *  lives, never the classic cockpit's), its own package root, this checkout (to spawn an engine when none
  *  runs, as `lucid cockpit` does), and this checkout's node_modules on NODE_PATH: client.js keeps its npm
  *  packages (pi-tui and its native addon) external and loads the IDE's own copies, the ones the classic
- *  hub runs on. */
+ *  cockpit runs on. */
 export function herdLaunch(dir: string, argv: readonly string[], env: Env, repo: string, bun: string, root: string): HerdLaunch {
   const modules = join(repo, "node_modules");
   return {

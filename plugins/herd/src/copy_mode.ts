@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 // Herd (ADR-0541; P-HERD.3, ADR-0492 item 5): COPY MODE. `prefix+[` freezes the focused pane's text
-// (the pane as the hub renders it, frame removed: HubComponent.paneText) and hands the keys to this
+// (the pane as the cockpit renders it, frame removed: CockpitComponent.paneText) and hands the keys to this
 // cursor until `q` or `esc`:
 //
 //   h j k l / arrows   move           w b        next / previous word
@@ -13,7 +13,7 @@
 //   y, enter           yank the selection (or the cursor's line) and leave
 //
 // A yank becomes OSC 52 bytes on the yanking client's own terminal (and the OS clipboard command when
-// there is one, hub_client.ts). The text is what the pane shows, never more: decks keep secrets off
+// there is one, cockpit_client.ts). The text is what the pane shows, never more: decks keep secrets off
 // screen already, so copy mode cannot reach one. Pure state: no I/O, no clock.
 
 import { matchesKey } from "@oh-my-pi/pi-tui-classic";

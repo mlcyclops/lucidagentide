@@ -1,7 +1,7 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-// P-TUI.3 (ADR-0436) + P-TUI.5 (ADR-0433): the hub's SPACES model. A space is a named group of TABS
+// P-TUI.3 (ADR-0436) + P-TUI.5 (ADR-0433): the cockpit's SPACES model. A space is a named group of TABS
 // (tmux: a session; herdr: a workspace), and a tab is one root layout holding its own binary split
 // tree of panes (tmux: a window). Pure state, no I/O except the two persistence helpers at the
 // bottom, so the TUI keys, the rail, the `:` prompt and the control server all drive ONE model.
@@ -13,13 +13,13 @@
 // how a scripted `kill-pane -t` hits the wrong pane). A pane keeps its id when its deck is rebound or
 // it is swapped; only split and a new tab mint one.
 
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
-import type { DeckId } from "./hub_tui.ts";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
+import type { DeckId } from "./cockpit_tui.ts";
 
 /** A leaf is a capability deck, or a live AGENT pane bound to a fleet lane. `main` (P-HERD.6,
  *  ADR-0495; Herd only, ADR-0541) is the engine's own conversation, drawn by the host's deck seam
- *  (hub_tui.ts HubHostDeck); the classic hub's isDeck never accepts it, so no classic layout has one. */
+ *  (cockpit_tui.ts CockpitHostDeck); the classic cockpit's isDeck never accepts it, so no classic layout has one. */
 export type PaneDeck = DeckId | "agent" | "main";
 /** P-HERD.2 (ADR-0491; set by the Herd add-on only, ADR-0541): what an agent pane with no lane yet
  *  is waiting for. `priority` is the n-th lane (1-based) in the rail's agents order, `name` a glob on
@@ -35,8 +35,8 @@ export type PaneNode = PaneLeaf | PaneSplit;
 export interface Tab { id: string; name: string; tree: PaneNode; focus: number; zoom: boolean }
 export interface Space { id: string; name: string; tabs: Tab[]; activeTab: string; nextPane: number; nextTab: number }
 
-/** A refused or malformed hub operation. `code` is the stable machine-readable part of the error. */
-export class HubOpError extends Error {
+/** A refused or malformed cockpit operation. `code` is the stable machine-readable part of the error. */
+export class CockpitOpError extends Error {
   constructor(readonly code: string, message: string) { super(message); }
 }
 
@@ -81,10 +81,10 @@ export function layoutOf(node: PaneNode): string {
 }
 
 // ---- P-HERD.2 / P-HERD.3 (ADR-0491, ADR-0492): pure geometry and slot helpers. Called by the Herd
-// add-on only (ADR-0541); the classic hub never reaches them. ----------------------------------------
+// add-on only (ADR-0541); the classic cockpit never reaches them. ----------------------------------------
 
 export type PaneDirection = "left" | "right" | "up" | "down";
-/** A pane's rectangle in cells; hub_tui.paneRects builds these with the renderer's arithmetic. */
+/** A pane's rectangle in cells; cockpit_tui.paneRects builds these with the renderer's arithmetic. */
 export interface PaneBox { index: number; x: number; y: number; w: number; h: number }
 
 /** The pane beside `from` in `dir`, by geometry: the nearest box on that side that shares rows (left,
@@ -193,11 +193,11 @@ const activeTabOf = (s: Space): Tab => s.tabs.find((t) => t.id === s.activeTab) 
 export class Spaces {
   spaces: Space[] = [];
   active = "";
-  /** The hub's left rail (P-TUI.5) is open. Persisted with the layout: it is how the hub looks. */
+  /** The cockpit's left rail (P-TUI.5) is open. Persisted with the layout: it is how the cockpit looks. */
   rail = true;
   #nextSpace = 1;
   /** Called after every structural mutation (persistence hook). Focus/zoom moves made directly on a
-   *  Tab by the TUI keys are not structural; the hub saves those on exit. */
+   *  Tab by the TUI keys are not structural; the cockpit saves those on exit. */
   onChange: () => void = () => {};
 
   constructor(fresh = true) {
@@ -217,7 +217,7 @@ export class Spaces {
   space(ref?: string): Space {
     if (ref === undefined || ref === "") return this.current;
     const s = this.spaces.find((x) => x.id === ref) ?? this.spaces.find((x) => x.name === ref);
-    if (!s) throw new HubOpError("not_found", `no space "${ref}"`);
+    if (!s) throw new CockpitOpError("not_found", `no space "${ref}"`);
     return s;
   }
 
@@ -227,13 +227,13 @@ export class Spaces {
     const m = TAB_ID_RE.exec(ref);
     const space = m ? this.spaces.find((s) => s.id === m[1]) : this.current;
     const tab = space?.tabs.find((t) => (m ? t.id === ref : t.name === ref));
-    if (!space || !tab) throw new HubOpError("not_found", `no tab "${ref}"`);
+    if (!space || !tab) throw new CockpitOpError("not_found", `no tab "${ref}"`);
     return { space, tab };
   }
 
   #name(name: string, what: "space" | "tab" | "pane"): string {
     const n = name.trim();
-    if (!NAME_RE.test(n)) throw new HubOpError("bad_name", `a ${what} name is 1-40 printable characters`);
+    if (!NAME_RE.test(n)) throw new CockpitOpError("bad_name", `a ${what} name is 1-40 printable characters`);
     return n;
   }
 
@@ -262,10 +262,10 @@ export class Spaces {
     return s;
   }
 
-  /** Close a space and every tab and pane in it. The hub always keeps one: closing the last refuses. */
+  /** Close a space and every tab and pane in it. The cockpit always keeps one: closing the last refuses. */
   close(ref?: string): Space {
     const s = this.space(ref);
-    if (this.spaces.length === 1) throw new HubOpError("last_space", "Cockpit keeps at least one space");
+    if (this.spaces.length === 1) throw new CockpitOpError("last_space", "Cockpit keeps at least one space");
     const i = this.spaces.indexOf(s);
     this.spaces.splice(i, 1);
     if (this.active === s.id) this.active = this.spaces[Math.min(i, this.spaces.length - 1)]!.id;
@@ -301,7 +301,7 @@ export class Spaces {
   /** Close a tab and its panes. A space always keeps one tab: closing the last refuses. */
   closeTab(ref?: string): Tab {
     const { space, tab } = this.findTab(ref);
-    if (space.tabs.length === 1) throw new HubOpError("last_tab", "a space keeps at least one tab - close the space instead");
+    if (space.tabs.length === 1) throw new CockpitOpError("last_tab", "a space keeps at least one tab - close the space instead");
     const i = space.tabs.indexOf(tab);
     space.tabs.splice(i, 1);
     if (space.activeTab === tab.id) space.activeTab = space.tabs[Math.min(i, space.tabs.length - 1)]!.id;
@@ -334,7 +334,7 @@ export class Spaces {
       const index = ring.findIndex((l) => l.id === ref);
       if (index >= 0) return { space: space!, tab, index, leaf: ring[index]! };
     }
-    throw new HubOpError("not_found", `no pane "${ref}"`);
+    throw new CockpitOpError("not_found", `no pane "${ref}"`);
   }
 
   /** Split a pane right (side by side) or down (stacked). The new pane copies the source's deck and
@@ -353,7 +353,7 @@ export class Spaces {
   closePane(ref?: string): PaneLeaf {
     const { tab, index, leaf } = this.pane(ref);
     const next = closeLeaf(tab.tree, index);
-    if (!next) throw new HubOpError("last_pane", "last pane in this tab - close the tab instead");
+    if (!next) throw new CockpitOpError("last_pane", "last pane in this tab - close the tab instead");
     tab.tree = next;
     if (index < tab.focus) tab.focus--;
     tab.focus = Math.min(tab.focus, leaves(next).length - 1);
@@ -387,7 +387,7 @@ export class Spaces {
   /** Put another deck (or an agent lane) in a pane. The pane keeps its id. */
   rebind(ref: string | undefined, deck: PaneDeck, lane?: { id: string; name: string }): PaneLeaf {
     const { tab, index, leaf } = this.pane(ref);
-    if (deck === "agent" && !lane) throw new HubOpError("usage", "an agent pane needs a lane");
+    if (deck === "agent" && !lane) throw new CockpitOpError("usage", "an agent pane needs a lane");
     const next: PaneLeaf = deck === "agent" ? { kind: "leaf", id: leaf.id, deck, lane: lane!.id, laneName: lane!.name } : { kind: "leaf", id: leaf.id, deck };
     if (leaf.label) next.label = leaf.label; // P-HERD.3: a renamed pane keeps its name across rebinds
     tab.tree = mapLeaf(tab.tree, index, () => next);
@@ -399,8 +399,8 @@ export class Spaces {
   swap(src: string, dst: string): void {
     const a = this.pane(src);
     const b = this.pane(dst);
-    if (a.space !== b.space) throw new HubOpError("cross_space", "swap-pane works within one tab");
-    if (a.tab !== b.tab) throw new HubOpError("cross_tab", "swap-pane works within one tab");
+    if (a.space !== b.space) throw new CockpitOpError("cross_space", "swap-pane works within one tab");
+    if (a.tab !== b.tab) throw new CockpitOpError("cross_tab", "swap-pane works within one tab");
     if (a.index === b.index) return;
     a.tab.tree = mapLeaf(mapLeaf(a.tab.tree, a.index, () => b.leaf), b.index, () => a.leaf);
     this.onChange();
@@ -422,7 +422,7 @@ export class Spaces {
     };
     find(tab.tree);
     const split = path.reverse().find((s) => s.dir === want);
-    if (!split) throw new HubOpError("no_split", `no ${want === "v" ? "side-by-side" : "stacked"} split around ${leaf.id}`);
+    if (!split) throw new CockpitOpError("no_split", `no ${want === "v" ? "side-by-side" : "stacked"} split around ${leaf.id}`);
     const delta = (dir === "L" || dir === "U" ? -n : n) / 100;
     split.ratio = Math.round(Math.min(0.9, Math.max(0.1, (split.ratio ?? 0.5) + delta)) * 100) / 100;
     this.onChange();
@@ -435,7 +435,7 @@ export class Spaces {
     this.onChange();
   }
 
-  /** P-HERD.1 (ADR-0490 item 5, called by the Herd add-on's server only, ADR-0541; the classic hub
+  /** P-HERD.1 (ADR-0490 item 5, called by the Herd add-on's server only, ADR-0541; the classic cockpit
    *  never relinks): a server outlives engine restarts, and an engine that recovers a lane may give
    *  it a new id (P-FLEET.L4). An agent pane whose lane id the engine no longer lists
    *  re-binds to the ONE live lane carrying its saved name; with none (or two), it stays put and
@@ -476,9 +476,9 @@ export class Spaces {
   movePane(ref: string, to: { tab: string; split: "right" | "down" } | { newTab: true; name?: string }): { pane: PaneLeaf; from: string; tab: Tab } {
     const src = this.pane(ref);
     const dst = "tab" in to ? this.findTab(to.tab) : null;
-    if (dst && dst.tab === src.tab) throw new HubOpError("same_tab", `${src.leaf.id} is already in ${dst.tab.id} (swap-pane reorders panes inside a tab)`);
+    if (dst && dst.tab === src.tab) throw new CockpitOpError("same_tab", `${src.leaf.id} is already in ${dst.tab.id} (swap-pane reorders panes inside a tab)`);
     const rest = closeLeaf(src.tab.tree, src.index);
-    if (!rest) throw new HubOpError("last_pane", `${src.leaf.id} is the last pane of ${src.tab.id}; a tab keeps one pane`);
+    if (!rest) throw new CockpitOpError("last_pane", `${src.leaf.id} is the last pane of ${src.tab.id}; a tab keeps one pane`);
     const name = "newTab" in to && to.name !== undefined ? this.#name(to.name, "tab") : undefined;
     const space = dst ? dst.space : src.space;
     const pane: PaneLeaf = space === src.space ? src.leaf : { ...src.leaf, id: `${space.id}:p${space.nextPane++}` };
@@ -510,7 +510,7 @@ export class Spaces {
     const { space, tab } = this.findTab(ref);
     const check = (t: PaneTemplate): void => {
       if (t.kind === "split") { check(t.a); check(t.b); return; }
-      if ((t.deck === "agent") !== (t.slot !== undefined)) throw new HubOpError("usage", "in a template an agent pane waits on a slot, and only an agent pane does");
+      if ((t.deck === "agent") !== (t.slot !== undefined)) throw new CockpitOpError("usage", "in a template an agent pane waits on a slot, and only an agent pane does");
       if (t.label !== undefined) this.#name(t.label, "pane");
     };
     check(tpl);
@@ -532,14 +532,14 @@ export class Spaces {
   }
 
   /** Move the divider of the nearest split of the right orientation around a pane by `cells`, against
-   *  the pane region `w` x `h` the hub renders at: L/U move it left/up, R/D right/down. */
+   *  the pane region `w` x `h` the cockpit renders at: L/U move it left/up, R/D right/down. */
   resizeCells(ref: string | undefined, dir: "L" | "R" | "U" | "D", cells: number, w: number, h: number): { pane: string; ratio: number; cells: number; size: number } {
     const { tab, leaf } = this.pane(ref);
     const want = dir === "L" || dir === "R" ? "v" : "h";
     const path = leafPath(tab.tree, leaf.id) ?? "";
     let box: SplitBox | null = null;
     for (const s of splitBoxes(tab.tree, w, h)) if (s.dir === want && path.startsWith(s.path) && (!box || s.path.length > box.path.length)) box = s;
-    if (!box) throw new HubOpError("no_split", `no ${want === "v" ? "side-by-side" : "stacked"} split around ${leaf.id}`);
+    if (!box) throw new CockpitOpError("no_split", `no ${want === "v" ? "side-by-side" : "stacked"} split around ${leaf.id}`);
     return { pane: leaf.id, ...this.#setSplit(tab, box, box.at + (dir === "L" || dir === "U" ? -cells : cells)) };
   }
 
@@ -548,14 +548,14 @@ export class Spaces {
   setSplitCells(tabRef: string | undefined, path: string, cells: number, w: number, h: number): { ratio: number; cells: number; size: number } {
     const { tab } = this.findTab(tabRef);
     const box = splitBoxes(tab.tree, w, h).find((s) => s.path === path);
-    if (!box) throw new HubOpError("not_found", `no split at "${path}" in ${tab.id}`);
+    if (!box) throw new CockpitOpError("not_found", `no split at "${path}" in ${tab.id}`);
     return this.#setSplit(tab, box, cells);
   }
 
   #setSplit(tab: Tab, box: SplitBox, cells: number): { ratio: number; cells: number; size: number } {
     const size = box.dir === "v" ? box.w : box.h;
     const node = nodeAt(tab.tree, box.path);
-    if (node?.kind !== "split") throw new HubOpError("not_found", "that split is gone");
+    if (node?.kind !== "split") throw new CockpitOpError("not_found", "that split is gone");
     node.ratio = ratioForCells(cells, size);
     this.onChange();
     return { ratio: node.ratio, cells: Math.floor(size * node.ratio), size };
@@ -594,7 +594,7 @@ export class Spaces {
    *  WAY by wrapping each space's tree in tab t1, keeping every pane id. The version field decides the
    *  reading, never the shape, so a v2 file cannot load as v1 (or the reverse). Anything off-shape
    *  (unknown deck, malformed id, id collisions, a counter that would re-mint an existing id) is null:
-   *  the hub starts fresh rather than render a guess. */
+   *  the cockpit starts fresh rather than render a guess. */
   static restore(raw: string, isDeck: (deck: string) => boolean): Spaces | null {
     let b: unknown;
     try { b = JSON.parse(raw); } catch { return null; }
@@ -670,13 +670,28 @@ export class Spaces {
   }
 }
 
+/** ADR-0750: before the Cockpit rename, every persisted file or folder was named `hub-...`. The first
+ *  time a `cockpit-...` path is asked for and does not exist, a same-named legacy one is moved into
+ *  place (and each `siblings` suffix with it, such as a layout's `.bak`), so layouts, priorities, keys
+ *  and saved layouts survive the upgrade. A move that fails for any reason (no legacy file, read-only
+ *  data root, a locked file) leaves the legacy copy untouched and the caller starts fresh, as it did
+ *  before this helper existed. Never throws; returns `path`. */
+export function adoptLegacy(path: string, siblings: readonly string[] = []): string {
+  for (const suffix of ["", ...siblings]) {
+    const target = path + suffix;
+    if (existsSync(target)) continue;
+    try { renameSync(join(dirname(target), basename(target).replace(/^cockpit-/, "hub-")), target); } catch { /* see above */ }
+  }
+  return path;
+}
+
 /** Where the layout persists: beside the discovery files (LUCID_DATA_ROOT or ~/.omp). */
 export function spacesPath(dir: string): string {
-  return join(dir, "hub-spaces.json");
+  return adoptLegacy(join(dir, "cockpit-spaces.json"));
 }
 
 /** tmp + rename so a crash mid-write leaves the previous layout, never a torn one.
- *  ponytail: last writer wins when two hubs share a data root; per-hub files if that ever matters. */
+ *  ponytail: last writer wins when two cockpits share a data root; per-cockpit files if that ever matters. */
 export function saveSpaces(path: string, spaces: Spaces): void {
   mkdirSync(join(path, ".."), { recursive: true });
   const tmp = `${path}.tmp-${process.pid}`;

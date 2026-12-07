@@ -2,16 +2,19 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 // P-TUI.3 (ADR-0436) + P-TUI.5 (ADR-0433): the spaces model is the control plane's addressing
-// contract. An id an agent holds must never silently point at a different pane or tab, the hub must
+// contract. An id an agent holds must never silently point at a different pane or tab, the cockpit must
 // never reach zero spaces, a space zero tabs or a tab zero panes, and a saved layout must restore
 // exactly or not at all (a v1 file migrates one way; a v2 file never reads as v1).
 
 import { describe, expect, test } from "bun:test";
-import { dividerAt, HubOpError, Spaces, layoutOf, leaves, neighborPane, ratioForCells, splitBoxes } from "./hub_spaces.ts";
-import { paneRects } from "./hub_tui.ts";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { adoptLegacy, dividerAt, CockpitOpError, Spaces, layoutOf, leaves, neighborPane, ratioForCells, spacesPath, splitBoxes } from "./cockpit_spaces.ts";
+import { paneRects } from "./cockpit_tui.ts";
 
 const isDeck = (d: string) => ["overview", "security", "fleet"].includes(d);
-const code = (f: () => unknown) => { try { f(); } catch (e) { return e instanceof HubOpError ? e.code : String(e); } return "no error"; };
+const code = (f: () => unknown) => { try { f(); } catch (e) { return e instanceof CockpitOpError ? e.code : String(e); } return "no error"; };
 
 describe("spaces", () => {
   test("ids climb and are never reused, even after closes", () => {
@@ -176,7 +179,7 @@ describe("persistence", () => {
   });
 });
 
-// P-HERD.2 / P-HERD.3 (ADR-0491, ADR-0492): the model ops the Herd add-on drives. The classic hub
+// P-HERD.2 / P-HERD.3 (ADR-0491, ADR-0492): the model ops the Herd add-on drives. The classic cockpit
 // never calls them; they must still keep every id rule above.
 describe("pane move and rename (Herd)", () => {
   /** s1:t1 = [p1 | p2], s1:t2 = [p3]. */
@@ -335,5 +338,38 @@ describe("layout templates and slots (Herd)", () => {
     expect(Spaces.restore(withLeaf({ deck: "overview", slot: { by: "main" } }), isDeck)).toBeNull();
     expect(Spaces.restore(withLeaf({ deck: "agent", lane: "l1", slot: { by: "main" } }), isDeck)).toBeNull();
     expect(Spaces.restore(withLeaf({ deck: "overview", label: "\u001b[31mred" }), isDeck)).toBeNull();
+  });
+});
+
+// ADR-0750: files written before the Cockpit rename are adopted on first use, never lost or clobbered.
+describe("adoptLegacy", () => {
+  test("a legacy hub- file moves to the cockpit- name with its bytes; a legacy folder moves too", () => {
+    const dir = mkdtempSync(join(tmpdir(), "cockpit-adopt-"));
+    try {
+      writeFileSync(join(dir, "hub-spaces.json"), '{"v":1,"saved":true}');
+      mkdirSync(join(dir, "hub-layouts"));
+      writeFileSync(join(dir, "hub-layouts", "mine.json"), "{}");
+      expect(spacesPath(dir)).toBe(join(dir, "cockpit-spaces.json"));
+      expect(readFileSync(join(dir, "cockpit-spaces.json"), "utf8")).toBe('{"v":1,"saved":true}');
+      expect(existsSync(join(dir, "hub-spaces.json"))).toBe(false);
+      adoptLegacy(join(dir, "cockpit-layouts"));
+      expect(existsSync(join(dir, "cockpit-layouts", "mine.json"))).toBe(true);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  test("an existing cockpit- file wins and the legacy one is left alone; nothing at all is a no-op", () => {
+    const dir = mkdtempSync(join(tmpdir(), "cockpit-adopt-"));
+    try {
+      writeFileSync(join(dir, "cockpit-spaces.json"), "new");
+      writeFileSync(join(dir, "hub-spaces.json"), "old");
+      spacesPath(dir);
+      expect(readFileSync(join(dir, "cockpit-spaces.json"), "utf8")).toBe("new");
+      expect(readFileSync(join(dir, "hub-spaces.json"), "utf8")).toBe("old");
+      expect(adoptLegacy(join(dir, "cockpit-keys.json"))).toBe(join(dir, "cockpit-keys.json"));
+      expect(existsSync(join(dir, "cockpit-keys.json"))).toBe(false);
+      writeFileSync(join(dir, "hub-main-spaces.json.bak"), "bak");
+      adoptLegacy(join(dir, "cockpit-main-spaces.json"), [".bak"]);
+      expect(readFileSync(join(dir, "cockpit-main-spaces.json.bak"), "utf8")).toBe("bak");
+    } finally { rmSync(dir, { recursive: true, force: true }); }
   });
 });

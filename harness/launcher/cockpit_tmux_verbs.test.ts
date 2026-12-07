@@ -7,10 +7,10 @@
 // a usage error, never a silently different command.
 
 import { describe, expect, test } from "bun:test";
-import { HubOpError } from "./hub_spaces.ts";
-import { parseHubCommand as p, tokenize } from "./hub_tmux_verbs.ts";
+import { CockpitOpError } from "./cockpit_spaces.ts";
+import { parseCockpitCommand as p, tokenize } from "./cockpit_tmux_verbs.ts";
 
-const err = (argv: string[]) => { try { p(argv); } catch (e) { return e instanceof HubOpError ? e.code : String(e); } return "parsed"; };
+const err = (argv: string[]) => { try { p(argv); } catch (e) { return e instanceof CockpitOpError ? e.code : String(e); } return "parsed"; };
 
 describe("tmux vocabulary", () => {
   test.each([
@@ -83,6 +83,6 @@ describe("tokenize (the : prompt)", () => {
     expect(tokenize(`send-keys -t s1:p1 "hello world" Enter`)).toEqual(["send-keys", "-t", "s1:p1", "hello world", "Enter"]);
     expect(tokenize(`rename-window 'my space'  `)).toEqual(["rename-window", "my space"]);
     expect(tokenize(`a\\ b "" c`)).toEqual(["a b", "", "c"]);
-    expect(() => tokenize(`"open`)).toThrow(HubOpError);
+    expect(() => tokenize(`"open`)).toThrow(CockpitOpError);
   });
 });

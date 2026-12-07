@@ -10,7 +10,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import type { Server } from "node:http";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
-import { startHubControl, type HubControl } from "../../../harness/launcher/hub_control.ts";
+import { startCockpitControl, type CockpitControl } from "../../../harness/launcher/cockpit_control.ts";
 import { instancePaths } from "../src/instance.ts";
 import { ideBun, ideRepo, startRuntimeServer, workerEnv } from "../src/runtime_host.ts";
 
@@ -18,7 +18,7 @@ const HOST_TOKEN = "f".repeat(64);
 let data: string;
 let port: number;
 let health: Server;
-let control: HubControl | null = null;
+let control: CockpitControl | null = null;
 
 beforeEach(async () => {
   data = mkdtempSync(join(tmpdir(), "herd-runtime-"));
@@ -39,19 +39,19 @@ const get = (path: string, headers: Record<string, string> = {}) => fetch(`http:
 describe("/healthz", () => {
   test("503 until instance main answers its handshake, then 200", async () => {
     expect((await get("/healthz")).status).toBe(503);
-    control = startHubControl({ dir: instancePaths(data, "main").run, exec: async () => null });
+    control = startCockpitControl({ dir: instancePaths(data, "main").run, exec: async () => null });
     const res = await get("/healthz");
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ ok: true, instance: "main", pid: process.pid });
   });
 
   test("another instance does not make the add-on healthy", async () => {
-    control = startHubControl({ dir: instancePaths(data, "work").run, exec: async () => null });
+    control = startCockpitControl({ dir: instancePaths(data, "work").run, exec: async () => null });
     expect((await get("/healthz")).status).toBe(503);
   });
 
   test("a browser Origin is 403, other paths are 404, and the token never appears", async () => {
-    control = startHubControl({ dir: instancePaths(data, "main").run, exec: async () => null });
+    control = startCockpitControl({ dir: instancePaths(data, "main").run, exec: async () => null });
     expect((await get("/healthz", { origin: "http://evil.example" })).status).toBe(403);
     expect((await get("/cmd")).status).toBe(404);
     expect(await (await get("/healthz")).text()).not.toContain(control.discovery.token);
@@ -71,7 +71,7 @@ describe("the GUI mirror", () => {
     const spaces = instancePaths(data, "main").spaces;
     mkdirSync(dirname(spaces), { recursive: true });
     writeFileSync(spaces, JSON.stringify(LAYOUT));
-    return startHubControl({
+    return startCockpitControl({
       dir: instancePaths(data, "main").run,
       exec: async (op) => (op.op === "agent.list" ? [{ id: "L1", name: "alpha", status: "needs-approval", attention: "needs-you", cwd: "C:/secret/repo" }] : null),
     });

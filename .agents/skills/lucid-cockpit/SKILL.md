@@ -7,7 +7,7 @@ metadata:
 
 # LUCID Cockpit
 
-Cockpit (`lucid cockpit`) is LUCID's terminal view (ADR-0750). There is no other command name for it; Lucid Hub is a different product. Protocol names keep their old spelling: the `no_hub` error code and files such as `hub-discovery-<pid>.json`.
+Cockpit (`lucid cockpit`) is LUCID's terminal view (ADR-0750). There is no other command name for it; Lucid Hub is a different product. A stopped Cockpit answers `{"error":"no_cockpit"}`, and its files are named `cockpit-...`.
 
 Contract v3: the Cockpit control CLI, `lucid cockpit` (v2) plus the optional Herd add-on (`lucid herd`, last section).
 
@@ -23,9 +23,9 @@ Before any other Cockpit command, check that a live Cockpit answers:
 lucid cockpit status
 ```
 
-Exit status 0 with a JSON object that has no `error` field means a verified Cockpit is listening. `{"error":"no_hub"}` with exit status 1 means there is no Cockpit to control: say so and stop.
+Exit status 0 with a JSON object that has no `error` field means a verified Cockpit is listening. `{"error":"no_cockpit"}` with exit status 1 means there is no Cockpit to control: say so and stop.
 
-`status` is the only check that counts. The CLI finds Cockpit through a `hub-discovery-<pid>.json` file and then proves Cockpit behind it with a nonce handshake. A file left behind by a crashed Cockpit fails that handshake and is ignored. So a discovery file on disk proves nothing on its own, and you have no reason to open it: it holds a secret token (see the safety rules).
+`status` is the only check that counts. The CLI finds Cockpit through a `cockpit-discovery-<pid>.json` file and then proves Cockpit behind it with a nonce handshake. A file left behind by a crashed Cockpit fails that handshake and is ignored. So a discovery file on disk proves nothing on its own, and you have no reason to open it: it holds a secret token (see the safety rules).
 
 If there is no Cockpit, tell the user and ask whether they want one. Do not launch bare `lucid cockpit` from your own tool shell. It is a full-screen interactive TUI that needs a real terminal, and when it has to spawn its own engine, that engine lives and dies with that terminal. If you are running inside herdr (`test "${HERDR_ENV:-}" = 1`) and the user says yes, start it in a sibling herdr pane so it gets a real terminal without taking the user's focus:
 
@@ -152,7 +152,7 @@ The default is one new agent in the user's current repository, with the human's 
 4. Give it the work. Write the prompt as a complete task: the agent has none of your conversation.
 
    ```bash
-   lucid cockpit agent prompt <agent-id> "Add unit tests for closeLeaf in harness/launcher/hub_tui.ts. Run bun test on that file and report the result."
+   lucid cockpit agent prompt <agent-id> "Add unit tests for closeLeaf in harness/launcher/cockpit_tui.ts. Run bun test on that file and report the result."
    ```
 
 5. Poll its status until it settles. Look at one real response first to confirm the field name, then loop with a bound so a stuck agent cannot hang you:
@@ -203,7 +203,7 @@ The sidebar is the human's keyboard and mouse; you use the CLI routes for the sa
 Worked example: two agents in one tab. The user asks for two agents on the flaky tests, side by side in a new tab of their current space, with the one they care about sorting first in the fleet:
 
 ```bash
-lucid cockpit status                             # verified Cockpit; {"error":"no_hub"} stops you
+lucid cockpit status                             # verified Cockpit; {"error":"no_cockpit"} stops you
 lucid cockpit tab create --help                  # learn the flags, pass the space id
 lucid cockpit tab create ...                     # read the new tab id from the JSON, say s1:t2
 lucid cockpit list-panes                         # the new tab starts with one pane; read its id

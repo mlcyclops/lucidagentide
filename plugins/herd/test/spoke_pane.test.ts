@@ -6,7 +6,7 @@
 // entries already through the engine's scan, a flagged one withheld): the pane draws the header from
 // the poll and the recalled entries, terminal-safe and bounded; a recall is not repeated while the
 // task is unchanged; a typed line is exactly the `agent prompt` follow-up; a follow-up reads the
-// task fresh and refuses a task that parked since the last poll; a down hub keeps the last content,
+// task fresh and refuses a task that parked since the last poll; a down cockpit keeps the last content,
 // stale. In a running server a focused spoke pane clears `unseen` and `next` reaches a settled spoke
 // row. Nothing here reaches /api/remote-spokes/decide.
 
@@ -15,12 +15,12 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { EngineDiscovery } from "../../../desktop/engine_discovery.ts";
-import { callHub } from "../../../harness/launcher/hub_control.ts";
-import { HubOpError, Spaces } from "../../../harness/launcher/hub_spaces.ts";
+import { callCockpit } from "../../../harness/launcher/cockpit_control.ts";
+import { CockpitOpError, Spaces } from "../../../harness/launcher/cockpit_spaces.ts";
 import { HerdAttention } from "../src/attention.ts";
 import { MachineSet, machinesPath, saveMachines, SPOKES_MACHINE } from "../src/engines.ts";
-import { attachHub } from "../src/hub_client.ts";
-import { startHubServer, type HubServer } from "../src/hub_server.ts";
+import { attachCockpit } from "../src/cockpit_client.ts";
+import { startCockpitServer, type CockpitServer } from "../src/cockpit_server.ts";
 import { connectInstance } from "../src/instance.ts";
 import { MAX_PANE_ENTRIES, MAX_PANE_TEXT, paneEntries, SPOKE_RECALL_MIN_MS, spokeBody, spokePaneCommand, SpokePanes } from "../src/spoke_pane.ts";
 
@@ -70,17 +70,17 @@ const recallView = (): Record<string, unknown> => ({
   ],
 });
 
-interface FakeHub { record: EngineDiscovery; seen: { method: string; path: string; token: string | null; body: unknown }[]; view: Record<string, unknown>; recall: Record<string, unknown>; reply: Record<string, unknown>; stop(): void }
+interface FakeCockpit { record: EngineDiscovery; seen: { method: string; path: string; token: string | null; body: unknown }[]; view: Record<string, unknown>; recall: Record<string, unknown>; reply: Record<string, unknown>; stop(): void }
 
-const hubs: FakeHub[] = [];
-const servers: HubServer[] = [];
+const cockpits: FakeCockpit[] = [];
+const servers: CockpitServer[] = [];
 let data: string;
 
-/** This server's own engine: the remote-spokes routes, and an empty fleet for the hub's own poll. */
-function fakeHub(view: Record<string, unknown> = spokesView()): FakeHub {
+/** This server's own engine: the remote-spokes routes, and an empty fleet for the cockpit's own poll. */
+function fakeCockpit(view: Record<string, unknown> = spokesView()): FakeCockpit {
   const nonce = crypto.randomUUID();
   const token = `token-${nonce}`;
-  const seen: FakeHub["seen"] = [];
+  const seen: FakeCockpit["seen"] = [];
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
@@ -89,15 +89,15 @@ function fakeHub(view: Record<string, unknown> = spokesView()): FakeHub {
       const body: unknown = req.method === "POST" ? await req.json().catch(() => null) : undefined;
       if (pathname.startsWith("/api/remote-spokes")) seen.push({ method: req.method, path: pathname, token: req.headers.get("x-lucid-token"), body });
       if (req.headers.get("x-lucid-token") !== token) return Response.json({ ok: false, error: "forbidden" }, { status: 403 });
-      if (pathname === "/api/remote-spokes" && req.method === "GET") return Response.json({ ok: true, data: hub.view });
-      if (pathname === "/api/remote-spokes/recall" && req.method === "POST") return Response.json({ ok: true, data: hub.recall });
-      if (pathname === "/api/remote-spokes/followup" && req.method === "POST") return Response.json({ ok: true, data: hub.reply });
+      if (pathname === "/api/remote-spokes" && req.method === "GET") return Response.json({ ok: true, data: cockpit.view });
+      if (pathname === "/api/remote-spokes/recall" && req.method === "POST") return Response.json({ ok: true, data: cockpit.recall });
+      if (pathname === "/api/remote-spokes/followup" && req.method === "POST") return Response.json({ ok: true, data: cockpit.reply });
       if (pathname.startsWith("/api/remote-spokes")) return new Response("not found", { status: 404 });
       if (pathname === "/api/fleet/status") return Response.json({ ok: true, data: { lanes: [] } });
       return Response.json({ ok: true, data: {} });
     },
   });
-  const hub: FakeHub = {
+  const cockpit: FakeCockpit = {
     record: { v: 1, pid: process.pid, port: server.port!, nonce, version: "9.9", flavor: "agent", startedAt: new Date().toISOString(), token },
     seen,
     view,
@@ -105,14 +105,14 @@ function fakeHub(view: Record<string, unknown> = spokesView()): FakeHub {
     reply: { ok: true, data: { task: TASK_3 } },
     stop: () => { void server.stop(true); },
   };
-  hubs.push(hub);
-  return hub;
+  cockpits.push(cockpit);
+  return cockpit;
 }
 
-/** A spokes machine on the fake hub, polled once, and a pane set on it with a clock the test moves. */
+/** A spokes machine on the fake cockpit, polled once, and a pane set on it with a clock the test moves. */
 async function setup(view?: Record<string, unknown>) {
-  const hub = fakeHub(view);
-  const set = new MachineSet(null, hub.record);
+  const cockpit = fakeCockpit(view);
+  const set = new MachineSet(null, cockpit.record);
   set.machineCommand(["machine", "add", SPOKES_MACHINE]);
   await set.tick(SPOKES_MACHINE);
   const clock = { now: 1_000_000 };
@@ -131,13 +131,13 @@ async function setup(view?: Record<string, unknown>) {
       await n.promise;
     }
   };
-  return { hub, set, panes, clock, until };
+  return { cockpit, set, panes, clock, until };
 }
 
 const plain = (rows: readonly string[]) => rows.map((r) => Bun.stripANSI(r)).join("\n");
-const recalls = (hub: FakeHub) => hub.seen.filter((s) => s.path === "/api/remote-spokes/recall").length;
+const recalls = (cockpit: FakeCockpit) => cockpit.seen.filter((s) => s.path === "/api/remote-spokes/recall").length;
 const codeOf = async (f: () => Promise<unknown> | unknown): Promise<string> => {
-  try { await f(); return "ok"; } catch (e) { return e instanceof HubOpError ? e.code : `?${String(e)}`; }
+  try { await f(); return "ok"; } catch (e) { return e instanceof CockpitOpError ? e.code : `?${String(e)}`; }
 };
 
 beforeEach(() => {
@@ -145,16 +145,16 @@ beforeEach(() => {
 });
 afterEach(async () => {
   for (const s of servers.splice(0)) { s.stop(); await s.done; }
-  for (const h of hubs.splice(0)) h.stop();
+  for (const h of cockpits.splice(0)) h.stop();
   rmSync(data, { recursive: true, force: true });
 });
 
 describe("the spoke pane (ADR-0559)", () => {
   test("it draws the header from the poll and the recalled entries, newest at the bottom; escapes and controls are stripped; a withheld entry is a note", async () => {
-    const { hub, panes } = await setup();
+    const { cockpit, panes } = await setup();
     await panes.sync([REF_3]);
-    expect(hub.seen.filter((s) => s.method === "POST").map((s) => [s.path, s.token, s.body])).toEqual([
-      ["/api/remote-spokes/recall", hub.record.token, { node: NODE_B, task: TASK_3 }],
+    expect(cockpit.seen.filter((s) => s.method === "POST").map((s) => [s.path, s.token, s.body])).toEqual([
+      ["/api/remote-spokes/recall", cockpit.record.token, { node: NODE_B, task: TASK_3 }],
     ]);
     const rows = panes.pane(REF_3, 80, 24, true);
     expect(rows).toHaveLength(24);
@@ -186,43 +186,43 @@ describe("the spoke pane (ADR-0559)", () => {
   });
 
   test("a recall is not repeated while turns and state are unchanged, never while one is in flight, and at most once per 5 s", async () => {
-    const { hub, set, panes, clock } = await setup();
+    const { cockpit, set, panes, clock } = await setup();
     const first = panes.sync([REF_3]);
     clock.now += 10 * SPOKE_RECALL_MIN_MS;
     const during = panes.sync([REF_3]); // the first is still in flight
     await Promise.all([first, during]);
-    expect(recalls(hub)).toBe(1);
+    expect(recalls(cockpit)).toBe(1);
     clock.now += 10 * SPOKE_RECALL_MIN_MS;
     await panes.sync([REF_3]);
-    expect(recalls(hub)).toBe(1); // same turns, same state
+    expect(recalls(cockpit)).toBe(1); // same turns, same state
     // The task moves on; the next listing brings it, and the pane recalls once.
-    hub.view = spokesView({ b: [{ id: TASK_3, name: "eval", state: "working", turns: 4, updatedAt: 2 }] });
+    cockpit.view = spokesView({ b: [{ id: TASK_3, name: "eval", state: "working", turns: 4, updatedAt: 2 }] });
     await set.tick(SPOKES_MACHINE);
     await panes.sync([REF_3]);
-    expect(recalls(hub)).toBe(2);
+    expect(recalls(cockpit)).toBe(2);
     // It settles 1 s later: within the 5 s floor nothing is recalled, after it one recall.
-    hub.view = spokesView({ b: [{ id: TASK_3, name: "eval", state: "idle", turns: 4, updatedAt: 3 }] });
+    cockpit.view = spokesView({ b: [{ id: TASK_3, name: "eval", state: "idle", turns: 4, updatedAt: 3 }] });
     await set.tick(SPOKES_MACHINE);
     clock.now += 1000;
     await panes.sync([REF_3]);
-    expect(recalls(hub)).toBe(2);
+    expect(recalls(cockpit)).toBe(2);
     clock.now += SPOKE_RECALL_MIN_MS;
     await panes.sync([REF_3]);
-    expect(recalls(hub)).toBe(3);
+    expect(recalls(cockpit)).toBe(3);
     expect(plain(panes.pane(REF_3, 80, 24, false))).toContain("eval · idle · 4 turns");
   });
 
   test("a typed line is the agent prompt follow-up, body exact; decision keys are refused human_only and send nothing", async () => {
-    const { hub, panes, until } = await setup();
+    const { cockpit, panes, until } = await setup();
     await panes.sync([REF_3]);
-    hub.seen.length = 0;
+    cockpit.seen.length = 0;
     for (const key of ["y", "s", "d", "a", "i"]) {
       expect(panes.input(REF_3, key, false)).toBe(true);
       expect(panes.hint(REF_3)).toStartWith("human_only:");
     }
     expect(panes.input(REF_3, "c", false)).toBe(true);
     expect(panes.hint(REF_3)).toStartWith("not_supported:");
-    expect(hub.seen).toEqual([]);
+    expect(cockpit.seen).toEqual([]);
     expect(panes.input(REF_3, "\r", true)).toBe(true);
     expect(panes.modal()).toBe(true);
     panes.input(REF_3, "now run the full suite", false);
@@ -230,41 +230,41 @@ describe("the spoke pane (ADR-0559)", () => {
     panes.input(REF_3, "\r", true);
     expect(panes.modal()).toBe(false);
     await until(() => panes.hint(REF_3) === "follow-up sent");
-    expect(hub.seen.map((s) => [s.method, s.path, s.body])).toEqual([
+    expect(cockpit.seen.map((s) => [s.method, s.path, s.body])).toEqual([
       ["GET", "/api/remote-spokes", undefined],
       ["POST", "/api/remote-spokes/followup", { node: NODE_B, task: TASK_3, text: "now run the full suite" }],
     ]);
   });
 
   test("a task that parked after the last poll is refused agent_blocked from the pane and the CLI alike, and nothing is sent", async () => {
-    const { hub, set, panes, until } = await setup();
+    const { cockpit, set, panes, until } = await setup();
     await panes.sync([REF_3]);
     // The poll says idle; the task has since parked on an approval.
-    hub.view = spokesView({ b: [{ id: TASK_3, name: "eval", state: "awaiting_approval", turns: 3, updatedAt: 2 }] });
-    hub.seen.length = 0;
+    cockpit.view = spokesView({ b: [{ id: TASK_3, name: "eval", state: "awaiting_approval", turns: 3, updatedAt: 2 }] });
+    cockpit.seen.length = 0;
     panes.input(REF_3, "\r", true);
     panes.input(REF_3, "go on\r", false);
     await until(() => panes.hint(REF_3).startsWith("agent_blocked:"));
     expect(await codeOf(() => set.command(["agent", "prompt", REF_3, "go", "on"], async () => null))).toBe("agent_blocked");
-    expect(hub.seen.map((s) => [s.method, s.path])).toEqual([["GET", "/api/remote-spokes"], ["GET", "/api/remote-spokes"]]);
+    expect(cockpit.seen.map((s) => [s.method, s.path])).toEqual([["GET", "/api/remote-spokes"], ["GET", "/api/remote-spokes"]]);
     // A fresh read that fails falls back to the last poll, which still says parked for REF_2.
-    hub.view = UNAVAILABLE;
+    cockpit.view = UNAVAILABLE;
     expect(await codeOf(() => set.command(["agent", "prompt", REF_2, "go"], async () => null))).toBe("agent_blocked");
-    expect(hub.seen.some((s) => s.path === "/api/remote-spokes/followup" || s.path === "/api/remote-spokes/decide")).toBe(false);
+    expect(cockpit.seen.some((s) => s.path === "/api/remote-spokes/followup" || s.path === "/api/remote-spokes/decide")).toBe(false);
     // The pane says where the decision is, and Enter opens no composer on a parked task.
     expect(plain(panes.pane(REF_2, 120, 24, true))).toContain("decide it in the IDE's Remote Spokes panel");
     expect(panes.input(REF_2, "\r", true)).toBe(true);
     expect(panes.modal()).toBe(false);
   });
 
-  test("a down hub keeps the last content, marked stale with the hub's reason, and recalls nothing", async () => {
-    const { hub, set, panes, clock } = await setup();
+  test("a down cockpit keeps the last content, marked stale with the cockpit's reason, and recalls nothing", async () => {
+    const { cockpit, set, panes, clock } = await setup();
     await panes.sync([REF_3]);
-    hub.view = UNAVAILABLE;
+    cockpit.view = UNAVAILABLE;
     await set.tick(SPOKES_MACHINE);
     clock.now += 10 * SPOKE_RECALL_MIN_MS;
     await panes.sync([REF_3]);
-    expect(recalls(hub)).toBe(1);
+    expect(recalls(cockpit)).toBe(1);
     const frame = plain(panes.pane(REF_3, 160, 24, false));
     expect(frame).toContain("· stale");
     expect(frame).toContain("The Remote Spokes plugin is not running");
@@ -308,13 +308,13 @@ describe("the spoke pane (ADR-0559)", () => {
 
 describe("in a running server", () => {
   test("rebind opens a spoke pane, a focused one clears unseen, and next reaches a settled spoke row", async () => {
-    const hub = fakeHub(settledView());
+    const cockpit = fakeCockpit(settledView());
     saveMachines(machinesPath(data, "main"), [{ name: SPOKES_MACHINE, kind: "spokes" }]);
-    const s = startHubServer({ data, classic: null, attached: { engine: hub.record, spawned: false, child: null } });
+    const s = startCockpitServer({ data, classic: null, attached: { engine: cockpit.record, spawned: false, child: null } });
     servers.push(s);
     const d = await connectInstance(data, "main");
     if (!d) throw new Error("no handshake");
-    const cmd = async (...argv: string[]) => callHub(d, argv);
+    const cmd = async (...argv: string[]) => callCockpit(d, argv);
     /** Poll a verb until `ok` holds. A real delay on purpose: the server's engine and machine polls run
      *  on their own real timers, which a test of the running server cannot drive, and a frame is sent
      *  only when it changes, so no frame is a dependable signal for an attention change. */
@@ -333,7 +333,7 @@ describe("in a running server", () => {
     await until(() => attentionOf(REF_3), (a) => a === "unseen");
 
     const frames: string[] = [];
-    const att = await attachHub(d, { cols: 120, rows: 40, onFrame: (lines) => { frames.push(lines.map((l) => Bun.stripANSI(l)).join("\n")); } });
+    const att = await attachCockpit(d, { cols: 120, rows: 40, onFrame: (lines) => { frames.push(lines.map((l) => Bun.stripANSI(l)).join("\n")); } });
     const rebound = await cmd("pane", "rebind", "agent", REF_3);
     expect(rebound.status).toBe(200);
     expect(rec(rebound.body.data)).toMatchObject({ deck: "agent", lane: REF_3 });
@@ -346,7 +346,7 @@ describe("in a running server", () => {
     expect(rec(next.body.data).message).toBe("lint: unseen");
     const panes = (await cmd("pane", "list")).body.data;
     expect(rec((Array.isArray(panes) ? panes : []).find((p) => rec(p).focused === true)).lane).toBe(REF_4);
-    expect(hub.seen.some((x) => x.path === "/api/remote-spokes/decide" || x.path === "/api/remote-spokes/approvals")).toBe(false);
+    expect(cockpit.seen.some((x) => x.path === "/api/remote-spokes/decide" || x.path === "/api/remote-spokes/approvals")).toBe(false);
     att.detach();
     await att.closed;
   }, 20_000);

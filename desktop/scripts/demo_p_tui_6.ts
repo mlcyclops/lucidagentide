@@ -3,7 +3,7 @@
 
 // Increment P-TUI.6 (ADR-0435) - the deck STRIP + the fuzzy PALETTE.
 //
-// Drives the REAL engine (house fake ACP agent) and the REAL HubComponent in-process (no tty),
+// Drives the REAL engine (house fake ACP agent) and the REAL CockpitComponent in-process (no tty),
 // through the real key and SGR mouse input paths:
 //   [1] the strip: one line above the status bar, `digit glyph name count`, counts IDENTICAL to
 //       the deck sidebar's badges on the same frame; digits 1-9,0 still rebind the focused pane;
@@ -19,9 +19,9 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { buildPaletteItems, filterPalette } from "../../harness/launcher/hub_palette.ts";
-import { Spaces } from "../../harness/launcher/hub_spaces.ts";
-import { HubComponent, findEngine } from "../../harness/launcher/hub_tui.ts";
+import { buildPaletteItems, filterPalette } from "../../harness/launcher/cockpit_palette.ts";
+import { Spaces } from "../../harness/launcher/cockpit_spaces.ts";
+import { CockpitComponent, findEngine } from "../../harness/launcher/cockpit_tui.ts";
 import { buildFakeOmp, isolatedHome } from "./demo_fake_omp.ts"; // runs on Windows too
 
 function assert(cond: unknown, msg: string): void {
@@ -81,7 +81,7 @@ try {
   spaces.focus("s1");
   spaces.setRail(false); // [1] compares the strip against the deck SIDEBAR's badges
   const ui = { requestRender() { /* headless */ }, terminal: { rows: 30 } };
-  const view = new HubComponent(ui, engine, { spaces, prioritiesPath: join(dataRoot, "prio.json") });
+  const view = new CockpitComponent(ui, engine, { spaces, prioritiesPath: join(dataRoot, "prio.json") });
   await view.refresh();
   const W = 140;
   const frame = () => view.render(W).map((l) => Bun.stripANSI(l));
@@ -123,7 +123,7 @@ try {
   console.log("\n[3] the palette overlay: ctrl+k, type, move, Enter dispatches per kind");
   const overlayOpen = () => frame().some((l) => l.includes("◆ palette"));
   view.handleInput("\x0b");
-  assert(overlayOpen(), "ctrl+k opens the palette (hub-owned focus)");
+  assert(overlayOpen(), "ctrl+k opens the palette (cockpit-owned focus)");
   for (const ch of "sec") view.handleInput(ch);
   const rows3 = frame().filter((l) => l.includes(" deck "));
   assert(rows3[0]!.includes("Security"), "typing filters live: Security is the top row under 'sec'");

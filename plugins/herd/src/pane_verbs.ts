@@ -11,13 +11,13 @@
 //   pane move <pane> --new-tab [-n <name>]
 //   pane rename <pane> <label...> | pane rename <pane> --clear
 //
-// Directions resolve by geometry on the rects the hub renders (hub_tui.paneRects at the size the
+// Directions resolve by geometry on the rects the cockpit renders (cockpit_tui.paneRects at the size the
 // server renders at), so `--direction left` and `prefix+h` land on the same pane, and `--cells`
 // moves the divider by the same cells the resize-mode key does. Pane ids never change on a move
 // within a space (ADR-0436: ids are never reused).
 
-import { paneRects } from "../../../harness/launcher/hub_tui.ts";
-import { HubOpError, leaves, neighborPane, type PaneDirection, type Spaces } from "../../../harness/launcher/hub_spaces.ts";
+import { paneRects } from "../../../harness/launcher/cockpit_tui.ts";
+import { CockpitOpError, leaves, neighborPane, type PaneDirection, type Spaces } from "../../../harness/launcher/cockpit_spaces.ts";
 
 export type HerdPaneOp =
   | { op: "pane.focus.direction"; target?: string; dir: PaneDirection }
@@ -31,7 +31,7 @@ export const HERD_PANE_USAGE =
   "pane focus|swap [-t <pane>] --direction left|right|up|down | pane resize [-t <pane>] -L|-R|-U|-D --cells <n> | " +
   "pane move <pane> --tab <tab> --split right|down | pane move <pane> --new-tab [-n <name>] | pane rename <pane> <label>|--clear";
 
-const usage = (msg: string): HubOpError => new HubOpError("usage", `${msg} (usage: ${HERD_PANE_USAGE})`);
+const usage = (msg: string): CockpitOpError => new CockpitOpError("usage", `${msg} (usage: ${HERD_PANE_USAGE})`);
 const DIRS: Record<string, PaneDirection> = { left: "left", right: "right", up: "up", down: "down" };
 const TMUX_DIRS: Record<string, PaneDirection> = { "-L": "left", "-R": "right", "-U": "up", "-D": "down" };
 
@@ -110,7 +110,7 @@ export function parseHerdPaneCommand(argv: readonly string[]): HerdPaneOp | null
   return null;
 }
 
-/** The pane region the hub renders at right now (cells): directions and cells resolve against it. */
+/** The pane region the cockpit renders at right now (cells): directions and cells resolve against it. */
 export interface PaneRegion { w: number; h: number }
 
 export function runHerdPaneOp(spaces: Spaces, op: HerdPaneOp, region: PaneRegion): unknown {
@@ -120,7 +120,7 @@ export function runHerdPaneOp(spaces: Spaces, op: HerdPaneOp, region: PaneRegion
       const { tab, index, leaf } = spaces.pane(op.target);
       const ring = leaves(tab.tree);
       const next = neighborPane(paneRects(tab.tree, region.w, region.h), index, op.dir);
-      if (next === null) throw new HubOpError("no_pane", `no pane ${op.dir === "up" ? "above" : op.dir === "down" ? "below" : `to the ${op.dir}`} of ${leaf.id}`);
+      if (next === null) throw new CockpitOpError("no_pane", `no pane ${op.dir === "up" ? "above" : op.dir === "down" ? "below" : `to the ${op.dir}`} of ${leaf.id}`);
       const other = ring[next]!;
       if (op.op === "pane.focus.direction") return { focused: spaces.focusPane(other.id).id, from: leaf.id };
       spaces.swap(leaf.id, other.id);

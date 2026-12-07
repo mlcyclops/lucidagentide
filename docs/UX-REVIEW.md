@@ -226,7 +226,7 @@ still be summoned to explain a setting.
 
 **P1-12. Fleet dock hides its layout controls.**
 - Evidence: 9 items behind "More" (`fleet_grid.ts:251-262`): Orbit view, 4 layouts, Group by repo,
-  New board, Open the grid first, Classic hub in a terminal. The add button reads "Agent"
+  New board, Open the grid first, Cockpit in a terminal. The add button reads "Agent"
   (`fleet_grid.ts:318`).
 - Recommendation: a visible view switcher (Orbit / Grid) and "+ Agent"; keep boards and terminal in More.
 

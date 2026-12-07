@@ -3,12 +3,12 @@
 
 // Increment P-TUI.5 E2 (ADR-0434) - the rail's AGENTS panel + per-lane priority.
 //
-// Part A drives the REAL headless hub (`lucid cockpit --headless`) on the REAL dev.ts engine (over the
-// house fake ACP agent) through the REAL `lucid cockpit <cmd>` CLI; part B runs the same HubComponent
+// Part A drives the REAL headless cockpit (`lucid cockpit --headless`) on the REAL dev.ts engine (over the
+// house fake ACP agent) through the REAL `lucid cockpit <cmd>` CLI; part B runs the same CockpitComponent
 // in-process (no tty) and feeds it the exact SGR mouse bytes a terminal sends:
 //   [1] two real lanes spawn; `lucid cockpit agent priority <name> <1-9>` answers with the display-order
-//       note and round-trips hub-agent-priorities.json (v1, 0600, keyed by lane NAME); a lane the
-//       engine does not know is not_found; a non-numeric priority is a usage error with no hub call
+//       note and round-trips cockpit-agent-priorities.json (v1, 0600, keyed by lane NAME); a lane the
+//       engine does not know is not_found; a non-numeric priority is a usage error with no cockpit call
 //   [2] the rail renders the AGENTS header with the row count and one row per lane - status glyph,
 //       name, model short-name, elapsed, p<n> badge - ordered by priority DESC then status then name
 //   [3] a click on a row SELECTS it; a second click ATTACHES the lane into the focused pane (the
@@ -20,10 +20,10 @@
 import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { agentPrioritiesPath, loadPriorities, HubAgentsPanel } from "../../harness/launcher/hub_agents_panel.ts";
-import { connectHub } from "../../harness/launcher/hub_control.ts";
-import { loadSpaces, Spaces, spacesPath, saveSpaces } from "../../harness/launcher/hub_spaces.ts";
-import { DECKS, HubComponent, findEngine, railRows } from "../../harness/launcher/hub_tui.ts";
+import { agentPrioritiesPath, loadPriorities, CockpitAgentsPanel } from "../../harness/launcher/cockpit_agents_panel.ts";
+import { connectCockpit } from "../../harness/launcher/cockpit_control.ts";
+import { loadSpaces, Spaces, spacesPath, saveSpaces } from "../../harness/launcher/cockpit_spaces.ts";
+import { DECKS, CockpitComponent, findEngine, railRows } from "../../harness/launcher/cockpit_tui.ts";
 import { buildFakeOmp, isolatedHome, POSIX_MODES } from "./demo_fake_omp.ts"; // runs on Windows too
 
 function assert(cond: unknown, msg: string): void {
@@ -48,20 +48,20 @@ probe.stop(true);
 const fakeOmp = buildFakeOmp(dataRoot, repo); // runs on Windows too (demo_fake_omp.ts)
 const env = { ...process.env, LUCID_DATA_ROOT: dataRoot, ...isolatedHome(home), LUCID_OMP_BIN: fakeOmp };
 
-interface HubErr { error?: string; message?: string }
+interface CockpitErr { error?: string; message?: string }
 
-async function hub<T = Record<string, never>>(...args: string[]): Promise<{ code: number; out: T; err: HubErr }> {
+async function cockpit<T = Record<string, never>>(...args: string[]): Promise<{ code: number; out: T; err: CockpitErr }> {
   const p = Bun.spawn(["bun", lucid, "cockpit", ...args], { cwd: repo, env, stdout: "pipe", stderr: "pipe" });
   const [out, err, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
   const parse = (s: string): unknown => { try { return JSON.parse(s); } catch { return { message: s.trim() }; } };
   // Demo-only unchecked cast: the CLI's JSON shape per command is exactly what each step asserts on.
-  return { code, out: parse(out) as T, err: parse(err) as HubErr };
+  return { code, out: parse(out) as T, err: parse(err) as CockpitErr };
 }
 
 const engineProc = Bun.spawn(["bun", join(repo, "desktop", "dev.ts")], {
   cwd: repo, env: { ...env, PORT: String(enginePort) }, stdout: "ignore", stderr: "ignore",
 });
-let hubProc: Bun.Subprocess | null = null;
+let cockpitProc: Bun.Subprocess | null = null;
 
 try {
   for (let i = 0; i < 150 && !(await findEngine({ LUCID_DATA_ROOT: dataRoot })); i++) await sleep(200);
@@ -69,34 +69,34 @@ try {
   if (!engine) throw new Error("the demo engine did not come up");
 
   console.log("[1] the CLI verb: priority round-trips the store; refusals are named");
-  hubProc = Bun.spawn(["bun", lucid, "cockpit", "--headless"], { cwd: repo, env, stdout: "ignore", stderr: "ignore" });
-  for (let i = 0; i < 150 && !(await connectHub(dataRoot)); i++) await sleep(200);
-  const sa = await hub<{ lane: { id: string; name: string } }>("agent", "spawn", "--cwd", repo, "--name", "api");
-  const sb = await hub<{ lane: { id: string; name: string } }>("agent", "spawn", "--cwd", repo, "--name", "web");
+  cockpitProc = Bun.spawn(["bun", lucid, "cockpit", "--headless"], { cwd: repo, env, stdout: "ignore", stderr: "ignore" });
+  for (let i = 0; i < 150 && !(await connectCockpit(dataRoot)); i++) await sleep(200);
+  const sa = await cockpit<{ lane: { id: string; name: string } }>("agent", "spawn", "--cwd", repo, "--name", "api");
+  const sb = await cockpit<{ lane: { id: string; name: string } }>("agent", "spawn", "--cwd", repo, "--name", "web");
   assert(sa.code === 0 && sb.code === 0, `two real lanes spawned through the engine (${sa.out.lane?.name}, ${sb.out.lane?.name})`);
   const apiId = sa.out.lane.id;
-  const pr = await hub<{ name: string; priority: number; note: string }>("agent", "priority", "web", "7");
+  const pr = await cockpit<{ name: string; priority: number; note: string }>("agent", "priority", "web", "7");
   assert(pr.code === 0 && pr.out.name === "web" && pr.out.priority === 7, "agent priority web 7 lands on the lane by NAME");
   assert(pr.out.note.includes("display order") && pr.out.note.includes("not scheduling"), `the reply SAYS what priority is: "${pr.out.note}"`);
-  const byId = await hub<{ name: string; priority: number }>("agent", "priority", apiId, "2");
+  const byId = await cockpit<{ name: string; priority: number }>("agent", "priority", apiId, "2");
   assert(byId.code === 0 && byId.out.name === "api", "the lane resolves by id too (the executor's own lane lookup)");
   const storePath = agentPrioritiesPath(dataRoot);
   const stored = JSON.parse(readFileSync(storePath, "utf8")) as { v: number; priorities: Record<string, number> };
   assert(stored.v === 1 && stored.priorities.web === 7 && stored.priorities.api === 2 && (!POSIX_MODES || (statSync(storePath).mode & 0o777) === 0o600),
-    "hub-agent-priorities.json: v1, keyed by lane name, 0600, beside hub-spaces.json");
-  const nf = await hub("agent", "priority", "nope", "5");
+    "cockpit-agent-priorities.json: v1, keyed by lane name, 0600, beside cockpit-spaces.json");
+  const nf = await cockpit("agent", "priority", "nope", "5");
   assert(nf.code === 1 && nf.err.error === "not_found", "a lane the engine does not know is not_found");
-  const us = await hub("agent", "priority", "api", "high");
+  const us = await cockpit("agent", "priority", "api", "high");
   assert(us.code === 1 && us.err.error === "usage" && (us.err.message ?? "").includes("whole number"), "a non-numeric priority is a usage error (answered locally)");
-  hubProc.kill("SIGTERM");
-  await hubProc.exited;
+  cockpitProc.kill("SIGTERM");
+  await cockpitProc.exited;
 
   console.log("\n[2] the rail renders the panel: glyph, name, model, elapsed, p<n>, priority order");
   const layoutFile = spacesPath(dataRoot);
   const spaces = loadSpaces(layoutFile, (d) => DECKS.some((x) => x.id === d)) ?? new Spaces();
   spaces.onChange = () => saveSpaces(layoutFile, spaces);
   const ui = { requestRender() { /* headless */ }, terminal: { rows: 30 } };
-  const view = new HubComponent(ui, engine, { spaces, prioritiesPath: storePath });
+  const view = new CockpitComponent(ui, engine, { spaces, prioritiesPath: storePath });
   await view.refresh();
   const W = 140;
   const frame = () => view.render(W).map((l) => Bun.stripANSI(l));
@@ -109,8 +109,8 @@ try {
   console.log(railCol().slice(at(/◎ AGENTS/), at(/◎ AGENTS/) + 3).map((l) => `      | ${l}`).join("\n"));
 
   console.log("\n[3] clicks and keys through the real input path");
-  const panel = view.agentsPanel as HubAgentsPanel;
-  assert(panel instanceof HubAgentsPanel, "the component bound its own HubAgentsPanel behind the seam");
+  const panel = view.agentsPanel as CockpitAgentsPanel;
+  assert(panel instanceof CockpitAgentsPanel, "the component bound its own CockpitAgentsPanel behind the seam");
   const sgr = (col: number, row: number, button = 0, final = "M") => `\x1b[<${button};${col + 1};${row + 1}${final}`;
   const rowOf = (id: string) => 1 + railRows(spaces, panel.rows()).findIndex((r) => r.kind === "agent" && r.row.id === id);
   frame(); // click geometry is the LAST rendered frame's
@@ -135,7 +135,7 @@ try {
 
   console.log("\nP-TUI.5 E2 demo: PASS");
 } finally {
-  try { (hubProc as Bun.Subprocess | null)?.kill(); } catch { /* gone */ }
+  try { (cockpitProc as Bun.Subprocess | null)?.kill(); } catch { /* gone */ }
   try { engineProc.kill(); } catch { /* gone */ }
   await engineProc.exited;
   for (const d of [dataRoot, home]) rmSync(d, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });

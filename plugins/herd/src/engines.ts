@@ -7,7 +7,7 @@
 // with the same nonce handshake as every engine (ADR-0419) BEFORE its UI token is used for anything.
 // A discovery file whose engine fails the handshake is never sent a token.
 //
-//   hub-<instance>-machines.json   {v:1, machines:[{name, kind:"local", discoveryDir} | {name:"spokes", kind:"spokes"}]}   0600
+//   cockpit-<instance>-machines.json   {v:1, machines:[{name, kind:"local", discoveryDir} | {name:"spokes", kind:"spokes"}]}   0600
 //
 // ADR-0549: the machine named `spokes` (kind `spokes`, added with `machine add spokes`, no SSH) is the
 // Remote Spokes hub's spokes, read through THIS server's own engine on the routes the renderer uses
@@ -39,11 +39,11 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join } from "node:path";
 import { listDiscoveries, verifyDiscovery, type EngineDiscovery } from "../../../desktop/engine_discovery.ts";
 import { NODE_RE, TASK_RE, TASK_STATES, type RemoteTaskState } from "../../../desktop/renderer/remote_spokes_model.ts";
-import { buildAgentRows } from "../../../harness/launcher/hub_agents_panel.ts";
-import { createHubExecutor } from "../../../harness/launcher/hub_control.ts";
-import { HubOpError, Spaces } from "../../../harness/launcher/hub_spaces.ts";
-import { parseHubCommand, type HubOp } from "../../../harness/launcher/hub_tmux_verbs.ts";
-import type { RailMachines } from "../../../harness/launcher/hub_tui.ts";
+import { buildAgentRows } from "../../../harness/launcher/cockpit_agents_panel.ts";
+import { createCockpitExecutor } from "../../../harness/launcher/cockpit_control.ts";
+import { adoptLegacy, CockpitOpError, Spaces } from "../../../harness/launcher/cockpit_spaces.ts";
+import { parseCockpitCommand, type CockpitOp } from "../../../harness/launcher/cockpit_tmux_verbs.ts";
+import type { RailMachines } from "../../../harness/launcher/cockpit_tui.ts";
 
 export const DEFAULT_MACHINE = "local";
 /** Same rule as an instance name: lands in ids and file contents, never a path separator. */
@@ -79,13 +79,13 @@ const str = (v: unknown): string => (typeof v === "string" ? v : typeof v === "n
 // ---- the machine list (pure) ----------------------------------------------------------------------
 
 export function machinesPath(data: string, instance: string): string {
-  return join(data, `hub-${instance}-machines.json`);
+  return adoptLegacy(join(data, `cockpit-${instance}-machines.json`));
 }
 
-/** A machine name, or HubOpError("bad_name"). `local` is the server's own engine, never added. */
+/** A machine name, or CockpitOpError("bad_name"). `local` is the server's own engine, never added. */
 export function machineName(raw: string | undefined): string {
-  if (raw === undefined || !MACHINE_NAME_RE.test(raw)) throw new HubOpError("bad_name", "a machine name is 1-32 lowercase letters, digits, - or _, starting with a letter or digit");
-  if (raw === DEFAULT_MACHINE) throw new HubOpError("bad_name", `"${DEFAULT_MACHINE}" is this hub's own engine`);
+  if (raw === undefined || !MACHINE_NAME_RE.test(raw)) throw new CockpitOpError("bad_name", "a machine name is 1-32 lowercase letters, digits, - or _, starting with a letter or digit");
+  if (raw === DEFAULT_MACHINE) throw new CockpitOpError("bad_name", `"${DEFAULT_MACHINE}" is this Cockpit's own engine`);
   return raw;
 }
 
@@ -127,28 +127,28 @@ export function saveMachines(path: string, list: readonly MachineSpec[]): void {
 /** The list with one more local machine, or a refusal naming why. */
 export function addMachine(list: readonly MachineSpec[], name: string, discoveryDir: string): MachineSpec[] {
   const n = machineName(name);
-  if (n === SPOKES_MACHINE) throw new HubOpError("usage", "`machine add spokes` (no flags) lists the Remote Spokes hub's spokes; name an engine on this box anything else");
-  if (!isAbsolute(discoveryDir)) throw new HubOpError("usage", "machine add <name> --dir <absolute path of that engine's discovery folder>");
-  if (list.some((m) => m.name === n)) throw new HubOpError("exists", `machine "${n}" is already in this hub`);
-  if (list.length >= MAX_MACHINES) throw new HubOpError("refused", `a hub holds at most ${MAX_MACHINES} machines`);
+  if (n === SPOKES_MACHINE) throw new CockpitOpError("usage", "`machine add spokes` (no flags) lists the Remote Spokes hub's spokes; name an engine on this box anything else");
+  if (!isAbsolute(discoveryDir)) throw new CockpitOpError("usage", "machine add <name> --dir <absolute path of that engine's discovery folder>");
+  if (list.some((m) => m.name === n)) throw new CockpitOpError("exists", `machine "${n}" is already in this Cockpit`);
+  if (list.length >= MAX_MACHINES) throw new CockpitOpError("refused", `a Cockpit holds at most ${MAX_MACHINES} machines`);
   return [...list, { name: n, kind: "local", discoveryDir }];
 }
 
 /** ADR-0549: the list with the `spokes` machine, or a refusal naming why. */
 export function addSpokes(list: readonly MachineSpec[]): MachineSpec[] {
-  if (list.some((m) => m.name === SPOKES_MACHINE)) throw new HubOpError("exists", `machine "${SPOKES_MACHINE}" is already in this hub`);
-  if (list.length >= MAX_MACHINES) throw new HubOpError("refused", `a hub holds at most ${MAX_MACHINES} machines`);
+  if (list.some((m) => m.name === SPOKES_MACHINE)) throw new CockpitOpError("exists", `machine "${SPOKES_MACHINE}" is already in this Cockpit`);
+  if (list.length >= MAX_MACHINES) throw new CockpitOpError("refused", `a Cockpit holds at most ${MAX_MACHINES} machines`);
   return [...list, { name: SPOKES_MACHINE, kind: "spokes" }];
 }
 
 export function removeMachine(list: readonly MachineSpec[], name: string): MachineSpec[] {
-  if (!list.some((m) => m.name === name)) throw new HubOpError("not_found", `no machine "${name}"`);
+  if (!list.some((m) => m.name === name)) throw new CockpitOpError("not_found", `no machine "${name}"`);
   return list.filter((m) => m.name !== name);
 }
 
 // ---- lane refs (pure) -----------------------------------------------------------------------------
 
-/** `b/lane_3` on a hub that knows machine b is (b, lane_3); `local/lane_3` is the default machine;
+/** `b/lane_3` on a cockpit that knows machine b is (b, lane_3); `local/lane_3` is the default machine;
  *  anything else (no slash, an unknown prefix) is the default machine with the ref untouched. */
 export function splitLaneRef(ref: string, machines: readonly string[]): { machine: string; lane: string } {
   const slash = ref.indexOf("/");
@@ -169,24 +169,24 @@ const AGENT_VERBS = ["list", "spawn", "prompt", "status", "read", "cancel", "pri
 /** Which machine an `agent ...` argv is for, with the machine prefix (or `--machine`) taken off the
  *  op the core parser builds. `machine` null = `agent list` across every machine. Null for any argv
  *  that is not one of these agent verbs (other owners, or the core parser, answer those). */
-export function routeAgentArgv(argv: readonly string[], machines: readonly string[]): { machine: string | null; op: HubOp } | null {
+export function routeAgentArgv(argv: readonly string[], machines: readonly string[]): { machine: string | null; op: CockpitOp } | null {
   if (argv[0] !== "agent" || !AGENT_VERBS.includes(argv[1] ?? "")) return null;
   const rest = [...argv];
   let named: string | undefined;
   const at = rest.indexOf("--machine", 2);
   if (at >= 0) {
-    if (argv[1] !== "spawn" && argv[1] !== "list") throw new HubOpError("usage", "--machine goes with `agent spawn` or `agent list`; other agent verbs take <machine>/<lane>");
+    if (argv[1] !== "spawn" && argv[1] !== "list") throw new CockpitOpError("usage", "--machine goes with `agent spawn` or `agent list`; other agent verbs take <machine>/<lane>");
     named = rest[at + 1];
-    if (named === undefined) throw new HubOpError("usage", "--machine <name>");
-    if (named !== DEFAULT_MACHINE && !machines.includes(named)) throw new HubOpError("not_found", `no machine "${named}"`);
+    if (named === undefined) throw new CockpitOpError("usage", "--machine <name>");
+    if (named !== DEFAULT_MACHINE && !machines.includes(named)) throw new CockpitOpError("not_found", `no machine "${named}"`);
     rest.splice(at, 2);
   }
-  const op = parseHubCommand(rest);
+  const op = parseCockpitCommand(rest);
   if (op.op === "agent.list") return { machine: named ?? null, op };
   if (op.op === "agent.spawn") return { machine: named ?? DEFAULT_MACHINE, op };
   if (!("lane" in op) || op.lane === undefined) return null;
   const { machine, lane } = splitLaneRef(op.lane, machines);
-  if (op.op === "agent.priority" && machine !== DEFAULT_MACHINE) throw new HubOpError("usage", "priority is display order in this hub's agents panel and applies to this machine's lanes only");
+  if (op.op === "agent.priority" && machine !== DEFAULT_MACHINE) throw new CockpitOpError("usage", "priority is display order in this Cockpit's agents panel and applies to this machine's lanes only");
   return { machine, op: { ...op, lane } };
 }
 
@@ -240,7 +240,7 @@ export function spokeTaskLanes(spokes: unknown): Record<string, unknown>[] {
 export function spokeTaskRef(lane: string): { node: string; task: string } {
   const [node = "", task = "", ...extra] = lane.split(":");
   if (!NODE_RE.test(node) || !TASK_RE.test(task) || extra.length) {
-    throw new HubOpError("usage", `a spoke task is ${SPOKES_MACHINE}/<node>:<task> (n_ and 32 hex digits, t_ and 16 hex digits), as \`agent list --machine ${SPOKES_MACHINE}\` names it`);
+    throw new CockpitOpError("usage", `a spoke task is ${SPOKES_MACHINE}/<node>:<task> (n_ and 32 hex digits, t_ and 16 hex digits), as \`agent list --machine ${SPOKES_MACHINE}\` names it`);
   }
   return { node, task };
 }
@@ -265,10 +265,10 @@ export function routeSpokesArgv(argv: readonly string[]): SpokesRoute | null {
   const byRef = (argv[2] ?? "").startsWith(`${SPOKES_MACHINE}/`);
   if (!byFlag && !byRef) return null;
   if (HUMAN_ONLY_VERBS[verb]) {
-    throw new HubOpError("human_only", "approvals, presence and every decision on a spoke are a person's, in the IDE's Remote Spokes panel; no Herd verb decides for them");
+    throw new CockpitOpError("human_only", "approvals, presence and every decision on a spoke are a person's, in the IDE's Remote Spokes panel; no Herd verb decides for them");
   }
   if (byFlag && verb === "list") {
-    if (argv.length !== 4) throw new HubOpError("usage", `agent list --machine ${SPOKES_MACHINE}`);
+    if (argv.length !== 4) throw new CockpitOpError("usage", `agent list --machine ${SPOKES_MACHINE}`);
     return { kind: "list" };
   }
   if (byFlag && verb === "spawn") {
@@ -276,13 +276,13 @@ export function routeSpokesArgv(argv: readonly string[]): SpokesRoute | null {
     for (let i = 2; i < argv.length; i += 2) {
       const flag = argv[i]!;
       const value = argv[i + 1];
-      if (!["--machine", "--spoke", "--text", "--name", "--model"].includes(flag) || value === undefined || flag in flags) throw new HubOpError("usage", SPAWN_USAGE);
+      if (!["--machine", "--spoke", "--text", "--name", "--model"].includes(flag) || value === undefined || flag in flags) throw new CockpitOpError("usage", SPAWN_USAGE);
       flags[flag] = value;
     }
     const node = flags["--spoke"] ?? "";
     const text = flags["--text"] ?? "";
-    if (!NODE_RE.test(node)) throw new HubOpError("usage", `${SPAWN_USAGE}; <node> is the spoke's id (n_ and 32 hex digits) from \`agent list --machine ${SPOKES_MACHINE}\``);
-    if (!text.trim()) throw new HubOpError("usage", SPAWN_USAGE);
+    if (!NODE_RE.test(node)) throw new CockpitOpError("usage", `${SPAWN_USAGE}; <node> is the spoke's id (n_ and 32 hex digits) from \`agent list --machine ${SPOKES_MACHINE}\``);
+    if (!text.trim()) throw new CockpitOpError("usage", SPAWN_USAGE);
     const name = flags["--name"];
     const model = flags["--model"];
     return { kind: "submit", node, text, ...(name === undefined ? {} : { name }), ...(model === undefined ? {} : { model }) };
@@ -290,10 +290,10 @@ export function routeSpokesArgv(argv: readonly string[]): SpokesRoute | null {
   if (byRef && verb === "prompt") {
     const { node, task } = spokeTaskRef(argv[2]!.slice(SPOKES_MACHINE.length + 1));
     const text = argv.slice(3).join(" ");
-    if (!text.trim()) throw new HubOpError("usage", `agent prompt ${SPOKES_MACHINE}/<node>:<task> <text>`);
+    if (!text.trim()) throw new CockpitOpError("usage", `agent prompt ${SPOKES_MACHINE}/<node>:<task> <text>`);
     return { kind: "followup", node, task, text };
   }
-  throw new HubOpError("not_supported", `on ${SPOKES_MACHINE} Herd lists tasks, starts one (agent spawn --machine ${SPOKES_MACHINE}) and follows one up (agent prompt ${SPOKES_MACHINE}/<node>:<task>); status, read, cancel, close, waits and events stay with the IDE's Remote Spokes panel`);
+  throw new CockpitOpError("not_supported", `on ${SPOKES_MACHINE} Herd lists tasks, starts one (agent spawn --machine ${SPOKES_MACHINE}) and follows one up (agent prompt ${SPOKES_MACHINE}/<node>:<task>); status, read, cancel, close, waits and events stay with the IDE's Remote Spokes panel`);
 }
 
 // ---- one machine's connection (pure) --------------------------------------------------------------
@@ -362,7 +362,7 @@ export class MachineSet {
   readonly #conns = new Map<string, MachineConn>();
   readonly #timers = new Map<string, () => void>();
   /** Per machine: the core agent verbs aimed at its verified engine, and the token they carry. */
-  readonly #execs = new Map<string, { token: string; exec: (op: HubOp) => Promise<unknown> }>();
+  readonly #execs = new Map<string, { token: string; exec: (op: CockpitOp) => Promise<unknown> }>();
   #localLanes: Record<string, unknown>[] = [];
   #running = false;
 
@@ -394,7 +394,7 @@ export class MachineSet {
     this.#timers.clear();
   }
 
-  /** The default machine's lanes, from the hub's own poll. */
+  /** The default machine's lanes, from the cockpit's own poll. */
   setLocalLanes(lanes: Record<string, unknown>[]): void {
     this.#localLanes = lanes;
   }
@@ -452,11 +452,11 @@ export class MachineSet {
    *  hub's refusal comes back verbatim (`refused`). */
   async spokeRecall(node: string, task: string): Promise<Record<string, unknown>> {
     const view = await this.#spokesCall("/api/remote-spokes/recall", { node, task });
-    if (view.ok !== true) throw new HubOpError("refused", str(view.error) || "the Remote Spokes hub refused the recall");
+    if (view.ok !== true) throw new CockpitOpError("refused", str(view.error) || "the Remote Spokes hub refused the recall");
     return view;
   }
 
-  /** The rail's machine groups (hub_tui RailMachines): null while this hub has only its own engine,
+  /** The rail's machine groups (cockpit_tui RailMachines): null while this cockpit has only its own engine,
    *  so the rail stays exactly as the classic one. Row ids are control-plane refs. */
   railGroups(): RailMachines | null {
     if (this.#specs.length === 0) return null;
@@ -561,7 +561,7 @@ export class MachineSet {
       ...(body ? { body: JSON.stringify(body) } : {}),
       signal: AbortSignal.timeout(body ? SPOKES_ACTION_TIMEOUT_MS : SPOKES_READ_TIMEOUT_MS),
     });
-    if (!res.ok) throw new HubOpError("engine", `${path} -> ${res.status}`);
+    if (!res.ok) throw new CockpitOpError("engine", `${path} -> ${res.status}`);
     return rec(rec(await res.json()).data);
   }
 
@@ -575,7 +575,7 @@ export class MachineSet {
   /** A submit or a follow-up; the hub's refusal (scope, deactivated spoke, malformed text) verbatim. */
   async #spokesAct(op: "submit" | "followup", body: Record<string, unknown>): Promise<Record<string, unknown>> {
     const reply = await this.#spokesCall(`/api/remote-spokes/${op}`, body);
-    if (reply.ok !== true) throw new HubOpError("refused", str(reply.error) || `the Remote Spokes hub refused the ${op}`);
+    if (reply.ok !== true) throw new CockpitOpError("refused", str(reply.error) || `the Remote Spokes hub refused the ${op}`);
     return rec(reply.data);
   }
 
@@ -584,7 +584,7 @@ export class MachineSet {
     if (r.kind === "submit") {
       const data = await this.#spokesAct("submit", { node: r.node, text: r.text, ...(r.name === undefined ? {} : { name: r.name }), ...(r.model === undefined ? {} : { model: r.model }) });
       const task = str(data.task);
-      if (!TASK_RE.test(task)) throw new HubOpError("engine", "the Remote Spokes hub took the task but named no task id; see `agent list --machine spokes`");
+      if (!TASK_RE.test(task)) throw new CockpitOpError("engine", "the Remote Spokes hub took the task but named no task id; see `agent list --machine spokes`");
       return { lane: { id: laneRef(SPOKES_MACHINE, `${r.node}:${task}`), machine: SPOKES_MACHINE, node: r.node, task } };
     }
     const id = `${r.node}:${r.task}`;
@@ -594,37 +594,37 @@ export class MachineSet {
     const lanes = await this.#spokesRead().catch(() => this.#conns.get(SPOKES_MACHINE)?.lanes ?? []);
     const known = lanes.find((l) => l.id === id);
     if (known?.taskState === "awaiting_approval") {
-      throw new HubOpError("agent_blocked", `spoke task "${str(known.name)}" is waiting on a person's approval; nothing was sent. The person decides it in the IDE's Remote Spokes panel.`);
+      throw new CockpitOpError("agent_blocked", `spoke task "${str(known.name)}" is waiting on a person's approval; nothing was sent. The person decides it in the IDE's Remote Spokes panel.`);
     }
     const data = await this.#spokesAct("followup", { node: r.node, task: r.task, text: r.text });
     return { lane: laneRef(SPOKES_MACHINE, id), machine: SPOKES_MACHINE, accepted: true, task: TASK_RE.test(str(data.task)) ? str(data.task) : r.task };
   }
 
   /** The core agent verbs aimed at machine `name`'s verified engine. */
-  #exec(name: string): (op: HubOp) => Promise<unknown> {
+  #exec(name: string): (op: CockpitOp) => Promise<unknown> {
     const c = this.#conns.get(name);
-    if (!c) throw new HubOpError("not_found", `no machine "${name}"`);
+    if (!c) throw new CockpitOpError("not_found", `no machine "${name}"`);
     const e = c.engine;
-    if (!e) throw new HubOpError("machine_down", `machine "${name}" is ${c.state}${c.error ? `: ${c.error}` : ""}`);
+    if (!e) throw new CockpitOpError("machine_down", `machine "${name}" is ${c.state}${c.error ? `: ${c.error}` : ""}`);
     const cached = this.#execs.get(name);
     if (cached?.token === e.token) return cached.exec;
     // First use, or a reconnect brought a new token: the old executor goes with the old engine.
-    const exec = createHubExecutor({
+    const exec = createCockpitExecutor({
       spaces: new Spaces(),
       engine: { base: `http://127.0.0.1:${e.port}`, token: e.token, port: e.port, version: e.version, flavor: e.flavor },
       isDeck: () => false,
-      paneText: () => { throw new HubOpError("usage", "panes belong to this hub, not to a machine"); },
+      paneText: () => { throw new CockpitOpError("usage", "panes belong to this Cockpit, not to a machine"); },
       refresh: async () => {},
       changed: () => {},
-      setAgentPriority: () => { throw new HubOpError("usage", "priority applies to this machine's lanes only"); },
+      setAgentPriority: () => { throw new CockpitOpError("usage", "priority applies to this machine's lanes only"); },
     });
     this.#execs.set(name, { token: e.token, exec });
     return exec;
   }
 
   /** Answer an `agent ...` argv across machines, or undefined when it is not one of the routed verbs.
-   *  `local` is the hub's own executor (the classic agent verbs, unchanged for unprefixed refs). */
-  command(argv: readonly string[], local: (op: HubOp) => Promise<unknown>): Promise<unknown> | undefined {
+   *  `local` is the cockpit's own executor (the classic agent verbs, unchanged for unprefixed refs). */
+  command(argv: readonly string[], local: (op: CockpitOp) => Promise<unknown>): Promise<unknown> | undefined {
     // ADR-0549: argv aimed at the spokes machine never reaches the core agent verbs.
     const spokes = this.#conns.has(SPOKES_MACHINE) ? routeSpokesArgv(argv) : null;
     if (spokes) return this.#spokesCommand(spokes);
@@ -640,7 +640,7 @@ export class MachineSet {
   }
 
   /** A remote machine's answer with its lane ids as control-plane refs. */
-  #tag(machine: string, op: HubOp, res: unknown): unknown {
+  #tag(machine: string, op: CockpitOp, res: unknown): unknown {
     const o = rec(res);
     const ref = (v: unknown) => laneRef(machine, str(v));
     switch (op.op) {
@@ -653,13 +653,13 @@ export class MachineSet {
     }
   }
 
-  async #listOne(machine: string, local: (op: HubOp) => Promise<unknown>): Promise<unknown[]> {
+  async #listOne(machine: string, local: (op: CockpitOp) => Promise<unknown>): Promise<unknown[]> {
     if (machine === DEFAULT_MACHINE) {
       const lanes = await local({ op: "agent.list" });
       return (Array.isArray(lanes) ? lanes : []).map((l) => this.#annotate({ ...rec(l), machine: DEFAULT_MACHINE }));
     }
     const c = this.#conns.get(machine);
-    if (!c) throw new HubOpError("not_found", `no machine "${machine}"`);
+    if (!c) throw new CockpitOpError("not_found", `no machine "${machine}"`);
     if (machine === SPOKES_MACHINE) return this.#listSpokes();
     let lanes = c.lanes;
     let stale = c.state !== "connected";
@@ -684,7 +684,7 @@ export class MachineSet {
   }
 
   /** `agent list`: the default machine's lanes, then each machine's, every row naming its machine. */
-  async #listAll(local: (op: HubOp) => Promise<unknown>): Promise<unknown[]> {
+  async #listAll(local: (op: CockpitOp) => Promise<unknown>): Promise<unknown[]> {
     const parts = await Promise.all(this.names().map((m) => this.#listOne(m, local)));
     return parts.flat();
   }
@@ -695,13 +695,13 @@ export class MachineSet {
     if (sub === "list" && rest.length === 0) return this.list();
     if (sub === "add") {
       const [name, flag, value, ...extra] = rest;
-      if (flag === "--ssh") throw new HubOpError("not_supported", "SSH machines are not built: a box elsewhere joins LUCID as a Remote Spoke, and `machine add spokes` lists its tasks here (ADR-0549)");
-      if (flag === "--profile") throw new HubOpError("not_supported", "Fleet Profiles are superseded by the Remote Spokes hub picker (ADR-0549): add a box as a Remote Spoke and `machine add spokes`; an engine on this box is added with --dir");
+      if (flag === "--ssh") throw new CockpitOpError("not_supported", "SSH machines are not built: a box elsewhere joins LUCID as a Remote Spoke, and `machine add spokes` lists its tasks here (ADR-0549)");
+      if (flag === "--profile") throw new CockpitOpError("not_supported", "Fleet Profiles are superseded by the Remote Spokes hub picker (ADR-0549): add a box as a Remote Spoke and `machine add spokes`; an engine on this box is added with --dir");
       if (name === SPOKES_MACHINE && rest.length === 1) {
         this.addSpokes();
         return { added: SPOKES_MACHINE, kind: "spokes", state: this.state(SPOKES_MACHINE) };
       }
-      if (flag !== "--dir" || value === undefined || extra.length) throw new HubOpError("usage", "machine add <name> --dir <absolute path of that engine's discovery folder> | machine add spokes");
+      if (flag !== "--dir" || value === undefined || extra.length) throw new CockpitOpError("usage", "machine add <name> --dir <absolute path of that engine's discovery folder> | machine add spokes");
       const spec = this.add(name ?? "", value);
       return { added: spec.name, discoveryDir: spec.discoveryDir, state: this.state(spec.name) };
     }
@@ -709,6 +709,6 @@ export class MachineSet {
       this.remove(rest[0]!);
       return { removed: rest[0] };
     }
-    throw new HubOpError("usage", "machine list | machine add <name> --dir <path> | machine add spokes | machine remove <name>");
+    throw new CockpitOpError("usage", "machine list | machine add <name> --dir <path> | machine add spokes | machine remove <name>");
   }
 }

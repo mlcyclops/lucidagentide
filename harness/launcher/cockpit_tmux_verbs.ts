@@ -1,9 +1,9 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-// P-TUI.3 (ADR-0436) + P-TUI.5 (ADR-0433): the ONE command parser for the hub control plane.
+// P-TUI.3 (ADR-0436) + P-TUI.5 (ADR-0433): the ONE command parser for the cockpit control plane.
 // `lucid cockpit <args>` on the CLI, the control server's /cmd body, and the TUI's `:` prompt all turn argv
-// into a HubOp here, so a verb cannot mean one thing typed and another thing scripted. Two
+// into a CockpitOp here, so a verb cannot mean one thing typed and another thing scripted. Two
 // vocabularies map onto the same ops:
 //
 //   grouped:  status | space <list|create|rename|close|focus> | tab <list|create|rename|close|focus> |
@@ -16,9 +16,9 @@
 // Spaces are tmux sessions, tabs are tmux windows, panes are panes (ids s1, s1:t2, s1:p2). Pure: no
 // I/O, nothing executes here.
 
-import { HubOpError } from "./hub_spaces.ts";
+import { CockpitOpError } from "./cockpit_spaces.ts";
 
-export type HubOp =
+export type CockpitOp =
   | { op: "status" }
   | { op: "space.list" }
   | { op: "space.create"; name?: string }
@@ -48,14 +48,14 @@ export type HubOp =
   | { op: "agent.cancel"; lane: string }
   | { op: "agent.priority"; lane: string; n: number };
 
-export const HUB_USAGE =
+export const COCKPIT_USAGE =
   "lucid cockpit [status | space list|create|rename|close|focus | tab list|create|rename|close|focus | " +
   "pane list|split|close|focus|zoom|rebind|swap|resize|read|send | agent list|spawn|prompt|status|read|cancel|priority | " +
   "split-window|select-pane|kill-pane|swap-pane|resize-pane|list-panes|send-keys | " +
   "new-window|kill-window|rename-window|select-window|list-windows (tabs) | " +
   "new-session|kill-session|rename-session|switch-client|list-sessions (spaces)]";
 
-const usage = (msg: string): HubOpError => new HubOpError("usage", `${msg} (usage: ${HUB_USAGE})`);
+const usage = (msg: string): CockpitOpError => new CockpitOpError("usage", `${msg} (usage: ${COCKPIT_USAGE})`);
 
 /** Split argv into flags and positionals. `valued` flags consume the next arg; `bare` flags do not;
  *  any other dash-arg is a usage error (a typo must not silently become a positional). */
@@ -94,7 +94,7 @@ function none(pos: string[]): void {
 
 const RESIZE_DIRS = ["-L", "-R", "-U", "-D"] as const;
 
-function resizeOp(args: readonly string[]): HubOp {
+function resizeOp(args: readonly string[]): CockpitOp {
   const { f, pos } = flags(args, ["-t"], [...RESIZE_DIRS, "-Z"]);
   if (f["-Z"]) { none(pos); return { op: "pane.zoom", target: val(f, "-t") }; }
   const dirs = RESIZE_DIRS.filter((d) => f[d]);
@@ -103,21 +103,21 @@ function resizeOp(args: readonly string[]): HubOp {
   return { op: "pane.resize", target: val(f, "-t"), dir: dirs[0]!.slice(1) as "L" | "R" | "U" | "D", n: int(pos[0], 5, 1, 80, "adjustment") };
 }
 
-function splitOp(args: readonly string[]): HubOp {
+function splitOp(args: readonly string[]): CockpitOp {
   const { f, pos } = flags(args, ["-t"], ["-h", "-v"]);
   none(pos);
   if (f["-h"] && f["-v"]) throw usage("-h and -v are exclusive");
   return { op: "pane.split", target: val(f, "-t"), dir: f["-h"] ? "right" : "down" };
 }
 
-function readOp(args: readonly string[]): HubOp {
+function readOp(args: readonly string[]): CockpitOp {
   const { f, pos } = flags(args, ["-t", "-n", "-w"]);
   none(pos);
   return { op: "pane.read", target: val(f, "-t"), lines: int(val(f, "-n"), 40, 1, 1000, "-n"), width: int(val(f, "-w"), 100, 20, 400, "-w") };
 }
 
 /** send-keys: `-t <pane>` then every remaining word is a key, even one that starts with a dash. */
-function keysOp(args: readonly string[]): HubOp {
+function keysOp(args: readonly string[]): CockpitOp {
   let target: string | undefined;
   let rest = args;
   if (rest[0] === "-t") {
@@ -129,7 +129,7 @@ function keysOp(args: readonly string[]): HubOp {
   return { op: "pane.keys", target, keys: [...rest] };
 }
 
-function spaceGroup(cmd: string | undefined, args: readonly string[]): HubOp {
+function spaceGroup(cmd: string | undefined, args: readonly string[]): CockpitOp {
   const { f, pos } = flags(args, ["-t", "-n"]);
   const t = val(f, "-t");
   switch (cmd) {
@@ -146,7 +146,7 @@ function spaceGroup(cmd: string | undefined, args: readonly string[]): HubOp {
   throw usage(`unknown space command "${cmd ?? ""}"`);
 }
 
-function tabGroup(cmd: string | undefined, args: readonly string[]): HubOp {
+function tabGroup(cmd: string | undefined, args: readonly string[]): CockpitOp {
   const { f, pos } = flags(args, ["-t", "-n"]);
   const t = val(f, "-t");
   switch (cmd) {
@@ -164,7 +164,7 @@ function tabGroup(cmd: string | undefined, args: readonly string[]): HubOp {
   throw usage(`unknown tab command "${cmd ?? ""}"`);
 }
 
-function paneGroup(cmd: string | undefined, args: readonly string[]): HubOp {
+function paneGroup(cmd: string | undefined, args: readonly string[]): CockpitOp {
   switch (cmd) {
     case "split": return splitOp(args);
     case "resize": return resizeOp(args);
@@ -192,7 +192,7 @@ function paneGroup(cmd: string | undefined, args: readonly string[]): HubOp {
   throw usage(`unknown pane command "${cmd ?? ""}"`);
 }
 
-function agentGroup(cmd: string | undefined, args: readonly string[]): HubOp {
+function agentGroup(cmd: string | undefined, args: readonly string[]): CockpitOp {
   if (cmd === "prompt") {
     const [lane, ...words] = args;
     const text = words.join(" ").trim();
@@ -204,7 +204,7 @@ function agentGroup(cmd: string | undefined, args: readonly string[]): HubOp {
     case "list": none(pos); return { op: "agent.list" };
     case "spawn": {
       none(pos);
-      const o: Extract<HubOp, { op: "agent.spawn" }> = { op: "agent.spawn" };
+      const o: Extract<CockpitOp, { op: "agent.spawn" }> = { op: "agent.spawn" };
       for (const [flag, key] of [["--cwd", "cwd"], ["--name", "name"], ["--model", "model"], ["--session", "session"]] as const) {
         const v = val(f, flag);
         if (v !== undefined) o[key] = v;
@@ -215,7 +215,7 @@ function agentGroup(cmd: string | undefined, args: readonly string[]): HubOp {
     case "read": return { op: "agent.read", lane: one(pos, "lane"), turns: int(val(f, "-n"), 20, 1, 200, "-n") };
     case "cancel": return { op: "agent.cancel", lane: one(pos, "lane") };
     case "priority": {
-      // DISPLAY ORDER in the hub's agents panel, not scheduling: the engine never sees this number.
+      // DISPLAY ORDER in the cockpit's agents panel, not scheduling: the engine never sees this number.
       if (pos.length !== 2) throw usage("agent priority <name|id> <1-9> (display order in the agents panel, not scheduling)");
       return { op: "agent.priority", lane: pos[0]!, n: int(pos[1], 0, 1, 9, "priority (display order, 1-9)") };
     }
@@ -223,8 +223,8 @@ function agentGroup(cmd: string | undefined, args: readonly string[]): HubOp {
   throw usage(`unknown agent command "${cmd ?? ""}"`);
 }
 
-/** argv -> HubOp, or a HubOpError("usage"). Never executes anything. */
-export function parseHubCommand(argv: readonly string[]): HubOp {
+/** argv -> CockpitOp, or a CockpitOpError("usage"). Never executes anything. */
+export function parseCockpitCommand(argv: readonly string[]): CockpitOp {
   const [verb, ...rest] = argv;
   switch (verb) {
     case "status": none([...rest]); return { op: "status" };

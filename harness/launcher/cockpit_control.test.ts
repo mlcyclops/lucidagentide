@@ -8,17 +8,17 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, statSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { callHub, connectHub, hubDiscoveryPath, startHubControl, type HubControl } from "./hub_control.ts";
-import type { HubOp } from "./hub_tmux_verbs.ts";
+import { callCockpit, connectCockpit, cockpitDiscoveryPath, startCockpitControl, type CockpitControl } from "./cockpit_control.ts";
+import type { CockpitOp } from "./cockpit_tmux_verbs.ts";
 
 let dir: string;
-let ctl: HubControl;
-let ran: HubOp[];
+let ctl: CockpitControl;
+let ran: CockpitOp[];
 
 beforeEach(() => {
-  dir = mkdtempSync(join(tmpdir(), "hub-ctl-"));
+  dir = mkdtempSync(join(tmpdir(), "cockpit-ctl-"));
   ran = [];
-  ctl = startHubControl({ dir, exec: async (op) => { ran.push(op); return { echoed: op.op }; } });
+  ctl = startCockpitControl({ dir, exec: async (op) => { ran.push(op); return { echoed: op.op }; } });
 });
 afterEach(() => { ctl.stop(); rmSync(dir, { recursive: true, force: true }); });
 
@@ -29,9 +29,9 @@ describe("discovery + handshake", () => {
   test("the file is 0600, wins the handshake, and is removed on stop", async () => {
     // POSIX perms only: Windows ACLs do not map to a mode bitmask (stat reports 0o666).
     if (process.platform !== "win32") expect(statSync(ctl.path).mode & 0o777).toBe(0o600);
-    const d = await connectHub(dir);
+    const d = await connectCockpit(dir);
     expect(d?.port).toBe(ctl.discovery.port);
-    const r = await callHub(d!, ["status"]);
+    const r = await callCockpit(d!, ["status"]);
     expect(r).toEqual({ status: 200, body: { ok: true, data: { echoed: "status" } } });
     ctl.stop();
     expect(existsSync(ctl.path)).toBe(false);
@@ -40,17 +40,17 @@ describe("discovery + handshake", () => {
   test("a wrong nonce is refused and the squatter never receives the token", async () => {
     const seen: string[] = [];
     const squat = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch(req) {
-      seen.push(`${new URL(req.url).pathname} ${req.headers.get("x-lucid-hub-token") ?? ""}`);
+      seen.push(`${new URL(req.url).pathname} ${req.headers.get("x-lucid-cockpit-token") ?? ""}`);
       return Response.json({ ok: true, nonce: "not-the-files-nonce" });
     } });
     try {
       rmSync(ctl.path);
-      writeFileSync(hubDiscoveryPath(dir, 4242), JSON.stringify({ v: 1, pid: 4242, port: squat.port, nonce: "the-files-nonce", token: "secret-token" }));
-      expect(await connectHub(dir)).toBeNull();
+      writeFileSync(cockpitDiscoveryPath(dir, 4242), JSON.stringify({ v: 1, pid: 4242, port: squat.port, nonce: "the-files-nonce", token: "secret-token" }));
+      expect(await connectCockpit(dir)).toBeNull();
       expect(seen).toEqual(["/health "]);
       // The real server presented with a file carrying the wrong nonce is refused just the same.
-      writeFileSync(hubDiscoveryPath(dir, 4242), JSON.stringify({ ...ctl.discovery, pid: 4242, nonce: "stale" }));
-      expect(await connectHub(dir)).toBeNull();
+      writeFileSync(cockpitDiscoveryPath(dir, 4242), JSON.stringify({ ...ctl.discovery, pid: 4242, nonce: "stale" }));
+      expect(await connectCockpit(dir)).toBeNull();
     } finally { squat.stop(true); }
   });
 
@@ -59,29 +59,29 @@ describe("discovery + handshake", () => {
     const port = dead.port;
     dead.stop(true);
     rmSync(ctl.path);
-    writeFileSync(hubDiscoveryPath(dir, 4243), JSON.stringify({ v: 1, pid: 4243, port, nonce: "n", token: "t" }));
-    expect(await connectHub(dir)).toBeNull();
+    writeFileSync(cockpitDiscoveryPath(dir, 4243), JSON.stringify({ v: 1, pid: 4243, port, nonce: "n", token: "t" }));
+    expect(await connectCockpit(dir)).toBeNull();
   });
 });
 
 describe("/cmd auth", () => {
   test("wrong or missing token is 403 and nothing executes", async () => {
-    expect((await post({ "x-lucid-hub-token": "wrong" })).status).toBe(403);
+    expect((await post({ "x-lucid-cockpit-token": "wrong" })).status).toBe(403);
     // A one-character near miss. Flip the last char rather than force it to "0": a token that already
     // ends in "0" (1 in 16) would otherwise be sent back unchanged and authenticate.
     const t = ctl.discovery.token;
-    expect((await post({ "x-lucid-hub-token": t.slice(0, -1) + (t.endsWith("0") ? "1" : "0") })).status).toBe(403);
+    expect((await post({ "x-lucid-cockpit-token": t.slice(0, -1) + (t.endsWith("0") ? "1" : "0") })).status).toBe(403);
     expect((await post({})).status).toBe(403);
     expect(ran).toEqual([]);
   });
 
   test("a browser Origin is 403 even with the token", async () => {
-    expect((await post({ "x-lucid-hub-token": ctl.discovery.token, origin: "http://evil.example" })).status).toBe(403);
+    expect((await post({ "x-lucid-cockpit-token": ctl.discovery.token, origin: "http://evil.example" })).status).toBe(403);
     expect(ran).toEqual([]);
   });
 
   test("bad bodies and bad commands are 400 with a machine-readable code", async () => {
-    const t = { "x-lucid-hub-token": ctl.discovery.token };
+    const t = { "x-lucid-cockpit-token": ctl.discovery.token };
     expect((await post(t, { argv: "status" })).status).toBe(400);
     const r = await post(t, { argv: ["frobnicate"] });
     expect(r.status).toBe(400);

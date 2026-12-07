@@ -15,12 +15,12 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { EngineDiscovery } from "../../../desktop/engine_discovery.ts";
-import { callHub, type HubDiscovery } from "../../../harness/launcher/hub_control.ts";
-import { splitBoxes, type PaneDeck } from "../../../harness/launcher/hub_spaces.ts";
-import { DECKS } from "../../../harness/launcher/hub_tui.ts";
+import { callCockpit, type CockpitDiscovery } from "../../../harness/launcher/cockpit_control.ts";
+import { splitBoxes, type PaneDeck } from "../../../harness/launcher/cockpit_spaces.ts";
+import { DECKS } from "../../../harness/launcher/cockpit_tui.ts";
 import { osc52 } from "../src/copy_mode.ts";
-import { attachHub, type HubAttachment } from "../src/hub_client.ts";
-import { startHubServer, type HubServer } from "../src/hub_server.ts";
+import { attachCockpit, type CockpitAttachment } from "../src/cockpit_client.ts";
+import { startCockpitServer, type CockpitServer } from "../src/cockpit_server.ts";
 import { connectInstance } from "../src/instance.ts";
 import { keysPath } from "../src/keys.ts";
 import { LayoutLibrary, nextLayoutName } from "../src/layouts.ts";
@@ -31,7 +31,7 @@ let engine: { port: number; stop(close: boolean): void };
 let engineRecord: EngineDiscovery;
 let lanes: Record<string, unknown>[] = [];
 let engineWaiters: (() => void)[] = [];
-const servers: HubServer[] = [];
+const servers: CockpitServer[] = [];
 
 /** One idle lane with one user turn; `lanes` can grow mid-test (a lane appearing). */
 function fakeEngine(): void {
@@ -59,20 +59,20 @@ const nextEngineRequest = (): Promise<void> => {
   return promise;
 };
 
-function serve(): HubServer {
-  const s = startHubServer({ data, classic, attached: { engine: engineRecord, spawned: false, child: null } });
+function serve(): CockpitServer {
+  const s = startCockpitServer({ data, classic, attached: { engine: engineRecord, spawned: false, child: null } });
   servers.push(s);
   return s;
 }
 
-interface Client { att: HubAttachment; yanks: string[]; until(pred: (f: string[]) => boolean): Promise<string[]> }
+interface Client { att: CockpitAttachment; yanks: string[]; until(pred: (f: string[]) => boolean): Promise<string[]> }
 
-async function client(d: HubDiscovery, cols = 120, rows = 40): Promise<Client> {
+async function client(d: CockpitDiscovery, cols = 120, rows = 40): Promise<Client> {
   const frames: string[][] = [];
   const yanks: string[] = [];
   const waiters: (() => void)[] = [];
   const wake = () => { for (const w of waiters.splice(0)) w(); };
-  const att = await attachHub(d, {
+  const att = await attachCockpit(d, {
     cols, rows,
     onFrame: (lines) => { frames.push(lines.map((l) => Bun.stripANSI(l))); wake(); },
     onYank: (text) => { yanks.push(text); wake(); },
@@ -89,15 +89,15 @@ async function client(d: HubDiscovery, cols = 120, rows = 40): Promise<Client> {
   return { att, yanks, until };
 }
 
-const hub = async (): Promise<HubDiscovery> => {
+const cockpit = async (): Promise<CockpitDiscovery> => {
   const d = await connectInstance(data, "main");
   if (!d) throw new Error("the server did not answer the handshake");
   return d;
 };
-const cmd = async (d: HubDiscovery, ...argv: string[]) => (await callHub(d, argv)).body;
+const cmd = async (d: CockpitDiscovery, ...argv: string[]) => (await callCockpit(d, argv)).body;
 interface PaneRow { id: string; tab: string; deck: string; lane?: string; slot?: unknown; label?: string; focused: boolean }
-const panes = async (d: HubDiscovery): Promise<PaneRow[]> => (await cmd(d, "pane", "list")).data as PaneRow[];
-const focused = async (d: HubDiscovery): Promise<string | undefined> => (await panes(d)).find((p) => p.focused)?.id;
+const panes = async (d: CockpitDiscovery): Promise<PaneRow[]> => (await cmd(d, "pane", "list")).data as PaneRow[];
+const focused = async (d: CockpitDiscovery): Promise<string | undefined> => (await panes(d)).find((p) => p.focused)?.id;
 const text = (f: string[]) => f.join("\n");
 const topsOnRow1 = (f: string[]) => (f[1]?.match(/╭/g) ?? []).length;
 const ARMED = "one action key";
@@ -127,7 +127,7 @@ afterEach(async () => {
 describe("the prefix and the modes", () => {
   test("a fresh instance opens on solo; ctrl+b v splits while a composer is focused, and the composer keeps its text", async () => {
     serve();
-    const d = await hub();
+    const d = await cockpit();
     const a = await client(d);
     await a.until((f) => text(f).includes("▶ scout")); // solo's agent slot took the first lane
     keys(a, "\r", "draft");
@@ -144,7 +144,7 @@ describe("the prefix and the modes", () => {
 
   test("ctrl+b h j l land on the geometric neighbor in columns-3; the edge refuses with a status line", async () => {
     serve();
-    const d = await hub();
+    const d = await cockpit();
     const a = await client(d);
     await a.until((f) => text(f).includes("▶ scout"));
     await cmd(d, "layout", "apply", "columns-3");
@@ -170,7 +170,7 @@ describe("the prefix and the modes", () => {
 
   test("resize mode moves the divider by cells, and the CLI reads the matching ratio and moves it back", async () => {
     serve();
-    const d = await hub();
+    const d = await cockpit();
     const a = await client(d);
     await a.until((f) => text(f).includes("▶ scout"));
     await cmd(d, "layout", "apply", "review");
@@ -193,14 +193,14 @@ describe("the prefix and the modes", () => {
   test("a rebound key shows in ctrl+b ?, an unknown action is reported in the status line, and an edit reloads", async () => {
     writeFileSync(keysPath(data), JSON.stringify({ v: 1, bindings: { "split-right": ["s"], launch: ["m"] } }));
     serve();
-    const d = await hub();
+    const d = await cockpit();
     const a = await client(d);
-    await a.until((f) => text(f).includes('hub-keys.json: unknown action "launch" in bindings; skipped'));
+    await a.until((f) => text(f).includes('cockpit-keys.json: unknown action "launch" in bindings; skipped'));
     keys(a, "\x02", "?");
-    let help = await a.until((f) => text(f).includes("from hub-keys.json"));
+    let help = await a.until((f) => text(f).includes("from cockpit-keys.json"));
     expect(help.some((l) => l.includes("ctrl+b s") && l.includes("split the pane to the right"))).toBe(true);
     keys(a, "x"); // any key closes the table, and never reaches the keymap (x would close a pane)
-    await a.until((f) => !text(f).includes("from hub-keys.json"));
+    await a.until((f) => !text(f).includes("from cockpit-keys.json"));
     keys(a, "\x02", "s");
     await a.until((f) => topsOnRow1(f) === 2);
     expect(await panes(d)).toHaveLength(2);
@@ -215,7 +215,7 @@ describe("the prefix and the modes", () => {
 
   test("copy mode yanks the selected line to the yanking client, as OSC 52", async () => {
     serve();
-    const d = await hub();
+    const d = await cockpit();
     const a = await client(d);
     await a.until((f) => text(f).includes("› hello herd"));
     keys(a, "\x02", "[");
@@ -230,7 +230,7 @@ describe("the prefix and the modes", () => {
 
   test("a press and drag on a divider resizes through the same split; a press without a drag is a click", async () => {
     const s = serve();
-    const d = await hub();
+    const d = await cockpit();
     const a = await client(d);
     await a.until((f) => text(f).includes("▶ scout"));
     await cmd(d, "split-window", "-h");
@@ -258,7 +258,7 @@ describe("the prefix and the modes", () => {
 describe("pane ops and layouts over the control plane", () => {
   test("pane move to a new tab keeps the id; a pane name shows in its title", async () => {
     serve();
-    const d = await hub();
+    const d = await cockpit();
     const a = await client(d);
     await a.until((f) => text(f).includes("▶ scout"));
     await cmd(d, "split-window", "-h");
@@ -267,14 +267,14 @@ describe("pane ops and layouts over the control plane", () => {
     expect((await panes(d)).find((p) => p.id === moved)).toMatchObject({ tab: "s1:t2", focused: true });
     await cmd(d, "pane", "rename", moved, "builder");
     await a.until((f) => text(f).includes("▶ builder · scout"));
-    expect((await callHub(d, ["pane", "move", moved, "--new-tab"])).body).toMatchObject({ error: "last_pane" });
+    expect((await callCockpit(d, ["pane", "move", moved, "--new-tab"])).body).toMatchObject({ error: "last_pane" });
     a.att.detach();
     await a.att.closed;
   }, 20_000);
 
   test("a saved three-column tab applies to a new tab as the same tree; the cycle key comes back to the start", async () => {
     serve();
-    const d = await hub();
+    const d = await cockpit();
     const a = await client(d);
     await a.until((f) => text(f).includes("▶ scout"));
     await cmd(d, "layout", "apply", "columns-3");
@@ -307,7 +307,7 @@ describe("pane ops and layouts over the control plane", () => {
     const isDeck = (x: string): x is PaneDeck => DECKS.some((k) => k.id === x);
     new LayoutLibrary(data, isDeck).write({ v: 1, name: "web", tree: { dir: "v", ratio: 0.5, a: { deck: "fleet" }, b: { deck: "agent", slot: { by: "name", pattern: "web-*" } } } });
     serve();
-    const d = await hub();
+    const d = await cockpit();
     expect((await cmd(d, "layout", "apply", "web")).data).toMatchObject({ applied: "web", waiting: 1 });
     const slotPane = (await panes(d))[1]!;
     expect(slotPane).toMatchObject({ deck: "agent", slot: { by: "name", pattern: "web-*" } });
@@ -322,10 +322,10 @@ describe("pane ops and layouts over the control plane", () => {
 
   test("layout export and import are refused over the control plane; a cwd-bearing layout is refused", async () => {
     serve();
-    const d = await hub();
-    expect((await callHub(d, ["layout", "export", "solo", join(data, "x.json")])).body).toMatchObject({ error: "shell_only" });
-    expect((await callHub(d, ["layout", "import", join(data, "x.json")])).body).toMatchObject({ error: "shell_only" });
-    writeFileSync(join(data, "hub-layouts", "evil.json"), JSON.stringify({ v: 1, name: "evil", tree: { deck: "overview" }, cwd: "C:/" }));
-    expect((await callHub(d, ["layout", "apply", "evil"])).body).toMatchObject({ error: "layout_invalid" });
+    const d = await cockpit();
+    expect((await callCockpit(d, ["layout", "export", "solo", join(data, "x.json")])).body).toMatchObject({ error: "shell_only" });
+    expect((await callCockpit(d, ["layout", "import", join(data, "x.json")])).body).toMatchObject({ error: "shell_only" });
+    writeFileSync(join(data, "cockpit-layouts", "evil.json"), JSON.stringify({ v: 1, name: "evil", tree: { deck: "overview" }, cwd: "C:/" }));
+    expect((await callCockpit(d, ["layout", "apply", "evil"])).body).toMatchObject({ error: "layout_invalid" });
   }, 20_000);
 });

@@ -29,7 +29,7 @@ const joinBlocks = (blocks: readonly string[]): string => blocks.join("\u0000");
 // below; R-01's scheduled omp-compat CI reruns the suite against candidate versions before adopting.
 const SUPPORTED_OMP = "19.4.1";
 // pi-tui joined at 18.2.6 and still bumps in lockstep with the others (omp-compat.mjs enforces the
-// agreement). The terminal hub and Herd stay on the classic 18.21 TUI API through the separate
+// agreement). Cockpit and Herd stay on the classic 18.21 TUI API through the separate
 // `@oh-my-pi/pi-tui-classic` alias (ADR-0723), which is not an omp version pin.
 // pi-catalog joined with R-07 (#347): harness/omp/provider_catalog.test.ts pins its provider universe.
 const OMP_PACKAGES = ["@oh-my-pi/pi-coding-agent", "@oh-my-pi/pi-agent-core", "@oh-my-pi/pi-ai", "@oh-my-pi/pi-catalog", "@oh-my-pi/pi-tui", "@oh-my-pi/pi-utils"] as const;

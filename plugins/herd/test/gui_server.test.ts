@@ -77,7 +77,7 @@ function rig() {
   let fail = false;
   const sched = { starts: 0, stops: 0 };
   const schedule: MirrorSchedule = () => { sched.starts++; return () => { sched.stops++; }; };
-  const feed = new MirrorFeed(async () => { if (fail) throw new Error("hub gone"); return current; }, schedule);
+  const feed = new MirrorFeed(async () => { if (fail) throw new Error("cockpit gone"); return current; }, schedule);
   const sink = () => { const got: string[] = []; return { got, send: (c: string) => { got.push(c); } }; };
   return { feed, sched, sink, set: (s: MirrorState) => { current = s; }, failing: (f: boolean) => { fail = f; } };
 }

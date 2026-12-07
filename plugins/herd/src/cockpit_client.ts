@@ -9,28 +9,28 @@
 // terminal. Q (and q, ctrl+c) detaches; closing the terminal detaches too. The server, its engine and
 // every lane keep running.
 //
-// The client finds the server through run/<name>/hub-discovery-<pid>.json in the add-on data dir and
-// wins the nonce handshake (connectHub) before the hub token goes anywhere. It holds that token only,
+// The client finds the server through run/<name>/cockpit-discovery-<pid>.json in the add-on data dir and
+// wins the nonce handshake (connectCockpit) before the cockpit token goes anywhere. It holds that token only,
 // never the engine UI token: every engine call happens in the server.
 
 import { closeSync, mkdirSync, openSync } from "node:fs";
 import { spawn } from "node:child_process";
 import chalk from "@oh-my-pi/pi-utils/chalk";
 import { ProcessTerminal, TERMINAL, TUI, truncateToWidth, type Component } from "@oh-my-pi/pi-tui-classic";
-import type { HubDiscovery } from "../../../harness/launcher/hub_control.ts";
-import { HubOpError } from "../../../harness/launcher/hub_spaces.ts";
+import type { CockpitDiscovery } from "../../../harness/launcher/cockpit_control.ts";
+import { CockpitOpError } from "../../../harness/launcher/cockpit_spaces.ts";
 import { desktopEscape, terminalNotifyKind, type HerdAlert } from "./attention.ts";
 import { clipboardCommand, osc52 } from "./copy_mode.ts";
 import { loadKeysConfig } from "./keys.ts";
-import { programStatusEnabled, ProgramStatusEmitter } from "./hub_program_status.ts";
-import type { HubClientMsg, HubServerMsg } from "./hub_server.ts";
+import { programStatusEnabled, ProgramStatusEmitter } from "./cockpit_program_status.ts";
+import type { CockpitClientMsg, CockpitServerMsg } from "./cockpit_server.ts";
 import { connectInstance, herdDataDir, instanceName, instancePaths } from "./instance.ts";
 
 type Env = Readonly<Record<string, string | undefined>>;
 
-export type HubDetachReason = "detached" | "stopped" | "lost";
+export type CockpitDetachReason = "detached" | "stopped" | "lost";
 
-export interface HubAttachment {
+export interface CockpitAttachment {
   /** Raw terminal input, exactly as the terminal sent it. */
   send(data: string): void;
   resize(cols: number, rows: number): void;
@@ -38,22 +38,22 @@ export interface HubAttachment {
   detach(): void;
   /** Settles when the stream ends: "detached" (Q, or detach()), "stopped" (server stop), "lost"
    *  (the socket dropped without a goodbye). */
-  readonly closed: Promise<HubDetachReason>;
+  readonly closed: Promise<CockpitDetachReason>;
 }
 
 const KEEPALIVE_MS = 30_000;
 
 /** Attach to a server that already WON the handshake (connectInstance). Resolves once the stream is
  *  open; rejects when the server refuses the upgrade. */
-export function attachHub(d: HubDiscovery, opts: { cols: number; rows: number; onFrame(lines: string[]): void; onLanes?(lanes: Record<string, unknown>[]): void; onAlert?(a: HerdAlert): void; onYank?(text: string): void }): Promise<HubAttachment> {
-  const ws = new WebSocket(`ws://127.0.0.1:${d.port}/attach?cols=${opts.cols}&rows=${opts.rows}`, { headers: { "x-lucid-hub-token": d.token } });
-  const closed = Promise.withResolvers<HubDetachReason>();
-  const opened = Promise.withResolvers<HubAttachment>();
-  let reason: HubDetachReason = "lost";
+export function attachCockpit(d: CockpitDiscovery, opts: { cols: number; rows: number; onFrame(lines: string[]): void; onLanes?(lanes: Record<string, unknown>[]): void; onAlert?(a: HerdAlert): void; onYank?(text: string): void }): Promise<CockpitAttachment> {
+  const ws = new WebSocket(`ws://127.0.0.1:${d.port}/attach?cols=${opts.cols}&rows=${opts.rows}`, { headers: { "x-lucid-cockpit-token": d.token } });
+  const closed = Promise.withResolvers<CockpitDetachReason>();
+  const opened = Promise.withResolvers<CockpitAttachment>();
+  let reason: CockpitDetachReason = "lost";
   let isOpen = false;
-  const post = (m: HubClientMsg) => { if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(m)); };
+  const post = (m: CockpitClientMsg) => { if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(m)); };
   const keepalive = setInterval(() => post({ t: "ping" }), KEEPALIVE_MS);
-  const attachment: HubAttachment = {
+  const attachment: CockpitAttachment = {
     send: (data) => post({ t: "input", data }),
     resize: (cols, rows) => post({ t: "resize", cols, rows }),
     detach: () => { if (ws.readyState === WebSocket.OPEN) post({ t: "detach" }); else { reason = "detached"; ws.close(); } },
@@ -62,8 +62,8 @@ export function attachHub(d: HubDiscovery, opts: { cols: number; rows: number; o
   ws.onopen = () => { isOpen = true; opened.resolve(attachment); };
   ws.onmessage = (ev) => {
     if (typeof ev.data !== "string") return;
-    // The server is the one this client proved with the nonce handshake; its messages are HubServerMsg.
-    let m: HubServerMsg;
+    // The server is the one this client proved with the nonce handshake; its messages are CockpitServerMsg.
+    let m: CockpitServerMsg;
     try { m = JSON.parse(ev.data); } catch { return; }
     if (m.t === "frame" && Array.isArray(m.lines)) opts.onFrame(m.lines);
     else if (m.t === "lanes" && Array.isArray(m.lanes)) opts.onLanes?.(m.lanes);
@@ -73,7 +73,7 @@ export function attachHub(d: HubDiscovery, opts: { cols: number; rows: number; o
   };
   ws.onclose = () => {
     clearInterval(keepalive);
-    if (!isOpen) opened.reject(new Error("the hub refused the attach"));
+    if (!isOpen) opened.reject(new Error("Cockpit refused the attach"));
     closed.resolve(reason);
   };
   return opened.promise;
@@ -83,14 +83,14 @@ const SERVER_START_MS = 60_000; // an engine spawn alone may take 45s (attachOrS
 
 /** Start a DETACHED server for instance `name` (its own process group, no terminal, so closing this
  *  one does not end it) by running `entry server start --name <name>` with this bun, and wait for it
- *  to win the handshake. Its output goes to hub-<name>-server.log (0600) in the add-on data dir. */
-async function startServer(env: Env, entry: string, data: string, name: string): Promise<{ hub: HubDiscovery | null; log: string }> {
+ *  to win the handshake. Its output goes to cockpit-<name>-server.log (0600) in the add-on data dir. */
+async function startServer(env: Env, entry: string, data: string, name: string): Promise<{ cockpit: CockpitDiscovery | null; log: string }> {
   mkdirSync(data, { recursive: true });
   const { log } = instancePaths(data, name);
   const fd = openSync(log, "w", 0o600);
   // Frames are rendered in the server, which has no terminal to detect colors from: it renders at
   // THIS terminal's level. The marker tells the server not to hand the forced level to its engine.
-  const color = env.FORCE_COLOR === undefined ? { FORCE_COLOR: String(chalk.level), LUCID_HUB_FORCED_COLOR: "1" } : {};
+  const color = env.FORCE_COLOR === undefined ? { FORCE_COLOR: String(chalk.level), LUCID_COCKPIT_FORCED_COLOR: "1" } : {};
   let exited = false;
   try {
     const child = spawn(process.execPath, [entry, "server", "start", "--name", name], {
@@ -105,29 +105,29 @@ async function startServer(env: Env, entry: string, data: string, name: string):
   } finally { closeSync(fd); }
   const deadline = Date.now() + SERVER_START_MS;
   while (Date.now() < deadline && !exited) {
-    const hub = await connectInstance(data, name);
-    if (hub) return { hub, log };
+    const cockpit = await connectInstance(data, name);
+    if (cockpit) return { cockpit, log };
     await Bun.sleep(250);
   }
-  return { hub: await connectInstance(data, name), log };
+  return { cockpit: await connectInstance(data, name), log };
 }
 
 /** Bare `lucid herd [--name <name>]`: attach this terminal, or start the server first. `entry` is the
  *  script that runs `server start` (client.js when installed). */
-export async function runHubClient(env: Env, opts: { name?: string; entry: string }): Promise<number> {
+export async function runCockpitClient(env: Env, opts: { name?: string; entry: string }): Promise<number> {
   let name: string;
   try { name = instanceName(opts.name); } catch (e) {
-    if (e instanceof HubOpError) { process.stderr.write(JSON.stringify({ error: e.code, message: e.message }) + "\n"); return 1; }
+    if (e instanceof CockpitOpError) { process.stderr.write(JSON.stringify({ error: e.code, message: e.message }) + "\n"); return 1; }
     throw e;
   }
   const data = herdDataDir(env);
   const again = name === "main" ? "lucid herd" : `lucid herd --name ${name}`;
-  let hub = await connectInstance(data, name);
-  if (!hub) {
+  let cockpit = await connectInstance(data, name);
+  if (!cockpit) {
     process.stderr.write(`[herd] starting Herd instance "${name}" (it keeps running after this terminal closes; \`lucid herd server stop${name === "main" ? "" : ` --name ${name}`}\` ends it)...\n`);
     const started = await startServer(env, opts.entry, data, name);
-    hub = started.hub;
-    if (!hub) {
+    cockpit = started.cockpit;
+    if (!cockpit) {
       process.stderr.write(`[herd] the Herd server did not come up; see ${started.log}\n`);
       return 1;
     }
@@ -139,7 +139,7 @@ export async function runHubClient(env: Env, opts: { name?: string; entry: strin
   let frame: readonly string[] = [];
   let out: readonly string[] = [];
   let drawn = { frame, width: 0, rows: 0 };
-  let att: HubAttachment | null = null;
+  let att: CockpitAttachment | null = null;
   let sent = { cols: tui.terminal.columns, rows: tui.terminal.rows };
   const view: Component = {
     render(width: number): readonly string[] {
@@ -156,7 +156,7 @@ export async function runHubClient(env: Env, opts: { name?: string; entry: strin
     handleInput(data: string): void { att?.send(data); },
   };
   try {
-    att = await attachHub(hub, {
+    att = await attachCockpit(cockpit, {
       cols: Math.max(20, sent.cols),
       rows: Math.max(5, sent.rows),
       onFrame: (lines) => { frame = lines; tui.requestRender(); },
@@ -189,11 +189,11 @@ export async function runHubClient(env: Env, opts: { name?: string; entry: strin
   for (const sig of ["SIGTERM", "SIGINT", "SIGHUP"] as const) process.on(sig, leave);
   // mouseTracking: pi-tui turns SGR click reporting on while this fullscreen overlay holds the screen
   // and off again on hide/stop, so the parent shell gets its native selection back on detach.
-  // `mouse: false` in hub-keys.json (P-HERD.3) leaves it off: the terminal selects text natively.
+  // `mouse: false` in cockpit-keys.json (P-HERD.3) leaves it off: the terminal selects text natively.
   const overlay = tui.showOverlay(view, { anchor: "top-left", width: "100%", maxHeight: "100%", margin: 0, fullscreen: true, mouseTracking: loadKeysConfig(data).mouse });
   tui.setFocus(view);
   tui.start();
-  let reason: HubDetachReason;
+  let reason: CockpitDetachReason;
   try {
     reason = await att.closed;
   } finally {

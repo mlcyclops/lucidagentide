@@ -1,14 +1,14 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-// P-TUI.6 (ADR-0435) - the hub's fuzzy PALETTE core: a pure scorer and pure row builders.
+// P-TUI.6 (ADR-0435) - the cockpit's fuzzy PALETTE core: a pure scorer and pure row builders.
 //
 // Operator direction (2026-10-04): "there must be fuzzy finding for spaces and agents like herdr
 // has, behind a nice keybind." The palette (ctrl+k, or `:palette`) lists, in ONE fused list:
 // spaces (switch), tabs (focus, shown as "space > tab"), agents (attach into the focused pane),
 // and decks (rebind the focused pane). Everything here is pure and unit-tested: the scorer sees
 // two strings, the builder sees projections of the Spaces model and the same /api/fleet/status
-// lanes the decks render. The stateful overlay (keys, drawing, dispatch) lives in hub_tui.ts.
+// lanes the decks render. The stateful overlay (keys, drawing, dispatch) lives in cockpit_tui.ts.
 //
 // The scorer is a SUBSEQUENCE matcher ranked lexicographically:
 //   1. longest consecutive-run length in the alignment (higher first),
@@ -16,8 +16,8 @@
 //   3. shorter target first.
 // Case-insensitive. A query that is not a subsequence of the target is null, never a low score.
 
-import type { Spaces } from "./hub_spaces.ts";
-import { DECKS, type DeckId } from "./hub_tui.ts";
+import type { Spaces } from "./cockpit_spaces.ts";
+import { DECKS, type DeckId } from "./cockpit_tui.ts";
 
 /** A match's rank parts, compared lexicographically by compareScore. */
 export interface FuzzyScore { run: number; bounds: number; len: number }

@@ -3,7 +3,7 @@
 
 // Herd (ADR-0541): what the IDE's plugin runtime starts (Plugins drawer, Herd, Open). The runtime runs
 // a server plugin's `entry.main` under Electron's own Node (desktop/plugins/runtime.ts, asNode), so
-// this side uses Node APIs only. The hub itself is Bun code (Bun.serve, pi-tui), so the runtime host
+// this side uses Node APIs only. The cockpit itself is Bun code (Bun.serve, pi-tui), so the runtime host
 // does three things:
 //   1. serves `GET /healthz` on the runtime's PORT (loopback Host, no Origin): 200 once instance
 //      `main` answers its nonce handshake, 503 before;
@@ -75,7 +75,7 @@ export function startRuntimeServer(data: string, port: number, hostToken: string
     if (!verdict.ok) { json(verdict.status, { error: verdict.error }); return; }
     switch (verdict.route) {
       case "health":
-        void connectInstance(data, DEFAULT_INSTANCE).then((hub) => json(hub ? 200 : 503, hub ? { ok: true, instance: DEFAULT_INSTANCE, pid: hub.pid } : { ok: false, instance: DEFAULT_INSTANCE }));
+        void connectInstance(data, DEFAULT_INSTANCE).then((cockpit) => json(cockpit ? 200 : 503, cockpit ? { ok: true, instance: DEFAULT_INSTANCE, pid: cockpit.pid } : { ok: false, instance: DEFAULT_INSTANCE }));
         return;
       case "page": case "script": case "style": {
         const asset = MIRROR_ASSETS[verdict.route];

@@ -2,9 +2,9 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 // Herd (ADR-0541; P-HERD.2 and P-HERD.3, ADR-0491 and ADR-0492): what a client's bytes meet BEFORE the
-// hub keymap, in the Herd server. The prefix and its one action, the direct chords, resize mode,
+// cockpit keymap, in the Herd server. The prefix and its one action, the direct chords, resize mode,
 // copy mode, the rename prompts, the live bindings (`prefix+?`) and divider drags live here; every
-// other byte goes on to HubComponent.handleInput exactly as the classic hub would take it, so terminal
+// other byte goes on to CockpitComponent.handleInput exactly as the classic cockpit would take it, so terminal
 // mode (a composer) and navigate mode (the bare keys) are the component's own, unchanged.
 //
 // It also answers Herd's verbs (layouts, directional and cell-sized pane ops, move, rename) for the
@@ -16,9 +16,9 @@
 
 import chalk from "@oh-my-pi/pi-utils/chalk";
 import { matchesKey, parseSgrMouse, truncateToWidth } from "@oh-my-pi/pi-tui-classic";
-import type { PaletteItem } from "../../../harness/launcher/hub_palette.ts";
-import { dividerAt, HubOpError, type PaneDirection } from "../../../harness/launcher/hub_spaces.ts";
-import { fitBlock, HUB_COLORS, paneRects, type HubComponent } from "../../../harness/launcher/hub_tui.ts";
+import type { PaletteItem } from "../../../harness/launcher/cockpit_palette.ts";
+import { dividerAt, CockpitOpError, type PaneDirection } from "../../../harness/launcher/cockpit_spaces.ts";
+import { fitBlock, COCKPIT_COLORS, paneRects, type CockpitComponent } from "../../../harness/launcher/cockpit_tui.ts";
 import { CopyMode, type CopyRow } from "./copy_mode.ts";
 import { bindingRows, PrefixKeys, type HerdAction, type KeysConfig, type KeysFile } from "./keys.ts";
 import {
@@ -33,23 +33,23 @@ import {
 } from "./layouts.ts";
 import { parseHerdPaneCommand, runHerdPaneOp, type PaneRegion } from "./pane_verbs.ts";
 
-const { ACCENT, ACCENT_2, CYAN, TXT, TXT_3, AMBER } = HUB_COLORS;
+const { ACCENT, ACCENT_2, CYAN, TXT, TXT_3, AMBER } = COCKPIT_COLORS;
 
-/** An action handler: a returned (or resolved) string goes to the status line; a HubOpError shows as
+/** An action handler: a returned (or resolved) string goes to the status line; a CockpitOpError shows as
  *  "refused: ...". `client` is the attached client whose key it was. */
 export type HerdActionFn = (client: number) => string | void | Promise<string | void>;
 
 export interface HerdInputHost {
-  readonly component: HubComponent;
+  readonly component: CockpitComponent;
   readonly library: LayoutLibrary;
   readonly keys: KeysFile;
   /** The size frames render at (the smallest attached terminal). */
   size(): { cols: number; rows: number };
   /** Detach the client whose key it was. */
   detach(client: number): void;
-  /** Put `text` on the clipboard of that client's terminal (OSC 52, hub_client.ts). */
+  /** Put `text` on the clipboard of that client's terminal (OSC 52, cockpit_client.ts). */
   yank(client: number, text: string): void;
-  /** Hand bytes to the hub keymap (a press on a divider that turned out to be a click). */
+  /** Hand bytes to the cockpit keymap (a press on a divider that turned out to be a click). */
   forward(data: string): void;
   /** Schedule a frame. */
   render(): void;
@@ -136,7 +136,7 @@ export class HerdInput {
     this.register("help", () => { this.#help = true; });
   }
 
-  /** Bind (or rebind) the handler of an action; the prefix table and hub-keys.json pick the keys. */
+  /** Bind (or rebind) the handler of an action; the prefix table and cockpit-keys.json pick the keys. */
   register(action: HerdAction, fn: HerdActionFn): void {
     this.#actions.set(action, fn);
   }
@@ -156,7 +156,7 @@ export class HerdInput {
   }
 
   #refused(e: unknown): void {
-    if (e instanceof HubOpError) this.#status(`refused: ${e.message}`);
+    if (e instanceof CockpitOpError) this.#status(`refused: ${e.message}`);
     else this.#status(`failed: ${e instanceof Error ? e.message : String(e)}`);
   }
 
@@ -168,7 +168,7 @@ export class HerdInput {
     return g ? { w: cols - g.left, h: g.height } : { w: cols, h: Math.max(1, rows - 3) };
   }
 
-  /** Raw bytes from client `client`: true when Herd took them, false to hand them to the hub keymap. */
+  /** Raw bytes from client `client`: true when Herd took them, false to hand them to the cockpit keymap. */
   input(data: string, client: number): boolean {
     if (data.startsWith("\x1b[<")) return this.#mouse(data);
     if (this.#help) { this.#help = false; this.#status(""); return true; }
@@ -176,7 +176,7 @@ export class HerdInput {
     if (this.#resize) { this.#resizeKey(data); return true; }
     if (this.#prompt) { this.#promptKey(data); return true; }
     const { cfg, changed } = this.#host.keys.current();
-    if (changed && cfg.problems.length) this.#status(`hub-keys.json: ${cfg.problems[0]}${cfg.problems.length > 1 ? ` (+${cfg.problems.length - 1} more; ${cfg.prefix} ? lists them)` : ""}`);
+    if (changed && cfg.problems.length) this.#status(`cockpit-keys.json: ${cfg.problems[0]}${cfg.problems.length > 1 ? ` (+${cfg.problems.length - 1} more; ${cfg.prefix} ? lists them)` : ""}`);
     const out = this.#prefix.feed(data, client, cfg);
     switch (out.kind) {
       case "pass": return false;
@@ -196,7 +196,7 @@ export class HerdInput {
         r.then((s) => { this.#status(typeof s === "string" ? s : ""); this.#host.render(); }, (e: unknown) => { this.#refused(e); this.#host.render(); });
       } else this.#status(typeof r === "string" ? r : "");
     } catch (e) {
-      if (!(e instanceof HubOpError)) throw e;
+      if (!(e instanceof CockpitOpError)) throw e;
       this.#refused(e);
     }
     this.#host.render();
@@ -228,7 +228,7 @@ export class HerdInput {
             this.#status(leaf.label ? `${leaf.id} named ${leaf.label}` : `${leaf.id} name cleared`);
           }
         } catch (e) {
-          if (!(e instanceof HubOpError)) throw e;
+          if (!(e instanceof CockpitOpError)) throw e;
           this.#refused(e);
         }
         return;
@@ -249,7 +249,7 @@ export class HerdInput {
       const r = this.#host.component.spaces.resizeCells(undefined, dir, cells, region.w, region.h);
       this.#status(`${r.cells} of ${r.size} cells (ratio ${r.ratio}) · ${RESIZE_HINT}`);
     } catch (e) {
-      if (!(e instanceof HubOpError)) throw e;
+      if (!(e instanceof CockpitOpError)) throw e;
       this.#refused(e);
     }
   }
@@ -306,7 +306,7 @@ export class HerdInput {
             drag.moved = true;
             this.#status(`divider at ${r.cells} of ${r.size} cells (ratio ${r.ratio})`);
           } catch (e) {
-            if (!(e instanceof HubOpError)) throw e;
+            if (!(e instanceof CockpitOpError)) throw e;
             this.#drag = null; // the split went away under the pointer
           }
           this.#host.render();
@@ -339,7 +339,7 @@ export class HerdInput {
   }
 
   /** Herd's verbs for the control plane (`control`) and the `:` prompt (`prompt`); undefined hands
-   *  argv on. Synchronous refusals throw HubOpError, as the parser's do. */
+   *  argv on. Synchronous refusals throw CockpitOpError, as the parser's do. */
   command(argv: readonly string[], from: LayoutCaller): Promise<unknown> | undefined {
     const layout = parseLayoutCommand(argv);
     if (layout) {
@@ -378,7 +378,7 @@ export class HerdInput {
       this.#cycled.set(r.tab, r.applied);
       this.#status(`layout → ${r.applied}${r.waiting ? ` · ${r.waiting} waiting for an agent` : ""}`);
     } catch (e) {
-      if (!(e instanceof HubOpError)) throw e;
+      if (!(e instanceof CockpitOpError)) throw e;
       this.#refused(e);
     }
   }
@@ -405,7 +405,7 @@ export class HerdInput {
     return [top, ...lines, ACCENT("╰" + "─".repeat(Math.max(0, boxW - 2)) + "╯")];
   }
 
-  /** `prefix+?`: the ACTIVE table, read from hub-keys.json now, and what the file got wrong. */
+  /** `prefix+?`: the ACTIVE table, read from cockpit-keys.json now, and what the file got wrong. */
   #helpBlock(w: number, h: number): string[] {
     const cfg = this.keys;
     const rows = bindingRows(cfg);
@@ -429,9 +429,9 @@ export class HerdInput {
     } else lines.push(...rows.map(cell));
     if (cfg.problems.length) {
       lines.push("");
-      for (const p of cfg.problems.slice(0, 4)) lines.push(AMBER(`hub-keys.json: ${p}`));
+      for (const p of cfg.problems.slice(0, 4)) lines.push(AMBER(`cockpit-keys.json: ${p}`));
     }
-    return fitBlock(this.#box(` ◆ keys · prefix ${cfg.prefix} · from hub-keys.json · any key closes `, lines, w, h), w, h);
+    return fitBlock(this.#box(` ◆ keys · prefix ${cfg.prefix} · from cockpit-keys.json · any key closes `, lines, w, h), w, h);
   }
 
   #copyBlock(copy: CopyMode, w: number, h: number): string[] {

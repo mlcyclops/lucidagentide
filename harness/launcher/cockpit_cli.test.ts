@@ -12,7 +12,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { main } from "./lucid_acp.ts";
-import { HUB_HELP } from "./hub_cli.ts";
+import { COCKPIT_HELP } from "./cockpit_cli.ts";
 
 const dirs: string[] = [];
 afterEach(() => { for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });
@@ -30,9 +30,9 @@ async function run(argv: string[], env: Record<string, string | undefined> = pro
 test("`lucid cockpit --help` prints the Cockpit help, which never names the retired command", async () => {
   const r = await run(["cockpit", "--help"]);
   expect(r.code).toBe(0);
-  expect(r.out).toBe(HUB_HELP);
-  expect(HUB_HELP).toContain("lucid cockpit --headless");
-  expect(HUB_HELP).not.toMatch(/lucid hub|\bhub\b/i);
+  expect(r.out).toBe(COCKPIT_HELP);
+  expect(COCKPIT_HELP).toContain("lucid cockpit --headless");
+  expect(COCKPIT_HELP).not.toMatch(/lucid hub|\bhub\b/i);
 });
 
 test("`lucid hub` refuses with a pointer to `lucid cockpit` and starts nothing", async () => {
@@ -44,12 +44,12 @@ test("`lucid hub` refuses with a pointer to `lucid cockpit` and starts nothing",
   }
 });
 
-test("with nothing running, `lucid cockpit status` refuses with the unchanged protocol code no_hub", async () => {
+test("with nothing running, `lucid cockpit status` refuses with the error code no_cockpit", async () => {
   const dir = mkdtempSync(join(tmpdir(), "cockpit-"));
   dirs.push(dir);
   const r = await run(["cockpit", "status"], { ...process.env, LUCID_DATA_ROOT: dir });
   expect(r.code).toBe(1);
-  expect(JSON.parse(r.err)).toEqual({ error: "no_hub", message: expect.stringContaining("lucid cockpit --headless") });
+  expect(JSON.parse(r.err)).toEqual({ error: "no_cockpit", message: expect.stringContaining("lucid cockpit --headless") });
 });
 
 test("`lucid --help` lists cockpit and no hub subcommand", async () => {

@@ -8,7 +8,7 @@
 //
 // The script draws MirrorState (gui_mirror.ts) with createElement and textContent only, never
 // innerHTML, follows /api/mirror/events (Server-Sent Events) for live updates, and has no control
-// that changes the hub: picking a tab changes only what this page shows. Approvals and prompts stay
+// that changes the cockpit: picking a tab changes only what this page shows. Approvals and prompts stay
 // in the terminal (`lucid herd`) and the IDE's own approval surfaces.
 
 export const MIRROR_HTML = `<!doctype html>
@@ -25,9 +25,9 @@ export const MIRROR_HTML = `<!doctype html>
 <b class="title">Herd</b>
 <span class="chip inst" id="inst"></span>
 <span class="counts" id="counts" role="status" aria-live="polite"></span>
-<span class="chip ro" title="This view cannot approve, prompt or change the hub">Read only</span>
+<span class="chip ro" title="This view cannot approve, prompt or change Cockpit">Read only</span>
 </header>
-<nav class="tabs" id="tabs" role="tablist" aria-label="Hub tabs"></nav>
+<nav class="tabs" id="tabs" role="tablist" aria-label="Cockpit tabs"></nav>
 <main class="stage" id="stage"></main>
 <footer class="foot">To act on an agent, run <code>lucid herd</code> in a terminal.</footer>
 </body>
@@ -58,7 +58,7 @@ body { display: flex; flex-direction: column; background: var(--bg); color: var(
 .tab { display: inline-flex; align-items: center; gap: 6px; max-width: 240px; padding: 3px 10px; border: 1px solid var(--line); border-radius: 6px; background: transparent; color: var(--text); font: inherit; cursor: pointer; }
 .tab .label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tab[aria-selected="true"] { border-color: var(--focus); background: var(--panel); }
-.tab.hub-focus .label { font-weight: 600; }
+.tab.cockpit-focus .label { font-weight: 600; }
 .tab:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
 .stage { flex: 1; display: flex; min-height: 0; padding: 8px; }
 .stage > * { flex: 1; }
@@ -172,17 +172,17 @@ export const MIRROR_JS = `"use strict";
     tabs.textContent = "";
     stage.textContent = "";
     if (!state) { stage.appendChild(el("p", "empty", "Connecting to Herd.")); return; }
-    if (!state.up) { stage.appendChild(el("p", "empty", "The Herd hub named " + state.instance + " is not running. Start it in a terminal with lucid herd.")); return; }
+    if (!state.up) { stage.appendChild(el("p", "empty", "The Herd instance named " + state.instance + " is not running. Start it in a terminal with lucid herd.")); return; }
     var list = [];
     state.spaces.forEach(function (s) { s.tabs.forEach(function (t) { list.push({ space: s, tab: t }); }); });
-    if (!list.length) { stage.appendChild(el("p", "empty", "This hub has no saved layout yet.")); return; }
+    if (!list.length) { stage.appendChild(el("p", "empty", "This Cockpit has no saved layout yet.")); return; }
     var multi = state.spaces.length > 1;
     var current = list.find(function (x) { return x.tab.id === picked; }) || list.find(function (x) { return x.tab.id === state.focusedTab; }) || list[0];
     list.forEach(function (x) {
       var text = (multi ? x.space.name + " / " : "") + x.tab.name;
-      var b = el("button", "tab" + (x.tab.id === state.focusedTab ? " hub-focus" : ""));
+      var b = el("button", "tab" + (x.tab.id === state.focusedTab ? " cockpit-focus" : ""));
       b.type = "button";
-      b.title = text + (x.tab.id === state.focusedTab ? " (on screen in the hub)" : "");
+      b.title = text + (x.tab.id === state.focusedTab ? " (on screen in Cockpit)" : "");
       b.setAttribute("role", "tab");
       b.setAttribute("aria-selected", x === current ? "true" : "false");
       b.appendChild(el("span", "label", text));

@@ -75,7 +75,7 @@ describe("buildProgramStatus: refusals (a terminal would discard these whole)", 
     expect(refusal({ state: "done", progress: 100 })).toContain("only for state working or blocked");
   });
   test("app: [A-Za-z0-9_.+-]{1,32}", () => {
-    for (const app of ["", "my app", "lucid/hub", "a".repeat(33)]) expect(refusal({ state: "idle", app })).toContain("app");
+    for (const app of ["", "my app", "lucid/cockpit", "a".repeat(33)]) expect(refusal({ state: "idle", app })).toContain("app");
   });
   test("title and msg: no control character of any range, well-formed, within the byte cap", () => {
     for (const bad of ["two\nlines", "tab\there", "esc\x1b]0;x", "del\x7f", "c1\u009b", "nul\u0000"]) {

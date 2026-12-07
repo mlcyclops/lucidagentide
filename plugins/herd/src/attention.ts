@@ -9,7 +9,7 @@
 //               or a pendingApproval on the lane), or the lane is error/stopped AND offers a retry
 //               (P-FLEET.L4). unseen = the lane settled (done, error, stopped) into a state the seen
 //               ledger has not had on screen. awaiting-input is NOT an ask in this engine: a spawned,
-//               cancelled or respawned lane rests there, ready for a prompt (hub_program_status.ts
+//               cancelled or respawned lane rests there, ready for a prompt (cockpit_program_status.ts
 //               maps it to idle for the same reason).
 //   seen        server state, not engine state: a lane is seen once its settled state (turn count +
 //               status) was in the FOCUSED pane while at least one client was attached. Focus is
@@ -21,7 +21,7 @@
 //   spokes      ADR-0559: the server passes the spoke tasks (`spokes/<node>:<task>`, status as the
 //               rail draws it) beside its own lanes, so seen, unseen and next cover them the same
 //               way; a spoke row opens into a spoke pane (spoke_pane.ts).
-//   alerts      off by default (`notify` in hub-keys.json, keys.ts): the bell is BEL on a lane
+//   alerts      off by default (`notify` in cockpit-keys.json, keys.ts): the bell is BEL on a lane
 //               entering needs-you; desktop is the terminal's own escape (OSC 9 or OSC 777) on
 //               needs-you and on a newly unseen turn. The text is the lane name and its status,
 //               never ask text or reply text. The client decides whether its terminal speaks an
@@ -31,7 +31,7 @@
 //
 // Everything above the HerdAttention class is pure.
 
-import { HubOpError } from "../../../harness/launcher/hub_spaces.ts";
+import { CockpitOpError } from "../../../harness/launcher/cockpit_spaces.ts";
 
 export type Attention = "needs-you" | "unseen" | "none";
 
@@ -42,7 +42,7 @@ export interface HerdAlert {
   desktop: { title: string; body: string } | null;
 }
 
-/** The `notify` block of hub-keys.json (keys.ts parses it; every field defaults to false). */
+/** The `notify` block of cockpit-keys.json (keys.ts parses it; every field defaults to false). */
 export interface NotifySettings {
   bell: boolean;
   desktop: boolean;
@@ -254,7 +254,7 @@ export class HerdAttention {
   notify(req: { title: string; body: string; lane: string | null }): { bell: boolean; desktop: boolean; clients: number } {
     const key = req.lane !== null ? `lane:${req.lane}` : `title:${req.title}`;
     if (!this.#limiter.allow(key, this.#host.now())) {
-      throw new HubOpError("rate_limited", `one notification per ${req.lane !== null ? "lane" : "title"} per ${NOTIFY_INTERVAL_MS / 1000}s`);
+      throw new CockpitOpError("rate_limited", `one notification per ${req.lane !== null ? "lane" : "title"} per ${NOTIFY_INTERVAL_MS / 1000}s`);
     }
     const settings = this.#host.settings();
     const desktop = settings.desktop ? { title: cleanNotifyText(req.title) || "LUCID", body: cleanNotifyText(req.body, 200) } : null;

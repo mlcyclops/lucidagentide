@@ -4,14 +4,14 @@
 // Herd (ADR-0541; P-HERD.3, ADR-0492): the KEY MODEL. Three modes, Herdr style:
 //
 //   terminal mode   a focused agent (or Main) composer: every key types, except the prefix
-//   navigate mode   hub-owned focus: the classic bare keys (| - z x digits ...) stay as they are
+//   navigate mode   cockpit-owned focus: the classic bare keys (| - z x digits ...) stay as they are
 //   prefix mode     the prefix (default ctrl+b), then ONE action, from either mode
 //
-// Herd sees a client's bytes before the hub keymap: the prefix and the direct chords are taken here,
-// everything else goes on to HubComponent.handleInput untouched, so a composer never loses a
-// printable keystroke to a hub action (direct chords need ctrl or alt for exactly that reason).
+// Herd sees a client's bytes before the cockpit keymap: the prefix and the direct chords are taken here,
+// everything else goes on to CockpitComponent.handleInput untouched, so a composer never loses a
+// printable keystroke to a cockpit action (direct chords need ctrl or alt for exactly that reason).
 //
-// `<data>/hub-keys.json` (0600) configures it:
+// `<data>/cockpit-keys.json` (0600) configures it:
 //   { v: 1, prefix: "ctrl+b", bindings: { <action>: [<chord>, ...] }, direct: { <action>: [...] },
 //     mouse: true, notify: { bell, desktop, sound } }
 // over the closed HERD_ACTIONS list. An unknown action, an unparsable chord, a clash, a bad field: each
@@ -21,6 +21,7 @@
 import { closeSync, constants, fstatSync, openSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { decodePrintableKey, matchesKey, type KeyId } from "@oh-my-pi/pi-tui-classic";
+import { adoptLegacy } from "../../../harness/launcher/cockpit_spaces.ts";
 import { isRecord } from "./events.ts";
 
 export const HERD_ACTIONS = [
@@ -72,7 +73,7 @@ export const ACTION_HELP: Record<HerdAction, string> = {
 
 export const DEFAULT_PREFIX = "ctrl+b";
 
-/** The default prefix table, Herdr's where the hub has the action (ADR-0492 item 2). One change:
+/** The default prefix table, Herdr's where the cockpit has the action (ADR-0492 item 2). One change:
  *  the ADR binds L twice (swap right and cycle layouts); swap keeps h j k l symmetry and the layout
  *  cycle takes space, tmux's next-layout key. */
 export const DEFAULT_BINDINGS: Record<HerdAction, string[]> = {
@@ -153,18 +154,18 @@ function chordsOf(v: unknown, action: string, where: string, problems: string[])
   return out;
 }
 
-/** hub-keys.json text (null = no file) as the active key model. Never throws. */
+/** cockpit-keys.json text (null = no file) as the active key model. Never throws. */
 export function parseKeysConfig(raw: string | null): KeysConfig {
   const problems: string[] = [];
   let o: Record<string, unknown> = {};
   if (raw !== null) {
     let parsed: unknown;
     try { parsed = JSON.parse(raw); } catch { parsed = undefined; }
-    if (!isRecord(parsed)) problems.push("hub-keys.json is not a JSON object; the default keys are on");
-    else if (parsed.v !== undefined && parsed.v !== 1) problems.push("hub-keys.json has an unknown version (v must be 1); the default keys are on");
+    if (!isRecord(parsed)) problems.push("cockpit-keys.json is not a JSON object; the default keys are on");
+    else if (parsed.v !== undefined && parsed.v !== 1) problems.push("cockpit-keys.json has an unknown version (v must be 1); the default keys are on");
     else o = parsed;
   }
-  for (const k of Object.keys(o)) if (!["v", "prefix", "bindings", "direct", "mouse", "notify"].includes(k)) problems.push(`unknown field "${k.slice(0, 40)}" in hub-keys.json; skipped`);
+  for (const k of Object.keys(o)) if (!["v", "prefix", "bindings", "direct", "mouse", "notify"].includes(k)) problems.push(`unknown field "${k.slice(0, 40)}" in cockpit-keys.json; skipped`);
 
   let prefix = DEFAULT_PREFIX;
   if (o.prefix !== undefined) {
@@ -248,12 +249,12 @@ export function parseKeysConfig(raw: string | null): KeysConfig {
 }
 
 export function keysPath(data: string): string {
-  return join(data, "hub-keys.json");
+  return adoptLegacy(join(data, "cockpit-keys.json"));
 }
 
 const MAX_KEYS_BYTES = 64 * 1024;
 
-/** The active key model from `<data>/hub-keys.json`; never throws. */
+/** The active key model from `<data>/cockpit-keys.json`; never throws. */
 export function loadKeysConfig(data: string): KeysConfig {
   // One open file: the size checked is the size of the file read (no check-then-use on the path).
   let fd: number;
@@ -261,7 +262,7 @@ export function loadKeysConfig(data: string): KeysConfig {
   try {
     const st = fstatSync(fd);
     if (!st.isFile()) return parseKeysConfig(null);
-    if (st.size > MAX_KEYS_BYTES) return { ...parseKeysConfig(null), problems: ["hub-keys.json is larger than 64 KiB; the default keys are on"] };
+    if (st.size > MAX_KEYS_BYTES) return { ...parseKeysConfig(null), problems: ["cockpit-keys.json is larger than 64 KiB; the default keys are on"] };
     return parseKeysConfig(readFileSync(fd, "utf8"));
   } catch {
     return parseKeysConfig(null);
@@ -275,7 +276,7 @@ export function notifySettings(cfg: KeysConfig): NotifySettings {
   return cfg.notify;
 }
 
-/** `lucid herd --default-keys`: the defaults as a hub-keys.json to start from. */
+/** `lucid herd --default-keys`: the defaults as a cockpit-keys.json to start from. */
 export function defaultKeysJson(): string {
   return JSON.stringify({ v: 1, prefix: DEFAULT_PREFIX, mouse: true, notify: { bell: false, desktop: false, sound: false }, bindings: DEFAULT_BINDINGS, direct: {} }, null, 2) + "\n";
 }
@@ -288,7 +289,7 @@ export function bindingRows(cfg: KeysConfig): { keys: string; action: HerdAction
   });
 }
 
-/** The hub-keys.json of a data dir, read again whenever it changed since the last look, so an edit
+/** The cockpit-keys.json of a data dir, read again whenever it changed since the last look, so an edit
  *  shows in `prefix+?` without a restart. */
 export class KeysFile {
   #stamp = "";

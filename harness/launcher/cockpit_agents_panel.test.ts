@@ -11,10 +11,10 @@ import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  agentPrioritiesPath, agentRailLine, buildAgentRows, HubAgentsPanel, laneLocations, loadPriorities,
+  agentPrioritiesPath, agentRailLine, buildAgentRows, CockpitAgentsPanel, laneLocations, loadPriorities,
   modelShort, normalizePriority, savePriorities, statusGlyph, statusRank, type AgentRow,
-} from "./hub_agents_panel.ts";
-import { HubOpError, type Space } from "./hub_spaces.ts";
+} from "./cockpit_agents_panel.ts";
+import { CockpitOpError, type Space } from "./cockpit_spaces.ts";
 
 const lane = (name: string, status: string, extra: Record<string, unknown> = {}): Record<string, unknown> =>
   ({ id: `id-${name}`, name, status, model: "anthropic/claude-sonnet-4-20250514", createdAt: 0, ...extra });
@@ -109,7 +109,7 @@ describe("the priority store", () => {
   const path = agentPrioritiesPath(dir);
   test("round-trips 0600 and drops off-shape values on read", () => {
     savePriorities(path, { api: 5, web: 2 });
-    // POSIX mode bits only: Windows reports 0666 for every file (same skip as hub_control.test.ts).
+    // POSIX mode bits only: Windows reports 0666 for every file (same skip as cockpit_control.test.ts).
     if (process.platform !== "win32") expect(statSync(path).mode & 0o777).toBe(0o600);
     expect(loadPriorities(path)).toEqual({ api: 5, web: 2 });
     writeFileSync(path, JSON.stringify({ v: 1, priorities: { api: 3, bad: "high", zero: 0, big: 10, frac: 2.5 } }));
@@ -126,16 +126,16 @@ describe("the priority store", () => {
   test("normalizePriority refuses non-1-9 with the display-order contract named", () => {
     expect(normalizePriority(1)).toBe(1);
     expect(normalizePriority(9)).toBe(9);
-    for (const bad of [0, 10, 2.5, NaN]) expect(() => normalizePriority(bad)).toThrow(HubOpError);
+    for (const bad of [0, 10, 2.5, NaN]) expect(() => normalizePriority(bad)).toThrow(CockpitOpError);
     expect(() => normalizePriority(0)).toThrow(/display order/);
   });
 });
 
-describe("HubAgentsPanel", () => {
+describe("CockpitAgentsPanel", () => {
   const make = () => {
     const dir = mkdtempSync(join(tmpdir(), "lucid-agents-panel-"));
     const calls: string[] = [];
-    const panel = new HubAgentsPanel({
+    const panel = new CockpitAgentsPanel({
       lanes: () => [lane("api", "working"), lane("web", "needs-approval")],
       locations: () => ({ "id-api": "main:editor" }),
       attach: (id, name) => calls.push(`attach:${id}:${name}`),
@@ -170,7 +170,7 @@ describe("HubAgentsPanel", () => {
     panel.onPriority("id-api", 7);
     expect(panel.rows().map((r) => `${r.name}:p${r.priority}`)).toEqual(["api:p7", "web:p0"]);
     expect(JSON.parse(readFileSync(agentPrioritiesPath(dir), "utf8"))).toEqual({ v: 1, priorities: { api: 7 } });
-    const fresh = new HubAgentsPanel({ lanes: () => [lane("api", "working")], locations: () => ({}), attach: () => {}, cancel: () => {}, path: agentPrioritiesPath(dir) });
+    const fresh = new CockpitAgentsPanel({ lanes: () => [lane("api", "working")], locations: () => ({}), attach: () => {}, cancel: () => {}, path: agentPrioritiesPath(dir) });
     expect(fresh.priorityOf("api")).toBe(7);
     rmSync(dir, { recursive: true, force: true });
   });

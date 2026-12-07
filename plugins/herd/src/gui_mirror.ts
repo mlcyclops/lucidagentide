@@ -11,13 +11,13 @@
 // node with `dir`, "v" side by side, "h" stacked, `ratio` the share of `a`), so the arrangement a
 // layout file names is the arrangement the page draws.
 //
-// Both inputs are untrusted: the layout file goes through the hub's own validator (Spaces.restore,
-// with a deck pattern instead of the hub's deck list, which lives in Bun-only code), names are
+// Both inputs are untrusted: the layout file goes through the cockpit's own validator (Spaces.restore,
+// with a deck pattern instead of the cockpit's deck list, which lives in Bun-only code), names are
 // stripped of control and bidi characters and capped, a status outside the known set reads
 // "unknown", and a tab over the layout leaf cap is listed without a tree.
 
 import { LANE_STATUS_ORDER } from "../../../desktop/collab/fleet_status.ts";
-import { leaves, Spaces, type PaneNode, type Space, type Tab } from "../../../harness/launcher/hub_spaces.ts";
+import { leaves, Spaces, type PaneNode, type Space, type Tab } from "../../../harness/launcher/cockpit_spaces.ts";
 import { LAYOUT_LEAF_CAP, type LayoutSplit } from "./layouts.ts";
 
 /** ADR-0494: what a lane wants from the user, as the Herd server reports it beside `status`. */
@@ -25,10 +25,10 @@ export type MirrorAttention = "needs-you" | "unseen" | "none";
 const ATTENTION: Readonly<Record<string, MirrorAttention>> = { "needs-you": "needs-you", unseen: "unseen", none: "none" };
 
 /** The lane statuses the mirror shows verbatim; `gone` (the lane left the engine) and `unknown` (the
- *  hub could not list lanes, or sent an unknown status) are the mirror's own. */
+ *  cockpit could not list lanes, or sent an unknown status) are the mirror's own. */
 export const MIRROR_STATUSES: readonly string[] = [...LANE_STATUS_ORDER, "gone", "unknown"];
 
-/** A deck id as the mirror accepts it from a layout file: the hub's lowercase ids (and Herd's own,
+/** A deck id as the mirror accepts it from a layout file: the cockpit's lowercase ids (and Herd's own,
  *  such as "main"); anything else makes the file off-shape. */
 export const MIRROR_DECK_RE = /^[a-z][a-z0-9-]{0,31}$/;
 
@@ -60,7 +60,7 @@ export interface MirrorState {
   instance: string;
   /** Instance answered its handshake. False: nothing else is filled. */
   up: boolean;
-  /** The tab on screen in the hub (the active space's active tab), or null. */
+  /** The tab on screen in the cockpit (the active space's active tab), or null. */
   focusedTab: string | null;
   spaces: MirrorSpace[];
   counts: MirrorCounts;
@@ -71,7 +71,7 @@ export interface MirrorInput {
   up: boolean;
   /** The validated layout (parseMirrorSpaces), or null when there is none or it is off-shape. */
   layout: { readonly active: string; readonly spaces: readonly Space[] } | null;
-  /** `agent list` from the instance, or null when the hub could not list lanes. */
+  /** `agent list` from the instance, or null when the cockpit could not list lanes. */
   lanes: readonly unknown[] | null;
 }
 
@@ -84,7 +84,7 @@ export function cleanName(raw: unknown, max: number = MIRROR_NAME_MAX): string {
   return Array.from(raw.replace(UNSAFE_TEXT_RE, "").trim()).slice(0, max).join("");
 }
 
-/** The instance's layout file through the hub's own validator, or null when it is off-shape. */
+/** The instance's layout file through the cockpit's own validator, or null when it is off-shape. */
 export function parseMirrorSpaces(raw: string): Spaces | null {
   return Spaces.restore(raw, (deck) => MIRROR_DECK_RE.test(deck));
 }

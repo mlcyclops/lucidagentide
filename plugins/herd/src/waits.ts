@@ -21,7 +21,7 @@
 //   agent events [--lane <lane>] [--since <cursor>]
 //       NDJSON transitions { ts, lane, name, from, to, cursor } until the client closes (events.ts).
 //   pane wait-output <pane> (--match <text> | --regex <pattern>) [--timeout <ms>]
-//       on a DECK pane, over the same rendering `pane read` returns, re-checked each time the hub
+//       on a DECK pane, over the same rendering `pane read` returns, re-checked each time the cockpit
 //       redraws (its poll and the engine's pushes), never on a timer. -> { pane, line, elapsedMs }
 //   notify <title...> [--body <text>] [--lane <lane>]       (attention.ts; one per lane per 10 s)
 //
@@ -31,7 +31,7 @@
 // through the same executor `lucid herd agent prompt|spawn` uses, and `agent_blocked` is all a script
 // learns about an ask: that it exists.
 
-import { HubOpError } from "../../../harness/launcher/hub_spaces.ts";
+import { CockpitOpError } from "../../../harness/launcher/cockpit_spaces.ts";
 import { hasOpenAsk, type HerdAttention } from "./attention.ts";
 import { DEFAULT_MACHINE, SPOKES_MACHINE } from "./engines.ts";
 import { errorBody, isRecord, ndjsonResponse, type LaneFeed, type LaneTransition, type Timers } from "./events.ts";
@@ -55,7 +55,7 @@ export type HerdVerb =
   | { verb: "notify"; title: string; body: string; lane: string | null }
   | { verb: "next" };
 
-const usage = (msg: string): HubOpError => new HubOpError("usage", msg);
+const usage = (msg: string): CockpitOpError => new CockpitOpError("usage", msg);
 
 function timeoutOf(raw: string | undefined): number | null {
   if (raw === undefined) return null;
@@ -251,14 +251,14 @@ export function waitLane(feed: WaitFeed, lane: string, o: WaitOptions): { result
 export interface WaitsHost {
   feed: LaneFeed;
   attention: HerdAttention;
-  /** argv the way /cmd runs it without this module: the Herd server's own commands, then the hub
+  /** argv the way /cmd runs it without this module: the Herd server's own commands, then the cockpit
    *  parser and executor. Prompt, spawn and status go through here, never around it. */
   run(argv: readonly string[]): Promise<unknown>;
-  /** A pane's deck (throws HubOpError not_found). */
+  /** A pane's deck (throws CockpitOpError not_found). */
   paneDeck(ref: string): string;
   /** The pane as `pane read` renders it. */
   paneLines(ref: string, width: number, lines: number): string[];
-  /** The hub asked for a redraw (data or layout changed). Returns the unsubscribe. */
+  /** The cockpit asked for a redraw (data or layout changed). Returns the unsubscribe. */
   onChange(fn: () => void): () => void;
   timers: Timers;
   now(): number;
@@ -273,9 +273,9 @@ export function herdWaitCommands(host: WaitsHost): (argv: readonly string[]) => 
 
   async function resolve(ref: string): Promise<ResolvedLane> {
     const l = await host.run(["agent", "status", ref]);
-    if (!isRecord(l) || typeof l.id !== "string" || !l.id) throw new HubOpError("not_found", `no agent "${ref}"`);
+    if (!isRecord(l) || typeof l.id !== "string" || !l.id) throw new CockpitOpError("not_found", `no agent "${ref}"`);
     if (typeof l.machine === "string" && l.machine !== DEFAULT_MACHINE) {
-      throw new HubOpError("not_local", "waits and events follow the lanes of this server's own engine");
+      throw new CockpitOpError("not_local", "waits and events follow the lanes of this server's own engine");
     }
     const name = typeof l.name === "string" && l.name ? l.name : l.id;
     const status = typeof l.status === "string" && l.status ? l.status : null;
@@ -285,10 +285,10 @@ export function herdWaitCommands(host: WaitsHost): (argv: readonly string[]) => 
 
   /** A reached wait as the verbs report it, with the turn count read once at the end. */
   async function reached(l: ResolvedLane, end: WaitEnd, t0: number, what: string, timeoutMs: number | null): Promise<Record<string, unknown>> {
-    if (end.end === "gone") throw new HubOpError("agent_not_running", `agent "${l.name}" left the fleet`);
-    if (end.end === "timeout") throw new HubOpError("timeout", `agent "${l.name}" did not reach ${what} within ${timeoutMs}ms (it is ${feed.status(l.id)?.status ?? "unknown"})`);
-    if (end.end === "stalled") throw new HubOpError("agent_prompt_stalled", `agent "${l.name}" showed no event within ${STALL_MS / 1000}s; the turn, if it started, keeps running (check \`agent status\`)`);
-    if (end.end === "left") throw new HubOpError("left", "the client left");
+    if (end.end === "gone") throw new CockpitOpError("agent_not_running", `agent "${l.name}" left the fleet`);
+    if (end.end === "timeout") throw new CockpitOpError("timeout", `agent "${l.name}" did not reach ${what} within ${timeoutMs}ms (it is ${feed.status(l.id)?.status ?? "unknown"})`);
+    if (end.end === "stalled") throw new CockpitOpError("agent_prompt_stalled", `agent "${l.name}" showed no event within ${STALL_MS / 1000}s; the turn, if it started, keeps running (check \`agent status\`)`);
+    if (end.end === "left") throw new CockpitOpError("left", "the client left");
     let turns: unknown = l.lane.turns ?? null;
     try {
       const now = await host.run(["agent", "status", l.id]);
@@ -310,7 +310,7 @@ export function herdWaitCommands(host: WaitsHost): (argv: readonly string[]) => 
   async function prompt(v: Extract<HerdVerb, { verb: "agent.prompt.wait" }>): Promise<Response> {
     const l = await resolve(v.lane);
     if (hasOpenAsk(l.lane)) {
-      throw new HubOpError("agent_blocked", `agent "${l.name}" is waiting on a human (${l.status ?? "an ask"}); nothing was sent. Read the ask with \`agent read ${l.name}\` and tell the human.`);
+      throw new CockpitOpError("agent_blocked", `agent "${l.name}" is waiting on a human (${l.status ?? "an ask"}); nothing was sent. Read the ask with \`agent read ${l.name}\` and tell the human.`);
     }
     return ndjsonResponse(async (write, signal) => {
       const t0 = host.now();
@@ -330,14 +330,14 @@ export function herdWaitCommands(host: WaitsHost): (argv: readonly string[]) => 
       // ADR-0549: a spoke task has no watch stream here; refuse before anything is submitted.
       const at = v.spawn.indexOf("--machine");
       if (at >= 0 && v.spawn[at + 1] === SPOKES_MACHINE) {
-        throw new HubOpError("not_local", `--wait follows the lanes of this server's own engine; a task on ${SPOKES_MACHINE} is followed in \`agent list --machine ${SPOKES_MACHINE}\``);
+        throw new CockpitOpError("not_local", `--wait follows the lanes of this server's own engine; a task on ${SPOKES_MACHINE} is followed in \`agent list --machine ${SPOKES_MACHINE}\``);
       }
       const t0 = host.now();
       const reply = await host.run(["agent", "spawn", ...v.spawn]);
       const lane = isRecord(reply) && isRecord(reply.lane) ? reply.lane : null;
-      if (!lane || typeof lane.id !== "string" || !lane.id) throw new HubOpError("engine", "the spawn reply named no lane");
+      if (!lane || typeof lane.id !== "string" || !lane.id) throw new CockpitOpError("engine", "the spawn reply named no lane");
       if (typeof lane.machine === "string" && lane.machine !== DEFAULT_MACHINE) {
-        throw new HubOpError("not_local", `spawned on machine "${lane.machine}"; --wait follows the lanes of this server's own engine`);
+        throw new CockpitOpError("not_local", `spawned on machine "${lane.machine}"; --wait follows the lanes of this server's own engine`);
       }
       const name = typeof lane.name === "string" && lane.name ? lane.name : lane.id;
       const status = typeof lane.status === "string" && lane.status ? lane.status : null;
@@ -362,7 +362,7 @@ export function herdWaitCommands(host: WaitsHost): (argv: readonly string[]) => 
   }
 
   function waitOutput(v: Extract<HerdVerb, { verb: "pane.wait-output" }>): Response {
-    if (host.paneDeck(v.pane) === "agent") throw new HubOpError("not_deck", "pane wait-output watches a deck pane; follow an agent with `agent wait`");
+    if (host.paneDeck(v.pane) === "agent") throw new CockpitOpError("not_deck", "pane wait-output watches a deck pane; follow an agent with `agent wait`");
     const re = "regex" in v.match ? new RegExp(v.match.regex) : null;
     const text = "text" in v.match ? v.match.text : "";
     return ndjsonResponse(async (write, signal) => {
@@ -386,12 +386,12 @@ export function herdWaitCommands(host: WaitsHost): (argv: readonly string[]) => 
       };
       cleanups.push(host.onChange(check));
       if (v.timeoutMs !== null) cleanups.push(timers.after(v.timeoutMs, () => finish(null)));
-      const onAbort = (): void => finish(null, new HubOpError("left", "the client left"));
+      const onAbort = (): void => finish(null, new CockpitOpError("left", "the client left"));
       signal.addEventListener("abort", onAbort, { once: true });
       cleanups.push(() => signal.removeEventListener("abort", onAbort));
       check();
       const line = await promise;
-      if (line === null) throw new HubOpError("timeout", `pane ${v.pane} showed no matching line within ${v.timeoutMs}ms`);
+      if (line === null) throw new CockpitOpError("timeout", `pane ${v.pane} showed no matching line within ${v.timeoutMs}ms`);
       result(write, { pane: v.pane, line, elapsedMs: host.now() - t0 });
     }, timers);
   }
@@ -413,11 +413,11 @@ export function herdWaitCommands(host: WaitsHost): (argv: readonly string[]) => 
 export type FinalReply = { ok: true; data: unknown } | { ok: false; body: Record<string, unknown> };
 
 /** Client side: the final line of a streamed reply as `lucid herd` reports it. A blank or
- *  unparsable last line (the server went away mid-wait) is `hub_lost`. */
+ *  unparsable last line (the server went away mid-wait) is `cockpit_lost`. */
 export function finalReply(last: string | null): FinalReply {
   let j: unknown = null;
   try { j = last === null ? null : JSON.parse(last); } catch { /* below */ }
   if (isRecord(j) && j.ok === true) return { ok: true, data: j.data ?? null };
   if (isRecord(j) && typeof j.error === "string") return { ok: false, body: j };
-  return { ok: false, body: errorBody(new HubOpError("hub_lost", "the Herd server closed the reply before it finished")) };
+  return { ok: false, body: errorBody(new CockpitOpError("cockpit_lost", "the Herd server closed the reply before it finished")) };
 }

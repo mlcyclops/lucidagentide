@@ -3,7 +3,7 @@
 
 // Herd (ADR-0541): the entry stage.ts bundles into server.js, the package's `entry.main`. The IDE's
 // plugin runtime runs it under Electron's Node; runtime_host.ts serves /healthz and runs instance
-// main (the P-HERD.1 hub server, hub_server.ts) under the IDE's bun.
+// main (the P-HERD.1 cockpit server, cockpit_server.ts) under the IDE's bun.
 
 import { runRuntimeHost } from "./runtime_host.ts";
 

@@ -1,9 +1,9 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-// Herd (ADR-0541; P-HERD.1, ADR-0490): the hub is a SERVER that outlives its terminal. What a user
+// Herd (ADR-0541; P-HERD.1, ADR-0490): the cockpit is a SERVER that outlives its terminal. What a user
 // notices, pinned against a real server, real TUI clients over /attach and a fake engine on loopback:
-// detaching leaves the hub and its engine running; reattaching shows the same panes; several clients
+// detaching leaves the cockpit and its engine running; reattaching shows the same panes; several clients
 // share one layout rendered at the smallest size; a second named instance keeps its own files;
 // `server stop` ends the server and a spawned engine with it, while an engine it only attached to
 // stays up; the classic layout seeds `main` without being touched; a truncated layout restores from
@@ -15,11 +15,11 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { EngineDiscovery } from "../../../desktop/engine_discovery.ts";
-import { callHub, type HubDiscovery } from "../../../harness/launcher/hub_control.ts";
-import { Spaces, spacesPath } from "../../../harness/launcher/hub_spaces.ts";
-import type { AttachedEngine } from "../../../harness/launcher/hub_tui.ts";
-import { attachHub, type HubAttachment } from "../src/hub_client.ts";
-import { renderSize, startHubServer, type HubServer } from "../src/hub_server.ts";
+import { callCockpit, type CockpitDiscovery } from "../../../harness/launcher/cockpit_control.ts";
+import { Spaces, spacesPath } from "../../../harness/launcher/cockpit_spaces.ts";
+import type { AttachedEngine } from "../../../harness/launcher/cockpit_tui.ts";
+import { attachCockpit, type CockpitAttachment } from "../src/cockpit_client.ts";
+import { renderSize, startCockpitServer, type CockpitServer } from "../src/cockpit_server.ts";
 import { connectInstance, instancePaths } from "../src/instance.ts";
 
 let data: string;
@@ -28,10 +28,10 @@ let engine: { port: number; stop(close: boolean): void };
 let engineRecord: EngineDiscovery;
 let enginePaths: string[] = [];
 let engineWaiters: (() => void)[] = [];
-const servers: HubServer[] = [];
+const servers: CockpitServer[] = [];
 
-/** Just enough engine for the hub's poll: one working lane, nothing quarantined. Every request is
- *  recorded, so a test can prove which routes the hub reached (and that no approval route was). */
+/** Just enough engine for the cockpit's poll: one working lane, nothing quarantined. Every request is
+ *  recorded, so a test can prove which routes the cockpit reached (and that no approval route was). */
 function fakeEngine(): void {
   const server = Bun.serve({
     hostname: "127.0.0.1",
@@ -61,19 +61,19 @@ function nextEngineRequest(): Promise<void> {
 
 const attachedTo = (child: AttachedEngine["child"] = null): AttachedEngine => ({ engine: engineRecord, spawned: child !== null, child });
 
-function serve(name?: string, child: AttachedEngine["child"] = null): HubServer {
-  const s = startHubServer({ data, classic, ...(name ? { name } : {}), attached: attachedTo(child) });
+function serve(name?: string, child: AttachedEngine["child"] = null): CockpitServer {
+  const s = startCockpitServer({ data, classic, ...(name ? { name } : {}), attached: attachedTo(child) });
   servers.push(s);
   return s;
 }
 
 /** A headless TUI client: every frame it is sent, plain text, and a way to wait for one. */
-interface Client { att: HubAttachment; frames: string[][]; until(pred: (f: string[]) => boolean): Promise<string[]> }
+interface Client { att: CockpitAttachment; frames: string[][]; until(pred: (f: string[]) => boolean): Promise<string[]> }
 
-async function client(d: HubDiscovery, cols = 120, rows = 40): Promise<Client> {
+async function client(d: CockpitDiscovery, cols = 120, rows = 40): Promise<Client> {
   const frames: string[][] = [];
   const waiters: (() => void)[] = [];
-  const att = await attachHub(d, {
+  const att = await attachCockpit(d, {
     cols, rows,
     onFrame: (lines) => { frames.push(lines.map((l) => Bun.stripANSI(l))); for (const w of waiters.splice(0)) w(); },
   });
@@ -89,13 +89,13 @@ async function client(d: HubDiscovery, cols = 120, rows = 40): Promise<Client> {
   return { att, frames, until };
 }
 
-const hub = async (name = "main"): Promise<HubDiscovery> => {
+const cockpit = async (name = "main"): Promise<CockpitDiscovery> => {
   const d = await connectInstance(data, name);
   if (!d) throw new Error(`instance ${name} did not answer the handshake`);
   return d;
 };
-const cmd = async (d: HubDiscovery, ...argv: string[]) => (await callHub(d, argv)).body;
-async function paneCount(d: HubDiscovery): Promise<number> {
+const cmd = async (d: CockpitDiscovery, ...argv: string[]) => (await callCockpit(d, argv)).body;
+async function paneCount(d: CockpitDiscovery): Promise<number> {
   const panes = (await cmd(d, "pane", "list")).data;
   return Array.isArray(panes) ? panes.length : -1;
 }
@@ -103,7 +103,7 @@ const text = (f: string[]) => f.join("\n");
 /** Pane tops on the first body row: 2 once a split-right is on screen. */
 const topsOnRow1 = (f: string[]) => (f[1]?.match(/╭/g) ?? []).length;
 /** A frame with the "working" spinner held still. The spinner in a pane title is picked from the wall
- *  clock, one glyph per 200 ms (hub_tui.ts, main_pane.ts), so two frames drawn at different moments differ
+ *  clock, one glyph per 200 ms (cockpit_tui.ts, main_pane.ts), so two frames drawn at different moments differ
  *  in that glyph alone when the layout is the same. */
 const still = (f: string[]) => f.map((line) => line.replace(/[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]/g, "⠋"));
 /** Pane tops anywhere in the frame: one more once any split is on screen. */
@@ -126,7 +126,7 @@ afterEach(async () => {
 describe("attach, detach and reattach", () => {
   test("Q detaches: the server, its layout and its engine stay up, and a reattach shows the same panes", async () => {
     serve();
-    const d = await hub();
+    const d = await cockpit();
     const a = await client(d);
     await a.until((f) => text(f).includes("herd main · 1 attached"));
     a.att.send("|"); // split right, a key through the ONE keymap
@@ -137,7 +137,7 @@ describe("attach, detach and reattach", () => {
     expect(await a.att.closed).toBe("detached");
 
     // Nobody attached, everything still running: the control plane answers and the engine is polled.
-    expect((await cmd(d, "status")).data).toMatchObject({ hub: { name: "main" } });
+    expect((await cmd(d, "status")).data).toMatchObject({ cockpit: { name: "main" } });
     const before = enginePaths.length;
     await nextEngineRequest();
     expect(enginePaths.length).toBeGreaterThan(before);
@@ -145,7 +145,7 @@ describe("attach, detach and reattach", () => {
     const b = await client(d);
     const again = await b.until((f) => text(f).includes("herd main · 1 attached") && text(f).includes("scout") && topsOnRow1(f) === 2);
     expect(await paneCount(d)).toBe(2);
-    // Same hub, same layout: the frame matches what the first client saw, status line and spinner aside.
+    // Same cockpit, same layout: the frame matches what the first client saw, status line and spinner aside.
     // The two frames are drawn at different moments; comparing the spinner glyph made this fail whenever a
     // redraw fell on the far side of a 200 ms tick (the Windows gate on 2026-11-14).
     expect(still(again.slice(0, -1))).toEqual(still(seen.slice(0, -1)));
@@ -155,14 +155,14 @@ describe("attach, detach and reattach", () => {
 
   test("q from one client detaches that client only", async () => {
     serve();
-    const d = await hub();
+    const d = await cockpit();
     const a = await client(d);
     const b = await client(d);
     await b.until((f) => text(f).includes("2 attached"));
     a.att.send("q");
     expect(await a.att.closed).toBe("detached");
     await b.until((f) => text(f).includes("1 attached"));
-    expect((await cmd(d, "status")).data).toMatchObject({ hub: { clients: 1 } });
+    expect((await cmd(d, "status")).data).toMatchObject({ cockpit: { clients: 1 } });
     b.att.detach();
     await b.att.closed;
   }, 20_000);
@@ -171,7 +171,7 @@ describe("attach, detach and reattach", () => {
 describe("two clients, one layout", () => {
   test("a split from one client shows in the other, both at the smallest attached size", async () => {
     serve();
-    const d = await hub();
+    const d = await cockpit();
     const big = await client(d, 140, 44);
     const small = await client(d, 100, 30);
     const f = await small.until((x) => text(x).includes("2 attached"));
@@ -200,13 +200,13 @@ describe("named instances", () => {
   test("a second named instance has its own server, layout, priorities and discovery folder", async () => {
     serve();
     serve("work");
-    const main = await hub();
-    const work = await hub("work");
+    const main = await cockpit();
+    const work = await cockpit("work");
     expect(work.port).not.toBe(main.port);
     await cmd(main, "split-window", "-h");
     expect(await paneCount(main)).toBe(2); // same connection, so no race: /cmd answers after the split
     expect(await paneCount(work)).toBe(1);
-    expect((await cmd(work, "status")).data).toMatchObject({ hub: { name: "work" } });
+    expect((await cmd(work, "status")).data).toMatchObject({ cockpit: { name: "work" } });
     expect((await cmd(work, "agent", "priority", "scout", "7")).data).toMatchObject({ priority: 7 });
     const m = instancePaths(data, "main");
     const w = instancePaths(data, "work");
@@ -215,9 +215,9 @@ describe("named instances", () => {
     if (existsSync(w.spaces)) expect(Spaces.restore(readFileSync(w.spaces, "utf8"), () => true)?.paneList()).toHaveLength(1);
     expect(existsSync(w.priorities)).toBe(true);
     expect(existsSync(m.priorities)).toBe(false);
-    expect(readdirSync(m.run).filter((n) => n.startsWith("hub-discovery-"))).toHaveLength(1);
-    expect(readdirSync(w.run).filter((n) => n.startsWith("hub-discovery-"))).toHaveLength(1);
-    // Nothing Herd writes lands beside the classic hub's files.
+    expect(readdirSync(m.run).filter((n) => n.startsWith("cockpit-discovery-"))).toHaveLength(1);
+    expect(readdirSync(w.run).filter((n) => n.startsWith("cockpit-discovery-"))).toHaveLength(1);
+    // Nothing Herd writes lands beside the classic cockpit's files.
     expect(readdirSync(classic)).toEqual([]);
   }, 20_000);
 });
@@ -228,20 +228,20 @@ describe("server stop", () => {
     // timer keeps it alive; nothing in this test waits on a clock).
     const child = Bun.spawn([process.execPath, "-e", "setInterval(() => {}, 1000)"], { stdout: "ignore", stderr: "ignore" });
     const s = serve(undefined, child);
-    const d = await hub();
+    const d = await cockpit();
     const a = await client(d);
     await a.until(() => true);
     expect((await cmd(d, "server", "stop")).data).toMatchObject({ stopping: "main" });
     expect(await a.att.closed).toBe("stopped");
     await s.done;
     expect(await connectInstance(data, "main")).toBeNull();
-    expect(readdirSync(instancePaths(data, "main").run).some((n) => n.startsWith("hub-discovery-"))).toBe(false);
+    expect(readdirSync(instancePaths(data, "main").run).some((n) => n.startsWith("cockpit-discovery-"))).toBe(false);
     expect(child.exitCode !== null || child.signalCode !== null).toBe(true);
   }, 20_000);
 
   test("an engine the server only attached to keeps running", async () => {
     const s = serve();
-    const d = await hub();
+    const d = await cockpit();
     await cmd(d, "server", "stop");
     await s.done;
     expect(await connectInstance(data, "main")).toBeNull();
@@ -250,15 +250,15 @@ describe("server stop", () => {
 
   test("server list and start are shell verbs, refused through a running server", async () => {
     serve();
-    const d = await hub();
-    const r = await callHub(d, ["server", "list"]);
+    const d = await cockpit();
+    const r = await callCockpit(d, ["server", "list"]);
     expect(r.status).toBe(400);
     expect(r.body).toMatchObject({ error: "usage" });
   }, 20_000);
 });
 
 describe("layout durability", () => {
-  test("the classic hub-spaces.json seeds instance main once and is never moved or written", async () => {
+  test("the classic cockpit-spaces.json seeds instance main once and is never moved or written", async () => {
     const legacy = new Spaces();
     legacy.create("review");
     const classicFile = spacesPath(classic);
@@ -266,7 +266,7 @@ describe("layout durability", () => {
     writeFileSync(classicFile, bytes);
     const s = serve();
     expect(s.seeded).toBe(true);
-    const d = await hub();
+    const d = await cockpit();
     expect((await cmd(d, "space", "list")).data).toMatchObject([{ name: "main" }, { name: "review" }]);
     expect(readFileSync(classicFile, "utf8")).toBe(bytes);
     expect(existsSync(instancePaths(data, "main").spaces)).toBe(true);
@@ -276,7 +276,7 @@ describe("layout durability", () => {
 
   test("a truncated layout file restores from the newest snapshot and says so", async () => {
     const first = serve();
-    const d = await hub();
+    const d = await cockpit();
     await cmd(d, "split-window", "-h");
     first.stop();
     await first.done;
@@ -284,9 +284,9 @@ describe("layout durability", () => {
     expect(readdirSync(paths.snapshots).length).toBeGreaterThan(0);
     writeFileSync(paths.spaces, "\0\0\0\0"); // Herdr's NUL-filled session file after a crash
     const second = serve();
-    expect(second.restored).toContain("hub-snapshots");
+    expect(second.restored).toContain("cockpit-snapshots");
     expect(second.seeded).toBe(false);
-    const d2 = await hub();
+    const d2 = await cockpit();
     expect(await paneCount(d2)).toBe(2);
     const c = await client(d2, 200, 40);
     await c.until((f) => text(f).includes("layout file did not parse"));
@@ -299,41 +299,41 @@ describe("layout durability", () => {
 describe("security posture (ADR-0490 item 6)", () => {
   test("/attach needs the token, a loopback Host, no Origin, and a terminal size", async () => {
     serve();
-    const d = await hub();
+    const d = await cockpit();
     const url = `http://127.0.0.1:${d.port}/attach?cols=100&rows=30`;
-    expect((await fetch(url, { headers: { "x-lucid-hub-token": "wrong" } })).status).toBe(403);
+    expect((await fetch(url, { headers: { "x-lucid-cockpit-token": "wrong" } })).status).toBe(403);
     expect((await fetch(url)).status).toBe(403);
-    expect((await fetch(url, { headers: { "x-lucid-hub-token": d.token, origin: "http://evil.example" } })).status).toBe(403);
-    expect((await fetch(url.replace("cols=100", "cols=abc"), { headers: { "x-lucid-hub-token": d.token } })).status).toBe(400);
+    expect((await fetch(url, { headers: { "x-lucid-cockpit-token": d.token, origin: "http://evil.example" } })).status).toBe(403);
+    expect((await fetch(url.replace("cols=100", "cols=abc"), { headers: { "x-lucid-cockpit-token": d.token } })).status).toBe(400);
     // A WebSocket with the wrong token never opens.
-    await expect(attachHub({ ...d, token: "wrong" }, { cols: 100, rows: 30, onFrame: () => {} })).rejects.toThrow("refused");
-    expect((await cmd(d, "status")).data).toMatchObject({ hub: { clients: 0 } });
+    await expect(attachCockpit({ ...d, token: "wrong" }, { cols: 100, rows: 30, onFrame: () => {} })).rejects.toThrow("refused");
+    expect((await cmd(d, "status")).data).toMatchObject({ cockpit: { clients: 0 } });
   }, 20_000);
 
   test("/cmd refuses a wrong token and a browser Origin", async () => {
     serve();
-    const d = await hub();
+    const d = await cockpit();
     const post = (headers: Record<string, string>) =>
       fetch(`http://127.0.0.1:${d.port}/cmd`, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify({ argv: ["server", "stop"] }) });
-    expect((await post({ "x-lucid-hub-token": "wrong" })).status).toBe(403);
-    expect((await post({ "x-lucid-hub-token": d.token, origin: "http://evil.example" })).status).toBe(403);
+    expect((await post({ "x-lucid-cockpit-token": "wrong" })).status).toBe(403);
+    expect((await post({ "x-lucid-cockpit-token": d.token, origin: "http://evil.example" })).status).toBe(403);
     expect(await connectInstance(data, "main")).not.toBeNull(); // neither stopped it
   }, 20_000);
 
   test("approval keys are refused on /cmd and never reach an approval route", async () => {
     serve();
-    const d = await hub();
+    const d = await cockpit();
     // A fresh instance opens on the `solo` preset (ADR-0491 item 3), so the pane id is read, not assumed.
     const panes: unknown = (await cmd(d, "pane", "list")).data;
     const first = Array.isArray(panes) ? panes[0] : null;
     const pane = first && typeof first === "object" && "id" in first && typeof first.id === "string" ? first.id : "";
     expect(pane).not.toBe("");
-    expect((await callHub(d, ["pane", "rebind", "-t", pane, "security"])).status).toBe(200);
+    expect((await callCockpit(d, ["pane", "rebind", "-t", pane, "security"])).status).toBe(200);
     for (const key of ["a", "i", "y", "s", "d"]) {
-      const bare = await callHub(d, [key]);
+      const bare = await callCockpit(d, [key]);
       expect(bare.status).toBe(400);
       expect(bare.body).toMatchObject({ error: "usage" });
-      const typed = await callHub(d, ["send-keys", "-t", pane, key]);
+      const typed = await callCockpit(d, ["send-keys", "-t", pane, key]);
       expect(typed.status).toBe(409);
       expect(typed.body).toMatchObject({ error: "not_agent" });
     }

@@ -13,10 +13,10 @@ import { beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { callHub, startHubControl } from "../../../harness/launcher/hub_control.ts";
-import { HubOpError } from "../../../harness/launcher/hub_spaces.ts";
+import { callCockpit, startCockpitControl } from "../../../harness/launcher/cockpit_control.ts";
+import { CockpitOpError } from "../../../harness/launcher/cockpit_spaces.ts";
 import { HerdAttention, type HerdAlert } from "../src/attention.ts";
-import { LaneFeed, ndjsonResponse, streamHub, type FeedDeps, type LaneTransition, type Timers, type WatchHandlers } from "../src/events.ts";
+import { LaneFeed, ndjsonResponse, streamCockpit, type FeedDeps, type LaneTransition, type Timers, type WatchHandlers } from "../src/events.ts";
 import { DEFAULT_UNTIL, finalReply, herdWaitCommands, parseHerdVerb, waitLane, waitStep, type FinalReply, type WaitEnd, type WaitsHost } from "../src/waits.ts";
 
 class FakeTimers implements Timers {
@@ -150,7 +150,7 @@ describe("the lane feed over a fake watch stream", () => {
     expect(JSON.stringify(seen)).not.toContain("secret");
     expect(feed.since(seen[0]!.cursor, null).map((t) => t.to)).toEqual(["working"]);
     expect(feed.since("0ffe-1", "lane_1").length).toBeGreaterThan(2); // another server: all retained
-    expect(() => feed.since("nope", null)).toThrow(HubOpError);
+    expect(() => feed.since("nope", null)).toThrow(CockpitOpError);
   });
 });
 
@@ -224,7 +224,7 @@ describe("parseHerdVerb", () => {
       ["pane", "wait-output", "s1:p1", "--regex", "("],
       ["agent", "events", "extra"],
       ["notify"],
-    ]) expect(() => parseHerdVerb(argv)).toThrow(HubOpError);
+    ]) expect(() => parseHerdVerb(argv)).toThrow(CockpitOpError);
   });
   test("spawn --wait keeps the spawn flags for the classic grammar", () => {
     expect(parseHerdVerb(["agent", "spawn", "--name", "a", "--wait", "--timeout", "9000"])).toEqual({ verb: "agent.spawn.wait", spawn: ["--name", "a"], timeoutMs: 9000 });
@@ -235,7 +235,7 @@ describe("parseHerdVerb", () => {
 describe("the control plane passes a streamed reply through (core seam)", () => {
   test("a `commands` verb's Response reaches the client line by line; the parser path still answers JSON", async () => {
     const dir = mkdtempSync(join(tmpdir(), "herd-waits-"));
-    const ctl = startHubControl({
+    const ctl = startCockpitControl({
       dir,
       exec: () => Promise.resolve({ classic: true }),
       commands: (argv) => (argv[0] === "stream"
@@ -244,10 +244,10 @@ describe("the control plane passes a streamed reply through (core seam)", () => 
     });
     try {
       const lines: string[] = [];
-      expect(await streamHub(ctl.discovery, ["stream"], (l) => lines.push(l))).toBe(200);
+      expect(await streamCockpit(ctl.discovery, ["stream"], (l) => lines.push(l))).toBe(200);
       expect(lines).toEqual(['{"a":1}', '{"ok":true,"data":2}']);
       expect(finalReply(lines.at(-1) ?? null)).toEqual({ ok: true, data: 2 });
-      expect((await callHub(ctl.discovery, ["status"])).body).toEqual({ ok: true, data: { classic: true } });
+      expect((await callCockpit(ctl.discovery, ["status"])).body).toEqual({ ok: true, data: { classic: true } });
     } finally {
       ctl.stop();
       rmSync(dir, { recursive: true, force: true });
@@ -282,7 +282,7 @@ describe("the server verbs", () => {
         calls.push([...argv]);
         if (argv[1] === "status") {
           const l = engine.lanes.find((x) => x.id === argv[2] || x.name === argv[2]);
-          if (!l) throw new HubOpError("not_found", `no agent "${argv[2]}"`);
+          if (!l) throw new CockpitOpError("not_found", `no agent "${argv[2]}"`);
           return { ...l };
         }
         if (argv[1] === "prompt") return { lane: argv[2], accepted: true };

@@ -3,8 +3,8 @@
 
 // Herd (ADR-0541; P-HERD.2, ADR-0491): named LAYOUTS as files. A layout is presentation only:
 //
-//   <data>/hub-layouts/<name>.json           a saved layout (0600, tmp + rename)
-//   <data>/hub-layouts/builtin/<name>.json   the shipped presets, rewritten from this module
+//   <data>/cockpit-layouts/<name>.json           a saved layout (0600, tmp + rename)
+//   <data>/cockpit-layouts/builtin/<name>.json   the shipped presets, rewritten from this module
 //
 //   { v: 1, name, tree, rail?: boolean, strip?: boolean }
 //   tree  = { dir: "h" | "v", ratio, a, b }            a split ("v" side by side, "h" stacked)
@@ -24,7 +24,7 @@
 import { closeSync, constants, existsSync, fstatSync, openSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import {
-  HubOpError,
+  CockpitOpError,
   leaves,
   parsePaneSlot,
   type PaneDeck,
@@ -32,7 +32,8 @@ import {
   type PaneSlot,
   type PaneTemplate,
   type Spaces,
-} from "../../../harness/launcher/hub_spaces.ts";
+  adoptLegacy,
+} from "../../../harness/launcher/cockpit_spaces.ts";
 import { isRecord } from "./events.ts";
 import { writeAtomic } from "./instance.ts";
 
@@ -52,14 +53,14 @@ export interface LayoutSplit { dir: "h" | "v"; ratio: number; a: LayoutNode; b: 
 export type LayoutNode = LayoutSplit | LayoutLeaf;
 export interface LayoutFile { v: 1; name: string; tree: LayoutNode; rail?: boolean; strip?: boolean }
 
-const invalid = (why: string): HubOpError => new HubOpError("layout_invalid", `not a Herd layout: ${why}`);
+const invalid = (why: string): CockpitOpError => new CockpitOpError("layout_invalid", `not a Herd layout: ${why}`);
 /** Untrusted text quoted in a message: bounded, control bytes escaped. */
 const quote = (s: string): string => JSON.stringify(s.slice(0, 40));
 
-/** A layout name, or HubOpError("bad_name"). */
+/** A layout name, or CockpitOpError("bad_name"). */
 export function layoutName(raw: string): string {
   if (!LAYOUT_NAME_RE.test(raw) || WINDOWS_DEVICE_RE.test(raw)) {
-    throw new HubOpError("bad_name", `a layout name is 1-40 of a-z 0-9 - _, starting with a letter or digit (got ${quote(raw)})`);
+    throw new CockpitOpError("bad_name", `a layout name is 1-40 of a-z 0-9 - _, starting with a letter or digit (got ${quote(raw)})`);
   }
   return raw;
 }
@@ -72,8 +73,8 @@ function onlyKeys(o: Record<string, unknown>, allowed: readonly string[], where:
   }
 }
 
-/** Parse an untrusted layout. `isDeck` says which capability decks this hub has ("agent" and
- *  "main" are always understood). Throws HubOpError("layout_invalid") with the reason. */
+/** Parse an untrusted layout. `isDeck` says which capability decks this cockpit has ("agent" and
+ *  "main" are always understood). Throws CockpitOpError("layout_invalid") with the reason. */
 export function parseLayout(raw: string, isDeck: (deck: string) => deck is PaneDeck): LayoutFile {
   if (raw.length > MAX_LAYOUT_BYTES) throw invalid(`larger than ${MAX_LAYOUT_BYTES / 1024} KiB`);
   let o: unknown;
@@ -135,7 +136,7 @@ function columns(n: number): LayoutNode {
   return tree;
 }
 
-/** Shipped read-only; written under hub-layouts/builtin/ for the GUI mirror (P-HERD.8) to read. */
+/** Shipped read-only; written under cockpit-layouts/builtin/ for the GUI mirror (P-HERD.8) to read. */
 export const BUILTIN_LAYOUTS: readonly LayoutFile[] = [
   { v: 1, name: "solo", tree: agent(1) },
   { v: 1, name: "columns-3", tree: columns(3) },
@@ -232,7 +233,7 @@ export interface LayoutEntry { name: string; builtin: boolean; panes: number; er
 export class LayoutLibrary {
   readonly dir: string;
   constructor(data: string, readonly isDeck: (deck: string) => deck is PaneDeck) {
-    this.dir = join(data, "hub-layouts");
+    this.dir = adoptLegacy(join(data, "cockpit-layouts"));
   }
 
   #path(name: string): string {
@@ -262,7 +263,7 @@ export class LayoutLibrary {
       if (!LAYOUT_NAME_RE.test(name) || WINDOWS_DEVICE_RE.test(name) || builtin(name)) continue;
       try { out.push({ name, builtin: false, panes: layoutPanes(this.read(name).tree) }); }
       catch (e) {
-        if (!(e instanceof HubOpError)) throw e;
+        if (!(e instanceof CockpitOpError)) throw e;
         out.push({ name, builtin: false, panes: 0, error: e.message });
       }
     }
@@ -279,7 +280,7 @@ export class LayoutLibrary {
     if (b) return b;
     const path = this.#path(name);
     const file = readLimited(path);
-    if (file === null) throw new HubOpError("not_found", `no layout "${name}" (lucid herd layout list)`);
+    if (file === null) throw new CockpitOpError("not_found", `no layout "${name}" (lucid herd layout list)`);
     const parsed = parseLayout(file, this.isDeck);
     if (parsed.name !== name) throw invalid(`the name inside (${quote(parsed.name)}) is not the file's name`);
     return parsed;
@@ -287,14 +288,14 @@ export class LayoutLibrary {
 
   /** Save (or replace) a user layout. A built-in name refuses: presets are read-only. */
   write(file: LayoutFile): void {
-    if (builtin(file.name)) throw new HubOpError("builtin_layout", `"${file.name}" is a built-in layout; save under another name`);
+    if (builtin(file.name)) throw new CockpitOpError("builtin_layout", `"${file.name}" is a built-in layout; save under another name`);
     writeAtomic(this.#path(file.name), layoutJson(file));
   }
 
   delete(name: string): void {
-    if (builtin(name)) throw new HubOpError("builtin_layout", `"${name}" is a built-in layout and cannot be deleted`);
+    if (builtin(name)) throw new CockpitOpError("builtin_layout", `"${name}" is a built-in layout and cannot be deleted`);
     const path = this.#path(name);
-    if (!existsSync(path)) throw new HubOpError("not_found", `no layout "${name}"`);
+    if (!existsSync(path)) throw new CockpitOpError("not_found", `no layout "${name}"`);
     rmSync(path, { force: true });
   }
 
@@ -302,8 +303,8 @@ export class LayoutLibrary {
   exportTo(name: string, path: string): { name: string; path: string } {
     const file = this.read(name);
     try { writeFileSync(path, layoutJson(file), { flag: "wx" }); } catch (e) {
-      if (e instanceof Error && "code" in e && e.code === "EEXIST") throw new HubOpError("exists", `${path} already exists; export never overwrites`);
-      throw new HubOpError("io", `could not write ${path}: ${e instanceof Error ? e.message : String(e)}`);
+      if (e instanceof Error && "code" in e && e.code === "EEXIST") throw new CockpitOpError("exists", `${path} already exists; export never overwrites`);
+      throw new CockpitOpError("io", `could not write ${path}: ${e instanceof Error ? e.message : String(e)}`);
     }
     return { name, path };
   }
@@ -312,12 +313,12 @@ export class LayoutLibrary {
    *  (`-2`, `-3`, ...) when that one is taken. */
   importFrom(path: string, as?: string): { name: string; renamed: boolean; panes: number } {
     const raw = readLimited(path);
-    if (raw === null) throw new HubOpError("not_found", `cannot read ${path}`);
+    if (raw === null) throw new CockpitOpError("not_found", `cannot read ${path}`);
     const parsed = parseLayout(raw, this.isDeck);
     const wanted = as === undefined ? parsed.name : layoutName(as);
     let name = wanted;
     for (let i = 2; builtin(name) || existsSync(this.#path(name)); i++) {
-      if (i > 999) throw new HubOpError("exists", `too many layouts named like "${wanted}"`);
+      if (i > 999) throw new CockpitOpError("exists", `too many layouts named like "${wanted}"`);
       const suffix = `-${i}`;
       name = `${wanted.slice(0, 40 - suffix.length)}${suffix}`;
     }
@@ -330,7 +331,7 @@ export class LayoutLibrary {
  *  Larger refuses (an import never reads a huge file into memory). */
 function readLimited(path: string): string | null {
   // One open file: the checks apply to the file that is read (no check-then-use on the path). Non-blocking open,
-  // so a FIFO named as a layout cannot hang the hub; fstat then refuses it as not a regular file.
+  // so a FIFO named as a layout cannot hang the cockpit; fstat then refuses it as not a regular file.
   let fd: number;
   try { fd = openSync(path, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0)); } catch { return null; }
   try {
@@ -365,7 +366,7 @@ export const LAYOUT_USAGE =
 /** `layout ...` argv as an op; null when argv is not a layout verb. Never executes anything. */
 export function parseLayoutCommand(argv: readonly string[]): LayoutOp | null {
   if (argv[0] !== "layout") return null;
-  const usage = (msg: string) => new HubOpError("usage", `${msg} (usage: ${LAYOUT_USAGE})`);
+  const usage = (msg: string) => new CockpitOpError("usage", `${msg} (usage: ${LAYOUT_USAGE})`);
   const sub = argv[1];
   let tab: string | undefined;
   let as: string | undefined;
@@ -419,10 +420,10 @@ export type LayoutCaller = "shell" | "prompt" | "control";
 export function runLayoutOp(host: LayoutHost, op: LayoutOp, from: LayoutCaller): unknown {
   const { library } = host;
   if ((op.op === "layout.export" || op.op === "layout.import") && from === "control") {
-    throw new HubOpError("shell_only", `layout ${op.op.slice(7)} reads or writes a file you name; run it from a shell: lucid herd ${op.op === "layout.export" ? "layout export <name> <path>" : "layout import <path>"}`);
+    throw new CockpitOpError("shell_only", `layout ${op.op.slice(7)} reads or writes a file you name; run it from a shell: lucid herd ${op.op === "layout.export" ? "layout export <name> <path>" : "layout import <path>"}`);
   }
   if ((op.op === "layout.export" || op.op === "layout.import") && !isAbsolute(op.path)) {
-    throw new HubOpError("usage", `give the full path of the file (got ${quote(op.path)})`);
+    throw new CockpitOpError("usage", `give the full path of the file (got ${quote(op.path)})`);
   }
   switch (op.op) {
     case "layout.list": return library.list();
@@ -432,7 +433,7 @@ export function runLayoutOp(host: LayoutHost, op: LayoutOp, from: LayoutCaller):
     case "layout.import": return library.importFrom(op.path, op.as);
   }
   const { spaces } = host;
-  if (!spaces) throw new HubOpError("no_hub", `layout ${op.op.slice(7)} needs the running Herd server`);
+  if (!spaces) throw new CockpitOpError("no_cockpit", `layout ${op.op.slice(7)} needs the running Herd server`);
   const order = host.lanes();
   const rank = (lane: string): number | null => {
     const i = order.findIndex((l) => l.id === lane);

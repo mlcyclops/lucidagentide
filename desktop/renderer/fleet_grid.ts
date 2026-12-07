@@ -76,7 +76,7 @@ import type { WaitView } from "../write_claims.ts"; // P-WAIT.1 (types only)
 import { autofitPlan, CARD_DEF_W, CARD_GAP, CARD_MIN_H, CARD_MIN_W, clampSize, defaultCardW, focusPlan, gridFourPlan, heightFromDrag, loadLayout, maxCardW, reconcile, reorder, resizeShape, saveLayout, shareResize, sharesOf, snapSlot, widthFromDrag, type CardRect, type CardSize, type FitPlan, type FitWeight, type LaneLayout } from "./lane_layout.ts";
 // P-TOKENS.1: the lane's context-fill chip escalates on the SAME thresholds as the composer's token button.
 import { fmtTokens, fmtUsd, meterBadge, newMeter, onUsage, type MeterState } from "./token_meter.ts";
-import { openHubFrom } from "./hub_button.ts"; // P-TUI.2
+import { openCockpitFrom } from "./cockpit_button.ts"; // P-TUI.2
 import { laneChipHostHtml, paintPreviewChip } from "./preview_chip.ts"; // P-PREVIEW.CHIP1: the one preview chip
 import type { ChipState } from "./preview_curtain.ts"; // P-PREVIEW-CURTAIN.1 (ADR-0621)
 import { vizBus } from "./viz_bus.ts"; // P-VIZ.1 (ADR-0622): the lane sink's Visualize tap
@@ -90,7 +90,7 @@ type FleetResources = FleetStatusView["resources"];
 
 export interface FleetGridDeps extends FleetFns {
   /** P-TUI.2: open `lucid cockpit` in a new terminal window (app.ts toasts a refusal). */
-  hubOpen: () => Promise<unknown>;
+  cockpitOpen: () => Promise<unknown>;
   /** The master agent's current model - a new lane's default until a lane model is remembered (P-SCROLL.1). */
   getMasterModel: () => string;
   /** The model catalog for the per-lane pickers. */
@@ -270,7 +270,7 @@ function moreMenuItems(): PlusItem[] {
     { id: "byrepo", label: "Group by repo", icon: icon("git", 15), kbd: check(groupByRepo), tip: tipValue("Group by repo", "Section the cards by the codebase each agent works on, in the same colors as the orbit. Your named groups come back when this is off."), run: () => toggleByRepo() },
     { id: "board", label: "New board", icon: icon("plus", 15), tip: tipValue("New board", "A named set of agents with its own layout. Board tabs appear once you have one."), run: () => { void addBoard(); } },
     { id: "home", label: "Open the grid first", icon: icon("star", 15), kbd: check(fleetHome() === "grid"), tip: tipValue("Open the grid first", "Make the grid what the Fleet button opens. The orbit has the same setting."), run: () => setFleetHome("grid") },
-    { id: "hub", label: "Cockpit in a terminal", icon: icon("terminal", 15), tip: tipValue("Cockpit", "Opens Cockpit, the terminal view, in a new terminal window: your agents and boards as panes, linked to this app. You can also type lucid cockpit in any terminal."), run: (a) => { if (a instanceof HTMLButtonElement) void openHubFrom(a, () => deps?.hubOpen()); } },
+    { id: "cockpit", label: "Cockpit in a terminal", icon: icon("terminal", 15), tip: tipValue("Cockpit", "Opens Cockpit, the terminal view, in a new terminal window: your agents and boards as panes, linked to this app. You can also type lucid cockpit in any terminal."), run: (a) => { if (a instanceof HTMLButtonElement) void openCockpitFrom(a, () => deps?.cockpitOpen()); } },
   ];
 }
 
@@ -2823,7 +2823,7 @@ function onClick(ev: Event): void {
   const t = ev.target as HTMLElement;
   if (t.closest("[data-dock-min]")) { minimize(); return; }
   // P-FLEET-BOARDS.1: Next that needs you, and the board tabs. Orbit, layouts, By repo, the default view and the
-  // classic hub live in the More menu (P-FLEET.HEAD1), which handles its own clicks.
+  // Cockpit live in the More menu (P-FLEET.HEAD1), which handles its own clicks.
   if (t.closest("[data-fleet-next]")) { jumpNext(); return; }
   if (t.closest("[data-fleet-boards-toggle]")) { toggleBoardsOpen(); return; }
   const boardTab = t.closest<HTMLElement>("[data-board-tab]");

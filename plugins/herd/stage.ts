@@ -8,11 +8,11 @@
 //   server.js          entry.main. The IDE's plugin runtime runs it under Electron's Node (runtime.ts
 //                      asNode), so it is built for Node as CommonJS and holds Node code only
 //                      (src/runtime_host.ts: /healthz, and instance main run under the IDE's bun).
-//   client.js          the terminal client and the hub server (src/cli.ts), built for Bun. Its npm
+//   client.js          the terminal client and the cockpit server (src/cli.ts), built for Bun. Its npm
 //                      packages stay EXTERNAL: pi-tui loads a native addon from beside its own
 //                      package, so client.js loads the IDE's copies through NODE_PATH (`lucid herd`
 //                      and the runtime host set it to the IDE's node_modules), the same ones the
-//                      classic hub runs on. The core hub modules it uses are bundled in.
+//                      classic cockpit runs on. The core cockpit modules it uses are bundled in.
 //   lucid-plugin.json  plugins/herd/lucid-plugin.json, validated, without `files` (the packer adds it).
 //   LICENSE            plugins/herd/LICENSE.
 // then: bun tools/build_plugin.ts --src <outDir> --out <dir> [--unsigned]

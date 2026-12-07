@@ -4,8 +4,8 @@
 // desktop/renderer/kg_search.ts - P-KG-ORBIT.1 (ADR-0470): the ranked results behind the Knowledge
 // view's "Find a node" dropdown. Pure and DOM-free so the ranking is unit-tested.
 //
-// The hub palette's fuzzyScore (harness/launcher/hub_palette.ts) is not reused: that module imports the
-// terminal hub (pi-tui, node:path), which must never enter the browser bundle. The existing highlight
+// Cockpit's palette fuzzyScore (harness/launcher/cockpit_palette.ts) is not reused: that module imports the
+// Cockpit terminal view (pi-tui, node:path), which must never enter the browser bundle. The existing highlight
 // (kg_ops.matchNodes, a name substring) is unchanged; this ranks a broader candidate set for the list:
 //
 //   1000 exact name          800 name prefix          600 word start in the name (incl. camelCase)
