@@ -2,16 +2,18 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 // desktop/renderer/lane_review_panel.ts - P-DIFFNOTE.1 (ADR-0782): "Review changes" for a Fleet lane. The card's
-// Review button opens a dialog with what the lane changed (GET /api/fleet/review, rendered as hunks) and a notes
-// list beside it.
+// Changes button opens a dialog with what the lane changed (GET /api/fleet/review, rendered as hunks) and a notes
+// list beside it. The footer's Commit button opens the commit panel (git_ai_panel.ts, ADR-0783) above the dialog.
 //
 //   gutter "+"   shows on a row under the pointer; press it for a one-line note, or drag from it for a range
 //   Shift-drag   selects a range from any row without opening a box (Shift-click extends the selection); `c`
 //                opens the note box on the selection
 //   note box     Enter saves, Shift+Enter adds a line, Esc cancels
 //   notes list   each note's `file:line` (click to jump to it), its text, Edit and Delete
-//   Send         "Send N notes to lane": the engine composes ONE prompt (file, range, the exact rows quoted, the
+//   Send         "Send N notes to agent": the engine composes ONE prompt (file, range, the exact rows quoted, the
 //                note), scans it and stages it on the lane's queue. Notes are cleared only once the lane took it.
+//   Commit       opens the commit panel anchored to itself. Esc closes the panel first (focus back on Commit), then
+//                the dialog (focus back on the button that opened it).
 //
 // A selection never leaves its hunk and never covers more than NOTE_MAX_ROWS rows (lane_review_model.selectInHunk).
 // Notes are kept per lane while the app runs, so closing the dialog loses nothing; Reload re-finds each note's rows
@@ -19,6 +21,7 @@
 
 import type { LucidBridge } from "./bridge.ts";
 import { esc } from "./format.ts";
+import { gitAiPanelOpen, openGitAiPanel } from "./git_ai_panel.ts";
 import { icon } from "./icons.ts";
 import { newStageId } from "./queue_model.ts";
 import { showToast } from "./ui.ts";
@@ -52,6 +55,8 @@ interface Open {
   /** The last press began on the backdrop: only then does its click close the dialog (a drag that ends out
    *  there clicks the overlay too). */
   downBackdrop: boolean;
+  /** What had focus when the dialog opened (the card's Changes button): closing hands focus back to it. */
+  opener: HTMLElement | null;
 }
 
 let deps: LaneReviewDeps | null = null;
@@ -71,6 +76,7 @@ const plural = (n: number, one: string): string => `${n} ${one}${n === 1 ? "" : 
 export function openLaneReview(laneId: string, name: string): void {
   if (!deps) return;
   if (cur?.laneId === laneId) { focusPanel(); return; }
+  const opener = document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : null;
   if (cur) closeLaneReview();
   const ov = document.createElement("div");
   ov.className = "modal-ov dnr-ov";
@@ -93,10 +99,11 @@ export function openLaneReview(laneId: string, name: string): void {
     </div>
     <div class="dnr-foot">
       <span class="dnr-msg" data-dnr-msg></span>
-      <button class="btn-mini ok dnr-send" type="button" data-dnr-send disabled>Send 0 notes to lane</button>
+      <button class="btn-mini dnr-commit" type="button" data-dnr-commit aria-haspopup="dialog" aria-expanded="false" data-tip="Commit|Opens the commit panel: commit this agent's staged files, draft the message with AI, or send it failing checks and review comments">${icon("git", 11)} Commit</button>
+      <button class="btn-mini ok dnr-send" type="button" data-dnr-send disabled>Send 0 notes to agent</button>
     </div>
   </div>`;
-  cur = { laneId, name, ov, review: null, sel: null, drag: null, box: null, sending: false, stage: null, downBackdrop: false };
+  cur = { laneId, name, ov, review: null, sel: null, drag: null, box: null, sending: false, stage: null, downBackdrop: false, opener };
   ov.addEventListener("click", onClick);
   ov.addEventListener("pointerdown", onPointerDown);
   // A note drag (begun on pointerdown, which fires first) must not also drag out a text selection.
@@ -115,7 +122,9 @@ export function closeLaneReview(): void {
   window.removeEventListener("pointermove", onPointerMove, true);
   window.removeEventListener("pointerup", onPointerUp, true);
   cur.ov.remove();
+  const back = cur.opener;
   cur = null;
+  if (back?.isConnected) back.focus({ preventScroll: true });
 }
 
 const q = <T extends Element = HTMLElement>(sel: string): T | null => (cur ? cur.ov.querySelector(sel) as T | null : null);
@@ -222,7 +231,7 @@ function paintNotes(): void {
   }
   const send = q<HTMLButtonElement>("[data-dnr-send]");
   if (send) {
-    send.textContent = cur.sending ? "Sending..." : `Send ${plural(notes.length, "note")} to lane`;
+    send.textContent = cur.sending ? "Sending..." : `Send ${plural(notes.length, "note")} to agent`;
     send.disabled = cur.sending || !notes.length || cur.box !== null;
   }
   if (editing) {
@@ -294,6 +303,8 @@ function saveEdit(): void {
 
 function onKey(e: KeyboardEvent): void {
   if (!cur) return;
+  // The commit panel sits above the dialog: Esc closes it alone (its own handler), and typing in it is not a shortcut here.
+  if (gitAiPanelOpen() && (e.key === "Escape" || !cur.ov.contains(e.target as Node))) return;
   const t = e.target as HTMLElement | null;
   const inBox = !!t?.matches?.("[data-dnr-input]") && cur.ov.contains(t);
   if (inBox) {
@@ -392,6 +403,8 @@ function onClick(e: MouseEvent): void {
   if (t.closest("[data-dnr-save]")) { saveBox(); return; }
   if (t.closest("[data-dnr-cancel]")) { closeBox(); return; }
   if (t.closest("[data-dnr-send]")) { void send(); return; }
+  const commit = t.closest("[data-dnr-commit]") as HTMLElement | null;
+  if (commit) { openGitAiPanel(commit, { id: cur.laneId, name: cur.name }); return; }
   const item = t.closest(".dnr-note") as HTMLElement | null;
   const id = item?.dataset.note;
   if (!id) return;

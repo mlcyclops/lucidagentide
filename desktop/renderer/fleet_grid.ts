@@ -28,7 +28,7 @@ import { $, el } from "./dom.ts";
 import { paintCoordBadge } from "./coord_badge.ts"; // P-COORD.1 (ADR-0785): a coordinator's worker lane says so
 import { esc } from "./format.ts";
 import { icon } from "./icons.ts";
-import { openGitAiPanel } from "./git_ai_panel.ts"; // P-GITAI.1 (ADR-0783): the agent card's commit panel
+import { openGitAiPanel } from "./git_ai_panel.ts"; // P-GITAI.1 (ADR-0783): the commit panel, when Review changes is absent
 import { popover, setTip, showToast } from "./ui.ts"; // P-FLEET.L18: the per-card group menu; P-PUSH.PAR1: the parallel-push notice; P-TIP.1: setTip
 import { tipEsc, tipValue } from "./tip_text.ts"; // P-TIP.1 (ADR-0599): premium tooltips, never a native title
 import { adoptStagedIds, bindFileDrop, clipboardFiles, createAttachTray, folderDropNote, isAttachShortcut, missingFilesNote, mountPlusMenu, pickFiles, plusButtonTip, plusMenuItems, sentFileMeta, syncPlusButton, type AttachBridge, type AttachTray, type PlusItem } from "./attach_ui.ts"; // P-ATTACH.1 (ADR-0598): files on the lane bars
@@ -119,7 +119,8 @@ export interface FleetGridDeps extends FleetFns {
   /** P-PREVIEW.CHIPX1: the chip's red x. app.ts hides this lane's chip (card, spoke and Agent Worlds node) until
    *  the lane makes a different page. */
   dismissLanePreview?: (laneId: string) => void;
-  /** P-DIFFNOTE.1 (ADR-0782): the card's Review changes button (lane_review_panel.ts). Absent, the button is not drawn. */
+  /** P-DIFFNOTE.1 (ADR-0782): the card's Changes button opens Review changes (lane_review_panel.ts), which holds
+   *  Commit. Absent, the button opens the commit panel directly. */
   openLaneReview?: (laneId: string, laneName: string) => void;
   /** P-FLEET.L8: attach / release the MAIN composer on this lane, mid-turn. Optional and threaded from
    *  app.ts (like previewLaneFile) so this module never imports the app shell; absent, the promote button
@@ -1603,8 +1604,7 @@ function buildCard(run: LaneRun): HTMLElement {
       <select class="fleet-model" data-fleet-model aria-label="Agent model"></select>
       <button class="fleet-card-btn fleet-promote" data-fleet-promote aria-label="Talk to this agent from the main chat" data-tip="Talk to this agent from the main chat" hidden>${icon("arrowRight", 12)}</button>
       ${CARD_BOARDS_BTN}
-      <button class="fleet-card-btn" data-fleet-git aria-label="Commit this agent's staged changes" data-tip="Commit|Commit this agent's staged changes, draft the message with AI, or send failing checks and review comments to it">${icon("git", 12)}</button>
-      ${deps?.openLaneReview ? `<button class="fleet-card-btn" data-fleet-review aria-label="Review this agent's changes" data-tip="Review changes|See what this agent changed and send it line notes as one prompt">${icon("markup", 12)}</button>` : ""}
+      <button class="fleet-card-btn" data-fleet-changes aria-haspopup="dialog" aria-label="Review and commit this agent's changes" data-tip="${deps?.openLaneReview ? "Changes|Opens what this agent changed: send it line notes as one prompt, or commit its staged files" : "Changes|Opens the commit panel: commit this agent's staged files, draft the message with AI, or send it failing checks and review comments"}">${icon("git", 12)}</button>
       <button class="fleet-card-btn fleet-copy" data-fleet-copy aria-label="Copy this agent's transcript" data-tip="Copy the whole transcript as plain text">${icon("copy", 12)}</button>
       <button class="fleet-card-btn fleet-auto-btn" data-fleet-auto aria-label="Toggle full auto-mode" data-tip="Full auto-mode|Approve every ask automatically">${icon("bolt", 12)}</button>
       <button class="fleet-card-btn" data-fleet-checkin aria-label="Check in on this agent" data-tip="Check in|Status, turns, last activity, queue depth">${icon("eye", 12)}</button>
@@ -2909,9 +2909,15 @@ function onClick(ev: Event): void {
   if (onRemoteLaneClick(t)) return;
   const card = t.closest(".fleet-card[data-lane]") as HTMLElement | null; if (!card || !deps) return;
   const run = runs.get(card.dataset.lane ?? ""); if (!run) return;
-  // P-GITAI.1 (ADR-0783): the commit panel (Draft with AI, Fix with AI, PR checks and review comments).
-  const gitBtn = t.closest("[data-fleet-git]") as HTMLElement | null;
-  if (gitBtn) { openGitAiPanel(gitBtn, { id: run.view.id, name: run.view.name }); return; }
+  // P-DIFFNOTE.1, P-GITAI.1 (ADR-0782, ADR-0783): the one Changes button opens Review changes, whose Commit button
+  // opens the commit panel. Without the review dependency it opens the commit panel itself. The button takes focus
+  // first, so the dialog hands focus back to it when it closes.
+  const changes = t.closest("[data-fleet-changes]") as HTMLElement | null;
+  if (changes) {
+    if (deps.openLaneReview) { changes.focus({ preventScroll: true }); deps.openLaneReview(run.view.id, run.view.name); }
+    else openGitAiPanel(changes, { id: run.view.id, name: run.view.name });
+    return;
+  }
   // P-FLEET.L7: the chevron. `.open` goes on BOTH the button and the inline body, exactly as the composer's
   // .tchip does, and the flag is remembered on the tool RECORD so a repaint restores it.
   const chip = t.closest("[data-fleet-chip]") as HTMLElement | null;
@@ -2919,7 +2925,6 @@ function onClick(ev: Event): void {
   // P-FLEET.L7: copy out of a lane. Both texts come from lane_transcript, never scraped back off the DOM.
   const copyAll = t.closest("[data-fleet-copy]") as HTMLElement | null;
   if (copyAll) { void copyOut(copyAll, transcriptCopyText(run.turns, liveCopy(run))); return; }
-  if (t.closest("[data-fleet-review]")) { deps.openLaneReview?.(run.view.id, run.view.name); return; } // P-DIFFNOTE.1
   const copyTurn = t.closest("[data-fleet-turn-copy]") as HTMLElement | null;
   if (copyTurn) {
     const turn = run.turns.find((x) => x.id === copyTurn.dataset.fleetTurnCopy);

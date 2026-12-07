@@ -1,7 +1,9 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-// desktop/renderer/git_ai_panel.ts - P-GITAI.1 (ADR-0783): the commit panel an agent card's git button opens.
+// desktop/renderer/git_ai_panel.ts - P-GITAI.1 (ADR-0783): the commit panel the Commit button in an agent's Review
+// changes dialog opens (the card's Changes button opens that dialog). Opened from the dialog, popover() lifts the
+// panel one layer above it (popoverLayer, ADR-0632); Esc closes the panel first and hands focus back to Commit.
 // Commit the agent's staged changes with a message the user writes or drafts with AI (the draft only fills the box),
 // and when a hook rejects the commit, Fix with AI stages one constrained repair prompt on that agent. For an agent
 // whose branch has a GitHub pull request, failing checks and review comments can be sent to it the same way; a
@@ -89,14 +91,25 @@ const PANEL = (laneId: string): string => `<div class="gitai" data-gitai="${esc(
 
 let openPanel: { close(): void } | null = null;
 
-/** Open the commit panel for one agent, anchored to its card's git button. A second press closes it (one panel at
+/** Whether the commit panel is open. A host with its own Esc handler (the Review changes dialog) leaves every key to
+ *  the panel meanwhile, so one Esc closes the panel only and typing in it never triggers the host's shortcuts. */
+export function gitAiPanelOpen(): boolean { return openPanel !== null; }
+
+/** Open the commit panel for one agent, anchored to the button that opened it. A second press closes it (one panel at
  *  a time, like any menu). */
 export function openGitAiPanel(anchor: HTMLElement, lane: { id: string; name: string }): void {
   const wasHere = openPanel !== null && anchor.dataset.gitaiOpen === "1";
   openPanel?.close();
   if (wasHere) return;
   anchor.dataset.gitaiOpen = "1";
-  const pop = popover(anchor, PANEL(lane.id), () => { delete anchor.dataset.gitaiOpen; if (openPanel === pop) openPanel = null; });
+  anchor.setAttribute("aria-expanded", "true");
+  const pop = popover(anchor, PANEL(lane.id), () => {
+    delete anchor.dataset.gitaiOpen;
+    anchor.setAttribute("aria-expanded", "false");
+    if (openPanel === pop) openPanel = null;
+    // Esc closes with focus inside the panel: hand it back to the opener. An outside press moves focus itself.
+    if (pop.node.contains(document.activeElement) && anchor.isConnected) anchor.focus({ preventScroll: true });
+  });
   openPanel = pop;
   const root = pop.node;
   const q = <T extends HTMLElement>(sel: string): T => root.querySelector(sel) as T;
