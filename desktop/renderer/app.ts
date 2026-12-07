@@ -163,7 +163,7 @@ import type { CollabOptions } from "../collab/frames.ts"; // P-COLLAB.14 (ADR-02
 import { loadDockState, saveDockState, clampToViewport, snapDecision, participantSummary, isCollapsed, orderBindAddresses, redactShareSnapshot, classifyInviteLink, defaultShape, JOIN_DOCK_KEY, type DockShape, type DockState, type DockStorage, type ShareSnapshot } from "./share_dock.ts"; // P-SHARE.1/2/3 + P-COLLAB.20 (ADR-0242) + P-VOICE.4 (ADR-0248): the floating Share / Join / Voice docks
 import { autoRiskModal, closeFleetGrid, fleetGridState, initFleetGrid, mountFleetPill, openFleetGrid, paintLanePreview, pushToNewLane, revealFleetLane, startWorktreeLane } from "./fleet_grid.ts"; // P-FLEET.L1/L2: local engine lanes as a movable fleet grid; P-PUSH.PAR1: Push now spawns a worktree lane
 import { initLaneReview, openLaneReview } from "./lane_review_panel.ts"; // P-DIFFNOTE.1 (ADR-0782): Review changes on a lane, line notes sent as one prompt
-import { toggleIssuesPanel } from "./issues_panel.ts"; // P-ISSUE.1 (ADR-0784): GitHub and Linear issues, Start lane
+import { openIssuesPanel } from "./issues_panel.ts"; // P-ISSUE.1 (ADR-0784): GitHub and Linear issues (Fleet > More > Issues, palette)
 import { closeFleetOrbit, fleetHome, fleetOrbitShown, initFleetOrbit, noteSpokeAsk, openFleetOrbit, paintSpokePreview, renderSpokeBanner } from "./fleet_orbit.ts"; // P-FLEET.L17: the hub-and-spoke Fleet Orbit view + the spoke takeover banner
 import { fleetButtonAction } from "./fleet_dock_model.ts"; // P-FLEET.DOCK1: what a Fleet button press does (pure)
 import { folderName, handoffFailure, handoffToast, pendingCopy, planTakeover, sameFolder, startFailure, STOP_FAILED, switchFailure, takeoverQueue, takeoverSheetCopy, worldMissing, type BusyChoice, type MainView, type TakeoverStep } from "./agent_activate.ts"; // P-RAIL.AGENTS1: the Agents rail's Activate choices
@@ -539,7 +539,6 @@ function buildShell(): void {
         <button class="rail-btn" data-rail="skills" data-tip="Skills|Every agent skill - built-in, project, curated - in one directory: source, trust label, enable/disable, inspect & re-scan through the gate" data-tip-icon="bulb">${icon("bulb", 20)}</button>
         <button class="rail-btn" id="railMarket" data-plg-toggle data-tip="Plugins|Premium LUCID apps and Lucid Agent Worlds. Free integrations (Excalidraw, Git, Obsidian, Whisper and more) are one tab over." data-tip-icon="plugins">${icon("plugins", 20)}</button>
         <button class="rail-btn" id="railReports" data-tip="Engineering Reports|Generate a role-tailored engineering brief (with podcast audio), and browse every past loop After-Action Report + brief" data-tip-icon="report">${icon("report", 20)}</button>
-        <button class="rail-btn" id="railIssues" data-tip="Issues|GitHub issues and pull requests for this repo, and your Linear issues. Start a lane on one in its own worktree and branch" data-tip-icon="issues">${icon("issues", 20)}</button>
         <button class="rail-btn" id="railShare" data-tip="Share session (live)|Invite someone to watch this session live, end-to-end encrypted through your relay - view-only" data-tip-icon="shareLive">${icon("shareLive", 20)}<span class="rail-live-dot" id="railShareDot" hidden></span></button>
         <!-- CREATOR-0 (ADR-0282): Creator Studio. Present ONLY in a Creator build (revealed by /api/build-info). -->
         <button class="rail-btn" id="railStudio" hidden data-tip="Creator Studio|Audio, video, 3D and game integrations, their real capabilities, and your local track library" data-tip-icon="volume">${icon("volume", 20)}</button>
@@ -19727,7 +19726,6 @@ function wire(): void {
     if (t.closest("[data-cod-refresh]")) { void refreshCreatorResources(true); }
   });
   $("#railReports")?.addEventListener("click", () => openReportsPanel()); // P-REPORT.1 (ADR-0116)
-  $("#railIssues")?.addEventListener("click", () => toggleIssuesPanel({ startLane: startWorktreeLane, revealLane: (id) => revealFleetLane(id, false), toast: showToast })); // P-ISSUE.1 (ADR-0784)
   $("#railShare")?.addEventListener("click", () => openSharePanel()); // P-COLLAB.3 (ADR-0192)
   void refreshShareDot(); // reflect any already-live share in the rail glyph
   // Per-message copy (markdown) + save-as-.md
@@ -19979,6 +19977,7 @@ function wire(): void {
     promoteLane: (laneId) => void promoteLane(laneId),
     demoteLane: () => demoteLane(),
     openOutsideAgents, // P-XCLI.1 (ADR-0791): More > Outside agents
+    openIssues, // P-ISSUE.1 (ADR-0784): More > Issues
   });
   // P-FLEET.L17: the hub-and-spoke Orbit map over the SAME lanes. It reuses the grid's promote/demote
   // pair (attach is app.ts-owned either way) and opens the grid dock for spawning and per-lane work,
@@ -21402,6 +21401,12 @@ function runCommand(c: OmpCommand): void {
   showToast({ title: `/${c.name}`, desc: `${c.description ?? "omp command"} - press Enter to run${c.hint ? ` (args: ${c.hint})` : ""}.`, actions: [{ label: "OK" }], timeout: 3400 });
 }
 
+/** P-ISSUE.1 (ADR-0784): the Issues panel, from Fleet > More (opener: the More button) or the palette (opener: what
+ *  had focus before the palette opened). Closing the panel hands focus back to `opener`. */
+function openIssues(opener: HTMLElement | null): void {
+  openIssuesPanel({ startLane: startWorktreeLane, revealLane: (id) => revealFleetLane(id, false), toast: showToast }, opener);
+}
+
 const palette = createPalette(() => {
   const acts: Action[] = [
     { id: "cfg", title: "Choose model · mode · thinking…", icon: "spark", hint: "config", run: () => openConfigPopover($("#modelBadge")!) },
@@ -21413,6 +21418,7 @@ const palette = createPalette(() => {
     { id: "kgpacks", title: "Browse Role KG Packs", icon: "package", hint: "popup", run: () => openKgPacks() }, // P-KGPACK.5 (ADR-0205)
     { id: "sysres", title: "Open System resources", icon: "gauge", hint: "popup", run: () => void openResourcePanelLive() }, // P-SYSRES.1
     { id: "jobs", title: "Scheduled jobs", icon: "calendar", hint: "wake a Fleet agent while you are away", run: () => void openJobsSheet() }, // P-SCHED.2 (ADR-0443)
+    { id: "issues", title: "Issues", icon: "issues", hint: "GitHub and Linear tickets", run: () => openIssues(paletteOpener) }, // P-ISSUE.1 (ADR-0784)
     // P-LOC.3 (ADR-0095): a discoverable entry point for the AI-authored code ledger — opens Memory with
     // the section expanded, so it no longer has to be hunted for inside the panel.
     { id: "ailoc", title: "Open AI-authored code ledger", icon: "savings", hint: "panel", run: () => { OPEN.add("mem.ailoc"); focusInspector("memory"); } },
@@ -21439,6 +21445,10 @@ const palette = createPalette(() => {
   for (const s of enabledNativeSkills()) acts.push({ id: "skill:" + s.name, title: `Project skill: ${s.name}`, icon: "bolt", hint: (s.description ?? "").slice(0, 26), run: () => useSkill(s.name) });
   return acts;
 });
+/** What had focus when the palette's search field took it (the palette's opener). A palette action that opens a
+ *  dialog hands focus back here when the dialog closes (P-ISSUE.1). */
+let paletteOpener: HTMLElement | null = null;
+$(".palette input")?.addEventListener("focus", (e) => { paletteOpener = e.relatedTarget instanceof HTMLElement ? e.relatedTarget : null; });
 
 // ───────────────────────── session config (model / mode / thinking) ─────────────────────────
 // P-IDE.1d: cold-boot model-list cache. omp's ACP session takes a few seconds to spawn, leaving the

@@ -2539,10 +2539,9 @@ body.resizing .sidebar,body.resizing .inspector{transition:none}
 .rp-period .rp-repo-sort{margin-left:0}
 .rp-past-h{display:flex;align-items:center;gap:7px;font-size:12px;color:var(--txt-2)}
 /* P-ISSUE.1 (ADR-0784): the Issues panel. A fixed-size modal whose list scrolls on its own; each row keeps its
-   title on one line (ellipsis, full title in the tooltip) and its chips and action unwrapped (rule 11). */
-/* Above #toasts (310), below context menus (400) and #tip: a toast stacked at the top right sat on the panel's Close
-   button. The panel shows its own messages inline (.iss-msg) while it is open. */
-.goal-scrim.iss-scrim{z-index:320}
+   title on one line (ellipsis, full title in the tooltip) and its chips and action unwrapped (rule 11). It sits on
+   the Modal tier (.goal-scrim, 200), under #toasts (310) like every scrim (ADR-0693), and shows its own messages
+   inline (.iss-msg) so it raises few toasts. */
 .iss-modal{width:min(980px,94vw);height:min(720px,88vh);overflow:hidden;box-sizing:border-box}
 .iss-msg{flex:none;margin:0;padding:8px 12px;border:1px solid var(--line);border-radius:9px;background:var(--bg-2);font-size:12.5px;line-height:1.5;color:var(--txt-2)}
 .iss-msg.warn{border-color:color-mix(in srgb,var(--red) 45%,var(--line));color:var(--red-txt)}
