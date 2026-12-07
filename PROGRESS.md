@@ -6915,3 +6915,6 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped (2026-12-06):** no dock covers the titlebar (clampToViewport keeps every dock below it, so the window stays easy to move and Minimize never falls in its drag region), the button sits above the corner resize handle, a genie minimize/restore into the status-bar pill (instant under reduced motion or CPU/memory at 80%+), and a bigger padded pill hit area (ADR-0751).
 - **stubbed:** none.
 - **next:** give the share and join docks the genie once they have a load signal.
+- shipped: #853 (ADR-0803) the classic terminal hub is removed: `lucid hub` prints a removal note and exits 2; no Fleet/Orbit hub button, no /api/hub/open, no lucid-hub bin, demos, Makefile targets or skill; Herd keeps hub_tui/control/spaces/tmux_verbs/agents_panel/palette.
+- stubbed: nothing; plugins/herd text still says "the classic lucid hub is unchanged" (Herd untouched by owner rule).
+- next: Herd help text follow-up; #851 author decides on its Classic hub tab.

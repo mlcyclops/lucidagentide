@@ -280,6 +280,17 @@ test("main routes the native host and the panel's RPC session; nothing else chan
   expect(tuiArgs).toEqual([["--mode", "json", "-p", "hi"], ["browser-relay", "install"]]);
 });
 
+test("ADR-0803: `lucid hub` says the terminal hub was removed and exits 2; it never reaches omp", async () => {
+  const boom = async () => { throw new Error("hub must not start a session"); };
+  const writes: string[] = [];
+  const write = process.stderr.write;
+  process.stderr.write = ((s: string) => { writes.push(String(s)); return true; }) as typeof process.stderr.write;
+  try {
+    expect(await main(["hub", "status"], {}, { tui: boom, acp: boom, rpc: boom, relayHost: boom })).toBe(2);
+  } finally { process.stderr.write = write; }
+  expect(writes.join("")).toContain("the terminal hub was removed (ADR-0803)");
+});
+
 test("runAcp spawns the gated omp when preflight passes, and threads the workspace as cwd", async () => {
   const spy = spawnSpy({ exit: 0 });
   const code = await runAcp({ scannerProbe: okProbe, spawnFn: spy.fn, cwd: "/work/dir", env: {}, sandbox: NOOP_SANDBOX, stderr: () => {} });

@@ -843,7 +843,7 @@ export const FREE_PLUGINS: FreePlugin[] = [
     lucid: "Seed graphs from ChatGPT, Claude, or Gemini exports or markdown, import signed Role KG Packs, and ground the agent's answers in them.",
   },
   {
-    // ADR-0541: P-HERD ships as this optional add-on. The classic `lucid hub` stays the default; nothing of Herd
+    // ADR-0541: P-HERD ships as this optional add-on (the classic terminal hub was removed, ADR-0803); nothing of Herd
     // installs or runs until the user presses Install here.
     id: "herd", name: "Herd", rank: 19, status: "add-on",
     desc: "See and run your agents from a terminal window. Your boards keep running when you close the window.",

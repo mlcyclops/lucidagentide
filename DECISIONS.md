@@ -29508,3 +29508,14 @@ A dock over the titlebar also hid the handle that moves the window.
 **Proof.** `bun test desktop/renderer/first_run.test.ts` (Esc consumed once, left alone under the cinematic, remover detaches). `desktop/scripts/demo_p_firstrun_778.mjs` walks the real modals with real key presses at 1440x900, 960x640 and 940x600, runs `auditBoxes` on each modal, and reloads to prove the provider modal stays away.
 
 **Consequences.** A user who chose "later" is not asked again; clearing `lucid.provPromptLater` restores the prompt. Relates to ADR-0698.
+## ADR-0803: #853, the classic terminal hub is removed; Herd keeps the hub code it runs on (2026-12-07)
+
+**Context.** The owner reports the classic terminal hub (`lucid hub`, P-TUI.1 to P-TUI.6) is unused. The planned rename (#772, #770) is dropped and both issues are closed. Herd (`lucid herd`, plugins/herd, ADR-0541) imports the hub's pane, deck and control modules.
+
+**Decision.** Supersedes the hub parts of ADR-0419 and the P-TUI series (ADR-0420, ADR-0433, ADR-0434, ADR-0435, ADR-0436).
+1. Removed: the `hub` subcommand (it now prints "the terminal hub was removed (ADR-0803); use the desktop app or lucid herd" on stderr and exits 2), `harness/launcher/hub_cli.ts`, `harness/launcher/lucid_hub_bin.ts` and its `lucid-hub` bin entry, the Homebrew `lucid-hub` wrapper, `desktop/hub_launch.ts` and the `POST /api/hub/open` route, the Fleet grid "Classic hub in a terminal" menu item and the Orbit "Classic hub" button (`data-orbit-hubterm`, `renderer/hub_button.ts`, `bridge.hubOpen`), the launcher's H option, `demo_p_tui_{1,3,4,5,5e2,6}.ts`, `hub_screenshots.ts`, the `demo-P-TUI.1` to `demo-P-TUI.6` targets, the hub sections of docs/TUI.md and the `.agents/skills/lucid-hub` skill.
+2. Kept for Herd: `harness/launcher/hub_tui.ts`, `hub_control.ts`, `hub_spaces.ts`, `hub_tmux_verbs.ts`, `hub_agents_panel.ts`, `hub_palette.ts` and their tests; the engine discovery seam (`desktop/engine_discovery.ts`, ADR-0419 part 1, `demo-P-TUI.0`); the `lucid` command forwarder (`desktop/cli_forwarder.ts`), which every `lucid` subcommand uses.
+
+**Proof.** `bun test harness/launcher/lucid_acp.test.ts`, `bun test plugins/herd`, `bun test harness/adr_numbering.test.ts`; `/app.js` from an isolated engine carries no `data-orbit-hubterm`.
+
+**Consequences.** The UI-token route that opened a console window is gone, so the engine surface shrinks. A PR that adds a "Classic hub" entry (for example #851) now points at a removed command; its author decides. The hub_* modules stay until Herd stops importing them.

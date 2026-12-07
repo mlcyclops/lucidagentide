@@ -49,7 +49,7 @@ import { installAppNavigation, openExternalHttp } from "./navigation_policy.ts";
 import { ADMIN_BOUNDS_FILE, ADMIN_MIN_SIZE, ADMIN_PARTITION, ADMIN_WINDOW_TITLE, adminBounds, adminNavigation, adminOpenAction } from "./admin_window.ts"; // P-RS-WINDOW.1 (ADR-0543)
 import { pluginOrigin } from "./plugins/ports.ts";
 import { isEngineDocument } from "./origin_guard.ts"; // P-SANDBOX.15 (ADR-0396): the UI token goes only to our own window
-import { installCliForwarder } from "./cli_forwarder.ts"; // P-TUI.2: `lucid hub` from any terminal on an installed machine
+import { installCliForwarder } from "./cli_forwarder.ts"; // P-TUI.2: `lucid` from any terminal on an installed machine
 
 // P-PORTGUARD.4 (ADR-0458): every LUCID engine exports its own LUCID_* env (identity, data root, vault dir,
 // token'd loopback URLs, its main's pid) to the agent's shells and terminals. An app launched from one of
@@ -1571,7 +1571,7 @@ app.whenReady().then(async () => {
   // Dev: repo is the parent of desktop/. Packaged: the repo is bundled into
   // Resources/repo (electron-builder extraResources) so bun/omp can run it.
   REPO = app.isPackaged ? join(process.resourcesPath, "repo") : join(app.getAppPath(), "..");
-  // P-TUI.2: `lucid hub` from any terminal. A packaged Windows app points the per-user WindowsApps
+  // P-TUI.2: the `lucid` command from any terminal. A packaged Windows app points the per-user WindowsApps
   // forwarder (on PATH by default) at the bin\lucid.exe it ships; a foreign lucid.cmd is left alone.
   if (app.isPackaged && process.platform === "win32" && process.env.LOCALAPPDATA) {
     console.log(`[main] lucid command: ${installCliForwarder({ localAppData: process.env.LOCALAPPDATA, resourcesPath: process.resourcesPath })}`);

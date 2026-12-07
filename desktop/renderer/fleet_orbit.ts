@@ -31,7 +31,6 @@ import { mountOrbitCanvas, type OrbitCanvasHandle, type OrbitRing, type OrbitSpo
 import { fleetModelOptions, rememberedSpokeModel, rememberSpokeModel, spawnModelDefault } from "./spoke_prefs.ts"; // P-SCROLL.1: new spokes open on the last spoke's model; colliding names show the route
 import { statusEta } from "./status_prefs.ts"; // P-PROGRESS.3: the experimental estimate is opt-in
 import { LANE_STATUS_ORDER, LANE_STATUS_WORDS, displayStatus } from "../collab/fleet_status.ts"; // P-STUCK-SHOW.1 (ADR-0519)
-import { openHubFrom } from "./hub_button.ts"; // P-TUI.2
 import { laneChipHostHtml, paintPreviewChip } from "./preview_chip.ts"; // P-PREVIEW.CHIP1: the one preview chip
 import type { ChipState } from "./preview_curtain.ts"; // P-PREVIEW-CURTAIN.1 (ADR-0621)
 import { closeDeployPanel, closeRemotePanel, initOrbitRemote, layoutRemote, onDeployPanelClick, onRemoteHubClick, onRemotePanelClick, paintDeployPanel, paintRemotePanel, reconcileRemote, refreshDeployPanel, refreshRemote, refreshRemotePanel, orbitRemoteList, remoteCounts, remoteDeployVisible, remoteHubSectionHtml, remoteHubVisible, remotePanelNode, type OrbitRemoteDeps } from "./orbit_remote.ts"; // P-IDE-SPOKES.1 (ADR-0506), ADR-0508, P-RS-VIEW.1 (ADR-0539)
@@ -39,8 +38,6 @@ import { beatLine, goalButtonHtml, goalButtonTip, goalPanelHtml, goalSnapshot, o
 import { openViz } from "./viz_view.ts"; // P-VIZ.1 (ADR-0622): the header's Visualize swaps to the 3D view
 
 export interface FleetOrbitDeps extends OrbitGoalDeps, OrbitRemoteDeps {
-  /** P-TUI.2: open `lucid hub` in a new terminal window (app.ts toasts a refusal). */
-  hubOpen: () => Promise<unknown>;
   fleetStatus: LucidBridge["fleetStatus"];
   fleetAnswer: LucidBridge["fleetAnswer"];
   fleetRespawn: LucidBridge["fleetRespawn"];
@@ -834,7 +831,6 @@ function buildView(): HTMLElement {
       <button class="btn-mini orbit-btn orbit-goal-btn" data-orbit-goal></button>
       <button class="btn-mini orbit-btn" data-orbit-spawn data-tip="New agent|Create it right here: name, folder (real OS browser) and model, or paste a repo URL to clone it first.">${icon("plus", 13)} Agent</button>
       <button class="btn-mini orbit-btn" data-orbit-mode data-tip="Motion vs Lite|Lite is the SAME hub and agents as a still page: no motion, no blur - for machines without GPU compositing. Auto-picked (reduced-motion, software renderer, low memory, or a measured frame rate under 30); your click here overrules the probe both ways."></button>
-      <button class="btn-mini orbit-btn" data-orbit-hubterm data-tip="Open in terminal (classic hub)|Opens the classic hub in a new terminal window: your agents as panes (Fleet, Security, Sessions, Audit, Usage and a live agent), linked to this app. You can also type lucid hub in any terminal.">${icon("terminal", 13)} Classic hub</button>
       <button class="btn-mini orbit-btn" data-ask-lucid data-tip="Ask Lucid (Ctrl+Shift+L)|Ask about anything on this map. He can read what is on your screen, every agent and the orbit goal, and he opens on top of this view.">${icon("spark", 13)} Ask Lucid</button>
       <button class="btn-mini orbit-btn" data-orbit-viz data-tip="Visualize|This same hub and its agents in 2D or 3D, with their subagents and estimated tokens flowing between them. Close it to come back to this map.">${icon("visualize", 13)} Visualize</button>
       <button class="btn-mini orbit-btn" data-orbit-grid data-tip="Grid view|The classic fleet dashboard: streaming mini agent windows with their own composers, queues and transcripts.">${icon("layout", 13)} Grid</button>
@@ -895,8 +891,6 @@ function onViewClick(ev: Event): void {
   if (t.closest("[data-orbit-grid]")) { closeFleetOrbit(); deps?.openGrid(); return; }
   // P-VIZ.1 (ADR-0622): swap to the 3D view of the same fleet; closing it brings this map back.
   if (t.closest("[data-orbit-viz]")) { closeFleetOrbit(); openViz({ onClose: openFleetOrbit }); return; }
-  const hubBtn = t.closest("[data-orbit-hubterm]") as HTMLButtonElement | null; // P-TUI.2
-  if (hubBtn) { void openHubFrom(hubBtn, () => deps?.hubOpen()); return; }
   if (t.closest("[data-orbit-goal]")) { togglePanel("goal"); return; }
   if (t.closest("[data-orbit-spawn]")) { togglePanel("spawn"); return; }
   if (t.closest("[data-orbit-panel]")) { onPanelClick(t); return; }
