@@ -5180,7 +5180,7 @@ body.preview-open .thread{font-size:.9em}
    family so this card reads as part of Settings, not bolted on. */
 .theme-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:8px;margin-top:8px}
 .theme-opt{-webkit-app-region:no-drag;display:grid;grid-template-columns:auto minmax(0,1fr);
-  grid-template-areas:"sw nm" "bl bl";gap:4px 9px;align-items:center;
+  grid-template-areas:"sw nm" "bl bl";gap:4px 9px;align-items:center;align-content:start;
   width:100%;min-width:0;text-align:left;padding:9px 11px;
   border:1px solid var(--line);border-radius:9px;background:var(--bg-2);color:var(--txt-2);
   font:inherit;font-size:12.5px;line-height:1.55;cursor:pointer;user-select:none;
