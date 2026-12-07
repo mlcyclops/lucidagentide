@@ -4,7 +4,7 @@
 // #791: a clicked control's tooltip stays hidden until the pointer leaves it.
 // Minimal fake DOM: initTooltips only needs listeners, closest(), classList and geometry.
 
-import { expect, test } from "bun:test";
+import { afterAll, expect, test } from "bun:test";
 
 type L = (e: any) => void;
 class FakeEl {
@@ -35,6 +35,11 @@ const listeners: Record<string, L[]> = {};
 const on = (t: string, f: L) => { (listeners[t] ||= []).push(f); };
 const fire = (t: string, target: FakeEl, extra: any = {}) => { for (const f of listeners[t] || []) f({ target, ...extra }); };
 const tipEl = new FakeEl();
+// Snapshot the real globals: bun test shares one global object across files, so restore them after.
+const G = globalThis as any;
+const KEYS = ["Element", "MutationObserver", "requestAnimationFrame", "document", "window"] as const;
+const saved = KEYS.map((k) => [k, Object.getOwnPropertyDescriptor(G, k)] as const);
+afterAll(() => { for (const [k, d] of saved) { if (d) Object.defineProperty(G, k, d); else delete G[k]; } });
 // #773's aria naming pass (initTooltips) walks [data-tip] nodes and watches mutations: give it an empty tree.
 (globalThis as any).Element = FakeEl;
 (globalThis as any).MutationObserver = class { observe() {} };
@@ -84,4 +89,18 @@ test("a re-rendered trigger under the pointer inherits the dismissal; other trig
   fire("mouseover", b);
   await wait(380);
   expect(tipEl.cls.has("show")).toBe(true);
+});
+
+test("a clicked trigger its own click removes does not swallow the next, unrelated tip", async () => {
+  const close = new FakeEl("Close");
+  const plain = new FakeEl();
+  fire("mouseover", close);
+  fire("pointerdown", close);
+  close.isConnected = false; // e.g. timeline dock Close removes the dock
+  fire("mouseover", plain); // pointer now over plain content
+  const other = new FakeEl("Other");
+  fire("mouseover", other);
+  await wait(380);
+  expect(tipEl.cls.has("show")).toBe(true);
+  fire("mouseout", other, { relatedTarget: plain });
 });
