@@ -343,6 +343,21 @@ describe("deck strip (P-TUI.6)", () => {
     expect(at(30).cells.map((c) => c.text)).toEqual(["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"]);
   });
 
+  test("#810: names drop one cell at a time from the tail, not all at once", () => {
+    const entries = deckStripEntries(data, 4);
+    const full = deckStrip(entries, 200).cells;
+    const fullW = full.at(-1)!.x + full.at(-1)!.w;
+    const { level, cells } = deckStrip(entries, fullW - 1);
+    expect(level).toBe(1);
+    expect(cells).toHaveLength(10);
+    expect(cells.slice(0, 9).map((c) => c.text)).toEqual(full.slice(0, 9).map((c) => c.text)); // only the last lost its name
+    expect(cells[9]!.text).not.toBe(full[9]!.text);
+    const mid = deckStrip(entries, 120).cells;
+    expect(mid[1]!.text).toBe("2 ⛨ Security 2"); // 120 cols has room for leading names
+    const last = mid.at(-1)!;
+    expect(last.x + last.w).toBeLessThanOrEqual(120);
+  });
+
   test("cells that still overflow drop WHOLE from the tail, never sheared", () => {
     const entries = deckStripEntries(data, 4);
     const { cells } = deckStrip(entries, 12); // narrower than ten level-3 cells
