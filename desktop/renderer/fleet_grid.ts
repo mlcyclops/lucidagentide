@@ -37,7 +37,6 @@ import { openCtxMenu, type CtxMenuEntry } from "./ctxmenu.ts";
 import { laneDrainReady, mainCheckoutCwd, parallelPushNotice, parallelPushPrompt, parallelPushRefusal, pollLaneView, pushLaneName, stageKeyFor, stageSignature, type PushSource } from "./queue_model.ts";
 // P-FLEET.DOCK1: the Fleet button's grid state, and the card's transcript backfill + follow rules (pure, tested).
 import { laneBusy, pickFollows, shouldFollow, type GridState } from "./fleet_dock_model.ts";
-import { liveDockEscapes, raiseDock } from "./timeline_dock.ts"; // #806: shared dock stacking + Escape
 // P-VIZ.LANE1 (ADR-0683): the ONE lane renderer (transcript, stream fold, seed, staged strip and its controls, pasted
 // images), shared with the Agent Worlds node panel; and its pure rules (send or stage, the staged chip).
 import {
@@ -56,7 +55,7 @@ import { remoteLanes, type RemoteSpokeState } from "./remote_spokes_model.ts";
 import { agentsOn, BOARD_AGENTS_MAX, BOARD_LAYOUTS, BOARD_NAME_MAX, boardHasNeeds, boardLayoutOf, boardNameProblem, BOARDS_MAX, EVERYTHING, findBoard, liveForPrune, needsYou, nextBoardName, nextNeedingYou, type LiveAgent, type NextJump } from "./fleet_boards_view.ts";
 // P-FLEET.L18: named lane groups - pure model; this file owns only chips, dividers and storage.
 import { assignLane, createGroup, groupSections, laneCollapsed, loadGroups, pruneLanes, removeGroup, saveGroups, toggleCollapsed, type LaneGroups } from "./lane_groups.ts";
-import { clampToViewport, DOCK_MIN_H, DOCK_MIN_W, loadDockState, saveDockState, snapDecision, type DockShape, type DockState, type DockStorage } from "./share_dock.ts";
+import { clampToViewport, DOCK_MIN_H, DOCK_MIN_W, liveDockEscapes, loadDockState, raiseDock, saveDockState, snapDecision, type DockShape, type DockState, type DockStorage } from "./share_dock.ts";
 import { isAutoPreviewPath } from "./preview_tabs.ts";
 import { fleetModelOptions, rememberedSpokeModel, rememberSpokeModel, spawnModelDefault } from "./spoke_prefs.ts"; // P-SCROLL.1: new lanes open on the last lane's model; colliding names show the route
 import type { ApprovalScope, BoardLayout, BoardsView, FleetStatusView, LaneEvent, LaneImage, LaneView, LucidBridge } from "./bridge.ts";
@@ -351,7 +350,6 @@ export function openFleetGrid(): void {
   </div>`);
   document.body.appendChild(dock);
   raiseDock(dock);
-  dock.addEventListener("pointerdown", () => { if (dock) raiseDock(dock); });
   const more = $("[data-fleet-more]", dock) as HTMLElement | null;
   if (more) mountPlusMenu(more, moreMenuItems, "Fleet options", "below");
   applyShape();

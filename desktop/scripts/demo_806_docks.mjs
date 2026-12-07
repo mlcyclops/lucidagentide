@@ -54,8 +54,8 @@ export async function verifyDocks806(page) {
     const title = await page.$("#fleetDock .share-dock-title");
     const tb = await title.boundingBox();
     const titleHit = await page.evaluate((x, y) => !!document.elementFromPoint(x, y)?.closest("#fleetDock"), tb.x + tb.width / 2, tb.y + tb.height / 2);
-    if (titleHit) { await page.mouse.click(tb.x + tb.width / 2, tb.y + tb.height / 2); }
-    else { await page.evaluate(() => document.getElementById("fleetDock").dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }))); }
+    assert(titleHit, "Fleet title is covered, no visible part to click with the mouse");
+    await page.mouse.click(tb.x + tb.width / 2, tb.y + tb.height / 2);
     await pause(100);
     assert((await overlap()) === "fleet", "clicking Fleet did not bring it to the front");
     out.zOrder = "timeline then fleet";

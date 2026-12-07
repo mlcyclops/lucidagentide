@@ -14,7 +14,7 @@ import { $, el } from "./dom.ts";
 import { esc } from "./format.ts";
 import { icon } from "./icons.ts";
 import { tipEsc } from "./tip_text.ts";
-import { clampToViewport, loadDockState, saveDockState, snapDecision, type DockShape, type DockState, type DockStorage } from "./share_dock.ts";
+import { clampToViewport, liveDockEscapes, loadDockState, raiseDock, saveDockState, snapDecision, type DockShape, type DockState, type DockStorage } from "./share_dock.ts";
 import type { LucidBridge, TimelineEntry, TimelineKind } from "./bridge.ts";
 
 export interface TimelineDeps {
@@ -104,7 +104,6 @@ export function openTimelineDock(): void {
   wireResize();
   dock.addEventListener("click", onClick);
   dock.addEventListener("keydown", onKeydown);
-  dock.addEventListener("pointerdown", () => { if (dock) raiseDock(dock); });
   raiseDock(dock);
   document.addEventListener("keydown", onDocKey);
   const search = $("#tlSearch", dock) as HTMLInputElement | null;
@@ -414,35 +413,6 @@ function onKeydown(ev: KeyboardEvent): void {
   next?.focus();
 }
 
-// ---------------------------------------------------------------- #806: shared dock stacking + Escape
-
-/** The slice of a dock element the stacking rules read (an HTMLElement fits). */
-export interface DockLike { hidden: boolean | string; style: { zIndex: string }; contains(n: unknown): boolean }
-let dockZ = 55; // .share-dock's base z-index; every raise takes the next one
-/** Put a dock above every other dock: the one opened or clicked last is on top. */
-export function raiseDock(d: HTMLElement): void {
-  if (d.style.zIndex !== String(dockZ)) d.style.zIndex = String(++dockZ);
-}
-/** The visible dock on top: highest z-index, later in the DOM on a tie (how CSS stacks them). */
-export function topDock<T extends DockLike>(docks: Iterable<T>): T | null {
-  let top: T | null = null, topZ = -Infinity;
-  for (const d of docks) {
-    if (d.hidden) continue;
-    const z = Number(d.style.zIndex) || 55;
-    if (z >= topZ) { top = d; topZ = z; }
-  }
-  return top;
-}
-/** Escape acts on a dock when nothing consumed it and focus is inside the dock, or focus is on the page body
- *  and this dock is on top. One Escape therefore reaches one dock only. */
-export function dockEscapes(d: DockLike, e: { key: string; defaultPrevented: boolean }, active: unknown, body: unknown, docks: Iterable<DockLike>): boolean {
-  if (e.key !== "Escape" || e.defaultPrevented || d.hidden) return false;
-  return d.contains(active) || ((active === body || active == null) && topDock(docks) === d);
-}
-/** dockEscapes against the live page. */
-export function liveDockEscapes(d: HTMLElement, e: KeyboardEvent): boolean {
-  return dockEscapes(d, e, document.activeElement, document.body, document.querySelectorAll<HTMLElement>(".share-dock"));
-}
 function onDocKey(e: KeyboardEvent): void {
   if (dock && liveDockEscapes(dock, e)) { e.preventDefault(); closeTimelineDock(); }
 }

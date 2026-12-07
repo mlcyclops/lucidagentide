@@ -204,3 +204,52 @@ export function classifyInviteLink(browserLink: string | null | undefined, deskt
   const phoneReach: PhoneReach = phoneLink ? (isPrivateHost(hostOf(phoneLink)) ? "lan" : "public") : "none";
   return { phoneLink, desktopLink: desk, phoneReach, showQr: phoneLink !== "" };
 }
+
+// ---------------------------------------------------------------- #806: shared dock stacking + Escape
+
+/** The slice of a dock element the stacking rules read (an HTMLElement fits). */
+export interface DockLike { hidden: boolean | string; style: { zIndex: string }; contains(n: unknown): boolean }
+/** .share-dock's base z-index. Docks stack in a fixed band DOCK_Z..DOCK_Z+n-1, below popovers (95). */
+export const DOCK_Z = 55;
+const zOf = (d: DockLike): number => Number(d.style.zIndex) || DOCK_Z;
+/** Renumber the docks DOCK_Z.. in last-used order with `d` on top. Ties keep DOM order (how CSS stacks them). */
+export function restackDocks<T extends DockLike>(docks: Iterable<T>, d: T): void {
+  const order = [...docks].filter((x) => x !== d).sort((a, b) => zOf(a) - zOf(b));
+  order.push(d);
+  order.forEach((x, i) => { const z = String(DOCK_Z + i); if (x.style.zIndex !== z) x.style.zIndex = z; });
+}
+let raiseHooked = false;
+/** Put a dock above every other dock. The first call also hooks one delegated pointerdown, so clicking any
+ *  .share-dock (Share, Join, Fleet, Timeline) brings it to the front. */
+export function raiseDock(d: HTMLElement): void {
+  if (!raiseHooked) {
+    raiseHooked = true;
+    document.addEventListener("pointerdown", (e) => {
+      const hit = e.target instanceof Element ? e.target.closest<HTMLElement>(".share-dock") : null;
+      if (hit) raiseDock(hit);
+    }, true);
+  }
+  restackDocks(document.querySelectorAll<HTMLElement>(".share-dock"), d);
+}
+/** The visible dock on top: highest z-index, later in the DOM on a tie. */
+export function topDock<T extends DockLike>(docks: Iterable<T>): T | null {
+  let top: T | null = null, topZ = -Infinity;
+  for (const d of docks) {
+    if (d.hidden) continue;
+    const z = zOf(d);
+    if (z >= topZ) { top = d; topZ = z; }
+  }
+  return top;
+}
+/** Escape acts on a dock when nothing consumed it and focus is inside the dock, or focus is on the page body,
+ *  no overlay (Settings, modal, tour card, palette) owns Esc, and this dock is on top. One Escape reaches one dock. */
+export function dockEscapes(d: DockLike, e: { key: string; defaultPrevented: boolean }, active: unknown, body: unknown, docks: Iterable<DockLike>, overlayOpen = false): boolean {
+  if (e.key !== "Escape" || e.defaultPrevented || d.hidden) return false;
+  if (d.contains(active)) return true;
+  return !overlayOpen && (active === body || active == null) && topDock(docks) === d;
+}
+/** dockEscapes against the live page; the overlay test mirrors app.ts immersiveEsc (body.set-open = Settings). */
+export function liveDockEscapes(d: HTMLElement, e: KeyboardEvent): boolean {
+  const overlay = !!document.querySelector("body.set-open, .modal-ov, .coach-card, .palette");
+  return dockEscapes(d, e, document.activeElement, document.body, document.querySelectorAll<HTMLElement>(".share-dock"), overlay);
+}
