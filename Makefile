@@ -1693,6 +1693,11 @@ demo-P-HOLDER.1: ## P-HOLDER.1 (ADR-0533, ADR-0534): a lane's agent runs under l
 	cd desktop && $(BUN) run build-holder
 	$(BUN) run desktop/scripts/demo_p_holder_1.ts
 	$(BUN) test $(TEST_IGNORES) desktop/lane_holder.test.ts desktop/controller/lane_lifecycle.test.ts desktop/fleet_lanes.test.ts harness/adr_numbering.test.ts
+.PHONY: demo-P-ENDPOINT.1
+demo-P-ENDPOINT.1: ## P-ENDPOINT.1 (ADR-0789): a held lane's calls back (interject drain, check-in, commit gate, agent-route tools) follow its engine to a new port. Engine A on 7839 spawns a held lane, is killed, engine B boots with PORT=0 and takes the lane back; the same agent process calls back and reaches B through the endpoint file B wrote, with B's channel proof. Real engines, the real holder, the house fake agent. Needs `bun run build-holder` (Rust)
+	cd desktop && $(BUN) run build-holder
+	$(BUN) run desktop/scripts/demo_p_endpoint_1.ts
+	$(BUN) test $(TEST_IGNORES) desktop/lane_endpoint.test.ts desktop/lane_channel.test.ts desktop/lane_holder.test.ts harness/adr_numbering.test.ts
 
 .PHONY: demo-P-RECOVER.4
 demo-P-RECOVER.4: ## P-RECOVER.4 (ADR-0481): the main window recovers its own renderer. A render-process-gone that is not a clean exit is logged with reason + exit code and the app is loaded again after a backoff (250ms to 10s), at most 5 reloads per 60s sliding window; past the cap the window is left as it is and the log says to relaunch; a clean exit is ignored; an unresponsive renderer is logged, never reloaded. Wiring lives in main.ts createWindow (proven on a real Electron launch, ADR-0481 Consequences)

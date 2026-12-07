@@ -8082,6 +8082,10 @@ try {
   // Advisory seam: a client that finds no file falls back to spawning its own engine. Never fatal.
   console.error(`[discovery] could not publish ${DISCOVERY_PATH}: ${String(err)}`);
 }
+// P-ENDPOINT.1 (ADR-0789): held lanes read this engine's port from the endpoint file on every call back, so lanes an
+// earlier engine started reach this one even when it bound another port. Written before any held lane is taken back
+// (reattachHeldLanes, below). A failed write is logged; those lanes then keep calling the port they were launched with.
+try { laneHolders?.publishEndpoint(ENGINE_PORT); } catch (err) { console.error(`[fleet] could not publish the engine endpoint file: ${String(err)}`); }
 try {
   writeNonceRecord(NONCE_PATH, LAUNCH, resolveNonceGroup(process.env.LUCID_DISCOVERY_NONCE_GROUP));
 } catch (err) {

@@ -6912,3 +6912,7 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped (2026-12-07):** `docs/proposals/lane-bots.md`: relay and direct transports with queueing while asleep, signed allow list checked before delivery, engine-composed "asked by" attribution, an enforced-versus-instructed table with draft-only and merge-only-when-asked held by tool policy, invariant 5 handling, event triggers on `ScheduledJob`, promotion-gated Markdown memory, decisions D1 to D11 and phases P-BOTS.1 to .5.
 - **stubbed:** no code; design only, status Proposed.
 - **next:** the owner settles D1 to D11, then P-BOTS.1 (bot profile and GitHub in direct mode).
+## P-ENDPOINT.1: a held lane follows its engine to a new port
+- **shipped (2026-12-07):** the engine writes `lane-holders/engine-endpoint.json` (port, pid; 0600, temp then rename) once bound; held lanes get its path in `LUCID_ENGINE_ENDPOINT` and `engineFetch` re-reads it on every call back, so the commit gate, notes, check-ins and agent-route tools reach an engine that came back on another port, still behind the channel proof (ADR-0789).
+- **stubbed:** none.
+- **next:** run `make demo-P-ENDPOINT.1` on Windows and Linux with the release holder build.
