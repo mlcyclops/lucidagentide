@@ -14,7 +14,8 @@ import { $, el } from "./dom.ts";
 import { esc } from "./format.ts";
 import { icon } from "./icons.ts";
 import { tipEsc } from "./tip_text.ts";
-import { clampToViewport, liveDockEscapes, loadDockState, raiseDock, saveDockState, snapDecision, type DockShape, type DockState, type DockStorage } from "./share_dock.ts";
+import { clampToViewport, loadDockState, saveDockState, snapDecision, type DockShape, type DockState, type DockStorage } from "./share_dock.ts";
+import { liveDockEscapes, raiseDock } from "./share_dock_dom.ts";
 import type { LucidBridge, TimelineEntry, TimelineKind } from "./bridge.ts";
 
 export interface TimelineDeps {

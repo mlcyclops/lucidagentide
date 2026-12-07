@@ -218,19 +218,6 @@ export function restackDocks<T extends DockLike>(docks: Iterable<T>, d: T): void
   order.push(d);
   order.forEach((x, i) => { const z = String(DOCK_Z + i); if (x.style.zIndex !== z) x.style.zIndex = z; });
 }
-let raiseHooked = false;
-/** Put a dock above every other dock. The first call also hooks one delegated pointerdown, so clicking any
- *  .share-dock (Share, Join, Fleet, Timeline) brings it to the front. */
-export function raiseDock(d: HTMLElement): void {
-  if (!raiseHooked) {
-    raiseHooked = true;
-    document.addEventListener("pointerdown", (e) => {
-      const hit = e.target instanceof Element ? e.target.closest<HTMLElement>(".share-dock") : null;
-      if (hit) raiseDock(hit);
-    }, true);
-  }
-  restackDocks(document.querySelectorAll<HTMLElement>(".share-dock"), d);
-}
 /** The visible dock on top: highest z-index, later in the DOM on a tie. */
 export function topDock<T extends DockLike>(docks: Iterable<T>): T | null {
   let top: T | null = null, topZ = -Infinity;
@@ -252,8 +239,3 @@ export function dockEscapes(d: DockLike, e: { key: string; defaultPrevented: boo
  *  DOM (.show = open); every scrim dialog (.scrim, .cst-scrim, .mkt-scrim, .goal-scrim, .fb-scrim) and .figma-modal is
  *  appended on open and removed on close, so its presence means open. */
 export const DOCK_ESC_OVERLAYS = "body.set-open, .modal-ov, .coach-card, .palette.show, .scrim, .cst-scrim, .mkt-scrim, .goal-scrim, .fb-scrim, .figma-modal";
-/** dockEscapes against the live page. */
-export function liveDockEscapes(d: HTMLElement, e: KeyboardEvent): boolean {
-  const overlay = !!document.querySelector(DOCK_ESC_OVERLAYS);
-  return dockEscapes(d, e, document.activeElement, document.body, document.querySelectorAll<HTMLElement>(".share-dock"), overlay);
-}
