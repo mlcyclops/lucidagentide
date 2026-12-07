@@ -2222,13 +2222,23 @@ export type ParallelPushResult = { ok: true; laneId: string; name: string; branc
  *  Used by the lane chips here and by the main composer's chips (app.ts). */
 export async function pushToNewLane(src: PushSource, text: string, images: LaneImage[], opts: { announce: (lane: string) => void; /** P-ATTACH.1 (ADR-0598): staged file ids */ attachments?: string[] }): Promise<ParallelPushResult> {
   if (!deps) return { ok: false, reason: "the fleet is not ready yet" };
-  const d = deps;
-  const st = await d.fleetStatus().catch(() => null);
+  const st = await deps.fleetStatus().catch(() => null);
   if (!st) return { ok: false, reason: "the fleet engine did not answer" };
   const name = pushLaneName(src, st.lanes.map((l) => l.name));
   opts.announce(name);
+  return startWorktreeLane({ cwd: mainCheckoutCwd(src.cwd), model: src.model || undefined, name, prompt: (wt) => parallelPushPrompt(src, wt, text), images, attachments: opts.attachments });
+}
+
+/** A new lane on its own git worktree that runs `prompt` as its first turn, streamed into its card. Shared by Push
+ *  now (above) and the Issues panel's Start lane (P-ISSUE.1, ADR-0784), which names the worktree's `branch`.
+ *  `prompt` gets the branch and folder the engine actually made. Resolves ok only once the lane accepted the turn. */
+export async function startWorktreeLane(o: { cwd: string; model?: string; name: string; branch?: string; prompt: (wt: { branch: string; path: string }) => string; images?: LaneImage[]; attachments?: string[] }): Promise<ParallelPushResult> {
+  if (!deps) return { ok: false, reason: "the fleet is not ready yet" };
+  const d = deps;
+  const name = o.name;
+  const images = o.images ?? [];
   if (!dock) openFleetGrid();
-  const r = await d.fleetSpawn({ cwd: mainCheckoutCwd(src.cwd), model: src.model || undefined, name, worktree: true })
+  const r = await d.fleetSpawn({ cwd: o.cwd, model: o.model, name, worktree: true, ...(o.branch ? { branch: o.branch } : {}) })
     .catch((e: unknown) => ({ ok: false, reason: e instanceof Error ? e.message : String(e), code: undefined, lane: undefined, worktree: undefined }));
   if (!r?.ok || !r.lane || !r.worktree) return { ok: false, reason: r?.reason || "the engine refused the agent", ...(r?.code ? { code: r.code } : {}) };
   const lane = r.lane;
@@ -2239,7 +2249,7 @@ export async function pushToNewLane(src: PushSource, text: string, images: LaneI
   if (!run) { run = newRun(lane); runs.set(lane.id, run); }
   const target = run;
   beginOwnTurn(target); // P-FLEET.DOCK1: the refresh above may have opened a follow on the new lane
-  const full = parallelPushPrompt(src, { branch, path: lane.cwd }, text);
+  const full = o.prompt({ branch, path: lane.cwd });
   target.turns.push({ id: nextId(target, "t"), role: "user", text: full, tools: [], ...(images.length ? { images: images.map((im) => `data:${im.mimeType};base64,${im.data}`) } : {}) });
   target.pending = ""; target.pendingThinking = ""; target.pendingTools = [];
   target.streaming = true;
@@ -2248,7 +2258,7 @@ export async function pushToNewLane(src: PushSource, text: string, images: LaneI
   const refused = await new Promise<string | null>((resolve) => {
     let settled = false;
     const settle = (why: string | null): void => { if (!settled) { settled = true; resolve(why); } };
-    void d.fleetPrompt(lane.id, full, (e) => { settle(e.type === "error" ? e.message : null); onLaneEvent(lane.id, e); }, images, opts.attachments)
+    void d.fleetPrompt(lane.id, full, (e) => { settle(e.type === "error" ? e.message : null); onLaneEvent(lane.id, e); }, images, o.attachments)
       .catch((err: unknown) => {
         const m = err instanceof Error ? err.message : String(err);
         settle(m);

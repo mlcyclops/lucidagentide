@@ -6908,3 +6908,7 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped (2026-12-04):** `compact` layout/render option and CLI `--compact` (no 720px minimum frame, 32-unit margin); the frame takes in overhanging edge routes and label pills; lucid-sketch skill documents the flag and the single-column phone spec rule (ADR-0740).
 - **stubbed:** none.
 - **next:** lucid-agents.com learn.html ships its sketches with compact phone drawings (add-on ADR-A185).
+## P-ISSUE.1: an Issues panel that starts a worktree lane on a GitHub or Linear ticket
+- **shipped (2026-12-07):** rail Issues panel: the workspace repo's GitHub issues and pull requests through `gh`, Linear issues through a personal API key kept in the engine vault; filters assigned to me, state, team, has lane; unconfigured states as plain messages; Start lane re-reads and scans the ticket, fences all of it as untrusted, spawns a worktree lane on Linear's branch or `lucid/<issue-key>-<slug>`, and remembers the lane (Has lane, Open lane) (ADR-0784).
+- **stubbed:** none.
+- **next:** Linear OAuth instead of a personal key; start a lane on a pull request's own head branch.

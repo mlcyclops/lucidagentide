@@ -1,0 +1,23 @@
+{
+  "data": {
+    "issue": {
+      "id": "9b1f7c2e-1111-4a5b-9c0d-000000000123",
+      "identifier": "ENG-123",
+      "title": "Crash when saving an empty draft",
+      "url": "https://linear.app/acme/issue/ENG-123/crash-when-saving-an-empty-draft",
+      "branchName": "octo/eng-123-crash-when-saving-an-empty-draft",
+      "updatedAt": "2026-12-06T10:00:00.000Z",
+      "description": "Saving a draft with no text throws `TypeError: cannot read length of undefined` in drafts/save.ts.",
+      "state": { "name": "In Progress", "type": "started" },
+      "assignee": { "name": "octo", "displayName": "Octo Me", "isMe": true },
+      "team": { "id": "team-eng", "key": "ENG", "name": "Engineering" },
+      "labels": { "nodes": [{ "name": "Bug" }] },
+      "comments": {
+        "nodes": [
+          { "body": "Second report today.", "createdAt": "2026-12-06T12:00:00.000Z", "user": { "name": "sam", "displayName": "Sam" } },
+          { "body": "First seen in 2.8.1.", "createdAt": "2026-12-06T11:00:00.000Z", "user": { "name": "lee", "displayName": "Lee" } }
+        ]
+      }
+    }
+  }
+}

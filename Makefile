@@ -2229,3 +2229,9 @@ demo-P-MARKET.AUTH2: ## P-MARKET.AUTH2 (ADR-0684): a store sign-in and its world
 	$(BUN) run harness/scripts/demo_premote2b.ts
 	node --check desktop/scripts/demo_p_market_auth_2.mjs
 	@if { [ -n "$$LUCID_DEMO_CDP_URL" ] || [ -n "$$LUCID_DEMO_BROWSER_URL" ]; } && [ -n "$$LUCID_DEMO_URL" ]; then node desktop/scripts/demo_p_market_auth_2.mjs; else echo "demo-P-MARKET.AUTH2: set LUCID_DEMO_BROWSER_URL (or LUCID_DEMO_CDP_URL) and LUCID_DEMO_URL to run the real-UI proof"; fi
+
+.PHONY: demo-P-ISSUE.1
+demo-P-ISSUE.1: ## P-ISSUE.1 (ADR-0784): the Issues panel lists the workspace repo's GitHub issues and pull requests (gh) and Linear issues (personal API key in the OS vault), filtered by assigned to me, state, team and has lane; Start lane spawns a worktree lane on the issue's branch whose first prompt fences the scanned ticket as untrusted. Real-UI proof (boots its own isolated QA engine on 7834 with a stubbed gh on PATH, and a fresh browser on CDP 9344): LUCID_DEMO_UI=1
+	$(BUN) test $(TEST_IGNORES) desktop/issue_tracker.test.ts desktop/issue_routes.test.ts desktop/lane_worktree.test.ts tools/ux_pr_gate.test.ts harness/adr_numbering.test.ts
+	node --check desktop/scripts/demo_p_issue_1.mjs
+	@if [ "$$LUCID_DEMO_UI" = "1" ]; then $(BUN) desktop/scripts/demo_p_issue_1.mjs; else echo "demo-P-ISSUE.1: set LUCID_DEMO_UI=1 to boot the isolated QA engine (7834) and browser (9344) and run the real-UI proof"; fi

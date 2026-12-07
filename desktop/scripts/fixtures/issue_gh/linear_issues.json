@@ -1,0 +1,35 @@
+{
+  "data": {
+    "issues": {
+      "nodes": [
+        {
+          "id": "9b1f7c2e-1111-4a5b-9c0d-000000000123",
+          "identifier": "ENG-123",
+          "title": "Crash when saving an empty draft",
+          "url": "https://linear.app/acme/issue/ENG-123/crash-when-saving-an-empty-draft",
+          "branchName": "octo/eng-123-crash-when-saving-an-empty-draft",
+          "updatedAt": "2026-12-06T10:00:00.000Z",
+          "state": { "name": "In Progress", "type": "started" },
+          "assignee": { "name": "octo", "displayName": "Octo Me", "isMe": true },
+          "team": { "id": "team-eng", "key": "ENG", "name": "Engineering" }
+        },
+        {
+          "id": "9b1f7c2e-2222-4a5b-9c0d-000000000099",
+          "identifier": "ENG-99",
+          "title": "Ship the onboarding checklist",
+          "url": "https://linear.app/acme/issue/ENG-99",
+          "branchName": "../../etc/passwd",
+          "updatedAt": "2026-12-01T10:00:00.000Z",
+          "state": { "name": "Done", "type": "completed" },
+          "assignee": null,
+          "team": { "id": "team-eng", "key": "ENG", "name": "Engineering" }
+        },
+        {
+          "id": "not a valid id",
+          "identifier": "ENG-1",
+          "title": "Malformed node the parser drops"
+        }
+      ]
+    }
+  }
+}

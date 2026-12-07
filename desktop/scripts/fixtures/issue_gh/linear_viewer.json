@@ -1,0 +1,12 @@
+{
+  "data": {
+    "viewer": { "id": "user-1", "name": "octo", "displayName": "Octo Me" },
+    "teams": {
+      "nodes": [
+        { "id": "team-eng", "key": "ENG", "name": "Engineering" },
+        { "id": "team-des", "key": "DES", "name": "Design" },
+        { "id": "bad id with spaces", "key": "BAD", "name": "Dropped" }
+      ]
+    }
+  }
+}
