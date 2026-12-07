@@ -8931,7 +8931,9 @@ body.ald-dragging .ald-head{cursor:grabbing}
 .al-welcome{margin:auto 0;padding:6px 2px}
 .al-welcome-h{font-size:15px;font-weight:700;color:var(--txt);margin-bottom:6px}
 .al-welcome-d{font-size:12.5px;line-height:1.5;color:var(--txt-2);margin-bottom:12px}
-.al-sugs{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:8px}
+/* #782: wrap content-sized pills; a fixed auto-fill grid left empty tracks while labels truncated */
+.al-sugs{display:flex;flex-wrap:wrap;gap:8px}
+.al-sugs>.al-sug{flex:0 1 auto;min-width:0;max-width:100%}
 .al-sug{display:block;text-align:left;padding:9px 12px;border:1px solid var(--line);border-radius:10px;background:var(--bg-2);color:var(--txt-1);font:inherit;font-size:12.5px;cursor:pointer;
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis;transition:border-color var(--t),background var(--t)}
 .al-sug:hover{border-color:var(--accent-2);background:var(--bg-3)}
