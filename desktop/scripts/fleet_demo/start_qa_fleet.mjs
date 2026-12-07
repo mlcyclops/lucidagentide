@@ -77,7 +77,7 @@ for (const f of readdirSync(SCRIPT_DIR).filter((n) => n.endsWith(".json"))) {
   }
 }
 const git = (...args) => {
-  const r = Bun.spawnSync(["git", "-c", "user.name=QA Fleet", "-c", "user.email=qa-fleet@example.invalid", "-c", "commit.gpgsign=false", ...args], { cwd: WS, stdout: "pipe", stderr: "pipe" });
+  const r = Bun.spawnSync(["git", "-c", "user.name=QA Fleet", "-c", "user.email=qa-fleet@example.invalid", "-c", "commit.gpgsign=false", ...args], { cwd: WS, stdout: "pipe", stderr: "pipe", windowsHide: true });
   if (r.exitCode !== 0) { console.error(`git ${args.join(" ")} failed: ${r.stderr.toString().trim()}`); process.exit(1); }
 };
 git("init", "-q", "-b", "main");
@@ -107,7 +107,7 @@ Object.assign(env, {
 const OUT_LOG = join(ROOT, "engine.out.log");
 const ERR_LOG = join(ROOT, "engine.err.log");
 let stopping = false;
-const engine = Bun.spawn([process.execPath, join(REPO, "desktop", "dev.ts")], { cwd: REPO, env, stdin: "ignore", stdout: openSync(OUT_LOG, "w"), stderr: openSync(ERR_LOG, "w") });
+const engine = Bun.spawn([process.execPath, join(REPO, "desktop", "dev.ts")], { cwd: REPO, env, stdin: "ignore", stdout: openSync(OUT_LOG, "w"), stderr: openSync(ERR_LOG, "w"), windowsHide: true });
 let exited = false;
 void engine.exited.then((code) => { exited = true; if (!stopping) { console.error(`Engine exited (${code}). See ${ERR_LOG}`); process.exit(1); } });
 
