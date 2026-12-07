@@ -46,7 +46,7 @@
   /* hairlines */
   --line:#252a3a; --line-soft:#1a1e2a; --line-strong:#323a4f;
   /* text ramp (txt-code = the <pre> foreground) */
-  --txt:#edeff6; --txt-2:#aeb4c6; --txt-3:#727a90; --txt-4:#525a70; --txt-code:#dde2ef;
+  --txt:#edeff6; --txt-2:#aeb4c6; --txt-3:#999faf; --txt-4:#868fa7; --txt-code:#dde2ef;
   /* brand */
   --accent:#c64bd6; --accent-2:#e07bf0; --accent-deep:#7d39c4; --cyan:#46c8dc; --cyan-2:#7ee7ff;
   /* state hues */
@@ -84,7 +84,7 @@
   /* hairlines */
   --line:#d7dae6; --line-soft:#e7e9f2; --line-strong:#b8bfd2;
   /* text ramp (txt-code = the <pre> foreground) */
-  --txt:#14161f; --txt-2:#464c60; --txt-3:#697084; --txt-4:#949aab; --txt-code:#1a1d29;
+  --txt:#14161f; --txt-2:#464c60; --txt-3:#515666; --txt-4:#5d6376; --txt-code:#1a1d29;
   /* brand */
   --accent:#a324b4; --accent-2:#c332d6; --accent-deep:#7a1b8a; --cyan:#0f7d92; --cyan-2:#0d6f85;
   /* state hues */
@@ -138,7 +138,7 @@
   /* hairlines */
   --line:#222d5c; --line-soft:#161d3c; --line-strong:#33417a;
   /* text ramp (txt-code = the <pre> foreground) */
-  --txt:#e9ecff; --txt-2:#a8b0d8; --txt-3:#6f78a6; --txt-4:#4e5680; --txt-code:#d8dcf8;
+  --txt:#e9ecff; --txt-2:#acb4da; --txt-3:#9fa5c4; --txt-4:#8e95ba; --txt-code:#d8dcf8;
   /* brand */
   --accent:#a86cf0; --accent-2:#c194ff; --accent-deep:#6d3ec4; --cyan:#5bd6f0; --cyan-2:#8ae8ff;
   /* state hues */
@@ -176,7 +176,7 @@
   /* hairlines */
   --line:#2b2f37; --line-soft:#1e2126; --line-strong:#3c424c;
   /* text ramp (txt-code = the <pre> foreground) */
-  --txt:#e8eaee; --txt-2:#a8adb8; --txt-3:#7b8290; --txt-4:#575c66; --txt-code:#d6d9e0;
+  --txt:#e8eaee; --txt-2:#b4b9c2; --txt-3:#a5aab3; --txt-4:#979ca6; --txt-code:#d6d9e0;
   /* brand */
   --accent:#a878b8; --accent-2:#c199cf; --accent-deep:#7d5589; --cyan:#78b8c4; --cyan-2:#a0d8e2;
   /* state hues */
@@ -214,7 +214,7 @@
   /* hairlines */
   --line:#3a2419; --line-soft:#241710; --line-strong:#503425;
   /* text ramp (txt-code = the <pre> foreground) */
-  --txt:#f8ece4; --txt-2:#d0b8a6; --txt-3:#9c8272; --txt-4:#75604f; --txt-code:#f0dccc;
+  --txt:#f8ece4; --txt-2:#d0b8a6; --txt-3:#b29e91; --txt-4:#a58d79; --txt-code:#f0dccc;
   /* brand */
   --accent:#f2653a; --accent-2:#ff9166; --accent-deep:#b8401f; --cyan:#5fbfb4; --cyan-2:#8ad8ce;
   /* state hues */
@@ -252,7 +252,7 @@
   /* hairlines */
   --line:#d9cdb0; --line-soft:#e9e0cc; --line-strong:#bdac8a;
   /* text ramp (txt-code = the <pre> foreground) */
-   --txt:#2b2418; --txt-2:#584a35; --txt-3:#7a6a52; --txt-4:#9c8c72; --txt-code:#2b2418;
+   --txt:#2b2418; --txt-2:#4f422f; --txt-3:#594d3c; --txt-4:#645947; --txt-code:#2b2418;
   /* brand */
   --accent:#9c2b6d; --accent-2:#b8367f; --accent-deep:#75204f; --cyan:#0d6f6a; --cyan-2:#0b6058;
   /* state hues */
@@ -335,7 +335,7 @@
   /* hairlines */
   --line:#1c4330; --line-soft:#143022; --line-strong:#255c41;
   /* text ramp (txt-code = the <pre> foreground) */
-  --txt:#f1f6f1; --txt-2:#99c0ac; --txt-3:#5d8571; --txt-4:#406452; --txt-code:#dee4df;
+  --txt:#f1f6f1; --txt-2:#a7c9b7; --txt-3:#9ab9aa; --txt-4:#7dac94; --txt-code:#dee4df;
   /* brand */
   --accent:#e23b45; --accent-2:#ff6f78; --accent-deep:#a51d2c; --cyan:#e8c66a; --cyan-2:#f6dc98;
   /* state hues */
@@ -374,7 +374,7 @@
   /* hairlines */
   --line:#182447; --line-soft:#111933; --line-strong:#203061;
   /* text ramp (txt-code = the <pre> foreground) */
-  --txt:#f2f4fb; --txt-2:#abb3cb; --txt-3:#6d799a; --txt-4:#4e5978; --txt-code:#dfe1e8;
+  --txt:#f2f4fb; --txt-2:#abb3cb; --txt-3:#919ab3; --txt-4:#7f8bac; --txt-code:#dfe1e8;
   /* brand */
   --accent:#e5404f; --accent-2:#ff7380; --accent-deep:#a91d2e; --cyan:#6ea6ff; --cyan-2:#9cc3ff;
   /* state hues */
@@ -413,7 +413,7 @@
   /* hairlines */
   --line:#262f39; --line-soft:#1b2229; --line-strong:#34404d;
   /* text ramp (txt-code = the <pre> foreground) */
-  --txt:#eef0f3; --txt-2:#a7b6c8; --txt-3:#677c95; --txt-4:#4a5c72; --txt-code:#dcdee1;
+  --txt:#eef0f3; --txt-2:#a7b6c8; --txt-3:#95a4b6; --txt-4:#8094ad; --txt-code:#dcdee1;
   /* brand */
   --accent:#d6ab4c; --accent-2:#ecc979; --accent-deep:#8f6c22; --cyan:#86a9cc; --cyan-2:#b0c9e2;
   /* state hues */
@@ -452,7 +452,7 @@
   /* hairlines */
   --line:#3a3425; --line-soft:#29251b; --line-strong:#4f4632;
   /* text ramp (txt-code = the <pre> foreground) */
-  --txt:#f8f4ea; --txt-2:#c0b59a; --txt-3:#877a5e; --txt-4:#655b41; --txt-code:#e5e2d8;
+  --txt:#f8f4ea; --txt-2:#c2b89d; --txt-3:#b3a992; --txt-4:#a69975; --txt-code:#e5e2d8;
   /* brand */
   --accent:#e4c271; --accent-2:#f5dc9f; --accent-deep:#9d7b2c; --cyan:#b9c6f2; --cyan-2:#d6defa;
   /* state hues */
@@ -491,7 +491,7 @@
   /* hairlines */
   --line:#1c1f43; --line-soft:#141630; --line-strong:#252a5c;
   /* text ramp (txt-code = the <pre> foreground) */
-  --txt:#eff0fa; --txt-2:#afb1cd; --txt-3:#73769d; --txt-4:#535680; --txt-code:#dcdde7;
+  --txt:#eff0fa; --txt-2:#afb1cd; --txt-3:#9396b4; --txt-4:#8385ae; --txt-code:#dcdde7;
   /* brand */
   --accent:#f2a44c; --accent-2:#ffc581; --accent-deep:#b56a1e; --cyan:#7fa9f2; --cyan-2:#a9c6ff;
   /* state hues */
@@ -530,7 +530,7 @@
   /* hairlines */
   --line:#431c29; --line-soft:#30141d; --line-strong:#5c2537;
   /* text ramp (txt-code = the <pre> foreground) */
-  --txt:#fcf0f4; --txt-2:#cbacb6; --txt-3:#9a6d7c; --txt-4:#784e5c; --txt-code:#e9dde1;
+  --txt:#fcf0f4; --txt-2:#cbacb6; --txt-3:#b695a0; --txt-4:#ad8290; --txt-code:#e9dde1;
   /* brand */
   --accent:#ff527e; --accent-2:#ff8aa6; --accent-deep:#b5244d; --cyan:#d9a6ff; --cyan-2:#e8c6ff;
   /* state hues */
@@ -569,7 +569,7 @@
   /* hairlines */
   --line:#1a452c; --line-soft:#13311f; --line-strong:#235e3c;
   /* text ramp (txt-code = the <pre> foreground) */
-  --txt:#eef8f1; --txt-2:#99c0a9; --txt-3:#5d856e; --txt-4:#40644f; --txt-code:#dce6df;
+  --txt:#eef8f1; --txt-2:#a9cbb7; --txt-3:#9cbaa8; --txt-4:#7fad93; --txt-code:#dce6df;
   /* brand */
   --accent:#33cf6e; --accent-2:#6fe79b; --accent-deep:#178f48; --cyan:#f0c94e; --cyan-2:#f7dd85;
   /* state hues */
@@ -608,7 +608,7 @@
   /* hairlines */
   --line:#3f2035; --line-soft:#2d1726; --line-strong:#552c47;
   /* text ramp (txt-code = the <pre> foreground) */
-  --txt:#fcf0f7; --txt-2:#cbabc0; --txt-3:#996c8a; --txt-4:#774d69; --txt-code:#e9dde4;
+  --txt:#fcf0f7; --txt-2:#cbabc0; --txt-3:#b696ab; --txt-4:#ae829f; --txt-code:#e9dde4;
   /* brand */
   --accent:#ff80b8; --accent-2:#ffaad0; --accent-deep:#c34681; --cyan:#b8a4ff; --cyan-2:#d2c6ff;
   /* state hues */
@@ -647,7 +647,7 @@
   /* hairlines */
   --line:#192f46; --line-soft:#122232; --line-strong:#22405f;
   /* text ramp (txt-code = the <pre> foreground) */
-  --txt:#ebf2f8; --txt-2:#a5b6c7; --txt-3:#667d93; --txt-4:#495d70; --txt-code:#d9e0e6;
+  --txt:#ebf2f8; --txt-2:#a5b6c7; --txt-3:#94a5b5; --txt-4:#7f96ab; --txt-code:#d9e0e6;
   /* brand */
   --accent:#f2a53c; --accent-2:#ffc16c; --accent-deep:#b07017; --cyan:#5cc4e6; --cyan-2:#8ad8f0;
   /* state hues */
@@ -686,7 +686,7 @@
   /* hairlines */
   --line:#3b2b24; --line-soft:#2a1f1a; --line-strong:#503a31;
   /* text ramp (txt-code = the <pre> foreground) */
-  --txt:#f9f1ea; --txt-2:#c8b0a6; --txt-3:#937466; --txt-4:#705549; --txt-code:#e6dfd8;
+  --txt:#f9f1ea; --txt-2:#c8b0a6; --txt-3:#b59f94; --txt-4:#ab8d7f; --txt-code:#e6dfd8;
   /* brand */
   --accent:#e8493d; --accent-2:#ff7c6e; --accent-deep:#a82b21; --cyan:#f2c24f; --cyan-2:#f8d886;
   /* state hues */
@@ -725,7 +725,7 @@
   /* hairlines */
   --line:#3f2d20; --line-soft:#2d2017; --line-strong:#553d2c;
   /* text ramp (txt-code = the <pre> foreground) */
-  --txt:#f7efe7; --txt-2:#c6b1a3; --txt-3:#8f7664; --txt-4:#6d5646; --txt-code:#e5ddd5;
+  --txt:#f7efe7; --txt-2:#c6b1a3; --txt-3:#b5a395; --txt-4:#ac917d; --txt-code:#e5ddd5;
   /* brand */
   --accent:#2fc0b1; --accent-2:#6fe0d4; --accent-deep:#1a8479; --cyan:#e27d4f; --cyan-2:#f0a07a;
   /* state hues */
@@ -764,7 +764,7 @@
   /* hairlines */
   --line:#331d42; --line-soft:#24152f; --line-strong:#452859;
   /* text ramp (txt-code = the <pre> foreground) */
-  --txt:#f5effb; --txt-2:#bfadcc; --txt-3:#89709c; --txt-4:#69507b; --txt-code:#e2dde8;
+  --txt:#f5effb; --txt-2:#bfadcc; --txt-3:#a794b5; --txt-4:#9b82ad; --txt-code:#e2dde8;
   /* brand */
   --accent:#ff8a24; --accent-2:#ffae62; --accent-deep:#c45b0a; --cyan:#ac80f2; --cyan-2:#c8a8ff;
   /* state hues */
@@ -803,7 +803,7 @@
   /* hairlines */
   --line:#203f2a; --line-soft:#172d1e; --line-strong:#2c553a;
   /* text ramp (txt-code = the <pre> foreground) */
-  --txt:#f1f6f2; --txt-2:#98bfa5; --txt-3:#5c856a; --txt-4:#40634c; --txt-code:#dee4e0;
+  --txt:#f1f6f2; --txt-2:#a3c6ae; --txt-3:#95b6a0; --txt-4:#79a889; --txt-code:#dee4e0;
   /* brand */
   --accent:#d08a45; --accent-2:#e8aa70; --accent-deep:#8c5622; --cyan:#f4cf55; --cyan-2:#f9e08e;
   /* state hues */
@@ -842,7 +842,7 @@
   /* hairlines */
   --line:#184737; --line-soft:#113328; --line-strong:#20614b;
   /* text ramp (txt-code = the <pre> foreground) */
-  --txt:#eefaf5; --txt-2:#99c0b3; --txt-3:#5d8577; --txt-4:#406458; --txt-code:#dbe8e3;
+  --txt:#eefaf5; --txt-2:#aaccc0; --txt-3:#9dbbb1; --txt-4:#81af9f; --txt-code:#dbe8e3;
   /* brand */
   --accent:#31e0a2; --accent-2:#7af0c5; --accent-deep:#12a272; --cyan:#ffd35f; --cyan-2:#ffe394;
   /* state hues */
@@ -881,7 +881,7 @@
   /* hairlines */
   --line:#192246; --line-soft:#121832; --line-strong:#222e5f;
   /* text ramp (txt-code = the <pre> foreground) */
-  --txt:#eff3ff; --txt-2:#acb3cc; --txt-3:#70789b; --txt-4:#50587b; --txt-code:#dce0ec;
+  --txt:#eff3ff; --txt-2:#acb3cc; --txt-3:#9298b3; --txt-4:#8088ac; --txt-code:#dce0ec;
   /* brand */
   --accent:#f3c34f; --accent-2:#ffd97f; --accent-deep:#b0861c; --cyan:#55abff; --cyan-2:#8cc6ff;
   /* state hues */
@@ -920,7 +920,7 @@
   /* hairlines */
   --line:#ded2eb; --line-soft:#ece2f7; --line-strong:#c4afdb;
   /* text ramp (txt-code = the <pre> foreground) */
-  --txt:#1d1727; --txt-2:#56456a; --txt-3:#7c6793; --txt-4:#a393b4; --txt-code:#2f2938;
+  --txt:#1d1727; --txt-2:#534367; --txt-3:#5e4e70; --txt-4:#6d5a82; --txt-code:#2f2938;
   /* brand */
   --accent:#7a45c8; --accent-2:#9a5ee6; --accent-deep:#5a2f9f; --cyan:#12806f; --cyan-2:#0f6f61;
   /* state hues */
