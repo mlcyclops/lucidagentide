@@ -501,12 +501,15 @@ export function wireAbToolbarOverflow(): void {
   const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") { e.preventDefault(); close(); btn.focus(); } };
   const split = () => {
     if (!bar.clientWidth) return;
+    if (!pop.hidden) close();
     btn.hidden = false;
     for (const b of buttons) bar.insertBefore(b, btn);
     const moreW = btn.offsetWidth;
     btn.hidden = true;
     const pinned = new Set(buttons.flatMap((b, i) => (b.id === "abSave" || b.id === "abRun" ? [i] : [])));
-    const out = abOverflow(buttons.map((b) => b.offsetWidth), bar.clientWidth, moreW, 6, pinned);
+    const cs = getComputedStyle(bar);
+    const avail = bar.clientWidth - (parseFloat(cs.paddingLeft) || 0) - (parseFloat(cs.paddingRight) || 0);
+    const out = abOverflow(buttons.map((b) => b.offsetWidth), avail, moreW, parseFloat(cs.columnGap) || 0, pinned);
     for (const i of out) pop.appendChild(buttons[i]);
     btn.hidden = out.length === 0;
     if (!out.length) close();
@@ -519,10 +522,12 @@ export function wireAbToolbarOverflow(): void {
     pop.style.left = "auto";
     pop.style.right = `${Math.max(8, window.innerWidth - r.right)}px`;
     pop.style.top = `${r.bottom + 6}px`;
-    setTimeout(() => document.addEventListener("mousedown", outside, true), 0);
+    setTimeout(() => { if (!pop.hidden) document.addEventListener("mousedown", outside, true); }, 0);
     document.addEventListener("keydown", onKey, true);
     pop.querySelector<HTMLButtonElement>("button")?.focus();
   });
   pop.addEventListener("click", (e) => { if ((e.target as HTMLElement).closest("button")) close(); });
-  new ResizeObserver(split).observe(bar);
+  const ro = new ResizeObserver(split);
+  ro.observe(bar);
+  for (const b of buttons) ro.observe(b);
 }
