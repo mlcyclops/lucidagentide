@@ -15,7 +15,7 @@ describe("icons", () => {
     const missing: string[] = [];
     for (const f of readdirSync(import.meta.dir)) {
       if (!f.endsWith(".ts") || f.endsWith(".test.ts") || f === "icons.ts") continue;
-      for (const m of readFileSync(join(import.meta.dir, f), "utf8").matchAll(/\bicon\("([A-Za-z]+)"/g)) {
+      for (const m of readFileSync(join(import.meta.dir, f), "utf8").matchAll(/(?:\bicon\(|\bicon:\s*|data-tip-icon=)"([A-Za-z]+)"/g)) {
         if (m[1] !== "info" && iconBody(m[1]!) === info) missing.push(`${f}: ${m[1]}`);
       }
     }

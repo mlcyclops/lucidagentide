@@ -6,6 +6,9 @@
 // the activity rail reads as one family. Used in the rail, tooltips, buttons.
 
 const P = (d: string) => `<path d="${d}"/>`;
+// A package cube (lid fold + seam), shared by the plugin marketplace and Role KG Packs.
+const CUBE = P("M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z")
+  + P("M3.3 7 12 12l8.7-5") + P("M12 12v9.4") + P("M16.5 9.4 7.5 4.2");
 
 const RAW: Record<string, string> = {
   // chat / conversation
@@ -156,13 +159,11 @@ const RAW: Record<string, string> = {
     + "<rect x='4' y='4' width='16' height='16' rx='5.2' fill='none' stroke='currentColor' stroke-opacity='.5'/>"
     + "<rect x='9' y='9' width='6' height='6' rx='1.6' fill='currentColor' stroke='none'/>",
   // P-MARKET.1: plugin marketplace — a package cube (lid fold + seam)
-  market: P("M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z")
-    + P("M3.3 7 12 12l8.7-5") + P("M12 12v9.4") + P("M16.5 9.4 7.5 4.2"),
+  market: CUBE,
   // #798: padlock (read-only KG pack badge; was missing, so it fell back to the info glyph)
   lock: P("M6.5 11h11v8.5h-11z") + P("M8.8 11V8.2a3.2 3.2 0 0 1 6.4 0V11"),
-  // #798: Role KG Packs - the same package cube (was missing, so icon("package") fell back to the info glyph)
-  package: P("M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z")
-    + P("M3.3 7 12 12l8.7-5") + P("M12 12v9.4") + P("M16.5 9.4 7.5 4.2"),
+  // #798: Role KG Packs (was missing, so icon("package") fell back to the info glyph)
+  package: CUBE,
   // P-PLUGINS.1 (ADR-0461): the Plugins drawer - a jigsaw piece (tab up and right, sockets left and down)
   plugins: P("M5 8.5h3.2a2.3 2.3 0 1 1 4.6 0H16v3.2a2.3 2.3 0 1 1 0 4.6v3.2h-3.2a2.3 2.3 0 1 0-4.6 0H5v-3.4a2.3 2.3 0 1 0 0-4.6z"),
   // P-FAV.1: favorite star (model picker) - filled via CSS when starred
