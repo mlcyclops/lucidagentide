@@ -35,7 +35,11 @@ const listeners: Record<string, L[]> = {};
 const on = (t: string, f: L) => { (listeners[t] ||= []).push(f); };
 const fire = (t: string, target: FakeEl, extra: any = {}) => { for (const f of listeners[t] || []) f({ target, ...extra }); };
 const tipEl = new FakeEl();
-(globalThis as any).document = { addEventListener: on, querySelector: () => tipEl, activeElement: null };
+// #773's aria naming pass (initTooltips) walks [data-tip] nodes and watches mutations: give it an empty tree.
+(globalThis as any).Element = FakeEl;
+(globalThis as any).MutationObserver = class { observe() {} };
+(globalThis as any).requestAnimationFrame = (f: () => void) => setTimeout(f, 0);
+(globalThis as any).document = { addEventListener: on, querySelector: () => tipEl, querySelectorAll: () => [], body: {}, activeElement: null };
 (globalThis as any).window = { addEventListener: on, setTimeout, innerWidth: 1440, innerHeight: 900 };
 // Dynamic import: the fake document/window globals must exist before ui.ts loads.
 const { initTooltips } = await import("./ui.ts");
