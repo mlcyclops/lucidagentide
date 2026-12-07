@@ -416,3 +416,23 @@ describe("host lanes (ADR-0559)", () => {
     expect(spaces.paneList({}).length).toBe(3);
   });
 });
+
+// #809: the sidebar (or rail) and the pane box share ONE vertical rule, never two side by side.
+describe("sidebar divider (#809)", () => {
+  const engine = { v: 1 as const, pid: 1, port: 1, nonce: "n", token: "t", version: "9.9", flavor: "agent", startedAt: "2026-11-11T00:00:00.000Z" };
+  const plain = (s: string) => s.replace(/\u001b\[[0-9;]*m/g, "");
+  for (const width of [80, 120, 200]) {
+    test(`at ${width} columns, deck list and rail, no row draws a double rule`, () => {
+      const ui = { requestRender() { /* headless */ }, terminal: { rows: 24 } };
+      const hub = new HubComponent(ui, engine, { spaces: new Spaces(), prioritiesPath: join(tmpdir(), "hub-809-none.json") });
+      for (const key of ["", "b"]) {
+        if (key) hub.handleInput(key);
+        const rows = hub.render(width).map(plain);
+        expect(rows.filter((r) => /││|│╭|│╰/.test(r))).toEqual([]);
+        expect(rows.every((r) => Bun.stringWidth(r) === width)).toBe(true);
+      }
+      hub.handleInput("?"); // help replaces the pane boxes: the column keeps its own rule
+      expect(hub.render(width).map(plain).slice(1, 6).every((r) => r.includes("│"))).toBe(true);
+    });
+  }
+});
