@@ -20,7 +20,7 @@ const RAW: Record<string, string> = {
     P("M12 4.5v14.5"),
   // P-CHAT.1: a plain right arrow (→) for "Open in editor" (the old `expand` glyph is double LEFT chevrons).
   arrowRight: P("M5 12h13") + P("M13 6l6 6-6 6"),
-  // ROI / cost-savings ($ in a circle) — the "Memory & context" panel is mostly prompt-cache savings + showback.
+  // ROI / cost-savings ($ in a circle), for money only; Memory & context uses brain (#798).
   savings: P("M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17z") + P("M12 6.6v10.8")
     + P("M14.6 9.2a2.5 2.5 0 0 0-2.6-1.6c-1.4 0-2.5.8-2.5 2s1 1.7 2.5 2 2.6.9 2.6 2.1-1.2 2.1-2.6 2.1a2.6 2.6 0 0 1-2.6-1.7"),
   // runs / lineage (branch)
@@ -157,6 +157,11 @@ const RAW: Record<string, string> = {
     + "<rect x='9' y='9' width='6' height='6' rx='1.6' fill='currentColor' stroke='none'/>",
   // P-MARKET.1: plugin marketplace — a package cube (lid fold + seam)
   market: P("M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z")
+    + P("M3.3 7 12 12l8.7-5") + P("M12 12v9.4") + P("M16.5 9.4 7.5 4.2"),
+  // #798: padlock (read-only KG pack badge; was missing, so it fell back to the info glyph)
+  lock: P("M6.5 11h11v8.5h-11z") + P("M8.8 11V8.2a3.2 3.2 0 0 1 6.4 0V11"),
+  // #798: Role KG Packs - the same package cube (was missing, so icon("package") fell back to the info glyph)
+  package: P("M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z")
     + P("M3.3 7 12 12l8.7-5") + P("M12 12v9.4") + P("M16.5 9.4 7.5 4.2"),
   // P-PLUGINS.1 (ADR-0461): the Plugins drawer - a jigsaw piece (tab up and right, sockets left and down)
   plugins: P("M5 8.5h3.2a2.3 2.3 0 1 1 4.6 0H16v3.2a2.3 2.3 0 1 1 0 4.6v3.2h-3.2a2.3 2.3 0 1 0-4.6 0H5v-3.4a2.3 2.3 0 1 0 0-4.6z"),
