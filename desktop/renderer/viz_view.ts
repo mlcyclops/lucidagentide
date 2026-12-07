@@ -118,7 +118,7 @@ import {
   applySeed, autosizeLaneInput, bindQueueMenu, clearLaneOutput, copyOut, foldLaneStream, foldPending, laneOutHtml, newLaneLog, nextId, onLaneJumpClick,
   onLaneScroll, onQueueClick, paintAttachStrip, paintLaneOutput, paintQueueStrip, readLaneImages, steerStaged, toggleLaneChip, type LaneLog, type LaneQueueHost,
 } from "./lane_view.ts";
-import { laneStages, stagedChip } from "./lane_view_model.ts";
+import { stagedChip, vizLaneBusy } from "./lane_view_model.ts";
 import { clampPanelSize, dragPanelSize, loadPanelSize, savePanelSize, stepPanelSize, type PanelEdge, type PanelSize } from "./viz_panel_size.ts";
 import { mayStepDown, pollDelay, supportedTier, type GovernorStats, type PerfTierWatcher, type TierLens } from "./perf_tier.ts";
 import { vizBus, type VizBusEvent } from "./viz_bus.ts";
@@ -2026,7 +2026,7 @@ function panelLog(n: VizNode): { log: LaneLog; sig: string; empty: string } {
   if (demo) return fixed(`demo:${n.id}`, [], "DEMO: these agents are simulated and have no output.");
   if (n.kind === "hub") return fixed("hub", deps?.mainRecent() ?? [], "No chat in this session yet.");
   const lg = laneLog(n.id);
-  const busy = n.status === "active" || n.status === "waiting";
+  const busy = panelStages(n); // P-VIZ.IDLE1: an idle lane ("awaiting-input") is not working on a turn
   return {
     log: lg, sig: `lane:${n.id}`,
     empty: !lg.seeded ? "Loading this agent's recent output\u2026" : busy ? "Working on a turn. Its output shows here as it arrives\u2026" : "No output yet. Send a prompt below.",
@@ -2086,7 +2086,7 @@ function paintPanel(): void {
       acts = btn("cancel", "Stop the main turn", mainBusy, mainBusy ? "Stops Main's running turn, the same as the Stop button. The chat keeps everything so far." : "Main is not running a turn right now.");
     } else {
       const alive = n.status !== "ended" && n.status !== "killed" && n.goneAt === null;
-      const running = n.status === "active" || n.status === "waiting";
+      const running = panelStages(n); // P-VIZ.IDLE1: the lane's own word, so an idle lane has no turn to stop
       acts = btn("cancel", "Stop turn", running, running ? "Stops this agent's current turn. The agent stays and can take the next prompt." : "This agent is not running a turn.")
         + btn("end", "End agent", alive, alive ? "Stops the agent. Its card stays readable and Respawn brings it back." : "This agent has already ended.")
         + btn("kill", armed ? `Click again to kill ${n.name}` : "Kill", n.goneAt === null, "Removes the agent now, even mid-turn. Asks once more before it acts.", true);
@@ -2133,10 +2133,11 @@ function paintPanelAttach(): void {
   paintAttachStrip(panelEl("[data-viz-panel-attach]"), laneLogs.get(panel.id)?.attached ?? []);
 }
 
-/** The open lane's Send stages instead (lane_view_model.laneStages, the Fleet card's rule): a prompt from this panel
- *  in flight, the node streaming or waiting on an approval, or the lane working by the engine's last word. */
+/** The open lane is running a turn, so its Send stages instead (lane_view_model.vizLaneBusy, the Fleet card's rule): a
+ *  prompt from this panel in flight, the node streaming, or the lane working or waiting on an approval by the engine's
+ *  last word. An idle lane ("awaiting-input") takes the prompt at once. */
 function panelStages(n: VizNode): boolean {
-  return laneStages({ streaming: sending.has(n.id) || n.status === "active" || n.status === "waiting", status: n.laneStatus ?? "" });
+  return vizLaneBusy({ sending: sending.has(n.id), status: n.status, laneStatus: n.laneStatus });
 }
 
 /** Images for the open lane's next prompt (pasted, dropped or picked), within the composer's limits. */
