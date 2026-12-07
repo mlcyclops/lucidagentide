@@ -106,17 +106,18 @@ function measure() {
 /** A7: the idle tiles' painted frame (top border centre, left padding at mid height) read from a real screenshot. */
 async function frameSample(page) {
   const rects = await page.evaluate(() => [...document.querySelectorAll(".agr-list .agr-tile:not(.work):not(.hot):not(.agr-add)")]
-    .map((t) => { const r = t.getBoundingClientRect(); return { text: t.querySelector(".l")?.textContent.trim() ?? "", x: r.left, y: r.top, w: r.width, h: r.height }; })
+    .map((t) => { const r = t.getBoundingClientRect(); return { text: t.querySelector(".l")?.textContent.trim() ?? "", x: Math.round(r.left), y: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height) }; })
     .filter((r) => r.w > 0));
   const out = [];
   for (const r of rects) {
     const png = await page.screenshot({ encoding: "base64", clip: { x: r.x, y: r.y, width: r.w, height: r.h, scale: 1 } });
-    const px = await page.evaluate(async (src, pts) => {
+    const px = await page.evaluate(async (src, pts, cssW) => {
       const img = new Image(); img.src = `data:image/png;base64,${src}`; await img.decode();
       const c = document.createElement("canvas"); c.width = img.width; c.height = img.height;
       const g = c.getContext("2d"); g.drawImage(img, 0, 0);
-      return pts.map(([x, y]) => [...g.getImageData(x, y, 1, 1).data.slice(0, 3)]);
-    }, png, [[Math.floor(r.w / 2), 0], [2, Math.floor(r.h / 2)]]);
+      const k = img.width / cssW; // device pixels per CSS pixel in the capture
+      return pts.map(([x, y]) => [...g.getImageData(Math.floor(x * k), Math.floor(y * k), 1, 1).data.slice(0, 3)]);
+    }, png, [[Math.floor(r.w / 2), 0], [2, Math.floor(r.h / 2)]], r.w);
     out.push({ text: r.text, border: px[0], bg: px[1] });
   }
   return out;
@@ -169,7 +170,9 @@ export async function verify776(page, base = null) {
   check(frame.length >= 1, "A7 no idle Agent tile to sample");
   for (const f of frame) {
     const h = frameHover.find((x) => x.text === f.text);
-    if (h) check(!near(f.border, h.border), `A7 idle tile "${f.text.slice(0, 16)}" frame not dimmed at rest (border ${f.border} = hovered ${h.border})`);
+    const same = (a, c) => a.every((v, i) => Math.abs(v - c[i]) <= 1);
+    if (h) check(!(same(f.border, h.border) && same(f.bg, h.bg)), `A7 idle tile "${f.text.slice(0, 16)}" frame not dimmed at rest (border ${f.border} bg ${f.bg} = hovered ${h.border} / ${h.bg})`);
+    if (base) check(Array.isArray(base.frame), "A7 LUCID_776_BASE has no frame samples; produce it with this script on master");
     const b = base?.frame?.find((x) => x.text === f.text);
     if (b) check(near(f.border, b.border) && near(f.bg, b.bg), `A7 idle tile "${f.text.slice(0, 16)}" frame at rest border ${f.border} bg ${f.bg}, master ${b.border} / ${b.bg}`);
   }
