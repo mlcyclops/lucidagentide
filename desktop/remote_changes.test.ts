@@ -184,5 +184,5 @@ describe("ADR-0799: notes and commit help on a remote agent, hub side", () => {
     const withheld = await rig({}, (text) => ({ block: text.includes("secret.ts"), reason: "planted" }));
     writeFileSync(join(withheld.cwd, "src", "secret.ts"), "x\n");
     expect((await withheld.post("status", { node: NODE, task: TASK })).error).toContain("withheld by the security scan");
-  });
+  }, 30_000); // two real repositories and host_git's checked calls on each
 });

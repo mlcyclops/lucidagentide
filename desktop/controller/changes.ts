@@ -28,8 +28,10 @@
 // the user's own checkout, which a controller must never stage or commit. Nobody can stage on a headless spoke, so
 // every commit action first stages the whole worktree (`git add -A`, what close's snapshot commit takes). Every git
 // call here except an approved commit runs with hooks switched off (`core.hooksPath` at a folder that does not
-// exist): staging writes the index, which can fire `post-index-change`. A repository whose local config could make
-// git run a program (git_broker.refusedConfigKey) is refused before any git touches the worktree.
+// exist): staging writes the index, which can fire `post-index-change`. An approved commit runs only the hooks in
+// `<common git dir>/hooks` (host_git `repoHooks`), the folder the approval named. All of it goes through host_git.ts,
+// so a repository whose config could make git run a program (git_broker.refusedConfigKey) is refused, with the key
+// named, before any git touches the worktree.
 //
 // Worktree setup (ADR-0787) for a remote lane runs here, on the spoke, when its review worktree is made. The
 // spoke's own Settings commands need no approval (saving them there was it). A repository list this machine has
@@ -45,8 +47,7 @@
 
 import { createHash, randomBytes } from "node:crypto";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
-import { refusedConfigKey } from "../git_broker.ts";
+import { join } from "node:path";
 import { GitAi, MESSAGE_MAX, type CommitFailureKind, type FailureView, type Run, type ScanVerdict } from "../git_ai.ts";
 import { readLaneReview } from "../lane_review.ts";
 import type { LaneReviewResult } from "../lane_review_model.ts";
@@ -159,10 +160,12 @@ export class ControllerChanges {
   constructor(deps: ControllerChangesDeps) {
     this.#d = deps;
     this.#ai = new GitAi({
-      // Every git call runs with hooks off, except `rev-parse` (it reads where hooks live, for git_ai's failure
-      // classifier) and a commit a verified decision allowed. A commit found hook-free stays hook-free even if a
-      // hook appears before it runs.
-      git: (cwd, args, ms) => deps.git(cwd, args[0] === "rev-parse" || (args[0] === "commit" && this.#hooksOn.has(cwd)) ? args : ["-c", `core.hooksPath=${NO_HOOKS}`, ...args], ms),
+      // Every git call runs with hooks off, except a commit a verified decision allowed, which runs the repository's
+      // own hooks (host_git `repoHooks`, `<common git dir>/hooks` only). A commit found hook-free stays hook-free even
+      // if a hook appears before it runs.
+      git: (cwd, args, ms) => args[0] === "commit" && this.#hooksOn.has(cwd)
+        ? deps.git(cwd, args, ms, { repoHooks: true })
+        : deps.git(cwd, ["-c", `core.hooksPath=${NO_HOOKS}`, ...args], ms),
       gh: async () => ({ code: -1, out: "", err: "", missing: true }),
       complete: deps.complete,
       scan: deps.scan,
@@ -327,23 +330,18 @@ export class ControllerChanges {
   /** Why the lane's worktree cannot be committed from here, or null once everything in it is staged. */
   async #prepare(cwd: string): Promise<string | null> {
     const top = await this.#d.git(cwd, ["rev-parse", "--show-toplevel"], GIT_MS);
+    if (top.refused) return top.refused; // host_git: a config key that could make git run a program, named
     if (top.code !== 0 || !top.out.trim()) return "This agent's folder is not a git repository.";
-    const cfg = await this.#d.git(top.out.trim(), ["config", "--local", "--no-includes", "--name-only", "--list"], GIT_MS);
-    if (cfg.code !== 0) return "git could not read this repository's settings.";
-    const refused = refusedConfigKey(cfg.out.split(/\r?\n/).map((k) => k.trim()).filter(Boolean));
-    if (refused) return `This repository's settings include "${refused}", which could make git run a program, so it is not committed from here.`;
     const add = await this.#d.git(cwd, ["-c", `core.hooksPath=${NO_HOOKS}`, "add", "-A"], GIT_MS);
     return add.code === 0 ? null : `git could not stage the agent's changes: ${(add.err.trim().split("\n").pop() ?? "").slice(0, 200) || "unknown error"}`;
   }
 
-  /** The hooks a commit here would run (present, and executable where that matters). */
+  /** The hooks an approved commit here would run: present (and executable where that matters) in
+   *  `<common git dir>/hooks`, the only folder it runs hooks from. */
   async #hooks(cwd: string): Promise<CommitHook[]> {
-    const found = await Promise.all(COMMIT_HOOKS.map(async (name): Promise<CommitHook | null> => {
-      const r = await this.#d.git(cwd, ["rev-parse", "--git-path", `hooks/${name}`], GIT_MS);
-      const p = r.out.trim();
-      return r.code === 0 && p && this.#d.hookExists(resolve(cwd, p)) ? name : null;
-    }));
-    return found.filter((h): h is CommitHook => h !== null);
+    const r = await this.#d.git(cwd, ["rev-parse", "--path-format=absolute", "--git-common-dir"], GIT_MS);
+    const common = r.code === 0 ? r.out.trim() : "";
+    return common ? COMMIT_HOOKS.filter((name) => this.#d.hookExists(join(common, "hooks", name))) : [];
   }
 
   #commitState(laneId: string): Record<string, unknown> {
