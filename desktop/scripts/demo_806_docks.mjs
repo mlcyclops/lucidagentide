@@ -7,7 +7,8 @@
 // fix the later one in the DOM always won, their header glyphs were 13px and 15px, and the Timeline ignored Escape.
 // With real mouse and keyboard input this proves, via getBoundingClientRect and document.elementFromPoint:
 //   1. the Fleet minimize glyph and the Timeline close glyph are 16x16, centered in a 26px button, and topmost;
-//   2. the dock opened or clicked last is on top where the two overlap (open Timeline over Fleet, click Fleet);
+//   2. the dock opened or clicked last is on top where the two overlap (open Timeline then Fleet, click Timeline,
+//      click Fleet). Timeline opens first because the open Fleet dock covers the composer's Timeline chip at <=960px;
 //   3. one Escape acts on the top dock only: Fleet focused -> Fleet minimizes, Timeline stays; Escape in the
 //      Timeline search first only blurs, the next Escape closes the Timeline.
 // Needs the Fleet grid (not Orbit) as the Fleet home. Run against an isolated QA engine, never a working session.
@@ -20,27 +21,22 @@ export async function verifyDocks806(page) {
   const shown = (id) => page.evaluate((i) => { const d = document.getElementById(i); return !!d && !d.hidden && d.getBoundingClientRect().width > 0; }, id);
   const out = {};
 
-  if (!(await shown("fleetDock"))) await page.click("#ctFleet");
-  await page.waitForFunction(() => { const d = document.getElementById("fleetDock"); return d && !d.hidden; }, { timeout: 5000 })
-    .catch(() => { throw new Error("Fleet grid did not open (is the Fleet home set to Orbit?)"); });
+  // The Timeline opens at its default geometry for this size: a shape saved at a larger size can cover the Fleet chip.
   if (await shown("timelineDock")) await page.click("#ctTimeline");
+  await page.evaluate(() => localStorage.removeItem("lucid.timelineDock.v1"));
   await page.click("#ctTimeline");
   await page.waitForSelector("#timelineDock", { visible: true, timeout: 5000 });
+  if (!(await shown("fleetDock"))) await page.click("#ctFleet");
+  await page.waitForFunction(() => { const d = document.getElementById("fleetDock"); return d && !d.hidden; }, { timeout: 5000 })
+    .catch(() => { throw new Error("Fleet grid did not open (is the Fleet home set to Orbit or its chip covered?)"); });
   await pause(250);
 
-  // 1. glyph size + hit test
   const glyph = (sel) => page.evaluate((s) => {
     const b = document.querySelector(s); if (!b) return null;
     const g = b.querySelector("svg").getBoundingClientRect(), r = b.getBoundingClientRect();
     const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
     return { w: g.width, h: g.height, bw: r.width, dx: Math.abs((g.left + g.width / 2) - (r.left + r.width / 2)), dy: Math.abs((g.top + g.height / 2) - (r.top + r.height / 2)), hit: !!hit && b.contains(hit) };
   }, sel);
-  const tl = await glyph("#timelineDock [data-tl-close]");
-  assert(tl && tl.w === 16 && tl.h === 16 && tl.bw === 26 && tl.dx < 1 && tl.dy < 1, `Timeline close glyph wrong: ${JSON.stringify(tl)}`);
-  assert(tl.hit, "Timeline close button is covered");
-  out.timelineGlyph = tl;
-
-  // 2. z-order in the overlap: Timeline (opened last) on top, then a click on Fleet's header raises Fleet
   const overlap = () => page.evaluate(() => {
     const a = document.getElementById("fleetDock").getBoundingClientRect(), b = document.getElementById("timelineDock").getBoundingClientRect();
     const l = Math.max(a.left, b.left), r = Math.min(a.right, b.right), t = Math.max(a.top, b.top), btm = Math.min(a.bottom, b.bottom);
@@ -48,24 +44,34 @@ export async function verifyDocks806(page) {
     const hit = document.elementFromPoint((l + r) / 2, (t + btm) / 2);
     return hit?.closest("#fleetDock") ? "fleet" : hit?.closest("#timelineDock") ? "timeline" : `other:${hit?.className}`;
   });
-  const first = await overlap();
-  if (first) {
-    assert(first === "timeline", `Timeline opened last but ${first} is on top`);
-    // Any visible, non-interactive point of Fleet (scan its box) takes a real mouse click.
-    const spot = await page.evaluate(() => {
-      const r = document.getElementById("fleetDock").getBoundingClientRect();
+  // A real mouse click on any visible, non-interactive point of a dock (scan its box), or fail.
+  const clickDock = async (id) => {
+    const spot = await page.evaluate((i) => {
+      const r = document.getElementById(i).getBoundingClientRect();
       for (let y = r.top + 6; y < r.bottom - 6; y += 12) for (let x = r.left + 6; x < r.right - 6; x += 12) {
         const hit = document.elementFromPoint(x, y);
-        if (hit?.closest("#fleetDock") && !hit.closest("button, a, input, select, textarea, [data-dock-rz], [data-dock-drag] button")) return { x, y };
+        if (hit?.closest(`#${i}`) && !hit.closest("button, a, input, select, textarea, [data-dock-rz], [data-tl-id]")) return { x, y };
       }
       return null;
-    });
-    assert(spot, "Fleet is fully covered, no visible part to click with the mouse");
+    }, id);
+    assert(spot, `${id} is fully covered, no visible part to click with the mouse`);
     await page.mouse.click(spot.x, spot.y);
     await pause(100);
-    assert((await overlap()) === "fleet", "clicking Fleet did not bring it to the front");
-    out.zOrder = "timeline then fleet";
-  } else out.zOrder = "docks do not overlap at this size";
+  };
+
+  // 1+2. z-order in the overlap: Fleet (opened last) on top; a click raises Timeline, another raises Fleet.
+  // Each glyph is measured while its dock is on top.
+  const first = await overlap();
+  if (first) assert(first === "fleet", `Fleet opened last but ${first} is on top`);
+  await clickDock("timelineDock");
+  if (first) assert((await overlap()) === "timeline", "clicking Timeline did not bring it to the front");
+  const tl = await glyph("#timelineDock [data-tl-close]");
+  assert(tl && tl.w === 16 && tl.h === 16 && tl.bw === 26 && tl.dx < 1 && tl.dy < 1, `Timeline close glyph wrong: ${JSON.stringify(tl)}`);
+  assert(tl.hit, "Timeline close button is covered");
+  out.timelineGlyph = tl;
+  await clickDock("fleetDock");
+  if (first) assert((await overlap()) === "fleet", "clicking Fleet did not bring it to the front");
+  out.zOrder = first ? "fleet, then timeline, then fleet" : "docks do not overlap at this size";
 
   const fl = await glyph("#fleetDock [data-dock-min]");
   assert(fl && fl.w === 16 && fl.h === 16 && fl.bw === 26 && fl.dx < 1 && fl.dy < 1, `Fleet minimize glyph wrong: ${JSON.stringify(fl)}`);
