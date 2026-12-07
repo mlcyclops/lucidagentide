@@ -6269,7 +6269,7 @@ function secAsksage(a: typeof state.asksage, datasets: string[] | null): string 
   // Providers list. Rendered from the auth `gateway` group once it loads.
   const keyRow = state.auth?.gateway?.[0] ? provCard(state.auth.gateway[0]) : "";
   const body = `${keyRow}
-    <div class="prov-row"><input id="asksageBase" class="prov-key" placeholder="https://api.civ.asksage.ai/server" value="${esc(a?.base ?? "")}" />
+    <div class="prov-row"><input id="asksageBase" class="prov-key" aria-label="AskSage base URL" placeholder="https://api.civ.asksage.ai/server" value="${esc(a?.base ?? "")}" />
       <button class="btn-mini ok" id="asksageSaveBase">${icon("check", 12)} Save URL</button></div>
     <label class="set-toggle" data-tip="${esc(LOCKDOWN_LABEL)}|Turns, voice and agent web access may only reach AskSage (CUI-authorized) or a local DGX enclave service (a Local Provider marked as a DGX enclave host). Cloud voice is refused. Public downloads that carry no user content (model weights, packages) are not blocked: the supply-chain pipeline governs them."><input type="checkbox" id="asksageOnly" ${checked} ${locked ? "disabled" : ""}/>
       <span><b>${esc(LOCKDOWN_LABEL)}</b> - ${esc(LOCKDOWN_DETAIL)}. Direct providers are hidden in the model picker.</span></label>
@@ -6316,7 +6316,7 @@ function secOthers(auth: import("./bridge.ts").AuthStatus | null): string {
   }
   return setCard("others", "More providers", "acknowledge to reveal",
     `<div class="set-note danger">${icon("shield", 12)} <b>Third-party models (non-U.S. / custom)</b> - OpenRouter, DeepSeek, Kimi/Moonshot, Groq. These route to third-party or non-U.S. servers (or aggregate many origins) with <b>no U.S. data-sovereignty guarantee</b>; review each provider's terms before use.</div>
-     <div class="china-unlock"><input id="thirdPartyAckInput" placeholder="Type ACKNOWLEDGE to reveal" autocomplete="off" spellcheck="false" /><button class="btn-mini" id="thirdPartyAckBtn" disabled>Reveal</button></div>`, true);
+     <div class="china-unlock"><input id="thirdPartyAckInput" aria-label="Type ACKNOWLEDGE to reveal" placeholder="Type ACKNOWLEDGE to reveal" autocomplete="off" spellcheck="false" /><button class="btn-mini" id="thirdPartyAckBtn" disabled>Reveal</button></div>`, true);
 }
 // P-VOICE.1 (ADR-0115): the Voice card — ElevenLabs key (with get-key link + cost estimate), the STT
 // engine (offline Whisper = air-gap/DoD default, or ElevenLabs Scribe cloud), the TTS engine, and the
