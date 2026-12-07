@@ -186,7 +186,7 @@ export async function verifyGitAi(page, base) {
       await page.screenshot({ path: `${OUT}/${label}-3-hook-failed.png` });
       // 4. Fix with AI: one constrained prompt on the agent
       await press(label, ".gitai [data-gitai-fix]");
-      const note = await until(async () => { const t = await panelText("[data-gitai-note]"); return /^Sent to |already sent/.test(t) ? t : null; }, `${label}: Fix with AI did not report a send`, 20_000);
+      const note = await until(async () => { const t = await panelText("[data-gitai-note]"); return /^Sent to /.test(t) || /already sent/.test(t) ? t : null; }, `${label}: Fix with AI did not report a send`, 20_000);
       if (label === "narrow") assert(/already sent/.test(note), `${label}: the same repair was staged twice (${note})`);
       await pause(1500);
       const prompts = await repairPrompts(api, laneId);

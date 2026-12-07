@@ -7,7 +7,7 @@
 // repository whose config could run a program, which is refused).
 
 import { afterAll, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { composeReviewPrompt, mainCheckout, parseReviewNotes, readLaneReview, REVIEW_MAX_NOTES, sendReviewNotes, type ReviewSendDeps } from "./lane_review.ts";
@@ -204,6 +204,26 @@ describe("readLaneReview against real repositories", () => {
     git(dir, "config", "filter.evil.clean", "calc.exe");
     const r = await readLaneReview(dir);
     expect(r).toEqual({ ok: false, reason: expect.stringContaining("filter.evil.clean") });
+  });
+
+  // Windows creates symlinks only with Developer Mode or elevation; where it cannot, there is nothing to test.
+  const canSymlink = ((): boolean => {
+    const probe = mkdtempSync(join(tmpdir(), "lucid-review-ln-"));
+    tmp.push(probe);
+    try { writeFileSync(join(probe, "t"), "x"); symlinkSync(join(probe, "t"), join(probe, "l"), "file"); return true; } catch { return false; }
+  })();
+  test.skipIf(!canSymlink)("an untracked symlink to a file outside the worktree is listed but its text never shown", async () => {
+    const dir = repo();
+    const outside = join(dir, "..", "secret.txt");
+    writeFileSync(outside, "TOP SECRET OUTSIDE\n");
+    symlinkSync(outside, join(dir, "leak.txt"), "file");
+    const r = await readLaneReview(dir);
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    const leak = r.review.files.find((f) => f.path === "leak.txt");
+    expect(leak?.hunks).toEqual([]);
+    expect(leak?.note).toContain("Symbolic link");
+    expect(JSON.stringify(r.review)).not.toContain("TOP SECRET");
   });
 
   test("a folder outside any repository says so", async () => {

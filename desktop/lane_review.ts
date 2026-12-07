@@ -19,7 +19,8 @@
 // it runs as a single turn when the lane is free and the client's stage id makes a retried send stage once. Each
 // quoted range is fenced as untrusted data (invariant 5): the lines were written by the agent.
 
-import { lstatSync, readFileSync, realpathSync } from "node:fs";
+import { closeSync, constants, fstatSync, openSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { gitExe } from "../harness/runs/sandbox_exec.ts";
 import { fenceUntrusted, neutralizeDelimiters } from "../harness/prompt/untrusted.ts";
@@ -89,19 +90,32 @@ function untrackedFile(top: string, realTop: string, rel: string): ReviewFile {
   const shown = (note: string): ReviewFile => ({ path: rel, status: "untracked", hunks: [], note });
   const full = pathWithin(top, rel);
   if (!full) return shown("Outside the worktree, not shown.");
+  // One descriptor for every check and the read, so a file swapped between a check and the read (a symlink to a file
+  // outside the worktree, say) is never what gets shown, or quoted into a note the agent receives.
+  let fd: number | undefined;
   try {
-    const st = lstatSync(full);
-    if (st.isSymbolicLink()) return shown("Symbolic link, not shown.");
+    fd = openSync(full, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+    const st = fstatSync(fd);
     if (!st.isFile()) return shown("Not a regular file, not shown.");
     if (st.size > UNTRACKED_MAX_BYTES) return shown(`Too large to show (${Math.round(st.size / 1024)} KB).`);
-    if (!pathWithin(realTop, realpathSync.native(full))) return shown("Outside the worktree, not shown.");
-    const bytes = readFileSync(full);
+    // Windows has no O_NOFOLLOW: the opened file must be the very file the worktree path resolves to, inside it.
+    // A path that resolves anywhere but itself went through a link; the opened file must also be that same file.
+    const real = realpathSync.native(full);
+    const key = (p: string): string => (process.platform === "win32" ? resolve(p).toLowerCase() : resolve(p));
+    if (key(real) !== key(join(realTop, rel))) return shown("Symbolic link, not shown.");
+    if (!pathWithin(realTop, real)) return shown("Outside the worktree, not shown.");
+    const at = statSync(real);
+    if (at.ino !== st.ino || at.dev !== st.dev) return shown("Symbolic link, not shown.");
+    const bytes = readFileSync(fd);
     if (bytes.subarray(0, 8000).includes(0)) return shown("Binary file, not shown.");
     let text: string;
     try { text = new TextDecoder("utf-8", { fatal: true }).decode(bytes); } catch { return shown("Not UTF-8 text, not shown."); }
     return addedFileDiff(rel, text);
   } catch (e) {
+    if ((e as NodeJS.ErrnoException)?.code === "ELOOP") return shown("Symbolic link, not shown."); // O_NOFOLLOW refused it
     return shown(`Could not be read (${e instanceof Error ? e.message.split("\n")[0] : String(e)}).`);
+  } finally {
+    if (fd !== undefined) closeSync(fd);
   }
 }
 
