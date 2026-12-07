@@ -1066,8 +1066,8 @@ button{font-family:inherit}
 .titlebar .tb-chip.tb-folded{display:none}
 .titlebar.tb-fold-zoom .zoom-wrap{display:none}
 .titlebar.tb-fold-zoom{gap:8px}
-/* #786: the repo name keeps its width; branch/hash and remote shrink away first (1000x weight), name ellipsizes last. */
-.titlebar .repo-chip .rc-name{flex:0 1 auto;min-width:0}
+/* #786: the repo name never shrinks (max-width:100% still ellipsizes a name longer than the chip); branch/hash and remote take all the shrink. */
+.titlebar .repo-chip .rc-name{flex:0 0 auto;min-width:0;max-width:100%}
 .titlebar .repo-chip .rc-branch,.titlebar .repo-chip .rc-slug{flex:0 1000 auto;min-width:0}
 /* Persona + Skills pills in the titlebar (moved out of the composer so they never squish). Match the model-badge family. */
 .titlebar .tb-chip{-webkit-app-region:no-drag;display:inline-flex;align-items:center;gap:5px;flex:none;white-space:nowrap;
