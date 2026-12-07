@@ -1989,24 +1989,30 @@ export class HubComponent implements Component {
     const hint = this.#reader ? " j/k scroll · ctrl+u/d page · esc closes the page" : this.#help ? " any key closes help" : this.#palette ? " palette: type to filter · ⇅ or ⌃n/⌃p move · ⏎ act · esc closes" : composing || ` ${this.#prompt ? DECK_HINTS.prompting : this.#railFocus && railOn ? DECK_HINTS.rail : deckHint} · ⌃k palette · ? help`;
     const room = Math.max(0, width - Bun.stringWidth(rightPlain) - 2);
     const leftPlain = composing || this.#status ? truncateToWidth(composing || ` ${this.#status}`, room) : fitHint(hint, room);
-    const pad = Math.max(2, width - Bun.stringWidth(leftPlain) - Bun.stringWidth(rightPlain));
+    const pad = Math.max(0, width - Bun.stringWidth(leftPlain) - Bun.stringWidth(rightPlain));
     const statusBar = (this.#status ? AMBER(leftPlain) : TXT_3(leftPlain)) + " ".repeat(pad) + TXT_3(rightPlain);
     return [this.#topBar(width), ...body, strip.line, statusBar];
   }
 }
 
-/** #811: fit a ` a · b · c` hint into `max` cells. The last item (`? help`) always stays last: items
- *  before it drop from the end until it fits; then the last item alone (with its leading space);
- *  char-truncates only when that is too wide. A single-item hint just char-truncates. */
+/** #811: fit a ` a · b · c` hint into `max` cells. The last item (`? help`) always stays last and the
+ *  first item (in Herd often a notice or error) always stays first, char-truncated when it alone
+ *  is too wide. Middle items that do not fit are skipped, so a long one does not hide later ones.
+ *  When the first item would shrink below 10 cells, the last item alone is shown; a single-item hint
+ *  just char-truncates. */
 export function fitHint(hint: string, max: number): string {
   const items = hint.split(" · ");
   if (items.length === 1) return truncateToWidth(hint, max);
-  const last = items.at(-1)!;
-  for (let n = items.length - 1; n > 0; n--) {
-    const s = [...items.slice(0, n), last].join(" · ");
-    if (Bun.stringWidth(s) <= max) return s;
+  const first = items[0]!;
+  const tail = ` · ${items.at(-1)!}`;
+  const avail = max - Bun.stringWidth(tail);
+  if (Bun.stringWidth(first) > avail) return avail >= 10 ? truncateToWidth(first, avail) + tail : truncateToWidth(` ${items.at(-1)!}`, max);
+  let out = first;
+  for (const item of items.slice(1, -1)) {
+    const next = `${out} · ${item}`;
+    if (Bun.stringWidth(next) <= avail) out = next;
   }
-  return truncateToWidth(` ${last}`, max);
+  return out + tail;
 }
 
 // ---- entry -------------------------------------------------------------------------------------
