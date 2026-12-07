@@ -5,7 +5,7 @@
 // (below the title bar, left of the right rail, above the composer), never over them.
 
 import { describe, expect, it } from "bun:test";
-import { DOCK_LIMITS, defaultFloat, type Rect } from "./dock";
+import { DOCK_LIMITS, defaultFloat, placeFloat, type Rect } from "./dock";
 
 const inside = (r: Rect, f: Rect): boolean => r.x >= f.x && r.y >= f.y && r.x + r.w <= f.x + f.w && r.y + r.h <= f.y + f.h;
 
@@ -31,5 +31,28 @@ describe("defaultFloat", () => {
     expect(r.w).toBe(DOCK_LIMITS.floatMinW);
     expect(r.h).toBe(DOCK_LIMITS.floatMinH);
     expect(inside(r, { x: 0, y: 0, ...vp })).toBe(true);
+  });
+});
+
+// #781 rework: the float must hold header + welcome + one whole suggestion row (minH, measured live).
+describe("placeFloat", () => {
+  const free1440 = { x: 0, y: 43, w: 1440 - 300, h: 900 - 43 - 160 };
+
+  it("keeps the roomy placement identical to defaultFloat", () => {
+    expect(placeFloat(free1440, 900 - 150, { w: 1440, h: 900 }, 380)).toEqual(defaultFloat(free1440, { w: 1440, h: 900 }));
+  });
+
+  it("grows down to just above the composer controls when the free area is too short", () => {
+    const free = { x: 0, y: 43, w: 834, h: 440 - 43 };
+    const r = placeFloat(free, 451, { w: 940, h: 600 }, 380);
+    expect(r).not.toBeNull();
+    expect(r!.h).toBeGreaterThanOrEqual(380);
+    expect(r!.y).toBeGreaterThanOrEqual(43);
+    expect(r!.y + r!.h).toBeLessThanOrEqual(451);
+    expect(r!.x + r!.w).toBeLessThanOrEqual(834);
+  });
+
+  it("returns null (dock right) when even the extension cannot hold a suggestion row", () => {
+    expect(placeFloat({ x: 0, y: 43, w: 834, h: 397 }, 451, { w: 940, h: 600 }, 420)).toBeNull();
   });
 });
