@@ -120,7 +120,9 @@ export function toggleIssuesPanel(deps: IssuesPanelDeps): void {
   const open = document.querySelector(".iss-modal")?.closest(".goal-scrim");
   if (open) { open.remove(); return; }
   const f = readIssueFilters(localStorage.getItem(FILTERS_KEY));
-  const ov = el(`<div class="goal-scrim"><div class="goal-modal iss-modal" role="dialog" aria-modal="true" aria-label="Issues">
+  // `iss-scrim` lifts the panel above the toast layer: a toast at the top right used to sit on its Close button.
+  // While it is open, its own messages show in `#issMsg` instead of as toasts.
+  const ov = el(`<div class="goal-scrim iss-scrim"><div class="goal-modal iss-modal" role="dialog" aria-modal="true" aria-label="Issues">
     <div class="goal-modal-h"><span class="goal-h-title">${icon("issues", 15)} Issues</span><button type="button" class="btn-mini" id="issClose">Close</button></div>
     <div class="goal-modal-sub">Start a lane on a ticket: it gets its own worktree and branch, and the ticket becomes its first task.</div>
     <div class="iss-bar">
@@ -134,6 +136,7 @@ export function toggleIssuesPanel(deps: IssuesPanelDeps): void {
       <button type="button" class="btn-mini iss-refresh" id="issRefresh">${icon("refresh", 12)}<span>Refresh</span></button>
     </div>
     <div class="iss-scope"><span class="iss-scope-t" id="issScope"></span><button type="button" class="btn-mini" id="issForget" hidden>Forget Linear key</button></div>
+    <p class="iss-msg" id="issMsg" role="status" hidden></p>
     <div class="iss-list" id="issList" aria-live="polite"></div>
   </div></div>`);
   document.body.appendChild(ov);
@@ -145,6 +148,9 @@ export function toggleIssuesPanel(deps: IssuesPanelDeps): void {
   const stateSel = q<HTMLSelectElement>("#issState");
   const teamSel = q<HTMLSelectElement>("#issTeam");
   const forget = q<HTMLButtonElement>("#issForget");
+  const msg = q<HTMLElement>("#issMsg");
+  /** The panel's own message line (an empty text hides it). */
+  const say = (text: string, tone: "ok" | "warn" = "warn"): void => { msg.textContent = text; msg.className = `iss-msg ${tone}`; msg.hidden = !text; };
   let reply: IssueListReply | null = null;
   let generation = 0;
   let starting = false;
@@ -184,6 +190,7 @@ export function toggleIssuesPanel(deps: IssuesPanelDeps): void {
     const row = reply?.items.find((it) => it.mapKey === mapKey);
     if (!row || starting) return;
     starting = true;
+    say("");
     btn.disabled = true;
     btn.lastElementChild!.textContent = "Starting...";
     const plan = await call<IssueStartPlan>("/api/issues/prepare", { source: row.source, kind: row.kind, id: row.id });
@@ -191,7 +198,7 @@ export function toggleIssuesPanel(deps: IssuesPanelDeps): void {
     if (!plan.ok) {
       btn.disabled = false;
       btn.lastElementChild!.textContent = "Start lane";
-      deps.toast({ tone: "warn", title: `${row.key} was not started`, desc: plan.error, timeout: 9000 });
+      say(`${row.key} was not started: ${plan.error}`);
       return;
     }
     const p = plan.data;
@@ -212,8 +219,8 @@ export function toggleIssuesPanel(deps: IssuesPanelDeps): void {
     const r = await call<{ viewer: string }>("/api/issues/linear/key", { key });
     input.value = "";
     if (save) save.disabled = false;
-    if (!r.ok) { deps.toast({ tone: "warn", title: "The Linear key was not saved", desc: r.error, timeout: 9000 }); return; }
-    deps.toast({ tone: "ok", title: "Linear connected", desc: `Signed in as ${r.data.viewer}. The key is in the OS-encrypted vault.`, timeout: 5000 });
+    if (!r.ok) { say(`The Linear key was not saved: ${r.error}`); return; }
+    say(`Linear connected as ${r.data.viewer}. The key is in the OS-encrypted vault.`, "ok");
     await load();
   };
 
@@ -225,7 +232,7 @@ export function toggleIssuesPanel(deps: IssuesPanelDeps): void {
     if (t.closest("#issLinearSave")) { void saveKey(); return; }
     if (t.closest("#issForget")) {
       void call<{ forgotten: boolean }>("/api/issues/linear/forget", {}).then((r) => {
-        if (!r.ok) deps.toast({ tone: "warn", title: "The Linear key was not removed", desc: r.error, timeout: 9000 });
+        say(r.ok ? "" : `The Linear key was not removed: ${r.error}`);
         void load();
       });
       return;

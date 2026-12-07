@@ -1700,6 +1700,7 @@ demo-P-HOLDER.1: ## P-HOLDER.1 (ADR-0533, ADR-0534): a lane's agent runs under l
 	cd desktop && $(BUN) run build-holder
 	$(BUN) run desktop/scripts/demo_p_holder_1.ts
 	$(BUN) test $(TEST_IGNORES) desktop/lane_holder.test.ts desktop/controller/lane_lifecycle.test.ts desktop/fleet_lanes.test.ts harness/adr_numbering.test.ts
+
 .PHONY: demo-P-ENDPOINT.1
 demo-P-ENDPOINT.1: ## P-ENDPOINT.1 (ADR-0789): a held lane's calls back (interject drain, check-in, commit gate, agent-route tools) follow its engine to a new port. Engine A on 7839 spawns a held lane, is killed, engine B boots with PORT=0 and takes the lane back; the same agent process calls back and reaches B through the endpoint file B wrote, with B's channel proof. Real engines, the real holder, the house fake agent. Needs `bun run build-holder` (Rust)
 	cd desktop && $(BUN) run build-holder
@@ -2282,16 +2283,19 @@ demo-P-USAGE.1: ## P-USAGE.1 (ADR-0790): the status bar shows each provider's ra
 	$(BUN) test $(TEST_IGNORES) desktop/usage_meter.test.ts harness/omp/usage_capture_extension.test.ts desktop/ratelimit_probe.test.ts desktop/lane_channel.test.ts tools/ux_pr_gate.test.ts harness/adr_numbering.test.ts
 	node --check desktop/scripts/demo_p_usage_1.mjs
 	@if { [ -n "$$LUCID_DEMO_CDP_URL" ] || [ -n "$$LUCID_DEMO_BROWSER_URL" ]; } && [ -n "$$LUCID_DEMO_URL" ]; then node desktop/scripts/demo_p_usage_1.mjs; else echo "demo-P-USAGE.1: set LUCID_DEMO_BROWSER_URL (or LUCID_DEMO_CDP_URL) and LUCID_DEMO_URL to run the real-UI proof"; fi
+
 .PHONY: demo-P-GITAI.1
 demo-P-GITAI.1: ## P-GITAI.1 (ADR-0783): an agent card's commit panel. Draft with AI fills the message from the staged diff and never commits; a failing pre-commit hook blocks the commit and Fix with AI stages exactly one constrained, fenced repair prompt on the agent; failing PR checks and review comments go to the agent through gh, whose missing or signed-out state is shown instead. Real-UI proof in a temp repo with a failing hook (QA engine: bun desktop/scripts/fleet_demo/start_qa_fleet.mjs 7833): LUCID_DEMO_BROWSER_URL=http://127.0.0.1:9343 LUCID_DEMO_URL=http://127.0.0.1:7833/ node desktop/scripts/demo_p_gitai_1.mjs
 	$(BUN) test $(TEST_IGNORES) desktop/git_ai.test.ts harness/mcp/testing/fake_acp_script.test.ts tools/ux_pr_gate.test.ts
 	node --check desktop/scripts/demo_p_gitai_1.mjs
 	@if { [ -n "$$LUCID_DEMO_CDP_URL" ] || [ -n "$$LUCID_DEMO_BROWSER_URL" ]; } && [ -n "$$LUCID_DEMO_URL" ]; then node desktop/scripts/demo_p_gitai_1.mjs; else echo "demo-P-GITAI.1: set LUCID_DEMO_BROWSER_URL (or LUCID_DEMO_CDP_URL) and LUCID_DEMO_URL to run the real-UI proof"; fi
+
 .PHONY: demo-P-ISSUE.1
 demo-P-ISSUE.1: ## P-ISSUE.1 (ADR-0784): the Issues panel lists the workspace repo's GitHub issues and pull requests (gh) and Linear issues (personal API key in the OS vault), filtered by assigned to me, state, team and has lane; Start lane spawns a worktree lane on the issue's branch whose first prompt fences the scanned ticket as untrusted. Real-UI proof (boots its own isolated QA engine on 7834 with a stubbed gh on PATH, and a fresh browser on CDP 9344): LUCID_DEMO_UI=1
 	$(BUN) test $(TEST_IGNORES) desktop/issue_tracker.test.ts desktop/issue_routes.test.ts desktop/lane_worktree.test.ts tools/ux_pr_gate.test.ts harness/adr_numbering.test.ts
 	node --check desktop/scripts/demo_p_issue_1.mjs
 	@if [ "$$LUCID_DEMO_UI" = "1" ]; then $(BUN) desktop/scripts/demo_p_issue_1.mjs; else echo "demo-P-ISSUE.1: set LUCID_DEMO_UI=1 to boot the isolated QA engine (7834) and browser (9344) and run the real-UI proof"; fi
+
 .PHONY: demo-P-PWAPUSH.1
 demo-P-PWAPUSH.1: ## P-PWAPUSH.1 (ADR-0793): "ping my phone when an agent needs me". LUCID Remote's Notify me hands a Web Push subscription to the desktop over the sealed collab channel; the engine keeps a VAPID key and the paired phones in the OS vault and sends Web Push (RFC 8030, VAPID RFC 8292, aes128gcm RFC 8291, WebCrypto only) straight to known push services when a lane needs the user, payload { kind, lane } only, behind the Notifications switches and a new Phone push switch; 404/410, Turn off and Remove prune. Real-UI proof (QA engine: bun desktop/scripts/fleet_demo/start_qa_fleet.mjs 7843): LUCID_DEMO_BROWSER_URL=http://127.0.0.1:9353 LUCID_DEMO_URL=http://127.0.0.1:7843/ node desktop/scripts/demo_p_pwapush_1_ui.mjs
 	$(BUN) test $(TEST_IGNORES) desktop/web_push.test.ts desktop/phone_push.test.ts desktop/collab/push_frames.test.ts desktop/attention.test.ts desktop/attention_center.test.ts desktop/attention_notifier.test.ts desktop/collab/host.test.ts desktop/collab/guest.test.ts desktop/collab/fleet_remote.test.ts desktop/collab/manager.test.ts desktop/renderer/settings_nav.test.ts harness/adr_numbering.test.ts

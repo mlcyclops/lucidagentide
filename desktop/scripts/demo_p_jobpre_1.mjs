@@ -5,7 +5,7 @@
 //
 // P-JOBPRE.1 (ADR-0788): real-UI proof of the scheduled job precheck, driven with real mouse and keyboard input
 // against an isolated QA engine:
-//   1. the Jobs sheet (opened from the rail's jobs tile) shows the Precheck field, its time limit and the Grace
+//   1. the Jobs sheet (opened from the command palette: Ctrl+K, "Scheduled jobs") shows the Precheck field, its time limit and the Grace
 //      field in the New job form; each is topmost at its center;
 //   2. a job saved through that form with the precheck `echo no new commits&& exit 1`, a cron at the next minutes
 //      and Arm now is held by the engine with the precheck, its time limit and the grace window;
@@ -67,23 +67,34 @@ export async function verifyJobPrecheck(page) {
     await page.keyboard.down("Control"); await page.keyboard.press("KeyA"); await page.keyboard.up("Control");
     await page.keyboard.type(text);
   };
+  // The way a default user reaches the sheet: the command palette (Ctrl+K, or the rail's #railCmd glyph), "Scheduled
+  // jobs". The rail's jobs tile only exists for a role whose tile set includes it, so it is not relied on.
   const openSheet = async () => {
-    await until(() => page.$('[data-tile="jobs"]'), "the rail's jobs tile never appeared", 15_000);
-    await clickReal('[data-tile="jobs"]', "jobs tile");
+    await dismissToasts();
+    await page.keyboard.down("Control"); await page.keyboard.press("KeyK"); await page.keyboard.up("Control");
+    await until(() => page.$(".palette.show input[name=\"command-search\"]"), "Ctrl+K did not open the command palette", 5000);
+    await pause(100);
+    await page.keyboard.type("Scheduled jobs");
+    const item = await until(() => page.evaluate(() => {
+      const it = [...document.querySelectorAll(".palette.show .pal-item")].find((n) => n.querySelector(".t")?.textContent?.trim() === "Scheduled jobs");
+      if (!it) return null;
+      it.setAttribute("data-demo-jobs-item", "");
+      return true;
+    }), "the palette has no Scheduled jobs command", 5000);
+    assert(item, "no Scheduled jobs command");
+    await clickReal(".palette.show [data-demo-jobs-item]", "Scheduled jobs command");
     await until(() => page.$("#jobsModal .jobs-card"), "the Jobs sheet did not open", 8000);
   };
 
   const made = { jobs: [], lanes: [] };
   const results = {};
   try {
-    // A lane to target (the precheck fails, so it is never prompted) and a placeholder job so the rail shows its tile.
+    // A lane to target (the precheck fails, so it is never prompted).
     const spawned = await api("/api/fleet/spawn", { cwd: fleet.workspace, name: "jobpre-lane" });
     const lane = spawned?.lane ?? spawned;
     assert(lane?.id, `could not spawn the QA lane: ${JSON.stringify(spawned)}`);
     made.lanes.push(lane.id);
-    const placeholder = await api("/api/jobs", { name: "jobpre placeholder", prompt: "unused", target: { laneId: lane.id, name: lane.name, cwd: lane.cwd }, cron: "0 3 1 1 *" });
-    made.jobs.push(placeholder.id);
-    await page.reload({ waitUntil: "domcontentloaded" });
+    await until(async () => ((await api("/api/jobs/targets"))?.targets ?? []).some((t) => t.laneId === lane.id), "the new lane is not offered as a job target", 15_000);
     await openSheet();
 
     // 1-2. The editor's new fields, filled with real input.

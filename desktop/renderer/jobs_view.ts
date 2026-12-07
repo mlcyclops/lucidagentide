@@ -178,9 +178,11 @@ export function jobsSheetHtml(data: JobsData, targets: JobTargetView[], now: num
       </div>
       <div class="job-f"><span>Options</span><div class="job-opts">
         <label><input type="checkbox" name="autoApprove" /> Full auto-mode for the run (the gate still scans every call; without it, an ask parks the run until you answer)</label>
-        <label>Cap <input class="prov-key job-num" name="maxMinutes" type="number" min="1" max="720" value="60" /> min</label>
-        <label>If missed <select class="prov-key" name="missed"><option value="run-once">run once if within</option><option value="skip">skip</option></select></label>
-        <label>Grace <input class="prov-key job-num" name="graceMinutes" type="number" min="0" max="1440" value="120" /> min</label>
+        <div class="job-inline">
+          <label>Cap <input class="prov-key job-num" name="maxMinutes" type="number" min="1" max="720" value="60" /> min</label>
+          <label>If missed <select class="prov-key" name="missed"><option value="run-once">run once if within</option><option value="skip">skip</option></select></label>
+          <label>Grace <input class="prov-key job-num" name="graceMinutes" type="number" min="0" max="1440" value="120" /> min</label>
+        </div>
         <label><input type="checkbox" name="armed" /> Arm now</label>
       </div></div>
       <div class="job-f"><span>Precheck</span><div class="job-opts">

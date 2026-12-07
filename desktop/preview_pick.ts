@@ -365,6 +365,18 @@ export function mapFrameRect(r: PickRect, f: FrameBox): WinRect {
   return { x: f.left + (f.clientLeft + r.x) * s, y: f.top + (f.clientTop + r.y) * s, width: r.w * s, height: r.h * s };
 }
 
+/** The overlay layer's geometry: getBoundingClientRect's left/top/width and its offsetWidth. */
+export interface LayerBox { left: number; top: number; width: number; offsetWidth: number }
+
+/** PURE: a window rect (what getBoundingClientRect reports) in the overlay layer's own CSS px, the units its
+ *  children's style.left/top/width/height are in. They differ when an ancestor is CSS-zoomed: the browser build zooms
+ *  all of #app (bridge.setZoom), so a window rect written as-is would be scaled by that zoom a second time and drift
+ *  away from the element. */
+export function toLayerRect(r: WinRect, layer: LayerBox): WinRect {
+  const z = layer.offsetWidth > 0 && layer.width > 0 ? layer.width / layer.offsetWidth : 1;
+  return { x: (r.x - layer.left) / z, y: (r.y - layer.top) / z, width: r.width / z, height: r.height / z };
+}
+
 /** PURE: the overlap of two rects (zero size when they do not meet). */
 export function intersectRect(a: WinRect, b: WinRect): WinRect {
   const x = Math.max(a.x, b.x), y = Math.max(a.y, b.y);

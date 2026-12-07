@@ -198,7 +198,9 @@ export async function verifyGitAi(page, base) {
     await cdp.send("Emulation.clearDeviceMetricsOverride").catch(() => {});
     await cdp.detach().catch(() => {});
     if (laneId) await api("/api/fleet/stop", { laneId }).catch(() => {});
-    rmSync(repo.dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 });
+    // The stopped lane can still hold its folder on Windows for a moment; a leftover temp folder must not hide the
+    // demo's own result (an exception here would replace it).
+    try { rmSync(repo.dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 }); } catch (e) { console.error(`cleanup: ${repo.dir} not removed (${e.code ?? e.message})`); }
   }
   return results;
 }

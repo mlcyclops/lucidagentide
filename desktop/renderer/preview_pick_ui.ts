@@ -14,7 +14,7 @@
 //
 // Everything from the frame is page-derived: it reaches the DOM through textContent and DOM properties only.
 
-import { intersectRect, isPickShortcut, mapFrameRect, parsePickRect, parsePickResult, pickContextDoc, pickFileName, pickHoverText, pickShotName, type FrameBox, type PickedElement, type PickRect, type WinRect } from "../preview_pick.ts";
+import { intersectRect, isPickShortcut, mapFrameRect, parsePickRect, parsePickResult, pickContextDoc, pickFileName, pickHoverText, pickShotName, toLayerRect, type FrameBox, type PickedElement, type PickRect, type WinRect } from "../preview_pick.ts";
 import { esc } from "./format.ts";
 import { isMac } from "./platform.ts";
 import { tipValue } from "./tip_text.ts";
@@ -118,22 +118,25 @@ export function mountPreviewPick(deps: PreviewPickDeps): PreviewPick {
   };
   const hideHover = (): void => { box.hidden = true; tag.hidden = true; };
   const closeCard = (): void => { card?.remove(); card = null; };
+  /** A window rect in the layer's own CSS px (the browser build CSS-zooms #app), plus the layer's own size. */
+  const inLayer = (r: WinRect): { rect: WinRect; width: number; height: number } => {
+    const l = layer.getBoundingClientRect();
+    return { rect: toLayerRect(r, { left: l.left, top: l.top, width: l.width, offsetWidth: layer.offsetWidth }), width: layer.offsetWidth, height: layer.offsetHeight };
+  };
 
   function paintHover(rect: PickRect, label: string): void {
     if (!bound || card) return;
-    const b = bodyRect();
-    const w = mapFrameRect(rect, frameBox(bound));
-    const x = w.x - b.x, y = w.y - b.y;
-    box.style.left = `${x}px`;
-    box.style.top = `${y}px`;
+    const { rect: w, width, height } = inLayer(mapFrameRect(rect, frameBox(bound)));
+    box.style.left = `${w.x}px`;
+    box.style.top = `${w.y}px`;
     box.style.width = `${w.width}px`;
     box.style.height = `${w.height}px`;
     box.hidden = false;
     tag.textContent = pickHoverText(label, rect);
     tag.hidden = false;
     // The label sits above the box, or under it when the box touches the top edge.
-    tag.style.left = `${Math.max(4, Math.min(x, b.width - tag.offsetWidth - 4))}px`;
-    tag.style.top = `${y >= tag.offsetHeight + 6 ? y - tag.offsetHeight - 4 : Math.min(y + w.height + 4, b.height - tag.offsetHeight - 4)}px`;
+    tag.style.left = `${Math.max(4, Math.min(w.x, width - tag.offsetWidth - 4))}px`;
+    tag.style.top = `${w.y >= tag.offsetHeight + 6 ? w.y - tag.offsetHeight - 4 : Math.min(w.y + w.height + 4, height - tag.offsetHeight - 4)}px`;
   }
 
   const frameWatch = new MutationObserver(() => { if (bound?.hidden) stop(); });
@@ -245,11 +248,11 @@ export function mountPreviewPick(deps: PreviewPickDeps): PreviewPick {
     cancel.addEventListener("click", closeCard);
     note.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); run(); } });
     // Beside the element: under it when there is room, else above it, always inside the panel.
-    const b = bodyRect();
-    const left = Math.max(8, Math.min(el.x - b.x, b.width - c.offsetWidth - 8));
-    const below = el.y - b.y + el.height + 8;
-    const above = el.y - b.y - c.offsetHeight - 8;
-    const top = below + c.offsetHeight <= b.height - 8 ? below : above >= 8 ? above : Math.max(8, b.height - c.offsetHeight - 8);
+    const { rect: r, width, height } = inLayer(el);
+    const left = Math.max(8, Math.min(r.x, width - c.offsetWidth - 8));
+    const below = r.y + r.height + 8;
+    const above = r.y - c.offsetHeight - 8;
+    const top = below + c.offsetHeight <= height - 8 ? below : above >= 8 ? above : Math.max(8, height - c.offsetHeight - 8);
     c.style.left = `${left}px`;
     c.style.top = `${top}px`;
     note.focus();

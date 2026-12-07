@@ -10,7 +10,7 @@ import { Script, createContext, runInContext, runInNewContext } from "node:vm";
 import { PREVIEW_BRIDGE_JS } from "./preview_bridge.ts";
 import {
   PICK_CORE_JS, PICK_FRAME_JS, PICK_HTML_MAX, intersectRect, isPickShortcut, mapFrameRect, parsePickRect, parsePickResult, pickContextDoc,
-  pickFileName, pickShotName, type PickedElement,
+  pickFileName, pickShotName, toLayerRect, type PickedElement,
 } from "./preview_pick.ts";
 
 // ── a small DOM model ───────────────────────────────────────────────────────────────────────────────
@@ -360,6 +360,21 @@ describe("the renderer side (P-PICK.1)", () => {
     expect(mapFrameRect({ x: 10, y: 10, w: 10, h: 10 }, { left: 0, top: 0, width: 300, offsetWidth: 300, clientLeft: 1, clientTop: 1 })).toEqual({ x: 11, y: 11, width: 10, height: 10 });
     expect(intersectRect({ x: 0, y: 0, width: 100, height: 100 }, { x: 50, y: 80, width: 100, height: 100 })).toEqual({ x: 50, y: 80, width: 50, height: 20 });
     expect(intersectRect({ x: 0, y: 0, width: 10, height: 10 }, { x: 20, y: 20, width: 5, height: 5 }).width).toBe(0);
+  });
+
+  // The browser build CSS-zooms #app (bridge.setZoom). The overlay's style px are then scaled by that zoom, so a window
+  // rect written as-is landed 1.08x too big and shifted down-right (the first real-UI run of demo_p_pick_1 caught it).
+  test("window rects convert into a CSS-zoomed overlay layer's own px", () => {
+    const layer = { left: 800, top: 130, width: 864, offsetWidth: 800 }; // zoom 1.08
+    const win = { x: 824.4, y: 546.9, width: 83.16, height: 33.48 };
+    const r = toLayerRect(win, layer);
+    // written back through the zoom, it lands exactly on the window rect
+    expect(layer.left + r.x * 1.08).toBeCloseTo(win.x, 6);
+    expect(layer.top + r.y * 1.08).toBeCloseTo(win.y, 6);
+    expect(r.width * 1.08).toBeCloseTo(win.width, 6);
+    expect(r.height * 1.08).toBeCloseTo(win.height, 6);
+    const flat = toLayerRect(win, { left: 800, top: 130, width: 800, offsetWidth: 800 }); // no zoom: only the origin moves
+    expect([flat.x, flat.y, flat.width, flat.height].map((v) => Math.round(v * 100) / 100)).toEqual([24.4, 416.9, 83.16, 33.48]);
   });
 
   test("Ctrl+Shift+C or Cmd+Shift+C toggles Pick; plain Ctrl+C does not", () => {

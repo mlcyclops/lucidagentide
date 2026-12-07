@@ -261,6 +261,14 @@ async function run(page) {
   await openPanel(page);
   await page.waitForSelector(`[data-iss-row="${ISSUE}"] .iss-chip.lane`, { timeout: 20000 });
   await audit(page, "wide, #42 has a lane");
+  // A toast stacks at the top right, where the panel's Close button is; the panel sits above the toast layer.
+  const layers = await page.evaluate(() => ({
+    scrim: Number(getComputedStyle(document.querySelector(".iss-scrim")).zIndex),
+    toasts: Number(getComputedStyle(document.querySelector("#toasts")).zIndex),
+    shown: document.querySelectorAll("#toasts .toast").length,
+  }));
+  assert(layers.scrim > layers.toasts, `the Issues panel (z ${layers.scrim}) is under the toast layer (z ${layers.toasts})`);
+  log(`panel above the toast layer (${layers.shown} toast${layers.shown === 1 ? "" : "s"} up)`);
   await clickTop(page, "#issClose");
   await page.waitForFunction(() => !document.querySelector(".iss-modal"), { timeout: 5000 });
 }
