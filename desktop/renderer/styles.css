@@ -9416,6 +9416,7 @@ html[data-pchip-motion="still"] .pchip,html[data-pchip-motion="still"] .pchip .p
 .viz-panel .fleet-jump{right:12px}
 .viz-panel .fleet-queue{padding:5px 8px;border:1px solid var(--line-soft);border-radius:8px}
 .viz-panel .fleet-attach{gap:8px;padding:8px 6px 2px;border-top:0}
+.viz-panel .fleet-files{padding:2px 0;border-top:0}
 .viz-panel .fleet-compose{align-items:flex-end;gap:6px;padding:0;border-top:0;margin:0}
 .viz-panel .fleet-input{min-height:30px;max-height:120px;font-size:12px}
 .viz-panel .fleet-compose .fleet-card-btn{width:28px;height:28px}
@@ -9443,7 +9444,7 @@ html[data-pchip-motion="still"] .pchip,html[data-pchip-motion="still"] .pchip .p
 .viz-panel-tabs{align-self:flex-start}
 .viz-panel-tabs button{display:inline-flex;align-items:center;gap:5px}
 .viz-panel:not(.talk) .viz-talk{display:none}
-.viz-panel.talk .fleet-out-wrap,.viz-panel.talk [data-viz-panel-queue],.viz-panel.talk [data-viz-panel-attach],.viz-panel.talk [data-viz-panel-form]{display:none}
+.viz-panel.talk .fleet-out-wrap,.viz-panel.talk [data-viz-panel-queue],.viz-panel.talk [data-viz-panel-attach],.viz-panel.talk [data-viz-panel-files],.viz-panel.talk [data-viz-panel-form]{display:none}
 .viz-talk{display:flex;flex-direction:column;gap:8px;min-height:0}
 .viz-panel.sized .viz-panel-card>.viz-talk{flex:1 1 0;min-height:0}
 .viz-talk-voice{display:flex;align-items:center;gap:8px;min-width:0}
