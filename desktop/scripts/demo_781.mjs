@@ -60,6 +60,7 @@ export async function verifyFloat781(page) {
     }
     if (f.l < 0 || f.t < 0 || f.r > innerWidth + 0.5 || f.b > innerHeight + 0.5) out.push(`float off screen ${JSON.stringify(f)}`);
     const h = ald.querySelector(".ald-head, header, h2, .al-title");
+    if (!h) out.push("header element not found");
     if (h && h.scrollWidth > h.clientWidth + 1 && getComputedStyle(h).textOverflow !== "ellipsis") out.push(`header clipped: ${h.textContent.trim().slice(0, 30)}`);
     return { rect: f, rail: box(document.querySelector("#inspector")), out };
   });

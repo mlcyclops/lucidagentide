@@ -30,7 +30,7 @@ const RESERVE_MIN_H = 560;
 
 export interface Viewport { w: number; h: number }
 export interface Rect { x: number; y: number; w: number; h: number }
-/** `fp`: the floating rect was placed (by the user or the default placement); false = open at `defaultFloat`. */
+/** `fp`: the user moved or resized the floating rect; false = every apply() places it at `defaultFloat` from the live layout. */
 export interface DockState { mode: DockMode; minimized: boolean; w: number; hb: number; fx: number; fy: number; fw: number; fh: number; fp: boolean }
 
 const clamp = (v: number, lo: number, hi: number): number => Math.min(Math.max(v, lo), Math.max(lo, hi));
@@ -71,6 +71,7 @@ export function defaultFloat(free: Rect, vp: Viewport, gap: number = 16): Rect {
 }
 
 /** Sanitized state from anything (stored JSON, partial objects); unknown modes fall back to the default. */
+// Old blobs without `fp` reset to the default once: base persisted the bad default too, so an old fx/fy cannot be told from a drag.
 export function normalizeDockState(raw: unknown, vp: Viewport): DockState {
   const s = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
   const mode: DockMode = DOCK_MODES.includes(s.mode as DockMode) ? (s.mode as DockMode) : "right";
@@ -330,7 +331,7 @@ export function createDock(opts: DockOptions): DockHandle {
       const bottom = ab && ab.offsetParent !== null ? Math.min(vp.h, Math.round(ab.getBoundingClientRect().top)) : vp.h;
       const top = topOffset();
       const f = defaultFloat({ x: 0, y: top, w: vp.w - rightInset(), h: bottom - top }, vp);
-      state.fx = f.x; state.fy = f.y; state.fw = f.w; state.fh = f.h; state.fp = true;
+      state.fx = f.x; state.fy = f.y; state.fw = f.w; state.fh = f.h;
     }
     const st = root.style;
     st.left = st.top = st.right = st.bottom = st.width = st.height = "";
@@ -518,6 +519,7 @@ export function createDock(opts: DockOptions): DockHandle {
     }
     setDragging(true, "grabbing");
     const f = moveFloat(drag.rect, dx, dy, vp);
+    state.fp = true;
     state.fx = f.x;
     state.fy = f.y;
     root.style.left = `${f.x}px`;
@@ -562,7 +564,7 @@ export function createDock(opts: DockOptions): DockHandle {
       else if (state.mode === "bottom") state.hb = clampBottom(drag.hb - dy, vp);
     } else {
       const f = resizeFloat(drag.rect, drag.dir, dx, dy, vp);
-      state.fx = f.x; state.fy = f.y; state.fw = f.w; state.fh = f.h;
+      state.fx = f.x; state.fy = f.y; state.fw = f.w; state.fh = f.h; state.fp = true;
     }
     apply();
   };
@@ -591,7 +593,7 @@ export function createDock(opts: DockOptions): DockHandle {
     if (state.mode === "floating") {
       const r = { x: state.fx, y: state.fy, w: state.fw, h: state.fh };
       const f = resize ? clampFloat({ x: r.x, y: r.y, w: r.w + dx, h: r.h + dy }, vp) : moveFloat(r, dx, dy, vp);
-      state.fx = f.x; state.fy = f.y; state.fw = f.w; state.fh = f.h;
+      state.fx = f.x; state.fy = f.y; state.fw = f.w; state.fh = f.h; state.fp = true;
     } else if (resize && state.mode === "right") state.w = clampRight(state.w - dx, vp);
     else if (resize && state.mode === "bottom") state.hb = clampBottom(state.hb - dy, vp);
     else return false;
