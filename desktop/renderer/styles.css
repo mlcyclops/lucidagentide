@@ -5926,10 +5926,13 @@ pre:hover .code-copy-btn,pre:focus-within .code-copy-btn{opacity:1}
 .import-pill.stalled .import-pill-text{color:var(--amber)}
 
 /* P-AGENT.2b (ADR-0129): the Agent Builder workflow canvas. Reuses .kg layout (aside + header + canvas). */
-/* #799: the capped panel is narrow at 940-960, so the title keeps one line and the tools drop to a full-width row under it. */
-.ab-panel .set-head{flex-wrap:wrap;gap:8px}
+/* #800 (supersedes #799's wrap here): title on one line, tools on one row; overflow moves into the More menu. */
+.ab-panel .set-head{gap:12px}
 .ab-panel .set-title{flex:none;white-space:nowrap}
-.ab-panel .ab-tools{display:flex;flex-wrap:wrap;gap:6px;align-items:center;flex:1 1 300px}
+.ab-panel .ab-tools{display:flex;flex-wrap:nowrap;gap:6px;align-items:center;flex:1;min-width:0;overflow:hidden;justify-content:flex-end}
+.ab-panel .ab-tools>button{flex:none;white-space:nowrap}
+.markup-pop.ab-more{display:flex;flex-direction:column;gap:2px;padding:5px;width:max-content}
+.ab-more .ab-add,.ab-more .ab-btn{text-align:left;white-space:nowrap}
 .ab-add,.ab-btn{font:inherit;font-size:12px;color:var(--txt-2);background:var(--bg-2);border:1px solid var(--line);border-radius:var(--r-sm);padding:4px 9px;cursor:pointer;transition:background var(--t-fast),color var(--t-fast),border-color var(--t-fast)}
 .ab-add:hover,.ab-btn:hover{background:var(--bg-3);color:var(--txt)}
 .ab-add{color:var(--txt-3)}
