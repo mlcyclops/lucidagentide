@@ -6212,8 +6212,8 @@ function secProfile(s: { username: string; email?: string; attribution?: import(
     <div class="role-seg-row">${chips}</div>
     ${hero}
     <div class="set-note">${icon("info", 12)} Shapes what you see first; nothing is ever locked away. <button class="btn-link" id="replayTour" type="button">Take the tour</button></div>`;
-  return setCard("profile", "Profile", "", `<div class="prov-grid"><div class="prov-row prov-field"><label class="prov-field-label" for="setUsername">Name</label><input id="setUsername" class="prov-key" placeholder="Your name" value="${esc(s?.username ?? "")}" /></div>
-    <div class="prov-row prov-field"><label class="prov-field-label" for="setEmail">Email</label><input id="setEmail" class="prov-key" type="email" inputmode="email" autocomplete="email" placeholder="Corporate email (optional - for code-activity attribution)" value="${esc(s?.email ?? "")}" />
+  return setCard("profile", "Profile", "", `<div class="prov-grid"><div class="prov-row prov-field"><label class="prov-field-label" for="setUsername">Name</label><input id="setUsername" class="prov-key" placeholder="e.g. Ada Lovelace" value="${esc(s?.username ?? "")}" /></div>
+    <div class="prov-row prov-field"><label class="prov-field-label" for="setEmail">Email</label><input id="setEmail" class="prov-key" type="email" inputmode="email" autocomplete="email" placeholder="Optional, for code-activity attribution" value="${esc(s?.email ?? "")}" />
       <button class="btn-mini ok" id="saveUsername">${icon("check", 12)} Save</button></div></div>
     ${managedLine}${idLine}
     ${roleRow}`, true);
@@ -6547,10 +6547,10 @@ function secMcp(servers: import("./bridge.ts").McpServerStatus[]): string {
       <div class="prov-h"><span class="prov-name">${icon("plus", 13)} Add an MCP server</span></div>
       <div class="prov-body">
         <div class="prov-grid">
-        <div class="prov-row prov-field"><label class="prov-field-label" for="mcpName">Name</label><input id="mcpName" class="prov-key" placeholder="Name (e.g. Linear, internal-tools)" /></div>
-        <div class="prov-row prov-field"><label class="prov-field-label" for="mcpUrl">Server URL</label><input id="mcpUrl" class="prov-key" placeholder="https://mcp.example.com/mcp (or /sse)" />
+        <div class="prov-row prov-field"><label class="prov-field-label" for="mcpName">Name</label><input id="mcpName" class="prov-key" placeholder="e.g. Linear, internal-tools" /></div>
+        <div class="prov-row prov-field"><label class="prov-field-label" for="mcpUrl">Server URL</label><input id="mcpUrl" class="prov-key" placeholder="e.g. https://mcp.example.com/mcp (or /sse)" />
           <select id="mcpTransport" class="prov-key" aria-label="Transport"><option value="http">HTTP</option><option value="sse">SSE</option></select></div>
-        <div class="prov-row prov-field"><label class="prov-field-label" for="mcpToken">Bearer token</label><input id="mcpToken" class="prov-key" type="password" placeholder="Bearer token (optional)" />
+        <div class="prov-row prov-field"><label class="prov-field-label" for="mcpToken">Bearer token</label><input id="mcpToken" class="prov-key" type="password" placeholder="Optional" />
           <button class="btn-mini ok" id="mcpAdd">${icon("check", 12)} Connect</button></div>
         </div>
       </div></div>`;
@@ -7163,12 +7163,12 @@ function secEmbeddings(cfg: import("./bridge.ts").EmbeddingsConfigView | null, a
     <div class="set-note">${icon("search", 12)} Ground the agent on your own notes with SEMANTIC search. Point at a LOCAL Ollama (offline / air-gap: <code>http://localhost:11434/v1</code> · <code>nomic-embed-text</code> · dim 768) or a cloud endpoint (OpenAI <code>text-embedding-3-small</code> · dim 1536). Off = lexical search only. ${pill}</div>
     <label class="set-toggle"><input type="checkbox" id="embEnabled" ${c.enabled ? "checked" : ""}/><span><b>Enable semantic search</b> - embed ingested knowledge for meaning-based retrieval.</span></label>
     <div class="prov-grid">
-    <div class="prov-row prov-field"><label class="prov-field-label" for="embBaseUrl">Base URL</label><input class="prov-key" id="embBaseUrl" placeholder="Base URL - e.g. http://localhost:11434/v1" value="${esc(c.baseUrl)}" autocomplete="off" spellcheck="false"/></div>
-    <div class="prov-row prov-field"><label class="prov-field-label" for="embModel">Embedding model</label><input class="prov-key" id="embModel" placeholder="Embedding model - e.g. nomic-embed-text" value="${esc(c.model)}"/><input class="prov-key" id="embDim" type="number" min="1" placeholder="dim" aria-label="Dimension" value="${c.dim || ""}" style="width:90px"/></div>
+    <div class="prov-row prov-field"><label class="prov-field-label" for="embBaseUrl">Base URL</label><input class="prov-key" id="embBaseUrl" placeholder="e.g. http://localhost:11434/v1" value="${esc(c.baseUrl)}" autocomplete="off" spellcheck="false"/></div>
+    <div class="prov-row prov-field"><label class="prov-field-label" for="embModel">Embedding model</label><label class="prov-field-label" for="embDim">Dims</label><input class="prov-key" id="embModel" placeholder="e.g. nomic-embed-text" value="${esc(c.model)}"/><input class="prov-key" id="embDim" type="number" min="1" placeholder="768" value="${c.dim || ""}" style="width:90px"/></div>
     </div>
     <div class="prov-row prov-field"><label class="prov-field-label" for="embKey">Auth and API key</label>
       <select class="prov-key" id="embAuth" aria-label="Embedding auth" style="max-width:160px">${opt("none", "No auth (local)")}${opt("bearer", "Bearer key")}${opt("apikey", "API-key header")}</select>
-      <input class="prov-key" id="embKey" type="password" placeholder="${c.vaultRef ? "Key saved - blank keeps it" : "API key (stored in the OS vault)"}" autocomplete="off"/>
+      <input class="prov-key" id="embKey" type="password" placeholder="${c.vaultRef ? "Key saved - blank keeps it" : "Stored in the OS vault"}" autocomplete="off"/>
       <button class="btn-mini" id="embTest">${icon("bolt", 13)} Test</button>
       <button class="btn-mini ok" id="embSave">${icon("check", 13)} Save</button>
     </div>
@@ -13533,16 +13533,16 @@ function workspaceSection(ws: WorkspaceInfo): string {
     </div>
     <div class="prov-grid" style="--prov-trail:2">
     <div class="prov-row prov-field"><label class="prov-field-label" for="wsPath">Folder path</label>
-      <input class="prov-key" id="wsPath" placeholder="Paste a folder path…" />
+      <input class="prov-key" id="wsPath" placeholder="e.g. ~/projects/my-app" />
       <button class="btn-mini ok" id="wsBrowse">${icon("folder", 13)} Browse</button>
       <button class="btn-mini" id="wsSet">Open</button>
     </div>
     <div class="prov-row prov-field"><label class="prov-field-label" for="wsCloneUrl">Clone a git repo</label>
-      <input class="prov-key" id="wsCloneUrl" placeholder="Clone a git repo - https://github.com/… or gitlab.com/…" />
+      <input class="prov-key" id="wsCloneUrl" placeholder="e.g. https://github.com/… or gitlab.com/…" />
       <button class="btn-mini ok" id="wsClone">${icon("git", 13)} Clone</button>
     </div>
     <div class="prov-row prov-field"><label class="prov-field-label" for="wsGitPat">Git access token</label>
-      <input class="prov-key" id="wsGitPat" type="password" placeholder="Git access token - for private repo clones" autocomplete="off" spellcheck="false" />
+      <input class="prov-key" id="wsGitPat" type="password" placeholder="For private repo clones" autocomplete="off" spellcheck="false" />
       <button class="btn-mini ok" id="wsGitPatSave">${icon("shield", 13)} Save</button>
       ${gitPatSaved ? `<button class="btn-mini danger" id="wsGitPatClear">Remove</button>` : ""}
     </div>

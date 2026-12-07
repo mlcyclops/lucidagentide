@@ -5113,6 +5113,8 @@ body.preview-open .thread{font-size:.9em}
 .prov-grid>.prov-field>.prov-field-label+*{grid-column:1;justify-content:normal}
 .prov-grid>.prov-field>.prov-field-label+*+:last-child{grid-column:2 / -1}
 .prov-grid>.prov-field>.prov-field-label+:last-child{grid-column:1}
+.prov-grid>.prov-field>.prov-field-label:has(+.prov-field-label){grid-column:1}
+.prov-grid>.prov-field>.prov-field-label+.prov-field-label{grid-column:2 / -1}
 #settings .set-tiles{gap:var(--set-gap-card)}
 .set-coll.open .set-coll-body{display:block;animation:setCollOpen var(--t-slow) var(--ease-out)}
 @keyframes setCollOpen{from{opacity:0;transform:translateY(-4px)}to{opacity:1;transform:none}}
