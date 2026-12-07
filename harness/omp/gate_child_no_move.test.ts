@@ -39,7 +39,7 @@ beforeAll(() => {
   const skip = (src: string) => !/[\\/](\.venv|__pycache__|node_modules|release|\.git)([\\/]|$)/.test(src) && !src.endsWith(DB) && !src.includes(`${DB}.`);
   for (const rel of ["harness", "desktop", "tools", "scanner-sidecar"]) cpSync(join(REPO, rel), join(install, rel), { recursive: true, filter: skip });
   cpSync(join(REPO, "package.json"), join(install, "package.json"));
-  symlinkSync(join(REPO, "node_modules"), join(install, "node_modules"), "dir");
+  symlinkSync(join(REPO, "node_modules"), join(install, "node_modules"), process.platform === "win32" ? "junction" : "dir"); // a junction needs no symlink privilege on Windows
   writeFileSync(join(install, DB), DB_BYTES);
   writeFileSync(join(install, `${DB}.wal`), WAL_BYTES);
 

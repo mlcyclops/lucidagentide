@@ -39,7 +39,7 @@ describe("moveLegacyObsDb never replaces an entry at the target", () => {
   test("a dangling symlink at the target counts as present: kept-target, link and source untouched", () => {
     plantLegacy();
     const to = join(data, OBS_DB_FILE);
-    symlinkSync(join(root, "nowhere"), to);
+    symlinkSync(join(root, "nowhere"), to, process.platform === "win32" ? "junction" : undefined); // a junction needs no symlink privilege on Windows
     expect(moveLegacyObsDb(join(install, OBS_DB_FILE), to)).toBe("kept-target");
     expect(lstatSync(to).isSymbolicLink()).toBe(true);
     expect(readlinkSync(to)).toBe(join(root, "nowhere"));

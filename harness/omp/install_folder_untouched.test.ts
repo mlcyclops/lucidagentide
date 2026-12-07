@@ -80,7 +80,7 @@ beforeAll(() => {
   // A packaged install ships harness/, desktop/, tools/ and scanner-sidecar/ under resources/repo; the gate imports across them.
   for (const rel of ["harness", "desktop", "tools", "scanner-sidecar"]) cpSync(join(REPO, rel), join(install, rel), { recursive: true, filter: skip });
   cpSync(join(REPO, "package.json"), join(install, "package.json"));
-  symlinkSync(join(REPO, "node_modules"), join(install, "node_modules"), "dir");
+  symlinkSync(join(REPO, "node_modules"), join(install, "node_modules"), process.platform === "win32" ? "junction" : "dir"); // a junction needs no symlink privilege on Windows
 
   // The child: load the gate the way omp does (default export called with `pi`), fire one tool call,
   // wait for the gate's DB and its dashboard mirror to appear, report, exit. It lives outside the install
