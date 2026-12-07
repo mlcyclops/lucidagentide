@@ -247,9 +247,10 @@ export function mountAgentsRail(d: AgentsRailDeps): AgentsRail {
   function setView(v: RailView): void {
     if (v === view) return;
     if (v === "agents" && d.inspector.classList.contains("rail")) {
-      // Keep the width the metrics view measured, so flipping never shifts the center column.
-      const w = d.inspector.getBoundingClientRect().width;
-      if (w > 0) d.inspector.style.setProperty("--agr-w", `${Math.round(w)}px`);
+      // Keep the width the metrics view measured, so flipping never shifts the center column. The computed width,
+      // not getBoundingClientRect: the rect is in zoomed pixels (UI scale) and --agr-w is read back as CSS px (#790).
+      const w = parseFloat(getComputedStyle(d.inspector).width);
+      if (w > 0) d.inspector.style.setProperty("--agr-w", `${w}px`);
     }
     view = v;
     kv.setItem(VIEW_KEY, v);

@@ -3776,8 +3776,9 @@ html[data-pchip-motion="still"] .ta-orbit,html[data-pchip-motion="still"] .ta-sh
 /* collapsed inspector = a tight metrics rail; grows to fit big numbers, bounded. When collapsed it
    recedes to ~55% so it doesn't compete for attention; hovering (or expanding) brings it back. */
 /* width:fit-content + a low floor → the rail is thin when the tiles only hold short values (0, 0%)
-   and expands tightly to the widest number when one appears (e.g. 248.5k), never past max-width. */
-.inspector.rail{width:fit-content;min-width:54px;max-width:168px;opacity:.55;
+   and expands tightly to the widest number when one appears (e.g. 248.5k), never past max-width. The floor is
+   the width the Agents view last pinned (--agr-w), so flipping back from Agents never narrows the rail (#790). */
+.inspector.rail{width:fit-content;min-width:var(--agr-w,54px);max-width:168px;opacity:.55;
   transition:width var(--t-slow) var(--ease-out),opacity var(--t) var(--ease)}
 .inspector.rail:hover{opacity:1}
 .inspector.rail .insp-tabs,.inspector.rail .insp-body{display:none}
@@ -3841,7 +3842,7 @@ html[data-pchip-motion="still"] .ta-orbit,html[data-pchip-motion="still"] .ta-sh
    agents_rail.ts) and shows at full opacity; the metrics rail keeps its .55 rest opacity. Each Agent box IS the
    metric .tile (same shape and size); the art takes the number's slot and the name the label's. */
 .rail-head{display:flex;align-items:center;justify-content:center;gap:6px;flex:none}
-.inspector.rail.agents-view{opacity:1;width:max(96px,var(--agr-w,0px))}
+.inspector.rail.agents-view{opacity:1;width:var(--agr-w,96px)}
 /* P-RAIL.AGENTS1d: the rail's resting dim moves from the whole panel to its parts, so an Agent with an agent
    working in its folder (.work), or one whose module is open (.hot), stays at full opacity while the rest rest at
    .55; hovering the rail lifts everything, as before. The id selector beats the left nav's
