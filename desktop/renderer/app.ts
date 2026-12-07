@@ -183,7 +183,7 @@ import { decideGovOnboarding, planGovSetup, CIV_ASKSAGE_BASE, ASKSAGE_ACCOUNT_UR
 import { ASKSAGE_FAMILY_ORDER, capabilityTier, familyOf, filterModels, groupByFamily, isApiOnlyModel, isAuxiliaryModel, isChinaModel, isDeprecatedModel, isGovModel, isLocalModel, isUnconfiguredAmbientModel, localPrefixSet, noResponseRestartHint, orderByUsage, pendingLocalModels, preferredDefaultModel, providerAllowedOnPlatform, providerLabelOf, providerPrefixOf, recommendFallbacks, sortGovFirstByLevel, splitLocalModels, topModel, usageFromSessions } from "./model_families.ts";
 import { FAVS_KEY, offeredModels, parseFavs, starredOf, toggleFav } from "./model_favorites.ts"; // P-FAV.1 (ADR-0165) + P-REMOTE.11b (ADR-0238)
 import { enclaveProviderSet, isLockdownRoutable, LOCKDOWN_DETAIL, LOCKDOWN_LABEL, lockdownToggleDecision } from "../lockdown_route.ts"; // CUI lockdown: the ONE routing predicate the server clamp also uses
-import { CONFIG_WARM_POLL_MS, warmStep } from "./config_warm.ts"; // P-IDE.1d: model-picker cold-start warm-poll (per-cycle retry budget)
+import { CONFIG_WARM_MAX_TRIES, CONFIG_WARM_POLL_MS, warmStep } from "./config_warm.ts"; // P-IDE.1d: model-picker cold-start warm-poll (per-cycle retry budget)
 import { DICTATION_DEFAULTS, dictationTick, mergeTranscript, newDictation, pushWave, sttFailureMessage, waveClock, waveHeight, type DictationState } from "./dictation.ts"; // P-STT.3/.4: fluid live dictation + visible mic feedback
 import { clipToWav16kMono } from "./audio_clip.ts";
 import { buildHubSections, configuredProviderCount, credentialedProviderIds, HUB_NON_MODEL_EXCLUDE, providerConfigured, type HubSection } from "./provider_hub.ts"; // P-PROV.2: Provider Hub grouping + gate
@@ -21514,7 +21514,16 @@ async function loadConfig(newCycle = true): Promise<void> {
     // omp IS ready, the live config replaces the cache (so a revoked key/OAuth's models drop out).
     const liveModel = live?.find((c) => c.id === "model");
     const hasLiveModels = !!(live && live.length && liveModel && liveModel.options.length);
-    const step = warmStep(configWarmTries, hasLiveModels, newCycle);
+    // Issue #789: with no provider connected nothing can ever arrive, so settle instead of warming forever.
+    // Unknown auth (null) counts as "has a provider" so a failed read keeps the old warm cycle.
+    let hasProvider = true;
+    if (!hasLiveModels) {
+      // Fresh reads, not state.auth: a key saved a moment ago must not be judged on a stale snapshot.
+      const [auth, lp] = await Promise.all([bridge.auth().catch(() => null), bridge.localProvidersList().catch(() => null)]);
+      if (auth) state.auth = auth;
+      hasProvider = !auth || !lp || configuredProviderCount(auth) > 0 || lp.some((p) => p.enabled);
+    }
+    const step = warmStep(configWarmTries, hasLiveModels, newCycle, CONFIG_WARM_MAX_TRIES, hasProvider);
     configWarmTries = step.tries;
     if (step.action === "adopt") {
       state.config = live!;
@@ -21528,10 +21537,12 @@ async function loadConfig(newCycle = true): Promise<void> {
       state.configWarming = true;
       configWarmTimer = window.setTimeout(() => { configWarmTimer = null; void loadConfig(false); }, CONFIG_WARM_POLL_MS);
     } else {
-      // Gave up warming (session likely wedged). Stop the spinner so it isn't stuck on "updating…" forever;
-      // whatever list we have stays usable and "Refresh models" / reopening the picker re-arms a new cycle.
+      // Gave up warming (session likely wedged) or settled empty (no provider). Stop the spinner so it isn't
+      // stuck on "updating…" forever; whatever list we have stays usable and "Refresh models" / reopening
+      // the picker re-arms a new cycle.
       state.configCached = false;
       state.configWarming = false;
+      if (step.action === "empty") setNetReady("models", true); // issue #789: the status bar stops "Loading models"
     }
     // P-SPINUP.1: Main's boot walk ends when its first warm cycle ends, adopted or given up: a boot that never
     // gets a model list (an offline or wedged agent) must not keep a walker saying it is almost there.
