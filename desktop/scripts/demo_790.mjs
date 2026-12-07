@@ -47,6 +47,7 @@ export async function verify790(page) {
 
     const lines = await page.$eval('#railTiles [data-tile="lines"] .n', (n) => n.textContent);
     check(lines === "-" || lines.startsWith("+"), `${at}: lines tile value is "${lines}", want "-" (or a counted "+N")`);
+    if (lines !== "-") console.log(`!!! ${at}: lines tile shows counted "${lines}", the "-" placeholder was NOT exercised`);
     const linesHit = await hits('#railTiles [data-tile="lines"]');
     check(linesHit === true, `${at}: lines tile is covered: ${linesHit}`);
     const q = await page.$eval('#railTiles [data-tile="quarantined"] .l', (n) => ({ text: n.textContent, clipped: n.scrollWidth > n.clientWidth + 0.5 || n.scrollWidth > n.parentElement.clientWidth })).catch(() => null);

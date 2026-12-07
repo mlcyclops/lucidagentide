@@ -3776,9 +3776,8 @@ html[data-pchip-motion="still"] .ta-orbit,html[data-pchip-motion="still"] .ta-sh
 /* collapsed inspector = a tight metrics rail; grows to fit big numbers, bounded. When collapsed it
    recedes to ~55% so it doesn't compete for attention; hovering (or expanding) brings it back. */
 /* width:fit-content + a low floor → the rail is thin when the tiles only hold short values (0, 0%)
-   and expands tightly to the widest number when one appears (e.g. 248.5k), never past max-width. The floor is
-   the width the Agents view last pinned (--agr-w), so flipping back from Agents never narrows the rail (#790). */
-.inspector.rail{width:fit-content;min-width:var(--agr-w,54px);max-width:168px;opacity:.55;
+   and expands tightly to the widest number when one appears (e.g. 248.5k), never past max-width. */
+.inspector.rail{width:fit-content;min-width:54px;max-width:168px;opacity:.55;
   transition:width var(--t-slow) var(--ease-out),opacity var(--t) var(--ease)}
 .inspector.rail:hover{opacity:1}
 .inspector.rail .insp-tabs,.inspector.rail .insp-body{display:none}
