@@ -178,6 +178,45 @@
       "type": "count"
      }
     ]
+   },
+   {
+    "kind": "relays-over",
+    "args": [
+     {
+      "path": "used",
+      "type": "count"
+     },
+     {
+      "path": "licensed",
+      "type": "count"
+     },
+     {
+      "path": "day",
+      "type": "count"
+     },
+     {
+      "path": "n",
+      "type": "count"
+     },
+     {
+      "path": "date",
+      "type": "date",
+      "form": "iso"
+     }
+    ]
+   },
+   {
+    "kind": "relays-refused",
+    "args": [
+     {
+      "path": "n",
+      "type": "count"
+     },
+     {
+      "path": "licensed",
+      "type": "count"
+     }
+    ]
    }
   ],
   "about": "pushed attention under read-health alone (attention, 5.6) and the overview attention under read-health alone use this list; items carry kind, severity and args only (no go, banner or blocking)"
@@ -305,6 +344,11 @@
     {
      "path": "license.relays",
      "type": "count"
+    },
+    {
+     "path": "license.relaysUsed",
+     "type": "count",
+     "nullable": true
     },
     {
      "path": "license.exp",

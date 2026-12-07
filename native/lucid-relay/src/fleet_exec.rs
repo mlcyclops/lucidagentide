@@ -392,6 +392,15 @@ impl Frames {
         let chan = crate::fleet_agent::load_link_json(&self.state_dir).ok().flatten().unwrap_or_default();
         let st = self.st.lock();
         let Some(link) = st.link.as_ref() else { return Value::Null };
+        let mut license = json!({
+            "state": lic.state.as_str(), "daysLeft": lic.license.get("daysLeft").cloned().unwrap_or(Value::Null),
+            "id": lic.service.license_id, "exp": lic.service.exp, "service": lic.service.to_value(),
+        });
+        // MR-2a 7.4: `relays` {used, licensed, state, day} from a Meeting Hub relay with a license (optional: older
+        // relays and Remote Spokes omit it)
+        if let Some(r) = lic.license.get("relaysReport").filter(|r| r.is_object()) {
+            license["relays"] = r.clone();
+        }
         json!({
             "readOnly": st.local.read_only || st.local.unreadable || !link.bootstrap.done, "confirm": st.local.confirm,
             "scopes": link.scopes, "scopeGeneration": link.scope_generation, "scopeRequest": link.scope_request.as_ref().map(ft::ScopeRequest::view),
@@ -400,10 +409,7 @@ impl Frames {
             "pins": chan.get("pins").cloned().unwrap_or(Value::Null), "trustSeq": chan.get("trust").and_then(|x| x.get("seq")).cloned().unwrap_or(Value::Null),
             "version": env!("CARGO_PKG_VERSION"),
             // AC-2a 5.6 (R42-6, R7-L1): what the fleet's reminders need; `exp` in ms.
-            "license": {
-                "state": lic.state.as_str(), "daysLeft": lic.license.get("daysLeft").cloned().unwrap_or(Value::Null),
-                "id": lic.service.license_id, "exp": lic.service.exp, "service": lic.service.to_value(),
-            },
+            "license": license,
         })
     }
 
@@ -1441,6 +1447,20 @@ mod tests {
             let body = w.f.state_body(now);
             assert_eq!(&body["license"], want, "{name}");
         }
+    }
+
+    /// MR-2a 7.4: a Meeting Hub license view with its relay report adds `license.relays`; one without leaves it out.
+    #[test]
+    fn the_state_frame_carries_the_relay_count_when_the_relay_has_one() {
+        let w = world("state-relays", Product::Meet, &[ALICE]);
+        let report = json!({ "used": 3, "licensed": 2, "state": "over", "day": 4 });
+        *w.section.lic.lock() = Some((json!({ "daysLeft": 100, "relaysReport": report }), LicenseState::Valid, crate::console::ServiceView::on(T0)));
+        let body = w.f.state_body(T0);
+        assert_eq!(body["license"]["relays"], report);
+        assert_eq!(body["license"].as_object().unwrap().len(), 6);
+        *w.section.lic.lock() = Some((json!({ "daysLeft": 100 }), LicenseState::Valid, crate::console::ServiceView::on(T0)));
+        let body = w.f.state_body(T0);
+        assert!(body["license"].get("relays").is_none());
     }
 
     #[test]

@@ -116,26 +116,7 @@ impl MeetSection {
             return Err(stale(MOVED));
         }
         let next = next_policy(&current, &Value::Object(p.clone()), &terms(relay), t)?;
-        let book = request_book(relay).ok_or_else(|| ApiError::of("state-unreadable"))?;
-        let hash = ai_policy_hash(&current);
-        let staged = ai::Staged {
-            id: format!("on_{}", &crate::codec::sha256_hex(next.to_string().as_bytes())[..16]),
-            org: org.clone(),
-            by: principal.into(),
-            at: t,
-            base: ai_base(relay, &org),
-            map: ai_map(relay, &org, &hash).unwrap_or(Value::Null),
-            policy: next,
-            map_sha256: hash,
-        };
-        let target = ai::sign_target(&staged, principal, ai::SignStep::Policy).ok_or_else(|| ApiError::of("state-unreadable"))?;
-        let r = book.new_request(principal, AI_SIGN_KIND, target, &pj::s(p, "reason"), t)?;
-        let id = pj::py_str(r.get("id").unwrap_or(&Value::Null));
-        let st = ai_state(relay);
-        let mut s = st.lock();
-        s.saves.retain(|x| x.staged.org != org);
-        s.saves.push(AiSave { staged, principal: principal.into(), step: ai::SignStep::Policy, request: id.clone(), what: "ownnet" });
-        Ok(json!({"ok": true, "request": id, "step": "policy"}))
+        policy_save_start(relay, &org, current, next, principal, &pj::s(p, "reason"), "ownnet", t)
     }
 }
 
