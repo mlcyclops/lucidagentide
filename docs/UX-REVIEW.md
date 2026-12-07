@@ -19,7 +19,7 @@ Settings as it exists on master and say which ones the rework closes.
 - Every `z-index` on a fixed or overlay selector in `desktop/renderer/styles.css`.
 - The user's reports: Workspace opens Settings behind the Fleet window; Settings is a 540px flyout of
   about 30 collapsed cards including a headerless "Semantic search" blob; the right rail shows 8 tiles of
-  zeros; composer placeholder "Ask the agent...  every tool call is scanned before it runs".
+  zeros; composer placeholder "Ask the agent... every tool call is scanned".
 - Line numbers are from master at the start of P-SETUX.1. The concurrent Settings rework shifts
   `app.ts` lines, so every citation also names its function, id or selector: that name is the stable
   anchor; the line is where it was on master.

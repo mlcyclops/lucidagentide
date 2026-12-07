@@ -587,7 +587,7 @@ function buildShell(): void {
           <div class="att-tray composer-files" id="composerFiles" hidden></div>
           <div class="composer-row">
             <div class="composer">
-              <textarea id="input" rows="1" spellcheck="true" placeholder="Ask the agent…  every tool call is scanned before it runs"></textarea>
+              <textarea id="input" rows="1" spellcheck="true" placeholder="Ask the agent… every tool call is scanned"></textarea>
             </div>
             <button class="send-btn" id="send" data-tip="Send|Enter" disabled>${icon("send", 18)}</button>
           </div>
