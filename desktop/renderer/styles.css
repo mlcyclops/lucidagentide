@@ -4328,8 +4328,9 @@ body.set-open .popover{z-index:99}
 .mcpq-foot .prov-key{flex:1;min-width:0}
 .mcpq-foot .prov-key+.btn-mini{margin-left:0}
 /* knowledge graph view (P9.3) */
-/* #799: cap .kg (Knowledge graph, Agent Builder) so the 1fr chat track keeps about 450px. */
-.kg{position:relative;width:var(--kg-w,min(900px,70vw));max-width:calc(100vw - 580px);background:var(--bg-1);border-left:1px solid var(--line-soft);display:flex;flex-direction:column;overflow:hidden;animation:slideInR var(--t-slow) var(--ease-out)}
+.kg{position:relative;width:var(--kg-w,min(900px,70vw));background:var(--bg-1);border-left:1px solid var(--line-soft);display:flex;flex-direction:column;overflow:hidden;animation:slideInR var(--t-slow) var(--ease-out)}
+/* #799: cap Knowledge graph and Agent Builder so the 1fr chat track keeps about 450px. */
+#knowledge,#agentBuilder{max-width:calc(100vw - 580px)}
 /* P-PREVIEW.1 (ADR-0096): in-app browser preview fly-out — reuses the .kg shell but its own width var. */
 /* The preview is HARD-capped at 50vw so the chat + the Electron frame controls always keep at least half the
    window — even if an old saved --preview-w or a drag tried to make it bigger. (P-PREVIEW fly-out cap fix.) */
@@ -4347,7 +4348,7 @@ body.preview-open .thread{font-size:.9em}
    invariant #11's "never flex a sentence" rule is inherited rather than re-derived) with its own
    width var. Two stacked panes: the list, then the selected meeting's detail.
    ============================================================================================ */
-#meetings{width:var(--meetings-w,min(520px,40vw));max-width:none} /* #799: keep Meetings off the .kg cap; its own 40vw already leaves the chat room. */
+#meetings{width:var(--meetings-w,min(520px,40vw))}
 #meetings .set-head{padding-top:6px;padding-bottom:6px}
 .meet-main{flex:1;min-height:0;display:flex;flex-direction:column;overflow:hidden}
 .meet-body{padding:10px 12px;overflow:auto;flex:0 0 auto;max-height:52%}
