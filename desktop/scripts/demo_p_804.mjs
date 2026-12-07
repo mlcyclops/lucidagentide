@@ -75,7 +75,7 @@ export async function verifyMeetingsHeader(page, shots) {
           if (!r.oneRow) bad.push("header not one row");
           if (!narrow && r.search < 76) bad.push(`search ${r.search}px < 76px`);
           if (r.searchOverflow !== "ellipsis") bad.push(`#meetSearch placeholder clips mid-letter (text-overflow ${r.searchOverflow}; stale CSS?)`);
-          if (!narrow && !r.placeholderFits) bad.push(`#meetSearch placeholder does not fit whole (${r.search}px)`);
+          if (!r.placeholderFits) bad.push(`#meetSearch placeholder does not fit whole (${r.search}px)`);
           if (r.baselineDy > 1) bad.push(`label baseline ${r.baselineDy.toFixed(1)}px off the title baseline`);
           if (!narrow && w <= 960 && label === "Hub not running" && r.sw > r.cw) bad.push(`label ellipsized (scrollWidth ${r.sw} > clientWidth ${r.cw})`);
           if (r.overlap) bad.push(r.overlap);
