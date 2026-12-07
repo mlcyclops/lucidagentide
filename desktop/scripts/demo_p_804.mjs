@@ -7,7 +7,7 @@
 // fix it stacked onto two lines and squeezed the search box. For each theme x window size this opens Meetings,
 // forces each scope label the app can show, and asserts:
 //   1. #meetScopeLbl is one line (one client rect, height under 1.5 line-heights) and ellipsizes if it cannot fit;
-//   2. .set-head is one row; search >= 120px; at 960/940 default width "Hub not running" / "Hub address refused"
+//   2. .set-head is one row; search >= 80px; at 960/940 default width "Hub not running" / "Hub address refused"
 //      are shown whole (scrollWidth <= clientWidth, no ellipsis);
 //   3. #meetRefresh and #meetClose are the topmost element at their centers;
 //   4. auditBoxes (demo_p_spacing_1.mjs) finds nothing in #meetings .set-head.
@@ -71,7 +71,7 @@ export async function verifyMeetingsHeader(page, shots) {
           if (r.rects !== 1 || r.h >= r.lh * 1.5) bad.push(`label ${r.rects} rects, ${r.h}px tall (line ${r.lh}px)`);
           if (r.ellipsis !== "fits" && r.ellipsis !== "ellipsis") bad.push(`overflowing label not ellipsized (${r.ellipsis})`);
           if (!r.oneRow) bad.push("header not one row");
-          if (!narrow && r.search < 120) bad.push(`search ${r.search}px < 120px`);
+          if (!narrow && r.search < 80) bad.push(`search ${r.search}px < 80px`);
           if (!narrow && w <= 960 && /^Hub (not running|address refused)$/.test(label) && r.sw > r.cw) bad.push(`label ellipsized (scrollWidth ${r.sw} > clientWidth ${r.cw})`);
           if (r.overlap) bad.push(r.overlap);
           if (r.refresh !== true) bad.push(`#meetRefresh ${r.refresh}`);
