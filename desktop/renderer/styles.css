@@ -2994,7 +2994,7 @@ body.resizing .sidebar,body.resizing .inspector{transition:none}
 .popover.show{opacity:1;transform:none}
 .cfg-sec{padding:14px 16px;border-bottom:1px solid var(--line-soft)}
 .cfg-sec:last-child{border-bottom:0}
-.cfg-lbl{font-size:10.5px;letter-spacing:1.3px;text-transform:uppercase;color:var(--txt-3);margin-bottom:10px;display:flex;align-items:center;justify-content:space-between}
+.cfg-lbl{font-size:10.5px;letter-spacing:1.3px;text-transform:uppercase;color:var(--txt-3);margin-bottom:10px;display:flex;align-items:center;justify-content:space-between;gap:8px}
 .cfg-lbl .cur{color:var(--cyan);font-weight:600;letter-spacing:0;text-transform:none;font-size:11.5px}
 .cfg-refresh{-webkit-app-region:no-drag;border:0;background:transparent;color:var(--txt-3);cursor:pointer;padding:2px;border-radius:5px;display:inline-flex;align-items:center}
 .cfg-refresh:hover{color:var(--txt);background:var(--bg-3)}
