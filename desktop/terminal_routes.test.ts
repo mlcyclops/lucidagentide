@@ -6,14 +6,15 @@
 // replays and follows output; the missing sidecar is reported, never papered over. The sidecar is scripted here.
 
 import { afterAll, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { CONTROLLER_ROUTES } from "./controller/routes.ts";
+import { hubTerminalArgv, openHub } from "./hub_launch.ts";
 import { CHANNEL_ROUTES } from "./lane_channel.ts";
 import type { ManagedConfig } from "./managed_config.ts";
 import { encodeFrame, FRAME, TerminalHost, UNAVAILABLE, type PtyProcess } from "./terminal_host.ts";
-import { handleTerminalRoutes, openTerminal, TERMINAL_ROUTES, type TerminalRouteDeps } from "./terminal_routes.ts";
+import { endTerminal, handleTerminalRoutes, openTerminal, terminalBlocked, TERMINAL_ROUTES, type TerminalRouteDeps } from "./terminal_routes.ts";
 
 const UI = "ui-token-0123456789abcdef0123456789abcdef";
 const AGENT = "agent-token-0123456789abcdef0123456789ab";
@@ -175,5 +176,111 @@ describe("the stream and the controls", () => {
     expect((await call(deps, "/api/terminal/kill", { id })).json.data.killed).toBe(true);
     expect((await call(deps, "/api/terminal")).json.data.terminals).toHaveLength(0);
     expect((await call(deps, "/api/terminal/stream?id=t-000000000000")).status).toBe(404);
+  });
+});
+
+// ── P-TERM.2 (ADR-0801) ────────────────────────────────────────────────────────────────────────────────
+
+/** A program on disk named `name` in its own folder (a .cmd on Windows, an executable script elsewhere). */
+function fakeProgram(name: string): { dir: string; path: string } {
+  const dir = join(root, `bin-${name}`);
+  mkdirSync(dir, { recursive: true });
+  const path = join(dir, process.platform === "win32" ? `${name}.cmd` : name);
+  writeFileSync(path, process.platform === "win32" ? "@echo off\r\n" : "#!/bin/sh\n");
+  chmodSync(path, 0o755);
+  return { dir, path };
+}
+
+describe("the engine API for P-TERM.2", () => {
+  test("why no terminal can open: managed policy (named) or no helper", () => {
+    expect(terminalBlocked(harness().deps)).toBeNull();
+    expect(terminalBlocked(harness({ binary: null }).deps)).toEqual({ reason: UNAVAILABLE, managed: false });
+    expect(terminalBlocked(harness({ managed: { orgName: "Acme", terminal: { allow: false } } }).deps)).toEqual({ reason: "Acme turned the built-in terminal off.", managed: true });
+  });
+
+  test("an outside agent's environment replaces the engine's, is scrubbed again, and resolves the command on its own PATH", async () => {
+    const { deps, spawned } = harness();
+    const cli = fakeProgram("codex");
+    const env = { PATH: cli.dir, ...(process.platform === "win32" ? { ComSpec: process.env.ComSpec, SystemRoot: process.env.SystemRoot } : {}), ONLY_MINE: "1", LUCID_SNEAKY: "t", OPENAI_API_KEY: "sk-x" };
+    const r = openTerminal(deps, { laneId: "lane-1", command: "codex", args: ["--sandbox", "workspace-write"], env, origin: "handoff", outsideGate: true, label: "Codex" });
+    expect(r.ok && r.terminal).toMatchObject({ label: "Codex", cwd: WT, origin: "handoff", outsideGate: true });
+    const s = spawned[0]!;
+    expect(s.argv).toContain(cli.path);
+    expect(s.argv.slice(-2)).toEqual(["--sandbox", "workspace-write"]);
+    expect(s.env.ONLY_MINE).toBe("1");
+    for (const k of ["LUCID_SNEAKY", "OPENAI_API_KEY", "LUCID_TOKEN", "ANTHROPIC_API_KEY", "MY_SAVED_KEY"]) expect(k in s.env).toBe(false);
+    // The panel lists it with the label its tab shows.
+    expect((await call(deps, "/api/terminal")).json.data.terminals[0]).toMatchObject({ outsideGate: true });
+    // An ordinary terminal carries no label.
+    const plain = openTerminal(deps, {});
+    if (!plain.ok) throw new Error(plain.error);
+    expect("outsideGate" in plain.terminal).toBe(false);
+    deps.host!.killAll();
+  });
+
+  test("extraEnv lands after the scrub (the hub's data root); `enforce` runs before every request", async () => {
+    let enforced = 0;
+    const { deps, spawned } = harness();
+    const r = openTerminal(deps, { command: process.execPath, extraEnv: { LUCID_DATA_ROOT: "/data/root" } });
+    expect(r.ok).toBe(true);
+    expect(spawned[0]!.env.LUCID_DATA_ROOT).toBe("/data/root");
+    expect("LUCID_TOKEN" in spawned[0]!.env).toBe(false);
+    await call({ ...deps, enforce: () => { enforced++; } }, "/api/terminal");
+    expect(enforced).toBe(1);
+    deps.host!.killAll();
+  });
+
+  test("endTerminal ends the program and resolves once it is gone, or false when it is not confirmed in time", async () => {
+    const { deps, spawned } = harness();
+    const a = openTerminal(deps, {});
+    const b = openTerminal(deps, {});
+    if (!a.ok || !b.ok) throw new Error("not opened");
+    const ending = endTerminal(a.terminal.id, 2000, deps.host);
+    expect(spawned[0]!.writes.some((w) => w[0] === FRAME.KILL)).toBe(true);
+    spawned[0]!.send(FRAME.EXIT, new Uint8Array([0, 0, 0, 0]));
+    spawned[0]!.finish(0);
+    expect(await ending).toBe(true);
+    expect(await endTerminal(b.terminal.id, 30, deps.host)).toBe(false);
+    expect(await endTerminal("t-000000000000", 30, deps.host)).toBe(true);
+    spawned[1]!.finish(1);
+  });
+});
+
+describe("the classic hub in a built-in terminal (P-TERM.2)", () => {
+  const noWindow = async () => { throw new Error("the external window must not open"); };
+
+  test("argv: the compiled launcher, else a lucid on PATH, else Bun on the launcher source", () => {
+    const repo = join(root, "src-repo");
+    const exe = join(repo, "bin", process.platform === "win32" ? "lucid.exe" : "lucid");
+    const onPath = join(root, "bin-x", "lucid");
+    expect(hubTerminalArgv(repo, process.platform, "/b/bun", (p) => p === exe, onPath)).toEqual([exe]);
+    expect(hubTerminalArgv(repo, process.platform, "/b/bun", () => false, onPath)).toEqual([onPath]);
+    expect(hubTerminalArgv(repo, process.platform, "/b/bun", () => false, null)).toEqual(["/b/bun", join(repo, "harness", "launcher", "lucid_acp.ts")]);
+  });
+
+  test("it runs `lucid hub` in a tab labeled Classic hub, scrubbed, with this engine's data root so it attaches here", async () => {
+    const { deps, spawned } = harness();
+    const lucid = fakeProgram("lucid");
+    const env = { ...process.env, LUCID_TOKEN: "lucid-secret", LUCID_DATA_ROOT: join(root, "data") };
+    for (const k of Object.keys(env)) if (k.toLowerCase() === "path") delete env[k];
+    const r = await openHub(join(root, "no-launcher"), "", { ...deps, env: () => ({ ...env, PATH: [lucid.dir, process.env.PATH ?? process.env.Path ?? ""].join(delimiter) }) }, noWindow);
+    expect(r.ok && "terminal" in r && r.terminal).toMatchObject({ label: "Classic hub", cwd: WS, origin: "handoff" });
+    const s = spawned[0]!;
+    expect(s.argv).toContain(lucid.path);
+    expect(s.argv.at(-1)).toBe("hub");
+    expect(s.env.LUCID_DATA_ROOT).toBe(join(root, "data"));
+    expect("LUCID_TOKEN" in s.env).toBe(false);
+    deps.host!.killAll();
+  });
+
+  test("managed policy off refuses it with the reason, never moving it to a window; no helper falls back to the window", async () => {
+    const off = harness({ managed: { orgName: "Acme", terminal: { allow: false } } });
+    const refused = await openHub(join(root, "no-launcher"), "", off.deps, noWindow);
+    expect(refused).toEqual({ ok: false, reason: "Acme turned the built-in terminal off. The classic hub opens in the built-in terminal, so it is off too." });
+    let windows = 0;
+    const none = harness({ binary: null });
+    expect(await openHub(join(root, "no-launcher"), "", none.deps, async () => { windows++; return { ok: true }; })).toEqual({ ok: true, window: true });
+    expect(windows).toBe(1);
+    expect(none.spawned).toEqual([]);
   });
 });

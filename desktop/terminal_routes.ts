@@ -19,11 +19,15 @@
 //
 // Engine API (P-TERM.2, chat-to-terminal handoff and the outside-agent terminal fallback; engine-internal, no route
 // exposes `command`):
-//   openTerminal(ctx, { cwd? | laneId?, command?, args?, cols?, rows?, label?, origin? }) -> { ok, terminal } | { ok: false, status, error }
+//   openTerminal(ctx, { cwd? | laneId?, command?, args?, cols?, rows?, label?, origin?, env?, extraEnv?, outsideGate? })
+//     -> { ok, terminal } | { ok: false, status, error }
+//   terminalBlocked(ctx) -> { reason, managed } | null      (managed off, or no lucid-pty helper)
 //   attachTerminal(id, from, onEvent) -> detach | null      (replay from a byte offset, then live; then an exit event)
-//   killTerminal(id) -> boolean
+//   killTerminal(id) -> boolean;  endTerminal(id, ms?) -> Promise<boolean>   (kill and wait for the program to go)
 // openTerminal applies exactly the panel's policy: the managed switch, the allowed folders, the scrubbed environment;
 // `command` resolves to an absolute path or a PATH entry (terminal_policy.resolveCommand), never through a shell.
+// P-TERM.2 (ADR-0801) uses it for an outside agent's CLI (external_lanes.ts, `env` = its allowlist, tab labeled
+// "Outside the Lucid gate") and for the classic hub (hub_launch.ts, `extraEnv` = LUCID_DATA_ROOT).
 
 import { basename } from "node:path";
 import { providerConfigEnvs } from "./env_name_policy.ts";
@@ -55,6 +59,9 @@ export interface TerminalRouteDeps extends TerminalCtx {
   uiToken: string;
   /** Lift the server's idle timeout for the stream (dev.ts: srv.timeout(req, 0)). */
   holdOpen?: (req: Request) => void;
+  /** Runs before every terminal request (dev.ts: end the outside agents' terminals that outside-agent policy no longer
+   *  allows, P-TERM.2, ADR-0801), so typing into one is refused like a prompt to an ACP agent would be. */
+  enforce?: () => void;
 }
 
 let shared: TerminalHost | null = null;
@@ -93,9 +100,24 @@ export interface OpenTerminalRequest {
   /** The tab's name; default the agent's or the folder's name. */
   label?: string;
   origin?: "user" | "handoff";
+  /** P-TERM.2 (ADR-0801), engine-internal only: the base environment instead of the engine's (an outside agent's
+   *  allowlist, external_agents.externalAgentEnv). It is still scrubbed, and `command` is resolved on its PATH. */
+  env?: Record<string, string | undefined>;
+  /** Engine-internal only: names set AFTER the scrub (the classic hub's LUCID_DATA_ROOT, a folder, never a token). */
+  extraEnv?: Readonly<Record<string, string>>;
+  /** Its tab says "Outside the Lucid gate" (an outside agent's CLI). */
+  outsideGate?: boolean;
 }
 
 export type OpenTerminalResult = { ok: true; terminal: TerminalInfo } | { ok: false; status: number; error: string };
+
+/** Why no terminal can open right now: managed policy turned it off (`managed`), or this build has no lucid-pty
+ *  helper. Null when one can. P-TERM.2 asks before it stops a chat or picks the hub's window (ADR-0801). */
+export function terminalBlocked(c: TerminalCtx): { reason: string; managed: boolean } | null {
+  const policy = livePolicy(c);
+  if (!policy.allowed) return { reason: policy.reason, managed: true };
+  return hostOf(c).binary() ? null : { reason: UNAVAILABLE, managed: false };
+}
 
 /** Open a terminal under the panel's policy (see the header). */
 export function openTerminal(c: TerminalCtx, r: OpenTerminalRequest): OpenTerminalResult {
@@ -119,15 +141,15 @@ export function openTerminal(c: TerminalCtx, r: OpenTerminalRequest): OpenTermin
     return { ok: false, status: 403, error: "A terminal opens only in your workspace or in an agent's folder (its own copy of the project), and that folder is neither." };
   }
   label ||= folders.find((f) => f.path === cwd)?.label ?? (basename(cwd) || cwd);
-  const env = (c.env ?? (() => process.env))();
+  const env = r.env ?? (c.env ?? (() => process.env))();
   const plan = r.command ? resolveCommand(r.command, r.args ?? [], env) : defaultShell(env);
   if (!plan) {
     return { ok: false, status: 422, error: r.command ? `${r.command} was not found, or its arguments cannot be passed safely.` : "No shell was found on this computer to run in the terminal." };
   }
   const opened = hostOf(c).open({
-    cwd, program: plan.program, args: plan.args, env: terminalEnv(env, (c.providerNames ?? providerNames)()),
+    cwd, program: plan.program, args: plan.args, env: { ...terminalEnv(env, (c.providerNames ?? providerNames)()), ...r.extraEnv },
     cols: r.cols ?? 80, rows: r.rows ?? 24, label: (r.label ?? label).slice(0, 80), programLabel: plan.label,
-    ...(r.laneId ? { laneId: r.laneId } : {}), origin: r.origin ?? "user",
+    ...(r.laneId ? { laneId: r.laneId } : {}), origin: r.origin ?? "user", ...(r.outsideGate ? { outsideGate: true } : {}),
   });
   return opened.ok ? opened : { ok: false, status: 503, error: opened.error };
 }
@@ -140,6 +162,18 @@ export function attachTerminal(id: string, from: number, onEvent: (e: TerminalEv
 /** End a terminal and forget it. */
 export function killTerminal(id: string, host: TerminalHost = terminalHost()): boolean {
   return host.kill(id);
+}
+
+/** End a terminal and wait until its program is gone (true), or `ms` passed (false). P-TERM.2 waits before it
+ *  commits and removes the worktree the program worked in (ADR-0801). An unknown id is already gone. */
+export function endTerminal(id: string, ms = 6000, host: TerminalHost = terminalHost()): Promise<boolean> {
+  const info = host.info(id);
+  if (!info || info.status !== "running") { host.kill(id); return Promise.resolve(true); }
+  const { promise, resolve } = Promise.withResolvers<boolean>();
+  const timer = setTimeout(() => { detach?.(); resolve(false); }, ms);
+  const detach = host.attach(id, info.end, (e) => { if (e.t === "exit") { clearTimeout(timer); resolve(true); } });
+  host.kill(id);
+  return promise;
 }
 
 // ── routes ─────────────────────────────────────────────────────────────────────────────────────────────
@@ -196,6 +230,7 @@ export async function handleTerminalRoutes(req: Request, p: string, d: TerminalR
   const host = hostOf(d);
   const policy = livePolicy(d);
   if (!policy.allowed) host.killAll();
+  d.enforce?.();
 
   if (p === "/api/terminal") {
     if (req.method !== "GET") return fail(405, "method not allowed");

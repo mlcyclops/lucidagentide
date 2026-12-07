@@ -24,6 +24,8 @@ export const MAX_INPUT = 64 * 1024;
 export const MIN_DIM = 2;
 export const MAX_DIM = 1000;
 const KILL_GRACE_MS = 3000;
+/** After the helper exits, how long its stdout may still deliver frames before it is let go. */
+const EXIT_DRAIN_MS = 500;
 
 /** The sidecar this engine runs, or null when it is not built or shipped. LUCID_PTY_BIN names one explicitly. */
 export function ptyBinary(env: Record<string, string | undefined> = process.env): string | null {
@@ -96,6 +98,8 @@ export interface TerminalInfo {
   startedAt: number;
   /** Who asked: the user from the panel, or the engine on the user's behalf (P-TERM.2 handoff). */
   origin: "user" | "handoff";
+  /** It runs an outside agent's CLI (P-TERM.2, ADR-0801): its tab says "Outside the Lucid gate". */
+  outsideGate?: true;
   /** Bytes of output so far (the offset a new attach would start live at). */
   end: number;
 }
@@ -112,6 +116,7 @@ export interface OpenSpec {
   programLabel: string;
   laneId?: string;
   origin?: "user" | "handoff";
+  outsideGate?: boolean;
 }
 
 /** A started sidecar, as the host needs it. Injected in tests. */
@@ -184,10 +189,13 @@ export class TerminalHost {
     const id = `t-${randomBytes(6).toString("hex")}`;
     const info: TerminalInfo = {
       id, label: spec.label, cwd: spec.cwd, ...(spec.laneId ? { laneId: spec.laneId } : {}), program: spec.programLabel,
-      cols, rows, status: "running", code: null, error: "", startedAt: Date.now(), origin: spec.origin ?? "user", end: 0,
+      cols, rows, status: "running", code: null, error: "", startedAt: Date.now(), origin: spec.origin ?? "user",
+      ...(spec.outsideGate ? { outsideGate: true as const } : {}), end: 0,
     };
     const s: Session = { info, proc, chunks: [], kept: 0, listeners: new Set(), exitCode: null, killTimer: null };
     this.#sessions.set(id, s);
+    // One line each way in engine.out.log (the program and folder only: no argument, no environment value).
+    console.log(`[terminal] ${id} opened: ${spec.program} in ${spec.cwd} (${info.origin}${spec.outsideGate ? ", outside the gate" : ""})`);
     void this.#pump(s);
     return { ok: true, terminal: { ...info } };
   }
@@ -280,6 +288,10 @@ export class TerminalHost {
   async #pump(s: Session): Promise<void> {
     const reader = s.proc.stdout.getReader();
     const frames = new FrameReader();
+    // A program in the terminal that inherited the helper's stdout (an older helper, before lucid-pty made its stdio
+    // non-inheritable) would keep this stream open after the helper is gone, and the exit would never be reported
+    // (ADR-0801): once the helper has exited, what is left drains for a moment, then the stream is let go.
+    void s.proc.exited.then(() => setTimeout(() => { reader.cancel().catch(() => {}); }, EXIT_DRAIN_MS), () => {});
     try {
       for (;;) {
         const { value, done } = await reader.read();
@@ -295,6 +307,7 @@ export class TerminalHost {
     if (s.exitCode === null && !s.info.error && status !== 0) s.info.error = `The terminal helper ended unexpectedly (exit ${status}).`;
     s.info.status = "exited";
     s.info.code = s.exitCode;
+    console.log(`[terminal] ${s.info.id} exited: code ${s.info.code ?? "none"}, helper ${status}, ${s.info.end} bytes of output${s.info.error ? `, ${s.info.error}` : ""}`);
     this.#emit(s, { t: "exit", code: s.info.code, error: s.info.error });
     s.listeners.clear();
   }

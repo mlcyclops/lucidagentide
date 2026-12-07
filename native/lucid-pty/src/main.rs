@@ -13,6 +13,7 @@
 //! this binary checks only the shape of what it is told.
 
 mod frame;
+mod tree;
 
 use std::ffi::OsString;
 use std::io::{self, Read, Write};
@@ -78,8 +79,18 @@ fn size(cols: u16, rows: u16) -> PtySize {
 
 /// Run the session to its end; the program's exit code.
 fn run(a: Args, out: &Arc<Mutex<io::Stdout>>) -> Result<u32, String> {
+    // Before the pseudo terminal and the program exist, so both (and all the program starts) belong to the tree.
+    let tree = Arc::new(tree::Tree::open());
     let pair = native_pty_system().openpty(size(a.cols, a.rows)).map_err(|e| format!("could not open a pseudo terminal: {e}"))?;
     let mut cmd = CommandBuilder::new(&a.program);
+    // Exactly this process's environment (the engine's scrubbed or allowlisted one), nothing more. portable-pty's
+    // base environment re-reads the system and user environment from the Windows registry over it (and adds SHELL on
+    // Unix), which would hand back a provider key or token the engine removed and replace the PATH it chose
+    // (P-TERM.2, ADR-0801).
+    cmd.env_clear();
+    for (k, v) in std::env::vars_os() {
+        cmd.env(k, v);
+    }
     cmd.args(&a.args);
     cmd.cwd(&a.cwd);
     let mut child = pair.slave.spawn_command(cmd).map_err(|e| format!("could not start {}: {e}", a.program.to_string_lossy()))?;
@@ -89,7 +100,9 @@ fn run(a: Args, out: &Arc<Mutex<io::Stdout>>) -> Result<u32, String> {
     let mut writer = pair.master.take_writer().map_err(|e| format!("could not write to the terminal: {e}"))?;
     let master: Arc<Mutex<Option<Box<dyn MasterPty + Send>>>> = Arc::new(Mutex::new(Some(pair.master)));
     let mut killer = child.clone_killer();
-    send(out, frame::STARTED, &child.process_id().unwrap_or(0).to_le_bytes());
+    let pid = child.process_id().unwrap_or(0);
+    tree.adopt(pid);
+    send(out, frame::STARTED, &pid.to_le_bytes());
 
     // Output: the program's bytes, as they come, until the terminal closes.
     let (done_tx, done_rx) = mpsc::channel::<()>();
@@ -113,6 +126,7 @@ fn run(a: Args, out: &Arc<Mutex<io::Stdout>>) -> Result<u32, String> {
 
     // Input: keys and resizes until `K`, stdin closing, or a frame no engine sends; each of those ends the program.
     let master_in = Arc::clone(&master);
+    let tree_in = Arc::clone(&tree);
     thread::spawn(move || {
         let mut stdin = io::stdin().lock();
         let mut dec = frame::Decoder::default();
@@ -144,6 +158,8 @@ fn run(a: Args, out: &Arc<Mutex<io::Stdout>>) -> Result<u32, String> {
                 }
             }
         }
+        // The whole tree, not only the program: a .cmd shim's cmd.exe has the real CLI as its child (ADR-0801).
+        tree_in.kill(pid);
         let _ = killer.kill();
     });
 

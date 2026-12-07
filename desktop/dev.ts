@@ -156,7 +156,7 @@ import { LIVE_HEARTBEAT_MS, otherEnginesSessions, publishLiveSessions, withdrawL
 import { archivedSessions, archivePolicy, archiveSession, autoArchive, clearAskLucidSessions, clearIngestSessions, deleteSession, flushSessionIndex, listSessions, restoreSession, searchSessions, sessionMessages, type ArchiveRun, type SpokeFilter } from "./sessions.ts";
 import { isRiskGatedLogin, loginUrlPattern, loginWarningFor, providerAuth, resolveOauthPromptAnswer, typesafeKeySet, vaultRows, type ProviderAuthSnapshot } from "./auth_status.ts";
 import { parseJudgmentReport } from "../harness/judgment/trace_schema.ts"; // P-JEV.2 (ADR-0377): the loopback boundary for judgment traces
-import { openHubWindow } from "./hub_launch.ts"; // P-TUI.2: the Fleet view's Terminal hub button
+import { openHub } from "./hub_launch.ts"; // P-TUI.2: the Fleet view's Terminal hub button; P-TERM.2 (ADR-0801): in a built-in terminal tab first
 import { createLaneWorktree, removeLaneWorktree, worktreeDiffstat, worktreeHead } from "./lane_worktree.ts"; // P-FLEET.WT1: a lane in its own git worktree
 import { readLaneReview, sendReviewNotes } from "./lane_review.ts"; // P-DIFFNOTE.1 (ADR-0782): Review changes on a lane
 import { SETUP_RUNS_FILE, WorktreeSetupRuns, WorktreeSetupStore } from "./worktree_setup.ts"; // P-WTSETUP.1 (ADR-0787): setup commands in a lane's new worktree; P-PERSIST.1 (ADR-0796) saves the runs
@@ -191,7 +191,7 @@ import { handleSessionTransferRoutes } from "./session_transfer_routes.ts"; // P
 import { handleMarketAuthRoutes } from "./market_auth_routes.ts"; // P-MARKET.AUTH2 (ADR-0684): /api/market/auth*, /api/market/receipts
 import { handleIssueRoutes } from "./issue_routes.ts"; // P-ISSUE.1 (ADR-0784): /api/issues*
 import { handleTerminalRoutes } from "./terminal_routes.ts"; // P-TERM.1 (ADR-0800): the built-in Terminal panel, /api/terminal*
-import { handleExternalLaneRoutes } from "./external_lane_routes.ts"; // P-XCLI.1 (ADR-0791): /api/xagents* (outside-agent lanes)
+import { externalLanes, handleExternalLaneRoutes } from "./external_lane_routes.ts"; // P-XCLI.1 (ADR-0791): /api/xagents* (outside-agent lanes)
 import { configureSecretRequestEndpoint, handleSecretRoutes, SECRET_AGENT_ROUTE } from "./secret_routes.ts"; // P-SECRET-INTAKE.1 (ADR-0476): /api/secret/*
 import { workspaceSecretEnv } from "./vault_env_import.ts"; // P-VAULT-ENV.1 (ADR-0477): a lane's workspace-scoped secrets
 import { upsertVaultDestination } from "./vault_destinations.ts"; // ADR-0476 x ADR-0478: a remembered secrets manager becomes a destination
@@ -3058,7 +3058,7 @@ return Bun.serve({
         lanes: async () => (await fleet.status()).lanes,
       });
       if (ir) return ir;
-      const tr = await handleTerminalRoutes(req, p, { uiToken: TOKEN, lanes: () => fleet.sessionsView(), holdOpen: (r) => srv.timeout(r, 0) }); if (tr) return tr; // P-TERM.1 (ADR-0800): UI token only; the output stream outlives the idle timeout
+      const tr = await handleTerminalRoutes(req, p, { uiToken: TOKEN, lanes: () => fleet.sessionsView(), holdOpen: (r) => srv.timeout(r, 0), enforce: () => externalLanes().enforcePolicy() }); if (tr) return tr; // P-TERM.1 (ADR-0800): UI token only; the output stream outlives the idle timeout. P-TERM.2 (ADR-0801): outside-agent policy ends their terminals first
       if (p === "/app.js") {
         const { js } = await bundleApp();
         return new Response(js, { headers: { "content-type": "text/javascript; charset=utf-8", "cache-control": "no-store" } });
@@ -7462,9 +7462,10 @@ return Bun.serve({
         const { live } = b.value;
         return json(fleetBoards.update((s) => ({ ok: true, data: pruneBoards(s, live) })));
       }
-      // P-TUI.2: open `lucid hub` in a new terminal window, attached to THIS engine. UI token only (never in
-      // AGENT_ROUTES): one fixed command, no argument from the request, never inside the agent sandbox.
-      if (p === "/api/hub/open" && req.method === "POST") return json({ ok: true, data: await openHubWindow(resolvedRepo().root, process.env.LUCID_RESOURCES ?? "") });
+      // P-TUI.2: open `lucid hub` attached to THIS engine. UI token only (never in AGENT_ROUTES): one fixed command, no
+      // argument from the request, never inside the agent sandbox. P-TERM.2 (ADR-0801): in a built-in terminal tab,
+      // else a new terminal window; refused when managed policy turned the terminal off.
+      if (p === "/api/hub/open" && req.method === "POST") return json({ ok: true, data: await openHub(resolvedRepo().root, process.env.LUCID_RESOURCES ?? "", { lanes: () => fleet.sessionsView() }) });
       if (p === "/api/fleet/spawn" && req.method === "POST") {
         const b = await readBody<{ cwd?: unknown; model?: unknown; name?: unknown; repoUrl?: unknown; pat?: unknown; sessionId?: unknown; worktree?: unknown; branch?: unknown }>(req);
         // P-FLEET.L2: a lane can be spawned straight from a GitHub / GitLab / Azure DevOps remote. The clone

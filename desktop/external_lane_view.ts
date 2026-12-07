@@ -2,12 +2,18 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 // desktop/external_lane_view.ts - P-XCLI.1 (ADR-0791): what GET /api/xagents reports about one outside-agent lane.
-// Types only, shared by the engine (external_lanes.ts) and the renderer (renderer/outside_agents.ts), so the renderer
-// never pulls the engine's process and git modules into its build.
+// Shared by the engine (external_lanes.ts) and the renderer (renderer/outside_agents.ts, renderer/terminal_panel.ts):
+// types and one label only, so the renderer never pulls the engine's process and git modules into its build.
 
 import type { ExternalAgentCaps, ExternalAgentId } from "./external_agents.ts";
 
-export type XLaneStatus = "starting" | "ready" | "working" | "needs-approval" | "error" | "stopped";
+/** The words on every outside-agent card and on the tab of a terminal running one (ADR-0791, ADR-0801). The demos
+ *  and the ADRs quote it. */
+export const OUTSIDE_LABEL = "Outside the Lucid gate";
+
+/** `terminal`: the agent's CLI runs in a Terminal panel tab (P-TERM.2, ADR-0801); `ended`: that program ended, and
+ *  the worktree waits for Stop. */
+export type XLaneStatus = "starting" | "ready" | "working" | "needs-approval" | "error" | "stopped" | "terminal" | "ended";
 export type XStepStatus = "open" | "done" | "failed" | "refused";
 
 export interface XStep { id: string; title: string; status: XStepStatus }
@@ -23,6 +29,10 @@ export interface XLaneView {
   /** Always true: the card labels this lane "Outside the Lucid gate". */
   outsideGate: true;
   status: XLaneStatus;
+  /** How LUCID talks to it: over ACP (the card's chat), or not at all because its CLI runs in a terminal tab. */
+  mode: "acp" | "terminal";
+  /** The terminal tab its CLI runs in; empty when none. */
+  terminalId: string;
   /** The agent's cwd (the picked folder's place inside the worktree). */
   cwd: string;
   worktree: string;

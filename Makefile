@@ -2342,3 +2342,11 @@ demo-P-TERM.1: ## P-TERM.1 (ADR-0800): the built-in Terminal panel. native/lucid
 	$(BUN) test $(TEST_IGNORES) desktop/terminal_policy.test.ts desktop/terminal_host.test.ts desktop/terminal_routes.test.ts tools/ux_pr_gate.test.ts harness/adr_numbering.test.ts
 	node --check desktop/scripts/demo_p_term_1.mjs
 	@if [ "$$LUCID_DEMO_UI" = "1" ]; then $(BUN) desktop/scripts/demo_p_term_1.mjs; else echo "demo-P-TERM.1: set LUCID_DEMO_UI=1 to boot the isolated QA engine (7857) and browser (9367) and run the real-UI proof"; fi
+
+.PHONY: demo-P-TERM.2
+demo-P-TERM.2: ## P-TERM.2 (ADR-0801): outside agents and the classic hub in the built-in terminal. A CLI without its ACP adapter gets Start in terminal (its own worktree, the outside-agent policy and env allowlist, absolute-path launch, a tab labeled "Outside the Lucid gate"); an ACP agent's card gets Continue in terminal (the chat stops and `claude --resume <id>`, `gemini --resume <id>` or `codex resume <id>` opens in the same worktree) or Open in terminal; Fleet > More > Classic hub opens `lucid hub` in a tab (an external window only without lucid-pty); all refused with the reason when managed policy turns the terminal off or outside agents are off; the panel docks above the composer. Real-UI proof (isolated QA engine 7858, browser CDP 9368, fakes on PATH): LUCID_DEMO_UI=1
+	cd desktop && $(BUN) run build-pty
+	cd native/lucid-pty && cargo test --release --locked
+	$(BUN) test $(TEST_IGNORES) desktop/external_agents.test.ts desktop/external_lanes.test.ts desktop/external_lane_routes.test.ts desktop/terminal_routes.test.ts desktop/terminal_policy.test.ts desktop/terminal_host.test.ts tools/ux_pr_gate.test.ts harness/adr_numbering.test.ts
+	node --check desktop/scripts/demo_p_term_2.mjs
+	@if [ "$$LUCID_DEMO_UI" = "1" ]; then $(BUN) desktop/scripts/demo_p_term_2.mjs; else echo "demo-P-TERM.2: set LUCID_DEMO_UI=1 to boot the isolated QA engine (7858) and browser (9368) and run the real-UI proof"; fi
