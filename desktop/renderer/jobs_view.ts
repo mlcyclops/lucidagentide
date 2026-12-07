@@ -261,23 +261,23 @@ export function jobFormHtml(targets: JobTargetView[], values: JobFormValues = NE
       <label class="job-f"><span>Name</span><input class="prov-key" name="name" required maxlength="80" placeholder="Nightly ticket triage" value="${esc(v.name)}" /></label>
       <label class="job-f"><span>Agent</span><select class="prov-key" name="target" required>${opts || `<option value="">no agents yet (spawn one in Fleet)</option>`}</select></label>
       <label class="job-f"><span>Prompt</span><textarea class="prov-key" name="prompt" rows="3" required placeholder="What the agent should do when the job fires">${esc(v.prompt)}</textarea></label>
-      <div class="job-f"><span>When</span>
+      <div class="job-f"><span id="jobWhenLbl">When</span>
         <div class="job-when">
-          <select class="prov-key" name="kind"><option value="daily"${sel(v.kind, "daily")}>Every day at</option><option value="weekly"${sel(v.kind, "weekly")}>Weekly at</option><option value="cron"${sel(v.kind, "cron")}>Cron expression</option></select>
-          <input class="prov-key job-time" name="hhmm" type="time" value="${esc(v.hhmm)}"${v.kind === "cron" ? " hidden" : ""} />
+          <select class="prov-key" name="kind" aria-labelledby="jobWhenLbl"><option value="daily"${sel(v.kind, "daily")}>Every day at</option><option value="weekly"${sel(v.kind, "weekly")}>Weekly at</option><option value="cron"${sel(v.kind, "cron")}>Cron expression</option></select>
+          <input class="prov-key job-time" name="hhmm" type="time" aria-labelledby="jobWhenLbl" value="${esc(v.hhmm)}"${v.kind === "cron" ? " hidden" : ""} />
           <span class="job-days" data-job-days${v.kind === "weekly" ? "" : " hidden"}>${DOW.map((d, i) => `<label><input type="checkbox" name="day" value="${i}"${v.days.includes(i) ? " checked" : ""} /> ${d}</label>`).join("")}</span>
-          <input class="prov-key job-cron" name="cron" placeholder="0 2 * * 1-5" value="${esc(v.cron)}"${v.kind === "cron" ? "" : " hidden"} />
+          <input class="prov-key job-cron" name="cron" aria-labelledby="jobWhenLbl" placeholder="0 2 * * 1-5" value="${esc(v.cron)}"${v.kind === "cron" ? "" : " hidden"} />
         </div>
         <div class="job-next" data-job-next></div>
       </div>
       <div class="job-f"><span>Options</span><div class="job-opts">
-        <label><input type="checkbox" name="autoApprove"${v.autoApprove ? " checked" : ""} /> Full auto-mode for the run (the gate still scans every call; without it, an ask parks the run until you answer)</label>
+        <label><input type="checkbox" name="autoApprove"${v.autoApprove ? " checked" : ""} /><span>Full auto-mode for the run (the gate still scans every call; without it, an ask parks the run until you answer)</span></label>
         <div class="job-inline">
-          <label>Cap <input class="prov-key job-num" name="maxMinutes" type="number" min="1" max="720" value="${v.maxMinutes}" /> min</label>
-          <label>If missed <select class="prov-key" name="missed"><option value="run-once"${sel(v.missed, "run-once")}>run once if within</option><option value="skip"${sel(v.missed, "skip")}>skip</option></select></label>
-          <label>Grace <input class="prov-key job-num" name="graceMinutes" type="number" min="0" max="1440" value="${v.graceMinutes}" /> min</label>
+          <label><span>Cap</span> <input class="prov-key job-num" name="maxMinutes" type="number" min="1" max="720" value="${v.maxMinutes}" /> <span>min</span></label>
+          <label><span>If missed</span> <select class="prov-key" name="missed"><option value="run-once"${sel(v.missed, "run-once")}>run once if within</option><option value="skip"${sel(v.missed, "skip")}>skip</option></select></label>
+          <label><span>Grace</span> <input class="prov-key job-num" name="graceMinutes" type="number" min="0" max="1440" value="${v.graceMinutes}" /> <span>min</span></label>
         </div>
-        <label><input type="checkbox" name="armed"${v.armed ? " checked" : ""} /> ${editing ? "Armed" : "Arm now"}</label>
+        <label><input type="checkbox" name="armed"${v.armed ? " checked" : ""} /><span>${editing ? "Armed" : "Arm now"}</span></label>
       </div></div>
       <div class="job-f"><span>Precheck</span><div class="job-opts">
         <input class="prov-key" name="precheck" maxlength="2000" placeholder="Optional: a command run in the agent's folder first; exit 0 runs the job" value="${esc(v.precheck)}" data-job-precheck-input />

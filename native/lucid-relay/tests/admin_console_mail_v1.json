@@ -1804,6 +1804,11 @@
    "header": "Subject: Meeting Hub seat request, license l_0123456789abcdef"
   },
   {
+   "id": "mail.relays-over",
+   "args": {},
+   "header": "Subject: More relays than your Meeting Hub license covers"
+  },
+  {
    "id": "mail.upgrade-period",
    "args": {
     "host": "meet-admin.acme.example",

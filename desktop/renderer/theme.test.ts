@@ -13,7 +13,7 @@
 //    Same reason the hex/rgb agreement and the WCAG ratios are computed rather than eyeballed.
 
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { DEFAULT_THEME_ID, SYSTEM_THEME_ID, monacoThemeFor, resolveTheme, THEMES, themeAttr, themeGroups } from "./theme.ts";
 
@@ -286,6 +286,33 @@ describe("styles.css palette blocks", () => {
       }
     }
   });
+
+  // #775: muted text sits on every flat surface the app paints, chrome bars included.
+  const SURFACE = /^--(bg-(\d|elev|sunk|code|code-2|editor|kg|glow)|tb-\d|sb-\d)$/;
+  const surfacesOf = (tok: Record<string, string>) =>
+    Object.keys(tok).filter((k) => SURFACE.test(k) && /^#[0-9a-f]{6}$/i.test(tok[k]!));
+
+  test("keeps --txt-3 and --txt-4 at 4.5:1 on every surface token, in every theme", () => {
+    for (const t of THEMES) {
+      const tok = byId.get(t.id)!.tokens;
+      const surfaces = surfacesOf(tok);
+      expect(surfaces.length, `${t.id} surface tokens`).toBeGreaterThanOrEqual(18);
+      for (const s of surfaces) for (const m of ["--txt-3", "--txt-4"]) {
+        expect(contrast(tok[m]!, tok[s]!), `${t.id}: ${m} on ${s}`).toBeGreaterThanOrEqual(4.5);
+      }
+    }
+  });
+
+  test("keeps txt > txt-2 > txt-3 > txt-4 visibly apart (worst-surface contrast steps of 1.12x)", () => {
+    for (const t of THEMES) {
+      const tok = byId.get(t.id)!.tokens;
+      const surfaces = surfacesOf(tok);
+      const worst = (m: string) => Math.min(...surfaces.map((s) => contrast(tok[m]!, tok[s]!)));
+      for (const [hi, lo] of [["--txt", "--txt-2"], ["--txt-2", "--txt-3"], ["--txt-3", "--txt-4"]]) {
+        expect(worst(hi!) / worst(lo!), `${t.id}: ${hi} vs ${lo}`).toBeGreaterThanOrEqual(1.12);
+      }
+    }
+  });
 });
 
 // ── the trainer iframe carries its own copy of the contract ───────────────────────────
@@ -305,6 +332,25 @@ describe("trainer.html palette blocks", () => {
     const want = Object.keys(byId.get("lucid-dark")!.tokens).sort();
     expect(want.length).toBeGreaterThan(30);
     for (const p of pal) expect(Object.keys(p.tokens).sort(), `trainer theme "${p.id}" drifted`).toEqual(want);
+  });
+
+  test("#775: uses the app's text ramp in every theme, so the trainer's muted text clears 4.5:1 too", () => {
+    const app = new Map(palettes(CSS).map((p) => [p.id, p.tokens]));
+    for (const p of pal) {
+      for (const m of ["--txt", "--txt-2", "--txt-3", "--txt-4"]) {
+        expect(p.tokens[m], `trainer ${p.id} ${m}`).toBe(app.get(p.id)![m]!);
+      }
+    }
+  });
+
+  test("#775: the provider guides' dark --txt-3 clears 4.5:1 on their own surfaces", () => {
+    const dir = join(HERE, "guides");
+    for (const f of readdirSync(dir).filter((n) => n.endsWith(".html"))) {
+      const tok = decls(readFileSync(join(dir, f), "utf8").match(/:root\s*\{([^}]*)\}/)![1]!);
+      for (const s of ["--bg-0", "--bg-1", "--bg-2"]) {
+        expect(contrast(tok["--txt-3"]!, tok[s]!), `${f}: --txt-3 on ${s}`).toBeGreaterThanOrEqual(4.5);
+      }
+    }
   });
 
   test("P-THEME.2: has no prefers-color-scheme fallback either, matching styles.css", () => {

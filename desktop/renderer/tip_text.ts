@@ -29,3 +29,10 @@ export function parseTip(raw: string): { title: string; desc: string } {
   if (cut < 0) return { title: "", desc: unesc(raw) };
   return { title: unesc(raw.slice(0, cut)), desc: unesc(raw.slice(cut + 1)) };
 }
+
+/** #773: the accessible name an icon-only control takes from its data-tip: the title, else the
+ *  body, trimmed. Empty in, empty out. */
+export function tipName(raw: string): string {
+  const { title, desc } = parseTip(raw);
+  return title.trim() || desc.trim();
+}

@@ -60,4 +60,13 @@ describe("warmStep", () => {
     // ...the user opens the picker (deliberate) -> budget re-arms to a single fresh retry.
     expect(warmStep(tries, false, true)).toEqual({ action: "repoll", tries: 1 });
   });
+
+  it("settles on an empty list at once when no provider is connected (issue #789)", () => {
+    // Nothing can ever arrive, so neither the picker nor the status bar may keep saying "Loading models".
+    expect(warmStep(0, false, true, CONFIG_WARM_MAX_TRIES, false)).toEqual({ action: "empty", tries: 0 });
+    expect(warmStep(3, false, false, CONFIG_WARM_MAX_TRIES, false)).toEqual({ action: "empty", tries: 0 });
+    // A provider (or an unknown provider state) keeps the warm cycle; live models always win.
+    expect(warmStep(0, false, true, CONFIG_WARM_MAX_TRIES, true).action).toBe("repoll");
+    expect(warmStep(0, true, true, CONFIG_WARM_MAX_TRIES, false).action).toBe("adopt");
+  });
 });

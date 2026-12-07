@@ -246,11 +246,6 @@ export function mountAgentsRail(d: AgentsRailDeps): AgentsRail {
   }
   function setView(v: RailView): void {
     if (v === view) return;
-    if (v === "agents" && d.inspector.classList.contains("rail")) {
-      // Keep the width the metrics view measured, so flipping never shifts the center column.
-      const w = d.inspector.getBoundingClientRect().width;
-      if (w > 0) d.inspector.style.setProperty("--agr-w", `${Math.round(w)}px`);
-    }
     view = v;
     kv.setItem(VIEW_KEY, v);
     closeModule(false);
@@ -333,7 +328,7 @@ export function mountAgentsRail(d: AgentsRailDeps): AgentsRail {
     const st = stateOf(a.id);
     return `<div class="tile agent agr-tile${st === "work" ? " work" : ""}" role="button" tabindex="0" aria-haspopup="dialog" aria-label="${esc(name)}"`
       + ` data-agent="${esc(a.id)}" data-path="${esc(a.path)}" data-state="${st}" style="${paletteStyle(paletteOf(a))}">`
-      + `<i class="agr-led" aria-hidden="true"></i>${agentArt(st, loopDelay(a.id))}<div class="l">${esc(name)}</div></div>`;
+      + `<i class="agr-led" aria-hidden="true"></i>${agentArt(st, loopDelay(a.id))}<div class="l" title="${esc(name)}">${esc(name)}</div></div>`;
   }
   const sigOf = (n: Map<string, string>): string => doc.agents.map((a) => `${a.id}\u0001${n.get(a.id) ?? ""}`).join("\u0002");
 
@@ -345,7 +340,7 @@ export function mountAgentsRail(d: AgentsRailDeps): AgentsRail {
       const top = list.scrollTop;
       const focused = (document.activeElement as HTMLElement | null)?.closest?.(".agr-tile")?.getAttribute("data-agent") ?? null;
       list.innerHTML = doc.agents.map((a) => tileHtml(a, n.get(a.id) ?? a.path)).join("")
-        + `<div class="tile agent agr-tile agr-add" role="button" tabindex="0" aria-label="Add a folder as an Agent" data-agr-add>${addArt()}<div class="l">add agent</div></div>`;
+        + `<div class="tile agent agr-tile agr-add" role="button" tabindex="0" aria-label="Add a folder as an Agent" data-agr-add>${addArt()}<div class="l">Add agent</div></div>`;
       list.scrollTop = top;
       renderedSig = sig;
       if (focused) tileOf(focused)?.focus({ preventScroll: true });

@@ -78,7 +78,7 @@ const SECURITY_HEADERS: [(&str, &str); 9] = [
 ];
 
 /// The 8.1 `attention.<kind>` words the relay itself mails (3.11 `mail.attention`); the page holds the same words.
-pub const ATTENTION_WORDS: [(&str, &str); 49] = [
+pub const ATTENTION_WORDS: [(&str, &str); 51] = [
     ("license-none", "No license is installed for <product>."),
     ("license-grace", "The license ended. Service stops on <date and time> unless a new license is installed."),
     ("license-expired", "The license and its grace days are over."),
@@ -129,6 +129,9 @@ pub const ATTENTION_WORDS: [(&str, &str); 49] = [
     ("aaguids-relaxed", "Some approved security key models have no FIPS certificate in their metadata. Under the High profile they would not count."),
     ("seal-key-file", "Secrets are protected by a key file next to the state. Run lucid-relay console seal-setup to use the relay's service account or a systemd encrypted credential, as the High profile needs."),
     ("seal-lost", "Saved secrets could not be unlocked on this host. Email is off; enter its secrets again. Authenticator apps must be set up again."),
+    // MR-2a 7.4: the relay count over the license (mesh mode only)
+    ("relays-over", "<used> relays run for this organization; the license covers <licensed>. Day <day> of 14: on <date> the newest <n> relays are refused from the mesh."),
+    ("relays-refused", "<n> relays are refused from the mesh: the license covers <licensed>."),
 ];
 
 /// AC-2a 13.1 (revision 3.4): the fleet console's license items, so `mail.attention` renders them too.

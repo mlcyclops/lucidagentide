@@ -731,6 +731,9 @@ demo-P-CAP.1b: ## P-CAP.1b (ADR-0590): state tracking, and a derived fact never 
 	$(BUN) run harness/scripts/demo_pcap1b.ts
 
 .PHONY: demo-P-SCANLIVE.3
+demo-P-UPDATE.2: ## P-UPDATE.2 (ADR-0742, issue #753): nothing the app writes lives in the install folder - packaged gate DB resolves under LUCID_DATA_ROOT, legacy DB moved by rename (target wins, failed move fails closed), simulated packaged install folder hashed byte-identical after one gated tool call, fail-closed gate test still green
+	$(BUN) test ./harness/memory/obs_path.test.ts ./harness/memory/obs_path_fix.test.ts ./harness/omp/install_folder_untouched.test.ts ./harness/security/gate.failclosed.test.ts
+
 demo-P-SCANLIVE.3: ## P-SCANLIVE.3 (ADR-0605, issue #632): one scanner sidecar per omp process - a stand-in sidecar records every spawn: the MCP gate's factory run 8 times starts one; 3 session imports and 3 subagent rebinds of both extensions through omp's own loader start one; a re-evaluated module graph finds the same client and its scan errors still match instanceof; with the shared sidecar dead every binding withholds its MCP result (fail-closed), the exit reaches stderr and one respawn serves them all
 	$(BUN) test ./harness/omp/shared_scanner.test.ts
 
@@ -1748,6 +1751,14 @@ demo-P-ASKPLUS.1: ## P-ASKPLUS.1 (ADR-0632): the Ask Lucid "+" menu opens in fro
 	$(BUN) run harness/scripts/demo_pvoice2.ts
 	node --check desktop/scripts/demo_p_askplus_1.mjs
 
+.PHONY: demo-P-782
+demo-P-782: ## #782: Ask Lucid welcome suggestions show their labels docked right, docked bottom and floating at 1440x900, 960x640 and 940x600 in the dark, light and contrast themes. Real-UI proof: LUCID_DEMO_CDP_URL=ws://... LUCID_DEMO_URL=http://127.0.0.1:<port>/ node desktop/scripts/demo_p_782.mjs against a QA instance
+	node --check desktop/scripts/demo_p_782.mjs
+
+.PHONY: demo-P-792
+demo-P-792: ## #792: command palette input draws no global focus ring. Real-UI proof: LUCID_DEMO_CDP_URL=ws://... LUCID_DEMO_URL=http://127.0.0.1:<port>/ node desktop/scripts/demo_p_792.mjs against a QA instance
+	node --check desktop/scripts/demo_p_792.mjs
+
 .PHONY: demo-P-SPACING.1
 demo-P-SPACING.1: ## P-SPACING.1 (ADR-0633): Settings spacing audit in a running QA instance (both layouts, every category, every card and disclosure open): no touching boxes, stacked fields share a width, even card rhythm. Needs LUCID_DEMO_CDP_URL=ws://... and LUCID_DEMO_URL=http://127.0.0.1:<port>/
 	$(BUN) test $(TEST_IGNORES) tools/ux_pr_gate.test.ts harness/adr_numbering.test.ts
@@ -1758,6 +1769,9 @@ demo-P-WTSETUP.1: ## P-WTSETUP.1 (ADR-0787): worktree setup commands (Settings >
 	$(BUN) test $(TEST_IGNORES) desktop/worktree_setup.test.ts desktop/worktree_routes.test.ts desktop/lane_worktree_manage.test.ts desktop/lane_worktree.test.ts desktop/fleet_lanes_hold.test.ts desktop/renderer/queue_model.test.ts desktop/renderer/settings_nav.test.ts tools/ux_pr_gate.test.ts harness/adr_numbering.test.ts
 	node --check desktop/scripts/demo_p_wtsetup_1.mjs
 	@if [ "$$LUCID_DEMO_BOOT" = "1" ] || { { [ -n "$$LUCID_DEMO_CDP_URL" ] || [ -n "$$LUCID_DEMO_BROWSER_URL" ]; } && [ -n "$$LUCID_DEMO_URL" ]; }; then node desktop/scripts/demo_p_wtsetup_1.mjs; else echo "demo-P-WTSETUP.1: set LUCID_DEMO_BOOT=1 (or LUCID_DEMO_BROWSER_URL and LUCID_DEMO_URL) to run the real-UI proof"; fi
+.PHONY: demo-799
+demo-799: ## #799: Knowledge graph and Agent Builder keep a chat floor at 1440/960/940, Ask Lucid docked right or floating, sidebar collapsed or expanded. Real-UI proof: LUCID_DEMO_CDP_URL=ws://... LUCID_DEMO_URL=http://127.0.0.1:<port>/ node desktop/scripts/demo_799_chat_floor.mjs against a QA instance
+	node --check desktop/scripts/demo_799_chat_floor.mjs
 
 .PHONY: demo-P-FLEET.HEAD2
 demo-P-FLEET.HEAD2: ## P-FLEET.HEAD2 (ADR-0634): the Fleet header keeps one window control (Minimize); pill restore; Escape closes the More menu before the panel; header spacing clean. Needs LUCID_DEMO_CDP_URL and LUCID_DEMO_URL for a running QA instance
@@ -2350,3 +2364,8 @@ demo-P-TERM.2: ## P-TERM.2 (ADR-0801): outside agents and the classic hub in the
 	$(BUN) test $(TEST_IGNORES) desktop/external_agents.test.ts desktop/external_lanes.test.ts desktop/external_lane_routes.test.ts desktop/terminal_routes.test.ts desktop/terminal_policy.test.ts desktop/terminal_host.test.ts tools/ux_pr_gate.test.ts harness/adr_numbering.test.ts
 	node --check desktop/scripts/demo_p_term_2.mjs
 	@if [ "$$LUCID_DEMO_UI" = "1" ]; then $(BUN) desktop/scripts/demo_p_term_2.mjs; else echo "demo-P-TERM.2: set LUCID_DEMO_UI=1 to boot the isolated QA engine (7858) and browser (9368) and run the real-UI proof"; fi
+.PHONY: demo-P-FLEET.MIN1
+demo-P-FLEET.MIN1: ## P-FLEET.MIN1 (ADR-0751): no dock covers the titlebar (the window's drag handle) and the Fleet dock's Minimize button answers on every pixel; the dock pours into its status-bar pill and grows back out of it (instant under reduced motion or CPU/memory at 80%+); the pill has a padded hit area. Real-UI proof (QA engine: bun desktop/scripts/fleet_demo/start_qa_fleet.mjs 7811): LUCID_DEMO_BROWSER_URL=http://127.0.0.1:<cdp> LUCID_DEMO_URL=http://127.0.0.1:7811/ node desktop/scripts/demo_p_fleet_min_1.mjs
+	$(BUN) test $(TEST_IGNORES) desktop/renderer/dock_genie.test.ts desktop/renderer/share_dock.test.ts harness/adr_numbering.test.ts
+	node --check desktop/scripts/demo_p_fleet_min_1.mjs
+	@if { [ -n "$$LUCID_DEMO_CDP_URL" ] || [ -n "$$LUCID_DEMO_BROWSER_URL" ]; } && [ -n "$$LUCID_DEMO_URL" ]; then node desktop/scripts/demo_p_fleet_min_1.mjs; else echo "demo-P-FLEET.MIN1: set LUCID_DEMO_BROWSER_URL (or LUCID_DEMO_CDP_URL) and LUCID_DEMO_URL to run the real-UI proof"; fi

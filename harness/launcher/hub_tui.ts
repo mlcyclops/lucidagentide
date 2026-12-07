@@ -1517,7 +1517,7 @@ export class HubComponent implements Component {
     this.#railActivate(this.#geom.rail?.[hit.row]);
   }
 
-  /** The rail column, exactly RAIL_W wide per row. The selected row (keyboard on the rail) inverts. */
+  /** The rail column, RAIL_W - 1 wide per row (render adds the divider cell). The selected row (keyboard on the rail) inverts. */
   #railBlock(rows: readonly RailRow[], h: number): string[] {
     const w = RAIL_W - 1;
     const lanes = arr(this.#data?.fleet.lanes).map(rec);
@@ -1557,7 +1557,7 @@ export class HubComponent implements Component {
     };
     const body = shown.slice(0, h).map((r, i) => (this.#railFocus && i === this.#railSel ? chalk.inverse(TXT(railLine(r, w))) : railLine(r, w, paint)));
     while (body.length < h) body.push(" ".repeat(w));
-    return body.map((l) => l + LINE("│"));
+    return body;
   }
 
   /** Remove the selected whitelist entry - standing access leaves the ledger the moment you say so. */
@@ -1621,8 +1621,7 @@ export class HubComponent implements Component {
     return body.map((line) => {
       // Exact track width or the whole pane column to the right shears (invariant 11's spirit).
       const cut = truncateToWidth(line, w - 1);
-      const pad = Math.max(0, w - 1 - Bun.stringWidth(cut));
-      return cut + " ".repeat(pad) + LINE("│");
+      return cut + " ".repeat(Math.max(0, w - 1 - Bun.stringWidth(cut)));
     });
   }
 
@@ -1964,7 +1963,10 @@ export class HubComponent implements Component {
       strip: { row: 1 + bodyH, cells: strip.cells },
     };
     const column = rail ? this.#railBlock(rail, bodyH) : left ? this.#sidebarBlock(bodyH) : null;
-    const body = column ? column.map((s, i) => s + (panes[i] ?? "")) : panes;
+    // #809: the column owns w - 1 cells; its last cell is the divider only when an overlay replaced
+    // the pane boxes. Otherwise each pane box's own left border is the one shared rule.
+    const sep = overlaid ? LINE("│") : " ";
+    const body = column ? column.map((s, i) => s + sep + (panes[i] ?? "")) : panes;
     // ADR-0541: a Herd server names its instance and how many terminals are on it right now.
     const rightPlain = this.#server
       ? `${this.#engine.flavor} engine · herd ${this.#server.name} · ${this.#server.clients()} attached `
@@ -1985,11 +1987,32 @@ export class HubComponent implements Component {
             ? ` rename ${this.#promptKind === "space-rename" ? "space" : "tab"}: ${this.#prompt.text}▌  (⏎ save · esc cancel)`
           : "";
     const hint = this.#reader ? " j/k scroll · ctrl+u/d page · esc closes the page" : this.#help ? " any key closes help" : this.#palette ? " palette: type to filter · ⇅ or ⌃n/⌃p move · ⏎ act · esc closes" : composing || ` ${this.#prompt ? DECK_HINTS.prompting : this.#railFocus && railOn ? DECK_HINTS.rail : deckHint} · ⌃k palette · ? help`;
-    const leftPlain = truncateToWidth(composing || (this.#status ? ` ${this.#status}` : hint), Math.max(0, width - Bun.stringWidth(rightPlain) - 1));
-    const pad = Math.max(1, width - Bun.stringWidth(leftPlain) - Bun.stringWidth(rightPlain));
+    const room = Math.max(0, width - Bun.stringWidth(rightPlain) - 2);
+    const leftPlain = composing || this.#status ? truncateToWidth(composing || ` ${this.#status}`, room) : fitHint(hint, room);
+    const pad = Math.max(0, width - Bun.stringWidth(leftPlain) - Bun.stringWidth(rightPlain));
     const statusBar = (this.#status ? AMBER(leftPlain) : TXT_3(leftPlain)) + " ".repeat(pad) + TXT_3(rightPlain);
     return [this.#topBar(width), ...body, strip.line, statusBar];
   }
+}
+
+/** #811: fit a ` a · b · c` hint into `max` cells. The last item (`? help`) always stays last and the
+ *  first item (in Herd often a notice or error) always stays first, char-truncated when it alone
+ *  is too wide. Middle items that do not fit are skipped, so a long one does not hide later ones.
+ *  When the first item would shrink below 10 cells, the last item alone is shown; a single-item hint
+ *  just char-truncates. */
+export function fitHint(hint: string, max: number): string {
+  const items = hint.split(" · ");
+  if (items.length === 1) return truncateToWidth(hint, max);
+  const first = items[0]!;
+  const tail = ` · ${items.at(-1)!}`;
+  const avail = max - Bun.stringWidth(tail);
+  if (Bun.stringWidth(first) > avail) return avail >= 10 ? truncateToWidth(first, avail) + tail : truncateToWidth(` ${items.at(-1)!}`, max);
+  let out = first;
+  for (const item of items.slice(1, -1)) {
+    const next = `${out} · ${item}`;
+    if (Bun.stringWidth(next) <= avail) out = next;
+  }
+  return out + tail;
 }
 
 // ---- entry -------------------------------------------------------------------------------------

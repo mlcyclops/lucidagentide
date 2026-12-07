@@ -21,6 +21,7 @@ import { sessionFiles, sessionFilesVersion } from "./session_files.ts";
 import { Db } from "../harness/memory/db.ts";
 import { resolveMigrationsDir } from "../harness/migrations_dir.ts";
 import { mirrorPathFor, readHarnessMirror, snapshotHarnessMemory, type HarnessMemory } from "../harness/memory/obs_mirror.ts";
+import { obsDbPath } from "../harness/memory/obs_path.ts"; // P-UPDATE.2 (ADR-0742): packaged -> data root
 import { pathWithin } from "../desktop/path_guard.ts";
 import { gitExe } from "../harness/runs/sandbox_exec.ts";
 import { aggregateAiLoc, readAiLocSamples } from "../desktop/ailoc_read.ts"; // P-LOC.4 (ADR-0211): AI-LOC from the GUI-owned ledger
@@ -521,9 +522,9 @@ export type { HarnessMemory };
  *  existsSync was false, and the Memory panel showed its empty state forever in installed builds
  *  (the ADR-0303 bug class). Derive the repo root by PROBING through the memory store's real
  *  migrations directory - dev runs, LUCID_RESOURCES, and the execPath fallback all covered. */
-export const OBS_DB_PATH = join(
-  resolveMigrationsDir("harness/memory", join(import.meta.dir, "..", "harness", "memory")),
-  "..", "..", "..", "agent_obs.duckdb",
+export const OBS_DB_PATH = obsDbPath(
+  process.env,
+  join(resolveMigrationsDir("harness/memory", join(import.meta.dir, "..", "harness", "memory")), "..", "..", ".."),
 );
 
 // P-PERF.3: harnessMemory + aiLocSummary each open a fresh READ_ONLY DuckDB per call (~1s each as the obs DB

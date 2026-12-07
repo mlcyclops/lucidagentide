@@ -52,8 +52,8 @@ pub(super) const NOT_SENT: &str = "the text could not be sent";
 const UNKNOWN: &str = "unknown path";
 const NOT_STORED: &str = "the text could not be stored; try again";
 // relay.json `phone.sms` (section 10.1)
-const SHAPE: &str = "relay settings: phone.sms must be {provider, api_user, api_password_file, api_url, callback_listen, callback_from, callback_token_file}";
-const FIELDS: [&str; 7] = ["provider", "api_user", "api_password_file", "api_url", "callback_listen", "callback_from", "callback_token_file"];
+const SHAPE: &str = "relay settings: phone.sms must be {provider, api_user, api_password_file, api_url, callback_listen, callback_from, callback_token_file, callback_url}";
+const FIELDS: [&str; 8] = ["provider", "api_user", "api_password_file", "api_url", "callback_listen", "callback_from", "callback_token_file", "callback_url"];
 const PROVIDER: &str = "relay settings: phone.sms.provider must be voipms";
 const USER: &str = "relay settings: phone.sms.api_user must name the voip.ms API user (the account's email)";
 const PASSWORD: &str = "relay settings: phone.sms.api_password_file must be a readable file holding the voip.ms API password";
@@ -61,6 +61,7 @@ const URL: &str = "relay settings: phone.sms.api_url must be an https URL (http 
 const LISTEN: &str = "relay settings: phone.sms.callback_listen must be host:port (where voip.ms delivers texts)";
 const FROM: &str = "relay settings: phone.sms.callback_from must list address ranges (CIDR), or be empty for any";
 const TOKEN: &str = "relay settings: phone.sms.callback_token_file must hold a random token of at least 32 letters, digits, '-', '_', '.' or '~'";
+const CALLBACK_URL: &str = "relay settings: phone.sms.callback_url must be this node's public https origin (like https://sfu.example.com:7443, no path)";
 
 /// The provider's API: where it answers, and its TLS (None: plain http, a loopback host only).
 struct Api {
@@ -80,6 +81,9 @@ pub struct Cfg {
     port: u16,
     from: Vec<Cidr>,
     token: String,
+    /// The public origin voip.ms reaches this node's callback listener at (`https://host[:port]`, "" = the SMS
+    /// callbacks are left alone): failover points the numbers' callbacks here.
+    callback_url: String,
 }
 
 /// A multipart/form-data body of `fields` (names are ASCII constants; values are sent as they are, UTF-8).
@@ -156,6 +160,87 @@ impl Cfg {
         }
         Ok(changed)
     }
+
+    /// `phone.sms.callback_url` is set: failover points the SMS callbacks at this node.
+    pub(super) fn has_callback_url(&self) -> bool {
+        !self.callback_url.is_empty()
+    }
+
+    /// Phone failover (relay.json `phone.sms.callback_url`): texts follow calls to this node. Each number's SMS
+    /// settings come from `getDIDsInfo`; a number whose texts and URL callback are on and whose callback is this
+    /// relay's (`/v1/sms/voipms/<token>`) but on another origin (scheme, host and port) gets `setSMS` with the same
+    /// path, token and query template on `callback_url`, and every other SMS setting as voip.ms gave it (a number
+    /// without texts, or whose callback goes elsewhere, is left alone). Ok: how many numbers' callbacks are this
+    /// relay's, and what changed (`<number> <old origin> to <new origin>`); Err: the first call that failed or that
+    /// voip.ms refused (nothing after it is tried).
+    pub(super) fn callback_numbers(&self, numbers: &[String]) -> Result<(usize, Vec<String>), String> {
+        let mut here = 0;
+        let mut changed = Vec::new();
+        for number in numbers {
+            let did = provider_number(number);
+            let info = self.call("getDIDsInfo", &[("did", did.clone())])?;
+            let status = pj::text_of(&info, "status");
+            if status != "success" {
+                return Err(format!("getDIDsInfo {number}: {status}"));
+            }
+            let Some(d) = info.get("dids").and_then(Value::as_array).and_then(|a| a.first()).and_then(Value::as_object) else { continue };
+            let current = pj::str_or(d.get("sms_url_callback"));
+            let Some((origin, rest)) = split_origin(&current) else { continue };
+            if !on(d.get("sms_enabled")) || !on(d.get("sms_url_callback_enabled")) || !rest.starts_with(CALLBACK_PREFIX) {
+                continue;
+            }
+            here += 1;
+            if same_origin(origin, &self.callback_url) {
+                continue;
+            }
+            // setSMS sets every SMS setting of the number: what voip.ms gave, with the callback on this node
+            let mut fields = vec![("did", did), ("enable", "1".to_string())];
+            for (from, to, flag) in [("sms_email_enabled", "email_enabled", true), ("sms_email", "email_address", false), ("sms_forward_enabled", "sms_forward_enable", true), ("sms_forward", "sms_forward", false)] {
+                if let Some(v) = d.get(from) {
+                    fields.push((to, if flag { bit(Some(v)).to_string() } else { pj::str_or(Some(v)) }));
+                }
+            }
+            fields.push(("url_callback_enable", "1".to_string()));
+            fields.push(("url_callback", format!("{}{rest}", self.callback_url)));
+            if let Some(v) = d.get("sms_url_callback_retry") {
+                fields.push(("url_callback_retry", bit(Some(v)).to_string()));
+            }
+            let set = self.call("setSMS", &fields)?;
+            let status = pj::text_of(&set, "status");
+            if status != "success" {
+                return Err(format!("setSMS {number}: {status}"));
+            }
+            changed.push(format!("{number} {origin} to {}", self.callback_url));
+        }
+        Ok((here, changed))
+    }
+}
+
+/// A voip.ms flag (`"1"`, 1 or true) is on.
+fn on(v: Option<&Value>) -> bool {
+    matches!(v, Some(Value::Bool(true))) || pj::str_or(v) == "1"
+}
+
+/// A voip.ms flag as its API takes it: "1" or "0".
+fn bit(v: Option<&Value>) -> &'static str {
+    if on(v) {
+        "1"
+    } else {
+        "0"
+    }
+}
+
+/// An http(s) URL as its origin (`scheme://authority`) and the rest (path and query); None when it is none.
+fn split_origin(url: &str) -> Option<(&str, &str)> {
+    let start = url.find("://")? + 3;
+    let end = url[start..].find(['/', '?']).map_or(url.len(), |i| start + i);
+    (url.starts_with("https://") || url.starts_with("http://")).then(|| (&url[..end], &url[end..]))
+}
+
+/// Two origins name the same scheme, host (any case) and port (a missing port is the scheme's).
+fn same_origin(a: &str, b: &str) -> bool {
+    let key = |u: &str| api_url(u).map(|(tls, host, port, _)| (tls, host.to_ascii_lowercase(), port));
+    matches!((key(a), key(b)), (Some(x), Some(y)) if x == y)
 }
 
 /// In memory: the settings and each person's recent outbound texts (monotonic times, for the rate).
@@ -318,7 +403,18 @@ fn parse(v: &Value) -> Result<Cfg, String> {
         Some(_) => return Err(FROM.into()),
     }
     let token = o.get("callback_token_file").and_then(Value::as_str).and_then(read_secret).filter(|t| good_token(t)).ok_or_else(|| TOKEN.to_string())?;
-    Ok(Cfg { user, password, api: Api { tls, host: api_host, port: api_port, path }, host, port, from, token })
+    let callback_url = match o.get("callback_url") {
+        None | Some(Value::Null) => String::new(),
+        Some(Value::String(u)) => {
+            let u = u.trim().trim_end_matches('/');
+            match api_url(u) {
+                Some((true, _, _, path)) if path == "/" => u.to_string(),
+                _ => return Err(CALLBACK_URL.into()),
+            }
+        }
+        Some(_) => return Err(CALLBACK_URL.into()),
+    };
+    Ok(Cfg { user, password, api: Api { tls, host: api_host, port: api_port, path }, host, port, from, token, callback_url })
 }
 
 impl State {
@@ -334,7 +430,7 @@ impl State {
             Some(v) => {
                 let cfg = parse(v)?;
                 let secure = if cfg.api.tls.is_some() { "https" } else { "http" };
-                log_info(&format!("sms configured provider={VOIPMS} api={secure}://{}:{} callback={}:{}", cfg.api.host, cfg.api.port, cfg.host, cfg.port));
+                log_info(&format!("sms configured provider={VOIPMS} api={secure}://{}:{} callback={}:{} callback_url={}", cfg.api.host, cfg.api.port, cfg.host, cfg.port, kv(&cfg.callback_url)));
                 Some(Arc::new(cfg))
             }
         };
@@ -753,7 +849,8 @@ mod tests {
     }
 
     impl Fake {
-        fn new(reply: &'static str) -> Fake {
+        fn new(reply: impl Into<String>) -> Fake {
+            let reply: String = reply.into();
             let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
             let url = format!("http://127.0.0.1:{}/api/v1/rest.php", listener.local_addr().unwrap().port());
             let forms = Arc::new(Mutex::new(Vec::new()));
@@ -893,6 +990,74 @@ mod tests {
         let refused = Fake::new(r#"{"status":"invalid_did"}"#);
         let api = parse(&sms_settings(&refused.url)).unwrap();
         assert_eq!(api.route_numbers(&routes("sip:88111")).err().unwrap(), format!("getDIDsInfo {LINE}: invalid_did"));
+    }
+
+    /// getDIDsInfo's answer for LINE: texts `sms` ("1" or "0") with the URL callback `callback`, email on, retry on.
+    fn did_info(callback: &str, sms: &str) -> String {
+        format!(
+            r#"{{"status":"success","dids":[{{"did":"9415550100","routing":"sip:88104","sms_enabled":"{sms}","sms_email_enabled":"1","sms_email":"ann@x.test","sms_forward_enabled":"0","sms_forward":"","sms_url_callback_enabled":"1","sms_url_callback":"{callback}","sms_url_callback_retry":"1"}}]}}"#
+        )
+    }
+
+    /// The voip.ms API at `fake` with `callback_url`.
+    fn with_callback(fake: &Fake, callback_url: &str) -> Cfg {
+        let mut s = sms_settings(&fake.url);
+        s["callback_url"] = json!(callback_url);
+        parse(&s).unwrap()
+    }
+
+    #[test]
+    fn sms_callbacks_move_to_this_node_keeping_path_token_and_settings() {
+        let numbers = vec![LINE.to_string()];
+        let template = format!("/v1/sms/voipms/{TOKEN_TEXT}?to={{TO}}&from={{FROM}}&message={{MESSAGE}}&id={{ID}}&date={{TIMESTAMP}}&media={{MEDIA}}");
+        // the callback reaches the other node: setSMS on this node's origin, the path, token, query and settings kept
+        let fake = Fake::new(did_info(&format!("https://sfu.emertins.com:7443{template}"), "1"));
+        let api = with_callback(&fake, "https://sfu-azure.emertins.com:7443");
+        assert_eq!(api.callback_numbers(&numbers).unwrap(), (1, vec![format!("{LINE} https://sfu.emertins.com:7443 to https://sfu-azure.emertins.com:7443")]));
+        let forms = fake.forms.lock().clone();
+        assert_eq!(forms.len(), 2);
+        let read: Obj = forms[0].iter().map(|(k, v)| (k.clone(), json!(v))).collect();
+        assert_eq!((&read["method"], &read["did"]), (&json!("getDIDsInfo"), &json!("9415550100")));
+        let set: Vec<(String, String)> = forms[1].iter().filter(|(k, _)| !["api_username", "api_password", "content_type"].contains(&k.as_str())).cloned().collect();
+        let want = [
+            ("method", "setSMS".to_string()),
+            ("did", "9415550100".to_string()),
+            ("enable", "1".to_string()),
+            ("email_enabled", "1".to_string()),
+            ("email_address", "ann@x.test".to_string()),
+            ("sms_forward_enable", "0".to_string()),
+            ("sms_forward", String::new()),
+            ("url_callback_enable", "1".to_string()),
+            ("url_callback", format!("https://sfu-azure.emertins.com:7443{template}")),
+            ("url_callback_retry", "1".to_string()),
+        ];
+        assert_eq!(set, want.iter().map(|(k, v)| (k.to_string(), v.clone())).collect::<Vec<_>>());
+        // already on this node (the host in any case, a trailing slash): one read, no change
+        let api = with_callback(&fake, "https://SFU.emertins.com:7443/");
+        assert_eq!(api.callback_numbers(&numbers).unwrap(), (1, Vec::new()));
+        assert_eq!(fake.forms.lock().len(), 3);
+        assert_eq!(fake.last()["method"], json!("getDIDsInfo"));
+        // a callback to something else, or a number without texts, is left alone
+        for reply in [did_info("https://hooks.example.com/sms?to={TO}", "1"), did_info(&format!("https://sfu.emertins.com:7443{template}"), "0")] {
+            let other = Fake::new(reply.clone());
+            assert_eq!(with_callback(&other, "https://sfu-azure.emertins.com:7443").callback_numbers(&numbers).unwrap(), (0, Vec::new()));
+            assert_eq!(other.forms.lock().len(), 1, "{reply}");
+        }
+        // voip.ms refuses: the error names the call and its status
+        let refused = Fake::new(r#"{"status":"invalid_did"}"#);
+        assert_eq!(with_callback(&refused, "https://sfu-azure.emertins.com:7443").callback_numbers(&numbers).err().unwrap(), format!("getDIDsInfo {LINE}: invalid_did"));
+        // the origin is scheme, host and port; callback_url is an https origin only
+        assert!(same_origin("https://a.test", "https://A.test:443") && !same_origin("https://a.test", "https://a.test:7443") && !same_origin("http://a.test", "https://a.test"));
+        let parsed = |v: Value| {
+            let mut s = sms_settings("http://127.0.0.1:9/api");
+            s["callback_url"] = v;
+            parse(&s).map(|c| c.callback_url)
+        };
+        assert_eq!(parsed(json!(" https://sfu-azure.emertins.com:7443/ ")).unwrap(), "https://sfu-azure.emertins.com:7443");
+        for bad in [json!("http://sfu.test:7443"), json!("https://sfu.test/v1/sms"), json!("https://sfu.test?x=1"), json!(""), json!(7)] {
+            assert_eq!(parsed(bad.clone()).err().unwrap_or_default(), CALLBACK_URL, "{bad}");
+        }
+        assert!(!parse(&sms_settings("http://127.0.0.1:9/api")).unwrap().has_callback_url());
     }
 
     fn with_provider(provider: &str) -> Value {

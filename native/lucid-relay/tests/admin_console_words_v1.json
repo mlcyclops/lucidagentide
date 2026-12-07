@@ -161,6 +161,8 @@
   ],
   "banner.seats-over": "<seated> people use Meeting Hub; the license covers <users>. On <date> the relay takes seats from <n> people. Request more seats, or pick who gives up a seat.",
   "banner.seats-over.button": "Request more seats",
+  "banner.relays-over": "<used> relays run; the license covers <licensed>. On <date> the newest <n> relays stop. Ask for a license with more relays, or remove relays.",
+  "card.relays": "Relays",
   "locked.title": "<product> needs a license",
   "locked.body": "This relay's license does not include <product>, so its pages are not available. Security actions stay on the Security page. Install a license that includes <product>.",
   "locked.reason": "Why: <problem>",
@@ -217,6 +219,8 @@
   "attention.clock-back": "This relay's clock is behind the last time it trusted. Deadlines still count from that time. Fix the clock.",
   "attention.aaguids-relaxed": "Some approved security key models have no FIPS certificate in their metadata. Under the High profile they would not count.",
   "attention.seal-key-file": "Secrets are protected by a key file next to the state. Run lucid-relay console seal-setup to use the relay's service account or a systemd encrypted credential, as the High profile needs.",
+  "attention.relays-over": "<used> relays run for this organization; the license covers <licensed>. Day <day> of 14: on <date> the newest <n> relays are refused from the mesh.",
+  "attention.relays-refused": "<n> relays are refused from the mesh: the license covers <licensed>.",
   "attention.seal-lost": "Saved secrets could not be unlocked on this host. Email is off; enter its secrets again. Authenticator apps must be set up again.",
   "admins.unproven": "Not signed in since the upgrade",
   "meet.viewer-rights": "Signed in with a passkey that does not come from your Meeting Hub device, so admin actions are off. Sign out, then sign in with a passkey you added from your own Meeting Hub device.",
@@ -742,6 +746,10 @@
    "button": [
     "Send request"
    ],
+   "protect": [
+    "Their phones and Meeting Hubs will wipe Lucid's data for <label> the next time they connect."
+   ],
+   "note": "AP-1 6: the 'protect' line follows the body only on a Meeting Hub relay when the person's organization's current policy has protect; <label> is that policy's label.",
    "second": false
   },
   "request-renew": {
@@ -1602,6 +1610,10 @@
   "mail.seats-over": {
    "subject": "Meeting Hub on <host>: <seated> people, <users> seats",
    "body": "<seated> people use Meeting Hub on <host>, and the license covers <users>.\n\nOn <date> (day 14), the relay takes seats from <n> people: first those an admin picked, then the newest. Relay admins keep their seats, and no certificate is revoked.\n\nTo keep everyone, request more seats: <console>#/meet/seats\nTo choose who gives up a seat, use the same page."
+  },
+  "mail.relays-over": {
+   "subject": "More relays than your Meeting Hub license covers",
+   "body": "<used> relays run for Meeting Hub on <host>, and the license covers <licensed>.\n\nOn <date> (day 14), the newest <n> relays are refused from the mesh. The relay that serves people keeps serving.\n\nTo keep every relay, ask for a license with more relays, or remove relays from the relay directory: <console>#/meet/relays"
   },
   "mail.seats-request": {
    "subject": "Meeting Hub seat request, license <license id>",
