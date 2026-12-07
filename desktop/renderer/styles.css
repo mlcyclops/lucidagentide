@@ -5475,9 +5475,8 @@ body.preview-open .thread{font-size:.9em}
 .provhub-sec-h b{font-size:12.5px;color:var(--txt)}
 .provhub-sec-h span{font-size:11px;color:var(--txt-3)}
 .provhub-sec-h .btn-link{margin-left:auto;font-size:11.5px}
-/* #797: font:inherit took the card's body size; match the .set-note 11.5px and center the icon */
-.prov-row>.btn-link[data-guide]{font-size:11.5px;display:inline-flex;align-items:center;gap:4px}
-.set-note a{white-space:nowrap}
+/* #797: font:inherit took the card body size; match .prov-hint 11px and center the icon */
+.prov-row>.btn-link[data-guide]{font-size:11px;display:inline-flex;align-items:center;gap:4px}
 .provhub-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:8px}
 .provhub-item{border:1px solid var(--line);border-radius:11px;background:var(--bg-2);overflow:hidden;transition:border-color var(--t),box-shadow var(--t)}
 .provhub-item:hover{border-color:var(--line-strong)}
@@ -5621,7 +5620,7 @@ body.preview-open .thread{font-size:.9em}
 .prov-hint{margin-top:2px;font-size:11px;color:var(--txt-3);line-height:1.45;display:flex;gap:5px;align-items:flex-start}
 .prov-hint svg{flex:none;margin-top:1px;opacity:.7}
 .prov-hint>span{flex:1;min-width:0;overflow-wrap:anywhere}
-.prov-hint a{color:var(--accent-2);text-decoration:underline}
+.prov-hint a{color:var(--accent-2);text-decoration:underline;white-space:nowrap}
 /* P-NETWL.2 (ADR-0106): whitelist add-form controls as a balanced 2x2 GRID. `minmax(0,1fr)` lets each cell
    shrink with the panel (no overflow/clipping ever), and equal tracks keep the pair-of-selects layout even at
    any width - then a single column on a very narrow panel. Selects need min-width:0 so a cell can shrink. */
