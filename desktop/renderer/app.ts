@@ -20102,6 +20102,7 @@ function wire(): void {
     fleetStatus: bridge.fleetStatus, fleetWatch: bridge.fleetWatch, fleetCancel: bridge.fleetCancel, fleetStop: bridge.fleetStop,
     fleetRemove: bridge.fleetRemove, subagents: bridge.subagents, perf: perfWatch, stopMain: stopTurn, mainBusy: () => state.streaming,
     fleetTranscript: bridge.fleetTranscript, fleetPrompt: bridge.fleetPrompt, fleetQueueAdd: bridge.fleetQueueAdd,
+    attach: bridge, // P-ATTACH.1 (ADR-0598): the panel's prompt box stages files like every other prompt bar
     // P-VIZ.LANE1 (ADR-0683): the node panel's staged strip and drain are the grid card's calls; the open (or
     // minimized) Fleet dock drains the queues itself, so the panel only drains while there is none.
     fleetQueuePeek: bridge.fleetQueuePeek, fleetQueueRemove: bridge.fleetQueueRemove, fleetQueueMove: bridge.fleetQueueMove,

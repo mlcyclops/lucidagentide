@@ -9,6 +9,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { zipEntries } from "../harness/kb/zip.ts";
+import { makeTextPdf } from "../harness/knowledge/pdf_fixture.ts";
 import { UNTRUSTED_END, UNTRUSTED_START } from "../harness/prompt/assembler.ts";
 import { askLucidUser } from "./ask_lucid.ts";
 import { withAttachedFiles } from "./ask_lucid_service.ts";
@@ -116,6 +117,16 @@ describe("stageAttachment", () => {
     expect(broken.ok).toBe(false);
     if (!broken.ok) expect(broken.error).toBe("bad.pdf was not added: its text could not be read (not a PDF).");
     expect(existsSync(join(root, DAY, "att-2"))).toBe(false);
+  });
+
+  test("a real PDF arriving as a Node Buffer stages with its text (the engine's upload path for every prompt bar)", async () => {
+    // POST /api/attachments decodes with Buffer.from(base64) for the main composer, Fleet lanes and Ask Lucid alike;
+    // the default extractor used to hand pdf.js that Buffer, which it refuses, so every PDF came back Blocked.
+    const data = Buffer.from(makeTextPdf(["Topic summary for the proposal.", "Second page of the topic."]));
+    const r = await stageAttachment({ name: "topic.pdf", data }, deps());
+    expect(r.ok).toBe(true);
+    if (r.ok) expect(r.attachment).toMatchObject({ kind: "pdf", pages: 2 });
+    expect(scanned.at(-1)).toContain("Second page of the topic.");
   });
 
   test("a Word document's text is extracted from the package", async () => {

@@ -1,0 +1,57 @@
+{
+  "about": "P-PROMPTBARS.1 (ADR-0753, AGENTS.md invariant #13): every prompt bar in LUCID, what it is for, and what it carries. A fix or feature for one bar is checked against every bar here. tools/ux_pr_gate.ts reads this file to decide when a PR must say which bars it covered; desktop/scripts/demo_p_promptbars_1.mjs reads it to drive the '+' of every bar that carries files. A new prompt bar is added here in the same PR that adds it.",
+  "bars": [
+    {
+      "id": "composer",
+      "name": "Main composer",
+      "module": "desktop/renderer/app.ts",
+      "goal": "Prompts for Main, the user's own agent.",
+      "carries": ["text", "images", "files", "folders", "knowledge", "skills", "connectors"],
+      "ui": { "input": "#input", "plus": "#ctPlus", "files": "#composerFiles", "images": "#composerThumbs" }
+    },
+    {
+      "id": "fleet-lane",
+      "name": "Fleet lane card",
+      "module": "desktop/renderer/fleet_grid.ts",
+      "goal": "Prompts for one Fleet agent, staged while it is busy.",
+      "carries": ["text", "images", "files", "folders", "knowledge", "skills", "connectors"],
+      "ui": { "input": "[data-fleet-input]", "plus": "[data-fleet-plus]", "files": "[data-fleet-files]", "images": "[data-fleet-attach]" }
+    },
+    {
+      "id": "worlds-panel",
+      "name": "Agent Worlds panel (Direct)",
+      "module": "desktop/renderer/viz_view.ts",
+      "goal": "The Fleet lane card's prompt box, in the panel an avatar opens in Agent Worlds.",
+      "carries": ["text", "images", "files", "folders"],
+      "ui": { "input": "[data-viz-panel-input]", "plus": "[data-viz-panel-plus]", "files": "[data-viz-panel-files]", "images": "[data-viz-panel-attach]" }
+    },
+    {
+      "id": "ask-lucid",
+      "name": "Ask Lucid",
+      "module": "desktop/renderer/ask_lucid_panel.ts",
+      "goal": "Questions about LUCID itself, answered beside the work.",
+      "carries": ["text", "images", "files", "knowledge"],
+      "ui": { "input": ".al-input", "plus": ".al-plus", "files": ".al-files", "images": ".al-thumbs" }
+    },
+    {
+      "id": "worlds-talk",
+      "name": "Agent Worlds panel (Talk)",
+      "module": "desktop/renderer/viz_talk.ts",
+      "goal": "Ask a figure about its own work; it answers only from that work, so it takes text and voice, never files.",
+      "carries": ["text", "voice"],
+      "ui": { "input": "[data-viz-talk-input]" }
+    }
+  ],
+  "shared": [
+    "desktop/renderer/attach_ui.ts",
+    "desktop/renderer/composer_attachments.ts",
+    "desktop/attach_kinds.ts",
+    "desktop/attachments.ts",
+    "harness/knowledge/pdf.ts"
+  ],
+  "markers": [
+    "createAttachTray", "mountPlusMenu", "plusMenuItems", "plusButtonTip", "syncPlusButton", "pickFiles", "bindFileDrop",
+    "clipboardFiles", "isAttachShortcut", "adoptStagedIds", "sentFileMeta", "readLaneImages", "stageImageFiles",
+    "attachmentStage", "fleetPrompt", "fleetQueueAdd", "stagedChip"
+  ]
+}
