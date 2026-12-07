@@ -2,11 +2,12 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 // P-GITAI.1 (ADR-0783): commit help. The prompt builders (constraints, fencing, caps), hook-failure parsing, the
-// GitHub CLI parsers over recorded fixtures, the engine flow over injected deps, and one real git repository with a
-// failing pre-commit hook.
+// GitHub CLI parsers over recorded fixtures, the engine flow over injected deps, and real git repositories: a failing
+// pre-commit hook in .git/hooks, a config an agent could plant (core.hooksPath, a filter driver) refused by key, and a
+// textconv driver Draft never runs.
 
 import { describe, expect, test } from "bun:test";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { UNTRUSTED_END, UNTRUSTED_START } from "../harness/prompt/assembler.ts";
@@ -194,7 +195,7 @@ function fake(o: { git?: (args: string[]) => RunResult; gh?: (args: string[]) =>
   return f;
 }
 const hookRepo = (args: string[]): RunResult => {
-  if (args[0] === "rev-parse" && args[1] === "--git-path") return { code: 0, out: `.git/${args[2]}\n`, err: "" };
+  if (args[0] === "rev-parse" && args.includes("--git-common-dir")) return { code: 0, out: "/repo/.git\n", err: "" };
   if (args.includes("--name-only")) return { code: 0, out: "src/a.ts\0src/b.ts\0", err: "" };
   if (args[0] === "commit") return { code: 1, out: "", err: `${ESC}[31mlint: src/a.ts:3 trailing whitespace${ESC}[0m\n` };
   return { code: 0, out: "", err: "" };
@@ -208,6 +209,7 @@ describe("GitAi", () => {
     expect(c.ok && "refused" in c.data && c.data.refused).toBe("hook");
     const st = await ai.status("lane-1");
     expect(st.ok && st.data.failure?.output).toBe("lint: src/a.ts:3 trailing whitespace");
+    expect(st.ok && st.data.hooks).toEqual(["pre-commit"]); // named before the next Commit
     const fix = await ai.fix("lane-1");
     expect(fix.ok).toBe(true);
     expect(f.staged).toHaveLength(1);
@@ -294,39 +296,114 @@ describe("GitAi", () => {
 
 // ── a real repository with a failing pre-commit hook ──────────────────────────────────────────────────────
 
+/** Plain git for setup and for the controls that prove a hook, filter or driver is real (it runs without the guard). */
+function plainGit(dir: string, ...args: string[]): string {
+  const r = Bun.spawnSync(["git", "-c", "core.autocrlf=false", ...args], { cwd: dir, stdout: "pipe", stderr: "pipe", env: { ...process.env } });
+  if (r.exitCode !== 0) throw new Error(`git ${args.join(" ")}: ${r.stderr.toString()}`);
+  return r.stdout.toString().trim();
+}
+const fwd = (p: string): string => p.replace(/\\/g, "/");
+
+/** A repository with one commit (a.txt) in its own temp folder, plus a script that leaves a marker when it runs and
+ *  passes stdin through (a hook, a filter or a textconv driver). */
+function scratchRepo(): { root: string; dir: string; marker: string; script: string } {
+  const root = mkdtempSync(join(tmpdir(), "lucid-gitai-"));
+  const dir = join(root, "repo");
+  mkdirSync(dir);
+  plainGit(dir, "init", "-q", "-b", "main");
+  plainGit(dir, "config", "user.name", "QA");
+  plainGit(dir, "config", "user.email", "qa@example.invalid");
+  plainGit(dir, "config", "commit.gpgsign", "false");
+  writeFileSync(join(dir, "a.txt"), "one\n");
+  plainGit(dir, "add", "a.txt");
+  plainGit(dir, "commit", "-q", "--no-verify", "-m", "init");
+  const marker = join(root, "ran");
+  const script = join(root, "leave-marker.sh");
+  writeFileSync(script, `#!/bin/sh\necho ran >> "${fwd(marker)}"\ncat "$@"\n`);
+  chmodSync(script, 0o755);
+  return { root, dir, marker, script };
+}
+
+function realAi(dir: string, staged: string[] = []): GitAi {
+  return new GitAi({ ...realGitAiIo, complete: async () => "Add two", scan: async () => ({ block: false, reason: "" }), laneCwd: async () => dir, stage: (_l, t) => { staged.push(t); return { ok: true, queued: staged.length }; } });
+}
+
 describe("real git", () => {
-  test("the hook runs, rejects the commit, HEAD stays, and a clean commit goes through", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "lucid-gitai-"));
+  test("the repository's own pre-commit hook is named, runs, rejects the commit, HEAD stays, and a clean commit goes through", async () => {
+    const { root, dir } = scratchRepo();
     try {
-      const io = realGitAiIo;
-      const git = async (...args: string[]) => { const r = await io.git(dir, args); if (r.code !== 0) throw new Error(`git ${args.join(" ")}: ${r.err}`); return r.out.trim(); };
-      await git("init", "-q", "-b", "main");
-      await git("config", "user.name", "QA");
-      await git("config", "user.email", "qa@example.invalid");
-      await git("config", "commit.gpgsign", "false");
-      await git("config", "core.hooksPath", ".git/hooks"); // a machine-wide core.hooksPath must not hide this repo's hook
-      writeFileSync(join(dir, "a.txt"), "one\n");
-      await git("add", "a.txt");
-      await git("commit", "-q", "-m", "init");
-      const head = await git("rev-parse", "HEAD");
+      const git = (...args: string[]) => plainGit(dir, ...args);
+      const head = git("rev-parse", "HEAD");
       const hook = join(dir, ".git", "hooks", "pre-commit");
       mkdirSync(join(dir, ".git", "hooks"), { recursive: true });
       writeFileSync(hook, "#!/bin/sh\necho 'lint: a.txt:2 trailing whitespace' >&2\nexit 1\n");
       chmodSync(hook, 0o755);
       writeFileSync(join(dir, "a.txt"), "one\ntwo \n");
-      await git("add", "a.txt");
+      git("add", "a.txt");
       const staged: string[] = [];
-      const ai = new GitAi({ ...io, complete: async () => "", scan: async () => ({ block: false, reason: "" }), laneCwd: async () => dir, stage: (_l, t) => { staged.push(t); return { ok: true, queued: staged.length }; } });
+      const ai = realAi(dir, staged);
+      const st = await ai.status("lane");
+      expect(st.ok && st.data.hooks).toEqual(["pre-commit"]);
       const c = await ai.commit("lane", "Add two");
       expect(c.ok && "refused" in c.data ? c.data.refused : "committed").toBe("hook");
-      expect(await git("rev-parse", "HEAD")).toBe(head);
+      expect(git("rev-parse", "HEAD")).toBe(head);
       expect((await ai.fix("lane")).ok).toBe(true);
       expect(staged).toHaveLength(1);
       expect(fenced(staged[0]!)).toEqual(["a.txt", "Add two", "lint: a.txt:2 trailing whitespace"]);
       rmSync(hook);
       const ok = await ai.commit("lane", "Add two");
       expect(ok.ok && "head" in ok.data).toBe(true);
-      expect(await git("rev-parse", "HEAD")).not.toBe(head);
-    } finally { rmSync(dir, { recursive: true, force: true }); }
+      expect(git("rev-parse", "HEAD")).not.toBe(head);
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  }, 60_000);
+
+  // ADR-0783 amendment: an agent can write the repository config. A hooksPath it sets would redirect Commit's hooks to
+  // code of its choosing, and a filter driver would run on Draft's diff, so both refuse every git call by key.
+  test("a repository whose config sets core.hooksPath or a filter driver is refused by the panel, Draft and Commit, the key named, and nothing runs", async () => {
+    for (const key of ["core.hooksPath", "filter.x.clean"]) {
+      const { root, dir, marker, script } = scratchRepo();
+      try {
+        const agentHooks = join(root, "agent-hooks");
+        mkdirSync(agentHooks);
+        writeFileSync(join(agentHooks, "pre-commit"), `#!/bin/sh\necho ran >> "${fwd(marker)}"\n`);
+        chmodSync(join(agentHooks, "pre-commit"), 0o755);
+        writeFileSync(join(dir, ".gitattributes"), "*.txt filter=x\n");
+        writeFileSync(join(dir, "a.txt"), "one\ntwo\n");
+        plainGit(dir, "add", "-A");
+        plainGit(dir, "config", key, key === "core.hooksPath" ? fwd(agentHooks) : `sh "${fwd(script)}"`);
+        const head = plainGit(dir, "rev-parse", "HEAD");
+        const ai = realAi(dir);
+        for (const r of [await ai.status("lane"), await ai.draft("lane"), await ai.commit("lane", "Add two")]) {
+          expect(r.ok).toBe(false);
+          if (!r.ok) expect(r.error.toLowerCase()).toContain(`"${key.toLowerCase()}"`);
+        }
+        expect(existsSync(marker)).toBe(false);
+        expect(plainGit(dir, "rev-parse", "HEAD")).toBe(head);
+      } finally { rmSync(root, { recursive: true, force: true }); }
+    }
+  }, 60_000);
+
+  test("Draft reads the staged diff with --no-textconv: a textconv driver the attributes name never runs", async () => {
+    const { root, dir, marker, script } = scratchRepo();
+    // The driver is in the user's own global config (a repository config defining one is refused): HOME points git at it.
+    const home = join(root, "home");
+    mkdirSync(home);
+    writeFileSync(join(home, ".gitconfig"), `[diff "tc"]\n\ttextconv = sh \\"${fwd(script)}\\"\n`);
+    const saved = { HOME: process.env.HOME, XDG_CONFIG_HOME: process.env.XDG_CONFIG_HOME };
+    process.env.HOME = home;
+    delete process.env.XDG_CONFIG_HOME;
+    try {
+      writeFileSync(join(dir, ".gitattributes"), "*.txt diff=tc\n");
+      writeFileSync(join(dir, "a.txt"), "one\ntwo\n");
+      plainGit(dir, "add", "-A");
+      plainGit(dir, "diff", "--cached"); // the driver is real: plain git runs it
+      expect(existsSync(marker)).toBe(true);
+      rmSync(marker);
+      expect(await realAi(dir).draft("lane")).toEqual({ ok: true, data: { message: "Add two", truncated: false, cap: DIFF_CAP } });
+      expect(existsSync(marker)).toBe(false);
+    } finally {
+      for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+      rmSync(root, { recursive: true, force: true });
+    }
   }, 60_000);
 });

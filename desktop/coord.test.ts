@@ -8,7 +8,7 @@
 // goal's task list, a coordinator acts only on its own workers, and the depth records survive a restart.
 
 import { afterEach, expect, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AosLaneInput, AosTurnOutcome } from "./aos.ts";
@@ -16,6 +16,7 @@ import { COORD_WORKERS_MAX, Coordination, coordChildEnv, coordKey, fleetGoalEdge
 import { coordMaxDepth, coordSettingsView, parseCoordDepthInput } from "./coord_view.ts";
 import { FleetGoal } from "./fleet_goal.ts";
 import type { LaneEvent } from "./fleet_lanes.ts";
+import { createLaneWorktree, removeLaneWorktree, worktreeDiffstat, worktreeHead } from "./lane_worktree.ts";
 
 interface FakeLane { status: string; busy: boolean; cwd: string; name: string }
 
@@ -387,6 +388,38 @@ test("a refused lane spawn removes the worktree it made", async () => {
   expect(r.ok ? "" : r.error.message).toContain("agent failed to start: no gate"); // the fleet's own reason is passed through
   expect(removed).toEqual(["/repo/wt-p-0"]);
 });
+
+// ADR-0785 amendment (PR #850 review): /api/coord/call is an agent route, and the agent can write the repository, so
+// coord_spawn and coord_branches run host git only on a repository whose config the agent's git broker would accept.
+test("coord_spawn and coord_branches refuse a repository whose config could run a program, naming the key (real git)", async () => {
+  const base = mkdtempSync(join(tmpdir(), "lucid-coord-git-"));
+  dirs.push(base);
+  const repo = join(base, "repo");
+  mkdirSync(repo);
+  const git = (...args: string[]): void => {
+    const r = Bun.spawnSync(["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", ...args], { cwd: repo, stdout: "pipe", stderr: "pipe" });
+    if (r.exitCode !== 0) throw new Error(`git ${args.join(" ")}: ${r.stderr.toString()}`);
+  };
+  git("init", "-q", "-b", "main");
+  writeFileSync(join(repo, "a.txt"), "one\n");
+  git("add", "-A");
+  git("commit", "-q", "--no-verify", "-m", "init");
+  const fleet = new Fleet();
+  fleet.coord = new Coordination(fleet.deps({ masterCwd: () => repo, worktree: { create: createLaneWorktree, remove: removeLaneWorktree, head: worktreeHead, diffstat: worktreeDiffstat } }));
+
+  git("config", "core.hooksPath", join(base, "agent-hooks"));
+  const refused = await fleet.coord.call("master", "spawn", { task: "x", name: "p" });
+  expect(refused.ok ? "ok" : refused.error.code).toBe("spawn_failed");
+  expect(refused.ok ? "" : refused.error.message).toContain(`"core.hookspath"`);
+  expect(fleet.lanes.size).toBe(0);
+
+  git("config", "--unset", "core.hooksPath");
+  const w = await spawnAs(fleet.coord, "master", "x", "parser");
+  git("config", "filter.x.clean", "cat");
+  const r = result(await fleet.coord.branches("master"));
+  expect(r.branches.map((b) => [b.worker, b.diffstat])).toEqual([[w, null]]);
+  expect(r.branches[0]!.note).toContain(`"filter.x.clean"`);
+}, 60_000);
 
 // ── persistence ────────────────────────────────────────────────────────────────────────────────────────
 

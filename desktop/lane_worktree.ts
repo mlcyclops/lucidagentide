@@ -16,19 +16,20 @@
 // uncommitted edits in the original folder are NOT in it; the spawn result says so.
 //
 // FIRST-PARTY control-plane git, like workspace.ts cloneRepo and repo_probe.ts: the engine runs host git
-// behind the loopback + token gate, never through the agent's tool gate. Every call names the repo with -C
-// and runs from the temp dir (the repo_probe rule), never prompts, and times out.
+// behind the loopback + token gate, never through the agent's tool gate. But an agent can write the repository
+// (and a coordinator's coord_spawn / coord_branches reach these calls), so every call goes through host_git.ts
+// (ADR-0785 amendment): a repository whose config the agent's git broker would refuse is refused here with the key
+// named, and git runs with the broker's forced config, so no hook, fsmonitor or config-set program runs. A worktree
+// add runs no post-checkout hook and no smudge filter; a diffstat runs no clean filter or textconv.
 
 import { randomBytes } from "node:crypto";
 import { existsSync, rmdirSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
-import { gitExe } from "../harness/runs/sandbox_exec.ts";
 import { isSafeBranchName } from "./git_url.ts";
+import { hostGit, hostRepoPaths } from "./host_git.ts";
 import { parseNumstat } from "./loop_report.ts"; // P-COORD.1: the desktop's one numstat reader
 
 const GIT_TIMEOUT_MS = 60_000;
-const FORCED = ["-c", "safe.directory=*", "-c", "core.fsmonitor=false"];
 
 export interface WorktreePlan {
   /** Where the worktree is created: a sibling folder of the repo, `<repo>.lucid-worktrees/<slug>`. */
@@ -73,19 +74,11 @@ function placed(root: string, cwd: string, slug: string, branch: string): Worktr
   return { path, branch, laneCwd: inside ? join(path, sub) : path };
 }
 
-async function git(dir: string, args: string[]): Promise<{ ok: boolean; out: string; err: string }> {
-  try {
-    const p = Bun.spawn([gitExe(), ...FORCED, "-C", dir, ...args], {
-      cwd: tmpdir(), stdin: "ignore", stdout: "pipe", stderr: "pipe", windowsHide: true,
-      env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
-    });
-    const timer = setTimeout(() => { try { p.kill(); } catch { /* already exited */ } }, GIT_TIMEOUT_MS);
-    const [out, err, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
-    clearTimeout(timer);
-    return { ok: code === 0, out: out.trim(), err: err.trim() };
-  } catch (e) {
-    return { ok: false, out: "", err: e instanceof Error ? e.message : String(e) };
-  }
+/** One host git call through host_git.ts. A refusal (the repository's config, see the header) is in `refused` and in
+ *  `err`, so every message built from `err` names the key. `writesConfig`: the call rewrites .git/config (`branch -d`). */
+async function git(dir: string, args: string[], o: { writesConfig?: boolean } = {}): Promise<{ ok: boolean; out: string; err: string; refused: string | null }> {
+  const r = await hostGit(dir, args, { timeoutMs: GIT_TIMEOUT_MS, ...o });
+  return { ok: r.ok, out: r.out.trim(), err: r.err, refused: r.refused };
 }
 
 export type WorktreeResult =
@@ -114,26 +107,29 @@ export async function createRemoteLaneWorktree(workspace: string, laneId: string
   return root ? addWorktree(root, remoteWorktreePlan(root, workspace, laneId)) : null;
 }
 
-/** The repository top level holding `cwd`, or null when it is not inside one. */
+/** The repository top level holding `cwd`, or null when it is not inside one. Only paths are read here (host_git's
+ *  rev-parse runs nothing); the config check comes with the first call that works on the repository. */
 async function repoRoot(cwd: string): Promise<string | null> {
-  const top = await git(cwd, ["rev-parse", "--show-toplevel"]);
-  if (!top.ok || !top.out) return null;
-  return nativePath(top.out);
+  const found = await hostRepoPaths(cwd);
+  return "err" in found ? null : found.top;
 }
 
 /** git prints forward slashes on Windows; normalize so path math matches the folders LUCID was given. */
 const nativePath = (p: string): string => (process.platform === "win32" ? p.replace(/\//g, "\\") : p);
 
 /** P-WTSETUP.1 (ADR-0787): the MAIN checkout of the repository holding `cwd`, even when `cwd` is one of its
- *  worktrees (a lane's cwd): the parent of git's common dir. Null when `cwd` is not inside a repository. */
+ *  worktrees (a lane's cwd): the parent of git's common dir. Null when `cwd` is not inside a repository. A repository
+ *  whose config is refused still has a main checkout, so the Worktrees list can show it with the refusal. */
 export async function repoMainRoot(cwd: string): Promise<string | null> {
-  const common = await git(cwd, ["rev-parse", "--path-format=absolute", "--git-common-dir"]);
-  if (common.ok && /[\\/]\.git[\\/]?$/.test(common.out)) return nativePath(dirname(common.out.replace(/[\\/]+$/, "")));
-  return repoRoot(cwd); // a bare-style layout or an older git: the top level is the best answer
+  const found = await hostRepoPaths(cwd);
+  if ("err" in found) return null;
+  // the main checkout owns `<main>/.git`; in a bare-style layout the top level is the best answer
+  return /[\\/]\.git$/.test(found.commonDir) ? dirname(found.commonDir) : found.top;
 }
 
 async function addWorktree(root: string, plan: WorktreePlan): Promise<WorktreeResult> {
   const head = await git(root, ["rev-parse", "--verify", "--quiet", "HEAD"]);
+  if (head.refused) return { ok: false, reason: head.refused };
   if (!head.ok) return { ok: false, code: "no-repo", reason: `the repository at "${root}" has no commits yet, so there is nothing to start a worktree from. Commit once, then spawn again.` };
   const exists = plan.reuse === true && (await git(root, ["rev-parse", "--verify", "--quiet", `refs/heads/${plan.branch}`])).ok;
   const add = await git(root, exists ? ["worktree", "add", plan.path, plan.branch] : ["worktree", "add", "-b", plan.branch, plan.path, "HEAD"]);
@@ -175,7 +171,7 @@ export async function closeLaneWorktree(wt: { root: string; path: string; branch
 export async function removeLaneWorktree(wt: { root: string; path: string; branch: string; createdBranch?: boolean }): Promise<void> {
   await git(wt.root, ["worktree", "remove", "--force", wt.path]);
   // P-ISSUE.1: an existing branch that was only checked out holds earlier work; it is never deleted here.
-  if (wt.createdBranch !== false) await git(wt.root, ["branch", "-D", wt.branch]);
+  if (wt.createdBranch !== false) await git(wt.root, ["branch", "-D", wt.branch], { writesConfig: true });
   // On Windows the refused lane's child can still hold the folder as its cwd while git runs, so git drops the
   // files and the registration but leaves the empty directory. Retry the delete past that handle, then drop
   // the `.lucid-worktrees` parent if this was its last worktree (rmdir refuses a non-empty one).
@@ -288,7 +284,7 @@ async function settleBranch(root: string, wt: LaneWorktreeRow, base: string | nu
   if (!wt.branch) return { branch: null, branchDeleted: false, note: null };
   if (wt.ahead === null) return { branch: wt.branch, branchDeleted: false, note: `the branch ${wt.branch} is kept: it could not be compared with the main checkout.` };
   if (wt.ahead > 0) return { branch: wt.branch, branchDeleted: false, note: `the branch ${wt.branch} is kept: ${wt.ahead} commit${wt.ahead === 1 ? " is" : "s are"} not on ${base ?? "the main checkout's branch"}.` };
-  const d = await git(root, ["branch", "-d", wt.branch]);
+  const d = await git(root, ["branch", "-d", wt.branch], { writesConfig: true });
   return d.ok ? { branch: wt.branch, branchDeleted: true, note: null } : { branch: wt.branch, branchDeleted: false, note: `the branch ${wt.branch} is kept: ${lastLine(d.err)}` };
 }
 
@@ -352,7 +348,7 @@ export async function worktreeDiffstat(wt: { root: string; path: string; branch:
   const tip = exists ? "HEAD" : wt.branch;
   const [ahead, numstat, others] = await Promise.all([
     git(dir, ["rev-list", "--count", `${base}..${tip}`]),
-    git(dir, exists ? ["diff", "--numstat", base] : ["diff", "--numstat", base, tip]),
+    git(dir, ["diff", "--numstat", "--no-textconv", "--no-ext-diff", base, ...(exists ? [] : [tip])]),
     exists ? git(dir, ["ls-files", "--others", "--exclude-standard"]) : Promise.resolve({ ok: true, out: "", err: "" }),
   ]);
   const failed = [ahead, numstat, others].find((r) => !r.ok);

@@ -6,10 +6,13 @@
 //
 //   Draft with AI    the staged diff (cut at DIFF_CAP characters, the cut stated in the prompt) goes to the app's
 //                    one-shot model call (backend.complete, injected) and the reply fills the commit message box.
-//                    It never commits.
-//   Commit           the user's own `git commit -m` in the agent's folder, hooks ON (never --no-verify). A commit a
-//                    hook rejects is remembered per agent: the hook's output (tail-capped), the attempted message
-//                    and the staged file list.
+//                    It never commits. No textconv or external diff driver runs.
+//   Commit           the user's own `git commit -m` in the agent's folder, hooks ON (never --no-verify), and only
+//                    the repository's own hooks: `-c core.hooksPath=<common git dir>/hooks` on the command line, so
+//                    no config can point them elsewhere. The panel names those hooks before the user commits
+//                    (status `hooks`): they are agent-writable code, so running them is the user's visible choice.
+//                    A commit a hook rejects is remembered per agent: the hook's output (tail-capped), the
+//                    attempted message and the staged file list.
 //   Fix with AI      stages ONE constrained repair prompt on that agent (fleet enqueue, drained when it is idle):
 //                    fix only what the hook reports, never bypass a hook, never commit or push.
 //   PR checks and    for an agent whose branch has a GitHub pull request, through the GitHub CLI when it is
@@ -25,13 +28,16 @@
 // The agent's folder comes from the engine's own lane record (laneId), never from the request, so a request cannot
 // point host git at another folder. The commit, the draft and every send are the user's press in the UI (UI token
 // only, never an agent route); this is a first-party control-plane action like repo_collect.ts, not the agent's
-// brokered git (git_broker.ts keeps hooks off for the agent; here the user's own hooks are the point).
+// brokered git (git_broker.ts keeps hooks off for the agent; here the repository's own hooks are the point). The
+// agent can still write that repository, so every git call goes through host_git.ts (ADR-0783 amendment): a
+// repository whose config the agent's broker would refuse (a hooksPath, a filter or diff driver, an fsmonitor) is
+// refused with the key named, and git otherwise runs with the broker's forced config.
 
 import { createHash } from "node:crypto";
 import { existsSync, statSync } from "node:fs";
-import { resolve } from "node:path";
-import { gitExe } from "../harness/runs/sandbox_exec.ts";
+import { join } from "node:path";
 import { fenceUntrusted } from "../harness/prompt/untrusted.ts";
+import { hostGit } from "./host_git.ts";
 
 // ── caps ──────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -139,6 +145,9 @@ export function cleanDraft(reply: string): string {
 export type HookName = "pre-commit" | "commit-msg";
 export type CommitFailureKind = "hook" | "nothing-staged" | "identity" | "other";
 export interface HookPresence { preCommit: boolean; commitMsg: boolean }
+/** Every hook a `git commit` can run (reference-transaction on the ref update, post-index-change when the index is
+ *  written, pre-auto-gc when an automatic gc follows). The panel names the ones the repository has. */
+export const COMMIT_HOOKS = ["pre-commit", "prepare-commit-msg", "commit-msg", "post-commit", "reference-transaction", "post-index-change", "pre-auto-gc"] as const;
 
 /** PURE: why `git commit` failed, from its output and which hooks the repo has. git prints nothing of its own
  *  when a hook rejects a commit (the output is the hook's), so a failure with a hook present and none of git's
@@ -315,8 +324,10 @@ export function parseReviews(out: string): ReviewNote[] {
 
 // ── the engine side ───────────────────────────────────────────────────────────────────────────────────────
 
-export interface RunResult { code: number; out: string; err: string; missing?: boolean }
-export type Run = (cwd: string, args: string[], timeoutMs?: number) => Promise<RunResult>;
+/** `refused` (git only): host_git.ts did not run git on this repository, and says why (the config key it refused). */
+export interface RunResult { code: number; out: string; err: string; missing?: boolean; refused?: string | null }
+/** `repoHooks` (git only): run the repository's own hooks (`<common git dir>/hooks`) instead of none. */
+export type Run = (cwd: string, args: string[], timeoutMs?: number, o?: { repoHooks?: boolean }) => Promise<RunResult>;
 export interface ScanVerdict { block: boolean; reason: string }
 export interface StageResult { ok: boolean; queued?: number; reason?: string; duplicate?: boolean }
 
@@ -342,7 +353,8 @@ const refuse = <T>(error: string): Reply<T> => ({ ok: false, error });
 
 export type GhState = "missing" | "signed-out" | "ready";
 export interface FailureView { hook: HookName; output: string; omittedLines: number; message: string; at: number }
-export interface StatusView { branch: string; files: string[]; filesMore: number; failure: FailureView | null }
+/** `hooks`: the repository's own hooks a commit would run (COMMIT_HOOKS present and runnable), shown before Commit. */
+export interface StatusView { branch: string; files: string[]; filesMore: number; hooks: string[]; failure: FailureView | null }
 export interface PrView { gh: GhState; pr: PrInfo | null; note: string }
 export interface SentView { queued: number; duplicate: boolean }
 
@@ -363,6 +375,7 @@ export class GitAi {
     const cwd = await this.#d.laneCwd(laneId);
     if (!cwd) return refuse(UNKNOWN_LANE);
     const top = await this.#d.git(cwd, ["rev-parse", "--show-toplevel"], GIT_MS);
+    if (top.refused) return refuse(top.refused); // the config key the agent's broker would refuse, named
     return top.code === 0 ? { ok: true, data: cwd } : refuse(NOT_A_REPO);
   }
 
@@ -372,14 +385,12 @@ export class GitAi {
     return { files: all.slice(0, FILES_MAX), filesMore: Math.max(0, all.length - FILES_MAX) };
   }
 
-  async #hooks(cwd: string): Promise<HookPresence> {
-    const at = async (name: HookName): Promise<boolean> => {
-      const r = await this.#d.git(cwd, ["rev-parse", "--git-path", `hooks/${name}`], GIT_MS);
-      const p = r.out.trim();
-      return r.code === 0 && !!p && this.#d.hookExists(resolve(cwd, p));
-    };
-    const [preCommit, commitMsg] = await Promise.all([at("pre-commit"), at("commit-msg")]);
-    return { preCommit, commitMsg };
+  /** The repository's own hooks a commit runs: the COMMIT_HOOKS present and runnable in `<common git dir>/hooks`,
+   *  the only folder Commit runs hooks from. */
+  async #hooks(cwd: string): Promise<string[]> {
+    const r = await this.#d.git(cwd, ["rev-parse", "--path-format=absolute", "--git-common-dir"], GIT_MS);
+    const common = r.code === 0 ? r.out.trim() : "";
+    return common ? COMMIT_HOOKS.filter((h) => this.#d.hookExists(join(common, "hooks", h))) : [];
   }
 
   #failureView(laneId: string): FailureView | null {
@@ -391,8 +402,8 @@ export class GitAi {
   async status(laneId: string): Promise<Reply<StatusView>> {
     const repo = await this.#repo(laneId);
     if (!repo.ok) return repo;
-    const [branch, staged] = await Promise.all([this.#d.git(repo.data, ["symbolic-ref", "--short", "-q", "HEAD"], GIT_MS), this.#staged(repo.data)]);
-    return { ok: true, data: { branch: branch.code === 0 ? plainText(branch.out).trim() : "", ...staged, failure: this.#failureView(laneId) } };
+    const [branch, staged, hooks] = await Promise.all([this.#d.git(repo.data, ["symbolic-ref", "--short", "-q", "HEAD"], GIT_MS), this.#staged(repo.data), this.#hooks(repo.data)]);
+    return { ok: true, data: { branch: branch.code === 0 ? plainText(branch.out).trim() : "", ...staged, hooks, failure: this.#failureView(laneId) } };
   }
 
   /** Draft with AI: a commit message for the staged diff. Never commits. */
@@ -401,9 +412,11 @@ export class GitAi {
     if (!repo.ok) return repo;
     const cwd = repo.data;
     const [stat, diff] = await Promise.all([
-      this.#d.git(cwd, ["-c", "core.quotepath=false", "diff", "--cached", "--stat", "--no-color"], GIT_MS),
-      this.#d.git(cwd, ["-c", "core.quotepath=false", "diff", "--cached", "--no-color", "--no-ext-diff"], GIT_MS),
+      this.#d.git(cwd, ["-c", "core.quotepath=false", "diff", "--cached", "--stat", "--no-color", "--no-textconv", "--no-ext-diff"], GIT_MS),
+      this.#d.git(cwd, ["-c", "core.quotepath=false", "diff", "--cached", "--no-color", "--no-textconv", "--no-ext-diff"], GIT_MS),
     ]);
+    const refused = stat.refused ?? diff.refused;
+    if (refused) return refuse(refused);
     if (stat.code !== 0 || diff.code !== 0) return refuse("git could not read the staged changes.");
     if (!diff.out.trim()) return refuse("Nothing is staged. Stage the changes to commit first.");
     const { user, truncated } = draftUserPrompt(stat.out, diff.out);
@@ -428,14 +441,17 @@ export class GitAi {
     const cwd = repo.data;
     const staged = await this.#staged(cwd);
     if (!staged.files.length) return { ok: true, data: { refused: "nothing-staged", text: commitFailureText("nothing-staged"), failure: null } };
-    const r = await this.#d.git(cwd, ["commit", "-m", message], COMMIT_MS);
+    // Hooks run, from the repository's own hooks folder only (the status view named them before this press).
+    const r = await this.#d.git(cwd, ["commit", "-m", message], COMMIT_MS, { repoHooks: true });
+    if (r.refused) return refuse(r.refused);
     if (r.code === 0) {
       this.#failures.delete(laneId);
       const head = await this.#d.git(cwd, ["rev-parse", "--short", "HEAD"], GIT_MS);
       return { ok: true, data: { head: head.out.trim() } };
     }
     const output = plainText([r.err, r.out].filter((s) => s.trim()).join("\n"));
-    const why = classifyCommitFailure(output, await this.#hooks(cwd));
+    const hooks = await this.#hooks(cwd);
+    const why = classifyCommitFailure(output, { preCommit: hooks.includes("pre-commit"), commitMsg: hooks.includes("commit-msg") });
     if (why.kind !== "hook" || !why.hook) return { ok: true, data: { refused: why.kind, text: commitFailureText(why.kind), failure: null } };
     const tail = capTail(output.trim() || "(the hook printed nothing)", HOOK_TAIL_CHARS, HOOK_TAIL_LINES);
     this.#failures.set(laneId, { hook: why.hook, output: tail.text, omittedLines: tail.omittedLines, message: plainText(message), ...staged, at: Date.now() });
@@ -561,9 +577,12 @@ export function hookFileRuns(path: string): boolean {
   } catch { return false; }
 }
 
-/** The deps that touch the machine: host git, the GitHub CLI and the hook check. */
+/** The deps that touch the machine: host git (through host_git.ts), the GitHub CLI and the hook check. */
 export const realGitAiIo = {
-  git: (cwd: string, args: string[], ms?: number) => runProcess(gitExe(), cwd, args, ms),
+  git: async (cwd: string, args: string[], ms?: number, o?: { repoHooks?: boolean }): Promise<RunResult> => {
+    const r = await hostGit(cwd, args, { timeoutMs: ms ?? GIT_MS, repoHooks: o?.repoHooks });
+    return { code: r.code, out: r.out, err: r.err, refused: r.refused };
+  },
   gh: (cwd: string, args: string[], ms?: number) => runProcess("gh", cwd, args, ms),
   hookExists: hookFileRuns,
 } satisfies Pick<GitAiDeps, "git" | "gh" | "hookExists">;

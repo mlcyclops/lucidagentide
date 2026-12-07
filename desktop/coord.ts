@@ -26,6 +26,10 @@
 //     own coordinator), stops its workers, and theirs. Merging a worker's branch stays the user's action: nothing
 //     here merges, rebases or deletes a branch.
 //   - Every call answers ONE envelope: { ok: true, result } or { ok: false, error: { code, message } }.
+//   - HOST GIT stays inside the ADR-0399 boundary. /api/coord/call is an agent route and the agent can write the
+//     repository, so spawn and branches reach git only through lane_worktree.ts, whose every call goes through
+//     host_git.ts: a repository whose config the agent's git broker would refuse is refused with the key named, and
+//     no hook, filter or fsmonitor runs (ADR-0785 amendment).
 
 import { readFileSync, renameSync, writeFileSync } from "node:fs";
 import { hmacSha256, randomBytes } from "../harness/crypto/fips_crypto.ts";
