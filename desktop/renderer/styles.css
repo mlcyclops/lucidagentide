@@ -4348,6 +4348,10 @@ body.preview-open .thread{font-size:.9em}
    ============================================================================================ */
 #meetings{width:var(--meetings-w,min(520px,40vw))}
 #meetings .set-head{padding-top:6px;padding-bottom:6px}
+/* #804: the scope label ("Hub not running") stays on one line and ellipsizes; the title gives way, the tools do not. */
+#meetings .set-title{min-width:0;flex:1 1 auto;overflow:hidden;white-space:nowrap}
+#meetings .set-title .set-sub{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#meetings .set-title .ic,#meetings .kg-tools{flex:none}
 .meet-main{flex:1;min-height:0;display:flex;flex-direction:column;overflow:hidden}
 .meet-body{padding:10px 12px;overflow:auto;flex:0 0 auto;max-height:52%}
 .meet-detail{border-top:1px solid var(--line-soft);padding:10px 12px;overflow:auto;flex:1;min-height:0}
