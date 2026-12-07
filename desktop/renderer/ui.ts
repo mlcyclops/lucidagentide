@@ -29,6 +29,9 @@ export function initTooltips(): void {
   tip.setAttribute("role", "tooltip"); // P-TIP.1: a focused trigger points at it via aria-describedby
   let timer: number | undefined;
   let cur: HTMLElement | null = null;
+  // #791: the trigger last clicked. It shows no hover tip until the pointer leaves it; a re-render that
+  // swapped it for a new node under the pointer hands the dismissal to that node.
+  let dismissed: HTMLElement | null = null;
   let focused: HTMLElement | null = null; // the trigger whose tip a keyboard focus opened, if any
   let described: HTMLElement | null = null; // the trigger we gave aria-describedby="tip", if any
 
@@ -70,13 +73,21 @@ export function initTooltips(): void {
 
   document.addEventListener("mouseover", (e) => {
     const t = (e.target as HTMLElement).closest("[data-tip]") as HTMLElement | null;
-    if (!t || t === cur) return;
+    // A dismissed trigger that detached was re-rendered or removed by its own click. Hand the dismissal
+    // to its replacement (same tip text) when the pointer reaches it; any other trigger tips as normal.
+    if (t && dismissed && !dismissed.isConnected) {
+      if (t.getAttribute("data-tip") === dismissed.getAttribute("data-tip")) { dismissed = t; return; }
+      dismissed = null;
+    }
+    if (!t || t === cur || t === dismissed) return;
+    dismissed = null;
     cur = t;
     clearTimeout(timer);
     timer = window.setTimeout(() => place(t), 340);
   });
   document.addEventListener("mouseout", (e) => {
     const t = (e.target as HTMLElement).closest("[data-tip]");
+    if (t && t === dismissed && !t.contains(e.relatedTarget as Node | null)) dismissed = null;
     if (t && t === cur) hide();
   });
   // P-TIP.1 (ADR-0599): keyboard users get the same tip. It shows at once on a keyboard focus
@@ -107,7 +118,10 @@ export function initTooltips(): void {
   }, true);
   // A click means the user has moved on from reading the hint: a menu or panel is about to open under
   // the pointer, and a tooltip lingering beside (or behind) it reads as a stray card.
-  document.addEventListener("pointerdown", hide, true);
+  document.addEventListener("pointerdown", (e) => {
+    dismissed = (e.target as HTMLElement).closest?.("[data-tip]") as HTMLElement | null;
+    hide();
+  }, true);
 
   // #773: an icon-only [data-tip] control has no accessible name of its own, so screen readers say
   // just "button". Mirror the tip title into aria-label. data-tip-named holds the last value we
