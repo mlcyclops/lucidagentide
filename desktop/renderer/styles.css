@@ -3865,7 +3865,13 @@ html[data-pchip-motion="still"] .ta-orbit,html[data-pchip-motion="still"] .ta-sh
    `#app-inner.sidebar-collapsed .rail` rule, which also matches this panel (both carry .rail). */
 #app-inner .inspector.rail.agents-view{opacity:1}
 .inspector.rail.agents-view .rail-head{transition:opacity var(--t) var(--ease)}
-.inspector.rail.agents-view:not(:hover) :is(.rail-head,.agr-arrow.agr-on,.agr-tile:not(.work):not(.hot):not(:focus-visible)){opacity:.55}
+/* #776: an idle Agent box dims its art, never its caption, so the name keeps >= 4.5:1 at rest; the LED keeps its own opacity:0 */
+.inspector.rail.agents-view:not(:hover) :is(.rail-head,.agr-arrow.agr-on,.agr-tile:not(.work):not(.hot):not(:focus-visible) > :not(.l):not(.agr-led)){opacity:.55}
+/* #776: the idle frame keeps master's .55 dim through its own colours (border, background, shadow at 55% alpha), so the caption is not dimmed */
+.inspector.rail.agents-view:not(:hover) .agr-tile:not(.work):not(.hot):not(:focus-visible){border-color:color-mix(in srgb,var(--line) 55%,transparent)}
+.inspector.rail.agents-view:not(:hover) .agr-tile:not(.work):not(.hot):not(:focus-visible):not(.agr-add){
+  background:linear-gradient(162deg,color-mix(in srgb,var(--bg-3) 55%,transparent),color-mix(in srgb,var(--bg-2) 55%,transparent));
+  box-shadow:inset 0 1px 0 rgb(var(--tint-rgb) / .025),inset 0 -6px 14px -10px rgb(var(--sh-rgb) / .3),0 2px 6px -4px rgb(var(--sh-rgb) / .275)}
 .inspector.rail.agents-view .metrics-rail{overflow:hidden}
 .inspector.agents-view .rail-tiles{display:none}
 .inspector.rail.agents-view .rail-tiles{display:flex;visibility:hidden;height:0;overflow:hidden;margin-bottom:-6px}
@@ -3919,10 +3925,10 @@ html[data-pchip-motion="still"] .ta-orbit,html[data-pchip-motion="still"] .ta-sh
 @keyframes agrTbSpark{0%,100%{opacity:0;transform:scale(.4) rotate(0)}40%{opacity:1;transform:scale(1) rotate(45deg)}75%{opacity:0;transform:scale(.6) rotate(90deg)}}
 
 /* the Agent box: the metric .tile; --tc drives the .tile.changed ring (turn end) in the Agent's color */
-.agr-tile{--tc:var(--G);flex:none;padding:4px 6px;gap:2px;cursor:pointer;user-select:none;-webkit-user-select:none;touch-action:none}
+.agr-tile{--tc:var(--G);flex:none;padding:4px 3px;gap:2px;cursor:pointer;user-select:none;-webkit-user-select:none;touch-action:none}
 .agr-tile .agr-art{display:block;flex:none;height:28px;width:auto}
-.agr-tile .l{max-width:100%;overflow:hidden;text-overflow:ellipsis;line-height:1.1}
-.agr-tile.work .l{color:var(--txt-2)}
+/* #776: caption 10px at --txt (>= 4.5:1 even on the dimmed idle rail); tight tracking keeps base's character count */
+.agr-tile .l{max-width:100%;overflow:hidden;text-overflow:ellipsis;line-height:1.15;font-size:10px;letter-spacing:-.2px;text-transform:none;color:var(--txt)}
 .agr-tile:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
 .agr-tile.hot{border-color:color-mix(in srgb,var(--tc) 34%,var(--line));
   box-shadow:inset 0 1px 0 rgb(var(--tint-rgb) / .06),0 10px 22px -12px color-mix(in srgb,var(--tc) 55%,var(--shade)),0 2px 6px -4px rgb(var(--sh-rgb) / .6)}
@@ -3931,7 +3937,7 @@ html[data-pchip-motion="still"] .ta-orbit,html[data-pchip-motion="still"] .ta-sh
 @keyframes agrLed{0%,100%{opacity:1}50%{opacity:.35}}
 .agr-tile.work .agr-art{filter:drop-shadow(0 0 4px color-mix(in srgb,var(--G) 40%,transparent))}
 .agr-add{--tc:var(--accent-2);border-style:dashed;background:transparent;box-shadow:none}
-.agr-add .l{color:var(--txt-3)}
+.agr-add .l{color:var(--txt-2)}
 .agr-add-art rect{fill:none;stroke:var(--txt-4);stroke-dasharray:3 2.4}
 .agr-add-art path{fill:none;stroke:var(--txt-3);stroke-width:1.8;stroke-linecap:round}
 .agr-add:hover .agr-add-art path{stroke:var(--accent-2)}
@@ -4054,8 +4060,8 @@ html[data-pchip-motion="still"] .ta-orbit,html[data-pchip-motion="still"] .ta-sh
 .abd:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .abd-dragging .abd{cursor:grabbing}
 /* P-BUDDY.2: the Agent's name under the brick, no frame (the rail's label type, shadowed to read over any surface) */
-.abd-name{display:block;max-width:96px;margin:2px auto 0;font-size:8px;font-weight:700;letter-spacing:.4px;text-transform:uppercase;line-height:1.15;
-  text-align:center;color:var(--txt-2);text-shadow:0 0 3px var(--bg-0),0 0 6px var(--bg-0);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:none}
+.abd-name{display:block;max-width:128px;margin:2px auto 0;font-size:10px;font-weight:600;letter-spacing:-.2px;text-transform:none;line-height:1.15;
+  text-align:center;color:var(--txt);text-shadow:0 0 3px var(--bg-0),0 0 6px var(--bg-0);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:none}
 .abd-badge{position:absolute;top:-5px;right:-6px;min-width:14px;height:14px;padding:0 3px;border-radius:7px;font-style:normal;font-size:9.5px;font-weight:700;
   line-height:14px;text-align:center;white-space:nowrap;color:#0a0e12;background:var(--G);box-shadow:0 0 0 1.5px var(--bg-1),0 0 6px var(--G)}
 .abd-badge[hidden]{display:none}
