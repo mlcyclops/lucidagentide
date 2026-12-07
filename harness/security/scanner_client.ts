@@ -211,8 +211,11 @@ export class ScannerClient {
       return;
     }
     const py = resolvePython(sidecar.dir);
+    // No __pycache__ beside server.py; in a packaged build that dir is the install folder (P-UPDATE.2). The env
+    // var, not -B, so it also holds when SCANNER_PYTHON is a wrapper script.
     const proc = spawn(py, ["server.py"], {
       cwd: sidecar.dir,
+      env: { ...process.env, PYTHONDONTWRITEBYTECODE: "1" },
       stdio: ["pipe", "pipe", "pipe"],
     });
     this.#proc = proc;
