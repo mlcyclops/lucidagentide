@@ -10538,10 +10538,12 @@ async function renderMeetings(): Promise<void> {
     meetSig = sig;
     $("#meetBody")!.innerHTML = meetingsPanelHtml(view);
   }
-  $("#meetScopeLbl")!.textContent = !view.installed ? (view.error ? "Hub address refused" : "Hub not running")
+  const scopeLbl = $("#meetScopeLbl")!;
+  scopeLbl.textContent = !view.installed ? (view.error ? "Hub address refused" : "Hub not running")
     : !view.paired ? "not paired"
     : view.locked ? "locked - metadata only"
     : `${view.total} meeting${view.total === 1 ? "" : "s"}`;
+  scopeLbl.dataset.tip = scopeLbl.textContent; // #804: the label ellipsizes in a narrow header; the tip keeps it whole
   if (!view.paired || !view.rows.some((r) => r.filename === meetSelected)) {
     meetSelected = null;
     $("#meetDetail")!.innerHTML = meetingDetailHtml(null, []);
