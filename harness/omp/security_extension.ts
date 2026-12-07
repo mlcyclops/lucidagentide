@@ -11,7 +11,7 @@
 // It scans every string in each tool_call (bash command, write content, custom
 // tool args, …) through the Python Unicode scanner and BLOCKS the call when the
 // content is quarantined — fail-closed if the scanner is unavailable. Each block
-// is logged to <repo>/agent_obs.duckdb so it shows up in the dashboard
+// is logged to agent_obs.duckdb (repo root in a checkout, the data root when packaged: obs_path.ts) so it shows up in the dashboard
 // (`bun run dashboard:tui`). DB logging is best-effort and never breaks the gate.
 //
 // Intentionally omp-import-free (typed `any`) so it loads under any omp version —
@@ -23,11 +23,14 @@ import { sharedScanner } from "./shared_scanner.ts";
 import { scanAndDecide, type GatePolicy } from "../security/gate.ts";
 import { buildNotification, summarizeNotification } from "../security/notification.ts";
 import { writeHarnessMirror } from "../memory/obs_mirror.ts"; // fs-only (no DuckDB addon), safe to load statically
+import { obsDbPath } from "../memory/obs_path.ts"; // P-UPDATE.2 (ADR-0742)
 import { writeStderrNotice } from "./stderr_notice.ts"; // P-RECOVER.1 (ADR-0385): a closed stderr never crashes omp
 import type { Db } from "../memory/db.ts";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const DB_PATH = join(HERE, "..", "..", "agent_obs.duckdb");
+const REPO_ROOT = join(HERE, "..", "..");
+// P-UPDATE.2 (ADR-0742): packaged -> <LUCID_DATA_ROOT>/agent_obs.duckdb, never the install folder.
+export const DB_PATH = obsDbPath(process.env, REPO_ROOT);
 const LIVE_RUN = "omp-live";
 
 // P-SCANLIVE.3 (ADR-0605): the process's one scanner client, shared with mcp_result_gate.ts. omp evaluates
@@ -56,6 +59,8 @@ async function getDb(): Promise<Db | null> {
       try {
         const { Db } = await import("../memory/db.ts");
         const { startRun } = await import("../runs/lineage.ts");
+        // The one-time move of an install-folder DB runs in the engine before it spawns any omp child
+        // (obs_path.ts migrateLegacyObsDb), so this child only opens DB_PATH and never races it.
         const db = await Db.open(DB_PATH);
         await startRun(db, { runId: LIVE_RUN, kind: "root", mode: "build", sandboxProfile: "trusted-local" }).catch(() => {});
         dbHandle = db;

@@ -6960,3 +6960,10 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped (2026-12-07):** `web_push.ts` (RFC 8030 send, VAPID RFC 8292, aes128gcm RFC 8291 in WebCrypto, push service allow list), `phone_push.ts` (VAPID key and paired phones in the engine vault, bounded, pruned on 404/410, Turn off and Remove; `{ kind, lane }` payload behind the Notifications switches), `push`/`push-info` collab frames (EDIT guests only, sealed), `/api/phone-push` + revoke, Settings "Phone push" switch and paired phones, the LUCID Remote Notify me row and `sw.js` push + notificationclick.
 - **stubbed:** none; pushes need the desktop running and online, iPhone needs the Home Screen app (iOS 16.4+), and the paired phone rows have no real-UI proof (unit-tested routes).
 - **next:** a tap on a phone notice opens the named lane in LUCID Remote.
+- **shipped (2026-12-06):** P-UPDATE.2 (ADR-0742, #753): packaged gate DB (agent_obs.duckdb + .wal + .mirror.json) lives under LUCID_DATA_ROOT with a one-time rename out of the install folder; the scanner sidecar runs `python -B` so no __pycache__ lands in resources/repo; `make demo-P-UPDATE.2`.
+- **stubbed:** install-folder hash check runs against a simulated packaged layout, not a real NSIS/dmg build (none buildable on this mac).
+- **next:** P-UPDATE.3 per ADR-0743.
+## P-FLEET.MIN1: docks stay below the titlebar; the Fleet Minimize button works everywhere; the dock pours into its pill
+- **shipped (2026-12-06):** no dock covers the titlebar (clampToViewport keeps every dock below it, so the window stays easy to move and Minimize never falls in its drag region), the button sits above the corner resize handle, a genie minimize/restore into the status-bar pill (instant under reduced motion or CPU/memory at 80%+), and a bigger padded pill hit area (ADR-0751).
+- **stubbed:** none.
+- **next:** give the share and join docks the genie once they have a load signal.

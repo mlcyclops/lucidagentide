@@ -51,8 +51,20 @@ const APPS_PREFIX: &str = "apps.";
 const TOP_KEYS: &[&str] = &[
     "v", "org", "label", "domains", "seq", "issued", "expires", "admins", "archive", "archive_reviewers", "apps",
     "workflows", "external_archives", "external_apps", "retention", "identity", "notify", "video", "ai", "storage", "sharing",
-    "lan_scope", "watch", "guests", "web_devices", "own_network_chat", "identity_cutover", "gifs",
+    "lan_scope", "watch", "guests", "web_devices", "own_network_chat", "identity_cutover", "gifs", "protect",
 ];
+/// AP-1 section 2.1 (docs/protect/contract.md in meet-mam): app protection on phones and tablets, fields in table order.
+const PROTECT_KEYS: &[&str] = &["save", "send", "copy", "capture", "lock", "offline", "rooted", "min_os"];
+const PROTECT_DATA_KEYS: &[&str] = &["save", "send", "copy", "capture"];
+const PROTECT_DATA_VALUES: &[&str] = &["allow", "refuse"];
+const PROTECT_ROOTED_VALUES: &[&str] = &["allow", "block", "wipe"];
+const PROTECT_OFFLINE_KEYS: &[&str] = &["block_h", "wipe_d"];
+const PROTECT_MIN_OS_KEYS: &[&str] = &["ios", "android"];
+pub const PROTECT_SHAPE: &str = "protect must be an object with save, send, copy, capture, lock, offline, rooted or min_os";
+pub const PROTECT_LOCK: &str = "protect.lock must be a whole number of minutes from 1 to 240";
+pub const PROTECT_OFFLINE: &str = "protect.offline must be {\"block_h\": 1 to 720, \"wipe_d\": 1 to 365}, at least one, with wipe_d later than block_h";
+pub const PROTECT_ROOTED: &str = "protect.rooted must be allow, block or wipe";
+pub const PROTECT_MIN_OS: &str = "protect.min_os must be {\"ios\": \"<version>\", \"android\": \"<version>\"}, at least one, each like 17 or 17.2";
 /// AW-1 section 2.1: `watch` is `allow` or `refuse` (absent means refuse).
 const WATCH_VALUES: &[&str] = &["allow", "refuse"];
 pub const WATCH_SHAPE: &str = "watch must be allow or refuse";
@@ -1765,6 +1777,53 @@ fn gifs_ok(v: &Value) -> bool {
     rating_ok && key_ok
 }
 
+/// AP-1 section 2.1: a JSON integer (never a boolean or a number with a fraction) from `lo` to `hi`.
+fn protect_int(v: Option<&Value>, lo: i64, hi: i64) -> Option<Option<i64>> {
+    match v {
+        None => Some(None),
+        Some(v) => v.as_i64().filter(|n| (lo..=hi).contains(n)).map(Some),
+    }
+}
+
+/// AP-1 section 2.1: a version like 17, 17.2 or 17.2.1 (1 or 2 digits per part, at most three parts).
+fn protect_version_ok(s: &str) -> bool {
+    let parts: Vec<&str> = s.split('.').collect();
+    parts.len() <= 3 && parts.iter().all(|p| (1..=2).contains(&p.len()) && p.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// AP-1 section 2.1: the shape first, then the fields in table order; the first failure is the sentence.
+fn check_protect(v: &Value) -> Res<()> {
+    let p = v.as_object().filter(|p| !p.is_empty() && p.keys().all(|k| PROTECT_KEYS.contains(&k.as_str()))).ok_or(PROTECT_SHAPE)?;
+    for key in PROTECT_DATA_KEYS {
+        if p.get(*key).is_some_and(|x| !x.as_str().is_some_and(|x| PROTECT_DATA_VALUES.contains(&x))) {
+            return Err(format!("protect.{key} must be allow or refuse"));
+        }
+    }
+    if p.contains_key("lock") && protect_int(p.get("lock"), 1, 240).is_none() {
+        return Err(PROTECT_LOCK.into());
+    }
+    if let Some(o) = p.get("offline") {
+        let o = o.as_object().filter(|o| !o.is_empty() && o.keys().all(|k| PROTECT_OFFLINE_KEYS.contains(&k.as_str()))).ok_or(PROTECT_OFFLINE)?;
+        let block_h = protect_int(o.get("block_h"), 1, 720).ok_or(PROTECT_OFFLINE)?;
+        let wipe_d = protect_int(o.get("wipe_d"), 1, 365).ok_or(PROTECT_OFFLINE)?;
+        if let (Some(b), Some(w)) = (block_h, wipe_d) {
+            if w * 24 <= b {
+                return Err(PROTECT_OFFLINE.into());
+            }
+        }
+    }
+    if p.get("rooted").is_some_and(|x| !x.as_str().is_some_and(|x| PROTECT_ROOTED_VALUES.contains(&x))) {
+        return Err(PROTECT_ROOTED.into());
+    }
+    if let Some(m) = p.get("min_os") {
+        let m = m.as_object().filter(|m| !m.is_empty() && m.keys().all(|k| PROTECT_MIN_OS_KEYS.contains(&k.as_str()))).ok_or(PROTECT_MIN_OS)?;
+        if !m.values().all(|x| x.as_str().is_some_and(protect_version_ok)) {
+            return Err(PROTECT_MIN_OS.into());
+        }
+    }
+    Ok(())
+}
+
 fn check_web_devices(v: &Value) -> Res<()> {
     let w = keys(v, WEB_DEVICES_KEYS, &[], "web_devices")?;
     if w.get("allow").is_some_and(|a| !a.is_boolean()) {
@@ -1974,6 +2033,9 @@ pub fn check_policy_fields(policy: &Value, terms: &SignerTerms, sharing_fields: 
         if !gifs_ok(g) {
             return Err(bad(GIFS_SHAPE));
         }
+    }
+    if let Some(x) = p.get("protect") {
+        check_protect(x).map_err(|e| bad(&e))?;
     }
     if let Some(a) = p.get("ai") {
         check_ai(a, terms)?;
@@ -3513,10 +3575,14 @@ pub const WA_TOO_SOON: &str = "Guest and web rules can be set by policy once eve
 /// The WA-1 release of the Hub and the iPhone (reads `guests` and `web_devices`).
 const WA_CLIENTS: &[(&str, &str)] = &[("hub", "0.98.3"), ("ios", "0.98.3")];
 pub const GIFS_TOO_SOON: &str = "GIPHY can be set by policy once every Hub and iPhone runs 0.99.7.1 or later";
-/// NT-1 section 3.9, BG-1 section 2.2, LS-1 section 2, AW-1 section 2.2, WA-1 sections 3.5 and 7.1, GF-1 section 3 and
-/// FE-1p 3.4: each gated key, the app releases that first read it (older devices refuse unknown keys), and the refusal.
-/// Each row names its own apps.
-const CLIENT_GATES: [(&str, &[(&str, &str)], &str); 8] = [
+/// AP-1 section 2.2: the AP-1 release of each app (older apps refuse a policy with `protect`).
+pub const PROTECT_CLIENTS: &[(&str, &str)] = &[("hub", "0.99.7.5"), ("ios", "0.99.7.5"), ("android", "0.99.7.5")];
+pub const PROTECT_NEEDS: &str =
+    "Mobile app protection can be set by policy once every Meeting Hub, iPhone and Android app runs 0.99.7.5 or later. Raise the relay's minimum app versions first.";
+/// NT-1 section 3.9, BG-1 section 2.2, LS-1 section 2, AW-1 section 2.2, WA-1 sections 3.5 and 7.1, GF-1 section 3,
+/// FE-1p 3.4 and AP-1 section 2.2: each gated key, the app releases that first read it (older devices refuse unknown
+/// keys), and the refusal. Each row names its own apps.
+const CLIENT_GATES: [(&str, &[(&str, &str)], &str); 9] = [
     ("notify", &[("hub", "0.97.0"), ("ios", "0.97.0")], NOTIFY_TOO_SOON),
     ("video", &[("hub", "0.98.0"), ("ios", "0.98.0")], VIDEO_TOO_SOON),
     ("lan_scope", &[("hub", "0.98.0"), ("ios", "0.98.0")], LAN_SCOPE_TOO_SOON),
@@ -3525,6 +3591,7 @@ const CLIENT_GATES: [(&str, &[(&str, &str)], &str); 8] = [
     ("web_devices", WA_CLIENTS, WA_TOO_SOON),
     ("gifs", &[("hub", "0.99.7.1"), ("ios", "0.99.7.1")], GIFS_TOO_SOON),
     ("sharing", &ORG_SIGNED_CLIENTS, SHARING_NEEDS),
+    ("protect", PROTECT_CLIENTS, PROTECT_NEEDS),
 ];
 
 /// client_gate: a policy with a key in CLIENT_GATES is signed only once the relay's minimums (`min_client` and the
@@ -5061,6 +5128,73 @@ mod tests {
         for early in [json!({}), json!({"hub": "0.99.7.1"}), json!({"hub": "0.99.7", "ios": "0.99.7.1"}), json!({"hub": "0.99.7.1", "ios": "0.99.7"})] {
             assert_eq!(client_gate(Some(&gated), &mins(early)).unwrap_err(), GIFS_TOO_SOON);
         }
+        // AP-1 sections 2.1 and 2.2: protect
+        for ok in [
+            json!({"save": "refuse", "send": "refuse", "copy": "refuse", "capture": "refuse", "lock": 5, "offline": {"block_h": 24, "wipe_d": 30}, "rooted": "wipe", "min_os": {"ios": "17.4", "android": "14"}}),
+            json!({"save": "refuse"}),
+            json!({"save": "allow", "send": "allow", "copy": "allow", "capture": "allow", "rooted": "allow"}),
+            json!({"offline": {"block_h": 24}}),
+            json!({"offline": {"wipe_d": 30}}),
+            json!({"offline": {"block_h": 720, "wipe_d": 31}}),
+            json!({"min_os": {"ios": "17"}}),
+            json!({"min_os": {"android": "14.12.1"}}),
+            json!({"lock": 1}),
+            json!({"lock": 240}),
+            json!({"rooted": "block"}),
+        ] {
+            assert_eq!(check(json!({ "protect": ok })), "");
+        }
+        for (wrong, words) in [
+            (json!("refuse"), PROTECT_SHAPE.to_string()),
+            (json!({}), PROTECT_SHAPE.to_string()),
+            (json!({"save": "refuse", "paste": "refuse"}), PROTECT_SHAPE.to_string()),
+            (json!({"save": "block"}), "protect.save must be allow or refuse".to_string()),
+            (json!({"send": "allow", "copy": "no"}), "protect.copy must be allow or refuse".to_string()),
+            (json!({"capture": true}), "protect.capture must be allow or refuse".to_string()),
+            (json!({"capture": "x", "lock": 0}), "protect.capture must be allow or refuse".to_string()),
+            (json!({"lock": 0}), PROTECT_LOCK.to_string()),
+            (json!({"lock": 241}), PROTECT_LOCK.to_string()),
+            (json!({"lock": true}), PROTECT_LOCK.to_string()),
+            (json!({"lock": "5"}), PROTECT_LOCK.to_string()),
+            (json!({"lock": 0, "rooted": "x"}), PROTECT_LOCK.to_string()),
+            (json!({"offline": {}}), PROTECT_OFFLINE.to_string()),
+            (json!({"offline": 24}), PROTECT_OFFLINE.to_string()),
+            (json!({"offline": {"block_h": 48, "wipe_d": 2}}), PROTECT_OFFLINE.to_string()),
+            (json!({"offline": {"block_h": 24, "wipe_d": 1}}), PROTECT_OFFLINE.to_string()),
+            (json!({"offline": {"hours": 1}}), PROTECT_OFFLINE.to_string()),
+            (json!({"offline": {"block_h": 721}}), PROTECT_OFFLINE.to_string()),
+            (json!({"offline": {"wipe_d": 366}}), PROTECT_OFFLINE.to_string()),
+            (json!({"rooted": "refuse"}), PROTECT_ROOTED.to_string()),
+            (json!({"min_os": {"ios": "17.a"}}), PROTECT_MIN_OS.to_string()),
+            (json!({"min_os": {"ios": "17.1.2.3"}}), PROTECT_MIN_OS.to_string()),
+            (json!({"min_os": {"ios": "170"}}), PROTECT_MIN_OS.to_string()),
+            (json!({"min_os": {"ios": "17."}}), PROTECT_MIN_OS.to_string()),
+            (json!({"min_os": {}}), PROTECT_MIN_OS.to_string()),
+            (json!({"min_os": {"android": 14}}), PROTECT_MIN_OS.to_string()),
+            (json!({"min_os": {"windows": "11"}}), PROTECT_MIN_OS.to_string()),
+        ] {
+            assert_eq!(check(json!({ "protect": wrong.clone() })), words, "{wrong}");
+        }
+        // a fraction never reaches the policy check (canonical JSON refuses floats first); the field check refuses it too
+        assert_eq!(check_protect(&json!({"lock": 5.5})), Err(PROTECT_LOCK.to_string()));
+        assert_eq!(check_protect(&json!({"offline": {"block_h": 1.5}})), Err(PROTECT_OFFLINE.to_string()));
+        let mut g = base.clone();
+        g.insert("protect".into(), json!({"save": "refuse"}));
+        let gated = Value::Object(g);
+        for good in [json!({"hub": "0.99.7.5", "ios": "0.99.7.5", "android": "0.99.7.5"}), json!({"hub": "1.0.0", "ios": "0.99.9", "android": "1.2.0"})] {
+            assert_eq!(client_gate(Some(&gated), &mins(good)), Ok(()));
+        }
+        for early in [
+            json!({}),
+            json!({"hub": "0.99.8", "ios": "0.99.8"}),
+            json!({"hub": "0.99.7.4", "ios": "0.99.8", "android": "0.99.8"}),
+            json!({"hub": "0.99.8", "ios": "0.99.7", "android": "0.99.8"}),
+            json!({"hub": "0.99.8", "ios": "0.99.8", "android": "0.99.7.1"}),
+        ] {
+            assert_eq!(client_gate(Some(&gated), &mins(early)).unwrap_err(), PROTECT_NEEDS);
+        }
+        // removing protect never needs the gate
+        assert_eq!(client_gate(Some(&Value::Object(base.clone())), &mins(json!({}))), Ok(()));
         // LS-1 section 2: lan_scope
         let scope = json!({"networks": ["10.0.0.0/8", "192.168.1.0/24", "100.64.0.0/10"], "ttl": 4, "anchors": ["192.168.1.10"]});
         assert_eq!(check(json!({ "lan_scope": scope.clone() })), "");

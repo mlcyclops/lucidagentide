@@ -15,6 +15,7 @@ import { esc } from "./format.ts";
 import { icon } from "./icons.ts";
 import { tipEsc } from "./tip_text.ts";
 import { clampToViewport, loadDockState, saveDockState, snapDecision, type DockShape, type DockState, type DockStorage } from "./share_dock.ts";
+import { liveDockEscapes, raiseDock, showDock } from "./share_dock_dom.ts";
 import type { LucidBridge, TimelineEntry, TimelineKind } from "./bridge.ts";
 
 export interface TimelineDeps {
@@ -61,19 +62,20 @@ const tlFallback = (vw: number, vh: number): DockShape => {
 
 export function initTimelineDock(d: TimelineDeps): void {
   deps = d;
-  if (storage().get(TL_DOCK_OPEN_KEY) === "1") openTimelineDock();
+  if (storage().get(TL_DOCK_OPEN_KEY) === "1") openTimelineDock(false); // a boot restore leaves focus alone
 }
 
 export function toggleTimelineDock(): void {
   if (!dock) { openTimelineDock(); return; }
-  if (dockState?.minimized) { dockState.minimized = false; persist(); dock.hidden = false; return; }
+  if (dockState?.minimized) { dockState.minimized = false; persist(); dock.hidden = false; showDock(dock); return; }
   closeTimelineDock();
 }
 
-export function openTimelineDock(): void {
+/** `focus` (an explicit open) moves focus into the dock so Escape closes it. */
+export function openTimelineDock(focus = true): void {
   if (!deps) return;
   storage().set(TL_DOCK_OPEN_KEY, "1");
-  if (dock) { dockState!.minimized = false; persist(); dock.hidden = false; return; }
+  if (dock) { dockState!.minimized = false; persist(); dock.hidden = false; if (focus) showDock(dock); else raiseDock(dock); return; }
   dockState = loadDockState(storage(), window.innerWidth, window.innerHeight, TL_DOCK_KEY, tlFallback(window.innerWidth, window.innerHeight));
   dockState.minimized = false;
   dock = el(`<div id="timelineDock" class="share-dock tl-dock side-${dockState.side}" role="dialog" aria-label="Timeline - every session, reviewable">
@@ -83,7 +85,7 @@ export function openTimelineDock(): void {
       <span class="tl-count" id="tlCount" data-tip="Sessions on this machine|Master chats, fleet lane sessions, and import throwaways - every workspace, newest first."></span>
       <button class="tl-junk" id="tlJunk" data-tl-junk hidden></button>
       <button class="btn-mini" data-tl-refresh data-tip="Re-scan the session history">${icon("refresh", 12)} Refresh</button>
-      <button class="share-dock-btn" data-tl-close aria-label="Close the timeline" data-tip="Close">${icon("close", 15)}</button>
+      <button class="share-dock-btn" data-tl-close aria-label="Close the timeline" data-tip="Close (Esc)">${icon("close", 16)}</button>
     </div>
     <div class="share-dock-body tl-body">
       <div class="tl-tools">
@@ -104,6 +106,8 @@ export function openTimelineDock(): void {
   wireResize();
   dock.addEventListener("click", onClick);
   dock.addEventListener("keydown", onKeydown);
+  if (focus) showDock(dock); else raiseDock(dock);
+  document.addEventListener("keydown", onDocKey);
   const search = $("#tlSearch", dock) as HTMLInputElement | null;
   search?.addEventListener("input", () => {
     filterText = search.value.trim().toLowerCase();
@@ -117,6 +121,7 @@ export function openTimelineDock(): void {
 export function closeTimelineDock(): void {
   storage().set(TL_DOCK_OPEN_KEY, "0");
   window.removeEventListener("resize", onWinResize);
+  document.removeEventListener("keydown", onDocKey);
   dock?.remove();
   dock = null;
   dockState = null;
@@ -392,7 +397,12 @@ function onKeydown(ev: KeyboardEvent): void {
   if (!dock) return;
   const t = ev.target as HTMLElement;
   if (t.id === "tlSearch") {
-    if (ev.key === "Escape") { (t as HTMLInputElement).blur(); }
+    if (ev.key === "Escape") { // first Esc clears the filter and hands focus to the dock, the next one closes
+      ev.preventDefault();
+      const input = t as HTMLInputElement;
+      if (input.value) { input.value = ""; input.dispatchEvent(new Event("input")); }
+      showDock(dock);
+    }
     return;
   }
   const row = t.closest("[data-tl-id]") as HTMLElement | null;
@@ -408,4 +418,8 @@ function onKeydown(ev: KeyboardEvent): void {
   const i = all.indexOf(row);
   const next = all[i + (ev.key === "ArrowDown" ? 1 : -1)];
   next?.focus();
+}
+
+function onDocKey(e: KeyboardEvent): void {
+  if (dock && liveDockEscapes(dock, e)) { e.preventDefault(); closeTimelineDock(); }
 }

@@ -16,6 +16,7 @@ import { $, el } from "./dom.ts";
 import { icon } from "./icons.ts";
 import { bridge } from "./bridge.ts";
 import { monacoThemeFor } from "./theme.ts";
+import { dockHoldsFocus } from "./share_dock_dom.ts";
 
 const MONACO_BASE = "/vendor/monaco";
 // P-THEME.1: Monaco is a separate rendering engine with its own theme registry, so it cannot read
@@ -179,7 +180,7 @@ function ensurePanel(): HTMLElement {
   initResize($("#ideResize", panel)!);
   document.addEventListener("keydown", (e) => {
     if (!isIdeOpen()) return;
-    if (e.key === "Escape") requestClose();
+    if (e.key === "Escape") { if (!e.defaultPrevented && !dockHoldsFocus()) requestClose(); } // #806: a focused dock owns its Escape
     else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s" && !doc.readOnly) { e.preventDefault(); void save(false); }
   });
   return panel;

@@ -913,6 +913,12 @@ impl State {
         self.sfu.cfg = Some(Arc::new(Cfg::test_plain()));
     }
 
+    /// Unit tests of other slices: the media server is a fake on 127.0.0.1:`port` (key `k`, secret `s`).
+    #[cfg(test)]
+    pub(super) fn sfu_test_server_at(&mut self, port: u16) {
+        self.sfu.cfg = Some(Arc::new(Cfg { url: format!("ws://127.0.0.1:{port}"), port, ..Cfg::test_plain() }));
+    }
+
     /// _sfu_caption_check: in a large call every caption line is the sender's ciphertext (contract E2EE-2 section 5):
     /// a line that is not refuses the whole request (409), so a client that would leak its transcript in plain text is
     /// stopped before anything is kept. Each text is matched trimmed; `texts` is read only in a large call.

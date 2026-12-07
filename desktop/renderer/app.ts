@@ -22,7 +22,7 @@ import { REPORT_SAVED, clearRecoveryNotice, openIncidentSubmit, showIncidentNoti
 import { openHistoryMenu } from "./session_transfer_ui.ts"; // P-SESSXFER.1 (ADR-0682): Export / Import history
 import { openOutsideAgents } from "./outside_agents.ts"; // P-XCLI.1 (ADR-0791): outside-agent lanes (Fleet > More > Outside agents)
 import { mountSecretIntake, showSecretRequest } from "./secret_intake.ts"; // P-SECRET-INTAKE.1 (ADR-0476): the agent's secret dialog
-import { ROLE_META, USER_ROLE_LIST, coachHtml, roleDefaultTab, stepsForRole, type TourStep } from "./tour.ts";
+import { ROLE_META, USER_ROLE_LIST, coachCardPos, coachHtml, roleDefaultTab, stepsForRole, type TourStep } from "./tour.ts";
 import { externalHttpUrl } from "../navigation_policy.ts";
 import type { MascotInputs } from "./mascot.ts"; // One session-reactive sprite: composer or Arcade.
 import { mountComposerRunner, type RunnerHandle } from "./mascot_runner.ts"; // P-MASCOT.2, P-MINI.3 (ADR-0596): the prompt-bar ninja in the bar's right corner
@@ -53,6 +53,7 @@ import { icon, piMark } from "./icons.ts";
 import { aboutHtml, readmeMark } from "./about.ts";
 import { latestNotes, notesSince, type ReleaseNotes } from "./release_notes.ts"; // P-WHATSNEW.1 (ADR-0686)
 import { shouldShowWhatsNew, WHATS_NEW_HINT, whatsNewHtml } from "./whats_new.ts";
+import { firstRunEsc, PROV_LATER_KEY } from "./first_run.ts"; // #778 (ADR-0752)
 import { createTriviaGame, isTriviaQuestion, triviaExplainHtml, triviaQuestionHtml, triviaVisible, type TriviaGame, type TriviaQuestion } from "./trivia.ts"; // P-TRIV.1 (ADR-0174)
 import { bankForRole } from "./trivia_roles.ts"; // P-TRIV.2 (ADR-0175): role-aware banks
 import { isIntelNewsItem, newsLineHtml } from "./trivia_news.ts"; // P-TRIV.3 (ADR-0176): the executive INTEL WIRE
@@ -113,7 +114,7 @@ import { personalStatTiles, personalStatsHtml } from "./personal_stats.ts";
 // P-MEET.1: the Meetings fly-out's pure builders + the Hub payload types the bridge re-exports.
 import { meetingsPanelHtml, meetingDetailHtml, meetingsSig, type MeetingsPanelView } from "./meetings_panel.ts";
 import type { MeetingTodoView } from "./bridge.ts";
-import { agentBuilderPanelHtml, specToGraphData, nodeEditorHtml, saveErrors, newCanvasSpec, runPanelHtml, secretsPanelHtml, agentInterviewPrompt, toolChipsHtml, trustBannerHtml, runApprovalHtml, runsPanelHtml, traceDetailHtml, schedulePanelHtml, historyPanelHtml, templatesPanelHtml } from "./agent_builder.ts"; // P-AGENT.2b/.4-live/.8/.9/.11a/.13/.14/.17
+import { agentBuilderPanelHtml, specToGraphData, nodeEditorHtml, saveErrors, newCanvasSpec, runPanelHtml, secretsPanelHtml, agentInterviewPrompt, toolChipsHtml, trustBannerHtml, runApprovalHtml, runsPanelHtml, traceDetailHtml, schedulePanelHtml, historyPanelHtml, templatesPanelHtml, wireAbToolbarOverflow } from "./agent_builder.ts"; // P-AGENT.2b/.4-live/.8/.9/.11a/.13/.14/.17
 import type { TrustLabel } from "../../harness/contracts.ts"; // P-AGENT.9: imported-agent trust banner
 import { localProvidersCardBody, draftFromForm, modelsFieldValue, providerWithDiscovered } from "./local_providers_ui.ts"; // P-LOCAL.3 (ADR-0135) / P-LOCAL.6: Settings → Local Providers
 import { parseResultWindowSetting, type ResultSpill } from "../result_window.ts"; // P-CTX.2b (ADR-0579): pure (no Node imports)
@@ -161,6 +162,7 @@ import { docsUrl, docsLinkHtml } from "./docs_links.ts"; // P-DOCS.2 (ADR-0681):
 import { startP2PHost, stopP2PHost, p2pHostActive, p2pHostStatus, setP2PHostOptions, teeEvent as p2pTeeEvent, teeUserTurn as p2pTeeUserTurn, startP2PGuest, stopP2PGuest, p2pGuestActive, p2pGuestSendPrompt, p2pLinkEndpoint } from "./collab_p2p.ts";
 import type { CollabOptions } from "../collab/frames.ts"; // P-COLLAB.14 (ADR-0228): edit-guest model+folder pickers
 import { loadDockState, saveDockState, clampToViewport, snapDecision, participantSummary, isCollapsed, orderBindAddresses, redactShareSnapshot, classifyInviteLink, defaultShape, JOIN_DOCK_KEY, type DockShape, type DockState, type DockStorage, type ShareSnapshot } from "./share_dock.ts"; // P-SHARE.1/2/3 + P-COLLAB.20 (ADR-0242) + P-VOICE.4 (ADR-0248): the floating Share / Join / Voice docks
+import { dockHoldsFocus, showDock } from "./share_dock_dom.ts"; // #806: dock stacking (DOM half)
 import { autoRiskModal, closeFleetGrid, fleetGridState, initFleetGrid, mountFleetPill, openFleetGrid, paintLanePreview, pushToNewLane, revealFleetLane, startWorktreeLane } from "./fleet_grid.ts"; // P-FLEET.L1/L2: local engine lanes as a movable fleet grid; P-PUSH.PAR1: Push now spawns a worktree lane
 import { initLaneReview, openLaneReview } from "./lane_review_panel.ts"; // P-DIFFNOTE.1 (ADR-0782): Review changes on a lane, line notes sent as one prompt
 import { openIssuesPanel } from "./issues_panel.ts"; // P-ISSUE.1 (ADR-0784): GitHub and Linear issues (Fleet > More > Issues, palette)
@@ -191,7 +193,7 @@ import { decideGovOnboarding, planGovSetup, CIV_ASKSAGE_BASE, ASKSAGE_ACCOUNT_UR
 import { ASKSAGE_FAMILY_ORDER, capabilityTier, familyOf, filterModels, groupByFamily, isApiOnlyModel, isAuxiliaryModel, isChinaModel, isDeprecatedModel, isGovModel, isLocalModel, isUnconfiguredAmbientModel, localPrefixSet, noResponseRestartHint, orderByUsage, pendingLocalModels, preferredDefaultModel, providerAllowedOnPlatform, providerLabelOf, providerPrefixOf, recommendFallbacks, sortGovFirstByLevel, splitLocalModels, topModel, usageFromSessions } from "./model_families.ts";
 import { FAVS_KEY, offeredModels, parseFavs, starredOf, toggleFav } from "./model_favorites.ts"; // P-FAV.1 (ADR-0165) + P-REMOTE.11b (ADR-0238)
 import { enclaveProviderSet, isLockdownRoutable, LOCKDOWN_DETAIL, LOCKDOWN_LABEL, lockdownToggleDecision } from "../lockdown_route.ts"; // CUI lockdown: the ONE routing predicate the server clamp also uses
-import { CONFIG_WARM_POLL_MS, warmStep } from "./config_warm.ts"; // P-IDE.1d: model-picker cold-start warm-poll (per-cycle retry budget)
+import { CONFIG_WARM_MAX_TRIES, CONFIG_WARM_POLL_MS, warmStep } from "./config_warm.ts"; // P-IDE.1d: model-picker cold-start warm-poll (per-cycle retry budget)
 import { DICTATION_DEFAULTS, dictationTick, mergeTranscript, newDictation, pushWave, sttFailureMessage, waveClock, waveHeight, type DictationState } from "./dictation.ts"; // P-STT.3/.4: fluid live dictation + visible mic feedback
 import { clipToWav16kMono } from "./audio_clip.ts";
 import { buildHubSections, configuredProviderCount, credentialedProviderIds, HUB_NON_MODEL_EXCLUDE, providerConfigured, type HubSection } from "./provider_hub.ts"; // P-PROV.2: Provider Hub grouping + gate
@@ -528,7 +530,7 @@ function buildShell(): void {
         <button class="rail-btn" id="sideToggle" data-tip="Sessions panel|Show / hide" data-tip-side="right">${icon("sidebar", 20)}</button>
         <button class="rail-btn active" data-rail="chat" data-tip="Conversation" data-tip-icon="chat">${icon("chat", 20)}</button>
         <button class="rail-btn" data-rail="security" data-tip="Security|Findings, quarantine & approvals" data-tip-icon="shield">${icon("shield", 20)}<span class="badge" id="railBadge" hidden>0</span></button>
-        <button class="rail-btn" data-rail="memory" data-tip="Memory & context|Context window, prompt-cache savings, semantic memory" data-tip-icon="savings">${icon("savings", 20)}</button>
+        <button class="rail-btn" data-rail="memory" data-tip="Memory & context|Context window, prompt-cache savings, semantic memory" data-tip-icon="layers">${icon("layers", 20)}</button>
         <button class="rail-btn" data-rail="knowledge" data-tip="Knowledge graph|Your private, encrypted personalization graph - nodes, edges, drill-down" data-tip-icon="graph">${icon("graph", 20)}</button>
         <button class="rail-btn" data-rail="meetings" data-tip="Meetings|What was decided, and what you owe - read live from your Lucid Meeting Hub. Nothing is stored here" data-tip-icon="calendar">${icon("calendar", 20)}</button>
         <!-- P-RS-VIEW.1 (ADR-0539): shown once the Remote Spokes plugin is installed; the badge counts parked approvals and open alerts. -->
@@ -597,7 +599,7 @@ function buildShell(): void {
           <div class="att-tray composer-files" id="composerFiles" hidden></div>
           <div class="composer-row">
             <div class="composer">
-              <textarea id="input" rows="1" spellcheck="true" placeholder="Ask the agent…  every tool call is scanned before it runs"></textarea>
+              <textarea id="input" aria-label="Message the agent" rows="1" spellcheck="true" placeholder="Ask the agent… every tool call is scanned"></textarea>
             </div>
             <button class="send-btn" id="send" data-tip="Send|Enter" disabled>${icon("send", 18)}</button>
           </div>
@@ -642,7 +644,7 @@ function buildShell(): void {
         <div class="resizer resizer-l" data-resize="inspector" data-tip="Drag to resize" data-tip-side="left"></div>
         <div class="insp-tabs">
           <button class="insp-tab sec" data-insp="security">${icon("shield", 15)} Security</button>
-          <button class="insp-tab mem active" data-insp="memory">${icon("savings", 15)} Memory</button>
+          <button class="insp-tab mem active" data-insp="memory">${icon("layers", 15)} Memory</button>
           <!-- CREATOR-0 (ADR-0283): CPU + GPU pressure odometers. Creator build only. -->
           <button class="insp-tab res" data-insp="resources" id="inspResTab" hidden>${icon("gauge", 15)} Resources</button>
           <button class="insp-collapse" id="inspCollapse" data-tip="Collapse to metrics|Slide into a live quick-metrics rail" data-tip-side="bottom">${icon("collapse", 16)}</button>
@@ -698,7 +700,7 @@ function buildShell(): void {
         <div class="set-head">
           <div class="set-title" data-tip="Knowledge Graph|Your private, encrypted personalization graph - nodes, edges, drill-down.">KG <span class="set-sub" id="kgScopeLbl"></span></div>
           <div class="kg-tools">
-            <input id="kgSearch" class="kg-search" type="search" placeholder="Find a node…" spellcheck="false" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="kgResults" data-tip="Find a node|Type to highlight + center matching nodes and list the best matches. Arrow keys + Enter open one. Esc clears." />
+            <input id="kgSearch" class="kg-search" aria-label="Find a node" type="search" placeholder="Find a node…" spellcheck="false" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="kgResults" data-tip="Find a node|Type to highlight + center matching nodes and list the best matches. Arrow keys + Enter open one. Esc clears." />
             <div class="seg kg-lens" data-kg-lens>
               <button class="on" data-lens="kind">Kind</button><button data-lens="trust">Trust</button>
             </div>
@@ -738,7 +740,7 @@ function buildShell(): void {
         <div class="set-head">
           <div class="set-title" data-tip="Meetings|Notes, decisions and open action items from your Lucid Meeting Hub. Nothing is stored in the IDE: the Hub's encrypted vault stays the single source of truth, and marking an action item done updates the Hub itself.">${icon("calendar", 17)} Meetings <span class="set-sub" id="meetScopeLbl"></span></div>
           <div class="kg-tools">
-            <input id="meetSearch" class="kg-search" type="search" placeholder="Search meetings…" spellcheck="false" autocomplete="off" data-tip="Search|Find a meeting by title, person or content. Needs the Hub vault unlocked." />
+            <input id="meetSearch" class="kg-search" aria-label="Search meetings" type="search" placeholder="Search" spellcheck="false" autocomplete="off" data-tip="Search|Find a meeting by title, person or content. Needs the Hub vault unlocked." />
             <button class="btn-mini btn-icon" id="meetRefresh" data-tip="Refresh|Re-read the Hub. The panel never polls on a timer.">${icon("refresh", 14)}</button>
             <button class="set-close" id="meetClose" data-tip="Close">${icon("close", 16)}</button>
           </div>
@@ -790,7 +792,7 @@ function buildShell(): void {
             <button type="button" class="prev-tab" data-lane="agent" data-tip="The agent's preview|What the agent is building or reviewing. It updates here without stealing your tab.">Agent <span class="prev-tab-dot" id="prevAgentDot" hidden aria-label="new update"></span></button>
           </div>
           <div class="preview-pathbar">
-            <input id="prevPath" class="prev-pathin" type="text" placeholder="Open a local file… (path or file://)" spellcheck="false" autocomplete="off" />
+            <input id="prevPath" class="prev-pathin" aria-label="Open a local file" type="text" placeholder="Open a local file… (path or file://)" spellcheck="false" autocomplete="off" />
             <button class="btn-mini" id="prevOpen" data-tip="Open|Load the path in the field into this preview tab.">${icon("download", 13)} Open</button>
             <button class="btn-mini prev-reveal" id="prevReveal" hidden data-tip="Show in folder|Open the containing folder in your file manager with this file selected.">${icon("folder", 13)}</button>
             <!-- P-ASKLUCID.9 (ADR-0600): on the Ask Lucid tab only, beside Show in folder. -->
@@ -3384,7 +3386,7 @@ function onBlock(e: Extract<ChatEvent, { type: "block" }>): void {
     addToolFailure({ tool: e.tool, reason: e.reason, command: e.command, detail: e.detail });
     return;
   }
-  const review = () => { OPEN.add("sec.live"); focusInspector("security"); void refresh(); };
+  const review = () => { OPEN.add("sec.live"); closeDockedViews(); focusInspector("security"); void refresh(); };
   addEvent(`<div class="evt block" data-tip="Quarantined|Click to review in the Security panel" data-tip-icon="shield">
     ${icon("shield", 15)}<span>Blocked <b>${esc(e.tool)}</b> ·</span><span class="reason">${esc(e.reason)}</span></div>`)
     .addEventListener("click", review);
@@ -4623,7 +4625,7 @@ function renderMetricsRail(): void {
         ? { n: `+${fmtNum(ca.totals.added)}`, label: "lines", cls: "g", tip: `Workspace activity this month (${ca.month}): ${fmtNum(ca.totals.added)} lines added, ${fmtNum(ca.totals.deleted)} deleted across ${fmtNum(ca.totals.files)} files. This is REPO activity (all commits), not AI-authored lines.${ca.countedAt ? ` Counted ${relTime(Date.parse(ca.countedAt))}.` : ""} Click to recount with git.` }
         : { n: "count", label: "lines", cls: "g", tip: "Workspace lines this month. LUCID does not run git until you ask, so nothing is counted yet. Click to count with git." },
     { n: String(findings), label: "findings", cls: "m", tip: "Scanner findings so far", attn: findings > 0 },
-    { n: String(quar), label: "quarantd", cls: "r", tip: "Artifacts currently quarantined", attn: quar > 0 },
+    { n: String(quar), label: "quarantined", cls: "r", tip: "Artifacts currently quarantined", attn: quar > 0 },
     // Shared lifetime points remain visible even when the Trivia Wire ticker is disabled.
     // Only appears once the user has actually played (no dead zero tile).
     ...((): T[] => {
@@ -4843,7 +4845,7 @@ function setInspectorRail(rail: boolean): void {
 // Spell that out where it bites (OpenAI/Gemini), and steer Perplexity to its working key path.
 const PROV_HINTS: Record<string, string> = {
   typesafe: `Jev, TypeSafe AI's hosted System One judgment model (no released weights; API only). Get your key at <a href="https://console.typesafe.ai/" target="_blank" rel="noopener">console.typesafe.ai \u2197</a>. A judgment sends conversation text and tool output to api.typesafe.ai, so under AskSage lockdown LUCID pins judgments to your gov-routed models instead.`,
-  elevenlabs: `Cloud voice (paid) for read-aloud, the podcast, and speech-to-text. New to ElevenLabs? <a href="https://try.elevenlabs.io/nru4d3mgw8b5" target="_blank" rel="noopener">Create an account \u2197</a>, then get your key at <a href="https://elevenlabs.io/app/settings/api-keys" target="_blank" rel="noopener">API keys \u2197</a>. Billed per character: a brief/AAR narration (~2-3k chars) runs <b>~$0.10-$0.30</b>; one reply is a few cents. Audio leaves the device, so for air-gap/DoD use offline Whisper / Kokoro below.`,
+  elevenlabs: `Cloud voice (paid) for read-aloud, the podcast, and speech-to-text. New to ElevenLabs? <a href="https://try.elevenlabs.io/nru4d3mgw8b5" target="_blank" rel="noopener">Create an account \u2197</a>, then get your key at <a href="https://elevenlabs.io/app/settings/api-keys" target="_blank" rel="noopener">API keys \u2197</a>. Billed per character: a brief/AAR narration (~2-3k chars) runs <b>~$0.10-$0.30</b>; one reply is a few cents. Audio leaves the device, so for air\u2011gap/DoD use offline Whisper / Kokoro below.`,
   openai: "OAuth signs in your ChatGPT / Codex subscription (those models). If the browser sign-in never comes back (a blocked localhost callback, a proxy answering 403), use <b>Connect with a device code</b>: LUCID shows a short code you type on OpenAI's device page. For the full commercial catalog - gpt-4o, o-series - add an OPENAI_API_KEY below.",
   google: "Paste a <b>GEMINI_API_KEY</b> from Google AI Studio for the pay-as-you-go Gemini catalog; there is no sign-in on this card. Have a personal <b>Google AI Pro / Ultra</b> subscription? Use the <b>Antigravity</b> card instead. <b>Workspace / Enterprise</b> accounts use the <b>Gemini Enterprise</b> card.",
   "antigravity-cli": "For a <b>personal Google AI Pro / Ultra</b> account. It signs in through Google's official <b>Antigravity CLI</b> and needs <b>no Google Cloud project</b>. Click sign in, read and accept the account-risk warning, finish in your browser, then paste the authorization code (or the address the page ends on) here. A Gemini API key goes on the <b>Gemini</b> card; Workspace / Enterprise accounts use the <b>Gemini Enterprise</b> card.",
@@ -4928,7 +4930,7 @@ function provCard(p: ProviderAuth): string {
   // OAuth-only providers (e.g. GitHub Copilot) carry no primary key env — omit the key row entirely.
   const keyRow = p.env
     ? `<div class="prov-row">
-        <input type="password" class="prov-key" data-env="${esc(p.env)}" placeholder="${p.keySet ? `saved ••${last4} - type to replace` : `Paste ${esc(p.env)}…`}" />
+        <input type="password" class="prov-key" data-env="${esc(p.env)}" aria-label="${esc(p.env)}" placeholder="${p.keySet ? `saved ••${last4} - type to replace` : `Paste ${esc(p.env)}…`}" />
         <button class="btn-mini ok" data-savekey="${esc(p.env)}">${icon("check", 12)} Save</button>
         ${p.keySet ? `<button class="btn-mini" data-clearkey="${esc(p.env)}">Clear</button>` : ""}
       </div>`
@@ -4944,11 +4946,12 @@ function provCard(p: ProviderAuth): string {
     const val = !f.secret && f.value ? ` value="${esc(f.value)}"` : "";
     // ADR-0504: a closed-choice field (Azure's sign-in mode) is a select on the same data-env/data-savekey
     // path; an unset one shows its first option, which is the default the engine applies.
+    const fid = esc(`prov-${p.id}-${f.env}`);
     const control = f.options
-      ? `<select class="prov-key" data-env="${esc(f.env)}">${f.options.map((o) => `<option value="${esc(o.value)}"${o.value === f.value ? " selected" : ""}>${esc(o.label)}</option>`).join("")}</select>`
-      : `<input type="${f.secret ? "password" : "text"}" class="prov-key" data-env="${esc(f.env)}" placeholder="${fill}"${val} />`;
+      ? `<select class="prov-key" id="${fid}" data-env="${esc(f.env)}">${f.options.map((o) => `<option value="${esc(o.value)}"${o.value === f.value ? " selected" : ""}>${esc(o.label)}</option>`).join("")}</select>`
+      : `<input type="${f.secret ? "password" : "text"}" class="prov-key" id="${fid}" data-env="${esc(f.env)}" placeholder="${fill}"${val} />`;
     return `<div class="prov-row prov-field">
-        <label class="prov-field-label" data-tip="${esc(tipEsc(f.env))}">${esc(f.label)}</label>
+        <label class="prov-field-label" for="${fid}" data-tip="${esc(tipEsc(f.env))}">${esc(f.label)}</label>
         ${control}
         <button class="btn-mini ok" data-savekey="${esc(f.env)}">${icon("check", 12)} Save</button>
         ${f.set ? `<button class="btn-mini" data-clearkey="${esc(f.env)}">Clear</button>` : ""}
@@ -4989,8 +4992,8 @@ function accountsBlock(p: ProviderAuth): string {
   }).join("");
   const addRow = p.env
     ? `<div class="acct-add">
-        <input id="acctName-${esc(p.id)}" class="prov-key acct-add-name" placeholder="Name, e.g. Work" autocomplete="off" spellcheck="false" />
-        <input id="acctKey-${esc(p.id)}" class="prov-key" type="password" placeholder="Paste ${esc(p.env)}\u2026" />
+        <input id="acctName-${esc(p.id)}" class="prov-key acct-add-name" aria-label="Account name" placeholder="Name, e.g. Work" autocomplete="off" spellcheck="false" />
+        <input id="acctKey-${esc(p.id)}" class="prov-key" type="password" aria-label="${esc(p.env)}" placeholder="Paste ${esc(p.env)}\u2026" />
         <button class="btn-mini ok" type="button" data-acct-add="${esc(p.id)}">${icon("plus", 12)} Add account</button>
       </div>`
     : "";
@@ -5170,6 +5173,8 @@ function emailDomainOk(em: string): boolean {
   const e = em.trim().toLowerCase();
   return domains.some((d) => e.endsWith("@" + d.toLowerCase().replace(/^@/, "")));
 }
+/** #778 (ADR-0752): the boot cinematic sits above a first-run modal; its Esc-to-skip wins until it is gone. */
+const underBootCine = () => !!document.getElementById("bootCine");
 function promptForEmailIfMissing(onDone?: () => void): void {
   if (state.attribution?.decided || document.getElementById("emailGate")) { onDone?.(); return; }
   const a = state.attribution;
@@ -5186,7 +5191,7 @@ function promptForEmailIfMissing(onDone?: () => void): void {
       <h2 class="modal-title" id="emailGateTitle">Set your work email${allowSkip ? " (optional)" : ""}</h2>
       <p class="modal-desc">LucidAgentIDE attributes code activity - how many lines each model wrote, per repository - so it can roll up to your dashboard.${allowSkip ? ` Add your corporate email, or skip and we'll attribute to this workstation (<b>${esc(ws)}</b>) instead.` : " Enter your corporate email to continue."} Stored on this machine only.</p>
       ${managedLine}
-      <div class="modal-field"><input id="emailGateInput" class="prov-key" type="email" inputmode="email" autocomplete="email" spellcheck="false" placeholder="${domains.length ? "you@" + esc(domains[0]!) : "you@company.com"}" /></div>
+      <div class="modal-field"><input id="emailGateInput" class="prov-key" type="email" aria-label="Work email" inputmode="email" autocomplete="email" spellcheck="false" placeholder="${domains.length ? "you@" + esc(domains[0]!) : "you@company.com"}" /></div>
       <div id="emailGateErr" class="modal-err" hidden></div>
       <div class="modal-actions">
         ${allowSkip ? `<button class="btn-mini" id="emailGateSkip" type="button">Skip - use ${esc(ws)}</button>` : ""}
@@ -5196,7 +5201,8 @@ function promptForEmailIfMissing(onDone?: () => void): void {
   document.body.appendChild(ov);
   const input = $("#emailGateInput", ov) as HTMLInputElement;
   const err = $("#emailGateErr", ov) as HTMLElement;
-  const apply = (r: import("./bridge.ts").ProfileSettings | null) => { if (r?.attribution) state.attribution = r.attribution; state.email = r?.email ?? state.email; if (state.settingsOpen) fillSec("profile", secProfile({ username: state.username, email: state.email, attribution: state.attribution ?? undefined })); ov.remove(); };
+  let offEsc = () => {};
+  const apply = (r: import("./bridge.ts").ProfileSettings | null) => { offEsc(); if (r?.attribution) state.attribution = r.attribution; state.email = r?.email ?? state.email; if (state.settingsOpen) fillSec("profile", secProfile({ username: state.username, email: state.email, attribution: state.attribution ?? undefined })); ov.remove(); };
   const save = async () => {
     const em = input.value.trim();
     if (!isValidEmail(em)) { err.textContent = `Enter a valid email address${allowSkip ? ", or Skip to use this workstation" : ""}.`; err.hidden = false; input.focus(); return; }
@@ -5212,6 +5218,7 @@ function promptForEmailIfMissing(onDone?: () => void): void {
   };
   $("#emailGateSave", ov)!.addEventListener("click", () => void save());
   $("#emailGateSkip", ov)?.addEventListener("click", () => void skip());
+  if (allowSkip) offEsc = firstRunEsc(() => void skip(), underBootCine); // managed no-skip: Esc does nothing
   input.addEventListener("input", () => { err.hidden = true; });
   input.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); void save(); } });
   setTimeout(() => input.focus(), 30);
@@ -5239,7 +5246,8 @@ async function promptForProviderIfNeeded(onDone?: () => void): Promise<void> {
   if (document.getElementById("provChoice")) { onDone?.(); return; }
   let auth = state.auth;
   try { const a = await bridge.auth(); if (a) { auth = a; state.auth = a; } } catch { /* offline: still offer */ }
-  if (configuredProviderCount(auth) > 0) { onDone?.(); return; } // already has a provider connected
+  await uiPrefs.ready; // #778: a stored "I'll do it later" survives a reload (engine-kept)
+  if (configuredProviderCount(auth) > 0 || uiPrefs.getItem(PROV_LATER_KEY) === "1") { onDone?.(); return; } // connected, or "later" stored
   showProviderPrompt(onDone);
 }
 
@@ -5253,16 +5261,22 @@ function showProviderPrompt(onDone?: () => void): void {
       <h2 class="modal-title" id="provChoiceTitle">Connect an AI provider</h2>
       <p class="modal-desc">LUCID needs at least one model provider to chat. Sign in with a subscription you already have (Claude, ChatGPT, Gemini, Grok, Copilot) or paste an API key - it takes a few seconds and you can add more any time.</p>
       <div class="gov-choices">
-        <button class="gov-choice ok" type="button" data-prov="yes">${icon("expand", 18)}<span class="gov-choice-tx"><b>Connect a provider</b><span class="gov-choice-sub">Open the provider list - OAuth or API key.</span></span></button>
+        <button class="gov-choice ok" type="button" data-prov="yes">${icon("plug", 18)}<span class="gov-choice-tx"><b>Connect a provider</b><span class="gov-choice-sub">Open the provider list - OAuth or API key.</span></span></button>
         <button class="gov-choice" type="button" data-prov="later">${icon("clock", 18)}<span class="gov-choice-tx"><b>I'll do it later</b><span class="gov-choice-sub">Add one from the model picker or Settings any time.</span></span></button>
       </div>
       ${docsLinkHtml("connect", "How to connect your AI ↗", "modal-docs", "Step-by-step guide in your browser")}
     </div></div>`);
   document.body.appendChild(ov);
-  $$("[data-prov]", ov).forEach((b) => b.addEventListener("click", () => {
-    const choice = (b as HTMLElement).dataset.prov;
+  const pick = (choice: string | undefined) => {
+    offEsc();
     ov.remove();
-    if (choice === "yes") openProviderHub(onDone); else onDone?.();
+    if (choice === "yes") { openProviderHub(onDone); return; }
+    if (choice === "later") uiPrefs.setItem(PROV_LATER_KEY, "1"); // #778: "later" is remembered; picker/Settings still connect one
+    onDone?.();
+  };
+  const offEsc = firstRunEsc(() => pick("later"), underBootCine);
+  $$("[data-prov]", ov).forEach((b) => b.addEventListener("click", () => {
+    pick((b as HTMLElement).dataset.prov);
   }));
 }
 
@@ -5388,7 +5402,9 @@ function promptForRole(): Promise<void> {
         <div class="modal-actions"><button class="btn-mini" id="roleGateSkip" type="button">Skip - use Developer</button></div>
       </div></div>`);
     document.body.appendChild(ov);
+    const offEsc = firstRunEsc(() => void finish("developer"), underBootCine);
     const finish = async (role: UserRole) => {
+      offEsc();
       state.userRole = role;
       applyRoleDefault(role);
       syncImmersiveWithRole(role); // P-AVATAR.1: lucid-agent enters the stage right away
@@ -6160,28 +6176,20 @@ function startTour(role: UserRole): void {
     card.innerHTML = coachHtml(step, idx, steps.length);
     const target = step.target ? (document.querySelector(step.target) as HTMLElement | null) : null;
     const cr = card.getBoundingClientRect();
-    if (!target) {
-      spot.hidden = true;
-      card.style.left = `${Math.round((window.innerWidth - cr.width) / 2)}px`;
-      card.style.top = `${Math.round((window.innerHeight - cr.height) / 2)}px`;
-    } else {
-      const r = target.getBoundingClientRect();
+    const r = target?.getBoundingClientRect() ?? null;
+    spot.hidden = !r;
+    if (r) {
       const pad = 6;
-      spot.hidden = false;
       spot.style.left = `${Math.round(r.left - pad)}px`;
       spot.style.top = `${Math.round(r.top - pad)}px`;
       spot.style.width = `${Math.round(r.width + pad * 2)}px`;
       spot.style.height = `${Math.round(r.height + pad * 2)}px`;
-      // Place the card beside the target (prefer the step's side; flip on overflow) - same idea as showModelTip.
-      const wantLeft = step.side === "left";
-      let x = wantLeft ? r.left - cr.width - 14 : r.right + 14;
-      if (!wantLeft && x + cr.width > window.innerWidth - 8) x = r.left - cr.width - 14;
-      if (x < 8) x = Math.min(r.right + 14, window.innerWidth - cr.width - 8);
-      x = Math.max(8, x);
-      const y = Math.max(8, Math.min(r.top - 4, window.innerHeight - cr.height - 8));
-      card.style.left = `${Math.round(x)}px`;
-      card.style.top = `${Math.round(y)}px`;
     }
+    // Beside the target (or centered), lifted clear of the composer and the mascot tile (#779).
+    const keepOut = [...document.querySelectorAll(".composer-wrap, .abd-host")].map((n) => n.getBoundingClientRect());
+    const p = coachCardPos(r, cr, window.innerWidth, window.innerHeight, step.side, keepOut);
+    card.style.left = `${Math.round(p.x)}px`;
+    card.style.top = `${Math.round(p.y)}px`;
     requestAnimationFrame(() => card.classList.add("show"));
   };
 
@@ -6224,8 +6232,8 @@ function secProfile(s: { username: string; email?: string; attribution?: import(
     <div class="role-seg-row">${chips}</div>
     ${hero}
     <div class="set-note">${icon("info", 12)} Shapes what you see first; nothing is ever locked away. <button class="btn-link" id="replayTour" type="button">Take the tour</button></div>`;
-  return setCard("profile", "Profile", "", `<div class="prov-grid"><div class="prov-row"><input id="setUsername" class="prov-key" placeholder="Your name" value="${esc(s?.username ?? "")}" /></div>
-    <div class="prov-row"><input id="setEmail" class="prov-key" type="email" inputmode="email" autocomplete="email" placeholder="Corporate email (optional - for code-activity attribution)" value="${esc(s?.email ?? "")}" />
+  return setCard("profile", "Profile", "", `<div class="prov-grid"><div class="prov-row prov-field"><label class="prov-field-label" for="setUsername">Name</label><input id="setUsername" class="prov-key" placeholder="e.g. Ada Lovelace" value="${esc(s?.username ?? "")}" /></div>
+    <div class="prov-row prov-field"><label class="prov-field-label" for="setEmail">Email</label><input id="setEmail" class="prov-key" type="email" inputmode="email" autocomplete="email" placeholder="Optional, for code-activity attribution" value="${esc(s?.email ?? "")}" />
       <button class="btn-mini ok" id="saveUsername">${icon("check", 12)} Save</button></div></div>
     ${managedLine}${idLine}
     ${roleRow}`, true);
@@ -6241,7 +6249,7 @@ function secProviders(auth: import("./bridge.ts").AuthStatus | null): string {
   const signoutAll = `<div class="prov-signout"><button class="btn-mini danger" data-oauth-logout-all data-tip="Delete EVERY saved OAuth login - all providers, including stale or orphaned ones. Your API keys are kept. Use this to fully reset provider logins (e.g. after reinstalling).">${icon("trash", 12)} Sign out of all providers</button></div>`;
   // P-PROV.2: a prominent jump to the dedicated Provider Hub (every provider omp offers, with logos, in one
   // discoverable popup) so providers aren't buried in this collapsed card.
-  const hubBtn = `<div class="prov-hubopen"><button class="btn-mini ok" id="openProvHub">${icon("expand", 12)} Open the Provider Hub</button><span class="set-note">All providers in one place - native logos, OAuth or API key, open-weight &amp; regional behind an acknowledgment.</span></div>`;
+  const hubBtn = `<div class="prov-hubopen"><button class="btn-mini ok" id="openProvHub">${icon("plug", 12)} Open the Provider Hub</button><span class="set-note">All providers in one place - native logos, OAuth or API key, open-weight &amp; regional behind an acknowledgment.</span></div>`;
   return setCard("providers", "Providers", "U.S. frontier \u00b7 key or OAuth", hubBtn + keyCustodyNote(auth?.vault) + providerQuotaNotice() + cards + signoutAll, true);
 }
 // P-VAULT-KEYS.1 (ADR-0472): one quiet line on where saved keys live. `.set-note` is block prose (icon
@@ -6282,7 +6290,7 @@ function secAsksage(a: typeof state.asksage, datasets: string[] | null): string 
   // Providers list. Rendered from the auth `gateway` group once it loads.
   const keyRow = state.auth?.gateway?.[0] ? provCard(state.auth.gateway[0]) : "";
   const body = `${keyRow}
-    <div class="prov-row"><input id="asksageBase" class="prov-key" placeholder="https://api.civ.asksage.ai/server" value="${esc(a?.base ?? "")}" />
+    <div class="prov-row"><input id="asksageBase" class="prov-key" aria-label="AskSage base URL" placeholder="https://api.civ.asksage.ai/server" value="${esc(a?.base ?? "")}" />
       <button class="btn-mini ok" id="asksageSaveBase">${icon("check", 12)} Save URL</button></div>
     <label class="set-toggle" data-tip="${esc(LOCKDOWN_LABEL)}|Turns, voice and agent web access may only reach AskSage (CUI-authorized) or a local DGX enclave service (a Local Provider marked as a DGX enclave host). Cloud voice is refused. Public downloads that carry no user content (model weights, packages) are not blocked: the supply-chain pipeline governs them."><input type="checkbox" id="asksageOnly" ${checked} ${locked ? "disabled" : ""}/>
       <span><b>${esc(LOCKDOWN_LABEL)}</b> - ${esc(LOCKDOWN_DETAIL)}. Direct providers are hidden in the model picker.</span></label>
@@ -6329,7 +6337,7 @@ function secOthers(auth: import("./bridge.ts").AuthStatus | null): string {
   }
   return setCard("others", "More providers", "acknowledge to reveal",
     `<div class="set-note danger">${icon("shield", 12)} <b>Third-party models (non-U.S. / custom)</b> - OpenRouter, DeepSeek, Kimi/Moonshot, Groq. These route to third-party or non-U.S. servers (or aggregate many origins) with <b>no U.S. data-sovereignty guarantee</b>; review each provider's terms before use.</div>
-     <div class="china-unlock"><input id="thirdPartyAckInput" placeholder="Type ACKNOWLEDGE to reveal" autocomplete="off" spellcheck="false" /><button class="btn-mini" id="thirdPartyAckBtn" disabled>Reveal</button></div>`, true);
+     <div class="china-unlock"><input id="thirdPartyAckInput" aria-label="Type ACKNOWLEDGE to reveal" placeholder="Type ACKNOWLEDGE to reveal" autocomplete="off" spellcheck="false" /><button class="btn-mini" id="thirdPartyAckBtn" disabled>Reveal</button></div>`, true);
 }
 // P-VOICE.1 (ADR-0115): the Voice card — ElevenLabs key (with get-key link + cost estimate), the STT
 // engine (offline Whisper = air-gap/DoD default, or ElevenLabs Scribe cloud), the TTS engine, and the
@@ -6560,10 +6568,10 @@ function secMcp(servers: import("./bridge.ts").McpServerStatus[]): string {
       <div class="prov-h"><span class="prov-name">${icon("plus", 13)} Add an MCP server</span></div>
       <div class="prov-body">
         <div class="prov-grid">
-        <div class="prov-row"><input id="mcpName" class="prov-key" placeholder="Name (e.g. Linear, internal-tools)" /></div>
-        <div class="prov-row"><input id="mcpUrl" class="prov-key" placeholder="https://mcp.example.com/mcp (or /sse)" />
+        <div class="prov-row prov-field"><label class="prov-field-label" for="mcpName">Name</label><input id="mcpName" class="prov-key" placeholder="e.g. Linear, internal-tools" /></div>
+        <div class="prov-row prov-field"><label class="prov-field-label" for="mcpUrl">Server URL</label><input id="mcpUrl" class="prov-key" placeholder="e.g. https://mcp.example.com/mcp (or /sse)" />
           <select id="mcpTransport" class="prov-key" aria-label="Transport"><option value="http">HTTP</option><option value="sse">SSE</option></select></div>
-        <div class="prov-row"><input id="mcpToken" class="prov-key" type="password" placeholder="Bearer token (optional)" />
+        <div class="prov-row prov-field"><label class="prov-field-label" for="mcpToken">Bearer token</label><input id="mcpToken" class="prov-key" type="password" placeholder="Optional" />
           <button class="btn-mini ok" id="mcpAdd">${icon("check", 12)} Connect</button></div>
         </div>
       </div></div>`;
@@ -6594,13 +6602,13 @@ function secAgents(agents: import("./bridge.ts").RemoteAgentStatus[]): string {
       <div class="prov-h"><span class="prov-name">${icon("plus", 13)} Add a remote agent</span></div>
       <div class="prov-body">
         <div class="prov-grid">
-        <div class="prov-row"><input id="agentName" class="prov-key" placeholder="Name (e.g. Hermes prod)" />
+        <div class="prov-row"><input id="agentName" class="prov-key" aria-label="Agent name" placeholder="Name (e.g. Hermes prod)" />
           <select id="agentKind" class="prov-key" aria-label="Agent kind"><option value="hermes">hermes</option><option value="openclaw">openclaw</option><option value="acp">acp</option></select></div>
-        <div class="prov-row"><input id="agentCommand" class="prov-key" placeholder="Command (e.g. hermes, openclaw, uvx)" /></div>
-        <div class="prov-row"><input id="agentArgs" class="prov-key" placeholder="Args (e.g. acp --url wss://host:18789 --token-file /abs/path)" /></div>
+        <div class="prov-row"><input id="agentCommand" class="prov-key" aria-label="Command" placeholder="Command (e.g. hermes, openclaw, uvx)" /></div>
+        <div class="prov-row"><input id="agentArgs" class="prov-key" aria-label="Args" placeholder="Args (e.g. acp --url wss://host:18789 --token-file /abs/path)" /></div>
         </div>
         <div class="prov-row">
-          <select id="agentPerm" class="prov-key" style="flex:none;width:160px"><option value="deny">permissions: deny</option><option value="allow">permissions: allow</option></select>
+          <select id="agentPerm" class="prov-key" aria-label="Permissions" style="flex:none;width:160px"><option value="deny">permissions: deny</option><option value="allow">permissions: allow</option></select>
           <button class="btn-mini ok" id="agentAdd">${icon("check", 12)} Connect</button></div>
       </div></div>`;
   const note = `<div class="set-note">${icon("shield", 12)} Remote agents (hermes/openclaw) are reached through the <b>Lucid agent-firewall</b>: every prompt is scanned before it leaves and every reply is scanned + returned as <code>UNTRUSTED_CONTENT</code>; the remote's permission asks default to <b>deny</b>. Prefer <code>--token-file</code> (absolute path) so no secret is stored here. See <code>docs/AGENT-FIREWALL.md</code>.</div>`;
@@ -6663,24 +6671,24 @@ function secWhitelist(entries: import("./bridge.ts").WhitelistEntryView[], creds
   const form = `<div class="prov" style="border-style:dashed">
       <div class="prov-h"><span class="prov-name">${icon("plus", 13)} Add to whitelist</span></div>
       <div class="prov-body">
-        <div class="prov-row"><input id="wlPattern" class="prov-key" placeholder="*.example.com  ·  api.example.com  ·  10.0.0.0/8" spellcheck="false" data-tip="Pattern|A domain wildcard (*.com), an exact host (api.example.com), or an IP / CIDR range (10.0.0.0/8)." /></div>
+        <div class="prov-row"><input id="wlPattern" class="prov-key" aria-label="Pattern" placeholder="*.example.com  ·  api.example.com  ·  10.0.0.0/8" spellcheck="false" data-tip="Pattern|A domain wildcard (*.com), an exact host (api.example.com), or an IP / CIDR range (10.0.0.0/8)." /></div>
         <div class="prov-row wl-controls">
-          <select id="wlKind" class="prov-key" data-tip="Kind|A domain pattern, or a single IP / CIDR range."><option value="domain">Domain</option><option value="ip">IP / CIDR</option></select>
-          <select id="wlZone" class="prov-key" data-tip="Network zone|Internal = your intranet; External = the public internet."><option value="external">External</option><option value="internal">Internal</option></select>
-          <select id="wlScope" class="prov-key" data-tip="Trust scope|Always = every session; Project = only this workspace; This loop = only during a /goal run."><option value="always">Always</option><option value="project">Project</option><option value="loop">This loop</option></select>
-          <input id="wlBudget" class="prov-key wl-budget" type="number" min="0" placeholder="calls/loop" data-tip="Call budget|Max calls to this host per loop (enforced by the loop in P-NETWL.3)." />
+          <select id="wlKind" class="prov-key" aria-label="Kind" data-tip="Kind|A domain pattern, or a single IP / CIDR range."><option value="domain">Domain</option><option value="ip">IP / CIDR</option></select>
+          <select id="wlZone" class="prov-key" aria-label="Network zone" data-tip="Network zone|Internal = your intranet; External = the public internet."><option value="external">External</option><option value="internal">Internal</option></select>
+          <select id="wlScope" class="prov-key" aria-label="Trust scope" data-tip="Trust scope|Always = every session; Project = only this workspace; This loop = only during a /goal run."><option value="always">Always</option><option value="project">Project</option><option value="loop">This loop</option></select>
+          <input id="wlBudget" class="prov-key wl-budget" aria-label="Call budget" type="number" min="0" placeholder="calls/loop" data-tip="Call budget|Max calls to this host per loop (enforced by the loop in P-NETWL.3)." />
         </div>
         <details class="wl-auth">
           <summary>Requires an auth token? (optional)</summary>
           <div class="prov-row">
-            <select id="wlAuthKind" class="prov-key" style="flex:none;width:120px"><option value="">No auth</option><option value="jwt">JWT</option><option value="oauth">OAuth</option><option value="saml">SAML</option><option value="pem">PEM</option><option value="apikey">API key</option><option value="basic">User / Pass</option></select>
-            <input id="wlAuthLabel" class="prov-key" placeholder="Label (e.g. prod-gateway)" />
+            <select id="wlAuthKind" class="prov-key" aria-label="Auth kind" style="flex:none;width:120px"><option value="">No auth</option><option value="jwt">JWT</option><option value="oauth">OAuth</option><option value="saml">SAML</option><option value="pem">PEM</option><option value="apikey">API key</option><option value="basic">User / Pass</option></select>
+            <input id="wlAuthLabel" class="prov-key" aria-label="Auth label" placeholder="Label (e.g. prod-gateway)" />
           </div>
           <div class="prov-grid">
-          <div class="prov-row"><input id="wlAuthUser" class="prov-key" placeholder="Username (User/Pass only, optional)" spellcheck="false" /></div>
-          <div class="prov-row"><input id="wlAuthRotate" class="prov-key" type="number" min="0" placeholder="Rotate every N days (optional)" data-tip="Rotation reminder|Flags the key as due N days after it's set. Visibility only - nothing auto-rotates; use the Rotate button to replace it." /></div>
+          <div class="prov-row"><input id="wlAuthUser" class="prov-key" aria-label="Username" placeholder="Username (User/Pass only, optional)" spellcheck="false" /></div>
+          <div class="prov-row"><input id="wlAuthRotate" class="prov-key" aria-label="Rotate every N days" type="number" min="0" placeholder="Rotate every N days (optional)" data-tip="Rotation reminder|Flags the key as due N days after it's set. Visibility only - nothing auto-rotates; use the Rotate button to replace it." /></div>
           <div class="prov-row">
-            <input id="wlAuthSecret" class="prov-key" type="password" placeholder="Paste token / password / API key" />
+            <input id="wlAuthSecret" class="prov-key" aria-label="Token, password or API key" type="password" placeholder="Paste token / password / API key" />
             <button class="btn-mini" id="wlAuthFile" data-tip="Upload file|Pick a token / PEM / API-key / config file. It's read + encrypted in the vault; the secret never enters this window.">${icon("folder", 12)} Upload file</button>
           </div>
           </div>
@@ -7180,12 +7188,12 @@ function secEmbeddings(cfg: import("./bridge.ts").EmbeddingsConfigView | null, a
     <div class="set-note">${icon("search", 12)} Ground the agent on your own notes with SEMANTIC search. Point at a LOCAL Ollama (offline / air-gap: <code>http://localhost:11434/v1</code> · <code>nomic-embed-text</code> · dim 768) or a cloud endpoint (OpenAI <code>text-embedding-3-small</code> · dim 1536). Off = lexical search only. ${pill}</div>
     <label class="set-toggle"><input type="checkbox" id="embEnabled" ${c.enabled ? "checked" : ""}/><span><b>Enable semantic search</b> - embed ingested knowledge for meaning-based retrieval.</span></label>
     <div class="prov-grid">
-    <div class="prov-row"><input class="prov-key" id="embBaseUrl" placeholder="Base URL - e.g. http://localhost:11434/v1" value="${esc(c.baseUrl)}" autocomplete="off" spellcheck="false"/></div>
-    <div class="prov-row"><input class="prov-key" id="embModel" placeholder="Embedding model - e.g. nomic-embed-text" value="${esc(c.model)}"/><input class="prov-key" id="embDim" type="number" min="1" placeholder="dim" aria-label="Dimension" value="${c.dim || ""}" style="width:90px"/></div>
+    <div class="prov-row prov-field"><label class="prov-field-label" for="embBaseUrl">Base URL</label><input class="prov-key" id="embBaseUrl" placeholder="e.g. http://localhost:11434/v1" value="${esc(c.baseUrl)}" autocomplete="off" spellcheck="false"/></div>
+    <div class="prov-row prov-field"><label class="prov-field-label" for="embModel">Embedding model</label><label class="prov-field-label" for="embDim">Dims</label><input class="prov-key" id="embModel" placeholder="e.g. nomic-embed-text" value="${esc(c.model)}"/><input class="prov-key" id="embDim" type="number" min="1" placeholder="768" value="${c.dim || ""}" style="width:90px"/></div>
     </div>
-    <div class="prov-row">
-      <select class="prov-key" id="embAuth" style="max-width:160px">${opt("none", "No auth (local)")}${opt("bearer", "Bearer key")}${opt("apikey", "API-key header")}</select>
-      <input class="prov-key" id="embKey" type="password" placeholder="${c.vaultRef ? "Key saved - blank keeps it" : "API key (stored in the OS vault)"}" autocomplete="off"/>
+    <div class="prov-row prov-field"><label class="prov-field-label" for="embKey">Auth and API key</label>
+      <select class="prov-key" id="embAuth" aria-label="Embedding auth" style="max-width:160px">${opt("none", "No auth (local)")}${opt("bearer", "Bearer key")}${opt("apikey", "API-key header")}</select>
+      <input class="prov-key" id="embKey" type="password" placeholder="${c.vaultRef ? "Key saved - blank keeps it" : "Stored in the OS vault"}" autocomplete="off"/>
       <button class="btn-mini" id="embTest">${icon("bolt", 13)} Test</button>
       <button class="btn-mini ok" id="embSave">${icon("check", 13)} Save</button>
     </div>
@@ -10559,10 +10567,12 @@ async function renderMeetings(): Promise<void> {
     meetSig = sig;
     $("#meetBody")!.innerHTML = meetingsPanelHtml(view);
   }
-  $("#meetScopeLbl")!.textContent = !view.installed ? (view.error ? "Hub address refused" : "Hub not running")
+  const scopeLbl = $("#meetScopeLbl")!;
+  scopeLbl.textContent = !view.installed ? (view.error ? "Hub address refused" : "Hub not running")
     : !view.paired ? "not paired"
     : view.locked ? "locked - metadata only"
     : `${view.total} meeting${view.total === 1 ? "" : "s"}`;
+  scopeLbl.dataset.tip = scopeLbl.textContent; // #804: the label ellipsizes in a narrow header; the tip keeps it whole
   if (!view.paired || !view.rows.some((r) => r.filename === meetSelected)) {
     meetSelected = null;
     $("#meetDetail")!.innerHTML = meetingDetailHtml(null, []);
@@ -10838,7 +10848,7 @@ function closePreview(): void {
 // self-contained trainer experience; mutually exclusive with the other right-edge surfaces. It covers the
 // main work area but leaves the left rail + titlebar live, so re-clicking the rail icon (or Esc) closes it.
 let trainerOpen = false;
-function onTrainerEsc(e: KeyboardEvent): void { if (e.key === "Escape" && trainerOpen) closeTrainer(); }
+function onTrainerEsc(e: KeyboardEvent): void { if (e.key === "Escape" && trainerOpen && !e.defaultPrevented && !dockHoldsFocus()) closeTrainer(); }
 function openTrainer(): void {
   trainerOpen = true;
   closeSettings(); closeKnowledge(); closePreview(); closeAgentBuilder(); closeSkills();
@@ -13553,17 +13563,17 @@ function workspaceSection(ws: WorkspaceInfo): string {
       <div class="ws-path">${esc(ws.current)}</div>
     </div>
     <div class="prov-grid" style="--prov-trail:2">
-    <div class="prov-row">
-      <input class="prov-key" id="wsPath" placeholder="Paste a folder path…" />
+    <div class="prov-row prov-field"><label class="prov-field-label" for="wsPath">Folder path</label>
+      <input class="prov-key" id="wsPath" placeholder="e.g. ~/projects/my-app" />
       <button class="btn-mini ok" id="wsBrowse">${icon("folder", 13)} Browse</button>
       <button class="btn-mini" id="wsSet">Open</button>
     </div>
-    <div class="prov-row">
-      <input class="prov-key" id="wsCloneUrl" placeholder="Clone a git repo - https://github.com/… or gitlab.com/…" />
+    <div class="prov-row prov-field"><label class="prov-field-label" for="wsCloneUrl">Clone a git repo</label>
+      <input class="prov-key" id="wsCloneUrl" placeholder="e.g. https://github.com/… or gitlab.com/…" />
       <button class="btn-mini ok" id="wsClone">${icon("git", 13)} Clone</button>
     </div>
-    <div class="prov-row">
-      <input class="prov-key" id="wsGitPat" type="password" placeholder="Git access token - for private repo clones" autocomplete="off" spellcheck="false" />
+    <div class="prov-row prov-field"><label class="prov-field-label" for="wsGitPat">Git access token</label>
+      <input class="prov-key" id="wsGitPat" type="password" placeholder="For private repo clones" autocomplete="off" spellcheck="false" />
       <button class="btn-mini ok" id="wsGitPatSave">${icon("shield", 13)} Save</button>
       ${gitPatSaved ? `<button class="btn-mini danger" id="wsGitPatClear">Remove</button>` : ""}
     </div>
@@ -14242,7 +14252,7 @@ function securityHtml(d: SecuritySnapshot | null): string {
   // interpolated is artifact_id, esc()'d - the action cell adds no injection surface.
   const ackSection = (cols: Col[], split: { active: Record<string, unknown>[]; reviewed: Record<string, unknown>[] }, kind: string): string => {
     const ackBtn = (r: Record<string, unknown>) => `<button class="btn-mini dismiss" data-ack="${esc(String(r.artifact_id ?? ""))}" data-tip="Mark reviewed|Removes this row from the active queue and the counters. Nothing is released - the artifact stays isolated in the provenance DB and every audit record is kept.">${icon("check", 12)} Reviewed</button>`;
-    let out = table(cols, split.active, ackBtn);
+    let out = table(cols, split.active, ackBtn, kind === "quarantine" ? "Nothing awaiting review" : "No approvals waiting");
     if (split.active.length > 1) out += `<div class="row-actions"><button class="btn-mini" data-ack-all="${kind}">${icon("check", 13)} Mark all ${split.active.length} reviewed</button></div>`;
     if (split.reviewed.length) out += `<details class="sec-reviewed"><summary>${split.reviewed.length} reviewed \u00b7 still isolated \u00b7 audit kept</summary>${table(cols, split.reviewed)}</details>`;
     return out;
@@ -17132,7 +17142,7 @@ function openReportsPanel(): void {
             <button type="button" class="btn-mini" id="rpRepoAddBtn">${icon("plus", 12)} Add</button>
           </div>
           <label class="rp-repo-fetch"><input type="checkbox" id="rpFetch" checked /> <span>Fetch latest from remotes first <span class="goal-opt">(read-only · never modifies your working tree)</span></span></label>
-          <div class="rp-period"><label class="goal-lbl" for="rpSince">Recent work from</label><select id="rpSince" class="rp-repo-sort" data-tip="Report period|Commits, merged pull requests, line totals and log entries from this many days back."><option value="7" selected>the last 7 days</option><option value="14">the last 14 days</option><option value="30">the last 30 days</option></select></div>
+          <div class="rp-period"><label class="goal-lbl" for="rpSince">Recent work from</label><select id="rpSince" class="prov-key" data-tip="Report period|Commits, merged pull requests, line totals and log entries from this many days back."><option value="7" selected>the last 7 days</option><option value="14">the last 14 days</option><option value="30">the last 30 days</option></select></div>
         </div>
         <div class="rp-nb-tip">${icon("info", 11)}<span>Want a free, natural-sounding two-host podcast? Generate the report, then <a href="https://notebooklm.google.com" target="_blank" rel="noopener" id="rpNotebook">open NotebookLM ↗</a> and paste it in for an Audio Overview.</span></div>
         <button type="button" class="btn-mini ok rp-generate" id="rpGenerate">${icon("bolt", 15)} Generate report</button>
@@ -17152,7 +17162,16 @@ function openReportsPanel(): void {
     </div>
   </div></div>`);
   document.body.appendChild(ov);
-  const close = () => { if (ttsAudio && !ttsAudio.paused) { ttsAudio.pause(); ttsAudio = null; } ov.remove(); };
+  const close = () => { document.removeEventListener("keydown", onKey); if (ttsAudio && !ttsAudio.paused) { ttsAudio.pause(); ttsAudio = null; } ov.remove(); };
+  // #801: Esc closes the panel; only when it is the topmost goal-scrim (a report viewer on top keeps it).
+  const onKey = (ev: KeyboardEvent) => {
+    if (!ov.isConnected) { document.removeEventListener("keydown", onKey); return; } // rail toggle removed the node
+    if (ev.key !== "Escape" || ev.defaultPrevented) return;
+    const scrims = document.querySelectorAll(".goal-scrim");
+    if (scrims[scrims.length - 1] !== ov) return;
+    ev.preventDefault(); close();
+  };
+  document.addEventListener("keydown", onKey);
   $("#rpClose", ov)?.addEventListener("click", close);
   ov.addEventListener("mousedown", (e) => { if (e.target === ov) close(); });
 
@@ -17779,7 +17798,7 @@ function promptText(opts: { title: string; label?: string; value?: string; place
   return new Promise((resolve) => {
     const scrim = el(`<div class="fb-scrim"></div>`);
     const box = el(`<div class="fb prompt" role="dialog" aria-label="${esc(opts.title)}">
-      <div class="fb-head"><span class="fb-title">${icon("download", 15)} ${esc(opts.title)}</span><button class="fb-x" data-x data-tip="Close">${icon("close", 15)}</button></div>
+      <div class="fb-head"><span class="fb-title">${icon("download", 15)} ${esc(opts.title)}</span><button class="fb-x" data-x data-tip="Close">${icon("close", 16)}</button></div>
       <div class="prompt-body">${opts.label ? `<label class="prompt-lbl">${esc(opts.label)}</label>` : ""}<input class="prompt-in" type="text" value="${esc(opts.value ?? "")}" placeholder="${esc(opts.placeholder ?? "")}" /></div>
       <div class="fb-foot"><div class="fb-hint"></div><div class="fb-actions"><button class="btn-mini" data-x>Cancel</button><button class="btn-mini ok" data-ok>${icon("check", 12)} Save</button></div></div>
     </div>`);
@@ -17815,7 +17834,7 @@ function openFolderBrowser(opts: { title?: string; confirm?: string } = {}): Pro
     let cur = "", parent: string | null = null, home = "";
     const scrim = el(`<div class="fb-scrim"></div>`);
     const box = el(`<div class="fb" role="dialog" aria-label="${esc(title)}">
-      <div class="fb-head"><span class="fb-title">${icon("folder", 15)} ${esc(title)}</span><button class="fb-x" data-fb="cancel" data-tip="Close">${icon("close", 15)}</button></div>
+      <div class="fb-head"><span class="fb-title">${icon("folder", 15)} ${esc(title)}</span><button class="fb-x" data-fb="cancel" data-tip="Close">${icon("close", 16)}</button></div>
       <div class="fb-bar"><button class="btn-mini" data-fb="up">${icon("expand", 12)} Up</button><button class="btn-mini" data-fb="home">${icon("folder", 12)} Home</button><span class="fb-path" id="fbPath"></span></div>
       <div class="fb-list" id="fbList"></div>
       <div class="fb-foot"><div class="fb-hint" id="fbHint"></div><div class="fb-actions"><button class="btn-mini" data-fb="cancel">Cancel</button><button class="btn-mini ok" data-fb="open">${icon("check", 12)} ${esc(confirm)}</button></div></div>
@@ -18237,6 +18256,8 @@ function dockStorage(): DockStorage {
 }
 // A small custom up-arrow (minimize-to-pill / restore glyph) - inline SVG so it needs no icon-set entry.
 const SHARE_UP_ARROW = `<svg class="sd-up" viewBox="0 0 24 24" width="13" height="13" aria-hidden="true"><path d="M12 8l-6 7h12z" fill="currentColor"/></svg>`;
+/** #806: every .share-dock-btn glyph is 16px (Fleet, Timeline, Share, Join); the 13px arrow stays on the pills. */
+const SHARE_DOCK_BTN_ARROW = SHARE_UP_ARROW.replace(/"13"/g, '"16"');
 function applyDockShape(node: HTMLElement, s: { x: number; y: number; w: number; h: number }): void {
   node.style.left = `${s.x}px`; node.style.top = `${s.y}px`; node.style.width = `${s.w}px`; node.style.height = `${s.h}px`;
 }
@@ -18345,8 +18366,8 @@ function openSharePanel(): void {
       <span class="share-dock-title">Session Share</span>
       <span class="share-dock-updating" id="shareUpdating" hidden>${icon("refresh", 11)} updating\u2026</span>
       <button class="share-dock-count" data-dock-people aria-haspopup="true" aria-expanded="false" data-tip="Connected participants"><span class="sd-live-dot"></span><span id="shareDockCount">0</span></button>
-      <button class="share-dock-btn" data-dock-min aria-label="Minimize to pill" data-tip="Minimize">${SHARE_UP_ARROW}</button>
-      <button class="share-dock-btn" data-share-close aria-label="Close" data-tip="Close">${icon("close", 15)}</button>
+      <button class="share-dock-btn" data-dock-min aria-label="Minimize to pill" data-tip="Minimize">${SHARE_DOCK_BTN_ARROW}</button>
+      <button class="share-dock-btn" data-share-close aria-label="Close" data-tip="Close">${icon("close", 16)}</button>
     </div>
     <div class="share-dock-people" id="shareDockPeople" hidden></div>
     <div id="shareBody" class="share-body share-dock-body"><div class="share-loading">${icon("refresh", 14)} Loading\u2026</div></div>
@@ -18360,7 +18381,8 @@ function openSharePanel(): void {
   let pill: HTMLElement | null = null;
   const removePill = () => { pill?.remove(); pill = null; sharePillEl = null; };
   const close = () => { clearInterval(poll); removePill(); ov.remove(); restoreShareDock = null; document.removeEventListener("keydown", onKey); window.removeEventListener("focus", onFocus); window.removeEventListener("resize", onResize); };
-  const onKey = (ev: KeyboardEvent) => { if (ev.key === "Escape") { ev.preventDefault(); close(); } };
+  // #806: an Escape another dock holds focus for (or already consumed) is not the Share dock's.
+  const onKey = (ev: KeyboardEvent) => { if (ev.key === "Escape" && !ev.defaultPrevented && !dockHoldsFocus(ov)) { ev.preventDefault(); close(); } };
   document.addEventListener("keydown", onKey);
   // P-REMOTE.2c: re-render when the user returns from the browser sign-in (lucid://auth deep link) so the
   // panel reflects the new auth state without a manual reopen. Idle only (a live share keeps its own roster).
@@ -18416,7 +18438,7 @@ function openSharePanel(): void {
     const dot = $(".sd-live-dot", ov) as HTMLElement | null; if (dot) dot.classList.toggle("on", !!s?.active);
     if (pill) pill.classList.toggle("live", !!s?.active);
   };
-  const restore = () => { dockState.minimized = false; persist(); removePill(); ov.hidden = false; };
+  const restore = () => { dockState.minimized = false; persist(); removePill(); ov.hidden = false; showDock(ov); };
   restoreShareDock = restore; // P-SHARE.3: let a rail-glyph re-click reveal this dock (restore from the pill)
   const minimize = () => {
     dockState.minimized = true; persist(); ov.hidden = true; togglePeople(false);
@@ -18701,7 +18723,7 @@ function openSharePanel(): void {
       return;
     }
   });
-  document.body.append(ov);
+  document.body.append(ov); showDock(ov); // #806: the dock opened last is on top and holds focus
   // P-SHARE.3: an explicit open (the rail glyph is the only caller) always REVEALS the dock. If the user left
   // it minimized in a prior session, clear that stale flag + persist the correction rather than opening
   // straight to a hidden pill - the whole point of clicking the glyph is to see the module.
@@ -18729,8 +18751,8 @@ function openJoinPanel(): void {
       <span class="share-dock-grip">${icon("eye", 14)}</span>
       <span class="share-dock-title" id="joinDockTitle">Join a shared session</span>
       <span class="sd-live-dot" id="joinDockDot"></span>
-      <button class="share-dock-btn" data-dock-min aria-label="Minimize to pill" data-tip="Minimize (keeps watching)">${SHARE_UP_ARROW}</button>
-      <button class="share-dock-btn" data-join-close aria-label="Close and leave" data-tip="Close (leaves the session)">${icon("close", 15)}</button>
+      <button class="share-dock-btn" data-dock-min aria-label="Minimize to pill" data-tip="Minimize (keeps watching)">${SHARE_DOCK_BTN_ARROW}</button>
+      <button class="share-dock-btn" data-join-close aria-label="Close and leave" data-tip="Close (leaves the session)">${icon("close", 16)}</button>
     </div>
     <div id="joinBody" class="join-body share-dock-body"></div>
     <div class="share-dock-rz e" data-dock-rz="e" aria-hidden="true"></div>
@@ -18750,7 +18772,7 @@ function openJoinPanel(): void {
   };
   const leaveSession = () => { if (direct) stopP2PGuest(); else void bridge.collabLeave().catch(() => {}); };
   const close = () => { if (joined) leaveSession(); joined = false; removePill(); ov.remove(); document.removeEventListener("keydown", onKey); window.removeEventListener("resize", onResize); };
-  const restore = () => { dockState.minimized = false; persist(); removePill(); ov.hidden = false; };
+  const restore = () => { dockState.minimized = false; persist(); removePill(); ov.hidden = false; showDock(ov); };
   const minimize = () => {
     dockState.minimized = true; persist(); ov.hidden = true;
     if (!pill) {
@@ -18904,7 +18926,7 @@ function openJoinPanel(): void {
     }
   });
   renderConnect();
-  document.body.append(ov);
+  document.body.append(ov); showDock(ov); // #806: the dock opened last is on top and holds focus
   if (dockState.minimized) { dockState.minimized = false; persist(); } // a fresh open always SHOWS the dock
 }
 
@@ -19108,6 +19130,18 @@ async function getPackFlow(pack: KgPack): Promise<void> {
   await installPackFlow(() => bridge.kbPackInstallFromUrl(dl));
 }
 
+/** Close every docked view (Skills, Trainer, Knowledge and the rest) except `keep` (a rail id). The rail handler and the palette's
+ *  inspector commands share it, so a command never lights a rail button under a view still covering it (#803). */
+function closeDockedViews(keep?: string): void {
+  if (keep !== "knowledge") closeKnowledge();
+  if (keep !== "meetings") closeMeetings(); // P-MEET.1
+  if (keep !== "remote") closeRemoteView(); // P-RS-VIEW.1
+  if (keep !== "preview") closePreview(); // P-PREVIEW.1: right-edge surfaces are mutually exclusive
+  if (keep !== "agentBuilder") closeAgentBuilder(); // P-AGENT.2b
+  if (keep !== "skills") closeSkills(); // P-SKILL.4
+  if (keep !== "trainer") closeTrainer(); // P-TRAINER.7
+}
+
 function wire(): void {
   // rail
   $$(".rail-btn[data-rail]").forEach((b) => b.addEventListener("click", () => {
@@ -19123,13 +19157,7 @@ function wire(): void {
     if (r === "skills" && skillsOpen) return closeSkills(); // P-SKILL.4
     if (r === "trainer" && trainerOpen) return closeTrainer(); // P-TRAINER.7
     if (r === "settings") return openSettings(); // P-SETUX.1: an overlay, so whatever is open stays open beneath it
-    if (r !== "knowledge") closeKnowledge();
-    if (r !== "meetings") closeMeetings(); // P-MEET.1
-    if (r !== "remote") closeRemoteView(); // P-RS-VIEW.1
-    if (r !== "preview") closePreview(); // P-PREVIEW.1: right-edge surfaces are mutually exclusive
-    if (r !== "agentBuilder") closeAgentBuilder(); // P-AGENT.2b
-    if (r !== "skills") closeSkills(); // P-SKILL.4
-    if (r !== "trainer") closeTrainer(); // P-TRAINER.7
+    closeDockedViews(r);
     if (r === "security" || r === "memory") focusInspector(r);
     else if (r === "dev") { focusInspector("dev"); void loadDev(); } // ADR-0009 Phase D
     else if (r === "chat") { closeSettings(); $("#input")?.focus(); $$(".rail-btn").forEach((x) => x.classList.toggle("active", x === b)); }
@@ -19175,6 +19203,7 @@ function wire(): void {
   // P-AGENT.2b: Agent Builder toolbar (add-node kinds · connect mode · validate · save).
   $$("[data-ab-add]").forEach((b) => b.addEventListener("click", () => addAbNode((b as HTMLElement).dataset.abAdd as NodeKind)));
   $("#abConnect")?.addEventListener("click", () => toggleAbConnect());
+  wireAbToolbarOverflow(); // #800: one-row toolbar, overflow into More
   $("#abValidate")?.addEventListener("click", () => renderAbErrors());
   $("#abSave")?.addEventListener("click", () => void saveAgentBuilder());
   $("#abExport")?.addEventListener("click", () => void exportAgentBuilder());
@@ -21410,10 +21439,10 @@ function openIssues(opener: HTMLElement | null): void {
 const palette = createPalette(() => {
   const acts: Action[] = [
     { id: "cfg", title: "Choose model · mode · thinking…", icon: "spark", hint: "config", run: () => openConfigPopover($("#modelBadge")!) },
-    { id: "prov", title: "Connect a provider…", icon: "expand", hint: "providers", run: () => openProviderHub() }, // P-PROV.2: Provider Hub
+    { id: "prov", title: "Connect a provider…", icon: "plug", hint: "providers", run: () => openProviderHub() }, // P-PROV.2: Provider Hub
     { id: "docs", title: "Help: open the documentation", icon: "info", hint: "docs.lucid-agents.com", run: () => void openAuthUrl(docsUrl()) }, // P-DOCS.2 (ADR-0681)
-    { id: "sec", title: "Open Security panel", icon: "shield", hint: "panel", run: () => focusInspector("security") },
-    { id: "mem", title: "Open Memory & context panel", icon: "savings", hint: "panel", run: () => focusInspector("memory") },
+    { id: "sec", title: "Open Security panel", icon: "shield", hint: "panel", run: () => { closeDockedViews(); focusInspector("security"); } },
+    { id: "mem", title: "Open Memory & context panel", icon: "layers", hint: "panel", run: () => { closeDockedViews(); focusInspector("memory"); } },
     { id: "mkt", title: "Open Plugins", icon: "plugins", hint: "drawer", run: () => openPluginsDrawer() }, // P-PLUGINS.1 (ADR-0461)
     { id: "kgpacks", title: "Browse Role KG Packs", icon: "package", hint: "popup", run: () => openKgPacks() }, // P-KGPACK.5 (ADR-0205)
     { id: "sysres", title: "Open System resources", icon: "gauge", hint: "popup", run: () => void openResourcePanelLive() }, // P-SYSRES.1
@@ -21421,7 +21450,7 @@ const palette = createPalette(() => {
     { id: "issues", title: "Issues", icon: "issues", hint: "GitHub and Linear tickets", run: () => openIssues(paletteOpener) }, // P-ISSUE.1 (ADR-0784)
     // P-LOC.3 (ADR-0095): a discoverable entry point for the AI-authored code ledger — opens Memory with
     // the section expanded, so it no longer has to be hunted for inside the panel.
-    { id: "ailoc", title: "Open AI-authored code ledger", icon: "savings", hint: "panel", run: () => { OPEN.add("mem.ailoc"); focusInspector("memory"); } },
+    { id: "ailoc", title: "Open AI-authored code ledger", icon: "savings", hint: "panel", run: () => { OPEN.add("mem.ailoc"); closeDockedViews(); focusInspector("memory"); } },
     { id: "zin", title: "Zoom in", icon: "plus", hint: modSymbol("+"), run: () => nudgeZoom(0.1) },
     { id: "zout", title: "Zoom out", icon: "minus", hint: modSymbol("−"), run: () => nudgeZoom(-0.1) },
     { id: "zreset", title: "Reset text zoom to 100%", icon: "refresh", hint: modSymbol("0"), run: () => resetZoom() },
@@ -21575,7 +21604,16 @@ async function loadConfig(newCycle = true): Promise<void> {
     // omp IS ready, the live config replaces the cache (so a revoked key/OAuth's models drop out).
     const liveModel = live?.find((c) => c.id === "model");
     const hasLiveModels = !!(live && live.length && liveModel && liveModel.options.length);
-    const step = warmStep(configWarmTries, hasLiveModels, newCycle);
+    // Issue #789: with no provider connected nothing can ever arrive, so settle instead of warming forever.
+    // Unknown auth (null) counts as "has a provider" so a failed read keeps the old warm cycle.
+    let hasProvider = true;
+    if (!hasLiveModels) {
+      // Fresh reads, not state.auth: a key saved a moment ago must not be judged on a stale snapshot.
+      const [auth, lp] = await Promise.all([bridge.auth().catch(() => null), bridge.localProvidersList().catch(() => null)]);
+      if (auth) state.auth = auth;
+      hasProvider = !auth || !lp || configuredProviderCount(auth) > 0 || lp.some((p) => p.enabled);
+    }
+    const step = warmStep(configWarmTries, hasLiveModels, newCycle, CONFIG_WARM_MAX_TRIES, hasProvider);
     configWarmTries = step.tries;
     if (step.action === "adopt") {
       state.config = live!;
@@ -21589,10 +21627,12 @@ async function loadConfig(newCycle = true): Promise<void> {
       state.configWarming = true;
       configWarmTimer = window.setTimeout(() => { configWarmTimer = null; void loadConfig(false); }, CONFIG_WARM_POLL_MS);
     } else {
-      // Gave up warming (session likely wedged). Stop the spinner so it isn't stuck on "updating…" forever;
-      // whatever list we have stays usable and "Refresh models" / reopening the picker re-arms a new cycle.
+      // Gave up warming (session likely wedged) or settled empty (no provider). Stop the spinner so it isn't
+      // stuck on "updating…" forever; whatever list we have stays usable and "Refresh models" / reopening
+      // the picker re-arms a new cycle.
       state.configCached = false;
       state.configWarming = false;
+      if (step.action === "empty") setNetReady("models", true); // issue #789: the status bar stops "Loading models"
     }
     // P-SPINUP.1: Main's boot walk ends when its first warm cycle ends, adopted or given up: a boot that never
     // gets a model list (an offline or wedged agent) must not keep a walker saying it is almost there.
@@ -22564,7 +22604,7 @@ function openProviderHub(onClose?: () => void, focusId?: string): void {
         <div class="modal-icon">${icon("spark", 22)}</div>
         <div class="provhub-head-tx"><h2 class="modal-title" id="provHubTitle">Connect a provider</h2>
           <p class="modal-desc">Sign in with a subscription (OAuth) or paste an API key. Models appear in the picker automatically.</p></div>
-        <button class="icon-btn provhub-x" id="provHubClose" aria-label="Close">${icon("close", 16)}</button>
+        <button class="set-close provhub-x" id="provHubClose" aria-label="Close" data-tip="Close">${icon("close", 16)}</button>
       </div>
       <div class="provhub-body" id="provHubBody"></div>
     </div></div>`);
@@ -22719,9 +22759,9 @@ function openConfigPopover(anchor: HTMLElement): void {
   const modelSec = showModel ? `<div class="cfg-sec">
       <div class="cfg-lbl">Model <span class="cur">${esc(modelCur)}</span><span class="cfg-loading" id="cfgLoading"${modelsPending ? "" : " hidden"}><span class="cfg-spin"></span>updating…</span></div>
       ${loginRowHtml()}
-      <div class="cfg-search">${icon("search", 15)}<input id="cfgModelSearch" placeholder="${esc(modelPh)}" /></div>
+      <div class="cfg-search">${icon("search", 15)}<input id="cfgModelSearch" aria-label="Search models" placeholder="${esc(modelPh)}" /></div>
       <div class="cfg-list" id="cfgModelList"></div>
-      <button class="cfg-provhub" id="cfgAddProv" type="button" data-tip="Connect a provider|Open the Provider Hub - sign in (OAuth) or paste a key. New providers' models show up here." data-tip-side="top">${icon("expand", 13)} Add or manage providers</button></div>` : "";
+      <button class="cfg-provhub" id="cfgAddProv" type="button" data-tip="Connect a provider|Open the Provider Hub - sign in (OAuth) or paste a key. New providers' models show up here." data-tip-side="top">${icon("plug", 13)} Add or manage providers</button></div>` : "";
   const modeSec = `<div class="cfg-sec"><div class="cfg-lbl">Mode</div>
       <div class="seg" data-cfg="mode">${modeUiOptions(!!state.buildInfo?.creatorBuild).map((o) =>
         `<button class="${o.value === state.uiMode ? "on" : ""}" data-val="${esc(o.value)}" data-tip="${esc(o.name)}|${esc(MODE_DESC[o.value] ?? "")}" data-tip-side="top">${esc(o.name)}</button>`).join("")}</div></div>`;
@@ -22932,10 +22972,10 @@ function initResize(): void {
   window.addEventListener("mousemove", (e) => {
     if (!active) return;
     const rect = active.el.getBoundingClientRect();
-    // KG can widen up to 80% of the window; the PREVIEW is capped at 50% so the chat always keeps >=50%.
+    // KG stops at its CSS max-width (#799 chat floor, styles.css --chat-reserve); the PREVIEW is capped at 50% so the chat always keeps >=50%.
     const [min, max] = active.which === "sidebar" ? [180, 520]
       : active.which === "preview" ? [360, Math.round(window.innerWidth * 0.5)]
-      : active.which === "kg" ? [360, Math.round(window.innerWidth * 0.8)]
+      : active.which === "kg" ? [360, Math.max(360, parseFloat(getComputedStyle(active.el).maxWidth) || window.innerWidth)]
       : active.which === "kgside" ? [200, Math.round(window.innerWidth * 0.6)] // P-KG-CODE.1b: the KG side flyout
       : active.which === "remoteSpokes" ? [420, Math.round(window.innerWidth * 0.8)] // P-RS-VIEW.1: room for the Admin panel
       : [300, 720];
