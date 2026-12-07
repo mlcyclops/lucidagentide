@@ -112,7 +112,21 @@ export function initTooltips(): void {
   // #773: an icon-only [data-tip] control has no accessible name of its own, so screen readers say
   // just "button". Mirror the tip title into aria-label. data-tip-named holds the last value we
   // wrote, so we only ever update names we set; if the app replaced the label, it owns it now.
-  const INTERACTIVE = "button,a[href],input,select,textarea,[role],[tabindex]";
+  const INTERACTIVE = "button,a[href],input,select,textarea,[role]:not([role=presentation]):not([role=none]),[tabindex]";
+  // Count badges and hidden or aria-hidden text are not the control's name (the Security rail holds
+  // a hidden "0" badge), so only visible own text counts.
+  const SKIP = "[hidden],[aria-hidden=true],.badge";
+  const ownText = (n: Element) => {
+    const w = document.createTreeWalker(n, NodeFilter.SHOW_TEXT);
+    for (let t = w.nextNode(); t; t = w.nextNode()) {
+      if (!(t.nodeValue || "").trim()) continue;
+      const p = t.parentElement;
+      let skip = false;
+      for (let e = p; e && e !== n; e = e.parentElement) if (e.matches(SKIP)) { skip = true; break; }
+      if (!skip) return true;
+    }
+    return false;
+  };
   const drop = (n: Element) => { n.removeAttribute("aria-label"); n.removeAttribute("data-tip-named"); };
   const nameIt = (n: Element) => {
     const raw = n.getAttribute("data-tip");
@@ -120,14 +134,14 @@ export function initTooltips(): void {
     if (ours !== null) {
       if (n.getAttribute("aria-label") !== ours) { n.removeAttribute("data-tip-named"); return; }
       const v = raw ? tipName(raw) : "";
-      if (!v || (n.textContent || "").trim()) { drop(n); return; }
+      if (!v || ownText(n)) { drop(n); return; }
       n.setAttribute("aria-label", v);
       n.setAttribute("data-tip-named", v);
       return;
     }
     if (!raw || !n.matches(INTERACTIVE)) return;
     if (n.hasAttribute("aria-label") || n.hasAttribute("aria-labelledby") || n.hasAttribute("title")) return;
-    if ((n.textContent || "").trim() || n.querySelector("img[alt]:not([alt=''])")) return;
+    if (ownText(n) || n.querySelector("img[alt]:not([alt=''])")) return;
     const v = tipName(raw);
     if (!v) return;
     n.setAttribute("aria-label", v);
@@ -153,8 +167,8 @@ export function initTooltips(): void {
       if (r.type === "attributes") targets.add(t);
       else {
         r.addedNodes.forEach((n) => { if (n instanceof Element) roots.add(n); });
-        const named = t.closest("[data-tip-named]");
-        if (named) targets.add(named);
+        const tipped = t.closest("[data-tip]");
+        if (tipped) targets.add(tipped);
       }
     }
     if (!raf && (roots.size || targets.size)) raf = requestAnimationFrame(flush);
