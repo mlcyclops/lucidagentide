@@ -32,7 +32,8 @@ Settings as it exists on master and say which ones the rework closes.
 | Surface | Count | Evidence |
 |---|---|---|
 | Title bar controls in markup | 17 (model, repo, Persona, Skills, Datasets/Knowledge, More, CUI, Search, zoom out, zoom level, zoom in, Agent tier, Ask Lucid, Stage, 3 window) | `app.ts:438-470` |
-| Title bar controls visible on a fresh install | 9 at baseline; 6 after ADR-0620 (model, zoom magnifier, Ask Lucid, 3 window). Skills shows only while a skill is active, Datasets only for AskSage | `app.ts:438-470`, `13939-13980` |
+| Title bar controls visible on a fresh install | 9 at baseline; 6 after ADR-0620 (model, zoom magnifier, Ask Lucid, 3 window). Skills shows only while a skill is active, Datasets only for AskSage; still 6 after the Orca parity set (ADR-0781 to 0793): the Needs you bell is in the markup (18 controls) but shows only while an agent needs you | `app.ts:438-470`, `13939-13980`, `#tbAttn` (`attention_bell.ts`) |
+| Status bar usage readout | 1, net 0 after ADR-0790: the usage meter (`usage_meter_seg.ts`) replaces the old budget pill | `usage_meter_seg.ts` |
 | Left rail buttons in markup | 19 | `app.ts:475-496` |
 | Left rail buttons visible by default | 16 (17 in a Creator build) | `#railRemote`, `#railStudio`, `#railLogs` hidden |
 | Left rail buttons with a visible text label | 0 | all `data-tip` only, no `aria-label` |
@@ -40,7 +41,7 @@ Settings as it exists on master and say which ones the rework closes.
 | Composer toolbar buttons | 5 at baseline; 6 after ADR-0622 (Add, Dictate, Voice, Fleet, Timeline, Visualize; the titlebar gave up 3 visible controls in the same change); 5 when policy hides Add; plus 3 conditional | `app.ts:555-575` |
 | Inspector tabs | 2 (Security, Memory) + Resources in Creator builds + collapse | `app.ts:585-592` |
 | Metrics rail tiles | 6 always (savings, avg/turn, context, turns, findings, quarantd) + up to 3 conditional | `renderMetricsRail()`, `app.ts:4246-4276` |
-| Settings cards in `settingsShell()` | 25 titled cards always, 27 when both conditional cards render, + 1 headerless note = 28 entries | `app.ts:6809-6842` |
+| Settings cards in `settingsShell()` | 25 titled cards always, 27 when both conditional cards render, + 1 headerless note = 28 entries; +1 after ADR-0781 (Notifications, justified: OS and phone notifications need an off switch per kind) | `app.ts:6809-6842`, `attentionSettingsHtml()` |
 | Settings cards expanded by default | 0 (`SET_OPEN` starts empty) | `app.ts` `SET_OPEN` |
 | Settings deep-link helpers | 6 separate functions (`openSettingsToAsksage`, `...LocalProviders`, `...Providers`, `...Voice`, `...Mcp`, `openPersonalizationSettings`); no Workspace target | `app.ts:4913-4970`, `9203` |
 | Right-edge surfaces competing for the same edge | 9 (Settings, IDE panel, Skills, Knowledge, Meetings, Remote, Preview, Agent Builder, Trainer) + Ask Lucid + Fleet dock | `app.ts:17811-17818` |
@@ -48,7 +49,10 @@ Settings as it exists on master and say which ones the rework closes.
 | Distinct overlay z-index values | 18 (55 to 1200) | section 3 |
 | Icon-only controls in the primary shell | 35 (19 rail, 4 composer + Add, 3 window, 2 zoom, send, new session, collapse, agent toggle, inspector collapse, rail expand); 2 carry an `aria-label` (`#ctPlus`, `#sessSpokes`) | `app.ts:434-600` |
 | First-run gates before the first prompt | up to 4 modals (role, email, gov/CUI, provider) + a 4 to 7 step tour | `app.ts:4774-4780`, `tour.ts` |
-| Fleet dock header controls | 5 + headroom readout at baseline; 4 after ADR-0634 (Ask, Agent, More, Minimize, plus Next only when an agent needs you: Close removed, it hid the panel like Minimize but left no pill); 9 more behind "More" | `fleet_grid.ts:311-321`, `251-262` |
+| Fleet dock header controls | 5 + headroom readout at baseline; 4 after ADR-0634 (Ask, Agent, More, Minimize, plus Next only when an agent needs you: Close removed, it hid the panel like Minimize but left no pill); 9 more behind "More", 11 after the Orca parity set (+2: Outside agents, Issues; Issues left the rail and is also in the palette) | `fleet_grid.ts:311-321`, `251-262` |
+| Fleet agent card header buttons | +1 after the Orca parity set: one "Changes" button (justified: review and commit an agent's work without leaving Lucid); review notes and commit live inside its dialog, not as more header buttons | `fleet_grid.ts` |
+| Preview header controls | +1 after ADR-0786: Pick (justified: point at an element in the page and hand it to the agent instead of describing it) | `preview_pick_ui.ts` |
+| Left rail buttons after the Orca parity set | unchanged (Issues lives in Fleet More and the palette, not the rail) | `app.ts` rail markup |
 | Plugins flyout tabs | 3 (Premium, Free, Installed) | `plugins_flyout.ts:293` |
 | Creator Studio sections | 3 (Integrations in 6 groups, Recent jobs, Track library) | `creator_studio.ts:83-90`, `288-319` |
 | Knowledge graph header controls | 4 + close (search, Auto, Personal views menu, Data menu) | `app.ts:632-644` |
@@ -64,18 +68,18 @@ Every overlay a PR adds names its tier here. Settings currently has no tier: it 
 
 | Tier | z-index | Selectors (styles.css line) |
 |---|---|---|
-| Content | auto, 26 | Skills/Knowledge/Meetings asides, inspector; `#prevCurtain` composer preview chip at 26 inside `main.center` (ADR-0621). P-PREVIEW.CHIP1: the same chip (`.pchip`) floats in a fleet lane's transcript corner (`.pchip-host`, 4 inside `.fleet-out-wrap`, under the lane's jump pair at 5), just above an orbit spoke card (inside the card), and beside agent nodes in Visualize (3 inside `.viz-stage`, hover card `.pchip-pop` at 6) |
+| Content | auto, 26 | Skills/Knowledge/Meetings asides, inspector; `#prevCurtain` composer preview chip at 26 inside `main.center` (ADR-0621). P-PREVIEW.CHIP1: the same chip (`.pchip`) floats in a fleet lane's transcript corner (`.pchip-host`, 4 inside `.fleet-out-wrap`, under the lane's jump pair at 5), just above an orbit spoke card (inside the card), and beside agent nodes in Visualize (3 inside `.viz-stage`, hover card `.pchip-pop` at 6). ADR-0786: the Pick layer (`.pick-layer`, 3 inside the Preview panel's frame, over the page and under the panel's own chrome). ADR-0788: the scheduled job form renders inline inside the existing Jobs sheet, no new layer |
 | Dock | 55 | `.share-dock` / `#fleetDock.fleet-dock` (5471) |
-| Side panel | 90 | `.ide-panel` (5052); `#preview` Preview fly-out (3801), above a floating Fleet dock (ADR-0645) |
+| Side panel | 90 | `.ide-panel` (5052); `#preview` Preview fly-out (3801), above a floating Fleet dock (ADR-0645); `.xa-dock` Outside agents panel (ADR-0791): opened from Fleet More, so it sits above the Fleet dock (55) and under popovers (95), which therefore open in front of it with no lift |
 | Full-screen view | 92, 93 | `.orbit-view` Fleet Orbit (7005); `#vizView` Visualize (93, ADR-0622) |
 | Panel over Visualize | 94 | `#preview.over-viz`: the Preview fly-out opened while Visualize is up (an Agent Worlds preview chip, P-PREVIEW.CHIP1). Same column, resize edge and `lucid.preview-w` width; Visualize keeps running behind it and is not modal meanwhile. Its X, Esc (focus in the panel, or a first Esc anywhere in Visualize) or a press on the world slide it back to the chip. Shares 94 with the titlebar callout, which comes later in the DOM and stays on top |
 | Titlebar callout | 94 | `.relogin-notice` re-login callout under the model pill (ADR-0640); one below Popover so an opened picker covers it |
-| Popover | 95, 96 | `.popover` (2918), `.vdock` voice panel (3202) |
+| Popover | 95, 96 | `.popover` (2918), `.vdock` voice panel (3202); `.attn-pop` Needs you dropdown (ADR-0781, from the title bar bell) |
 | Settings | 97, 98 | `#setScrim`, `#settings` window or panel (ADR-0615); popovers opened from Settings lift to 99 |
 | Palette | 100, 101 | `#scrim` (2885), `.palette` (2889) |
 | Sheet | 110, 111, 115, 120, 121 | `.fb-scrim`/`.fb` (4935-4939), `.plg-layer` (1975), `.dod-scrim`/`.fb.dod` (5657) |
 | Coach | 142 | `.coach-card` tour (3572) |
-| Modal | 200 | `.modal-ov` (4130), `.figma-scrim` (1853), `.mkt-scrim` (1937), `.goal-scrim` (2127) |
+| Modal | 200 | `.modal-ov` (4130), `.figma-scrim` (1853), `.mkt-scrim` (1937), `.goal-scrim` (2127); the agent card's Changes dialog (`.dnr-panel` on `.modal-ov`, ADR-0782/0783) and the Issues panel (ADR-0784), both on `.modal-ov`. The Changes dialog's Commit popover (`.gitai`) is a `.popover` lifted to 201 by the popover-from-modal lift (`popoverLayer`, `popover_place.ts`: one above the anchor's highest positioned ancestor, capped under `#tip`) |
 | Ask Lucid | 250 | `.ald`, `.ald-pill` (7999, 8050); popovers opened from inside it lift to 251 (`popoverLayer`, ADR-0632); when docked, `.viz-view` and `.orbit-view` end at its edge |
 | Cinematic | 300 | `.boot-cine` (3539), `.about-ov` (4177) |
 | Toast | 310 | `#toasts` (3044): above every scrim, so a toast a dialog raises (the Provider Hub's "Nothing to save") is read, not dimmed behind its own backdrop (P-OVERLAP.1, ADR-0693); below context menus and `#tip` |

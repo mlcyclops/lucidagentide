@@ -3527,7 +3527,7 @@ html[data-pchip-motion="still"] .ta-orbit,html[data-pchip-motion="still"] .ta-sh
 .job-hist{display:flex;flex-direction:column;gap:2px;border-top:1px dashed var(--line-soft);padding-top:5px}
 .job-run{font-size:11px;color:var(--txt-3);font-family:var(--mono);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .job-run[data-run-outcome="skipped_precheck"]{color:var(--txt-2)}
-.job-run-tail{margin:2px 0 4px 12px;padding:4px 6px;max-height:72px;overflow:auto;font-size:10.5px;font-family:var(--mono);color:var(--txt-3);background:var(--bg-2, rgba(127,127,127,.08));border-radius:4px;white-space:pre-wrap;word-break:break-word}
+.job-run-tail{margin:2px 0 4px 12px;padding:4px 6px;max-height:72px;overflow:auto;font-size:10.5px;font-family:var(--mono);color:var(--txt-3);background:var(--bg-2);border-radius:4px;white-space:pre-wrap;word-break:break-word}
 .job-form{border:1px solid var(--line);border-radius:10px;background:var(--bg-2);padding:11px 12px;display:flex;flex-direction:column;gap:8px}
 .job-form-h{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;font-weight:650;color:var(--txt)}
 .job-f{display:grid;grid-template-columns:72px minmax(0,1fr);gap:8px;align-items:start;font-size:12px;color:var(--txt-2)}
@@ -11658,9 +11658,10 @@ textarea.kgw-harp-in{resize:vertical;min-height:44px;font-family:var(--mono);fon
 /* P-ATTN.1 (ADR-0781): the "Needs you" bell in the title bar and its dropdown (attention_bell.ts). The count is one
    nowrap pill; the dropdown reuses the .cfg-opt rows (name ellipsizes, kind and age stay one line). */
 .titlebar .tb-attn{padding:4px 8px;gap:4px}
+.titlebar .tb-attn[hidden]{display:none}
 .titlebar .tb-attn.has-attn{border-color:color-mix(in srgb,var(--amber) 55%,transparent);color:var(--txt)}
 .titlebar .tb-attn.has-attn .ic{color:var(--amber);opacity:1}
-.tb-attn .attn-count{flex:none;min-width:16px;padding:0 5px;border-radius:999px;background:var(--amber);color:#1a1300;
+.tb-attn .attn-count{flex:none;min-width:16px;padding:0 5px;border-radius:999px;background:var(--amber);color:var(--on-amber);
   font-size:10.5px;font-weight:700;line-height:16px;text-align:center;white-space:nowrap;font-variant-numeric:tabular-nums}
 .tb-attn .attn-count[hidden]{display:none}
 .attn-pop .attn-menu{padding:12px 12px 10px}
@@ -11764,7 +11765,7 @@ textarea.kgw-harp-in{resize:vertical;min-height:44px;font-family:var(--mono);fon
 @media (prefers-reduced-motion:reduce){.dnr-panel{animation:none}.dnr-plus{transition:none}}
 
 /* ───────── P-XCLI.1 (ADR-0791): the Outside agents panel (third-party ACP agents outside the LUCID gate) ───────── */
-.xa-dock{right:16px;top:56px;width:min(460px,calc(100vw - 32px));height:min(680px,calc(100vh - 80px));z-index:60}
+.xa-dock{right:16px;top:56px;width:min(460px,calc(100vw - 32px));height:min(680px,calc(100vh - 80px));z-index:90}
 .xa-dock .share-dock-head{cursor:default}
 .xa-body{flex:1;min-height:0;overflow:auto;padding:10px 12px 12px;display:flex;flex-direction:column;gap:10px}
 .xa-body .set-note,.xa-body .set-toggle{margin:0}

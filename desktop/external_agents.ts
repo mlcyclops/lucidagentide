@@ -79,7 +79,7 @@ export const EXTERNAL_AGENTS: readonly ExternalAgentSpec[] = [
       { bin: "claude-code-acp", args: [], install: "npm install -g @agentclientprotocol/claude-agent-acp" },
     ],
     cli: "claude",
-    signIn: "Run claude in a terminal and sign in with /login, then start the lane again.",
+    signIn: "Run claude in a terminal and sign in with /login, then start the agent again.",
     passEnv: ["CLAUDE_CONFIG_DIR", "CLAUDE_CODE_GIT_BASH_PATH"],
     confineEnv: {},
     caps: { thinking: true, toolSteps: true, approvals: true, cancel: true, plan: true, ...OUTSIDE_CAPS },
@@ -88,7 +88,7 @@ export const EXTERNAL_AGENTS: readonly ExternalAgentSpec[] = [
     id: "gemini", label: "Gemini CLI",
     acp: [{ bin: "gemini", args: ["--acp"], install: "npm install -g @google/gemini-cli" }],
     cli: "gemini",
-    signIn: "Run gemini in a terminal and choose Sign in with Google, then start the lane again.",
+    signIn: "Run gemini in a terminal and choose Sign in with Google, then start the agent again.",
     passEnv: ["GEMINI_CLI_HOME"],
     confineEnv: {},
     caps: { thinking: true, toolSteps: true, approvals: true, cancel: true, plan: true, ...OUTSIDE_CAPS },
@@ -97,7 +97,7 @@ export const EXTERNAL_AGENTS: readonly ExternalAgentSpec[] = [
     id: "codex", label: "Codex",
     acp: [{ bin: "codex-acp", args: [], install: "npm install -g @agentclientprotocol/codex-acp" }],
     cli: "codex",
-    signIn: "Run codex login in a terminal, then start the lane again.",
+    signIn: "Run codex login in a terminal, then start the agent again.",
     passEnv: ["CODEX_HOME"],
     confineEnv: { INITIAL_AGENT_MODE: "workspace-write" },
     caps: { thinking: true, toolSteps: true, approvals: true, cancel: true, plan: true, ...OUTSIDE_CAPS },
@@ -165,7 +165,7 @@ export interface AgentDetection {
 
 /** LUCID has no in-app terminal or PTY surface (hub_launch.ts only opens an external window for `lucid hub`), so an
  *  agent without ACP support has no terminal-lane fallback. Shown verbatim on its row. */
-export const NO_TERMINAL_LANE = "LUCID has no built-in terminal to run it in a lane without ACP.";
+export const NO_TERMINAL_LANE = "Lucid has no built-in terminal to run it as an agent without that add-on.";
 
 export function detectAgents(env: PathEnv, isExec: IsExec = isExecutable): AgentDetection[] {
   return EXTERNAL_AGENTS.map((spec): AgentDetection => {
@@ -175,7 +175,7 @@ export function detectAgents(env: PathEnv, isExec: IsExec = isExecutable): Agent
     }
     const install = spec.acp[0]!.install;
     if (findOnPath(spec.cli, env, isExec)) {
-      return { id: spec.id, label: spec.label, status: "no-adapter", detail: `${spec.cli} is installed but its ACP adapter is not. Install it with: ${install}. ${NO_TERMINAL_LANE}`, caps: spec.caps };
+      return { id: spec.id, label: spec.label, status: "no-adapter", detail: `${spec.cli} is installed but its ACP adapter (a small add-on that lets Lucid talk to it) is not. Install it with: ${install}. ${NO_TERMINAL_LANE}`, caps: spec.caps };
     }
     return { id: spec.id, label: spec.label, status: "missing", detail: `Not found on PATH. Install it with: ${install}`, caps: spec.caps };
   });

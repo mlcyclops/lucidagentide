@@ -81,6 +81,10 @@ export async function verifyAttention(page, opts = {}) {
   try {
     // ── a clean inbox and two lanes coming up into awaiting-input ──
     await api("/api/attention/ack", { all: true });
+    // An empty inbox: the bell takes no title bar space (hidden, still in the DOM), like the Skills chip.
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await waitFor(() => page.$eval("#tbAttn", (b) => b.hidden && b.getBoundingClientRect().width === 0), "the bell is hidden while nothing needs you");
+    results.push({ step: "bell hidden when the inbox is empty" });
     for (const name of ["Attn Alpha", "Attn Beta"]) {
       const r = await api("/api/fleet/spawn", { cwd: fleet.workspace, name });
       assert(r?.ok && r.lane?.id, `spawn ${name} refused: ${r?.reason ?? JSON.stringify(r)}`);
@@ -94,6 +98,7 @@ export async function verifyAttention(page, opts = {}) {
       const a = await api("/api/attention");
       return spawned.every((l) => a?.items?.some((i) => i.lane_id === l.id && i.kind === "needs-input"));
     }, "the engine inbox lists both lanes as needs-input");
+    await waitFor(() => page.$eval("#tbAttn", (b) => !b.hidden && b.getBoundingClientRect().width > 0), "the bell appears once an agent needs you");
 
     for (const size of SIZES) {
       await cdp.send("Emulation.setDeviceMetricsOverride", { width: size.width, height: size.height, deviceScaleFactor: 0, mobile: false });

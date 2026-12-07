@@ -59,7 +59,7 @@ export function openOutsideAgents(): void {
       <button class="share-dock-btn" type="button" data-xa-close aria-label="Close" data-tip="Close|Agents keep running. Stop each one from its card.">${icon("close", 13)}</button>
     </div>
     <div class="xa-body">
-      <div class="set-note warn xa-warn">${icon("shield", 13)}<span>These agents run on your own subscription, outside the LUCID gate: LUCID does not scan what they read, write or run. Each one works only in its own git worktree and gets none of LUCID's keys or tools.</span></div>
+      <div class="set-note warn xa-warn">${icon("shield", 13)}<span>These agents run on your own subscription, outside the LUCID gate: LUCID does not scan what they read, write or run. Each one works only in its own copy of your project (a git worktree) and gets none of LUCID's keys or tools.</span></div>
       <div class="xa-policy" data-xa-policy></div>
       <div class="xa-agents" data-xa-agents></div>
       <div class="xa-lanes" data-xa-lanes></div>
@@ -122,7 +122,7 @@ function policyHtml(p: PolicyView): string {
 
 function agentHtml(a: AgentDetection, p: PolicyView): string {
   const can = p.allowed && a.status === "ready";
-  const why = !p.allowed ? p.reason : a.status !== "ready" ? a.detail : `Start ${a.label} in a new worktree of your workspace.`;
+  const why = !p.allowed ? p.reason : a.status !== "ready" ? a.detail : `Start ${a.label} as an agent in its own copy of your workspace.`;
   return `<div class="xa-agent" data-xa-agent="${esc(a.id)}">
     <div class="xa-agent-row"><span class="xa-agent-name">${esc(a.label)}</span><span class="xa-chip xa-found-${esc(a.status)}">${esc(DETECT_WORDS[a.status])}</span>
       <button class="btn-mini xa-start" type="button" data-xa-start="${esc(a.id)}"${can ? "" : " disabled"} data-tip="${esc(tipValue(`Start ${a.label}`, why))}">${icon("plus", 12)} Start</button></div>
@@ -156,8 +156,8 @@ function paintLane(host: Element, lane: XLaneView): void {
     host.appendChild(card);
   }
   const k = (r: string): string => `${lane.id}:${r}`;
-  region($("[data-xa-head]", card), k("head"), `<span class="xa-lane-name">${esc(lane.label)}</span><span class="xa-gate" data-xa-gate data-tip="${esc(tipValue(OUTSIDE_LABEL, "LUCID's gate does not scan this agent's tool calls or results. It runs in its own worktree with none of LUCID's keys or tools."))}">${icon("shield", 11)}<span>${OUTSIDE_LABEL}</span></span><span class="xa-chip xa-st-${esc(lane.status)}" data-xa-status>${esc(STATUS_WORDS[lane.status])}</span>`);
-  region($("[data-xa-meta]", card), k("meta"), `<span class="xa-branch" data-tip="${esc(tipValue("Worktree", lane.worktree))}">Branch ${esc(lane.branch)}</span>`);
+  region($("[data-xa-head]", card), k("head"), `<span class="xa-lane-name">${esc(lane.label)}</span><span class="xa-gate" data-xa-gate data-tip="${esc(tipValue(OUTSIDE_LABEL, "LUCID's gate does not scan this agent's tool calls or results. It runs in its own copy of your project with none of LUCID's keys or tools."))}">${icon("shield", 11)}<span>${OUTSIDE_LABEL}</span></span><span class="xa-chip xa-st-${esc(lane.status)}" data-xa-status>${esc(STATUS_WORDS[lane.status])}</span>`);
+  region($("[data-xa-meta]", card), k("meta"), `<span class="xa-branch" data-tip="${esc(tipValue("Its copy of your project", lane.worktree))}">Branch ${esc(lane.branch)}</span>`);
   const log = $("[data-xa-log]", card);
   const atBottom = !log || log.scrollHeight - log.scrollTop - log.clientHeight < 24;
   region(log, k("log"), lane.turns.length ? lane.turns.map((t) => turnHtml(t, lane)).join("") : `<div class="xa-empty">Send ${esc(lane.label)} a message to start.</div>`);
@@ -170,7 +170,7 @@ function paintLane(host: Element, lane: XLaneView): void {
   const busy = lane.status === "working" || lane.status === "needs-approval";
   const actions = [
     busy && lane.caps.cancel ? `<button class="btn-mini" type="button" data-xa-cancel>Cancel</button>` : "",
-    lane.closed ? `<button class="btn-mini" type="button" data-xa-remove>Dismiss</button>` : `<button class="btn-mini" type="button" data-xa-stop data-tip="${esc(tipValue("Stop", "Ends the agent and closes its worktree. Its work is committed on its branch first."))}">Stop</button>`,
+    lane.closed ? `<button class="btn-mini" type="button" data-xa-remove>Dismiss</button>` : `<button class="btn-mini" type="button" data-xa-stop data-tip="${esc(tipValue("Stop", "Ends the agent and closes its copy of your project. Its work is committed on its branch first."))}">Stop</button>`,
   ].join("");
   region($("[data-xa-actions]", card), k("actions"), actions);
   const input = $<HTMLTextAreaElement>("[data-xa-input]", card);

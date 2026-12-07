@@ -72,6 +72,9 @@ export function initAttentionBell(btn: HTMLElement, deps: AttentionBellDeps): { 
     const n = items.length;
     if (count) { count.textContent = n > 99 ? "99+" : String(n); count.hidden = n === 0; }
     btn.classList.toggle("has-attn", n > 0);
+    // Shown only while something needs you (like the Skills chip); kept in the DOM so the count updates in place.
+    // An open dropdown keeps the bell until it closes, so "all clear" can still be read there.
+    btn.hidden = n === 0 && !menu;
     btn.setAttribute("aria-label", n ? `Needs you: ${n} open` : "Needs you: nothing open");
     const host = menu?.node.querySelector<HTMLElement>(".attn-menu");
     if (host && menu) {
@@ -109,7 +112,7 @@ export function initAttentionBell(btn: HTMLElement, deps: AttentionBellDeps): { 
   };
 
   const openMenu = (): void => {
-    const p = popover(btn, `<div class="attn-menu cfg-sec" role="menu" aria-label="Needs you">${menuBody()}</div>`, () => { menu = null; btn.setAttribute("aria-expanded", "false"); });
+    const p = popover(btn, `<div class="attn-menu cfg-sec" role="menu" aria-label="Needs you">${menuBody()}</div>`, () => { menu = null; btn.setAttribute("aria-expanded", "false"); paint(); });
     menu = p;
     p.node.classList.add("attn-pop");
     btn.setAttribute("aria-expanded", "true");
