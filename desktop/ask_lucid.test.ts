@@ -445,6 +445,9 @@ describe("the panel's pure helpers (renderer/ask_lucid_panel.ts)", () => {
 
   test("each state has a status line and there are suggestions to start from", () => {
     for (const s of ["idle", "working", "done", "error"] as const) expect(stateLine(s).length).toBeGreaterThan(5);
+    // #785: the header shares a row with the dock buttons; every status line fits without an ellipsis.
+    for (const s of ["idle", "working", "done", "error"] as const) expect(stateLine(s).length).toBeLessThanOrEqual(32);
+    expect(stateLine("idle").length).toBeLessThanOrEqual(28);
     expect(ASK_SUGGESTIONS.length).toBeGreaterThanOrEqual(3);
   });
 
