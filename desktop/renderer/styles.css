@@ -3903,8 +3903,8 @@ html[data-pchip-motion="still"] .ta-orbit,html[data-pchip-motion="still"] .ta-sh
 /* the Agent box: the metric .tile; --tc drives the .tile.changed ring (turn end) in the Agent's color */
 .agr-tile{--tc:var(--G);flex:none;padding:4px 6px;gap:2px;cursor:pointer;user-select:none;-webkit-user-select:none;touch-action:none}
 .agr-tile .agr-art{display:block;flex:none;height:28px;width:auto}
-.agr-tile .l{max-width:100%;overflow:hidden;text-overflow:ellipsis;line-height:1.1}
-.agr-tile.work .l{color:var(--txt-2)}
+.agr-tile .l{max-width:100%;overflow:hidden;text-overflow:ellipsis;line-height:1.15;font-size:10px;letter-spacing:0;text-transform:none;color:var(--txt-2)}
+.agr-tile.work .l{color:var(--txt)}
 .agr-tile:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
 .agr-tile.hot{border-color:color-mix(in srgb,var(--tc) 34%,var(--line));
   box-shadow:inset 0 1px 0 rgb(var(--tint-rgb) / .06),0 10px 22px -12px color-mix(in srgb,var(--tc) 55%,var(--shade)),0 2px 6px -4px rgb(var(--sh-rgb) / .6)}
@@ -3913,7 +3913,6 @@ html[data-pchip-motion="still"] .ta-orbit,html[data-pchip-motion="still"] .ta-sh
 @keyframes agrLed{0%,100%{opacity:1}50%{opacity:.35}}
 .agr-tile.work .agr-art{filter:drop-shadow(0 0 4px color-mix(in srgb,var(--G) 40%,transparent))}
 .agr-add{--tc:var(--accent-2);border-style:dashed;background:transparent;box-shadow:none}
-.agr-add .l{color:var(--txt-3)}
 .agr-add-art rect{fill:none;stroke:var(--txt-4);stroke-dasharray:3 2.4}
 .agr-add-art path{fill:none;stroke:var(--txt-3);stroke-width:1.8;stroke-linecap:round}
 .agr-add:hover .agr-add-art path{stroke:var(--accent-2)}
