@@ -1141,6 +1141,7 @@ button{font-family:inherit}
 #app-inner.sidebar-collapsed .rail{opacity:.55}
 #app-inner.sidebar-collapsed .rail:hover{opacity:1}
 .rail .spacer{flex:1}
+.rail>:not(.spacer){flex-shrink:0} /* #784: a short rail (bottom dock, small window) scrolls; buttons never squeeze */
 .rail-btn{
   position:relative;width:40px;height:40px;border:0;background:transparent;color:var(--txt-3);
   border-radius:11px;display:grid;place-items:center;cursor:pointer;
@@ -8827,12 +8828,12 @@ td.row-act .btn-mini{padding:3px 8px;font-size:10.5px}
 html.ask-r .body,html.ask-r .statusbar{margin-right:var(--ask-r-app,0px)}
 /* #780: beside the inspector only the chat column gives way; the inspector keeps the window edge. */
 html.ask-rc .body>.center{margin-right:var(--ask-rc-app,0px)}
-html.ask-b .statusbar{margin-bottom:var(--ask-b-app,0px)}
+html.ask-b .body{margin-bottom:var(--ask-b-app,0px)} /* #784: the dock sits on the status bar, which keeps the window bottom */
 html.ask-r #toasts,html.ask-rc #toasts{right:calc(var(--ask-r,0px) + 18px)}
 /* P-ASKPLUS.1: the full-window views (Visualize, Fleet Orbit) give way too, so a docked Ask Lucid never covers
    their header controls (Close, View, the style switch). */
 html.ask-r .viz-view,html.ask-r .orbit-view,html.ask-rc .viz-view,html.ask-rc .orbit-view{right:var(--ask-r-app,0px)}
-html.ask-b .viz-view,html.ask-b .orbit-view{bottom:var(--ask-b-app,0px)}
+html.ask-b .viz-view,html.ask-b .orbit-view{bottom:calc(var(--ask-b-app,0px) + 30px)} /* + the status bar under the dock */
 body.ald-dragging{user-select:none;-webkit-user-select:none}
 body.ald-dragging iframe{pointer-events:none}
 

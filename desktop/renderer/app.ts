@@ -5478,6 +5478,7 @@ function askLucid(): AskLucidHandle {
     markdown: renderMarkdown,
     enhance: enhanceCodeBlocks,
     topBar: ".titlebar",
+    bottomBar: ".statusbar", // #784: docked bottom, the dock sits on the status bar
     zoomOf: "#app",
     rightOf: "#inspector", // P-ASKLUCID.SPEED1b: fly out left of the right rail, over the page and its popups
     runAction: runAskAction,

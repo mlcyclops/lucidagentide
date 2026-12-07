@@ -226,6 +226,8 @@ export interface AskLucidDeps {
   enhance?(el: HTMLElement): void;
   /** Selector of the app's title bar, so a right dock sits under it. */
   topBar?: string;
+  /** #784: selector of the app's status bar, so a bottom dock sits on it (DockOptions.bottomBar). */
+  bottomBar?: string;
   /** Selector of the zoomed app root (see DockOptions.zoomOf). */
   zoomOf?: string;
   /** Selector of the panel at the window's right edge; docked right, the panel flies out to its left (DockOptions.rightOf). */
@@ -477,6 +479,7 @@ export function createAskLucid(deps: AskLucidDeps): AskLucidHandle {
     label: "Ask Lucid",
     storageKey: ASK_DOCK_KEY,
     topBar: deps.topBar,
+    bottomBar: deps.bottomBar,
     zoomOf: deps.zoomOf,
     rightOf: deps.rightOf, // P-ASKLUCID.SPEED1b: docked right, he flies out left of the inspector rail
     headerStart: head,

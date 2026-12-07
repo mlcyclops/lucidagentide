@@ -180,6 +180,9 @@ export interface DockOptions {
   storageKey: string;
   /** Selector of the bar a right dock sits under (its bottom edge is the dock's top). */
   topBar?: string;
+  /** #784: selector of the bar a bottom dock sits on (its top edge is the dock's bottom), so the bar stays at the
+   *  window's bottom edge and the page above it gives way instead. */
+  bottomBar?: string;
   /** Selector of the element whose CSS `zoom` the page content is drawn at. The dock lives in <body> at zoom
    *  1 and sizes itself in viewport pixels; the space the page gives up is a margin INSIDE that zoomed element,
    *  so it is published a second time divided by the zoom (`--ask-r-app`, `--ask-b-app`). */
@@ -284,6 +287,12 @@ export function createDock(opts: DockOptions): DockHandle {
     reload();
   };
 
+  /** #784: px a bottom dock keeps clear at the window's bottom edge, the height of the `bottomBar` when shown. */
+  const bottomOffset = (): number => {
+    const bb = opts.bottomBar ? document.querySelector<HTMLElement>(opts.bottomBar) : null;
+    if (!bb || bb.offsetParent === null) return 0;
+    return Math.max(0, Math.round(window.innerHeight - bb.getBoundingClientRect().top));
+  };
   const topOffset = (): number => {
     const tb = opts.topBar ? document.querySelector(opts.topBar) : null;
     const b = tb ? tb.getBoundingClientRect().bottom : 0;
@@ -345,7 +354,7 @@ export function createDock(opts: DockOptions): DockHandle {
     } else if (state.mode === "bottom") {
       st.left = "0px";
       st.right = "0px";
-      st.bottom = "0px";
+      st.bottom = `${bottomOffset()}px`;
       st.height = `${state.hb}px`;
       edge.setAttribute("aria-orientation", "horizontal");
       edge.setAttribute("aria-valuemin", String(DOCK_LIMITS.bottomMin));
