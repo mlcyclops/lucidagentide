@@ -190,6 +190,7 @@ import { handleVaultBackupRoutes } from "./vault_backup_routes.ts"; // P-VAULT-U
 import { handleSessionTransferRoutes } from "./session_transfer_routes.ts"; // P-SESSXFER.1 (ADR-0682): /api/sessions/transfer|export|import
 import { handleMarketAuthRoutes } from "./market_auth_routes.ts"; // P-MARKET.AUTH2 (ADR-0684): /api/market/auth*, /api/market/receipts
 import { handleIssueRoutes } from "./issue_routes.ts"; // P-ISSUE.1 (ADR-0784): /api/issues*
+import { handleTerminalRoutes } from "./terminal_routes.ts"; // P-TERM.1 (ADR-0800): the built-in Terminal panel, /api/terminal*
 import { handleExternalLaneRoutes } from "./external_lane_routes.ts"; // P-XCLI.1 (ADR-0791): /api/xagents* (outside-agent lanes)
 import { configureSecretRequestEndpoint, handleSecretRoutes, SECRET_AGENT_ROUTE } from "./secret_routes.ts"; // P-SECRET-INTAKE.1 (ADR-0476): /api/secret/*
 import { workspaceSecretEnv } from "./vault_env_import.ts"; // P-VAULT-ENV.1 (ADR-0477): a lane's workspace-scoped secrets
@@ -3024,6 +3025,7 @@ return Bun.serve({
         lanes: async () => (await fleet.status()).lanes,
       });
       if (ir) return ir;
+      const tr = await handleTerminalRoutes(req, p, { uiToken: TOKEN, lanes: () => fleet.sessionsView(), holdOpen: (r) => srv.timeout(r, 0) }); if (tr) return tr; // P-TERM.1 (ADR-0800): UI token only; the output stream outlives the idle timeout
       if (p === "/app.js") {
         const { js } = await bundleApp();
         return new Response(js, { headers: { "content-type": "text/javascript; charset=utf-8", "cache-control": "no-store" } });

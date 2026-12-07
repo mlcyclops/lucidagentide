@@ -233,6 +233,10 @@ export interface ManagedConfig {
    *  requires the gate (isolation, sandbox lock, AskSage-only, model or egress allowlists, FIPS) still blocks them.
    *  GPO flat value: `ExternalAgentsAllow` (DWORD). */
   externalAgents?: { allow?: boolean };
+  /** P-TERM.1 (ADR-0800): the built-in Terminal panel (the user's own shell in the workspace or an agent's folder).
+   *  On unless `allow` is literally false, which turns it off and ends every open terminal. GPO flat value:
+   *  `TerminalAllow` (DWORD). */
+  terminal?: { allow?: boolean };
   /** Reserved/extensible: pinned mcpServers, BI endpoint, etc. */
   [k: string]: unknown;
 }
@@ -476,6 +480,7 @@ export function parseRegistryPolicy(regOutput: string): ManagedConfig | null {
   const brMode = str("BrowserRelay"); if (brMode) cfg.browserRelay = brMode; // the omp Chrome relay host
   const brDir = str("BrowserRelayExtensionDir"); if (brDir) cfg.browserRelayExtensionDir = brDir;
   const xAllow = bool("ExternalAgentsAllow"); if (xAllow !== undefined) cfg.externalAgents = { ...(cfg.externalAgents ?? {}), allow: xAllow }; // P-XCLI.1 (ADR-0791)
+  const tAllow = bool("TerminalAllow"); if (tAllow !== undefined) cfg.terminal = { ...(cfg.terminal ?? {}), allow: tAllow }; // P-TERM.1 (ADR-0800)
 
   // ADR-0193 (P-COLLAB.6): embedded-relay governance.
   const collab: ManagedCollabPolicy = { ...(cfg.collab ?? {}) };

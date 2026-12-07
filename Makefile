@@ -2303,3 +2303,11 @@ demo-P-PWAPUSH.1: ## P-PWAPUSH.1 (ADR-0793): "ping my phone when an agent needs 
 	$(BUN) run tools/remote-pwa/build.ts
 	node --check desktop/scripts/demo_p_pwapush_1_ui.mjs
 	@if { [ -n "$$LUCID_DEMO_CDP_URL" ] || [ -n "$$LUCID_DEMO_BROWSER_URL" ]; } && [ -n "$$LUCID_DEMO_URL" ]; then node desktop/scripts/demo_p_pwapush_1_ui.mjs; else echo "demo-P-PWAPUSH.1: set LUCID_DEMO_BROWSER_URL (or LUCID_DEMO_CDP_URL) and LUCID_DEMO_URL to run the real-UI proof"; fi
+
+.PHONY: demo-P-TERM.1
+demo-P-TERM.1: ## P-TERM.1 (ADR-0800): the built-in Terminal panel. native/lucid-pty (Rust, portable-pty: ConPTY on Windows, openpty elsewhere) runs the user's shell in the workspace or an agent's folder; the engine owns the policy (allowed folders, LUCID tokens and provider keys scrubbed from the environment, managed `terminal.allow: false`, UI-token-only routes, no agent route) and streams output to an xterm.js panel on the Side panel tier with tabs, theme colors, copy and paste, Esc to the program and Ctrl+` to hide. Needs `bun run build-pty` (Rust). Real-UI proof (boots its own isolated QA engine on 7857 and a fresh browser on CDP 9367): LUCID_DEMO_UI=1
+	cd desktop && $(BUN) run build-pty
+	cd native/lucid-pty && cargo test --release --locked
+	$(BUN) test $(TEST_IGNORES) desktop/terminal_policy.test.ts desktop/terminal_host.test.ts desktop/terminal_routes.test.ts tools/ux_pr_gate.test.ts harness/adr_numbering.test.ts
+	node --check desktop/scripts/demo_p_term_1.mjs
+	@if [ "$$LUCID_DEMO_UI" = "1" ]; then $(BUN) desktop/scripts/demo_p_term_1.mjs; else echo "demo-P-TERM.1: set LUCID_DEMO_UI=1 to boot the isolated QA engine (7857) and browser (9367) and run the real-UI proof"; fi

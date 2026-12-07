@@ -11823,3 +11823,63 @@ textarea.kgw-harp-in{resize:vertical;min-height:44px;font-family:var(--mono);fon
 .attn-phone-rm{flex:none;border:1px solid var(--line);background:var(--bg-1);color:var(--txt-2);border-radius:999px;padding:4px 12px;
   font-size:12px;cursor:pointer;white-space:nowrap}
 .attn-phone-rm:hover{color:var(--txt);border-color:var(--line-strong)}
+
+/* ───────── P-TERM.1 (ADR-0800): the built-in Terminal panel, Side panel tier (90), docked along the bottom ───────── */
+.term-dock{z-index:90;min-height:160px}
+.term-dock[hidden],.term-pane[hidden],.term-note[hidden]{display:none}
+.term-dock .share-dock-head{cursor:default;padding:5px 6px 5px 11px}
+.term-rz{position:absolute;left:0;right:0;top:-3px;height:7px;cursor:ns-resize;z-index:2;touch-action:none}
+.term-tabs{flex:1;min-width:0;display:flex;align-items:center;gap:6px;overflow-x:auto;scrollbar-width:none}
+.term-tab{flex:none;display:flex;align-items:center;max-width:220px;border:1px solid var(--line);border-radius:8px;background:var(--bg-1)}
+.term-tab.on{border-color:color-mix(in srgb,var(--accent) 55%,var(--line));background:var(--bg-code)}
+.term-tab.ended .term-tab-nm{color:var(--txt-4)}
+.term-tab-btn{flex:1;min-width:0;display:flex;align-items:center;gap:6px;padding:3px 4px 3px 8px;background:transparent;border:0;color:var(--txt-2);cursor:pointer;font-size:12px}
+.term-tab.on .term-tab-btn{color:var(--txt)}
+.term-tab-ic{flex:none;display:inline-flex;color:var(--txt-3)}
+.term-tab-nm{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.term-tab-x{flex:none;display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;margin-right:2px;
+  border:0;border-radius:6px;background:transparent;color:var(--txt-3);cursor:pointer}
+.term-tab-x:hover{background:var(--bg-3);color:var(--txt)}
+.term-tab-btn:focus-visible,.term-tab-x:focus-visible{outline:2px solid var(--accent-2);outline-offset:-2px}
+.term-body{flex:1;min-height:0;position:relative;background:var(--bg-code)}
+.term-pane{position:absolute;inset:6px 4px 4px 10px}
+.term-note{margin:12px}
+/* xterm.js 5 (MIT, see THIRD-PARTY-NOTICES.md): the layout rules of @xterm/xterm/css/xterm.css, with the theme's
+   colors in place of its literal black and white. The z-indexes are local to the terminal's own box. */
+.xterm{cursor:text;position:relative;user-select:none;-webkit-user-select:none;height:100%}
+.xterm.focus,.xterm:focus{outline:none}
+.xterm .xterm-helpers{position:absolute;top:0;z-index:5}
+.xterm .xterm-helper-textarea{padding:0;border:0;margin:0;position:absolute;opacity:0;left:-9999em;top:0;width:0;height:0;z-index:-5;
+  white-space:nowrap;overflow:hidden;resize:none}
+.xterm .composition-view{background:var(--bg-code);color:var(--txt-code);display:none;position:absolute;white-space:nowrap;z-index:1}
+.xterm .composition-view.active{display:block}
+.xterm .xterm-viewport{background-color:var(--bg-code);overflow-y:scroll;cursor:default;position:absolute;right:0;left:0;top:0;bottom:0}
+.xterm .xterm-screen{position:relative}
+.xterm .xterm-screen canvas{position:absolute;left:0;top:0}
+.xterm .xterm-scroll-area{visibility:hidden}
+.xterm-char-measure-element{display:inline-block;visibility:hidden;position:absolute;top:0;left:-9999em;line-height:normal}
+.xterm.enable-mouse-events{cursor:default}
+.xterm.xterm-cursor-pointer,.xterm .xterm-cursor-pointer{cursor:pointer}
+.xterm.column-select.focus{cursor:crosshair}
+.xterm .xterm-accessibility:not(.debug),.xterm .xterm-message{position:absolute;left:0;top:0;bottom:0;right:0;z-index:10;color:transparent;pointer-events:none}
+.xterm .xterm-accessibility-tree:not(.debug) *::selection{color:transparent}
+.xterm .xterm-accessibility-tree{user-select:text;white-space:pre}
+.xterm .live-region{position:absolute;left:-9999px;width:1px;height:1px;overflow:hidden}
+.xterm-dim{opacity:1 !important}
+.xterm-underline-1{text-decoration:underline}
+.xterm-underline-2{text-decoration:double underline}
+.xterm-underline-3{text-decoration:wavy underline}
+.xterm-underline-4{text-decoration:dotted underline}
+.xterm-underline-5{text-decoration:dashed underline}
+.xterm-overline{text-decoration:overline}
+.xterm-overline.xterm-underline-1{text-decoration:overline underline}
+.xterm-overline.xterm-underline-2{text-decoration:overline double underline}
+.xterm-overline.xterm-underline-3{text-decoration:overline wavy underline}
+.xterm-overline.xterm-underline-4{text-decoration:overline dotted underline}
+.xterm-overline.xterm-underline-5{text-decoration:overline dashed underline}
+.xterm-strikethrough{text-decoration:line-through}
+.xterm-screen .xterm-decoration-container .xterm-decoration{z-index:6;position:absolute}
+.xterm-screen .xterm-decoration-container .xterm-decoration.xterm-decoration-top-layer{z-index:7}
+.xterm-decoration-overview-ruler{z-index:8;position:absolute;top:0;right:0;pointer-events:none}
+.xterm-decoration-top{z-index:2;position:relative}
+@media (prefers-reduced-motion:reduce){.term-dock{animation:none}}

@@ -117,6 +117,8 @@ tools/seed_personal_facts.ts
 /native/lucid-holder/target/
 # ADR-0540: the Rust relay's build output.
 /native/lucid-relay/target/
+# P-TERM.1 (ADR-0800): the terminal sidecar's build output (desktop/build/build-pty.ts copies the binary to bin/).
+/native/lucid-pty/target/
 netwatch.log
 
 # Machine-generated memory/fact extraction scratch (local analysis artifacts, never source)

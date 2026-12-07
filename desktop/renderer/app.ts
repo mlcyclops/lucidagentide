@@ -164,6 +164,7 @@ import { loadDockState, saveDockState, clampToViewport, snapDecision, participan
 import { autoRiskModal, closeFleetGrid, fleetGridState, initFleetGrid, mountFleetPill, openFleetGrid, paintLanePreview, pushToNewLane, revealFleetLane, startWorktreeLane } from "./fleet_grid.ts"; // P-FLEET.L1/L2: local engine lanes as a movable fleet grid; P-PUSH.PAR1: Push now spawns a worktree lane
 import { initLaneReview, openLaneReview } from "./lane_review_panel.ts"; // P-DIFFNOTE.1 (ADR-0782): Review changes on a lane, line notes sent as one prompt
 import { openIssuesPanel } from "./issues_panel.ts"; // P-ISSUE.1 (ADR-0784): GitHub and Linear issues (Fleet > More > Issues, palette)
+import { initTerminalPanel, openTerminalPanel } from "./terminal_panel.ts"; // P-TERM.1 (ADR-0800): the built-in Terminal panel (Fleet > More, an agent card's "+", palette, Ctrl+`)
 import { closeFleetOrbit, fleetHome, fleetOrbitShown, initFleetOrbit, noteSpokeAsk, openFleetOrbit, paintSpokePreview, renderSpokeBanner } from "./fleet_orbit.ts"; // P-FLEET.L17: the hub-and-spoke Fleet Orbit view + the spoke takeover banner
 import { fleetButtonAction } from "./fleet_dock_model.ts"; // P-FLEET.DOCK1: what a Fleet button press does (pure)
 import { folderName, handoffFailure, handoffToast, pendingCopy, planTakeover, sameFolder, startFailure, STOP_FAILED, switchFailure, takeoverQueue, takeoverSheetCopy, worldMissing, type BusyChoice, type MainView, type TakeoverStep } from "./agent_activate.ts"; // P-RAIL.AGENTS1: the Agents rail's Activate choices
@@ -19978,7 +19979,9 @@ function wire(): void {
     demoteLane: () => demoteLane(),
     openOutsideAgents, // P-XCLI.1 (ADR-0791): More > Outside agents
     openIssues, // P-ISSUE.1 (ADR-0784): More > Issues
+    openTerminal: (o) => openTerminalPanel(o), // P-TERM.1 (ADR-0800): More > New terminal, a card's "+" > Terminal in this agent's folder
   });
+  initTerminalPanel(); // P-TERM.1 (ADR-0800): Ctrl+` shows and hides the Terminal panel
   // P-FLEET.L17: the hub-and-spoke Orbit map over the SAME lanes. It reuses the grid's promote/demote
   // pair (attach is app.ts-owned either way) and opens the grid dock for spawning and per-lane work,
   // so the two views can never disagree about what a lane is doing.
@@ -21419,6 +21422,10 @@ const palette = createPalette(() => {
     { id: "sysres", title: "Open System resources", icon: "gauge", hint: "popup", run: () => void openResourcePanelLive() }, // P-SYSRES.1
     { id: "jobs", title: "Scheduled jobs", icon: "calendar", hint: "wake a Fleet agent while you are away", run: () => void openJobsSheet() }, // P-SCHED.2 (ADR-0443)
     { id: "issues", title: "Issues", icon: "issues", hint: "GitHub and Linear tickets", run: () => openIssues(paletteOpener) }, // P-ISSUE.1 (ADR-0784)
+    // P-TERM.1 (ADR-0800): the Terminal panel. "This agent" is the one the composer talks to; with none attached the
+    // panel's folder menu opens (the workspace and every agent's folder).
+    { id: "term", title: "New terminal", icon: "terminal", hint: "Ctrl+`", run: () => openTerminalPanel({ opener: paletteOpener }) },
+    { id: "termlane", title: "Terminal in this agent's folder", icon: "terminal", hint: "the agent's own copy of your project", run: () => { const t = state.composerTarget; openTerminalPanel(isLaneTarget(t) ? { laneId: t.laneId, opener: paletteOpener } : { choose: true, opener: paletteOpener }); } },
     // P-LOC.3 (ADR-0095): a discoverable entry point for the AI-authored code ledger — opens Memory with
     // the section expanded, so it no longer has to be hunted for inside the panel.
     { id: "ailoc", title: "Open AI-authored code ledger", icon: "savings", hint: "panel", run: () => { OPEN.add("mem.ailoc"); focusInspector("memory"); } },

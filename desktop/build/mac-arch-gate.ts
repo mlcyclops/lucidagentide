@@ -16,7 +16,7 @@
 //           that arch (runtimes/python-darwin-arm64/..., node_modules/@img/sharp-darwin-arm64/...), i.e. an
 //           arch-keyed copy the app selects by process.arch and never runs here.
 //
-// Required present, per app: repo/bin/{lucid, lucid-engine, lucid-holder, lucid-sep}, a pi_natives.darwin-<arch>
+// Required present, per app: repo/bin/{lucid, lucid-engine, lucid-holder, lucid-pty, lucid-sep}, a pi_natives.darwin-<arch>
 // addon beside them, runtimes/{bun, bun-darwin-<arch>, uv-darwin-<arch>} and the pi-natives-darwin-<arch>
 // package in repo/node_modules; the other arch's pi_natives must be absent from repo/bin. A missing app tree, a
 // dangling link in repo/bin or an unreadable header fails the gate: it fails closed, never skips.
@@ -120,7 +120,7 @@ for (const arch of MAC_ARCHS) {
   const res = resDirs[0]!;
   console.log(`  ${arch}: ${posix(relative(DESKTOP, res))}`);
 
-  for (const rel of ["repo/bin/lucid", "repo/bin/lucid-engine", "repo/bin/lucid-holder", "repo/bin/lucid-sep", "runtimes/bun", `runtimes/bun-darwin-${arch}`, `runtimes/uv-darwin-${arch}`]) {
+  for (const rel of ["repo/bin/lucid", "repo/bin/lucid-engine", "repo/bin/lucid-holder", "repo/bin/lucid-pty", "repo/bin/lucid-sep", "runtimes/bun", `runtimes/bun-darwin-${arch}`, `runtimes/uv-darwin-${arch}`]) {
     required(res, rel, arch);
   }
   const bin = join(res, "repo", "bin");
