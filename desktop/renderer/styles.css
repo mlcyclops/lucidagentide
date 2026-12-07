@@ -6034,6 +6034,10 @@ pre:hover .code-copy-btn,pre:focus-within .code-copy-btn{opacity:1}
 .lp-window-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:6px}
 .lp-window-label{flex:none;font-size:12px;color:var(--txt-1);white-space:nowrap}
 .lp-window-sel{flex:1 1 260px;min-width:220px}
+/* P-COORD.1 (ADR-0785): Settings > Coordinator workers, the same labeled-select row as the tool output window */
+.coord-depth-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:6px}
+.coord-depth-label{flex:none;font-size:12px;color:var(--txt-1);white-space:nowrap}
+.coord-depth-sel{flex:1 1 260px;min-width:220px}
 .lp-add-row .lp-auth-sel{flex:0 0 auto;max-width:52%}
 /* P-VAULT-DEST.1 (ADR-0478): Settings → Vault destinations (Enterprise); reuses the .lp-* row/add-form look */
 .vd-ttl{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -8702,6 +8706,10 @@ td.row-act .btn-mini{padding:3px 8px;font-size:10.5px}
 .fleet-repo{display:flex;width:100%;border:0;border-bottom:1px solid var(--line-soft);background:color-mix(in srgb,var(--bg-1) 70%,transparent);
   padding:3px 9px;font:inherit;font-size:10.5px;cursor:pointer;text-align:left}
 .fleet-repo:hover{background:var(--bg-2)}
+/* P-COORD.1 (ADR-0785): a coordinator's worker lane, one line under the header (ellipsized, never wrapped) */
+.coord-badge{flex:none;width:100%;border-bottom:1px solid var(--line-soft);background:color-mix(in srgb,var(--accent-2) 10%,var(--bg-1));
+  padding:3px 9px;font-size:10.5px;color:var(--txt-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.coord-badge[hidden]{display:none}
 /* orbit spoke card, hub, spoke banner */
 .orbit-repo{display:flex;font-size:10px}
 .orbit-hub-repo{display:inline-flex;max-width:124px;font-size:9.5px}

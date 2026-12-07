@@ -1,0 +1,11 @@
+{
+  "id": "coord-worker",
+  "title": "Coordinator worker: one part",
+  "prompt": "[script coord-worker] Draft one part of a larger task.",
+  "keywords": [],
+  "steps": [
+    { "type": "think", "text": "One part of a larger task; my coordinator merges the results." },
+    { "type": "say", "text": "Done: I drafted my part and left it on my branch for review." },
+    { "type": "usage", "used": 1800, "size": 200000, "cost": 0.01 }
+  ]
+}

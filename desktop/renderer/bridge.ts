@@ -357,7 +357,11 @@ export interface LaneView {
   waiting?: WaitView;
   /** P-REPO.1 (ADR-0406): the repo this lane works on and where its commits go; absent until probed. */
   repo?: RepoContext;
+  /** P-COORD.1 (ADR-0785): present only on a coordinator's worker lane: who started it and how deep it sits. */
+  coord?: CoordLink;
 }
+import type { CoordLink, CoordSettingsView } from "../coord_view.ts"; // P-COORD.1 (ADR-0785): types only
+export type { CoordLink, CoordSettingsView };
 // P-REPO.1 (ADR-0406): repo identity + the spoke picker's lists. Shapes owned by the engine modules.
 import type { RepoContext, RepoView } from "../repo_identity.ts";
 import type { GithubRepoList, LocalRepoChoice, RemoteRepoChoice } from "../repo_probe.ts";
@@ -1005,6 +1009,9 @@ export interface LucidBridge {
   /** P-CTX.2b (ADR-0579): read / store the tool-result window choice (applies at the next agent start). */
   resultWindow(): Promise<ResultWindowView | null>;
   setResultWindow(setting: ResultWindowSetting): Promise<ResultWindowView | null>;
+  /** P-COORD.1 (ADR-0785): read / store the coordinator worker depth cap (the engine enforces it). */
+  coordSettings(): Promise<CoordSettingsView | null>;
+  setCoordSettings(maxDepth: number): Promise<KgwReply<CoordSettingsView>>;
   /** P-ASKLUCID.1 (ADR-0581): one question to Ask Lucid with the recent turns of the side conversation.
    *  P-ASKLUCID.SPEED1: `onPhase` streams where the answer is (reading, scanning, asking + model, queued, starting,
    *  writing) while it is made. */
@@ -2216,6 +2223,8 @@ export const bridge: LucidBridge = {
   codeGraphAgent: () => getData("/api/codegraph/agent"),
   resultWindow: () => getData("/api/result-window"), // P-CTX.2b (ADR-0579)
   setResultWindow: (setting) => post("/api/result-window", { setting }),
+  coordSettings: () => getData("/api/coord/settings"), // P-COORD.1 (ADR-0785)
+  setCoordSettings: (maxDepth) => postReply("/api/coord/settings", { maxDepth }),
   askLucid: (text, history, extras, onPhase) => (onPhase ? askLucidStream({ text, history, ...(extras ?? {}) }, onPhase) : post("/api/ask-lucid", { text, history, ...(extras ?? {}) })), // P-ASKLUCID.1 (ADR-0581)
   askLucidWarm: () => post("/api/ask-lucid/warm", {}), // P-ASKLUCID.SPEED1
   buddySuggest: (req) => post("/api/buddy/suggest", req), // P-BUDDY.1 (ADR-0667)

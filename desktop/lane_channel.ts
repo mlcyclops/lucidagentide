@@ -29,6 +29,7 @@ export const CHANNEL_ROUTES: Readonly<Record<string, ChannelSpeaker | null>> = {
   "/api/checkout/write": { in: "query", field: "target", is: "lane" },
   "/api/checkin": { in: "body", field: "from", is: "lane" },
   "/api/checkin/reply": { in: "query", field: "target", is: "lane" }, // its `from` is the peer being waited on
+  "/api/coord/call": { in: "body", field: "from", is: "lane" }, // P-COORD.1 (ADR-0785): a coordinator lane's coord_* tools
   "/api/agent/beat": { in: "body", field: "session", is: "session" },
   "/api/judgment/trace": { in: "body", field: "target", is: "lane" },
   "/api/tool/meta": null,

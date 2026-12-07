@@ -56,6 +56,7 @@ import { bankForRole } from "./trivia_roles.ts"; // P-TRIV.2 (ADR-0175): role-aw
 import { isIntelNewsItem, newsLineHtml } from "./trivia_news.ts"; // P-TRIV.3 (ADR-0176): the executive INTEL WIRE
 import { hydrateVaultSettings } from "./vault_settings.ts"; // P-VAULT-UI.1 (ADR-0475): Settings > Credential vault
 import { BRH_SEC, BRH_SUB, BRH_TITLE, hydrateBrowserRelaySettings } from "./browser_relay_settings.ts"; // Settings > Chrome browser relay
+import { COORD_SEC, COORD_SUB, COORD_TITLE } from "./coord_cards.ts"; import { hydrateCoordSettings } from "./coord_settings.ts"; // P-COORD.1 (ADR-0785): Settings > Coordinator workers
 import { sectionizeAnswer, shouldSectionize, type AnswerSection } from "./answer_sections.ts"; // P-CHAT.A (ADR-0188): settled-turn collapsible sections
 import { interleaveChips, chipsInterleave, toolChip, type ToolMark, type ToolChip } from "./answer_chips.ts"; // P-CHAT.B (ADR-0189) + .B.1: inline tool-event chips (only when they interleave)
 import { describeTool } from "./tool_describe.ts"; // P-PROGRESS.1: what a tool call is doing, in plain words
@@ -7251,6 +7252,7 @@ const SET_SHELL: Record<SettingsSecId, () => string> = {
   others: () => setSkel("others", "More providers", "", true),
   sovereignty: () => `<div data-sec="sovereignty"></div>`, // P-IDE.1c: China-origin unlock (renders only when such models exist)
   subagents: () => setSkel("subagents", "Subagents", PER_CALL_SUB, true), // P-MODEL.11 (ADR-0602)
+  [COORD_SEC]: () => setSkel(COORD_SEC, COORD_TITLE, COORD_SUB, true), // P-COORD.1 (ADR-0785): worker nesting depth
   judgment: () => setSkel("judgment", "Judgment", "None by default \u00b7 Jev \u00b7 your models", true), // P-JEV.1 (ADR-0374) + P-JEV.5
   compression: () => setSkel("compression", "Token compression", "headroom · on-device · opt-in", true),
   mcpQuick: () => secMcpQuick(), // P-SETUX.1 (ADR-0616): official MCP servers, one click each
@@ -7458,6 +7460,7 @@ function hydrateSettings(): void {
   hydrateWhitelist(); // P-NETWL.2 (ADR-0106)
   void hydrateVaultSettings(); // P-VAULT-UI.1 (ADR-0475)
   void hydrateBrowserRelaySettings(); // the omp Chrome browser relay host
+  void hydrateCoordSettings(); // P-COORD.1 (ADR-0785): worker nesting depth
   void hydrateVaultDestinations(); // P-VAULT-DEST.1 (ADR-0478)
   void bridge.asksage().then(async (a) => {
     if (a) state.asksage = a;

@@ -6908,3 +6908,7 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped (2026-12-04):** `compact` layout/render option and CLI `--compact` (no 720px minimum frame, 32-unit margin); the frame takes in overhanging edge routes and label pills; lucid-sketch skill documents the flag and the single-column phone spec rule (ADR-0740).
 - **stubbed:** none.
 - **next:** lucid-agents.com learn.html ships its sketches with compact phone drawings (add-on ADR-A185).
+## P-COORD.1: coordinator lanes dispatch worker lanes in their own worktrees
+- **shipped (2026-12-07):** desktop/coord.ts (registry, POST /api/coord/call, one `{ ok, result | error }` envelope) and harness/omp/coord_extension.ts (coord_spawn / coord_send / coord_wait / coord_stop / coord_branches on master and lanes): workers are fleet lanes in their own worktrees, briefs become fleet goal tasks so results land in the task list, engine-enforced depth cap (`coordMaxDepth`, default 4) plus breadth caps, a stopped coordinator stops its workers, per-child HMAC identity, worker results scanned and fenced, branch diffstats via `worktreeDiffstat`; Settings "Coordinator workers" depth picker (UI-token route) and a "worker of <coordinator>, depth N" fleet card badge; the fake ACP agent's `coord` script step gives a QA engine real workers (ADR-0785).
+- **stubbed:** none.
+- **next:** show each worker's branch diffstat on its fleet card, with a review action that opens the branch for the user to merge.

@@ -25,6 +25,7 @@
 // agents waiting on the user across boards.
 
 import { $, el } from "./dom.ts";
+import { paintCoordBadge } from "./coord_badge.ts"; // P-COORD.1 (ADR-0785): a coordinator's worker lane says so
 import { esc } from "./format.ts";
 import { icon } from "./icons.ts";
 import { popover, setTip, showToast } from "./ui.ts"; // P-FLEET.L18: the per-card group menu; P-PUSH.PAR1: the parallel-push notice; P-TIP.1: setTip
@@ -1493,6 +1494,7 @@ async function refresh(): Promise<void> {
       void backfill(run);
     }
     paintFrame(run);
+    if (run.card) paintCoordBadge(run.card, lane.coord); // P-COORD.1 (ADR-0785): "worker of <coordinator>, depth N"
     maybeDrain(run); // P-FLEET.L3: an idle lane with staged prompts runs the next one, streamed visibly
   }
   for (const [id, run] of [...runs]) {

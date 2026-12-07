@@ -216,6 +216,43 @@ describe("replayScript", () => {
     expect(order.indexOf("done Helper")).toBeLessThan(order.indexOf("bash bun run db:migrate"));
   });
 
+  // P-COORD.1 (ADR-0785): a coord step really calls the engine (through io.coord) and shows its envelope.
+  test("a coord step makes the call through io.coord and settles with the envelope; no engine is a failed call", async () => {
+    const COORD: FleetScript = { id: "c", title: "c", prompt: "c", keywords: [], steps: [
+      { type: "coord", op: "spawn", args: { task: "do a part", name: "w" }, i: "Starting a worker" },
+      { type: "coord", op: "wait", args: { timeout_ms: 0 } },
+    ] };
+    expect(parseScript(JSON.stringify(COORD)).steps).toHaveLength(2);
+    expect(() => parseScript(JSON.stringify({ ...COORD, steps: [{ type: "coord", op: "merge", args: {} }] }))).toThrow(/malformed step/);
+    const h = harness(true);
+    const calls: unknown[] = [];
+    const io: ReplayIo = { ...h.io, coord: async (op, args) => { calls.push({ op, args }); return JSON.stringify(op === "spawn" ? { ok: true, result: { worker: { id: "lane-0000000b" } } } : { ok: false, error: { code: "depth_limit", message: "too deep" } }); } };
+    const res = await h.clock.run(replayScript(COORD, io, { idPrefix: "t1" }));
+    expect(calls).toEqual([{ op: "spawn", args: { task: "do a part", name: "w" } }, { op: "wait", args: { timeout_ms: 0 } }]);
+    expect(res.tools).toBe(2);
+    const opened = h.updates.filter((u) => u.sessionUpdate === "tool_call");
+    expect(opened.map((u) => [u.title, u.rawInput])).toEqual([["coord_spawn", { task: "do a part", name: "w", i: "Starting a worker" }], ["coord_wait", { timeout_ms: 0 }]]);
+    expect(h.updates.filter((u) => u.sessionUpdate === "tool_call_update").map((u) => u.status)).toEqual(["completed", "failed"]);
+    const offline = harness(true);
+    await offline.clock.run(replayScript(COORD, offline.io, { idPrefix: "t1" }));
+    const settled = offline.updates.filter((u) => u.sessionUpdate === "tool_call_update");
+    expect(settled.map((u) => u.status)).toEqual(["failed", "failed"]);
+    expect(JSON.stringify(settled[0])).toContain("unavailable");
+  });
+
+  test("the coordinator demo scripts parse and are picked only by their markers", () => {
+    const dir = join(import.meta.dir, "..", "..", "..", "desktop", "scripts", "coord_demo");
+    const scripts = readdirSync(dir).filter((f) => f.endsWith(".json")).map((f) => parseScript(readFileSync(join(dir, f), "utf8")));
+    expect(scripts.map((s) => s.id).sort()).toEqual(["coord-demo", "coord-worker"]);
+    const all = [...shipped().map((s) => s.script), ...scripts];
+    for (const s of scripts) expect(pickScript(all, s.prompt)?.id).toBe(s.id);
+    // Without the marker they are never chosen: a footage prompt still gets its own script.
+    for (const { script } of shipped()) expect(["coord-demo", "coord-worker"]).not.toContain(pickScript(all, script.prompt)?.id);
+    // The coordinator's briefs select the worker script, whatever the engine frames around them.
+    const demo = scripts.find((s) => s.id === "coord-demo")!;
+    for (const step of demo.steps) if (step.type === "coord" && step.op === "spawn") expect(pickScript(all, `[You are worker "w" of coordinator x] ${String(step.args.task)}`)?.id).toBe("coord-worker");
+  });
+
   test("a cancel stops the replay at the next step", async () => {
     const h = harness(true);
     let calls = 0;

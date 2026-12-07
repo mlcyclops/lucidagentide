@@ -41,8 +41,9 @@
 
 import { appendFileSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { BUILTIN_DEFAULT_SCRIPT, DEFAULT_MODEL, parseScript, permissionAllowed, pickScript, replayScript, type FleetScript } from "./fake_acp_script.ts";
+import { callCoord, coordEnv } from "../../omp/coord_extension.ts"; // P-COORD.1: a script's coord step calls the engine for real
 
 const MODE = process.env.FAKE_ACP_MODE ?? "clean";
 const LOAD_SESSION = process.env.FAKE_ACP_LOAD_SESSION === "1";
@@ -86,15 +87,18 @@ function replyText(mode: string, promptText: string, permissionOutcome: unknown)
 
 // ── script mode ─────────────────────────────────────────────────────────────────────────────────────────
 
-/** Every script in FAKE_ACP_SCRIPT_DIR. A file that does not parse is named on stderr and skipped. */
+/** Every script in FAKE_ACP_SCRIPT_DIR (one folder, or several joined by the platform's path delimiter). A file
+ *  that does not parse is named on stderr and skipped. */
 function loadScripts(): FleetScript[] {
-  const dir = process.env.FAKE_ACP_SCRIPT_DIR ?? "";
-  if (!dir) return [BUILTIN_DEFAULT_SCRIPT];
+  const dirs = (process.env.FAKE_ACP_SCRIPT_DIR ?? "").split(delimiter).filter(Boolean);
+  if (!dirs.length) return [BUILTIN_DEFAULT_SCRIPT];
   const out: FleetScript[] = [];
-  let files: string[] = [];
-  try { files = readdirSync(dir).filter((f) => f.endsWith(".json")).sort(); } catch (e) { process.stderr.write(`[fake-acp] script dir unreadable: ${String(e)}\n`); }
-  for (const f of files) {
-    try { out.push(parseScript(readFileSync(join(dir, f), "utf8"))); } catch (e) { process.stderr.write(`[fake-acp] skipping script ${f}: ${String(e)}\n`); }
+  for (const dir of dirs) {
+    let files: string[] = [];
+    try { files = readdirSync(dir).filter((f) => f.endsWith(".json")).sort(); } catch (e) { process.stderr.write(`[fake-acp] script dir unreadable: ${String(e)}\n`); }
+    for (const f of files) {
+      try { out.push(parseScript(readFileSync(join(dir, f), "utf8"))); } catch (e) { process.stderr.write(`[fake-acp] skipping script ${f}: ${String(e)}\n`); }
+    }
   }
   return out.length ? out : [BUILTIN_DEFAULT_SCRIPT];
 }
@@ -155,6 +159,12 @@ async function scriptedTurn(sessionId: string, promptText: string): Promise<"end
     now: Date.now,
     cwd: session.cwd,
     cancelled: () => session.cancelled,
+    // P-COORD.1 (ADR-0785): the same call the coord_* tools make, as this agent (the engine's LUCID_COORD_* env).
+    coord: async (op, args) => {
+      const env = coordEnv();
+      const reply = env ? await callCoord(env, op, args, 120_000) : { ok: false, error: { code: "unavailable", message: "this agent was not started by a LUCID engine" } };
+      return JSON.stringify(reply);
+    },
   }, { idPrefix: `t${session.turn}`, nameSuffix: session.turn > 1 ? String(session.turn) : "" });
   const u = res.usage;
   appendSessionMessage(session, {

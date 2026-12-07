@@ -155,7 +155,10 @@ import { archivedSessions, archivePolicy, archiveSession, autoArchive, clearAskL
 import { isRiskGatedLogin, loginUrlPattern, loginWarningFor, providerAuth, resolveOauthPromptAnswer, typesafeKeySet, vaultRows, type ProviderAuthSnapshot } from "./auth_status.ts";
 import { parseJudgmentReport } from "../harness/judgment/trace_schema.ts"; // P-JEV.2 (ADR-0377): the loopback boundary for judgment traces
 import { openHubWindow } from "./hub_launch.ts"; // P-TUI.2: the Fleet view's Terminal hub button
-import { createLaneWorktree, removeLaneWorktree } from "./lane_worktree.ts"; // P-FLEET.WT1: a lane in its own git worktree
+import { createLaneWorktree, removeLaneWorktree, worktreeDiffstat, worktreeHead } from "./lane_worktree.ts"; // P-FLEET.WT1: a lane in its own git worktree
+import { COORD_ROUTE, Coordination, fleetGoalEdge, fleetLaneEdges, handleCoordCall } from "./coord.ts"; // P-COORD.1 (ADR-0785): coordinator lanes
+import { COORD_DEPTH_DEFAULT, COORD_DEPTH_MAX, coordMaxDepth, coordSettingsView, parseCoordDepthInput } from "./coord_view.ts"; // P-COORD.1: the depth cap
+import { setCoordMaxDepth } from "./settings_store.ts"; // P-COORD.1: the depth cap's Settings card
 import { cloneRepo, CLONE_ROOT, hostTokenForUrl, removeRecentWorkspace, setWorkspace, workspaceInfo, wsName } from "./workspace.ts";
 import { ghToken, githubRepoChoices, localRepoChoices, observeToolCall, peekRepoContext, repoContext, type RepoChoiceSource } from "./repo_probe.ts"; // P-REPO.1 (ADR-0406)
 import { egressAllowAllManaged, egressDecision, egressDecisionDetailed, egressPosture } from "./egress_policy.ts"; // P-PREVIEW.3b + P-NETWL.5; P-ASKLUCID.9: image edits
@@ -1798,6 +1801,7 @@ const QUERY_TOKEN_ROUTES: ReadonlySet<string> = new Set([
   "/api/preview/serve", "/api/preview/shot", "/api/preview/open", "/api/preview/inspect", "/api/preview/act",
   "/api/kb/retrieve",        // ADR-0220: the knowledge_search tool grounds on the local compiled KB
   "/api/fleet/status",       // P-FLEET.L1: the master's fleet_status tool
+  "/api/coord/call",         // P-COORD.1 (ADR-0785): the coord_* tools (the caller also proves its id with its coord key)
   "/api/sandbox/grant",      // P-SANDBOX.8: the omp child's sandbox_grant_dir tool POSTs the approved grant claim
   "/api/git/exec",           // P-SANDBOX.17 (ADR-0399): the contained agent's git shim asks the host to run git
   "/api/interject/pending",  // P-INTERJECT.1: the child drains operator notes addressed to it
@@ -1902,6 +1906,19 @@ const fleetGoal = new FleetGoal({
   },
 });
 fleetGoal.start();
+// P-COORD.1 (ADR-0785): coordinator lanes. The coord_* tools spawn worker lanes in their own worktrees through the
+// fleet's own spawn and prompt paths; a worker's brief becomes a task of the open fleet goal. The depth cap and the
+// stop cascade live here, in the engine, and every lane event reaches the registry so a stopped coordinator takes
+// its workers with it.
+const coord = new Coordination({
+  ...fleetLaneEdges(fleet),
+  masterCwd: () => currentWorkspace(),
+  worktree: { create: createLaneWorktree, remove: removeLaneWorktree, head: worktreeHead, diffstat: worktreeDiffstat },
+  goal: fleetGoalEdge(fleetGoal),
+  maxDepth: () => coordMaxDepth(loadSettings().coordMaxDepth),
+  path: join(process.env.LUCID_DATA_ROOT || join(homedir(), ".omp"), "lucid-coord.json"),
+});
+fleet.observe((laneId, e) => coord.onLaneEvent(laneId, e));
 // P-SCHED.1 (ADR-0443): scheduled lane jobs. The scheduler sees the fleet only through these six edges:
 // the live lane list, "is it busy", the manager's own prompt path, Recover (the orbit's path: name,
 // folder, model and the recorded session from the ledger), the per-lane auto-mode switch, and cancel.
@@ -7029,7 +7046,22 @@ return Bun.serve({
         }
         return json({ ok: true, data: { targets: [...live, ...remembered] } });
       }
-      if (p === "/api/fleet/status") return json({ ok: true, data: await fleet.status() });
+      if (p === "/api/fleet/status") return json({ ok: true, data: coord.withLinks(await fleet.status()) }); // P-COORD.1: a worker lane carries `coord`
+      // P-COORD.1 (ADR-0785): the coord_* tools. One envelope per call; a wait may hold the request.
+      if (p === COORD_ROUTE && req.method === "POST") {
+        srv.timeout(req, 0);
+        const r = await handleCoordCall(coord, await readBody<unknown>(req).catch(() => null), channel?.laneId ?? null);
+        return Response.json(r.envelope, { status: r.status });
+      }
+      // P-COORD.1: the depth cap's Settings card. UI token only (never AGENT_ROUTES): an agent must not raise its own cap.
+      if (p === "/api/coord/settings") {
+        if (req.method === "POST") {
+          const depth = parseCoordDepthInput((await readBody<{ maxDepth?: unknown }>(req)).maxDepth);
+          if (depth === null) return json({ ok: false, error: `Pick a depth from 1 to ${COORD_DEPTH_MAX}.` });
+          setCoordMaxDepth(depth, COORD_DEPTH_DEFAULT);
+        }
+        return json({ ok: true, data: coordSettingsView(loadSettings().coordMaxDepth) });
+      }
       // P-ATTACH.1 (ADR-0598): stage one file a prompt bar received (copy, extract, scan fail-closed), drop one,
       // and read the policy. UI token only (never AGENT_ROUTES): the agent must not be able to stage text into
       // the user's next message.
@@ -8110,6 +8142,9 @@ process.env.LUCID_KB_RETRIEVE_URL = `http://127.0.0.1:${server.port}/api/kb/retr
 // P-FLEET.L1: the master agent's fleet_status tool (omp subprocess) GETs this to see local lane status -
 // metadata only (lane replies render in the fleet dashboard, never through this URL).
 process.env.LUCID_FLEET_STATUS_URL = `http://127.0.0.1:${server.port}/api/fleet/status?t=${AGENT_TOKEN}`;
+// P-COORD.1 (ADR-0785): the coord_* tools (master and lanes) POST { from, key, op, args } here; the per-child key
+// rides interjectChildEnv.
+process.env.LUCID_COORD_URL = `http://127.0.0.1:${server.port}${COORD_ROUTE}?t=${AGENT_TOKEN}`;
 startLiveHeartbeat(); // P-SESS-ARCHIVE.1 (ADR-0517): tell other engines which sessions must not be archived
 scheduleAutoArchive(); // P-SESS-ARCHIVE.1: only does anything while the rule is on
 scheduleAskLucidSweep(); // P-ASKLUCID.5 (ADR-0586): Ask Lucid's throwaway sessions do not pile up on disk
