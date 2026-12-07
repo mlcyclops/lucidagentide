@@ -6908,3 +6908,7 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped (2026-12-04):** `compact` layout/render option and CLI `--compact` (no 720px minimum frame, 32-unit margin); the frame takes in overhanging edge routes and label pills; lucid-sketch skill documents the flag and the single-column phone spec rule (ADR-0740).
 - **stubbed:** none.
 - **next:** lucid-agents.com learn.html ships its sketches with compact phone drawings (add-on ADR-A185).
+## P-PICK.1: Pick element in the Preview panel
+- **shipped (2026-12-07):** Pick button and Ctrl+Shift+C in the Preview header; hover highlight with a tag/class label, click picks without pressing the page, Esc stops; each pick (unique selector, capped outerHTML, computed-style subset, box, screenshot in the desktop app, page, optional note) lands on the main composer as a scanned attachment chip named by its selector and reaches the model fenced as untrusted; several picks per message (ADR-0786).
+- **stubbed:** none; the screenshot needs the desktop app's capture seam, so the browser build says it was not captured.
+- **next:** offer Pick on the Fleet lane prompt bars and Ask Lucid, and let the agent request a pick from the user.

@@ -7,6 +7,9 @@
 // renderer) and posts a compact, redacted snapshot back. It only READS (query text/attributes/roles/rects,
 // headings, buttons, captured console errors) — there is NO arbitrary eval and NO mutation. Inline JS is
 // allowed by the frame CSP (`script-src 'unsafe-inline'`), and `connect-src 'none'` still blocks all egress.
+// P-PICK.1 (ADR-0786): it also carries Pick element mode (preview_pick.ts), routed on `cmd.pick`; still read-only.
+
+import { PICK_FRAME_JS } from "./preview_pick.ts";
 
 // ── P-PREVIEW.13: the EARLY shim (runs before any page script) ──────────────────────────────────────
 //
@@ -304,13 +307,15 @@ export const PREVIEW_BRIDGE_JS = `(function(){
       return { ok:true, driven:driven, width:w, height:h, frames:frames };
     }catch(e){ return { error:String(e&&e.message||e) }; }
   }
+  // P-PICK.1 (ADR-0786): Pick element mode (selector, capped HTML, style subset, box). Read-only like the rest.
+  ${PICK_FRAME_JS}
   window.addEventListener('message', function(ev){
     var d=ev.data;
     if(!d || d.__lucid!=='inspect' || ev.source!==window.parent) return;
     var cmd=d.cmd||{};
-    // CAPTURE first, then the structured action allowlist, then the read. Written as one chain so the routing
-    // contract pinned by preview_bridge.test.ts stays a literal substring of this line.
-    var res = cmd.capture ? capture(cmd) : cmd.action ? act(cmd) : inspect(cmd); // STRUCTURED action (click/type/focus/scroll) vs read
+    // PICK mode, then CAPTURE, then the structured action allowlist, then the read. Written as one chain so the
+    // routing contract pinned by preview_bridge.test.ts stays a literal substring of this line.
+    var res = cmd.pick ? pick(cmd) : cmd.capture ? capture(cmd) : cmd.action ? act(cmd) : inspect(cmd); // STRUCTURED action (click/type/focus/scroll) vs read
     try{ window.parent.postMessage({ __lucid:'inspect-result', id:d.id, result:res }, '*'); }catch(_){}
   });
   // P-PREVIEW.7 (ADR-0179): proactive HEALTH report - a page whose script died (e.g. an Electron

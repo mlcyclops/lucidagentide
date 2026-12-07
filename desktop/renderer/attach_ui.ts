@@ -127,6 +127,9 @@ export type ChipState = "staging" | "ready" | "blocked" | "sending" | "sent";
  *  what its name and size say. */
 export interface ChipView {
   name: string;
+  /** P-PICK.1 (ADR-0786): what the chip says instead of the file name (a picked element's selector). Display only:
+   *  the staged file keeps LUCID's own name, which is what the prompt's trusted header line carries. */
+  display?: string;
   ext: string;
   kind: AttachKind;
   label: string;
@@ -146,6 +149,7 @@ const plural = (n: number, one: string, many: string): string => `${n.toLocaleSt
  *  for where it came from, its type, its size, the managed copy, and its text or why it was blocked. */
 export function chipTip(v: ChipView, retentionDays: number = ATTACH_LIMITS.retentionDays): string {
   const lines: string[] = [];
+  if (v.display) lines.push(`File: ${v.name}`);
   // A sent chip without a source (a lane turn keeps no paths) has nothing to say about where it came from.
   if (v.sourcePath || v.state !== "sent") lines.push(`Source: ${v.sourcePath || "Not available in the browser"}`);
   lines.push(`Type: ${v.ext ? `.${v.ext} (${v.label})` : v.label}`, `Size: ${formatBytes(v.bytes)}`);
@@ -156,7 +160,7 @@ export function chipTip(v: ChipView, retentionDays: number = ATTACH_LIMITS.reten
     if (v.pages) lines.push(`Pages: ${v.pages.toLocaleString("en-US")}`);
     lines.push(`Text: ${plural(v.chars, "character", "characters")}${v.truncated ? " (the prompt carries the first part; the agent can read the rest from the copy)" : ""}`);
   }
-  return tipValue(v.name, lines.join("\n"));
+  return tipValue(v.display || v.name, lines.join("\n"));
 }
 
 /** PURE: what a file is from its name alone, before the engine has seen it. */
@@ -212,8 +216,9 @@ export interface TrayDeps {
 
 export interface TrayModel {
   items(): readonly TrayItem[];
-  /** Add files: images go to the bar's image path, the rest are staged one by one. Resolves when done. */
-  add(files: readonly File[], opts?: { folder?: boolean }): Promise<void>;
+  /** Add files: images go to the bar's image path, the rest are staged one by one. Resolves when done.
+   *  `display` gives a file's chip a label other than its name (P-PICK.1). */
+  add(files: readonly File[], opts?: { folder?: boolean; display?: ReadonlyMap<File, string> }): Promise<void>;
   /** The user's x: forget the item, and drop the engine's copy when it was staged. */
   remove(key: string): void;
   /** Ids of the staged files that go with the next send. */
@@ -311,7 +316,8 @@ export function createTrayModel(deps: TrayDeps): TrayModel {
         if (!pol.enabled) { list.push(blocked(f, OFF_REASON)); continue; }
         if (f.size > pol.bytes) { list.push(blocked(f, `It is larger than the ${formatBytes(pol.bytes)} limit per file.`)); continue; }
         if (used() + images.length >= pol.files) { list.push(blocked(f, `Up to ${pol.files} files per message, images included.`)); continue; }
-        const item: TrayItem = { ...viewOfName(name, f.size, sourceOf(f)), key: `f${++seq}`, state: "staging" };
+        const display = opts.display?.get(f);
+        const item: TrayItem = { ...viewOfName(name, f.size, sourceOf(f)), ...(display ? { display } : {}), key: `f${++seq}`, state: "staging" };
         list.push(item);
         work.push([item, f]);
       }
@@ -415,13 +421,13 @@ export function attachChipEl(v: ChipView, opts: { onRemove?: () => void; retenti
   chip.setAttribute("data-tip", chipTip(v, opts.retentionDays));
   chip.setAttribute("data-tip-side", "top");
   chip.setAttribute("role", "group");
-  chip.setAttribute("aria-label", `${v.name}, ${STATE_WORD[v.state] ?? formatBytes(v.bytes)}`);
+  chip.setAttribute("aria-label", `${v.display || v.name}, ${STATE_WORD[v.state] ?? formatBytes(v.bytes)}`);
   const ico = document.createElement("span");
   ico.className = "att-ico";
   ico.innerHTML = fileIconSvg(v.kind, v.ext, 16);
   const name = document.createElement("span");
   name.className = "att-name";
-  name.textContent = v.name;
+  name.textContent = v.display || v.name;
   const meta = document.createElement("span");
   meta.className = "att-meta";
   meta.textContent = STATE_WORD[v.state] ?? formatBytes(v.bytes);
