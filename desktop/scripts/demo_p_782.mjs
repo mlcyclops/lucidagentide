@@ -5,12 +5,12 @@
 //
 // #782: real-browser regression for the Ask Lucid welcome suggestions. Docked bottom at 1440x900 they sat in an
 // auto-fill grid of 228px tracks: labels ellipsized while about 480px of the row stayed empty. For each dock mode
-// (right, bottom, floating) and each window size (1440x900, 940x600) this script proves that:
+// (right, bottom, floating) and each window size (1440x900, 960x640, 940x600) and theme (lucid-dark, lucid-light, contrast) this script proves that:
 //   1. no .al-sug label is cut (scrollWidth > clientWidth) while its row still has room for it;
 //   2. each .al-sug is the topmost element at its own center (document.elementFromPoint);
 //   3. auditBoxes (demo_p_spacing_1.mjs) finds no touching boxes in .al-sugs.
 // The caller owns the page, engine and browser; run it against an isolated QA engine, never a user's session.
-// Ask Lucid's dock mode is restored afterwards.
+// Ask Lucid's dock mode, the <html> data-theme (what applyTheme in app.ts paints) and the viewport are restored afterwards.
 //
 // Run: LUCID_DEMO_CDP_URL=ws://... LUCID_DEMO_URL=http://127.0.0.1:<port>/ node desktop/scripts/demo_p_782.mjs
 
@@ -24,13 +24,17 @@ export async function verifyAskSuggestions(page) {
   if (!(await panelOpen())) await page.$eval("#tbAskLucid", (b) => b.click()); // may sit under a first-run overlay
   await page.waitForFunction(() => { const d = document.querySelector(".ald"); return d && d.getBoundingClientRect().width > 0; }, { timeout: 5000 });
   const startMode = await page.evaluate(() => document.querySelector(".ald [aria-pressed=\"true\"].ald-tool")?.getAttribute("aria-label") ?? null);
+  const startTheme = await page.evaluate(() => document.documentElement.getAttribute("data-theme"));
+  const startViewport = page.viewport();
   try {
-    for (const [width, height] of [[1440, 900], [940, 600]]) {
-      await page.setViewport({ width, height });
+    for (const [width, height] of [[1440, 900], [960, 640], [940, 600]]) {
+     await page.setViewport({ width, height });
+     for (const theme of ["lucid-dark", "lucid-light", "contrast"]) {
+      await page.evaluate((t) => { document.documentElement.dataset.theme = t; }, theme);
       for (const mode of ["Dock right", "Dock bottom", "Float"]) {
         await page.click(`.ald .ald-tool[aria-label="${mode}"]`);
         await pause(450); // the dock animates into its new place
-        const where = `${mode} ${width}x${height}`;
+        const where = `${mode} ${width}x${height} ${theme}`;
         const r = await page.evaluate(() => {
           const row = document.querySelector(".al-sugs");
           if (!row) return null;
@@ -58,9 +62,12 @@ export async function verifyAskSuggestions(page) {
         for (const f of await page.evaluate(auditBoxes, ".al-sugs", MIN_GAP)) problems.push(`${where}: ${f}`);
         results.push({ where, suggestions: r.sugs, cut: r.cut.length, covered: r.covered.length });
       }
+     }
     }
   } finally {
     if (startMode) { await page.click(`.ald .ald-tool[aria-label="${startMode}"]`).catch(() => {}); await pause(300); }
+    await page.evaluate((t) => { if (t === null) document.documentElement.removeAttribute("data-theme"); else document.documentElement.dataset.theme = t; }, startTheme).catch(() => {});
+    await page.setViewport(startViewport).catch(() => {});
   }
   if (problems.length) throw new Error(`#782 failed:\n${problems.join("\n")}`);
   return results;
