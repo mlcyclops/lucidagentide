@@ -98,6 +98,16 @@ export function gitEnvNameFromRef(ref: string): string | null {
   return slug ? `LUCID_GIT_PAT_${slug.toUpperCase()}` : null;
 }
 
+/** P-ISSUE.1 (ADR-0784): a branch name a caller may hand in (an issue tracker's suggested branch). A closed
+ *  charset with git's refname rules on top: no `..`, no empty or dot-led component, no `.lock` component, no
+ *  trailing `/` or `.`, so it can never be read as an option, a range or a path outside refs/heads. */
+export function isSafeBranchName(b: unknown): b is string {
+  if (typeof b !== "string" || b.length < 1 || b.length > 120) return false;
+  if (!/^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(b)) return false;
+  if (b.includes("..") || b.includes("//") || b.endsWith("/") || b.endsWith(".")) return false;
+  return !b.split("/").some((part) => part.startsWith(".") || part.endsWith(".lock"));
+}
+
 export function providerLabel(p: GitProvider): string {
   return p === "github" ? "GitHub" : p === "gitlab" ? "GitLab" : p === "azure" ? "Azure DevOps" : p === "bitbucket" ? "Bitbucket" : "Git";
 }

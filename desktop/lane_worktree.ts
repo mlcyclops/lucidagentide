@@ -24,6 +24,7 @@ import { existsSync, rmdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, relative, sep } from "node:path";
 import { gitExe } from "../harness/runs/sandbox_exec.ts";
+import { isSafeBranchName } from "./git_url.ts";
 
 const GIT_TIMEOUT_MS = 60_000;
 const FORCED = ["-c", "safe.directory=*", "-c", "core.fsmonitor=false"];
@@ -35,6 +36,16 @@ export interface WorktreePlan {
   branch: string;
   /** The lane's cwd: the same subfolder of the worktree that the user picked inside the repo. */
   laneCwd: string;
+  /** P-ISSUE.1 (ADR-0784): a caller-named branch that already exists is checked out into the worktree (the work
+   *  on a ticket continues) instead of being refused. Never set for the engine's own `lucid/<name>-<id>` names. */
+  reuse?: boolean;
+}
+
+/** P-ISSUE.1 (ADR-0784): the plan for a caller-named branch. The folder is the branch slugged plus the
+ *  uniqueness tag, so two lanes on one ticket never share a folder; the branch is used as given. */
+export function branchWorktreePlan(root: string, cwd: string, branch: string, suffix: string): WorktreePlan {
+  const base = branch.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40) || "lane";
+  return { ...placed(root, cwd, `${base}-${suffix}`, branch), reuse: true };
 }
 
 /** Where the worktree goes and what it is called. Pure: `root` is the repo's top level, `cwd` the folder the
@@ -77,17 +88,22 @@ async function git(dir: string, args: string[]): Promise<{ ok: boolean; out: str
 }
 
 export type WorktreeResult =
-  | ({ ok: true; root: string } & WorktreePlan)
+  /** `createdBranch` (P-ISSUE.1): false when an existing branch was checked out, so undoing a refused spawn
+   *  removes the folder but never deletes that branch. */
+  | ({ ok: true; root: string; createdBranch: boolean } & WorktreePlan)
   /** P-PUSH.PAR1 (ADR-pending): `no-repo` = the folder is not a repo with a commit (no worktree is possible
    *  here at all), as opposed to git failing on a real repo. The composer's Push now steers instead. */
   | { ok: false; reason: string; code?: "no-repo" };
 
 /** Create the lane's worktree on a new branch from the checkout's HEAD. Every refusal names why, in words
- *  the spawn form shows verbatim. */
-export async function createLaneWorktree(cwd: string, name: string): Promise<WorktreeResult> {
+ *  the spawn form shows verbatim. `branch` (P-ISSUE.1, ADR-0784) names the branch instead of
+ *  `lucid/<name>-<id>`; when it already exists it is checked out rather than created. */
+export async function createLaneWorktree(cwd: string, name: string, branch?: string): Promise<WorktreeResult> {
+  if (branch !== undefined && !isSafeBranchName(branch)) return { ok: false, reason: `"${String(branch).slice(0, 120)}" is not a branch name LUCID can use: letters, digits, ".", "_", "-" and "/" only, with no ".." and no part that starts with a dot.` };
   const root = await repoRoot(cwd);
   if (!root) return { ok: false, code: "no-repo", reason: `"${cwd}" is not inside a git repository, so it cannot have its own worktree. Spawn it without the worktree option, or pick a folder inside a repo.` };
-  return addWorktree(root, worktreePlan(root, cwd, name, randomBytes(3).toString("hex")));
+  const suffix = randomBytes(3).toString("hex");
+  return addWorktree(root, branch !== undefined ? branchWorktreePlan(root, cwd, branch, suffix) : worktreePlan(root, cwd, name, suffix));
 }
 
 /** ADR-0502: the review worktree of a remote controller lane, on `remote/<lane id>`. Null when `workspace` is
@@ -108,9 +124,10 @@ async function repoRoot(cwd: string): Promise<string | null> {
 async function addWorktree(root: string, plan: WorktreePlan): Promise<WorktreeResult> {
   const head = await git(root, ["rev-parse", "--verify", "--quiet", "HEAD"]);
   if (!head.ok) return { ok: false, code: "no-repo", reason: `the repository at "${root}" has no commits yet, so there is nothing to start a worktree from. Commit once, then spawn again.` };
-  const add = await git(root, ["worktree", "add", "-b", plan.branch, plan.path, "HEAD"]);
+  const exists = plan.reuse === true && (await git(root, ["rev-parse", "--verify", "--quiet", `refs/heads/${plan.branch}`])).ok;
+  const add = await git(root, exists ? ["worktree", "add", plan.path, plan.branch] : ["worktree", "add", "-b", plan.branch, plan.path, "HEAD"]);
   if (!add.ok) return { ok: false, reason: `git could not create the worktree: ${add.err.split(/\r?\n/).pop() || "unknown error"}` };
-  return { ok: true, root, ...plan };
+  return { ok: true, root, ...plan, createdBranch: !exists };
 }
 
 /** ADR-0502: the identity of the snapshot commit a closing lane leaves. The engine made it, so it carries the
@@ -144,9 +161,10 @@ export async function closeLaneWorktree(wt: { root: string; path: string; branch
 
 /** Undo a worktree whose lane never started (the spawn was refused after git made it). Only ever called on
  *  a worktree created in the same request, which has no work in it yet; best-effort. */
-export async function removeLaneWorktree(wt: { root: string; path: string; branch: string }): Promise<void> {
+export async function removeLaneWorktree(wt: { root: string; path: string; branch: string; createdBranch?: boolean }): Promise<void> {
   await git(wt.root, ["worktree", "remove", "--force", wt.path]);
-  await git(wt.root, ["branch", "-D", wt.branch]);
+  // P-ISSUE.1: an existing branch that was only checked out holds earlier work; it is never deleted here.
+  if (wt.createdBranch !== false) await git(wt.root, ["branch", "-D", wt.branch]);
   // On Windows the refused lane's child can still hold the folder as its cwd while git runs, so git drops the
   // files and the registration but leaves the empty directory. Retry the delete past that handle, then drop
   // the `.lucid-worktrees` parent if this was its last worktree (rmdir refuses a non-empty one).

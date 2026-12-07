@@ -2538,6 +2538,37 @@ body.resizing .sidebar,body.resizing .inspector{transition:none}
 .rp-period{display:flex;align-items:center;gap:10px;margin-top:6px}
 .rp-period .rp-repo-sort{margin-left:0}
 .rp-past-h{display:flex;align-items:center;gap:7px;font-size:12px;color:var(--txt-2)}
+/* P-ISSUE.1 (ADR-0784): the Issues panel. A fixed-size modal whose list scrolls on its own; each row keeps its
+   title on one line (ellipsis, full title in the tooltip) and its chips and action unwrapped (rule 11). */
+.iss-modal{width:min(980px,94vw);height:min(720px,88vh);overflow:hidden;box-sizing:border-box}
+.iss-bar{display:flex;flex-wrap:wrap;align-items:center;gap:10px}
+.iss-tabs{display:inline-flex;flex:none;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.iss-tabs button{border:0;background:transparent;color:var(--txt-2);font:inherit;font-size:12.5px;font-weight:600;padding:5px 14px;cursor:pointer;white-space:nowrap}
+.iss-tabs button+button{border-left:1px solid var(--line)}
+.iss-tabs button[aria-selected="true"]{background:var(--accent-dim);color:var(--txt)}
+.iss-check{display:inline-flex;align-items:center;gap:6px;flex:none;font-size:12.5px;color:var(--txt-2);white-space:nowrap;cursor:pointer}
+.iss-check input{flex:none;margin:0}
+.iss-bar .iss-select{flex:none;width:auto;min-width:130px;max-width:240px;font-size:12.5px}
+.iss-bar .iss-refresh{margin-left:auto;flex:none}
+.iss-scope{display:flex;align-items:center;gap:10px;min-height:24px}
+.iss-scope-t{flex:1;min-width:0;font-size:12.5px;color:var(--txt-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.iss-scope .btn-mini{flex:none;white-space:nowrap}
+.iss-list{flex:1;min-height:0;overflow-y:auto;display:flex;flex-direction:column;gap:8px;padding-right:4px}
+.iss-row{flex:none;display:grid;grid-template-columns:auto auto minmax(0,1fr) auto auto;align-items:center;gap:10px;padding:8px 10px;border:1px solid var(--line);border-radius:10px;background:var(--bg-2)}
+.iss-key{font-family:var(--mono);font-size:12.5px;color:var(--txt-2);white-space:nowrap}
+.iss-title{min-width:0;font-size:13.5px;color:var(--txt);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.iss-meta{display:inline-flex;align-items:center;gap:8px;white-space:nowrap}
+.iss-chip{font-size:11px;font-weight:600;line-height:1.2;padding:3px 8px;border-radius:999px;border:1px solid var(--line);color:var(--txt-2);white-space:nowrap}
+.iss-chip.kind{color:var(--accent-2)}
+.iss-chip.done{color:var(--txt-4)}
+.iss-chip.lane{border-color:color-mix(in srgb,var(--green) 45%,var(--line));color:var(--green-txt)}
+.iss-act{white-space:nowrap}
+.iss-note{position:relative;flex:none;padding:12px 14px 12px 38px;border:1px solid var(--line);border-radius:10px;background:var(--bg-2);font-size:13px;line-height:1.55;color:var(--txt-2)}
+.iss-note>.ic{position:absolute;left:14px;top:15px;color:var(--accent-2)}
+.iss-note p{margin:0}
+.iss-key-form{display:flex;align-items:center;gap:8px;margin-top:10px}
+.iss-key-form .prov-key{flex:1;min-width:0}
+.iss-key-form .btn-mini{flex:none}
 .rp-past-h .gs-sum{margin-left:auto;font-size:11px;color:var(--txt-4)}
 .rp-list{display:flex;flex-direction:column;gap:4px;overflow:auto;flex:1;min-height:0}
 /* Loading skeleton for the saved-report list — shown while bridge.reports() reads (and after Generate),

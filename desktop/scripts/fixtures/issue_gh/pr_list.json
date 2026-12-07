@@ -1,0 +1,20 @@
+[
+  {
+    "number": 7,
+    "title": "Add retry with backoff to the sync worker",
+    "url": "https://github.com/acme/sample-platform/pull/7",
+    "state": "OPEN",
+    "assignees": [{ "login": "octo-me" }],
+    "updatedAt": "2026-12-06T08:00:00Z",
+    "headRefName": "feature/sync-retry"
+  },
+  {
+    "number": 5,
+    "title": "Bump dependencies",
+    "url": "https://github.com/acme/sample-platform/pull/5",
+    "state": "MERGED",
+    "assignees": [],
+    "updatedAt": "2026-11-01T00:00:00Z",
+    "headRefName": "chore/deps"
+  }
+]

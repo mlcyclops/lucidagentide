@@ -1,0 +1,40 @@
+[
+  {
+    "number": 42,
+    "title": "Fix the login redirect loop after a session expires",
+    "url": "https://github.com/acme/sample-platform/issues/42",
+    "state": "OPEN",
+    "assignees": [{ "login": "octo-me", "name": "Octo Me" }],
+    "updatedAt": "2026-12-05T10:00:00Z"
+  },
+  {
+    "number": 41,
+    "title": "Dark mode toggle forgets its setting on restart",
+    "url": "https://github.com/acme/sample-platform/issues/41",
+    "state": "OPEN",
+    "assignees": [],
+    "updatedAt": "2026-12-04T09:00:00Z"
+  },
+  {
+    "number": 30,
+    "title": "Crash on save when the disk is full",
+    "url": "https://github.com/acme/sample-platform/issues/30",
+    "state": "CLOSED",
+    "assignees": [{ "login": "octo-me" }],
+    "updatedAt": "2026-11-20T09:00:00Z"
+  },
+  {
+    "number": "not-a-number",
+    "title": "A malformed row the parser must drop",
+    "state": "OPEN",
+    "assignees": []
+  },
+  {
+    "number": 29,
+    "title": "Link that must not survive",
+    "url": "javascript:alert(1)",
+    "state": "OPEN",
+    "assignees": [],
+    "updatedAt": "2026-11-01T00:00:00Z"
+  }
+]

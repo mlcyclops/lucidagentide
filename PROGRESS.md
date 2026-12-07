@@ -6936,3 +6936,7 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped (2026-12-07):** a Review button on each lane card opens the lane's diff against its base (staged, unstaged, its own commits, untracked files) as hunks; gutter "+" and Shift-drag plus `c` add line notes (Enter saves, Shift+Enter newline, Esc cancels; edit, delete, jump); "Send N notes to lane" stages ONE scanned prompt with each file, range and fenced quote, clearing the notes only once the lane took it (ADR-0782).
 - **stubbed:** none; a repository whose local config the git broker would refuse (filter or diff drivers, includes) is not diffed and the dialog names the key.
 - **next:** keep unsent notes across app restarts; a split (side-by-side) diff view.
+## P-ISSUE.1: an Issues panel that starts a worktree lane on a GitHub or Linear ticket
+- **shipped (2026-12-07):** rail Issues panel: the workspace repo's GitHub issues and pull requests through `gh`, Linear issues through a personal API key kept in the engine vault; filters assigned to me, state, team, has lane; unconfigured states as plain messages; Start lane re-reads and scans the ticket, fences all of it as untrusted, spawns a worktree lane on Linear's branch or `lucid/<issue-key>-<slug>`, and remembers the lane (Has lane, Open lane) (ADR-0784).
+- **stubbed:** none.
+- **next:** Linear OAuth instead of a personal key; start a lane on a pull request's own head branch.
