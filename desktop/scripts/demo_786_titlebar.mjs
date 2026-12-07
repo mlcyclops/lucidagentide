@@ -84,6 +84,10 @@ export async function verifyTitlebar(page, { shots } = {}) {
         const offscreen = [...bar.querySelectorAll("button")].filter(vis).filter((b) => { const q = b.getBoundingClientRect(); return q.right > innerWidth + 0.5 || q.left < -0.5; }).map((b) => b.id || b.className);
         return {
           repoShown: vis(repo), name: part(".rc-name"), branch: part(".rc-branch"), slug: part(".rc-slug"), arrow: vis(repo.querySelector(".rc-push>.ic, .rc-slug ~ .ic, .ic:nth-of-type(2)")), chips,
+          tail: (() => { // blank pill tail: right gap after the last shown piece vs the left gap before the first
+            const kids = [...repo.children].filter(vis).map((k) => k.getBoundingClientRect());
+            return kids.length ? { left: Math.min(...kids.map((k) => k.left)) - r.left, right: r.right - Math.max(...kids.map((k) => k.right)) } : null;
+          })(),
           hitRepo: !!hit && repo.contains(hit), hitWhat: hit ? `${hit.tagName}.${hit.className}` : "nothing",
           barOverflow: bar.scrollWidth > bar.clientWidth + 0.5, offscreen,
           clip: { x: 0, y: bar.getBoundingClientRect().top, width: innerWidth, height: bar.getBoundingClientRect().height },
@@ -97,6 +101,7 @@ export async function verifyTitlebar(page, { shots } = {}) {
         if (w >= 1440) bad(m.name.cut || !m.branch.shown || !m.slug.shown || (names === "fixture" && (m.branch.w < 60 || m.slug.w < 60)) || (names === "short" && (m.branch.cut || m.slug.cut)), `A2 wide layout lost chip content (name cut ${m.name.cut}, branch ${m.branch.shown ? `${m.branch.w}px` : "hidden"}, remote ${m.slug.shown ? `${m.slug.w}px` : "hidden"})`);
         bad(m.branch.stub, `A5 branch is a stub: "${m.branch.text}" in ${m.branch.w}px`);
         bad(m.slug.stub, `A5 remote is a stub: "${m.slug.text}" in ${m.slug.w}px`);
+        bad(m.tail && m.tail.right > m.tail.left + 2, `A7 blank chip tail: right gap ${m.tail?.right.toFixed(1)}px vs left ${m.tail?.left.toFixed(1)}px`);
         bad(m.arrow !== m.slug.shown, `A5 arrow ${m.arrow ? "shown" : "hidden"} but remote ${m.slug.shown ? "shown" : "hidden"}`);
         bad(!m.hitRepo, `A4 elementFromPoint at #tbRepo center hits ${m.hitWhat}`);
       } else bad(true, "A1 repo chip hidden");

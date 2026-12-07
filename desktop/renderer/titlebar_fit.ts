@@ -34,7 +34,39 @@ const FOLDED = "tb-folded";
 const NO_ZOOM = "tb-fold-zoom";
 const CUT_NAME = "tb-fold-name";
 
-const clipped = (e: Element): boolean => e.scrollWidth > e.clientWidth + 1;
+const NO_PUSH = "rc-no-push";
+const NO_BRANCH = "rc-no-branch";
+
+/** #786: a repo chip piece (branch, or arrow + remote) that is cut to less than `minPx` hides whole, never a 1-3
+ *  char stub. `shown` is its laid-out width, `full` its natural width. PURE. */
+export function repoPieceTooSmall(shown: number, full: number, minPx: number): boolean {
+  return shown + 0.5 < Math.min(full, minPx);
+}
+
+let measure: CanvasRenderingContext2D | null = null; // made on first fit, so the pure exports load in bun test
+
+function piece(chip: HTMLElement, sel: string, cls: string, extraPx: number): boolean {
+  const e = chip.querySelector<HTMLElement>(sel);
+  if (!e || chip.classList.contains(cls)) return false;
+  const s = getComputedStyle(e);
+  const box = parseFloat(s.paddingLeft) + parseFloat(s.paddingRight) + parseFloat(s.borderLeftWidth) + parseFloat(s.borderRightWidth);
+  measure ??= document.createElement("canvas").getContext("2d")!;
+  measure.font = s.font;
+  const minPx = box + extraPx + measure.measureText("000000").width;
+  if (!repoPieceTooSmall(e.getBoundingClientRect().width, e.scrollWidth, minPx)) return false;
+  chip.classList.add(cls);
+  return true;
+}
+
+/** Hide the repo chip's remote first (arrow with it), then its branch, while either would show under about 6ch.
+ *  The chip is plain one-line flex, so it then hugs what is left: no blank tail. */
+function trimRepoChip(chip: HTMLElement | null): void {
+  if (!chip) return;
+  chip.classList.remove(NO_PUSH, NO_BRANCH);
+  if (chip.hidden) return;
+  piece(chip, ".rc-push", NO_PUSH, 16);
+  piece(chip, ".rc-branch", NO_BRANCH, 0);
+}
 
 /** The next fold level to try, or null after the last. A level that would change nothing (no applicable chip to
  *  fold, no zoom group) is skipped; cutting the model name is always the last resort. PURE. */
@@ -74,12 +106,14 @@ function squeezed(parts: TitlebarFitParts, next: FoldLevel): boolean {
 /** Fold as little as the current width allows. Synchronous measure-and-apply, so nothing paints between passes. */
 export function fitTitlebar(parts: TitlebarFitParts): FoldLevel {
   let level: FoldLevel = 0;
+  parts.shrinkFirst?.classList.remove(NO_PUSH, NO_BRANCH);
   apply(parts, level);
   const has = { foldable: applicableChips(parts).length, zoom: !!parts.zoom };
   for (let next = nextFoldLevel(level, has); next !== null && squeezed(parts, next); next = nextFoldLevel(level, has)) {
     level = next;
     apply(parts, level);
   }
+  trimRepoChip(parts.shrinkFirst);
   return level;
 }
 
