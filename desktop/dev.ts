@@ -1899,6 +1899,7 @@ const worktreeSetup = new WorktreeSetupRuns({
   env: laneChildEnv,
   scan: async (text) => { const d = await scanAndDecide(agentScanner(), text); return { block: d.block, reason: d.reason }; },
   note: (laneId, e) => fleet.noteActivity(laneId, { type: "tool", ...e }),
+  hold: (laneId, reason) => fleet.setHold(laneId, reason), // the lane's prompts are staged until its setup is over
 });
 // P-AOS.1 (ADR-0452): the AOS-1 orchestrator state. Its heartbeat is this engine's own pulse: an orbit that
 // sees it age past 1.5x / 3x the interval is looking at a frozen or dead engine.

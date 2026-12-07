@@ -233,6 +233,13 @@ export async function verifyWorktreeSetup(page, origin, token) {
   await pause(800);
   assert(!existsSync(join(a.worktree.path, MARKER)), "the unapproved command ran anyway");
   results.push("unapproved: blocked, no marker");
+  // The first prompt waits for the setup: staged, not run, and the lane says why.
+  const res = await fetch(`${origin}/api/fleet/prompt`, { method: "POST", headers: { "x-lucid-token": token, "content-type": "application/json" }, body: JSON.stringify({ laneId: a.lane.id, text: "run the tests" }) });
+  const events = (await res.text()).split(/\r?\n/).filter(Boolean).map((l) => JSON.parse(l));
+  assert(events.some((e) => e.type === "staged"), `the first prompt was not held: ${JSON.stringify(events)}`);
+  const heldLane = (await call("/api/fleet/status")).lanes.find((l) => l.id === a.lane.id);
+  assert(heldLane?.held && heldLane.queued.length === 1 && heldLane.turns === 0, `the lane does not hold its first prompt: ${JSON.stringify(heldLane)}`);
+  results.push("first prompt held (staged) while setup needs approval");
 
   // 3. approve in Settings > Repository with a real click
   await passGates(page);
@@ -260,7 +267,9 @@ export async function verifyWorktreeSetup(page, origin, token) {
   });
   assert(existsSync(join(a.worktree.path, MARKER)), "Retry reported ok but the marker is missing");
   assert(/wtsetup-ok/.test(readFileSync(join(a.worktree.path, MARKER), "utf8")), "the marker does not hold what the command wrote");
-  results.push("Retry: setup ran, marker written");
+  const releasedLane = (await call("/api/fleet/status")).lanes.find((l) => l.id === a.lane.id);
+  assert(releasedLane && !releasedLane.held, "a successful Retry did not release the held prompt");
+  results.push("Retry: setup ran, marker written, held prompt released");
 
   // 5. spawned after approval: runs by itself
   const b = await call("/api/fleet/spawn", { cwd: root, worktree: true, name: "wtsetup after" });

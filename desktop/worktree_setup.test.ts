@@ -10,7 +10,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  cleanCommands, commandsHash, parseRepoSetupFile, readRepoSetup, REPO_SETUP_FILE, runSetupCommands, setupPlan,
+  cleanCommands, commandsHash, parseRepoSetupFile, readRepoSetup, REPO_SETUP_FILE, runSetupCommands, setupHold, setupPlan,
   WorktreeSetupRuns, WorktreeSetupStore, type RepoSetupConfig, type SetupActivity,
 } from "./worktree_setup.ts";
 
@@ -173,11 +173,64 @@ describe("WorktreeSetupRuns (a lane's setup)", () => {
     expect(run?.failure).toMatchObject({ exitCode: 2 });
     expect(run?.log.some((l) => l.stream === "err" && l.text === "boom")).toBe(true);
     const summary = runs.summary("lane-2");
-    expect(summary).toEqual({ state: "failed", done: 0, total: 1, reason: "command 1 of 1 failed (exit code 2)" });
+    expect(summary).toEqual({ state: "failed", done: 0, total: 1, reason: "command 1 of 1 failed (exit code 2)", holding: true });
     expect(runs.decorate({ lanes: [{ id: "lane-2" }, { id: "lane-x" }] }).lanes).toEqual([{ id: "lane-2", setup: summary }, { id: "lane-x" }]);
     expect(runs.retry("lane-2").ok).toBe(true);
     await runs.settled("lane-2");
     expect(runs.get("lane-2")?.attempt).toBe(2);
+  });
+
+  test("hold rules: prompts wait while the setup runs, stay held on a block or a failure, and are released by success", async () => {
+    expect(setupHold({ state: "running", released: false })).toBe("the worktree setup is running");
+    expect(setupHold({ state: "failed", released: false })).toBe("the worktree setup failed");
+    expect(setupHold({ state: "blocked", released: false })).toBe("the worktree setup needs approval");
+    expect(setupHold({ state: "ok", released: false })).toBeNull();
+    expect(setupHold({ state: "failed", released: true })).toBeNull();
+
+    const root = repoWithFile([writeMarker("held.txt")]);
+    const wt = tempDir("wt-hold");
+    const store = new WorktreeSetupStore(join(tempDir("data"), "worktree-setup.json"));
+    const holds: (string | null)[] = [];
+    const runs = new WorktreeSetupRuns({ store, env: () => ({}), scan: allow, hold: (laneId, reason) => { expect(laneId).toBe("lane-h"); holds.push(reason); } });
+    runs.start({ laneId: "lane-h", root, path: wt, branch: "b" });
+    expect(holds).toEqual(["the worktree setup needs approval"]); // blocked: the first prompt waits
+    expect(runs.summary("lane-h")?.holding).toBe(true);
+
+    const file = readRepoSetup(root);
+    if (!file.present || !file.ok) throw new Error("fixture must parse");
+    store.approve(root, file.hash, 1);
+    runs.retry("lane-h");
+    expect(holds.at(-1)).toBe("the worktree setup is running"); // still held while the rerun runs
+    await runs.settled("lane-h");
+    expect(holds.at(-1)).toBeNull(); // the successful rerun releases it
+    expect(runs.summary("lane-h")?.holding).toBe(false);
+
+    // Released once, never held again: a later failing retry leaves the agent at work alone.
+    writeFileSync(join(root, REPO_SETUP_FILE), JSON.stringify({ commands: [bun("process.exit(1)")] }));
+    const again = readRepoSetup(root);
+    if (!again.present || !again.ok) throw new Error("fixture must parse");
+    store.approve(root, again.hash, 2);
+    runs.retry("lane-h");
+    await runs.settled("lane-h");
+    expect(runs.get("lane-h")?.state).toBe("failed");
+    expect(holds.slice(-2)).toEqual([null, null]);
+  });
+
+  test("a failed setup keeps the prompts held until Start anyway releases them; forgetting a lane releases it", async () => {
+    const root = tempDir("repo-start");
+    const store = new WorktreeSetupStore(join(tempDir("data"), "worktree-setup.json"));
+    store.save(root, [bun("process.exit(4)")], 600);
+    const holds: (string | null)[] = [];
+    const runs = new WorktreeSetupRuns({ store, env: () => ({}), scan: allow, hold: (_laneId, reason) => holds.push(reason) });
+    runs.start({ laneId: "lane-s", root, path: root, branch: "b" });
+    await runs.settled("lane-s");
+    expect(holds).toEqual(["the worktree setup is running", "the worktree setup failed"]);
+    expect(runs.startAnyway("lane-s")).toEqual({ ok: true });
+    expect(holds.at(-1)).toBeNull();
+    expect(runs.summary("lane-s")).toMatchObject({ state: "failed", holding: false });
+    expect(runs.startAnyway("lane-unknown").ok).toBe(false);
+    runs.forget("lane-s");
+    expect(holds.at(-1)).toBeNull();
   });
 
   test("nothing configured records nothing; output naming a vault value is redacted in the log", async () => {

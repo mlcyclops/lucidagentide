@@ -11470,6 +11470,8 @@ textarea.kgw-harp-in{resize:vertical;min-height:44px;font-family:var(--mono);fon
 .fleet-setup[data-setup-state="failed"],.fleet-setup[data-setup-state="blocked"]{color:var(--amber);border-color:color-mix(in srgb,var(--amber) 40%,var(--line));
   background:color-mix(in srgb,var(--amber) 9%,transparent)}
 .fleet-setup:hover{border-color:var(--line-strong);color:var(--txt)}
+.wts-chip-menu{min-width:210px}
+.wts-chip-menu .nm{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 
 /* P-WORLDS.KG20 (ADR-0735): the Knowledge World's picture tour (kgw_tour.ts). The Tour button's New dot; the slideshow
    over the whole stage: a header (title, All | What's new, the count, Close), the picture between Previous and Next

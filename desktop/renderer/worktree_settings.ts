@@ -24,7 +24,7 @@ import { el } from "./dom.ts";
 import { esc } from "./format.ts";
 import { icon } from "./icons.ts";
 import { tipValue } from "./tip_text.ts";
-import { setTip, showToast } from "./ui.ts";
+import { popover, setTip, showToast } from "./ui.ts";
 import type { RepoView, WorktreeRowView } from "../worktree_routes.ts";
 
 export const WTS_SEC = "repository";
@@ -66,9 +66,10 @@ async function call<T>(path: string, body?: unknown): Promise<Reply<T>> {
 /** PURE: what the Fleet card's setup chip says, and its tooltip; null hides it. */
 export function setupChipView(s: LaneSetupSummary | undefined): { text: string; title: string; desc: string } | null {
   if (!s || s.state === "ok") return null;
-  if (s.state === "running") return { text: `setup ${s.done}/${s.total}`, title: "Worktree setup is running", desc: `${s.done} of ${s.total} setup commands finished in this agent's worktree. Click to see the log in Settings, Repository.` };
-  if (s.state === "blocked") return { text: "setup needs approval", title: "Worktree setup did not run", desc: "The repository's setup commands need your approval (or a fix). Click to review them in Settings, Repository, then Retry." };
-  return { text: "setup failed", title: "Worktree setup failed", desc: `${s.reason ?? "A setup command failed"}. The agent keeps running. Click to run the setup again; Settings, Repository shows the log.` };
+  const wait = s.holding ? " Your prompts to this agent are staged and run when it finishes, or when you choose Start anyway." : "";
+  if (s.state === "running") return { text: `setup ${s.done}/${s.total}`, title: "Worktree setup is running", desc: `${s.done} of ${s.total} setup commands finished in this agent's worktree.${wait} Click for Start anyway and the log.` };
+  if (s.state === "blocked") return { text: "setup needs approval", title: "Worktree setup did not run", desc: `The repository's setup commands need your approval (or a fix) in Settings, Repository, then Retry.${s.holding ? " Your prompts to this agent are staged until then, or until you choose Start anyway." : ""} Click for the options.` };
+  return { text: "setup failed", title: "Worktree setup failed", desc: `${s.reason ?? "A setup command failed"}.${s.holding ? " Your prompts to this agent are staged until a Retry succeeds, or until you choose Start anyway." : ""} Click for the options.` };
 }
 
 export function paintSetupChip(chip: HTMLElement, s: LaneSetupSummary | undefined): void {
@@ -82,10 +83,41 @@ export function paintSetupChip(chip: HTMLElement, s: LaneSetupSummary | undefine
 
 let openSettingsTo: (target: string) => void = () => {};
 
-/** The chip's click: Retry a failed setup; anything else opens this card. */
-export function onSetupChipClick(laneId: string, s: LaneSetupSummary | undefined): void {
-  if (s?.state === "failed") void retrySetup(laneId);
-  else openSettingsTo(WTS_SEC);
+/** PURE: the chip menu's actions for a setup state. */
+export function setupChipActions(s: LaneSetupSummary | undefined): ("retry" | "start" | "settings")[] {
+  if (!s) return ["settings"];
+  return [...(s.state === "failed" || s.state === "blocked" ? ["retry" as const] : []), ...(s.holding ? ["start" as const] : []), "settings"];
+}
+
+const CHIP_ACTION_LABEL = { retry: "Retry setup", start: "Start anyway", settings: "Open Settings, Repository" } as const;
+
+/** The chip's click: a small menu with Retry (a failed or blocked setup), Start anyway (while prompts wait) and the
+ *  Settings card with the log. */
+export function onSetupChipClick(laneId: string, s: LaneSetupSummary | undefined, anchor: HTMLElement): void {
+  const items = setupChipActions(s).map((a) => `<div class="cfg-opt" role="menuitem" tabindex="0" data-wts-chip="${a}"><span class="nm">${CHIP_ACTION_LABEL[a]}</span></div>`).join("");
+  const p = popover(anchor, `<div class="wts-chip-menu" role="menu" aria-label="Worktree setup">${items}</div>`);
+  p.reposition();
+  const pick = (a: string | undefined): void => {
+    if (!a) return;
+    p.close();
+    if (a === "retry") void retrySetup(laneId);
+    else if (a === "start") void startAnyway(laneId);
+    else openSettingsTo(WTS_SEC);
+  };
+  const actionOf = (ev: Event): string | undefined => (ev.target instanceof Element ? ev.target.closest<HTMLElement>("[data-wts-chip]")?.dataset.wtsChip : undefined);
+  p.node.addEventListener("click", (ev) => pick(actionOf(ev)));
+  p.node.addEventListener("keydown", (ev) => {
+    if (ev.key !== "Enter" && ev.key !== " ") return;
+    ev.preventDefault();
+    pick(actionOf(ev));
+  });
+}
+
+async function startAnyway(laneId: string): Promise<void> {
+  const r = await call<{ summary: LaneSetupSummary | null }>("/api/worktrees/setup/start-anyway", { laneId });
+  if (!r.ok) showToast({ tone: "danger", title: "Prompts still wait", desc: r.error, timeout: 7000 });
+  else showToast({ tone: "warn", title: "Started without a finished setup", desc: "Prompts staged for this agent run now. Its worktree may be missing what the setup installs.", timeout: 6000 });
+  await hydrateWorktreeSettings(true);
 }
 
 async function retrySetup(laneId: string): Promise<void> {
@@ -162,9 +194,11 @@ function setupLine(w: WorktreeRowView): string {
   const tone = s.state === "ok" ? "ok" : s.state === "running" ? "off" : "warn";
   const laneId = w.lane?.id ?? "";
   const retry = (s.state === "failed" || s.state === "blocked") && laneId ? `<button class="btn-mini" type="button" data-wts-retry="${esc(laneId)}">${icon("refresh", 12)} Retry</button>` : "";
+  const start = s.holding && laneId ? `<button class="btn-mini" type="button" data-wts-start="${esc(laneId)}" data-tip="Start anyway|The agent's staged prompts run now, without waiting for the setup. Its worktree may be missing what the setup installs.">${icon("play", 12)} Start anyway</button>` : "";
   const logBtn = laneId ? `<button class="btn-mini" type="button" data-wts-log="${esc(laneId)}">${icon("logs", 12)} ${logs.has(w.path) ? "Hide log" : "Log"}</button>` : "";
-  return `<div class="brh-line t-${tone}"><span class="brh-dot"></span><span>${esc(text)}</span></div>
-    ${retry || logBtn ? `<div class="prov-row wts-acts">${retry}${logBtn}</div>` : ""}
+  const waiting = s.holding ? " Its prompts are staged until the setup finishes." : "";
+  return `<div class="brh-line t-${tone}"><span class="brh-dot"></span><span>${esc(text + (text.endsWith(".") ? "" : ".") + waiting)}</span></div>
+    ${retry || start || logBtn ? `<div class="prov-row wts-acts">${retry}${start}${logBtn}</div>` : ""}
     ${logs.has(w.path) ? `<pre class="wts-log">${esc(logs.get(w.path) ?? "")}</pre>` : ""}`;
 }
 
@@ -420,6 +454,7 @@ function mount(): void {
     if (btn.hasAttribute("data-wts-revoke")) { void revoke(btn); return; }
     if (btn.hasAttribute("data-wts-prune")) { void prune(btn); return; }
     if (btn.dataset.wtsRetry) { void retrySetup(btn.dataset.wtsRetry); return; }
+    if (btn.dataset.wtsStart) { void startAnyway(btn.dataset.wtsStart); return; }
     const row = rowOf(btn);
     if (!row) return;
     if (btn.dataset.wtsLog) { void toggleLog(btn, btn.dataset.wtsLog, row.w.path); return; }

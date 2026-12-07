@@ -11,6 +11,7 @@
 //   POST /api/worktrees/setup/approve { root, hash }   the hash of the list the user was SHOWN
 //   POST /api/worktrees/setup/revoke  { root }
 //   POST /api/worktrees/setup/retry   { laneId }
+//   POST /api/worktrees/setup/start-anyway { laneId }   the lane's staged prompts stop waiting for its setup
 //   POST /api/worktrees/remove        { root, path, force? }   ends any agent running in it first
 //   POST /api/worktrees/prune         { root }
 //
@@ -29,7 +30,7 @@ import {
 
 export const WORKTREE_ROUTES: readonly string[] = [
   "/api/worktrees", "/api/worktrees/setup/log", "/api/worktrees/setup/save", "/api/worktrees/setup/approve",
-  "/api/worktrees/setup/revoke", "/api/worktrees/setup/retry", "/api/worktrees/remove", "/api/worktrees/prune",
+  "/api/worktrees/setup/revoke", "/api/worktrees/setup/retry", "/api/worktrees/setup/start-anyway", "/api/worktrees/remove", "/api/worktrees/prune",
 ];
 /** At most this many repositories are listed (the current workspace first). */
 const MAX_REPOS = 12;
@@ -167,6 +168,11 @@ export async function handleWorktreeRoutes(req: Request, p: string, ctx: Worktre
   if (p === "/api/worktrees/setup/retry") {
     const r = ctx.runs.retry(String(b.laneId ?? ""));
     return r.ok ? reply({ ok: true, data: { ok: true, summary: r.run ? ctx.runs.summary(r.run.laneId) ?? null : null } }) : refuse(r.reason);
+  }
+  if (p === "/api/worktrees/setup/start-anyway") {
+    const laneId = String(b.laneId ?? "");
+    const r = ctx.runs.startAnyway(laneId);
+    return r.ok ? reply({ ok: true, data: { ok: true, summary: ctx.runs.summary(laneId) ?? null } }) : refuse(r.reason);
   }
 
   const root = await confirmedRoot(b.root);

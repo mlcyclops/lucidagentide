@@ -2272,7 +2272,7 @@ export async function pushToNewLane(src: PushSource, text: string, images: LaneI
 function maybeDrain(run: LaneRun): void {
   // P-PUSH.PAR1: the queue holds while a push from this lane is in flight; the push's settle (refresh)
   // resumes it.
-  if (!deps || !laneDrainReady({ streaming: run.streaming, queued: run.view.queued.length, status: run.view.status, pushing: pushingLanes.has(run.view.id) })) return;
+  if (!deps || !laneDrainReady({ streaming: run.streaming, queued: run.view.queued.length, status: run.view.status, pushing: pushingLanes.has(run.view.id), held: !!run.view.held })) return;
   const id = run.view.id;
   const next = run.view.queued[0]!;
   beginOwnTurn(run); // P-FLEET.DOCK1: the drained turn streams here, never also on a follow
@@ -2934,7 +2934,8 @@ function onClick(ev: Event): void {
   if (t.closest("[data-fleet-auto]")) { toggleAuto(run); return; }
   if (t.closest("[data-fleet-allow]")) { answer(run, true); return; }
   if (t.closest("[data-fleet-deny]")) { answer(run, false); return; }
-  if (t.closest("[data-fleet-setup]")) { onSetupChipClick(run.view.id, run.view.setup); return; } // P-WTSETUP.1 (ADR-0787)
+  const setupChip = t.closest<HTMLElement>("[data-fleet-setup]");
+  if (setupChip) { onSetupChipClick(run.view.id, run.view.setup, setupChip); return; } // P-WTSETUP.1 (ADR-0787): Retry, Start anyway, Settings
   if (t.closest("[data-fleet-retry]")) { runRetry(run); return; }
   if (t.closest("[data-fleet-respawn]")) { runRespawn(run); return; }
   // P-LIVENESS.1 (ADR-0418): the user's Stop command on a call marked likely stuck.

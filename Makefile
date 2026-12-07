@@ -1737,7 +1737,7 @@ demo-P-SPACING.1: ## P-SPACING.1 (ADR-0633): Settings spacing audit in a running
 
 .PHONY: demo-P-WTSETUP.1
 demo-P-WTSETUP.1: ## P-WTSETUP.1 (ADR-0787): worktree setup commands (Settings > Repository; a repository's .lucid/worktree-setup.json runs only once its exact list is approved, by hash) run in each new agent worktree, scanned, timed, on the lane's activity, failure kept with Retry; the Worktrees list (branch, ahead/behind, changed files, agent, setup) with Remove, Force remove and Prune. Real-UI proof: LUCID_DEMO_BOOT=1 make demo-P-WTSETUP.1 boots its own QA engine (7837) and browser (CDP 9347); or attach with LUCID_DEMO_BROWSER_URL=http://127.0.0.1:<cdp> LUCID_DEMO_URL=http://127.0.0.1:<port>/
-	$(BUN) test $(TEST_IGNORES) desktop/worktree_setup.test.ts desktop/worktree_routes.test.ts desktop/lane_worktree_manage.test.ts desktop/lane_worktree.test.ts desktop/renderer/settings_nav.test.ts tools/ux_pr_gate.test.ts harness/adr_numbering.test.ts
+	$(BUN) test $(TEST_IGNORES) desktop/worktree_setup.test.ts desktop/worktree_routes.test.ts desktop/lane_worktree_manage.test.ts desktop/lane_worktree.test.ts desktop/fleet_lanes_hold.test.ts desktop/renderer/queue_model.test.ts desktop/renderer/settings_nav.test.ts tools/ux_pr_gate.test.ts harness/adr_numbering.test.ts
 	node --check desktop/scripts/demo_p_wtsetup_1.mjs
 	@if [ "$$LUCID_DEMO_BOOT" = "1" ] || { { [ -n "$$LUCID_DEMO_CDP_URL" ] || [ -n "$$LUCID_DEMO_BROWSER_URL" ]; } && [ -n "$$LUCID_DEMO_URL" ]; }; then node desktop/scripts/demo_p_wtsetup_1.mjs; else echo "demo-P-WTSETUP.1: set LUCID_DEMO_BOOT=1 (or LUCID_DEMO_BROWSER_URL and LUCID_DEMO_URL) to run the real-UI proof"; fi
 

@@ -2231,7 +2231,7 @@ function maybeDrainPanel(): void {
   const id = panel.id;
   const lane = lastLanes.find((l) => l.id === id);
   const lg = laneLogs.get(id);
-  if (!lane || !lg || sending.has(id) || !laneDrainReady({ streaming: lg.streaming, queued: lg.queued.length, status: lane.status, pushing: false })) return;
+  if (!lane || !lg || sending.has(id) || !laneDrainReady({ streaming: lg.streaming, queued: lg.queued.length, status: lane.status, pushing: false, held: !!lane.held })) return; // held: P-WTSETUP.1
   const next = lg.queued[0]!;
   const extras = [next.images ? `${next.images} image${next.images === 1 ? "" : "s"}` : "", next.files ? `${next.files} file${next.files === 1 ? "" : "s"}` : ""].filter(Boolean);
   lg.queued = lg.queued.slice(1);

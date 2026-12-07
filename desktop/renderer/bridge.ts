@@ -359,6 +359,8 @@ export interface LaneView {
   repo?: RepoContext;
   /** P-WTSETUP.1 (ADR-0787): the lane's worktree setup run; absent when nothing ran for it. */
   setup?: LaneSetupSummary;
+  /** P-WTSETUP.1: why the lane's staged prompts wait (its worktree setup); never drained while present. */
+  held?: string;
 }
 import type { LaneSetupSummary } from "../worktree_setup.ts";
 export type { LaneSetupSummary };

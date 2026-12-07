@@ -400,6 +400,9 @@ export interface SetupRun {
   startedAt: number;
   endedAt: number | null;
   log: SetupLogLine[];
+  /** The lane's prompts no longer wait for this setup: it once finished, or the user chose Start anyway. Never
+   *  held again after that, retries included (an agent at work is not stopped mid-task). */
+  released: boolean;
 }
 
 /** What a lane card and the fleet status show. No command text and no output: /api/fleet/status is an agent route
@@ -409,6 +412,16 @@ export interface LaneSetupSummary {
   done: number;
   total: number;
   reason?: string;
+  /** The lane's prompts wait for this setup (staged, not run). */
+  holding: boolean;
+}
+
+/** PURE: why the lane's prompts wait for its setup, or null when they may run. They wait from the start of the setup
+ *  until it finishes ok; a failure or a missing approval keeps them waiting (Retry or Start anyway release them); once
+ *  released, never again. */
+export function setupHold(run: Pick<SetupRun, "state" | "released">): string | null {
+  if (run.released || run.state === "ok") return null;
+  return run.state === "running" ? "the worktree setup is running" : run.state === "failed" ? "the worktree setup failed" : "the worktree setup needs approval";
 }
 
 /** The lane's tool-step shape the setup reports into (fleet_lanes LaneEvent "tool"). */
@@ -422,6 +435,8 @@ export interface WorktreeSetupDeps {
   scan: (text: string) => Promise<{ block: boolean; reason: string }>;
   /** Report a setup step into the lane's activity (dev.ts: fleet.noteActivity). */
   note?: (laneId: string, e: SetupActivity) => void;
+  /** Hold the lane's prompts (`reason`) or release them (null) (dev.ts: fleet.setHold). */
+  hold?: (laneId: string, reason: string | null) => void;
   now?: () => number;
 }
 
@@ -449,7 +464,17 @@ export class WorktreeSetupRuns {
     const prev = this.#runs.get(laneId);
     if (!prev) return { ok: false, reason: "this agent has no worktree setup to retry" };
     if (prev.state === "running") return { ok: false, reason: "the setup is still running" };
-    return { ok: true, run: this.#begin(prev, prev.attempt + 1) };
+    return { ok: true, run: this.#begin(prev, prev.attempt + 1, prev.released) };
+  }
+
+  /** Start anyway: the lane's prompts stop waiting for its setup now, whatever the setup's state. A running setup
+   *  keeps running; a failed or blocked one stays on the card with Retry. */
+  startAnyway(laneId: string): { ok: true } | { ok: false; reason: string } {
+    const run = this.#runs.get(laneId);
+    if (!run) return { ok: false, reason: "this agent has no worktree setup" };
+    run.released = true;
+    this.#syncHold(run);
+    return { ok: true };
   }
 
   /** Stop a running setup (its process tree is killed). Resolves when the run has settled. */
@@ -462,6 +487,12 @@ export class WorktreeSetupRuns {
     this.#abort.get(laneId)?.abort();
     this.#runs.delete(laneId);
     this.#settled.delete(laneId);
+    this.#deps.hold?.(laneId, null);
+  }
+
+  /** Tell the lane whether its prompts wait, from the run's state. */
+  #syncHold(run: SetupRun): void {
+    this.#deps.hold?.(run.laneId, setupHold(run));
   }
 
   get(laneId: string): SetupRun | undefined { return this.#runs.get(laneId); }
@@ -479,7 +510,7 @@ export class WorktreeSetupRuns {
     const reason = r.state === "blocked" ? "needs approval or a fix in Settings, Repository"
       : r.state === "failed" && r.failure ? `command ${r.failure.index + 1} of ${total} failed${r.failure.timedOut ? " (timed out)" : r.failure.gated ? " (blocked by the security gate)" : r.failure.exitCode !== null ? ` (exit code ${r.failure.exitCode})` : ""}`
       : undefined;
-    return { state: r.state, done: r.done, total, ...(reason ? { reason } : {}) };
+    return { state: r.state, done: r.done, total, ...(reason ? { reason } : {}), holding: setupHold(r) !== null };
   }
 
   /** The fleet status with each lane's setup summary added (lanes with no run are unchanged). */
@@ -495,20 +526,21 @@ export class WorktreeSetupRuns {
     }
   }
 
-  #begin(wt: LaneWorktreeRef, attempt: number): SetupRun | null {
+  #begin(wt: LaneWorktreeRef, attempt: number, released = false): SetupRun | null {
     const plan = setupPlan(this.#deps.store.get(wt.root), (this.#deps.readRepo ?? readRepoSetup)(wt.root));
     if (!plan.blocked && plan.commands.length === 0) {
-      if (attempt > 1) this.#runs.delete(wt.laneId); // nothing configured any more: the old failure is moot
+      if (attempt > 1) { this.#runs.delete(wt.laneId); this.#deps.hold?.(wt.laneId, null); } // nothing configured any more: the old failure is moot
       return null;
     }
     const at = this.#now();
     const run: SetupRun = {
       laneId: wt.laneId, root: wt.root, path: wt.path, branch: wt.branch,
       state: plan.blocked ? "blocked" : "running", attempt, commands: plan.commands, done: 0, current: null,
-      failure: null, blocked: plan.blocked, startedAt: at, endedAt: plan.blocked ? at : null, log: [],
+      failure: null, blocked: plan.blocked, startedAt: at, endedAt: plan.blocked ? at : null, log: [], released,
     };
     this.#runs.set(wt.laneId, run);
     this.#trim();
+    this.#syncHold(run);
     if (plan.blocked) {
       this.#log(run, "info", `Setup did not run: ${plan.blocked}`);
       this.#deps.note?.(wt.laneId, { id: `wtsetup-${attempt}-blocked`, name: "worktree setup", detail: "needs approval or a fix in Settings, Repository", status: "failed" });
@@ -560,11 +592,14 @@ export class WorktreeSetupRuns {
     if (outcome.ok) {
       run.state = "ok";
       run.done = outcome.ran;
+      run.released = true;
       this.#log(run, "info", "Setup finished.");
+      this.#syncHold(run);
       return;
     }
     run.state = "failed";
     run.failure = outcome.failure;
-    this.#log(run, "info", `Setup stopped at command ${outcome.failure.index + 1}: ${outcome.failure.reason}. The agent keeps running; Retry runs the setup again.`);
+    this.#log(run, "info", `Setup stopped at command ${outcome.failure.index + 1}: ${outcome.failure.reason}. The agent keeps running; its prompts wait until Retry succeeds or you choose Start anyway.`);
+    this.#syncHold(run);
   }
 }
