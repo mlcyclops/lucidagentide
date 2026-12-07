@@ -66,14 +66,14 @@ export function initTimelineDock(d: TimelineDeps): void {
 
 export function toggleTimelineDock(): void {
   if (!dock) { openTimelineDock(); return; }
-  if (dockState?.minimized) { dockState.minimized = false; persist(); dock.hidden = false; return; }
+  if (dockState?.minimized) { dockState.minimized = false; persist(); dock.hidden = false; raiseDock(dock); return; }
   closeTimelineDock();
 }
 
 export function openTimelineDock(): void {
   if (!deps) return;
   storage().set(TL_DOCK_OPEN_KEY, "1");
-  if (dock) { dockState!.minimized = false; persist(); dock.hidden = false; return; }
+  if (dock) { dockState!.minimized = false; persist(); dock.hidden = false; raiseDock(dock); return; }
   dockState = loadDockState(storage(), window.innerWidth, window.innerHeight, TL_DOCK_KEY, tlFallback(window.innerWidth, window.innerHeight));
   dockState.minimized = false;
   dock = el(`<div id="timelineDock" class="share-dock tl-dock side-${dockState.side}" role="dialog" aria-label="Timeline - every session, reviewable">
@@ -83,7 +83,7 @@ export function openTimelineDock(): void {
       <span class="tl-count" id="tlCount" data-tip="Sessions on this machine|Master chats, fleet lane sessions, and import throwaways - every workspace, newest first."></span>
       <button class="tl-junk" id="tlJunk" data-tl-junk hidden></button>
       <button class="btn-mini" data-tl-refresh data-tip="Re-scan the session history">${icon("refresh", 12)} Refresh</button>
-      <button class="share-dock-btn" data-tl-close aria-label="Close the timeline" data-tip="Close">${icon("close", 15)}</button>
+      <button class="share-dock-btn" data-tl-close aria-label="Close the timeline" data-tip="Close (Esc)">${icon("close", 16)}</button>
     </div>
     <div class="share-dock-body tl-body">
       <div class="tl-tools">
@@ -104,6 +104,9 @@ export function openTimelineDock(): void {
   wireResize();
   dock.addEventListener("click", onClick);
   dock.addEventListener("keydown", onKeydown);
+  dock.addEventListener("pointerdown", () => { if (dock) raiseDock(dock); });
+  raiseDock(dock);
+  document.addEventListener("keydown", onDocKey);
   const search = $("#tlSearch", dock) as HTMLInputElement | null;
   search?.addEventListener("input", () => {
     filterText = search.value.trim().toLowerCase();
@@ -117,6 +120,7 @@ export function openTimelineDock(): void {
 export function closeTimelineDock(): void {
   storage().set(TL_DOCK_OPEN_KEY, "0");
   window.removeEventListener("resize", onWinResize);
+  document.removeEventListener("keydown", onDocKey);
   dock?.remove();
   dock = null;
   dockState = null;
@@ -392,7 +396,7 @@ function onKeydown(ev: KeyboardEvent): void {
   if (!dock) return;
   const t = ev.target as HTMLElement;
   if (t.id === "tlSearch") {
-    if (ev.key === "Escape") { (t as HTMLInputElement).blur(); }
+    if (ev.key === "Escape") { ev.preventDefault(); (t as HTMLInputElement).blur(); } // first Esc blurs, the next one closes
     return;
   }
   const row = t.closest("[data-tl-id]") as HTMLElement | null;
@@ -408,4 +412,37 @@ function onKeydown(ev: KeyboardEvent): void {
   const i = all.indexOf(row);
   const next = all[i + (ev.key === "ArrowDown" ? 1 : -1)];
   next?.focus();
+}
+
+// ---------------------------------------------------------------- #806: shared dock stacking + Escape
+
+/** The slice of a dock element the stacking rules read (an HTMLElement fits). */
+export interface DockLike { hidden: boolean | string; style: { zIndex: string }; contains(n: unknown): boolean }
+let dockZ = 55; // .share-dock's base z-index; every raise takes the next one
+/** Put a dock above every other dock: the one opened or clicked last is on top. */
+export function raiseDock(d: HTMLElement): void {
+  if (d.style.zIndex !== String(dockZ)) d.style.zIndex = String(++dockZ);
+}
+/** The visible dock on top: highest z-index, later in the DOM on a tie (how CSS stacks them). */
+export function topDock<T extends DockLike>(docks: Iterable<T>): T | null {
+  let top: T | null = null, topZ = -Infinity;
+  for (const d of docks) {
+    if (d.hidden) continue;
+    const z = Number(d.style.zIndex) || 55;
+    if (z >= topZ) { top = d; topZ = z; }
+  }
+  return top;
+}
+/** Escape acts on a dock when nothing consumed it and focus is inside the dock, or focus is on the page body
+ *  and this dock is on top. One Escape therefore reaches one dock only. */
+export function dockEscapes(d: DockLike, e: { key: string; defaultPrevented: boolean }, active: unknown, body: unknown, docks: Iterable<DockLike>): boolean {
+  if (e.key !== "Escape" || e.defaultPrevented || d.hidden) return false;
+  return d.contains(active) || ((active === body || active == null) && topDock(docks) === d);
+}
+/** dockEscapes against the live page. */
+export function liveDockEscapes(d: HTMLElement, e: KeyboardEvent): boolean {
+  return dockEscapes(d, e, document.activeElement, document.body, document.querySelectorAll<HTMLElement>(".share-dock"));
+}
+function onDocKey(e: KeyboardEvent): void {
+  if (dock && liveDockEscapes(dock, e)) { e.preventDefault(); closeTimelineDock(); }
 }

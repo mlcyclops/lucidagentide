@@ -37,6 +37,7 @@ import { openCtxMenu, type CtxMenuEntry } from "./ctxmenu.ts";
 import { laneDrainReady, mainCheckoutCwd, parallelPushNotice, parallelPushPrompt, parallelPushRefusal, pollLaneView, pushLaneName, stageKeyFor, stageSignature, type PushSource } from "./queue_model.ts";
 // P-FLEET.DOCK1: the Fleet button's grid state, and the card's transcript backfill + follow rules (pure, tested).
 import { laneBusy, pickFollows, shouldFollow, type GridState } from "./fleet_dock_model.ts";
+import { liveDockEscapes, raiseDock } from "./timeline_dock.ts"; // #806: shared dock stacking + Escape
 // P-VIZ.LANE1 (ADR-0683): the ONE lane renderer (transcript, stream fold, seed, staged strip and its controls, pasted
 // images), shared with the Agent Worlds node panel; and its pure rules (send or stage, the staged chip).
 import {
@@ -136,7 +137,7 @@ export interface FleetGridDeps extends FleetFns {
 const FLEET_DOCK_KEY = "lucid.fleetDock.v1";
 const FLEET_LAYOUT_KEY = "lucid.fleetLayout.v1";
 const POLL_MS = 2500;
-const UP_ARROW = `<svg class="sd-up" viewBox="0 0 24 24" width="13" height="13" aria-hidden="true"><path d="M12 8l-6 7h12z" fill="currentColor"/></svg>`;
+const upArrow = (px: number): string => `<svg class="sd-up" viewBox="0 0 24 24" width="${px}" height="${px}" aria-hidden="true"><path d="M12 8l-6 7h12z" fill="currentColor"/></svg>`;
 
 /** Per-lane render state: the LATEST server view + the locally accumulated stream transcript (lane_view.LaneLog,
  *  the shape the one lane renderer draws). Kept in the module (not the DOM) so a close/reopen of the panel repaints
@@ -334,7 +335,7 @@ export function openFleetGrid(): void {
       <button class="btn-mini fleet-add-btn" data-ask-lucid data-tip="Ask Lucid (Ctrl+Shift+L)|Ask about anything in this panel. He can read what is on your screen and every agent, and he opens on top of this panel.">${icon("spark", 12)} Ask</button>
       <button class="btn-mini fleet-add-btn" data-fleet-add data-tip="New agent|Start a new local agent in this grid. The Orbit map's + Agent does the same thing.">${icon("plus", 12)} Agent</button>
       <button class="btn-mini fleet-add-btn fleet-more-btn" data-fleet-more type="button" data-tip="More|Orbit view, layouts, boards, group by repo, the default view and the classic hub">More<span class="fleet-more-chev">${icon("chevron", 11)}</span></button>
-      <button class="share-dock-btn" data-dock-min aria-label="Minimize to pill" data-tip="Minimize (agents keep running)">${UP_ARROW}</button>
+      <button class="share-dock-btn" data-dock-min aria-label="Minimize to pill" data-tip="Minimize (Esc, agents keep running)">${upArrow(16)}</button>
     </div>
     <div class="fleet-boards" data-fleet-boards role="tablist" aria-label="Boards"></div>
     <button class="fleet-boards-handle" data-fleet-boards-toggle type="button" hidden aria-expanded="false" aria-label="Show boards"><span class="fleet-boards-handle-chev">${icon("chevron", 9)}</span><i class="fleet-board-dot" data-board-handle-dot hidden></i></button>
@@ -349,6 +350,8 @@ export function openFleetGrid(): void {
     <div class="share-dock-rz sw" data-dock-rz="sw" aria-hidden="true"></div>
   </div>`);
   document.body.appendChild(dock);
+  raiseDock(dock);
+  dock.addEventListener("pointerdown", () => { if (dock) raiseDock(dock); });
   const more = $("[data-fleet-more]", dock) as HTMLElement | null;
   if (more) mountPlusMenu(more, moreMenuItems, "Fleet options", "below");
   applyShape();
@@ -1010,11 +1013,11 @@ const onWinResize = (): void => {
   applySizes();
   persist();
 };
-// Escape MINIMIZES (non-destructive - the lanes keep running), and only when focus is inside this dock,
-// mirroring the join dock's convention. An Escape a menu already consumed (ui.ts popover(), ADR-0632) closes
-// only that menu.
+// Escape MINIMIZES (non-destructive - the lanes keep running) when focus is inside this dock, or focus is on the
+// page and this dock is on top (#806: one Escape, one dock). An Escape a menu already consumed (ui.ts popover(),
+// ADR-0632) closes only that menu.
 const onKey = (e: KeyboardEvent): void => {
-  if (e.key === "Escape" && !e.defaultPrevented && dock && !dock.hidden && dock.contains(document.activeElement)) { e.preventDefault(); minimize(); }
+  if (dock && liveDockEscapes(dock, e)) { e.preventDefault(); minimize(); }
 };
 
 function minimize(): void {
@@ -1022,7 +1025,7 @@ function minimize(): void {
   dockState.minimized = true; persist();
   dock.hidden = true;
   if (!pill) {
-    pill = el(`<button id="fleetDockPill" class="share-dock-pill" aria-label="Restore the fleet panel">${icon("bolt", 12)}<span class="fleet-pips" data-fleet-pips></span>${UP_ARROW}</button>`);
+    pill = el(`<button id="fleetDockPill" class="share-dock-pill" aria-label="Restore the fleet panel">${icon("bolt", 12)}<span class="fleet-pips" data-fleet-pips></span>${upArrow(13)}</button>`);
     pill.addEventListener("click", restore);
   }
   mountPill();
@@ -1033,6 +1036,7 @@ function restore(): void {
   dockState.minimized = false; persist();
   removePill();
   dock.hidden = false;
+  raiseDock(dock);
 }
 function removePill(): void { pill?.remove(); pill = null; }
 /** The pill lives in the status bar, beside the share/join pills. `contains` first: re-appending an
