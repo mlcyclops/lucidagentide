@@ -4347,7 +4347,7 @@ body.preview-open .thread{font-size:.9em}
    invariant #11's "never flex a sentence" rule is inherited rather than re-derived) with its own
    width var. Two stacked panes: the list, then the selected meeting's detail.
    ============================================================================================ */
-#meetings{width:var(--meetings-w,min(520px,40vw))}
+#meetings{width:var(--meetings-w,min(520px,40vw));max-width:none} /* #799: keep Meetings off the .kg cap; its own 40vw already leaves the chat room. */
 #meetings .set-head{padding-top:6px;padding-bottom:6px}
 .meet-main{flex:1;min-height:0;display:flex;flex-direction:column;overflow:hidden}
 .meet-body{padding:10px 12px;overflow:auto;flex:0 0 auto;max-height:52%}
@@ -5925,7 +5925,10 @@ pre:hover .code-copy-btn,pre:focus-within .code-copy-btn{opacity:1}
 .import-pill.stalled .import-pill-text{color:var(--amber)}
 
 /* P-AGENT.2b (ADR-0129): the Agent Builder workflow canvas. Reuses .kg layout (aside + header + canvas). */
-.ab-panel .ab-tools{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+/* #799: the capped panel is narrow at 940-960, so the title keeps one line and the tools drop to a full-width row under it. */
+.ab-panel .set-head{flex-wrap:wrap;gap:8px}
+.ab-panel .set-title{flex:none;white-space:nowrap}
+.ab-panel .ab-tools{display:flex;flex-wrap:wrap;gap:6px;align-items:center;flex:1 1 300px}
 .ab-add,.ab-btn{font:inherit;font-size:12px;color:var(--txt-2);background:var(--bg-2);border:1px solid var(--line);border-radius:var(--r-sm);padding:4px 9px;cursor:pointer;transition:background var(--t-fast),color var(--t-fast),border-color var(--t-fast)}
 .ab-add:hover,.ab-btn:hover{background:var(--bg-3);color:var(--txt)}
 .ab-add{color:var(--txt-3)}
