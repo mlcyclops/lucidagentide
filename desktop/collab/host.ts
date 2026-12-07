@@ -29,6 +29,8 @@ import type {
   GuestFrame,
   HelloFrame,
   LucidCollabFrame,
+  PushFrame,
+  PushInfoFrame,
 } from "./frames.ts";
 import { COLLAB_PROTOCOL_VERSION, isGuestFrame, validPromptAudio, validSttSource } from "./frames.ts";
 import type { PromptAudio, SttSource } from "./frames.ts";
@@ -97,9 +99,27 @@ export interface HostStartOpts {
    *  that lane. Absent = no replay (the live stream still arrives), so an older wiring degrades to "you see
    *  it from here on" rather than failing. The provider is expected to hand back a COPY. */
   laneTranscript?: (laneId: string) => CollabTranscriptTurn[];
+  /** P-PWAPUSH.1 (ADR-0793): where an EDIT guest's phone push subscription goes (phone_push.ts). Absent = this
+   *  host sends no phone notifications, and every `push` frame is answered with available false. */
+  push?: CollabPushSink;
+}
+
+/** P-PWAPUSH.1 (ADR-0793): the engine's phone push registry, as the host sees it. The guest is the registered
+ *  participant (its cleaned name keys the paired phone); the host has already checked it holds EDIT access. */
+export interface CollabPushSink {
+  /** The VAPID public key (base64url), or null when the engine cannot hold one (no OS vault): fail-closed. */
+  vapidKey(): Promise<string | null>;
+  /** False while the desktop's Phone push switch or its master notification switch is off. */
+  enabled(): boolean;
+  /** Keep a subscription for this guest. Re-validates everything (allowed push service, key shapes). */
+  subscribe(guest: CollabParticipant, subscription: unknown, device: unknown): Promise<{ ok: boolean; message?: string }>;
+  unsubscribe(guest: CollabParticipant, endpoint: string): void;
+  has(guest: CollabParticipant, endpoint: string): boolean;
 }
 
 const DEFAULT_TRANSCRIPT_LIMIT = 40;
+/** A push service URL longer than this is refused before it reaches the sink. */
+const MAX_PUSH_ENDPOINT = 2048;
 const MAX_NAME_LEN = 48;
 
 /** A live view-only share. Construct with a wired transport, `start()`, then feed it the session's events. */
@@ -121,6 +141,7 @@ export class CollabHost {
   #options: CollabOptions | null;
   #posture?: () => { cui: boolean; lockdown: boolean };
   #laneTranscript?: (laneId: string) => CollabTranscriptTurn[];
+  #push?: CollabPushSink;
 
   #participants = new Map<number, CollabParticipant>();
   /** P-REMOTE.16: the master session's seq-numbered rich turns. Retains twice the fresh-join window so a
@@ -150,6 +171,7 @@ export class CollabHost {
     this.#options = opts.options ?? null;
     this.#posture = opts.posture;
     this.#laneTranscript = opts.laneTranscript;
+    this.#push = opts.push;
   }
 
   /** Wire the transport callbacks and open the relay connection. */
@@ -247,7 +269,50 @@ export class CollabHost {
     // view-only guest is allowed to look at a lane, it just cannot drive it. Driving still goes through
     // #onGuestWrite below and its own fail-closed checks, so watching buys no authority whatsoever.
     if (guest.t === "watch") { this.#onWatch(guest, fromPeer); return; }
+    // P-PWAPUSH.1 (ADR-0793): answered with a `push-info`, never an `error` frame (a refusal here is not a
+    // session problem, so it must not paint the guest's error banner).
+    if (guest.t === "push") { this.#onPush(guest, fromPeer); return; }
     this.#onGuestWrite(guest, fromPeer); // prompt / abort / set-model / set-workspace (edit-gated + validated)
+  }
+
+  /** P-PWAPUSH.1 (ADR-0793): a phone manages its push subscription. Fail-closed: only a registered EDIT guest
+   *  (it proved the write token) may hand the engine a subscription, because a subscription outlives the share
+   *  and keeps telling that phone which agents need the user. The subscription itself arrives inside the sealed
+   *  frame, so the relay never sees it; the sink re-validates its shape and push service. */
+  #onPush(frame: PushFrame, fromPeer: number): void {
+    const guest = this.#participants.get(fromPeer);
+    const answer = (info: Omit<PushInfoFrame, "t">): void => { if (!this.#stopped) this.#transport.send({ t: "push-info", ...info }, fromPeer); };
+    if (!guest || guest.access !== "edit") {
+      answer({ available: false, subscribed: false, message: "Phone notifications need the full link from the desktop (this one is view only)." });
+      return;
+    }
+    const sink = this.#push;
+    if (!sink) { answer({ available: false, subscribed: false, message: "This desktop does not send phone notifications." }); return; }
+    const named = typeof frame.endpoint === "string" && frame.endpoint.length <= MAX_PUSH_ENDPOINT ? frame.endpoint : "";
+    void (async () => {
+      let vapidKey: string | null = null;
+      try { vapidKey = await sink.vapidKey(); } catch { vapidKey = null; }
+      if (!vapidKey) {
+        answer({ available: false, subscribed: false, message: "This desktop cannot send phone notifications: its OS key vault is unavailable." });
+        return;
+      }
+      let endpoint = named;
+      let message: string | undefined;
+      try {
+        if (frame.op === "subscribe") {
+          const sub: unknown = frame.subscription; // wire input: the declared type is a hope, not a fact
+          const ep = sub && typeof sub === "object" && "endpoint" in sub ? sub.endpoint : undefined;
+          endpoint = typeof ep === "string" && ep.length <= MAX_PUSH_ENDPOINT ? ep : "";
+          const r = await sink.subscribe(guest, sub, frame.device);
+          if (!r.ok) message = r.message ?? "The desktop refused this subscription.";
+        } else if (frame.op === "unsubscribe" && endpoint) {
+          sink.unsubscribe(guest, endpoint);
+        }
+      } catch { message = "The desktop could not update phone notifications. Try again."; }
+      let paused = false;
+      try { paused = !sink.enabled(); } catch { paused = true; }
+      answer({ available: true, vapidKey, subscribed: endpoint ? sink.has(guest, endpoint) : false, ...(paused ? { paused } : {}), ...(message ? { message } : {}) });
+    })();
   }
 
   /** P-COLLAB.12: a guest prompt/abort. Fail-closed: only a registered EDIT guest may drive the host; anyone

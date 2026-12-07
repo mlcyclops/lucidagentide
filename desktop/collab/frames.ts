@@ -232,8 +232,24 @@ export interface SignalFrame { t: "signal"; signal: SignalMessage }
  *  discipline as `WelcomeFrame.transcript`, so the phone folds it with the code it already has. */
 export interface LaneSyncFrame { t: "lane-sync"; lane: string; transcript: CollabTranscriptTurn[] }
 
-export type HostFrame = WelcomeFrame | EventFrame | StateFrame | OptionsFrame | UserTurnFrame | ByeFrame | ErrorFrame | LaneSyncFrame;
-export type GuestFrame = HelloFrame | PromptFrame | AbortFrame | SetModelFrame | SetWorkspaceFrame | FleetPromptFrame | FleetStopFrame | FleetAnswerFrame | InterjectFrame | WatchFrame;
+// ── P-PWAPUSH.1 (ADR-0793): phone push notifications ─────────────────────────
+/** A browser PushSubscription as `PushSubscription.toJSON()` gives it: the push service URL and the phone's
+ *  P-256 public key + 16-byte auth secret (both base64url). It travels ONLY inside a sealed collab frame, never
+ *  to the relay in clear: whoever holds it can make the phone show a notification. */
+export interface PushSubscriptionData { endpoint: string; keys: { p256dh: string; auth: string } }
+/** An EDIT guest manages this phone's push subscription. `status` asks for the host's VAPID key and whether
+ *  `endpoint` is held; `subscribe` hands over `subscription` (+ a short `device` label for Settings);
+ *  `unsubscribe` drops `endpoint`. The host answers every op with a `push-info`. A view guest gets a
+ *  `push-info` with available false: a subscription outlives the share, so it needs the full link. */
+export interface PushFrame { t: "push"; op: "status" | "subscribe" | "unsubscribe"; endpoint?: string; subscription?: PushSubscriptionData; device?: string }
+/** The host's answer to a `push` frame. `vapidKey` (base64url, uncompressed P-256) is what the phone passes
+ *  as `applicationServerKey`; `subscribed` says whether the host holds the endpoint the guest named; `paused`
+ *  is true while the desktop's Phone push switch (or its master notification switch) is off; `message` is a
+ *  refusal or a limit to show, in plain words. */
+export interface PushInfoFrame { t: "push-info"; available: boolean; vapidKey?: string; subscribed: boolean; paused?: boolean; message?: string }
+
+export type HostFrame = WelcomeFrame | EventFrame | StateFrame | OptionsFrame | UserTurnFrame | ByeFrame | ErrorFrame | LaneSyncFrame | PushInfoFrame;
+export type GuestFrame = HelloFrame | PromptFrame | AbortFrame | SetModelFrame | SetWorkspaceFrame | FleetPromptFrame | FleetStopFrame | FleetAnswerFrame | InterjectFrame | WatchFrame | PushFrame;
 export type LucidCollabFrame = HostFrame | GuestFrame | SignalFrame;
 
 // P-COLLAB.14 additions (`options`, `set-model`, `set-workspace`) are ADDITIVE and backward-compatible, so
@@ -251,7 +267,10 @@ export type LucidCollabFrame = HostFrame | GuestFrame | SignalFrame;
 // and the rich optional fields on CollabTranscriptTurn) are additive the same way: an older host ignores
 // `since` and sends its whole text-only window, which a new guest treats as a fresh full replay; an older
 // guest ignores the extra fields and renders role+text as before. Protocol stays 1.
-const GUEST_FRAME_TYPES: Record<string, true> = { hello: true, prompt: true, abort: true, "set-model": true, "set-workspace": true, "fleet-prompt": true, "fleet-stop": true, "fleet-answer": true, interject: true, watch: true };
+// P-PWAPUSH.1 (ADR-0793) additions (`push`, `push-info`) are additive the same way: an older host drops `push`
+// and never answers, so a new phone simply shows no Notify me control; an older guest never sends `push` and
+// never receives `push-info`, which the host only sends as an answer. Protocol stays 1.
+const GUEST_FRAME_TYPES: Record<string, true> = { hello: true, prompt: true, abort: true, "set-model": true, "set-workspace": true, "fleet-prompt": true, "fleet-stop": true, "fleet-answer": true, interject: true, watch: true, push: true };
 /** Narrowing helpers (kept tiny + pure so the host/guest logic in P-COLLAB.2/.3 reads cleanly). A `signal`
  *  frame is neither a host nor a guest session frame - the demux routes it to WebRTC signaling instead. */
 export const isSignalFrame = (f: LucidCollabFrame): f is SignalFrame => f.t === "signal";

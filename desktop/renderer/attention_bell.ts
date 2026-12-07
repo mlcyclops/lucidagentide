@@ -159,6 +159,10 @@ export function attentionSettingsHtml(desktop: boolean): string {
       <span><b>Show system notifications</b> - LUCID tells you when an agent needs you, even while its window is in the background. Nothing is shown for the agent you are looking at.</span></label>
     <label class="set-toggle"><input type="checkbox" id="attnSound" ${p.sound ? "checked" : ""}${off}/>
       <span><b>Play a sound</b> - the system's notification sound.</span></label>${kinds}
+    <label class="set-toggle"><input type="checkbox" id="attnPhone" ${p.phone ? "checked" : ""}${off}/>
+      <span><b>Phone push</b> - phones paired through LUCID Remote get the same notices, even with the app closed. Turn it on there with Notify me (it needs the full link). Only the kind and the agent's name are sent, encrypted for the phone; never what the agent said.</span></label>
+    ${phonesHtml()}
+    <div class="set-note">${icon("info", 12)} Phone push needs this desktop running and online. On iPhone, add LUCID Remote to the Home Screen first (iOS 16.4 or later).</div>
     <div class="set-note">${icon("bell", 12)} The Needs you bell in the title bar lists every open item, whatever these switches say. A failed or canceled turn only marks the bell.</div>${desktop ? "" : `
     <div class="set-note">${icon("info", 12)} System notifications come from the LUCID desktop app. In this browser view the bell shows them.</div>`}`;
 }
@@ -167,11 +171,59 @@ export function attentionSettingsHtml(desktop: boolean): string {
 export function attentionSettingChange(t: HTMLElement): boolean {
   if (!(t instanceof HTMLInputElement)) return false;
   const kind = t.dataset.attnKind as NotifyKind | undefined;
-  if (t.id !== "attnOn" && t.id !== "attnSound" && !(kind && NOTIFY_KINDS.includes(kind))) return false;
+  if (t.id !== "attnOn" && t.id !== "attnSound" && t.id !== "attnPhone" && !(kind && NOTIFY_KINDS.includes(kind))) return false;
   const p = readPrefs();
   if (t.id === "attnOn") p.enabled = t.checked;
   else if (t.id === "attnSound") p.sound = t.checked;
+  else if (t.id === "attnPhone") p.phone = t.checked;
   else if (kind) p.kinds[kind] = t.checked;
   uiPrefs.setItem(ATTENTION_PREFS_KEY, serializeAttentionPrefs(p));
   return true;
+}
+
+// ── P-PWAPUSH.1 (ADR-0793): the paired phones ───────────────────────────────────────────────────────────────
+
+interface PhoneRow { guest: string; devices: { device: string; addedAt: number }[] }
+/** The last /api/phone-push answer (null until one lands: the card then lists nothing). */
+let phones: PhoneRow[] | null = null;
+
+function phonesOf(data: unknown): PhoneRow[] | null {
+  if (!data || typeof data !== "object" || !("phones" in data) || !Array.isArray(data.phones)) return null;
+  const out: PhoneRow[] = [];
+  for (const p of data.phones as unknown[]) {
+    if (!p || typeof p !== "object" || !("guest" in p) || typeof p.guest !== "string" || !("devices" in p) || !Array.isArray(p.devices)) continue;
+    const devices = (p.devices as unknown[]).flatMap((d) => (d && typeof d === "object" && "device" in d && typeof d.device === "string" ? [{ device: d.device, addedAt: "addedAt" in d && typeof d.addedAt === "number" ? d.addedAt : 0 }] : []));
+    out.push({ guest: p.guest, devices });
+  }
+  return out;
+}
+
+/** One row per paired guest: who, and its devices, with Remove. Nothing when no phone is paired. */
+function phonesHtml(): string {
+  if (!phones?.length) return "";
+  const rows = phones.map((p) => {
+    const what = `${p.guest} \u00b7 ${p.devices.map((d) => d.device).join(", ") || "no device"}`;
+    return `<div class="attn-phone"><span class="attn-phone-nm" title="${esc(what)}">${esc(what)}</span><button type="button" class="attn-phone-rm" data-phone-revoke="${esc(p.guest)}">Remove</button></div>`;
+  }).join("");
+  return `<div class="attn-phones" aria-label="Paired phones">${rows}</div>`;
+}
+
+/** Fetch the paired phones for the card. Resolves after the cache is refreshed (or left as it was on a failure). */
+export async function loadPairedPhones(): Promise<void> {
+  const r: unknown = await fetch("/api/phone-push", { cache: "no-store", headers: authHeaders() }).then((x): Promise<unknown> => x.json()).catch(() => null);
+  const data = r && typeof r === "object" && "data" in r ? phonesOf(r.data) : null;
+  if (data) phones = data;
+}
+
+/** The guest a click asks to remove, or null when the click is not on a Remove button of this card. */
+export function phoneRevokeTarget(t: HTMLElement): string | null {
+  return t.closest<HTMLElement>("[data-phone-revoke]")?.dataset.phoneRevoke ?? null;
+}
+
+/** Remove a paired guest (and every phone it paired); the engine answers with the new list. */
+export async function revokePairedPhone(guest: string): Promise<void> {
+  const r: unknown = await fetch("/api/phone-push/revoke", { method: "POST", headers: authHeaders({ "content-type": "application/json" }), body: JSON.stringify({ guest }) })
+    .then((x): Promise<unknown> => x.json()).catch(() => null);
+  const data = r && typeof r === "object" && "data" in r ? phonesOf(r.data) : null;
+  if (data) phones = data;
 }

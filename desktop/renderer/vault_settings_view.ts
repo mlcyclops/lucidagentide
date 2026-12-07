@@ -72,6 +72,7 @@ export function whereUsed(m: VaultMetaView): string {
   if (r.startsWith("account:")) return `Account \u00b7 ${r.slice(8)}`;
   if (r.startsWith("oauth:")) return `OAuth \u00b7 ${r.split(":")[1] ?? ""}`;
   if (r.startsWith("kg:dek:")) return "Knowledge graph encryption";
+  if (r.startsWith("push:")) return "Phone push"; // P-PWAPUSH.1 (ADR-0793): the VAPID key and the paired phones
   if (r === "turn:credential") return "Agent turn credential";
   if (r === "git_pat") return "Git \u00b7 all hosts";
   if (r.startsWith("git_pat_")) return `Git host \u00b7 ${r.slice(8)}`;

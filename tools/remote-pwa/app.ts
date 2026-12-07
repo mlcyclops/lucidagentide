@@ -27,7 +27,8 @@ import { downmixMono, encodeWavPcm16, mergeTranscript, resampleLinear, WHISPER_S
 import { penWidthFor, toNormPoint, type NormPoint } from "../../desktop/collab/preview_snapshot.ts"; // P-PREVIEW-PWA.2 (ADR-0239): normalized markup strokes
 import { decideSttMode, type SttCapability, type SttDecision } from "../../desktop/collab/device_stt_policy.ts"; // P-REMOTE.14: the pure, fail-closed "may this phone transcribe?" decision
 import { installSttLanguage, probeSttCapability, startDictation } from "./device_stt.ts"; // P-REMOTE.14: the typed Web Speech wrapper
-import type { SttSource } from "../../desktop/collab/frames.ts";
+import type { PushInfoFrame, SttSource } from "../../desktop/collab/frames.ts";
+import { currentSubscription, disablePush, enablePush, pushRow, pushSupport } from "./push_client.ts"; // P-PWAPUSH.1 (ADR-0793): Notify me
 
 /** The auth bridge firebase_auth.js publishes on window - a Firebase ID token for the gated relay. */
 interface LucidAuth {
@@ -1166,6 +1167,32 @@ function main(): void {
     if (mark) mark.scrollIntoView({ block: "center" });
   };
 
+  // P-PWAPUSH.1 (ADR-0793): the Notify me row. `pushInfo` is the desktop's latest push-info answer (null until one
+  // lands, which keeps the row hidden on a view link or an older desktop); `pushNote` a local failure to show.
+  let pushInfo: PushInfoFrame | null = null;
+  let pushNote = "";
+  let pushBusy = false;
+  const renderPush = (): void => {
+    const row = pushRow(pushInfo, pushSupport(), guestReadOnly);
+    $("push-row").hidden = row.hidden;
+    $("push-note").textContent = pushNote || row.note;
+    const btn = $("push-btn") as HTMLButtonElement;
+    btn.hidden = row.button === null;
+    btn.textContent = row.button ?? "";
+    btn.disabled = pushBusy;
+  };
+  $("push-btn").addEventListener("click", () => {
+    if (!guest || !pushInfo?.available || pushBusy) return;
+    const g = guest;
+    pushBusy = true; pushNote = ""; renderPush();
+    void (async () => {
+      if (pushInfo?.subscribed) await disablePush(g);
+      else if (pushInfo?.vapidKey) pushNote = (await enablePush(g, pushInfo.vapidKey)) ?? "";
+      pushBusy = false; // the desktop's push-info answer repaints the row with the new state
+      renderPush();
+    })();
+  });
+
   const render = (view: GuestView): void => {
     $("hdr").innerHTML = renderHeader(view.header);
     // P-REMOTE.11: the live status shows in the condensed bottom strip's always-visible bar (dot + label).
@@ -1219,6 +1246,7 @@ function main(): void {
     // drive controls appear only for an EDIT (full-link) guest the host accepts as writable
     $("composer").hidden = view.readOnly || view.phase === "ended";
     guestReadOnly = view.readOnly || view.phase === "ended"; // P-PREVIEW-PWA.2: gates the markup send-back
+    renderPush(); // P-PWAPUSH.1 (ADR-0793): the Notify me row follows the link's access
     // The composer's own controls (Queue label, Stop, Push now, Check in) describe the turn they would act
     // on, so they follow the FOCUS: master-scoping them would leave a working lane unstoppable from here.
     composerStreaming = shown.some((i) => i.kind === "answer" && i.streaming);
@@ -1353,6 +1381,7 @@ function main(): void {
         // P-PWA-FOCUS.1: a fresh guest watches the master, so the phone must agree with it. Anything else
         // would point the composer at a lane this socket never subscribed to.
         focus = "master"; targetItems.clear();
+        pushInfo = null; pushNote = ""; pushBusy = false; // P-PWAPUSH.1: the new session's desktop answers afresh
         // P-REMOTE.14: a fresh session re-decides dictation from scratch, and cloud consent NEVER carries over.
         endDictation();
         sttDecision = null; sttPosture = ""; sttCloudOk = false; pendingSttSource = null; dictatedText = "";
@@ -1365,7 +1394,14 @@ function main(): void {
             if (turnStart > items.length) turnStart = items.length;
             historyDirty = true;
             render(guest!.view());
+            // P-PWAPUSH.1 (ADR-0793): a full-link session asks the desktop for its VAPID key and whether it holds
+            // this phone's subscription. The answer (push-info) shows the Notify me row.
+            if (!w.readOnly) {
+              const g = guest;
+              void currentSubscription().then((sub) => { if (g && g === guest) g.pushStatus(sub?.endpoint); });
+            }
           },
+          onPushInfo: (info) => { pushInfo = info; pushNote = ""; renderPush(); },
           onEvent: (e, seq) => {
             items = foldEvent(items, e, seq);
             // P-REMOTE.9: on turn end, build the report from this turn's items, then start the next segment.

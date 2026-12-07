@@ -27,6 +27,8 @@ import type {
   CollabTranscriptTurn,
   HostFrame,
   LucidCollabFrame,
+  PushInfoFrame,
+  PushSubscriptionData,
   WelcomeFrame,
 } from "./frames.ts";
 import { COLLAB_PROTOCOL_VERSION, isHostFrame, validPromptAudio, validSttSource } from "./frames.ts";
@@ -86,6 +88,9 @@ export interface GuestCallbacks {
   onOptions?: (options: CollabOptions) => void;
   /** P-COLLAB.15: a user turn was submitted on the host (by the host or any guest), for live mirroring. */
   onUserTurn?: (text: string, from: string, seq?: number) => void;
+  /** P-PWAPUSH.1 (ADR-0793): the host answered a `push` frame (its VAPID key, whether it holds this phone's
+   *  subscription, whether its Phone push switch is off). */
+  onPushInfo?: (info: PushInfoFrame) => void;
   /** Any view change - a single sink the UI can re-render from. */
   onView?: (view: GuestView) => void;
 }
@@ -239,6 +244,29 @@ export class CollabGuest {
     return true;
   }
 
+  /** P-PWAPUSH.1 (ADR-0793): ask the host for its VAPID key and whether it holds `endpoint` (this phone's
+   *  current subscription, if any). EDIT access only: a subscription outlives the share. */
+  pushStatus(endpoint?: string): boolean {
+    if (this.#ended || this.#readOnly) return false;
+    this.#transport.send({ t: "push", op: "status", ...(endpoint ? { endpoint } : {}) }, 0);
+    return true;
+  }
+
+  /** P-PWAPUSH.1: hand the host this phone's push subscription, inside the sealed frame (never to the relay in
+   *  clear). `device` is a short label the desktop lists in Settings. EDIT access only. */
+  pushSubscribe(subscription: PushSubscriptionData, device: string): boolean {
+    if (this.#ended || this.#readOnly || !subscription.endpoint) return false;
+    this.#transport.send({ t: "push", op: "subscribe", subscription, device }, 0);
+    return true;
+  }
+
+  /** P-PWAPUSH.1: ask the host to forget this phone's subscription. EDIT access only. */
+  pushUnsubscribe(endpoint: string): boolean {
+    if (this.#ended || this.#readOnly || !endpoint) return false;
+    this.#transport.send({ t: "push", op: "unsubscribe", endpoint }, 0);
+    return true;
+  }
+
   get readOnly(): boolean { return this.#readOnly; }
 
   /** P-REMOTE.16: preload the settled-seq cursor from on-device history BEFORE `start()`, so the very first
@@ -368,6 +396,10 @@ export class CollabGuest {
         // P-REMOTE.16: a user turn is settled the moment it is journaled, so its seq advances the cursor.
         if (typeof f.seq === "number" && f.seq > this.#lastSettledSeq) this.#lastSettledSeq = f.seq;
         this.#cb.onUserTurn?.(f.text, f.from, typeof f.seq === "number" ? f.seq : undefined);
+        break;
+      case "push-info":
+        // P-PWAPUSH.1 (ADR-0793): the host's answer to a `push` frame. The app decides what the row shows.
+        this.#cb.onPushInfo?.(f);
         break;
       case "bye":
         this.#end(f.reason || "the host ended the session");

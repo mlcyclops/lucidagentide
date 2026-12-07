@@ -11801,3 +11801,11 @@ textarea.kgw-harp-in{resize:vertical;min-height:44px;font-family:var(--mono);fon
 .xa-input:focus-visible{outline:2px solid var(--accent-2);outline-offset:1px}
 .xa-send{white-space:nowrap}
 .xa-actions{display:flex;justify-content:flex-end;gap:8px}
+/* P-PWAPUSH.1 (ADR-0793): Settings -> Notifications -> the paired phones. ONE text child per row (the label ellipsizes,
+   AGENTS.md rule 11) beside its Remove button. */
+.attn-phones{display:flex;flex-direction:column;gap:8px;margin-top:10px}
+.attn-phone{display:flex;align-items:center;gap:10px;padding:7px 9px;border:1px solid var(--line-soft);border-radius:10px;background:var(--bg-2)}
+.attn-phone-nm{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:12.5px;color:var(--txt-2)}
+.attn-phone-rm{flex:none;border:1px solid var(--line);background:var(--bg-1);color:var(--txt-2);border-radius:999px;padding:4px 12px;
+  font-size:12px;cursor:pointer;white-space:nowrap}
+.attn-phone-rm:hover{color:var(--txt);border-color:var(--line-strong)}

@@ -2292,3 +2292,10 @@ demo-P-ISSUE.1: ## P-ISSUE.1 (ADR-0784): the Issues panel lists the workspace re
 	$(BUN) test $(TEST_IGNORES) desktop/issue_tracker.test.ts desktop/issue_routes.test.ts desktop/lane_worktree.test.ts tools/ux_pr_gate.test.ts harness/adr_numbering.test.ts
 	node --check desktop/scripts/demo_p_issue_1.mjs
 	@if [ "$$LUCID_DEMO_UI" = "1" ]; then $(BUN) desktop/scripts/demo_p_issue_1.mjs; else echo "demo-P-ISSUE.1: set LUCID_DEMO_UI=1 to boot the isolated QA engine (7834) and browser (9344) and run the real-UI proof"; fi
+.PHONY: demo-P-PWAPUSH.1
+demo-P-PWAPUSH.1: ## P-PWAPUSH.1 (ADR-0793): "ping my phone when an agent needs me". LUCID Remote's Notify me hands a Web Push subscription to the desktop over the sealed collab channel; the engine keeps a VAPID key and the paired phones in the OS vault and sends Web Push (RFC 8030, VAPID RFC 8292, aes128gcm RFC 8291, WebCrypto only) straight to known push services when a lane needs the user, payload { kind, lane } only, behind the Notifications switches and a new Phone push switch; 404/410, Turn off and Remove prune. Real-UI proof (QA engine: bun desktop/scripts/fleet_demo/start_qa_fleet.mjs 7843): LUCID_DEMO_BROWSER_URL=http://127.0.0.1:9353 LUCID_DEMO_URL=http://127.0.0.1:7843/ node desktop/scripts/demo_p_pwapush_1_ui.mjs
+	$(BUN) test $(TEST_IGNORES) desktop/web_push.test.ts desktop/phone_push.test.ts desktop/collab/push_frames.test.ts desktop/attention.test.ts desktop/attention_center.test.ts desktop/attention_notifier.test.ts desktop/collab/host.test.ts desktop/collab/guest.test.ts desktop/collab/fleet_remote.test.ts desktop/collab/manager.test.ts desktop/renderer/settings_nav.test.ts harness/adr_numbering.test.ts
+	$(BUN) run desktop/scripts/demo_p_pwapush_1.ts
+	$(BUN) run tools/remote-pwa/build.ts
+	node --check desktop/scripts/demo_p_pwapush_1_ui.mjs
+	@if { [ -n "$$LUCID_DEMO_CDP_URL" ] || [ -n "$$LUCID_DEMO_BROWSER_URL" ]; } && [ -n "$$LUCID_DEMO_URL" ]; then node desktop/scripts/demo_p_pwapush_1_ui.mjs; else echo "demo-P-PWAPUSH.1: set LUCID_DEMO_BROWSER_URL (or LUCID_DEMO_CDP_URL) and LUCID_DEMO_URL to run the real-UI proof"; fi

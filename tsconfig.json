@@ -16,5 +16,5 @@
     "types": ["bun"]
   },
   "include": ["harness/**/*.ts", "tools/**/*.ts", "plugins/**/*.ts"],
-  "exclude": ["node_modules", "vendor", "tools/remote-pwa/app.ts", "tools/world_kgw_check.ts", "tools/world_kgw_check.test.ts"]
+  "exclude": ["node_modules", "vendor", "tools/remote-pwa/app.ts", "tools/remote-pwa/push_client.ts", "tools/world_kgw_check.ts", "tools/world_kgw_check.test.ts"]
 }

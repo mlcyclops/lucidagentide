@@ -121,8 +121,9 @@ describe("parseAttentionPrefs", () => {
     expect(parseAttentionPrefs(null)).toEqual(DEFAULT_ATTENTION_PREFS);
     expect(parseAttentionPrefs("{not json")).toEqual(DEFAULT_ATTENTION_PREFS);
     expect(parseAttentionPrefs("[]")).toEqual(DEFAULT_ATTENTION_PREFS);
-    const p = parseAttentionPrefs(JSON.stringify({ enabled: false, sound: "yes", kinds: { done: false, stuck: 1 } }));
-    expect(p).toEqual({ enabled: false, sound: false, kinds: { "needs-approval": true, "needs-input": true, stuck: true, done: false } });
+    const p = parseAttentionPrefs(JSON.stringify({ enabled: false, sound: "yes", phone: 0, kinds: { done: false, stuck: 1 } }));
+    expect(p).toEqual({ enabled: false, sound: false, phone: true, kinds: { "needs-approval": true, "needs-input": true, stuck: true, done: false } });
+    expect(parseAttentionPrefs(JSON.stringify({ phone: false })).phone).toBe(false); // P-PWAPUSH.1: the Phone push switch
     expect(parseAttentionPrefs(serializeAttentionPrefs(p))).toEqual(p);
     expect(parseAttentionPrefs({ sound: true })).toEqual({ ...DEFAULT_ATTENTION_PREFS, sound: true }); // the /api/attention object
   });

@@ -33,7 +33,8 @@ export interface VaultPutInput {
 export type VaultExportEntry = VaultEntryMeta & { value: string };
 
 /** Vault refs: `key:<ENV>`, `account:<id>`, `mcp:<id>`, `turn:credential`, `ws:<hash>:<ENV>`,
- *  `oauth:<provider>:<identityKey>`, `kg:dek:<storeId>`, and the legacy safeStorage names (`figma_pat`,
+ *  `oauth:<provider>:<identityKey>`, `kg:dek:<storeId>`, `push:vapid` + `push:subscriptions` (P-PWAPUSH.1,
+ *  ADR-0793), and the legacy safeStorage names (`figma_pat`,
  *  `git_pat_<host>`, `cred_<kind>_...`). A bounded charset: no whitespace, no path separators. */
 const REF_RE = /^[A-Za-z0-9][A-Za-z0-9_.:@+-]{0,199}$/;
 export const isVaultRef = (ref: unknown): ref is string => typeof ref === "string" && REF_RE.test(ref);

@@ -14,7 +14,7 @@
 // the room still mints a write token (so P-COLLAB.3 guest-write can light up later) but the host is created
 // with guest-write OFF, so every guest - even one holding the full link - is read-only.
 
-import { CollabHost, type HostTransport } from "./host.ts";
+import { CollabHost, type CollabPushSink, type HostTransport } from "./host.ts";
 import { generateRoomId, mintRoomLinks } from "./link.ts"; // P-COLLAB.19 (ADR-0241): one room, two capabilities
 import { generateRoomKey, generateWriteToken, importRoomKey } from "./crypto.ts";
 import type { ChatEvent } from "../renderer/chat_events.ts";
@@ -62,6 +62,9 @@ export interface CollabManagerDeps {
    *  watching that lane. Wired to the lane engine's own bounded recovery transcript, so watching a lane
    *  retains nothing extra. Expected to return a COPY. */
   laneTranscript?: (laneId: string) => CollabTranscriptTurn[];
+  /** P-PWAPUSH.1 (ADR-0793): the engine's phone push registry. An EDIT guest hands its phone's push
+   *  subscription here over the sealed channel. Absent = no phone notifications from this host. */
+  push?: CollabPushSink;
 }
 
 export interface ShareStatus {
@@ -144,6 +147,7 @@ export class CollabManager {
       // P-PWA-FOCUS.1: the replay a guest gets when it starts watching a lane. Absent provider = no replay,
       // and the live stream still arrives.
       laneTranscript: this.#deps.laneTranscript,
+      push: this.#deps.push, // P-PWAPUSH.1 (ADR-0793)
     });
     this.#host.start();
     this.#allowEdit = allowEdit;
