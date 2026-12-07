@@ -9,12 +9,15 @@
 //      by design: the owner ruled it intended on 2026-12-07);
 //   2. Esc on the role, email and provider modals advances (the "later"/skip choice); Esc on CUI does nothing;
 //   3. one Esc that closes the provider modal does not also skip the tour that follows;
-//   4. after provider "later" (by Esc), a reload never shows #provChoice again.
+//   4. after provider "later" (by Esc), a reload never shows #provChoice again;
+//   5. auditBoxes (ADR-0633) passes on every modal card.
+// One viewport per run (W, H): first-run state is engine-kept, so each viewport needs its own fresh engine.
 // Needs a fresh engine (empty HOME): first-run state is engine-backed.
 //
-// Run: LUCID_DEMO_URL=http://127.0.0.1:8010/ [LUCID_DEMO_CDP_URL=ws://...] [LUCID_DEMO_SHOTS=/tmp/dir] \
+// Run: [W=960 H=640] LUCID_DEMO_URL=http://127.0.0.1:8010/ [LUCID_DEMO_CDP_URL=ws://...] [LUCID_DEMO_SHOTS=/tmp/dir] \
 //      node desktop/scripts/demo_p_firstrun_778.mjs
 
+import { auditBoxes, MIN_GAP } from "./demo_p_spacing_1.mjs";
 
 export async function verifyFirstRun(page, shots) {
   const pause = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -45,12 +48,14 @@ export async function verifyFirstRun(page, shots) {
     await pause(800);
     const cov = await covered();
     if (cov.length) fails.push(`${id}: modal buttons covered: ${cov.join("; ")}`);
+    const boxes = await page.evaluate(auditBoxes, `#${id} .modal`, MIN_GAP);
+    if (boxes.length) fails.push(`${id}: auditBoxes: ${boxes.join("; ")}`);
     if (shots) await page.screenshot({ path: `${shots}/${id}.png` });
     await page.keyboard.press("Escape");
     await pause(600);
     const still = (await openModal()) === id;
     if (shots) await page.screenshot({ path: `${shots}/${id}-after-esc.png` });
-    log.push({ modal: id, covered: cov.length, closedByEsc: !still });
+    log.push({ modal: id, covered: cov.length, boxViolations: boxes.length, closedByEsc: !still });
     if (id === "govGate") {
       if (!still) fails.push("govGate: Esc closed the CUI modal (must do nothing)");
       else { await page.click('#govGate [data-gov="no"]'); await waitFor(async () => (await openModal()) !== id, 4000); }

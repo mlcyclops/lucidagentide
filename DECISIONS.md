@@ -29395,3 +29395,13 @@ Tests: `kgw_tour_model.test.ts` 20 pass.
 **Proof.** `bun test tools/sketch`: 63 pass, including a compact chain with a labeled feedback arc that stays inside its frame (fails against the margin change alone). On learn.html at 390px every diagram's node titles render at 12px or more and subtitles near 9 to 13px, up from 3 to 5px.
 
 **Consequences.** Default output is unchanged except when an edge or pill overhangs the node box, which now widens the frame instead of riding in the margin. Relates to ADR-0727.
+
+## ADR-0794: #778, Esc picks "later" on first-run modals and the provider "later" is remembered (2026-12-07)
+
+**Context.** A first launch stacks the role, email, CUI and Connect an AI provider modals. None answered Esc, and "I'll do it later" on the provider modal was forgotten, so it came back on every launch for anyone who works through the picker or a gateway.
+
+**Decision.** Esc runs the skip choice on the role (Developer), email (Skip, only when the policy allows a skip) and provider (later) modals. CUI is a security posture question: Esc never answers it. The listener sits on `window` in the capture phase and stops the press, so one Esc never also skips the tour; it stands aside while the boot cinematic (`#bootCine`) covers the modal, so the cinematic's own Esc-to-skip wins. "Later" on the provider modal is stored in the engine-kept uiPrefs key `lucid.provPromptLater` (registered with the ADR-0698 first-run keys) and is permanent by design: the issue asked for at least the session, and a provider is still one click away in the model picker and Settings. Gateway lockdown keeps its synchronous skip.
+
+**Proof.** `bun test desktop/renderer/first_run.test.ts` (Esc consumed once, left alone under the cinematic, remover detaches). `desktop/scripts/demo_p_firstrun_778.mjs` walks the real modals with real key presses at 1440x900, 960x640 and 940x600, runs `auditBoxes` on each modal, and reloads to prove the provider modal stays away.
+
+**Consequences.** A user who chose "later" is not asked again; clearing `lucid.provPromptLater` restores the prompt. Relates to ADR-0698.

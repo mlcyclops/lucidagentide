@@ -51,7 +51,7 @@ import { icon, piMark } from "./icons.ts";
 import { aboutHtml, readmeMark } from "./about.ts";
 import { latestNotes, notesSince, type ReleaseNotes } from "./release_notes.ts"; // P-WHATSNEW.1 (ADR-0686)
 import { shouldShowWhatsNew, WHATS_NEW_HINT, whatsNewHtml } from "./whats_new.ts";
-import { firstRunEscAction, PROV_LATER_KEY, providerPromptNeeded } from "./first_run.ts"; // #778
+import { firstRunEsc, PROV_LATER_KEY } from "./first_run.ts"; // #778 (ADR-0794)
 import { createTriviaGame, isTriviaQuestion, triviaExplainHtml, triviaQuestionHtml, triviaVisible, type TriviaGame, type TriviaQuestion } from "./trivia.ts"; // P-TRIV.1 (ADR-0174)
 import { bankForRole } from "./trivia_roles.ts"; // P-TRIV.2 (ADR-0175): role-aware banks
 import { isIntelNewsItem, newsLineHtml } from "./trivia_news.ts"; // P-TRIV.3 (ADR-0176): the executive INTEL WIRE
@@ -5158,18 +5158,8 @@ function emailDomainOk(em: string): boolean {
   const e = em.trim().toLowerCase();
   return domains.some((d) => e.endsWith("@" + d.toLowerCase().replace(/^@/, "")));
 }
-/** #778: Esc on a first-run modal runs its skip choice. Window capture + stopImmediatePropagation, so the same press
- *  never also reaches the tour's Esc-to-skip. Returns the remover; every close path calls it (no leaked listener). */
-function firstRunEsc(run: () => void): () => void {
-  const onKey = (e: KeyboardEvent) => {
-    if (e.key !== "Escape") return;
-    e.preventDefault(); e.stopImmediatePropagation();
-    off(); run();
-  };
-  const off = () => window.removeEventListener("keydown", onKey, true);
-  window.addEventListener("keydown", onKey, true);
-  return off;
-}
+/** #778 (ADR-0794): the boot cinematic sits above a first-run modal; its Esc-to-skip wins until it is gone. */
+const underBootCine = () => !!document.getElementById("bootCine");
 function promptForEmailIfMissing(onDone?: () => void): void {
   if (state.attribution?.decided || document.getElementById("emailGate")) { onDone?.(); return; }
   const a = state.attribution;
@@ -5213,7 +5203,7 @@ function promptForEmailIfMissing(onDone?: () => void): void {
   };
   $("#emailGateSave", ov)!.addEventListener("click", () => void save());
   $("#emailGateSkip", ov)?.addEventListener("click", () => void skip());
-  if (firstRunEscAction("email", allowSkip)) offEsc = firstRunEsc(() => void skip()); // managed no-skip: Esc does nothing
+  if (allowSkip) offEsc = firstRunEsc(() => void skip(), underBootCine); // managed no-skip: Esc does nothing
   input.addEventListener("input", () => { err.hidden = true; });
   input.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); void save(); } });
   setTimeout(() => input.focus(), 30);
@@ -5237,11 +5227,12 @@ function runOnboarding(): void {
 // Provider Hub. Gov-lockdown users route through the accredited gateway, so we skip the direct-provider nudge.
 // Cosmetic + skippable - never gates or weakens the security path (invariant #3).
 async function promptForProviderIfNeeded(onDone?: () => void): Promise<void> {
+  if (state.managed?.asksageOnly || state.asksage?.only) { onDone?.(); return; } // gateway lockdown: not applicable
   if (document.getElementById("provChoice")) { onDone?.(); return; }
   let auth = state.auth;
   try { const a = await bridge.auth(); if (a) { auth = a; state.auth = a; } } catch { /* offline: still offer */ }
   await uiPrefs.ready; // #778: a stored "I'll do it later" survives a reload (engine-kept)
-  if (!providerPromptNeeded({ lockdown: !!(state.managed?.asksageOnly || state.asksage?.only), configured: configuredProviderCount(auth), later: uiPrefs.getItem(PROV_LATER_KEY) })) { onDone?.(); return; }
+  if (configuredProviderCount(auth) > 0 || uiPrefs.getItem(PROV_LATER_KEY) === "1") { onDone?.(); return; } // connected, or "later" stored
   showProviderPrompt(onDone);
 }
 
@@ -5268,7 +5259,7 @@ function showProviderPrompt(onDone?: () => void): void {
     if (choice === "later") uiPrefs.setItem(PROV_LATER_KEY, "1"); // #778: "later" is remembered; picker/Settings still connect one
     onDone?.();
   };
-  const offEsc = firstRunEsc(() => pick(firstRunEscAction("provider", true)!));
+  const offEsc = firstRunEsc(() => pick("later"), underBootCine);
   $$("[data-prov]", ov).forEach((b) => b.addEventListener("click", () => {
     pick((b as HTMLElement).dataset.prov);
   }));
@@ -5396,7 +5387,7 @@ function promptForRole(): Promise<void> {
         <div class="modal-actions"><button class="btn-mini" id="roleGateSkip" type="button">Skip - use Developer</button></div>
       </div></div>`);
     document.body.appendChild(ov);
-    const offEsc = firstRunEsc(() => void finish(firstRunEscAction("role", true) as UserRole));
+    const offEsc = firstRunEsc(() => void finish("developer"), underBootCine);
     const finish = async (role: UserRole) => {
       offEsc();
       state.userRole = role;

@@ -37,7 +37,7 @@ export const UI_PREF_KEYS = [
   // First-run and suggestion memory (ADR-0698): the "Make LucidAgent yours" nudge was shown; Lucid's suggestions
   // (on or off, the holidays already asked about, the What's new notes seen, the holiday theme he pinned).
   "lucid.personalNudged",
-  "lucid.provPromptLater", // #778: "I'll do it later" on Connect an AI provider
+  "lucid.provPromptLater", // #778 (ADR-0794): "I'll do it later" on Connect an AI provider
   "lucid.suggest.enabled",
   "lucid.suggest.holiday",
   "lucid.suggest.news",
