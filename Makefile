@@ -1735,6 +1735,10 @@ demo-P-SPACING.1: ## P-SPACING.1 (ADR-0633): Settings spacing audit in a running
 	$(BUN) test $(TEST_IGNORES) tools/ux_pr_gate.test.ts harness/adr_numbering.test.ts
 	node desktop/scripts/demo_p_spacing_1.mjs
 
+.PHONY: demo-799
+demo-799: ## #799: Knowledge graph and Agent Builder keep a chat floor at 1440/960/940, Ask Lucid docked right or floating, sidebar collapsed or expanded. Real-UI proof: LUCID_DEMO_CDP_URL=ws://... LUCID_DEMO_URL=http://127.0.0.1:<port>/ node desktop/scripts/demo_799_chat_floor.mjs against a QA instance
+	node --check desktop/scripts/demo_799_chat_floor.mjs
+
 .PHONY: demo-P-FLEET.HEAD2
 demo-P-FLEET.HEAD2: ## P-FLEET.HEAD2 (ADR-0634): the Fleet header keeps one window control (Minimize); pill restore; Escape closes the More menu before the panel; header spacing clean. Needs LUCID_DEMO_CDP_URL and LUCID_DEMO_URL for a running QA instance
 	$(BUN) test $(TEST_IGNORES) harness/adr_numbering.test.ts
