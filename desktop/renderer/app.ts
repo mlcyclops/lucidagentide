@@ -17114,7 +17114,7 @@ function openReportsPanel(): void {
             <button type="button" class="btn-mini" id="rpRepoAddBtn">${icon("plus", 12)} Add</button>
           </div>
           <label class="rp-repo-fetch"><input type="checkbox" id="rpFetch" checked /> <span>Fetch latest from remotes first <span class="goal-opt">(read-only · never modifies your working tree)</span></span></label>
-          <div class="rp-period"><label class="goal-lbl" for="rpSince">Recent work from</label><select id="rpSince" class="rp-repo-sort" data-tip="Report period|Commits, merged pull requests, line totals and log entries from this many days back."><option value="7" selected>the last 7 days</option><option value="14">the last 14 days</option><option value="30">the last 30 days</option></select></div>
+          <div class="rp-period"><label class="goal-lbl" for="rpSince">Recent work from</label><select id="rpSince" class="prov-key" data-tip="Report period|Commits, merged pull requests, line totals and log entries from this many days back."><option value="7" selected>the last 7 days</option><option value="14">the last 14 days</option><option value="30">the last 30 days</option></select></div>
         </div>
         <div class="rp-nb-tip">${icon("info", 11)}<span>Want a free, natural-sounding two-host podcast? Generate the report, then <a href="https://notebooklm.google.com" target="_blank" rel="noopener" id="rpNotebook">open NotebookLM ↗</a> and paste it in for an Audio Overview.</span></div>
         <button type="button" class="btn-mini ok rp-generate" id="rpGenerate">${icon("bolt", 15)} Generate report</button>
