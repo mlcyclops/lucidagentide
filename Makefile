@@ -1734,6 +1734,10 @@ demo-P-ASKPLUS.1: ## P-ASKPLUS.1 (ADR-0632): the Ask Lucid "+" menu opens in fro
 demo-P-782: ## #782: Ask Lucid welcome suggestions show their labels docked right, docked bottom and floating at 1440x900, 960x640 and 940x600 in the dark, light and contrast themes. Real-UI proof: LUCID_DEMO_CDP_URL=ws://... LUCID_DEMO_URL=http://127.0.0.1:<port>/ node desktop/scripts/demo_p_782.mjs against a QA instance
 	node --check desktop/scripts/demo_p_782.mjs
 
+.PHONY: demo-P-792
+demo-P-792: ## #792: command palette input draws no global focus ring. Real-UI proof: LUCID_DEMO_CDP_URL=ws://... LUCID_DEMO_URL=http://127.0.0.1:<port>/ node desktop/scripts/demo_p_792.mjs against a QA instance
+	node --check desktop/scripts/demo_p_792.mjs
+
 .PHONY: demo-P-SPACING.1
 demo-P-SPACING.1: ## P-SPACING.1 (ADR-0633): Settings spacing audit in a running QA instance (both layouts, every category, every card and disclosure open): no touching boxes, stacked fields share a width, even card rhythm. Needs LUCID_DEMO_CDP_URL=ws://... and LUCID_DEMO_URL=http://127.0.0.1:<port>/
 	$(BUN) test $(TEST_IGNORES) tools/ux_pr_gate.test.ts harness/adr_numbering.test.ts
