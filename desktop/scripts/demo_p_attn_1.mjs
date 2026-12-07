@@ -18,11 +18,7 @@
 //   bun desktop/scripts/fleet_demo/start_qa_fleet.mjs 7831
 //   chrome --remote-debugging-port=9341 --user-data-dir=<fresh temp dir> http://127.0.0.1:7831/   (past the first-run gates)
 // Run: LUCID_DEMO_BROWSER_URL=http://127.0.0.1:9341 LUCID_DEMO_URL=http://127.0.0.1:7831/ node desktop/scripts/demo_p_attn_1.mjs
-// The QA root defaults to <tmp>/lucid-qa-fleet-<port> (fleet.json); LUCID_DEMO_QA_ROOT overrides it.
 
-import { readFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { auditBoxes, MIN_GAP } from "./demo_p_spacing_1.mjs";
 
 const SIZES = [{ name: "wide", width: 1600, height: 1000 }, { name: "narrow", width: 1100, height: 800 }];
@@ -31,8 +27,7 @@ const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 export async function verifyAttention(page, opts = {}) {
   const assert = (c, m) => { if (!c) throw new Error(m); };
   const base = new URL(page.url()).origin + "/";
-  const port = new URL(base).port;
-  const fleet = JSON.parse(readFileSync(join(opts.qaRoot ?? process.env.LUCID_DEMO_QA_ROOT ?? join(tmpdir(), `lucid-qa-fleet-${port}`), "fleet.json"), "utf8"));
+  assert(new URL(base).hostname === "127.0.0.1", "LUCID_DEMO_URL must be an isolated QA engine on 127.0.0.1");
   const token = await page.$eval('meta[name="lucid-token"]', (m) => m.content);
   const headers = { "x-lucid-token": token, "content-type": "application/json" };
   const api = async (path, body) => {
@@ -40,6 +35,9 @@ export async function verifyAttention(page, opts = {}) {
     const j = await res.json();
     return j?.data ?? j;
   };
+  // The engine's own workspace (the QA engine opens on its sample repo), not a file read beside it.
+  const workspace = (await api("/api/workspace"))?.current;
+  assert(typeof workspace === "string" && workspace, "the QA engine reports no workspace folder");
   const results = [];
   const spawned = [];
   const cdp = await page.target().createCDPSession();
@@ -86,7 +84,7 @@ export async function verifyAttention(page, opts = {}) {
     await waitFor(() => page.$eval("#tbAttn", (b) => b.hidden && b.getBoundingClientRect().width === 0), "the bell is hidden while nothing needs you");
     results.push({ step: "bell hidden when the inbox is empty" });
     for (const name of ["Attn Alpha", "Attn Beta"]) {
-      const r = await api("/api/fleet/spawn", { cwd: fleet.workspace, name });
+      const r = await api("/api/fleet/spawn", { cwd: workspace, name });
       assert(r?.ok && r.lane?.id, `spawn ${name} refused: ${r?.reason ?? JSON.stringify(r)}`);
       spawned.push({ id: r.lane.id, name });
     }

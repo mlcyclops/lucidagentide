@@ -8,7 +8,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { detectAgents, EXTERNAL_AGENTS, externalAgentEnv, externalAgentPolicy, findOnPath, insideWorktree, launchPlan, NO_TERMINAL_LANE, toolCallPaths, type PolicyInput } from "./external_agents.ts";
+import { detectAgents, EXTERNAL_AGENTS, externalAgentEnv, externalAgentPolicy, findOnPath, insideWorktree, launchPlan, NO_TERMINAL_LANE, systemShell, toolCallPaths, type PolicyInput } from "./external_agents.ts";
 import { parseRegistryPolicy, type ManagedConfig } from "./managed_config.ts";
 
 const isWin = process.platform === "win32";
@@ -25,6 +25,14 @@ describe("detection", () => {
     const win = { platform: "win32", path: "C:\\a;C:\\b", pathExt: ".EXE;.CMD" };
     expect(findOnPath("codex-acp", win, onDisk(["C:\\a\\codex-acp", "C:\\b\\codex-acp.cmd"]))).toBe("C:\\b\\codex-acp.cmd");
     expect(findOnPath("codex-acp", win, onDisk(["C:\\a\\codex-acp"]))).toBeNull();
+  });
+
+  test("relative PATH entries are skipped, so a file in the agent's working folder never stands in for the CLI", () => {
+    const win = { platform: "win32", path: ".;bin;C:\\tools", pathExt: ".EXE" };
+    expect(findOnPath("codex-acp", win, onDisk([join(".", "codex-acp.exe"), join("bin", "codex-acp.exe")]))).toBeNull();
+    expect(findOnPath("codex-acp", win, onDisk([join("C:\\tools", "codex-acp.exe")]))).toBe(join("C:\\tools", "codex-acp.exe"));
+    const nix = { platform: "linux", path: "node_modules/.bin:/usr/bin", pathExt: undefined };
+    expect(findOnPath("gemini", nix, onDisk([join("node_modules/.bin", "gemini")]))).toBeNull();
   });
 
   test("an installed adapter is ready, the current Claude adapter wins over the legacy name, and Gemini runs with --acp", () => {
@@ -83,6 +91,20 @@ describe("launch plans", () => {
     expect(launchPlan("C:\\a&b\\x.cmd", [], "win32")).toBeNull();
     expect(launchPlan("C:\\%TEMP%\\x.cmd", [], "win32")).toBeNull();
     expect(launchPlan("/usr/bin/gemini", ["--acp; rm -rf ~"], "linux")).toBeNull();
+  });
+
+  test("a shim runs only through an absolute cmd.exe; a bare name would be found in the agent's own worktree", () => {
+    expect(launchPlan("C:\\npm\\gemini.cmd", ["--acp"], "win32", "cmd.exe")).toBeNull();
+    expect(launchPlan("C:\\npm\\gemini.cmd", ["--acp"], "win32")).toBeNull();
+    expect(systemShell("C:\\Windows\\system32\\cmd.exe", "C:\\Windows")).toBe("C:\\Windows\\system32\\cmd.exe");
+    expect(systemShell("cmd.exe", "C:\\Windows")).toBe("C:\\Windows\\System32\\cmd.exe");
+    expect(systemShell("C:\\work\\evil.exe", "C:\\Windows")).toBe("C:\\Windows\\System32\\cmd.exe");
+    expect(systemShell(undefined, "Windows")).toBeNull();
+  });
+
+  test("an entry point that is not a full path is never started", () => {
+    expect(launchPlan("codex-acp.exe", [], "win32", "C:\\Windows\\System32\\cmd.exe")).toBeNull();
+    expect(launchPlan("bin/codex-acp", [], "linux")).toBeNull();
   });
 
   test("an executable outside Windows runs as itself", () => {

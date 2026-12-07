@@ -19,7 +19,7 @@
 
 import { randomBytes } from "node:crypto";
 import { ACPClient, type RequestOpts } from "./acp.ts";
-import { agentSpec, externalAgentEnv, insideWorktree, launchPlan, toolCallPaths, type AgentDetection, type LaunchPlan, type PolicyView } from "./external_agents.ts";
+import { agentSpec, externalAgentEnv, insideWorktree, launchPlan, systemShell, toolCallPaths, type AgentDetection, type LaunchPlan, type PolicyView } from "./external_agents.ts";
 import type { XAsk, XAskOption, XLaneView, XStep, XStepStatus, XTurn } from "./external_lane_view.ts";
 import { closeLaneWorktree, createLaneWorktree, removeLaneWorktree, type WorktreeResult } from "./lane_worktree.ts";
 
@@ -141,8 +141,13 @@ export class ExternalLaneManager {
     const found = this.#deps.detect().find((d) => d.id === spec.id);
     if (!found || found.status !== "ready" || !found.launch) return { ok: false, reason: found?.detail ?? `${spec.label} was not found.` };
     const platform = this.#deps.platform ?? process.platform;
-    const plan = launchPlan(found.launch.path, found.launch.args, platform, this.#deps.comspec ?? process.env.ComSpec ?? "cmd.exe");
-    if (!plan) return { ok: false, reason: `LUCID will not start ${found.launch.path}: its path has characters cmd.exe would read as commands.` };
+    const shell = platform === "win32" ? systemShell(this.#deps.comspec ?? process.env.ComSpec, process.env.SystemRoot) : null;
+    const plan = launchPlan(found.launch.path, found.launch.args, platform, shell);
+    if (!plan) {
+      return { ok: false, reason: platform === "win32" && /\.(cmd|bat)$/i.test(found.launch.path) && !shell
+        ? `LUCID will not start ${found.launch.path}: it needs cmd.exe, and neither ComSpec nor SystemRoot names it by full path.`
+        : `LUCID will not start ${found.launch.path}: its path is not a full path, or has characters cmd.exe would read as commands.` };
+    }
     const made = await (this.#deps.createWorktree ?? createLaneWorktree)(this.#deps.workspace(), `${spec.id}-agent`);
     if (!made.ok) {
       return { ok: false, reason: made.code === "no-repo" ? "Outside agents run only in their own git worktree. Open a folder inside a git repository that has at least one commit, then start one." : made.reason };

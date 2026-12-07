@@ -24,7 +24,7 @@
 //                INITIAL_AGENT_MODE=workspace-write starts Codex's own sandbox in workspace-write mode.
 
 import { realpathSync, statSync } from "node:fs";
-import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { dirname, isAbsolute, join, posix, relative, resolve, win32 } from "node:path";
 import type { ManagedConfig } from "./managed_config.ts";
 
 export type ExternalAgentId = "claude" | "gemini" | "codex";
@@ -135,9 +135,12 @@ export function pathEnvFrom(env: Record<string, string | undefined>, platform: s
 }
 
 /** The first executable named `bin` on PATH. On Windows only PATHEXT extensions count (an npm global install
- *  writes `x.cmd` beside an extensionless sh script the OS cannot run). */
+ *  writes `x.cmd` beside an extensionless sh script the OS cannot run). Relative PATH entries (".", "bin",
+ *  "node_modules/.bin") are skipped: the agent runs with its worktree as the working folder, so a relative entry
+ *  would let a file the agent wrote there stand in for the real CLI. */
 export function findOnPath(bin: string, env: PathEnv, isExec: IsExec = isExecutable): string | null {
-  const dirs = env.path.split(env.platform === "win32" ? ";" : ":").map((d) => d.trim().replace(/^"(.*)"$/, "$1")).filter(Boolean);
+  const absolute = env.platform === "win32" ? win32.isAbsolute : posix.isAbsolute;
+  const dirs = env.path.split(env.platform === "win32" ? ";" : ":").map((d) => d.trim().replace(/^"(.*)"$/, "$1")).filter((d) => d && absolute(d));
   const exts = env.platform === "win32"
     ? (env.pathExt || ".COM;.EXE;.BAT;.CMD").split(";").map((e) => e.trim().toLowerCase()).filter((e) => e.startsWith("."))
     : [""];
@@ -189,14 +192,25 @@ export interface LaunchPlan { cmd: string; args: string[]; verbatim: boolean }
 const CMD_META = /["%^&|<>!\r\n]/;
 const SAFE_ARG = /^[A-Za-z0-9_.=-]+$/;
 
-/** How to start a resolved entry point. Windows runs a .cmd/.bat shim through `cmd.exe /d /s /c ""<shim>" <args>"`
+/** The Windows command interpreter a .cmd shim runs through, as an absolute path: `ComSpec` when it names a
+ *  cmd.exe by absolute path, else `<SystemRoot>\System32\cmd.exe`, else null. Never a bare "cmd.exe": a bare
+ *  name is searched in the working folder first, which is the agent's own worktree. Pure. */
+export function systemShell(comspec: string | undefined, systemRoot: string | undefined): string | null {
+  if (comspec && win32.isAbsolute(comspec) && win32.basename(comspec).toLowerCase() === "cmd.exe") return comspec;
+  if (systemRoot && win32.isAbsolute(systemRoot)) return win32.join(systemRoot, "System32", "cmd.exe");
+  return null;
+}
+
+/** How to start a resolved entry point. Windows runs a .cmd/.bat shim through `<shell> /d /s /c ""<shim>" <args>"`
  *  with the line passed verbatim (Node refuses to spawn a .cmd directly); every other file runs as itself. Null
- *  when the shim path or an argument could be read by cmd.exe as syntax. Pure. */
-export function launchPlan(path: string, args: readonly string[], platform: string, comspec = "cmd.exe"): LaunchPlan | null {
+ *  when the entry point is not an absolute path, when the shim path or an argument could be read by cmd.exe as
+ *  syntax, or when a shim needs a shell and `shell` is not an absolute path (see systemShell). Pure. */
+export function launchPlan(path: string, args: readonly string[], platform: string, shell: string | null = null): LaunchPlan | null {
   if (!args.every((a) => SAFE_ARG.test(a))) return null;
+  if (!(platform === "win32" ? win32.isAbsolute(path) : posix.isAbsolute(path))) return null;
   if (platform === "win32" && /\.(cmd|bat)$/i.test(path)) {
-    if (CMD_META.test(path)) return null;
-    return { cmd: comspec, args: ["/d", "/s", "/c", `""${path}"${args.map((a) => ` ${a}`).join("")}"`], verbatim: true };
+    if (CMD_META.test(path) || !shell || !win32.isAbsolute(shell)) return null;
+    return { cmd: shell, args: ["/d", "/s", "/c", `""${path}"${args.map((a) => ` ${a}`).join("")}"`], verbatim: true };
   }
   return { cmd: path, args: [...args], verbatim: false };
 }
