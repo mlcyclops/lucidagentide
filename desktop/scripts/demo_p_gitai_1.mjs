@@ -9,7 +9,8 @@
 // (1600x1000) and narrow (1100x800):
 //   1. an agent is started in the temp repo; its card's one Changes button is the topmost element at its center
 //      (elementFromPoint) and opens Review changes; the dialog's Commit button is topmost too and opens the panel in
-//      front of the dialog, which lists the one staged file; auditBoxes passes on the dialog and the panel;
+//      front of the dialog, which lists the one staged file and says which hooks Commit runs ("Runs this
+//      repository's hooks: pre-commit."); auditBoxes passes on the dialog and the panel;
 //   2. Draft with AI fills the message box with the scripted draft and commits nothing (HEAD unchanged);
 //   3. Commit runs the hook: the panel shows its output and Fix with AI, HEAD is still unchanged; auditBoxes passes;
 //   4. Fix with AI stages the repair prompt on that agent: across the whole run the engine holds EXACTLY ONE prompt
@@ -48,7 +49,8 @@ function makeRepo() {
   git("config", "user.name", "Lucid QA");
   git("config", "user.email", "qa@example.invalid");
   git("config", "commit.gpgsign", "false");
-  git("config", "core.hooksPath", ".git/hooks"); // a machine-wide core.hooksPath must not hide this repo's hook
+  // No core.hooksPath here: Commit runs hooks from .git/hooks by name on the command line, and a repository whose
+  // config sets a hooksPath is refused (ADR-0783 amendment).
   mkdirSync(join(dir, "src"));
   writeFileSync(join(dir, "src", "greet.js"), "export const greet = (name) => `Hello, ${name}`;\n");
   git("add", "-A");
@@ -167,6 +169,7 @@ export async function verifyGitAi(page, base) {
       }));
       assert(layers.panel > layers.dialog, `${label}: the commit panel (z ${layers.panel}) is not in front of the dialog (z ${layers.dialog})`);
       await until(async () => (await panelText("[data-gitai-staged]")) === "1 staged file", `${label}: the panel does not list the staged file`);
+      await until(async () => (await panelText("[data-gitai-hooks]")) === "Runs this repository's hooks: pre-commit.", `${label}: the panel does not say which hooks Commit runs`);
       await until(async () => !/^Checking GitHub/.test(await panelText("[data-gitai-pr]")), `${label}: the GitHub section never settled`, 40_000);
       await audit(label, "open");
       await page.screenshot({ path: `${OUT}/${label}-1-open.png` });

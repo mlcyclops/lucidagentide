@@ -9,10 +9,11 @@
 // its branch left the main checkout's branch (merge-base), so its own commits count too; a lane in the main
 // checkout is measured from HEAD (its uncommitted work). First-party control-plane git, like lane_worktree.ts:
 // `-C` the repo, run from the temp dir, no prompts, a timeout, capped output, no optional locks. The worktree is
-// written by an agent, so git reads it under the agent git broker's own config rule (git_broker.refusedConfigKey):
-// a repository whose config could make git run a program (a filter or diff driver, an fsmonitor, includes) is
-// refused instead of diffed, and `--no-ext-diff --no-textconv` keep diff drivers out regardless. Untracked files
-// are read here, never through a link or out of the worktree, and only when they are small UTF-8 text.
+// written by an agent, so every call goes through host_git.ts, the shared guard for LUCID's own host git: a
+// repository whose config the agent's git broker would refuse (a filter or diff driver, an fsmonitor, includes,
+// a hooksPath) is refused instead of diffed, git runs with the broker's forced config, and `--no-ext-diff
+// --no-textconv` keep diff drivers out regardless. Untracked files are read here, never through a link or out of
+// the worktree, and only when they are small UTF-8 text.
 //
 // SEND. sendReviewNotes composes ONE prompt from the user's notes (composeReviewPrompt), scans it fail-closed and
 // stages it on the lane through the manager's own queue (FleetLaneManager.enqueue, the /api/fleet/queue path), so
@@ -21,50 +22,22 @@
 
 import { closeSync, constants, fstatSync, openSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { tmpdir } from "node:os";
-import { gitExe } from "../harness/runs/sandbox_exec.ts";
 import { fenceUntrusted, neutralizeDelimiters } from "../harness/prompt/untrusted.ts";
-import { refusedConfigKey } from "./git_broker.ts";
+import { hostGit, type HostGitResult } from "./host_git.ts";
 import { addedFileDiff, firstLine, NOTE_MAX_ROWS, parseUnifiedDiff, quoteRow, rangeLabel, type LaneReviewResult, type ReviewFile, type ReviewNote, type ReviewRow } from "./lane_review_model.ts";
 import { pathWithin } from "./path_guard.ts";
 
 const GIT_TIMEOUT_MS = 30_000;
-const FORCED = ["--no-optional-locks", "-c", "safe.directory=*", "-c", "core.fsmonitor=false", "-c", "core.quotePath=false"];
+/** On top of host_git's forced config: never take optional locks, and print paths as they are. */
+const FLAGS = ["--no-optional-locks", "-c", "core.quotePath=false"];
 /** The diff text read at most; past it the review says it was cut. */
 const DIFF_MAX_BYTES = 4 * 1024 * 1024;
 const UNTRACKED_MAX_FILES = 200;
 const UNTRACKED_MAX_BYTES = 512 * 1024;
 const FILES_MAX = 400;
 
-async function git(dir: string, args: string[], cap = 256 * 1024): Promise<{ ok: boolean; out: string; err: string; capped: boolean }> {
-  try {
-    const p = Bun.spawn([gitExe(), ...FORCED, "-C", dir, ...args], {
-      cwd: tmpdir(), stdin: "ignore", stdout: "pipe", stderr: "pipe", windowsHide: true,
-      env: { ...process.env, GIT_TERMINAL_PROMPT: "0", GIT_OPTIONAL_LOCKS: "0" },
-    });
-    const timer = setTimeout(() => { try { p.kill(); } catch { /* already exited */ } }, GIT_TIMEOUT_MS);
-    const errText = new Response(p.stderr).text(); // drained alongside stdout, so a chatty stderr cannot stall git
-    const chunks: Uint8Array[] = [];
-    let size = 0, capped = false;
-    const reader = p.stdout.getReader();
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      if (size + value.byteLength > cap) {
-        chunks.push(value.subarray(0, cap - size));
-        capped = true;
-        try { p.kill(); } catch { /* already exited */ }
-        break;
-      }
-      chunks.push(value);
-      size += value.byteLength;
-    }
-    const [err, code] = await Promise.all([errText, p.exited]);
-    clearTimeout(timer);
-    return { ok: capped || code === 0, out: Buffer.concat(chunks).toString("utf8"), err: err.trim(), capped };
-  } catch (e) {
-    return { ok: false, out: "", err: e instanceof Error ? e.message : String(e), capped: false };
-  }
+async function git(dir: string, args: string[], cap = 256 * 1024): Promise<HostGitResult> {
+  return hostGit(dir, [...FLAGS, ...args], { timeoutMs: GIT_TIMEOUT_MS, cap, env: { GIT_OPTIONAL_LOCKS: "0" } });
 }
 
 /** PURE: the main checkout in `git worktree list --porcelain` (always its first block): its path and the branch
@@ -124,12 +97,9 @@ function untrackedFile(top: string, realTop: string, rel: string): ReviewFile {
 export async function readLaneReview(cwd: string): Promise<LaneReviewResult> {
   if (!cwd) return { ok: false, reason: "This agent has no folder, so there are no changes to review." };
   const topR = await git(cwd, ["rev-parse", "--show-toplevel"]);
+  if (topR.refused) return { ok: false, reason: topR.refused }; // names the config key, or why the config could not be checked
   if (!topR.ok || !topR.out.trim()) return { ok: false, reason: "This agent's folder is not inside a git repository, so there are no changes to review." };
   const top = topR.out.trim();
-  const cfg = await git(top, ["config", "--local", "--no-includes", "--name-only", "--list"]);
-  if (!cfg.ok) return { ok: false, reason: `git could not read this repository's settings: ${cfg.err.split("\n").pop() || "unknown error"}` };
-  const refused = refusedConfigKey(cfg.out.split(/\r?\n/).map((k) => k.trim()).filter(Boolean));
-  if (refused) return { ok: false, reason: `This repository's settings include "${refused}", which could make git run a program while reading the agent's files, so its changes are not shown here. Review them in your own git tool.` };
 
   const head = (await git(top, ["rev-parse", "--verify", "--quiet", "HEAD"])).out.trim();
   let base = head, baseLabel = head ? `uncommitted changes (against ${head.slice(0, 7)})` : "every file (the repository has no commit yet)";

@@ -43,6 +43,12 @@ export function stagedLine(files: number): string {
   return files === 1 ? "1 staged file" : `${files} staged files`;
 }
 
+/** PURE: which of the repository's own hooks Commit runs, said before the press (ADR-0783 amendment): an agent can
+ *  write those hooks, so running them is the user's visible choice. */
+export function hooksLine(hooks: readonly string[]): string {
+  return hooks.length ? `Runs this repository's hooks: ${hooks.join(", ")}.` : "This repository has no commit hooks to run.";
+}
+
 /** PURE: the GitHub section: its words, and whether the two send buttons show (only with a signed-in CLI and a PR). */
 export function prSection(v: PrView | null): { text: string; sends: boolean } {
   if (!v) return { text: "Checking GitHub\u2026", sends: false };
@@ -82,10 +88,11 @@ const PANEL = (laneId: string): string => `<div class="gitai" data-gitai="${esc(
     <p class="gitai-text gitai-hint" data-gitai-where hidden></p>
     <p class="gitai-text" data-gitai-staged>Reading the staged files\u2026</p>
     <ul class="gitai-files" data-gitai-files hidden></ul>
+    <p class="gitai-text" data-gitai-hooks hidden></p>
     <textarea class="gitai-msg" data-gitai-msg rows="4" maxlength="4000" spellcheck="true" placeholder="Commit message" aria-label="Commit message"></textarea>
     <div class="gitai-acts">
       <button class="btn-mini" type="button" data-gitai-draft data-tip="Draft with AI|Write a message from the staged diff. It only fills the box; nothing is committed.">${icon("sparkle", 11)} Draft with AI</button>
-      <button class="btn-mini ok" type="button" data-gitai-commit data-tip="Commit|Commit the staged files with this message. Your git hooks run first.">${icon("check", 11)} Commit</button>
+      <button class="btn-mini ok" type="button" data-gitai-commit data-tip="Commit|Commit the staged files with this message. This repository's own hooks run first.">${icon("check", 11)} Commit</button>
     </div>
     <p class="gitai-text" data-gitai-note role="status" hidden></p>
   </div>
@@ -186,6 +193,9 @@ export function openGitAiPanel(anchor: HTMLElement, lane: { id: string; name: st
     const list = q<HTMLElement>("[data-gitai-files]");
     list.innerHTML = s.files.map((f) => `<li data-tip="${esc(tipValue(f))}">${esc(f)}</li>`).join("") + (s.filesMore ? `<li>and ${s.filesMore} more</li>` : "");
     list.hidden = !s.files.length;
+    const hooks = q<HTMLElement>("[data-gitai-hooks]");
+    hooks.textContent = hooksLine(s.hooks);
+    hooks.hidden = false;
     showFailure(s.failure);
     if (s.failure && !msg.value) msg.value = s.failure.message;
     pop.reposition();

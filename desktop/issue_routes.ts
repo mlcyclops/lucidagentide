@@ -28,10 +28,10 @@
 import { mkdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { gitExe } from "../harness/runs/sandbox_exec.ts";
 import { writeAtomic } from "./atomic_file.ts";
 import { emitSecurityEvent, type SecurityEventInput } from "./audit_export.ts";
 import { isSafeBranchName, parseGitRemote } from "./git_url.ts";
+import { hostGit } from "./host_git.ts";
 import {
   buildIssuePrompt, GH_LIST_FIELDS, GH_VIEW_FIELDS, ISSUE_STATES, issueBranch, issueLaneName, LINEAR_ENDPOINT, LINEAR_VIEWER_QUERY,
   linearIssueQuery, linearIssuesQuery, parseGhList, parseGhView, parseLinearIssue, parseLinearIssues, parseLinearViewer,
@@ -87,14 +87,11 @@ const runGh: GhRunner = async (args) => {
   }
 };
 
+/** The workspace's `origin` URL, or "". The workspace is agent-writable, so the read goes through host_git.ts: a
+ *  repository whose config the agent's git broker would refuse has no origin here. */
 async function gitOrigin(cwd: string): Promise<string> {
-  try {
-    const p = Bun.spawn([gitExe(), "-c", "safe.directory=*", "-C", cwd, "remote", "get-url", "origin"], { cwd: tmpdir(), stdin: "ignore", stdout: "pipe", stderr: "ignore", windowsHide: true, env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } });
-    const timer = setTimeout(() => { try { p.kill(); } catch { /* already exited */ } }, 8_000);
-    const [out, code] = await Promise.all([new Response(p.stdout).text(), p.exited]);
-    clearTimeout(timer);
-    return code === 0 ? out.trim() : "";
-  } catch { return ""; }
+  const r = await hostGit(cwd, ["remote", "get-url", "origin"], { timeoutMs: 8_000 });
+  return r.code === 0 ? r.out.trim() : "";
 }
 
 const realVault = {
