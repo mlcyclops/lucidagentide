@@ -6908,3 +6908,7 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped (2026-12-04):** `compact` layout/render option and CLI `--compact` (no 720px minimum frame, 32-unit margin); the frame takes in overhanging edge routes and label pills; lucid-sketch skill documents the flag and the single-column phone spec rule (ADR-0740).
 - **stubbed:** none.
 - **next:** lucid-agents.com learn.html ships its sketches with compact phone drawings (add-on ADR-A185).
+## P-BOTS.DOC (ADR-0792): lane bots asked from Slack, GitHub and Linear (proposal)
+- **shipped (2026-12-07):** `docs/proposals/lane-bots.md`: relay and direct transports with queueing while asleep, signed allow list checked before delivery, engine-composed "asked by" attribution, an enforced-versus-instructed table with draft-only and merge-only-when-asked held by tool policy, invariant 5 handling, event triggers on `ScheduledJob`, promotion-gated Markdown memory, decisions D1 to D11 and phases P-BOTS.1 to .5.
+- **stubbed:** no code; design only, status Proposed.
+- **next:** the owner settles D1 to D11, then P-BOTS.1 (bot profile and GitHub in direct mode).

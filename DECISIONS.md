@@ -29395,3 +29395,13 @@ Tests: `kgw_tour_model.test.ts` 20 pass.
 **Proof.** `bun test tools/sketch`: 63 pass, including a compact chain with a labeled feedback arc that stays inside its frame (fails against the margin change alone). On learn.html at 390px every diagram's node titles render at 12px or more and subtitles near 9 to 13px, up from 3 to 5px.
 
 **Consequences.** Default output is unchanged except when an edge or pill overhangs the node box, which now widens the frame instead of riding in the margin. Relates to ADR-0727.
+
+## ADR-0792: P-BOTS.DOC, lane bots that can be asked from Slack, GitHub and Linear (2026-12-07)
+
+**Status:** Proposed. Design only; no code.
+
+**Context.** Orca Bots let teammates ask a local agent from Slack, GitHub and Linear through Orca Cloud, check a "Who can ask" list before delivery, and publish which rules Orca enforces and which the bot is only told (approve or merge only when asked, draft rather than send). Lucid already has the pieces to do this without a vendor cloud: Fleet lanes and lane worktrees, scheduled jobs that wake lanes, the exec policy tiers, the fail-closed scanner and untrusted envelope, the semantic-promotion gate, and the Remote Spokes relay with sealed, durable mail.
+
+**Decision.** Proposed in `docs/proposals/lane-bots.md`: a lane bot is a persistent lane profile with a signed allow list. Asks arrive either through a bot ingress on the Remote Spokes relay (provider signature verified, allow list checked, sealed and queued while the machine sleeps) or directly from the engine (Slack Socket Mode, GitHub App and Linear polling) while awake; the engine re-checks every ask. The bot holds no posting credential: engine tools post, compose the "asked by" line, open only draft pull requests, and expose merge or approve only under a single-use capability minted from a structured command an allow-listed asker typed. All outside text is scanned and delimited (invariant 5). Event triggers extend `ScheduledJob`; memory is promotion-gated Markdown in a per-bot git repository. No new `EventName`. Owner decisions D1 to D11 and a five-phase plan (P-BOTS.1 to .5) close the proposal.
+
+**Consequences.** Nothing changes until the owner settles D1 to D11 and P-BOTS.1 is built under its own ADR. Enforcement against a hostile lane still rests on the exec gate and OS isolation, since lanes run as the owner's user; the proposal makes isolation a precondition for arming a bot lane (D6). Relates to ADR-0047, ADR-0066, ADR-0443, ADR-0506.
