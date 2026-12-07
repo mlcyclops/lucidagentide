@@ -110,33 +110,54 @@ export function initTooltips(): void {
   document.addEventListener("pointerdown", hide, true);
 
   // #773: an icon-only [data-tip] control has no accessible name of its own, so screen readers say
-  // just "button". Mirror the tip title into aria-label, marked data-tip-named so we only ever
-  // update names we set, and keep them in sync as data-tip changes or new controls appear.
+  // just "button". Mirror the tip title into aria-label. data-tip-named holds the last value we
+  // wrote, so we only ever update names we set; if the app replaced the label, it owns it now.
+  const INTERACTIVE = "button,a[href],input,select,textarea,[role],[tabindex]";
+  const drop = (n: Element) => { n.removeAttribute("aria-label"); n.removeAttribute("data-tip-named"); };
   const nameIt = (n: Element) => {
     const raw = n.getAttribute("data-tip");
-    if (n.hasAttribute("data-tip-named")) {
+    const ours = n.getAttribute("data-tip-named");
+    if (ours !== null) {
+      if (n.getAttribute("aria-label") !== ours) { n.removeAttribute("data-tip-named"); return; }
       const v = raw ? tipName(raw) : "";
-      if (v) n.setAttribute("aria-label", v);
-      else { n.removeAttribute("aria-label"); n.removeAttribute("data-tip-named"); }
+      if (!v || (n.textContent || "").trim()) { drop(n); return; }
+      n.setAttribute("aria-label", v);
+      n.setAttribute("data-tip-named", v);
       return;
     }
-    if (!raw || n.hasAttribute("aria-label") || n.hasAttribute("aria-labelledby") || n.hasAttribute("title")) return;
+    if (!raw || !n.matches(INTERACTIVE)) return;
+    if (n.hasAttribute("aria-label") || n.hasAttribute("aria-labelledby") || n.hasAttribute("title")) return;
     if ((n.textContent || "").trim() || n.querySelector("img[alt]:not([alt=''])")) return;
     const v = tipName(raw);
     if (!v) return;
     n.setAttribute("aria-label", v);
-    n.setAttribute("data-tip-named", "");
+    n.setAttribute("data-tip-named", v);
   };
   const nameAll = (root: Element | Document) => {
     if (root instanceof Element && root.hasAttribute("data-tip")) nameIt(root);
     root.querySelectorAll("[data-tip]").forEach(nameIt);
   };
   nameAll(document);
+  // Coalesce: collect touched nodes, process each once per frame.
+  const roots = new Set<Element>(), targets = new Set<Element>();
+  let raf = 0;
+  const flush = () => {
+    raf = 0;
+    roots.forEach((n) => { if (n.isConnected) nameAll(n); });
+    targets.forEach((n) => { if (n.isConnected) nameIt(n); });
+    roots.clear(); targets.clear();
+  };
   new MutationObserver((recs) => {
     for (const r of recs) {
-      if (r.type === "attributes") nameIt(r.target as Element);
-      else r.addedNodes.forEach((n) => { if (n instanceof Element) nameAll(n); });
+      const t = r.target as Element;
+      if (r.type === "attributes") targets.add(t);
+      else {
+        r.addedNodes.forEach((n) => { if (n instanceof Element) roots.add(n); });
+        const named = t.closest("[data-tip-named]");
+        if (named) targets.add(named);
+      }
     }
+    if (!raf && (roots.size || targets.size)) raf = requestAnimationFrame(flush);
   }).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["data-tip"] });
 }
 

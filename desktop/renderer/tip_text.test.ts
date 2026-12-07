@@ -3,7 +3,7 @@
 
 // P-TIP.1 (ADR-0599): the data-tip text format round-trips titles and bodies that contain pipes.
 import { describe, expect, test } from "bun:test";
-import { parseTip, tipEsc, tipValue } from "./tip_text.ts";
+import { parseTip, tipEsc, tipName, tipValue } from "./tip_text.ts";
 
 describe("tip text", () => {
   test("a bare value is a body with no title", () => {
@@ -31,7 +31,6 @@ describe("tip text", () => {
 });
 
 // #773: icon-only controls take their accessible name from the tip.
-import { tipName } from "./tip_text.ts";
 describe("tipName", () => {
   test("uses the title when there is one", () => {
     expect(tipName("Security|Scan findings")).toBe("Security");
