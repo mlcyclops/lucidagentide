@@ -44,10 +44,18 @@ export async function verifyWelcomeOnce(page, { shots, tag = "" } = {}) {
           const hit = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2);
           return s.contains(hit) ? null : `${norm(s.textContent).slice(0, 30)} under ${hit ? `${hit.tagName}.${hit.className}` : "nothing"}`;
         }).filter(Boolean);
-        return { sugTexts, chipLabels: chips.map((c) => norm(c.textContent)), dupes: sugTexts.filter((t) => chipTexts.has(t)), covered };
+        const topics = { knowledge: /graph|knowledge/i, orbit: /orbit/i, approval: /waiting|approve/i, lane: /agents.*(doing|working)/i };
+        const topicsOf = (t) => Object.keys(topics).filter((k) => topics[k].test(t));
+        // Topic is what the user reads on the chip; a feature chip's long tooltip ("Fleet agents: ... working on") is not a topic.
+        const chipTopics = new Set(chips.flatMap((c) => topicsOf(norm(c.textContent))));
+        const overlap = sugTexts.filter((t) => topicsOf(t).some((k) => chipTopics.has(k)));
+        const clipped = sugs.filter((s) => s.scrollWidth > s.clientWidth || [...s.querySelectorAll("*")].some((n) => n.scrollWidth > n.clientWidth)).map((s) => norm(s.textContent));
+        return { sugTexts, chipLabels: chips.map((c) => norm(c.textContent)), dupes: sugTexts.filter((t) => chipTexts.has(t)), overlap, clipped, covered };
       });
-      assert(state.sugTexts.length > 0, `${mode}: the welcome list is empty`);
+      assert(state.sugTexts.length > 0 || state.chipLabels.length > 0, `${mode}: no welcome questions and no chips`);
       assert(state.dupes.length === 0, `${mode}: shown twice (welcome list and chips): ${state.dupes.join(" | ")}`);
+      assert(state.overlap.length === 0, `${mode}: same topic in welcome list and chips: ${state.overlap.join(" | ")} vs ${state.chipLabels.join(" | ")}`);
+      assert(state.clipped.length === 0, `${mode}: welcome question clipped: ${state.clipped.join(" | ")}`);
       assert(state.covered.length === 0, `${mode}: welcome questions covered: ${state.covered.join("; ")}`);
       const boxes = await page.evaluate(auditBoxes, ".ald", MIN_GAP);
       assert(boxes.length === 0, `${mode}: auditBoxes: ${boxes.join("; ")}`);
