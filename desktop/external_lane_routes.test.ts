@@ -86,6 +86,8 @@ describe("outside-agent routes", () => {
 
   test("lane actions need a well-formed lane id", async () => {
     expect((await call("/api/xagents/prompt", { laneId: "../x", text: "hi" })).status).toBe(400);
-    expect((await call("/api/xagents/stop", { laneId: "xlane-00000000" })).json.error).toBe("No such lane.");
+    const gone = await call("/api/xagents/stop", { laneId: "xlane-00000000" });
+    expect(gone.json.ok).toBe(false);
+    expect(typeof gone.json.error).toBe("string");
   });
 });

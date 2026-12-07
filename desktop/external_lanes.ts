@@ -191,7 +191,7 @@ export class ExternalLaneManager {
    *  the background; the view shows it as it streams. */
   prompt(laneId: string, text: string): { ok: true } | { ok: false; reason: string } {
     const lane = this.#lanes.get(laneId);
-    if (!lane) return { ok: false, reason: "No such lane." };
+    if (!lane) return { ok: false, reason: "That agent is gone." };
     const policy = this.#deps.policy();
     if (!policy.allowed) return { ok: false, reason: policy.reason };
     const body = text.trim();
@@ -236,7 +236,7 @@ export class ExternalLaneManager {
    *  first, lane_worktree.closeLaneWorktree). */
   async stop(laneId: string): Promise<{ ok: true; lane: XLaneView } | { ok: false; reason: string }> {
     const lane = this.#lanes.get(laneId);
-    if (!lane) return { ok: false, reason: "No such lane." };
+    if (!lane) return { ok: false, reason: "That agent is gone." };
     lane.stopping = true;
     this.#dropAsks(lane, { outcome: { outcome: "cancelled" } });
     const ended = lane.conn ? await lane.conn.stop() : true;
@@ -261,7 +261,7 @@ export class ExternalLaneManager {
   /** Forget a closed lane (its card leaves the panel). */
   remove(laneId: string): { ok: true } | { ok: false; reason: string } {
     const lane = this.#lanes.get(laneId);
-    if (!lane) return { ok: false, reason: "No such lane." };
+    if (!lane) return { ok: false, reason: "That agent is gone." };
     if (!lane.view.closed) return { ok: false, reason: "Stop the agent first." };
     this.#lanes.delete(laneId);
     return { ok: true };
