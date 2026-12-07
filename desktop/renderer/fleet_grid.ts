@@ -116,6 +116,8 @@ export interface FleetGridDeps extends FleetFns {
   /** P-PREVIEW.CHIPX1: the chip's red x. app.ts hides this lane's chip (card, spoke and Agent Worlds node) until
    *  the lane makes a different page. */
   dismissLanePreview?: (laneId: string) => void;
+  /** P-DIFFNOTE.1 (ADR-0782): the card's Review changes button (lane_review_panel.ts). Absent, the button is not drawn. */
+  openLaneReview?: (laneId: string, laneName: string) => void;
   /** P-FLEET.L8: attach / release the MAIN composer on this lane, mid-turn. Optional and threaded from
    *  app.ts (like previewLaneFile) so this module never imports the app shell; absent, the promote button
    *  simply does not appear. `demoteLane` takes the id for symmetry - the server demotes whichever lane
@@ -1593,6 +1595,7 @@ function buildCard(run: LaneRun): HTMLElement {
       <select class="fleet-model" data-fleet-model aria-label="Agent model"></select>
       <button class="fleet-card-btn fleet-promote" data-fleet-promote aria-label="Talk to this agent from the main chat" data-tip="Talk to this agent from the main chat" hidden>${icon("arrowRight", 12)}</button>
       ${CARD_BOARDS_BTN}
+      ${deps?.openLaneReview ? `<button class="fleet-card-btn" data-fleet-review aria-label="Review this agent's changes" data-tip="Review changes|See what this agent changed and send it line notes as one prompt">${icon("git", 12)}</button>` : ""}
       <button class="fleet-card-btn fleet-copy" data-fleet-copy aria-label="Copy this agent's transcript" data-tip="Copy the whole transcript as plain text">${icon("copy", 12)}</button>
       <button class="fleet-card-btn fleet-auto-btn" data-fleet-auto aria-label="Toggle full auto-mode" data-tip="Full auto-mode|Approve every ask automatically">${icon("bolt", 12)}</button>
       <button class="fleet-card-btn" data-fleet-checkin aria-label="Check in on this agent" data-tip="Check in|Status, turns, last activity, queue depth">${icon("eye", 12)}</button>
@@ -2892,6 +2895,7 @@ function onClick(ev: Event): void {
   // P-FLEET.L7: copy out of a lane. Both texts come from lane_transcript, never scraped back off the DOM.
   const copyAll = t.closest("[data-fleet-copy]") as HTMLElement | null;
   if (copyAll) { void copyOut(copyAll, transcriptCopyText(run.turns, liveCopy(run))); return; }
+  if (t.closest("[data-fleet-review]")) { deps.openLaneReview?.(run.view.id, run.view.name); return; } // P-DIFFNOTE.1
   const copyTurn = t.closest("[data-fleet-turn-copy]") as HTMLElement | null;
   if (copyTurn) {
     const turn = run.turns.find((x) => x.id === copyTurn.dataset.fleetTurnCopy);

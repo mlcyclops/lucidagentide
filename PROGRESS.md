@@ -6908,3 +6908,7 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped (2026-12-04):** `compact` layout/render option and CLI `--compact` (no 720px minimum frame, 32-unit margin); the frame takes in overhanging edge routes and label pills; lucid-sketch skill documents the flag and the single-column phone spec rule (ADR-0740).
 - **stubbed:** none.
 - **next:** lucid-agents.com learn.html ships its sketches with compact phone drawings (add-on ADR-A185).
+## P-DIFFNOTE.1: Review changes on a Fleet lane, line notes sent back as one prompt
+- **shipped (2026-12-07):** a Review button on each lane card opens the lane's diff against its base (staged, unstaged, its own commits, untracked files) as hunks; gutter "+" and Shift-drag plus `c` add line notes (Enter saves, Shift+Enter newline, Esc cancels; edit, delete, jump); "Send N notes to lane" stages ONE scanned prompt with each file, range and fenced quote, clearing the notes only once the lane took it (ADR-0782).
+- **stubbed:** none; a repository whose local config the git broker would refuse (filter or diff drivers, includes) is not diffed and the dialog names the key.
+- **next:** keep unsent notes across app restarts; a split (side-by-side) diff view.
