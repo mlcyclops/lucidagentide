@@ -112,6 +112,14 @@ export function reservesSpace(mode: DockMode, shown: boolean, vp: Viewport): { r
   return { right: shown && mode === "right" && vp.w >= RESERVE_MIN_W, bottom: shown && mode === "bottom" && vp.h >= RESERVE_MIN_H };
 }
 
+/** PURE (#780): where a reserving right dock takes its width from. At the window edge (`inset` 0) the whole page
+ *  gives way; beside a right panel (`inset` = that panel's width) only the chat column does, so the panel stays at
+ *  the edge. `edge` is the px kept clear from the window's right edge, `col` the px the column gives up. */
+export function rightReserve(reserves: boolean, inset: number, w: number): { page: boolean; column: boolean; edge: number; col: number } {
+  if (!reserves) return { page: false, column: false, edge: 0, col: 0 };
+  return { page: inset <= 0, column: inset > 0, edge: w + Math.max(0, inset), col: w };
+}
+
 /** PURE: a computed `zoom` value as a factor. Anything that is not a positive number is 1. */
 export function pageZoom(computed: string | null | undefined): number {
   const z = Number.parseFloat(computed ?? "");
@@ -282,13 +290,13 @@ export function createDock(opts: DockOptions): DockHandle {
     try { localStorage.setItem(opts.storageKey, serializeDockState(state)); } catch { /* storage blocked */ }
   };
 
-  /** Px a right dock keeps clear at the window's right edge: the width of the `rightOf` panel when it is shown
-   *  against that edge, else 0. */
+  /** Px a right dock keeps clear at the window's right edge: the width of the `rightOf` panel when it is shown,
+   *  else 0. Its width, not its position: the column reserve (#780) reflows the grid, and a position read mid-reflow
+   *  would flip the reserve between page and column. */
   const rightInset = (): number => {
     const host = opts.rightOf ? document.querySelector<HTMLElement>(opts.rightOf) : null;
     if (!host || host.offsetParent === null) return 0;
-    const r = host.getBoundingClientRect();
-    return r.width > 0 && r.right >= window.innerWidth - 2 ? Math.max(0, Math.round(window.innerWidth - r.left)) : 0;
+    return Math.max(0, Math.round(host.getBoundingClientRect().width));
   };
   /** The viewport a right dock sizes itself in: the window minus the inset. */
   const rightViewport = (vp: Viewport): Viewport => ({ w: Math.max(0, vp.w - rightInset()), h: vp.h });
@@ -296,8 +304,9 @@ export function createDock(opts: DockOptions): DockHandle {
   const reserve = (): void => {
     const de = document.documentElement;
     const r = reservesSpace(state.mode, open && !state.minimized, viewport());
-    if (opts.rightOf) r.right = false; // a fly-out over the page, beside the right panel: nothing moves under it
-    de.classList.toggle("ask-r", r.right);
+    const rr = rightReserve(r.right, rightInset(), clampRight(state.w, rightViewport(viewport())));
+    de.classList.toggle("ask-r", rr.page);
+    de.classList.toggle("ask-rc", rr.column);
     de.classList.toggle("ask-b", r.bottom);
     const zoomEl = opts.zoomOf ? document.querySelector(opts.zoomOf) : null;
     const zoom = pageZoom(zoomEl ? getComputedStyle(zoomEl).zoom : "1");
@@ -305,7 +314,8 @@ export function createDock(opts: DockOptions): DockHandle {
       if (on) { de.style.setProperty(name, `${px}px`); de.style.setProperty(`${name}-app`, `${reservedInside(px, zoom)}px`); }
       else { de.style.removeProperty(name); de.style.removeProperty(`${name}-app`); }
     };
-    put("--ask-r", r.right, state.w);
+    put("--ask-r", r.right, rr.edge);
+    put("--ask-rc", rr.column, rr.col);
     put("--ask-b", r.bottom, state.hb);
   };
 
