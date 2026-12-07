@@ -40,7 +40,7 @@ import {
   serializeDockState,
   snapZone,
 } from "./renderer/dock.ts";
-import { ASK_SUGGESTIONS, historyToSend, seenLine, stateLine } from "./renderer/ask_lucid_panel.ts";
+import { ASK_SUGGESTIONS, historyToSend, seenLine, stateLine, welcomeSuggestions } from "./renderer/ask_lucid_panel.ts";
 
 const NOW = 1_800_000_000_000;
 const lane = (over: Record<string, unknown> = {}): Record<string, unknown> => ({
@@ -453,5 +453,17 @@ describe("the panel's pure helpers (renderer/ask_lucid_panel.ts)", () => {
     expect(src.split(".innerHTML").length - 1).toBe(1);
     expect(src).toContain("m.innerHTML = deps.markdown(markdown);");
     expect(src).toContain('const m = el("div", "al-msg al-user", text);');
+  });
+});
+
+describe("#783 welcome suggestions never repeat the chips", () => {
+  test("no recommendation shown as a chip comes back in the welcome list", () => {
+    const chips = ["What does the knowledge graph hold about this project?", "Try: Fleet agents", ASK_SUGGESTIONS[1]!];
+    const w = welcomeSuggestions(chips);
+    for (const q of chips) expect(w).not.toContain(q);
+    expect(w).toEqual(ASK_SUGGESTIONS.filter((s) => s !== ASK_SUGGESTIONS[1]));
+  });
+  test("with no chips the fixed questions fill the list", () => {
+    expect(welcomeSuggestions([])).toEqual([...ASK_SUGGESTIONS]);
   });
 });
