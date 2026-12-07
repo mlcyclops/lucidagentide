@@ -5480,6 +5480,8 @@ function askLucid(): AskLucidHandle {
     topBar: ".titlebar",
     zoomOf: "#app",
     rightOf: "#inspector", // P-ASKLUCID.SPEED1b: fly out left of the right rail, over the page and its popups
+    above: ".composer-wrap", // #781: an unplaced float opens above the composer, clear of Send and the tools
+    clear: ".composer-wrap > *", // #781: it may grow to the composer's first visible part (queue, takeover, target, thumbs, row), never over one
     runAction: runAskAction,
     // P-ASKLUCID.9 (ADR-0600): the Edit image card's models (remembered choice in localStorage), the Providers
     // jump, and where an edited image opens.

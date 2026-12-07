@@ -306,6 +306,8 @@ export function createDock(opts: DockOptions): DockHandle {
   snap.hidden = true;
 
   let mounted = false;
+  /** The mode the last apply() laid out: state.mode, except an unplaced float with no room shows "right" (#781). */
+  let laid: DockMode = "right";
   const ensureMounted = (): void => {
     if (mounted) return;
     mounted = true;
@@ -313,7 +315,20 @@ export function createDock(opts: DockOptions): DockHandle {
     window.addEventListener("resize", onResize);
     // The right panel collapses to a rail, expands, or hides: a right dock follows its left edge at once.
     const host = opts.rightOf ? document.querySelector<HTMLElement>(opts.rightOf) : null;
-    if (host && typeof ResizeObserver !== "undefined") new ResizeObserver(() => { if (state.mode === "right") apply(); }).observe(host);
+    if (host && typeof ResizeObserver !== "undefined") new ResizeObserver(() => { if (laid === "right") apply(); }).observe(host);
+    // #781: an unplaced float settles against live content; suggestion chips or composer thumbs arriving after
+    // open resize the log or the composer, so it settles again (idempotent: same content, same rect, no loop).
+    if (typeof ResizeObserver !== "undefined") {
+      let queued = false;
+      const ro = new ResizeObserver(() => {
+        if (queued || !open || state.mode !== "floating" || state.fp || drag) return;
+        queued = true;
+        requestAnimationFrame(() => { queued = false; if (open && state.mode === "floating" && !state.fp && !drag) apply(); });
+      });
+      const sc = opts.fit ? root.querySelector<HTMLElement>(opts.fit.scroll) : null;
+      const ab = opts.above ? document.querySelector<HTMLElement>(opts.above) : null;
+      for (const e of [sc, ab]) if (e) ro.observe(e);
+    }
     reload();
   };
 
@@ -340,7 +355,7 @@ export function createDock(opts: DockOptions): DockHandle {
 
   const reserve = (): void => {
     const de = document.documentElement;
-    const r = reservesSpace(state.mode, open && !state.minimized, viewport());
+    const r = reservesSpace(laid, open && !state.minimized, viewport());
     if (opts.rightOf) r.right = false; // a fly-out over the page, beside the right panel: nothing moves under it
     de.classList.toggle("ask-r", r.right);
     de.classList.toggle("ask-b", r.bottom);
@@ -419,6 +434,7 @@ export function createDock(opts: DockOptions): DockHandle {
       st.width = `${state.fw}px`;
       st.height = `${state.fh}px`;
     }
+    laid = mode;
     root.dataset.mode = mode;
     pill.dataset.edge = mode === "bottom" ? "bottom" : "right";
     edge.hidden = mode === "floating";
@@ -435,7 +451,7 @@ export function createDock(opts: DockOptions): DockHandle {
   const slideFrames = (inbound: boolean): Keyframe[] => {
     const r = root.getBoundingClientRect();
     // Beside a right panel (rightOf) it flies out from that panel's edge: a short slide, not across the panel.
-    const off = state.mode === "bottom" ? `translateY(${Math.round(r.height + 24)}px)` : state.mode === "right" ? `translateX(${opts.rightOf ? 40 : Math.round(r.width + 24)}px)` : "translateX(56px)";
+    const off = laid === "bottom" ? `translateY(${Math.round(r.height + 24)}px)` : laid === "right" ? `translateX(${opts.rightOf ? 40 : Math.round(r.width + 24)}px)` : "translateX(56px)";
     const from: Keyframe = { transform: off, opacity: 0 };
     const to: Keyframe = { transform: "translate(0, 0)", opacity: 1 };
     return inbound ? [from, to] : [to, from];
@@ -554,7 +570,7 @@ export function createDock(opts: DockOptions): DockHandle {
   head.addEventListener("pointerdown", (e) => {
     if (e.button !== 0 || !(e.target instanceof Element) || e.target.closest(INTERACTIVE)) return;
     const r = root.getBoundingClientRect();
-    drag = { kind: state.mode === "floating" ? "move" : "pull", id: e.pointerId, sx: e.clientX, sy: e.clientY, rect: { x: r.left, y: r.top, w: r.width, h: r.height }, zone: null };
+    drag = { kind: laid === "floating" ? "move" : "pull", id: e.pointerId, sx: e.clientX, sy: e.clientY, rect: { x: r.left, y: r.top, w: r.width, h: r.height }, zone: null };
     head.setPointerCapture(e.pointerId);
   });
   head.addEventListener("pointermove", (e) => {
@@ -610,7 +626,7 @@ export function createDock(opts: DockOptions): DockHandle {
     const r = root.getBoundingClientRect();
     drag = { kind, dir, id: e.pointerId, sx: e.clientX, sy: e.clientY, rect: { x: r.left, y: r.top, w: r.width, h: r.height }, w: state.w, hb: state.hb };
     e.currentTarget.setPointerCapture(e.pointerId);
-    const cursor = kind === "edge" ? (state.mode === "bottom" ? "ns-resize" : "ew-resize") : getComputedStyle(e.currentTarget).cursor;
+    const cursor = kind === "edge" ? (laid === "bottom" ? "ns-resize" : "ew-resize") : getComputedStyle(e.currentTarget).cursor;
     setDragging(true, cursor);
     root.classList.add("resizing");
   };
@@ -620,8 +636,8 @@ export function createDock(opts: DockOptions): DockHandle {
     const dx = e.clientX - drag.sx;
     const dy = e.clientY - drag.sy;
     if (drag.kind === "edge") {
-      if (state.mode === "right") state.w = clampRight(drag.w - dx, vp);
-      else if (state.mode === "bottom") state.hb = clampBottom(drag.hb - dy, vp);
+      if (laid === "right") state.w = clampRight(drag.w - dx, vp);
+      else if (laid === "bottom") state.hb = clampBottom(drag.hb - dy, vp);
     } else {
       const f = resizeFloat(drag.rect, drag.dir, dx, dy, vp);
       state.fx = f.x; state.fy = f.y; state.fw = f.w; state.fh = f.h; state.fp = true;
@@ -650,12 +666,12 @@ export function createDock(opts: DockOptions): DockHandle {
   // ---- keyboard ----
   const nudge = (dx: number, dy: number, resize: boolean): boolean => {
     const vp = viewport();
-    if (state.mode === "floating") {
+    if (laid === "floating") {
       const r = { x: state.fx, y: state.fy, w: state.fw, h: state.fh };
       const f = resize ? clampFloat({ x: r.x, y: r.y, w: r.w + dx, h: r.h + dy }, vp) : moveFloat(r, dx, dy, vp);
       state.fx = f.x; state.fy = f.y; state.fw = f.w; state.fh = f.h; state.fp = true;
-    } else if (resize && state.mode === "right") state.w = clampRight(state.w - dx, vp);
-    else if (resize && state.mode === "bottom") state.hb = clampBottom(state.hb - dy, vp);
+    } else if (resize && laid === "right") state.w = clampRight(state.w - dx, vp);
+    else if (resize && laid === "bottom") state.hb = clampBottom(state.hb - dy, vp);
     else return false;
     apply();
     persist();

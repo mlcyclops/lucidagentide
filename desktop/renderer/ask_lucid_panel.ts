@@ -230,6 +230,10 @@ export interface AskLucidDeps {
   zoomOf?: string;
   /** Selector of the panel at the window's right edge; docked right, the panel flies out to its left (DockOptions.rightOf). */
   rightOf?: string;
+  /** #781: selector of the composer an unplaced float opens above (DockOptions.above). */
+  above?: string;
+  /** #781: selector of the composer parts an unplaced float may grow down to but never covers (DockOptions.clear). */
+  clear?: string;
   /** P-ASKLUCID.2 (ADR-0582): carry out one action the user just confirmed. Absent = cards are not offered. */
   runAction?(action: AskAction, ctx?: AskActionContext): Promise<AskActionResult>;
   /** P-ASKLUCID.9 (ADR-0600): the image models, the Settings jump and where an edited image opens. */
@@ -479,8 +483,8 @@ export function createAskLucid(deps: AskLucidDeps): AskLucidHandle {
     topBar: deps.topBar,
     zoomOf: deps.zoomOf,
     rightOf: deps.rightOf, // P-ASKLUCID.SPEED1b: docked right, he flies out left of the inspector rail
-    above: ".composer-wrap", // #781: an unplaced float opens above the composer, clear of Send and the tools
-    clear: ".composer-thumbs:not([hidden]), .composer-files:not([hidden]), .composer-row", // #781: may grow to here, never over them
+    above: deps.above,
+    clear: deps.clear,
     fit: { scroll: ".al-log", row: ".al-sug" }, // #781: tall enough for the welcome and one whole suggestion row
     headerStart: head,
     body: panel,
