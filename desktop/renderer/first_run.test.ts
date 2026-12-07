@@ -2,17 +2,9 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, expect, test } from "bun:test";
-import { firstRunEscAction, onboardingBusy, providerPromptNeeded } from "./first_run.ts";
+import { firstRunEscAction, providerPromptNeeded } from "./first_run.ts";
 
 describe("first-run onboarding (#778)", () => {
-  test("nudge holds while onboarding is unsettled, the tour runs, or a modal is open", () => {
-    const idle = { settled: true, tourActive: false, overlayOpen: false };
-    expect(onboardingBusy(idle)).toBe(false);
-    expect(onboardingBusy({ ...idle, settled: false })).toBe(true);
-    expect(onboardingBusy({ ...idle, tourActive: true })).toBe(true);
-    expect(onboardingBusy({ ...idle, overlayOpen: true })).toBe(true);
-  });
-
   test("provider prompt: lockdown, a connected provider, or a stored later skip it", () => {
     const base = { lockdown: false, configured: 0, later: null as string | null };
     expect(providerPromptNeeded(base)).toBe(true);

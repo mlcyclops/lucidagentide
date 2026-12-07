@@ -51,7 +51,7 @@ import { icon, piMark } from "./icons.ts";
 import { aboutHtml, readmeMark } from "./about.ts";
 import { latestNotes, notesSince, type ReleaseNotes } from "./release_notes.ts"; // P-WHATSNEW.1 (ADR-0686)
 import { shouldShowWhatsNew, WHATS_NEW_HINT, whatsNewHtml } from "./whats_new.ts";
-import { firstRunEscAction, onboardingBusy, PROV_LATER_KEY, providerPromptNeeded } from "./first_run.ts"; // #778
+import { firstRunEscAction, PROV_LATER_KEY, providerPromptNeeded } from "./first_run.ts"; // #778
 import { createTriviaGame, isTriviaQuestion, triviaExplainHtml, triviaQuestionHtml, triviaVisible, type TriviaGame, type TriviaQuestion } from "./trivia.ts"; // P-TRIV.1 (ADR-0174)
 import { bankForRole } from "./trivia_roles.ts"; // P-TRIV.2 (ADR-0175): role-aware banks
 import { isIntelNewsItem, newsLineHtml } from "./trivia_news.ts"; // P-TRIV.3 (ADR-0176): the executive INTEL WIRE
@@ -9950,20 +9950,15 @@ async function maybeOnboardPersonal(): Promise<void> {
   // nudge again. Its answer arrives before anything here would show.
   await uiPrefs.ready;
   if (uiPrefs.getItem("lucid.personalNudged") === "1") return; // the toast is one-time; the expanded section persists until they configure
-  // #778: hold the toast while onboarding owns the screen (same signal as maybeWhatsNew), re-checking every 1500ms.
-  const show = (): void => {
-    if (onboardingBusy({ settled: onboardingSettled, tourActive, overlayOpen: !!document.querySelector(".modal-ov, .coach-card, .goal-scrim, #bootCine") })) { window.setTimeout(show, 1500); return; }
-    uiPrefs.setItem("lucid.personalNudged", "1"); // #778: set on show, so a reload mid-onboarding keeps the nudge
-    showToast({
-      title: "Make LucidAgent yours",
-      desc: "Import your ChatGPT, Claude, or Gemini history to tailor replies. It's encrypted on this device, scanned by the security gate, and you can forget or export anything anytime.",
-      meta: "Private · on-device · opt-in",
-      tone: "info",
-      actions: [{ label: "Set up personalization", kind: "ok", run: () => openSettingsTo("personal") }, { label: "Later" }],
-      timeout: 0,
-    });
-  };
-  window.setTimeout(show, 1500);
+  uiPrefs.setItem("lucid.personalNudged", "1");
+  setTimeout(() => showToast({
+    title: "Make LucidAgent yours",
+    desc: "Import your ChatGPT, Claude, or Gemini history to tailor replies. It's encrypted on this device, scanned by the security gate, and you can forget or export anything anytime.",
+    meta: "Private · on-device · opt-in",
+    tone: "info",
+    actions: [{ label: "Set up personalization", kind: "ok", run: () => openSettingsTo("personal") }, { label: "Later" }],
+    timeout: 0,
+  }), 1500);
 }
 
 // ───────────────────────── Knowledge graph (P9.3) ─────────────────────────
