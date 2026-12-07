@@ -1,20 +1,28 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-// desktop/scripts/demo_781.mjs
+// desktop/scripts/demo_p_askfloat_1.mjs
 //
 // Issue #781: Ask Lucid switched to Float with no saved position must open clear of the right rail (#inspector),
 // the title bar and the composer (#send, #ctTimeline, #ctViz), fully inside the window, with its spacing intact
-// (auditBoxes). Each size runs in a fresh incognito context so no float position is stored.
+// (auditBoxes). Each size runs in a fresh incognito context so no float position is stored. Per size:
+//   1. switch to Float: placement checks;
+//   2. reload and open straight into the unplaced float, then wait for the async suggestion chips: checks again
+//      (the chips grow the quick row after open, so the float must settle again);
+//   3. drag the header (docked-right fallback included): it lays out floating where it was dropped;
+//   4. reload and reopen: the dragged rect is kept.
 //
-// Run: node desktop/scripts/demo_781.mjs http://localhost:8016/ [shotDir] [theme]
-//   CHROME=/path/to/chrome overrides the browser. Exit 1 on any violation.
+// Run: LUCID_DEMO_URL=http://localhost:8016/ [LUCID_DEMO_SHOTS=dir] [LUCID_DEMO_THEME=lucid-light]
+//   node desktop/scripts/demo_p_askfloat_1.mjs   (LUCID_DEMO_CHROME overrides the browser). Exit 1 on any violation.
 
 import { auditBoxes, MIN_GAP } from "./demo_p_spacing_1.mjs";
 
 export const SIZES = [[1440, 900], [960, 640], [940, 600], [900, 480]]; // 900x480: no room, A9 docks right
 
-export async function verifyFloat781(page) {
+const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/** Answers first-run modals and tips, then opens Ask Lucid (whatever mode it is in). */
+export async function openAsk(page) {
   const pause = (ms) => new Promise((r) => setTimeout(r, ms));
   await page.waitForSelector("#tbAskLucid", { visible: true, timeout: 30000 });
   // First run: role picker, work email, CUI question cover the app; answer each with its own skip / standard
@@ -42,8 +50,17 @@ export async function verifyFloat781(page) {
   await page.waitForFunction(() => { const d = document.querySelector(".al-dock"); return d && d.getBoundingClientRect().width > 0; }, { timeout: 15000 });
   await pause(800);
   await closeTips();
+}
+
+export async function verifyFloat781(page) {
+  await openAsk(page);
   await page.click('.al-dock .ald-tool[aria-label="Float"]');
   await page.waitForSelector('.al-dock .ald-tool[aria-label="Float"][aria-pressed="true"]', { timeout: 3000 });
+  return probeFloat(page);
+}
+
+/** Placement, composer, header, suggestion-row and spacing checks on the open dock. */
+export async function probeFloat(page) {
   await page.mouse.move(1, 1); // the float may open under the pointer; a hovered tool is not its resting layout
   await pause(600);
   const probe = await page.evaluate(() => {
@@ -87,11 +104,43 @@ export async function verifyFloat781(page) {
   return { ...probe, out: [...probe.out, ...audit.map((a) => `auditBoxes: ${a}`)] };
 }
 
-if (process.argv[1]?.endsWith("demo_781.mjs")) {
-  const [url, shotDir, theme] = process.argv.slice(2);
-  if (!url) throw new Error("usage: node demo_781.mjs <baseUrl> [shotDir] [theme]");
+const rectOf = (page) => page.evaluate(() => { const r = document.querySelector(".al-dock").getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height }; });
+
+/** Steps 2-4 on a page where step 1 already ran. Returns violations. */
+export async function verifyOpenDragPersist(page) {
+  const out = [];
+  // 2. open straight into the unplaced float; the chips load after open (refreshRecs), so wait for them.
+  await page.reload({ waitUntil: "load" });
+  await openAsk(page);
+  await page.waitForSelector(".al-dock .al-chip-rec", { timeout: 8000 }).catch(() => {});
+  await pause(500);
+  const again = await probeFloat(page);
+  out.push(...again.out.map((o) => `straight open: ${o}`));
+  // 3. drag the header 120px left and 40px down (from the fallback right dock this pulls it out floating).
+  const h = await page.evaluate(() => { const r = document.querySelector(".al-dock .ald-head").getBoundingClientRect(); return { x: r.left + 40, y: r.top + r.height / 2 }; });
+  await page.mouse.move(h.x, h.y);
+  await page.mouse.down();
+  for (let i = 1; i <= 10; i++) await page.mouse.move(h.x - 12 * i, h.y + 4 * i);
+  await page.mouse.up();
+  await pause(400);
+  const dropped = await rectOf(page);
+  const st = await page.evaluate(() => ({ mode: document.querySelector(".al-dock").dataset.mode, left: document.querySelector(".al-dock").style.left, saved: JSON.parse(localStorage.getItem("lucid.asklucid.dock.v1") || "{}") }));
+  if (st.mode !== "floating" || !st.left) out.push(`drag: laid out ${st.mode} (left=${st.left || "none"}), want floating at the drop point`);
+  if (st.saved.fp !== true) out.push("drag: placement not stored as user-placed");
+  // 4. reload: the dragged rect comes back as it was.
+  await page.reload({ waitUntil: "load" });
+  await openAsk(page);
+  await pause(600);
+  const back = await rectOf(page);
+  if (["x", "y", "w", "h"].some((k) => Math.abs(back[k] - dropped[k]) > 1)) out.push(`persist: reopened at ${JSON.stringify(back)}, dragged to ${JSON.stringify(dropped)}`);
+  return { mode: again.mode, out };
+}
+
+if (process.argv[1]?.endsWith("demo_p_askfloat_1.mjs")) {
+  const url = process.env.LUCID_DEMO_URL, shotDir = process.env.LUCID_DEMO_SHOTS, theme = process.env.LUCID_DEMO_THEME;
+  if (!url) throw new Error("set LUCID_DEMO_URL (e.g. http://localhost:8016/)");
   const { default: puppeteer } = await import("puppeteer-core");
-  const browser = await puppeteer.launch({ executablePath: process.env.CHROME ?? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", headless: true, args: ["--no-first-run"] });
+  const browser = await puppeteer.launch({ executablePath: process.env.LUCID_DEMO_CHROME ?? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", headless: true, args: ["--no-first-run"] });
   let failed = 0;
   try {
     for (const [w, h] of SIZES) {
@@ -101,14 +150,16 @@ if (process.argv[1]?.endsWith("demo_781.mjs")) {
       await page.goto(url, { waitUntil: "load" });
       const res = await verifyFloat781(page).catch(async (e) => { await page.screenshot({ path: `${shotDir ?? "/tmp"}/error-${w}x${h}.png` }); throw e; });
       // The engine re-stamps its saved theme on boot, so the requested palette goes on after it; themes are colour only.
-      if (theme) { await page.evaluate((t) => { document.documentElement.dataset.theme = t; }, theme); await new Promise((r) => setTimeout(r, 400)); }
+      if (theme) { await page.evaluate((t) => { document.documentElement.dataset.theme = t; }, theme); await pause(400); }
       if (shotDir) await page.screenshot({ path: `${shotDir}/${theme ?? "default"}-${w}x${h}.png` });
-      console.log(`${w}x${h} mode=${res.mode} float=${JSON.stringify(res.rect)} rail=${JSON.stringify(res.rail)} ${res.out.length ? "FAIL" : "ok"}`);
-      for (const o of res.out) console.log(`  - ${o}`);
-      failed += res.out.length;
+      const more = await verifyOpenDragPersist(page);
+      const all = [...res.out, ...more.out];
+      console.log(`${w}x${h} mode=${res.mode}/${more.mode} float=${JSON.stringify(res.rect)} rail=${JSON.stringify(res.rail)} ${all.length ? "FAIL" : "ok"}`);
+      for (const o of all) console.log(`  - ${o}`);
+      failed += all.length;
       await ctx.close();
     }
   } finally { await browser.close(); }
   if (failed) { console.log(`#781 FAILED: ${failed} violation(s)`); process.exit(1); }
-  console.log("#781 passed: a fresh Float Ask Lucid opens clear of the rail, title bar and composer at every size.");
+  console.log("#781 passed: a fresh Float Ask Lucid opens clear of the rail, title bar and composer, settles after its chips load, and keeps a dragged rect.");
 }
