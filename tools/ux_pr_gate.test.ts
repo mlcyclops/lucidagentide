@@ -160,11 +160,11 @@ describe("prompt bars (P-PROMPTBARS.1, invariant #13)", () => {
       for (const sel of Object.values(bar.ui)) expect(src.includes(sel.replace(/^[#.[]|]$/g, ""))).toBe(true);
     }
   });
-  test("every renderer module that builds a file tray or a + menu is a registered bar (a new bar must be added)", () => {
+  test("every renderer module that builds a file tray, a + menu or a Dictate button is a registered bar (a new bar must be added)", () => {
     const dir = join(ROOT, "desktop", "renderer");
     const known = new Set([...reg.bars.map((b) => b.module), ...reg.shared]);
     const builders = readdirSync(dir).filter((f) => f.endsWith(".ts") && !f.endsWith(".test.ts"))
-      .filter((f) => /\b(createAttachTray|plusMenuItems)\(/.test(readFileSync(join(dir, f), "utf8")))
+      .filter((f) => /\b(createAttachTray|plusMenuItems|toggleDictation)\(/.test(readFileSync(join(dir, f), "utf8")))
       .map((f) => `desktop/renderer/${f}`);
     expect(builders.filter((f) => !known.has(f))).toEqual([]);
   });

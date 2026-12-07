@@ -111,6 +111,8 @@ import { tipValue } from "./tip_text.ts";
 import { bridge, type LaneEvent, type LaneImage, type LaneView, type LucidBridge } from "./bridge.ts";
 import { adoptStagedIds, attachPolicy, bindFileDrop, clipboardFiles, createAttachTray, folderDropNote, isAttachShortcut, missingFilesNote, mountPlusMenu, pickFiles, plusMenuItems, sentFileMeta, type AttachBridge, type AttachTray } from "./attach_ui.ts";
 import { modCombo } from "./platform.ts";
+import { mergeTranscript } from "./dictation.ts";
+import { dictatingBar, isDictateShortcut, micButtonTip, stopDictation, toggleDictation, waveChipHtml, type MicBar } from "./dictation_mic.ts"; // P-STT.LANE1 (ADR-0754)
 import { MAX_ATTACHMENTS } from "./composer_attachments.ts";
 import { laneDrainReady, stageKeyFor, stageSignature } from "./queue_model.ts";
 import { turnReplyText } from "./lane_transcript.ts";
@@ -314,6 +316,9 @@ const laneLogs = new Map<string, PanelLane>();
 /** P-ATTACH.1 (ADR-0598): the tray painted in the open panel, and whether the attachment policy allows files. */
 let mountedFiles: AttachTray | null = null;
 let filesOn = true;
+/** P-STT.LANE1 (ADR-0754): the panel's Dictate button for each node it was used on (dictation_mic). The words land
+ *  in the box while that node's panel is open; switching to another node or closing the panel ends the session. */
+const panelMics = new Map<string, MicBar>();
 /** Lanes with a prompt from the panel in flight (a second send stages instead). */
 const sending = new Set<string>();
 /** P-VIZ.LANE1: the panel's user size (null: its natural size), as saved; applied clamped to the stage. */
@@ -1137,9 +1142,11 @@ function buildView(): HTMLElement {
           <div class="fleet-queue" data-fleet-queue data-viz-panel-queue hidden></div>
           <div class="fleet-attach" data-viz-panel-attach hidden></div>
           <div class="att-tray fleet-files" data-viz-panel-files hidden></div>
+          ${waveChipHtml("data-viz-panel-wave")}
           <form class="fleet-compose viz-panel-ask" data-viz-panel-form>
             <button type="button" class="fleet-card-btn fleet-plus" data-viz-panel-plus aria-label="Add files or a folder" data-tip="${tipAttr(`Add \u00b7 ${modCombo("U")}`, "Files, photos or a folder for this agent's next prompt. Each file is copied and scanned before it goes. You can also paste or drop them on this panel.")}">${icon("plus", 13)}</button>
             <textarea class="fleet-input" data-viz-panel-input rows="1" spellcheck="false" aria-label="Message this agent"></textarea>
+            <button type="button" class="fleet-card-btn fleet-mic" data-viz-panel-mic data-tip="${esc(micButtonTip())}">${icon("mic", 13)}</button>
             <button type="submit" class="fleet-card-btn fleet-send" data-viz-panel-send aria-label="Send">${icon("send", 13)}</button>
           </form>
           <p class="viz-panel-note" data-viz-panel-note role="status"></p>
@@ -1178,6 +1185,8 @@ function buildView(): HTMLElement {
     if (t.matches("[data-viz-panel-input]") && ev.key === "Enter" && !ev.shiftKey && !ev.isComposing) { ev.preventDefault(); void sendFromPanel(); }
     // P-ATTACH.1 (ADR-0598): Ctrl+U opens the file picker, as on every prompt bar
     if (t.matches("[data-viz-panel-input]") && isAttachShortcut(ev)) { ev.preventDefault(); if (!panelEl("[data-viz-panel-plus]").hidden) pickIntoPanel(false); }
+    // P-STT.LANE1 (ADR-0754): Ctrl+D dictates into this box (the window's Ctrl+D is the main composer's)
+    if (t.matches("[data-viz-panel-input]") && isDictateShortcut(ev)) { ev.preventDefault(); ev.stopPropagation(); togglePanelMic(); }
     if (t.matches(".viz-panel-grip")) onGripKey(ev);
   });
   // P-VIZ.LANE1 (ADR-0683): the lane composer's habits. The box grows with its text; a pasted image (Ctrl+V) or one
@@ -1970,6 +1979,7 @@ function openPanel(id: string): void {
   asks?.close(); // P-VIZ.APPROVE1: one card beside a node at a time
   if (panel?.id !== id) {
     if (panel) { cancelAnimationFrame(panel.raf); window.clearTimeout(panel.flipTimer); }
+    stopPanelMic(); // the box is cleared for the next node
     killArm = null;
     panel = { id, raf: 0, logSig: "", headSig: "", note: "", box: null, side: null, flipTimer: 0 };
     const input = panelEl("[data-viz-panel-input]") as HTMLTextAreaElement;
@@ -1991,6 +2001,7 @@ function openPanel(id: string): void {
 function closePanel(): void {
   closeLook(); // P-WORLDS.CAST2: the look menu belongs to the panel
   talk?.close(); // P-WORLDS.TALK1: its audio, mic and voice menu too
+  stopPanelMic(); // P-STT.LANE1: and the box's dictation
   if (!panel || !view) { panel = null; return; }
   cancelAnimationFrame(panel.raf);
   window.clearTimeout(panel.flipTimer);
@@ -2127,6 +2138,9 @@ function paintPanel(): void {
     input.disabled = !!off; send.disabled = !!off || staging;
     // files and images ride a lane prompt (when the attachment policy allows files); Main takes text from here
     plus.hidden = n.kind !== "agent" || !filesOn; plus.disabled = !!off;
+    // P-STT.LANE1 (ADR-0754): dictation fills the box for an agent and for Main alike; a running session can still be stopped
+    const mic = panelEl("[data-viz-panel-mic]") as HTMLButtonElement;
+    mic.disabled = !!off && dictatingBar() !== panelMics.get(id);
     input.placeholder = place;
     input.setAttribute("aria-label", place);
     send.setAttribute("aria-busy", staging ? "true" : "false");
@@ -2197,6 +2211,35 @@ function addPanelFiles(files: readonly File[], opts: { folder?: boolean } = {}):
   const n = model.nodes.get(panel.id);
   if (!n || n.kind !== "agent" || demo) { setPanelNote("Files ride a prompt to an agent. Open an agent's panel to add them."); return; }
   void panelFiles(panel.id)?.add(files, opts);
+}
+
+/** The open node's Dictate: start or stop dictation into the panel's box, as on the main composer. */
+function togglePanelMic(): void {
+  if (!panel || !view) return;
+  const id = panel.id;
+  const btn = panelEl("[data-viz-panel-mic]") as HTMLButtonElement;
+  let bar = panelMics.get(id);
+  if (!bar) {
+    bar = {
+      button: () => (view && panel?.id === id ? panelEl("[data-viz-panel-mic]") : null),
+      wave: () => (view && panel?.id === id ? panelEl("[data-viz-panel-wave]") : null),
+      onText: (text) => {
+        if (!view || panel?.id !== id) return;
+        const t = panelEl("[data-viz-panel-input]") as HTMLTextAreaElement;
+        t.value = mergeTranscript(t.value, text);
+        autosizeLaneInput(t, PANEL_INPUT_CAP);
+      },
+    };
+    panelMics.set(id, bar);
+  }
+  if (btn.disabled && dictatingBar() !== bar) return;
+  void toggleDictation(bar);
+}
+
+/** End the panel's dictation (another node opened, or the panel closed): its box is about to be cleared or hidden. */
+function stopPanelMic(): void {
+  const live = dictatingBar();
+  if (live && [...panelMics.values()].includes(live)) void stopDictation();
 }
 
 /** "+" (or Ctrl+U): the OS picker, its files onto the lane whose panel was open when it was asked for. */
@@ -2270,6 +2313,7 @@ function onPanelLaneClick(ev: Event, t: HTMLElement): boolean {
   const n = model.nodes.get(id);
   const lg = n?.kind === "agent" && !demo ? laneLog(id) : null;
   if (t.closest("[data-lane-jump]")) { onLaneJumpClick(ev); return true; }
+  if (t.closest("[data-viz-panel-mic]")) { togglePanelMic(); return true; } // P-STT.LANE1 (ADR-0754)
   const chip = t.closest<HTMLElement>("[data-fleet-chip]");
   if (chip) { if (lg) toggleLaneChip(chip, lg); return true; }
   const copy = t.closest<HTMLElement>("[data-fleet-turn-copy]");
@@ -2600,7 +2644,7 @@ function applyPanelMode(focus: boolean): void {
     b.setAttribute("aria-selected", String(on));
     b.tabIndex = on ? 0 : -1;
   }
-  if (mode === "talk") talk?.open(panel.id); else talk?.close();
+  if (mode === "talk") { stopPanelMic(); talk?.open(panel.id); } else talk?.close(); // Talk has its own mic
   if (!focus) return;
   if (mode === "talk") (box.querySelector("[data-viz-talk-input]") as HTMLElement | null)?.focus({ preventScroll: true });
   else { const input = panelEl("[data-viz-panel-input]") as HTMLTextAreaElement; (input.disabled ? panelEl("[data-viz-panel-close]") : input).focus({ preventScroll: true }); }
