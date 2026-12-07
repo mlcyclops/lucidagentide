@@ -1987,11 +1987,22 @@ export class HubComponent implements Component {
             ? ` rename ${this.#promptKind === "space-rename" ? "space" : "tab"}: ${this.#prompt.text}▌  (⏎ save · esc cancel)`
           : "";
     const hint = this.#reader ? " j/k scroll · ctrl+u/d page · esc closes the page" : this.#help ? " any key closes help" : this.#palette ? " palette: type to filter · ⇅ or ⌃n/⌃p move · ⏎ act · esc closes" : composing || ` ${this.#prompt ? DECK_HINTS.prompting : this.#railFocus && railOn ? DECK_HINTS.rail : deckHint} · ⌃k palette · ? help`;
-    const leftPlain = truncateToWidth(composing || (this.#status ? ` ${this.#status}` : hint), Math.max(0, width - Bun.stringWidth(rightPlain) - 1));
-    const pad = Math.max(1, width - Bun.stringWidth(leftPlain) - Bun.stringWidth(rightPlain));
+    const room = Math.max(0, width - Bun.stringWidth(rightPlain) - 2);
+    const leftPlain = composing || this.#status ? truncateToWidth(composing || ` ${this.#status}`, room) : fitHint(hint, room);
+    const pad = Math.max(2, width - Bun.stringWidth(leftPlain) - Bun.stringWidth(rightPlain));
     const statusBar = (this.#status ? AMBER(leftPlain) : TXT_3(leftPlain)) + " ".repeat(pad) + TXT_3(rightPlain);
     return [this.#topBar(width), ...body, strip.line, statusBar];
   }
+}
+
+/** #811: fit a ` a · b · c` hint into `max` cells by dropping whole items from the end; char-truncates only when the first item alone is too wide. */
+export function fitHint(hint: string, max: number): string {
+  const items = hint.split(" · ");
+  for (let n = items.length; n > 0; n--) {
+    const s = items.slice(0, n).join(" · ");
+    if (Bun.stringWidth(s) <= max) return s;
+  }
+  return truncateToWidth(items[0]!, max);
 }
 
 // ---- entry -------------------------------------------------------------------------------------

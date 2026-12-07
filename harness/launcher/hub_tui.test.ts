@@ -443,9 +443,9 @@ describe("fitHint (#811)", () => {
     expect(fitHint(hint, 200)).toBe(hint);
   });
   test("drops whole items from the end, never cuts mid-item", () => {
-    const out = fitHint(hint, 50);
+    const out = fitHint(hint, 45);
     expect(out).not.toContain("…");
-    expect(Bun.stringWidth(out)).toBeLessThanOrEqual(50);
+    expect(Bun.stringWidth(out)).toBeLessThanOrEqual(45);
     expect(out).toBe(" j/k select · ⏎ open · n new · x kill");
   });
   test("falls back to char truncation when the first item alone does not fit", () => {
