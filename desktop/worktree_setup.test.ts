@@ -10,8 +10,8 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  cleanCommands, commandsHash, parseRepoSetupFile, readRepoSetup, REPO_SETUP_FILE, runSetupCommands, setupHold, setupPlan,
-  WorktreeSetupRuns, WorktreeSetupStore, type RepoSetupConfig, type SetupActivity,
+  cleanCommands, commandsHash, parseRepoSetupFile, parseSetupRuns, readRepoSetup, REPO_SETUP_FILE, runSetupCommands, setupHold, setupPlan,
+  SETUP_RUNS_FILE, WorktreeSetupRuns, WorktreeSetupStore, type RepoSetupConfig, type SetupActivity,
 } from "./worktree_setup.ts";
 
 const dirs: string[] = [];
@@ -246,5 +246,104 @@ describe("WorktreeSetupRuns (a lane's setup)", () => {
     expect(runs.get("lane-4")?.state).toBe("ok");
     expect(text).toContain("token=[vault:WTS_TEST_SECRET]");
     expect(text).not.toContain("s3cr3t-value-123");
+  });
+});
+
+// P-PERSIST.1 (ADR-0796): each run's summary and its hold are saved under the data root and read back after a restart.
+describe("saved runs (across an engine restart)", () => {
+  type Held = [string, string | null];
+  const runsWith = (store: WorktreeSetupStore, file: string, holds: Held[] = []) =>
+    new WorktreeSetupRuns({ store, env: () => ({}), scan: allow, file, hold: (laneId, reason) => holds.push([laneId, reason]) });
+
+  test("a blocked run round trips; its hold comes back once the fleet is back, Start anyway is saved, a lane that did not come back is dropped", () => {
+    const root = repoWithFile([writeMarker("never.txt")]);
+    const data = tempDir("data");
+    const file = join(data, SETUP_RUNS_FILE);
+    const store = new WorktreeSetupStore(join(data, "worktree-setup.json"));
+    runsWith(store, file).start({ laneId: "lane-a", root, path: root, branch: "lucid/a" });
+
+    const holds: Held[] = [];
+    const second = runsWith(store, file, holds);
+    expect(second.summary("lane-a")).toMatchObject({ state: "blocked", holding: true });
+    expect(holds).toEqual([]); // no lane to hold until the fleet is back
+    second.fleetLoaded(["lane-a", "lane-other"]);
+    expect(holds).toEqual([["lane-a", "the worktree setup needs approval"]]);
+    expect(second.startAnyway("lane-a")).toEqual({ ok: true });
+
+    const thirdHolds: Held[] = [];
+    const third = runsWith(store, file, thirdHolds);
+    third.fleetLoaded(["lane-a"]);
+    expect(thirdHolds).toEqual([["lane-a", null]]);
+    expect(third.summary("lane-a")?.holding).toBe(false);
+    expect(third.retry("lane-a").ok).toBe(true); // Retry needs only what was saved
+
+    runsWith(store, file).fleetLoaded([]); // lane-a did not come back
+    expect(runsWith(store, file).all()).toEqual([]);
+  });
+
+  test("a run that was running comes back interrupted and holding; Retry runs it again and its success releases the lane", async () => {
+    const root = tempDir("repo-int");
+    const data = tempDir("data");
+    const file = join(data, SETUP_RUNS_FILE);
+    const store = new WorktreeSetupStore(join(data, "worktree-setup.json"));
+    // A real child that stays alive, so the run is still "running" when the next engine reads the file; the test never
+    // waits on it (cancel ends it).
+    store.save(root, [bun("setTimeout(function(){},20000)")], 600);
+    const first = runsWith(store, file);
+    first.start({ laneId: "lane-i", root, path: root, branch: "b" });
+    try {
+      // A new engine reads what the first one left while its command was still going.
+      const holds: Held[] = [];
+      const second = runsWith(store, file, holds);
+      expect(second.summary("lane-i")).toMatchObject({ state: "interrupted", holding: true, done: 0, total: 1 });
+      // A cancel right after Retry lands while the command is still being scanned: it must stop the run before the
+      // command starts, and a canceled setup never succeeded, so the agent stays held.
+      expect(second.retry("lane-i").ok).toBe(true);
+      await second.cancel("lane-i");
+      expect(second.get("lane-i")).toMatchObject({ state: "failed", failure: { reason: "the setup was canceled" }, released: false });
+      const third = runsWith(store, file, holds);
+      third.fleetLoaded(["lane-i"]);
+      expect(holds.at(-1)).toEqual(["lane-i", "the worktree setup failed"]); // held again after the "restart"
+      store.save(root, [bun("process.exit(0)")], 600);
+      expect(third.retry("lane-i").ok).toBe(true);
+      await third.settled("lane-i");
+      expect(third.get("lane-i")).toMatchObject({ state: "ok" });
+      expect(holds.at(-1)).toEqual(["lane-i", null]);
+    } finally {
+      await first.cancel("lane-i");
+    }
+  });
+
+  test("never saves a command's text or its output", async () => {
+    const root = tempDir("repo-quiet");
+    const data = tempDir("data");
+    const file = join(data, SETUP_RUNS_FILE);
+    const store = new WorktreeSetupStore(join(data, "worktree-setup.json"));
+    store.save(root, [bun("console.error('printed-output-xyz');process.exit(3)")], 600);
+    const runs = runsWith(store, file);
+    runs.start({ laneId: "lane-q", root, path: root, branch: "b" });
+    await runs.settled("lane-q");
+    const saved = readFileSync(file, "utf8");
+    expect(saved).not.toContain("printed-output-xyz");
+    expect(saved).not.toContain("process.exit");
+    expect(runsWith(store, file).summary("lane-q")).toEqual(runs.summary("lane-q"));
+  });
+
+  test("a missing, corrupted or other-version file starts with no runs; malformed runs are skipped and the list is bounded", () => {
+    const data = tempDir("data");
+    const store = new WorktreeSetupStore(join(data, "worktree-setup.json"));
+    const file = join(data, SETUP_RUNS_FILE);
+    expect(runsWith(store, file).all()).toEqual([]);
+    for (const bad of ["{oops", "null", "[]", JSON.stringify({ v: 2, runs: [] }), JSON.stringify({ v: 1, runs: "x" })]) {
+      writeFileSync(file, bad);
+      expect(runsWith(store, file).all()).toEqual([]);
+    }
+    const run = (i: number) => ({ laneId: `lane-${i}`, root: "/r", path: `/w/${i}`, branch: "b", state: "failed", attempt: 1, total: 2, done: 1, failure: { index: 1, reason: "exit code 1", exitCode: 1, timedOut: false, gated: false }, blocked: null, startedAt: 1, endedAt: 2, released: false });
+    const junk = [{ ...run(900), state: "exploded" }, { ...run(901), done: 5 }, { ...run(902), laneId: "" }, "nope", null, { ...run(903), attempt: 0 }];
+    expect(parseSetupRuns(JSON.stringify({ v: 1, runs: [run(1), ...junk, run(2), run(1)] }), 10).map((r) => r.laneId)).toEqual(["lane-1", "lane-2"]);
+    const parsed = parseSetupRuns(JSON.stringify({ v: 1, runs: Array.from({ length: 250 }, (_, i) => run(i)) }), 10);
+    expect(parsed.length).toBe(200);
+    expect(parsed.every((r) => r.state === "failed" && r.commands.length === 0 && r.total === 2)).toBe(true);
+    expect(parsed[0]!.laneId).toBe("lane-50"); // the newest 200 of the list
   });
 });

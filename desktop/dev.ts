@@ -159,7 +159,7 @@ import { parseJudgmentReport } from "../harness/judgment/trace_schema.ts"; // P-
 import { openHubWindow } from "./hub_launch.ts"; // P-TUI.2: the Fleet view's Terminal hub button
 import { createLaneWorktree, removeLaneWorktree, worktreeDiffstat, worktreeHead } from "./lane_worktree.ts"; // P-FLEET.WT1: a lane in its own git worktree
 import { readLaneReview, sendReviewNotes } from "./lane_review.ts"; // P-DIFFNOTE.1 (ADR-0782): Review changes on a lane
-import { WorktreeSetupRuns, WorktreeSetupStore } from "./worktree_setup.ts"; // P-WTSETUP.1 (ADR-0787): setup commands in a lane's new worktree
+import { SETUP_RUNS_FILE, WorktreeSetupRuns, WorktreeSetupStore } from "./worktree_setup.ts"; // P-WTSETUP.1 (ADR-0787): setup commands in a lane's new worktree; P-PERSIST.1 (ADR-0796) saves the runs
 import { handleWorktreeRoutes } from "./worktree_routes.ts"; // P-WTSETUP.1 (ADR-0787): /api/worktrees*, Settings > Repository
 import { COORD_ROUTE, Coordination, fleetGoalEdge, fleetLaneEdges, handleCoordCall } from "./coord.ts"; // P-COORD.1 (ADR-0785): coordinator lanes
 import { COORD_DEPTH_DEFAULT, COORD_DEPTH_MAX, coordMaxDepth, coordSettingsView, parseCoordDepthInput } from "./coord_view.ts"; // P-COORD.1: the depth cap
@@ -209,7 +209,7 @@ import { ATTENTION_PREFS_KEY, parseAttentionPrefs } from "./attention.ts"; // P-
 import { PhonePush } from "./phone_push.ts"; // P-PWAPUSH.1 (ADR-0793): Web Push to paired phones
 import { handlePhonePushRoutes } from "./phone_push_routes.ts"; // P-PWAPUSH.1 (ADR-0793): /api/phone-push, /api/phone-push/revoke
 import { vaultDelete, vaultGet, vaultPut } from "./vault_store.ts"; // P-PWAPUSH.1: the VAPID key and the subscriptions
-import { AttentionCenter } from "./attention_center.ts"; // P-ATTN.1 (ADR-0781): the "Needs you" inbox
+import { ATTENTION_FILE, AttentionCenter } from "./attention_center.ts"; // P-ATTN.1 (ADR-0781): the "Needs you" inbox; P-PERSIST.1 (ADR-0796) saves it
 import { handleAttentionRoutes } from "./attention_routes.ts"; // P-ATTN.1 (ADR-0781): /api/attention, /api/attention/ack
 import { lastModel as lastChatModel, resultWindowSetting, setPerCallModelSetting, setResultWindowSetting } from "./settings_store.ts"; // P-CTX.2b (ADR-0579), P-MODEL.11 (ADR-0602)
 import { chatModelContextWindow, resolveResultWindow } from "./result_window.ts"; // P-CTX.2b (ADR-0579)
@@ -1936,6 +1936,7 @@ const worktreeSetup = new WorktreeSetupRuns({
   scan: async (text) => { const d = await scanAndDecide(agentScanner(), text); return { block: d.block, reason: d.reason }; },
   note: (laneId, e) => fleet.noteActivity(laneId, { type: "tool", ...e }),
   hold: (laneId, reason) => fleet.setHold(laneId, reason), // the lane's prompts are staged until its setup is over
+  file: join(process.env.LUCID_DATA_ROOT || join(homedir(), ".omp"), SETUP_RUNS_FILE), // P-PERSIST.1 (ADR-0796): holds survive a restart
 });
 // P-AOS.1 (ADR-0452): the AOS-1 orchestrator state. Its heartbeat is this engine's own pulse: an orbit that
 // sees it age past 1.5x / 3x the interval is looking at a frozen or dead engine.
@@ -2232,8 +2233,18 @@ fleet.observe((laneId, e) => {
   collabManager.tapEvent(ev, laneId); // scoped: only the guests watching THIS lane
 });
 // P-ATTN.1 (ADR-0781): the "Needs you" inbox looks at every lane each 1.5 s (attention_center.ts).
-const attention = new AttentionCenter();
+// P-PERSIST.1 (ADR-0796): saved under the data root, so open items survive a restart.
+const attention = new AttentionCenter({ file: join(process.env.LUCID_DATA_ROOT || join(homedir(), ".omp"), ATTENTION_FILE) });
 attention.start(() => fleet.laneViews());
+/** P-PERSIST.1 (ADR-0796): true until the lanes of the previous engine run are back (held lanes reattached, controller
+ *  lanes restored). /api/fleet/status carries it so the renderer drops review notes only of lanes that are truly gone. */
+let fleetRestoring = true;
+function fleetRestored(): void {
+  fleetRestoring = false;
+  const lanes = fleet.laneViews();
+  attention.fleetLoaded(lanes); // restored items of lanes that did not come back end
+  worktreeSetup.fleetLoaded(lanes.map((l) => l.id)); // a lane that came back is held again until its setup is over
+}
 
 // P-INTERJECT.1: the unified Processes list - everything "running" in this app right now, assembled
 // from the live sources this server already holds. One builder, two consumers: GET /api/processes
@@ -7147,7 +7158,7 @@ return Bun.serve({
         }
         return json({ ok: true, data: { targets: [...live, ...remembered] } });
       }
-      if (p === "/api/fleet/status") return json({ ok: true, data: coord.withLinks(worktreeSetup.decorate(await fleet.status())) }); // P-WTSETUP.1: each lane's setup summary; P-COORD.1: a worker lane carries `coord`
+      if (p === "/api/fleet/status") return json({ ok: true, data: { ...coord.withLinks(worktreeSetup.decorate(await fleet.status())), ...(fleetRestoring ? { restoring: true } : {}) } }); // P-WTSETUP.1: each lane's setup summary; P-COORD.1: a worker lane carries `coord`; P-PERSIST.1: `restoring` until the lanes are back
       // P-COORD.1 (ADR-0785): the coord_* tools. One envelope per call; a wait may hold the request.
       if (p === COORD_ROUTE && req.method === "POST") {
         srv.timeout(req, 0);
@@ -8387,7 +8398,7 @@ async function reattachHeldLanes(): Promise<void> {
 void reattachHeldLanes().catch((e) => console.warn("[fleet] reattach failed:", e)).then(() => restoreControllerLanes(controllerDeps)).then(
   (back) => { if (back.length) console.log(`[controller] restored ${back.length} lane(s): ${back.join(", ")}`); },
   (e) => console.warn("[controller] lane restore failed:", e),
-).finally(() => { controllerDeps.restoring = null; controllerRestore.resolve(); });
+).finally(() => { controllerDeps.restoring = null; controllerRestore.resolve(); fleetRestored(); });
 
 console.log(`\n  ◆ LucidAgentIDE desktop renderer (dev)\n  → http://localhost:${server.port}\n`);
 

@@ -5,9 +5,12 @@
 // item per lane (the newest replaces the older), the bound, a dismissed lane taking its item along, acks, the listener
 // hook the remote push attaches to, and the routes refusing anything but the UI token.
 
-import { describe, expect, it } from "bun:test";
+import { afterEach, describe, expect, it } from "bun:test";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { onAttention, type AttentionEvent, type AttentionLane } from "./attention.ts";
-import { AttentionCenter } from "./attention_center.ts";
+import { AttentionCenter, loadAttentionInbox } from "./attention_center.ts";
 import { handleAttentionRoutes } from "./attention_routes.ts";
 
 const T0 = 5_000_000;
@@ -119,5 +122,78 @@ describe("attention routes", () => {
     expect(all.data).toEqual({ acked: 1, unread: 0 });
     expect(c.view().unread).toBe(0);
     expect((await handleAttentionRoutes(req("/api/attention/ack"), "/api/attention/ack", ctx))!.status).toBe(405);
+  });
+});
+
+// P-PERSIST.1 (ADR-0796): the inbox saved under the data root and read back after a restart.
+describe("saved inbox", () => {
+  const dirs: string[] = [];
+  afterEach(() => { for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });
+  const tempFile = (): string => { const d = mkdtempSync(join(tmpdir(), "lucid-attn-")); dirs.push(d); return join(d, "data", "attention-inbox.json"); };
+  const at = (file: string, now: number, max?: number) => new AttentionCenter({ file, now: () => now, ...(max ? { max } : {}) });
+
+  it("round trips open items, the epoch and the sequence across a restart; acks are saved too", () => {
+    const file = tempFile();
+    const first = at(file, T0);
+    first.observe([lane("lane-0000000a", "needs-approval"), lane("lane-0000000b", "awaiting-input"), lane("lane-0000000c", "awaiting-input")]);
+    expect(first.ack("lane-0000000c")).toBe(1);
+    const before = first.view();
+
+    const second = at(file, T0 + 60_000);
+    expect(second.view()).toEqual(before);
+    expect(second.view().items.map((i) => i.lane_id).sort()).toEqual(["lane-0000000a", "lane-0000000b"]);
+    // The sequence continues, so a notifier that outlived the engine sees only the new item as new.
+    const restored = Math.max(...before.items.map((i) => i.seq));
+    second.fleetLoaded([{ id: "lane-0000000a" }, { id: "lane-0000000b" }, { id: "lane-0000000d" }]);
+    second.observe([lane("lane-0000000a", "needs-approval", { createdAt: T0 }), lane("lane-0000000b", "awaiting-input", { createdAt: T0 }), lane("lane-0000000d", "needs-approval", { createdAt: T0 + 60_001 })]);
+    const d = second.view().items.find((i) => i.lane_id === "lane-0000000d");
+    expect(d?.seq).toBeGreaterThan(restored);
+    expect(second.view().epoch).toBe(before.epoch);
+    second.ack();
+    expect(at(file, T0 + 120_000).view().items).toEqual([]);
+  });
+
+  it("keeps restored items until the fleet is back, then drops those of lanes that did not come back", () => {
+    const file = tempFile();
+    at(file, T0).observe([lane("lane-0000000a", "needs-approval"), lane("lane-0000000b", "needs-approval")]);
+    const after = at(file, T0 + 60_000);
+    after.observe([]); // the engine's first look, before any lane came back
+    expect(after.view().unread).toBe(2);
+    after.fleetLoaded([{ id: "lane-0000000b" }]);
+    expect(after.view().items.map((i) => i.lane_id)).toEqual(["lane-0000000b"]);
+    expect(at(file, T0 + 120_000).view().items.map((i) => i.lane_id)).toEqual(["lane-0000000b"]);
+  });
+
+  it("starts empty from a missing, corrupted, oversized or other-version file, and never throws", () => {
+    const file = tempFile();
+    expect(at(file, T0).view().items).toEqual([]);
+    mkdirSync(join(file, ".."), { recursive: true });
+    for (const bad of ["{not json", "null", "[]", JSON.stringify({ v: 2, epoch: "x", seq: 1, items: [] }), JSON.stringify({ v: 1, epoch: "BAD EPOCH!", seq: 1, items: [] }), "x".repeat(300 * 1024)]) {
+      writeFileSync(file, bad);
+      expect(loadAttentionInbox(file)).toBeNull();
+      expect(at(file, T0).view()).toMatchObject({ items: [], unread: 0 });
+    }
+    expect(loadAttentionInbox(join(file, "..", "missing.json"))).toBeNull();
+  });
+
+  it("skips malformed items and bounds what it reads to the newest, one per lane", () => {
+    const file = tempFile();
+    mkdirSync(join(file, ".."), { recursive: true });
+    const good = (n: number, laneN = n) => ({ lane_id: `lane-${String(laneN).padStart(8, "0")}`, lane_name: "Agent", kind: "needs-approval", at: T0 + n, notify: true, seq: n });
+    const items: unknown[] = Array.from({ length: 12 }, (_, i) => good(i + 1));
+    items.push({ ...good(13), kind: "exploded" }, { ...good(14), seq: -1 }, { ...good(15), lane_id: 7 }, "junk", null, good(16, 12));
+    writeFileSync(file, JSON.stringify({ v: 1, epoch: "abc-123", seq: 99, items }));
+    const v = at(file, T0, 5).view();
+    expect(v.items.map((i) => i.seq)).toEqual([16, 11, 10, 9, 8]); // lane 12 appears once, its newest item
+    expect(v.epoch).toBe("abc-123");
+    const saved = loadAttentionInbox(file, 5);
+    expect(saved?.seq).toBe(99);
+  });
+
+  it("writes nothing but lane ids, names, kinds and times", () => {
+    const file = tempFile();
+    at(file, T0).observe([lane("lane-0000000a", "needs-approval")]);
+    const raw = JSON.parse(readFileSync(file, "utf8")) as { items: Record<string, unknown>[] };
+    expect(Object.keys(raw.items[0]!).sort()).toEqual(["at", "kind", "lane_id", "lane_name", "notify", "seq"]);
   });
 });

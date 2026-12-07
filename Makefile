@@ -2326,3 +2326,8 @@ demo-P-PUSHOPEN.1: ## P-PUSHOPEN.1 (ADR-0797): a tap on a phone push opens that 
 	$(BUN) run desktop/scripts/demo_p_pushopen_1.ts
 	$(BUN) run desktop/scripts/demo_p_pwapush_1.ts
 	$(BUN) run tools/remote-pwa/build.ts
+.PHONY: demo-P-PERSIST.1
+demo-P-PERSIST.1: ## P-PERSIST.1 (ADR-0796): what survives a restart. Unsent Review changes notes come back after the app restarts (a note whose lines are gone is removed and the dialog says so); the Needs you inbox and each agent's worktree setup (summary and hold; a setup that was running comes back "interrupted" with Retry) are saved under the engine data root. Real-UI proof (boots its own isolated QA engine on 7853, restarts it over the same folder with start_qa_fleet --keep, and a fresh browser on CDP 9363; needs `cd desktop && bun run build-holder`): LUCID_DEMO_UI=1
+	$(BUN) test $(TEST_IGNORES) desktop/attention_center.test.ts desktop/worktree_setup.test.ts desktop/worktree_routes.test.ts desktop/renderer/review_notes_store.test.ts desktop/renderer/ui_prefs_store.test.ts harness/adr_numbering.test.ts
+	node --check desktop/scripts/demo_p_persist_1.mjs
+	@if [ "$$LUCID_DEMO_UI" = "1" ]; then $(BUN) desktop/scripts/demo_p_persist_1.mjs; else echo "demo-P-PERSIST.1: set LUCID_DEMO_UI=1 to boot the isolated QA engine (7853) and browser (9363) and run the real-UI proof"; fi
