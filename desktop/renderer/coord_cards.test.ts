@@ -2,11 +2,11 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 // P-COORD.1 (ADR-0785): the coordinator UI's pure builders. What matters: the depth picker offers exactly the engine's
-// range with the stored value selected, the card keeps app.ts's collapsible markup and the user's open state, a
-// failed load offers no picker, and the fleet badge and its tip carry the coordinator and the depth.
+// range with the stored value selected, the row (inside the Subagents card) keeps one swappable host, loading is not a
+// failure and a failed load offers no picker, and the fleet badge and its tip carry the coordinator and the depth.
 
 import { expect, test } from "bun:test";
-import { coordBadgeText, coordBadgeTip, coordDepthOptions, coordSectionHtml, coordSettingsBody, COORD_SEC } from "./coord_cards.ts";
+import { coordBadgeText, coordBadgeTip, coordDepthOptions, coordDepthRowHtml } from "./coord_cards.ts";
 import { resolveSettingsTarget, searchSettings } from "./settings_nav.ts";
 
 const view = { maxDepth: 3, min: 1, max: 8, default: 4 };
@@ -19,25 +19,29 @@ test("the depth picker offers the engine's whole range with exactly the stored d
     .toEqual([[2, false], [3, false], [4, false], [5, true]]);
 });
 
-test("the card is collapsible like every Settings card, keeps its open state, shows the depth, and locks while saving", () => {
-  const closed = coordSectionHtml(view, false);
-  expect(closed).toContain(`data-sec="${COORD_SEC}"`);
-  expect(closed).toContain(`data-setcard="${COORD_SEC}"`);
-  expect(closed).not.toContain("set-coll open");
-  expect(coordSectionHtml(view, true)).toContain("set-coll open");
-  expect(/<span class="set-sub">([^<]*)<\/span>/.exec(coordSectionHtml({ ...view, maxDepth: 6 }, false))?.[1]).toMatch(/\b6\b/);
-  expect(coordSettingsBody(view, true)).toMatch(/data-coord-depth[^>]*disabled/);
-  expect(coordSettingsBody(view, false)).not.toMatch(/data-coord-depth[^>]*disabled/);
+test("the row is one swappable host, is not a card of its own, and locks while saving", () => {
+  const row = coordDepthRowHtml(view, false);
+  expect(row.match(/data-coord-host/g)?.length).toBe(1);
+  expect(row).not.toContain("data-sec=");
+  expect(row).not.toContain("data-setcard=");
+  expect(coordDepthRowHtml(view, true)).toMatch(/data-coord-depth[^>]*disabled/);
+  expect(row).not.toMatch(/data-coord-depth[^>]*disabled/);
 });
 
-test("a failed load offers no picker", () => {
-  expect(coordSettingsBody(null, false)).not.toContain("data-coord-depth");
-  expect(coordSectionHtml(null, true)).toContain(`data-sec="${COORD_SEC}"`); // the card stays in place for the next hydrate
+test("loading shows a skeleton, a failed load offers no picker, and both keep the host for the next hydrate", () => {
+  const loading = coordDepthRowHtml(undefined, false);
+  expect(loading).toContain("set-skel");
+  expect(loading).not.toContain("danger");
+  const failed = coordDepthRowHtml(null, false);
+  expect(failed).not.toContain("data-coord-depth");
+  expect(failed).toContain("danger");
+  for (const html of [loading, failed]) expect(html).toContain("data-coord-host");
 });
 
-test("the card is found by search and by deep link, in Models & providers", () => {
-  expect(searchSettings("nesting depth").map((s) => s.sec)).toEqual([COORD_SEC]);
-  expect(resolveSettingsTarget(COORD_SEC)).toEqual({ cat: "models", sec: COORD_SEC });
+test("search and the deep link land on the Subagents card, in Models & providers", () => {
+  expect(searchSettings("nesting depth").map((s) => s.sec)).toEqual(["subagents"]);
+  expect(searchSettings("coordinator").map((s) => s.sec)).toContain("subagents");
+  expect(resolveSettingsTarget("subagents")).toEqual({ cat: "models", sec: "subagents" });
 });
 
 test("the fleet badge and its tip carry the coordinator and the depth", () => {

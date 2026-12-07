@@ -6127,9 +6127,12 @@ pre:hover .code-copy-btn,pre:focus-within .code-copy-btn{opacity:1}
 .lp-window-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:6px}
 .lp-window-label{flex:none;font-size:12px;color:var(--txt-1);white-space:nowrap}
 .lp-window-sel{flex:1 1 260px;min-width:220px}
-/* P-COORD.1 (ADR-0785): Settings > Coordinator workers, the same labeled-select row as the tool output window */
-.coord-depth-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:6px}
-.coord-depth-label{flex:none;font-size:12px;color:var(--txt-1);white-space:nowrap}
+/* P-COORD.1 (ADR-0785): the worker depth row in Settings > Subagents, the same labeled-select row as the tool output
+   window; the row and its note sit one --set-gap-row apart like every other block in a card body */
+.coord-depth{display:flex;flex-direction:column;gap:var(--set-gap-row,10px)}
+.coord-depth>.set-note{margin-top:0}
+.coord-depth-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.coord-depth-label{flex:none;max-width:100%;font-size:12px;color:var(--txt-1);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .coord-depth-sel{flex:1 1 260px;min-width:220px}
 .lp-add-row .lp-auth-sel{flex:0 0 auto;max-width:52%}
 /* P-VAULT-DEST.1 (ADR-0478): Settings → Vault destinations (Enterprise); reuses the .lp-* row/add-form look */
@@ -11535,7 +11538,8 @@ textarea.kgw-harp-in{resize:vertical;min-height:44px;font-family:var(--mono);fon
 .brh-k{flex:none;font-size:11.5px;color:var(--txt-3)}
 .brh-id{flex:1;min-width:0;font-family:var(--mono);font-size:11.5px;color:var(--accent-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;user-select:all}
 .brh-actions{margin-bottom:10px}
-/* P-WTSETUP.1 (ADR-0787): Settings > Repository (renderer/worktree_settings.ts) and the Fleet card's setup chip. Every
+/* P-WTSETUP.1 (ADR-0787): the Agent worktrees disclosure in Settings > Workspace (renderer/worktree_settings.ts, a
+   .prov-acc accordion) and the Fleet card's setup chip. Every
    label is one line and ellipsizes (AGENTS.md 11); chips never wrap; prose sits in one block element. */
 .wts-h{margin:14px 0 7px;font-size:11.5px;font-weight:650;color:var(--txt-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .wts-h:first-child{margin-top:2px}
@@ -11552,7 +11556,7 @@ textarea.kgw-harp-in{resize:vertical;min-height:44px;font-family:var(--mono);fon
 .wts-cmds-list{margin:0 0 8px;padding:0 0 0 20px;font-size:11.5px;color:var(--txt-2)}
 .wts-cmds-list li{margin:0 0 3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .wts-cmds-list code{font-family:var(--mono);color:var(--txt)}
-[data-sec="repository"] .set-note{margin:0 0 10px}
+.wts-disc .set-note{margin:0 0 10px}
 .set-note.wts-warn{margin:0 0 8px;text-align:left}
 .wts-wts{display:flex;flex-direction:column;gap:10px}
 .wts-wt{min-width:0;padding:10px 11px 0;border:1px solid var(--line-soft);border-radius:10px;background:var(--bg-1)}
@@ -11562,7 +11566,7 @@ textarea.kgw-harp-in{resize:vertical;min-height:44px;font-family:var(--mono);fon
   color:var(--txt-2);background:var(--bg-2)}
 .wts-chip.t-warn{color:var(--amber-txt,var(--amber));background:color-mix(in srgb,var(--amber) 11%,var(--bg-2))}
 .wts-chip.t-ok{color:var(--green-txt,var(--green));background:color-mix(in srgb,var(--green) 11%,var(--bg-2))}
-[data-sec="repository"] .brh-line{margin:0 0 9px}
+.wts-disc .brh-line{margin:0 0 9px}
 .wts-log{margin:0 0 10px;max-height:220px;overflow:auto;padding:8px 10px;border-radius:8px;background:var(--bg-0);color:var(--txt-2);
   font-family:var(--mono);font-size:11px;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere}
 .fleet-setup{flex:none;font-family:var(--mono);font-size:9.5px;white-space:nowrap;border-radius:5px;padding:0 4px;max-width:180px;overflow:hidden;

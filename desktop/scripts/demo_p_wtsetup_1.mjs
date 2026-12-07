@@ -3,16 +3,21 @@
 
 // desktop/scripts/demo_p_wtsetup_1.mjs
 //
-// P-WTSETUP.1 (ADR-0787): real-UI proof of worktree setup commands and the Worktrees list (Settings > Repository),
-// on an ISOLATED QA engine (the scripted fake agent over a sample git workspace). With real mouse input:
+// P-WTSETUP.1 (ADR-0787): real-UI proof of worktree setup commands and the Worktrees list (Settings > Workspace card >
+// "Agent worktrees" disclosure), on an ISOLATED QA engine (the scripted fake agent over a sample git workspace). With
+// real mouse input:
 //   1. the workspace gets a `.lucid/worktree-setup.json` whose one command writes a marker file;
 //   2. an agent spawned in its own worktree BEFORE approval does not run it: its setup is "blocked", no marker;
-//   3. Settings > Workspace > Repository shows the repository's list as not approved; Approve is the topmost element
-//      at its center (document.elementFromPoint) and a real click approves it;
+//   3. Settings > Workspace & profile > Workspace (header clicked open) holds "Agent worktrees" collapsed; then the
+//      blocked agent's Fleet card chip "setup needs approval" > "Open Settings, Agent worktrees" lands on it: Workspace
+//      card open, disclosure open, its summary focused, in view and topmost at its center. It shows the repository's
+//      list as not approved; Approve is the topmost element at its center (document.elementFromPoint) and a real click
+//      approves it;
 //   4. Retry on that worktree's row runs the setup: the marker appears in that worktree;
 //   5. a second agent spawned AFTER approval runs it by itself: the marker appears in its worktree, and
 //      /api/fleet/status reports its setup ok;
-//   6. auditBoxes (demo_p_spacing_1.mjs) passes on the open card, in the Settings window and side panel layouts;
+//   6. auditBoxes (demo_p_spacing_1.mjs) passes on the Workspace card with the disclosure open, in the Settings window
+//      and side panel layouts;
 //   7. Remove on the second worktree's row, then Remove in the confirm dialog (both topmost at their centers): the
 //      row leaves the list, the folder is gone, and its agent was stopped.
 //
@@ -182,28 +187,67 @@ async function clickTopmost(page, sel, label, rowPath = null) {
   return at;
 }
 
-async function openRepositoryCard(page) {
+const DISC = "#setBody details[data-wts-disc]";
+
+/** Settings > Workspace & profile with real clicks, the Workspace card opened by its header; the Agent worktrees
+ *  disclosure inside it must start collapsed (advanced controls stay behind a disclosure, UX checklist item 9). */
+async function checkDisclosureCollapsed(page) {
   const open = await page.evaluate(() => document.body.classList.contains("set-open"));
-  if (!open) await page.click('.rail-btn[data-rail="settings"]');
+  if (!open) await clickTopmost(page, '.rail-btn[data-rail="settings"]', "the Settings rail button");
   await page.waitForSelector('#settings .set-nav-it[data-set-cat="workspace"]', { visible: true, timeout: 8000 });
-  await page.click('#settings .set-nav-it[data-set-cat="workspace"]');
-  await page.waitForSelector('#setBody [data-sec="repository"] [data-setcard="repository"]', { visible: true, timeout: 8000 });
-  const expanded = await page.$eval('#setBody [data-sec="repository"]', (c) => c.classList.contains("open"));
-  if (!expanded) await clickTopmost(page, '[data-sec="repository"] > [data-setcard="repository"]', "the Repository card header");
-  await pause(400);
+  await clickTopmost(page, '#settings .set-nav-it[data-set-cat="workspace"]', "the Workspace & profile category");
+  await page.waitForSelector('#setBody [data-sec="workspace"] > [data-setcard="workspace"]', { visible: true, timeout: 8000 });
+  const expanded = await page.$eval('#setBody [data-sec="workspace"]', (c) => c.classList.contains("open"));
+  if (!expanded) await clickTopmost(page, '[data-sec="workspace"] > [data-setcard="workspace"]', "the Workspace card header");
+  await page.waitForSelector(`${DISC} > summary`, { visible: true, timeout: 10_000 });
+  assert(!(await page.$eval(DISC, (d) => d.open)), "Agent worktrees is open on a first visit; it must start collapsed");
+  assert(!(await page.$('#setBody [data-sec="repository"]')), "the retired Repository card is still rendered");
+  await page.keyboard.press("Escape");
+  await waitFor("Settings to close", () => page.evaluate(() => !document.body.classList.contains("set-open")), 5000);
 }
 
-/** The worktree rows the card shows now. */
-const cardRows = (page) => page.$$eval("#setBody [data-sec='repository'] [data-wts-path]", (rows) => rows.map((r) => r.dataset.wtsPath));
+/** The blocked agent's Fleet card chip > "Open Settings, Agent worktrees", with real clicks, lands on the disclosure:
+ *  Settings on Workspace & profile, the Workspace card open, the disclosure open, its summary focused, inside the
+ *  Settings body's view and topmost at its center, in front of the Fleet (UX checklist item 2). */
+async function openFromSetupChip(page, laneId) {
+  const fleetShown = () => page.evaluate(() => { const g = document.querySelector("#fleetGrid"); return !!g && !g.closest("[hidden]") && g.getClientRects().length > 0; });
+  const openedFleet = !(await fleetShown());
+  if (openedFleet) {
+    await page.evaluate(() => localStorage.setItem("lucid.fleetHome.v1", "grid"));
+    await clickTopmost(page, "#ctFleet", "the Fleet button");
+    await waitFor("the Fleet grid", fleetShown, 8000);
+  }
+  const chip = `#fleetGrid .fleet-card[data-lane="${laneId}"] [data-fleet-setup]`;
+  await waitFor("the blocked agent's setup chip", () => page.evaluate((s) => { const c = document.querySelector(s); return !!c && !c.hidden && c.textContent === "setup needs approval"; }, chip), 15_000);
+  await clickTopmost(page, chip, "the setup chip");
+  await page.waitForSelector('[data-wts-chip="settings"]', { visible: true, timeout: 5000 });
+  await clickTopmost(page, '[data-wts-chip="settings"]', "Open Settings, Agent worktrees");
+  await waitFor("the chip's Open Settings to land on Agent worktrees", () => page.evaluate((sel) => {
+    const cat = document.querySelector('#setBody .set-cat[data-cat="workspace"]');
+    const card = document.querySelector('#setBody [data-sec="workspace"]');
+    const d = document.querySelector(sel);
+    const sum = d?.querySelector("summary");
+    const body = document.querySelector("#settings .set-body");
+    if (!document.body.classList.contains("set-open") || !cat || cat.hidden || !card?.classList.contains("open") || !d?.open || !sum || !body) return false;
+    const r = sum.getBoundingClientRect(), b = body.getBoundingClientRect();
+    if (r.top < b.top - 1 || r.bottom > b.bottom + 1) return false;
+    const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    return !!top && (top === sum || sum.contains(top)) && document.activeElement === sum;
+  }, DISC), 8000);
+  return openedFleet;
+}
+
+/** The worktree rows the disclosure shows now. */
+const cardRows = (page) => page.$$eval(`${DISC} [data-wts-path]`, (rows) => rows.map((r) => r.dataset.wtsPath));
 
 async function auditCard(page, layout) {
-  await page.$eval('#setBody [data-sec="repository"]', (c) => c.scrollIntoView({ block: "start" }));
+  await page.$eval(DISC, (c) => c.scrollIntoView({ block: "start" }));
   await pause(250);
-  const steps = await page.$eval('#setBody [data-sec="repository"]', (c) => Math.max(1, Math.ceil(c.getBoundingClientRect().height / (document.querySelector("#settings .set-body").clientHeight * 0.8))));
+  const steps = await page.$eval(DISC, (c) => Math.max(1, Math.ceil(c.getBoundingClientRect().height / (document.querySelector("#settings .set-body").clientHeight * 0.8))));
   const problems = [];
   for (let s = 0; s < steps; s++) {
     await page.$eval("#settings .set-body", (b, s) => {
-      const c = b.querySelector('[data-sec="repository"]');
+      const c = b.querySelector("details[data-wts-disc]");
       if (c) b.scrollTop += c.getBoundingClientRect().top - b.getBoundingClientRect().top + s * b.clientHeight * 0.8 - 8;
     }, s);
     await pause(150);
@@ -241,15 +285,18 @@ export async function verifyWorktreeSetup(page, origin, token) {
   assert(heldLane?.held && heldLane.queued.length === 1 && heldLane.turns === 0, `the lane does not hold its first prompt: ${JSON.stringify(heldLane)}`);
   results.push("first prompt held (staged) while setup needs approval");
 
-  // 3. approve in Settings > Repository with a real click
+  // 3. collapsed by default; the setup chip's Open Settings lands on it; approve there with a real click
   await passGates(page);
   await dismissToasts(page);
-  await openRepositoryCard(page);
-  await page.waitForSelector("#setBody [data-sec='repository'] [data-wts-approve]", { visible: true, timeout: 10_000 });
-  const listed = await page.$eval("#setBody [data-sec='repository'] .wts-cmds-list", (n) => n.textContent ?? "");
-  assert(listed.includes(MARKER_CMD), `the card does not show the repository's command (${listed})`);
-  await clickTopmost(page, "[data-sec='repository'] [data-wts-approve]", "Approve");
-  await page.waitForSelector("#setBody [data-sec='repository'] [data-wts-revoke]", { visible: true, timeout: 10_000 });
+  await checkDisclosureCollapsed(page);
+  results.push("Workspace card: Agent worktrees collapsed by default, no Repository card");
+  const openedFleet = await openFromSetupChip(page, a.lane.id);
+  results.push("setup chip > Open Settings: Workspace open, Agent worktrees open, focused, in view, topmost");
+  await page.waitForSelector(`${DISC} [data-wts-approve]`, { visible: true, timeout: 10_000 });
+  const listed = await page.$eval(`${DISC} .wts-cmds-list`, (n) => n.textContent ?? "");
+  assert(listed.includes(MARKER_CMD), `the disclosure does not show the repository's command (${listed})`);
+  await clickTopmost(page, "details[data-wts-disc] [data-wts-approve]", "Approve");
+  await page.waitForSelector(`${DISC} [data-wts-revoke]`, { visible: true, timeout: 10_000 });
   const approved = (await call("/api/worktrees")).repos.find((r) => samePath(r.root, root));
   assert(approved?.setup.repo.approval === "approved", `the list is not approved after the click (${approved?.setup.repo.approval})`);
   results.push("Approve: topmost, approved");
@@ -283,7 +330,7 @@ export async function verifyWorktreeSetup(page, origin, token) {
   results.push("approved spawn: setup ran by itself");
 
   // 6. spacing, both Settings layouts
-  await waitFor("both worktrees on the card (the open card refreshes itself)", async () => (await cardRows(page)).length >= 2, 25_000);
+  await waitFor("both worktrees in the disclosure (the open disclosure refreshes itself)", async () => (await cardRows(page)).length >= 2, 25_000);
   const problems = [];
   const startLayout = await page.$eval("#settings", (s) => s.dataset.layout);
   for (const want of ["window", "panel"]) {
@@ -291,13 +338,13 @@ export async function verifyWorktreeSetup(page, origin, token) {
     problems.push(...await auditCard(page, want));
   }
   if (await page.$eval("#settings", (s) => s.dataset.layout) !== startLayout) { await page.click("#setLayoutBtn"); await pause(500); }
-  assert(!problems.length, `auditBoxes on the Repository card:\n  ${problems.join("\n  ")}`);
+  assert(!problems.length, `auditBoxes on the Workspace card with Agent worktrees open:\n  ${problems.join("\n  ")}`);
   results.push("auditBoxes: window and panel clean");
 
   // 7. Remove the second worktree from the list
   await dismissToasts(page);
   const rowB = (await cardRows(page)).find((p) => samePath(p, b.worktree.path));
-  assert(rowB, "the second worktree is not on the card");
+  assert(rowB, "the second worktree is not in the disclosure");
   // The setup's marker is an uncommitted file, so git refuses a plain Remove: the refusal must leave the folder and
   // the agent alone and offer Force remove, which then ends both (the stuck-delete recovery).
   await clickTopmost(page, "[data-wts-remove]", "Remove on the second worktree", rowB);
@@ -323,6 +370,7 @@ export async function verifyWorktreeSetup(page, origin, token) {
   const lanes = (await call("/api/fleet/status")).lanes;
   assert(!lanes.some((l) => l.id === b.lane.id), "the agent in the removed worktree is still listed");
   results.push("Force remove: confirmed, row gone, folder gone, agent stopped");
+  if (openedFleet) await page.$eval("#ctFleet", (b) => b.click()).catch(() => {}); // put the Fleet back as found
   return results;
 }
 
@@ -358,7 +406,7 @@ if (import.meta.main || process.argv[1]?.endsWith("demo_p_wtsetup_1.mjs")) {
     const results = await verifyWorktreeSetup(page, origin, await engineToken(origin));
     assert(!errors.length, `page errors: ${errors.join(" | ")}`);
     for (const r of results) log(`ok  ${r}`);
-    console.log("P-WTSETUP.1 passed: an unapproved repository setup is blocked, Approve (topmost) unblocks it, Retry and a new worktree agent run it (marker files), the card passes auditBoxes in both Settings layouts, and Remove (topmost, confirmed) takes a worktree off the list with its folder and agent.");
+    console.log("P-WTSETUP.1 passed: an unapproved repository setup is blocked, Agent worktrees starts collapsed in the Workspace card and the setup chip's Open Settings lands on it open, Approve (topmost) unblocks it, Retry and a new worktree agent run it (marker files), the Workspace card passes auditBoxes in both Settings layouts, and Remove (topmost, confirmed) takes a worktree off the list with its folder and agent.");
   } catch (e) {
     console.error(`P-WTSETUP.1 FAILED: ${e?.message ?? e}`);
     process.exitCode = 1;

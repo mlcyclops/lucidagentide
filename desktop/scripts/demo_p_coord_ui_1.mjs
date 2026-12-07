@@ -4,9 +4,10 @@
 // desktop/scripts/demo_p_coord_ui_1.mjs
 //
 // P-COORD.1 (ADR-0785): real-UI proof of the two coordinator surfaces, against an isolated QA engine:
-//   1. Settings > Models & providers > Coordinator workers: the depth picker is the topmost element at its center,
-//      choosing 2 saves it (toast, the card's header, and the engine's GET /api/coord/settings all say 2), auditBoxes
-//      is clean on the open card in both Settings layouts (window and side panel), and the original depth is put back.
+//   1. Settings > Models & providers > Subagents (opened with a real click on its header): the worker depth row's
+//      picker is the topmost element at its center, choosing 2 saves it (toast, the picker after its repaint, and the
+//      engine's GET /api/coord/settings all say 2), auditBoxes is clean on the open card in both Settings layouts
+//      (window and side panel), and the original depth is put back.
 //   2. The fleet card badge: a QA lane runs the coordinator script (desktop/scripts/coord_demo/coord_demo.json), whose
 //      coord steps call the engine's coord route for real as that lane, so two REAL worker lanes start in their own
 //      worktrees. Each worker's card shows "worker of QA Coordinator, depth 1", topmost at its center, auditBoxes clean
@@ -71,9 +72,9 @@ export async function verifyCoordUi(page) {
     await cdp.send("Emulation.setDeviceMetricsOverride", { width: SIZES[0].width, height: SIZES[0].height, deviceScaleFactor: 0, mobile: false });
     await pause(500);
 
-    // ── 1. the Settings card ──
-    const card = '#settings .set-body .set-coll[data-sec="coordWorkers"]';
-    const select = `${card} [data-coord-depth]`;
+    // ── 1. the worker depth row in the Subagents card ──
+    const card = '#settings .set-body .set-coll[data-sec="subagents"]';
+    const select = `${card} [data-coord-host] [data-coord-depth]`;
     if (!(await page.evaluate(() => document.body.classList.contains("set-open")))) await page.click('.rail-btn[data-rail="settings"]');
     await page.waitForSelector("#settings .set-nav-it", { visible: true, timeout: 5000 });
     startLayout = await page.$eval("#settings", (s) => s.dataset.layout);
@@ -84,7 +85,7 @@ export async function verifyCoordUi(page) {
       await page.select(select, String(depth));
       await until(() => toast(/Worker nesting depth saved/), `${label}: no "saved" toast after picking ${depth}`, 6000);
       await until(async () => (await api("/api/coord/settings"))?.maxDepth === depth, `${label}: the engine did not store depth ${depth}`, 6000);
-      await until(() => page.$eval(`${card} .set-sub`, (s, d) => s.textContent === `up to ${d} level${d === 1 ? "" : "s"}`, depth).catch(() => false), `${label}: the card header does not say ${depth}`, 4000);
+      await until(() => page.$eval(select, (s, d) => !s.disabled && s.value === String(d), depth).catch(() => false), `${label}: the repainted picker does not show ${depth}`, 4000);
       await dismissToasts();
     };
     for (const want of ["window", "panel"]) {
@@ -99,10 +100,28 @@ export async function verifyCoordUi(page) {
       await until(() => shown(select), `${want}: the depth picker never showed`, 6000);
       const target = startDepth === 2 ? 3 : 2;
       await pick(target, `${want} layout`);
-      await audit("#settings .set-body", `${want} layout, Coordinator workers open`);
+      await audit("#settings .set-body", `${want} layout, Subagents open`);
       await pick(startDepth, `${want} layout (restore)`);
       results.push({ settings: want, picked: target, restored: startDepth });
     }
+    // The retired card is gone, and search still lands on the setting: close Subagents with a real click, search
+    // "nesting depth", click the hit; it opens Subagents expanded with the picker on screen (UX checklist items 1, 2).
+    assert(!(await page.$('#setBody [data-sec="coordWorkers"]')), "the retired Coordinator workers card is still rendered");
+    if (await page.$eval(card, (c) => c.classList.contains("open"))) {
+      await page.$eval(`${card} > .set-coll-h`, (h) => h.scrollIntoView({ block: "start" }));
+      await page.click(`${card} > .set-coll-h`);
+      await until(async () => !(await shown(select)), "the Subagents header click did not close the card", 4000);
+    }
+    await page.click("#setSearch", { clickCount: 3 });
+    await page.keyboard.type("nesting depth");
+    const hitSel = '#setNav [data-set-jump="subagents"]';
+    await page.waitForSelector(hitSel, { visible: true, timeout: 4000 });
+    const hitTop = await topmost(hitSel);
+    assert(hitTop.ok, `the "nesting depth" search hit is covered by ${hitTop.why}`);
+    await page.click(hitSel);
+    await until(() => page.$eval(card, (c) => c.classList.contains("open")).catch(() => false), "the search hit did not open Subagents", 4000);
+    await until(() => shown(select), "the search hit did not show the depth picker", 6000);
+    results.push({ search: "nesting depth -> Subagents, open" });
     if (await page.$eval("#settings", (s) => s.dataset.layout) !== startLayout) await page.click("#setLayoutBtn");
     await page.keyboard.press("Escape");
     await pause(400);
@@ -190,6 +209,6 @@ if (import.meta.main || (typeof process !== "undefined" && process.argv[1]?.ends
     const page = (await browser.pages()).find((p) => p.url().startsWith(url));
     if (!page) throw new Error(`No page at ${url}`);
     console.log(JSON.stringify(await verifyCoordUi(page), null, 2));
-    console.log("P-COORD.1 UI passed: the Coordinator workers depth picker saves in both Settings layouts, real worker lanes show \"worker of <coordinator>, depth 1\" on their cards wide and narrow, and stopping the coordinator stops them.");
+    console.log("P-COORD.1 UI passed: the worker depth picker in Settings > Subagents saves in both Settings layouts and search lands on it, real worker lanes show \"worker of <coordinator>, depth 1\" on their cards wide and narrow, and stopping the coordinator stops them.");
   } finally { await browser.disconnect(); }
 }
