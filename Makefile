@@ -2231,6 +2231,6 @@ demo-P-FLEET.MIN1: ## P-FLEET.MIN1 (ADR-0751): no dock covers the titlebar (the 
 
 .PHONY: demo-P-CRASHDUMP.1
 demo-P-CRASHDUMP.1: ## P-CRASHDUMP.1 (ADR-0748, issue #764): local crash dumps under <userData>/crash-dumps (Windows: %LOCALAPPDATA%\<userData name>\crash-dumps; crashReporter, uploadToServer false), pruned at startup to the newest 5 within 14 days plus the newest main-process dump, WER LocalDumps from the per-machine installer, folder shown in Settings > Developer. Forces a dev-build main-process crash and asserts a minidump. Real-UI note check (isolated QA engine with LUCID_CRASH_DUMP_DIR set): LUCID_DEMO_CDP_URL=ws://... LUCID_DEMO_URL=http://127.0.0.1:<port>/ node desktop/scripts/demo_p_crashdump_note.mjs
-	$(BUN) test $(TEST_IGNORES) desktop/crash_dumps.test.ts
+	$(BUN) test $(TEST_IGNORES) desktop/crash_dumps.test.ts desktop/crash_dumps_installer.test.ts desktop/local_agent_manifest.test.ts
 	node --check desktop/scripts/demo_p_crashdump_note.mjs
-	cd desktop && $(BUN) run build && node scripts/demo_p_crashdump_1.mjs
+	cd desktop && $(BUN) run build && $(BUN) scripts/demo_p_crashdump_1.mjs

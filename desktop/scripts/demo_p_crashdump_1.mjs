@@ -5,26 +5,27 @@
 // leaves a minidump in the folder crashDumpDirFor() names (macOS/Linux: <userData>/crash-dumps; Windows:
 // %LOCALAPPDATA%\<userData name>\crash-dumps). Runs the real built main (dist/main.js, `bun run build` first)
 // with LUCID_DEV_FORCE_CRASH=1 against a throwaway --user-data-dir and, on Windows, a throwaway LOCALAPPDATA,
-// so the user's own data is never touched and nothing is left behind. Usage (from desktop/): node scripts/demo_p_crashdump_1.mjs
+// so the user's own data is never touched and nothing is left behind. Usage (from desktop/): bun scripts/demo_p_crashdump_1.mjs
 
 import { spawnSync } from "node:child_process";
+import { createRequire } from "node:module";
 import { mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { crashDumpDirFor } from "../crash_dumps.ts";
 
 const PORT = "7886";
-const win = process.platform === "win32";
 const base = mkdtempSync(join(tmpdir(), "crashdump-demo-"));
 const userData = join(base, "ud");
 const localAppData = join(base, "local");
 mkdirSync(localAppData);
 try {
-  const r = spawnSync(join("node_modules", ".bin", win ? "electron.cmd" : "electron"), [".", `--user-data-dir=${userData}`], {
+  // The electron package exports its binary path (electron.exe on Windows): no .cmd shim, no shell, no quoting.
+  const electron = createRequire(import.meta.url)("electron");
+  const r = spawnSync(electron, [".", `--user-data-dir=${userData}`], {
     env: { ...process.env, LUCID_DEV_FORCE_CRASH: "1", LUCID_PORT: PORT, LOCALAPPDATA: localAppData },
     stdio: "inherit",
     timeout: 60_000,
-    shell: win, // Node refuses to spawn a .cmd without a shell
   });
   if (r.error) throw r.error;
   if (r.status === 0) throw new Error("electron exited cleanly: the forced crash did not happen");

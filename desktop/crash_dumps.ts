@@ -5,7 +5,7 @@
 // cap, and the Windows Error Reporting LocalDumps values the per-machine installer writes. Nothing here
 // uploads: Electron's crashReporter runs with uploadToServer:false and WER LocalDumps is a local-only feature.
 
-import { closeSync, openSync, readFileSync, readSync, readdirSync, statSync, unlinkSync } from "node:fs";
+import { closeSync, fstatSync, openSync, readFileSync, readSync, readdirSync, statSync, unlinkSync } from "node:fs";
 import { basename, isAbsolute, join, posix, win32 } from "node:path";
 
 export const CRASH_DUMP_DIR_NAME = "crash-dumps";
@@ -57,6 +57,8 @@ export function planDumpPrune(files: DumpFile[], opts: PruneOptions = {}): strin
 const mdString = (t: string): Buffer => { const b = Buffer.alloc(4 + t.length); b.writeUInt32LE(t.length, 0); b.write(t, 4); return b; };
 const PTYPE = mdString("ptype"), BROWSER = mdString("browser");
 const SCAN_BYTES = 4 * 1024 * 1024;
+/** At most this many of the newest fresh dumps are read when looking for main, so a crash loop stays cheap. */
+const SCAN_FILES = 20;
 
 /** True for a main-process dump: a WER `<exe>.<pid>.dmp` whose pid main recorded, or a crashpad dump whose
  *  `ptype` annotation is `browser` (Chromium's name for the main process). Unreadable means not main. */
@@ -66,7 +68,7 @@ export function isMainProcessDump(path: string, mainPids: Set<string>): boolean 
   let fd: number | undefined;
   try {
     fd = openSync(path, "r");
-    const buf = Buffer.alloc(Math.min(SCAN_BYTES, statSync(path).size));
+    const buf = Buffer.alloc(Math.min(SCAN_BYTES, fstatSync(fd).size));
     const n = readSync(fd, buf, 0, buf.length, 0);
     const head = buf.subarray(0, n);
     return head.includes(PTYPE) && head.includes(BROWSER);
@@ -94,7 +96,7 @@ export function pruneCrashDumps(dir: string, opts: PruneOptions = {}): string[] 
   // Only the newest few can be kept for being main, so scan those alone, newest first, stopping at the first hit.
   files.sort((a, b) => b.mtimeMs - a.mtimeMs);
   const now = opts.now ?? Date.now(), maxAgeMs = opts.maxAgeMs ?? CRASH_DUMP_MAX_AGE_MS;
-  for (const f of files) {
+  for (const f of files.slice(0, SCAN_FILES)) {
     if (now - f.mtimeMs > maxAgeMs) break;
     if (isMainProcessDump(f.path, mainPids)) { f.main = true; break; }
   }
