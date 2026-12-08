@@ -24,9 +24,11 @@
 //            which the allowlist refuses.
 //   forced   the broker's own `-c` set (git_broker.forcedConfig: hooks from an empty host-only folder, fsmonitor off,
 //            https-only protocols, no submodule recursion, no pager) and its environment (git_broker.brokerEnv: no
-//            inherited GIT_*, no prompts, a no-op editor). The one exception is `repoHooks`, for the commit panel's
-//            Commit: hooks run from the repository's own folder, `<common dir>/hooks`, named on the command line so
-//            no config can point them anywhere else.
+//            inherited GIT_*, no prompts, a no-op editor), with LUCID's tokens and every provider key scrubbed out
+//            first (child_env.ts, ADR-0804), so a hook or a program git starts never reads a model key. Provider
+//            names that cannot be read refuse the call (fail-closed). The one exception is `repoHooks`, for the
+//            commit panel's Commit: hooks run from the repository's own folder, `<common dir>/hooks`, named on the
+//            command line so no config can point them anywhere else.
 //
 // Diff-like callers add `--no-textconv --no-ext-diff`, so a driver the user defined globally never runs on
 // agent-written files either.
@@ -34,6 +36,7 @@
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { gitExe } from "../harness/runs/sandbox_exec.ts";
+import { liveProviderNames, scrubChildEnv } from "./child_env.ts";
 import { brokerEnv, emptyHooksDir, forcedConfig, hold, refusedConfigKey } from "./git_broker.ts";
 
 export interface HostGitResult {
@@ -57,8 +60,11 @@ export interface HostGitOptions {
   /** The call rewrites the repository config (`branch -d` drops the branch's section), so the config is checked but
    *  not held open: git must replace it. Such a call runs nothing from config (no hook, filter or pager). */
   writesConfig?: boolean;
-  /** Extra environment. GIT_DIR, GIT_COMMON_DIR and GIT_WORK_TREE are always the ones found. */
+  /** Extra environment, kept as given (never scrubbed). GIT_DIR, GIT_COMMON_DIR and GIT_WORK_TREE are always the
+   *  ones found. */
   env?: Record<string, string>;
+  /** The provider env names scrubbed from the engine's environment (default: child_env.liveProviderNames). */
+  providerNames?: Iterable<string>;
 }
 
 export interface HostRepoPaths { gitDir: string; commonDir: string; top: string }
@@ -66,8 +72,17 @@ export interface HostRepoPaths { gitDir: string; commonDir: string; top: string 
 const TIMEOUT_MS = 60_000;
 const OUT_CAP = 64 * 1024 * 1024;
 
-/** The engine's environment minus every GIT_* and proxy variable, plus the broker's (read at each call). */
-const baseEnv = (): Record<string, string> => brokerEnv(process.env, { gitDir: null, workTree: null, proxyUrl: null });
+/** The engine's environment minus LUCID's tokens and every provider key (child_env.scrubChildEnv), minus every GIT_*
+ *  and proxy variable, plus the broker's (read at each call). */
+const baseEnv = (providerNames: readonly string[]): Record<string, string> =>
+  brokerEnv(scrubChildEnv(process.env, providerNames), { gitDir: null, workTree: null, proxyUrl: null });
+
+/** The provider env names to scrub: the caller's, else Settings > Providers'. A string when they cannot be read. */
+function scrubNames(given: Iterable<string> | undefined): string[] | string {
+  try { return [...(given ?? liveProviderNames())]; } catch (e) {
+    return `LUCID could not read the provider key names to keep them out of git's environment, so it did not run git: ${e instanceof Error ? e.message : String(e)}`;
+  }
+}
 
 /** The broker's forced `-c` set with `hooksDir` as the hooks folder, plus `safe.directory=*` (the repo_probe rule:
  *  a repository on a share owned by another account is still the user's to read). */
@@ -102,17 +117,20 @@ async function run(argv: readonly string[], env: Record<string, string>, timeout
 }
 
 /** Where the repository holding `dir` keeps its files, as git finds them with the forced config (rev-parse runs no
- *  hook, filter or fsmonitor). `err` is git's own answer for a folder outside any repository. */
-export async function hostRepoPaths(dir: string): Promise<HostRepoPaths | { err: string }> {
-  const r = await run([...forced(emptyHooksDir()), "-C", dir, "rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir", "--show-toplevel"], baseEnv(), TIMEOUT_MS, 64 * 1024);
+ *  hook, filter or fsmonitor). `err` is git's own answer for a folder outside any repository, or why git did not run
+ *  (`providerNames` as in HostGitOptions). */
+export async function hostRepoPaths(dir: string, o: { providerNames?: Iterable<string> } = {}): Promise<HostRepoPaths | { err: string }> {
+  const names = scrubNames(o.providerNames);
+  if (typeof names === "string") return { err: names };
+  const r = await run([...forced(emptyHooksDir()), "-C", dir, "rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir", "--show-toplevel"], baseEnv(names), TIMEOUT_MS, 64 * 1024);
   const [gitDir, commonDir, top] = r.out.split(/\r?\n/).map((s) => s.trim());
   if (r.code !== 0 || !gitDir || !commonDir || !top) return { err: r.err || "not a git repository" };
   return { gitDir: resolve(gitDir), commonDir: resolve(commonDir), top: resolve(top) };
 }
 
 /** Null when every key in the repository config is one host git may read; else why git does not run there. */
-async function configRefusal(config: string): Promise<string | null> {
-  const r = await run(["config", "--file", config, "--list", "--name-only", "-z"], baseEnv(), TIMEOUT_MS, 1024 * 1024);
+async function configRefusal(config: string, providerNames: readonly string[]): Promise<string | null> {
+  const r = await run(["config", "--file", config, "--list", "--name-only", "-z"], baseEnv(providerNames), TIMEOUT_MS, 1024 * 1024);
   if (r.code !== 0) return `LUCID could not read ${config} to check it, so it does not run git on this repository: ${r.err.split(/\r?\n/).pop() || "unknown error"}`;
   const bad = refusedConfigKey(r.out.split("\0").filter(Boolean));
   return bad
@@ -122,9 +140,11 @@ async function configRefusal(config: string): Promise<string | null> {
 
 /** Run `git -C dir <args>` as the user under the rules in the header. Never throws. */
 export async function hostGit(dir: string, args: readonly string[], o: HostGitOptions = {}): Promise<HostGitResult> {
-  const found = await hostRepoPaths(dir);
-  if ("err" in found) return { ok: false, code: 128, out: "", err: found.err, capped: false, refused: null };
   const refuse = (why: string): HostGitResult => ({ ok: false, code: 128, out: "", err: why, capped: false, refused: why });
+  const names = scrubNames(o.providerNames);
+  if (typeof names === "string") return refuse(names);
+  const found = await hostRepoPaths(dir, { providerNames: names });
+  if ("err" in found) return { ok: false, code: 128, out: "", err: found.err, capped: false, refused: null };
   const config = join(found.commonDir, "config");
   const held: { close(): void }[] = [];
   try {
@@ -138,9 +158,9 @@ export async function hostGit(dir: string, args: readonly string[], o: HostGitOp
         held.push(h);
       }
     }
-    const bad = await configRefusal(config);
+    const bad = await configRefusal(config, names);
     if (bad) return refuse(bad);
-    const env = { ...baseEnv(), ...o.env, GIT_DIR: found.gitDir, GIT_COMMON_DIR: found.commonDir, GIT_WORK_TREE: found.top };
+    const env = { ...baseEnv(names), ...o.env, GIT_DIR: found.gitDir, GIT_COMMON_DIR: found.commonDir, GIT_WORK_TREE: found.top };
     const hooksDir = o.repoHooks ? join(found.commonDir, "hooks") : emptyHooksDir();
     return { ...(await run([...forced(hooksDir), "-C", dir, ...args], env, o.timeoutMs ?? TIMEOUT_MS, o.cap ?? OUT_CAP)), refused: null };
   } finally {

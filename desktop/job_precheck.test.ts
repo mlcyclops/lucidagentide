@@ -22,6 +22,35 @@ describe("runPrecheck (real processes)", () => {
     expect(r.pass).toBe(true);
     expect(r.tail).toBe("from-lane-env");
   });
+  // ADR-0804: the precheck never gets a model key or LUCID's tokens; the overlay's workspace secrets still reach it.
+  test("no provider key and no LUCID token reach the precheck; PATH, HOME and the overlay do", async () => {
+    const parent: Record<string, string> = { JOBPRE_TEST_PROVIDER: "provider-secret-1", JOBPRE_TEST_API_KEY: "shape-secret-2", LUCID_JOBPRE_TEST_TOKEN: "lucid-secret-3", HOME: process.env.HOME ?? tmpdir() };
+    const saved = Object.fromEntries(Object.keys(parent).map((k) => [k, process.env[k]]));
+    Object.assign(process.env, parent);
+    const names = ["JOBPRE_TEST_PROVIDER", "JOBPRE_TEST_API_KEY", "LUCID_JOBPRE_TEST_TOKEN", "JOBPRE_WS_API_KEY", "HOME"];
+    // PATH is printed as a flag: the whole value can outgrow the output tail the result keeps.
+    const script = `console.log(JSON.stringify([${names.map((n) => `process.env.${n}`).join(",")},!!process.env.PATH]))`;
+    let r: PrecheckResult | null = null;
+    try {
+      r = await runPrecheck(pre(`"${process.execPath}" -e "${script}"`), {
+        ...io, env: () => ({ JOBPRE_WS_API_KEY: "ws-secret-4" }), providerNames: () => ["JOBPRE_TEST_PROVIDER"],
+      });
+    } finally {
+      for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+    }
+    expect(r?.pass).toBe(true);
+    const [provider, shaped, lucid, ws, home, path] = JSON.parse(r?.tail ?? "[]") as (string | boolean | null)[];
+    expect([provider, shaped, lucid]).toEqual([null, null, null]);
+    expect(ws).toBe("ws-secret-4");
+    expect(home).toBe(parent.HOME!);
+    expect(path).toBe(true);
+  });
+  test("provider names that cannot be read skip the precheck without running it (fail-closed)", async () => {
+    const r = await runPrecheck(pre("echo ran"), { ...io, providerNames: () => { throw new Error("settings unreadable"); } });
+    expect(r.pass).toBe(false);
+    if (!r.pass) expect(r.reason).toContain("settings unreadable");
+    expect(r.tail).toBe("");
+  });
   test("a non-zero exit fails with the exit code and the output tail", async () => {
     const r = await runPrecheck(pre("echo nothing new&& exit 3"), io);
     expect(r).toMatchObject({ pass: false, exitCode: 3, reason: "the precheck exited 3" });

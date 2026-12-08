@@ -51,7 +51,8 @@ export interface IssueDetail extends IssueItem {
 }
 
 /** Why a source shows a message instead of a list. `ready` lists; every other status is a configuration state. */
-export type IssueSourceStatus = "ready" | "no-gh" | "no-auth" | "no-repo" | "no-key" | "error";
+/** "blocked": the regulated gate (regulated_policy.ts) turned the source off; the message carries its reason. */
+export type IssueSourceStatus = "ready" | "no-gh" | "no-auth" | "no-repo" | "no-key" | "error" | "blocked";
 
 /** The lane remembered for an issue; `live` when the fleet still has it. */
 export interface IssueLaneRef { id: string; name: string; branch: string; live: boolean }

@@ -25,6 +25,9 @@
 //   - STOP CASCADES. A coordinator lane that stops, by any path (Stop, Dismiss, stop-for-update, coord_stop from its
 //     own coordinator), stops its workers, and theirs. Merging a worker's branch stays the user's action: nothing
 //     here merges, rebases or deletes a branch.
+//   - An ADMIN may turn coordinator agents off (ADR-0804, managed `features.coordinator`, GPO FeatureCoordinator).
+//     Then spawn, send, wait and branches answer the reason as an `unavailable` error and nothing starts; stop stays
+//     open, so workers can always be wound down. Each refusal is audited by regulated_policy.featureAllowed.
 //   - Every call answers ONE envelope: { ok: true, result } or { ok: false, error: { code, message } }.
 //   - HOST GIT stays inside the ADR-0399 boundary. /api/coord/call is an agent route and the agent can write the
 //     repository, so spawn and branches reach git only through lane_worktree.ts, whose every call goes through
@@ -36,6 +39,7 @@ import { hmacSha256, randomBytes } from "../harness/crypto/fips_crypto.ts";
 import type { LaneEvent } from "./fleet_lanes.ts";
 import type { WorktreeDiffstat, WorktreeResult } from "./lane_worktree.ts";
 import { tokenValid } from "./origin_guard.ts";
+import { featureAllowed, featureVerdict, livePolicyContext, type FeatureVerdict, type PolicyContext, type RegulatedFeature } from "./regulated_policy.ts";
 import type { CoordLink } from "./coord_view.ts"; // the pure half (depth cap parsing, the card's link), shared with the renderer
 
 export const COORD_ROUTE = "/api/coord/call";
@@ -169,6 +173,8 @@ export interface CoordDeps {
   };
   goal?: CoordGoal;
   maxDepth(): number;
+  /** May the coordinator feature run (ADR-0804). Defaults to the live, audited verdict (featureAllowed). */
+  policy?: (feature: RegulatedFeature, tool: string) => FeatureVerdict;
   /** Where the records live; null keeps them in memory (tests). */
   path: string | null;
   now?: () => number;
@@ -259,6 +265,13 @@ export class Coordination {
     if (caller !== "master") {
       const lane = this.#deps.lane(caller);
       if (!lane || lane.status === "stopped") return fail("unauthorized", `the caller "${caller}" is not a running agent`);
+    }
+    // ADR-0804: an admin may turn coordinator agents off. Starting, messaging, waiting on and listing the branches of
+    // workers is refused; stop stays open so a coordinator can always wind its workers down.
+    if (op === "spawn" || op === "send" || op === "wait" || op === "branches") {
+      const policy = this.#deps.policy ?? ((f: RegulatedFeature, tool: string): FeatureVerdict => featureAllowed(f, tool));
+      const v = policy("coordinator", `coord_${op}`);
+      if (!v.allowed) return fail("unavailable", `${v.reason} No worker is started or messaged; coord_stop still stops your running workers.`);
     }
     const a = args && typeof args === "object" ? args : {};
     switch (op) {
@@ -549,6 +562,13 @@ export async function handleCoordCall(coord: Coordination, body: unknown, channe
   if (!proven) return { status: 403, envelope: fail("unauthorized", "the caller could not prove its identity") };
   const envelope = await coord.call(from, prop(body, "op"), prop(body, "args"));
   return { status: 200, envelope };
+}
+
+/** Why coordinator agents are off (the Settings card's note, coordSettingsView `off`), or null when they may run.
+ *  The pure verdict: loading the card is not a refusal, so it is not audited. */
+export function coordinatorOffReason(ctx: PolicyContext = livePolicyContext()): string | null {
+  const v = featureVerdict("coordinator", ctx);
+  return v.allowed ? null : v.reason;
 }
 
 // ── adapters over the real fleet and goal (dev.ts and the demo wire these) ──────────────────────────────

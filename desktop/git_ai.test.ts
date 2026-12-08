@@ -15,7 +15,7 @@ import {
   CHECKS_MAX, COMMENT_CHARS, DIFF_CAP, DRAFT_SYSTEM, FAILED_RUNS_MAX, GitAi, HOOK_TAIL_CHARS, HOOK_TAIL_LINES, LOG_TAIL_LINES,
   capTail, checksRepairPrompt, classifyCommitFailure, cleanDraft, draftUserPrompt, failingChecks, hookRepairPrompt, parseChecks,
   parsePrView, parseReviewComments, parseReviews, plainText, realGitAiIo, reviewRepairPrompt, runIdFromLink, stageIdFor,
-  type GitAiDeps, type HookFailure, type RunResult,
+  type GitAiDeps, type HookFailure, type PolicyGate, type RunResult,
 } from "./git_ai.ts";
 
 const FIX = join(import.meta.dir, "fixtures", "git_ai");
@@ -175,10 +175,11 @@ describe("GitHub CLI output (recorded fixtures)", () => {
 // ── the engine flow over injected deps ───────────────────────────────────────────────────────────────────
 
 interface Fake { deps: GitAiDeps; staged: { laneId: string; text: string; stageId: string }[]; gh: string[][]; completes: number }
-function fake(o: { git?: (args: string[]) => RunResult; gh?: (args: string[]) => RunResult; scan?: (t: string) => { block: boolean; reason: string }; reply?: string } = {}): Fake {
+function fake(o: { git?: (args: string[]) => RunResult; gh?: (args: string[]) => RunResult; scan?: (t: string) => { block: boolean; reason: string }; reply?: string; policy?: PolicyGate } = {}): Fake {
   const f: Fake = { staged: [], gh: [], completes: 0, deps: null as unknown as GitAiDeps };
   const seen = new Set<string>();
   f.deps = {
+    policy: o.policy ?? (() => ({ allowed: true, by: null, reason: "" })),
     git: async (_cwd, args) => o.git?.(args) ?? { code: 0, out: "", err: "" },
     gh: async (_cwd, args) => { f.gh.push(args); return o.gh?.(args) ?? { code: 0, out: "", err: "" }; },
     complete: async () => { f.completes++; return o.reply ?? "Add a"; },
@@ -256,6 +257,24 @@ describe("GitAi", () => {
     const s = await new GitAi(out.deps).prState("lane-1");
     expect(s.ok && s.data.gh).toBe("signed-out");
     expect(out.gh.some((a) => a[0] === "pr")).toBe(false);
+  });
+
+  test("a refused github gate starts no gh process and the reason reaches the reply", async () => {
+    const asked: { feature: string; host: string | null | undefined }[] = [];
+    const policy: PolicyGate = (feature, _tool, target) => { asked.push({ feature, host: target?.host }); return { allowed: false, by: "lockdown", reason: "gate-reason-x" }; };
+    const f = fake({ git: hookRepo, policy, gh: (a) => a[0] === "pr" && a[1] === "view" ? { code: 0, out: fixture("pr_view.json"), err: "" } : { code: 0, out: "[]", err: "" } });
+    const ai = new GitAi(f.deps);
+    const s = await ai.prState("lane-1");
+    expect(s.ok && s.data.gh).toBe("blocked");
+    expect(s.ok && s.data.pr).toBeNull();
+    expect(s.ok && s.data.note).toContain("gate-reason-x");
+    for (const r of [await ai.sendChecks("lane-1"), await ai.sendReviews("lane-1")]) {
+      expect(r.ok).toBe(false);
+      expect(!r.ok && r.error).toContain("gate-reason-x");
+    }
+    expect(f.gh).toHaveLength(0);
+    expect(f.staged).toHaveLength(0);
+    expect(asked.every((a) => a.feature === "github" && a.host === "api.github.com")).toBe(true);
   });
 
   test("send failing checks reads each failed run once, at most FAILED_RUNS_MAX, and stages one prompt", async () => {

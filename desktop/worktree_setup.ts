@@ -25,7 +25,10 @@
 // `scan` (dev.ts wires the scanner gate; any scan failure blocks), runs in the worktree with the lane's env
 // overlay (dev.ts passes the same function the fleet spawns lanes with), and every output line passes the vault
 // redactor (harness/omp/vault_redact_extension.ts buildRedactor over LUCID_VAULT_REDACT_NAMES) before it is kept
-// or shown. A redactor that cannot be built withholds every line (fail-closed).
+// or shown. A redactor that cannot be built withholds every line (fail-closed). Unlike the lane's agent, a setup
+// command never gets LUCID's tokens or a provider key (child_env.scrubChildEnv, ADR-0804): the overlay's workspace
+// secrets stay (names env_name_policy.mayHoldWorkspaceEnv allows), its LUCID_* routing does not, and provider names
+// that cannot be read stop the run before a command starts.
 //
 // BOUNDS. Each command has the repository's timeout (default 10 minutes); a command that outlives it has its whole
 // process tree killed and the run fails with that reason. Commands run one after another; the first failure stops
@@ -36,6 +39,8 @@ import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { buildRedactor, type VaultSecret } from "../harness/omp/vault_redact_extension.ts";
+import { liveProviderNames, scrubChildEnv } from "./child_env.ts";
+import { mayHoldWorkspaceEnv } from "./env_name_policy.ts";
 
 /** The repository's own list, relative to the main checkout's top level. */
 export const REPO_SETUP_FILE = join(".lucid", "worktree-setup.json");
@@ -245,8 +250,10 @@ export type RunOutcome = { ok: true; ran: number } | { ok: false; ran: number; f
 export interface RunCommandsOpts {
   commands: readonly string[];
   cwd: string;
-  /** The env overlay on top of process.env (the lane's own overlay). */
+  /** The env overlay on top of process.env (the lane's own overlay); see setupChildEnv for what reaches a command. */
   env: Readonly<Record<string, string>>;
+  /** The provider env names scrubbed from a command's environment (default: child_env.liveProviderNames). */
+  providerNames?: () => Iterable<string>;
   timeoutMs: number;
   /** The security gate. Must never throw "allow": a throw is treated as a block. */
   scan: (text: string) => Promise<{ block: boolean; reason: string }>;
@@ -254,6 +261,13 @@ export interface RunCommandsOpts {
   onStep?: (step: { index: number; command: string; status: "open" | "done" | "failed"; elapsedMs?: number }) => void;
   signal?: AbortSignal;
   now?: () => number;
+}
+
+/** The env a setup command runs with: the engine's env (process.env) plus the lane's overlay, minus LUCID's
+ *  tokens and every provider key (child_env.scrubChildEnv); the overlay's workspace secrets survive (the names a
+ *  workspace secret may take), the overlay's LUCID_* routing for the lane's agent does not. */
+export function setupChildEnv(overlay: Readonly<Record<string, string>>, providerNames: Iterable<string>): Record<string, string> {
+  return scrubChildEnv({ ...process.env, ...overlay }, providerNames, Object.keys(overlay).filter(mayHoldWorkspaceEnv));
 }
 
 /** The redactor for one run: every vault value the overlay names (LUCID_VAULT_REDACT_NAMES), read from the env the
@@ -350,13 +364,15 @@ function runOne(command: string, o: RunCommandsOpts, env: NodeJS.ProcessEnv): Pr
 /** Run the commands in order in `cwd`; the first failure (gate, start error, non-zero exit, timeout, abort) stops. */
 export async function runSetupCommands(o: RunCommandsOpts): Promise<RunOutcome> {
   const now = o.now ?? Date.now;
-  const env: NodeJS.ProcessEnv = { ...process.env, ...o.env };
+  let env: NodeJS.ProcessEnv | null = null, envError = "";
+  try { env = setupChildEnv(o.env, (o.providerNames ?? liveProviderNames)()); } catch (e) { envError = e instanceof Error ? e.message : String(e); }
   for (const [index, command] of o.commands.entries()) {
     const fail = (reason: string, extra: Partial<CommandFailure> = {}): RunOutcome => {
       o.onStep?.({ index, command, status: "failed" });
       return { ok: false, ran: index, failure: { index, command, reason, exitCode: null, timedOut: false, gated: false, ...extra } };
     };
     if (o.signal?.aborted) return fail("the setup was canceled");
+    if (!env) return fail(`the provider key names could not be read to keep them out of its environment: ${envError}`);
     let verdict: { block: boolean; reason: string };
     try { verdict = await o.scan(command); } catch { verdict = { block: true, reason: "fail-closed: the scan could not run" }; }
     if (verdict.block) return fail(`the security gate blocked it: ${verdict.reason}`, { gated: true });
@@ -432,6 +448,8 @@ export interface WorktreeSetupDeps {
   readRepo?: (root: string) => RepoSetupFile;
   /** The lane's env overlay (dev.ts: the same function the fleet spawns lanes with). */
   env: (laneId: string, cwd: string) => Record<string, string>;
+  /** The provider env names kept out of a command's environment (default: child_env.liveProviderNames). */
+  providerNames?: () => Iterable<string>;
   scan: (text: string) => Promise<{ block: boolean; reason: string }>;
   /** Report a setup step into the lane's activity (dev.ts: fleet.noteActivity). */
   note?: (laneId: string, e: SetupActivity) => void;
@@ -571,7 +589,7 @@ export class WorktreeSetupRuns {
     let redact: (text: string) => string;
     try { redact = setupRedactor({ ...process.env, ...env }); } catch { redact = () => "[output withheld: the vault redactor could not be built]"; }
     const outcome = await runSetupCommands({
-      commands: run.commands.map((c) => c.command), cwd: run.path, env, timeoutMs, scan: this.#deps.scan, signal: ctl.signal, now: () => this.#now(),
+      commands: run.commands.map((c) => c.command), cwd: run.path, env, providerNames: this.#deps.providerNames, timeoutMs, scan: this.#deps.scan, signal: ctl.signal, now: () => this.#now(),
       onLine: (text, stream) => {
         let safe: string;
         try { safe = redact(text); } catch { safe = "[output withheld: the vault redactor failed]"; }

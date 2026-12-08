@@ -109,6 +109,8 @@ export interface HostStartOpts {
 export interface CollabPushSink {
   /** The VAPID public key (base64url), or null when the engine cannot hold one (no OS vault): fail-closed. */
   vapidKey(): Promise<string | null>;
+  /** ADR-0804: why policy keeps phone push off (regulated posture, FIPS, CUI lockdown), or null. Asked first. */
+  blocked?(): string | null;
   /** False while the desktop's Phone push switch or its master notification switch is off. */
   enabled(): boolean;
   /** Keep a subscription for this guest. Re-validates everything (allowed push service, key shapes). */
@@ -289,6 +291,9 @@ export class CollabHost {
     const sink = this.#push;
     if (!sink) { answer({ available: false, subscribed: false, message: "This desktop does not send phone notifications." }); return; }
     const named = typeof frame.endpoint === "string" && frame.endpoint.length <= MAX_PUSH_ENDPOINT ? frame.endpoint : "";
+    let why: string | null;
+    try { why = sink.blocked?.() ?? null; } catch { why = "This desktop cannot send phone notifications: its security policy could not be read."; }
+    if (why) { answer({ available: false, subscribed: false, message: why }); return; }
     void (async () => {
       let vapidKey: string | null = null;
       try { vapidKey = await sink.vapidKey(); } catch { vapidKey = null; }

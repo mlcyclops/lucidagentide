@@ -9,7 +9,7 @@ import { expect, test } from "bun:test";
 import { coordBadgeText, coordBadgeTip, coordDepthOptions, coordDepthRowHtml } from "./coord_cards.ts";
 import { resolveSettingsTarget, searchSettings } from "./settings_nav.ts";
 
-const view = { maxDepth: 3, min: 1, max: 8, default: 4 };
+const view = { maxDepth: 3, min: 1, max: 8, default: 4, off: null };
 
 test("the depth picker offers the engine's whole range with exactly the stored depth selected", () => {
   const html = coordDepthOptions(view);
@@ -36,6 +36,17 @@ test("loading shows a skeleton, a failed load offers no picker, and both keep th
   expect(failed).not.toContain("data-coord-depth");
   expect(failed).toContain("danger");
   for (const html of [loading, failed]) expect(html).toContain("data-coord-host");
+});
+
+test("when the org turned coordinator agents off, the row's note carries its reason (escaped) in place of the explainer", () => {
+  const reason = "Coordinator agents is turned off by <Acme> (FeatureCoordinator).";
+  const off = coordDepthRowHtml({ ...view, off: reason }, false);
+  expect(off.match(/data-coord-host/g)?.length).toBe(1);
+  expect(off).toContain("data-coord-off");
+  expect(off).toContain("&lt;Acme&gt;");
+  expect(off).not.toContain("<Acme>");
+  expect(off.match(/class="set-note/g)?.length).toBe(1); // the existing note slot, not a second note
+  expect(coordDepthRowHtml(view, false)).not.toContain("data-coord-off");
 });
 
 test("search and the deep link land on the Subagents card, in Models & providers", () => {

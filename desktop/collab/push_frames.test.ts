@@ -19,9 +19,12 @@ import { COLLAB_PROTOCOL_VERSION, isGuestFrame, isHostFrame, type LucidCollabFra
 import { DEFAULT_ATTENTION_PREFS } from "../attention.ts";
 import { memoryPhonePushStore, PhonePush } from "../phone_push.ts";
 import { b64uEncode, generateEcdhKeyPair } from "../web_push.ts";
+import type { FeatureVerdict } from "../regulated_policy.ts";
 
 const HEADER = { sessionId: "s1", title: "Push", model: "m", hostName: "desk", startedAt: 1 };
 const GUEST_PEER = 7;
+/** An allowing policy, names shown, audit discarded: results never depend on this machine's FIPS, lockdown or managed config. */
+const OPEN = { policy: (): FeatureVerdict => ({ allowed: true, by: null, reason: "" }), agentName: (n: string) => n, audit: () => {} };
 
 /** Host and guest transports joined by a sealing pipe; `wire` holds every sealed frame, as the relay would see it. */
 async function pipe() {
@@ -74,7 +77,7 @@ describe("push frames (P-PWAPUSH.1)", () => {
   it("round-trip status, subscribe and unsubscribe between a real guest and host, sealed on the wire", async () => {
     const p = await pipe();
     const token = generateWriteToken();
-    const engine = new PhonePush({ store: memoryPhonePushStore(), prefs: () => DEFAULT_ATTENTION_PREFS });
+    const engine = new PhonePush({ ...OPEN, store: memoryPhonePushStore(), prefs: () => DEFAULT_ATTENTION_PREFS });
     new CollabHost(p.host, { header: HEADER, writeToken: token, allowGuestWrite: true, push: engine.sink() }).start();
     const infos = answers();
     const { guest, welcomed } = join(p.guest, "rick@example.com", token, infos.take);
@@ -108,7 +111,7 @@ describe("push frames (P-PWAPUSH.1)", () => {
 
   it("refuses a view guest (core and host), and a host without a sink answers available false", async () => {
     const p = await pipe();
-    const engine = new PhonePush({ store: memoryPhonePushStore(), prefs: () => DEFAULT_ATTENTION_PREFS });
+    const engine = new PhonePush({ ...OPEN, store: memoryPhonePushStore(), prefs: () => DEFAULT_ATTENTION_PREFS });
     const real = engine.sink();
     const sinkCalls: string[] = [];
     const sink: CollabPushSink = { ...real, subscribe: (guest, sub, device) => { sinkCalls.push("subscribe"); return real.subscribe(guest, sub, device); } };
@@ -136,10 +139,26 @@ describe("push frames (P-PWAPUSH.1)", () => {
     expect(await got.next()).toMatchObject({ available: false, subscribed: false });
   });
 
+  it("answers the policy's reason when phone push is refused, and makes no VAPID key", async () => {
+    const p = await pipe();
+    const token = generateWriteToken();
+    const store = memoryPhonePushStore();
+    const engine = new PhonePush({ store, prefs: () => DEFAULT_ATTENTION_PREFS, policy: () => ({ allowed: false, by: "fips", reason: "POLICY-REASON" }) });
+    new CollabHost(p.host, { header: HEADER, writeToken: token, allowGuestWrite: true, push: engine.sink() }).start();
+    const infos = answers();
+    const { guest, welcomed } = join(p.guest, "rick@example.com", token, infos.take);
+    await welcomed;
+    expect(guest.pushSubscribe(await phoneSub("https://fcm.googleapis.com/fcm/send/x"), "iPhone")).toBe(true);
+    const info = await infos.next();
+    expect(info).toMatchObject({ available: false, subscribed: false, message: "POLICY-REASON" });
+    expect(engine.phones()).toEqual([]);
+    expect(store.values.size).toBe(0);
+  });
+
   it("an unregistered peer (no hello) is refused", () => {
     const sent: { frame: LucidCollabFrame; to: number }[] = [];
     const t: HostTransport = { connect() {}, close() {}, send: (frame, to = 0) => { sent.push({ frame, to }); } };
-    const engine = new PhonePush({ store: memoryPhonePushStore(), prefs: () => DEFAULT_ATTENTION_PREFS });
+    const engine = new PhonePush({ ...OPEN, store: memoryPhonePushStore(), prefs: () => DEFAULT_ATTENTION_PREFS });
     new CollabHost(t, { header: HEADER, allowGuestWrite: true, push: engine.sink() }).start();
     t.onFrame?.({ t: "push", op: "status" }, 9);
     expect(sent).toEqual([{ frame: { t: "push-info", available: false, subscribed: false, message: expect.any(String) }, to: 9 }]);

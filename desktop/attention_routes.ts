@@ -17,6 +17,7 @@
 import { parseAttentionPrefs, type AttentionPrefs } from "./attention.ts";
 import type { AttentionCenter, AttentionView } from "./attention_center.ts";
 import { tokenValid } from "./origin_guard.ts";
+import { livePolicyContext, notificationAgentName } from "./regulated_policy.ts";
 
 export const ATTENTION_ROUTES: readonly string[] = ["/api/attention", "/api/attention/ack"];
 const MAX_BODY = 4 * 1024;
@@ -36,6 +37,9 @@ export interface AttentionRouteCtx {
   viewing: () => string | null;
   /** The stored notification settings (the ATTENTION_PREFS_KEY ui preference), or undefined. */
   prefs: () => string | undefined;
+  /** An agent's name as notifications may show it. Default regulated_policy.ts notificationAgentName ("An agent" when
+   *  policy hides names). */
+  agentName?: (name: string) => string;
 }
 
 const reply = (status: number, body: unknown): Response =>
@@ -48,7 +52,13 @@ export async function handleAttentionRoutes(req: Request, p: string, ctx: Attent
   if (!tokenValid(req.headers.get("x-lucid-token"), ctx.uiToken)) return fail(403, "forbidden");
   if (p === "/api/attention") {
     if (req.method !== "GET") return fail(405, "method not allowed");
-    const feed: AttentionFeed = { ...ctx.center.view(), viewing: ctx.viewing(), prefs: parseAttentionPrefs(ctx.prefs()) };
+    // ADR-0804: names are masked here, on the engine, so the Electron notifier needs no policy of its own.
+    const view = ctx.center.view();
+    let named: (n: string) => string;
+    if (ctx.agentName) named = ctx.agentName;
+    else { const pc = livePolicyContext(); named = (n) => notificationAgentName(n, pc); }
+    const items = view.items.map((i) => ({ ...i, lane_name: named(i.lane_name) }));
+    const feed: AttentionFeed = { ...view, items, viewing: ctx.viewing(), prefs: parseAttentionPrefs(ctx.prefs()) };
     return reply(200, { ok: true, data: feed });
   }
   if (req.method !== "POST") return fail(405, "method not allowed");

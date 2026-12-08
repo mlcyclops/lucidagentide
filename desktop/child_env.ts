@@ -30,7 +30,13 @@ export function scrubChildEnv(src: Readonly<Record<string, string | undefined>>,
   return out;
 }
 
+/** How long a read of the provider names is reused: host git runs several calls per action, and reading them loads
+ *  the settings. A key saved within this window is still scrubbed by its `_API_KEY` shape. */
+const NAMES_TTL_MS = 5_000;
+let names: { at: number; list: string[] } | null = null;
+
 /** The env names Settings > Providers configures and the keys the user saved. */
-export function liveProviderNames(): string[] {
-  return [...providerConfigEnvs(), ...Object.keys(loadSettings().keys ?? {})];
+export function liveProviderNames(now: number = Date.now()): string[] {
+  if (!names || now - names.at > NAMES_TTL_MS) names = { at: now, list: [...providerConfigEnvs(), ...Object.keys(loadSettings().keys ?? {})] };
+  return names.list;
 }
