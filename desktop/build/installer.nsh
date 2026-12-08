@@ -80,7 +80,8 @@
     !insertmacro lucidRemoveCliForwarder
     # P-WAKE.1 (ADR-0483): every armed scheduled job owns a per-user task "LUCID Job <id>" that carries WakeToRun.
     # Left behind, it would keep waking the machine for a missing exe. schtasks has no wildcard delete, so the
-    # Task Scheduler cmdlets remove them all (the uninstalling user's own tasks; nothing else matches the prefix).
+    # Task Scheduler cmdlets remove them all. A per-user uninstall sees only that user's tasks; a per-machine
+    # (elevated) uninstall sees every user's, so it removes every user's LUCID Job tasks. Nothing else matches the prefix.
     nsExec::ExecToLog `"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -WindowStyle Hidden -Command "Get-ScheduledTask -TaskName 'LUCID Job *' -ErrorAction SilentlyContinue | Unregister-ScheduledTask -Confirm:$$false"`
     Pop $0
     ${if} $installMode == "all"

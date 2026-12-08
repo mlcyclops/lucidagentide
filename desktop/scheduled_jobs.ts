@@ -187,9 +187,16 @@ function storeFile(): string {
   return process.env.LUCID_SCHEDULED_JOBS_FILE || join(homedir(), ".omp", "lucid-scheduled-jobs.json");
 }
 
-/** P-WAKE.1: present once the one-time wake migration (job_os_task.ts migrateArmedJobs) ran on this store. */
-export function wakeMigrationMarker(): string {
-  return `${storeFile()}.wake-v1`;
+/** P-WAKE.1: the store version saveJobs writes. A store below it predates arm-time nonces and snapshots. */
+export const WAKE_STORE_VERSION = 1;
+
+/** P-WAKE.1: true until the one-time wake migration (job_os_task.ts reconcileJobOsTasks) has been saved INTO the
+ *  store. Recorded in the store itself, never in a side file a tamperer could delete to re-bless an edited job. */
+export function wakeMigrationDue(): boolean {
+  try {
+    const raw: unknown = JSON.parse(readFileSync(storeFile(), "utf8"));
+    return !(raw && typeof raw === "object" && "wakeVersion" in raw && Number(raw.wakeVersion) >= WAKE_STORE_VERSION);
+  } catch { return true; }
 }
 
 function isJob(v: unknown): v is ScheduledJob {
@@ -216,7 +223,7 @@ export function saveJobs(jobs: ScheduledJob[]): void {
   try { mkdirSync(dirname(file), { recursive: true }); } catch { /* exists */ }
   const fd = openSync(file, "w", 0o600); // created private: the store holds each armed job's wake nonce
   try {
-    writeFileSync(fd, JSON.stringify({ jobs }, null, 2), "utf8");
+    writeFileSync(fd, JSON.stringify({ wakeVersion: WAKE_STORE_VERSION, jobs }, null, 2), "utf8");
     try { fchmodSync(fd, 0o600); } catch { /* best-effort on Windows */ }
   } finally { closeSync(fd); }
 }

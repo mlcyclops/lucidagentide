@@ -116,6 +116,11 @@ export function wakeEngineSpawn(o: { execPath: string; importMetaDir: string; ex
   return { ...resolveEngineSpawn({ packaged, repoRoot: repo, bun, exists: o.exists, platform: o.platform }), cwd: repo };
 }
 
+/** The env of an engine a wake spawns: marked, so its /api/engine/shutdown accepts the wake (and no other engine's does). */
+export function wakeSpawnEnv(env: Env): Env {
+  return { ...env, LUCID_ENGINE_WAKE_SPAWNED: "1" };
+}
+
 type Child = { exited: Promise<unknown>; exitCode: number | null; kill: (sig?: number | NodeJS.Signals) => void };
 
 /** Stop an engine this command started: its authenticated shutdown route first (the engine stops its lanes and
@@ -143,7 +148,7 @@ export async function attachEngine(env: Env): Promise<{ engine: JobCliEngine; st
     if (engine) return { engine, stop: null };
   }
   const spawn = wakeEngineSpawn({ execPath: process.execPath, importMetaDir: import.meta.dir, exists: existsSync, platform: process.platform });
-  const a = await attachOrSpawnEngine(env, spawn.cwd, { cmd: [spawn.cmd, ...spawn.args], cwd: spawn.cwd });
+  const a = await attachOrSpawnEngine(wakeSpawnEnv(env), spawn.cwd, { cmd: [spawn.cmd, ...spawn.args], cwd: spawn.cwd });
   if (!a) return null;
   const child = a.child;
   return { engine: a.engine, stop: child ? async () => { await shutdownEngine(a.engine, child); } : null };

@@ -81,3 +81,8 @@ describe("stopping a started engine", () => {
     expect(how).toBe("killed");
   });
 });
+
+test("the engine a wake spawns is marked, so only it accepts the wake's shutdown", async () => {
+  const { wakeSpawnEnv } = await import("./job_cli.ts");
+  expect(wakeSpawnEnv({ HOME: "/h", LUCID_ENGINE_WAKE_SPAWNED: "0" })).toEqual({ HOME: "/h", LUCID_ENGINE_WAKE_SPAWNED: "1" });
+});

@@ -9,7 +9,7 @@
 // timer, schtasks by absolute path with windowsHide.
 
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { JobScheduler, type JobSchedulerDeps } from "./job_scheduler.ts";
@@ -160,6 +160,22 @@ describe("OS task files and commands", () => {
     expect(seen).toHaveLength(1);
     expect(seen[0]!.opts.windowsHide).toBe(true);
     expect(seen[0]!.opts.timeout ?? Infinity).toBeLessThanOrEqual(10_000);
+  });
+  test.skipIf(process.platform === "win32")("darwin: register replaces a planted plist symlink, never writes through it", () => {
+    const home = mkdtempSync(join(tmpdir(), "lucid-wake-acc-"));
+    try {
+      const real = wakeTaskPlan({ platform: "darwin", job: armed(), exe: "/opt/lucid/bin/lucid" });
+      const plan: WakeTaskPlan = { ...real, unitPath: real.unitPath!.replace("~", home) };
+      const victim = join(home, "victim.txt");
+      writeFileSync(victim, "keep");
+      mkdirSync(join(plan.unitPath!, ".."), { recursive: true });
+      symlinkSync(victim, plan.unitPath!);
+      const r = applyWakeTask(plan, "register", {}, { run: () => ({ status: 0, stdout: "", stderr: "" }) });
+      expect(r.ok).toBe(true);
+      expect(readFileSync(victim, "utf8")).toBe("keep");
+      expect(lstatSync(plan.unitPath!).isSymbolicLink()).toBe(false);
+      expect(readFileSync(plan.unitPath!, "utf8")).toBe(plan.unitText!);
+    } finally { rmSync(home, { recursive: true, force: true }); }
   });
   for (const platform of ["darwin", "linux"] as const) {
     test(`${platform}: a failed register leaves no unit files behind`, () => {

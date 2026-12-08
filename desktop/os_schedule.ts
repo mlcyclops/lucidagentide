@@ -19,7 +19,7 @@
 // (reason + message) are shared with the maintainer spike, harness/maintainer/os_schedule.ts.
 
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { ScheduleRefusedError, sd as sdQuote, sh, xml, type Platform } from "../harness/maintainer/os_schedule.ts";
@@ -368,9 +368,13 @@ export function applyWakeTask(plan: WakeTaskControl | WakeTaskPlan, action: Wake
   const written: string[] = [];
   const write = (path: string, text: string) => {
     mkdirSync(dirname(path), { recursive: true });
-    writeFileSync(path, text, { mode: 0o600 });
+    // Temp then rename: a symlink planted at `path` is replaced, never written through, and the swap is atomic.
+    const tmpFile = `${path}.tmp-${process.pid}`;
+    rmSync(tmpFile, { force: true });
+    writeFileSync(tmpFile, text, { mode: 0o600, flag: "wx" });
+    chmodSync(tmpFile, 0o600);
+    renameSync(tmpFile, path);
     written.push(path);
-    chmodSync(path, 0o600);
   };
   let result: { ok: boolean; output: string };
   try {

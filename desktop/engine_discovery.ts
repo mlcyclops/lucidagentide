@@ -25,7 +25,7 @@
 // a directory (LUCID_DISCOVERY_NONCE_DIR) and a group (LUCID_DISCOVERY_NONCE_GROUP, a name or a gid);
 // the record is then chowned to that group and made 0640. The token file never changes: 0600, owner.
 
-import { chmodSync, chownSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, chownSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { healthVerdict } from "./port_guard.ts";
@@ -169,11 +169,22 @@ export function readNonceRecord(path: string): EngineNonceRecord | null {
 }
 
 /** Parseable entries of `dir` whose names match `re`, newest launch first. Junk and torn files drop out. */
+/** POSIX: a record (or its dir) owned by another user, or writable by group or world, may be forged to point a
+ *  client at a foreign port, which would then receive the token or a job's wake nonce. Never trusted. */
+function trustedOnPosix(path: string): boolean {
+  if (process.platform === "win32") return true;
+  try {
+    const s = statSync(path);
+    return s.uid === process.getuid?.() && (s.mode & 0o022) === 0;
+  } catch { return false; }
+}
+
 function listNewestFirst<T extends EngineNonceRecord>(dir: string, re: RegExp, read: (p: string) => T | null): { path: string; record: T }[] {
   let names: string[];
   try { names = readdirSync(dir); } catch { return []; }
+  if (!trustedOnPosix(dir)) return [];
   return names
-    .filter((n) => re.test(n))
+    .filter((n) => re.test(n) && trustedOnPosix(join(dir, n)))
     .map((n) => ({ path: join(dir, n), record: read(join(dir, n)) }))
     .filter((e): e is { path: string; record: T } => e.record !== null)
     .sort((a, b) => b.record.startedAt.localeCompare(a.record.startedAt));

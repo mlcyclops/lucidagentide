@@ -192,3 +192,18 @@ describe("nonce-only discovery record (ADR-0503)", () => {
     }
   });
 });
+
+describe.skipIf(process.platform === "win32")("discovery trust on POSIX (P-WAKE.1)", () => {
+  test("a group- or world-writable discovery file, or a group/world-writable dir, is never listed", async () => {
+    const { chmodSync } = await import("node:fs");
+    const p = discoveryPath(dir, 5319);
+    writeDiscovery(p, d());
+    expect(listDiscoveries(dir)).toHaveLength(1);
+    chmodSync(p, 0o666);
+    expect(listDiscoveries(dir)).toEqual([]);
+    chmodSync(p, 0o600);
+    chmodSync(dir, 0o777);
+    expect(listDiscoveries(dir)).toEqual([]);
+    chmodSync(dir, 0o700);
+  });
+});

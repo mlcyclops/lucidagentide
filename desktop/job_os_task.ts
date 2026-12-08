@@ -54,20 +54,23 @@ export function syncJobOsTask(job: ScheduledJob, action: WakeTaskAction, deps: O
   return r.ok ? { platform, registered: true } : fail(r.output || "the OS refused the task");
 }
 
+/** The reason a migrated job carries: the user never opted into out-of-app runs, so no OS task until they re-arm. */
+export const REARM_FOR_OS_TASK = "re-arm to run while LUCID is closed";
+
 /** What the engine does to the store at start, before the tick runs. PURE apart from `sync` (syncJobOsTask).
- *  - `migrate` (once per store, ADR-0483): a job armed before P-WAKE.1 has no snapshot and no nonce. It is stamped
- *    (armJob: a fresh nonce and the snapshot of what the user armed) and its OS task registered, so the tick's
- *    "a missing snapshot is an edit" rule does not suspend every legacy job. After the migration, a missing
- *    snapshot is an edit for good.
+ *  - `migrate` (scheduled_jobs.ts wakeMigrationDue: the store predates WAKE_STORE_VERSION, ADR-0483): a job armed
+ *    before P-WAKE.1 has no snapshot and no nonce. It is stamped (armJob: a fresh nonce and the snapshot of what the
+ *    user armed), so the tick's "a missing snapshot is an edit" rule does not suspend every legacy job. It gets NO
+ *    OS task: running while LUCID is closed is opt-in, by re-arming. Once the store is saved at the new version, a
+ *    missing snapshot is an edit for good, and its wake stays refused `unarmed-legacy`.
  *  - always: a job that is no longer armed (or is suspended) but still says its task is registered (a disarm made
  *    while the engine was down, or by an older engine) has its task disabled. */
-export function reconcileJobOsTasks(jobs: readonly ScheduledJob[], o: { migrate: boolean; arm: (j: ScheduledJob) => ScheduledJob; sync: (j: ScheduledJob, action: WakeTaskAction) => OsTaskState }): { jobs: ScheduledJob[]; changed: string[] } {
+export function reconcileJobOsTasks(jobs: readonly ScheduledJob[], o: { migrate: boolean; platform: string; arm: (j: ScheduledJob) => ScheduledJob; sync: (j: ScheduledJob, action: WakeTaskAction) => OsTaskState }): { jobs: ScheduledJob[]; changed: string[] } {
   const changed: string[] = [];
   const out = jobs.map((j) => {
     if (o.migrate && j.armed && !j.suspended && !j.wakeNonce && !j.armedSnapshot) {
       changed.push(j.id);
-      const armed = o.arm(j);
-      return { ...armed, osTask: o.sync(armed, "register") };
+      return { ...o.arm(j), osTask: { platform: o.platform, registered: false, reason: REARM_FOR_OS_TASK } };
     }
     if ((!j.armed || j.suspended) && j.osTask?.registered) {
       changed.push(j.id);

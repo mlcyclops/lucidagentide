@@ -101,6 +101,15 @@ export const CLI_CLIENT_HEADER = "x-lucid-client";
 export function isUiHeartbeat(path: string, headerTokenValid: boolean, client: string | null): boolean {
   return headerTokenValid && path.startsWith("/api/") && client !== "job-wake";
 }
+/** Why /api/engine/shutdown refuses, or null to stop. Only an engine `lucid job wake` spawned itself
+ *  (LUCID_ENGINE_WAKE_SPAWNED=1, read once at start) stops, only for the wake, and never under a window. */
+export function shutdownRefusal(o: { client: string | null; attached: boolean; wakeSpawned: boolean }): { status: number; error: string } | null {
+  if (o.client !== "job-wake") return { status: 403, error: "only `lucid job wake` stops the engine here" };
+  if (!o.wakeSpawned) return { status: 403, error: "this engine was not started by `lucid job wake`" };
+  if (o.attached) return { status: 409, error: "a LUCID window is attached; the engine stays running" };
+  return null;
+}
+
 export function uiAttachedAt(seenAt: number, now: number): boolean {
   return seenAt > 0 && now - seenAt <= UI_ATTACH_TTL_MS;
 }

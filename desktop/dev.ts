@@ -148,8 +148,8 @@ import { FleetGoal } from "./fleet_goal.ts"; // P-AOS.1 (ADR-0452): the standing
 import { addAgents, createBoard, dropAgents, moveBoard, openBoards, parseAgentsBody, parsePruneBody, pruneBoards, removeBoard, renameBoard, setLayout } from "./fleet_boards.ts"; // P-FLEET-BOARDS.1 (ADR-0601): the Fleet window's boards
 import { appendLaneLedger, isTimelineKind, laneSessionNames, listTimeline, readLaneLedger } from "./timeline.ts"; // P-FLEET.L5: lane-session ledger + the reviewable timeline; P-SCHED.1 reads it to recover a job's lane; P-SESS-SEARCH.1 tags spoke sessions
 import { JobScheduler, type LedgerHit } from "./job_scheduler.ts"; // P-SCHED.1 (ADR-0443): scheduled lane jobs
-import { createJob as createScheduledJob, jobTargetRepo, loadJobs, normalizeJobSpec, saveJobs, updateJob, nextFireAt, wakeMigrationMarker } from "./scheduled_jobs.ts"; // P-SCHED.1 (aliased: creator_jobs.ts exports a createJob too, and the second import silently replaced the first at runtime)
-import { armJob, armSnapshot, CLI_CLIENT_HEADER, isUiHeartbeat, uiAttachedAt, wakeJob } from "./job_wake.ts"; // P-WAKE.1 (ADR-0483): external wake
+import { createJob as createScheduledJob, jobTargetRepo, loadJobs, normalizeJobSpec, saveJobs, updateJob, nextFireAt, wakeMigrationDue } from "./scheduled_jobs.ts"; // P-SCHED.1 (aliased: creator_jobs.ts exports a createJob too, and the second import silently replaced the first at runtime)
+import { armJob, armSnapshot, CLI_CLIENT_HEADER, isUiHeartbeat, shutdownRefusal, uiAttachedAt, wakeJob } from "./job_wake.ts"; // P-WAKE.1 (ADR-0483): external wake
 import { applyWakeTask, type Platform as OsPlatform, type WakeTaskAction } from "./os_schedule.ts"; // P-WAKE.1: one OS task per armed job
 import { reconcileJobOsTasks, syncJobOsTask as syncOsTask, type OsTaskDeps } from "./job_os_task.ts"; // P-WAKE.1: arm, disarm and delete wiring
 import { jobAutoAllowed, managedFleetMaxLanes, managedJobsPolicy } from "./managed_config.ts"; // P-WAKE.1 (ADR-0483 item 6): jobs.* and fleet.maxLanes
@@ -1780,6 +1780,10 @@ const TOKEN = process.env.LUCID_MAIN_TOKEN || randomBytes(32).toString("hex");
 // so the served HTML must not carry it). Captured, then the variable is REMOVED from process.env so no omp
 // child or fleet lane (they inherit process.env) ever holds the UI token.
 const HAS_MAIN = !!process.env.LUCID_MAIN_TOKEN;
+// P-WAKE.1: set only by `lucid job wake` on the engine it spawns (job_cli.ts wakeSpawnEnv). Read once and dropped from
+// the env, so no lane or child inherits it; only then does /api/engine/shutdown accept the wake.
+const WAKE_SPAWNED = process.env.LUCID_ENGINE_WAKE_SPAWNED === "1";
+delete process.env.LUCID_ENGINE_WAKE_SPAWNED;
 delete process.env.LUCID_MAIN_TOKEN;
 // P-BROWSER.4 (ADR-0415): before any omp child spawns, own a HIDDEN console window so those children can
 // attach to it (acp.ts spawns them with windowsHide only when there is none). omp decides from its own
@@ -7096,8 +7100,8 @@ return Bun.serve({
       // stops its lanes itself (on Windows a signal is a hard terminate that skips the SIGTERM handler). UI token
       // only, sent by the wake CLI, and refused while a desktop window is attached: that window owns the engine.
       if (p === "/api/engine/shutdown" && req.method === "POST") {
-        if (req.headers.get(CLI_CLIENT_HEADER) !== "job-wake") return json({ ok: false, error: "only `lucid job wake` stops the engine here" });
-        if (uiAttachedAt(uiSeenAt, Date.now())) return json({ ok: false, error: "a LUCID window is attached; the engine stays running" });
+        const refused = shutdownRefusal({ client: req.headers.get(CLI_CLIENT_HEADER), attached: uiAttachedAt(uiSeenAt, Date.now()), wakeSpawned: WAKE_SPAWNED });
+        if (refused) return new Response(JSON.stringify({ ok: false, error: refused.error }), { status: refused.status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } });
         emitSecurityEvent({ category: "exec", type: "scheduled_job", decision: "allow", severity: "info", tool: "scheduled_job", reason: "engine shutdown requested by lucid job wake" });
         setTimeout(() => { try { fleet.stopAll(); } catch { /* exiting anyway */ } process.exit(0); }, 50);
         return json({ ok: true, data: { stopping: true } });
@@ -8292,10 +8296,9 @@ backend.startAutomationScheduler();
 // of every job that is no longer armed (a disarm the task never heard about). The tick then treats a missing
 // snapshot as an edit.
 {
-  const migrate = !existsSync(wakeMigrationMarker());
-  const r = reconcileJobOsTasks(loadJobs(), { migrate, arm: (j) => armJob(j), sync: syncJobOsTask });
-  if (r.changed.length) saveJobs(r.jobs);
-  if (migrate) { try { writeFileSync(wakeMigrationMarker(), `${new Date().toISOString()}\n`, { mode: 0o600 }); } catch (e) { console.error(`[jobs] wake migration marker: ${e instanceof Error ? e.message : String(e)}`); } }
+  const migrate = wakeMigrationDue();
+  const r = reconcileJobOsTasks(loadJobs(), { migrate, platform: process.platform, arm: (j) => armJob(j), sync: syncJobOsTask });
+  if (r.changed.length || migrate) saveJobs(r.jobs); // saving stamps WAKE_STORE_VERSION: the migration is done
 }
 jobScheduler.start();
 // The omp Chrome browser relay: under the `browserRelay: "auto"` policy, register the per-user native-messaging host now.

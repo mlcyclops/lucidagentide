@@ -257,3 +257,13 @@ describe("a claimed wake and the tick", () => {
     });
   }
 });
+
+describe("engine shutdown route (P-WAKE.1)", () => {
+  test("only an engine the wake spawned, asked by the wake, with no window attached, stops", async () => {
+    const { shutdownRefusal } = await import("./job_wake.ts");
+    expect(shutdownRefusal({ client: "job-wake", attached: false, wakeSpawned: true })).toBeNull();
+    expect(shutdownRefusal({ client: "job-wake", attached: false, wakeSpawned: false })?.status).toBe(403);
+    expect(shutdownRefusal({ client: null, attached: false, wakeSpawned: true })?.status).toBe(403);
+    expect(shutdownRefusal({ client: "job-wake", attached: true, wakeSpawned: true })?.status).toBe(409);
+  });
+});
