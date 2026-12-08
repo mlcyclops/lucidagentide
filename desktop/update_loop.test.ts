@@ -191,7 +191,7 @@ function loopWith(opts: { check?: () => Promise<{ isUpdateAvailable: boolean; up
   return { u, shown, notices, loop, flush, answer: (i: number | null) => answer(i), tick: () => tick(), ready: () => ready(), advance: (ms: number) => { t += ms; } };
 }
 
-test("S3: a manual check during a background download shows the progress card", async () => {
+test("a manual check during a background download shows the progress card", async () => {
   const f = loopWith();
   await f.flush();
   f.u.emit("update-available", { version: "2.9.0" });
@@ -202,7 +202,7 @@ test("S3: a manual check during a background download shows the progress card", 
   expect(f.shown.at(-1)?.phase).toBe("download");
 });
 
-test("S3: a manual check while a background Ready card is open re-sends it as manual, then the flag is spent", async () => {
+test("a manual check while a background Ready card is open re-sends it as manual, then the flag is spent", async () => {
   const f = loopWith();
   await f.flush();
   f.u.emit("update-downloaded", { version: "2.9.0" });
@@ -219,7 +219,7 @@ test("S3: a manual check while a background Ready card is open re-sends it as ma
   expect(f.shown.slice(before).some((s) => s?.phase === "ready")).toBe(false);
 });
 
-test("S5: a failed check is retried at the next tick instead of waiting 4 hours", async () => {
+test("a failed check is retried at the next tick instead of waiting 4 hours", async () => {
   let calls = 0;
   const f = loopWith({ check: async () => { calls++; throw new Error("offline"); } });
   await f.flush();
@@ -230,7 +230,7 @@ test("S5: a failed check is retried at the next tick instead of waiting 4 hours"
   expect(calls).toBe(2);
 });
 
-test("S6: a card closed without a choice is not snoozed and is offered again when the window is back", async () => {
+test("a card closed without a choice is not snoozed and is offered again when the window is back", async () => {
   const f = loopWith();
   await f.flush();
   f.u.emit("update-downloaded", { version: "2.9.0" });
@@ -243,7 +243,7 @@ test("S6: a card closed without a choice is not snoozed and is offered again whe
   expect(f.shown.slice(before).some((s) => s?.phase === "ready" && s.version === "2.9.0")).toBe(true);
 });
 
-test("S7: a failed visible download says so; a failed check during a download does not end it", async () => {
+test("a failed visible download says so; a failed check during a download does not end it", async () => {
   const f = loopWith({ check: async () => ({ isUpdateAvailable: true, updateInfo: { version: "2.9.0" } }) });
   await f.flush();
   await f.loop.check("manual");

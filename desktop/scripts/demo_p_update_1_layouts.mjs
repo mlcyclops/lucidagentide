@@ -133,7 +133,7 @@ export async function verifyUpdateCardLayouts(page) {
     await show({ ...READY, manual: true });
     await pause(400);
     const manual = await page.evaluate(() => document.activeElement?.dataset.choice);
-    assert(manual === "0", `a manual Ready card did not focus its first choice (${manual})`);
+    assert(manual === String(READY.choices.length - 1), `a manual Ready card did not focus Later, its last choice (${manual})`);
     await page.keyboard.press("Escape");
     await pause(100);
     const back = await page.evaluate(() => document.activeElement?.id);

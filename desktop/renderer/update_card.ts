@@ -18,7 +18,8 @@ export interface UpdateCardState {
   eta: string | null;
   detail?: string;
   choices: { label: string }[];
-  /** The person asked for this check (About, menu): only then does the Ready card take focus. */
+  /** The person asked for this check (About, menu): only then does the Ready card take focus, on "Later" (the last
+   *  choice), so a stray Enter or Space never restarts the app. */
   manual?: boolean;
 }
 
@@ -184,7 +185,7 @@ export function renderUpdateCard(s: UpdateCardState | null): void {
     choose(s.choices.length - 1);
   });
   document.body.append(card);
-  let focus = had !== null ? had : s.manual && s.choices.length ? "0" : null;
+  let focus = had !== null ? had : s.manual && s.choices.length ? String(s.choices.length - 1) : null;
   if (!old && !s.manual && s.phase === "ready") announce(`Update ${s.version} ready`);
   const tick = (): void => {
     if (!place(card) || focus === null) return;

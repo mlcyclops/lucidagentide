@@ -448,11 +448,14 @@ describe("managedBrowserRelay", () => {
   });
 });
 
-describe("S11: update feed URL scheme", () => {
+describe("update feed URL scheme", () => {
   test("a non-https feed fails closed to managed", () => {
     expect(resolveUpdatePolicy({ updateChannel: "feed", updateFeedUrl: "http://feed.acme.com/" })).toEqual({ channel: "managed" });
     expect(resolveUpdatePolicy({ updateChannel: "feed", updateFeedUrl: "ftp://feed.acme.com/" })).toEqual({ channel: "managed" });
     expect(resolveUpdatePolicy({ updateChannel: "feed", updateFeedUrl: "not a url" })).toEqual({ channel: "managed" });
+    // a loopback-looking name or userinfo does not make a remote host loopback
+    expect(resolveUpdatePolicy({ updateChannel: "feed", updateFeedUrl: "http://localhost.evil/" })).toEqual({ channel: "managed" });
+    expect(resolveUpdatePolicy({ updateChannel: "feed", updateFeedUrl: "http://localhost@evil.com/" })).toEqual({ channel: "managed" });
   });
   test("loopback http is allowed", () => {
     for (const u of ["http://127.0.0.1:8080/", "http://localhost/feed/", "http://[::1]:9/"])

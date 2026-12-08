@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 // P-UPDATE.1 (ADR-0741): renderUpdateCard in a real headless Chrome (bundled with Bun.build, driven over CDP).
-// S1: a progress repaint patches the card in place (same node, so the toastIn entrance never replays).
-// S4: a manual Ready card never takes focus from a field being typed in, and a choice returns focus.
+// a progress repaint patches the card in place (same node, so the toastIn entrance never replays).
+// a manual Ready card never takes focus from a field being typed in, and a choice returns focus.
 
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
@@ -49,7 +49,7 @@ afterAll(() => { ws?.close(); proc?.kill(); rmSync(dir, { recursive: true, force
 
 const READY = { phase: "ready", version: "2.9.0", fraction: 1, eta: null, choices: [{ label: "Restart now" }, { label: "Later" }] };
 
-test.skipIf(!CHROME)("S1: download repaints patch the same card node", async () => {
+test.skipIf(!CHROME)("download repaints patch the same card node", async () => {
   const r = await evaluate<{ same: boolean; width: string; now: string | null; title: string }>(`(async () => {
     const show = window.__lucidUpdateCardTest;
     show(null);
@@ -64,7 +64,7 @@ test.skipIf(!CHROME)("S1: download repaints patch the same card node", async () 
   expect(r.now).toBe("50");
 });
 
-test.skipIf(!CHROME)("S4: a manual Ready card leaves a focused text field alone; a choice returns focus", async () => {
+test.skipIf(!CHROME)("a manual Ready card leaves a focused text field alone; a choice returns focus", async () => {
   const r = await evaluate<{ typing: string; back: string }>(`(async () => {
     const show = window.__lucidUpdateCardTest;
     show(null);
