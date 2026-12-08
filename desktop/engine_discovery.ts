@@ -168,21 +168,23 @@ export function readNonceRecord(path: string): EngineNonceRecord | null {
   try { return parseNonceRecord(readFileSync(path, "utf8")); } catch { return null; }
 }
 
-/** Parseable entries of `dir` whose names match `re`, newest launch first. Junk and torn files drop out. */
-/** POSIX: a record (or its dir) owned by another user, or writable by group or world, may be forged to point a
- *  client at a foreign port, which would then receive the token or a job's wake nonce. Never trusted. */
-function trustedOnPosix(path: string): boolean {
+/** POSIX: a record (or its dir) owned by another user, or writable by others, may be forged to point a client
+ *  at a foreign port, which would then receive the token or a job's wake nonce. Never trusted. A file must not
+ *  be group-writable either; a dir may be (umask 002 makes ~/.omp 0775): a group member can add files there,
+ *  but never one this uid owns, and every file is checked. */
+function trustedOnPosix(path: string, mask: number = 0o022): boolean {
   if (process.platform === "win32") return true;
   try {
     const s = statSync(path);
-    return s.uid === process.getuid?.() && (s.mode & 0o022) === 0;
+    return s.uid === process.getuid?.() && (s.mode & mask) === 0;
   } catch { return false; }
 }
 
+/** Parseable entries of `dir` whose names match `re`, newest launch first. Junk and torn files drop out. */
 function listNewestFirst<T extends EngineNonceRecord>(dir: string, re: RegExp, read: (p: string) => T | null): { path: string; record: T }[] {
   let names: string[];
   try { names = readdirSync(dir); } catch { return []; }
-  if (!trustedOnPosix(dir)) return [];
+  if (!trustedOnPosix(dir, 0o002)) return [];
   return names
     .filter((n) => re.test(n) && trustedOnPosix(join(dir, n)))
     .map((n) => ({ path: join(dir, n), record: read(join(dir, n)) }))
