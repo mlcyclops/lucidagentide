@@ -128,6 +128,16 @@ function makeRepo(size) {
   const dir = join(root, "work");
   const other = join(root, "other");
   const git = (cwd, ...args) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
+  // A config write while the engine's host git reads this repository waits its turn: on Windows host_git holds
+  // .git/config against writes for the length of each read (ADR-0783 amendment), as a person's own git would see.
+  const gitWrite = (cwd, ...args) => {
+    for (let i = 0; ; i++) {
+      try { return git(cwd, ...args); } catch (e) {
+        if (i >= 40 || !/could not (write|lock) config file|Permission denied/i.test(String(e?.stderr ?? e?.message ?? e))) throw e;
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 150);
+      }
+    }
+  };
   const ident = (cwd) => { git(cwd, "config", "user.name", "Lucid QA"); git(cwd, "config", "user.email", "qa@example.invalid"); git(cwd, "config", "commit.gpgsign", "false"); };
   git(root, "init", "-q", "--bare", "-b", "main", bare);
   git(root, "init", "-q", "-b", "main", dir);
@@ -144,7 +154,7 @@ function makeRepo(size) {
   git(dir, "checkout", "-q", "-b", branch);
   writeFileSync(join(dir, "src", "greet.js"), "export const greet = (name) => `Hello, ${name.trim()}`;\n");
   git(dir, "add", "src/greet.js");
-  return { root, dir, bare, other, branch, git };
+  return { root, dir, bare, other, branch, git, gitWrite };
 }
 
 /** The engine's UI token (in the served page) and a JSON caller. */
@@ -264,7 +274,7 @@ async function run(page, base, ghState) {
       // 2b. an agent repoints origin's push address after the panel read it: Push is refused, nothing goes anywhere
       const elsewhere = join(repo.root, "elsewhere.git");
       repo.git(repo.root, "init", "-q", "--bare", "-b", "main", elsewhere);
-      repo.git(repo.dir, "config", "remote.origin.pushurl", elsewhere);
+      repo.gitWrite(repo.dir, "config", "remote.origin.pushurl", elsewhere);
       await press(label, ".gitai [data-gitpush-push]");
       const moved = await until(async () => { const t = await text("[data-gitpush-note]"); return /address changed/.test(t) ? t : null; }, `${label}: a push to a repointed remote was not refused`, 30_000);
       assert(moved.includes("elsewhere.git"), `${label}: the refusal does not name the new address: ${moved}`);
@@ -274,7 +284,7 @@ async function run(page, base, ghState) {
       for (const b of [repo.bare, elsewhere]) assert(spawnSync("git", ["rev-parse", "--verify", "-q", `refs/heads/${repo.branch}`], { cwd: b }).status !== 0, `${label}: the refused push reached ${b}`);
       await audit(label, "address changed");
       await page.screenshot({ path: `${OUT}/${label}-1b-address-changed.png` });
-      repo.git(repo.dir, "config", "--unset", "remote.origin.pushurl");
+      repo.gitWrite(repo.dir, "config", "--unset", "remote.origin.pushurl");
       await page.$eval(".gitai [data-gitai-msg]", (m) => m.focus());
       await page.keyboard.press("Escape");
       await until(async () => !(await page.$(".popover .gitai")), `${label}: Escape did not close the panel`, 3000);

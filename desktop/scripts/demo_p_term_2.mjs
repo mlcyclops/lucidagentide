@@ -181,6 +181,14 @@ async function fleetMore(page, label) {
   const shown = await page.$eval("[data-fleet-more]", (n) => n.getClientRects().length > 0).catch(() => false);
   if (!shown) await clickTop(page, "#ctFleet");
   await page.waitForSelector("[data-fleet-more]", { visible: true, timeout: 10000 });
+  // The dock grows back out of its pill (P-FLEET.MIN1, instant only under reduced motion or a busy machine): a user
+  // clicks More once it has settled at its full size.
+  await page.waitForFunction(() => {
+    const d = document.querySelector("#fleetDock");
+    if (!d) return false;
+    const r = d.getBoundingClientRect();
+    return Math.abs(r.width - d.offsetWidth) < 1 && Math.abs(r.height - d.offsetHeight) < 1;
+  }, { timeout: 5000 });
   await clickTop(page, "[data-fleet-more]");
   await page.waitForSelector(".att-menu-opt", { visible: true, timeout: 5000 });
   const tagged = await page.evaluate((want) => {
