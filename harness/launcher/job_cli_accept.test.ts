@@ -12,7 +12,8 @@ import { runJobCli, wakeDiscoveryDirs, wakeEngineSpawn } from "./job_cli.ts";
 
 describe("which engine a wake starts", () => {
   test("packaged (compiled bin/lucid, virtual import.meta.dir): bin/lucid-engine, no dev.ts", () => {
-    const repo = "/Applications/LucidAgentIDE.app/Contents/Resources/repo";
+    // join() normalizes to native separators, as the code under test does (win32: backslashes).
+    const repo = join("/Applications/LucidAgentIDE.app/Contents/Resources/repo");
     const s = wakeEngineSpawn({ execPath: join(repo, "bin", "lucid"), importMetaDir: "/$bunfs/root/harness/launcher", exists: (p) => p === join(repo, "bin", "lucid-engine"), platform: "darwin" });
     expect(s.cmd).toBe(join(repo, "bin", "lucid-engine"));
     expect(s.args.some((a) => a.includes("dev.ts"))).toBe(false);
@@ -24,7 +25,7 @@ describe("which engine a wake starts", () => {
     expect(s.cmd).toBe(join(repo, "bin", "lucid-engine.exe"));
   });
   test("source checkout: bun runs desktop/dev.ts from the repo, not the CLI binary's own argv", () => {
-    const repo = "/src/lucid";
+    const repo = join("/src/lucid");
     const s = wakeEngineSpawn({ execPath: "/usr/local/bin/bun", importMetaDir: join(repo, "harness", "launcher"), exists: (p) => p === join(repo, "desktop", "renderer") || p === join(repo, "desktop", "dev.ts"), platform: "darwin", bun: "/usr/local/bin/bun" });
     expect(s.cmd).toBe("/usr/local/bin/bun");
     expect(s.args.join(" ")).toContain("desktop/dev.ts");

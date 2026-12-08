@@ -9,7 +9,7 @@
 // timer, schtasks by absolute path with windowsHide.
 
 import { describe, expect, test } from "bun:test";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { JobScheduler, type JobSchedulerDeps } from "./job_scheduler.ts";
@@ -17,6 +17,11 @@ import { armJob } from "./job_wake.ts";
 import { syncJobOsTask } from "./job_os_task.ts";
 import { applyWakeTask, wakeTaskPlan, wakeTaskRemovalPlan, type WakeTaskAction, type WakeTaskPlan } from "./os_schedule.ts";
 import { createJob, type ScheduledJob } from "./scheduled_jobs.ts";
+
+/** Entries of a dir, or [] when it does not exist: one read, no exists check before it (CodeQL js/file-system-race). */
+function listOrEmpty(dir: string): string[] {
+  try { return readdirSync(dir); } catch (e) { if ((e as NodeJS.ErrnoException).code === "ENOENT") return []; throw e; }
+}
 
 const T0 = new Date(2026, 11, 6, 12, 0).getTime();
 const AT_0300 = new Date(2026, 11, 7, 3, 0).getTime();
@@ -187,7 +192,7 @@ describe("OS task files and commands", () => {
         const r = applyWakeTask(plan, "register", {}, { run: () => ({ status: 1, stdout: "", stderr: "bootstrap failed" }) });
         expect(r.ok).toBe(false);
         const dir = platform === "darwin" ? join(home, "Library", "LaunchAgents") : join(home, ".config", "systemd", "user");
-        expect(existsSync(dir) ? readdirSync(dir) : []).toEqual([]);
+        expect(listOrEmpty(dir)).toEqual([]);
       } finally { rmSync(home, { recursive: true, force: true }); }
     });
   }

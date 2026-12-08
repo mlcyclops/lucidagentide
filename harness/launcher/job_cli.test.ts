@@ -17,7 +17,7 @@ describe("engine spawn", () => {
   });
   test("a source checkout runs bun on desktop/dev.ts, even when a built bin/lucid-engine sits there", () => {
     const s = wakeEngineSpawn({ importMetaDir: join("/src", "harness", "launcher"), execPath: "/usr/local/bin/bun", exists: () => true, platform: "darwin" });
-    expect(s).toEqual({ cmd: "/usr/local/bin/bun", args: ["run", "desktop/dev.ts"], compiled: false, cwd: "/src" });
+    expect(s).toEqual({ cmd: "/usr/local/bin/bun", args: ["run", "desktop/dev.ts"], compiled: false, cwd: join("/src") });
   });
 });
 

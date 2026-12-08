@@ -61,10 +61,17 @@ describe("OS task shift", () => {
     expect(() => wakeTaskPlan({ platform: "win32", job: job("0 3 * * *"), exe: "C:\\100%\\lucid.exe" })).toThrow(ScheduleRefusedError);
     expect(() => wakeTaskPlan({ platform: "win32", job: job("0 3 * * *"), exe: "C:\\x\\lucid.exe", exeArgs: ['a"b'] })).toThrow(ScheduleRefusedError);
   });
-  test("systemd: % and $ in a path are escaped in ExecStart; crontab escapes %", () => {
+  test("systemd: % and $ in a path are escaped in ExecStart; a % or backslash path gets no cron line", () => {
     const p = wakeTaskPlan({ platform: "linux", job: job("0 3 * * *"), exe: "/home/t & j/100% $HOME/lucid" });
     expect(p.unitText).toContain('ExecStart="/home/t & j/100%% $$HOME/lucid" job wake job_x --trigger os');
-    expect(p.note).toContain("'/home/t & j/100\\% $HOME/lucid' job wake job_x --trigger os");
+    expect(p.note).not.toContain("job wake job_x");
+    expect(p.note).toContain("(none: the command path holds % or a backslash");
+    const b = wakeTaskPlan({ platform: "linux", job: job("0 3 * * *"), exe: "/home/a\\%b/lucid" });
+    expect(b.note).not.toContain("job wake job_x");
+  });
+  test("crontab: a plain path is printed verbatim, one line per slot", () => {
+    const p = wakeTaskPlan({ platform: "linux", job: job("0 3 * * *"), exe: "/home/t & j/lucid" });
+    expect(p.note).toContain("\n58 2 * * * '/home/t & j/lucid' job wake job_x --trigger os");
   });
   test("no OS task carries the wake nonce on its command line", () => {
     const j = job("0 3 * * *");

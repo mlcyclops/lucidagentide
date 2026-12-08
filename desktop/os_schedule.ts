@@ -207,8 +207,10 @@ function linuxPlan(job: ScheduledJob, argv: string[]): WakeTaskPlan {
   const mo = days.months ? days.months.map(pad).join(",") : "*";
   const lines: string[] = [];
   const cronLines: string[] = [];
-  // crontab turns an unescaped % into a newline.
-  const cmd = argv.map(sh).join(" ").replace(/%/g, "\\%");
+  // crontab turns % into a newline and backslash escaping of it is ambiguous, so a command holding % or a
+  // backslash gets no cron line at all (fail closed), never a guessed escape.
+  const cronSafe = !argv.some((a) => /[%\\]/.test(a));
+  const cmd = argv.map(sh).join(" ");
   for (const s of slots) {
     const hm = `${pad(s.hour)}:${pad(s.minute)}:00`;
     if (!days.dom && !days.dow) lines.push(`OnCalendar=*-${mo}-* ${hm}`);
@@ -228,7 +230,7 @@ function linuxPlan(job: ScheduledJob, argv: string[]): WakeTaskPlan {
     register: `systemctl --user daemon-reload && systemctl --user enable --now ${unit}.timer`,
     unitPath: `${dir}/${unit}.timer`,
     unitText,
-    note: `Write both files (split on the "# ---- <path> ----" banners), then register. A user timer runs only while the user's systemd instance runs (loginctl enable-linger for logged-off runs); it does not wake a sleeping machine. LUCID does not apply a crontab; for a host without systemd --user, these lines are the exact equivalent:\n${cronLines.join("\n")}`,
+    note: `Write both files (split on the "# ---- <path> ----" banners), then register. A user timer runs only while the user's systemd instance runs (loginctl enable-linger for logged-off runs); it does not wake a sleeping machine. LUCID does not apply a crontab; for a host without systemd --user, these lines are the exact equivalent:\n${cronSafe ? cronLines.join("\n") : "(none: the command path holds % or a backslash, which crontab cannot carry unambiguously)"}`,
   };
 }
 
