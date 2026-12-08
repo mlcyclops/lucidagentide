@@ -1,7 +1,7 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-// desktop/job_wake_fix.test.ts - P-WAKE.1 (ADR-0483) review fixes: the tick and a wake never fire one job twice,
+// desktop/job_wake_claims.test.ts - P-WAKE.1 (ADR-0483): the tick and a wake never fire one job twice,
 // a claimed wake re-checks policy and the job at fire time, the managed auto-approve ceiling holds for a job run,
 // and the managed lane cap refuses a spawn. The acceptance suite is desktop/job_wake.test.ts.
 
@@ -15,7 +15,7 @@ import { createJob, type ScheduledJob } from "./scheduled_jobs.ts";
 const T0 = new Date(2026, 11, 6, 12, 0).getTime();
 const AT_0300 = new Date(2026, 11, 7, 3, 0).getTime();
 
-const armed = (): ScheduledJob => armJob(createJob({ name: "nightly", target: { name: "lane-a", cwd: "/tmp" }, prompt: "go", cron: "0 3 * * *", armed: false, autoApprove: true, maxMinutes: 30, missed: "run-once", once: false }, T0, "job_fix1"), T0);
+const armed = (): ScheduledJob => armJob(createJob({ name: "nightly", target: { name: "lane-a", cwd: "/tmp" }, prompt: "go", cron: "0 3 * * *", armed: false, autoApprove: true, maxMinutes: 30, missed: "run-once", once: false }, T0, "job_fix1"));
 
 function rig(store: ScheduledJob[], over: Partial<JobSchedulerDeps> = {}) {
   const prompts: string[] = [];
@@ -130,5 +130,47 @@ describe("managed fleet.maxLanes", () => {
     expect(second.reason).toContain("fleet.maxLanes");
     cap = 0;
     expect((await live.spawn({ cwd: import.meta.dir })).ok).toBe(false);
+  }, 20_000);
+});
+
+describe("the lane path is gated (invariants 3/4)", () => {
+  const FAKE = join(import.meta.dir, "..", "harness", "mcp", "testing", "fake_acp_agent.ts");
+  const GATE = "/repo/harness/omp/security_extension.ts";
+  let live: FleetLaneManager | null = null;
+  afterEach(() => { live?.stopAll(); live = null; });
+  test("a woken job reaches a lane only through the manager's gated argv; with no gate on disk no lane starts and nothing runs", async () => {
+    // The manager's argv thunk is the one dev.ts wires (acp_backend fleetLaneArgv): it throws when the gate is not on
+    // disk and otherwise carries `-e <gate>`. The scheduler under test has no gate of its own; it must go through it.
+    let gateOnDisk = false;
+    const spawned: string[][] = [];
+    live = new FleetLaneManager({
+      argv: () => { if (!gateOnDisk) throw new Error("the LUCID security gate is not on disk; no ungated lane"); const a = { cmd: "bun", args: [FAKE, "-e", GATE] }; spawned.push(a.args); return a; },
+      masterModel: () => "m",
+      sample: async () => ({ cpuModel: "t", cores: 8, speedMHz: 4000, cpuBusyPct: 10, memTotalMB: 16_000, memFreeMB: 12_000 }),
+    });
+    const fleet = live;
+    const view = (l: { id: string; name: string; cwd: string; model: string; status: string; autoApprove: boolean }): SchedulerLaneView => ({ id: l.id, name: l.name, cwd: l.cwd, model: l.model, status: l.status, autoApprove: l.autoApprove });
+    let store = [armJob(createJob({ name: "nightly", target: { name: "lane-g", cwd: import.meta.dir }, prompt: "go", cron: "0 3 * * *", armed: false, autoApprove: false, maxMinutes: 1, missed: "run-once", once: false }, T0, "job_gate"))];
+    const sched = new JobScheduler({
+      lanes: async () => (await fleet.status()).lanes.map(view),
+      laneBusy: (id) => fleet.laneRunning(id),
+      prompt: (id, text, sink) => fleet.prompt(id, text, sink),
+      recover: async (hit) => { const r = await fleet.spawn({ cwd: hit.cwd, name: hit.name }); return r.ok && r.lane ? { ok: true, lane: view(r.lane) } : { ok: false, reason: r.reason }; },
+      ledgerLookup: () => null, setAuto: () => {}, cancel: (id) => { fleet.cancel(id); }, audit: () => {},
+      exists: () => true, now: () => AT_0300,
+      load: () => store.map((j) => ({ ...j })), save: (s) => { store = s; },
+    });
+    const job = store[0]!;
+    const r = await wakeJob(job.id, { nonce: job.wakeNonce, now: AT_0300, trigger: "os" }, { load: () => store, running: () => sched.running(), fire: (j, at, now) => sched.fire(j, at, now), audit: () => {} });
+    expect(r.ok).toBe(true);
+    expect(spawned).toEqual([]);
+    expect((await fleet.status()).lanes).toEqual([]);
+    expect(store[0]!.lastOutcome).toBe("error");
+    expect(store[0]!.history[0]!.note).toContain("security gate is not on disk");
+    // With the gate on disk the same job's lane starts from the gated argv, never another command.
+    gateOnDisk = true;
+    await sched.fire(store[0]!, AT_0300, AT_0300, true);
+    expect(spawned).toHaveLength(1);
+    expect(spawned[0]!.slice(-2)).toEqual(["-e", GATE]);
   }, 20_000);
 });
