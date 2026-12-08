@@ -6930,3 +6930,7 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped (2026-12-07):** a Dictate button with the live waveform on every lane card, the Agent Worlds panel and Ask Lucid; one shared session module (dictation_mic.ts) behind them and the main composer; Ctrl+D dictates into the focused bar; demo_p_promptbars_1.mjs dictates into every bar with a stub engine and a fake mic (ADR-0754).
 - **stubbed:** none.
 - **next:** let Talk's one-question mic use dictation_mic's waveform so every mic in LUCID looks the same.
+## P-AGENT.FOLDER1: a right-rail Agent can point at another folder, be copied, or be moved, with its paths repointed
+- **shipped (2026-12-08):** Change folder in the Agent's module (Point at, Copy, Move with a confirm); agent_folder.ts behind /api/agents/folder copies or moves safely, repoints the folder's path in AGENTS.md, CLAUDE.md, skills and .mcp.json, repairs git worktrees, and moves Main, recents and schedules with it; demo_p_agent_folder_1.mjs proves it wide and narrow (ADR-0806).
+- **stubbed:** none.
+- **next:** offer the same Change folder on a Fleet lane card's folder menu, so a lane's checkout can move without leaving the grid.

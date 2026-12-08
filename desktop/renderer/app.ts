@@ -14132,15 +14132,20 @@ async function applyWorkspace(path: string): Promise<void> {
   const info = await bridge.setWorkspace(path);
   if (owner !== turnViewEpoch) return;
   setRecoveryChecking(false); setSendEnabled();
+  adoptWorkspace(info);
+  showToast({ title: "Workspace set", desc: `Agent now works in ${info?.name ?? path}.`, actions: [{ label: "OK" }], timeout: 2600 });
+  void maybeOfferWorkspaceSetup(); // P-WSSETUP: offer the .agents framework for the newly opened folder
+}
+/** The engine moved Main to another folder (applyWorkspace, or P-AGENT.FOLDER1's move of an Agent's folder, which
+ *  restarts Main itself): every view that shows Main's folder, repo, thread or usage starts over there. */
+function adoptWorkspace(info: WorkspaceInfo | null): void {
   if (info) { state.workspace = info; }
   mainRepo = null; // P-REPO.1: the old folder's repo must not linger under the new name
   renderWorkspaceBar();
   void refreshTitlebarRepo();
   seedThread(); state.liveUsage = null; renderStatus(); renderMetricsRail();
   void renderSessions(); void renderSettings();
-  showToast({ title: "Workspace set", desc: `Agent now works in ${info?.name ?? path}.`, actions: [{ label: "OK" }], timeout: 2600 });
   if (p2pHostActive()) setP2PHostOptions(buildRendererCollabOptions()); // P-COLLAB.14: mirror the folder switch to direct-P2P edit guests
-  void maybeOfferWorkspaceSetup(); // P-WSSETUP: offer the .agents framework for the newly opened folder
 }
 
 function chips(items: { cls: string; n: number | string; l: string }[]): string {
@@ -19624,9 +19629,15 @@ function wire(): void {
     getMainFolder: () => state.workspace?.current ?? null,
     isMainBusy: () => state.streaming && !isLaneTarget(state.composerTarget),
     fleetStatus: () => bridge.fleetStatus(),
-    pickFolder: () => pickFolderDialog({ title: "Choose a folder to add as an Agent", confirm: "Add agent" }),
+    pickFolder: (o) => pickFolderDialog(o ?? { title: "Choose a folder to add as an Agent", confirm: "Add agent" }),
     toast: showToast,
     activate: (kind, folder, name) => activateAgentFolder(kind, folder, name),
+    // P-AGENT.FOLDER1 (ADR-0806): Change folder. A move that took Main's folder restarted Main there; every view follows.
+    changeFolder: (req) => bridge.agentFolderChange(req),
+    folderChanged: (v) => {
+      void refreshJobs();
+      if (v.mainMoved) void bridge.workspace().then((info) => adoptWorkspace(info)).catch(() => {});
+    },
     // P-SCHED.AGENT1: Schedule this Agent writes the engine's scheduled jobs; the Jobs tile repaints after.
     jobs: { list: () => bridge.jobsList(), create: (spec) => bridge.jobsCreate(spec), update: (id, patch) => bridge.jobsUpdate(id, patch), remove: (id) => bridge.jobsDelete(id), changed: () => { void refreshJobs(); } },
     perfTier: () => perfWatch.tier(),

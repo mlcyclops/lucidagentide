@@ -147,6 +147,9 @@ import { pathFileName, type ImageModelsView } from "./ask_image_card.ts"; // P-A
 import type { BuddyReply, BuddySurface } from "../agent_buddy_service.ts";
 import type { TalkReply, TalkRequest } from "../agent_talk_service.ts"; // P-WORLDS.TALK1 (ADR-0708)
 import type { KgDraft, KgwCommitView, KgwReply, KgwTargets } from "../kgw_draft.ts"; // KG4 (ADR-0710): types only
+import type { FolderChangeRequest, FolderChangeResult } from "../agent_folder.ts"; // P-AGENT.FOLDER1 (ADR-0806): types only
+/** The engine's answer to a folder change: the result plus whether Main's folder and scheduled jobs followed. */
+export type AgentFolderView = FolderChangeResult & { mainMoved: boolean; jobsMoved: number };
 import type { KgwAsset, KgwAssetKind } from "../kgw_assets.ts"; // KG5/KG7: types only
 // KG11 (ADR-0716): the groom wire shapes, defined once in the engine module and re-exported here (imported, never
 // mirrored, so they cannot drift).
@@ -955,6 +958,8 @@ export interface LucidBridge {
   jobsUpdate(id: string, patch: Record<string, unknown>): Promise<JobView | null>;
   jobsDelete(id: string): Promise<{ deleted: boolean } | null>;
   jobsRun(id: string): Promise<{ started: boolean } | null>;
+  /** P-AGENT.FOLDER1 (ADR-0806): a right-rail Agent points at, copies to or moves to another folder (UI token only). */
+  agentFolderChange(req: FolderChangeRequest): Promise<KgwReply<AgentFolderView>>;
   /** Release one quarantined call - the audited fail-closed override (ADR-0019 C). */
   securityApprove(id: string): Promise<BlockRecord | null>;
   /** P-SANDBOX.8: revoke one standing directory grant (helper --revoke-acl + store removal). */
@@ -2188,6 +2193,7 @@ export const bridge: LucidBridge = {
   jobsUpdate: (id, patch) => post("/api/jobs/update", { id, patch }),
   jobsDelete: (id) => post("/api/jobs/delete", { id }),
   jobsRun: (id) => post("/api/jobs/run", { id }),
+  agentFolderChange: (req) => postReply("/api/agents/folder", req),
   sandboxGrantAdd: (mode) => post("/api/security/sandbox-grant/add", { mode }),
   securityDismiss: (id) => post("/api/security/dismiss", { id }),
   securityDismissAll: () => post("/api/security/dismiss-all", {}),
