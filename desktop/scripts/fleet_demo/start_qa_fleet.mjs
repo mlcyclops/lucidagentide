@@ -102,6 +102,9 @@ Object.assign(env, {
   // P-WORLDS.UPDATE1: QA_PLUGIN_DEV_LOOPBACK=1 lets this QA engine download a plugin package over plain http from
   // 127.0.0.1 (the install smoke switch), so demo_p_worlds_update_1.mjs can serve a newer signed world from a fake store.
   ...(process.env.QA_PLUGIN_DEV_LOOPBACK === "1" ? { LUCID_PLUGIN_DEV_LOOPBACK: "1" } : {}),
+  // ADR-0804: QA_MANAGED_CONFIG=<file> runs this QA engine under that managed policy (LUCID_MANAGED_CONFIG), so a demo
+  // can show what a regulated install sees (demo_p_regulated_1.mjs).
+  ...(process.env.QA_MANAGED_CONFIG ? { LUCID_MANAGED_CONFIG: resolve(process.env.QA_MANAGED_CONFIG) } : {}),
 });
 
 const OUT_LOG = join(ROOT, "engine.out.log");
