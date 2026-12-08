@@ -10,7 +10,7 @@
 
 import { afterEach, describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -179,7 +179,9 @@ describe("git", () => {
     const moved = join(r, "moved", "repo");
     const m = applyFolderChange({ from: repo, to: moved, mode: "move", rewrite: true }, deps);
     expect(m.worktrees).toBe("repaired");
-    expect(fwd(git(wt, "rev-parse", "--git-common-dir")).toLowerCase()).toBe(`${fwd(moved)}/.git`.toLowerCase());
+    // Compared as real paths: a CI temp folder may be spelled with an 8.3 short name (RUNNER~1) that git expands.
+    const real = (p: string): string => fwd(realpathSync.native(p)).toLowerCase();
+    expect(real(git(wt, "rev-parse", "--git-common-dir"))).toBe(real(join(moved, ".git")));
     expect(git(moved, "worktree", "list")).toContain("lane1");
   });
 });
