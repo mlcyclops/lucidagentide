@@ -76,7 +76,7 @@ test("a timer check 4 hours later finds a release published while the app runs",
   }
 });
 
-// Fix round 1 (P1Review): the loop's prompt bookkeeping, driven through a fake AppUpdater's events.
+// The loop's prompt bookkeeping, driven through a fake AppUpdater's events.
 import { EventEmitter } from "node:events";
 import type { UpdateCardState } from "./renderer/update_card.ts";
 import { chooseOverIpc } from "./update_loop.ts";
@@ -122,7 +122,7 @@ test("a failed manual download does not let a later background one prompt throug
   await f.flush();
   f.u.emit("update-downloaded", { version: "2.9.0" }); // the launch download: prompt, then Later (snooze)
   await f.flush();
-  f.answer(null);
+  f.answer(f.shown.at(-1)!.choices.length - 1); // Later
   await f.flush();
   const before = f.shown.length;
   await f.loop.check("manual");
@@ -149,7 +149,7 @@ test("a newer release downloaded under the open card renames the card to the ver
   expect(f.shown.at(-1)?.version).toBe("3.0.0");
 });
 
-test("chooseOverIpc settles when the renderer crashes and re-sends the card when it reloads", async () => {
+test("chooseOverIpc re-sends the card when a crashed renderer reloads and settles when the window closes", async () => {
   const ipc = new EventEmitter();
   const win = Object.assign(new EventEmitter(), { webContents: new EventEmitter() });
   let resent = 0;
@@ -158,6 +158,9 @@ test("chooseOverIpc settles when the renderer crashes and re-sends the card when
   expect(resent).toBe(1);
   ipc.emit("lucid:updateChoice", { sender: {} }, 0); // another window's message is ignored
   win.webContents.emit("render-process-gone", {}, { reason: "crashed" });
+  win.webContents.emit("did-finish-load"); // main.ts reloads it: the card is back, the prompt still open
+  expect(resent).toBe(2);
+  win.emit("closed");
   expect(await p).toBeNull();
   expect(ipc.listenerCount("lucid:updateChoice") + win.listenerCount("closed") + win.webContents.listenerCount("did-finish-load")).toBe(0);
 

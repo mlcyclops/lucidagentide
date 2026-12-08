@@ -10,8 +10,8 @@
 //                intranet / no-internet in-app update still works.
 //   - "managed": IT owns the version (MSI/MSIX/rpm/deb/pkg via SCCM/Intune/YUM/Jamf), so the in-app check is
 //                DISABLED: never nag or hang offline.
-// P-UPDATE.1 (ADR-0741): it checks on launch, every 4 hours, on resume from sleep and from "Check for updates" (Help
-// menu and About); update_schedule.ts decides when a check runs and when a prompt may open. A new version downloads
+// P-UPDATE.1 (ADR-0741): it checks on launch, every 4 hours, on resume from sleep and from "Check for updates" (About,
+// and on macOS the Help menu); update_schedule.ts decides when a check runs and when a prompt may open. A new version downloads
 // in the background behind the in-app update card (renderer/update_card.ts: Download, Verify, Ready, with the
 // forward-only bar and estimate from update_progress.ts); when it is ready the card asks to restart. No-op in dev
 // and safe when offline or when no newer release exists.
@@ -27,7 +27,9 @@ import type { UpdateLaneDeps } from "./update_lanes.ts";
 import { chooseOverIpc, runUpdateLoop } from "./update_loop.ts";
 import type { UpdateCardState } from "./renderer/update_card.ts";
 
-/** Add "Check for Updates" to the app menu's Help menu (Electron's default menu, or a Help menu of its own). */
+/** Add "Check for Updates" to the app menu's Help menu (Electron's default menu, or a Help menu of its own). Shown on
+ *  macOS only: the main window is frameless (main.ts) and sets no menu, so Windows and Linux never display it there;
+ *  About carries the in-app entry on every platform. */
 function addMenuItem(run: () => void): void {
   const menu = Menu.getApplicationMenu();
   if (!menu) return;
@@ -40,7 +42,9 @@ function addMenuItem(run: () => void): void {
 export function initAutoUpdate(getWindow: () => BrowserWindow | null, lanes?: UpdateLaneDeps): void {
   const notice = (text: string): void => getWindow()?.webContents.send("lucid:updateNotice", text);
   let manualCheck: () => Promise<void> = async () => notice("Updates are checked in the installed app.");
+  let possible = false; // About shows its Check for updates button only when a check can run
   ipcMain.handle("lucid:checkForUpdates", () => manualCheck());
+  ipcMain.handle("lucid:canCheckForUpdates", () => possible);
   if (!app.isPackaged) return; // dev: no feed, would throw on missing config
 
   // ADR-A009 (#74): the managed-config update channel. "managed" disables the in-app check entirely so
@@ -70,6 +74,7 @@ export function initAutoUpdate(getWindow: () => BrowserWindow | null, lanes?: Up
     }
   }
 
+  possible = true;
   let lastCard: UpdateCardState | null = null; // re-sent when the renderer reloads under an open card
   const loop = runUpdateLoop(autoUpdater, {
     now: Date.now,
@@ -81,6 +86,7 @@ export function initAutoUpdate(getWindow: () => BrowserWindow | null, lanes?: Up
     notice,
     waits: (text) => { void dialog.showMessageBox(getWindow() ?? undefined!, { type: "warning", buttons: ["OK"], title: "Update waits", message: "The update did not install.", detail: text }); },
     install: () => setImmediate(() => autoUpdater.quitAndInstall()),
+    onWindowReady: (fn) => app.on("browser-window-created", (_e, w) => w.webContents.on("did-finish-load", fn)),
     cpus,
     lanes,
   });

@@ -78,6 +78,7 @@ contextBridge.exposeInMainWorld("lucid", {
   onUpdateNotice: (cb: (text: string) => void): void => { ipcRenderer.on("lucid:updateNotice", (_e, t: string) => cb(t)); },
   updateChoice: (i: number): void => ipcRenderer.send("lucid:updateChoice", i),
   checkForUpdates: (): Promise<void> => ipcRenderer.invoke("lucid:checkForUpdates"),
+  canCheckForUpdates: (): Promise<boolean> => ipcRenderer.invoke("lucid:canCheckForUpdates"),
   win: {
     minimize: () => ipcRenderer.send("lucid:win", "minimize"),
     toggleMaximize: () => ipcRenderer.send("lucid:win", "toggleMaximize"),
