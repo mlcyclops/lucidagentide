@@ -425,7 +425,7 @@ test("coord_spawn and coord_branches refuse a repository whose config could run 
 
 // ── managed switch (ADR-0804) ──────────────────────────────────────────────────────────────────────────
 
-const OFF: FeatureVerdict = { allowed: false, by: "managed", reason: "Coordinator agents is turned off by Acme (FeatureCoordinator)." };
+const OFF: FeatureVerdict = { allowed: false, by: "managed", reason: "Acme turned off Coordinator agents (FeatureCoordinator)." };
 const ON: FeatureVerdict = { allowed: true, by: null, reason: "" };
 
 test("coordinator agents turned off: a spawn creates no worktree, lane or prompt, and the agent reads the reason", async () => {

@@ -39,7 +39,7 @@ test("loading shows a skeleton, a failed load offers no picker, and both keep th
 });
 
 test("when the org turned coordinator agents off, the row's note carries its reason (escaped) in place of the explainer", () => {
-  const reason = "Coordinator agents is turned off by <Acme> (FeatureCoordinator).";
+  const reason = "<Acme> turned off Coordinator agents (FeatureCoordinator).";
   const off = coordDepthRowHtml({ ...view, off: reason }, false);
   expect(off.match(/data-coord-host/g)?.length).toBe(1);
   expect(off).toContain("data-coord-off");

@@ -84,22 +84,23 @@ export function featureVerdict(feature: RegulatedFeature, ctx: PolicyContext, ta
   const org = ctx.managed?.orgName?.trim() || "your organization";
   const block = (by: FeatureBlocker, reason: string): FeatureVerdict => ({ allowed: false, by, reason });
   const value = ctx.managed?.features?.[feature];
-  if (value === false) return block("managed", `${spec.label} is turned off by ${org} (${spec.gpo}).`);
+  const Org = org.charAt(0).toUpperCase() + org.slice(1);
+  if (value === false) return block("managed", `${Org} turned off ${spec.label} (${spec.gpo}).`);
   if (spec.regulatedDefaultOff && value !== true && regulatedPosture(ctx.managed)) {
-    return block("regulated", `${spec.label} is off under ${org}'s regulated policy (CUI, FIPS or required isolation). An administrator can turn it on with ${spec.gpo}=1.`);
+    return block("regulated", `${Org}'s regulated policy (CUI, FIPS or required isolation) keeps ${spec.label} off. An administrator can turn it on with ${spec.gpo}=1.`);
   }
-  if (spec.fipsOff && ctx.fips) return block("fips", `${spec.label} is off while a FIPS 140-validated crypto module is required: its encryption does not go through LUCID's FIPS module.`);
+  if (spec.fipsOff && ctx.fips) return block("fips", `LUCID keeps ${spec.label} off while a FIPS 140-validated crypto module is required: its encryption does not go through LUCID's FIPS module.`);
   const host = target?.host ? norm(target.host) : null;
-  if (ctx.lockdown && spec.lockdown === "off") return block("lockdown", `CUI lockdown is on: ${spec.label} would reach ${spec.reaches}, which is not CUI-authorized, so it is off.`);
+  if (ctx.lockdown && spec.lockdown === "off") return block("lockdown", `CUI lockdown is on: ${spec.label} would reach ${spec.reaches}, which is not CUI-authorized, so LUCID keeps it off.`);
   if (ctx.lockdown && spec.lockdown === "host" && host !== null && !isLoopbackHost(host) && !ctx.enclaveHosts.has(host)
     && !(ctx.managed?.security?.egress?.allowedHosts ?? []).map(norm).includes(host)) {
-    return block("lockdown", `CUI lockdown is on: ${host} is neither this workstation, a DGX enclave host nor a host ${org} allows, so ${spec.label} does not send to it.`);
+    return block("lockdown", `CUI lockdown is on: ${host} is neither this workstation, a DGX enclave host nor a host ${org} allows, so LUCID does not send to it.`);
   }
   if (host !== null) {
     const egress = ctx.managed?.security?.egress;
-    if ((egress?.deniedHosts ?? []).map(norm).includes(host)) return block("egress", `${host} is on ${org}'s denied hosts, so ${spec.label} does not reach it.`);
+    if ((egress?.deniedHosts ?? []).map(norm).includes(host)) return block("egress", `${host} is on ${org}'s denied hosts, so LUCID does not reach it (${spec.label}).`);
     const allowed = (egress?.allowedHosts ?? []).map(norm).filter(Boolean);
-    if (allowed.length && !allowed.includes(host)) return block("egress", `${host} is not on ${org}'s allowed hosts, so ${spec.label} does not reach it.`);
+    if (allowed.length && !allowed.includes(host)) return block("egress", `${host} is not on ${org}'s allowed hosts, so LUCID does not reach it (${spec.label}).`);
   }
   return { allowed: true, by: null, reason: "" };
 }
