@@ -4730,7 +4730,7 @@ async function openJobsSheet(): Promise<void> {
       if (err) err.textContent = "";
       form.reset(); paintNext();
       await redraw();
-      showToast({ title: spec.armed ? "Job armed" : "Job saved (disarmed)", desc: spec.armed ? `${spec.name} fires ${describeCron(cron)}. LUCID must stay open.` : `Arm ${spec.name} when you are ready; it never fires until then.`, actions: [{ label: "OK" }], timeout: 5000 });
+      showToast({ title: spec.armed ? "Job armed" : "Job saved (disarmed)", desc: spec.armed ? `${spec.name} fires ${describeCron(cron)}. ${r.osTask?.registered ? "It wakes this machine, so LUCID can be closed." : `LUCID must stay open${r.osTask?.reason ? ` (${r.osTask.reason.replace(/; LUCID must stay open for this job$/, "")})` : ""}.`}` : `Arm ${spec.name} when you are ready; it never fires until then.`, actions: [{ label: "OK" }], timeout: 5000 });
     })();
   });
   ov.addEventListener("click", (ev) => {

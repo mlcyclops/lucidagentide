@@ -21,6 +21,8 @@ export interface JobView {
   /** P-SCHED.AGENT1: a one-time run (disarmed by the engine after its date). */
   once?: boolean;
   target: { laneId?: string; name: string; cwd: string; model?: string; repo?: string };
+  /** P-WAKE.1 (ADR-0483): the job's OS task. Registered: the OS wakes the machine and starts LUCID for each fire. */
+  osTask?: { platform: string; registered: boolean; reason?: string };
 }
 export interface UpcomingFire { at: number; jobId: string; name: string; lane: string; repo: string }
 export interface JobsData { jobs: JobView[]; running: string[]; upcoming: UpcomingFire[] }
@@ -48,6 +50,16 @@ export function repoLabel(t: { repo?: string; cwd: string }): string {
   return t.cwd.split(/[\\/]/).filter(Boolean).pop() ?? t.cwd;
 }
 
+/** P-WAKE.1: whether LUCID must stay open for the armed jobs, as one sentence. Every armed job with a registered OS
+ *  task: the OS wakes the machine and starts LUCID, so it may be closed. */
+export function stayOpenNote(jobs: readonly JobView[]): string {
+  const armed = jobs.filter((j) => j.armed && !j.suspended);
+  const woken = armed.filter((j) => j.osTask?.registered).length;
+  if (armed.length && woken === armed.length) return "Each armed job wakes this machine and starts LUCID, so LUCID can be closed.";
+  if (woken) return `${armed.length - woken} of ${armed.length} armed jobs need LUCID open; the others wake this machine.`;
+  return "LUCID must stay open for a job to run.";
+}
+
 /** The tile. `null` means "no tile" (no jobs exist yet: the LUCID points rule, no dead zero tile). */
 export function jobsTile(data: JobsData | null, now: number): { n: string; label: string; attn: boolean; tip: string } | null {
   if (!data || !data.jobs.length) return null;
@@ -60,7 +72,7 @@ export function jobsTile(data: JobsData | null, now: number): { n: string; label
   const tip = running
     ? `${running} scheduled job${running === 1 ? "" : "s"} running now. Hover for the week, click to manage.`
     : armed.length
-      ? `${armed.length} armed job${armed.length === 1 ? "" : "s"}; the next fires ${fmtNext(next, now)}. LUCID must stay open for a job to run. Hover for the week, click to manage.`
+      ? `${armed.length} armed job${armed.length === 1 ? "" : "s"}; the next fires ${fmtNext(next, now)}. ${stayOpenNote(data.jobs)} Hover for the week, click to manage.`
       : `${data.jobs.length} job${data.jobs.length === 1 ? "" : "s"}, none armed. Click to manage.`;
   return { n, label: "jobs", attn: waiting || failed || running > 0, tip };
 }
@@ -88,7 +100,7 @@ export function jobsHoverHtml(data: JobsData, now: number): string {
   return `<div class="rt-h">${icon("calendar", 14)} Scheduled jobs</div>
     <div class="jg"><div class="jg-hr"></div>${head}${rows.join("")}</div>
     ${next ? `<div class="jn">${next}</div>` : `<div class="rt-d">${armed ? "No fires in the next seven days." : "No armed jobs. Click the tile to add or arm one."}</div>`}
-    <div class="rt-d">${esc(`${data.jobs.length} job${data.jobs.length === 1 ? "" : "s"}, ${armed} armed. LUCID must stay open for a job to run; click the tile to manage.`)}</div>`;
+    <div class="rt-d">${esc(`${data.jobs.length} job${data.jobs.length === 1 ? "" : "s"}, ${armed} armed. ${stayOpenNote(data.jobs)} Click the tile to manage.`)}</div>`;
 }
 
 export type CadenceKind = "daily" | "weekly" | "cron";
@@ -123,6 +135,15 @@ function runLine(r: JobRunView): string {
   return `${when}: ${r.outcome}${dur}${r.note ? ` - ${r.note}` : ""}`;
 }
 
+/** P-WAKE.1: the armed job's OS task line, or "" (disarmed, suspended, or an engine older than P-WAKE.1). */
+function osTaskLine(j: JobView): string {
+  if (!j.armed || j.suspended || !j.osTask) return "";
+  const text = j.osTask.registered
+    ? "OS task registered: wakes this machine for each run, so LUCID can be closed"
+    : `No OS task: ${j.osTask.reason ?? "LUCID must stay open for this job"}`;
+  return `<div class="job-target job-os${j.osTask.registered ? "" : " off"}" data-job-os="${j.osTask.registered ? "on" : "off"}">${icon(j.osTask.registered ? "clock" : "info", 11)}<span data-tip="${esc(tipEsc(text))}">${esc(text)}</span></div>`;
+}
+
 /** One job row in the sheet. */
 export function jobRowHtml(j: JobView, now: number, running: boolean): string {
   const next = j.armed && !j.suspended ? `next ${fmtNext(j.nextFireAt, now)}` : j.suspended ? j.suspended : "not scheduled";
@@ -133,6 +154,7 @@ export function jobRowHtml(j: JobView, now: number, running: boolean): string {
       <span class="job-meta">${esc(describeCron(j.cron))} · ${esc(next)}</span>
     </div>
     <div class="job-target">${icon("folder", 11)}<span>${esc(j.target.name)} · ${esc(repoLabel(j.target))}${j.target.model ? ` · ${esc(j.target.model)}` : ""}${j.autoApprove ? " · auto-mode" : " · asks park"} · ${j.maxMinutes} min cap · missed: ${j.missed}</span></div>
+    ${osTaskLine(j)}
     <div class="job-prompt">${esc(j.prompt.length > 180 ? `${j.prompt.slice(0, 180)}\u2026` : j.prompt)}</div>
     <div class="job-acts">
       <button class="btn-mini ${j.armed && !j.suspended ? "" : "ok"}" data-job-arm="${esc(j.id)}" data-arm-to="${j.armed && !j.suspended ? "0" : "1"}">${j.armed && !j.suspended ? `${icon("close", 11)} Disarm` : `${icon("check", 11)} Arm`}</button>
@@ -148,7 +170,7 @@ export function jobRowHtml(j: JobView, now: number, running: boolean): string {
 export function jobsSheetHtml(data: JobsData, targets: JobTargetView[], now: number): string {
   const rows = data.jobs.map((j) => jobRowHtml(j, now, data.running.includes(j.id))).join("");
   const opts = targets.map((t) => `<option value="${esc(t.laneId)}">${esc(`${t.name} · ${repoLabel(t)}${t.live ? "" : " (remembered)"}`)}</option>`).join("");
-  return `<div class="jobs-head"><span class="jobs-title">${icon("calendar", 16)} Scheduled jobs</span><span class="jobs-sub">Wake a Fleet agent while you are away. LUCID must stay open; a job runs with the agent's model and folder.</span><button class="set-close" data-jobs-close aria-label="Close">${icon("close", 16)}</button></div>
+  return `<div class="jobs-head"><span class="jobs-title">${icon("calendar", 16)} Scheduled jobs</span><span class="jobs-sub">${esc(`Wake a Fleet agent while you are away. ${stayOpenNote(data.jobs)} A job runs with the agent's model and folder.`)}</span><button class="set-close" data-jobs-close aria-label="Close">${icon("close", 16)}</button></div>
   <div class="jobs-body">
     <div class="jobs-list">${rows || `<div class="cfg-empty">No jobs yet. Add one below; it starts disarmed.</div>`}</div>
     <form class="job-form" data-job-form>

@@ -5,7 +5,7 @@
 // day/hour placement and row shape, the cadence builder, and the sheet's rows.
 
 import { describe, expect, test } from "bun:test";
-import { cadenceToCron, fmtNext, jobRowHtml, jobsHoverHtml, jobsSheetHtml, jobsTile, type JobView, type JobsData } from "./jobs_view.ts";
+import { cadenceToCron, fmtNext, jobRowHtml, jobsHoverHtml, jobsSheetHtml, jobsTile, stayOpenNote, type JobView, type JobsData } from "./jobs_view.ts";
 
 const now = new Date(2026, 9, 8, 14, 0).getTime(); // Thu 14:00
 const H = 3600_000;
@@ -90,5 +90,20 @@ describe("the sheet", () => {
     expect(h).toContain('name="armed"');
     expect(h).not.toContain('name="armed" checked');
     expect(h).toContain("data-job-form");
+  });
+});
+
+describe("the OS task state (P-WAKE.1, ADR-0483)", () => {
+  const reg = { platform: "darwin", registered: true };
+  test("a registered task says it wakes this machine, and no copy says LUCID must stay open", () => {
+    const d = data({ jobs: [job({ osTask: reg })] });
+    expect(jobRowHtml(d.jobs[0]!, now, false)).toContain("wakes this machine");
+    for (const t of [jobsTile(d, now)!.tip, jobsHoverHtml(d, now), jobsSheetHtml(d, [], now)]) expect(t).not.toContain("must stay open");
+  });
+  test("an unregistered task shows its reason; a mix counts the jobs that need LUCID open", () => {
+    const off = job({ id: "j2", osTask: { platform: "linux", registered: false, reason: "the schedule fires more than 48 times a day; LUCID must stay open for this job" } });
+    expect(jobRowHtml(off, now, false)).toContain("No OS task: the schedule fires more than 48 times a day");
+    expect(stayOpenNote([job({ osTask: reg }), off])).toBe("1 of 2 armed jobs need LUCID open; the others wake this machine.");
+    expect(jobRowHtml(job({ armed: false, osTask: reg }), now, false)).not.toContain("data-job-os");
   });
 });

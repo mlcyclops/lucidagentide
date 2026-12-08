@@ -6,7 +6,7 @@
 
 import { describe, expect, test } from "bun:test";
 import { armJob, armSnapshot, wakeVerdict } from "./job_wake.ts";
-import { reconcileJobOsTasks } from "./job_os_task.ts";
+import { reconcileJobOsTasks, syncJobOsTask } from "./job_os_task.ts";
 import type { WakeTaskAction } from "./os_schedule.ts";
 import { createJob, type ScheduledJob } from "./scheduled_jobs.ts";
 
@@ -43,4 +43,12 @@ test("a wake for an armed job with no nonce is refused `unarmed-legacy`, not `fo
   expect(wakeVerdict(legacy, { nonce: "x", now: 0, running: [] })).toEqual({ ok: false, reason: "unarmed-legacy" });
   const armed = armJob(base("job_new"));
   expect(wakeVerdict(armed, { nonce: "x", now: 0, running: [] })).toEqual({ ok: false, reason: "forged" });
+});
+
+test("a refused register names LUCID must stay open exactly once", () => {
+  const job = { ...armJob(base("job_q")), cron: "*/15 * * * *" };
+  const out = syncJobOsTask(job, "register", { platform: "darwin", policy: () => ({ enabled: true, allowExternalWake: true }), launcher: () => ({ exe: "/x", exeArgs: [] }), apply: () => ({ ok: true, output: "" }) });
+  expect(out.reason?.match(/must stay open/g)).toHaveLength(1);
+  const failed = syncJobOsTask(armJob(base("job_r")), "register", { platform: "darwin", policy: () => ({ enabled: true, allowExternalWake: true }), launcher: () => ({ exe: "/x", exeArgs: [] }), apply: () => ({ ok: false, output: "bootstrap failed: 5" }) });
+  expect(failed.reason).toBe("bootstrap failed: 5; LUCID must stay open for this job");
 });

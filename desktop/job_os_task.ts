@@ -31,7 +31,8 @@ export function syncJobOsTask(job: ScheduledJob, action: WakeTaskAction, deps: O
   const platform = deps.platform;
   const fail = (reason: string): OsTaskState => {
     deps.onFailure?.(job, action, reason);
-    return { platform, registered: false, reason: action === "register" ? `${reason}; ${STAY_OPEN}` : reason };
+    // The planner's refusals already say LUCID must stay open; say it once.
+    return { platform, registered: false, reason: action === "register" && !/must stay open/i.test(reason) ? `${reason}; ${STAY_OPEN}` : reason };
   };
   if (action !== "register") {
     let r: { ok: boolean; output: string };
