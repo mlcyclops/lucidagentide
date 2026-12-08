@@ -3,16 +3,17 @@
 
 // desktop/scripts/demo_p_update_1_layouts.mjs
 //
-// P-UPDATE.1 fix round 1 (ADR-0741), beside the tester's demo_p_update_1.mjs (left unchanged). With real input in
-// a QA instance it proves:
-//   1. with Ask Lucid closed, docked right, docked bottom and floating, in a wide and a narrow window, the Ready card's
+// P-UPDATE.1 (ADR-0741), beside demo_p_update_1.mjs. With real input in a QA instance it proves:
+//   1. with Ask Lucid closed, docked right, docked bottom and floating, in a wide window, the app's minimum window
+//      (940x600) and a narrow one, the Ready card's
 //      Install and Later buttons are the topmost element at their centers and the card covers none of Ask Lucid's
 //      controls (transcript chips included) nor the composer's #input, #send and tools (it sits beside Ask Lucid; in a narrow window with Ask Lucid open no
 //      spot is clear, so the card is held and the About rail button is flagged until there is room);
-//   2. a background Ready card leaves focus where it was (the composer); a manual one focuses its first choice;
-//      a repaint keeps focus on the same choice; Esc inside the card sends the last (Later) choice;
-//   3. while a blocking dialog (.modal-ov, .coach-card, .palette.show, .goal-scrim) is open the card is held and
-//      covers none of its controls; it shows once the dialog closes.
+//   2. a background Ready card leaves focus where it was (the composer); a manual one focuses its first choice, but
+//      never while the person types in a field; a choice gives focus back; a repaint keeps focus on the same choice;
+//      a progress repaint patches the same card node (no entrance replay); Esc inside the card sends Later;
+//   3. while a blocking overlay (OPEN_OVERLAY in renderer/overlays.ts: modals, .fb sheets and scrims, the palette,
+//      the coach card) is open the card is held and covers none of its controls; it shows once the overlay closes.
 //
 // Run: LUCID_DEMO_CDP_URL=ws://... LUCID_DEMO_URL=http://127.0.0.1:<port>/ node desktop/scripts/demo_p_update_1_layouts.mjs
 
@@ -21,7 +22,7 @@ const READY = {
   detail: "2 agents are idle or stuck. A working agent keeps running and picks up the new version when it next starts.",
   choices: [{ label: "Stop 2 idle or stuck agents and restart" }, { label: "Restart and keep every agent" }, { label: "Later" }],
 };
-const WINDOWS = [{ name: "wide", width: 1440, height: 900 }, { name: "narrow", width: 480, height: 820 }];
+const WINDOWS = [{ name: "wide", width: 1440, height: 900 }, { name: "min", width: 940, height: 600 }, { name: "narrow", width: 480, height: 820 }];
 
 export async function verifyUpdateCardLayouts(page) {
   const assert = (c, m) => { if (!c) throw new Error(m); };
@@ -92,7 +93,7 @@ export async function verifyUpdateCardLayouts(page) {
         const where = `${win.name} ${mode}`;
         assert(c.hidesComposer.length === 0, `${where}: the card covers composer controls: ${c.hidesComposer.join("; ")}`);
         assert(c.hidesAsk.length === 0, `${where}: the card covers Ask Lucid controls: ${c.hidesAsk.join("; ")}`);
-        if (win.name === "narrow" && mode !== "Closed") {
+        if (win.name !== "wide" && mode !== "Closed" && !c.shown) {
           // no spot clears Ask Lucid and the composer here: the card is held (About flagged) instead of drawn over it
           assert(!c.shown && c.held, `${where}: want the card held with About flagged, got shown=${c.shown} held=${c.held}`);
           assert(/update ready/i.test(c.heldName), `${where}: the held About button has no accessible name for the update ("${c.heldName}")`);
@@ -121,10 +122,34 @@ export async function verifyUpdateCardLayouts(page) {
     assert(bg === "__updFocusProbe", `a background Ready card moved focus to ${bg}`);
     await page.keyboard.press("Enter"); // the keystroke meant for the composer must not choose anything
     assert((await page.evaluate(() => window.__updChose.length)) === 0, "Enter in the composer chose an update option");
+    // typing in a field: a manual card does not take focus either (Space or Enter there must not restart the app)
+    await show({ ...READY, manual: true });
+    await pause(400);
+    const busy = await page.evaluate(() => document.activeElement?.id);
+    assert(busy === "__updFocusProbe", `a manual Ready card took focus from a field being typed in (${busy})`);
+    await show(null);
+    // the person clicked a button (About's Check for updates): the manual card takes focus, a choice gives it back
+    await page.evaluate(() => { const b = document.createElement("button"); b.id = "__updBtnProbe"; b.style.cssText = "position:fixed;left:0;top:30px;width:40px;height:20px"; document.body.append(b); b.focus(); });
     await show({ ...READY, manual: true });
     await pause(400);
     const manual = await page.evaluate(() => document.activeElement?.dataset.choice);
     assert(manual === "0", `a manual Ready card did not focus its first choice (${manual})`);
+    await page.keyboard.press("Escape");
+    await pause(100);
+    const back = await page.evaluate(() => document.activeElement?.id);
+    assert(back === "__updBtnProbe", `a choice did not give focus back (${back})`);
+    // progress repaints patch the same node: the entrance animation does not replay and the bar width transitions
+    await show({ phase: "download", version: "2.9.0", fraction: 0.2, eta: "about 3 min", choices: [] });
+    await pause(450);
+    await page.evaluate(() => { window.__updNode = document.querySelector("#updateCard"); });
+    await show({ phase: "download", version: "2.9.0", fraction: 0.6, eta: "about 1 min", choices: [] });
+    const same = await page.evaluate(() => {
+      const c = document.querySelector("#updateCard");
+      return { same: c === window.__updNode, now: c.querySelector(".upd-bar").getAttribute("aria-valuenow"), anim: c.getAnimations().length };
+    });
+    assert(same.same && same.now === "60" && same.anim === 0, `a progress repaint rebuilt the card (same=${same.same}, now=${same.now}, entrance animations=${same.anim})`);
+    results.push("progress patched in place");
+    await page.evaluate(() => document.querySelector("#__updFocusProbe").focus());
     // a manual card held behind a dialog shows later while the person types: it must not take focus then
     await show(null);
     await page.evaluate(() => { const d = document.createElement("div"); d.id = "__updBlock"; d.className = "modal-ov"; document.body.append(d); document.querySelector("#__updFocusProbe").focus(); });
@@ -150,7 +175,7 @@ export async function verifyUpdateCardLayouts(page) {
     results.push("focus and Esc");
 
     // 3. held behind every blocking dialog, shown once it closes
-    for (const cls of ["modal-ov", "coach-card show", "palette show", "goal-scrim"]) {
+    for (const cls of ["modal-ov", "fb", "fb-scrim", "dod-scrim", "coach-card show", "palette show", "goal-scrim", "figma-scrim", "mkt-scrim"]) {
       await page.evaluate((k) => {
         const d = document.createElement("div");
         d.id = "__updBlock"; d.className = k;
@@ -173,7 +198,7 @@ export async function verifyUpdateCardLayouts(page) {
       results.push(`held behind .${cls}`);
     }
   } finally {
-    await page.evaluate(() => { window.__lucidUpdateCard?.(null); document.querySelector("#__updFocusProbe")?.remove(); document.querySelector("#__updBlock")?.remove(); }).catch(() => {});
+    await page.evaluate(() => { window.__lucidUpdateCard?.(null); document.querySelector("#__updFocusProbe")?.remove(); document.querySelector("#__updBtnProbe")?.remove(); document.querySelector("#__updBlock")?.remove(); }).catch(() => {});
     await page.setViewport(null).catch(() => {});
     if (!wasOpen && (await panelOpen().catch(() => false))) await page.click("#tbAskLucid").catch(() => {}); // leave Ask Lucid as found
   }

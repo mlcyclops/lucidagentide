@@ -3102,7 +3102,7 @@ body.resizing .sidebar,body.resizing .inspector{transition:none}
    snapshot a phone guest keeps forever (the field report's card carried an "Opening the preview" pill).
    Hidden via a body class rather than per-element, so a toast that arrives mid-capture is covered too.
    `visibility` not `display`, so nothing reflows and no toast animation is restarted by the round trip. */
-body.lucid-capturing #toasts{visibility:hidden}
+body.lucid-capturing #toasts,body.lucid-capturing .upd-card{visibility:hidden}
 /* --tone: the toast's accent color; defaults to the positive (green) look - most toasts are
    confirmations. Error/failure callers opt into tone:"danger" (red); warnings into tone:"warn". */
 .toast{--tone:var(--green);--tone-tint:var(--green-dim);--tone-h:var(--green-txt-2);
@@ -3172,7 +3172,6 @@ body.lucid-capturing #toasts{visibility:hidden}
   width:min(380px,calc(100vw - 36px));display:block;padding:14px 14px 16px;
   background-color:var(--bg-1)} /* opaque: a dialog that asks to restart must read cleanly over any panel */
 .upd-card[hidden]{display:none}
-#railAbout[data-upd-held]{position:relative}
 #railAbout[data-upd-held]::after{content:"";position:absolute;top:6px;right:6px;width:8px;height:8px;border-radius:50%;background:var(--accent)} /* update card held beside Ask Lucid (update_card.ts place) */
 .upd-title{font-size:13px;font-weight:700;color:var(--tone-h);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .upd-phases{list-style:none;margin:10px 0 0;padding:0;display:flex;gap:8px}

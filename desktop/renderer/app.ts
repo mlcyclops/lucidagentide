@@ -154,7 +154,8 @@ import { webrtcLoopbackSelfTest, webrtcRelaySelfTest, webrtcP2PModuleSelfTest } 
 // P-UPDATE.1 (ADR-0741): the update card. Main's updater sends each state over IPC; demo_p_update_1.mjs calls the
 // same function through this hook on a QA engine.
 (window as unknown as { __lucidUpdateCard?: typeof renderUpdateCard }).__lucidUpdateCard = renderUpdateCard;
-import { BLOCKING_OVERLAY, initUpdateCard, renderUpdateCard, updateBridge } from "./update_card.ts";
+import { OPEN_OVERLAY } from "./overlays.ts";
+import { initUpdateCard, renderUpdateCard, updateBridge, updatesPossible } from "./update_card.ts";
 initUpdateCard((text) => showToast({ title: "Updates", desc: text, tone: "info", timeout: 6000 }));
 import { docsUrl, docsLinkHtml } from "./docs_links.ts"; // P-DOCS.2 (ADR-0681): docs.lucid-agents.com, single source
 // P-COLLAB.17 (ADR-0202): renderer-side direct-P2P share/join (RTCPeerConnection is renderer-only) - the "prefer
@@ -5873,7 +5874,7 @@ function maybeSuggest(): void {
     enabled,
     shownThisLaunch: suggestionsShown,
     streaming: state.streaming,
-    overlayOpen: !!document.querySelector(BLOCKING_OVERLAY),
+    overlayOpen: !!document.querySelector(OPEN_OVERLAY),
     tourSeen: state.tourSeen,
     holiday: holidayOffer({ now: new Date(), enabled, memory: readHolidayMemory(store), followsCalendar: prefs.auto, pinned: prefs.pick }),
     news: nextNews(readSeenNews(store)),
@@ -7836,7 +7837,6 @@ let setOpener: HTMLElement | null = null; // focus goes back here on close
 let setRailBefore: HTMLElement | null = null; // the rail button that was lit before Settings took it
 /** A child overlay Settings can open (or one opened over it) owns Esc while it is up. A popover counts only while shown:
  *  the agents rail and the Agent buddy keep theirs in the DOM between openings (P-WORLDS.TALK1 found every Esc lost). */
-const SET_CHILD_OVERLAYS = ".popover.show, .modal-ov, .fb, .ctx-menu, .palette.show, .coach-card, .figma-scrim, .mkt-scrim, .goal-scrim";
 
 /** Open Settings on a category (the remembered one when none is named). */
 function openSettings(cat: SettingsCatId = setCat): void {
@@ -7970,7 +7970,7 @@ function initSettingsChrome(): void {
   document.addEventListener("keydown", (e) => {
     if (e.key !== "Escape" || !state.settingsOpen || e.defaultPrevented) return;
     // Esc inside Ask Lucid never gets here: its window capture-phase listener stops it first.
-    if (document.querySelector(SET_CHILD_OVERLAYS)) return; // an open child overlay owns this Esc
+    if (document.querySelector(OPEN_OVERLAY)) return; // an open child overlay owns this Esc
     e.preventDefault();
     if (document.activeElement === search && search.value) { search.value = ""; renderSetNav(); return; }
     closeSettings();
@@ -17648,7 +17648,7 @@ function openFolderBrowser(opts: { title?: string; confirm?: string } = {}): Pro
 // Single instance; closes on the X / Close button, a backdrop click, or Escape.
 function openAbout(): void {
   if ($("#aboutModal")) return; // already open - don't stack
-  const ov = el(`<div id="aboutModal" class="modal-ov about-ov">${aboutHtml(APP_VERSION, !!updateBridge()?.checkForUpdates)}</div>`);
+  const ov = el(`<div id="aboutModal" class="modal-ov about-ov">${aboutHtml(APP_VERSION, updatesPossible())}</div>`);
   const close = () => { ov.remove(); document.removeEventListener("keydown", onKey); };
   const onKey = (ev: KeyboardEvent) => { if (ev.key === "Escape") { ev.preventDefault(); close(); } };
   ov.addEventListener("click", (ev) => {

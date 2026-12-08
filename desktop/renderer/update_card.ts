@@ -7,6 +7,7 @@
 
 import { el } from "./dom.ts";
 import { esc } from "./format.ts";
+import { OPEN_OVERLAY } from "./overlays.ts";
 
 export type UpdateCardPhase = "download" | "verify" | "ready";
 
@@ -21,8 +22,6 @@ export interface UpdateCardState {
   manual?: boolean;
 }
 
-/** Blocking dialogs the card waits behind (the same set app.ts maybeSuggest waits for): it never covers their controls. */
-export const BLOCKING_OVERLAY = ".modal-ov, .coach-card, .palette.show, .goal-scrim";
 /** Primary controls the card never covers: Ask Lucid (z 250) in any dock mode, the composer row (#input, #send)
  *  with its tools, the rail, and the chat's scroll-down buttons while they show. The card moves clear of them
  *  all, or is held. */
@@ -57,6 +56,7 @@ interface UpdateBridge {
   checkForUpdates?: () => Promise<void>;
   onUpdateCard?: (cb: (s: UpdateCardState | null) => void) => void;
   onUpdateNotice?: (cb: (text: string) => void) => void;
+  canCheckForUpdates?: () => Promise<boolean>;
 }
 export function updateBridge(): UpdateBridge | undefined {
   const w: { lucid?: UpdateBridge } = window as never; // the preload's contextBridge object, or nothing in a browser
@@ -89,9 +89,9 @@ function announce(text: string): void {
  *  every AVOID rect: beside or above each one. With no clear spot it is held too. Returns whether shown. */
 function place(card: HTMLElement): boolean {
   let spot: { right?: number; left?: number; bottom: number } | undefined;
-  if (!document.querySelector(BLOCKING_OVERLAY)) {
-    // A held card is display:none and measures 0x0, which would place it as if it were a point (D4: it showed over
-    // Send at the default spot, then jumped). Lay it out invisibly to measure; nothing paints before the end of this call.
+  if (!document.querySelector(OPEN_OVERLAY)) {
+    // A held card is display:none and measures 0x0, which would place it as if it were a point (it would show over
+    // Send at the default spot, then jump). Lay it out invisibly to measure; nothing paints before the end of this call.
     const wasHidden = card.hidden;
     if (wasHidden) { card.style.visibility = "hidden"; card.hidden = false; }
     const avoid = [...document.querySelectorAll<HTMLElement>(AVOID)].map((n) => n.getBoundingClientRect()).filter((r) => r.width > 0 && r.height > 0);
@@ -109,7 +109,7 @@ function place(card: HTMLElement): boolean {
   }
   // No clear spot (Ask Lucid docked right or floating in a narrow window): hold the card like a blocking dialog
   // until there is room, and flag About in the rail so a held card is findable.
-  heldFlag(!spot && !document.querySelector(BLOCKING_OVERLAY));
+  heldFlag(!spot && !document.querySelector(OPEN_OVERLAY));
   if (card.hidden !== !spot) card.hidden = !spot;
   if (!spot) return false;
   const css = { right: spot.right === undefined ? "auto" : `${spot.right}px`, left: spot.left === undefined ? "auto" : `${spot.left}px`, bottom: `${spot.bottom}px` };
@@ -120,21 +120,56 @@ function place(card: HTMLElement): boolean {
 const editable = (n: Element | null): boolean => !!n && (n.matches("input, textarea, select") || (n as HTMLElement).isContentEditable);
 
 let stop: (() => void) | undefined;
+let shown: UpdateCardState | null = null; // the state the card on screen was built or last patched from
+let prior: HTMLElement | null = null; // where focus was before the card took it, given back on a choice
 
-/** Show, repaint or (null) hide the card. A repaint keeps focus on the same choice; a new card takes focus only
- *  when the person asked for the check, so a background Ready card never catches a keystroke meant elsewhere. */
+/** Patch the card on screen to `s` in place: the node stays, so the entrance animation does not replay and the
+ *  bar's width transition runs. */
+function patch(card: HTMLElement, s: UpdateCardState): void {
+  const pct = Math.round(Math.min(1, Math.max(0, s.fraction)) * 100);
+  const next = el(updateCardHtml(s));
+  card.querySelector("#updTitle")!.textContent = next.querySelector("#updTitle")!.textContent;
+  for (const li of card.querySelectorAll<HTMLElement>(".upd-phase")) {
+    const on = li.dataset.phase === s.phase;
+    li.classList.toggle("on", on);
+    if (on) li.setAttribute("aria-current", "step"); else li.removeAttribute("aria-current");
+  }
+  card.querySelector(".upd-bar")!.setAttribute("aria-valuenow", String(pct));
+  card.querySelector<HTMLElement>(".upd-bar i")!.style.width = `${pct}%`;
+  card.querySelector(".upd-meta")!.replaceWith(next.querySelector(".upd-meta")!);
+  const detail = card.querySelector(".upd-detail"), nd = next.querySelector(".upd-detail");
+  if (detail && nd) detail.textContent = nd.textContent;
+  else if (detail) { detail.remove(); card.removeAttribute("aria-describedby"); }
+  else if (nd) { card.querySelector(".upd-meta")!.after(nd); card.setAttribute("aria-describedby", "updDetail"); }
+}
+
+const sameChoices = (a: UpdateCardState, b: UpdateCardState): boolean =>
+  a.choices.length === b.choices.length && a.choices.every((c, i) => c.label === b.choices[i]!.label);
+
+/** Show, repaint or (null) hide the card. A repaint with the same choices patches the card in place; new choices
+ *  build it again and keep focus on the same choice. A card takes focus only when the person asked for the check,
+ *  and never while they type in a field outside it, so Space or Enter meant for the field cannot pick Restart now. */
 export function renderUpdateCard(s: UpdateCardState | null): void {
   const old = document.querySelector<HTMLElement>("#updateCard");
+  if (s && old && shown && sameChoices(shown, s) && !(s.manual && !shown.manual)) {
+    patch(old, s);
+    shown = s;
+    return;
+  }
   const had = old?.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.choice ?? "" : null;
   old?.remove();
   stop?.();
   heldFlag(false);
-  if (!s) return;
+  shown = s;
+  if (!s) { prior = null; return; }
   const card = el(updateCardHtml(s));
   const choose = (i: number): void => {
     stop?.();
     heldFlag(false);
     card.remove();
+    shown = null;
+    if (prior?.isConnected) prior.focus();
+    prior = null;
     updateBridge()?.updateChoice?.(i);
   };
   card.addEventListener("click", (ev) => {
@@ -151,15 +186,13 @@ export function renderUpdateCard(s: UpdateCardState | null): void {
   document.body.append(card);
   let focus = had !== null ? had : s.manual && s.choices.length ? "0" : null;
   if (!old && !s.manual && s.phase === "ready") announce(`Update ${s.version} ready`);
-  let first = true;
   const tick = (): void => {
-    const now = first;
-    first = false;
     if (!place(card) || focus === null) return;
-    // A held card that shows later never steals typing focus: the next Enter must not pick Install now.
-    if (now || !editable(document.activeElement) || card.contains(document.activeElement)) {
-      (card.querySelector<HTMLElement>(`[data-choice="${focus}"]`) ?? card.querySelector<HTMLElement>(".upd-choice"))?.focus();
-    }
+    const active = document.activeElement;
+    if (card.contains(active)) { /* a rebuild under focus keeps it on the same choice */ }
+    else if (editable(active)) { focus = null; return; } // typing elsewhere: never take focus, Tab and pointer reach it
+    else if (!prior) prior = active instanceof HTMLElement && active !== document.body ? active : null;
+    (card.querySelector<HTMLElement>(`[data-choice="${focus}"]`) ?? card.querySelector<HTMLElement>(".upd-choice"))?.focus();
     focus = null;
   };
   tick();
@@ -172,8 +205,14 @@ export function renderUpdateCard(s: UpdateCardState | null): void {
   stop = (): void => { mo.disconnect(); removeEventListener("resize", soon); cancelAnimationFrame(raf); stop = undefined; };
 }
 
+let possible = false;
+/** Whether this app can check for updates (packaged, not managed by IT): About shows its button only then. */
+export function updatesPossible(): boolean { return possible; }
+
 /** Listen for main's update states and notices ("You have the latest version"). */
 export function initUpdateCard(notice: (text: string) => void): void {
-  updateBridge()?.onUpdateCard?.(renderUpdateCard);
-  updateBridge()?.onUpdateNotice?.(notice);
+  const b = updateBridge();
+  b?.onUpdateCard?.(renderUpdateCard);
+  b?.onUpdateNotice?.(notice);
+  void b?.canCheckForUpdates?.().then((v) => { possible = v === true; }, () => {});
 }

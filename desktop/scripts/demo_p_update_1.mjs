@@ -22,8 +22,9 @@
 
 import { auditBoxes, MIN_GAP } from "./demo_p_spacing_1.mjs";
 
-export const WINDOWS = [{ name: "wide", width: 1440, height: 900 }, { name: "narrow", width: 480, height: 820 }];
-export const THEMES = [{ id: "lucid-dark", scheme: "dark" }, { id: "lucid-light", scheme: "light" }];
+// "min" is the app window's minWidth x minHeight (main.ts); "narrow" is below it, an extra worst case for the layout.
+export const WINDOWS = [{ name: "wide", width: 1440, height: 900 }, { name: "min", width: 940, height: 600 }, { name: "narrow", width: 480, height: 820 }];
+export const THEMES = [{ id: "lucid-dark", scheme: "dark" }, { id: "lucid-light", scheme: "light" }, { id: "contrast", scheme: "dark" }];
 // The Ready choices are the longest labels updatePrompt (ADR-0574) can produce, so the narrow window is tested
 // against the worst case.
 export const STATES = [
