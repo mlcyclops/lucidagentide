@@ -6307,7 +6307,7 @@ function secDeveloper(): string {
 function crashDumpNote(): string {
   const dir = state.buildInfo?.crashDumpDir;
   if (!dir) return "";
-  return `<div class="set-note" id="crashDumpNote">${icon("info", 12)} <span>Crash dumps are kept in <code>${esc(dir)}</code> (the newest 5). They stay on this machine and are never uploaded, but a dump can hold prompt text and secrets that were in memory, so share one only with someone you trust.</span></div>`;
+  return `<div class="set-note" id="crashDumpNote">${icon("info", 12)} <span>Crash dumps are kept in <code>${esc(dir)}</code>; old ones are pruned at startup. They stay on this machine and are never uploaded, but a dump can hold prompt text and secrets that were in memory, so share one only with someone you trust.</span></div>`;
 }
 // "More providers" = third-party / non-U.S. / custom aggregators. The list is HIDDEN behind a typed
 // ACKNOWLEDGE gate (mirrors the China-origin unlock) because these route outside U.S. jurisdiction or

@@ -79,13 +79,30 @@
 !else
   !define LUCID_DATA_DIR_NAME "${APP_PACKAGE_NAME}"
 !endif
+# Removes %LOCALAPPDATA%\<data dir name>\crash-dumps and every -<port> sibling's (current user context).
+!macro lucidRemoveCrashDumps
+  Push $R0
+  Push $R1
+  RMDir /r "$LOCALAPPDATA\${LUCID_DATA_DIR_NAME}\crash-dumps"
+  FindFirst $R0 $R1 "$LOCALAPPDATA\${LUCID_DATA_DIR_NAME}-*"
+  ${DoWhile} $R1 != ""
+    RMDir /r "$LOCALAPPDATA\$R1\crash-dumps"
+    FindNext $R0 $R1
+  ${Loop}
+  FindClose $R0
+  Pop $R1
+  Pop $R0
+!macroend
 !macro customInstall
   nsExec::ExecToLog '"$SYSDIR\icacls.exe" "$INSTDIR" /grant *S-1-15-2-1:(OI)(CI)(RX) /Q'
   Pop $0
   ${if} $installMode == "all"
+    # WER reads LocalDumps from the 64-bit view; pin it here rather than trust the caller's view.
+    SetRegView 64
     WriteRegExpandStr HKLM "${LUCID_WER_KEY}" "DumpFolder" "%LOCALAPPDATA%\${LUCID_DATA_DIR_NAME}\crash-dumps"
     WriteRegDWORD HKLM "${LUCID_WER_KEY}" "DumpCount" 5
     WriteRegDWORD HKLM "${LUCID_WER_KEY}" "DumpType" 1
+    SetRegView lastused
   ${endif}
 !macroend
 
@@ -100,8 +117,12 @@
     !insertmacro lucidRemoveAgentManifest "${APP_PACKAGE_NAME}"
     !insertmacro lucidRemoveAgentManifest "${PRODUCT_FILENAME}"
     !insertmacro lucidRemoveCliForwarder
+    # Crash dumps can hold secrets: a real uninstall removes them with the app (ADR-0748).
+    !insertmacro lucidRemoveCrashDumps
     ${if} $installMode == "all"
+      SetRegView 64
       DeleteRegKey HKLM "${LUCID_WER_KEY}"
+      SetRegView lastused
       SetShellVarContext all
     ${endif}
   ${endif}

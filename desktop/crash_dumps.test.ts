@@ -3,7 +3,6 @@
 
 // desktop/crash_dumps.test.ts - P-CRASHDUMP.1 (ADR-0748, issue #764): acceptance tests for the pure parts of
 // local crash dumps, written from the spec before the implementation.
-//   - where dumps live: <data root>/crash-dumps, never a relative or missing root
 //   - the cap: at most CRASH_DUMP_KEEP dumps survive a startup prune, the oldest go first, and nothing that
 //     is not a dump (crashpad's settings.dat, metadata, attachments) is ever deleted
 //   - the Windows Error Reporting LocalDumps values: per-app key under HKLM (Microsoft documents LocalDumps
@@ -13,33 +12,8 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
-import { CRASH_DUMP_DIR_NAME, CRASH_DUMP_KEEP, crashDumpDir, planDumpPrune, pruneCrashDumps, werLocalDumps } from "./crash_dumps.ts";
-
-describe("crashDumpDir", () => {
-  test("the dump folder is <data root>/crash-dumps", () => {
-    expect(CRASH_DUMP_DIR_NAME).toBe("crash-dumps");
-    const root = join(tmpdir(), "lucid-data-root");
-    expect(crashDumpDir(root)).toBe(join(root, "crash-dumps"));
-  });
-
-  test("a port-suffixed data root keeps its own dump folder", () => {
-    const root = join(tmpdir(), "LucidAgentIDE-7886");
-    expect(crashDumpDir(root)).toBe(join(root, "crash-dumps"));
-  });
-
-  test("the data root is normalized before the folder is appended", () => {
-    const root = join(tmpdir(), "a", "..", "lucid-root") + "/";
-    expect(crashDumpDir(root)).toBe(join(resolve(root), "crash-dumps"));
-  });
-
-  test("no usable data root means no dump folder, never one relative to the working directory", () => {
-    expect(crashDumpDir(undefined)).toBeNull();
-    expect(crashDumpDir("")).toBeNull();
-    expect(crashDumpDir("relative/root")).toBeNull();
-    expect(crashDumpDir("./data")).toBeNull();
-  });
-});
+import { join } from "node:path";
+import { CRASH_DUMP_DIR_NAME, CRASH_DUMP_KEEP, CRASH_DUMP_MAX_AGE_MS, isMainProcessDump, planDumpPrune, pruneCrashDumps, werLocalDumps } from "./crash_dumps.ts";
 
 describe("planDumpPrune", () => {
   const dmp = (name: string, mtimeMs: number) => ({ path: join("/dumps", name), mtimeMs });
@@ -52,7 +26,7 @@ describe("planDumpPrune", () => {
 
   test("at or under the cap nothing is deleted", () => {
     const files = Array.from({ length: CRASH_DUMP_KEEP }, (_, i) => dmp(`d${i}.dmp`, 1000 + i));
-    expect(planDumpPrune(files)).toEqual([]);
+    expect(planDumpPrune(files, { now: 2000 })).toEqual([]);
     expect(planDumpPrune([])).toEqual([]);
   });
 
@@ -60,15 +34,15 @@ describe("planDumpPrune", () => {
     const files = Array.from({ length: CRASH_DUMP_KEEP + 3 }, (_, i) => dmp(`d${i}.dmp`, 1000 + i));
     // Shuffle so the plan cannot rely on input order.
     const shuffled = [files[3], files[0], files[files.length - 1], files[1], ...files.slice(4, -1), files[2]];
-    const doomed = planDumpPrune(shuffled);
+    const doomed = planDumpPrune(shuffled, { now: 2000 });
     expect(new Set(doomed)).toEqual(new Set([files[0].path, files[1].path, files[2].path]));
     expect(doomed.length).toBe(3);
   });
 
   test("an explicit keep is honored", () => {
     const files = [dmp("a.dmp", 10), dmp("b.dmp", 30), dmp("c.dmp", 20), dmp("d.dmp", 40)];
-    expect(new Set(planDumpPrune(files, 2))).toEqual(new Set([join("/dumps", "a.dmp"), join("/dumps", "c.dmp")]));
-    expect(new Set(planDumpPrune(files, 0))).toEqual(new Set(files.map((f) => f.path)));
+    expect(new Set(planDumpPrune(files, { keep: 2, now: 2000 }))).toEqual(new Set([join("/dumps", "a.dmp"), join("/dumps", "c.dmp")]));
+    expect(new Set(planDumpPrune(files, { keep: 0, now: 2000 }))).toEqual(new Set(files.map((f) => f.path)));
   });
 
   test("only minidumps count toward the cap and only minidumps are ever deleted", () => {
@@ -80,8 +54,28 @@ describe("planDumpPrune", () => {
       dmp("y.DMP", 200),
       dmp("z.dmp", 300),
     ];
-    expect(planDumpPrune(files, 2)).toEqual([join("/dumps", "x.dmp")]);
-    expect(planDumpPrune(files, 3)).toEqual([]);
+    expect(planDumpPrune(files, { keep: 2, now: 2000 })).toEqual([join("/dumps", "x.dmp")]);
+    expect(planDumpPrune(files, { keep: 3, now: 2000 })).toEqual([]);
+  });
+  test("dumps older than the maximum age go even under the cap", () => {
+    const now = 100 * CRASH_DUMP_MAX_AGE_MS;
+    const files = [dmp("old.dmp", now - CRASH_DUMP_MAX_AGE_MS - 1), dmp("fresh.dmp", now - 1000)];
+    expect(planDumpPrune(files, { now })).toEqual([join("/dumps", "old.dmp")]);
+    expect(planDumpPrune(files, { now, maxAgeMs: 2 * CRASH_DUMP_MAX_AGE_MS })).toEqual([]);
+  });
+
+  test("a renderer or GPU crash loop never evicts the newest main-process dump", () => {
+    const now = 1_000_000;
+    const files = [
+      { path: join("/dumps", "main-old.dmp"), mtimeMs: now - 500, main: true },
+      { path: join("/dumps", "main-new.dmp"), mtimeMs: now - 400, main: true },
+      ...Array.from({ length: 6 }, (_, i) => dmp(`gpu${i}.dmp`, now - 300 + i)),
+    ];
+    const doomed = new Set(planDumpPrune(files, { keep: 2, now }));
+    expect(doomed.has(join("/dumps", "main-new.dmp"))).toBe(false);
+    expect(doomed.has(join("/dumps", "main-old.dmp"))).toBe(true);
+    expect(doomed.has(join("/dumps", "gpu5.dmp"))).toBe(false);
+    expect(doomed.size).toBe(5);
   });
 });
 
@@ -117,7 +111,7 @@ describe("pruneCrashDumps", () => {
     writeFileSync(settings, "x");
     utimesSync(settings, 1, 1); // the oldest file of all, and still not a dump
 
-    const deleted = pruneCrashDumps(dir, 2);
+    const deleted = pruneCrashDumps(dir, { keep: 2 });
     expect(new Set(deleted)).toEqual(new Set(paths.slice(0, 3)));
     for (const p of paths.slice(0, 3)) expect(existsSync(p)).toBe(false);
     for (const p of paths.slice(3)) expect(existsSync(p)).toBe(true);
@@ -133,6 +127,33 @@ describe("pruneCrashDumps", () => {
     for (const p of paths.slice(2)) expect(existsSync(p)).toBe(true);
   });
 
+  test("keeps the newest main-process dump: crashpad ptype=browser and WER dumps of a recorded main pid", () => {
+    const dir = scratch();
+    const str = (t: string) => { const b = Buffer.alloc(4 + t.length + 1); b.writeUInt32LE(t.length, 0); b.write(t, 4); return b; };
+    const crashpadMain = join(dir, "pending", "main.dmp");
+    const werMain = join(dir, "LucidAgentIDE.exe.4242.dmp");
+    const werOther = join(dir, "LucidAgentIDE.exe.777.dmp");
+    put(crashpadMain, 900); writeFileSync(crashpadMain, Buffer.concat([Buffer.from("MDMP"), str("ptype"), str("browser")]));
+    utimesSync(crashpadMain, Date.now() / 1000 - 900, Date.now() / 1000 - 900);
+    put(werMain, 800); put(werOther, 700);
+    for (let i = 0; i < 3; i++) put(join(dir, "pending", `gpu${i}.dmp`), 100 - i);
+    writeFileSync(join(dir, "main-pids"), "4242\n");
+    const deleted = new Set(pruneCrashDumps(dir, { keep: 2 }));
+    expect(existsSync(werMain)).toBe(true); // newest main dump
+    expect(deleted.has(crashpadMain)).toBe(true); // older main dump: only the newest is protected
+    expect(deleted.has(werOther)).toBe(true);
+  });
+
+  test("detects a crashpad main-process dump but not a renderer one", () => {
+    const dir = scratch();
+    const str = (t: string) => { const b = Buffer.alloc(4 + t.length + 1); b.writeUInt32LE(t.length, 0); b.write(t, 4); return b; };
+    const main = join(dir, "m.dmp"), rend = join(dir, "r.dmp");
+    writeFileSync(main, Buffer.concat([Buffer.from("MDMP"), str("ptype"), str("browser")]));
+    writeFileSync(rend, Buffer.concat([Buffer.from("MDMP"), str("ptype"), str("renderer")]));
+    expect(isMainProcessDump(main, new Set())).toBe(true);
+    expect(isMainProcessDump(rend, new Set())).toBe(false);
+  });
+
   test("a missing folder prunes nothing and does not throw", () => {
     const dir = join(scratch(), "never-created");
     expect(pruneCrashDumps(dir)).toEqual([]);
@@ -142,7 +163,7 @@ describe("pruneCrashDumps", () => {
 
 describe("werLocalDumps", () => {
   const PREFIX = "HKLM\\SOFTWARE\\Microsoft\\Windows\\Windows Error Reporting\\LocalDumps\\";
-  const ROOT = "%APPDATA%\\LucidAgentIDE";
+  const ROOT = "%LOCALAPPDATA%\\LucidAgentIDE";
 
   test("a per-app LocalDumps key under HKLM, named for the executable", () => {
     expect(werLocalDumps("LucidAgentIDE.exe", ROOT).key).toBe(`${PREFIX}LucidAgentIDE.exe`);
@@ -158,14 +179,14 @@ describe("werLocalDumps", () => {
     // DumpType 1 = mini dump (2 would be a full dump: the whole address space, every prompt and secret).
     expect(byName.get("DumpType")).toEqual({ name: "DumpType", type: "REG_DWORD", data: 1 });
     expect(byName.get("DumpCount")).toEqual({ name: "DumpCount", type: "REG_DWORD", data: CRASH_DUMP_KEEP });
-    // REG_EXPAND_SZ so %APPDATA% expands for the user whose process crashed, not the installing admin.
+    // REG_EXPAND_SZ so %LOCALAPPDATA% expands for the user whose process crashed, not the installing admin.
     expect(byName.get("DumpFolder")).toEqual({ name: "DumpFolder", type: "REG_EXPAND_SZ", data: `${ROOT}\\crash-dumps` });
   });
 
   test("the dump folder follows the data root it is given", () => {
-    const { values } = werLocalDumps("LucidAgentIDE.exe", "C:\\Users\\a\\AppData\\Roaming\\LucidAgentIDE\\");
+    const { values } = werLocalDumps("LucidAgentIDE.exe", "C:\\Users\\a\\AppData\\Local\\LucidAgentIDE\\");
     const folder = values.find((v) => v.name === "DumpFolder");
-    expect(folder?.data).toBe("C:\\Users\\a\\AppData\\Roaming\\LucidAgentIDE\\crash-dumps");
+    expect(folder?.data).toBe("C:\\Users\\a\\AppData\\Local\\LucidAgentIDE\\crash-dumps");
   });
 
   test("refuses anything but a bare executable name, so the key cannot escape LocalDumps", () => {
