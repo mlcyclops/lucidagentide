@@ -65,14 +65,13 @@ export interface ScheduledJob {
   lastOutcome?: RunOutcome;
   /** Why the job was suspended (disarmed by the scheduler), if it was. */
   suspended?: string;
-  /** P-WAKE.1 (ADR-0483): minted at arm time; the OS task carries it, and a wake must present it. */
+  /** P-WAKE.1 (ADR-0483): minted at arm time and kept only in this 0600 store; `lucid job wake` reads it from here
+   *  (never from the OS task's command line), and a wake must present it. */
   wakeNonce?: string;
   /** P-WAKE.1: armSnapshot() when armed; a wake is refused once the job was edited after arming. */
   armedSnapshot?: string;
   /** P-WAKE.1: the job's OS task. `registered: false` with a reason means LUCID must stay open for it. */
   osTask?: { platform: string; registered: boolean; reason?: string };
-  /** P-WAKE.1: cloud triggers the user says they created (for P-SCHED.6 to name when the job changes). */
-  externalTriggers?: { provider: string; resourceId: string; schedule: string; addedAt: number }[];
   history: JobRun[];
 }
 
@@ -186,6 +185,11 @@ export function withRun(job: ScheduledJob, run: JobRun, fireAt: number): Schedul
 
 function storeFile(): string {
   return process.env.LUCID_SCHEDULED_JOBS_FILE || join(homedir(), ".omp", "lucid-scheduled-jobs.json");
+}
+
+/** P-WAKE.1: present once the one-time wake migration (job_os_task.ts migrateArmedJobs) ran on this store. */
+export function wakeMigrationMarker(): string {
+  return `${storeFile()}.wake-v1`;
 }
 
 function isJob(v: unknown): v is ScheduledJob {

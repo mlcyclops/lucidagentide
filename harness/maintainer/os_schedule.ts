@@ -51,7 +51,9 @@ export type RefusalReason =
   | "id-invalid"
   | "exe-missing"
   | "arg-unquotable"
-  | "platform-unsupported";
+  | "platform-unsupported"
+  // P-WAKE.1 (desktop/os_schedule.ts, ADR-0483): a job wake task needs an armed job (its wake nonce).
+  | "not-armed";
 
 /**
  * Fail-closed refusal. A schedule that cannot be expressed EXACTLY is never approximated, because a
@@ -168,12 +170,13 @@ function winPlan(id: string, cadence: Cadence, exe: string, args: string[]): Sch
 
 // --- macOS -------------------------------------------------------------------------------------
 
-function xml(s: string): string {
+/** XML-escape a plist or task XML value. Shared with desktop/os_schedule.ts (P-WAKE.1). */
+export function xml(s: string): string {
   return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&apos;");
 }
 
 /** POSIX single-quote a path so spaces and shell metacharacters are inert. */
-function sh(s: string): string {
+export function sh(s: string): string {
   // A token of only shell-inert characters is left bare; anything else (a space, a metacharacter)
   // is single-quoted, with any embedded single quote closed-escaped-reopened the POSIX way.
   return /^[A-Za-z0-9._\-/=:+@,]+$/.test(s) ? s : `'${s.replace(/'/g, `'\\''`)}'`;
@@ -227,7 +230,7 @@ function darwinPlan(id: string, cadence: Cadence, exe: string, args: string[]): 
 // --- Linux -------------------------------------------------------------------------------------
 
 /** systemd unit values are quoted with double quotes; an embedded quote is escaped. */
-function sd(s: string): string {
+export function sd(s: string): string {
   const esc = s.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
   return /[\s"'\\]/.test(s) ? `"${esc}"` : s;
 }

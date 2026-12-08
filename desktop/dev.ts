@@ -148,9 +148,10 @@ import { FleetGoal } from "./fleet_goal.ts"; // P-AOS.1 (ADR-0452): the standing
 import { addAgents, createBoard, dropAgents, moveBoard, openBoards, parseAgentsBody, parsePruneBody, pruneBoards, removeBoard, renameBoard, setLayout } from "./fleet_boards.ts"; // P-FLEET-BOARDS.1 (ADR-0601): the Fleet window's boards
 import { appendLaneLedger, isTimelineKind, laneSessionNames, listTimeline, readLaneLedger } from "./timeline.ts"; // P-FLEET.L5: lane-session ledger + the reviewable timeline; P-SCHED.1 reads it to recover a job's lane; P-SESS-SEARCH.1 tags spoke sessions
 import { JobScheduler, type LedgerHit } from "./job_scheduler.ts"; // P-SCHED.1 (ADR-0443): scheduled lane jobs
-import { createJob as createScheduledJob, jobTargetRepo, loadJobs, normalizeJobSpec, saveJobs, updateJob, nextFireAt } from "./scheduled_jobs.ts"; // P-SCHED.1 (aliased: creator_jobs.ts exports a createJob too, and the second import silently replaced the first at runtime)
+import { createJob as createScheduledJob, jobTargetRepo, loadJobs, normalizeJobSpec, saveJobs, updateJob, nextFireAt, wakeMigrationMarker } from "./scheduled_jobs.ts"; // P-SCHED.1 (aliased: creator_jobs.ts exports a createJob too, and the second import silently replaced the first at runtime)
 import { armJob, armSnapshot, CLI_CLIENT_HEADER, isUiHeartbeat, uiAttachedAt, wakeJob } from "./job_wake.ts"; // P-WAKE.1 (ADR-0483): external wake
-import { applyWakeTask, wakeTaskPlan, type Platform as OsPlatform, type WakeTaskAction } from "./os_schedule.ts"; // P-WAKE.1: one OS task per armed job
+import { applyWakeTask, type Platform as OsPlatform, type WakeTaskAction } from "./os_schedule.ts"; // P-WAKE.1: one OS task per armed job
+import { reconcileJobOsTasks, syncJobOsTask as syncOsTask, type OsTaskDeps } from "./job_os_task.ts"; // P-WAKE.1: arm, disarm and delete wiring
 import { jobAutoAllowed, managedFleetMaxLanes, managedJobsPolicy } from "./managed_config.ts"; // P-WAKE.1 (ADR-0483 item 6): jobs.* and fleet.maxLanes
 import type { ScheduledJob } from "./scheduled_jobs.ts";
 import { firesBetween } from "./cron.ts"; // P-SCHED.1
@@ -1924,30 +1925,35 @@ function ledgerLookup(target: { laneId?: string; name: string; cwd: string }): L
   }
   return null;
 }
-/** P-WAKE.1 (ADR-0483 item 3): the launcher an OS task runs. The packaged engine sits at <repo>/bin/lucid-engine
- *  beside the compiled `lucid`; a dev run has no compiled launcher, so the task runs bun on lucid_acp.ts. */
+/** LUCID's gated launcher as an argv (bundled bun + harness/launcher/lucid_acp.ts), or null when either is missing.
+ *  The one rule the browser relay host and the OS wake task share (lucidLauncherCommand). */
+function lucidHostCommand(): string[] | null {
+  // LUCID's bun: the runtime the app hands its children, else this engine's own interpreter when it is bun (a dev run).
+  const bunBin = process.env.LUCID_BUN_BIN || (/^bun(\.exe)?$/i.test(basename(process.execPath)) ? process.execPath : undefined);
+  const launcher = join(REPO_DIR, "harness", "launcher", "lucid_acp.ts"); // ADR-0724: the host runs gated, and so do its sessions
+  return lucidLauncherCommand({ platform: process.platform, bunBin, launcher, exists: existsSync });
+}
+/** P-WAKE.1 (ADR-0483 item 3): the launcher an OS task runs: the compiled bin/lucid beside bin/lucid-engine, else the
+ *  gated launcher on LUCID's bun. Never process.execPath alone: in a packaged engine that is lucid-engine, and a
+ *  task running it would start a full engine. Neither found: the arm is refused (LUCID must stay open). */
 function wakeLauncher(): { exe: string; exeArgs: string[] } {
   if (process.env.LUCID_LAUNCHER) return { exe: process.env.LUCID_LAUNCHER, exeArgs: [] };
-  const repo = join(engineDesktopDir(import.meta.dir, process.execPath, existsSync), "..");
-  const bin = join(repo, "bin", process.platform === "win32" ? "lucid.exe" : "lucid");
-  return existsSync(bin) ? { exe: bin, exeArgs: [] } : { exe: process.execPath, exeArgs: [join(repo, "harness", "launcher", "lucid_acp.ts")] };
+  const bin = join(REPO_DIR, "bin", process.platform === "win32" ? "lucid.exe" : "lucid");
+  if (existsSync(bin)) return { exe: bin, exeArgs: [] };
+  const cmd = lucidHostCommand();
+  if (!cmd) throw new Error("no lucid launcher was found (bin/lucid, or LUCID's bun with lucid_acp.ts)");
+  return { exe: cmd[0]!, exeArgs: cmd.slice(1) };
 }
-/** Register, disable or remove a job's OS task. Never throws; the result is stored on the job so the sheet can
- *  say "LUCID must stay open" instead of a silent "scheduled". */
-function syncJobOsTask(job: ScheduledJob, action: WakeTaskAction): NonNullable<ScheduledJob["osTask"]> {
-  const platform = process.platform as OsPlatform;
-  if (action === "register" && !managedJobsPolicy().allowExternalWake) return { platform, registered: false, reason: "your organization keeps scheduled jobs in-app (jobs.allowExternalWake is off): LUCID must stay open" };
-  let reason: string;
-  try {
-    const r = applyWakeTask(wakeTaskPlan({ platform, job, ...wakeLauncher() }), action);
-    if (action !== "register") return { platform, registered: false, ...(r.ok ? {} : { reason: r.output }) };
-    if (r.ok) return { platform, registered: true };
-    reason = r.output || "the OS refused the task";
-  } catch (e) { reason = e instanceof Error ? e.message : String(e); }
-  emitSecurityEvent({ category: "exec", type: "scheduled_job", decision: "allow", severity: "medium", tool: "scheduled_job", reason: `os task ${action} failed for [${job.id}]: ${reason}`.slice(0, 200) });
-  return { platform, registered: false, reason: `${reason}; LUCID must stay open for this job` };
-}
-/** The job as the renderer sees it: never the wake nonce (it opens the wake route; only the OS task needs it). */
+const osTaskDeps: OsTaskDeps = {
+  platform: process.platform as OsPlatform,
+  policy: () => managedJobsPolicy(),
+  launcher: wakeLauncher,
+  apply: (plan, action) => applyWakeTask(plan, action),
+  onFailure: (job, action, reason) => emitSecurityEvent({ category: "exec", type: "scheduled_job", decision: "allow", severity: "medium", tool: "scheduled_job", reason: `os task ${action} failed for [${job.id}]: ${reason}`.slice(0, 200) }),
+};
+/** Register, disable or remove a job's OS task (job_os_task.ts). Never throws; the result is stored on the job. */
+const syncJobOsTask = (job: ScheduledJob, action: WakeTaskAction) => syncOsTask(job, action, osTaskDeps);
+/** The job as the renderer sees it: never the wake nonce (it opens the wake route; `lucid job wake` reads it from the store). */
 function publicJob<J extends ScheduledJob>(j: J): J { return { ...j, wakeNonce: undefined }; }
 /** P-WAKE.1: when a desktop window last made an authenticated API call (isUiHeartbeat), so a `lucid job wake` that
  *  started the engine headless leaves it running while a window is attached, and not after it closes. */
@@ -1990,6 +1996,7 @@ const jobScheduler = new JobScheduler({
   enabled: () => managedJobsPolicy().enabled,
   wakeAllowed: () => { const p = managedJobsPolicy(); return p.enabled && p.allowExternalWake; },
   autoAllowed: () => jobAutoAllowed(),
+  osDisarm: (job) => { updateJob(job.id, (j) => ({ ...j, osTask: syncJobOsTask(job, "disable") })); },
 });
 /** P-SESS-ARCHIVE.1 (ADR-0517): sessions archiving must never move: Main's, and every spoke's (a stopped spoke
  *  resumes its session on respawn). Moving a file omp appends to would split the session in two. */
@@ -7055,7 +7062,7 @@ return Bun.serve({
         if (job && job.armed && (rearmed || job.armedSnapshot !== armSnapshot(job))) {
           const armed = armJob(job);
           job = updateJob(id, () => ({ ...armed, osTask: syncJobOsTask(armed, "register") }));
-        } else if (job && !job.armed && current.armed && current.wakeNonce) {
+        } else if (job && !job.armed && current.armed && (current.wakeNonce || current.osTask)) {
           job = updateJob(id, (j) => ({ ...j, osTask: syncJobOsTask(current, "disable") }));
         }
         emitSecurityEvent({ category: "exec", type: "scheduled_job", decision: "allow", severity: "info", tool: "scheduled_job", reason: `updated ${merged.spec.name} [${id}]${"armed" in patch ? (merged.spec.armed ? " armed" : " disarmed") : ""}`.slice(0, 200) });
@@ -7070,7 +7077,7 @@ return Bun.serve({
         if (after.length === before.length) return json({ ok: false, error: "no such job" });
         saveJobs(after);
         const gone = before.find((j) => j.id === id)!;
-        if (gone.wakeNonce) syncJobOsTask(gone, "remove");
+        if (gone.wakeNonce || gone.osTask) syncJobOsTask(gone, "remove");
         emitSecurityEvent({ category: "exec", type: "scheduled_job", decision: "allow", severity: "info", tool: "scheduled_job", reason: `deleted [${id}]` });
         return json({ ok: true, data: { deleted: true } });
       }
@@ -7079,10 +7086,21 @@ return Bun.serve({
         if (managedJobsPolicy().lock) return json({ ok: false, error: JOBS_LOCKED });
         const job = loadJobs().find((j) => j.id === String(b.id ?? ""));
         if (!job) return json({ ok: false, error: "no such job" });
+        if (!managedJobsPolicy().enabled) return json({ ok: false, error: "your organization has turned scheduled jobs off (jobs.enabled is false)" });
         if (jobScheduler.running().includes(job.id)) return json({ ok: false, error: "this job is running right now" });
         // Run now is a manual fire: it does not move the schedule's cursor past a future fire.
         void jobScheduler.fire(job, job.lastFireAt ?? job.createdAt, Date.now(), true);
         return json({ ok: true, data: { started: true } });
+      }
+      // P-WAKE.1 (ADR-0483): `lucid job wake` stops the headless engine it started through this route, so the engine
+      // stops its lanes itself (on Windows a signal is a hard terminate that skips the SIGTERM handler). UI token
+      // only, sent by the wake CLI, and refused while a desktop window is attached: that window owns the engine.
+      if (p === "/api/engine/shutdown" && req.method === "POST") {
+        if (req.headers.get(CLI_CLIENT_HEADER) !== "job-wake") return json({ ok: false, error: "only `lucid job wake` stops the engine here" });
+        if (uiAttachedAt(uiSeenAt, Date.now())) return json({ ok: false, error: "a LUCID window is attached; the engine stays running" });
+        emitSecurityEvent({ category: "exec", type: "scheduled_job", decision: "allow", severity: "info", tool: "scheduled_job", reason: "engine shutdown requested by lucid job wake" });
+        setTimeout(() => { try { fleet.stopAll(); } catch { /* exiting anyway */ } process.exit(0); }, 50);
+        return json({ ok: true, data: { stopping: true } });
       }
       // P-WAKE.1 (ADR-0483 item 2): an OS or cloud trigger, through `lucid job wake`. UI token only. It fires only an
       // armed, unedited job presenting its arm-time nonce, inside the wake window; everything else is refused,
@@ -8270,17 +8288,22 @@ await refreshRecall();
 // (and thus the app) is running; nothing is registered with the OS, so closing the app stops it.
 backend.startAutomationScheduler();
 // P-SCHED.1 (ADR-0443): the scheduled LANE jobs tick beside it, same envelope (only while the app runs).
+// P-WAKE.1 (ADR-0483): before the first tick, stamp jobs armed before P-WAKE.1 (once per store) and disable the OS task
+// of every job that is no longer armed (a disarm the task never heard about). The tick then treats a missing
+// snapshot as an edit.
+{
+  const migrate = !existsSync(wakeMigrationMarker());
+  const r = reconcileJobOsTasks(loadJobs(), { migrate, arm: (j) => armJob(j), sync: syncJobOsTask });
+  if (r.changed.length) saveJobs(r.jobs);
+  if (migrate) { try { writeFileSync(wakeMigrationMarker(), `${new Date().toISOString()}\n`, { mode: 0o600 }); } catch (e) { console.error(`[jobs] wake migration marker: ${e instanceof Error ? e.message : String(e)}`); } }
+}
 jobScheduler.start();
 // The omp Chrome browser relay: under the `browserRelay: "auto"` policy, register the per-user native-messaging host now.
 // Detached (the bind never waits), idempotent (a host that is already ready is not touched), and it never loads the
 // extension into Chrome. Under `user` it only repairs a host the user installed whose launcher omp rewrote (ADR-0724).
 // A failure is logged, never fatal.
 function relayHostDeps(): RelayHostDeps {
-  // LUCID's bun: the runtime the app hands its children, else this engine's own interpreter when it is bun (a dev run).
-  const bunBin = process.env.LUCID_BUN_BIN || (/^bun(\.exe)?$/i.test(basename(process.execPath)) ? process.execPath : undefined);
-  const launcher = join(REPO_DIR, "harness", "launcher", "lucid_acp.ts"); // ADR-0724: the host runs gated, and so do its sessions
-  const hostCommand = () => lucidLauncherCommand({ platform: process.platform, bunBin, launcher, exists: existsSync });
-  return realRelayHostDeps({ home: homedir(), ompBin, hostCommand });
+  return realRelayHostDeps({ home: homedir(), ompBin, hostCommand: lucidHostCommand });
 }
 void autoRegisterRelayHost(relayHostDeps(), managedBrowserRelay())
   .then((r) => { if (r.ran) console.log(`[browser-relay] ${r.result?.ok ? "registered" : "not registered"}: ${r.reason}`); })

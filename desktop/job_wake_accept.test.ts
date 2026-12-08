@@ -21,7 +21,7 @@ import { createJob, type ScheduledJob } from "./scheduled_jobs.ts";
 const T0 = new Date(2026, 11, 6, 12, 0).getTime();
 const AT_0300 = new Date(2026, 11, 7, 3, 0).getTime();
 const spec = { name: "nightly", target: { name: "lane-a", cwd: "/tmp" }, prompt: "go", cron: "0 3 * * *", armed: false, autoApprove: false, maxMinutes: 30, missed: "run-once" as const, once: false };
-const armed = (over: Partial<typeof spec> = {}, id = "job_acc"): ScheduledJob => armJob(createJob({ ...spec, ...over }, T0, id), T0);
+const armed = (over: Partial<typeof spec> = {}, id = "job_acc"): ScheduledJob => armJob(createJob({ ...spec, ...over }, T0, id));
 const PLATFORMS = ["darwin", "linux", "win32"] as const;
 
 function rig(store: ScheduledJob[], over: Partial<JobSchedulerDeps> = {}) {

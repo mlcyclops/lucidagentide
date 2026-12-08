@@ -2031,13 +2031,14 @@ export interface AttachedEngine { engine: EngineDiscovery; spawned: boolean; chi
 /** Attach to a running engine, or SPAWN a headless one and wait for its discovery file. The spawned
  *  child belongs to the hub: quit the hub, the engine goes with it (and removes its own file).
  *  `repo` is the checkout whose desktop/dev.ts is spawned; null attaches only (the Herd add-on when
- *  the IDE's plugin runtime started it, ADR-0541, where the IDE's engine is the one to find). */
-export async function attachOrSpawnEngine(env: Readonly<Record<string, string | undefined>>, repo: string | null = join(import.meta.dir, "..", "..")): Promise<AttachedEngine | null> {
+ *  the IDE's plugin runtime started it, ADR-0541, where the IDE's engine is the one to find). `spawn` overrides
+ *  the command (`lucid job wake` passes bin/lucid-engine in a packaged install, ADR-0483). */
+export async function attachOrSpawnEngine(env: Readonly<Record<string, string | undefined>>, repo: string | null = join(import.meta.dir, "..", ".."), spawn?: { cmd: string[]; cwd: string }): Promise<AttachedEngine | null> {
   const running = await findEngine(env);
   if (running) return { engine: running, spawned: false, child: null };
   if (repo === null) return null;
-  const child = Bun.spawn([process.execPath, join(repo, "desktop", "dev.ts")], {
-    cwd: repo,
+  const child = Bun.spawn(spawn?.cmd ?? [process.execPath, join(repo, "desktop", "dev.ts")], {
+    cwd: spawn?.cwd ?? repo,
     env: { ...env } as Record<string, string | undefined>,
     stdout: "ignore",
     stderr: "ignore",

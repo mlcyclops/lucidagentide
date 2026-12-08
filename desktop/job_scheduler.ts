@@ -42,6 +42,9 @@ export interface JobSchedulerDeps {
   /** P-WAKE.1: managed `jobs.maxAutoTier` with `security.loop.maxAutoTier`: false = a job may not turn its lane's
    *  auto-approve on (lane auto-approve grants every tier, so any ceiling below T4 forbids it). Absent = allowed. */
   autoAllowed?: () => boolean;
+  /** P-WAKE.1: told whenever the scheduler disarms a job (a one-time job after its run, the folder-gone and the
+   *  changed-outside-LUCID suspends), so the job's OS task is disabled too. dev.ts: syncJobOsTask(job, "disable"). */
+  osDisarm?: (job: ScheduledJob) => void;
   audit: (e: { jobId: string; name: string; outcome: RunOutcome | "started"; laneId?: string; note?: string }) => void;
   now?: () => number;
   exists?: (path: string) => boolean;
@@ -86,6 +89,9 @@ export class JobScheduler {
       let go: Promise<void> = Promise.resolve();
       try {
         const current = this.#load().find((j) => j.id === job.id);
+        // The policy re-read matters only to a host whose managed config can change while the engine runs (today the
+        // engine caches managedConfig() per process, so in production it repeats the accept-time check; kept so a
+        // future live reload cannot fire a wake the new policy forbids).
         const why = this.deps.enabled?.() === false || this.deps.wakeAllowed?.() === false ? "managed policy turned external wake off"
           : !current ? "the job was deleted"
           : !current.armed || current.suspended ? "the job was disarmed or suspended"
@@ -110,9 +116,9 @@ export class JobScheduler {
       const jobs = this.#load();
       for (const job of jobs) {
         if (this.#inFlight.has(job.id) || this.#woken.has(job.id) || this.#firing.has(job.id)) continue;
-        // A store edit that bypassed the routes (which re-arm and re-snapshot) leaves the arm-time snapshot stale:
-        // the job is suspended, not run, until the user re-arms it.
-        if (job.armed && !job.suspended && job.armedSnapshot && job.armedSnapshot !== armSnapshot(job)) {
+        // A store edit that bypassed the routes (which re-arm and re-snapshot) leaves the arm-time snapshot stale, and
+        // a missing snapshot counts as edited, as the wake does: the job is suspended, not run, until re-armed.
+        if (job.armed && !job.suspended && (!job.armedSnapshot || job.armedSnapshot !== armSnapshot(job))) {
           const note = "the job changed outside LUCID after it was armed; re-arm it to run it";
           this.#patch(job.id, (j) => ({ ...j, armed: false, suspended: note }));
           this.deps.audit({ jobId: job.id, name: job.name, outcome: "suspended", note });
@@ -130,7 +136,7 @@ export class JobScheduler {
 
   /** Fire one job now (the tick, or the sheet's Run now, which passes `manual`). A job already firing is a no-op. */
   async fire(job: ScheduledJob, fireAt: number, now = this.#now(), manual = false): Promise<void> {
-    if (this.#firing.has(job.id) || this.#inFlight.has(job.id)) return;
+    if (this.#firing.has(job.id) || this.#inFlight.has(job.id) || this.deps.enabled?.() === false) return;
     this.#firing.add(job.id); // synchronous claim, before the first await
     try { await this.#fire(job, fireAt, now, manual); } finally { this.#firing.delete(job.id); }
   }
@@ -198,8 +204,13 @@ export class JobScheduler {
     const jobs = this.#load();
     const i = jobs.findIndex((j) => j.id === id);
     if (i < 0) return;
-    jobs[i] = f(jobs[i]!);
+    const before = jobs[i]!;
+    jobs[i] = f(before);
     (this.deps.save ?? saveJobs)(jobs);
+    // Every scheduler disarm goes through here; the OS task follows it.
+    if (before.armed && !jobs[i]!.armed) {
+      try { this.deps.osDisarm?.(jobs[i]!); } catch (err) { console.error(`[jobs] disabling the OS task of ${id} failed: ${err instanceof Error ? err.message : String(err)}`); }
+    }
   }
 }
 

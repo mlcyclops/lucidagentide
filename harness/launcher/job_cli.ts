@@ -6,14 +6,24 @@
 // file and the nonce handshake (ADR-0419/0305), starts LUCID's own headless engine if none answers, and asks it
 // to wake the job on the UI-token route POST /api/jobs/<id>/wake. The engine decides; this process carries the job
 // id, the trigger name and the job's wake nonce, which it reads from the user's 0600 job store (never from argv:
-// any local user can read a process's argv with `ps`). An engine this command started is stopped again once the
-// run ends (a run still waiting for a busy lane keeps it up, bounded by the job's maxMinutes cap), and never when
-// a desktop window has attached to it meanwhile.
+// any local user can read a process's argv with `ps`). An engine this command started is stopped again once no job
+// is running or waiting for a busy lane (bounded by each such job's maxMinutes cap), and never when a desktop
+// window has attached to it meanwhile. It is stopped through its authenticated POST /api/engine/shutdown, so the
+// engine stops its lanes itself (a signal is a hard terminate on Windows); a kill is only the fallback.
+//
+// Where it looks: the desktop app's userData discovery dir (Electron starts its engine with LUCID_DATA_ROOT set
+// to it; an OS task runs with no such variable) and ~/.omp. What it starts when none answers: bin/lucid-engine in
+// a packaged install (resolveEngineSpawn, as the desktop app does), `bun desktop/dev.ts` only in a source checkout.
 //
 // Exit codes: 0 woken (and, when this command started the engine, the run ended), 2 usage, 3 refused, 1 no engine.
 
+import { existsSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
 import { loadJobs } from "../../desktop/scheduled_jobs.ts";
 import { CLI_CLIENT_HEADER } from "../../desktop/job_wake.ts";
+import { engineDesktopDir, resolveEngineSpawn, type EngineSpawn } from "../../desktop/engine_launch.ts";
+import { herdBun, herdDataRoot } from "./herd_cli.ts";
 
 type Env = Readonly<Record<string, string | undefined>>;
 
@@ -63,17 +73,23 @@ export async function runJobCli(argv: readonly string[], env: Env, deps: JobCliD
     out(JSON.stringify(body));
     if (!body.ok) return 3;
     if (!attached.stop) return 0;
-    // This command started the engine: keep it up while the run is claimed, running or waiting for a busy lane,
-    // bounded by the job's own cap, then stop it. A window that attached meanwhile owns the engine from then on.
+    // This command started the engine: keep it up while ANY job is claimed, running or waiting for a busy lane (a
+    // second wake or the tick may have started one meanwhile), each bounded by its own cap from when it was first
+    // seen (this job: from its fire), then stop it. A window that attached meanwhile owns the engine from then on.
     let deadline = now() + 15 * 60_000;
+    const firstSeen = new Map<string, number>([[args.id, body.data?.fireAt ?? now()]]);
     for (;;) {
       await sleep(5000);
       const r = await f(`${base}/api/jobs`, { headers }).then((x) => x.json()).catch(() => null) as { data?: { running?: string[]; uiAttached?: boolean; jobs?: { id: string; maxMinutes?: number; lastOutcome?: string }[] } } | null;
       if (r?.data?.uiAttached) { leave = true; out(JSON.stringify({ ok: true, note: "a LUCID window attached to the engine; it stays running" })); break; }
-      const job = r?.data?.jobs?.find((j) => j.id === args.id);
-      if (job?.maxMinutes) deadline = Math.max(deadline, (body.data?.fireAt ?? now()) + (job.maxMinutes + 5) * 60_000);
-      const owed = r?.data?.running?.includes(args.id) || job?.lastOutcome === "waiting";
-      if (!owed || now() > deadline) break;
+      const running = new Set(r?.data?.running ?? []);
+      const owed = (r?.data?.jobs ?? []).filter((j) => running.has(j.id) || j.lastOutcome === "waiting");
+      for (const id of running) if (!owed.some((j) => j.id === id)) owed.push({ id });
+      for (const j of owed) {
+        if (!firstSeen.has(j.id)) firstSeen.set(j.id, now());
+        if (j.maxMinutes) deadline = Math.max(deadline, firstSeen.get(j.id)! + (j.maxMinutes + 5) * 60_000);
+      }
+      if (!owed.length || now() > deadline) break;
     }
     return 0;
   } finally {
@@ -81,12 +97,54 @@ export async function runJobCli(argv: readonly string[], env: Env, deps: JobCliD
   }
 }
 
-/** The real attach: the hub's discovery + handshake, spawning the headless engine when none answers. */
+/** Every discovery dir a wake searches, desktop app first: LUCID_DATA_ROOT when set, else the app's userData
+ *  (herdDataRoot's rule), then ~/.omp, where a headless engine with no LUCID_DATA_ROOT publishes. */
+export function wakeDiscoveryDirs(env: Env, platform: string = process.platform, home: string = homedir(), exists: (p: string) => boolean = existsSync): string[] {
+  return [...new Set([herdDataRoot(env, platform, home, exists), join(home, ".omp")])];
+}
+
+/** What `lucid job wake` starts when no engine answers. `importMetaDir` is this module's dir: a source checkout
+ *  has desktop/renderer beside it; a compiled `bin/lucid` sees a virtual bunfs dir, so the repo comes from the
+ *  binary (engineDesktopDir, the engine's own rule). Packaged: bin/lucid-engine (resolveEngineSpawn, the desktop
+ *  app's rule), with the bundled bun on dev.ts only as that rule's fallback for a package without the binary. */
+export function wakeEngineSpawn(o: { execPath: string; importMetaDir: string; exists: (p: string) => boolean; platform: NodeJS.Platform; bun?: string }): EngineSpawn & { cwd: string } {
+  const sourceDesktop = join(o.importMetaDir, "..", "..", "desktop");
+  const desktop = engineDesktopDir(sourceDesktop, o.execPath, o.exists);
+  const repo = join(desktop, "..");
+  const packaged = desktop !== sourceDesktop;
+  const bun = o.bun ?? (packaged ? herdBun(repo, o.platform, o.exists) : o.execPath);
+  return { ...resolveEngineSpawn({ packaged, repoRoot: repo, bun, exists: o.exists, platform: o.platform }), cwd: repo };
+}
+
+type Child = { exited: Promise<unknown>; exitCode: number | null; kill: (sig?: number | NodeJS.Signals) => void };
+
+/** Stop an engine this command started: its authenticated shutdown route first (the engine stops its lanes and
+ *  exits), then a kill only if it has not exited within `graceMs`. */
+export async function shutdownEngine(engine: JobCliEngine, child: Child, deps: { fetch?: typeof fetch; graceMs?: number } = {}): Promise<"shutdown" | "killed"> {
+  const f = deps.fetch ?? fetch;
+  await f(`http://127.0.0.1:${engine.port}/api/engine/shutdown`, { method: "POST", headers: { "x-lucid-token": engine.token, [CLI_CLIENT_HEADER]: "job-wake" } }).catch(() => null);
+  const { promise: grace, resolve } = Promise.withResolvers<"timeout">();
+  const t = setTimeout(() => resolve("timeout"), deps.graceMs ?? 10_000);
+  (t as { unref?: () => void }).unref?.();
+  if (child.exitCode === null && (await Promise.race([child.exited.then(() => "exited" as const), grace])) === "timeout") {
+    try { child.kill(); } catch { /* gone */ }
+    await child.exited;
+    return "killed";
+  }
+  return "shutdown";
+}
+
+/** The real attach: a verified engine in any discovery root, else a spawned headless one (hub_tui's handshake). */
 export async function attachEngine(env: Env): Promise<{ engine: JobCliEngine; stop: (() => Promise<void>) | null } | null> {
   // Lazy, as lucid_acp.ts does for `lucid hub`: pi-tui stays out of every other launcher subcommand.
-  const { attachOrSpawnEngine } = await import("./hub_tui.ts");
-  const a = await attachOrSpawnEngine(env);
+  const { attachOrSpawnEngine, findEngine } = await import("./hub_tui.ts");
+  for (const root of wakeDiscoveryDirs(env)) {
+    const engine = await findEngine({ ...env, LUCID_DATA_ROOT: root });
+    if (engine) return { engine, stop: null };
+  }
+  const spawn = wakeEngineSpawn({ execPath: process.execPath, importMetaDir: import.meta.dir, exists: existsSync, platform: process.platform });
+  const a = await attachOrSpawnEngine(env, spawn.cwd, { cmd: [spawn.cmd, ...spawn.args], cwd: spawn.cwd });
   if (!a) return null;
   const child = a.child;
-  return { engine: a.engine, stop: child ? async () => { try { child.kill("SIGTERM"); } catch { /* gone */ } await child.exited; } : null };
+  return { engine: a.engine, stop: child ? async () => { await shutdownEngine(a.engine, child); } : null };
 }

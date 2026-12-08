@@ -7,8 +7,9 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { armJob } from "./job_wake.ts";
-import { applyWakeTask, cloudWakeTemplate, ScheduleRefusedError, wakeTaskPlan } from "./os_schedule.ts";
+import { armJob, WAKE_LEAD_MS } from "./job_wake.ts";
+import { applyWakeTask, cloudWakeTemplate, LEAD_MIN, ScheduleRefusedError, wakeTaskPlan } from "./os_schedule.ts";
+import { ScheduleRefusedError as MaintainerRefusal } from "../harness/maintainer/os_schedule.ts";
 import { createJob, type ScheduledJob } from "./scheduled_jobs.ts";
 import { jobAutoAllowed, managedFleetMaxLanes, managedJobsPolicy } from "./managed_config.ts";
 import { parseJobArgv, runJobCli } from "../harness/launcher/job_cli.ts";
@@ -36,12 +37,14 @@ describe("OS task shift", () => {
     expect(t).toMatch(/<key>Weekday<\/key>\s*<integer>1<\/integer>\s*<key>Hour<\/key>\s*<integer>4<\/integer>/);
   });
   test("Task Scheduler: a task XML with weekly, monthly and several-a-day triggers, run without a shell", () => {
-    const weekly = wakeTaskPlan({ platform: "win32", job: job("0 3 * * 1,5"), exe: "C:\\l.exe" });
-    expect(weekly.unitText).toContain("<StartBoundary>2026-01-01T02:58:00</StartBoundary>");
+    const weekly = wakeTaskPlan({ platform: "win32", job: job("0 3 * * 1,5"), exe: "C:\\l.exe", now: new Date(2026, 11, 7, 12, 0).getTime(), systemRoot: "C:\\Windows" });
+    // StartBoundary is the first such time at or after registration (12:00 today -> 02:58 tomorrow), never in the past.
+    expect(weekly.unitText).toContain("<StartBoundary>2026-12-08T02:58:00</StartBoundary>");
+    expect(wakeTaskPlan({ platform: "win32", job: job("0 3 * * 1,5"), exe: "C:\\l.exe", now: new Date(2026, 11, 7, 1, 0).getTime() }).unitText).toContain("<StartBoundary>2026-12-07T02:58:00</StartBoundary>");
     expect(weekly.unitText).toContain("<DaysOfWeek><Monday/><Friday/></DaysOfWeek>");
     expect(weekly.unitText).toContain("<LogonType>InteractiveToken</LogonType>");
     expect(weekly.unitText).toContain("<WakeToRun>true</WakeToRun>");
-    expect(weekly.argv!.register).toEqual(["schtasks", "/Create", "/F", "/TN", "LUCID Job job_x", "/XML", "{task.xml}"]);
+    expect(weekly.argv!.register).toEqual(["C:\\Windows\\System32\\schtasks.exe", "/Create", "/F", "/TN", "LUCID Job job_x", "/XML", "{task.xml}"]);
     expect(weekly.register).not.toMatch(/\/RP|\/RU|cmd\.exe|powershell/i);
     const monthly = wakeTaskPlan({ platform: "win32", job: job("0 3 15 6 *"), exe: "C:\\l.exe" }).unitText!;
     expect(monthly).toContain("<DaysOfMonth><Day>15</Day></DaysOfMonth><Months><June/></Months>");
@@ -52,8 +55,9 @@ describe("OS task shift", () => {
   });
   test("Task Scheduler: a path with spaces and & is carried literally; % and quotes are refused", () => {
     const t = wakeTaskPlan({ platform: "win32", job: job("0 3 * * *"), exe: "C:\\Users\\Tom & Jerry\\LUCID\\lucid.exe", exeArgs: ["C:\\Program Files\\a&b\\lucid_acp.ts"] }).unitText!;
-    expect(t).toContain("<Command>C:\\Users\\Tom &amp; Jerry\\LUCID\\lucid.exe</Command>");
-    expect(t).toContain("<Arguments>&quot;C:\\Program Files\\a&amp;b\\lucid_acp.ts&quot; job wake job_x --trigger os</Arguments>");
+    // conhost --headless hosts the console launcher with no window; the launcher path is always quoted.
+    expect(t).toMatch(/<Command>.*\\System32\\conhost\.exe<\/Command>/);
+    expect(t).toContain("<Arguments>--headless &quot;C:\\Users\\Tom &amp; Jerry\\LUCID\\lucid.exe&quot; &quot;C:\\Program Files\\a&amp;b\\lucid_acp.ts&quot; job wake job_x --trigger os</Arguments>");
     expect(() => wakeTaskPlan({ platform: "win32", job: job("0 3 * * *"), exe: "C:\\100%\\lucid.exe" })).toThrow(ScheduleRefusedError);
     expect(() => wakeTaskPlan({ platform: "win32", job: job("0 3 * * *"), exe: "C:\\x\\lucid.exe", exeArgs: ['a"b'] })).toThrow(ScheduleRefusedError);
   });
@@ -73,6 +77,21 @@ describe("OS task shift", () => {
   test("the dev launcher (bun + lucid_acp.ts) rides before the subcommand", () => {
     const t = wakeTaskPlan({ platform: "linux", job: job("0 3 * * *"), exe: "/bun", exeArgs: ["/r/harness/launcher/lucid_acp.ts"] }).unitText!;
     expect(t).toContain("ExecStart=/bun /r/harness/launcher/lucid_acp.ts job wake job_x --trigger os");
+  });
+  test("the OS task lead is WAKE_LEAD_MS", () => {
+    expect(LEAD_MIN * 60_000).toBe(WAKE_LEAD_MS);
+  });
+  test("one ScheduleRefusedError, shared with the maintainer, carrying a reason", () => {
+    expect(ScheduleRefusedError).toBe(MaintainerRefusal);
+    try { wakeTaskPlan({ platform: "darwin", job: job("*/15 * * * *"), exe: "/x" }); throw new Error("no refusal"); }
+    catch (e) { expect((e as ScheduleRefusedError).reason).toBe("cadence-inexpressible"); }
+  });
+  test("a detached engine survives the CLI: AbandonProcessGroup (launchd), KillMode=process (systemd)", () => {
+    expect(wakeTaskPlan({ platform: "darwin", job: job("0 3 * * *"), exe: "/x" }).unitText).toMatch(/<key>AbandonProcessGroup<\/key>\s*<true\/>/);
+    expect(wakeTaskPlan({ platform: "linux", job: job("0 3 * * *"), exe: "/x" }).unitText).toContain("KillMode=process");
+  });
+  test("launchd re-register retries bootstrap once after the asynchronous bootout", () => {
+    expect(wakeTaskPlan({ platform: "darwin", job: job("0 3 * * *"), exe: "/x" }).register).toMatch(/launchctl bootstrap .* \|\| \{ sleep 1; launchctl bootstrap /);
   });
   test("LUCID_JOB_OS_TASKS=0 runs nothing", () => {
     const plan = wakeTaskPlan({ platform: "darwin", job: job("0 3 * * *"), exe: "/x" });

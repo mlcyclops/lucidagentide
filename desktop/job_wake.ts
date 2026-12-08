@@ -25,7 +25,9 @@ export const WAKE_LEAD_MS = 2 * 60_000;
 /** Slack after the lead for a slow OS scheduler or a slow machine wake. */
 export const WAKE_SLACK_MS = 60_000;
 
-export type WakeRefusal = "unknown" | "disarmed" | "suspended" | "edited" | "stale" | "forged" | "already-running" | "external-wake-disabled";
+/** `unarmed-legacy`: armed before P-WAKE.1 and never stamped with a nonce (the engine-start migration stamps them;
+ *  this is what a wake gets if that never ran). Not `forged`: nothing was presented wrongly. */
+export type WakeRefusal = "unknown" | "disarmed" | "suspended" | "edited" | "stale" | "forged" | "unarmed-legacy" | "already-running" | "external-wake-disabled";
 
 /** 192 random bits, base64url (no quotes or shell metacharacters, safe in every OS task argv). */
 export function mintWakeNonce(): string {
@@ -40,7 +42,7 @@ export function armSnapshot(job: ScheduledJob): string {
 }
 
 /** Arm (or re-arm) a job: a fresh nonce every time, so a nonce read before the re-arm stops working. */
-export function armJob(job: ScheduledJob, _now = Date.now()): ScheduledJob {
+export function armJob(job: ScheduledJob): ScheduledJob {
   const j = { ...job, armed: true };
   return { ...j, wakeNonce: mintWakeNonce(), armedSnapshot: armSnapshot(j) };
 }
@@ -59,6 +61,7 @@ export function wakeVerdict(job: ScheduledJob | undefined, req: WakeRequest): { 
   if (req.allowExternalWake === false) return { ok: false, reason: "external-wake-disabled" };
   if (!job.armed) return { ok: false, reason: "disarmed" };
   if (job.suspended) return { ok: false, reason: "suspended" };
+  if (!job.wakeNonce) return { ok: false, reason: "unarmed-legacy" };
   if (!nonceMatches(job.wakeNonce, req.nonce)) return { ok: false, reason: "forged" };
   if (!job.armedSnapshot || job.armedSnapshot !== armSnapshot(job)) return { ok: false, reason: "edited" };
   if (req.running.includes(job.id)) return { ok: false, reason: "already-running" };
