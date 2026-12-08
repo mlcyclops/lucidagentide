@@ -2216,6 +2216,12 @@ demo-P-SCHED.AGENT1: ## P-SCHED.AGENT1: an Agent's module on the right rail gets
 	node --check desktop/scripts/demo_p_sched_agent_1.mjs
 	@if { [ -n "$$LUCID_DEMO_CDP_URL" ] || [ -n "$$LUCID_DEMO_BROWSER_URL" ]; } && [ -n "$$LUCID_DEMO_URL" ]; then node desktop/scripts/demo_p_sched_agent_1.mjs; else echo "demo-P-SCHED.AGENT1: set LUCID_DEMO_BROWSER_URL (or LUCID_DEMO_CDP_URL) and LUCID_DEMO_URL to run the real-UI proof"; fi
 
+.PHONY: demo-P-AGENT.FOLDER1
+demo-P-AGENT.FOLDER1: ## P-AGENT.FOLDER1 (ADR-0806): an Agent's module on the right rail gets "Change folder": Point at another folder as it is, Copy everything to a new folder (the copy is a new Agent), or Move (copy, check, remove the old folder, after a confirm). The folder's path is repointed in the Agent's own AGENTS.md, CLAUDE.md, skills and .mcp.json (every spelling, never a sibling like app2), and Main's folder and the Agent's schedules follow a move. Real-UI proof (QA engine: bun desktop/scripts/fleet_demo/start_qa_fleet.mjs 7811): LUCID_DEMO_BROWSER_URL=http://127.0.0.1:<cdp> LUCID_DEMO_URL=http://127.0.0.1:7811/ node desktop/scripts/demo_p_agent_folder_1.mjs
+	$(BUN) test $(TEST_IGNORES) desktop/agent_folder.test.ts desktop/renderer/agents_store.test.ts desktop/renderer/agents_rail.test.ts tools/ux_pr_gate.test.ts
+	node --check desktop/scripts/demo_p_agent_folder_1.mjs
+	@if { [ -n "$$LUCID_DEMO_CDP_URL" ] || [ -n "$$LUCID_DEMO_BROWSER_URL" ]; } && [ -n "$$LUCID_DEMO_URL" ]; then node desktop/scripts/demo_p_agent_folder_1.mjs; else echo "demo-P-AGENT.FOLDER1: set LUCID_DEMO_BROWSER_URL (or LUCID_DEMO_CDP_URL) and LUCID_DEMO_URL to run the real-UI proof"; fi
+
 .PHONY: demo-P-MARKET.AUTH2
 demo-P-MARKET.AUTH2: ## P-MARKET.AUTH2 (ADR-0684): a store sign-in and its world receipts live in the engine vault (not the renderer origin's localStorage), the ID token renews silently before and after it lapses (only Google refusing the refresh token signs out; offline never does), and a fresh receipt keeps an owned world unlocked offline. Real-UI proof (QA engine: bun desktop/scripts/fleet_demo/start_qa_fleet.mjs 7811, fresh browser profile): LUCID_DEMO_BROWSER_URL=http://127.0.0.1:<cdp> LUCID_DEMO_URL=http://127.0.0.1:7811/ node desktop/scripts/demo_p_market_auth_2.mjs
 	$(BUN) test $(TEST_IGNORES) desktop/renderer/market_auth.test.ts desktop/renderer/market_boot.test.ts desktop/renderer/viz_worlds.test.ts desktop/market_auth_routes.test.ts desktop/market_config.test.ts harness/adr_numbering.test.ts

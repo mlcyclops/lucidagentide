@@ -4262,6 +4262,15 @@ html[data-pchip-motion="still"] .ta-orbit,html[data-pchip-motion="still"] .ta-sh
 .agr-sched-note{margin:0 2px;font-size:11px;line-height:1.45;color:var(--txt-3)}
 .agr-sched-note.warn{color:var(--amber-txt)}
 .agr-sched .agr-add-row{margin-top:0;padding:0}
+/* P-AGENT.FOLDER1: Change folder. The same stacked form as Schedule: one full-width field, a three-way choice, one
+   ellipsised line per label (invariant 11). */
+.popover.agr-pop:has(.agr-fold){width:304px}
+.agr-fold{display:flex;flex-direction:column;gap:8px}
+.agr-fold .cfg-lbl{margin-bottom:0}
+.agr-fold .agr-seg{grid-template-columns:repeat(3,minmax(0,1fr))}
+.agr-fold .agr-add-row{margin-top:0;padding:0}
+.agr-fold .agr-fold-pick{justify-content:flex-start}
+.agr-fold .btn-mini svg{flex:none}
 .agr-nub{position:fixed;z-index:96;width:12px;height:12px;background:var(--bg-1);border:1px solid var(--line-strong);transform:rotate(45deg);pointer-events:none;opacity:0;transition:opacity var(--t-fast)}
 .agr-nub.show{opacity:1}
 .agr-nub.l{border-left-color:transparent;border-bottom-color:transparent}

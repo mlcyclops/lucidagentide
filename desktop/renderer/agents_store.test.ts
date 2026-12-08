@@ -9,7 +9,7 @@
 import { describe, expect, it } from "bun:test";
 import {
   addAgent, baseName, defaultTheme, displayNames, emptyDoc, laneFolderIds, laneSourceFolders, laneTurnEnds, loadDoc,
-  mergeSources, moveAgent, normFolder, purposeOf, recolorAgent, removeAgent, renameAgent, restoreAgent, saveDoc, sourceFolders,
+  mergeSources, moveAgent, normFolder, purposeOf, recolorAgent, relocateAgent, removeAgent, renameAgent, restoreAgent, saveDoc, sourceFolders,
   workingFolders, THEME_KEYS, NAME_MAX, type AgentsDoc, type LaneLike, type Sources,
 } from "./agents_store.ts";
 
@@ -222,5 +222,46 @@ describe("adding an Agent through the add flow", () => {
     expect(d.agents[0]?.name).toBeNull();
     const tampered = saveDoc(d).replace('"docs"', '"rm -rf"');
     expect(loadDoc(tampered).agents[0]?.purpose).toBeUndefined();
+  });
+});
+
+describe("P-AGENT.FOLDER1: relocateAgent", () => {
+  const start = (): AgentsDoc => {
+    let d = addAgent(emptyDoc(), "C:\\work\\other");
+    d = addAgent(d, "C:\\work\\app", { name: "Shop", purpose: "app" });
+    d = recolorAgent(d, normFolder("C:\\work\\app"), { hue: 200 });
+    return addAgent(d, "C:\\work\\top");
+  };
+  const app = normFolder("C:\\work\\app");
+
+  it("point and move carry the same Agent over in place and hide the old folder", () => {
+    for (const mode of ["point", "move"] as const) {
+      const d = relocateAgent(start(), app, "D:\\agents\\shop", mode);
+      expect(ids(d)).toEqual([normFolder("C:\\work\\top"), normFolder("D:\\agents\\shop"), normFolder("C:\\work\\other")]);
+      const a = d.agents[1]!;
+      expect([a.path, a.name, a.hue, a.theme, a.purpose, a.saved]).toEqual(["D:\\agents\\shop", "Shop", 200, null, "app", true]);
+      expect(d.hidden).toContain(app);
+      // the recents still list the old folder: it does not come back as a second Agent
+      expect(ids(mergeSources(d, src(null, ["C:\\work\\app"])))).not.toContain(app);
+    }
+  });
+  it("copy keeps the original and adds the copy right after it, same color and purpose, named as a copy", () => {
+    const d = relocateAgent(start(), app, "D:\\agents\\shop-copy", "copy");
+    expect(ids(d)).toEqual([normFolder("C:\\work\\top"), app, normFolder("D:\\agents\\shop-copy"), normFolder("C:\\work\\other")]);
+    expect(d.agents[2]).toMatchObject({ path: "D:\\agents\\shop-copy", name: "Shop copy", hue: 200, purpose: "app", saved: true });
+    expect(d.hidden).not.toContain(app);
+  });
+  it("an Agent already on the new folder gives way, and a hidden new folder comes back", () => {
+    let d = start();
+    d = removeAgent(d, normFolder("C:\\work\\other")).doc;
+    const moved = relocateAgent(d, app, "C:\\work\\other", "move");
+    expect(ids(moved).filter((i) => i === normFolder("C:\\work\\other"))).toHaveLength(1);
+    expect(moved.hidden).not.toContain(normFolder("C:\\work\\other"));
+    expect(moved.agents.find((a) => a.id === normFolder("C:\\work\\other"))?.name).toBe("Shop");
+  });
+  it("an unknown Agent or the same folder changes nothing", () => {
+    const d = start();
+    expect(relocateAgent(d, "nope", "D:\\x", "move")).toBe(d);
+    expect(relocateAgent(d, app, "c:/WORK/app/", "move")).toBe(d);
   });
 });

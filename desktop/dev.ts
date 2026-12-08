@@ -156,6 +156,7 @@ import { isRiskGatedLogin, loginUrlPattern, loginWarningFor, providerAuth, resol
 import { parseJudgmentReport } from "../harness/judgment/trace_schema.ts"; // P-JEV.2 (ADR-0377): the loopback boundary for judgment traces
 import { createLaneWorktree, removeLaneWorktree } from "./lane_worktree.ts"; // P-FLEET.WT1: a lane in its own git worktree
 import { cloneRepo, CLONE_ROOT, hostTokenForUrl, removeRecentWorkspace, setWorkspace, workspaceInfo, wsName } from "./workspace.ts";
+import { applyFolderChange, checkFolderChange, FOLDER_MODES, repointState, within as folderWithin, type FolderChangeRequest, type FolderChangeResult } from "./agent_folder.ts"; // P-AGENT.FOLDER1 (ADR-0806)
 import { ghToken, githubRepoChoices, localRepoChoices, observeToolCall, peekRepoContext, repoContext, type RepoChoiceSource } from "./repo_probe.ts"; // P-REPO.1 (ADR-0406)
 import { egressAllowAllManaged, egressDecision, egressDecisionDetailed, egressPosture } from "./egress_policy.ts"; // P-PREVIEW.3b + P-NETWL.5; P-ASKLUCID.9: image edits
 import { loadWhitelist, removeEntry, saveWhitelist, setPosture, upsertEntry, type WhitelistEntry } from "./network_whitelist.ts"; // P-NETWL.2/.5: whitelist CRUD + posture
@@ -5698,6 +5699,35 @@ return Bun.serve({
       }
       if (p === "/api/repo/github") {
         return json({ ok: true, data: await githubRepoChoices({ ghAuthed: ghAvailable, token: hostTokenForUrl("https://github.com/x/y"), refresh: url.searchParams.get("refresh") === "1" }) });
+      }
+      // P-AGENT.FOLDER1 (ADR-0806): a right-rail Agent changes its folder: point at another one, copy it, or move it
+      // (copy + remove the old one). Its own instruction files are repointed and LUCID's state follows (agent_folder.ts).
+      // Nothing runs while an agent works in the folder: a move needs every Fleet lane there stopped and Main idle.
+      // UI token only (never AGENT_ROUTES): an agent must not be able to move or delete a folder.
+      if (p === "/api/agents/folder" && req.method === "POST") {
+        const b = await readBody<{ from?: unknown; to?: unknown; mode?: unknown; rewrite?: unknown }>(req);
+        const mode = FOLDER_MODES.find((m) => m === b.mode);
+        if (!mode) return json({ ok: false, error: "Choose point, copy or move." });
+        const fr: FolderChangeRequest = { from: String(b.from ?? "").trim(), to: String(b.to ?? "").trim(), mode, rewrite: b.rewrite !== false };
+        const bad = checkFolderChange(fr);
+        if (bad) return json({ ok: false, error: bad });
+        if (mode !== "point") {
+          const here = (await fleet.status()).lanes.filter((l) => l.status !== "stopped" && (folderWithin(l.cwd, fr.from) || folderWithin(l.cwd, `${fr.from}.lucid-worktrees`)));
+          const busy = here.filter((l) => l.status === "working" || l.status === "needs-approval");
+          const names = (ls: typeof here): string => ls.map((l) => l.name).join(", ");
+          if (mode === "move" && here.length) return json({ ok: false, error: `Stop the Fleet lane${here.length > 1 ? "s" : ""} in this folder first (${names(here)}), then move it.` });
+          if (busy.length) return json({ ok: false, error: `An agent is working in this folder (${names(busy)}). Copy it when its turn ends.` });
+          if (folderWithin(currentWorkspace(), fr.from) && backend.midTurn().busy) return json({ ok: false, error: "Main is working in this folder. Try again when its turn ends." });
+        }
+        let done: FolderChangeResult;
+        try { done = applyFolderChange(fr, { git: gitExe }); } catch (e) { return json({ ok: false, error: e instanceof Error ? e.message : String(e) }); }
+        const settings = loadSettings();
+        const moved = repointState(settings, loadJobs(), fr.from, done.path, mode, !existsSync(fr.from));
+        if (mode !== "copy") saveSettings(moved.settings);
+        if (moved.jobsMoved) saveJobs(moved.jobs);
+        if (moved.mainMoved) { backend.restart(); if (collabManager.active) collabManager.refreshOptions(); }
+        emitSecurityEvent({ category: "exec", type: "agent_folder", decision: "allow", severity: mode === "move" ? "medium" : "info", tool: "agent_folder", reason: `${mode}: ${done.files.length} agent files repointed, ${moved.jobsMoved} jobs followed${done.removedOld ? ", old folder removed" : ""}` });
+        return json({ ok: true, data: { ...done, mainMoved: moved.mainMoved, jobsMoved: moved.jobsMoved } });
       }
       // Drop a folder from the recents pills. Local list change only - the active workspace is untouched, so
       // NO backend restart (unlike setWorkspace/clone). Returns the refreshed workspace info.
