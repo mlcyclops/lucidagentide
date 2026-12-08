@@ -190,6 +190,22 @@ export interface ManagedSkillRegistry {
   remotes?: { name: string; kind: string; endpoint?: string }[];
 }
 
+/** ADR-0804: one admin switch per feature (regulated_policy.ts RegulatedFeature). */
+export interface ManagedFeatures {
+  /** The commit panel's and Issues panel's GitHub reads through the gh CLI. */
+  github?: boolean;
+  /** Linear issues in the Issues panel (api.linear.app). */
+  linear?: boolean;
+  /** Web Push notices to paired phones (the phone vendors' push services). */
+  phonePush?: boolean;
+  /** Push and Create PR from the commit panel. */
+  gitPush?: boolean;
+  /** The coord_* tools that let an agent start worker agents. */
+  coordinator?: boolean;
+  /** Agent names in OS notifications and phone notices (they can carry ticket titles). */
+  agentNames?: boolean;
+}
+
 export interface ManagedConfig {
   /** Shown as "Managed by <orgName>" in the UI. */
   orgName?: string;
@@ -237,6 +253,12 @@ export interface ManagedConfig {
    *  On unless `allow` is literally false, which turns it off and ends every open terminal. GPO flat value:
    *  `TerminalAllow` (DWORD). */
   terminal?: { allow?: boolean };
+  /** ADR-0804: admin switches for features that reach a third-party service or act on their own. `false` turns one
+   *  off. Under a regulated posture (managed AsksageOnly, RequireFips or RequireIsolation) the features marked off by
+   *  default in regulated_policy.ts stay off unless the value is literally `true`; CUI lockdown, FIPS and the egress
+   *  host lists still apply on top. GPO flat values (DWORD): FeatureGitHub, FeatureLinear, FeaturePhonePush,
+   *  FeatureGitPush, FeatureCoordinator, NotificationAgentNames. */
+  features?: ManagedFeatures;
   /** Reserved/extensible: pinned mcpServers, BI endpoint, etc. */
   [k: string]: unknown;
 }
@@ -482,6 +504,13 @@ export function parseRegistryPolicy(regOutput: string): ManagedConfig | null {
   const xAllow = bool("ExternalAgentsAllow"); if (xAllow !== undefined) cfg.externalAgents = { ...(cfg.externalAgents ?? {}), allow: xAllow }; // P-XCLI.1 (ADR-0791)
   const tAllow = bool("TerminalAllow"); if (tAllow !== undefined) cfg.terminal = { ...(cfg.terminal ?? {}), allow: tAllow }; // P-TERM.1 (ADR-0800)
 
+  // ADR-0804: per-feature admin switches.
+  const features: ManagedFeatures = { ...(cfg.features ?? {}) };
+  for (const [gpo, key] of [["FeatureGitHub", "github"], ["FeatureLinear", "linear"], ["FeaturePhonePush", "phonePush"], ["FeatureGitPush", "gitPush"], ["FeatureCoordinator", "coordinator"], ["NotificationAgentNames", "agentNames"]] as const) {
+    const v = bool(gpo); if (v !== undefined) features[key] = v;
+  }
+  if (Object.keys(features).length) cfg.features = features;
+
   // ADR-0193 (P-COLLAB.6): embedded-relay governance.
   const collab: ManagedCollabPolicy = { ...(cfg.collab ?? {}) };
   const cServe = bool("CollabAllowServe"); if (cServe !== undefined) collab.allowServe = cServe;
@@ -532,6 +561,7 @@ export function mergeManaged(base: ManagedConfig | null, over: ManagedConfig | n
   if (base.models || over.models) merged.models = { ...(base.models ?? {}), ...(over.models ?? {}) };
   if (base.logging || over.logging) merged.logging = { ...(base.logging ?? {}), ...(over.logging ?? {}) };
   if (base.collab || over.collab) merged.collab = { ...(base.collab ?? {}), ...(over.collab ?? {}) };
+  if (base.features || over.features) merged.features = { ...(base.features ?? {}), ...(over.features ?? {}) };
   return merged;
 }
 
