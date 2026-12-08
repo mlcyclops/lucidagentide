@@ -305,7 +305,7 @@ function deps(cwd: string, over: Partial<GitPushDeps> = {}): GitPushDeps & { com
   const events: SecurityEventInput[] = [];
   return {
     ...realGitAiIo,
-    policy: () => ALLOW,
+    pushPolicy: () => ALLOW,
     audit: (e) => { events.push(e); },
     events,
     complete: async (_s, user) => { completes.push(user); return "Add the greeting helper\n\nTrims the name before greeting."; },
@@ -473,15 +473,15 @@ describe("real git: push", () => {
 });
 
 describe("real git: regulated policy", () => {
-  const refuse = (only: string): GitPushDeps["policy"] => (feature, _tool, target) =>
+  const refuse = (only: string): GitPushDeps["pushPolicy"] => (feature, _tool, target) =>
     feature === only ? { allowed: false, by: "managed", reason: `refused ${feature} ${target?.host ?? "local"}` } : ALLOW;
 
   test("a refused gitPush: Push is not offered, the reason is said, and the bare remote is untouched", async () => {
     const r = await repos();
     try {
       const asked: { host: string | null; audit: boolean }[] = [];
-      const policy: GitPushDeps["policy"] = (f, t, target, audit) => { asked.push({ host: target?.host ?? null, audit }); return refuse("gitPush")!(f, t, target, audit); };
-      const d = deps(r.work, { policy });
+      const policy: GitPushDeps["pushPolicy"] = (f, t, target, audit) => { asked.push({ host: target?.host ?? null, audit }); return refuse("gitPush")!(f, t, target, audit); };
+      const d = deps(r.work, { pushPolicy: policy });
       const gp = new GitPush(d);
       await commitFile(r.work, "b.txt", "two\n", "Add b");
       const s = await gp.state("lane");
@@ -501,9 +501,9 @@ describe("real git: regulated policy", () => {
     try {
       await git(r.work, "remote", "set-url", "--add", "--push", "origin", r.bare);
       await git(r.work, "remote", "set-url", "--add", "--push", "origin", "git@blocked.example:a/b.git");
-      const policy: GitPushDeps["policy"] = (_f, _t, target) =>
+      const policy: GitPushDeps["pushPolicy"] = (_f, _t, target) =>
         target?.host === "blocked.example" ? { allowed: false, by: "egress", reason: "blocked.example is denied" } : ALLOW;
-      const gp = new GitPush(deps(r.work, { policy }));
+      const gp = new GitPush(deps(r.work, { pushPolicy: policy }));
       await commitFile(r.work, "b.txt", "two\n", "Add b");
       const p = await pushNow(gp);
       expect(p.ok ? "" : p.error).toBe("blocked.example is denied");
@@ -534,12 +534,12 @@ describe("real git: regulated policy", () => {
         expect((await pushNow(new GitPush(deps(r.work)))).ok).toBe(true);
         const gh = stubGh();
         const audits: boolean[] = [];
-        const policy: GitPushDeps["policy"] = (f, t, target, audit) => {
+        const policy: GitPushDeps["pushPolicy"] = (f, t, target, audit) => {
           const verdict = refuse(only)!(f, t, target, audit);
           if (!verdict.allowed) audits.push(audit);
           return verdict;
         };
-        const d = deps(r.work, { gh: gh.run, policy });
+        const d = deps(r.work, { gh: gh.run, pushPolicy: policy });
         const gp = new GitPush(d);
         const form = await gp.prForm("lane");
         expect(form.ok ? "" : form.error).toContain(`refused ${only}`);

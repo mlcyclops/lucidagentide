@@ -18,8 +18,10 @@
 // text, never a path, never the room key.
 
 import { onAttention, wantsPhonePush, type AttentionEvent, type AttentionKind, type AttentionPrefs } from "./attention.ts";
+import type { SecurityEventInput } from "./audit_export.ts";
 import type { CollabPushSink } from "./collab/host.ts";
 import { pushLaneId } from "./collab/push_open.ts";
+import { featureAllowed, notificationAgentName, type FeatureTarget, type FeatureVerdict, type RegulatedFeature } from "./regulated_policy.ts";
 import { generateVapidKeys, importVapidKeys, isAllowedPushEndpoint, sendWebPush, subscriptionKeysUsable, subscriptionKeysShaped, type PushOutcome, type VapidKeys } from "./web_push.ts";
 
 export const PUSH_VAPID_REF = "push:vapid";
@@ -106,7 +108,16 @@ export interface PhonePushDeps {
   fetchImpl?: typeof fetch;
   now?: () => number;
   log?: (line: string) => void;
+  /** ADR-0804: may phone push run (toward the push service host). Default regulated_policy.ts featureAllowed, which
+   *  audits every refusal. */
+  policy?: (feature: RegulatedFeature, tool: string, target?: FeatureTarget) => FeatureVerdict;
+  /** The agent's name as a phone may show it (notificationAgentName: "An agent" when policy hides names). */
+  agentName?: (name: string) => string;
+  /** Where each send's SecurityEvent goes (web_push.ts SendOptions.audit); default emitSecurityEvent. */
+  audit?: (ev: SecurityEventInput) => void;
 }
+
+const pushHost = (endpoint: string): string => { try { return new URL(endpoint).hostname; } catch { return ""; } };
 
 /** One event's delivery: how many push services took it, how many subscriptions were dropped as gone, how many failed. */
 export interface PushRound { sent: number; pruned: number; failed: number }
@@ -122,6 +133,12 @@ export class PhonePush {
 
   #now(): number { return (this.#d.now ?? Date.now)(); }
   #log(line: string): void { (this.#d.log ?? ((l: string) => console.error(l)))(`[phone-push] ${line}`); }
+  /** ADR-0804: the phonePush verdict, toward `endpoint`'s push service host when one is named. A refusal is audited by
+   *  the policy itself. */
+  #gate(endpoint?: string): FeatureVerdict {
+    const target = endpoint === undefined ? undefined : { host: pushHost(endpoint) };
+    return (this.#d.policy ?? featureAllowed)("phonePush", "phone-push", target);
+  }
 
   #list(): PairedPhone[] {
     if (!this.#phones) {
@@ -176,6 +193,8 @@ export class PhonePush {
     const p256dh = "p256dh" in keys ? keys.p256dh : undefined;
     const auth = "auth" in keys ? keys.auth : undefined;
     if (!isAllowedPushEndpoint(endpoint)) return { ok: false, message: "This phone's push service is not one the desktop sends to (Google, Mozilla, Apple or Windows)." };
+    const verdict = this.#gate(endpoint);
+    if (!verdict.allowed) return { ok: false, message: verdict.reason };
     if (typeof p256dh !== "string" || typeof auth !== "string" || !(await subscriptionKeysUsable(p256dh, auth))) {
       return { ok: false, message: "That push subscription has unusable keys." };
     }
@@ -228,12 +247,16 @@ export class PhonePush {
     if (!wantsPhonePush(ev, prefs)) return round;
     const targets = this.#list().flatMap((g) => g.subs);
     if (!targets.length) return round;
+    // ADR-0804: the posture first (regulated, FIPS, CUI lockdown), so a refused engine never makes or loads a VAPID key.
+    if (!this.#gate().allowed) return round;
     const vapid = await this.vapidKeys();
     if (!vapid) return round;
-    const payload = phonePushPayload(ev);
+    const payload = phonePushPayload({ kind: ev.kind, lane_name: (this.#d.agentName ?? notificationAgentName)(ev.lane_name), lane_id: ev.lane_id });
     const outcomes = await Promise.all(targets.map(async (t): Promise<PushOutcome> => {
+      // A host the policy refuses (managed egress lists) is kept, not pruned: the admin may allow it again.
+      if (!this.#gate(t.endpoint).allowed) return "failed";
       try {
-        return (await sendWebPush(t, payload, vapid, { subject: PUSH_SUBJECT, ttl: PUSH_TTL_S, urgency: URGENCY[ev.kind], fetchImpl: this.#d.fetchImpl, now: this.#now() })).outcome;
+        return (await sendWebPush(t, payload, vapid, { subject: PUSH_SUBJECT, ttl: PUSH_TTL_S, urgency: URGENCY[ev.kind], fetchImpl: this.#d.fetchImpl, now: this.#now(), audit: this.#d.audit })).outcome;
       } catch { return "failed"; }
     }));
     const gone = new Set<string>();
@@ -260,7 +283,9 @@ export class PhonePush {
   /** The face CollabHost talks to (an EDIT guest's sealed `push` frames). */
   sink(): CollabPushSink {
     return {
-      vapidKey: async () => (await this.vapidKeys())?.publicKey ?? null,
+      // ADR-0804: a refused posture hands out no key, so none is generated (lazy) and the phone cannot subscribe.
+      blocked: () => { const v = this.#gate(); return v.allowed ? null : v.reason; },
+      vapidKey: async () => (this.#gate().allowed ? (await this.vapidKeys())?.publicKey ?? null : null),
       enabled: () => { try { const p = this.#d.prefs(); return p.enabled && p.phone; } catch { return false; } },
       subscribe: (guest, sub, device) => this.subscribe(guest.name, sub, device),
       unsubscribe: (guest, endpoint) => { this.unsubscribe(guest.name, endpoint); },

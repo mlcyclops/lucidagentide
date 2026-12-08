@@ -20,6 +20,8 @@
 // The receiver side (`decryptPushPayload`) is here too: the unit tests and the demo use it to open what was sent with
 // the subscription's private key, which is how they prove the payload carries only what the policy allows.
 
+import { emitSecurityEvent, type SecurityEventInput } from "./audit_export.ts";
+
 const enc = new TextEncoder();
 
 /** The RFC 8291 record size in the header. One record always (RFC 8291 section 4). */
@@ -279,14 +281,28 @@ export interface SendOptions {
   /** Epoch ms, for the JWT expiry. */
   now?: number;
   timeoutMs?: number;
+  /** Where the send's SecurityEvent goes (ADR-0804): audit_export.ts's emitSecurityEvent; tests pass a recorder. */
+  audit?: (ev: SecurityEventInput) => void;
 }
 
-/** Encrypt `payload` for the subscription and POST it to its push service. Network failures come back as "failed". */
+/** The host an endpoint names, for the audit only (never the path: it identifies the phone). */
+function auditHost(endpoint: unknown): string {
+  try { return typeof endpoint === "string" ? new URL(endpoint).hostname.slice(0, 120) || "unknown" : "unknown"; } catch { return "unknown"; }
+}
+
+/** Encrypt `payload` for the subscription and POST it to its push service. Network failures come back as "failed".
+ *  Every send is audited (metadata only, the push service host): one egress allow before the POST, or one egress
+ *  block when the endpoint is outside the push service allow list. */
 export async function sendWebPush(target: PushTarget, payload: string, vapid: VapidKeys, opts: SendOptions): Promise<{ outcome: PushOutcome; status: number }> {
-  if (!isAllowedPushEndpoint(target.endpoint)) return { outcome: "refused", status: 0 };
+  const audit = opts.audit ?? ((ev: SecurityEventInput) => { emitSecurityEvent(ev); });
+  if (!isAllowedPushEndpoint(target.endpoint)) {
+    audit({ category: "egress", type: "egress_decision", decision: "block", severity: "medium", tool: "phone-push", reason: `not a known push service: ${auditHost(target.endpoint)}` });
+    return { outcome: "refused", status: 0 };
+  }
   const url = new URL(target.endpoint);
   const body = await encryptPushPayload(enc.encode(payload), { p256dh: b64uDecode(target.p256dh), auth: b64uDecode(target.auth) });
   const jwt = await vapidJwt(vapid, url.origin, opts.subject, Math.floor((opts.now ?? Date.now()) / 1000) + VAPID_TTL_S);
+  audit({ category: "egress", type: "egress_decision", decision: "allow", severity: "info", tool: "phone-push", reason: url.hostname });
   let res: Response;
   try {
     res = await (opts.fetchImpl ?? fetch)(url.href, {

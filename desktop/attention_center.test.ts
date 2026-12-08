@@ -9,7 +9,7 @@ import { afterEach, describe, expect, it } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { onAttention, type AttentionEvent, type AttentionLane } from "./attention.ts";
+import { attentionText, onAttention, type AttentionEvent, type AttentionLane } from "./attention.ts";
 import { AttentionCenter, loadAttentionInbox } from "./attention_center.ts";
 import { handleAttentionRoutes } from "./attention_routes.ts";
 
@@ -89,7 +89,7 @@ describe("attention routes", () => {
   function setup() {
     const { c, tick } = center();
     tick(); c.observe([lane("lane-0000000a", "needs-approval"), lane("lane-0000000b", "awaiting-input")]);
-    const ctx = { uiToken: TOKEN, center: c, viewing: () => "lane-0000000b", prefs: () => JSON.stringify({ sound: true }) };
+    const ctx = { uiToken: TOKEN, center: c, viewing: () => "lane-0000000b", prefs: () => JSON.stringify({ sound: true }), agentName: (n: string) => n };
     return { c, ctx };
   }
 
@@ -109,6 +109,15 @@ describe("attention routes", () => {
     expect(body.data.unread).toBe(2);
     expect(body.data.viewing).toBe("lane-0000000b");
     expect(body.data.prefs).toMatchObject({ enabled: true, sound: true });
+  });
+
+  it("GET hides agent names when policy says so (ADR-0804), and the notification text names no one", async () => {
+    const { ctx } = setup();
+    const r = await handleAttentionRoutes(req("/api/attention"), "/api/attention", { ...ctx, agentName: () => "An agent" });
+    const body = await r!.json() as { data: { items: AttentionEvent[] } };
+    expect(body.data.items.map((i) => i.lane_name)).toEqual(["An agent", "An agent"]);
+    expect(JSON.stringify(body)).not.toContain("Agent a");
+    expect(attentionText(body.data.items[0]!).title).not.toContain("Agent a");
   });
 
   it("POST ack ends one lane's item or all of them, and refuses a malformed body", async () => {

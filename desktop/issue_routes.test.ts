@@ -62,6 +62,7 @@ function deps(over: Partial<IssueRouteDeps> = {}): IssueRouteDeps {
     fetchImpl: linearFetch({}),
     vault: { get: () => vaultKey, put: (k) => { vaultKey = k; }, del: () => { const had = vaultKey !== undefined; vaultKey = undefined; return had; } },
     emit: (e) => { events.push(e); },
+    policy: () => ({ allowed: true, by: null, reason: "" }),
     ...over,
   };
 }
@@ -213,6 +214,62 @@ describe("the Linear key", () => {
     const r = await call<{ forgotten: boolean }>(deps(), "/api/issues/linear/forget", {});
     expect(r.data).toEqual({ forgotten: true });
     expect(vaultKey).toBeUndefined();
+  });
+});
+
+describe("the regulated gate", () => {
+  /** Refuses only `off`; records what was asked. */
+  function gate(off: string, asked: { feature: string; host: string | null | undefined }[] = []): IssueRouteDeps["policy"] {
+    return (feature, _tool, target) => {
+      asked.push({ feature, host: target?.host });
+      return feature === off ? { allowed: false, by: "lockdown", reason: `gate-reason-${feature}` } : { allowed: true, by: null, reason: "" };
+    };
+  }
+  function countingFetch(): { calls: number; impl: typeof fetch } {
+    const c = { calls: 0, impl: null as unknown as typeof fetch };
+    const inner = linearFetch({ viewer: text("linear_viewer.json"), issues: text("linear_issues.json"), issue: text("linear_issue.json") });
+    c.impl = (async (u: string | URL | Request, i?: RequestInit) => { c.calls++; return inner(u, i); }) as typeof fetch;
+    return c;
+  }
+
+  test("GitHub refused: no gh call, the reason is the source's state, and Linear still lists", async () => {
+    vaultKey = KEY;
+    const asked: { feature: string; host: string | null | undefined }[] = [];
+    const f = countingFetch();
+    const d = deps({ policy: gate("github", asked), fetchImpl: f.impl });
+    const list = await call<IssueListReply>(d, "/api/issues?source=github");
+    expect(list.data?.status).toBe("blocked");
+    expect(list.data?.message).toContain("gate-reason-github");
+    const start = await call(d, "/api/issues/prepare", { source: "github", kind: "issue", id: "42" });
+    expect(start.ok).toBe(false);
+    expect(start.error).toContain("gate-reason-github");
+    expect(ghCalls).toHaveLength(0);
+    expect(asked.find((a) => a.feature === "github")?.host).toBe("api.github.com");
+    const lin = await call<IssueListReply>(d, "/api/issues?source=linear");
+    expect(lin.data?.status).toBe("ready");
+    expect(f.calls).toBeGreaterThan(0);
+  });
+
+  test("Linear refused: no request leaves for listing, starting or saving a key, and GitHub still lists", async () => {
+    vaultKey = KEY;
+    const asked: { feature: string; host: string | null | undefined }[] = [];
+    const f = countingFetch();
+    const d = deps({ policy: gate("linear", asked), fetchImpl: f.impl });
+    const list = await call<IssueListReply>(d, "/api/issues?source=linear");
+    expect(list.data?.status).toBe("blocked");
+    expect(list.data?.message).toContain("gate-reason-linear");
+    const start = await call(d, "/api/issues/prepare", { source: "linear", kind: "issue", id: "9b1f7c2e-1111-4a5b-9c0d-000000000123" });
+    expect(start.ok).toBe(false);
+    expect(start.error).toContain("gate-reason-linear");
+    vaultKey = undefined;
+    const save = await call(d, "/api/issues/linear/key", { key: KEY });
+    expect(save.ok).toBe(false);
+    expect(save.error).toContain("gate-reason-linear");
+    expect(vaultKey).toBeUndefined();
+    expect(f.calls).toBe(0);
+    expect(asked.filter((a) => a.feature === "linear").every((a) => a.host === "api.linear.app")).toBe(true);
+    const gh = await call<IssueListReply>(d, "/api/issues?source=github");
+    expect(gh.data?.status).toBe("ready");
   });
 });
 

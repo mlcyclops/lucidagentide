@@ -27,6 +27,8 @@ let authBin = "";
 let cliBin = "";
 let badIdBin = "";
 let policy: PolicyView = ALLOWED;
+/** The SecurityEvents the manager under test emitted (its `audit` seam), newest last. */
+let events: SecurityEventInput[] = [];
 
 function git(cwd: string, ...args: string[]): string {
   const r = Bun.spawnSync(["git", "-c", "user.name=xcli test", "-c", "user.email=xcli@example.invalid", "-c", "commit.gpgsign=false", ...args], { cwd, stdout: "pipe", stderr: "pipe" });
@@ -42,6 +44,7 @@ function manager(over: Partial<XLaneDeps> = {}, pathDir = bin): ExternalLaneMana
     policy: () => policy,
     workspace: () => repo,
     env: () => process.env,
+    audit: (e) => { events.push(e); },
     ...over,
   });
 }
@@ -104,11 +107,14 @@ afterAll(() => {
 describe("outside-agent lanes", () => {
   test("policy off: spawn is refused and no lane or worktree is made", async () => {
     policy = OFF;
+    events = [];
     try {
       const m = manager();
       expect(await m.spawn("claude")).toEqual({ ok: false, reason: OFF.reason });
       expect(m.list()).toEqual([]);
       expect(git(repo, "worktree", "list").split("\n")).toHaveLength(1);
+      // The refusal is in the audit trail: one block, naming the agent.
+      expect(events.map((e) => [e.category, e.type, e.decision, e.tool])).toEqual([["exec", "exec_decision", "block", "outside-agent:claude"]]);
     } finally { policy = ALLOWED; }
   }, T);
 
@@ -174,11 +180,48 @@ describe("outside-agent lanes", () => {
     await m.stop(lane.id);
   }, T);
 
-  test("policy is checked again at every prompt, and Cancel stops a running turn", async () => {
+  test("policy is checked again at every prompt: a refused prompt is audited and ends the session, keeping its branch", async () => {
     const m = manager();
     const lane = await started(m);
+    events = [];
     policy = OFF;
-    try { expect(m.prompt(lane.id, "still there?")).toEqual({ ok: false, reason: OFF.reason }); } finally { policy = ALLOWED; }
+    try {
+      const r = m.prompt(lane.id, "still there?");
+      expect(r.ok).toBe(false);
+      if (!r.ok) expect(r.reason).toContain(OFF.reason);
+    } finally { policy = ALLOWED; }
+    const ended = await until(m, lane.id, (l) => l.status === "stopped" && l.closed, "the policy stop");
+    expect(ended.error).toContain(OFF.reason); // the card says why it stopped
+    expect(ended.turns).toEqual([]); // the refused prompt never reached the agent
+    expect(git(repo, "branch", "--list", lane.branch)).toContain(lane.branch);
+    const mine = events.filter((e) => e.reason?.includes(lane.id));
+    expect(mine.map((e) => [e.decision, e.severity, e.tool])).toEqual([["block", "medium", "outside-agent:claude"], ["allow", "info", "outside-agent:claude"]]);
+    expect(JSON.stringify(mine)).not.toContain("still there?");
+    expect(m.prompt(lane.id, "after the stop")).toMatchObject({ ok: false });
+  }, T);
+
+  test("a session leaves an audit trail: exactly one start and one end event, naming the agent, with no content", async () => {
+    events = [];
+    const m = manager();
+    const lane = await started(m);
+    const t = await turn(m, lane.id, "the canary words xq7");
+    expect(t.text).toContain("Echo: the canary words xq7");
+    const r = await m.stop(lane.id);
+    expect(r.ok).toBe(true);
+    await m.stop(lane.id); // a second Stop is not a second end
+    const mine = events.filter((e) => e.reason?.includes(lane.id));
+    expect(mine.map((e) => [e.category, e.type, e.decision, e.severity, e.tool])).toEqual([
+      ["exec", "exec_decision", "allow", "medium", "outside-agent:claude"],
+      ["exec", "exec_decision", "allow", "info", "outside-agent:claude"],
+    ]);
+    const text = JSON.stringify(mine);
+    for (const content of ["canary words", "Echo:", lane.worktree, lane.cwd, "README"]) expect(text).not.toContain(content);
+    for (const e of mine) expect((e.reason ?? "").length).toBeLessThanOrEqual(200);
+  }, T);
+
+  test("Cancel stops a running turn", async () => {
+    const m = manager();
+    const lane = await started(m);
     expect(m.prompt(lane.id, "wait [hang]")).toEqual({ ok: true });
     await until(m, lane.id, (l) => l.status === "working", "the hanging turn");
     expect(m.cancel(lane.id)).toEqual({ ok: true });

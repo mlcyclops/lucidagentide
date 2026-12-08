@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   cleanCommands, commandsHash, parseRepoSetupFile, parseSetupRuns, readRepoSetup, REPO_SETUP_FILE, runSetupCommands, setupHold, setupPlan,
-  SETUP_RUNS_FILE, WorktreeSetupRuns, WorktreeSetupStore, type RepoSetupConfig, type SetupActivity,
+  SETUP_RUNS_FILE, WorktreeSetupRuns, WorktreeSetupStore, type RepoSetupConfig, type RunOutcome, type SetupActivity,
 } from "./worktree_setup.ts";
 
 const dirs: string[] = [];
@@ -130,6 +130,41 @@ describe("runSetupCommands", () => {
     expect(thrown.ok).toBe(false);
     if (!thrown.ok) expect(thrown.failure.gated).toBe(true);
     expect(existsSync(join(cwd, "gated.txt"))).toBe(false);
+  });
+
+  // ADR-0804: a setup command is the repository's code; it never gets a model key or LUCID's tokens.
+  test("a command gets no provider key and no LUCID token; PATH, HOME and the overlay's workspace secrets still reach it", async () => {
+    const cwd = tempDir("env");
+    const parent: Record<string, string> = { WTS_TEST_PROVIDER: "provider-secret-1", WTS_TEST_API_KEY: "shape-secret-2", LUCID_WTS_TEST_TOKEN: "lucid-secret-3", HOME: process.env.HOME ?? cwd };
+    const saved = Object.fromEntries(Object.keys(parent).map((k) => [k, process.env[k]]));
+    Object.assign(process.env, parent);
+    const lines: string[] = [];
+    let r: RunOutcome | null = null;
+    try {
+      r = await runSetupCommands({
+        commands: [bun("console.log(JSON.stringify(process.env))")], cwd, timeoutMs: 30_000, scan: allow,
+        env: { WTS_WS_API_KEY: "ws-secret-4", LUCID_INTERJECT_TARGET: "lane-5", LUCID_VAULT_REDACT_NAMES: "WTS_WS_API_KEY" },
+        providerNames: () => ["WTS_TEST_PROVIDER"],
+        onLine: (text, stream) => { if (stream === "out") lines.push(text); },
+      });
+    } finally {
+      for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+    }
+    expect(r?.ok).toBe(true);
+    const env = JSON.parse(lines.join("")) as Record<string, string>;
+    const text = JSON.stringify(env);
+    for (const secret of ["provider-secret-1", "shape-secret-2", "lucid-secret-3", "lane-5"]) expect(text).not.toContain(secret);
+    expect(env.WTS_WS_API_KEY).toBe("ws-secret-4");
+    expect(env.PATH ?? env.Path).toBeTruthy();
+    expect(env.HOME).toBe(parent.HOME);
+  }, 30_000);
+
+  test("provider names that cannot be read stop the run before any command starts (fail-closed)", async () => {
+    const cwd = tempDir("env-fail");
+    const r = await runSetupCommands({ commands: [writeMarker("ran.txt")], cwd, env: {}, timeoutMs: 30_000, scan: allow, providerNames: () => { throw new Error("settings unreadable"); } });
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.failure.reason).toContain("settings unreadable");
+    expect(existsSync(join(cwd, "ran.txt"))).toBe(false);
   });
 });
 

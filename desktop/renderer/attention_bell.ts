@@ -162,8 +162,8 @@ export function attentionSettingsHtml(desktop: boolean): string {
       <span><b>Show system notifications</b> - LUCID tells you when an agent needs you, even while its window is in the background. Nothing is shown for the agent you are looking at.</span></label>
     <label class="set-toggle"><input type="checkbox" id="attnSound" ${p.sound ? "checked" : ""}${off}/>
       <span><b>Play a sound</b> - the system's notification sound.</span></label>${kinds}
-    <label class="set-toggle"><input type="checkbox" id="attnPhone" ${p.phone ? "checked" : ""}${off}/>
-      <span><b>Phone push</b> - phones paired through LUCID Remote get the same notices, even with the app closed. Turn it on there with Notify me (it needs the full link). Only the kind and the agent's name are sent, encrypted for the phone; never what the agent said.</span></label>
+    <label class="set-toggle"><input type="checkbox" id="attnPhone" ${p.phone && !phoneBlocked ? "checked" : ""}${phoneBlocked ? " disabled" : off}/>
+      <span><b>Phone push</b> - ${phoneBlocked ? `off: ${esc(phoneBlocked)}` : "phones paired through LUCID Remote get the same notices, even with the app closed. Turn it on there with Notify me (it needs the full link). Only the kind and the agent's name are sent, encrypted for the phone; never what the agent said."}</span></label>
     ${phonesHtml()}
     <div class="set-note">${icon("info", 12)} Phone push needs this desktop running and online. On iPhone, add LUCID Remote to the Home Screen first (iOS 16.4 or later).</div>
     <div class="set-note">${icon("bell", 12)} The Needs you bell in the title bar lists every open item, whatever these switches say. A failed or canceled turn only marks the bell.</div>${desktop ? "" : `
@@ -189,6 +189,8 @@ export function attentionSettingChange(t: HTMLElement): boolean {
 interface PhoneRow { guest: string; devices: { device: string; addedAt: number }[] }
 /** The last /api/phone-push answer (null until one lands: the card then lists nothing). */
 let phones: PhoneRow[] | null = null;
+/** ADR-0804: why policy keeps phone push off (the engine's reason), or null. */
+let phoneBlocked: string | null = null;
 
 function phonesOf(data: unknown): PhoneRow[] | null {
   if (!data || typeof data !== "object" || !("phones" in data) || !Array.isArray(data.phones)) return null;
@@ -214,8 +216,10 @@ function phonesHtml(): string {
 /** Fetch the paired phones for the card. Resolves after the cache is refreshed (or left as it was on a failure). */
 export async function loadPairedPhones(): Promise<void> {
   const r: unknown = await fetch("/api/phone-push", { cache: "no-store", headers: authHeaders() }).then((x): Promise<unknown> => x.json()).catch(() => null);
-  const data = r && typeof r === "object" && "data" in r ? phonesOf(r.data) : null;
+  const raw = r && typeof r === "object" && "data" in r ? r.data : null;
+  const data = phonesOf(raw);
   if (data) phones = data;
+  if (raw && typeof raw === "object") phoneBlocked = "blocked" in raw && typeof raw.blocked === "string" && raw.blocked ? raw.blocked : null;
 }
 
 /** The guest a click asks to remove, or null when the click is not on a Remove button of this card. */

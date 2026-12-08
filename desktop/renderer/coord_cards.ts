@@ -6,6 +6,7 @@
 // and the fleet card's "worker of <coordinator>, depth N" badge (coord_badge.ts paints it).
 
 import type { CoordLink, CoordSettingsView } from "./bridge.ts";
+import { esc } from "./format.ts";
 import { icon } from "./icons.ts";
 
 /** The row's own words; the select carries the same text as its accessible name. */
@@ -25,14 +26,17 @@ export function coordDepthOptions(v: CoordSettingsView): string {
 
 /** The worker depth row of the Subagents card (app.ts secSubagents), one `[data-coord-host]` block that
  *  coord_settings.ts swaps in place. `undefined`: still loading (a skeleton, never a guess); `null`: the engine did not
- *  answer (no picker, and what to do). The label stays on one line (invariant 11); the note is a `.set-note` block. */
+ *  answer (no picker, and what to do). When the org turned coordinator agents off (`off`, ADR-0804) the note says so
+ *  instead. The label stays on one line (invariant 11); the note is a `.set-note` block. */
 export function coordDepthRowHtml(v: CoordSettingsView | null | undefined, saving: boolean): string {
   const inner = v === undefined
     ? `<div class="set-skel short"></div>`
     : v === null
       ? `<div class="set-note danger">${icon("shield", 12)} The worker depth could not be loaded. Close Settings and open it again to retry.</div>`
       : `<label class="coord-depth-row"><span class="coord-depth-label">${LABEL}</span><select class="prov-key coord-depth-sel" data-coord-depth aria-label="${LABEL}"${saving ? " disabled" : ""}>${coordDepthOptions(v)}</select></label>
-      <div class="set-note">${icon("info", 12)} ${NOTE}</div>`;
+      ${v.off
+        ? `<div class="set-note danger" data-coord-off>${icon("shield", 12)} ${esc(v.off)} Agents cannot start worker agents while it is off.</div>`
+        : `<div class="set-note">${icon("info", 12)} ${NOTE}</div>`}`;
   return `<div class="coord-depth" data-coord-host>${inner}</div>`;
 }
 

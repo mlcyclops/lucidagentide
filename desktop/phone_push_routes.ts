@@ -3,7 +3,8 @@
 
 // desktop/phone_push_routes.ts - P-PWAPUSH.1 (ADR-0793): the paired phones over HTTP, for Settings -> Notifications.
 //
-//   GET  /api/phone-push                    -> { phones: [{ guest, devices: [{ device, addedAt }] }] }
+//   GET  /api/phone-push                    -> { phones: [{ guest, devices: [{ device, addedAt }] }], blocked }
+//        (`blocked`: why policy keeps phone push off, ADR-0804, or null)
 //   POST /api/phone-push/revoke { guest }   -> { revoked, phones }
 //
 // UI token only, header only, like attention_routes.ts: neither path is in dev.ts AGENT_ROUTES or QUERY_TOKEN_ROUTES,
@@ -12,6 +13,7 @@
 
 import type { PairedPhoneView } from "./phone_push.ts";
 import { tokenValid } from "./origin_guard.ts";
+import { featureVerdict, livePolicyContext } from "./regulated_policy.ts";
 
 export const PHONE_PUSH_ROUTES: readonly string[] = ["/api/phone-push", "/api/phone-push/revoke"];
 const MAX_BODY = 2 * 1024;
@@ -19,6 +21,14 @@ const MAX_BODY = 2 * 1024;
 export interface PhonePushRouteCtx {
   uiToken: string;
   push: { phones(): PairedPhoneView[]; revoke(guest: string): boolean };
+  /** ADR-0804: why phone push is off by policy, or null. Default: the live phonePush verdict (pure, not audited: a
+   *  Settings look is not a send). */
+  blocked?: () => string | null;
+}
+
+function liveBlocked(): string | null {
+  const v = featureVerdict("phonePush", livePolicyContext());
+  return v.allowed ? null : v.reason;
 }
 
 const reply = (status: number, body: unknown): Response =>
@@ -31,7 +41,9 @@ export async function handlePhonePushRoutes(req: Request, p: string, ctx: PhoneP
   if (!tokenValid(req.headers.get("x-lucid-token"), ctx.uiToken)) return fail(403, "forbidden");
   if (p === "/api/phone-push") {
     if (req.method !== "GET") return fail(405, "method not allowed");
-    return reply(200, { ok: true, data: { phones: ctx.push.phones() } });
+    let blocked: string | null;
+    try { blocked = (ctx.blocked ?? liveBlocked)(); } catch { blocked = "Phone push is off: the desktop could not read its security policy."; }
+    return reply(200, { ok: true, data: { phones: ctx.push.phones(), blocked } });
   }
   if (req.method !== "POST") return fail(405, "method not allowed");
   const text = await req.text().catch(() => "");

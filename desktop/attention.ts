@@ -179,7 +179,8 @@ export const ATTENTION_KIND_LABEL: Readonly<Record<AttentionKind, string>> = {
 
 /** The OS notification's title and body for an event. */
 export function attentionText(ev: AttentionEvent): { title: string; body: string } {
-  const who = `Agent "${ev.lane_name}"`;
+  // "An agent": the engine hid the name (ADR-0804 notificationAgentName), so the title names no one.
+  const who = ev.lane_name === "An agent" ? "An agent" : `Agent "${ev.lane_name}"`;
   switch (ev.kind) {
     case "needs-approval": return { title: `${who} needs your approval`, body: "Open it to allow or deny the request." };
     case "needs-input": return { title: `${who} is waiting on you`, body: "Open it to send the next prompt." };

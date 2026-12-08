@@ -12,7 +12,8 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AosLaneInput, AosTurnOutcome } from "./aos.ts";
-import { COORD_WORKERS_MAX, Coordination, coordChildEnv, coordKey, fleetGoalEdge, handleCoordCall, type CoordDeps, type CoordEnvelope } from "./coord.ts";
+import { COORD_WORKERS_MAX, Coordination, coordChildEnv, coordKey, coordinatorOffReason, fleetGoalEdge, handleCoordCall, type CoordDeps, type CoordEnvelope } from "./coord.ts";
+import type { FeatureVerdict, PolicyContext } from "./regulated_policy.ts";
 import { coordMaxDepth, coordSettingsView, parseCoordDepthInput } from "./coord_view.ts";
 import { FleetGoal } from "./fleet_goal.ts";
 import type { LaneEvent } from "./fleet_lanes.ts";
@@ -57,6 +58,7 @@ class Fleet {
         diffstat: async () => ({ ok: true, stat: { exists: true, commitsAhead: 1, files: 2, insertions: 10, deletions: 3, untracked: 1 } }),
       },
       maxDepth: () => 4,
+      policy: () => ({ allowed: true, by: null, reason: "" }), // hermetic: this machine's managed policy never decides a test
       path: null,
       ...over,
     };
@@ -144,7 +146,7 @@ test("the cap is the coordMaxDepth setting, clamped to 1-8 with 4 as the default
   expect([coordMaxDepth(undefined), coordMaxDepth(0), coordMaxDepth(9), coordMaxDepth(2.5), coordMaxDepth("3"), coordMaxDepth(2), coordMaxDepth(8)]).toEqual([4, 4, 4, 4, 4, 2, 8]);
   // The Settings card: a pick outside 1-8 is refused, never clamped into a different cap than the user chose.
   expect([1, 4, 8, 0, 9, 2.5, "3", null].map(parseCoordDepthInput)).toEqual([1, 4, 8, null, null, null, null, null]);
-  expect(coordSettingsView(6)).toEqual({ maxDepth: 6, min: 1, max: 8, default: 4 });
+  expect(coordSettingsView(6)).toEqual({ maxDepth: 6, min: 1, max: 8, default: 4, off: null });
   expect(coordSettingsView("junk").maxDepth).toBe(4);
   const { coord } = setup({ maxDepth: () => 2 });
   const w1 = await spawnAs(coord, "master");
@@ -420,6 +422,52 @@ test("coord_spawn and coord_branches refuse a repository whose config could run 
   expect(r.branches.map((b) => [b.worker, b.diffstat])).toEqual([[w, null]]);
   expect(r.branches[0]!.note).toContain(`"filter.x.clean"`);
 }, 60_000);
+
+// ── managed switch (ADR-0804) ──────────────────────────────────────────────────────────────────────────
+
+const OFF: FeatureVerdict = { allowed: false, by: "managed", reason: "Coordinator agents is turned off by Acme (FeatureCoordinator)." };
+const ON: FeatureVerdict = { allowed: true, by: null, reason: "" };
+
+test("coordinator agents turned off: a spawn creates no worktree, lane or prompt, and the agent reads the reason", async () => {
+  const asked: string[] = [];
+  const { fleet, coord } = setup({ policy: (f, tool) => { asked.push(`${f}:${tool}`); return OFF; } });
+  const r = await handleCoordCall(coord, { from: "master", key: coordKey("master"), op: "spawn", args: { task: "do a part" } }, null);
+  expect(r.envelope.ok).toBe(false);
+  if (r.envelope.ok) return;
+  expect(r.envelope.error.message).toContain(OFF.reason);
+  expect(asked).toEqual(["coordinator:coord_spawn"]);
+  expect(fleet.worktrees).toEqual([]);
+  expect(fleet.lanes.size).toBe(0);
+  expect(fleet.prompts).toEqual([]);
+  expect(coord.workersOf("master")).toEqual([]);
+});
+
+test("coordinator agents turned off: send, wait and branches are refused, stop still winds the workers down", async () => {
+  let verdict = ON;
+  const { fleet, coord } = setup({ policy: () => verdict });
+  const w = await spawnAs(coord, "master");
+  const sub = await spawnAs(coord, w);
+  fleet.finish(w, "first part done");
+  const prompts = fleet.prompts.length;
+  verdict = OFF;
+  for (const [op, args] of [["send", { worker: w, text: "more" }], ["wait", { timeout_ms: 0 }], ["branches", {}], ["spawn", { task: "x" }]] as const) {
+    const refused = await coord.call("master", op, args);
+    expect(refused.ok ? "ok" : refused.error.message).toContain(OFF.reason);
+  }
+  expect(fleet.prompts.length).toBe(prompts); // nothing reached a worker
+  const stopped = result(await coord.call("master", "stop", { worker: w })) as { stopped: string[] };
+  expect(stopped.stopped.sort()).toEqual([w, sub].sort());
+  expect(fleet.lanes.get(w)!.status).toBe("stopped");
+  expect(fleet.lanes.get(sub)!.status).toBe("stopped");
+});
+
+test("the Settings card hears why coordinator agents are off, and nothing when they may run", () => {
+  const ctx: PolicyContext = { managed: null, lockdown: true, enclaveHosts: new Set<string>(), fips: true };
+  expect(coordinatorOffReason(ctx)).toBeNull(); // lockdown and FIPS leave coordinator agents on: they reach no new service
+  const off = coordinatorOffReason({ ...ctx, managed: { orgName: "Acme", features: { coordinator: false } } });
+  expect(off).toContain("Acme");
+  expect(coordSettingsView(4, off).off).toBe(off);
+});
 
 // ── persistence ────────────────────────────────────────────────────────────────────────────────────────
 

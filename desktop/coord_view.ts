@@ -13,10 +13,11 @@ export function coordMaxDepth(raw: unknown): number {
   return typeof raw === "number" && Number.isInteger(raw) && raw >= 1 && raw <= COORD_DEPTH_MAX ? raw : COORD_DEPTH_DEFAULT;
 }
 
-/** What GET /api/coord/settings answers (the Settings card). */
-export interface CoordSettingsView { maxDepth: number; min: number; max: number; default: number }
-export function coordSettingsView(stored: unknown): CoordSettingsView {
-  return { maxDepth: coordMaxDepth(stored), min: 1, max: COORD_DEPTH_MAX, default: COORD_DEPTH_DEFAULT };
+/** What GET /api/coord/settings answers (the Settings card). `off`: why the org turned coordinator agents off
+ *  (coord.coordinatorOffReason, ADR-0804), else null. */
+export interface CoordSettingsView { maxDepth: number; min: number; max: number; default: number; off: string | null }
+export function coordSettingsView(stored: unknown, off: string | null = null): CoordSettingsView {
+  return { maxDepth: coordMaxDepth(stored), min: 1, max: COORD_DEPTH_MAX, default: COORD_DEPTH_DEFAULT, off };
 }
 /** A depth the user picked, or null when it is not a whole number from 1 to COORD_DEPTH_MAX (refused, never clamped). */
 export function parseCoordDepthInput(v: unknown): number | null {

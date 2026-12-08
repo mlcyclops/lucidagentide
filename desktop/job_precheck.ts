@@ -9,8 +9,12 @@
 // child gets (dev.ts supplies it), and it passes the same exec policy an unattended lane command passes
 // (exec_policy.ts: classifyCommand + execVerdict with `unattended`, so a risky command the operator never
 // allowed is refused, not run; a managed denylisted program is refused even for an auto-approve job).
-// Fail-closed: a command that cannot be spawned is a skip with the spawn error, never a pass.
+// Fail-closed: a command that cannot be spawned is a skip with the spawn error, never a pass. The command never
+// gets LUCID's tokens or a provider key (child_env.scrubChildEnv, ADR-0804); provider names that cannot be read
+// are a skip too.
 
+import { liveProviderNames, scrubChildEnv } from "./child_env.ts";
+import { mayHoldWorkspaceEnv } from "./env_name_policy.ts";
 import { classifyCommand, execVerdict, type ExecStore } from "./exec_policy.ts";
 
 export const PRECHECK_TIMEOUT_DEFAULT_S = 60;
@@ -28,7 +32,16 @@ export interface PrecheckIo {
   store: () => ExecStore;
   /** The env overlay the lane's child gets for this folder. */
   env: (cwd: string) => Record<string, string>;
+  /** The provider env names kept out of the precheck's environment (default: child_env.liveProviderNames). */
+  providerNames?: () => Iterable<string>;
   platform?: NodeJS.Platform;
+}
+
+/** The env a precheck runs with: the engine's env (process.env) plus the lane's overlay, minus LUCID's tokens and
+ *  every provider key (child_env.scrubChildEnv). The overlay's workspace secrets survive (the names a workspace
+ *  secret may take); its PATH overlay is never scrubbed. The precheck needs no LUCID_* name, so none is kept. */
+export function precheckEnv(overlay: Readonly<Record<string, string>>, providerNames: Iterable<string>): Record<string, string> {
+  return scrubChildEnv({ ...process.env, ...overlay }, providerNames, Object.keys(overlay).filter(mayHoldWorkspaceEnv));
 }
 
 /** PURE: the shell argv a precheck runs through on this platform. On Windows the command line is passed
@@ -58,13 +71,17 @@ export function precheckRefusal(command: string, store: ExecStore, autoApprove: 
 export async function runPrecheck(job: { precheck: string; precheckTimeoutSec: number; autoApprove: boolean; target: { cwd: string } }, io: PrecheckIo): Promise<PrecheckResult> {
   const refused = precheckRefusal(job.precheck, io.store(), job.autoApprove);
   if (refused) return { pass: false, reason: refused, tail: "" };
+  let env: Record<string, string>;
+  try { env = precheckEnv(io.env(job.target.cwd), (io.providerNames ?? liveProviderNames)()); } catch (e) {
+    return { pass: false, reason: `the precheck's environment could not be built: ${e instanceof Error ? e.message : String(e)}`, tail: "" };
+  }
   let child: Bun.Subprocess<"ignore", "pipe", "pipe">;
   const platform = io.platform ?? process.platform;
   try {
     child = Bun.spawn(precheckArgv(job.precheck, platform), {
       windowsVerbatimArguments: platform === "win32",
       cwd: job.target.cwd,
-      env: { ...process.env, ...io.env(job.target.cwd) },
+      env,
       stdin: "ignore", stdout: "pipe", stderr: "pipe", windowsHide: true,
     });
   } catch (e) {

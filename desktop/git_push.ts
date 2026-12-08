@@ -59,7 +59,7 @@ import { featureAllowed, featureVerdict, livePolicyContext, type FeatureTarget, 
  *  emitSecurityEvent). Tests inject both. `audit` is true for the user's press (default featureAllowed, which records
  *  its refusal) and false for a read-only view (default featureVerdict: a panel refresh records nothing). */
 export interface GitPushDeps extends GitAiDeps {
-  policy?: (feature: RegulatedFeature, tool: string, target: FeatureTarget | undefined, audit: boolean) => FeatureVerdict;
+  pushPolicy?: (feature: RegulatedFeature, tool: string, target: FeatureTarget | undefined, audit: boolean) => FeatureVerdict;
   audit?: (e: SecurityEventInput) => void;
 }
 
@@ -355,19 +355,20 @@ export interface PrCreated { url: string; pr: PrInfo | null }
 const GH_TEXT: Record<Exclude<GhState, "ready">, string> = {
   missing: "The GitHub CLI (gh) is not installed, so LUCID cannot open a pull request. Install it from cli.github.com.",
   "signed-out": "The GitHub CLI is not signed in. Run gh auth login in a terminal, then try again.",
+  blocked: "GitHub is turned off by policy here, so LUCID does not open a pull request.",
 };
 
 /** Push and Create PR for every agent. Stateless: each call reads the repository again. */
 export class GitPush {
   readonly #d: GitPushDeps;
-  readonly #policy: NonNullable<GitPushDeps["policy"]>;
+  readonly #policy: NonNullable<GitPushDeps["pushPolicy"]>;
   readonly #audit: NonNullable<GitPushDeps["audit"]>;
   /** Per folder, for this engine run: the remote address of the last push or pull request from the panel, else the
    *  first one it showed. A different address now is called out in the Push section's text. */
   readonly #known = new Map<string, { key: string; url: string }>();
   constructor(deps: GitPushDeps) {
     this.#d = deps;
-    this.#policy = deps.policy ?? ((f, tool, target, audit) => (audit ? featureAllowed(f, tool, target) : featureVerdict(f, livePolicyContext(), target)));
+    this.#policy = deps.pushPolicy ?? ((f, tool, target, audit) => (audit ? featureAllowed(f, tool, target) : featureVerdict(f, livePolicyContext(), target)));
     this.#audit = deps.audit ?? ((e) => { emitSecurityEvent(e); });
   }
 

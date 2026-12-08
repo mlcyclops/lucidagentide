@@ -38,6 +38,7 @@ import {
   type IssueDetail, type IssueItem, type IssueKind, type IssueListReply, type IssueScan, type IssueSourceStatus, type IssueStartPlan, type IssueStateFilter,
 } from "./issue_tracker.ts";
 import { tokenValid } from "./origin_guard.ts";
+import { featureAllowed, type FeatureVerdict, type RegulatedFeature } from "./regulated_policy.ts";
 import { vaultDelete, vaultGet, vaultPut } from "./vault_store.ts";
 
 export const ISSUE_ROUTES: readonly string[] = ["/api/issues", "/api/issues/prepare", "/api/issues/link", "/api/issues/linear/key", "/api/issues/linear/forget"];
@@ -67,7 +68,17 @@ export interface IssueRouteDeps {
   fetchImpl?: typeof fetch;
   vault?: { get(): string | undefined; put(key: string): void; del(): boolean };
   emit?: (e: SecurityEventInput) => void;
+  /** The regulated feature gate (default featureAllowed, which logs each refusal): "github" before any gh call,
+   *  "linear" before any Linear request. */
+  policy?: (feature: RegulatedFeature, tool: string, target?: { host: string | null }) => FeatureVerdict;
 }
+
+/** The gate's refusal as the panel's text for that source, or null when the source may be reached. */
+function gateRefusal(d: IssueRouteDeps, feature: "github" | "linear", tool: string, host: string): string | null {
+  const v = (d.policy ?? featureAllowed)(feature, tool, { host });
+  return v.allowed ? null : `${feature === "github" ? "GitHub" : "Linear"} is turned off here: ${v.reason}`;
+}
+const LINEAR_HOST = "api.linear.app";
 
 // ── edges ──────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -147,6 +158,10 @@ async function githubRepo(d: IssueRouteDeps): Promise<GhRepo> {
     return { ok: false, status: "no-repo", message: "This workspace has no GitHub origin remote, so there are no GitHub issues to list. Open a folder cloned from GitHub to see its issues and pull requests." };
   }
   const label = `${remote.owner}/${remote.repo}`;
+  // Every gh call below follows this answer, so a refusal starts no gh process. gh's API host for github.com is
+  // api.github.com; an enterprise remote is reached at its own host.
+  const blocked = gateRefusal(d, "github", "issues.gh", remote.host === "github.com" ? "api.github.com" : remote.host);
+  if (blocked) return { ok: false, status: "blocked", message: blocked };
   const auth = await (d.gh ?? runGh)(["auth", "status", "--hostname", remote.host]);
   if (auth.missing) return { ok: false, status: "no-gh", message: GH_INSTALL };
   if (auth.code !== 0) return { ok: false, status: "no-auth", message: `The GitHub CLI is not signed in to ${remote.host}. Run gh auth login in a terminal, then press Refresh.` };
@@ -202,6 +217,8 @@ async function linear(d: IssueRouteDeps, key: string, body: { query: string; var
 }
 
 async function listLinear(d: IssueRouteDeps, state: IssueStateFilter, mine: boolean, team: string): Promise<IssueListReply> {
+  const blocked = gateRefusal(d, "linear", "issues.linear", LINEAR_HOST);
+  if (blocked) return { source: "linear", status: "blocked", message: blocked, items: [] };
   const key = (d.vault ?? realVault).get();
   if (!key) return { source: "linear", status: "no-key", message: NO_KEY, items: [] };
   const [who, list] = await Promise.all([
@@ -260,6 +277,8 @@ export async function handleIssueRoutes(req: Request, p: string, d: IssueRouteDe
     let got: { ok: true; issue: IssueDetail } | { ok: false; error: string };
     if (b.source === "github" && (b.kind === "issue" || b.kind === "pr") && /^\d{1,9}$/.test(id)) got = await githubDetail(d, b.kind, id);
     else if (b.source === "linear" && /^[A-Za-z0-9-]{1,80}$/.test(id)) {
+      const blocked = gateRefusal(d, "linear", "issues.linear", LINEAR_HOST);
+      if (blocked) return fail(403, blocked);
       const key = (d.vault ?? realVault).get();
       if (!key) return fail(409, NO_KEY);
       const r = await linear(d, key, linearIssueQuery(id), "issue");
@@ -283,6 +302,8 @@ export async function handleIssueRoutes(req: Request, p: string, d: IssueRouteDe
   if (p === "/api/issues/linear/key") {
     const key = typeof b.key === "string" ? b.key.trim() : "";
     if (!/^[A-Za-z0-9_-]{20,200}$/.test(key)) return fail(400, "That does not look like a Linear API key. Copy the whole personal API key from Linear and paste it again.");
+    const blocked = gateRefusal(d, "linear", "issues.linear", LINEAR_HOST);
+    if (blocked) return fail(403, blocked);
     const r = await linear(d, key, { query: LINEAR_VIEWER_QUERY }, "viewer");
     const viewer = r.ok ? parseLinearViewer(r.json) : r;
     if (!viewer.ok) return fail(400, viewer.error);

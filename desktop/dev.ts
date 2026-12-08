@@ -160,7 +160,7 @@ import { createLaneWorktree, removeLaneWorktree, worktreeDiffstat, worktreeHead 
 import { readLaneReview, sendReviewNotes } from "./lane_review.ts"; // P-DIFFNOTE.1 (ADR-0782): Review changes on a lane
 import { SETUP_RUNS_FILE, WorktreeSetupRuns, WorktreeSetupStore } from "./worktree_setup.ts"; // P-WTSETUP.1 (ADR-0787): setup commands in a lane's new worktree; P-PERSIST.1 (ADR-0796) saves the runs
 import { handleWorktreeRoutes } from "./worktree_routes.ts"; // P-WTSETUP.1 (ADR-0787): /api/worktrees*, Settings > Repository
-import { COORD_ROUTE, Coordination, fleetGoalEdge, fleetLaneEdges, handleCoordCall } from "./coord.ts"; // P-COORD.1 (ADR-0785): coordinator lanes
+import { COORD_ROUTE, Coordination, coordinatorOffReason, fleetGoalEdge, fleetLaneEdges, handleCoordCall } from "./coord.ts"; // P-COORD.1 (ADR-0785): coordinator lanes
 import { COORD_DEPTH_DEFAULT, COORD_DEPTH_MAX, coordMaxDepth, coordSettingsView, parseCoordDepthInput } from "./coord_view.ts"; // P-COORD.1: the depth cap
 import { setCoordMaxDepth } from "./settings_store.ts"; // P-COORD.1: the depth cap's Settings card
 import { cloneRepo, CLONE_ROOT, hostTokenForUrl, removeRecentWorkspace, setWorkspace, workspaceInfo, wsName } from "./workspace.ts";
@@ -7198,7 +7198,7 @@ return Bun.serve({
           if (depth === null) return json({ ok: false, error: `Pick a depth from 1 to ${COORD_DEPTH_MAX}.` });
           setCoordMaxDepth(depth, COORD_DEPTH_DEFAULT);
         }
-        return json({ ok: true, data: coordSettingsView(loadSettings().coordMaxDepth) });
+        return json({ ok: true, data: coordSettingsView(loadSettings().coordMaxDepth, coordinatorOffReason()) });
       }
       // P-ATTACH.1 (ADR-0598): stage one file a prompt bar received (copy, extract, scan fail-closed), drop one,
       // and read the policy. UI token only (never AGENT_ROUTES): the agent must not be able to stage text into

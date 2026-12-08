@@ -38,6 +38,11 @@ import { existsSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { fenceUntrusted } from "../harness/prompt/untrusted.ts";
 import { hostGit } from "./host_git.ts";
+import { featureAllowed, type FeatureVerdict, type RegulatedFeature } from "./regulated_policy.ts";
+
+/** The regulated gate (featureAllowed, which logs each refusal); tests inject a verdict. */
+export type PolicyGate = (feature: RegulatedFeature, tool: string, target?: { host: string | null }) => FeatureVerdict;
+const GITHUB_API = { host: "api.github.com" } as const;
 
 // ── caps ──────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -348,12 +353,15 @@ export interface GitAiDeps {
   hookExists(path: string): boolean;
   /** One first-party GitHub egress (the P-REPORT.10 precedent), host only. */
   egress?(reason: string): void;
+  /** The regulated feature gate, asked for "github" before any gh process starts. Defaults to featureAllowed. */
+  policy?: PolicyGate;
 }
 
 export type Reply<T> = { ok: true; data: T } | { ok: false; error: string };
 const refuse = <T>(error: string): Reply<T> => ({ ok: false, error });
 
-export type GhState = "missing" | "signed-out" | "ready";
+/** "blocked": the regulated gate refused GitHub; no gh process started and the note carries the reason. */
+export type GhState = "missing" | "signed-out" | "ready" | "blocked";
 export interface FailureView { hook: HookName; output: string; omittedLines: number; message: string; at: number }
 /** `hooks`: the repository's own hooks a commit would run (COMMIT_HOOKS present and runnable), shown before Commit. */
 export interface StatusView { branch: string; files: string[]; filesMore: number; hooks: string[]; failure: FailureView | null }
@@ -496,11 +504,18 @@ export class GitAi {
     return sent;
   }
 
+  /** Every gh call follows a "ready" state from here, so the gate asked first means a refusal starts no gh process. */
+  async #ghState(cwd: string, tool: string): Promise<{ gh: GhState; reason: string }> {
+    const verdict = (this.#d.policy ?? featureAllowed)("github", tool, GITHUB_API);
+    if (!verdict.allowed) return { gh: "blocked", reason: verdict.reason };
+    return { gh: await probeGh(this.#d.gh, cwd), reason: "" };
+  }
   /** The GitHub section: the CLI's state, then the open pull request for the agent's branch. */
   async prState(laneId: string): Promise<Reply<PrView>> {
     const repo = await this.#repo(laneId);
     if (!repo.ok) return repo;
-    const gh = await probeGh(this.#d.gh, repo.data);
+    const { gh, reason } = await this.#ghState(repo.data, "git_ai.pr_state");
+    if (gh === "blocked") return { ok: true, data: { gh, pr: null, note: `GitHub is turned off here: ${reason}` } };
     if (gh === "missing") return { ok: true, data: { gh, pr: null, note: "The GitHub CLI (gh) is not installed, so checks and review comments cannot be read. Install it from cli.github.com." } };
     if (gh === "signed-out") return { ok: true, data: { gh, pr: null, note: "The GitHub CLI is not signed in. Run gh auth login in a terminal, then reopen this panel." } };
     const pr = await viewPr(this.#d, repo.data);
@@ -511,7 +526,8 @@ export class GitAi {
   async #readyPr(laneId: string): Promise<Reply<{ cwd: string; pr: PrInfo }>> {
     const repo = await this.#repo(laneId);
     if (!repo.ok) return repo;
-    const gh = await probeGh(this.#d.gh, repo.data);
+    const { gh, reason } = await this.#ghState(repo.data, "git_ai.read_pr");
+    if (gh === "blocked") return refuse(`GitHub is turned off here: ${reason}`);
     if (gh !== "ready") return refuse(gh === "missing" ? "The GitHub CLI (gh) is not installed." : "The GitHub CLI is not signed in.");
     const pr = await viewPr(this.#d, repo.data);
     return pr ? { ok: true, data: { cwd: repo.data, pr } } : refuse("This agent's branch has no pull request on GitHub.");
