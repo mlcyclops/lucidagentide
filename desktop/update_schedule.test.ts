@@ -10,7 +10,7 @@
 // The clock is injected; nothing here waits on real time.
 
 import { describe, expect, test } from "bun:test";
-import { CHECK_INTERVAL_MS, createUpdateSchedule, SNOOZE_MS } from "./update_schedule.ts";
+import { createUpdateSchedule } from "./update_schedule.ts";
 
 const H = 3600_000;
 const clock = (start = 1_000_000) => {
@@ -19,9 +19,20 @@ const clock = (start = 1_000_000) => {
 };
 
 describe("checks", () => {
-  test("the interval is 4 hours and the snooze 24 hours", () => {
-    expect(CHECK_INTERVAL_MS).toBe(4 * H);
-    expect(SNOOZE_MS).toBe(24 * H);
+  test("the timer checks again 4 hours after the last check, and Later snoozes for 24 hours", () => {
+    const c = clock();
+    const s = createUpdateSchedule(c.now);
+    s.noteChecked();
+    c.advance(4 * H - 1);
+    expect(s.shouldCheck("timer")).toBe(false);
+    c.advance(1);
+    expect(s.shouldCheck("timer")).toBe(true);
+    s.promptOpened();
+    s.promptClosed("later");
+    c.advance(24 * H - 1);
+    expect(s.canPrompt()).toBe(false);
+    c.advance(1);
+    expect(s.canPrompt()).toBe(true);
   });
 
   test("launch, resume and manual always check", () => {
