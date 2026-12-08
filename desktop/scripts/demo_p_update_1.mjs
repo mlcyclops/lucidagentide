@@ -166,6 +166,6 @@ if (process.argv[1]?.endsWith("demo_p_update_1.mjs")) {
     if (!page) throw new Error(`No existing QA page at ${url}`);
     const r = await verifyUpdateCard(page, { pause: Number(process.env.LUCID_DEMO_HOLD_MS ?? 0) });
     console.log(JSON.stringify(r, null, 2));
-    console.log(`P-UPDATE.1 passed: ${r.length} card states (dark and light, wide and narrow, Download, Verify, Ready); every button is a named real button on top at its center, labels on one line, no touching boxes, a click on Later closes the card.`);
+    console.log(`P-UPDATE.1 passed: ${r.length} card states (dark, light and contrast; wide, 940x600 and narrow; Download, Verify, Ready); every button is a named real button on top at its center, labels on one line, no touching boxes, a click on Later closes the card.`);
   } finally { await browser.disconnect(); }
 }

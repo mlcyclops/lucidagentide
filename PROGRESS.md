@@ -6934,3 +6934,6 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped (2026-12-06):** the updater checks on launch, every 4 h, on resume and from Check for Updates (Help menu, About); Later snoozes 24 h or until next launch; a newer release replaces a pending older one; the native prompt is an in-app card (Download, Verify, Ready) with a bar that never moves back and an ETA gated on 5 s and 3 samples (ADR-0741 items 1 to 3).
 - **stubbed:** none; ADR-0741 item 4 (silent NSIS plus filesystem splash) left out, Windows-only and unprovable here.
 - **next:** a live Windows update between two local builds with sampled frames, then P-UPDATE.2.
+- **shipped (2026-12-07, PR #769 review):** update card patches in place, waits behind one shared overlay list (sheets incl.), never takes focus while typing; manual check answers during a download or open card; failed checks retry; no-window card re-offered unsnoozed; download errors notice; feed URL https only; Help menu item macOS only.
+- **stubbed:** none; ADR-0741 item 4 still out (Windows only).
+- **next:** a live Windows update between two local builds with sampled frames, then P-UPDATE.2.
