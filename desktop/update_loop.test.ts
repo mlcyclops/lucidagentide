@@ -166,3 +166,101 @@ test("chooseOverIpc settles when the renderer crashes and re-sends the card when
   expect(await q).toBe(1);
   expect(await chooseOverIpc(ipc, null, () => {})).toBeNull();
 });
+
+// PR #769 review: manual checks during a download or an open card, check retries, dismissed cards, failed downloads.
+function loopWith(opts: { check?: () => Promise<{ isUpdateAvailable: boolean; updateInfo: { version: string } } | null> } = {}) {
+  const u = Object.assign(new EventEmitter(), {
+    autoDownload: true, autoInstallOnAppQuit: false,
+    checkForUpdates: opts.check ?? (async () => null),
+  });
+  const shown: (UpdateCardState | null)[] = [];
+  const notices: string[] = [];
+  let answer: (i: number | null) => void = () => {};
+  let tick: () => void = () => {};
+  let ready: () => void = () => {};
+  let t = 1_000_000;
+  const loop = runUpdateLoop(u as never, {
+    now: () => t, version: "2.8.0", every: (_ms, fn) => { tick = fn; }, onResume: () => {}, show: (s) => shown.push(s),
+    choose: () => new Promise((r) => { answer = r; }), notice: (s) => notices.push(s), waits: () => {}, install: () => {}, cpus: () => [],
+    onWindowReady: (fn: () => void) => { ready = fn; },
+  } as never);
+  const flush = () => new Promise((r) => setTimeout(r, 0));
+  return { u, shown, notices, loop, flush, answer: (i: number | null) => answer(i), tick: () => tick(), ready: () => ready(), advance: (ms: number) => { t += ms; } };
+}
+
+test("S3: a manual check during a background download shows the progress card", async () => {
+  const f = loopWith();
+  await f.flush();
+  f.u.emit("update-available", { version: "2.9.0" });
+  f.u.emit("download-progress", { transferred: 5, total: 10 });
+  expect(f.shown).toEqual([]);
+  await f.loop.check("manual");
+  f.u.emit("download-progress", { transferred: 6, total: 10 });
+  expect(f.shown.at(-1)?.phase).toBe("download");
+});
+
+test("S3: a manual check while a background Ready card is open re-sends it as manual, then the flag is spent", async () => {
+  const f = loopWith();
+  await f.flush();
+  f.u.emit("update-downloaded", { version: "2.9.0" });
+  await f.flush();
+  expect(f.shown.at(-1)?.manual).toBe(false);
+  await f.loop.check("manual");
+  expect(f.shown.at(-1)).toMatchObject({ phase: "ready", manual: true });
+  f.answer(2); // Later: snoozed
+  await f.flush();
+  const before = f.shown.length;
+  f.u.emit("update-available", { version: "3.0.0" });
+  f.u.emit("update-downloaded", { version: "3.0.0" });
+  await f.flush();
+  expect(f.shown.slice(before).some((s) => s?.phase === "ready")).toBe(false);
+});
+
+test("S5: a failed check is retried at the next tick instead of waiting 4 hours", async () => {
+  let calls = 0;
+  const f = loopWith({ check: async () => { calls++; throw new Error("offline"); } });
+  await f.flush();
+  expect(calls).toBe(1);
+  f.advance(TICK_MS);
+  f.tick();
+  await f.flush();
+  expect(calls).toBe(2);
+});
+
+test("S6: a card closed without a choice is not snoozed and is offered again when the window is back", async () => {
+  const f = loopWith();
+  await f.flush();
+  f.u.emit("update-downloaded", { version: "2.9.0" });
+  await f.flush();
+  f.answer(null);
+  await f.flush();
+  const before = f.shown.length;
+  f.ready();
+  await f.flush();
+  expect(f.shown.slice(before).some((s) => s?.phase === "ready" && s.version === "2.9.0")).toBe(true);
+});
+
+test("S7: a failed visible download says so; a failed check during a download does not end it", async () => {
+  const f = loopWith({ check: async () => ({ isUpdateAvailable: true, updateInfo: { version: "2.9.0" } }) });
+  await f.flush();
+  await f.loop.check("manual");
+  f.u.emit("update-available", { version: "2.9.0" });
+  f.u.emit("download-progress", { transferred: 5, total: 10 });
+  f.u.emit("error", new Error("socket hang up"));
+  expect(f.shown.at(-1)).toBeNull();
+  expect(f.notices.some((n) => /download/i.test(n))).toBe(true);
+
+  let fail = false;
+  const g = loopWith({ check: async () => { if (fail) { g.u.emit("error", new Error("offline")); throw new Error("offline"); } return { isUpdateAvailable: true, updateInfo: { version: "2.9.0" } }; } });
+  await g.flush();
+  await g.loop.check("manual");
+  g.u.emit("update-available", { version: "2.9.0" });
+  g.u.emit("download-progress", { transferred: 2, total: 10 });
+  fail = true;
+  await g.loop.check("manual");
+  g.u.emit("download-progress", { transferred: 7, total: 10 });
+  expect(g.shown.at(-1)).toMatchObject({ phase: "download", fraction: expect.any(Number) });
+  g.u.emit("update-downloaded", { version: "2.9.0" });
+  await g.flush();
+  expect(g.shown.at(-1)?.phase).toBe("ready");
+});
