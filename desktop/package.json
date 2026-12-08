@@ -25,6 +25,8 @@
     "compile-engine": "bun build --compile dev.ts --outfile ../bin/lucid-engine --external '*.node' --external 'omp-legacy-pi-modules'",
     "build-holder": "bun run build/build-holder.ts",
     "build-pty": "bun run build/build-pty.ts",
+    "vendor-holder": "cd ../native/lucid-holder && cargo vendor --locked vendor",
+    "vendor-pty": "cd ../native/lucid-pty && cargo vendor --locked vendor",
     "compile-sep": "bun run build/compile-sep.ts",
     "stage-mac": "bun run build/stage-mac-arch.ts",
     "compile-appcontainer": "bun build --compile ../tools/appcontainer/lucid_appcontainer.ts --target=bun-windows-x64 --outfile ../bin/lucid-appcontainer.exe",

@@ -5,7 +5,10 @@
 // kill against a scripted sidecar; then, when the real lucid-pty is built, a real pseudo terminal end to end.
 
 import { describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { SecurityEventInput } from "./audit_export.ts";
 import { encodeFrame, FRAME, FrameReader, MAX_FRAME, MAX_TERMINALS, ptyBinary, RING_BYTES, TerminalHost, UNAVAILABLE, type PtyProcess, type TerminalEvent } from "./terminal_host.ts";
 
 interface Fake {
@@ -156,6 +159,37 @@ describe("a terminal against a scripted sidecar", () => {
     expect(host.open(spec).ok).toBe(false);
     host.killAll();
     expect(host.list()).toHaveLength(0);
+  });
+
+  test("each open and each exit is one audit event, with no path, argument or environment value", async () => {
+    const s = fakeSpawner();
+    const events: SecurityEventInput[] = [];
+    const host = new TerminalHost({ binary: () => "/x/lucid-pty", spawn: s.spawn, audit: (e) => { events.push(e); } });
+    const r = host.open({ ...spec, args: ["--secret-arg"], env: { PATH: "/usr/bin", TOKENISH: "value-xyz" }, origin: "handoff", outsideGate: true, folderKind: "agent" });
+    if (!r.ok) throw new Error(r.error);
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({ category: "exec", type: "exec_decision", decision: "allow", tool: "terminal", sessionId: r.terminal.id });
+    s.made[0]!.send(FRAME.EXIT, u32(2));
+    s.made[0]!.finish(0);
+    await until(() => host.info(r.terminal.id)!.status === "exited");
+    expect(events).toHaveLength(2);
+    expect(events[1]).toMatchObject({ category: "exec", type: "exec_decision", decision: "allow", tool: "terminal", sessionId: r.terminal.id });
+    for (const e of events) for (const leak of [spec.cwd, "/bin/sh", "--secret-arg", "value-xyz"]) expect(e.reason).not.toContain(leak);
+  });
+});
+
+describe("LUCID_PTY_BIN", () => {
+  test("honored only in a source run with no managed config; a packaged or managed engine runs the shipped helper", () => {
+    const dir = mkdtempSync(join(tmpdir(), "lucid-pty-bin-"));
+    try {
+      const mine = join(dir, "my-pty");
+      writeFileSync(mine, "");
+      expect(ptyBinary({ LUCID_PTY_BIN: mine }, false)).toBe(mine);
+      expect(ptyBinary({ LUCID_PTY_BIN: mine }, true)).not.toBe(mine);
+      expect(ptyBinary({ LUCID_PTY_BIN: mine, LUCID_RESOURCES: dir }, false)).not.toBe(mine);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 

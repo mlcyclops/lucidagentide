@@ -8,6 +8,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { ManagedConfig } from "./managed_config.ts";
 import { defaultShell, folderAllowed, resolveCommand, terminalEnv, terminalFolders, terminalPolicy } from "./terminal_policy.ts";
 
 const dirs: string[] = [];
@@ -15,10 +16,20 @@ afterAll(() => { for (const d of dirs.splice(0)) rmSync(d, { recursive: true, fo
 const temp = (tag: string) => { const d = mkdtempSync(join(tmpdir(), `lucid-term-${tag}-`)); dirs.push(d); return d; };
 
 describe("managed switch", () => {
-  test("on without a managed config and under one that does not mention the terminal", () => {
+  test("on without a managed config and under a non-regulated one that does not mention the terminal", () => {
     expect(terminalPolicy(null).allowed).toBe(true);
-    expect(terminalPolicy({ orgName: "Acme", externalAgents: { allow: false }, security: { exec: { requireIsolation: true } } }).allowed).toBe(true);
+    expect(terminalPolicy({ orgName: "Acme", externalAgents: { allow: false }, security: { egress: { lock: true } } }).allowed).toBe(true);
     expect(terminalPolicy({ terminal: { allow: true } }).allowed).toBe(true);
+  });
+  test("a regulated posture keeps it off unless terminal.allow is literally true", () => {
+    const postures: ManagedConfig[] = [{ asksageOnly: true }, { models: { asksageOnly: true } }, { security: { crypto: { requireFips: true } } }, { security: { exec: { requireIsolation: true } } }];
+    for (const p of postures) {
+      const v = terminalPolicy({ orgName: "Acme", ...p });
+      expect(v).toMatchObject({ allowed: false, managed: true, org: "Acme" });
+      expect(v.reason.length).toBeGreaterThan(0);
+      expect(terminalPolicy({ ...p, terminal: { allow: true } }).allowed).toBe(true);
+      expect(terminalPolicy({ ...p, terminal: { allow: false } }).allowed).toBe(false);
+    }
   });
   test("terminal.allow false turns it off, managed, naming the org", () => {
     const v = terminalPolicy({ orgName: "Acme", terminal: { allow: false } });

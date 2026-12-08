@@ -27,6 +27,15 @@
 // the remote's URLs as read: a different address now is refused. The address of the last push from the panel (or the
 // first one shown, per engine run) is remembered, and a later change is called out in red until the user pushes again.
 //
+// POLICY. Push and force push ask regulated_policy's "gitPush" feature for the host of every push URL (pushHost: a folder
+// on this machine is host null; an address with no readable host is refused), and every one must be allowed. Create PR
+// and its draft also ask "github" for api.github.com, before gh starts. The managed switch turns either off; a regulated
+// posture keeps gitPush off unless the org turns it on; CUI lockdown turns github off and limits gitPush to loopback,
+// enclave hosts or the org's egress allowedHosts; the egress host lists bound both. Read-only views (the Push section,
+// the PR form's offer) ask without auditing and show the reason as the state text, Push not offered; the user's presses
+// (push, force push, draft, create) ask through featureAllowed, which records the refusal. Every push that runs is one
+// egress_decision event (tool git-push, reason "<hosts> <remote>/<branch>", plus force-with-lease; never a URL).
+//
 // WHAT IS UNTRUSTED (invariant 5). The branch's commit messages and file summary are the agent's work: they reach the
 // model only scanned (fail-closed) and inside fenceUntrusted, after the rules; the draft is scanned again before it is
 // shown. Branch and remote names never enter the prompt.
@@ -43,6 +52,19 @@ import {
   STAT_CAP, capHead, capTail, laneRepo, plainText, probeGh, safeScan, viewPr,
   type GhState, type GitAiDeps, type PrInfo, type Reply, type RunResult,
 } from "./git_ai.ts";
+import { emitSecurityEvent, type SecurityEventInput } from "./audit_export.ts";
+import { featureAllowed, featureVerdict, livePolicyContext, type FeatureTarget, type FeatureVerdict, type RegulatedFeature } from "./regulated_policy.ts";
+
+/** GitPush's deps: git_ai's, plus the regulated policy and the audit sink a push that runs is recorded in (default
+ *  emitSecurityEvent). Tests inject both. `audit` is true for the user's press (default featureAllowed, which records
+ *  its refusal) and false for a read-only view (default featureVerdict: a panel refresh records nothing). */
+export interface GitPushDeps extends GitAiDeps {
+  policy?: (feature: RegulatedFeature, tool: string, target: FeatureTarget | undefined, audit: boolean) => FeatureVerdict;
+  audit?: (e: SecurityEventInput) => void;
+}
+
+/** The host Create PR's gh calls reach. */
+const GITHUB_API = "api.github.com";
 
 // ── caps ──────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -105,6 +127,21 @@ export function shownUrl(url: string): string {
   return plainText(url).trim().replace(/^([a-z][a-z0-9+.-]*:\/\/)[^/@]*@/i, "$1");
 }
 
+/** PURE: the host a push URL reaches, lowercased: `scheme://[user@]host[:port]/...` and scp-like `[user@]host:path`.
+ *  `{ host: null }` for a folder on this machine (a path, a Windows drive path or file://); null when the address is
+ *  none of these (a remote helper such as `foo::...`), which Push refuses: it cannot say where the commits go. */
+export function pushHost(url: string): { host: string | null } | null {
+  const u = url.trim();
+  if (!u) return null;
+  if (/^file:\/\//i.test(u) || /^[a-z]:[\\/]/i.test(u) || /^[\\/.~]/.test(u)) return { host: null };
+  const full = /^[a-z][a-z0-9+.-]*:\/\/(?:[^/@]*@)?(\[[^\]/]+\]|[^/:?#]+)/i.exec(u);
+  if (full) return { host: full[1]!.replace(/^\[|\]$/g, "").toLowerCase() };
+  if (u.includes("::")) return null;
+  const scp = /^(?:[^@/:]+@)?(\[[^\]/]+\]|[^/:@]+):/.exec(u);
+  if (scp) return { host: scp[1]!.replace(/^\[|\]$/g, "").toLowerCase() };
+  return u.includes(":") ? null : { host: null }; // git reads a bare relative name with no colon as a folder
+}
+
 /** PURE: the digest Push and Create PR send back: the remote's fetch URLs (gh resolves the repository from them) and
  *  its push URLs (where git sends the commits). */
 export function remoteUrlKey(fetchUrls: string, pushUrls: string): string {
@@ -141,6 +178,11 @@ export interface PushFacts {
   urlWas: string;
   /** The repository's own pre-push hook is there, so Push runs it first (said before the press: an agent can write it). */
   prePush: boolean;
+  /** The hosts `remote`'s push URLs reach ("local" for a folder on this machine); hostnames only, never a URL. */
+  hosts: string[];
+  /** Why this machine's policy (managed switch, regulated default, CUI lockdown, egress host lists) does not push
+   *  there, or "" when it does. Said before the press; Push and force push are not offered. */
+  blocked: string;
 }
 export interface PushView extends PushFacts { canPush: boolean; canForce: boolean; text: string }
 
@@ -153,6 +195,7 @@ export function describePush(f: PushFacts): PushView {
   if (f.state === "bad-name") return v(false, false, `LUCID does not push a branch or remote whose name it cannot pass to git safely (${f.branch}). Push it from a terminal.`);
   if (f.state === "no-remote") return v(false, false, "This repository has no remote, so there is nowhere to push. Add one in a terminal (git remote add origin <url>).");
   if (f.state === "pick-remote") return v(false, false, "This repository has several remotes and none is named origin. Push once from a terminal to choose one; after that LUCID pushes there.");
+  if (f.blocked) return v(false, false, f.blocked);
   const up = f.upstream;
   if (!up || up.gone) {
     const commits = f.ahead ? ` (${plural(f.ahead, "commit")} not on ${f.remote})` : "";
@@ -316,11 +359,37 @@ const GH_TEXT: Record<Exclude<GhState, "ready">, string> = {
 
 /** Push and Create PR for every agent. Stateless: each call reads the repository again. */
 export class GitPush {
-  readonly #d: GitAiDeps;
+  readonly #d: GitPushDeps;
+  readonly #policy: NonNullable<GitPushDeps["policy"]>;
+  readonly #audit: NonNullable<GitPushDeps["audit"]>;
   /** Per folder, for this engine run: the remote address of the last push or pull request from the panel, else the
    *  first one it showed. A different address now is called out in the Push section's text. */
   readonly #known = new Map<string, { key: string; url: string }>();
-  constructor(deps: GitAiDeps) { this.#d = deps; }
+  constructor(deps: GitPushDeps) {
+    this.#d = deps;
+    this.#policy = deps.policy ?? ((f, tool, target, audit) => (audit ? featureAllowed(f, tool, target) : featureVerdict(f, livePolicyContext(), target)));
+    this.#audit = deps.audit ?? ((e) => { emitSecurityEvent(e); });
+  }
+
+  /** The hosts raw push URLs reach, and the first policy refusal ("" when every one is allowed). `audit`: a press. */
+  #pushGate(pushUrls: string, audit: boolean): { hosts: string[]; blocked: string } {
+    const hosts: string[] = [];
+    for (const raw of pushUrls.split("\n").map((s) => s.trim()).filter(Boolean)) {
+      const t = pushHost(raw);
+      if (!t) return { hosts, blocked: `LUCID cannot tell which host ${shownUrl(raw)} reaches, so it does not push there. Push from a terminal.` };
+      const verdict = this.#policy("gitPush", "git-push", t, audit);
+      if (!verdict.allowed) return { hosts, blocked: verdict.reason };
+      hosts.push(t.host ?? "local");
+    }
+    return { hosts, blocked: "" };
+  }
+
+  /** Why Create PR (and its draft) is refused by policy: the branch's push hosts, then gh's GitHub API host. */
+  #prGate(v: PushView, audit: boolean): string | null {
+    if (v.blocked) return v.blocked;
+    const gh = this.#policy("github", "gh", { host: GITHUB_API }, audit);
+    return gh.allowed ? null : gh.reason;
+  }
 
   async #git(cwd: string, args: string[]): Promise<{ ok: boolean; out: string }> {
     const r = await this.#d.git(cwd, args, GIT_MS);
@@ -334,8 +403,8 @@ export class GitPush {
     return !!common && this.#d.hookExists(join(common, "hooks", "pre-push"));
   }
 
-  async #facts(cwd: string): Promise<PushFacts> {
-    const none: PushFacts = { state: "ready", branch: "", remote: "", upstream: null, ahead: 0, behind: 0, defaultBranch: "", url: "", urlKey: "", urlWas: "", prePush: false };
+  async #facts(cwd: string, audit: boolean): Promise<PushFacts> {
+    const none: PushFacts = { state: "ready", branch: "", remote: "", upstream: null, ahead: 0, behind: 0, defaultBranch: "", url: "", urlKey: "", urlWas: "", prePush: false, hosts: [], blocked: "" };
     const head = await this.#git(cwd, ["symbolic-ref", "--short", "-q", "HEAD"]);
     const branch = head.ok ? plainText(head.out).trim() : "";
     if (!branch) return { ...none, state: "detached" };
@@ -362,7 +431,7 @@ export class GitPush {
     const urlKey = remoteUrlKey(fetchUrls.out, pushUrls.out);
     const known = this.#known.get(cwd);
     if (!known) this.#known.set(cwd, { key: urlKey, url });
-    const addr = { url, urlKey, urlWas: known && known.key !== urlKey ? known.url : "", prePush };
+    const addr = { url, urlKey, urlWas: known && known.key !== urlKey ? known.url : "", prePush, ...this.#pushGate(pushUrls.out, audit) };
     const prefix = `refs/remotes/${remote}/`;
     const headName = plainText(headRef.out).trim();
     const defaultBranch = headRef.ok && headName.startsWith(prefix) ? headName.slice(prefix.length) : "";
@@ -391,7 +460,8 @@ export class GitPush {
     if (v.urlKey) this.#known.set(cwd, { key: v.urlKey, url: v.url });
   }
 
-  async #view(cwd: string): Promise<PushView> { return describePush(await this.#facts(cwd)); }
+  /** `audit`: true for the user's press (a policy refusal is recorded), false for a read-only view. */
+  async #view(cwd: string, audit = false): Promise<PushView> { return describePush(await this.#facts(cwd, audit)); }
 
   /** The Push section's opening read. */
   async state(laneId: string): Promise<Reply<PushView>> {
@@ -400,7 +470,13 @@ export class GitPush {
     return { ok: true, data: await this.#view(repo.data) };
   }
 
-  async #run(cwd: string, args: string[], success: string): Promise<Reply<PushOutcome>> {
+  async #run(cwd: string, v: PushView, force: boolean, args: string[], success: string): Promise<Reply<PushOutcome>> {
+    if (v.blocked) return refuse(v.blocked); // never reached past the callers' checks; kept so no push skips the gate
+    const target = v.upstream && !v.upstream.gone ? `${v.upstream.remote}/${v.upstream.branch}` : `${v.remote}/${v.branch}`;
+    this.#audit({
+      category: "egress", type: "egress_decision", decision: "allow", severity: "medium", tool: "git-push",
+      reason: `${v.hosts.join(",") || "local"} ${target}${force ? " force-with-lease" : ""}`.slice(0, 199),
+    });
     // The pre-push hook runs from the repository's own hooks folder only (the section named it before this press).
     const r = await this.#d.git(cwd, args, PUSH_MS, { repoHooks: true, push: true });
     if (r.refused) return refuse(r.refused);
@@ -416,7 +492,7 @@ export class GitPush {
     const repo = await laneRepo(this.#d, laneId);
     if (!repo.ok) return repo;
     const cwd = repo.data;
-    const v = await this.#view(cwd);
+    const v = await this.#view(cwd, true);
     if (!v.canPush) return refuse(v.text);
     const moved = this.#addressRefusal(v, urlKey);
     if (moved) return refuse(moved);
@@ -427,7 +503,7 @@ export class GitPush {
     const success = first
       ? `Pushed ${v.branch} to ${v.upstream?.remote ?? v.remote} and made it the branch's upstream.`
       : `Pushed ${plural(v.ahead, "commit")} to ${v.upstream!.remote}/${v.upstream!.branch}.`;
-    return this.#run(cwd, plan.args, success);
+    return this.#run(cwd, v, false, plan.args, success);
   }
 
   /** Force push, after the user confirmed: `lease` is the commit the panel showed for the upstream, `urlKey` the remote
@@ -437,8 +513,8 @@ export class GitPush {
     const repo = await laneRepo(this.#d, laneId);
     if (!repo.ok) return repo;
     const cwd = repo.data;
-    const v = await this.#view(cwd);
-    if (v.state !== "ready") return refuse(v.text);
+    const v = await this.#view(cwd, true);
+    if (v.state !== "ready" || v.blocked) return refuse(v.text);
     if (!v.upstream) return refuse("This branch has no upstream to replace. Use Push.");
     const plan = pushArgs({ kind: "force", branch: v.branch, upstream: v.upstream, lease, defaultBranch: v.defaultBranch });
     if (!plan.ok) return refuse(plan.error);
@@ -447,16 +523,19 @@ export class GitPush {
     const moved = this.#addressRefusal(v, urlKey);
     if (moved) return refuse(moved);
     this.#remember(cwd, v);
-    return this.#run(cwd, plan.args, `Force-pushed ${v.branch} over ${v.upstream.remote}/${v.upstream.branch}; the lease held.`);
+    return this.#run(cwd, v, true, plan.args, `Force-pushed ${v.branch} over ${v.upstream.remote}/${v.upstream.branch}; the lease held.`);
   }
 
-  /** Whether a pull request can be opened now, and the form's base branches. */
-  async #form(cwd: string): Promise<Reply<PrForm>> {
+  /** Whether a pull request can be opened now, and the form's base branches. `audit`: Create's press, not the offer. */
+  async #form(cwd: string, audit: boolean): Promise<Reply<PrForm>> {
+    // Policy first (the branch's push hosts, then GitHub's API host), so a refused Create PR never starts gh.
+    const v = await this.#view(cwd, audit);
+    const barred = this.#prGate(v, audit);
+    if (barred) return refuse(barred);
     const gh = await probeGh(this.#d.gh, cwd);
     if (gh !== "ready") return refuse(GH_TEXT[gh]);
     const existing = await viewPr(this.#d, cwd);
     if (existing) return refuse(`This branch already has pull request #${existing.number}.`);
-    const v = await this.#view(cwd);
     if (v.state !== "ready") return refuse(v.text);
     if (!v.upstream || v.upstream.gone) return refuse("Push this branch first: a pull request needs it on the remote.");
     if (v.ahead > 0) return refuse(`Push the ${plural(v.ahead, "new commit")} first, so the pull request has them.`);
@@ -473,7 +552,7 @@ export class GitPush {
   async prForm(laneId: string): Promise<Reply<PrForm>> {
     const repo = await laneRepo(this.#d, laneId);
     if (!repo.ok) return repo;
-    return this.#form(repo.data);
+    return this.#form(repo.data, false);
   }
 
   /** Draft with AI for the form: the branch's commits and file summary against `base`. Fills the form; never submits. */
@@ -483,7 +562,9 @@ export class GitPush {
     const repo = await laneRepo(this.#d, laneId);
     if (!repo.ok) return repo;
     const cwd = repo.data;
-    const v = await this.#view(cwd);
+    const v = await this.#view(cwd, true);
+    const barred = this.#prGate(v, true);
+    if (barred) return refuse(barred);
     if (v.state !== "ready") return refuse(v.text);
     const ref = `refs/remotes/${v.upstream?.remote ?? v.remote}/${base}`;
     if (!(await this.#git(cwd, ["rev-parse", "--verify", "-q", ref])).ok) return refuse("Pick a base branch from the list.");
@@ -531,7 +612,7 @@ export class GitPush {
     const repo = await laneRepo(this.#d, laneId);
     if (!repo.ok) return repo;
     const cwd = repo.data;
-    const form = await this.#form(cwd);
+    const form = await this.#form(cwd, true);
     if (!form.ok) return form;
     if (!form.data.bases.includes(base)) return refuse("Pick a base branch from the list.");
     const moved = this.#addressRefusal(form.data, input.urlKey);

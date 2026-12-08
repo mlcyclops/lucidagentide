@@ -5,6 +5,7 @@
 // (native/lucid-pty) holds no policy; every decision lives here and is applied by terminal_routes.ts before a
 // session starts:
 //   - managed policy can turn the terminal off (`terminal.allow: false`, GPO `TerminalAllow`); open terminals end;
+//     a regulated managed posture (gov gateway, FIPS or exec isolation required) keeps it off unless `allow` is true;
 //   - a terminal opens only in the workspace or in a live agent's folder (its worktree), or a folder inside one of
 //     those, symlinks resolved on both sides;
 //   - it runs the user's own shell (or a program the engine names) with the user's environment MINUS every
@@ -13,8 +14,10 @@
 
 import { existsSync, statSync } from "node:fs";
 import { basename, posix, win32 } from "node:path";
+import { scrubChildEnv } from "./child_env.ts";
 import { findOnPath, insideWorktree, pathEnvFrom, envValue, systemShell, type IsExec, isExecutable } from "./external_agents.ts";
 import type { ManagedConfig } from "./managed_config.ts";
+import { regulatedPosture } from "./regulated_policy.ts";
 
 // ── managed switch ───────────────────────────────────────────────────────────────────────────────────
 
@@ -27,12 +30,17 @@ export interface TerminalPolicyView {
   org?: string;
 }
 
-/** May a terminal run? On by default; a managed `terminal.allow: false` turns it off. Tighten-only: nothing else in a
- *  managed config turns it off, since the terminal is the user's own shell, exactly what they can already open. */
+/** May a terminal run? On without a managed config. A managed `terminal.allow: false` turns it off under any config;
+ *  under a regulated posture (regulated_policy.regulatedPosture: managed AsksageOnly, RequireFips or
+ *  RequireIsolation) it stays off unless `allow` is literally true, since a shell is a way around every gate. */
 export function terminalPolicy(mc: ManagedConfig | null): TerminalPolicyView {
-  if (mc?.terminal?.allow === false) {
+  const allow = mc?.terminal?.allow;
+  if (mc && (allow === false || (allow !== true && regulatedPosture(mc)))) {
     const org = typeof mc.orgName === "string" && mc.orgName.trim() ? mc.orgName.trim() : undefined;
-    return { allowed: false, reason: `${org ?? "Your organization"} turned the built-in terminal off.`, managed: true, ...(org ? { org } : {}) };
+    const reason = allow === false
+      ? `${org ?? "Your organization"} turned the built-in terminal off.`
+      : `${org ?? "Your organization"} runs LUCID under a regulated policy, so the built-in terminal is off until an admin sets TerminalAllow=1.`;
+    return { allowed: false, reason, managed: true, ...(org ? { org } : {}) };
   }
   return { allowed: true, reason: "", managed: false };
 }
@@ -71,32 +79,26 @@ const isDir = (p: string): boolean => {
 
 /** Is `cwd` an existing folder at or inside one of `roots`? Absolute paths only. */
 export function folderAllowed(cwd: string, roots: readonly TerminalFolder[], platform: string = process.platform, dirExists: (p: string) => boolean = isDir): boolean {
-  if (!cwd || !(platform === "win32" ? win32.isAbsolute(cwd) : posix.isAbsolute(cwd))) return false;
-  if (!dirExists(cwd)) return false;
-  return roots.some((r) => !!r.path && insideWorktree(r.path, cwd, r.path, platform));
+  return folderKind(cwd, roots, platform, dirExists) !== null;
+}
+
+/** Which kind of root `cwd` is at or inside (an agent's folder wins over the workspace that holds it), or null when
+ *  it is not allowed. The audit names this kind, never the path. */
+export function folderKind(cwd: string, roots: readonly TerminalFolder[], platform: string = process.platform, dirExists: (p: string) => boolean = isDir): TerminalFolder["kind"] | null {
+  if (!cwd || !(platform === "win32" ? win32.isAbsolute(cwd) : posix.isAbsolute(cwd))) return null;
+  if (!dirExists(cwd)) return null;
+  const hits = roots.filter((r) => !!r.path && insideWorktree(r.path, cwd, r.path, platform));
+  return hits.some((r) => r.kind === "agent") ? "agent" : hits.length > 0 ? "workspace" : null;
 }
 
 // ── environment ──────────────────────────────────────────────────────────────────────────────────────
 
-/** Prefixes no terminal inherits: LUCID's own tokens, ready URLs and switches, and its agent runtime's. */
-const SCRUB_PREFIX = /^(LUCID_|OMP_|PI_|ASKSAGE_)/i;
-/** Process switches the engine runs under that would break a program the user starts (an Electron app run as Node). */
-const SCRUB_EXACT: Record<string, true> = { electron_run_as_node: true, electron_no_attach_console: true };
-/** A provider key by its shape, also when LUCID does not list that provider. */
-const KEY_SHAPE = /_API_KEY$/i;
-
-/** The terminal's whole environment: `src` (the engine's, i.e. the user's plus what LUCID pushed into it) minus the
- *  LUCID prefixes, the exact switches, anything shaped like an API key and every name in `providerNames` (the env
- *  names Settings > Providers configures and the keys the user saved, any case), plus terminal identification. */
+/** The terminal's whole environment: `src` (the engine's, i.e. the user's plus what LUCID pushed into it) scrubbed by
+ *  child_env.scrubChildEnv (the LUCID prefixes, the exact switches, anything shaped like an API key and every name in
+ *  `providerNames`: the env names Settings > Providers configures and the keys the user saved, any case), plus
+ *  terminal identification. */
 export function terminalEnv(src: Record<string, string | undefined>, providerNames: Iterable<string>, platform: string = process.platform): Record<string, string> {
-  const drop = new Set<string>([...providerNames].map((n) => n.toLowerCase()));
-  const out: Record<string, string> = {};
-  for (const [k, v] of Object.entries(src)) {
-    if (v === undefined) continue;
-    const lower = k.toLowerCase();
-    if (SCRUB_PREFIX.test(k) || SCRUB_EXACT[lower] === true || KEY_SHAPE.test(k) || drop.has(lower)) continue;
-    out[k] = v;
-  }
+  const out = scrubChildEnv(src, providerNames);
   out.TERM = "xterm-256color";
   out.COLORTERM = "truecolor";
   out.TERM_PROGRAM = "Lucid";

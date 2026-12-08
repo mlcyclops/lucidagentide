@@ -10,12 +10,14 @@ import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { UNTRUSTED_END, UNTRUSTED_START } from "../harness/prompt/assembler.ts";
-import { realGitAiIo, type GitAiDeps, type Reply, type Run, type RunResult } from "./git_ai.ts";
+import { realGitAiIo, type Reply, type Run, type RunResult } from "./git_ai.ts";
 import {
   COMMITS_MAX, GitPush, PR_DRAFT_SYSTEM, classifyPushFailure, describePush, isDefaultBranch, parseAheadBehind, parseBases,
   parseDefaultBranch, parsePrDraft, parsePrUrl, parseUpstream, pickBase, pickRemote, prCreateArgs, prDraftUserPrompt, pushArgs,
-  safeRefName, shownUrl, type PushFacts, type PushOutcome,
+  pushHost, safeRefName, shownUrl, type GitPushDeps, type PushFacts, type PushOutcome,
 } from "./git_push.ts";
+import type { SecurityEventInput } from "./audit_export.ts";
+import type { FeatureVerdict } from "./regulated_policy.ts";
 
 const SHA = "a".repeat(40);
 const PREFIX = ["-c", "protocol.ext.allow=never", "push"];
@@ -124,9 +126,28 @@ describe("git output", () => {
   });
 });
 
+describe("push host", () => {
+  test("https, ssh:// and scp-like URLs name their host; folders and file:// name none; helpers are unknown", () => {
+    expect(pushHost("https://user:tok@GitHub.com:443/a/b.git")).toEqual({ host: "github.com" });
+    expect(pushHost("ssh://git@git.corp.example:2222/a/b.git")).toEqual({ host: "git.corp.example" });
+    expect(pushHost("git@github.com:a/b.git")).toEqual({ host: "github.com" });
+    expect(pushHost("enclave-git:team/repo.git")).toEqual({ host: "enclave-git" });
+    expect(pushHost("ssh://[::1]/r.git")).toEqual({ host: "::1" });
+    for (const local of ["/srv/remote.git", "./up.git", "C:\\repos\\r.git", "C:/repos/r.git", "file:///srv/r.git", "\\\\nas\\r.git"]) {
+      expect(pushHost(local)).toEqual({ host: null });
+    }
+    expect(pushHost("foo::bar")).toBeNull();
+    expect(pushHost("")).toBeNull();
+  });
+});
+
 describe("what the Push section offers", () => {
   const facts = (over: Partial<PushFacts>): PushFacts => ({
-    state: "ready", branch: "feat/x", remote: "origin", upstream: { remote: "origin", branch: "feat/x", gone: false, sha: SHA }, ahead: 0, behind: 0, defaultBranch: "main", url: "https://github.com/a/b.git", urlKey: "k", urlWas: "", prePush: false, ...over,
+    state: "ready", branch: "feat/x", remote: "origin", upstream: { remote: "origin", branch: "feat/x", gone: false, sha: SHA }, ahead: 0, behind: 0, defaultBranch: "main", url: "https://github.com/a/b.git", urlKey: "k", urlWas: "", prePush: false, hosts: ["github.com"], blocked: "", ...over,
+  });
+  test("a host the policy refuses: neither Push nor force push is offered, and the reason is the state text", () => {
+    const v = describePush(facts({ ahead: 1, behind: 1, blocked: "policy says no" }));
+    expect([v.canPush, v.canForce, v.text]).toEqual([false, false, "policy says no"]);
   });
   test("no upstream: Push, which sets it", () => {
     const v = describePush(facts({ upstream: null, ahead: 2 }));
@@ -275,10 +296,18 @@ function stubGh(state: "ready" | "missing" | "signed-out" = "ready"): Gh {
   return g;
 }
 
-function deps(cwd: string, over: Partial<GitAiDeps> = {}): GitAiDeps & { completes: string[] } {
+const ALLOW: FeatureVerdict = { allowed: true, by: null, reason: "" };
+
+/** The panel's deps over a real repo: every feature allowed (this machine's managed config never decides a test) and
+ *  the audit events kept in `events`. */
+function deps(cwd: string, over: Partial<GitPushDeps> = {}): GitPushDeps & { completes: string[]; events: SecurityEventInput[] } {
   const completes: string[] = [];
+  const events: SecurityEventInput[] = [];
   return {
     ...realGitAiIo,
+    policy: () => ALLOW,
+    audit: (e) => { events.push(e); },
+    events,
     complete: async (_s, user) => { completes.push(user); return "Add the greeting helper\n\nTrims the name before greeting."; },
     scan: async () => ({ block: false, reason: "" }),
     laneCwd: async (id) => (id === "lane" ? cwd : null),
@@ -441,6 +470,90 @@ describe("real git: push", () => {
       expect(n.ok && [n.data.state, n.data.canPush]).toEqual(["no-remote", false]);
     } finally { rmSync(r.root, { recursive: true, force: true }); }
   }, 60_000);
+});
+
+describe("real git: regulated policy", () => {
+  const refuse = (only: string): GitPushDeps["policy"] => (feature, _tool, target) =>
+    feature === only ? { allowed: false, by: "managed", reason: `refused ${feature} ${target?.host ?? "local"}` } : ALLOW;
+
+  test("a refused gitPush: Push is not offered, the reason is said, and the bare remote is untouched", async () => {
+    const r = await repos();
+    try {
+      const asked: { host: string | null; audit: boolean }[] = [];
+      const policy: GitPushDeps["policy"] = (f, t, target, audit) => { asked.push({ host: target?.host ?? null, audit }); return refuse("gitPush")!(f, t, target, audit); };
+      const d = deps(r.work, { policy });
+      const gp = new GitPush(d);
+      await commitFile(r.work, "b.txt", "two\n", "Add b");
+      const s = await gp.state("lane");
+      expect(s.ok && [s.data.canPush, s.data.canForce, s.data.text]).toEqual([false, false, "refused gitPush local"]);
+      expect(asked).toEqual([{ host: null, audit: false }]); // a bare remote in a folder is host null; a view records nothing
+      asked.length = 0;
+      const p = await gp.push("lane", s.ok ? s.data.urlKey : "");
+      expect(asked).toEqual([{ host: null, audit: true }]); // the press goes through the auditing verdict
+      expect(p.ok ? "" : p.error).toBe("refused gitPush local");
+      expect(hasRef(r.bare, "refs/heads/feat/x")).toBe(false);
+      expect(d.events).toHaveLength(0);
+    } finally { rmSync(r.root, { recursive: true, force: true }); }
+  }, 60_000);
+
+  test("every push URL must be allowed: one refused pushurl stops the push", async () => {
+    const r = await repos();
+    try {
+      await git(r.work, "remote", "set-url", "--add", "--push", "origin", r.bare);
+      await git(r.work, "remote", "set-url", "--add", "--push", "origin", "git@blocked.example:a/b.git");
+      const policy: GitPushDeps["policy"] = (_f, _t, target) =>
+        target?.host === "blocked.example" ? { allowed: false, by: "egress", reason: "blocked.example is denied" } : ALLOW;
+      const gp = new GitPush(deps(r.work, { policy }));
+      await commitFile(r.work, "b.txt", "two\n", "Add b");
+      const p = await pushNow(gp);
+      expect(p.ok ? "" : p.error).toBe("blocked.example is denied");
+      expect(hasRef(r.bare, "refs/heads/feat/x")).toBe(false);
+    } finally { rmSync(r.root, { recursive: true, force: true }); }
+  }, 60_000);
+
+  test("an allowed push emits exactly one egress event, without the URL", async () => {
+    const r = await repos();
+    try {
+      const d = deps(r.work);
+      const gp = new GitPush(d);
+      await commitFile(r.work, "b.txt", "two\n", "Add b");
+      expect((await pushNow(gp)).ok).toBe(true);
+      expect(d.events).toHaveLength(1);
+      const e = d.events[0]!;
+      expect([e.category, e.type, e.decision, e.severity, e.tool]).toEqual(["egress", "egress_decision", "allow", "medium", "git-push"]);
+      expect(e.reason).toBe("local origin/feat/x");
+      expect(e.reason).not.toContain(r.root);
+    } finally { rmSync(r.root, { recursive: true, force: true }); }
+  }, 60_000);
+
+  for (const only of ["gitPush", "github"]) {
+    test(`Create PR with ${only} refused: no gh process starts and the reason reaches the reply`, async () => {
+      const r = await repos();
+      try {
+        await commitFile(r.work, "b.txt", "two\n", "Add b");
+        expect((await pushNow(new GitPush(deps(r.work)))).ok).toBe(true);
+        const gh = stubGh();
+        const audits: boolean[] = [];
+        const policy: GitPushDeps["policy"] = (f, t, target, audit) => {
+          const verdict = refuse(only)!(f, t, target, audit);
+          if (!verdict.allowed) audits.push(audit);
+          return verdict;
+        };
+        const d = deps(r.work, { gh: gh.run, policy });
+        const gp = new GitPush(d);
+        const form = await gp.prForm("lane");
+        expect(form.ok ? "" : form.error).toContain(`refused ${only}`);
+        expect(audits).toEqual([false]); // the form's offer records nothing
+        const draft = await gp.prDraft("lane", "main");
+        expect(draft.ok ? "" : draft.error).toContain(`refused ${only}`);
+        const made = await gp.prCreate("lane", { title: "t", body: "", base: "main", urlKey: await shownKey(gp) });
+        expect(made.ok ? "" : made.error).toContain(`refused ${only}`);
+        expect(gh.calls).toHaveLength(0);
+        expect(d.completes).toHaveLength(0);
+        expect(audits.filter(Boolean)).toHaveLength(2); // Draft and Create, the presses, ask the auditing verdict
+      } finally { rmSync(r.root, { recursive: true, force: true }); }
+    }, 60_000);
+  }
 });
 
 describe("real git: Create PR with a stubbed gh", () => {

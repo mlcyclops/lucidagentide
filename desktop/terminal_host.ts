@@ -5,10 +5,14 @@
 // terminal, spoken to in the frames of native/lucid-pty/src/frame.rs over its stdin and stdout. This file is
 // mechanics only: it starts exactly what it is told (terminal_routes.ts decides folder, program and environment),
 // keeps the last RING_BYTES of each terminal's output so a reopened panel (or P-TERM.2's handoff) can attach from
-// any offset, and ends every sidecar with the engine (stdin closes, and lucid-pty ends its program on that).
+// any offset, and ends every sidecar with the engine (stdin closes, and lucid-pty ends its program on that). Every
+// open and every exit is a SecurityEvent (exec_decision, tool "terminal"): metadata only, never a path or a byte of
+// what ran.
 
 import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
+import { emitSecurityEvent, type SecurityEventInput } from "./audit_export.ts";
+import { managedConfig } from "./managed_config.ts";
 import { repoAsset } from "./repo_root.ts";
 
 /** Frame kinds (frame.rs). */
@@ -27,10 +31,13 @@ const KILL_GRACE_MS = 3000;
 /** After the helper exits, how long its stdout may still deliver frames before it is let go. */
 const EXIT_DRAIN_MS = 500;
 
-/** The sidecar this engine runs, or null when it is not built or shipped. LUCID_PTY_BIN names one explicitly. */
-export function ptyBinary(env: Record<string, string | undefined> = process.env): string | null {
+/** The sidecar this engine runs, or null when it is not built or shipped. LUCID_PTY_BIN names one explicitly, but only
+ *  in a source run (no LUCID_RESOURCES, which main.ts sets to the app's resources folder when it is packaged) on a
+ *  machine with no managed config: a packaged or managed engine always runs the helper it shipped with. */
+export function ptyBinary(env: Record<string, string | undefined> = process.env, managed: boolean = managedConfig().config !== null): string | null {
   const exe = process.platform === "win32" ? "lucid-pty.exe" : "lucid-pty";
-  const candidates = [env.LUCID_PTY_BIN, repoAsset("bin", exe), repoAsset("native", "lucid-pty", "target", "release", exe)];
+  const override = !env.LUCID_RESOURCES && !managed ? env.LUCID_PTY_BIN : undefined;
+  const candidates = [override, repoAsset("bin", exe), repoAsset("native", "lucid-pty", "target", "release", exe)];
   for (const c of candidates) if (c && existsSync(c)) return c;
   return null;
 }
@@ -117,7 +124,13 @@ export interface OpenSpec {
   laneId?: string;
   origin?: "user" | "handoff";
   outsideGate?: boolean;
+  /** What the folder is (terminal_policy.folderKind), for the audit event, which never carries the path. */
+  folderKind?: "workspace" | "agent";
 }
+
+/** Where a terminal's open and exit events go (audit_export.emitSecurityEvent). Injected in tests. */
+export type TerminalAudit = (e: SecurityEventInput) => void;
+export const auditTerminal: TerminalAudit = (e) => { emitSecurityEvent(e); };
 
 /** A started sidecar, as the host needs it. Injected in tests. */
 export interface PtyProcess {
@@ -153,11 +166,13 @@ interface Session {
 export class TerminalHost {
   readonly #binary: () => string | null;
   readonly #spawn: PtySpawn;
+  readonly #audit: TerminalAudit;
   readonly #sessions = new Map<string, Session>();
 
-  constructor(opts: { binary?: () => string | null; spawn?: PtySpawn } = {}) {
+  constructor(opts: { binary?: () => string | null; spawn?: PtySpawn; audit?: TerminalAudit } = {}) {
     this.#binary = opts.binary ?? (() => ptyBinary());
     this.#spawn = opts.spawn ?? bunSpawn;
+    this.#audit = opts.audit ?? auditTerminal;
   }
 
   binary(): string | null {
@@ -196,6 +211,12 @@ export class TerminalHost {
     this.#sessions.set(id, s);
     // One line each way in engine.out.log (the program and folder only: no argument, no environment value).
     console.log(`[terminal] ${id} opened: ${spec.program} in ${spec.cwd} (${info.origin}${spec.outsideGate ? ", outside the gate" : ""})`);
+    // The audit trail: metadata only (program file name, folder kind, who asked), never a path, argument or value.
+    const who = spec.outsideGate ? "outside agent" : info.origin;
+    this.#audit({
+      category: "exec", type: "exec_decision", decision: "allow", severity: "info", tool: "terminal", sessionId: id,
+      reason: `opened ${info.program.slice(0, 60)} in the ${spec.folderKind ?? "workspace"} folder, origin ${who}`,
+    });
     void this.#pump(s);
     return { ok: true, terminal: { ...info } };
   }
@@ -308,6 +329,10 @@ export class TerminalHost {
     s.info.status = "exited";
     s.info.code = s.exitCode;
     console.log(`[terminal] ${s.info.id} exited: code ${s.info.code ?? "none"}, helper ${status}, ${s.info.end} bytes of output${s.info.error ? `, ${s.info.error}` : ""}`);
+    this.#audit({
+      category: "exec", type: "exec_decision", decision: "allow", severity: "info", tool: "terminal", sessionId: s.info.id,
+      reason: `${s.info.program.slice(0, 60)} exited, code ${s.info.code ?? "none"}, helper exit ${status}`,
+    });
     this.#emit(s, { t: "exit", code: s.info.code, error: s.info.error });
     s.listeners.clear();
   }

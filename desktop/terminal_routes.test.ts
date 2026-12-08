@@ -9,6 +9,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
+import type { SecurityEventInput } from "./audit_export.ts";
 import { CONTROLLER_ROUTES } from "./controller/routes.ts";
 import { CHANNEL_ROUTES } from "./lane_channel.ts";
 import type { ManagedConfig } from "./managed_config.ts";
@@ -30,7 +31,10 @@ interface Spawned { argv: string[]; env: Record<string, string>; writes: Uint8Ar
 
 function harness(opts: { managed?: ManagedConfig | null; binary?: string | null } = {}) {
   const spawned: Spawned[] = [];
+  const events: SecurityEventInput[] = [];
+  const audit = (e: SecurityEventInput): void => { events.push(e); };
   const host = new TerminalHost({
+    audit,
     binary: () => (opts.binary === undefined ? "/x/lucid-pty" : opts.binary),
     spawn: (argv, env): PtyProcess => {
       let ctl!: ReadableStreamDefaultController<Uint8Array>;
@@ -52,8 +56,9 @@ function harness(opts: { managed?: ManagedConfig | null; binary?: string | null 
     env: () => ({ ...process.env, LUCID_TOKEN: "lucid-secret", OMP_X: "o", ANTHROPIC_API_KEY: "sk-ant-secret", MY_SAVED_KEY: "saved-secret", ELECTRON_RUN_AS_NODE: "1" }),
     providerNames: () => ["MY_SAVED_KEY"],
     host,
+    audit,
   };
-  return { deps, host, spawned };
+  return { deps, host, spawned, events };
 }
 
 function req(path: string, body?: unknown, headers: Record<string, string> = { "x-lucid-token": UI }): Request {
@@ -140,6 +145,53 @@ describe("opening a terminal", () => {
     const open = await call(off, "/api/terminal/open", {});
     expect(open.status).toBe(403);
     expect(open.json.error).toContain("Acme");
+  });
+
+  test("a regulated posture without TerminalAllow=1 refuses open, offers no shell and audits the refusal; allow true opens", async () => {
+    const fips: ManagedConfig = { orgName: "Acme", security: { crypto: { requireFips: true } } };
+    const reg = harness({ managed: fips });
+    const get = await call(reg.deps, "/api/terminal");
+    expect(get.json.data.policy).toMatchObject({ allowed: false, managed: true });
+    expect(get.json.data.shell).toBe("");
+    expect(get.json.data.terminals).toHaveLength(0);
+    const open = await call(reg.deps, "/api/terminal/open", {});
+    expect(open.status).toBe(403);
+    expect(open.json.error).toBe(get.json.data.policy.reason);
+    expect(openTerminal(reg.deps, { laneId: "lane-1" })).toEqual({ ok: false, status: 403, error: get.json.data.policy.reason });
+    expect(reg.spawned).toHaveLength(0);
+    expect(reg.events).toHaveLength(2);
+    for (const e of reg.events) expect(e).toMatchObject({ category: "exec", type: "exec_decision", decision: "block", tool: "terminal" });
+    expect(terminalBlocked(reg.deps)).toMatchObject({ managed: true });
+
+    const allowed = harness({ managed: { ...fips, terminal: { allow: true } } });
+    const r = openTerminal(allowed.deps, {});
+    expect(r.ok).toBe(true);
+    expect(allowed.spawned).toHaveLength(1);
+    expect((await call(allowed.deps, "/api/terminal")).json.data.policy.allowed).toBe(true);
+    allowed.deps.host!.killAll();
+  });
+
+  test("an open and its exit each emit one audit event, metadata only", async () => {
+    const { deps, spawned, events } = harness();
+    const r = openTerminal(deps, { laneId: "lane-1" });
+    if (!r.ok) throw new Error(r.error);
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({ category: "exec", type: "exec_decision", decision: "allow", tool: "terminal", sessionId: r.terminal.id });
+    const { promise: exited, resolve } = Promise.withResolvers<void>();
+    deps.host!.attach(r.terminal.id, 0, (e) => { if (e.t === "exit") resolve(); });
+    spawned[0]!.send(FRAME.EXIT, new Uint8Array([3, 0, 0, 0]));
+    spawned[0]!.finish(0);
+    await exited;
+    expect(events).toHaveLength(2);
+    expect(events[1]).toMatchObject({ category: "exec", type: "exec_decision", decision: "allow", tool: "terminal", sessionId: r.terminal.id });
+    for (const e of events) {
+      expect(e.reason!.length).toBeLessThan(200);
+      for (const p of [WS, WT, root]) expect(e.reason).not.toContain(p);
+    }
+    expect((await call(deps, "/api/terminal/open", { cwd: OUTSIDE })).status).toBe(403);
+    expect(events).toHaveLength(3);
+    expect(events[2]).toMatchObject({ decision: "block", tool: "terminal" });
+    expect(events[2]!.reason).not.toContain(OUTSIDE);
   });
 
   test("the engine API runs a named program in an agent's folder for P-TERM.2, under the same policy", () => {

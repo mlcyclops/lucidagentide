@@ -65,6 +65,49 @@ bun run dist:win     # runtimes (SHA-pinned) -> icons -> build -> NSIS + portabl
 Output lands in `desktop/release/`. The MSI build uses WiX via electron-builder;
 `warningsAsErrors` is off because the harvested app tree is large.
 
+### Building the Rust sidecars on an air-gapped machine
+
+Every installer ships two Rust sidecars built from source during `dist:win`:
+`lucid-holder` (keeps agents running across an engine restart) and `lucid-pty`
+(the Terminal panel). Their dependencies are pinned by the committed `Cargo.lock`
+and checked against the RustSec advisory database on every lock change and weekly
+(`.github/workflows/lucid-relay-audit.yml`). The crate sources are not committed
+(winapi alone is tens of MB), so an air-gapped build carries them in:
+
+1. **Connected machine**, same repo commit, Rust installed:
+
+   ```powershell
+   cd desktop
+   bun run vendor-holder   # cargo vendor --locked -> native/lucid-holder/vendor
+   bun run vendor-pty      # cargo vendor --locked -> native/lucid-pty/vendor
+   ```
+
+   `cargo vendor` copies every crate in the lock for every platform, so folders
+   made on Linux or macOS build on Windows too.
+2. **Transfer** `native/lucid-holder/vendor` and `native/lucid-pty/vendor` through
+   your approved media process (scan them as your policy requires) into the same
+   paths in the air-gapped checkout. Both folders are git-ignored.
+3. **Air-gapped machine**: install Rust from the offline standalone installer
+   (`rust-<version>-x86_64-pc-windows-msvc.msi`, listed at
+   https://forge.rust-lang.org/infra/other-installation-methods.html) plus the MSVC
+   Build Tools, then run `bun run build-holder` and `bun run build-pty` (or the
+   whole `dist:win`). When a vendor folder exists the build log says
+   `building OFFLINE from the vendored sources`, and cargo runs with
+   `--offline --locked` with crates.io replaced by that folder. cargo checks every
+   vendored crate against its recorded checksums, and `--locked` refuses a folder
+   that does not match the committed `Cargo.lock`, so a stale or altered folder
+   fails the build instead of drifting. Delete the folders to go back to a normal
+   connected build.
+
+CI proves this path on every PR: the `rust-vendored-offline` job in
+`.github/workflows/ci.yml` vendors on a connected runner, then builds both
+sidecars on Linux and Windows with an empty cargo home and cargo's network
+switched off.
+
+This covers the Rust sidecars only. The other `dist:win` inputs (the `bun install`
+dependency tree and the SHA-pinned runtimes `build/fetch-runtimes.ts` downloads)
+must be staged on the build machine separately.
+
 ## 2. Sign
 
 Two supported paths, no secrets in the repo either way:
@@ -161,5 +204,10 @@ need a real Windows device or VM per target channel.
       the user's; org wipe policy is a separate Intune script if wanted).
 - [ ] Signed artifacts: `signtool verify /pa` passes; MSIX installs without the
       sideload trust prompt.
+- [ ] Bundled exes signed: `signtool verify /pa` also passes on the exes under the
+      install's `resources` folder (`repo\bin\lucid-engine.exe`, `lucid-holder.exe`,
+      `lucid-pty.exe` and the runtimes). CI's signature step already fails a signed
+      build when any of them is unsigned or untimestamped; only `resources\mxc`
+      keeps Microsoft's own signature by design.
 - [ ] Supersedence: N -> N+1 shows as an upgrade, not a second entry in
       Programs and Features.

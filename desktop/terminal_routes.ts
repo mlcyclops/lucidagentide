@@ -26,16 +26,16 @@
 //   killTerminal(id) -> boolean;  endTerminal(id, ms?) -> Promise<boolean>   (kill and wait for the program to go)
 // openTerminal applies exactly the panel's policy: the managed switch, the allowed folders, the scrubbed environment;
 // `command` resolves to an absolute path or a PATH entry (terminal_policy.resolveCommand), never through a shell.
+// A refused open (policy or folder) is audited as a block; the host audits every open and exit.
 // P-TERM.2 (ADR-0801) uses it for an outside agent's CLI (external_lanes.ts, `env` = its allowlist, tab labeled
 // "Outside the Lucid gate").
 
 import { basename } from "node:path";
-import { providerConfigEnvs } from "./env_name_policy.ts";
+import { liveProviderNames } from "./child_env.ts";
 import { managedConfig, type ManagedConfig } from "./managed_config.ts";
 import { tokenValid } from "./origin_guard.ts";
-import { load as loadSettings } from "./settings_store.ts";
-import { MAX_INPUT, TerminalHost, UNAVAILABLE, type TerminalEvent, type TerminalInfo } from "./terminal_host.ts";
-import { defaultShell, folderAllowed, resolveCommand, terminalEnv, terminalFolders, terminalPolicy, type TerminalFolder, type TerminalPolicyView } from "./terminal_policy.ts";
+import { auditTerminal, MAX_INPUT, TerminalHost, UNAVAILABLE, type TerminalAudit, type TerminalEvent, type TerminalInfo } from "./terminal_host.ts";
+import { defaultShell, folderKind, resolveCommand, terminalEnv, terminalFolders, terminalPolicy, type TerminalFolder, type TerminalPolicyView } from "./terminal_policy.ts";
 import { currentWorkspace } from "./workspace.ts";
 
 export const TERMINAL_ROUTES: readonly string[] = ["/api/terminal", "/api/terminal/open", "/api/terminal/stream", "/api/terminal/input", "/api/terminal/resize", "/api/terminal/kill"];
@@ -52,6 +52,8 @@ export interface TerminalCtx {
   /** Env names that hold provider keys: what Settings > Providers configures plus every key the user saved. */
   providerNames?: () => Iterable<string>;
   host?: TerminalHost;
+  /** Where a refused open's block event goes (the host audits each open and exit itself). */
+  audit?: TerminalAudit;
 }
 
 export interface TerminalRouteDeps extends TerminalCtx {
@@ -84,8 +86,10 @@ function liveFolders(c: TerminalCtx): TerminalFolder[] {
   return terminalFolders((c.workspace ?? currentWorkspace)(), c.lanes());
 }
 
-function providerNames(): string[] {
-  return [...providerConfigEnvs(), ...Object.keys(loadSettings().keys ?? {})];
+/** A refused open, audited as a block (metadata only: the reason the panel shows, never the folder asked for). */
+function refuse(c: TerminalCtx, status: number, error: string, origin: string): OpenTerminalResult {
+  (c.audit ?? auditTerminal)({ category: "exec", type: "exec_decision", decision: "block", severity: "low", tool: "terminal", reason: `refused (origin ${origin}): ${error}`.slice(0, 200) });
+  return { ok: false, status, error };
 }
 
 export interface OpenTerminalRequest {
@@ -119,10 +123,11 @@ export function terminalBlocked(c: TerminalCtx): { reason: string; managed: bool
 
 /** Open a terminal under the panel's policy (see the header). */
 export function openTerminal(c: TerminalCtx, r: OpenTerminalRequest): OpenTerminalResult {
+  const origin = r.outsideGate ? "outside agent" : r.origin ?? "user";
   const policy = livePolicy(c);
   if (!policy.allowed) {
     hostOf(c).killAll();
-    return { ok: false, status: 403, error: policy.reason };
+    return refuse(c, 403, policy.reason, origin);
   }
   const folders = liveFolders(c);
   let cwd = typeof r.cwd === "string" ? r.cwd.trim() : "";
@@ -135,8 +140,9 @@ export function openTerminal(c: TerminalCtx, r: OpenTerminalRequest): OpenTermin
   }
   if (!cwd) cwd = folders.find((f) => f.kind === "workspace")?.path ?? "";
   if (!cwd) return { ok: false, status: 409, error: "Choose a workspace folder first: a terminal opens in your workspace or in an agent's folder." };
-  if (!folderAllowed(cwd, folders)) {
-    return { ok: false, status: 403, error: "A terminal opens only in your workspace or in an agent's folder (its own copy of the project), and that folder is neither." };
+  const kind = folderKind(cwd, folders);
+  if (!kind) {
+    return refuse(c, 403, "A terminal opens only in your workspace or in an agent's folder (its own copy of the project), and that folder is neither.", origin);
   }
   label ||= folders.find((f) => f.path === cwd)?.label ?? (basename(cwd) || cwd);
   const env = r.env ?? (c.env ?? (() => process.env))();
@@ -145,8 +151,8 @@ export function openTerminal(c: TerminalCtx, r: OpenTerminalRequest): OpenTermin
     return { ok: false, status: 422, error: r.command ? `${r.command} was not found, or its arguments cannot be passed safely.` : "No shell was found on this computer to run in the terminal." };
   }
   const opened = hostOf(c).open({
-    cwd, program: plan.program, args: plan.args, env: terminalEnv(env, (c.providerNames ?? providerNames)()),
-    cols: r.cols ?? 80, rows: r.rows ?? 24, label: (r.label ?? label).slice(0, 80), programLabel: plan.label,
+    cwd, program: plan.program, args: plan.args, env: terminalEnv(env, (c.providerNames ?? liveProviderNames)()),
+    cols: r.cols ?? 80, rows: r.rows ?? 24, label: (r.label ?? label).slice(0, 80), programLabel: plan.label, folderKind: kind,
     ...(r.laneId ? { laneId: r.laneId } : {}), origin: r.origin ?? "user", ...(r.outsideGate ? { outsideGate: true } : {}),
   });
   return opened.ok ? opened : { ok: false, status: 503, error: opened.error };
@@ -233,7 +239,8 @@ export async function handleTerminalRoutes(req: Request, p: string, d: TerminalR
   if (p === "/api/terminal") {
     if (req.method !== "GET") return fail(405, "method not allowed");
     const bin = host.binary();
-    const shell = defaultShell((d.env ?? (() => process.env))());
+    // Turned off: no shell is offered (the panel shows the policy's reason instead).
+    const shell = policy.allowed ? defaultShell((d.env ?? (() => process.env))()) : null;
     return ok({
       policy, available: !!bin, unavailable: bin ? "" : UNAVAILABLE,
       shell: shell?.label ?? "", folders: liveFolders(d), terminals: host.list(),
@@ -248,7 +255,10 @@ export async function handleTerminalRoutes(req: Request, p: string, d: TerminalR
     return streamResponse(req, host, id, Number(q.get("from") ?? 0)) ?? fail(404, "That terminal is closed.");
   }
   if (req.method !== "POST") return fail(405, "method not allowed");
-  if (!policy.allowed) return fail(403, policy.reason);
+  if (!policy.allowed) {
+    if (p === "/api/terminal/open") refuse(d, 403, policy.reason, "user");
+    return fail(403, policy.reason);
+  }
   const b = await jsonBody(req);
   if (!b) return fail(400, "a JSON body is required");
 

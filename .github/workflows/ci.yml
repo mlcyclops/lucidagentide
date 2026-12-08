@@ -164,6 +164,38 @@ jobs:
       - name: Terminal host against the real lucid-pty
         run: bun test --timeout 30000 desktop/terminal_host.test.ts desktop/terminal_routes.test.ts
 
+  # Air-gapped builds (desktop/build/cargo_vendor.ts, docs/WINDOWS-ENTERPRISE-DEPLOYMENT.md "Air-gapped builds"):
+  # prove the documented procedure works. The connected half vendors both shipped sidecars with the package.json
+  # scripts; the air-gapped half builds them with an EMPTY cargo home (no registry cache, no index) and cargo's
+  # network switched off, so the build succeeds only if build-holder / build-pty really used the vendor folders.
+  rust-vendored-offline:
+    name: Rust sidecars build offline from vendored sources (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+      - name: Vendor crate sources (the connected machine)
+        working-directory: desktop
+        shell: bash
+        run: |
+          bun run vendor-holder
+          bun run vendor-pty
+      - name: Build lucid-holder and lucid-pty with no network (the air-gapped machine)
+        working-directory: desktop
+        shell: bash
+        env:
+          CARGO_HOME: ${{ runner.temp }}/cargo-home-offline
+          CARGO_NET_OFFLINE: "true"
+        run: |
+          bun run build-holder
+          bun run build-pty
+
   # ADR-0352 (P-TEST.W2): the developer machine is Windows, CI was Linux-only, and the gap grew
   # 8 standing environmental test failures that no PR ever saw (ADR-0351 fixed them). This leg
   # replicates the LOCAL gate (`make test`'s bun half: the full suite under TEST_IGNORES) on

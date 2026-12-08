@@ -273,6 +273,14 @@ jobs:
       # version resource (CompanyName, what Explorer's Properties > Details and Add/Remove Programs show),
       # so the name a user sees on the UAC prompt, in the file's details and in the installed-programs
       # list is the same one: TECHLEAD 187 LLC.
+      # Bundled exes: electron-builder signs every .exe that extraResources copies while copying it
+      # (app-builder-lib WinPackager.createTransformerForExtraFiles), so every exe under
+      # win-unpacked/resources (repo/bin/lucid-engine, lucid-holder, lucid-pty, netcat/nc.exe, the
+      # runtimes, ...) must carry the same valid, timestamped signature. They are Rust and bun-compiled
+      # binaries with no version resource, so CompanyName is not required of them. resources/mxc is the
+      # one exception: Microsoft's MXC executors ship with Microsoft's own signature on purpose
+      # (mxc-unsigned.cjs, issue #735; mxc_runtime.ts pins their bytes). The sidecars every install
+      # runs must be present, so a moved folder cannot turn this check into a no-op.
       - name: Verify Authenticode signatures (Windows, Azure Artifact Signing)
         if: runner.os == 'Windows' && env.LUCID_WIN_AZURE_SIGN == '1'
         shell: pwsh
@@ -280,7 +288,13 @@ jobs:
         run: |
           $files = @(Get-ChildItem release -File | Where-Object { $_.Extension -in '.exe', '.msi' }) + @(Get-ChildItem release/win-unpacked -File -Filter *.exe)
           if ($files.Count -eq 0) { throw "no Windows artifacts found under desktop/release" }
+          $resources = (Resolve-Path -LiteralPath release/win-unpacked/resources).Path
+          $mxc = Join-Path $resources 'mxc'
+          $bundled = @(Get-ChildItem -LiteralPath $resources -File -Recurse -Filter *.exe | Where-Object { $_.Extension -eq '.exe' -and -not $_.FullName.StartsWith($mxc + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase) })
           $bad = 0
+          foreach ($name in 'lucid-engine.exe', 'lucid-holder.exe', 'lucid-pty.exe') {
+            if (-not (Test-Path -LiteralPath (Join-Path $resources "repo/bin/$name") -PathType Leaf)) { Write-Host "MISSING  resources/repo/bin/$name"; $bad++ }
+          }
           foreach ($f in $files) {
             $s = Get-AuthenticodeSignature -LiteralPath $f.FullName
             $subject = if ($s.SignerCertificate) { $s.SignerCertificate.Subject } else { '<none>' }
@@ -289,7 +303,13 @@ jobs:
             if ($s.Status -ne 'Valid' -or $subject -notlike 'CN=TECHLEAD 187 LLC,*' -or -not $s.TimeStamperCertificate) { $bad++ }
             if ($company -ne 'TECHLEAD 187 LLC') { $bad++ }
           }
-          if ($bad -gt 0) { throw "$bad Windows artifact check(s) failed: every exe/msi must be validly signed and timestamped by TECHLEAD 187 LLC and name it as CompanyName" }
+          foreach ($f in $bundled) {
+            $s = Get-AuthenticodeSignature -LiteralPath $f.FullName
+            $subject = if ($s.SignerCertificate) { $s.SignerCertificate.Subject } else { '<none>' }
+            Write-Host "$($s.Status)  $subject  ts=$([bool]$s.TimeStamperCertificate)  resources/$($f.FullName.Substring($resources.Length + 1))"
+            if ($s.Status -ne 'Valid' -or $subject -notlike 'CN=TECHLEAD 187 LLC,*' -or -not $s.TimeStamperCertificate) { $bad++ }
+          }
+          if ($bad -gt 0) { throw "$bad Windows artifact check(s) failed: every exe/msi must be validly signed and timestamped by TECHLEAD 187 LLC, the installers and app exe must name it as CompanyName, and every bundled exe outside resources/mxc must be signed and timestamped too" }
 
       # Air-gap gate (ADR-0225): prove the PACKAGED app is self-contained — omp + the scanner's Python
       # resolve and RUN from bundled resources, so an air-gapped host works cold with no `bun add -g` /

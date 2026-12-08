@@ -250,8 +250,9 @@ export interface ManagedConfig {
    *  GPO flat value: `ExternalAgentsAllow` (DWORD). */
   externalAgents?: { allow?: boolean };
   /** P-TERM.1 (ADR-0800): the built-in Terminal panel (the user's own shell in the workspace or an agent's folder).
-   *  On unless `allow` is literally false, which turns it off and ends every open terminal. GPO flat value:
-   *  `TerminalAllow` (DWORD). */
+   *  `allow` literally false turns it off and ends every open terminal. Under a regulated posture
+   *  (regulated_policy.regulatedPosture: AsksageOnly, RequireFips or RequireIsolation) it is off unless `allow` is
+   *  literally true; under any other managed config it is on unless false. GPO flat value: `TerminalAllow` (DWORD). */
   terminal?: { allow?: boolean };
   /** ADR-0804: admin switches for features that reach a third-party service or act on their own. `false` turns one
    *  off. Under a regulated posture (managed AsksageOnly, RequireFips or RequireIsolation) the features marked off by

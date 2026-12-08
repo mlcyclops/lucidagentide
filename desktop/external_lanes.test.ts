@@ -10,6 +10,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
+import type { SecurityEventInput } from "./audit_export.ts";
 import { detectAgents, type PolicyView } from "./external_agents.ts";
 import { ExternalLaneManager, type XLaneDeps, type XTerminal } from "./external_lanes.ts";
 import type { XLaneView } from "./external_lane_view.ts";
@@ -289,6 +290,46 @@ describe("outside agents in a terminal (P-TERM.2)", () => {
     expect(await manager({ env: () => envWithPath(cliBin) }, cliBin).startInTerminal("codex")).toMatchObject({ ok: false, reason: expect.stringContaining("not available") });
     expect(await manager({ terminal: fakeTerminal().term, env: () => envWithPath(bin) }, bin).startInTerminal("codex")).toMatchObject({ ok: false, reason: expect.stringContaining("codex was not found on PATH") });
     expect(worktrees()).toBe(before);
+  }, T);
+
+  test("a terminal session is audited: one start and one end event with the agent id, a block for a refused start, no content", async () => {
+    const events: SecurityEventInput[] = [];
+    const audit = (e: SecurityEventInput): void => { events.push(e); };
+    const t = fakeTerminal();
+    const m = manager({ terminal: t.term, env: () => envWithPath(cliBin), audit }, cliBin);
+    const r = await m.startInTerminal("codex");
+    if (!r.ok) throw new Error(r.reason);
+    expect(events).toEqual([expect.objectContaining({ category: "exec", type: "exec_decision", decision: "allow", tool: "outside-agent:codex" })]);
+    t.live.delete(r.lane.terminalId);
+    m.list();
+    m.list();
+    await m.stop(r.lane.id);
+    expect(events).toHaveLength(2);
+    expect(events[1]).toMatchObject({ category: "exec", type: "exec_decision", decision: "allow", tool: "outside-agent:codex" });
+    for (const e of events) for (const leak of [r.lane.worktree, r.lane.cwd, cliBin]) expect(e.reason).not.toContain(leak);
+
+    events.length = 0;
+    const off = fakeTerminal({ blocked: () => "Acme turned the built-in terminal off." });
+    const refused = await manager({ terminal: off.term, env: () => envWithPath(cliBin), audit }, cliBin).startInTerminal("codex");
+    expect(refused).toEqual({ ok: false, reason: "Acme turned the built-in terminal off." });
+    expect(events).toEqual([expect.objectContaining({ decision: "block", tool: "outside-agent:codex" })]);
+  }, T);
+
+  test("the hand-off to a terminal is audited as a terminal session start, and its end when Stop ends it", async () => {
+    const events: SecurityEventInput[] = [];
+    const t = fakeTerminal();
+    const m = manager({ terminal: t.term, env: () => envWithPath(cliBin), audit: (e) => { events.push(e); } });
+    const lane = await started(m);
+    await turn(m, lane.id, "secret prompt text");
+    const allows = () => events.filter((e) => e.decision === "allow" && e.tool === "outside-agent:claude").length;
+    const before = allows();
+    const r = await m.toTerminal(lane.id);
+    if (!r.ok) throw new Error(r.reason);
+    const afterStart = allows();
+    expect(afterStart).toBeGreaterThan(before);
+    await m.stop(lane.id);
+    expect(allows()).toBeGreaterThan(afterStart);
+    for (const e of events) expect(e.reason ?? "").not.toContain("secret prompt text");
   }, T);
 
   test("outside agents turned off ends their terminals at once; the worktree waits for Stop", async () => {

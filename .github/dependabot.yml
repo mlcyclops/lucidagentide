@@ -61,6 +61,31 @@ updates:
         patterns: ["*"]
     labels: ["dependencies"]
 
+  # The two Rust sidecars every desktop installer ships: the agent holder and the terminal sidecar.
+  # Same policy as the relay: RustSec security updates arrive as their own PRs, routine bumps are
+  # grouped, and every PR runs the cargo audit (lucid-relay-audit.yml, one job per crate).
+  - package-ecosystem: cargo
+    directory: "/native/lucid-holder"
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      lucid-holder-cargo:
+        applies-to: version-updates
+        patterns: ["*"]
+    labels: ["dependencies"]
+
+  - package-ecosystem: cargo
+    directory: "/native/lucid-pty"
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      lucid-pty-cargo:
+        applies-to: version-updates
+        patterns: ["*"]
+    labels: ["dependencies"]
+
   # Python scanner sidecar (pyproject; zero runtime deps today, pytest dev only).
   - package-ecosystem: pip
     directory: "/scanner-sidecar"

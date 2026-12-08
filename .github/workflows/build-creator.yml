@@ -179,6 +179,11 @@ jobs:
 
       # P-RELEASE.6 (ADR-0447): the same signature proof as build-desktop.yml, against CREATOR bytes.
       # P-RELEASE.7 (ADR-0450): plus the version resource's CompanyName, as build-desktop.yml checks.
+      # Bundled exes, as build-desktop.yml checks: electron-builder signs every .exe extraResources copies
+      # (WinPackager.createTransformerForExtraFiles), so every exe under win-unpacked/resources must be
+      # validly signed and timestamped too, without CompanyName (Rust and bun-compiled binaries carry
+      # none). No resources/mxc exception here: Creator does not use mxc-unsigned.cjs, so anything under
+      # resources/mxc went through the same signing pass. The sidecars must be present.
       - name: Verify Authenticode signatures (Windows, Azure Artifact Signing)
         if: runner.os == 'Windows' && env.LUCID_WIN_AZURE_SIGN == '1'
         shell: pwsh
@@ -186,7 +191,18 @@ jobs:
         run: |
           $files = @(Get-ChildItem release-creator -File | Where-Object { $_.Extension -eq '.exe' }) + @(Get-ChildItem release-creator/win-unpacked -File -Filter *.exe)
           if ($files.Count -eq 0) { throw "no Windows artifacts found under desktop/release-creator" }
+          $resources = (Resolve-Path -LiteralPath release-creator/win-unpacked/resources).Path
+          $bundled = @(Get-ChildItem -LiteralPath $resources -File -Recurse -Filter *.exe | Where-Object { $_.Extension -eq '.exe' })
           $bad = 0
+          foreach ($name in 'lucid-engine.exe', 'lucid-holder.exe', 'lucid-pty.exe') {
+            if (-not (Test-Path -LiteralPath (Join-Path $resources "repo/bin/$name") -PathType Leaf)) { Write-Host "MISSING  resources/repo/bin/$name"; $bad++ }
+          }
+          foreach ($f in $bundled) {
+            $s = Get-AuthenticodeSignature -LiteralPath $f.FullName
+            $subject = if ($s.SignerCertificate) { $s.SignerCertificate.Subject } else { '<none>' }
+            Write-Host "$($s.Status)  $subject  ts=$([bool]$s.TimeStamperCertificate)  resources/$($f.FullName.Substring($resources.Length + 1))"
+            if ($s.Status -ne 'Valid' -or $subject -notlike 'CN=TECHLEAD 187 LLC,*' -or -not $s.TimeStamperCertificate) { $bad++ }
+          }
           foreach ($f in $files) {
             $s = Get-AuthenticodeSignature -LiteralPath $f.FullName
             $subject = if ($s.SignerCertificate) { $s.SignerCertificate.Subject } else { '<none>' }
@@ -195,7 +211,7 @@ jobs:
             if ($s.Status -ne 'Valid' -or $subject -notlike 'CN=TECHLEAD 187 LLC,*' -or -not $s.TimeStamperCertificate) { $bad++ }
             if ($company -ne 'TECHLEAD 187 LLC') { $bad++ }
           }
-          if ($bad -gt 0) { throw "$bad Windows artifact check(s) failed: every exe must be validly signed and timestamped by TECHLEAD 187 LLC and name it as CompanyName" }
+          if ($bad -gt 0) { throw "$bad Windows artifact check(s) failed: every exe must be validly signed and timestamped by TECHLEAD 187 LLC, the installers and app exe must name it as CompanyName, and every bundled exe under resources must be signed and timestamped too" }
 
       # The three release gates that protect Agent bytes, pointed at CREATOR bytes. All three scripts
       # default to desktop/release; Creator packages into desktop/release-creator, so without
