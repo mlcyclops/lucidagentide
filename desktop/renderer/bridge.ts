@@ -15,6 +15,7 @@ import type { SpecFileSummary } from "../../harness/agent/file_store.ts"; // P-A
 import type { UserCommand } from "../../harness/commands/spec.ts"; // P-CMD.1: user-authored slash commands
 import type { AgentRunTrace, TraceSummary } from "../../harness/agent/trace.ts"; // P-AGENT.13: run traces
 import { newStageId, STAGE_ATTEMPT_MS } from "./queue_model.ts"; // P-FLEET.STAGE1 (ADR-0609): idempotent, timed staging
+import type { LaneReviewResult, ReviewNote } from "../lane_review_model.ts"; // P-DIFFNOTE.1 (ADR-0782): Review changes
 import { isSystemStatus, type SystemStatusView } from "./system_guard.ts"; // P-SYSRES.1: resource guard view (types owned there - layering rule)
 import { isCreatorResources, type CreatorResourcesView } from "./creator_monitor.ts"; // CREATOR-0 (ADR-0283): odometer view types live there
 import { isCreatorStudio, type CreatorStudioView } from "./creator_studio.ts"; // CREATOR-0 (ADR-0282): Studio view types live there
@@ -306,6 +307,7 @@ export interface ConfigOption {
 import type { ProgressView } from "../turn_progress.ts"; // P-PROGRESS.1 (DOM-free, types only)
 import type { SeedRecord } from "./fleet_dock_model.ts"; // P-FLEET.DOCK1: a lane transcript record (types only, owned there)
 import type { NetView } from "./net_status.ts"; // P-NETSTAT.1 (ADR-0423): the network indicator's view (owned there)
+import type { UsageMeterView } from "../usage_meter.ts"; // P-USAGE.1 (ADR-0790): the usage meter's view (owned there)
 import type { JobsData, JobTargetView, JobView } from "./jobs_view.ts"; // P-SCHED.1 (ADR-0443): scheduled lane jobs (owned there)
 export type { NetView };
 import type { WaitView } from "../write_claims.ts"; // P-WAIT.1 (types only)
@@ -357,7 +359,17 @@ export interface LaneView {
   waiting?: WaitView;
   /** P-REPO.1 (ADR-0406): the repo this lane works on and where its commits go; absent until probed. */
   repo?: RepoContext;
+  /** P-WTSETUP.1 (ADR-0787): the lane's worktree setup run; absent when nothing ran for it. */
+  setup?: LaneSetupSummary;
+  /** P-WTSETUP.1: why the lane's staged prompts wait (its worktree setup); never drained while present. */
+  held?: string;
+  /** P-COORD.1 (ADR-0785): present only on a coordinator's worker lane: who started it and how deep it sits. */
+  coord?: CoordLink;
 }
+import type { LaneSetupSummary } from "../worktree_setup.ts";
+export type { LaneSetupSummary };
+import type { CoordLink, CoordSettingsView } from "../coord_view.ts"; // P-COORD.1 (ADR-0785): types only
+export type { CoordLink, CoordSettingsView };
 // P-REPO.1 (ADR-0406): repo identity + the spoke picker's lists. Shapes owned by the engine modules.
 import type { RepoContext, RepoView } from "../repo_identity.ts";
 import type { GithubRepoList, LocalRepoChoice, RemoteRepoChoice } from "../repo_probe.ts";
@@ -1005,6 +1017,9 @@ export interface LucidBridge {
   /** P-CTX.2b (ADR-0579): read / store the tool-result window choice (applies at the next agent start). */
   resultWindow(): Promise<ResultWindowView | null>;
   setResultWindow(setting: ResultWindowSetting): Promise<ResultWindowView | null>;
+  /** P-COORD.1 (ADR-0785): read / store the coordinator worker depth cap (the engine enforces it). */
+  coordSettings(): Promise<CoordSettingsView | null>;
+  setCoordSettings(maxDepth: number): Promise<KgwReply<CoordSettingsView>>;
   /** P-ASKLUCID.1 (ADR-0581): one question to Ask Lucid with the recent turns of the side conversation.
    *  P-ASKLUCID.SPEED1: `onPhase` streams where the answer is (reading, scanning, asking + model, queued, starting,
    *  writing) while it is made. */
@@ -1133,6 +1148,8 @@ export interface LucidBridge {
   // `setRateLimitProbe` flips the opt-in.
   rateLimits(force?: boolean): Promise<{ enabled: boolean; limits: ProbedLimit[] } | null>;
   setRateLimitProbe(enabled: boolean): Promise<unknown>;
+  /** P-USAGE.1 (ADR-0790): per-provider usage from captured rate-limit headers (no extra provider call). */
+  usageLimits(): Promise<UsageMeterView | null>;
   // ADR-0009 Phase D: developer Logs view + its opt-in toggle.
   dev(): Promise<DevView | null>;
   setDeveloperMode(enabled: boolean): Promise<unknown>;
@@ -1271,7 +1288,8 @@ export interface LucidBridge {
   /** P-FLEET.WT1: `worktree` runs the lane in its own git worktree on a new branch (the user accepted the merge risk). */
   /** P-PUSH.PAR1 (ADR-pending): `code: "no-repo"` marks a worktree refusal because the folder is not a git
    *  repo with a commit, so the composer's Push now can fall back to steering the running turn. */
-  fleetSpawn(opts: { cwd: string; model?: string; name?: string; repoUrl?: string; pat?: string; sessionId?: string; worktree?: boolean }): Promise<{ ok: boolean; lane?: LaneView; reason?: string; code?: "no-repo"; worktree?: { path: string; branch: string } } | null>;
+  /** P-ISSUE.1 (ADR-0784): `branch` names the worktree's branch (used with `worktree`); an existing one is checked out. */
+  fleetSpawn(opts: { cwd: string; model?: string; name?: string; repoUrl?: string; pat?: string; sessionId?: string; worktree?: boolean; branch?: string }): Promise<{ ok: boolean; lane?: LaneView; reason?: string; code?: "no-repo"; worktree?: { path: string; branch: string } } | null>;
   /** P-FLEET.L3: `images` ride as ACP image blocks after the text, exactly like the master chat.
    *  P-ATTACH.1 (ADR-0598): `attachments` are staged file ids, as for sendPrompt. */
   fleetPrompt(laneId: string, text: string, onEvent: (e: LaneEvent) => void, images?: LaneImage[], attachments?: string[], stageId?: string): Promise<void>;
@@ -1281,6 +1299,11 @@ export interface LucidBridge {
    *  retried on a timeout with that same id, so a slow engine never hangs the composer and never stages twice.
    *  Null after the last attempt: the engine did not answer. */
   fleetQueueAdd(laneId: string, text: string, images?: LaneImage[], attachments?: string[], stageId?: string): Promise<{ ok: boolean; queued?: number; reason?: string; duplicate?: boolean } | null>;
+  /** P-DIFFNOTE.1 (ADR-0782): what a lane changed against its base, as files of hunks. Null = no answer. */
+  fleetReview(laneId: string): Promise<LaneReviewResult | null>;
+  /** P-DIFFNOTE.1: the review's line notes, composed and scanned by the engine into ONE prompt and staged on the lane
+   *  (the fleetQueueAdd path, same stage id retries). Null after the last attempt: the engine did not answer. */
+  fleetReviewSend(laneId: string, notes: ReviewNote[], stageId: string): Promise<{ ok: boolean; queued?: number; reason?: string; duplicate?: boolean; notes?: number } | null>;
   /** P-PUSH.PAR1 (ADR-pending): `expect` (the item's full text) makes a late remove fail closed instead of
    *  deleting whichever prompt slid into `index` meanwhile. */
   fleetQueueRemove(laneId: string, index: number, expect?: string): Promise<{ ok: boolean } | null>;
@@ -1917,6 +1940,8 @@ interface NativeShell {
   kgDeviceAuto?(on: boolean): Promise<boolean>;
   kgDeviceForget?(): Promise<boolean>;
   onKgDeviceUnlocked?(cb: (r: KgDeviceReply & { label?: string | null }) => void): void;
+  // P-ATTN.1 (ADR-0781): a "Needs you" OS notification was clicked (main already focused the window).
+  onAttentionOpen?(cb: (laneId: string) => void): void;
 }
 declare global { interface Window { lucid?: NativeShell } }
 const shell: NativeShell | undefined = typeof window !== "undefined" ? window.lucid : undefined;
@@ -2214,6 +2239,8 @@ export const bridge: LucidBridge = {
   codeGraphAgent: () => getData("/api/codegraph/agent"),
   resultWindow: () => getData("/api/result-window"), // P-CTX.2b (ADR-0579)
   setResultWindow: (setting) => post("/api/result-window", { setting }),
+  coordSettings: () => getData("/api/coord/settings"), // P-COORD.1 (ADR-0785)
+  setCoordSettings: (maxDepth) => postReply("/api/coord/settings", { maxDepth }),
   askLucid: (text, history, extras, onPhase) => (onPhase ? askLucidStream({ text, history, ...(extras ?? {}) }, onPhase) : post("/api/ask-lucid", { text, history, ...(extras ?? {}) })), // P-ASKLUCID.1 (ADR-0581)
   askLucidWarm: () => post("/api/ask-lucid/warm", {}), // P-ASKLUCID.SPEED1
   buddySuggest: (req) => post("/api/buddy/suggest", req), // P-BUDDY.1 (ADR-0667)
@@ -2317,6 +2344,7 @@ export const bridge: LucidBridge = {
   budget: () => getData("/api/budget"),
   rateLimits: (force) => getData(`/api/ratelimits${force ? "?force=1" : ""}`),
   setRateLimitProbe: (enabled) => post("/api/ratelimits", { enabled }),
+  usageLimits: () => getData("/api/usage/limits"),
   dev: () => getData("/api/dev"),
   setDeveloperMode: (enabled) => post("/api/dev", { enabled }),
   mcpList: () => getData("/api/mcp"),
@@ -2407,6 +2435,14 @@ export const bridge: LucidBridge = {
     const body = { laneId, text, ...(images?.length ? { images } : {}), ...(attachments?.length ? { attachments } : {}), stageId: stageId ?? newStageId() };
     for (const ms of STAGE_ATTEMPT_MS) {
       const r = await postTimed("/api/fleet/queue", body, ms) as { ok: boolean; queued?: number; reason?: string; duplicate?: boolean } | null;
+      if (r) return r;
+    }
+    return null;
+  },
+  fleetReview: (laneId) => getData(`/api/fleet/review?laneId=${encodeURIComponent(laneId)}`), // P-DIFFNOTE.1 (ADR-0782)
+  fleetReviewSend: async (laneId, notes, stageId) => {
+    for (const ms of STAGE_ATTEMPT_MS) {
+      const r = await postTimed("/api/fleet/review/send", { laneId, notes, stageId }, ms) as { ok: boolean; queued?: number; reason?: string; duplicate?: boolean; notes?: number } | null;
       if (r) return r;
     }
     return null;

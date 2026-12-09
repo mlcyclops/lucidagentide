@@ -25,8 +25,10 @@
 // agents waiting on the user across boards.
 
 import { $, el } from "./dom.ts";
+import { paintCoordBadge } from "./coord_badge.ts"; // P-COORD.1 (ADR-0785): a coordinator's worker lane says so
 import { esc } from "./format.ts";
 import { icon } from "./icons.ts";
+import { openGitAiPanel } from "./git_ai_panel.ts"; // P-GITAI.1 (ADR-0783): the commit panel, when Review changes is absent
 import { popover, setTip, showToast } from "./ui.ts"; // P-FLEET.L18: the per-card group menu; P-PUSH.PAR1: the parallel-push notice; P-TIP.1: setTip
 import { tipEsc, tipValue } from "./tip_text.ts"; // P-TIP.1 (ADR-0599): premium tooltips, never a native title
 import { adoptStagedIds, bindFileDrop, clipboardFiles, createAttachTray, folderDropNote, isAttachShortcut, missingFilesNote, mountPlusMenu, pickFiles, plusButtonTip, plusMenuItems, sentFileMeta, syncPlusButton, type AttachBridge, type AttachTray, type PlusItem } from "./attach_ui.ts"; // P-ATTACH.1 (ADR-0598): files on the lane bars
@@ -80,6 +82,7 @@ import type { WaitView } from "../write_claims.ts"; // P-WAIT.1 (types only)
 import { autofitPlan, CARD_DEF_W, CARD_GAP, CARD_MIN_H, CARD_MIN_W, clampSize, defaultCardW, focusPlan, gridFourPlan, heightFromDrag, loadLayout, maxCardW, reconcile, reorder, resizeShape, saveLayout, shareResize, sharesOf, snapSlot, widthFromDrag, type CardRect, type CardSize, type FitPlan, type FitWeight, type LaneLayout } from "./lane_layout.ts";
 // P-TOKENS.1: the lane's context-fill chip escalates on the SAME thresholds as the composer's token button.
 import { fmtTokens, fmtUsd, meterBadge, newMeter, onUsage, type MeterState } from "./token_meter.ts";
+import { onSetupChipClick, paintSetupChip } from "./worktree_settings.ts"; // P-WTSETUP.1 (ADR-0787): the worktree setup chip
 import { laneChipHostHtml, paintPreviewChip } from "./preview_chip.ts"; // P-PREVIEW.CHIP1: the one preview chip
 import type { ChipState } from "./preview_curtain.ts"; // P-PREVIEW-CURTAIN.1 (ADR-0621)
 import { vizBus } from "./viz_bus.ts"; // P-VIZ.1 (ADR-0622): the lane sink's Visualize tap
@@ -117,6 +120,9 @@ export interface FleetGridDeps extends FleetFns {
   /** P-PREVIEW.CHIPX1: the chip's red x. app.ts hides this lane's chip (card, spoke and Agent Worlds node) until
    *  the lane makes a different page. */
   dismissLanePreview?: (laneId: string) => void;
+  /** P-DIFFNOTE.1 (ADR-0782): the card's Changes button opens Review changes (lane_review_panel.ts), which holds
+   *  Commit. Absent, the button opens the commit panel directly. */
+  openLaneReview?: (laneId: string, laneName: string) => void;
   /** P-FLEET.L8: attach / release the MAIN composer on this lane, mid-turn. Optional and threaded from
    *  app.ts (like previewLaneFile) so this module never imports the app shell; absent, the promote button
    *  simply does not appear. `demoteLane` takes the id for symmetry - the server demotes whichever lane
@@ -132,6 +138,11 @@ export interface FleetGridDeps extends FleetFns {
   openKnowledge?: (anchor: HTMLElement) => void;
   openSkills?: (anchor: HTMLElement) => void;
   openConnectors?: () => void;
+  /** P-XCLI.1 (ADR-0791): the More menu's Outside agents row opens the outside-agent lanes panel. */
+  openOutsideAgents?: () => void;
+  /** P-ISSUE.1 (ADR-0784): the More menu's Issues row opens the Issues panel; `opener` (the More button) gets focus
+   *  back when it closes. */
+  openIssues?: (opener: HTMLElement) => void;
 }
 
 const FLEET_DOCK_KEY = "lucid.fleetDock.v1";
@@ -288,6 +299,8 @@ function moreMenuItems(): PlusItem[] {
     { id: "byrepo", label: "Group by repo", icon: icon("git", 15), kbd: check(groupByRepo), tip: tipValue("Group by repo", "Section the cards by the codebase each agent works on, in the same colors as the orbit. Your named groups come back when this is off."), run: () => toggleByRepo() },
     { id: "board", label: "New board", icon: icon("plus", 15), tip: tipValue("New board", "A named set of agents with its own layout. Board tabs appear once you have one."), run: () => { void addBoard(); } },
     { id: "home", label: "Open the grid first", icon: icon("star", 15), kbd: check(fleetHome() === "grid"), tip: tipValue("Open the grid first", "Make the grid what the Fleet button opens. The orbit has the same setting."), run: () => setFleetHome("grid") },
+    ...(deps?.openOutsideAgents ? [{ id: "outside", label: "Outside agents", icon: icon("shield", 15), tip: tipValue("Outside agents", "Claude Code, Gemini CLI or Codex on your own subscription, each in its own copy of your project. They run outside the LUCID gate, so they are off until you turn them on."), run: () => deps?.openOutsideAgents?.() } satisfies PlusItem] : []),
+    ...(deps?.openIssues ? [{ id: "issues", label: "Issues", icon: icon("issues", 15), tip: tipValue("Issues", "GitHub issues and pull requests for this repo, and your Linear issues. Start an agent on one: it works on its own branch in its own copy of the repo."), run: (a) => deps?.openIssues?.(a) } satisfies PlusItem] : []),
   ];
 }
 
@@ -350,7 +363,7 @@ export function openFleetGrid(): void {
       <button class="btn-mini fleet-add-btn fleet-next" data-fleet-next hidden data-tip="Next that needs you|Jumps to the next agent waiting for your approval or likely stuck: this board first, then your other boards, then Everything. Press again for the one after."></button>
       <button class="btn-mini fleet-add-btn" data-ask-lucid data-tip="Ask Lucid (Ctrl+Shift+L)|Ask about anything in this panel. He can read what is on your screen and every agent, and he opens on top of this panel.">${icon("spark", 12)} Ask</button>
       <button class="btn-mini fleet-add-btn" data-fleet-add data-tip="New agent|Start a new local agent in this grid. The Orbit map's + Agent does the same thing.">${icon("plus", 12)} Agent</button>
-      <button class="btn-mini fleet-add-btn fleet-more-btn" data-fleet-more type="button" data-tip="More|Orbit view, Visualize, layouts, boards, group by repo and the default view">More<span class="fleet-more-chev">${icon("chevron", 11)}</span></button>
+      <button class="btn-mini fleet-add-btn fleet-more-btn" data-fleet-more type="button" data-tip="More|Orbit view, Visualize, layouts, boards, group by repo, the default view, Issues and Outside agents">More<span class="fleet-more-chev">${icon("chevron", 11)}</span></button>
       <button class="share-dock-btn" data-dock-min aria-label="Minimize to pill" data-tip="Minimize (Esc, agents keep running)">${upArrow(16)}</button>
     </div>
     <div class="fleet-boards" data-fleet-boards role="tablist" aria-label="Boards"></div>
@@ -1531,6 +1544,7 @@ async function refresh(): Promise<void> {
       void backfill(run);
     }
     paintFrame(run);
+    if (run.card) paintCoordBadge(run.card, lane.coord); // P-COORD.1 (ADR-0785): "worker of <coordinator>, depth N"
     maybeDrain(run); // P-FLEET.L3: an idle lane with staged prompts runs the next one, streamed visibly
   }
   for (const [id, run] of [...runs]) {
@@ -1631,11 +1645,13 @@ function buildCard(run: LaneRun): HTMLElement {
       <button class="fleet-grp-chip" data-fleet-grp data-tip="Group|File this agent under a named group on the grid. Presentation only - the agent's work is untouched."></button>
       <span class="fleet-usage" data-fleet-usage data-tone="ok" hidden></span>
       <span class="fleet-health" data-fleet-health data-health-action="quiet" hidden></span>
+      <button class="fleet-setup" type="button" data-fleet-setup data-setup-state="running" hidden></button>
       <span class="fleet-quiet" data-fleet-quiet hidden></span>
       <span class="hud-ring lane-ring" data-lane-ring hidden data-tip="Progress|Working."><svg viewBox="0 0 22 22" width="15" height="15" aria-hidden="true"><circle class="hud-ring-track" cx="11" cy="11" r="8"/><circle class="hud-ring-arc" pathLength="100" cx="11" cy="11" r="8"/></svg></span>
       <select class="fleet-model" data-fleet-model aria-label="Agent model"></select>
       <button class="fleet-card-btn fleet-promote" data-fleet-promote aria-label="Talk to this agent from the main chat" data-tip="Talk to this agent from the main chat" hidden>${icon("arrowRight", 12)}</button>
       ${CARD_BOARDS_BTN}
+      <button class="fleet-card-btn" data-fleet-changes aria-haspopup="dialog" aria-label="Review and commit this agent's changes" data-tip="${deps?.openLaneReview ? "Changes|Opens what this agent changed: send it line notes as one prompt, or commit its staged files" : "Changes|Opens the commit panel: commit this agent's staged files, draft the message with AI, or send it failing checks and review comments"}">${icon("git", 12)}</button>
       <button class="fleet-card-btn fleet-copy" data-fleet-copy aria-label="Copy this agent's transcript" data-tip="Copy the whole transcript as plain text">${icon("copy", 12)}</button>
       <button class="fleet-card-btn fleet-auto-btn" data-fleet-auto aria-label="Toggle full auto-mode" data-tip="Full auto-mode|Approve every ask automatically">${icon("bolt", 12)}</button>
       <button class="fleet-card-btn" data-fleet-checkin aria-label="Check in on this agent" data-tip="Check in|Status, turns, last activity, queue depth">${icon("eye", 12)}</button>
@@ -1880,6 +1896,8 @@ function paintFrame(run: LaneRun): void {
         : `The harness canceled and resumed this agent in place: ${h.reason}`);
     }
   }
+  const setupChip = $("[data-fleet-setup]", card) as HTMLElement | null;
+  if (setupChip) paintSetupChip(setupChip, v.setup); // P-WTSETUP.1 (ADR-0787): the worktree setup, running / failed / waiting
   paintProgress(run); // P-PROGRESS.1
   // P-FLEET.L4: lanes have NO turn clock, so a long silent stretch must be LEGIBLE instead of fatal.
   // P-HEALTH.1: `openCalls` is WHY a silent lane is only quiet and not probed - a tool call is still out.
@@ -2270,13 +2288,23 @@ export type ParallelPushResult = { ok: true; laneId: string; name: string; branc
  *  Used by the lane chips here and by the main composer's chips (app.ts). */
 export async function pushToNewLane(src: PushSource, text: string, images: LaneImage[], opts: { announce: (lane: string) => void; /** P-ATTACH.1 (ADR-0598): staged file ids */ attachments?: string[] }): Promise<ParallelPushResult> {
   if (!deps) return { ok: false, reason: "the fleet is not ready yet" };
-  const d = deps;
-  const st = await d.fleetStatus().catch(() => null);
+  const st = await deps.fleetStatus().catch(() => null);
   if (!st) return { ok: false, reason: "the fleet engine did not answer" };
   const name = pushLaneName(src, st.lanes.map((l) => l.name));
   opts.announce(name);
+  return startWorktreeLane({ cwd: mainCheckoutCwd(src.cwd), model: src.model || undefined, name, prompt: (wt) => parallelPushPrompt(src, wt, text), images, attachments: opts.attachments });
+}
+
+/** A new lane on its own git worktree that runs `prompt` as its first turn, streamed into its card. Shared by Push
+ *  now (above) and the Issues panel's Start lane (P-ISSUE.1, ADR-0784), which names the worktree's `branch`.
+ *  `prompt` gets the branch and folder the engine actually made. Resolves ok only once the lane accepted the turn. */
+export async function startWorktreeLane(o: { cwd: string; model?: string; name: string; branch?: string; prompt: (wt: { branch: string; path: string }) => string; images?: LaneImage[]; attachments?: string[] }): Promise<ParallelPushResult> {
+  if (!deps) return { ok: false, reason: "the fleet is not ready yet" };
+  const d = deps;
+  const name = o.name;
+  const images = o.images ?? [];
   if (!dock) openFleetGrid();
-  const r = await d.fleetSpawn({ cwd: mainCheckoutCwd(src.cwd), model: src.model || undefined, name, worktree: true })
+  const r = await d.fleetSpawn({ cwd: o.cwd, model: o.model, name, worktree: true, ...(o.branch ? { branch: o.branch } : {}) })
     .catch((e: unknown) => ({ ok: false, reason: e instanceof Error ? e.message : String(e), code: undefined, lane: undefined, worktree: undefined }));
   if (!r?.ok || !r.lane || !r.worktree) return { ok: false, reason: r?.reason || "the engine refused the agent", ...(r?.code ? { code: r.code } : {}) };
   const lane = r.lane;
@@ -2287,7 +2315,7 @@ export async function pushToNewLane(src: PushSource, text: string, images: LaneI
   if (!run) { run = newRun(lane); runs.set(lane.id, run); }
   const target = run;
   beginOwnTurn(target); // P-FLEET.DOCK1: the refresh above may have opened a follow on the new lane
-  const full = parallelPushPrompt(src, { branch, path: lane.cwd }, text);
+  const full = o.prompt({ branch, path: lane.cwd });
   target.turns.push({ id: nextId(target, "t"), role: "user", text: full, tools: [], ...(images.length ? { images: images.map((im) => `data:${im.mimeType};base64,${im.data}`) } : {}) });
   target.pending = ""; target.pendingThinking = ""; target.pendingTools = [];
   target.streaming = true;
@@ -2296,7 +2324,7 @@ export async function pushToNewLane(src: PushSource, text: string, images: LaneI
   const refused = await new Promise<string | null>((resolve) => {
     let settled = false;
     const settle = (why: string | null): void => { if (!settled) { settled = true; resolve(why); } };
-    void d.fleetPrompt(lane.id, full, (e) => { settle(e.type === "error" ? e.message : null); onLaneEvent(lane.id, e); }, images, opts.attachments)
+    void d.fleetPrompt(lane.id, full, (e) => { settle(e.type === "error" ? e.message : null); onLaneEvent(lane.id, e); }, images, o.attachments)
       .catch((err: unknown) => {
         const m = err instanceof Error ? err.message : String(err);
         settle(m);
@@ -2316,7 +2344,7 @@ export async function pushToNewLane(src: PushSource, text: string, images: LaneI
 function maybeDrain(run: LaneRun): void {
   // P-PUSH.PAR1: the queue holds while a push from this lane is in flight; the push's settle (refresh)
   // resumes it.
-  if (!deps || !laneDrainReady({ streaming: run.streaming, queued: run.view.queued.length, status: run.view.status, pushing: pushingLanes.has(run.view.id) })) return;
+  if (!deps || !laneDrainReady({ streaming: run.streaming, queued: run.view.queued.length, status: run.view.status, pushing: pushingLanes.has(run.view.id), held: !!run.view.held })) return;
   const id = run.view.id;
   const next = run.view.queued[0]!;
   beginOwnTurn(run); // P-FLEET.DOCK1: the drained turn streams here, never also on a follow
@@ -2934,6 +2962,15 @@ function onClick(ev: Event): void {
   if (onRemoteLaneClick(t)) return;
   const card = t.closest(".fleet-card[data-lane]") as HTMLElement | null; if (!card || !deps) return;
   const run = runs.get(card.dataset.lane ?? ""); if (!run) return;
+  // P-DIFFNOTE.1, P-GITAI.1 (ADR-0782, ADR-0783): the one Changes button opens Review changes, whose Commit button
+  // opens the commit panel. Without the review dependency it opens the commit panel itself. The button takes focus
+  // first, so the dialog hands focus back to it when it closes.
+  const changes = t.closest("[data-fleet-changes]") as HTMLElement | null;
+  if (changes) {
+    if (deps.openLaneReview) { changes.focus({ preventScroll: true }); deps.openLaneReview(run.view.id, run.view.name); }
+    else openGitAiPanel(changes, { id: run.view.id, name: run.view.name });
+    return;
+  }
   // P-FLEET.L7: the chevron. `.open` goes on BOTH the button and the inline body, exactly as the composer's
   // .tchip does, and the flag is remembered on the tool RECORD so a repaint restores it.
   const chip = t.closest("[data-fleet-chip]") as HTMLElement | null;
@@ -2980,6 +3017,8 @@ function onClick(ev: Event): void {
   if (t.closest("[data-fleet-auto]")) { toggleAuto(run); return; }
   if (t.closest("[data-fleet-allow]")) { answer(run, true); return; }
   if (t.closest("[data-fleet-deny]")) { answer(run, false); return; }
+  const setupChip = t.closest<HTMLElement>("[data-fleet-setup]");
+  if (setupChip) { onSetupChipClick(run.view.id, run.view.setup, setupChip); return; } // P-WTSETUP.1 (ADR-0787): Retry, Start anyway, Settings
   if (t.closest("[data-fleet-retry]")) { runRetry(run); return; }
   if (t.closest("[data-fleet-respawn]")) { runRespawn(run); return; }
   // P-LIVENESS.1 (ADR-0418): the user's Stop command on a call marked likely stuck.

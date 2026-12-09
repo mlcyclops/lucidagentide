@@ -190,6 +190,24 @@ export interface ManagedSkillRegistry {
   remotes?: { name: string; kind: string; endpoint?: string }[];
 }
 
+/** ADR-0804: one admin switch per feature (regulated_policy.ts RegulatedFeature). */
+export interface ManagedFeatures {
+  /** The commit panel's and Issues panel's GitHub reads through the gh CLI. */
+  github?: boolean;
+  /** Linear issues in the Issues panel (api.linear.app). */
+  linear?: boolean;
+  /** Web Push notices to paired phones (the phone vendors' push services). */
+  phonePush?: boolean;
+  /** Push and Create PR from the commit panel. */
+  gitPush?: boolean;
+  /** The coord_* tools that let an agent start worker agents. */
+  coordinator?: boolean;
+  /** Agent names in OS notifications and phone notices (they can carry ticket titles). */
+  agentNames?: boolean;
+  /** Setup commands for new agent worktrees (Settings and the repository's .lucid/worktree-setup.json). */
+  worktreeSetup?: boolean;
+}
+
 export interface ManagedConfig {
   /** Shown as "Managed by <orgName>" in the UI. */
   orgName?: string;
@@ -228,6 +246,17 @@ export interface ManagedConfig {
   /** Absolute folder the relay's Chrome extension is installed to, so its path-derived extension id is the
    *  same on every machine and an admin can allowlist it. Absent or not absolute = omp's per-user folder. */
   browserRelayExtensionDir?: string;
+  /** P-XCLI.1 (ADR-0791): third-party ACP agents (Claude Code, Gemini CLI, Codex) in lanes OUTSIDE the LUCID gate.
+   *  Under ANY managed config they stay blocked unless `allow` is literally true, and even then every knob that
+   *  requires the gate (isolation, sandbox lock, AskSage-only, model or egress allowlists, FIPS) still blocks them.
+   *  GPO flat value: `ExternalAgentsAllow` (DWORD). */
+  externalAgents?: { allow?: boolean };
+  /** ADR-0804: admin switches for features that reach a third-party service or act on their own. `false` turns one
+   *  off. Under a regulated posture (managed AsksageOnly, RequireFips or RequireIsolation) the features marked off by
+   *  default in regulated_policy.ts stay off unless the value is literally `true`; CUI lockdown, FIPS and the egress
+   *  host lists still apply on top. GPO flat values (DWORD): FeatureGitHub, FeatureLinear, FeaturePhonePush,
+   *  FeatureGitPush, FeatureCoordinator, NotificationAgentNames, FeatureWorktreeSetup. */
+  features?: ManagedFeatures;
   /** Reserved/extensible: pinned mcpServers, BI endpoint, etc. */
   [k: string]: unknown;
 }
@@ -470,6 +499,14 @@ export function parseRegistryPolicy(regOutput: string): ManagedConfig | null {
 
   const brMode = str("BrowserRelay"); if (brMode) cfg.browserRelay = brMode; // the omp Chrome relay host
   const brDir = str("BrowserRelayExtensionDir"); if (brDir) cfg.browserRelayExtensionDir = brDir;
+  const xAllow = bool("ExternalAgentsAllow"); if (xAllow !== undefined) cfg.externalAgents = { ...(cfg.externalAgents ?? {}), allow: xAllow }; // P-XCLI.1 (ADR-0791)
+
+  // ADR-0804: per-feature admin switches.
+  const features: ManagedFeatures = { ...(cfg.features ?? {}) };
+  for (const [gpo, key] of [["FeatureGitHub", "github"], ["FeatureLinear", "linear"], ["FeaturePhonePush", "phonePush"], ["FeatureGitPush", "gitPush"], ["FeatureCoordinator", "coordinator"], ["NotificationAgentNames", "agentNames"], ["FeatureWorktreeSetup", "worktreeSetup"]] as const) {
+    const v = bool(gpo); if (v !== undefined) features[key] = v;
+  }
+  if (Object.keys(features).length) cfg.features = features;
 
   // ADR-0193 (P-COLLAB.6): embedded-relay governance.
   const collab: ManagedCollabPolicy = { ...(cfg.collab ?? {}) };
@@ -521,6 +558,7 @@ export function mergeManaged(base: ManagedConfig | null, over: ManagedConfig | n
   if (base.models || over.models) merged.models = { ...(base.models ?? {}), ...(over.models ?? {}) };
   if (base.logging || over.logging) merged.logging = { ...(base.logging ?? {}), ...(over.logging ?? {}) };
   if (base.collab || over.collab) merged.collab = { ...(base.collab ?? {}), ...(over.collab ?? {}) };
+  if (base.features || over.features) merged.features = { ...(base.features ?? {}), ...(over.features ?? {}) };
   return merged;
 }
 

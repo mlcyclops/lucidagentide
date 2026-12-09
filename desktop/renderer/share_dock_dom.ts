@@ -7,18 +7,22 @@
 
 import { DOCK_ESC_OVERLAYS, dockEscapes, restackDocks } from "./share_dock.ts";
 
+/** The floating docks that share the Dock tier's band. A `.side-panel` dock (Outside agents, ADR-0791) wears the dock's
+ *  look but sits on the Side panel tier (90, docs/UX-REVIEW.md), so it is never renumbered into the band. */
+const BAND = ".share-dock:not(.side-panel)";
+
 let raiseHooked = false;
 /** Put a dock above every other dock. The first call also hooks one delegated pointerdown, so clicking any
- *  .share-dock (Share, Join, Fleet, Timeline) brings it to the front. */
+ *  floating .share-dock (Share, Join, Fleet, Timeline) brings it to the front. */
 export function raiseDock(d: HTMLElement): void {
   if (!raiseHooked) {
     raiseHooked = true;
     document.addEventListener("pointerdown", (e) => {
-      const hit = e.target instanceof Element ? e.target.closest<HTMLElement>(".share-dock") : null;
+      const hit = e.target instanceof Element ? e.target.closest<HTMLElement>(BAND) : null;
       if (hit) raiseDock(hit);
     }, true);
   }
-  restackDocks(document.querySelectorAll<HTMLElement>(".share-dock"), d);
+  if (d.matches(BAND)) restackDocks(document.querySelectorAll<HTMLElement>(BAND), d);
 }
 /** Raise a dock and move focus into it (it is role="dialog"), so its Escape works straight after an open or restore
  *  from a chip, rail glyph or pill. */

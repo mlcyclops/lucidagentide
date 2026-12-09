@@ -6908,6 +6908,58 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped (2026-12-04):** `compact` layout/render option and CLI `--compact` (no 720px minimum frame, 32-unit margin); the frame takes in overhanging edge routes and label pills; lucid-sketch skill documents the flag and the single-column phone spec rule (ADR-0740).
 - **stubbed:** none.
 - **next:** lucid-agents.com learn.html ships its sketches with compact phone drawings (add-on ADR-A185).
+## P-BOTS.DOC (ADR-0792): lane bots asked from Slack, GitHub and Linear (proposal)
+- **shipped (2026-12-07):** `docs/proposals/lane-bots.md`: relay and direct transports with queueing while asleep, signed allow list checked before delivery, engine-composed "asked by" attribution, an enforced-versus-instructed table with draft-only and merge-only-when-asked held by tool policy, invariant 5 handling, event triggers on `ScheduledJob`, promotion-gated Markdown memory, decisions D1 to D11 and phases P-BOTS.1 to .5.
+- **stubbed:** no code; design only, status Proposed.
+- **next:** the owner settles D1 to D11, then P-BOTS.1 (bot profile and GitHub in direct mode).
+## P-ENDPOINT.1: a held lane follows its engine to a new port
+- **shipped (2026-12-07):** the engine writes `lane-holders/engine-endpoint.json` (port, pid; 0600, temp then rename) once bound; held lanes get its path in `LUCID_ENGINE_ENDPOINT` and `engineFetch` re-reads it on every call back, so the commit gate, notes, check-ins and agent-route tools reach an engine that came back on another port, still behind the channel proof (ADR-0789).
+- **stubbed:** none.
+- **next:** run `make demo-P-ENDPOINT.1` on Windows and Linux with the release holder build.
+## P-JOBPRE.1: scheduled job precheck and per-job missed-run grace
+- **shipped (2026-12-07):** a job's optional precheck runs in the lane's folder under the lane's exec policy before a scheduled fire; non-zero exit, timeout or refusal records `skipped_precheck` with the output tail; Run now bypasses it; per-job grace window with one catch-up at start; editor fields and History rows (ADR-0788).
+- **stubbed:** none (session reuse already existed: a recovered lane resumes its ledger session).
+- **next:** edit a saved job's precheck and grace in the sheet (today set at creation, or via `/api/jobs/update`).
+## P-USAGE.1: per-provider rate-limit usage in the status bar
+- **shipped (2026-12-07):** harness/omp/usage_capture_extension.ts forwards only the rate-limit headers of each provider response (omp `after_provider_response`, no extra request) to the engine; the status bar reads "Claude 82% · Codex 40%", amber from 80%, red at the limit, with a popover of each window's percent, reset time, auth kind, model and age (ADR-0790).
+- **stubbed:** none; the account and any header a provider does not send show as not reported.
+- **next:** offer a one-time toast when a window first crosses 80%, if users ask for more than the amber meter.
+## P-ATTN.1 (ADR-0781): "Needs you" attention notifications
+- **shipped (2026-12-07):** `attention.ts` (shared rules and `onAttention` hook), `attention_center.ts` inbox over `FleetLaneManager.laneViews()`, `GET /api/attention` and `POST /api/attention/ack`, Electron OS notifications that open the lane (`attention_notifier.ts`), the title bar bell with count and dropdown, Settings -> Notifications (on, sound, per kind) kept as `lucid.attention.v1`.
+- **stubbed:** none; OS notifications exist only in the desktop app (a browser view shows the bell alone).
+- **next:** the remote PWA web push attaches to `onAttention`.
+## P-GITAI.1: an agent card's commit panel: Draft with AI, Fix with AI, failing checks and review comments to the agent
+- **shipped (2026-12-07):** a git button on each local agent card opens a commit panel (desktop/renderer/git_ai_panel.ts, engine desktop/git_ai.ts, POST /api/git-ai/*): Draft with AI fills the message from the staged diff (cut at 40,000 characters, stated) through Ask Lucid's one-shot model call; Commit runs the user's hooks; a hook's rejection offers Fix with AI, which stages one constrained repair prompt (fix only the findings, never --no-verify, never commit or push) with the hook output scanned and fenced; with a signed-in gh and a pull request, failing checks (log tails capped) and review comments go to the agent the same way, and a missing or signed-out gh is said instead (ADR-0783).
+- **stubbed:** none.
+- **next:** a Push button beside Commit for an agent's branch, with the same pre-push hook handling.
+## P-DIFFNOTE.1: Review changes on a Fleet lane, line notes sent back as one prompt
+- **shipped (2026-12-07):** a Review button on each lane card opens the lane's diff against its base (staged, unstaged, its own commits, untracked files) as hunks; gutter "+" and Shift-drag plus `c` add line notes (Enter saves, Shift+Enter newline, Esc cancels; edit, delete, jump); "Send N notes to lane" stages ONE scanned prompt with each file, range and fenced quote, clearing the notes only once the lane took it (ADR-0782).
+- **stubbed:** none; a repository whose local config the git broker would refuse (filter or diff drivers, includes) is not diffed and the dialog names the key.
+- **next:** keep unsent notes across app restarts; a split (side-by-side) diff view.
+## P-ISSUE.1: an Issues panel that starts a worktree lane on a GitHub or Linear ticket
+- **shipped (2026-12-07):** rail Issues panel: the workspace repo's GitHub issues and pull requests through `gh`, Linear issues through a personal API key kept in the engine vault; filters assigned to me, state, team, has lane; unconfigured states as plain messages; Start lane re-reads and scans the ticket, fences all of it as untrusted, spawns a worktree lane on Linear's branch or `lucid/<issue-key>-<slug>`, and remembers the lane (Has lane, Open lane) (ADR-0784).
+- **stubbed:** none.
+- **next:** Linear OAuth instead of a personal key; start a lane on a pull request's own head branch.
+## P-XCLI.1: outside-agent lanes (Claude Code, Gemini CLI, Codex over ACP), outside the LUCID gate
+- **shipped (2026-12-07):** Fleet > More > Outside agents: agents found on PATH (`claude-agent-acp`, `gemini --acp`, `codex-acp`), off by default behind "Allow outside agents", blocked under any managed config unless `externalAgents.allow` and always under a gate-requiring knob; each lane runs in its own git worktree with an allowlisted environment (no LUCID keys, tokens, tools, MCP or client fs), is labeled "Outside the Lucid gate", asks Allow once or Deny, refuses paths outside its worktree, and Stop keeps its branch (ADR-0791).
+- **stubbed:** none; a CLI without its ACP adapter is listed as "Adapter missing" with the install command, since LUCID has no in-app terminal for a terminal lane.
+- **next:** run `make demo-P-XCLI.1` against real installs of the three adapters, then decide whether outside lanes join the Fleet grid and boards.
+## P-PICK.1: Pick element in the Preview panel
+- **shipped (2026-12-07):** Pick button and Ctrl+Shift+C in the Preview header; hover highlight with a tag/class label, click picks without pressing the page, Esc stops; each pick (unique selector, capped outerHTML, computed-style subset, box, screenshot in the desktop app, page, optional note) lands on the main composer as a scanned attachment chip named by its selector and reaches the model fenced as untrusted; several picks per message (ADR-0786).
+- **stubbed:** none; the screenshot needs the desktop app's capture seam, so the browser build says it was not captured.
+- **next:** offer Pick on the Fleet lane prompt bars and Ask Lucid, and let the agent request a pick from the user.
+## P-WTSETUP.1 (ADR-0787): worktree setup commands and the Worktrees list
+- **shipped (2026-12-07):** Settings > Workspace > Repository: the user's setup commands and timeout, the repository's `.lucid/worktree-setup.json` list that runs only once its exact list is approved (sha256, a changed list blocks again), run in each new agent worktree (scanned fail-closed, the lane's env overlay, vault-redacted output, process tree killed at the timeout, steps on the lane's activity), failure or block kept on the lane with a Fleet card chip and Retry; the lane's prompts are staged until the setup finishes (a failure or missing approval keeps them held until Retry succeeds or Start anyway); the Worktrees list (branch, ahead/behind, changed files, lock, missing folder, agent, setup log) with Remove (confirmed, warns on unmerged commits and changes), Force remove and Prune; branches with unmerged commits are kept.
+- **stubbed:** none; setup does not run for remote controller lanes, and setup records do not survive an engine restart (ADR-0787 Consequences).
+- **next:** Orca-style shared paths (`.worktreeinclude` copies of gitignored files such as `.env`) into new worktrees, reusing this card and its approval model.
+## P-COORD.1: coordinator lanes dispatch worker lanes in their own worktrees
+- **shipped (2026-12-07):** desktop/coord.ts (registry, POST /api/coord/call, one `{ ok, result | error }` envelope) and harness/omp/coord_extension.ts (coord_spawn / coord_send / coord_wait / coord_stop / coord_branches on master and lanes): workers are fleet lanes in their own worktrees, briefs become fleet goal tasks so results land in the task list, engine-enforced depth cap (`coordMaxDepth`, default 4) plus breadth caps, a stopped coordinator stops its workers, per-child HMAC identity, worker results scanned and fenced, branch diffstats via `worktreeDiffstat`; Settings "Coordinator workers" depth picker (UI-token route) and a "worker of <coordinator>, depth N" fleet card badge; the fake ACP agent's `coord` script step gives a QA engine real workers (ADR-0785).
+- **stubbed:** none.
+- **next:** show each worker's branch diffstat on its fleet card, with a review action that opens the branch for the user to merge.
+## P-PWAPUSH.1 (ADR-0793): phone push for "needs you"
+- **shipped (2026-12-07):** `web_push.ts` (RFC 8030 send, VAPID RFC 8292, aes128gcm RFC 8291 in WebCrypto, push service allow list), `phone_push.ts` (VAPID key and paired phones in the engine vault, bounded, pruned on 404/410, Turn off and Remove; `{ kind, lane }` payload behind the Notifications switches), `push`/`push-info` collab frames (EDIT guests only, sealed), `/api/phone-push` + revoke, Settings "Phone push" switch and paired phones, the LUCID Remote Notify me row and `sw.js` push + notificationclick.
+- **stubbed:** none; pushes need the desktop running and online, iPhone needs the Home Screen app (iOS 16.4+), and the paired phone rows have no real-UI proof (unit-tested routes).
+- **next:** a tap on a phone notice opens the named lane in LUCID Remote.
 - **shipped (2026-12-06):** P-UPDATE.2 (ADR-0742, #753): packaged gate DB (agent_obs.duckdb + .wal + .mirror.json) lives under LUCID_DATA_ROOT with a one-time rename out of the install folder; the scanner sidecar runs `python -B` so no __pycache__ lands in resources/repo; `make demo-P-UPDATE.2`.
 - **stubbed:** install-folder hash check runs against a simulated packaged layout, not a real NSIS/dmg build (none buildable on this mac).
 - **next:** P-UPDATE.3 per ADR-0743.

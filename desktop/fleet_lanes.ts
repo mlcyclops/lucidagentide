@@ -125,6 +125,8 @@ export interface LaneView {
   /** P-REPO.1 (ADR-0406): the repo this lane works on and where its commits go. Absent until the first
    *  background probe lands (the status poll never waits on git). */
   repo?: RepoContext;
+  /** P-WTSETUP.1 (ADR-0787): why the lane's prompts wait (staged, not drained) until its worktree setup is over. */
+  held?: string;
 }
 
 /** P-FLEET.L3: a pasted image riding a lane prompt - the P-VISION.1 shape the master chat uses. */
@@ -494,6 +496,8 @@ export class FleetLaneManager {
   /** LH-04: lane ids whose holder is alive but did not answer a reattach, with why. Its agent may still run, so no
    *  lane is started under such an id until a reattach reaches the holder or finds it gone. */
   readonly #unreached = new Map<string, string>();
+  /** P-WTSETUP.1 (ADR-0787): lanes whose prompts wait (staged, never run) until their worktree setup is over, with why. */
+  readonly #holds = new Map<string, string>();
   readonly #deps: Required<Pick<FleetLaneDeps, "argv" | "masterModel">> & Pick<FleetLaneDeps, "recordLaneSession" | "env" | "interject" | "carriedNotes" | "onWrite" | "preface" | "repo" | "offTask" | "remoteAudit"> & { masterSessionId?: () => string | null; sample: () => Promise<SystemSnapshot>; statDir: (path: string) => Promise<boolean>; statDirMs?: number; now: () => number };
   /** The rolling pressure window admission reads. Fed by #sampler (and by any status poll that arrives
    *  between ticks), trimmed by pushSample - never a full session's history. */
@@ -737,6 +741,13 @@ export class FleetLaneManager {
   async prompt(laneId: string, text: string, sink: (e: LaneEvent) => void, images: LaneImage[] = []): Promise<void> {
     const lane = this.#lanes.get(laneId);
     if (!lane) { sink({ type: "error", message: `unknown agent "${laneId}"` }); return; }
+    // P-WTSETUP.1 (ADR-0787): while the worktree setup holds the lane, a prompt is staged, never run; the release
+    // lets the queue drain it like any staged prompt.
+    if (this.#holds.has(laneId)) {
+      const r = this.enqueue(laneId, text, images);
+      sink(r.ok ? { type: "staged", queued: r.queued ?? lane.queue.length } : { type: "error", message: r.reason ?? "could not stage the prompt" });
+      return;
+    }
     if (lane.busy) { sink({ type: "error", message: "agent is busy - one turn at a time per agent" }); return; }
     if (lane.status === "stopped") { sink({ type: "error", message: "agent is stopped - respawn it to continue" }); return; }
     if (lane.status === "error" || lane.client.isDead || !lane.sessionId) {
@@ -937,7 +948,7 @@ export class FleetLaneManager {
    *  Synchronous, so the caller can hand off to prompt() with no await between this check and prompt()'s own. */
   stageIfBusy(laneId: string, text: string, images: LaneImage[], attachments: string[], stageId: string): { ok: boolean; queued?: number; reason?: string; duplicate?: boolean } | null {
     const lane = this.#lanes.get(laneId);
-    if (!lane?.busy) return null;
+    if (!lane?.busy && !this.#holds.has(laneId)) return null; // P-WTSETUP.1: a held lane stages too
     return this.enqueue(laneId, text, images, attachments, stageId);
   }
 
@@ -998,6 +1009,8 @@ export class FleetLaneManager {
     const lane = this.#lanes.get(laneId);
     if (!lane) { sink({ type: "error", message: `unknown agent "${laneId}"` }); return; }
     if (lane.busy) { sink({ type: "error", message: "agent is busy - the queue drains when the turn ends" }); return; }
+    const hold = this.#holds.get(laneId);
+    if (hold !== undefined) { sink({ type: "error", message: `staged prompts wait: ${hold}` }); return; } // P-WTSETUP.1
     const next = lane.queue.shift();
     if (!next) { sink({ type: "error", message: "queue is empty" }); return; }
     let text = next.text;
@@ -1146,6 +1159,7 @@ export class FleetLaneManager {
     // a per-lane wrapper for a lane that no longer exists and leak one entry per dismissal.
     for (const obs of this.#observers) obs.sinks.delete(lane.id);
     this.#lanes.delete(lane.id);
+    this.#holds.delete(lane.id);
     return { ok: true, ended };
   }
 
@@ -1168,7 +1182,7 @@ export class FleetLaneManager {
     this.#lastStatusAt = this.#deps.now();
     const a = await this.#admission();
     return {
-      lanes: [...this.#lanes.values()].map((l) => this.#view(l)),
+      lanes: this.laneViews(),
       resources: {
         cpuPct: a.cpuPct,
         memPct: a.memPct,
@@ -1180,6 +1194,12 @@ export class FleetLaneManager {
       masterModel: this.#deps.masterModel(),
       hub: this.#hub(),
     };
+  }
+
+  /** P-ATTN.1 (ADR-0781): every lane's view, synchronously. The attention inbox looks every 1.5 s and must not sample
+   *  the machine (status() does) or keep the sampler awake. */
+  laneViews(): LaneView[] {
+    return [...this.#lanes.values()].map((l) => this.#view(l));
   }
 
   /** P-WAIT.1: one of `laneId`'s writes waits for another worker's file (null: the wait ended). The
@@ -1209,6 +1229,24 @@ export class FleetLaneManager {
     if (this.#deps.masterSessionId?.() === sessionId) return "its session is open in the main composer. Open it there, or switch Main to another session first.";
     const holder = [...this.#lanes.values()].find((l) => l.id !== except && l.sessionId === sessionId && laneHoldsSession(l.status));
     return holder ? `its session is already running in agent "${holder.name}".` : null;
+  }
+
+  /** P-WTSETUP.1 (ADR-0787): a step the ENGINE ran for this lane outside its agent (a worktree setup command)
+   *  reaches the lane's open stream and every observer as a tool step, and counts as the lane's activity. The
+   *  agent's own state (status, open calls, health) is untouched. An unknown lane is ignored. */
+  noteActivity(laneId: string, e: Extract<LaneEvent, { type: "tool" }>): void {
+    const lane = this.#lanes.get(laneId);
+    if (!lane) return;
+    lane.lastActivityAt = this.#deps.now();
+    this.#emit(lane, e);
+  }
+
+  /** P-WTSETUP.1 (ADR-0787): hold the lane's prompts (`reason`: why, shown on its card) or release them (null).
+   *  Held prompts are staged; the card drains them once released. An unknown lane is ignored. */
+  setHold(laneId: string, reason: string | null): void {
+    if (!this.#lanes.has(laneId)) return;
+    if (reason === null) this.#holds.delete(laneId);
+    else this.#holds.set(laneId, reason);
   }
 
   // ── P-PWA-FOCUS.1: watching a lane's CONVERSATION, not just its status ────────────────────────────
@@ -1945,6 +1983,7 @@ export class FleetLaneManager {
       // writes waits for, while it does.
       ...(lane.busy || lane.client.isDead ? { progress: this.#progress(lane) } : {}),
       ...(lane.waiting ? { waiting: lane.waiting } : {}),
+      ...(this.#holds.has(lane.id) ? { held: this.#holds.get(lane.id) } : {}),
     };
   }
 }

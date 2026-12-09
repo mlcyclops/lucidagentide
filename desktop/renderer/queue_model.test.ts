@@ -297,6 +297,10 @@ describe("laneDrainReady (P-PUSH.PAR1)", () => {
     expect(laneDrainReady({ ...idle, streaming: true })).toBe(false);
     expect(laneDrainReady({ ...idle, queued: 0 })).toBe(false);
   });
+  test("P-WTSETUP.1: a lane whose worktree setup holds its prompts never drains until released", () => {
+    expect(laneDrainReady({ ...idle, held: true })).toBe(false);
+    expect(laneDrainReady({ ...idle, held: false })).toBe(true);
+  });
 });
 
 // P-FLEET.DRAIN1 (ADR-0644): measured in the real UI with one status answer held back 4 s (what a pegged machine

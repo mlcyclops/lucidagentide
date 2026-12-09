@@ -110,6 +110,9 @@ export interface GuiSettings {
   // asking the human for permission.
   fleetAutoApprove?: boolean;
   fleetAutoRiskAcceptedAt?: number;
+  // P-COORD.1 (ADR-0785): how many levels of coordinator workers may nest (1 to 8). Absent or out of range = 4.
+  // Enforced by the engine (coord.ts), never by the prompt.
+  coordMaxDepth?: number;
   // P-WSINIT.1: workspaces already offered the init/.agents-framework popup (path -> epoch ms of the
   // offer). Bounded to the 50 most recent so the map can never grow without limit.
   workspaceSetupAsked?: Record<string, number>;
@@ -142,6 +145,9 @@ export interface GuiSettings {
   developerMode?: boolean;
   // P-KG-SYM.1: expose the workspace code graph to the agent as a read-only `codegraph_query` tool.
   codeGraphAgent?: boolean;
+  // P-XCLI.1 (ADR-0791): allow lanes that run a third-party ACP agent (Claude Code, Gemini CLI, Codex) OUTSIDE the
+  // LUCID gate. OFF by default; managed policy can keep it off (external_agents.ts externalAgentPolicy).
+  externalAgentsEnabled?: boolean;
   // P-CTX.2b (ADR-0579): the tool-result window. Absent = sized to the chat model ("auto"); "omp" = omp's
   // 50 KB default; a number = a fixed spill threshold in KB. Read through resultWindowSetting().
   resultWindow?: "omp" | number;
@@ -354,6 +360,13 @@ export function setDeveloperMode(enabled: boolean): GuiSettings {
 export function setCodeGraphAgent(enabled: boolean): GuiSettings {
   const s = load(); s.codeGraphAgent = enabled; save(s); return s;
 }
+/** P-XCLI.1 (ADR-0791): the user's outside-agents switch. Off is stored as absence. */
+export function setExternalAgentsEnabled(enabled: boolean): GuiSettings {
+  const s = load();
+  if (enabled) s.externalAgentsEnabled = true; else delete s.externalAgentsEnabled;
+  save(s);
+  return s;
+}
 /** P-CTX.2b (ADR-0579): the stored tool-result window choice. Anything unrecognized reads as "auto". */
 export function resultWindowSetting(): ResultWindowSetting { return parseResultWindowSetting(load().resultWindow); }
 /** Persist the choice. "auto" is stored as absence, so a settings file that never chose stays untouched. */
@@ -363,6 +376,13 @@ export function setResultWindowSetting(v: unknown): ResultWindowSetting {
   if (next === "auto") delete s.resultWindow; else s.resultWindow = next;
   save(s);
   return next;
+}
+/** P-COORD.1 (ADR-0785): persist the coordinator worker depth cap (already validated, 1 to 8). The default (4) is
+ *  stored as absence, so a settings file that never chose stays untouched. */
+export function setCoordMaxDepth(depth: number, defaultDepth: number): void {
+  const s = load();
+  if (depth === defaultDepth) delete s.coordMaxDepth; else s.coordMaxDepth = depth;
+  save(s);
 }
 /** P-MODEL.11 (ADR-0602): the stored per-call model choice. Anything unrecognized reads as "off". */
 export function perCallModelSetting(): PerCallModelSetting { return parsePerCallModelSetting(load().perCallModel); }

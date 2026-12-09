@@ -54,6 +54,8 @@ const RAW: Record<string, string> = {
   bolt: P("M12 3 6 13h5l-1 8 6-11h-5z"),
   // clock (scheduled automations) - ring + hands
   clock: P("M12 5a7 7 0 1 0 0 14 7 7 0 0 0 0-14z") + P("M12 8.5V12l2.5 1.6"),
+  // P-ATTN.1 (ADR-0781): the "Needs you" bell - dome, flared rim, clapper
+  bell: P("M6.5 16.5V11a5.5 5.5 0 0 1 11 0v5.5") + P("M4.5 16.5h15") + P("M10.2 19.2a2 2 0 0 0 3.6 0") + P("M12 4v1.5"),
   // P-MEET.1: calendar (Meetings) - frame, two hangers, the header rule, one marked day
   calendar: P("M4.5 6.5h15v12a1 1 0 0 1-1 1h-13a1 1 0 0 1-1-1z") + P("M8 4.5v4") + P("M16 4.5v4")
     + P("M4.5 10.5h15") + "<circle cx='9' cy='14.5' r='1.2' fill='currentColor' stroke='none'/>",
@@ -105,6 +107,8 @@ const RAW: Record<string, string> = {
   volume: P("M5 9.5h3l4-3v11l-4-3H5z") + P("M15 9a4 4 0 0 1 0 6") + P("M17.5 7a7 7 0 0 1 0 10"),
   // P-REPORT.1: engineering reports — a document (folded corner) with two text lines
   report: P("M6.5 4.5h7l4 4v10.5a1 1 0 0 1-1 1h-10a1 1 0 0 1-1-1v-13.5a1 1 0 0 1 1-1z") + P("M13.5 4.5v4h4") + P("M8.8 12.5h6.4") + P("M8.8 15.3h6.4"),
+  // P-ISSUE.1 (ADR-0784): the Issues panel, a ticket stub with a notched edge and two lines of text
+  issues: P("M4 7.5A1.5 1.5 0 0 1 5.5 6h13A1.5 1.5 0 0 1 20 7.5V10a2 2 0 0 0 0 4v2.5a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 16.5V14a2 2 0 0 0 0-4z") + P("M8.5 10h7") + P("M8.5 14h4.5"),
   // P-REPORT.2: archive (box + lid + handle), restore (counter-clockwise arrow). `trash` already exists.
   archive: P("M4.5 6h15v3.5h-15z") + P("M6 9.5v8.5a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1V9.5") + P("M9.5 13h5"),
   restore: P("M5 12a7 7 0 1 0 2-4.9") + P("M5 4.5V8h3.5"),

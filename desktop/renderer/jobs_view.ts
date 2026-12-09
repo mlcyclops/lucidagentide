@@ -12,7 +12,7 @@ import { esc } from "./format.ts";
 import { icon } from "./icons.ts";
 import { tipEsc } from "./tip_text.ts"; // P-TIP.1 (ADR-0599)
 
-export type JobOutcome = "ok" | "error" | "timeout" | "waiting" | "suspended" | "cancelled";
+export type JobOutcome = "ok" | "error" | "timeout" | "waiting" | "suspended" | "cancelled" | "skipped_precheck";
 export interface JobRunView { startedAt: number; endedAt?: number; outcome: JobOutcome; laneId?: string; note?: string }
 export interface JobView {
   id: string; name: string; prompt: string; cron: string; armed: boolean; autoApprove: boolean; maxMinutes: number;
@@ -20,6 +20,8 @@ export interface JobView {
   nextFireAt: number | null; history: JobRunView[];
   /** P-SCHED.AGENT1: a one-time run (disarmed by the engine after its date). */
   once?: boolean;
+  /** P-JOBPRE.1 (ADR-0788): the precheck command (empty = none), its timeout, and the missed-run grace window. */
+  precheck?: string; precheckTimeoutSec?: number; graceMinutes?: number;
   target: { laneId?: string; name: string; cwd: string; model?: string; repo?: string };
 }
 export interface UpcomingFire { at: number; jobId: string; name: string; lane: string; repo: string }
@@ -113,6 +115,7 @@ function outcomePill(j: JobView, running: boolean): string {
   if (j.suspended) return `<span class="pill quarantined">suspended</span>`;
   if (!j.armed) return `<span class="pill dismissed">disarmed</span>`;
   if (j.lastOutcome === "waiting") return `<span class="pill dismissed">waiting on the agent</span>`;
+  if (j.lastOutcome === "skipped_precheck") return `<span class="pill dismissed">skipped by precheck</span>`;
   if (j.lastOutcome === "error" || j.lastOutcome === "timeout") return `<span class="pill quarantined">${esc(j.lastOutcome)}</span>`;
   return `<span class="pill">armed</span>`;
 }
@@ -120,19 +123,27 @@ function outcomePill(j: JobView, running: boolean): string {
 function runLine(r: JobRunView): string {
   const when = new Date(r.startedAt).toLocaleString();
   const dur = r.endedAt && r.endedAt > r.startedAt ? ` (${Math.max(1, Math.round((r.endedAt - r.startedAt) / 60_000))} min)` : "";
-  return `${when}: ${r.outcome}${dur}${r.note ? ` - ${r.note}` : ""}`;
+  return `${when}: ${r.outcome === "skipped_precheck" ? "skipped (precheck)" : r.outcome}${dur}${r.note ? ` - ${r.note.split("\n")[0]}` : ""}`;
+}
+
+/** P-JOBPRE.1: one history row; a precheck skip also carries the command's output tail (the note after line 1). */
+export function runRowHtml(r: JobRunView): string {
+  const tail = r.outcome === "skipped_precheck" && r.note ? r.note.split("\n").slice(1).join("\n").trim() : "";
+  return `<div class="job-run" data-run-outcome="${esc(r.outcome)}"${tail ? ` title="${tipEsc(tail)}"` : ""}>${esc(runLine(r))}</div>${tail ? `<pre class="job-run-tail" data-run-tail>${esc(tail)}</pre>` : ""}`;
 }
 
 /** One job row in the sheet. */
 export function jobRowHtml(j: JobView, now: number, running: boolean): string {
   const next = j.armed && !j.suspended ? `next ${fmtNext(j.nextFireAt, now)}` : j.suspended ? j.suspended : "not scheduled";
-  const hist = j.history.slice(0, 5).map((r) => `<div class="job-run">${esc(runLine(r))}</div>`).join("");
+  const hist = j.history.slice(0, 5).map(runRowHtml).join("");
+  const grace = j.missed === "skip" ? "skip" : `run once within ${j.graceMinutes ?? 120} min`;
   return `<div class="job-row" data-job="${esc(j.id)}">
     <div class="job-head">
       <b class="job-name">${esc(j.name)}</b>${outcomePill(j, running)}
       <span class="job-meta">${esc(describeCron(j.cron))} · ${esc(next)}</span>
     </div>
-    <div class="job-target">${icon("folder", 11)}<span>${esc(j.target.name)} · ${esc(repoLabel(j.target))}${j.target.model ? ` · ${esc(j.target.model)}` : ""}${j.autoApprove ? " · auto-mode" : " · asks park"} · ${j.maxMinutes} min cap · missed: ${j.missed}</span></div>
+    <div class="job-target">${icon("folder", 11)}<span>${esc(j.target.name)} · ${esc(repoLabel(j.target))}${j.target.model ? ` · ${esc(j.target.model)}` : ""}${j.autoApprove ? " · auto-mode" : " · asks park"} · ${j.maxMinutes} min cap · missed: ${esc(grace)}</span></div>
+    ${j.precheck ? `<div class="job-target" data-job-precheck>${icon("check", 11)}<span>Precheck: <code>${esc(j.precheck)}</code> · ${j.precheckTimeoutSec ?? 60} s limit · Run now skips it</span></div>` : ""}
     <div class="job-prompt">${esc(j.prompt.length > 180 ? `${j.prompt.slice(0, 180)}\u2026` : j.prompt)}</div>
     <div class="job-acts">
       <button class="btn-mini ${j.armed && !j.suspended ? "" : "ok"}" data-job-arm="${esc(j.id)}" data-arm-to="${j.armed && !j.suspended ? "0" : "1"}">${j.armed && !j.suspended ? `${icon("close", 11)} Disarm` : `${icon("check", 11)} Arm`}</button>
@@ -167,9 +178,16 @@ export function jobsSheetHtml(data: JobsData, targets: JobTargetView[], now: num
       </div>
       <div class="job-f"><span>Options</span><div class="job-opts">
         <label><input type="checkbox" name="autoApprove" /><span>Full auto-mode for the run (the gate still scans every call; without it, an ask parks the run until you answer)</span></label>
-        <label><span>Cap</span> <input class="prov-key job-num" name="maxMinutes" type="number" min="1" max="720" value="60" /> <span>min</span></label>
-        <label><span>If missed</span> <select class="prov-key" name="missed"><option value="run-once">run once within 2 h</option><option value="skip">skip</option></select></label>
+        <div class="job-inline">
+          <label><span>Cap</span> <input class="prov-key job-num" name="maxMinutes" type="number" min="1" max="720" value="60" /> <span>min</span></label>
+          <label><span>If missed</span> <select class="prov-key" name="missed"><option value="run-once">run once if within</option><option value="skip">skip</option></select></label>
+          <label><span>Grace</span> <input class="prov-key job-num" name="graceMinutes" type="number" min="0" max="1440" value="120" /> <span>min</span></label>
+        </div>
         <label><input type="checkbox" name="armed" /><span>Arm now</span></label>
+      </div></div>
+      <div class="job-f"><span>Precheck</span><div class="job-opts">
+        <input class="prov-key" name="precheck" maxlength="2000" placeholder="Optional: a command run in the agent's folder first; exit 0 runs the job" data-job-precheck-input />
+        <label>Time limit <input class="prov-key job-num" name="precheckTimeoutSec" type="number" min="1" max="600" value="60" /> s</label>
       </div></div>
       <div class="job-form-acts"><button class="btn-mini ok" type="submit">${icon("check", 12)} Save job</button><span class="job-form-err" data-job-err></span></div>
     </form>

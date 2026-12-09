@@ -8,7 +8,7 @@
 // or a cached session would be wrong AND a data-at-rest surface). Same-origin shell requests are NETWORK-FIRST
 // so a deployed fix reaches an installed phone immediately; the cache is offline fallback only.
 
-const CACHE = "lucid-remote-v8"; // P-REMOTE.16: history + tool drilldown shell
+const CACHE = "lucid-remote-v9"; // P-PWAPUSH.1 (ADR-0793): the Notify me row + push handlers
 const SHELL = ["./", "./index.html", "./app.js", "./firebase_auth.js", "./config.js", "./manifest.webmanifest", "./icon.svg?v=3"];
 
 // P-REMOTE.13 (the "sometimes I get the OLD app" bug): "network-first" was really HTTP-CACHE-first.
@@ -43,4 +43,44 @@ self.addEventListener("fetch", (e) => {
       return response;
     }).catch(() => caches.match(e.request, { ignoreSearch: true }).then((hit) => hit || Response.error())),
   );
+});
+
+// P-PWAPUSH.1 (ADR-0793): "ping me when an agent needs me". The desktop engine sends Web Push straight to this phone's
+// push service; the browser decrypts it (RFC 8291) and hands this worker `{ kind, lane }`, nothing else: no transcript,
+// no room key, no link. The notification names the agent and what it needs. A payload that does not parse still shows
+// a generic notice (a push the user subscribed to must never be silent).
+const PUSH_TEXT = {
+  "needs-approval": (lane) => [`Agent "${lane}" needs your approval`, "Open LUCID Remote to allow or deny the request."],
+  "needs-input": (lane) => [`Agent "${lane}" is waiting on you`, "Open LUCID Remote to send the next prompt."],
+  stuck: (lane) => [`Agent "${lane}" is likely stuck`, "A running tool call shows no activity."],
+  done: (lane) => [`Agent "${lane}" finished its turn`, "Open LUCID Remote to review the result."],
+};
+
+function pushNotice(data) {
+  const kind = data && typeof data.kind === "string" && Object.hasOwn(PUSH_TEXT, data.kind) ? data.kind : null;
+  const lane = data && typeof data.lane === "string" ? data.lane.replace(/[\u0000-\u001f\u007f]/g, " ").trim().slice(0, 80) : "";
+  if (!kind || !lane) return { title: "An agent needs you", body: "Open LUCID Remote to see which one.", tag: "lucid-attention" };
+  const [title, body] = PUSH_TEXT[kind](lane);
+  return { title, body, tag: `lucid-attention:${lane}` };
+}
+
+self.addEventListener("push", (e) => {
+  let data = null;
+  try { data = e.data ? e.data.json() : null; } catch { data = null; }
+  const n = pushNotice(data);
+  e.waitUntil(self.registration.showNotification(n.title, { body: n.body, tag: n.tag, renotify: true, icon: "./icon.svg?v=3", badge: "./icon.svg?v=3" }));
+});
+
+// A tap focuses the open LUCID Remote window (its URL still holds the invite fragment), else opens the app's start
+// page. The room key never rides a notification: the start page offers the out-of-band reconnect, or the user opens
+// the invite again from the desktop.
+self.addEventListener("notificationclick", (e) => {
+  e.notification.close();
+  e.waitUntil((async () => {
+    const start = new URL("./", self.location.href).href;
+    const wins = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+    const mine = wins.find((c) => c.url.startsWith(start));
+    if (mine) { await mine.focus(); return; }
+    await self.clients.openWindow(start);
+  })());
 });

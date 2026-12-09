@@ -14,11 +14,13 @@ import { currentSwitchPreflight, liveBadge, planSessionSwitch, spokeNameFor, swi
 import { markTerms } from "./session_search.ts"; // P-SESS-SEARCH.1 (ADR-0515)
 import { stopClickIntent } from "./stop_guard.ts"; // P-STOP-GUARD.1 (ADR-0518): a press aimed at Send never stops a turn
 import { newlyStuck } from "../collab/fleet_status.ts"; // P-STUCK-SHOW.1 (ADR-0519): one alert per stalled spoke
+import { attentionSettingChange, attentionSettingsHtml, initAttentionBell, loadPairedPhones, phoneRevokeTarget, revokePairedPhone } from "./attention_bell.ts"; // P-ATTN.1 (ADR-0781): the "Needs you" bell; P-PWAPUSH.1 (ADR-0793): paired phones
 import { canAdoptTurn, canonicalTurnAnswer, priorTurnContext, shouldReprobeStatus } from "./turn_restore.ts";
 // P-RECOVER.1 (ADR-0385): the pure recovery supervisor + the thread-tail recovery notice / incident Submit dialog.
 import { afterProbe, afterRemedy, doneText, giveUpText, incidentHeadline, mayStartRun, progressText, startRecovery, type IncidentView, type RecoveryStep, type RecoveryTrigger } from "./recovery_supervisor.ts";
 import { REPORT_SAVED, clearRecoveryNotice, openIncidentSubmit, showIncidentNotice, showRecoveryNotice, type NoticeAction } from "./incident_notice.ts";
 import { openHistoryMenu } from "./session_transfer_ui.ts"; // P-SESSXFER.1 (ADR-0682): Export / Import history
+import { openOutsideAgents } from "./outside_agents.ts"; // P-XCLI.1 (ADR-0791): outside-agent lanes (Fleet > More > Outside agents)
 import { mountSecretIntake, showSecretRequest } from "./secret_intake.ts"; // P-SECRET-INTAKE.1 (ADR-0476): the agent's secret dialog
 import { ROLE_META, USER_ROLE_LIST, coachCardPos, coachHtml, roleDefaultTab, stepsForRole, type TourStep } from "./tour.ts";
 import { externalHttpUrl } from "../navigation_policy.ts";
@@ -57,6 +59,8 @@ import { bankForRole } from "./trivia_roles.ts"; // P-TRIV.2 (ADR-0175): role-aw
 import { isIntelNewsItem, newsLineHtml } from "./trivia_news.ts"; // P-TRIV.3 (ADR-0176): the executive INTEL WIRE
 import { hydrateVaultSettings } from "./vault_settings.ts"; // P-VAULT-UI.1 (ADR-0475): Settings > Credential vault
 import { BRH_SEC, BRH_SUB, BRH_TITLE, hydrateBrowserRelaySettings } from "./browser_relay_settings.ts"; // Settings > Chrome browser relay
+import { hydrateWorktreeSettings, mountWorktreeSettings, worktreeDisclosureHtml } from "./worktree_settings.ts"; // P-WTSETUP.1 (ADR-0787): Settings > Workspace > Agent worktrees
+import { coordRowHtml, hydrateCoordSettings } from "./coord_settings.ts"; // P-COORD.1 (ADR-0785): the worker depth row in Settings > Subagents
 import { sectionizeAnswer, shouldSectionize, type AnswerSection } from "./answer_sections.ts"; // P-CHAT.A (ADR-0188): settled-turn collapsible sections
 import { interleaveChips, chipsInterleave, toolChip, type ToolMark, type ToolChip } from "./answer_chips.ts"; // P-CHAT.B (ADR-0189) + .B.1: inline tool-event chips (only when they interleave)
 import { describeTool } from "./tool_describe.ts"; // P-PROGRESS.1: what a tool call is doing, in plain words
@@ -119,6 +123,7 @@ import { installTitlebarFit } from "./titlebar_fit.ts"; // P-TITLEBAR.1 (ADR-060
 import type { PerCallModelSetting, PerCallModelView } from "../per_call_model.ts"; // P-MODEL.11 (ADR-0602): types only
 import { createAskLucid, type AskActionContext, type AskActionResult, type AskExtrasView, type AskLucidHandle } from "./ask_lucid_panel.ts"; // P-ASKLUCID.1 (ADR-0581): the Ask Lucid fly-out
 import { bindFileDrop, clipboardFiles, createAttachTray, folderDropNote, isAttachShortcut, mountPlusMenu, pickFiles, plusButtonTip, plusMenuItems, sentFilesEl, syncPlusButton, type AttachTray } from "./attach_ui.ts"; // P-ATTACH.1 (ADR-0598): files on the prompt bars
+import { mountPreviewPick, pickButtonHtml } from "./preview_pick_ui.ts"; // P-PICK.1 (ADR-0786): Pick element in the Preview panel
 import type { StagedAttachment } from "../attach_kinds.ts";
 import { collectScreen, surfaceKinds } from "./screen_digest.ts";
 import { captureScreen, pictureEnabled, pictureToggleHtml, setPictureEnabled } from "./screen_shot.ts"; // P-ASKLUCID.7 (ADR-0588): a picture of the screen
@@ -158,7 +163,9 @@ import { startP2PHost, stopP2PHost, p2pHostActive, p2pHostStatus, setP2PHostOpti
 import type { CollabOptions } from "../collab/frames.ts"; // P-COLLAB.14 (ADR-0228): edit-guest model+folder pickers
 import { loadDockState, saveDockState, clampToViewport, snapDecision, participantSummary, isCollapsed, orderBindAddresses, redactShareSnapshot, classifyInviteLink, defaultShape, JOIN_DOCK_KEY, type DockShape, type DockState, type DockStorage, type ShareSnapshot } from "./share_dock.ts"; // P-SHARE.1/2/3 + P-COLLAB.20 (ADR-0242) + P-VOICE.4 (ADR-0248): the floating Share / Join / Voice docks
 import { dockHoldsFocus, showDock } from "./share_dock_dom.ts"; // #806: dock stacking (DOM half)
-import { autoRiskModal, closeFleetGrid, fleetGridState, initFleetGrid, mountFleetPill, openFleetGrid, paintLanePreview, pushToNewLane, revealFleetLane } from "./fleet_grid.ts"; // P-FLEET.L1/L2: local engine lanes as a movable fleet grid; P-PUSH.PAR1: Push now spawns a worktree lane
+import { autoRiskModal, closeFleetGrid, fleetGridState, initFleetGrid, mountFleetPill, openFleetGrid, paintLanePreview, pushToNewLane, revealFleetLane, startWorktreeLane } from "./fleet_grid.ts"; // P-FLEET.L1/L2: local engine lanes as a movable fleet grid; P-PUSH.PAR1: Push now spawns a worktree lane
+import { initLaneReview, openLaneReview } from "./lane_review_panel.ts"; // P-DIFFNOTE.1 (ADR-0782): Review changes on a lane, line notes sent as one prompt
+import { openIssuesPanel } from "./issues_panel.ts"; // P-ISSUE.1 (ADR-0784): GitHub and Linear issues (Fleet > More > Issues, palette)
 import { closeFleetOrbit, fleetHome, fleetOrbitShown, initFleetOrbit, noteSpokeAsk, openFleetOrbit, paintSpokePreview, renderSpokeBanner } from "./fleet_orbit.ts"; // P-FLEET.L17: the hub-and-spoke Fleet Orbit view + the spoke takeover banner
 import { fleetButtonAction } from "./fleet_dock_model.ts"; // P-FLEET.DOCK1: what a Fleet button press does (pure)
 import { folderName, handoffFailure, handoffToast, pendingCopy, planTakeover, sameFolder, startFailure, STOP_FAILED, switchFailure, takeoverQueue, takeoverSheetCopy, worldMissing, type BusyChoice, type MainView, type TakeoverStep } from "./agent_activate.ts"; // P-RAIL.AGENTS1: the Agents rail's Activate choices
@@ -178,6 +185,7 @@ import { hostedRepo, pushLabel, repoChip } from "../repo_identity.ts";
 import type { RepoContext } from "./bridge.ts";
 import { formatImportLine } from "./import_progress.ts";
 import { mountNetSeg, netBooting, netSnapshot, onNetChange, renderNetStandby, setNetReady, startNetMonitor } from "./net_monitor.ts"; // P-NETSTAT.1 (ADR-0423)
+import { hasUsageReadings, mountUsageSeg, startUsageMeter } from "./usage_meter_seg.ts"; // P-USAGE.1 (ADR-0790): status-bar usage meter
 import { classifyTurnFailure, effectiveState, type FailureCause } from "./net_status.ts"; // P-NETSTAT.1: pure verdicts
 import { fitWithin, MAX_SNAPSHOT_EDGE } from "../collab/preview_snapshot.ts"; // P-PREVIEW-PWA.1 (ADR-0237): scaled-down preview snapshot to phone guests
 import { accessCounts } from "../collab/share_awareness.ts"; // P-PREVIEW-PWA.3 (ADR-0240): agent share-awareness counts
@@ -506,6 +514,8 @@ function buildShell(): void {
       </div>
       <!-- P-AVATAR.1: back into the stage after an Esc exit; visible only for the lucid-agent role. -->
       <label class="agent-tier-control" id="agentTierControl" hidden data-tip="Regular: Opus/Luna class. Max: the strongest available model for this provider; API billing may apply."><span>Agent</span><select id="agentTier" aria-label="LUCID Agent model tier"><option value="regular">Regular</option><option value="max">Max</option></select></label>
+      <!-- P-ATTN.1 (ADR-0781): the "Needs you" bell: agents waiting on you, asking approval, likely stuck or finished. -->
+      <button class="ctool tb-chip tb-attn" id="tbAttn" type="button" hidden data-attn-bell aria-haspopup="menu" aria-expanded="false" aria-label="Needs you: nothing open" data-tip="Needs you|Agents waiting on you, asking for approval, likely stuck, or finished. Choose one to open it.">${icon("bell", 14)}<span class="attn-count" hidden>0</span></button>
       <button class="ctool tb-chip tb-ask" id="tbAskLucid" type="button" data-tip="Ask Lucid|A side conversation that does not interrupt your session. Lucid can see your fleet agents, the Fleet Orbit and the knowledge graph.">${icon("spark", 14)}<span>Ask Lucid</span></button>
       <button class="ctool tb-chip" id="tbStage" hidden data-tip="Enter the stage|Rails away, immersive LUCID Agent view. Esc steps back out.">${icon("spark", 14)}<span>Stage</span></button>
       <div class="win-ctrls">
@@ -756,6 +766,7 @@ function buildShell(): void {
             <button class="btn-mini" id="prevReload" data-tip="Reload the preview">${icon("refresh", 13)}<span class="bl">Reload</span></button>
             <button class="btn-mini" id="prevDevice" data-tip="Device viewport|Preview at phone or tablet size (portrait / landscape) - for reviewing a PWA or a mobile / responsive layout.">${devSvg("phone-portrait", 14)}<span class="bl">Device</span>${icon("chevron", 10)}</button>
             <button class="btn-mini" id="prevExternal" hidden data-tip="Open in your browser|Pop the file shown here out into your default browser, full size. It runs there as an ordinary local file, outside this sandbox and with normal network access, so use it for pages you trust (your own, or the bundled games). Desktop app only.">${icon("link", 13)}<span class="bl">Browser</span></button>
+            ${pickButtonHtml()}
             <button class="btn-mini" id="prevShot" data-tip="Send a screenshot to chat|Capture the preview (with your markup) and attach it to the composer for the agent to react to. Desktop app only.">${icon("eye", 13)}<span class="bl">Screenshot \u2192 chat</span></button>
             <button class="btn-mini" id="prevMoreBtn" aria-haspopup="menu" aria-expanded="false" aria-controls="prevMore" data-tip="More|Browse, markup, capture, send to phone, games, wheel zoom.">${icon("more", 14)}</button>
             <button class="set-close" id="prevClose" data-tip="Close">${icon("close", 16)}</button>
@@ -4723,6 +4734,8 @@ async function openJobsSheet(): Promise<void> {
       target: { laneId: t.laneId, name: t.name, cwd: t.cwd, model: t.model, repo: t.repo },
       autoApprove: fd.get("autoApprove") === "on", armed: fd.get("armed") === "on",
       maxMinutes: Number(fd.get("maxMinutes") ?? 60), missed: String(fd.get("missed") ?? "run-once"),
+      // P-JOBPRE.1 (ADR-0788)
+      graceMinutes: Number(fd.get("graceMinutes") ?? 120), precheck: String(fd.get("precheck") ?? ""), precheckTimeoutSec: Number(fd.get("precheckTimeoutSec") ?? 60),
     };
     void (async () => {
       const r = await bridge.jobsCreate(spec);
@@ -6407,7 +6420,7 @@ function secJudgment(auth: AuthStatus | null, j: JudgmentView | null): string {
 // turns `task.perCallModel` on, and never from a repository setting, so the agent cannot enable it and this card is
 // the one place that does. The SERVER owns the clamps: AskSage lockdown and any managed model restriction keep it
 // off (the select is disabled with the reason), and the stored choice is shown so lifting the clamp restores it.
-const PER_CALL_SUB = "Per-call model choice";
+const PER_CALL_SUB = "Per-call model choice \u00b7 worker depth";
 function secSubagents(v: PerCallModelView | null): string {
   const stored = v?.stored ?? "off";
   const sel = (x: PerCallModelSetting) => (stored === x ? " selected" : "");
@@ -6425,7 +6438,8 @@ function secSubagents(v: PerCallModelView | null): string {
         <option value="on"${sel("on")}>On - the agent picks per subagent</option>
       </select></div>
     ${clampNote}
-    <div class="set-note" id="perCallModelEffective">${icon("check", 12)} <span>omp is told <b>${esc(v?.effective ?? "off")}</b>${locked ? " (clamped)" : ""}.</span></div>`;
+    <div class="set-note" id="perCallModelEffective">${icon("check", 12)} <span>omp is told <b>${esc(v?.effective ?? "off")}</b>${locked ? " (clamped)" : ""}.</span></div>
+    ${coordRowHtml()}`; // P-COORD.1 (ADR-0785): how deep worker agents may nest (was its own card; merged, UX checklist item 1)
   return setCard("subagents", "Subagents", PER_CALL_SUB, body, true);
 }
 // P-STT.2b: the no-code "Local Whisper" block inside the Voice card - hardware readout + a capable-tier
@@ -6858,6 +6872,10 @@ function secWorkingStatus(): string {
     <div class="set-note">${icon("info", 12)} If the agent process stops, the Restart line always appears, whichever you choose.</div>`;
   return setCard("workingStatus", "Working status", "one line · details · estimate", inner, true);
 }
+/** P-ATTN.1 (ADR-0781): the "Needs you" notification switches (attention_bell.ts). Rendered from the preference mirror. */
+function secNotifications(): string {
+  return setCard("notifications", "Notifications", "needs you · sound · per kind · phone", attentionSettingsHtml(bridge.isElectron), true);
+}
 
 // ── P-MINI.1 (ADR-0580): Settings -> Mini Lucid ──────────────────────────────────────────────────────
 // How much of the prompt-bar mascot the user wants outside the LUCID Agent role. Rendered from
@@ -7267,6 +7285,7 @@ const SET_SHELL: Record<SettingsSecId, () => string> = {
   appearance: () => secAppearance(), // P-APPEAR.1: chat background (rendered from state - loaded at boot, no fetch wait)
   chatScroll: () => secChatScroll(), // P-SCROLL.1 (ADR-0405): where a spoke switch lands (rendered from localStorage)
   workingStatus: () => secWorkingStatus(), // P-PROGRESS.3 (ADR-0412): quiet footer by default; opt-in detail and estimate
+  notifications: () => secNotifications(), // P-ATTN.1 (ADR-0781): the "Needs you" OS notifications (engine-kept preference)
   miniLucid: () => secMiniLucid(), // P-MINI.1 (ADR-0580): the prompt-bar mascot outside the LUCID Agent role
   floatingAgents: () => secFloatingAgents(), // P-BUDDY.1 (ADR-0667): the floating Agent buddies
   trivia: () => secTrivia(), // P-TRIV.4 (ADR-0191): the Trivia Wire toggle + AI re-seed (rendered from state/localStorage)
@@ -7449,6 +7468,7 @@ function hydrateSettings(): void {
     renderStatus(); // a just-added/removed key flips the OAuth-vs-key budget-pill gate
   });
   fillSec("sovereignty", secSovereignty()); // P-IDE.1c: only renders a card when China-origin models exist
+  void loadPairedPhones().then(() => fillSec("notifications", secNotifications())); // P-PWAPUSH.1 (ADR-0793): the paired phones
   void bridge.headroom().then((h) => fillSec("compression", secCompression(h)));
   fillSec("developer", secDeveloper()); // ADR-0059: render from state.developerMode (loaded by loadDev)
   void hydratePersonal();
@@ -7458,6 +7478,8 @@ function hydrateSettings(): void {
   hydrateWhitelist(); // P-NETWL.2 (ADR-0106)
   void hydrateVaultSettings(); // P-VAULT-UI.1 (ADR-0475)
   void hydrateBrowserRelaySettings(); // the omp Chrome browser relay host
+  void hydrateWorktreeSettings(); // P-WTSETUP.1 (ADR-0787): the Agent worktrees disclosure in the Workspace card
+  void hydrateCoordSettings(); // P-COORD.1 (ADR-0785): the worker depth row in the Subagents card
   void hydrateVaultDestinations(); // P-VAULT-DEST.1 (ADR-0478)
   void bridge.asksage().then(async (a) => {
     if (a) state.asksage = a;
@@ -13552,7 +13574,8 @@ function workspaceSection(ws: WorkspaceInfo): string {
       ? `${icon("check", 11)} A token is saved in the OS-encrypted vault - used only to clone private repos, never sent to the agent.`
       : `Optional. A GitHub/GitLab personal access token for private-repo clones. Stored in the OS-encrypted vault; never sent to the agent.`}</div>
     ${ws.recent.length ? `<div class="ws-recent">${ws.recent.map((r) => `<span class="ws-recent-item" data-tip="${esc(tipEsc(r.path))}"><button class="ws-recent-open" data-ws="${esc(r.path)}">${icon(r.isGit ? "git" : "folder", 12)}<span class="ws-recent-name">${esc(r.name)}</span></button><button class="ws-recent-rm" data-ws-remove="${esc(r.path)}" data-tip="Remove from recents" aria-label="Remove ${esc(r.name)} from recents">${icon("close", 10)}</button></span>`).join("")}</div>` : ""}
-  `, true);
+    ${worktreeDisclosureHtml()}
+  `, true); // P-WTSETUP.1 (ADR-0787): Agent worktrees, collapsed (was its own card; merged, UX checklist items 1 and 9)
 }
 // ADR-0216: persist a git PAT into the OS-encrypted vault (ref "git_pat"). Kept in `sessionGitPat` too so it
 // authenticates a clone THIS session (passed inline) before the next-launch env injection; the field is cleared
@@ -14607,11 +14630,12 @@ function renderStatus(): void {
         <circle class="ctx-arc" pathLength="100" cx="11" cy="11" r="8" style="stroke:${loadColor(ctx)};stroke-dashoffset:${100 - Math.min(100, Math.max(0, ctxPct))}"/>
       </svg><b>${noSample ? "--" : `${ctxPct}%`}</b></div>
     <div class="seg-mid">
-      ${budget && currentProviderHasApiKey() ? `<div class="seg seg-btn${budget.used >= 0.9 ? " warn" : ""}" data-budget-refresh data-tip="${esc(budget.label)} cached usage|Last reported subscription usage, not API-key billing or live rate-limit headers. Sample time and account identity are unknown. Click to re-read the cache; confirm current allowance on the provider usage page.">${esc(budget.label)} <b style="color:${loadColor(budget.used)}">${Math.round(budget.used * 100)}%</b> ${icon("refresh", 11)}</div>` : ""}
+      ${budget && currentProviderHasApiKey() && !hasUsageReadings() ? `<div class="seg seg-btn${budget.used >= 0.9 ? " warn" : ""}" data-budget-refresh data-tip="${esc(budget.label)} cached usage|Last reported subscription usage, not API-key billing or live rate-limit headers. Sample time and account identity are unknown. Click to re-read the cache; confirm current allowance on the provider usage page.">${esc(budget.label)} <b style="color:${loadColor(budget.used)}">${Math.round(budget.used * 100)}%</b> ${icon("refresh", 11)}</div>` : ""}
       ${asksageChip()}
     </div>
     <div class="triv-slot" id="trivSlot"></div>`;
   mountNetSeg(); // P-NETSTAT.1 (ADR-0423): re-adopt the network indicator, right of the context ring
+  mountUsageSeg(); // P-USAGE.1 (ADR-0790): re-adopt the live usage meter (it replaces the cached budget pill above once a provider reports)
   mountTrivia(); // P-TRIV.1: re-adopt the persistent ticker after the innerHTML swap
   mountSharePill(); // P-REMOTE.11: re-adopt the minimized Share pill (it lives in the bar, right of the ticker)
   mountJoinPill(); // P-COLLAB.20: re-adopt the minimized Join pill (watching continues while minimized)
@@ -19045,6 +19069,18 @@ function wire(): void {
   $("#prevMarkup")?.addEventListener("click", (e) => openMarkupMenu(menuAnchor(e))); // P-PREVIEW.5: markup tools
   $("#prevCapture")?.addEventListener("click", () => void captureCurrentPreview()); // CREATOR-3b: deterministic frame capture
   $("#prevShot")?.addEventListener("click", () => void screenshotPreviewToChat());
+  // P-PICK.1 (ADR-0786): Pick element. Picks land on the main composer's tray (staged, scanned, fenced at send).
+  mountPreviewPick({
+    button: $("#prevPick") as HTMLButtonElement | null,
+    panel: $("#preview") as HTMLElement | null,
+    body: $("#prevBody") as HTMLElement | null,
+    frame: () => laneFrame(),
+    page: () => prevPathByLane[prevLane] ?? "",
+    beforeStart: () => { setDrawTool("off"); setPreviewPan(false); },
+    inspect: runInspectOnFrame,
+    capture: bridge.isElectron ? (rect) => captureWithoutOverlays(rect) : null,
+    attach: async (files, display) => { await composerTray?.add(files, { display }); },
+  });
   $("#prevToPhone")?.addEventListener("click", () => void sendPreviewToPhone()); // P-PREVIEW-PWA.1 (ADR-0237)
   // Knowledge graph: close, lens toggle, forget-fact, export (P9.4)
   $("#kgClose")!.addEventListener("click", () => closeKnowledge());
@@ -19690,8 +19726,11 @@ function wire(): void {
   });
   void bridge.voiceSettings().then((v) => { if (v) { state.voice = v; updateVoiceChip(); } });
   installVaultEnvPanel(); // P-VAULT-ENV.1 (ADR-0477): the Settings "Import from .env" card's buttons
+  // P-DIFFNOTE.1 (ADR-0782): the card's Review changes dialog; sent notes run where the lane's card shows them.
+  initLaneReview({ bridge, revealLane: (laneId) => void revealFleetLane(laneId, false) });
   // P-FLEET.L1: the fleet grid dashboard - headless local lanes as streaming mini agent windows.
   initFleetGrid({
+    openLaneReview: (laneId, laneName) => openLaneReview(laneId, laneName), // P-DIFFNOTE.1
     fleetStatus: bridge.fleetStatus,
     fleetSpawn: bridge.fleetSpawn,
     fleetPrompt: bridge.fleetPrompt,
@@ -19761,6 +19800,8 @@ function wire(): void {
     // fire-and-forget; the card's own promoted look comes from LaneView.promoted on the fleet poll.
     promoteLane: (laneId) => void promoteLane(laneId),
     demoteLane: () => demoteLane(),
+    openOutsideAgents, // P-XCLI.1 (ADR-0791): More > Outside agents
+    openIssues, // P-ISSUE.1 (ADR-0784): More > Issues
   });
   // P-FLEET.L17: the hub-and-spoke Orbit map over the SAME lanes. It reuses the grid's promote/demote
   // pair (attach is app.ts-owned either way) and opens the grid dock for spawning and per-lane work,
@@ -19861,6 +19902,11 @@ function wire(): void {
     else if (act === "close-grid") closeFleetGrid();
     else if (act === "close-orbit") closeFleetOrbit();
     else openFleetOrbit();
+  });
+  // P-ATTN.1 (ADR-0781): the "Needs you" bell; an item (or a clicked OS notification) opens its agent like a card click.
+  initAttentionBell($("#tbAttn") as HTMLElement, {
+    openLane: (laneId) => void promoteLane(laneId),
+    viewingLane: () => { const t = state.composerTarget; return isLaneTarget(t) ? t.laneId : null; },
   });
   // P-STUCK-SHOW.1 (ADR-0519): a spoke whose open call is marked likely stuck says so from anywhere, with the
   // fleet closed too: the Fleet button turns red and names the spokes in its tip, and one toast per stall
@@ -20014,6 +20060,7 @@ function wire(): void {
     // P-PROGRESS.3: running HUDs, rows and lane cards repaint on their own one-second tick, so nothing else to do.
     if (t0.id === "statusDetail") { setStatusDetail((t0 as HTMLSelectElement).value === "full" ? "full" : "line"); return; }
     if (t0.id === "statusEta") { setStatusEta((t0 as HTMLInputElement).checked); return; }
+    if (attentionSettingChange(t0)) { fillSec("notifications", secNotifications()); return; } // P-ATTN.1 (ADR-0781)
     // P-MINI.2 (ADR-0583): "Lucid may suggest things".
     if (t0.id === "lucidSuggest") { setSuggestEnabled(miniStore(), (t0 as HTMLInputElement).checked); return; }
     if (t0.id === "lucidPicture") { setPictureEnabled(miniStore(), (t0 as HTMLInputElement).checked); return; } // P-ASKLUCID.7 (ADR-0588)
@@ -20146,6 +20193,9 @@ function wire(): void {
   });
   $("#setBody")!.addEventListener("click", async (e) => {
     const t = e.target as HTMLElement;
+    // P-PWAPUSH.1 (ADR-0793): Settings -> Notifications -> a paired phone's Remove (the engine forgets its subscriptions).
+    const revokeGuest = phoneRevokeTarget(t);
+    if (revokeGuest !== null) { await revokePairedPhone(revokeGuest); fillSec("notifications", secNotifications()); return; }
     const head = t.closest("[data-acc-toggle]") as HTMLElement | null;
     if (head) { const k = head.dataset.accToggle!; (head.closest(".acc")!.classList.toggle("open")) ? OPEN.add(k) : OPEN.delete(k); return; }
     // P-THEME.1: a theme tile. `data-theme-pick=""` is the "Match system" tile, which CLEARS the stored
@@ -21175,6 +21225,12 @@ function runCommand(c: OmpCommand): void {
   showToast({ title: `/${c.name}`, desc: `${c.description ?? "omp command"} - press Enter to run${c.hint ? ` (args: ${c.hint})` : ""}.`, actions: [{ label: "OK" }], timeout: 3400 });
 }
 
+/** P-ISSUE.1 (ADR-0784): the Issues panel, from Fleet > More (opener: the More button) or the palette (opener: what
+ *  had focus before the palette opened). Closing the panel hands focus back to `opener`. */
+function openIssues(opener: HTMLElement | null): void {
+  openIssuesPanel({ startLane: startWorktreeLane, revealLane: (id) => revealFleetLane(id, false), toast: showToast }, opener);
+}
+
 const palette = createPalette(() => {
   const acts: Action[] = [
     { id: "cfg", title: "Choose model · mode · thinking…", icon: "spark", hint: "config", run: () => openConfigPopover($("#modelBadge")!) },
@@ -21186,6 +21242,7 @@ const palette = createPalette(() => {
     { id: "kgpacks", title: "Browse Role KG Packs", icon: "package", hint: "popup", run: () => openKgPacks() }, // P-KGPACK.5 (ADR-0205)
     { id: "sysres", title: "Open System resources", icon: "gauge", hint: "popup", run: () => void openResourcePanelLive() }, // P-SYSRES.1
     { id: "jobs", title: "Scheduled jobs", icon: "calendar", hint: "wake a Fleet agent while you are away", run: () => void openJobsSheet() }, // P-SCHED.2 (ADR-0443)
+    { id: "issues", title: "Issues", icon: "issues", hint: "GitHub and Linear tickets", run: () => openIssues(paletteOpener) }, // P-ISSUE.1 (ADR-0784)
     // P-LOC.3 (ADR-0095): a discoverable entry point for the AI-authored code ledger — opens Memory with
     // the section expanded, so it no longer has to be hunted for inside the panel.
     { id: "ailoc", title: "Open AI-authored code ledger", icon: "savings", hint: "panel", run: () => { OPEN.add("mem.ailoc"); closeDockedViews(); focusInspector("memory"); } },
@@ -21212,6 +21269,10 @@ const palette = createPalette(() => {
   for (const s of enabledNativeSkills()) acts.push({ id: "skill:" + s.name, title: `Project skill: ${s.name}`, icon: "bolt", hint: (s.description ?? "").slice(0, 26), run: () => useSkill(s.name) });
   return acts;
 });
+/** What had focus when the palette's search field took it (the palette's opener). A palette action that opens a
+ *  dialog hands focus back here when the dialog closes (P-ISSUE.1). */
+let paletteOpener: HTMLElement | null = null;
+$(".palette input")?.addEventListener("focus", (e) => { paletteOpener = e.relatedTarget instanceof HTMLElement ? e.relatedTarget : null; });
 
 // ───────────────────────── session config (model / mode / thinking) ─────────────────────────
 // P-IDE.1d: cold-boot model-list cache. omp's ACP session takes a few seconds to spawn, leaving the
@@ -22737,6 +22798,7 @@ seedThread();
 void recoverMasterTurn();
 void startupRecovery(); // P-RECOVER.1 (ADR-0385): resume the previous session after an unclean exit, report either way
 mountSecretIntake(); // P-SECRET-INTAKE.1 (ADR-0476): re-open a secret request still waiting after a reload
+mountWorktreeSettings({ openSettingsTo }); // P-WTSETUP.1 (ADR-0787): a Fleet card's setup chip opens Settings > Workspace with Agent worktrees open
 // Sessions panel: remember your choice across launches; default OPEN so a past
 // conversation is one click away (it used to start collapsed → expand-then-click felt like
 // a double-click). Collapse it once and it stays collapsed.
@@ -22750,6 +22812,7 @@ void loadConfig().then(renderStatus);
 // cycle (at most every 15s): a cold start on a bad connection spends loadConfig's retry budget while the
 // network is down, and without this the picker stayed on the cached list until a manual refresh.
 startNetMonitor(() => state.model);
+startUsageMeter(); // P-USAGE.1 (ADR-0790)
 void bridge.judgment().then((j) => { if (j) judgeBackend = j.effective; }); // P-JEV.7: label the effort pick under None
 let netModelKickAt = Date.now(); // the boot loadConfig above gets the first 15s to itself
 onNetChange(() => {

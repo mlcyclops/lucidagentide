@@ -127,6 +127,7 @@ import { approveBlock, dismissAllBlocks, dismissBlock, liveBlocks } from "./secu
 import { ackArtifact, ackFindings, ackView } from "./security_ack.ts"; // P-SECACK.1 (ADR-0170)
 import { deleteSteps, readTurnSteps, syncStepTurns } from "./session_steps.ts"; // P-RESUME.1 (ADR-0171)
 import { probeRateLimits } from "./ratelimit_probe.ts";
+import { UsageMeterStore } from "./usage_meter.ts"; // P-USAGE.1 (ADR-0790): status-bar usage meter from captured rate-limit headers
 import { OBS_DB_PATH, obsKey, cachedCodeActivity, codeActivity, setCodeActivityStore, setUsageLedgerStore, memorySnapshot, rateLimits, sessionPathById, usageLedger, type CodeActivity, type UsageLedger } from "../tools/memory_data.ts";
 import { backend, fleetLaneArgv, interjectChildEnv, judgePlan, perCallModelView, TURN_ALREADY_RUNNING, type JudgePlan } from "./acp_backend.ts";
 import { incidentView, lastSessionPath, parseIncidentIdBody, parseIncidentUpdate, parseResumeBody, readLastSession, writeLastSession } from "./engine_recovery.ts"; // P-RECOVER.1 (ADR-0385)
@@ -148,13 +149,21 @@ import { FleetGoal } from "./fleet_goal.ts"; // P-AOS.1 (ADR-0452): the standing
 import { addAgents, createBoard, dropAgents, moveBoard, openBoards, parseAgentsBody, parsePruneBody, pruneBoards, removeBoard, renameBoard, setLayout } from "./fleet_boards.ts"; // P-FLEET-BOARDS.1 (ADR-0601): the Fleet window's boards
 import { appendLaneLedger, isTimelineKind, laneSessionNames, listTimeline, readLaneLedger } from "./timeline.ts"; // P-FLEET.L5: lane-session ledger + the reviewable timeline; P-SCHED.1 reads it to recover a job's lane; P-SESS-SEARCH.1 tags spoke sessions
 import { JobScheduler, type LedgerHit } from "./job_scheduler.ts"; // P-SCHED.1 (ADR-0443): scheduled lane jobs
+import { runPrecheck } from "./job_precheck.ts"; // P-JOBPRE.1 (ADR-0788): job precheck under the lane's containment
 import { createJob as createScheduledJob, jobTargetRepo, loadJobs, normalizeJobSpec, saveJobs, updateJob, nextFireAt } from "./scheduled_jobs.ts"; // P-SCHED.1 (aliased: creator_jobs.ts exports a createJob too, and the second import silently replaced the first at runtime)
 import { firesBetween } from "./cron.ts"; // P-SCHED.1
 import { LIVE_HEARTBEAT_MS, otherEnginesSessions, publishLiveSessions, withdrawLiveSessions } from "./live_sessions.ts"; // P-SESS-ARCHIVE.1: sessions other engines hold
 import { archivedSessions, archivePolicy, archiveSession, autoArchive, clearAskLucidSessions, clearIngestSessions, deleteSession, flushSessionIndex, listSessions, restoreSession, searchSessions, sessionMessages, type ArchiveRun, type SpokeFilter } from "./sessions.ts";
 import { isRiskGatedLogin, loginUrlPattern, loginWarningFor, providerAuth, resolveOauthPromptAnswer, typesafeKeySet, vaultRows, type ProviderAuthSnapshot } from "./auth_status.ts";
 import { parseJudgmentReport } from "../harness/judgment/trace_schema.ts"; // P-JEV.2 (ADR-0377): the loopback boundary for judgment traces
-import { createLaneWorktree, removeLaneWorktree } from "./lane_worktree.ts"; // P-FLEET.WT1: a lane in its own git worktree
+import { createLaneWorktree, removeLaneWorktree, worktreeDiffstat, worktreeHead } from "./lane_worktree.ts"; // P-FLEET.WT1: a lane in its own git worktree
+import { readLaneReview, sendReviewNotes } from "./lane_review.ts"; // P-DIFFNOTE.1 (ADR-0782): Review changes on a lane
+import { setupAuditReason, WorktreeSetupRuns, WorktreeSetupStore } from "./worktree_setup.ts"; // P-WTSETUP.1 (ADR-0787): setup commands in a lane's new worktree
+import { featureAllowed } from "./regulated_policy.ts"; // ADR-0804: the admin switch for worktree setup commands
+import { handleWorktreeRoutes } from "./worktree_routes.ts"; // P-WTSETUP.1 (ADR-0787): /api/worktrees*, Settings > Repository
+import { COORD_ROUTE, Coordination, coordinatorOffReason, fleetGoalEdge, fleetLaneEdges, handleCoordCall } from "./coord.ts"; // P-COORD.1 (ADR-0785): coordinator lanes
+import { COORD_DEPTH_DEFAULT, COORD_DEPTH_MAX, coordMaxDepth, coordSettingsView, parseCoordDepthInput } from "./coord_view.ts"; // P-COORD.1: the depth cap
+import { setCoordMaxDepth } from "./settings_store.ts"; // P-COORD.1: the depth cap's Settings card
 import { cloneRepo, CLONE_ROOT, hostTokenForUrl, removeRecentWorkspace, setWorkspace, workspaceInfo, wsName } from "./workspace.ts";
 import { ghToken, githubRepoChoices, localRepoChoices, observeToolCall, peekRepoContext, repoContext, type RepoChoiceSource } from "./repo_probe.ts"; // P-REPO.1 (ADR-0406)
 import { egressAllowAllManaged, egressDecision, egressDecisionDetailed, egressPosture } from "./egress_policy.ts"; // P-PREVIEW.3b + P-NETWL.5; P-ASKLUCID.9: image edits
@@ -180,6 +189,8 @@ import { applyVaultEnv, vaultRedactEnv } from "./vault_env.ts"; // P-VAULT-V2.1 
 import { handleVaultBackupRoutes } from "./vault_backup_routes.ts"; // P-VAULT-UI.1 (ADR-0475): /api/vault/backup|restore
 import { handleSessionTransferRoutes } from "./session_transfer_routes.ts"; // P-SESSXFER.1 (ADR-0682): /api/sessions/transfer|export|import
 import { handleMarketAuthRoutes } from "./market_auth_routes.ts"; // P-MARKET.AUTH2 (ADR-0684): /api/market/auth*, /api/market/receipts
+import { handleIssueRoutes } from "./issue_routes.ts"; // P-ISSUE.1 (ADR-0784): /api/issues*
+import { handleExternalLaneRoutes } from "./external_lane_routes.ts"; // P-XCLI.1 (ADR-0791): /api/xagents* (outside-agent lanes)
 import { configureSecretRequestEndpoint, handleSecretRoutes, SECRET_AGENT_ROUTE } from "./secret_routes.ts"; // P-SECRET-INTAKE.1 (ADR-0476): /api/secret/*
 import { workspaceSecretEnv } from "./vault_env_import.ts"; // P-VAULT-ENV.1 (ADR-0477): a lane's workspace-scoped secrets
 import { upsertVaultDestination } from "./vault_destinations.ts"; // ADR-0476 x ADR-0478: a remembered secrets manager becomes a destination
@@ -194,6 +205,12 @@ import { listLocalProviders, upsertLocalProvider, removeLocalProvider, setLocalP
 import { oauthMemory, setOauthMemory } from "./settings_store.ts"; // P-AUTH.RELOGIN1 (ADR-0640)
 import { setWorldUpdatesAnnounced, worldUpdatesAnnounced } from "./settings_store.ts"; // P-WORLDS.UPDATE1 (ADR-0685)
 import { setUiPref, uiPrefs } from "./settings_store.ts"; // P-VIZ.PREFS1 (ADR-0697), P-FIRSTRUN.1 (ADR-0698)
+import { ATTENTION_PREFS_KEY, parseAttentionPrefs } from "./attention.ts"; // P-ATTN.1 (ADR-0781)
+import { PhonePush } from "./phone_push.ts"; // P-PWAPUSH.1 (ADR-0793): Web Push to paired phones
+import { handlePhonePushRoutes } from "./phone_push_routes.ts"; // P-PWAPUSH.1 (ADR-0793): /api/phone-push, /api/phone-push/revoke
+import { vaultDelete, vaultGet, vaultPut } from "./vault_store.ts"; // P-PWAPUSH.1: the VAPID key and the subscriptions
+import { AttentionCenter } from "./attention_center.ts"; // P-ATTN.1 (ADR-0781): the "Needs you" inbox
+import { handleAttentionRoutes } from "./attention_routes.ts"; // P-ATTN.1 (ADR-0781): /api/attention, /api/attention/ack
 import { lastModel as lastChatModel, resultWindowSetting, setPerCallModelSetting, setResultWindowSetting } from "./settings_store.ts"; // P-CTX.2b (ADR-0579), P-MODEL.11 (ADR-0602)
 import { chatModelContextWindow, resolveResultWindow } from "./result_window.ts"; // P-CTX.2b (ADR-0579)
 import { parseQuestion, sanitizeHistory } from "./ask_lucid.ts"; // P-ASKLUCID.1 (ADR-0581)
@@ -212,6 +229,7 @@ import { managedAttachmentPolicy } from "./managed_config.ts"; // P-ATTACH.1 (AD
 import { managedBrowserRelay } from "./managed_config.ts"; // the omp Chrome browser relay policy
 import { autoRegisterRelayHost, installRelayHost, lucidLauncherCommand, realRelayHostDeps, RelayInstallRefused, relayHostStatus, type RelayHostDeps } from "./browser_relay_host.ts"; // the omp 19 Chrome relay's per-user native-messaging host
 import { scanAndDecideLarge } from "../harness/security/large_scan.ts"; // P-ATTACH.1: a whole file's text, chunked
+import { GitAi, handleGitAiRoute, realGitAiIo } from "./git_ai.ts"; // P-GITAI.1 (ADR-0783): Draft with AI, Fix with AI, PR checks and reviews to an agent
 import { ARTIFACT_GONE_DOC, artifactFrameDoc, artifactFrameHeaders, gateVizArtifact, VizArtifactStore } from "./viz_artifact_gate.ts"; // P-WORLDS.BUILD1 (ADR-0653)
 import { IMAGE_EDIT_LIMITS, availableImageModels, editImage, saveEditedImage } from "./image_edit.ts"; // P-ASKLUCID.9 (ADR-0600)
 import { askLucidDataRoot, askLucidImagesDir, imageEgressVerdict, imageModelOptions, insideDir, saveAsSource, type SaveAsSource } from "./ask_lucid_images.ts"; // P-ASKLUCID.9
@@ -479,7 +497,7 @@ function whisperDeps(): WhisperRuntimeDeps {
     },
   };
 }
-import { authorizeRelayBind, collabServeAllowed, emailDomainAllowed, managedAsksageOnly, managedConfig, managedLocks, managedMcpCatalog, managedSandboxFoldersLocked, managedSandboxLocksOn, modelAllowed, skipAllowed } from "./managed_config.ts";
+import { authorizeRelayBind, collabServeAllowed, emailDomainAllowed, managedAsksageOnly, managedConfig, managedLocks, managedMcpCatalog, managedRequireIsolation, managedSandboxFoldersLocked, managedSandboxLocksOn, modelAllowed, skipAllowed } from "./managed_config.ts";
 import { mxcHostPrepSteps, planModeChange, refuseGrantPath, refuseUserFolderAdd, runtimeFolderView, sandboxControlView, type ModeRequest, type RuntimeFolderView, type SandboxControlView } from "./sandbox_control.ts"; // P-SANDBOX.12 (ADR-0390)
 import { appContainerRuntimeGrants, discoverGitRoot, gitCmdDir, gitExe, loopbackExempted, parseOmpShellPath, prependPathOverlay, resetLoopbackExemptCache } from "../harness/runs/sandbox_exec.ts"; // P-SANDBOX.12/.13
 import { runningEgressProxyUrl } from "../harness/runs/egress_proxy.ts";
@@ -651,7 +669,7 @@ import { homedir } from "node:os";
 import { readdirSync, statSync, openSync, fstatSync, closeSync } from "node:fs";
 import { listDir } from "./fs_browse.ts";
 import { pickFolderNative } from "./native_dialog.ts"; // P-FS.2 (ADR-0265): real OS folder dialog for the browser build
-import { DIAL_TYPES, type LoopDial } from "./exec_policy.ts";
+import { DIAL_TYPES, execStore, type LoopDial } from "./exec_policy.ts";
 import { audit } from "./audit_export.ts";
 import { handleComplianceRoutes } from "./compliance_routes.ts"; // P-COMPLY.1 (ADR-0479)
 import { isRiskTier, managedWorkspaceRoots } from "./managed_config.ts";
@@ -868,6 +886,20 @@ function buildCollabOptions(): CollabOptions {
 // for non-gated relays; a gated relay refuses, never a silent unauthenticated session).
 const relayTokenCache = new RelayTokenCache();
 
+// P-PWAPUSH.1 (ADR-0793): "ping my phone when an agent needs me". The VAPID key pair and the paired phones'
+// subscriptions live in the engine vault (fail-closed: no vault, no phone push); an EDIT guest hands a subscription
+// over through the sealed collab channel (CollabHost `push` frames); every attention event the user's switches allow
+// goes out as Web Push straight from this engine to the phone's push service, payload `{ kind, lane }` only.
+const phonePush = new PhonePush({
+  store: {
+    read: (ref) => vaultGet(ref),
+    write: (ref, value, label) => { vaultPut({ ref, value, kind: "json", label, source: "typed" }); },
+    remove: (ref) => { vaultDelete(ref); },
+  },
+  prefs: () => parseAttentionPrefs(uiPrefs()[ATTENTION_PREFS_KEY]),
+});
+phonePush.attach();
+
 const collabManager = new CollabManager({
   resolveRelay: () => effectiveRelay(),
   sessionInfo: () => {
@@ -967,6 +999,7 @@ const collabManager = new CollabManager({
     const meta = { transport: "relay" as const, access: guest.access, roomId: collabManager.status().roomId, guest: guest.name };
     if (kind === "join") recordCollabGuestJoined(meta); else recordCollabGuestLeft(meta);
   },
+  push: phonePush.sink(), // P-PWAPUSH.1 (ADR-0793): an EDIT guest's phone push subscription
 });
 
 // P-PWA-FLEET.1: the fleet-status + process-list broadcasters. While a share is ACTIVE, poll the lane
@@ -1793,6 +1826,8 @@ new HeadedBrowserRevealer().start();
 // never TOKEN, and the engine accepts it only on AGENT_ROUTES (below), so the agent cannot reach human-only
 // routes such as /api/security/approve or the sandbox switch.
 const AGENT_TOKEN = randomBytes(32).toString("hex");
+// P-USAGE.1 (ADR-0790): the latest rate-limit reading per provider and auth kind, fed by usage_capture_extension.
+const usageMeter = new UsageMeterStore();
 // Routes the OMP CHILD (or the Electron main) calls directly. They cannot set an `x-lucid-token` header,
 // so each inherits a ready URL with `?t=<TOKEN>` and these paths additionally accept the query token.
 // Everything else stays header-only. Hoisted to module scope (was a 17-clause `||` chain rebuilt on every
@@ -1801,6 +1836,7 @@ const QUERY_TOKEN_ROUTES: ReadonlySet<string> = new Set([
   "/api/preview/serve", "/api/preview/shot", "/api/preview/open", "/api/preview/inspect", "/api/preview/act",
   "/api/kb/retrieve",        // ADR-0220: the knowledge_search tool grounds on the local compiled KB
   "/api/fleet/status",       // P-FLEET.L1: the master's fleet_status tool
+  "/api/coord/call",         // P-COORD.1 (ADR-0785): the coord_* tools (the caller also proves its id with its coord key)
   "/api/sandbox/grant",      // P-SANDBOX.8: the omp child's sandbox_grant_dir tool POSTs the approved grant claim
   "/api/git/exec",           // P-SANDBOX.17 (ADR-0399): the contained agent's git shim asks the host to run git
   "/api/interject/pending",  // P-INTERJECT.1: the child drains operator notes addressed to it
@@ -1808,6 +1844,7 @@ const QUERY_TOKEN_ROUTES: ReadonlySet<string> = new Set([
   "/api/checkout/write",     // P-WAIT.1: the checkout gate hook claims a write's file (waits only on the same file)
   "/api/tool/meta",          // P-EVAL.4 (ADR-0318): the tool_meta extension reports real tool names
   "/api/agent/beat",         // P-HEALTH.3: the stream_beat extension says a tool call is still being written
+  "/api/usage/limits/report", // P-USAGE.1 (ADR-0790): the usage_capture extension forwards rate-limit headers
   "/api/judgment/trace",     // P-JEV.2 (ADR-0377): the judgment extension reports each typed judgment
   "/api/kg/recall", "/api/kg/retain", // P-KG.3: the memory_recall / memory_retain tools
   // Design suite: design_read / design_apply / design_request. The agent reads a manifest REBUILT from the
@@ -1862,15 +1899,17 @@ backend.carriedNotes = () => carryPendingNotes("master"); // ADR-0414: same carr
 // closed window leaves their agents running. LUCID_LANE_HOLDERS=0 turns it off (lanes are this engine's children).
 const laneHolders = process.env.LUCID_LANE_HOLDERS === "0" ? null : HolderPool.forEngine();
 console.log(laneHolders ? `[fleet] lane holders on (${laneHolders.binary})` : "[fleet] lane holders off: lanes end with this engine");
+// A lane's child env overlay. P-WTSETUP.1 (ADR-0787): its worktree setup commands run with the same overlay.
+const laneChildEnv = (laneId: string, cwd: string): Record<string, string> => {
+  const wsSecrets = workspaceSecretEnv(cwd); // P-VAULT-ENV.1; vaultRedactEnv: the lane's tool results hide them (security review)
+  return { ...wsSecrets, ...(process.platform === "win32" ? prependPathOverlay(process.env, gitCmdDir()) : {}), ...interjectChildEnv(laneId), ...vaultRedactEnv(wsSecrets) };
+};
 const fleet: FleetLaneManager = new FleetLaneManager({
   holders: laneHolders,
   argv: fleetLaneArgv, masterModel: () => backend.activeModelName(), recordLaneSession: appendLaneLedger,
   masterSessionId: () => backend.currentSessionId(), // P-SWITCH.2 (ADR-0404): one session, one owner
   claims: backend.writeClaims, history: backend.durations, // P-WAIT.1: one set of file claims, P-PROGRESS.1: one estimate history, with the master
-  env: (laneId, cwd) => {
-    const wsSecrets = workspaceSecretEnv(cwd); // P-VAULT-ENV.1; vaultRedactEnv: the lane's tool results hide them (security review)
-    return { ...wsSecrets, ...(process.platform === "win32" ? prependPathOverlay(process.env, gitCmdDir()) : {}), ...interjectChildEnv(laneId), ...vaultRedactEnv(wsSecrets) };
-  },
+  env: laneChildEnv,
   interject: (laneId, text) => { addInterject(laneId, text); },
   carriedNotes: carryPendingNotes, // ADR-0414: notes no tool step picked up ride the lane's next prompt
   // P-OWN.1: a spoke's authored path lands in the ledger; its prompts open with the checkout briefing.
@@ -1889,6 +1928,21 @@ fleet.setAutoDefault(!!loadSettings().fleetAutoApprove);
 // P-FLEET-BOARDS.1 (ADR-0601): boards live in the engine, in fleet-boards.json under the data root, so every
 // window of this engine shows the same boards.
 const fleetBoards = openBoards(process.env.LUCID_DATA_ROOT || join(homedir(), ".omp"));
+// P-WTSETUP.1 (ADR-0787): per-repository worktree setup commands (Settings > Repository; a repository's own list runs
+// only once approved) run in each new lane worktree with the lane's env overlay, each command scanned first
+// (fail-closed), its steps on the lane's activity.
+const worktreeSetupStore = new WorktreeSetupStore(join(process.env.LUCID_DATA_ROOT || join(homedir(), ".omp"), "worktree-setup.json"));
+const worktreeSetup = new WorktreeSetupRuns({
+  store: worktreeSetupStore,
+  env: laneChildEnv,
+  scan: async (text) => { const d = await scanAndDecide(agentScanner(), text); return { block: d.block, reason: d.reason }; },
+  note: (laneId, e) => fleet.noteActivity(laneId, { type: "tool", ...e }),
+  hold: (laneId, reason) => fleet.setHold(laneId, reason), // the lane's prompts are staged until its setup is over
+  // ADR-0804: an admin switch (FeatureWorktreeSetup, off by default under a regulated posture; a refusal is audited),
+  // and every command that runs is an exec_decision (metadata only, no command text).
+  policy: () => featureAllowed("worktreeSetup", "worktree_setup"),
+  audit: (e) => emitSecurityEvent({ category: "exec", type: "exec_decision", decision: "allow", severity: "medium", tool: "worktree_setup", reason: setupAuditReason(e) }),
+});
 // P-AOS.1 (ADR-0452): the AOS-1 orchestrator state. Its heartbeat is this engine's own pulse: an orbit that
 // sees it age past 1.5x / 3x the interval is looking at a frozen or dead engine.
 const fleetGoal = new FleetGoal({
@@ -1905,6 +1959,19 @@ const fleetGoal = new FleetGoal({
   },
 });
 fleetGoal.start();
+// P-COORD.1 (ADR-0785): coordinator lanes. The coord_* tools spawn worker lanes in their own worktrees through the
+// fleet's own spawn and prompt paths; a worker's brief becomes a task of the open fleet goal. The depth cap and the
+// stop cascade live here, in the engine, and every lane event reaches the registry so a stopped coordinator takes
+// its workers with it.
+const coord = new Coordination({
+  ...fleetLaneEdges(fleet),
+  masterCwd: () => currentWorkspace(),
+  worktree: { create: createLaneWorktree, remove: removeLaneWorktree, head: worktreeHead, diffstat: worktreeDiffstat },
+  goal: fleetGoalEdge(fleetGoal),
+  maxDepth: () => coordMaxDepth(loadSettings().coordMaxDepth),
+  path: join(process.env.LUCID_DATA_ROOT || join(homedir(), ".omp"), "lucid-coord.json"),
+});
+fleet.observe((laneId, e) => coord.onLaneEvent(laneId, e));
 // P-SCHED.1 (ADR-0443): scheduled lane jobs. The scheduler sees the fleet only through these six edges:
 // the live lane list, "is it busy", the manager's own prompt path, Recover (the orbit's path: name,
 // folder, model and the recorded session from the ledger), the per-lane auto-mode switch, and cancel.
@@ -1940,6 +2007,14 @@ const jobScheduler = new JobScheduler({
     return r.ok && r.lane ? { ok: true, lane: { id: r.lane.id, name: r.lane.name, cwd: r.lane.cwd, model: r.lane.model, status: r.lane.status, autoApprove: r.lane.autoApprove } } : { ok: false, reason: r.reason };
   },
   ledgerLookup,
+  // P-JOBPRE.1 (ADR-0788): the lane's folder, the lane child's env overlay, and the lane's exec policy.
+  precheck: (job) => runPrecheck({ precheck: job.precheck ?? "", precheckTimeoutSec: job.precheckTimeoutSec ?? 60, autoApprove: job.autoApprove, target: job.target }, {
+    store: execStore,
+    env: (cwd) => ({ ...workspaceSecretEnv(cwd), ...(process.platform === "win32" ? prependPathOverlay(process.env, gitCmdDir()) : {}) }),
+    // ADR-0804: a precheck runs on the host, so a policy that requires isolation refuses it (audited).
+    isolationRequired: () => managedRequireIsolation(managedConfig().config),
+    refused: (reason) => emitSecurityEvent({ category: "exec", type: "exec_decision", decision: "block", severity: "medium", tool: "job_precheck", reason: `${job.name} [${job.id}]: ${reason}`.slice(0, 200) }),
+  }),
   setAuto: (laneId, on) => { fleet.setAuto(laneId, on); },
   cancel: (laneId) => { fleet.cancel(laneId); },
   audit: (e) => {
@@ -2165,6 +2240,9 @@ fleet.observe((laneId, e) => {
   if (!ev) return; // deliberately untranslatable (permission/status already ride the lane card)
   collabManager.tapEvent(ev, laneId); // scoped: only the guests watching THIS lane
 });
+// P-ATTN.1 (ADR-0781): the "Needs you" inbox looks at every lane each 1.5 s (attention_center.ts).
+const attention = new AttentionCenter();
+attention.start(() => fleet.laneViews());
 
 // P-INTERJECT.1: the unified Processes list - everything "running" in this app right now, assembled
 // from the live sources this server already holds. One builder, two consumers: GET /api/processes
@@ -2460,6 +2538,25 @@ async function kgwComplete(signal: AbortSignal): Promise<(system: string, user: 
   const model = (await usageLedger()).models[0]?.model;
   return (system, user) => backend.complete(system, user, { ...(model ? { model } : {}), signal });
 }
+
+/** P-GITAI.1 (ADR-0783): commit help for an agent's repo. The model call is Ask Lucid's (backend.complete on the newest
+ *  small-tier model, the recommended one as fallback, text only); the scan is the KB scanner, fail-closed and audited;
+ *  repair prompts are staged on the agent (fleet enqueue) and run when it is idle. */
+const gitAi = new GitAi({
+  ...realGitAiIo,
+  complete: (system, user) => {
+    const info = backend.checkerModelInfo();
+    return backend.complete(system, user, { model: info.newest || undefined, fallbackModel: info.recommended || undefined, idleMs: 45_000, noMcp: true });
+  },
+  scan: async (text) => {
+    const d = await scanAndDecideLarge(kbScanner(), text);
+    if (d.block) recordBlock({ tool: "git_ai", severity: "high", findings: String(d.findings.length), reason: `Commit help blocked: ${d.reason}`.slice(0, 200) });
+    return { block: d.block, reason: d.reason };
+  },
+  laneCwd: async (laneId) => (await fleet.status()).lanes.find((l) => l.id === laneId)?.cwd ?? null,
+  stage: (laneId, text, stageId) => fleet.enqueue(laneId, text, [], [], stageId),
+  egress: (reason) => emitSecurityEvent({ category: "egress", type: "egress_decision", decision: "allow", severity: "info", tool: "gh", reason: `commit help: ${reason}` }),
+});
 
 /** KG11 (ADR-0716): the groom's scan: the KB scanner over text of any size, fail-closed; every block is audited. */
 async function groomScan(text: string): Promise<{ block: boolean; reason: string }> {
@@ -2902,6 +2999,16 @@ return Bun.serve({
       }
       const vr = await handleVaultRoutes(req, p, { uiToken: TOKEN }); if (vr) return vr; // P-VAULT-V2.1 (ADR-0474)
       const vb = await handleVaultBackupRoutes(req, p, { uiToken: TOKEN }); if (vb) return vb; // P-VAULT-UI.1 (ADR-0475)
+      if (p.startsWith("/api/git-ai/")) { srv.timeout(req, 0); const ga = await handleGitAiRoute(req, p, gitAi); if (ga) return ga; } // P-GITAI.1 (ADR-0783): UI token only; a hook or a draft can outlast the idle timeout
+      // P-WTSETUP.1 (ADR-0787): Settings > Repository (setup commands, approval, the worktrees list). UI token only.
+      const wtr = await handleWorktreeRoutes(req, p, {
+        uiToken: TOKEN, runs: worktreeSetup, store: worktreeSetupStore,
+        workspaces: () => { const w = workspaceInfo(); return [w.current, ...w.recent.map((r) => r.path)]; },
+        lanes: () => fleet.sessionsView(),
+        endLane: async (laneId) => { const r = fleet.remove(laneId, true); if (r.ok) { await r.ended; await forgetControllerLane(controllerDeps, laneId); } },
+        holdOpen: (r) => srv.timeout(r, 0),
+      });
+      if (wtr) return wtr;
       // P-SESSXFER.1 (ADR-0682): history export/import, UI token only (not in AGENT_ROUTES). A lane's sessions are
       // every session the ledger says it ran plus the one it holds now.
       const sx = await handleSessionTransferRoutes(req, p, {
@@ -2917,7 +3024,17 @@ return Bun.serve({
       });
       if (sx) return sx;
       const ma = await handleMarketAuthRoutes(req, p, { uiToken: TOKEN }); if (ma) return ma; // P-MARKET.AUTH2 (ADR-0684)
+      const attnr = await handleAttentionRoutes(req, p, { uiToken: TOKEN, center: attention, viewing: () => fleet.promotedLane()?.id ?? null, prefs: () => uiPrefs()[ATTENTION_PREFS_KEY] }); if (attnr) return attnr; // P-ATTN.1 (ADR-0781)
+      const xa = await handleExternalLaneRoutes(req, p, { uiToken: TOKEN, holdOpen: (r) => srv.timeout(r, 0) }); if (xa) return xa; // P-XCLI.1 (ADR-0791)
+      const ppr = await handlePhonePushRoutes(req, p, { uiToken: TOKEN, push: phonePush }); if (ppr) return ppr; // P-PWAPUSH.1 (ADR-0793)
       const sr = await handleSecretRoutes(req, p, { uiToken: TOKEN, srv, emit: (r) => backend.requestSecretDialog(r), destinations: { upsert: upsertVaultDestination } }); if (sr) return sr; // P-SECRET-INTAKE.1 (ADR-0476)
+      // P-ISSUE.1 (ADR-0784): the Issues panel (GitHub via gh, Linear via a vaulted key); tickets pass the fail-closed scan.
+      const ir = await handleIssueRoutes(req, p, {
+        uiToken: TOKEN, workspace: currentWorkspace, dataRoot: process.env.LUCID_DATA_ROOT || join(homedir(), ".omp"),
+        scan: async (text) => { const d = await scanAndDecide(agentScanner(), text); return { block: d.block, reason: d.reason }; },
+        lanes: async () => (await fleet.status()).lanes,
+      });
+      if (ir) return ir;
       if (p === "/app.js") {
         const { js } = await bundleApp();
         return new Response(js, { headers: { "content-type": "text/javascript; charset=utf-8", "cache-control": "no-store" } });
@@ -3251,6 +3368,10 @@ return Bun.serve({
       }
       // P10.2: cross-model usage & cost ledger (per-model totals + estimated cache savings).
       if (p === "/api/usage") return json({ ok: true, data: await usageLedgerMemo() }); // P-PERF.3 memo
+      // P-USAGE.1 (ADR-0790): the status-bar usage meter. GET is the per-provider view; POST is the usage_capture
+      // extension forwarding one response's rate-limit headers (re-validated in UsageMeterStore.record).
+      if (p === "/api/usage/limits") return json({ ok: true, data: usageMeter.view(Date.now()) });
+      if (p === "/api/usage/limits/report" && req.method === "POST") return json({ ok: true, data: { recorded: usageMeter.record(await readBody<unknown>(req), Date.now()) } });
       // ADR-0030 P-CODE.1: per-workspace git diffstat for the current month (repo
       // activity, not AI authorship). Read-only, metadata-only, fail-closed per workspace.
       // P-PERF.IDLE1: the dashboard poll reads the remembered counts and spawns nothing; `?count=1` (the user clicked
@@ -6989,7 +7110,7 @@ return Bun.serve({
         const patch = (b.patch && typeof b.patch === "object" ? b.patch : {}) as Record<string, unknown>;
         const current = loadJobs().find((j) => j.id === id);
         if (!current) return json({ ok: false, error: "no such job" });
-        const merged = normalizeJobSpec({ name: current.name, prompt: current.prompt, target: current.target, cron: current.cron, armed: current.armed, autoApprove: current.autoApprove, maxMinutes: current.maxMinutes, missed: current.missed, once: current.once === true, ...patch });
+        const merged = normalizeJobSpec({ name: current.name, prompt: current.prompt, target: current.target, cron: current.cron, armed: current.armed, autoApprove: current.autoApprove, maxMinutes: current.maxMinutes, missed: current.missed, once: current.once === true, precheck: current.precheck, precheckTimeoutSec: current.precheckTimeoutSec, graceMinutes: current.graceMinutes, ...patch });
         if (!merged.ok) return json({ ok: false, error: merged.reason });
         // Arming a suspended job is the user saying "I fixed it": the suspension clears and the cursor
         // restarts from now, so the fires missed while suspended are not owed.
@@ -7032,7 +7153,22 @@ return Bun.serve({
         }
         return json({ ok: true, data: { targets: [...live, ...remembered] } });
       }
-      if (p === "/api/fleet/status") return json({ ok: true, data: await fleet.status() });
+      if (p === "/api/fleet/status") return json({ ok: true, data: coord.withLinks(worktreeSetup.decorate(await fleet.status())) }); // P-WTSETUP.1: each lane's setup summary; P-COORD.1: a worker lane carries `coord`
+      // P-COORD.1 (ADR-0785): the coord_* tools. One envelope per call; a wait may hold the request.
+      if (p === COORD_ROUTE && req.method === "POST") {
+        srv.timeout(req, 0);
+        const r = await handleCoordCall(coord, await readBody<unknown>(req).catch(() => null), channel?.laneId ?? null);
+        return Response.json(r.envelope, { status: r.status });
+      }
+      // P-COORD.1: the depth cap's Settings card. UI token only (never AGENT_ROUTES): an agent must not raise its own cap.
+      if (p === "/api/coord/settings") {
+        if (req.method === "POST") {
+          const depth = parseCoordDepthInput((await readBody<{ maxDepth?: unknown }>(req)).maxDepth);
+          if (depth === null) return json({ ok: false, error: `Pick a depth from 1 to ${COORD_DEPTH_MAX}.` });
+          setCoordMaxDepth(depth, COORD_DEPTH_DEFAULT);
+        }
+        return json({ ok: true, data: coordSettingsView(loadSettings().coordMaxDepth, coordinatorOffReason()) });
+      }
       // P-ATTACH.1 (ADR-0598): stage one file a prompt bar received (copy, extract, scan fail-closed), drop one,
       // and read the policy. UI token only (never AGENT_ROUTES): the agent must not be able to stage text into
       // the user's next message.
@@ -7301,7 +7437,7 @@ return Bun.serve({
         return json(fleetBoards.update((s) => ({ ok: true, data: pruneBoards(s, live) })));
       }
       if (p === "/api/fleet/spawn" && req.method === "POST") {
-        const b = await readBody<{ cwd?: unknown; model?: unknown; name?: unknown; repoUrl?: unknown; pat?: unknown; sessionId?: unknown; worktree?: unknown }>(req);
+        const b = await readBody<{ cwd?: unknown; model?: unknown; name?: unknown; repoUrl?: unknown; pat?: unknown; sessionId?: unknown; worktree?: unknown; branch?: unknown }>(req);
         // P-FLEET.L2: a lane can be spawned straight from a GitHub / GitLab / Azure DevOps remote. The clone
         // lands INSIDE the folder the user picked in the OS dialog (or under ~/.omp/lucid-workspaces when
         // they picked none) and an existing clone is reused, so re-spawning the same repo is idempotent.
@@ -7322,7 +7458,9 @@ return Bun.serve({
         // P-FLEET.WT1: the user accepted the merge-conflict risk and asked for the lane's OWN worktree, so it
         // works on its own branch beside other agents in this repo instead of sharing the checkout. A refused
         // spawn removes the worktree it just made; a started lane keeps it (its branch is the lane's work).
-        const lane = b.worktree === true ? await createLaneWorktree(cwd, typeof b.name === "string" && b.name.trim() ? b.name : basename(cwd)) : null;
+        // P-ISSUE.1 (ADR-0784): `branch` names the worktree's branch (an issue's branch); lane_worktree validates it.
+        const branch = typeof b.branch === "string" && b.branch.trim() ? b.branch.trim() : undefined;
+        const lane = b.worktree === true ? await createLaneWorktree(cwd, typeof b.name === "string" && b.name.trim() ? b.name : basename(cwd), branch) : null;
         if (lane && !lane.ok) return json({ ok: true, data: { ok: false, reason: lane.reason, ...(lane.code ? { code: lane.code } : {}) } }); // P-PUSH.PAR1: `code` lets Push now fall back
         if (lane?.ok) cwd = lane.laneCwd;
         // P-FLEET.L17: recovering a historical spoke brings its RECORDED session back (omp loads it
@@ -7340,7 +7478,10 @@ return Bun.serve({
         }
         const r = await fleet.spawn({ cwd, model: typeof b.model === "string" && b.model ? b.model : undefined, name: typeof b.name === "string" && b.name ? b.name : undefined, ...(resume ? { resume } : {}) });
         if (lane?.ok && !r.ok) await removeLaneWorktree(lane);
-        return json({ ok: true, data: lane?.ok && r.ok ? { ...r, worktree: { path: lane.path, branch: lane.branch } } : r });
+        // P-WTSETUP.1 (ADR-0787): the repository's setup commands run in the new worktree in the background; the lane
+        // is up already, and a failure or a missing approval shows on its card with Retry.
+        const setup = lane?.ok && r.ok && r.lane ? worktreeSetup.start({ laneId: r.lane.id, root: lane.root, path: lane.path, branch: lane.branch }) : null;
+        return json({ ok: true, data: lane?.ok && r.ok ? { ...r, worktree: { path: lane.path, branch: lane.branch, ...(setup ? { setup: worktreeSetup.summary(setup.laneId) } : {}) } } : r });
       }
       // P-FLEET.L3: lane prompts carry P-VISION.1 image blocks like /api/chat (defensively filtered,
       // capped at 6). The same filter guards the queue and its drain below.
@@ -7377,6 +7518,23 @@ return Bun.serve({
         if (ids.length && !managedAttachmentPolicy().enabled) return json({ ok: true, data: { ok: false, reason: ATTACH_DISABLED } });
         // P-FLEET.STAGE1 (ADR-0609): the client's stage id makes a retried or doubled request stage once.
         return json({ ok: true, data: fleet.enqueue(String(b.laneId ?? ""), String(b.text ?? ""), laneImages(b.images), ids, parseStageId(b.stageId)) });
+      }
+      // P-DIFFNOTE.1 (ADR-0782): Review changes on a lane (lane_review.ts): its diff against its base, and the user's
+      // line notes staged back on it as ONE prompt through the queue above. UI token only (never AGENT_ROUTES).
+      if (p === "/api/fleet/review" && req.method === "GET") {
+        const laneId = url.searchParams.get("laneId") ?? "";
+        const lane = (await fleet.status()).lanes.find((l) => l.id === laneId);
+        return json({ ok: true, data: lane ? await readLaneReview(lane.cwd) : { ok: false, reason: `unknown agent "${laneId}"` } });
+      }
+      if (p === "/api/fleet/review/send" && req.method === "POST") {
+        const read = await readJsonCapped(req, 2 * 1024 * 1024);
+        if (!read.ok) return json({ ok: true, data: { ok: false, reason: read.error } });
+        const b = read.body && typeof read.body === "object" ? read.body as Record<string, unknown> : {};
+        return json({ ok: true, data: await sendReviewNotes(String(b.laneId ?? ""), b.notes, parseStageId(b.stageId), {
+          scan: async (text) => { const d = await scanAndDecideLarge(agentScanner(), text); return { block: d.block, reason: d.reason }; },
+          enqueue: (laneId, text, stageId) => fleet.enqueue(laneId, text, [], [], stageId),
+          audit: (reason) => emitSecurityEvent({ category: "scanner", type: "scanner_block", decision: "block", severity: "high", tool: "lane-review", reason: reason.slice(0, 200), sessionId: backend.currentSessionId() ?? undefined }),
+        }) });
       }
       if (p === "/api/fleet/queue/remove" && req.method === "POST") {
         const b = await readBody<{ laneId?: unknown; index?: unknown; expect?: unknown }>(req);
@@ -8082,6 +8240,10 @@ try {
   // Advisory seam: a client that finds no file falls back to spawning its own engine. Never fatal.
   console.error(`[discovery] could not publish ${DISCOVERY_PATH}: ${String(err)}`);
 }
+// P-ENDPOINT.1 (ADR-0789): held lanes read this engine's port from the endpoint file on every call back, so lanes an
+// earlier engine started reach this one even when it bound another port. Written before any held lane is taken back
+// (reattachHeldLanes, below). A failed write is logged; those lanes then keep calling the port they were launched with.
+try { laneHolders?.publishEndpoint(ENGINE_PORT); } catch (err) { console.error(`[fleet] could not publish the engine endpoint file: ${String(err)}`); }
 try {
   writeNonceRecord(NONCE_PATH, LAUNCH, resolveNonceGroup(process.env.LUCID_DISCOVERY_NONCE_GROUP));
 } catch (err) {
@@ -8110,6 +8272,9 @@ process.env.LUCID_KB_RETRIEVE_URL = `http://127.0.0.1:${server.port}/api/kb/retr
 // P-FLEET.L1: the master agent's fleet_status tool (omp subprocess) GETs this to see local lane status -
 // metadata only (lane replies render in the fleet dashboard, never through this URL).
 process.env.LUCID_FLEET_STATUS_URL = `http://127.0.0.1:${server.port}/api/fleet/status?t=${AGENT_TOKEN}`;
+// P-COORD.1 (ADR-0785): the coord_* tools (master and lanes) POST { from, key, op, args } here; the per-child key
+// rides interjectChildEnv.
+process.env.LUCID_COORD_URL = `http://127.0.0.1:${server.port}${COORD_ROUTE}?t=${AGENT_TOKEN}`;
 startLiveHeartbeat(); // P-SESS-ARCHIVE.1 (ADR-0517): tell other engines which sessions must not be archived
 scheduleAutoArchive(); // P-SESS-ARCHIVE.1: only does anything while the rule is on
 scheduleAskLucidSweep(); // P-ASKLUCID.5 (ADR-0586): Ask Lucid's throwaway sessions do not pile up on disk
@@ -8132,6 +8297,8 @@ process.env.LUCID_TOOL_META_URL = `http://127.0.0.1:${server.port}/api/tool/meta
 // extension self-skips and the chat draws no judgment row.
 // P-HEALTH.3: stream_beat_extension (master and lanes) POSTs { session } here while a tool call streams.
 process.env.LUCID_STREAM_BEAT_URL = `http://127.0.0.1:${server.port}/api/agent/beat?t=${AGENT_TOKEN}`;
+// P-USAGE.1 (ADR-0790): usage_capture_extension (master and lanes) POSTs each response's rate-limit headers here.
+process.env.LUCID_USAGE_REPORT_URL = `http://127.0.0.1:${server.port}/api/usage/limits/report?t=${AGENT_TOKEN}`;
 process.env.LUCID_JUDGMENT_URL = `http://127.0.0.1:${server.port}/api/judgment/trace?t=${AGENT_TOKEN}`;
 // P-KG.3: the agent's memory_recall / memory_retain tools reach the UNLOCKED personal knowledge graph
 // through these. Both fail closed when the vault is locked: recall returns no hits and retain refuses,

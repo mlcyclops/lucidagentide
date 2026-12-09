@@ -1,0 +1,104 @@
+{
+  "about": "P-USAGE.1 (ADR-0790): provider response headers as omp's after_provider_response hands them over (lowercase), one response per entry, recorded at recordedAt. Non-rate-limit headers are kept on purpose: the capture must drop them. Reset values are absolute (epoch seconds, RFC 3339) or relative (durations); a feed at another time shifts the absolute ones by (now - recordedAt).",
+  "recordedAt": 1796482800000,
+  "responses": {
+    "anthropic_subscription_warn": {
+      "provider": "anthropic",
+      "model": "claude-sonnet-4-5",
+      "status": 200,
+      "headers": {
+        "content-type": "text/event-stream; charset=utf-8",
+        "request-id": "req_011CVxQ8b5kXc3m1HqUe9A2r",
+        "anthropic-organization-id": "6f1c2b8e-1a43-4c7e-9d0e-2f5b8a7c1d93",
+        "anthropic-ratelimit-unified-status": "allowed_warning",
+        "anthropic-ratelimit-unified-reset": "1796490840",
+        "anthropic-ratelimit-unified-representative-claim": "five_hour",
+        "anthropic-ratelimit-unified-fallback-percentage": "0.5",
+        "anthropic-ratelimit-unified-overage-status": "rejected",
+        "anthropic-ratelimit-unified-overage-disabled-reason": "org_level_disabled",
+        "anthropic-ratelimit-unified-5h-status": "allowed_warning",
+        "anthropic-ratelimit-unified-5h-utilization": "0.82",
+        "anthropic-ratelimit-unified-5h-reset": "1796490840",
+        "anthropic-ratelimit-unified-7d-status": "allowed",
+        "anthropic-ratelimit-unified-7d-utilization": "0.41",
+        "anthropic-ratelimit-unified-7d-reset": "1796756400"
+      }
+    },
+    "anthropic_api_key": {
+      "provider": "anthropic",
+      "model": "claude-haiku-4-5",
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "request-id": "req_011CVxR2u7Tn4b9PqWm3Lk8s",
+        "anthropic-ratelimit-requests-limit": "4000",
+        "anthropic-ratelimit-requests-remaining": "3990",
+        "anthropic-ratelimit-requests-reset": "2026-12-05T15:00:06Z",
+        "anthropic-ratelimit-tokens-limit": "2000000",
+        "anthropic-ratelimit-tokens-remaining": "1640000",
+        "anthropic-ratelimit-tokens-reset": "2026-12-05T15:00:03Z",
+        "anthropic-ratelimit-input-tokens-limit": "2000000",
+        "anthropic-ratelimit-input-tokens-remaining": "1700000",
+        "anthropic-ratelimit-input-tokens-reset": "2026-12-05T15:00:03Z",
+        "anthropic-ratelimit-output-tokens-limit": "400000",
+        "anthropic-ratelimit-output-tokens-remaining": "340000",
+        "anthropic-ratelimit-output-tokens-reset": "2026-12-05T15:00:02Z"
+      }
+    },
+    "codex_subscription": {
+      "provider": "openai-codex",
+      "model": "gpt-5.1-codex",
+      "status": 200,
+      "headers": {
+        "content-type": "text/event-stream",
+        "x-request-id": "8a3f0c2e-5b71-4d0a-9c6e-1f2d3b4a5c6d",
+        "x-codex-primary-used-percent": "40",
+        "x-codex-primary-window-minutes": "300",
+        "x-codex-primary-reset-at": "1796488200",
+        "x-codex-secondary-used-percent": "12",
+        "x-codex-secondary-window-minutes": "10080",
+        "x-codex-secondary-reset-at": "1796914800",
+        "x-codex-turn-state": "opaque-turn-state"
+      }
+    },
+    "codex_at_limit": {
+      "provider": "openai-codex",
+      "model": "gpt-5.1-codex",
+      "status": 429,
+      "headers": {
+        "x-codex-primary-used-percent": "100",
+        "x-codex-primary-window-minutes": "300",
+        "x-codex-primary-reset-after-seconds": "1260",
+        "x-codex-secondary-used-percent": "64",
+        "x-codex-secondary-window-minutes": "10080",
+        "x-codex-secondary-reset-after-seconds": "302400"
+      }
+    },
+    "openai_api_key_warn": {
+      "provider": "openai",
+      "model": "gpt-4.1-mini",
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "openai-organization": "org-Qx2b7c",
+        "x-request-id": "req_5d1e9c0a7b3f4e2d",
+        "x-ratelimit-limit-requests": "10000",
+        "x-ratelimit-remaining-requests": "9999",
+        "x-ratelimit-reset-requests": "6ms",
+        "x-ratelimit-limit-tokens": "200000",
+        "x-ratelimit-remaining-tokens": "30000",
+        "x-ratelimit-reset-tokens": "6m0s"
+      }
+    },
+    "no_rate_limit_headers": {
+      "provider": "google",
+      "model": "gemini-2.5-pro",
+      "status": 200,
+      "headers": {
+        "content-type": "text/event-stream",
+        "server": "scaffolding on HTTPServer2",
+        "x-goog-request-id": "abc123"
+      }
+    }
+  }
+}

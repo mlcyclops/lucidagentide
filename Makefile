@@ -658,6 +658,13 @@ demo-P-AOS.2: ## P-AOS.2 (ADR-0453): tasks under the fleet goal - a deliverable 
 	$(BUN) run harness/scripts/demo_paos2.ts
 	$(BUN) test $(TEST_IGNORES) desktop/aos.test.ts desktop/fleet_goal.test.ts
 
+.PHONY: demo-P-COORD.1
+demo-P-COORD.1: ## P-COORD.1 (ADR-0785): coordinator lanes - a lane's coord_* tools start worker lanes in their own worktrees, message them, wait for and collect their results into the fleet goal's task list and list their branches with diffstats, all in one { ok, result | error } envelope; the engine refuses a fifth nesting level and a stopped coordinator stops every worker under it. Harness demo: real lane subprocesses (fake ACP agent), real worktrees, the route on an OS-assigned loopback port (LUCID_DEMO_PORT pins one); needs git and nothing else (no lane holder). Real-UI proof of the Settings depth picker and the fleet card badge (QA engine: QA_EXTRA_SCRIPTS=desktop/scripts/coord_demo bun desktop/scripts/fleet_demo/start_qa_fleet.mjs 7835, the page past first run in a browser on CDP port 9345): LUCID_DEMO_BROWSER_URL=http://127.0.0.1:9345 LUCID_DEMO_URL=http://127.0.0.1:7835/ node desktop/scripts/demo_p_coord_ui_1.mjs
+	$(BUN) run desktop/scripts/demo_p_coord_1.ts
+	$(BUN) test $(TEST_IGNORES) desktop/coord.test.ts harness/omp/coord_extension.test.ts desktop/renderer/coord_cards.test.ts desktop/renderer/settings_nav.test.ts harness/mcp/testing/fake_acp_script.test.ts
+	node --check desktop/scripts/demo_p_coord_ui_1.mjs
+	@if { [ -n "$$LUCID_DEMO_CDP_URL" ] || [ -n "$$LUCID_DEMO_BROWSER_URL" ]; } && [ -n "$$LUCID_DEMO_URL" ]; then node desktop/scripts/demo_p_coord_ui_1.mjs; else echo "demo-P-COORD.1: set LUCID_DEMO_BROWSER_URL (or LUCID_DEMO_CDP_URL) and LUCID_DEMO_URL to run the real-UI proof"; fi
+
 .PHONY: demo-P-KGBIO.1
 demo-P-KGBIO.1: ## P-KGBIO.1 (ADR-0454): unlock the knowledge graph with Windows Hello (face, fingerprint, PIN) or Touch ID / Apple Watch as Lucid Vault Protector Spec v1 entries (the Hub's protectors.json format, pinned by a Hub-written fixture) - an existing store migrates with zero re-encryption, the passphrase is needed to turn it on and still opens the store, one OS check releases the key to the engine, an unknown protector-file version fails closed. LUCID_DEMO_REAL_HELLO=1 on Windows uses the real Hello prompt; LUCID_DEMO_REAL_SEP=1 on a Mac (after `cd desktop && bun run compile-sep`) uses real Touch ID.
 	$(BUN) run desktop/scripts/demo_p_kgbio_1.ts
@@ -1663,6 +1670,12 @@ demo-P-HOLDER.1: ## P-HOLDER.1 (ADR-0533, ADR-0534): a lane's agent runs under l
 	$(BUN) run desktop/scripts/demo_p_holder_1.ts
 	$(BUN) test $(TEST_IGNORES) desktop/lane_holder.test.ts desktop/controller/lane_lifecycle.test.ts desktop/fleet_lanes.test.ts harness/adr_numbering.test.ts
 
+.PHONY: demo-P-ENDPOINT.1
+demo-P-ENDPOINT.1: ## P-ENDPOINT.1 (ADR-0789): a held lane's calls back (interject drain, check-in, commit gate, agent-route tools) follow its engine to a new port. Engine A on 7839 spawns a held lane, is killed, engine B boots with PORT=0 and takes the lane back; the same agent process calls back and reaches B through the endpoint file B wrote, with B's channel proof. Real engines, the real holder, the house fake agent. Needs `bun run build-holder` (Rust)
+	cd desktop && $(BUN) run build-holder
+	$(BUN) run desktop/scripts/demo_p_endpoint_1.ts
+	$(BUN) test $(TEST_IGNORES) desktop/lane_endpoint.test.ts desktop/lane_channel.test.ts desktop/lane_holder.test.ts harness/adr_numbering.test.ts
+
 .PHONY: demo-P-RECOVER.4
 demo-P-RECOVER.4: ## P-RECOVER.4 (ADR-0481): the main window recovers its own renderer. A render-process-gone that is not a clean exit is logged with reason + exit code and the app is loaded again after a backoff (250ms to 10s), at most 5 reloads per 60s sliding window; past the cap the window is left as it is and the log says to relaunch; a clean exit is ignored; an unresponsive renderer is logged, never reloaded. Wiring lives in main.ts createWindow (proven on a real Electron launch, ADR-0481 Consequences)
 	$(BUN) test $(TEST_IGNORES) desktop/renderer_watchdog.test.ts desktop/gpu_watchdog.test.ts desktop/navigation_policy.test.ts harness/adr_numbering.test.ts
@@ -1712,6 +1725,11 @@ demo-P-SPACING.1: ## P-SPACING.1 (ADR-0633): Settings spacing audit in a running
 	$(BUN) test $(TEST_IGNORES) tools/ux_pr_gate.test.ts harness/adr_numbering.test.ts
 	node desktop/scripts/demo_p_spacing_1.mjs
 
+.PHONY: demo-P-WTSETUP.1
+demo-P-WTSETUP.1: ## P-WTSETUP.1 (ADR-0787): worktree setup commands (Settings > Repository; a repository's .lucid/worktree-setup.json runs only once its exact list is approved, by hash) run in each new agent worktree, scanned, timed, on the lane's activity, failure kept with Retry; the Worktrees list (branch, ahead/behind, changed files, agent, setup) with Remove, Force remove and Prune. Real-UI proof: LUCID_DEMO_BOOT=1 make demo-P-WTSETUP.1 boots its own QA engine (7837) and browser (CDP 9347); or attach with LUCID_DEMO_BROWSER_URL=http://127.0.0.1:<cdp> LUCID_DEMO_URL=http://127.0.0.1:<port>/
+	$(BUN) test $(TEST_IGNORES) desktop/worktree_setup.test.ts desktop/worktree_routes.test.ts desktop/lane_worktree_manage.test.ts desktop/lane_worktree.test.ts desktop/fleet_lanes_hold.test.ts desktop/renderer/queue_model.test.ts desktop/renderer/settings_nav.test.ts tools/ux_pr_gate.test.ts harness/adr_numbering.test.ts
+	node --check desktop/scripts/demo_p_wtsetup_1.mjs
+	@if [ "$$LUCID_DEMO_BOOT" = "1" ] || { { [ -n "$$LUCID_DEMO_CDP_URL" ] || [ -n "$$LUCID_DEMO_BROWSER_URL" ]; } && [ -n "$$LUCID_DEMO_URL" ]; }; then node desktop/scripts/demo_p_wtsetup_1.mjs; else echo "demo-P-WTSETUP.1: set LUCID_DEMO_BOOT=1 (or LUCID_DEMO_BROWSER_URL and LUCID_DEMO_URL) to run the real-UI proof"; fi
 .PHONY: demo-799
 demo-799: ## #799: Knowledge graph and Agent Builder keep a chat floor at 1440/960/940, Ask Lucid docked right or floating, sidebar collapsed or expanded. Real-UI proof: LUCID_DEMO_CDP_URL=ws://... LUCID_DEMO_URL=http://127.0.0.1:<port>/ node desktop/scripts/demo_799_chat_floor.mjs against a QA instance
 	node --check desktop/scripts/demo_799_chat_floor.mjs
@@ -1720,6 +1738,11 @@ demo-799: ## #799: Knowledge graph and Agent Builder keep a chat floor at 1440/9
 demo-P-FLEET.HEAD2: ## P-FLEET.HEAD2 (ADR-0634): the Fleet header keeps one window control (Minimize); pill restore; Escape closes the More menu before the panel; header spacing clean. Needs LUCID_DEMO_CDP_URL and LUCID_DEMO_URL for a running QA instance
 	$(BUN) test $(TEST_IGNORES) harness/adr_numbering.test.ts
 	node desktop/scripts/demo_p_fleet_head_2.mjs
+
+.PHONY: demo-P-XCLI.1
+demo-P-XCLI.1: ## P-XCLI.1 (ADR-0791): outside-agent lanes - Claude Code, Gemini CLI or Codex over ACP from PATH, off by default, blocked by any managed policy that requires the gate, each in its own worktree with a scrubbed environment and labeled "Outside the Lucid gate". Real-UI proof boots its own QA engine (port 7841) and browser (CDP 9351) with a fake ACP agent on PATH
+	$(BUN) test $(TEST_IGNORES) desktop/external_agents.test.ts desktop/external_lanes.test.ts desktop/external_lane_routes.test.ts harness/adr_numbering.test.ts
+	node desktop/scripts/demo_p_xcli_1.mjs
 
 .PHONY: demo-P-VIZ.6
 demo-P-VIZ.6: ## P-VIZ.6 (ADR-0635..0638): Visualize session ledger, throwables and Storm, a mixed cast, email and calendar connectors. Real-UI proof: LUCID_DEMO_CDP_URL=ws://... LUCID_DEMO_URL=http://127.0.0.1:<port>/?vizDemo=1 node desktop/scripts/demo_p_viz_6.mjs
@@ -2192,6 +2215,12 @@ demo-P-PREVIEW.CHIPX1: ## P-PREVIEW.CHIPX1 (ADR-0678): hovering a Fleet lane's p
 	node --check desktop/scripts/demo_p_preview_chip_x1.mjs
 	@if { [ -n "$$LUCID_DEMO_CDP_URL" ] || [ -n "$$LUCID_DEMO_BROWSER_URL" ]; } && [ -n "$$LUCID_DEMO_URL" ]; then node desktop/scripts/demo_p_preview_chip_x1.mjs; else echo "demo-P-PREVIEW.CHIPX1: set LUCID_DEMO_BROWSER_URL (or LUCID_DEMO_CDP_URL) and LUCID_DEMO_URL to run the real-UI proof"; fi
 
+.PHONY: demo-P-DIFFNOTE.1
+demo-P-DIFFNOTE.1: ## P-DIFFNOTE.1 (ADR-0782): the agent card's Changes button opens Review changes: the agent's worktree diff as hunks, line notes by the gutter + or Shift-drag and c (Enter saves, Shift+Enter newline, Esc cancels), "Send N notes to agent" staging ONE scanned prompt with every note, and Commit opening the commit panel above the dialog. Real-UI proof (QA engine: bun desktop/scripts/fleet_demo/start_qa_fleet.mjs 7832, a browser with --remote-debugging-port=9342): LUCID_DEMO_BROWSER_URL=http://127.0.0.1:9342 LUCID_DEMO_URL=http://127.0.0.1:7832/ node desktop/scripts/demo_p_diffnote_1.mjs
+	$(BUN) test $(TEST_IGNORES) desktop/lane_review_model.test.ts desktop/lane_review.test.ts harness/adr_numbering.test.ts tools/ux_pr_gate.test.ts
+	node --check desktop/scripts/demo_p_diffnote_1.mjs
+	@if { [ -n "$$LUCID_DEMO_CDP_URL" ] || [ -n "$$LUCID_DEMO_BROWSER_URL" ]; } && [ -n "$$LUCID_DEMO_URL" ]; then node desktop/scripts/demo_p_diffnote_1.mjs; else echo "demo-P-DIFFNOTE.1: set LUCID_DEMO_BROWSER_URL (or LUCID_DEMO_CDP_URL) and LUCID_DEMO_URL to run the real-UI proof"; fi
+
 .PHONY: demo-P-OVERLAP.1
 demo-P-OVERLAP.1: ## P-OVERLAP.1 (ADR-0693): the four #677 overlaps: a toast raised in the Provider Hub is topmost over its backdrop; a lane's floating Agent sits above its approval bar, off the ask's text; a world buddy steps off its node's preview chip; the role legend steps aside under the Agent Worlds node panel. Real-UI proof, wide and narrow (QA engine: bun desktop/scripts/fleet_demo/start_qa_fleet.mjs 7811): LUCID_DEMO_BROWSER_URL=http://127.0.0.1:<cdp> LUCID_DEMO_URL=http://127.0.0.1:7811/ node desktop/scripts/demo_p_overlap_1.mjs
 	$(BUN) test $(TEST_IGNORES) desktop/renderer/agent_buddy.test.ts desktop/renderer/viz_panel_place.test.ts tools/ux_pr_gate.test.ts harness/adr_numbering.test.ts
@@ -2204,17 +2233,35 @@ demo-P-PREVIEW.CHIPOFF1: ## P-PREVIEW.CHIPOFF1 (ADR-0694): an Agent Worlds node'
 	node --check desktop/scripts/demo_p_preview_chip_off1.mjs
 	@if { [ -n "$$LUCID_DEMO_CDP_URL" ] || [ -n "$$LUCID_DEMO_BROWSER_URL" ]; } && [ -n "$$LUCID_DEMO_URL" ]; then node desktop/scripts/demo_p_preview_chip_off1.mjs; else echo "demo-P-PREVIEW.CHIPOFF1: set LUCID_DEMO_BROWSER_URL (or LUCID_DEMO_CDP_URL) and LUCID_DEMO_URL to run the real-UI proof"; fi
 
+.PHONY: demo-P-PICK.1
+demo-P-PICK.1: ## P-PICK.1 (ADR-0786): Pick element in the Preview panel: the Pick button or Ctrl+Shift+C arms it, a highlight with a tag/class label follows the pointer without taking it, a click picks without pressing the page, Esc stops; each pick (unique selector, capped outerHTML, style subset, box, screenshot in the desktop app, page, note) lands on the composer as a scanned chip named by its selector and reaches the model inside the untrusted delimiters. Real-UI proof, wide and narrow (QA engine: bun desktop/scripts/fleet_demo/start_qa_fleet.mjs 7836; browser --remote-debugging-port=9346 --user-data-dir=<temp dir>): LUCID_DEMO_BROWSER_URL=http://127.0.0.1:9346 LUCID_DEMO_URL=http://127.0.0.1:7836/ node desktop/scripts/demo_p_pick_1.mjs
+	$(BUN) test $(TEST_IGNORES) desktop/preview_pick.test.ts desktop/preview_bridge.test.ts desktop/renderer/attach_ui.test.ts tools/ux_pr_gate.test.ts harness/adr_numbering.test.ts
+	node --check desktop/scripts/demo_p_pick_1.mjs
+	@if { [ -n "$$LUCID_DEMO_CDP_URL" ] || [ -n "$$LUCID_DEMO_BROWSER_URL" ]; } && [ -n "$$LUCID_DEMO_URL" ]; then node desktop/scripts/demo_p_pick_1.mjs; else echo "demo-P-PICK.1: set LUCID_DEMO_BROWSER_URL (or LUCID_DEMO_CDP_URL) and LUCID_DEMO_URL to run the real-UI proof"; fi
+
 .PHONY: demo-P-BUDDY.OFF1
 demo-P-BUDDY.OFF1: ## P-BUDDY.OFF1 (ADR-0731): the red x on a floating Agent turns floating Agents off everywhere (persisted), a toast offers Undo and Settings; supersedes P-BUDDY.HIDE1. Real-UI proof (QA engine: bun desktop/scripts/fleet_demo/start_qa_fleet.mjs 7841): LUCID_DEMO_BROWSER_URL=http://127.0.0.1:<cdp> LUCID_DEMO_URL=http://127.0.0.1:7841/ node desktop/scripts/demo_p_buddy_off_1.mjs
 	$(BUN) test $(TEST_IGNORES) desktop/renderer/agent_buddy.test.ts tools/ux_pr_gate.test.ts
 	node --check desktop/scripts/demo_p_buddy_off_1.mjs
 	@if { [ -n "$$LUCID_DEMO_CDP_URL" ] || [ -n "$$LUCID_DEMO_BROWSER_URL" ]; } && [ -n "$$LUCID_DEMO_URL" ]; then node desktop/scripts/demo_p_buddy_off_1.mjs; else echo "demo-P-BUDDY.OFF1: set LUCID_DEMO_BROWSER_URL (or LUCID_DEMO_CDP_URL) and LUCID_DEMO_URL to run the real-UI proof"; fi
 
+.PHONY: demo-P-ATTN.1
+demo-P-ATTN.1: ## P-ATTN.1 (ADR-0781): "Needs you": the engine turns lane state entries into attention events (needs approval, waiting on you, likely stuck, finished; failed and canceled turns only mark the bell), keeps an inbox (/api/attention, ack), the desktop shows OS notifications that open the lane, and a title bar bell lists and opens them; Settings -> Notifications switches. Real-UI proof (QA engine: bun desktop/scripts/fleet_demo/start_qa_fleet.mjs 7831): LUCID_DEMO_BROWSER_URL=http://127.0.0.1:9341 LUCID_DEMO_URL=http://127.0.0.1:7831/ node desktop/scripts/demo_p_attn_1.mjs
+	$(BUN) test $(TEST_IGNORES) desktop/attention.test.ts desktop/attention_center.test.ts desktop/attention_notifier.test.ts desktop/collab/fleet_status.test.ts desktop/renderer/settings_nav.test.ts harness/adr_numbering.test.ts
+	node --check desktop/scripts/demo_p_attn_1.mjs
+	@if { [ -n "$$LUCID_DEMO_CDP_URL" ] || [ -n "$$LUCID_DEMO_BROWSER_URL" ]; } && [ -n "$$LUCID_DEMO_URL" ]; then node desktop/scripts/demo_p_attn_1.mjs; else echo "demo-P-ATTN.1: set LUCID_DEMO_BROWSER_URL (or LUCID_DEMO_CDP_URL) and LUCID_DEMO_URL to run the real-UI proof"; fi
+
 .PHONY: demo-P-SCHED.AGENT1
 demo-P-SCHED.AGENT1: ## P-SCHED.AGENT1: an Agent's module on the right rail gets "Schedule this Agent" under Activate: once on a date (within a year), daily, weekdays, chosen days or a day of the month, at a time of day, with instructions or a goal (and an opt-in to approve its tool calls during the run). Saving writes an engine scheduled job targeting the Agent's folder (one-time jobs carry once:true and are disarmed after their fire); the module lists the Agent's schedules with pause, resume and delete. Real-UI proof (QA engine: bun desktop/scripts/fleet_demo/start_qa_fleet.mjs 7811), including a real fire that starts a lane in the folder: LUCID_DEMO_BROWSER_URL=http://127.0.0.1:<cdp> LUCID_DEMO_URL=http://127.0.0.1:7811/ node desktop/scripts/demo_p_sched_agent_1.mjs
 	$(BUN) test $(TEST_IGNORES) desktop/scheduled_jobs.test.ts desktop/renderer/agent_schedule.test.ts desktop/renderer/jobs_view.test.ts desktop/renderer/agents_rail.test.ts tools/ux_pr_gate.test.ts
 	node --check desktop/scripts/demo_p_sched_agent_1.mjs
 	@if { [ -n "$$LUCID_DEMO_CDP_URL" ] || [ -n "$$LUCID_DEMO_BROWSER_URL" ]; } && [ -n "$$LUCID_DEMO_URL" ]; then node desktop/scripts/demo_p_sched_agent_1.mjs; else echo "demo-P-SCHED.AGENT1: set LUCID_DEMO_BROWSER_URL (or LUCID_DEMO_CDP_URL) and LUCID_DEMO_URL to run the real-UI proof"; fi
+
+.PHONY: demo-P-JOBPRE.1
+demo-P-JOBPRE.1: ## P-JOBPRE.1 (ADR-0788): a scheduled job's optional precheck command (exit 0 runs the job; any other exit, a timeout or an exec-policy refusal records skipped_precheck with the output tail; Run now bypasses it) and a per-job missed-run grace window (one catch-up at start, never more). Real-UI proof (QA engine: bun desktop/scripts/fleet_demo/start_qa_fleet.mjs 7838, browser CDP 9348): LUCID_DEMO_BROWSER_URL=http://127.0.0.1:9348 LUCID_DEMO_URL=http://127.0.0.1:7838/ node desktop/scripts/demo_p_jobpre_1.mjs
+	$(BUN) test $(TEST_IGNORES) desktop/job_precheck.test.ts desktop/scheduled_jobs.test.ts desktop/renderer/jobs_view.test.ts
+	node --check desktop/scripts/demo_p_jobpre_1.mjs
+	@if { [ -n "$$LUCID_DEMO_CDP_URL" ] || [ -n "$$LUCID_DEMO_BROWSER_URL" ]; } && [ -n "$$LUCID_DEMO_URL" ]; then node desktop/scripts/demo_p_jobpre_1.mjs; else echo "demo-P-JOBPRE.1: set LUCID_DEMO_BROWSER_URL (or LUCID_DEMO_CDP_URL) and LUCID_DEMO_URL to run the real-UI proof"; fi
 
 .PHONY: demo-P-MARKET.AUTH2
 demo-P-MARKET.AUTH2: ## P-MARKET.AUTH2 (ADR-0684): a store sign-in and its world receipts live in the engine vault (not the renderer origin's localStorage), the ID token renews silently before and after it lapses (only Google refusing the refresh token signs out; offline never does), and a fresh receipt keeps an owned world unlocked offline. Real-UI proof (QA engine: bun desktop/scripts/fleet_demo/start_qa_fleet.mjs 7811, fresh browser profile): LUCID_DEMO_BROWSER_URL=http://127.0.0.1:<cdp> LUCID_DEMO_URL=http://127.0.0.1:7811/ node desktop/scripts/demo_p_market_auth_2.mjs
@@ -2223,6 +2270,36 @@ demo-P-MARKET.AUTH2: ## P-MARKET.AUTH2 (ADR-0684): a store sign-in and its world
 	node --check desktop/scripts/demo_p_market_auth_2.mjs
 	@if { [ -n "$$LUCID_DEMO_CDP_URL" ] || [ -n "$$LUCID_DEMO_BROWSER_URL" ]; } && [ -n "$$LUCID_DEMO_URL" ]; then node desktop/scripts/demo_p_market_auth_2.mjs; else echo "demo-P-MARKET.AUTH2: set LUCID_DEMO_BROWSER_URL (or LUCID_DEMO_CDP_URL) and LUCID_DEMO_URL to run the real-UI proof"; fi
 
+.PHONY: demo-P-USAGE.1
+demo-P-USAGE.1: ## P-USAGE.1 (ADR-0790): the status bar shows each provider's rate-limit usage from the headers of the user's own model calls (harness/omp/usage_capture_extension.ts on omp's after_provider_response, no extra request): "Claude 82% · Codex 40%", amber from 80%, red at the limit; the popover gives each window's percent, reset time, auth kind, model and age, and "not reported" for anything the headers did not carry. Real-UI proof with recorded header fixtures fed through the capture extension (QA engine: bun desktop/scripts/fleet_demo/start_qa_fleet.mjs 7840): LUCID_DEMO_BROWSER_URL=http://127.0.0.1:9350 LUCID_DEMO_URL=http://127.0.0.1:7840/ node desktop/scripts/demo_p_usage_1.mjs
+	$(BUN) test $(TEST_IGNORES) desktop/usage_meter.test.ts harness/omp/usage_capture_extension.test.ts desktop/ratelimit_probe.test.ts desktop/lane_channel.test.ts tools/ux_pr_gate.test.ts harness/adr_numbering.test.ts
+	node --check desktop/scripts/demo_p_usage_1.mjs
+	@if { [ -n "$$LUCID_DEMO_CDP_URL" ] || [ -n "$$LUCID_DEMO_BROWSER_URL" ]; } && [ -n "$$LUCID_DEMO_URL" ]; then node desktop/scripts/demo_p_usage_1.mjs; else echo "demo-P-USAGE.1: set LUCID_DEMO_BROWSER_URL (or LUCID_DEMO_CDP_URL) and LUCID_DEMO_URL to run the real-UI proof"; fi
+
+.PHONY: demo-P-GITAI.1
+demo-P-GITAI.1: ## P-GITAI.1 (ADR-0783): an agent card's commit panel. Draft with AI fills the message from the staged diff and never commits; a failing pre-commit hook blocks the commit and Fix with AI stages exactly one constrained, fenced repair prompt on the agent; failing PR checks and review comments go to the agent through gh, whose missing or signed-out state is shown instead. Real-UI proof in a temp repo with a failing hook (QA engine: bun desktop/scripts/fleet_demo/start_qa_fleet.mjs 7833): LUCID_DEMO_BROWSER_URL=http://127.0.0.1:9343 LUCID_DEMO_URL=http://127.0.0.1:7833/ node desktop/scripts/demo_p_gitai_1.mjs
+	$(BUN) test $(TEST_IGNORES) desktop/git_ai.test.ts harness/mcp/testing/fake_acp_script.test.ts tools/ux_pr_gate.test.ts
+	node --check desktop/scripts/demo_p_gitai_1.mjs
+	@if { [ -n "$$LUCID_DEMO_CDP_URL" ] || [ -n "$$LUCID_DEMO_BROWSER_URL" ]; } && [ -n "$$LUCID_DEMO_URL" ]; then node desktop/scripts/demo_p_gitai_1.mjs; else echo "demo-P-GITAI.1: set LUCID_DEMO_BROWSER_URL (or LUCID_DEMO_CDP_URL) and LUCID_DEMO_URL to run the real-UI proof"; fi
+
+.PHONY: demo-P-ISSUE.1
+demo-P-ISSUE.1: ## P-ISSUE.1 (ADR-0784): the Issues panel lists the workspace repo's GitHub issues and pull requests (gh) and Linear issues (personal API key in the OS vault), filtered by assigned to me, state, team and has lane; Start lane spawns a worktree lane on the issue's branch whose first prompt fences the scanned ticket as untrusted. Real-UI proof (boots its own isolated QA engine on 7834 with a stubbed gh on PATH, and a fresh browser on CDP 9344): LUCID_DEMO_UI=1
+	$(BUN) test $(TEST_IGNORES) desktop/issue_tracker.test.ts desktop/issue_routes.test.ts desktop/lane_worktree.test.ts tools/ux_pr_gate.test.ts harness/adr_numbering.test.ts
+	node --check desktop/scripts/demo_p_issue_1.mjs
+	@if [ "$$LUCID_DEMO_UI" = "1" ]; then $(BUN) desktop/scripts/demo_p_issue_1.mjs; else echo "demo-P-ISSUE.1: set LUCID_DEMO_UI=1 to boot the isolated QA engine (7834) and browser (9344) and run the real-UI proof"; fi
+
+.PHONY: demo-P-PWAPUSH.1
+demo-P-PWAPUSH.1: ## P-PWAPUSH.1 (ADR-0793): "ping my phone when an agent needs me". LUCID Remote's Notify me hands a Web Push subscription to the desktop over the sealed collab channel; the engine keeps a VAPID key and the paired phones in the OS vault and sends Web Push (RFC 8030, VAPID RFC 8292, aes128gcm RFC 8291, WebCrypto only) straight to known push services when a lane needs the user, payload { kind, lane } only, behind the Notifications switches and a new Phone push switch; 404/410, Turn off and Remove prune. Real-UI proof (QA engine: bun desktop/scripts/fleet_demo/start_qa_fleet.mjs 7843): LUCID_DEMO_BROWSER_URL=http://127.0.0.1:9353 LUCID_DEMO_URL=http://127.0.0.1:7843/ node desktop/scripts/demo_p_pwapush_1_ui.mjs
+	$(BUN) test $(TEST_IGNORES) desktop/web_push.test.ts desktop/phone_push.test.ts desktop/collab/push_frames.test.ts desktop/attention.test.ts desktop/attention_center.test.ts desktop/attention_notifier.test.ts desktop/collab/host.test.ts desktop/collab/guest.test.ts desktop/collab/fleet_remote.test.ts desktop/collab/manager.test.ts desktop/renderer/settings_nav.test.ts harness/adr_numbering.test.ts
+	$(BUN) run desktop/scripts/demo_p_pwapush_1.ts
+	$(BUN) run tools/remote-pwa/build.ts
+	node --check desktop/scripts/demo_p_pwapush_1_ui.mjs
+	@if { [ -n "$$LUCID_DEMO_CDP_URL" ] || [ -n "$$LUCID_DEMO_BROWSER_URL" ]; } && [ -n "$$LUCID_DEMO_URL" ]; then node desktop/scripts/demo_p_pwapush_1_ui.mjs; else echo "demo-P-PWAPUSH.1: set LUCID_DEMO_BROWSER_URL (or LUCID_DEMO_CDP_URL) and LUCID_DEMO_URL to run the real-UI proof"; fi
+.PHONY: demo-P-REGULATED.1
+demo-P-REGULATED.1: ## ADR-0804: one gate for the Orca-parity features that reach third-party services or act on their own (GitHub via gh, Linear, phone push, coordinator agents, agent names in notifications): managed switches, off by default under a regulated posture, off under CUI lockdown (Push only to local, enclave or org-allowed hosts), phone push off under FIPS, egress host lists applied, every refusal audited; hooks, setup commands and prechecks run without provider keys. Real-UI proof (QA engine under a regulated policy: QA_MANAGED_CONFIG=<file> bun desktop/scripts/fleet_demo/start_qa_fleet.mjs 7847): LUCID_DEMO_BROWSER_URL=http://127.0.0.1:9357 LUCID_DEMO_URL=http://127.0.0.1:7847/ node desktop/scripts/demo_p_regulated_1.mjs
+	$(BUN) test $(TEST_IGNORES) desktop/regulated_policy.test.ts desktop/git_ai.test.ts desktop/issue_routes.test.ts desktop/issue_tracker.test.ts desktop/phone_push.test.ts desktop/web_push.test.ts desktop/attention_center.test.ts desktop/collab/push_frames.test.ts desktop/coord.test.ts desktop/renderer/coord_cards.test.ts desktop/external_lanes.test.ts desktop/host_git.test.ts desktop/worktree_setup.test.ts desktop/job_precheck.test.ts harness/adr_numbering.test.ts
+	node --check desktop/scripts/demo_p_regulated_1.mjs
+	@if { [ -n "$$LUCID_DEMO_CDP_URL" ] || [ -n "$$LUCID_DEMO_BROWSER_URL" ]; } && [ -n "$$LUCID_DEMO_URL" ]; then node desktop/scripts/demo_p_regulated_1.mjs; else echo "demo-P-REGULATED.1: set LUCID_DEMO_BROWSER_URL (or LUCID_DEMO_CDP_URL) and LUCID_DEMO_URL to run the real-UI proof"; fi
 .PHONY: demo-P-FLEET.MIN1
 demo-P-FLEET.MIN1: ## P-FLEET.MIN1 (ADR-0751): no dock covers the titlebar (the window's drag handle) and the Fleet dock's Minimize button answers on every pixel; the dock pours into its status-bar pill and grows back out of it (instant under reduced motion or CPU/memory at 80%+); the pill has a padded hit area. Real-UI proof (QA engine: bun desktop/scripts/fleet_demo/start_qa_fleet.mjs 7811): LUCID_DEMO_BROWSER_URL=http://127.0.0.1:<cdp> LUCID_DEMO_URL=http://127.0.0.1:7811/ node desktop/scripts/demo_p_fleet_min_1.mjs
 	$(BUN) test $(TEST_IGNORES) desktop/renderer/dock_genie.test.ts desktop/renderer/share_dock.test.ts harness/adr_numbering.test.ts

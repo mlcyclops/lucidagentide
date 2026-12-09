@@ -1,0 +1,14 @@
+{
+  "number": 7,
+  "title": "Add retry with backoff to the sync worker",
+  "url": "https://github.com/acme/sample-platform/pull/7",
+  "state": "OPEN",
+  "assignees": [{ "login": "octo-me" }],
+  "updatedAt": "2026-12-06T08:00:00Z",
+  "labels": [],
+  "headRefName": "feature/sync-retry",
+  "body": "The sync worker gives up after the first network error. This adds three retries with exponential backoff.",
+  "comments": [
+    { "author": { "login": "reviewer-ray" }, "body": "Please cap the total wait at ten seconds.", "createdAt": "2026-12-06T09:00:00Z" }
+  ]
+}

@@ -72,6 +72,8 @@ contextBridge.exposeInMainWorld("lucid", {
   // P-KGMARKET.4 (ADR-0206): the OS forwards the lucid://auth?token=... deep link (after hosted marketplace
   // sign-in) to the main process, which relays it here for market_boot.handleAuthCallback.
   onAuthCallback: (cb: (url: string) => void): void => { ipcRenderer.on("lucid:authCallback", (_e, url: string) => cb(url)); },
+  // P-ATTN.1 (ADR-0781): a "Needs you" OS notification was clicked; main focused the window, the renderer opens the lane.
+  onAttentionOpen: (cb: (laneId: string) => void): void => { ipcRenderer.on("lucid:attentionOpen", (_e, laneId: unknown) => { if (typeof laneId === "string") cb(laneId); }); },
   win: {
     minimize: () => ipcRenderer.send("lucid:win", "minimize"),
     toggleMaximize: () => ipcRenderer.send("lucid:win", "toggleMaximize"),

@@ -5,7 +5,7 @@
 // day/hour placement and row shape, the cadence builder, and the sheet's rows.
 
 import { describe, expect, test } from "bun:test";
-import { cadenceToCron, fmtNext, jobRowHtml, jobsHoverHtml, jobsSheetHtml, jobsTile, type JobView, type JobsData } from "./jobs_view.ts";
+import { cadenceToCron, fmtNext, jobRowHtml, jobsHoverHtml, jobsSheetHtml, jobsTile, runRowHtml, type JobView, type JobsData } from "./jobs_view.ts";
 
 const now = new Date(2026, 9, 8, 14, 0).getTime(); // Thu 14:00
 const H = 3600_000;
@@ -90,5 +90,24 @@ describe("the sheet", () => {
     expect(h).toContain('name="armed"');
     expect(h).not.toContain('name="armed" checked');
     expect(h).toContain("data-job-form");
+  });
+});
+
+describe("P-JOBPRE.1 precheck in the sheet", () => {
+  test("a precheck skip reads as skipped (precheck) with the reason on the line and the output tail under it, escaped", () => {
+    const h = runRowHtml({ startedAt: now, endedAt: now, outcome: "skipped_precheck", note: "the precheck exited 1\n<no new commits>" });
+    expect(h).toContain('data-run-outcome="skipped_precheck"');
+    expect(h).toContain("skipped (precheck) - the precheck exited 1</div>");
+    expect(h).toContain('<pre class="job-run-tail" data-run-tail>&lt;no new commits&gt;</pre>');
+    expect(runRowHtml({ startedAt: now, outcome: "ok", note: "a\nb" })).not.toContain("data-run-tail");
+  });
+  test("the row names the precheck, its limit and the grace window; the form carries the new fields", () => {
+    const r = jobRowHtml(job({ precheck: "git fetch && git diff --quiet HEAD @{u}", precheckTimeoutSec: 30, graceMinutes: 45, lastOutcome: "skipped_precheck" }), now, false);
+    expect(r).toContain("Precheck: <code>git fetch &amp;&amp; git diff --quiet HEAD @{u}</code> · 30 s limit · Run now skips it");
+    expect(r).toContain("missed: run once within 45 min");
+    expect(r).toContain("skipped by precheck");
+    expect(jobRowHtml(job(), now, false)).not.toContain("data-job-precheck");
+    const f = jobsSheetHtml(data(), [], now);
+    for (const n of ['name="precheck"', 'name="precheckTimeoutSec"', 'name="graceMinutes"']) expect(f).toContain(n);
   });
 });

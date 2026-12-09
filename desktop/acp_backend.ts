@@ -48,6 +48,7 @@ import { bunProbeVerdict, OMP_PROBE_TIMEOUT_MS, type OmpResolution, resolveOmpBi
 import { gatePath, gateRefusal, repoAsset, resolvedRepo } from "./repo_root.ts"; // P-GATE-PATH.1 (ADR-0356): one probed repo root, never import.meta.dir
 import { addModelsSeen, asksageOnly, attribution, checkerModel, chosenModel, localProviderPrefixes, judgeFailures, judgmentOverlayFile, judgmentProvider, lastModel, listLocalProviders, load as loadSettings, mcpServersForAcp, modelRolesOverlayFile, modelsSeen, perCallModelOverlayFile, perCallModelSetting, resultWindowOverlayFile, resultWindowSetting, sessionMode, setCheckerModel, setLastModel, voiceSettings } from "./settings_store.ts";
 import { heavyRoleModel, writeModelRolesOverlay } from "./model_roles.ts"; // P-MODEL.8 (ADR-0448)
+import { coordChildEnv } from "./coord.ts"; // P-COORD.1 (ADR-0785): each omp child's proof of its own id to the coord route
 import { chatModelContextWindow, resolveResultWindow, spillFromRawOutput, type ResultSpill } from "./result_window.ts"; // P-CTX.2b (ADR-0579)
 import { writeResultWindowOverlay } from "./result_window_overlay.ts";
 import { resolvePerCallModel, writePerCallModelOverlay, type PerCallModelView } from "./per_call_model.ts"; // P-MODEL.11 (ADR-0602)
@@ -183,6 +184,10 @@ const SLASH_CMD_EXT = repoAsset("harness", "omp", "slash_command_extension.ts");
 // P-FLEET.L1: registers the read-tier `fleet_status` tool so the master agent's model can see the local
 // lane fleet (metadata only). Only added when the file exists - a missing extension never blocks omp launch.
 const FLEET_EXT = repoAsset("harness", "omp", "fleet_extension.ts");
+// P-COORD.1 (ADR-0785): coord_spawn / coord_send / coord_wait / coord_stop / coord_branches, so the master or a lane
+// can coordinate worker lanes in their own worktrees. Master AND lanes: the engine (coord.ts) enforces the depth cap
+// and the stop cascade, so a lane holding these tools cannot nest past the cap. Only added when the file exists.
+const COORD_EXT = repoAsset("harness", "omp", "coord_extension.ts");
 // P-SANDBOX.8: registers the `sandbox_grant_dir` tool so the agent can REQUEST standing access to a
 // user-named directory outside the AppContainer's grants. acp_config.yml forces the PROMPT; the dialog
 // below (askSandboxGrant) is the only path that parks an approval the loopback endpoint will honor.
@@ -265,6 +270,10 @@ const IMG2THREEJS_EXT = repoAsset("harness", "omp", "img2threejs_extension.ts");
 // LUCID_STREAM_BEAT_URL is absent.
 const STREAM_BEAT_EXT = repoAsset("harness", "omp", "stream_beat_extension.ts");
 const STREAM_BEAT_ARGS: readonly string[] = existsSync(STREAM_BEAT_EXT) ? ["-e", STREAM_BEAT_EXT] : [];
+// P-USAGE.1 (ADR-0790): forwards each provider response's rate-limit headers (only those) to the status-bar usage
+// meter. Master AND lanes. Fail-soft, self-skips when LUCID_USAGE_REPORT_URL is absent.
+const USAGE_CAPTURE_EXT = repoAsset("harness", "omp", "usage_capture_extension.ts");
+const USAGE_CAPTURE_ARGS: readonly string[] = existsSync(USAGE_CAPTURE_EXT) ? ["-e", USAGE_CAPTURE_EXT] : [];
 // P-TASK.3/4 (ADR-0028): config overlay that turns ON task isolation (mode: auto) so subagents
 // can run isolated and return a reviewable patch — containing the blast radius of a bad tool call.
 const ACP_CONFIG = repoAsset("harness", "omp", "acp_config.yml");
@@ -442,7 +451,8 @@ export async function fleetLaneArgv(workspace: string = currentWorkspace()): Pro
   const artifactToolArgs = existsSync(ARTIFACT_TOOLS_EXT) ? ["-e", ARTIFACT_TOOLS_EXT] : []; // P-CAP.1a (ADR-0589)
   const ownArgs = [...(existsSync(CHECKIN_EXT) ? ["-e", CHECKIN_EXT] : []), ...(existsSync(COMMIT_GATE_EXT) ? ["-e", COMMIT_GATE_EXT] : [])]; // P-OWN.1
   const redactArgs = existsSync(VAULT_REDACT_EXT) ? ["-e", VAULT_REDACT_EXT] : []; // last: see VAULT_REDACT_EXT
-  const argv = [ompBin(), "acp", "-e", GATE, ...mcpGateArgs, "-e", ASKSAGE, "-e", AZURE_ENTRA, ...artifactToolArgs, ...interjectArgs, ...ownArgs, ...STREAM_BEAT_ARGS, ...redactArgs, ...(await ompConfigArgs(workspace)), "--append-system-prompt", `${DELEGATION_POLICY}\n\n${BUILD_POLICY}`];
+  const coordArgs = existsSync(COORD_EXT) ? ["-e", COORD_EXT] : []; // P-COORD.1 (ADR-0785): a lane may coordinate workers
+  const argv = [ompBin(), "acp", "-e", GATE, ...mcpGateArgs, "-e", ASKSAGE, "-e", AZURE_ENTRA, ...artifactToolArgs, ...coordArgs, ...interjectArgs, ...ownArgs, ...STREAM_BEAT_ARGS, ...USAGE_CAPTURE_ARGS, ...redactArgs, ...(await ompConfigArgs(workspace)), "--append-system-prompt", `${DELEGATION_POLICY}\n\n${BUILD_POLICY}`];
   return { cmd: argv[0]!, args: argv.slice(1) };
 }
 
@@ -454,7 +464,8 @@ export async function fleetLaneArgv(workspace: string = currentWorkspace()): Pro
  *  P-BROWSER.1 (wave 2): LUCID_BROWSER_URL (the token'd /api/browser base for browser_extension.ts)
  *  rides along the same way, re-stated for determinism. */
 export function interjectChildEnv(target: string): Record<string, string> {
-  const env: Record<string, string> = { LUCID_INTERJECT_TARGET: target };
+  // P-COORD.1 (ADR-0785): the key that proves `target` to the coord route; derived per launch, never shared.
+  const env: Record<string, string> = { LUCID_INTERJECT_TARGET: target, ...coordChildEnv(target) };
   if (process.env.LUCID_DEV_URL) env.LUCID_DEV_URL = process.env.LUCID_DEV_URL;
   if (process.env.LUCID_BROWSER_URL) env.LUCID_BROWSER_URL = process.env.LUCID_BROWSER_URL;
   return env;
@@ -1119,6 +1130,7 @@ class Backend {
         const agentBuilderArgs = existsSync(AGENT_BUILDER_EXT) ? ["-e", AGENT_BUILDER_EXT] : []; // P-AGENT.8.2: agent_builder_open
         const slashCmdArgs = existsSync(SLASH_CMD_EXT) ? ["-e", SLASH_CMD_EXT] : []; // P-CMD.1: slash_command_create
         const fleetArgs = existsSync(FLEET_EXT) ? ["-e", FLEET_EXT] : []; // P-FLEET.L1: fleet_status
+        const coordArgs = existsSync(COORD_EXT) ? ["-e", COORD_EXT] : []; // P-COORD.1 (ADR-0785): coord_* tools
         const sandboxGrantArgs = existsSync(SANDBOX_GRANT_EXT) ? ["-e", SANDBOX_GRANT_EXT] : []; // P-SANDBOX.8: sandbox_grant_dir
         const mcpGateArgs = existsSync(MCP_RESULT_GATE) ? ["-e", MCP_RESULT_GATE] : []; // P-MCP-GATE.1
         const knowledgeArgs = existsSync(KNOWLEDGE_EXT) ? ["-e", KNOWLEDGE_EXT] : []; // ADR-0220: knowledge_search (non-AskSage RAG)
@@ -1148,7 +1160,7 @@ class Backend {
         // user sees the refusal in chat and `this.starting` is cleared for a retry after a repair.
         if (!GATE) throw new Error(gateRefusal());
         // P-BOOTPERF.1 (ADR-pending): probe omp off the event loop; the engine keeps serving meanwhile.
-        const ompArgv = [await ompBinAsync(), "acp", "-e", GATE, ...mcpGateArgs, "-e", ASKSAGE, "-e", AZURE_ENTRA, ...previewArgs, ...codegraphArgs, ...knowledgeArgs, ...artifactToolArgs, ...agentBuilderArgs, ...slashCmdArgs, ...fleetArgs, ...sandboxGrantArgs, ...interjectArgs, ...ownArgs, ...browserArgs, ...secretArgs, ...designArgs, ...driftArgs, ...openfilmArgs, ...img2threejsArgs, ...toolMetaArgs, ...judgmentArgs, ...STREAM_BEAT_ARGS, ...redactArgs, ...(await ompConfigArgs()), "--append-system-prompt", appendedPolicy];
+        const ompArgv = [await ompBinAsync(), "acp", "-e", GATE, ...mcpGateArgs, "-e", ASKSAGE, "-e", AZURE_ENTRA, ...previewArgs, ...codegraphArgs, ...knowledgeArgs, ...artifactToolArgs, ...agentBuilderArgs, ...slashCmdArgs, ...fleetArgs, ...coordArgs, ...sandboxGrantArgs, ...interjectArgs, ...ownArgs, ...browserArgs, ...secretArgs, ...designArgs, ...driftArgs, ...openfilmArgs, ...img2threejsArgs, ...toolMetaArgs, ...judgmentArgs, ...STREAM_BEAT_ARGS, ...USAGE_CAPTURE_ARGS, ...redactArgs, ...(await ompConfigArgs()), "--append-system-prompt", appendedPolicy];
         const spawnPlan = await this.resolveSandboxPlan(ompArgv);
         // P-INTERJECT.1: the master session drains operator notes addressed to "master".
         // P-SANDBOX.16 (ADR-0397): a git the host never put on PATH (MinGit, scoop, GitHub Desktop's copy)

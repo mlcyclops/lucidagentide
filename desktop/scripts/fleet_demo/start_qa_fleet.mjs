@@ -15,7 +15,7 @@
 
 import { mkdirSync, openSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { delimiter, dirname, join, resolve } from "node:path";
 import { buildFakeOmp } from "../demo_fake_omp.ts";
 
 if (typeof Bun === "undefined") {
@@ -77,7 +77,7 @@ for (const f of readdirSync(SCRIPT_DIR).filter((n) => n.endsWith(".json"))) {
   }
 }
 const git = (...args) => {
-  const r = Bun.spawnSync(["git", "-c", "user.name=QA Fleet", "-c", "user.email=qa-fleet@example.invalid", "-c", "commit.gpgsign=false", ...args], { cwd: WS, stdout: "pipe", stderr: "pipe" });
+  const r = Bun.spawnSync(["git", "-c", "user.name=QA Fleet", "-c", "user.email=qa-fleet@example.invalid", "-c", "commit.gpgsign=false", ...args], { cwd: WS, stdout: "pipe", stderr: "pipe", windowsHide: true });
   if (r.exitCode !== 0) { console.error(`git ${args.join(" ")} failed: ${r.stderr.toString().trim()}`); process.exit(1); }
 };
 git("init", "-q", "-b", "main");
@@ -93,18 +93,24 @@ for (const [k, v] of Object.entries(process.env)) if (v !== undefined && !/^(LUC
 Object.assign(env, {
   HOME, USERPROFILE: HOME, PORT: String(port),
   LUCID_DATA_ROOT: DATA, LUCID_GUI_SETTINGS_FILE: SETTINGS, LUCID_OMP_BIN: shim,
-  FAKE_ACP_MODE: "script", FAKE_ACP_SCRIPT_DIR: SCRIPT_DIR,
+  // P-COORD.1 (ADR-0785): QA_EXTRA_SCRIPTS=<dir> adds a demo's own scripts (desktop/scripts/coord_demo) beside the
+  // footage ones, picked only by their `[script <id>]` marker, so seed_fleet.mjs never rotates them onto a lane.
+  // Resolved here: the fake agents run in the lanes' folders, where a relative path means nothing.
+  FAKE_ACP_MODE: "script", FAKE_ACP_SCRIPT_DIR: process.env.QA_EXTRA_SCRIPTS ? `${SCRIPT_DIR}${delimiter}${resolve(process.env.QA_EXTRA_SCRIPTS)}` : SCRIPT_DIR,
   // P-SPINUP.1: QA_AGENT_START_MS=<ms> slows every fake agent's handshake like a real one (spin-up UI demos).
   ...(process.env.QA_AGENT_START_MS ? { FAKE_ACP_INIT_MS: process.env.QA_AGENT_START_MS } : {}),
   // P-WORLDS.UPDATE1: QA_PLUGIN_DEV_LOOPBACK=1 lets this QA engine download a plugin package over plain http from
   // 127.0.0.1 (the install smoke switch), so demo_p_worlds_update_1.mjs can serve a newer signed world from a fake store.
   ...(process.env.QA_PLUGIN_DEV_LOOPBACK === "1" ? { LUCID_PLUGIN_DEV_LOOPBACK: "1" } : {}),
+  // ADR-0804: QA_MANAGED_CONFIG=<file> runs this QA engine under that managed policy (LUCID_MANAGED_CONFIG), so a demo
+  // can show what a regulated install sees (demo_p_regulated_1.mjs).
+  ...(process.env.QA_MANAGED_CONFIG ? { LUCID_MANAGED_CONFIG: resolve(process.env.QA_MANAGED_CONFIG) } : {}),
 });
 
 const OUT_LOG = join(ROOT, "engine.out.log");
 const ERR_LOG = join(ROOT, "engine.err.log");
 let stopping = false;
-const engine = Bun.spawn([process.execPath, join(REPO, "desktop", "dev.ts")], { cwd: REPO, env, stdin: "ignore", stdout: openSync(OUT_LOG, "w"), stderr: openSync(ERR_LOG, "w") });
+const engine = Bun.spawn([process.execPath, join(REPO, "desktop", "dev.ts")], { cwd: REPO, env, stdin: "ignore", stdout: openSync(OUT_LOG, "w"), stderr: openSync(ERR_LOG, "w"), windowsHide: true });
 let exited = false;
 void engine.exited.then((code) => { exited = true; if (!stopping) { console.error(`Engine exited (${code}). See ${ERR_LOG}`); process.exit(1); } });
 

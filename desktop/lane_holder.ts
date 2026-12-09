@@ -23,6 +23,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { dlopen, FFIType, ptr, type Library } from "bun:ffi";
 import { hmacSha256, randomBytes } from "../harness/crypto/fips_crypto.ts";
 import { CHANNEL_ENV, mintChannelKey } from "../harness/omp/engine_channel.ts";
+import { ENDPOINT_ENV, endpointPath, writeEngineEndpoint } from "../harness/omp/engine_endpoint.ts";
 import { LaneChannels } from "./lane_channel.ts";
 import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { connect, type Socket } from "node:net";
@@ -433,6 +434,13 @@ export class HolderPool {
     return pool;
   }
 
+  /** P-ENDPOINT.1 (ADR-0789): the file this pool's lanes read the engine's current port from on every call back. */
+  get endpointFile(): string { return endpointPath(this.dir); }
+
+  /** P-ENDPOINT.1: record the port this engine is bound to, once it is bound and before any held lane is taken back,
+   *  so lanes an earlier engine started reach this one even when it came up on another port. */
+  publishEndpoint(port: number): void { writeEngineEndpoint(this.endpointFile, port); }
+
   /** The runtime copies the held lanes' records name (never deleted while a record names one), or null when any
    *  holder record could not be read: its lane's copy is unknown, so no copy can be called unused. */
   runtimesInUse(): Set<string> | null {
@@ -496,7 +504,7 @@ export class HolderPool {
 
   async #start(laneId: string, holderId: string, token: string, channel: string, bin: string, cwd: string, plan: { cmd: string; args: string[]; env: Record<string, string | undefined> }, runtime: string | null): Promise<LaunchedHolder> {
     const child = spawn(bin, ["run", "--dir", this.dir, "--id", holderId, "--cwd", cwd, "--orphan-ms", String(HELD_IDLE_KEEP_MS), "--", plan.cmd, ...plan.args], {
-      cwd, detached: true, windowsHide: true, stdio: ["pipe", "pipe", "pipe"], env: { ...plan.env, [CHANNEL_ENV]: channel },
+      cwd, detached: true, windowsHide: true, stdio: ["pipe", "pipe", "pipe"], env: { ...plan.env, [CHANNEL_ENV]: channel, [ENDPOINT_ENV]: this.endpointFile },
     });
     child.stdin!.on("error", () => { /* a holder that refused to start says why on stderr */ });
     child.stdin!.end(`${token}\n`);

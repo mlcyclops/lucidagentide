@@ -75,6 +75,11 @@ describe("searchSettings", () => {
     expect(ids("ollama vllm")).toEqual(["localProviders"]);
     expect(ids("flyout")).toEqual(["settingsLayout"]);
   });
+  test("settings merged into an existing card are found on that card (UX checklist item 1)", () => {
+    expect(ids("worktrees")).toEqual(["workspace"]);
+    expect(ids("prune")).toEqual(["workspace"]);
+    expect(ids("nesting depth")).toEqual(["subagents"]);
+  });
   test("an empty query lists nothing, and unlisted strips never appear", () => {
     expect(ids("")).toEqual([]);
     expect(ids("   ")).toEqual([]);

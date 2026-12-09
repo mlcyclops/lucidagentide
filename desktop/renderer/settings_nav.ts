@@ -42,7 +42,7 @@ export interface SettingsSectionDef {
 
 export const SETTINGS_SECTIONS = [
   { sec: "overview", cat: "overview", title: "What's connected", sub: "status at a glance", keywords: ["status", "connected", "overview", "health", "summary"] },
-  { sec: "workspace", cat: "workspace", title: "Workspace", sub: "folder, clone, git", keywords: ["folder", "project", "repo", "repository", "clone", "git", "token", "pat", "recent", "browse", "directory"] },
+  { sec: "workspace", cat: "workspace", title: "Workspace", sub: "folder, clone, git, agent worktrees", keywords: ["folder", "project", "repo", "repository", "clone", "git", "token", "pat", "recent", "browse", "directory", "worktree", "worktrees", "setup", "bun install", "npm install", "lane", "branch", "remove", "prune", "approve", "lucid-worktrees"] }, // + P-WTSETUP.1 (ADR-0787): the "Agent worktrees" disclosure
   { sec: "profile", cat: "workspace", title: "Profile", sub: "name and work email", keywords: ["name", "username", "email", "attribution", "identity", "role", "account"] },
   { sec: "personal", cat: "workspace", title: "Personalization", sub: "private, encrypted, opt-in", keywords: ["memory", "knowledge graph", "kg", "passphrase", "import", "history", "chatgpt", "claude", "gemini", "cui", "unlock", "windows hello", "touch id"] },
   { sec: "providers", cat: "models", title: "Providers", sub: "U.S. frontier, key or OAuth", keywords: ["api key", "oauth", "sign in", "login", "anthropic", "claude", "openai", "chatgpt", "gemini", "google", "grok", "xai", "copilot", "azure", "bedrock", "vertex", "model", "account"] },
@@ -51,7 +51,7 @@ export const SETTINGS_SECTIONS = [
   { sec: "localProviders", cat: "models", title: "Local Providers", sub: "self-hosted, Ollama, vLLM, VPN", keywords: ["local", "self-hosted", "ollama", "vllm", "lm studio", "llama", "offline", "air-gap", "endpoint", "tool output window"] },
   { sec: "others", cat: "models", title: "More providers", sub: "third-party, non-U.S., custom", keywords: ["third-party", "openrouter", "mistral", "deepseek", "custom", "open models"] },
   { sec: "sovereignty", cat: "models", title: "Restricted-origin models", sub: "data sovereignty", keywords: ["china", "sovereignty", "restricted", "qwen", "deepseek", "acknowledge"] },
-  { sec: "subagents", cat: "models", title: "Subagents", sub: "per-call model", keywords: ["subagent", "task", "delegate", "per call", "model"] },
+  { sec: "subagents", cat: "models", title: "Subagents", sub: "per-call model, worker depth", keywords: ["subagent", "task", "delegate", "per call", "model", "coordinator", "worker", "nesting", "depth", "orchestration", "dispatch", "fleet", "lane"] }, // + P-COORD.1 (ADR-0785): the worker depth row
   { sec: "judgment", cat: "models", title: "Judgment", sub: "Jev and your models", keywords: ["judge", "judgment", "jev", "typesafe", "verdict", "ban list"] },
   { sec: "compression", cat: "models", title: "Token compression", sub: "headroom, on-device", keywords: ["headroom", "compression", "tokens", "context", "savings"] },
   { sec: "mcpQuick", cat: "connectors", title: "Quick connect", sub: "official MCP servers", keywords: ["mcp", "connect", "catalog", "github", "slack", "notion", "linear", "cloud", "saas", "social", "official", "oauth"] },
@@ -68,6 +68,7 @@ export const SETTINGS_SECTIONS = [
   { sec: "appearance", cat: "appearance", title: "Chat background", sub: "personalize", keywords: ["background", "image", "wallpaper", "ambient", "flashlight"] },
   { sec: "chatScroll", cat: "appearance", title: "Chat scrolling", sub: "follow, agent switching", keywords: ["scroll", "follow", "spoke", "switch"] },
   { sec: "workingStatus", cat: "appearance", title: "Working status", sub: "one line, details, estimate", keywords: ["status", "progress", "estimate", "eta", "footer"] },
+  { sec: "notifications", cat: "appearance", title: "Notifications", sub: "needs you, sound, per kind, phone", keywords: ["notifications", "notify", "needs you", "bell", "sound", "approval", "stuck", "finished", "done", "alert", "phone push", "web push"] }, // P-ATTN.1 (ADR-0781); P-PWAPUSH.1 (ADR-0793): phone push
   { sec: "miniLucid", cat: "appearance", title: "Mini Lucid", sub: "the prompt-bar mascot", keywords: ["mascot", "mini", "lucid", "suggestions", "sight"] },
   { sec: "floatingAgents", cat: "appearance", title: "Floating Agents", sub: "buddies over the composers", keywords: ["buddy", "floating", "agents", "ideas", "suggestions"] }, // P-BUDDY.1 (ADR-0667)
   { sec: "trivia", cat: "appearance", title: "Trivia Wire", sub: "status-bar game", keywords: ["trivia", "game", "ticker", "points"] },
