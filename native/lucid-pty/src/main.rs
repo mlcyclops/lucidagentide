@@ -77,12 +77,57 @@ fn size(cols: u16, rows: u16) -> PtySize {
     PtySize { rows, cols, pixel_width: 0, pixel_height: 0 }
 }
 
+/// The command for `a.program` and its arguments.
+///
+/// On Unix portable-pty sets SHELL on every program it starts (its own lookup, after the environment is cleared), so a
+/// SHELL the engine left out would reach the program anyway. When this process has no SHELL, the program is started
+/// through `/usr/bin/env -u SHELL`, which removes it and execs the program in the same process. The program is looked
+/// up on this process's PATH first, so one that does not exist is still a start error, not env's exit 127.
+#[cfg(unix)]
+fn command_for(a: &Args) -> Result<CommandBuilder, String> {
+    if std::env::var_os("SHELL").is_some() {
+        let mut cmd = CommandBuilder::new(&a.program);
+        cmd.args(&a.args);
+        return Ok(cmd);
+    }
+    let program = resolve(&a.program, std::path::Path::new(&a.cwd))
+        .ok_or_else(|| format!("could not start {}: not found or not executable", a.program.to_string_lossy()))?;
+    let mut cmd = CommandBuilder::new("/usr/bin/env");
+    cmd.arg("-u");
+    cmd.arg("SHELL");
+    cmd.arg(program);
+    cmd.args(&a.args);
+    Ok(cmd)
+}
+
+#[cfg(not(unix))]
+fn command_for(a: &Args) -> Result<CommandBuilder, String> {
+    let mut cmd = CommandBuilder::new(&a.program);
+    cmd.args(&a.args);
+    Ok(cmd)
+}
+
+/// `program` as execvp finds it: a name with a slash is taken as it is (relative to `cwd`), any other name is searched
+/// on this process's PATH. Only an existing, executable regular file counts.
+#[cfg(unix)]
+fn resolve(program: &std::ffi::OsStr, cwd: &std::path::Path) -> Option<std::path::PathBuf> {
+    use std::os::unix::fs::PermissionsExt;
+    let runnable = |p: &std::path::Path| std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0);
+    let name = std::path::Path::new(program);
+    if program.as_encoded_bytes().contains(&b'/') {
+        let path = if name.is_absolute() { name.to_path_buf() } else { cwd.join(name) };
+        return runnable(&path).then_some(path);
+    }
+    let path = std::env::var_os("PATH")?;
+    std::env::split_paths(&path).map(|dir| dir.join(name)).find(|p| runnable(p))
+}
+
 /// Run the session to its end; the program's exit code.
 fn run(a: Args, out: &Arc<Mutex<io::Stdout>>) -> Result<u32, String> {
     // Before the pseudo terminal and the program exist, so both (and all the program starts) belong to the tree.
     let tree = Arc::new(tree::Tree::open());
     let pair = native_pty_system().openpty(size(a.cols, a.rows)).map_err(|e| format!("could not open a pseudo terminal: {e}"))?;
-    let mut cmd = CommandBuilder::new(&a.program);
+    let mut cmd = command_for(&a)?;
     // Exactly this process's environment (the engine's scrubbed or allowlisted one), nothing more. portable-pty's
     // base environment re-reads the system and user environment from the Windows registry over it (and adds SHELL on
     // Unix), which would hand back a provider key or token the engine removed and replace the PATH it chose
@@ -91,7 +136,6 @@ fn run(a: Args, out: &Arc<Mutex<io::Stdout>>) -> Result<u32, String> {
     for (k, v) in std::env::vars_os() {
         cmd.env(k, v);
     }
-    cmd.args(&a.args);
     cmd.cwd(&a.cwd);
     let mut child = pair.slave.spawn_command(cmd).map_err(|e| format!("could not start {}: {e}", a.program.to_string_lossy()))?;
     // The program holds the only other end now; on POSIX the reader sees the end of output once it exits.
