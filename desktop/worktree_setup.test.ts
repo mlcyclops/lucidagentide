@@ -10,8 +10,8 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  cleanCommands, commandsHash, parseRepoSetupFile, parseSetupRuns, readRepoSetup, REPO_SETUP_FILE, runSetupCommands, setupHold, setupPlan,
-  SETUP_RUNS_FILE, WorktreeSetupRuns, WorktreeSetupStore, type RepoSetupConfig, type RunOutcome, type SetupActivity,
+  cleanCommands, commandsHash, parseRepoSetupFile, parseSetupRuns, readRepoSetup, REPO_SETUP_FILE, runSetupCommands, setupAuditReason, setupHold, setupPlan,
+  SETUP_RUNS_FILE, WorktreeSetupRuns, WorktreeSetupStore, type RepoSetupConfig, type RunOutcome, type SetupActivity, type SetupAudit,
 } from "./worktree_setup.ts";
 
 const dirs: string[] = [];
@@ -266,6 +266,49 @@ describe("WorktreeSetupRuns (a lane's setup)", () => {
     expect(runs.startAnyway("lane-unknown").ok).toBe(false);
     runs.forget("lane-s");
     expect(holds.at(-1)).toBeNull();
+  });
+
+  test("ADR-0804: an admin switch off keeps every command from running, says why, and holds the prompts like a block", async () => {
+    const root = tempDir("repo-policy");
+    const wt = tempDir("wt-policy");
+    const store = new WorktreeSetupStore(join(tempDir("data"), "worktree-setup.json"));
+    store.save(root, [writeMarker("policy.txt")], 600);
+    const notes: SetupActivity[] = [];
+    const holds: (string | null)[] = [];
+    const words = "Acme's regulated policy (CUI, FIPS or required isolation) keeps Worktree setup commands off. An administrator can turn it on with FeatureWorktreeSetup=1.";
+    const runs = new WorktreeSetupRuns({
+      store, env: () => ({}), scan: allow, note: (_laneId, e) => notes.push(e), hold: (_laneId, reason) => holds.push(reason),
+      policy: () => ({ allowed: false, reason: words }),
+      audit: () => { throw new Error("a refused setup must not audit a run"); },
+    });
+    const run = runs.start({ laneId: "lane-p", root, path: wt, branch: "b" });
+    expect(run).toMatchObject({ state: "blocked", blocked: words, commands: [] });
+    expect(run?.log.at(-1)?.text).toBe(`Setup did not run: ${words}`);
+    expect(notes.at(-1)).toMatchObject({ status: "failed", detail: "turned off by your organization's policy (Start anyway lets the agent work without it)" });
+    expect(holds).toEqual(["the worktree setup needs approval"]);
+    await runs.settled("lane-p");
+    expect(existsSync(join(wt, "policy.txt"))).toBe(false);
+    expect(runs.startAnyway("lane-p")).toEqual({ ok: true });
+    expect(holds.at(-1)).toBeNull();
+  });
+
+  test("ADR-0804: each command that runs is audited by position, source and hash, never by its text", async () => {
+    const root = repoWithFile([writeMarker("audited.txt")]);
+    const store = new WorktreeSetupStore(join(tempDir("data"), "worktree-setup.json"));
+    store.save(root, [bun("console.log('TOKEN=abc')")], 600);
+    const file = readRepoSetup(root);
+    if (!file.present || !file.ok) throw new Error("fixture must parse");
+    store.approve(root, file.hash, 1);
+    const audits: SetupAudit[] = [];
+    const runs = new WorktreeSetupRuns({ store, env: () => ({}), scan: allow, policy: () => ({ allowed: true, reason: "" }), audit: (e) => audits.push(e) });
+    runs.start({ laneId: "lane-a", root, path: root, branch: "b" });
+    await runs.settled("lane-a");
+    expect(runs.get("lane-a")?.state).toBe("ok");
+    expect(audits.map((a) => [a.index, a.total, a.source])).toEqual([[0, 2, "settings"], [1, 2, "repo"]]);
+    const reasons = audits.map(setupAuditReason);
+    expect(reasons[0]).toMatch(/^worktree setup for lane lane-a in .+: command 1 of 2 from Settings, sha256 [0-9a-f]{16}$/);
+    expect(reasons[1]).toContain(`command 2 of 2 from ${REPO_SETUP_FILE}`);
+    for (const r of reasons) expect(r).not.toContain("TOKEN=abc");
   });
 
   test("nothing configured records nothing; output naming a vault value is redacted in the log", async () => {

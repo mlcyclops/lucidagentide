@@ -45,7 +45,7 @@
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { buildRedactor, type VaultSecret } from "../harness/omp/vault_redact_extension.ts";
 import { writeAtomic } from "./atomic_file.ts";
 import { liveProviderNames, scrubChildEnv } from "./child_env.ts";
@@ -529,10 +529,25 @@ export interface WorktreeSetupDeps {
   note?: (laneId: string, e: SetupActivity) => void;
   /** Hold the lane's prompts (`reason`) or release them (null) (dev.ts: fleet.setHold). */
   hold?: (laneId: string, reason: string | null) => void;
+  /** ADR-0804: may setup commands run on this host now (dev.ts: regulated_policy.featureAllowed("worktreeSetup"),
+   *  which audits a refusal). Absent: they may. */
+  policy?: () => { allowed: boolean; reason: string };
+  /** Record each command as it starts (dev.ts: an exec_decision allow event, metadata only: setupAuditReason). */
+  audit?: (e: SetupAudit) => void;
   now?: () => number;
   /** P-PERSIST.1 (ADR-0796): where the runs' summaries are saved (dev.ts: SETUP_RUNS_FILE under the data root).
    *  Absent: memory only. */
   file?: string;
+}
+
+/** One setup command about to run, for the audit trail. */
+export interface SetupAudit { laneId: string; root: string; index: number; total: number; command: string; source: "settings" | "repo" }
+
+/** PURE: the audit event's reason for one setup command: which lane and repository, which command of how many, where it
+ *  came from, and its sha256 (never the command text, which a repository writes and may hold a token). */
+export function setupAuditReason(e: SetupAudit): string {
+  const hash = createHash("sha256").update(e.command, "utf8").digest("hex").slice(0, 16);
+  return `worktree setup for lane ${e.laneId} in ${basename(e.root)}: command ${e.index + 1} of ${e.total} from ${e.source === "repo" ? REPO_SETUP_FILE : "Settings"}, sha256 ${hash}`.slice(0, 200);
 }
 
 export interface LaneWorktreeRef { laneId: string; root: string; path: string; branch: string }
@@ -659,10 +674,19 @@ export class WorktreeSetupRuns {
   }
 
   #begin(wt: LaneWorktreeRef, attempt: number, released = false): SetupRun | null {
-    const plan = setupPlan(this.#deps.store.get(wt.root), (this.#deps.readRepo ?? readRepoSetup)(wt.root));
+    let plan = setupPlan(this.#deps.store.get(wt.root), (this.#deps.readRepo ?? readRepoSetup)(wt.root));
     if (!plan.blocked && plan.commands.length === 0) {
       if (attempt > 1) { this.#runs.delete(wt.laneId); this.#deps.hold?.(wt.laneId, null); this.#save(); } // nothing configured any more: the old failure is moot
       return null;
+    }
+    // ADR-0804: an admin may turn setup commands off (FeatureWorktreeSetup); a regulated posture does by default.
+    let policyOff = false;
+    if (!plan.blocked) {
+      const verdict = this.#deps.policy?.() ?? { allowed: true, reason: "" };
+      if (!verdict.allowed) {
+        policyOff = true;
+        plan = { ...plan, commands: [], blocked: verdict.reason };
+      }
     }
     const at = this.#now();
     const run: SetupRun = {
@@ -676,7 +700,7 @@ export class WorktreeSetupRuns {
     this.#save();
     if (plan.blocked) {
       this.#log(run, "info", `Setup did not run: ${plan.blocked}`);
-      this.#deps.note?.(wt.laneId, { id: `wtsetup-${attempt}-blocked`, name: "worktree setup", detail: "needs approval or a fix in Settings, Workspace, Agent worktrees", status: "failed" });
+      this.#deps.note?.(wt.laneId, { id: `wtsetup-${attempt}-blocked`, name: "worktree setup", detail: policyOff ? "turned off by your organization's policy (Start anyway lets the agent work without it)" : "needs approval or a fix in Settings, Workspace, Agent worktrees", status: "failed" });
       this.#settled.set(wt.laneId, Promise.resolve());
       return run;
     }
@@ -711,7 +735,11 @@ export class WorktreeSetupRuns {
         this.#log(run, stream, safe);
       },
       onStep: (s) => {
-        if (s.status === "open") { run.current = s.command; this.#log(run, "info", `$ ${s.command}`); }
+        if (s.status === "open") {
+          run.current = s.command;
+          this.#log(run, "info", `$ ${s.command}`);
+          this.#deps.audit?.({ laneId: run.laneId, root: run.root, index: s.index, total: n, command: s.command, source: run.commands[s.index]?.source ?? "settings" });
+        }
         else { run.current = null; if (s.status === "done") { run.done = s.index + 1; this.#save(); } }
         this.#deps.note?.(run.laneId, { id: `wtsetup-${run.attempt}-${s.index}`, name: "worktree setup", detail: s.command, status: s.status, ...(s.elapsedMs !== undefined ? { elapsedMs: s.elapsedMs } : {}) });
       },

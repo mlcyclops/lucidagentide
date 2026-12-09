@@ -8,7 +8,7 @@
 import { describe, expect, test } from "bun:test";
 import { tmpdir } from "node:os";
 import { JobScheduler, type JobSchedulerDeps } from "./job_scheduler.ts";
-import { outputTail, precheckArgv, precheckRefusal, runPrecheck, type PrecheckResult } from "./job_precheck.ts";
+import { outputTail, PRECHECK_ISOLATION_REASON, precheckArgv, precheckRefusal, runPrecheck, type PrecheckResult } from "./job_precheck.ts";
 import { createJob, dueVerdict, normalizeJobSpec, withRun, type ScheduledJob } from "./scheduled_jobs.ts";
 
 const WIN = process.platform === "win32";
@@ -70,6 +70,22 @@ describe("runPrecheck (real processes)", () => {
     expect(precheckRefusal("curl https://x", { denyPrograms: ["curl"] }, true)).toBe("blocked by exec policy: curl is on the denylist");
     const r = await runPrecheck(pre("rm -rf build", { autoApprove: false }), io);
     expect(r.pass).toBe(false);
+  });
+  test("ADR-0804: under required isolation a precheck is refused before it runs, and the refusal is reported", async () => {
+    const marker = `${tmpdir()}/jobpre-isolation-${process.pid}.txt`;
+    const refused: string[] = [];
+    const cmd = WIN ? `echo x> "${marker}"` : `echo x > "${marker}"`;
+    const r = await runPrecheck(pre(cmd), { ...io, isolationRequired: () => true, refused: (why) => refused.push(why) });
+    expect(r).toEqual({ pass: false, reason: PRECHECK_ISOLATION_REASON, tail: "" });
+    expect(refused).toEqual([PRECHECK_ISOLATION_REASON]);
+    expect(await Bun.file(marker).exists()).toBe(false);
+    // An unreadable policy refuses too (fail-closed); a policy that does not require isolation runs it.
+    const broken = await runPrecheck(pre(cmd), { ...io, isolationRequired: () => { throw new Error("unreadable"); } });
+    expect(broken.pass).toBe(false);
+    expect(await Bun.file(marker).exists()).toBe(false);
+    const open = await runPrecheck(pre(WIN ? "echo ok" : "echo ok"), { ...io, isolationRequired: () => false, refused: (why) => refused.push(why) });
+    expect(open.pass).toBe(true);
+    expect(refused).toHaveLength(1);
   });
   test("argv and tail helpers", () => {
     expect(precheckArgv("a \"b\"", "win32")).toEqual(["cmd.exe", "/d", "/s", "/c", "\"a \"b\"\""]);

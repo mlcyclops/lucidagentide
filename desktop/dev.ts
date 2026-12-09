@@ -158,7 +158,8 @@ import { isRiskGatedLogin, loginUrlPattern, loginWarningFor, providerAuth, resol
 import { parseJudgmentReport } from "../harness/judgment/trace_schema.ts"; // P-JEV.2 (ADR-0377): the loopback boundary for judgment traces
 import { createLaneWorktree, removeLaneWorktree, worktreeDiffstat, worktreeHead } from "./lane_worktree.ts"; // P-FLEET.WT1: a lane in its own git worktree
 import { readLaneReview, sendReviewNotes } from "./lane_review.ts"; // P-DIFFNOTE.1 (ADR-0782): Review changes on a lane
-import { SETUP_RUNS_FILE, WorktreeSetupRuns, WorktreeSetupStore } from "./worktree_setup.ts"; // P-WTSETUP.1 (ADR-0787): setup commands in a lane's new worktree; P-PERSIST.1 (ADR-0796) saves the runs
+import { SETUP_RUNS_FILE, setupAuditReason, WorktreeSetupRuns, WorktreeSetupStore } from "./worktree_setup.ts"; // P-WTSETUP.1 (ADR-0787): setup commands in a lane's new worktree; P-PERSIST.1 (ADR-0796) saves the runs
+import { featureAllowed } from "./regulated_policy.ts"; // ADR-0804: the admin switch for worktree setup commands
 import { handleWorktreeRoutes } from "./worktree_routes.ts"; // P-WTSETUP.1 (ADR-0787): /api/worktrees*, Settings > Repository
 import { COORD_ROUTE, Coordination, coordinatorOffReason, fleetGoalEdge, fleetLaneEdges, handleCoordCall } from "./coord.ts"; // P-COORD.1 (ADR-0785): coordinator lanes
 import { COORD_DEPTH_DEFAULT, COORD_DEPTH_MAX, coordMaxDepth, coordSettingsView, parseCoordDepthInput } from "./coord_view.ts"; // P-COORD.1: the depth cap
@@ -498,7 +499,7 @@ function whisperDeps(): WhisperRuntimeDeps {
     },
   };
 }
-import { authorizeRelayBind, collabServeAllowed, emailDomainAllowed, managedAsksageOnly, managedConfig, managedLocks, managedMcpCatalog, managedSandboxFoldersLocked, managedSandboxLocksOn, modelAllowed, skipAllowed } from "./managed_config.ts";
+import { authorizeRelayBind, collabServeAllowed, emailDomainAllowed, managedAsksageOnly, managedConfig, managedLocks, managedMcpCatalog, managedRequireIsolation, managedSandboxFoldersLocked, managedSandboxLocksOn, modelAllowed, skipAllowed } from "./managed_config.ts";
 import { mxcHostPrepSteps, planModeChange, refuseGrantPath, refuseUserFolderAdd, runtimeFolderView, sandboxControlView, type ModeRequest, type RuntimeFolderView, type SandboxControlView } from "./sandbox_control.ts"; // P-SANDBOX.12 (ADR-0390)
 import { appContainerRuntimeGrants, discoverGitRoot, gitCmdDir, gitExe, loopbackExempted, parseOmpShellPath, prependPathOverlay, resetLoopbackExemptCache } from "../harness/runs/sandbox_exec.ts"; // P-SANDBOX.12/.13
 import { runningEgressProxyUrl } from "../harness/runs/egress_proxy.ts";
@@ -1943,6 +1944,10 @@ const worktreeSetup = new WorktreeSetupRuns({
   note: (laneId, e) => fleet.noteActivity(laneId, { type: "tool", ...e }),
   hold: (laneId, reason) => fleet.setHold(laneId, reason), // the lane's prompts are staged until its setup is over
   file: join(process.env.LUCID_DATA_ROOT || join(homedir(), ".omp"), SETUP_RUNS_FILE), // P-PERSIST.1 (ADR-0796): holds survive a restart
+  // ADR-0804: an admin switch (FeatureWorktreeSetup, off by default under a regulated posture; a refusal is audited),
+  // and every command that runs is an exec_decision (metadata only, no command text).
+  policy: () => featureAllowed("worktreeSetup", "worktree_setup"),
+  audit: (e) => emitSecurityEvent({ category: "exec", type: "exec_decision", decision: "allow", severity: "medium", tool: "worktree_setup", reason: setupAuditReason(e) }),
 });
 // P-AOS.1 (ADR-0452): the AOS-1 orchestrator state. Its heartbeat is this engine's own pulse: an orbit that
 // sees it age past 1.5x / 3x the interval is looking at a frozen or dead engine.
@@ -2012,6 +2017,9 @@ const jobScheduler = new JobScheduler({
   precheck: (job) => runPrecheck({ precheck: job.precheck ?? "", precheckTimeoutSec: job.precheckTimeoutSec ?? 60, autoApprove: job.autoApprove, target: job.target }, {
     store: execStore,
     env: (cwd) => ({ ...workspaceSecretEnv(cwd), ...(process.platform === "win32" ? prependPathOverlay(process.env, gitCmdDir()) : {}) }),
+    // ADR-0804: a precheck runs on the host, so a policy that requires isolation refuses it (audited).
+    isolationRequired: () => managedRequireIsolation(managedConfig().config),
+    refused: (reason) => emitSecurityEvent({ category: "exec", type: "exec_decision", decision: "block", severity: "medium", tool: "job_precheck", reason: `${job.name} [${job.id}]: ${reason}`.slice(0, 200) }),
   }),
   setAuto: (laneId, on) => { fleet.setAuto(laneId, on); },
   cancel: (laneId) => { fleet.cancel(laneId); },

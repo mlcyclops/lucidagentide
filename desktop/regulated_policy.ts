@@ -13,6 +13,8 @@
 //                                                                                org-allowed hosts only
 //   coordinator   nothing new (worker agents)          no                        -                     -
 //   agentNames    OS notifications, lock screens       yes                       hidden                -
+//   worktreeSetup nothing new (a repository's commands yes                       -                     -
+//                 on this host, worktree_setup.ts)
 //
 // A regulated posture is a managed config that requires the gov gateway (AsksageOnly), a FIPS module or exec
 // isolation. Under it a feature marked "yes" stays off unless the admin sets its switch to literally true
@@ -52,6 +54,7 @@ export const FEATURES: Readonly<Record<RegulatedFeature, FeatureSpec>> = {
   gitPush: { label: "Push and Create PR", gpo: "FeatureGitPush", regulatedDefaultOff: true, lockdown: "host", reaches: "the repository's remote", fipsOff: false },
   coordinator: { label: "Coordinator agents", gpo: "FeatureCoordinator", regulatedDefaultOff: false, lockdown: "none", reaches: "", fipsOff: false },
   agentNames: { label: "Agent names in notifications", gpo: "NotificationAgentNames", regulatedDefaultOff: true, lockdown: "off", reaches: "notifications outside LUCID", fipsOff: false },
+  worktreeSetup: { label: "Worktree setup commands", gpo: "FeatureWorktreeSetup", regulatedDefaultOff: true, lockdown: "none", reaches: "", fipsOff: false },
 };
 
 /** The facts a verdict reads. Pure input, so every rule is testable without a machine policy. */

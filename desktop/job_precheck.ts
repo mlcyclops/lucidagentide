@@ -9,6 +9,8 @@
 // child gets (dev.ts supplies it), and it passes the same exec policy an unattended lane command passes
 // (exec_policy.ts: classifyCommand + execVerdict with `unattended`, so a risky command the operator never
 // allowed is refused, not run; a managed denylisted program is refused even for an auto-approve job).
+// Under a managed policy that requires exec isolation (RequireIsolation) a precheck is refused, not run: it would run
+// on the host outside the lane's sandbox (ADR-0804 amendment); the refusal is audited like an exec policy refusal.
 // Fail-closed: a command that cannot be spawned is a skip with the spawn error, never a pass. The command never
 // gets LUCID's tokens or a provider key (child_env.scrubChildEnv, ADR-0804); provider names that cannot be read
 // are a skip too.
@@ -34,8 +36,16 @@ export interface PrecheckIo {
   env: (cwd: string) => Record<string, string>;
   /** The provider env names kept out of the precheck's environment (default: child_env.liveProviderNames). */
   providerNames?: () => Iterable<string>;
+  /** ADR-0804: the machine's managed policy requires exec isolation (managed_config.managedRequireIsolation). A
+   *  precheck runs on the host, outside the lane's sandbox, so it is refused then. Absent: not required. */
+  isolationRequired?: () => boolean;
+  /** Told of a precheck the policy refused before it ran (dev.ts: an exec_decision block event). */
+  refused?: (reason: string) => void;
   platform?: NodeJS.Platform;
 }
+
+/** Why a precheck does not run while the managed policy requires isolation. */
+export const PRECHECK_ISOLATION_REASON = "your organization's policy requires agent commands to run isolated, and a precheck runs on this computer outside the sandbox, so LUCID did not run it; remove the precheck or ask an administrator";
 
 /** The env a precheck runs with: the engine's env (process.env) plus the lane's overlay, minus LUCID's tokens and
  *  every provider key (child_env.scrubChildEnv). The overlay's workspace secrets survive (the names a workspace
@@ -69,8 +79,13 @@ export function precheckRefusal(command: string, store: ExecStore, autoApprove: 
 
 /** Run one precheck. Never throws. */
 export async function runPrecheck(job: { precheck: string; precheckTimeoutSec: number; autoApprove: boolean; target: { cwd: string } }, io: PrecheckIo): Promise<PrecheckResult> {
-  const refused = precheckRefusal(job.precheck, io.store(), job.autoApprove);
-  if (refused) return { pass: false, reason: refused, tail: "" };
+  let isolated: boolean;
+  try { isolated = io.isolationRequired?.() ?? false; } catch { isolated = true; } // fail-closed: an unreadable policy refuses
+  const refused = isolated ? PRECHECK_ISOLATION_REASON : precheckRefusal(job.precheck, io.store(), job.autoApprove);
+  if (refused) {
+    try { io.refused?.(refused); } catch { /* the audit never changes the verdict */ }
+    return { pass: false, reason: refused, tail: "" };
+  }
   let env: Record<string, string>;
   try { env = precheckEnv(io.env(job.target.cwd), (io.providerNames ?? liveProviderNames)()); } catch (e) {
     return { pass: false, reason: `the precheck's environment could not be built: ${e instanceof Error ? e.message : String(e)}`, tail: "" };
