@@ -26,11 +26,11 @@ describe("regulated feature gate", () => {
     }
   });
 
-  test("a regulated posture keeps Linear, phone push, push and agent names off until an admin turns them on", () => {
+  test("a regulated posture keeps Linear, phone push, push, agent names and worktree setup off until an admin turns them on", () => {
     const postures: ManagedConfig[] = [{ asksageOnly: true }, { models: { asksageOnly: true } }, { security: { crypto: { requireFips: true } } }, { security: { exec: { requireIsolation: true } } }];
     for (const managed of postures) {
       expect(regulatedPosture(managed)).toBe(true);
-      for (const f of ["linear", "phonePush", "gitPush", "agentNames"] as const) {
+      for (const f of ["linear", "phonePush", "gitPush", "agentNames", "worktreeSetup"] as const) {
         expect(featureVerdict(f, ctx({ managed })).by).toBe("regulated");
       }
       expect(allowed("coordinator", ctx({ managed }))).toBe(true);
@@ -65,8 +65,8 @@ describe("regulated feature gate", () => {
   });
 
   test("the GPO channel carries each switch", () => {
-    const reg = ["HKLM\\SOFTWARE\\Policies\\LucidAgentIDE", "    FeatureGitPush    REG_DWORD    0x0", "    FeatureLinear    REG_DWORD    0x1", "    NotificationAgentNames    REG_DWORD    0x0"].join("\r\n");
-    expect(parseRegistryPolicy(reg)?.features).toEqual({ gitPush: false, linear: true, agentNames: false });
+    const reg = ["HKLM\\SOFTWARE\\Policies\\LucidAgentIDE", "    FeatureGitPush    REG_DWORD    0x0", "    FeatureLinear    REG_DWORD    0x1", "    NotificationAgentNames    REG_DWORD    0x0", "    FeatureWorktreeSetup    REG_DWORD    0x1"].join("\r\n");
+    expect(parseRegistryPolicy(reg)?.features).toEqual({ gitPush: false, linear: true, agentNames: false, worktreeSetup: true });
   });
 });
 

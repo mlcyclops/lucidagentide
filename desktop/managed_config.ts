@@ -204,6 +204,8 @@ export interface ManagedFeatures {
   coordinator?: boolean;
   /** Agent names in OS notifications and phone notices (they can carry ticket titles). */
   agentNames?: boolean;
+  /** Setup commands for new agent worktrees (Settings and the repository's .lucid/worktree-setup.json). */
+  worktreeSetup?: boolean;
 }
 
 export interface ManagedConfig {
@@ -253,7 +255,7 @@ export interface ManagedConfig {
    *  off. Under a regulated posture (managed AsksageOnly, RequireFips or RequireIsolation) the features marked off by
    *  default in regulated_policy.ts stay off unless the value is literally `true`; CUI lockdown, FIPS and the egress
    *  host lists still apply on top. GPO flat values (DWORD): FeatureGitHub, FeatureLinear, FeaturePhonePush,
-   *  FeatureGitPush, FeatureCoordinator, NotificationAgentNames. */
+   *  FeatureGitPush, FeatureCoordinator, NotificationAgentNames, FeatureWorktreeSetup. */
   features?: ManagedFeatures;
   /** Reserved/extensible: pinned mcpServers, BI endpoint, etc. */
   [k: string]: unknown;
@@ -501,7 +503,7 @@ export function parseRegistryPolicy(regOutput: string): ManagedConfig | null {
 
   // ADR-0804: per-feature admin switches.
   const features: ManagedFeatures = { ...(cfg.features ?? {}) };
-  for (const [gpo, key] of [["FeatureGitHub", "github"], ["FeatureLinear", "linear"], ["FeaturePhonePush", "phonePush"], ["FeatureGitPush", "gitPush"], ["FeatureCoordinator", "coordinator"], ["NotificationAgentNames", "agentNames"]] as const) {
+  for (const [gpo, key] of [["FeatureGitHub", "github"], ["FeatureLinear", "linear"], ["FeaturePhonePush", "phonePush"], ["FeatureGitPush", "gitPush"], ["FeatureCoordinator", "coordinator"], ["NotificationAgentNames", "agentNames"], ["FeatureWorktreeSetup", "worktreeSetup"]] as const) {
     const v = bool(gpo); if (v !== undefined) features[key] = v;
   }
   if (Object.keys(features).length) cfg.features = features;
