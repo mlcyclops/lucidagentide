@@ -5488,6 +5488,9 @@ function askLucid(): AskLucidHandle {
     topBar: ".titlebar",
     zoomOf: "#app",
     rightOf: "#inspector", // P-ASKLUCID.SPEED1b: fly out left of the right rail, over the page and its popups
+    // P-ASKLUCID.EDGE1: while Knowledge (or another right-edge surface) hides the rail, or the Fleet Orbit,
+    // Visualize or the Knowledge World covers it, he takes the edge and the view shrinks beside him.
+    overlays: "#orbitView:not([hidden]), .viz-view:not([hidden])",
     runAction: runAskAction,
     // P-ASKLUCID.9 (ADR-0600): the Edit image card's models (remembered choice in localStorage), the Providers
     // jump, and where an edited image opens.

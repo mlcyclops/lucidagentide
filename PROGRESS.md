@@ -6930,3 +6930,7 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped (2026-12-07):** a Dictate button with the live waveform on every lane card, the Agent Worlds panel and Ask Lucid; one shared session module (dictation_mic.ts) behind them and the main composer; Ctrl+D dictates into the focused bar; demo_p_promptbars_1.mjs dictates into every bar with a stub engine and a fake mic (ADR-0754).
 - **stubbed:** none.
 - **next:** let Talk's one-question mic use dictation_mic's waveform so every mic in LUCID looks the same.
+## P-ASKLUCID.EDGE1: Ask Lucid docked right no longer hides the Knowledge or Fleet Orbit header's right end
+- **shipped (2026-12-09):** the fly-out beside the rail holds only while the rail is there; over Knowledge, the Fleet Orbit, Visualize or the Knowledge World he takes the edge and the view shrinks beside him; full-window views give way by the dock's real width; the Fleet Orbit header wraps; demo_p_asklucid_edge_1.mjs proves it wide and narrow (ADR-0807).
+- **stubbed:** none.
+- **next:** let the floating Fleet grid dock shift clear of a docked Ask Lucid too, since its right end still sits under him on the chat.

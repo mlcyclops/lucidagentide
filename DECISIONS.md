@@ -29539,3 +29539,17 @@ A dock over the titlebar also hid the handle that moves the window.
 **Proof.** `desktop/scripts/demo_p_promptbars_1.mjs` points Settings > Voice at a stub whisper.cpp, uses the browser's fake microphone, and on every bar that carries dictation: the button is topmost, Ctrl+D in the box (the composer: a click) starts that bar's session and not the main composer's, the button records and the waveform shows, a click stops it, and the stub's words land in that box with the mic at rest. Before this change it fails at the Fleet lane card, which had no Dictate button.
 
 **Consequences.** One place to change dictation for every bar. A bar's dictation follows that bar's own Send; only Main's conversation mode sends on silence. Relates to ADR-0115, ADR-0249 and ADR-0753.
+
+## ADR-0807: P-ASKLUCID.EDGE1, Ask Lucid docked right never hides the right end of the view under him (2026-12-09)
+
+**Context.** ADR-0671 made a right-docked Ask Lucid fly out left of the inspector rail, over the page, reserving no space. That holds while the rail is there. With Knowledge open the rail is hidden (Knowledge takes its place), so the dock sat at the window's edge and still reserved nothing: it covered the right end of the Knowledge header, the World, performance, views menu, Data, Packs and close buttons, and in a narrower window Flat / Orbit too, so the user could not change the view. The same happened over the Fleet Orbit, Visualize and the Knowledge World, which cover the rail: their header's Grid, pin and Close sat under him. Those full-window views also gave way by the zoom-corrected width (`--ask-r-app`) although they live outside the zoomed app root, so even when space was reserved their right end stayed under the dock, and the Fleet Orbit header never wrapped, so a narrow window cut it off.
+
+**Decision.**
+- `dock.ts`: the `rightOf` fly-out holds only while that panel is shown against the edge and no `overlays` view covers it. Otherwise the right dock takes the window's edge and reserves space again (`html.ask-r`), and the page and the full-window views shrink beside it. The rail's position is measured as if the page were not pushed, so the fly-out comes back as soon as the rail does. A ResizeObserver (the rail hiding or showing) and a MutationObserver on the overlays' `hidden` attribute re-apply the placement.
+- Ask Lucid passes `overlays: "#orbitView:not([hidden]), .viz-view:not([hidden])"` (Fleet Orbit, Visualize, the Knowledge World).
+- The full-window views give way by `--ask-r` / `--ask-b`, the dock's viewport size, not the zoom-corrected length.
+- The Fleet Orbit header wraps, right-aligned (the P-KGMARKET.5 rule the Knowledge header already follows).
+
+**Proof.** `desktop/scripts/demo_p_asklucid_edge_1.mjs`, wide and narrow, real mouse input: on the chat he still flies out left of the rail and pushes nothing; with Knowledge open he takes the edge, the panel ends at his left edge, every Knowledge header control is topmost, Flat and Orbit switch the engine, auditBoxes is clean, and closing Knowledge brings the fly-out back; with the Fleet Orbit open (Ask Lucid opened from its own header) he takes the edge, every Orbit header button is topmost and Close closes it. Before this change it fails at "with Knowledge open: Ask Lucid did not take the window's edge".
+
+**Consequences.** Opening Ask Lucid docked right over Knowledge or a full-window view narrows that view by his width instead of covering it. On the chat nothing changes. Relates to ADR-0581, ADR-0333 and ADR-0671.
