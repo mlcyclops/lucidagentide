@@ -171,6 +171,30 @@ describe("ADR-0799: notes and commit help on a remote agent, hub side", () => {
     expect(r.prompts.length).toBe(1);
   });
 
+  // Nick's review of #851, item 3: an add-on without docs/addon-patches/p-remotechg-1.patch (no `review`, no `commit`
+  // op) must leave a clear state, never a half-done one: every Changes action names the add-on update, nothing is
+  // committed or drafted, and what needs no new op (line notes ride the task's follow-up) still works.
+  test("without the add-on patch every Changes action says to update the add-on, nothing changes on the spoke, notes still go", async () => {
+    const old = await rig({ missing: ["review", "commit"] });
+    writeFileSync(join(old.cwd, "src", "b.ts"), "export const b = 1;\n");
+    for (const op of ["review", "status", "draft", "fix"]) {
+      expect(await old.post(op, { node: NODE, task: TASK }), op).toEqual({ ok: false, error: OLD_ADDON });
+    }
+    expect(await old.post("commit", { node: NODE, task: TASK, message: "Add b" })).toEqual({ ok: false, error: OLD_ADDON });
+    expect(git(old.repo, "log", "-1", "--format=%s", `remote/${old.laneId}`).out).toBe("init"); // nothing committed
+    expect(old.prompts).toEqual([]); // no Fix with AI turn started either
+    expect(old.calls.filter((c) => c !== "/host/spokes").every((c) => /\/(review|commit)$/.test(c))).toBe(true);
+    expect(await old.post("notes", { node: NODE, task: TASK, notes: [note("rename it")] })).toEqual({ ok: true, data: { notes: 1 } });
+    expect(old.prompts.length).toBe(1);
+
+    // Half-updated: the review op present, commit help absent. The review shows; commit help names the update.
+    const half = await rig({ missing: ["commit"] });
+    writeFileSync(join(half.cwd, "src", "b.ts"), "export const b = 1;\n");
+    expect((await half.post("review", { node: NODE, task: TASK })).ok).toBe(true);
+    expect(await half.post("commit", { node: NODE, task: TASK, message: "Add b" })).toEqual({ ok: false, error: OLD_ADDON });
+    expect(git(half.repo, "log", "-1", "--format=%s", `remote/${half.laneId}`).out).toBe("init");
+  }, 30_000);
+
   test("status, draft and commit pass through, scanned; the commit lands on the review branch", async () => {
     const r = await rig();
     writeFileSync(join(r.cwd, "src", "b.ts"), "export const b = 1;\n");
