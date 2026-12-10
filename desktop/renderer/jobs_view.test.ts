@@ -5,7 +5,7 @@
 // day/hour placement and row shape, the cadence builder, and the sheet's rows.
 
 import { describe, expect, test } from "bun:test";
-import { cadenceToCron, fmtNext, jobRowHtml, jobsHoverHtml, jobsSheetHtml, jobsTile, stayOpenNote, type JobView, type JobsData } from "./jobs_view.ts";
+import { cadenceToCron, fmtNext, jobRowHtml, jobsHoverHtml, jobsSheetHtml, jobsSubText, jobsTile, stayOpenNote, type JobView, type JobsData } from "./jobs_view.ts";
 
 const now = new Date(2026, 9, 8, 14, 0).getTime(); // Thu 14:00
 const H = 3600_000;
@@ -103,7 +103,15 @@ describe("the OS task state (P-WAKE.1, ADR-0483)", () => {
   test("an unregistered task shows its reason; a mix counts the jobs that need LUCID open", () => {
     const off = job({ id: "j2", osTask: { platform: "linux", registered: false, reason: "the schedule fires more than 48 times a day; LUCID must stay open for this job" } });
     expect(jobRowHtml(off, now, false)).toContain("No OS task: the schedule fires more than 48 times a day");
-    expect(stayOpenNote([job({ osTask: reg }), off])).toBe("1 of 2 armed jobs need LUCID open; the others wake this machine.");
+    expect(stayOpenNote([job({ osTask: reg }), off])).toBe("1 of 2 armed jobs needs LUCID open; the other wakes this machine.");
+    expect(stayOpenNote([job({ osTask: reg }), job({ id: "j3", osTask: reg }), off, job({ id: "j4" })])).toBe("2 of 4 armed jobs need LUCID open; the other 2 wake this machine.");
     expect(jobRowHtml(job({ armed: false, osTask: reg }), now, false)).not.toContain("data-job-os");
+  });
+  test("the sheet subtitle is the same text the redraw writes, and it follows arming", () => {
+    const disarmed = [job({ armed: false, osTask: undefined })];
+    const armed = [job({ osTask: reg })];
+    expect(jobsSheetHtml(data({ jobs: armed }), [], now)).toContain(`<span class="jobs-sub">${jobsSubText(armed)}</span>`);
+    expect(jobsSubText(disarmed)).toContain("LUCID must stay open for a job to run.");
+    expect(jobsSubText(armed)).toContain("Each armed job wakes this machine and starts LUCID, so LUCID can be closed.");
   });
 });

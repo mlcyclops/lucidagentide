@@ -56,8 +56,16 @@ export function stayOpenNote(jobs: readonly JobView[]): string {
   const armed = jobs.filter((j) => j.armed && !j.suspended);
   const woken = armed.filter((j) => j.osTask?.registered).length;
   if (armed.length && woken === armed.length) return "Each armed job wakes this machine and starts LUCID, so LUCID can be closed.";
-  if (woken) return `${armed.length - woken} of ${armed.length} armed jobs need LUCID open; the others wake this machine.`;
+  if (woken) {
+    const need = armed.length - woken;
+    return `${need} of ${armed.length} armed jobs ${need === 1 ? "needs" : "need"} LUCID open; ${woken === 1 ? "the other wakes" : `the other ${woken} wake`} this machine.`;
+  }
   return "LUCID must stay open for a job to run.";
+}
+
+/** The Jobs sheet's subtitle. One source for the first paint and every redraw after an arm, disarm, run or delete. */
+export function jobsSubText(jobs: readonly JobView[]): string {
+  return `Wake a Fleet agent while you are away. ${stayOpenNote(jobs)} A job runs with the agent's model and folder.`;
 }
 
 /** The tile. `null` means "no tile" (no jobs exist yet: the LUCID points rule, no dead zero tile). */
@@ -170,7 +178,7 @@ export function jobRowHtml(j: JobView, now: number, running: boolean): string {
 export function jobsSheetHtml(data: JobsData, targets: JobTargetView[], now: number): string {
   const rows = data.jobs.map((j) => jobRowHtml(j, now, data.running.includes(j.id))).join("");
   const opts = targets.map((t) => `<option value="${esc(t.laneId)}">${esc(`${t.name} · ${repoLabel(t)}${t.live ? "" : " (remembered)"}`)}</option>`).join("");
-  return `<div class="jobs-head"><span class="jobs-title">${icon("calendar", 16)} Scheduled jobs</span><span class="jobs-sub">${esc(`Wake a Fleet agent while you are away. ${stayOpenNote(data.jobs)} A job runs with the agent's model and folder.`)}</span><button class="set-close" data-jobs-close aria-label="Close">${icon("close", 16)}</button></div>
+  return `<div class="jobs-head"><span class="jobs-title">${icon("calendar", 16)} Scheduled jobs</span><span class="jobs-sub">${esc(jobsSubText(data.jobs))}</span><button class="set-close" data-jobs-close aria-label="Close">${icon("close", 16)}</button></div>
   <div class="jobs-body">
     <div class="jobs-list">${rows || `<div class="cfg-empty">No jobs yet. Add one below; it starts disarmed.</div>`}</div>
     <form class="job-form" data-job-form>
