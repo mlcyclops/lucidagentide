@@ -6937,3 +6937,15 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped (2026-12-07, PR #769 review):** update card patches in place, waits behind one shared overlay list (sheets incl.), never takes focus while typing; manual check answers during a download or open card; failed checks retry; no-window card re-offered unsnoozed; download errors notice; feed URL https only; Help menu item macOS only.
 - **stubbed:** none; ADR-0741 item 4 still out (Windows only).
 - **next:** a live Windows update between two local builds with sampled frames, then P-UPDATE.2.
+## P-ASKLUCID.EDGE1: Ask Lucid docked right no longer hides the Knowledge or Fleet Orbit header's right end
+- **shipped (2026-12-09):** the fly-out beside the rail holds only while the rail is there; over Knowledge, the Fleet Orbit, Visualize or the Knowledge World he takes the edge and the view shrinks beside him; full-window views give way by the dock's real width; the Fleet Orbit header wraps; demo_p_asklucid_edge_1.mjs proves it wide and narrow (ADR-0807).
+- **stubbed:** none.
+- **next:** let the floating Fleet grid dock shift clear of a docked Ask Lucid too, since its right end still sits under him on the chat.
+## P-ULTRA.1 (ADR-0808): omp 19.4.10 and the Google AI Ultra plan card (beta)
+- **shipped (2026-12-10):** omp 19.4.10 (LSP source-policy port in the welcome extension; R-07 at 103 ids); a "Google · AI Ultra plan (pilot)" card on omp's own `google-ai-ultra` login, gated behind LUCID's acceptance (personal accounts only, Unpaid Services Terms, pilot through 2027-01-09) with omp's terms line read live; gated cards take their words from the engine; CUI lockdown refuses the sign-in and never routes its models; Herd's classic TUI alias patched onto the 19.4.10 stack; relay host lists Helium; demo_p_ultra_1.mjs (both themes, two widths).
+- **stubbed:** cost showback labels these models as omp-reported cost, not plan allowance; `ultraPilotEnded` is not yet shown on the card; eligibility of an omp-SDK host is unconfirmed with Google and omp.
+- **next:** ask Google (AI Studio feedback) and can1357 whether an omp-SDK host is covered; a UI demo for the Ultra card on an isolated QA engine; cut it into the next beta.
+## Release cut: v2.8.2-beta.1 (prerelease): Google AI Ultra plan sign-in
+- **shipped (2026-12-10):** v2.8.2-beta.1 = 2.8.1 plus master through #861 (omp 19.4.10 and the Google AI Ultra plan card for Gemini 4 Neon, Carbon, Hydrogen and 3.5 Flash-Lite, ADR-0808) and #860 (Ask Lucid docked right clears Knowledge and the Fleet Orbit header, ADR-0807); quiet in What's new; README prerelease links; published as a GitHub prerelease by the beta_release dispatch.
+- **stubbed:** no live Gemini request has run on the Ultra card yet; this beta is that test.
+- **next:** sign in with a personal AI Ultra account on the beta and run Gemini 4 Neon; record the result in ADR-0808.
