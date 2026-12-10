@@ -34,6 +34,9 @@ export interface ProviderAuth {
   /** Issue #722: this sign-in needs the user's explicit account-risk acceptance first (RISK_GATED_LOGINS);
    *  the card shows omp's warning and sends `acceptRisk` only after the user ticks the box. */
   riskGated?: true;
+  /** P-ULTRA.1 (ADR-0808): the words a risk-gated card uses (its button, the acceptance box, the paste step),
+   *  so each gated login reads as itself instead of as the Antigravity CLI. Present exactly when riskGated is. */
+  signInCopy?: SignInCopy;
   keySet: boolean; keyLast4?: string;
   fields?: ProviderFieldAuth[];
   /** Why the LAST OAuth attempt died after the browser said "success" (broker exited without a
@@ -49,22 +52,112 @@ export interface ProviderAuth {
 /** The full per-section auth snapshot `/api/auth` returns (mirrored as AuthStatus in bridge.ts). `vault`
  *  (P-VAULT-KEYS.1, ADR-0472) says where saved keys live: custody + state only, never a secret.
  *  `upgradedFrom` (P-AUTH.RELOGIN1): the version the previous engine start ran, when it differs. */
+/** P-ULTRA.1: the visible words of one risk-gated sign-in card. Plain text (the renderer escapes it). */
+export interface SignInCopy {
+  /** The card's sign-in button. */
+  button: string;
+  /** The heading above the warning. */
+  title: string;
+  /** The acceptance checkbox label. */
+  accept: string;
+  /** The button that starts the sign-in once accepted. */
+  proceed: string;
+  /** Shown while the sign-in helper starts. */
+  starting: string;
+  /** The instruction beside the paste box, once the browser page is open. */
+  paste: string;
+  /** Shown after a pasted code was handed to the sign-in helper. */
+  waiting: string;
+}
+
 export interface ProviderAuthSnapshot { gateway: ProviderAuth[]; majors: ProviderAuth[]; others: ProviderAuth[]; vault: VaultStatus; upgradedFrom?: string }
 
 /** omp's provider id for Google's official Antigravity CLI (`agy`): the personal AI Pro / Ultra sign-in. */
 export const ANTIGRAVITY_LOGIN_ID = "antigravity-cli";
 
-/** Broker logins that put the user's account at risk by the provider's own terms. `omp auth-broker login <id>`
- *  first asks `Type "yes" to accept the risk and continue` on stdin and cancels on anything else, so LUCID may
- *  start one only after the user accepted the warning in the visible UI (the engine enforces it, see
- *  resolveOauthPromptAnswer). `fallbackWarning` is shown only when omp's own text cannot be read;
- *  `urlHost` is the one host the sign-in URL is taken from, so a URL inside the warning prose is never opened. */
-export const RISK_GATED_LOGINS: Readonly<Record<string, { fallbackWarning: string; urlHost: string }>> = {
+/** P-ULTRA.1 (ADR-0808): omp's provider id for "Sign in with Google (AI Ultra)" (omp 19.4.10): Gemini 4 on a
+ *  PERSONAL Google AI Ultra plan's third-party allowance, through omp's Google-allowlisted Desktop OAuth
+ *  client. Google runs it as a pilot through PILOT_END. */
+export const GOOGLE_AI_ULTRA_LOGIN_ID = "google-ai-ultra";
+/** The last day of Google's third-party coding-agent pilot, as Google announced it. After it the card says so
+ *  and points at a Gemini API key; omp disables the provider in a release if Google turns its client off. */
+export const GOOGLE_AI_ULTRA_PILOT_END = "2027-01-09";
+
+/** LUCID's own acceptance text for the Ultra plan, required before the sign-in starts even though omp asks
+ *  for none: these requests leave LUCID's metadata-only posture (Google's Unpaid Services Terms let Google
+ *  use and review them), and the pilot covers personal accounts only. */
+export const GOOGLE_AI_ULTRA_NOTICE = [
+  "Personal accounts only. Google's pilot covers an individual Google AI Ultra plan (or a family plan manager) on a personal @gmail.com account. Workspace, Education, AI Ultra for Business, Pro and Plus accounts are not eligible. For work or commercial code, use a paid Gemini API key on the Gemini card instead.",
+  "Not for confidential code. Requests on this plan follow the Gemini API Unpaid Services Terms: Google may use your prompts, code and responses to improve its products, and human reviewers may read them. LUCID's metadata-only guarantee does not cover what you send to this model, and CUI lockdown refuses it entirely.",
+  `Short pilot with a small allowance. Google runs this as a pilot through ${GOOGLE_AI_ULTRA_PILOT_END}, from one small monthly allowance shared by every eligible app. Google's consent page names "omp", the runtime LUCID is built on and the app Google lists. Disconnect here or at myaccount.google.com/connections.`,
+].join("\n\n");
+
+/** The fixed text shown in place of omp's `login-notice` when it cannot be read (it says the same). */
+const GOOGLE_AI_ULTRA_TERMS_FALLBACK = "Google AI Ultra requests follow the Gemini API Unpaid Services Terms: Google may use your prompts, code, and responses to improve its products, and human reviewers may read them. Don't use it for confidential code: https://ai.google.dev/gemini-api/terms#unpaid-services";
+
+const ANTIGRAVITY_COPY: SignInCopy = {
+  button: "Sign in with Antigravity CLI",
+  title: "Account risk: read this before you sign in",
+  accept: "I accept the risk",
+  proceed: "Continue to Google sign-in",
+  starting: "Starting Google's Antigravity CLI sign-in. The first time, LUCID also fetches Google's CLI, which can take a few minutes\u2026",
+  paste: "Google's sign-in page opened. Sign in with the Google account that has AI Pro / Ultra, approve the request, then copy the authorization code (or the full address the page ends on) and paste it below.",
+  waiting: "Code sent. Waiting for Google and the Antigravity CLI to finish. This card updates on its own once you are connected.",
+};
+
+const GOOGLE_AI_ULTRA_COPY: SignInCopy = {
+  button: "Sign in with Google (AI Ultra)",
+  title: "Read this before you connect your Google AI Ultra plan",
+  accept: "I understand: personal account, not for confidential code",
+  proceed: "Continue to Google sign-in",
+  starting: "Starting Google's sign-in for your AI Ultra plan\u2026",
+  paste: "Google's sign-in page opened. Choose the personal Google account that has AI Ultra and select Connect. The card usually connects on its own when the page finishes; if the page shows a code or ends on an address that does not load, paste it below.",
+  waiting: "Code sent. Waiting for Google to finish. This card updates on its own once you are connected.",
+};
+
+/** A broker login whose sign-in the user must accept first. `fallbackWarning` is shown only when omp's own
+ *  text cannot be read; `urlHost` is the one host the sign-in URL is taken from, so a URL inside the warning
+ *  prose is never opened; `copy` is the card's wording. `lucidNotice` (P-ULTRA.1) is LUCID's own acceptance
+ *  text: when set the acceptance is required whatever omp says, and omp's `login-notice` is shown with it. */
+export interface RiskGatedLogin { fallbackWarning: string; urlHost: string; copy: SignInCopy; lucidNotice?: string }
+
+/** Broker logins that put the user's account (or their data) at risk by the provider's own terms. For
+ *  Antigravity, `omp auth-broker login <id>` first asks `Type "yes" to accept the risk and continue` on stdin
+ *  and cancels on anything else; the Ultra plan asks nothing, so LUCID asks instead. Either way LUCID starts
+ *  one only after the user accepted the warning in the visible UI (the engine enforces it, see
+ *  resolveOauthPromptAnswer), and writes "yes" to omp only when omp itself asks. */
+export const RISK_GATED_LOGINS: Readonly<Record<string, RiskGatedLogin>> = {
   [ANTIGRAVITY_LOGIN_ID]: {
     fallbackWarning: "Google explicitly supports ACP-compatible editors, but its guidance on third-party coding agents is inconsistent. This provider uses the official agy CLI over ACP with your Antigravity login.",
     urlHost: "accounts.google.com",
+    copy: ANTIGRAVITY_COPY,
+  },
+  [GOOGLE_AI_ULTRA_LOGIN_ID]: {
+    fallbackWarning: GOOGLE_AI_ULTRA_TERMS_FALLBACK,
+    urlHost: "accounts.google.com",
+    copy: GOOGLE_AI_ULTRA_COPY,
+    lucidNotice: GOOGLE_AI_ULTRA_NOTICE,
   },
 };
+
+/** Logins CUI lockdown refuses outright (P-ULTRA.1): signing in would only park a credential whose every
+ *  request leaves the CUI-authorized routes, under terms that let the provider use and review it. */
+const LOCKDOWN_REFUSED_LOGINS: ReadonlySet<string> = new Set([GOOGLE_AI_ULTRA_LOGIN_ID]);
+
+/** Why this sign-in must not start under CUI lockdown, or undefined when it may. `locked` is the AskSage lock
+ *  (the user's OR the org-managed one, ADR-0217), read fresh by the caller. Its models are refused under
+ *  lockdown anyway (not AskSage-routed, not an enclave provider, lockdown_route.ts); this stops the sign-in
+ *  itself, so nobody is walked through a consent page for a route the lock will never take. */
+export function lockdownLoginRefusal(oauthId: string, locked: boolean): string | undefined {
+  if (!locked || !LOCKDOWN_REFUSED_LOGINS.has(oauthId)) return undefined;
+  return "CUI lockdown is on: the Google AI Ultra plan is not a CUI-authorized route (its requests follow Google's Unpaid Services Terms), so LUCID does not start this sign-in. Turn lockdown off for a personal, non-CUI workspace, or use AskSage.";
+}
+
+/** P-ULTRA.1: is today past the Ultra pilot's announced end (UTC calendar day)? Fail-open on display only:
+ *  this changes the card's wording, never whether a request runs (omp and Google decide that). */
+export function ultraPilotEnded(now: Date = new Date()): boolean {
+  return now.toISOString().slice(0, 10) > GOOGLE_AI_ULTRA_PILOT_END;
+}
 
 export function isRiskGatedLogin(oauthId: string): boolean {
   return Object.hasOwn(RISK_GATED_LOGINS, oauthId);
@@ -73,7 +166,7 @@ export function isRiskGatedLogin(oauthId: string): boolean {
 /** What the card shows before a risk-gated sign-in starts. `required`: omp will ask for the acceptance.
  *  `source`: "omp" = omp's own `loginRiskWarning` text; "fallback" = omp's text could not be read, so the
  *  fixed copy is shown and the card says so. */
-export interface LoginWarning { required: boolean; warning: string; source: "omp" | "fallback" | "none" }
+export interface LoginWarning { required: boolean; warning: string; source: "omp" | "fallback" | "none" | "lucid" }
 
 /** omp's exported warning for a built-in login (pi-ai `registry/oauth`), or undefined when it has none.
  *  Imported lazily ON PURPOSE: a static import that fails would stop the whole engine from booting, while a
@@ -83,16 +176,47 @@ async function readOmpLoginWarning(oauthId: string): Promise<string | undefined>
   return oauth.loginRiskWarning(oauthId);
 }
 
-export async function loginWarningFor(oauthId: string, read: (id: string) => Promise<string | undefined> = readOmpLoginWarning): Promise<LoginWarning> {
-  if (!isRiskGatedLogin(oauthId)) return { required: false, warning: "", source: "none" };
+/** omp's `login-notice` for a provider (pi-catalog `compat/auth`), e.g. the Ultra plan's Unpaid Services
+ *  Terms line. Lazy for the same reason as readOmpLoginWarning. */
+async function readOmpLoginNotice(oauthId: string): Promise<string | undefined> {
+  const auth = await import("@oh-my-pi/pi-catalog/compat/auth");
+  return auth.providerLoginNotice(oauthId);
+}
+
+/** The warning a gated card shows and whether omp itself will prompt for a typed "yes" (only then does the
+ *  engine write one to the broker's stdin; anything else would be read as a pasted authorization code). */
+async function gatedWarning(
+  oauthId: string,
+  read: (id: string) => Promise<string | undefined>,
+  readNotice: (id: string) => Promise<string | undefined>,
+): Promise<{ warning: LoginWarning; ompPrompts: boolean }> {
+  if (!isRiskGatedLogin(oauthId)) return { warning: { required: false, warning: "", source: "none" }, ompPrompts: false };
   const gated = RISK_GATED_LOGINS[oauthId]!;
-  try {
-    const text = (await read(oauthId))?.trim();
-    return text ? { required: true, warning: text, source: "omp" } : { required: false, warning: "", source: "omp" };
-  } catch (e) {
-    console.error(`[oauth] could not read omp's login warning for ${oauthId}; showing the fixed copy:`, e);
-    return { required: true, warning: gated.fallbackWarning, source: "fallback" };
+  let ompText: string | undefined;
+  let readFailed = false;
+  try { ompText = (await read(oauthId))?.trim() || undefined; }
+  catch (e) { readFailed = true; console.error(`[oauth] could not read omp's login warning for ${oauthId}; showing the fixed copy:`, e); }
+  if (gated.lucidNotice) {
+    // LUCID's own acceptance: required whatever omp says. omp's terms line rides along (or the fixed copy of it).
+    let terms: string | undefined;
+    try { terms = (await readNotice(oauthId))?.trim() || undefined; }
+    catch (e) { console.error(`[oauth] could not read omp's login notice for ${oauthId}; showing the fixed copy:`, e); }
+    const parts = [gated.lucidNotice, `Google's terms, as omp states them: ${terms ?? gated.fallbackWarning}`];
+    if (ompText) parts.push(ompText);
+    return { warning: { required: true, warning: parts.join("\n\n"), source: "lucid" }, ompPrompts: !!ompText };
   }
+  if (readFailed) return { warning: { required: true, warning: gated.fallbackWarning, source: "fallback" }, ompPrompts: true };
+  return ompText
+    ? { warning: { required: true, warning: ompText, source: "omp" }, ompPrompts: true }
+    : { warning: { required: false, warning: "", source: "omp" }, ompPrompts: false };
+}
+
+export async function loginWarningFor(
+  oauthId: string,
+  read: (id: string) => Promise<string | undefined> = readOmpLoginWarning,
+  readNotice: (id: string) => Promise<string | undefined> = readOmpLoginNotice,
+): Promise<LoginWarning> {
+  return (await gatedWarning(oauthId, read, readNotice)).warning;
 }
 
 /** The answer to write to the broker's first stdin prompt, or why the login must not start. Plain providers
@@ -103,12 +227,13 @@ export async function loginWarningFor(oauthId: string, read: (id: string) => Pro
 export async function resolveOauthPromptAnswer(
   oauthId: string,
   body: { promptAnswer?: unknown; acceptRisk?: unknown },
-  read?: (id: string) => Promise<string | undefined>,
+  read: (id: string) => Promise<string | undefined> = readOmpLoginWarning,
+  readNotice: (id: string) => Promise<string | undefined> = readOmpLoginNotice,
 ): Promise<{ ok: true; answer: string | undefined } | { ok: false; error: string }> {
   if (isRiskGatedLogin(oauthId)) {
     if (body.acceptRisk !== true) return { ok: false, error: "This sign-in needs your explicit acceptance of the account-risk warning first." };
-    const w = await loginWarningFor(oauthId, read);
-    return { ok: true, answer: w.required ? "yes" : undefined };
+    const w = await gatedWarning(oauthId, read, readNotice);
+    return { ok: true, answer: w.ompPrompts ? "yes" : undefined };
   }
   const answer = typeof body.promptAnswer === "string" ? body.promptAnswer : undefined;
   return { ok: true, answer: oauthId === "github-copilot" ? (answer ?? "") : answer };
@@ -156,6 +281,13 @@ export const MAJORS: Provider[] = [
   // never an API-key path and never auto-accepts. Distinct from the Gemini API key card above and from the
   // Gemini Enterprise (Google Cloud) card below.
   { id: ANTIGRAVITY_LOGIN_ID, name: "Google · Antigravity (AI Pro / Ultra)", env: "", oauthId: ANTIGRAVITY_LOGIN_ID, canOauth: true },
+  // P-ULTRA.1 (ADR-0808): Google's third-party coding-agent pilot (through GOOGLE_AI_ULTRA_PILOT_END). omp
+  // 19.4.10's own "Sign in with Google (AI Ultra)": loopback PKCE with omp's Google-allowlisted Desktop client,
+  // a device-held DPoP key, 7-day grants, Disconnect revokes at Google. OAuth-only (env ""). Gated behind
+  // LUCID's own acceptance (personal accounts only; Unpaid Services Terms), never routable under CUI lockdown,
+  // and its sign-in is refused there (dev.ts). Distinct from the Antigravity card: that one runs Google's agy
+  // CLI on the Antigravity allowance; this one draws the separate third-party allowance.
+  { id: GOOGLE_AI_ULTRA_LOGIN_ID, name: "Google · AI Ultra plan (pilot)", env: "", oauthId: GOOGLE_AI_ULTRA_LOGIN_ID, canOauth: true },
   { id: "anthropic", name: "Anthropic · Claude", env: "ANTHROPIC_API_KEY", oauthId: "anthropic", canOauth: true },
   { id: "xai", name: "xAI · Grok", env: "XAI_API_KEY", oauthId: "xai-oauth", canOauth: true },
   // GitHub Copilot (ADR-0210): omp's `github-copilot` broker runs a device-code OAuth that signs in a
@@ -287,7 +419,7 @@ export function providerAuth(): ProviderAuthSnapshot {
     return {
       id: m.id, name: m.name, env: m.env, oauthId: m.oauthId, canOauth: m.canOauth,
       ...(m.deviceOauthId ? { deviceOauthId: m.deviceOauthId } : {}),
-      ...(isRiskGatedLogin(m.oauthId) ? { riskGated: true as const } : {}),
+      ...(isRiskGatedLogin(m.oauthId) ? { riskGated: true as const, signInCopy: RISK_GATED_LOGINS[m.oauthId]!.copy } : {}),
       oauthActive: !!oauth, oauthIdentity: oauth?.identity_key ?? undefined,
       keySet: !!key, keyLast4: key ? String(key).slice(-4) : undefined,
       ...(fields ? { fields } : {}),
