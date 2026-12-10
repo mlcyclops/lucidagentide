@@ -881,4 +881,8 @@
 //            its per-launch key (ADR-0739); signed Windows builds copy Microsoft's MXC executors outside the
 //            signing pass, so the mxc_runtime.ts pins hold and MXC isolation is on again (#735). Quiet in What's
 //            new: a 2.7.1 install sees every 2.7.2 beta's highlights. Marked Latest; the Homebrew cask moves.
-export const APP_VERSION = "2.8.1";
+// v2.8.2-beta.1 = 2.8.1 plus master through #861 and #860: omp 19.4.10 and the Google AI Ultra plan card, gated and
+//            personal-only, for Gemini 4 Neon, Carbon, Hydrogen and 3.5 Flash-Lite (ADR-0808); Ask Lucid docked
+//            right no longer hides the right end of Knowledge or the Fleet Orbit header (ADR-0807). Quiet in
+//            What's new. PRERELEASE: never marked Latest; the Homebrew cask and stable installs stay on 2.8.1.
+export const APP_VERSION = "2.8.2-beta.1";
