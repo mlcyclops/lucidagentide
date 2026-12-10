@@ -147,8 +147,9 @@ export function defaultExtensionDir(d: Pick<RelayHostDeps, "platform" | "home" |
 export function browserManifestFiles(d: Pick<RelayHostDeps, "platform" | "home" | "env">): string[] {
   if (d.platform !== "darwin" && d.platform !== "linux") return [];
   const P = pathFor(d.platform);
-  const darwin = ["Google/Chrome", "Google/Chrome Beta", "Google/Chrome Dev", "Google/Chrome Canary", "Chromium", "BraveSoftware/Brave-Browser"];
-  const linux = ["google-chrome", "google-chrome-beta", "google-chrome-unstable", "google-chrome-canary", "chromium", "BraveSoftware/Brave-Browser"];
+  // omp 19.4.10 added Helium (`net.imput.helium`) to its Chromium profiles (ADR-0808); kept in omp's order.
+  const darwin = ["Google/Chrome", "Google/Chrome Beta", "Google/Chrome Dev", "Google/Chrome Canary", "Chromium", "BraveSoftware/Brave-Browser", "net.imput.helium"];
+  const linux = ["google-chrome", "google-chrome-beta", "google-chrome-unstable", "google-chrome-canary", "chromium", "BraveSoftware/Brave-Browser", "net.imput.helium"];
   const base = d.platform === "darwin" ? P.join(d.home, "Library", "Application Support") : d.env.XDG_CONFIG_HOME || P.join(d.home, ".config");
   return (d.platform === "darwin" ? darwin : linux).map((rel) => P.join(base, ...rel.split("/"), "NativeMessagingHosts", MANIFEST_FILE));
 }

@@ -709,6 +709,9 @@ export interface ProviderAuth {
   /** Issue #722: the sign-in needs the user's explicit account-risk acceptance first (Antigravity CLI). The
    *  card shows the engine's warning and starts the login only through `oauthLoginAccepted`. */
   riskGated?: true;
+  /** P-ULTRA.1 (ADR-0808): the gated card's own words (button, acceptance box, paste step), from the engine
+   *  (desktop/auth_status.ts SignInCopy). Present exactly when riskGated is. */
+  signInCopy?: SignInCopy;
   oauthActive: boolean; oauthIdentity?: string; keySet: boolean; keyLast4?: string;
   fields?: ProviderFieldAuth[];
   /** Why the LAST OAuth attempt died after the browser said "success" (server-side broker exited
@@ -722,7 +725,9 @@ export interface ProviderAuth {
 }
 /** Issue #722 (mirrors desktop/auth_status.ts LoginWarning): the account-risk warning a risk-gated sign-in asks
  *  the user to accept. `source: "fallback"` = omp's own text could not be read, so LUCID's fixed copy is shown. */
-export interface OauthLoginWarning { required: boolean; warning: string; source: "omp" | "fallback" | "none" }
+export interface OauthLoginWarning { required: boolean; warning: string; source: "omp" | "fallback" | "none" | "lucid" }
+/** P-ULTRA.1: mirror of desktop/auth_status.ts SignInCopy (plain text; the renderer escapes it). */
+export interface SignInCopy { button: string; title: string; accept: string; proceed: string; starting: string; paste: string; waiting: string }
 /** P-VAULT-KEYS.1 (ADR-0472): where saved keys live (mirrors desktop/engine_vault.ts VaultStatus). */
 export interface KeyVaultStatus { custody: "dpapi" | "keychain" | "libsecret" | "plaintext-file"; state: "ok" | "unavailable" | "unreadable"; detail?: string }
 /** `upgradedFrom` (P-AUTH.RELOGIN1): the version the previous engine start ran, when it differs. */
