@@ -6930,3 +6930,7 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped (2026-12-07):** a Dictate button with the live waveform on every lane card, the Agent Worlds panel and Ask Lucid; one shared session module (dictation_mic.ts) behind them and the main composer; Ctrl+D dictates into the focused bar; demo_p_promptbars_1.mjs dictates into every bar with a stub engine and a fake mic (ADR-0754).
 - **stubbed:** none.
 - **next:** let Talk's one-question mic use dictation_mic's waveform so every mic in LUCID looks the same.
+## P-ULTRA.1 (ADR-0808): omp 19.4.10 and the Google AI Ultra plan card (beta)
+- **shipped (2026-12-10):** omp 19.4.10 (LSP source-policy port in the welcome extension; R-07 at 103 ids); a "Google · AI Ultra plan (pilot)" card on omp's own `google-ai-ultra` login, gated behind LUCID's acceptance (personal accounts only, Unpaid Services Terms, pilot through 2027-01-09) with omp's terms line read live; gated cards take their words from the engine; CUI lockdown refuses the sign-in and never routes its models; Herd's classic TUI alias patched onto the 19.4.10 stack; relay host lists Helium; demo_p_ultra_1.mjs (both themes, two widths).
+- **stubbed:** cost showback labels these models as omp-reported cost, not plan allowance; `ultraPilotEnded` is not yet shown on the card; eligibility of an omp-SDK host is unconfirmed with Google and omp.
+- **next:** ask Google (AI Studio feedback) and can1357 whether an omp-SDK host is covered; a UI demo for the Ultra card on an isolated QA engine; cut it into the next beta.
