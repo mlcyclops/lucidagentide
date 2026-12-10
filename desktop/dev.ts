@@ -157,7 +157,7 @@ import type { ScheduledJob } from "./scheduled_jobs.ts";
 import { firesBetween } from "./cron.ts"; // P-SCHED.1
 import { LIVE_HEARTBEAT_MS, otherEnginesSessions, publishLiveSessions, withdrawLiveSessions } from "./live_sessions.ts"; // P-SESS-ARCHIVE.1: sessions other engines hold
 import { archivedSessions, archivePolicy, archiveSession, autoArchive, clearAskLucidSessions, clearIngestSessions, deleteSession, flushSessionIndex, listSessions, restoreSession, searchSessions, sessionMessages, type ArchiveRun, type SpokeFilter } from "./sessions.ts";
-import { isRiskGatedLogin, loginUrlPattern, loginWarningFor, providerAuth, resolveOauthPromptAnswer, typesafeKeySet, vaultRows, type ProviderAuthSnapshot } from "./auth_status.ts";
+import { isRiskGatedLogin, lockdownLoginRefusal, loginUrlPattern, loginWarningFor, providerAuth, resolveOauthPromptAnswer, typesafeKeySet, vaultRows, type ProviderAuthSnapshot } from "./auth_status.ts";
 import { parseJudgmentReport } from "../harness/judgment/trace_schema.ts"; // P-JEV.2 (ADR-0377): the loopback boundary for judgment traces
 import { createLaneWorktree, removeLaneWorktree } from "./lane_worktree.ts"; // P-FLEET.WT1: a lane in its own git worktree
 import { cloneRepo, CLONE_ROOT, hostTokenForUrl, removeRecentWorkspace, setWorkspace, workspaceInfo, wsName } from "./workspace.ts";
@@ -5970,6 +5970,13 @@ return Bun.serve({
         // it so the device URL surfaces. Other providers don't read a leading prompt, so leave it undefined.
         // Issue #722: a risk-gated login (Antigravity CLI) starts ONLY with the user's explicit `acceptRisk`
         // from the visible warning; then the broker's `Type "yes"` prompt is answered with exactly that.
+        // P-ULTRA.1 (ADR-0808): a login CUI lockdown refuses (the Google AI Ultra plan) never starts under the
+        // lock, whatever the body says; the refusal is audited like any lockdown egress block.
+        const lockRefusal = lockdownLoginRefusal(id, asksageOnly() || managedAsksageOnly());
+        if (lockRefusal) {
+          emitSecurityEvent({ category: "egress", type: "egress_decision", decision: "block", severity: "high", tool: "oauth-cui-lockdown", reason: `sign-in ${id} refused under CUI lockdown`.slice(0, 200) });
+          return json({ ok: false, error: lockRefusal });
+        }
         const resolved = await resolveOauthPromptAnswer(id, body);
         if (!resolved.ok) return json({ ok: false, error: resolved.error });
         if (isRiskGatedLogin(id)) srv.timeout(req, 0); // the first run fetches Google's agy CLI; can outlast the 60 s idle limit
