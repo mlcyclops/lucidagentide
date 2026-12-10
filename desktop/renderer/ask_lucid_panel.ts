@@ -232,6 +232,8 @@ export interface AskLucidDeps {
   zoomOf?: string;
   /** Selector of the panel at the window's right edge; docked right, the panel flies out to its left (DockOptions.rightOf). */
   rightOf?: string;
+  /** P-ASKLUCID.EDGE1: full-window views that cover that panel while shown (DockOptions.overlays). */
+  overlays?: string;
   /** P-ASKLUCID.2 (ADR-0582): carry out one action the user just confirmed. Absent = cards are not offered. */
   runAction?(action: AskAction, ctx?: AskActionContext): Promise<AskActionResult>;
   /** P-ASKLUCID.9 (ADR-0600): the image models, the Settings jump and where an edited image opens. */
@@ -502,6 +504,7 @@ export function createAskLucid(deps: AskLucidDeps): AskLucidHandle {
     topBar: deps.topBar,
     zoomOf: deps.zoomOf,
     rightOf: deps.rightOf, // P-ASKLUCID.SPEED1b: docked right, he flies out left of the inspector rail
+    overlays: deps.overlays, // P-ASKLUCID.EDGE1: ...and takes the edge while the rail is hidden or covered
     headerStart: head,
     body: panel,
     pillContent: pillIn,
