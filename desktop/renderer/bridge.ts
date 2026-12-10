@@ -138,6 +138,7 @@ export interface AgentTemplateInfo {
   tools: string[];
 }
 import type { LocalModelDef, LocalProviderDef } from "../local_providers.ts"; // P-LOCAL.3/.6: self-hosted/custom LLM providers
+import type { ModelEndpointScan } from "../model_endpoints.ts"; // the Private AI Platform's LLM handoff mailbox
 import type { ResultWindow, ResultWindowSetting } from "../result_window.ts"; // P-CTX.2b (ADR-0579): pure, types only
 import type { PerCallModelSetting, PerCallModelView } from "../per_call_model.ts"; // P-MODEL.11 (ADR-0602): types only
 /** P-CTX.2b (ADR-0579): the stored tool-result window choice and what it resolves to for the chat model. */
@@ -1065,6 +1066,9 @@ export interface LucidBridge {
     reachable: boolean; status?: number; authRequired?: boolean;
     models?: LocalModelDef[]; dropped?: number; error?: string;
   } | null>;
+  /** The lucid-model-endpoint files the Private AI Platform left in ~/.omp/model_endpoints, validated
+   *  fail-closed, plus the files that were skipped and why. Read-only: Add goes through localProviderUpsert. */
+  modelEndpoints(): Promise<ModelEndpointScan | null>;
   /** Restart the desktop app so a spawned omp picks up new local providers (Electron only; no-op in browser). */
   relaunch(): Promise<void>;
   /** P-FIGMA.1 (ADR-0154): import a Figma file's frames as a design board → returns the local HTML path to
@@ -2277,6 +2281,7 @@ export const bridge: LucidBridge = {
   localProviderEnable: (id, enabled) => post("/api/local-providers/enable", { id, enabled }), // P-LOCAL.3
   localProviderTest: (baseUrl) => post("/api/local-providers/test", { baseUrl }), // P-LOCAL.3 polish
   localProviderDiscover: (input) => post("/api/local-providers/discover", input), // P-LOCAL.6 (no key in the body)
+  modelEndpoints: () => getData("/api/model-endpoints"), // the Private AI Platform's handoff mailbox
   relaunch: () => (shell?.relaunch ? shell.relaunch() : Promise.resolve()), // P-LOCAL.3 polish (Electron only)
   figmaImport: (fileUrl, pat) => post("/api/figma/import", { fileUrl, ...(pat ? { pat } : {}) }), // P-FIGMA.1
   designDoc: () => getData("/api/design"), // P-FIGMA.2

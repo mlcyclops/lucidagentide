@@ -219,6 +219,7 @@ import { askLucidDataRoot, askLucidImagesDir, imageEgressVerdict, imageModelOpti
 import { mkdir as mkdirAsync, rm as rmAsync, writeFile as writeFileAsync } from "node:fs/promises"; // P-ASKLUCID.9: saveEditedImage's fs
 import { realpathSync } from "node:fs"; // P-ASKLUCID.9: Save image as / download containment
 import { discoveryHeaders, MAX_DISCOVERY_BYTES, parseDiscoveredModels, providerEnvVar, providerModelsUrl, type LocalProviderDef } from "./local_providers.ts";
+import { scanModelEndpointDir } from "./model_endpoints.ts"; // the Private AI Platform's LLM handoff mailbox
 import { listRemoteAgents, upsertRemoteAgent, removeRemoteAgent, setRemoteAgentEnabled } from "../harness/mcp/registry.ts";
 import { applyEnv, attribution, chinaModelsAcknowledged, chosenModel, govconCui, govconCuiChosen, listMcpServers, load as loadSettings, removeMcpServer, roleChosen, save as saveSettings, setAsksage, setChosenModel, setAttributionSkip, setChinaModelsAcknowledged, setCodeGraphAgent, setDeveloperMode, setGovconCui, setSandboxWindowsMode, setKey, setMcpServerEnabled, setPersonalAiExtract, setProfile, setRateLimitProbe, setThemeId, setThirdPartyProvidersAcknowledged, setTourSeen, setUserRole, setVoiceSettings, setWhatsNewSeen, themeId, thirdPartyProvidersAcknowledged, tourSeen, upsertMcpServer, whatsNewSeen, USER_ROLES, userRole, voiceSettings, type UserRole } from "./settings_store.ts";
 // CREATOR-0: Creator endpoint + remote-target declarations, and the personalization root the build-info
@@ -3509,6 +3510,13 @@ return Bun.serve({
         const model = lastChatModel();
         const contextTokens = chatModelContextWindow(model, listLocalProviders());
         return json({ ok: true, data: { setting, model, contextTokens, window: resolveResultWindow(setting, contextTokens) } });
+      }
+      // The Private AI Platform's "Send to LUCID" writes <home>/.omp/model_endpoints/<id>.json (lucid-model-endpoint
+      // v1). Read-only listing for the Local Providers card: every file passes the fail-closed contract gate or is
+      // reported by name as skipped. Nothing is saved here; Add goes through the validated upsert above.
+      if (p === "/api/model-endpoints") {
+        const scan = scanModelEndpointDir({ listJson: (dir) => readdirSync(dir), readText: (path) => readFileSync(path, "utf8") }, join(homedir(), ".omp", "model_endpoints"));
+        return json({ ok: true, data: scan });
       }
       if (p === "/api/local-providers/delete" && req.method === "POST") {
         const b = await readBody<{ id?: unknown }>(req);

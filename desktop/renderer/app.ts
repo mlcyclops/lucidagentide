@@ -111,7 +111,8 @@ import { meetingsPanelHtml, meetingDetailHtml, meetingsSig, type MeetingsPanelVi
 import type { MeetingTodoView } from "./bridge.ts";
 import { agentBuilderPanelHtml, specToGraphData, nodeEditorHtml, saveErrors, newCanvasSpec, runPanelHtml, secretsPanelHtml, agentInterviewPrompt, toolChipsHtml, trustBannerHtml, runApprovalHtml, runsPanelHtml, traceDetailHtml, schedulePanelHtml, historyPanelHtml, templatesPanelHtml } from "./agent_builder.ts"; // P-AGENT.2b/.4-live/.8/.9/.11a/.13/.14/.17
 import type { TrustLabel } from "../../harness/contracts.ts"; // P-AGENT.9: imported-agent trust banner
-import { localProvidersCardBody, draftFromForm, modelsFieldValue, providerWithDiscovered } from "./local_providers_ui.ts"; // P-LOCAL.3 (ADR-0135) / P-LOCAL.6: Settings → Local Providers
+import { localProvidersCardBody, draftFromForm, modelsFieldValue, contextFieldValue, providerWithDiscovered, providerFromModelEndpoint } from "./local_providers_ui.ts"; // P-LOCAL.3 (ADR-0135) / P-LOCAL.6: Settings → Local Providers
+import type { ModelEndpointScan } from "../model_endpoints.ts"; // the Private AI Platform's LLM handoff mailbox
 import { parseResultWindowSetting, type ResultSpill } from "../result_window.ts"; // P-CTX.2b (ADR-0579): pure (no Node imports)
 import { resultWindowLine } from "./result_window_view.ts"; // P-CTX.2b (ADR-0579)
 import { installTitlebarFit } from "./titlebar_fit.ts"; // P-TITLEBAR.1 (ADR-0603)
@@ -7555,20 +7556,24 @@ async function fillPersonalKgCounts(p: PersonalStatus | null, generation: number
 // ── P-LOCAL.3 (ADR-0135): Settings → Local Providers ─────────────────────────────────────────────
 const LP_CARD_TITLE = "Local Providers";
 const LP_CARD_SUB = "self-hosted · Ollama · vLLM · VPN";
+/** The last scan of ~/.omp/model_endpoints, so an Add click converts exactly the file the card showed. */
+let lastModelEndpoints: ModelEndpointScan | null = null;
 /** Re-render the Local Providers card from the current list + which credential refs are in the vault. */
 async function hydrateLocalProviders(): Promise<void> {
-  const [providers, creds, windowView] = await Promise.all([
+  const [providers, creds, windowView, endpoints] = await Promise.all([
     bridge.localProvidersList().catch(() => [] as import("../local_providers.ts").LocalProviderDef[]),
     bridge.credList().catch(() => [] as import("./bridge.ts").CredMetaView[]),
     bridge.resultWindow().catch(() => null), // P-CTX.2b (ADR-0579): the tool-output window choice
+    bridge.modelEndpoints().catch(() => null), // the Private AI Platform's handoff mailbox
   ]);
   state.localProviders = providers ?? [];
+  lastModelEndpoints = endpoints;
   setLoaded.add("local");
   const vaultRefs = new Set((creds ?? []).map((c) => c.ref));
   // The fill must be the WHOLE card. fillSec swaps the element's outerHTML, so passing the bare body (as
   // this did before ADR-0579) dropped the card's title and its data-sec, and every later refresh of the
   // list found nothing to fill.
-  fillSec("localProviders", setCard("localProviders", LP_CARD_TITLE, LP_CARD_SUB, localProvidersCardBody(state.localProviders, vaultRefs, bridge.isElectron, windowView), true));
+  fillSec("localProviders", setCard("localProviders", LP_CARD_TITLE, LP_CARD_SUB, localProvidersCardBody(state.localProviders, vaultRefs, bridge.isElectron, windowView, endpoints), true));
   // P-CTX.2b: the select is rebuilt with the card, so its listener is attached here each time.
   document.getElementById("lpResultWindow")?.addEventListener("change", (ev) => {
     const raw = (ev.target as HTMLSelectElement).value;
@@ -7607,7 +7612,7 @@ async function addLocalProviderFromForm(): Promise<void> {
   const val = (id: string): string => (($(`#${id}`, $("#setBody")!) as HTMLInputElement | HTMLSelectElement | null)?.value ?? "");
   const external = ($("#lpExternal", $("#setBody")!) as HTMLInputElement | null)?.checked ?? false;
   const enclave = ($("#lpEnclave", $("#setBody")!) as HTMLInputElement | null)?.checked ?? false; // CUI lockdown attestation
-  const draft = draftFromForm({ name: val("lpName"), baseUrl: val("lpBaseUrl"), auth: val("lpAuth"), models: val("lpModels"), external, enclave }, Date.now());
+  const draft = draftFromForm({ name: val("lpName"), baseUrl: val("lpBaseUrl"), auth: val("lpAuth"), models: val("lpModels"), contextWindow: val("lpCtx"), external, enclave }, Date.now());
   if (draft.errors.length || !draft.def) { showToast({ tone: "warn", title: "Check the provider details", desc: draft.errors[0] ?? "invalid" }); return; }
   const def = draft.def;
   if (draft.needsKey) {
@@ -7626,6 +7631,20 @@ async function addLocalProviderFromForm(): Promise<void> {
   } else {
     showToast({ tone: "danger", title: "Couldn't save the provider", desc: (saved as { errors?: string[] })?.errors?.[0] ?? "save error" });
   }
+}
+
+/** Add a provider from a Private AI Platform endpoint file. The file carries no key, only the vault NAME
+ *  it lives under, so this never touches the vault: the row then says "key in vault" or "needs a key",
+ *  and the row's Key button stores it under that same name. */
+async function addLocalProviderFromEndpoint(endpointId: string): Promise<void> {
+  const cfg = lastModelEndpoints?.endpoints.find((e) => e.id === endpointId);
+  if (!cfg) return;
+  const def = providerFromModelEndpoint(cfg, Date.now());
+  const saved = await bridge.localProviderUpsert(def).catch(() => null);
+  if (!saved?.saved) { showToast({ tone: "danger", title: "Couldn't add the endpoint", desc: saved?.errors?.[0] ?? "save error" }); return; }
+  const keyNote = def.vaultRef ? ` It reads its key from the vault entry ${def.vaultRef}; if the row says it needs a key, press Key to store it.` : "";
+  showToast({ tone: "ok", title: "Local provider added", desc: `${def.name}, ${def.models.length} model${def.models.length === 1 ? "" : "s"}.${keyNote} Takes effect on the next app restart.` });
+  void hydrateLocalProviders();
 }
 
 /** Remove a provider (its vault key is left in the vault; the user can delete it from the whitelist/vault UI). */
@@ -7675,6 +7694,9 @@ async function discoverLocalProviderModels(): Promise<void> {
   }
   const field = $("#lpModels", body) as HTMLInputElement | null;
   if (field) field.value = modelsFieldValue(models);
+  const ctxField = $("#lpCtx", body) as HTMLInputElement | null;
+  const ctx = contextFieldValue(models);
+  if (ctxField && ctx) ctxField.value = ctx; // the server's own max_model_len / context_length; left alone when it reported none
   const sized = models.filter((m) => m.contextWindow).length;
   const extra = [
     sized ? `${sized} with a real context window` : "no context windows reported",
@@ -20373,6 +20395,7 @@ function wire(): void {
     const lpPreset = t.closest("[data-lp-preset]") as HTMLElement | null;
     if (lpPreset) { applyLocalPreset(lpPreset.dataset.lpPreset!); return; }
     if (t.closest("[data-lp-add]")) { await addLocalProviderFromForm(); return; }
+    if (t.closest("[data-me-add]")) { const id = (t.closest("[data-me-id]") as HTMLElement | null)?.dataset.meId; if (id) await addLocalProviderFromEndpoint(id); return; }
     // P-STT.2b: managed offline Whisper - one button downloads (if needed) + starts the local server + wires STT.
     if (t.closest("[data-whisper-start]")) {
       const startBtn = t.closest("[data-whisper-start]") as HTMLButtonElement | null;
