@@ -7,7 +7,8 @@
 // an isolated QA engine started with a regulated LUCID_MANAGED_CONFIG (exec isolation required, coordinator agents
 // switched off, org "Acme Gov"). Engine side: /api/phone-push answers `blocked`, /api/coord/settings answers `off`, and
 // the Issues panel's Linear source answers `blocked`, each with a reason naming the org; the GitHub source is not
-// refused by the posture. In a wide (1600x1000) and a narrow (1100x800) window:
+// refused by the posture; /api/terminal reports the built-in terminal off with a reason naming TerminalAllow and offers
+// no shell (ADR-0805). In a wide (1600x1000) and a narrow (1100x800) window:
 //   1. Settings -> Appearance -> Notifications: the Phone push switch is off and disabled and its row says why; the
 //      switch is the topmost element at its center (elementFromPoint), so the state is what the user sees; auditBoxes
 //      passes on the card;
@@ -64,7 +65,10 @@ export async function verifyRegulated(page) {
     assert(linearText.includes("blocked") && linearText.includes(ORG), `the Linear source is not refused by the regulated policy: ${linearText.slice(0, 300)}`);
     const github = JSON.stringify(await api("/api/issues"));
     assert(!github.includes("regulated policy"), "the GitHub source is refused by the posture, but only Linear is off by default");
-    results.push({ phonePush: phone.blocked, coordinator: coord.off, linear: "blocked" });
+    // ADR-0805: the built-in terminal is off under the posture until TerminalAllow=1, and offers no shell.
+    const term = await api("/api/terminal");
+    assert(term?.policy?.allowed === false && String(term.policy.reason ?? "").includes("TerminalAllow") && !term.shell, `the terminal is not off under the regulated policy: ${JSON.stringify(term?.policy)}`);
+    results.push({ phonePush: phone.blocked, coordinator: coord.off, linear: "blocked", terminal: term.policy.reason });
 
     for (const size of SIZES) {
       await cdp.send("Emulation.setDeviceMetricsOverride", { width: size.width, height: size.height, deviceScaleFactor: 0, mobile: false });

@@ -20,6 +20,7 @@ import { copyFileSync, existsSync, mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { vendoredSourceArgs } from "./cargo_vendor.ts";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = join(HERE, "..", "..");
@@ -44,7 +45,10 @@ if (!cargo) {
   process.exit(1);
 }
 
-const args = [cargo, "build", "--release", "--locked", ...(TARGET ? ["--target", TARGET] : [])];
+// Air-gapped builds (cargo_vendor.ts): when native/lucid-holder/vendor exists, build from it with no network.
+const vendored = vendoredSourceArgs(CRATE);
+if (vendored.length > 0) console.log("build-holder: building OFFLINE from the vendored sources in native/lucid-holder/vendor (cargo --offline --locked)");
+const args = [cargo, "build", "--release", "--locked", ...vendored, ...(TARGET ? ["--target", TARGET] : [])];
 const build = Bun.spawnSync(args, { cwd: CRATE, stdout: "inherit", stderr: "inherit" });
 if (build.exitCode !== 0) {
   console.error(`build-holder: cargo build failed (exit ${build.exitCode})`);

@@ -117,6 +117,11 @@ tools/seed_personal_facts.ts
 /native/lucid-holder/target/
 # ADR-0540: the Rust relay's build output.
 /native/lucid-relay/target/
+# P-TERM.1 (ADR-0800): the terminal sidecar's build output (desktop/build/build-pty.ts copies the binary to bin/).
+/native/lucid-pty/target/
+# Air-gapped builds: `bun run vendor-pty` / `vendor-holder` write cargo vendor output here; it is carried across the
+# air gap, never committed (desktop/build/cargo_vendor.ts).
+native/*/vendor/
 netwatch.log
 
 # Machine-generated memory/fact extraction scratch (local analysis artifacts, never source)

@@ -65,6 +65,11 @@ jobs:
         working-directory: native/lucid-holder
         run: cargo test --release --locked
 
+      # P-TERM.1 (ADR-0800): the terminal sidecar (portable-pty; openpty here, ConPTY in the Windows gate).
+      - name: lucid-pty (Rust) tests
+        working-directory: native/lucid-pty
+        run: cargo test --release --locked
+
       - name: Install + typecheck (desktop)
         working-directory: desktop
         run: |
@@ -149,6 +154,47 @@ jobs:
         run: cargo test --release --locked
       - name: Held lanes against the real holder
         run: bun test --timeout 30000 desktop/lane_holder.test.ts desktop/controller/lane_lifecycle.test.ts desktop/fleet_lanes.test.ts
+      # P-TERM.1 (ADR-0800): the terminal sidecar on macOS and Linux, then the engine's host against it.
+      - name: Build lucid-pty (Rust)
+        working-directory: desktop
+        run: bun run build-pty
+      - name: lucid-pty (Rust) tests
+        working-directory: native/lucid-pty
+        run: cargo test --release --locked
+      - name: Terminal host against the real lucid-pty
+        run: bun test --timeout 30000 desktop/terminal_host.test.ts desktop/terminal_routes.test.ts
+
+  # Air-gapped builds (desktop/build/cargo_vendor.ts, docs/WINDOWS-ENTERPRISE-DEPLOYMENT.md "Air-gapped builds"):
+  # prove the documented procedure works. The connected half vendors both shipped sidecars with the package.json
+  # scripts; the air-gapped half builds them with an EMPTY cargo home (no registry cache, no index) and cargo's
+  # network switched off, so the build succeeds only if build-holder / build-pty really used the vendor folders.
+  rust-vendored-offline:
+    name: Rust sidecars build offline from vendored sources (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+      - name: Vendor crate sources (the connected machine)
+        working-directory: desktop
+        shell: bash
+        run: |
+          bun run vendor-holder
+          bun run vendor-pty
+      - name: Build lucid-holder and lucid-pty with no network (the air-gapped machine)
+        working-directory: desktop
+        shell: bash
+        env:
+          CARGO_HOME: ${{ runner.temp }}/cargo-home-offline
+          CARGO_NET_OFFLINE: "true"
+        run: |
+          bun run build-holder
+          bun run build-pty
 
   # ADR-0352 (P-TEST.W2): the developer machine is Windows, CI was Linux-only, and the gap grew
   # 8 standing environmental test failures that no PR ever saw (ADR-0351 fixed them). This leg
@@ -175,6 +221,15 @@ jobs:
       - name: Build lucid-holder (Rust)
         working-directory: desktop
         run: bun run build-holder
+
+      # P-TERM.1 (ADR-0800): desktop/terminal_host.test.ts drives the real sidecar over ConPTY.
+      - name: Build lucid-pty (Rust)
+        working-directory: desktop
+        run: bun run build-pty
+
+      - name: lucid-pty (Rust) tests
+        working-directory: native/lucid-pty
+        run: cargo test --release --locked
 
       # The same exclusion-only scope as the local gate (ADR-0303: scope by exclusion, never by
       # positional pattern) - vendored trees and the packaged release copy stay out.

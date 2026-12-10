@@ -54,6 +54,7 @@ import type { OrbitSpoke } from "./orbit_canvas.ts";
 import { initRemoteSession, mountSession, rememberPrompt } from "./remote_session.ts";
 import { showToast } from "./ui.ts";
 import { writeClipboard } from "./ctxmenu.ts"; // a copy that falls back when the browser refuses the Clipboard API
+import { openLaneReview, remoteReviewKey } from "./lane_review_panel.ts"; // P-REMOTECHG.1 (ADR-0799): Changes on a remote card
 import {
   approvalButtons, armClick, clockLabel, deployChoices, hostLabel, lanePolicyLabel, latencyLabel, mibLabel, modelCount, onOrbit, REMOTE_STATE_LABEL, REMOTE_TONE,
   remoteGlance, remoteLanes, remoteTotals, RESUME_TEXT, spokeActions, spokeAlerts, stateLabel, taskButtons, taskEnded, taskModelChoices, VIA_LABEL,
@@ -847,6 +848,7 @@ function buildLaneCard(lane: RemoteLane): LaneCard {
       <b class="rs-lane-spoke" data-rs-lane-spoke></b>
       <span class="orbit-remote-tag">${icon("link", 10)} remote</span>
       <span class="rs-state" data-rs-lane-state></span>
+      <button class="fleet-card-btn" data-rs-lane-changes aria-haspopup="dialog" aria-label="Review and commit this agent's changes" data-tip="Changes|Opens what this agent changed on its own machine: send it line notes as one prompt, or commit its work there on its review branch" hidden>${icon("git", 12)}</button>
       <button class="btn-mini orbit-btn rs-lane-open" data-rs-lane-open data-tip="Open|This agent's own panel in the Remote agents view: every task, parked actions, models and recall.">${icon("arrowRight", 12)} Open</button>
       <button class="fleet-card-btn fleet-dismiss" data-rs-stop aria-label="Stop this agent" data-tip="Stop this agent|What it did so far is kept under Past tasks." hidden>${icon("close", 12)}</button>
     </div>
@@ -894,6 +896,9 @@ function paintLaneCard(entry: LaneCard, lane: RemoteLane, a: HubActions, now: nu
     // ADR-0577: Stop sits in the header, where a local lane's Stop is.
     const stop = $("[data-rs-stop]", card) as HTMLElement | null;
     if (stop) stop.hidden = !b?.close;
+    // ADR-0799: Changes reads the task's changes on its own machine (recall scope); notes and commits need drive there.
+    const changes = $("[data-rs-lane-changes]", card) as HTMLElement | null;
+    if (changes) changes.hidden = !(t && a.recall);
     const follow = $("[data-rs-lane-follow]", card);
     if (follow) follow.hidden = !b?.followup;
     const field = $<HTMLTextAreaElement>("[data-rs-follow-text]", card);
@@ -980,6 +985,13 @@ export function onRemoteLaneClick(t: HTMLElement): boolean {
   if (t.closest("[data-rs-lane-check]")) { void loadLaneAsks(entry); return true; }
   const spoke = spokeOf(entry.node);
   const task = entry.task ? spoke?.tasks.find((x) => x.id === entry.task) ?? null : null;
+  const changes = t.closest<HTMLElement>("[data-rs-lane-changes]");
+  if (task && changes) {
+    // P-REMOTECHG.1 (ADR-0799): the same Review changes dialog as a local card, read and committed on the spoke.
+    changes.focus({ preventScroll: true });
+    openLaneReview(remoteReviewKey(entry.node, task.id), task.name, { node: entry.node, task: task.id, spoke: spoke?.label ?? entry.node });
+    return true;
+  }
   if (task && t.closest("[data-rs-lane-send]")) {
     const field = $<HTMLTextAreaElement>("[data-rs-follow-text]", card);
     const text = field?.value ?? "";

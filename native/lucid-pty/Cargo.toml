@@ -1,0 +1,31 @@
+# Copyright (c) 2026 TechLead 187 LLC
+# SPDX-License-Identifier: BUSL-1.1
+#
+# lucid-pty (P-TERM.1, ADR-0800): one terminal session for the engine. A pseudo terminal (ConPTY on Windows,
+# openpty elsewhere) running the program the engine names, framed over stdin and stdout. It holds no policy.
+
+[package]
+name = "lucid-pty"
+version = "0.1.0"
+edition = "2021"
+license = "BUSL-1.1"
+publish = false
+
+[dependencies]
+# ConPTY on Windows, openpty elsewhere (MIT, wezterm).
+portable-pty = "0.9"
+
+# P-TERM.2 (ADR-0801): ending the program's whole process tree (src/tree.rs). Both are already in the lock through
+# portable-pty; only winapi features are added.
+[target.'cfg(windows)'.dependencies]
+winapi = { version = "0.3", features = ["handleapi", "jobapi2", "minwindef", "processenv", "processthreadsapi", "winbase", "winnt"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

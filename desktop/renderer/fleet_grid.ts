@@ -123,6 +123,9 @@ export interface FleetGridDeps extends FleetFns {
   /** P-DIFFNOTE.1 (ADR-0782): the card's Changes button opens Review changes (lane_review_panel.ts), which holds
    *  Commit. Absent, the button opens the commit panel directly. */
   openLaneReview?: (laneId: string, laneName: string) => void;
+  /** P-PERSIST.1 (ADR-0796): each poll's lane ids once the engine brought its lanes back; Review changes drops the
+   *  saved notes of every other lane. */
+  pruneReviewNotes?: (laneIds: string[]) => void;
   /** P-FLEET.L8: attach / release the MAIN composer on this lane, mid-turn. Optional and threaded from
    *  app.ts (like previewLaneFile) so this module never imports the app shell; absent, the promote button
    *  simply does not appear. `demoteLane` takes the id for symmetry - the server demotes whichever lane
@@ -140,6 +143,9 @@ export interface FleetGridDeps extends FleetFns {
   openConnectors?: () => void;
   /** P-XCLI.1 (ADR-0791): the More menu's Outside agents row opens the outside-agent lanes panel. */
   openOutsideAgents?: () => void;
+  /** P-TERM.1 (ADR-0800): More > New terminal (the workspace) and a card's "+" > Terminal in this agent's folder open
+   *  the Terminal panel; `opener` gets focus back when it hides. */
+  openTerminal?: (opts: { laneId?: string; opener?: HTMLElement | null }) => void;
   /** P-ISSUE.1 (ADR-0784): the More menu's Issues row opens the Issues panel; `opener` (the More button) gets focus
    *  back when it closes. */
   openIssues?: (opener: HTMLElement) => void;
@@ -299,6 +305,7 @@ function moreMenuItems(): PlusItem[] {
     { id: "byrepo", label: "Group by repo", icon: icon("git", 15), kbd: check(groupByRepo), tip: tipValue("Group by repo", "Section the cards by the codebase each agent works on, in the same colors as the orbit. Your named groups come back when this is off."), run: () => toggleByRepo() },
     { id: "board", label: "New board", icon: icon("plus", 15), tip: tipValue("New board", "A named set of agents with its own layout. Board tabs appear once you have one."), run: () => { void addBoard(); } },
     { id: "home", label: "Open the grid first", icon: icon("star", 15), kbd: check(fleetHome() === "grid"), tip: tipValue("Open the grid first", "Make the grid what the Fleet button opens. The orbit has the same setting."), run: () => setFleetHome("grid") },
+    ...(deps?.openTerminal ? [{ id: "terminal", label: "New terminal", icon: icon("terminal", 15), tip: tipValue("New terminal", "Your own shell in a panel along the bottom of the window, in your workspace. Its + opens one in an agent's folder. Ctrl+` shows and hides it."), run: (a) => deps?.openTerminal?.({ opener: a }) } satisfies PlusItem] : []),
     ...(deps?.openOutsideAgents ? [{ id: "outside", label: "Outside agents", icon: icon("shield", 15), tip: tipValue("Outside agents", "Claude Code, Gemini CLI or Codex on your own subscription, each in its own copy of your project. They run outside the LUCID gate, so they are off until you turn them on."), run: () => deps?.openOutsideAgents?.() } satisfies PlusItem] : []),
     ...(deps?.openIssues ? [{ id: "issues", label: "Issues", icon: icon("issues", 15), tip: tipValue("Issues", "GitHub issues and pull requests for this repo, and your Linear issues. Start an agent on one: it works on its own branch in its own copy of the repo."), run: (a) => deps?.openIssues?.(a) } satisfies PlusItem] : []),
   ];
@@ -363,7 +370,7 @@ export function openFleetGrid(): void {
       <button class="btn-mini fleet-add-btn fleet-next" data-fleet-next hidden data-tip="Next that needs you|Jumps to the next agent waiting for your approval or likely stuck: this board first, then your other boards, then Everything. Press again for the one after."></button>
       <button class="btn-mini fleet-add-btn" data-ask-lucid data-tip="Ask Lucid (Ctrl+Shift+L)|Ask about anything in this panel. He can read what is on your screen and every agent, and he opens on top of this panel.">${icon("spark", 12)} Ask</button>
       <button class="btn-mini fleet-add-btn" data-fleet-add data-tip="New agent|Start a new local agent in this grid. The Orbit map's + Agent does the same thing.">${icon("plus", 12)} Agent</button>
-      <button class="btn-mini fleet-add-btn fleet-more-btn" data-fleet-more type="button" data-tip="More|Orbit view, Visualize, layouts, boards, group by repo, the default view, Issues and Outside agents">More<span class="fleet-more-chev">${icon("chevron", 11)}</span></button>
+      <button class="btn-mini fleet-add-btn fleet-more-btn" data-fleet-more type="button" data-tip="More|Orbit view, Visualize, layouts, boards, group by repo, the default view, a new terminal, Issues and Outside agents">More<span class="fleet-more-chev">${icon("chevron", 11)}</span></button>
       <button class="share-dock-btn" data-dock-min aria-label="Minimize to pill" data-tip="Minimize (Esc, agents keep running)">${upArrow(16)}</button>
     </div>
     <div class="fleet-boards" data-fleet-boards role="tablist" aria-label="Boards"></div>
@@ -1515,6 +1522,7 @@ async function refresh(): Promise<void> {
   if (dockState?.minimized) mountPill();
   const hr = dock ? $("#fleetHeadroom", dock) : null;
   if (!st) { if (hr) hr.innerHTML = `<span class="fleet-hr-off">fleet offline</span>`; return; }
+  if (!st.restoring) deps.pruneReviewNotes?.(st.lanes.map((l) => l.id)); // P-PERSIST.1: a missing lane is gone for good
   const grid = dock ? ($("#fleetGrid", dock) as HTMLElement | null) : null;
   const seen = new Set<string>();
   for (const lane of st.lanes) {
@@ -2507,13 +2515,18 @@ function wireLaneAttach(run: LaneRun): void {
   run.files.mount($("[data-fleet-files]", card) as HTMLElement | null);
   const plus = $("[data-fleet-plus]", card) as HTMLElement | null;
   if (plus) {
-    mountPlusMenu(plus, plusMenuItems({
+    const items = plusMenuItems({
       pick: (folder) => pickIntoLane(run, folder),
       folder: true,
       ...(d.openKnowledge ? { knowledge: d.openKnowledge } : {}),
       ...(d.openSkills ? { skills: d.openSkills } : {}),
       ...(d.openConnectors ? { connectors: d.openConnectors } : {}),
-    }));
+    });
+    // P-TERM.1 (ADR-0800): the agent card has no More menu; its "+" is the card's one menu, so the terminal row
+    // lives here instead of a new header button.
+    const term = d.openTerminal;
+    if (term) items.push({ id: "terminal", label: "Terminal in this agent's folder", icon: icon("terminal", 15), tip: tipValue("Terminal in this agent's folder", "Opens your own shell in this agent's folder (its own copy of your project), in the Terminal panel along the bottom."), run: (a) => term({ laneId: run.view.id, opener: a }) });
+    mountPlusMenu(plus, items);
     syncPlusButton(plus, bridge, $("[data-fleet-input]", card) as HTMLElement | null);
   }
   bindFileDrop(card, (files, folders) => {

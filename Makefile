@@ -1676,6 +1676,11 @@ demo-P-ENDPOINT.1: ## P-ENDPOINT.1 (ADR-0789): a held lane's calls back (interje
 	$(BUN) run desktop/scripts/demo_p_endpoint_1.ts
 	$(BUN) test $(TEST_IGNORES) desktop/lane_endpoint.test.ts desktop/lane_channel.test.ts desktop/lane_holder.test.ts harness/adr_numbering.test.ts
 
+.PHONY: demo-P-HOLDDRAIN.1
+demo-P-HOLDDRAIN.1: ## P-HOLDDRAIN.1 (ADR-0795): a prompt staged while a worktree agent waits for its setup runs when the setup succeeds, started by the engine, with no Fleet card, panel or browser open: once, after any running turn, never beside a card's own drain; the rest stay staged. Unit tests on the real lane manager and the fake agent, then an isolated QA engine on 7852 (LUCID_DEMO_PORT) over HTTP only: a setup that pauses about 3 s, two staged prompts, no drain call
+	$(BUN) test $(TEST_IGNORES) desktop/fleet_lanes_holddrain.test.ts desktop/fleet_lanes_hold.test.ts desktop/fleet_lanes.test.ts harness/adr_numbering.test.ts
+	$(BUN) run desktop/scripts/demo_p_holddrain_1.ts
+
 .PHONY: demo-P-RECOVER.4
 demo-P-RECOVER.4: ## P-RECOVER.4 (ADR-0481): the main window recovers its own renderer. A render-process-gone that is not a clean exit is logged with reason + exit code and the app is loaded again after a backoff (250ms to 10s), at most 5 reloads per 60s sliding window; past the cap the window is left as it is and the log says to relaunch; a clean exit is ignored; an unresponsive renderer is logged, never reloaded. Wiring lives in main.ts createWindow (proven on a real Electron launch, ADR-0481 Consequences)
 	$(BUN) test $(TEST_IGNORES) desktop/renderer_watchdog.test.ts desktop/gpu_watchdog.test.ts desktop/navigation_policy.test.ts harness/adr_numbering.test.ts
@@ -2282,6 +2287,12 @@ demo-P-GITAI.1: ## P-GITAI.1 (ADR-0783): an agent card's commit panel. Draft wit
 	node --check desktop/scripts/demo_p_gitai_1.mjs
 	@if { [ -n "$$LUCID_DEMO_CDP_URL" ] || [ -n "$$LUCID_DEMO_BROWSER_URL" ]; } && [ -n "$$LUCID_DEMO_URL" ]; then node desktop/scripts/demo_p_gitai_1.mjs; else echo "demo-P-GITAI.1: set LUCID_DEMO_BROWSER_URL (or LUCID_DEMO_CDP_URL) and LUCID_DEMO_URL to run the real-UI proof"; fi
 
+.PHONY: demo-P-GITPUSH.1
+demo-P-GITPUSH.1: ## P-GITPUSH.1 (ADR-0794): Push and Create PR in an agent's commit panel. Push sets the upstream on the first push (git push -u), shows ahead/behind and refuses a branch behind its upstream with "Pull first"; force push is a confirmed secondary action, always --force-with-lease pinned to the commit shown, never to the default branch; Create PR (signed-in gh, no PR) drafts title and description with AI from the branch's scanned, fenced commits, base picker on the default branch, Draft on, then gh pr create and the link. Real-UI proof (boots its own isolated QA engine on 7851 with a stubbed gh on PATH and a temp repo with a bare local remote, and a fresh browser on CDP 9361): LUCID_DEMO_UI=1
+	$(BUN) test $(TEST_IGNORES) desktop/git_push.test.ts desktop/renderer/git_push_panel.test.ts desktop/git_ai.test.ts harness/mcp/testing/fake_acp_script.test.ts tools/ux_pr_gate.test.ts harness/adr_numbering.test.ts
+	node --check desktop/scripts/demo_p_gitpush_1.mjs
+	@if [ "$$LUCID_DEMO_UI" = "1" ]; then $(BUN) desktop/scripts/demo_p_gitpush_1.mjs; else echo "demo-P-GITPUSH.1: set LUCID_DEMO_UI=1 to boot the isolated QA engine (7851) and browser (9361) and run the real-UI proof"; fi
+
 .PHONY: demo-P-ISSUE.1
 demo-P-ISSUE.1: ## P-ISSUE.1 (ADR-0784): the Issues panel lists the workspace repo's GitHub issues and pull requests (gh) and Linear issues (personal API key in the OS vault), filtered by assigned to me, state, team and has lane; Start lane spawns a worktree lane on the issue's branch whose first prompt fences the scanned ticket as untrusted. Real-UI proof (boots its own isolated QA engine on 7834 with a stubbed gh on PATH, and a fresh browser on CDP 9344): LUCID_DEMO_UI=1
 	$(BUN) test $(TEST_IGNORES) desktop/issue_tracker.test.ts desktop/issue_routes.test.ts desktop/lane_worktree.test.ts tools/ux_pr_gate.test.ts harness/adr_numbering.test.ts
@@ -2295,6 +2306,42 @@ demo-P-PWAPUSH.1: ## P-PWAPUSH.1 (ADR-0793): "ping my phone when an agent needs 
 	$(BUN) run tools/remote-pwa/build.ts
 	node --check desktop/scripts/demo_p_pwapush_1_ui.mjs
 	@if { [ -n "$$LUCID_DEMO_CDP_URL" ] || [ -n "$$LUCID_DEMO_BROWSER_URL" ]; } && [ -n "$$LUCID_DEMO_URL" ]; then node desktop/scripts/demo_p_pwapush_1_ui.mjs; else echo "demo-P-PWAPUSH.1: set LUCID_DEMO_BROWSER_URL (or LUCID_DEMO_CDP_URL) and LUCID_DEMO_URL to run the real-UI proof"; fi
+
+.PHONY: demo-P-JOBEDIT.1
+demo-P-JOBEDIT.1: ## P-JOBEDIT.1 (ADR-0798): Edit on every scheduled job row opens the same form as New job, prefilled; Save sends only the changed fields to /api/jobs/update with the create path's validation; Cancel leaves the job unchanged; a new schedule applies from its next fire. Real-UI proof (boots its own isolated QA engine on 7855 and a fresh browser on CDP 9365): LUCID_DEMO_UI=1
+	$(BUN) test $(TEST_IGNORES) desktop/renderer/jobs_view.test.ts desktop/scheduled_jobs.test.ts harness/adr_numbering.test.ts
+	node --check desktop/scripts/demo_p_jobedit_1.mjs
+	@if [ "$$LUCID_DEMO_UI" = "1" ]; then $(BUN) desktop/scripts/demo_p_jobedit_1.mjs; else echo "demo-P-JOBEDIT.1: set LUCID_DEMO_UI=1 to boot the isolated QA engine (7855) and browser (9365) and run the real-UI proof"; fi
+.PHONY: demo-P-PUSHOPEN.1
+demo-P-PUSHOPEN.1: ## P-PUSHOPEN.1 (ADR-0797): a tap on a phone push opens that agent in LUCID Remote. The encrypted payload carries the lane's opaque id ({ kind, lane, laneId }); sw.js focuses the open window and posts it the id, or opens the start page with ?lane=<id> (never the room key); the PWA keeps the lane until the invite is open and selects it once the connected guest's fleet lists it.
+	$(BUN) test $(TEST_IGNORES) desktop/collab/push_open.test.ts tools/remote-pwa/sw.test.ts desktop/phone_push.test.ts desktop/web_push.test.ts desktop/collab/push_frames.test.ts desktop/collab/pwa_view.test.ts harness/adr_numbering.test.ts
+	$(BUN) run desktop/scripts/demo_p_pushopen_1.ts
+	$(BUN) run desktop/scripts/demo_p_pwapush_1.ts
+	$(BUN) run tools/remote-pwa/build.ts
+.PHONY: demo-P-PERSIST.1
+demo-P-PERSIST.1: ## P-PERSIST.1 (ADR-0796): what survives a restart. Unsent Review changes notes come back after the app restarts (a note whose lines are gone is removed and the dialog says so); the Needs you inbox and each agent's worktree setup (summary and hold; a setup that was running comes back "interrupted" with Retry) are saved under the engine data root. Real-UI proof (boots its own isolated QA engine on 7853, restarts it over the same folder with start_qa_fleet --keep, and a fresh browser on CDP 9363; needs `cd desktop && bun run build-holder`): LUCID_DEMO_UI=1
+	$(BUN) test $(TEST_IGNORES) desktop/attention_center.test.ts desktop/worktree_setup.test.ts desktop/worktree_routes.test.ts desktop/renderer/review_notes_store.test.ts desktop/renderer/ui_prefs_store.test.ts harness/adr_numbering.test.ts
+	node --check desktop/scripts/demo_p_persist_1.mjs
+	@if [ "$$LUCID_DEMO_UI" = "1" ]; then $(BUN) desktop/scripts/demo_p_persist_1.mjs; else echo "demo-P-PERSIST.1: set LUCID_DEMO_UI=1 to boot the isolated QA engine (7853) and browser (9363) and run the real-UI proof"; fi
+.PHONY: demo-P-REMOTECHG.1
+demo-P-REMOTECHG.1: ## P-REMOTECHG.1 (ADR-0799): Review changes, commit help and worktree setup for a remote agent, computed by the spoke's own engine (controller routes review, commit-status, commit-draft, commit, commit-fix) and shown on the remote card's Changes button; a hooked commit and an unapproved worktree setup list park for a verified decision. The add-on half is docs/addon-patches/p-remotechg-1.patch. Hub and spoke on one machine, then the real-UI proof when LUCID_DEMO_BROWSER_URL and LUCID_DEMO_URL are set (QA engine: bun desktop/scripts/fleet_demo/start_qa_fleet.mjs 7856, browser on CDP 9366)
+	$(BUN) test $(TEST_IGNORES) desktop/controller/changes.test.ts desktop/remote_changes.test.ts desktop/controller/openapi.test.ts desktop/controller/controller.test.ts desktop/controller/lane_lifecycle.test.ts tools/ux_pr_gate.test.ts harness/adr_numbering.test.ts
+	$(BUN) run desktop/scripts/demo_p_remotechg_1.ts
+.PHONY: demo-P-TERM.1
+demo-P-TERM.1: ## P-TERM.1 (ADR-0800): the built-in Terminal panel. native/lucid-pty (Rust, portable-pty: ConPTY on Windows, openpty elsewhere) runs the user's shell in the workspace or an agent's folder; the engine owns the policy (allowed folders, LUCID tokens and provider keys scrubbed from the environment, managed `terminal.allow: false`, UI-token-only routes, no agent route) and streams output to an xterm.js panel on the Side panel tier with tabs, theme colors, copy and paste, Esc to the program and Ctrl+` to hide. Needs `bun run build-pty` (Rust). Real-UI proof (boots its own isolated QA engine on 7857 and a fresh browser on CDP 9367): LUCID_DEMO_UI=1
+	cd desktop && $(BUN) run build-pty
+	cd native/lucid-pty && cargo test --release --locked
+	$(BUN) test $(TEST_IGNORES) desktop/terminal_policy.test.ts desktop/terminal_host.test.ts desktop/terminal_routes.test.ts tools/ux_pr_gate.test.ts harness/adr_numbering.test.ts
+	node --check desktop/scripts/demo_p_term_1.mjs
+	@if [ "$$LUCID_DEMO_UI" = "1" ]; then $(BUN) desktop/scripts/demo_p_term_1.mjs; else echo "demo-P-TERM.1: set LUCID_DEMO_UI=1 to boot the isolated QA engine (7857) and browser (9367) and run the real-UI proof"; fi
+
+.PHONY: demo-P-TERM.2
+demo-P-TERM.2: ## P-TERM.2 (ADR-0801): outside agents in the built-in terminal. A CLI without its ACP adapter gets Start in terminal (its own worktree, the outside-agent policy and env allowlist, absolute-path launch, a tab labeled "Outside the Lucid gate"); an ACP agent's card gets Continue in terminal (the chat stops and `claude --resume <id>`, `gemini --resume <id>` or `codex resume <id>` opens in the same worktree) or Open in terminal; Fleet > More > New terminal opens the user's own shell; all refused with the reason when managed policy turns the terminal off or outside agents are off; the panel docks above the composer. Real-UI proof (isolated QA engine 7858, browser CDP 9368, fakes on PATH): LUCID_DEMO_UI=1
+	cd desktop && $(BUN) run build-pty
+	cd native/lucid-pty && cargo test --release --locked
+	$(BUN) test $(TEST_IGNORES) desktop/external_agents.test.ts desktop/external_lanes.test.ts desktop/external_lane_routes.test.ts desktop/terminal_routes.test.ts desktop/terminal_policy.test.ts desktop/terminal_host.test.ts tools/ux_pr_gate.test.ts harness/adr_numbering.test.ts
+	node --check desktop/scripts/demo_p_term_2.mjs
+	@if [ "$$LUCID_DEMO_UI" = "1" ]; then $(BUN) desktop/scripts/demo_p_term_2.mjs; else echo "demo-P-TERM.2: set LUCID_DEMO_UI=1 to boot the isolated QA engine (7858) and browser (9368) and run the real-UI proof"; fi
 .PHONY: demo-P-REGULATED.1
 demo-P-REGULATED.1: ## ADR-0804: one gate for the Orca-parity features that reach third-party services or act on their own (GitHub via gh, Linear, phone push, coordinator agents, agent names in notifications): managed switches, off by default under a regulated posture, off under CUI lockdown (Push only to local, enclave or org-allowed hosts), phone push off under FIPS, egress host lists applied, every refusal audited; hooks, setup commands and prechecks run without provider keys. Real-UI proof (QA engine under a regulated policy: QA_MANAGED_CONFIG=<file> bun desktop/scripts/fleet_demo/start_qa_fleet.mjs 7847): LUCID_DEMO_BROWSER_URL=http://127.0.0.1:9357 LUCID_DEMO_URL=http://127.0.0.1:7847/ node desktop/scripts/demo_p_regulated_1.mjs
 	$(BUN) test $(TEST_IGNORES) desktop/regulated_policy.test.ts desktop/git_ai.test.ts desktop/issue_routes.test.ts desktop/issue_tracker.test.ts desktop/phone_push.test.ts desktop/web_push.test.ts desktop/attention_center.test.ts desktop/collab/push_frames.test.ts desktop/coord.test.ts desktop/renderer/coord_cards.test.ts desktop/external_lanes.test.ts desktop/host_git.test.ts desktop/worktree_setup.test.ts desktop/job_precheck.test.ts harness/adr_numbering.test.ts

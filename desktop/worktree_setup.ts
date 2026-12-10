@@ -33,12 +33,21 @@
 // BOUNDS. Each command has the repository's timeout (default 10 minutes); a command that outlives it has its whole
 // process tree killed and the run fails with that reason. Commands run one after another; the first failure stops
 // the run. The log keeps the last LOG_LINES lines, each clamped to LINE_CHARS.
+//
+// ACROSS RESTARTS (P-PERSIST.1, ADR-0796). With a `file` (dev.ts: SETUP_RUNS_FILE under the data root) each run's
+// summary and whether it still holds the lane's prompts are saved on every change, atomically: the lane, its
+// worktree, the state, the counts, a failure's index, exit code and reason, the block's reason, the times and
+// `released`. Never a command's text and never its output (the log stays in memory). On start a run that was
+// running is marked "interrupted" (no process survived the engine), which holds the prompts like a failure and
+// offers Retry; once the fleet is back (fleetLoaded) each lane that came back gets its hold again and the runs of
+// lanes that did not are dropped. A missing, unreadable or malformed file starts with no runs.
 
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { buildRedactor, type VaultSecret } from "../harness/omp/vault_redact_extension.ts";
+import { writeAtomic } from "./atomic_file.ts";
 import { liveProviderNames, scrubChildEnv } from "./child_env.ts";
 import { mayHoldWorkspaceEnv } from "./env_name_policy.ts";
 
@@ -54,6 +63,12 @@ export const LOG_LINES = 400;
 const LINE_CHARS = 2000;
 /** Settled runs kept in memory beyond the live ones (oldest dropped first). */
 const MAX_RUNS = 200;
+/** The saved runs' name under the engine data root (P-PERSIST.1). */
+export const SETUP_RUNS_FILE = "worktree-setup-runs.json";
+const RUNS_FILE_VERSION = 1;
+const MAX_RUNS_FILE_BYTES = 1024 * 1024;
+/** A saved reason (a failure's, a block's) is clipped to this. */
+const SAVED_REASON_CHARS = 600;
 
 // ------------------------------------------------------------------------------------------- command lists
 
@@ -376,6 +391,10 @@ export async function runSetupCommands(o: RunCommandsOpts): Promise<RunOutcome> 
     let verdict: { block: boolean; reason: string };
     try { verdict = await o.scan(command); } catch { verdict = { block: true, reason: "fail-closed: the scan could not run" }; }
     if (verdict.block) return fail(`the security gate blocked it: ${verdict.reason}`, { gated: true });
+    // A cancel that landed while the scan was pending fired its abort before runOne listens for it (an AbortSignal
+    // does not replay "abort"), so the command would have run to its own end. From here to runOne's listener nothing
+    // awaits.
+    if (o.signal?.aborted) return fail("the setup was canceled");
     const started = now();
     o.onStep?.({ index, command, status: "open" });
     const r = await runOne(command, o, env);
@@ -395,7 +414,9 @@ export async function runSetupCommands(o: RunCommandsOpts): Promise<RunOutcome> 
 
 // ------------------------------------------------------------------------------------------- per-lane runs
 
-export type SetupState = "running" | "ok" | "failed" | "blocked";
+/** `interrupted` (P-PERSIST.1): the run was going when the engine stopped; it holds like a failure and offers Retry. */
+export type SetupState = "running" | "ok" | "failed" | "blocked" | "interrupted";
+const SETUP_STATES: Readonly<Record<SetupState, true>> = { running: true, ok: true, failed: true, blocked: true, interrupted: true };
 
 export interface SetupLogLine { at: number; stream: "out" | "err" | "info"; text: string }
 
@@ -406,7 +427,10 @@ export interface SetupRun {
   branch: string;
   state: SetupState;
   attempt: number;
+  /** What runs, in order. Empty for a run read back after a restart (command text is never saved). */
   commands: { command: string; source: "settings" | "repo" }[];
+  /** How many commands the run has (kept across a restart, unlike `commands`). */
+  total: number;
   /** Commands finished so far. */
   done: number;
   /** The command running now, or null. */
@@ -437,7 +461,57 @@ export interface LaneSetupSummary {
  *  released, never again. */
 export function setupHold(run: Pick<SetupRun, "state" | "released">): string | null {
   if (run.released || run.state === "ok") return null;
-  return run.state === "running" ? "the worktree setup is running" : run.state === "failed" ? "the worktree setup failed" : "the worktree setup needs approval";
+  return run.state === "running" ? "the worktree setup is running" : run.state === "failed" ? "the worktree setup failed"
+    : run.state === "interrupted" ? "the worktree setup was interrupted when LUCID restarted" : "the worktree setup needs approval";
+}
+
+/** PURE (P-PERSIST.1): saved runs' JSON text, read leniently. Any file that is not a version-1 list reads as no runs; a
+ *  malformed run alone is skipped. A run that was running comes back `interrupted` at `now` (no process outlives the
+ *  engine). Never throws. */
+export function parseSetupRuns(text: string, now: number): SetupRun[] {
+  let raw: unknown;
+  try { raw = JSON.parse(text); } catch { return []; }
+  if (!raw || typeof raw !== "object" || !("v" in raw) || raw.v !== RUNS_FILE_VERSION || !("runs" in raw)) return [];
+  const list = raw.runs;
+  if (!Array.isArray(list)) return [];
+  const str = (v: unknown, max = 4096): v is string => typeof v === "string" && v.length > 0 && v.length <= max;
+  const count = (v: unknown): v is number => typeof v === "number" && Number.isSafeInteger(v) && v >= 0 && v <= 10_000;
+  const time = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v) && v >= 0;
+  const out: SetupRun[] = [];
+  const seen = new Set<string>();
+  for (const x of list.slice(-MAX_RUNS)) {
+    if (!x || typeof x !== "object") continue;
+    const r = x as Record<string, unknown>;
+    if (!str(r.laneId, 200) || seen.has(r.laneId) || !str(r.root) || !str(r.path) || !str(r.branch, 400)) continue;
+    if (typeof r.state !== "string" || !Object.hasOwn(SETUP_STATES, r.state)) continue;
+    if (!count(r.attempt) || r.attempt < 1 || !count(r.total) || !count(r.done) || r.done > r.total || !time(r.startedAt)) continue;
+    if (typeof r.released !== "boolean" || (r.endedAt !== null && !time(r.endedAt))) continue;
+    const f = r.failure as Record<string, unknown> | null | undefined;
+    const failure: CommandFailure | null = f && typeof f === "object" && count(f.index) && typeof f.reason === "string"
+      ? { index: f.index, command: "", reason: f.reason.slice(0, SAVED_REASON_CHARS), exitCode: typeof f.exitCode === "number" && Number.isSafeInteger(f.exitCode) ? f.exitCode : null, timedOut: f.timedOut === true, gated: f.gated === true }
+      : null;
+    const wasRunning = r.state === "running";
+    seen.add(r.laneId);
+    out.push({
+      laneId: r.laneId, root: r.root, path: r.path, branch: r.branch,
+      state: wasRunning ? "interrupted" : r.state as SetupState, attempt: r.attempt, commands: [], total: r.total, done: r.done, current: null,
+      failure, blocked: typeof r.blocked === "string" ? r.blocked.slice(0, SAVED_REASON_CHARS) : null,
+      startedAt: r.startedAt, endedAt: wasRunning ? now : time(r.endedAt) ? r.endedAt : null, released: r.released,
+      log: [{ at: now, stream: "info", text: wasRunning
+        ? "LUCID restarted while this setup was running, so it stopped. Retry runs it again."
+        : "LUCID restarted; this run's output was not kept." }],
+    });
+  }
+  return out;
+}
+
+/** The saved form of a run: its summary and hold, never a command's text or its output. */
+function savedRun(r: SetupRun): Record<string, unknown> {
+  return {
+    laneId: r.laneId, root: r.root, path: r.path, branch: r.branch, state: r.state, attempt: r.attempt, total: r.total, done: r.done,
+    failure: r.failure ? { index: r.failure.index, reason: r.failure.reason.slice(0, SAVED_REASON_CHARS), exitCode: r.failure.exitCode, timedOut: r.failure.timedOut, gated: r.failure.gated } : null,
+    blocked: r.blocked === null ? null : r.blocked.slice(0, SAVED_REASON_CHARS), startedAt: r.startedAt, endedAt: r.endedAt, released: r.released,
+  };
 }
 
 /** The lane's tool-step shape the setup reports into (fleet_lanes LaneEvent "tool"). */
@@ -461,6 +535,9 @@ export interface WorktreeSetupDeps {
   /** Record each command as it starts (dev.ts: an exec_decision allow event, metadata only: setupAuditReason). */
   audit?: (e: SetupAudit) => void;
   now?: () => number;
+  /** P-PERSIST.1 (ADR-0796): where the runs' summaries are saved (dev.ts: SETUP_RUNS_FILE under the data root).
+   *  Absent: memory only. */
+  file?: string;
 }
 
 /** One setup command about to run, for the audit trail. */
@@ -481,9 +558,43 @@ export class WorktreeSetupRuns {
   #abort = new Map<string, AbortController>();
   readonly #deps: WorktreeSetupDeps;
 
-  constructor(deps: WorktreeSetupDeps) { this.#deps = deps; }
+  constructor(deps: WorktreeSetupDeps) {
+    this.#deps = deps;
+    if (!deps.file) return;
+    let text = "";
+    try {
+      const buf = readFileSync(deps.file);
+      if (buf.length <= MAX_RUNS_FILE_BYTES) text = buf.toString("utf8");
+    } catch { /* no saved runs */ }
+    for (const run of parseSetupRuns(text, this.#now())) this.#runs.set(run.laneId, run);
+    if (this.#runs.size) this.#save(); // a run read back as interrupted is saved that way
+  }
 
   #now(): number { return (this.#deps.now ?? Date.now)(); }
+
+  /** P-PERSIST.1: write every run's summary (never a command's text or output). A failed write keeps the runs in memory;
+   *  the next change writes again. */
+  #save(): void {
+    const file = this.#deps.file;
+    if (!file) return;
+    try {
+      mkdirSync(dirname(file), { recursive: true });
+      writeAtomic(file, `${JSON.stringify({ v: RUNS_FILE_VERSION, runs: [...this.#runs.values()].map(savedRun) })}\n`);
+    } catch { /* memory still holds them */ }
+  }
+
+  /** P-PERSIST.1: the engine finished bringing back the lanes of its previous run. Each lane that came back gets its
+   *  hold again (its prompts are staged until the setup succeeds or the user chooses Start anyway); the runs of lanes
+   *  that did not come back are dropped. */
+  fleetLoaded(laneIds: Iterable<string>): void {
+    const present = new Set(laneIds);
+    let dropped = false;
+    for (const [id, run] of this.#runs) {
+      if (present.has(id)) this.#syncHold(run);
+      else if (run.state !== "running") { this.#runs.delete(id); this.#settled.delete(id); dropped = true; }
+    }
+    if (dropped) this.#save();
+  }
 
   /** Plan and start the setup of a lane's new worktree. Null when the repository has nothing to run and nothing
    *  blocked (no run is recorded, the card shows nothing). */
@@ -507,6 +618,7 @@ export class WorktreeSetupRuns {
     if (!run) return { ok: false, reason: "this agent has no worktree setup" };
     run.released = true;
     this.#syncHold(run);
+    this.#save();
     return { ok: true };
   }
 
@@ -521,6 +633,7 @@ export class WorktreeSetupRuns {
     this.#runs.delete(laneId);
     this.#settled.delete(laneId);
     this.#deps.hold?.(laneId, null);
+    this.#save();
   }
 
   /** Tell the lane whether its prompts wait, from the run's state. */
@@ -539,8 +652,9 @@ export class WorktreeSetupRuns {
   summary(laneId: string): LaneSetupSummary | undefined {
     const r = this.#runs.get(laneId);
     if (!r) return undefined;
-    const total = r.commands.length;
+    const total = r.total;
     const reason = r.state === "blocked" ? "needs approval or a fix in Settings, Workspace, Agent worktrees"
+      : r.state === "interrupted" ? "interrupted when LUCID restarted"
       : r.state === "failed" && r.failure ? `command ${r.failure.index + 1} of ${total} failed${r.failure.timedOut ? " (timed out)" : r.failure.gated ? " (blocked by the security gate)" : r.failure.exitCode !== null ? ` (exit code ${r.failure.exitCode})` : ""}`
       : undefined;
     return { state: r.state, done: r.done, total, ...(reason ? { reason } : {}), holding: setupHold(r) !== null };
@@ -562,7 +676,7 @@ export class WorktreeSetupRuns {
   #begin(wt: LaneWorktreeRef, attempt: number, released = false): SetupRun | null {
     let plan = setupPlan(this.#deps.store.get(wt.root), (this.#deps.readRepo ?? readRepoSetup)(wt.root));
     if (!plan.blocked && plan.commands.length === 0) {
-      if (attempt > 1) { this.#runs.delete(wt.laneId); this.#deps.hold?.(wt.laneId, null); } // nothing configured any more: the old failure is moot
+      if (attempt > 1) { this.#runs.delete(wt.laneId); this.#deps.hold?.(wt.laneId, null); this.#save(); } // nothing configured any more: the old failure is moot
       return null;
     }
     // ADR-0804: an admin may turn setup commands off (FeatureWorktreeSetup); a regulated posture does by default.
@@ -577,12 +691,13 @@ export class WorktreeSetupRuns {
     const at = this.#now();
     const run: SetupRun = {
       laneId: wt.laneId, root: wt.root, path: wt.path, branch: wt.branch,
-      state: plan.blocked ? "blocked" : "running", attempt, commands: plan.commands, done: 0, current: null,
+      state: plan.blocked ? "blocked" : "running", attempt, commands: plan.commands, total: plan.commands.length, done: 0, current: null,
       failure: null, blocked: plan.blocked, startedAt: at, endedAt: plan.blocked ? at : null, log: [], released,
     };
     this.#runs.set(wt.laneId, run);
     this.#trim();
     this.#syncHold(run);
+    this.#save();
     if (plan.blocked) {
       this.#log(run, "info", `Setup did not run: ${plan.blocked}`);
       this.#deps.note?.(wt.laneId, { id: `wtsetup-${attempt}-blocked`, name: "worktree setup", detail: policyOff ? "turned off by your organization's policy (Start anyway lets the agent work without it)" : "needs approval or a fix in Settings, Workspace, Agent worktrees", status: "failed" });
@@ -625,7 +740,7 @@ export class WorktreeSetupRuns {
           this.#log(run, "info", `$ ${s.command}`);
           this.#deps.audit?.({ laneId: run.laneId, root: run.root, index: s.index, total: n, command: s.command, source: run.commands[s.index]?.source ?? "settings" });
         }
-        else { run.current = null; if (s.status === "done") run.done = s.index + 1; }
+        else { run.current = null; if (s.status === "done") { run.done = s.index + 1; this.#save(); } }
         this.#deps.note?.(run.laneId, { id: `wtsetup-${run.attempt}-${s.index}`, name: "worktree setup", detail: s.command, status: s.status, ...(s.elapsedMs !== undefined ? { elapsedMs: s.elapsedMs } : {}) });
       },
     });
@@ -641,11 +756,13 @@ export class WorktreeSetupRuns {
       run.released = true;
       this.#log(run, "info", "Setup finished.");
       this.#syncHold(run);
+      this.#save();
       return;
     }
     run.state = "failed";
     run.failure = outcome.failure;
     this.#log(run, "info", `Setup stopped at command ${outcome.failure.index + 1}: ${outcome.failure.reason}. The agent keeps running; its prompts wait until Retry succeeds or you choose Start anyway.`);
     this.#syncHold(run);
+    this.#save();
   }
 }

@@ -16,16 +16,22 @@
 //                the dialog (focus back on the button that opened it).
 //
 // A selection never leaves its hunk and never covers more than NOTE_MAX_ROWS rows (lane_review_model.selectInHunk).
-// Notes are kept per lane while the app runs, so closing the dialog loses nothing; Reload re-finds each note's rows
-// (findRows) and a note whose lines changed since keeps the quote the user saw. Every diff text goes in through esc().
+// Notes are kept per lane, so closing the dialog loses nothing; Reload re-finds each note's rows (findRows) and a note
+// whose lines changed since keeps the quote the user saw. Every diff text goes in through esc().
+// P-PERSIST.1 (ADR-0796): every change is saved in the renderer preference store (review_notes_store.ts), so the notes
+// come back after the app restarts. A note read back that way must still match the diff when the dialog first loads
+// it, or it is removed and the dialog says how many were. Sent notes are removed, and so are the notes of a lane the
+// fleet no longer has (pruneLaneReviewNotes, from the Fleet poll once the engine brought its lanes back).
 
-import type { LucidBridge } from "./bridge.ts";
+import { authHeaders, type LucidBridge } from "./bridge.ts";
 import { esc } from "./format.ts";
 import { gitAiPanelOpen, openGitAiPanel } from "./git_ai_panel.ts";
 import { icon } from "./icons.ts";
 import { newStageId } from "./queue_model.ts";
 import { showToast } from "./ui.ts";
-import { findRows, noteLocation, rangeLabel, selectInHunk, type LaneReviewView, type ReviewFile, type ReviewRow } from "../lane_review_model.ts";
+import { uiPrefs } from "./ui_prefs.ts";
+import { keepLiveLanes, parseReviewNotes, rematchNotes, REVIEW_NOTES_KEY, serializeReviewNotes, type HeldNote, type NoteAnchor } from "./review_notes_store.ts";
+import { findRows, noteLocation, rangeLabel, selectInHunk, type LaneReviewResult, type LaneReviewView, type ReviewFile, type ReviewRow } from "../lane_review_model.ts";
 
 export interface LaneReviewDeps {
   bridge: Pick<LucidBridge, "fleetReview" | "fleetReviewSend">;
@@ -33,17 +39,63 @@ export interface LaneReviewDeps {
   revealLane(laneId: string): void;
 }
 
-type Anchor = { file: number; hunk: number; from: number; to: number };
-interface DraftNote { id: string; path: string; rows: ReviewRow[]; text: string; at: Anchor | null }
+type Anchor = NoteAnchor;
+interface DraftNote extends HeldNote { id: string }
 interface Selection extends Anchor { anchor: number }
 
-/** Each lane's unsent notes, kept while the app runs (closing the dialog loses none). */
+/** Each lane's unsent notes (closing the dialog loses none), least recently changed lane first. */
 const notesByLane = new Map<string, DraftNote[]>();
 let noteSeq = 0;
+/** This window changed the notes: what the engine's copy says when it answers no longer replaces them. */
+let notesTouched = false;
+
+/** P-PERSIST.1: read the saved notes back. Each comes back unanchored and `restored` until a diff matches it. */
+function hydrateNotes(): void {
+  notesByLane.clear();
+  for (const [lane, list] of parseReviewNotes(uiPrefs.getItem(REVIEW_NOTES_KEY))) {
+    notesByLane.set(lane, list.map((n) => ({ ...n, id: `n${++noteSeq}`, at: null, restored: true })));
+  }
+}
+
+/** P-PERSIST.1: save every lane's notes (the lane `laneId` just changed moves to the newest place). */
+function saveNotes(laneId?: string): void {
+  notesTouched = true;
+  if (laneId !== undefined) {
+    const list = notesByLane.get(laneId);
+    notesByLane.delete(laneId);
+    if (list?.length) notesByLane.set(laneId, list);
+  }
+  const text = serializeReviewNotes(notesByLane);
+  if (text === null) uiPrefs.removeItem(REVIEW_NOTES_KEY); else uiPrefs.setItem(REVIEW_NOTES_KEY, text);
+}
+
+/** P-PERSIST.1: the Fleet poll's lane ids once the engine brought its lanes back: notes of every other lane go. */
+export function pruneLaneReviewNotes(liveLaneIds: readonly string[]): void {
+  const live = cur ? [...liveLaneIds, cur.laneId] : liveLaneIds; // never under the open dialog
+  if (keepLiveLanes(notesByLane, live)) saveNotes();
+}
+
+/** P-REMOTECHG.1 (ADR-0799): a remote agent (a spoke task) whose changes its own machine reads; the dialog asks the
+ *  engine's /api/remote-changes/* routes instead of the fleet's, and says where the agent runs. */
+export interface RemoteReviewTarget { node: string; task: string; spoke: string }
+
+/** The key a remote agent's dialog and notes go under (never a local lane id). */
+export const remoteReviewKey = (node: string, task: string): string => `remote:${node}:${task}`;
+
+/** POST /api/remote-changes/<action> for a remote agent: `{ ok, data }` or `{ ok: false, error }`, never a throw. */
+export async function remoteCall<T>(action: string, t: RemoteReviewTarget, body: Record<string, unknown>): Promise<{ ok: true; data: T } | { ok: false; error: string }> {
+  try {
+    const res = await fetch(`/api/remote-changes/${action}`, { method: "POST", headers: authHeaders({ "content-type": "application/json" }), body: JSON.stringify({ node: t.node, task: t.task, ...body }) });
+    const j = await res.json() as { ok?: unknown; data?: unknown; error?: unknown } | null;
+    if (j?.ok === true && j.data != null) return { ok: true, data: j.data as T };
+    return { ok: false, error: typeof j?.error === "string" && j.error ? j.error : `${t.spoke} did not answer. Try again in a moment.` };
+  } catch { return { ok: false, error: "The engine did not answer. Try again in a moment." }; }
+}
 
 interface Open {
   laneId: string;
   name: string;
+  remote: RemoteReviewTarget | null;
   ov: HTMLElement;
   review: LaneReviewView | null;
   sel: Selection | null;
@@ -62,7 +114,12 @@ interface Open {
 let deps: LaneReviewDeps | null = null;
 let cur: Open | null = null;
 
-export function initLaneReview(d: LaneReviewDeps): void { deps = d; }
+export function initLaneReview(d: LaneReviewDeps): void {
+  deps = d;
+  hydrateNotes(); // the local mirror, at once
+  // The engine's copy wins (a launch on a new port has an empty mirror) unless this window changed the notes since.
+  void uiPrefs.ready.then((changed) => { if (changed && !notesTouched && !cur) hydrateNotes(); });
+}
 
 const notesOf = (laneId: string): DraftNote[] => {
   let list = notesByLane.get(laneId);
@@ -72,8 +129,9 @@ const notesOf = (laneId: string): DraftNote[] => {
 
 const plural = (n: number, one: string): string => `${n} ${one}${n === 1 ? "" : "s"}`;
 
-/** Open the review of lane `laneId` (named `name` in the dialog). A second open of the same lane focuses it. */
-export function openLaneReview(laneId: string, name: string): void {
+/** Open the review of lane `laneId` (named `name` in the dialog). A second open of the same lane focuses it. A
+ *  remote agent passes `remote` and a `laneId` of its own (remoteReviewKey), so its notes are kept apart. */
+export function openLaneReview(laneId: string, name: string, remote: RemoteReviewTarget | null = null): void {
   if (!deps) return;
   if (cur?.laneId === laneId) { focusPanel(); return; }
   const opener = document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : null;
@@ -85,6 +143,7 @@ export function openLaneReview(laneId: string, name: string): void {
     <div class="dnr-head">
       <span class="dnr-title">Review changes</span>
       <span class="dnr-lane" title="${esc(name)}">${esc(name)}</span>
+      ${remote ? `<span class="dnr-where" data-dnr-where title="${esc(`This agent works in its own git worktree (a separate copy of the repository) on ${remote.spoke}. Its changes are read and committed there.`)}">runs on ${esc(remote.spoke)}</span>` : ""}
       <button class="dnr-icon-btn" type="button" data-dnr-reload aria-label="Reload the changes" data-tip="Reload|Read the agent's changes again. Your notes stay.">${icon("refresh", 13)}</button>
       <button class="dnr-icon-btn" type="button" data-dnr-close aria-label="Close the review" data-tip="Close|Your notes stay until you send them.">${icon("close", 13)}</button>
     </div>
@@ -99,11 +158,11 @@ export function openLaneReview(laneId: string, name: string): void {
     </div>
     <div class="dnr-foot">
       <span class="dnr-msg" data-dnr-msg></span>
-      <button class="btn-mini dnr-commit" type="button" data-dnr-commit aria-haspopup="dialog" aria-expanded="false" data-tip="Commit|Opens the commit panel: commit this agent's staged files, draft the message with AI, or send it failing checks and review comments">${icon("git", 11)} Commit</button>
+      <button class="btn-mini dnr-commit" type="button" data-dnr-commit aria-haspopup="dialog" aria-expanded="false" data-tip="${remote ? `Commit|Opens the commit panel: commit everything this agent changed onto its review branch on ${esc(remote.spoke)}, or draft the message with AI` : "Commit|Opens the commit panel: commit this agent's staged files, draft the message with AI, push the branch and open a pull request, or send it failing checks and review comments"}">${icon("git", 11)} Commit</button>
       <button class="btn-mini ok dnr-send" type="button" data-dnr-send disabled>Send 0 notes to agent</button>
     </div>
   </div>`;
-  cur = { laneId, name, ov, review: null, sel: null, drag: null, box: null, sending: false, stage: null, downBackdrop: false, opener };
+  cur = { laneId, name, remote, ov, review: null, sel: null, drag: null, box: null, sending: false, stage: null, downBackdrop: false, opener };
   ov.addEventListener("click", onClick);
   ov.addEventListener("pointerdown", onPointerDown);
   // A note drag (begun on pointerdown, which fires first) must not also drag out a text selection.
@@ -146,8 +205,8 @@ async function load(): Promise<void> {
   const me = cur;
   const diff = q("[data-dnr-diff]");
   const base = q("[data-dnr-base]");
-  if (base) base.textContent = "Reading the agent's changes...";
-  const r = await deps.bridge.fleetReview(me.laneId).catch(() => null);
+  if (base) base.textContent = me.remote ? `Reading the agent's changes on ${me.remote.spoke}...` : "Reading the agent's changes...";
+  const r = me.remote ? await remoteCall<LaneReviewResult>("review", me.remote, {}).then((x) => (x.ok ? x.data : { ok: false as const, reason: x.error })) : await deps.bridge.fleetReview(me.laneId).catch(() => null);
   if (cur !== me || !diff || !base) return;
   me.sel = null;
   me.box = me.box?.kind === "edit" ? me.box : null;
@@ -158,7 +217,14 @@ async function load(): Promise<void> {
   const line = `${plural(changed, "file")}: ${r.review.baseLabel}${r.review.truncated ? ". The diff is long; only its first part is shown." : "."}`;
   base.textContent = line;
   base.title = line;
-  for (const n of notesOf(me.laneId)) n.at = findRows(r.review.files, n.path, n.rows);
+  // P-PERSIST.1: a note read back after a restart whose lines are gone is removed, and the dialog says so.
+  const removed = rematchNotes(r.review.files, notesOf(me.laneId), r.review.truncated);
+  if (removed) {
+    const box = me.box;
+    if (box?.kind === "edit" && !notesOf(me.laneId).some((n) => n.id === box.id)) me.box = null;
+    saveNotes(me.laneId);
+    setMsg(removed === 1 ? "1 note no longer matches the changes and was removed." : `${removed} notes no longer match the changes and were removed.`, "warn");
+  }
   diff.innerHTML = changed ? r.review.files.map(fileHtml).join("") : `<p class="dnr-empty">This agent has not changed anything yet.</p>`;
   paintMarks();
   paintNotes();
@@ -278,7 +344,8 @@ function saveBox(): void {
   if (!text) { setMsg("Write the note first, or press Esc to cancel.", "warn"); return; }
   const at = cur.box.at;
   const path = cur.review?.files[at.file]?.path ?? "";
-  notesOf(cur.laneId).push({ id: `n${++noteSeq}`, path, rows: rowsAt(at), text, at });
+  notesOf(cur.laneId).push({ id: `n${++noteSeq}`, path, rows: rowsAt(at), text, at, restored: false });
+  saveNotes(cur.laneId);
   cur.sel = null;
   setMsg("");
   closeBox();
@@ -292,7 +359,7 @@ function saveEdit(): void {
   const text = ta?.value.trim() ?? "";
   if (!text) { setMsg("A note cannot be empty. Delete it instead.", "warn"); return; }
   const n = notesOf(cur.laneId).find((x) => x.id === id);
-  if (n) n.text = text;
+  if (n) { n.text = text; saveNotes(cur.laneId); }
   cur.box = null;
   setMsg("");
   paintNotes();
@@ -404,7 +471,7 @@ function onClick(e: MouseEvent): void {
   if (t.closest("[data-dnr-cancel]")) { closeBox(); return; }
   if (t.closest("[data-dnr-send]")) { void send(); return; }
   const commit = t.closest("[data-dnr-commit]") as HTMLElement | null;
-  if (commit) { openGitAiPanel(commit, { id: cur.laneId, name: cur.name }); return; }
+  if (commit) { openGitAiPanel(commit, { id: cur.laneId, name: cur.name }, cur.remote); return; }
   const item = t.closest(".dnr-note") as HTMLElement | null;
   const id = item?.dataset.note;
   if (!id) return;
@@ -413,6 +480,7 @@ function onClick(e: MouseEvent): void {
   if (!n) return;
   if (t.closest("[data-dnr-del]")) {
     notes.splice(notes.indexOf(n), 1);
+    saveNotes(cur.laneId);
     if (cur.box?.kind === "edit" && cur.box.id === id) cur.box = null;
     paintNotes(); paintMarks();
     return;
@@ -446,7 +514,10 @@ async function send(): Promise<void> {
   me.sending = true;
   setMsg("");
   paintNotes();
-  const r = await deps.bridge.fleetReviewSend(me.laneId, payload, stage.id).catch(() => null);
+  // A remote agent's notes go as its task's follow-up (the hub composes and scans them; the spoke scans again).
+  const r = me.remote
+    ? await remoteCall<{ notes: number }>("notes", me.remote, { notes: payload }).then((x) => (x.ok ? { ok: true, reason: undefined } : { ok: false, reason: x.error }))
+    : await deps.bridge.fleetReviewSend(me.laneId, payload, stage.id).catch(() => null);
   me.sending = false;
   if (!r?.ok) {
     if (cur === me) {
@@ -460,14 +531,14 @@ async function send(): Promise<void> {
   // The lane took the prompt: only now do the notes go.
   const list = notesOf(me.laneId);
   for (const n of notes) { const i = list.indexOf(n); if (i >= 0) list.splice(i, 1); }
-  if (!list.length) notesByLane.delete(me.laneId);
+  saveNotes(me.laneId); // an emptied lane leaves the store
   me.stage = null;
   if (cur === me) closeLaneReview();
   showToast({
     tone: "ok",
     title: `Sent ${plural(notes.length, "note")} to ${me.name}`,
-    desc: "They went as one prompt on the agent's queue and run when it is free.",
+    desc: me.remote ? `They went as one follow-up to the agent on ${me.remote.spoke}.` : "They went as one prompt on the agent's queue and run when it is free.",
     timeout: 6000,
   });
-  deps.revealLane(me.laneId);
+  if (!me.remote) deps.revealLane(me.laneId);
 }

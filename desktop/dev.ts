@@ -158,7 +158,7 @@ import { isRiskGatedLogin, loginUrlPattern, loginWarningFor, providerAuth, resol
 import { parseJudgmentReport } from "../harness/judgment/trace_schema.ts"; // P-JEV.2 (ADR-0377): the loopback boundary for judgment traces
 import { createLaneWorktree, removeLaneWorktree, worktreeDiffstat, worktreeHead } from "./lane_worktree.ts"; // P-FLEET.WT1: a lane in its own git worktree
 import { readLaneReview, sendReviewNotes } from "./lane_review.ts"; // P-DIFFNOTE.1 (ADR-0782): Review changes on a lane
-import { setupAuditReason, WorktreeSetupRuns, WorktreeSetupStore } from "./worktree_setup.ts"; // P-WTSETUP.1 (ADR-0787): setup commands in a lane's new worktree
+import { SETUP_RUNS_FILE, setupAuditReason, WorktreeSetupRuns, WorktreeSetupStore } from "./worktree_setup.ts"; // P-WTSETUP.1 (ADR-0787): setup commands in a lane's new worktree; P-PERSIST.1 (ADR-0796) saves the runs
 import { featureAllowed } from "./regulated_policy.ts"; // ADR-0804: the admin switch for worktree setup commands
 import { handleWorktreeRoutes } from "./worktree_routes.ts"; // P-WTSETUP.1 (ADR-0787): /api/worktrees*, Settings > Repository
 import { COORD_ROUTE, Coordination, coordinatorOffReason, fleetGoalEdge, fleetLaneEdges, handleCoordCall } from "./coord.ts"; // P-COORD.1 (ADR-0785): coordinator lanes
@@ -190,7 +190,8 @@ import { handleVaultBackupRoutes } from "./vault_backup_routes.ts"; // P-VAULT-U
 import { handleSessionTransferRoutes } from "./session_transfer_routes.ts"; // P-SESSXFER.1 (ADR-0682): /api/sessions/transfer|export|import
 import { handleMarketAuthRoutes } from "./market_auth_routes.ts"; // P-MARKET.AUTH2 (ADR-0684): /api/market/auth*, /api/market/receipts
 import { handleIssueRoutes } from "./issue_routes.ts"; // P-ISSUE.1 (ADR-0784): /api/issues*
-import { handleExternalLaneRoutes } from "./external_lane_routes.ts"; // P-XCLI.1 (ADR-0791): /api/xagents* (outside-agent lanes)
+import { handleTerminalRoutes } from "./terminal_routes.ts"; // P-TERM.1 (ADR-0800): the built-in Terminal panel, /api/terminal*
+import { externalLanes, handleExternalLaneRoutes } from "./external_lane_routes.ts"; // P-XCLI.1 (ADR-0791): /api/xagents* (outside-agent lanes)
 import { configureSecretRequestEndpoint, handleSecretRoutes, SECRET_AGENT_ROUTE } from "./secret_routes.ts"; // P-SECRET-INTAKE.1 (ADR-0476): /api/secret/*
 import { workspaceSecretEnv } from "./vault_env_import.ts"; // P-VAULT-ENV.1 (ADR-0477): a lane's workspace-scoped secrets
 import { upsertVaultDestination } from "./vault_destinations.ts"; // ADR-0476 x ADR-0478: a remembered secrets manager becomes a destination
@@ -209,7 +210,7 @@ import { ATTENTION_PREFS_KEY, parseAttentionPrefs } from "./attention.ts"; // P-
 import { PhonePush } from "./phone_push.ts"; // P-PWAPUSH.1 (ADR-0793): Web Push to paired phones
 import { handlePhonePushRoutes } from "./phone_push_routes.ts"; // P-PWAPUSH.1 (ADR-0793): /api/phone-push, /api/phone-push/revoke
 import { vaultDelete, vaultGet, vaultPut } from "./vault_store.ts"; // P-PWAPUSH.1: the VAPID key and the subscriptions
-import { AttentionCenter } from "./attention_center.ts"; // P-ATTN.1 (ADR-0781): the "Needs you" inbox
+import { ATTENTION_FILE, AttentionCenter } from "./attention_center.ts"; // P-ATTN.1 (ADR-0781): the "Needs you" inbox; P-PERSIST.1 (ADR-0796) saves it
 import { handleAttentionRoutes } from "./attention_routes.ts"; // P-ATTN.1 (ADR-0781): /api/attention, /api/attention/ack
 import { lastModel as lastChatModel, resultWindowSetting, setPerCallModelSetting, setResultWindowSetting } from "./settings_store.ts"; // P-CTX.2b (ADR-0579), P-MODEL.11 (ADR-0602)
 import { chatModelContextWindow, resolveResultWindow } from "./result_window.ts"; // P-CTX.2b (ADR-0579)
@@ -229,7 +230,8 @@ import { managedAttachmentPolicy } from "./managed_config.ts"; // P-ATTACH.1 (AD
 import { managedBrowserRelay } from "./managed_config.ts"; // the omp Chrome browser relay policy
 import { autoRegisterRelayHost, installRelayHost, lucidLauncherCommand, realRelayHostDeps, RelayInstallRefused, relayHostStatus, type RelayHostDeps } from "./browser_relay_host.ts"; // the omp 19 Chrome relay's per-user native-messaging host
 import { scanAndDecideLarge } from "../harness/security/large_scan.ts"; // P-ATTACH.1: a whole file's text, chunked
-import { GitAi, handleGitAiRoute, realGitAiIo } from "./git_ai.ts"; // P-GITAI.1 (ADR-0783): Draft with AI, Fix with AI, PR checks and reviews to an agent
+import { GitAi, handleGitAiRoute, realGitAiIo, type GitAiDeps } from "./git_ai.ts"; // P-GITAI.1 (ADR-0783): Draft with AI, Fix with AI, PR checks and reviews to an agent
+import { GitPush, handleGitPushRoute } from "./git_push.ts"; // P-GITPUSH.1 (ADR-0794): Push and Create PR for an agent's branch
 import { ARTIFACT_GONE_DOC, artifactFrameDoc, artifactFrameHeaders, gateVizArtifact, VizArtifactStore } from "./viz_artifact_gate.ts"; // P-WORLDS.BUILD1 (ADR-0653)
 import { IMAGE_EDIT_LIMITS, availableImageModels, editImage, saveEditedImage } from "./image_edit.ts"; // P-ASKLUCID.9 (ADR-0600)
 import { askLucidDataRoot, askLucidImagesDir, imageEgressVerdict, imageModelOptions, insideDir, saveAsSource, type SaveAsSource } from "./ask_lucid_images.ts"; // P-ASKLUCID.9
@@ -657,6 +659,8 @@ import { ControllerLaneStore } from "./controller/lane_store.ts"; // ADR-0501: c
 import { OFF_TASK_SYSTEM, offTaskPrompt, parseOffTask } from "./controller/remote_policy.ts"; // P-CTRL-REMOTE.1 (ADR-0531)
 import { PairingStore, type Pairing } from "./controller/store.ts"; // P-CTRL.2: the hashed pairing store
 import { handleRemoteSpokes, REMOTE_SPOKES_PLUGIN, remoteSpokesPanelUrl, type RemoteSpokesDeps } from "./remote_spokes.ts"; // P-IDE-SPOKES.1 (ADR-0506)
+import { handleRemoteChanges, type RemoteChangesDeps } from "./remote_changes.ts"; // P-REMOTECHG.1 (ADR-0799): Review changes and commit on a remote agent
+import { ControllerChanges } from "./controller/changes.ts"; // P-REMOTECHG.1 (ADR-0799): the spoke half, on this engine's controller routes
 import { recentTurns } from "./turns_log.ts";
 import { headroomStatus, setHeadroomEnabled, startHeadroom } from "./headroom.ts";
 import { addReportToKg, agentRecall, agentRetain, changePersonalPassphrase, currentStore, destroyCui, enablePersonal, estimateChatExport, exportCuiArchive, exportHistory, exportVault, forgetFact, importChatExport, lockCui, lockPersonal, migrateCuiIntoStore, personalGraph, personalStatus, relateEntities, setScope, setupCui, setupPersonal, unlockCui, unlockPersonal, unlockPersonalWithKey, unrelateEntities } from "./personal.ts";
@@ -889,7 +893,7 @@ const relayTokenCache = new RelayTokenCache();
 // P-PWAPUSH.1 (ADR-0793): "ping my phone when an agent needs me". The VAPID key pair and the paired phones'
 // subscriptions live in the engine vault (fail-closed: no vault, no phone push); an EDIT guest hands a subscription
 // over through the sealed collab channel (CollabHost `push` frames); every attention event the user's switches allow
-// goes out as Web Push straight from this engine to the phone's push service, payload `{ kind, lane }` only.
+// goes out as Web Push straight from this engine to the phone's push service, payload `{ kind, lane, laneId }` only.
 const phonePush = new PhonePush({
   store: {
     read: (ref) => vaultGet(ref),
@@ -1921,6 +1925,7 @@ const fleet: FleetLaneManager = new FleetLaneManager({
   offTask: async (lane, action) => parseOffTask(await backend.complete(OFF_TASK_SYSTEM, offTaskPrompt(lane.assignment, action), { model: lane.model, idleMs: 20_000 })),
   // Throws when the line cannot be written; the fleet then refuses the action instead of running it unaudited.
   remoteAudit: (laneId, v) => auditTierVerdict(controllerDeps, laneId, v),
+  expandAttachments: promptWithAttachments, // P-HOLDDRAIN.1 (ADR-0795): a released hold's first prompt drains in the engine, files built like /api/fleet/drain
 });
 // P-FLEET.L6: NEW lanes inherit the persisted full-auto default. The risk-ack gate lives in the
 // /api/fleet/auto route; by the time this flag is true, the user already accepted the warning once.
@@ -1938,6 +1943,7 @@ const worktreeSetup = new WorktreeSetupRuns({
   scan: async (text) => { const d = await scanAndDecide(agentScanner(), text); return { block: d.block, reason: d.reason }; },
   note: (laneId, e) => fleet.noteActivity(laneId, { type: "tool", ...e }),
   hold: (laneId, reason) => fleet.setHold(laneId, reason), // the lane's prompts are staged until its setup is over
+  file: join(process.env.LUCID_DATA_ROOT || join(homedir(), ".omp"), SETUP_RUNS_FILE), // P-PERSIST.1 (ADR-0796): holds survive a restart
   // ADR-0804: an admin switch (FeatureWorktreeSetup, off by default under a regulated posture; a refusal is audited),
   // and every command that runs is an exec_decision (metadata only, no command text).
   policy: () => featureAllowed("worktreeSetup", "worktree_setup"),
@@ -2241,8 +2247,18 @@ fleet.observe((laneId, e) => {
   collabManager.tapEvent(ev, laneId); // scoped: only the guests watching THIS lane
 });
 // P-ATTN.1 (ADR-0781): the "Needs you" inbox looks at every lane each 1.5 s (attention_center.ts).
-const attention = new AttentionCenter();
+// P-PERSIST.1 (ADR-0796): saved under the data root, so open items survive a restart.
+const attention = new AttentionCenter({ file: join(process.env.LUCID_DATA_ROOT || join(homedir(), ".omp"), ATTENTION_FILE) });
 attention.start(() => fleet.laneViews());
+/** P-PERSIST.1 (ADR-0796): true until the lanes of the previous engine run are back (held lanes reattached, controller
+ *  lanes restored). /api/fleet/status carries it so the renderer drops review notes only of lanes that are truly gone. */
+let fleetRestoring = true;
+function fleetRestored(): void {
+  fleetRestoring = false;
+  const lanes = fleet.laneViews();
+  attention.fleetLoaded(lanes); // restored items of lanes that did not come back end
+  worktreeSetup.fleetLoaded(lanes.map((l) => l.id)); // a lane that came back is held again until its setup is over
+}
 
 // P-INTERJECT.1: the unified Processes list - everything "running" in this app right now, assembled
 // from the live sources this server already holds. One builder, two consumers: GET /api/processes
@@ -2542,7 +2558,7 @@ async function kgwComplete(signal: AbortSignal): Promise<(system: string, user: 
 /** P-GITAI.1 (ADR-0783): commit help for an agent's repo. The model call is Ask Lucid's (backend.complete on the newest
  *  small-tier model, the recommended one as fallback, text only); the scan is the KB scanner, fail-closed and audited;
  *  repair prompts are staged on the agent (fleet enqueue) and run when it is idle. */
-const gitAi = new GitAi({
+const gitAiDeps: GitAiDeps = {
   ...realGitAiIo,
   complete: (system, user) => {
     const info = backend.checkerModelInfo();
@@ -2556,7 +2572,10 @@ const gitAi = new GitAi({
   laneCwd: async (laneId) => (await fleet.status()).lanes.find((l) => l.id === laneId)?.cwd ?? null,
   stage: (laneId, text, stageId) => fleet.enqueue(laneId, text, [], [], stageId),
   egress: (reason) => emitSecurityEvent({ category: "egress", type: "egress_decision", decision: "allow", severity: "info", tool: "gh", reason: `commit help: ${reason}` }),
-});
+};
+const gitAi = new GitAi(gitAiDeps);
+/** One instance for the engine run: it remembers each folder's last push address (ADR-0794 amendment). */
+const gitPush = new GitPush(gitAiDeps);
 
 /** KG11 (ADR-0716): the groom's scan: the KB scanner over text of any size, fail-closed; every block is audited. */
 async function groomScan(text: string): Promise<{ block: boolean; reason: string }> {
@@ -2660,6 +2679,21 @@ const controllerDeps: ControllerDeps = {
   scan: (text) => scanAndDecide(agentScanner(), text),
   sink: EVENTS_LOG_PATH,
   restoring: controllerRestore.promise,
+  // P-REMOTECHG.1 (ADR-0799): a remote lane's review, commit help and worktree setup, on this engine: the commit help's
+  // model call and scan, the worktree setup's store, env, scan and activity, engine-raised asks on the lane.
+  changes: new ControllerChanges({
+    git: gitAiDeps.git, hookExists: gitAiDeps.hookExists, complete: gitAiDeps.complete, scan: gitAiDeps.scan,
+    laneCwd: gitAiDeps.laneCwd, parkAsk: (laneId, a) => fleet.parkEngineAsk(laneId, a),
+    setup: { store: worktreeSetupStore, env: laneChildEnv, scan: async (text) => { const d = await scanAndDecide(agentScanner(), text); return { block: d.block, reason: d.reason }; }, note: (laneId, e) => fleet.noteActivity(laneId, { type: "tool", ...e }) },
+  }),
+};
+
+// P-REMOTECHG.1 (ADR-0799): the hub half, Review changes and commit help on a remote agent's card through the plugin.
+const remoteChangesDeps: RemoteChangesDeps = {
+  endpoint: () => plugins.hostEndpoint(REMOTE_SPOKES_PLUGIN),
+  installed: () => plugins.list().some((p) => p.id === REMOTE_SPOKES_PLUGIN),
+  scan: gitAiDeps.scan,
+  record: recordBlock,
 };
 
 // P-IDE-SPOKES.1 (ADR-0506): the remote-spokes hub plugin, reached over its /host/* routes with the token the
@@ -2997,9 +3031,11 @@ return Bun.serve({
         srv.timeout(req, 0); // a recall pages the journal over the relay, and a decision may wait on a presence gesture
         return await handleRemoteSpokes(req, p, remoteSpokesDeps);
       }
+      if (p.startsWith("/api/remote-changes/")) { srv.timeout(req, 0); const rc = await handleRemoteChanges(req, p, remoteChangesDeps); if (rc) return rc; } // P-REMOTECHG.1 (ADR-0799): UI token only; a review reads parts over the relay
       const vr = await handleVaultRoutes(req, p, { uiToken: TOKEN }); if (vr) return vr; // P-VAULT-V2.1 (ADR-0474)
       const vb = await handleVaultBackupRoutes(req, p, { uiToken: TOKEN }); if (vb) return vb; // P-VAULT-UI.1 (ADR-0475)
       if (p.startsWith("/api/git-ai/")) { srv.timeout(req, 0); const ga = await handleGitAiRoute(req, p, gitAi); if (ga) return ga; } // P-GITAI.1 (ADR-0783): UI token only; a hook or a draft can outlast the idle timeout
+      if (p.startsWith("/api/git-push/")) { srv.timeout(req, 0); const gp = await handleGitPushRoute(req, p, gitPush); if (gp) return gp; } // P-GITPUSH.1 (ADR-0794): Push and Create PR, UI token only (never in AGENT_ROUTES); a pre-push hook can outlast the idle timeout
       // P-WTSETUP.1 (ADR-0787): Settings > Repository (setup commands, approval, the worktrees list). UI token only.
       const wtr = await handleWorktreeRoutes(req, p, {
         uiToken: TOKEN, runs: worktreeSetup, store: worktreeSetupStore,
@@ -3035,6 +3071,7 @@ return Bun.serve({
         lanes: async () => (await fleet.status()).lanes,
       });
       if (ir) return ir;
+      const tr = await handleTerminalRoutes(req, p, { uiToken: TOKEN, lanes: () => fleet.sessionsView(), holdOpen: (r) => srv.timeout(r, 0), enforce: () => externalLanes().enforcePolicy() }); if (tr) return tr; // P-TERM.1 (ADR-0800): UI token only; the output stream outlives the idle timeout. P-TERM.2 (ADR-0801): outside-agent policy ends their terminals first
       if (p === "/app.js") {
         const { js } = await bundleApp();
         return new Response(js, { headers: { "content-type": "text/javascript; charset=utf-8", "cache-control": "no-store" } });
@@ -7115,7 +7152,9 @@ return Bun.serve({
         // Arming a suspended job is the user saying "I fixed it": the suspension clears and the cursor
         // restarts from now, so the fires missed while suspended are not owed.
         const rearmed = merged.spec.armed && (!current.armed || current.suspended);
-        const job = updateJob(id, (j) => ({ ...j, ...merged.spec, ...(rearmed ? { suspended: undefined, lastFireAt: Date.now() } : {}) }));
+        // P-JOBEDIT.1 (ADR-0798): a new schedule applies from its next fire; fires the old cursor would owe under it are not.
+        const recron = merged.spec.cron !== current.cron;
+        const job = updateJob(id, (j) => ({ ...j, ...merged.spec, ...(rearmed ? { suspended: undefined } : {}), ...(rearmed || recron ? { lastFireAt: Date.now() } : {}) }));
         emitSecurityEvent({ category: "exec", type: "scheduled_job", decision: "allow", severity: "info", tool: "scheduled_job", reason: `updated ${merged.spec.name} [${id}]${"armed" in patch ? (merged.spec.armed ? " armed" : " disarmed") : ""}`.slice(0, 200) });
         return json({ ok: true, data: job });
       }
@@ -7153,7 +7192,7 @@ return Bun.serve({
         }
         return json({ ok: true, data: { targets: [...live, ...remembered] } });
       }
-      if (p === "/api/fleet/status") return json({ ok: true, data: coord.withLinks(worktreeSetup.decorate(await fleet.status())) }); // P-WTSETUP.1: each lane's setup summary; P-COORD.1: a worker lane carries `coord`
+      if (p === "/api/fleet/status") return json({ ok: true, data: { ...coord.withLinks(worktreeSetup.decorate(await fleet.status())), ...(fleetRestoring ? { restoring: true } : {}) } }); // P-WTSETUP.1: each lane's setup summary; P-COORD.1: a worker lane carries `coord`; P-PERSIST.1: `restoring` until the lanes are back
       // P-COORD.1 (ADR-0785): the coord_* tools. One envelope per call; a wait may hold the request.
       if (p === COORD_ROUTE && req.method === "POST") {
         srv.timeout(req, 0);
@@ -8390,7 +8429,7 @@ async function reattachHeldLanes(): Promise<void> {
 void reattachHeldLanes().catch((e) => console.warn("[fleet] reattach failed:", e)).then(() => restoreControllerLanes(controllerDeps)).then(
   (back) => { if (back.length) console.log(`[controller] restored ${back.length} lane(s): ${back.join(", ")}`); },
   (e) => console.warn("[controller] lane restore failed:", e),
-).finally(() => { controllerDeps.restoring = null; controllerRestore.resolve(); });
+).finally(() => { controllerDeps.restoring = null; controllerRestore.resolve(); fleetRestored(); });
 
 console.log(`\n  ◆ LucidAgentIDE desktop renderer (dev)\n  → http://localhost:${server.port}\n`);
 

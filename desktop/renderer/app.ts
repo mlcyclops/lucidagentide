@@ -142,7 +142,7 @@ import { imageFileName } from "./chat_images.ts"; // P-IMG.1 (ADR-0208): inline 
 import type { AgentSpec, NodeKind } from "../../harness/agent/spec.ts"; // P-AGENT.2b
 import { expandCommandBody, expandInlineCommands, slashTokenBeforeCaret, type UserCommand } from "../../harness/commands/spec.ts"; // P-CMD.1/.2: user "/" commands, body-wide
 import { type Action, type ToastAction, attachRichTip, createPalette, initTooltips, popover, setTip, showToast } from "./ui.ts";
-import { cadenceToCron, jobRowHtml, jobsHoverHtml, jobsSheetHtml, jobsTile, nextThree, type CadenceKind, type JobsData } from "./jobs_view.ts"; // P-SCHED.2 (ADR-0443)
+import { cadenceToCron, jobFormHtml, jobFormRead, jobFormValues, jobPatch, jobRowHtml, jobSpecFrom, jobsHoverHtml, jobsSheetHtml, jobsTile, nextThree, type JobsData } from "./jobs_view.ts"; // P-SCHED.2 (ADR-0443), P-JOBEDIT.1 (ADR-0798)
 import { describeCron } from "../cron.ts"; // P-SCHED.1: the same cron math the engine runs
 import { exportActionPlan } from "./kg_export.ts";
 import { webrtcLoopbackSelfTest, webrtcRelaySelfTest, webrtcP2PModuleSelfTest } from "../collab/webrtc_session.ts"; // P-COLLAB.15/.16/.17: WebRTC diagnostics
@@ -164,8 +164,9 @@ import type { CollabOptions } from "../collab/frames.ts"; // P-COLLAB.14 (ADR-02
 import { loadDockState, saveDockState, clampToViewport, snapDecision, participantSummary, isCollapsed, orderBindAddresses, redactShareSnapshot, classifyInviteLink, defaultShape, JOIN_DOCK_KEY, type DockShape, type DockState, type DockStorage, type ShareSnapshot } from "./share_dock.ts"; // P-SHARE.1/2/3 + P-COLLAB.20 (ADR-0242) + P-VOICE.4 (ADR-0248): the floating Share / Join / Voice docks
 import { dockHoldsFocus, showDock } from "./share_dock_dom.ts"; // #806: dock stacking (DOM half)
 import { autoRiskModal, closeFleetGrid, fleetGridState, initFleetGrid, mountFleetPill, openFleetGrid, paintLanePreview, pushToNewLane, revealFleetLane, startWorktreeLane } from "./fleet_grid.ts"; // P-FLEET.L1/L2: local engine lanes as a movable fleet grid; P-PUSH.PAR1: Push now spawns a worktree lane
-import { initLaneReview, openLaneReview } from "./lane_review_panel.ts"; // P-DIFFNOTE.1 (ADR-0782): Review changes on a lane, line notes sent as one prompt
+import { initLaneReview, openLaneReview, pruneLaneReviewNotes } from "./lane_review_panel.ts"; // P-DIFFNOTE.1 (ADR-0782): Review changes on a lane, line notes sent as one prompt
 import { openIssuesPanel } from "./issues_panel.ts"; // P-ISSUE.1 (ADR-0784): GitHub and Linear issues (Fleet > More > Issues, palette)
+import { initTerminalPanel, openTerminalPanel } from "./terminal_panel.ts"; // P-TERM.1 (ADR-0800): the built-in Terminal panel (Fleet > More, an agent card's "+", palette, Ctrl+`)
 import { closeFleetOrbit, fleetHome, fleetOrbitShown, initFleetOrbit, noteSpokeAsk, openFleetOrbit, paintSpokePreview, renderSpokeBanner } from "./fleet_orbit.ts"; // P-FLEET.L17: the hub-and-spoke Fleet Orbit view + the spoke takeover banner
 import { fleetButtonAction } from "./fleet_dock_model.ts"; // P-FLEET.DOCK1: what a Fleet button press does (pure)
 import { folderName, handoffFailure, handoffToast, pendingCopy, planTakeover, sameFolder, startFailure, STOP_FAILED, switchFailure, takeoverQueue, takeoverSheetCopy, worldMissing, type BusyChoice, type MainView, type TakeoverStep } from "./agent_activate.ts"; // P-RAIL.AGENTS1: the Agents rail's Activate choices
@@ -4689,6 +4690,7 @@ async function openJobsSheet(): Promise<void> {
   const [data, targets] = await Promise.all([bridge.jobsList().catch(() => null), bridge.jobsTargets().catch(() => null)]);
   if (!data) { showToast({ tone: "warn", title: "Scheduled jobs", desc: "The engine did not answer.", actions: [{ label: "OK" }], timeout: 4000 }); return; }
   const tlist = targets?.targets ?? [];
+  state.jobs = data; // P-JOBEDIT.1: Edit prefills from the list the sheet shows
   const ov = el(`<div id="jobsModal" class="mkt-scrim"><div class="jobs-card" role="dialog" aria-label="Scheduled jobs">${jobsSheetHtml(data, tlist, Date.now())}</div></div>`);
   const close = () => { ov.remove(); document.removeEventListener("keydown", onKey); void refreshJobs(); };
   const onKey = (ev: KeyboardEvent) => { if (ev.key === "Escape") { ev.preventDefault(); close(); } };
@@ -4700,55 +4702,76 @@ async function openJobsSheet(): Promise<void> {
     if (list) list.innerHTML = fresh.jobs.map((j) => jobRowHtml(j, Date.now(), fresh.running.includes(j.id))).join("") || `<div class="cfg-empty">No jobs yet. Add one below; it starts disarmed.</div>`;
     lastRailSig = ""; renderMetricsRail();
   };
-  const form = ov.querySelector("[data-job-form]") as HTMLFormElement | null;
-  const nextOut = ov.querySelector("[data-job-next]") as HTMLElement | null;
-  const readCron = (): string | null => {
-    if (!form) return null;
-    const fd = new FormData(form);
-    const kind = String(fd.get("kind") ?? "daily") as CadenceKind;
-    const days = fd.getAll("day").map((d) => Number(d));
-    return cadenceToCron(kind, String(fd.get("hhmm") ?? ""), days, String(fd.get("cron") ?? ""));
-  };
+  // P-JOBEDIT.1 (ADR-0798): one form (jobFormHtml) serves New job and Edit; Edit swaps it in prefilled,
+  // Cancel or a save swaps the blank New job form back. Listeners are delegated so the swap needs no rebinding.
+  const curForm = () => ov.querySelector("[data-job-form]") as HTMLFormElement | null;
+  let editOpener: HTMLElement | null = null;
   const paintNext = () => {
+    const form = curForm(); const nextOut = form?.querySelector("[data-job-next]") as HTMLElement | null;
     if (!form || !nextOut) return;
-    const kind = String(new FormData(form).get("kind") ?? "daily");
-    (form.querySelector("[data-job-days]") as HTMLElement).hidden = kind !== "weekly";
-    (form.querySelector('[name="cron"]') as HTMLElement).hidden = kind !== "cron";
-    (form.querySelector('[name="hhmm"]') as HTMLElement).hidden = kind === "cron";
-    const cron = readCron();
+    const v = jobFormRead(new FormData(form));
+    (form.querySelector("[data-job-days]") as HTMLElement).hidden = v.kind !== "weekly";
+    (form.querySelector('[name="cron"]') as HTMLElement).hidden = v.kind !== "cron";
+    (form.querySelector('[name="hhmm"]') as HTMLElement).hidden = v.kind === "cron";
+    const cron = cadenceToCron(v.kind, v.hhmm, v.days, v.cron);
     nextOut.textContent = cron ? `Next: ${nextThree(cron, Date.now()).join(" · ") || "never"}` : "Pick a time (and at least one day).";
   };
-  form?.addEventListener("input", paintNext);
-  form?.addEventListener("change", paintNext);
+  const swapForm = (html: string, focus: boolean) => {
+    const form = curForm(); if (!form) return;
+    form.outerHTML = html; paintNext();
+    const fresh = curForm();
+    if (focus && fresh) { fresh.scrollIntoView({ block: "nearest" }); (fresh.querySelector('[name="name"]') as HTMLInputElement | null)?.focus(); }
+  };
+  const endEdit = () => {
+    swapForm(jobFormHtml(tlist), false);
+    const id = editOpener?.dataset.jobEdit;
+    const back = id ? ov.querySelector(`[data-job-edit="${CSS.escape(id)}"]`) as HTMLElement | null : null;
+    editOpener = null; back?.focus();
+  };
+  ov.addEventListener("input", paintNext);
+  ov.addEventListener("change", paintNext);
   paintNext();
-  form?.addEventListener("submit", (ev) => {
+  ov.addEventListener("submit", (ev) => {
     ev.preventDefault();
-    const fd = new FormData(form);
-    const err = ov.querySelector("[data-job-err]") as HTMLElement | null;
-    const cron = readCron();
-    if (!cron) { if (err) err.textContent = "Pick a valid time, day set, or cron expression."; return; }
-    const t = tlist.find((x) => x.laneId === String(fd.get("target")));
-    if (!t) { if (err) err.textContent = "Pick an agent (start one in Fleet first)."; return; }
-    const spec = {
-      name: String(fd.get("name") ?? ""), prompt: String(fd.get("prompt") ?? ""), cron,
-      target: { laneId: t.laneId, name: t.name, cwd: t.cwd, model: t.model, repo: t.repo },
-      autoApprove: fd.get("autoApprove") === "on", armed: fd.get("armed") === "on",
-      maxMinutes: Number(fd.get("maxMinutes") ?? 60), missed: String(fd.get("missed") ?? "run-once"),
-      // P-JOBPRE.1 (ADR-0788)
-      graceMinutes: Number(fd.get("graceMinutes") ?? 120), precheck: String(fd.get("precheck") ?? ""), precheckTimeoutSec: Number(fd.get("precheckTimeoutSec") ?? 60),
-    };
+    const form = curForm(); if (!form) return;
+    const err = form.querySelector("[data-job-err]") as HTMLElement | null;
+    const editId = form.dataset.jobEditing;
+    const editing = editId ? state.jobs?.jobs.find((j) => j.id === editId) : undefined;
+    if (editId && !editing) { if (err) err.textContent = "This job no longer exists."; return; }
+    const v = jobSpecFrom(jobFormRead(new FormData(form)), tlist, editing);
+    if (!v.ok) { if (err) err.textContent = v.error; return; }
+    const spec = v.spec;
     void (async () => {
+      if (editing) {
+        const patch = jobPatch(editing, spec);
+        if (Object.keys(patch).length) {
+          const r = await bridge.jobsUpdate(editing.id, patch);
+          if (!r) { if (err) err.textContent = "The engine refused the change (see the toast)."; return; }
+        }
+        await redraw(); endEdit();
+        showToast({ title: "Job updated", desc: `${spec.name} now fires ${describeCron(spec.cron)}. A run in progress finishes as it started.`, actions: [{ label: "OK" }], timeout: 5000 });
+        return;
+      }
       const r = await bridge.jobsCreate(spec);
       if (!r) { if (err) err.textContent = "The engine refused the job (see the toast)."; return; }
       if (err) err.textContent = "";
       form.reset(); paintNext();
       await redraw();
-      showToast({ title: spec.armed ? "Job armed" : "Job saved (disarmed)", desc: spec.armed ? `${spec.name} fires ${describeCron(cron)}. LUCID must stay open.` : `Arm ${spec.name} when you are ready; it never fires until then.`, actions: [{ label: "OK" }], timeout: 5000 });
+      showToast({ title: spec.armed ? "Job armed" : "Job saved (disarmed)", desc: spec.armed ? `${spec.name} fires ${describeCron(spec.cron)}. LUCID must stay open.` : `Arm ${spec.name} when you are ready; it never fires until then.`, actions: [{ label: "OK" }], timeout: 5000 });
     })();
   });
   ov.addEventListener("click", (ev) => {
     const t = ev.target as HTMLElement;
     if (t === ov || t.closest("[data-jobs-close]")) { close(); return; }
+    if (t.closest("[data-job-edit-cancel]")) { endEdit(); return; }
+    const edit = t.closest("[data-job-edit]") as HTMLElement | null;
+    if (edit) {
+      const j = state.jobs?.jobs.find((x) => x.id === edit.dataset.jobEdit);
+      if (!j) return;
+      editOpener = edit;
+      swapForm(jobFormHtml(tlist, jobFormValues(j), j), true);
+      return;
+    }
     const arm = t.closest("[data-job-arm]") as HTMLElement | null;
     if (arm) { void bridge.jobsUpdate(arm.dataset.jobArm!, { armed: arm.dataset.armTo === "1" }).then(redraw); return; }
     const run = t.closest("[data-job-run]") as HTMLElement | null;
@@ -19731,6 +19754,7 @@ function wire(): void {
   // P-FLEET.L1: the fleet grid dashboard - headless local lanes as streaming mini agent windows.
   initFleetGrid({
     openLaneReview: (laneId, laneName) => openLaneReview(laneId, laneName), // P-DIFFNOTE.1
+    pruneReviewNotes: pruneLaneReviewNotes, // P-PERSIST.1 (ADR-0796): saved notes of removed lanes go
     fleetStatus: bridge.fleetStatus,
     fleetSpawn: bridge.fleetSpawn,
     fleetPrompt: bridge.fleetPrompt,
@@ -19802,7 +19826,9 @@ function wire(): void {
     demoteLane: () => demoteLane(),
     openOutsideAgents, // P-XCLI.1 (ADR-0791): More > Outside agents
     openIssues, // P-ISSUE.1 (ADR-0784): More > Issues
+    openTerminal: (o) => openTerminalPanel(o), // P-TERM.1 (ADR-0800): More > New terminal, a card's "+" > Terminal in this agent's folder
   });
+  initTerminalPanel(); // P-TERM.1 (ADR-0800): Ctrl+` shows and hides the Terminal panel
   // P-FLEET.L17: the hub-and-spoke Orbit map over the SAME lanes. It reuses the grid's promote/demote
   // pair (attach is app.ts-owned either way) and opens the grid dock for spawning and per-lane work,
   // so the two views can never disagree about what a lane is doing.
@@ -21243,6 +21269,10 @@ const palette = createPalette(() => {
     { id: "sysres", title: "Open System resources", icon: "gauge", hint: "popup", run: () => void openResourcePanelLive() }, // P-SYSRES.1
     { id: "jobs", title: "Scheduled jobs", icon: "calendar", hint: "wake a Fleet agent while you are away", run: () => void openJobsSheet() }, // P-SCHED.2 (ADR-0443)
     { id: "issues", title: "Issues", icon: "issues", hint: "GitHub and Linear tickets", run: () => openIssues(paletteOpener) }, // P-ISSUE.1 (ADR-0784)
+    // P-TERM.1 (ADR-0800): the Terminal panel. "This agent" is the one the composer talks to; with none attached the
+    // panel's folder menu opens (the workspace and every agent's folder).
+    { id: "term", title: "New terminal", icon: "terminal", hint: "Ctrl+`", run: () => openTerminalPanel({ opener: paletteOpener }) },
+    { id: "termlane", title: "Terminal in this agent's folder", icon: "terminal", hint: "the agent's own copy of your project", run: () => { const t = state.composerTarget; openTerminalPanel(isLaneTarget(t) ? { laneId: t.laneId, opener: paletteOpener } : { choose: true, opener: paletteOpener }); } },
     // P-LOC.3 (ADR-0095): a discoverable entry point for the AI-authored code ledger — opens Memory with
     // the section expanded, so it no longer has to be hunted for inside the panel.
     { id: "ailoc", title: "Open AI-authored code ledger", icon: "savings", hint: "panel", run: () => { OPEN.add("mem.ailoc"); closeDockedViews(); focusInspector("memory"); } },

@@ -4,16 +4,17 @@
 // P-XCLI.1 (ADR-0791): outside-agent lanes end to end against the fake ACP agent fixture, put on PATH under Claude
 // Code's adapter name the way npm installs it (a .cmd shim on Windows), in a real git repository: real detection,
 // real launch, a real worktree, the scrubbed environment, approval asks, confinement and policy at every prompt.
+// P-TERM.2 (ADR-0801): the plain CLI in a scripted Terminal panel (Start in terminal, Continue in terminal), same rules.
 
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import type { SecurityEventInput } from "./audit_export.ts";
 import { detectAgents, type PolicyView } from "./external_agents.ts";
-import { ExternalLaneManager, type XLaneDeps } from "./external_lanes.ts";
+import { ExternalLaneManager, type XLaneDeps, type XTerminal } from "./external_lanes.ts";
 import type { XLaneView } from "./external_lane_view.ts";
-import { writeAgentShim } from "./scripts/fixtures/xagent/shim.mjs"; // plain .mjs: the demo (run by node) shares it
+import { writeAgentShim, writeCliShim } from "./scripts/fixtures/xagent/shim.mjs"; // plain .mjs: the demo (run by node) shares it
 
 const T = 60_000;
 const ALLOWED: PolicyView = { allowed: true, reason: "", managed: false, enabled: true };
@@ -23,6 +24,8 @@ let root = "";
 let repo = "";
 let bin = "";
 let authBin = "";
+let cliBin = "";
+let badIdBin = "";
 let policy: PolicyView = ALLOWED;
 /** The SecurityEvents the manager under test emitted (its `audit` seam), newest last. */
 let events: SecurityEventInput[] = [];
@@ -88,6 +91,13 @@ beforeAll(() => {
   authBin = join(root, "bin-auth");
   writeAgentShim(bin, "claude-agent-acp", process.execPath);
   writeAgentShim(authBin, "claude-agent-acp", process.execPath, ["--need-auth"]);
+  // P-TERM.2: the plain CLIs (Claude Code's with its adapter beside it in `bin`; Codex's without one), and an adapter
+  // that reports a session id no command line may carry.
+  cliBin = join(root, "bin-cli");
+  badIdBin = join(root, "bin-bad-id");
+  writeCliShim(cliBin, "claude", process.execPath);
+  writeCliShim(cliBin, "codex", process.execPath);
+  writeAgentShim(badIdBin, "claude-agent-acp", process.execPath, ["--session-id=--dangerously-skip-permissions"]);
 });
 afterAll(() => {
   for (const [k, v] of Object.entries(ENV_BEFORE)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
@@ -245,5 +255,199 @@ describe("outside-agent lanes", () => {
     expect(l.error).toContain("needs you to sign in");
     expect(l.error).toContain("/login");
     expect(existsSync(r.lane.worktree)).toBe(false);
+  }, T);
+});
+
+// ── P-TERM.2 (ADR-0801): the plain CLI in a Terminal panel tab ──────────────────────────────────────────
+
+type OpenReq = Parameters<XTerminal["open"]>[0];
+
+/** A scripted Terminal panel: records what it was asked to run; `live` is what still runs. */
+function fakeTerminal(over: Partial<XTerminal> = {}) {
+  const opened: OpenReq[] = [];
+  const live = new Set<string>();
+  const ended: string[] = [];
+  const term: XTerminal = {
+    blocked: () => null,
+    open: (r) => { opened.push(r); const id = `t-${opened.length.toString(16).padStart(12, "0")}`; live.add(id); return { ok: true, id }; },
+    alive: (id) => live.has(id),
+    end: async (id) => { ended.push(id); live.delete(id); return true; },
+    ...over,
+  };
+  return { term, opened, live, ended };
+}
+
+/** The engine's env (canaries included) with PATH holding exactly `dirs`. */
+function envWithPath(...dirs: string[]): Record<string, string | undefined> {
+  const out: Record<string, string | undefined> = {};
+  for (const [k, v] of Object.entries(process.env)) if (k.toLowerCase() !== "path") out[k] = v;
+  out.PATH = dirs.join(delimiter);
+  return out;
+}
+
+const worktrees = () => git(repo, "worktree", "list").split("\n").length;
+const cliName = (p: string) => p.split(/[\\/]/).pop()!.replace(/\.cmd$/i, "");
+
+describe("outside agents in a terminal (P-TERM.2)", () => {
+  test("Start in terminal: a CLI without its adapter runs in its own worktree, with the allowlisted environment", async () => {
+    const t = fakeTerminal();
+    const m = manager({ terminal: t.term, env: () => envWithPath(cliBin) }, cliBin);
+    expect(detectAgents({ platform: process.platform, path: cliBin, pathExt: ".EXE;.CMD" }).find((a) => a.id === "codex")!.status).toBe("no-adapter");
+    const r = await m.startInTerminal("codex");
+    if (!r.ok) throw new Error(r.reason);
+    expect(r.lane).toMatchObject({ mode: "terminal", status: "terminal", outsideGate: true, label: "Codex" });
+    expect(r.lane.terminalId).toBe("t-000000000001");
+    const o = t.opened[0]!;
+    expect(real(o.cwd)).toBe(real(r.lane.cwd));
+    expect(real(o.cwd).startsWith(real(join(root, "repo.lucid-worktrees")))).toBe(true);
+    expect(cliName(o.command)).toBe("codex");
+    expect(o.command.startsWith(cliBin)).toBe(true);
+    expect(o.args).toEqual(["--sandbox", "workspace-write"]);
+    expect(o.laneId).toBe(r.lane.id);
+    for (const k of Object.keys(CANARIES)) expect(k in o.env).toBe(false);
+    expect(Object.values(o.env).some((v) => v.includes("canary"))).toBe(false);
+    expect(o.env.PATH ?? o.env.Path).toBe(cliBin);
+    expect(o.env.INITIAL_AGENT_MODE).toBe("workspace-write");
+    // LUCID talks to it only through the terminal: no prompt, no cancel.
+    expect(m.prompt(r.lane.id, "hi")).toEqual({ ok: false, reason: "This agent runs in the Terminal panel now: type to it there." });
+    expect(m.cancel(r.lane.id).ok).toBe(false);
+    // The CLI quit in its tab: the card waits for Stop, which ends the terminal and keeps the branch.
+    t.live.delete(r.lane.terminalId);
+    expect(m.list()[0]).toMatchObject({ status: "ended", note: expect.stringContaining(r.lane.branch) });
+    const s = await m.stop(r.lane.id);
+    expect(s.ok && s.lane).toMatchObject({ status: "stopped", closed: true, terminalId: "" });
+    expect(t.ended).toEqual([r.lane.terminalId]);
+    expect(existsSync(r.lane.worktree)).toBe(false);
+    expect(git(repo, "branch", "--list", r.lane.branch)).toContain(r.lane.branch);
+  }, T);
+
+  test("refused before any worktree: outside agents off, the terminal off by policy or missing, the CLI not on PATH", async () => {
+    const before = worktrees();
+    policy = OFF;
+    try {
+      expect(await manager({ terminal: fakeTerminal().term, env: () => envWithPath(cliBin) }, cliBin).startInTerminal("codex")).toEqual({ ok: false, reason: OFF.reason });
+    } finally { policy = ALLOWED; }
+    const managedOff = fakeTerminal({ blocked: () => "Acme turned the built-in terminal off." });
+    expect(await manager({ terminal: managedOff.term, env: () => envWithPath(cliBin) }, cliBin).startInTerminal("codex")).toEqual({ ok: false, reason: "Acme turned the built-in terminal off." });
+    expect(managedOff.opened).toEqual([]);
+    expect(await manager({ env: () => envWithPath(cliBin) }, cliBin).startInTerminal("codex")).toMatchObject({ ok: false, reason: expect.stringContaining("not available") });
+    expect(await manager({ terminal: fakeTerminal().term, env: () => envWithPath(bin) }, bin).startInTerminal("codex")).toMatchObject({ ok: false, reason: expect.stringContaining("codex was not found on PATH") });
+    expect(worktrees()).toBe(before);
+  }, T);
+
+  test("a terminal session is audited: one start and one end event with the agent id, a block for a refused start, no content", async () => {
+    const events: SecurityEventInput[] = [];
+    const audit = (e: SecurityEventInput): void => { events.push(e); };
+    const t = fakeTerminal();
+    const m = manager({ terminal: t.term, env: () => envWithPath(cliBin), audit }, cliBin);
+    const r = await m.startInTerminal("codex");
+    if (!r.ok) throw new Error(r.reason);
+    expect(events).toEqual([expect.objectContaining({ category: "exec", type: "exec_decision", decision: "allow", tool: "outside-agent:codex" })]);
+    t.live.delete(r.lane.terminalId);
+    m.list();
+    m.list();
+    await m.stop(r.lane.id);
+    expect(events).toHaveLength(2);
+    expect(events[1]).toMatchObject({ category: "exec", type: "exec_decision", decision: "allow", tool: "outside-agent:codex" });
+    for (const e of events) for (const leak of [r.lane.worktree, r.lane.cwd, cliBin]) expect(e.reason).not.toContain(leak);
+
+    events.length = 0;
+    const off = fakeTerminal({ blocked: () => "Acme turned the built-in terminal off." });
+    const refused = await manager({ terminal: off.term, env: () => envWithPath(cliBin), audit }, cliBin).startInTerminal("codex");
+    expect(refused).toEqual({ ok: false, reason: "Acme turned the built-in terminal off." });
+    expect(events).toEqual([expect.objectContaining({ decision: "block", tool: "outside-agent:codex" })]);
+  }, T);
+
+  test("the hand-off to a terminal is audited as a terminal session start, and its end when Stop ends it", async () => {
+    const events: SecurityEventInput[] = [];
+    const t = fakeTerminal();
+    const m = manager({ terminal: t.term, env: () => envWithPath(cliBin), audit: (e) => { events.push(e); } });
+    const lane = await started(m);
+    await turn(m, lane.id, "secret prompt text");
+    const allows = () => events.filter((e) => e.decision === "allow" && e.tool === "outside-agent:claude").length;
+    const before = allows();
+    const r = await m.toTerminal(lane.id);
+    if (!r.ok) throw new Error(r.reason);
+    const afterStart = allows();
+    expect(afterStart).toBeGreaterThan(before);
+    await m.stop(lane.id);
+    expect(allows()).toBeGreaterThan(afterStart);
+    for (const e of events) expect(e.reason ?? "").not.toContain("secret prompt text");
+  }, T);
+
+  test("outside agents turned off ends their terminals at once; the worktree waits for Stop", async () => {
+    const t = fakeTerminal();
+    const m = manager({ terminal: t.term, env: () => envWithPath(cliBin) }, cliBin);
+    const r = await m.startInTerminal("codex");
+    if (!r.ok) throw new Error(r.reason);
+    m.enforcePolicy();
+    expect(t.ended).toEqual([]);
+    policy = OFF;
+    try { m.enforcePolicy(); } finally { policy = ALLOWED; }
+    expect(t.ended).toEqual([r.lane.terminalId]);
+    expect(m.list()[0]).toMatchObject({ status: "ended", error: expect.stringContaining(OFF.reason) });
+    expect(existsSync(r.lane.worktree)).toBe(true);
+    await m.stop(r.lane.id);
+    expect(existsSync(r.lane.worktree)).toBe(false);
+  }, T);
+
+  test("Continue in terminal: the chat stops and the CLI resumes the same conversation, by its id, in the same worktree", async () => {
+    const t = fakeTerminal();
+    const m = manager({ terminal: t.term, env: () => envWithPath(cliBin) });
+    const lane = await started(m);
+    // Not while a turn runs: the user waits or cancels first, and the chat is untouched.
+    expect(m.prompt(lane.id, "wait [hang]")).toEqual({ ok: true });
+    await until(m, lane.id, (l) => l.status === "working", "the hanging turn");
+    expect(await m.toTerminal(lane.id)).toMatchObject({ ok: false, reason: expect.stringContaining("Wait for its turn") });
+    expect(m.cancel(lane.id)).toEqual({ ok: true });
+    await until(m, lane.id, (l) => l.status === "ready", "the cancel");
+    await turn(m, lane.id, "hello there");
+    const r = await m.toTerminal(lane.id);
+    if (!r.ok) throw new Error(r.reason);
+    expect(r.lane).toMatchObject({ mode: "terminal", status: "terminal", worktree: lane.worktree, branch: lane.branch, note: expect.stringContaining("resumed this conversation") });
+    expect(r.lane.turns.map((x) => x.prompt)).toEqual(["wait [hang]", "hello there"]);
+    const o = t.opened[0]!;
+    expect(cliName(o.command)).toBe("claude");
+    expect(o.args).toEqual(["--resume", "xagent-session-1"]);
+    expect(real(o.cwd)).toBe(real(lane.cwd));
+    for (const k of Object.keys(CANARIES)) expect(k in o.env).toBe(false);
+    expect(m.prompt(lane.id, "still there?").ok).toBe(false);
+    expect((await m.toTerminal(lane.id)).ok).toBe(false);
+    const s = await m.stop(lane.id);
+    expect(s.ok && s.lane).toMatchObject({ status: "stopped", closed: true });
+    expect(t.ended).toEqual([r.lane.terminalId]);
+    expect(existsSync(lane.worktree)).toBe(false);
+  }, T);
+
+  test("with no conversation yet it opens a fresh CLI session, and says so", async () => {
+    const t = fakeTerminal();
+    const m = manager({ terminal: t.term, env: () => envWithPath(cliBin) });
+    const lane = await started(m);
+    const r = await m.toTerminal(lane.id);
+    if (!r.ok) throw new Error(r.reason);
+    expect(t.opened[0]!.args).toEqual([]);
+    expect(r.lane.note).toContain("a new claude session");
+    await m.stop(lane.id);
+  }, T);
+
+  test("a refusal leaves the chat as it was: the terminal off, or a session id no command line may carry", async () => {
+    const off = fakeTerminal({ blocked: () => "Acme turned the built-in terminal off." });
+    const m = manager({ terminal: off.term, env: () => envWithPath(cliBin) });
+    const lane = await started(m);
+    await turn(m, lane.id, "first");
+    expect(await m.toTerminal(lane.id)).toEqual({ ok: false, reason: "Acme turned the built-in terminal off." });
+    policy = OFF;
+    try { expect(await m.toTerminal(lane.id)).toEqual({ ok: false, reason: OFF.reason }); } finally { policy = ALLOWED; }
+    expect((await turn(m, lane.id, "still here")).text).toContain("Echo: still here");
+    await m.stop(lane.id);
+
+    const t = fakeTerminal();
+    const bad = manager({ terminal: t.term, env: () => envWithPath(cliBin) }, badIdBin);
+    const l2 = await started(bad);
+    await turn(bad, l2.id, "hello");
+    expect(await bad.toTerminal(l2.id)).toMatchObject({ ok: false, reason: expect.stringContaining("will not pass") });
+    expect(t.opened).toEqual([]);
+    expect((await turn(bad, l2.id, "chat goes on")).text).toContain("Echo: chat goes on");
+    await bad.stop(l2.id);
   }, T);
 });

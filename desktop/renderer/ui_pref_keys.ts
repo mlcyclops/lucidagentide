@@ -51,6 +51,8 @@ export const UI_PREF_KEYS = [
   // P-ATTN.1 (ADR-0781): the "Needs you" notifications (on, sound, per kind). The engine reads it too: the desktop
   // notifier gets it with /api/attention. P-PWAPUSH.1 (ADR-0793) adds `phone` (Phone push), which phone_push.ts reads.
   "lucid.attention.v1",
+  // P-PERSIST.1 (ADR-0796): Review changes notes not sent yet, per agent (review_notes_store.ts bounds them to UI_PREF_MAX).
+  "lucid.reviewNotes.v1",
 ] as const;
 export type UiPrefKey = (typeof UI_PREF_KEYS)[number];
 

@@ -331,8 +331,10 @@ export function parseReviews(out: string): ReviewNote[] {
 
 /** `refused` (git only): host_git.ts did not run git on this repository, and says why (the config key it refused). */
 export interface RunResult { code: number; out: string; err: string; missing?: boolean; refused?: string | null }
-/** `repoHooks` (git only): run the repository's own hooks (`<common git dir>/hooks`) instead of none. */
-export type Run = (cwd: string, args: string[], timeoutMs?: number, o?: { repoHooks?: boolean }) => Promise<RunResult>;
+/** git only. `repoHooks`: run the repository's own hooks (`<common git dir>/hooks`) instead of none. `push`: a push the
+ *  user pressed, over the user's own transports (host_git.ts HostGitOptions.push). */
+export interface GitRunOptions { repoHooks?: boolean; push?: boolean }
+export type Run = (cwd: string, args: string[], timeoutMs?: number, o?: GitRunOptions) => Promise<RunResult>;
 export interface ScanVerdict { block: boolean; reason: string }
 export interface StageResult { ok: boolean; queued?: number; reason?: string; duplicate?: boolean }
 
@@ -369,8 +371,33 @@ export interface SentView { queued: number; duplicate: boolean }
 const UNKNOWN_LANE = "That agent is gone. Refresh the fleet and try again.";
 const NOT_A_REPO = "This agent's folder is not a git repository.";
 
-async function safeScan(d: GitAiDeps, text: string): Promise<ScanVerdict> {
+/** The scan, fail-closed: a throw is a block. Shared with git_push.ts (P-GITPUSH.1). */
+export async function safeScan(d: Pick<GitAiDeps, "scan">, text: string): Promise<ScanVerdict> {
   try { return await d.scan(text); } catch { return { block: true, reason: "the scanner did not answer" }; }
+}
+
+/** The agent's folder from the engine's own lane record, when it is a git repository. Shared with git_push.ts. */
+export async function laneRepo(d: Pick<GitAiDeps, "laneCwd" | "git">, laneId: string): Promise<Reply<string>> {
+  const cwd = await d.laneCwd(laneId);
+  if (!cwd) return refuse(UNKNOWN_LANE);
+  const top = await d.git(cwd, ["rev-parse", "--show-toplevel"], GIT_MS);
+  if (top.refused) return refuse(top.refused); // the config key the agent's broker would refuse, named
+  return top.code === 0 ? { ok: true, data: cwd } : refuse(NOT_A_REPO);
+}
+
+/** The GitHub CLI's state: not installed, not signed in, or ready. Shared with git_push.ts. */
+export async function probeGh(gh: Run, cwd: string): Promise<GhState> {
+  const v = await gh(cwd, ["--version"], GH_MS);
+  if (v.missing || v.code !== 0) return "missing";
+  const a = await gh(cwd, ["auth", "status", "--hostname", "github.com"], GH_MS);
+  return a.code === 0 ? "ready" : "signed-out";
+}
+
+/** The open pull request for the folder's branch (`gh pr view`), or null. One egress event. Shared with git_push.ts. */
+export async function viewPr(d: Pick<GitAiDeps, "gh" | "egress">, cwd: string): Promise<PrInfo | null> {
+  d.egress?.("gh pr view api.github.com");
+  const r = await d.gh(cwd, ["pr", "view", "--json", "number,url,title,headRefName,state"], GH_MS);
+  return r.code === 0 ? parsePrView(r.out) : null;
 }
 
 /** Commit help for every agent: the per-agent hook failure lives here until it is sent or a commit succeeds. */
@@ -379,13 +406,7 @@ export class GitAi {
   readonly #failures = new Map<string, HookFailure>();
   constructor(deps: GitAiDeps) { this.#d = deps; }
 
-  async #repo(laneId: string): Promise<Reply<string>> {
-    const cwd = await this.#d.laneCwd(laneId);
-    if (!cwd) return refuse(UNKNOWN_LANE);
-    const top = await this.#d.git(cwd, ["rev-parse", "--show-toplevel"], GIT_MS);
-    if (top.refused) return refuse(top.refused); // the config key the agent's broker would refuse, named
-    return top.code === 0 ? { ok: true, data: cwd } : refuse(NOT_A_REPO);
-  }
+  #repo(laneId: string): Promise<Reply<string>> { return laneRepo(this.#d, laneId); }
 
   async #staged(cwd: string): Promise<{ files: string[]; filesMore: number }> {
     const r = await this.#d.git(cwd, ["-c", "core.quotepath=false", "diff", "--cached", "--name-only", "-z"], GIT_MS);
@@ -487,18 +508,8 @@ export class GitAi {
   async #ghState(cwd: string, tool: string): Promise<{ gh: GhState; reason: string }> {
     const verdict = (this.#d.policy ?? featureAllowed)("github", tool, GITHUB_API);
     if (!verdict.allowed) return { gh: "blocked", reason: verdict.reason };
-    const v = await this.#d.gh(cwd, ["--version"], GH_MS);
-    if (v.missing || v.code !== 0) return { gh: "missing", reason: "" };
-    const a = await this.#d.gh(cwd, ["auth", "status", "--hostname", "github.com"], GH_MS);
-    return { gh: a.code === 0 ? "ready" : "signed-out", reason: "" };
+    return { gh: await probeGh(this.#d.gh, cwd), reason: "" };
   }
-
-  async #pr(cwd: string): Promise<PrInfo | null> {
-    this.#d.egress?.("gh pr view api.github.com");
-    const r = await this.#d.gh(cwd, ["pr", "view", "--json", "number,url,title,headRefName,state"], GH_MS);
-    return r.code === 0 ? parsePrView(r.out) : null;
-  }
-
   /** The GitHub section: the CLI's state, then the open pull request for the agent's branch. */
   async prState(laneId: string): Promise<Reply<PrView>> {
     const repo = await this.#repo(laneId);
@@ -507,7 +518,7 @@ export class GitAi {
     if (gh === "blocked") return { ok: true, data: { gh, pr: null, note: `GitHub is turned off here: ${reason}` } };
     if (gh === "missing") return { ok: true, data: { gh, pr: null, note: "The GitHub CLI (gh) is not installed, so checks and review comments cannot be read. Install it from cli.github.com." } };
     if (gh === "signed-out") return { ok: true, data: { gh, pr: null, note: "The GitHub CLI is not signed in. Run gh auth login in a terminal, then reopen this panel." } };
-    const pr = await this.#pr(repo.data);
+    const pr = await viewPr(this.#d, repo.data);
     if (!pr) return { ok: true, data: { gh, pr: null, note: "This agent's branch has no pull request on GitHub." } };
     return { ok: true, data: { gh, pr, note: `Pull request #${pr.number}` } };
   }
@@ -518,7 +529,7 @@ export class GitAi {
     const { gh, reason } = await this.#ghState(repo.data, "git_ai.read_pr");
     if (gh === "blocked") return refuse(`GitHub is turned off here: ${reason}`);
     if (gh !== "ready") return refuse(gh === "missing" ? "The GitHub CLI (gh) is not installed." : "The GitHub CLI is not signed in.");
-    const pr = await this.#pr(repo.data);
+    const pr = await viewPr(this.#d, repo.data);
     return pr ? { ok: true, data: { cwd: repo.data, pr } } : refuse("This agent's branch has no pull request on GitHub.");
   }
 
@@ -592,8 +603,8 @@ export function hookFileRuns(path: string): boolean {
 
 /** The deps that touch the machine: host git (through host_git.ts), the GitHub CLI and the hook check. */
 export const realGitAiIo = {
-  git: async (cwd: string, args: string[], ms?: number, o?: { repoHooks?: boolean }): Promise<RunResult> => {
-    const r = await hostGit(cwd, args, { timeoutMs: ms ?? GIT_MS, repoHooks: o?.repoHooks });
+  git: async (cwd: string, args: string[], ms?: number, o?: GitRunOptions): Promise<RunResult> => {
+    const r = await hostGit(cwd, args, { timeoutMs: ms ?? GIT_MS, repoHooks: o?.repoHooks, push: o?.push });
     return { code: r.code, out: r.out, err: r.err, refused: r.refused };
   },
   gh: (cwd: string, args: string[], ms?: number) => runProcess("gh", cwd, args, ms),

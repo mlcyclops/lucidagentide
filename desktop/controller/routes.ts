@@ -38,6 +38,7 @@ import type { GateDecision } from "../../harness/security/gate.ts";
 import { Telemetry, type EventSink } from "../../harness/telemetry/events.ts";
 import type { LaneEvent, LaneTurnRecord, LaneView } from "../fleet_lanes.ts";
 import { closeLaneWorktree, createRemoteLaneWorktree, removeLaneWorktree } from "../lane_worktree.ts";
+import { CHANGES_ROUTES, type ControllerChanges } from "./changes.ts";
 import type { ControllerLane, ControllerLaneStore } from "./lane_store.ts";
 import { controllerOpenApi } from "./openapi.ts";
 import { DEFAULT_APPROVAL_HOURS, MAX_APPROVAL_HOURS, p256FromSpki, verifyRemoteDecision, type RemoteAsk } from "./remote_policy.ts";
@@ -48,8 +49,10 @@ export const CONTROLLER_ROUTES: ReadonlySet<string> = new Set(
   // ask, decide, deny: P-CTRL-REMOTE.1 (ADR-0531). The controller can read a remote ask and deny it; an allow
   // needs a decision the engine verifies against the paired root, so the controller only carries it.
   // close: ADR-0500. schema: ADR-0537, the one route the UI token also reads here.
-  ["lanes", "spawn", "prompt", "status", "result", "cancel", "close", "ask", "decide", "deny", "schema"].map((r) => `/api/controller/${r}`),
+  // review, commit-status, commit-draft, commit, commit-fix: P-REMOTECHG.1 (ADR-0799), answered by changes.ts.
+  [...["lanes", "spawn", "prompt", "status", "result", "cancel", "close", "ask", "decide", "deny", "schema"].map((r) => `/api/controller/${r}`), ...CHANGES_ROUTES],
 );
+const CHANGES_ROUTE_SET: ReadonlySet<string> = new Set(CHANGES_ROUTES);
 
 /** ADR-0425: at most two controller-owned live lanes per pairing, unless the human granted the pairing its own
  *  `maxLanes` at pairing time (ADR-0509, 1 to PAIRING_LANES_MAX). */
@@ -98,6 +101,9 @@ export interface ControllerDeps {
    *  lane list and mistakes a lane still coming back for one that ended. */
   restoring?: Promise<unknown> | null;
   restoreWaitMs?: number;
+  /** P-REMOTECHG.1 (ADR-0799): review, commit help and worktree setup for a remote lane, on this engine. Absent:
+   *  those routes answer 501 and a remote lane gets no setup. */
+  changes?: ControllerChanges;
 }
 
 /** How long a controller request waits for the boot-time lane restore before it is told to retry. Below the spoke
@@ -168,6 +174,7 @@ const BODY_KEYS: Record<string, { allowed: string[]; required: string[] }> = {
   // for its classification, and a delegate-certified approver's coverage).
   "/api/controller/decide": { allowed: ["laneId", "askId", "decision", "cert", "crl", "spokeCert"], required: ["laneId", "askId", "decision", "cert"] },
   "/api/controller/deny": { allowed: ["laneId", "askId"], required: ["laneId", "askId"] },
+  "/api/controller/commit": { allowed: ["laneId", "message"], required: ["laneId", "message"] },
 };
 
 /** The pairing's own lanes that still exist in the fleet. */
@@ -190,6 +197,7 @@ async function retireLane(deps: ControllerDeps, laneId: string, pairingId: strin
   const rec = deps.lanes.get(laneId);
   if (pairingId) deps.store.removeLane(pairingId, laneId);
   deps.lanes.delete(laneId);
+  deps.changes?.forget(laneId);
   if (!rec?.worktree) return {};
   const c = await closeLaneWorktree(rec.worktree, `LUCID: remote lane ${laneId} ${why}\n\nWhat the lane left uncommitted in its review worktree, committed by the engine so removing the worktree loses nothing.`);
   return c.ok ? { reviewBranch: rec.worktree.branch, commit: c.commit } : { reviewBranch: rec.worktree.branch, worktreeKept: c.reason };
@@ -302,6 +310,14 @@ export async function handleController(req: Request, path: string, pairing: Pair
     deps.store.addLane(pairing.id, id);
     const rec: ControllerLane = { id, pairingId: pairing.id, name: r.lane.name, cwd, model: r.lane.model, sessionId: r.lane.sessionId, turns: 0, transcript: [], ...(wt?.ok ? { worktree: { root: wt.root, path: wt.path, branch: wt.branch } } : {}) };
     deps.lanes.put(rec);
+    // P-REMOTECHG.1 (ADR-0799): the review worktree's setup runs here, on this engine; a repository list this
+    // machine has not approved parks for a remote decision, and the lane's first prompt waits for it.
+    if (wt?.ok) {
+      const setupIds = { runId: Snowflake.next(), sessionId: r.lane.sessionId ?? `controller:${pairing.id}` };
+      const name = pairing.name;
+      deps.changes?.startSetup(id, { root: wt.root, path: wt.path, branch: wt.branch }, (ruling, fields) =>
+        emit(deps, "controller_ruling", setupIds, { pairing: name, lane_id: id, ruling, backend: "remote-changes", ...fields }));
+    }
     return reply(200, { ok: true, data: { lane: laneOut(r.lane, rec) } });
   }
 
@@ -314,10 +330,25 @@ export async function handleController(req: Request, path: string, pairing: Pair
   const lane = (await ownLanes(deps, pairing)).find((l) => l.id === laneId);
   if (!lane) return reply(404, UNKNOWN_LANE);
   const ids = { runId: Snowflake.next(), sessionId: lane.sessionId ?? `controller:${pairing.id}` };
+  // P-REMOTECHG.1 (ADR-0799): work on the lane that is not a turn yet (a prompt waiting for the worktree setup, a
+  // commit waiting on approval or running) counts as running, so the controller keeps watching the lane.
+  const running = deps.fleet.laneRunning(laneId) === true || deps.changes?.running(laneId) === true;
+
+  // ── P-REMOTECHG.1 (ADR-0799): review, commit help (changes.ts) ──────────────────────────────────────────
+  if (CHANGES_ROUTE_SET.has(path)) {
+    if (!deps.changes) return reply(501, { ok: false, error: "this engine does not offer review and commit for remote lanes" });
+    const owner: Pairing = pairing;
+    const r = await deps.changes.handle(req, path, b, {
+      laneId, cwd: lane.cwd, worktree: deps.lanes.get(laneId)?.worktree !== undefined, running: deps.fleet.laneRunning(laneId) === true,
+      beginTurn: (text) => { beginTurn(deps, owner, laneId, ids.runId, text); return { ok: true }; },
+      audit: (ruling, fields) => emit(deps, "controller_ruling", ids, { pairing: owner.name, lane_id: laneId, ruling, backend: "remote-changes", ...fields }),
+    });
+    return reply(r.status, r.body);
+  }
 
   if (path === "/api/controller/status") {
     if (req.method !== "GET" || [...url.searchParams.keys()].some((k) => k !== "laneId")) return malformed();
-    return reply(200, { ok: true, data: { lane: laneOut(lane, deps.lanes.get(laneId)), running: deps.fleet.laneRunning(laneId) === true } });
+    return reply(200, { ok: true, data: { lane: laneOut(lane, deps.lanes.get(laneId)), running } });
   }
 
   if (path === "/api/controller/result") {
@@ -327,7 +358,7 @@ export async function handleController(req: Request, path: string, pairing: Pair
     // ponytail: indices are positions in the lane's capped replay transcript (TRANSCRIPT_MAX_TURNS); a
     // controller that falls 40 turns behind loses the oldest ones. Turn-stable ids if that ever matters.
     const turns = deps.fleet.laneTranscript(laneId).map((t, index) => ({ index, ...t })).filter((t) => t.role === "assistant" && t.index >= Number(sinceRaw)).map(({ index, text }) => ({ index, text }));
-    return reply(200, { ok: true, data: { turns, running: deps.fleet.laneRunning(laneId) === true } });
+    return reply(200, { ok: true, data: { turns, running } });
   }
 
   // ── P-CTRL-REMOTE.1 (ADR-0531): remote decisions on a parked ask ────────────────────────────────────────
@@ -373,6 +404,7 @@ export async function handleController(req: Request, path: string, pairing: Pair
 
   if (path === "/api/controller/cancel") {
     if (!b) return malformed();
+    deps.changes?.dropTurn(laneId); // ADR-0799: a prompt still waiting for the worktree setup never starts
     return reply(200, { ok: true, data: deps.fleet.cancel(laneId) });
   }
 
@@ -396,28 +428,36 @@ export async function handleController(req: Request, path: string, pairing: Pair
 
   // /api/controller/prompt
   if (!b || !b.text || b.text.length > MAX_PROMPT_CHARS) return malformed();
-  if (deps.fleet.laneRunning(laneId)) return reply(409, { ok: false, error: "lane is busy - one turn at a time" });
+  // ADR-0799: a prompt already waiting for the worktree setup, or a commit waiting or running, is a turn too.
+  if (deps.fleet.laneRunning(laneId) || deps.changes?.blocksTurn(laneId)) return reply(409, { ok: false, error: "lane is busy - one turn at a time" });
   const verdict = await deps.scan(b.text);
   if (verdict.block) {
     emit(deps, "controller_turn_blocked", ids, { pairing: pairing.name, lane_id: laneId, verdict: verdict.trustLabel, fail_closed: verdict.failClosed, findings: verdict.findings.length });
     return reply(422, { ok: false, error: verdict.failClosed ? "refused: the security scan is unavailable" : "refused: the security scan quarantined this prompt", verdict: verdict.trustLabel });
   }
   emit(deps, "controller_turn_started", ids, { pairing: pairing.name, lane_id: laneId, verdict: verdict.trustLabel, findings: verdict.findings.length });
-  const wire = controllerPreamble(pairing.name) + b.text;
-  // ADR-0501: marked in flight before it starts, settled when it ends. An engine that dies in between leaves the
-  // mark, and the next boot reports the turn interrupted instead of running it again. A new turn clears the
-  // previous interruption.
+  beginTurn(deps, pairing, laneId, ids.runId, b.text);
+  return reply(202, { ok: true, data: { runId: ids.runId, verdict: verdict.trustLabel } });
+}
+
+/** Start one controller turn whose text already passed its scan. ADR-0501: marked in flight before it starts,
+ *  settled when it ends. An engine that dies in between leaves the mark, and the next boot reports the turn
+ *  interrupted instead of running it again. A new turn clears the previous interruption. ADR-0799: on a lane whose
+ *  worktree setup is not over, the turn starts once it is, led by one LUCID line when the setup did not finish. */
+function beginTurn(deps: ControllerDeps, pairing: Pairing, laneId: string, runId: string, text: string): void {
+  const wire = controllerPreamble(pairing.name) + text;
   const rec = deps.lanes.get(laneId);
   if (rec) {
     delete rec.interrupted;
-    deps.lanes.put({ ...rec, inFlight: { runId: ids.runId, at: new Date().toISOString(), text: wire } });
+    deps.lanes.put({ ...rec, inFlight: { runId, at: new Date().toISOString(), text: wire } });
   }
   // Detached: the turn does not depend on this request (or the controller's process) staying alive. The lane
   // records its own transcript; `result` reads it.
   // A settle that cannot be written leaves the in-flight mark: the worst case is a finished turn reported as
   // interrupted after a restart, never a turn run twice.
-  void deps.fleet.prompt(laneId, wire, () => {}).finally(() => settleLane(deps, laneId, ids.runId)).catch(() => {});
-  return reply(202, { ok: true, data: { runId: ids.runId, verdict: verdict.trustLabel } });
+  const run = (note: string | null) => void deps.fleet.prompt(laneId, note ? `${note}\n\n${wire}` : wire, () => {}).finally(() => settleLane(deps, laneId, runId)).catch(() => {});
+  if (deps.changes) deps.changes.startTurn(laneId, run);
+  else run(null);
 }
 
 /** Whether a running lane's policy is the one a pairing's lane is spawned with (supervised; the pairing's remote

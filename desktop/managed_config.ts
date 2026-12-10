@@ -251,6 +251,11 @@ export interface ManagedConfig {
    *  requires the gate (isolation, sandbox lock, AskSage-only, model or egress allowlists, FIPS) still blocks them.
    *  GPO flat value: `ExternalAgentsAllow` (DWORD). */
   externalAgents?: { allow?: boolean };
+  /** P-TERM.1 (ADR-0800): the built-in Terminal panel (the user's own shell in the workspace or an agent's folder).
+   *  `allow` literally false turns it off and ends every open terminal. Under a regulated posture
+   *  (regulated_policy.regulatedPosture: AsksageOnly, RequireFips or RequireIsolation) it is off unless `allow` is
+   *  literally true; under any other managed config it is on unless false. GPO flat value: `TerminalAllow` (DWORD). */
+  terminal?: { allow?: boolean };
   /** ADR-0804: admin switches for features that reach a third-party service or act on their own. `false` turns one
    *  off. Under a regulated posture (managed AsksageOnly, RequireFips or RequireIsolation) the features marked off by
    *  default in regulated_policy.ts stay off unless the value is literally `true`; CUI lockdown, FIPS and the egress
@@ -500,6 +505,7 @@ export function parseRegistryPolicy(regOutput: string): ManagedConfig | null {
   const brMode = str("BrowserRelay"); if (brMode) cfg.browserRelay = brMode; // the omp Chrome relay host
   const brDir = str("BrowserRelayExtensionDir"); if (brDir) cfg.browserRelayExtensionDir = brDir;
   const xAllow = bool("ExternalAgentsAllow"); if (xAllow !== undefined) cfg.externalAgents = { ...(cfg.externalAgents ?? {}), allow: xAllow }; // P-XCLI.1 (ADR-0791)
+  const tAllow = bool("TerminalAllow"); if (tAllow !== undefined) cfg.terminal = { ...(cfg.terminal ?? {}), allow: tAllow }; // P-TERM.1 (ADR-0800)
 
   // ADR-0804: per-feature admin switches.
   const features: ManagedFeatures = { ...(cfg.features ?? {}) };

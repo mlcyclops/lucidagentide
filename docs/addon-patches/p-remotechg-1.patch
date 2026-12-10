@@ -1,0 +1,161 @@
+P-REMOTECHG.1 (lucidagentide ADR-0799): the remote-spokes add-on half of Review changes and commit help on a remote
+agent. Apply in TechLead187/lucidagentIDEaddon at the repository root (git apply docs/.../p-remotechg-1.patch).
+
+What it adds, and nothing else:
+  - src/engine.ts      EngineClient.review / commitStatus / commitDraft / commit / commitFix over the core engine's new
+                       controller routes (review, commit-status, commit-draft, commit, commit-fix), and a per-call
+                       timeout (a draft waits on the spoke's model).
+  - src/spoke.ts       spoke ops `review` (recall), `commitStatus` (recall) and `commit` (drive; action draft, commit or
+                       fix). Every op goes through #run's existing checks (scope, delegation reach, CRL freshness,
+                       custody, clearance, exact arguments, task ownership). A commit that answers `waiting` (the
+                       repository's hooks would run, so the ENGINE parked it as a RemoteAsk) and a fix (a repair turn)
+                       mark the task working, so #pollTasks announces the parked ask to the hubs and reads the repair's
+                       answer. Each reply rides the existing sealed envelope; a review part is at most 96 KiB of bytes
+                       (128 KiB base64), inside MAX_PLAINTEXT (192 KiB).
+  - plugin/host.ts     HOST_OPS review and commit (POST), so the IDE engine may forward them.
+  - plugin/server.ts   /api/spokes/<n>/review and /api/spokes/<n>/commit (`action` status -> commitStatus, else commit).
+  - plugin/openapi.ts  both ops documented (test/openapi.test.ts requires every HOST_OPS op there).
+No new scope, no relay or envelope change, no new trust: approving a parked commit or a worktree setup stays the
+existing `decide` path, verified by the spoke's engine. test/host.test.ts and test/openapi.test.ts enumerate
+HOST_OPS, so they cover the two new host ops as they stand.
+
+diff --git a/remote-spokes/remote-spoke/src/engine.ts b/remote-spokes/remote-spoke/src/engine.ts
+--- a/remote-spokes/remote-spoke/src/engine.ts
++++ b/remote-spokes/remote-spoke/src/engine.ts
+@@ -91,16 +91,16 @@
+     this.#base = base;
+   }
+ 
+-  async #call<T>(method: "GET" | "POST", route: string, body?: Record<string, string>, query?: Record<string, string>): Promise<EngineResult<T>> {
++  async #call<T>(method: "GET" | "POST", route: string, body?: Record<string, string>, query?: Record<string, string>, timeoutMs = 20_000): Promise<EngineResult<T>> {
+     if (!this.#base) await this.attach();
+     const qs = query ? `?${new URLSearchParams(query)}` : "";
+     let res: Response;
+     try {
+       res = await fetch(`${this.#base}/api/controller/${route}${qs}`, {
+         method,
+         headers: { "x-lucid-token": this.token, ...(body ? { "content-type": "application/json" } : {}) },
+         ...(body ? { body: JSON.stringify(body) } : {}),
+-        signal: AbortSignal.timeout(20_000),
++        signal: AbortSignal.timeout(timeoutMs),
+       });
+     } catch (e) {
+       this.#base = null; // re-run the handshake next time: the engine may have restarted on a new port
+@@ -129,4 +129,13 @@
+     return this.#call<{ allow: boolean; approver: string; presence?: string | null }>("POST", "decide", { laneId, askId, decision, cert, ...(crl ? { crl } : {}), ...(spokeCert ? { spokeCert } : {}) });
+   }
+   deny(laneId: string, askId: string) { return this.#call<{ allow: false }>("POST", "deny", { laneId, askId }); }
++  // lucidagentide ADR-0799 (P-REMOTECHG.1): Review changes and commit help, computed by the engine on its own lane.
++  // A review answers in parts (base64, at most 96 KiB of bytes each) that the hub joins and checks; part 0 without a
++  // snapshot reads the changes now. A commit the repository's hooks would run answers 202 { waiting }: a parked ask
++  // on the lane, released only by a verified decision.
++  review(laneId: string, snapshot?: string, part?: string) { return this.#call<Record<string, unknown>>("GET", "review", undefined, { laneId, ...(snapshot ? { snapshot } : {}), ...(part ? { part } : {}) }, 60_000); }
++  commitStatus(laneId: string) { return this.#call<Record<string, unknown>>("GET", "commit-status", undefined, { laneId }, 60_000); }
++  commitDraft(laneId: string) { return this.#call<Record<string, unknown>>("POST", "commit-draft", { laneId }, undefined, 150_000); }
++  commit(laneId: string, message: string) { return this.#call<Record<string, unknown>>("POST", "commit", { laneId, message }, undefined, 60_000); }
++  commitFix(laneId: string) { return this.#call<Record<string, unknown>>("POST", "commit-fix", { laneId }, undefined, 60_000); }
+ }
+diff --git a/remote-spokes/remote-spoke/src/spoke.ts b/remote-spokes/remote-spoke/src/spoke.ts
+--- a/remote-spokes/remote-spoke/src/spoke.ts
++++ b/remote-spokes/remote-spoke/src/spoke.ts
+@@ -98,5 +98,12 @@
+   // branch) at the root of the task's review worktree and commit it on the review branch, through the checkpoint
+   // helper. Drive, so under custody only the owner or an operator lent drive may ask.
+   handoffNote: { scope: "drive", args: ["task"], required: ["task"] },
++  // lucidagentide ADR-0799 (P-REMOTECHG.1): Review changes and commit help, computed by this spoke's ENGINE on the
++  // task's own lane and carried back sealed like every reply. Reading changes is recall; drafting, committing and
++  // fixing are drive. A commit whose repository hooks would run parks on the lane like any T3 action: only an
++  // approve-scoped hub's signed decision (`decide`) releases it.
++  review: { scope: "recall", args: ["task", "snapshot", "part"], required: ["task"] },
++  commitStatus: { scope: "recall", args: ["task"], required: ["task"] },
++  commit: { scope: "drive", args: ["task", "action", "message"], required: ["task", "action"] },
+   // lucidagentide ADR-0531: parked actions. Any trusted hub may see them; only an approve-scoped hub's signed
+   // decision can release one, and the spoke's ENGINE (not this agent) verifies it. Refusing is always safe, so a
+@@ -833,4 +840,34 @@
+         return this.#close(task!, hub.node, hub.label);
+       case "handoffNote":
+         return this.#handoffNote(task!, hub);
++      // lucidagentide ADR-0799 (P-REMOTECHG.1): the engine reads and commits; this agent checks the arguments and carries them.
++      case "review": {
++        const snapshot = args.snapshot, part = args.part;
++        if ((snapshot !== undefined && (typeof snapshot !== "string" || !/^[0-9a-f]{32}$/.test(snapshot))) || (part !== undefined && (typeof part !== "string" || !/^\d{1,3}$/.test(part)))) return { ok: false, error: "malformed arguments", task: task!.id };
++        const r = await this.d.engine.review(task!.laneId, snapshot as string | undefined, part as string | undefined);
++        if (!r.ok) return r.status === 404 ? this.#laneGone(task!) : { ok: false, error: r.error, task: task!.id };
++        return { ok: true, data: r.data, task: task!.id };
++      }
++      case "commitStatus": {
++        const r = await this.d.engine.commitStatus(task!.laneId);
++        if (!r.ok) return r.status === 404 ? this.#laneGone(task!) : { ok: false, error: r.error, task: task!.id };
++        return { ok: true, data: r.data, task: task!.id };
++      }
++      case "commit": {
++        const t = task!, action = args.action, message = args.message;
++        if (action !== "draft" && action !== "commit" && action !== "fix") return { ok: false, error: "malformed arguments", task: t.id };
++        if (action === "commit" ? typeof message !== "string" || !message.trim() || message.length > 4000 : message !== undefined) return { ok: false, error: "malformed arguments", task: t.id };
++        const r = action === "draft" ? await this.d.engine.commitDraft(t.laneId) : action === "fix" ? await this.d.engine.commitFix(t.laneId) : await this.d.engine.commit(t.laneId, message as string);
++        if (!r.ok) return r.status === 404 ? this.#laneGone(t) : { ok: false, error: r.error, task: t.id };
++        // A commit waiting on approval and a repair turn are work on the lane: watch it as a running task, so the parked
++        // ask reaches the hubs (#pollTasks reads only tasks that are not idle) and the repair's answer is read.
++        if ((action === "commit" && typeof r.data.waiting === "string") || action === "fix") {
++          t.state = "working";
++          if (action === "fix") t.waitingTurn = true;
++          t.updatedAt = this.#now();
++          this.#saveTasks();
++        }
++        if (action !== "draft") this.journal.append(t.id, "task.commit", { action, by: hub.node, byLabel: hub.label, ...(typeof r.data.head === "string" ? { head: r.data.head } : {}), ...(typeof r.data.waiting === "string" ? { waiting: r.data.waiting } : {}) });
++        return { ok: true, data: r.data, task: t.id };
++      }
+       case "approvals": {
+diff --git a/remote-spokes/remote-spoke/plugin/host.ts b/remote-spokes/remote-spoke/plugin/host.ts
+--- a/remote-spokes/remote-spoke/plugin/host.ts
++++ b/remote-spokes/remote-spoke/plugin/host.ts
+@@ -21,4 +21,6 @@
+ /** The spoke ops the IDE may forward, with the method each answers. Everything else stays panel-only. */
+ export const HOST_OPS: Readonly<Record<string, "GET" | "POST">> = {
+   status: "GET", approvals: "GET", recall: "POST", submit: "POST", followup: "POST", cancel: "POST", close: "POST", decide: "POST",
++  // lucidagentide ADR-0799 (P-REMOTECHG.1): Review changes (in parts) and commit help on a remote agent's card.
++  review: "POST", commit: "POST",
+ };
+diff --git a/remote-spokes/remote-spoke/plugin/server.ts b/remote-spokes/remote-spoke/plugin/server.ts
+--- a/remote-spokes/remote-spoke/plugin/server.ts
++++ b/remote-spokes/remote-spoke/plugin/server.ts
+@@ -849,4 +849,19 @@
+     const b = await body(req);
+     return reply(await h.request(spoke, "close", { task: str(b.task, "task") }, 30_000));
+   }
++  // lucidagentide ADR-0799 (P-REMOTECHG.1): Review changes in parts, and commit help, computed by the spoke's engine.
++  // `commit`'s `action` picks the spoke op: `status` reads (recall scope); `draft`, `commit` and `fix` act (drive).
++  if (method === "POST" && op === "review") {
++    const b = await body(req);
++    const snapshot = typeof b.snapshot === "string" && b.snapshot ? { snapshot: b.snapshot } : {};
++    const part = typeof b.part === "string" && b.part ? { part: b.part } : {};
++    return reply(await h.request(spoke, "review", { task: str(b.task, "task"), ...snapshot, ...part }, 90_000));
++  }
++  if (method === "POST" && op === "commit") {
++    const b = await body(req);
++    const task = str(b.task, "task");
++    if (b.action === "status") return reply(await h.request(spoke, "commitStatus", { task }, 90_000));
++    if (b.action !== "draft" && b.action !== "commit" && b.action !== "fix") throw new Error("action must be status, draft, commit or fix");
++    return reply(await h.request(spoke, "commit", { task, action: b.action, ...(b.action === "commit" ? { message: str(b.message, "message") } : {}) }, b.action === "draft" ? 180_000 : 90_000));
++  }
+   // plugin/decide.ts: the same checks for the panel and the IDE. A password hub's password is used once, or (ADR-A105)
+diff --git a/remote-spokes/remote-spoke/plugin/openapi.ts b/remote-spokes/remote-spoke/plugin/openapi.ts
+--- a/remote-spokes/remote-spoke/plugin/openapi.ts
++++ b/remote-spokes/remote-spoke/plugin/openapi.ts
+@@ -345,4 +345,16 @@
+     method: "POST", summary: "End a task's lane and free its slot (ADR-A062)", description: "The reply names the review branch.",
+     body: obj({ task: needed("The task id.") }, ["task"]), ok: SPOKE_REPLY, errors: { 422: "The spoke refused, or no reply in 30 s." },
+   },
++  review: {
++    method: "POST", summary: "Review a task's changes, one part at a time (lucidagentide ADR-0799)",
++    description: "The spoke's engine reads what the task's lane changed and answers it in parts: a base64 `chunk`, `part` of `parts`, and the whole review's `size` and `sha256`. Part 0 without `snapshot` reads the changes now; every other part names the snapshot part 0 answered.",
++    body: obj({ task: needed("The task id."), snapshot: str("The snapshot part 0 answered."), part: str("The part to read, from 0, as a decimal string.") }, ["task"]),
++    ok: SPOKE_REPLY, errors: { 422: "The spoke refused, or no reply in 90 s." },
++  },
++  commit: {
++    method: "POST", summary: "Commit help on a task's review branch (lucidagentide ADR-0799)",
++    description: "`action` status reads (recall scope); draft, commit and fix act (drive scope). A commit the repository's hooks would run answers `waiting`: a parked action on the task, released only by `decide`.",
++    body: obj({ task: needed("The task id."), action: oneOf(["status", "draft", "commit", "fix"]), message: str("The commit message (action commit).") }, ["task", "action"]),
++    ok: SPOKE_REPLY, errors: { 422: "The spoke refused, or no reply in time." },
++  },
+   decide: {

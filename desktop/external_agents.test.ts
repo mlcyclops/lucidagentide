@@ -8,7 +8,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { detectAgents, EXTERNAL_AGENTS, externalAgentEnv, externalAgentPolicy, findOnPath, insideWorktree, launchPlan, NO_TERMINAL_LANE, systemShell, toolCallPaths, type PolicyInput } from "./external_agents.ts";
+import { agentSpec, cliTerminalLaunch, detectAgents, EXTERNAL_AGENTS, externalAgentEnv, externalAgentPolicy, findOnPath, insideWorktree, launchPlan, systemShell, TERMINAL_FALLBACK, toolCallPaths, type PolicyInput } from "./external_agents.ts";
 import { parseRegistryPolicy, type ManagedConfig } from "./managed_config.ts";
 
 const isWin = process.platform === "win32";
@@ -50,12 +50,21 @@ describe("detection", () => {
     expect(claude.launch?.path).toBe(exe(DIR_B, "claude-code-acp"));
   });
 
-  test("a CLI without its ACP adapter is listed with the install command and no terminal-lane fallback", () => {
+  test("a CLI without its ACP adapter is listed with the install command and the terminal fallback (P-TERM.2)", () => {
     const codex = detectAgents(env, onDisk([exe(DIR_B, "codex")])).find((a) => a.id === "codex")!;
     expect(codex.status).toBe("no-adapter");
     expect(codex.launch).toBeUndefined();
+    expect(codex.cli).toBe(true);
     expect(codex.detail).toContain("npm install -g @agentclientprotocol/codex-acp");
-    expect(codex.detail).toContain(NO_TERMINAL_LANE);
+    expect(codex.detail).toContain(TERMINAL_FALLBACK);
+    expect(TERMINAL_FALLBACK).toContain("outside the Lucid gate");
+  });
+
+  test("every row says whether its plain CLI is on PATH and whether it resumes an ACP conversation", () => {
+    const all = detectAgents(env, onDisk([exe(DIR_A, "claude-agent-acp"), exe(DIR_A, "claude")]));
+    expect(all.map((a) => [a.id, a.status, a.cli, a.resume])).toEqual([
+      ["claude", "ready", true, true], ["gemini", "missing", false, true], ["codex", "missing", false, true],
+    ]);
   });
 
   test("nothing on PATH is missing, with how to install it", () => {
@@ -110,6 +119,57 @@ describe("launch plans", () => {
   test("an executable outside Windows runs as itself", () => {
     expect(launchPlan("/usr/local/bin/codex-acp", [], "darwin")).toEqual({ cmd: "/usr/local/bin/codex-acp", args: [], verbatim: false });
     expect(launchPlan("C:\\tools\\codex-acp.exe", [], "win32")).toEqual({ cmd: "C:\\tools\\codex-acp.exe", args: [], verbatim: false });
+  });
+});
+
+describe("terminal launch of the plain CLI (P-TERM.2, ADR-0801)", () => {
+  const claude = agentSpec("claude")!;
+  const codex = agentSpec("codex")!;
+  const hostEnv = { PATH, PATHEXT: ".EXE;.CMD", ComSpec: "C:\\Windows\\system32\\cmd.exe", SystemRoot: "C:\\Windows" };
+  const disk = onDisk([exe(DIR_A, "claude"), exe(DIR_B, "codex")]);
+  const ID = "6f1c2a9e-0b7d-4c55-9a51-2f0d8f3a7b10";
+
+  test("a fresh session runs the CLI by its absolute PATH entry with its fixed arguments only", () => {
+    expect(cliTerminalLaunch(claude, hostEnv, process.platform, disk)).toEqual({ ok: true, command: exe(DIR_A, "claude"), args: [], resumed: false });
+    // Codex keeps its own workspace-write sandbox in the terminal too (the twin of INITIAL_AGENT_MODE over ACP).
+    expect(cliTerminalLaunch(codex, hostEnv, process.platform, disk)).toEqual({ ok: true, command: exe(DIR_B, "codex"), args: ["--sandbox", "workspace-write"], resumed: false });
+  });
+
+  test("a resume passes the adapter's session id after the CLI's own resume arguments", () => {
+    expect(cliTerminalLaunch(claude, hostEnv, process.platform, disk, ID)).toEqual({ ok: true, command: exe(DIR_A, "claude"), args: ["--resume", ID], resumed: true });
+    expect(cliTerminalLaunch(agentSpec("gemini")!, hostEnv, process.platform, onDisk([exe(DIR_A, "gemini")]), ID)).toMatchObject({ ok: true, args: ["--resume", ID] });
+    expect(cliTerminalLaunch(codex, hostEnv, process.platform, disk, ID)).toMatchObject({ ok: true, args: ["--sandbox", "workspace-write", "resume", ID] });
+  });
+
+  test("an id that is not a plain token is refused, so it can never become a flag or shell syntax", () => {
+    for (const bad of ["", "--dangerously-skip-permissions", "-r", "a b", "x;rm -rf ~", "x&calc", "id\nnext", "id\0", "%TEMP%", "\"q\"", "x".repeat(129)]) {
+      const r = cliTerminalLaunch(claude, hostEnv, process.platform, disk, bad);
+      expect(r.ok).toBe(false);
+      if (!r.ok) expect(r.reason).toContain("will not pass");
+    }
+    expect(cliTerminalLaunch(claude, hostEnv, process.platform, disk, "xagent-session-1")).toMatchObject({ ok: true, args: ["--resume", "xagent-session-1"] });
+  });
+
+  test("a CLI that cannot resume by the adapter's id is refused a resume and offered only a fresh session", () => {
+    const noResume = { ...claude, cliResume: null };
+    expect(cliTerminalLaunch(noResume, hostEnv, process.platform, disk, ID)).toEqual({ ok: false, reason: "Claude Code cannot resume this conversation from its own CLI." });
+    expect(cliTerminalLaunch(noResume, hostEnv, process.platform, disk)).toMatchObject({ ok: true, args: [] });
+  });
+
+  test("not on PATH, or only in a relative PATH entry (the agent's own worktree), is refused", () => {
+    expect(cliTerminalLaunch(claude, hostEnv, process.platform, onDisk([]))).toMatchObject({ ok: false, reason: expect.stringContaining("claude was not found on PATH") });
+    const rel = { ...hostEnv, PATH: isWin ? ".;bin" : ".:bin" };
+    expect(cliTerminalLaunch(claude, rel, process.platform, onDisk([join(".", isWin ? "claude.cmd" : "claude"), join("bin", isWin ? "claude.cmd" : "claude")])).ok).toBe(false);
+  });
+
+  test("Windows: a .cmd shim needs cmd.exe by full path, and a shim path cmd.exe would misread is refused", () => {
+    const shim = join("C:\\npm", "claude.cmd");
+    const win = { Path: "C:\\npm", PATHEXT: ".EXE;.CMD", ComSpec: "C:\\Windows\\system32\\cmd.exe", SystemRoot: "C:\\Windows" };
+    expect(cliTerminalLaunch(claude, win, "win32", onDisk([shim]), ID)).toEqual({ ok: true, command: shim, args: ["--resume", ID], resumed: true });
+    const noShell = cliTerminalLaunch(claude, { Path: "C:\\npm", PATHEXT: ".CMD" }, "win32", onDisk([shim]));
+    expect(noShell).toMatchObject({ ok: false, reason: expect.stringContaining("needs cmd.exe") });
+    const meta = join("C:\\a&b", "claude.cmd");
+    expect(cliTerminalLaunch(claude, { ...win, Path: "C:\\a&b" }, "win32", onDisk([meta])).ok).toBe(false);
   });
 });
 
