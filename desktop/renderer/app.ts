@@ -6305,8 +6305,14 @@ function secDeveloper(): string {
   const on = state.developerMode;
   const body = `<label class="set-toggle"><input type="checkbox" id="devModeToggle" ${on ? "checked" : ""}/>
       <span><b>Developer mode</b> - reveal a read-only <b>Logs</b> panel in the rail (telemetry, run lineage, transcripts, gate-block audit) and turn on <b>AskSage tool-call diagnostics</b>. Read-only, on this machine, off by default.</span></label>
-    <div class="set-note">${icon("info", 12)} <span>Turning this on respawns the agent so the diagnostics take effect immediately, then adds a <b>Logs</b> panel to the left rail. Open it and expand <b>AskSage tool calls</b> to watch each request live.</span></div>`;
+    <div class="set-note">${icon("info", 12)} <span>Turning this on respawns the agent so the diagnostics take effect immediately, then adds a <b>Logs</b> panel to the left rail. Open it and expand <b>AskSage tool calls</b> to watch each request live.</span></div>${crashDumpNote()}`;
   return setCard("developer", "Developer", "logs · diagnostics", body, true);
+}
+// P-CRASHDUMP.1 (ADR-0748): where crash dumps are kept, and the honest caveat about what is in them.
+function crashDumpNote(): string {
+  const dir = state.buildInfo?.crashDumpDir;
+  if (!dir) return "";
+  return `<div class="set-note" id="crashDumpNote">${icon("info", 12)} <span>Crash dumps are kept in <code>${esc(dir)}</code>; old ones are pruned at startup. They stay on this machine and are never uploaded, but a dump can hold prompt text and secrets that were in memory, so share one only with someone you trust.</span></div>`;
 }
 // "More providers" = third-party / non-U.S. / custom aggregators. The list is HIDDEN behind a typed
 // ACKNOWLEDGE gate (mirrors the China-origin unlock) because these route outside U.S. jurisdiction or
