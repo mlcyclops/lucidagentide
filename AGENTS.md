@@ -188,6 +188,25 @@ carries the ticked "UX review" checklist from `.github/pull_request_template.md`
 complexity budget. CI runs `tools/ux_pr_gate.ts`, which also fails on any em dash
 in an added UI line (ADR-0617).
 
+### 13. A prompt-bar fix lands on every prompt bar.
+
+LUCID has several prompt bars: the main composer, each Fleet lane card, the Agent
+Worlds panel an avatar opens (Direct and Talk), and Ask Lucid. They are listed,
+each with its goal and what it carries (text, images, files, folders, knowledge,
+voice), in `tools/prompt_bars.json`. A bug found on one bar is assumed to exist on
+the others until checked, and a feature added to one is offered on every bar whose
+goal includes it. Each bar uses the shared pipeline (`attach_ui.ts`, POST
+`/api/attachments`, `desktop/attachments.ts`), never a private copy.
+
+- A PR that changes prompt-bar code carries one `Prompt bars:` line naming every
+  bar id, with what the PR did for it or why it is outside that bar's goal (or
+  `Prompt bars: all`). CI (`tools/ux_pr_gate.ts`) fails the PR without it.
+- A change to attaching or dictation runs `make demo-P-PROMPTBARS.1`, which drives
+  the "+" and the Dictate button of every bar that carries them with real input.
+- A new prompt bar is added to `tools/prompt_bars.json` in the PR that adds it. A
+  test fails when a renderer module builds a file tray, a "+" menu or a Dictate
+  button and is not listed (ADR-0753, ADR-0754).
+
 -----
 
 ## Frozen contract files (changing any one is its own increment + ADR)

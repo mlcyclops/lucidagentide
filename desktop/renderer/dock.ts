@@ -217,7 +217,10 @@ export interface DockOptions {
   zoomOf?: string;
   /** P-ASKLUCID.SPEED1b: selector of a panel that hugs the window's right edge (the inspector rail). A right dock
    *  then flies out to its LEFT, over the page and its popups, instead of taking the window's edge and pushing
-   *  that panel inward; it reserves no page space. Absent: the right dock takes the edge and reserves space. */
+   *  that panel inward; it reserves no page space. Absent: the right dock takes the edge and reserves space.
+   *  P-ASKLUCID.EDGE1: the fly-out holds only while that panel is really there. When it is hidden (a right-edge
+   *  surface such as Knowledge took its place) or covered by one of `overlays`, the dock takes the window's edge
+   *  and reserves space again, so the surface under it shrinks beside the dock instead of losing its right end. */
   rightOf?: string;
   /** #781: selector of a bottom region (the composer) a floating dock opens above until it is placed. */
   above?: string;
@@ -225,6 +228,8 @@ export interface DockOptions {
   clear?: string;
   /** #781 rework: the unplaced float is at least tall enough to show `row` (first match) whole inside `scroll`. */
   fit?: { scroll: string; row: string };
+  /** Selector matching the full-window views that cover the `rightOf` panel while shown (Fleet Orbit, Visualize). */
+  overlays?: string;
   headerStart?: Node;
   body?: Node;
   pillContent?: Node;
@@ -334,6 +339,15 @@ export function createDock(opts: DockOptions): DockHandle {
       const ab = opts.above ? document.querySelector<HTMLElement>(opts.above) : null;
       for (const e of [sc, ab]) if (e) ro.observe(e);
     }
+    // P-ASKLUCID.EDGE1: an overlay that covers the rail opening or closing moves a right dock between the fly-out
+    // and the edge. The overlays are built lazily and shown by their `hidden` attribute.
+    const overlays = opts.overlays;
+    if (host && overlays && typeof MutationObserver !== "undefined") {
+      const hits = (n: Node): boolean => n instanceof Element && n.matches(overlays.replace(/:not\(\[hidden\]\)/g, ""));
+      new MutationObserver((ms) => {
+        if ((laid === "right" || (state.mode === "floating" && !state.fp)) && ms.some((m) => hits(m.target) || [...m.addedNodes, ...m.removedNodes].some(hits))) apply();
+      }).observe(document.body, { childList: true, attributes: true, attributeFilter: ["hidden"], subtree: true });
+    }
     reload();
   };
 
@@ -348,12 +362,15 @@ export function createDock(opts: DockOptions): DockHandle {
   };
 
   /** Px a right dock keeps clear at the window's right edge: the width of the `rightOf` panel when it is shown
-   *  against that edge, else 0. */
+   *  against that edge and no overlay covers it, else 0 (then the dock takes the edge and reserves space). */
   const rightInset = (): number => {
     const host = opts.rightOf ? document.querySelector<HTMLElement>(opts.rightOf) : null;
     if (!host || host.offsetParent === null) return 0;
+    if (opts.overlays && document.querySelector(opts.overlays)) return 0;
     const r = host.getBoundingClientRect();
-    return r.width > 0 && r.right >= window.innerWidth - 2 ? Math.max(0, Math.round(window.innerWidth - r.left)) : 0;
+    // Measured as if the page were not pushed: while this dock reserves the edge, the panel sits its width inward.
+    const pushed = document.documentElement.classList.contains("ask-r") ? state.w : 0;
+    return r.width > 0 && r.right + pushed >= window.innerWidth - 2 ? Math.max(0, Math.round(window.innerWidth - r.left - pushed)) : 0;
   };
   /** The viewport a right dock sizes itself in: the window minus the inset. */
   const rightViewport = (vp: Viewport): Viewport => ({ w: Math.max(0, vp.w - rightInset()), h: vp.h });
@@ -361,7 +378,7 @@ export function createDock(opts: DockOptions): DockHandle {
   const reserve = (): void => {
     const de = document.documentElement;
     const r = reservesSpace(laid, open && !state.minimized, viewport());
-    if (opts.rightOf) r.right = false; // a fly-out over the page, beside the right panel: nothing moves under it
+    if (r.right && rightInset() > 0) r.right = false; // a fly-out over the page, beside the right panel: nothing moves under it
     de.classList.toggle("ask-r", r.right);
     de.classList.toggle("ask-b", r.bottom);
     const zoomEl = opts.zoomOf ? document.querySelector(opts.zoomOf) : null;
@@ -456,7 +473,7 @@ export function createDock(opts: DockOptions): DockHandle {
   const slideFrames = (inbound: boolean): Keyframe[] => {
     const r = root.getBoundingClientRect();
     // Beside a right panel (rightOf) it flies out from that panel's edge: a short slide, not across the panel.
-    const off = laid === "bottom" ? `translateY(${Math.round(r.height + 24)}px)` : laid === "right" ? `translateX(${opts.rightOf ? 40 : Math.round(r.width + 24)}px)` : "translateX(56px)";
+    const off = laid === "bottom" ? `translateY(${Math.round(r.height + 24)}px)` : laid === "right" ? `translateX(${rightInset() > 0 ? 40 : Math.round(r.width + 24)}px)` : "translateX(56px)";
     const from: Keyframe = { transform: off, opacity: 0 };
     const to: Keyframe = { transform: "translate(0, 0)", opacity: 1 };
     return inbound ? [from, to] : [to, from];

@@ -6908,3 +6908,37 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped (2026-12-04):** `compact` layout/render option and CLI `--compact` (no 720px minimum frame, 32-unit margin); the frame takes in overhanging edge routes and label pills; lucid-sketch skill documents the flag and the single-column phone spec rule (ADR-0740).
 - **stubbed:** none.
 - **next:** lucid-agents.com learn.html ships its sketches with compact phone drawings (add-on ADR-A185).
+- **shipped (2026-12-06):** P-UPDATE.2 (ADR-0742, #753): packaged gate DB (agent_obs.duckdb + .wal + .mirror.json) lives under LUCID_DATA_ROOT with a one-time rename out of the install folder; the scanner sidecar runs `python -B` so no __pycache__ lands in resources/repo; `make demo-P-UPDATE.2`.
+- **stubbed:** install-folder hash check runs against a simulated packaged layout, not a real NSIS/dmg build (none buildable on this mac).
+- **next:** P-UPDATE.3 per ADR-0743.
+## P-FLEET.MIN1: docks stay below the titlebar; the Fleet Minimize button works everywhere; the dock pours into its pill
+- **shipped (2026-12-06):** no dock covers the titlebar (clampToViewport keeps every dock below it, so the window stays easy to move and Minimize never falls in its drag region), the button sits above the corner resize handle, a genie minimize/restore into the status-bar pill (instant under reduced motion or CPU/memory at 80%+), and a bigger padded pill hit area (ADR-0751).
+- **stubbed:** none.
+- **next:** give the share and join docks the genie once they have a load signal.
+## P-VIZ.IDLE1: the Agent Worlds panel no longer treats an idle agent as busy
+- **shipped (2026-12-07):** the panel's Send, Stop turn and empty transcript follow the lane's own status word (lane_view_model.vizLaneBusy), so an idle agent ("awaiting-input") takes a prompt at once like the Fleet card instead of staging it; demo_p_viz_idle_1.mjs proves it in the real UI.
+- **stubbed:** none.
+- **next:** the subagent-runs poll still visits idle lanes it reads as waiting; give it the same rule to save the calls.
+- shipped: #853 (ADR-0803) the classic terminal hub is removed: `lucid hub` prints a removal note and exits 2; no Fleet/Orbit hub button, no /api/hub/open, no lucid-hub bin, demos, Makefile targets or skill; Herd keeps hub_tui/control/spaces/tmux_verbs/agents_panel/palette.
+- stubbed: nothing; plugins/herd text still says "the classic lucid hub is unchanged" (Herd untouched by owner rule).
+- next: Herd help text follow-up; #851 author decides on its Classic hub tab.
+## P-PROMPTBARS.1: a PDF from any prompt bar is read; the Agent Worlds panel takes files; a prompt-bar fix lands on every bar
+- **shipped (2026-12-07):** PDFs no longer come back Blocked on the composer, lanes and Ask Lucid (pdf.js got a Node Buffer); the Agent Worlds panel's "+" adds files and folders like the lane card; tools/prompt_bars.json lists the bars, AGENTS.md #13 and the PR gate require every prompt-bar PR to name them, and demo_p_promptbars_1.mjs drives each bar's "+" (ADR-0753).
+- **stubbed:** none.
+- **next:** give the Worlds panel's "+" Knowledge and Skills once their pickers open above the Agent Worlds overlay.
+## P-STT.LANE1: the Fleet lane cards, the Agent Worlds panel and Ask Lucid dictate like the main composer
+- **shipped (2026-12-07):** a Dictate button with the live waveform on every lane card, the Agent Worlds panel and Ask Lucid; one shared session module (dictation_mic.ts) behind them and the main composer; Ctrl+D dictates into the focused bar; demo_p_promptbars_1.mjs dictates into every bar with a stub engine and a fake mic (ADR-0754).
+- **stubbed:** none.
+- **next:** let Talk's one-question mic use dictation_mic's waveform so every mic in LUCID looks the same.
+## P-ASKLUCID.EDGE1: Ask Lucid docked right no longer hides the Knowledge or Fleet Orbit header's right end
+- **shipped (2026-12-09):** the fly-out beside the rail holds only while the rail is there; over Knowledge, the Fleet Orbit, Visualize or the Knowledge World he takes the edge and the view shrinks beside him; full-window views give way by the dock's real width; the Fleet Orbit header wraps; demo_p_asklucid_edge_1.mjs proves it wide and narrow (ADR-0807).
+- **stubbed:** none.
+- **next:** let the floating Fleet grid dock shift clear of a docked Ask Lucid too, since its right end still sits under him on the chat.
+## P-ULTRA.1 (ADR-0808): omp 19.4.10 and the Google AI Ultra plan card (beta)
+- **shipped (2026-12-10):** omp 19.4.10 (LSP source-policy port in the welcome extension; R-07 at 103 ids); a "Google · AI Ultra plan (pilot)" card on omp's own `google-ai-ultra` login, gated behind LUCID's acceptance (personal accounts only, Unpaid Services Terms, pilot through 2027-01-09) with omp's terms line read live; gated cards take their words from the engine; CUI lockdown refuses the sign-in and never routes its models; Herd's classic TUI alias patched onto the 19.4.10 stack; relay host lists Helium; demo_p_ultra_1.mjs (both themes, two widths).
+- **stubbed:** cost showback labels these models as omp-reported cost, not plan allowance; `ultraPilotEnded` is not yet shown on the card; eligibility of an omp-SDK host is unconfirmed with Google and omp.
+- **next:** ask Google (AI Studio feedback) and can1357 whether an omp-SDK host is covered; a UI demo for the Ultra card on an isolated QA engine; cut it into the next beta.
+## Release cut: v2.8.2-beta.1 (prerelease): Google AI Ultra plan sign-in
+- **shipped (2026-12-10):** v2.8.2-beta.1 = 2.8.1 plus master through #861 (omp 19.4.10 and the Google AI Ultra plan card for Gemini 4 Neon, Carbon, Hydrogen and 3.5 Flash-Lite, ADR-0808) and #860 (Ask Lucid docked right clears Knowledge and the Fleet Orbit header, ADR-0807); quiet in What's new; README prerelease links; published as a GitHub prerelease by the beta_release dispatch.
+- **stubbed:** no live Gemini request has run on the Ultra card yet; this beta is that test.
+- **next:** sign in with a personal AI Ultra account on the beta and run Gemini 4 Neon; record the result in ADR-0808.

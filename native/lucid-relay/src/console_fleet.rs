@@ -266,9 +266,18 @@ const SERVICE_WHYS: [&str; 5] = ["none", "wrong-product", "wrong-root", "expired
 /// The 5.6 `state` frame's license object (3.4.1, R7-L1), exactly `{id, exp, state, daysLeft, service: {state,
 /// stopsAt, why, upgradePeriodEnds}}`: every key present, `id` text or null, `exp`, `daysLeft`, `stopsAt` and
 /// `upgradePeriodEnds` integers or null, `state` text, `service.state` one of the four and `why` one of the five or
-/// null. None for anything else: the frame is refused (`fleet-op`), never normalized field by field.
+/// null. MR-2a 7.4: an optional sixth key `relays`, exactly `{used, licensed, state, day}` (`used` and `licensed`
+/// integers 0 to RELAYS_MAX, `state` `ok`, `over` or `refused`, `day` an integer 0 to 10000 or null); older relays omit
+/// it. None for anything else: the frame is refused (`fleet-op`), never normalized field by field.
 fn license_report(v: &Value) -> Option<Value> {
-    let o = v.as_object().filter(|o| o.len() == 5)?;
+    let o = v.as_object()?;
+    let relays = match o.get("relays") {
+        None => None,
+        Some(r) => Some(relays_report(r)?),
+    };
+    if o.len() != 5 + usize::from(relays.is_some()) {
+        return None;
+    }
     let s = o.get("service")?.as_object().filter(|s| s.len() == 4)?;
     let int = |x: Option<&Value>| match x? {
         Value::Null => Some(Value::Null),
@@ -284,10 +293,28 @@ fn license_report(v: &Value) -> Option<Value> {
         w => Value::from(*SERVICE_WHYS.iter().find(|x| w.as_str() == Some(**x))?),
     };
     let state = SERVICE_STATES.iter().copied().find(|x| s.get("state").and_then(Value::as_str) == Some(*x))?;
-    Some(json!({
+    let mut out = json!({
         "id": id, "exp": int(o.get("exp"))?, "state": text(o.get("state")?, 16)?, "daysLeft": int(o.get("daysLeft"))?,
         "service": { "state": state, "stopsAt": int(s.get("stopsAt"))?, "why": why, "upgradePeriodEnds": int(s.get("upgradePeriodEnds"))? },
-    }))
+    });
+    if let Some(r) = relays {
+        out["relays"] = r;
+    }
+    Some(out)
+}
+
+const RELAY_STATES: [&str; 3] = ["ok", "over", "refused"];
+
+/// MR-2a 7.4: a state frame's `license.relays`, exactly `{used, licensed, state, day}`.
+fn relays_report(v: &Value) -> Option<Value> {
+    let o = v.as_object().filter(|o| o.len() == 4)?;
+    let count = |k: &str| o.get(k)?.as_u64().filter(|n| *n <= crate::fleet_wire::RELAYS_MAX as u64);
+    let state = RELAY_STATES.iter().copied().find(|x| o.get("state").and_then(Value::as_str) == Some(*x))?;
+    let day = match o.get("day")? {
+        Value::Null => Value::Null,
+        d => Value::from(d.as_u64().filter(|d| *d <= 10_000)?),
+    };
+    Some(json!({ "used": count("used")?, "licensed": count("licensed")?, "state": state, "day": day }))
 }
 
 /// A relay's service at `t` from what it last pushed (8.1): its `exp` and `stopsAt` carry it on while it is silent,
@@ -1794,6 +1821,8 @@ impl Fleet {
                 "service": service_state_of(&lic), "stopsAt": lic.get("service").and_then(|s| s.get("stopsAt")).and_then(Value::as_i64),
                 "why": lic.get("service").and_then(|s| s.get("why")).and_then(Value::as_str).filter(|w| SERVICE_WHYS.contains(w)),
                 "words": (service_state_of(&lic) == Some("stopped")).then_some(STOPPED_WORDS),
+                // MR-2a 7.4: relays used of licensed (null from relays that do not report it)
+                "relays": lic.get("relays").cloned().unwrap_or(Value::Null),
             },
             "health": self.health(rec, connected, t), "scopes": rec.scopes, "pendingScopes": rec.pending_scopes,
             "readOnly": rec.report_bool("readOnly"), "confirm": strings(rec.report.get("confirm")), "certNotAfter": cert,
@@ -2700,7 +2729,7 @@ impl Fleet {
             .filter(|x| x.state.live())
             .map(|x| {
                 let lic = x.report.get("license").cloned().unwrap_or(Value::Null);
-                json!({ "relay": x.id, "product": product_str(x.product), "license": { "state": lic.get("state"), "daysLeft": lic.get("daysLeft"), "id": lic.get("id"), "exp": lic.get("exp"), "service": lic.get("service") }, "seats": x.counts.get("people").cloned().unwrap_or(Value::Null) })
+                json!({ "relay": x.id, "product": product_str(x.product), "license": { "state": lic.get("state"), "daysLeft": lic.get("daysLeft"), "id": lic.get("id"), "exp": lic.get("exp"), "service": lic.get("service") }, "seats": x.counts.get("people").cloned().unwrap_or(Value::Null), "relays": lic.get("relays").cloned().unwrap_or(Value::Null) })
             })
             .collect();
         let library: Vec<Value> = self.book.lock().library.iter().map(|l| { let mut l = l.clone(); if let Some(o) = l.as_object_mut() { o.remove("token"); } l }).collect();
@@ -4223,7 +4252,33 @@ fn cluster_view(report: Option<&Value>) -> Value {
         "lagS": c.get("lagS").and_then(Value::as_f64).filter(|l| l.is_finite() && *l >= 0.0), "peer": text(peer),
         "witness": c.get("witness").and_then(Value::as_bool), "autoPromote": c.get("autoPromote").and_then(Value::as_bool),
         "directoryVersion": c.get("directoryVersion").and_then(Value::as_u64), "directoryExpires": directory_expires(c.get("directoryExpires")),
+        // MR-2a 7.4: the mesh (pair mode, and relays from before MR-2a, report none of these)
+        "mode": str_of(c.get("mode")).filter(|m| matches!(*m, "pair" | "mesh")),
+        "coordinator": text(c.get("coordinator")), "meshDirectoryVersion": c.get("meshDirectoryVersion").and_then(Value::as_u64),
+        "peers": mesh_peers(c.get("peers")),
     })
+}
+
+/// MR-2a 7.4: a mesh relay's reported `peers`, at most 100, each `{node, region, role, heardAt, lagGen, refused}`
+/// (unknown values null); an empty list outside a mesh.
+fn mesh_peers(v: Option<&Value>) -> Value {
+    let text = |v: Option<&Value>| str_of(v).map(|s| clean(s).chars().take(64).collect::<String>());
+    let peers: Vec<Value> = v
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_object)
+        .take(crate::meet_relays::NODES_MAX)
+        .map(|p| {
+            json!({
+                "node": text(p.get("node")), "region": text(p.get("region")),
+                "role": str_of(p.get("role")).filter(|r| matches!(*r, "active" | "standby" | "fenced")),
+                "heardAt": p.get("heardAt").and_then(Value::as_i64), "lagGen": p.get("lagGen").and_then(Value::as_u64),
+                "refused": p.get("refused").and_then(Value::as_bool).unwrap_or(false),
+            })
+        })
+        .collect();
+    Value::Array(peers)
 }
 
 /// A reported `directoryExpires` (RFC 3339) in ms, as the console's other times are.
@@ -8216,6 +8271,34 @@ mod state_frame_tests {
         }
         assert_eq!(license_report(&good), Some(good.clone()));
     }
+
+    /// MR-2a 7.4: the optional `relays` object is taken exactly; a report without it is taken as before.
+    #[test]
+    fn the_license_report_takes_the_relay_count_exactly_and_without_it() {
+        let v = vector();
+        let good = v["cases"][0]["frame"]["body"]["license"].clone();
+        assert!(good.get("relays").is_none());
+        assert_eq!(license_report(&good), Some(good.clone()));
+        let with = |r: Value| {
+            let mut l = good.clone();
+            l["relays"] = r;
+            l
+        };
+        for r in [json!({"used": 3, "licensed": 2, "state": "over", "day": 4}), json!({"used": 1, "licensed": 0, "state": "ok", "day": null}), json!({"used": 3, "licensed": 2, "state": "refused", "day": 14})] {
+            let l = with(r);
+            assert_eq!(license_report(&l), Some(l.clone()));
+        }
+        for (what, r) in [
+            ("an unknown state", json!({"used": 3, "licensed": 2, "state": "late", "day": 4})),
+            ("a negative count", json!({"used": -1, "licensed": 2, "state": "ok", "day": null})),
+            ("a count past the console's relays", json!({"used": 201, "licensed": 2, "state": "over", "day": 1})),
+            ("a missing day", json!({"used": 3, "licensed": 2, "state": "over"})),
+            ("an extra key", json!({"used": 3, "licensed": 2, "state": "over", "day": 4, "x": 1})),
+            ("not an object", json!(3)),
+        ] {
+            assert_eq!(license_report(&with(r)), None, "{what}");
+        }
+    }
 }
 
 #[cfg(test)]
@@ -9578,6 +9661,21 @@ mod tests {
         assert_eq!(soon[0]["args"]["days"], 28);
         assert_eq!(items(t + 61 * DAY_MS)[0]["kind"], "relay-directory-expired");
         assert!(h.f.attention_items(&h.c, t + 31 * DAY_MS).iter().any(|a| a["kind"] == "relay-directory-expiring"));
+    }
+
+    /// MR-2a 7.4: a mesh relay's cluster report shows its mode, coordinator, mesh directory version and peers (at most
+    /// 100, cleaned); a pair report shows no peers.
+    #[test]
+    fn a_mesh_cluster_report_shows_coordinator_and_peers() {
+        let peer = |i: usize| json!({ "node": format!("n{i}"), "region": "home", "role": if i == 0 { "active" } else { "standby" }, "epoch": 2, "heardAt": 1_764_800_000_000_i64, "applied": 9, "lagGen": i, "refused": i == 2 });
+        let peers: Vec<Value> = (0..105).map(peer).collect();
+        let v = cluster_view(Some(&json!({ "cluster": "emertins-meet", "node": "n0", "mode": "mesh", "role": "active", "epoch": 2, "coordinator": "n0\u{7}", "meshDirectoryVersion": 7, "peers": peers })));
+        assert_eq!((v["mode"].as_str(), v["coordinator"].as_str(), v["meshDirectoryVersion"].as_u64()), (Some("mesh"), Some("n0"), Some(7)));
+        let shown = v["peers"].as_array().unwrap();
+        assert_eq!(shown.len(), 100);
+        assert_eq!(shown[2], json!({ "node": "n2", "region": "home", "role": "standby", "heardAt": 1_764_800_000_000_i64, "lagGen": 2, "refused": true }));
+        let pair = cluster_view(Some(&json!({ "cluster": "c", "node": "lab", "mode": "pair", "role": "active", "peer": "azure" })));
+        assert_eq!((pair["mode"].as_str(), pair["peers"].as_array().map(Vec::len), pair["coordinator"].is_null()), (Some("pair"), Some(0), true));
     }
 
     #[test]

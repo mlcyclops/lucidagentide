@@ -1,14 +1,15 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-// P-TUI.1 (part) - `lucid hub`: the terminal hub as a PANE MULTIPLEXER (docs/TUI.md, ADR-0420).
+// P-TUI.1 (part) - the terminal hub as a PANE MULTIPLEXER (docs/TUI.md, ADR-0420). The classic
+// `lucid hub` command is gone (ADR-0803); this module stays because Herd (plugins/herd) renders it.
 //
 // The operator's model is herdr/cmux, not a page switcher: a branded chrome (top bar, deck sidebar
 // with live badges, status bar), panes split out of a binary tree, any capability deck in any pane.
 // Every deck is a thin renderer over the SAME engine /api the desktop renderer calls (capability
 // parity by construction). The engine is found and proven through the P-TUI.0 discovery seam
 // (ADR-0419) - and when none is running the hub SPAWNS its own headless engine and owns its
-// lifetime, so `lucid hub` is one command with no setup. The gate stays in the engine's omp child:
+// lifetime (attachOrSpawnEngine), so Herd needs no setup. The gate stays in the engine's omp child:
 // this client scans nothing and releases nothing by itself; the Security deck's a/i call the same
 // audited human-only routes as the GUI panel.
 //
@@ -17,9 +18,8 @@
 // Chat deck, palette and directional focus/resize are the rest of P-TUI.1.
 //
 // P-TUI.3 (ADR-0436): the layout lives in SPACES (hub_spaces.ts: named root layouts, stable pane ids
-// s1:p2), `:` opens a command prompt running the same tmux/hub verbs as `lucid hub <cmd>`, and a
-// loopback control server (hub_control.ts) lets an agent drive this hub. `lucid hub --headless` is
-// this same hub with no terminal attached.
+// s1:p2), `:` opens a command prompt running the same tmux/hub verbs as `lucid herd <cmd>`, and a
+// loopback control server (hub_control.ts) lets an agent drive this hub.
 //
 // P-TUI.5 (ADR-0433): spaces hold TABS (hub_spaces.ts v2), and a persistent left RAIL lists every
 // space with its tabs beneath (focus marker, pane counts, live lane badges), with an AGENTS region
@@ -44,13 +44,13 @@
 // gated `lucid tui` read as one product: LUCID magenta chrome, cyan focus, the styles.css status hues.
 
 import chalk from "@oh-my-pi/pi-utils/chalk";
-import { matchesKey, parseSgrMouse, ProcessTerminal, TUI, truncateToWidth, type Component } from "@oh-my-pi/pi-tui-classic";
+import { matchesKey, parseSgrMouse, truncateToWidth, type Component } from "@oh-my-pi/pi-tui-classic";
 import { join } from "node:path";
 import { discoveryDir, listDiscoveries, pruneStaleDiscovery, verifyDiscovery, type EngineDiscovery } from "../../desktop/engine_discovery.ts";
 import { agentPrioritiesPath, agentRailLine, HubAgentsPanel, laneLocations, statusGlyph, type AgentRow, type AgentsPanelRow, type GlyphHue, type LaneAttention } from "./hub_agents_panel.ts";
-import { createHubExecutor, startHubControl } from "./hub_control.ts";
+import { createHubExecutor } from "./hub_control.ts";
 import { buildPaletteItems, filterPalette, type PaletteItem } from "./hub_palette.ts";
-import { HubOpError, leaves, loadSpaces, saveSpaces, slotLabel, Spaces, spacePanes, spacesPath, type PaneDeck, type PaneLeaf, type PaneNode } from "./hub_spaces.ts";
+import { HubOpError, leaves, slotLabel, Spaces, spacePanes, type PaneDeck, type PaneLeaf, type PaneNode } from "./hub_spaces.ts";
 import { parseHubCommand, tokenize, type HubOp } from "./hub_tmux_verbs.ts";
 
 // styles.css palette (desktop/renderer/styles.css) - the single source of the brand.
@@ -1517,7 +1517,7 @@ export class HubComponent implements Component {
     this.#railActivate(this.#geom.rail?.[hit.row]);
   }
 
-  /** The rail column, exactly RAIL_W wide per row. The selected row (keyboard on the rail) inverts. */
+  /** The rail column, RAIL_W - 1 wide per row (render adds the divider cell). The selected row (keyboard on the rail) inverts. */
   #railBlock(rows: readonly RailRow[], h: number): string[] {
     const w = RAIL_W - 1;
     const lanes = arr(this.#data?.fleet.lanes).map(rec);
@@ -1557,7 +1557,7 @@ export class HubComponent implements Component {
     };
     const body = shown.slice(0, h).map((r, i) => (this.#railFocus && i === this.#railSel ? chalk.inverse(TXT(railLine(r, w))) : railLine(r, w, paint)));
     while (body.length < h) body.push(" ".repeat(w));
-    return body.map((l) => l + LINE("│"));
+    return body;
   }
 
   /** Remove the selected whitelist entry - standing access leaves the ledger the moment you say so. */
@@ -1621,8 +1621,7 @@ export class HubComponent implements Component {
     return body.map((line) => {
       // Exact track width or the whole pane column to the right shears (invariant 11's spirit).
       const cut = truncateToWidth(line, w - 1);
-      const pad = Math.max(0, w - 1 - Bun.stringWidth(cut));
-      return cut + " ".repeat(pad) + LINE("│");
+      return cut + " ".repeat(Math.max(0, w - 1 - Bun.stringWidth(cut)));
     });
   }
 
@@ -1964,7 +1963,10 @@ export class HubComponent implements Component {
       strip: { row: 1 + bodyH, cells: strip.cells },
     };
     const column = rail ? this.#railBlock(rail, bodyH) : left ? this.#sidebarBlock(bodyH) : null;
-    const body = column ? column.map((s, i) => s + (panes[i] ?? "")) : panes;
+    // #809: the column owns w - 1 cells; its last cell is the divider only when an overlay replaced
+    // the pane boxes. Otherwise each pane box's own left border is the one shared rule.
+    const sep = overlaid ? LINE("│") : " ";
+    const body = column ? column.map((s, i) => s + sep + (panes[i] ?? "")) : panes;
     // ADR-0541: a Herd server names its instance and how many terminals are on it right now.
     const rightPlain = this.#server
       ? `${this.#engine.flavor} engine · herd ${this.#server.name} · ${this.#server.clients()} attached `
@@ -1985,11 +1987,32 @@ export class HubComponent implements Component {
             ? ` rename ${this.#promptKind === "space-rename" ? "space" : "tab"}: ${this.#prompt.text}▌  (⏎ save · esc cancel)`
           : "";
     const hint = this.#reader ? " j/k scroll · ctrl+u/d page · esc closes the page" : this.#help ? " any key closes help" : this.#palette ? " palette: type to filter · ⇅ or ⌃n/⌃p move · ⏎ act · esc closes" : composing || ` ${this.#prompt ? DECK_HINTS.prompting : this.#railFocus && railOn ? DECK_HINTS.rail : deckHint} · ⌃k palette · ? help`;
-    const leftPlain = truncateToWidth(composing || (this.#status ? ` ${this.#status}` : hint), Math.max(0, width - Bun.stringWidth(rightPlain) - 1));
-    const pad = Math.max(1, width - Bun.stringWidth(leftPlain) - Bun.stringWidth(rightPlain));
+    const room = Math.max(0, width - Bun.stringWidth(rightPlain) - 2);
+    const leftPlain = composing || this.#status ? truncateToWidth(composing || ` ${this.#status}`, room) : fitHint(hint, room);
+    const pad = Math.max(0, width - Bun.stringWidth(leftPlain) - Bun.stringWidth(rightPlain));
     const statusBar = (this.#status ? AMBER(leftPlain) : TXT_3(leftPlain)) + " ".repeat(pad) + TXT_3(rightPlain);
     return [this.#topBar(width), ...body, strip.line, statusBar];
   }
+}
+
+/** #811: fit a ` a · b · c` hint into `max` cells. The last item (`? help`) always stays last and the
+ *  first item (in Herd often a notice or error) always stays first, char-truncated when it alone
+ *  is too wide. Middle items that do not fit are skipped, so a long one does not hide later ones.
+ *  When the first item would shrink below 10 cells, the last item alone is shown; a single-item hint
+ *  just char-truncates. */
+export function fitHint(hint: string, max: number): string {
+  const items = hint.split(" · ");
+  if (items.length === 1) return truncateToWidth(hint, max);
+  const first = items[0]!;
+  const tail = ` · ${items.at(-1)!}`;
+  const avail = max - Bun.stringWidth(tail);
+  if (Bun.stringWidth(first) > avail) return avail >= 10 ? truncateToWidth(first, avail) + tail : truncateToWidth(` ${items.at(-1)!}`, max);
+  let out = first;
+  for (const item of items.slice(1, -1)) {
+    const next = `${out} · ${item}`;
+    if (Bun.stringWidth(next) <= avail) out = next;
+  }
+  return out + tail;
 }
 
 // ---- entry -------------------------------------------------------------------------------------
@@ -2030,43 +2053,5 @@ export async function attachOrSpawnEngine(env: Readonly<Record<string, string | 
   }
   try { child.kill(); } catch { /* already gone */ }
   return null;
-}
-
-/** `lucid hub` - attach or spawn, then run the pane multiplexer until quit. Headless = the same hub,
- *  control plane and all, with no terminal (an agent's or CI's hub); SIGTERM/SIGINT quit it cleanly. */
-export async function runHubCli(env: Readonly<Record<string, string | undefined>> = process.env, opts: { headless?: boolean } = {}): Promise<number> {
-  const attached = await attachOrSpawnEngine(env);
-  if (!attached) {
-    process.stderr.write("[lucid hub] no engine: none running, and spawning one failed (port busy or missing deps). Try `bun desktop/dev.ts` to see why.\n");
-    return 1;
-  }
-  const dir = discoveryDir(env);
-  const layoutFile = spacesPath(dir);
-  const spaces = loadSpaces(layoutFile, (d) => DECKS.some((x) => x.id === d)) ?? new Spaces();
-  spaces.onChange = () => { try { saveSpaces(layoutFile, spaces); } catch { /* layout is convenience, never fatal */ } };
-  const tui = opts.headless ? null : new TUI(new ProcessTerminal());
-  const ui: HubUi = tui ?? { requestRender() { /* no terminal */ }, terminal: { rows: 40 } };
-  const component = new HubComponent(ui, attached.engine, { spawned: attached.spawned, spaces });
-  const control = startHubControl({ dir, exec: (op) => component.exec(op) });
-  const quit = () => component.quit();
-  for (const sig of ["SIGTERM", "SIGINT", "SIGHUP"] as const) process.on(sig, quit);
-  // mouseTracking: pi-tui turns SGR click reporting on while this fullscreen overlay holds the screen
-  // and off again on hide/stop (and its terminal teardown resets it on a crash), so the parent shell
-  // gets its native selection back on quit.
-  const overlay = tui?.showOverlay(component, { anchor: "top-left", width: "100%", maxHeight: "100%", margin: 0, fullscreen: true, mouseTracking: true });
-  if (tui) { tui.setFocus(component); tui.start(); }
-  else process.stdout.write(JSON.stringify({ hub: "ready", pid: process.pid, port: control.discovery.port, engine: attached.engine.port }) + "\n");
-  try {
-    await component.run();
-  } finally {
-    for (const sig of ["SIGTERM", "SIGINT", "SIGHUP"] as const) process.off(sig, quit);
-    control.stop();
-    component.dispose();
-    spaces.onChange();
-    overlay?.hide();
-    tui?.stop();
-    if (attached.child) { try { attached.child.kill("SIGTERM"); } catch { /* gone */ } await attached.child.exited; }
-  }
-  return 0;
 }
 

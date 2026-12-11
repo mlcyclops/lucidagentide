@@ -95,18 +95,29 @@
 //   - REMOVED google-antigravity (paused upstream) and google-gemini-cli (the Gemini CLI / Code Assist OAuth):
 //     no LUCID allowlist or pack names them. The Gemini card in desktop/auth_status.ts lost its OAuth
 //     button and is key-only; an old stored `google-gemini-cli` login shows as an orphaned login to remove.
+//
+// 19.4.1 -> 19.4.10 (P-ULTRA.1, ADR-0808) ADDED two, REMOVED none, reviewed 2026-12-10:
+//   - google-ai-ultra: Gemini on a PERSONAL Google AI Ultra plan through Google's per-user quota method, signed
+//     in with omp's Google-allowlisted Desktop OAuth client (Google's third-party coding-agent pilot, through
+//     2027-01-09). U.S. first-party route, no origin gate. Requests follow the Gemini API Unpaid Services
+//     Terms (Google may use and review prompts and code), so LUCID's card asks for its own acceptance before
+//     the sign-in starts (desktop/auth_status.ts), and its models are never routable under CUI lockdown
+//     (not AskSage-routed, not an enclave provider) and the sign-in itself is refused there.
+//   - minimax-cn: MiniMax's mainland-China endpoint. China-origin vendor: every `minimax-cn/<id>` value
+//     matches `isChinaModel` through the `minimax` provider prefix and sits behind the ACKNOWLEDGE; never a
+//     default, never resolvable in lockdown.
 
 import { expect, test } from "bun:test";
 import { DEFAULT_MODEL_PER_PROVIDER } from "@oh-my-pi/pi-catalog";
 
-// Pinned universe at @oh-my-pi/pi-catalog 19.4.1 (the exact version package.json pins). Sorted, 101 ids.
+// Pinned universe at @oh-my-pi/pi-catalog 19.4.10 (the exact version package.json pins). Sorted, 103 ids.
 const PINNED_PROVIDER_IDS = [
 	"abliteration", "aiand", "aimlapi", "alibaba-coding-plan", "alibaba-token-plan", "amazon-bedrock",
 	"anthropic", "antigravity-cli", "apple", "arkanecloud", "azure", "baseten", "bedrock-mantle", "bifrost", "cerebras", "charm-hyper", "chutes", "cline-pass",
 	"cloudflare-ai-gateway", "cloudflare-workers-ai", "commandcode", "coralbricks", "coreweave", "cursor", "deepinfra", "deepseek", "devin",
 	"factory-droid", "firepass", "fireworks", "github-copilot", "gitlab-duo", "gitlab-duo-agent", "gmi-cloud", "google",
-	"google-vertex", "groq", "helmcode", "huggingface", "inception", "kilo",
-	"kimi-code", "kimi-code-global", "kiro", "liquid", "litellm", "lm-studio", "local", "meta", "minimax", "minimax-code", "minimax-code-cn",
+	"google-ai-ultra", "google-vertex", "groq", "helmcode", "huggingface", "inception", "kilo",
+	"kimi-code", "kimi-code-global", "kiro", "liquid", "litellm", "lm-studio", "local", "meta", "minimax", "minimax-cn", "minimax-code", "minimax-code-cn",
 	"mistral", "modal", "modular", "moonshot", "muse-code", "nace", "nanogpt", "novita", "nvidia", "ollama", "ollama-cloud", "openai",
 	"openai-codex", "opencode-go", "opencode-zen", "openrouter", "otari", "qianfan", "qwen-portal", "refuseless", "sakana",
 	"sambanova", "scaleway", "siliconflow", "siliconflow-cn", "singularityapi-dev", "singularityapi-tech", "snowflake", "stepfun", "synthetic", "together",

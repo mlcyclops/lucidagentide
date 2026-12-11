@@ -29,7 +29,8 @@ export function repoChipHtml(v: RepoView, variant: RepoChipVariant = "full"): st
   const at = v.branch || (v.head ? `@${v.head}` : "");
   const branch = at ? `<span class="rc-branch">${esc(at)}</span>` : "";
   const target = v.push?.host ? (v.push.provider === "other" ? `${v.push.host} ${pushSlug(v.push)}` : pushSlug(v.push)) : "";
-  const push = `${icon("arrowRight", 11)}<span class="rc-slug">${esc(target)}</span>`;
+  // One wrapper for arrow + slug, so the title bar hides the push target whole (#786), never an orphan arrow.
+  const push = `<span class="rc-push">${icon("arrowRight", 11)}<span class="rc-slug">${esc(target)}</span></span>`;
   if (variant === "push") return `${icon("git", 12)}${branch}${push}`;
   return `${icon("git", 12)}<span class="rc-name">${esc(v.name)}</span>${branch}${variant === "compact" ? "" : push}`;
 }
