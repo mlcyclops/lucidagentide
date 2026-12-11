@@ -8,7 +8,7 @@
 // agent turn. Same renderer in Electron (real omp ACP via window.lucid) and in
 // the browser dev server (simulated). Pure DOM, no framework.
 
-import { bridge, saveNativeSkillOverrides, type AccountsSnapshot, type ArchivePolicyView, type AgentRunReply, type KgDeviceStatus, type McpCatalogTool, type ChatEvent, type CollabShareStatus, type ConfigOption, type EvalReportTurn, type GoalDial, type LaneEvent, type LaneView, type MemorySnapshot, type OmpCommand, type ProviderAuth, type RestoredTurn, type SecuritySnapshot, type SessionInfo, type SessionList, type SessionSearch, type SkillInspectView, type SkillView, type UserRole, type WorkspaceInfo, type WhisperStatusView, type WhisperTierView } from "./bridge.ts";
+import { bridge, saveNativeSkillOverrides, type AccountsSnapshot, type ArchivePolicyView, type AgentRunReply, type KgDeviceStatus, type McpCatalogTool, type ChatEvent, type CollabShareStatus, type ConfigOption, type EvalReportTurn, type GoalDial, type LaneEvent, type LaneView, type MemorySnapshot, type OmpCommand, type ProviderAuth, type RestoredTurn, type SecuritySnapshot, type SessionInfo, type SessionList, type SessionSearch, type SignInCopy, type SkillInspectView, type SkillView, type UserRole, type WorkspaceInfo, type WhisperStatusView, type WhisperTierView } from "./bridge.ts";
 import type { TurnStatus } from "./chat_events.ts";
 import { currentSwitchPreflight, liveBadge, planSessionSwitch, spokeNameFor, switchOutcome, switchSheetCopy } from "./session_switch.ts"; // P-SWITCH.1 (ADR-0403), P-SWITCH.2 (ADR-0404)
 import { markTerms } from "./session_search.ts"; // P-SESS-SEARCH.1 (ADR-0515)
@@ -4827,6 +4827,8 @@ const PROV_HINTS: Record<string, string> = {
   elevenlabs: `Cloud voice (paid) for read-aloud, the podcast, and speech-to-text. New to ElevenLabs? <a href="https://try.elevenlabs.io/nru4d3mgw8b5" target="_blank" rel="noopener">Create an account \u2197</a>, then get your key at <a href="https://elevenlabs.io/app/settings/api-keys" target="_blank" rel="noopener">API keys \u2197</a>. Billed per character: a brief/AAR narration (~2-3k chars) runs <b>~$0.10-$0.30</b>; one reply is a few cents. Audio leaves the device, so for air\u2011gap/DoD use offline Whisper / Kokoro below.`,
   openai: "OAuth signs in your ChatGPT / Codex subscription (those models). If the browser sign-in never comes back (a blocked localhost callback, a proxy answering 403), use <b>Connect with a device code</b>: LUCID shows a short code you type on OpenAI's device page. For the full commercial catalog - gpt-4o, o-series - add an OPENAI_API_KEY below.",
   google: "Paste a <b>GEMINI_API_KEY</b> from Google AI Studio for the pay-as-you-go Gemini catalog; there is no sign-in on this card. Have a personal <b>Google AI Pro / Ultra</b> subscription? Use the <b>Antigravity</b> card instead. <b>Workspace / Enterprise</b> accounts use the <b>Gemini Enterprise</b> card.",
+  // P-ULTRA.1 (ADR-0808): Google's third-party coding-agent pilot on a personal Ultra plan.
+  "google-ai-ultra": "Google's pilot for a <b>personal Google AI Ultra</b> plan (a personal @gmail.com account; not Workspace, Education or AI Ultra for Business): Gemini 4 Neon, Carbon and Hydrogen plus 3.5 Flash-Lite from a <b>small monthly allowance</b> separate from Antigravity, through <b>January 9, 2027</b>. Requests follow Google's <b>Unpaid Services Terms</b> (Google may use and review them), so keep confidential code and CUI off it; CUI lockdown refuses it. For work code use a Gemini API key on the <b>Gemini</b> card.",
   "antigravity-cli": "For a <b>personal Google AI Pro / Ultra</b> account. It signs in through Google's official <b>Antigravity CLI</b> and needs <b>no Google Cloud project</b>. Click sign in, read and accept the account-risk warning, finish in your browser, then paste the authorization code (or the address the page ends on) here. A Gemini API key goes on the <b>Gemini</b> card; Workspace / Enterprise accounts use the <b>Gemini Enterprise</b> card.",
   anthropic: "OAuth signs in your Claude subscription. For pay-as-you-go API access, add an ANTHROPIC_API_KEY below.",
   xai: "OAuth signs in via your X / xAI account. Which Grok models are available depends on your plan (Premium+, SuperGrok, or API). If models appear but return empty replies, check your subscription at <b>console.x.ai</b>.",
@@ -4888,7 +4890,7 @@ function provCard(p: ProviderAuth): string {
   const oauthRow = p.canOauth
     ? `<div class="prov-row">${p.oauthActive
         ? `<span class="prov-id">${esc(p.oauthIdentity ?? "connected")}</span><button class="btn-mini danger" data-oauth-logout="${esc(p.oauthId)}">Disconnect</button>`
-        : `<button class="btn-mini ok" data-oauth="${esc(p.oauthId)}">${icon("expand", 12)} ${p.riskGated ? "Sign in with Antigravity CLI" : "Connect via OAuth"}</button>${p.deviceOauthId
+        : `<button class="btn-mini ok" data-oauth="${esc(p.oauthId)}">${icon("expand", 12)} ${p.riskGated ? esc(p.signInCopy?.button ?? "Sign in with Antigravity CLI") : "Connect via OAuth"}</button>${p.deviceOauthId
             // P-PROV.3: the same account through a device code - for hosts where the browser callback
             // (loopback port 1455) is blocked or answers 403 behind a proxy. Shows a short code to type
             // on the provider's page; nothing is pasted back.
@@ -5488,6 +5490,9 @@ function askLucid(): AskLucidHandle {
     topBar: ".titlebar",
     zoomOf: "#app",
     rightOf: "#inspector", // P-ASKLUCID.SPEED1b: fly out left of the right rail, over the page and its popups
+    // P-ASKLUCID.EDGE1: while Knowledge (or another right-edge surface) hides the rail, or the Fleet Orbit,
+    // Visualize or the Knowledge World covers it, he takes the edge and the view shrinks beside him.
+    overlays: "#orbitView:not([hidden]), .viz-view:not([hidden])",
     runAction: runAskAction,
     // P-ASKLUCID.9 (ADR-0600): the Edit image card's models (remembered choice in localStorage), the Providers
     // jump, and where an edited image opens.
@@ -22129,7 +22134,20 @@ const SHOW_CODE_FLOW_IDS: Record<string, { name: string; page: string }> = {
  *  that acceptance. (2) The engine starts the official `agy` login and the browser opens Google's page.
  *  (3) The user pastes the authorization code (or the callback address) Google shows; it goes to the broker
  *  with oauthCode. The poll flips the card to connected and reloads the models (the engine respawns omp). */
+/** The Antigravity card's words, the default for a gated card the engine sent no copy for (an older engine). */
+const DEFAULT_SIGNIN_COPY: SignInCopy = {
+  button: "Sign in with Antigravity CLI",
+  title: "Account risk: read this before you sign in",
+  accept: "I accept the risk",
+  proceed: "Continue to Google sign-in",
+  starting: "Starting Google's Antigravity CLI sign-in. The first time, LUCID also fetches Google's CLI, which can take a few minutes\u2026",
+  paste: "Google's sign-in page opened. Sign in with the Google account that has AI Pro / Ultra, approve the request, then copy the authorization code (or the full address the page ends on) and paste it below.",
+  waiting: "Code sent. Waiting for Google and the Antigravity CLI to finish. This card updates on its own once you are connected.",
+};
 async function startRiskGatedOauth(oauthId: string, cardEl: HTMLElement, refresh: () => void): Promise<void> {
+  // P-ULTRA.1 (ADR-0808): every gated login reads as itself (Antigravity CLI, Google AI Ultra plan), from the engine.
+  const prov = [...(state.auth?.majors ?? []), ...(state.auth?.others ?? []), ...(state.auth?.gateway ?? [])].find((p) => p.oauthId === oauthId);
+  const copy = prov?.signInCopy ?? DEFAULT_SIGNIN_COPY;
   const box = (cardEl.querySelector(".oauth-risk-box") as HTMLElement | null) ?? el(`<div class="oauth-risk-box set-note warn"></div>`);
   if (!box.isConnected) cardEl.appendChild(box);
   const say = (html: string) => { box.innerHTML = html; };
@@ -22139,29 +22157,29 @@ async function startRiskGatedOauth(oauthId: string, cardEl: HTMLElement, refresh
   if (!w) { fail("Couldn't read the account-risk warning.", "The engine did not answer, so nothing was started. Try again in a moment."); return; }
   const warning = w.warning || "omp returned no warning text for this sign-in.";
   const origin = w.source === "fallback" ? `<div class="oauth-risk-origin">LUCID could not read omp's own warning text on this machine, so this is LUCID's fixed copy of it.</div>` : "";
-  say(`${icon("shield", 12)} <b>Account risk: read this before you sign in</b>
+  say(`${icon("shield", 12)} <b>${esc(copy.title)}</b>
     <div class="oauth-risk-text" style="white-space:pre-wrap;margin-top:6px">${esc(warning)}</div>${origin}
-    <label class="set-toggle"><input type="checkbox" class="oauth-risk-accept" /><span>I accept the risk</span></label>
-    <div class="prov-row" style="gap:6px;margin-top:6px"><button class="btn-mini ok oauth-risk-go" type="button" disabled>${icon("expand", 12)} Continue to Google sign-in</button><button class="btn-mini oauth-risk-cancel" type="button">Cancel</button></div>`);
+    <label class="set-toggle"><input type="checkbox" class="oauth-risk-accept" /><span>${esc(copy.accept)}</span></label>
+    <div class="prov-row" style="gap:6px;margin-top:6px"><button class="btn-mini ok oauth-risk-go" type="button" disabled>${icon("expand", 12)} ${esc(copy.proceed)}</button><button class="btn-mini oauth-risk-cancel" type="button">Cancel</button></div>`);
   const accept = box.querySelector(".oauth-risk-accept") as HTMLInputElement;
   const go = box.querySelector(".oauth-risk-go") as HTMLButtonElement;
   accept.addEventListener("change", () => { go.disabled = !accept.checked; });
   box.querySelector(".oauth-risk-cancel")?.addEventListener("click", () => box.remove());
   go.addEventListener("click", () => void (async () => {
     if (!accept.checked) return; // the button is disabled until the box is ticked; this keeps a forced click from starting anything
-    say(`${icon("info", 12)} <span>Starting Google's Antigravity CLI sign-in. The first time, LUCID also fetches Google's CLI, which can take a few minutes\u2026</span>`);
+    say(`${icon("info", 12)} <span>${esc(copy.starting)}</span>`);
     const r = await bridge.oauthLoginAccepted(oauthId);
     if (!r.ok) { fail("Sign-in did not start.", r.error); return; }
     if (!r.data.started || !r.data.url) {
-      const why = r.data.output.trim().slice(0, 240) || "the Antigravity CLI printed no sign-in page";
+      const why = r.data.output.trim().slice(0, 240) || "the sign-in helper printed no sign-in page";
       fail("Sign-in did not start.", why);
-      showToast({ tone: "danger", title: "Couldn't start the Antigravity sign-in", desc: why, actions: [{ label: "OK" }], timeout: 8000 });
+      showToast({ tone: "danger", title: `Couldn't start the ${prov?.name ?? "Google"} sign-in`, desc: why, actions: [{ label: "OK" }], timeout: 8000 });
       return;
     }
     const url = r.data.url;
     void openAuthUrl(url);
     say(`${icon("command", 12)} <b>Finish in your browser, then paste the code here</b>
-      <span>Google's sign-in page opened. Sign in with the Google account that has AI Pro / Ultra, approve the request, then copy the authorization code (or the full address the page ends on) and paste it below.</span>
+      <span>${esc(copy.paste)}</span>
       <div class="prov-row" style="gap:6px;margin-top:6px"><input class="prov-key oauth-risk-code" type="password" placeholder="Paste the authorization code or callback address\u2026" autocomplete="off" spellcheck="false" style="font-family:var(--mono)" /><button class="btn-mini ok oauth-risk-submit" type="button">${icon("check", 12)} Submit</button></div>
       <div class="prov-row" style="gap:6px;margin-top:6px"><button class="btn-mini oauth-risk-open" type="button">${icon("expand", 11)} Open sign-in page</button><button class="btn-mini oauth-risk-copy" type="button">${icon("copy", 11)} Copy URL</button></div>`);
     const input = box.querySelector(".oauth-risk-code") as HTMLInputElement;
@@ -22170,7 +22188,7 @@ async function startRiskGatedOauth(oauthId: string, cardEl: HTMLElement, refresh
       if (!code) { showToast({ tone: "warn", title: "Nothing to send", desc: "Paste the authorization code or the address Google ends on.", timeout: 3000 }); return; }
       const sr = await bridge.oauthCode(oauthId, code);
       if (!sr?.sent) { showToast({ tone: "danger", title: "Couldn't send the code", desc: sr?.reason ?? "The sign-in helper may have exited. Start the sign-in again.", actions: [{ label: "OK" }], timeout: 6000 }); return; }
-      say(`${icon("info", 12)} <span>Code sent. Waiting for Google and the Antigravity CLI to finish. This card updates on its own once you are connected.</span>`);
+      say(`${icon("info", 12)} <span>${esc(copy.waiting)}</span>`);
     };
     box.querySelector(".oauth-risk-submit")?.addEventListener("click", () => void submit());
     input.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); void submit(); } });

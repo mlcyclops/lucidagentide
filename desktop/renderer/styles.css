@@ -7928,7 +7928,10 @@ td.row-act .btn-mini{padding:3px 8px;font-size:10.5px}
     radial-gradient(46% 40% at 84% 14%,rgb(var(--accent-rgb) / .05),transparent 60%);
   animation:orbitNebula 16s ease-in-out infinite alternate}
 @keyframes orbitNebula{from{opacity:.75;transform:scale(1)}to{opacity:1;transform:scale(1.04)}}
-.orbit-head{position:relative;display:flex;align-items:center;gap:12px;padding:12px 16px;
+/* P-ASKLUCID.EDGE1: the header WRAPS (the P-KGMARKET.5 lesson): a no-wrap row of a dozen controls hung its right
+   end (Grid, the default-view pin, Close) off a narrow window or under a docked Ask Lucid. Wrapped rows stay
+   right-aligned under the controls they continue. */
+.orbit-head{position:relative;display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:12px;row-gap:8px;padding:12px 16px;
   border-bottom:1px solid var(--line-soft)}
 .orbit-title{display:flex;align-items:center;gap:8px;font-size:14px;color:var(--txt)}
 .orbit-title .ic{color:var(--accent)}
@@ -8909,9 +8912,11 @@ html.ask-r .body,html.ask-r .statusbar{margin-right:var(--ask-r-app,0px)}
 html.ask-b .statusbar{margin-bottom:var(--ask-b-app,0px)}
 html.ask-r #toasts{right:calc(var(--ask-r,0px) + 18px)}
 /* P-ASKPLUS.1: the full-window views (Visualize, Fleet Orbit) give way too, so a docked Ask Lucid never covers
-   their header controls (Close, View, the style switch). */
-html.ask-r .viz-view,html.ask-r .orbit-view{right:var(--ask-r-app,0px)}
-html.ask-b .viz-view,html.ask-b .orbit-view{bottom:var(--ask-b-app,0px)}
+   their header controls (Close, View, the style switch).
+   P-ASKLUCID.EDGE1: they are children of <body>, outside the zoomed app root, so they give way by the dock's own
+   viewport width (--ask-r), not the zoom-corrected one (that left their right end, the Close button, under him). */
+html.ask-r .viz-view,html.ask-r .orbit-view{right:var(--ask-r,0px)}
+html.ask-b .viz-view,html.ask-b .orbit-view{bottom:var(--ask-b,0px)}
 body.ald-dragging{user-select:none;-webkit-user-select:none}
 body.ald-dragging iframe{pointer-events:none}
 
