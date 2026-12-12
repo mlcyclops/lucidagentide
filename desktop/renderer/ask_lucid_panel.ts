@@ -232,6 +232,10 @@ export interface AskLucidDeps {
   zoomOf?: string;
   /** Selector of the panel at the window's right edge; docked right, the panel flies out to its left (DockOptions.rightOf). */
   rightOf?: string;
+  /** #781: selector of the composer an unplaced float opens above (DockOptions.above). */
+  above?: string;
+  /** #781: selector of the composer parts an unplaced float may grow down to but never covers (DockOptions.clear). */
+  clear?: string;
   /** P-ASKLUCID.EDGE1: full-window views that cover that panel while shown (DockOptions.overlays). */
   overlays?: string;
   /** P-ASKLUCID.2 (ADR-0582): carry out one action the user just confirmed. Absent = cards are not offered. */
@@ -354,6 +358,7 @@ export function createAskLucid(deps: AskLucidDeps): AskLucidHandle {
       quick.appendChild(more);
     }
     fillWelcome(shown);
+    dock.reflow(); // #781: new chips and rec labels change the content an unplaced float settles against
   };
   async function refreshRecs(): Promise<void> {
     if (!deps.recSignals) return;
@@ -504,6 +509,9 @@ export function createAskLucid(deps: AskLucidDeps): AskLucidHandle {
     topBar: deps.topBar,
     zoomOf: deps.zoomOf,
     rightOf: deps.rightOf, // P-ASKLUCID.SPEED1b: docked right, he flies out left of the inspector rail
+    above: deps.above,
+    clear: deps.clear,
+    fit: { scroll: ".al-log", row: ".al-sug" }, // #781: tall enough for the welcome and one whole suggestion row
     overlays: deps.overlays, // P-ASKLUCID.EDGE1: ...and takes the edge while the rail is hidden or covered
     headerStart: head,
     body: panel,

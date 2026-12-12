@@ -30,7 +30,8 @@ const RESERVE_MIN_H = 560;
 
 export interface Viewport { w: number; h: number }
 export interface Rect { x: number; y: number; w: number; h: number }
-export interface DockState { mode: DockMode; minimized: boolean; w: number; hb: number; fx: number; fy: number; fw: number; fh: number }
+/** `fp`: the user moved or resized the floating rect; false = every apply() places it at `defaultFloat` from the live layout. */
+export interface DockState { mode: DockMode; minimized: boolean; w: number; hb: number; fx: number; fy: number; fw: number; fh: number; fp: boolean }
 
 const clamp = (v: number, lo: number, hi: number): number => Math.min(Math.max(v, lo), Math.max(lo, hi));
 const num = (v: unknown, d: number): number => (typeof v === "number" && Number.isFinite(v) ? v : d);
@@ -59,12 +60,54 @@ export function clampFloat(rect: { x?: unknown; y?: unknown; w?: unknown; h?: un
   return { x, y, w, h };
 }
 
+/** #781: where a floating dock opens when it has not been placed yet: right-aligned and vertically centred in
+ *  `free` (the area clear of the title bar, the right rail and the composer), shrunk to fit but never below the
+ *  minimum size, and always kept inside the viewport. */
+export function defaultFloat(free: Rect, vp: Viewport, gap: number = 16): Rect {
+  const L = DOCK_LIMITS;
+  const w = Math.min(420, Math.max(L.floatMinW, free.w - 2 * gap));
+  const h = Math.min(560, Math.max(L.floatMinH, free.h - 2 * gap));
+  return clampFloat({ x: free.x + free.w - gap - w, y: free.y + Math.max(gap, (free.h - h) / 2), w, h }, vp);
+}
+
+/** #781 rework: the unplaced float's rect when its content needs at least `minH` px (header, welcome text and
+ *  one whole suggestion row). Roomy `free` area: exactly `defaultFloat`. Too short: the float grows down to
+ *  `extBottom - 8` (the top of the composer's controls, never past it), 8px under the title bar. Still too
+ *  short: null, and the caller shows the dock docked right for this open. */
+export function placeFloat(free: Rect, extBottom: number, vp: Viewport, minH: number, gap: number = 16): Rect | null {
+  const r = defaultFloat(free, vp, gap);
+  if (r.h >= minH && r.y >= free.y && r.y + r.h <= free.y + free.h) return r;
+  const y = free.y + 8;
+  const room = extBottom - 8 - y;
+  if (room < minH || room < DOCK_LIMITS.floatMinH) return null;
+  return clampFloat({ x: r.x, y, w: r.w, h: Math.min(560, Math.max(minH, DOCK_LIMITS.floatMinH)) }, vp);
+}
+
+/** #781 rework 2: the unplaced float's rect once no `rows` entry (viewport tops/bottoms) is cut by the log's
+ *  visible bottom `logBottom`. A cut row: grow h to show it whole (plus the log's bottom padding `pad`) when the
+ *  float still ends at or above `maxBottom`; otherwise shrink h so the log ends just below the last whole row,
+ *  never below `minH`. x, y and w never change. */
+export function settleRows(r: Rect, rows: { t: number; b: number }[], logBottom: number, pad: number, maxBottom: number, minH: number): Rect {
+  const cut = rows.find((s) => s.t < logBottom - 0.5 && s.b > logBottom + 0.5);
+  if (!cut) return r;
+  const grow = Math.ceil(cut.b + pad - logBottom);
+  if (r.y + r.h + grow <= maxBottom) return { ...r, h: r.h + grow };
+  const whole = rows.filter((s) => s.b <= logBottom + 0.5).reduce((m, s) => Math.max(m, s.b), -Infinity);
+  const drop = whole === -Infinity ? 0 : Math.max(0, Math.floor(logBottom - (whole + pad)));
+  return { ...r, h: Math.max(minH, r.h - drop) };
+}
+
 /** Sanitized state from anything (stored JSON, partial objects); unknown modes fall back to the default. */
+// A blob from before `fp` counts as placed only when its rect is off master's default `clampFloat({}, vp)` by more than a few px
+// (zoom rounding): master persisted that default as soon as Float was clicked, so it says nothing about the user's intent.
 export function normalizeDockState(raw: unknown, vp: Viewport): DockState {
   const s = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
   const mode: DockMode = DOCK_MODES.includes(s.mode as DockMode) ? (s.mode as DockMode) : "right";
   const f = clampFloat({ x: s.fx ?? undefined, y: s.fy ?? undefined, w: s.fw ?? 420, h: s.fh ?? 560 }, vp);
-  return { mode, minimized: s.minimized === true, w: clampRight(s.w ?? 420, vp), hb: clampBottom(s.hb ?? 320, vp), fx: f.x, fy: f.y, fw: f.w, fh: f.h };
+  const def = clampFloat({}, vp);
+  const legacy = s.fp === undefined && [s.fx, s.fy, s.fw, s.fh].some((n) => typeof n === "number")
+    && Math.max(Math.abs(f.x - def.x), Math.abs(f.y - def.y), Math.abs(f.w - def.w), Math.abs(f.h - def.h)) > 4;
+  return { mode, minimized: s.minimized === true, w: clampRight(s.w ?? 420, vp), hb: clampBottom(s.hb ?? 320, vp), fx: f.x, fy: f.y, fw: f.w, fh: f.h, fp: s.fp === true || legacy };
 }
 
 export function parseDockState(text: string | null, vp: Viewport): DockState {
@@ -74,7 +117,7 @@ export function parseDockState(text: string | null, vp: Viewport): DockState {
 }
 
 export function serializeDockState(s: DockState): string {
-  return JSON.stringify({ v: 1, mode: s.mode, minimized: s.minimized, w: s.w, hb: s.hb, fx: s.fx, fy: s.fy, fw: s.fw, fh: s.fh });
+  return JSON.stringify({ v: 1, mode: s.mode, minimized: s.minimized, w: s.w, hb: s.hb, fx: s.fx, fy: s.fy, fw: s.fw, fh: s.fh, fp: s.fp });
 }
 
 /** Snap target for a pointer at (px, py): "right", "bottom" or null; the nearer edge wins in the corner. */
@@ -179,6 +222,12 @@ export interface DockOptions {
    *  surface such as Knowledge took its place) or covered by one of `overlays`, the dock takes the window's edge
    *  and reserves space again, so the surface under it shrinks beside the dock instead of losing its right end. */
   rightOf?: string;
+  /** #781: selector of a bottom region (the composer) a floating dock opens above until it is placed. */
+  above?: string;
+  /** #781 rework: selector(s) of the composer controls an unplaced float may grow down to but never cover. */
+  clear?: string;
+  /** #781 rework: the unplaced float is at least tall enough to show `row` (first match) whole inside `scroll`. */
+  fit?: { scroll: string; row: string };
   /** Selector matching the full-window views that cover the `rightOf` panel while shown (Fleet Orbit, Visualize). */
   overlays?: string;
   headerStart?: Node;
@@ -266,21 +315,37 @@ export function createDock(opts: DockOptions): DockHandle {
   snap.hidden = true;
 
   let mounted = false;
+  /** The mode the last apply() laid out: state.mode, except an unplaced float with no room shows "right" (#781). */
+  let laid: DockMode = "right";
   const ensureMounted = (): void => {
     if (mounted) return;
     mounted = true;
     document.body.append(snap, root, pill);
     window.addEventListener("resize", onResize);
-    // The right panel collapses to a rail, expands, or hides: a right dock follows its left edge at once.
+    // The right panel collapses to a rail, expands, or hides: a right dock follows its left edge at once, and an
+    // unplaced float (#781) re-places itself clear of it.
     const host = opts.rightOf ? document.querySelector<HTMLElement>(opts.rightOf) : null;
-    if (host && typeof ResizeObserver !== "undefined") new ResizeObserver(() => { if (state.mode === "right") apply(); }).observe(host);
+    if (host && typeof ResizeObserver !== "undefined") new ResizeObserver(() => { if (laid === "right" || (state.mode === "floating" && !state.fp)) apply(); }).observe(host);
+    // #781: an unplaced float settles against live content; suggestion chips or composer thumbs arriving after
+    // open resize the log or the composer, so it settles again (idempotent: same content, same rect, no loop).
+    if (typeof ResizeObserver !== "undefined") {
+      let queued = false;
+      const ro = new ResizeObserver(() => {
+        if (queued || !open || state.mode !== "floating" || state.fp || drag) return;
+        queued = true;
+        requestAnimationFrame(() => { queued = false; if (open && state.mode === "floating" && !state.fp && !drag) apply(); });
+      });
+      const sc = opts.fit ? root.querySelector<HTMLElement>(opts.fit.scroll) : null;
+      const ab = opts.above ? document.querySelector<HTMLElement>(opts.above) : null;
+      for (const e of [sc, ab]) if (e) ro.observe(e);
+    }
     // P-ASKLUCID.EDGE1: an overlay that covers the rail opening or closing moves a right dock between the fly-out
     // and the edge. The overlays are built lazily and shown by their `hidden` attribute.
     const overlays = opts.overlays;
     if (host && overlays && typeof MutationObserver !== "undefined") {
       const hits = (n: Node): boolean => n instanceof Element && n.matches(overlays.replace(/:not\(\[hidden\]\)/g, ""));
       new MutationObserver((ms) => {
-        if (state.mode === "right" && ms.some((m) => hits(m.target) || [...m.addedNodes, ...m.removedNodes].some(hits))) apply();
+        if ((laid === "right" || (state.mode === "floating" && !state.fp)) && ms.some((m) => hits(m.target) || [...m.addedNodes, ...m.removedNodes].some(hits))) apply();
       }).observe(document.body, { childList: true, attributes: true, attributeFilter: ["hidden"], subtree: true });
     }
     reload();
@@ -312,7 +377,7 @@ export function createDock(opts: DockOptions): DockHandle {
 
   const reserve = (): void => {
     const de = document.documentElement;
-    const r = reservesSpace(state.mode, open && !state.minimized, viewport());
+    const r = reservesSpace(laid, open && !state.minimized, viewport());
     if (r.right && rightInset() > 0) r.right = false; // a fly-out over the page, beside the right panel: nothing moves under it
     de.classList.toggle("ask-r", r.right);
     de.classList.toggle("ask-b", r.bottom);
@@ -326,12 +391,48 @@ export function createDock(opts: DockOptions): DockHandle {
     put("--ask-b", r.bottom, state.hb);
   };
 
+  /** #781 rework: px the float needs to show its header, welcome text and the first whole `fit.row`, measured
+   *  from the live content at the float's current width; 0 when nothing is measurable (hidden, row gone). */
+  const fitHeight = (): number => {
+    const sc = opts.fit ? root.querySelector<HTMLElement>(opts.fit.scroll) : null;
+    const row = sc && opts.fit ? sc.querySelector<HTMLElement>(opts.fit.row) : null;
+    const rr = root.getBoundingClientRect();
+    if (!sc || !row || rr.height === 0) return 0;
+    const s = sc.getBoundingClientRect();
+    const pad = Number.parseFloat(getComputedStyle(sc).paddingBottom) || 0;
+    return Math.ceil(row.getBoundingClientRect().bottom + sc.scrollTop - rr.top + (rr.bottom - s.bottom) + pad);
+  };
+
   const apply = (): void => {
     const vp = viewport();
     state = normalizeDockState(state, vp);
+    // Layout mode for this apply: an unplaced float with no room for a whole suggestion row shows docked right,
+    // but state.mode stays "floating" (not persisted as a change), so a roomier window floats it again.
+    let mode: DockMode = state.mode;
     const st = root.style;
+    if (state.mode === "floating" && !state.fp) {
+      const ab = opts.above ? document.querySelector<HTMLElement>(opts.above) : null;
+      const bottom = ab && ab.offsetParent !== null ? Math.min(vp.h, Math.round(ab.getBoundingClientRect().top)) : vp.h;
+      const clears = opts.clear ? [...document.querySelectorAll<HTMLElement>(opts.clear)].filter((e) => e.offsetParent !== null) : [];
+      const extBottom = clears.length ? Math.min(vp.h, ...clears.map((e) => Math.round(e.getBoundingClientRect().top))) : bottom;
+      const top = topOffset();
+      const free = { x: 0, y: top, w: vp.w - rightInset(), h: bottom - top };
+      const d = defaultFloat(free, vp);
+      st.left = `${d.x}px`; st.top = `${d.y}px`; st.width = `${d.w}px`; st.height = `${d.h}px`; st.right = st.bottom = "";
+      root.dataset.mode = "floating"; // measure the content as it lays out floating
+      const minH = fitHeight();
+      const f = placeFloat(free, Math.max(bottom, extBottom), vp, minH);
+      if (f) {
+        st.top = `${f.y}px`; st.height = `${f.h}px`;
+        const sc = opts.fit ? root.querySelector<HTMLElement>(opts.fit.scroll) : null;
+        const rows = sc && opts.fit ? [...sc.querySelectorAll<HTMLElement>(opts.fit.row)].map((e) => e.getBoundingClientRect()) : [];
+        const pad = sc ? Number.parseFloat(getComputedStyle(sc).paddingBottom) || 0 : 0;
+        const s = sc ? settleRows(f, rows.map((b) => ({ t: b.top, b: b.bottom })), sc.getBoundingClientRect().bottom, pad, Math.max(bottom, extBottom) - 8, minH) : f;
+        state.fx = s.x; state.fy = s.y; state.fw = s.w; state.fh = s.h;
+      } else mode = "right";
+    }
     st.left = st.top = st.right = st.bottom = st.width = st.height = "";
-    if (state.mode === "right") {
+    if (mode === "right") {
       st.top = `${topOffset()}px`;
       st.right = `${rightInset()}px`;
       st.bottom = "0px";
@@ -340,7 +441,7 @@ export function createDock(opts: DockOptions): DockHandle {
       edge.setAttribute("aria-valuemin", String(DOCK_LIMITS.rightMin));
       edge.setAttribute("aria-valuemax", String(DOCK_LIMITS.rightMax));
       edge.setAttribute("aria-valuenow", String(state.w));
-    } else if (state.mode === "bottom") {
+    } else if (mode === "bottom") {
       st.left = "0px";
       st.right = "0px";
       st.bottom = "0px";
@@ -355,10 +456,11 @@ export function createDock(opts: DockOptions): DockHandle {
       st.width = `${state.fw}px`;
       st.height = `${state.fh}px`;
     }
-    root.dataset.mode = state.mode;
-    pill.dataset.edge = state.mode === "bottom" ? "bottom" : "right";
-    edge.hidden = state.mode === "floating";
-    for (const hd of handles) hd.hidden = state.mode !== "floating";
+    laid = mode;
+    root.dataset.mode = mode;
+    pill.dataset.edge = mode === "bottom" ? "bottom" : "right";
+    edge.hidden = mode === "floating";
+    for (const hd of handles) hd.hidden = mode !== "floating";
     for (const b of modeBtns) b.setAttribute("aria-pressed", String(b.dataset.mode === state.mode));
     reserve();
   };
@@ -371,7 +473,7 @@ export function createDock(opts: DockOptions): DockHandle {
   const slideFrames = (inbound: boolean): Keyframe[] => {
     const r = root.getBoundingClientRect();
     // Beside a right panel (rightOf) it flies out from that panel's edge: a short slide, not across the panel.
-    const off = state.mode === "bottom" ? `translateY(${Math.round(r.height + 24)}px)` : state.mode === "right" ? `translateX(${rightInset() > 0 ? 40 : Math.round(r.width + 24)}px)` : "translateX(56px)";
+    const off = laid === "bottom" ? `translateY(${Math.round(r.height + 24)}px)` : laid === "right" ? `translateX(${rightInset() > 0 ? 40 : Math.round(r.width + 24)}px)` : "translateX(56px)";
     const from: Keyframe = { transform: off, opacity: 0 };
     const to: Keyframe = { transform: "translate(0, 0)", opacity: 1 };
     return inbound ? [from, to] : [to, from];
@@ -490,7 +592,7 @@ export function createDock(opts: DockOptions): DockHandle {
   head.addEventListener("pointerdown", (e) => {
     if (e.button !== 0 || !(e.target instanceof Element) || e.target.closest(INTERACTIVE)) return;
     const r = root.getBoundingClientRect();
-    drag = { kind: state.mode === "floating" ? "move" : "pull", id: e.pointerId, sx: e.clientX, sy: e.clientY, rect: { x: r.left, y: r.top, w: r.width, h: r.height }, zone: null };
+    drag = { kind: laid === "floating" ? "move" : "pull", id: e.pointerId, sx: e.clientX, sy: e.clientY, rect: { x: r.left, y: r.top, w: r.width, h: r.height }, zone: null };
     head.setPointerCapture(e.pointerId);
   });
   head.addEventListener("pointermove", (e) => {
@@ -505,6 +607,7 @@ export function createDock(opts: DockOptions): DockHandle {
       const gx = clamp(e.clientX - drag.rect.x, 24, fw.w - 120);
       const f = clampFloat({ x: e.clientX - gx, y: e.clientY - 18, w: fw.w, h: fw.h }, vp);
       state.mode = "floating";
+      state.fp = true;
       state.fx = f.x;
       state.fy = f.y;
       apply();
@@ -514,6 +617,7 @@ export function createDock(opts: DockOptions): DockHandle {
     }
     setDragging(true, "grabbing");
     const f = moveFloat(drag.rect, dx, dy, vp);
+    state.fp = true;
     state.fx = f.x;
     state.fy = f.y;
     root.style.left = `${f.x}px`;
@@ -544,7 +648,7 @@ export function createDock(opts: DockOptions): DockHandle {
     const r = root.getBoundingClientRect();
     drag = { kind, dir, id: e.pointerId, sx: e.clientX, sy: e.clientY, rect: { x: r.left, y: r.top, w: r.width, h: r.height }, w: state.w, hb: state.hb };
     e.currentTarget.setPointerCapture(e.pointerId);
-    const cursor = kind === "edge" ? (state.mode === "bottom" ? "ns-resize" : "ew-resize") : getComputedStyle(e.currentTarget).cursor;
+    const cursor = kind === "edge" ? (laid === "bottom" ? "ns-resize" : "ew-resize") : getComputedStyle(e.currentTarget).cursor;
     setDragging(true, cursor);
     root.classList.add("resizing");
   };
@@ -554,11 +658,11 @@ export function createDock(opts: DockOptions): DockHandle {
     const dx = e.clientX - drag.sx;
     const dy = e.clientY - drag.sy;
     if (drag.kind === "edge") {
-      if (state.mode === "right") state.w = clampRight(drag.w - dx, vp);
-      else if (state.mode === "bottom") state.hb = clampBottom(drag.hb - dy, vp);
+      if (laid === "right") state.w = clampRight(drag.w - dx, vp);
+      else if (laid === "bottom") state.hb = clampBottom(drag.hb - dy, vp);
     } else {
       const f = resizeFloat(drag.rect, drag.dir, dx, dy, vp);
-      state.fx = f.x; state.fy = f.y; state.fw = f.w; state.fh = f.h;
+      state.fx = f.x; state.fy = f.y; state.fw = f.w; state.fh = f.h; state.fp = true;
     }
     apply();
   };
@@ -584,12 +688,12 @@ export function createDock(opts: DockOptions): DockHandle {
   // ---- keyboard ----
   const nudge = (dx: number, dy: number, resize: boolean): boolean => {
     const vp = viewport();
-    if (state.mode === "floating") {
+    if (laid === "floating") {
       const r = { x: state.fx, y: state.fy, w: state.fw, h: state.fh };
       const f = resize ? clampFloat({ x: r.x, y: r.y, w: r.w + dx, h: r.h + dy }, vp) : moveFloat(r, dx, dy, vp);
-      state.fx = f.x; state.fy = f.y; state.fw = f.w; state.fh = f.h;
-    } else if (resize && state.mode === "right") state.w = clampRight(state.w - dx, vp);
-    else if (resize && state.mode === "bottom") state.hb = clampBottom(state.hb - dy, vp);
+      state.fx = f.x; state.fy = f.y; state.fw = f.w; state.fh = f.h; state.fp = true;
+    } else if (resize && laid === "right") state.w = clampRight(state.w - dx, vp);
+    else if (resize && laid === "bottom") state.hb = clampBottom(state.hb - dy, vp);
     else return false;
     apply();
     persist();
