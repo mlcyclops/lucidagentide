@@ -27,6 +27,8 @@ import { bindFileDrop, clipboardFiles, createAttachTray, folderDropNote, isAttac
 import type { StagedAttachment } from "../attach_kinds.ts";
 import { imageCardState, pathBreakParts, readSavedImageModel, saveImageModel, type ImageCardState, type ImageModelOptionView, type ImageModelsView } from "./ask_image_card.ts"; // P-ASKLUCID.9 (ADR-0600)
 import { tipValue } from "./tip_text.ts"; // P-TIP.1 (ADR-0599): new controls use data-tip
+import { mergeTranscript } from "./dictation.ts";
+import { isDictateShortcut, micButtonTip, toggleDictation, type MicBar } from "./dictation_mic.ts"; // P-STT.LANE1 (ADR-0754): Dictate
 
 const LUCID_PALETTE = paletteOf({ theme: "lucid", hue: 145 });
 /** The header figure behind the same setState/setActive surface the mini mascot had (P-BUDDY.1). The SVG is
@@ -230,6 +232,8 @@ export interface AskLucidDeps {
   zoomOf?: string;
   /** Selector of the panel at the window's right edge; docked right, the panel flies out to its left (DockOptions.rightOf). */
   rightOf?: string;
+  /** P-ASKLUCID.EDGE1: full-window views that cover that panel while shown (DockOptions.overlays). */
+  overlays?: string;
   /** P-ASKLUCID.2 (ADR-0582): carry out one action the user just confirmed. Absent = cards are not offered. */
   runAction?(action: AskAction, ctx?: AskActionContext): Promise<AskActionResult>;
   /** P-ASKLUCID.9 (ADR-0600): the image models, the Settings jump and where an edited image opens. */
@@ -442,21 +446,42 @@ export function createAskLucid(deps: AskLucidDeps): AskLucidHandle {
   plus.setAttribute("aria-label", "Add files and more");
   plus.setAttribute("data-tip", plusButtonTip(false));
   const svgNs = "http://www.w3.org/2000/svg";
-  const glyph = document.createElementNS(svgNs, "svg");
-  const glyphAttrs: [string, string][] = [["viewBox", "0 0 24 24"], ["width", "16"], ["height", "16"], ["fill", "none"], ["stroke", "currentColor"], ["stroke-width", "1.8"], ["stroke-linecap", "round"], ["aria-hidden", "true"]];
-  for (const [k, v] of glyphAttrs) glyph.setAttribute(k, v);
-  const glyphPath = document.createElementNS(svgNs, "path");
-  glyphPath.setAttribute("d", "M12 5v14M5 12h14");
-  glyph.appendChild(glyphPath);
-  plus.appendChild(glyph);
+  const glyphOf = (paths: string[]): SVGSVGElement => {
+    const glyph = document.createElementNS(svgNs, "svg");
+    const glyphAttrs: [string, string][] = [["viewBox", "0 0 24 24"], ["width", "16"], ["height", "16"], ["fill", "none"], ["stroke", "currentColor"], ["stroke-width", "1.8"], ["stroke-linecap", "round"], ["aria-hidden", "true"]];
+    for (const [k, v] of glyphAttrs) glyph.setAttribute(k, v);
+    for (const d of paths) {
+      const p = document.createElementNS(svgNs, "path");
+      p.setAttribute("d", d);
+      glyph.appendChild(p);
+    }
+    return glyph;
+  };
+  plus.appendChild(glyphOf(["M12 5v14M5 12h14"]));
   const pick = (): void => { void pickFiles().then((files) => { input.focus(); stageFiles(files); }); };
   if (fileTray && deps.attach) {
     const openKnowledge = deps.openKnowledge;
     mountPlusMenu(plus, plusMenuItems({ pick, ...(openKnowledge ? { knowledge: (anchor: HTMLElement) => openKnowledge(anchor) } : {}) }));
     syncPlusButton(plus, deps.attach, input);
   }
-  form.append(plus, input, sendBtn);
-  panel.append(log, quick, thumbs, filesHost, form);
+  // P-STT.LANE1 (ADR-0754): Dictate, the main composer's mic (dictation_mic): the words land in this box as you pause,
+  // with the live waveform above the bar while it listens.
+  const mic = el("button", "al-mic");
+  mic.type = "button";
+  mic.setAttribute("data-tip", micButtonTip()); // #773: its accessible name comes from the tip ("Dictate · Ctrl+D")
+  mic.appendChild(glyphOf(["M12 4.5a2.5 2.5 0 0 0-2.5 2.5v4a2.5 2.5 0 0 0 5 0v-4A2.5 2.5 0 0 0 12 4.5z", "M6.5 11a5.5 5.5 0 0 0 11 0", "M12 16.5v3", "M9 19.5h6"]));
+  const wave = el("div", "ct-wave al-wave");
+  wave.hidden = true;
+  wave.setAttribute("aria-hidden", "true");
+  wave.append(document.createElement("canvas"), el("span", "ct-wave-time", "0:00"));
+  const micBar: MicBar = {
+    button: () => mic,
+    wave: () => wave,
+    onText: (text) => { input.value = mergeTranscript(input.value, text); autosize(); },
+  };
+  mic.addEventListener("click", () => void toggleDictation(micBar));
+  form.append(plus, input, mic, sendBtn);
+  panel.append(log, quick, thumbs, filesHost, wave, form);
   input.addEventListener("paste", (e) => {
     const files = clipboardFiles(e);
     if (!files.length) return; // text paste stays the textarea's own
@@ -479,6 +504,7 @@ export function createAskLucid(deps: AskLucidDeps): AskLucidHandle {
     topBar: deps.topBar,
     zoomOf: deps.zoomOf,
     rightOf: deps.rightOf, // P-ASKLUCID.SPEED1b: docked right, he flies out left of the inspector rail
+    overlays: deps.overlays, // P-ASKLUCID.EDGE1: ...and takes the edge while the rail is hidden or covered
     headerStart: head,
     body: panel,
     pillContent: pillIn,
@@ -810,6 +836,8 @@ export function createAskLucid(deps: AskLucidDeps): AskLucidHandle {
   input.addEventListener("input", autosize);
   input.addEventListener("keydown", (e) => {
     if (isAttachShortcut(e)) { e.preventDefault(); if (fileTray && !plus.hidden) pick(); return; } // P-ATTACH.1: Ctrl+U
+    // P-STT.LANE1: Ctrl+D dictates into this box (the window's Ctrl+D is the main composer's)
+    if (isDictateShortcut(e)) { e.preventDefault(); e.stopPropagation(); void toggleDictation(micBar); return; }
     if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(input.value); }
   });
   form.addEventListener("submit", (e) => { e.preventDefault(); send(input.value); });

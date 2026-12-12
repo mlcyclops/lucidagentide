@@ -31,6 +31,18 @@ describe("extractPdfText", () => {
     expect(out.pages[1]).toContain("quarterly earnings");
   });
 
+  // The engine hands over Node Buffers (Buffer.from(base64) for an attachment, readFileSync for a groomed file).
+  // pdf.js refuses a Buffer ("Please provide binary data as `Uint8Array`, rather than `Buffer`"), and Buffer#slice
+  // is a view, not a copy, so pdf.js would also detach the caller's bytes.
+  test("reads a Node Buffer and leaves the caller's bytes intact", async () => {
+    const buf = Buffer.from(makeTextPdf(["A PDF that arrived as a Node Buffer."]));
+    const before = Buffer.from(buf);
+    const out = await extractPdfText(buf);
+    expect(out.pages[0]).toContain("arrived as a Node Buffer");
+    expect(buf.equals(before)).toBe(true);
+    expect((await extractPdfText(buf)).totalPages).toBe(1);
+  });
+
   test("fails closed on a non-PDF buffer — throws, never empty text", async () => {
     const notPdf = new TextEncoder().encode("just some plain text, definitely not a PDF");
     await expect(extractPdfText(notPdf)).rejects.toThrow(/not a PDF/);

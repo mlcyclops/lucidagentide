@@ -3362,6 +3362,18 @@ html[data-pchip-motion="still"] .ta-orbit,html[data-pchip-motion="still"] .ta-sh
   background:linear-gradient(180deg,var(--bg-3),var(--bg-2))}
 .ct-wave canvas{width:132px;height:18px;display:block}
 .ct-wave-time{font-size:10.5px;font-variant-numeric:tabular-nums;color:var(--txt-3);white-space:nowrap}
+/* P-STT.LANE1 (ADR-0754): the Dictate button on the lane bars, the Agent Worlds panel and Ask Lucid wears the
+   composer's recording look, and its waveform chip sits above the bar, left-aligned, while a session runs. */
+.fleet-mic{width:26px;height:26px}
+.fleet-mic:hover{color:var(--accent-2)}
+.al-mic{flex:none;display:inline-flex;align-items:center;justify-content:center;width:38px;height:38px;padding:0;
+  border:1px solid var(--line);border-radius:10px;background:var(--bg-1);color:var(--txt-3);cursor:pointer;
+  transition:border-color var(--t-fast),color var(--t-fast),background var(--t-fast)}
+.al-mic:hover{border-color:var(--line-strong);color:var(--accent-2)}
+.fleet-mic.recording,.al-mic.recording{border-color:var(--red);color:var(--red);background:color-mix(in srgb,var(--red) 16%,var(--bg-2));animation:micpulse 1.2s ease-in-out infinite}
+.fleet-card .ct-wave,.viz-panel .ct-wave,.ald .ct-wave{align-self:flex-start}
+.fleet-card .ct-wave{margin:6px 7px 0}
+.ald .ct-wave{margin:0 12px 8px}
 @keyframes micpulse{0%,100%{box-shadow:0 0 0 0 color-mix(in srgb,var(--red) 45%,transparent)}50%{box-shadow:0 0 0 4px transparent}}
 /* P-VOICE.1: Voice settings-card rows (label + control). */
 .voice-row{display:flex;align-items:center;gap:8px;margin-top:8px}
@@ -7940,7 +7952,10 @@ td.row-act .btn-mini{padding:3px 8px;font-size:10.5px}
     radial-gradient(46% 40% at 84% 14%,rgb(var(--accent-rgb) / .05),transparent 60%);
   animation:orbitNebula 16s ease-in-out infinite alternate}
 @keyframes orbitNebula{from{opacity:.75;transform:scale(1)}to{opacity:1;transform:scale(1.04)}}
-.orbit-head{position:relative;display:flex;align-items:center;gap:12px;padding:12px 16px;
+/* P-ASKLUCID.EDGE1: the header WRAPS (the P-KGMARKET.5 lesson): a no-wrap row of a dozen controls hung its right
+   end (Grid, the default-view pin, Close) off a narrow window or under a docked Ask Lucid. Wrapped rows stay
+   right-aligned under the controls they continue. */
+.orbit-head{position:relative;display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:12px;row-gap:8px;padding:12px 16px;
   border-bottom:1px solid var(--line-soft)}
 .orbit-title{display:flex;align-items:center;gap:8px;font-size:14px;color:var(--txt)}
 .orbit-title .ic{color:var(--accent)}
@@ -8921,9 +8936,11 @@ html.ask-r .body,html.ask-r .statusbar{margin-right:var(--ask-r-app,0px)}
 html.ask-b .statusbar{margin-bottom:var(--ask-b-app,0px)}
 html.ask-r #toasts{right:calc(var(--ask-r,0px) + 18px)}
 /* P-ASKPLUS.1: the full-window views (Visualize, Fleet Orbit) give way too, so a docked Ask Lucid never covers
-   their header controls (Close, View, the style switch). */
-html.ask-r .viz-view,html.ask-r .orbit-view{right:var(--ask-r-app,0px)}
-html.ask-b .viz-view,html.ask-b .orbit-view{bottom:var(--ask-b-app,0px)}
+   their header controls (Close, View, the style switch).
+   P-ASKLUCID.EDGE1: they are children of <body>, outside the zoomed app root, so they give way by the dock's own
+   viewport width (--ask-r), not the zoom-corrected one (that left their right end, the Close button, under him). */
+html.ask-r .viz-view,html.ask-r .orbit-view{right:var(--ask-r,0px)}
+html.ask-b .viz-view,html.ask-b .orbit-view{bottom:var(--ask-b,0px)}
 body.ald-dragging{user-select:none;-webkit-user-select:none}
 body.ald-dragging iframe{pointer-events:none}
 
@@ -9440,6 +9457,7 @@ html[data-pchip-motion="still"] .pchip,html[data-pchip-motion="still"] .pchip .p
 .viz-panel .fleet-jump{right:12px}
 .viz-panel .fleet-queue{padding:5px 8px;border:1px solid var(--line-soft);border-radius:8px}
 .viz-panel .fleet-attach{gap:8px;padding:8px 6px 2px;border-top:0}
+.viz-panel .fleet-files{padding:2px 0;border-top:0}
 .viz-panel .fleet-compose{align-items:flex-end;gap:6px;padding:0;border-top:0;margin:0}
 .viz-panel .fleet-input{min-height:30px;max-height:120px;font-size:12px}
 .viz-panel .fleet-compose .fleet-card-btn{width:28px;height:28px}
@@ -9467,7 +9485,7 @@ html[data-pchip-motion="still"] .pchip,html[data-pchip-motion="still"] .pchip .p
 .viz-panel-tabs{align-self:flex-start}
 .viz-panel-tabs button{display:inline-flex;align-items:center;gap:5px}
 .viz-panel:not(.talk) .viz-talk{display:none}
-.viz-panel.talk .fleet-out-wrap,.viz-panel.talk [data-viz-panel-queue],.viz-panel.talk [data-viz-panel-attach],.viz-panel.talk [data-viz-panel-form]{display:none}
+.viz-panel.talk .fleet-out-wrap,.viz-panel.talk [data-viz-panel-queue],.viz-panel.talk [data-viz-panel-attach],.viz-panel.talk [data-viz-panel-files],.viz-panel.talk [data-viz-panel-wave],.viz-panel.talk [data-viz-panel-form]{display:none}
 .viz-talk{display:flex;flex-direction:column;gap:8px;min-height:0}
 .viz-panel.sized .viz-panel-card>.viz-talk{flex:1 1 0;min-height:0}
 .viz-talk-voice{display:flex;align-items:center;gap:8px;min-width:0}

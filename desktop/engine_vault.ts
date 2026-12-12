@@ -6,7 +6,7 @@
 // P-VAULT-KEYS.1 (ADR-0472): the ENGINE-side OS vault for the secrets settings_store.ts used to keep in
 // plaintext in lucid-gui.json (provider API keys, named-account keys, MCP bearer tokens, the TURN
 // credential). The Electron-main vault (cred_vault.ts, safeStorage) cannot serve them: the engine is a
-// separate Bun process, and it also runs headless (lucid hub, `bun run dev.ts`, bin/lucid-engine, fleet
+// separate Bun process, and it also runs headless (lucid herd, `bun run dev.ts`, bin/lucid-engine, fleet
 // lanes) where no Electron main exists. So the engine opens its own vault:
 //
 //   - one random 32-byte MASTER KEY per vault directory, held by the OS for the current user:

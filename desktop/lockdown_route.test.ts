@@ -11,6 +11,7 @@ import { describe, expect, test } from "bun:test";
 import {
   enclaveHostSet,
   enclaveProviderSet,
+  isAsksageRouted,
   isLockdownRoutable,
   lockdownEgressExempt,
   lockdownToggleDecision,
@@ -143,5 +144,14 @@ describe("lockdownEgressExempt", () => {
     expect(lockdownEgressExempt("http://192.168.1.50/", hosts)).toBe(false);
     expect(lockdownEgressExempt("localhost docs", hosts)).toBe(false);
     expect(lockdownEgressExempt(undefined, hosts)).toBe(false);
+  });
+});
+
+describe("P-ULTRA.1 (ADR-0808): the Google AI Ultra plan never routes under lockdown", () => {
+  test("google-ai-ultra models are neither AskSage-routed nor enclave-served", () => {
+    for (const m of ["google-ai-ultra/gemini-4-neon", "google-ai-ultra/gemini-4-carbon", "google-ai-ultra/gemini-4-hydrogen", "google-ai-ultra/gemini-3.5-flash-lite"]) {
+      expect(isAsksageRouted(m)).toBe(false);
+      expect(isLockdownRoutable(m, new Set())).toBe(false);
+    }
   });
 });

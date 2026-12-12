@@ -152,9 +152,8 @@ import { createJob as createScheduledJob, jobTargetRepo, loadJobs, normalizeJobS
 import { firesBetween } from "./cron.ts"; // P-SCHED.1
 import { LIVE_HEARTBEAT_MS, otherEnginesSessions, publishLiveSessions, withdrawLiveSessions } from "./live_sessions.ts"; // P-SESS-ARCHIVE.1: sessions other engines hold
 import { archivedSessions, archivePolicy, archiveSession, autoArchive, clearAskLucidSessions, clearIngestSessions, deleteSession, flushSessionIndex, listSessions, restoreSession, searchSessions, sessionMessages, type ArchiveRun, type SpokeFilter } from "./sessions.ts";
-import { isRiskGatedLogin, loginUrlPattern, loginWarningFor, providerAuth, resolveOauthPromptAnswer, typesafeKeySet, vaultRows, type ProviderAuthSnapshot } from "./auth_status.ts";
+import { isRiskGatedLogin, lockdownLoginRefusal, loginUrlPattern, loginWarningFor, providerAuth, resolveOauthPromptAnswer, typesafeKeySet, vaultRows, type ProviderAuthSnapshot } from "./auth_status.ts";
 import { parseJudgmentReport } from "../harness/judgment/trace_schema.ts"; // P-JEV.2 (ADR-0377): the loopback boundary for judgment traces
-import { openHubWindow } from "./hub_launch.ts"; // P-TUI.2: the Fleet view's Terminal hub button
 import { createLaneWorktree, removeLaneWorktree } from "./lane_worktree.ts"; // P-FLEET.WT1: a lane in its own git worktree
 import { cloneRepo, CLONE_ROOT, hostTokenForUrl, removeRecentWorkspace, setWorkspace, workspaceInfo, wsName } from "./workspace.ts";
 import { ghToken, githubRepoChoices, localRepoChoices, observeToolCall, peekRepoContext, repoContext, type RepoChoiceSource } from "./repo_probe.ts"; // P-REPO.1 (ADR-0406)
@@ -5914,6 +5913,13 @@ return Bun.serve({
         // it so the device URL surfaces. Other providers don't read a leading prompt, so leave it undefined.
         // Issue #722: a risk-gated login (Antigravity CLI) starts ONLY with the user's explicit `acceptRisk`
         // from the visible warning; then the broker's `Type "yes"` prompt is answered with exactly that.
+        // P-ULTRA.1 (ADR-0808): a login CUI lockdown refuses (the Google AI Ultra plan) never starts under the
+        // lock, whatever the body says; the refusal is audited like any lockdown egress block.
+        const lockRefusal = lockdownLoginRefusal(id, asksageOnly() || managedAsksageOnly());
+        if (lockRefusal) {
+          emitSecurityEvent({ category: "egress", type: "egress_decision", decision: "block", severity: "high", tool: "oauth-cui-lockdown", reason: `sign-in ${id} refused under CUI lockdown`.slice(0, 200) });
+          return json({ ok: false, error: lockRefusal });
+        }
         const resolved = await resolveOauthPromptAnswer(id, body);
         if (!resolved.ok) return json({ ok: false, error: resolved.error });
         if (isRiskGatedLogin(id)) srv.timeout(req, 0); // the first run fetches Google's agy CLI; can outlast the 60 s idle limit
@@ -7301,9 +7307,6 @@ return Bun.serve({
         const { live } = b.value;
         return json(fleetBoards.update((s) => ({ ok: true, data: pruneBoards(s, live) })));
       }
-      // P-TUI.2: open `lucid hub` in a new terminal window, attached to THIS engine. UI token only (never in
-      // AGENT_ROUTES): one fixed command, no argument from the request, never inside the agent sandbox.
-      if (p === "/api/hub/open" && req.method === "POST") return json({ ok: true, data: await openHubWindow(resolvedRepo().root, process.env.LUCID_RESOURCES ?? "") });
       if (p === "/api/fleet/spawn" && req.method === "POST") {
         const b = await readBody<{ cwd?: unknown; model?: unknown; name?: unknown; repoUrl?: unknown; pat?: unknown; sessionId?: unknown; worktree?: unknown }>(req);
         // P-FLEET.L2: a lane can be spawned straight from a GitHub / GitLab / Azure DevOps remote. The clone
@@ -8063,7 +8066,7 @@ return Bun.serve({
 }
 }
 
-// P-TUI.0 (ADR-0419): publish this launch's coordinates for terminal clients (`lucid hub`, docs/TUI.md).
+// P-TUI.0 (ADR-0419): publish this launch's coordinates for terminal clients (Herd, `lucid herd`).
 // One 0600 file per bound port under userData (or ~/.omp standalone): port, per-launch nonce, UI token,
 // pid, version, flavor. A client must still win the ADR-0305 health handshake against the file's nonce
 // before trusting anything, so a stale or squatted-over file is inert. Standalone runs (no Electron main)
