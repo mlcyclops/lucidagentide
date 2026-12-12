@@ -304,7 +304,7 @@ export interface ConfigOption {
 // P-FLEET.L1: the fleet grid's view shapes (renderer mirrors of desktop/fleet_lanes.ts - kept in parity
 // at this one boundary, like ChatEvent).
 import type { ProgressView } from "../turn_progress.ts"; // P-PROGRESS.1 (DOM-free, types only)
-import type { SeedRecord } from "./fleet_dock_model.ts"; // P-FLEET.DOCK1: a lane transcript record (types only, owned there)
+import type { SeedRecord, SeedTool } from "./fleet_dock_model.ts"; // P-FLEET.DOCK1: a lane transcript record (types only, owned there)
 import type { NetView } from "./net_status.ts"; // P-NETSTAT.1 (ADR-0423): the network indicator's view (owned there)
 import type { JobsData, JobTargetView, JobView } from "./jobs_view.ts"; // P-SCHED.1 (ADR-0443): scheduled lane jobs (owned there)
 export type { NetView };
@@ -1343,7 +1343,7 @@ export interface LucidBridge {
   // -- P-FLEET.L8: promote a lane into the MAIN composer, and pull it back --------------------------
   /** Attach the main composer to this lane. The lane's omp child, session, cwd, and model are untouched,
    *  so this works MID-TURN. Returns the lane plus its bounded transcript to seed the thread with. */
-  fleetPromote(laneId: string): Promise<{ ok: boolean; lane?: LaneView; transcript?: { role: "user" | "assistant"; text: string }[]; live?: { text: string; tools: string[] }; reason?: string } | null>;
+  fleetPromote(laneId: string): Promise<{ ok: boolean; lane?: LaneView; transcript?: SeedRecord[]; live?: { text: string; thinking?: string; tools: SeedTool[] }; reason?: string } | null>;
   /** Release the composer back to the master session. Idempotent; laneId omitted demotes whichever lane
    *  currently holds it. */
   fleetDemote(laneId?: string): Promise<{ ok: boolean; lane?: LaneView } | null>;

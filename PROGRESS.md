@@ -6942,3 +6942,7 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped (2026-12-10):** v2.8.2-beta.1 = 2.8.1 plus master through #861 (omp 19.4.10 and the Google AI Ultra plan card for Gemini 4 Neon, Carbon, Hydrogen and 3.5 Flash-Lite, ADR-0808) and #860 (Ask Lucid docked right clears Knowledge and the Fleet Orbit header, ADR-0807); quiet in What's new; README prerelease links; published as a GitHub prerelease by the beta_release dispatch.
 - **stubbed:** no live Gemini request has run on the Ultra card yet; this beta is that test.
 - **next:** sign in with a personal AI Ultra account on the beta and run Gemini 4 Neon; record the result in ADR-0808.
+## P-FLEET.PROMOTE1 (ADR-0809): promote lands on the composer with full tool detail
+- **shipped (2026-12-12):** the Fleet card's "Talk to this agent from the main chat" minimizes the dock and focuses the composer; the composer shows every tool call (seeded and live) as the master chat's expandable chip with its detail, one chip per call; promote() sends the in-flight turn as rich records.
+- **stubbed:** none; the real-UI proof ran headless Chrome against the scripted QA engine, not in the packaged Electron app.
+- **next:** watch one promote in the packaged app on a real model turn, and record it with the next beta's video.

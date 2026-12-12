@@ -179,7 +179,9 @@ test("promote MID-TURN carries the in-flight output (tools + text); an idle lane
   expect(mid.ok).toBe(true);
   expect(mid.lane!.status).toBe("working");
   expect(mid.transcript?.map((t) => t.role)).toEqual(["user"]); // the running turn is not settled yet
-  expect(mid.live).toEqual({ text: "so far: ", tools: ["read notes.md"] });
+  expect(mid.live?.text).toBe("so far: ");
+  // Full records, not bare titles: the composer renders them at the fleet card's detail.
+  expect(mid.live?.tools.map((t) => t.detail)).toEqual(["read notes.md"]);
   live.cancel(r.lane!.id);
   await turn;
   const idle = live.promote(r.lane!.id);
