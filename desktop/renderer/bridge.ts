@@ -15,6 +15,7 @@ import type { SpecFileSummary } from "../../harness/agent/file_store.ts"; // P-A
 import type { UserCommand } from "../../harness/commands/spec.ts"; // P-CMD.1: user-authored slash commands
 import type { AgentRunTrace, TraceSummary } from "../../harness/agent/trace.ts"; // P-AGENT.13: run traces
 import { newStageId, STAGE_ATTEMPT_MS } from "./queue_model.ts"; // P-FLEET.STAGE1 (ADR-0609): idempotent, timed staging
+import type { LaneReviewResult, ReviewNote } from "../lane_review_model.ts"; // P-DIFFNOTE.1 (ADR-0782): Review changes
 import { isSystemStatus, type SystemStatusView } from "./system_guard.ts"; // P-SYSRES.1: resource guard view (types owned there - layering rule)
 import { isCreatorResources, type CreatorResourcesView } from "./creator_monitor.ts"; // CREATOR-0 (ADR-0283): odometer view types live there
 import { isCreatorStudio, type CreatorStudioView } from "./creator_studio.ts"; // CREATOR-0 (ADR-0282): Studio view types live there
@@ -81,6 +82,9 @@ export interface BuildInfoView {
    *  the instance runs on its own port. */
   portRolledFrom?: number | null;
   portRollHolder?: string;
+  /** P-CAPS.1 (ADR-0809): the build capabilities (desktop/build_capabilities.ts names) this build carries.
+   *  Absent (an older engine) or empty means none: an entry whose capability is not listed is hidden. */
+  capabilities?: string[];
 }
 
 /** CREATOR-IMG (ADR-0291): one model a live probe found on the configured image server. */
@@ -306,6 +310,7 @@ export interface ConfigOption {
 import type { ProgressView } from "../turn_progress.ts"; // P-PROGRESS.1 (DOM-free, types only)
 import type { SeedRecord } from "./fleet_dock_model.ts"; // P-FLEET.DOCK1: a lane transcript record (types only, owned there)
 import type { NetView } from "./net_status.ts"; // P-NETSTAT.1 (ADR-0423): the network indicator's view (owned there)
+import type { UsageMeterView } from "../usage_meter.ts"; // P-USAGE.1 (ADR-0790): the usage meter's view (owned there)
 import type { JobsData, JobTargetView, JobView } from "./jobs_view.ts"; // P-SCHED.1 (ADR-0443): scheduled lane jobs (owned there)
 export type { NetView };
 import type { WaitView } from "../write_claims.ts"; // P-WAIT.1 (types only)
@@ -427,6 +432,9 @@ export interface FleetStatusView {
   masterModel: string;
   /** P-SWITCH.3 (ADR-0410): the master session that is the hub right now; null before the first session. */
   hub: string | null;
+  /** P-PERSIST.1 (ADR-0796): present (true) while the engine is still bringing back its previous run's lanes, so a lane
+   *  missing from `lanes` may still come back. */
+  restoring?: boolean;
 }
 // P-ACCT.1 (ADR-0375): the account list per provider. AccountView is single-sourced from the pure
 // policy module (never a secret in it - keys are last4-masked server-side).
@@ -1138,6 +1146,8 @@ export interface LucidBridge {
   // `setRateLimitProbe` flips the opt-in.
   rateLimits(force?: boolean): Promise<{ enabled: boolean; limits: ProbedLimit[] } | null>;
   setRateLimitProbe(enabled: boolean): Promise<unknown>;
+  /** P-USAGE.1 (ADR-0790): per-provider usage from captured rate-limit headers (no extra provider call). */
+  usageLimits(): Promise<UsageMeterView | null>;
   // ADR-0009 Phase D: developer Logs view + its opt-in toggle.
   dev(): Promise<DevView | null>;
   setDeveloperMode(enabled: boolean): Promise<unknown>;
@@ -1286,6 +1296,11 @@ export interface LucidBridge {
    *  retried on a timeout with that same id, so a slow engine never hangs the composer and never stages twice.
    *  Null after the last attempt: the engine did not answer. */
   fleetQueueAdd(laneId: string, text: string, images?: LaneImage[], attachments?: string[], stageId?: string): Promise<{ ok: boolean; queued?: number; reason?: string; duplicate?: boolean } | null>;
+  /** P-DIFFNOTE.1 (ADR-0782): what a lane changed against its base, as files of hunks. Null = no answer. */
+  fleetReview(laneId: string): Promise<LaneReviewResult | null>;
+  /** P-DIFFNOTE.1: the review's line notes, composed and scanned by the engine into ONE prompt and staged on the lane
+   *  (the fleetQueueAdd path, same stage id retries). Null after the last attempt: the engine did not answer. */
+  fleetReviewSend(laneId: string, notes: ReviewNote[], stageId: string): Promise<{ ok: boolean; queued?: number; reason?: string; duplicate?: boolean; notes?: number } | null>;
   /** P-PUSH.PAR1 (ADR-pending): `expect` (the item's full text) makes a late remove fail closed instead of
    *  deleting whichever prompt slid into `index` meanwhile. */
   fleetQueueRemove(laneId: string, index: number, expect?: string): Promise<{ ok: boolean } | null>;
@@ -1922,6 +1937,8 @@ interface NativeShell {
   kgDeviceAuto?(on: boolean): Promise<boolean>;
   kgDeviceForget?(): Promise<boolean>;
   onKgDeviceUnlocked?(cb: (r: KgDeviceReply & { label?: string | null }) => void): void;
+  // P-ATTN.1 (ADR-0781): a "Needs you" OS notification was clicked (main already focused the window).
+  onAttentionOpen?(cb: (laneId: string) => void): void;
 }
 declare global { interface Window { lucid?: NativeShell } }
 const shell: NativeShell | undefined = typeof window !== "undefined" ? window.lucid : undefined;
@@ -2322,6 +2339,7 @@ export const bridge: LucidBridge = {
   budget: () => getData("/api/budget"),
   rateLimits: (force) => getData(`/api/ratelimits${force ? "?force=1" : ""}`),
   setRateLimitProbe: (enabled) => post("/api/ratelimits", { enabled }),
+  usageLimits: () => getData("/api/usage/limits"),
   dev: () => getData("/api/dev"),
   setDeveloperMode: (enabled) => post("/api/dev", { enabled }),
   mcpList: () => getData("/api/mcp"),
@@ -2412,6 +2430,14 @@ export const bridge: LucidBridge = {
     const body = { laneId, text, ...(images?.length ? { images } : {}), ...(attachments?.length ? { attachments } : {}), stageId: stageId ?? newStageId() };
     for (const ms of STAGE_ATTEMPT_MS) {
       const r = await postTimed("/api/fleet/queue", body, ms) as { ok: boolean; queued?: number; reason?: string; duplicate?: boolean } | null;
+      if (r) return r;
+    }
+    return null;
+  },
+  fleetReview: (laneId) => getData(`/api/fleet/review?laneId=${encodeURIComponent(laneId)}`), // P-DIFFNOTE.1 (ADR-0782)
+  fleetReviewSend: async (laneId, notes, stageId) => {
+    for (const ms of STAGE_ATTEMPT_MS) {
+      const r = await postTimed("/api/fleet/review/send", { laneId, notes, stageId }, ms) as { ok: boolean; queued?: number; reason?: string; duplicate?: boolean; notes?: number } | null;
       if (r) return r;
     }
     return null;

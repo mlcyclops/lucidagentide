@@ -20,6 +20,7 @@ import { basename, join, resolve } from "node:path";
 import { initAutoUpdate } from "./updater.ts";
 import { parseUpdateCheck } from "./update_lanes.ts";
 import { askLucidImagesDir, saveAsSource } from "./ask_lucid_images.ts"; // P-ASKLUCID.9 (ADR-0600): Save image as
+import { ATTENTION_POLL_MS, createAttentionNotifier } from "./attention_notifier.ts"; // P-ATTN.1 (ADR-0781): "Needs you" OS notifications
 import { ensureRuntimes, findBun, needsBootstrap, ompResolution } from "./runtime.ts";
 import { ompUnavailableReport } from "./omp_bin.ts"; // P-OMP-BOOT.1 (ADR-0357): the one-shot loud boot report
 import { createSplash, setSplashStatus } from "./splash.ts";
@@ -45,6 +46,7 @@ import { parseKeyCombo } from "./browser_keys.ts"; // P-BROWSER.2: agent key com
 import { BROWSER_POLICY_WORLD, SNAPSHOT_JS, freshnessJs, isBrowserAction, isBrowserPageShape, settleJs, targetJs, type BrowserAction, type BrowserFreshness } from "./browser_snapshot.ts"; // P-JEV.4 (ADR-0379): the Jev policy's page scripts
 import { captureCropFromCssRect } from "./preview_capture.ts"; // P-PREVIEW.1: CSS-px rect -> DIP crop (zoom-aware)
 import { flavorInfo, resolveBuildFlavor } from "./build_flavor.ts"; // CREATOR-0 (ADR-0279): the product-line identity
+import { engineBuildCapabilitiesEnv, fixBuildCapabilities, resolveBuildCapabilities } from "./build_capabilities.ts"; // P-CAPS.1 (ADR-0809)
 import { installAppNavigation, openExternalHttp } from "./navigation_policy.ts";
 import { ADMIN_BOUNDS_FILE, ADMIN_MIN_SIZE, ADMIN_PARTITION, ADMIN_WINDOW_TITLE, adminBounds, adminNavigation, adminOpenAction } from "./admin_window.ts"; // P-RS-WINDOW.1 (ADR-0543)
 import { pluginOrigin } from "./plugins/ports.ts";
@@ -70,9 +72,13 @@ if (process.env.LUCID_MAIN_PID) {
 // build. Renaming the app is what actually separates the two products on disk (userData, the
 // single-instance lock, and the Windows os_crypt key all key on the app name), so it happens FIRST and only
 // for the Creator flavor - the standard build's paths must not move by a single byte.
+// The app's own package.json, read once: the flavor marker and (P-CAPS.1) the capability list both live there.
+const packagedMetaText = ((): string | null => {
+  try { return readFileSync(join(app.getAppPath(), "package.json"), "utf8"); } catch { return null; }
+})();
 const packagedBuildFlavor = ((): string => {
   try {
-    const meta = JSON.parse(readFileSync(join(app.getAppPath(), "package.json"), "utf8")) as { lucidBuildFlavor?: unknown };
+    const meta = JSON.parse(packagedMetaText ?? "") as { lucidBuildFlavor?: unknown };
     return typeof meta.lucidBuildFlavor === "string" ? meta.lucidBuildFlavor : "";
   } catch { return ""; }
 })();
@@ -84,6 +90,11 @@ if (BUILD.creatorBuild) {
   app.setName(BUILD.productName);
   if (process.platform === "win32") { try { app.setAppUserModelId(BUILD.appId); } catch { /* taskbar grouping only */ } }
 }
+// P-CAPS.1 (ADR-0809): the build capabilities, default none. Packaged: ONLY the stamped
+// `lucidBuildCapabilities` (an inherited LUCID_BUILD_CAPABILITIES is ignored); a dev run: only the env var.
+// Fixed once for this process; the engine gets the same list through engineBuildCapabilitiesEnv (startDevServer).
+const BUILD_CAPS = fixBuildCapabilities(resolveBuildCapabilities({ packaged: app.isPackaged, packageJson: packagedMetaText, env: process.env }));
+console.log(`[main] build capabilities: ${BUILD_CAPS.length ? BUILD_CAPS.join(", ") : "none"}`);
 
 const DEFAULT_PORT = BUILD.defaultPort;
 // P-PORTGUARD.4 (ADR-0458): two ports. IDENTITY_PORT is the port this instance is KEYED on (userData suffix,
@@ -480,6 +491,8 @@ function startDevServer(): void {
   // auxiliary ports (relay + managed whisper both bind, so two flavors cannot share them).
   const flavorEnv: Record<string, string> = {
     LUCID_BUILD_FLAVOR: BUILD.flavor,
+    // P-CAPS.1 (ADR-0809): main's resolved list, written over anything inherited ("" = none).
+    ...engineBuildCapabilitiesEnv(BUILD_CAPS),
     LUCID_APP_ID: BUILD.appId,
     LUCID_PRODUCT_NAME: BUILD.productName,
     LUCID_DISPLAY_NAME: BUILD.displayName,
@@ -1414,6 +1427,22 @@ function startAgentBrowserLoop(): void {
   setInterval(() => { void agentBrowserTick(); }, 500);
 }
 
+// P-ATTN.1 (ADR-0781): the "Needs you" OS notifications. Main polls the engine's inbox with the token it minted; the
+// notifier decides what to show and opens the lane on a click. Fail-quiet: a restarting engine skips a beat.
+const attentionNotifier = createAttentionNotifier(() => (win && !win.isDestroyed() ? win : null));
+let attentionPollBusy = false;
+function startAttentionLoop(): void {
+  setInterval(() => {
+    if (attentionPollBusy) return;
+    attentionPollBusy = true;
+    void (async () => {
+      try { attentionNotifier.tick(await engineData(await fetch(`http://127.0.0.1:${PORT}/api/attention`, { headers: { "x-lucid-token": MAIN_TOKEN }, signal: AbortSignal.timeout(5000) }))); }
+      catch { /* the engine may be restarting */ }
+      finally { attentionPollBusy = false; }
+    })();
+  }, ATTENTION_POLL_MS);
+}
+
 // Open an EXTERNAL http(s) URL in the user's default browser via the OS — a reliable path for the OAuth
 // sign-in page that doesn't depend on the renderer's window.open reaching setWindowOpenHandler (which can
 // silently no-op in some contexts, leaving "Connect via OAuth" with a toast but no browser). Strictly
@@ -1668,6 +1697,7 @@ app.whenReady().then(async () => {
   // P-BROWSER.1 (wave 2): start the agent-browser command poll once the server answered /api/health.
   // Started even on a timeout - the loop is fail-quiet and a late-starting server self-heals into it.
   startAgentBrowserLoop();
+  startAttentionLoop(); // P-ATTN.1 (ADR-0781)
   if (serverUp.status === "ready") void migrateLegacyCreds(); // P-VAULT-V2.1 (ADR-0474): safeStorage -> engine vault
   splash?.close();
   // Don't leave the user staring at a black window with no explanation: if the local engine never

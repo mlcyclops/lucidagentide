@@ -14,6 +14,7 @@ import { currentSwitchPreflight, liveBadge, planSessionSwitch, spokeNameFor, swi
 import { markTerms } from "./session_search.ts"; // P-SESS-SEARCH.1 (ADR-0515)
 import { stopClickIntent } from "./stop_guard.ts"; // P-STOP-GUARD.1 (ADR-0518): a press aimed at Send never stops a turn
 import { newlyStuck } from "../collab/fleet_status.ts"; // P-STUCK-SHOW.1 (ADR-0519): one alert per stalled spoke
+import { attentionSettingChange, attentionSettingsHtml, initAttentionBell } from "./attention_bell.ts"; // P-ATTN.1 (ADR-0781): the "Needs you" bell
 import { canAdoptTurn, canonicalTurnAnswer, priorTurnContext, shouldReprobeStatus } from "./turn_restore.ts";
 // P-RECOVER.1 (ADR-0385): the pure recovery supervisor + the thread-tail recovery notice / incident Submit dialog.
 import { afterProbe, afterRemedy, doneText, giveUpText, incidentHeadline, mayStartRun, progressText, startRecovery, type IncidentView, type RecoveryStep, type RecoveryTrigger } from "./recovery_supervisor.ts";
@@ -119,6 +120,7 @@ import { installTitlebarFit } from "./titlebar_fit.ts"; // P-TITLEBAR.1 (ADR-060
 import type { PerCallModelSetting, PerCallModelView } from "../per_call_model.ts"; // P-MODEL.11 (ADR-0602): types only
 import { createAskLucid, type AskActionContext, type AskActionResult, type AskExtrasView, type AskLucidHandle } from "./ask_lucid_panel.ts"; // P-ASKLUCID.1 (ADR-0581): the Ask Lucid fly-out
 import { bindFileDrop, clipboardFiles, createAttachTray, folderDropNote, isAttachShortcut, mountPlusMenu, pickFiles, plusButtonTip, plusMenuItems, sentFilesEl, syncPlusButton, type AttachTray } from "./attach_ui.ts"; // P-ATTACH.1 (ADR-0598): files on the prompt bars
+import { mountPreviewPick, pickButtonHtml } from "./preview_pick_ui.ts"; // P-PICK.1 (ADR-0786): Pick element in the Preview panel
 import type { StagedAttachment } from "../attach_kinds.ts";
 import { collectScreen, surfaceKinds } from "./screen_digest.ts";
 import { captureScreen, pictureEnabled, pictureToggleHtml, setPictureEnabled } from "./screen_shot.ts"; // P-ASKLUCID.7 (ADR-0588): a picture of the screen
@@ -137,7 +139,7 @@ import { imageFileName } from "./chat_images.ts"; // P-IMG.1 (ADR-0208): inline 
 import type { AgentSpec, NodeKind } from "../../harness/agent/spec.ts"; // P-AGENT.2b
 import { expandCommandBody, expandInlineCommands, slashTokenBeforeCaret, type UserCommand } from "../../harness/commands/spec.ts"; // P-CMD.1/.2: user "/" commands, body-wide
 import { type Action, type ToastAction, attachRichTip, createPalette, initTooltips, popover, setTip, showToast } from "./ui.ts";
-import { cadenceToCron, jobRowHtml, jobsHoverHtml, jobsSheetHtml, jobsTile, nextThree, type CadenceKind, type JobsData } from "./jobs_view.ts"; // P-SCHED.2 (ADR-0443)
+import { cadenceToCron, jobFormHtml, jobFormRead, jobFormValues, jobPatch, jobRowHtml, jobSpecFrom, jobsHoverHtml, jobsSheetHtml, jobsTile, nextThree, type JobsData } from "./jobs_view.ts"; // P-SCHED.2 (ADR-0443), P-JOBEDIT.1 (ADR-0798)
 import { describeCron } from "../cron.ts"; // P-SCHED.1: the same cron math the engine runs
 import { exportActionPlan } from "./kg_export.ts";
 import { webrtcLoopbackSelfTest, webrtcRelaySelfTest, webrtcP2PModuleSelfTest } from "../collab/webrtc_session.ts"; // P-COLLAB.15/.16/.17: WebRTC diagnostics
@@ -159,6 +161,7 @@ import type { CollabOptions } from "../collab/frames.ts"; // P-COLLAB.14 (ADR-02
 import { loadDockState, saveDockState, clampToViewport, snapDecision, participantSummary, isCollapsed, orderBindAddresses, redactShareSnapshot, classifyInviteLink, defaultShape, JOIN_DOCK_KEY, type DockShape, type DockState, type DockStorage, type ShareSnapshot } from "./share_dock.ts"; // P-SHARE.1/2/3 + P-COLLAB.20 (ADR-0242) + P-VOICE.4 (ADR-0248): the floating Share / Join / Voice docks
 import { dockHoldsFocus, showDock } from "./share_dock_dom.ts"; // #806: dock stacking (DOM half)
 import { autoRiskModal, closeFleetGrid, fleetGridState, initFleetGrid, mountFleetPill, openFleetGrid, paintLanePreview, pushToNewLane, revealFleetLane } from "./fleet_grid.ts"; // P-FLEET.L1/L2: local engine lanes as a movable fleet grid; P-PUSH.PAR1: Push now spawns a worktree lane
+import { forgetLaneReviewNotes, initLaneReview, openLaneReview, pruneLaneReviewNotes } from "./lane_review_panel.ts"; // P-DIFFNOTE.1 (ADR-0782): Review changes on a lane, line notes sent as one prompt
 import { closeFleetOrbit, fleetHome, fleetOrbitShown, initFleetOrbit, noteSpokeAsk, openFleetOrbit, paintSpokePreview, renderSpokeBanner } from "./fleet_orbit.ts"; // P-FLEET.L17: the hub-and-spoke Fleet Orbit view + the spoke takeover banner
 import { fleetButtonAction } from "./fleet_dock_model.ts"; // P-FLEET.DOCK1: what a Fleet button press does (pure)
 import { folderName, handoffFailure, handoffToast, pendingCopy, planTakeover, sameFolder, startFailure, STOP_FAILED, switchFailure, takeoverQueue, takeoverSheetCopy, worldMissing, type BusyChoice, type MainView, type TakeoverStep } from "./agent_activate.ts"; // P-RAIL.AGENTS1: the Agents rail's Activate choices
@@ -178,6 +181,7 @@ import { hostedRepo, pushLabel, repoChip } from "../repo_identity.ts";
 import type { RepoContext } from "./bridge.ts";
 import { formatImportLine } from "./import_progress.ts";
 import { mountNetSeg, netBooting, netSnapshot, onNetChange, renderNetStandby, setNetReady, startNetMonitor } from "./net_monitor.ts"; // P-NETSTAT.1 (ADR-0423)
+import { hasUsageReadings, mountUsageSeg, startUsageMeter } from "./usage_meter_seg.ts"; // P-USAGE.1 (ADR-0790): status-bar usage meter
 import { classifyTurnFailure, effectiveState, type FailureCause } from "./net_status.ts"; // P-NETSTAT.1: pure verdicts
 import { fitWithin, MAX_SNAPSHOT_EDGE } from "../collab/preview_snapshot.ts"; // P-PREVIEW-PWA.1 (ADR-0237): scaled-down preview snapshot to phone guests
 import { accessCounts } from "../collab/share_awareness.ts"; // P-PREVIEW-PWA.3 (ADR-0240): agent share-awareness counts
@@ -506,6 +510,8 @@ function buildShell(): void {
       </div>
       <!-- P-AVATAR.1: back into the stage after an Esc exit; visible only for the lucid-agent role. -->
       <label class="agent-tier-control" id="agentTierControl" hidden data-tip="Regular: Opus/Luna class. Max: the strongest available model for this provider; API billing may apply."><span>Agent</span><select id="agentTier" aria-label="LUCID Agent model tier"><option value="regular">Regular</option><option value="max">Max</option></select></label>
+      <!-- P-ATTN.1 (ADR-0781): the "Needs you" bell: agents waiting on you, asking approval, likely stuck or finished. -->
+      <button class="ctool tb-chip tb-attn" id="tbAttn" type="button" hidden data-attn-bell aria-haspopup="menu" aria-expanded="false" aria-label="Needs you: nothing open" data-tip="Needs you|Agents waiting on you, asking for approval, likely stuck, or finished. Choose one to open it.">${icon("bell", 14)}<span class="attn-count" hidden>0</span></button>
       <button class="ctool tb-chip tb-ask" id="tbAskLucid" type="button" data-tip="Ask Lucid|A side conversation that does not interrupt your session. Lucid can see your fleet agents, the Fleet Orbit and the knowledge graph.">${icon("spark", 14)}<span>Ask Lucid</span></button>
       <button class="ctool tb-chip" id="tbStage" hidden data-tip="Enter the stage|Rails away, immersive LUCID Agent view. Esc steps back out.">${icon("spark", 14)}<span>Stage</span></button>
       <div class="win-ctrls">
@@ -756,6 +762,7 @@ function buildShell(): void {
             <button class="btn-mini" id="prevReload" data-tip="Reload the preview">${icon("refresh", 13)}<span class="bl">Reload</span></button>
             <button class="btn-mini" id="prevDevice" data-tip="Device viewport|Preview at phone or tablet size (portrait / landscape) - for reviewing a PWA or a mobile / responsive layout.">${devSvg("phone-portrait", 14)}<span class="bl">Device</span>${icon("chevron", 10)}</button>
             <button class="btn-mini" id="prevExternal" hidden data-tip="Open in your browser|Pop the file shown here out into your default browser, full size. It runs there as an ordinary local file, outside this sandbox and with normal network access, so use it for pages you trust (your own, or the bundled games). Desktop app only.">${icon("link", 13)}<span class="bl">Browser</span></button>
+            ${pickButtonHtml()}
             <button class="btn-mini" id="prevShot" data-tip="Send a screenshot to chat|Capture the preview (with your markup) and attach it to the composer for the agent to react to. Desktop app only.">${icon("eye", 13)}<span class="bl">Screenshot \u2192 chat</span></button>
             <button class="btn-mini" id="prevMoreBtn" aria-haspopup="menu" aria-expanded="false" aria-controls="prevMore" data-tip="More|Browse, markup, capture, send to phone, games, wheel zoom.">${icon("more", 14)}</button>
             <button class="set-close" id="prevClose" data-tip="Close">${icon("close", 16)}</button>
@@ -4678,6 +4685,7 @@ async function openJobsSheet(): Promise<void> {
   const [data, targets] = await Promise.all([bridge.jobsList().catch(() => null), bridge.jobsTargets().catch(() => null)]);
   if (!data) { showToast({ tone: "warn", title: "Scheduled jobs", desc: "The engine did not answer.", actions: [{ label: "OK" }], timeout: 4000 }); return; }
   const tlist = targets?.targets ?? [];
+  state.jobs = data; // P-JOBEDIT.1: Edit prefills from the list the sheet shows
   const ov = el(`<div id="jobsModal" class="mkt-scrim"><div class="jobs-card" role="dialog" aria-label="Scheduled jobs">${jobsSheetHtml(data, tlist, Date.now())}</div></div>`);
   const close = () => { ov.remove(); document.removeEventListener("keydown", onKey); void refreshJobs(); };
   const onKey = (ev: KeyboardEvent) => { if (ev.key === "Escape") { ev.preventDefault(); close(); } };
@@ -4689,53 +4697,76 @@ async function openJobsSheet(): Promise<void> {
     if (list) list.innerHTML = fresh.jobs.map((j) => jobRowHtml(j, Date.now(), fresh.running.includes(j.id))).join("") || `<div class="cfg-empty">No jobs yet. Add one below; it starts disarmed.</div>`;
     lastRailSig = ""; renderMetricsRail();
   };
-  const form = ov.querySelector("[data-job-form]") as HTMLFormElement | null;
-  const nextOut = ov.querySelector("[data-job-next]") as HTMLElement | null;
-  const readCron = (): string | null => {
-    if (!form) return null;
-    const fd = new FormData(form);
-    const kind = String(fd.get("kind") ?? "daily") as CadenceKind;
-    const days = fd.getAll("day").map((d) => Number(d));
-    return cadenceToCron(kind, String(fd.get("hhmm") ?? ""), days, String(fd.get("cron") ?? ""));
-  };
+  // P-JOBEDIT.1 (ADR-0798): one form (jobFormHtml) serves New job and Edit; Edit swaps it in prefilled,
+  // Cancel or a save swaps the blank New job form back. Listeners are delegated so the swap needs no rebinding.
+  const curForm = () => ov.querySelector("[data-job-form]") as HTMLFormElement | null;
+  let editOpener: HTMLElement | null = null;
   const paintNext = () => {
+    const form = curForm(); const nextOut = form?.querySelector("[data-job-next]") as HTMLElement | null;
     if (!form || !nextOut) return;
-    const kind = String(new FormData(form).get("kind") ?? "daily");
-    (form.querySelector("[data-job-days]") as HTMLElement).hidden = kind !== "weekly";
-    (form.querySelector('[name="cron"]') as HTMLElement).hidden = kind !== "cron";
-    (form.querySelector('[name="hhmm"]') as HTMLElement).hidden = kind === "cron";
-    const cron = readCron();
+    const v = jobFormRead(new FormData(form));
+    (form.querySelector("[data-job-days]") as HTMLElement).hidden = v.kind !== "weekly";
+    (form.querySelector('[name="cron"]') as HTMLElement).hidden = v.kind !== "cron";
+    (form.querySelector('[name="hhmm"]') as HTMLElement).hidden = v.kind === "cron";
+    const cron = cadenceToCron(v.kind, v.hhmm, v.days, v.cron);
     nextOut.textContent = cron ? `Next: ${nextThree(cron, Date.now()).join(" · ") || "never"}` : "Pick a time (and at least one day).";
   };
-  form?.addEventListener("input", paintNext);
-  form?.addEventListener("change", paintNext);
+  const swapForm = (html: string, focus: boolean) => {
+    const form = curForm(); if (!form) return;
+    form.outerHTML = html; paintNext();
+    const fresh = curForm();
+    if (focus && fresh) { fresh.scrollIntoView({ block: "nearest" }); (fresh.querySelector('[name="name"]') as HTMLInputElement | null)?.focus(); }
+  };
+  const endEdit = () => {
+    swapForm(jobFormHtml(tlist), false);
+    const id = editOpener?.dataset.jobEdit;
+    const back = id ? ov.querySelector(`[data-job-edit="${CSS.escape(id)}"]`) as HTMLElement | null : null;
+    editOpener = null; back?.focus();
+  };
+  ov.addEventListener("input", paintNext);
+  ov.addEventListener("change", paintNext);
   paintNext();
-  form?.addEventListener("submit", (ev) => {
+  ov.addEventListener("submit", (ev) => {
     ev.preventDefault();
-    const fd = new FormData(form);
-    const err = ov.querySelector("[data-job-err]") as HTMLElement | null;
-    const cron = readCron();
-    if (!cron) { if (err) err.textContent = "Pick a valid time, day set, or cron expression."; return; }
-    const t = tlist.find((x) => x.laneId === String(fd.get("target")));
-    if (!t) { if (err) err.textContent = "Pick an agent (start one in Fleet first)."; return; }
-    const spec = {
-      name: String(fd.get("name") ?? ""), prompt: String(fd.get("prompt") ?? ""), cron,
-      target: { laneId: t.laneId, name: t.name, cwd: t.cwd, model: t.model, repo: t.repo },
-      autoApprove: fd.get("autoApprove") === "on", armed: fd.get("armed") === "on",
-      maxMinutes: Number(fd.get("maxMinutes") ?? 60), missed: String(fd.get("missed") ?? "run-once"),
-    };
+    const form = curForm(); if (!form) return;
+    const err = form.querySelector("[data-job-err]") as HTMLElement | null;
+    const editId = form.dataset.jobEditing;
+    const editing = editId ? state.jobs?.jobs.find((j) => j.id === editId) : undefined;
+    if (editId && !editing) { if (err) err.textContent = "This job no longer exists."; return; }
+    const v = jobSpecFrom(jobFormRead(new FormData(form)), tlist, editing);
+    if (!v.ok) { if (err) err.textContent = v.error; return; }
+    const spec = v.spec;
     void (async () => {
+      if (editing) {
+        const patch = jobPatch(editing, spec);
+        if (Object.keys(patch).length) {
+          const r = await bridge.jobsUpdate(editing.id, patch);
+          if (!r) { if (err) err.textContent = "The engine refused the change (see the toast)."; return; }
+        }
+        await redraw(); endEdit();
+        showToast({ title: "Job updated", desc: `${spec.name} now fires ${describeCron(spec.cron)}. A run in progress finishes as it started.`, actions: [{ label: "OK" }], timeout: 5000 });
+        return;
+      }
       const r = await bridge.jobsCreate(spec);
       if (!r) { if (err) err.textContent = "The engine refused the job (see the toast)."; return; }
       if (err) err.textContent = "";
       form.reset(); paintNext();
       await redraw();
-      showToast({ title: spec.armed ? "Job armed" : "Job saved (disarmed)", desc: spec.armed ? `${spec.name} fires ${describeCron(cron)}. LUCID must stay open.` : `Arm ${spec.name} when you are ready; it never fires until then.`, actions: [{ label: "OK" }], timeout: 5000 });
+      showToast({ title: spec.armed ? "Job armed" : "Job saved (disarmed)", desc: spec.armed ? `${spec.name} fires ${describeCron(spec.cron)}. LUCID must stay open.` : `Arm ${spec.name} when you are ready; it never fires until then.`, actions: [{ label: "OK" }], timeout: 5000 });
     })();
   });
   ov.addEventListener("click", (ev) => {
     const t = ev.target as HTMLElement;
     if (t === ov || t.closest("[data-jobs-close]")) { close(); return; }
+    if (t.closest("[data-job-edit-cancel]")) { endEdit(); return; }
+    const edit = t.closest("[data-job-edit]") as HTMLElement | null;
+    if (edit) {
+      const j = state.jobs?.jobs.find((x) => x.id === edit.dataset.jobEdit);
+      if (!j) return;
+      editOpener = edit;
+      swapForm(jobFormHtml(tlist, jobFormValues(j), j), true);
+      return;
+    }
     const arm = t.closest("[data-job-arm]") as HTMLElement | null;
     if (arm) { void bridge.jobsUpdate(arm.dataset.jobArm!, { armed: arm.dataset.armTo === "1" }).then(redraw); return; }
     const run = t.closest("[data-job-run]") as HTMLElement | null;
@@ -6865,6 +6896,10 @@ function secWorkingStatus(): string {
     <div class="set-note">${icon("info", 12)} If the agent process stops, the Restart line always appears, whichever you choose.</div>`;
   return setCard("workingStatus", "Working status", "one line · details · estimate", inner, true);
 }
+/** P-ATTN.1 (ADR-0781): the "Needs you" notification switches (attention_bell.ts). Rendered from the preference mirror. */
+function secNotifications(): string {
+  return setCard("notifications", "Notifications", "needs you · sound · per kind", attentionSettingsHtml(bridge.isElectron), true);
+}
 
 // ── P-MINI.1 (ADR-0580): Settings -> Mini Lucid ──────────────────────────────────────────────────────
 // How much of the prompt-bar mascot the user wants outside the LUCID Agent role. Rendered from
@@ -7274,6 +7309,7 @@ const SET_SHELL: Record<SettingsSecId, () => string> = {
   appearance: () => secAppearance(), // P-APPEAR.1: chat background (rendered from state - loaded at boot, no fetch wait)
   chatScroll: () => secChatScroll(), // P-SCROLL.1 (ADR-0405): where a spoke switch lands (rendered from localStorage)
   workingStatus: () => secWorkingStatus(), // P-PROGRESS.3 (ADR-0412): quiet footer by default; opt-in detail and estimate
+  notifications: () => secNotifications(), // P-ATTN.1 (ADR-0781): the "Needs you" OS notifications (engine-kept preference)
   miniLucid: () => secMiniLucid(), // P-MINI.1 (ADR-0580): the prompt-bar mascot outside the LUCID Agent role
   floatingAgents: () => secFloatingAgents(), // P-BUDDY.1 (ADR-0667): the floating Agent buddies
   trivia: () => secTrivia(), // P-TRIV.4 (ADR-0191): the Trivia Wire toggle + AI re-seed (rendered from state/localStorage)
@@ -14614,11 +14650,12 @@ function renderStatus(): void {
         <circle class="ctx-arc" pathLength="100" cx="11" cy="11" r="8" style="stroke:${loadColor(ctx)};stroke-dashoffset:${100 - Math.min(100, Math.max(0, ctxPct))}"/>
       </svg><b>${noSample ? "--" : `${ctxPct}%`}</b></div>
     <div class="seg-mid">
-      ${budget && currentProviderHasApiKey() ? `<div class="seg seg-btn${budget.used >= 0.9 ? " warn" : ""}" data-budget-refresh data-tip="${esc(budget.label)} cached usage|Last reported subscription usage, not API-key billing or live rate-limit headers. Sample time and account identity are unknown. Click to re-read the cache; confirm current allowance on the provider usage page.">${esc(budget.label)} <b style="color:${loadColor(budget.used)}">${Math.round(budget.used * 100)}%</b> ${icon("refresh", 11)}</div>` : ""}
+      ${budget && currentProviderHasApiKey() && !hasUsageReadings() ? `<div class="seg seg-btn${budget.used >= 0.9 ? " warn" : ""}" data-budget-refresh data-tip="${esc(budget.label)} cached usage|Last reported subscription usage, not API-key billing or live rate-limit headers. Sample time and account identity are unknown. Click to re-read the cache; confirm current allowance on the provider usage page.">${esc(budget.label)} <b style="color:${loadColor(budget.used)}">${Math.round(budget.used * 100)}%</b> ${icon("refresh", 11)}</div>` : ""}
       ${asksageChip()}
     </div>
     <div class="triv-slot" id="trivSlot"></div>`;
   mountNetSeg(); // P-NETSTAT.1 (ADR-0423): re-adopt the network indicator, right of the context ring
+  mountUsageSeg(); // P-USAGE.1 (ADR-0790): re-adopt the live usage meter (it replaces the cached budget pill above once a provider reports)
   mountTrivia(); // P-TRIV.1: re-adopt the persistent ticker after the innerHTML swap
   mountSharePill(); // P-REMOTE.11: re-adopt the minimized Share pill (it lives in the bar, right of the ticker)
   mountJoinPill(); // P-COLLAB.20: re-adopt the minimized Join pill (watching continues while minimized)
@@ -19052,6 +19089,18 @@ function wire(): void {
   $("#prevMarkup")?.addEventListener("click", (e) => openMarkupMenu(menuAnchor(e))); // P-PREVIEW.5: markup tools
   $("#prevCapture")?.addEventListener("click", () => void captureCurrentPreview()); // CREATOR-3b: deterministic frame capture
   $("#prevShot")?.addEventListener("click", () => void screenshotPreviewToChat());
+  // P-PICK.1 (ADR-0786): Pick element. Picks land on the main composer's tray (staged, scanned, fenced at send).
+  mountPreviewPick({
+    button: $("#prevPick") as HTMLButtonElement | null,
+    panel: $("#preview") as HTMLElement | null,
+    body: $("#prevBody") as HTMLElement | null,
+    frame: () => laneFrame(),
+    page: () => prevPathByLane[prevLane] ?? "",
+    beforeStart: () => { setDrawTool("off"); setPreviewPan(false); },
+    inspect: runInspectOnFrame,
+    capture: bridge.isElectron ? (rect) => captureWithoutOverlays(rect) : null,
+    attach: async (files, display) => { await composerTray?.add(files, { display }); },
+  });
   $("#prevToPhone")?.addEventListener("click", () => void sendPreviewToPhone()); // P-PREVIEW-PWA.1 (ADR-0237)
   // Knowledge graph: close, lens toggle, forget-fact, export (P9.4)
   $("#kgClose")!.addEventListener("click", () => closeKnowledge());
@@ -19697,8 +19746,18 @@ function wire(): void {
   });
   void bridge.voiceSettings().then((v) => { if (v) { state.voice = v; updateVoiceChip(); } });
   installVaultEnvPanel(); // P-VAULT-ENV.1 (ADR-0477): the Settings "Import from .env" card's buttons
+  // P-DIFFNOTE.1 (ADR-0782): the card's Review changes dialog; sent notes run where the lane's card shows them.
+  initLaneReview({ bridge, revealLane: (laneId) => void revealFleetLane(laneId, false) });
+  // ADR-0796 amendment: a lane the user removes (grid, orbit or Visualize) takes its unsent review notes with it.
+  const removeLane: typeof bridge.fleetRemove = async (laneId, force) => {
+    const r = await bridge.fleetRemove(laneId, force);
+    if (r?.ok) forgetLaneReviewNotes(laneId);
+    return r;
+  };
   // P-FLEET.L1: the fleet grid dashboard - headless local lanes as streaming mini agent windows.
   initFleetGrid({
+    openLaneReview: (laneId, laneName) => openLaneReview(laneId, laneName), // P-DIFFNOTE.1
+    pruneReviewNotes: pruneLaneReviewNotes, // P-PERSIST.1 (ADR-0796): saved notes of removed lanes go
     fleetStatus: bridge.fleetStatus,
     fleetSpawn: bridge.fleetSpawn,
     fleetPrompt: bridge.fleetPrompt,
@@ -19716,7 +19775,7 @@ function wire(): void {
     fleetAuto: bridge.fleetAuto, // full auto-mode: risk-gated ON, per-lane or all-lanes
     fleetCancel: bridge.fleetCancel,
     fleetStop: bridge.fleetStop,
-    fleetRemove: bridge.fleetRemove, // P-FLEET.L10: dismiss a stopped lane so its card leaves the grid
+    fleetRemove: removeLane, // P-FLEET.L10: dismiss a stopped lane so its card leaves the grid
     // P-FLEET-BOARDS.1 (ADR-0601): boards live in the engine.
     fleetBoards: bridge.fleetBoards,
     fleetBoardCreate: bridge.fleetBoardCreate,
@@ -19784,7 +19843,7 @@ function wire(): void {
     fleetAnswer: bridge.fleetAnswer,
     fleetRespawn: bridge.fleetRespawn,
     fleetStop: bridge.fleetStop, // P-FLEET.L20: close a spoke from its node or the banner (stop, then dismiss)
-    fleetRemove: bridge.fleetRemove,
+    fleetRemove: removeLane,
     fleetSpawn: bridge.fleetSpawn, // P-FLEET.L17 recovery: respawn a historical spoke by its old identity
     timelineList: bridge.timelineList, // P-FLEET.L17 recovery: the P-FLEET.L5 durable ledger feeds the ghosts
     // P-IDE-SPOKES.1 (ADR-0506): remote spokes from the remote-spokes hub plugin, through the engine.
@@ -19869,6 +19928,11 @@ function wire(): void {
     else if (act === "close-orbit") closeFleetOrbit();
     else openFleetOrbit();
   });
+  // P-ATTN.1 (ADR-0781): the "Needs you" bell; an item (or a clicked OS notification) opens its agent like a card click.
+  initAttentionBell($("#tbAttn") as HTMLElement, {
+    openLane: (laneId) => void promoteLane(laneId),
+    viewingLane: () => { const t = state.composerTarget; return isLaneTarget(t) ? t.laneId : null; },
+  });
   // P-STUCK-SHOW.1 (ADR-0519): a spoke whose open call is marked likely stuck says so from anywhere, with the
   // fleet closed too: the Fleet button turns red and names the spokes in its tip, and one toast per stall
   // offers to open the spoke. Marking only, as ADR-0418: stopping it stays the user's decision.
@@ -19901,7 +19965,7 @@ function wire(): void {
   // Main through the composer's own send path; Main's recent output is the chat thread's last turn.
   initViz({
     fleetStatus: bridge.fleetStatus, fleetWatch: bridge.fleetWatch, fleetCancel: bridge.fleetCancel, fleetStop: bridge.fleetStop,
-    fleetRemove: bridge.fleetRemove, subagents: bridge.subagents, perf: perfWatch, stopMain: stopTurn, mainBusy: () => state.streaming,
+    fleetRemove: removeLane, subagents: bridge.subagents, perf: perfWatch, stopMain: stopTurn, mainBusy: () => state.streaming,
     fleetTranscript: bridge.fleetTranscript, fleetPrompt: bridge.fleetPrompt, fleetQueueAdd: bridge.fleetQueueAdd,
     attach: bridge, // P-ATTACH.1 (ADR-0598): the panel's prompt box stages files like every other prompt bar
     // P-VIZ.LANE1 (ADR-0683): the node panel's staged strip and drain are the grid card's calls; the open (or
@@ -20021,6 +20085,7 @@ function wire(): void {
     // P-PROGRESS.3: running HUDs, rows and lane cards repaint on their own one-second tick, so nothing else to do.
     if (t0.id === "statusDetail") { setStatusDetail((t0 as HTMLSelectElement).value === "full" ? "full" : "line"); return; }
     if (t0.id === "statusEta") { setStatusEta((t0 as HTMLInputElement).checked); return; }
+    if (attentionSettingChange(t0)) { fillSec("notifications", secNotifications()); return; } // P-ATTN.1 (ADR-0781)
     // P-MINI.2 (ADR-0583): "Lucid may suggest things".
     if (t0.id === "lucidSuggest") { setSuggestEnabled(miniStore(), (t0 as HTMLInputElement).checked); return; }
     if (t0.id === "lucidPicture") { setPictureEnabled(miniStore(), (t0 as HTMLInputElement).checked); return; } // P-ASKLUCID.7 (ADR-0588)
@@ -22770,6 +22835,7 @@ void loadConfig().then(renderStatus);
 // cycle (at most every 15s): a cold start on a bad connection spends loadConfig's retry budget while the
 // network is down, and without this the picker stayed on the cached list until a manual refresh.
 startNetMonitor(() => state.model);
+startUsageMeter(); // P-USAGE.1 (ADR-0790)
 void bridge.judgment().then((j) => { if (j) judgeBackend = j.effective; }); // P-JEV.7: label the effort pick under None
 let netModelKickAt = Date.now(); // the boot loadConfig above gets the first 15s to itself
 onNetChange(() => {

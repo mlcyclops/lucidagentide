@@ -190,6 +190,12 @@ export interface ManagedSkillRegistry {
   remotes?: { name: string; kind: string; endpoint?: string }[];
 }
 
+/** ADR-0804: one admin switch per feature (regulated_policy.ts RegulatedFeature). */
+export interface ManagedFeatures {
+  /** Agent names in OS notifications (they can carry ticket titles). */
+  agentNames?: boolean;
+}
+
 export interface ManagedConfig {
   /** Shown as "Managed by <orgName>" in the UI. */
   orgName?: string;
@@ -228,6 +234,11 @@ export interface ManagedConfig {
   /** Absolute folder the relay's Chrome extension is installed to, so its path-derived extension id is the
    *  same on every machine and an admin can allowlist it. Absent or not absolute = omp's per-user folder. */
   browserRelayExtensionDir?: string;
+  /** ADR-0804: admin switches for what LUCID shows outside itself. `false` turns one off. Under a regulated posture
+   *  (managed AsksageOnly, RequireFips or RequireIsolation) the features marked off by default in regulated_policy.ts
+   *  stay off unless the value is literally `true`; CUI lockdown still applies on top. GPO flat value (DWORD):
+   *  NotificationAgentNames. */
+  features?: ManagedFeatures;
   /** Reserved/extensible: pinned mcpServers, BI endpoint, etc. */
   [k: string]: unknown;
 }
@@ -471,6 +482,10 @@ export function parseRegistryPolicy(regOutput: string): ManagedConfig | null {
   const brMode = str("BrowserRelay"); if (brMode) cfg.browserRelay = brMode; // the omp Chrome relay host
   const brDir = str("BrowserRelayExtensionDir"); if (brDir) cfg.browserRelayExtensionDir = brDir;
 
+  // ADR-0804: per-feature admin switches.
+  const agentNames = bool("NotificationAgentNames");
+  if (agentNames !== undefined) cfg.features = { ...(cfg.features ?? {}), agentNames };
+
   // ADR-0193 (P-COLLAB.6): embedded-relay governance.
   const collab: ManagedCollabPolicy = { ...(cfg.collab ?? {}) };
   const cServe = bool("CollabAllowServe"); if (cServe !== undefined) collab.allowServe = cServe;
@@ -521,6 +536,7 @@ export function mergeManaged(base: ManagedConfig | null, over: ManagedConfig | n
   if (base.models || over.models) merged.models = { ...(base.models ?? {}), ...(over.models ?? {}) };
   if (base.logging || over.logging) merged.logging = { ...(base.logging ?? {}), ...(over.logging ?? {}) };
   if (base.collab || over.collab) merged.collab = { ...(base.collab ?? {}), ...(over.collab ?? {}) };
+  if (base.features || over.features) merged.features = { ...(base.features ?? {}), ...(over.features ?? {}) };
   return merged;
 }
 

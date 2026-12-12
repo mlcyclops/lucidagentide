@@ -75,6 +75,10 @@ describe("searchSettings", () => {
     expect(ids("ollama vllm")).toEqual(["localProviders"]);
     expect(ids("flyout")).toEqual(["settingsLayout"]);
   });
+  test("P-ATTN.1: the Notifications card is found by what it switches", () => {
+    expect(ids("needs you")).toContain("notifications");
+    expect(ids("notifications")[0]).toBe("notifications");
+  });
   test("an empty query lists nothing, and unlisted strips never appear", () => {
     expect(ids("")).toEqual([]);
     expect(ids("   ")).toEqual([]);
