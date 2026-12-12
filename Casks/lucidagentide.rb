@@ -58,7 +58,14 @@ cask "lucidagentide" do
 
   # userData is named after desktop/package.json "name", not the product name; a
   # non-default LUCID_PORT instance adds a -<port> suffix.
-  zap trash: [
+  # P-WAKE.1 (ADR-0483): each armed scheduled job may own a per-user LaunchAgent. They go on zap only: `brew
+  # upgrade` runs `uninstall` too, and an upgrade must keep the user's armed jobs. Unload first, then trash.
+  zap script: {
+        executable: "/bin/sh",
+        args:       ["-c", 'for f in "$HOME"/Library/LaunchAgents/com.techlead187.lucid.job.*.plist; do [ -e "$f" ] || continue; launchctl bootout "gui/$(id -u)" "$f" 2>/dev/null; done; true'],
+      },
+      trash:  [
+    "~/Library/LaunchAgents/com.techlead187.lucid.job.*.plist",
     "~/Library/Application Support/lucidagentide-desktop",
     "~/Library/Application Support/lucidagentide-desktop-*",
     "~/Library/Caches/com.lucidagentide.desktop",

@@ -7,6 +7,7 @@
 
 import { describe, expect, test } from "bun:test";
 import { JobScheduler, type JobSchedulerDeps, type SchedulerLaneView } from "./job_scheduler.ts";
+import { armSnapshot } from "./job_wake.ts";
 import { createJob, dueVerdict, jobTargetRepo, normalizeJobSpec, withRun, type ScheduledJob } from "./scheduled_jobs.ts";
 
 const T0 = new Date(2026, 9, 8, 1, 0, 0, 0).getTime(); // 2026-10-08 01:00 local
@@ -15,7 +16,9 @@ const H = 3600_000;
 function job(over: Partial<ScheduledJob> = {}): ScheduledJob {
   const spec = normalizeJobSpec({ name: "nightly", prompt: "run the nightly", target: { name: "Lane A", cwd: "C:\\work\\a", laneId: "lane-a", model: "anthropic/claude" }, cron: "0 2 * * *", armed: true });
   if (!spec.ok) throw new Error(spec.reason);
-  return { ...createJob(spec.spec, T0, "j1"), ...over };
+  // Armed through the route's rule (P-WAKE.1): the tick treats an armed job with no arm-time snapshot as edited.
+  const j = { ...createJob(spec.spec, T0, "j1"), ...over };
+  return j.armed ? { ...j, armedSnapshot: armSnapshot(j) } : j;
 }
 
 describe("normalizeJobSpec", () => {
@@ -138,6 +141,7 @@ describe("JobScheduler", () => {
   test("the autoApprove snapshot is applied for the run and the lane's own value restored after", async () => {
     const f = fakeDeps();
     f.jobs()[0]!.autoApprove = true;
+    f.jobs()[0]!.armedSnapshot = armSnapshot(f.jobs()[0]!); // armed with autoApprove on, not edited after
     await new JobScheduler(f.deps).tick();
     expect(f.calls.auto).toEqual([["lane-a", true], ["lane-a", false]]);
     expect(f.lanes[0]!.autoApprove).toBe(false);
