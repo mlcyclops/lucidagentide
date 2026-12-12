@@ -18,7 +18,7 @@ export interface TurnSnapshot extends TurnStatus {
 
 export type TurnRecoveryEvent =
   | { type: "turn-snapshot"; snapshot: TurnSnapshot }
-  | { type: "done"; text: string };
+  | { type: "done"; text: string; failure?: string };
 
 export interface TurnAttachment {
   attached: boolean;
@@ -94,13 +94,15 @@ export class LiveTurn<E extends { type: string; id?: string }> {
 
   resolvePermission(id: string): void { this.permissions.delete(id); }
 
-  finish(): void {
+  /** `failure`: P-ACCT.2 (ADR-0810), the error a turn died of AFTER it streamed output, so the renderer can
+   *  offer a remedy (another account after a usage limit) under the partial answer. */
+  finish(failure?: string): void {
     if (!this.running) return;
     this.running = false;
     this.permissions.clear();
     this.pending = null;
     try {
-      for (const observer of this.observers) observer({ type: "done", text: this.text });
+      for (const observer of this.observers) observer({ type: "done", text: this.text, ...(failure ? { failure } : {}) });
     } finally {
       for (const detach of this.detachments) detach();
       this.completion.resolve();

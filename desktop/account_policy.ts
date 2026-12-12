@@ -129,6 +129,19 @@ export function deriveAccounts(args: DeriveArgs): AccountView[] {
   return views.sort((a, b) => (a.kind === b.kind ? Number(a.parked ?? false) - Number(b.parked ?? false) : a.kind === "oauth" ? -1 : 1));
 }
 
+/** P-ACCT.2 (ADR-0810): what a turn that stopped on a usage limit offers - ONE click to the provider's other
+ *  account, never a switch on its own (rotating accounts to get past a usage limit without the user is what
+ *  Anthropic's Usage Policy forbids, so LUCID keeps one account active and the human decides). Another OAuth
+ *  account first (the same kind of subscription), else a key account, whose use is metered billing. */
+export interface SwitchOffer { providerId: string; from: string | null; to: { id: string; name: string; kind: "key" | "oauth" } }
+
+export function switchOffer(providerId: string, accounts: readonly AccountView[]): SwitchOffer | null {
+  const others = accounts.filter((a) => !a.active);
+  const to = others.find((a) => a.kind === "oauth") ?? others[0];
+  if (!to) return null;
+  return { providerId, from: accounts.find((a) => a.active)?.name ?? null, to: { id: to.id, name: to.name, kind: to.kind } };
+}
+
 /** Validate an add/rename name: short, one line, non-empty. Returns the trimmed name or null. */
 export function validAccountName(name: unknown): string | null {
   if (typeof name !== "string") return null;

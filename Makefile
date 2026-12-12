@@ -2235,6 +2235,12 @@ demo-P-FLEET.MIN1: ## P-FLEET.MIN1 (ADR-0751): no dock covers the titlebar (the 
 	node --check desktop/scripts/demo_p_fleet_min_1.mjs
 	@if { [ -n "$$LUCID_DEMO_CDP_URL" ] || [ -n "$$LUCID_DEMO_BROWSER_URL" ]; } && [ -n "$$LUCID_DEMO_URL" ]; then node desktop/scripts/demo_p_fleet_min_1.mjs; else echo "demo-P-FLEET.MIN1: set LUCID_DEMO_BROWSER_URL (or LUCID_DEMO_CDP_URL) and LUCID_DEMO_URL to run the real-UI proof"; fi
 
+.PHONY: demo-P-ACCT.2
+demo-P-ACCT.2: ## P-ACCT.2 (ADR-0810): "Add another account" on a signed-in provider; a login lands as the one active account and parks the others; a usage limit offers one click onto the other account, never automatic. Real-UI proof (QA engine: QA_AGENT_MODEL=anthropic/claude-sonnet-4-5 bun desktop/scripts/fleet_demo/start_qa_fleet.mjs 7811): LUCID_DEMO_BROWSER_URL=http://127.0.0.1:<cdp> LUCID_DEMO_URL=http://127.0.0.1:7811/ node desktop/scripts/demo_p_acct_2.mjs
+	$(BUN) test $(TEST_IGNORES) desktop/auth_vault.test.ts desktop/account_policy.test.ts desktop/turn_recovery.test.ts harness/adr_numbering.test.ts
+	node --check desktop/scripts/demo_p_acct_2.mjs
+	@if { [ -n "$$LUCID_DEMO_CDP_URL" ] || [ -n "$$LUCID_DEMO_BROWSER_URL" ]; } && [ -n "$$LUCID_DEMO_URL" ]; then node desktop/scripts/demo_p_acct_2.mjs; else echo "demo-P-ACCT.2: set LUCID_DEMO_BROWSER_URL (or LUCID_DEMO_CDP_URL) and LUCID_DEMO_URL to run the real-UI proof"; fi
+
 .PHONY: demo-P-ULTRA.1
 demo-P-ULTRA.1: ## P-ULTRA.1 (ADR-0808): omp 19.4.10 and the Google AI Ultra plan card. Unit proof: the card, LUCID's own acceptance (personal accounts, Unpaid Services Terms, pilot end), no stdin line to omp's broker, the accounts.google.com-only URL, the CUI-lockdown refusal and routing, R-07 at 103 ids, the classic TUI on the 19.4.10 stack, the relay host's Helium folder. Real-UI proof (both themes, wide and narrow, spacing audited): LUCID_DEMO_CDP_URL=ws://... LUCID_DEMO_URL=http://127.0.0.1:<port>/ against an isolated QA engine
 	$(BUN) test $(TEST_IGNORES) desktop/auth_status.test.ts desktop/lockdown_route.test.ts desktop/browser_relay_host.test.ts harness/omp/provider_catalog.test.ts harness/prompt/prefix_compaction.test.ts harness/adr_numbering.test.ts plugins/herd

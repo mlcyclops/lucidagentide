@@ -2378,6 +2378,47 @@ function renderNoResponseNotice(container: HTMLElement, model: string, stopReaso
   (container.querySelector("[data-noresp-pick]") as HTMLElement | null)?.addEventListener("click", () => {
     ($("#modelBadge") as HTMLElement | null)?.click(); // open the full model picker
   });
+  const prov = reason ? providerForModel(state.auth, model) : undefined;
+  if (prov && reason) void offerAccountSwitch(container, prov.id, reason);
+}
+
+/** P-ACCT.2 (ADR-0810): the turn stopped on a usage limit and the provider holds another account. The card gains
+ *  ONE button onto it, which switches the account and re-sends the same prompt. LUCID never switches on its own:
+ *  rotating accounts past a usage limit without the user is what Anthropic's Usage Policy forbids. */
+async function offerAccountSwitch(container: HTMLElement, providerId: string, reason: string): Promise<void> {
+  const offer = await bridge.accountAfterLimit(providerId, reason).catch(() => null);
+  if (!offer || !container.isConnected) return;
+  // Under the no-response card when the turn produced nothing; else (it died mid-run, after output) a card of
+  // the same look under the partial answer.
+  let head = container.querySelector(".noresp-card .noresp-h");
+  if (!head) {
+    const card = el(`<div class="noresp-card"><div class="noresp-h">${icon("info", 14)}<span>Usage limit reached</span></div></div>`);
+    container.appendChild(card);
+    head = $(".noresp-h", card) as HTMLElement;
+  }
+  const row = el(`<div class="noresp-acct" data-noresp-acct>
+    <div class="noresp-b"></div>
+    <div class="noresp-actions"><button class="btn-mini ok" type="button" data-noresp-account>${icon("refresh", 12)} <span></span></button></div>
+  </div>`);
+  ($(".noresp-b", row) as HTMLElement).textContent = `${offer.from ?? "This account"} reached its usage limit. You can continue on ${offer.to.name}${offer.to.kind === "key" ? ", an API key billed per use" : ""}; LUCID never switches accounts on its own.`;
+  const btn = $("[data-noresp-account]", row) as HTMLButtonElement;
+  ($("span", btn) as HTMLElement).textContent = `Continue on ${offer.to.name}`;
+  setTip(btn, "Switch account and retry", `Makes ${offer.to.name} the account in use and re-sends your last message. Switch back any time in Settings > Providers.`);
+  head.after(row);
+  btn.addEventListener("click", async () => {
+    btn.disabled = true;
+    const snap = await bridge.accountSwitch(offer.providerId, offer.to.id).catch(() => null);
+    if (!snap) {
+      btn.disabled = false;
+      showToast({ tone: "warn", title: "The account did not switch", desc: "The engine did not confirm the switch. Try again, or switch in Settings > Providers.", actions: [{ label: "OK" }], timeout: 6000 });
+      return;
+    }
+    state.accounts = snap;
+    const a = await bridge.auth().catch(() => null); if (a) state.auth = a; // the card's identity follows the switch
+    const last = state.lastPrompt;
+    const ta = $("#input") as HTMLTextAreaElement | null;
+    if (last && ta && !ta.value.trim()) { ta.value = last; autosize(ta); setSendEnabled(); void send(); } // re-send the same prompt, as the model switch does
+  });
 }
 
 /** P-NETSTAT.1 (ADR-0423): automatic resends already spent on one prompt, so a flapping link (or a local
@@ -3267,6 +3308,9 @@ async function renderChatTurn(text: string, connect: (onEvent: (e: ChatEvent) =>
       // Don't clobber the no-response notice with an empty answer body.
       if (!(noResponse && !buf.trim())) { const chipped = renderAnswerBody(streamEl, buf, marks); /* P-CHAT.A sections / P-CHAT.B chips */ if (chipped) dropThoughtsWindow(); }
       (node as MsgNode)._md = buf; stopThinkingCues(); speechFeed(buf, true); /* P-VOICE.2: speak the tail the sentence gate withheld */ finishHud(); maybeAppendReport(); /* P-CHAT.C: settled-turn report CTA */ state.streaming = false; setSendEnabled(); clearPreviewTesting();
+      // P-ACCT.2 (ADR-0810): the turn died mid-run (after output). A usage limit there offers the other account too.
+      const failedOn = e.failure && !opts.laneId ? providerForModel(state.auth, state.model) : undefined;
+      if (failedOn && e.failure) void offerAccountSwitch(textEl, failedOn.id, e.failure);
       // P-JEV.2 (ADR-0377): a finished turn with NO judgment while Jev is set up gets the quiet idle note.
       // The extension awaits the desktop's ack per judgment, so by `done` every report of this turn has
       // arrived: "none" here is a fact, not a race. Asked of the server so the gate is the live config
@@ -4887,9 +4931,15 @@ function provCard(p: ProviderAuth): string {
   // flex items in the flex `.prov-hint` (that squished multi-tag hints into clipped narrow columns).
   const hint = PROV_HINTS[p.id] ? `<div class="prov-hint">${icon("info", 11)}<span>${PROV_HINTS[p.id]}</span></div>` : "";
   const quota = p.canOauth ? `<div data-provider-quota="${esc(p.id)}">${providerQuotaBody(p)}</div>` : "";
+  // P-ACCT.2 (ADR-0810): signed in is not the end of the row. "Add another account" runs the same sign-in and the
+  // new account lands BESIDE this one (the server parks the old one, switchable back above), so a second
+  // subscription never needs a sign-out. Disconnect signs out every account of the provider, and says so.
+  const oauthAccts = (state.accounts?.[p.id] ?? []).filter((a) => a.kind === "oauth").length;
+  const addAcct = p.riskGated ? "" : `<button class="btn-mini" data-oauth="${esc(p.oauthId)}" data-tip="Add another account|Signs in a second ${esc(p.name)} account beside this one; nothing is signed out. If the browser page signs you in as this same account, switch accounts on that page first. The new account becomes the one in use; switch back any time in the account list.">${icon("plus", 12)} Add another account</button>`;
+  const logoutTip = oauthAccts > 1 ? ` data-tip="Disconnect all|Signs out all ${oauthAccts} ${esc(p.name)} accounts. To remove only one, use its trash button in the account list."` : "";
   const oauthRow = p.canOauth
     ? `<div class="prov-row">${p.oauthActive
-        ? `<span class="prov-id">${esc(p.oauthIdentity ?? "connected")}</span><button class="btn-mini danger" data-oauth-logout="${esc(p.oauthId)}">Disconnect</button>`
+        ? `<span class="prov-id">${esc(p.oauthIdentity ?? "connected")}</span>${addAcct}<button class="btn-mini danger" data-oauth-logout="${esc(p.oauthId)}"${logoutTip}>${oauthAccts > 1 ? "Disconnect all" : "Disconnect"}</button>`
         : `<button class="btn-mini ok" data-oauth="${esc(p.oauthId)}">${icon("expand", 12)} ${p.riskGated ? esc(p.signInCopy?.button ?? "Sign in with Antigravity CLI") : "Connect via OAuth"}</button>${p.deviceOauthId
             // P-PROV.3: the same account through a device code - for hosts where the browser callback
             // (loopback port 1455) is blocked or answers 403 behind a proxy. Shows a short code to type
@@ -4979,7 +5029,7 @@ function accountsBlock(p: ProviderAuth): string {
       </div>`
     : "";
   const oauthHint = p.canOauth
-    ? `<div class="set-note">${icon("info", 12)} <span>Connect via OAuth below signs in another subscription account; it appears here once the sign-in finishes.</span></div>`
+    ? `<div class="set-note">${icon("info", 12)} <span>${p.oauthActive ? "<b>Add another account</b> below signs in a second subscription account without signing out this one" : "Connect via OAuth below signs in a subscription account"}; it appears here once the sign-in finishes. One account is in use at a time; click its dot to switch.</span></div>`
     : "";
   return `<div class="acct-block">${rows ? `<div class="acct-list">${rows}</div>` : ""}${addRow}${oauthHint}</div>`;
 }

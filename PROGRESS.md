@@ -6942,3 +6942,7 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped (2026-12-10):** v2.8.2-beta.1 = 2.8.1 plus master through #861 (omp 19.4.10 and the Google AI Ultra plan card for Gemini 4 Neon, Carbon, Hydrogen and 3.5 Flash-Lite, ADR-0808) and #860 (Ask Lucid docked right clears Knowledge and the Fleet Orbit header, ADR-0807); quiet in What's new; README prerelease links; published as a GitHub prerelease by the beta_release dispatch.
 - **stubbed:** no live Gemini request has run on the Ultra card yet; this beta is that test.
 - **next:** sign in with a personal AI Ultra account on the beta and run Gemini 4 Neon; record the result in ADR-0808.
+## P-ACCT.2 (ADR-0810): second subscription account without signing out; one-click switch after a usage limit
+- **shipped (2026-12-12):** "Add another account" on a signed-in provider card; a login lands its identity as the one active account and parks the others (no more waking every parked row); a usage limit (before output or mid-run) offers "Continue on <other account>", which switches and re-sends; never automatic (Anthropic Usage Policy).
+- **stubbed:** none; a real second Anthropic `auth-broker login` was not run end to end (the QA engine's omp is a fake), the landing logic is unit-tested on omp's table shape.
+- **next:** sign in a second real Anthropic account in the packaged app and confirm it lands parked-beside, then hit a real usage limit once.

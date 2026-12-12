@@ -10,7 +10,7 @@ import { rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Database } from "bun:sqlite";
-import { deriveAccounts, identityLabel, LEGACY_KEY_ACCOUNT_ID, LUCID_INACTIVE_CAUSE, oauthAccountId, validAccountName, type StoredAccount } from "./account_policy.ts";
+import { deriveAccounts, identityLabel, LEGACY_KEY_ACCOUNT_ID, LUCID_INACTIVE_CAUSE, oauthAccountId, switchOffer, validAccountName, type StoredAccount } from "./account_policy.ts";
 import { activateOauthIdentity, disconnectOauthIdentity, listOauthRows, parkAllOauth } from "./auth_vault.ts";
 
 const KEY_WORK: StoredAccount = { id: "key:w", name: "Work key", kind: "key", key: "sk-work-1234", createdAt: 1 };
@@ -131,5 +131,31 @@ describe("vault appliers (P-ACCT.1)", () => {
     expect(listOauthRows("openai-codex", nope)).toEqual([]);
     expect(activateOauthIdentity("openai-codex", "email:a@work.com", nope).unparked).toBe(0);
     expect(parkAllOauth("openai-codex", nope).parked).toBe(0);
+  });
+});
+
+describe("switchOffer (P-ACCT.2)", () => {
+  const two = deriveAccounts({
+    oauthRows: [
+      { identityKey: "email:a@work.com", disabledCause: null },
+      { identityKey: "email:b@home.com", disabledCause: LUCID_INACTIVE_CAUSE },
+    ],
+    stored: [KEY_WORK],
+    legacyKey: undefined,
+  });
+
+  test("offers the OTHER subscription account before a key account, and names the one that hit the limit", () => {
+    expect(switchOffer("anthropic", two)).toEqual({ providerId: "anthropic", from: "a@work.com", to: { id: oauthAccountId("email:b@home.com"), name: "b@home.com", kind: "oauth" } });
+  });
+
+  test("falls back to a key account (metered) when no other subscription account exists", () => {
+    const one = deriveAccounts({ oauthRows: [{ identityKey: "email:a@work.com", disabledCause: null }], stored: [KEY_WORK] });
+    expect(switchOffer("anthropic", one)?.to).toEqual({ id: "key:w", name: "Work key", kind: "key" });
+  });
+
+  test("offers nothing when the provider holds only the account that hit the limit", () => {
+    const one = deriveAccounts({ oauthRows: [{ identityKey: "email:a@work.com", disabledCause: null }], stored: [] });
+    expect(switchOffer("anthropic", one)).toBeNull();
+    expect(switchOffer("anthropic", [])).toBeNull();
   });
 });

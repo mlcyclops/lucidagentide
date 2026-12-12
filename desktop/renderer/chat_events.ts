@@ -87,7 +87,7 @@ export type ChatEvent =
   // P-NORESP.1: the model returned NOTHING (no token, thinking, or tool) without erroring — a silent
   // failure, typically an overloaded/oversubscribed gov model. `model` is the id that produced nothing.
   | { type: "no-response"; model: string; stopReason?: string; reason?: string }
-  | { type: "done"; text?: string } // text = the authoritative full assistant reply (reconciles lossy streaming)
+  | { type: "done"; text?: string; failure?: string } // text = the authoritative full assistant reply (reconciles lossy streaming); failure = the error a turn died of after output (P-ACCT.2)
   // P-PWA-FLEET.1: fleet + process mirroring for phone guests. Broadcast-only: these are tapped straight
   // into the collab share by the engine's fleet-status broadcaster, never emitted into the local chat
   // stream, so the desktop renderer never receives them.

@@ -186,42 +186,67 @@ export function disconnectOauthIdentity(provider: string, identityKey: string | 
   }
 }
 
-/** A cheap, READ-ONLY snapshot of a provider's OAuth credential row - just enough to tell whether a
- *  later write actually landed a *fresh* token. `dataHash` is a non-cryptographic hash of the token blob
- *  (change detection only; it is never logged and never used as a secret). Scoped to
- *  `credential_type='oauth'` so a coexisting API-key row can't be mistaken for a login. Absent row, or
- *  any failure, reports `{ present: false }` - consistent with the best-effort contract above. */
-export interface CredentialSnapshot { present: boolean; id?: number; updatedAt?: number; dataHash?: string; disabled?: boolean }
+/** A cheap, READ-ONLY snapshot of EVERY OAuth row a provider holds (one per identity, P-ACCT.1), whatever
+ *  its disabled state - just enough to tell which identity a later login wrote. `dataHash` is a
+ *  non-cryptographic hash of the token blob (change detection only; never logged, never used as a secret).
+ *  Scoped to `credential_type='oauth'` so a coexisting API-key row can't be mistaken for a login. No rows,
+ *  or any failure, is an empty snapshot - consistent with the best-effort contract above. */
+export interface OauthRowPrint { id: number; identityKey: string | null; updatedAt: number; dataHash: string }
+export type CredentialSnapshot = OauthRowPrint[];
 
 export function credentialSnapshot(provider: string, dbPath?: string): CredentialSnapshot {
   const p = vaultPath(dbPath);
-  if (!provider) return { present: false };
-  if (!existsSync(p)) return { present: false };
+  if (!provider || !existsSync(p)) return [];
   try {
     const db = new Database(p, { readonly: true });
     try {
-      const row = db.query("select id, data, disabled_cause, updated_at from auth_credentials where provider = ? and credential_type = 'oauth'")
-        .get(provider) as { id: number; data: string | null; disabled_cause: string | null; updated_at: number } | null;
-      if (!row) return { present: false };
-      return {
-        present: true,
-        id: Number(row.id),
-        updatedAt: Number(row.updated_at ?? 0),
-        dataHash: String(Bun.hash(row.data ?? "")),
-        disabled: !!row.disabled_cause,
-      };
+      const rows = db.query("select id, identity_key, data, updated_at from auth_credentials where provider = ? and credential_type = 'oauth' order by id asc")
+        .all(provider) as { id: number; identity_key: string | null; data: string | null; updated_at: number | null }[];
+      return rows.map((r) => ({ id: Number(r.id), identityKey: r.identity_key ?? null, updatedAt: Number(r.updated_at ?? 0), dataHash: String(Bun.hash(r.data ?? "")) }));
     } finally { db.close(); }
-  } catch { return { present: false }; }
+  } catch { return []; }
 }
 
-/** True when `after` shows a genuinely NEW token versus `before`: a first row, a replaced row, a rewritten
- *  blob, or a bumped `updated_at`. This is how a caller decides omp must be respawned after a login attempt
- *  WITHOUT trusting the broker's exit code, and without resurrecting a credential the user logged out of
- *  (a failed login leaves the snapshot identical, so it returns false). */
-export function landedFreshCredential(before: CredentialSnapshot, after: CredentialSnapshot): boolean {
-  if (!after.present) return false;
-  if (!before.present) return true;
-  if (after.id !== before.id) return true;
-  if (after.dataHash !== before.dataHash) return true;
-  return (after.updatedAt ?? 0) > (before.updatedAt ?? 0);
+/** P-ACCT.2: the identity a login attempt landed, or undefined when no fresh token was written. A NEW row
+ *  (a second account, or a first login) wins over a rewritten one, because the running omp may refresh
+ *  an existing account's token while the browser sign-in is open; among equals the newest `updated_at`
+ *  wins. This is how a caller decides omp must be respawned WITHOUT trusting the broker's exit code, and
+ *  without resurrecting a credential the user logged out of (a failed login leaves the rows identical). */
+export function landedIdentity(before: CredentialSnapshot, after: CredentialSnapshot): { identityKey: string | null } | undefined {
+  const old = new Map(before.map((r) => [r.id, r]));
+  const newest = (rows: OauthRowPrint[]): OauthRowPrint | undefined => rows.reduce<OauthRowPrint | undefined>((a, r) => (!a || r.updatedAt >= a.updatedAt ? r : a), undefined);
+  const added = newest(after.filter((r) => !old.has(r.id)));
+  if (added) return { identityKey: added.identityKey };
+  const changed = newest(after.filter((r) => { const o = old.get(r.id)!; return r.dataHash !== o.dataHash || r.updatedAt > o.updatedAt; }));
+  return changed ? { identityKey: changed.identityKey } : undefined;
+}
+
+/** P-ACCT.2: the user just signed in to `identityKey`, so it becomes the provider's ONE active account: its
+ *  rows lose ANY disabled cause (a stale omp logout flag included, the repair clearDisabledCredential does),
+ *  and every OTHER active oauth row is parked under LUCID's cause, switchable back without re-auth. One
+ *  transaction. Other identities omp disabled for its own reasons stay untouched. Before this, a login
+ *  cleared the disabled cause of EVERY row for the provider, waking parked accounts the user had set aside. */
+export function activateLandedIdentity(provider: string, identityKey: string | null, dbPath?: string): AccountApplyResult {
+  const p = vaultPath(dbPath);
+  if (!provider) return { parked: 0, unparked: 0, reason: "no provider" };
+  if (!existsSync(p)) return { parked: 0, unparked: 0, reason: "vault not found" };
+  try {
+    const db = new Database(p);
+    try {
+      db.exec("PRAGMA busy_timeout = 2000");
+      db.exec("BEGIN IMMEDIATE");
+      try {
+        const un = identityKey === null
+          ? db.query("update auth_credentials set disabled_cause = null where provider = ? and credential_type = 'oauth' and identity_key is null and disabled_cause is not null").run(provider)
+          : db.query("update auth_credentials set disabled_cause = null where provider = ? and credential_type = 'oauth' and identity_key = ? and disabled_cause is not null").run(provider, identityKey);
+        const pk = identityKey === null
+          ? db.query("update auth_credentials set disabled_cause = ? where provider = ? and credential_type = 'oauth' and identity_key is not null and disabled_cause is null").run(LUCID_INACTIVE_CAUSE, provider)
+          : db.query("update auth_credentials set disabled_cause = ? where provider = ? and credential_type = 'oauth' and (identity_key is null or identity_key != ?) and disabled_cause is null").run(LUCID_INACTIVE_CAUSE, provider, identityKey);
+        db.exec("COMMIT");
+        return { parked: Number(pk.changes ?? 0), unparked: Number(un.changes ?? 0) };
+      } catch (e) { db.exec("ROLLBACK"); throw e; }
+    } finally { db.close(); }
+  } catch (e) {
+    return { parked: 0, unparked: 0, reason: String((e as Error)?.message ?? e) };
+  }
 }
