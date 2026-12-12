@@ -610,7 +610,7 @@ export type ChatEvent =
   // status ask, or canceled and resumed a wedged one in place. Kept in parity with the renderer's
   // chat_events.ts union (the two are mirrored at this one boundary, like every other variant here).
   | { type: "health"; action: "probe" | "recover"; reason: string; /** P-HEALTH.3: the run did not continue on its own, so the user has to act. Only then does the chat keep a note. */ needsUser?: boolean }
-  | { type: "done"; text?: string }; // text = the authoritative full assistant reply (reconciles lossy streaming)
+  | { type: "done"; text?: string; failure?: string }; // text = the authoritative full assistant reply (reconciles lossy streaming); failure = the error a turn died of after output (P-ACCT.2)
 
 // The agent often writes/edits with a RELATIVE path (relative to the workspace it runs in). Preview +
 // "Open in editor" need an ABSOLUTE path, so resolve any relative path against the workspace (a path that
@@ -2159,7 +2159,9 @@ class Backend {
     }
     // Carry the FULL accumulated reply on `done` so the UI can reconcile a lossy live stream (if some
     // token chunks didn't reach the browser, the turn still renders the complete final answer on settle).
-    turn.finish();
+    // P-ACCT.2 (ADR-0810): a turn that died AFTER output (a usage limit mid-run, after some tool calls) names its
+    // error on `done`, so the renderer can offer the provider's other account under the partial answer.
+    turn.finish(errored && sawOutput && !lockBlocked ? failMsg?.slice(0, 200) : undefined);
     void learnFromTurn(text, turn.text, (sys, usr) => this.complete(sys, usr)); // best-effort
     // ADR-0009 Phase B (issue #12): capture the turn for traceability. Sanitized + sha only,
     // GUI-side (can't co-write DuckDB); fully guarded so it never affects the chat.

@@ -117,7 +117,7 @@ import { sandboxStatus } from "./sandbox_status.ts"; // P-SANDBOX.5 (ADR-0169)
 import { addGrant, applyGrantAce, consumePending, loadGrants, managedPolicyFolderPlan, removeGrant, revokeGrantAce, sandboxGrantsView, saveGrants, setLoopbackRegistrationElevated, type GrantMode } from "./sandbox_grants.ts"; // P-SANDBOX.8: user-approved directory grants
 import { repoAsset, resolvedRepo } from "./repo_root.ts"; // P-SANDBOX.8: the bundled lucid-appcontainer helper, probed-root resolved (ADR-0356)
 import { ensureNetdiagWatch, startNetdiagWatch, stopNetdiagWatch, netdiagView } from "./netdiag.ts";
-import { clearAllOauthCredentials, clearDisabledCredential, credentialSnapshot, disconnectCredential, landedFreshCredential } from "./auth_vault.ts";
+import { activateLandedIdentity, clearAllOauthCredentials, credentialSnapshot, disconnectCredential, landedIdentity } from "./auth_vault.ts";
 import { clearOauthFailure, extractOauthFailure, getOauthFailure, recordOauthFailure } from "./oauth_failure.ts";
 import { DeviceCodeScanner, deviceUrlAllowed, isShowCodeLogin, vaultProviderFor } from "./device_code.ts"; // P-PROV.3: OpenAI device-code sign-in
 import { mxcBootTaskInstalled, mxcHost, resetMxcProbeCache, runMxcHostPrepElevated } from "./mxc_runtime.ts"; // P-MXC.1 (ADR-0441): the MXC executor posture + host prep
@@ -530,7 +530,7 @@ function judgmentView(plan: JudgePlan) {
 }
 import { activeAccountId, addKeyAccount, providerAccounts, removeAccount, renameAccount, setActiveAccount } from "./settings_store.ts"; // P-ACCT.1 (ADR-0375)
 import { activateOauthIdentity, disconnectOauthIdentity, listOauthRows, parkAllOauth } from "./auth_vault.ts"; // P-ACCT.1: omp-vault appliers
-import { deriveAccounts, LEGACY_KEY_ACCOUNT_ID, type AccountView } from "./account_policy.ts"; // P-ACCT.1: pure derivation
+import { deriveAccounts, LEGACY_KEY_ACCOUNT_ID, oauthAccountId, switchOffer, type AccountView } from "./account_policy.ts"; // P-ACCT.1: pure derivation; P-ACCT.2: the usage-limit offer
 import { GATEWAY, MAJORS, OTHERS, type Provider as ProviderDesc } from "./auth_status.ts";
 
 // P-ACCT.1: one provider descriptor by id, across every section (gateway + majors + others).
@@ -2748,18 +2748,22 @@ function startOauthBroker(oauthId: string, promptAnswer?: string): Promise<{ sta
   const dec = new TextDecoder();
   let out = "", err = "";
   proc.exited.then(() => {
-    if (!landedFreshCredential(beforeCred, credentialSnapshot(vaultId))) {
+    const landed = landedIdentity(beforeCred, credentialSnapshot(vaultId));
+    if (!landed) {
       const f = recordOauthFailure(vaultId, extractOauthFailure(out, err));
       console.error(`[oauth] ${oauthId} login left no new credential - not respawning omp: ${f.message}`);
       return;
     }
     clearOauthFailure(vaultId);
-    // omp's login writes the fresh token but may leave a stale `disabled_cause` from a prior logout,
-    // so the just-fetched credential stays ignored. Clear that one flag (token blob untouched) so the
-    // login actually "sticks", THEN respawn omp to pick up the now-active provider.
-    const r = clearDisabledCredential(vaultId);
-    if (r.cleared) console.log(`[oauth] re-enabled ${oauthId} after login (cleared stale disabled flag)`);
-    console.log(`[oauth] ${oauthId} credential landed - respawning omp so its models surface`);
+    // P-ACCT.2 (ADR-0810): the account just signed in to becomes the provider's one active account. Its rows
+    // lose any stale `disabled_cause` (omp's login does not clear a prior logout's flag, so the fresh token
+    // would stay ignored), and the provider's OTHER accounts are parked, switchable back without re-auth.
+    // A second Anthropic account is therefore ADDED beside the first, never a replacement, and never two
+    // active at once (omp would rotate between them on its own). THEN respawn omp to pick it up.
+    const r = activateLandedIdentity(vaultId, landed.identityKey);
+    const prov = [...GATEWAY, ...MAJORS, ...OTHERS].find((x) => x.oauthId === vaultId);
+    if (prov) setActiveAccount(prov.id, oauthAccountId(landed.identityKey));
+    console.log(`[oauth] ${oauthId} credential landed - ${r.parked} other account(s) parked; respawning omp so its models surface`);
     backend.restart();
   }).catch(() => { /* ignore */ });
   const { promise, resolve } = Promise.withResolvers<{ started: boolean; url: string; output: string; code?: string }>();
@@ -5971,6 +5975,18 @@ return Bun.serve({
       // route that touches omp state: it parks/unparks oauth rows in agent.db (omp's own soft-disable
       // column, LUCID's cause only) and swaps the single env-key slot, then restarts the omp child.
       if (p === "/api/accounts") return json({ ok: true, data: accountsSnapshot() });
+      // P-ACCT.2 (ADR-0810): a turn stopped with this error. When omp's own usage-limit classifier (the one
+      // its rotation decision uses) says it is a usage limit, offer the provider's other account. Read-only:
+      // the switch itself is the user's click on /api/accounts/switch.
+      if (p === "/api/accounts/after-limit" && req.method === "POST") {
+        const b = await readBody<{ providerId?: unknown; reason?: unknown }>(req);
+        const reason = typeof b.reason === "string" ? b.reason : "";
+        const prov = providerById(String(b.providerId ?? ""));
+        if (!reason || !prov) return json({ ok: true, data: null });
+        // Lazy, like readOmpLoginWarning: a failed import must never stop the engine from booting.
+        const limited = await import("@oh-my-pi/pi-ai/error").then((m) => m.matchesUsageLimitText(reason)).catch(() => false);
+        return json({ ok: true, data: limited ? switchOffer(prov.id, accountsSnapshot()[prov.id] ?? []) : null });
+      }
       if (p === "/api/accounts/add" && req.method === "POST") {
         const b = await readBody<{ providerId?: unknown; name?: unknown; key?: unknown }>(req);
         const prov = providerById(String(b.providerId ?? ""));
