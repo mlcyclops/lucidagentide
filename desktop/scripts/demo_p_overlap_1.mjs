@@ -111,7 +111,7 @@ export async function verifyOverlap(page, base) {
       const cmd = await topmost("#railCmd", `${size.name}: the rail's command button`);
       await page.mouse.click((cmd.left + cmd.right) / 2, (cmd.top + cmd.bottom) / 2);
       await until(() => page.$(palette).then((h) => !!h), "the command button did not open the palette", 4000);
-      await pause(100); // the palette focuses its box 20 ms after it opens
+      await pause(100); // let the open transition settle before typing
       await page.focus(palette);
       await page.keyboard.type("Connect a provider");
       await page.keyboard.press("Enter");

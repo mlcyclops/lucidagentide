@@ -9,6 +9,7 @@ import { icon } from "./icons.ts";
 import { esc } from "./format.ts";
 import { placePopover, popoverLayer } from "./popover_place.ts"; // P-VOICE.2 (ADR-0247): flip + height-cap math, testable
 import { parseTip, tipName, tipValue } from "./tip_text.ts"; // P-TIP.1 (ADR-0599): the data-tip text format
+import { rankPalette } from "./palette_rank.ts"; // P-SEARCH.1 (ADR-0746)
 import { advance, CLOSE_MS, closeLife, collapsedSlots, expandedSlots, FADE_MS, fraction, overflow, startLife, TICK_MS, ticking, touch, type Life } from "./toast_stack.ts"; // P-TOAST.2: stack layout + life rules
 
 // ───────────────────────── tooltip ─────────────────────────
@@ -220,13 +221,27 @@ export function attachRichTip(trigger: HTMLElement, html: string): void {
 }
 
 // ───────────────────────── command palette ─────────────────────────
-export interface Action { id: string; title: string; icon: string; hint?: string; run: () => void }
+// P-SEARCH.1 (ADR-0746): this is also global search. It opens from the titlebar search pill, Ctrl/Cmd+K, or "/"
+// when focus is not in a text field, and ranks fuzzily (palette_rank.ts). `keywords` are searched, never shown;
+// `iconHtml` reuses a control's own glyph when the action mirrors an on-screen button.
+export interface Action { id: string; title: string; icon: string; iconHtml?: string; hint?: string; keywords?: string; run: () => void }
 
-export function createPalette(getActions: () => Action[]) {
+/** Dialogs that own the keyboard: "/" there must not pull focus out into search (the palette, z 256, would paint over them). */
+const ABOVE_PALETTE = ".modal-ov, .mkt-scrim, .goal-scrim, .figma-scrim, .coach-card.show";
+/** Where "/" is typed text or belongs to a surface above the palette (Ask Lucid holding focus). */
+export function slashBlocked(t: EventTarget | null, doc: Pick<Document, "querySelector"> = document): boolean {
+  if (doc.querySelector(ABOVE_PALETTE)) return true;
+  const el = t as (Element & { isContentEditable?: boolean }) | null;
+  if (!el?.closest) return false;
+  return !!el.isContentEditable || !!el.closest("input, textarea, select, [contenteditable]:not([contenteditable=\"false\"]), [role=\"textbox\"], .monaco-editor, .ald");
+}
+
+export function createPalette(getActions: () => Action[], getMore?: () => Promise<Action[]>) {
   const scrim = $("#scrim")!;
-  const node = el(`<div class="palette" role="dialog" aria-label="Command palette">
-    <div class="pal-input">${icon("search", 17)}<input type="text" name="command-search" aria-label="Search commands" placeholder="Type a command… (try: model, scan, dashboard)" /></div>
-    <div class="pal-list"></div></div>`);
+  const node = el(`<div class="palette" role="dialog" aria-label="Search LUCID">
+    <div class="pal-input">${icon("search", 17)}<input type="text" name="command-search" aria-label="Search views, settings, sessions, agents and commands" placeholder="Search views, settings, sessions, agents, commands…" spellcheck="false" autocomplete="off" /></div>
+    <div class="pal-list"></div>
+    <div class="pal-foot" aria-hidden="true"><span><kbd>↑</kbd><kbd>↓</kbd> move</span><span><kbd>Enter</kbd> open</span><span><kbd>Esc</kbd> close</span></div></div>`);
   document.body.appendChild(node);
   const input = $("input", node) as HTMLInputElement;
   const list = $(".pal-list", node)!;
@@ -234,34 +249,42 @@ export function createPalette(getActions: () => Action[]) {
   let filtered: Action[] = [];
   let sel = 0;
   let open = false;
+  let back: HTMLElement | null = null; // a text field focus returns to on close (the composer); never a button, whose tooltip would pin
+  let opened = 0; // which opening a late `getMore` answer belongs to
 
-  const score = (a: Action, q: string) => {
-    if (!q) return 1;
-    const t = a.title.toLowerCase();
-    if (t.startsWith(q)) return 3;
-    if (t.includes(q)) return 2;
-    return q.split("").every((c) => t.includes(c)) ? 1 : 0;
-  };
   const render = () => {
-    const q = input.value.toLowerCase().trim();
-    filtered = actions.map((a) => [a, score(a, q)] as const).filter(([, s]) => s > 0)
-      .sort((x, y) => y[1] - x[1]).map(([a]) => a);
+    filtered = rankPalette(actions, input.value);
     sel = Math.min(sel, Math.max(0, filtered.length - 1));
     list.innerHTML = filtered.length
       ? filtered.map((a, i) => `<div class="pal-item ${i === sel ? "sel" : ""}" data-i="${i}">
-          ${icon(a.icon, 17)}<span class="t">${esc(a.title)}</span>${a.hint ? `<span class="hint">${esc(a.hint)}</span>` : ""}</div>`).join("")
-      : `<div class="pal-empty">No matching commands</div>`;
+          ${a.iconHtml ?? icon(a.icon, 17)}<span class="t">${esc(a.title)}</span>${a.hint ? `<span class="hint">${esc(a.hint)}</span>` : ""}</div>`).join("")
+      : `<div class="pal-empty">Nothing matches \u201c${esc(input.value.trim())}\u201d</div>`;
   };
   const show = () => {
+    const f = document.activeElement;
+    back = f instanceof HTMLElement && !node.contains(f) && (f.isContentEditable || f.matches("input, textarea")) ? f : null;
     actions = getActions(); sel = 0; input.value = "";
     render(); open = true;
+    const mine = ++opened;
+    // Sources that need a round trip (Fleet agents, running plugins) join the list when they answer.
+    void getMore?.().then((more) => {
+      if (!open || mine !== opened || !more.length) return;
+      const cur = filtered[sel]?.id; // the highlighted row stays highlighted, so Enter never runs a row that slid under it
+      actions = actions.concat(more); render();
+      const keep = filtered.findIndex((a) => a.id === cur);
+      if (keep > 0) { sel = keep; render(); }
+    }).catch(() => {}); // a late source that throws adds nothing; the list already shown stays
     scrim.classList.add("show"); node.classList.add("show");
-    setTimeout(() => input.focus(), 20);
+    input.focus(); // synchronous, so the keys typed right after "/" land in the field
   };
-  const hide = () => { open = false; scrim.classList.remove("show"); node.classList.remove("show"); };
+  const hide = () => {
+    open = false; scrim.classList.remove("show"); node.classList.remove("show");
+    if (node.contains(document.activeElement)) { input.blur(); if (back?.isConnected) back.focus({ preventScroll: true }); }
+    back = null;
+  };
   const exec = (i: number) => { const a = filtered[i]; if (a) { hide(); a.run(); } };
 
-  input.addEventListener("input", render);
+  input.addEventListener("input", () => { sel = 0; list.scrollTop = 0; render(); }); // Enter always takes the best match
   list.addEventListener("mousemove", (e) => {
     const it = (e.target as HTMLElement).closest("[data-i]") as HTMLElement | null;
     if (it) { sel = Number(it.dataset.i); for (const c of list.children) c.classList.toggle("sel", (c as HTMLElement).dataset.i === String(sel)); }
@@ -272,15 +295,27 @@ export function createPalette(getActions: () => Action[]) {
   });
   scrim.addEventListener("click", hide);
   node.addEventListener("keydown", (e) => {
-    if (e.key === "Escape") hide();
-    else if (e.key === "ArrowDown") { e.preventDefault(); sel = Math.min(sel + 1, filtered.length - 1); render(); scrollSel(); }
+    if (e.key === "ArrowDown") { e.preventDefault(); sel = Math.min(sel + 1, filtered.length - 1); render(); scrollSel(); }
     else if (e.key === "ArrowUp") { e.preventDefault(); sel = Math.max(sel - 1, 0); render(); scrollSel(); }
     else if (e.key === "Enter") { e.preventDefault(); exec(sel); }
   });
   const scrollSel = () => list.querySelector(".sel")?.scrollIntoView({ block: "nearest" });
 
+  // Esc on an open palette closes the palette and nothing under it. Window capture, registered at boot (before the
+  // Fleet Orbit or a modal adds its own Esc listener), with stopImmediatePropagation, the Ask Lucid pattern. Esc
+  // typed inside Ask Lucid (z 250, above the palette) stays Ask Lucid's.
   window.addEventListener("keydown", (e) => {
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { e.preventDefault(); open ? hide() : show(); }
+    if (e.key !== "Escape" || !open || e.isComposing || (e.target as Element | null)?.closest?.(".ald")) return;
+    e.preventDefault(); e.stopImmediatePropagation(); hide();
+  }, true);
+  // "/" is the search key everywhere except while typing, where it is a character (the composer's slash commands,
+  // the IDE's monaco editor), and except under an overlay that sits above the palette: search would open under it.
+  window.addEventListener("keydown", (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { // a dialog that owns the keyboard keeps it
+      if (open) { e.preventDefault(); hide(); } else if (!document.querySelector(ABOVE_PALETTE)) { e.preventDefault(); show(); }
+    }
+    else if (e.key === "/" && !open && !e.isComposing && !e.ctrlKey && !e.metaKey && !e.altKey
+      && !slashBlocked(e.target)) { e.preventDefault(); show(); }
   });
   return { show, hide };
 }

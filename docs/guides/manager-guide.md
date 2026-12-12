@@ -20,7 +20,7 @@ cost ledger, the AI-authorship ledger, and loop delivery metrics.
 > A role changes **what is foregrounded**, never what is enforced.[1] The fail-closed
 > security gate protects a Manager session exactly as it protects a Security
 > engineer's; you simply see posture as a rollup instead of a queue. Anything hidden
-> is one `⌘K` / `Ctrl+K` away, and a real block surfaces Security for every role.
+> is one `⌘K`, `Ctrl+K` or `/` away, and a real block surfaces Security for every role.
 
 ## Getting started
 
