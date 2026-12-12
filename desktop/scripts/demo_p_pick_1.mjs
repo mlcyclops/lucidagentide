@@ -184,7 +184,7 @@ export async function verifyPick(page, qaRoot) {
       async () => `${label}: no composer chip labeled ${p.selector} (chips: ${JSON.stringify(await chips())})`, 30_000);
     assert(chip.state === "ready", `${label}: the ${p.selector} chip is ${chip.state}: ${chip.tip}`);
     assert(/File: picked-element-\d+\.md/.test(chip.tip), `${label}: the chip's tooltip does not name LUCID's file (${chip.tip})`);
-    const chipHit = await hit(`#composerFiles .att-chip[aria-label^="${p.selector.replace(/"/g, '\\"')},"]`);
+    const chipHit = await hit(`#composerFiles .att-chip[aria-label^="${p.selector.replace(/\\/g, "\\\\").replace(/"/g, '\\"')},"]`);
     assert(chipHit?.top, `${label}: the ${p.selector} chip is covered (${JSON.stringify(chipHit)})`);
     assert((await pickState()).pressed, `${label}: picking stopped after Attach (it should stay on for more picks)`);
   };
