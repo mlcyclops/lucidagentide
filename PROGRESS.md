@@ -6930,14 +6930,6 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped (2026-12-07):** a Dictate button with the live waveform on every lane card, the Agent Worlds panel and Ask Lucid; one shared session module (dictation_mic.ts) behind them and the main composer; Ctrl+D dictates into the focused bar; demo_p_promptbars_1.mjs dictates into every bar with a stub engine and a fake mic (ADR-0754).
 - **stubbed:** none.
 - **next:** let Talk's one-question mic use dictation_mic's waveform so every mic in LUCID looks the same.
-
-## P-WAKE.1: an OS or cloud scheduler wakes LUCID for armed jobs only
-- **shipped (2026-12-06):** `lucid job wake` + `POST /api/jobs/<id>/wake` (arm-time nonce read from the 0600 job store, never argv; snapshot, wake window, synchronous fire claim, fire-time re-check, audited refusals), OS task per armed job (launchd, systemd, Task Scheduler via task XML without a shell) registered on arm and removed on delete, secret-free cloud templates, managed `jobs.enabled/allowExternalWake/maxArmed/maxAutoTier/lock` and `fleet.maxLanes`, all failing closed on junk (ADR-0483).
-- **stubbed:** Electron-only wake path (needs P-WAKE.2's brief); the logged-off opt-in and `jobs.allowLoggedOffWake` (P-WAKE.2+, password through secret intake); Task Scheduler XML not yet run on a real Windows host.
-- **next:** P-WAKE.2 (ADR-0484): the confirmed job brief and the setup interview.
-- **shipped (2026-12-07, P-WAKE.1 owner review):** packaged `lucid job wake` starts bin/lucid-engine and finds the app's engine in userData; stays up for every running or waiting job and stops through `/api/engine/shutdown`; OS tasks disable and remove by job id, follow every scheduler disarm, reconcile at start, roll back a failed register, survive uninstall cleanup (NSIS, cask zap); Jobs sheet shows the OS task state (`make demo-P-WAKE.1`, `desktop/scripts/demo_p_wake_1.mjs`).
-- **stubbed:** Task Scheduler and systemd registration proven only by tests (the win32 live test runs on the gate-windows CI job, never yet on a dev Windows box); Linux has no uninstaller hook for `lucid-job-*` units (documented in ADR-0483).
-- **next:** P-WAKE.2 (ADR-0484): the confirmed job brief and the setup interview.
 ## P-ASKLUCID.EDGE1: Ask Lucid docked right no longer hides the Knowledge or Fleet Orbit header's right end
 - **shipped (2026-12-09):** the fly-out beside the rail holds only while the rail is there; over Knowledge, the Fleet Orbit, Visualize or the Knowledge World he takes the edge and the view shrinks beside him; full-window views give way by the dock's real width; the Fleet Orbit header wraps; demo_p_asklucid_edge_1.mjs proves it wide and narrow (ADR-0807).
 - **stubbed:** none.
