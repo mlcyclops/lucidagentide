@@ -330,6 +330,12 @@ export function fleetGridState(): GridState {
   return dockState?.minimized || dock.hidden ? "minimized" : "shown";
 }
 
+/** The composer took a lane over (promote): a SHOWN dock steps aside to its pill so the user lands on the composer.
+ *  Agents keep running; a closed or already minimized dock is left as it is. */
+export function minimizeFleetGrid(): void {
+  if (fleetGridState() === "shown") minimize();
+}
+
 export function openFleetGrid(): void {
   if (!deps) return;
   if (dock) { restore(); return; }
