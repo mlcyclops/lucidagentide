@@ -38,6 +38,7 @@ import { ingestCodeGraph, loadCodeGraph } from "./code_graph.ts"; // P-KG-CODE.1
 import { ingestSymbolGraph, loadSymbolGraph } from "./symbol_graph.ts"; // P-KG-SYM.1: AST symbol graph
 import { assessSystem, sampleSystem, topProcesses, type ProcGroup, type ProfileIo, type SystemSnapshot, type SystemVerdict } from "./system_profile.ts"; // P-SYSRES.1: resource guard
 import { flavorInfo, buildInfoView, normalizeUiMode, resolveBuildFlavor, uiModePosture, type UiMode } from "./build_flavor.ts"; // CREATOR-0 (ADR-0279)
+import { buildCapabilities, fixBuildCapabilities, resolveEngineBuildCapabilities } from "./build_capabilities.ts"; // P-CAPS.1 (ADR-0809)
 import { buildLocalAgentManifest, writeLocalAgentManifest } from "./local_agent_manifest.ts"; // P-LEGIBLE.1 (ADR-0384)
 import { mcpServersForAcp } from "./settings_store.ts"; // P-LEGIBLE.1: the configured MCP servers the manifest declares
 import { APP_VERSION } from "./version.ts"; // CREATOR-0: /api/build-info reports the single-sourced version
@@ -1782,6 +1783,12 @@ const TOKEN = process.env.LUCID_MAIN_TOKEN || randomBytes(32).toString("hex");
 // child or fleet lane (they inherit process.env) ever holds the UI token.
 const HAS_MAIN = !!process.env.LUCID_MAIN_TOKEN;
 delete process.env.LUCID_MAIN_TOKEN;
+// P-CAPS.1 (ADR-0809): this engine's build capabilities, fixed once at startup (a gate that asks before
+// this line reads none). Must run while HAS_MAIN is known, i.e. before anything else reads the list.
+// Spawned by a main: main's resolved list (it overwrote LUCID_BUILD_CAPABILITIES). A packaged engine (the
+// compiled binary, or LUCID_RESOURCES set) without its main gets none, so env never widens a packaged
+// build. A standalone dev run may name capabilities in LUCID_BUILD_CAPABILITIES.
+fixBuildCapabilities(resolveEngineBuildCapabilities(process.env, { packaged: !!process.env.LUCID_RESOURCES || DESKTOP_DIR !== import.meta.dir, fromMain: HAS_MAIN }));
 // P-BROWSER.4 (ADR-0415): before any omp child spawns, own a HIDDEN console window so those children can
 // attach to it (acp.ts spawns them with windowsHide only when there is none). omp decides from its own
 // console whether ITS children (the shared headed Chromium, the Python kernel, hub daemons) are spawned
@@ -4696,6 +4703,7 @@ return Bun.serve({
           settingsFile: process.env.LUCID_GUI_SETTINGS_FILE || join(homedir(), ".omp", "lucid-gui.json"),
           personalDir: personalBaseDir(),
           platform: process.platform,
+          capabilities: buildCapabilities(), // P-CAPS.1 (ADR-0809): the renderer hides what this build lacks
           ...(IDENTITY_PORT !== PORT ? { portRolledFrom: IDENTITY_PORT, portRollHolder: (process.env.LUCID_PORT_ROLL_HOLDER || "").slice(0, 200) } : {}),
         }) });
       }

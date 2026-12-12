@@ -13,6 +13,8 @@
 // resolve their identity through these functions so the two flavors can never drift apart in three
 // places at once.
 
+import type { BuildCapability } from "./build_capabilities.ts"; // P-CAPS.1 (ADR-0809)
+
 /** Closed set. A third flavor is a deliberate contract change, not a new string. */
 export type BuildFlavor = "agent" | "creator";
 export const BUILD_FLAVORS: readonly BuildFlavor[] = ["agent", "creator"] as const;
@@ -166,6 +168,9 @@ export interface BuildInfoView {
    *  null when it runs where it should. `portRollHolder` names what held it (process name and pid). */
   readonly portRolledFrom: number | null;
   readonly portRollHolder: string;
+  /** P-CAPS.1 (ADR-0809): the build capabilities this engine was built with (empty by default). The
+   *  renderer hides the entry of any capability not listed. */
+  readonly capabilities: readonly BuildCapability[];
 }
 
 export interface BuildRuntimeInfo {
@@ -177,6 +182,7 @@ export interface BuildRuntimeInfo {
   readonly platform: string;
   readonly portRolledFrom?: number | null;
   readonly portRollHolder?: string;
+  readonly capabilities?: readonly BuildCapability[];
 }
 
 export function buildInfoView(info: BuildFlavorInfo, runtime: BuildRuntimeInfo): BuildInfoView {
@@ -198,5 +204,6 @@ export function buildInfoView(info: BuildFlavorInfo, runtime: BuildRuntimeInfo):
     platform: runtime.platform,
     portRolledFrom: runtime.portRolledFrom ?? null,
     portRollHolder: runtime.portRollHolder ?? "",
+    capabilities: runtime.capabilities ?? [],
   };
 }

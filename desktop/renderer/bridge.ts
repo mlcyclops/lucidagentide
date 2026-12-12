@@ -82,6 +82,9 @@ export interface BuildInfoView {
    *  the instance runs on its own port. */
   portRolledFrom?: number | null;
   portRollHolder?: string;
+  /** P-CAPS.1 (ADR-0809): the build capabilities (desktop/build_capabilities.ts names) this build carries.
+   *  Absent (an older engine) or empty means none: an entry whose capability is not listed is hidden. */
+  capabilities?: string[];
 }
 
 /** CREATOR-IMG (ADR-0291): one model a live probe found on the configured image server. */

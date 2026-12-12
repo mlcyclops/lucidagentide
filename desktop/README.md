@@ -181,6 +181,31 @@ bun run dist:win       # → release/LucidAgentIDE-<ver>-Setup.exe (+ portable.e
 > fine without it — only the final `Setup.exe` step needs the privilege. The CI
 > `windows-latest` runner has it, so the workflow is the friction-free path.
 
+### Build capabilities (which posture-changing features a build carries)
+
+Features that change the security posture (a host terminal, a GitHub or Linear
+client, phone push, git push, the coordinator, worktree setup commands, job
+prechecks, external agent CLIs, remote changes) are **absent unless the build
+names them** ([`build_capabilities.ts`](build_capabilities.ts), ADR-0809). The
+closed set of names: `github`, `linear`, `phonePush`, `gitPush`, `coordinator`,
+`worktreeSetup`, `jobPrecheck`, `externalAgents`, `terminal`, `remoteChanges`.
+
+- **A packaged build** reads ONLY its own `package.json` key
+  `lucidBuildCapabilities`, an array of names, stamped through electron-builder
+  `extraMetadata` (the same place as `lucidBuildFlavor`):
+  ```json
+  "extraMetadata": { "lucidBuildFlavor": "agent", "lucidBuildCapabilities": ["externalAgents"] }
+  ```
+  Absent, unreadable, malformed, or unknown names mean none (an unknown name is
+  dropped). No environment variable can add one to a packaged app.
+- **The standard build stamps nothing**, and neither does the Creator overlay:
+  `build_capabilities.test.ts` fails if either config carries the key. Lucid
+  Tahiti stamps nothing either and needs no patch when it repins core.
+- **A dev run** (not packaged) takes a comma list from the environment, for
+  developers and the QA fleet: `LUCID_BUILD_CAPABILITIES=terminal,github`.
+- Main hands its resolved list to the engine; `GET /api/build-info` reports it as
+  `capabilities` and the main log prints `[main] build capabilities: ...`.
+
 ### Zero-prerequisite install (bundled runtimes + first-run setup)
 
 The installer is designed so the user installs **nothing** beforehand:
