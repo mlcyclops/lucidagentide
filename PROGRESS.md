@@ -6908,6 +6908,38 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped (2026-12-04):** `compact` layout/render option and CLI `--compact` (no 720px minimum frame, 32-unit margin); the frame takes in overhanging edge routes and label pills; lucid-sketch skill documents the flag and the single-column phone spec rule (ADR-0740).
 - **stubbed:** none.
 - **next:** lucid-agents.com learn.html ships its sketches with compact phone drawings (add-on ADR-A185).
+## P-ENDPOINT.1: a held lane follows its engine to a new port
+- **shipped (2026-12-07):** the engine writes `lane-holders/engine-endpoint.json` (port, pid; 0600, temp then rename) once bound; held lanes get its path in `LUCID_ENGINE_ENDPOINT` and `engineFetch` re-reads it on every call back, so the commit gate, notes, check-ins and agent-route tools reach an engine that came back on another port, still behind the channel proof (ADR-0789).
+- **stubbed:** none.
+- **next:** run `make demo-P-ENDPOINT.1` on Windows and Linux with the release holder build.
+## P-USAGE.1: per-provider rate-limit usage in the status bar
+- **shipped (2026-12-07):** harness/omp/usage_capture_extension.ts forwards only the rate-limit headers of each provider response (omp `after_provider_response`, no extra request) to the engine; the status bar reads "Claude 82% · Codex 40%", amber from 80%, red at the limit, with a popover of each window's percent, reset time, auth kind, model and age (ADR-0790).
+- **stubbed:** none; the account and any header a provider does not send show as not reported.
+- **next:** offer a one-time toast when a window first crosses 80%, if users ask for more than the amber meter.
+## P-ATTN.1 (ADR-0781): "Needs you" attention notifications
+- **shipped (2026-12-07):** `attention.ts` (shared rules and `onAttention` hook), `attention_center.ts` inbox over `FleetLaneManager.laneViews()`, `GET /api/attention` and `POST /api/attention/ack`, Electron OS notifications that open the lane (`attention_notifier.ts`), the title bar bell with count and dropdown, Settings -> Notifications (on, sound, per kind) kept as `lucid.attention.v1`.
+- **stubbed:** none; OS notifications exist only in the desktop app (a browser view shows the bell alone).
+- **next:** none in this branch; phone push returns with its own capability PR.
+## P-GITAI.1: an agent card's commit panel: Draft with AI and a local Commit
+- **shipped (2026-12-07):** a git button on each local agent card opens a commit panel (desktop/renderer/git_ai_panel.ts, engine desktop/git_ai.ts, POST /api/git-ai/*): Draft with AI fills the message from the staged diff (cut at 40,000 characters, stated) through Ask Lucid's one-shot model call; Commit runs the user's hooks and shows a hook's rejection (ADR-0783).
+- **stubbed:** none.
+- **next:** none in this branch; the gh half returns with the github capability.
+## P-DIFFNOTE.1: Review changes on a Fleet lane, line notes sent back as one prompt
+- **shipped (2026-12-07):** a Review button on each lane card opens the lane's diff against its base (staged, unstaged, its own commits, untracked files) as hunks; gutter "+" and Shift-drag plus `c` add line notes (Enter saves, Shift+Enter newline, Esc cancels; edit, delete, jump); "Send N notes to lane" stages ONE scanned prompt with each file, range and fenced quote, clearing the notes only once the lane took it (ADR-0782).
+- **stubbed:** none; a repository whose local config the git broker would refuse (filter or diff drivers, includes) is not diffed and the dialog names the key.
+- **next:** keep unsent notes across app restarts; a split (side-by-side) diff view.
+## P-PICK.1: Pick element in the Preview panel
+- **shipped (2026-12-07):** Pick button and Ctrl+Shift+C in the Preview header; hover highlight with a tag/class label, click picks without pressing the page, Esc stops; each pick (unique selector, capped outerHTML, computed-style subset, box, screenshot in the desktop app, page, optional note) lands on the main composer as a scanned attachment chip named by its selector and reaches the model fenced as untrusted; several picks per message (ADR-0786).
+- **stubbed:** none; the screenshot needs the desktop app's capture seam, so the browser build says it was not captured.
+- **next:** offer Pick on the Fleet lane prompt bars and Ask Lucid, and let the agent request a pick from the user.
+## P-JOBEDIT.1 (ADR-0798): edit a saved scheduled job
+- **shipped (2026-12-07):** Edit on every Jobs sheet row turns the one job form (`jobFormHtml`) into Edit job, prefilled with every field; Save sends only the changed fields to `/api/jobs/update` after the create path's checks (`jobSpecFrom`); Cancel restores New job and focus; a changed schedule restarts the fire cursor so it applies from its next fire.
+- **stubbed:** none.
+- **next:** duplicate a job from its row (the same prefilled form, saved as new).
+## P-PERSIST.1 (ADR-0796): review notes and the Needs you inbox survive a restart
+- **shipped (2026-12-07):** unsent Review changes notes saved per agent in the renderer preference store (`lucid.reviewNotes.v1`, bounded, versioned), back after an app restart, a restored note whose lines are gone removed with "N notes no longer match the changes and were removed.", notes of removed agents dropped once the engine has brought its agents back (`restoring` on /api/fleet/status); the Needs you inbox (`attention-inbox.json`, epoch and sequence kept) saved atomically under the data root; `start_qa_fleet.mjs --keep` restarts a QA engine over its folder.
+- **stubbed:** none; only agents that come back after a restart (held or controller agents) keep their saved state, and the staged prompts themselves still live in engine memory.
+- **next:** keep a held agent's staged prompts across an engine restart.
 - **shipped (2026-12-06):** P-UPDATE.2 (ADR-0742, #753): packaged gate DB (agent_obs.duckdb + .wal + .mirror.json) lives under LUCID_DATA_ROOT with a one-time rename out of the install folder; the scanner sidecar runs `python -B` so no __pycache__ lands in resources/repo; `make demo-P-UPDATE.2`.
 - **stubbed:** install-folder hash check runs against a simulated packaged layout, not a real NSIS/dmg build (none buildable on this mac).
 - **next:** P-UPDATE.3 per ADR-0743.
@@ -6942,3 +6974,7 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped (2026-12-10):** v2.8.2-beta.1 = 2.8.1 plus master through #861 (omp 19.4.10 and the Google AI Ultra plan card for Gemini 4 Neon, Carbon, Hydrogen and 3.5 Flash-Lite, ADR-0808) and #860 (Ask Lucid docked right clears Knowledge and the Fleet Orbit header, ADR-0807); quiet in What's new; README prerelease links; published as a GitHub prerelease by the beta_release dispatch.
 - **stubbed:** no live Gemini request has run on the Ultra card yet; this beta is that test.
 - **next:** sign in with a personal AI Ultra account on the beta and run Gemini 4 Neon; record the result in ADR-0808.
+## Orca local-only split of #850 and #851 (feat/orca-local)
+- **shipped (2026-12-12):** the posture-neutral half of #850/#851 per Nick's review: Needs you attention (P-ATTN.1), Review changes with line notes (P-DIFFNOTE.1), Draft with AI and local Commit (P-GITAI.1), Pick element (P-PICK.1), held-lane endpoint file (P-ENDPOINT.1), status-bar usage meter (P-USAGE.1), saved review notes and inbox (P-PERSIST.1), job edit (P-JOBEDIT.1), agentNames with `child_env` and `host_git` (ADR-0804); Commit refused under RequireIsolation before any git call (F5, ADR-0783 amendment); a lane's review notes cleared when the lane is removed (ADR-0796 amendment).
+- **stubbed:** none.
+- **next:** after ADR-0809 lands, bring the out features back as capability PRs one at a time (github, issues, coordinator, worktree setup, job precheck, outside agents, phone push, Push, remote changes, terminal), each with its own video.

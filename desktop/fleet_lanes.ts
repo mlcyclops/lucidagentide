@@ -1168,7 +1168,7 @@ export class FleetLaneManager {
     this.#lastStatusAt = this.#deps.now();
     const a = await this.#admission();
     return {
-      lanes: [...this.#lanes.values()].map((l) => this.#view(l)),
+      lanes: this.laneViews(),
       resources: {
         cpuPct: a.cpuPct,
         memPct: a.memPct,
@@ -1180,6 +1180,12 @@ export class FleetLaneManager {
       masterModel: this.#deps.masterModel(),
       hub: this.#hub(),
     };
+  }
+
+  /** P-ATTN.1 (ADR-0781): every lane's view, synchronously. The attention inbox looks every 1.5 s and must not sample
+   *  the machine (status() does) or keep the sampler awake. */
+  laneViews(): LaneView[] {
+    return [...this.#lanes.values()].map((l) => this.#view(l));
   }
 
   /** P-WAIT.1: one of `laneId`'s writes waits for another worker's file (null: the wait ended). The

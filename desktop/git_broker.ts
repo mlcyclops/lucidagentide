@@ -32,7 +32,7 @@
 import { dlopen, FFIType, ptr, type Library } from "bun:ffi";
 import { existsSync, mkdirSync, readFileSync, realpathSync, unlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { win32 as w } from "node:path";
+import { join, win32 as w } from "node:path";
 
 // ── pure policy ────────────────────────────────────────────────────────────────────────────────────────
 
@@ -363,9 +363,10 @@ async function run(gitExe: string, argv: string[], o: { cwd: string; env: Record
 }
 
 let hooksDir: string | null = null;
-/** An empty hooks dir in the ENGINE's temp dir, which the AppContainer cannot reach, so no hook exists. */
-function emptyHooksDir(): string {
-  if (!hooksDir) { hooksDir = w.join(tmpdir(), "lucid-git-nohooks"); mkdirSync(hooksDir, { recursive: true }); }
+/** An empty hooks dir in the ENGINE's temp dir, which the AppContainer cannot reach, so no hook exists. Exported
+ *  for host_git.ts, LUCID's own host git on agent-writable repositories. */
+export function emptyHooksDir(): string {
+  if (!hooksDir) { hooksDir = join(tmpdir(), "lucid-git-nohooks"); mkdirSync(hooksDir, { recursive: true }); }
   return hooksDir;
 }
 

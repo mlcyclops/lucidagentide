@@ -54,6 +54,8 @@ const RAW: Record<string, string> = {
   bolt: P("M12 3 6 13h5l-1 8 6-11h-5z"),
   // clock (scheduled automations) - ring + hands
   clock: P("M12 5a7 7 0 1 0 0 14 7 7 0 0 0 0-14z") + P("M12 8.5V12l2.5 1.6"),
+  // P-ATTN.1 (ADR-0781): the "Needs you" bell - dome, flared rim, clapper
+  bell: P("M6.5 16.5V11a5.5 5.5 0 0 1 11 0v5.5") + P("M4.5 16.5h15") + P("M10.2 19.2a2 2 0 0 0 3.6 0") + P("M12 4v1.5"),
   // P-MEET.1: calendar (Meetings) - frame, two hangers, the header rule, one marked day
   calendar: P("M4.5 6.5h15v12a1 1 0 0 1-1 1h-13a1 1 0 0 1-1-1z") + P("M8 4.5v4") + P("M16 4.5v4")
     + P("M4.5 10.5h15") + "<circle cx='9' cy='14.5' r='1.2' fill='currentColor' stroke='none'/>",
