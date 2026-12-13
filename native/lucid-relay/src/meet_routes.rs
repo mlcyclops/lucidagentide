@@ -1662,7 +1662,13 @@ fn hello(c: &mut Ctx) -> R<Obj> {
     // TB-1 3.2: the device is seen (its `held` unchanged), so an app without TB-1 counts as not ready; PH-1 section
     // 5.3: the hello's `caps` (unknown ones ignored) and the caller's phone line (one take of the hub's lock)
     c.relay.hub.phone_hello(&who, b.get("caps"), reply);
-    if let Some(info) = c.relay.outdated(&who, &client) {
+    let info = c.relay.outdated(&who, &client);
+    // NT-1 3.5 addendum 2026-12-12: the device's last hello, from the same values `outdated()` uses
+    let app = Some(pj::s(&client, "app")).filter(|a| !a.is_empty()).unwrap_or_else(|| "hub".into()).to_lowercase();
+    let current = Some(pj::s(&client, "version")).filter(|v| !v.is_empty()).unwrap_or_else(|| "0".into());
+    let minimum = info.as_ref().map(|i| pj::s(i, "minimum")).unwrap_or_default();
+    c.relay.hub.note_client(&who.principal, &who.device, &app, &current, &minimum, info.is_some(), pj::now());
+    if let Some(info) = info {
         c.relay.note_outdated(&who, &info);
         reply.insert("update_required".into(), Value::Object(info));
     }

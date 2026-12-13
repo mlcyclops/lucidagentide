@@ -3262,7 +3262,13 @@ pub struct Hub {
     /// SC-1a round 2: the state's presence log and sessions' mailboxes, for inbox polls that never take `st`.
     plog: Arc<fanout::SharedLog>,
     mailboxes: Arc<fanout::Mailboxes>,
+    /// NT-1 3.5 addendum 2026-12-12: each device's last hello `{app, current, minimum, outdated, at}` per principal,
+    /// in memory only (never in state.json), at most CLIENTS_MAX devices per principal.
+    clients: Mutex<HashMap<String, HashMap<String, Obj>>>,
 }
+
+/// NT-1 3.5 addendum 2026-12-12: the most devices remembered per principal (the oldest `at` goes).
+pub const CLIENTS_MAX: usize = 16;
 
 /// What the Admin Console wants to hear from the hub (contract 3.2 latching, 3.8 observation).
 pub trait ConsoleHooks: Send + Sync {
@@ -3390,7 +3396,7 @@ impl Hub {
             ont: Default::default(),
             onc: Default::default(),
         };
-        let hub = Hub { st: lock::TimedLock::new(st), cond: Condvar::new(), signer, links, state_dir, save_lock: Mutex::new(journal::Journal::default()), sink: Mutex::new(None), stop: AtomicBool::new(false), console_hooks: Mutex::new(None), denied_until: Mutex::new(HashMap::new()), gate: Mutex::new(None), cluster: std::sync::OnceLock::new(), plog, mailboxes };
+        let hub = Hub { st: lock::TimedLock::new(st), cond: Condvar::new(), signer, links, state_dir, save_lock: Mutex::new(journal::Journal::default()), sink: Mutex::new(None), stop: AtomicBool::new(false), console_hooks: Mutex::new(None), denied_until: Mutex::new(HashMap::new()), gate: Mutex::new(None), cluster: std::sync::OnceLock::new(), plog, mailboxes, clients: Mutex::new(HashMap::new()) };
         if hub.state_dir.is_some() {
             hub.load();
         }
@@ -5929,7 +5935,51 @@ impl Hub {
         drop(st);
         self.wake();
         log_info(&format!("invite from={} room={room} people={}", who.principal, out.len()));
+        // NT-1 3.5 addendum 2026-12-12: the inviter's answer only (these entries are copies of the stored invites)
+        for (t, entry) in targets.iter().zip(out.iter_mut()) {
+            if let (Some(info), Some(e)) = (self.update_required(t), entry.as_object_mut()) {
+                log_info(&format!("invite update_required from={} to={t} app={} current={}", who.principal, pj::s(&info, "app"), kv_of(info.get("current"))));
+                e.insert("update_required".into(), Value::Object(info));
+            }
+        }
         Ok(obj([("invites", Value::Array(out))]))
+    }
+
+    /// NT-1 3.5 addendum 2026-12-12: remember a device's hello (`minimum` empty when not outdated); a hello without a
+    /// device id records nothing; past CLIENTS_MAX devices the oldest `at` goes.
+    pub fn note_client(&self, principal: &str, device: &str, app: &str, current: &str, minimum: &str, outdated: bool, at: f64) {
+        if device.is_empty() {
+            return;
+        }
+        let mut clients = self.clients.lock();
+        let devices = clients.entry(principal.to_string()).or_default();
+        let record = obj([
+            ("app", Value::from(app)),
+            ("current", Value::from(current)),
+            ("minimum", Value::from(if outdated { minimum } else { "" })),
+            ("outdated", Value::Bool(outdated)),
+            ("at", f(at)),
+        ]);
+        devices.insert(device.to_string(), record);
+        while devices.len() > CLIENTS_MAX {
+            let oldest = devices.iter().min_by(|a, b| pj::as_num(a.1.get("at")).unwrap_or(0.0).total_cmp(&pj::as_num(b.1.get("at")).unwrap_or(0.0))).map(|(k, _)| k.clone());
+            match oldest {
+                Some(k) => devices.remove(&k),
+                None => break,
+            };
+        }
+    }
+
+    /// NT-1 3.5 addendum 2026-12-12: `{app, current, minimum}` of the target's most recent record when it has at least
+    /// one and every one is outdated; None otherwise.
+    pub fn update_required(&self, principal: &str) -> Option<Obj> {
+        let clients = self.clients.lock();
+        let devices = clients.get(principal).filter(|d| !d.is_empty())?;
+        if !devices.values().all(|r| r.get("outdated") == Some(&Value::Bool(true))) {
+            return None;
+        }
+        let latest = devices.values().max_by(|a, b| pj::as_num(a.get("at")).unwrap_or(0.0).total_cmp(&pj::as_num(b.get("at")).unwrap_or(0.0)))?;
+        Some(latest.iter().filter(|(k, _)| matches!(k.as_str(), "app" | "current" | "minimum")).map(|(k, v)| (k.clone(), v.clone())).collect())
     }
 
     // ── sessions, admins, the version gate ───────────────────────────────────────────────────────────────────
