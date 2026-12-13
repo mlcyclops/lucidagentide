@@ -1718,6 +1718,11 @@ demo-P-SPACING.1: ## P-SPACING.1 (ADR-0633): Settings spacing audit in a running
 	$(BUN) test $(TEST_IGNORES) tools/ux_pr_gate.test.ts harness/adr_numbering.test.ts
 	node desktop/scripts/demo_p_spacing_1.mjs
 
+.PHONY: demo-P-SEARCH.1
+demo-P-SEARCH.1: ## P-SEARCH.1 (ADR-0746): global fuzzy search; / or the title bar pill opens it, Enter opens the best match. Real-UI proof: LUCID_DEMO_CDP_URL=ws://... LUCID_DEMO_URL=http://127.0.0.1:<port>/ node desktop/scripts/demo_p_search_1.mjs against a QA instance
+	$(BUN) test $(TEST_IGNORES) desktop/renderer/palette_rank.test.ts desktop/renderer/session_consent.test.ts desktop/renderer/kg_search.test.ts tools/ux_pr_gate.test.ts harness/adr_numbering.test.ts
+	node --check desktop/scripts/demo_p_search_1.mjs
+
 .PHONY: demo-799
 demo-799: ## #799: Knowledge graph and Agent Builder keep a chat floor at 1440/960/940, Ask Lucid docked right or floating, sidebar collapsed or expanded. Real-UI proof: LUCID_DEMO_CDP_URL=ws://... LUCID_DEMO_URL=http://127.0.0.1:<port>/ node desktop/scripts/demo_799_chat_floor.mjs against a QA instance
 	node --check desktop/scripts/demo_799_chat_floor.mjs
