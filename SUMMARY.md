@@ -1,12 +1,12 @@
 # mlcyclops/lucidagentide usage metrics
 
-Last collected 2026-12-12T19:48:37.672Z by the repo-metrics workflow (P-METRICS.1, ADR-0561).
+Last collected 2026-12-13T19:14:05.794Z by the repo-metrics workflow (P-METRICS.1, ADR-0561).
 
 All counts are downloads, not people. GitHub does not record who downloaded a file, so one person can count many times.
 
 ## Release downloads
 
-Change is measured against the 2026-12-05 snapshot.
+Change is measured against the 2026-12-06 snapshot.
 
 | Release | Product | Published | Installers | Change | Windows | Mac | Linux | Update checks |
 | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -17,14 +17,14 @@ Change is measured against the 2026-12-05 snapshot.
 | v2.7.2-beta.5 (pre) | Agent | 2026-12-03 | 15 | +0 | 6 | 4 | 5 | 6 |
 | v2.7.2-beta.4 (pre) | Agent | 2026-12-03 | 13 | +0 | 4 | 4 | 5 | 4 |
 | v2.7.2-beta.3 (pre) | Agent | 2026-12-03 | 12 | +0 | 4 | 4 | 4 | 4 |
-| v2.7.2-beta.2 (pre) | Agent | 2026-11-28 | 19 | +0 | 10 | 4 | 5 | 17 |
+| v2.7.2-beta.2 (pre) | Agent | 2026-11-28 | 20 | +1 | 11 | 4 | 5 | 17 |
 | v2.7.2-beta.1 (pre) | Agent | 2026-11-26 | 22 | +1 | 8 | 6 | 8 | 12 |
 | v2.7.1 | Agent | 2026-11-24 | 91 | +29 | 6 | 50 | 35 | 15 |
 | v2.6.1 | Agent | 2026-11-23 | 28 | +7 | 11 | 10 | 7 | 8 |
-| v2.6.0 | Agent | 2026-11-23 | 26 | +11 | 8 | 10 | 8 | 7 |
-| v2.5.4-beta.8 (pre) | Agent | 2026-11-20 | 29 | +11 | 12 | 8 | 9 | 11 |
-| v2.5.4-beta.7 (pre) | Agent | 2026-11-18 | 38 | +10 | 17 | 11 | 10 | 16 |
-| v2.5.4-beta.6 (pre) | Agent | 2026-11-18 | 26 | +9 | 10 | 8 | 8 | 6 |
+| v2.6.0 | Agent | 2026-11-23 | 26 | +7 | 8 | 10 | 8 | 7 |
+| v2.5.4-beta.8 (pre) | Agent | 2026-11-20 | 29 | +8 | 12 | 8 | 9 | 11 |
+| v2.5.4-beta.7 (pre) | Agent | 2026-11-18 | 38 | +8 | 17 | 11 | 10 | 16 |
+| v2.5.4-beta.6 (pre) | Agent | 2026-11-18 | 27 | +9 | 10 | 8 | 9 | 6 |
 
 94 older releases are in the snapshot files.
 
@@ -32,7 +32,7 @@ Installers include every file someone can install from, so a Windows app that up
 
 ## Clones and views
 
-Traffic was not collected on 2026-12-12: METRICS_TRAFFIC_TOKEN is not set
+Traffic was not collected on 2026-12-13: METRICS_TRAFFIC_TOKEN is not set
 
 No daily clone history yet.
 
