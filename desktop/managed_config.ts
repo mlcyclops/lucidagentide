@@ -228,6 +228,11 @@ export interface ManagedConfig {
   /** Absolute folder the relay's Chrome extension is installed to, so its path-derived extension id is the
    *  same on every machine and an admin can allowlist it. Absent or not absolute = omp's per-user folder. */
   browserRelayExtensionDir?: string;
+  /** ADR-0483 (P-WAKE.1): scheduled-job policy, tighten-only. Read through managedJobsPolicy. */
+  jobs?: { enabled?: boolean; allowExternalWake?: boolean; maxAutoTier?: RiskTier; maxArmed?: number; lock?: boolean };
+  /** ADR-0483 (P-WAKE.1): `maxLanes` caps concurrent Fleet lanes, scheduled and interactive alike. Read through
+   *  managedFleetMaxLanes. */
+  fleet?: { maxLanes?: number };
   /** Reserved/extensible: pinned mcpServers, BI endpoint, etc. */
   [k: string]: unknown;
 }
@@ -646,6 +651,44 @@ export function managedBrowserRelay(mc: ManagedConfig | null = managedConfig().c
   const mode: BrowserRelayMode = raw === "" ? "user" : raw === "off" || raw === "user" || raw === "auto" ? raw : "off";
   const dir = typeof mc?.browserRelayExtensionDir === "string" ? mc.browserRelayExtensionDir.trim() : "";
   return { mode, extensionDir: dir && isAbsolute(dir) ? dir : null, managed: raw !== "" || dir !== "" };
+}
+
+export interface JobsPolicy { enabled: boolean; allowExternalWake: boolean; maxAutoTier: RiskTier | null; maxArmed: number | null; lock: boolean }
+
+/** A managed count: unset = no cap (null); anything but a finite number >= 0 fails CLOSED to 0. */
+const managedCount = (v: unknown): number | null => (v === undefined ? null : typeof v === "number" && Number.isFinite(v) && v >= 0 ? Math.floor(v) : 0);
+
+/** ADR-0483 item 6: `jobs.enabled: false` refuses arming (and the scheduler fires nothing); `allowExternalWake:
+ *  false` registers no OS task and the wake route refuses; `maxAutoTier` caps what a job may auto-approve
+ *  (jobAutoAllowed); `maxArmed` caps armed jobs; `lock: true` refuses creating, editing, arming and deleting jobs
+ *  (disarming stays allowed). Unset = today's behavior. A value of the wrong type fails CLOSED: a switch reads
+ *  off, a tier reads T0, a count reads 0, a lock reads locked. Pure when given `mc`. */
+export function managedJobsPolicy(mc: ManagedConfig | null = managedConfig().config): JobsPolicy {
+  const j: Record<string, unknown> = mc?.jobs && typeof mc.jobs === "object" ? mc.jobs : {};
+  const on = (v: unknown) => v === undefined || v === true;
+  return {
+    enabled: on(j.enabled),
+    allowExternalWake: on(j.allowExternalWake),
+    maxAutoTier: j.maxAutoTier === undefined ? null : isRiskTier(j.maxAutoTier) ? j.maxAutoTier : "T0",
+    maxArmed: managedCount(j.maxArmed),
+    lock: j.lock !== undefined && j.lock !== false,
+  };
+}
+
+/** ADR-0483 item 6: may a scheduled job turn its lane's auto-approve on? Lane auto-approve grants every tier, so
+ *  it is allowed only when the ceiling (the lower of `jobs.maxAutoTier` and `security.loop.maxAutoTier`) is unset
+ *  or T4. Pure when given `mc`. */
+export function jobAutoAllowed(mc: ManagedConfig | null = managedConfig().config): boolean {
+  const jobs = managedJobsPolicy(mc).maxAutoTier;
+  const loop = mc?.security?.loop?.maxAutoTier;
+  const ceiling = jobs === null ? (isRiskTier(loop) ? loop : null) : clampToManaged(jobs, loop);
+  return ceiling === null || ceiling === "T4";
+}
+
+/** ADR-0483 item 6: the managed cap on concurrent Fleet lanes, or null when unset (fails closed to 0). */
+export function managedFleetMaxLanes(mc: ManagedConfig | null = managedConfig().config): number | null {
+  const f: Record<string, unknown> = mc?.fleet && typeof mc.fleet === "object" ? mc.fleet : {};
+  return managedCount(f.maxLanes);
 }
 
 // ── ADR-0193 (P-COLLAB.6): embedded-relay governance (pure, tighten-only) ─────────────────────────

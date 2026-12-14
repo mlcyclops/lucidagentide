@@ -137,7 +137,7 @@ import { imageFileName } from "./chat_images.ts"; // P-IMG.1 (ADR-0208): inline 
 import type { AgentSpec, NodeKind } from "../../harness/agent/spec.ts"; // P-AGENT.2b
 import { expandCommandBody, expandInlineCommands, slashTokenBeforeCaret, type UserCommand } from "../../harness/commands/spec.ts"; // P-CMD.1/.2: user "/" commands, body-wide
 import { type Action, type ToastAction, attachRichTip, createPalette, initTooltips, popover, setTip, showToast } from "./ui.ts";
-import { cadenceToCron, jobRowHtml, jobsHoverHtml, jobsSheetHtml, jobsTile, nextThree, type CadenceKind, type JobsData } from "./jobs_view.ts"; // P-SCHED.2 (ADR-0443)
+import { cadenceToCron, jobRowHtml, jobsHoverHtml, jobsSheetHtml, jobsSubText, jobsTile, nextThree, type CadenceKind, type JobsData } from "./jobs_view.ts"; // P-SCHED.2 (ADR-0443)
 import { describeCron } from "../cron.ts"; // P-SCHED.1: the same cron math the engine runs
 import { exportActionPlan } from "./kg_export.ts";
 import { webrtcLoopbackSelfTest, webrtcRelaySelfTest, webrtcP2PModuleSelfTest } from "../collab/webrtc_session.ts"; // P-COLLAB.15/.16/.17: WebRTC diagnostics
@@ -4687,6 +4687,9 @@ async function openJobsSheet(): Promise<void> {
     state.jobs = fresh;
     const list = ov.querySelector(".jobs-list");
     if (list) list.innerHTML = fresh.jobs.map((j) => jobRowHtml(j, Date.now(), fresh.running.includes(j.id))).join("") || `<div class="cfg-empty">No jobs yet. Add one below; it starts disarmed.</div>`;
+    // P-WAKE.1: the subtitle counts the armed jobs that need LUCID open, so it follows every arm and disarm too.
+    const sub = ov.querySelector(".jobs-sub");
+    if (sub) sub.textContent = jobsSubText(fresh.jobs);
     lastRailSig = ""; renderMetricsRail();
   };
   const form = ov.querySelector("[data-job-form]") as HTMLFormElement | null;
@@ -4730,7 +4733,7 @@ async function openJobsSheet(): Promise<void> {
       if (err) err.textContent = "";
       form.reset(); paintNext();
       await redraw();
-      showToast({ title: spec.armed ? "Job armed" : "Job saved (disarmed)", desc: spec.armed ? `${spec.name} fires ${describeCron(cron)}. LUCID must stay open.` : `Arm ${spec.name} when you are ready; it never fires until then.`, actions: [{ label: "OK" }], timeout: 5000 });
+      showToast({ title: spec.armed ? "Job armed" : "Job saved (disarmed)", desc: spec.armed ? `${spec.name} fires ${describeCron(cron)}. ${r.osTask?.registered ? "It wakes this machine, so LUCID can be closed." : `LUCID must stay open${r.osTask?.reason ? ` (${r.osTask.reason.replace(/; LUCID must stay open for this job$/, "")})` : ""}.`}` : `Arm ${spec.name} when you are ready; it never fires until then.`, actions: [{ label: "OK" }], timeout: 5000 });
     })();
   });
   ov.addEventListener("click", (ev) => {

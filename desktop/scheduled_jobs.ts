@@ -65,6 +65,13 @@ export interface ScheduledJob {
   lastOutcome?: RunOutcome;
   /** Why the job was suspended (disarmed by the scheduler), if it was. */
   suspended?: string;
+  /** P-WAKE.1 (ADR-0483): minted at arm time and kept only in this 0600 store; `lucid job wake` reads it from here
+   *  (never from the OS task's command line), and a wake must present it. */
+  wakeNonce?: string;
+  /** P-WAKE.1: armSnapshot() when armed; a wake is refused once the job was edited after arming. */
+  armedSnapshot?: string;
+  /** P-WAKE.1: the job's OS task. `registered: false` with a reason means LUCID must stay open for it. */
+  osTask?: { platform: string; registered: boolean; reason?: string };
   history: JobRun[];
 }
 
@@ -180,6 +187,18 @@ function storeFile(): string {
   return process.env.LUCID_SCHEDULED_JOBS_FILE || join(homedir(), ".omp", "lucid-scheduled-jobs.json");
 }
 
+/** P-WAKE.1: the store version saveJobs writes. A store below it predates arm-time nonces and snapshots. */
+export const WAKE_STORE_VERSION = 1;
+
+/** P-WAKE.1: true until the one-time wake migration (job_os_task.ts reconcileJobOsTasks) has been saved INTO the
+ *  store. Recorded in the store itself, never in a side file a tamperer could delete to re-bless an edited job. */
+export function wakeMigrationDue(): boolean {
+  try {
+    const raw: unknown = JSON.parse(readFileSync(storeFile(), "utf8"));
+    return !(raw && typeof raw === "object" && "wakeVersion" in raw && Number(raw.wakeVersion) >= WAKE_STORE_VERSION);
+  } catch { return true; }
+}
+
 function isJob(v: unknown): v is ScheduledJob {
   if (!v || typeof v !== "object") return false;
   const o = v as Record<string, unknown>;
@@ -202,9 +221,9 @@ export function loadJobs(): ScheduledJob[] {
 export function saveJobs(jobs: ScheduledJob[]): void {
   const file = storeFile();
   try { mkdirSync(dirname(file), { recursive: true }); } catch { /* exists */ }
-  const fd = openSync(file, "w");
+  const fd = openSync(file, "w", 0o600); // created private: the store holds each armed job's wake nonce
   try {
-    writeFileSync(fd, JSON.stringify({ jobs }, null, 2), "utf8");
+    writeFileSync(fd, JSON.stringify({ wakeVersion: WAKE_STORE_VERSION, jobs }, null, 2), "utf8");
     try { fchmodSync(fd, 0o600); } catch { /* best-effort on Windows */ }
   } finally { closeSync(fd); }
 }

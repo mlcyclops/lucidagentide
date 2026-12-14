@@ -192,3 +192,22 @@ describe("nonce-only discovery record (ADR-0503)", () => {
     }
   });
 });
+
+describe.skipIf(process.platform === "win32")("discovery trust on POSIX (P-WAKE.1)", () => {
+  test("a group- or world-writable discovery file, or a world-writable dir, is never listed; a umask-002 dir is", async () => {
+    const { chmodSync } = await import("node:fs");
+    const p = discoveryPath(dir, 5319);
+    writeDiscovery(p, d());
+    expect(listDiscoveries(dir)).toHaveLength(1);
+    chmodSync(p, 0o666);
+    expect(listDiscoveries(dir)).toEqual([]);
+    chmodSync(p, 0o600);
+    chmodSync(dir, 0o777);
+    expect(listDiscoveries(dir)).toEqual([]);
+    // umask 002 (user-private groups) makes ~/.omp 0775: a group member can add files there but never one
+    // owned by this uid, and each file is still checked, so the dir stays usable.
+    chmodSync(dir, 0o775);
+    expect(listDiscoveries(dir)).toHaveLength(1);
+    chmodSync(dir, 0o700);
+  });
+});
