@@ -6,6 +6,12 @@
 // Evidence is `{value, source, observed_at, sample_size}`. `limits`, `throughput` and `quality["lucid-ask"]` are
 // each ONE Evidence whose `value` is the object the contract lists (`{context_tokens, output_tokens}`,
 // `{prefill_tps, decode_tps, at_concurrency}`, `{answers_pct, citations_pct}`).
+//
+// Revision 7 (R7.1 to R7.3): every card carries `origin` (developer, country, open or closed weights, and the base
+// model's developer and country for a fine-tune). `card-add` refuses a card without it; a card stored before R7
+// loads with status `needs-origin` and is not usable until the admin adds it. The gateway config's `origins` rule
+// (`Origins`) denies cards by origin country (any tier, or frontier only) and by developer. An org card may name the
+// shared `cluster` that serves it (name, models list URL, how long a model switch takes, where its load comes from).
 
 use serde_json::{json, Map, Value};
 use std::path::{Path, PathBuf};
@@ -18,11 +24,42 @@ const PRECISION_KV: [&str; 4] = ["bf16", "fp16", "fp8", "int8"];
 const SOURCES: [&str; 3] = ["advertised", "tested", "unknown"];
 const APPROVALS: [&str; 3] = ["pending", "approved", "rejected"];
 const RETIRE_MAX_DAYS: i64 = 366;
-const CARD_KEYS: [&str; 20] = [
-    "card_id", "tier", "provider", "endpoint", "enclave", "exact_model_id", "weights_digest", "precision", "runtime", "hardware", "arch", "limits", "throughput", "slots", "quality", "data_handling", "price", "license", "approval", "retire_after",
+const CARD_KEYS: [&str; 22] = [
+    "card_id", "tier", "provider", "endpoint", "enclave", "exact_model_id", "weights_digest", "precision", "runtime", "hardware", "arch", "limits", "throughput", "slots", "quality", "data_handling", "price", "license", "approval", "retire_after", "origin", "cluster",
 ];
-const ORG_ONLY: [&str; 7] = ["enclave", "weights_digest", "precision", "runtime", "hardware", "arch", "slots"];
+const ORG_ONLY: [&str; 8] = ["enclave", "weights_digest", "precision", "runtime", "hardware", "arch", "slots", "cluster"];
 const FRONTIER_ONLY: [&str; 2] = ["data_handling", "price"];
+const ORIGIN_KEYS: [&str; 4] = ["developer", "country", "weights", "base"];
+const CLUSTER_KEYS: [&str; 4] = ["name", "models_url", "est_ready_minutes", "load"];
+/// R7.2: the most entries one list of the `origins` rule holds.
+const ORIGIN_LIST_MAX: usize = 64;
+
+/// R7.1 refusal sentences (verbatim).
+pub const ORIGIN_SHAPE: &str = "origin is an object with developer, country and weights";
+pub const ORIGIN_COUNTRY: &str = "origin.country must be a two-letter country code in capitals";
+pub const ORIGIN_WEIGHTS: &str = "origin.weights must be open or closed";
+const CLUSTER_SHAPE: &str = "cluster is an object with name, est_ready_minutes, load and an optional models_url";
+
+/// R7.1: where a model comes from, as the origin rule reads it (`weights` is checked and kept in the card's raw JSON,
+/// which the console shows).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Origin {
+    pub developer: String,
+    pub country: String,
+    /// `base`: the base model's (developer, country) for a fine-tune or distillation.
+    pub base: Option<(String, String)>,
+}
+
+/// R7.3: the shared cluster an org card is served from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Cluster {
+    pub name: String,
+    /// The OpenAI-compatible model list as written ("" means `<endpoint>/models`).
+    pub models_url: String,
+    pub est_ready_minutes: u64,
+    /// `load: gateway`: the card's load is what the gateway measures itself (no `/metrics`, no `memory` check).
+    pub gateway_load: bool,
+}
 
 /// One Evidence value.
 #[derive(Clone, Debug, PartialEq)]
@@ -77,6 +114,10 @@ pub struct Card {
     pub retention_override: String,
     pub approved_at: i64,
     pub retire_after: i64,
+    /// R7.1: None only for a card stored before R7 (status `needs-origin`, never usable).
+    pub origin: Option<Origin>,
+    /// R7.3: the shared cluster an org card is served from.
+    pub cluster: Option<Cluster>,
 }
 
 fn slug_ok(s: &str, max: usize) -> bool {
@@ -120,9 +161,76 @@ fn evidence(v: Option<&Value>, what: &str) -> Result<Evidence, String> {
     })
 }
 
-/// Contract 3.1: the card's shape for its tier. The benchmark's results may be `unknown` until it runs; approval
-/// (`approval_ready`) needs them tested.
+/// An ISO 3166-1 alpha-2 code in capitals.
+fn country_ok(s: &str) -> bool {
+    s.len() == 2 && s.bytes().all(|b| b.is_ascii_uppercase())
+}
+
+/// R7.1: `origin` with its refusal sentences.
+fn origin_of(v: &Value) -> Result<Origin, String> {
+    let o = v.as_object().filter(|o| o.keys().all(|k| ORIGIN_KEYS.contains(&k.as_str()))).ok_or(ORIGIN_SHAPE)?;
+    let s = |o: &Obj, k: &str| o.get(k).and_then(Value::as_str).unwrap_or_default().to_string();
+    let developer = s(o, "developer");
+    if !printable_ascii(&developer, 64) {
+        return Err(ORIGIN_SHAPE.into());
+    }
+    let country = s(o, "country");
+    if !country_ok(&country) {
+        return Err(ORIGIN_COUNTRY.into());
+    }
+    if !matches!(o.get("weights").and_then(Value::as_str), Some("open" | "closed")) {
+        return Err(ORIGIN_WEIGHTS.into());
+    }
+    let base = match o.get("base") {
+        None => None,
+        Some(b) => {
+            let b = b.as_object().filter(|b| b.len() == 2 && b.contains_key("developer") && b.contains_key("country")).ok_or(ORIGIN_SHAPE)?;
+            let (dev, ctry) = (s(b, "developer"), s(b, "country"));
+            if !printable_ascii(&dev, 64) {
+                return Err(ORIGIN_SHAPE.into());
+            }
+            if !country_ok(&ctry) {
+                return Err(ORIGIN_COUNTRY.into());
+            }
+            Some((dev, ctry))
+        }
+    };
+    Ok(Origin { developer, country, base })
+}
+
+/// R7.3: `cluster` of an org card.
+fn cluster_of(v: &Value) -> Result<Cluster, String> {
+    let o = v.as_object().filter(|o| o.keys().all(|k| CLUSTER_KEYS.contains(&k.as_str()))).ok_or(CLUSTER_SHAPE)?;
+    let name = o.get("name").and_then(Value::as_str).unwrap_or_default().to_string();
+    if !slug_ok(&name, 64) {
+        return Err("cluster.name must be 1 to 64 of a-z, 0-9 and -".into());
+    }
+    let models_url = match o.get("models_url") {
+        None => String::new(),
+        Some(u) => u.as_str().filter(|u| https_url_ok(u)).ok_or("cluster.models_url must be an https:// URL of at most 256 characters")?.to_string(),
+    };
+    let est_ready_minutes = int_in(o, "est_ready_minutes", 1, 240).ok_or("cluster.est_ready_minutes must be 1 to 240")?;
+    let gateway_load = match o.get("load").and_then(Value::as_str) {
+        Some("gateway") => true,
+        Some("metrics") => false,
+        _ => return Err("cluster.load must be metrics or gateway".into()),
+    };
+    Ok(Cluster { name, models_url, est_ready_minutes, gateway_load })
+}
+
+/// Contract 3.1 with R7.1: the card's shape for its tier, `origin` required (`card-add`). The benchmark's results may
+/// be `unknown` until it runs; approval (`approval_gap`) needs them tested.
 pub fn check_card(v: &Value) -> Result<Card, String> {
+    check(v, false)
+}
+
+/// R7.1: a card file read from the state folder. A card stored before R7 without `origin` still loads (its status is
+/// `needs-origin`); every other field is checked as `check_card` does.
+pub fn check_stored(v: &Value) -> Result<Card, String> {
+    check(v, true)
+}
+
+fn check(v: &Value, stored: bool) -> Result<Card, String> {
     let o = v.as_object().ok_or("a card must be an object")?;
     if let Some(k) = o.keys().find(|k| !CARD_KEYS.contains(&k.as_str())) {
         return Err(format!("a card has no field {k}"));
@@ -154,6 +262,11 @@ pub fn check_card(v: &Value) -> Result<Card, String> {
     if !printable_ascii(&model, 128) || model.to_ascii_lowercase().contains("latest") {
         return Err("exact_model_id must be 1 to 128 printable ASCII characters and name an exact model, not latest".into());
     }
+    let origin = match o.get("origin") {
+        None if stored => None,
+        None => return Err(ORIGIN_SHAPE.into()),
+        Some(x) => Some(origin_of(x)?),
+    };
     let lic = o.get("license").and_then(|l| l.get("commercial_runtime_use")).and_then(Value::as_str);
     if lic != Some("allowed") {
         return Err("license.commercial_runtime_use must be allowed".into());
@@ -201,6 +314,8 @@ pub fn check_card(v: &Value) -> Result<Card, String> {
         retention_override,
         approved_at: approved_at.unwrap_or(0),
         retire_after,
+        origin,
+        cluster: None,
     };
     if org {
         card.enclave = o.get("enclave").and_then(Value::as_bool).ok_or("enclave must be true or false")?;
@@ -229,6 +344,7 @@ pub fn check_card(v: &Value) -> Result<Card, String> {
             _ => return Err("arch must be {layers, kv_heads, head_dim}, integers 1 to 4096".into()),
         }
         card.slots = int_in(o, "slots", 1, 1024).ok_or("slots must be 1 to 1024")?;
+        card.cluster = o.get("cluster").map(cluster_of).transpose()?;
     } else {
         let d = o.get("data_handling").and_then(Value::as_object).ok_or("data_handling must be {retention, training_use, region, terms_ref}")?;
         if ["retention", "training_use", "region", "terms_ref"].iter().any(|k| !d.get(*k).and_then(Value::as_str).is_some_and(|x| printable_ascii(x, 256))) || d.len() != 4 {
@@ -268,6 +384,79 @@ impl Card {
     pub fn model_key(&self) -> String {
         format!("{}/{}", self.provider, self.model)
     }
+
+    /// R7.1: the card's origin countries, `origin.country` and `origin.base.country` (empty without an origin).
+    pub fn origin_countries(&self) -> Vec<&str> {
+        self.origin.iter().flat_map(|o| std::iter::once(o.country.as_str()).chain(o.base.iter().map(|b| b.1.as_str()))).collect()
+    }
+
+    /// R7.2: the developers the rule matches, `origin.developer` and `origin.base.developer`.
+    pub fn origin_developers(&self) -> Vec<&str> {
+        self.origin.iter().flat_map(|o| std::iter::once(o.developer.as_str()).chain(o.base.iter().map(|b| b.0.as_str()))).collect()
+    }
+
+    /// R7.3: a `load: gateway` cluster card (its load is what the gateway measures; no `memory` check).
+    pub fn gateway_load(&self) -> bool {
+        self.cluster.as_ref().is_some_and(|c| c.gateway_load)
+    }
+}
+
+/// R7.2: the gateway config's `origins` rule (R7a: the gateway's own config, not the signed policy).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Origins {
+    /// Origin countries no card of any tier may have.
+    pub deny_countries: Vec<String>,
+    /// Origin countries no frontier card may have (a hosted API sends the content to that provider).
+    pub deny_frontier_countries: Vec<String>,
+    /// Developers no card may have (case-insensitive, on `origin.developer` and `origin.base.developer`).
+    pub deny_developers: Vec<String>,
+}
+
+impl Default for Origins {
+    /// Absent `origins`: `{"deny_countries": [], "deny_frontier_countries": ["CN"], "deny_developers": []}`.
+    fn default() -> Origins {
+        Origins { deny_countries: Vec::new(), deny_frontier_countries: vec!["CN".to_string()], deny_developers: Vec::new() }
+    }
+}
+
+impl Origins {
+    /// The config's `origins` (None: the default). A list left out of the object keeps its default. Err names the
+    /// field (a malformed rule stops the gateway at start).
+    pub fn from_config(v: Option<&Value>) -> Result<Origins, String> {
+        let mut rule = Origins::default();
+        let Some(v) = v else { return Ok(rule) };
+        let o = v.as_object().ok_or("the gateway config's origins must be an object with deny_countries, deny_frontier_countries and deny_developers")?;
+        if let Some(k) = o.keys().find(|k| !["deny_countries", "deny_frontier_countries", "deny_developers"].contains(&k.as_str())) {
+            return Err(format!("the gateway config's origins has no field {k}"));
+        }
+        let list = |k: &str, ok: &dyn Fn(&str) -> bool, what: &str| -> Result<Option<Vec<String>>, String> {
+            let Some(x) = o.get(k) else { return Ok(None) };
+            let items = x.as_array().filter(|a| a.len() <= ORIGIN_LIST_MAX).and_then(|a| a.iter().map(|i| i.as_str().filter(|s| ok(*s)).map(str::to_string)).collect::<Option<Vec<_>>>());
+            items.map(Some).ok_or_else(|| format!("the gateway config's origins.{k} must be a list of at most 64 {what}"))
+        };
+        let countries = "two-letter country codes in capitals";
+        if let Some(l) = list("deny_countries", &country_ok, countries)? {
+            rule.deny_countries = l;
+        }
+        if let Some(l) = list("deny_frontier_countries", &country_ok, countries)? {
+            rule.deny_frontier_countries = l;
+        }
+        if let Some(l) = list("deny_developers", &|s: &str| printable_ascii(s, 64), "developer names of 1 to 64 printable ASCII characters")? {
+            rule.deny_developers = l;
+        }
+        Ok(rule)
+    }
+
+    /// Whether the rule refuses the card (alternative code `origin`). A card without an origin is refused (it is
+    /// `needs-origin` and never usable anyway).
+    pub fn denies(&self, card: &Card) -> bool {
+        if card.origin.is_none() {
+            return true;
+        }
+        let listed = |list: &[String], c: &str| list.iter().any(|x| x == c);
+        card.origin_countries().iter().any(|c| listed(&self.deny_countries, c) || (!card.org() && listed(&self.deny_frontier_countries, c)))
+            || card.origin_developers().iter().any(|d| self.deny_developers.iter().any(|x| x.eq_ignore_ascii_case(d)))
+    }
 }
 
 /// What the gateway measured about a card (`cards/<id>.state.json`).
@@ -279,10 +468,13 @@ pub struct CardState {
 }
 
 /// The status the console shows: `retired` past `retire_after`, `quarantined` after a digest change (until a new
-/// benchmark and re-approval), `pending` until approved, `degraded` when throughput fell more than 20%.
+/// benchmark and re-approval), `pending` until approved, `degraded` when throughput fell more than 20%. R7.1: a card
+/// stored before R7 without `origin` is `needs-origin` until the admin adds it with `card-add`.
 pub fn status(card: &Card, st: &CardState, now: i64) -> &'static str {
     if now > card.retire_after {
         "retired"
+    } else if card.origin.is_none() {
+        "needs-origin"
     } else if st.quarantined {
         "quarantined"
     } else if card.approval_status != "approved" {
@@ -327,7 +519,7 @@ impl CardStore {
         }
         let data = std::fs::read(self.card_path(id)).map_err(|_| format!("no card {id}"))?;
         let v: Value = serde_json::from_slice(&data).map_err(|_| format!("the card {id} is not JSON"))?;
-        check_card(&v).map_err(|e| format!("the card {id} is refused: {e}"))
+        check_stored(&v).map_err(|e| format!("the card {id} is refused: {e}"))
     }
 
     /// Every readable card, sorted by id; the refused ones with their reason.
@@ -371,6 +563,7 @@ pub(crate) mod testcards {
         json!({
             "card_id": id, "tier": "org", "provider": "local", "endpoint": endpoint, "enclave": false,
             "exact_model_id": "meta-llama/Llama-3.3-70B-Instruct",
+            "origin": {"developer": "Meta", "country": "US", "weights": "open"},
             "weights_digest": format!("sha256:{}", "ab".repeat(32)),
             "precision": {"weights": "fp8-e4m3", "activations": "fp8-e4m3", "kv_cache": "fp8"},
             "runtime": {"name": "vllm", "version": "0.8.0"},
@@ -391,6 +584,7 @@ pub(crate) mod testcards {
         json!({
             "card_id": id, "tier": "frontier", "provider": provider, "endpoint": endpoint,
             "exact_model_id": "claude-sonnet-4-5-20250929",
+            "origin": {"developer": "Anthropic", "country": "US", "weights": "closed"},
             "limits": ev(json!({"context_tokens": 200000, "output_tokens": 8192}), "advertised"),
             "throughput": ev(json!({"prefill_tps": 5000, "decode_tps": 80, "at_concurrency": 1}), "tested"),
             "quality": {"lucid-ask": ev(json!({"answers_pct": 95, "citations_pct": 99}), "tested")},
@@ -465,5 +659,105 @@ mod tests {
         store.set_state("one", &CardState { quarantined: true, ..CardState::default() }).unwrap();
         assert!(store.state("one").quarantined);
         assert!(store.get("../x").is_err());
+    }
+
+    /// R7.1 and R7.6: `card-add` refuses a card without `origin` (or with a bad one) with its sentence; a card stored
+    /// before R7 without it still loads, as `needs-origin`.
+    #[test]
+    fn origin_is_required_on_card_add_and_a_stored_card_without_it_needs_origin() {
+        let mut v = org_card("old", "https://h:1/v1", &["internal"]);
+        v.as_object_mut().unwrap().remove("origin");
+        assert_eq!(check_card(&v).unwrap_err(), ORIGIN_SHAPE);
+        let bad = |edit: &dyn Fn(&mut Value), words: &str| {
+            let mut c = org_card("a", "https://h:1/v1", &[]);
+            edit(&mut c);
+            assert_eq!(check_card(&c).unwrap_err(), words);
+        };
+        bad(&|c: &mut Value| c["origin"] = json!("Meta"), ORIGIN_SHAPE);
+        bad(&|c: &mut Value| c["origin"]["developer"] = json!(""), ORIGIN_SHAPE);
+        bad(&|c: &mut Value| c["origin"]["license"] = json!("x"), ORIGIN_SHAPE);
+        bad(&|c: &mut Value| c["origin"]["country"] = json!("us"), ORIGIN_COUNTRY);
+        bad(&|c: &mut Value| c["origin"]["country"] = json!("USA"), ORIGIN_COUNTRY);
+        bad(&|c: &mut Value| c["origin"]["weights"] = json!("public"), ORIGIN_WEIGHTS);
+        bad(&|c: &mut Value| c["origin"]["base"] = json!({"developer": "Meta"}), ORIGIN_SHAPE);
+        bad(&|c: &mut Value| c["origin"]["base"] = json!({"developer": "Meta", "country": "U1"}), ORIGIN_COUNTRY);
+        // a card file written before R7: it loads, is `needs-origin`, and is never approved or usable
+        let dir = crate::meet_tls::testpki::dir("ai-cards-needs-origin");
+        let store = CardStore::new(&dir);
+        assert_eq!(store.put(&v).unwrap_err(), ORIGIN_SHAPE);
+        std::fs::create_dir_all(dir.join("cards")).unwrap();
+        std::fs::write(dir.join("cards").join("old.json"), serde_json::to_vec(&v).unwrap()).unwrap();
+        let (ok, refused) = store.all();
+        assert_eq!((ok.len(), refused.len()), (1, 0));
+        let old = store.get("old").unwrap();
+        assert_eq!((old.origin.clone(), status(&old, &CardState::default(), 1_795_000_000)), (None, "needs-origin"));
+        // the admin adds the origin with card-add; the card is usable again without a new benchmark
+        let fixed = store.put(&org_card("old", "https://h:1/v1", &["internal"])).unwrap();
+        assert_eq!(status(&fixed, &CardState::default(), 1_795_000_000), "approved");
+    }
+
+    /// R7.1: `base.country` counts as an origin country, `base.developer` as a developer.
+    #[test]
+    fn the_base_model_counts_as_an_origin() {
+        let mut v = org_card("tuned", "https://h:1/v1", &["internal"]);
+        v["origin"] = json!({"developer": "Acme Labs", "country": "US", "weights": "open", "base": {"developer": "DeepSeek", "country": "CN"}});
+        let c = check_card(&v).unwrap();
+        assert_eq!(c.origin_countries(), vec!["US", "CN"]);
+        assert_eq!(c.origin_developers(), vec!["Acme Labs", "DeepSeek"]);
+        assert_eq!(c.raw["origin"]["weights"], json!("open"));
+    }
+
+    /// R7.2 and R7.6: the default refuses a frontier card from CN and keeps an org card from CN; `deny_countries`
+    /// refuses both; `deny_developers` matches the base developer whatever its case.
+    #[test]
+    fn the_origin_rule_denies_by_country_tier_and_developer() {
+        let cn = json!({"developer": "Z.ai", "country": "CN", "weights": "open"});
+        let mut org = org_card("glm", "https://h:1/v1", &["internal"]);
+        org["origin"] = cn.clone();
+        let org = check_card(&org).unwrap();
+        let mut fr = frontier_card("glm-api", "openai", "https://api.z.example/v1", &["internal"]);
+        fr["origin"] = cn;
+        let fr = check_card(&fr).unwrap();
+        let us = check_card(&frontier_card("claude", "anthropic", "https://api.anthropic.com", &["internal"])).unwrap();
+        let rule = Origins::from_config(None).unwrap();
+        assert_eq!(rule, Origins::default());
+        assert_eq!((rule.denies(&org), rule.denies(&fr), rule.denies(&us)), (false, true, false));
+        let high = Origins::from_config(Some(&json!({"deny_countries": ["CN"]}))).unwrap();
+        assert_eq!(high.deny_frontier_countries, vec!["CN".to_string()], "a list left out keeps its default");
+        assert_eq!((high.denies(&org), high.denies(&fr), high.denies(&us)), (true, true, false));
+        let mut tuned = org_card("tuned", "https://h:1/v1", &["internal"]);
+        tuned["origin"] = json!({"developer": "Acme Labs", "country": "US", "weights": "open", "base": {"developer": "DeepSeek", "country": "CN"}});
+        let tuned = check_card(&tuned).unwrap();
+        let federal = Origins::from_config(Some(&json!({"deny_countries": [], "deny_frontier_countries": [], "deny_developers": ["deepseek"]}))).unwrap();
+        assert!(federal.denies(&tuned) && !federal.denies(&org) && !federal.denies(&fr));
+        // a malformed rule names its field
+        let e = |v: Value| Origins::from_config(Some(&v)).unwrap_err();
+        assert_eq!(e(json!({"deny_countries": ["cn"]})), "the gateway config's origins.deny_countries must be a list of at most 64 two-letter country codes in capitals");
+        assert!(e(json!({"deny_frontier_countries": vec!["CN"; 65]})).contains("origins.deny_frontier_countries"));
+        assert!(e(json!({"deny_developers": [""]})).contains("origins.deny_developers"));
+        assert_eq!(e(json!({"allow": []})), "the gateway config's origins has no field allow");
+    }
+
+    /// R7.3: `cluster` is for org cards only, with its limits.
+    #[test]
+    fn a_cluster_is_for_org_cards_and_checked() {
+        let mut v = org_card("sparks-glm", "https://ai.acme.example/api", &["internal"]);
+        v["cluster"] = json!({"name": "sparks", "est_ready_minutes": 13, "load": "gateway"});
+        let c = check_card(&v).unwrap();
+        assert_eq!(c.cluster, Some(Cluster { name: "sparks".into(), models_url: String::new(), est_ready_minutes: 13, gateway_load: true }));
+        assert!(c.gateway_load());
+        let refuse = |edit: &dyn Fn(&mut Value), words: &str| {
+            let mut x = v.clone();
+            edit(&mut x);
+            assert_eq!(check_card(&x).unwrap_err(), words);
+        };
+        refuse(&|x: &mut Value| x["cluster"]["name"] = json!("Sparks"), "cluster.name must be 1 to 64 of a-z, 0-9 and -");
+        refuse(&|x: &mut Value| x["cluster"]["models_url"] = json!("http://ai.acme.example/api/models"), "cluster.models_url must be an https:// URL of at most 256 characters");
+        refuse(&|x: &mut Value| x["cluster"]["est_ready_minutes"] = json!(241), "cluster.est_ready_minutes must be 1 to 240");
+        refuse(&|x: &mut Value| x["cluster"]["load"] = json!("prometheus"), "cluster.load must be metrics or gateway");
+        refuse(&|x: &mut Value| x["cluster"]["nodes"] = json!(3), CLUSTER_SHAPE);
+        let mut f = frontier_card("f", "openai", "https://api.openai.com/v1", &[]);
+        f["cluster"] = json!({"name": "sparks", "est_ready_minutes": 13, "load": "gateway"});
+        assert_eq!(check_card(&f).unwrap_err(), "frontier cards have no cluster");
     }
 }

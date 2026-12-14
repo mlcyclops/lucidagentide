@@ -5,6 +5,9 @@
 // budget warning and the gateway `rid`s missing from the archive (7.3); the legal hold that a reviewer signs and that
 // is placed on the relay and on the archive together (7.5); and the archive section by organization size (1.5, 7.8).
 //
+// AI-1 revision 7 (R7.1 to R7.4): a card row shows the model's origin and whether the gateway's origin rule allows
+// it, a cluster card's name, served or switching state and the `load: gateway` note, and an attested digest.
+//
 // The console holds no device key, so every signature (the map, the policy, a reviewer's archive request) is asked of
 // a device through the requests store and observed by the relay before anything counts as done.
 
@@ -27,6 +30,8 @@ pub const NO_ARCHIVE: &str = "No archive. AI history stays on each person's devi
 // ── console words (not given by the contract) ─────────────────────────────────────────────────────────────────
 
 pub const APPROVE_AFTER_PASS: &str = "Run the benchmark first. A card can be approved only after it passes.";
+/// AI-1 R7.3: shown on a `load: gateway` cluster card.
+pub const GATEWAY_LOAD_NOTE: &str = "The gateway counts only its own requests to this cluster, not other users of it, so set slots lower than the cluster's real capacity.";
 pub const STAGE_GONE: &str = "These AI settings are no longer staged. Review them again.";
 pub const STAGE_MOVED: &str = "Nothing was changed: the policy or the AI map changed since these settings were staged.";
 pub const MAP_NOT_STORED: &str = "The relay does not hold the signed AI map yet, so the policy is not signed.";
@@ -402,16 +407,27 @@ pub fn approve_allowed(row: &Value) -> Result<(), ApiError> {
 }
 
 /// A card row as the page lists it (9): tier, precision, hardware, tested throughput, quality, status, `retire_after`,
-/// and whether Approve is offered.
+/// and whether Approve is offered. AI-1 R7: the card's `origin` (developer, country, weights, base) and whether the
+/// gateway's rule allows it (`origin_rule`: `allowed`, `denied` or `missing`); for a cluster card its name, whether
+/// its model is `served` or `switching`, and the `load: gateway` note; `digest_note` ("attested by <cluster>") when
+/// the weights digest is only the cluster operator's statement. A `needs-origin` card is not approvable.
 pub fn card_view(gateway: &str, row: &Value) -> Value {
     let card = row.get("card").cloned().unwrap_or(Value::Null);
     let pick = |k: &str| card.get(k).cloned().unwrap_or(Value::Null);
+    let from_row = |k: &str| row.get(k).cloned().unwrap_or(Value::Null);
     let status = row.get("status").cloned().unwrap_or(Value::Null);
+    let cluster = card.get("cluster");
+    let gateway_load = cluster.and_then(|c| c.get("load")).and_then(Value::as_str) == Some("gateway");
+    let load_note = if gateway_load { Value::from(GATEWAY_LOAD_NOTE) } else { Value::Null };
     json!({
         "gateway": gateway, "card_id": pick("card_id"), "tier": pick("tier"), "provider": pick("provider"), "model": pick("exact_model_id"),
         "precision": pick("precision"), "hardware": pick("hardware"), "throughput": pick("throughput"), "quality": card.get("quality").and_then(|q| q.get("lucid-ask")).cloned().unwrap_or(Value::Null),
         "status": status, "retire_after": pick("retire_after"), "bench": row.get("bench").cloned().unwrap_or(Value::Null),
-        "approvable": approve_allowed(row).is_ok() && row.get("status").and_then(Value::as_str) != Some("approved"),
+        "origin": pick("origin"), "origin_rule": from_row("origin"),
+        "cluster": cluster.and_then(|c| c.get("name")).cloned().unwrap_or(Value::Null), "served": from_row("served"),
+        "load_note": load_note,
+        "digest_note": from_row("digest"),
+        "approvable": approve_allowed(row).is_ok() && !matches!(row.get("status").and_then(Value::as_str), Some("approved" | "needs-origin")),
     })
 }
 
@@ -786,6 +802,23 @@ mod tests {
         assert!(approve_allowed(&row(bench(true, 85.0, 95.0, true))).is_ok());
         assert_eq!(card_view("g", &row(bench(true, 85.0, 95.0, true)))["approvable"], json!(true));
         assert_eq!(card_view("g", &row(Value::Null))["approvable"], json!(false));
+    }
+
+    /// AI-1 R7: a card row carries the origin and the gateway's rule on it, a cluster card's name, served state and
+    /// load note, and an attested digest; a `needs-origin` card is never approvable.
+    #[test]
+    fn card_rows_show_origin_cluster_and_attested_digest() {
+        let origin = json!({"developer": "Z.ai", "country": "CN", "weights": "open"});
+        let row = json!({
+            "card": {"card_id": "sparks-glm", "tier": "org", "origin": origin, "cluster": {"name": "sparks", "est_ready_minutes": 13, "load": "gateway"}},
+            "status": "pending", "origin": "allowed", "served": "switching", "digest": "attested by sparks", "bench": bench(true, 90.0, 99.0, true),
+        });
+        let v = card_view("g", &row);
+        assert_eq!((v["origin"].clone(), v["origin_rule"].clone(), v["cluster"].clone(), v["served"].clone()), (origin, json!("allowed"), json!("sparks"), json!("switching")));
+        assert_eq!((v["load_note"].clone(), v["digest_note"].clone(), v["approvable"].clone()), (json!(GATEWAY_LOAD_NOTE), json!("attested by sparks"), json!(true)));
+        let plain = card_view("g", &json!({"card": {"card_id": "claude", "tier": "frontier"}, "status": "needs-origin", "origin": "missing", "bench": bench(true, 90.0, 99.0, true)}));
+        assert_eq!((plain["cluster"].clone(), plain["served"].clone(), plain["load_note"].clone(), plain["digest_note"].clone()), (Value::Null, Value::Null, Value::Null, Value::Null));
+        assert_eq!((plain["origin_rule"].clone(), plain["approvable"].clone()), (json!("missing"), json!(false)));
     }
 
     #[test]

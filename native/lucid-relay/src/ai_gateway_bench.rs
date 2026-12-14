@@ -12,6 +12,11 @@
 // an org card's `limits` become `tested` once its full-context prompt was answered. A digest that does not match
 // quarantines the card; throughput more than 20% below the card's earlier value marks it degraded. Approval stays
 // with the admin (`ai approve`), and only after a passing benchmark.
+//
+// Revision 7 (R7.4): the gateway cannot hash weights on another machine. For a `cluster` card with no `model_path`
+// in its backend config and no `--files`, step 1 records the digest as `attested` by the cluster (not checked).
+// While the gateway config's `attested_digests` is false, such a card cannot be approved, and an approved one becomes
+// quarantined at the next benchmark.
 
 use crate::ai_gateway_admit::estimate_tokens;
 use crate::ai_gateway_ask::{user_prompt, SYSTEM};
@@ -128,8 +133,12 @@ pub async fn quality(b: &Backends, card: &Card, cred: &Credential, items: &[Item
 /// JSON the console and `ai bench` show (no content: only figures).
 pub async fn run(b: &Backends, card: &Card, cred: &Credential, files: &[PathBuf], now: i64) -> Value {
     let mut why: Vec<String> = Vec::new();
-    // 1. digest
-    let digest = if card.org() {
+    // 1. digest; R7.4: a cluster card's weights are on another machine, so without a model folder or files the
+    // digest is the cluster operator's statement (`attested`, not checked)
+    let attester = card.cluster.as_ref().filter(|_| files.is_empty() && cred.model_path.is_empty()).map(|c| c.name.clone());
+    let digest = if let Some(by) = attester {
+        json!({"checked": false, "ok": true, "attested": true, "attested_by": by, "sha256": card.weights_digest})
+    } else if card.org() {
         let list = if files.is_empty() && !cred.model_path.is_empty() { weight_files(Path::new(&cred.model_path)) } else { files.to_vec() };
         let got = tokio::task::spawn_blocking(move || files_digest(&list)).await.unwrap_or_else(|e| Err(e.to_string()));
         match got {
@@ -219,12 +228,15 @@ pub async fn run(b: &Backends, card: &Card, cred: &Credential, files: &[PathBuf]
 }
 
 /// Write a benchmark result into the card and its state (see the module comment). Returns the new state.
-pub fn apply(store: &CardStore, card: &Card, result: &Value, now: i64) -> Result<CardState, String> {
+/// `attested_digests` is the gateway config's (R7.4): while it is false, an approved card whose digest is only
+/// attested becomes quarantined.
+pub fn apply(store: &CardStore, card: &Card, result: &Value, now: i64, attested_digests: bool) -> Result<CardState, String> {
     let mut st = store.state(&card.card_id);
     let mut raw = Value::Object(card.raw.clone());
-    if result["digest"]["checked"] == true && result["digest"]["ok"] == false {
+    let unaccepted = result["digest"]["attested"] == true && !attested_digests;
+    if (result["digest"]["checked"] == true && result["digest"]["ok"] == false) || (unaccepted && card.approval_status == "approved") {
         st.quarantined = true;
-    } else if result["digest"]["ok"] == true && card.org() {
+    } else if result["digest"]["ok"] == true && card.org() && !unaccepted {
         st.quarantined = false;
     }
     if let Some(c1) = result["throughput"]["c1"].as_object() {
@@ -252,6 +264,11 @@ pub fn apply(store: &CardStore, card: &Card, result: &Value, now: i64) -> Result
 /// Whether the last benchmark passed and is newer than the card's approval (an approval needs a pass after it).
 pub fn passed(st: &CardState) -> bool {
     st.bench.as_ref().is_some_and(|b| b["pass"] == true)
+}
+
+/// R7.4: the cluster that attested the last benchmark's digest (None when the digest was hashed or not asked).
+pub fn attested_by(st: &CardState) -> Option<String> {
+    st.bench.as_ref().filter(|b| b["digest"]["attested"] == true).map(|b| b["digest"]["attested_by"].as_str().unwrap_or_default().to_string())
 }
 
 #[cfg(test)]
@@ -283,11 +300,32 @@ mod tests {
         let store = CardStore::new(&dir);
         let card = store.put(&org_card("llama", "https://h:1/v1", &["internal"])).unwrap();
         let result = json!({"digest": {"checked": true, "ok": false}, "throughput": {"c1": {"prefill_tps": 3000, "decode_tps": 40, "samples": 6}, "full_context": true}, "quality": {"n": 200, "answers_pct": 90, "citations_pct": 97}, "pass": false});
-        let st = apply(&store, &card, &result, 1_795_000_000).unwrap();
+        let st = apply(&store, &card, &result, 1_795_000_000, false).unwrap();
         assert!(st.quarantined);
         assert!(st.degraded, "40 t/s decode is more than 20% below 60");
         assert!(!passed(&st));
         let again = store.get("llama").unwrap();
         assert_eq!((again.throughput.int("decode_tps"), again.throughput.sample_size, again.quality.int("answers_pct")), (Some(40), 6, Some(90)));
+    }
+
+    /// R7.4: an attested digest quarantines an approved card at its benchmark while `attested_digests` is false; with
+    /// it true, or for a card not yet approved, it does not.
+    #[test]
+    fn an_attested_digest_quarantines_an_approved_card_unless_accepted() {
+        let dir = crate::meet_tls::testpki::dir("ai-bench-attested");
+        let store = CardStore::new(&dir);
+        let mut v = org_card("sparks-glm", "https://ai.acme.example/api", &["internal"]);
+        v["cluster"] = json!({"name": "sparks", "est_ready_minutes": 13, "load": "gateway"});
+        let result = json!({"digest": {"checked": false, "ok": true, "attested": true, "attested_by": "sparks"}, "throughput": {"c1": {"prefill_tps": 4000, "decode_tps": 60, "samples": 6}, "full_context": true}, "quality": {"n": 200, "answers_pct": 90, "citations_pct": 97}, "pass": true});
+        let approved = store.put(&v).unwrap();
+        let st = apply(&store, &approved, &result, 1_795_000_000, false).unwrap();
+        assert!(st.quarantined && passed(&st));
+        assert_eq!(attested_by(&st).as_deref(), Some("sparks"));
+        store.set_state("sparks-glm", &CardState::default()).unwrap();
+        assert!(!apply(&store, &store.get("sparks-glm").unwrap(), &result, 1_795_000_000, true).unwrap().quarantined);
+        v["approval"] = json!({"status": "pending", "by": "", "at": "", "for_classes": []});
+        let pending = store.put(&v).unwrap();
+        assert!(!apply(&store, &pending, &result, 1_795_000_000, false).unwrap().quarantined);
+        assert_eq!(attested_by(&CardState { bench: Some(json!({"digest": {"checked": true, "ok": true}})), ..CardState::default() }), None);
     }
 }

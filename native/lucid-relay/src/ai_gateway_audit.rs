@@ -2,7 +2,8 @@
 // `archive-audit.jsonl` (each line carries `seq` and `prev`, the SHA-256 hex of the previous line's bytes; lines are
 // canonical JSON). One file per UTC month (`ai-audit-YYYY-MM.jsonl`, the chain runs across files); files older than
 // the retention (400 days by default) are deleted whole. The record type has no field for a question, snippet or
-// answer, so none can be written.
+// answer, so none can be written. Revision 7 (R7.2): a request line keeps the per-card codes of the plan
+// (`alternatives`, card ids and codes only), so a refusal for `origin` shows which cards were refused.
 
 use crate::codec::sha256_hex;
 use parking_lot::Mutex;
@@ -37,6 +38,9 @@ pub struct Record {
     /// API-1 r6 8.8: one `{server, tool, outcome, args_bytes, result_bytes, took_ms}` per MCP tool call of the ask
     /// (no arguments or results); the line has no `mcp` key when the ask made none.
     pub mcp: Vec<Value>,
+    /// AI-1 R7.2: one `{capability_id, why_not}` per card the plan passed over (`origin` among the codes), kept for
+    /// a refusal too; the line has no `alternatives` key when there were none.
+    pub alternatives: Vec<Value>,
 }
 
 struct Tail {
@@ -89,6 +93,9 @@ impl Audit {
         });
         if !r.mcp.is_empty() {
             fields["mcp"] = Value::Array(r.mcp.clone());
+        }
+        if !r.alternatives.is_empty() {
+            fields["alternatives"] = Value::Array(r.alternatives.clone());
         }
         self.write(fields, now_ms)
     }

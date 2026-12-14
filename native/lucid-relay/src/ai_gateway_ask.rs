@@ -5,10 +5,14 @@
 // redaction before any frontier call, the prompt (untrusted text fenced), and the citations kept to the ids sent.
 // Revision 6 (R6.3, R6.4): every body names the kind of device (`device`, tiers checked against that kind's order,
 // which may be empty), and `POST /v1/ai/task` carries meeting work (notes, summary, brief, assist).
+// Revision 7 (R7.2, R7.3): a card the gateway config's `origins` rule denies is out of the feasible set with code
+// `origin` (403 `policy` when that leaves none); a cluster card that is `switching` is unhealthy, and when one is
+// feasible and no tier admits, the refusal is 503 `health` with the time left of its switch; a `load: gateway` card
+// skips `memory` and is refused `deadline` while the gateway has `slots` requests in flight to it.
 // Every function here is pure; the gateway (ai_gateway.rs) feeds it the pinned pairs, the cards and the live load.
 
 use crate::ai_gateway_admit::{self as admit, Fit, Limits};
-use crate::ai_gateway_cards::Card;
+use crate::ai_gateway_cards::{Card, Origins};
 use crate::ai_gateway_policy::{Ai, Pair};
 use serde_json::{json, Value};
 use std::collections::HashSet;
@@ -76,6 +80,10 @@ pub const NOT_COVERED: &str = "this organization's AI is only for its own people
 pub const NO_CLASS: &str = "this content is too sensitive for every model this request may use";
 pub const NO_POLICY_CARD: &str = "no model this request may use is allowed by the organization's AI settings";
 pub const DOWN: &str = "every model this request may use is down; try again soon";
+/// R7.2: every card that passed `class` and `policy` was refused for `origin`.
+pub const NO_ORIGIN: &str = "no allowed model is from an origin your organization permits";
+/// R7.3: no tier admits and a feasible cluster card is switching models (the contract gives no sentence).
+pub const SWITCHING: &str = "the organization's model is being loaded on its serving cluster; try again in a few minutes";
 /// R6.1: an empty order for the asking kind of device (transcription only).
 pub const NO_AI: &str = "the organization runs no AI for this kind of device; transcription still works";
 
@@ -446,11 +454,25 @@ pub fn card_fit(pair: &Pair, card: &Card, rank: usize) -> Result<(), &'static st
 // ── the plan: feasible set, then admission ───────────────────────────────────────────────────────────────────
 
 /// A card's live load.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Load {
     pub healthy: bool,
     pub queue_ms: u64,
     pub free_kv_bytes: Option<u64>,
+    /// R7.3: unhealthy because its cluster does not serve the card's model (`switching`): the time left of the
+    /// switch (`switching_retry_ms`).
+    pub switching_retry_ms: Option<u64>,
+    /// R7.3 `load: gateway`: the gateway already has `slots` requests in flight to the card; it is refused
+    /// `deadline` with this `retry_after_ms`.
+    pub busy_retry_ms: Option<u64>,
+}
+
+/// R7.3: `retry_after_ms` while a cluster card is switching: what is left of `est_ready_minutes` since the card was
+/// first seen not served, at least 60000 and at most `est_ready_minutes` in milliseconds.
+pub fn switching_retry_ms(est_ready_minutes: u64, first_not_served_ms: i64, now_ms: i64) -> u64 {
+    let total = est_ready_minutes.saturating_mul(60_000).max(60_000);
+    let elapsed = now_ms.saturating_sub(first_not_served_ms).max(0) as u64;
+    total.saturating_sub(elapsed).clamp(60_000, total)
 }
 
 /// A usable card (approved or degraded; degraded ranks last).
@@ -468,6 +490,8 @@ pub struct Request<'a> {
     pub ranks: Vec<usize>,
     pub tokens_plain: u64,
     pub tokens_redacted: u64,
+    /// R7.2: the gateway config's origin rule.
+    pub origins: &'a Origins,
 }
 
 #[derive(Clone, Debug)]
@@ -500,10 +524,18 @@ pub fn check_pairs(pairs: &[Pair], principal: &str, tiers: &[String], device: &s
     Ok(())
 }
 
-/// Try the cards in `tiers` order (degraded last); a card must fit under every pair, be healthy, be admitted by
-/// section 4 with the lowest deadline of the pairs and, for a frontier card, get its worst-case reservation against
-/// the lower of the pairs' budgets (`reserve`). The first card that passes is the plan; otherwise the refusal.
+/// Try the cards in `tiers` order (degraded last); a card must fit under every pair, have an origin the rule allows
+/// (R7.2), be healthy, not be at `slots` in flight (R7.3 `load: gateway`), be admitted by section 4 with the lowest
+/// deadline of the pairs and, for a frontier card, get its worst-case reservation against the lower of the pairs'
+/// budgets (`reserve`). The first card that passes is the plan; otherwise the refusal (R7.3: 503 `health` with the
+/// time left of a switch when a feasible cluster card is switching).
 pub fn plan(pairs: &[Pair], req: &Request, cards: &[Usable], load: &dyn Fn(&Card) -> Load, reserve: &mut dyn FnMut(&Card, u64, Limits, u64) -> bool) -> Result<Plan, Refusal> {
+    plan_traced(pairs, req, cards, load, reserve, &mut Vec::new())
+}
+
+/// `plan`, with each passed-over card and its code left in `alternatives` whatever the outcome (R7.2: the audit
+/// line keeps the per-card codes of a refusal too).
+pub fn plan_traced(pairs: &[Pair], req: &Request, cards: &[Usable], load: &dyn Fn(&Card) -> Load, reserve: &mut dyn FnMut(&Card, u64, Limits, u64) -> bool, alternatives: &mut Vec<(String, &'static str)>) -> Result<Plan, Refusal> {
     let act_max = admit::max_output(req.activity).unwrap_or(0);
     let key = admit::deadline_key(req.activity);
     let deadline = pairs.iter().map(|p| p.ai.deadline(key)).min().unwrap_or(0);
@@ -513,18 +545,33 @@ pub fn plan(pairs: &[Pair], req: &Request, cards: &[Usable], load: &dyn Fn(&Card
         these.sort_by(|a, b| (a.degraded, &a.card.card_id).cmp(&(b.degraded, &b.card.card_id)));
         order.extend(these);
     }
-    let (mut feasible, mut alternatives) = (Vec::new(), Vec::new());
+    let mut feasible = Vec::new();
     let mut retry: Option<u64> = None;
+    // R7.3: the soonest end of a feasible cluster card's model switch
+    let mut switching: Option<u64> = None;
     for u in order {
         let card = &u.card;
         if let Some(code) = pairs.iter().zip(&req.ranks).find_map(|(p, r)| card_fit(p, card, *r).err()) {
             alternatives.push((card.card_id.clone(), code));
             continue;
         }
+        // R7.2: a denied origin is out of the feasible set, before any load or admission
+        if req.origins.denies(card) {
+            alternatives.push((card.card_id.clone(), "origin"));
+            continue;
+        }
         feasible.push(card.card_id.clone());
         let l = load(card);
         if !l.healthy {
+            if let Some(ms) = l.switching_retry_ms {
+                switching = Some(switching.map_or(ms, |s| s.min(ms)));
+            }
             alternatives.push((card.card_id.clone(), "health"));
+            continue;
+        }
+        if let Some(ms) = l.busy_retry_ms {
+            retry = retry.or(Some(ms));
+            alternatives.push((card.card_id.clone(), "deadline"));
             continue;
         }
         let frontier = !card.org();
@@ -548,7 +595,7 @@ pub fn plan(pairs: &[Pair], req: &Request, cards: &[Usable], load: &dyn Fn(&Card
             decode_tps: card.throughput.int("decode_tps"),
             queue_ms: l.queue_ms,
             deadline_ms: deadline,
-            frontier,
+            skip_memory: frontier || card.gateway_load(),
         };
         let a = admit::admit(&fit);
         if let Err(why) = a.result {
@@ -577,12 +624,23 @@ pub fn plan(pairs: &[Pair], req: &Request, cards: &[Usable], load: &dyn Fn(&Card
             expected_ms: a.expected_ms,
             deadline_ms: deadline,
             feasible,
-            alternatives,
+            alternatives: alternatives.clone(),
             reserved,
         });
     }
     if feasible.is_empty() {
-        return Err(if alternatives.iter().any(|(_, c)| *c == "class") { Refusal::new(403, "class", NO_CLASS) } else { Refusal::new(403, "policy", NO_POLICY_CARD) });
+        // R7.2: `origin` is checked after `class` and `policy`; with none feasible, every card that passed them was
+        // refused for its origin
+        return Err(if alternatives.iter().any(|(_, c)| *c == "origin") {
+            Refusal::new(403, "policy", NO_ORIGIN)
+        } else if alternatives.iter().any(|(_, c)| *c == "class") {
+            Refusal::new(403, "class", NO_CLASS)
+        } else {
+            Refusal::new(403, "policy", NO_POLICY_CARD)
+        });
+    }
+    if switching.is_some() {
+        return Err(Refusal { retry_after_ms: switching, ..Refusal::new(503, "health", SWITCHING) });
     }
     let codes: Vec<&'static str> = alternatives.iter().filter(|(id, _)| feasible.contains(id)).map(|(_, c)| *c).collect();
     let first = codes.iter().find(|c| **c != "health").copied();
@@ -896,7 +954,12 @@ mod tests {
     }
 
     fn healthy(_: &Card) -> Load {
-        Load { healthy: true, queue_ms: 500, free_kv_bytes: Some(20 << 30) }
+        Load { healthy: true, queue_ms: 500, free_kv_bytes: Some(20 << 30), ..Load::default() }
+    }
+
+    /// A reservation that always fits.
+    fn always(_: &Card, _: u64, _: Limits, _: u64) -> bool {
+        true
     }
 
     fn tiers(t: &[&str]) -> Vec<String> {
@@ -1046,7 +1109,7 @@ mod tests {
         assert_eq!(snippet_class(&p, &no_chat).unwrap(), 1, "the higher of declared and default_class");
         let rank = request_class(&p, &[forged]).unwrap();
         let cards = [usable(frontier_card("claude", "anthropic", "https://api.anthropic.com", &["public", "internal", "confidential"]))];
-        let req = Request { principal: "ann@acme.example", activity: "search", tiers: &tiers(&["frontier"]), ranks: vec![rank], tokens_plain: 100, tokens_redacted: 100 };
+        let req = Request { principal: "ann@acme.example", activity: "search", tiers: &tiers(&["frontier"]), ranks: vec![rank], tokens_plain: 100, tokens_redacted: 100, origins: &Origins::default() };
         let err = plan(std::slice::from_ref(&p), &req, &cards, &healthy, &mut |_, _, _, _| true).unwrap_err();
         assert_eq!((err.status, err.code), (403, "class"));
         // the same snippet in a channel the map does not list is the default class and goes
@@ -1090,7 +1153,7 @@ mod tests {
         let both = [old, new.clone()];
         let ranks: Vec<usize> = both.iter().map(|p| request_class(p, &snippets).unwrap()).collect();
         let t = tiers(&["org"]);
-        let req = Request { principal: "ann@acme.example", activity: "search", tiers: &t, ranks, tokens_plain: 100, tokens_redacted: 100 };
+        let req = Request { principal: "ann@acme.example", activity: "search", tiers: &t, ranks, tokens_plain: 100, tokens_redacted: 100, origins: &Origins::default() };
         assert_eq!(plan(&both, &req, &cards, &healthy, &mut |_, _, _, _| true).unwrap_err().code, "class");
         let only_new = [new];
         let req = Request { ranks: vec![request_class(&only_new[0], &snippets).unwrap()], ..req };
@@ -1102,13 +1165,13 @@ mod tests {
         let p = pair(&"01".repeat(32), policy(1, &["org", "frontier"], "org", &["public", "internal"], &[]), map(1, &[], &[]));
         let org = [usable(org_card("llama", "https://h:1/v1", &["internal"]))];
         let t = tiers(&["org"]);
-        let req = Request { principal: "ann@acme.example", activity: "search", tiers: &t, ranks: vec![1], tokens_plain: 4000, tokens_redacted: 4000 };
-        let slow = |_: &Card| Load { healthy: true, queue_ms: 30000, free_kv_bytes: Some(20 << 30) };
+        let req = Request { principal: "ann@acme.example", activity: "search", tiers: &t, ranks: vec![1], tokens_plain: 4000, tokens_redacted: 4000, origins: &Origins::default() };
+        let slow = |_: &Card| Load { healthy: true, queue_ms: 30000, free_kv_bytes: Some(20 << 30), ..Load::default() };
         let e = plan(std::slice::from_ref(&p), &req, &org, &slow, &mut |_, _, _, _| true).unwrap_err();
         assert_eq!((e.status, e.code, e.retry_after_ms), (429, "deadline", Some(19534)));
-        let down = |_: &Card| Load { healthy: false, queue_ms: 0, free_kv_bytes: None };
+        let down = |_: &Card| Load::default();
         assert_eq!(plan(std::slice::from_ref(&p), &req, &org, &down, &mut |_, _, _, _| true).unwrap_err().status, 503);
-        let no_kv = |_: &Card| Load { healthy: true, queue_ms: 0, free_kv_bytes: None };
+        let no_kv = |_: &Card| Load { healthy: true, ..Load::default() };
         assert_eq!(plan(std::slice::from_ref(&p), &req, &org, &no_kv, &mut |_, _, _, _| true).unwrap_err().code, "unknown");
         let fr = [usable(frontier_card("claude", "anthropic", "https://api.anthropic.com", &["internal"]))];
         let tf = tiers(&["frontier"]);
@@ -1124,6 +1187,67 @@ mod tests {
         assert_eq!(seen, Some((19680, Limits { month_micro: 2_000_000_000, day_micro: 5_000_000 })));
     }
 
+    /// R7.2 and R7.6: the default rule refuses a frontier card from CN and keeps an org card from CN;
+    /// `deny_countries: ["CN"]` refuses both; when every card that passed `class` and `policy` was refused for
+    /// `origin`, the answer is 403 `policy` with the R7.2 sentence; the plan keeps the per-card codes.
+    #[test]
+    fn denied_origins_leave_the_feasible_set() {
+        let p = pair(&"01".repeat(32), policy(1, &["org", "frontier"], "org", &["public", "internal"], &[]), map(1, &[], &[]));
+        let cn = json!({"developer": "Z.ai", "country": "CN", "weights": "open"});
+        let mut o = org_card("glm", "https://h:1/v1", &["internal"]);
+        o["origin"] = cn.clone();
+        let mut f = frontier_card("glm-api", "openai", "https://api.z.example/v1", &["internal"]);
+        f["origin"] = cn;
+        // within a tier cards are tried by id, so the allowed card sorts after the CN one and the plan sees both
+        let cards = [usable(o), usable(f), usable(frontier_card("sonnet", "anthropic", "https://api.anthropic.com", &["internal"]))];
+        let (both, fr) = (tiers(&["org", "frontier"]), tiers(&["frontier"]));
+        let standard = Origins::default();
+        let high = Origins { deny_countries: vec!["CN".into()], ..Origins::default() };
+        let req = |t: &'static str, origins| Request { principal: "ann@acme.example", activity: "search", tiers: if t == "both" { &both } else { &fr }, ranks: vec![1], tokens_plain: 100, tokens_redacted: 100, origins };
+        assert_eq!(plan(std::slice::from_ref(&p), &req("both", &standard), &cards, &healthy, &mut always).unwrap().card.card_id, "glm", "an org card from CN runs by default");
+        let planned = plan(std::slice::from_ref(&p), &req("frontier", &standard), &cards, &healthy, &mut always).unwrap();
+        assert_eq!((planned.card.card_id.as_str(), planned.alternatives.clone()), ("sonnet", vec![("glm-api".to_string(), "origin")]));
+        let planned = plan(std::slice::from_ref(&p), &req("both", &high), &cards, &healthy, &mut always).unwrap();
+        assert_eq!((planned.card.card_id.as_str(), planned.feasible.clone()), ("sonnet", vec!["sonnet".to_string()]));
+        assert_eq!(planned.alternatives, vec![("glm".to_string(), "origin"), ("glm-api".to_string(), "origin")]);
+        // only CN cards left: every card that passed class and policy was refused for origin
+        let cn_only = &cards[..2];
+        assert_eq!(plan(std::slice::from_ref(&p), &req("both", &high), cn_only, &healthy, &mut always).unwrap_err(), Refusal::new(403, "policy", NO_ORIGIN));
+        assert_eq!(plan(std::slice::from_ref(&p), &req("frontier", &standard), cn_only, &healthy, &mut always).unwrap_err(), Refusal::new(403, "policy", NO_ORIGIN));
+    }
+
+    /// R7.3: the switching refusal's `retry_after_ms` is what is left of `est_ready_minutes`, at least a minute; a
+    /// switching cluster card gives 503 `health` with it; a `load: gateway` card is admitted with no free KV figure
+    /// and refused `deadline` while it is at `slots` in flight.
+    #[test]
+    fn switching_and_busy_cluster_cards_are_refused_with_a_retry() {
+        assert_eq!(switching_retry_ms(13, 0, 60_000), 12 * 60_000);
+        assert_eq!(switching_retry_ms(13, 0, 13 * 60_000 - 1000), 60_000, "at least a minute");
+        assert_eq!(switching_retry_ms(13, 0, 3_600_000), 60_000, "a switch running late still says a minute");
+        assert_eq!(switching_retry_ms(13, 1000, 0), 13 * 60_000, "at most est_ready_minutes");
+        assert_eq!(switching_retry_ms(1, 0, 0), 60_000);
+        let p = pair(&"01".repeat(32), policy(1, &["org", "frontier"], "org", &["public", "internal"], &[]), map(1, &[], &[]));
+        let mut v = org_card("sparks-glm", "https://ai.acme.example/api", &["internal"]);
+        v["cluster"] = json!({"name": "sparks", "est_ready_minutes": 13, "load": "gateway"});
+        let cards = [usable(v.clone())];
+        let t = tiers(&["org"]);
+        let rule = Origins::default();
+        let req = Request { principal: "ann@acme.example", activity: "search", tiers: &t, ranks: vec![1], tokens_plain: 100, tokens_redacted: 100, origins: &rule };
+        let switching = |_: &Card| Load { switching_retry_ms: Some(700_000), ..Load::default() };
+        let e = plan(std::slice::from_ref(&p), &req, &cards, &switching, &mut always).unwrap_err();
+        assert_eq!((e.status, e.code, e.retry_after_ms), (503, "health", Some(700_000)));
+        assert_eq!(e.body()["retry_after_ms"], json!(700_000));
+        let measured = |_: &Card| Load { healthy: true, ..Load::default() };
+        assert!(plan(std::slice::from_ref(&p), &req, &cards, &measured, &mut always).is_ok(), "memory is skipped for load: gateway");
+        let busy = |_: &Card| Load { healthy: true, busy_retry_ms: Some(4000), ..Load::default() };
+        let e = plan(std::slice::from_ref(&p), &req, &cards, &busy, &mut always).unwrap_err();
+        assert_eq!((e.status, e.code, e.retry_after_ms), (429, "deadline", Some(4000)));
+        // the same card with `load: metrics` still needs its free KV figure
+        v["cluster"]["load"] = json!("metrics");
+        let metrics = [usable(v)];
+        assert_eq!(plan(std::slice::from_ref(&p), &req, &metrics, &measured, &mut always).unwrap_err().code, "unknown");
+    }
+
     /// 5.4: frontier calls carry placeholders for `redact_for_frontier` classes; the answer gets the originals.
     #[test]
     fn redaction_replaces_names_emails_and_phones_and_restores_them() {
@@ -1137,7 +1261,7 @@ mod tests {
         let p = pair(&"01".repeat(32), policy(1, &["frontier"], "org", &["public", "internal"], &["internal"]), map(1, &[], &[]));
         let fr = [usable(frontier_card("claude", "anthropic", "https://api.anthropic.com", &["public", "internal"]))];
         let t = tiers(&["frontier"]);
-        let req = Request { principal: "ann@acme.example", activity: "search", tiers: &t, ranks: vec![1], tokens_plain: 100, tokens_redacted: 120 };
+        let req = Request { principal: "ann@acme.example", activity: "search", tiers: &t, ranks: vec![1], tokens_plain: 100, tokens_redacted: 120, origins: &Origins::default() };
         let planned = plan(std::slice::from_ref(&p), &req, &fr, &healthy, &mut |_, _, _, _| true).unwrap();
         assert!(planned.redact);
         assert_eq!(planned.tokens_in, 120);

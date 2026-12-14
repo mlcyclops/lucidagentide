@@ -17,7 +17,8 @@
 //    the Admin Console client certificate's SubjectPublicKeyInfo), "backend_ca" (extra CA for internal backends),
 //    "backends" ({card_id: {"api_key_env", "azure_api_version", "azure_deployment", "aws_region",
 //    "aws_access_key_id_env", "aws_secret_access_key_env", "aws_session_token_env", "model_path"}}),
-//    "audit_days" (400), "bench_on_start" (true)}
+//    "audit_days" (400), "bench_on_start" (true), "origins" (R7.2, default {"deny_countries": [],
+//    "deny_frontier_countries": ["CN"], "deny_developers": []}), "attested_digests" (R7.4, false)}
 //
 // Mutual TLS (6.1): a person's device certificate chaining to the org CA, with a current CRL from every issuer of
 // its chain (refreshed from the relay's `GET /v1/crl` every hour), kind person, and the principal's domain in the
@@ -37,6 +38,13 @@
 // gateway's app identity, opens each sealed request, checks the device certificate exactly as mutual TLS does, and
 // answers it through the same handler as the direct route (`Gateway::handle_as`). At start and on every new pin it
 // warns once when the pinned map's `seal` for this gateway is missing or is not seal.key's (`Gateway::check_seal`).
+//
+// AI-1 revision 7, part R7a (gateway only): every card carries `origin` and the config's `origins` rule keeps denied
+// origins out of the plan (R7.2; `ai cards` shows `origin: denied`). An org card served by a shared `cluster` (R7.3)
+// has its model list read every 30 seconds and before a request when the last read is older (`check_served`); a card
+// whose model is not served is unhealthy with the reason `switching`. With `load: gateway` its load is what the
+// gateway measures (requests in flight through an `InFlight` guard, the mean of its last 20 service times), with no
+// `/metrics` call. A cluster card's digest may only be attested (R7.4, `attested_digests`).
 
 use crate::ai_gateway_admit::{self as admit, Budgets, Limits};
 use crate::ai_gateway_ask::{self as ask, Load, Redactor, Refusal, Request, Usable};
@@ -73,9 +81,13 @@ use std::time::{Duration, Instant};
 use tokio::net::TcpListener;
 use tokio_rustls::TlsAcceptor;
 
-const CONFIG_KEYS: [&str; 18] = [
-    "state_dir", "host", "port", "cert", "key", "relay_cert", "relay_key", "client_ca", "crl", "relay", "relay_ca", "org", "previous_signer_serial", "admin_spki", "backend_ca", "backends", "audit_days", "bench_on_start",
+const CONFIG_KEYS: [&str; 20] = [
+    "state_dir", "host", "port", "cert", "key", "relay_cert", "relay_key", "client_ca", "crl", "relay", "relay_ca", "org", "previous_signer_serial", "admin_spki", "backend_ca", "backends", "audit_days", "bench_on_start", "origins", "attested_digests",
 ];
+/// R7.3: how often a cluster card's model list is read.
+const SERVED_EVERY_MS: i64 = 30_000;
+/// R7.3: a `load: gateway` card's queue is the mean of its last this many service times.
+const SERVICE_SAMPLES: usize = 20;
 const REPLAY_MS: i64 = 10 * 60 * 1000;
 const POLICY_EVERY_MS: i64 = 5 * 60 * 1000;
 const CRL_EVERY_MS: i64 = 60 * 60 * 1000;
@@ -83,7 +95,7 @@ const BENCH_EVERY_S: i64 = 7 * 86_400;
 const METRICS_FRESH_MS: i64 = 2000;
 const DOWN_AFTER_FAILS: u32 = 3;
 const DOWN_FOR_MS: i64 = 30_000;
-const DOWN: Load = Load { healthy: false, queue_ms: 0, free_kv_bytes: None };
+const DOWN: Load = Load { healthy: false, queue_ms: 0, free_kv_bytes: None, switching_retry_ms: None, busy_retry_ms: None };
 /// The most the gateway reads of one relay answer (larger: "reply too large"). Its largest are the signed org policy
 /// (64 KiB), the AI map (256 KiB), the relay's CRLs, and the app session's events (`org_policy` and `org_ai` notices).
 const RELAY_ANSWER_MAX: usize = 8 << 20;
@@ -98,6 +110,9 @@ pub const REPLAYED: &str = "that request id was already used";
 pub const NO_ANSWER: &str = "the model did not answer; try again soon";
 /// The 429 `budget` words of ai_gateway_ask.rs, for a tool round the budget cannot cover.
 pub const BUDGET_USED: &str = "the organization's AI budget for this period is used up";
+/// R7.4: approval of a card whose last benchmark only has the cluster operator's digest, while `attested_digests` is
+/// false.
+pub const ATTESTED_ONLY: &str = "the weights digest of this card is only attested by the cluster operator; set attested_digests to accept that";
 
 /// Whose budget the extra tool rounds of an ask are reserved against (AI-1 4.4).
 struct Spend<'a> {
@@ -152,6 +167,10 @@ pub struct Config {
     pub backends: Map<String, Value>,
     pub audit_days: i64,
     pub bench_on_start: bool,
+    /// R7.2: the origin rule (absent: the default, CN refused for frontier cards).
+    pub origins: cards::Origins,
+    /// R7.4: whether a cluster operator's attested digest is accepted for approval (default false).
+    pub attested_digests: bool,
 }
 
 impl Config {
@@ -191,6 +210,11 @@ impl Config {
             backends: o.get("backends").and_then(Value::as_object).cloned().unwrap_or_default(),
             audit_days: o.get("audit_days").and_then(Value::as_i64).unwrap_or(KEEP_DAYS),
             bench_on_start: o.get("bench_on_start").and_then(Value::as_bool).unwrap_or(true),
+            origins: cards::Origins::from_config(o.get("origins"))?,
+            attested_digests: match o.get("attested_digests") {
+                None => false,
+                Some(b) => b.as_bool().ok_or("the gateway config's attested_digests must be true or false")?,
+            },
         };
         for (k, v) in [("state_dir", c.state_dir.as_os_str().is_empty()), ("cert", c.cert.is_empty()), ("key", c.key.is_empty()), ("client_ca", c.client_ca.is_empty()), ("org", c.org.is_empty())] {
             if v {
@@ -506,6 +530,49 @@ struct Live {
     metrics: Option<(Metrics, i64)>,
     /// Frontier: decode rates of real answers (tokens per second), for the weekly rolling median (3.2).
     decode_samples: Vec<u64>,
+    /// R7.3 cluster cards: the last served check and when it ran (ms).
+    served: Option<(Served, i64)>,
+    /// R7.3: when the card was first seen not served (cleared when it is served again).
+    not_served_since: Option<i64>,
+    /// R7.3 `load: gateway`: this gateway's requests in flight to the card (`InFlight`).
+    in_flight: u64,
+    /// R7.3 `load: gateway`: the service times of the card's last `SERVICE_SAMPLES` answers (ms).
+    service_ms: std::collections::VecDeque<u64>,
+}
+
+/// R7.3: what a cluster card's model list said at its last read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Served {
+    /// `data[].id` names the card's model.
+    Yes,
+    /// The cluster serves other models: the card is `switching`.
+    Switching,
+    /// The list could not be read: the card is down.
+    Unreadable,
+}
+
+impl Served {
+    fn as_str(self) -> &'static str {
+        match self {
+            Served::Yes => "served",
+            Served::Switching => "switching",
+            Served::Unreadable => "unreadable",
+        }
+    }
+}
+
+/// R7.3: one request in flight to a card, counted while it lives; dropped on every exit path of the request.
+struct InFlight<'a> {
+    live: &'a Mutex<HashMap<String, Live>>,
+    card_id: String,
+}
+
+impl Drop for InFlight<'_> {
+    fn drop(&mut self) {
+        if let Some(e) = self.live.lock().get_mut(&self.card_id) {
+            e.in_flight = e.in_flight.saturating_sub(1);
+        }
+    }
 }
 
 pub struct Gateway {
@@ -535,6 +602,20 @@ pub struct Gateway {
 
 fn s_now() -> i64 {
     now_ms().div_euclid(1000)
+}
+
+/// The plan's passed-over cards as the answer's `route.alternatives` and the audit line's (R7.2) show them.
+fn alternatives_json(why_not: &[(String, &'static str)]) -> Vec<Value> {
+    why_not.iter().map(|(id, why)| json!({"capability_id": id, "why_not": why})).collect()
+}
+
+/// R7.3: the mean of a card's last service times, 0 before its first answer.
+fn mean_of(samples: &std::collections::VecDeque<u64>) -> u64 {
+    if samples.is_empty() {
+        0
+    } else {
+        samples.iter().sum::<u64>() / samples.len() as u64
+    }
 }
 
 impl Gateway {
@@ -680,7 +761,8 @@ impl Gateway {
     }
 
     /// Live load of the cards in `tiers`: org cards from their runtime's metrics (fresh for 2 s), frontier cards
-    /// healthy unless they failed 3 times in a row in the last 30 s.
+    /// healthy unless they failed 3 times in a row in the last 30 s. R7.3: a cluster card is healthy only while its
+    /// model is served (`check_served`); a `load: gateway` card's load is what this gateway measures.
     async fn loads(&self, usable: &[Usable], tiers: &[String], now: i64) -> HashMap<String, Load> {
         let mut out = HashMap::new();
         for u in usable.iter().filter(|u| tiers.contains(&u.card.tier)) {
@@ -691,8 +773,32 @@ impl Gateway {
                 continue;
             }
             if !u.card.org() {
-                out.insert(id, Load { healthy: true, queue_ms: 0, free_kv_bytes: None });
+                out.insert(id, Load { healthy: true, ..DOWN });
                 continue;
+            }
+            if let Some(cluster) = &u.card.cluster {
+                match self.check_served(&u.card, now).await {
+                    Served::Yes => {}
+                    Served::Switching => {
+                        let since = self.live.lock().get(&id).and_then(|l| l.not_served_since).unwrap_or(now);
+                        out.insert(id, Load { switching_retry_ms: Some(ask::switching_retry_ms(cluster.est_ready_minutes, since, now)), ..DOWN });
+                        continue;
+                    }
+                    Served::Unreadable => {
+                        out.insert(id, DOWN);
+                        continue;
+                    }
+                }
+                if cluster.gateway_load {
+                    let (in_flight, mean) = {
+                        let l = self.live.lock();
+                        let e = l.get(&id);
+                        (e.map_or(0, |e| e.in_flight), e.map_or(0, |e| mean_of(&e.service_ms)))
+                    };
+                    let busy = (in_flight >= u.card.slots).then(|| mean.max(1000));
+                    out.insert(id, Load { healthy: true, queue_ms: in_flight * mean, busy_retry_ms: busy, ..DOWN });
+                    continue;
+                }
             }
             let metrics = match live.metrics {
                 Some((m, at)) if now - at < METRICS_FRESH_MS => Ok(m),
@@ -707,7 +813,7 @@ impl Gateway {
                         _ => None,
                     };
                     let free = m.waiting.and(m.free_kv_bytes(per_tok));
-                    out.insert(id, Load { healthy: true, queue_ms: m.waiting.unwrap_or(0) * mean, free_kv_bytes: free });
+                    out.insert(id, Load { healthy: true, queue_ms: m.waiting.unwrap_or(0) * mean, free_kv_bytes: free, ..DOWN });
                 }
                 Err(e) => {
                     log_warn(&format!("ai_card_metrics card={id} error={e}"));
@@ -718,6 +824,52 @@ impl Gateway {
         out
     }
 
+    /// R7.3: whether a cluster card's model is served, from the last read of its model list when that is younger
+    /// than 30 seconds, else read now. A card not served keeps the time it was first seen so (`switching`).
+    async fn check_served(&self, card: &Card, now: i64) -> Served {
+        let last = self.live.lock().get(&card.card_id).and_then(|l| l.served);
+        if let Some((s, _)) = last.filter(|(_, at)| now - at < SERVED_EVERY_MS) {
+            return s;
+        }
+        let served = match self.backends.served(card, &self.cred(&card.card_id)).await {
+            Ok(true) => Served::Yes,
+            Ok(false) => Served::Switching,
+            Err(e) => {
+                log_warn(&format!("ai_card_models card={} error={e}", card.card_id));
+                Served::Unreadable
+            }
+        };
+        let mut l = self.live.lock();
+        let e = l.entry(card.card_id.clone()).or_default();
+        let before = e.served.map(|(s, _)| s);
+        e.served = Some((served, now));
+        match served {
+            Served::Yes => e.not_served_since = None,
+            Served::Switching => e.not_served_since = e.not_served_since.or(Some(now)),
+            Served::Unreadable => {}
+        }
+        if before != Some(served) {
+            log_info(&format!("ai_card_served card={} state={}", card.card_id, served.as_str()));
+        }
+        served
+    }
+
+    /// R7.3, every 30 seconds: the served check of every approved or degraded cluster card whose last read is older.
+    pub async fn check_clusters(&self, now: i64) {
+        let (all, _) = self.cards.all();
+        for card in all.iter().filter(|c| c.cluster.is_some()) {
+            if matches!(cards::status(card, &self.cards.state(&card.card_id), now.div_euclid(1000)), "approved" | "degraded") {
+                self.check_served(card, now).await;
+            }
+        }
+    }
+
+    /// R7.3: count one request in flight to `card` until the guard is dropped.
+    fn in_flight(&self, card: &Card) -> InFlight<'_> {
+        self.live.lock().entry(card.card_id.clone()).or_default().in_flight += 1;
+        InFlight { live: &self.live, card_id: card.card_id.clone() }
+    }
+
     fn note_ok(&self, card: &Card, took_ms: u64, tokens_out: u64) {
         let mut l = self.live.lock();
         let e = l.entry(card.card_id.clone()).or_default();
@@ -726,6 +878,10 @@ impl Gateway {
             Some(m) => (m * 7 + took_ms) / 8,
             None => took_ms,
         });
+        e.service_ms.push_back(took_ms);
+        if e.service_ms.len() > SERVICE_SAMPLES {
+            e.service_ms.pop_front();
+        }
         if !card.org() && took_ms > 0 {
             e.decode_samples.push(tokens_out * 1000 / took_ms);
             let n = e.decode_samples.len();
@@ -858,10 +1014,16 @@ impl Gateway {
             ranks,
             tokens_plain: sys + admit::estimate_tokens(&user_plain),
             tokens_redacted: sys + admit::estimate_tokens(&user_red),
+            origins: &self.cfg.origins,
         };
         let budgets = &self.budgets;
         let mut reserve = |_: &Card, amount: u64, limits: Limits, deadline: u64| budgets.reserve(&a.rid, &who.principal, amount, limits, now, 2 * deadline as i64).is_ok();
-        let plan = ask::plan(&pairs, &req, &usable, &|c: &Card| loads.get(&c.card_id).copied().unwrap_or(DOWN), &mut reserve)?;
+        let mut why_not = Vec::new();
+        let planned = ask::plan_traced(&pairs, &req, &usable, &|c: &Card| loads.get(&c.card_id).copied().unwrap_or(DOWN), &mut reserve, &mut why_not);
+        rec.alternatives = alternatives_json(&why_not);
+        let plan = planned?;
+        // R7.3: counted in flight to the card until this ask returns, whichever way
+        let _in_flight = self.in_flight(&plan.card);
         rec.tier = plan.card.tier.clone();
         rec.card_id = plan.card.card_id.clone();
         rec.class = plan.class.clone();
@@ -930,7 +1092,7 @@ impl Gateway {
             log_warn(&format!("ai_budget_unsaved rid={} error={e}", a.rid));
             return Err(Refusal::failed());
         }
-        let alternatives: Vec<Value> = plan.alternatives.iter().map(|(id, why)| json!({"capability_id": id, "why_not": why})).collect();
+        let alternatives = alternatives_json(&plan.alternatives);
         let mut answer = json!({
             "v": 1, "rid": a.rid, "policy": a.policy, "answer": answer, "cites": cites, "tier": plan.card.tier,
             "card_id": plan.card.card_id, "model": plan.card.model,
@@ -1081,10 +1243,16 @@ impl Gateway {
             ranks,
             tokens_plain: sys + admit::estimate_tokens(&user_plain),
             tokens_redacted: sys + admit::estimate_tokens(&user_red),
+            origins: &self.cfg.origins,
         };
         let budgets = &self.budgets;
         let mut reserve = |_: &Card, amount: u64, limits: Limits, deadline: u64| budgets.reserve(&t.rid, &who.principal, amount, limits, now, 2 * deadline as i64).is_ok();
-        let plan = ask::plan(&pairs, &req, &usable, &|c: &Card| loads.get(&c.card_id).copied().unwrap_or(DOWN), &mut reserve)?;
+        let mut why_not = Vec::new();
+        let planned = ask::plan_traced(&pairs, &req, &usable, &|c: &Card| loads.get(&c.card_id).copied().unwrap_or(DOWN), &mut reserve, &mut why_not);
+        rec.alternatives = alternatives_json(&why_not);
+        let plan = planned?;
+        // R7.3: counted in flight to the card until this task returns, whichever way
+        let _in_flight = self.in_flight(&plan.card);
         rec.tier = plan.card.tier.clone();
         rec.card_id = plan.card.card_id.clone();
         rec.class = plan.class.clone();
@@ -1114,7 +1282,7 @@ impl Gateway {
             log_warn(&format!("ai_budget_unsaved rid={} error={e}", t.rid));
             return Err(Refusal::failed());
         }
-        let alternatives: Vec<Value> = plan.alternatives.iter().map(|(id, why)| json!({"capability_id": id, "why_not": why})).collect();
+        let alternatives = alternatives_json(&plan.alternatives);
         Ok(json!({
             "v": 1, "rid": t.rid, "policy": t.policy, "text": text, "tier": plan.card.tier,
             "card_id": plan.card.card_id, "model": plan.card.model,
@@ -1158,7 +1326,7 @@ impl Gateway {
         let tokens = e.tokens_in + admit::estimate_tokens(system) + 64;
         let usable = self.usable(now.div_euclid(1000));
         let loads = self.loads(&usable, &e.tiers, now).await;
-        let req = Request { principal: &who.principal, activity: &e.activity, tiers: &e.tiers, ranks, tokens_plain: tokens, tokens_redacted: tokens };
+        let req = Request { principal: &who.principal, activity: &e.activity, tiers: &e.tiers, ranks, tokens_plain: tokens, tokens_redacted: tokens, origins: &self.cfg.origins };
         let mut fits = |_: &Card, amount: u64, l: Limits, _: u64| l.month_micro > 0 && l.day_micro > 0 && amount <= l.month_micro && amount <= l.day_micro;
         let plan = ask::plan(&pairs, &req, &usable, &|c: &Card| loads.get(&c.card_id).copied().unwrap_or(DOWN), &mut fits)?;
         Ok(json!({
@@ -1169,14 +1337,33 @@ impl Gateway {
 
     // ── admin ──
 
+    /// `ai cards` and the console's card list: each card with its status and last benchmark; R7: `origin` is
+    /// `allowed`, `denied` (by the config's rule) or `missing` (`needs-origin`); a cluster card adds `served`
+    /// (`served`, `switching`, `unreadable` or `unchecked`); an attested digest adds `digest: attested by <cluster>`.
     pub fn cards_json(&self) -> Value {
         let now = s_now();
         let (all, refused) = self.cards.all();
+        let live = self.live.lock().clone();
         let mut list: Vec<Value> = all
             .iter()
             .map(|c| {
                 let st = self.cards.state(&c.card_id);
-                json!({"card": Value::Object(c.raw.clone()), "status": cards::status(c, &st, now), "bench": st.bench.unwrap_or(Value::Null)})
+                let origin = if c.origin.is_none() {
+                    "missing"
+                } else if self.cfg.origins.denies(c) {
+                    "denied"
+                } else {
+                    "allowed"
+                };
+                let mut row = json!({"card": Value::Object(c.raw.clone()), "status": cards::status(c, &st, now), "origin": origin});
+                if c.cluster.is_some() {
+                    row["served"] = json!(live.get(&c.card_id).and_then(|l| l.served).map_or("unchecked", |(s, _)| s.as_str()));
+                }
+                if let Some(by) = bench::attested_by(&st) {
+                    row["digest"] = json!(format!("attested by {by}"));
+                }
+                row["bench"] = st.bench.unwrap_or(Value::Null);
+                row
             })
             .collect();
         list.extend(refused.into_iter().map(|(id, why)| json!({"card_id": id, "status": "refused", "error": why})));
@@ -1203,7 +1390,19 @@ impl Gateway {
         let limits = pair.as_ref().map(|p| Limits::of(p.ai.usd_month, p.ai.usd_user_day, p.map.gateways.len())).unwrap_or(Limits { month_micro: 0, day_micro: 0 });
         let live = self.live.lock().clone();
         let (all, _) = self.cards.all();
-        let card_list: Vec<Value> = all.iter().map(|c| json!({"card_id": c.card_id, "status": cards::status(c, &self.cards.state(&c.card_id), now / 1000), "healthy": live.get(&c.card_id).map_or(true, |l| l.down_until_ms <= now)})).collect();
+        // R7.3: a cluster card whose model is not served is unhealthy (`switching`)
+        let card_list: Vec<Value> = all
+            .iter()
+            .map(|c| {
+                let l = live.get(&c.card_id);
+                let served = l.and_then(|l| l.served).map(|(s, _)| s);
+                let mut row = json!({"card_id": c.card_id, "status": cards::status(c, &self.cards.state(&c.card_id), now / 1000), "healthy": l.map_or(true, |l| l.down_until_ms <= now) && served.map_or(true, |s| s == Served::Yes)});
+                if served == Some(Served::Switching) {
+                    row["switching"] = json!(true);
+                }
+                row
+            })
+            .collect();
         json!({
             "since": since, "requests": lines.len(), "refusals": refusals,
             "spend": {"month_usd_micro": spent, "held_usd_micro": held, "month_limit_usd_micro": limits.month_micro, "day_limit_usd_micro": limits.day_micro, "gateways": pair.map(|p| p.map.gateways.len()).unwrap_or(0)},
@@ -1219,21 +1418,30 @@ impl Gateway {
 /// Run a card's benchmark and write its result (the console's bench and the weekly re-measure).
 pub async fn run_bench(gw: Arc<Gateway>, id: String, files: Vec<PathBuf>) -> Result<Value, String> {
     let card = gw.cards.get(&id)?;
+    if card.origin.is_none() {
+        // R7.1: the result could not be written into a card without its origin
+        return Err(format!("the card {id} needs its origin; add it with card-add first"));
+    }
     let now = s_now();
     let result = bench::run(&gw.backends, &card, &gw.cred(&id), &files, now).await;
-    bench::apply(&gw.cards, &card, &result, now)?;
+    bench::apply(&gw.cards, &card, &result, now, gw.cfg.attested_digests)?;
     log_info(&format!("ai_bench card={id} pass={}", result["pass"]));
     Ok(result)
 }
 
 /// The admin's approval (3.2): only after a passing benchmark with every required figure tested. `retire_after` is
-/// kept when it is at most 12 months away, else set to 365 days from now.
-pub fn approve(store: &CardStore, id: &str, by: &str, for_classes: &[String], retention_override: &str, now: i64) -> Result<Card, Refusal> {
+/// kept when it is at most 12 months away, else set to 365 days from now. R7.4: a card whose last benchmark only has
+/// the cluster operator's digest is approved only when `attested_digests` (the gateway config's) is true. R7.2: the
+/// origin rule does not block approval (it can change without re-approving).
+pub fn approve(store: &CardStore, id: &str, by: &str, for_classes: &[String], retention_override: &str, attested_digests: bool, now: i64) -> Result<Card, Refusal> {
     let conflict = |m: &str| Refusal::new(409, "conflict", m);
     let card = store.get(id).map_err(|e| Refusal::new(404, "bad_request", &e))?;
     let mut st = store.state(id);
     if !bench::passed(&st) {
         return Err(conflict("a card is approved only after its benchmark passes"));
+    }
+    if !attested_digests && bench::attested_by(&st).is_some() {
+        return Err(conflict(ATTESTED_ONLY));
     }
     let gap = card.approval_gap();
     if !gap.is_empty() {
@@ -1323,7 +1531,7 @@ async fn admin(gw: &Arc<Gateway>, method: &str, path: &str, query: &str, body: &
         }
         ("POST", "/v1/ai/admin/approve") => {
             let classes: Vec<String> = input["for_classes"].as_array().map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default();
-            match approve(&gw.cards, input["card_id"].as_str().unwrap_or_default(), input["by"].as_str().unwrap_or_default(), &classes, input["retention_override"].as_str().unwrap_or_default(), s_now()) {
+            match approve(&gw.cards, input["card_id"].as_str().unwrap_or_default(), input["by"].as_str().unwrap_or_default(), &classes, input["retention_override"].as_str().unwrap_or_default(), gw.cfg.attested_digests, s_now()) {
                 Ok(c) => (200, json!({"card": Value::Object(c.raw)})),
                 Err(e) => (e.status, e.body()),
             }
@@ -1473,7 +1681,8 @@ async fn maintenance(gw: Arc<Gateway>) {
         let now = s_now();
         gw.audit.prune(now_ms());
         let (all, _) = gw.cards.all();
-        for card in all.iter().filter(|c| c.approval_status == "approved") {
+        // R7.1: a `needs-origin` card waits for its origin (a card without one cannot be written back)
+        for card in all.iter().filter(|c| c.approval_status == "approved" && c.origin.is_some()) {
             let st = gw.cards.state(&card.card_id);
             if card.org() {
                 let last = st.bench.as_ref().and_then(|b| b["at"].as_i64()).unwrap_or(0);
@@ -1503,6 +1712,14 @@ async fn maintenance(gw: Arc<Gateway>) {
             }
         }
         tokio::time::sleep(Duration::from_secs(3600)).await;
+    }
+}
+
+/// R7.3: every 30 seconds, the served check of the cluster cards (a request also checks one whose read is older).
+async fn cluster_loop(gw: Arc<Gateway>) {
+    loop {
+        gw.check_clusters(now_ms()).await;
+        tokio::time::sleep(Duration::from_millis(SERVED_EVERY_MS as u64)).await;
     }
 }
 
@@ -1571,7 +1788,11 @@ pub fn main(args: &[String]) -> ! {
             rt.block_on(async {
                 let gw = Arc::new(Gateway::new(cfg, Arc::new(Offline)).unwrap_or_else(|e| die(&e)));
                 match cmd {
-                    "cards" => print(&gw.cards_json()),
+                    "cards" => {
+                        // R7.3: a cluster card's served state, read now
+                        gw.check_clusters(now_ms()).await;
+                        print(&gw.cards_json());
+                    }
                     "usage" => print(&gw.usage(flags.get("since").and_then(|s| s.parse().ok()).unwrap_or(0))),
                     "audit-verify" => {
                         let problems = gw.audit.verify();
@@ -1594,7 +1815,7 @@ pub fn main(args: &[String]) -> ! {
                         let classes: Vec<String> = flags.get("for-classes").map(|c| c.split(',').filter(|x| !x.is_empty()).map(str::to_string).collect()).unwrap_or_default();
                         let by = flags.get("by").cloned().unwrap_or_default();
                         let override_reason = flags.get("retention-override").cloned().unwrap_or_default();
-                        match approve(&gw.cards, &id, &by, &classes, &override_reason, s_now()) {
+                        match approve(&gw.cards, &id, &by, &classes, &override_reason, gw.cfg.attested_digests, s_now()) {
                             Ok(c) => println!("card {} approved for {}", c.card_id, c.for_classes.join(", ")),
                             Err(e) => die(&e.error),
                         }
@@ -1636,6 +1857,7 @@ fn serve_cli(cfg: Config) -> ! {
         let g = gw.clone();
         std::thread::spawn(move || relay_loop(g));
         tokio::spawn(maintenance(gw.clone()));
+        tokio::spawn(cluster_loop(gw.clone()));
         // R6.5: the sealed relay path, only with a seal key (`lucid-relay ai seal-key`)
         match gw.seal_key.clone() {
             Some(key) => {
@@ -1684,6 +1906,9 @@ mod tests {
     #[derive(Default)]
     struct Stub {
         seen: Mutex<Vec<(String, String)>>,
+        /// R7.3: the ids the OpenAI-compatible model list (`/v1/models`) names, as a LiteLLM gateway lists what is
+        /// served.
+        models: Mutex<Vec<String>>,
     }
 
     async fn stub_answer(stub: Arc<Stub>, req: hyper::Request<Incoming>) -> Response<Full<Bytes>> {
@@ -1691,6 +1916,7 @@ mod tests {
         let body = req.into_body().collect().await.map(|b| b.to_bytes()).unwrap_or_default();
         stub.seen.lock().push((path.clone(), String::from_utf8_lossy(&body).into_owned()));
         let text = match path.as_str() {
+            "/v1/models" => json!({"object": "list", "data": stub.models.lock().iter().map(|m| json!({"id": m, "object": "model"})).collect::<Vec<_>>()}).to_string(),
             "/metrics" => "vllm:num_requests_waiting{model_name=\"m\"} 0.0\nvllm:gpu_cache_usage_perc{model_name=\"m\"} 0.1\nvllm:cache_config_info{block_size=\"16\",num_gpu_blocks=\"100000\"} 1.0\n".to_string(),
             "/v1/chat/completions" => json!({"choices": [{"message": {"content": "The north lot [s1][s7]."}}], "usage": {"prompt_tokens": 120, "completion_tokens": 6}}).to_string(),
             "/v1/messages" => json!({"content": [{"type": "text", "text": "[P1] picked the north lot [s1]."}], "usage": {"input_tokens": 130, "output_tokens": 9}}).to_string(),
@@ -2199,12 +2425,135 @@ mod tests {
         v["approval"] = json!({"status": "pending", "by": "", "at": "", "for_classes": []});
         store.put(&v).unwrap();
         let now = 1_795_000_000;
-        let e = approve(&store, "llama", "admin@acme.example", &["internal".to_string()], "", now).unwrap_err();
+        let e = approve(&store, "llama", "admin@acme.example", &["internal".to_string()], "", false, now).unwrap_err();
         assert_eq!((e.status, e.code), (409, "conflict"));
         store.set_state("llama", &crate::ai_gateway_cards::CardState { bench: Some(json!({"pass": true})), quarantined: true, degraded: false }).unwrap();
-        let c = approve(&store, "llama", "admin@acme.example", &["internal".to_string()], "", now).unwrap();
+        let c = approve(&store, "llama", "admin@acme.example", &["internal".to_string()], "", false, now).unwrap();
         assert_eq!((c.approval_status.as_str(), c.for_classes.clone()), ("approved", vec!["internal".to_string()]));
         assert!(!store.state("llama").quarantined, "a re-approval after a passing benchmark lifts the quarantine");
+    }
+
+    /// R7.4 and R7.6: with `attested_digests` false a card whose benchmark only has the cluster operator's digest
+    /// cannot be approved; with it true it can. R7.2: a card from a denied origin can still be approved.
+    #[test]
+    fn an_attested_digest_is_approved_only_with_attested_digests() {
+        let d = dir("ai-approve-attested");
+        let store = CardStore::new(&d);
+        let mut v = org_card("sparks-glm", "https://ai.acme.example/api", &[]);
+        v["origin"] = json!({"developer": "Z.ai", "country": "CN", "weights": "open"});
+        v["cluster"] = json!({"name": "sparks", "est_ready_minutes": 13, "load": "gateway"});
+        v["approval"] = json!({"status": "pending", "by": "", "at": "", "for_classes": []});
+        store.put(&v).unwrap();
+        let attested = json!({"pass": true, "digest": {"checked": false, "ok": true, "attested": true, "attested_by": "sparks"}});
+        store.set_state("sparks-glm", &crate::ai_gateway_cards::CardState { bench: Some(attested), ..Default::default() }).unwrap();
+        let now = 1_795_000_000;
+        let classes = ["internal".to_string()];
+        let e = approve(&store, "sparks-glm", "admin@acme.example", &classes, "", false, now).unwrap_err();
+        assert_eq!((e.status, e.code, e.error.as_str()), (409, "conflict", ATTESTED_ONLY));
+        let c = approve(&store, "sparks-glm", "admin@acme.example", &classes, "", true, now).unwrap();
+        assert_eq!(c.approval_status, "approved");
+    }
+
+    /// R7.2 and R7.4: the config's `origins` (malformed: the field is named) and `attested_digests`.
+    #[test]
+    fn the_config_reads_origins_and_attested_digests() {
+        let d = dir("ai-config-r7");
+        let load = |extra: Value| {
+            let mut v = json!({"state_dir": "state", "cert": "gw.pem", "key": "gw.key", "client_ca": "ca.pem", "org": "acme", "relay": "https://relay.acme.example"});
+            v.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+            let p = d.join("ai-gateway.json");
+            std::fs::write(&p, v.to_string()).unwrap();
+            Config::load(&p)
+        };
+        let c = load(json!({})).unwrap();
+        assert_eq!((c.origins.clone(), c.attested_digests), (cards::Origins::default(), false));
+        let c = load(json!({"origins": {"deny_countries": ["CN"], "deny_developers": ["DeepSeek"]}, "attested_digests": true})).unwrap();
+        assert_eq!((c.origins.deny_countries.clone(), c.origins.deny_frontier_countries.clone(), c.origins.deny_developers.clone(), c.attested_digests), (vec!["CN".to_string()], vec!["CN".to_string()], vec!["DeepSeek".to_string()], true));
+        assert_eq!(load(json!({"origins": {"deny_countries": "CN"}})).unwrap_err(), "the gateway config's origins.deny_countries must be a list of at most 64 two-letter country codes in capitals");
+        assert!(load(json!({"attested_digests": "yes"})).unwrap_err().contains("attested_digests"));
+    }
+
+    /// R7.3 and R7.6: a fake OpenAI-compatible cluster whose `/models` drops the card's model makes the card
+    /// `switching` and an ask 503 `health` with `retry_after_ms` between 60000 and `est_ready_minutes`; with the model
+    /// back it is served again within one check. With `load: gateway` an ask is admitted without `/metrics` (and
+    /// without a free KV figure), refused `deadline` at `slots` in flight, and the in-flight count is back to 0 after
+    /// every request. `ai cards` shows `served`, `origin: denied` and `digest: attested by sparks`.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_cluster_card_switches_and_its_gateway_load_is_measured() {
+        let d = dir("ai-gateway-cluster");
+        let w = |name: &str, data: &str| {
+            let p = d.join(name);
+            std::fs::write(&p, data).unwrap();
+            p.to_string_lossy().into_owned()
+        };
+        let ca = Ca::new("Acme Org CA");
+        let ca_file = w("ca.pem", &ca.pem());
+        let gk = Key::new();
+        let gw_cert = w("gw.pem", &pem("CERTIFICATE", &ca.leaf(&[0x10], "localhost", Some("ai@apps.acme.example"), &["urn:lucid-meet:app", "urn:lucid-meet:org:acme", "urn:lucid-meet:device:00112233445566ff"], &gk, false)));
+        let gw_key = w("gw.key", &gk.key_pem());
+        let bk = Key::new();
+        let stub = Arc::new(Stub::default());
+        let stub_tls = crate::server::tls_acceptor(&pem("CERTIFICATE", &ca.leaf(&[0x20], "localhost", None, &[], &bk, false)), &bk.key_pem()).unwrap();
+        let stub_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let bport = stub_listener.local_addr().unwrap().port();
+        tokio::spawn(stub_serve(stub_listener, stub_tls, stub.clone()));
+        let state = d.join("state");
+        let store = CardStore::new(&state);
+        let mut v = org_card("sparks-glm", &format!("https://localhost:{bport}/v1"), &["public", "internal"]);
+        v["cluster"] = json!({"name": "sparks", "est_ready_minutes": 13, "load": "gateway"});
+        v["slots"] = json!(1);
+        let card = store.put(&v).unwrap();
+        // a hosted card from CN: denied by the default rule, listed as such
+        let mut f = frontier_card("glm-api", "openai", &format!("https://localhost:{bport}/v1"), &["public", "internal"]);
+        f["origin"] = json!({"developer": "Z.ai", "country": "CN", "weights": "open"});
+        store.put(&f).unwrap();
+        let cfg = Config { state_dir: state.clone(), cert: gw_cert, key: gw_key, client_ca: ca_file.clone(), org: "acme".into(), backend_ca: ca_file, audit_days: KEEP_DAYS, ..Config::default() };
+        let g = Gateway::new(cfg, Arc::new(StubRelay)).unwrap();
+        let policy = testpairs::policy(1, &["org", "frontier"], "org", &["public", "internal"], &["internal"]);
+        g.pins.pin(testpairs::pair(&"01".repeat(32), policy, testpairs::map(1, &[], &[])), now_ms()).unwrap();
+        let who = Identity { principal: "ann@acme.example".into(), device: "0123456789abcdef".into(), kind: "person".into(), ..Identity::default() };
+        let body = |n: &str, tiers: &[&str]| crate::meet_org_policy::canonical_json(&ask_body(&n.repeat(32), tiers, "ch:open")).unwrap();
+        let row = |list: Value, id: &str| list.as_array().unwrap().iter().find(|r| r["card_id"] == id || r["card"]["card_id"] == id).cloned().unwrap();
+
+        // the cluster serves another model: switching
+        stub.models.lock().push("qwen3-32b".into());
+        let (status, v) = g.ask(&who, &body("a", &["org"])).await;
+        assert_eq!((status, v["code"].as_str()), (503, Some("health")), "{v}");
+        let retry = v["retry_after_ms"].as_u64().unwrap();
+        assert!((60_000..=13 * 60_000).contains(&retry), "{retry}");
+        assert_eq!(row(g.cards_json()["cards"].clone(), "sparks-glm")["served"], json!("switching"));
+        assert_eq!(row(g.usage(0)["cards"].clone(), "sparks-glm")["switching"], json!(true));
+        assert_eq!(g.audit.since(0)[0]["alternatives"], json!([{"capability_id": "sparks-glm", "why_not": "health"}]));
+        // the frontier card from CN is refused for its origin: 403 policy with the R7.2 sentence
+        let (status, v) = g.ask(&who, &body("e", &["frontier"])).await;
+        assert_eq!((status, v["code"].as_str(), v["error"].as_str()), (403, Some("policy"), Some(ask::NO_ORIGIN)), "{v}");
+        assert_eq!(row(g.cards_json()["cards"].clone(), "glm-api")["origin"], json!("denied"));
+        assert_eq!(row(g.cards_json()["cards"].clone(), "sparks-glm")["origin"], json!("allowed"));
+
+        // the model is served again: one check later the card answers, with no /metrics call
+        stub.models.lock().push(card.model.clone());
+        g.check_clusters(now_ms() + SERVED_EVERY_MS).await;
+        assert_eq!(row(g.cards_json()["cards"].clone(), "sparks-glm")["served"], json!("served"));
+        let (status, v) = g.ask(&who, &body("b", &["org"])).await;
+        assert_eq!((status, v["card_id"].as_str()), (200, Some("sparks-glm")), "{v}");
+        assert!(!stub.seen.lock().iter().any(|(p, _)| p == "/metrics"), "load: gateway never reads /metrics");
+        let measured = g.live.lock()["sparks-glm"].clone();
+        assert_eq!((measured.in_flight, measured.service_ms.len()), (0, 1));
+
+        // at `slots` (1) in flight: refused `deadline`; the count drops with the guard
+        let held = g.in_flight(&card);
+        let (status, v) = g.ask(&who, &body("c", &["org"])).await;
+        assert_eq!((status, v["code"].as_str()), (429, Some("deadline")), "{v}");
+        assert!(v["retry_after_ms"].as_u64().unwrap() >= 1000);
+        drop(held);
+        assert_eq!(g.live.lock()["sparks-glm"].in_flight, 0);
+        let (status, v) = g.ask(&who, &body("d", &["org"])).await;
+        assert_eq!(status, 200, "{v}");
+        assert_eq!(g.live.lock()["sparks-glm"].in_flight, 0);
+
+        // an attested digest shows in `ai cards`
+        store.set_state("sparks-glm", &crate::ai_gateway_cards::CardState { bench: Some(json!({"pass": true, "digest": {"checked": false, "ok": true, "attested": true, "attested_by": "sparks"}})), ..Default::default() }).unwrap();
+        assert_eq!(row(g.cards_json()["cards"].clone(), "sparks-glm")["digest"], json!("attested by sparks"));
     }
 
     /// AI-1 6.8, fail closed: an ask whose audit line cannot be written gets the 500 refusal (6.7), never the model's

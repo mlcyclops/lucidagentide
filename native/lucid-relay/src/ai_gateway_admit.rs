@@ -1,6 +1,7 @@
 // Contract AI-1 sections 4.1 and 4.4 for the AI gateway (`lucid-relay ai`): the token estimate, the integer
 // admission rule (the same numbers as `relay/meet_org_policy.py` `admission` and the shared vectors, cases A to H),
-// the activity table, and the frontier budgets with an atomic reservation, settle and expiry.
+// the activity table, and the frontier budgets with an atomic reservation, settle and expiry. Revision 7 (R7.3): a
+// `load: gateway` cluster card skips the `memory` check as a frontier card does (`Fit::skip_memory`).
 
 use parking_lot::Mutex;
 use serde_json::{json, Value};
@@ -86,8 +87,8 @@ pub struct Fit {
     pub decode_tps: Option<u64>,
     pub queue_ms: u64,
     pub deadline_ms: u64,
-    /// Frontier cards skip `memory` (and need no `arch`).
-    pub frontier: bool,
+    /// Frontier cards and (R7.3) `load: gateway` cluster cards skip `memory` and need no free KV figure.
+    pub skip_memory: bool,
 }
 
 /// What the rule computed; `kv_need` and `expected_ms` are 0 when their inputs are unknown.
@@ -115,12 +116,12 @@ pub fn admit(f: &Fit) -> Admission {
         _ => None,
     };
     let mut out = Admission { result: Ok(()), tokens_in: f.tokens_in, total, kv_need: kv_need.unwrap_or(0), expected_ms: expected.unwrap_or(0) };
-    let memory_known = f.frontier || (kv_need.is_some() && f.free_kv_bytes.is_some());
+    let memory_known = f.skip_memory || (kv_need.is_some() && f.free_kv_bytes.is_some());
     if expected.is_none() || f.context_tokens.is_none() || !memory_known {
         out.result = Err(Why::Unknown);
     } else if total > f.context_tokens.unwrap_or(0) {
         out.result = Err(Why::Context);
-    } else if !f.frontier && kv_need.unwrap_or(u64::MAX) > f.free_kv_bytes.unwrap_or(0) {
+    } else if !f.skip_memory && kv_need.unwrap_or(u64::MAX) > f.free_kv_bytes.unwrap_or(0) {
         out.result = Err(Why::Memory);
     } else if expected.unwrap_or(u64::MAX) > f.deadline_ms {
         out.result = Err(Why::Deadline);
@@ -302,7 +303,7 @@ mod tests {
             decode_tps: Some(dec),
             queue_ms: queue,
             deadline_ms: deadline,
-            frontier: false,
+            skip_memory: false,
         }
     }
 
@@ -330,7 +331,7 @@ mod tests {
             decode_tps: Some(50),
             queue_ms: 0,
             deadline_ms: deadline,
-            frontier: false,
+            skip_memory: false,
         };
         let e = admit(&dev(2000, 512, 2 * GIB, 20000));
         assert_eq!((e.kv_need, e.expected_ms, e.result), (329252864, 16907, Ok(())));
@@ -358,8 +359,22 @@ mod tests {
         let mut org = fit70(1, 100, 512, 4000, 60, 0, 0, 131072, 20000);
         org.free_kv_bytes = None;
         assert_eq!(admit(&org).result, Err(Why::Unknown));
-        let frontier = Fit { tokens_in: 100, max_output: 512, context_tokens: Some(200000), prefill_tps: Some(4000), decode_tps: Some(60), deadline_ms: 20000, frontier: true, ..Fit::default() };
+        let frontier = Fit { tokens_in: 100, max_output: 512, context_tokens: Some(200000), prefill_tps: Some(4000), decode_tps: Some(60), deadline_ms: 20000, skip_memory: true, ..Fit::default() };
         assert_eq!(admit(&frontier).result, Ok(()));
+    }
+
+    /// R7.3: a `load: gateway` cluster card skips `memory` as a frontier card does, while its arch is still known;
+    /// its queue counts toward the deadline.
+    #[test]
+    fn a_gateway_load_card_skips_memory_but_keeps_the_deadline() {
+        let mut cluster = fit70(1, 100, 512, 4000, 60, 0, 0, 131072, 20000);
+        cluster.free_kv_bytes = None;
+        cluster.skip_memory = true;
+        assert_eq!(admit(&cluster).result, Ok(()));
+        cluster.free_kv_bytes = Some(0);
+        assert_eq!(admit(&cluster).result, Ok(()), "no free KV figure is ever required");
+        cluster.queue_ms = 15_000;
+        assert_eq!(admit(&cluster).result, Err(Why::Deadline));
     }
 
     /// The shared vectors (`tests/ai_policy_v1.json`, copied from the Meeting Hub's `tests/vectors`): the token
@@ -400,7 +415,7 @@ mod tests {
                 decode_tps: ev("decode_tps"),
                 queue_ms: c["queue_ms"].as_u64().unwrap_or(0),
                 deadline_ms: c["deadline_ms"].as_u64().unwrap(),
-                frontier: c["tier"].as_str() == Some("frontier"),
+                skip_memory: c["tier"].as_str() == Some("frontier"),
             };
             let a = admit(&f);
             let x = &c["expect"];

@@ -6,6 +6,10 @@
 // which gives `queue_ms` and `free_kv_bytes` (4.1). Keys come from the environment variables the gateway's config
 // names, never from a card. One rustls client (the crate's AWS-LC provider) with the webpki roots plus an optional
 // extra CA file for an internal backend.
+//
+// Revision 7 (R7.3): a cluster card's served check reads the cluster's OpenAI-compatible model list
+// (`cluster.models_url`, default `<endpoint>/models`) with the card's credential; the card is served when the list's
+// `data[].id` names its `exact_model_id`.
 
 use crate::ai_gateway_cards::Card;
 use crate::codec::{hex, sha256_hex};
@@ -260,6 +264,24 @@ pub fn parse(provider: &str, body: &[u8]) -> Result<Completion, String> {
     }
 }
 
+/// R7.3: the GET of a cluster card's OpenAI-compatible model list (`cluster.models_url`, default `<endpoint>/models`)
+/// with the card's credential, the auth headers built as for its completions.
+pub fn models_request(card: &Card, cred: &Credential) -> Result<Outgoing, String> {
+    let cluster = card.cluster.as_ref().ok_or("the card names no cluster")?;
+    let mut o = build_with(card, cred, Vec::new(), crate::meet_json::now() as i64)?;
+    o.url = if cluster.models_url.is_empty() { format!("{}/models", trim(&card.endpoint)) } else { cluster.models_url.clone() };
+    o.headers.retain(|(k, _)| k != "content-type");
+    Ok(o)
+}
+
+/// R7.3: whether a model list (`{"data": [{"id": ...}]}`) serves `model`: some `data[].id` is exactly it. Err when
+/// the body is not such a list.
+pub fn serves(body: &[u8], model: &str) -> Result<bool, String> {
+    let v: Value = serde_json::from_slice(body).map_err(|_| "the cluster's model list is not JSON".to_string())?;
+    let data = v["data"].as_array().ok_or("the cluster's model list has no data")?;
+    Ok(data.iter().any(|m| m["id"].as_str() == Some(model)))
+}
+
 /// What a runtime's `/metrics` says (vLLM names).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Metrics {
@@ -378,6 +400,17 @@ impl Backends {
         }
         Ok(parse_metrics(&String::from_utf8_lossy(&body)))
     }
+
+    /// R7.3: whether a cluster card's model is served now (its model list names `exact_model_id`); Err when the
+    /// list cannot be read.
+    pub async fn served(&self, card: &Card, cred: &Credential) -> Result<bool, String> {
+        let o = models_request(card, cred)?;
+        let (status, body) = self.send("GET", &o, Duration::from_secs(5)).await?;
+        if status != 200 {
+            return Err(format!("the cluster's model list answered {status}"));
+        }
+        serves(&body, &card.model)
+    }
 }
 
 #[cfg(test)]
@@ -453,6 +486,50 @@ mod tests {
         let got = parse("amazon-bedrock", br#"{"output":{"message":{"content":[{"text":"hi"}]}},"usage":{"inputTokens":3,"outputTokens":1}}"#).unwrap();
         assert_eq!((got.text.as_str(), got.tokens_out), ("hi", Some(1)));
         assert!(build(&a, &Credential::default(), &prompt(), 0).is_err());
+    }
+
+    /// R7.3: the model list is read at `<endpoint>/models` (or `models_url`) with the card's key; served means an
+    /// exact `data[].id` match.
+    #[test]
+    fn a_cluster_card_reads_its_model_list() {
+        let mut v = org_card("sparks-glm", "https://ai.acme.example/api/", &["internal"]);
+        v["exact_model_id"] = json!("glm-5.3-flash");
+        v["cluster"] = json!({"name": "sparks", "est_ready_minutes": 13, "load": "gateway"});
+        let card = check_card(&v).unwrap();
+        let cred = Credential { api_key: "k".into(), ..Credential::default() };
+        let o = models_request(&card, &cred).unwrap();
+        assert_eq!((o.url.as_str(), o.headers.clone(), o.body.len()), ("https://ai.acme.example/api/models", vec![("authorization".to_string(), "Bearer k".to_string())], 0));
+        v["cluster"]["models_url"] = json!("https://ai.acme.example/v1/models");
+        assert_eq!(models_request(&check_card(&v).unwrap(), &Credential::default()).unwrap().url, "https://ai.acme.example/v1/models");
+        assert!(models_request(&check_card(&org_card("l", "https://h:1/v1", &[])).unwrap(), &cred).is_err());
+        assert_eq!(serves(br#"{"object":"list","data":[{"id":"qwen3-32b"},{"id":"glm-5.3-flash"}]}"#, "glm-5.3-flash"), Ok(true));
+        assert_eq!(serves(br#"{"data":[{"id":"glm-5.3-flash-fp8"}]}"#, "glm-5.3-flash"), Ok(false));
+        assert_eq!(serves(br#"{"data":[]}"#, "glm-5.3-flash"), Ok(false));
+        assert!(serves(b"<html>", "glm-5.3-flash").is_err());
+        assert!(serves(br#"{"models":[]}"#, "glm-5.3-flash").is_err());
+    }
+
+    /// R7.3 against a real cluster, run by hand only:
+    /// `LUCID_AI_LIVE_URL=https://ai.tier-ninja.com/api LUCID_AI_LIVE_MODEL=glm-5.3-flash LUCID_AI_LIVE_KEY_ENV=TIER_NINJA_API_KEY
+    ///  cargo test --bins live_cluster_card_is_served -- --ignored`
+    #[test]
+    #[ignore = "reaches a live cluster; set LUCID_AI_LIVE_URL, LUCID_AI_LIVE_MODEL and LUCID_AI_LIVE_KEY_ENV"]
+    fn live_cluster_card_is_served() {
+        let env = |k: &str| std::env::var(k).unwrap_or_else(|_| panic!("{k} is not set"));
+        let mut v = org_card("live", &env("LUCID_AI_LIVE_URL"), &["internal"]);
+        v["exact_model_id"] = json!(env("LUCID_AI_LIVE_MODEL"));
+        v["cluster"] = json!({"name": "live", "est_ready_minutes": 13, "load": "gateway"});
+        let card = check_card(&v).unwrap();
+        let cred = Credential { api_key: env(&env("LUCID_AI_LIVE_KEY_ENV")), ..Credential::default() };
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let backends = Backends::new(None).unwrap();
+        assert_eq!(rt.block_on(backends.served(&card, &cred)), Ok(true));
+        let p = Prompt { system: "Answer with one word.".into(), user: "Reply with the word pong.".into(), max_output: 2048, json: false };
+        let done = rt.block_on(backends.complete(&card, &cred, &p, Duration::from_secs(300))).unwrap();
+        assert!(!done.text.trim().is_empty(), "the cluster answered with no text: {done:?}");
+        let mut gone = card.clone();
+        gone.model = "not-a-served-model".into();
+        assert_eq!(rt.block_on(backends.served(&gone, &cred)), Ok(false));
     }
 
     #[test]
