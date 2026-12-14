@@ -351,16 +351,25 @@ export function skipAllowed(): boolean {
  *  is unit-testable without files. Fail-safe defaults:
  *   - unmanaged / unset / unknown value ⇒ "github" (today's behavior — never silently disable updates),
  *   - "feed" with a non-blank URL ⇒ feed against that URL,
- *   - "feed" with NO usable URL ⇒ "managed" (disable the check rather than hit a wrong/empty feed),
+ *   - "feed" with NO usable URL ⇒ "managed" (disable the check rather than hit a wrong/empty feed); usable means
+ *     https, or http only on a loopback host (a local test feed), so update bytes never travel in the clear,
  *   - "managed" ⇒ disable the in-app check (IT owns the version). */
 export function resolveUpdatePolicy(mc: ManagedConfig | null): UpdatePolicy {
   const channel = mc?.updateChannel;
   if (channel === "managed") return { channel: "managed" };
   if (channel === "feed") {
     const feedUrl = typeof mc?.updateFeedUrl === "string" ? mc.updateFeedUrl.trim() : "";
-    return feedUrl ? { channel: "feed", feedUrl } : { channel: "managed" };
+    return safeFeedUrl(feedUrl) ? { channel: "feed", feedUrl } : { channel: "managed" };
   }
   return { channel: "github" }; // default + unknown value
+}
+
+/** An update feed URL the updater may call: https anywhere, http only on a loopback host. */
+function safeFeedUrl(raw: string): boolean {
+  let u: URL;
+  try { u = new URL(raw); } catch { return false; }
+  if (u.protocol === "https:") return true;
+  return u.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(u.hostname);
 }
 
 /** Read-side: the effective update policy from the live managed config. */
