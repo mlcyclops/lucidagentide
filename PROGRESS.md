@@ -6942,3 +6942,7 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped (2026-12-10):** v2.8.2-beta.1 = 2.8.1 plus master through #861 (omp 19.4.10 and the Google AI Ultra plan card for Gemini 4 Neon, Carbon, Hydrogen and 3.5 Flash-Lite, ADR-0808) and #860 (Ask Lucid docked right clears Knowledge and the Fleet Orbit header, ADR-0807); quiet in What's new; README prerelease links; published as a GitHub prerelease by the beta_release dispatch.
 - **stubbed:** no live Gemini request has run on the Ultra card yet; this beta is that test.
 - **next:** sign in with a personal AI Ultra account on the beta and run Gemini 4 Neon; record the result in ADR-0808.
+## P-MODEL.12 (ADR-0809): omp 19.6.0 and GPT-6.3 Astra
+- **shipped (2026-12-13):** omp 19.6.0 (GPT-6.3 Astra on openai, openai-codex, opencode-zen, openrouter, vercel-ai-gateway); the MCP and artifact gates take omp's audio and video blocks and pass neither; R-07 at 104 ids; $8/$40 price row for GPT-6.2/6.3 Astra, a picker card, 6.3 Astra the GPT default when listed; `make demo-P-MODEL.12`.
+- **stubbed:** no live GPT-6.3 Astra request from LUCID yet (needs a paid Codex or OpenAI API account); `desktop/tsconfig.server.json` still reports the `kgw_url_fetch.ts` TextDecoder error.
+- **next:** run one turn on `openai-codex/gpt-6.3-astra` on a signed-in engine; cut it into the next beta.
