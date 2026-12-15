@@ -7,7 +7,7 @@
 import { describe, expect, test } from "bun:test";
 import { resolvePreview } from "../preview_resolve.ts";
 import type { InstalledPluginView, PluginFileInspectView } from "./bridge.ts";
-import { FREE_PLUGINS, PATRON_PACK_ID, PREMIUM_PLUGINS, SPONSOR_PACK_ID, isWorldPlugin, type FreePlugin, type SoldPlugin } from "./plugin_catalog.ts";
+import { FREE_PLUGINS, PATRON_PACK_ID, PREMIUM_PLUGINS, SPONSOR_PACK_ID, formatPrice, isWorldPlugin, type FreePlugin, type SoldPlugin, type StorePrice } from "./plugin_catalog.ts";
 import {
   addonFootHtml, addonOpenSheetHtml, buySheetHtml, drawerAnchor, drawerGeometry, drawerShellHtml, freeCardHtml, installedBodyHtml, pickCountLabel, premiumCardHtml,
   premiumFootHtml, privateInstallSheetHtml, removeSheetHtml, sponsorPickerSheetHtml,
@@ -206,7 +206,7 @@ describe("Lucid Agent World Packs on the drawer (P-WORLDS.STORE1)", () => {
 
   test("every world and both packs play their own loop over their own poster", () => {
     for (const p of [...worlds, sponsor, patron]) {
-      const html = premiumCardHtml(p, { kind: "buy", price: p.price }, false, null);
+      const html = premiumCardHtml(p, { kind: "buy", price: null }, false, null);
       expect(html).toContain('<video class="plg-loop"');
       expect(html).toContain(`data-src="assets/plugins/${p.id}-loop.mp4"`);
       expect(html).toContain(`poster="assets/plugins/${p.id}-poster.webp"`);
@@ -265,8 +265,43 @@ describe("Lucid Agent World Packs on the drawer (P-WORLDS.STORE1)", () => {
   test("no em dash in any pack or picker string", () => {
     const all = [
       sponsorPickerSheetHtml(worlds, new Set()), sponsorPickerSheetHtml(worlds, new Set(worlds.slice(2).map((w) => w.id))), buySheetHtml(sponsor, picks), buySheetHtml(patron),
-      premiumFootHtml(sponsor, { kind: "owned", credits: 0 }, false, null), premiumCardHtml(sponsor, { kind: "buy", price: sponsor.price }, false, null),
+      premiumFootHtml(sponsor, { kind: "owned", credits: 0 }, false, null), premiumCardHtml(sponsor, { kind: "buy", price: null }, false, null),
     ].join("");
     expect(all).not.toContain("\u2014");
+  });
+});
+
+// ADR-0811: the price on a card and on the license sheet is the store's live price, or no number at all.
+describe("store prices on the drawer", () => {
+  // Fixture amounts: test data, not the price list (that lives in the add-on repo).
+  const ONE_TIME: StorePrice = { cents: 1234, currency: "usd", interval: null };
+  const MONTHLY: StorePrice = { cents: 567, currency: "usd", interval: "month" };
+  const sold = PREMIUM_PLUGINS.filter((p): p is SoldPlugin => p.sale === "buy");
+  const app = sold.find((p) => p.id === "pathfinder")!;
+  const hub = sold.find((p) => p.id === "lucid-meeting-hub")!;
+  const sponsor = sold.find((p) => p.id === SPONSOR_PACK_ID)!;
+  const patron = sold.find((p) => p.id === PATRON_PACK_ID)!;
+  const meta = (html: string) => /<span class="plg-meta">([^<]*)<\/span>/.exec(html)?.[1];
+  const lead = (html: string) => /<p class="plg-sheet-price">([^<]*)<\/p>/.exec(html)?.[1];
+
+  test("a card's meta line shows the store price, and names no number while it is unknown", () => {
+    expect(meta(premiumFootHtml(app, { kind: "buy", price: formatPrice(ONE_TIME) }, false, null, false, ONE_TIME))).toBe(`One-time ${formatPrice(ONE_TIME)}`);
+    expect(premiumFootHtml(app, { kind: "buy", price: formatPrice(ONE_TIME) }, false, null, false, ONE_TIME)).toContain(`>Buy ${formatPrice(ONE_TIME)}</button>`);
+    expect(meta(premiumFootHtml(app, { kind: "buy", price: null }, false, null))).toBe("Price shown at checkout");
+    expect(premiumFootHtml(app, { kind: "buy", price: null }, false, null)).toMatch(/data-kind="buy"[^>]*>Buy<\/button>/);
+    expect(meta(premiumFootHtml(hub, { kind: "coming-soon" }, false, null, false, MONTHLY))).toBe(`${formatPrice(MONTHLY)}/mo per license`);
+    expect(meta(premiumFootHtml(hub, { kind: "coming-soon" }, false, null))).toBe("Priced per license, shown at checkout");
+    expect(premiumCardHtml(app, { kind: "buy", price: null }, false, null, false, ONE_TIME)).toContain(`One-time ${formatPrice(ONE_TIME)}`);
+  });
+
+  test("the license sheet leads with the store price; unknown, the same sentences carry no number", () => {
+    expect(lead(buySheetHtml(app, [], ONE_TIME))).toBe(`One-time ${formatPrice(ONE_TIME)}. Yours for good, with free updates. It runs on this machine and never needs to call home.`);
+    expect(lead(buySheetHtml(app))).toBe("Price shown at checkout. It runs on this machine.");
+    expect(lead(buySheetHtml(hub, [], MONTHLY))).toBe(`${formatPrice(MONTHLY)}/mo per license, billed monthly. It runs on this machine. For more than one license, use Request a quote on its card.`);
+    expect(lead(buySheetHtml(hub))).toBe("Priced per license, shown at checkout. It runs on this machine. For more than one license, use Request a quote on its card.");
+    expect(lead(buySheetHtml(patron, [], ONE_TIME))).toBe(`One-time ${formatPrice(ONE_TIME)}. Every Lucid Agent World unlocks right after checkout, plus every world released in the next 3 years, yours to keep.`);
+    expect(lead(buySheetHtml(patron))).toBe("Every Lucid Agent World unlocks right after checkout, plus every world released in the next 3 years, yours to keep.");
+    expect(lead(buySheetHtml(sponsor, [], ONE_TIME))).toStartWith(`One-time ${formatPrice(ONE_TIME)}. Your 6 picks unlock right after checkout`);
+    expect(lead(buySheetHtml(sponsor))).toStartWith("Your 6 picks unlock right after checkout");
   });
 });

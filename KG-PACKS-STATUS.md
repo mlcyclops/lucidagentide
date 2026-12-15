@@ -22,8 +22,8 @@ ship the trusted public key.
   - `program-manager-evm` licensing aligned to subscription (addon #120) in the build
     catalog + website.
   - 6 new SKUs added to app storefront (`desktop/renderer/kg_packs.ts`), addon
-    `entitlements/catalog.json` + `functions/src/catalog.ts`, and website (`$149`
-    one-time): dow-dod-business-development (KGP-BD-OTF), sbir-sttr-grants-pi
+    `entitlements/catalog.json` + `functions/src/catalog.ts`, and website (one-time;
+    price in the add-on price book, `BD/PRICING.md`): dow-dod-business-development (KGP-BD-OTF), sbir-sttr-grants-pi
     (KGP-SBIR-OTF), senior-backend-engineer (KGP-BACKEND-OTF),
     senior-frontend-uiux-engineer (KGP-FRONTEND-OTF), ml-engineer (KGP-ML-OTF),
     ste-digital-engineering (KGP-STE-OTF).

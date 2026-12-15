@@ -98,5 +98,7 @@ export function makeStubMarketProvider(opts: StubProviderOpts): EntitlementProvi
       gov = /\.(gov|mil)$/i.test(opts.getUser().email ?? "") ? "approved" : "pending";
       return gov;
     },
+    // ADR-0811: dev has no Stripe, so every price is unknown and cards show no number.
+    prices: async () => ({}),
   };
 }

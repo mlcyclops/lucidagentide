@@ -9,8 +9,9 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import {
   FREE_PLUGINS, PATRON_PACK_ID, PREMIUM_PLUGINS, SPONSOR_PACK_ID, WORLDS_GROUP, WORLD_PACKS_GROUP, addonActionLabel, cardActionLabel, decideAddonAction, decideCardAction,
-  isBundle, isNewerVersion, isWorldPlugin, ownedPackMeta, parseCageOrUei, sponsorCredits,
+  formatPrice, isBundle, isNewerVersion, isWorldPlugin, ownedPackMeta, parseCageOrUei, parseStorePrices, sponsorCredits,
   parseTierPref, priceLabel, provenanceChip, sortFree, storeInstalledVersion, type AddonFacts, type CardFacts, type InstalledFacts, type PremiumPlugin, type SoldPlugin,
+  type StorePrice,
 } from "./plugin_catalog.ts";
 import type { Entitlement, GovAccessStatus } from "../../harness/market/entitlement.ts";
 
@@ -30,6 +31,10 @@ const ALL_WORLDS = [
   "world-talent-show", "world-tennessee", "world-tennis", "world-texas", "world-university", "world-utah", "world-valentines",
   "world-virginia", "world-washington", "world-wave-riders", "world-winter-games", "world-wisconsin",
 ];
+/** ADR-0811: fixture store prices. Obviously fake amounts: test data, not the price list (that lives in the add-on repo). */
+const ONE_TIME: StorePrice = { cents: 1234, currency: "usd", interval: null };
+const MONTHLY: StorePrice = { cents: 567, currency: "usd", interval: "month" };
+const YEARLY: StorePrice = { cents: 89000, currency: "usd", interval: "year" };
 const facts = (over: Partial<CardFacts> = {}): CardFacts =>
   ({ signedIn: true, entitlement: null, gov: "none", installedVersion: null, busy: false, nowIso: NOW, ...over });
 const owned = (over: Partial<Entitlement> = {}): Entitlement => ({ packId: "x", state: "active", method: "card", ...over });
@@ -207,7 +212,8 @@ describe("decideCardAction", () => {
     for (const p of sold.filter((x) => !isBundle(x))) {
       const gov: GovAccessStatus = p.section === "government" ? "approved" : "none";
       expect(decideCardAction(p, facts({ signedIn: false, gov })).kind).toBe("signin");
-      expect(decideCardAction(p, facts({ gov }))).toEqual({ kind: "buy", price: p.price });
+      expect(decideCardAction(p, facts({ gov }))).toEqual({ kind: "buy", price: null });
+      expect(decideCardAction(p, facts({ gov, price: ONE_TIME }))).toEqual({ kind: "buy", price: formatPrice(ONE_TIME) });
       expect(decideCardAction(p, facts({ gov, entitlement: owned() })).kind).toBe("install");
       expect(decideCardAction(p, facts({ gov, entitlement: owned(), busy: true })).kind).toBe("installing");
       expect(decideCardAction(p, facts({ gov, entitlement: owned({ latestVersion: "1.0.0" }), installedVersion: "1.0.0" })).kind).toBe(isWorldPlugin(p) ? "open-world" : "open");
@@ -246,9 +252,9 @@ describe("decideCardAction", () => {
     expect(decideCardAction(p, facts({ entitlement: owned({ state: "expired", latestVersion: "2.0.0" }), installedVersion: "1.0.0" })).kind).toBe("open");
   });
 
-  test("labels name the price and the target version", () => {
-    expect(cardActionLabel({ kind: "buy", price: "$29.99" })).toBe("Buy $29.99");
-    expect(cardActionLabel({ kind: "buy", price: "$9.99" })).toBe("Buy $9.99");
+  test("labels name the price when the store answered, and the target version", () => {
+    expect(cardActionLabel({ kind: "buy", price: formatPrice(ONE_TIME) })).toBe(`Buy ${formatPrice(ONE_TIME)}`);
+    expect(cardActionLabel({ kind: "buy", price: null })).toBe("Buy");
     expect(cardActionLabel({ kind: "open-world" })).toBe("Open in Visualize");
     expect(cardActionLabel({ kind: "update", to: "1.2.0" })).toBe("Update to 1.2.0");
     expect(cardActionLabel({ kind: "visit", url: "https://x", label: "Visit partner" })).toBe("Visit partner");
@@ -259,19 +265,22 @@ describe("Lucid Agent Worlds (ADR-0648)", () => {
   const sold = PREMIUM_PLUGINS.filter((p): p is SoldPlugin => p.sale === "buy");
   const worlds = sold.filter(isWorldPlugin);
 
-  test("each sold item carries its own price: apps $29.99 one-time or $9.99 a month, worlds $9.99, Sponsor $49.99, Patron Class $99.99", () => {
-    const packPrice: Record<string, string> = { [SPONSOR_PACK_ID]: "$49.99", [PATRON_PACK_ID]: "$99.99" };
-    for (const p of sold) expect(p.price).toBe(isBundle(p) ? packPrice[p.id]! : isWorldPlugin(p) ? "$9.99" : p.billing === "monthly" ? "$9.99" : "$29.99");
+  test("ADR-0811: the catalog names no price; every sold item's price comes from the store at runtime", () => {
+    for (const p of sold) {
+      expect(p).not.toHaveProperty("price");
+      expect(p).not.toHaveProperty("billing");
+      expect(JSON.stringify(p)).not.toMatch(/\$\s*\d/);
+    }
   });
 
-  test("P-PLUGINS.PREMIUM2: the Meeting Hub and the Trainer are monthly; the Hub per license with a quote for teams", () => {
+  test("P-PLUGINS.PREMIUM2: the Meeting Hub is priced per license with a quote for teams; the Trainer is not", () => {
     const hub = sold.find((p) => p.id === "lucid-meeting-hub")!, tgt = sold.find((p) => p.id === "tactical-genai-trainer")!;
-    expect(priceLabel(hub)).toBe("$9.99/mo per license");
+    expect(priceLabel(hub, MONTHLY)).toBe(`${formatPrice(MONTHLY)}/mo per license`);
+    expect(priceLabel(hub, null)).toBe("Priced per license, shown at checkout");
     expect(hub.quoteUrl?.startsWith("https://")).toBe(true); // the external opener takes https only
-    expect(priceLabel(tgt)).toBe("$9.99/mo");
+    expect(priceLabel(tgt, MONTHLY)).toBe(`${formatPrice(MONTHLY)}/mo`);
     expect(tgt.quoteUrl).toBeUndefined();
-    expect(sold.filter((p) => p.billing === "monthly").map((p) => p.id).sort()).toEqual(["lucid-meeting-hub", "tactical-genai-trainer"]);
-    expect(priceLabel(sold.find((p) => p.id === "pathfinder")!)).toBe("One-time $29.99");
+    expect(sold.filter((p) => p.perLicense).map((p) => p.id)).toEqual(["lucid-meeting-hub"]);
   });
 
   test("seventy civilian world cards, every one on sale (ADR-0738 released the thirty state worlds)", () => {
@@ -323,7 +332,8 @@ describe("Lucid Agent World Packs", () => {
   test("a pack walks Sign in -> Buy -> Owned and never installs, opens, updates or redeems, whatever the facts", () => {
     for (const p of packs) {
       expect(decideCardAction(p, facts({ signedIn: false })).kind).toBe("signin");
-      expect(decideCardAction(p, facts())).toEqual({ kind: "buy", price: p.price });
+      expect(decideCardAction(p, facts())).toEqual({ kind: "buy", price: null });
+      expect(decideCardAction(p, facts({ price: ONE_TIME }))).toEqual({ kind: "buy", price: formatPrice(ONE_TIME) });
       expect(decideCardAction(p, facts({ entitlement: owned({ state: "expired" }) })).kind).toBe("buy");
       for (const f of everyFacts()) {
         expect(["signin", "buy", "owned"]).toContain(decideCardAction(p, { ...f, sponsor: sponsorEnt() }).kind);
@@ -354,7 +364,7 @@ describe("Lucid Agent World Packs", () => {
     // Fail-closed: no credits, lapsed credits, an expired or missing Sponsor pack all leave Buy.
     for (const sponsor of [null, undefined, sponsorEnt({ creditsRemaining: 0 }), sponsorEnt({ creditsUntil: "2026-01-01T00:00:00.000Z" }),
       sponsorEnt({ state: "expired" }), sponsorEnt({ creditsRemaining: undefined }), sponsorEnt({ creditsRemaining: Number.NaN })]) {
-      expect(decideCardAction(world, facts({ sponsor }))).toEqual({ kind: "buy", price: world.price });
+      expect(decideCardAction(world, facts({ sponsor }))).toEqual({ kind: "buy", price: null });
     }
     // An app never takes a world credit.
     const app = sold.find((p) => p.id === "pathfinder")!;
@@ -479,5 +489,50 @@ describe("optional add-ons", () => {
     for (const listed of [false, true])
       for (const busy of [false, true])
         expect(decideAddonAction(addonFacts({ listed, busy, offeredVersion: null })).kind).not.toBe("install");
+  });
+});
+
+// ADR-0811: the store's live prices (getPrices), parsed fail-closed and shown without ever guessing.
+describe("store prices", () => {
+  test("parseStorePrices keeps well-formed entries as exactly { cents, currency, interval }", () => {
+    expect(parseStorePrices({ a: ONE_TIME, b: MONTHLY, c: { ...YEARLY, extra: "x" } })).toEqual({ a: ONE_TIME, b: MONTHLY, c: YEARLY });
+    expect(parseStorePrices({ free: { cents: 0, currency: "eur", interval: null } })).toEqual({ free: { cents: 0, currency: "eur", interval: null } });
+  });
+
+  test("parseStorePrices drops every bad shape, and anything but an object is {}", () => {
+    const bad: unknown[] = [
+      null, "x", 1234, [ONE_TIME],
+      { currency: "usd", interval: null },
+      { ...ONE_TIME, cents: "1234" }, { ...ONE_TIME, cents: 12.5 }, { ...ONE_TIME, cents: -1 }, { ...ONE_TIME, cents: Number.NaN }, { ...ONE_TIME, cents: Number.POSITIVE_INFINITY },
+      { ...ONE_TIME, currency: "USD" }, { ...ONE_TIME, currency: "us" }, { ...ONE_TIME, currency: "usdx" }, { ...ONE_TIME, currency: 840 },
+      { cents: 1234, currency: "usd" }, { ...ONE_TIME, interval: "week" }, { ...ONE_TIME, interval: "monthly" }, { ...ONE_TIME, interval: false },
+    ];
+    for (const v of bad) expect(parseStorePrices({ item: v, keep: ONE_TIME })).toEqual({ keep: ONE_TIME });
+    for (const raw of [undefined, null, "prices", 7, true, [ONE_TIME]]) expect(parseStorePrices(raw)).toEqual({});
+  });
+
+  test("priceLabel: one-time, monthly, yearly, per license, and unknown with no number", () => {
+    const amount = formatPrice(ONE_TIME);
+    expect(amount).toMatch(/^\$\d+\.\d{2}$/);
+    expect(priceLabel({}, ONE_TIME)).toBe(`One-time ${amount}`);
+    expect(priceLabel({}, MONTHLY)).toBe(`${formatPrice(MONTHLY)}/mo`);
+    expect(priceLabel({}, YEARLY)).toBe(`${formatPrice(YEARLY)}/yr`);
+    expect(priceLabel({ perLicense: true }, MONTHLY)).toBe(`${formatPrice(MONTHLY)}/mo per license`);
+    expect(priceLabel({ perLicense: true }, ONE_TIME)).toBe(`One-time ${amount} per license`);
+    expect(priceLabel({}, null)).toBe("Price shown at checkout");
+    expect(priceLabel({}, undefined)).toBe("Price shown at checkout");
+    expect(priceLabel({ perLicense: true }, null)).toBe("Priced per license, shown at checkout");
+    for (const s of [priceLabel({}, null), priceLabel({ perLicense: true }, null)]) expect(s).not.toMatch(/\d/);
+  });
+
+  test("decideCardAction's Buy carries the formatted store price, or null when it is unknown", () => {
+    const p = PREMIUM_PLUGINS.find((x): x is SoldPlugin => x.sale === "buy" && x.available && x.section === "civilian" && !isBundle(x))!;
+    expect(decideCardAction(p, facts({ price: MONTHLY }))).toEqual({ kind: "buy", price: formatPrice(MONTHLY) });
+    expect(decideCardAction(p, facts({ price: null }))).toEqual({ kind: "buy", price: null });
+    expect(decideCardAction(p, facts())).toEqual({ kind: "buy", price: null });
+    expect(cardActionLabel(decideCardAction(p, facts()))).toBe("Buy");
+    // a price never turns another state into Buy
+    expect(decideCardAction(p, facts({ price: ONE_TIME, signedIn: false })).kind).toBe("signin");
+    expect(decideCardAction(p, facts({ price: ONE_TIME, entitlement: owned() })).kind).toBe("install");
   });
 });

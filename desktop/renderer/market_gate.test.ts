@@ -21,6 +21,7 @@ describe("market_gate provider seam", () => {
     expect(await nullProvider.downloadUrl("p1")).toBeNull();
     expect(await nullProvider.checkoutUrl("bundle-sponsor", "one-time", { picks: ["world-farm"] })).toBeNull();
     expect((await nullProvider.redeemWorldCredit("world-farm")).ok).toBe(false); // P-WORLDS.STORE1: never grants
+    expect(await nullProvider.prices()).toEqual({}); // ADR-0811: no store, every price unknown
   });
 
   test("an unconfigured build decides `signin` for every pack (never pull)", async () => {
@@ -38,6 +39,7 @@ describe("market_gate provider seam", () => {
       downloadUrl: async () => "https://signed.example/p1.lkgpack",
       govAccess: async () => "none",
       requestGovAccess: async () => null,
+      prices: async () => ({}),
     };
     registerMarketProvider(fake);
     expect(getMarketProvider()).toBe(fake);

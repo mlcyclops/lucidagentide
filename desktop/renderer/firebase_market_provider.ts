@@ -3,7 +3,7 @@
 
 // desktop/renderer/firebase_market_provider.ts — P-KGMARKET.3 (ADR-0206): the marketplace entitlement
 // provider — a thin client over the PRIVATE Firebase callable functions (createCheckout / getEntitlement /
-// getPackDownload, ADR-A023 in the add-on repo). Implements the P-KGMARKET.1 `EntitlementProvider` seam.
+// getPackDownload, ADR-A023 in the add-on repo; getPrices, ADR-0811). Implements the P-KGMARKET.1 `EntitlementProvider` seam.
 //
 // No secrets + no Firebase SDK: a Firebase web config is public, and the security is enforced SERVER-side
 // (Firestore/Storage rules + the callables). We call the callables over plain fetch using the documented
@@ -14,6 +14,7 @@
 
 import { parseGovAccessStatus, type AuthState, type Entitlement, type GovAccessRequest, type PackLicensing } from "../../harness/market/entitlement.ts";
 import { registerMarketProvider, type CheckoutOptions, type EntitlementProvider, type RedeemResult } from "./market_gate.ts";
+import { parseStorePrices } from "./plugin_catalog.ts";
 
 export interface FirebaseMarketConfig {
   /** e.g. https://us-central1-lucid-agent.cloudfunctions.net (the deployed functions base). */
@@ -91,6 +92,12 @@ export function makeFirebaseMarketProvider(cfg: FirebaseMarketConfig): Entitleme
       if (!token) return null;
       try { return parseGovAccessStatus(await callable<unknown>(base, "requestGovAccess", token, req)); }
       catch { return null; }
+    },
+    // ADR-0811: the live Stripe prices. Public (no token), so a signed-out drawer still shows them; any error or a
+    // malformed entry leaves that price unknown, never guessed.
+    prices: async () => {
+      try { return parseStorePrices((await callable<{ prices?: unknown } | null>(base, "getPrices", null, {}))?.prices); }
+      catch { return {}; }
     },
   };
 }

@@ -82,7 +82,7 @@ keys. The beta paragraphs below describe what each prerelease added.
 **v2.5.0-beta.4** (#541) is beta.3 plus P-PLUGINS (ADR-0461 to
 ADR-0466, #537 to #540): the Plugins drawer in the Preview panel (Premium and
 Free, Civilian and Government), signed `.lplugin` install with manifest,
-hash, signature and scanner gates, $29.99 Stripe checkout through the LUCID
+hash, signature and scanner gates, one-time Stripe checkout through the LUCID
 account, the Government access gate, and the owner Marketplace Dashboard.
 The Linux x64 release leg is pinned to ubuntu-24.04 (ADR-0459).
 

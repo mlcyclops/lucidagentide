@@ -7,11 +7,13 @@
 // the drawer with no signed-in provider, so it never pressed a real Buy; the 2026-11-23 outage (the store's CORS
 // refused the desktop origin http://127.0.0.1) would have passed it. This script signs a throwaway account into a
 // QA renderer served from http://127.0.0.1:<port> (the desktop app's origin), presses the real controls with real
-// mouse input, and asserts a Stripe Checkout page opens with the right item and price:
-//   1. each world in LUCID_DEMO_CHECKOUT_WORLDS (comma-separated ids, default world-christmas), $9.99 and its card
+// mouse input, and asserts a Stripe Checkout page opens with the right item and a price. The amounts come from
+// Stripe (the figures live in the add-on price book, ADR-0811), so this script asserts only that the page shows a
+// currency amount, never a figure of its own:
+//   1. each world in LUCID_DEMO_CHECKOUT_WORLDS (comma-separated ids, default world-christmas), an amount and its card
 //      name on the Stripe page: Buy, license sheet, accept, Continue to checkout;
-//   2. Patron Class ($99.99): the same;
-//   3. Sponsor ($49.99): Buy opens the picker, 6 picks, Continue, license sheet lists the picks, checkout.
+//   2. Patron Class: the same, an amount;
+//   3. Sponsor: Buy opens the picker, 6 picks, Continue, license sheet lists the picks, checkout, an amount.
 // Each Stripe page is screenshotted into LUCID_DEMO_SHOTS (default: the OS temp dir). Nothing is paid: the live
 // Checkout Sessions are left unpaid and expire on their own. The throwaway account is deleted at the end.
 //
@@ -30,8 +32,11 @@ const API_KEY = "AIzaSyC0YWHhH0BXGQawz7kZxLqUdBbfvGwubYE";
 const IDT = "https://identitytoolkit.googleapis.com/v1/accounts";
 const SPONSOR_PICKS = ["world-christmas", "world-soccer", "world-circus", "world-farm", "world-esports", "world-wave-riders"];
 // The worlds whose Buy is pressed through to Stripe (LUCID_DEMO_CHECKOUT_WORLDS, comma-separated ids): each Stripe page
-// must show $9.99 and the world's card name. Default Christmas; list new worlds here when they go on sale.
+// must show a currency amount and the world's card name. Default Christmas; list new worlds here when they go on sale.
 const CHECKOUT_WORLDS = (process.env.LUCID_DEMO_CHECKOUT_WORLDS || "world-christmas").split(",").map((s) => s.trim()).filter(Boolean);
+
+// Any currency amount Stripe prints (for example a dollar figure with cents). The real figure is Stripe's, not ours.
+const STRIPE_AMOUNT = /\$\d+\.\d{2}/;
 
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 const assert = (c, m) => { if (!c) throw new Error(m); };
@@ -111,12 +116,12 @@ export async function verifyCheckout(browser, page, url, shots) {
       .catch(() => { throw new Error(`${label}: the opened page is not a loaded Stripe Checkout (${tab.url()})`); });
     await pause(1500);
     const text = await tab.evaluate(() => document.body.innerText);
-    for (const e of expect) assert(text.includes(e), `${label}: the Stripe page does not show "${e}"`);
+    for (const e of expect) assert(typeof e === "string" ? text.includes(e) : e.test(text), `${label}: the Stripe page does not show ${typeof e === "string" ? `"${e}"` : `an amount matching ${e}`}`);
     const shot = join(shots, `checkout-${id}-stripe.png`);
     await tab.setViewport({ width: 1280, height: 900 });
     await tab.screenshot({ path: shot });
     const note = await page.$eval(`[data-plg-foot="${id}"] .plg-note`, (n) => n.textContent).catch(() => "");
-    results.push({ item: label, stripe: tab.url().split("#")[0].slice(0, 70) + "...", shows: expect, lead: lead.slice(0, 90), cardNote: note, shot });
+    results.push({ item: label, stripe: tab.url().split("#")[0].slice(0, 70) + "...", shows: expect.map(String), lead: lead.slice(0, 90), cardNote: note, shot });
     await tab.close();
     await page.bringToFront();
     await pause(500);
@@ -125,10 +130,10 @@ export async function verifyCheckout(browser, page, url, shots) {
   for (const id of CHECKOUT_WORLDS) {
     const name = PREMIUM_PLUGINS.find((p) => p.id === id)?.name;
     assert(name, `${id} is not a card in the catalog`);
-    await viaStripe(id, name, ["9.99", name]);
+    await viaStripe(id, name, [STRIPE_AMOUNT, name]);
   }
-  await viaStripe("bundle-patron", "Patron Class", ["99.99"]);
-  await viaStripe("bundle-sponsor", "Sponsor", ["49.99"], async () => {
+  await viaStripe("bundle-patron", "Patron Class", [STRIPE_AMOUNT]);
+  await viaStripe("bundle-sponsor", "Sponsor", [STRIPE_AMOUNT], async () => {
     await page.waitForSelector("[data-plg-pick]", { visible: true, timeout: 8000 });
     for (const w of SPONSOR_PICKS) await clickReal(`[data-plg-pick="${w}"]`, `Sponsor picker: ${w}`);
     const count = await page.$eval("[data-plg-pickcount]", (n) => n.textContent);

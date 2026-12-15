@@ -28,7 +28,8 @@ const PAGES: readonly Page[] = [
   { url: "https://techlead187.com/llms.txt", version: true, noPrices: true },
 ];
 
-/** Add-on prices: every store price ends in .99 ("$9.99", "$29.99") or is a subscription ("$59/month", "$9.99/mo"). */
+/** Add-on prices: a dollar amount with cents of .99, or a dollar amount followed by "/mo" or "/month" (a
+ *  subscription). The figures themselves live only in the add-on price book (ADR-0811). */
 const ADDON_PRICE = /\$\d{1,4}(?:\.99\b|(?:\.\d\d)?\s*\/\s*(?:mo|month)\b)/g;
 
 const failures: string[] = [];

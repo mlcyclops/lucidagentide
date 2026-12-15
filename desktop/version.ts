@@ -688,7 +688,7 @@
 //            Homebrew cask and stable installs stay on 2.4.1. Gate 528 files / 7135 tests.
 // v2.5.0-beta.4 = 2.5.0-beta.3 plus P-PLUGINS (ADR-0461 to ADR-0466, #537 to #540): the Plugins drawer in
 //            the Preview panel (Premium and Free, Civilian and Government), signed .lplugin install with
-//            manifest, hash, signature and scanner gates, $29.99 Stripe checkout through the LUCID account,
+//            manifest, hash, signature and scanner gates, one-time Stripe checkout through the LUCID account,
 //            the Government access gate, and the owner Marketplace Dashboard. The Linux x64 release leg is
 //            pinned to ubuntu-24.04 (ADR-0459). PRERELEASE: never marked Latest; the Homebrew cask and stable
 //            installs stay on 2.4.1, a beta install updates to the next beta.
@@ -844,8 +844,8 @@
 //            no other overlaps (ADR-0693); an Agent Worlds node's chips leave the stage with it (ADR-0694); a clean root
 //            typecheck (ADR-0695); Visualize Motion: Follow system or Always animate (ADR-0696); Visualize prefs and the
 //            first-run toasts kept by the engine across a port-rolled launch (ADR-0697, ADR-0698); Plugins lands on
-//            Premium with the worlds folded to two rows, Meeting Hub $9.99/mo per license with Request a quote and the
-//            Trainer $9.99/mo (ADR-0699); the big LUCID relay button and its TechLead 187 LLC relay label (ADR-0700);
+//            Premium with the worlds folded to two rows, Meeting Hub monthly per license with Request a quote and the
+//            Trainer monthly (ADR-0699); the big LUCID relay button and its TechLead 187 LLC relay label (ADR-0700);
 //            Engineering Reports about the repos you pick over 7/14/30 days, in a panel that fills the window
 //            (ADR-0701). PRERELEASE: never marked Latest; the Homebrew cask and stable installs stay on 2.7.1.
 // v2.7.2-beta.3 = 2.7.2-beta.2 plus (#711..#727): Comparison Shopping as built-in skills and ten more state worlds

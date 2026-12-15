@@ -39,6 +39,7 @@ const fake: EntitlementProvider = {
   downloadUrl: async () => "https://signed.example/p1.lkgpack",
   govAccess: async () => "none",
   requestGovAccess: async () => null,
+  prices: async () => ({}),
 };
 registerMarketProvider(fake);
 assert(getMarketProvider() === fake && getMarketProvider().configured(), "registered provider is active");

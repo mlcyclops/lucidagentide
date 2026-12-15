@@ -11,6 +11,7 @@
 // so "Get pack" degrades to opening the product page and NOTHING is ever pulled without entitlement.
 
 import type { AuthState, Entitlement, GovAccessRequest, GovAccessStatus, PackLicensing } from "../../harness/market/entitlement.ts";
+import type { StorePrice } from "./plugin_catalog.ts";
 
 /** P-WORLDS.STORE1: extra checkout input. `picks` is the Sponsor world pack's choice of exactly 6 worlds the
  *  buyer does not own yet (the backend refuses anything else); every other pack takes none. */
@@ -40,9 +41,12 @@ export interface EntitlementProvider {
   govAccess(): Promise<GovAccessStatus>;
   /** P-PLUGINS.5: file a government-access request; the resulting status, or null when it could not be sent. */
   requestGovAccess(req: GovAccessRequest): Promise<GovAccessStatus | null>;
+  /** ADR-0811: the store's live prices from Stripe, keyed by catalog id (no sign-in needed). An item missing from the
+   *  map has an unknown price, and the card then shows no number; never throws in a real provider. */
+  prices(): Promise<Record<string, StorePrice>>;
 }
 
-/** The fail-closed default: no identity, no entitlement, no URLs, no government access. */
+/** The fail-closed default: no identity, no entitlement, no URLs, no government access, no prices. */
 export const nullProvider: EntitlementProvider = {
   configured: () => false,
   auth: async () => ({ signedIn: false }),
@@ -52,6 +56,7 @@ export const nullProvider: EntitlementProvider = {
   downloadUrl: async () => null,
   govAccess: async () => "none",
   requestGovAccess: async () => null,
+  prices: async () => ({}),
 };
 
 let registered: EntitlementProvider | null = null;

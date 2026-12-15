@@ -21,7 +21,8 @@ import { escapeHtml, foldEvent, expandTurns, mergeWelcome, renderControls, rende
 import { parseHistory, serializeHistory } from "../../desktop/collab/pwa_history.ts"; // P-REMOTE.16 (ADR-0431): the on-device settled-history store (CUI fail-closed)
 import { displayStatus, laneRollup } from "../../desktop/collab/fleet_status.ts"; // P-PWA-FLEET.2: the SAME order/wording/counting the desktop dock pill uses
 import { planSync, type SyncPlan, type TargetProgress } from "../../desktop/collab/sync_state.ts"; // P-PWA-FOCUS.2: the pure unseen-per-target decision
-import { createRemoteCheckout, entitlementActive, isEntitlementDenied } from "../../desktop/collab/remote_entitlement.ts";
+import { createRemoteCheckout, entitlementActive, isEntitlementDenied, REMOTE_ACCESS_ID } from "../../desktop/collab/remote_entitlement.ts";
+import { formatPrice, parseStorePrices } from "../../desktop/renderer/plugin_catalog.ts"; // ADR-0811: the store's live price, parsed and shown the same way as the desktop drawer
 import { acceptAttachment, thumbStripHtml, MAX_ATTACHMENT_BYTES, type Attachment } from "../../desktop/renderer/composer_attachments.ts"; // P-REMOTE.8 (ADR-0229): pasted/attached images
 import { downmixMono, encodeWavPcm16, mergeTranscript, resampleLinear, WHISPER_SAMPLE_RATE } from "../../desktop/renderer/dictation.ts"; // P-REMOTE.12: pure PCM->WAV transcode (same math as the desktop mic); P-REMOTE.14 reuses mergeTranscript
 import { penWidthFor, toNormPoint, type NormPoint } from "../../desktop/collab/preview_snapshot.ts"; // P-PREVIEW-PWA.2 (ADR-0239): normalized markup strokes
@@ -1318,6 +1319,33 @@ function main(): void {
   // sign-in: on first mount, force a token refresh; if the claim already landed, connect instead of
   // paywalling. One-shot so a relay that still refuses a fresh entitled token can never loop connect->4403.
   let autoRechecked = false;
+  // ADR-0811: the price is Stripe's live price for Remote Access from the public getPrices callable (the same
+  // Firebase callable protocol as createCheckout, no token needed); this bundle carries no amount. No functions base,
+  // any failure, or no valid price for the item keeps the neutral "Monthly subscription" default.
+  const subPrice = $("sub-price");
+  let priceShown = false;
+  const loadRemotePrice = async (base: string): Promise<void> => {
+    try {
+      const res = await fetch(`${base.replace(/\/$/, "")}/getPrices`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ data: {} }),
+      });
+      const json = (await res.json().catch(() => ({}))) as { result?: { prices?: unknown }; error?: unknown };
+      if (!res.ok || json?.error) return;
+      const price = parseStorePrices(json?.result?.prices)[REMOTE_ACCESS_ID];
+      if (!price || priceShown) return;
+      subPrice.textContent = formatPrice(price);
+      const unit = price.interval === "month" ? "/mo" : price.interval === "year" ? "/yr" : "";
+      if (unit) {
+        const span = document.createElement("span");
+        span.textContent = unit;
+        subPrice.append(span);
+      }
+      subPrice.classList.remove("unpriced");
+      priceShown = true;
+    } catch { /* offline or blocked: keep the default */ }
+  };
   const showSubscribe = (): void => {
     $("sub-email").textContent = currentEmail ?? "";
     subHint.textContent = "";
@@ -1325,6 +1353,7 @@ function main(): void {
     checkoutStarted = false;
     continueBtn.hidden = true;
     show("subscribe");
+    if (cfg.functionsBaseUrl && !priceShown) void loadRemotePrice(cfg.functionsBaseUrl);
     if (autoRechecked) return;
     autoRechecked = true;
     void (async () => {

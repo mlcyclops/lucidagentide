@@ -45,7 +45,7 @@ import {
   BLACK_ARROW, FREE_PLUGINS, GATE_TEXT, PLUGIN_LICENSE_NAME, PLUGIN_LICENSE_URL, PREMIUM_PLUGINS, SPONSOR_CREDITS, SPONSOR_PACK_ID, SPONSOR_PICKS, WORLDS_GROUP, WORLD_PACKS_GROUP,
   addonActionLabel, cardActionLabel, decideAddonAction, decideCardAction, fmtDownloads, isBundle, isWorldPlugin, matchesQuery, ownedPackMeta, parseCageOrUei, parseTierPref,
   priceLabel, provenanceChip, sortFree, storeInstalledVersion,
-  type AddonAction, type CardAction, type DrawerTab, type FreePlugin, type PluginMedia, type PosterTone, type PremiumPlugin, type SoldPlugin,
+  type AddonAction, type CardAction, type DrawerTab, type FreePlugin, type PluginMedia, type PosterTone, type PremiumPlugin, type SoldPlugin, type StorePrice,
 } from "./plugin_catalog.ts";
 import { shouldResumeCheckout, type PendingCheckout } from "./pack_cta.ts";
 import { isEntitled, type AuthState, type Entitlement, type GovAccessStatus } from "../../harness/market/entitlement.ts";
@@ -113,11 +113,12 @@ export interface CardNote { tone: "info" | "ok" | "danger"; text: string }
 
 /** The footer of a premium card: meta line, the one state button, and the status note. Re-rendered alone on
  *  every state change so the card's loop keeps playing. An installed world also offers Export (ADR-0648) when
- *  `canExport`: its original signed package, to install offline on another machine. */
-export function premiumFootHtml(p: PremiumPlugin, a: CardAction, installed: boolean, note: CardNote | null, canExport = false): string {
+ *  `canExport`: its original signed package, to install offline on another machine. `price` is the store's live price
+ *  (ADR-0811); null while unknown, and the meta line then names no number. */
+export function premiumFootHtml(p: PremiumPlugin, a: CardAction, installed: boolean, note: CardNote | null, canExport = false, price: StorePrice | null = null): string {
   const meta = p.sale === "link"
     ? (p.partner ? `<span class="plg-meta">Partner: ${esc(p.partner)}</span>` : `<span class="plg-meta">Own subscription</span>`)
-    : `<span class="plg-meta">${a.kind === "owned" ? esc(ownedPackMeta(a)) : esc(priceLabel(p))}</span><button type="button" class="plg-lic" data-plg-license="${esc(p.id)}">${installed ? "License" : "License terms"}</button>`
+    : `<span class="plg-meta">${a.kind === "owned" ? esc(ownedPackMeta(a)) : esc(priceLabel(p, price))}</span><button type="button" class="plg-lic" data-plg-license="${esc(p.id)}">${installed ? "License" : "License terms"}</button>`
       // P-PLUGINS.PREMIUM2 (ADR-0699): several licenses go through a quote, in the browser
       + (p.quoteUrl ? `<button type="button" class="plg-lic" data-plg-ext="${esc(p.quoteUrl)}" data-tip="${esc(tipValue("Request a quote", `Pricing for more than one ${p.name} license.`))}">Request a quote</button>` : "");
   const exportBtn = installed && canExport && isWorldPlugin(p) ? `<button type="button" class="plg-lic" data-plg-wexport="${esc(p.id)}">Export</button>` : "";
@@ -138,14 +139,14 @@ export function worldsGridHtml(cards: readonly string[], searching: boolean, ope
     + `<span>${capped ? `Show all ${cards.length} worlds` : "Show fewer worlds"}</span>${icon("chevronDown", 13)}</button>`);
 }
 
-export function premiumCardHtml(p: PremiumPlugin, a: CardAction, installed: boolean, note: CardNote | null, canExport = false): string {
+export function premiumCardHtml(p: PremiumPlugin, a: CardAction, installed: boolean, note: CardNote | null, canExport = false, price: StorePrice | null = null): string {
   return `<article class="plg-card" data-plg-card="${esc(p.id)}">${shotHtml(p.id, p.name, p.media)}
     <div class="plg-cbody">
       <b class="plg-name">${esc(p.name)}</b>
       <span class="plg-kind">${esc(p.kicker)}</span>
       <p class="plg-pitch">${esc(p.pitch)}</p>
       <p class="plg-lucid"><span>With LUCID Agent</span>${esc(p.lucid)}</p>
-      <div class="plg-foot-slot" data-plg-foot="${esc(p.id)}">${premiumFootHtml(p, a, installed, note, canExport)}</div>
+      <div class="plg-foot-slot" data-plg-foot="${esc(p.id)}">${premiumFootHtml(p, a, installed, note, canExport, price)}</div>
     </div>
   </article>`;
 }
@@ -251,25 +252,31 @@ export function sponsorPickerSheetHtml(worlds: readonly PremiumPlugin[], owned: 
   </div>`;
 }
 
-/** What a purchase gives, the first line of its license sheet. */
-function buySheetLead(p: SoldPlugin, picks: readonly string[]): string {
+/** What a purchase gives, the first line of its license sheet. ADR-0811: the price line comes from the store's live
+ *  price (priceLabel); with it unknown, a pack says the same sentences without a number, and an app says its price
+ *  is shown at checkout. */
+function buySheetLead(p: SoldPlugin, picks: readonly string[], price: StorePrice | null): string {
+  const lead = price ? `${priceLabel(p, price)}. ` : "";
   if (p.id === SPONSOR_PACK_ID) {
     const names = picks.map((id) => PREMIUM_PLUGINS.find((w) => w.id === id)?.name ?? id).join(", ");
-    return `One-time ${p.price}. Your ${SPONSOR_PICKS} picks unlock right after checkout: ${names}. You also bank ${SPONSOR_CREDITS} world credits to spend on any world over the next 3 years.`;
+    return `${lead}Your ${SPONSOR_PICKS} picks unlock right after checkout: ${names}. You also bank ${SPONSOR_CREDITS} world credits to spend on any world over the next 3 years.`;
   }
-  if (isBundle(p)) return `One-time ${p.price}. Every Lucid Agent World unlocks right after checkout, plus every world released in the next 3 years, yours to keep.`;
+  if (isBundle(p)) return `${lead}Every Lucid Agent World unlocks right after checkout, plus every world released in the next 3 years, yours to keep.`;
   // P-PLUGINS.PREMIUM2 (ADR-0699): a subscription says so, and where a team goes for several licenses.
-  if (p.billing === "monthly") return `${priceLabel(p)}, billed monthly. It runs on this machine.${p.quoteUrl ? " For more than one license, use Request a quote on its card." : ""}`;
-  return `One-time ${p.price}. Yours for good, with free updates. It runs on this machine and never needs to call home.`;
+  const quote = p.quoteUrl ? " For more than one license, use Request a quote on its card." : "";
+  if (!price) return `${priceLabel(p, null)}. It runs on this machine.${quote}`;
+  if (price.interval) return `${priceLabel(p, price)}, billed ${price.interval === "year" ? "yearly" : "monthly"}. It runs on this machine.${quote}`;
+  return `${lead}Yours for good, with free updates. It runs on this machine and never needs to call home.${quote}`;
 }
 
 /** The license, shown before checkout (ADR-0464). Continue stays disabled until the box is ticked. A Sponsor pack
- *  carries its `picks` to checkout on the Continue button (P-WORLDS.STORE1). */
-export function buySheetHtml(p: SoldPlugin, picks: readonly string[] = []): string {
+ *  carries its `picks` to checkout on the Continue button (P-WORLDS.STORE1). `price`: the store's live price, null
+ *  while unknown (ADR-0811). */
+export function buySheetHtml(p: SoldPlugin, picks: readonly string[] = [], price: StorePrice | null = null): string {
   const carry = picks.length ? ` data-plg-picks="${esc(picks.join(","))}"` : "";
   return `<div class="plg-sheet" role="dialog" aria-modal="true" aria-labelledby="plgSheetTitle">
     <div class="plg-sheet-h"><b id="plgSheetTitle">Buy ${esc(p.name)}</b><button type="button" class="set-close" data-plg-sheet-close aria-label="Close">${icon("close", 15)}</button></div>
-    <p class="plg-sheet-price">${esc(buySheetLead(p, picks))}</p>
+    <p class="plg-sheet-price">${esc(buySheetLead(p, picks, price))}</p>
     <p class="plg-sheet-sub">${esc(PLUGIN_LICENSE_NAME)}, in short:</p>
     <ul class="plg-sheet-list">
       <li>A perpetual license for one user, not transferable, to run ${isBundle(p) ? "each unlocked world" : "the plugin"} inside LUCID Agent.</li>
@@ -487,6 +494,9 @@ export function createPluginsFlyout(deps: PluginsFlyoutDeps): PluginsFlyout {
   const busy = new Set<string>();
   const notes = new Map<string, CardNote>();
   let gov: GovAccessStatus = "none";
+  /** ADR-0811: the store's live prices by catalog id, from the last answer; an id not in it has an unknown price. */
+  let prices: Record<string, StorePrice> = {};
+  const priceOf = (id: string): StorePrice | null => prices[id] ?? null;
   let govFormOpen = false;
   let govError = "";
   /** A purchase the user started and that a browser detour interrupted (sign-in or Stripe Checkout). */
@@ -508,6 +518,7 @@ export function createPluginsFlyout(deps: PluginsFlyoutDeps): PluginsFlyout {
       installedVersion: storeInstalledVersion(installed.get(p.id)),
       busy: busy.has(p.id),
       nowIso: new Date(deps.now()).toISOString(),
+      price: priceOf(p.id),
     });
   }
 
@@ -525,7 +536,7 @@ export function createPluginsFlyout(deps: PluginsFlyoutDeps): PluginsFlyout {
   function paintFoot(id: string): void {
     const p = premium(id);
     const slot = root?.querySelector(`[data-plg-foot="${CSS.escape(id)}"]`);
-    if (p && slot) slot.innerHTML = premiumFootHtml(p, actionFor(p), storeInstalledVersion(installed.get(id)) !== null, notes.get(id) ?? null, !!deps.worldExportUrl);
+    if (p && slot) slot.innerHTML = premiumFootHtml(p, actionFor(p), storeInstalledVersion(installed.get(id)) !== null, notes.get(id) ?? null, !!deps.worldExportUrl, priceOf(id));
     const a = addon(id);
     const aslot = root?.querySelector(`[data-plg-afoot="${CSS.escape(id)}"]`);
     if (a && aslot) aslot.innerHTML = addonFootHtml(a, addonActionFor(id), notes.get(id) ?? null, !!deps.pickFile);
@@ -559,7 +570,7 @@ export function createPluginsFlyout(deps: PluginsFlyoutDeps): PluginsFlyout {
     // section's. P-WORLDS.STORE1: packs first, then worlds, then Civilian and Government.
     const cards = (keep: (p: PremiumPlugin) => boolean) => PREMIUM_PLUGINS
       .filter((p) => keep(p) && matchesQuery([p.name, p.kicker, p.pitch, p.lucid, p.sale === "link" ? (p.partner ?? "") : "", p.group ?? ""], query))
-      .map((p) => premiumCardHtml(p, actionFor(p), storeInstalledVersion(installed.get(p.id)) !== null, notes.get(p.id) ?? null, !!deps.worldExportUrl));
+      .map((p) => premiumCardHtml(p, actionFor(p), storeInstalledVersion(installed.get(p.id)) !== null, notes.get(p.id) ?? null, !!deps.worldExportUrl, priceOf(p.id)));
     const packCards = cards((p) => p.group === WORLD_PACKS_GROUP);
     const civ = cards((p) => p.section === "civilian" && !p.group);
     const worldCards = cards((p) => p.group === WORLDS_GROUP);
@@ -608,6 +619,12 @@ export function createPluginsFlyout(deps: PluginsFlyoutDeps): PluginsFlyout {
     const prov = deps.provider();
     const signedIn = deps.user().signedIn;
     const sold = PREMIUM_PLUGINS.filter((p) => p.sale === "buy");
+    // ADR-0811: the live prices load beside the entitlements but never hold them up. Cards first show no number, and
+    // their feet repaint when the store answers; a failed answer leaves every price unknown.
+    void prov.prices().catch((): Record<string, StorePrice> => ({})).then((p) => {
+      prices = p;
+      if (root) paintAllFeet();
+    });
     const [list, entList, govStatus] = await Promise.all([
       deps.pluginsList().catch(() => null),
       signedIn ? Promise.all(sold.map((p) => prov.entitlement(p.id).catch(() => null))) : Promise.resolve(sold.map(() => null)),
@@ -925,7 +942,7 @@ export function createPluginsFlyout(deps: PluginsFlyoutDeps): PluginsFlyout {
       // P-WORLDS.STORE1: Sponsor picks its worlds before the license sheet; every other sale goes straight to it.
       case "buy":
         if (p.sale !== "buy") return;
-        showSheet(p.id === SPONSOR_PACK_ID ? sponsorPickerSheetHtml(WORLD_PLUGINS, ownedWorlds()) : buySheetHtml(p));
+        showSheet(p.id === SPONSOR_PACK_ID ? sponsorPickerSheetHtml(WORLD_PLUGINS, ownedWorlds()) : buySheetHtml(p, [], priceOf(p.id)));
         return;
       case "redeem": await redeem(p); return;
       case "install": case "update": await install(p); return;
@@ -963,7 +980,7 @@ export function createPluginsFlyout(deps: PluginsFlyoutDeps): PluginsFlyout {
     const p = premium(SPONSOR_PACK_ID);
     const picks = pickedWorlds();
     if (!p || p.sale !== "buy" || picks.length !== SPONSOR_PICKS) return;
-    showSheet(buySheetHtml(p, picks));
+    showSheet(buySheetHtml(p, picks, priceOf(p.id)));
   }
 
   /** P-WORLDS.STORE1: spend a Sponsor world credit on this world, then install it like a purchase. */
@@ -1020,8 +1037,9 @@ export function createPluginsFlyout(deps: PluginsFlyoutDeps): PluginsFlyout {
     closeSheet();
     setNote(id, { tone: "info", text: "Opening checkout in your browser." });
     const prov = deps.provider();
-    // P-PLUGINS.PREMIUM2 (ADR-0699): a monthly app checks out as a subscription
-    const url = await prov.checkoutUrl(id, p.billing === "monthly" ? "subscription" : "one-time", picks?.length ? { picks } : undefined).catch(() => null);
+    // P-PLUGINS.PREMIUM2 (ADR-0699): a recurring app checks out as a subscription. ADR-0811: the interval is the
+    // store's live price; the add-on backend sets the Stripe mode from its own catalog either way.
+    const url = await prov.checkoutUrl(id, priceOf(id)?.interval ? "subscription" : "one-time", picks?.length ? { picks } : undefined).catch(() => null);
     if (url) {
       pending = { packId: id, packName: p.name, startedAt: deps.now(), stage: "checkout" };
       deps.openExternal(url);

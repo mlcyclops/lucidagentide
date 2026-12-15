@@ -3,7 +3,8 @@
 A Lucid Agent World is a purchasable add-on pack for the Visualize view (ADR-0648). It brings its own cast (the hub
 is the boss, agents are the fleet lanes, subagents are the helpers), stages, sky, ambient particles, three
 throwables, a storm, a commit set piece and user options. It ships as a signed `.lplugin.zip` of kind `world`,
-is sold like a premium plugin ($9.99 one-time), and installs through the same gates as every plugin.
+is sold like a premium plugin (a one-time purchase; the price lives in the add-on price book, `BD/PRICING.md` in
+TechLead187/lucidagentIDEaddon), and installs through the same gates as every plugin.
 
 ## 1. The contract
 
@@ -224,10 +225,12 @@ In `lucidagentIDEaddon/entitlements` (see its README, "Lucid Agent Worlds"):
 
 1. Upload: `bun run scripts/upload_packs.ts --src dist --only world-<key>` (try `--dry-run` first). It lands at
    `plugins/world-<key>.lplugin.zip` in the private bucket with its version as metadata.
-2. Price: one row per world in the pricing files (999 usd, one-time) and `scripts/stripe_setup.ts --kind plugin`
-   creates the product and the `PLG-WORLD-<KEY>-OTF` price.
+2. Price: add the world's row to the add-on price book (`BD/PRICING.md`, one-time), then create it in Stripe with the
+   add-on's `scripts/stripe_setup.ts --kind plugin`, which makes the product and the `PLG-WORLD-<KEY>-OTF` price. No
+   price is written in this repository (ADR-0811).
 3. Catalog: the world's row in `catalog.json`, `functions/src/catalog.ts` and the website buy catalog, plus its card in
-   `desktop/renderer/plugin_catalog.ts` (group "Lucid Agent Worlds", price "$9.99", the same lookup key).
+   `desktop/renderer/plugin_catalog.ts` (group "Lucid Agent Worlds", the same lookup key). The card has no price of its
+   own: the Plugins drawer reads Stripe's price at runtime from the add-on `getPrices` callable.
 4. Card media: the card plays `desktop/renderer/assets/plugins/world-<key>-loop.mp4` over `world-<key>-poster.webp`
    (720x406 H.264, no audio, under 900 KB; poster 720x405 webp). Build both from the world's filmed short with
    `plugin-media/_build/build_worlds.py build <key>` (outside the repo; tuning in `worlds.json`). Rebuild the two

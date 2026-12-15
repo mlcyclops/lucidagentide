@@ -3,7 +3,7 @@
 
 // desktop/collab/remote_entitlement.ts — P-REMOTE.6 (ADR-0227): the phone PWA's PURE, DOM-free unentitled path.
 //
-// Remote Access is a paid tier: a $9.99/mo Stripe subscription delivered as a Firebase custom claim
+// Remote Access is a paid tier: a monthly Stripe subscription delivered as a Firebase custom claim
 // (`premium`, or `admin` which rides free and implies premium). The relay is the AUTHORITATIVE gate — it
 // verifies the claim (P-REMOTE.1) and refuses an unentitled socket with a 4403 close. This module is the
 // CLIENT-side glue that turns that refusal into a "Subscribe" flow: detect the 4403, ask the private backend

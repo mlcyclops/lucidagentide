@@ -73,7 +73,7 @@ _(ADR-0208 through ADR-0216 predate this window slightly but landed in the same 
 | ADR | Title | Status |
 |---|---|---|
 | **ADR-0226** | P-REMOTE: drive the running desktop LUCID from a phone browser - E2E collab room over a GCP-hosted rendezvous (Cloud Run relay + Firebase-Auth gate + hosted guest PWA) | Accepted (scope/plan) |
-| **ADR-0227** | P-REMOTE goes multi-tenant: the ~$9.99/mo Remote Access tier, claims-gated relay admission, admin dashboard (amends ADR-0226) | Accepted (scope/plan) |
+| **ADR-0227** | P-REMOTE goes multi-tenant: the monthly Remote Access tier, claims-gated relay admission, admin dashboard (amends ADR-0226) | Accepted (scope/plan) |
 
 **Increments already built in the working tree** (uncommitted): 
 

@@ -3,7 +3,7 @@
 
 // harness/scripts/demo_premote6.ts — P-REMOTE.6 (ADR-0227): the phone's paid-tier unentitled→Subscribe path.
 //
-// Remote Access is a $9.99/mo Stripe subscription delivered as a Firebase `premium` (or `admin`, rides free)
+// Remote Access is a monthly Stripe subscription delivered as a Firebase `premium` (or `admin`, rides free)
 // custom claim. The RELAY is the authoritative gate — a verified-but-unentitled token is refused 4403. This
 // drives that exact path over a REAL gated relay: an entitled phone goes live (never shown Subscribe), an
 // unentitled phone is refused and the pure detector routes it to Subscribe, `createRemoteCheckout` opens a

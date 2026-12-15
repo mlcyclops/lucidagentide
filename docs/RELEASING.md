@@ -12,6 +12,13 @@ suggests the free LUCID Agent IDE costs money. Prices appear only on explicit sa
 (store.lucid-agents.com/buy), and there only behind a **Show price** disclosure. The app's own Plugins drawer may show
 prices.
 
+No product price is written in this repository at all: not in code, docs, ADRs, status files, tests, demos or comments.
+This repo is public. The add-on repo's `BD/PRICING.md` (TechLead187/lucidagentIDEaddon) is the price book, and Stripe's
+active price per catalog item is what is charged. The Plugins drawer and the Remote PWA read that price at runtime from
+the add-on `getPrices` callable (ADR-0811); an item it does not return shows no number. Write "a one-time purchase",
+"a monthly subscription" or a pointer to the price book instead of a figure. Model and provider token prices are not
+our pricing and are exempt.
+
 ## 1. This repo (mlcyclops/lucidagentide)
 
 1. `git fetch --all --prune`; master must match origin. Merge the PRs that ship in the release first.

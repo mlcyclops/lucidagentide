@@ -59,6 +59,7 @@
     /* subscribe */
     #subscribe-view .price { font-size: 40px; font-weight: 700; color: var(--cyan); line-height: 1; margin: 16px 0; display: flex; align-items: baseline; justify-content: center; gap: 4px; }
     #subscribe-view .price span { font-size: 16px; color: var(--txt3); font-weight: 500; }
+    #subscribe-view .price.unpriced { font-size: 20px; color: var(--txt2); font-weight: 600; }
     #sub-email { font-size: 14px; color: var(--txt2); overflow: hidden; text-overflow: ellipsis; max-width: 100%; margin-bottom: 28px; background: var(--bg1); padding: 8px 16px; border-radius: 99px; border: 1px solid var(--line); font-weight: 500; }
     #subscribe-view .actions { display: flex; flex-direction: column; gap: 12px; width: 100%; max-width: 340px; align-items: center; }
     #sub-hint { min-height: 20px; font-size: 13px; color: var(--amber); margin-top: 16px; max-width: 320px; }
@@ -648,7 +649,8 @@
     <img class="mark" src="./icon.svg?v=3" alt="LUCID Logo" />
     <h1>Remote Access</h1>
     <p class="value-prop" style="margin-bottom:12px;">Drive your desktop LUCID agent from your phone, anywhere. This account isn't subscribed yet.</p>
-    <div class="price">$9.99<span>/mo</span></div>
+    <!-- ADR-0811: no amount here; app.ts fills in Stripe's live price from the getPrices callable when it answers. -->
+    <div class="price unpriced" id="sub-price">Monthly subscription</div>
     <div id="sub-email"></div>
     <div class="actions">
       <button id="subscribe-btn" class="btn-primary">Subscribe</button>

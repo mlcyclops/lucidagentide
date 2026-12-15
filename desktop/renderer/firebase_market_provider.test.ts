@@ -119,6 +119,22 @@ describe("makeFirebaseMarketProvider", () => {
     expect(await p.entitlement("p1")).toBeNull();
     expect(await p.downloadUrl("p1")).toBeNull();
   });
+
+  test("ADR-0811: prices() calls getPrices with no token, keeps valid entries, and reads any error as {}", async () => {
+    // Fixture amounts, not the price list.
+    reply = () => ({ ok: true, body: { result: { prices: { a: { cents: 1234, currency: "usd", interval: null }, b: { cents: "1234", currency: "usd", interval: null } } } } });
+    const out = signedIn({ user: { signedIn: false }, token: null });
+    expect(await out.prices()).toEqual({ a: { cents: 1234, currency: "usd", interval: null } });
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.url).toBe(`${BASE}/getPrices`);
+    expect(calls[0]!.auth).toBeNull();
+    expect(calls[0]!.body).toEqual({ data: {} });
+    reply = () => ({ ok: true, body: { result: null } });
+    expect(await out.prices()).toEqual({});
+    reply = () => ({ ok: false, body: { error: { message: "unavailable" } } });
+    expect(await out.prices()).toEqual({});
+    expect(await nullProvider.prices()).toEqual({});
+  });
 });
 
 describe("registerFirebaseMarketProvider", () => {

@@ -9,8 +9,10 @@
 //   2. the Lucid Agent Worlds show exactly two full rows at the drawer's column count, the rest folded; the toggle
 //      under them ("Show all N worlds") is topmost, a real click unfolds every world, a second folds them again; the
 //      Civilian apps follow the folded worlds; a search lists every matching world with no fold and no toggle;
-//   3. the LUCID Meeting Hub card reads "$9.99/mo per license" with a topmost "Request a quote" (an https link), and the
-//      Tactical GenAI Trainer card reads "$9.99/mo"; auditBoxes is clean on both cards and on the toggle.
+//   3. the LUCID Meeting Hub card's price line says it is priced "per license" and carries a topmost "Request a quote"
+//      (an https link), and the Tactical GenAI Trainer card shows a price line: the store's live price or "Price shown
+//      at checkout" (ADR-0811: no amount is asserted, prices come from Stripe at runtime); auditBoxes is clean on both
+//      cards and on the toggle.
 // The old bundle fails at step 1 (the rail button opened FREE).
 //
 // Setup (never a user's session): bun desktop/scripts/fleet_demo/start_qa_fleet.mjs 7811, then the QA page open in a
@@ -112,10 +114,12 @@ export async function verifyPremium2(page, base) {
       await click("[data-plg-worlds-more]", `${size.name}: Show fewer worlds`);
       await until(async () => (await worlds())?.shown === 2 * w.cols, `${size.name}: Show fewer did not fold the worlds back`);
 
-      // 3. the two monthly apps
-      const meta = (id) => page.$eval(`[data-plg-card="${id}"] .plg-meta`, (e) => e.textContent?.trim());
-      assert((await meta("lucid-meeting-hub")) === "$9.99/mo per license", `${size.name}: Meeting Hub reads ${await meta("lucid-meeting-hub")}`);
-      assert((await meta("tactical-genai-trainer")) === "$9.99/mo", `${size.name}: the Trainer reads ${await meta("tactical-genai-trainer")}`);
+      // 3. the two subscription apps. ADR-0811: the price is the store's live Stripe price (or no number while it is
+      // unknown), so the demo checks the shape of the line, never an amount.
+      const meta = (id) => page.$eval(`[data-plg-card="${id}"] .plg-meta`, (e) => e.textContent?.trim() ?? "");
+      const hubMeta = await meta("lucid-meeting-hub"), tgtMeta = await meta("tactical-genai-trainer");
+      assert(hubMeta.endsWith("per license") || hubMeta === "Priced per license, shown at checkout", `${size.name}: Meeting Hub reads ${hubMeta}`);
+      assert(/^(One-time )?\$[\d,]+\.\d{2}(\/(mo|yr))?$/.test(tgtMeta) || tgtMeta === "Price shown at checkout", `${size.name}: the Trainer reads ${tgtMeta}`);
       const quote = '[data-plg-card="lucid-meeting-hub"] [data-plg-ext]';
       assert((await page.$eval(quote, (e) => e.textContent?.trim())) === "Request a quote", `${size.name}: no Request a quote on the Meeting Hub card`);
       assert((await page.$eval(quote, (e) => e.getAttribute("data-plg-ext") ?? "")).startsWith("https://"), `${size.name}: the quote link is not https`);
@@ -129,7 +133,7 @@ export async function verifyPremium2(page, base) {
       await page.keyboard.type("world");
       const found = await until(async () => { const v = await worlds(); return v && !v.more && v.shown === v.total ? v : null; }, `${size.name}: a search still folds the worlds`);
       await page.$eval(".plg-drawer .plg-search", (e) => { e.value = ""; e.dispatchEvent(new Event("input", { bubbles: true })); });
-      results.push({ size: size.name, landing: "premium", worlds: `${w.shown} of ${w.total} at ${w.cols} columns, toggle unfolds and folds`, search: `${found.shown} worlds unfolded`, prices: "Meeting Hub $9.99/mo per license + quote, Trainer $9.99/mo" });
+      results.push({ size: size.name, landing: "premium", worlds: `${w.shown} of ${w.total} at ${w.cols} columns, toggle unfolds and folds`, search: `${found.shown} worlds unfolded`, prices: `Meeting Hub "${hubMeta}" + quote, Trainer "${tgtMeta}"` });
       await closeDrawer();
     }
   } finally {
@@ -151,6 +155,6 @@ if (import.meta.main || (typeof process !== "undefined" && process.argv[1]?.ends
     const page = (await browser.pages()).find((p) => p.url().startsWith(url));
     if (!page) throw new Error(`No page at ${url}`);
     console.log(JSON.stringify(await verifyPremium2(page, url), null, 2));
-    console.log("ADR-0699 passed: the Plugins drawer lands on Premium, the worlds fold to two rows with a working toggle, and the Meeting Hub and Trainer show their monthly prices (Hub per license with a quote), wide and narrow.");
+    console.log("ADR-0699 passed: the Plugins drawer lands on Premium, the worlds fold to two rows with a working toggle, and the Meeting Hub and Trainer show a price line from the store, or the at-checkout line when it is unknown (Hub per license with a quote), wide and narrow.");
   } finally { await browser.disconnect(); }
 }
