@@ -773,15 +773,16 @@ fn listen_on(source: Box<dyn Source>, dir: &Path, listen: &str, tls: Arc<ServerC
     std::thread::Builder::new()
         .name("relay-api-port".into())
         .spawn(move || {
-            for conn in listener.incoming() {
-                let Ok(tcp) = conn else { continue };
+            let mut workers = crate::meet::workers::Listener::default();
+            while let Some(tcp) = workers.accept(&listener) {
                 let Ok(peer) = tcp.peer_addr() else { continue };
                 let address = address_of(&peer);
                 let Some(slot) = Slot::take(&port, &address) else {
                     port.refusals.note(&address);
                     continue;
                 };
-                let _ = std::thread::Builder::new().name("relay-api".into()).spawn(move || {
+                let Some(worker) = workers.slot(false) else { continue };
+                workers.spawn("relay-api", worker, move || {
                     serve(&slot.port, tcp, &address, peer.ip());
                     drop(slot);
                 });
@@ -889,6 +890,7 @@ fn write(w: &mut Tls, r: &Reply) -> std::io::Result<()> {
 /// One request: Ok(false) when the connection closes after it.
 fn one(port: &Port, reader: &mut BufReader<Tls>, ip: IpAddr, cert: Option<&ClientCert>) -> std::io::Result<bool> {
     let Some(head) = read_head(reader)? else { return Ok(false) };
+    let Some(_active) = crate::meet::workers::admit(reader.get_mut())? else { return Ok(false) };
     if let Some(refusal) = port.api.profile_refusal() {
         write(reader.get_mut(), &refusal)?;
         crate::meet::drain_unread(reader, &head, false);

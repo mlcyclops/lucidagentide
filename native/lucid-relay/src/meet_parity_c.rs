@@ -753,6 +753,7 @@ pub struct Pc {
     crl_in_force: Option<PathBuf>,
     /// DOD-1 1: shared with all protected listeners, never serialized.
     profile: Arc<ProfileGate>,
+    profile_status: ProfileStatus,
     /// The release minimums per app (FE-1p 3.4 reads them for the client gate).
     pub(crate) minimums: Option<Minimums>,
     store: Option<op::Store>,
@@ -800,8 +801,46 @@ impl ProfileGate {
     }
 }
 
+/// Kept under the hub lock, never put in the public health response or the replicated state.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ProfileStatus {
+    IssuerPc,
+    Verified,
+    Missing,
+    Unsupported,
+    Unavailable,
+    Invalid,
+    Mismatch,
+    Enclave,
+}
+
+impl ProfileStatus {
+    fn signed(policy: &Obj, government: bool, enclave: bool) -> Self {
+        match op::signer_terms(policy) {
+            Err(_) => Self::Invalid,
+            Ok(terms) if terms.government != government => Self::Mismatch,
+            Ok(terms) if terms.version >= 2 && terms.enclave != enclave => Self::Enclave,
+            Ok(_) => Self::Verified,
+        }
+    }
+
+    pub(crate) fn issue(self) -> Option<&'static str> {
+        Some(match self {
+            Self::IssuerPc | Self::Verified => return None,
+            Self::Missing => "policy-missing",
+            Self::Unsupported => "policy-unsupported",
+            Self::Unavailable => "policy-unavailable",
+            Self::Invalid => "policy-invalid",
+            Self::Mismatch => "policy-mismatch",
+            Self::Enclave => "policy-enclave",
+        })
+    }
+}
+
 impl Pc {
-    fn set_profile_blocked(&self, blocked: bool) {
+    fn set_profile(&mut self, status: ProfileStatus) {
+        self.profile_status = status;
+        let blocked = status.issue().is_some();
         if self.profile.0.swap(blocked, Ordering::AcqRel) == blocked {
             return;
         }
@@ -822,6 +861,7 @@ impl Pc {
             government: false,
             crl_in_force: None,
             profile: Arc::default(),
+            profile_status: ProfileStatus::IssuerPc,
             minimums: None,
             store: None,
             ai_maps: None,
@@ -861,14 +901,15 @@ impl Hub {
         st.pc.capacity = None;
         st.pc.signer = self.signer.clone();
         // State has already been replayed. A saved match must still be signed by this deployment's root.
-        let blocked = match st.ext.get("pc").and_then(|p| p.get("signer_policy")) {
-            None | Some(Value::Null) => crate::meet_tls::government_mismatch(s.government, None),
-            Some(Value::Object(policy)) => {
-                crate::meet_tls::government_mismatch(s.government, Some(policy)) || !st.pc_root().is_some_and(|root| op::verify_signer_policy(&root, policy))
+        let status = match st.ext.get("pc").and_then(|p| p.get("signer_policy")) {
+            None | Some(Value::Null) if !s.government && s.signer_url.is_empty() && self.signer.is_none() => ProfileStatus::IssuerPc,
+            None | Some(Value::Null) => ProfileStatus::Missing,
+            Some(Value::Object(policy)) if st.pc_root().is_some_and(|root| op::verify_signer_policy(&root, policy)) => {
+                ProfileStatus::signed(policy, s.government, s.enclave)
             }
-            Some(_) => true,
+            Some(_) => ProfileStatus::Invalid,
         };
-        st.pc.set_profile_blocked(blocked);
+        st.pc.set_profile(status);
     }
 
     pub fn pc_government_mismatch(&self) -> bool {
@@ -879,12 +920,15 @@ impl Hub {
         self.st.lock().pc.profile.clone()
     }
 
-    /// No response can replace a held policy. A first boot with a signer but no verifiable answer
-    /// stays closed, except for a standard signer that has no policy operation.
+    pub(crate) fn pc_profile_status(&self) -> ProfileStatus {
+        self.st.lock().pc.profile_status
+    }
+
+    /// A refusal or timeout is not a profile. Keep a verified decision, including a mismatch.
     pub(crate) fn pc_policy_unavailable(&self, legacy: bool) {
-        let st = self.st.lock();
+        let mut st = self.st.lock();
         if st.ext.get("pc").and_then(|p| p.get("signer_policy")).is_none_or(Value::is_null) {
-            st.pc.set_profile_blocked(st.pc.government || !legacy);
+            st.pc.set_profile(if legacy { ProfileStatus::Unsupported } else { ProfileStatus::Unavailable });
         }
     }
 
@@ -1174,56 +1218,42 @@ impl State {
         self.pc_store()?.get_sha256(digest)?.get("policy").and_then(Value::as_object).cloned()
     }
 
-    /// _pc_set_signer_policy: take a root-signed signer policy (the signer's, or an issuer-PC upload). Ok(true) when it
-    /// replaced the one held; a bad one is refused (`strict`) or logged.
-    fn pc_set_signer_policy(&mut self, policy: Option<&Value>, strict: bool) -> R<bool> {
-        let policy = match policy {
-            Some(Value::Object(o)) => o,
-            _ if strict => return bad("signer_policy must be the root-signed signer policy"),
-            _ => return Ok(false),
-        };
+    /// Take a root-signed signer policy (the signer's, or an issuer-PC upload).
+    fn pc_set_signer_policy(&mut self, policy: Option<&Value>) -> R<()> {
+        let Some(Value::Object(policy)) = policy else { return bad("signer_policy must be the root-signed signer policy") };
         let same = self.pc_part().get("signer_policy").and_then(Value::as_object) == Some(policy);
-        if same && !self.pc_government_mismatch() {
-            return Ok(false);
+        if same && self.pc.profile_status == ProfileStatus::Verified {
+            return Ok(());
         }
         let Some(root) = self.pc_root() else { return Err(E::Unavailable(NO_POLICIES.into())) };
         if !op::verify_signer_policy(&root, policy) {
-            if strict {
-                return forbidden(SIGNER_POLICY_BAD);
-            }
-            log_warn("the signer's policy is not signed by this relay's root; ignored");
-            return Ok(false);
+            return forbidden(SIGNER_POLICY_BAD);
         }
         // Close before changing any state. Only a verified matching replacement can reopen it.
-        let blocked = crate::meet_tls::government_mismatch(self.pc.government, Some(policy));
-        if blocked {
-            self.pc.set_profile_blocked(true);
+        let status = ProfileStatus::signed(policy, self.pc.government, self.pc.enclave);
+        if status.issue().is_some() {
+            self.pc.set_profile(status);
         }
-        if matches!(pj::as_num(policy.get("v")), Some(v) if v == 2.0 || v == 3.0) && pj::truthy(policy.get("enclave")) != self.pc.enclave {
-            // invariant 4: the root's word on the enclave and relay.json must agree
-            let words = if self.pc.enclave { ENCLAVE_OFF } else { ENCLAVE_ON };
-            if strict {
-                return forbidden(words);
+        if !same {
+            // Keep even a signed mismatch so restart cannot restore a superseded match.
+            log_info(&format!("signer policy taken v={} issued={}", kv_of(policy.get("v")), kv_of(policy.get("issued"))));
+            self.pc_part().insert("signer_policy".into(), Value::Object(policy.clone()));
+            self.pc.store = None;
+            self.pc.ai_maps = None; // and every AI map
+            self.pc.maps = None; // and every storage map
+            self.pc.capacity = None; // and the capacity policy
+            self.dirty = true;
+            self.orgs_book_changed(); // FE-1p 2.1: signed orgs follow the new signer policy
+        }
+        match status {
+            ProfileStatus::Enclave => forbidden(if self.pc.enclave { ENCLAVE_OFF } else { ENCLAVE_ON }),
+            ProfileStatus::Invalid => forbidden("the signer policy is malformed"),
+            ProfileStatus::Mismatch => forbidden(crate::meet_tls::GOV_MISMATCH_WORDS),
+            _ => {
+                self.pc.set_profile(status);
+                Ok(())
             }
-            m::log_error(&format!("signer policy not taken: {words}"));
-            return Ok(false);
         }
-        if same {
-            self.pc.set_profile_blocked(blocked);
-            return Ok(false);
-        }
-        log_info(&format!("signer policy taken v={} issued={}", kv_of(policy.get("v")), kv_of(policy.get("issued"))));
-        self.pc_part().insert("signer_policy".into(), Value::Object(policy.clone()));
-        self.pc.store = None;
-        self.pc.ai_maps = None; // and every AI map
-        self.pc.maps = None; // and every storage map
-        self.pc.capacity = None; // and the capacity policy
-        self.dirty = true;
-        self.orgs_book_changed(); // FE-1p 2.1: signed orgs follow the new signer policy
-        if !blocked {
-            self.pc.set_profile_blocked(false);
-        }
-        Ok(true)
     }
 
     /// _pc_accept: check and store one signed policy: (verified, new). 403 for a refusal (its words), 400 for its
@@ -2571,13 +2601,11 @@ impl Hub {
     /// and every org's current policy. Answers how many policies were new.
     pub fn pc_take_policies(&self, wires: Option<&Value>, signer_policy: Option<&Value>, cancels: Option<&Value>, lowerings: Option<&Value>) -> usize {
         let mut st = self.st.lock();
-        let taken = st.pc_set_signer_policy(signer_policy, false);
-        if st.pc_part().get("signer_policy").is_none_or(Value::is_null) {
-            // A signer answered but supplied no usable policy. Never infer the standard profile.
-            st.pc.set_profile_blocked(true);
-            return 0;
-        }
-        if taken.is_err() {
+        if let Err(e) = st.pc_set_signer_policy(signer_policy) {
+            if st.pc_part().get("signer_policy").is_none_or(Value::is_null) {
+                st.pc.set_profile(if signer_policy.is_none_or(Value::is_null) { ProfileStatus::Missing } else { ProfileStatus::Invalid });
+            }
+            log_warn(&format!("signer policy not taken: {}", e.message()));
             return 0;
         }
         let mut new = 0;
@@ -2623,7 +2651,7 @@ impl Hub {
                 if self.signer.is_some() {
                     return bad(SIGNER_POLICY_FROM_SIGNER);
                 }
-                st.pc_set_signer_policy(Some(sp), true)?;
+                st.pc_set_signer_policy(Some(sp))?;
             }
             st.ai_policy_gates(signed.and_then(|s| s.get("policy")), edition.as_deref())?; // AI-1 1.3 and 1.5
             Ok(st.pc_accept(signed)?.0)
@@ -4365,14 +4393,24 @@ mod tests {
             hub.pc_configure(&m::Settings { client_ca: ca.clone(), government: on, ..Default::default() });
             let gate = hub.pc_profile_gate();
             assert_eq!(gate.blocked(), on, "only the standard profile allows issuer-PC bootstrap");
-            hub.pc_policy_unavailable(false);
-            assert!(gate.blocked(), "no response from a configured signer is not a match");
-            hub.pc_policy_unavailable(true);
-            assert_eq!(gate.blocked(), on, "legacy signer without org_policies");
+            let settings = m::Settings { client_ca: ca.clone(), government: on, signer_url: "https://signer.example".into(), ..Default::default() };
+            hub.pc_configure(&settings);
+            assert!(gate.blocked(), "configured signers cannot bootstrap as issuer PCs");
+            for legacy in [true, false, true] {
+                hub.pc_policy_unavailable(legacy);
+                assert!(gate.blocked());
+                assert_eq!(hub.pc_profile_status(), if legacy { ProfileStatus::Unsupported } else { ProfileStatus::Unavailable });
+            }
+            hub.pc_take_policies(None, None, None, None);
+            assert_eq!(hub.pc_profile_status(), ProfileStatus::Missing);
             hub.pc_take_policies(None, Some(&json!({"v": 3})), None, None);
             assert!(hub.pc_government_mismatch(), "an unsigned answer cannot establish a match");
+            assert_eq!(hub.pc_profile_status(), ProfileStatus::Invalid);
             let (good, wrong) = if on { (&government, &standard) } else { (&standard, &government) };
             hub.pc_take_policies(None, Some(good), None, None);
+            hub.pc_configure(&settings);
+            hub.pc_policy_unavailable(false);
+            assert_eq!(hub.pc_profile_status(), ProfileStatus::Verified, "a transport error cannot replace a verified match");
             assert!(!gate.blocked());
             hub.pc_take_policies(None, Some(wrong), None, None);
             assert!(hub.precheck(None).gov_mismatch);
@@ -4385,7 +4423,46 @@ mod tests {
             hub.pc_take_policies(None, Some(good), None, None);
             assert!(!gate.blocked());
             assert!(!hub.precheck(None).gov_mismatch);
+            let enclave = signed(&root, json!({"v":4, "government":on, "enclave":true}));
+            hub.pc_take_policies(None, Some(&enclave), None, None);
+            hub.pc_configure(&settings);
+            hub.pc_policy_unavailable(false);
+            assert_eq!(hub.pc_profile_status(), ProfileStatus::Enclave);
+            assert!(gate.blocked());
+            hub.pc_take_policies(None, Some(good), None, None);
+            assert!(!gate.blocked());
         }
+    }
+
+    #[test]
+    fn dod1_a_parked_inbox_and_a_fresh_request_both_refuse_a_mismatch() {
+        let site = m::profile_tests::Site::new();
+        site.set_government(false);
+        let relay = &site.relay;
+        let who = Identity { principal: "ann@x.org".into(), name: "Ann".into(), device: "aaaaaaaaaaaaaaaa".into(), ..Default::default() };
+        let session = pj::s(&relay.hub.hello(&who, "", &Obj::new()).unwrap(), "session");
+        let poll = || {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let tcp = std::net::TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+            let conn = rustls::ServerConnection::new(relay.tls.read().clone()).unwrap();
+            let mut reader = std::io::BufReader::new(m::Tls::new(conn, tcp));
+            let head = m::Head { requestline: "GET /w/v1/inbox HTTP/1.1".into(), method: "GET".into(), target: "/w/v1/inbox".into(), close: false, headers: Vec::new() };
+            let query = format!("session={session}&after=1000000&wait=5");
+            let mut ctx = m::Ctx::web(relay, &mut reader, &head, "127.0.0.1", "/v1/inbox".into(), &query, who.clone(), None);
+            crate::meet_routes::dispatch(&mut ctx, "GET").unwrap()
+        };
+        std::thread::scope(|scope| {
+            let parked = scope.spawn(&poll);
+            let until = pj::mono() + 3.0;
+            while relay.hub.mailboxes.get(&session).unwrap().waiters() == 0 {
+                assert!(pj::mono() < until, "poll never parked");
+                std::thread::yield_now();
+            }
+            site.set_government(true);
+            relay.hub.bye(&session, &who).unwrap();
+            assert_eq!(parked.join().unwrap(), m::profile_refusal());
+            assert_eq!(poll(), m::profile_refusal());
+        });
     }
 
     /// DOD-1 8, 10: `/healthz` reports `government`, `revocation` and `fips`.

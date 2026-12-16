@@ -86,8 +86,8 @@ pub fn start(settings: &Settings, relay: Arc<Relay>) -> Result<(), String> {
     std::thread::Builder::new()
         .name("relay-web-port".into())
         .spawn(move || {
-            for conn in listener.incoming() {
-                let Ok(tcp) = conn else { continue };
+            let mut workers = crate::meet::workers::Listener::default();
+            while let Some(tcp) = workers.accept(&listener) {
                 let Ok(peer) = tcp.peer_addr() else { continue };
                 let address = address_of(&peer);
                 let Some(slot) = Slot::take(&server, &address) else {
@@ -95,7 +95,8 @@ pub fn start(settings: &Settings, relay: Arc<Relay>) -> Result<(), String> {
                     drop(tcp);
                     continue;
                 };
-                let _ = std::thread::Builder::new().name("relay-web".into()).spawn(move || {
+                let Some(worker) = workers.slot(false) else { continue };
+                workers.spawn("relay-web", worker, move || {
                     serve(&slot.port, tcp, &address);
                     drop(slot);
                 });
@@ -282,6 +283,7 @@ fn refuse_profile(port: &Port, reader: &mut BufReader<Tls>, head: &Head, body_re
 /// One request: Ok(false) when the connection closes after it.
 fn one(port: &Port, reader: &mut BufReader<Tls>, address: &str) -> std::io::Result<bool> {
     let Some(head) = read_head(reader)? else { return Ok(false) };
+    let Some(_active) = crate::meet::workers::admit(reader.get_mut())? else { return Ok(false) };
     // Before even the redirect, brand, files, sign-in configuration and session creation.
     if port.relay.profile.blocked() {
         return refuse_profile(port, reader, &head, false);
@@ -331,6 +333,7 @@ fn one(port: &Port, reader: &mut BufReader<Tls>, address: &str) -> std::io::Resu
     }
     let relay = port.relay.clone();
     let hub = relay.hub.clone();
+    let (_route, _answered) = crate::meet_hub::lock::browser_request(&path);
     // the routes before a session: where members sign in, the challenge and the session itself
     let early: Option<R<Obj>> = match (get, path.as_str()) {
         (true, "/w/v1/config") => Some(Ok(hub.wa_web_config())),

@@ -734,6 +734,8 @@ pub fn org_roots(client_ca: &str) -> Vec<Vec<u8>> {
 /// The active node, as the standby reaches it.
 pub trait Peer: Send + Sync {
     fn replica(&self, have: u64, wait: u64) -> Result<Value, String>;
+    /// A challenge is echoed only after the advertised checkpoint was installed and verified.
+    fn copied(&self, challenge: &str) -> Result<(), String>;
     /// One file at that hash, written into `out` (which refuses more than `size` bytes); false when it changed since
     /// it was listed (409).
     fn file(&self, path: &str, sha256: &str, size: u64, out: &mut dyn Write) -> Result<bool, String>;
@@ -873,6 +875,12 @@ impl HttpsPeer {
 }
 
 impl Peer for HttpsPeer {
+    fn copied(&self, challenge: &str) -> Result<(), String> {
+        let answer = self.json(&format!("/v1/cluster/replica?copied={challenge}"), PEER_TIMEOUT, 1024)?;
+        if answer.get("ok") != Some(&Value::Bool(true)) { return Err("checkpoint not acknowledged".into()); }
+        Ok(())
+    }
+
     fn replica(&self, have: u64, wait: u64) -> Result<Value, String> {
         self.json(&format!("/v1/cluster/replica?have={have}&wait={wait}"), wait as f64 + 20.0, MANIFEST_MAX)
     }
@@ -971,6 +979,10 @@ enum Handover {
 }
 
 struct Repl {
+    stopping: bool,
+    // Process-local: (highest protected revision in a whole save, random copy challenge).
+    checkpoint: Option<(u64, String)>,
+    confirmed: u64,
     generation: u64,
     /// The set at the last scan, path and hash: a generation is a change of content (two writes within one clock
     /// tick leave size and time as they were).
@@ -1000,7 +1012,7 @@ struct Lease {
 
 /// What the cluster asks of the running Hub: save now, and wait for a save in progress.
 pub struct Hooks {
-    pub flush: Box<dyn Fn() + Send + Sync>,
+    pub flush: Box<dyn Fn() -> Result<(), String> + Send + Sync>,
     pub barrier: Box<dyn Fn() + Send + Sync>,
 }
 
@@ -1077,7 +1089,7 @@ impl Drop for Admitted {
 fn restart(why: &str) {
     log_warn(&format!("cluster.restart why={}", kv(why)));
     #[cfg(not(test))]
-    std::process::exit(0);
+    crate::meet::request_restart();
 }
 
 fn read_pulled(dir: &Path) -> Option<Pulled> {
@@ -1136,7 +1148,7 @@ impl Cluster {
         let st = open_state(dir, &cfg)?;
         let lease_id = crate::meet_witness::lease_id(&cfg.id, &cfg.node);
         // generations start at the clock, so a restarted active never repeats one the standby already has
-        let repl = Repl { generation: crate::codec::now_ms() as u64, seen: Vec::new(), handover: Handover::Idle, heard: None, writers: 0 };
+        let repl = Repl { stopping: false, checkpoint: None, confirmed: 0, generation: crate::codec::now_ms() as u64, seen: Vec::new(), handover: Handover::Idle, heard: None, writers: 0 };
         let now = pj::mono();
         Ok(Cluster {
             cfg,
@@ -1399,17 +1411,41 @@ impl Cluster {
         Some(h)
     }
 
+    /// The local write has completed. Only a fresh confirmation of a whole snapshot
+    /// by this pair's pinned peer can cover it. A normal heartbeat proves nothing.
+    pub(crate) fn confirm_delivery(&self, revision: u64, timeout: Duration) -> Result<(), String> {
+        let until = Instant::now() + timeout;
+        let mut r = self.repl.lock();
+        if r.confirmed < revision && r.checkpoint.as_ref().is_none_or(|(pending, _)| *pending < revision) {
+            r.checkpoint = Some((revision, pj::token_hex(32)));
+            r.generation += 1;
+            self.changed.notify_all();
+        }
+        while r.confirmed < revision {
+            if r.stopping || self.changed.wait_until(&mut r, until).timed_out() && r.confirmed < revision {
+                return Err("standby has not confirmed the enrollment checkpoint".into());
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn stop_polls(&self) {
+        self.repl.lock().stopping = true;
+        self.changed.notify_all();
+    }
+
     /// `GET /v1/cluster/replica`: wait until the generation is not `have` (at most `wait`), then list the set.
     pub fn replica(&self, have: u64, wait: Duration) -> Obj {
         self.scan();
         let deadline = Instant::now() + wait;
         let mut r = self.repl.lock();
-        while r.generation == have && r.handover != Handover::Ready {
+        while !r.stopping && r.generation == have && r.handover != Handover::Ready {
             if self.changed.wait_until(&mut r, deadline).timed_out() {
                 break;
             }
         }
         let generation = r.generation;
+        let checkpoint = r.checkpoint.as_ref().map(|(_, tag)| tag.clone());
         let handover = r.handover == Handover::Ready && have >= generation;
         if handover {
             r.handover = Handover::Confirmed;
@@ -1429,6 +1465,9 @@ impl Cluster {
             ("generation", Value::from(generation)),
             ("files", Value::Array(files)),
         ]);
+        if let Some(tag) = checkpoint {
+            o.insert("checkpoint".into(), Value::from(tag));
+        }
         if handover {
             o.insert("handover".into(), Value::Bool(true));
         }
@@ -1474,6 +1513,19 @@ impl Cluster {
             "/v1/cluster/replica" => {
                 if self.role() != Role::Active || self.in_transit() {
                     return Some(Answer::Json(503, self.refused_body(path)));
+                }
+                let copied = q("copied");
+                if !copied.is_empty() {
+                    let mut r = self.repl.lock();
+                    if let Some((revision, tag)) = &r.checkpoint {
+                        if tag == copied {
+                            r.confirmed = *revision;
+                            r.checkpoint = None;
+                            self.changed.notify_all();
+                        }
+                    }
+                    // A delayed answer for a superseded snapshot is harmless.
+                    return Some(Answer::Json(200, obj([("ok", Value::Bool(true))])));
                 }
                 let have = q("have").parse::<u64>().unwrap_or(0);
                 let wait = q("wait").parse::<u64>().unwrap_or(0).min(WAIT_MAX);
@@ -1532,6 +1584,7 @@ impl Cluster {
             }
             list.push((path, size, sha));
         }
+        let _active = crate::meet::begin_request().ok_or(BUSY)?;
         let _held = self.transition.lock();
         let own = self.epoch();
         if self.in_transit() || self.role() != Role::Standby {
@@ -1567,6 +1620,20 @@ impl Cluster {
         self.note_peer_active(self.now(), epoch);
         if epoch > own {
             self.persist(Role::Standby, epoch)?;
+        }
+        if let Some(challenge) = a.get("checkpoint").and_then(Value::as_str) {
+            if !crate::codec::lower_hex_ok(challenge, 64) {
+                return Err(bad("has an incomplete enrollment checkpoint"));
+            }
+            let (_, _, expected) = list.iter().find(|(path, _, _)| *path == "state.json")
+                .ok_or_else(|| bad("omits the enrollment checkpoint"))?;
+            let (mut file, _) = open_entry(&self.dir, "state.json").ok_or_else(|| bad("has no installed checkpoint"))?;
+            if hash_reader(&mut file).ok().as_deref() != Some(*expected) {
+                return Err(bad("does not match the installed checkpoint"));
+            }
+            #[cfg(unix)]
+            std::fs::File::open(&self.dir).and_then(|dir| dir.sync_all()).map_err(|_| bad("checkpoint sync failed"))?;
+            peer.copied(challenge)?;
         }
         if a.get("handover") == Some(&Value::Bool(true)) && had == Some(generation) && fetched == 0 && deleted == 0 {
             return Ok(PullOutcome::Handover { epoch });
@@ -1812,6 +1879,7 @@ impl Cluster {
             .name("relay-cluster-fence".into())
             .spawn(move || loop {
                 std::thread::sleep(Duration::from_secs(1));
+                let Some(_active) = crate::meet::begin_request() else { return };
                 c.fence_if_lapsed();
             })
             .map(|_| ())
@@ -2138,15 +2206,51 @@ impl Cluster {
         Ok(())
     }
 
+    // Never advertise a final generation until the last admitted write reached storage.
+    fn flush_before_transition(&self) -> Result<(), String> {
+        if let Some(h) = self.hooks.get() {
+            if let Err(e) = (h.flush)() {
+                self.repl.lock().handover = Handover::Idle;
+                self.changed.notify_all();
+                log_warn(&format!("cluster: cannot save the final generation: {e}"));
+                return Err("Could not save the final generation. Check relay storage before retrying; role unchanged.".into());
+            }
+        }
+        Ok(())
+    }
+
+    /// No new filings can arrive after the writer drain. A failed check must reopen admission
+    /// before returning, without signaling a final generation or releasing the lease.
+    fn check_support_before_transition(&self) -> Result<(), String> {
+        if self.role() == Role::Active {
+            if let Err(e) = crate::meet_support::check_handover(&self.dir) {
+                self.repl.lock().handover = Handover::Idle;
+                self.changed.notify_all();
+                return Err(e);
+            }
+        }
+        Ok(())
+    }
+
     /// `cluster demote`: active (or fenced) to standby; what it holds is saved first, its lease released.
     pub fn op_demote(&self) -> Result<Obj, String> {
         let held = self.transition.lock();
         if self.role() == Role::Standby || self.in_transit() {
             return Err("This relay is already a standby.".into());
         }
-        if let Some(h) = self.hooks.get() {
-            (h.flush)();
+        if self.role() == Role::Active {
+            let deadline = Instant::now() + HANDOVER_WAIT;
+            let mut r = self.repl.lock();
+            r.handover = Handover::Draining;
+            while r.writers > 0 {
+                if self.changed.wait_until(&mut r, deadline).timed_out() {
+                    r.handover = Handover::Idle;
+                    return Err("Requests are still writing. This relay stays active.".into());
+                }
+            }
         }
+        self.check_support_before_transition()?;
+        self.flush_before_transition()?;
         let epoch = self.epoch();
         self.become_standby(&held, epoch, false)?;
         if let Some(w) = self.witness.get() {
@@ -2185,9 +2289,8 @@ impl Cluster {
                 }
             }
         }
-        if let Some(h) = self.hooks.get() {
-            (h.flush)();
-        }
+        self.check_support_before_transition()?;
+        self.flush_before_transition()?;
         self.scan();
         let mut r = self.repl.lock();
         r.handover = Handover::Ready;
@@ -2248,9 +2351,8 @@ impl Cluster {
                 }
             }
         }
-        if let Some(h) = self.hooks.get() {
-            (h.flush)();
-        }
+        self.check_support_before_transition()?;
+        self.flush_before_transition()?;
         // named in the status from now on: the target tries the lease (`handover_take`, 30 s) once it sees itself here
         *self.handover_to.lock() = Some(target.clone());
         while !m.handover_acked(&target) {
@@ -2300,10 +2402,8 @@ impl Cluster {
         let r = self.command_to(cmd, force, to);
         if r.is_ok() {
             let why = format!("cluster {cmd}");
-            let _ = std::thread::Builder::new().name("relay-cluster-restart".into()).spawn(move || {
-                std::thread::sleep(Duration::from_secs(1));
-                restart(&why);
-            });
+            // The request guard keeps the reply alive through the restart.
+            restart(&why);
         }
         r
     }
@@ -2400,6 +2500,7 @@ impl Cluster {
         let mut last = f64::MIN;
         loop {
             std::thread::sleep(Duration::from_secs(1));
+            let Some(_active) = crate::meet::begin_request() else { return };
             self.take_command();
             let now = self.now();
             if now - last < self.tick_s() {
@@ -2425,10 +2526,13 @@ impl Cluster {
                 continue;
             }
             match self.pull_reported(&*peer, WAIT_MAX) {
-                Ok(PullOutcome::Handover { epoch }) => match self.handover_take(epoch) {
-                    Ok(_) => restart("the active relay handed over"),
-                    Err(e) => log_error(&format!("cluster.promote-failed why={}", kv(&e))),
-                },
+                Ok(PullOutcome::Handover { epoch }) => {
+                    let Some(_active) = crate::meet::begin_request() else { return };
+                    match self.handover_take(epoch) {
+                        Ok(_) => restart("the active relay handed over"),
+                        Err(e) => log_error(&format!("cluster.promote-failed why={}", kv(&e))),
+                    }
+                }
                 Ok(PullOutcome::Applied { generation, fetched, deleted }) => {
                     if fetched + deleted > 0 {
                         log_info(&format!("cluster.pulled generation={generation} copied={fetched} deleted={deleted}"));
@@ -2546,11 +2650,7 @@ pub fn start(c: &Arc<Cluster>, s: &Settings, hub: &Arc<crate::meet_hub::Hub>) ->
     }
     let (a, b) = (Arc::downgrade(hub), Arc::downgrade(hub));
     c.set_hooks(Hooks {
-        flush: Box::new(move || {
-            if let Some(h) = a.upgrade() {
-                h.save();
-            }
-        }),
+        flush: Box::new(move || a.upgrade().ok_or("relay stopping")?.save_synced()),
         barrier: Box::new(move || {
             if let Some(h) = b.upgrade() {
                 h.save_barrier();
@@ -3009,6 +3109,13 @@ mod tests {
     }
 
     impl Peer for Local {
+        fn copied(&self, challenge: &str) -> Result<(), String> {
+            match self.active.route("GET", "/v1/cluster/replica", &q(&[("copied", challenge.into())]), Some(&self.der)) {
+                Some(Answer::Json(200, _)) => Ok(()),
+                other => Err(format!("{other:?}")),
+            }
+        }
+
         fn replica(&self, have: u64, wait: u64) -> Result<Value, String> {
             match self.active.route("GET", "/v1/cluster/replica", &q(&[("have", have.to_string()), ("wait", wait.to_string())]), Some(&self.der)) {
                 Some(Answer::Json(200, o)) => Ok(Value::Object(o)),
@@ -3131,6 +3238,56 @@ mod tests {
         let d2 = dir("cluster-lock");
         let _held = Cluster::open(&cfg, &d2).unwrap();
         assert!(Cluster::open(&cfg, &d2).is_err());
+    }
+
+    #[test]
+    fn bound_delivery_requires_a_fresh_pinned_copy_after_durable_apply() {
+        let p = pair();
+        let peer = local(&p);
+        put(&p.lab.dir, "state.json", r#"{"decision":"signing"}"#);
+        assert!(p.lab.confirm_delivery(1, Duration::ZERO).is_err());
+        let first = p.lab.replica(0, Duration::ZERO);
+        let tag = first["checkpoint"].as_str().unwrap();
+        let other = Local { active: p.lab.clone(), der: p.other_der.clone() };
+        assert!(other.copied(tag).is_err());
+        peer.copied("wrong").unwrap();
+        assert!(p.lab.confirm_delivery(1, Duration::ZERO).is_err());
+        p.azure.pull_once(&peer, 0).unwrap();
+        p.lab.confirm_delivery(1, Duration::ZERO).unwrap();
+        assert_eq!(read(&p.azure.dir, "state.json").unwrap(), r#"{"decision":"signing"}"#);
+        put(&p.lab.dir, "state.json", r#"{"decision":"signed"}"#);
+        assert!(p.lab.confirm_delivery(2, Duration::ZERO).is_err());
+        peer.copied(tag).unwrap();
+        assert!(p.lab.confirm_delivery(2, Duration::ZERO).is_err());
+        p.azure.pull_once(&peer, 0).unwrap();
+        p.lab.confirm_delivery(2, Duration::ZERO).unwrap();
+        assert_eq!(read(&p.azure.dir, "state.json").unwrap(), r#"{"decision":"signed"}"#);
+    }
+
+    #[test]
+    fn bound_delivery_admin_decision_waits_for_the_other_disk() {
+        let p = pair();
+        let peer = local(&p);
+        let seed = json!({"enrollments":{"abcd":{"ts":pj::now(),"state":"waiting","delivery_hash":"digest",
+            "principal":"eve@example.org","device":"aaaaaaaaaaaaaaaa","csr_pem":"csr"}}});
+        put(&p.lab.dir, "state.json", &seed.to_string());
+        let hub = crate::meet_hub::Hub::new(Some(p.lab.dir.clone()), &["admin@example.org".into()],
+            168.0, 30.0, 365.0, None, Arc::new(crate::meet_console::LinkStats::new()));
+        hub.set_cluster(p.lab.clone());
+        let admin = crate::meet::Identity::console_admin("admin@example.org");
+        let answer = std::thread::spawn(move || hub.admin_enrolled("", &admin, "abcd", None, None, Some(&json!("declined"))));
+        {
+            let deadline = Instant::now() + Duration::from_secs(3);
+            let mut r = p.lab.repl.lock();
+            while r.checkpoint.is_none() {
+                assert!(!p.lab.changed.wait_until(&mut r, deadline).timed_out());
+            }
+        }
+        assert!(!answer.is_finished());
+        p.azure.pull_once(&peer, 0).unwrap();
+        assert_eq!(answer.join().unwrap().unwrap()["ok"], true);
+        let replicated: Value = serde_json::from_str(&read(&p.azure.dir, "state.json").unwrap()).unwrap();
+        assert_eq!(replicated["enrollments"]["abcd"]["state"], "refused");
     }
 
     #[test]
@@ -3630,6 +3787,36 @@ mod tests {
     }
 
     #[test]
+    fn support_handover_checks_the_last_admitted_filing_before_a_planned_move() {
+        let p = pair();
+        p.azure.pull_once(&local(&p), 0).unwrap();
+        let writer = p.lab.admit("POST", "/v1/support/tickets").unwrap().unwrap();
+        let lab = p.lab.clone();
+        let handing = std::thread::spawn(move || lab.op_handover(Duration::from_secs(5)));
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while p.lab.repl.lock().handover == Handover::Idle {
+            assert!(Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+        let mut local_store = crate::meet_support::test_store(&p.lab.dir);
+        let b = json!({"case":"c_0123456789ab", "title":"Question", "body":"Private text"});
+        let t = (pj::now() * 1000.0) as i64;
+        let result = local_store.file("ann@x.org", "Ann", "10", b.as_object().unwrap(), t).unwrap();
+        drop(writer);
+        assert!(handing.join().unwrap().unwrap_err().contains("1 open"));
+        assert!(p.lab.serving());
+        let id = result["id"].as_str().unwrap();
+        local_store.answer(id, "admin@x.org", Some(&json!("Reply")), t).unwrap();
+        assert!(p.lab.op_demote().unwrap_err().contains("1 answered"));
+        assert!(p.lab.serving());
+        p.azure.pull_once(&local(&p), 0).unwrap();
+        assert!(!p.azure.dir.join(crate::meet_support::SUPPORT_FILE).exists());
+        assert_eq!(crate::meet_support::test_store(&p.azure.dir).mine("ann@x.org", "10", "", t).unwrap()["tickets"], json!([]));
+        local_store.close(id, "admin@x.org", t).unwrap();
+        assert_eq!(p.lab.op_demote().unwrap()["role"], "standby");
+    }
+
+    #[test]
     fn a_handover_loses_no_generation() {
         let p = pair();
         let (blob, _wl, _wa) = witnessed(&p);
@@ -3663,6 +3850,31 @@ mod tests {
         assert_eq!(read(&p.azure.dir, "emoji/new").as_deref(), Some("new emoji"));
         // the old active did not move its state aside
         assert_eq!(read(&a, "state.json").as_deref(), Some("{\"n\": 2}"));
+    }
+
+    #[test]
+    fn failed_final_save_keeps_the_active_role_and_reopens_admission() {
+        let p = pair();
+        p.azure.pull_once(&local(&p), 0).unwrap();
+        p.lab.set_hooks(Hooks { flush: Box::new(|| Err("test storage unavailable".into())), barrier: Box::new(|| {}) });
+        let epoch = p.lab.epoch();
+        assert!(p.lab.op_handover(Duration::from_secs(1)).unwrap_err().contains("final generation"));
+        assert_eq!(p.lab.repl.lock().handover, Handover::Idle);
+        assert!(p.lab.op_demote().unwrap_err().contains("final generation"));
+        assert_eq!((p.lab.role(), p.lab.epoch()), (Role::Active, epoch));
+        assert!(p.lab.admit("POST", "/v1/chat").unwrap().is_some());
+    }
+
+    #[test]
+    fn shutdown_ends_replica_poll_without_offering_a_handover() {
+        let p = pair();
+        let generation = p.lab.replica(0, Duration::ZERO)["generation"].as_u64().unwrap();
+        p.lab.stop_polls();
+        let start = Instant::now();
+        let answer = p.lab.replica(generation, Duration::from_secs(WAIT_MAX));
+        assert!(start.elapsed() < Duration::from_secs(5));
+        assert_eq!(answer["generation"], generation);
+        assert!(!answer.contains_key("handover"));
     }
 
     /// Review 6: a handover waits for the writes admitted before it, and admits none after.
@@ -3719,6 +3931,7 @@ mod tests {
     }
 
     impl Peer for Slow {
+        fn copied(&self, challenge: &str) -> Result<(), String> { self.inner.copied(challenge) }
         fn replica(&self, have: u64, wait: u64) -> Result<Value, String> {
             self.inner.replica(have, wait)
         }
@@ -3770,6 +3983,7 @@ mod tests {
     }
 
     impl Peer for Crafted {
+        fn copied(&self, _: &str) -> Result<(), String> { Err("unexpected copy confirmation".into()) }
         fn replica(&self, _have: u64, _wait: u64) -> Result<Value, String> {
             Ok(self.manifest.clone())
         }
@@ -4200,6 +4414,11 @@ mod tests {
         assert!(a.c.serving() && a.c.handover_target().is_none());
         assert!(a.c.mesh_handover(Duration::from_millis(300), Some("a")).unwrap_err().contains("name a replica"));
         a.m.acked.store(true, Ordering::SeqCst);
+        put(&a.c.dir, crate::meet_support::SUPPORT_FILE, "{");
+        assert_eq!(a.c.command_to("handover", false, None).unwrap_err(), crate::meet_support::STORE_RECOVERY);
+        assert!(a.c.serving() && a.c.handover_target().is_none());
+        assert_eq!(read(&a.c.dir, crate::meet_support::SUPPORT_FILE).as_deref(), Some("{"));
+        put(&a.c.dir, crate::meet_support::SUPPORT_FILE, r#"{"v":1,"tickets":[]}"#);
         let o = a.c.command_to("handover", false, None).unwrap();
         assert_eq!((o["role"].as_str(), o["to"].as_str()), (Some("standby"), Some("b")));
         assert_eq!(a.c.handover_target().as_deref(), Some("b"));

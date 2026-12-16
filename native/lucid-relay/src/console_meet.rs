@@ -655,7 +655,7 @@ impl CapacityWorker {
         }
         let me = self.clone();
         let spawned = std::thread::Builder::new().name("capacity".into()).spawn(move || {
-            if let Some(r) = relay.upgrade() {
+            if let (Some(r), Some(_active)) = (relay.upgrade(), m::begin_request()) {
                 me.run(&r);
             }
             me.busy.store(false, Ordering::SeqCst);
@@ -1072,7 +1072,21 @@ impl MeetSection {
         json!({"ok": true, "summary": viewer_summary, "links": {"window_s": links.get("window_s"), "rows": rows}})
     }
 
-    fn servers(relay: &Relay) -> Value {
+    /// For admins only. A responding console does not imply a serving node or a matching policy.
+    fn readiness(relay: &Relay) -> Value {
+        let status = relay.hub.pc_profile_status();
+        let role_ready = relay.hub.serving();
+        let license = relay.hub.gate().map(|g| g.service_view().state).unwrap_or(crate::console::ServiceState::Stopped);
+        let eligible = role_ready && status.issue().is_none() && license != crate::console::ServiceState::Stopped;
+        let policy = match status {
+            crate::meet_hub::pc::ProfileStatus::IssuerPc => "issuer-pc",
+            crate::meet_hub::pc::ProfileStatus::Verified => "verified",
+            _ => "blocked",
+        };
+        json!({"eligible": eligible, "roleReady": role_ready, "license": license.as_str(), "policy": policy, "issue": status.issue()})
+    }
+
+    fn servers(relay: &Relay, admin: bool) -> Value {
         let headline = crate::meet_console::Console::signer_headline(relay);
         let files = if relay.console.has_power() {
             let f = relay.console.files();
@@ -1085,7 +1099,11 @@ impl MeetSection {
         // A relay with no certificate server (`signer_url` empty: the issuer's PC signs) has no signer to be unhealthy,
         // as its own Overview card says; null keeps the fleet console from calling it a problem.
         let signer = if pj::truthy(headline.get("configured")) { json!({"healthy": headline.get("healthy"), "days_left": headline.get("days_left")}) } else { Value::Null };
-        json!({"ok": true, "signer": signer, "files": files})
+        let mut servers = json!({"ok": true, "signer": signer, "files": files});
+        if admin {
+            servers["readiness"] = Self::readiness(relay);
+        }
+        servers
     }
 
     // ── the writes ──
@@ -1703,6 +1721,11 @@ impl ProductSection for MeetSection {
         let warn = |bad: bool| if bad { "warn" } else { "ok" };
         let mut cards = vec![json!({"id": "health", "state": "ok", "n": summary.get("people_online"), "m": summary.get("participants")})];
         if admin {
+            let readiness = Self::readiness(&relay);
+            if readiness["eligible"] != true {
+                cards[0]["state"] = json!("bad");
+            }
+            cards[0]["readiness"] = readiness;
             cards.push(json!({"id": "people", "state": warn(users > 0 && used * 10 >= users * 9), "n": used, "m": users}));
             // MR-2a 7.4: relays used of licensed (the id `relays` is the Remote Spokes revocation card's)
             let (relays_used, relays_licensed) = Self::gate(&relay).map(|g| g.relay_counts()).unwrap_or((1, 0));
@@ -1734,6 +1757,11 @@ impl ProductSection for MeetSection {
         if !admin {
             return out;
         }
+        if let Some(kind) = relay.hub.pc_profile_status().issue() {
+            let mut a = item(kind, "bad", json!({}), "#/meet/servers");
+            a["blocking"] = Value::Bool(true);
+            out.push(a);
+        }
         if let Some(n) = pj::as_int(headline.get("days_left")).filter(|d| *d <= 30) {
             out.push(item("signer-expiring", "warn", json!({"n": n.max(0)}), "#/meet/signer"));
         }
@@ -1764,7 +1792,10 @@ impl ProductSection for MeetSection {
         match crate::meet_support::waiting(&relay, t) {
             Ok(tickets) if tickets > 0 => out.push(item("support-waiting", "warn", json!({"n": tickets}), "#/meet/support")),
             Ok(_) => {}
-            Err((_, words)) => crate::meet::log_error(&words),
+            Err((_, words)) => {
+                crate::meet::log_error(&words);
+                out.push(item("support-unavailable", "bad", json!({}), "#/meet/support"));
+            }
         }
         // SC-1d (3.2, P4): the controller's recommendations (mailed by default, `mail`) and stopped automatic regions
         for (kind, args) in self.capacity.last(&relay).attention {
@@ -1799,6 +1830,9 @@ impl ProductSection for MeetSection {
     fn route(&self, call: &SectionCall) -> Result<SectionAnswer, ApiError> {
         let relay = self.relay()?;
         let read = |v: Result<Value, ApiError>| v.map(SectionAnswer::Read);
+        if matches!(call.spec.path, "meet/support" | "meet/support/answer" | "meet/support/close") && !call.caller.admin {
+            return Err(ApiError::of("role"));
+        }
         if call.spec.method == "POST" {
             cluster_write_guard(&relay, call.spec.path)?;
         }
@@ -1867,8 +1901,8 @@ impl ProductSection for MeetSection {
                 Ok(SectionAnswer::Done { answer: json!({"ok": true}), target: "-".into(), detail: json!({"old": done.old, "new": done.new, "credited": done.credited}) })
             }
             ("GET", "meet/support") => {
-                let f = filters(call.query, &["state"])?;
-                read(crate::meet_support::console_list(&relay, f.get("state").map(String::as_str).unwrap_or_default()))
+                let f = filters(call.query, &["state", "offset"])?;
+                read(crate::meet_support::console_list(&relay, f.get("state").map(String::as_str).unwrap_or_default(), f.get("offset").map(String::as_str).unwrap_or("0")))
             }
             ("POST", "meet/support/answer") => crate::meet_support::console_answer(&relay, call),
             ("POST", "meet/support/close") => crate::meet_support::console_close(&relay, call),
@@ -1908,7 +1942,7 @@ impl ProductSection for MeetSection {
             }
             ("GET", "meet/servers") => {
                 filters(call.query, &[])?;
-                read(Ok(Self::servers(&relay)))
+                read(Ok(Self::servers(&relay, call.caller.admin)))
             }
             ("POST", "meet/organizations") => self.org_set(&relay, call),
             ("GET", "meet/organizations/inventory") => {
@@ -3769,6 +3803,78 @@ mod tests {
         // moving them again is two-admin
         let again = json!({"principal": "c@x.org", "id": "other", "label": "Other", "reason": "moved"});
         assert!(matches!(call(&section, "POST", "meet/organizations", "", again, "ann@x.org", true, LicenseState::Valid, T0).unwrap(), SectionAnswer::Second { .. }));
+    }
+
+    #[test]
+    fn dod1_only_admins_see_the_policy_block_and_its_repair_until_verified_recovery() {
+        use crate::meet::profile_tests::signed;
+        let root = crate::meet_tls::testpki::Ca::new("Lucid Meet CA");
+        for government in [false, true] {
+            let (relay, section) = fixture(&["ann@x.org"]);
+            let path = Path::new(&relay.settings.state_dir).join("root.pem");
+            std::fs::write(&path, root.pem()).unwrap();
+            relay.hub.pc_configure(&m::Settings { client_ca: path.display().to_string(), signer_url: "https://signer.example".into(), government, ..Default::default() });
+            let servers = |admin| match call(&section, "GET", "meet/servers", "", Value::Null, "ann@x.org", admin, LicenseState::Valid, T0).unwrap() {
+                SectionAnswer::Read(v) => v,
+                _ => panic!("expected servers"),
+            };
+            let blocked = |kind: &str| {
+                assert!(servers(false).get("readiness").is_none());
+                assert!(section.overview_cards(false, T0)[0].get("readiness").is_none());
+                assert!(!section.attention(false, T0).iter().any(|a| a["kind"] == kind));
+                let view = servers(true);
+                assert_eq!(view["readiness"]["issue"], kind);
+                assert_eq!(view["readiness"]["eligible"], false);
+                let health = &section.overview_cards(true, T0)[0];
+                assert_eq!(health["state"], "bad");
+                assert_eq!(health["readiness"], view["readiness"]);
+                assert!(section.attention(true, T0).iter().any(|a| a["kind"] == kind && a["blocking"] == true && a["severity"] == "bad"));
+                assert!(crate::console::attention_words(kind, &json!({})).unwrap().contains("Service blocked"));
+                assert!(relay.hub.health().get("readiness").is_none());
+            };
+            blocked("policy-missing");
+            relay.hub.pc_policy_unavailable(true);
+            blocked("policy-unsupported");
+            relay.hub.pc_policy_unavailable(false);
+            blocked("policy-unavailable");
+            relay.hub.pc_take_policies(None, Some(&json!({"v":3})), None, None);
+            blocked("policy-invalid");
+            let policy = |on| signed(&root, json!({"v":4, "government":on}));
+            relay.hub.pc_take_policies(None, Some(&policy(!government)), None, None);
+            blocked("policy-mismatch");
+            relay.hub.pc_take_policies(None, Some(&policy(government)), None, None);
+            let ready = &servers(true)["readiness"];
+            assert_eq!(ready["policy"], "verified");
+            assert!(ready["issue"].is_null());
+            assert_eq!(ready["eligible"], ready["license"] != "stopped");
+            assert!(!section.attention(true, T0).iter().any(|a| a["kind"].as_str().unwrap().starts_with("policy-")));
+        }
+    }
+
+    #[test]
+    fn support_unavailability_replaces_the_count_for_admins_and_clears_on_restore() {
+        let (relay, section) = fixture(&["ann@x.org"]);
+        let path = Path::new(&relay.settings.state_dir).join(crate::meet_support::SUPPORT_FILE);
+        let body = json!({"case":"c_0123456789ab", "title":"Question", "body":"private text"});
+        crate::meet_support::store(&relay).lock().file("member@x.org", "Member", "10", body.as_object().unwrap(), T0).unwrap();
+        let backup = std::fs::read(&path).unwrap();
+        let items = |admin| section.attention(admin, T0).into_iter().filter(|a| a["kind"].as_str().unwrap().starts_with("support-")).collect::<Vec<_>>();
+        assert_eq!(items(true)[0]["args"]["n"], 1);
+        write_private(&path, b"{").unwrap();
+        assert!(items(false).is_empty());
+        let alert = items(true);
+        assert_eq!(alert, [json!({"kind":"support-unavailable", "severity":"bad", "args":{}, "go":"#/meet/support"})]);
+        let list = |admin| call(&section, "GET", "meet/support", "state=all", Value::Null, "ann@x.org", admin, LicenseState::None, T0);
+        assert_eq!(list(false).err().unwrap().status, 403);
+        assert_eq!(list(true).err().unwrap().status, 503);
+        assert_eq!(std::fs::read(&path).unwrap(), b"{");
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(items(true), alert);
+        write_private(&path, &backup).unwrap();
+        assert_eq!(items(true)[0]["kind"], "support-waiting");
+        let SectionAnswer::Read(v) = list(true).unwrap() else { panic!("expected ticket inventory") };
+        assert_eq!(v["open"], 1);
+        assert_eq!(v["answered"], 0);
     }
 
     #[test]

@@ -114,8 +114,8 @@ pub fn start(settings: &Settings, hub: Arc<Hub>, secret: Vec<u8>) -> Result<(), 
     std::thread::Builder::new()
         .name("relay-guest-port".into())
         .spawn(move || {
-            for conn in listener.incoming() {
-                let Ok(tcp) = conn else { continue };
+            let mut workers = crate::meet::workers::Listener::default();
+            while let Some(tcp) = workers.accept(&listener) {
                 let Ok(peer) = tcp.peer_addr() else { continue };
                 let address = address_of(&peer);
                 let Some(slot) = Slot::take(&server.slots, &address) else {
@@ -124,7 +124,8 @@ pub fn start(settings: &Settings, hub: Arc<Hub>, secret: Vec<u8>) -> Result<(), 
                     continue;
                 };
                 let port = server.clone();
-                let _ = std::thread::Builder::new().name("relay-guest".into()).spawn(move || {
+                let Some(worker) = workers.slot(false) else { continue };
+                workers.spawn("relay-guest", worker, move || {
                     serve(&port, tcp, &address);
                     drop(slot);
                 });
@@ -267,6 +268,7 @@ fn refuse_profile(port: &Port, reader: &mut BufReader<Tls>, head: &m::Head, body
 /// One request: Ok(false) when the connection closes after it.
 fn one(port: &Port, reader: &mut BufReader<Tls>, address: &str) -> std::io::Result<bool> {
     let Some(head) = read_head(reader)? else { return Ok(false) };
+    let Some(_active) = crate::meet::workers::admit(reader.get_mut())? else { return Ok(false) };
     // Before the redirect, brand and page as well as every guest API, including knock and verify.
     if port.profile.blocked() {
         return refuse_profile(port, reader, &head, false);
@@ -316,6 +318,7 @@ fn one(port: &Port, reader: &mut BufReader<Tls>, address: &str) -> std::io::Resu
         let sent = json(reader.get_mut(), &port.csp, 404, &obj([("error", Value::from(UNKNOWN))]), &[]);
         return Ok(sent.is_ok() && !close && !post);
     }
+    let (_route, _answered) = crate::meet_hub::lock::browser_request(&path);
     // MR-1 2.4: a standby or fenced node refuses guests as it refuses members; on the active a guest's write is
     // counted until it is answered, so a handover can wait for it
     let _admitted = match port.hub.cluster().cloned().map(|c| c.admit(&head.method, &path)) {

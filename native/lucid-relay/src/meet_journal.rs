@@ -982,7 +982,8 @@ mod tests {
         h.save_synced().unwrap();
         let stale = std::fs::read(dir.join(DIR).join("0000000001.json")).unwrap();
         // a clean stop writes state.json whole and clears the journal
-        h.close();
+        h.quiesce();
+        h.close().unwrap();
         assert!(segments(&dir).is_empty());
         let closed = std::fs::read_to_string(dir.join(STATE_FILE)).unwrap();
         // a stale segment copied back (a standby that pulled in between) changes nothing

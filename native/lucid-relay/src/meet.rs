@@ -70,6 +70,14 @@ const BUSY_RETRY_S: u32 = 2;
 /// Connections over the limit wait here for a refusal thread; more than this are closed at once.
 const REFUSE_QUEUE: usize = 256;
 const REFUSE_THREADS: usize = 2;
+
+#[path = "meet_workers.rs"]
+pub(crate) mod workers;
+
+pub(crate) fn begin_request() -> Option<workers::Active<'static>> {
+    workers::REQUESTS.enter()
+}
+
 /// How long a refused connection may take for its handshake and request.
 const REFUSE_TIMEOUT: Duration = Duration::from_secs(3);
 
@@ -145,12 +153,12 @@ fn refusers(relay: &Arc<Relay>) -> std::sync::mpsc::SyncSender<TcpStream> {
     let rx = Arc::new(Mutex::new(rx));
     for _ in 0..REFUSE_THREADS {
         let (rx, relay) = (rx.clone(), relay.clone());
-        let _ = std::thread::Builder::new().name("relay-refuse".into()).spawn(move || loop {
+        std::thread::Builder::new().name("relay-refuse".into()).spawn(move || loop {
             let next = rx.lock().recv();
             let Ok(tcp) = next else { return };
             let cfg = relay.tls.read().clone();
             refuse_conn(cfg, tcp);
-        });
+        }).unwrap_or_else(|e| die(&format!("cannot start refusal worker: {e}")));
     }
     tx
 }
@@ -1720,45 +1728,30 @@ fn fleet_start(relay: &Arc<Relay>) -> Result<Option<crate::server::FleetOpened>,
     // API-1 revision 4 7.3: the relay's event chains (checkpoints, 35-day retention)
     let weak = Arc::downgrade(relay);
     crate::api_events::spawn_ticker("relay-api-events", Box::new(move || weak.upgrade()?.api_events()), Box::new(note))?;
-    // API-1 revision 4 7.1: the call events raised under the hub's lock, appended about once a second for the orgs this
-    // relay serves with an api map. They pass through a durable outbox under the state folder and leave it only once
-    // the chains have appended them, so a closed chain, a failed write or a restart retries them.
+    // API-1 revision 4 7.1: one owner of the durable call-event outbox, including the last local flush.
+    let take = Arc::downgrade(&relay.hub);
     let weak = Arc::downgrade(relay);
-    let mut outbox = crate::api_event_outbox::Outbox::open(&dir);
-    let failed = |org: &str, kind: &str, why: &str| {
-        let f = crate::log::Fields::new().with("org", org).with("type", kind).with("why", why);
-        crate::console_meet::logger().security("api.events.failed", &f, crate::log::Level::Error);
-    };
-    std::thread::Builder::new()
-        .name("relay-api-call-events".into())
-        .spawn(move || loop {
-            std::thread::sleep(std::time::Duration::from_secs(1));
-            let Some(r) = weak.upgrade() else { break };
-            let taken = r.hub.api_take_events();
-            if !taken.is_empty() {
-                match outbox.push(taken.into_iter().map(|(org, kind, data)| (org, kind.to_owned(), data))) {
-                    Ok(dropped) => dropped.iter().for_each(|(org, kind, _)| failed(org, kind, "the event outbox is full")),
-                    Err(e) => failed("", "", &e),
-                }
-            }
-            // no chains yet: the events wait in the outbox
-            if outbox.is_empty() || r.api_events().is_none() {
-                continue;
-            }
+    let pump = crate::api_event_outbox::Pump::start(
+        &dir,
+        move || take.upgrade().map(|hub| hub.api_take_events()).unwrap_or_default(),
+        move |outbox| {
+            let Some(r) = weak.upgrade() else { return Ok(0) };
+            let Some(events) = r.api_events() else { return Ok(0) };
             let served = r.hub.api_hello_heads();
-            let sent = outbox.deliver(&mut |org, kind, data| {
-                use crate::api_event_outbox::Delivery;
-                if served.get(org).is_none() || r.api_event(org, kind, data).is_some() {
-                    Delivery::Settled
+            outbox.deliver(|org, kind, data| {
+                if served.get(org).is_none() {
+                    crate::api_event_outbox::Delivery::Settled
                 } else {
-                    Delivery::Retry
+                    events.emit_queued(org, kind, data, pj::now() as i64)
                 }
-            });
-            if let Err(e) = sent {
-                failed("", "", &e);
-            }
-        })
-        .map_err(|e| e.to_string())?;
+            })
+        },
+        |why, count| {
+            let fields = crate::log::Fields::new().with("why", why).with("count", count);
+            crate::console_meet::logger().security("api.events.failed", &fields, crate::log::Level::Error);
+        },
+    )?;
+    *relay.hub.call_events.lock() = Some(pump);
     if !s.with_console.trim().is_empty() {
         let hosts: Vec<String> = [s.host.clone(), s.turn_host_public.clone(), s.console_public.clone(), s.guest_public.clone()].into_iter().filter(|h| !h.is_empty()).collect();
         crate::console_fleet::start_with_console(Path::new(s.with_console.trim()), crate::license::Product::Meet, &hosts, Some(&dir), logger.clone())?;
@@ -1937,11 +1930,13 @@ impl crate::fleet_agent::MeetHooks for MeetFleet {
     }
 
     fn adopt_crl(&self, pem: &str) -> Result<(), String> {
+        let _active = begin_request().ok_or("stopping")?;
         let r = self.relay.upgrade().ok_or("stopping")?;
         r.adopt_root_crl(pem.as_bytes()).map(|_| ())
     }
 
     fn welcome(&self, meet_ca_id: Option<&str>) {
+        let Some(_active) = begin_request() else { return };
         if let Some(r) = self.relay.upgrade() {
             self.welcome_ca(&r, meet_ca_id);
         }
@@ -1952,6 +1947,7 @@ impl crate::fleet_agent::MeetHooks for MeetFleet {
     }
 
     fn pki_switched(&self) {
+        let Some(_active) = begin_request() else { return };
         if let Some(r) = self.relay.upgrade() {
             r.pki_switched();
         }
@@ -1981,6 +1977,9 @@ impl crate::fleet_agent::ApiHooks for MeetFleet {
     }
 
     fn api_request(&self, op: &str, body: &Value) -> Option<Result<Value, crate::fleet_wire::Refusal>> {
+        let Some(_active) = begin_request() else {
+            return Some(Err(crate::fleet_wire::Refusal::new(503, "unavailable", "relay stopping; try again shortly")));
+        };
         // MR-1 2.4: a standby or fenced node takes no api map, journal entry, hold or export (it would diverge)
         let writes = matches!(op, "api-map" | "api-tighten" | "api-hold" | "api-export" | "api-export-cancel" | "api-presence-write");
         if let Some(Err((code, words))) = self.relay.upgrade().filter(|_| writes).map(|r| r.hub.cluster_writes()) {
@@ -2143,14 +2142,25 @@ impl Relay {
     /// (or no chains yet) is the security line `api.events.failed` and None.
     pub fn api_event(&self, org: &str, kind: &str, data: Value) -> Option<u64> {
         let failed = |why: &str| {
-            let f = crate::log::Fields::new().with("org", org).with("type", kind).with("why", why);
+            let f = crate::log::Fields::new().with("why", why);
             crate::console_meet::logger().security("api.events.failed", &f, crate::log::Level::Error);
         };
         let Some(events) = self.api_events() else {
             failed("the relay's event chains are not open");
             return None;
         };
-        events.emit(org, kind, data, pj::now() as i64).map_err(|e| failed(&e.message)).ok()
+        events.emit(org, kind, data, pj::now() as i64).map_err(|e| failed(e.code)).ok()
+    }
+
+    /// Called after request drain. Success covers only the local outbox, not chain or remote delivery.
+    pub fn stop_call_events(&self, timeout: std::time::Duration) -> Result<(), String> {
+        let start = std::time::Instant::now();
+        let mut pump = self.hub.call_events.try_lock_for(timeout).ok_or_else(|| "the event worker did not stop in time".to_string())?;
+        if let Some(worker) = pump.as_ref() {
+            worker.stop(timeout.saturating_sub(start.elapsed()))?;
+            *pump = None;
+        }
+        Ok(())
     }
 
     /// API-1 7.2 `v1/health`: the fleet channel to the console is welcomed and open now.
@@ -2321,6 +2331,7 @@ fn serve(settings: Settings, config: &str) -> ! {
     }
     // SC-1a: one thread per connection, at most this many at once (the rest are refused with 503 and Retry-After)
     let conns = ConnGate::new(connection_cap(settings.max_connections, open_files.map(|(_, now)| now)));
+    workers::configure(conns.max);
     log_info(&format!("connections: at most {} at once", conns.max));
     let listener = meet_listener(&settings.host, settings.port).unwrap_or_else(|e| die(&format!("cannot listen on {}:{}: {e}", settings.host, settings.port)));
     let console = Console::new(&settings, links).unwrap_or_else(|e| die(&e));
@@ -2375,6 +2386,7 @@ fn serve(settings: Settings, config: &str) -> ! {
         .name("meet-gate".into())
         .spawn(move || loop {
             std::thread::sleep(std::time::Duration::from_secs(30));
+            let Some(_active) = begin_request() else { return };
             // MR-1 2.4: seats change only on the node that serves people (a standby's come from the active)
             if gate_hub.serving() {
                 gate.check(true);
@@ -2425,9 +2437,47 @@ fn serve(settings: Settings, config: &str) -> ! {
         .spawn(move || accept(accepting, listener, gate, refuse))
         .unwrap_or_else(|e| die(&e.to_string()));
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap_or_else(|e| die(&e.to_string()));
-    runtime.block_on(stop_signal());
-    hub.close();
+    runtime.block_on(async {
+        tokio::select! {
+            _ = stop_signal() => {},
+            _ = ROLE_RESTART.notified() => {},
+        }
+    });
+    if let Err(e) = stop_service(relay, mesh) {
+        die(&format!("relay did not stop cleanly: {e}"));
+    }
     std::process::exit(0);
+}
+
+// Notify retains a permit if the role changes while the listeners are starting.
+static ROLE_RESTART: tokio::sync::Notify = tokio::sync::Notify::const_new();
+
+#[cfg(not(test))]
+pub(crate) fn request_restart() {
+    ROLE_RESTART.notify_one();
+}
+
+// Stay inside the service manager's 30 s limit, including a stuck filesystem.
+// The supervisor remains free to report failure even if fsync never returns.
+fn stop_service(relay: Arc<Relay>, mesh: Option<Arc<crate::meet_mesh::Mesh>>) -> Result<(), String> {
+    let deadline = std::time::Instant::now() + Duration::from_secs(25);
+    workers::REQUESTS.close();
+    let (done, result) = std::sync::mpsc::sync_channel(1);
+    std::thread::Builder::new().name("relay-stop".into()).spawn(move || {
+        if let Some(cluster) = relay.hub.cluster() { cluster.stop_polls(); }
+        if let Some(mesh) = mesh { mesh.stop_polls(); }
+        relay.hub.quiesce();
+        let saved = workers::REQUESTS.drain(deadline).and_then(|()| {
+            // Try both independent writes. Failure of one must not skip the other.
+            let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+            let events = relay.stop_call_events(remaining.min(Duration::from_secs(5)));
+            let state = relay.hub.close();
+            state.and(events)
+        });
+        let _ = done.send(saved);
+    }).map_err(|e| format!("cannot start shutdown worker: {e}"))?;
+    result.recv_timeout(deadline.saturating_duration_since(std::time::Instant::now()))
+        .map_err(|e| format!("shutdown worker: {e}"))?
 }
 
 #[cfg(unix)]
@@ -2485,31 +2535,17 @@ fn accept_within(
     per_address: crate::meet_guest_port::Slots,
 ) {
     let per_address = Arc::new(per_address);
-    let mut last_refusal_log = 0.0;
     let mut last_busy_log = f64::NEG_INFINITY;
     let mut busy_refused = 0u64;
-    for conn in listener.incoming() {
-        let tcp = match conn {
-            Ok(tcp) => tcp,
-            Err(e) => {
-                // Out of descriptors (EMFILE) or memory: retrying at once spins a core and accepts nothing.
-                // Wait a little so open connections can finish, and say so once a minute.
-                let now = pj::mono();
-                if now - last_refusal_log >= 60.0 {
-                    last_refusal_log = now;
-                    log_warn(&format!("cannot accept connections: {e}"));
-                }
-                std::thread::sleep(std::time::Duration::from_millis(20));
-                continue;
-            }
-        };
+    let mut workers = workers::Listener::default();
+    while let Some(tcp) = workers.accept(&listener) {
         let Ok(peer) = tcp.peer_addr() else { continue };
         let Some(addr_slot) = crate::meet_guest_port::Slot::take(&per_address, &address_of(&peer)) else {
             relay.refusals.note(&address_of(&peer));
             drop(tcp);
             continue;
         };
-        let Some(slot) = conns.enter() else {
+        let Some((slot, worker)) = conns.enter().and_then(|slot| workers.slot(false).map(|w| (slot, w))) else {
             // SC-1a: over the limit: a refusal thread answers 503 (or, when they are all busy, it closes now)
             busy_refused += 1;
             drop(addr_slot);
@@ -2522,7 +2558,7 @@ fn accept_within(
             continue;
         };
         let r = relay.clone();
-        let _ = std::thread::Builder::new().name("relay-conn".into()).spawn(move || {
+        workers.spawn("relay-conn", worker, move || {
             // AC-2a 9.1 `conn_open`
             let _open = crate::fleet_probe::counters().conn_open();
             let _slots = (slot, addr_slot);
@@ -2745,6 +2781,7 @@ pub(crate) fn profile_refusal() -> (u16, Obj) {
 /// One request and its answer; Ok(false) when the connection closes after it.
 fn one_request(relay: &Arc<Relay>, reader: &mut BufReader<Tls>, address: &str, der: Option<&[u8]>, chain: &str) -> std::io::Result<bool> {
     let Some(head) = read_head(reader)? else { return Ok(false) };
+    let Some(_active) = crate::meet::workers::admit(reader.get_mut())? else { return Ok(false) };
     if head.method != "GET" && head.method != "POST" {
         send_error(reader.get_mut(), 501, &format!("Unsupported method ({:?})", head.method))?;
         return Ok(false);

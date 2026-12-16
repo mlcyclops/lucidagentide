@@ -34,7 +34,7 @@ use crate::meet::{address_of, http_date, quiet_end, read_head, reason_phrase, Se
 use crate::meet_tls::RefusalLog;
 use std::io::{BufReader, Read};
 use std::net::{TcpListener, TcpStream};
-use std::sync::atomic::AtomicUsize;
+
 
 /// The roles a join code may name in SC-1b (relays join through the signed directory, SC-1e).
 pub const ROLES: [&str; 2] = ["media", "turn"];
@@ -1442,7 +1442,7 @@ impl Hub {
 struct Port {
     hub: Arc<Hub>,
     tls: Arc<rustls::ServerConfig>,
-    open: AtomicUsize,
+    open: Arc<crate::meet::ConnGate>,
     refusals: RefusalLog,
 }
 
@@ -1460,27 +1460,24 @@ pub fn start(settings: &Settings, hub: Arc<Hub>) -> Result<(), String> {
     }
     let tls = crate::meet_tls::api_tls_config(settings)?;
     let listener = TcpListener::bind((settings.host.as_str(), port)).map_err(|e| format!("cannot listen on {}:{port} (nodes_port): {e}", settings.host))?;
-    let port = Arc::new(Port { hub, tls, open: AtomicUsize::new(0), refusals: RefusalLog::new() });
+    let port = Arc::new(Port { hub, tls, open: crate::meet::ConnGate::new(CONNECTIONS_MAX), refusals: RefusalLog::new() });
     std::thread::Builder::new()
         .name("relay-nodes".into())
         .spawn(move || {
-            for conn in listener.incoming() {
-                let Ok(tcp) = conn else { continue };
+            let mut workers = crate::meet::workers::Listener::default();
+            while let Some(tcp) = workers.accept(&listener) {
                 let Ok(peer) = tcp.peer_addr() else { continue };
                 let address = address_of(&peer);
-                if port.open.load(Ordering::SeqCst) >= CONNECTIONS_MAX {
+                let Some(slot) = port.open.enter() else {
                     port.refusals.note(&address);
                     continue;
-                }
-                port.open.fetch_add(1, Ordering::SeqCst);
+                };
+                let Some(worker) = workers.slot(false) else { continue };
                 let p = port.clone();
-                let spawned = std::thread::Builder::new().name("relay-node".into()).spawn(move || {
+                workers.spawn("relay-node", worker, move || {
+                    let _slot = slot;
                     serve(&p, tcp, &address);
-                    p.open.fetch_sub(1, Ordering::SeqCst);
                 });
-                if spawned.is_err() {
-                    port.open.fetch_sub(1, Ordering::SeqCst);
-                }
             }
         })
         .map_err(|e| e.to_string())?;
@@ -1575,6 +1572,7 @@ fn route(hub: &Hub, method: &str, path: &str, der: Option<&[u8]>, body: &Obj, fr
 /// One request: Ok(false) when the connection closes after it.
 fn one(port: &Port, reader: &mut BufReader<Tls>, address: &str, der: Option<&[u8]>) -> std::io::Result<bool> {
     let Some(head) = read_head(reader)? else { return Ok(false) };
+    let Some(_active) = crate::meet::workers::admit(reader.get_mut())? else { return Ok(false) };
     let (path, _) = head.path_query();
     let mut body = Obj::new();
     let length = head.header("content-length").and_then(|l| l.trim().parse::<usize>().ok()).unwrap_or(0);

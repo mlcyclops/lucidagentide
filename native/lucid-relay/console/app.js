@@ -146,6 +146,13 @@
     "attention.quota-hits": "<n> requests were refused for limits in the last hour.",
     "attention.blocks-active": "<n> blocks are active on this relay.",
     "attention.support-waiting": "<n> support tickets from Meeting Hub wait for an answer.",
+    "attention.support-unavailable": "Support tickets are unavailable. Check storage, preserve the original in encrypted storage and restore a verified backup on this node if needed before handing over.",
+    "attention.policy-missing": "Service blocked: no signer policy. Configure a supported signer and publish a root-signed policy for this relay profile.",
+    "attention.policy-unsupported": "Service blocked: the signer does not support org_policies. Upgrade the signer and publish a matching root-signed policy.",
+    "attention.policy-unavailable": "Service blocked: no verified policy and the signer did not answer successfully. Check signer connectivity and certificate trust.",
+    "attention.policy-invalid": "Service blocked: the signer policy could not be verified. Check the trusted root and publish a valid signed policy.",
+    "attention.policy-mismatch": "Service blocked: the signed government profile differs from this relay. Confirm the approved profile and correct the signer policy or relay configuration.",
+    "attention.policy-enclave": "Service blocked: the signed enclave setting differs from this relay. Confirm the approved setting and correct the signer policy or relay configuration.",
     // SC-1d: the capacity controller's recommendations and a region whose automatic capacity Azure refused
     "attention.capacity-recommend": "<region> <pool> pool at <percent> percent for <minutes> min: <action>.",
     "attention.capacity-denied": "Automatic capacity in <region> stopped: <reason>. Fix the identity's access, then resume it on the Capacity page.",
@@ -259,7 +266,7 @@
     "empty.organizations": "No organizations yet. People are put into one from People and devices.",
     "empty.holds": "No legal holds.",
     "empty.support": "No support tickets.",
-    "help.support": "Every Meeting Hub has a built-in support engineer. When it cannot solve a problem, the person can send the case here as a ticket: their words and the redacted checks, never meeting content. Answer it, and the person sees the answer in their Meeting Hub.",
+    "help.support": "People can send a reviewed support case to this relay. Only the filing account with its original device certificate can retrieve the reply.",
     "empty.bridges": "No bridges are on.",
     "empty.approvals": "Nothing is waiting for approval.",
     "empty.requests": "No requests.",
@@ -2161,7 +2168,10 @@
     ["Approvals, requests and blocks", [
       ["approvals-mine", "Changes are waiting for your approval"], ["requests-old", "Requests have waited more than 3 days"],
       ["blocks-active", "Blocks are active"], ["quota-hits", "Requests were refused for limits"],
-      ["support-waiting", "Support tickets from Meeting Hub wait for an answer"]]],
+      ["support-waiting", "Support tickets from Meeting Hub wait for an answer"], ["support-unavailable", "Support ticket storage is unavailable"]]],
+    ["Meeting Hub policy", [
+      ["policy-missing", "Missing signer policy"], ["policy-unsupported", "Signer needs an upgrade"], ["policy-unavailable", "Signer unavailable without a verified policy"],
+      ["policy-invalid", "Invalid signer policy"], ["policy-mismatch", "Government profile mismatch"], ["policy-enclave", "Enclave setting mismatch"]]],
     ["Capacity", [
       ["capacity-recommend", "Capacity recommendations"], ["capacity-denied", "Automatic capacity stopped"]]],
     ["Audit", [
@@ -2779,6 +2789,7 @@
       } else if (sec === "spokes" || sec === "meet") {
         if (locked()) {
           ul.append(el("li", null, link("#/license", W["nav." + sec]), el("span", { class: "locked-note" }, W["nav.locked"])));
+          if (sec === "meet" && isAdmin()) ul.append(el("li", null, link("#/meet/support", PAGE_LABEL.meet.support)));
         } else if (pagesFor(sec).length) ul.append(group(sec, W["nav." + sec], route));
       } else if (sec === "admins") ul.append(group("admins", W["nav.admins"], route));
     }
@@ -3947,7 +3958,7 @@
       if (locked() && id !== "license") fn = canOpen("#/license") ? pages.license : pages.overview;
       else fn = pagesFor("spokes").includes(id) ? pages["spokes_" + id] || pages.overview : pages.overview;
     } else if (a === "meet" && product() === "meet") {
-      if (locked() && b !== "license") fn = canOpen("#/license") ? pages.license : pages.overview;
+      if (locked() && b !== "license" && b !== "support") fn = canOpen("#/license") ? pages.license : pages.overview;
       else fn = pagesFor("meet").includes(b) ? pages["meet_" + b] || pages.overview : pages.overview;
     } else if (a === "admins") {
       const allowed = pagesFor("admins");
@@ -4018,6 +4029,10 @@
     const lines = [];
     if (c.id === "health") {
       const r = o.relay || {};
+      if (product() === "meet") {
+        lines.push("Console reachable");
+        if (c.readiness) lines.push(c.readiness.eligible ? "Eligible to serve" : "Not eligible to serve", "Signer policy: " + policyWord(c.readiness));
+      }
       lines.push("Version " + clean(r.version || ""), "Up for " + span(r.uptimeSeconds || 0), "FIPS mode " + (r.fips ? "on" : "off"));
     } else if (c.id === "license") {
       const l = o.license;
@@ -4029,10 +4044,11 @@
     } else if (def.line) lines.push(...def.line(c).filter((x) => x != null));
     else if (c.n != null) lines.push(String(c.n));
     const tone = c.state === "bad" ? "bad" : c.state === "warn" ? "warn" : c.state === "ok" ? "ok" : "none";
-    const kids = [el("span", { class: "card-title" }, def.title), c.state ? stChip(MSG.cardState[c.state] || c.state, tone) : null,
+    const title = c.id === "health" && product() === "meet" && !c.readiness ? "Console" : def.title;
+    const kids = [el("span", { class: "card-title" }, title), c.state ? stChip(MSG.cardState[c.state] || c.state, tone) : null,
       lines.map((l) => el("span", { class: "card-line" }, clean(l)))];
     let href = def.go || null;
-    if (c.id === "health" && isAdmin()) href = "#/" + product() + "/logs";
+    if (c.id === "health" && isAdmin()) href = c.readiness ? "#/meet/servers" : "#/" + product() + "/logs";
     if (href && locked() && href !== "#/license") href = null;
     if (href && !canOpen(href)) href = null;
     return href ? el("a", { class: "card", href }, kids) : el("div", { class: "card" }, kids);
@@ -5594,13 +5610,31 @@
     });
   }
   pages.meet_support = async (c) => {
-    const d = await api("GET", "meet/support?state=all");
+    const state = c.q.get("state") || "open";
+    const offset = c.q.get("offset");
+    let d;
+    try {
+      d = await api("GET", "meet/support?state=" + encodeURIComponent(state) + (offset ? "&offset=" + encodeURIComponent(offset) : ""));
+    } catch (e) {
+      if (e.code !== "state-unreadable" && e.code !== "write-failed") throw e;
+      return [head(PAGE_LABEL.meet.support), banner("bad", "Unavailable", W["attention.support-unavailable"]), pageError(e)];
+    }
     const rows = d.tickets || [];
     const last = (t) => (t.messages || [])[(t.messages || []).length - 1];
-    return [head(PAGE_LABEL.meet.support), help("help.support"), panel(null, dataTable({
-      caption: PAGE_LABEL.meet.support, rows, total: rows.length, empty: W["empty.support"],
+    const page = (key, start) => go(location.hash.split("?")[0] + "?state=" + encodeURIComponent(key) + (start ? "&offset=" + start : ""));
+    const states = Object.entries(SUPPORT_STATE).map(([key, label]) => [key, label[0]]).concat([["all", MSG.all]]);
+    const controls = el("div", { class: "chips", role: "group", "aria-label": "Ticket state" }, states.map(([key, label]) =>
+      btn(label, () => page(key, 0), null, { "aria-pressed": state === key ? "true" : "false" })));
+    return [head(PAGE_LABEL.meet.support), help("help.support"), panel("Before handing over this node",
+      d.answered != null ? pairs([["Waiting for you", d.open], ["Answered", d.answered]]) : null,
+      el("p", null, "Tickets stay on this node. Confirm delivery and close open and answered tickets before a planned move. A renewed certificate cannot read earlier replies. Ask the person to review and submit a new case if needed.")),
+    panel(null, controls,
+      d.total > rows.length ? el("p", { class: "note" }, `Showing ${d.offset + 1} to ${d.offset + rows.length} of ${d.total}. Search applies to this page. `,
+        d.offset > 0 ? btn("Previous page", () => page(state, d.offset - d.limit)) : null,
+        d.offset + rows.length < d.total ? btn("Next page", () => page(state, d.offset + d.limit)) : null) : null,
+      dataTable({
+      caption: PAGE_LABEL.meet.support, rows, total: rows.length, empty: state === "all" ? W["empty.support"] : "No tickets in this state.",
       text: (t) => [t.id, t.title, t.principal, t.name, ...(t.messages || []).map((m) => m.text)].join(" "),
-      chips: { label: "State", options: Object.entries(SUPPORT_STATE).map(([k, v]) => [k, v[0]]), of: (t) => t.state }, chip: (c && c.q && c.q.get("state")) || "open",
       name: (t) => t.title,
       cols: [
         { key: "title", label: "Ticket" },
@@ -6766,12 +6800,19 @@
         { key: "updated", label: "Updated", cell: (r) => whenAny(r.updated) }],
     }))];
   };
+  function policyWord(r) {
+    return r.policy === "issuer-pc" ? "Issuer PC" : stateWord(r.policy);
+  }
   pages.meet_servers = async () => {
     const d = await api("GET", "meet/servers");
-    const s = d.signer || {};
+    const s = d.signer;
     const files = d.files;
+    const r = d.readiness;
     return [head(PAGE_LABEL.meet.servers),
-      panel("Signer", pairs([["Healthy", yesNo(s.healthy)], ["Days left", s.days_left]])),
+      r ? panel("Service eligibility", pairs([["Console", "Reachable"], ["Eligible to serve", yesNo(r.eligible)], ["Node role permits service", yesNo(r.roleReady)],
+        ["License service", stateWord(r.license)], ["Signer policy", policyWord(r)]]),
+        r.issue ? el("p", { class: "dlg-error", role: "alert" }, W["attention." + r.issue] || "Check the signer policy.") : null) : null,
+      panel("Signer", s ? pairs([["Healthy", yesNo(s.healthy)], ["Days left", s.days_left]]) : emptyLine("No signer configured.")),
       panel("Download server", files ? pairs([["State", stateWord(files.state)], ["Since", files.since ? whenAny(files.since) : ""]]) : emptyLine(MSG.unknown),
         files && canWrite() && files.state !== "running" ? btn(D["files-start"].button[0], () => confirmDialog({
           dlg: "files-start", run: () => post("meet/files/start", {}, { action: "meet.files.start", target: "-" }),
@@ -8255,6 +8296,7 @@
     const force = k === "promote" ? [{ kind: "select", key: "force", label: FMSG.cluster.force, options: yesNoOptions(), value: "no" }] : [];
     confirmDialog({
       spec: FMSG.cluster.dlg[k], vals: { name: r.name, cluster: r.cluster.cluster || "" }, name: r.name, id: r.id, danger: true, reaches: [r.name],
+      extra: () => k === "promote" ? [] : [el("p", null, "Support tickets stay on this node. Confirm replies and close all open and answered tickets in Support before moving service.")],
       fields: force.concat([{ kind: "reason" }]),
       run: (v) => post("meet/cluster/" + k, k === "promote" ? { force: v.force === "yes", reason: v.reason } : { reason: v.reason },
         { action: "meet.cluster." + k, target: "-" }, { relay: r.id }),

@@ -16,6 +16,7 @@
 use super::*;
 use crate::meet_org_policy as op;
 use aws_lc_rs::{aead, agreement, hkdf};
+use std::time::Instant;
 
 /// A person's message pushes for one conversation (per device): at most one per RATE_S seconds (monotonic).
 const RATE_S: f64 = 30.0;
@@ -606,6 +607,18 @@ fn ttl(channel: Channel, kind: &str) -> i64 {
     }
 }
 
+/// A zero provider TTL means immediate delivery, not zero local lifetime. A ring's remaining
+/// time is fixed before fanout, so slow sealing cannot extend it for later devices.
+fn deadline(started: Instant, channel: Channel, kind: &str, inner: &Obj) -> Instant {
+    let seconds = ttl(channel, kind);
+    if seconds == 0 {
+        let left = pj::as_int(inner.get("ring_ms_left")).unwrap_or(0).clamp(0, (RING_SECONDS * 1000.0) as i64);
+        started + Duration::from_millis(left as u64)
+    } else {
+        started + Duration::from_secs(seconds as u64)
+    }
+}
+
 /// An alert push's `thread-id` and `c` (3.4): the tag of its conversation, or of `meetings` for the meeting kinds.
 fn alert_thread(person_key: &[u8], kind: &str, conv: &str) -> String {
     let meeting = matches!(kind, "invite" | "update" | "cancel");
@@ -667,6 +680,7 @@ pub fn build_fcm(person_key: &[u8], channel: Channel, inner: &Obj, s: &str, sk: 
 /// A push handed to its sender: true when queued; a full queue drops it with one line.
 fn queued(ok: bool, to: &str, device: &str, kind: &str) -> bool {
     if !ok {
+        apns::note(Some("queue"));
         log_warn(&format!("push_dropped principal={to} device={} kind={kind} why=queue", kv(device)));
     }
     ok
@@ -835,9 +849,14 @@ impl State {
     /// Seal `inner` to one device and queue it on `channel`: `dev` added, the size rule, then for an iPhone the outer
     /// payload and headers and Apple's limit, for an Android device the FCM message and FCM's data limit. True when
     /// queued.
-    fn nt_push(&mut self, to: &str, device: &str, row: &Obj, channel: Channel, mut inner: Obj, time_sensitive: bool) -> bool {
+    #[allow(clippy::too_many_arguments)]
+    fn nt_push(&mut self, to: &str, device: &str, row: &Obj, channel: Channel, mut inner: Obj, time_sensitive: bool, started: Instant) -> bool {
         let kind = pj::text_of(&inner, "k");
-        let dropped = |why: &str| log_warn(&format!("push_dropped principal={to} device={} kind={kind} why={why}", kv(device)));
+        let deadline = deadline(started, channel, &kind, &inner);
+        let dropped = |why: &'static str| {
+            apns::note(Some(why));
+            log_warn(&format!("push_dropped principal={to} device={} kind={kind} why={why}", kv(device)));
+        };
         if legacy_row(row) {
             if channel != Channel::Alert {
                 return false;
@@ -845,7 +864,7 @@ impl State {
             let key = self.pu_person_key(to);
             let badge = self.pu_badge(to);
             let Some((payload, headers)) = build_legacy(&key, &kind, &pj::text_of(&inner, "conv"), badge, &self.pu.topic, self.pu.now() as i64) else { return false };
-            return self.nt_queue(to, device, row, false, kind, headers, pj::dumps_compact(&Value::Object(payload)).into_bytes());
+            return self.nt_queue(to, device, row, false, kind, headers, pj::dumps_compact(&Value::Object(payload)).into_bytes(), deadline);
         }
         inner.insert("dev".into(), Value::from(device));
         let Some(padded) = fit(&mut inner, channel) else {
@@ -873,7 +892,7 @@ impl State {
                 dropped("size");
                 return false;
             }
-            let job = fcm::Job { principal: to.to_string(), device: device.to_string(), token, kind: kind.clone(), body: pj::dumps_compact(&message).into_bytes() };
+            let job = fcm::Job { deadline, principal: to.to_string(), device: device.to_string(), token, kind: kind.clone(), body: pj::dumps_compact(&message).into_bytes() };
             let Some(sender) = &self.pu.fcm else { return false };
             return queued(sender.send(job), to, device, &kind);
         }
@@ -884,13 +903,14 @@ impl State {
             dropped("size");
             return false;
         }
-        self.nt_queue(to, device, row, channel == Channel::Voip, kind, headers, bytes)
+        self.nt_queue(to, device, row, channel == Channel::Voip, kind, headers, bytes, deadline)
     }
 
     /// Queue one built push to the device's token (its VoIP token for `voip`). True when queued.
     #[allow(clippy::too_many_arguments)]
-    fn nt_queue(&self, to: &str, device: &str, row: &Obj, voip: bool, kind: String, headers: Vec<(&'static str, String)>, payload: Vec<u8>) -> bool {
+    fn nt_queue(&self, to: &str, device: &str, row: &Obj, voip: bool, kind: String, headers: Vec<(&'static str, String)>, payload: Vec<u8>, deadline: Instant) -> bool {
         let job = apns::Job {
+            deadline,
             principal: to.to_string(),
             device: device.to_string(),
             token: pj::text_of(row, if voip { "voip" } else { "token" }),
@@ -973,7 +993,7 @@ impl State {
                         item.insert("wrap".into(), Value::Object(w));
                     }
                 }
-                if self.nt_push(&to, &device, &row, Channel::Alert, item, false) {
+                if self.nt_push(&to, &device, &row, Channel::Alert, item, false, Instant::now()) {
                     self.pu.last.insert(rate, now);
                 }
             }
@@ -1017,7 +1037,7 @@ impl State {
             if self.pu.last.contains_key(&rate) {
                 continue;
             }
-            if self.nt_push(to, &device, &row, Channel::Alert, inner.clone(), false) {
+            if self.nt_push(to, &device, &row, Channel::Alert, inner.clone(), false, Instant::now()) {
                 self.pu.last.insert(rate, now);
             }
         }
@@ -1124,6 +1144,7 @@ impl State {
         if !self.pu_on() || !self.push_tokens.contains_key(&to) || self.pu_dnd(&to) || self.nt_call_level(&from, &to, &room) == "off" {
             return;
         }
+        let started = Instant::now();
         let now = self.pu.now();
         let mut inner = obj([
             ("v", Value::from(1)),
@@ -1155,7 +1176,7 @@ impl State {
             }
             let callkit = self.pu.voip && !pj::text_of(&row, "voip").is_empty() && row.get("callkit") == Some(&Value::Bool(true));
             let channel = if callkit || android_row(&row) { Channel::Voip } else { Channel::Alert };
-            if self.nt_push(&to, &device, &row, channel, inner.clone(), false) {
+            if self.nt_push(&to, &device, &row, channel, inner.clone(), false, started) {
                 self.pu.once.insert(once, mono);
             }
         }
@@ -1196,7 +1217,7 @@ impl State {
             if self.pu.once.contains_key(&once) {
                 continue;
             }
-            if self.nt_push(&to, &device, &row, Channel::Alert, inner.clone(), false) {
+            if self.nt_push(&to, &device, &row, Channel::Alert, inner.clone(), false, Instant::now()) {
                 self.pu.once.insert(once, mono);
             }
         }
@@ -1388,7 +1409,7 @@ impl State {
                 if self.pu.once.contains_key(&once) {
                     continue;
                 }
-                if self.nt_push(to, &device, &row, Channel::Alert, inner.clone(), soon) {
+                if self.nt_push(to, &device, &row, Channel::Alert, inner.clone(), soon, Instant::now()) {
                     self.pu.once.insert(once, mono);
                     sent = true;
                 }
@@ -1440,7 +1461,7 @@ impl State {
                 ("conv", Value::from("")),
                 ("id", Value::from(id.to_string())),
             ]);
-            if self.nt_push(&to, &device, &row, Channel::Background, inner, false) {
+            if self.nt_push(&to, &device, &row, Channel::Background, inner, false, Instant::now()) {
                 self.pu.crl.entry((to, device)).or_default().sent = Some(mono);
             }
         }
@@ -1796,11 +1817,113 @@ impl Hub {
     }
 }
 
+/// One bounded worker per destination. Only *new* jobs probe recovery: replaying an ambiguous
+/// POST could duplicate a notification. A failed connection or token exchange costs one job,
+/// not every job already waiting for that provider.
+mod delivery {
+    use std::future::Future;
+    use std::time::{Duration, Instant};
+    use tokio::sync::mpsc::Receiver;
+    use tokio::task::JoinSet;
+
+    const IN_FLIGHT: usize = 32;
+    const MAX_DELAY: Duration = Duration::from_secs(30);
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub(super) enum Report {
+        Sent,
+        Expired,
+        Failed(&'static str),
+        Retry(&'static str),
+    }
+
+    impl Report {
+        fn reason(self) -> Option<&'static str> {
+            match self {
+                Self::Sent => None,
+                Self::Expired => Some("expired"),
+                Self::Failed(reason) | Self::Retry(reason) => Some(reason),
+            }
+        }
+    }
+
+    pub(super) trait Provider {
+        type Job;
+        fn deadline(job: &Self::Job) -> Instant;
+        /// Serial setup (connection and credentials), followed by a multiplexed HTTP/2 request.
+        async fn prepare(&mut self, job: Self::Job) -> Result<impl Future<Output = Report> + Send + 'static, Report>;
+    }
+
+    pub(super) async fn run<P: Provider, F: Future<Output = ()>>(
+        mut provider: P,
+        mut rx: Receiver<P::Job>,
+        now: impl Fn() -> Instant,
+        mut sleep: impl FnMut(Duration) -> F,
+        mut note: impl FnMut(Option<&'static str>),
+    ) {
+        let mut pending = JoinSet::<Report>::new();
+        let mut delay = Duration::ZERO;
+        let mut retry_at = now();
+        loop {
+            let report = tokio::select! {
+                biased;
+                Some(result) = pending.join_next(), if !pending.is_empty() => result.unwrap_or(Report::Retry("worker")),
+                job = rx.recv(), if pending.len() < IN_FLIGHT => {
+                    let Some(job) = job else { break };
+                    let deadline = P::deadline(&job);
+                    let at = now();
+                    if deadline <= at || deadline <= retry_at {
+                        note(Report::Expired.reason());
+                        continue;
+                    }
+                    if at < retry_at {
+                        sleep(retry_at - at).await;
+                        if now() >= deadline {
+                            note(Report::Expired.reason());
+                            continue;
+                        }
+                    }
+                    match provider.prepare(job).await {
+                        Err(failure) => failure,
+                        Ok(_) if now() >= deadline => Report::Expired,
+                        Ok(request) => {
+                            pending.spawn(request);
+                            if delay.is_zero() {
+                                continue;
+                            }
+                            // Only one probe until the destination responds again.
+                            pending.join_next().await.unwrap().unwrap_or(Report::Retry("worker"))
+                        }
+                    }
+                }
+            };
+            note(report.reason());
+            match report {
+                Report::Retry(_) => {
+                    delay = (delay * 2).clamp(Duration::from_secs(1), MAX_DELAY);
+                    retry_at = now() + delay;
+                    // Late completions from this batch neither reset nor multiply the cooldown.
+                    while let Some(result) = pending.join_next().await {
+                        note(result.unwrap_or(Report::Retry("worker")).reason());
+                    }
+                }
+                Report::Expired => (),
+                _ => delay = Duration::ZERO,
+            }
+        }
+        while let Some(result) = pending.join_next().await {
+            note(result.unwrap_or(Report::Retry("worker")).reason());
+        }
+    }
+}
+
 /// The APNs sender: HTTP/2 over rustls to api.push.apple.com or api.sandbox.push.apple.com (the token's registered
 /// env picks), one connection per host kept open, authenticated by an ES256 JWT (`kid`; `iss`, `iat`) re-signed every
 /// 50 minutes. Jobs queue to its own thread; the hub never waits on Apple.
 pub mod apns {
+    use super::delivery::{self, Provider, Report};
     use crate::meet::log_warn;
+    use std::future::Future;
     use crate::meet_json::{self as pj, obj};
     use aws_lc_rs::rand::SystemRandom;
     use aws_lc_rs::signature::{EcdsaKeyPair, ECDSA_P256_SHA256_FIXED_SIGNING};
@@ -1828,13 +1951,14 @@ pub mod apns {
     /// One push for the sender thread: the device token, the headers the hub chose (push type, topic, priority,
     /// expiration, collapse id) and the payload.
     pub struct Job {
+        pub(super) deadline: Instant,
         pub principal: String,
         pub device: String,
         pub token: String,
         pub sandbox: bool,
         /// A VoIP request: APNs saying the token is gone clears only the device's VoIP token.
         pub voip: bool,
-        /// The kind (for the log lines only).
+        /// Notification kind before sealing.
         pub kind: String,
         pub headers: Vec<(&'static str, String)>,
         pub payload: Vec<u8>,
@@ -1942,28 +2066,41 @@ pub mod apns {
 
     /// The handle the hub keeps: jobs go to the sender thread without waiting.
     pub struct Sender {
-        tx: tokio::sync::mpsc::Sender<Job>,
+        production: tokio::sync::mpsc::Sender<Job>,
+        sandbox: tokio::sync::mpsc::Sender<Job>,
     }
 
     impl Sender {
+        pub(super) fn queues(capacity: usize) -> (Sender, tokio::sync::mpsc::Receiver<Job>, tokio::sync::mpsc::Receiver<Job>) {
+            let (production, prod_rx) = tokio::sync::mpsc::channel(capacity);
+            let (sandbox, sandbox_rx) = tokio::sync::mpsc::channel(capacity);
+            (Sender { production, sandbox }, prod_rx, sandbox_rx)
+        }
+
         pub fn start(key: Key, ep: Endpoint, gone: OnGone) -> Result<Sender, String> {
-            let (tx, rx) = tokio::sync::mpsc::channel(QUEUE);
+            let (sender, prod_rx, sandbox_rx) = Self::queues(QUEUE);
             let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|e| e.to_string())?;
             let ctx = Arc::new(Ctx { key, ep, gone });
-            std::thread::Builder::new().name("relay-push".into()).spawn(move || runtime.block_on(run(ctx, rx))).map_err(|e| e.to_string())?;
-            Ok(Sender { tx })
+            std::thread::Builder::new().name("relay-push".into()).spawn(move || runtime.block_on(async move {
+                tokio::join!(
+                    delivery::run(Apple { ctx: ctx.clone(), conn: None }, prod_rx, Instant::now, tokio::time::sleep, note),
+                    delivery::run(Apple { ctx, conn: None }, sandbox_rx, Instant::now, tokio::time::sleep, note),
+                );
+            })).map_err(|e| e.to_string())?;
+            Ok(sender)
         }
 
         /// A sender whose jobs land in the receiver (tests of the send rules).
         #[cfg(test)]
         pub fn capture() -> (Sender, tokio::sync::mpsc::Receiver<Job>) {
-            let (tx, rx) = tokio::sync::mpsc::channel(QUEUE);
-            (Sender { tx }, rx)
+            let (production, rx) = tokio::sync::mpsc::channel(QUEUE);
+            (Sender { sandbox: production.clone(), production }, rx)
         }
 
-        /// Queue one push; false when the queue is full.
+        /// A full or stalled sandbox queue cannot consume production capacity.
         pub fn send(&self, job: Job) -> bool {
-            self.tx.try_send(job).is_ok()
+            let tx = if job.sandbox { &self.sandbox } else { &self.production };
+            tx.try_send(job).is_ok()
         }
     }
 
@@ -1975,26 +2112,32 @@ pub mod apns {
 
     pub(super) type Conn = SendRequest<Full<Bytes>>;
 
-    async fn run(ctx: Arc<Ctx>, mut rx: tokio::sync::mpsc::Receiver<Job>) {
-        let mut conns: [Option<Conn>; 2] = [None, None];
-        while let Some(job) = rx.recv().await {
-            let i = usize::from(job.sandbox);
-            if conns[i].as_ref().map(|c| c.is_closed()).unwrap_or(true) {
-                conns[i] = match connect(&ctx.ep, job.sandbox).await {
-                    Ok(c) => Some(c),
-                    Err(e) => {
-                        log_warn(&format!("push failed principal={} device={} kind={} why={}", job.principal, crate::meet::kv(&job.device), job.kind, crate::meet::kv(&e)));
-                        continue;
-                    }
-                };
-            }
-            let Some(conn) = conns[i].clone() else { continue };
-            tokio::spawn(deliver(ctx.clone(), conn, job));
-        }
+    struct Apple {
+        ctx: Arc<Ctx>,
+        conn: Option<Conn>,
     }
 
-    async fn connect(ep: &Endpoint, sandbox: bool) -> Result<Conn, String> {
-        dial(&ep.tls, ep.host(sandbox)).await
+    impl Provider for Apple {
+        type Job = Job;
+
+        fn deadline(job: &Job) -> Instant {
+            job.deadline
+        }
+
+        async fn prepare(&mut self, job: Job) -> Result<impl Future<Output = Report> + Send + 'static, Report> {
+            let conn = match &self.conn {
+                Some(c) if !c.is_closed() => c.clone(),
+                _ => {
+                    let ep = &self.ctx.ep;
+                    let c = dial(&ep.tls, ep.host(job.sandbox)).await.map_err(|_| {
+                        log_warn("push failed why=apns-connect");
+                        Report::Retry("apns-connect")
+                    })?;
+                    self.conn.insert(c).clone()
+                }
+            };
+            Ok(deliver(self.ctx.clone(), conn, job))
+        }
     }
 
     /// One HTTP/2 connection over TLS (ALPN h2) to `host`; connecting and the TLS handshake each within TIMEOUT (the
@@ -2004,7 +2147,8 @@ pub mod apns {
         let tcp = tokio::time::timeout(TIMEOUT, tokio::net::TcpStream::connect((host.as_str(), port))).await.map_err(|_| "connect timed out".to_string())?.map_err(|e| e.to_string())?;
         let name = ServerName::try_from(host).map_err(|e| e.to_string())?;
         let tls = tokio::time::timeout(TIMEOUT, tokio_rustls::TlsConnector::from(tls.clone()).connect(name, tcp)).await.map_err(|_| "TLS handshake timed out".to_string())?.map_err(|e| e.to_string())?;
-        let (send, conn) = hyper::client::conn::http2::Builder::new(TokioExecutor::new()).handshake(TokioIo::new(tls)).await.map_err(|e| e.to_string())?;
+        let handshake = hyper::client::conn::http2::Builder::new(TokioExecutor::new()).handshake(TokioIo::new(tls));
+        let (send, conn) = tokio::time::timeout(TIMEOUT, handshake).await.map_err(|_| "HTTP/2 handshake timed out".to_string())?.map_err(|e| e.to_string())?;
         tokio::spawn(async move {
             let _ = conn.await;
         });
@@ -2040,74 +2184,83 @@ pub mod apns {
     }
 
     /// AC-1 4.9 `meet/push`: pushes sent and failed (by reason) in the last 24 hours, kept in memory.
-    static OUTCOMES: std::sync::Mutex<std::collections::VecDeque<(f64, Option<String>)>> = std::sync::Mutex::new(std::collections::VecDeque::new());
+    static OUTCOMES: parking_lot::Mutex<std::collections::VecDeque<(Instant, Option<&'static str>)>> = parking_lot::Mutex::new(std::collections::VecDeque::new());
     const OUTCOMES_KEEP: usize = 100_000;
-    const DAY: f64 = 86_400.0;
+    const DAY: Duration = Duration::from_secs(86_400);
 
-    /// One push's outcome: None sent, Some(reason) failed (the reason cut to 40 characters, never a token).
-    pub fn note(failed: Option<&str>) {
-        let now = crate::meet_json::now();
-        let Ok(mut q) = OUTCOMES.lock() else { return };
-        while q.front().map(|(t, _)| now - t > DAY).unwrap_or(false) || q.len() >= OUTCOMES_KEEP {
+    /// Only fixed failure labels, never provider-supplied strings or device identifiers.
+    pub fn note(failed: Option<&'static str>) {
+        let mut q = OUTCOMES.lock();
+        let now = Instant::now();
+        while q.front().is_some_and(|(t, _)| now.duration_since(*t) > DAY) || q.len() >= OUTCOMES_KEEP {
             q.pop_front();
         }
-        q.push_back((now, failed.map(|r| r.chars().take(40).collect())));
+        q.push_back((now, failed));
     }
 
     /// `(sent24h, failed24h by reason)`.
     pub fn counts() -> (u64, std::collections::BTreeMap<String, u64>) {
-        let now = crate::meet_json::now();
-        let mut sent = 0;
-        let mut failed = std::collections::BTreeMap::new();
-        if let Ok(q) = OUTCOMES.lock() {
-            for (_, why) in q.iter().filter(|(t, _)| now - t <= DAY) {
-                match why {
-                    None => sent += 1,
-                    Some(r) => *failed.entry(r.clone()).or_insert(0) += 1,
-                }
-            }
-        }
-        (sent, failed)
+        let q = OUTCOMES.lock();
+        tally(&q, Instant::now())
     }
 
-    async fn deliver(ctx: Arc<Ctx>, mut conn: Conn, job: Job) {
-        let failed = |why: &str| {
-            note(Some(if why.starts_with(|c: char| c.is_ascii_digit()) { why } else { "unreachable" }));
-            log_warn(&format!("push failed principal={} device={} kind={} why={}", job.principal, crate::meet::kv(&job.device), job.kind, crate::meet::kv(why)))
+    pub(super) fn tally(q: &std::collections::VecDeque<(Instant, Option<&'static str>)>, now: Instant) -> (u64, std::collections::BTreeMap<String, u64>) {
+        let mut sent = 0;
+        let mut failed = std::collections::BTreeMap::new();
+        for (_, why) in q.iter().filter(|(t, _)| now.duration_since(*t) <= DAY) {
+            match why {
+                None => sent += 1,
+                Some(r) => *failed.entry(*r).or_insert(0) += 1,
+            }
+        }
+        (sent, failed.into_iter().map(|(r, n)| (r.to_string(), n)).collect())
+    }
+
+    /// The final freshness check follows HTTP/2 readiness for both providers. Once a POST
+    /// starts it is never retried, even if its response arrives after the deadline.
+    pub(super) async fn post(mut conn: Conn, req: hyper::Request<Full<Bytes>>, deadline: Instant, failure: Report) -> Result<(u16, Bytes), Report> {
+        let work = async {
+            conn.ready().await.map_err(|_| failure)?;
+            if Instant::now() >= deadline {
+                return Err(Report::Expired);
+            }
+            let res = conn.send_request(req).await.map_err(|_| failure)?;
+            let status = res.status().as_u16();
+            let body = answer_body(res.into_body()).await.map_err(|_| failure)?;
+            Ok((status, body))
         };
-        let jwt = match ctx.key.token() {
-            Ok(t) => t,
-            Err(e) => return failed(&e),
-        };
+        tokio::time::timeout(TIMEOUT, work).await.unwrap_or(Err(failure))
+    }
+
+    async fn deliver(ctx: Arc<Ctx>, conn: Conn, mut job: Job) -> Report {
+        let Ok(jwt) = ctx.key.token() else { return Report::Retry("apns-token") };
         let mut req = hyper::Request::builder().method("POST").uri(format!("https://{}/3/device/{}", ctx.ep.authority(job.sandbox), job.token)).header("authorization", format!("bearer {jwt}"));
         for (name, value) in &job.headers {
             req = req.header(*name, value.as_str());
         }
-        let req = match req.header("content-type", "application/json").body(Full::new(Bytes::from(job.payload.clone()))) {
-            Ok(r) => r,
-            Err(e) => return failed(&e.to_string()),
+        let body = Full::new(Bytes::from(std::mem::take(&mut job.payload)));
+        let Ok(req) = req.header("content-type", "application/json").body(body) else { return Report::Failed("apns-request") };
+        let (status, body) = match post(conn, req, job.deadline, Report::Retry("apns-unreachable")).await {
+            Ok(answer) => answer,
+            Err(report) => return report,
         };
-        let work = async {
-            conn.ready().await.map_err(|e| e.to_string())?;
-            let res = conn.send_request(req).await.map_err(|e| e.to_string())?;
-            let status = res.status().as_u16();
-            let body = answer_body(res.into_body()).await?;
-            Ok::<_, String>((status, body))
-        };
-        let answer = tokio::time::timeout(TIMEOUT, work).await.unwrap_or_else(|_| Err("timed out".to_string()));
-        match answer.map(|(status, body)| outcome(status, &body)) {
-            Ok(Outcome::Sent) => note(None),
-            Ok(Outcome::Gone(why)) => {
-                note(Some(&why));
-                (ctx.gone)(&job, &why)
+        match outcome(status, &body) {
+            Outcome::Sent => Report::Sent,
+            Outcome::Gone(why) => {
+                (ctx.gone)(&job, &why);
+                Report::Failed(if status == 410 { "410" } else { "BadDeviceToken" })
             }
-            Ok(Outcome::Failed(why)) => {
+            Outcome::Failed(why) => {
                 if why.contains("ExpiredProviderToken") || why.contains("InvalidProviderToken") {
                     ctx.key.forget();
+                    return Report::Retry("apns-token");
                 }
-                failed(&why);
+                match status {
+                    429 => Report::Retry("apns-429"),
+                    500..=599 => Report::Retry("apns-5xx"),
+                    _ => Report::Failed("apns-rejected"),
+                }
             }
-            Err(e) => failed(&e),
         }
     }
 }
@@ -2117,10 +2270,11 @@ pub mod apns {
 /// gets from oauth2.googleapis.com with an RS256 assertion signed on AWS-LC, kept until RENEW_BEFORE before it
 /// expires. Jobs queue to its own thread, as the APNs sender's do; the hub never waits on Google. FCM saying the token
 /// is gone (404 UNREGISTERED, 400 INVALID_ARGUMENT about the token) drops the registration; anything else (429, 5xx)
-/// is logged and the push dropped, as APNs failures are.
+/// is counted and the push dropped, as APNs failures are.
 pub mod fcm {
-    use super::apns::{answer_body, dial, note, Conn, Outcome};
-    use crate::meet::log_warn;
+    use super::apns::{dial, note, post, Conn, Outcome};
+    use super::delivery::{self, Provider, Report};
+    use std::future::Future;
     use crate::meet_json::{self as pj, obj};
     use aws_lc_rs::rand::SystemRandom;
     use aws_lc_rs::signature::{RsaKeyPair, RSA_PKCS1_SHA256};
@@ -2140,8 +2294,6 @@ pub mod fcm {
     const GRANT: &str = "urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Ajwt-bearer";
     /// Pushes waiting for the sender; past it a push is dropped (and logged).
     const QUEUE: usize = 1000;
-    /// Connecting, the TLS handshake and one request each.
-    const TIMEOUT: Duration = Duration::from_secs(10);
     /// The assertion's lifetime (Google takes at most an hour).
     const ASSERTION_SECONDS: i64 = 3600;
     /// An access token is used until this long before it expires.
@@ -2153,10 +2305,11 @@ pub mod fcm {
 
     /// One push for the sender thread: the device's FCM token and the request body the hub built.
     pub struct Job {
+        pub(super) deadline: Instant,
         pub principal: String,
         pub device: String,
         pub token: String,
-        /// The kind (for the log lines only).
+        /// Notification kind before sealing.
         pub kind: String,
         pub body: Vec<u8>,
     }
@@ -2266,7 +2419,9 @@ pub mod fcm {
             let (tx, rx) = tokio::sync::mpsc::channel(QUEUE);
             let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|e| e.to_string())?;
             let ctx = Arc::new(Ctx { account, ep, path: format!("/v1/projects/{project_id}/messages:send"), gone });
-            std::thread::Builder::new().name("relay-fcm".into()).spawn(move || runtime.block_on(run(ctx, rx))).map_err(|e| e.to_string())?;
+            std::thread::Builder::new().name("relay-fcm".into()).spawn(move || {
+                runtime.block_on(delivery::run(Google { ctx, conn: None }, rx, Instant::now, tokio::time::sleep, note));
+            }).map_err(|e| e.to_string())?;
             Ok(Sender { tx })
         }
 
@@ -2290,69 +2445,52 @@ pub mod fcm {
         gone: OnGone,
     }
 
-    /// One push that did not go: counted (`fcm-token` when no access token could be had) and logged.
-    fn failed(job: &Job, why: &str, counted: &str) {
-        note(Some(counted));
-        log_warn(&format!("push failed principal={} device={} kind={} why={}", job.principal, crate::meet::kv(&job.device), job.kind, crate::meet::kv(why)));
+    struct Google {
+        ctx: Arc<Ctx>,
+        conn: Option<Conn>,
     }
 
-    /// The jobs in order: the access token (kept, else fetched here, so one fetch serves every push waiting), then
-    /// each push on the one FCM connection.
-    async fn run(ctx: Arc<Ctx>, mut rx: tokio::sync::mpsc::Receiver<Job>) {
-        let mut conn: Option<Conn> = None;
-        while let Some(job) = rx.recv().await {
-            let bearer = match access(&ctx).await {
-                Ok(t) => t,
-                Err(e) => {
-                    failed(&job, &e, "fcm-token");
-                    continue;
+    impl Provider for Google {
+        type Job = Job;
+
+        fn deadline(job: &Job) -> Instant {
+            job.deadline
+        }
+
+        async fn prepare(&mut self, job: Job) -> Result<impl Future<Output = Report> + Send + 'static, Report> {
+            let bearer = access(&self.ctx, job.deadline).await?;
+            if Instant::now() >= job.deadline {
+                return Err(Report::Expired);
+            }
+            let conn = match &self.conn {
+                Some(c) if !c.is_closed() => c.clone(),
+                _ => {
+                    let ep = &self.ctx.ep;
+                    let c = dial(&ep.tls, &ep.send).await.map_err(|_| Report::Retry("fcm-connect"))?;
+                    self.conn.insert(c).clone()
                 }
             };
-            if conn.as_ref().map(|c| c.is_closed()).unwrap_or(true) {
-                conn = match dial(&ctx.ep.tls, &ctx.ep.send).await {
-                    Ok(c) => Some(c),
-                    Err(e) => {
-                        failed(&job, &e, "unreachable");
-                        continue;
-                    }
-                };
-            }
-            let Some(c) = conn.clone() else { continue };
-            tokio::spawn(deliver(ctx.clone(), c, job, bearer));
+            Ok(deliver(self.ctx.clone(), conn, job, bearer))
         }
-    }
-
-    /// One POST on `conn` within TIMEOUT: the status and the body.
-    async fn post(mut conn: Conn, uri: String, bearer: Option<&str>, content_type: &str, body: Vec<u8>) -> Result<(u16, Bytes), String> {
-        let mut req = hyper::Request::builder().method("POST").uri(uri).header("content-type", content_type);
-        if let Some(b) = bearer {
-            req = req.header("authorization", format!("Bearer {b}"));
-        }
-        let req = req.body(Full::new(Bytes::from(body))).map_err(|e| e.to_string())?;
-        let work = async {
-            conn.ready().await.map_err(|e| e.to_string())?;
-            let res = conn.send_request(req).await.map_err(|e| e.to_string())?;
-            let status = res.status().as_u16();
-            let body = answer_body(res.into_body()).await?;
-            Ok::<_, String>((status, body))
-        };
-        tokio::time::timeout(TIMEOUT, work).await.unwrap_or_else(|_| Err("timed out".to_string()))
     }
 
     /// The access token: the one kept, else a new one for the assertion from Google's token endpoint (`{access_token,
     /// expires_in}`), kept until RENEW_BEFORE before it expires.
-    async fn access(ctx: &Ctx) -> Result<String, String> {
+    async fn access(ctx: &Ctx, deadline: Instant) -> Result<String, Report> {
         if let Some(t) = ctx.account.cached() {
             return Ok(t);
         }
-        let form = format!("grant_type={GRANT}&assertion={}", ctx.account.assertion(pj::now() as i64)?);
-        let conn = dial(&ctx.ep.tls, &ctx.ep.token).await?;
-        let (status, body) = post(conn, format!("https://{}/token", authority(&ctx.ep.token)), None, "application/x-www-form-urlencoded", form.into_bytes()).await?;
-        let answer: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+        let failed = Report::Retry("fcm-token");
+        let form = format!("grant_type={GRANT}&assertion={}", ctx.account.assertion(pj::now() as i64).map_err(|_| failed)?);
+        let conn = dial(&ctx.ep.tls, &ctx.ep.token).await.map_err(|_| failed)?;
+        let req = hyper::Request::builder().method("POST").uri(format!("https://{}/token", authority(&ctx.ep.token)))
+            .header("content-type", "application/x-www-form-urlencoded").body(Full::new(Bytes::from(form))).map_err(|_| failed)?;
+        let (status, body) = post(conn, req, deadline, failed).await?;
         if status != 200 {
-            return Err(format!("token {status} {}", answer["error"].as_str().unwrap_or_default()).trim().to_string());
+            return Err(failed);
         }
-        let token = answer["access_token"].as_str().filter(|t| !t.is_empty()).ok_or("the token answer has no access_token")?;
+        let answer: Value = serde_json::from_slice(&body).map_err(|_| failed)?;
+        let token = answer["access_token"].as_str().filter(|t| !t.is_empty()).ok_or(failed)?;
         ctx.account.keep(token, answer["expires_in"].as_u64().unwrap_or(0));
         Ok(token.to_string())
     }
@@ -2376,21 +2514,30 @@ pub mod fcm {
         }
     }
 
-    async fn deliver(ctx: Arc<Ctx>, conn: Conn, job: Job, bearer: String) {
+    async fn deliver(ctx: Arc<Ctx>, conn: Conn, mut job: Job, bearer: String) -> Report {
         let uri = format!("https://{}{}", authority(&ctx.ep.send), ctx.path);
-        match post(conn, uri, Some(&bearer), "application/json", job.body.clone()).await.map(|(status, body)| outcome(status, &body)) {
-            Ok(Outcome::Sent) => note(None),
-            Ok(Outcome::Gone(why)) => {
-                note(Some(&why));
-                (ctx.gone)(&job, &why)
+        let body = Full::new(Bytes::from(std::mem::take(&mut job.body)));
+        let req = hyper::Request::builder().method("POST").uri(uri).header("content-type", "application/json").header("authorization", format!("Bearer {bearer}")).body(body);
+        let Ok(req) = req else { return Report::Failed("fcm-request") };
+        let (status, body) = match post(conn, req, job.deadline, Report::Retry("fcm-unreachable")).await {
+            Ok(answer) => answer,
+            Err(report) => return report,
+        };
+        match outcome(status, &body) {
+            Outcome::Sent => Report::Sent,
+            Outcome::Gone(why) => {
+                (ctx.gone)(&job, &why);
+                Report::Failed(if status == 404 { "UNREGISTERED" } else { "INVALID_ARGUMENT" })
             }
-            Ok(Outcome::Failed(why)) => {
-                if why.starts_with("401") {
+            Outcome::Failed(_) => match status {
+                401 => {
                     ctx.account.forget();
+                    Report::Retry("fcm-token")
                 }
-                failed(&job, &why, &why);
-            }
-            Err(e) => failed(&job, &e, "unreachable"),
+                429 => Report::Retry("fcm-429"),
+                500..=599 => Report::Retry("fcm-5xx"),
+                _ => Report::Failed("fcm-rejected"),
+            },
         }
     }
 }
@@ -2405,6 +2552,149 @@ mod tests {
     use aws_lc_rs::signature::{EcdsaKeyPair, KeyPair, RsaKeyPair, UnparsedPublicKey, ECDSA_P256_SHA256_ASN1_SIGNING, ECDSA_P256_SHA256_FIXED, ECDSA_P256_SHA256_FIXED_SIGNING, ECDSA_P384_SHA384_FIXED_SIGNING, RSA_PKCS1_2048_8192_SHA256};
     use serde_json::json;
     use tokio::sync::mpsc::Receiver;
+
+    mod freshness {
+        use super::*;
+        use delivery::{Provider, Report};
+        use std::cell::Cell;
+        use std::future::{ready, Future};
+        use tokio::sync::{mpsc, oneshot};
+
+        #[test]
+        fn local_deadlines_use_remaining_ring_time_not_zero_provider_ttl() {
+            let start = Instant::now();
+            for (channel, kind) in [(Channel::Voip, "call"), (Channel::Alert, "call"), (Channel::Voip, "live"), (Channel::Alert, "live")] {
+                for (left, expected) in [(-1, 0), (0, 0), (501, 501), (46_000, 45_000)] {
+                    let inner = row(json!({"ring_ms_left": left}));
+                    assert_eq!(deadline(start, channel, kind, &inner), start + Duration::from_millis(expected));
+                }
+            }
+            for kind in ["msg", "missed", "invite", "update", "cancel"] {
+                assert_eq!(deadline(start, Channel::Alert, kind, &Obj::new()), start + Duration::from_secs(3600));
+            }
+            assert_eq!(deadline(start, Channel::Background, "crl", &Obj::new()), start + Duration::from_secs(21600));
+        }
+
+        fn job(sandbox: bool, kind: &str, deadline: Instant) -> Job {
+            Job {
+                deadline, sandbox, kind: kind.into(), voip: kind == "call", principal: String::new(), device: String::new(),
+                token: String::new(), headers: Vec::new(), payload: Vec::new(),
+            }
+        }
+
+        struct Mock {
+            stall: Option<(oneshot::Sender<()>, oneshot::Receiver<()>)>,
+            attempts: mpsc::UnboundedSender<String>,
+            requests: mpsc::UnboundedSender<String>,
+            setup: VecDeque<Result<(), Report>>,
+        }
+
+        impl Provider for Mock {
+            type Job = Job;
+
+            fn deadline(job: &Job) -> Instant {
+                job.deadline
+            }
+
+            async fn prepare(&mut self, job: Job) -> Result<impl Future<Output = Report> + Send + 'static, Report> {
+                self.attempts.send(job.kind.clone()).unwrap();
+                if let Some((started, resume)) = self.stall.take() {
+                    started.send(()).unwrap();
+                    resume.await.unwrap();
+                }
+                self.setup.pop_front().unwrap_or(Ok(()))?;
+                let requests = self.requests.clone();
+                Ok(async move {
+                    requests.send(job.kind).unwrap();
+                    Report::Sent
+                })
+            }
+        }
+
+        #[tokio::test]
+        async fn stalled_sandbox_expires_rings_during_setup_and_in_queue_while_production_sends() {
+            let start = Instant::now();
+            let clock = Cell::new(start);
+            let end = start + Duration::from_secs(45);
+            let (sender, production, sandbox) = Sender::queues(2);
+            assert!(sender.send(job(true, "call", end)));
+            assert!(sender.send(job(true, "live", end)));
+            assert!(!sender.send(job(true, "msg", end)));
+            assert!(sender.send(job(false, "msg", start + Duration::from_secs(3600))));
+            let (started, stalled) = oneshot::channel();
+            let (resume, resumed) = oneshot::channel();
+            let (attempts, mut prepared) = mpsc::unbounded_channel();
+            let (requests, mut sent) = mpsc::unbounded_channel();
+            let prod = Mock { attempts: attempts.clone(), requests: requests.clone(), stall: None, setup: VecDeque::new() };
+            let test = Mock { attempts, requests, stall: Some((started, resumed)), setup: VecDeque::new() };
+            let mut prod_results = Vec::new();
+            let mut test_results = Vec::new();
+            let exercise = async {
+                stalled.await.unwrap();
+                assert_eq!(sent.recv().await.as_deref(), Some("msg"));
+                clock.set(end);
+                assert!(sender.send(job(true, "call", end + Duration::from_secs(45))));
+                drop(sender);
+                resume.send(()).unwrap();
+            };
+            tokio::time::timeout(Duration::from_secs(2), async {
+                tokio::join!(
+                    delivery::run(prod, production, || clock.get(), |_| ready(()), |r| prod_results.push(r)),
+                    delivery::run(test, sandbox, || clock.get(), |_| ready(()), |r| test_results.push(r)),
+                    exercise,
+                );
+            }).await.unwrap();
+            assert_eq!(prod_results, [None]);
+            assert_eq!(test_results, [Some("expired"), Some("expired"), None]);
+            assert_eq!(sent.recv().await.as_deref(), Some("call"));
+            assert!(sent.recv().await.is_none());
+            let mut kinds = Vec::new();
+            while let Some(kind) = prepared.recv().await {
+                kinds.push(kind);
+            }
+            kinds.sort();
+            assert_eq!(kinds, ["call", "call", "msg"]);
+        }
+
+        #[tokio::test]
+        async fn setup_failures_back_off_with_a_cap_expire_waiters_and_reset_after_recovery() {
+            for reason in ["apns-connect", "fcm-token", "fcm-connect"] {
+                let start = Instant::now();
+                let clock = Cell::new(start);
+                let (tx, rx) = mpsc::channel(16);
+                let failed = Err(Report::Retry(reason));
+                let setup = VecDeque::from([failed, failed, failed, failed, failed, failed, failed, Ok(()), failed, Ok(())]);
+                let (attempts, mut prepared) = mpsc::unbounded_channel();
+                let (requests, mut sent) = mpsc::unbounded_channel();
+                let mock = Mock { attempts, requests, stall: None, setup };
+                let later = start + Duration::from_secs(3600);
+                assert!(tx.try_send(job(false, "msg", later)).is_ok());
+                assert!(tx.try_send(job(false, "live", start + Duration::from_secs(1))).is_ok());
+                for _ in 0..9 {
+                    assert!(tx.try_send(job(false, "msg", later)).is_ok());
+                }
+                drop(tx);
+                let mut results = VecDeque::new();
+                let mut waits = Vec::new();
+                delivery::run(mock, rx, || clock.get(), |delay| {
+                    clock.set(clock.get() + delay);
+                    waits.push(delay.as_secs());
+                    ready(())
+                }, |r| results.push_back((clock.get(), r))).await;
+                assert_eq!(waits, [1, 2, 4, 8, 16, 30, 30, 1]);
+                let (accepted, failures) = apns::tally(&results, clock.get());
+                assert_eq!(accepted, 2);
+                assert_eq!(failures, std::collections::BTreeMap::from([(reason.to_string(), 8), ("expired".to_string(), 1)]));
+                assert_eq!(apns::tally(&results, clock.get() + Duration::from_secs(86401)), (0, Default::default()));
+                while let Some(kind) = prepared.recv().await {
+                    assert_ne!(kind, "live");
+                }
+                assert_eq!(sent.recv().await.as_deref(), Some("msg"));
+                assert_eq!(sent.recv().await.as_deref(), Some("msg"));
+                assert!(sent.recv().await.is_none());
+            }
+        }
+    }
 
     /// The shared vectors (tests/vectors in the Meeting Hub, copied next to this crate's other vectors).
     const SEALS: &str = include_str!("../tests/push_seal_v1.json");
@@ -3283,7 +3573,7 @@ mod tests {
         let mut st = h.st.lock();
         let inner = row(json!({"v": 1, "k": "missed", "conv": "dm:ann@x", "id": "x"}));
         let r = st.push_tokens["ben@x"][IPHONE].as_object().unwrap().clone();
-        assert!(!st.nt_push("ben@x", IPHONE, &r, Channel::Alert, inner, false));
+        assert!(!st.nt_push("ben@x", IPHONE, &r, Channel::Alert, inner, false, Instant::now()));
         // a 0.96.3 state row loads as a legacy row
         let raw = row(json!({"push_tokens": {"ben@x": {IPHONE: {"token": TOKEN, "env": "production", "ts": 1, "serial": "1a"}}}}));
         st.push_tokens.clear();
@@ -3798,6 +4088,7 @@ mod tests {
         let alert = vec![("apns-push-type", "alert".to_string()), ("apns-topic", TOPIC.to_string()), ("apns-priority", "10".to_string()), ("apns-expiration", "1794003900".to_string()), ("apns-collapse-id", "c0ffee".to_string())];
         let voip = vec![("apns-push-type", "voip".to_string()), ("apns-topic", format!("{TOPIC}.voip")), ("apns-priority", "10".to_string()), ("apns-expiration", "0".to_string())];
         let job = |token: &str, is_voip: bool| Job {
+            deadline: Instant::now() + Duration::from_secs(45),
             principal: "ben@x".into(),
             device: IPHONE.into(),
             token: token.into(),
@@ -4216,7 +4507,7 @@ mod tests {
         let on_gone: fcm::OnGone = Arc::new(move |j: &fcm::Job, why: &str| heard.lock().push((j.principal.clone(), j.device.clone(), j.token.clone(), why.to_string())));
         let sender = fcm::Sender::start(account, ep, PROJECT, on_gone).unwrap();
         let body = |token: &str| json!({"message": {"token": token, "data": {"ch": "alert"}, "android": {"priority": "HIGH", "ttl": "3600s"}}}).to_string().into_bytes();
-        let job = |token: &str| fcm::Job { principal: "ben@x".into(), device: PIXEL.into(), token: token.into(), kind: "msg".into(), body: body(token) };
+        let job = |token: &str| fcm::Job { deadline: Instant::now() + Duration::from_secs(3600), principal: "ben@x".into(), device: PIXEL.into(), token: token.into(), kind: "msg".into(), body: body(token) };
         let wait = std::time::Duration::from_secs(10);
         // the first push: the assertion for an access token, then the HTTP v1 send with it
         assert!(sender.send(job(FCM)));

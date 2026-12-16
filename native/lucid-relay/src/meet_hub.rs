@@ -459,6 +459,10 @@ pub struct Peer {
 }
 
 impl Peer {
+    fn missed_events(&self, after: i64) -> bool {
+        self.events.front().is_some_and(|q| q.seq > after.max(0).saturating_add(1))
+    }
+
     pub fn public(&self) -> Obj {
         obj([("peer", Value::from(self.peer_id.clone())), ("name", Value::from(self.who.name.clone())), ("principal", Value::from(self.who.principal.clone()))])
     }
@@ -688,11 +692,18 @@ impl CaptionReceipts {
     }
 }
 
+/// A stay can outlive a seat. Keep the private catch-up boundary across disconnects too.
+struct RoomWindow {
+    since: f64,
+    origin: Option<[u8; 32]>,
+    floor: i64,
+}
+
 struct Stay {
     start: f64,
     /// In memory only. Neither the identifier nor its binding enters the wire history or the journal.
     receipts: CaptionReceipts,
-    seen: IndexMap<String, f64>,
+    seen: IndexMap<String, RoomWindow>,
     late_history: bool,
     /// The stay id of the call's chat (cid `room:<room>:<chat_stay>`; meet_chat_e2ee), "" until a join starts it.
     chat_stay: String,
@@ -705,7 +716,7 @@ struct Stay {
 }
 
 impl Stay {
-    fn new(start: f64, seen: IndexMap<String, f64>, late_history: bool) -> Stay {
+    fn new(start: f64, seen: IndexMap<String, RoomWindow>, late_history: bool) -> Stay {
         Stay { start, seen, late_history, receipts: CaptionReceipts::default(), chat_stay: String::new(), chat_catchup: None, captioning: Obj::new(), caption_requested: false, captioner_removed: false }
     }
 }
@@ -756,7 +767,9 @@ pub struct State {
     // Process-local only. Replaying a durable receipt must not flush unrelated traffic.
     delivery_revision: u64,
     delivery_saved: u64,
-    pending_installs: HashSet<String>,
+    delivery_checkpoint: u64,
+    // A first hello cannot publish a session until its consumption revision is durable.
+    pending_installs: HashMap<String, u64>,
     seed_requests: Obj,
     seeded: Obj,
     pub(crate) denied: Obj,
@@ -2657,6 +2670,10 @@ impl State {
             let Some(p) = self.peers.get_mut(&id) else { continue };
             p.admission_pending = false;
             p.acked_rseq = floor;
+            // Accepting now cannot authorize the content of the consent wait.
+            if let Some(window) = self.stays.get_mut(room).and_then(|s| s.seen.get_mut(&p.who.principal)) {
+                window.floor = floor;
+            }
             self.onc_admitted(&id);
             let host_here = self.stage_host(room).map(|h| self.peers.contains_key(&h)).unwrap_or(false);
             // SC-1c 10.2: a kept host's role waits for its principal
@@ -2832,6 +2849,13 @@ impl State {
     fn media_peer(&self, id: &str, who: &Identity) -> R<()> {
         self.owned(id, who)?;
         let joined = &self.peers[id].who;
+        if joined.device == who.device && who.own_device() && !who.guest && !who.seed && !who.is_service() && !who.connector
+            && !joined.cert_pem.is_empty() && !who.cert_pem.is_empty() && joined.cert_pem != who.cert_pem
+            && !joined.serial.is_empty() && !who.serial.is_empty() && joined.serial != who.serial {
+            // The authenticated device is the same but this is not the joined leaf. A 410 would
+            // make existing clients take over the seat automatically. Require an explicit join.
+            return Err(E::Coded(403, "media-rejoin-required", "your device certificate changed; leave and rejoin the call".into()));
+        }
         if joined.device != who.device || joined.serial != who.serial || joined.cert_pem != who.cert_pem {
             return forbidden("media belongs to the joined certificate");
         }
@@ -2878,6 +2902,8 @@ impl State {
             lines.retain(|_, v| !v.is_empty());
         };
         keep(&mut self.rooms, hist_cut);
+        // An idle stay may outlive every retained line. Its next rseq must still advance.
+        self.room_seq.retain(|room, _| self.stays.contains_key(room) || self.rooms.contains_key(room));
         // PC-1: the longest of the members' signed retentions, capped by mail_days and channel_days; a held
         // conversation's pruned rows go to the hold store
         for key in self.dms.keys().cloned().collect::<Vec<_>>() {
@@ -3240,6 +3266,13 @@ fn proof_fields(who: &Identity, chain: Option<&Value>, proof: Option<&Value>, ts
     obj([("chain", Value::Bool(true)), ("proof", Value::from(pj::py_str(proof.unwrap_or(&Value::Null)))), ("proof_ts", proof_ts(ts)), ("requester_pem", Value::from(who.cert_pem.clone()))])
 }
 
+fn same_leaf(a: &str, b: &str) -> bool {
+    if a.trim() == b.trim() { return !a.trim().is_empty(); }
+    // Issuers can wrap PEM differently or include the chain.
+    let leaf = |s: &str| pem_blocks(s.as_bytes(), "CERTIFICATE").into_iter().next().map(|b| b.1);
+    leaf(a).is_some_and(|der| Some(der) == leaf(b))
+}
+
 fn issued(answer: &Obj) -> Obj {
     obj([("cert_pem", Value::from(pj::s(answer, "cert_pem"))), ("chain_pem", Value::from(pj::s(answer, "chain_pem"))), ("ca_pem", Value::from(pj::s(answer, "ca_pem")))])
 }
@@ -3317,6 +3350,7 @@ pub struct Hub {
     save_lock: Mutex<journal::Journal>,
     /// MR-2a 4.3: the mesh coordinator's change log, handed every save's operations (none outside mesh mode).
     sink: Mutex<Option<Arc<dyn journal::ChangeSink>>>,
+    pub(crate) call_events: Mutex<Option<crate::api_event_outbox::Pump>>,
     stop: AtomicBool,
     /// AC-1: the Admin Console's hooks (anchor latching, request observation) and its device blocks.
     console_hooks: Mutex<Option<Arc<dyn ConsoleHooks>>>,
@@ -3441,7 +3475,8 @@ impl Hub {
             enrolling: HashSet::new(),
             delivery_revision: 0,
             delivery_saved: 0,
-            pending_installs: HashSet::new(),
+            delivery_checkpoint: 0,
+            pending_installs: HashMap::new(),
             seed_requests: Obj::new(),
             seeded: Obj::new(),
             denied: Obj::new(),
@@ -3510,7 +3545,7 @@ impl Hub {
             ont: Default::default(),
             onc: Default::default(),
         };
-        let hub = Hub { st: lock::TimedLock::new(st).with_logs(|st| std::mem::take(&mut st.logs)), cond: Condvar::new(), signer, links, state_dir, save_lock: Mutex::new(journal::Journal::default()), sink: Mutex::new(None), stop: AtomicBool::new(false), console_hooks: Mutex::new(None), denied_until: Mutex::new(HashMap::new()), gate: Mutex::new(None), cluster: std::sync::OnceLock::new(), plog, mailboxes, clients: Mutex::new(HashMap::new()) };
+        let hub = Hub { st: lock::TimedLock::new(st).with_logs(|st| std::mem::take(&mut st.logs)), cond: Condvar::new(), signer, links, state_dir, save_lock: Mutex::new(journal::Journal::default()), sink: Mutex::new(None), call_events: Mutex::new(None), stop: AtomicBool::new(false), console_hooks: Mutex::new(None), denied_until: Mutex::new(HashMap::new()), gate: Mutex::new(None), cluster: std::sync::OnceLock::new(), plog, mailboxes, clients: Mutex::new(HashMap::new()) };
         if hub.state_dir.is_some() {
             hub.load();
         }
@@ -3676,20 +3711,58 @@ impl Hub {
         self.save_as(false, false)
     }
 
+    // A mesh has no all-replica installation barrier. Never downgrade a private
+    // receipt to the one-read protocol when its storage contract cannot be met.
+    fn delivery_storage(&self) -> R<()> {
+        if self.state_dir.is_none() {
+            return Err(E::Unavailable("protected enrollment requires persistent storage".into()));
+        }
+        if self.cluster().is_some_and(|c| c.is_mesh() || !c.serving()) {
+            return Err(E::Status(503, "protected enrollment requires the active pair or a standalone relay".into(), false));
+        }
+        Ok(())
+    }
+
     // Never hold the hub lock over the journal write. A failed write leaves the
     // same in-memory answer pending: a retry must flush it, not sign again.
     fn sync_delivery(&self) -> R<()> {
-        let revision = {
+        self.delivery_storage()?;
+        let (revision, checkpoint) = {
             let st = self.st.lock();
             if st.delivery_revision == st.delivery_saved { return Ok(()); }
-            st.delivery_revision
+            (st.delivery_revision, st.delivery_checkpoint)
         };
-        self.save_as(false, true).map_err(|e| {
-            log_warn(&format!("cannot persist enrollment: {e}"));
-            E::Unavailable("could not save enrollment; retry shortly".into())
-        })?;
+        // A pair copies a whole checkpoint. The standby call happens outside
+        // both the hub lock and the journal lock, before signing or replying.
+        if revision > checkpoint {
+            self.save_as(self.cluster().is_some(), true).map_err(|e| {
+                log_warn(&format!("cannot persist enrollment: {e}"));
+                E::Unavailable("could not save enrollment; retry shortly".into())
+            })?;
+            if self.cluster().is_some() {
+                let mut st = self.st.lock();
+                st.delivery_checkpoint = st.delivery_checkpoint.max(revision);
+            }
+        }
+        if let Some(c) = self.cluster() {
+            c.confirm_delivery(revision, Duration::from_secs(4))
+                .map_err(|e| E::Status(503, e, false))?;
+            self.delivery_storage()?;
+        }
         let mut st = self.st.lock();
         st.delivery_saved = st.delivery_saved.max(revision);
+        if self.cluster().is_some() {
+            let mut removed = false;
+            let state = &mut *st;
+            state.enrollments.retain(|_, row| {
+                let retire = row.get("installed_serial").and_then(Value::as_str)
+                    .is_some_and(|s| state.pending_installs.get(s).is_some_and(|pending| *pending <= revision));
+                removed |= retire;
+                !retire
+            });
+            state.dirty |= removed;
+        }
+        st.pending_installs.retain(|_, pending| *pending > revision);
         Ok(())
     }
 
@@ -3915,6 +3988,20 @@ impl Hub {
     }
 
     pub fn set_cluster(&self, c: Arc<crate::meet_cluster::Cluster>) {
+        if !c.is_mesh() {
+            // A crash can leave a local save without the peer's confirmation.
+            // Repeat the barrier before replaying it or opening the new session.
+            let mut st = self.st.lock();
+            let state = &mut *st;
+            for row in state.enrollments.values() {
+                if let Some(serial) = row.get("installed_serial").and_then(Value::as_str) {
+                    state.pending_installs.insert(serial.to_owned(), 1);
+                    state.delivery_revision = 1;
+                } else if row.get("delivery_hash").is_some() {
+                    state.delivery_revision = 1;
+                }
+            }
+        }
         let _ = self.cluster.set(c);
     }
 
@@ -3960,18 +4047,19 @@ impl Hub {
     pub fn start(self: &Arc<Self>) {
         // SC-1a: the presence ticker rings the polls whose presence answer is due (meet_fanout.rs)
         let ticker = self.clone();
-        let _ = std::thread::Builder::new().name("relay-presence".into()).spawn(move || {
+        std::thread::Builder::new().name("relay-presence".into()).spawn(move || {
             let _route = lock::route_scope(lock::PRESENCE);
             loop {
                 std::thread::sleep(Duration::from_secs_f64(fanout::PRESENCE_TICK));
-                if ticker.stop.load(Ordering::Relaxed) {
+                let Some(_active) = m::begin_request() else { return };
+                if ticker.stopping() {
                     return;
                 }
                 ticker.st.lock().presence_ring(pj::mono());
             }
-        });
+        }).expect("cannot start Meet maintenance worker");
         let hub = self.clone();
-        let _ = std::thread::Builder::new().name("relay-upkeep".into()).spawn(move || {
+        std::thread::Builder::new().name("relay-upkeep".into()).spawn(move || {
             let _route = lock::route_scope(lock::UPKEEP);
             let mut last_reap = pj::mono();
             let mut last_save = pj::mono();
@@ -3980,7 +4068,8 @@ impl Hub {
             let mut last_names = pj::mono();
             loop {
                 std::thread::sleep(Duration::from_secs_f64(NT_TICK));
-                if hub.stop.load(Ordering::Relaxed) {
+                let Some(_active) = m::begin_request() else { return };
+                if hub.stopping() {
                     return;
                 }
                 // ADR-0353 Phase 4: which relay names clients still dial
@@ -4026,22 +4115,34 @@ impl Hub {
                     crate::meet::log_error("upkeep failed");
                 }
             }
-        });
+        }).expect("cannot start Meet maintenance worker");
     }
 
-    /// Stop the upkeep and write any unsaved state; SC-1a: state.json whole when a journal follows it, so a relay
-    /// stopped cleanly leaves everything in state.json.
-    pub fn close(&self) {
-        self.stop.store(true, Ordering::Relaxed);
+    pub(crate) fn stopping(&self) -> bool {
+        self.stop.load(Ordering::Acquire)
+    }
+
+    // Wake each waiter under the lock protecting its predicate. This also covers
+    // requests which were admitted before shutdown but have not parked yet.
+    pub(crate) fn quiesce(&self) {
+        self.stop.store(true, Ordering::Release);
+        let st = self.st.lock();
+        self.wake();
+        for p in st.peers.values() { p.bell.notify_all(); }
+        for s in st.sessions.values() { s.mailbox.interrupt(); }
+    }
+
+    /// The caller has closed admission, woken polls and drained all writers.
+    /// A clean stop leaves a whole state.json, including deferred seen stamps.
+    pub fn close(&self) -> Result<(), String> {
         let unsaved = {
             let st = self.st.lock();
             st.dirty || st.seen_lag
         };
         if unsaved || self.save_lock.lock().has_segments() {
-            if let Err(e) = self.save_as(true, false) {
-                log_warn(&e);
-            }
+            self.save_as(true, false)?;
         }
+        Ok(())
     }
 
     pub fn reap(&self) {
@@ -4156,9 +4257,12 @@ impl Hub {
         let stage_before = st.stages.contains_key(room).then(|| st.stage_view(room));
         // An overflow forces the normal 410 rejoin. Recover only this device's prior admitted
         // window, never a handoff to another seat owner. A fresh join keeps the usual history policy.
-        let recovery = mine.iter().map(|id| &st.peers[id]).find(|p| {
-            p.resync && !p.admission_pending && who.own_device() && who.device == p.who.device && who.serial == p.who.serial && !p.cert.is_empty() && p.cert == who.cert_pem
-        }).map(|p| (p.joined, p.acked_rseq));
+        let same_leaf = mine.iter().map(|id| &st.peers[id]).find(|p| {
+            who.own_device() && who.device == p.who.device && who.serial == p.who.serial && !p.cert.is_empty() && p.cert == who.cert_pem
+        });
+        let recovery = same_leaf.filter(|p| p.resync && !p.admission_pending).map(|p| (p.joined, p.acked_rseq));
+        let origin = caption_origin(who, None);
+        let handoff = (took_over && same_leaf.is_none()) || st.stays.get(room).and_then(|s| s.seen.get(&who.principal)).is_some_and(|w| w.origin != origin);
         for old in mine {
             let device = st.peers[&old].who.device.clone();
             if device != who.device {
@@ -4176,6 +4280,7 @@ impl Hub {
                 st.drop_peer(&old, "replaced", false, true, "");
             }
         }
+        let join_rseq = st.rseq(room);
         let mut peer = Peer {
             peer_id: pj::token_urlsafe(12),
             room: room.to_string(),
@@ -4183,7 +4288,7 @@ impl Hub {
             last_seen: pj::mono(),
             seq: 0,
             events: VecDeque::new(),
-            acked_rseq: st.rseq(room),
+            acked_rseq: join_rseq,
             offered: None,
             resync: false,
             bell: Default::default(),
@@ -4238,7 +4343,11 @@ impl Hub {
         }
         let stay = st.stays.get_mut(room).expect("the stay");
         let mut late_join = stay.late_history && !stay.seen.contains_key(&who.principal);
-        stay.seen.entry(who.principal.clone()).or_insert(now);
+        let window = stay.seen.entry(who.principal.clone()).or_insert(RoomWindow { since: now, origin, floor: 0 });
+        if handoff {
+            *window = RoomWindow { since: now, origin, floor: join_rseq };
+        }
+        let prior_floor = window.floor;
         let (stay_start, stay_late) = (stay.start, stay.late_history);
         let peer_id = peer.peer_id.clone();
         st.add_peer(peer);
@@ -4276,11 +4385,13 @@ impl Hub {
         }
         st.wa_joined(room, &peer_id);
         let stage_view = st.stage_view_ext(room);
-        let log = if pending { &[][..] } else { st.rooms.get(room).map(Vec::as_slice).unwrap_or_default() };
+        // The join lock admits no concurrent messages. A guest has no eligible history yet,
+        // including when a prior line shares the join timestamp or the wall clock moved back.
+        let log = if pending || who.guest { &[][..] } else { st.rooms.get(room).map(Vec::as_slice).unwrap_or_default() };
         let mut history: Vec<Value> = log.iter().rev().filter(|l| l.get("kind").and_then(Value::as_str) == Some("chat"))
             .take(CHAT_KEEP).map(|l| Value::Object(l.clone())).collect();
         history.reverse();
-        let mut since: Option<Value> = as_obj(st.left.get(&who.principal)).and_then(|o| o.get(room)).cloned();
+        let mut since: Option<Value> = if handoff { None } else { as_obj(st.left.get(&who.principal)).and_then(|o| o.get(room)).cloned() };
         if late_join && !creates {
             since = Some(f(stay_start.max(now - CATCHUP_WINDOW)));
         } else {
@@ -4289,13 +4400,14 @@ impl Hub {
         if let Some((joined, _)) = recovery {
             since = Some(f(joined.max(stay_start).max(now - CATCHUP_WINDOW)));
         }
+        let missed_after = recovery.map(|(_, floor)| floor).or_else(|| (prior_floor > 0).then_some(prior_floor));
         let missed: Vec<Value> = match since.as_ref().and_then(|v| pj::as_num(Some(v))) {
             None if since.is_none() => Vec::new(),
             s => {
                 let s = s.unwrap_or(0.0);
                 log.iter().filter(|l| {
                     matches!(l.get("kind").and_then(Value::as_str), Some("chat" | "caption")) && pj::num(l, "ts") >= s
-                        && recovery.is_none_or(|(_, floor)| pj::as_int(l.get("rseq")).is_some_and(|r| r > floor))
+                        && missed_after.is_none_or(|floor| pj::as_int(l.get("rseq")).is_some_and(|r| r > floor))
                 }).map(|l| Value::Object(l.clone())).collect()
             }
         };
@@ -4370,7 +4482,7 @@ impl Hub {
                 // A removed seat may still have a final moved/removed notice for its waiting poll.
                 break Some(st.gone.get(peer_id).map(|g| queued_after(&g.events, after)).unwrap_or_default());
             };
-            if p.events.front().is_some_and(|q| q.seq > after.max(0).saturating_add(1)) {
+            if p.missed_events(after) {
                 break None;
             }
             let found = queued_after(&p.events, after);
@@ -4378,7 +4490,7 @@ impl Hub {
                 break Some(found);
             }
             let left = deadline - pj::mono();
-            if left <= 0.0 {
+            if left <= 0.0 || self.stopping() {
                 break Some(Vec::new());
             }
             // the peer's own bell: rung with the lock held, so nothing lands between the look above and this wait
@@ -5299,7 +5411,7 @@ impl Hub {
         let now = pj::now();
         let stay = st.stays.entry(room.clone()).or_insert_with(|| {
             let mut seen = IndexMap::new();
-            seen.insert(who.principal.clone(), now);
+            seen.insert(who.principal.clone(), RoomWindow { since: now, origin: caption_origin(who, None), floor: 0 });
             Stay::new(now, seen, false)
         });
         let changed = stay.late_history != late;
@@ -5339,13 +5451,10 @@ impl Hub {
         if p.admission_pending {
             return forbidden(ADMISSION_FIRST);
         }
-        let now = pj::now();
-        let start = match st.stays.get(&p.room) {
-            Some(s) if s.late_history => s.start,
-            Some(s) => s.seen.get(&who.principal).copied().unwrap_or(p.joined),
-            None => p.joined,
-        }
-        .max(now - CATCHUP_WINDOW);
+        let stay = &st.stays[&p.room];
+        let window = &stay.seen[&who.principal];
+        let after = after.max(window.floor);
+        let start = (if stay.late_history { stay.start } else { window.since }).max(pj::now() - CATCHUP_WINDOW);
         let lines: Vec<Value> = st
             .rooms
             .get(&p.room)
@@ -5443,35 +5552,46 @@ impl Hub {
         }
         let client = m::client(Some(&Value::Object(client.clone())));
         let mut st = self.st.lock();
+        // First use of the issued leaf over mTLS retires its receipt. Flush before replacing
+        // sessions or announcing presence, including on a retry of a failed retirement.
+        if who.own_device() && !who.cert_pem.is_empty() {
+            let ack = st.enrollments.iter().find_map(|(serial, value)| {
+                let row = value.as_object()?;
+                (row.contains_key("delivery_hash")
+                    && row.get("state").and_then(Value::as_str) == Some("signed")
+                    && row.get("device").and_then(Value::as_str) == Some(who.device.as_str())
+                    && row.get("principal").and_then(Value::as_str) == Some(who.principal.as_str())
+                    && row.get("cert_pem").and_then(Value::as_str).is_some_and(|pem| same_leaf(pem, &who.cert_pem)))
+                    .then(|| serial.clone())
+            });
+            if let Some(serial) = ack {
+                self.delivery_storage()?;
+                st.check_copy(who, address, resume)?;
+                let now = pj::now();
+                if self.cluster().is_some() {
+                    // No key, certificate or receipt survives retirement. Only a
+                    // crash-recovery marker waits for the companion checkpoint.
+                    st.enrollments.insert(serial.clone(), serde_json::json!({"state":"installed", "installed_serial":who.serial, "ts":now}));
+                } else {
+                    st.enrollments.shift_remove(&serial);
+                }
+                st.consumed_seeds.insert(serial, f(now));
+                st.delivery_revision += 1;
+                let revision = st.delivery_revision;
+                st.pending_installs.insert(who.serial.clone(), revision);
+                st.dirty = true;
+            }
+            if st.pending_installs.contains_key(&who.serial) {
+                drop(st);
+                self.sync_delivery()?;
+                st = self.st.lock();
+            }
+        }
         let r = (|| -> R<(Hello, String)> {
             st.check_copy(who, address, resume)?;
             let resumed = st.proven_session(who, resume);
             let before = st.pstate(&who.principal);
             if who.own_device() {
-                // First use of the issued certificate over mTLS acknowledges durable
-                // installation. Neither the seed nor a copied CSR can do this.
-                if !who.cert_pem.is_empty() && !st.enrollments.is_empty() {
-                    let ack = st.enrollments.iter().find_map(|(serial, value)| {
-                        let row = value.as_object()?;
-                        (row.contains_key("delivery_hash")
-                            && row.get("device").and_then(Value::as_str) == Some(who.device.as_str())
-                            && row.get("principal").and_then(Value::as_str) == Some(who.principal.as_str())
-                            && row.get("cert_pem").and_then(Value::as_str).is_some_and(|pem| {
-                                if pem.trim() == who.cert_pem.trim() { return true; }
-                                // Issuers can wrap PEM differently or include the chain.
-                                let leaf = |s: &str| pem_blocks(s.as_bytes(), "CERTIFICATE").into_iter().next().map(|b| b.1);
-                                leaf(pem).is_some_and(|der| Some(der) == leaf(&who.cert_pem))
-                            }))
-                            .then(|| serial.clone())
-                    });
-                    if let Some(serial) = ack {
-                        st.enrollments.shift_remove(&serial);
-                        st.consumed_seeds.insert(serial, f(pj::now()));
-                        st.delivery_revision += 1;
-                        st.pending_installs.insert(who.serial.clone());
-                        st.dirty = true;
-                    }
-                }
                 let old: Vec<String> = st.sessions_of(&who.principal).filter(|s| s.who.device == who.device).map(|s| s.session_id.clone()).collect();
                 for id in old {
                     st.end_session(&id, "replaced", false);
@@ -5544,18 +5664,9 @@ impl Hub {
             });
             Ok((Hello::new(reply, lists), sid))
         })();
-        let pending = st.pending_installs.contains(&who.serial);
         drop(st);
         self.wake();
         let (reply, sid) = r?;
-        if pending {
-            if let Err(e) = self.sync_delivery() {
-                self.st.lock().end_session(&sid, "enrollment not saved", true);
-                self.wake();
-                return Err(e);
-            }
-            self.st.lock().pending_installs.remove(&who.serial);
-        }
         log_info(&format!(
             "hello principal={} session={sid} device={} device_label={} app={} version={} platform={}",
             who.principal,
@@ -5583,7 +5694,7 @@ impl Hub {
             return forbidden("that session belongs to someone else");
         }
         let every = self.mailboxes.presence_every();
-        let out = mailbox.poll(&self.plog, after, wait, every, self.mailboxes.clock()).ok_or_else(gone)?;
+        let out = mailbox.poll(&self.plog, after, wait, every, self.mailboxes.clock(), &self.stop).ok_or_else(gone)?;
         // Test the merged sequence, not the inbox alone: presence ranges interleave with direct events.
         // Apps and archives remove messages explicitly by ack and can legitimately ask from zero again.
         if !matches!(who.kind.as_str(), "app" | "archive") && out.last().is_some_and(|q| q.seq - after.max(0) > out.len() as i64) {
@@ -6646,7 +6757,7 @@ impl Hub {
 
     // A CSR is public, not a receipt. Only a seed plus its original private delivery
     // token may resume an opted-in request. Never put the token in state or signer jobs.
-    fn previous_enrollment(st: &State, serial: &str, pem: &str, digest: Option<&str>) -> R<Option<Obj>> {
+    fn previous_enrollment(st: &State, who: &Identity, serial: &str, pem: &str, digest: Option<&str>) -> R<Option<Obj>> {
         let conflict = || E::Conflict("this invite was already used on another device".into());
         if st.consumed_seeds.contains_key(serial) { return Err(conflict()); }
         let Some(row) = as_obj(st.enrollments.get(serial)) else { return Ok(None) };
@@ -6655,12 +6766,124 @@ impl Hub {
             if digest.is_some() || pj::text_of(row, "state") == "signed" { return Err(conflict()); }
             return Ok(None);
         }
-        if digest.is_none() || row.get("delivery_hash").and_then(Value::as_str) != digest { return Err(conflict()); }
-        let state = pj::text_of(row, "state");
-        let mut answer = obj([("delivery_bound", Value::Bool(true)), ("state", Value::from(state.as_str()))]);
-        if state == "signed" { update(&mut answer, issued(row)); }
-        if state == "refused" { answer.insert("reason".into(), Value::from(pj::s(row, "reason"))); }
-        Ok(Some(answer))
+        // Earlier protected rows without a proof kept the seed token but not its PEM.
+        if digest.is_none() || row.get("delivery_hash").and_then(Value::as_str) != digest
+            || row.get("principal").and_then(Value::as_str) != Some(who.principal.as_str())
+            || row.get("token").and_then(Value::as_str) != Some(who.seed_token.as_str())
+            || row.get("requester_pem").is_some_and(|v| !v.as_str().is_some_and(|s| same_leaf(s, &who.cert_pem))) {
+            return Err(conflict());
+        }
+        Self::bound_answer(row).map(Some)
+    }
+
+    fn reconcile_enrollment() -> E {
+        E::Status(503, "the certificate server's decision needs reconciliation by the issuer".into(), false)
+    }
+
+    fn bound_answer(row: &Obj) -> R<Obj> {
+        let state = row.get("state").and_then(Value::as_str).unwrap_or_default();
+        let mut answer = obj([("delivery_bound", Value::Bool(true)), ("state", Value::from(state))]);
+        match state {
+            "signed" => update(&mut answer, issued(row)),
+            "refused" => { answer.insert("reason".into(), Value::from(pj::s(row, "reason"))); }
+            "waiting" => {}
+            _ => return Err(Self::reconcile_enrollment()),
+        }
+        Ok(answer)
+    }
+
+    // A 200 alone is not an issuance decision. Check the returned leaf against the
+    // authenticated request before replacing a durable, non-reissuable signing intent.
+    fn signed_enrollment_matches(body: &Obj, answer: &Obj) -> bool {
+        let Some(csr) = csr_blocks(&pj::s(body, "csr_pem")).first().and_then(|b| Csr::from_der(b)) else { return false };
+        let Some(cert) = Cert::from_pem(&pj::s(answer, "cert_pem")) else { return false };
+        let Some(ca) = Cert::from_pem(&pj::s(answer, "ca_pem")) else { return false };
+        let chain: Vec<Cert> = pem_blocks(pj::s(answer, "chain_pem").as_bytes(), "CERTIFICATE").into_iter().filter_map(|(_, der)| Cert::from_der(&der)).collect();
+        cert.spki == csr.spki && cert_emails(&cert).contains(&csr_identity(&csr).1)
+            && m::uri_value(&cert.names.uris, m::DEVICE_URI_PREFIX) == csr_device(&csr).0
+            && cert.verify_chain(&chain, &ca, pj::now() as i64)
+    }
+
+    // The signer need not support an idempotency key. Record the exclusive claim BEFORE
+    // sending either an automatic request or an approval. A lost reply (including a crash
+    // before local commit) must never turn into another signing job or an issuer-PC job.
+    fn sign_bound_enrollment(&self, serial: &str, mut row: Obj, body: &Obj, admin: Option<(&str, &Identity)>) -> R<Obj> {
+        self.delivery_storage()?;
+        let Some(signer) = &self.signer else { return Err(E::Unavailable(SIGNER_DOWN.into())) };
+        let previous = {
+            let mut st = self.st.lock();
+            if let Some((session, who)) = admin {
+                st.check_admin(session, who)?;
+                if as_obj(st.enrollments.get(serial)) != Some(&row) {
+                    return Err(E::Conflict("that enrollment is no longer waiting".into()));
+                }
+            }
+            row.insert("state".into(), Value::from("signing"));
+            // Do not let retention of the old waiting row expire during a signing call.
+            row.insert("ts".into(), f(pj::now()));
+            st.delivery_revision += 1;
+            st.dirty = true;
+            st.enrollments.insert(serial.to_string(), Value::Object(row))
+        };
+        if let Err(e) = self.sync_delivery() {
+            // No request left this process. Only this preflight failure is safe to undo.
+            let mut st = self.st.lock();
+            if let Some(waiting) = previous {
+                st.enrollments.insert(serial.to_string(), waiting);
+            } else {
+                st.enrollments.shift_remove(serial);
+            }
+            st.delivery_revision += 1;
+            st.dirty = true;
+            return Err(e);
+        }
+        let answer = match signer.call("sign_enrollment", body) {
+            Ok(a) => a,
+            Err(SignerErr::Refused(e @ (E::Forbidden(_) | E::Conflict(_)))) if admin.is_none() => {
+                obj([("state", Value::from("refused")), ("reason", Value::from(e.message()))])
+            }
+            Err(SignerErr::Refused(e)) => return Err(e),
+            Err(SignerErr::Down(_)) => return Err(Self::reconcile_enrollment()),
+        };
+        let state = pj::text_of(&answer, "state");
+        match state.as_str() {
+            "signed" if Self::signed_enrollment_matches(body, &answer) => {}
+            "waiting" | "refused" => {}
+            _ => return Err(Self::reconcile_enrollment()),
+        }
+        let mut st = self.st.lock();
+        let current = st.enrollments.get_mut(serial).and_then(Value::as_object_mut);
+        let Some(current) = current.filter(|r| r.get("state").and_then(Value::as_str) == Some("signing") && r.get("csr_pem") == body.get("csr_pem")) else {
+            return Err(Self::reconcile_enrollment());
+        };
+        current.insert("state".into(), Value::from(state.as_str()));
+        current.insert("origin".into(), Value::from(pj::s(&answer, "origin")));
+        if state == "signed" {
+            update(current, issued(&answer));
+            current.shift_remove("reason");
+        } else {
+            current.insert("reason".into(), Value::from(m::reason(answer.get("reason"))));
+            current.insert("needs_admin".into(), Value::Bool(true));
+        }
+        let reply = Self::bound_answer(current)?;
+        if state == "waiting" && admin.is_none() {
+            let event = Self::enroll_request(current);
+            st.tell_admins(&event);
+        }
+        st.delivery_revision += 1;
+        st.dirty = true;
+        drop(st);
+        self.wake();
+        self.sync_delivery()?;
+        Ok(reply)
+    }
+
+    fn enroll_request(row: &Obj) -> Obj {
+        let mut event = obj([("type", Value::from("enroll_request"))]);
+        for field in ["principal", "name", "device_label", "origin", "ts"] {
+            event.insert(field.into(), row[field].clone());
+        }
+        event
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -6680,45 +6903,65 @@ impl Hub {
             Some(Value::String(token)) if crate::codec::lower_hex_ok(token, 64) => Some(crate::codec::sha256_hex(token.as_bytes())),
             _ => return bad("invalid enrollment delivery token"),
         };
-        if digest.is_some() && self.state_dir.is_none() {
-            return Err(E::Unavailable("protected enrollment requires persistent storage".into()));
-        }
+        let bound = digest.is_some();
+        if bound { self.delivery_storage()?; }
         let pem = str_value(csr_pem);
         {
             let mut st = self.st.lock();
-            if let Some(answer) = Self::previous_enrollment(&st, &serial, &pem, digest.as_deref())? {
+            if bound && st.enrolling.contains(&serial) {
+                // Join the first submission rather than dispatch another signer request.
+                let deadline = pj::mono() + crate::meet_tls::SIGNER_TIMEOUT;
+                while st.enrolling.contains(&serial) {
+                    let left = deadline - pj::mono();
+                    if self.stopping() || left <= 0.0 { return Err(E::Status(503, "enrollment is in progress; retry shortly".into(), false)); }
+                    st.wait_for(&self.cond, Duration::from_secs_f64(left));
+                }
+            }
+            if let Some(answer) = Self::previous_enrollment(&st, who, &serial, &pem, digest.as_deref())? {
+                if st.delivery_revision == st.delivery_saved { return Ok(answer); }
                 drop(st);
                 self.sync_delivery()?;
                 return Ok(answer);
             }
             if !st.enrolling.insert(serial.clone()) { return Err(E::Gone("enrollment is in progress; retry shortly".into())); }
         }
-        let result = self.ask_signer("sign_enrollment", who, chain, proof, ts, obj([("csr_pem", Value::from(pem.clone()))]));
         let now = pj::now();
-        let mut st = self.st.lock();
-        st.enrolling.remove(&serial);
-        let answer = result?;
-        let signed = answer.as_ref().is_some_and(|a| pj::text_of(a, "state") == "signed");
-        if let Some(previous) = Self::previous_enrollment(&st, &serial, &pem, digest.as_deref())? {
-            drop(st);
-            self.sync_delivery()?;
-            return Ok(previous);
-        }
-        let origin = answer.as_ref().map(|a| pj::s(a, "origin")).unwrap_or_default();
         let mut row = obj([
             ("seed_serial", Value::from(serial.clone())),
             ("principal", Value::from(who.principal.clone())),
             ("name", Value::from(who.name.clone())),
             ("token", Value::from(who.seed_token.clone())),
-            ("csr_pem", Value::from(pem)),
+            ("csr_pem", Value::from(pem.as_str())),
             ("device", Value::from(device.clone())),
-            ("device_label", Value::from(label.clone())),
+            ("device_label", Value::from(label)),
             ("ts", f(now)),
             ("state", Value::from("waiting")),
-            ("origin", Value::from(origin.clone())),
+            ("origin", Value::from("")),
         ]);
         update(&mut row, proof_fields(who, chain, proof, ts));
+        let result = if let Some(hash) = digest {
+            row.insert("delivery_hash".into(), Value::from(hash));
+            row.entry("requester_pem").or_insert_with(|| Value::from(who.cert_pem.as_str()));
+            if proved(who, chain, proof) && self.signer_ready() {
+                let body = obj([("csr_pem", Value::from(pem)), ("cert_pem", row["requester_pem"].clone()), ("proof", row["proof"].clone()), ("ts", row["proof_ts"].clone())]);
+                let result = self.sign_bound_enrollment(&serial, row, &body, None);
+                self.st.lock().enrolling.remove(&serial);
+                self.wake();
+                return result;
+            }
+            Ok(None)
+        } else {
+            self.ask_signer("sign_enrollment", who, chain, proof, ts, obj([("csr_pem", Value::from(pem.as_str()))]))
+        };
+        let mut st = self.st.lock();
+        st.enrolling.remove(&serial);
+        self.wake();
+        let answer = result?;
+        if !bound { Self::previous_enrollment(&st, who, &serial, &pem, None)?; }
+        let signed = answer.as_ref().is_some_and(|a| pj::text_of(a, "state") == "signed");
+        let origin = answer.as_ref().map(|a| pj::s(a, "origin")).unwrap_or_default();
         if let Some(a) = &answer {
+            row.insert("origin".into(), Value::from(origin.as_str()));
             if signed {
                 update(&mut row, issued(a));
                 row.insert("state".into(), Value::from("signed"));
@@ -6726,25 +6969,11 @@ impl Hub {
                 update(&mut row, obj([("needs_admin", Value::Bool(true)), ("reason", Value::from(m::reason(a.get("reason"))))]));
             }
         }
-        let bound = digest.is_some();
-        if let Some(hash) = digest {
-            row.insert("delivery_hash".into(), Value::from(hash));
-            st.delivery_revision += 1;
-        }
+        if bound { st.delivery_revision += 1; }
+        if !signed { st.tell_admins(&Self::enroll_request(&row)); }
         st.enrollments.insert(serial.clone(), Value::Object(row));
         st.dirty = true;
-        if !signed {
-            st.tell_admins(&obj([
-                ("type", Value::from("enroll_request")),
-                ("principal", Value::from(who.principal.clone())),
-                ("name", Value::from(who.name.clone())),
-                ("device_label", Value::from(label)),
-                ("origin", Value::from(origin.clone())),
-                ("ts", f(now)),
-            ]));
-        }
         drop(st);
-        self.wake();
         log_info(&format!(
             "enrollment {} principal={} device={device} seed={serial} origin={}",
             if signed { "signed by signer" } else { "requested" },
@@ -6791,7 +7020,8 @@ impl Hub {
     pub fn admin_enrollments(&self, session: &str, who: &Identity) -> R<Obj> {
         let st = self.st.lock();
         st.check_admin(session, who)?;
-        let rows = Self::rows_by_ts(&st.enrollments, |r| pj::text_of(r, "state") == "waiting" && !pj::truthy(r.get("needs_admin")));
+        let protected = self.delivery_storage().is_ok();
+        let rows = Self::rows_by_ts(&st.enrollments, |r| pj::text_of(r, "state") == "waiting" && !pj::truthy(r.get("needs_admin")) && (protected || !r.contains_key("delivery_hash")));
         let fields = ["seed_serial", "principal", "name", "token", "csr_pem", "device", "device_label", "ts"];
         let out = rows.iter().map(|r| Value::Object(fields.iter().map(|k| (k.to_string(), r.get(*k).cloned().unwrap_or(Value::Null))).collect())).collect();
         Ok(obj([("requests", Value::Array(out))]))
@@ -6804,8 +7034,14 @@ impl Hub {
         let (csr_pem, principal, device) = {
             let st = self.st.lock();
             let Some(row) = as_obj(st.enrollments.get(&serial)) else { return Err(E::NotFound("no enrollment is waiting for that invite".into())) };
-            if pj::text_of(row, "state") == "signed" {
+            if row.contains_key("installed_serial") || pj::text_of(row, "state") == "signed" {
                 return Err(E::Conflict("that enrollment was already signed".into()));
+            }
+            if row.contains_key("delivery_hash") {
+                self.delivery_storage()?;
+                if pj::text_of(row, "state") != "waiting" {
+                    return Err(E::Conflict("that enrollment is no longer waiting".into()));
+                }
             }
             (row.get("csr_pem").cloned().unwrap_or(Value::Null), pj::text_of(row, "principal"), row.get("device").cloned().unwrap_or(Value::Null))
         };
@@ -6822,8 +7058,12 @@ impl Hub {
             }
         }
         let mut st = self.st.lock();
+        st.check_admin(session, who)?;
         let row = st.enrollments.get_mut(&serial).and_then(Value::as_object_mut);
-        let Some(row) = row.filter(|r| pj::text_of(r, "state") != "signed") else { return Err(E::Conflict("that enrollment was already answered".into())) };
+        let Some(row) = row.filter(|r| {
+            let state = pj::text_of(r, "state");
+            state == "waiting" || (!r.contains_key("delivery_hash") && state != "signed")
+        }) else { return Err(E::Conflict("that enrollment was already answered".into())) };
         if row.get("csr_pem") != Some(&csr_pem) {
             return bad("the device sent a new request meanwhile; read it again");
         }
@@ -7002,7 +7242,9 @@ impl Hub {
             let st = self.st.lock();
             st.check_admin(session, who)?;
             let pick = |rows: &Obj, keep: &dyn Fn(&Obj) -> bool| -> Vec<Obj> { rows.values().filter_map(Value::as_object).filter(|r| keep(r)).cloned().collect() };
-            (pick(&st.enrollments, &|r| pj::text_of(r, "state") == "waiting"), pick(&st.seed_requests, &|_| true), pick(&st.renewals, &|r| pj::truthy(r.get("needs_admin"))), st.admins.clone())
+            let protected = self.delivery_storage().is_ok();
+            let enrollments = pick(&st.enrollments, &|r| pj::text_of(r, "state") == "waiting" && (protected || !r.contains_key("delivery_hash")));
+            (enrollments, pick(&st.seed_requests, &|_| true), pick(&st.renewals, &|r| pj::truthy(r.get("needs_admin"))), st.admins.clone())
         };
         let get = |r: &Obj, k: &str| r.get(k).cloned().unwrap_or(Value::from(""));
         // RC-1: whether the principal is a relay admin, so the console's auto approval leaves it to a person
@@ -7099,6 +7341,8 @@ impl Hub {
             return bad("decision must be approve or refuse");
         }
         let row = Self::pending_row(&self.st.lock(), kind, id)?;
+        let bound = kind == "enroll" && row.contains_key("delivery_hash");
+        if bound { self.delivery_storage()?; }
         let pem = pj::s(&row, "csr_pem");
         if csr_hash(&pem) != csr_sha256.to_lowercase() {
             return bad("that request changed since you read it; read it again");
@@ -7157,6 +7401,14 @@ impl Hub {
         if kind == "seed" {
             update(&mut body, obj([("origin", Value::from("device")), ("label", row.get("label").cloned().unwrap_or(Value::from("")))]));
         }
+        if bound {
+            let reply = self.sign_bound_enrollment(&m::serial(id), row, &body, Some((session, who)))?;
+            let state = pj::text_of(&reply, "state");
+            self.pending_changed(kind, id, &state);
+            if state != "signed" { return bad("the certificate server did not sign it"); }
+            log_info(&format!("{kind} approved principal={principal} id={id} by={}", who.principal));
+            return Ok(obj([("ok", Value::Bool(true)), ("state", Value::from(state))]));
+        }
         let answer = self.signer_call(op, &body)?;
         let state = pj::text_of(&answer, "state");
         if state != "signed" && state != "seeded" {
@@ -7190,12 +7442,9 @@ impl Hub {
                 st.tell_device(&principal, &device, &with(&renewed, obj([("type", Value::from("renewed"))])));
             }
         }
-        let bound = kind == "enroll" && row.contains_key("delivery_hash");
-        if bound { st.delivery_revision += 1; }
         st.dirty = true;
         drop(st);
         self.wake();
-        if bound { self.sync_delivery()?; }
         self.pending_changed(kind, id, &state);
         log_info(&format!("{kind} approved principal={principal} id={id} by={}", who.principal));
         Ok(obj([("ok", Value::Bool(true)), ("state", Value::from(state))]))
@@ -8459,6 +8708,70 @@ mod tests {
     }
 
     #[test]
+    fn room_sequence_prune_keeps_live_or_retained_rooms_only() {
+        let h = hub();
+        let ann = who("ann@x", "aaaaaaaaaaaaaaaa");
+        let live = peer_of(&h.join("live", &ann, "", false, None).unwrap());
+        let first = h.caption(&live, &ann, "one", None, None, None).unwrap();
+        let ben = who("ben@x", "bbbbbbbbbbbbbbbb");
+        for i in 0..64 {
+            let id = peer_of(&h.join(&format!("short-{i}"), &ben, "", false, None).unwrap());
+            h.caption(&id, &ben, "short", None, None, None).unwrap();
+            h.leave(&id, &ben).unwrap();
+        }
+        {
+            let mut st = h.st.lock();
+            let now = pj::now();
+            st.prune(now);
+            assert_eq!(st.room_seq.len(), 65, "ended rooms still have history");
+            let expired = now + st.history_s + 1.0;
+            st.prune(expired);
+            assert!(st.rooms.is_empty());
+            assert_eq!(st.room_seq.len(), 1);
+            assert_eq!(st.room_seq["live"], first["rseq"].as_i64().unwrap());
+        }
+        assert_eq!(h.caption(&live, &ann, "two", None, None, None).unwrap()["rseq"], json!(2));
+        h.leave(&live, &ann).unwrap();
+        let mut st = h.st.lock();
+        let expired = pj::now() + st.history_s + 1.0;
+        st.prune(expired);
+        assert!(st.room_seq.is_empty());
+    }
+
+    #[test]
+    fn room_renewal_refuses_old_media_and_requires_a_deliberate_fresh_seat() {
+        let h = hub();
+        let ann = Identity { serial: "1".into(), cert_pem: "one".into(), ..who("ann@x", "aaaaaaaaaaaaaaaa") };
+        let renewed = Identity { serial: "2".into(), cert_pem: "two".into(), ..ann.clone() };
+        let other = Identity { device: "bbbbbbbbbbbbbbbb".into(), ..renewed.clone() };
+        let peer = peer_of(&h.join("ops", &ann, "", false, None).unwrap());
+        h.stage(&peer, &ann, Some(&json!("present")), None, None, None).unwrap();
+        h.stage(&peer, &ann, Some(&json!("hand")), None, Some(&json!(true)), None).unwrap();
+        h.caption(&peer, &ann, "before renewal", None, None, None).unwrap();
+        assert!(matches!(h.events(&peer, &renewed, 0), Err(E::Coded(403, "media-rejoin-required", _))));
+        assert!(matches!(h.room_captions(&peer, &renewed, "0", "10"), Err(E::Coded(403, "media-rejoin-required", _))));
+        assert!(matches!(h.events(&peer, &other, 0), Err(E::Forbidden(_))));
+        roll_queue(&h, &peer);
+        assert!(matches!(h.events(&peer, &ann, 0), Err(E::Gone(_))));
+        let fresh = h.join("ops", &renewed, "", false, None).unwrap();
+        assert_ne!(peer_of(&fresh), peer);
+        assert!(fresh["stage"]["presenter"].is_null());
+        assert_eq!(fresh["stage"]["hands"], json!([]));
+        assert_eq!(fresh["missed"]["lines"], json!([]));
+        let id = peer_of(&fresh);
+        let new = h.caption(&id, &renewed, "new", None, None, None).unwrap();
+        assert_eq!(h.room_captions(&id, &renewed, "0", "10").unwrap()["lines"], json!([new]));
+        // A disconnected seat must not be a way around the same boundary.
+        let ben = who("ben@x", "cccccccccccccccc");
+        let b = peer_of(&h.join("ops", &ben, "", false, None).unwrap());
+        h.leave(&id, &renewed).unwrap();
+        h.caption(&b, &ben, "while away", None, None, None).unwrap();
+        let moved = h.join("ops", &other, "", false, None).unwrap();
+        assert_eq!(moved["missed"]["lines"], json!([]));
+        assert_eq!(h.room_captions(&peer_of(&moved), &other, "0", "10").unwrap()["lines"], json!([]));
+    }
+
+    #[test]
     fn room_overflow_rejoins_from_the_last_acknowledged_not_offered_rseq() {
         let h = hub();
         let ann = who("ann@x", "aaaaaaaaaaaaaaaa");
@@ -8497,6 +8810,7 @@ mod tests {
         let laptop = Identity { device: "dddddddddddddddd".into(), cert_pem: "laptop-leaf".into(), ..ben.clone() };
         let moved = h.join("ops", &laptop, "", false, None).unwrap();
         assert_eq!(moved["missed"]["lines"], json!([]));
+        assert_eq!(h.room_captions(&peer_of(&moved), &laptop, "0", "10").unwrap()["lines"], json!([]));
         assert_eq!(h.events(&b, &ben, 0).unwrap()["events"][0]["type"], json!("moved"));
     }
 
@@ -9373,6 +9687,52 @@ mod tests {
         h.st.lock().seq_now(session)
     }
 
+    #[test]
+    fn quiesce_wakes_inbox_and_room_polls_including_late_waiters() {
+        let h = Arc::new(hub());
+        let ann = who("ann@x", "aaaaaaaaaaaaaaaa");
+        let session = sid(&h.hello(&ann, "", &Obj::new()).unwrap());
+        let peer = peer_of(&h.join("ops", &ann, "", false, None).unwrap());
+        let after = seq_now(&h, &session);
+        let last = h.st.lock().peers[&peer].seq;
+        let inbox = inbox_poll(&h, &session, &ann, after);
+        let room = events_poll(&h, &peer, &ann, last);
+        parked(&h, |st| st.sessions[&session].probe().waiters == 1 && st.peers[&peer].polls == 1);
+        h.quiesce();
+        for reply in [inbox, room, inbox_poll(&h, &session, &ann, after), events_poll(&h, &peer, &ann, last)] {
+            let (got, took) = reply.join().unwrap();
+            assert_eq!(got["events"], json!([]));
+            assert!(took < 5.0, "stop left the poll waiting for {took} seconds");
+        }
+    }
+
+    #[test]
+    fn clean_stop_includes_an_admitted_late_write_and_reports_failed_persistence() {
+        let dir = std::env::temp_dir().join(format!("meet-stop-{}", pj::token_hex(8)));
+        std::fs::create_dir(&dir).unwrap();
+        let open = || Hub::new(Some(dir.clone()), &[], 168.0, 30.0, 365.0, None, Arc::new(LinkStats::new()));
+        let h = open();
+        let ann = who("ann@x", "aaaaaaaaaaaaaaaa");
+        let session = sid(&h.hello(&ann, "", &Obj::new()).unwrap());
+        let requests = m::workers::Requests::new();
+        let active = requests.enter().unwrap();
+        requests.close();
+        h.quiesce();
+        assert!(requests.enter().is_none());
+        assert!(requests.drain(std::time::Instant::now()).is_err());
+        h.set_status(&session, &ann, Some(&json!("busy")), Some(&json!("Testing")), None).unwrap();
+        drop(active);
+        requests.drain(std::time::Instant::now()).unwrap();
+        let file = dir.join(STATE_FILE);
+        std::fs::create_dir(&file).unwrap();
+        assert!(h.close().is_err());
+        std::fs::remove_dir(&file).unwrap();
+        h.close().unwrap();
+        let reopened = open();
+        assert_eq!(reopened.st.lock().snapshot_value()["status"]["ann@x"]["state"], "busy");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     /// Inbox polls wait on their own session's bell: a direct message wakes its receiver's poll at once with that event,
     /// another person's events leave it waiting, and ending the session ends its poll at once.
     #[test]
@@ -9496,7 +9856,7 @@ mod tests {
         std::fs::create_dir(&file).unwrap(); // a deterministic write failure, even as root
         {
             let mut st = h.st.lock();
-            st.enrollments.insert("abcd".into(), json!({"delivery_hash":"digest", "state":"waiting", "csr_pem":"csr", "ts":pj::now()}));
+            st.enrollments.insert("abcd".into(), json!({"delivery_hash":"digest", "state":"waiting", "csr_pem":"csr", "principal":"eve@x", "token":"seed", "ts":pj::now()}));
             st.dirty = true;
             st.delivery_revision += 1;
         }
@@ -9505,12 +9865,98 @@ mod tests {
         h.sync_delivery().unwrap();
         let reopened = open();
         let st = reopened.st.lock();
-        let replay = Hub::previous_enrollment(&st, "abcd", "csr", Some("digest")).unwrap().unwrap();
+        let mut seed = Identity { seed: true, serial: "abcd".into(), seed_token: "seed".into(), ..who("eve@x", "") };
+        let replay = Hub::previous_enrollment(&st, &seed, "abcd", "csr", Some("digest")).unwrap().unwrap();
         assert_eq!(replay["state"], "waiting");
         assert_eq!(replay["delivery_bound"], true);
-        assert!(matches!(Hub::previous_enrollment(&st, "abcd", "csr", None), Err(E::Conflict(_))));
+        assert!(matches!(Hub::previous_enrollment(&st, &seed, "abcd", "csr", None), Err(E::Conflict(_))));
+        seed.seed_token = "another invite".into();
+        assert!(matches!(Hub::previous_enrollment(&st, &seed, "abcd", "csr", Some("digest")), Err(E::Conflict(_))));
         drop(st);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn bound_delivery_failed_retirement_never_opens_a_session_and_retries_through_fold() {
+        use crate::meet_tls::testpki::{pem, Ca, Key};
+        let dir = std::env::temp_dir().join(format!("meet-retire-{}", pj::token_hex(8)));
+        let open = || Hub::new(Some(dir.clone()), &[], 168.0, 30.0, 365.0, None, Arc::new(LinkStats::new()));
+        let h = open();
+        h.journal_limits(0, Some(0));
+        h.save_synced().unwrap();
+        let ca = Ca::new("test");
+        let mut device = who("eve@x", "aaaaaaaaaaaaaaaa");
+        device.serial = "42".into();
+        let uri = format!("{}{}", m::DEVICE_URI_PREFIX, device.device);
+        device.cert_pem = pem("CERTIFICATE", &ca.leaf(&[0x42], "Eve", Some(&device.principal), &[&uri], &Key::new(), true));
+        {
+            let mut st = h.st.lock();
+            st.enrollments.insert("abcd".into(), json!({
+                "delivery_hash":"digest", "state":"signed", "ts":pj::now(), "principal":device.principal,
+                "device":device.device, "cert_pem":device.cert_pem.replace('\n', "\r\n")
+            }));
+            st.delivery_revision += 1;
+            st.dirty = true;
+        }
+        h.sync_delivery().unwrap();
+        assert!(h.save_lock.lock().has_segments());
+        // A folder at the new segment's location would also block cleanup. Force the
+        // next whole write to fail instead, leaving the previous checkpoint readable.
+        h.journal_limits(usize::MAX, None);
+        let blocked = dir.join("state.json.tmp");
+        std::fs::create_dir(&blocked).unwrap();
+        assert!(matches!(h.hello(&device, "", &Obj::new()), Err(E::Unavailable(_))));
+        assert!(h.st.lock().sessions.is_empty());
+        assert!(matches!(h.hello(&device, "", &Obj::new()), Err(E::Unavailable(_))));
+        std::fs::remove_dir(&blocked).unwrap();
+        let original = journal::read_state(&dir).unwrap();
+        assert_eq!(original["enrollments"]["abcd"]["state"], "signed");
+        h.hello(&device, "", &Obj::new()).unwrap();
+        h.journal_limits(0, Some(0));
+        h.test_post("a|b", false, obj([("id", json!("m")), ("ts", f(pj::now()))]));
+        h.save_synced().unwrap();
+        assert!(h.save_lock.lock().has_segments());
+        h.save_synced().unwrap();
+        assert!(!h.save_lock.lock().has_segments());
+        drop(h);
+        let restored = open();
+        assert!(restored.seed_used("abcd"));
+        assert!(!restored.st.lock().enrollments.contains_key("abcd"));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn bound_delivery_rejects_stateless_standby_and_mesh_even_on_clean_replay() {
+        use crate::meet_cluster::{parse, Cluster};
+        assert!(matches!(hub().sync_delivery(), Err(E::Unavailable(_))));
+        for (mode, role) in [("pair", "standby"), ("mesh", "active")] {
+            let dir = std::env::temp_dir().join(format!("meet-bound-{}", pj::token_hex(8)));
+            std::fs::create_dir(&dir).unwrap();
+            let mut settings = json!({"id":"test", "mode":mode, "node":"one", "role":role,
+                "client_cert":"client.crt", "client_key":"client.key"});
+            if mode == "pair" {
+                settings["peer"] = json!({"node":"two", "url":"https://two.example.org", "spki_sha256":"A".repeat(43)});
+            }
+            let h = Hub::new(Some(dir.clone()), &["ann@x".into()], 168.0, 30.0, 365.0, None, Arc::new(LinkStats::new()));
+            h.set_cluster(Cluster::open(&parse(&settings).unwrap(), &dir).unwrap());
+            let device = Identity { serial: "42".into(), cert_pem: "issued leaf".into(), ..who("eve@x", "aaaaaaaaaaaaaaaa") };
+            {
+                let mut st = h.st.lock();
+                st.enrollments.insert("abcd".into(), json!({"delivery_hash":"digest", "state":"signed",
+                    "principal":device.principal, "device":device.device, "cert_pem":device.cert_pem}));
+                st.enrollments.insert("1234".into(), json!({"delivery_hash":"other", "state":"waiting"}));
+            }
+            assert!(matches!(h.sync_delivery(), Err(E::Status(503, _, _))));
+            assert!(matches!(h.hello(&device, "", &Obj::new()), Err(E::Status(503, _, _))));
+            let admin = Identity::console_admin("ann@x");
+            assert_eq!(h.admin_enrollments("", &admin).unwrap()["requests"], json!([]));
+            assert_eq!(h.admin_pending("", &admin).unwrap()["items"], json!([]));
+            assert!(matches!(h.admin_enrolled("", &admin, "1234", None, None, Some(&json!("no"))), Err(E::Status(503, _, _))));
+            assert!(!h.seed_used("abcd"));
+            assert_eq!(h.st.lock().enrollments["1234"]["state"], "waiting");
+            drop(h);
+            std::fs::remove_dir_all(dir).unwrap();
+        }
     }
 
     /// A save makes state.json's text after releasing the lock: byte for byte what the serialization under the lock
@@ -9581,7 +10027,8 @@ mod tests {
         assert!(!st.dirty && st.seen_lag);
         let live = st.directory["ann@x"]["last_seen"].clone();
         drop(st);
-        h.close();
+        h.quiesce();
+        h.close().unwrap();
         let saved: Value = serde_json::from_str(&std::fs::read_to_string(dir.join(STATE_FILE)).unwrap()).unwrap();
         assert_eq!(saved["directory"]["ann@x"]["last_seen"], live);
         assert_eq!(saved["directory"]["ann@x"]["devices"][device]["label"], json!("Laptop"));

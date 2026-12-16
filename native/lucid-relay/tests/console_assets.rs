@@ -782,6 +782,11 @@ fn settings_ai_renders_the_contract_words_and_approve_only_after_a_pass() {
 }
 
 #[test]
+fn operator_readiness_and_support_show_failures_and_clear_after_recovery() {
+    run_harness("operator", "");
+}
+
+#[test]
 fn capacity_page_renders_the_pools_and_a_join_code_is_shown_once() {
     // SC-1d in the DOM double, from the contract's GET meet/capacity shape: the region's pools, mode and provider, the
     // stopped alert with Resume, a recommendation's words, the decisions table, Drain and Remove by node state, and Add
@@ -2927,6 +2932,49 @@ async function apiR6Main(v) {
   console.log("api-r6: tabs, partner card check and hand-off, agent and service hub clients, agents, cards, card keys, well-known, tasks and Remote Spokes ok");
 }
 
+// Local-only admin console responses. No passkey, session or network needed.
+const operatorFixture = {
+  "GET me": {
+    "ok": true, "product": "meet", "profile": "standard", "origin": "https://relay.example", "relay": {"host":"relay.example"},
+    "sections": ["overview", "meet", "approvals", "admins"], "idle": {"minutes":15,"maxHours":12},
+    "user": {"email":"admin@relay.example", "role":"admin", "rights":"admin", "state":"active", "breakGlass":false,
+      "methods":{"webauthn":[],"password":false,"totp":false}, "mustSetPassword":false, "sessions":1, "mail":[]}
+  },
+  "GET settings": {"ok":true, "twoPerson":"off", "profile":"standard", "links":[]},
+  "GET banner": {"ok":true, "banner":null},
+  "GET overview": {
+    "ok":true, "product":"meet", "relay":{"host":"relay.example", "version":"0.99.0", "uptimeSeconds":100, "fips":false},
+    "license":{"state":"valid", "users":20, "used":3, "daysLeft":100},
+    "cards":[{"id":"health", "state":"bad", "readiness":{"eligible":false,"policy":"blocked","issue":"policy-unsupported","roleReady":true,"license":"on"}}],
+    "attention":[{"kind":"policy-unsupported","severity":"bad","args":{},"go":"#/meet/servers"},{"kind":"support-unavailable","severity":"bad","args":{},"go":"#/meet/support"}],
+    "approvals":{"waiting":0,"mine":0}, "requests":{"waiting":0}, "links":[], "banners":[]
+  },
+  "GET meet/servers": {"ok":true,"signer":{"healthy":true,"days_left":85},"files":null,"readiness":{"eligible":false,"policy":"blocked","issue":"policy-unsupported","roleReady":true,"license":"on"}},
+  "GET meet/support": {"ok":false,"status":503,"code":"state-unreadable","error":"The relay cannot read the ticket store."}
+};
+
+async function operatorMain() {
+  const a = operatorFixture;
+  const timer = boot(a, { hash: "#/overview" });
+  await settle();
+  inOrder(view(), ["Console reachable", "Not eligible to serve", "Signer policy: Blocked", "Upgrade the signer", "Support tickets are unavailable"], "blocked overview");
+  const ready = { eligible: true, policy: "verified", issue: null, roleReady: true, license: "on" };
+  a["GET overview"].cards = [{ id: "health", state: "ok", readiness: ready }];
+  a["GET overview"].attention = [];
+  await timer.advance(31000);
+  if (!view().includes("Eligible to serve") || view().includes("Upgrade the signer")) fail("overview did not recover: " + view());
+  await go("#/meet/servers");
+  inOrder(view(), ["Service eligibility", "Reachable", "Signer policy", "Blocked", "Upgrade the signer"], "servers");
+  await go("#/meet/support");
+  if (!view().includes("restore a verified backup") || view().includes("No tickets") || view().includes("No support tickets")) fail("unreadable tickets shown as empty: " + view());
+  a["GET meet/servers"].readiness = ready;
+  await go("#/meet/servers");
+  if (!view().includes("Verified") || view().includes("Upgrade the signer")) fail("servers did not recover: " + view());
+  a["GET meet/support"] = { ok: true, open: 0, answered: 1, total: 0, tickets: [] };
+  await go("#/meet/support");
+  inOrder(view(), ["Before handing over this node", "Waiting for you", "Answered", "Tickets stay on this node", "No tickets in this state"], "node-local inventory");
+}
+
 // ---- SC-1d: Meeting Hub > Capacity on the relay console ----
 async function capacityMain() {
   const host = { host: "relay.acme.example", version: "0.99.0", uptimeSeconds: 100, fips: false };
@@ -3102,6 +3150,7 @@ else if (mode === "api") apiMain(JSON.parse(fs.readFileSync(extra, "utf8"))).the
 else if (mode === "api-r4") apiR4Main(JSON.parse(fs.readFileSync(extra, "utf8"))).then(() => process.exit(0), (e) => fail(e && e.stack ? e.stack : String(e)));
 else if (mode === "api-r5") apiR5Main(JSON.parse(fs.readFileSync(extra, "utf8"))).then(() => process.exit(0), (e) => fail(e && e.stack ? e.stack : String(e)));
 else if (mode === "api-r6") apiR6Main(JSON.parse(fs.readFileSync(extra, "utf8"))).then(() => process.exit(0), (e) => fail(e && e.stack ? e.stack : String(e)));
+else if (mode === "operator") operatorMain().then(() => process.exit(0), (e) => fail(e && e.stack ? e.stack : String(e)));
 else if (mode === "capacity") capacityMain().then(() => process.exit(0), (e) => fail(e && e.stack ? e.stack : String(e)));
 else if (mode === "ownnet") ownnetMain().then(() => process.exit(0), (e) => fail(e && e.stack ? e.stack : String(e)));
 else if (mode === "ai") aiMain().then(() => process.exit(0), (e) => fail(e && e.stack ? e.stack : String(e)));

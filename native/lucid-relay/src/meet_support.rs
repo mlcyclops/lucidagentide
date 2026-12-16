@@ -18,7 +18,7 @@ use crate::store::write_private;
 use parking_lot::Mutex;
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 pub const SUPPORT_FILE: &str = "support-tickets.json";
@@ -56,16 +56,15 @@ pub struct Store {
     tickets: Vec<Obj>,
 }
 
-static STORES: std::sync::LazyLock<Mutex<HashMap<String, Arc<Mutex<Store>>>>> = std::sync::LazyLock::new(Default::default);
+static STORES: std::sync::LazyLock<Mutex<HashMap<Option<PathBuf>, Arc<Mutex<Store>>>>> = std::sync::LazyLock::new(Default::default);
+
+fn store_at(path: Option<PathBuf>) -> Arc<Mutex<Store>> {
+    STORES.lock().entry(path).or_insert_with_key(|p| Arc::new(Mutex::new(Store::at(p.clone())))).clone()
+}
 
 /// The store of this relay's state folder (shared by the main port's device routes and its console section).
 pub fn store(relay: &Relay) -> Arc<Mutex<Store>> {
-    let dir = relay.settings.state_dir.clone();
-    STORES
-        .lock()
-        .entry(dir)
-        .or_insert_with(|| Arc::new(Mutex::new(Store::at(m::state_file(&relay.settings, SUPPORT_FILE)))))
-        .clone()
+    store_at(m::state_file(&relay.settings, SUPPORT_FILE))
 }
 
 fn now_ms() -> i64 {
@@ -168,12 +167,35 @@ impl Store {
         Store { path, ..Self::default() }
     }
 
+    /// A content-free, node-local witness distinguishes a missing store after restart from a first filing.
+    /// Keep the ticket file itself compatible with v1 readers. Never repair an unreadable store in place.
+    fn remember(path: &Path) -> TicketResult<()> {
+        let marker = path.with_extension("initialized");
+        match std::fs::symlink_metadata(&marker) {
+            Ok(meta) if meta.is_file() => Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => write_private(&marker, b"1\n").map_err(|_| write_failed()),
+            _ => Err(unreadable()),
+        }
+    }
+
     /// Check even a warm cache against the file. An operator can restore it without restarting the relay.
     fn load(&mut self, t: i64) -> TicketResult<()> {
         if let Some(path) = self.path.as_deref() {
             match std::fs::symlink_metadata(path) {
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound && !self.seen_file => return Ok(()),
-                Ok(meta) if meta.is_file() => self.seen_file = true,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound && !self.seen_file => {
+                    if path.parent().is_some_and(Path::is_dir)
+                        && std::fs::symlink_metadata(path.with_extension("initialized")).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+                    {
+                        return Ok(());
+                    }
+                    return Err(unreadable());
+                }
+                Ok(meta) if meta.is_file() => {
+                    if !self.seen_file {
+                        Self::remember(path)?;
+                        self.seen_file = true;
+                    }
+                }
                 _ => return Err(unreadable()),
             }
             let raw = std::fs::read(path).map_err(|_| unreadable())?;
@@ -204,11 +226,20 @@ impl Store {
         let mut raw = b"{\"v\":1,\"tickets\":".to_vec();
         serde_json::to_writer(&mut raw, &self.tickets).map_err(|_| write_failed())?;
         raw.extend_from_slice(b"}\n");
-        if write_private(path, &raw).is_err() {
+        // Establish an empty, recoverable store and its witness before committing the first ticket.
+        // A failed witness write must never leave an unacknowledged ticket behind.
+        let result = (|| {
+            if !self.seen_file {
+                write_private(path, b"{\"v\":1,\"tickets\":[]}\n").map_err(|_| write_failed())?;
+                Self::remember(path)?;
+                self.seen_file = true;
+            }
+            write_private(path, &raw).map_err(|_| write_failed())
+        })();
+        if let Err(e) = result {
             self.tickets.clear();
-            return Err(write_failed());
+            return Err(e);
         }
-        self.seen_file = true;
         self.loaded = Some(crate::codec::sha256(&raw));
         Ok(())
     }
@@ -291,7 +322,12 @@ impl Store {
     }
 
     /// The console's list: `state` one of STATES or "all" (default: open and answered), newest first, at most 200.
-    pub fn list(&mut self, state: &str, t: i64) -> TicketResult<Value> {
+    #[cfg(test)]
+    fn list(&mut self, state: &str, t: i64) -> TicketResult<Value> {
+        self.page(state, 0, t)
+    }
+
+    fn page(&mut self, state: &str, offset: usize, t: i64) -> TicketResult<Value> {
         if !state.is_empty() && state != "all" && !STATES.contains(&state) {
             return Err((400, "state is open, answered, closed or all.".into()));
         }
@@ -306,9 +342,25 @@ impl Store {
             })
             .collect();
         list.sort_by_key(|x| -i(x, "updated"));
-        let open = self.tickets.iter().filter(|x| s(x, "state") == "open").count();
-        list.truncate(LIST_MAX);
-        Ok(json!({"ok": true, "open": open, "tickets": list}))
+        let (open, answered) = self.outstanding();
+        let total = list.len();
+        // Closing the last item on a page can move the end of the list back one page.
+        let start = offset.min(total.saturating_sub(1) / LIST_MAX * LIST_MAX);
+        let end = (start + LIST_MAX).min(total);
+        Ok(json!({"ok": true, "open": open, "answered": answered, "total": total, "offset": start, "limit": LIST_MAX, "tickets": &list[start..end]}))
+    }
+
+    fn outstanding(&self) -> (usize, usize) {
+        let mut open = 0;
+        let mut answered = 0;
+        for ticket in &self.tickets {
+            match s(ticket, "state") {
+                "open" => open += 1,
+                "answered" => answered += 1,
+                _ => {}
+            }
+        }
+        (open, answered)
     }
 
     /// Tickets waiting for an admin (state open).
@@ -402,11 +454,13 @@ pub fn device_mine(relay: &Relay, who: &Identity, case: &str) -> R<Obj> {
 
 // ── the console section (Admin) ────────────────────────────────────────────────────────────────────────────────
 
-/// `GET meet/support?state=` (the section checked the filters).
-pub fn console_list(relay: &Relay, state: &str) -> Result<Value, ApiError> {
+/// `GET meet/support?state=&offset=` (the section checked the filters).
+pub fn console_list(relay: &Relay, state: &str, offset: &str) -> Result<Value, ApiError> {
+    let offset = offset.parse::<usize>().ok().filter(|n| *n < KEPT_MAX && *n % LIST_MAX == 0)
+        .ok_or_else(|| ApiError::with("invalid", "Use a valid support page offset."))?;
     let st = store(relay);
     let mut st = st.lock();
-    st.list(state, now_ms()).map_err(console_e)
+    st.page(state, offset, now_ms()).map_err(console_e)
 }
 
 fn console_id(call: &SectionCall) -> Result<String, ApiError> {
@@ -430,6 +484,20 @@ pub fn console_close(relay: &Relay, call: &SectionCall) -> Result<SectionAnswer,
     let mut st = st.lock();
     st.close(&id, &call.caller.email, call.t).map_err(console_e)?;
     Ok(SectionAnswer::Done { answer: json!({"ok": true}), target: id, detail: json!({}) })
+}
+
+pub(crate) const STORE_RECOVERY: &str = "Support tickets are unavailable. Check storage, preserve the original in encrypted storage and restore a verified backup on this node if needed before handing over.";
+
+/// Called after draining writers, before a planned move. A reply is not proof of delivery.
+pub(crate) fn check_handover(dir: &Path) -> Result<(), String> {
+    let store = store_at(Some(dir.join(SUPPORT_FILE)));
+    let mut store = store.try_lock().ok_or("Support tickets are busy. Retry the handover when the store is idle.")?;
+    store.load(now_ms()).map_err(|_| STORE_RECOVERY)?;
+    let (open, answered) = store.outstanding();
+    if open + answered != 0 {
+        return Err(format!("Support tickets stay on this node: {open} open, {answered} answered. Confirm replies and close these tickets in Support before handing over."));
+    }
+    Ok(())
 }
 
 /// Tickets waiting for an admin, for the attention list.
@@ -632,6 +700,88 @@ mod tests {
         assert_eq!(st.file(who, "Ann", "0a1b", &request, T + 2).unwrap()["id"], id);
         assert_eq!(st.mine(who, "0a1b", "", T + 2).unwrap()["tickets"][0]["messages"].as_array().unwrap().len(), 2);
         std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn inventory_covers_cases_beyond_the_first_page_and_across_filters() {
+        let mut st = Store::default();
+        let mut oldest = String::new();
+        for n in 0..=LIST_MAX + 1 {
+            let b = filing(&format!("c_{n:012x}"), "help");
+            let ticket = st.file(&format!("person{n}@x.org"), "Member", "01", &b, T + n as i64).unwrap();
+            if n == 0 {
+                oldest = s(&ticket, "id").to_string();
+            } else if n == 1 {
+                st.answer(s(&ticket, "id"), "admin@x.org", Some(&json!("reply")), T + 1).unwrap();
+            }
+        }
+        let second = st.page("open", LIST_MAX, T + 500).unwrap();
+        assert_eq!(second["total"], LIST_MAX + 1);
+        assert_eq!(second["answered"], 1);
+        assert_eq!(second["tickets"][0]["id"], oldest);
+        st.close(&oldest, "admin@x.org", T + 501).unwrap();
+        let last = st.page("open", LIST_MAX, T + 501).unwrap();
+        assert_eq!(last["offset"], 0);
+        assert_eq!(last["open"], LIST_MAX);
+        assert_eq!(st.list("answered", T + 501).unwrap()["tickets"][0]["principal"], "person1@x.org");
+    }
+
+    #[test]
+    fn missing_store_after_restart_is_not_a_clean_queue_or_a_new_store() {
+        let dir = tmp();
+        let path = dir.join(SUPPORT_FILE);
+        let b = filing("c_0123456789ab", "private");
+        let mut st = test_store(&dir);
+        assert_eq!(st.waiting(T).unwrap(), 0);
+        let first = st.file("ann@x.org", "Ann", "01", &b, T).unwrap();
+        let backup = std::fs::read(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        let mut cold = test_store(&dir);
+        assert_eq!(cold.waiting(T).unwrap_err().0, 503);
+        assert_eq!(cold.file("ann@x.org", "Ann", "02", &b, T).unwrap_err().0, 503);
+        assert_eq!(check_handover(&dir).unwrap_err(), STORE_RECOVERY);
+        assert!(!path.exists());
+        write_private(&path, &backup).unwrap();
+        assert_eq!(cold.list("all", T).unwrap()["open"], 1);
+        assert_eq!(cold.mine("ann@x.org", "01", "", T).unwrap()["tickets"][0]["id"], first["id"]);
+        assert_eq!(cold.mine("ann@x.org", "02", "", T).unwrap()["tickets"], json!([]));
+        assert!(check_handover(&dir).unwrap_err().contains("1 open"));
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn support_handover_never_assumes_a_busy_or_missing_directory_is_empty() {
+        let dir = tmp();
+        let store = store_at(Some(dir.join(SUPPORT_FILE)));
+        let held = store.lock();
+        assert!(check_handover(&dir).unwrap_err().contains("busy"));
+        drop(held);
+        assert!(check_handover(&dir).is_ok());
+        std::fs::remove_dir(&dir).unwrap();
+        assert_eq!(check_handover(&dir).unwrap_err(), STORE_RECOVERY);
+    }
+
+    #[test]
+    fn support_failback_does_not_merge_new_filings_or_transfer_answers() {
+        let first = tmp();
+        let other = tmp();
+        let mut active = test_store(&first);
+        let who = "ann@x.org";
+        let case = "c_0123456789ab";
+        let ticket = active.file(who, "Ann", "01", &filing(case, "original"), T).unwrap();
+        active.answer(ticket["id"].as_str().unwrap(), "admin@x.org", Some(&json!("private reply")), T + 1).unwrap();
+        let mut failover = test_store(&other);
+        assert_eq!(failover.mine(who, "01", case, T + 2).unwrap()["tickets"], json!([]));
+        let new = failover.file(who, "Ann", "02", &filing(case, "reviewed again"), T + 3).unwrap();
+        assert_ne!(new["id"], ticket["id"]);
+        assert_eq!(new["appended"], false);
+        let mut failback = test_store(&first);
+        assert_eq!(failback.mine(who, "02", case, T + 4).unwrap()["tickets"], json!([]));
+        assert_eq!(failback.mine(who, "01", case, T + 4).unwrap()["tickets"][0]["messages"][1]["text"], "private reply");
+        assert_eq!(failback.list("open", T + 4).unwrap()["answered"], 1);
+        assert_eq!(failover.list("all", T + 4).unwrap()["answered"], 0);
+        std::fs::remove_dir_all(first).ok();
+        std::fs::remove_dir_all(other).ok();
     }
 
     #[test]

@@ -13,7 +13,7 @@ use crate::meet::{address_of, http_date, quiet_end, read_head, reason_phrase, He
 use crate::meet_tls::RefusalLog;
 use std::io::{BufReader, Write};
 use std::net::{TcpListener, TcpStream};
-use std::sync::atomic::AtomicUsize;
+
 
 const VOIPMS: &str = "voipms";
 const DEFAULT_URL: &str = "https://voip.ms/api/v1/rest.php";
@@ -701,7 +701,7 @@ struct Port {
     hub: Arc<Hub>,
     tls: Arc<rustls::ServerConfig>,
     cfg: Arc<Cfg>,
-    open: AtomicUsize,
+    open: Arc<crate::meet::ConnGate>,
     refusals: RefusalLog,
 }
 
@@ -712,29 +712,29 @@ pub fn start(settings: &Settings, hub: Arc<Hub>) -> Result<(), String> {
     let Some(cfg) = hub.st.lock().sms.cfg.clone() else { return Ok(()) };
     let tls = crate::meet_tls::webhook_tls_config(settings)?;
     let listener = TcpListener::bind((cfg.host.as_str(), cfg.port)).map_err(|e| format!("cannot listen on {}:{} (phone.sms.callback_listen): {e}", cfg.host, cfg.port))?;
-    let port = Arc::new(Port { hub, tls, cfg: cfg.clone(), open: AtomicUsize::new(0), refusals: RefusalLog::new() });
+    let port = Arc::new(Port { hub, tls, cfg: cfg.clone(), open: crate::meet::ConnGate::new(CONNECTIONS_MAX), refusals: RefusalLog::new() });
     std::thread::Builder::new()
         .name("relay-sms-callbacks".into())
         .spawn(move || {
-            for conn in listener.incoming() {
-                let Ok(tcp) = conn else { continue };
+            let mut workers = crate::meet::workers::Listener::default();
+            while let Some(tcp) = workers.accept(&listener) {
                 let Ok(peer) = tcp.peer_addr() else { continue };
                 let address = address_of(&peer);
                 let allowed = port.cfg.from.is_empty() || port.cfg.from.iter().any(|c| c.contains(peer.ip()));
-                if !allowed || port.open.load(Ordering::SeqCst) >= CONNECTIONS_MAX {
+                if !allowed {
                     port.refusals.note(&address);
-                    drop(tcp);
                     continue;
                 }
-                port.open.fetch_add(1, Ordering::SeqCst);
+                let Some(slot) = port.open.enter() else {
+                    port.refusals.note(&address);
+                    continue;
+                };
+                let Some(worker) = workers.slot(false) else { continue };
                 let p = port.clone();
-                let spawned = std::thread::Builder::new().name("relay-sms-callback".into()).spawn(move || {
+                workers.spawn("relay-sms-callback", worker, move || {
+                    let _slot = slot;
                     serve(&p, tcp, &address);
-                    p.open.fetch_sub(1, Ordering::SeqCst);
                 });
-                if spawned.is_err() {
-                    port.open.fetch_sub(1, Ordering::SeqCst);
-                }
             }
         })
         .map_err(|e| e.to_string())?;
@@ -796,6 +796,7 @@ fn token_path(cfg: &Cfg, path: &str) -> bool {
 /// One request: Ok(false) when the connection closes after it.
 fn one(port: &Port, reader: &mut BufReader<Tls>) -> std::io::Result<bool> {
     let Some(head) = read_head(reader)? else { return Ok(false) };
+    let Some(_active) = crate::meet::workers::admit(reader.get_mut())? else { return Ok(false) };
     let unread = crate::meet::drain_unread(reader, &head, false);
     let keep = !head.close && !unread;
     let (path, query) = Head::path_query(&head);

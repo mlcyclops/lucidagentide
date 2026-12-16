@@ -71,7 +71,8 @@ pub const NETWORKS_MAX: usize = 64;
 /// The maintenance loop runs at least this often.
 pub const MAINTENANCE_EVERY: Duration = Duration::from_secs(300);
 /// 2.8 ack `features` (revision 5 3.3), and revision 6 2.4 `spokes` (the connector pins maps with `spokes_hub` clients
-/// and holds a service hub's key, 7.2.3), and `a2a` (it serves A and applies the A2A journal actions, slice 1d4).
+/// and can hold a service hub's key, 7.2.3), and `a2a` (it understands A and the A2A journal actions, slice 1d4).
+/// These are map and journal capabilities, not evidence that the optional service is running.
 pub const FEATURES: [&str; 7] = [
     crate::api_features::CONNECTORS,
     crate::api_features::IDPS,
@@ -516,10 +517,22 @@ pub fn apps_report(cfg: &Config) -> Result<Value, String> {
         });
     }
     let policy = trust.own_pin().map(|p| json!({"seq": p.seq, "hash": p.hash, "expires": p.expires}));
-    Ok(json!({"org": cfg.org, "connector_id": cfg.connector_id, "seal": key_store, "policy": policy, "apps": out}))
+    // This command reads disk, not the running service. Never infer readiness from configuration.
+    Ok(json!({"org": cfg.org, "connector_id": cfg.connector_id, "seal": key_store, "policy": policy, "apps": out,
+        "a2a_hub": hub_config_state(cfg).unwrap_or("configured-unverified")}))
 }
 
 // ── the process ─────────────────────────────────────────────────────────────────────────────────────────────
+
+fn hub_config_state(cfg: &Config) -> Option<&'static str> {
+    if cfg.enclave.on {
+        Some("enclave")
+    } else if cfg.spokes_hub.is_none() {
+        Some("disabled")
+    } else {
+        None
+    }
+}
 
 /// The connector: its config, sealed store, content store, org trust and one session per API app. What slices 1c4
 /// and 1c5 read and call.
@@ -603,6 +616,26 @@ impl Connector {
         self.spokes_hub.get()
     }
 
+    /// Operator status only. A ready local hub is not evidence of a reachable spoke, a configured
+    /// agent or a caller's permission. Never substitute this observation for the per-request gates.
+    fn a2a_hub_status(&self, sync: &SyncState, now: i64) -> &'static str {
+        if let Some(off) = hub_config_state(&self.cfg) {
+            return off;
+        }
+        let Some(hub) = self.spokes_hub() else { return "start-failed" };
+        if hub.stopped().is_some() {
+            return "stopped";
+        }
+        if !sync.fresh(now) {
+            return "stale";
+        }
+        match hub.registration() {
+            Err(_) => "unregistered",
+            Ok(targets) if targets.is_empty() => "no-targets",
+            Ok(_) => "ready",
+        }
+    }
+
     /// 2.8 ack `conversations`: every app's verified group chats and channels, while the app serves.
     pub fn conversations(&self) -> Vec<ConversationInfo> {
         self.sessions.values().flat_map(|s| s.conversations()).collect()
@@ -624,8 +657,8 @@ impl Connector {
             log_warn(&format!("connector_maintenance_error error={e}"));
         }
         log_info(&format!(
-            "connector_maintenance retention_deleted={} cap_deleted={} files_expired={} lucid_connector_store_bytes={}",
-            report.retention_deleted, report.cap_deleted, report.files_expired, report.bytes
+            "connector_maintenance retention_deleted={} cap_deleted={} files_expired={} files_evicted={} lucid_connector_store_bytes={}",
+            report.retention_deleted, report.cap_deleted, report.files_expired, report.files_evicted, report.bytes
         ));
     }
 }
@@ -847,16 +880,26 @@ pub async fn serve(enclave: Enclave, listener: TcpListener, acceptor: TlsAccepto
 pub const APPROVALS_EVERY: Duration = Duration::from_secs(15);
 
 /// At least every 5 minutes (2.7): `Connector::maintain` off the async workers; and every 15 s the approvals' expiry.
-async fn maintenance(conn: Arc<Connector>, approvals: Arc<Approvals>) {
-    let mut last = 0i64;
+async fn maintenance(conn: Arc<Connector>, approvals: Arc<Approvals>, sync: Arc<SyncState>) {
+    let mut last = None::<std::time::Instant>;
+    let mut previous = None;
     loop {
         let now = now_ms();
         let a = approvals.clone();
-        if tokio::task::spawn_blocking(move || a.tick(now)).await.is_err() {
-            log_error("connector_approvals_tick_failed");
+        let (c, s) = (conn.clone(), sync.clone());
+        match tokio::task::spawn_blocking(move || {
+            a.tick(now);
+            c.a2a_hub_status(&s, now_ms())
+        }).await {
+            Ok(status) if previous != Some(status) => {
+                log_info(&format!("connector_services spokes_capable=true a2a_capable=true a2a_hub={status}"));
+                previous = Some(status);
+            }
+            Ok(_) => {}
+            Err(_) => log_error("connector_approvals_or_service_status_failed"),
         }
-        if now - last >= MAINTENANCE_EVERY.as_millis() as i64 {
-            last = now;
+        if last.is_none_or(|at| at.elapsed() >= MAINTENANCE_EVERY) {
+            last = Some(std::time::Instant::now());
             let c = conn.clone();
             if tokio::task::spawn_blocking(move || c.maintain(now)).await.is_err() {
                 log_error("connector_maintenance_failed");
@@ -903,14 +946,14 @@ fn serve_cli(cfg: Config) -> ! {
         // every A route answers 503)
         let a2a = crate::connector_a2a::A2aServer::start(conn.clone(), sync.clone(), audit.clone(), conn.spokes_hub().cloned()).unwrap_or_else(|e| die(&e));
         api.set_a2a(a2a);
-        crate::connector_sync::spawn(conn.clone(), sync, audit).unwrap_or_else(|e| die(&e));
+        crate::connector_sync::spawn(conn.clone(), sync.clone(), audit).unwrap_or_else(|e| die(&e));
         // the sessions start once every hook is in place, so no answer, Stop or event is dropped
         let enroll = Arc::new(Enroll::new(&conn.cfg.state_dir, conn.shared.sealed.clone()));
         for (app, session) in &conn.sessions {
             let runner = Runner { session: session.clone(), link: conn.links[app].clone(), enroll: enroll.clone(), client_ca_pem: client_ca_pem.clone(), relay_ca_pem: relay_ca_pem.clone() };
             std::thread::Builder::new().name(format!("connector-{app}")).spawn(move || runner.run()).unwrap_or_else(|e| die(&format!("cannot start the {app} session: {e}")));
         }
-        tokio::spawn(maintenance(conn.clone(), approvals));
+        tokio::spawn(maintenance(conn.clone(), approvals, sync));
         log_info(&format!(
             "connector listening={host}:{port} org={} connector_id={} apps={} seal={} {}",
             conn.cfg.org,
@@ -1068,6 +1111,22 @@ mod tests {
         conn.cfg.enclave = Enclave { on: true, networks: vec![parse_cidr("10.20.0.0/16").unwrap()] };
         assert!(has(&conn, crate::connector_spokes::A2A_ENCLAVE));
         assert!(conn.spokes_hub().is_none());
+    }
+
+    #[test]
+    fn a2a_capability_does_not_imply_a_running_service() {
+        use crate::connector_session::tests::{World, APP};
+        let w = World::new();
+        let mut conn = Connector::for_test(&w.dir, w.session.shared().clone(), BTreeMap::from([(APP.to_string(), w.session.clone())]));
+        let sync = SyncState::open("connector-readiness-test", &conn.cfg.connector_id, &w.dir, conn.shared.sealed.clone()).unwrap();
+        let capabilities = conn.features();
+        assert!(capabilities.iter().any(|f| f == crate::api_features::A2A));
+        assert_eq!(conn.a2a_hub_status(&sync, w.now), "disabled");
+        conn.cfg.spokes_hub = parse(&with("spokes_hub", json!({"client":"c_9a8b7c6d5e4f3a2b", "cert":"hub.crt", "directory":"d"}))).unwrap().spokes_hub;
+        assert_eq!(conn.a2a_hub_status(&sync, w.now), "start-failed");
+        assert_eq!(conn.features(), capabilities);
+        conn.cfg.enclave.on = true;
+        assert_eq!(conn.a2a_hub_status(&sync, w.now), "enclave");
     }
 
     #[test]
