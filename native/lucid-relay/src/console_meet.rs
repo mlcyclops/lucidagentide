@@ -1761,9 +1761,10 @@ impl ProductSection for MeetSection {
             out.push(item("blocks-active", "info", json!({"n": blocks}), "#/meet/people"));
         }
         // SE-1: support tickets from people's Meeting Hubs waiting for an answer
-        let tickets = crate::meet_support::waiting(&relay);
-        if tickets > 0 {
-            out.push(item("support-waiting", "warn", json!({"n": tickets}), "#/meet/support"));
+        match crate::meet_support::waiting(&relay, t) {
+            Ok(tickets) if tickets > 0 => out.push(item("support-waiting", "warn", json!({"n": tickets}), "#/meet/support")),
+            Ok(_) => {}
+            Err((_, words)) => crate::meet::log_error(&words),
         }
         // SC-1d (3.2, P4): the controller's recommendations (mailed by default, `mail`) and stopped automatic regions
         for (kind, args) in self.capacity.last(&relay).attention {
@@ -3541,6 +3542,7 @@ mod tests {
         let console = crate::meet_console::Console::new(&s, links).unwrap();
         let relay = Arc::new(Relay {
             settings: s,
+            profile: hub.pc_profile_gate(),
             hub,
             tls: parking_lot::RwLock::new(tls),
             files: Mutex::new(()),

@@ -72,9 +72,9 @@ pub fn preset_of(ai: &Value) -> &'static str {
 
 /// Every key of the `ai` object (1.2), with `local_mcp` (API-1c 10.6, the Settings > AI Local MCP card) and R6.1's
 /// `phone_order` and `speech`.
-pub const AI_KEYS: [&str; 20] = [
+pub const AI_KEYS: [&str; 21] = [
     "v", "enabled", "who", "order", "classes", "cui_classes", "default_class", "frontier_classes", "redact_for_frontier", "frontier", "models",
-    "device_models", "embedding", "deadlines_ms", "budgets", "org_index", "map_sha256", "local_mcp", "phone_order", "speech",
+    "device_models", "embedding", "deadlines_ms", "budgets", "org_index", "map_sha256", "local_mcp", "phone_order", "speech", "support_engineer",
 ];
 /// R6.7: the words next to the online speech switch, both sides always, and the government profile's addition.
 pub const SPEECH_ONLINE_LABEL: &str = "Speech may use online services (phone speech servers, ElevenLabs voices)";
@@ -675,6 +675,21 @@ mod tests {
         let ai = ai_of(None, &json!({"preset": "advanced", "ai": {"local_mcp": lm.clone()}})).unwrap();
         assert_eq!(ai["local_mcp"], lm);
         assert!(ai_of(None, &json!({"ai": {"local_mcp_x": true}})).is_err());
+    }
+
+    #[test]
+    fn support_engineer_policy() {
+        use crate::meet_org_policy::{check_ai, SignerTerms};
+        let terms = SignerTerms::default();
+        let off = ai_of(None, &json!({"ai": {"support_engineer": false}})).unwrap();
+        let mut next = ai_of(Some(&off), &json!({"preset": "device"})).unwrap();
+        next["map_sha256"] = json!("ab".repeat(32));
+        assert_eq!(next["support_engineer"], false);
+        check_ai(&next, &terms).unwrap();
+        for bad in [json!(0), json!("false"), Value::Null] {
+            next["support_engineer"] = bad;
+            assert_eq!(check_ai(&next, &terms).unwrap_err().to_string(), "ai.support_engineer must be true or false");
+        }
     }
 
     #[test]

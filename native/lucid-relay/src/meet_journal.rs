@@ -18,8 +18,8 @@
 //
 // What changed is found without copying the state: the object sections are compared by a 64-bit hash of each entry
 // (`ext` down to its slices' entries' entries) with what was saved; the conversation sections (`Kept`) remember which
-// conversations were touched, and only those are hashed, message by message, so a new message costs one message, not
-// its conversation. An MR-1 standby copies `journal/` with the replica set (meet_cluster.rs SET_DIRS).
+// conversations were touched. Bounded appends hash just the new tail. Any other mutation invalidates that shortcut
+// for the conversation. An MR-1 standby copies `journal/` with the replica set (meet_cluster.rs SET_DIRS).
 
 use super::*;
 use std::hash::Hasher;
@@ -44,7 +44,8 @@ const LISTS: [&str; 4] = ["dms", "invites", "rooms", "channel_messages"];
 #[derive(Default)]
 pub struct Kept {
     map: Lines,
-    touched: HashSet<String>,
+    /// Some(n): n bounded appends only. None: arbitrary edits, including through a mutable borrow.
+    touched: HashMap<String, Option<usize>>,
     all: bool,
 }
 
@@ -57,29 +58,50 @@ impl std::ops::Deref for Kept {
 
 impl Kept {
     pub fn new(map: Lines) -> Kept {
-        Kept { map, touched: HashSet::new(), all: false }
+        Kept { map, ..Self::default() }
+    }
+
+    /// The retained prefix is a suffix of the last save. Never expose a mutable borrow on this path.
+    pub(super) fn append(&mut self, key: &str, line: Obj, limit: usize) {
+        if !self.all {
+            match self.touched.get_mut(key) {
+                Some(Some(n)) => *n += 1,
+                Some(None) => {}
+                None => {
+                    self.touched.insert(key.to_string(), Some(1));
+                }
+            }
+        }
+        let lines = match self.map.get_mut(key) {
+            Some(lines) => lines,
+            None => self.map.entry(key.to_string()).or_default(),
+        };
+        if lines.len() >= limit {
+            lines.drain(..lines.len() + 1 - limit);
+        }
+        lines.push(line);
     }
 
     pub fn get_mut(&mut self, key: &str) -> Option<&mut Vec<Obj>> {
         let found = self.map.get_mut(key);
         if found.is_some() {
-            self.touched.insert(key.to_string());
+            self.touched.insert(key.to_string(), None);
         }
         found
     }
 
     pub fn entry(&mut self, key: String) -> indexmap::map::Entry<'_, String, Vec<Obj>> {
-        self.touched.insert(key.clone());
+        self.touched.insert(key.clone(), None);
         self.map.entry(key)
     }
 
     pub fn insert(&mut self, key: String, list: Vec<Obj>) -> Option<Vec<Obj>> {
-        self.touched.insert(key.clone());
+        self.touched.insert(key.clone(), None);
         self.map.insert(key, list)
     }
 
     pub fn shift_remove(&mut self, key: &str) -> Option<Vec<Obj>> {
-        self.touched.insert(key.to_string());
+        self.touched.insert(key.to_string(), None);
         self.map.shift_remove(key)
     }
 
@@ -101,14 +123,14 @@ impl Kept {
 
     /// The conversations touched since the last call (all of them, and the ones gone, after a whole-section change),
     /// in the section's order, the ones gone first.
-    fn take_touched(&mut self, saved: &HashMap<String, Vec<u64>>) -> Vec<String> {
-        let mut keys: Vec<String> = if std::mem::take(&mut self.all) {
+    fn take_touched(&mut self, saved: &ListMarks) -> Vec<(String, Option<usize>)> {
+        let mut keys: Vec<_> = if std::mem::take(&mut self.all) {
             self.touched.clear();
-            saved.keys().filter(|k| !self.map.contains_key(k.as_str())).cloned().chain(self.map.keys().cloned()).collect()
+            saved.keys().filter(|k| !self.map.contains_key(k.as_str())).chain(self.map.keys()).map(|k| (k.clone(), None)).collect()
         } else {
-            std::mem::take(&mut self.touched).into_iter().collect()
+            self.touched.drain().collect()
         };
-        keys.sort_by_key(|k| self.map.get_index_of(k.as_str()).map_or(0, |i| i + 1));
+        keys.sort_by_key(|(k, _)| self.map.get_index_of(k.as_str()).map_or(0, |i| i + 1));
         keys
     }
 
@@ -335,24 +357,39 @@ fn diff_entry(path: &mut Vec<String>, marks: &mut HashMap<String, Mark>, key: &s
     path.pop();
 }
 
+type ListMarks = HashMap<String, VecDeque<u64>>;
+
 /// The operation that makes the saved messages of conversation `key` (their hashes `saved`) `now`, if any.
-fn diff_list(section: &str, key: &str, now: Option<&Vec<Obj>>, saved: &mut HashMap<String, Vec<u64>>, ops: &mut Vec<Value>) {
-    let path = path_value(&[section.to_string(), key.to_string()]);
+fn diff_list(section: &str, key: &str, now: Option<&Vec<Obj>>, appended: Option<usize>, saved: &mut ListMarks, ops: &mut Vec<Value>) {
+    let path = Value::Array(vec![Value::from(section), Value::from(key)]);
     let Some(list) = now else {
         if saved.remove(key).is_some() {
             ops.push(Value::Array(vec![Value::from("del"), path]));
         }
         return;
     };
-    let hashes: Vec<u64> = list.iter().map(hash_obj).collect();
+    // A new conversation or full turnover needs a set. Otherwise pop only the evicted hashes,
+    // without hashing or moving any of the retained prefix under the hub lock.
+    if let (Some(n), Some(old)) = (appended, saved.get_mut(key)) {
+        let keep = list.len().saturating_sub(n);
+        if keep > 0 {
+            let drop = old.len() - keep;
+            old.drain(..drop);
+            old.extend(list[keep..].iter().map(hash_obj));
+            let add = Value::Array(list[keep..].iter().cloned().map(Value::Object).collect());
+            ops.push(Value::Array(vec![Value::from("tail"), path, Value::from(drop), Value::from(keep), add]));
+            return;
+        }
+    }
+    let hashes: VecDeque<u64> = list.iter().map(hash_obj).collect();
     let whole = || Value::Array(list.iter().cloned().map(Value::Object).collect());
     match saved.get(key) {
         None => ops.push(Value::Array(vec![Value::from("set"), path, whole()])),
         Some(old) if *old == hashes => {}
         Some(old) => {
             // the saved list from `drop` on, as long as it matches the start of the new one, stays; the rest is new
-            let drop = hashes.first().map_or(old.len(), |h| old.iter().position(|x| x == h).unwrap_or(old.len()));
-            let keep = old[drop..].iter().zip(&hashes).take_while(|(a, b)| a == b).count();
+            let drop = hashes.front().map_or(old.len(), |h| old.iter().position(|x| x == h).unwrap_or(old.len()));
+            let keep = old.iter().skip(drop).zip(&hashes).take_while(|(a, b)| a == b).count();
             if keep == 0 {
                 ops.push(Value::Array(vec![Value::from("set"), path, whole()]));
             } else {
@@ -376,7 +413,7 @@ pub struct Journal {
     snap_bytes: usize,
     journal_bytes: usize,
     nodes: HashMap<String, HashMap<String, Mark>>,
-    lists: HashMap<String, HashMap<String, Vec<u64>>>,
+    lists: HashMap<String, ListMarks>,
     /// Tests: the size below which state.json is written whole (None: SMALL), and the segments' size that makes the
     /// next save whole (None: 1 / COMPACT_SHARE of state.json).
     pub(super) small: Option<usize>,
@@ -555,8 +592,8 @@ impl State {
         }
         for (name, kept) in [("dms", &mut self.dms), ("invites", &mut self.invites), ("rooms", &mut self.rooms), ("channel_messages", &mut self.channel_msgs)] {
             let saved = j.lists.entry(name.to_string()).or_default();
-            for key in kept.take_touched(saved) {
-                diff_list(name, &key, kept.get(&key), saved, &mut ops);
+            for (key, appended) in kept.take_touched(saved) {
+                diff_list(name, &key, kept.get(&key), appended, saved, &mut ops);
             }
         }
         ops
@@ -849,6 +886,56 @@ mod tests {
         assert_eq!(differ(&again.st.lock().snapshot(), &now), Vec::<String>::new());
         assert_eq!(differ(&pj::dumps(&Value::Object(read_state(&dir).unwrap())), &now), Vec::<String>::new());
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Check both retention boundaries, then edit retained rows on either side of an append. Dropping
+    /// a prefix must not shift the journal's hashes out of alignment, lose edits, or revive removed rows.
+    #[test]
+    fn room_append_and_rollover_replay_exactly_even_with_interleaved_edits() {
+        for size in [100, ROOM_LOG_KEEP] {
+            let h = Hub::new(None, &[], 1e9, 1e9, 1e9, None, Arc::new(LinkStats::new()));
+            let mut st = h.st.lock();
+            let row = |n: usize| obj([("kind", json!("chat")), ("id", json!(n)), ("text", json!("words"))]);
+            for i in 0..size {
+                st.room_log("ops", &mut row(i));
+            }
+            let base = st.snapshot_value();
+            let mut j = Journal::default();
+            j.prime(&base);
+            st.journal_forget();
+            let mut saved = as_obj_of(base);
+            for step in 0..4 {
+                if step == 1 {
+                    st.rooms.get_mut("ops").unwrap()[4].insert("text".into(), json!("edited first"));
+                }
+                st.room_log("ops", &mut row(size + step * 2));
+                st.room_log("ops", &mut row(size + step * 2 + 1));
+                if step == 2 {
+                    st.rooms.get_mut("ops").unwrap()[9].insert("text".into(), json!("edited last"));
+                }
+                let ops = st.journal_delta(&mut j);
+                if step == 0 || step == 3 {
+                    let drop = if size == ROOM_LOG_KEEP { 2 } else { 0 };
+                    let list = &st.rooms["ops"];
+                    let keep = list.len() - 2;
+                    assert!(ops.contains(&json!(["tail", ["rooms", "ops"], drop, keep, &list[keep..]])));
+                }
+                for op in &ops {
+                    assert!(apply_op(&mut saved, op));
+                }
+                assert_eq!(saved["rooms"], st.snapshot_value()["rooms"]);
+            }
+            // Retention or a replacement invalidates every fast path, even if an append follows.
+            st.rooms.retain(|_, lines| {
+                lines.drain(..lines.len() - 1);
+                true
+            });
+            st.room_log("ops", &mut row(size + 9));
+            for op in st.journal_delta(&mut j) {
+                assert!(apply_op(&mut saved, &op));
+            }
+            assert_eq!(saved["rooms"], st.snapshot_value()["rooms"]);
+        }
     }
 
     /// A crash while a segment was being written: a segment that lost its tail and a temporary file are left. The

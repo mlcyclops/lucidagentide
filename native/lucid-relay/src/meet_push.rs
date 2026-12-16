@@ -3195,6 +3195,60 @@ mod tests {
         }
     }
 
+    /// NT-1 3.5 addendum 2026-12-12: a target whose every recorded device is outdated is marked `update_required` (the
+    /// most recent record) in the inviter's answer only; one current device or no record adds nothing.
+    #[test]
+    fn invite_marks_a_target_whose_every_device_is_outdated() {
+        let (h, mut rx) = hub_on();
+        let (ann, ben, bp) = (who("ann@x", "aaaaaaaaaaaaaaaa"), who("ben@x", IPHONE), who("ben@x", "eeeeeeeeeeeeeeee"));
+        let sa = session(&h, &ann);
+        let sp = session(&h, &bp);
+        let sb = session(&h, &ben);
+        h.bye(&sb, &ben).unwrap();
+        register(&h, &ben, TOKEN, Some(VOIP), true);
+        // no record (a relay restart): nothing
+        let got = h.invite(&sa, &ann, Some(&json!("ben@x")), Some(&json!("r0")), None, None).unwrap();
+        assert!(invites(&got)[0].get("update_required").is_none());
+        sent(&mut rx);
+        // every device outdated: the most recent record
+        h.note_client("ben@x", IPHONE, "ios", "0.99.1", "0.99.7.5", true, 100.0);
+        h.note_client("ben@x", "eeeeeeeeeeeeeeee", "android", "0.99.4 (9)", "0.99.7.5", true, 200.0);
+        let got = h.invite(&sa, &ann, Some(&json!("ben@x")), Some(&json!("r1")), None, None).unwrap();
+        assert_eq!(invites(&got)[0]["update_required"], json!({"app": "android", "current": "0.99.4 (9)", "minimum": "0.99.7.5"}));
+        // stored, ringing and pushing unchanged, without the field
+        assert_eq!(invites(&got)[0]["ring"], json!(true));
+        let ev = events_of(&h, &sp, &bp, "invite");
+        assert!(ev.last().unwrap().get("update_required").is_none());
+        let pending = h.st.lock().invites["ben@x"].clone();
+        assert!(pending.iter().all(|i| !i.contains_key("update_required")));
+        let jobs = sent(&mut rx);
+        assert!(!jobs.is_empty());
+        assert!(jobs.iter().all(|j| !String::from_utf8_lossy(&j.payload).contains("update_required")));
+        // one current device: nothing
+        h.note_client("ben@x", IPHONE, "ios", "0.99.8", "0.99.7.5", false, 300.0);
+        let got = h.invite(&sa, &ann, Some(&json!("ben@x")), Some(&json!("r2")), None, None).unwrap();
+        assert!(invites(&got)[0].get("update_required").is_none());
+    }
+
+    /// NT-1 3.5 addendum 2026-12-12: at most CLIENTS_MAX devices per principal, the oldest `at` goes; a hello without
+    /// a device id records nothing.
+    #[test]
+    fn client_records_keep_sixteen_devices_and_evict_the_oldest() {
+        let (h, _rx) = hub_on();
+        h.note_client("ben@x", "", "ios", "0.1", "0.99.7.5", true, 1.0);
+        assert!(h.update_required("ben@x").is_none());
+        // the oldest device is the only current one; sixteen outdated ones come after it
+        h.note_client("ben@x", "d00", "ios", "0.99.8", "0.99.7.5", false, 1.0);
+        for n in 1..=crate::meet_hub::CLIENTS_MAX {
+            h.note_client("ben@x", &format!("d{n:02}"), "android", "0.99.4", "0.99.7.5", true, 1.0 + n as f64);
+            if n < crate::meet_hub::CLIENTS_MAX {
+                assert!(h.update_required("ben@x").is_none(), "{n}");
+            }
+        }
+        // the 17th device evicted d00 (the current one), so every remembered device is outdated now
+        assert_eq!(h.update_required("ben@x"), Some(json!({"app": "android", "current": "0.99.4", "minimum": "0.99.7.5"}).as_object().unwrap().clone()));
+    }
+
     /// MV-1: a 0.96.3 app registers `{token, env}`: a legacy row that gets the PB-1 payload for messages and calls
     /// only; a later NT-1 registration replaces it; a 0.96.3 state row loads as one.
     #[test]
