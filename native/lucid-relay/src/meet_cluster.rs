@@ -2477,16 +2477,28 @@ impl Cluster {
     fn take_command(self: &Arc<Self>) {
         let path = self.dir.join(COMMAND_FILE);
         let Ok(data) = std::fs::read(&path) else { return };
-        let _ = std::fs::remove_file(&path);
+        // The poller's guard ends when this tick returns. Keep the detached command
+        // admitted until its CLI reply is durable, including on a concurrent stop.
+        let Some(active) = crate::meet::begin_request() else { return };
+        if std::fs::remove_file(&path).is_err() { return; }
         let Ok(v) = serde_json::from_slice::<Value>(&data) else { return };
         let c = self.clone();
-        let _ = std::thread::Builder::new().name("relay-cluster-command".into()).spawn(move || {
-            let id = v.get("id").cloned().unwrap_or(Value::Null);
+        let id = v.get("id").cloned().unwrap_or(Value::Null);
+        if let Err(e) = std::thread::Builder::new().name("relay-cluster-command".into()).spawn(move || {
+            let _active = active;
             let r = c.command_to_and_restart(v.get("cmd").and_then(Value::as_str).unwrap_or(""), v.get("force").and_then(Value::as_bool).unwrap_or(false), v.get("to").and_then(Value::as_str));
-            let mut out = r.unwrap_or_else(|e| obj([("ok", Value::Bool(false)), ("error", Value::from(e))]));
-            out.insert("id".into(), id);
-            let _ = write_synced(&c.dir.join(RESULT_FILE), pj::dumps(&Value::Object(out)).as_bytes());
-        });
+            c.answer_command(v.get("id").cloned().unwrap_or(Value::Null), r);
+        }) {
+            self.answer_command(id, Err(format!("Cannot start the cluster command: {e}")));
+        }
+    }
+
+    fn answer_command(&self, id: Value, result: Result<Obj, String>) {
+        let mut out = result.unwrap_or_else(|e| obj([("ok", Value::Bool(false)), ("error", Value::from(e))]));
+        out.insert("id".into(), id);
+        if let Err(e) = write_synced(&self.dir.join(RESULT_FILE), pj::dumps(&Value::Object(out)).as_bytes()) {
+            log_warn(&format!("cluster.command-result-failed error={}", kv(&e.to_string())));
+        }
     }
 
     fn write_status(&self) {

@@ -1435,7 +1435,7 @@ async function fleetMain(v) {
       { id: r1, name: "Dallas east", site: "us-east", product: "spokes", state: "active", connected: true, lastContactAt: t0, version: "2.5.0", health: "ok",
         license: { state: "valid", daysLeft: 200 }, scopes: ["read-health", "people"], readOnly: false, confirm: [] },
       { id: r2, name: "Hub west", site: "us-west", product: "meet", state: "unconfirmed", connected: true, lastContactAt: t0, version: "2.5.0", health: "bad",
-        license: { state: "expired", daysLeft: -3, service: { state: "stopped", stopsAt: null, why: "expired" } }, scopes: ["read-health"], readOnly: true, confirm: ["people"] }] },
+        license: { state: "expired", daysLeft: -3, service: "stopped", stopsAt: null, why: "expired" }, scopes: ["read-health"], readOnly: true, confirm: ["people"] }] },
     "GET fleet/licenses": { ok: true, relays: [{ relay: r2, product: "meet", license: { state: "expired" }, service: { state: "stopped", stopsAt: null, why: "expired" },
       reminders: [{ kind: "stopped", at: t0 }], seats: { seated: 5, users: 4 } }], library: [] },
     "GET fleet/metrics": { ok: true, range: "24h", step: 300000, series: [
@@ -1580,6 +1580,16 @@ async function fleetMain(v) {
   fieldOf(W["enroll.name"]).value = "Hub east";
   fieldOf(W["deploy.host"]).value = "Meet.Acme.Example";
   await pick("console");
+  const logs = fieldOf(W["scope.read-logs"]), people = fieldOf(W["scope.people"]);
+  const scopeError = v.refusals["fleet-scope-needs-people"].words;
+  people.checked = false;
+  people.dispatchEvent(new FEvent("change"));
+  find("button", W["deploy.make"]).click();
+  await settle();
+  if (!view().includes(scopeError) || logs.getAttribute("aria-invalid") !== "true" || doc.getElementById("confirm").open) fail("Logs without People was not refused at the field");
+  people.checked = true;
+  people.dispatchEvent(new FEvent("change"));
+  if (view().includes(scopeError) || logs.hasAttribute("aria-invalid")) fail("selecting People did not clear the Logs error");
   find("button", W["deploy.make"]).click();
   await settle();
   if (!doc.getElementById("confirm").open) fail("Make code and command does not open the enroll dialog");
@@ -1591,6 +1601,7 @@ async function fleetMain(v) {
   const mint = calls.find((c) => c.route === "POST fleet/enroll");
   if (!mint) fail("no mint was posted");
   const mb = mint.body;
+  if (!mb.scopes.includes("read-logs") || !mb.scopes.includes("people")) fail("the corrected scopes did not reach the mint");
   if (mb.product !== "meet" || mb.env !== "linux" || !mb.deploy || mb.deploy.host !== "meet.acme.example" || mb.deploy.pki !== "console" || mb.deploy.turnHost !== null
     || "admins" in mb || "admins" in mb.deploy) fail("the mint body is not 6.1's: " + JSON.stringify(mb));
   // The code and the command are separate, and the command never carries the code (A1-M1).
@@ -1626,6 +1637,74 @@ async function fleetMain(v) {
   for (const w of [W["meet-ca.title"], W["spokes-root.title"], W["spokes-root.help"], W["spokes-root.set"]]) {
     if (!lic2.includes(w)) fail("the license page lacks " + w);
   }
+
+  // 3.6: a fresh browser has no local mint. The enrollment supplies product and name, not proof of service.
+  const route = "GET fleet/enrollments/en_0123456789abcdef";
+  const hash = "#/relays/add/en_0123456789abcdef";
+  const enrollment = answers[route].enrollment;
+  const relay = { ...enrollment.relay, name: "North hub", state: "active", license: { service: "stopped" } };
+  const reopened = { ...answers, [route]: { ok: true, enrollment: { ...enrollment, relay } } };
+  const { advance } = boot(reopened, { hash });
+  await settle();
+  inOrder(view(), ["Confirmed. North hub is part of this console.", W["relay.license-stopped"], "Install a license", "What to set up next"], "reopened Meeting Hub");
+  const install = () => find(".deploy-wait a", "Install a license");
+  if (view().includes(W["deploy.service-on"]) || install().getAttribute("href") !== "#/license?relay=" + relay.id) fail("stopped relay did not offer its own license page");
+  for (const [service, words] of [["on", W["deploy.service-on"]], [null, "Unknown"], [{ state: "on" }, W["deploy.service-on"]],
+      [{ state: "stopped" }, W["relay.license-stopped"]], ["grace", "Grace"], ["upgrade-period", "Upgrade period"], ["unreported", "Unknown"]]) {
+    relay.license.service = service;
+    await advance(3000);
+    const text = doc.querySelector(".deploy-wait").textContent;
+    if (!text.includes(words) || text.includes(W["deploy.service-on"]) !== (words === W["deploy.service-on"])) fail("wrong service after poll: " + text);
+    if (words === W["relay.license-stopped"] && !install()) fail("nested stopped service has no install link");
+  }
+  for (const result of [{ ok: false, status: 404, code: "not-found" }, { ok: true, enrollment: { ...enrollment, state: "expired", relay: null } }]) {
+    boot({ ...answers, [route]: result }, { hash });
+    await settle();
+    find("button", W["deploy.new-code"]).click();
+    await settle();
+    if (loc.hash !== "#/relays/add" || !view().includes(W["deploy.product-h"]) || !cont().disabled || radios().some((r) => r.checked)) fail("new code without saved choices did not restart at product");
+  }
+
+  // 12.2: the wizard uses the settings form's validation and step-up before marking the step done.
+  const setup = { ...answers, "GET setup": { ...answers["GET setup"], steps: { signin: "open", email: "open", license: "open", relay: "open" } },
+    "GET fleet/relays": { ok: true, total: 0, relays: [] } };
+  boot(setup, { hash: "#/setup/signin" });
+  await settle();
+  const idle = doc.querySelector('#view input[type="number"]');
+  idle.value = "2";
+  find("button", W["setup.save"]).click();
+  await settle();
+  const savedStep = (id) => calls.find((c) => c.route === "POST setup/step" && c.body.step === id);
+  if (loc.hash !== "#/setup/signin" || idle.getAttribute("aria-invalid") !== "true" || !view().includes("5 to 60 minutes") || savedStep("signin") || doc.getElementById("confirm").open) fail("invalid idle time passed Save and continue");
+  idle.value = "10";
+  idle.dispatchEvent(new FEvent("input"));
+  find("button", W["setup.save"]).click();
+  await settle();
+  if (!doc.getElementById("confirm").open || savedStep("signin")) fail("sign-in settings skipped confirmation");
+  doc.querySelector('#confirm-fields textarea[data-key="reason"]').value = "Shorter sessions";
+  doc.getElementById("confirm-go").click();
+  await settle();
+  doc.getElementById("code-input").value = "123456";
+  doc.getElementById("code-go").click();
+  await settle();
+  const settings = calls.find((c) => c.route === "POST settings/sign-in");
+  if (!settings || settings.body.idleMinutes !== 10 || loc.hash !== "#/setup/email") fail("the corrected idle time was not saved before continuing");
+  await go("#/setup/signin");
+  find("button", W["setup.save"]).click();
+  await settle();
+  if (loc.hash !== "#/setup/email" || savedStep("signin")?.body.state !== "done" || doc.getElementById("confirm").open) fail("accepting current session lengths should not require a settings change");
+  await go("#/setup/relay");
+  find("button", W["setup.finish"]).click();
+  await settle();
+  if (savedStep("relay") || loc.hash !== "#/setup/relay" || !doc.getElementById("alert").textContent.includes(W["setup.skip"])) fail("Finish accepted an empty fleet or gave no recovery");
+  find("button", W["setup.skip"]).click();
+  await settle();
+  if (loc.hash !== "#/overview" || savedStep("relay")?.body.state !== "skipped") fail("the relay step did not record an explicit skip");
+  await go("#/setup/relay");
+  setup["GET fleet/relays"] = answers["GET fleet/relays"];
+  find("button", W["setup.finish"]).click();
+  await settle();
+  if (loc.hash !== "#/overview" || !calls.some((c) => c.route === "POST setup/step" && c.body.step === "relay" && c.body.state === "done")) fail("Finish missed a relay that joined during setup");
 
   // AC-1 7.2 phone widths: tables become stacked cards with folded filters, charts draw narrow, still with their tables.
   for (const [hash, what] of [["#/relays", "relays"], ["#/people", "people"], ["#/relays/health", "charts"]]) {
