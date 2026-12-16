@@ -1113,7 +1113,7 @@ mod tests {
         *sink.hub.lock() = Some(h.clone());
         h.set_change_sink(sink.clone());
         say(&h, "early", "before the save");
-        h.save_as(true).unwrap();
+        h.save_as(true, false).unwrap();
         h.save_synced().unwrap();
         let batches = sink.batches.lock().clone();
         let holds = |b: &[Value], id: &str| b.iter().any(|op| op.to_string().contains(&format!("\"id\":\"{id}\"")));
@@ -1193,7 +1193,7 @@ mod tests {
         for i in 0..50 {
             script(&h, i);
             if i % 10 == 9 {
-                h.save_as(true).unwrap();
+                h.save_as(true, false).unwrap();
             } else {
                 h.save_synced().unwrap();
             }

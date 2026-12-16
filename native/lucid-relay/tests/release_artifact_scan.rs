@@ -35,8 +35,10 @@ fn artifacts(dir: &Path, required: bool) -> std::io::Result<Vec<PathBuf>> {
         if !p.file_name().is_some_and(|s| s.to_string_lossy().starts_with("lucid-relay")) {
             continue;
         }
-        if let Some(ext) = p.extension() {
-            if !ext.eq_ignore_ascii_case("exe") { continue; }
+        // Only Cargo's known sidecars are not programs. A versioned Linux
+        // executable can have a dotted suffix just like a renamed lab binary.
+        if matches!(p.file_name().and_then(|n| n.to_str()), Some("lucid-relay.d" | "lucid-relay.pdb")) {
+            continue;
         }
         if !entry.file_type()?.is_file() || entry.metadata()?.len() == 0 {
             return Err(Error::new(ErrorKind::InvalidData, format!("not a regular, nonempty binary: {}", p.display())));
@@ -61,6 +63,11 @@ fn a_required_scan_rejects_missing_empty_and_unreadable_inputs() {
     assert!(artifacts(&dir, true).is_err());
     std::fs::write(&path, b"candidate").unwrap();
     assert_eq!(artifacts(&dir, true).unwrap(), [path]);
+    let dotted = dir.join("lucid-relay-0.99.7");
+    std::fs::write(&dotted, forbidden()[0].as_bytes()).unwrap();
+    let all = artifacts(&dir, true).unwrap();
+    assert!(all.contains(&dotted));
+    assert!(all.iter().any(|p| !found(&std::fs::read(p).unwrap()).is_empty()));
     std::fs::remove_dir_all(dir).unwrap();
 }
 

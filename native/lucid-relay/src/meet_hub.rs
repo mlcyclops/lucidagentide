@@ -753,6 +753,10 @@ pub struct State {
     enrollments: Obj,
     consumed_seeds: Obj,
     enrolling: HashSet<String>,
+    // Process-local only. Replaying a durable receipt must not flush unrelated traffic.
+    delivery_revision: u64,
+    delivery_saved: u64,
+    pending_installs: HashSet<String>,
     seed_requests: Obj,
     seeded: Obj,
     pub(crate) denied: Obj,
@@ -3435,6 +3439,9 @@ impl Hub {
             enrollments: Obj::new(),
             consumed_seeds: Obj::new(),
             enrolling: HashSet::new(),
+            delivery_revision: 0,
+            delivery_saved: 0,
+            pending_installs: HashSet::new(),
             seed_requests: Obj::new(),
             seeded: Obj::new(),
             denied: Obj::new(),
@@ -3666,16 +3673,35 @@ impl Hub {
     /// small, after a start or once the journal grew (meet_journal.rs). Err when it is not on disk: the state stays
     /// dirty, so the upkeep saves again (whole). Without a state folder there is nothing to write (Ok).
     pub fn save_synced(&self) -> Result<(), String> {
-        self.save_as(false)
+        self.save_as(false, false)
     }
 
-    fn save_as(&self, whole: bool) -> Result<(), String> {
-        let (Some(path), Some(dir)) = (self.path(), self.state_dir.clone()) else { return Ok(()) };
+    // Never hold the hub lock over the journal write. A failed write leaves the
+    // same in-memory answer pending: a retry must flush it, not sign again.
+    fn sync_delivery(&self) -> R<()> {
+        let revision = {
+            let st = self.st.lock();
+            if st.delivery_revision == st.delivery_saved { return Ok(()); }
+            st.delivery_revision
+        };
+        self.save_as(false, true).map_err(|e| {
+            log_warn(&format!("cannot persist enrollment: {e}"));
+            E::Unavailable("could not save enrollment; retry shortly".into())
+        })?;
+        let mut st = self.st.lock();
+        st.delivery_saved = st.delivery_saved.max(revision);
+        Ok(())
+    }
+
+    fn save_as(&self, whole: bool, delivery: bool) -> Result<(), String> {
+        let (Some(path), Some(dir)) = (self.path(), self.state_dir.clone()) else {
+            return if delivery { Err("no state folder".into()) } else { Ok(()) };
+        };
         let mut j = self.save_lock.lock();
         let _route = lock::route_scope(lock::SAVE);
         // MR-1 2.3: a standby's state.json is the active's copy; its own Hub never writes over it
         if self.cluster().is_some_and(|c| !c.saves_allowed()) {
-            return Ok(());
+            return if delivery { Err("not the active relay".into()) } else { Ok(()) };
         }
         let fold = !whole && j.fold_due();
         let sink = self.sink.lock().clone();
@@ -4012,7 +4038,7 @@ impl Hub {
             st.dirty || st.seen_lag
         };
         if unsaved || self.save_lock.lock().has_segments() {
-            if let Err(e) = self.save_as(true) {
+            if let Err(e) = self.save_as(true, false) {
                 log_warn(&e);
             }
         }
@@ -5430,12 +5456,19 @@ impl Hub {
                         (row.contains_key("delivery_hash")
                             && row.get("device").and_then(Value::as_str) == Some(who.device.as_str())
                             && row.get("principal").and_then(Value::as_str) == Some(who.principal.as_str())
-                            && row.get("cert_pem").and_then(Value::as_str).is_some_and(|s| s.trim() == who.cert_pem.trim()))
+                            && row.get("cert_pem").and_then(Value::as_str).is_some_and(|pem| {
+                                if pem.trim() == who.cert_pem.trim() { return true; }
+                                // Issuers can wrap PEM differently or include the chain.
+                                let leaf = |s: &str| pem_blocks(s.as_bytes(), "CERTIFICATE").into_iter().next().map(|b| b.1);
+                                leaf(pem).is_some_and(|der| Some(der) == leaf(&who.cert_pem))
+                            }))
                             .then(|| serial.clone())
                     });
                     if let Some(serial) = ack {
                         st.enrollments.shift_remove(&serial);
                         st.consumed_seeds.insert(serial, f(pj::now()));
+                        st.delivery_revision += 1;
+                        st.pending_installs.insert(who.serial.clone());
                         st.dirty = true;
                     }
                 }
@@ -5511,9 +5544,18 @@ impl Hub {
             });
             Ok((Hello::new(reply, lists), sid))
         })();
+        let pending = st.pending_installs.contains(&who.serial);
         drop(st);
         self.wake();
         let (reply, sid) = r?;
+        if pending {
+            if let Err(e) = self.sync_delivery() {
+                self.st.lock().end_session(&sid, "enrollment not saved", true);
+                self.wake();
+                return Err(e);
+            }
+            self.st.lock().pending_installs.remove(&who.serial);
+        }
         log_info(&format!(
             "hello principal={} session={sid} device={} device_label={} app={} version={} platform={}",
             who.principal,
@@ -6638,10 +6680,17 @@ impl Hub {
             Some(Value::String(token)) if crate::codec::lower_hex_ok(token, 64) => Some(crate::codec::sha256_hex(token.as_bytes())),
             _ => return bad("invalid enrollment delivery token"),
         };
+        if digest.is_some() && self.state_dir.is_none() {
+            return Err(E::Unavailable("protected enrollment requires persistent storage".into()));
+        }
         let pem = str_value(csr_pem);
         {
             let mut st = self.st.lock();
-            if let Some(answer) = Self::previous_enrollment(&st, &serial, &pem, digest.as_deref())? { return Ok(answer); }
+            if let Some(answer) = Self::previous_enrollment(&st, &serial, &pem, digest.as_deref())? {
+                drop(st);
+                self.sync_delivery()?;
+                return Ok(answer);
+            }
             if !st.enrolling.insert(serial.clone()) { return Err(E::Gone("enrollment is in progress; retry shortly".into())); }
         }
         let result = self.ask_signer("sign_enrollment", who, chain, proof, ts, obj([("csr_pem", Value::from(pem.clone()))]));
@@ -6650,7 +6699,11 @@ impl Hub {
         st.enrolling.remove(&serial);
         let answer = result?;
         let signed = answer.as_ref().is_some_and(|a| pj::text_of(a, "state") == "signed");
-        if let Some(previous) = Self::previous_enrollment(&st, &serial, &pem, digest.as_deref())? { return Ok(previous); }
+        if let Some(previous) = Self::previous_enrollment(&st, &serial, &pem, digest.as_deref())? {
+            drop(st);
+            self.sync_delivery()?;
+            return Ok(previous);
+        }
         let origin = answer.as_ref().map(|a| pj::s(a, "origin")).unwrap_or_default();
         let mut row = obj([
             ("seed_serial", Value::from(serial.clone())),
@@ -6674,7 +6727,10 @@ impl Hub {
             }
         }
         let bound = digest.is_some();
-        if let Some(hash) = digest { row.insert("delivery_hash".into(), Value::from(hash)); }
+        if let Some(hash) = digest {
+            row.insert("delivery_hash".into(), Value::from(hash));
+            st.delivery_revision += 1;
+        }
         st.enrollments.insert(serial.clone(), Value::Object(row));
         st.dirty = true;
         if !signed {
@@ -6699,7 +6755,10 @@ impl Hub {
             Some(a) if signed => with(&issued(&a), obj([("state", Value::from("signed"))])),
             _ => obj([("state", Value::from("waiting"))]),
         };
-        if bound { reply.insert("delivery_bound".into(), Value::Bool(true)); }
+        if bound {
+            self.sync_delivery()?;
+            reply.insert("delivery_bound".into(), Value::Bool(true));
+        }
         Ok(reply)
     }
 
@@ -6775,8 +6834,11 @@ impl Hub {
             row.shift_remove("reason");
         }
         let principal = pj::py_str(row.get("principal").unwrap_or(&Value::Null));
+        let bound = row.contains_key("delivery_hash");
+        if bound { st.delivery_revision += 1; }
         st.dirty = true;
         drop(st);
+        if bound { self.sync_delivery()?; }
         log_info(&format!("enrollment {} principal={principal} seed={serial} by={}", if reason.is_empty() { "signed" } else { "refused" }, who.principal));
         Ok(obj([("ok", Value::Bool(true))]))
     }
@@ -7128,9 +7190,12 @@ impl Hub {
                 st.tell_device(&principal, &device, &with(&renewed, obj([("type", Value::from("renewed"))])));
             }
         }
+        let bound = kind == "enroll" && row.contains_key("delivery_hash");
+        if bound { st.delivery_revision += 1; }
         st.dirty = true;
         drop(st);
         self.wake();
+        if bound { self.sync_delivery()?; }
         self.pending_changed(kind, id, &state);
         log_info(&format!("{kind} approved principal={principal} id={id} by={}", who.principal));
         Ok(obj([("ok", Value::Bool(true)), ("state", Value::from(state))]))
@@ -9419,6 +9484,33 @@ mod tests {
             out.insert("orgs".into(), o.to_value(true));
         }
         pj::dumps(&v)
+    }
+
+    #[test]
+    fn bound_delivery_retries_a_failed_save_before_replaying() {
+        let dir = std::env::temp_dir().join(format!("meet-bind-{}", pj::token_hex(8)));
+        std::fs::create_dir(&dir).unwrap();
+        let open = || Hub::new(Some(dir.clone()), &[], 168.0, 30.0, 365.0, None, Arc::new(LinkStats::new()));
+        let h = open();
+        let file = dir.join(STATE_FILE);
+        std::fs::create_dir(&file).unwrap(); // a deterministic write failure, even as root
+        {
+            let mut st = h.st.lock();
+            st.enrollments.insert("abcd".into(), json!({"delivery_hash":"digest", "state":"waiting", "csr_pem":"csr", "ts":pj::now()}));
+            st.dirty = true;
+            st.delivery_revision += 1;
+        }
+        assert!(matches!(h.sync_delivery(), Err(E::Unavailable(_))));
+        std::fs::remove_dir(&file).unwrap();
+        h.sync_delivery().unwrap();
+        let reopened = open();
+        let st = reopened.st.lock();
+        let replay = Hub::previous_enrollment(&st, "abcd", "csr", Some("digest")).unwrap().unwrap();
+        assert_eq!(replay["state"], "waiting");
+        assert_eq!(replay["delivery_bound"], true);
+        assert!(matches!(Hub::previous_enrollment(&st, "abcd", "csr", None), Err(E::Conflict(_))));
+        drop(st);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A save makes state.json's text after releasing the lock: byte for byte what the serialization under the lock
