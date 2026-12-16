@@ -21,7 +21,16 @@ main() {
 
 	# Globals, so the exit trap still sees them after main returns.
 	LUCID_TMP="" LUCID_RM_IMAGE=""
-	trap 'if [ -n "${LUCID_RM_IMAGE:-}" ]; then docker image rm -f "$LUCID_RM_IMAGE" >/dev/null 2>&1 || true; fi; if [ -n "${LUCID_TMP:-}" ]; then rm -rf "$LUCID_TMP"; fi' EXIT
+	LUCID_STOP=()
+	cleanup() {
+		if [ -n "${LUCID_RM_IMAGE:-}" ]; then docker image rm -f "$LUCID_RM_IMAGE" >/dev/null 2>&1 || true; fi
+		if [ -n "${LUCID_TMP:-}" ]; then rm -rf "$LUCID_TMP"; fi
+		if [ "${#LUCID_STOP[@]}" != 0 ]; then
+			"${LUCID_STOP[@]}"
+			printf '%s\n' 'Candidate stopped. Validate the previous image and restore point before restarting.' >&2
+		fi
+	}
+	trap cleanup EXIT
 
 	say() { printf '%s\n' "$*"; }
 	die() { printf '%s\n' "$1" >&2; exit "${2:-1}"; }
@@ -625,13 +634,13 @@ EOF
 		return 0
 	fi
 
-	local image="lucid-relay-local:${version:-none}"
+	local image compose_file="$P$D/compose.yaml"
 	local -a vols=(-v "$VOL_ETC:$ETC" -v "$VOL_STATE:$STATE")
 	# One-shot containers for every file inside a volume (M7).
 	vput() { docker run --rm -i --user 10001 "${vols[@]}" "$1" sh -c 'umask 077; cat > "$1"' sh "$2"; }
 	vcat() { docker run --rm --user 10001 "${vols[@]}" "$1" cat "$2"; }
 	vhas() { docker run --rm --user 10001 "${vols[@]}" "$1" test -e "$2" >/dev/null 2>&1; }
-	compose() { docker compose -p "$PROJECT" -f "$P$D/compose.yaml" "$@"; }
+	compose() { docker compose -p "$PROJECT" -f "$compose_file" "$@"; }
 	local d_host="" d_turn="" d_clients="" d_pki=""
 	read_env() {
 		local k val
@@ -709,9 +718,21 @@ EOF
 	fi
 	ca_id() { openssl x509 -in "$1" -noout -pubkey | openssl pkey -pubin -outform DER | sha256sum | awk '{ print "m_" substr($1, 1, 32) }'; }
 
+	local verifier="$P/usr/local/libexec/lucid-relay-release.py" key="$P/etc/lucid-release/trusted.pem"
+	local media="${LUCID_RELEASE_MEDIA:-$P/var/cache/lucid-release/meet}" pin
+	pin=$(cat "$P/etc/lucid-release/meet.sha256")
+	[[ $pin =~ ^[0-9a-f]{64}$ ]] && [ -f "$verifier" ] && [ -s "$key" ] && [ -d "$media" ] || die "Provision the trusted release verifier, public key, approved inventory digest and signed media first."
+	image="lucid-relay-local:$pin"
+	verify_image() {
+		[[ $1 =~ ^lucid-relay-local:[0-9a-f]{64}$ ]] || die "Unmanaged image: validate a restore point first."
+		python3 -I "$verifier" verify-image --key "$key" --pin "${1#*:}"
+	}
 	# Reruns (5.7), with the image of the earlier run.
 	local mode=full old_image=""
-	[ -f "$P$D/image" ] && old_image=$(cat "$P$D/image")
+	if [ -f "$P$D/image" ]; then
+		old_image=$(cat "$P$D/image")
+		verify_image "$old_image"
+	fi
 	if [ -f "$P$D/deployed-by" ] && [ -n "$old_image" ] && vhas "$old_image" "$STATE/fleet.json"; then
 		local url inst
 		url=$({ vcat "$old_image" "$STATE/fleet.json" 2>/dev/null || true; } | { grep -o '"fleetUrl"[[:space:]]*:[[:space:]]*"[^"]*"' || true; } | awk -F'"' 'NR == 1 { print $4 }')
@@ -737,24 +758,15 @@ EOF
 	fi
 
 	# ---- the program (5.2 step 4) ----
-	local ctx="$P$D" got why
-	if [ -n "$binary" ]; then
-		cp -f "$binary" "$ctx/lucid-relay.new"
-	else
-		curl -fsS --proto =https -k --pinnedpubkey "$pins" -o "$ctx/lucid-relay.new" "$console/fleet/v1/install/lucid-relay?e=$enrollment"
+	local ctx="$LUCID_TMP/context" got new="$binary"
+	if [ -z "$new" ]; then
+		new="$LUCID_TMP/lucid-relay"
+		curl -fsS --proto =https -k --pinnedpubkey "$pins" -o "$new" "$console/fleet/v1/install/lucid-relay?e=$enrollment"
 	fi
-	got=$(sha256sum "$ctx/lucid-relay.new" | awk '{ print $1 }')
+	got=$(sha256sum "$new" | awk '{ print $1 }')
 	if [ -n "$binary" ]; then say "Relay program SHA-256: $got. It must match your release notes."; fi
-	if [ "$got" != "$sha" ]; then
-		rm -f "$ctx/lucid-relay.new"
-		die "The downloaded relay program does not match SHA-256 $sha. Nothing was installed."
-	fi
-	chmod 0755 "$ctx/lucid-relay.new"
-	if ! why=$("$ctx/lucid-relay.new" --version 2>&1); then
-		rm -f "$ctx/lucid-relay.new"
-		die "The relay program does not run on this host: $why"
-	fi
-	mv -f "$ctx/lucid-relay.new" "$ctx/lucid-relay"
+	if [ "$got" != "$sha" ]; then die "The downloaded relay program does not match SHA-256 $sha. Nothing was installed."; fi
+	python3 -I "$verifier" image-context --key "$key" --profile standard --pin "$pin" --out "$ctx" --media "$media" --binary "$new"
 
 	# ---- the wrappers (R3-L2, R4-L1) ----
 	cat >"$ctx/lucid-relay-run" <<'EOF'
@@ -818,19 +830,16 @@ EOF
 FROM debian:13-slim@$DEBIAN_DIGEST
 RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ca-certificates coturn && rm -rf /var/lib/apt/lists/*
 RUN useradd --system --uid 10001 --user-group --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin lucid && mkdir -p $ETC $STATE && chown 10001:10001 $ETC $STATE
-COPY lucid-relay /usr/local/bin/lucid-relay
+COPY $pin/ /opt/lucid-meet/
+RUN ln -s /opt/lucid-meet/lucid-relay /usr/local/bin/lucid-relay
 COPY lucid-relay-run /usr/local/bin/lucid-relay-run
 COPY lucid-turn /usr/local/bin/lucid-turn
 USER 10001
 EOF
-	cat >"$ctx/.dockerignore" <<'EOF'
-*
-!lucid-relay
-!lucid-relay-run
-!lucid-turn
-EOF
-	docker build -t "$image" "$ctx"
-	say "$image" >"$P$D/image"
+	if [ "$image" != "$old_image" ]; then
+		docker build -t "$image" "$ctx"
+		verify_image "$image"
+	fi
 
 	# ---- volumes, given to uid 10001 once ----
 	local vol
@@ -1032,13 +1041,15 @@ EOF
 	say "This installer did not write a firewall here, so TURN may not relay to this host's own addresses. Calls between two people who both need TURN fail until you open UDP 49160 to 49260 toward $(host_addrs | paste -sd, - | sed 's/,/, /g') in your firewall and run again with --allow-peer for those addresses."
 
 	# ---- compose.yaml ----
-	cat >"$P$D/compose.yaml" <<EOF
+	compose_file="$P$D/compose.candidate.yaml"
+	cat >"$compose_file" <<EOF
 name: $PROJECT
 services:
   relay:
     image: $image
     entrypoint: ["/usr/local/bin/lucid-relay-run"]
     command: ["lucid-relay", "meet", "--config", "$ETC/relay.json"]
+    stop_grace_period: 30s
     init: true
     restart: unless-stopped
     read_only: true
@@ -1071,6 +1082,7 @@ volumes:
 EOF
 
 	# ---- start and wait ----
+	LUCID_STOP=(docker compose -p "$PROJECT" -f "$compose_file" stop)
 	compose up -d
 	say "Starting the relay and joining the console..."
 	local _n out
@@ -1078,7 +1090,13 @@ EOF
 		if out=$(compose exec -T relay lucid-relay meet fleet status --config "$ETC/relay.json" --fingerprint 2>/dev/null) && [ -n "$out" ]; then
 			say "Relay fingerprint: $out"
 			say "In the Admin Console, check that it shows the same fingerprint, then press Confirm relay."
+			verify_image "$image"
+			say "$image" >"$P$D/image.new"
+			mv -f "$compose_file" "$P$D/compose.yaml"
+			LUCID_STOP=(docker compose -p "$PROJECT" -f "$P$D/compose.yaml" stop)
+			mv -f "$P$D/image.new" "$P$D/image"
 			say installed >"$P$D/deployed-by"
+			LUCID_STOP=()
 			if [ "$mode" = update ]; then
 				say "This relay already belongs to this Admin Console. Updated the program to $version and restarted it."
 			else

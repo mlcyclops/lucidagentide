@@ -34,14 +34,16 @@ concurrency:
 jobs:
   release-check:
     if: github.event_name == 'workflow_dispatch'
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        profile: [standard, fips]
+        os: [ubuntu-latest, windows-latest]
+        profile: [standard, high]
     defaults:
       run:
+        shell: bash
         working-directory: native/lucid-relay
     steps:
       - uses: actions/checkout@v7
@@ -53,9 +55,36 @@ jobs:
           PROFILE: ${{ matrix.profile }}
         run: |
           flags=()
-          if [[ "$PROFILE" == fips ]]; then flags+=(--features fips); fi
+          if [[ "$PROFILE" == high ]]; then flags+=(--features fips); fi
           cargo build --locked --release --bin lucid-relay "${flags[@]}"
           cargo test --locked --test release_artifact_scan "${flags[@]}"
+          if [[ "$RUNNER_OS" == Windows && "$PROFILE" == high ]]; then
+            cargo test --no-run --locked --bin lucid-relay "${flags[@]}"
+            shopt -s nullglob
+            providers=(target/debug/build/aws-lc-fips-sys-*/out/build/artifacts/*crypto.dll)
+            if [[ ${#providers[@]} != 1 ]]; then echo '::error::Expected one test provider DLL'; exit 1; fi
+            export PATH="$PWD/${providers[0]%/*}:$PATH"
+          fi
+          cargo test --locked --bin lucid-relay "${flags[@]}" -- meet_license::tests:: license::tests::license_products_get_the_same_verdicts
+      - name: Verify disposable signed media and rollback (no release credentials)
+        env:
+          PROFILE: ${{ matrix.profile }}
+        run: |
+          binary=target/release/lucid-relay
+          deps=()
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            binary+=.exe
+            if [[ "$PROFILE" == high ]]; then
+              shopt -s nullglob
+              providers=(target/release/build/aws-lc-fips-sys-*/out/build/artifacts/*crypto.dll)
+              if [[ ${#providers[@]} != 1 ]]; then echo '::error::Expected one release provider DLL'; exit 1; fi
+              deps+=(--dll "${providers[0]}")
+            fi
+          fi
+          python -B deploy/test_meet_release.py --binary "$binary" --profile "$PROFILE" --revision "$GITHUB_SHA" "${deps[@]}"
+      - name: Exercise disposable Meet installer hosts
+        if: matrix.os == 'ubuntu-latest' && matrix.profile == 'standard'
+        run: cargo test --locked --test deploy_scripts -- meet_linux_ meet_install_ high_from_release_media docker_install_marker bash_parses_every_served_script
       - name: Check that each production guard fails for the expected reason
         if: matrix.profile == 'standard'
         run: cargo test --locked --test release_artifact_scan -- --ignored

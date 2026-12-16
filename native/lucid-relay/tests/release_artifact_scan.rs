@@ -22,6 +22,23 @@ fn found(data: &[u8]) -> Vec<String> {
     forbidden().into_iter().filter(|w| contains(data, w.as_bytes())).collect()
 }
 
+// Do not execute an unauthenticated file just to learn its build profile.
+fn has_release_identity(data: &[u8], target: &str, features: &str) -> bool {
+    let marker = format!("lucid-relay-build-v1:release:{target}:{features}:end");
+    (data.starts_with(b"\x7fELF") || data.starts_with(b"MZ") || data.starts_with(b"\xcf\xfa\xed\xfe"))
+        && contains(data, marker.as_bytes())
+}
+
+#[test]
+fn release_identity_rejects_a_wrong_target_profile_feature_or_nonprogram() {
+    let data = b"\x7fELF\0lucid-relay-build-v1:release:linux:fips:end";
+    assert!(has_release_identity(data, "linux", "fips"));
+    assert!(!has_release_identity(data, "linux", ""));
+    assert!(!has_release_identity(data, "windows", "fips"));
+    assert!(!has_release_identity(&data[4..], "linux", "fips"));
+    assert!(!has_release_identity(b"MZlucid-relay-build-v1:lab:linux::end", "linux", ""));
+}
+
 fn artifacts(dir: &Path, required: bool) -> std::io::Result<Vec<PathBuf>> {
     use std::io::{Error, ErrorKind};
     let rd = match std::fs::read_dir(dir) {
@@ -98,6 +115,11 @@ fn release_binaries_carry_no_test_clock_and_no_development_license_path() {
         let data = std::fs::read(&bin).unwrap_or_else(|e| panic!("{}: {e}", bin.display()));
         let bad = found(&data);
         assert!(bad.is_empty(), "{} contains {bad:?}", bin.display());
+        let target = env!("LUCID_BUILD_TARGET");
+        let features = if cfg!(feature = "fips") { "fips" } else { "" };
+        assert!(has_release_identity(&data, target, features)
+                || (!required && has_release_identity(&data, target, if features.is_empty() { "fips" } else { "" })),
+                "{} has no matching release identity for {target} (features: {features})", bin.display());
     }
 }
 
