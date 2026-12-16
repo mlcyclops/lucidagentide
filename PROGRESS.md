@@ -6954,3 +6954,10 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - Local only: `release/meet-pair-0.99.7.10`, merge `cfc01b9de9` and correction `657d40b032`. Protected enrollment waits for the local journal. First-use matching is independent of PEM line endings. Release scans include versioned names.
 - Selected tests: 148 standard, 71 FIPS-feature; separate scans passed for both rebuilt Windows profiles. Negative compilation guard passed separately. Disposable HTTPS: 24 selected plus four browser-port checks. Not signed, published or deployed.
 - Next: exercise paired recovery, operational stop and restore, the target platform inventory and compatibility gates before release. No compliance determination.
+
+## 2026-12-16: Paired relay branch verification
+
+- Implemented in ae0069e2ee and 4c5bd4ae90. Bound pair enrollment now requires a fresh verified checkpoint. Added drain and stop failure handling, shared worker limits, guest recovery, policy and operator readiness, approval serialization, bounded delivery work and signed release inventory checks. See ADR-0810.
+- Windows, locked inputs: 918 targeted Rust checks passed, one ignored. Separate FIPS-feature selection: 78 passed. The two optimized Windows profiles passed four artifact checks and four disposable signed-media tests each. The negative feature guard passed separately. No production credentials. Three dependency maintenance warnings remain.
+- Disposable checks: pinned pair acknowledgment after a missing peer and restart, credential change, guest gap, idle connection during shutdown and explicit final-write failure. HTTPS page bytes checked separately. These are not production failover, platform parity or compliance evidence.
+- Next: rehearse signed deployment and rollback on each intended host, including service manager and container behavior. Check witness transitions, real storage deadlines, case continuity and provider behavior under approved conditions. Keep optional gateway rollout on hold. No deployment or publication.

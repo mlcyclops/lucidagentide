@@ -29577,3 +29577,11 @@ A dock over the titlebar also hid the handle that moves the window.
 - **Consequences**: Update both sides before relying on recovery. Mixed-version relay pools and old requests require separate testing. Keep receipt material out of logs and tickets. A signed device must still establish its own authenticated session.
 
 - **2026-12-16 clarification:** Persist protected enrollment transitions locally before success, including admin decisions and first authenticated use. Compare the issued leaf independently of PEM layout. A local journal commit is not an acknowledgment from a standby or remote signer.
+
+## ADR-0810: Make transition and release evidence explicit for Meet (2026-12-16)
+
+- **Status**: Accepted on the release branch. No deployment implied.
+- **Decision**: A protected pair decision requires a locally synced checkpoint and confirmation of the installed copy from the pinned peer. A heartbeat is insufficient. Keep a durable pre-dispatch claim for signing. Do not automatically repeat an ambiguous external operation. Without equivalent replication, a mesh cannot accept protected delivery.
+- **Runtime**: Close request admission before waking polls. Include admitted mutations and replies, local event intake and the final active-state checkpoint in a bounded stop. Distinguish operator readiness from public liveness. A planned transition that cannot verify local state or case disposition must not silently switch ownership.
+- **Release**: Verify an independently approved inventory for the matching profile, revision, executable, lockfile, loader inputs and served files. Restoring a release selection is not permission to run it against newer state. Signed inventory is not certification.
+- **Tradeoffs**: An absent standby blocks confirmation. Uncertain external side effects require reconciliation. Operator intervention is preferable to an unverifiable success or automatic downgrade.
